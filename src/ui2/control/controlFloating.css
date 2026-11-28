@@ -1,0 +1,437 @@
+/* Measured geometry belongs to its consumer, never to that element's
+   descendants. Updating a console/clock height must not restyle the page. */
+@property --control-load-height { syntax: '<length>'; inherits: false; initial-value: 48px; }
+@property --control-progress-height { syntax: '<length>'; inherits: false; initial-value: 48px; }
+@property --control-notes-height { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --control-run-height { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --control-console-height { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --control-below-cube-height { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --control-cube-height { syntax: '<length>'; inherits: false; initial-value: 144px; }
+
+/* Owner MC 2026-11-08 11:06 PM CT: familiar floating Control, equal spacing,
+   clear cube, existing controls/folds/width preferences. Same outer spacing as
+   Setup/Design (--sp4). Every panel boundary uses this one gap. */
+[data-ui2] [data-testid='control-workspace-host'] {
+  border: 0; border-radius: 0; background: transparent; overflow: visible;
+}
+[data-ui2] .ui2-control.control-page { overflow: visible; }
+[data-ui2] .ui2-control-floating {
+  --control-panel-gap: var(--sp4);
+  gap: var(--control-panel-gap);
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  isolation: isolate;
+}
+[data-ui2] .ui2-control-floating > .ui2-control-col { z-index: 2; }
+[data-ui2] .ui2-control-floating > .ui2-control-col-left,
+[data-ui2] .ui2-control-floating > .ui2-control-col-right { position: relative; }
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll { gap: var(--control-panel-gap); scrollbar-width: none; }
+/* nothing is meant to scroll here; a sub-pixel overflow must never draw a bar (the wheel still works) */
+[data-ui2] .ui2-control-col-scroll::-webkit-scrollbar { display: none; }
+[data-ui2] .ui2-control-floating .ui2-control-module { box-shadow: 0 3px 12px #0005; }
+[data-ui2] .ui2-control .ui2-control-floating .ui2-control-centre {
+  position: static; z-index: auto; pointer-events: none;
+  grid-template:
+    'scene list' minmax(0, 1fr)
+    'cons run' auto
+    'trans trans' auto
+    / minmax(0, 1fr) var(--ui2c-gcode);
+  gap: var(--control-panel-gap);
+}
+/* The scene's containing block is the complete workspace. The centre grid
+   places only its furniture; expanding a card cannot change the canvas size. */
+[data-ui2] .ui2-control .ui2-control-floating .control-preview-stage {
+  position: absolute; grid-area: auto; inset: calc(-1 * var(--control-panel-gap));
+  border: 0; border-radius: 0; overflow: hidden; z-index: auto;
+}
+[data-ui2] .ui2-control-floating .control-preview-wrap { width: 100%; height: 100%; border: 0; border-radius: 0; }
+[data-ui2] .ui2-control-floating .control-transport,
+[data-ui2] .ui2-control-floating .control-gcode-list {
+  z-index: 1; background: var(--panel); border: 1px solid var(--b1);
+  border-radius: var(--r-lg); box-shadow: 0 3px 12px #0005;
+  margin: 0;
+}
+[data-ui2] .ui2-control-floating .control-program-source {
+  padding: 0; flex-wrap: wrap; border: 0; background: transparent; box-shadow: none;
+  gap: var(--control-panel-gap); margin: 0;
+}
+[data-ui2] .ui2-control-floating .control-program-source :is(.control-program-name, .control-program-context) {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+[data-ui2] .ui2-control-floating .control-program-actions { flex-wrap: wrap; }
+[data-ui2] .ui2-control-floating .control-program-listing-area { grid-area: list; min-height: 0; }
+[data-ui2] .ui2-control-floating .control-transport { grid-area: trans; padding: var(--sp4); z-index: 2; }
+[data-ui2] .ui2-control-floating .ui2-control-run-section {
+  grid-area: run; display: flex; flex-direction: column; align-self: end;
+  gap: var(--sp4); padding: var(--sp4); z-index: 2;
+  background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-lg);
+  box-shadow: 0 3px 12px #0005;
+}
+[data-ui2] .ui2-control-floating .control-uix-transport {
+  margin: 0; grid-template-areas: 'head head head' 'estop estop estop' 'start hold stop' 'rearm rearm rearm';
+}
+[data-ui2] .ui2-control-floating .control-uix-steprow { margin: 0; }
+[data-ui2] .ui2-control-floating .control-console-panel { grid-area: cons; align-self: end; z-index: 2; }
+[data-ui2] .ui2-control-floating .control-console-body { max-height: 120px; overflow: auto; }
+/* Owner 11-22: the open console's top edge drags its height (double-click: back to 120 px max).
+   The handle is a 20 px target centred on the 8 px gap above the console, like the column edges;
+   the height never takes more than 55 % of the window, so the program view keeps its room. */
+[data-ui2] .ui2-control-floating .control-console-panel[data-console-sized] { height: auto; max-height: none; }
+[data-ui2] .ui2-control-floating .control-console-panel[data-console-sized] .control-console-body {
+  flex: 0 0 auto;
+  height: min(var(--ui2-console-body-h), 55vh);
+  max-height: min(var(--ui2-console-body-h), 55vh);
+}
+/* the handle shares the console's grid cell, lifted onto the gap above the panel */
+[data-ui2] .ui2-console-height-handle { display: none; }
+[data-ui2] .ui2-control-floating .ui2-control-centre > .ui2-control-contents > .ui2-console-height-handle {
+  display: block;
+  position: relative;
+  grid-area: cons;
+  /* Owner 11-23: on the gap right above the console, under the progress row that rides on it */
+  align-self: end;
+  z-index: 1;
+  height: var(--min-hit);
+  margin: 0 8px calc(var(--control-console-height, 0px) + var(--control-panel-gap) / 2 - var(--min-hit) / 2);
+  cursor: row-resize;
+  touch-action: none;
+  pointer-events: auto;
+}
+[data-ui2] .ui2-control-floating .ui2-control-centre .ui2-console-height-handle::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 2px;
+}
+[data-ui2] .ui2-console-height-handle:hover::before { background: color-mix(in srgb, var(--acc) 30%, transparent); }
+[data-ui2] .ui2-console-height-handle:focus-visible::before { background: var(--acc); }
+[data-ui2] .ui2-console-height-handle:focus-visible { outline: none; }
+/* Owner 11-09: the cube sits lower-left of the free canvas - just right of the
+   left card column (never in the corner the cards expand into) and above the
+   Console/Run row. Its anchors follow the left edge drag and the bottom row height. */
+[data-ui2] .ui2-control-floating .ui2-control-preview-cube {
+  left: calc(var(--ui2c-left) + 2 * var(--control-panel-gap));
+  top: auto;
+  bottom: calc(var(--control-progress-height, 48px) + var(--control-below-cube-height, 0px) + 3 * var(--control-panel-gap));
+}
+/* Display furniture has one scroll boundary in the free canvas area. Wrapping
+   or opening stock details never lets it reach a side card, listing or Run. */
+[data-ui2] .ui2-control-floating .ui2-control-display {
+  --control-display-height: var(--hc-target);
+  position: absolute; z-index: 6;
+  left: calc(var(--ui2c-left) + 2 * var(--control-panel-gap));
+  right: calc(var(--ui2c-right) + var(--ui2c-gcode) + 3 * var(--control-panel-gap));
+  top: var(--control-panel-gap);
+  bottom: calc(var(--control-progress-height, 48px) + max(var(--control-run-height, 0px), var(--control-console-height, 0px)) + 3 * var(--control-panel-gap));
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content;
+  align-content: start; align-items: start; gap: var(--control-panel-gap);
+  overflow: auto; scrollbar-width: thin; pointer-events: none;
+}
+[data-ui2] .ui2-control-floating .ui2-control-layer-row {
+  position: static; max-width: none; grid-column: 1; grid-row: 1;
+  gap: var(--control-panel-gap); align-items: flex-start; pointer-events: auto;
+}
+[data-ui2] .ui2-control-floating .ui2-control-layer-row > :is(.ui2-control-layer-chip, .ui2-control-grid-frame, .control-load-menu-anchor, .control-intended-stock-card) {
+  box-sizing: border-box; height: var(--control-display-height); min-width: 0; max-width: 100%;
+}
+/* Empty preview instructions share the display's flow and 8 px gaps. They
+   must not paint beneath its chips, cube, camera controls or side panels. */
+[data-ui2] .ui2-control-floating .ui2-control-display > .control-preview-empty {
+  position: static; inset: auto; height: auto; margin: 0; padding: var(--sp4);
+  flex: 0 0 auto; min-width: 0; overflow-wrap: anywhere;
+}
+[data-ui2] .ui2-control-floating .ui2-control-preview-rail {
+  position: static; grid-column: 2; grid-row: 1 / span 3; justify-self: end; max-height: none; pointer-events: auto;
+}
+[data-ui2] .ui2-control-floating .ui2-control-preview-notes {
+  left: var(--control-panel-gap);
+  top: auto; bottom: calc(var(--control-progress-height, 48px) + 2 * var(--control-panel-gap));
+  max-width: var(--ui2c-left); gap: var(--control-panel-gap);
+}
+/* Reserve space only for travel/machine advisories when present. Stock now
+   belongs to the display row, outside the card columns. */
+[data-ui2] .ui2-control-floating .control-col-left {
+  margin-bottom: calc(var(--control-progress-height, 48px) + var(--control-notes-height, 0px) + 2 * var(--control-panel-gap));
+}
+[data-ui2] .ui2-control-floating:not([data-preview-notes]) .control-col-left {
+  margin-bottom: 0;
+}
+/* overflow: clip preserves the rounded card without creating a scroll ancestor
+   between each header and the column. The active card keeps its heading in view. */
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll .ui2-control-module { overflow: clip; }
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll .ui2-control-module > .panel { overflow: visible; }
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll .ui2-control-module > .panel > .panel-header {
+  position: sticky; top: 0; z-index: 3;
+}
+[data-ui2] .ui2-control-floating .panel-header .control-version.control-jog-readout { white-space: nowrap; }
+[data-ui2] .ui2-control-floating:not([data-ui2-width='compact'], [data-ui2-short='true']) [data-module='jog'] .panel-header {
+  min-height: calc(var(--hc-target) + 4px);
+}
+/* Keep full-seam resizing in the gaps, beneath scrollbars and panel controls. */
+[data-ui2] .ui2-control-floating > .ui2-control-width-handle { z-index: 1; }
+[data-ui2] .ui2-control-floating > .ui2-control-width-handle[data-handle='left'] { left: calc(var(--ui2c-left) - 6px); }
+[data-ui2] .ui2-control-floating > .ui2-control-width-handle[data-handle='right'] { right: calc(var(--ui2c-right) - 6px); }
+[data-ui2] .ui2-control-floating .ui2-control-width-handle[data-handle='gcode'] {
+  right: calc(var(--ui2c-right) + var(--ui2c-gcode) + var(--control-panel-gap) - 6px);
+  top: 0; bottom: 48px;
+}
+/* Small windows retain the listing drawer and mounted right-card tabs. Run
+   remains independent of their scrolling/folding. */
+[data-ui2] .ui2-control .ui2-control-floating[data-gcode-drawer='true'] .ui2-control-centre {
+  grid-template: 'scene scene' minmax(0, 1fr)
+    'run run' auto 'trans trans' auto / minmax(0, 1fr) auto;
+}
+[data-ui2] .ui2-control-floating[data-gcode-drawer='true'] { --ui2c-gcode: 0px !important; }
+[data-ui2] .ui2-control-floating .ui2-control-gcode-toggle {
+  position: absolute; z-index: 3; right: calc(var(--ui2c-right) + 2 * var(--control-panel-gap));
+  top: calc(var(--control-load-height, 48px) + var(--control-panel-gap)); margin: 0;
+}
+[data-ui2] .ui2-control-floating[data-gcode-drawer='true'] .ui2-control-run-section { width: 100%; }
+[data-ui2] .ui2-control-floating[data-gcode-open='true'] .ui2-control-centre .control-program-main .control-program-listing-area {
+  position: absolute; grid-area: auto; top: calc(24px + var(--control-panel-gap));
+  right: calc(var(--ui2c-right) + var(--control-panel-gap));
+  bottom: calc(var(--control-progress-height, 48px) + var(--control-run-height, 0px) + 2 * var(--control-panel-gap));
+  width: min(320px, calc(100% - var(--ui2c-left) - var(--ui2c-right) - 140px)); z-index: 3;
+}
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .ui2-control-preview-rail { display: flex; }
+[data-ui2] .ui2-control-floating .ui2-control-centre-extra { z-index: 2; }
+[data-ui2] .ui2-control-floating .ui2-control-module > .panel > :is(.panel-header, .panel-body) { flex-shrink: 0; }
+
+/* Load/restart diagnostics flow below the top row, clear of the rail. */
+[data-ui2] .ui2-control-floating .ui2-control-display > .control-connect-error {
+  grid-column: 1; pointer-events: auto; margin: 0;
+}
+
+[data-ui2] .ui2-control-floating .ui2-control-centre :is(
+  .control-program-source, .control-program-details, .control-connect-error, .control-gcode-list, .control-transport,
+  .control-console-panel, .ui2-control-run-section, .ui2-control-width-handle,
+  .ui2-control-gcode-toggle, .ui2-control-centre-extra, .control-preview-stage
+) { pointer-events: auto; }
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .ui2-control-display {
+  --control-display-height: 24px;
+  right: calc(var(--ui2c-right) + 64px + 3 * var(--control-panel-gap));
+}
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .ui2-control-preview-rail {
+  flex-direction: column;
+}
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .control-preview-view-divider { display: none; }
+
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll .control-console-panel {
+  flex: 0 0 auto; margin: 0; border: 1px solid var(--b1); border-radius: var(--r-lg);
+  box-shadow: 0 3px 12px #0005;
+}
+/* A log update may scroll the expanded console. Its folded summary must keep
+   the title, Clear and chevron in view, including in the compact left stack. */
+[data-ui2] .ui2-control-floating .control-console-collapsed .control-console-body { overflow: clip; }
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll .control-console-panel {
+  align-self: stretch; width: 100%; min-width: 0;
+}
+[data-ui2] .ui2-control-floating .ui2-control-gcode-toggle { grid-area: auto; }
+/* The compact listing button has its own column, clear of the top row and rail. */
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .ui2-control-gcode-toggle { top: 0; width: 64px; }
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .ui2-control-gcode-toggle > button { width: 100%; }
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll .control-console-collapsed .control-console-line { overflow: hidden; }
+[data-ui2] .ui2-control-floating .ui2-control-col-scroll .control-console-collapsed .control-console-time { display: none; }
+
+/* Owner MC 2026-11-08: intended stock belongs to the display row. Its facts
+   expand in flow, so neither the summary nor its details can cover a card. */
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card {
+  position: relative; inset: auto; transform: none; margin: 0;
+  min-width: 0; max-width: 100%; font: inherit; color: var(--tx2);
+}
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-overlay-head {
+  padding: 0 .45em; height: calc(var(--control-display-height) - 2px); gap: var(--sp4); flex: 0 0 auto;
+}
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-intended-stock-line {
+  min-height: 0; padding: 0; font: inherit; white-space: nowrap;
+}
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-intended-stock-popover {
+  position: static; order: 1; width: auto; max-width: 100%; box-shadow: none;
+  overflow-wrap: anywhere;
+}
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card[data-expanded='true'] { height: auto; }
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card :is(.help-link, .control-intended-stock-eye) {
+  height: calc(var(--control-display-height) - 2px); min-height: 0; padding: 0; flex-shrink: 0;
+}
+
+/* The top row has the same 8 px rhythm as the panels. Action groups keep
+   their existing handlers and wrap only when their contents no longer fit. */
+[data-ui2] .ui2-control-floating .control-program-actions,
+[data-ui2] .ui2-control-floating .control-runfrom-inline,
+[data-ui2] .ui2-control-floating .ui2-bar-more,
+[data-ui2] .ui2-control-floating .ui2-bar-more-items { gap: var(--control-panel-gap); }
+[data-ui2] .ui2-control-floating .control-program-actions { justify-content: flex-end; }
+[data-ui2] .ui2-control-floating .control-load-menu-btn { height: 100%; }
+[data-ui2] .ui2-control-floating .control-program-source :is(.control-program-name, .control-program-context) {
+  flex: 1 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+/* The small display scrolls above the lower-left cube as well as Run. */
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .ui2-control-display {
+  bottom: calc(var(--control-progress-height, 48px) + var(--control-run-height, 0px) + var(--control-cube-height, 144px) + 4 * var(--control-panel-gap));
+}
+
+[data-ui2] .ui2-control-floating .control-program-details {
+  display: flex; grid-column: 1; grid-row: 2; min-width: 0; max-width: 100%;
+  align-items: flex-start; gap: var(--control-panel-gap); pointer-events: auto;
+}
+[data-ui2] .ui2-control-floating .control-program-details .control-program-actions { flex-shrink: 0; max-width: 100%; }
+
+[data-ui2] .ui2-control-floating[data-ui2-width='compact'] .control-program-details { flex-wrap: wrap; }
+
+/* Owner 2026-11-10: the camera rail shares Load's top edge. Separate grid
+   columns reserve its width so the top-row controls cannot paint underneath it. */
+[data-ui2] .ui2-control-floating .ui2-control-layer-row > .control-program-actions {
+  margin-left: auto; align-self: flex-start;
+}
+[data-ui2] .ui2-control-floating .ui2-control-display > .control-preview-empty { grid-column: 1; }
+/* Let the stock summary yield width before the loaded actions wrap. Its
+   help, eye and expandable facts remain available at every panel width. */
+[data-ui2] .ui2-control-floating:not([data-ui2-width='compact']) .ui2-control-layer-row > .control-intended-stock-card {
+  flex: 1 1 0;
+}
+[data-ui2] .ui2-control-floating .ui2-control-layer-row > :is(.control-load-menu-anchor, .ui2-control-grid-frame, .control-program-actions) {
+  flex-shrink: 0;
+}
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-overlay-head { min-width: 0; }
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-intended-stock-line {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+[data-ui2] .ui2-control-floating .ui2-control-layer-row .modal-btn { padding-inline: var(--sp4); }
+[data-ui2] .ui2-control-floating .ui2-control-layer-row .control-runfrom-input { width: 56px; }
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-intended-stock-line { display: flex; align-items: center; }
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-intended-stock-label {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre;
+}
+[data-ui2] .ui2-control-layer-row > .control-intended-stock-card .control-intended-stock-badge { flex-shrink: 0; }
+
+/* Owner 2026-11-09 9:01 AM CT: Show mirrors the cube at the inside canvas
+   corner. Its right/bottom anchors keep the upward list left of listing/Run
+   and above Console, including when those panels change height. */
+[data-ui2] .ui2-control-floating .control-preview-wrap > .kit-showcard {
+  right: calc(var(--ui2c-right) + var(--ui2c-gcode) + 3 * var(--control-panel-gap));
+  bottom: calc(var(--control-progress-height, 48px) + var(--control-below-cube-height, 0px) + 3 * var(--control-panel-gap));
+}
+[data-ui2] .ui2-control-floating[data-gcode-drawer='true'] .control-preview-wrap > .kit-showcard {
+  right: calc(var(--ui2c-right) + 2 * var(--control-panel-gap));
+}
+/* Keep the unavailable-stock reason inside Show's scroll boundary so the
+   last option's hover/focus explanation is not clipped below the options. */
+[data-ui2] .ui2-control-floating [data-row='intendedStock'] .kit-reason {
+  top: auto; bottom: calc(100% + var(--sp2)); max-width: 200px;
+}
+
+/* Owner 2026-11-10: the connected left stack must fit the machine window.
+   Use the existing short-height tier; keep card gaps, type and controls intact. */
+[data-ui2] .ui2-control-floating[data-ui2-short='true'] .control-col-left .panel-header {
+  height: auto; min-height: calc(var(--h-ctl) + var(--sp1)); padding-block: 0;
+}
+[data-ui2] .ui2-control-floating[data-ui2-short='true'] .control-col-left .panel-body {
+  padding-block: 4px;
+}
+[data-ui2] .ui2-control-floating[data-ui2-short='true'] .control-col-left .control-connection-body,
+[data-ui2] .ui2-control-floating[data-ui2-short='true'] .control-col-left .control-machine-status-row { gap: 4px; }
+/* Owner 2026-11-10: fit the machine window without moving or hiding controls.
+   The larger desk layouts keep their existing dimensions. */
+@media (max-width: 1599px) and (max-height: 700px) {
+  /* A popup must escape the display's scroll box and paint over the scene. */
+  [data-ui2] .ui2-control-floating .ui2-control-display[data-load-menu] {
+    overflow: visible;
+  }
+  /* Eight camera actions share two rows in the same upper-right anchor.
+     A vertical rail is taller than the free display above Run on short screens. */
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'] .ui2-control-preview-rail {
+    display: grid; grid-template-columns: repeat(4, max-content);
+    width: max-content; max-width: 100%;
+  }
+  /* Expanded messages need width after the timestamp. Widen their existing
+     column and use the height left by the cards, with only log history scrolling. */
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'][data-console-expanded] {
+    --ui2c-left: clamp(320px, 32vw, 360px) !important;
+  }
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'][data-console-expanded] .control-col-left .ui2-control-col-scroll {
+    gap: 4px;
+  }
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'][data-console-expanded] [data-module='position'] .control-dro-header-meta {
+    order: 0; flex-basis: auto;
+  }
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'] .control-col-left .control-console-panel:not(.control-console-collapsed) {
+    flex: 1 1 0; height: 0; min-height: 0; max-height: none;
+  }
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'] .control-col-left .control-console-panel:not(.control-console-collapsed) .control-console-body {
+    min-height: 0; max-height: none;
+  }
+  /* Keep metadata above each message so timestamp/font/scrollbar widths
+     cannot squeeze the message to a few words. History alone owns scrolling. */
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'] .control-col-left .control-console-panel:not(.control-console-collapsed) .control-console-line {
+    display: grid; grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0 4px; flex-shrink: 0;
+  }
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'] .control-col-left .control-console-panel:not(.control-console-collapsed) .control-console-text {
+    grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere;
+  }
+  [data-ui2] .ui2-control-floating[data-ui2-width='compact'] .control-col-left .control-console-panel > :is(.panel-header, .control-mdi-row) {
+    flex-shrink: 0;
+  }
+}
+
+/* Owner 2026-11-21: keep the agreed centered tool-change action card.
+   Paint above the display's layer row (6) and camera rail (4). */
+[data-ui2] .ui2-control-floating .ui2-control-display > .control-toolchange-banner {
+  position: absolute; left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%);
+  box-sizing: border-box; width: max-content; min-width: min(320px, 90%); max-width: min(460px, 92%);
+  margin: 0; padding: var(--sp4); gap: var(--sp2); pointer-events: auto; text-align: left;
+  display: flex; flex-direction: column; align-items: stretch; z-index: 7;
+}
+[data-ui2] .ui2-control-floating .ui2-control-display > .control-toolchange-banner .control-tc-header {
+  justify-content: space-between; align-items: center;
+}
+[data-ui2] .ui2-control-floating .ui2-control-display > .control-toolchange-banner :is(.control-tc-actions, .control-runfrom-actions) {
+  display: flex; gap: var(--sp2); justify-content: flex-end; align-items: center; flex-wrap: wrap;
+}
+[data-ui2] .ui2-control-floating [data-testid="control-toolchange-card"] .control-tc-title { white-space: nowrap; }
+[data-ui2] .ui2-control-floating [data-testid="control-toolchange-card"] .control-tc-actions { flex-wrap: wrap; }
+
+/* Control layout restore round 3b (Owner 11-18, his alpha.3.3 picture): the progress is one slim row
+   directly under the view and on top of the Console, as wide as the Console: a long, thick bar and
+   one plain state at its right end ("no program", "ready", "move 143 / 985", "done"). No row of its
+   own across the bottom; Park + clamp and Fit trace stay in Macros (round 2). The long count, time,
+   clock and operation list stay in the DOM (their tests) but are not drawn. */
+[data-ui2] .ui2-control .ui2-control-floating .ui2-control-centre {
+  grid-template:
+    'scene list' minmax(0, 1fr)
+    'cons run' auto
+    / minmax(0, 1fr) var(--ui2c-gcode);
+}
+[data-ui2] .ui2-control .ui2-control-floating[data-gcode-drawer='true'] .ui2-control-centre {
+  grid-template: 'scene scene' minmax(0, 1fr) 'run run' auto / minmax(0, 1fr) auto;
+}
+/* Owner 11-23 (his picture at the machine): the program list reaches down to one panel gap above the
+   Run section, whatever the console/progress stack beside it holds. The list spans both rows and
+   gives back the measured Run height plus one gap, so no empty band opens above Run. */
+[data-ui2] .ui2-control .ui2-control-floating:not([data-gcode-drawer='true']) .ui2-control-centre .control-program-listing-area {
+  grid-area: 1 / 2 / 3 / 3; align-self: stretch;
+  margin-bottom: calc(var(--control-run-height, 0px) + var(--control-panel-gap));
+}
+[data-ui2] .ui2-control-floating .control-transport {
+  grid-area: cons; align-self: end; min-width: 0;
+  margin-bottom: calc(var(--control-console-height, 0px) + var(--control-panel-gap));
+  min-height: 0; height: var(--hc-target-desk); box-sizing: border-box; padding: 0 10px; gap: 10px;
+}
+[data-ui2] .ui2-control-floating[data-gcode-drawer='true'] .control-transport { grid-area: run; align-self: start; margin-bottom: 0; }
+[data-ui2] .ui2-control-floating .control-transport .control-progress { flex-wrap: nowrap; row-gap: 0; gap: 12px; }
+[data-ui2] .ui2-control-floating .control-transport .control-progress-bar {
+  flex: 1 1 auto; min-width: 80px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--ctl);
+}
+[data-ui2] .ui2-control-floating .control-transport .control-progress-fill { height: 100%; border-radius: 5px; }
+[data-ui2] .ui2-control-floating .control-transport .control-progress-state {
+  flex: 0 0 auto; color: var(--tx2); font-family: var(--mono); white-space: nowrap;
+}
+[data-ui2] .ui2-control-floating .control-transport :is(
+  .control-operation, .control-progress-text, .control-run-clock, [data-testid="control-run-clock"], .control-operation-list
+) { display: none; }
+/* Owner 11-18 (3b approved): the one addition, time left, after the move count. */
+[data-ui2] .ui2-control-floating .control-transport .control-run-left {
+  flex: 0 0 auto; color: var(--tx2); font-family: var(--mono); white-space: nowrap;
+}
+[data-ui2] .ui2-control-floating .control-transport .control-progress-state:has(+ .control-run-left:not([hidden]))::after { content: ' \00b7'; }

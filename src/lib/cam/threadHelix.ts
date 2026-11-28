@@ -149,6 +149,31 @@ export function threadEdgeFeed(
   return feed * centreRadius / edgeRadius
 }
 
+/** WO-3354: the smallest automatic top overrun, mm (fine pitches still get half a millimetre
+ *  of Z-error margin). */
+export const THREAD_TOP_OVERRUN_MIN_MM = 0.5
+
+/**
+ * WO-3354 (the owner, 2026-11-01: "the helix should continue some degree past to ensure the
+ * thread fully forms without a burr and to account for any machine error in Z"). The tool's
+ * Z is its TIP and the lowest tooth spans tip .. tip + pitch (toolProfile.ts buildThread,
+ * single-point and multi-form alike), so with the tip at the thread top that tooth only just
+ * clears the face; the overrun is margin past that for Z-zero and facing error. A finite
+ * `topOverrun` >= 0 is the operator's own (0 = end at the thread top); anything else is the
+ * automatic max(1 x pitch, 0.5 mm) - one extra turn for most threads.
+ */
+export function threadTopOverrun(pitch: number, topOverrun?: number): number {
+  if (typeof topOverrun === 'number' && Number.isFinite(topOverrun) && topOverrun >= 0) return topOverrun
+  return Math.max(pitch, THREAD_TOP_OVERRUN_MIN_MM)
+}
+
+/** WO-3354: the Z the helix reaches above the thread top - `overrun` past it, but never above
+ *  the Feed or Retract height (the WO-3080 climb to the Feed plane never comes back), and
+ *  never below the thread top itself. Overrun 0 returns `topZ` exactly. */
+export function threadHelixTopZ(topZ: number, overrun: number, feedZ: number, retractZ: number): number {
+  return Math.max(topZ, Math.min(topZ + overrun, feedZ, retractZ))
+}
+
 export interface ThreadHelixSpec {
   cx: number; cy: number;      // orbit center (hole center) XY
   radius: number;              // orbit radius of the tool CENTER (> 0)
@@ -331,9 +356,11 @@ export interface LeadArcSpec {
  * sweep is exactly PI radians, with direction chosen so the tangent at Q matches
  * the orbit tangent t = dir*(-sin angle, cos angle).
  *
- * Emission:
- *  - 'lead_in':  O .. (just before Q); the helix re-emits Q as its first point.
- *  - 'lead_out': (just after Q) .. O; the helix already emitted Q=E as its last.
+ * Emission (spec F4, AR5): ONE true half-circle arc move, never chords. The cutter is already
+ * at the arc's start (O for a lead-in, Q for a lead-out), so only the arc is returned:
+ *  - 'lead_in':  an arc O -> Q in the orbit sense `dir`.
+ *  - 'lead_out': an arc Q -> O, the same half-circle run backwards (sense -dir).
+ * A lead whose chord is under HELIX_ARC_MIN_CHORD_MM is one straight feed.
  */
 export function generateLeadArc(spec: LeadArcSpec): ToolpathMove[] {
   const { cx, cy, radius, angle, dir, z, feed, kindRole } = spec
@@ -342,47 +369,16 @@ export function generateLeadArc(spec: LeadArcSpec): ToolpathMove[] {
   const rho = radius / 2
   const ux = Math.cos(angle)
   const uy = Math.sin(angle)
-  // Arc center C = O + (radius/2)*u.
+  // Arc center C = O + (radius/2)*u; Q = O + radius*u. O sits at beta = angle + PI, Q at beta = angle.
   const ccx = cx + rho * ux
   const ccy = cy + rho * uy
-
-  // Q's coords, assigned literally (no float drift) for clamping the endpoint.
   const qx = cx + radius * ux
   const qy = cy + radius * uy
 
-  // O sits at beta = angle + PI, Q at beta = angle. Direction set so the tangent
-  // AT Q matches the orbit tangent t = dir*(-sin angle, cos angle).
-  const betaStart = dir === 1 ? angle - Math.PI : angle + Math.PI
-  const step = dir === 1 ? HELIX_FI_STEP : -HELIX_FI_STEP
-
-  // Build the full ordered point list O .. Q INCLUSIVE.
-  const ptsOToQ: ToolpathMove[] = []
-  // First point is exactly O.
-  ptsOToQ.push({ type: 'feed', x: cx, y: cy, z, feed, role: kindRole })
-
-  // Step from betaStart toward beta = angle. The total sweep is exactly PI; stop
-  // just before overshooting `angle`, then emit Q exactly.
-  let beta = betaStart + step
-  // Number of intermediate steps before reaching `angle` (sweep magnitude PI).
-  while (Math.abs(beta - angle) > 1e-9 && (angle - beta) * step > 1e-9) {
-    ptsOToQ.push({
-      type: 'feed',
-      x: ccx + rho * Math.cos(beta),
-      y: ccy + rho * Math.sin(beta),
-      z,
-      feed,
-      role: kindRole,
-    })
-    beta += step
-  }
-  // Final point is exactly Q (clamped).
-  ptsOToQ.push({ type: 'feed', x: qx, y: qy, z, feed, role: kindRole })
-
-  if (kindRole === 'lead_in') {
-    // O .. just-before-Q (helix emits Q as its first point).
-    return ptsOToQ.slice(0, ptsOToQ.length - 1)
-  }
-  // lead_out: reverse(ptsOToQ) with the FIRST element (Q) dropped -> just-after-Q .. O.
-  const reversed = [...ptsOToQ].reverse()
-  return reversed.slice(1)
+  const leadIn = kindRole === 'lead_in'
+  const end = leadIn ? { x: qx, y: qy } : { x: cx, y: cy }
+  if (radius < HELIX_ARC_MIN_CHORD_MM) return [{ type: 'feed', ...end, z, feed, role: kindRole }]
+  // O -> Q runs in the orbit sense so the tangent at Q matches the orbit; Q -> O is that arc reversed.
+  const ccw = leadIn ? dir === 1 : dir !== 1
+  return [{ type: ccw ? 'arc_ccw' : 'arc_cw', ...end, z, cx: ccx, cy: ccy, feed, role: kindRole }]
 }

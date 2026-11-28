@@ -9,8 +9,10 @@ const probeText = textFor('probing-screens')
 // the flip-aware second-side zero (WO-289), and confirmation before any work
 // offset write.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { activeToolFromLibrary, faceAngleFromTouches, useProbingSession, useProbingSessionRef, useProbingSessionState } from '../../lib/machine/probingSession'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { STACK_BELOW_WINDOW } from '../../ui2/control/layout'
+import { activeToolFromLibrary, faceAngleFromTouches, setProbeScreenValue, useProbingSession, useProbingSessionRef, useProbingSessionState } from '../../lib/machine/probingSession'
+import { useProbeScreenConfig } from './useProbeScreenConfig'
 export { activeToolFromLibrary, __resetProbingSessionForTest } from '../../lib/machine/probingSession'
 import { controlMachine, useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
@@ -414,7 +416,43 @@ function publishProbeRunStopped(): void {
 useProbingSession.subscribe(publishProbeRunStopped)
 useCamStore.subscribe(publishProbeRunStopped)
 
+/** Small screens (Owner 11-11: only if required to avoid scroll bars): on a short window, true while the column would
+ *  scroll with Position open. Measured: the column's need with Position open is remembered when it
+ *  overflows, and Position opens again only once the column is that tall (no flicker). */
+function useFoldWhenScrolling(ref: RefObject<HTMLElement | null>, operatorChose: boolean): boolean {
+  const [need, setNeed] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const col = ref.current
+    if (operatorChose || !col || typeof ResizeObserver === 'undefined') return
+    let frame = 0
+    const measure = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        // the Control layout's short-window line: Owner's 1680 x 979 and taller are untouched
+        if (window.innerHeight >= STACK_BELOW_WINDOW) { if (need !== null) setNeed(null); return }
+        if (need === null && col.scrollHeight > col.clientHeight + 0.5) setNeed(col.scrollHeight)
+        else if (need !== null && col.clientHeight + 0.5 >= need) setNeed(null)
+      })
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(col)
+    for (const child of col.children) observer.observe(child)
+    measure()
+    return () => { cancelAnimationFrame(frame); observer.disconnect() }
+  }, [ref, operatorChose, need])
+  return need !== null
+}
+
 export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } = {}) {
+  // Small screens: Position folds to its one-line readout only while the column would otherwise
+  // scroll, until the operator opens or folds it here; otherwise the saved collapse is untouched.
+  const leftRef = useRef<HTMLDivElement>(null)
+  const [positionFolded, setPositionFolded] = useState<boolean | null>(null)
+  const autoFolded = useFoldWhenScrolling(leftRef, positionFolded !== null)
+  const crowded = positionFolded === null && autoFolded
+  const positionFold = crowded || positionFolded !== null
+    ? { folded: positionFolded ?? true, onToggle: () => setPositionFolded(!(positionFolded ?? true)) }
+    : undefined
   useText('probing-screens')
   const probeActive = useSyncExternalStore(subscribeProbeCycleActive, isProbeCycleActive, () => false)
   const probePaused = useSyncExternalStore(subscribeProbeCycleActive, isProbeCyclePaused, () => false)
@@ -429,18 +467,22 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
   const stocks = useCamStore((s) => s.project.stocks)
   const activeSetupId = useCamStore((s) => s.project.activeSetupId)
   const toolLibrary = useCamStore((s) => s.toolLibrary)
-  const probeOverride = useMachineToolTable((s) => s.byMachine[machineId]?.probe)
-  const probeCfg = useMemo(
+  // rc1 (S13): every probing route reads the ONE record (Definition > Probing, the Tools tab's
+  // overrides, the active pad) off the Control machine, connected or not - never the tool-table
+  // cache, which can hold a value the record no longer states.
+  const probeOverride = useMemo(() => machineProbeOverride(machine), [machine])
+  const machineProbeCfg = useMemo(
     () => resolveProbeConfig(machine?.probing, probeOverride),
     [machine?.probing, probeOverride],
   )
-  // WO-2061: Z0 here runs the Tools screen's routine on the Tools screen's
-  // settings - the definition's probe override with its active pad
-  // (machineProbeOverride), one stored field seen through two screens.
-  const workZeroCfg = useMemo(
-    () => resolveProbeConfig(machine?.probing, machineProbeOverride(machine)),
-    [machine],
-  )
+  // G18 (owner 11-14 16:04Z): the machine holds the defaults; Maximum search, Clearance and
+  // Search overtravel set on this screen are what its probe actions run, and a screen edit never
+  // rewrites the machine. The pictures and every routine read this one config.
+  const probeCfg = useProbeScreenConfig(machineId, machineProbeCfg)
+  // WO-2061: Z0 here runs the Tools screen's routine on the Tools screen's settings - one value
+  // seen through two screens (the probing session's, over the definition's).
+  const workZeroCfg = probeCfg
+  const setScreenProbeValue = (field: 'maxTravel' | 'surfaceClearance' | 'overtravel', mm: number) => setProbeScreenValue(machineId, field, mm)
   const probePads = machine?.probePads ?? []
   const activeProbePadId = machine?.activeProbePadId ?? ''
   const probeStore = useMachineToolTable
@@ -484,8 +526,10 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
   const activeSurfaceMesh = useMachineControl((s) => s.surfaceMesh)
   // WO-304: the four machine facts an operator standing at THIS tab needs
   // without leaving it - see the envelopeStatus/safeMpos derivation below.
-  const mpos = useMachineControl((s) => s.mpos)
-  const wpos = useMachineControl((s) => s.wpos)
+  // Probe tracking consumes each native position, including intermediate
+  // touches between the Control page's deferred presentation frames.
+  const mpos = useSyncExternalStore(useMachineControl.subscribe, () => useMachineControl.getState().mpos)
+  const wpos = useSyncExternalStore(useMachineControl.subscribe, () => useMachineControl.getState().wpos)
   const homed = useMachineControl((s) => s.homed)
   const settings = useMachineControl((s) => s.settings)
   const units = useDisplayUnits()
@@ -737,9 +781,10 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
         settingsKnown: Object.keys(settings).length > 0
           || Boolean(motionEnvelope.x && motionEnvelope.y && motionEnvelope.z),
         homed,
-        noHomingSwitches: machine?.noHomingSwitches,
+        noHomingSwitches: machineHasNoHomeSwitches(machine),
       }),
-    [connected, settings, homed, machine?.noHomingSwitches, motionEnvelope],
+        // eslint-disable-next-line react-hooks/use-memo, react-hooks/exhaustive-deps -- the home-switch flag is a pure read of machine
+    [connected, settings, homed, machineHasNoHomeSwitches(machine), motionEnvelope],
   )
   const safeMpos = safeMachinePosition(envelopeStatus, mpos)
 
@@ -898,6 +943,7 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
   const canEdit = !busy
   // WO-2008: the Run button says why it is grey - the machine's state first
   // (a tool-change hold is Hold), then the routine's own plan, then the tick.
+  const setterNeedsTool = workKind === 'toolZ' && activeTool === null
   const runGuidedPlanBlocked = workKind === 'zSurface'
     ? !surfaceMeshPlan.ok || !safeMpos || Boolean(surfaceMeshEnvelopeError)
     : !guidedPlan.ok && !zRoutine
@@ -911,7 +957,9 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
           ? probeText('probingPanel81')
           : machineState !== 'idle'
             ? probeText('probingPanel82', { value1: String(machineState) })
-            : runGuidedPlanBlocked
+            : setterNeedsTool
+              ? probeText('toolsProbePanel119')
+              : runGuidedPlanBlocked
               ? (workKind === 'zSurface'
                 // The envelope's own cause when there is no safe position
                 // (WO-1045 / WO-988: unread settings, not homed, no datum).
@@ -1202,7 +1250,7 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
           measured = error instanceof Error ? ` ${error.message}` : ''
         }
       }
-      setWorkStatus({ kind: result.ok ? 'ok' : 'error', text: result.message + measured }, result.stopped === true)
+      setWorkStatus({ kind: result.ok ? 'ok' : 'error', text: result.message + measured }, result.stopped === true || result.consoleReported === true)
       // WO-2166 (Operator 09-28): a repeat calibration that disagrees with the
       // tool's current radii says by how much - one console line, nothing else.
       const across = useProbingSession.getState().values.calibrationAcross as Partial<Record<WorkTouchKey, number>> | undefined
@@ -1596,7 +1644,7 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
     ? probePaused || machineState === 'hold' ? 'paused' : 'running'
     : runEnd ?? 'idle'
   const startProbing = async () => {
-    if (busy) return
+    if (busy || setterNeedsTool) return
     const at = { ...(getMachineController().status().machinePos ?? mpos ?? { x: 0, y: 0, z: 0 }) }
     const workAtStart = useMachineControl.getState().wpos
     const resultsBefore = useProbingSession.getState().values
@@ -1713,13 +1761,14 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
   }
   const shownIndex = Math.min(shownStep, Math.max(0, scene.steps.length - 1))
   const shownSceneStep = scene.steps[runState === 'running' || runState === 'paused' ? Math.min(live?.step ?? 0, scene.steps.length - 1) : shownIndex]
-  const startBlocked = !canAct || runGuidedPlanBlocked
+  const startBlocked = !canAct || setterNeedsTool || runGuidedPlanBlocked
   const estopGate = authorize('estop', { connected })
   const stopGate = authorize('stopReset', { connected })
   const sensingText = (s: ProbeSensing) => (s === 'plate' ? probeText('probingPanel140', { value1: String(fmtMachineLength(probeCfg.padThickness, units)), value2: String(unitLabel(units)) }) : probeText('probingPanel141'))
-  const row = (label: string, control: ReactNode, testId?: string, source?: string) => (
+  // labelId: the row's words name its control (a select's hover tip and accessible name)
+  const row = (label: string, control: ReactNode, testId?: string, source?: string, labelId?: string) => (
     <div className="pbn-setup-row" data-testid={testId} key={testId ?? label}>
-      <span data-tooltip={source}>{label}</span>
+      <span id={labelId} data-tooltip={source}>{label}</span>
       {control}
     </div>
   )
@@ -1865,9 +1914,11 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
 
   return (
     <div className="pbn-screen" data-testid="control-probing-panel">
-      <div className="pbn-col pbn-col-left control-col-scroll" data-testid="control-probing-left">
+      <div ref={leftRef} className="pbn-col pbn-col-left control-col-scroll" data-testid="control-probing-left">
         {/* Main's own Position panel (WO-2062 extraction); WORK stays live before homing here. */}
-        <PositionPanel workLiveRegardlessOfHoming />
+        {/* Small screens (Owner 11-11): Position shows its one-line readout only when the routine
+            and its setup would otherwise scroll; its chevron opens it. */}
+        <PositionPanel workLiveRegardlessOfHoming fold={positionFold} />
         <section className="panel control-panel" data-testid="control-probe-routine-bar">
           <div className="panel-header">
             <span className="panel-title">{probeText('probingPanel176')}</span>
@@ -1875,12 +1926,14 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
           </div>
           <div className="panel-body">
             <div className="pbn-routines" aria-label={probeText('probingPanel177')}>
-              {ROUTINE_OPTIONS.map(({ kind, label }) => (
+              {ROUTINE_OPTIONS.map(({ kind, label, short }) => (
                 <button
                   key={kind}
                   type="button"
                   className={`pbn-routine control-probe-routine-tile ${workKind === kind ? 'control-chip-active' : ''}`}
                   data-testid={`control-work-probe-routine-${kind}`}
+                  // its hover says what the routine finds, not its own name again (Owner 11-11)
+                  data-tooltip={`${label}: ${short}`}
                   disabled={busy}
                   onClick={() => {
                     setWorkKind(kind)
@@ -1921,7 +1974,7 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
             )}
             {secondSideBlocked && <div className="pbn-setup-note" data-testid="control-second-side-blocked">{secondSideBlocked}</div>}
             {workKind === 'edge' && row(probeText('probingPanel179'), (
-              <select className="mform-input" data-testid="control-work-probe-edge-face" value={faceValue} disabled={busy}
+              <select className="mform-input" aria-labelledby="pbn-label-edge-face" data-testid="control-work-probe-edge-face" value={faceValue} disabled={busy}
                 onChange={(event) => {
                   const face = asWorkProbeFace(event.target.value)
                   if (face === null) return
@@ -1934,7 +1987,7 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
                 <option value="Y+">{probeText('probingPanel185')}</option>
                 <option value="Y-">{probeText('probingPanel187')}</option>
               </select>
-            ))}
+            ), undefined, undefined, 'pbn-label-edge-face')}
             {(workKind === 'insideCorner' || workKind === 'outsideCorner') && row(probeText('probingPanel188'), (
               <select className="mform-input" data-testid="control-work-probe-corner" value={cornerValue} disabled={busy}
                 onChange={(event) => {
@@ -2009,17 +2062,17 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
                 WO-2266: Boss and Rect boss choose between the two. */}
             {sideRoutine && row(probeText('probingPanel212'), bossRoutine
               ? (
-                  <select className="mform-input" data-testid="control-work-probe-top" value={topSource} disabled={busy}
+                  <select className="mform-input" aria-labelledby="pbn-label-top" data-testid="control-work-probe-top" value={topSource} disabled={busy}
                     onChange={(event) => setBossTop(event.target.value as 'touch' | 'workZero')}>
                     <option value="touch">{probeText('probingPanel214')}</option>
                     <option value="workZero">{probeText('probingPanel216')}</option>
                   </select>
                 )
               : (
-                  <select className="mform-input" data-testid="control-work-probe-top" value={topSource} disabled={busy} onChange={() => {}}>
+                  <select className="mform-input" aria-labelledby="pbn-label-top" data-testid="control-work-probe-top" value={topSource} disabled={busy} onChange={() => {}}>
                     <option value={topSource}>{topSource === 'touch' ? probeText('probingPanel217') : probeText('probingPanel218')}</option>
                   </select>
-                ))}
+                ), undefined, undefined, 'pbn-label-top')}
             {/* WO-2108: how far that first touch searches down - the routines
                 that touch the top (not a hole's, whose top is work Z0). */}
             {topTouchRoutine && row(probeText('probingPanel219', { value1: String(unitLabel(units)) }), (
@@ -2048,21 +2101,23 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
               />
             ), 'control-work-probe-top-search')}
             {sensingRoutine && row(workKind === 'zSurface' ? probeText('probingPanel223') : workKind === 'workZero' ? probeText('probingPanel224') : probeText('probingPanel225'), (
-              <select className="mform-input" data-testid="control-work-probe-sensing" value={sensing} disabled={busy}
+              <select className="mform-input" aria-labelledby="pbn-label-sensing" data-testid="control-work-probe-sensing" value={sensing} disabled={busy}
                 onChange={(event) => setProbeSensing(machineId, sensingRoutine, event.target.value as ProbeSensing)}>
                 <option value="probe">{sensingText('probe')}</option>
                 <option value="plate">{sensingText('plate')}</option>
               </select>
-            ))}
+            ), undefined, undefined, 'pbn-label-sensing')}
             {sensingRoutine && workKind !== 'workZero' && sensing === 'plate' && row(probeText('probingPanel226', { value1: String(unitLabel(units)) }), dimCell(probeCfg.padThickness, 'control-work-probe-plate-thickness', (text) => commitNonNegativeDim(text, (mm) => {
               probeStore.getState().setProbeConfig(machineId, { padThickness: mm })
               saveToolRecord()
             })))}
             {sideRoutine && row(probeText('probingPanel227', { value1: String(unitLabel(units)) }), dimCell(depthBelowTopMm, 'control-work-probe-depth', (text) => commitPositiveDim(text, setDepthBelowTopMm)))}
-            {sideRoutine && row(probeText('probingPanel228', { value1: String(unitLabel(units)) }), dimCell(probeCfg.surfaceClearance, 'control-work-probe-face-distance', (text) => commitPositiveDim(text, (value) => {
-              probeStore.getState().setProbeConfig(machineId, { surfaceClearance: value })
-              saveToolRecord()
-            })))}
+            {sideRoutine && row(probeText('probingPanel228', { value1: String(unitLabel(units)) }), dimCell(probeCfg.surfaceClearance, 'control-work-probe-face-distance', (text) => commitPositiveDim(text, (value) => setScreenProbeValue('surfaceClearance', value))))}
+            {/* G18: how far each search may travel, and how far past the expected face - the
+                screen's own values, seeded from the machine definition. Z surface bounds each
+                point's search by its own Height change (WO-2064), and its column is full (WO-2270). */}
+            {workKind !== 'zSurface' && row(probeText('probingPanel268', { value1: String(unitLabel(units)) }), dimCell(probeCfg.maxTravel, 'control-work-probe-max-search', (text) => commitPositiveDim(text, (value) => setScreenProbeValue('maxTravel', value))), 'control-work-probe-max-search-row')}
+            {sideRoutine && row(probeText('probingPanel269', { value1: String(unitLabel(units)) }), dimCell(probeCfg.overtravel, 'control-work-probe-overtravel', (text) => commitPositiveDim(text, (value) => setScreenProbeValue('overtravel', value))), 'control-work-probe-overtravel-row')}
             {fromTopRoutine && row(probeText('probingPanel229', { value1: String(unitLabel(units)) }), dimCell(startDistanceMm, 'control-work-probe-start-within', (text) => commitPositiveDim(text, setStartDistanceMm)))}
             {sideRoutine && row(probeText('probingPanel230', { value1: String(activeTool !== null && tipRadiusSource && !tipRadiusSource.startsWith('the default') ? ` (T${activeTool})` : ''), value2: String(unitLabel(units)) }), (
               <NumCell
@@ -2095,11 +2150,11 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
               />
             ))}
             {sideRoutine && workKind !== 'angle' && !calibrating && row(probeText('probingPanel234'), (
-              <select className="mform-input" data-testid="control-work-probe-wcs" value={workWcs} disabled={busy}
+              <select className="mform-input" aria-labelledby="pbn-label-wcs" data-testid="control-work-probe-wcs" value={workWcs} disabled={busy}
                 onChange={(event) => setWorkWcs(event.target.value as WcsId)}>
                 {WCS_LIST.map((wcs) => <option key={wcs}>{wcs}</option>)}
               </select>
-            ))}
+            ), undefined, undefined, 'pbn-label-wcs')}
             {workKind === 'workZero' && probePads.length > 1 && row(probeText('probingPanel235'), (
               <select className="mform-input" data-testid="control-work-probe-z0-pad-select" value={activeProbePadId} disabled={!canEdit}
                 onChange={(event) => { probeStore.getState().selectProbePad(machineId, event.target.value); saveToolRecord() }}>
@@ -2115,10 +2170,7 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
               saveToolRecord()
               return true
             }))}
-            {workKind === 'workZero' && row(probeText('probingPanel239', { value1: String(unitLabel(units)) }), dimCell(workZeroCfg.surfaceClearance, 'control-work-probe-z0-clearance', (text) => commitPositiveDim(text, (value) => {
-              probeStore.getState().setProbeConfig(machineId, { surfaceClearance: value })
-              saveToolRecord()
-            })))}
+            {workKind === 'workZero' && row(probeText('probingPanel239', { value1: String(unitLabel(units)) }), dimCell(workZeroCfg.surfaceClearance, 'control-work-probe-z0-clearance', (text) => commitPositiveDim(text, (value) => setScreenProbeValue('surfaceClearance', value))))}
             {workKind === 'workZero' && row(probeText('probingPanel240'), <span data-testid="control-probing-target-wcs">{activeWcs ?? probeText('probingPanel241')}</span>)}
             {workKind === 'workZero' && <WorkZeroInUse machineId={machineId} wcs={activeWcs} />}
             {workKind === 'zSurface' && !surfaceMeshPlan.ok && <div className="pbn-setup-note" data-testid="control-surface-mesh-plan-error">{surfaceMeshPlan.reason}</div>}
@@ -2129,10 +2181,7 @@ export function ProbingPanel({ machineConsole }: { machineConsole?: ReactNode } 
               }))),
               row(probeText('probingPanel243', { value1: String(unitLabel(units)) }), dimCell(meshFadeMm, 'control-surface-mesh-fade', (text) => commitPositiveDim(text, setMeshFadeMm))),
               row(probeText('probingPanel244', { value1: String(unitLabel(units)) }), dimCell(meshHeightChangeMm, 'control-surface-mesh-height-change', (text) => commitNonNegativeDim(text, setMeshHeightChangeMm))),
-              row(probeText('probingPanel245', { value1: String(unitLabel(units)) }), dimCell(probeCfg.surfaceClearance, 'control-work-probe-face-distance', (text) => commitPositiveDim(text, (value) => {
-                probeStore.getState().setProbeConfig(machineId, { surfaceClearance: value })
-                saveToolRecord()
-              }))),
+              row(probeText('probingPanel245', { value1: String(unitLabel(units)) }), dimCell(probeCfg.surfaceClearance, 'control-work-probe-face-distance', (text) => commitPositiveDim(text, (value) => setScreenProbeValue('surfaceClearance', value)))),
               row(probeText('probingPanel246'), <NumCell shown={String(meshPointsX)} editable={canEdit} testId="control-surface-mesh-points-x" onCommit={(text) => commitMeshCount(text, setMeshPointsX)} />),
               row(probeText('probingPanel247'), <NumCell shown={String(meshPointsY)} editable={canEdit} testId="control-surface-mesh-points-y" onCommit={(text) => commitMeshCount(text, setMeshPointsY)} />),
               ...(['minX', 'maxX', 'minY', 'maxY'] as const).map((key) => row(

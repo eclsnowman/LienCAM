@@ -36,7 +36,7 @@
 // produce a wrong toolpath.
 
 import { ensureCCW, offsetPolygon, largestLoop, polyBBox, centroid, pointInPolygon } from '../../../lib/cam/geometry'
-import { offsetLoop } from '../../../lib/cam/face2d/clipperOffset'
+import { offsetLoop, type OffsetLoopOptions } from '../../../lib/cam/face2d/clipperOffset'
 // WO-1820: the rest boundary is a polygon DIFFERENCE, which face2d's own clipper
 // wrapper (clipperOffset.ts) deliberately does not expose - it is an offsetter
 // only. The adaptive engine's wrapper already owns the boolean ops on the same
@@ -780,14 +780,15 @@ type RegionNode = { rings: Pt[][]; children: RegionNode[] }
 // Build the offset tree from one outer loop. Iterative along each non-splitting
 // run (so recursion depth = number of splits, not ring count); `budget` caps the
 // total ring count across the whole tree.
-function buildRegionTree(loop: Pt[], step: number, minArea: number, budget: { n: number }): RegionNode {
+function buildRegionTree(loop: Pt[], step: number, minArea: number, budget: { n: number },
+  offsetOptions?: OffsetLoopOptions): RegionNode {
   const rings: Pt[][] = [ensureCCW([...loop]) as Pt[]]
   let current = rings[0]
   while (budget.n-- > 0) {
-    const inner = offsetLoop(current, -step, minArea).map(l => ensureCCW(l) as Pt[])
+    const inner = offsetLoop(current, -step, minArea, offsetOptions).map(l => ensureCCW(l) as Pt[])
     if (inner.length === 0) return { rings, children: [] }
     if (inner.length === 1) { rings.push(inner[0]); current = inner[0]; continue }
-    return { rings, children: inner.map(l => buildRegionTree(l, step, minArea, budget)) }
+    return { rings, children: inner.map(l => buildRegionTree(l, step, minArea, budget, offsetOptions)) }
   }
   return { rings, children: [] }
 }
@@ -1060,7 +1061,9 @@ function cutLevelOffset(
   climb: boolean, startAngle: number,
 ): void {
   const minArea = Math.PI * toolRadius * toolRadius * 0.05
-  const root = buildRegionTree(region, stepover, minArea, { n: 5000 })
+  // P1-60 (deliberate, tracked here so the oracle still compares every other byte): Face Offset
+  // rings snap shrunk corners to their corner, as production cutLevelOffset does.
+  const root = buildRegionTree(region, stepover, minArea, { n: 5000 }, { squareShrunkCorners: true })
   emitOffsetNode(moves, root, depth, feedRate, plungeRate, climb, startAngle,
     true, null, feedZ, retractZ, clearanceZ)
   // Lift after the last sub-region.

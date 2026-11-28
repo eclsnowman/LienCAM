@@ -20,6 +20,7 @@
 //      rest computation, not two runs that both happen to fail alike.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { standoffMm } from '../../kernel/linking/standoffs'
 
 import { BvhKernel } from '../../cam3d/kernel/bvhKernel'
 import type { PartMesh } from '../../cam3d/kernel/types'
@@ -104,8 +105,6 @@ function operation(
       rampLength: 10,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params,
   }, { setupId, geometryIds: [geometryId], stockId })
@@ -174,6 +173,13 @@ function cutLengthMm(moves: readonly ToolpathMove[] | undefined): number {
     const from = all[i - 1]
     const move = all[i]
     if (!isStockCuttingRole(effectiveMoveRole(move))) continue
+    // Architect ruling 2026-11-18 on PR #1301 (spec S1/L7): the last cleared-floor standoff
+    // of a fed landing is now the entry it lands on (lead_in), no longer a link, which removed
+    // a fed link that ended 0.053 mm in the stock on the tray Pencil. The motion and feed are
+    // the same as before, when this length did not count it; only that landing is set apart.
+    const landing = move.role === 'lead_in' && from.type === 'rapid' && from.x === move.x && from.y === move.y &&
+      from.z > move.z && from.z - move.z <= standoffMm('cleared_floor') + 1e-6
+    if (landing) continue
     total += Math.hypot(move.x - from.x, move.y - from.y, move.z - from.z)
   }
   return total
@@ -403,7 +409,7 @@ describe('WO-1387 rest machining replays predecessor moves into the local frame'
         passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
         linking: {
           entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0,
-          retractType: 'full', transitionType: 'safe_height',
+
         },
         params: {},
         toolpathMoves: [],
@@ -424,12 +430,21 @@ describe('WO-1387 rest machining replays predecessor moves into the local frame'
       const originLengthMm = cutLengthMm(originMoves)
       const shiftedLengthMm = cutLengthMm(shiftedMoves)
       // WO-1641: the finish stays the finish the operator chose -- it still
-      // covers the surface -- but it FEEDS through none of the air the rough
-      // removed, so it cuts strictly less than the same finish that was told
-      // nothing was removed. Both placements save exactly the same length.
+      // covers the surface -- and it never feeds MORE than the same finish
+      // that was told nothing was removed. Both placements feed exactly the
+      // same length.
+      // P1-32: this was strictly-less until #1468 (Parallel on the shared
+      // finish linker). On this fixture the only difference ever measured was
+      // the CONTROL's first approach: it fed 0.5 mm from Z12.5 to Z12.0 in the
+      // air above the uncut stock top (Z12), where the rest run rapided. The
+      // shared linker proves that descent clear against the stock as loaded
+      // and rapids it too, so both runs now feed 3865.48 mm. Every pass here
+      // runs on the part's surface (top face, pocket walls and floor), so a
+      // rest-aware finish has nothing more to skip; the frame call above is
+      // the test's real claim and is unchanged.
       expect(controlLengthMm).toBeGreaterThan(0)
-      expect(originLengthMm).toBeLessThan(controlLengthMm)
-      expect(shiftedLengthMm).toBeLessThan(controlLengthMm)
+      expect(originLengthMm).toBeLessThanOrEqual(controlLengthMm + 1e-9)
+      expect(shiftedLengthMm).toBeLessThanOrEqual(controlLengthMm + 1e-9)
       expect(shiftedLengthMm).toBeCloseTo(originLengthMm, 6)
 
       console.log(

@@ -1,4 +1,5 @@
 import { operatorText } from '../i18n/locales/en/console-and-operator-messages'
+import { flushDeferredSaves } from './deferredSave'
 import type { StateStorage } from 'zustand/middleware'
 import {
   BACKED_UP_LOCAL_STORAGE_RECORDS,
@@ -1055,6 +1056,7 @@ class ReplaceableStateStorage implements UserSpaceStateStorage {
   }
 
   flushPendingWrites(): Promise<void> {
+    flushDeferredSaves()
     return this.storage.flushPendingWrites()
   }
 
@@ -1087,6 +1089,7 @@ const liveStateStorages = new Set<ReplaceableStateStorage>()
  * stays sealed until the reload loads what it wrote.
  */
 async function sealLiveStateStorages(): Promise<() => Promise<void>> {
+  flushDeferredSaves() // the edit still waiting for idle time is written before the seal
   const unsealStores = sealRegisteredStoreWrites()
   const sealed = [...liveStateStorages]
   await Promise.all(sealed.map((storage) => storage.seal()))
@@ -1202,6 +1205,8 @@ export interface ShopDataRestoreDiff {
   label: string
   currentCount: number
   incomingCount: number
+  /** The backup has no such collection (made before it existed): Restore clears what is here. */
+  notInBackup?: boolean
 }
 
 export interface ShopDataRestorePreview {
@@ -1266,7 +1271,7 @@ const PERSISTED_COLLECTIONS: readonly PersistedCollectionDefinition[] = [
   {
     id: 'machines',
     label: operatorText('userSpaceStorage22'),
-    primaryKeys: ['machineLibrary', 'control', 'machineWorkOffsets', 'machineDatumRevokedAxes'],
+    primaryKeys: ['machineLibrary', 'control', 'machineWorkOffsets', 'machineDatumRevokedAxes', 'removedMachineIds'],
     note: operatorText('userSpaceStorage23'),
   },
   {
@@ -1326,6 +1331,12 @@ const PERSISTED_COLLECTIONS: readonly PersistedCollectionDefinition[] = [
     label: operatorText('userSpaceStorage38'),
     localRecords: backedUpLocalRecordsFor('machine-tool-tables'),
     note: operatorText('userSpaceStorage39'),
+  },
+  {
+    id: 'shared-libraries',
+    label: operatorText('userSpaceStorage71'),
+    localRecords: backedUpLocalRecordsFor('shared-libraries'),
+    note: operatorText('userSpaceStorage72'),
   },
   {
     id: 'active-project-recovery',
@@ -1705,7 +1716,11 @@ async function parseShopDataBundle(text: string): Promise<ShopDataBundle> {
     ) throw new Error(operatorText('userSpaceStorage52', { value1: String(index + 1) }))
     return { id: entry.id, label: entry.label, itemCount: entry.itemCount }
   })
-  if (canonicalJson(manifest) !== canonicalJson(expectedManifest)) {
+  // A backup made before a collection existed has no row for it; it also holds nothing for it, so
+  // that row is left out of the comparison (the restore preview says what it will clear).
+  const bundleIds = new Set(manifest.map((entry) => entry.id))
+  const comparable = expectedManifest.filter((row) => bundleIds.has(row.id) || row.itemCount !== 0)
+  if (canonicalJson(manifest) !== canonicalJson(comparable)) {
     throw new Error(operatorText('userSpaceStorage53'))
   }
 
@@ -1724,6 +1739,69 @@ async function parseShopDataBundle(text: string): Promise<ShopDataBundle> {
   const expected = await sha256(canonicalJson(unsigned))
   if (expected !== value.checksum) throw new Error(operatorText('userSpaceStorage54'))
   return { ...unsigned, checksum: value.checksum }
+}
+
+/** G19: the shop-data bundle's content, as the user-data folder splits and joins it. */
+export interface ShopDataFolderContent {
+  createdAt: string
+  storageKey: string
+  primaryPayload: string | null
+  localRecords: Record<string, string>
+  recoveryFiles: Array<{ path: string; bytes: Uint8Array }>
+}
+
+/** G19: read a shop-data bundle (checksum and per-collection counts verified) into its parts. */
+export async function readShopDataBundleContent(text: string): Promise<ShopDataFolderContent> {
+  const bundle = await parseShopDataBundle(text)
+  return {
+    createdAt: bundle.createdAt,
+    storageKey: bundle.storageKey,
+    primaryPayload: bundle.content.primaryPayload,
+    localRecords: { ...bundle.content.localRecords },
+    recoveryFiles: bundle.content.recoveryFiles.map((file) => ({ path: file.path, bytes: base64ToBytes(file.bytesBase64) })),
+  }
+}
+
+/** G19: build a signed shop-data bundle from its parts. The per-collection counts are
+ *  computed here from the content, the same way a backup computes them. */
+export async function writeShopDataBundleText(content: ShopDataFolderContent): Promise<string> {
+  const recovery = content.recoveryFiles.map((file) => ({ path: file.path, bytes: file.bytes }))
+  const primary: InspectedPrimary = {
+    payload: content.primaryPayload,
+    lastSuccessfulWrite: content.createdAt,
+    currentGeneration: 'folder',
+    backupGeneration: null,
+    health: content.primaryPayload === null ? 'empty' : 'healthy',
+  }
+  const localSnapshot = Object.fromEntries(SHOP_DATA_LOCAL_KEYS.map((key) => [key, content.localRecords[key] ?? null]))
+  const bundle = await signBundle({
+    schema: SHOP_DATA_BUNDLE_SCHEMA,
+    schemaVersion: SHOP_DATA_BUNDLE_VERSION,
+    createdAt: content.createdAt,
+    storageKey: content.storageKey,
+    content: {
+      primaryPayload: content.primaryPayload,
+      localRecords: { ...content.localRecords },
+      recoveryFiles: recovery.map((file) => ({ path: file.path, bytesBase64: bytesToBase64(file.bytes) })),
+      manifest: manifestFromRows(collectionRows(content.primaryPayload, primary, localSnapshot, recovery)),
+    },
+  })
+  return JSON.stringify(bundle, null, 2)
+}
+
+/** G19: the User data categories, as the folder lays them out (id, label, and the keys each holds). */
+export function persistedCollectionLayout(): ReadonlyArray<{
+  id: string
+  primaryKeys: readonly string[]
+  localKeys: readonly string[]
+  recovery: boolean
+}> {
+  return PERSISTED_COLLECTIONS.map((definition) => ({
+    id: definition.id,
+    primaryKeys: definition.primaryKeys ?? [],
+    localKeys: (definition.localRecords ?? []).map((record) => record.key),
+    recovery: definition.recovery === true,
+  }))
 }
 
 export async function createShopDataBackup(
@@ -1775,12 +1853,19 @@ export async function previewShopDataRestore(
   const bundle = await parseShopDataBundle(text)
   const current = await inspectShopData(options)
   const currentById = new Map(current.collections.map((row) => [row.id, row]))
-  const differences = bundle.content.manifest.map((row) => ({
+  const differences: ShopDataRestoreDiff[] = bundle.content.manifest.map((row) => ({
     id: row.id,
     label: row.label,
     currentCount: currentById.get(row.id)?.itemCount ?? 0,
     incomingCount: row.itemCount,
   }))
+  // A backup made before a collection existed has no row for it, and Restore still replaces it
+  // (with nothing). Say so for each collection that holds something here.
+  const inBundle = new Set(bundle.content.manifest.map((row) => row.id))
+  for (const row of current.collections) {
+    if (inBundle.has(row.id) || row.itemCount === 0) continue
+    differences.push({ id: row.id, label: row.label, currentCount: row.itemCount, incomingCount: 0, notInBackup: true })
+  }
   return {
     createdAt: bundle.createdAt,
     checksum: bundle.checksum,

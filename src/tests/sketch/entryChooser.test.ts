@@ -219,7 +219,7 @@ describe('startNewSketch (chooser "New sketch" path)', () => {
     const second = useCamStore.getState().activeSketch
     expect(second).not.toBeNull()
     expect(second!.id).not.toBe(first!.id)
-    expect(second!.layerId).not.toBe(first!.layerId)
+    expect(second!.currentLayerId).not.toBe(first!.currentLayerId)
   })
 })
 

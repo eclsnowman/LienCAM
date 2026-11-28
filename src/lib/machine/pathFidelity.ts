@@ -67,6 +67,7 @@
 // limit discovered later costs trust in the whole check and a limit stated up
 // front costs nothing.
 
+import { readToolLengthCommand } from '../gcode/toolLengthCommand'
 import { parseGcode, type GcodeLine, type GcodeSegment } from '../gcode/parse'
 import type { MachineVec3, QueuedMove } from './controller'
 import { formatPosition } from './positionFrames'
@@ -94,6 +95,8 @@ export type PathFidelityAttribution = 'executing-move' | 'nearest-on-path' | 'no
 export interface PathFidelitySample {
   /** Epoch ms the frame arrived. */
   atMs: number
+  /** Compact opening frames with no position in the commanded frame. */
+  unpositionedCount?: number
   machinePos: MachineVec3 | null
   /** Work position from the SAME controller status frame. When the commanded
    * path is in work coordinates this is the controller's active frame; it must
@@ -268,8 +271,8 @@ export interface PathFidelityReport {
   spans: PathFidelitySpan[]
   /** What this check CANNOT see, in the operator's own words. Requirement 3. */
   limits: string[]
-  /** Exact rows judged by the check. Kept optional because a backend may send
-   * a summary report without the renderer-side samples. */
+  /** Exact retained evidence rows. Live runs keep a bounded recent window and
+   * each move's peak; a backend may send only a summary report. */
   evidence?: PathFidelityEvidenceSample[]
   /** WO-2681: set when frames went over the threshold but none lasted long
    *  enough to be a departure - the headline then says that short jump. */
@@ -381,6 +384,8 @@ export type PathFidelityStreamingInput = Omit<PathFidelityInput, 'samples' | 'fr
 
 export interface PathFidelityStreamingAnalysis {
   addSample(sample: PathFidelitySample): void
+  /** Announced before requesting a work-system selection. */
+  addFrameChange?(change: PathFidelityFrameChange): void
   finish(frameChanges?: readonly PathFidelityFrameChange[]): Promise<PathFidelityReport>
   dispose(): void
 }
@@ -768,45 +773,13 @@ function evidenceRow(
   }
 }
 
-/**
- * Compare the path the machine reported flying against the path it was given.
- *
- * THREE ANSWERS, AND THE THIRD IS NOT THE FIRST. `clean`, `divergence` and
- * `unknown` are distinct on purpose: "I could not tell" and "the machine is
- * fine" are different facts, and conflating them is the entire defect class
- * this order came out of - the same rule as `asserted: null`, the dashed
- * readout and `negate: null`. Anything that stops this from measuring - no
- * `executingMoveId` capability, no configured tolerance, no commanded move
- * list, ids outside the queued range - produces UNKNOWN. Never `clean`.
- */
-export function analysePathFidelity(input: PathFidelityInput): PathFidelityReport {
-  const opts: PathFidelityOptions = { ...PATH_FIDELITY_DEFAULTS, ...input.options }
-
-  if (!input.reportsExecutingMoveId) {
-    // GRBL: `grbl/controller.ts` sets this capability false and returns null
-    // always. There is nothing here to work with, and the honest answer is the
-    // one `pendant/path-fidelity.mjs` gives - `ok = null`, not false.
-    return cannotAssess(
-      'this controller does not report which move it is executing, so the reported '
-        + 'position cannot be matched to a commanded move.',
-      'none',
-    )
-  }
-  if (
-    input.toleranceMm === null
-    || !Number.isFinite(input.toleranceMm)
-    || input.toleranceMm <= 0
-  ) {
-    return cannotAssess(
-      "the controller's configured path tolerance has not been read back, and a guessed "
-        + 'threshold would fire on corner-cutting the machine does by design.',
-      'none',
-    )
-  }
-  if (input.moves.length === 0) {
-    return cannotAssess('no commanded move list was recorded for this job.', 'none')
-  }
-
+function preparePathFidelityGeometry(input: PathFidelityInput): PathFidelityReport | {
+  spans: MoveSpan[]
+  byId: Map<number, MoveSpan>
+  frameChanges: ResolvedPathFidelityFrameChange[]
+  positionInCommandedFrame: (sample: PathFidelitySample) => MachineVec3 | null
+  positionAt: (sample: PathFidelitySample) => string
+} {
   const commandedFrame = input.commandedFrame ?? 'machine'
   const frameChanges: ResolvedPathFidelityFrameChange[] = []
   const activeOffset = sampleWorkOrigin
@@ -973,36 +946,6 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
       z: workPosition.z - shift.z,
     }
   }
-  const positioned = input.samples
-    .map((sample) => ({ sample, position: positionInCommandedFrame(sample) }))
-    .filter((row): row is { sample: PathFidelitySample; position: MachineVec3 } => row.position !== null)
-  const noPosition = input.samples.length - positioned.length
-
-  // FRAMES FLOWN DURING A MOVE WHOSE PATH IS NOT MODELLED CARRY NO VERDICT.
-  // The block they belong to has no geometry here to compare against (a `G28`
-  // to the reference point, a `G53` rapid in machine coordinates, an R-form
-  // arc), so measuring them would score the machine against a path we never
-  // derived - a manufactured divergence over the end of every posted program.
-  // They are dropped from the comparison and counted, so the operator is told
-  // how much of the run went unmeasured rather than being left to assume it
-  // was covered.
-  const unmodelledIds = new Set(input.unmodelledMoveIds ?? [])
-  const usable =
-    unmodelledIds.size === 0
-      ? positioned
-      : positioned.filter(({ sample }) =>
-        sample.executingMoveId === null || !unmodelledIds.has(sample.executingMoveId))
-  const unmodelled = positioned.length - usable.length
-
-  if (usable.length < 2) {
-    return cannotAssess('fewer than two status frames carried a machine position.', 'none', {
-      ...emptyCounts(),
-      total: input.samples.length,
-      noPosition,
-      unmodelled,
-    })
-  }
-
   // WO-1667: a position in the report names its frame - the work value in the
   // frame the program was in at that sample, the machine value beside it.
   const orderedFrameChanges = [...(input.frameChanges ?? []), ...programFrameChanges]
@@ -1034,6 +977,81 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
   const spans = resolveMoveSpans(input.moves, input.startPos, frameChanges, input.restartsAt, machineFrame)
   const byId = new Map<number, MoveSpan>()
   for (const span of spans) byId.set(span.id, span)
+
+  return { spans, byId, frameChanges, positionInCommandedFrame, positionAt }
+}
+
+/**
+ * Compare the path the machine reported flying against the path it was given.
+ *
+ * THREE ANSWERS, AND THE THIRD IS NOT THE FIRST. `clean`, `divergence` and
+ * `unknown` are distinct on purpose: "I could not tell" and "the machine is
+ * fine" are different facts, and conflating them is the entire defect class
+ * this order came out of - the same rule as `asserted: null`, the dashed
+ * readout and `negate: null`. Anything that stops this from measuring - no
+ * `executingMoveId` capability, no configured tolerance, no commanded move
+ * list, ids outside the queued range - produces UNKNOWN. Never `clean`.
+ */
+export function analysePathFidelity(input: PathFidelityInput): PathFidelityReport {
+  const opts: PathFidelityOptions = { ...PATH_FIDELITY_DEFAULTS, ...input.options }
+
+  if (!input.reportsExecutingMoveId) {
+    // GRBL: `grbl/controller.ts` sets this capability false and returns null
+    // always. There is nothing here to work with, and the honest answer is the
+    // one `pendant/path-fidelity.mjs` gives - `ok = null`, not false.
+    return cannotAssess(
+      'this controller does not report which move it is executing, so the reported '
+        + 'position cannot be matched to a commanded move.',
+      'none',
+    )
+  }
+  if (
+    input.toleranceMm === null
+    || !Number.isFinite(input.toleranceMm)
+    || input.toleranceMm <= 0
+  ) {
+    return cannotAssess(
+      "the controller's configured path tolerance has not been read back, and a guessed "
+        + 'threshold would fire on corner-cutting the machine does by design.',
+      'none',
+    )
+  }
+  if (input.moves.length === 0) {
+    return cannotAssess('no commanded move list was recorded for this job.', 'none')
+  }
+
+  const geometry = preparePathFidelityGeometry(input)
+  if ('verdict' in geometry) return geometry
+  const { spans, byId, frameChanges, positionInCommandedFrame, positionAt } = geometry
+  const positioned = input.samples
+    .map((sample) => ({ sample, position: positionInCommandedFrame(sample) }))
+    .filter((row): row is { sample: PathFidelitySample; position: MachineVec3 } => row.position !== null)
+  const noPosition = input.samples.length - positioned.length
+
+  // FRAMES FLOWN DURING A MOVE WHOSE PATH IS NOT MODELLED CARRY NO VERDICT.
+  // The block they belong to has no geometry here to compare against (a `G28`
+  // to the reference point, a `G53` rapid in machine coordinates, an R-form
+  // arc), so measuring them would score the machine against a path we never
+  // derived - a manufactured divergence over the end of every posted program.
+  // They are dropped from the comparison and counted, so the operator is told
+  // how much of the run went unmeasured rather than being left to assume it
+  // was covered.
+  const unmodelledIds = new Set(input.unmodelledMoveIds ?? [])
+  const usable =
+    unmodelledIds.size === 0
+      ? positioned
+      : positioned.filter(({ sample }) =>
+        sample.executingMoveId === null || !unmodelledIds.has(sample.executingMoveId))
+  const unmodelled = positioned.length - usable.length
+
+  if (usable.length < 2) {
+    return cannotAssess('fewer than two status frames carried a machine position.', 'none', {
+      ...emptyCounts(),
+      total: input.samples.length,
+      noPosition,
+      unmodelled,
+    })
+  }
 
   const thresholdMm = input.toleranceMm * opts.thresholdMarginX
   const gaps: number[] = []
@@ -1092,193 +1110,21 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
   let measurementFaultRun = 0
   let maxMeasurementFaultRun = 0
   const evidence: PathFidelityEvidenceSample[] = []
-  const deviations: {
-    mm: number
-    moveId: number | null
-    carriesVerdict: boolean
-  }[] = []
-  // WO-2687: a source line may command several moves (a canned drill cycle's
-  // hole: rapid over, rapid to R, pecks, retract). An id therefore names a RUN
-  // of spans, first to last; keying it to one span left a frame on the line's
-  // first move judged against its last.
-  const spanIndexById = new Map<number, number>()
-  const lastSpanIndexById = new Map<number, number>()
-  spans.forEach((span, index) => {
-    if (!spanIndexById.has(span.id)) spanIndexById.set(span.id, index)
-    lastSpanIndexById.set(span.id, index)
-  })
-  // Repeated stationary blocks share one point. Keep the first candidate in
-  // search order: later copies have box distance equal to their exact distance
-  // and the existing >= best pruning cannot select them. No sample is omitted.
-  const stationaryStart = spans.map((_, index) => index)
-  const stationaryEnd = spans.map((_, index) => index)
-  for (let i = 1; i < spans.length; i++) {
-    const a = spans[i - 1]
-    const b = spans[i]
-    if (a.arc === null && b.arc === null && a.lengthMm === 0 && b.lengthMm === 0
-      && a.atMm === b.atMm && a.from.x === b.from.x
-      && a.from.y === b.from.y && a.from.z === b.from.z) {
-      stationaryStart[i] = stationaryStart[i - 1]
-    }
-  }
-  for (let i = spans.length - 2; i >= 0; i--) {
-    if (stationaryStart[i + 1] === stationaryStart[i]) stationaryEnd[i] = stationaryEnd[i + 1]
-  }
-  let previousMatchedIndex: number | null = null
-  let previousTrusted: { atMs: number; position: MachineVec3 } | null = null
-  const enteredFrameChanges = new Set<number>()
-
-  for (const row of usable) {
-    const sample = row.sample
-    const p = row.position
-    for (let i = 0; i < frameChanges.length; i++) {
-      const firstIndex = spanIndexById.get(frameChanges[i].firstMoveId)
-      const reportedIndex = sample.executingMoveId === null
-        ? undefined
-        : spanIndexById.get(sample.executingMoveId)
-      if (firstIndex !== undefined && reportedIndex !== undefined && reportedIndex >= firstIndex) {
-        enteredFrameChanges.add(i)
-      }
-    }
-    const inRange = sample.executingMoveId !== null && byId.has(sample.executingMoveId)
+  const deviations: PathFidelityMeasurement[] = []
+  const measure = createPathFidelityMatcher(input, spans, frameChanges, pollMs, attribution, attributionSlackMm)
+  for (const { sample, position } of usable) {
     if (sample.executingMoveId === null) missingId++
-    else if (!inRange) outOfRange++
-
-    const dtMs = previousTrusted === null ? 0 : sample.atMs - previousTrusted.atMs
-    const actualTravelMm = previousTrusted === null
-      ? 0
-      : Math.hypot(
-        p.x - previousTrusted.position.x,
-        p.y - previousTrusted.position.y,
-        p.z - previousTrusted.position.z,
-      )
-    // `atMs` is renderer arrival time, not a controller clock. Buffered status
-    // frames can therefore arrive a few milliseconds apart even though their
-    // positions were sampled on separate polls. Never let that socket jitter
-    // manufacture machine speed: one reported position step owns at least one
-    // measured controller poll for this physical-plausibility check.
-    const physicalIntervalMs = Math.max(dtMs, pollMs)
-    const reportedSpeed = physicalIntervalMs > 0
-      ? actualTravelMm * 60_000 / physicalIntervalMs
-      : 0
-    const physicalLimit = input.maxPhysicalTravelMmMin
-    if (
-      physicalLimit !== null
-      && physicalLimit !== undefined
-      && Number.isFinite(physicalLimit)
-      && physicalLimit > 0
-      // Status timestamps and axis updates are not simultaneous; measured
-      // clean rapid frames can appear about 16% above the vector ceiling over
-      // one poll. Keep a 25% acquisition margin. WO-1313's false 51.62 mm in
-      // 0.1 s is still far beyond it.
-      && reportedSpeed > physicalLimit * 1.25
-    ) {
-      measurementFaults++
-      measurementFaultRun++
-      maxMeasurementFaultRun = Math.max(maxMeasurementFaultRun, measurementFaultRun)
-      deviations.push({ mm: 0, moveId: null, carriesVerdict: false })
-      evidence.push(evidenceRow(sample, null, null,
-        'reported position changed at ' + reportedSpeed.toFixed(0) + ' mm/min, beyond the '
-        + physicalLimit.toFixed(0) + ' mm/min physical ceiling'))
-      continue
-    }
-    measurementFaultRun = 0
-
-    // The controller's id is a hint, never an index assertion. Once one frame
-    // is located, the next frame can only reach nearby path segments: the
-    // window grows from actual reported travel plus the existing poll slack,
-    // and whole move lengths remain eligible at their boundary. This survives
-    // counters that skip, continue across programs, or briefly overrun the
-    // queued id range without widening the deviation tolerance itself.
-    const candidates = new Set<number>()
-    if (attribution === 'nearest-on-path' || previousMatchedIndex === null) {
-      for (let i = 0; i < spans.length; i = stationaryEnd[i] + 1) candidates.add(i)
+    else if (!byId.has(sample.executingMoveId)) outOfRange++
+    const measured = measure(sample, position)
+    deviations.push(measured)
+    evidence.push(measured.evidence)
+    if (measured.carriesVerdict) {
+      attributed++
+      measurementFaultRun = 0
     } else {
-      const previous = spans[previousMatchedIndex]
-      const budget = actualTravelMm * opts.attributionSlackPolls + (attributionSlackMm ?? 0)
-      for (let i = previousMatchedIndex; i >= 0; i = stationaryStart[i] - 1) {
-        if (previous.atMm - (spans[i].atMm + spans[i].lengthMm) > budget) break
-        candidates.add(i)
-      }
-      for (let i = previousMatchedIndex; i < spans.length; i = stationaryEnd[i] + 1) {
-        if (spans[i].atMm - (previous.atMm + previous.lengthMm) > budget) break
-        candidates.add(i)
-      }
+      measurementFaults++
+      maxMeasurementFaultRun = Math.max(maxMeasurementFaultRun, ++measurementFaultRun)
     }
-    // A plausible reported id is also a recovery hint after a real departure.
-    // Add its travel-sized neighbourhood, then still choose by position. A
-    // drifting id cannot force a match; a recovered id can stop continuity
-    // from remaining latched to the pre-departure segment.
-    const hinted = sample.executingMoveId === null
-      ? null
-      : (spanIndexById.get(sample.executingMoveId) ?? null)
-    const hintedLast = sample.executingMoveId === null
-      ? null
-      : (lastSpanIndexById.get(sample.executingMoveId) ?? null)
-    if (hinted !== null && hintedLast !== null) {
-      const namedLast = spans[hintedLast]
-      const named = {
-        atMm: spans[hinted].atMm,
-        lengthMm: namedLast.atMm + namedLast.lengthMm - spans[hinted].atMm,
-      }
-      const slack = attributionSlackMm ?? 0
-      // Cumulative span starts and ends are nondecreasing, including dwells.
-      // Locate the same inclusive window without scanning the entire program
-      // for every frame. Preserve ascending order and the boundary candidates.
-      let lo = 0
-      let hi = spans.length
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        if (spans[mid].atMm + spans[mid].lengthMm < named.atMm - slack) lo = mid + 1
-        else hi = mid
-      }
-      for (let i = lo; i < spans.length; i = stationaryEnd[i] + 1) {
-        if (spans[i].atMm > named.atMm + named.lengthMm + slack) break
-        candidates.add(i)
-      }
-    }
-    // Between a confirmed frame selection and the first incoming-stage move,
-    // the controller is parked at the outgoing endpoint. Do not let the future
-    // approach explain away a real hand displacement during that hold.
-    const pendingFrameIndex = frameChanges.findLastIndex((change, index) =>
-      change.atMs <= sample.atMs && !enteredFrameChanges.has(index))
-    if (pendingFrameIndex >= 0) {
-      const firstIndex = spanIndexById.get(frameChanges[pendingFrameIndex].firstMoveId)
-      if (firstIndex !== undefined && firstIndex > 0) {
-        candidates.clear()
-        candidates.add(firstIndex - 1)
-      }
-    }
-    let best = Infinity
-    let bestIndex: number | null = null
-    // Distance in spans from the run the id names; zero anywhere inside it.
-    const fromHint = (index: number): number => hinted === null || hintedLast === null
-      ? 0
-      : index < hinted ? hinted - index : index > hintedLast ? index - hintedLast : 0
-    for (const index of candidates) {
-      const span = spans[index]
-      if (distanceToBox(p, span.box) >= best) continue
-      const d = distanceToMoveSpan(p, span)
-      if (
-        d < best
-        || (d === best && hinted !== null && bestIndex !== null
-          && fromHint(index) < fromHint(bestIndex))
-      ) {
-        best = d
-        bestIndex = index
-      }
-    }
-    if (bestIndex === null) {
-      const near = nearestOnPath(p, spans)
-      best = near.deviationMm
-      bestIndex = near.spanIndex
-    }
-    const matched = bestIndex === null ? null : spans[bestIndex]
-    if (bestIndex !== null) previousMatchedIndex = bestIndex
-    previousTrusted = { atMs: sample.atMs, position: p }
-    attributed++
-    deviations.push({ mm: best, moveId: matched?.id ?? null, carriesVerdict: true })
-    evidence.push(evidenceRow(sample, matched, best, null))
   }
 
   const unattributed = usable.length - attributed
@@ -1344,27 +1190,267 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
     }
   }
 
-  // The worst distance measured on frames that may carry a verdict at all.
-  let worstCarryingMm: number | null = null
-  for (const d of deviations) {
-    if (d.carriesVerdict) {
-      if (worstCarryingMm === null || d.mm > worstCarryingMm) worstCarryingMm = d.mm
+  return finishPathFidelityReport({
+    opts, attribution, toleranceMm: input.toleranceMm, thresholdMm, pollMs,
+    attributionSlackMm, maxFeedMmMin,
+    counts: { total: input.samples.length, attributed, unattributed, outOfRange,
+      missingId, noPosition, measurementFault: measurementFaults, unmodelled },
+    worst, evidence, found, maxMeasurementFaultRun, unmodelledBlocks: unmodelledIds.size,
+    briefJump: worst === null ? { frames: 0, count: 0 }
+      : briefJumps(deviations, thresholdMm, worst.sampleIndex),
+    singleMotionMove: isSingleMotionMove(input.moves),
+  })
+}
+
+interface PathFidelityMeasurement {
+  mm: number
+  moveId: number | null
+  carriesVerdict: boolean
+  evidence: PathFidelityEvidenceSample
+}
+
+/** The same continuity, id recovery and physical checks serve batch and live runs. */
+function createPathFidelityMatcher(
+  input: PathFidelityStreamingInput,
+  spans: MoveSpan[],
+  frameChanges: PathFidelityFrameChange[],
+  pollMs: number,
+  attribution: PathFidelityAttribution,
+  attributionSlackMm: number | null,
+) {
+  const opts = { ...PATH_FIDELITY_DEFAULTS, ...input.options }
+  // WO-2687: a source line may command several moves (a canned drill cycle's
+  // hole: rapid over, rapid to R, pecks, retract). An id therefore names a RUN
+  // of spans, first to last; keying it to one span left a frame on the line's
+  // first move judged against its last.
+  const spanIndexById = new Map<number, number>()
+  const lastSpanIndexById = new Map<number, number>()
+  let stationaryStart: number[] = []
+  let stationaryEnd: number[] = []
+  const refresh = (): void => {
+    spanIndexById.clear()
+    lastSpanIndexById.clear()
+    spans.forEach((span, index) => {
+      if (!spanIndexById.has(span.id)) spanIndexById.set(span.id, index)
+      lastSpanIndexById.set(span.id, index)
+    })
+    // Repeated stationary blocks share one point. Keep the first candidate in
+    // search order: later copies have box distance equal to their exact distance
+    // and the existing >= best pruning cannot select them. No sample is omitted.
+    stationaryStart = spans.map((_, index) => index)
+    stationaryEnd = spans.map((_, index) => index)
+    for (let i = 1; i < spans.length; i++) {
+      const a = spans[i - 1]
+      const b = spans[i]
+      if (a.arc === null && b.arc === null && a.lengthMm === 0 && b.lengthMm === 0
+        && a.atMm === b.atMm && a.from.x === b.from.x
+        && a.from.y === b.from.y && a.from.z === b.from.z) {
+        stationaryStart[i] = stationaryStart[i - 1]
+      }
+    }
+    for (let i = spans.length - 2; i >= 0; i--) {
+      if (stationaryStart[i + 1] === stationaryStart[i]) stationaryEnd[i] = stationaryEnd[i + 1]
     }
   }
+  refresh()
+  let previousMatchedIndex: number | null = null
+  let previousTrusted: { atMs: number; position: MachineVec3 } | null = null
+  const enteredFrameChanges = new Set<number>()
 
-  const counts: PathFidelityReport['samples'] = {
-    total: input.samples.length,
-    attributed,
-    unattributed,
-    outOfRange,
-    missingId,
-    noPosition,
-    measurementFault: measurementFaults,
-    unmodelled,
-  }
+  return Object.assign((sample: PathFidelitySample, p: MachineVec3): PathFidelityMeasurement => {
+    for (let i = 0; i < frameChanges.length; i++) {
+      const firstIndex = spanIndexById.get(frameChanges[i].firstMoveId)
+      const reportedIndex = sample.executingMoveId === null
+        ? undefined
+        : spanIndexById.get(sample.executingMoveId)
+      if (firstIndex !== undefined && reportedIndex !== undefined && reportedIndex >= firstIndex) {
+        enteredFrameChanges.add(frameChanges[i].firstMoveId)
+      }
+    }
+
+    const dtMs = previousTrusted === null ? 0 : sample.atMs - previousTrusted.atMs
+    const actualTravelMm = previousTrusted === null
+      ? 0
+      : Math.hypot(
+        p.x - previousTrusted.position.x,
+        p.y - previousTrusted.position.y,
+        p.z - previousTrusted.position.z,
+      )
+    // `atMs` is renderer arrival time, not a controller clock. Buffered status
+    // frames can therefore arrive a few milliseconds apart even though their
+    // positions were sampled on separate polls. Never let that socket jitter
+    // manufacture machine speed: one reported position step owns at least one
+    // measured controller poll for this physical-plausibility check.
+    const physicalIntervalMs = Math.max(dtMs, pollMs)
+    const reportedSpeed = physicalIntervalMs > 0
+      ? actualTravelMm * 60_000 / physicalIntervalMs
+      : 0
+    const physicalLimit = input.maxPhysicalTravelMmMin
+    if (
+      physicalLimit !== null
+      && physicalLimit !== undefined
+      && Number.isFinite(physicalLimit)
+      && physicalLimit > 0
+      // Status timestamps and axis updates are not simultaneous; measured
+      // clean rapid frames can appear about 16% above the vector ceiling over
+      // one poll. Keep a 25% acquisition margin. WO-1313's false 51.62 mm in
+      // 0.1 s is still far beyond it.
+      && reportedSpeed > physicalLimit * 1.25
+    ) {
+      return { mm: 0, moveId: null, carriesVerdict: false, evidence: evidenceRow(sample, null, null,
+        'reported position changed at ' + reportedSpeed.toFixed(0) + ' mm/min, beyond the '
+        + physicalLimit.toFixed(0) + ' mm/min physical ceiling') }
+    }
+
+    // The controller's id is a hint, never an index assertion. Once one frame
+    // is located, the next frame can only reach nearby path segments: the
+    // window grows from actual reported travel plus the existing poll slack,
+    // and whole move lengths remain eligible at their boundary. This survives
+    // counters that skip, continue across programs, or briefly overrun the
+    // queued id range without widening the deviation tolerance itself.
+    const candidates = new Set<number>()
+    if (attribution === 'nearest-on-path' || previousMatchedIndex === null) {
+      for (let i = 0; i < spans.length; i = stationaryEnd[i] + 1) candidates.add(i)
+    } else {
+      const previous = spans[previousMatchedIndex]
+      const budget = actualTravelMm * opts.attributionSlackPolls + (attributionSlackMm ?? 0)
+      for (let i = previousMatchedIndex; i >= 0; i = stationaryStart[i] - 1) {
+        if (previous.atMm - (spans[i].atMm + spans[i].lengthMm) > budget) break
+        candidates.add(i)
+      }
+      for (let i = previousMatchedIndex; i < spans.length; i = stationaryEnd[i] + 1) {
+        if (spans[i].atMm - (previous.atMm + previous.lengthMm) > budget) break
+        candidates.add(i)
+      }
+    }
+    // A plausible reported id is also a recovery hint after a real departure.
+    // Add its travel-sized neighbourhood, then still choose by position. A
+    // drifting id cannot force a match; a recovered id can stop continuity
+    // from remaining latched to the pre-departure segment.
+    const hinted = sample.executingMoveId === null
+      ? null
+      : (spanIndexById.get(sample.executingMoveId) ?? null)
+    const hintedLast = sample.executingMoveId === null
+      ? null
+      : (lastSpanIndexById.get(sample.executingMoveId) ?? null)
+    if (hinted !== null && hintedLast !== null) {
+      const namedLast = spans[hintedLast]
+      const named = {
+        atMm: spans[hinted].atMm,
+        lengthMm: namedLast.atMm + namedLast.lengthMm - spans[hinted].atMm,
+      }
+      const slack = attributionSlackMm ?? 0
+      // Cumulative span starts and ends are nondecreasing, including dwells.
+      // Locate the same inclusive window without scanning the entire program
+      // for every frame. Preserve ascending order and the boundary candidates.
+      let lo = 0
+      let hi = spans.length
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (spans[mid].atMm + spans[mid].lengthMm < named.atMm - slack) lo = mid + 1
+        else hi = mid
+      }
+      for (let i = lo; i < spans.length; i = stationaryEnd[i] + 1) {
+        if (spans[i].atMm > named.atMm + named.lengthMm + slack) break
+        candidates.add(i)
+      }
+    }
+    // Between a confirmed frame selection and the first incoming-stage move,
+    // the controller is parked at the outgoing endpoint. Do not let the future
+    // approach explain away a real hand displacement during that hold.
+    const pendingFrameIndex = frameChanges.findLastIndex((change) =>
+      change.atMs <= sample.atMs && !enteredFrameChanges.has(change.firstMoveId))
+    if (pendingFrameIndex >= 0) {
+      const firstIndex = spanIndexById.get(frameChanges[pendingFrameIndex].firstMoveId)
+      if (firstIndex !== undefined && firstIndex > 0) {
+        candidates.clear()
+        candidates.add(firstIndex - 1)
+      }
+    }
+    let best = Infinity
+    let bestIndex: number | null = null
+    // Distance in spans from the run the id names; zero anywhere inside it.
+    const fromHint = (index: number): number => hinted === null || hintedLast === null
+      ? 0
+      : index < hinted ? hinted - index : index > hintedLast ? index - hintedLast : 0
+    for (const index of candidates) {
+      const span = spans[index]
+      if (distanceToBox(p, span.box) >= best) continue
+      const d = distanceToMoveSpan(p, span)
+      if (
+        d < best
+        || (d === best && hinted !== null && bestIndex !== null
+          && fromHint(index) < fromHint(bestIndex))
+      ) {
+        best = d
+        bestIndex = index
+      }
+    }
+    if (bestIndex === null) {
+      const near = nearestOnPath(p, spans)
+      best = near.deviationMm
+      bestIndex = near.spanIndex
+    }
+    const matched = bestIndex === null ? null : spans[bestIndex]
+    if (bestIndex !== null) previousMatchedIndex = bestIndex
+    previousTrusted = { atMs: sample.atMs, position: p }
+    return { mm: best, moveId: matched?.id ?? null, carriesVerdict: true,
+      evidence: evidenceRow(sample, matched, best, null) }
+  }, {
+    updateGeometry(nextSpans: MoveSpan[], nextChanges: PathFidelityFrameChange[]) {
+      spans = nextSpans
+      frameChanges = nextChanges
+      refresh()
+    },
+    updateAttribution(next: PathFidelityAttribution, slack: number | null) {
+      attribution = next
+      attributionSlackMm = slack
+    },
+  })
+}
+
+interface PathFidelityResult {
+  opts: PathFidelityOptions
+  attribution: PathFidelityAttribution
+  toleranceMm: number
+  thresholdMm: number
+  pollMs: number
+  attributionSlackMm: number | null
+  maxFeedMmMin: number | null
+  counts: PathFidelityReport['samples']
+  worst: PathFidelityReport['worst']
+  evidence: PathFidelityEvidenceSample[]
+  found: PathFidelitySpan[]
+  maxMeasurementFaultRun: number
+  unmodelledBlocks: number
+  briefJump: { frames: number; count: number }
+  /** Sweep 11-18 O-a: the commanded path is ONE motion move. */
+  singleMotionMove: boolean
+}
+
+/**
+ * SimUC100 sweep 11-18, O-a: ONE MOVE HAS NO ORDER TO CHECK. Over a single
+ * commanded motion move the nearest point on the whole path IS the nearest
+ * point on that move, so the frames that arrived measure it exactly, with or
+ * without an executing-move id. A plain MDI `G0 Z15` is then judged on its
+ * own frames instead of ending in a CANNOT CONFIRM about an order it does not
+ * have. Two or more moves without ids keep the honest CANNOT CONFIRM.
+ */
+function isSingleMotionMove(moves: readonly QueuedMove[]): boolean {
+  return moves.length === 1 && (moves[0].kind === 'line' || moves[0].kind === 'arc')
+}
+
+function finishPathFidelityReport(result: PathFidelityResult): PathFidelityReport {
+  const { opts, attribution, toleranceMm, thresholdMm, pollMs, attributionSlackMm,
+    maxFeedMmMin, counts, worst, evidence, found, maxMeasurementFaultRun,
+    unmodelledBlocks, briefJump, singleMotionMove } = result
+  const { attributed, unattributed, outOfRange, missingId, unmodelled,
+    measurementFault: measurementFaults } = counts
+  const usableCount = attributed + unattributed
+  const worstCarryingMm = worst?.deviationMm ?? null
   const base = {
     attribution,
-    toleranceMm: input.toleranceMm,
+    toleranceMm,
     thresholdMm,
     pollMs,
     attributionSlackMm,
@@ -1373,7 +1459,7 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
     evidence,
     limits: buildLimits(opts, pollMs, attributionSlackMm, maxFeedMmMin, attribution, {
       frames: unmodelled,
-      blocks: unmodelledIds.size,
+      blocks: unmodelledBlocks,
     }, outOfRange, measurementFaults),
   }
 
@@ -1438,7 +1524,7 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
     }
   }
 
-  if (attribution === 'nearest-on-path') {
+  if (attribution === 'nearest-on-path' && !singleMotionMove) {
     return {
       ...base,
       verdict: 'unknown',
@@ -1461,7 +1547,7 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
       verdict: 'unknown',
       spans: [],
       reason:
-        'only ' + attributed + ' of ' + usable.length + ' status frames could be matched to '
+        'only ' + attributed + ' of ' + usableCount + ' status frames could be matched to '
         + 'a commanded move (' + outOfRange + ' carried an id outside the queued range, '
         + missingId + ' carried none), which is too few to call the run clean.',
       headline:
@@ -1479,7 +1565,7 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
     ? '; ' + measurementFaults + ' physically impossible position frame(s) were excluded as measurement faults'
     : ''
   if (worst !== null && worst.deviationMm > thresholdMm) {
-    const jump = briefJumps(deviations, thresholdMm, worst.sampleIndex)
+    const jump = briefJump
     return {
       ...base,
       verdict: 'clean',
@@ -1528,33 +1614,6 @@ export function analysePathFidelity(input: PathFidelityInput): PathFidelityRepor
 }
 
 const BRIEF_JUMP_HEADLINE = 'Path check: the machine was off the commanded path briefly - '
-
-/**
- * A TRUNCATED RECORDING MAY NOT READ AS CLEAN. The frames past `cap` were never
- * looked at, and "I stopped watching" is not "nothing happened" - so a clean
- * report becomes UNKNOWN. What the recorded frames DID show is kept: a short
- * jump in them is still said as a short jump, never as "stayed on the
- * commanded path" (WO-2681). Any other verdict is returned as it is.
- */
-export function truncatedPathFidelityReport(report: PathFidelityReport, cap: number): PathFidelityReport {
-  if (report.verdict !== 'clean') return report
-  const jumped = report.briefJump !== undefined && report.headline.startsWith(BRIEF_JUMP_HEADLINE)
-  return {
-    ...report,
-    verdict: 'unknown',
-    reason:
-      'this job ran longer than the path check records ('
-      + cap
-      + ' status frames), so the later part of it was never watched.',
-    headline:
-      'Path check: CANNOT ASSESS the whole job - the first '
-      + cap
-      + (jumped
-        ? ' status frames were recorded, and the rest were not. In those frames the machine was off the commanded path briefly - '
-          + report.headline.slice(BRIEF_JUMP_HEADLINE.length)
-        : ' status frames stayed on the commanded path, and the rest were not recorded.'),
-  }
-}
 
 /**
  * WO-2681: the over-threshold runs too short to be a departure. `frames` is
@@ -1706,6 +1765,21 @@ export function pathFidelityConsoleLines(
   }))
 }
 
+/**
+ * SimUC100 sweep 11-18, O-a: THE ONE CONSOLE LINE A SINGLE TYPED MOVE MAY OWE.
+ * After an ordinary MDI move the operator is told only what the frames that
+ * arrived measured against him: a departure. A clean move, and a check that
+ * could not assess a move this short (too few frames, no id), print nothing -
+ * a "CANNOT ..." after a `G53 G0 Z100` that plainly went there reads as a
+ * failure. The whole report stays in `pathFidelityReport()`.
+ */
+export function briefPathFidelityConsoleLine(
+  report: PathFidelityReport,
+): { text: string; severity: MachineConsoleLine['severity'] } | null {
+  if (report.verdict !== 'divergence' && report.spans.length === 0) return null
+  return pathFidelityConsoleLines(report)[0] ?? null
+}
+
 // ---------------------------------------------------------------------------
 // Streaming worker - keep terminal machine events off the renderer's long path
 // ---------------------------------------------------------------------------
@@ -1713,6 +1787,7 @@ export function pathFidelityConsoleLines(
 type PathFidelityWorkerRequest =
   | { type: 'start'; input: PathFidelityStreamingInput }
   | { type: 'sample'; sample: PathFidelitySample }
+  | { type: 'frame-change'; change: PathFidelityFrameChange }
   | { type: 'finish'; frameChanges: readonly PathFidelityFrameChange[] }
 
 type PathFidelityWorkerResponse =
@@ -1729,41 +1804,319 @@ interface PathFidelityWorkerLike {
 
 export type PathFidelityWorkerFactory = () => PathFidelityWorkerLike
 
+/** Live storage is independent of status-frame count. Geometry and frame
+ * witnesses scale with the commanded program, not its duration. The first 256
+ * usable frames establish cadence; later socket jitter cannot change earlier
+ * measurements. Every frame is measured, including those not kept as evidence. */
+const LIVE_CADENCE_FRAMES = 256
+const LIVE_EVIDENCE_FRAMES = 256
+const LIVE_DEPARTURE_SPANS = 128
+
+function createPathFidelityRunningAnalysis(input: PathFidelityStreamingInput) {
+  const opts = { ...PATH_FIDELITY_DEFAULTS, ...input.options }
+  const thresholdMm = (input.toleranceMm ?? 0) * opts.thresholdMarginX
+  const counts = emptyCounts()
+  const unmodelledIds = new Set(input.unmodelledMoveIds ?? [])
+  const byId = new Map<number, number>()
+  input.moves.forEach((move, index) => { if (!byId.has(move.id)) byId.set(move.id, index) })
+  let maxFeedMmMin: number | null = null
+  for (const move of input.moves) {
+    if ((move.kind === 'line' || move.kind === 'arc') && move.feedMmMin > 0) {
+      maxFeedMmMin = Math.max(maxFeedMmMin ?? 0, move.feedMmMin)
+    }
+  }
+  const announced: PathFidelityFrameChange[] = []
+  const resolvedAnnounced: PathFidelityFrameChange[] = []
+  const witnesses: PathFidelitySample[] = []
+  const programChanges = input.moves.flatMap((move, index) => {
+    const toFrame = (move as ProgramFramedMove).programFrame
+    return toFrame === undefined || byId.get(move.id) !== index ? []
+      : [{ firstMoveId: move.id, toFrame, index }]
+  })
+  let nextProgramChange = 0
+  let nextAnnounced = 0
+  let currentFrame = input.workFrame ?? 'the selected frame'
+  let lastOffset: MachineVec3 | null = null
+  let lastOffsetSample: PathFidelitySample | null = null
+  let geometry: ReturnType<typeof preparePathFidelityGeometry> | null = null
+  let measure: ReturnType<typeof createPathFidelityMatcher> | null = null
+  let refusal: PathFidelityReport | null = null
+  let rotation: number | null = null
+  let differentRotations = false
+  const seed: PathFidelitySample[] = []
+  let pollMs = 0
+  let attribution: PathFidelityAttribution = 'nearest-on-path'
+  let attributionSlackMm: number | null = null
+  let usableCount = 0
+  let measurementFaultRun = 0
+  let maxMeasurementFaultRun = 0
+  let worst: PathFidelityReport['worst'] = null
+  let worstEvidence: PathFidelityEvidenceSample | null = null
+  const evidence: PathFidelityEvidenceSample[] = []
+  const movePeaks = new Map<number, PathFidelityEvidenceSample>()
+  let evidenceCursor = 0
+  const found: PathFidelitySpan[] = []
+  let run: PathFidelitySpan | null = null
+  let jumpCount = 0
+  let worstJumpFrames = 0
+
+  const closeRun = (): void => {
+    if (run === null) return
+    if (worst !== null && worst.sampleIndex >= run.startIndex && worst.sampleIndex <= run.endIndex) {
+      worstJumpFrames = run.sampleCount
+    }
+    if (run.sampleCount >= opts.minSustainedSamples) {
+      if (found.length < LIVE_DEPARTURE_SPANS) found.push(run)
+      else {
+        let smallest = 0
+        for (let i = 1; i < found.length; i++) {
+          if (found[i].peakDeviationMm < found[smallest].peakDeviationMm) smallest = i
+        }
+        if (run.peakDeviationMm > found[smallest].peakDeviationMm) found[smallest] = run
+      }
+    }
+    run = null
+  }
+  const matchingChanges = (resolved: readonly PathFidelityFrameChange[]) => [
+    ...resolved,
+    ...announced.filter((change) => !resolved.some((entry) => entry.firstMoveId === change.firstMoveId)),
+  ]
+  const rebuild = (): void => {
+    geometry = preparePathFidelityGeometry({ ...input, samples: witnesses, frameChanges: resolvedAnnounced })
+    if ('verdict' in geometry) {
+      refusal = geometry
+      return
+    }
+    if (measure === null) {
+      measure = createPathFidelityMatcher(input, geometry.spans, matchingChanges(geometry.frameChanges),
+        pollMs, attribution, attributionSlackMm)
+    } else measure.updateGeometry(geometry.spans, matchingChanges(geometry.frameChanges))
+  }
+  const observeFrame = (sample: PathFidelitySample): void => {
+    if (sample.workPos != null) {
+      const value = sampleRotationDeg(sample)
+      if (rotation !== null && value !== rotation) differentRotations = true
+      rotation ??= value
+    }
+    const offset = sampleWorkOrigin(sample)
+    if (witnesses.length === 0) witnesses.push(sample)
+    if ((input.commandedFrame ?? 'machine') !== 'work') return
+    if (offset !== null && lastOffset === null) {
+      if (witnesses[0] !== sample) witnesses.push(sample)
+      lastOffset = offset
+      lastOffsetSample = sample
+      rebuild()
+    }
+    while (nextProgramChange < programChanges.length
+      && programChanges[nextProgramChange].toFrame === currentFrame) nextProgramChange++
+    const automatic = programChanges[nextProgramChange]
+    const explicit = announced[nextAnnounced]
+    const pending = explicit !== undefined && explicit.atMs <= sample.atMs ? explicit : automatic
+    if (pending === undefined || offset === null || lastOffset === null) return
+    const firstIndex = byId.get(pending.firstMoveId)
+    const reportedIndex = sample.executingMoveId === null ? undefined : byId.get(sample.executingMoveId)
+    if (dist3(offset, lastOffset) <= 1e-6
+      && !(firstIndex !== undefined && reportedIndex !== undefined && reportedIndex >= firstIndex)) return
+    // Only the two sides of each commanded frame boundary are needed to place
+    // it. In-flight old-frame statuses are normalized using their own origin.
+    if (lastOffsetSample !== null && witnesses.at(-1) !== lastOffsetSample) witnesses.push(lastOffsetSample)
+    witnesses.push(sample)
+    const outgoingOffsetSample = lastOffsetSample
+    lastOffset = offset
+    lastOffsetSample = sample
+    currentFrame = pending.toFrame
+    if (pending === explicit) {
+      const oldOffset = sampleWorkOrigin(outgoingOffsetSample!)
+      const d = oldOffset === null ? { x: 0, y: 0, z: 0 } : {
+        x: oldOffset.x - offset.x, y: oldOffset.y - offset.y, z: oldOffset.z - offset.z,
+      }
+      const turned = rotateXY(-(rotation ?? 0), d.x, d.y)
+      resolvedAnnounced.push({ ...explicit, atMs: sample.atMs,
+        shift: explicit.shift ?? { x: turned.x, y: turned.y, z: d.z } })
+      nextAnnounced++
+    }
+    else nextProgramChange++
+    rebuild()
+  }
+  const process = (sample: PathFidelitySample): void => {
+    observeFrame(sample)
+    const origin = sampleWorkOrigin(sample)
+    if (origin !== null && lastOffset !== null && dist3(origin, lastOffset) <= 1e-6) lastOffsetSample = sample
+    if (geometry === null) rebuild()
+    if (refusal !== null || geometry === null || 'verdict' in geometry || measure === null) return
+    if (sample.executingMoveId !== null && byId.has(sample.executingMoveId) && maxFeedMmMin !== null) {
+      attribution = 'executing-move'
+      attributionSlackMm = (maxFeedMmMin / 60) * (pollMs / 1000) * opts.attributionSlackPolls
+      measure.updateAttribution(attribution, attributionSlackMm)
+    }
+    const p = geometry.positionInCommandedFrame(sample)
+    if (p === null) return
+    const index = usableCount++
+    if (sample.executingMoveId === null) counts.missingId++
+    else if (!byId.has(sample.executingMoveId)) counts.outOfRange++
+    const measured = measure(sample, p)
+    if (measured.moveId !== null) {
+      const peak = movePeaks.get(measured.moveId)
+      if (peak === undefined || measured.mm > (peak.deviationMm ?? -Infinity)) {
+        movePeaks.set(measured.moveId, measured.evidence)
+      }
+    }
+    if (evidence.length < LIVE_EVIDENCE_FRAMES) evidence.push(measured.evidence)
+    else {
+      evidence[evidenceCursor] = measured.evidence
+      evidenceCursor = (evidenceCursor + 1) % LIVE_EVIDENCE_FRAMES
+    }
+    if (!measured.carriesVerdict) {
+      counts.measurementFault++
+      counts.unattributed++
+      maxMeasurementFaultRun = Math.max(maxMeasurementFaultRun, ++measurementFaultRun)
+      closeRun()
+      return
+    }
+    measurementFaultRun = 0
+    counts.attributed++
+    const at = geometry.positionAt(sample)
+    if (worst === null || measured.mm > worst.deviationMm) {
+      worst = { deviationMm: measured.mm, atMs: sample.atMs, sampleIndex: index,
+        moveId: measured.moveId, at }
+      worstEvidence = measured.evidence
+    }
+    if (measured.mm <= thresholdMm) {
+      closeRun()
+      return
+    }
+    if (run === null) {
+      jumpCount++
+      run = { startIndex: index, endIndex: index, sampleCount: 0, startedAtMs: sample.atMs,
+        durationMs: 0, peakDeviationMm: -Infinity, peakAtMs: sample.atMs,
+        peakMoveId: measured.moveId, peakAt: at }
+    }
+    run.endIndex = index
+    run.sampleCount++
+    run.durationMs = sample.atMs - run.startedAtMs
+    if (measured.mm > run.peakDeviationMm) {
+      run.peakDeviationMm = measured.mm
+      run.peakAtMs = sample.atMs
+      run.peakMoveId = measured.moveId
+      run.peakAt = at
+    }
+  }
+  const flushSeed = (): void => {
+    if (seed.length === 0) return
+    const gaps: number[] = []
+    for (let i = 1; i < seed.length; i++) gaps.push(seed[i].atMs - seed[i - 1].atMs)
+    pollMs = gaps.length === 0 ? 0 : median(gaps)
+    // Resolve the initial machine/work origin even if the first frame has only
+    // one position. No seed frame is discarded from the measurement.
+    const paired = seed.find((sample) => sampleWorkOrigin(sample) !== null)
+    if (paired !== undefined && witnesses.length === 0) witnesses.push(paired)
+    rebuild()
+    for (const sample of seed) process(sample)
+    seed.length = 0
+  }
+  const invalidInput = !input.reportsExecutingMoveId || input.toleranceMm === null
+    || !Number.isFinite(input.toleranceMm) || input.toleranceMm <= 0 || input.moves.length === 0
+  const validation = invalidInput ? analysePathFidelity({ ...input, samples: [] }) : null
+  return {
+    addFrameChange(change: PathFidelityFrameChange) {
+      announced.push(change)
+      if (geometry !== null && !('verdict' in geometry)) {
+        measure?.updateGeometry(geometry.spans, matchingChanges(geometry.frameChanges))
+      }
+    },
+    addSample(sample: PathFidelitySample) {
+      counts.total += sample.unpositionedCount ?? 1
+      if (invalidInput || refusal !== null) return
+      const position = input.commandedFrame === 'work' ? sample.workPos : sample.machinePos
+      if (position == null) {
+        counts.noPosition += sample.unpositionedCount ?? 1
+        return
+      }
+      if (sample.executingMoveId !== null && unmodelledIds.has(sample.executingMoveId)) {
+        counts.unmodelled++
+        return
+      }
+      if (measure === null && pollMs === 0) {
+        seed.push(sample)
+        if (seed.length >= LIVE_CADENCE_FRAMES) flushSeed()
+      } else process(sample)
+    },
+    finish(frameChanges: readonly PathFidelityFrameChange[] = []): PathFidelityReport {
+      // Legacy direct callers may supply boundary metadata at finish, while a
+      // short run is still entirely in the bounded cadence buffer.
+      for (const change of frameChanges) {
+        if (!announced.some((entry) => entry.firstMoveId === change.firstMoveId && entry.atMs === change.atMs)) {
+          announced.push(change)
+        }
+      }
+      flushSeed()
+      closeRun()
+      if (validation !== null) return validation
+      if (refusal !== null) return refusal
+      if (usableCount < 2) return cannotAssess('fewer than two status frames carried a machine position.', 'none', counts)
+      if (differentRotations && (announced.length > 0 || (geometry !== null && !('verdict' in geometry) && geometry.frameChanges.length > 0))) {
+        return cannotAssess('the program changed between work systems turned by different rotations, and their work '
+          + 'positions differ by a turn as well as a shift.', 'none', counts)
+      }
+      if (attribution === 'nearest-on-path' && unmodelledIds.size > 0) {
+        return cannotAssess('no status frame said which move was executing, and '
+          + unmodelledIds.size + ' block(s) of this program command motion this check does not model, so the '
+          + 'commanded path it would have measured against is incomplete.', 'nearest-on-path', counts)
+      }
+      const rows = evidenceCursor === 0 ? [...evidence]
+        : [...evidence.slice(evidenceCursor), ...evidence.slice(0, evidenceCursor)]
+      const retained = new Set([...rows, ...movePeaks.values()])
+      if (worstEvidence !== null) retained.add(worstEvidence)
+      const retainedEvidence = [...retained].sort((a, b) => a.atMs - b.atMs)
+      return finishPathFidelityReport({ opts, attribution, toleranceMm: input.toleranceMm!, thresholdMm,
+        pollMs, attributionSlackMm, maxFeedMmMin, counts, worst, evidence: retainedEvidence,
+        found: [...found].sort((a, b) => a.startIndex - b.startIndex), maxMeasurementFaultRun,
+        unmodelledBlocks: unmodelledIds.size, briefJump: { frames: worstJumpFrames, count: jumpCount },
+        singleMotionMove: isSingleMotionMove(input.moves) })
+    },
+    dispose() {
+      seed.length = 0
+      evidence.length = 0
+      movePeaks.clear()
+      witnesses.length = 0
+      announced.length = 0
+      resolvedAnnounced.length = 0
+      found.length = 0
+      measure = null
+      geometry = null
+      lastOffsetSample = null
+      worstEvidence = null
+    },
+  }
+}
+
 const localStreamingAnalysis = (
   input: PathFidelityStreamingInput,
 ): PathFidelityStreamingAnalysis => {
-  const samples: PathFidelitySample[] = []
+  const running = createPathFidelityRunningAnalysis(input)
   let disposed = false
   return {
-    addSample(sample) {
-      if (!disposed) samples.push(sample)
-    },
+    addSample(sample) { if (!disposed) running.addSample(sample) },
+    addFrameChange(change) { if (!disposed) running.addFrameChange(change) },
     finish(frameChanges = []) {
       disposed = true
-      // Vitest has no browser Worker. Keep the terminal callback asynchronous
-      // there too, so a test cannot accidentally restore the old call shape.
       return new Promise((resolve, reject) => {
         setTimeout(() => {
-          try {
-            resolve(analysePathFidelity({ ...input, samples, frameChanges }))
-          } catch (error) {
-            reject(error)
-          }
+          try { resolve(running.finish(frameChanges)) }
+          catch (error) { reject(error) }
+          finally { running.dispose() }
         }, 0)
       })
     },
-    dispose() {
-      disposed = true
-      samples.length = 0
-    },
+    dispose() { disposed = true; running.dispose() },
   }
 }
 
 /**
  * Score a run outside the renderer. One small message crosses at each status
  * frame, while the machine is already streaming; Stop only posts `finish`.
- * The worker then runs the unchanged batch analyser over its private sample
- * array, so verdict and evidence semantics stay byte-for-byte compatible.
+ * The worker measures as messages arrive and keeps bounded evidence and running
+ * results; Stop only closes the current departure and formats the report.
  */
 export function createPathFidelityStreamingAnalysis(
   input: PathFidelityStreamingInput,
@@ -1827,6 +2180,9 @@ export function createPathFidelityStreamingAnalysis(
     addSample(sample) {
       if (!settled) worker.postMessage({ type: 'sample', sample })
     },
+    addFrameChange(change) {
+      if (!settled) worker.postMessage({ type: 'frame-change', change })
+    },
     finish(frameChanges = []) {
       if (!settled) worker.postMessage({ type: 'finish', frameChanges })
       return reportPromise
@@ -1851,26 +2207,25 @@ if (
   typeof pathFidelityWorkerScope.document === 'undefined'
   && typeof pathFidelityWorkerScope.postMessage === 'function'
 ) {
-  let workerInput: PathFidelityStreamingInput | null = null
-  let workerSamples: PathFidelitySample[] = []
+  let running: ReturnType<typeof createPathFidelityRunningAnalysis> | null = null
   globalThis.addEventListener('message', (event: MessageEvent<PathFidelityWorkerRequest>) => {
     try {
       if (event.data.type === 'start') {
-        workerInput = event.data.input
-        workerSamples = []
+        running?.dispose()
+        running = createPathFidelityRunningAnalysis(event.data.input)
       } else if (event.data.type === 'sample') {
-        workerSamples.push(event.data.sample)
-      } else if (workerInput !== null) {
-        const report = analysePathFidelity({
-          ...workerInput,
-          samples: workerSamples,
-          frameChanges: event.data.frameChanges,
-        })
+        running?.addSample(event.data.sample)
+      } else if (event.data.type === 'frame-change') {
+        running?.addFrameChange(event.data.change)
+      } else if (running !== null) {
+        const report = running.finish(event.data.frameChanges)
         pathFidelityWorkerScope.postMessage?.({ type: 'report', report })
-        workerInput = null
-        workerSamples = []
+        running.dispose()
+        running = null
       }
     } catch (error) {
+      running?.dispose()
+      running = null
       pathFidelityWorkerScope.postMessage?.({
         type: 'error',
         message: error instanceof Error ? error.message : String(error),
@@ -1930,9 +2285,18 @@ if (
 
 /** Options for `commandedPathFromProgram`. */
 export interface CommandedPathOptions {
+  /** A text controller's H table. Only a no-change call can be modelled in
+   * this legacy text monitor; geometry programs carry their resolved moves. */
+  toolLengthMm?: (tool: number) => number
+  initialToolLengthMm?: number
+  currentTool?: number | null
   /** mm/min a G0 rapid runs at - a rapid block carries no F word. Only ever
    *  used to size the attribution window, never the threshold. */
   rapidFeedMmMin: number
+  /** A sender-generated restart approach ends at this physical line. Its
+   * G53 rapids are known positioning, not a program park where the operator
+   * can move the tool. Keep their machine targets to seed the source slice. */
+  restartPreludeLines?: number
   /**
    * WHERE THE MACHINE IS WHEN THE FIRST BLOCK RUNS, in the program's own
    * (work) coordinates.
@@ -1991,7 +2355,7 @@ const PROGRAM_FRAMES: ReadonlySet<number> = new Set([54, 55, 56, 57, 58, 59])
 /** WO-2687: one hole of an active G81/G82/G83 drilling cycle - its modal
  *  words, in work mm. */
 export interface CannedHole {
-  code: 81 | 82 | 83
+  code: 74 | 81 | 82 | 83 | 84
   /** G98: back to the Z the hole started from. G99: back to R. */
   returnToInitial: boolean
   retractZ: number | null
@@ -2091,6 +2455,8 @@ export function commandedPathFromProgram(
   // there, and a carried axis then resolves to exactly the value main used.
   let stale = new Set<'x' | 'y' | 'z'>()
   let programFrame: number | null = null
+  let currentTool = options.currentTool ?? null
+  const heldLength = options.initialToolLengthMm ?? 0
   const known = (to: MachineVec3): Partial<MachineVec3> => stale.size === 0
     ? to
     : Object.fromEntries((['x', 'y', 'z'] as const).filter((key) => !stale.has(key)).map((key) => [key, to[key]]))
@@ -2102,7 +2468,7 @@ export function commandedPathFromProgram(
   // A G53 rapid followed by anything else - another G53, an M-code, a stop,
   // the end - is a park where the machine holds and the operator may move it
   // (WO-2437), and it keeps losing the position.
-  const WORK_MOTION_G: ReadonlySet<number> = new Set([0, 1, 2, 3, 81, 82, 83, 98, 99])
+  const WORK_MOTION_G: ReadonlySet<number> = new Set([0, 1, 2, 3, 74, 81, 82, 83, 84, 98, 99])
   const liftBeforeWorkMotion = (index: number): boolean => {
     const next = program.lines.slice(index + 1).find((candidate) => candidate.words.length > 0)
     return next !== undefined
@@ -2110,20 +2476,47 @@ export function commandedPathFromProgram(
       && next.words.every((w) => w.letter !== 'M' && w.letter !== 'T'
         && (w.letter !== 'G' || WORK_MOTION_G.has(w.value)))
   }
+  // QA 11-27: a post now lifts with a Z-only `G53 G0 Z<safe>` right before its
+  // tool-change stop (`T2 M6`, or a change comment and `M0`). Nothing runs
+  // between the lift and the stop, so the machine flies it from where the tool
+  // is, like the lift before travel. What the operator may do at the stop comes
+  // after the lift, so the stop itself loses the position, as a park does.
+  const liftBeforeToolChange = (index: number): boolean => {
+    const here = program.lines[index]
+    if (['X', 'Y'].some((letter) => coordOf(here, letter) !== null) || coordOf(here, 'Z') === null) return false
+    const next = program.lines.slice(index + 1).find((candidate) => candidate.words.length > 0)
+    return next !== undefined
+      && next.words.some((w) => w.letter === 'M' && (w.value === 6 || w.value === 0 || w.value === 1))
+      && next.words.every((w) => w.letter === 'M' || w.letter === 'T' || w.letter === 'N')
+  }
   // WO-3272: the program's first motion is a block this derivation cannot
   // place. Until it runs the machine sits where the program started, and the
   // frames flown there are measured against that point, never against the
   // first move after the gap.
   let gapBeforeFirstMove = false
+  let losesAtStop = false
 
   for (const [lineIndex, line] of program.lines.entries()) {
     const gWords = line.words.filter((w) => w.letter === 'G' && !Number.isNaN(w.value))
+    const t = coordOf(line, 'T')
+    if (t !== null && (currentTool === null || line.words.some(w => w.letter === 'M' && w.value === 6))) currentTool = t
+    const length = readToolLengthCommand(line.words, currentTool, 1)
+    let unchangedLength = false
+    if (length && options.toolLengthMm) {
+      if ('refusal' in length) return refuse(length.refusal)
+      const requested = length.mode === 'cancel' ? 0 : length.mode === 'direct' ? length.valueMm
+        : options.toolLengthMm(length.tool) * length.sign
+      if (Math.abs(requested - heldLength) > 1e-9) return refuse('a tool length change in the text program needs the geometry path monitor')
+      unchangedLength = true
+      if (length.mode === 'direct') continue
+    }
     for (const w of gWords) {
       // G90.1 makes I/J ABSOLUTE centres rather than offsets from the start,
       // which silently relocates every arc. Exact-value check: G90 itself is
       // the mode this derivation assumes and is fine.
       if (w.value === 90.1) return refuse('G90.1 - absolute arc centres')
-      const modal = UNMODELLED_MODAL.get(Math.trunc(w.value))
+      const modal = unchangedLength && [43, 43.1, 44, 49].includes(w.value)
+        ? undefined : UNMODELLED_MODAL.get(Math.trunc(w.value))
       if (modal !== undefined) return refuse(modal)
     }
 
@@ -2137,12 +2530,14 @@ export function commandedPathFromProgram(
     // position. Inside an active drilling cycle a G53 block is not a feed
     // move; it keeps losing the position, as before.
     const cycleActive = !gWords.some((w) => [0, 1, 2, 3, 80].includes(w.value))
-      && (cycle !== null || gWords.some((w) => w.value === 81 || w.value === 82 || w.value === 83))
+      && (cycle !== null || gWords.some((w) => w.value === 74 || w.value === 81 || w.value === 82 || w.value === 83 || w.value === 84))
     const machineFeed = gWords.some((w) => w.value === 53)
       && !gWords.some((w) => Math.trunc(w.value) === 28 || Math.trunc(w.value) === 30)
       && !cycleActive
       && seg !== undefined && seg.arc === undefined
-      && (seg.kind === 'feed' || (seg.kind === 'rapid' && liftBeforeWorkMotion(lineIndex)))
+      && (seg.kind === 'feed' || (seg.kind === 'rapid'
+        && (line.number <= (options.restartPreludeLines ?? 0) || liftBeforeWorkMotion(lineIndex)
+          || liftBeforeToolChange(lineIndex))))
     const losesPosition = !machineFeed && gWords.some((w) => POSITION_LOSING.has(Math.trunc(w.value)))
     const frameWord = gWords.findLast((w) => PROGRAM_FRAMES.has(w.value))
     if (frameWord !== undefined && frameWord.value !== programFrame) {
@@ -2154,9 +2549,9 @@ export function commandedPathFromProgram(
     if (gWords.some((w) => w.value === 98)) returnToInitial = true
     if (gWords.some((w) => w.value === 99)) returnToInitial = false
     if (gWords.some((w) => [0, 1, 2, 3, 80].includes(w.value))) cycle = null
-    const cycleWord = gWords.find((w) => w.value === 81 || w.value === 82 || w.value === 83)
+    const cycleWord = gWords.find((w) => w.value === 74 || w.value === 81 || w.value === 82 || w.value === 83 || w.value === 84)
     if (cycleWord !== undefined) {
-      cycle = { code: cycleWord.value as 81 | 82 | 83, returnToInitial, retractZ: null, depthZ: null, peckQ: null, feedMmMin: null, x: null, y: null }
+      cycle = { code: cycleWord.value as 74 | 81 | 82 | 83 | 84, returnToInitial, retractZ: null, depthZ: null, peckQ: null, feedMmMin: null, x: null, y: null }
     }
     const cycleHole = cycle !== null && !losesPosition
       && ['X', 'Y', 'Z'].some((letter) => coordOf(line, letter) !== null)
@@ -2267,6 +2662,17 @@ export function commandedPathFromProgram(
         stale.add('y')
       }
       if (machineFrameTarget.z !== undefined) stale.add('z')
+      if (seg!.kind === 'rapid' && liftBeforeToolChange(lineIndex)) losesAtStop = true
+      continue
+    }
+    if (seg === undefined && losesAtStop) {
+      // The tool-change stop after a lift to the machine top: the operator
+      // may move the machine here, so the position is lost until a block
+      // states all three axes (WO-2437), and the stop is not judged.
+      losesAtStop = false
+      unmodelledMoveIds.push(line.number)
+      positionKnown = false
+      stale.clear()
       continue
     }
     if (seg === undefined) {

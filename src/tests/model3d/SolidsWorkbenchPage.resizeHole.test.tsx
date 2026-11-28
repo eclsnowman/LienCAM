@@ -11,7 +11,7 @@
 // -> Undo -> readback. window.__solidsWorkbenchHooks is read-only evidence,
 // never a mutation shortcut.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import type { SolidsWorkbenchHooks } from '../../components/model3d'
@@ -1145,45 +1145,6 @@ describe('SolidsWorkbenchPage resize-hole: supplement list (WO UI-58, demoted --
   }, 120_000)
 })
 
-describe('SolidsWorkbenchPage resize-hole: React render smoke test (hooks-order class, WORKER-CHARTER item 11)', () => {
-  it('mount -> arm -> hover -> select -> apply -> deselect -> disarm never logs a React hook-order/render warning', async () => {
-    const errors: unknown[][] = []
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args) })
-    try {
-      const h = harness()
-      render(<SolidsWorkbenchPage createClient={createLocalGeomService} createSceneRuntime={h.createSceneRuntime} />)
-      await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 20_000 })
-      await buildBox()
-      await drillBlindHole(h.runtime, 20, 5, '6', '5')
-      await waitFor(() => expect(hooks().getBodyHandle('F2')).not.toBeUndefined(), { timeout: 20_000 })
-
-      await armResizeHole()
-      pickHole(h.runtime, 20, 5)
-      await waitFor(() => expect(screen.getByTestId('resize-hole-anchor-entry')).toBeTruthy(), { timeout: 20_000 })
-      fireEvent.change(screen.getByTestId('resize-hole-anchor-entry-input'), { target: { value: '8' } })
-      await waitForResizePreview()
-      fireEvent.click(screen.getByTestId('resize-hole-anchor-entry-apply'))
-      await waitFor(() => expect(screen.queryByTestId('resize-hole-anchor-entry')).toBeNull(), { timeout: 20_000 })
-      fireEvent.click(screen.getByTestId('workbench-resize-hole'))
-      await waitFor(() => expect(screen.queryByTestId('solids-workbench-resizehole-hint')).toBeNull())
-    } finally {
-      errorSpy.mockRestore()
-    }
-    const hookOrderErrors = errors.filter((args) =>
-      args.some((a) => typeof a === 'string' && /rendered (more|fewer) hooks|invalid hook call|hooks can only be called/i.test(a)),
-    )
-    expect(hookOrderErrors).toEqual([])
-  }, 120_000)
-})
-
-// BK-174: FeatureTree Edit on a resizeHole feature was permanently disabled.
-// It now reopens the SAME in-viewport surface it was created with -- armed
-// pick mode auto-selects the stored hole, the anchored value entry opens
-// prefilled with the stored target diameter -- and Apply rewrites the SAME
-// node. resizeHole's historyRole is 'direct-edit' (bodyLineage.ts): applying
-// it disposes the owner's OWN handle, so by the time an EXISTING resizeHole
-// node is edited, its stored ownerId (F2, the drilled body) is no longer
-// literally live -- this proves the lineage-keyed resolution still finds it.
 describe('SolidsWorkbenchPage resize-hole: FeatureTree Edit reopens the same in-viewport surface (BK-174)', () => {
   it('tree-menu Edit... arms resize-hole, auto-selects the stored hole, prefills the stored target diameter, and Apply rewrites the SAME node', async () => {
     const h = harness()

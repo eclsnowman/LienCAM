@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,9 +30,9 @@ import type { ControllerDefinition, MachineBoardSpeedSpindleDrive } from '../../
 // check M11 in docs/machine/NEXT-HARDWARE-SESSION.md.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const SAMPLE_MACHINE_DEFINITION = JSON.parse(readFileSync(
-  resolve('docs/machine/profiles/LienCNCV2.definition.json'), 'utf8',
+  fixturePath(resolve('docs/machine/profiles/LienCNCV2.definition.json')), 'utf8',
 )).definition as ControllerDefinition
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',

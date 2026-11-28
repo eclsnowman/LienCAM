@@ -55,11 +55,11 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 let useCamStore: typeof import('../../store').useCamStore
 let describeOriginSource: typeof import('../../store').describeOriginSource
-let SetupModal: typeof import('../../components/modals/SetupModal').SetupModal
+let SetupModal: typeof import('../support/newUiSurfaces').SetupModal
 
 beforeAll(async () => {
   ;({ useCamStore, describeOriginSource } = await import('../../store'))
-  ;({ SetupModal } = await import('../../components/modals/SetupModal'))
+  ;({ SetupModal } = await import('../support/newUiSurfaces'))
 })
 
 async function waitUntil(pred: () => boolean, what: string, ms = 10000): Promise<void> {
@@ -86,7 +86,7 @@ function ref(entityId: string, site: PointRef['site']): PointRef {
  *  editing it moves the right-hand corners. */
 function rectSketch(): Sketch {
   return {
-    id: 'sk', layerId: 'layer-sk', ownerGeometryId: 'geo-sk', solveStatus: null,
+    id: 'sk', layers: [{ id: 'layer-sk', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-sk', ownerGeometryId: 'geo-sk', solveStatus: null,
     entities: [line('l1', 0, 0, 40, 0), line('l2', 40, 0, 40, 30), line('l3', 40, 30, 0, 30), line('l4', 0, 30, 0, 0)],
     constraints: [
       { id: 'c12', kind: 'coincident', a: ref('l1', 'end'), b: ref('l2', 'start') },

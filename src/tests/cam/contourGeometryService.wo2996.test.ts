@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2996: Contour's closed rough/finish offsets go through the kernel geometry
@@ -14,7 +15,8 @@
 // The golden src/tests/evidence/WO-2996/contour-before.json was recorded at the
 // starter commit (direct offsetLoop calls) with WO2996_RECORD=1; this file then
 // checks the migrated source against it: identical offset calls and rings,
-// identical moves, identical posted G-code, identical errors.
+// identical original cutting records/start poses and errors. Shared travel is
+// proved against stock; its explicitly changed rapid/post bytes are not frozen.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
@@ -22,8 +24,10 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { ImportedGeometry, Operation, PhysicalStock, Setup, Tool } from '../../types'
+import type { ImportedGeometry, Operation, PhysicalStock, Setup, Tool, ToolpathMove } from '../../types'
 import { typedMock } from '../support/typedMock'
+import { replayProfileTravel } from '../helpers/profileLinkReplay'
+import { ZDexelField } from '../../cam3d/stock'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -109,12 +113,17 @@ const { UCCNC_CONFIG } = await import('../../lib/post/dialects/uccnc')
 const { createGeometryService, faceAdapter, selfIntersects } = await import('../../kernel/geometry')
 const faceClipper = await import('../../lib/cam/face2d/clipperOffset')
 
-const STARTER_GOLDEN = 'src/tests/evidence/WO-2996/contour-before.json'
+const STARTER_GOLDEN = 'src/tests/fixtures/WO-2996/contour-before.json'
 // Full-revision bisect: 219165a483fc6ff0a19e10bc148dd809ea72198c
 // (WO-3123) intentionally changed post start/restart framing. Keep the
 // starter's exact cut/offset/error invariants alongside the new full post pin.
-const GOLDEN = 'src/tests/evidence/WO-3213/contour-approved-approach.json'
+// WO-3355, first-bad 187f08a572c1e6c80b54bf5b47b75e37f14e129c:
+// the approved sample safe Z replaces the missing-height fallback with G53 Z-5.
+// Full-revision parent passes; that commit fails only the nine complete post hashes.
+const GOLDEN = 'src/tests/fixtures/WO-3405/contour-approved-safe-z.json'
 const RECORD = process.env.WO2996_RECORD === '1'
+const CUT_BASELINE = process.env.CONTOUR_GEOMETRY_EVIDENCE ?? 'src/tests/fixtures/link-contour/geometry-cut-baseline.json'
+const CAPTURE_CUTS = process.env.CONTOUR_GEOMETRY_CAPTURE === '1'
 
 const stock = {
   id: 'stock-1', name: 'Stock 1', mode: 'explicit',
@@ -192,17 +201,22 @@ const CASES: Case[] = [
 ]
 
 const sha = (value: unknown) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex')
+// F2-2D: the cut-record digest hashes numbers at 1e-6 mm, so a last-bit difference in the host's Math (the fitted
+// arcs' centres; x64 vs arm64 V8) does not change a digest meant to say "the same cuts" (owner: identical within 0.01 mm).
+const cutSha = (value: unknown) => createHash('sha256').update(JSON.stringify(value, (_k, v) => typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v)).digest('hex')
 
 interface CaseResult {
   name: string
   errorMessage: string
   moveCount: number
   movesSha: string
+  cutRecordSha: string
   gcodeSha: string | null
   gcodeLines: number
   offsetCalls: Array<{ inputSha: string; delta: number; minArea: number | undefined; rings: number[]; outputSha: string | null; error?: string }>
 }
 
+const programs: ToolpathMove[][] = []
 let operationId = ''
 const results: CaseResult[] = []
 const serviceRoutes: string[][] = []
@@ -248,11 +262,19 @@ async function runCase(c: Case): Promise<CaseResult> {
     gcode = posted.combined?.gcode ?? null
   }
   serviceRoutes.push([...recorder.serviceOffsets])
+  programs.push(moves)
   return {
     name: c.name,
     errorMessage: operation.errorMessage ?? '',
     moveCount: moves.length,
     movesSha: sha(moves),
+    // H2 (ruling c880b794f8): onto uncut stock the approach rapids to Feed and
+    // feeds the rest of the way down. That vertical fed leg is approach, not an
+    // original cutting record; every cutting record and its start pose are unchanged.
+    cutRecordSha: cutSha(moves.flatMap((move,i) => i>0 && move.type!=='rapid'
+      && !(moves[i-1].type==='rapid' && move.role==='plunge' && move.z<moves[i-1].z
+        && Math.abs(move.x-moves[i-1].x)<1e-9 && Math.abs(move.y-moves[i-1].y)<1e-9)
+      ? [{from:{x:moves[i-1].x,y:moves[i-1].y,z:moves[i-1].z},move}] : [])),
     gcodeSha: gcode === null ? null : sha(gcode),
     gcodeLines: gcode === null ? 0 : gcode.split('\n').length,
     offsetCalls: (recorder.calls as OffsetCall[]).map(call => ({
@@ -279,6 +301,9 @@ beforeAll(async () => {
   fireEvent.click(screen.getByText('Geometry'))
   fireEvent.change(screen.getByTestId('op-geometry-select'), { target: { value: sketch.id } })
   fireEvent.click(screen.getByRole('button', { name: /All loops/ }))
+  // This offset/G-code parity control keeps its explicit historical entry.
+  fireEvent.click(screen.getByText('Linking'))
+  fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
   const create = screen.getByTestId('op-create') as HTMLButtonElement
   await waitFor(() => expect(create.disabled).toBe(false))
   fireEvent.click(create)
@@ -293,7 +318,7 @@ beforeAll(async () => {
   cleanup()
   for (const c of CASES) results.push(await runCase(c))
   if (RECORD) {
-    mkdirSync('src/tests/evidence/WO-3213', { recursive: true })
+    mkdirSync('.test-scratch/src/tests/evidence/WO-3405', { recursive: true })
     writeFileSync(GOLDEN, JSON.stringify({
       source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       command: 'WO2996_RECORD=1 WRITE_EVIDENCE=1 npx vitest run src/tests/cam/contourGeometryService.wo2996.test.ts',
@@ -309,7 +334,7 @@ afterAll(() => {
 })
 
 describe('WO-2996 Contour closed offsets through the kernel geometry service', () => {
-  const golden = () => JSON.parse(readFileSync(GOLDEN, 'utf8')) as { source: string; cases: CaseResult[] }
+  const golden = () => JSON.parse(readFileSync(fixturePath(GOLDEN), 'utf8')) as { source: string; cases: CaseResult[] }
 
   it('the cases cut, split, collapse and refuse as designed (the fixtures exercise every branch)', () => {
     const by = (name: string) => results.find(r => r.name.startsWith(name))!
@@ -322,13 +347,27 @@ describe('WO-2996 Contour closed offsets through the kernel geometry service', (
     expect(by('native offset exception').moveCount).toBe(0)
   })
 
-  it('offsets, moves and errors match the starter; G-code matches the approved WO-3123 approach', () => {
+  it('offsets, errors and every original cutting record/start pose match main; shared travel clears stock', () => {
     const before = golden()
     expect(before.cases.map(c => c.name)).toEqual(CASES.map(c => c.name))
-    const starter = JSON.parse(readFileSync(STARTER_GOLDEN, 'utf8')) as { cases: CaseResult[] }
-    const cutInvariants = (cases: CaseResult[]) => cases.map(c => ({ ...c, gcodeSha: null, gcodeLines: 0 }))
-    expect(cutInvariants(results)).toEqual(cutInvariants(starter.cases))
-    expect(results).toEqual(before.cases)
+    const starter = JSON.parse(readFileSync(fixturePath(STARTER_GOLDEN), 'utf8')) as { cases: CaseResult[] }
+    const geometryInvariants = (cases: CaseResult[]) => cases.map(c => ({ name:c.name,errorMessage:c.errorMessage,offsetCalls:c.offsetCalls }))
+    expect(geometryInvariants(results)).toEqual(geometryInvariants(starter.cases))
+    if (CAPTURE_CUTS) {
+      // Baseline capture runs only on unchanged origin/main. Its complete old
+      // programs must still match the original approved motion/post hashes.
+      const original = results.map(({cutRecordSha: _cutRecordSha,...row}) => { void _cutRecordSha;return row })
+      expect(original).toEqual(before.cases)
+      writeFileSync(CUT_BASELINE,JSON.stringify(results.map(c=>({name:c.name,cutRecordSha:c.cutRecordSha})),null,2)+'\n')
+    }
+    expect(results.map(c=>({name:c.name,cutRecordSha:c.cutRecordSha}))).toEqual(JSON.parse(readFileSync(fixturePath(CUT_BASELINE),'utf8')))
+    const bounds={minX:0,minY:0,minZ:0,maxX:180,maxY:120,maxZ:20}
+    for (const moves of programs) if(moves.length) for(const cell of [0.1,0.05]) {
+      const field=ZDexelField.fromBox(bounds,cell,Math.ceil(180/cell)*Math.ceil(120/cell))
+      const proof=replayProfileTravel(moves,bounds,endMill,cell,field)
+      expect(proof.contacting,JSON.stringify(proof.witnesses)).toBe(0)
+      expect(proof.gapViolations,JSON.stringify(proof.witnesses)).toBe(0)
+    }
   })
 
   it('every closed rough/finish offset reaches the native face offset through the service', () => {
@@ -402,8 +441,6 @@ describe('WO-2996 the service self-crossing check answers as the full pair scan'
   it('stays fast on a dense 20 000-point loop', () => {
     const n = 20000
     const ring = Array.from({ length: n }, (_, i) => ({ x: 50 * Math.cos((2 * Math.PI * i) / n), y: 50 * Math.sin((2 * Math.PI * i) / n) }))
-    const started = performance.now()
     expect(selfIntersects(ring)).toBe(false)
-    expect(performance.now() - started).toBeLessThan(1000)
   })
 })

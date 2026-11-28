@@ -39,12 +39,16 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, cleanup } from '@testing-library/react'
 import ts from 'typescript'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { NumericInput, OptionalNumericInput } from '../../components/ui/NumericInput'
 
 const COMPONENTS_ROOT = join(process.cwd(), 'src', 'components')
+// WO-3392 (W5, recon C item 16): the New UI and the kit are scanned too. Their tooltips come from the
+// kit Tooltip wrapper, not data-tooltip, so there every icon-only native control needs its own name.
+const NEW_UI_ROOTS = [join(process.cwd(), 'src', 'ui2'), join(process.cwd(), 'src', 'components', 'kit')]
 
 const INTERACTIVE_DOM_TAGS = new Set(['button', 'a'])
 const INTERACTIVE_ROLES = new Set(['button', 'checkbox', 'switch', 'menuitem', 'tab', 'radio', 'link'])
@@ -127,7 +131,7 @@ function hasVisibleText(children: ts.NodeArray<ts.JsxChild> | ts.JsxChild[]): bo
  *  accessible name, under `root` (defaults to src/components). Exported so a
  *  fixture string can be fed through the SAME logic the real census uses
  *  (mutation-proofing below), not a re-implementation that could drift. */
-export function deriveViolations(root: string = COMPONENTS_ROOT): Violation[] {
+export function deriveViolations(root: string = COMPONENTS_ROOT, opts: { anyIconOnly?: boolean } = {}): Violation[] {
   const violations: Violation[] = []
   for (const file of walkTsxFiles(root)) {
     const src = readFileSync(file, 'utf8')
@@ -155,8 +159,11 @@ export function deriveViolations(root: string = COMPONENTS_ROOT): Violation[] {
 
         if (isNativeInteractive && !EXEMPT_WRAPPERS.has(tag)) {
           const tooltipAttr = attrs['data-tooltip']
-          const hasAria = !!(attrs['aria-label'] || attrs['aria-labelledby'])
-          if (tooltipAttr && !hasAria) {
+          // A control that spreads its caller's props (the kit's native Button, 11-10) takes its
+          // children and aria-label from that caller: its name is not decided here.
+          const forwardsProps = opening.attributes.properties.some(ts.isJsxSpreadAttribute)
+          const hasAria = forwardsProps || !!(attrs['aria-label'] || attrs['aria-labelledby'])
+          if ((tooltipAttr || opts.anyIconOnly) && !hasAria) {
             const iconOnly = isSelfClosing || !hasVisibleText((node as ts.JsxElement).children ?? [])
             if (iconOnly) {
               const line = sf.getLineAndCharacterOfPosition(opening.getStart(sf)).line + 1
@@ -183,6 +190,20 @@ describe('icon-only control aria-label census (ICON-BUTTON-ARIA-LABELS, B3-2b)',
       )
     }
     expect(violations).toEqual([])
+  })
+
+  it('WO-3392: the New UI and the kit have no icon-only native control without an accessible name', () => {
+    const violations = NEW_UI_ROOTS.flatMap(root => deriveViolations(root, { anyIconOnly: true }))
+    expect(violations.map(v => `${v.file.replace(/^.*?src\//, 'src/')}:${v.line} <${v.tag}>`)).toEqual([])
+  })
+
+  it('WO-3392: in the New UI scan an icon-only button with no name is flagged even without data-tooltip', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wo3392-aria-'))
+    try {
+      writeFileSync(join(dir, 'a.tsx'), 'export const A = () => <><button onClick={f} /><button aria-label="Close" onClick={f} /><button onClick={f}>Close</button></>\n')
+      expect(deriveViolations(dir, { anyIconOnly: true }).map(v => v.line)).toEqual([1])
+      expect(deriveViolations(dir)).toEqual([])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   // Mutation-proofing (RED->GREEN): the derivation walks a fixture string

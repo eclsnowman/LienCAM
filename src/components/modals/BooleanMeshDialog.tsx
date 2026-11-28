@@ -11,7 +11,7 @@
 
 import { useText } from '../../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { X, Combine, MousePointer2, Loader2 } from 'lucide-react'
+import { X, Combine, MousePointer2, Loader2 } from './modalIcons'
 import { useCamStore } from '../../store'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import {
@@ -213,7 +213,7 @@ export function BooleanMeshDialog() {
 
   return (
     <div
-      style={{ position: 'fixed', top: 72, right: 16, zIndex: 1000, width: 340, maxWidth: 'calc(100vw - 32px)' }}
+      style={{ position: 'fixed', top: 72, right: 16, zIndex: 1000, width: 'max-content', maxWidth: 'calc(100vw - 32px)' }}
     >
       <div className="modal-container" style={{ margin: 0, width: '100%', maxWidth: '100%' }} data-testid="boolean-mesh-dialog" ref={dialogFocusRef}>
         <div className="modal-header">

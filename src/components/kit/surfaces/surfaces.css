@@ -1,10 +1,42 @@
+/* WO-3392 (Architect 11-04, M1 wins): the one caption look is true uppercase, tracked. Every caption
+   takes its case and tracking from --cap-case and --cap-track, defined with the other tokens
+   (theme/tokens.ts CAPTION); the W5 gate counts any other uppercase. */
+
 /* WO-3279: kit surfaces. Colours, sizes and type come only from the token custom properties of
    src/theme/tokens.ts (emitted under [data-ui2]); nothing here is a literal colour. */
 
 .kit-icon { display: inline-block; width: var(--ic-size-row); height: var(--ic-size-row); flex: none; background: var(--ic-acc); border-radius: var(--r-sm); opacity: .55; }
 
+/* Anchored, non-modal surfaces share the card material and fit their content. */
+[data-kit='Surface'] {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--sp4));
+  max-height: calc(100vh - 2 * var(--sp4));
+  padding: var(--sp4);
+  background: var(--panel);
+  color: var(--tx);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+  font: var(--f-body)/1.4 var(--sans);
+}
+.kit-popup-input {
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--h-ctl);
+  padding: 0 var(--sp3);
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-sm);
+  background: var(--ctl);
+  color: var(--tx);
+  font: var(--f-body)/1 var(--mono);
+}
+.kit-popup-input:focus-visible { outline: 2px solid var(--acc-soft); border-color: var(--acc); }
+
+
 /* ---- Pill */
-.kit-pill { display: inline-flex; align-items: center; height: var(--h-small); padding: 0 var(--sp3); border-radius: var(--r-lg); font: 600 var(--f-cap)/1 var(--sans); background: var(--head); color: var(--tx2); border: 1px solid var(--b2); white-space: nowrap; }
+.kit-pill { display: inline-flex; align-items: center; min-width: max-content; height: var(--h-small); padding: 0 var(--pad-chip); border-radius: var(--r-lg); font: 600 var(--f-cap)/1 var(--sans); background: var(--head); color: var(--tx2); border: 1px solid var(--b2); white-space: nowrap; }
 .kit-pill[data-tone='accent'] { background: var(--acc-soft); color: var(--acc-ink); border-color: var(--acc); }
 .kit-pill[data-tone='ok'] { color: var(--ok); border-color: var(--ok); }
 .kit-pill[data-tone='warn'] { color: var(--warn); border-color: var(--warn); }
@@ -13,15 +45,16 @@
 /* ---- Card */
 .kit-card { display: flex; flex-direction: column; min-height: 0; background: var(--panel); color: var(--tx); border: 1px solid var(--b1); border-radius: var(--r-md); font: var(--f-body)/1.4 var(--sans); }
 .kit-card-header { display: flex; align-items: center; gap: var(--sp4); min-height: var(--h-head); padding: 0 var(--sp5); background: var(--head); border-bottom: 1px solid var(--b2); border-radius: var(--r-md) var(--r-md) 0 0; }
-.kit-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--f-title)/1 var(--sans); }
+.kit-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--f-title)/var(--lh-single) var(--sans); }
 .kit-card-body { flex: 1; min-height: 0; overflow: auto; padding: var(--sp5); }
 .kit-card-footer { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp4); min-height: var(--h-foot); padding: 0 var(--sp5); border-top: 1px solid var(--b2); }
 .kit-card-ghost { margin-right: auto; }
 .kit-card-ghost, .kit-card-cancel, .kit-card-primary, .kit-card-more, .kit-card-close, .kit-window-nav button, .kit-section-header, .kit-browserrow-chevron { font: inherit; color: inherit; cursor: pointer; }
-.kit-card-ghost, .kit-card-cancel, .kit-card-primary { min-height: var(--h-ctl); min-width: var(--min-hit); padding: 0 var(--sp5); border-radius: var(--r-md); border: 1px solid var(--ctl-bd); background: var(--ctl); }
+.kit-card-ghost, .kit-card-cancel, .kit-card-primary { min-height: var(--h-ctl); min-width: max-content; padding: 0 var(--pad-ctl); white-space: nowrap; border-radius: var(--r-md); border: 1px solid var(--ctl-bd); background: var(--ctl); }
 .kit-card-ghost { border-color: transparent; background: transparent; color: var(--tx2); }
 .kit-card-primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); font-weight: 600; }
-.kit-card-primary[data-danger='true'] { background: var(--err); border-color: var(--err); color: var(--on-err); }
+/* WO-3384 (spec 6.6): danger is --err text on a secondary button, never a red fill */
+.kit-card-primary[data-danger='true'] { background: var(--ctl); border-color: var(--ctl-bd); color: var(--err); }
 .kit-card-ghost:hover, .kit-card-cancel:hover { background: var(--ctl-hover); }
 .kit-card [data-unavailable='true'] { border-style: dashed; color: var(--tx3); background: transparent; cursor: not-allowed; }
 .kit-card-primary[data-unavailable='true'] { border-color: var(--b1); color: var(--tx3); background: transparent; }
@@ -32,6 +65,17 @@
 .kit-card-more::before { content: '\22EF'; font-size: var(--f-title); color: var(--tx2); }
 .kit-card-close::before, .kit-card-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 1.5px; background: var(--tx2); transform: translate(-50%, -50%) rotate(45deg); }
 .kit-card-close::after { transform: translate(-50%, -50%) rotate(-45deg); }
+/* WO-3302: a tag beside the title, header content in place of the title, a Help button, a second footer ghost */
+.kit-card-title[data-fit] { flex: 0 1 auto; }
+.kit-card-spacer { flex: 1; min-width: 0; }
+.kit-card-headcontent { display: flex; align-items: center; min-width: 0; }
+.kit-card-help { position: relative; display: inline-grid; place-items: center; width: var(--h-ctl); height: var(--h-ctl); min-width: var(--hit, var(--min-hit)); min-height: var(--hit, var(--min-hit)); border: 0; border-radius: var(--r-sm); background: transparent; font: inherit; color: inherit; cursor: pointer; }
+/* icon audit: every help button draws the kit help glyph (the Settings window's), one look */
+.kit-card-help { color: var(--tx2); }
+.kit-card-help:hover { color: var(--tx); }
+.kit-card-help:hover { background: var(--ctl-hover); }
+.kit-card-help:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+.kit-card-ghost:has(~ [data-ghost2]) { margin-right: 0; }
 .kit-card-menuwrap { position: relative; }
 .kit-card-menu { position: absolute; right: 0; top: 100%; z-index: 3; min-width: 160px; display: flex; flex-direction: column; padding: var(--sp2); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--shadow); }
 
@@ -40,15 +84,64 @@
 .kit-section-header { display: flex; align-items: center; gap: var(--sp4); width: 100%; min-height: var(--h-row); padding: 0 var(--sp4); border: 0; background: transparent; text-align: left; }
 .kit-section-header:hover { background: var(--ctl-hover); }
 .kit-section-header::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--tx2); border-bottom: 1.5px solid var(--tx2); transform: rotate(-45deg); transition: transform .12s; }
-.kit-section[data-open='true'] > .kit-section-header::before { transform: rotate(45deg); }
-.kit-section-caption { font: 600 var(--f-sec)/1 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--tx2); }
-.kit-section-summary { margin-left: auto; font: var(--f-cap)/1 var(--mono); color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kit-section[data-open='true'] > .kit-section-header::before, .kit-section[data-open='true'] > .kit-section-head > .kit-section-header::before { transform: rotate(45deg); }
+/* WO-3385 (spec 5.2): section actions follow the caption and summary, without a growing gap. */
+.kit-section-head { display: flex; align-items: center; gap: var(--sp2); padding-right: var(--sp3); }
+.kit-section-head > .kit-section-header { flex: 0 1 auto; width: auto; min-width: 0; }
+/* WO-3384 (spec 3, 6.4): caption case and tracking come only from the caption tokens; no small caps. WO-3385
+   (spec 6.4, 5.2): the summary sits beside its caption, after the header's gap of 8; in a narrow card it
+   may end at the card edge with an ellipsis */
+/* a caption longer than a narrow card wraps to a second line rather than run past the card's edge
+   (the Nest card's "Part quantities and choose-by-..." at 1024 x 600, setup.wo3294) */
+.kit-section-caption { flex: 0 1 auto; min-width: 0; font: 600 var(--f-sec)/1.2 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); color: var(--tx2); }
+.kit-section-summary[data-numeric] { font-family: var(--mono); }
+.kit-section-summary { flex: 0 1 auto; min-width: 0; font: var(--f-cap)/var(--lh-single) var(--sans); color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kit-section-body { padding: var(--sp3) var(--sp4) var(--sp5); }
 
 /* ---- PropRow: label | value (value carries its own unit) on the layout grid */
 .kit-proprow { display: grid; grid-template-columns: minmax(var(--w-label), var(--w-label-max)) minmax(0, 1fr); align-items: center; column-gap: var(--sp4); min-height: var(--h-row); }
+/* WO-3385 (spec 4, 5.2): a field row is at most 640 wide, so in a wide window its value stays by its label */
+.kit-proprow { max-width: var(--w-field-row, 640px); }
+/* WO-3385 (5.2, part editor audit B5): a number field is as wide as a number, so its unit sits by the value */
+.kit-proprow-value > .kit-number { max-width: var(--w-number-field, 144px); }
 .kit-proprow-label { color: var(--tx2); font-size: var(--f-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kit-proprow-value { display: flex; align-items: center; gap: var(--sp3); min-width: 0; }
+.kit-proprow[data-stacked] { grid-template-columns: minmax(0, 1fr); row-gap: var(--sp1); }
+.kit-proprow[data-stacked] > .kit-proprow-value { display: block; }
+.kit-proprow[data-stacked] .kit-proprow-labeltext { flex: 0 1 auto; }
+/* M3-B4: a field's help glyph sits at the end of its label column, as the Operation card has it */
+.kit-proprow-label[data-helped] { display: flex; align-items: center; gap: var(--sp2); min-width: 0; }
+.kit-proprow-labeltext { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kit-fieldhelp {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--hit, var(--min-hit));
+  height: var(--hit, var(--min-hit));
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--tx2);
+  font: inherit;
+  cursor: help;
+}
+/* the glyph never outgrows its hit area (the hit shrinks with the interface scale) */
+.kit-fieldhelp > .kit-glyph, [data-ui2] .help-link > .kit-glyph { max-width: 100%; max-height: 100%; }
+.kit-fieldhelp:hover { background: var(--ctl-hover); color: var(--tx); }
+.kit-fieldhelp:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+/* the classic panels' help links shown inside the New UI (the Post card) take the same glyph */
+[data-ui2] .help-link:not(.help-link-labelled) {
+  justify-content: center;
+  width: var(--hit, var(--min-hit));
+  height: var(--hit, var(--min-hit));
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--tx2);
+  cursor: help;
+}
+[data-ui2] .help-link:not(.help-link-labelled):hover { background: var(--ctl-hover); color: var(--tx); }
 
 /* ---- Tooltip */
 .kit-tooltip { position: fixed; z-index: 100; left: var(--kit-x); top: var(--kit-y); max-width: 280px; display: inline-flex; align-items: center; gap: var(--sp3); padding: var(--sp2) var(--sp4); background: var(--head); color: var(--tx); border: 1px solid var(--b1); border-radius: var(--r-sm); box-shadow: var(--shadow); font: var(--f-cap)/1.3 var(--sans); pointer-events: none; }
@@ -57,40 +150,182 @@
 
 /* ---- Dialog, Window, Confirm */
 .kit-scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: var(--app); background: color-mix(in srgb, var(--app) 62%, transparent); }
-.kit-dialog, .kit-confirm { width: min(480px, calc(100vw - var(--sp7))); max-height: calc(100vh - var(--sp7)); display: flex; flex-direction: column; box-shadow: var(--shadow); }
-.kit-confirm { width: min(400px, calc(100vw - var(--sp7))); }
-.kit-window { width: 80%; height: 80%; display: flex; flex-direction: column; transform: translate(var(--kit-x, 0px), var(--kit-y, 0px)); box-shadow: var(--shadow); }
-.kit-dialog > .kit-card, .kit-confirm > .kit-card, .kit-window > .kit-card { flex: 1; min-height: 0; }
+/* Owner 2026-11-10: "Our modals should not be fixed size. They should be dynamic and resize based
+   upon their needs." Every dialog, confirm and window takes the size of what it holds, up to the
+   window less its margin; only then does its page scroll. A sentence keeps a readable line. */
+.kit-dialog, .kit-confirm { width: max-content; max-width: calc(100vw - var(--sp7)); max-height: calc(100vh - var(--sp7)); display: flex; flex-direction: column; box-shadow: var(--shadow); }
+.kit-dialog p, .kit-confirm p { max-width: 60ch; }
+.kit-window { width: max-content; height: auto; max-width: calc(100% - 2 * var(--sp4)); max-height: calc(100% - 2 * var(--sp4)); display: flex; flex-direction: column; transform: translate(var(--kit-x, 0px), var(--kit-y, 0px)); box-shadow: var(--shadow); }
+.kit-dialog > .kit-card, .kit-confirm > .kit-card, .kit-window > .kit-card { flex: 1 1 auto; min-height: 0; }
+.kit-window > .kit-card > .kit-card-body { flex: 1 1 auto; min-width: 0; }
 .kit-window .kit-card-header { cursor: move; touch-action: none; }
 .kit-window .kit-card-body { padding: 0; display: flex; }
-.kit-window-split { display: flex; flex: 1; min-height: 0; }
+.kit-window-split { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .kit-window-nav { display: flex; flex-direction: column; gap: var(--sp1); width: var(--w-label-max); padding: var(--sp4); border-right: 1px solid var(--b2); overflow: auto; }
 .kit-window-nav button { display: flex; align-items: center; gap: var(--sp3); min-height: var(--h-row); padding: 0 var(--sp4); border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; color: var(--tx2); }
 .kit-window-nav button:hover { background: var(--ctl-hover); }
 .kit-window-nav button[aria-current='page'] { background: var(--acc-soft); color: var(--acc-ink); }
-.kit-window-page { flex: 1; min-width: 0; overflow: auto; padding: var(--sp5); }
+.kit-window-page { flex: 1 1 auto; min-width: 0; overflow: auto; padding: var(--sp5); }
 .kit-confirm-sentence { margin: 0; }
+/* A confirm can open above a window that is still mounted (Home -> Open). */
+.kit-scrim:has(> .kit-confirm) {
+  z-index: 2100;
+  /* Preserve the confirm's previous dim backdrop while keeping kit controls. */
+  background: var(--overlay-scrim-2);
+  backdrop-filter: blur(2px);
+}
+.kit-confirm .kit-card-title { white-space: normal; overflow-wrap: anywhere; }
+.kit-confirm[data-danger='true'] .kit-card-header > .kit-icon { color: var(--err); }
+.kit-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp4); margin-top: var(--sp5); }
+.kit-confirm-alt { margin-right: auto; }
+/* WO-3321: the full-screen window (spec 5.1 dense tools): the header strip, the navigation pane
+   and the page as cards on the app ground, import and export at the footer's left end */
+.kit-card-footer-start { display: flex; align-items: center; gap: var(--sp2); margin-right: auto; }
+.kit-card-footer-start .kit-card-ghost { margin-right: 0; }
+.kit-window[data-panes] > .kit-card { background: var(--app); border-radius: var(--r-lg); overflow: hidden; }
+.kit-window[data-panes] > .kit-card > .kit-card-header { min-height: 44px; padding: 0 var(--sp4) 0 var(--sp5); gap: var(--sp4); border-radius: 0; }
+.kit-window[data-panes] > .kit-card > .kit-card-header > .kit-card-title { flex: 0 1 auto; }
+.kit-window[data-panes] > .kit-card > .kit-card-header > .kit-card-help { margin-left: auto; }
+.kit-window[data-panes] > .kit-card > .kit-card-footer { min-height: 52px; background: var(--head); }
+.kit-window[data-panes] > .kit-card > .kit-card-body > .kit-window-split { gap: var(--sp4); padding: var(--sp4); }
+.kit-window[data-panes] .kit-window-page { display: flex; gap: var(--sp4); padding: 0; overflow: hidden; }
+.kit-window-navcard { flex: none; width: var(--w-browser); border-radius: var(--r-lg); overflow: hidden; }
+.kit-window-navcard > .kit-card-header { cursor: default; border-radius: 0; }
+.kit-window-navcard > .kit-window-nav { flex: 1; width: auto; gap: 0; padding: var(--sp3) 0; border-right: 0; }
+.kit-window-navcard .kit-window-nav button { position: relative; min-height: 30px; padding: 0 var(--sp5); border-radius: 0; color: var(--tx2); white-space: nowrap; }
+.kit-window-navcard .kit-window-nav button[data-sub='true'] { min-height: var(--h-row); padding-left: 30px; font-size: var(--f-cap); }
+.kit-window-navcard .kit-window-nav button[aria-current='page'] { font-weight: 600; }
+.kit-window-navcard .kit-window-nav button[aria-current='page']::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--acc); }
+.kit-window-navgroup { padding: var(--sp5) var(--sp5) var(--sp2); font: 600 var(--f-micro)/1.2 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* WO-3385 (5.2): a nav row's meta follows its label, not the pane's far edge */
+.kit-window-navlabel { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.kit-window-navmeta { flex: none; margin-left: var(--sp3); font-size: var(--f-cap); color: var(--tx3); font-weight: 400; }
+.kit-window-navbadge { flex: none; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 var(--sp3); box-sizing: border-box; border-radius: 8px; background: var(--err); color: var(--on-err); font: 700 var(--f-micro)/1 var(--sans); }
+
 
 /* ---- BrowserRow */
-.kit-browserrow { display: flex; align-items: center; gap: var(--sp3); min-height: var(--h-row); padding: 0 var(--sp4) 0 calc(var(--sp4) + var(--kit-depth, 0) * var(--sp6)); border-left: 2px solid transparent; color: var(--tx); font: var(--f-body)/1 var(--sans); cursor: pointer; }
+.kit-browserrow { display: flex; align-items: center; gap: var(--sp3); min-height: var(--h-row); padding: 0 var(--sp4) 0 calc(var(--sp4) + var(--kit-depth, 0) * var(--sp6)); border-left: 2px solid transparent; color: var(--tx); font: var(--f-body)/var(--lh-single) var(--sans); cursor: pointer; }
 .kit-browserrow:hover { background: var(--ctl-hover); }
 .kit-browserrow[aria-selected='true'] { background: var(--acc-soft); border-left-color: var(--acc); color: var(--acc-ink); }
 .kit-browserrow[data-muted='true'] .kit-browserrow-name { color: var(--tx3); }
 .kit-browserrow-chevron { position: relative; width: var(--sp6); height: var(--sp6); flex: none; border: 0; background: transparent; padding: 0; }
+/* hit size (20 px floor): a pressable chevron grows to --min-hit; the negative margin keeps the row's layout */
+[data-ui2] button.kit-browserrow-chevron { width: max(var(--sp6), var(--min-hit)); height: max(var(--sp6), var(--min-hit)); margin: calc((var(--sp6) - max(var(--sp6), var(--min-hit))) / 2); }
 button.kit-browserrow-chevron::before { content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-right: 1.5px solid var(--tx2); border-bottom: 1.5px solid var(--tx2); transform: translate(-50%, -50%) rotate(-45deg); }
 button.kit-browserrow-chevron[data-expanded='true']::before { transform: translate(-50%, -70%) rotate(45deg); }
 .kit-browserrow-status { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--tx3); }
 .kit-browserrow[data-status='ok'] .kit-browserrow-status { background: var(--ok); }
 .kit-browserrow[data-status='warn'] .kit-browserrow-status { background: var(--warn); }
 .kit-browserrow[data-status='err'] .kit-browserrow-status { background: var(--err); }
-.kit-browserrow-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kit-browserrow-meta { font: var(--f-cap)/1 var(--mono); color: var(--tx3); }
+.kit-browserrow-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* proximity rule (11-03): in a wide row the name stops growing at 24em, so its meta
+   and actions sit beside it instead of at the far right edge; a narrow panel still keeps them in a
+   right-hand column (the name is shorter than the cap there). */
+.kit-browserrow-name { max-width: var(--kit-row-name-max, 24em); }
+.kit-browserrow[aria-selected='true'] .kit-browserrow-meta { color: var(--tx2); }
+.kit-browserrow-meta { font: var(--f-cap)/var(--lh-single) var(--sans); color: var(--tx3); white-space: nowrap; }
+/* Give the name its intrinsic width first; meta yields before the name, as in Toolpath.
+   M9 layout census: the meta never runs under the name. Where it gives way it ends in an ellipsis;
+   squeezed out of sight, the name's hover shows it (rowNameTip) */
+.kit-browserrow-meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .kit-browserrow-actions { display: none; gap: var(--sp2); }
 .kit-browserrow:hover .kit-browserrow-actions, .kit-browserrow:focus-within .kit-browserrow-actions, .kit-browserrow[aria-selected='true'] .kit-browserrow-actions { display: inline-flex; }
 
 /* ---- gallery */
 .kit-gallery { min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--sp4); padding: var(--sp6); background: var(--app); color: var(--tx); font: var(--f-body)/1.4 var(--sans); }
-.kit-gallery h3 { margin: var(--sp4) 0 0; font: 600 var(--f-sec)/1 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--tx2); }
+.kit-gallery h3 { margin: var(--sp4) 0 0; font: 600 var(--f-sec)/1 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); color: var(--tx2); }
 .kit-gallery-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp5); }
 .kit-gallery-row > .kit-card, .kit-gallery-row > .kit-section { width: 300px; }
 .kit-gallery-tree { width: var(--w-browser); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md); padding: var(--sp3) 0; }
+
+/* WO-3304: the M1 Settings window: the navigation list and the page as two bordered panels. */
+.kit-window-panels .kit-card-body { padding: var(--sp4); }
+.kit-window-panels .kit-window-split { gap: var(--sp4); }
+.kit-window-panels .kit-window-nav { flex: none; width: 220px; border: 1px solid var(--b1); border-right: 1px solid var(--b1); border-radius: var(--r-lg); background: var(--panel); }
+.kit-window-panels .kit-window-page { padding: 0; border: 1px solid var(--b1); border-radius: var(--r-lg); background: var(--panel); }
+.kit-window-nav-group { margin-top: var(--sp4); padding: 0 var(--sp4); font: 600 var(--f-micro)/var(--h-row) var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); color: var(--tx3); }
+.kit-window-nav-trailing { margin-left: var(--sp3); font-size: var(--f-cap); color: var(--tx3); }
+
+/* ---- ContextMenu (M3 B3): full-width rows as the plan pictures draw them; 16 px icons, 26 px rows */
+/* the row a right-click menu is about, while the menu is open (it is not selected) */
+[data-menu-open] > .kit-browserrow { background: var(--ctl-hover); box-shadow: inset 0 0 0 1px var(--acc); }
+.kit-ctxmenu { position: fixed; z-index: 40; min-width: 248px; max-width: 360px; display: flex; flex-direction: column; padding: 0 0 var(--sp2); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--shadow); color: var(--tx); font: 400 var(--f-body) / 1.2 var(--sans); overflow: hidden; }
+.kit-ctxmenu[data-untitled] { padding-top: var(--sp2); }
+.kit-ctxmenu-title { display: flex; align-items: center; gap: var(--sp4); min-height: calc(var(--h-row) + var(--sp2)); padding: 0 calc(var(--sp4) + var(--sp1)); margin-bottom: var(--sp2); border-bottom: 1px solid var(--b3); color: var(--tx2); font-size: var(--f-cap); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kit-ctxmenu-title .kit-icon { width: var(--ic-size-small); height: var(--ic-size-small); flex: none; }
+.kit-ctxmenu-slot { display: flex; }
+.kit-ctxmenu-slot[data-captioned] { flex-direction: column; }
+.kit-ctxmenu-caption { padding: var(--sp2) calc(var(--sp4) + var(--sp1)) var(--sp1); }
+.kit-ctxmenu-more { display: inline-flex; margin-inline-start: auto; color: var(--tx3); }
+.kit-ctxmenu-more .kit-icon { width: var(--ic-size-small); height: var(--ic-size-small); }
+.kit-ctxmenu-slot[data-rule] { margin-top: var(--sp2); padding-top: var(--sp2); border-top: 1px solid var(--b3); }
+.kit-ctxmenu-item { flex: 1; display: flex; align-items: center; gap: var(--sp4); min-height: var(--h-row); padding: 0 calc(var(--sp4) + var(--sp1)); border: 0; border-radius: 0; background: transparent; color: var(--tx); font: inherit; text-align: start; cursor: pointer; }
+.kit-ctxmenu-item .kit-icon, .kit-ctxmenu-noicon { width: var(--ic-size-small); height: var(--ic-size-small); flex: none; color: var(--tx2); }
+.kit-ctxmenu-label { flex: 1; white-space: nowrap; }
+.kit-ctxmenu-key { color: var(--tx3); font: 500 var(--f-cap) / 1 var(--mono); }
+.kit-ctxmenu-item[data-danger] { color: var(--err); }
+.kit-ctxmenu-item[aria-disabled="true"] { color: var(--tx3); cursor: default; }
+/* ribbon drop-downs (10-31): a row is the entry and its pin; a lit entry is the armed tool; a menu
+   taller than the window is drawn in columns (never a scroll bar) */
+.kit-ctxmenu-row { flex: 1; display: flex; align-items: stretch; min-width: 0; }
+.kit-ctxmenu-pin {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--hit, 20px); min-height: var(--hit, 20px); width: var(--h-row); padding: 0; margin-inline-end: var(--sp2);
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--tx3); cursor: pointer; opacity: .45;
+}
+.kit-ctxmenu-pin .kit-icon { width: var(--ic-size-small); height: var(--ic-size-small); }
+.kit-ctxmenu-row:hover .kit-ctxmenu-pin, .kit-ctxmenu-pin:focus-visible { opacity: 1; }
+.kit-ctxmenu-pin[aria-pressed="true"] { opacity: 1; color: var(--acc); }
+[data-ui2] .kit-ctxmenu-pin:hover { background: var(--ctl-hover); color: var(--acc-ink); }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item)[data-on] .kit-icon { color: var(--acc); }
+.kit-ctxmenu[data-cols] { display: block; column-gap: 0; }
+.kit-ctxmenu[data-cols] .kit-ctxmenu-title { column-span: all; }
+.kit-ctxmenu[data-cols] .kit-ctxmenu-slot { break-inside: avoid; }
+[data-ui2] .kit-ctxmenu-item[aria-disabled="true"]:hover { background: transparent; color: var(--tx3); }
+
+/* ---- WO-3384 (design W2b): one menu row for every menu (spec 6.9). Every menu (the context menu, the ribbon
+   drop panels, the Parts menu, a browser row's ⋯ menu, a library's menu) draws its rows with .kit-menuitem
+   and its group captions with .kit-menucaption (the kit context menu's own .kit-ctxmenu-item is the same row). Hover and keyboard focus are a neutral ground; the current
+   or chosen row is the selected look of a browser row (6.7: --acc-soft, a 2 px --acc edge, --acc-ink 600),
+   so the two never read alike (11-03 review: hover and selected easy to tell apart). */
+/* the row's frame at zero specificity, so a menu's own width and padding stay its own */
+:where(.kit-menuitem) { display: flex; align-items: center; gap: var(--sp4); width: 100%; padding: 0 var(--sp4); border: 0; border-radius: var(--r-sm); font: inherit; text-align: start; white-space: nowrap; cursor: pointer; }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item) { min-height: var(--h-row); color: var(--tx); background: transparent; font-weight: 400; outline: none; }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item):hover, [data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item):focus, [data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item)[data-open] { background: var(--ctl-hover); color: var(--tx); outline: none; }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item):is([data-on], [data-current='true'], [aria-checked='true']) { background: var(--acc-soft); box-shadow: inset 2px 0 0 var(--acc); color: var(--acc-ink); font-weight: 600; }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item):is([data-on], [data-current='true'], [aria-checked='true']):is(:hover, :focus) { background: color-mix(in srgb, var(--acc-soft) 70%, var(--ctl-hover)); }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item):focus-visible { box-shadow: inset 0 0 0 1px var(--acc-ink); }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item):is([data-on], [data-current='true'], [aria-checked='true']):focus-visible { box-shadow: inset 2px 0 0 var(--acc), inset 0 0 0 1px var(--acc-ink); }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item)[data-danger] { color: var(--err); }
+[data-ui2] :is(.kit-menuitem, .kit-ctxmenu-item)[aria-disabled='true'] { color: var(--tx3); }
+[data-ui2] .kit-menucaption { color: var(--tx3); font: 600 var(--f-cap) / 1.2 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); white-space: nowrap; }
+
+/* ---- WO-3384: the empty state (7.2), a read-only value with its action (6.5) and notes (6.5) */
+.kit-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp4); padding: var(--sp5); }
+.kit-empty-line { margin: 0; color: var(--tx2); font-size: var(--f-body); }
+.kit-readonly { display: inline-flex; align-items: center; gap: var(--sp2); min-width: 0; }
+.kit-readonly-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx); font: var(--f-val, var(--f-body)) var(--mono); }
+.kit-readonly-action { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--h-row); height: var(--h-row); padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--tx2); cursor: pointer; }
+.kit-readonly-action:hover { background: var(--ctl-hover); color: var(--tx); }
+.kit-readonly-action:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+.kit-notes { display: flex; flex-direction: column; gap: var(--sp2); }
+.kit-notes-label { color: var(--tx2); font-size: var(--f-body); }
+.kit-notes-field { --kit-notes-rows: 3; width: 100%; height: calc(var(--kit-notes-rows) * 1.4em + 2 * var(--sp3)); min-height: calc(3 * 1.4em + 2 * var(--sp3)); max-height: calc(8 * 1.4em + 2 * var(--sp3)); padding: var(--sp3) var(--sp4); resize: none; overflow: auto; border: 1px solid var(--ctl-bd); border-radius: var(--r-md); background: var(--ctl); color: var(--tx); font: var(--f-body)/1.4 var(--sans); }
+.kit-notes-field:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+
+/* ---- WO-3384 (audit A7): the sketch's right-click menu (the sketcher package draws it, src/lib/sketch)
+   wears the kit context menu: the same card, the same 26 px rows and padding, the same neutral hover and
+   chosen look, the same chevron and hairlines, so the part view and the sketch show one menu. */
+[data-ui2] .sketch-context-menu { min-width: 248px; max-width: 360px; padding: var(--sp2) 0; background: var(--panel); color: var(--tx); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--shadow); font: 400 var(--f-body)/1.2 var(--sans); }
+[data-ui2] .sketch-context-item { display: flex; align-items: center; gap: var(--sp4); width: 100%; min-height: var(--h-row); padding: 0 calc(var(--sp4) + var(--sp1)); border: 0; border-radius: 0; background: transparent; color: var(--tx); font: inherit; text-align: start; white-space: nowrap; cursor: pointer; }
+[data-ui2] .sketch-context-item:hover:not(:disabled), [data-ui2] .sketch-context-item:focus-visible, [data-ui2] .sketch-context-parent[aria-expanded='true'] { background: var(--ctl-hover); color: var(--tx); outline: none; }
+[data-ui2] .sketch-context-item[aria-checked='true'] { background: var(--acc-soft); box-shadow: inset 2px 0 0 var(--acc); color: var(--acc-ink); font-weight: 600; }
+[data-ui2] .sketch-context-item:disabled { color: var(--tx3); cursor: default; }
+[data-ui2] .sketch-context-item-danger { color: var(--err); }
+[data-ui2] .sketch-context-parent { justify-content: flex-start; }
+/* icon audit 2: the row's line glyph, in the kit menu's icon column */
+[data-ui2] .sketch-context-icon { display: inline-flex; flex: none; width: 16px; justify-content: center; color: var(--tx2); }
+[data-ui2] .sketch-context-chevron { display: inline-flex; margin-inline-start: auto; color: var(--tx3); font-size: var(--f-title); line-height: 1; }
+[data-ui2] .sketch-context-sep { height: 1px; margin: var(--sp2) 0; background: var(--b3); }
+[data-ui2] .sketch-context-label { padding: var(--sp2) calc(var(--sp4) + var(--sp1)) var(--sp1); color: var(--tx3); font: 600 var(--f-cap)/1.2 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+[data-ui2] .sketch-context-subitem { display: flex; align-items: center; gap: var(--sp2); }

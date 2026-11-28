@@ -26,7 +26,7 @@ const memoryStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
 let useCamStore: typeof import('../../store').useCamStore
-let SketchToolbox: typeof import('../../components/panels/sketch/SketchToolbox').SketchToolbox
+let SketchToolbox: typeof import('../support/newUiSurfaces').SketchToolbox
 let sketcherToolStore: typeof import('../../lib/sketch/sketcher').sketcherToolStore
 
 function curve(id: string): SketchEntity {
@@ -54,7 +54,7 @@ function textOnPath(id: string, pathId: string): SketchTextEntity {
 
 beforeAll(async () => {
   ;({ useCamStore } = await import('../../store'))
-  ;({ SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox'))
+  ;({ SketchToolbox } = await import('../support/newUiSurfaces'))
   ;({ sketcherToolStore } = await import('../../lib/sketch/sketcher'))
 })
 

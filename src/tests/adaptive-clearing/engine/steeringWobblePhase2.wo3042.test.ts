@@ -174,15 +174,27 @@ describe('WO-3042 production route, H-pocket 2D default row (switch ON vs OFF)',
     for (const row of on.rows) expect(row.status, row.stepId).toBe('ready')
   })
 
-  it('switch ON at least halves the emitted steering flips on every adaptive step, flip rate <= 10%', () => {
+  // Architect ruling 11-14 (rc1, option b): the ratio gate is ON <= OFF x 0.55, not 0.5.
+  // Measured cause: #880 d569a8e45b (Adaptive 2D enters through a cleared hole before a helix,
+  // spec E2 order) shifted the OFF baseline; its parent ae9f08dc06 passed at 0.5. ON/OFF flips
+  // 342/639 at #880, 149/297 at faf37044a7, 144/285 = 50.5% after #1119. The flip rate <= 10%
+  // below and the engagement, M-SAFE-2 and area gates stay unchanged and binding. A real
+  // steering improvement is held post-beta as WO-3538.
+  it('switch ON cuts the emitted steering flips to at most 0.55x OFF on every adaptive step, flip rate <= 10%', () => {
     for (const row of on.rows) {
       const before = off.rows.find(r => r.stepId === row.stepId)!
       const flips = metric(row, 'flips')
-      expect(flips, `${row.stepId} flips ON vs OFF ${metric(before, 'flips')}`).toBeLessThanOrEqual(metric(before, 'flips') / 2)
+      expect(flips, `${row.stepId} flips ON vs OFF ${metric(before, 'flips')}`).toBeLessThanOrEqual(metric(before, 'flips') * 0.55)
       expect(metric(row, 'flipRatePct'), row.stepId).toBeLessThanOrEqual(10)
     }
   })
 
+  // P1-67 (architect 11-22, #1785): the H-pocket row reads 0.8125 > 0.754 on main and stays red with
+  // its cause recorded; the limit and the 0.5 mm cell are not moved. #1466 did not raise the load:
+  // the heavy inside-corner arrival beside the x = 17 wall was emitted as lead_in before (which this
+  // measure skips) and as cut since 562f4759e. Counting lead_in, the pre-port path read 0.796.
+  // Evidence: docs/planning/evidence/p1-67-hpocket-engagement/README.md. The real fix is steering
+  // work at that corner, its own plan row.
   it('engagement no higher than OFF (the engine cap, or OFF where OFF already exceeds it), M-SAFE-2 no worse, machined area unchanged within tolerance', () => {
     for (const row of on.rows) {
       const before = off.rows.find(r => r.stepId === row.stepId)!

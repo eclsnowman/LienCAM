@@ -63,7 +63,7 @@ const heights: HeightParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as LinkingParams
 
 function tool(): Tool {
@@ -338,17 +338,16 @@ describe('WO-2287: Pocket and Contour relieve inside corners through the product
     for (const style of STYLES) {
       it(`${style}: both slot corners are cut to the corner point at full depth; nothing else changes`, async () => {
         const moves = await compute(notchGeo, contourOp(notchLoop.id, style))
-        // The main path is untouched: relief is appended after it. Its EXIT move is the one
-        // move that IS different, and it is pinned move for move: instead of lifting in
-        // place to Clearance (25) the tool travels to the relief's approach point at Retract
-        // (17), because WO-3083 rule 2 crosses into a corner relief of the same operation at
-        // Retract. Type, role and every other field of that move still compare equal.
-        expect(plain[plain.length - 1]).toMatchObject({ type: 'rapid', z: heights.clearanceHeight })
-        expect(moves.slice(0, plain.length - 1)).toEqual(plain.slice(0, -1))
-        expect(moves[plain.length - 1]).toEqual({
-          ...plain[plain.length - 1],
-          x: RELIEF_APPROACH.x, y: RELIEF_APPROACH.y, z: heights.retractHeight,
-        })
+        // Linking may choose a lower proved flight into the appended relief.
+        // Pin every original cutting record AND its start pose instead of the
+        // obsolete Retract-only travel sequence. Keep the physical stock oracle.
+        const cuttingRecords = (path: ToolpathMove[]) => path.flatMap((move, i) =>
+          i > 0 && move.type !== 'rapid' ? [{ from: { x: path[i-1].x, y: path[i-1].y, z: path[i-1].z }, move }] : [])
+        const originalCuts = cuttingRecords(plain), actualCuts = cuttingRecords(moves)
+        expect(actualCuts.slice(0, originalCuts.length)).toEqual(originalCuts)
+        const firstRelief = actualCuts[originalCuts.length]
+        expect(firstRelief.from).toEqual({ ...RELIEF_APPROACH, z: heights.feedHeight })
+        expect(firstRelief.move).toMatchObject({ type: 'feed', role: 'plunge', ...RELIEF_APPROACH })
         expect(moves.length).toBeGreaterThan(plain.length)
         const sim = simulate(moves, area.x0, area.y0, area.w, area.h)
         const bottom = levels[levels.length - 1]
@@ -356,7 +355,7 @@ describe('WO-2287: Pocket and Contour relieve inside corners through the product
           expect(heightAt(sim, cornerPoint(k)), `${style} ${JSON.stringify(k.c)}`).toBe(bottom)
         }
         // The relief cuts at the operation's own stepdown levels, never deeper.
-        const extra = moves.slice(plain.length)
+        const extra = moves.slice(moves.indexOf(firstRelief.move))
         expect(Math.min(...extra.map(m => m.z))).toBe(bottom)
         expect(cutLevels(extra)).toEqual(levels)
         const kept = (p: Vec2) => pointInPoly(p, NOTCH_POLY) && distToPolyEdges(p, NOTCH_POLY) > CELL
@@ -389,15 +388,19 @@ describe('WO-2287: Pocket and Contour relieve inside corners through the product
     for (const style of STYLES) {
       it(`${style}: all four pocket corners and the island's reflex corner are cut at full depth`, async () => {
         const moves = await compute(pocketGeo, pocketOp(style))
-        // The whole main path is compared, exit move included: the relief behind a pocket's
-        // exit does not change it (measured 2026-10-29: rapid to Clearance, unchanged).
-        expect(moves.slice(0, plain.length)).toEqual(plain)
+        // The standalone final lifts become a proved transfer into relief.
+        // Pin every original cut and preceding link, excluding only those lifts.
+        // Ruling 7153615810 changes only the standalone final departure.
+        const prefixEnd = plain.findLastIndex(m => m.type !== 'rapid' && m.role !== 'lead_out') + 1
+        expect(moves.slice(0, prefixEnd)).toEqual(plain.slice(0, prefixEnd))
+        expect(moves[prefixEnd]).toMatchObject({ type: 'rapid', x: plain[prefixEnd - 1].x, y: plain[prefixEnd - 1].y })
+        expect(moves[prefixEnd].z).toBeGreaterThanOrEqual(TOP + 1)
         const sim = simulate(moves, area.x0, area.y0, area.w, area.h)
         const bottom = levels[levels.length - 1]
         for (const k of POCKET_CORNERS) {
           expect(heightAt(sim, cornerPoint(k)), `${style} ${JSON.stringify(k.c)}`).toBe(bottom)
         }
-        expect(cutLevels(moves.slice(plain.length))).toEqual(levels)
+        expect(cutLevels(moves.slice(prefixEnd))).toEqual(levels)
         // The island's convex corners get no relief: their material is intact.
         for (const c of [{ x: 30, y: 22 }, { x: 50, y: 22 }, { x: 50, y: 30 }, { x: 38, y: 38 }, { x: 30, y: 38 }]) {
           const inward = { x: c.x + (c.x === 30 ? 0.1 : -0.1), y: c.y + (c.y === 22 ? 0.1 : -0.1) }

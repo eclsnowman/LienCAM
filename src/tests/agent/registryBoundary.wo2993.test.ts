@@ -92,7 +92,7 @@ function stripComments(source: string): string {
 describe('WO-2993 T9 registry boundary', () => {
   it('MODEL_COMMAND_ALLOW_LIST is frozen and equals the registry keys', () => {
     expect(Object.isFrozen(MODEL_COMMAND_ALLOW_LIST)).toBe(true)
-    expect([...MODEL_COMMAND_ALLOW_LIST].sort()).toEqual(['model.chamfer', 'model.extrude', 'model.feature.delete', 'model.fillet', 'model.hole', 'model.parameter.set', 'model.parameters', 'model.redo', 'model.revolve', 'model.sketch.create', 'model.summary', 'model.undo'])
+    expect([...MODEL_COMMAND_ALLOW_LIST].sort()).toEqual(['model.chamfer', 'model.check_parameters', 'model.extrude', 'model.feature.delete', 'model.fillet', 'model.hole', 'model.parameter.set', 'model.parameters', 'model.redo', 'model.revolve', 'model.sketch.create', 'model.summary', 'model.undo'])
     expect(modelCommands.list().map((c) => c.id).sort()).toEqual([...MODEL_COMMAND_ALLOW_LIST].sort())
     expect(Object.isFrozen(modelCommands)).toBe(true)
     // The read allow-list is unchanged: model is a property of the hook, not a read command.

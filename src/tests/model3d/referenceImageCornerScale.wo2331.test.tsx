@@ -53,6 +53,8 @@ async function mount(insert = true) {
   // part of the selected picture but must not cover other application panels.
   await waitFor(() => expect(screen.getAllByTestId(/^reference-image-corner-\d$/)).toHaveLength(4))
   const event = async (type: string, point: { x: number; y: number }, target: Element = canvas) => {
+    // The fake has no render loop to refresh projection matrices after framing.
+    runtime.camera.updateMatrixWorld(true)
     const at = pixel(localToWorld(referenceImageFrame(hooks().dag, payload())!, point))
     await act(async () => target.dispatchEvent(new MouseEvent(type, { button: 0, bubbles: true, cancelable: true, clientX: at.x, clientY: at.y })))
   }

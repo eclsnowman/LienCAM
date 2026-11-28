@@ -1,0 +1,290 @@
+{
+ "at": "2026-11-22T06:30:24.391Z",
+ "kit": "LinuxCNC 2.9.4 sim, container liencam-linuxcnc-sim-p32, X MIN/MAX_LIMIT -10/738",
+ "definition": "X travel 0..730, soft 0..738",
+ "gatewayCapabilities": {
+  "boundedHeldJog": true,
+  "geometryQueue": false,
+  "executingMoveId": false,
+  "bufferSeconds": false,
+  "gcodeText": true,
+  "perAxisHoming": true,
+  "ownsSpindle": true,
+  "spindleCommands": true,
+  "overrides": {
+   "feed": true,
+   "rapid": true,
+   "spindle": true
+  }
+ },
+ "d": {
+  "label": "d: default definition (soft = travel), hold from 700, release near 710",
+  "feedMmMin": 600,
+  "started": true,
+  "releasedAt": {
+   "ms": 1134,
+   "x": 710.107
+  },
+  "settledX": 710.48,
+  "stopBandMm": 0.373,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "jogStop",
+   "jogCancel"
+  ],
+  "jogHoldCount": 31,
+  "jogStopCount": 1,
+  "consoleNew": [],
+  "said": [],
+  "notStartedCalls": 0,
+  "statusFrames": {
+   "count": 63,
+   "maxGapMs": 517
+  },
+  "tailFramesAfterStop5s": {
+   "count": 9,
+   "maxGapMs": 518
+  },
+  "tailAllIdleAt": [
+   "idle@710.48"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": 6.061,
+  "frames": [
+   {
+    "ms": 51,
+    "x": 700,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 123,
+    "x": 700.127,
+    "state": "jog",
+    "alarm": null
+   },
+   {
+    "ms": 1302,
+    "x": 710.48,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 6913,
+    "x": 710.48,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 1316
+ },
+ "a": {
+  "label": "a: hold +X from 700 (travel 730, soft 738)",
+  "feedMmMin": 600,
+  "started": true,
+  "releasedAt": {
+   "ms": 4627,
+   "x": 730
+  },
+  "settledX": 730,
+  "stopBandMm": 0,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600,
+    "travelLimitMm": 730
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "jogStop",
+   "jogCancel"
+  ],
+  "jogHoldCount": 104,
+  "jogStopCount": 1,
+  "consoleNew": [],
+  "said": [],
+  "notStartedCalls": 0,
+  "statusFrames": {
+   "count": 160,
+   "maxGapMs": 605
+  },
+  "tailFramesAfterStop5s": {
+   "count": 10,
+   "maxGapMs": 517
+  },
+  "tailAllIdleAt": [
+   "idle@730"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": 6,
+  "frames": [
+   {
+    "ms": 48,
+    "x": 700,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 121,
+    "x": 700.117,
+    "state": "jog",
+    "alarm": null
+   },
+   {
+    "ms": 3119,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 10393,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 4627
+ },
+ "c": {
+  "label": "c: hold +X at 730",
+  "feedMmMin": 600,
+  "started": false,
+  "releasedAt": null,
+  "settledX": 730,
+  "stopBandMm": null,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600,
+    "travelLimitMm": 730
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "jogStop",
+   "jogCancel"
+  ],
+  "jogHoldCount": 1,
+  "jogStopCount": 1,
+  "consoleNew": [
+   "Jog X not sent: X is at its travel edge (730)."
+  ],
+  "said": [],
+  "notStartedCalls": 1,
+  "statusFrames": {
+   "count": 15,
+   "maxGapMs": 514
+  },
+  "tailFramesAfterStop5s": {
+   "count": 10,
+   "maxGapMs": 514
+  },
+  "tailAllIdleAt": [
+   "idle@730"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": null,
+  "frames": [
+   {
+    "ms": 285,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 7438,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 1534
+ },
+ "b": {
+  "label": "b: hold +X from 700, release near 715",
+  "feedMmMin": 600,
+  "started": true,
+  "releasedAt": {
+   "ms": 1632,
+   "x": 715.187
+  },
+  "settledX": 715.49,
+  "stopBandMm": 0.303,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600,
+    "travelLimitMm": 730
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "jogStop",
+   "jogCancel"
+  ],
+  "jogHoldCount": 44,
+  "jogStopCount": 1,
+  "consoleNew": [],
+  "said": [],
+  "notStartedCalls": 0,
+  "statusFrames": {
+   "count": 86,
+   "maxGapMs": 516
+  },
+  "tailFramesAfterStop5s": {
+   "count": 9,
+   "maxGapMs": 516
+  },
+  "tailAllIdleAt": [
+   "idle@715.49"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": 6.176,
+  "frames": [
+   {
+    "ms": 48,
+    "x": 700,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 119,
+    "x": 700.127,
+    "state": "jog",
+    "alarm": null
+   },
+   {
+    "ms": 1800,
+    "x": 715.49,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 7426,
+    "x": 715.49,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 1813
+ }
+}

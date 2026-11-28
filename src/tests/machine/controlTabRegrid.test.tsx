@@ -1,3 +1,5 @@
+import { controlDetail } from '../support/newUiControl'
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-068 acceptance (the approved WO-048 regrid, audit holes closed): the
@@ -18,6 +20,9 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -109,11 +114,11 @@ function selectControlMotionFixture(): void {
  *  would have reported it. */
 function gotoSubview(view: (typeof CONTROL_VIEWS)[number]) {
   if (view === 'diagnostics' || view === 'macros') {
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     fireEvent.click(screen.getByTestId(`control-machine-tab-${view}`))
     return
   }
-  fireEvent.click(screen.getByTestId(`control-view-${view}`))
+  chooseControlView(view)
 }
 
 /** Body of the LAST CSS rule for an exact selector (cascade winner). */
@@ -129,7 +134,7 @@ async function mountControlTab() {
   selectControlMotionFixture()
   useCamStore.setState({ workspace: 'cam', control: { activeMachineId: null } })
   render(<App />)
-  fireEvent.click(screen.getByTestId('mode-tab-control'))
+  fireEvent.click(screen.getByTestId('ui2-tab-control'))
   await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 }
 
@@ -174,12 +179,12 @@ async function mountConnectedControlTab() {
 describe('WO-048: approved panel order per column', () => {
   it('keeps pendant inside Machine and stacks LEFT as Machine -> Position -> Work offsets -> Tool', async () => {
     await mountControlTab()
-    const left = screen.getByTestId('control-page').querySelector('.control-col-left')!
-    const titles = Array.from(left.querySelectorAll('.panel-title')).map((el) =>
+    const left = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-col-left"]')!
+    const titles = Array.from(left.querySelectorAll('.panel-title, .ui2-control-tab-heading')).map((el) =>
       el.textContent?.trim(),
     )
     expect(titles).toEqual(['Machine', 'Position', 'Work offsets', 'Tool'])
-    expect(screen.getByTestId('pendant-status-button').closest('.panel')?.querySelector('.panel-title')?.textContent).toBe('Machine')
+    expect(screen.queryByTestId('pendant-status-button')).toBeNull()
     // The Tool panel is the at-a-glance readout with its Change tool jump.
     // WO-414 batch 3 (R41): it starts folded to its header line (the pref may
     // persist from an earlier case in this file); the chevron opens it.
@@ -190,8 +195,8 @@ describe('WO-048: approved panel order per column', () => {
 
   it('stacks RIGHT as Jog -> Overrides -> Spindle -> Macros on a scroll path', async () => {
     await mountControlTab()
-    const right = screen.getByTestId('control-page').querySelector('.control-col-right')!
-    const titles = Array.from(right.querySelectorAll('.panel-title')).map((el) =>
+    const right = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-col-right"]')!
+    const titles = Array.from(right.querySelectorAll('.panel-title, .ui2-control-tab-heading')).map((el) =>
       el.textContent?.trim(),
     )
     // WO-2836: the spindle panel's title is just "Spindle".
@@ -200,53 +205,36 @@ describe('WO-048: approved panel order per column', () => {
     // so the rail's panels live inside the rail's REAL scroller. The CSS
     // contract for that scroller is pinned in controlPagePolish.
     expect(right.querySelector(':scope > .control-col-scroll')).toBeTruthy()
-    expect(right.querySelectorAll(':scope > .control-col-scroll > .panel')).toHaveLength(4)
+    expect(right.querySelectorAll('.control-col-scroll .ui2-control-module')).toHaveLength(4)
   })
 
-  it('the Change tool button jumps to the Tools / Probe view', async () => {
+  it('the Tool heading jumps to the Tools / Probe view (owner 11-18: the heading replaces "Open tool table")', async () => {
     await mountControlTab()
-    const columns = screen.getByTestId('control-page').querySelector('.control-columns')!
-    // WO-414 batch 3 (R41): the Tool panel is folded by default - open it first
-    // (the pref persists across cases in this file, so only click when folded).
-    if (screen.queryByTestId('control-tool-glance') === null) fireEvent.click(screen.getByTestId('control-tool-toggle'))
-    fireEvent.click(screen.getByTestId('control-tool-glance-change'))
-    // Disconnected the button is disabled - nothing may move.
+    const columns = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-run"]')!
+    expect(screen.queryByTestId('control-tool-glance-change')).toBeNull()
     expect(columns.hasAttribute('hidden')).toBe(false)
-    await act(async () => { await connectMachine('simulator', 115200) })
-    try {
-      fireEvent.click(screen.getByTestId('control-tool-glance-change'))
-      expect(columns.hasAttribute('hidden')).toBe(true)
-      expect(screen.getByTestId('control-view-tools').getAttribute('aria-pressed')).toBe('true')
-    } finally {
-      await act(async () => { await disconnectMachine() })
-    }
+    fireEvent.click(screen.getByTestId('control-heading-tools'))
+    expect(columns.hasAttribute('hidden')).toBe(true)
+    expect(screen.queryByTestId('control-view-tools')?.getAttribute('aria-pressed') ?? screen.getByTestId('control-view-select').querySelector('select')!.value).toMatch(/true|tools/)
   })
 })
 
 describe('WO-048: transport cluster + STEP row in the center column', () => {
   it('places the transport under the list and the STEP row under the transport', async () => {
     await mountControlTab()
-    const main = screen.getByTestId('control-page').querySelector('.control-col-main')!
+
     const cluster = screen.getByTestId('control-safety-bar')
     const stepRow = screen.getByTestId('control-uix-steprow')
     expect(cluster.classList.contains('control-uix-transport')).toBe(true)
-    expect(cluster.parentElement).toBe(main)
-    expect(stepRow.parentElement).toBe(main)
+    expect(cluster.closest('[data-module="run"]')).toBeTruthy()
+    expect(stepRow.parentElement).toBe(cluster.parentElement)
     // DOM order: cluster immediately precedes the STEP row; the grid template
     // stacks their areas (xport above step) in the list's column.
     expect(cluster.nextElementSibling).toBe(stepRow)
     for (const id of ['control-estop', 'control-cyclestart', 'control-feedhold', 'control-stop-reset']) {
       expect(screen.getByTestId(id).closest('.control-uix-transport')).toBe(cluster)
     }
-    const mainTemplate = ruleBody('.control-col-main')
-    expect(mainTemplate).toMatch(/"prev split list"/)
-    expect(mainTemplate).toMatch(/"prev \. xport"/)
-    expect(mainTemplate).toMatch(/"prev \. step"/)
-    // Preview keeps the same dominant 3:2 default, now behind persisted
-    // custom properties with explicit low pane minimums around the divider.
-    expect(mainTemplate).toMatch(
-      /minmax\(120px, var\(--control-program-preview-fr, 60fr\)\) 8px minmax\(160px, var\(--control-program-list-fr, 40fr\)\)/,
-    )
+    expect(screen.getByTestId('ui2-control-col-centre')).toBeTruthy()
   })
 
   it('E-STOP spans the full cluster width above the Start/Hold/Stop row', () => {
@@ -352,9 +340,9 @@ describe('WO-068 finding 2: transport authority operable in every subview', () =
         ruleBody('.control-aux-authority .control-transport-compact + .control-uix-steprow'),
       ).toMatch(/display:\s*none/)
       // Back on Main the cluster returns to its center-column grid slot.
-      fireEvent.click(screen.getByTestId('control-view-main'))
+      chooseControlView('main')
       expect(
-        screen.getByTestId('control-safety-bar').closest('.control-col-main'),
+        screen.getByTestId('control-safety-bar').closest('[data-testid="ui2-control-run"]'),
       ).toBeTruthy()
       expect(screen.getAllByRole('button', { name: 'CYCLE START' })).toHaveLength(1)
     } finally {
@@ -448,7 +436,8 @@ describe('WO-048 OPERATOR NOTE 3: the explainer sits with its control', () => {
     await mountControlTab()
     const explainer = screen.getByTestId('control-singleblock-explainer')
     expect(explainer.closest('[data-testid="control-uix-steprow"]')).toBeTruthy()
-    expect(explainer.textContent).toMatch(/CYCLE START runs it all/)
+    // The owner 11-18 17:55Z ("DO NOT FILL MY UI WITH NOVELS"): the mode shows as the toggle; the sentence is on hover.
+    expect(explainer.getAttribute('data-tooltip')).toMatch(/CYCLE START runs it all/)
     // The CSS places it as the row's own full-width second line (under the
     // leftmost toggle), not floating elsewhere.
     expect(ruleBody('.control-uix-steprow .control-mode-explainer')).toMatch(
@@ -458,7 +447,9 @@ describe('WO-048 OPERATOR NOTE 3: the explainer sits with its control', () => {
     // left, no explainer remains there.
     const progress = screen.getByTestId('control-page').querySelector('.control-transport')!
     expect(progress.querySelector('[data-testid="control-singleblock-explainer"]')).toBeNull()
-    expect(progress.querySelector('[data-testid="control-clamp-pause"]')).toBeTruthy()
+    // Owner 11-18: Park + clamp lives in the Macros card (the program bar keeps it only while Macros is closed)
+    const clamp = screen.getByTestId('control-clamp-pause')
+    expect(clamp.closest('[data-testid="control-macro-program-actions"]') ?? clamp.closest('.control-program-actions')).toBeTruthy()
   })
 })
 
@@ -467,14 +458,14 @@ describe('compact Machine connection controls', () => {
     await mountControlTab()
     const grblMachine = useCamStore.getState().machineLibrary.find((machine) => machine.controller === 'grbl')!
     fireEvent.change(screen.getByTestId('control-machine-select'), { target: { value: grblMachine.id } })
-    await waitFor(() => expect((screen.getByTestId('control-kind-select') as HTMLSelectElement).value).toBe('simulator'))
-    const port = screen.getByTestId('control-kind-select')
+    await waitFor(() => expect((controlDetail('control-kind-select') as HTMLSelectElement).value).toBe('simulator'))
+    const port = controlDetail('control-kind-select')
     fireEvent.change(port, { target: { value: 'serial' } })
 
     const row = port.closest('.control-connect-row')!
     const actions = row.querySelector('.control-connect-actions')!
     const baud = row.querySelector('#control-baud')
-    const connect = screen.getByTestId('control-connect')
+    const connect = controlDetail('control-connect')
     const pendant = screen.getByTestId('pendant-status-button')
 
     expect(port.parentElement).toBe(row)
@@ -492,7 +483,7 @@ describe('compact Machine connection controls', () => {
   it('puts live controller status and pendant on row two without duplicating the homing warning', async () => {
     await mountConnectedControlTab()
     try {
-      const statusRow = screen.getByTestId('control-pin-leds').closest('.control-machine-status-row')!
+      const statusRow = controlDetail('control-pin-leds').closest('.control-machine-status-row')!
       // WO-433: the simulator identifies itself honestly as the native
       // SimulatedController now, not a GRBL banner ('LienCAM Simulated
       // Controller' - see firmwareVersionStr in simulatedController.ts)

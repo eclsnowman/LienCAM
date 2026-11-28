@@ -17,6 +17,18 @@ export const WORKSPACES = ['setup', 'sketch', 'model', 'toolpath', 'simulate', '
 export type Workspace = (typeof WORKSPACES)[number]
 export type CommandPlace = Workspace | 'global'
 
+/** The four tabs the operator sees (10-30): Setup, Design (Sketch and Model), Toolpath (Toolpath and
+ *  Simulate) and Control. A tab holds one or two of the workspaces above; a registration names a
+ *  workspace, or 'design' for both of Design's. */
+export const TABS = ['setup', 'design', 'toolpath', 'control'] as const
+export type Tab = (typeof TABS)[number]
+export const TAB_WORKSPACES: Readonly<Record<Tab, readonly Workspace[]>> = {
+  setup: ['setup'], design: ['sketch', 'model'], toolpath: ['toolpath', 'simulate'], control: ['control'],
+}
+export function tabOf(workspace: Workspace): Tab {
+  return TABS.find(t => TAB_WORKSPACES[t].includes(workspace)) ?? 'setup'
+}
+
 /** An icon id from the LienCAM icon source (W1-I owns the set). */
 export type IconId = string
 
@@ -54,6 +66,8 @@ export interface CommandSpec<Ctx extends CommandContext = CommandContext> {
   readonly group: string
   readonly kind: ActionKind
   readonly shortcut?: Shortcut
+  /** Opt-in for repeating a Design/Setup tool. Exits, display toggles and machine actions stay out. */
+  readonly repeatable?: boolean
   availability(ctx: Ctx): Availability
   run(ctx: Ctx): void | Promise<void>
   /** momentary press-and-hold commands (a jog key): called when the press ends. */

@@ -4,19 +4,22 @@
   "policy": "Keys whose English source changed after their translation was recorded show English until the translation is updated.",
   "fallback": {
     "de": [
-      "help.topics.work-offsets.sections.0.steps.0",
-      "help.topics.work-offsets.sections.0.steps.1",
-      "help.topics.work-offsets.sections.2.text"
+      "help.topics.design-tree.title",
+      "probing-screens.probingPanel219",
+      "sketch-and-model-workbench.SketchToolbox.smartDim",
+      "sketch-and-model-workbench.WorkbenchToolRail.smartDim"
     ],
     "es": [
-      "help.topics.work-offsets.sections.0.steps.0",
-      "help.topics.work-offsets.sections.0.steps.1",
-      "help.topics.work-offsets.sections.2.text"
+      "help.topics.design-tree.title",
+      "probing-screens.probingPanel219",
+      "sketch-and-model-workbench.SketchToolbox.smartDim",
+      "sketch-and-model-workbench.WorkbenchToolRail.smartDim"
     ],
     "fr": [
-      "help.topics.work-offsets.sections.0.steps.0",
-      "help.topics.work-offsets.sections.0.steps.1",
-      "help.topics.work-offsets.sections.2.text"
+      "help.topics.design-tree.title",
+      "probing-screens.probingPanel219",
+      "sketch-and-model-workbench.SketchToolbox.smartDim",
+      "sketch-and-model-workbench.WorkbenchToolRail.smartDim"
     ]
   }
 }

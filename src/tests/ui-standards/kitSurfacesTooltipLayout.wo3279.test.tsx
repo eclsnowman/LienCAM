@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 // Imported by URL: a bare .mjs import has no declaration file and fails `tsc -b` (TS7016).
-const { startDevServer } = await import(new URL('../evidence/WO-1492/capture.mjs', import.meta.url).href)
+const { startDevServer } = await import(new URL('../fixtures/WO-1492/capture.mjs', import.meta.url).href)
 
 type DevServer = Awaited<ReturnType<typeof startDevServer>>
 const BOOT_TIMEOUT_MS = 300_000
@@ -52,7 +52,7 @@ function requireLive(): void {
 async function open(opener: string): Promise<Page> {
   requireLive()
   const page = await browser!.newPage({ viewport: VIEWPORT })
-  await page.goto(`${server!.base}src/tests/evidence/WO-3279/gallery.html?theme=dark`)
+  await page.goto(`${server!.base}src/tests/fixtures/WO-3279/gallery.html?theme=dark`)
   await page.waitForSelector('[data-testid=surfaces-gallery]')
   await page.click(`[data-gallery=${opener}] button`)
   return page

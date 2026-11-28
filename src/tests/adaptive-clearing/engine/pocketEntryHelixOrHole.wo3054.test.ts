@@ -6,12 +6,12 @@
 // app hands them over: the remaining-stock replay of the setup (WO-1582).
 // 0. The engine rule itself (processFeature): a plunge setting with no cleared hole plans exactly
 //    what the default helix setting (90% of the tool) plans; with a cleared hole the entry is a
-//    plunge into it.
+//    plunge into it, under a helix setting too (P1-ADP3, spec E2 order).
 // 1. The declared H-pocket (6 mm tool, 1 mm stepover, entry = plunge, no earlier operation) cut
 //    nothing (WO-3024: status error, 0 moves). It now cuts, enters by helix, never plunges into
 //    stock, stays under the 0.75-of-slot ceiling, and says once in the console what it did.
 // 2. A closed pocket with a drilled hole inside it (the fixture plate's Drill, then adaptive with
-//    entry = plunge): the first entry is a straight plunge into a drilled hole, and no helix runs.
+//    entry = plunge): the first entry goes straight down a drilled hole, and no helix runs.
 //    The same pocket without the Drill enters by helix.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolpathMove } from '../../../types'
@@ -19,6 +19,7 @@ import { typedMock } from '../../support/typedMock'
 import { diskPath, ensureEngineClipperReady } from '../../../lib/cam/adaptiveClearing2d/engine/clipperEngine'
 import { processFeature, type Feature, type ProcessParams } from '../../../lib/cam/adaptiveClearing2d/engine/processFeature'
 import { planChain, scoreChain } from '../../benchmark/chainRunner'
+import { standoffMm } from '../../../kernel/linking/standoffs'
 import { alpha3Chains, type BenchmarkChain, type BenchmarkStep } from '../../benchmark/registry'
 
 // The engine's operator notices (they reach the app console through the worker), seen in every
@@ -113,12 +114,16 @@ describe('WO-3054 adaptive into a closed pocket: helix, or a plunge into an alre
     // A hole narrower than the tool is no way in: the helix again.
     const narrow = processFeature(pocket, { ...base, clearedHoles: diskPath({ x: 30, y: 12 }, 2.5, 0.01) })
     expect(narrow.entries[0].mode).toBe('helix')
-    // A helix setting never reads the holes.
+    // P1-ADP3 (spec E2: a cleared hole ranks above a helix): a helix setting goes straight down
+    // the same hole, and helixes only where no cleared hole holds the tool.
     const helixWithHole = processFeature(pocket, { ...base, helixDiameter: 0.9 * 6, clearedHoles: diskPath({ x: 30, y: 12 }, 4, 0.01) })
-    expect(JSON.stringify(helixWithHole.passes)).toBe(JSON.stringify(helixed.passes))
+    expect(helixWithHole.entries[0].mode).toBe('plunge')
+    expect(Math.hypot(helixWithHole.entries[0].point.x - 30, helixWithHole.entries[0].point.y - 12)).toBeLessThan(0.5)
+    const helixNarrow = processFeature(pocket, { ...base, helixDiameter: 0.9 * 6, clearedHoles: diskPath({ x: 30, y: 12 }, 2.5, 0.01) })
+    expect(helixNarrow.entries[0].mode).toBe('helix')
   }, 120_000)
 
-  it('the plunge-entry H-pocket cuts, entered by helix, under the ceiling, and says what it did', async () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('the plunge-entry H-pocket cuts, entered by helix, under the ceiling, and says what it did', async () => {
     const chain = declaredHPocket()
     const planned = await planChain(chain)
     const step = planned.steps[0]
@@ -136,18 +141,27 @@ describe('WO-3054 adaptive into a closed pocket: helix, or a plunge into an alre
     expect(notices, 'the console line').toContain(NOTE)
   }, 600_000)
 
-  it('a closed pocket with a drilled hole: the plunge goes straight down into the hole, no helix', async () => {
+  // Spec E2: a cleared hole that fits the tool is the way in, ahead of a helix. Spec E1: a rapid
+  // ends in air. Down a proved-empty hole the descent may be a rapid, provided it stops at least
+  // the cleared-floor standoff above the hole's floor and the feed takes over from there.
+  it('a closed pocket with a drilled hole: the entry goes straight down the hole (E2), the rapid ends in air (E1), no helix', async () => {
     const planned = await planChain(drilledPocket(true))
     const [drill, adaptive] = planned.steps
     expect(drill.status).toBe('ready')
     expect(adaptive.status).toBe('ready')
     expect(adaptive.moves.filter(m => m.role === 'cut').length, 'the pocket is cut').toBeGreaterThan(0)
     expect(adaptive.moves.some(m => m.role === 'helix'), 'no helix').toBe(false)
-    const { kind, at: entry } = firstEntry(adaptive.moves)
-    expect(kind).toBe('plunge')
+    const at = adaptive.moves.findIndex(m => m.entryChoice)
+    expect(adaptive.moves[at]?.entryChoice?.used, 'E2: the entry is the cleared hole').toBe('cleared-hole')
+    let last = at
+    while (adaptive.moves[last + 1]?.type === 'rapid') last++
+    const rapidEnd = adaptive.moves[last]
+    expect(adaptive.moves[last + 1].type, 'the feed takes over where the rapid ends').toBe('feed')
     const holes = drill.moves.filter(m => m.role === 'plunge' || m.type === 'feed')
-    const nearest = Math.min(...holes.map(h => Math.hypot(h.x - entry!.x, h.y - entry!.y)))
-    expect(nearest, 'the plunge lands in a drilled hole').toBeLessThan(0.5)
+    const nearest = holes.reduce((a, h) => Math.hypot(h.x - rapidEnd.x, h.y - rapidEnd.y) < Math.hypot(a.x - rapidEnd.x, a.y - rapidEnd.y) ? h : a)
+    expect(Math.hypot(nearest.x - rapidEnd.x, nearest.y - rapidEnd.y), 'the descent is down a drilled hole').toBeLessThan(0.5)
+    const holeFloor = Math.min(...holes.filter(h => Math.hypot(h.x - nearest.x, h.y - nearest.y) < 0.5).map(h => h.z))
+    expect(rapidEnd.z, 'E1: the rapid stops the standoff above the hole floor').toBeGreaterThanOrEqual(holeFloor + standoffMm('cleared_floor') - 1e-6)
     expect(notices).not.toContain(NOTE)
   }, 600_000)
 

@@ -23,7 +23,7 @@ import { LCNC_SIM_CONTAINER, LCNC_SIM_TURN_WAIT_MS, takeSimulatorTurn, type Simu
 
 const GATEWAY_DIR = resolve(__dirname, '../../../pendant/linuxcnc-gateway')
 const FAKE_DIR = join(GATEWAY_DIR, 'testing')
-const EVIDENCE_DIR = resolve(__dirname, '../evidence/WO-2097')
+const EVIDENCE_DIR = resolve(__dirname, '../../../.test-scratch/src/tests/evidence/WO-2097')
 const PYTHON = process.env.LIENCAM_PYTHON || (platform() === 'win32' ? 'python' : 'python3')
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

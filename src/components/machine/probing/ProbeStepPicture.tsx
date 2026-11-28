@@ -53,6 +53,15 @@ export type PictureMode = 'preview' | 'running' | 'after'
 export const PREVIEW_CAPTION = probeText('probeStepPicture1')
 export const RUNNING_CAPTION = probeText('probeStepPicture2')
 
+/** The strip's lines on a side view `sideW` wide: one line when it fits, else
+ *  two at " - ", as before. Each language keeps its halves short enough for the
+ *  narrow strip (1120 x 630); bold capitals run about 0.65 em a character. */
+export function captionLines(text: string, sideW: number): { text: string; size: number }[] {
+  const fits = text.length * CAP_TEXT * 0.65 <= sideW - 32
+  const parts = !fits && text.includes(' - ') ? text.split(' - ') : [text]
+  return parts.map((t) => ({ text: t, size: CAP_TEXT }))
+}
+
 const GAP = 48 // the top view starts this far right of the side view
 const MIN_TOP_W = 220
 const STEM_MM = 3
@@ -397,7 +406,9 @@ export function ProbeStepPicture({
   // Caption is bold text, wider than the dimension-label estimate. Reserve
   // a conservative 0.65em per character so the intermediate MiniPC side
   // width wraps too; keep both wording and font size unchanged.
-  const capLines = PREVIEW_CAPTION.length * CAP_TEXT * 0.65 > sideW - 32 ? 2 : 1
+  // The caption in the language shown now (the module constants are English).
+  const previewCaption = probeText('probeStepPicture1')
+  const capLines = captionLines(previewCaption, sideW).length
   const CAP_BAND = CAP_H + (capLines - 1) * 32 + 10
   const frames = sideFrame(scene, sideW, sideH - CAP_BAND)
   const F = frames[step.view]
@@ -472,7 +483,7 @@ export function ProbeStepPicture({
   // lit when running, a hollow ring in the preview.
   const lit: P3[] = mode === 'preview' ? [] : [...step.found, ...(touched && step.touch ? [step.touch] : [])]
   const rings: P3[] = mode === 'preview' && touched && step.touch ? [step.touch] : []
-  const caption = mode === 'preview' ? PREVIEW_CAPTION : mode === 'running' ? RUNNING_CAPTION : null
+  const caption = mode === 'preview' ? previewCaption : mode === 'running' ? probeText('probeStepPicture2') : null
 
   const other = sectionAt(scene, step)
   const pieces = slice(scene.shapes, step.view, other)
@@ -824,13 +835,13 @@ export function ProbeStepPicture({
   // side view (1440 x 900) it breaks after "BEFORE START".
   if (caption) {
     const color = mode === 'preview' ? C.you : C.running
-    const parts = capLines > 1 && caption.includes(' - ') ? caption.split(' - ') : [caption]
+    const parts = captionLines(caption, sideW)
     const capH = CAP_H + (parts.length - 1) * 32
     side.push(
       <g key="caption" data-testid="probe-caption">
         <rect x={0} y={0} width={sideW} height={capH} className="pbn-bg" opacity={0.92} />
         <line x1={0} y1={capH} x2={sideW} y2={capH} stroke={color} strokeWidth={3} />
-        {parts.map((t, i) => <text key={t} x={16} y={33 + i * 32} fontSize={CAP_TEXT} fontWeight={700} fill={color}>{t}</text>)}
+        {parts.map((t, i) => <text key={`${i}${t.text}`} x={16} y={33 + i * 32} fontSize={t.size} fontWeight={700} fill={color}>{t.text}</text>)}
       </g>,
     )
   }

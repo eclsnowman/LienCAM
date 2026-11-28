@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-1633: two probe lamps - PROBE (the probe input, a touch) and PROBING (a
@@ -26,6 +27,9 @@ import type {
 } from '../../lib/machine/bridgeTransport'
 import type { ControllerCapabilities, MachineStatus } from '../../lib/machine/controller'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 interface FakeBridgeTransport extends BridgeTransportType {
   emitStatus(v: MachineStatus): void
@@ -177,33 +181,36 @@ afterEach(async () => {
   transport = null
 })
 
-type Lit = 'on' | 'off' | 'unavailable'
+type Lit = 'on' | 'probing' | 'off' | 'unavailable'
 
 function classOf(testId: string): Lit {
-  const el = screen.getByTestId(testId)
+  const el = (testId.startsWith('control-') ? controlDetail(testId) : screen.getByTestId(testId))
   if (el.classList.contains('probe-lamp-on')) return 'on'
+  if (el.classList.contains('probe-lamp-probing')) return 'probing'
   if (el.classList.contains('probe-lamp-unavailable')) return 'unavailable'
   expect(el.classList.contains('probe-lamp-off')).toBe(true)
   return 'off'
 }
 
+// Owner 2026-11-18: "Removing probing. Probe now has two modes, one color for probing and one
+// for probe triggered (Yellow Probing, Green Triggered)." One PROBE chip carries both signals.
 const SURFACES: Array<{
   name: string
   render: () => void
   probeTestId: string
-  probingTestId: string
+  goneProbingTestId: string
 }> = [
   {
     name: 'Control screen',
     render: () => render(React.createElement(ControlPage)),
     probeTestId: 'control-lamp-probe',
-    probingTestId: 'control-lamp-probing',
+    goneProbingTestId: 'control-lamp-probing',
   },
   {
     name: 'Tools/Probe panel',
     render: () => render(React.createElement(ToolsProbePanel)),
     probeTestId: 'tools-probe-lamp-probe',
-    probingTestId: 'tools-probe-lamp-probing',
+    goneProbingTestId: 'tools-probe-lamp-probing',
   },
 ]
 
@@ -215,11 +222,21 @@ describe('WO-1633 / WO-1671 probe lamps from the bridge status frame', () => {
 
   for (const surface of SURFACES) {
     describe(surface.name, () => {
-      it('PROBE lamp: true -> lit, false -> off, null -> unavailable, independent of PROBING', () => {
+      it('one PROBE chip and no PROBING chip or word', () => {
+        setSignals(false, true)
+        surface.render()
+        expect(screen.queryAllByTestId(surface.goneProbingTestId)).toHaveLength(0)
+        expect(document.body.textContent).not.toContain('PROBING')
+        const chip = surface.probeTestId.startsWith('control-')
+          ? controlDetail(surface.probeTestId)
+          : screen.getByTestId(surface.probeTestId)
+        expect(chip.textContent).toBe('PROBE')
+      })
+
+      it('pin: true -> triggered (green), false -> off, null -> unavailable', () => {
         setSignals(true, undefined)
         surface.render()
         expect(classOf(surface.probeTestId)).toBe('on')
-        expect(classOf(surface.probingTestId)).toBe('unavailable')
 
         setSignals(false, undefined)
         expect(classOf(surface.probeTestId)).toBe('off')
@@ -228,39 +245,36 @@ describe('WO-1633 / WO-1671 probe lamps from the bridge status frame', () => {
         expect(classOf(surface.probeTestId)).toBe('unavailable')
       })
 
-      it('PROBING lamp: probeCycle true -> lit for the whole cycle, false -> off, absent -> unavailable', () => {
+      it('probe cycle: probing (yellow) for the whole cycle, back to the pin when it ends', () => {
         // WO-1671 at the machine: the pin stays clear through a deliberate
         // miss while the cycle flag is true on every frame.
         setSignals(false, true)
         surface.render()
-        expect(classOf(surface.probingTestId)).toBe('on')
-        expect(classOf(surface.probeTestId)).toBe('off')
+        expect(classOf(surface.probeTestId)).toBe('probing')
         setSignals(false, true)
-        expect(classOf(surface.probingTestId)).toBe('on')
+        expect(classOf(surface.probeTestId)).toBe('probing')
 
         setSignals(false, false)
-        expect(classOf(surface.probingTestId)).toBe('off')
+        expect(classOf(surface.probeTestId)).toBe('off')
 
         setSignals(false, undefined)
-        expect(classOf(surface.probingTestId)).toBe('unavailable')
+        expect(classOf(surface.probeTestId)).toBe('off')
 
-        setSignals(false, null)
-        expect(classOf(surface.probingTestId)).toBe('unavailable')
+        // A controller that reports no pin still shows the cycle.
+        setSignals(null, true)
+        expect(classOf(surface.probeTestId)).toBe('probing')
       })
 
-      it('both lit at once without either affecting the other', () => {
+      it('a touch during the cycle shows triggered (green), then probing again once it lifts', () => {
         setSignals(true, true)
         surface.render()
         expect(classOf(surface.probeTestId)).toBe('on')
-        expect(classOf(surface.probingTestId)).toBe('on')
+
+        setSignals(false, true)
+        expect(classOf(surface.probeTestId)).toBe('probing')
 
         setSignals(true, false)
         expect(classOf(surface.probeTestId)).toBe('on')
-        expect(classOf(surface.probingTestId)).toBe('off')
-
-        setSignals(false, true)
-        expect(classOf(surface.probeTestId)).toBe('off')
-        expect(classOf(surface.probingTestId)).toBe('on')
       })
     })
   }
@@ -275,7 +289,7 @@ describe('WO-1633 / WO-1671 probe lamps from the bridge status frame', () => {
   it('Control screen no longer carries the old single-letter P lamp', () => {
     setSignals(false, false)
     render(React.createElement(ControlPage))
-    const row = screen.getByTestId('control-pin-leds')
+    const row = controlDetail('control-pin-leds')
     const letterLamps = Array.from(row.querySelectorAll('.control-led')).map((el) => el.textContent)
     expect(letterLamps).not.toContain('P')
   })

@@ -2,12 +2,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import type { PhysicalStock } from '../../types'
 import { resolveStockCornerPick } from '../../lib/viewport/CNCViewport'
 
-const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -23,7 +20,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
 })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 let pickCallback: ((result: {
@@ -90,6 +87,14 @@ afterEach(() => {
   delete (window as unknown as Record<string, unknown>).__cncViewport
 })
 
+function nameInput(): HTMLInputElement {
+  const existing = screen.queryByTestId('setup-name')?.querySelector('input')
+  if (existing) return existing
+  fireEvent.click(screen.getByTestId('setup-work-origin-card').querySelector('.kit-card-more')!)
+  fireEvent.click(screen.getByTestId('setup-rename'))
+  return screen.getByTestId('setup-name').querySelector('input')!
+}
+
 describe('UI-63 rendered-stock WCS picking', () => {
   it('snaps a rendered hit to the nearest named 3x3 stock point', () => {
     expect(resolveStockCornerPick(
@@ -124,19 +129,19 @@ describe('UI-63 rendered-stock WCS picking', () => {
     })
 
     expect(screen.queryByTestId('setup-stock-corner-pick-banner')).toBeNull()
-    const select = document.querySelector('select.wcs-stock-select') as HTMLSelectElement
+    const select = screen.getByTestId('setup-stock-select').querySelector('select') as HTMLSelectElement
     expect(select.value).toBe('stock-b')
-    expect((screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement).disabled)
-      .toBe(false)
+    expect((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled'))
+      .not.toBe('true')
   })
 
   it('cancels stock-corner picking before a later Escape closes the modal', () => {
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
-    fireEvent.change(document.querySelector('select.wcs-stock-select') as HTMLSelectElement, {
+    fireEvent.change(screen.getByTestId('setup-stock-select').querySelector('select') as HTMLSelectElement, {
       target: { value: 'stock-a' },
     })
-    const name = screen.getByPlaceholderText('Setup 1') as HTMLInputElement
+    const name = nameInput()
     fireEvent.change(name, { target: { value: 'Keep stock draft' } })
     fireEvent.click(screen.getByTestId('setup-pick-stock-corner'))
 
@@ -146,7 +151,7 @@ describe('UI-63 rendered-stock WCS picking', () => {
 
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
     expect(screen.queryByTestId('setup-stock-corner-pick-banner')).toBeNull()
-    expect((screen.getByPlaceholderText('Setup 1') as HTMLInputElement).value)
+    expect((nameInput()).value)
       .toBe('Keep stock draft')
     expect(useCamStore.getState().activeModal).toBe('new-setup')
 
@@ -158,10 +163,10 @@ describe('UI-63 rendered-stock WCS picking', () => {
   it('cancels viewport vertex picking before a later Escape closes the modal', () => {
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
-    const name = screen.getByPlaceholderText('Setup 1') as HTMLInputElement
+    const name = nameInput()
     fireEvent.change(name, { target: { value: 'Keep vertex draft' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Snap' }))
-    fireEvent.click(screen.getByRole('button', { name: /Pick Vertex/ }))
+    fireEvent.click(screen.getByTestId('setup-origin-mode-snap'))
+    fireEvent.click(screen.getByTestId('setup-pick-vertex'))
 
     expect(screen.getByTestId('setup-vertex-pick-banner')).not.toBeNull()
     fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' })
@@ -169,7 +174,7 @@ describe('UI-63 rendered-stock WCS picking', () => {
 
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
     expect(screen.queryByTestId('setup-vertex-pick-banner')).toBeNull()
-    expect((screen.getByPlaceholderText('Setup 1') as HTMLInputElement).value)
+    expect((nameInput()).value)
       .toBe('Keep vertex draft')
     expect(useCamStore.getState().activeModal).toBe('new-setup')
 
@@ -192,64 +197,23 @@ describe('UI-63 rendered-stock WCS picking', () => {
     expect(document.querySelector('details')).toBeNull()
 
     // Stock select is visible without any click.
-    const select = document.querySelector('select.wcs-stock-select') as HTMLSelectElement
+    const select = screen.getByTestId('setup-stock-select').querySelector('select') as HTMLSelectElement
     expect(select).not.toBeNull()
 
     // All 9 corner-grid buttons are visible without any click.
-    expect(document.querySelectorAll('.wcs-corner-btn').length).toBe(9)
+    expect(screen.getByTestId('setup-corner-plate').querySelectorAll('[role="radio"]').length).toBe(9)
 
     // Top/Bottom face toggle is visible without any click.
-    expect(screen.getByRole('button', { name: /Top \(Z\+\)/ })).not.toBeNull()
-    expect(screen.getByRole('button', { name: /Bottom \(Z0\)/ })).not.toBeNull()
+    expect(screen.getByRole('radio', { name: /Top \(Z\+\)/ })).not.toBeNull()
+    expect(screen.getByRole('radio', { name: /Bottom \(Z0\)/ })).not.toBeNull()
 
     // The grid still works normally once visible.
     fireEvent.change(select, { target: { value: 'stock-b' } })
     expect(select.value).toBe('stock-b')
   })
 
-  it('keeps the complete WCS workflow in a desktop column beside setup defaults', () => {
-    render(<SetupModal />)
-    act(() => { useCamStore.getState().openModal('new-setup') })
-
-    const modal = screen.getByText('New Setup').closest('.setup-modal') as HTMLElement
-    const body = modal.querySelector('.modal-body') as HTMLElement
-    // WO-2435: on desktop the two columns sit in the shared resizable split
-    // (pane, bar, pane); the compact pick card and phone width keep the grid.
-    const grid = screen.getByTestId('setup-modal-split')
-    const basics = screen.getByTestId('setup-modal-basics')
-    const wcs = screen.getByTestId('setup-modal-wcs')
-    const create = screen.getByRole('button', { name: /Create Setup/ })
-
-    expect(body.firstElementChild).toBe(grid)
-    expect(grid.children).toHaveLength(3)
-    expect(grid.children[0].firstElementChild).toBe(basics)
-    expect(grid.children[2].firstElementChild).toBe(wcs)
-    expect(basics.contains(screen.getByLabelText('Setup default clearance height'))).toBe(true)
-    expect(wcs.contains(screen.getByTestId('stock-work-offset-select'))).toBe(true)
-    expect(wcs.querySelectorAll('.wcs-corner-btn')).toHaveLength(9)
-
-    // The fixed footer remains outside the scrolling body, while every WCS mode
-    // stays in the right column and preserves the stock-corner state.
-    expect(body.contains(create)).toBe(false)
-    expect(create.closest('.modal-footer')).not.toBeNull()
-    const stockSelect = wcs.querySelector('select.wcs-stock-select') as HTMLSelectElement
-    fireEvent.change(stockSelect, { target: { value: 'stock-b' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Manual' }))
-    expect(wcs.querySelector('.wcs-manual')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Snap' }))
-    expect(wcs.querySelector('.wcs-snap')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Gizmo' }))
-    // Gizmo mode swaps to the compact one-column card, so re-read the column.
-    expect(screen.getByTestId('setup-modal-wcs').querySelector('.wcs-gizmo-info')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Stock Corner' }))
-    expect((screen.getByTestId('setup-modal-wcs').querySelector('select.wcs-stock-select') as HTMLSelectElement).value).toBe('stock-b')
-
-    const desktopGridRule = appCss.match(/\.setup-modal-grid\s*\{[^}]*\}/s)?.[0] ?? ''
-    expect(desktopGridRule).toMatch(/display:\s*grid/)
-    expect(desktopGridRule).toMatch(/grid-template-columns:\s*minmax\(0,\s*0\.92fr\)\s*minmax\(350px,\s*1\.08fr\)/)
-    expect(appCss).toMatch(/\.setup-modal\s*\{[^}]*width:\s*min\(780px,\s*calc\(100vw\s*-\s*32px\)\)/s)
-    expect(appCss).toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.setup-modal-grid\s*\{[^}]*grid-template-columns:\s*1fr/s)
-  })
+  // Owner 2026-10-31 / ADR-0040: the Classic two-column modal was deleted;
+  // the live Work origin card is exercised above.
 
   it('does not enter a misleading pick mode when no named stock is rendered', () => {
     const viewport = (window as unknown as Record<string, unknown>).__cncViewport as Record<string, unknown>
@@ -258,7 +222,8 @@ describe('UI-63 rendered-stock WCS picking', () => {
     act(() => { useCamStore.getState().openModal('new-setup') })
     fireEvent.click(screen.getByTestId('setup-pick-stock-corner'))
 
-    expect(screen.getByRole('alert').textContent).toMatch(/No selected stock is rendered/)
+    // The refusal is the warn sign beside the button (icon + hover words, owner ruling 11-25), not a role=alert banner.
+    expect(screen.getByTestId('setup-stock-pick-error').textContent).toMatch(/No selected stock is rendered/)
     expect(pickCallback).toBeNull()
   })
 })

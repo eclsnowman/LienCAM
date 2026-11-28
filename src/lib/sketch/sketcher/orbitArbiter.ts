@@ -68,7 +68,7 @@
 //
 // SKC-15B shipped `beginEntityPress()`: suppression scoped to a press that landed ON an entity. It
 // then reported the hole that left. A left press on EMPTY space inside a 'drag'-policy session
-// started the package's MARQUEE select and -- under the `liencnc-default` nav preset, where LEFT is
+// started the package's MARQUEE select and -- under the `left-orbit` nav preset (the former default), where LEFT is
 // bound to orbit (src/types/index.ts) -- an OrbitControls rotation. Both at once, which is exactly
 // what Operator's T-SKC-PARITY finding 3 forbids: "rotatable by the user if desired, but both should not
 // happen at the same time."
@@ -94,7 +94,7 @@
 // Operator asked for. Under `session` they could not: rotation is off for the entire session, on every
 // button.
 //
-// THE COST, stated plainly rather than buried: under `liencnc-default` (LEFT = orbit, MIDDLE = zoom,
+// THE COST, stated plainly rather than buried: under `left-orbit` (LEFT = orbit, MIDDLE = zoom,
 // RIGHT = pan) orbit has no other button to live on, so on that preset the user cannot tumble inside
 // a sketch at all. That same preset already cannot marquee-select anywhere else in the app, for the
 // same reason -- see `navActionToMouse`'s own comment, "'none' -> null leaves the button free for

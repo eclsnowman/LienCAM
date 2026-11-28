@@ -1,3 +1,4 @@
+import { proveEngraveLinks } from '../engraveLinks'
 // pattern2d - scripted decorative pattern toolpaths (WO-2982, WO-2962 PLAN Phase A).
 //
 // Pure library: no UI, no operation registry (Phase B wires it). The pattern
@@ -17,6 +18,7 @@
 // machine (C6, C7; the controller caps them).
 
 import { resolveHeights } from '../heights'
+import { entryAbove, entryMaterialOf, entryStartOver, rapidEntryAt } from '../moves'
 import { resolveFeedrates } from '../feedrates'
 import { assertToolFluteReach } from '../toolFluteReach'
 import type { ToolpathMove } from '../../../types'
@@ -27,6 +29,7 @@ import type { CurveSample } from './sample'
 import { clipRun, footprintHalfWidth, regionCentroid, regionEdges, containmentMargin as measureContainment, turnGap } from './envelope'
 import type { CutPoint, Pt } from './envelope'
 import type { PatternMetrics, PatternToolpathResult, PatternWorkerPayload } from './types'
+import {entryFallback,entryChoiceName,reportEntry,zigzagEntry} from '../../../kernel/notices/entryReport'
 
 export * from './types'
 export { PatternSpecError, parsePatternSpec, compileExpr, DEFAULT_CHORD_TOL_MM } from './spec'
@@ -137,7 +140,8 @@ function mm(v: number): string {
 export function buildPatternToolpath(payload: PatternWorkerPayload): PatternToolpathResult {
   const spec = parsePatternSpec(payload.spec)
   const { tool } = payload
-  const { clearanceZ, retractZ, topZ } = resolveHeights(payload.heights, payload.wcsOrigin)
+  const { clearanceZ, retractZ, feedZ, topZ } = resolveHeights(payload.heights, payload.wcsOrigin)
+  const material = entryMaterialOf(payload, topZ, feedZ)
   const feeds = resolveFeedrates(tool, payload.feedrateOverride)
   const anchor = resolveAnchor(spec, payload)
   const depthAt = depthFn(spec, payload)
@@ -181,8 +185,41 @@ export function buildPatternToolpath(payload: PatternWorkerPayload): PatternTool
 
   // ── moves ──
   const moves: ToolpathMove[] = []
+  const made:CutPoint[][]=[]
   runs.forEach((run, i) => {
     const s = run[0]
+    if(payload.linking?.entryType!=='plunge') {
+      // Preserve the descent's pitch and path phase, then remove only its air prefix.
+      // Replanning from the material top rounds to a different even number of legs
+      // (zigzagEntry), spending more of the path at full slot instead of just trimming air.
+      const planTopZ=Math.max(clearanceZ,retractZ,topZ+1,
+        payload.stockBlock?.max.z!==undefined?payload.stockBlock.max.z+1:-Infinity,
+        entryStartOver(material,run,tool.diameter/2,0)+1)
+      const choice=entryFallback({ramp:()=>zigzagEntry(run.map(p=>({x:p.x,y:p.y,z:topZ-p.depth})),planTopZ,
+        Math.tan(Math.max(.5,Math.min(payload.linking?.rampAngle??3,30))*RAD_PER_DEG))})
+      reportEntry(m=>notes.push(m),{chosen:entryChoiceName(payload.linking?.entryType),used:choice?choice.kind:'skip',at:{x:s.x,y:s.y},
+        reason:choice?'a pattern pass enters along its own path':'the pass is too short to ramp'})
+      if(!choice)return
+      // Read the whole entry footprint: trimming can move the arrival away from s,
+      // including into taller remaining stock. The shared lookup reads high, never low.
+      const rampTopZ=Math.max(topZ-s.depth,entryStartOver(material,[s,...choice.value],tool.diameter/2,0))
+      let previous={x:s.x,y:s.y,z:planTopZ}, first=0
+      while(first<choice.value.length&&choice.value[first].z>rampTopZ)previous=choice.value[first++]
+      const next=choice.value[first]
+      const u=next&&previous.z>rampTopZ ? (previous.z-rampTopZ)/(previous.z-next.z):0
+      const arrival={x:previous.x+(next?next.x-previous.x:0)*u,y:previous.y+(next?next.y-previous.y:0)*u,z:Math.min(planTopZ,rampTopZ)}
+      const startZ=entryAbove(arrival.z,1,feedZ)
+      rapidEntryAt(moves,arrival,startZ,retractZ,clearanceZ)
+      // Only the final material gap is fed vertically; it ends at, never in, stock.
+      // EN2 / FD4: this short approach belongs to the entry, at its authored ramp feed.
+      moves.push({type:'feed',...arrival,feed:feeds.rampRate,role:'lead_in'})
+      for(const p of choice.value.slice(first))moves.push({type:'feed',...p,feed:feeds.rampRate,role:'ramp'})
+      for(const p of run.slice(1))moves.push({type:'feed',x:p.x,y:p.y,z:topZ-p.depth,feed:feeds.feedRate,role:'cut'})
+      const end=run.at(-1)!
+      moves.push({type:'rapid',x:end.x,y:end.y,z:Math.max(clearanceZ,retractZ,startZ),role:'rapid'})
+      made.push(run)
+      return
+    }
     if (i === 0) moves.push({ type: 'rapid', x: s.x, y: s.y, z: clearanceZ, role: 'rapid' })
     else moves.push({ type: 'rapid', x: s.x, y: s.y, z: retractZ, role: 'rapid' })
     if (i === 0) moves.push({ type: 'rapid', x: s.x, y: s.y, z: retractZ, role: 'rapid' })
@@ -193,7 +230,9 @@ export function buildPatternToolpath(payload: PatternWorkerPayload): PatternTool
     }
     const e = run[run.length - 1]
     moves.push({ type: 'rapid', x: e.x, y: e.y, z: i === runs.length - 1 ? clearanceZ : retractZ, role: 'rapid' })
+    made.push(run)
   })
+  runs=made
 
   // ── measures (C1, C2) ──
   let maxHw = 0
@@ -241,5 +280,5 @@ export function buildPatternToolpath(payload: PatternWorkerPayload): PatternTool
       notes.push(`Spindle ${rpm} rpm is below this machine's ${lim.minSpindleRpm} rpm; the controller raises it.`)
     }
   }
-  return { moves, notes, metrics }
+  return { moves:proveEngraveLinks('pattern',moves,payload,{materialTopZ:Math.max(topZ,payload.stockBlock?.max.z??topZ),clearanceZ,retractZ}), notes, metrics }
 }

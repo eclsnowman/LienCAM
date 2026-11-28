@@ -124,7 +124,7 @@ function operation(type: 'pocket_2d' | 'adaptive_clearing_2d' = 'pocket_2d'): Op
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0,
       leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       boundarySource: 'stock', geometryId: '', loopIds: [],
@@ -422,20 +422,37 @@ describe('Planar rough Smart Height V2 store evidence', () => {
     expect(derivePrismaticRoughTarget).toHaveBeenCalledWith('target-1')
   })
 
-  it('refuses an assigned mesh target instead of silently omitting it', async () => {
+  // WO-3332 (owner ruling 2026-10-31: Stock + defaults must work on an STL part) repinned
+  // this from "refuses a mesh target": the guard it kept - a mesh target is never
+  // silently omitted - now holds by clearing AROUND every assigned body.
+  it('never silently omits an assigned mesh target: both bodies are islands', async () => {
     const op = operation()
-    load(op, [target(), target({ id: 'mesh-1', name: 'Mesh target', type: 'mesh', format: 'stl' })])
+    load(op, [target(), target({
+      id: 'mesh-1', name: 'Mesh target', type: 'mesh', format: 'stl',
+      boundingBox: bbox({ x: 78, y: 10, z: 0 }, { x: 95, y: 40, z: 20 }),
+      position: { x: 0, y: 0, z: 0 },
+    })])
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    await expect(useCamStore.getState().previewPlanarRoughSmartHeights('setup-1', op))
-      .rejects.toThrow(/cannot yet prove target 'Mesh target' \(mesh\/stl\)/)
+    const preview = await useCamStore.getState().previewPlanarRoughSmartHeights('setup-1', op)
+    // Smart Bottom of cut = the part base (Z 0) plus this operation's 1 mm floor stock.
+    expect(preview.wcs).toMatchObject({ top: 20, bottom: 1 })
 
     await useCamStore.getState().computeOperationToolpath('setup-1', op.id)
 
-    expect(requests).toHaveLength(0)
-    expect(useCamStore.getState().project.setups[0].operations[0]).toMatchObject({
-      status: 'error',
-      errorMessage: expect.stringMatching(/cannot yet prove target 'Mesh target' \(mesh\/stl\)/),
+    expect(requests).toHaveLength(1)
+    const loops = requests[0].payload.loops as Array<{ type: string; points: Array<{ x: number; y: number }> }>
+    const islands = loops.filter(loop => loop.type === 'hole')
+    expect(islands).toHaveLength(2)
+    const holds = (x: number, y: number) => islands.some(island => {
+      const xs = island.points.map(point => point.x)
+      const ys = island.points.map(point => point.y)
+      return Math.min(...xs) <= x && x <= Math.max(...xs) && Math.min(...ys) <= y && y <= Math.max(...ys)
     })
+    // Target 1 sits at [20, 70] x [20, 60] (its box placed at 10, 10); the mesh at [78, 95] x [10, 40].
+    expect(holds(20, 20) && holds(70, 60)).toBe(true)
+    expect(holds(78, 10) && holds(95, 40)).toBe(true)
+    // A mesh in the stock means the outline route: no analytic floor is asked for.
     expect(derivePrismaticRoughTarget).not.toHaveBeenCalled()
   })
 

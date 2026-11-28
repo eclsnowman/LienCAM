@@ -2,22 +2,21 @@
   "schemaVersion": 1,
   "shots": {
     "W5-3.png": {
-      "commit": "ecc9779b30487ef475fac51ef0b916b7cba6b401",
-      "workingTreeDirty": false,
+      "commit": "a7c47a01dab301eb563ef2ac56c8cfe91aea68a4",
+      "workingTreeDirty": true,
       "workingTreeScope": [
         "examples/08-gear-pair/gear-pair.camproject",
         "src",
-        "tools/capture/scenes.json",
-        "tools/capture/scenes.mjs"
+        "tools/capture/lib/harness.mjs"
       ],
       "sourceExcludes": [
-        "src/tests/evidence"
+        "src/tests"
       ],
-      "sourceHash": "bd11a609b6be2fef30cf5a248b5c1d93ae501eea03ef52c8c763975ed9e1fcdb",
+      "sourceHash": "63fda6b44db3a1d27a0f770bb6299927ca9cd11c39faa9b95c5597eaadba0bf5",
       "sourceHashAlgorithm": "sha256-path-and-content-v1",
-      "sourceFileCount": 4362,
-      "screenshotBytes": 224767,
-      "screenshotSha256": "decad504db5d577d7c77b75934e740fe12d9e050b6ef4687835fd674e9084408"
+      "sourceFileCount": 2672,
+      "screenshotBytes": 219974,
+      "screenshotSha256": "073349c3cc4c9d92e71e3655bd7aee7139f8ceeed4baf41f63159293eebed28b"
     }
   }
 }

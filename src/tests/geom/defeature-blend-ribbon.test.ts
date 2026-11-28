@@ -389,7 +389,7 @@ describe('GEO-6X5 bounded analytic blend-ribbon defeaturing', () => {
   // individually valid watertight solid (asserted per step below), and all 33 compose into one
   // watertight valid solid. (Historically only 9 healed and the other 24 refused at recognize
   // time on the ambiguous-endArc gate; the splice reconstructs that face instead.)
-  it('#5 every in-class blend the recognizer promises actually heals, and 33 of them compose into one watertight solid', () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('#5 every in-class blend the recognizer promises actually heals, and 33 of them compose into one watertight solid', () => {
     let shape = loadStep(k, 'tray.step')
     const v0 = k.getVolume(shape)
     let healed = 0

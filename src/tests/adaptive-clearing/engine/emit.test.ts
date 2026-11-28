@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import { emitFeature, type EmitContext } from '../../../lib/cam/adaptiveClearing2d/engine/emit'
 import type { FeatureResult, AdaptivePass, FinishApproach } from '../../../lib/cam/adaptiveClearing2d/engine/processFeature'
+import { FlatEngagementReplay } from '../../../lib/analysis/toolpathEngagement'
+import { ZDexelField } from '../../../cam3d/stock'
+import {recordEntryCount} from '../../helpers/entryFallbackCounts'
 
 // --- builders -----------------------------------------------------------------
 
@@ -83,6 +86,57 @@ describe('emitFeature', () => {
     // Z is non-increasing along the spiral and reaches bottomZ at the end.
     for (let i = 1; i < helix.length; i++) expect(helix[i].z).toBeLessThanOrEqual(helix[i - 1].z + 1e-9)
     expect(helix[helix.length - 1].z).toBeCloseTo(-2, 6)
+    // C10a: retain the rapid standoff, feed through air, helix only in material.
+    expect(helix.every(m => m.z <= 0)).toBe(true)
+    const first = moves.findIndex(m => m.role === 'helix')
+    expect(moves[first - 1]).toMatchObject({ type: 'feed', role: 'plunge', z: 0, feed: ctx().feeds.rampRate })
+    expect(moves[first - 2]).toMatchObject({ type: 'rapid', z: 1 })
+  })
+
+  // Owner 2026-11-08 C10a: a changed entry must earn the planner's seed
+  // clearance, rather than pinning the old overloaded handoff coordinates.
+  it.each([['climb', 3], ['conventional', 3], ['climb', 1], ['conventional', 1]] as const)(
+    '%s entry with R=%s clears the floor before the first cutting-feed move', (millingDirection, toolRadius) => {
+      const radius = toolRadius * .9
+      const entry: AdaptivePass = { type: 'entry', point: { x: 0, y: 0 }, radius, mode: 'helix' }
+      const cut: AdaptivePass = { type: 'cut', points: [{ x: 0, y: -radius }, { x: toolRadius * .2, y: -radius }] }
+      const moves = emitFeature(result([entry, cut]), ctx({ millingDirection, stepdown: 5 }))
+      const field = ZDexelField.fromBox({ minX: -10, minY: -10, minZ: -3, maxX: 10, maxY: 10, maxZ: 0 }, .25)
+      const replay = new FlatEngagementReplay(field, { kind: 'flat', diameter: toolRadius * 2 })
+      let firstCutPeak = 0
+      for (let i = 1; i < moves.length; i++) {
+        const a = moves[i - 1], b = moves[i]
+        if (b.type === 'rapid') continue
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+        const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / .05))
+        for (let k = 1; k <= steps; k++) {
+          const lo = (k - 1) / steps, hi = k / steps
+          if (b.role === 'cut') firstCutPeak = Math.max(firstCutPeak,
+            replay.measure(a.x + dx * hi, a.y + dy * hi, b.z, dx, dy))
+          replay.remove({ x0: a.x + dx * lo, y0: a.y + dy * lo, z0: a.z + dz * lo,
+            x1: a.x + dx * hi, y1: a.y + dy * hi, z1: a.z + dz * hi })
+        }
+      }
+      expect(firstCutPeak).toBeLessThanOrEqual(toolRadius * 1.5)
+      const floor = moves.filter(m => m.role === 'helix' && m.z === -2)
+      expect(pathLength(floor)).toBeGreaterThan(2 * Math.PI * (radius - .011) * .99)
+      expect(floor.every(m => m.feed === ctx().feeds.rampRate)).toBe(true)
+    },
+  )
+
+  it.each(['reseed', 'lift', 'finish'] as const)('%s helix also clears its credited floor disc', route => {
+    const center = { x: 10, y: 10 }, radius = 2
+    const next: AdaptivePass = { type: 'cut', points: [{ x: 10, y: 8 }, { x: 11, y: 8 }] }
+    const landing: AdaptivePass = route === 'reseed'
+      ? { type: 'entry', point: center, radius, mode: 'helix' }
+      : { type: 'link', points: [{ x: 3, y: 0 }, next.points[0]], jumpType: 2, helixDescent: { center, radius } }
+    const plan = route === 'finish'
+      ? { ...result([plungeEntry, cut3, { type: 'finish', points: next.points }]),
+        finishApproaches: [{ tier: 'retract' as const, descent: next.points[0], helix: { center, radius }, reason: 'floor-clearance control' }] }
+      : result([plungeEntry, cut3, landing, next])
+    const moves = emitFeature(plan, ctx({ stepdown: 5 }))
+    const floor = moves.filter(m => m.role === 'helix' && m.z === -2)
+    expect(pathLength(floor)).toBeGreaterThan(2 * Math.PI * (radius - .011) * .99)
   })
 
   it('uses a straight plunge (no helix) for a plunge-mode entry', () => {
@@ -91,10 +145,11 @@ describe('emitFeature', () => {
     expect(moves.some(m => m.role === 'plunge')).toBe(true)
   })
 
-  it('falls back to a straight plunge when the planned helix is below the historical floor', () => {
+  it('skips an entry when its helix is below the floor and no ramp is proved', () => {
     const moves = emitFeature(result([smallHelixEntry, cut3]), ctx({ stepdown: 5 }))
+    recordEntryCount('adaptive-emitter-floor',moves,0)
     expect(moves.some(m => m.role === 'helix')).toBe(false)
-    expect(moves.some(m => m.role === 'plunge')).toBe(true)
+    expect(moves).toEqual([])
   })
 
   it('accepts a small planned helix when the configured floor is lower', () => {
@@ -113,7 +168,7 @@ describe('emitFeature', () => {
         minHelixRadius,
       }))
       expect(moves.some(m => m.role === 'helix')).toBe(false)
-      expect(moves.some(m => m.role === 'plunge')).toBe(true)
+      expect(moves).toEqual([])
     },
   )
 
@@ -243,21 +298,20 @@ describe('emitFeature', () => {
     expect(moves.some(m => m.role === 'stepover')).toBe(false)
   })
 
-  it('lifts to clearance, rapids across, and plunges for a jumpType-2 link', () => {
-    const link2: AdaptivePass = { type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2 }
+  it('lifts to clearance and descends into a proved void for a jumpType-2 link', () => {
+    const link2: AdaptivePass = { type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2, clearAirLanding:true }
     const moves = emitFeature(result([helixEntry, cut3, link2, cut3]), ctx({ stepdown: 5 }))
     const i = moves.findIndex(m => m.type === 'rapid' && m.z === 15 && m.x === 3 && m.y === 0)
     expect(i).toBeGreaterThan(0)
     expect(moves[i + 1]).toMatchObject({ type: 'rapid', x: 9, y: 9, z: 15 })
     // WO-3083 re-pin: the landing rapids down to 1 mm above the level's material (Top 0) and
     // plunges from there - it used to plunge the whole way from Clearance at plunge rate.
-    expect(moves[i + 2]).toMatchObject({ type: 'rapid', x: 9, y: 9, z: 1 })
-    expect(moves[i + 3]).toMatchObject({ type: 'feed', x: 9, y: 9, z: -2, feed: 300, role: 'plunge' })
+    expect(moves[i + 2]).toMatchObject({ type: 'rapid', x: 9, y: 9, z: -2 })
   })
 
   it('WO-437: a jumpType-2 link with microLift hops at passEndDepth + z instead of clearance', () => {
     const link2: AdaptivePass = {
-      type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2, microLift: { z: 2 },
+      type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2, microLift: { z: 2 }, clearAirLanding:true,
     }
     const moves = emitFeature(result([helixEntry, cut3, link2, cut3]), ctx({ stepdown: 5 }))
     // passEndDepth is -2 at this single level; stay-down height is -2 + 2 = 0, NOT clearanceZ (15).
@@ -265,7 +319,7 @@ describe('emitFeature', () => {
     expect(i).toBeGreaterThan(0)
     expect(moves[i + 1]).toMatchObject({ type: 'rapid', x: 9, y: 9, z: 0 })
     // The gated descent itself (plunge role, final depth) is untouched.
-    expect(moves[i + 2]).toMatchObject({ type: 'feed', x: 9, y: 9, z: -2, feed: 300, role: 'plunge' })
+    expect(moves[i + 2]).toMatchObject({ type: 'rapid', x: 9, y: 9, z: -2 })
     // The link's own two rapids never fly to full clearance when microLift is present
     // (a later end-of-feature retract to clearanceZ is a separate, legitimate move).
     expect(moves[i]).not.toMatchObject({ z: 15 })
@@ -273,9 +327,9 @@ describe('emitFeature', () => {
   })
 
   it('WO-437: an absent microLift field keeps the jumpType-2 link byte-identical to full clearance', () => {
-    const withField: AdaptivePass = { type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2 }
+    const withField: AdaptivePass = { type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2, clearAirLanding:true }
     const withUndefinedField: AdaptivePass = {
-      type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2, microLift: undefined,
+      type: 'link', points: [{ x: 3, y: 0 }, { x: 9, y: 9 }], jumpType: 2, microLift: undefined, clearAirLanding:true,
     }
     const a = emitFeature(result([helixEntry, cut3, withField, cut3]), ctx({ stepdown: 5 }))
     const b = emitFeature(result([helixEntry, cut3, withUndefinedField, cut3]), ctx({ stepdown: 5 }))
@@ -314,7 +368,8 @@ describe('emitFeature', () => {
       { type: 'feed', x: 10, y: 10, z: -2, role: 'finish' },
       { type: 'feed', x: 0, y: 10, z: -2, role: 'finish' },
       { type: 'feed', x: 0, y: 0, z: -2, role: 'finish' },
-      { type: 'rapid', x: 0, y: 0, z: 15, role: 'rapid' },
+      // Owner 2026-11-10: correct stale expectations; the emitter already attributes this lift.
+      { type: 'rapid', x: 0, y: 0, z: 15, role: 'rapid', liftReason: 'end-of-op' },
     ]
 
     const legacy = emitFeature(result([finishSquare]), ctx())
@@ -624,7 +679,7 @@ describe('WO-466 stop-short finish approach', () => {
   })
 
   it('still flies and descends for WO-449 tier 3, so the two tiers stay distinguishable', () => {
-    const moves = emitFeature(withApproach(retract), ctx())
+    const moves = emitFeature(withApproach({...retract,clearAirLanding:true}), ctx())
     const lapStart = moves.findIndex(m => m.role === 'finish')
     const cutEnd = moves.findIndex(m => m.role === 'cut' && m.x === 4)
     const between = moves.slice(cutEnd + 1, lapStart)

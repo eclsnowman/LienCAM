@@ -1,27 +1,12 @@
 // @vitest-environment jsdom
-//
-// WO-1580: the Properties panel's HEIGHTS rows read like a single-line
-// Passes row (label left, value input + a single-line unit on the right,
-// a truncated single-line source underneath, a compact disclosure) instead
-// of stacking a wrapped unit, a wrapped formula and a full disclosure block
-// across 4-5 lines each. This file asserts the row structure survives the
-// layout change and that editing still reaches the operation.
-//
-// The WO's acceptance text asks for "typing a Bottom Height override" to
-// still reach the operation. The Properties panel's conventional height
-// rows never gave Top/Bottom Height an editable control (confirmed by
-// WO-1544's own result notes: "The Properties panel height rows were not
-// changed... they have no control to edit them" - that edit path lives in
-// the New/Edit Operation modal, out of this WO's owned paths). Clearance
-// Height is the analogous row that IS editable here, through the same
-// commitHeights -> heightIntentAfterNumericEdit path WO-1544 relies on for
-// every safety plane, so it is what this file exercises for the override
-// regression leg.
+// Owner 2026-10-31 / ADR-0040: Classic height-row layout and quick-edit controls
+// were deleted. Retain the live New UI resolved-plane and calculation readout.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportedGeometry, Operation, PhysicalStock, ResolvedHeightSnapshotV1, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { shown } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -34,12 +19,12 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+// Owner 2026-10-31: mount the shipped Operation card, replacing Classic quick-edit.
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 const {
   buildContourSmartHeightIntent,
   deriveContourFeatureBindings,
-  validatePersistedSmartHeightState,
 } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
 const { defaultContourParams, defaultHeights, defaultLinking, defaultPasses } = await import(
@@ -156,58 +141,14 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Properties panel Heights rows fit the panel (WO-1580)', () => {
-  it('renders every conventional height row with its value input/unit and its source line inside the row', async () => {
+  it('shows the resolved cutting planes and their calculation in the New UI height section', async () => {
     seed(smartContour())
     render(<PropertiesPanel />)
-    await waitFor(() => {
-      // WO-2007 (CS 21): the live plan is read from the height rows, not a diagnostics copy.
-      expect(screen.queryByTestId('props-live-height-plan-loading')).toBeNull()
-      expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/ mm WCS/)
-    })
-
+    fireEvent.click(shown('operation-card-how'))
+    await waitFor(() => expect(screen.getByTestId('operation-card-how-bottom').textContent).toContain('4.5'))
     for (const plane of ['clearance', 'retract', 'feed', 'top', 'bottom']) {
-      const row = screen.getByTestId(`props-height-row-${plane}`)
-      const valueLine = row.querySelector('.props-height-value-line')
-      expect(valueLine, `${plane} row is missing its value line`).not.toBeNull()
-      // A single-line unit is present either beside a live input (clearance/
-      // retract/feed) or as the read-only resolved text (top/bottom).
-      expect(valueLine!.querySelector('.props-height-unit')).not.toBeNull()
-
-      // WO-2007 (CS 21): the formula is no longer a visible line or a disclosure;
-      // it is the value's hover tooltip and its hidden accessible description.
-      const source = screen.getByTestId(`props-height-formula-${plane}`)
-      expect(source.hidden).toBe(true)
-      expect(row.contains(source)).toBe(true)
-      expect(screen.getByTestId(`props-height-value-${plane}`).getAttribute('data-tooltip'))
-        .toContain(source.textContent!)
-      expect(screen.queryByTestId(`props-height-explanation-${plane}`)).toBeNull()
-    }
-
-    // Clearance/Retract/Feed are the rows this panel can edit; Top/Bottom
-    // have no input here (see the file banner above).
-    for (const plane of ['clearance', 'retract', 'feed']) {
-      expect(screen.getByTestId(`props-height-row-${plane}`).querySelector('input')).not.toBeNull()
-    }
-    for (const plane of ['top', 'bottom']) {
-      expect(screen.getByTestId(`props-height-row-${plane}`).querySelector('input')).toBeNull()
+      expect(screen.getByTestId(`operation-card-how-${plane}`).textContent).toContain('mm')
     }
   })
 
-  it('typing a Clearance Height override still reaches the operation (the WO-1544 commitHeights path)', () => {
-    seed(smartContour())
-    render(<PropertiesPanel />)
-
-    const input = screen.getByTestId('props-height-row-clearance').querySelector('input') as HTMLInputElement
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: '42' } })
-    fireEvent.blur(input)
-
-    const updated = useCamStore.getState().project.setups[0].operations[0]
-    const validated = validatePersistedSmartHeightState(updated.smartHeight)
-    if (!validated.ok || validated.state.kind !== 'smart_v2') {
-      throw new Error('Expected valid Contour V2 authority after the Clearance Height edit.')
-    }
-    expect(validated.state.intent.safety.clearance.owner.kind).toBe('user_override')
-    expect(screen.getByTestId('props-height-authority-clearance').textContent).toBe('User Override')
-  })
 })

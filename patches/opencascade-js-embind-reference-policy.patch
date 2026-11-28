@@ -1,0 +1,12 @@
+diff --git a/src/generateBindings.py b/src/generateBindings.py
+--- a/src/generateBindings.py
++++ b/src/generateBindings.py
+@@ -239,7 +239,7 @@
+   "template<typename T>\n" + \
+   "void updateReferenceValue(emscripten::val& v, T& val) {\n" + \
+   "  if(v.typeOf().as<std::string>() == \"object\" && v.hasOwnProperty(\"current\")) {\n" + \
+-  "    v.set(\"current\", val);\n" + \
++  "    v.set(\"current\", val, allow_raw_pointers());\n" + \
+   "  }\n" + \
+   "}\n" + \
+   "\n"

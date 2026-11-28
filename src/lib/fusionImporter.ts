@@ -1,5 +1,6 @@
 import { operatorText } from '../i18n/locales/en/console-and-operator-messages'
 import { unzipSync, strFromU8 } from 'fflate'
+import { textFor } from '../i18n'
 import type { Tool, ToolType, ToolCutHand, ToolMaterial, FeedsAndSpeeds, ToolHolder, HolderSegment } from '../types'
 import {
   toCanonicalMm,
@@ -24,7 +25,8 @@ export function decodeToolLibraryFile(bytes: Uint8Array): unknown {
   let text: string
   // ZIP local-file-header magic: 0x50 0x4B 0x03 0x04 ("PK\x03\x04").
   if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) {
-    const entries = unzipSync(bytes)
+    let entries: ReturnType<typeof unzipSync>
+    try { entries = unzipSync(bytes) } catch { throw new Error(textFor('hostile-input.p11-1')('toolFileUnreadable')) }
     const name =
       Object.keys(entries).find((n) => n.toLowerCase().endsWith('tools.json')) ??
       Object.keys(entries).find((n) => n.toLowerCase().endsWith('.json'))
@@ -35,7 +37,13 @@ export function decodeToolLibraryFile(bytes: Uint8Array): unknown {
   } else {
     text = strFromU8(bytes)
   }
-  return JSON.parse(text)
+  // P11-1: a damaged or cut-short file reached the operator as the raw
+  // JSON parser error ("Unexpected end of JSON input").
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(textFor('hostile-input.p11-1')('toolFileUnreadable'))
+  }
 }
 
 type FusionPreset = {

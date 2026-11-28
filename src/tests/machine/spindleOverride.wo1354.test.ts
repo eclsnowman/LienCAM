@@ -17,7 +17,8 @@ interface FakeBoard {
   console: string[]
 }
 
-function route(
+function routeForDirection(
+  direction: 'cw' | 'ccw',
   board: FakeBoard,
   change: LiveSpindleOverrideChange,
   currentPercent = 100,
@@ -27,7 +28,7 @@ function route(
     baseRpm: 24_000,
     maximumRpm: 24_000,
     currentPercent,
-    direction: 'cw',
+    direction,
     maximumNoticeSaid,
     sendOverride: (sent) => board.overrides.push(sent),
     sendSpindle: (direction, rpm) => {
@@ -42,7 +43,9 @@ function fakeBoard(): FakeBoard {
   return { overrides: [], inverter: [], console: [] }
 }
 
-describe('WO-1354 spindle override reaches the inverter', () => {
+describe.each(['cw', 'ccw'] as const)('WO-1354 spindle override reaches the inverter (%s)', direction => {
+  const route = (board: FakeBoard, change: LiveSpindleOverrideChange, currentPercent = 100, maximumNoticeSaid = false) =>
+    routeForDirection(direction, board, change, currentPercent, maximumNoticeSaid)
   it('sends 90% to the controller and 21,600 RPM to the VFD', () => {
     const board = fakeBoard()
 
@@ -50,7 +53,7 @@ describe('WO-1354 spindle override reaches the inverter', () => {
 
     expect(result).toMatchObject({ appliedPercent: 90, effectiveRpm: 21_600, clamped: false })
     expect(board.overrides).toEqual([{ kind: 'spindle', to: 'percent', percent: 90 }])
-    expect(board.inverter).toEqual([{ direction: 'cw', rpm: 21_600 }])
+    expect(board.inverter).toEqual([{ direction, rpm: 21_600 }])
     expect(board.console).toEqual([])
   })
 
@@ -72,8 +75,8 @@ describe('WO-1354 spindle override reaches the inverter', () => {
       { kind: 'spindle', to: 'percent', percent: 100 },
     ])
     expect(board.inverter).toEqual([
-      { direction: 'cw', rpm: 24_000 },
-      { direction: 'cw', rpm: 24_000 },
+      { direction, rpm: 24_000 },
+      { direction, rpm: 24_000 },
     ])
     expect(board.console).toEqual(["24,000 is this spindle's maximum."])
   })
@@ -112,7 +115,7 @@ describe('WO-1354 spindle override reaches the inverter', () => {
     const setOverride = vi.spyOn(controller, 'setOverride')
     installLiveSpindleOverrideRouting(controller)
 
-    expect(commandSpindle('cw', 24_000, () => [], controller).ok).toBe(true)
+    expect(commandSpindle(direction, 24_000, () => [], controller).ok).toBe(true)
     controller.spindleOff()
     controller.setOverride({ kind: 'spindle', to: 'step', direction: -1, coarse: true })
 

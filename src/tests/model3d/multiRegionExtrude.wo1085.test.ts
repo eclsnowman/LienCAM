@@ -6,7 +6,7 @@ import { extractSketchProfile } from '../../components/model3d/workbench/sketchP
 import { regionProfileSelector, resolveProfileSelector } from '../../components/model3d/workbench/regionSelector'
 
 function sketch(id: string, entities: SketchEntity[]): Sketch {
-  return { id, layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id, layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 
 function rectangle(width: number, height: number): SketchEntity[] {

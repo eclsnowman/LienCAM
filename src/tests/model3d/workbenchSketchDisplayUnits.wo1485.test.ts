@@ -30,7 +30,7 @@ const CIRCLE_RADIUS_MM = 12.7 // exactly 0.5 in
 
 function circleSketch(): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [
       { id: 'circle-1', kind: 'circle', construction: false, center: { x: 0, y: 0 }, radius: CIRCLE_RADIUS_MM },
     ],

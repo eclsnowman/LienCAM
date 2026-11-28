@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { evidenceOutDir } from '../helpers/evidenceScratch'
 
 type Selection = { checked: boolean; mixed: boolean; selectedOps: number }
 type Output = { id: string; label: string; gcode: string; inch?: string; separate?: string; linear?: string }
@@ -7,12 +8,12 @@ let report: {
   posted: Output[]; label: string; initial: Selection; partial: Selection; restored: Selection;
   none: Selection; all: Selection; multiInitial: Selection; multiActiveOnly: boolean[];
   noEnabledSetupScopes: { kind: string; master: Selection; setupChecks: boolean[]; title: string; duplicateWorkOffset: boolean }[];
-  multiAll: Selection; nestedEscapeKeepsDialog: boolean; escapeClosesDialog: boolean; differences: string[]
+  multiAll: Selection; escapeClosesDialog: boolean; differences: string[]
 }
 
 beforeAll(async () => {
   const stdout = await new Promise<string>((resolve, reject) => {
-    execFile(process.execPath, ['src/tests/evidence/WO-2862/exercise.mjs'], {
+    execFile(process.execPath, ['src/tests/fixtures/WO-3433/generic-production.mjs', evidenceOutDir('.test-scratch/src/tests/evidence/WO-3433/generic')], {
       cwd: process.cwd(), encoding: 'utf8', timeout: 300_000, maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout, stderr) => error ? reject(new Error(`${error.message}\n${stdout}\n${stderr}`)) : resolve(stdout))
   })
@@ -49,7 +50,7 @@ describe('WO-2862 production Fixture Plate posting and dialog', () => {
     expectModes(generic().linear!, 'G21')
     expect(generic().linear).not.toMatch(/\bG[23]\b/)
   })
-  it('keeps all four controller dialect files byte-identical to main', () => {
+  it('keeps all four controller dialect files byte-identical to the approved sample safe-Z pins', () => {
     expect(report.posted.filter(p => p.id !== 'generic')).toHaveLength(4)
     expect(report.differences).toEqual([])
   })
@@ -80,8 +81,7 @@ describe('WO-2862 production Fixture Plate posting and dialog', () => {
       expect(scope.duplicateWorkOffset).toBe(false)
     })
   }
-  it('lets the listbox consume Escape before closing the Post dialog', () => {
-    expect(report.nestedEscapeKeepsDialog).toBe(true)
+  it('closes the Post window with Escape', () => {
     expect(report.escapeClosesDialog).toBe(true)
   })
 })

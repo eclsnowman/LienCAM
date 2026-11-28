@@ -13,6 +13,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { typedMock } from '../support/typedMock'
+import { feedBlindMoves } from '../helpers/profileLinkReplay'
 import type { ToolpathMove } from '../../types'
 import { defaultHeightIntent } from '../../lib/cam/heightIntent'
 import {
@@ -25,7 +26,9 @@ import {
 vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache')>({
   cacheSTL: vi.fn(async () => {}), loadCachedSTL: vi.fn(async () => null), removeCachedSTL: vi.fn(async () => {}),
 }))
-vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCache')>({
+// Rule 7: retain pure cache exports used by scene restoration; mock only persistence.
+vi.mock('../../lib/stepCache', async importOriginal => typedMock<typeof import('../../lib/stepCache')>({
+  ...(await importOriginal<typeof import('../../lib/stepCache')>()),
   cacheStep: vi.fn(async () => {}), loadCachedStep: vi.fn(async () => null), removeCachedStep: vi.fn(async () => {}),
 }))
 
@@ -75,7 +78,7 @@ g.Worker = class {
 await ensureClipperReady()
 
 const EVIDENCE = process.env.WO2051_EVIDENCE
-const EVIDENCE_DIR = join(process.cwd(), 'src/tests/evidence/WO-2051')
+const EVIDENCE_DIR = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2051')
 const OP = 'Adaptive Clearing 1'
 
 interface Variant { floorFinish: boolean; floorStock: number }
@@ -207,10 +210,25 @@ describe('WO-2051: Full Suite Setup 1 Adaptive Clearing 1 floor finishing with f
     expect(finishWithStock.moves.filter(m => m.role === 'cut' && r3(m.z) === FLOOR)).toHaveLength(0)
     // The floor clean is the -4.7 rough stream's own XY, cut once at -5, with the
     // final wall-finish contour (which belongs to the true floor) woven in.
-    const rough = finishWithStock.moves
+    // P1-T2 (Architect 11-12): load-feed splits are folded first; the rough and its floor clean
+    // are the same XY whatever feed each piece posts.
+    // P1-132 / #2242 (715aa14c52): a gap repair can arrive by rapid or feed.
+    // withoutZeroLengthArrivalFeeds removes a duplicate after a rapid, while
+    // the same duplicate after a feed can remain. Neither is a cutting move.
+    // Fold load-feed splits first, then compare actual motion in both streams;
+    // filtering roles first invents a cut from the preceding cut across travel.
+    const motion = (moves: ToolpathMove[]): ToolpathMove[] => moves.filter((m, i) => i === 0
+      || Math.hypot(m.x - moves[i - 1].x, m.y - moves[i - 1].y, m.z - moves[i - 1].z) > 1e-9)
+    const finishBlind = motion(feedBlindMoves(finishWithStock.moves) as ToolpathMove[])
+    const offBlind = motion(feedBlindMoves(offWithStock.moves) as ToolpathMove[])
+    // C10a: repeated zero-distance wall joins are not additional floor cuts.
+    // Compare the same ordered XY path, independent of arrival stub counts.
+    const distinct = (points: string[]): string[] => points.filter((p, i) => i === 0 || p !== points[i - 1])
+    const rough = distinct(finishBlind
       .filter(m => (m.role === 'cut' || m.role === 'wall_follow') && r3(m.z) === ROUGH).map(xy)
-    const floor = finishWithStock.moves.filter(m => m.role === 'finish' && r3(m.z) === FLOOR).map(xy)
-    const wallFinishOff = offWithStock.moves.filter(m => m.role === 'finish' && r3(m.z) === ROUGH).length
+    )
+    const floor = distinct(finishBlind.filter(m => m.role === 'finish' && r3(m.z) === FLOOR).map(xy))
+    const wallFinishOff = distinct(offBlind.filter(m => m.role === 'finish' && r3(m.z) === ROUGH).map(xy)).length
     expect(rough.length).toBeGreaterThan(0)
     expect(isSubsequence(rough, floor)).toBe(true)
     expect(floor.length).toBe(rough.length + wallFinishOff)

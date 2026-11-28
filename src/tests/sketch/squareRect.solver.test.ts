@@ -33,7 +33,7 @@ async function solveWithSide(forceSquare: boolean, sideLen: number) {
   const commit = buildRectCommit({ x: 0, y: 0 }, { x: 20, y: 10 }, false, () => `r${n++}`, forceSquare)
   const ids = commit.entities.slice(0, 4).map((e) => e.id) // the four sides
   const sk: Sketch = {
-    id: 'sk', layerId: 'layer',
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities: commit.entities,
     constraints: [
       ...commit.constraints,

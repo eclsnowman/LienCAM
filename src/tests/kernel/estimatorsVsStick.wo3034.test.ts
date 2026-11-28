@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3034 (alpha.3 A3-21): the kernel estimators against the measuring stick.
 //
 // 1. Live, through the app: one A.5 chain planned by the store; the kernel cycle-time
@@ -22,9 +23,9 @@ vi.mock('../../lib/cam/runtime', async importOriginal => {
   const { typedMock } = await import('../support/typedMock')
   const actual = await importOriginal<typeof import('../../lib/cam/runtime')>()
   return typedMock<typeof import('../../lib/cam/runtime')>({ ...actual,
-    estimateRuntimeMsOrError: (moves, rapidRate, fastTraverseRate, finishRate, motion) => {
+    estimateRuntimeMsOrError: (moves, rapidRate, fastTraverseRate, finishRate, motion, caps) => {
       calls.runtime.push({ moves, fastTraverseRate, finishRate })
-      return actual.estimateRuntimeMsOrError(moves, rapidRate, fastTraverseRate, finishRate, motion)
+      return actual.estimateRuntimeMsOrError(moves, rapidRate, fastTraverseRate, finishRate, motion, caps)
     } })
 })
 vi.mock('../../lib/simulation/machineCutTimeMotion', async importOriginal => {
@@ -45,8 +46,8 @@ import { measureRadialEngagement } from '../benchmark/metrics'
 import { estimateCusp, estimateCycleTime, estimateEngagement } from '../../kernel/estimators'
 import type { Box3, SweepShape } from '../../kernel/material'
 
-const DIR = 'src/tests/evidence/WO-3034'
-const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
+const DIR = 'src/tests/fixtures/WO-3034'
+const json = (path: string) => JSON.parse(readFileSync(fixturePath(path), 'utf8'))
 
 describe('WO-3034 cycle time vs the stick, live through the app', () => {
   it('equals the store\'s estimatedCutTimeMs on an A.5 row; halving the feed it reads breaks the match', async () => {
@@ -108,13 +109,15 @@ describe('WO-3034 cusp and engagement vs the stick\'s own collectors, live on co
 
 describe('WO-3034 the committed every-row comparison (stick-comparison.json)', () => {
   const summary = json(`${DIR}/stick-comparison.json`)
-  const rows = readFileSync(`${DIR}/rows.jsonl`, 'utf8').split('\n').filter(Boolean)
+  const rows = readFileSync(fixturePath(`${DIR}/rows.jsonl`), 'utf8').split('\n').filter(Boolean)
     .flatMap(line => JSON.parse(line).rows as { key: string; opType: string; moves: number; stick: Record<string, number | null>; time?: { equalsStick?: boolean }; timeHalvedFeed?: { equalsStick?: boolean }; cusp?: { estimate: { status: string; value?: { maxMm: number; meanMm: number } } }; engagement?: Record<string, { estimate: { status: string; value?: { peakFraction: number; p95Fraction: number } }; wallMs: number }> }[])
 
   it('covers every alpha3 row the stick records; planning commits differ only off the planning route', () => {
     expect(rows.length).toBe(summary.rows)
     expect(new Set(rows.map(r => r.key)).size).toBe(rows.length)
-    const keys = new Set(rows.map(r => r.key))
+    // P1-45 / 50107332f6 renamed the registry step, including its tool variants.
+    // Only translate its historical label; retain every measured field in the receipt.
+    const keys = new Set(rows.map(r => r.key.replace('/rest-rough-4-flat', '/second-adaptive-4-flat')))
     for (const chain of alpha3Chains()) for (const step of chain.steps) expect(keys.has(rowKey(chain, step)), rowKey(chain, step)).toBe(true)
     expect(summary.planSourceDiffOnRoute).toEqual([])
   })

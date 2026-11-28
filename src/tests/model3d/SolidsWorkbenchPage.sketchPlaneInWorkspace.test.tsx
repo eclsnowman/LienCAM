@@ -117,7 +117,9 @@ describe('SKETCH-PLANE-INWORKSPACE: no-modal entry + contextual feedback', () =>
     // SKETCH-ON-FACE-FIX: the unified pick accepts a base plane OR a flat body face, so the arm line
     // names both targets.
     const armed = consoleMessages().slice(before)
-    expect(armed.some((m) => m.includes('Pick a plane or a flat face for the new sketch') && m.includes('XY'))).toBe(true)
+    // repinned 11-04 (audit A6, Architect YES): the arm line is the hint's own short sentence, so the
+    // status pill shows it whole instead of cutting it off
+    expect(armed).toContain('Click a plane or a flat face to start the sketch.')
   })
 
   it('hovering a plane names it in the console as armed-for-selection, ONCE per hover-target change', async () => {
@@ -192,7 +194,8 @@ describe('SKETCH-PLANE-INWORKSPACE: no-modal entry + contextual feedback', () =>
 
     fireEvent.click(screen.getByTestId('workbench-new-sketch'))
     const hint = screen.getByTestId('solids-workbench-plane-pick-hint')
-    expect(hint.textContent).toMatch(/Click a base plane/i)
+    // d42e5ae12a: the hint names flat faces now that a part's flat faces are pickable (#367)
+    expect(hint.textContent).toMatch(/Click a flat face or a plane to start the sketch/i)
     await rtlWaitFor(() => {
       for (const nodeId of hidden) {
         expect(liveGlyphGroups(runtime, nodeId, 'ambient').length).toBeGreaterThan(0)

@@ -84,7 +84,7 @@ describe('From body remeshes curved faces into quads (real occt-wasm)', () => {
     expect(Math.abs(v - truth)).toBeLessThan(Math.abs(vOld - truth))
   }, 180_000)
 
-  it('a filleted box: every face a grid (flat faces, strips and the three-sided corners), on the body, its volume', async () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('a filleted box: every face a grid (flat faces, strips and the three-sided corners), on the body, its volume', async () => {
     const t = await mesh('filleted box')
     const r = formFromBody(t)
     const old = formFromBody(t, { remesh: false })

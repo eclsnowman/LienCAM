@@ -53,6 +53,9 @@ import {
 import { makeMachine, makeOp, makeStock, makeTool, makeWcs, stampGenerationCurrent } from '../post/helpers'
 import { axisSoftLimitStatementKey } from '../../lib/machine/resolvedMachineMotion'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -396,6 +399,15 @@ async function connect(
   const pending = connectMachine(kind)
   await vi.advanceTimersByTimeAsync(300)
   await pending
+  // Owner 2026-11-18: these motion fixtures use known first-tool lengths.
+  const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+  const { controlMachine } = await import('../../store')
+  const machine = controlMachine(useCamStore.getState())
+  const tools = useMachineToolTable.getState()
+  tools.recordProbedZ(machine.id, 1, 48.26, 1)
+  tools.recordProbedZ(machine.id, 2, 48.26, 1)
+  tools.setReference(machine.id, 1)
+  saveMachineToolRecord(machine)
   act(() => { __resetEstopInterlockForTest() })
   if (kind === 'bridge') {
     act(() => {
@@ -591,6 +603,11 @@ describe('WO-1267: a setup loads on a controller with no G-code interpreter', ()
         rapidRate: 1500,
       })
     })
+
+    const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+    useMachineToolTable.getState().recordProbedZ('driven-machine', 1, 48.26, 1)
+    useMachineToolTable.getState().setReference('driven-machine', 1)
+    saveMachineToolRecord(useCamStore.getState().control.sessionMachine!)
 
     await operatorLoadsTheSetup()
 
@@ -795,7 +812,7 @@ describe('WO-1273: geometry progress reaches the operator readout', () => {
     await vi.advanceTimersByTimeAsync(101)
     emitStatus(runningBridgeStatus(3))
     expect(useMachineControl.getState().job).toMatchObject({ totalLines: 4, ackedLines: 2 })
-    expect(screen.getByText(/2\/4 \(19%\)/)).toBeTruthy()
+    expect(screen.getByText(/2\/4 moves.*19% time/)).toBeTruthy()
 
     // No id is no new execution fact. It must neither reset nor infer motion
     // from the deliberately empty buffer above.
@@ -808,7 +825,7 @@ describe('WO-1273: geometry progress reaches the operator readout', () => {
       totalLines: 4,
       ackedLines: 4,
     })
-    expect(screen.getByText(/4\/4 \(100%\)/)).toBeTruthy()
+    expect(screen.getByText(/4\/4 moves.*100% time/)).toBeTruthy()
 
     emitStatus({ ...idleBridgeStatus(), executingMoveId: 4 })
     expect(useMachineControl.getState().job).toMatchObject({
@@ -816,7 +833,7 @@ describe('WO-1273: geometry progress reaches the operator readout', () => {
       totalLines: 4,
       ackedLines: 4,
     })
-    expect(screen.getByText(/4\/4 \(100%\)/)).toBeTruthy()
+    expect(screen.getByText(/4\/4 moves.*100% time/)).toBeTruthy()
   })
 
   it('keeps an operator-stopped single job below 100 percent', async () => {
@@ -830,7 +847,7 @@ describe('WO-1273: geometry progress reaches the operator readout', () => {
     })
 
     expect(useMachineControl.getState().job).toMatchObject({ totalLines: 4, ackedLines: 2 })
-    expect(screen.getByText(/2\/4 \(19%\)/)).toBeTruthy()
+    expect(screen.getByText(/2\/4 moves.*19% time/)).toBeTruthy()
   })
 
   it('keeps the recorded 3 plus 155 run at 158 of 158 after the late idle status', async () => {
@@ -868,7 +885,7 @@ describe('WO-1273: geometry progress reaches the operator readout', () => {
       sentLines: 158,
       ackedLines: 158,
     })
-    expect(screen.getByText(/158\/158 \(100%\)/)).toBeTruthy()
+    expect(screen.getByText(/158\/158 moves.*100% time/)).toBeTruthy()
   })
 
   it('keeps one whole-program count across a controller-sized part boundary', async () => {
@@ -977,7 +994,7 @@ describe('WO-1264: a toolpath program owns its spindle lifecycle', () => {
       sentLines: 4,
       ackedLines: 4,
     })
-    expect(screen.getByText(/4\/4 \(100%\)/)).toBeTruthy()
+    expect(screen.getByText(/4\/4 moves.*100% time/)).toBeTruthy()
     expect(spindleOff).toHaveBeenCalled()
   })
 
@@ -1201,7 +1218,7 @@ describe('WO-1273: geometry progress reaches the operator readout', () => {
     await vi.advanceTimersByTimeAsync(101)
     emitStatus(runningBridgeStatus(3))
     expect(useMachineControl.getState().job).toMatchObject({ totalLines: 4, ackedLines: 2 })
-    expect(screen.getByText(/2\/4 \(19%\)/)).toBeTruthy()
+    expect(screen.getByText(/2\/4 moves.*19% time/)).toBeTruthy()
 
     // No id is no new execution fact. It must neither reset nor infer motion
     // from the deliberately empty buffer above.
@@ -1214,7 +1231,7 @@ describe('WO-1273: geometry progress reaches the operator readout', () => {
       totalLines: 4,
       ackedLines: 4,
     })
-    expect(screen.getByText(/4\/4 \(100%\)/)).toBeTruthy()
+    expect(screen.getByText(/4\/4 moves.*100% time/)).toBeTruthy()
   })
 
   it('keeps one whole-program count across a controller-sized part boundary', async () => {

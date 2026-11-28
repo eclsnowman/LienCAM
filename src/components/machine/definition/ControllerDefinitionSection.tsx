@@ -1,7 +1,7 @@
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { Plus } from 'lucide-react'
+import { Plus } from '../controlIcons'
 import type { MachineDefinitionPanelState } from './useMachineDefinitionPanel'
 import { GrblSettingsTable } from '../GrblSettingsTable'
 import { controllerSurface } from '../../../lib/machine/controllerSurface'

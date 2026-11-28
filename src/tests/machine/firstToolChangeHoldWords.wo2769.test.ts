@@ -107,3 +107,8 @@ describe('WO-2769: a tool-change hold says what is happening', () => {
     expect(text).not.toContain('has finished everything it cuts')
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

@@ -25,8 +25,8 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SettingsModal } = await import('../../components/modals/SettingsModal')
-const { ConfirmModal } = await import('../../components/modals/ConfirmModal')
+const { SettingsModal } = await import('../support/newUiSurfaces')
+const { ConfirmModal } = await import('../../ui2/confirm/ConfirmModal')
 const { useCamStore } = await import('../../store')
 
 function makeOpener(label: string): HTMLButtonElement {
@@ -64,10 +64,10 @@ describe('WO-1376 modal-backdrop dialogs keep keyboard focus inside them', () =>
     opener.setAttribute('data-wo1376-opener', '')
 
     render(<SettingsModal />)
-    expect(screen.queryByTestId('settings-modal-panel')).toBeNull()
+    expect(screen.queryByTestId('settings2-window')).toBeNull()
 
     act(() => { useCamStore.getState().openModal('settings') })
-    const panel = screen.getByTestId('settings-modal-panel')
+    const panel = screen.getByTestId('settings2-window')
 
     // Acceptance 1: after open, document.activeElement is inside the dialog.
     expect(panel.contains(document.activeElement)).toBe(true)
@@ -78,7 +78,7 @@ describe('WO-1376 modal-backdrop dialogs keep keyboard focus inside them', () =>
 
     // Acceptance 2: after close, focus is back on the control that opened it.
     act(() => { useCamStore.getState().closeModal() })
-    expect(screen.queryByTestId('settings-modal-panel')).toBeNull()
+    expect(screen.queryByTestId('settings2-window')).toBeNull()
     expect(document.activeElement).toBe(opener)
   })
 
@@ -121,20 +121,20 @@ describe('WO-1376 modal-backdrop dialogs keep keyboard focus inside them', () =>
     // mount time (nothing, in the real app), and every later open would
     // restore focus to nothing at all.
     render(<SettingsModal />)
-    expect(screen.queryByTestId('settings-modal-panel')).toBeNull()
+    expect(screen.queryByTestId('settings2-window')).toBeNull()
 
     for (let i = 0; i < 2; i++) {
       const opener = makeOpener(`Open Settings ${i}`)
       opener.setAttribute('data-wo1376-opener', '')
 
       act(() => { useCamStore.getState().openModal('settings') })
-      const panel = screen.getByTestId('settings-modal-panel')
+      const panel = screen.getByTestId('settings2-window')
 
       expect(panel.contains(document.activeElement)).toBe(true)
       expect(document.activeElement).not.toBe(opener)
 
       act(() => { useCamStore.getState().closeModal() })
-      expect(screen.queryByTestId('settings-modal-panel')).toBeNull()
+      expect(screen.queryByTestId('settings2-window')).toBeNull()
       expect(document.activeElement).toBe(opener)
 
       opener.remove()

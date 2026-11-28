@@ -10,7 +10,7 @@
 // resolution refuses malformed setup/stock data.
 
 import { describe, it, expect, afterEach } from 'vitest'
-import { render, screen, cleanup, act } from '@testing-library/react'
+import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 import type {
   BoundingBox,
   ImportedGeometry,
@@ -22,7 +22,7 @@ import type {
 } from '../../types'
 import { makeTool, makeOp, makeWcs, makeMachine, move } from '../post/helpers'
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 // ---- localStorage stub (the modal reads/saves user posts on open) ----
@@ -170,22 +170,29 @@ function renderModalWithScopeTree(p: Project): void {
   render(<PostProcessModal />)
   act(() => { useCamStore.getState().openModal('post-process') })
   expect((screen.getByRole('checkbox', { name: /^All operations/ }) as HTMLInputElement).checked).toBe(false)
+  // Conflicts matter for one combined program; separate files may reuse an offset.
+  fireEvent.click(screen.getByTestId('post-output-combined'))
+  // New UI starts on the active setup. Compare every requested setup explicitly.
+  for (const setup of p.setups) {
+    const box = screen.getByTestId(`post-scope-setup-toggle-${setup.id}`).querySelector('input')!
+    if (!box.checked) fireEvent.click(box)
+  }
 }
 
 function setupRow(setupName: string): HTMLElement {
   const nameEl = screen.getByText(setupName)
-  return nameEl.closest('.scope-setup-row')!
+  return nameEl.closest('.ui2-post-scope-setup')!
 }
 
 function setupWcsLabel(setupName: string): string {
   const row = setupRow(setupName)
-  return (row.querySelector('.scope-setup-wcs') as HTMLElement).textContent ?? ''
+  return (row.querySelector('.ui2-post-code') as HTMLElement).textContent ?? ''
 }
 
 function setupConflictNote(setupName: string): string | null {
   const row = setupRow(setupName)
-  const note = row.querySelector('.scope-conflict-note')
-  return note ? (note as HTMLElement).textContent ?? '' : null
+  const note = row.querySelector('.ui2-post-scope-note')
+  return note ? note.getAttribute('data-tooltip') ?? '' : null
 }
 
 describe('PostProcessModal work-offset conflict badges (stock-aware)', () => {

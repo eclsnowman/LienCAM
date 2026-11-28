@@ -2,7 +2,7 @@
   "schema": 1,
   "tier": "full",
   "generatedAt": "2026-10-06T23:05:26.633237Z",
-  "reason": "WO-2647: selectively repin 10 failing full cells; per-cell values and production controls in src/tests/evidence/WO-2647/cells.md. WO-2530 (44c09c207) intentionally refines remaining-stock columns from 0.5 to 0.2 mm; the shared WO-1641 finish classifier now rapids more proven air. The engagement-pocket clearance cell also includes WO-2209 (9d05b10c8), whose earlier improvement was left unrepinned. Bands, safety asserts, timing fields and every other value retained. Prior authority: WO-2475: selectively repin 34 failing finish cells measured through production computeOperationToolpath. WO-2209 (9d05b10c8) cuts every pass from sample 0; WO-2210 (d17fdcc7c, df206992d, 296c2ae92) lowers links and re-entry to proven remaining stock plus standoff. Operator ruling 2026-09-29: \"All three (recommended)\", including \"every pass cut end to end - the half-skipped surface defect\" and \"low re-entry - lift only as high as the material along the link, rapid near the surface, short feed in\". Per-cell historical controls and values: src/tests/evidence/WO-2475/attribution.md. The pre-WO-2209 control reproduces every original deterministic metric exactly. WO-2405 moves no cells in this matrix. All other cells, bands, asserts and timing values retained; rough twin allowances follow Operator ruling 2026-10-03 \"Keep full-clear, record the difference\", not a rough baseline change. Prior rough baseline authority remains WO-2196 (WO-2145/2168/2169; src/tests/evidence/WO-2196/rows.md). | WO-3036 (appended): six informational link-turn cells added, read off moves captured on today's engine (Architect grant, PR #70); every other cell unchanged, including the flip cells already stale against today's moves. | WO-3050 (appended): both approved adaptive switches ON (ADAPTIVE_ENTRY_POLICY.entriesAtMaterial, ADAPTIVE_ARC_JOIN_POLICY.tangentJoins; the operator 2026-10-21 4:51 PM CT); only the cells switch OFF and switch ON differ on, re-read off one machine's capture (alpha3/off 305ba80c1dfa3d8c120f9b48870b3da88564eb6c, alpha3/on 20c52f9b7b954653bd3f5403587e5e8397544449, full/off 20c52f9b7b954653bd3f5403587e5e8397544449, full/on 20c52f9b7b954653bd3f5403587e5e8397544449) (src/tests/evidence/WO-3050/re-pin.json); every other cell unchanged.",
+  "reason": "WO-2647: selectively repin 10 failing full cells; per-cell values and production controls in src/tests/evidence/WO-2647/cells.md. WO-2530 (44c09c207) intentionally refines remaining-stock columns from 0.5 to 0.2 mm; the shared WO-1641 finish classifier now rapids more proven air. The engagement-pocket clearance cell also includes WO-2209 (9d05b10c8), whose earlier improvement was left unrepinned. Bands, safety asserts, timing fields and every other value retained. Prior authority: WO-2475: selectively repin 34 failing finish cells measured through production computeOperationToolpath. WO-2209 (9d05b10c8) cuts every pass from sample 0; WO-2210 (d17fdcc7c, df206992d, 296c2ae92) lowers links and re-entry to proven remaining stock plus standoff. Operator ruling 2026-09-29: \"All three (recommended)\", including \"every pass cut end to end - the half-skipped surface defect\" and \"low re-entry - lift only as high as the material along the link, rapid near the surface, short feed in\". Per-cell historical controls and values: src/tests/evidence/WO-2475/attribution.md. The pre-WO-2209 control reproduces every original deterministic metric exactly. WO-2405 moves no cells in this matrix. All other cells, bands, asserts and timing values retained; rough twin allowances follow Operator ruling 2026-10-03 \"Keep full-clear, record the difference\", not a rough baseline change. Prior rough baseline authority remains WO-2196 (WO-2145/2168/2169; src/tests/evidence/WO-2196/rows.md). | WO-3036 (appended): six informational link-turn cells added, read off moves captured on today's engine (Architect grant, PR #70); every other cell unchanged, including the flip cells already stale against today's moves. | WO-3050 (appended): both approved adaptive switches ON (ADAPTIVE_ENTRY_POLICY.entriesAtMaterial, ADAPTIVE_ARC_JOIN_POLICY.tangentJoins; the operator 2026-10-21 4:51 PM CT); only the cells switch OFF and switch ON differ on, re-read off one machine's capture (alpha3/off 305ba80c1dfa3d8c120f9b48870b3da88564eb6c, alpha3/on 20c52f9b7b954653bd3f5403587e5e8397544449, full/off 20c52f9b7b954653bd3f5403587e5e8397544449, full/on 20c52f9b7b954653bd3f5403587e5e8397544449) (src/tests/evidence/WO-3050/re-pin.json); every other cell unchanged. | WO-3455: selectively repin WO-3067 steering smoothing ON (17b55ef3ef24f8b4a20b9ea0a6bbc4dbf4998127), per architect oracle ruling 11-05. Only cells matching their existing bands under OFF and moving under ON are updated from the test record route. All bands and other cells retained. Per-cell OFF/ON readings: src/tests/evidence/WO-3455/smoothing-analysis.json. | WO-3455 ruling 3: environment, proven equal at pin commit 0286c03e7fb; repin OFF residuals to the approved head ON record-route readings, per architect attribution. Bands unchanged. | Owner 2026-11-08: \"equal quality tool pass\"; any path cutting into the part is a bug (11-04). Re-pin only the nine Pencil fields changed by physical-cutter chord protection, attributed against origin/main on the same host. Bands, plan-time pins, unrelated fields and safety limits retained. Evidence: src/tests/evidence/quality-verify-2026-11-08/legacy-pin-attribution.json. | Owner 11-04 / 11-07 / C10a (11-08): re-pin only Adaptive fields moved by the shared full-cutter + 1 mm predecessor-stock return proof. Source-negative-control attribution: src/tests/evidence/adaptive-links-clear-2026-11-08/pin-attribution.json. All bands, safety assertions, stopwatch pins and other cells retained. | P4-40 win32-x64-node25 / Owner C10a and PR #1844 review: selectively refresh engagement-pocket/rest-pencil/pencil-2-ball/bm-ball-2/whole/feedLinkMoves=5 at c5905b146b; engagement-pocket/top/rough-6-flat/bm-flat-6/whole/turns=2570 at 83d5183929; engagement-pocket/top/finish-3-ball/bm-ball-3/whole/cutLengthMm=3947.376572 at 55a9af19f5; engagement-pocket/top/finish-3-ball/bm-ball-3/whole/removedVolumeMm3=1698.204137 at bea14d2105; stepped-boss/top/finish-3-ball/bm-ball-3/whole/cutLengthMm=1612.54029 at 186a679d2c; stepped-boss/top/finish-3-ball/bm-ball-3/whole/keepDownRides=0 at 186a679d2c; stepped-boss/top/finish-3-ball/bm-ball-3/whole/links=0 at 186a679d2c; stepped-boss/top/finish-3-ball/bm-ball-3/whole/rapidDistanceMm=41.508387 at 186a679d2c; stepped-boss/top/finish-3-ball/bm-ball-3/whole/scoredZLevels=1 at 186a679d2c; stepped-boss/top/finish-3-ball/bm-ball-3/whole/turns=53 at 910c25e077; boss-taper-step/top/rough-6-flat/bm-flat-6/whole/distinctCutZValues=3 at 76e061a2ac; boss-taper-step/top/finish-3-ball/bm-ball-3/whole/keepDownRides=1 at 186a679d2c; boss-taper-step/top/finish-3-ball/bm-ball-3/whole/links=1 at 186a679d2c; boss-taper-step/top/finish-3-ball/bm-ball-3/whole/rapidDistanceMm=45.641757 at 186a679d2c; boss-taper-step/top/finish-3-ball/bm-ball-3/whole/scoredZLevels=1 at 186a679d2c; boss-taper-step/top/finish-3-ball/bm-ball-3/whole/turns=120 at 910c25e077. Literal x64 parent/child controls, shared toolpath-quality grades and source intent are in docs/evidence/P4-40/benchmark-cell-attribution.json and benchmark-quality-pairs.json. #1445 C3 deliberately uses fed links (feedChanges 0 -> 2); all other judged physical axes are equal-or-better. #1468 moves Parallel to the shared non-cutting finish linker; #612 marks links non-cutting; #1530 steering changes turn counts; #743 changes single-wall coverage pricing and its neutral depth count moves 5 -> 3 with no worse judged axis. Current values remain inside the unchanged historical-child bands. All other values, bands, asserts and timing pins retained. ARM host pins untouched. #1718 (910c25e077) posts each ball-finish turnaround half as one arc; its two current turn counts qualify on literal 7f1c0a87d1 -> 910c25e077 pairs with equal-or-better physical grades. #1450 (bea14d2105) shifts stock removal into the rougher: top Parallel removedVolumeMm3 5186.347971 -> 1698.204137, while final uncut area stays 1364 mm2 and the shared finished-target grade is equal-or-better. This neutral per-operation contribution is refreshed; the Pencil volume counter stays held because its physical air-time grade worsens. Later neutral count/length representations at #1530 use their own literal controls and equal-or-better physical grades. A control that predates an observed loss cannot qualify that later state. Directional quality regressions are not reset by a later partial improvement; their original loss and follow-up remain visible. | P4-83 / Q5-Q6, Owner C10a: selective Windows measurement refreshes only; docs/evidence/P4-83/repins.json records exact fields, original values and same-host source controls. Smoke reuses the reviewed P4-40 whole-path qualifications. Two full removed-volume readings adopt P1-100 store/kernel replay parity on identical production programs. Every other value, band, safety assertion and timing pin remains unchanged; retained physical losses keep their original pins under explicit bounded owner holds. | P1-101 / C10a: selectively refresh only same-program spatial-reader peak/percentile cells; docs/evidence/P1-101/benchmark-representation.json proves unchanged input IR and replay stock, and the exact old reader on subdivided geometry reproduces the peaks. No band, safety cap, physical-motion cell, or existing failed metric is relaxed; retained rest-pencil cost and baseline failures are recorded separately. | P1-101 scope 2: the planner guards retain exact old results/callbacks and all benchmark candidate IR hashes match the old reader. Selectively refresh the rest-pencil first-rough peak 0.485196 after its unchanged 4077-move program reproduces that peak under independent old-reader subdivision with byte-identical stock. Proof: docs/evidence/P1-101/narrow-rest-control.json and narrow-boundaries.json. No physical pin, band or cap changed; global-reader cost findings remain preserved for P1-106.",
   "rows": [
     {
       "key": "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole",
@@ -11,126 +11,126 @@
       "toolDiameterMm": 6,
       "metrics": {
         "moves": {
-          "value": 4564,
+          "value": 4415,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 4527,
+          "value": 4074,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 7043.015413,
+          "value": 8358.656635,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 6702.42684,
+          "value": 4929.618503,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 340.588573,
+          "value": 3429.038132,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "links": {
-          "value": 92,
+          "value": 85,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "liftedLinks": {
-          "value": 10,
+          "value": 112,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "keepDownRides": {
-          "value": 82,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "retracts": {
-          "value": 10,
+          "value": 113,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "rapidRepositions": {
-          "value": 13,
+          "value": 113,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "feedLinkMoves": {
-          "value": 273,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "entryCutMoves": {
-          "value": 7,
+          "value": 90,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "entryCutLengthMm": {
-          "value": 0.299998,
+          "value": 9.450003,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "turns": {
-          "value": 2769,
+          "value": 2954,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flips": {
-          "value": 279,
+          "value": 257,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "flipRatePct": {
-          "value": 10.07584,
+          "value": 8.700068,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "worstZFlipRatePct": {
-          "value": 16.886931,
+          "value": 15.363128,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "bestZFlipRatePct": {
-          "value": 1.937984,
+          "value": 1.968504,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -151,56 +151,56 @@
           }
         },
         "p95FlipDeg": {
-          "value": 57.594386,
+          "value": 80.149879,
           "band": {
             "pct": 0.1,
             "abs": 1
           }
         },
         "distinctCutZValues": {
-          "value": 7,
+          "value": 8,
           "band": {
             "pct": 0,
             "abs": 0
           }
         },
         "linkSharpTurns": {
-          "value": 104,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeRides": {
-          "value": 77,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeFeedMm": {
-          "value": 1272.46993,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeHopMm": {
-          "value": 1146.357988,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeExtraMm": {
-          "value": 126.111942,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeFeedSharePct": {
-          "value": 18.985212,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -221,28 +221,28 @@
           }
         },
         "machinedAreaMm2": {
-          "value": 2310,
+          "value": 2306,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "removedVolumeMm3": {
-          "value": 21670.834486,
+          "value": 21666.534483,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "peakEngagementFraction": {
-          "value": 0.514221,
+          "value": 0.558364,
           "band": {
             "pct": 0.05,
             "abs": 0.02
           }
         },
         "p95EngagementFraction": {
-          "value": 0.425925,
+          "value": 0.461241,
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -270,14 +270,14 @@
           }
         },
         "measuredCuttingLengthMm": {
-          "value": 6641.659751,
+          "value": 6886.842937,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 339236.261871,
+          "value": 288506.882985,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -371,7 +371,7 @@
           }
         },
         "rapidDistanceMm": {
-          "value": 276.364111,
+          "value": 239.151236,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -406,7 +406,7 @@
           }
         },
         "rapidRepositions": {
-          "value": 189,
+          "value": 64,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -560,7 +560,7 @@
           }
         },
         "removedVolumeMm3": {
-          "value": 2416.569393,
+          "value": 2420.869396,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -568,7 +568,7 @@
         },
         "peakEngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -576,7 +576,7 @@
         },
         "p95EngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -584,7 +584,7 @@
         },
         "engagementCapFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0,
             "abs": 0
@@ -592,7 +592,7 @@
         },
         "engagementOverCapLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -600,7 +600,7 @@
         },
         "engagementOverCapPct": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -608,7 +608,7 @@
         },
         "measuredCuttingLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.02,
             "abs": 0.5
@@ -686,84 +686,84 @@
       "toolDiameterMm": 6,
       "metrics": {
         "moves": {
-          "value": 4624,
+          "value": 4416,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 4596,
+          "value": 4556,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 7030.659686,
+          "value": 8366.323026,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 6748.122756,
+          "value": 6937.187001,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 282.536931,
+          "value": 3427.537608,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "links": {
-          "value": 89,
+          "value": 88,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "liftedLinks": {
-          "value": 8,
+          "value": 112,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "keepDownRides": {
-          "value": 81,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "retracts": {
-          "value": 8,
+          "value": 113,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "rapidRepositions": {
-          "value": 11,
+          "value": 113,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "feedLinkMoves": {
-          "value": 313,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "entryCutMoves": {
-          "value": 5,
+          "value": 2,
           "band": {
             "pct": 0.05,
             "abs": 2
@@ -777,35 +777,35 @@
           }
         },
         "turns": {
-          "value": 2770,
+          "value": 2884,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flips": {
-          "value": 279,
+          "value": 243,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "flipRatePct": {
-          "value": 10.072202,
+          "value": 8.425798,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "worstZFlipRatePct": {
-          "value": 15.408805,
+          "value": 15.433071,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "bestZFlipRatePct": {
-          "value": 1.937984,
+          "value": 1.968504,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -819,14 +819,14 @@
           }
         },
         "maxFlipDeg": {
-          "value": 93.819719,
+          "value": 180,
           "band": {
             "pct": 0.1,
             "abs": 1
           }
         },
         "p95FlipDeg": {
-          "value": 52.531337,
+          "value": 60.53165,
           "band": {
             "pct": 0.1,
             "abs": 1
@@ -840,42 +840,42 @@
           }
         },
         "linkSharpTurns": {
-          "value": 106,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeRides": {
-          "value": 78,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeFeedMm": {
-          "value": 1318.421109,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeHopMm": {
-          "value": 1156.633182,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeExtraMm": {
-          "value": 161.787927,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeFeedSharePct": {
-          "value": 19.537598,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -896,28 +896,28 @@
           }
         },
         "machinedAreaMm2": {
-          "value": 2309,
+          "value": 2305,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "removedVolumeMm3": {
-          "value": 21669.134485,
+          "value": 21662.334482,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "peakEngagementFraction": {
-          "value": 0.515043,
+          "value": 0.558364,
           "band": {
             "pct": 0.05,
             "abs": 0.02
           }
         },
         "p95EngagementFraction": {
-          "value": 0.424776,
+          "value": 0.422549,
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -945,14 +945,14 @@
           }
         },
         "measuredCuttingLengthMm": {
-          "value": 6691.850393,
+          "value": 6877.395884,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 340810.509382,
+          "value": 289022.312412,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -1046,7 +1046,7 @@
           }
         },
         "rapidDistanceMm": {
-          "value": 276.356188,
+          "value": 239.143,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -1081,7 +1081,7 @@
           }
         },
         "rapidRepositions": {
-          "value": 189,
+          "value": 64,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -1235,7 +1235,7 @@
           }
         },
         "removedVolumeMm3": {
-          "value": 2417.081354,
+          "value": 2549.522995,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -1243,7 +1243,7 @@
         },
         "peakEngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -1251,7 +1251,7 @@
         },
         "p95EngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -1259,7 +1259,7 @@
         },
         "engagementCapFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0,
             "abs": 0
@@ -1267,7 +1267,7 @@
         },
         "engagementOverCapLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -1275,7 +1275,7 @@
         },
         "engagementOverCapPct": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -1283,7 +1283,7 @@
         },
         "measuredCuttingLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.02,
             "abs": 0.5
@@ -1361,35 +1361,35 @@
       "toolDiameterMm": 6,
       "metrics": {
         "moves": {
-          "value": 5018,
+          "value": 5194,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 4989,
+          "value": 4381,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 6078.420242,
+          "value": 8067.207021,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 5763.629479,
+          "value": 5535.309708,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 347.770022,
+          "value": 3662.096098,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -1417,21 +1417,21 @@
           }
         },
         "retracts": {
-          "value": 5,
+          "value": 135,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "rapidRepositions": {
-          "value": 7,
+          "value": 134,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "feedLinkMoves": {
-          "value": 246,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -1452,35 +1452,35 @@
           }
         },
         "turns": {
-          "value": 2874,
+          "value": 2757,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flips": {
-          "value": 69,
+          "value": 75,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "flipRatePct": {
-          "value": 2.400835,
+          "value": 2.720348,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "worstZFlipRatePct": {
-          "value": 2.400835,
+          "value": 2.720348,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "bestZFlipRatePct": {
-          "value": 2.400835,
+          "value": 2.720348,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -1494,7 +1494,7 @@
           }
         },
         "maxFlipDeg": {
-          "value": 132.161536,
+          "value": 180,
           "band": {
             "pct": 0.1,
             "abs": 1
@@ -1515,28 +1515,28 @@
           }
         },
         "linkSharpTurns": {
-          "value": 192,
+          "value": 189,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeRides": {
-          "value": 147,
+          "value": 144,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeFeedMm": {
-          "value": 912.758382,
+          "value": 912.22487,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeHopMm": {
-          "value": 912.758382,
+          "value": 912.22487,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -1550,14 +1550,14 @@
           }
         },
         "linkSpikeFeedSharePct": {
-          "value": 15.836521,
+          "value": 16.480105,
           "band": {
             "pct": 0.05,
             "abs": 0.2
           }
         },
         "minLinkClearanceMm": {
-          "value": 1,
+          "value": 0.301,
           "band": {
             "pct": 0.1,
             "abs": 0.02
@@ -1585,14 +1585,14 @@
           }
         },
         "peakEngagementFraction": {
-          "value": 0.435255,
+          "value": 0.485196,
           "band": {
             "pct": 0.05,
             "abs": 0.02
           }
         },
         "p95EngagementFraction": {
-          "value": 0.387062,
+          "value": 0.384509,
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -1620,14 +1620,14 @@
           }
         },
         "measuredCuttingLengthMm": {
-          "value": 5328.652708,
+          "value": 5089.830009,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 300918.736138,
+          "value": 273745.473821,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -1687,41 +1687,41 @@
       }
     },
     {
-      "key": "engagement-pocket/rest-pencil/rest-rough-4-flat/bm-flat-4/whole",
+      "key": "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole",
       "opType": "adaptive_3d",
       "toolId": "bm-flat-4",
       "toolDiameterMm": 4,
       "metrics": {
         "moves": {
-          "value": 910,
+          "value": 938,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 895,
+          "value": 927,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 370.435561,
+          "value": 284.994442,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 205.745719,
+          "value": 205.681199,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 142.989842,
+          "value": 82.02247,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -1756,7 +1756,7 @@
           }
         },
         "rapidRepositions": {
-          "value": 6,
+          "value": 4,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -1784,56 +1784,56 @@
           }
         },
         "turns": {
-          "value": 112,
+          "value": 132,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flips": {
-          "value": 0,
+          "value": 4,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "flipRatePct": {
-          "value": 0,
+          "value": 3.030303,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "worstZFlipRatePct": {
-          "value": 0,
+          "value": 3.030303,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "bestZFlipRatePct": {
-          "value": 0,
+          "value": 3.030303,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "scoredZLevels": {
-          "value": 0,
+          "value": 4,
           "band": {
             "pct": 0,
             "abs": 0
           }
         },
         "maxFlipDeg": {
-          "value": 0,
+          "value": 11.415454,
           "band": {
             "pct": 0.1,
             "abs": 1
           }
         },
         "p95FlipDeg": {
-          "value": 0,
+          "value": 11.415454,
           "band": {
             "pct": 0.1,
             "abs": 1
@@ -1861,14 +1861,14 @@
           }
         },
         "linkSpikeFeedMm": {
-          "value": 7.302208,
+          "value": 7.30246,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeHopMm": {
-          "value": 7.302208,
+          "value": 7.30246,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -1882,14 +1882,14 @@
           }
         },
         "linkSpikeFeedSharePct": {
-          "value": 3.549142,
+          "value": 3.550378,
           "band": {
             "pct": 0.05,
             "abs": 0.2
           }
         },
         "minLinkClearanceMm": {
-          "value": 1,
+          "value": 3.275,
           "band": {
             "pct": 0.1,
             "abs": 0.02
@@ -1917,14 +1917,14 @@
           }
         },
         "peakEngagementFraction": {
-          "value": 0.273891,
+          "value": 0.289274,
           "band": {
             "pct": 0.05,
             "abs": 0.02
           }
         },
         "p95EngagementFraction": {
-          "value": 0.227332,
+          "value": 0.238974,
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -1952,14 +1952,14 @@
           }
         },
         "measuredCuttingLengthMm": {
-          "value": 111.029612,
+          "value": 111.184408,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 23154.513485,
+          "value": 21961.438271,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -2025,28 +2025,28 @@
       "toolDiameterMm": 2,
       "metrics": {
         "moves": {
-          "value": 23113,
+          "value": 23367,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 22980,
+          "value": 23193,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 1761.113406,
+          "value": 1764.926492,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 1697.951927,
+          "value": 1696.801916,
           "band": {
             "pct": 0.02,
             "abs": 0.5
@@ -2095,7 +2095,7 @@
           }
         },
         "feedLinkMoves": {
-          "value": 0,
+          "value": 5,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -2172,7 +2172,7 @@
           }
         },
         "distinctCutZValues": {
-          "value": 2159,
+          "value": 2175,
           "band": {
             "pct": 0,
             "abs": 0
@@ -2250,7 +2250,7 @@
         },
         "peakEngagementFraction": {
           "value": null,
-          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -2258,7 +2258,7 @@
         },
         "p95EngagementFraction": {
           "value": null,
-          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -2266,7 +2266,7 @@
         },
         "engagementCapFraction": {
           "value": null,
-          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0,
             "abs": 0
@@ -2274,7 +2274,7 @@
         },
         "engagementOverCapLengthMm": {
           "value": null,
-          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -2282,7 +2282,7 @@
         },
         "engagementOverCapPct": {
           "value": null,
-          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -2290,14 +2290,14 @@
         },
         "measuredCuttingLengthMm": {
           "value": null,
-          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "pencil_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 259072.155359,
+          "value": 258764.489502,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -2356,9 +2356,9 @@
         "minCutMarginMm": 0,
         "stockToLeaveMm": 0,
         "gougeToleranceMm": 0.4,
-        "samplesOverPart": 20862,
-        "cutSamplesOverPart": 20692,
-        "steepInteriorSamplesSkipped": 3441
+        "samplesOverPart": 23429,
+        "cutSamplesOverPart": 23193,
+        "steepInteriorSamplesSkipped": 3764
       }
     },
     {
@@ -2368,35 +2368,35 @@
       "toolDiameterMm": 6,
       "metrics": {
         "moves": {
-          "value": 4452,
+          "value": 5020,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 4432,
+          "value": 4669,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 5541.996404,
+          "value": 6993.287035,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 5173.34188,
+          "value": 4069.64445,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 346.954524,
+          "value": 2923.642584,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -2431,63 +2431,63 @@
           }
         },
         "rapidRepositions": {
-          "value": 7,
+          "value": 116,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "feedLinkMoves": {
-          "value": 336,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "entryCutMoves": {
-          "value": 392,
+          "value": 518,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "entryCutLengthMm": {
-          "value": 197.750245,
+          "value": 261.800258,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "turns": {
-          "value": 2505,
+          "value": 2570,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flips": {
-          "value": 63,
+          "value": 66,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "flipRatePct": {
-          "value": 2.51497,
+          "value": 2.494331,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "worstZFlipRatePct": {
-          "value": 2.51497,
+          "value": 2.494331,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "bestZFlipRatePct": {
-          "value": 2.51497,
+          "value": 2.494331,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -2501,7 +2501,7 @@
           }
         },
         "maxFlipDeg": {
-          "value": 96.545117,
+          "value": 90,
           "band": {
             "pct": 0.1,
             "abs": 1
@@ -2515,35 +2515,35 @@
           }
         },
         "distinctCutZValues": {
-          "value": 236,
+          "value": 242,
           "band": {
             "pct": 0,
             "abs": 0
           }
         },
         "linkSharpTurns": {
-          "value": 342,
+          "value": 363,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeRides": {
-          "value": 207,
+          "value": 213,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "linkSpikeFeedMm": {
-          "value": 837.760542,
+          "value": 872.625018,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "linkSpikeHopMm": {
-          "value": 837.760542,
+          "value": 872.625018,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -2557,14 +2557,14 @@
           }
         },
         "linkSpikeFeedSharePct": {
-          "value": 16.193798,
+          "value": 18.254351,
           "band": {
             "pct": 0.05,
             "abs": 0.2
           }
         },
         "minLinkClearanceMm": {
-          "value": 1,
+          "value": 0.301,
           "band": {
             "pct": 0.1,
             "abs": 0.02
@@ -2592,14 +2592,14 @@
           }
         },
         "peakEngagementFraction": {
-          "value": 0.545557,
+          "value": 0.536464,
           "band": {
             "pct": 0.05,
             "abs": 0.02
           }
         },
         "p95EngagementFraction": {
-          "value": 0.405424,
+          "value": 0.414503,
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -2627,14 +2627,14 @@
           }
         },
         "measuredCuttingLengthMm": {
-          "value": 4768.851874,
+          "value": 4407.980234,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 272036.792715,
+          "value": 253459.279163,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -2721,7 +2721,7 @@
           }
         },
         "cutLengthMm": {
-          "value": 4256.882899,
+          "value": 3947.376572,
           "band": {
             "pct": 0.02,
             "abs": 0.5
@@ -2756,7 +2756,7 @@
           }
         },
         "retracts": {
-          "value": 61,
+          "value": 31,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -2917,7 +2917,7 @@
           }
         },
         "removedVolumeMm3": {
-          "value": 5186.275894,
+          "value": 1698.204137,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -2925,7 +2925,7 @@
         },
         "peakEngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -2933,7 +2933,7 @@
         },
         "p95EngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -2941,7 +2941,7 @@
         },
         "engagementCapFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0,
             "abs": 0
@@ -2949,7 +2949,7 @@
         },
         "engagementOverCapLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -2957,7 +2957,7 @@
         },
         "engagementOverCapPct": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -2965,7 +2965,7 @@
         },
         "measuredCuttingLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.02,
             "abs": 0.5
@@ -3043,35 +3043,35 @@
       "toolDiameterMm": 6,
       "metrics": {
         "moves": {
-          "value": 644,
+          "value": 618,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 637,
+          "value": 611,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 1265.635,
+          "value": 1188.941243,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 1196.774511,
+          "value": 1121.53199,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 48.849487,
+          "value": 67.409253,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -3134,35 +3134,35 @@
           }
         },
         "turns": {
-          "value": 398,
+          "value": 390,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flips": {
-          "value": 22,
+          "value": 30,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "flipRatePct": {
-          "value": 5.527638,
+          "value": 7.692308,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "worstZFlipRatePct": {
-          "value": 7.377049,
+          "value": 12.977099,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "bestZFlipRatePct": {
-          "value": 4.710145,
+          "value": 5.019305,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -3239,7 +3239,7 @@
           }
         },
         "minLinkClearanceMm": {
-          "value": 6,
+          "value": 5.301,
           "band": {
             "pct": 0.1,
             "abs": 0.02
@@ -3267,14 +3267,14 @@
           }
         },
         "peakEngagementFraction": {
-          "value": 0.525188,
+          "value": 0.589031,
           "band": {
             "pct": 0.05,
             "abs": 0.02
           }
         },
         "p95EngagementFraction": {
-          "value": 0.497478,
+          "value": 0.493134,
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -3302,14 +3302,14 @@
           }
         },
         "measuredCuttingLengthMm": {
-          "value": 1195.689321,
+          "value": 1120.578872,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 60665.051428,
+          "value": 56885.510517,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -3396,21 +3396,21 @@
           }
         },
         "cutLengthMm": {
-          "value": 1561.14876,
+          "value": 1612.54029,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 30.266696,
+          "value": 41.508387,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "links": {
-          "value": 27,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -3424,7 +3424,7 @@
           }
         },
         "keepDownRides": {
-          "value": 27,
+          "value": 0,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -3466,7 +3466,7 @@
           }
         },
         "turns": {
-          "value": 0,
+          "value": 53,
           "band": {
             "pct": 0.02,
             "abs": 2
@@ -3501,7 +3501,7 @@
           }
         },
         "scoredZLevels": {
-          "value": 0,
+          "value": 1,
           "band": {
             "pct": 0,
             "abs": 0
@@ -3601,7 +3601,7 @@
         },
         "peakEngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -3609,7 +3609,7 @@
         },
         "p95EngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -3617,7 +3617,7 @@
         },
         "engagementCapFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0,
             "abs": 0
@@ -3625,7 +3625,7 @@
         },
         "engagementOverCapLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -3633,7 +3633,7 @@
         },
         "engagementOverCapPct": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -3641,7 +3641,7 @@
         },
         "measuredCuttingLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.02,
             "abs": 0.5
@@ -3719,42 +3719,42 @@
       "toolDiameterMm": 6,
       "metrics": {
         "moves": {
-          "value": 2276,
+          "value": 2511,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "cutMoves": {
-          "value": 2266,
+          "value": 2444,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flownDistanceMm": {
-          "value": 4626.959163,
+          "value": 5074.338768,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutLengthMm": {
-          "value": 4504.989453,
+          "value": 4477.565787,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "rapidDistanceMm": {
-          "value": 112.432019,
+          "value": 596.772981,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "links": {
-          "value": 2,
+          "value": 12,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -3782,63 +3782,63 @@
           }
         },
         "rapidRepositions": {
-          "value": 2,
+          "value": 21,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "feedLinkMoves": {
-          "value": 0,
+          "value": 57,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "entryCutMoves": {
-          "value": 0,
+          "value": 23,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "entryCutLengthMm": {
-          "value": 0,
+          "value": 16.550002,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "turns": {
-          "value": 1442,
+          "value": 1076,
           "band": {
             "pct": 0.02,
             "abs": 2
           }
         },
         "flips": {
-          "value": 101,
+          "value": 109,
           "band": {
             "pct": 0.05,
             "abs": 2
           }
         },
         "flipRatePct": {
-          "value": 7.004161,
+          "value": 7.617051,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "worstZFlipRatePct": {
-          "value": 8.12065,
+          "value": 9.11215,
           "band": {
             "pct": 0.05,
             "abs": 0.5
           }
         },
         "bestZFlipRatePct": {
-          "value": 5.973025,
+          "value": 8.5,
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -3852,7 +3852,7 @@
           }
         },
         "maxFlipDeg": {
-          "value": 97.27592,
+          "value": 49.022111,
           "band": {
             "pct": 0.1,
             "abs": 1
@@ -3915,7 +3915,7 @@
           }
         },
         "minLinkClearanceMm": {
-          "value": 5.796187,
+          "value": 0.301,
           "band": {
             "pct": 0.1,
             "abs": 0.02
@@ -3929,28 +3929,28 @@
           }
         },
         "machinedAreaMm2": {
-          "value": 3202.75,
+          "value": 3203.5,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "removedVolumeMm3": {
-          "value": 35610.899424,
+          "value": 35625.524425,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "peakEngagementFraction": {
-          "value": 0.517955,
+          "value": 0.523661,
           "band": {
             "pct": 0.05,
             "abs": 0.02
           }
         },
         "p95EngagementFraction": {
-          "value": 0.422897,
+          "value": 0.424328,
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -3978,14 +3978,14 @@
           }
         },
         "measuredCuttingLengthMm": {
-          "value": 4502.568439,
+          "value": 4497.759884,
           "band": {
             "pct": 0.02,
             "abs": 0.5
           }
         },
         "cutTimeMs": {
-          "value": 226713.109189,
+          "value": 232576.351055,
           "band": {
             "pct": 0.03,
             "abs": 200
@@ -4079,14 +4079,14 @@
           }
         },
         "rapidDistanceMm": {
-          "value": 35.254403,
+          "value": 45.641757,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "links": {
-          "value": 62,
+          "value": 1,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -4100,7 +4100,7 @@
           }
         },
         "keepDownRides": {
-          "value": 61,
+          "value": 1,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -4142,7 +4142,7 @@
           }
         },
         "turns": {
-          "value": 0,
+          "value": 120,
           "band": {
             "pct": 0.02,
             "abs": 2
@@ -4177,7 +4177,7 @@
           }
         },
         "scoredZLevels": {
-          "value": 0,
+          "value": 1,
           "band": {
             "pct": 0,
             "abs": 0
@@ -4262,14 +4262,14 @@
           }
         },
         "machinedAreaMm2": {
-          "value": 3345.75,
+          "value": 3345.25,
           "band": {
             "pct": 0.05,
             "abs": 1
           }
         },
         "removedVolumeMm3": {
-          "value": 1922.802628,
+          "value": 2173.971138,
           "band": {
             "pct": 0.05,
             "abs": 1
@@ -4277,7 +4277,7 @@
         },
         "peakEngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -4285,7 +4285,7 @@
         },
         "p95EngagementFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.02
@@ -4293,7 +4293,7 @@
         },
         "engagementCapFraction": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0,
             "abs": 0
@@ -4301,7 +4301,7 @@
         },
         "engagementOverCapLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.5
@@ -4309,7 +4309,7 @@
         },
         "engagementOverCapPct": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.05,
             "abs": 0.2
@@ -4317,7 +4317,7 @@
         },
         "measuredCuttingLengthMm": {
           "value": null,
-          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), so the strategy makes no engagement promise to score.",
           "band": {
             "pct": 0.02,
             "abs": 0.5

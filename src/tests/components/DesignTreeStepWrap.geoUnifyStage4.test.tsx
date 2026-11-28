@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
-//
-// GEO-UNIFY Stage 4 / INT-IMPORT-EDIT stages 1+4: React-render SMOKE tests for
-// the two tree nav paths onto "Edit as model" for an imported STEP row --
-//   (1) context menu: FIRST item "Edit as model" on a wrappable STEP row,
-//   (2) inline PenTool button (title "Edit as model").
-// Both dispatch wrapImportedGeometryAsModelItem (exercised for real for STEP,
-// not mocked), which marks the row pending + opens the Model workspace. An STL
-// row now ALSO shows both affordances (stage 4: mesh converts to a solid) --
-// asserted for presence here; the STL click path is exercised in the store
-// suite (wrapImportedMeshAsModelItem.mshWiring.test.ts).
-//
-// The IndexedDB STEP cache is the one seam mocked (no node equivalent).
-
+// The New UI Parts Browser wraps imported STEP and STL through Edit part.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
@@ -34,7 +22,9 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: async (id: string) => { cache.delete(id) },
 }))
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const DesignTree = () => <><PartsSection /><ContextMenuHost /></>
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 type ImportedGeometry = import('../../types').ImportedGeometry
@@ -72,18 +62,13 @@ function seed(row: ImportedGeometry) {
   act(() => { useCamStore.setState((s) => ({ project: { ...s.project, geometry: [row] } })) })
 }
 
-describe('GEO-UNIFY Stage 4: context-menu "Edit as model" on a STEP row', () => {
-  it('right-click opens a menu whose FIRST item is Edit as model; clicking it wraps + opens the Model workspace', async () => {
+describe('GEO-UNIFY Stage 4: context-menu "Edit part" on a STEP row', () => {
+  it('right-click opens a menu whose item is Edit part; clicking it wraps + opens the Model workspace', async () => {
     seed(stepGeo())
     render(<DesignTree />)
 
-    fireEvent.contextMenu(screen.getByTestId('tree-name-geometry'))
-    const menu = screen.getByTestId('tree-context-menu')
-    const buttons = Array.from(menu.querySelectorAll('button'))
-    expect(buttons[0].textContent).toBe('Edit as model')
-    expect(buttons[0].getAttribute('data-action')).toBe('geo-edit-as-model')
-
-    fireEvent.click(buttons[0])
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gStep'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit part' }))
 
     await waitFor(() => expect(st().workspace).toBe('part'))
     const itemId = st().activeModelItemId!
@@ -91,23 +76,21 @@ describe('GEO-UNIFY Stage 4: context-menu "Edit as model" on a STEP row', () => 
     expect(st().project.geometry.find((g) => g.id === 'gStep')?.pendingModelItemId).toBe(itemId)
   })
 
-  it('an STL row menu ALSO shows Edit as model FIRST (stage 4: mesh converts)', () => {
+  it('an STL row menu ALSO shows Edit part (stage 4: mesh converts)', () => {
     seed(stepGeo({ format: 'stl', filename: 'x.stl', type: 'mesh' }))
     render(<DesignTree />)
 
-    fireEvent.contextMenu(screen.getByTestId('tree-name-geometry'))
-    const menu = screen.getByTestId('tree-context-menu')
-    const buttons = Array.from(menu.querySelectorAll('button'))
-    expect(buttons[0].getAttribute('data-action')).toBe('geo-edit-as-model')
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gStep'))
+    expect(screen.getByRole('menuitem', { name: 'Edit part' })).not.toBeNull()
   })
 })
 
-describe('GEO-UNIFY Stage 4: inline "Edit as model" button', () => {
+describe('GEO-UNIFY Stage 4: inline "Edit part" button', () => {
   it('a wrappable STEP row shows the inline button; clicking it wraps + opens the Model workspace', async () => {
     seed(stepGeo())
     render(<DesignTree />)
 
-    const btn = screen.getByTestId('edit-as-model-btn-gStep')
+    const btn = screen.getByTestId('browser-action-edit-part-part:gStep')
     expect(btn.tagName).toBe('BUTTON')
     fireEvent.click(btn)
 
@@ -115,17 +98,17 @@ describe('GEO-UNIFY Stage 4: inline "Edit as model" button', () => {
     expect(st().activeModelItemId).toBeTruthy()
   })
 
-  it('an STL row ALSO shows the inline Edit as model button (stage 4)', () => {
+  it('an STL row ALSO shows the inline Edit part button (stage 4)', () => {
     seed(stepGeo({ format: 'stl', filename: 'x.stl', type: 'mesh' }))
     render(<DesignTree />)
-    expect(screen.getByTestId('edit-as-model-btn-gStep').tagName).toBe('BUTTON')
+    expect(screen.getByTestId('browser-action-edit-part-part:gStep').tagName).toBe('BUTTON')
   })
 
-  it('a nest seed STEP copy has NO inline Edit as model button', () => {
+  it('a nest seed STEP copy has NO inline Edit part button', () => {
     seed(stepGeo({ ownerNestId: 'nest-1' }))
     render(<DesignTree />)
     // A nest seed is suppressed from the standalone tree anyway, but the
     // predicate also excludes it -- assert the affordance is absent.
-    expect(screen.queryByTestId('edit-as-model-btn-gStep')).toBeNull()
+    expect(screen.queryByTestId('browser-action-edit-part-part:gStep')).toBeNull()
   })
 })

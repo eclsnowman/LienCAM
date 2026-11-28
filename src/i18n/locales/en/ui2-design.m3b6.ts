@@ -1,0 +1,75 @@
+// M3-B6: words of the New UI Design workspace (Sketch and Model in one tab, the parts library).
+const ui2Design = {
+  parts: 'Parts',
+  expand: 'Show parts',
+  collapse: 'Hide parts',
+  noParts: 'No parts yet',
+  noBodiesYet: 'no bodies yet',
+  imported: 'imported',
+  usedIn: 'Setups that use {{name}}',
+  startTitle: 'Start a design',
+  startOrOpen: 'Open a sketch from the Browser, or start a new one',
+  startSketch: 'New sketch',
+  startModel: 'New model',
+  startImport: 'Import',
+  showPlanes: 'Origin planes',
+  sectionOrigin: 'Origin',
+  hide: 'Hide',
+  show: 'Show',
+  axisX: 'X axis',
+  axisY: 'Y axis',
+  axisZ: 'Z axis',
+  originEmpty: 'Origin, planes and axes',
+  moveToFolderNamed: 'Move to {{name}}',
+  moveToNewFolder: 'Move to a new folder',
+  folderName: 'Folder {{n}}',
+  bodyColour: 'Colour...',
+  bodyMenu: 'Body',
+  bodyMenuTip: '{{name}}: colour, isolate, export',
+  bodyShowInCamTip: 'Select it in Setup',
+  bodyColourTip: 'Pick the colour it draws in',
+  bodyIsolateTip: 'Show only this body',
+  bodyExportTip: 'Save the part as a file',
+  bodyDisposeTip: 'Remove the body from the part',
+  editing: 'Editing',
+  switchPart: 'Switch the part you are editing',
+  partRow: '{{name}} · {{where}}',
+  newPart: 'New part',
+  importPart: 'Import part...',
+  // M3-D2: one Design workspace, one Parts menu for 2D and 3D parts
+  badge2d: '2D',
+  badge3d: '3D',
+  tip2d: '2D part: sketches only, no body yet',
+  tip3d: '3D part: has a body',
+  openPart: 'Open a part',
+  startOrOpenPart: 'Open a part from the Parts menu, or start a new one',
+  tipNewPart: 'New part: pick its sketch plane first',
+  tipImportPart: 'Import a part file (STEP, STL, DXF, SVG)',
+  // W2: find parts in Design (Parts list, Used in, Back to Setup, Add to Setup, Make a copy)
+  usedInChip: 'Used in {{names}}',
+  notInSetup: 'Not in a setup',
+  tipNotInSetup: 'No setup cuts this part yet. Add it to one to make toolpaths.',
+  tipShared: 'Shared: edits change every setup that uses it',
+  tipUsedOnce: 'Used in {{name}}',
+  addToSetup: 'Add to {{name}}',
+  tipAddToSetup: 'Put this part in {{name}}',
+  backToSetup: '{{name}}',
+  tipBackToSetup: 'Back to {{name}}',
+  copyToEdit: 'Make a copy to edit',
+  copyName: '{{name}} (copy)',
+  noPartOpen: 'No part open',
+  // Design rethink step 1 (b): the bar while a part opens
+  openingPart: 'Opening {{name}}...',
+  openingPartUnnamed: 'Opening part...',
+  openingPhaseEditor: 'Loading editor',
+  openingPhaseGeometry: 'Starting geometry',
+  openingPhaseSteps: 'Rebuilding steps',
+}
+
+export default ui2Design
+
+declare module 'i18next' {
+  interface ResourceNamespaceMap {
+    'ui2-design.m3b6': typeof ui2Design
+  }
+}

@@ -72,6 +72,22 @@ function expectWholeBodySelected(bodyId: string): void {
   ]))
 }
 
+function expectFaceSelected(bodyId: string): void {
+  // A viewport face pick keeps the resting body material and selects only
+  // the face overlay; the owner still synchronizes with the feature tree.
+  expect(hooks().getBodyMaterialSnapshot(bodyId)).toMatchObject({
+    color: 0xffffff,
+    vertexColors: true,
+  })
+  const interactions = hooks().getBodyInteractionSnapshot(bodyId)
+  expect(interactions).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'face-fill', variant: 'selected', color: INTERACTION_ORANGE }),
+  ]))
+  expect(interactions).not.toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'body-outline', variant: 'selected' }),
+  ]))
+}
+
 describe('UI-94 Model viewport and feature-tree body selection', () => {
   it('synchronizes leaf, history, fan-out, multi-body, and command-picker paths without collapsing subshape selection', async () => {
     const runtime = createFakeSceneRuntime()
@@ -93,12 +109,10 @@ describe('UI-94 Model viewport and feature-tree body selection', () => {
     runtime.rayOverride = { origin: { x: 120, y: 10, z: 100 }, direction: { x: 0, y: 0, z: -1 } }
     fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
     await waitFor(() => expect(screen.getByTestId('feature-row-F2').getAttribute('aria-selected')).toBe('true'))
-    await waitFor(() => expectWholeBodySelected('F2'))
+    await waitFor(() => expectFaceSelected('F2'))
+    expect(screen.getByTestId('body-row-F2').getAttribute('aria-selected')).toBe('true')
     expect(hooks().bridgeSession?.selection.selection.size).toBe(1)
-    expect(hooks().getBodyInteractionSnapshot('F2')).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'face-fill', variant: 'selected' }),
-      expect.objectContaining({ kind: 'body-outline', variant: 'selected' }),
-    ]))
+    const selectedFace = [...hooks().bridgeSession!.selection.selection]
 
     // A command picker owns the canvas. It suppresses ordinary body tint while
     // armed, does not reroute its click into body selection, and restores the
@@ -113,7 +127,8 @@ describe('UI-94 Model viewport and feature-tree body selection', () => {
     expect(screen.getByTestId('solids-workbench-profile-pick-hint')).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByTestId('solids-workbench-profile-pick-hint')).toBeNull()
-    await waitFor(() => expectWholeBodySelected('F2'))
+    await waitFor(() => expectFaceSelected('F2'))
+    expect([...hooks().bridgeSession!.selection.selection]).toEqual(selectedFace)
     fireEvent.click(screen.getByTestId('dialog-shell-cancel'))
 
     // A consumed history row keeps its authored selection/edit identity while

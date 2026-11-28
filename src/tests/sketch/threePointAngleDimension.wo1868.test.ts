@@ -56,7 +56,7 @@ function twoLines(): Sketch {
     { id: 'len2', kind: 'distance', driving: true, value: L2_LEN,
       a: { entityId: 'L2', site: 'start' }, b: { entityId: 'L2', site: 'end' } },
   ]
-  return { id: 'wo1868-lines', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'wo1868-lines', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
 }
 
 function pointAt(sk: Sketch, ref: PointRef): Vec2 {
@@ -196,7 +196,7 @@ describe('WO-1868: the picks are any addressable point sites', () => {
     const dimensions: SketchDimension[] = [
       { id: 'r', kind: 'radius', driving: true, value: 5, entityId: 'A' },
     ]
-    return { id: 'wo1868-la', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+    return { id: 'wo1868-la', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
   }
 
   it('vertex at the shared endpoint, legs at the line far end and the arc center: 90, drives to 60, holds on re-solve', async () => {
@@ -253,7 +253,7 @@ describe("WO-1868: an arc's included angle", () => {
       { id: 'fc', kind: 'fix', point: { entityId: 'A', site: 'center' } },
       { id: 'fs', kind: 'fix', point: { entityId: 'A', site: 'start' } },
     ]
-    return { id: 'wo1868-arc', layerId: 'layer', entities, constraints, dimensions: [], solveStatus: null }
+    return { id: 'wo1868-arc', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions: [], solveStatus: null }
   }
 
   /** Pick the arc alone (its whole body, twice), then place. */
@@ -456,7 +456,7 @@ describe('WO-1868: undo and save/reload through the application store', () => {
     for (const e of sk.entities) store.getState().addEntity({ ...e })
     const placed = pickThree(sk, [V1, A1, B2], { x: 5 * Math.cos(rad(100)), y: 5 * Math.sin(rad(100)) })
     store.getState().addDimension({ ...placed })
-    return { layerId: store.getState().activeSketch!.layerId, placed }
+    return { layerId: store.getState().activeSketch!.currentLayerId, placed }
   }
 
   it('one undo removes the angle placement as one action', async () => {
@@ -476,7 +476,7 @@ describe('WO-1868: undo and save/reload through the application store', () => {
     const reloaded = await freshStore()
     await reloaded.getState().loadProjectFromFile(json)
     const owner = reloaded.getState().project.geometry
-      .find((g) => g.sketches?.some((s) => s.layerId === layerId))
+      .find((g) => g.sketches?.some((s) => s.currentLayerId === layerId))
     expect(owner).toBeTruthy()
     expect(reloaded.getState().openSketchForLayer(layerId, owner!.id)).toBe(true)
     const after = reloaded.getState().activeSketch!.dimensions.find((d) => d.id === placed.id)

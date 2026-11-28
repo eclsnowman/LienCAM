@@ -27,7 +27,7 @@ vi.mock('three', async (importOriginal) => {
   class FakePMREMGenerator {
     constructor(_renderer: unknown) {}
     fromScene(_scene: unknown, _sigma: number) {
-      const target = new actual.WebGLRenderTarget(16, 16)
+      const target = new actual.WebGLRenderTarget(16, 16, { type: actual.HalfFloatType })
       capturedTargets.push(target)
       return target
     }
@@ -85,5 +85,25 @@ describe('installViewportEnvironment (GEO-23-R2 C1)', () => {
     // defect this test guards against is specifically the RENDER TARGET being
     // discarded -- textureDisposeSpy is recorded for evidence, not asserted on.
     void textureDisposeSpy
+  })
+
+  it('does not read the bake back inside install, and not at all after dispose', () => {
+    vi.useFakeTimers()
+    try {
+      const readRenderTargetPixels = vi.fn()
+      const fakeRenderer = { readRenderTargetPixels } as unknown as THREE.WebGLRenderer
+      const first = installViewportEnvironment(fakeRenderer, new THREE.Scene(), 1)
+      // the readback waits on every queued GPU command: inline, it froze the page (and the splash) for the whole bake
+      expect(readRenderTargetPixels).not.toHaveBeenCalled()
+      first.dispose()
+      vi.runAllTimers()
+      expect(readRenderTargetPixels).not.toHaveBeenCalled()
+      const second = installViewportEnvironment(fakeRenderer, new THREE.Scene(), 1)
+      vi.runAllTimers()
+      expect(readRenderTargetPixels).toHaveBeenCalledTimes(1)
+      second.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

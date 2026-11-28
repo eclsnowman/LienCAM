@@ -7,8 +7,12 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import http from 'node:http'
 import { chromium, type Browser, type Page } from 'playwright'
 
-const PORT = 4363
+const PORT = 4364
 const BASE = `http://localhost:${PORT}/`
+// Owner 2026-10-28 F6 / WO-3463: measure the visible New UI toolbar.
+// Camera/Show controls replace Classic visibility buttons. The centre/bottom dock
+// stays fixed as selection adds six part tools; wrapping in the clear lane is allowed.
+const NEW_UI_BASE = BASE
 const WIDTH = 960
 const HEIGHT = 900
 const WIDE_MACHINE_NAME = 'Haas VF-2SS with TRT160 trunnion'
@@ -16,6 +20,8 @@ const WIDE_MACHINE_NAME = 'Haas VF-2SS with TRT160 trunnion'
 interface ToolbarMeasurement {
   left: number
   top: number
+  bottom: number
+  center: number
   right: number
   machineLeft: number
   machineWidth: number
@@ -71,7 +77,7 @@ async function setSelected(page: Page, selectedGeometryId: string | null): Promi
     }))
   }, selectedGeometryId)
   if (selectedGeometryId) {
-    await page.waitForSelector('[data-testid="viewport-manipulation-tools"]')
+    await page.waitForSelector('[data-testid="ui2-vtool-part-move"]')
   } else {
     await page.waitForSelector('[data-testid="viewport-manipulation-tools"]', { state: 'detached' })
   }
@@ -96,27 +102,28 @@ async function setMachineName(page: Page, name: string): Promise<void> {
 
 async function measure(page: Page): Promise<ToolbarMeasurement> {
   return page.evaluate(() => {
-    const toolbar = document.querySelector<HTMLElement>('.viewport-toolbar')
+    const toolbar = document.querySelector<HTMLElement>('[data-testid="ui2-viewtoolbar"]')
     const machine = document.querySelector<HTMLElement>('.viewport-machine-info')
     if (!toolbar || !machine) throw new Error('WO-062 layout targets missing')
     const toolbarRect = toolbar.getBoundingClientRect()
     const machineRect = machine.getBoundingClientRect()
     const overlapX = Math.max(0, Math.min(toolbarRect.right, machineRect.right) - Math.max(toolbarRect.left, machineRect.left))
     const overlapY = Math.max(0, Math.min(toolbarRect.bottom, machineRect.bottom) - Math.max(toolbarRect.top, machineRect.top))
-    const presetControls = Array.from(toolbar.querySelectorAll('button'))
-      .map((button) => button.dataset.tooltip ?? button.textContent?.trim() ?? '')
-      .filter((label) => /^(iso|top|front|right)( view)?$/i.test(label))
+    const presetControls = Array.from(toolbar.querySelectorAll<HTMLElement>('[data-testid="ui2-vtool-iso"]'))
+      .map(button => button.dataset.testid ?? '')
     return {
       left: toolbarRect.left,
       top: toolbarRect.top,
+      bottom: toolbarRect.bottom,
+      center: (toolbarRect.left + toolbarRect.right) / 2,
       right: toolbarRect.right,
       machineLeft: machineRect.left,
       machineWidth: machineRect.width,
       machineName: machine.querySelector('.machine-name')?.textContent ?? '',
       overlapArea: overlapX * overlapY,
       presetControls,
-      visibilityControls: toolbar.querySelectorAll('[data-testid="viewport-visibility-tools"] button').length,
-      manipulationControls: toolbar.querySelectorAll('[data-testid="viewport-manipulation-tools"] button').length,
+      visibilityControls: toolbar.querySelectorAll('[data-testid="ui2-vtool-fit"], [data-testid="ui2-vtool-iso"], [data-testid="ui2-vtool-toolpath"], [data-testid="ui2-vtool-look"]').length,
+      manipulationControls: toolbar.querySelectorAll('[data-testid^="ui2-vtool-part-"]').length,
     }
   })
 }
@@ -138,9 +145,11 @@ describe('WO-062 toolbar 960px dock', () => {
     await waitForServer(BASE)
     browser = await chromium.launch()
     page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } })
-    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await page.goto(NEW_UI_BASE, { waitUntil: 'domcontentloaded' })
     await dismissMachineChoice(page)
-    await page.waitForSelector('.viewport-toolbar', { timeout: 30_000 })
+    const home = page.getByTestId('ui2-start-window')
+    if (await home.count()) await home.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.waitForSelector('[data-testid="ui2-viewtoolbar"]', { timeout: 30_000 })
     await setMachineName(page, WIDE_MACHINE_NAME)
   }, 120_000)
 
@@ -149,7 +158,7 @@ describe('WO-062 toolbar 960px dock', () => {
     stopProcessTree(server)
   })
 
-  it('keeps the machine card clear and one fixed dock through selection lifecycle', async () => {
+  it('keeps the machine card clear and the New UI toolbar docked through selection lifecycle', async () => {
     if (!page) throw new Error('browser page not initialized')
 
     const withoutSelection = await measure(page)
@@ -160,18 +169,19 @@ describe('WO-062 toolbar 960px dock', () => {
 
     for (const [state, result] of Object.entries({ withoutSelection, withSelection, afterDeselect })) {
       expect(result.overlapArea, `${state}: toolbar overlaps machine card`).toBe(0)
-      expect(result.right, `${state}: toolbar reaches machine card`).toBeLessThan(result.machineLeft)
+      expect(result.left, `${state}: toolbar leaves viewport`).toBeGreaterThanOrEqual(0)
+      expect(result.right, `${state}: toolbar leaves viewport`).toBeLessThanOrEqual(WIDTH)
       expect(result.machineName, `${state}: wider machine fixture was not rendered`).toBe(WIDE_MACHINE_NAME)
       expect(result.machineWidth, `${state}: wider machine fixture did not exercise the card width`).toBeGreaterThan(200)
-      expect(result.presetControls, `${state}: camera presets remain`).toEqual([])
+      expect(result.presetControls, `${state}: camera preset remains`).toEqual(['ui2-vtool-iso'])
       expect(result.visibilityControls, `${state}: visibility cluster changed`).toBe(4)
     }
     expect(withSelection.manipulationControls).toBe(6)
     expect(withoutSelection.manipulationControls).toBe(0)
     expect(afterDeselect.manipulationControls).toBe(0)
-    expect(withSelection.left).toBe(withoutSelection.left)
-    expect(afterDeselect.left).toBe(withoutSelection.left)
-    expect(withSelection.top).toBe(withoutSelection.top)
-    expect(afterDeselect.top).toBe(withoutSelection.top)
+    expect(withSelection.center).toBe(withoutSelection.center)
+    expect(afterDeselect.center).toBe(withoutSelection.center)
+    expect(withSelection.bottom).toBe(withoutSelection.bottom)
+    expect(afterDeselect.bottom).toBe(withoutSelection.bottom)
   }, 60_000)
 })

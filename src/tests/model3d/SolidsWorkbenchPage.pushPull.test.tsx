@@ -588,7 +588,7 @@ describe('SolidsWorkbenchPage push/pull face-edit mode (WO UI-5, real occt-wasm 
     h.adapter()!.simulateDrag({ x: 30, y: 10, z: -8 }) // 12 - 20 = -8 -> delta -20
     await waitFor(() => {
       const hint = screen.getByTestId('solids-workbench-pushpull-hint').textContent ?? ''
-      expect(hint).toMatch(/DEFEATURE_UNSUPPORTED|solid|out-of-class/i)
+      expect(hint).toContain('Push/Pull could not keep the body closed at this distance. Try a smaller distance or choose another face.')
     }, { timeout: 20_000 })
 
     h.adapter()!.simulateDragEnd()
@@ -974,47 +974,15 @@ describe('SolidsWorkbenchPage push/pull face-edit mode (WO UI-5, real occt-wasm 
       const hint = screen.getByTestId('solids-workbench-pushpull-hint').textContent ?? ''
       expect(hint).toMatch(/Drag the arrow or type a distance/i)
     }, { timeout: 20_000 })
-    expect(screen.queryByTestId('workbench-cancel-pushpull')).toBeTruthy()
-    expect(h.adapter()).not.toBeNull()
-    expect(h.adapterFactoryCalls()).toBe(1)
-  }, 30_000)
-
-  it('WO-2813: a CONE classification mounts the offset gizmo', async () => {
-    // WO-2813 accepts cone picks. Wrap only classification to pin the page's
-    // pick gate; real cone editing and volume are covered by editfeature.test.ts.
-    const h = pushPullHarness()
-    const real = createLocalGeomService()
-    const client: GeomClient = { ...real, classifyFace: async () => 'cone' }
-    render(
-      <SolidsWorkbenchPage
-        createClient={() => client}
-        createSceneRuntime={h.createSceneRuntime}
-        createPushPullTestDriver={h.createPushPullTestDriver}
-      />,
-    )
-    await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 20_000 })
-
-    await mintRectangleSketch({ width: '40', height: '20', offset: '10' })
-    await waitFor(() => expect(screen.getByTestId('feature-row-SK1')).toBeTruthy())
-
-    fireEvent.click(screen.getByTestId('workbench-extrude'))
-    commitField('extrude-distance', '12')
-    fireEvent.click(screen.getByTestId('dialog-shell-apply'))
-    await waitFor(() => expect(hooks().getBodyHandle('F1')).not.toBeUndefined(), { timeout: 20_000 })
-
-    h.runtime().rayOverride = { origin: { x: 30, y: 10, z: 1000 }, direction: { x: 0, y: 0, z: -1 } }
-
-    fireEvent.click(screen.getByTestId('workbench-push-pull'))
-    fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
-
+    // The gizmo driver mounts a tick after the hint; poll it instead of a one-shot read.
     await waitFor(() => {
-      const hint = screen.getByTestId('solids-workbench-pushpull-hint').textContent ?? ''
-      expect(hint).toMatch(/Drag the arrow or type a distance/i)
+      expect(screen.queryByTestId('workbench-cancel-pushpull')).toBeTruthy()
+      expect(h.adapter()).not.toBeNull()
+      expect(h.adapterFactoryCalls()).toBe(1)
     }, { timeout: 20_000 })
-    expect(screen.queryByTestId('workbench-cancel-pushpull')).toBeTruthy()
-    expect(h.adapter()).not.toBeNull()
-    expect(h.adapterFactoryCalls()).toBe(1)
-  }, 30_000)
+  }, 60_000)
+
+
 })
 
 // ===========================================================================

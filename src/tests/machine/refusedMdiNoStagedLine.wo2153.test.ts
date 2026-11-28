@@ -197,7 +197,8 @@ const {
 const PROBE: ZProbeConfig = { fastFeed: 600, slowFeed: 60, retract: 2, maxTravel: 10, padThickness: 0 }
 const STARTED = 'staged and started.'
 /** What this line has always printed when it ran (today's main, recorded). */
-const ROW_Z90 = 'MDI G53 G0 Z90: one move in G54, ending at G54 Z 90.00 mm (machine Z 90.00 mm), staged and started.'
+/** Sweep 11-18: a G53 move is stated in machine coordinates first. */
+const ROW_Z90 = 'MDI G53 G0 Z90: one move in machine coordinates, ending at machine Z 90.00 mm (G54 Z 90.00 mm), staged and started.'
 
 function definition(): ControllerDefinition {
   const result = createDefaultControllerDefinition(['X', 'Y', 'Z'])

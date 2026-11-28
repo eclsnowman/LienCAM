@@ -7,11 +7,11 @@ import { Sketcher, sketcherToolStore } from '../../lib/sketch/sketcher'
 import type { SketchDocumentPort, SketcherHost } from '../../lib/sketch/sketcher/ports'
 import type { Sketch } from '../../lib/sketch/types'
 import { camSketchDocumentPort, useCamStore } from '../../store'
-import { SketchToolbox } from '../../components/panels/sketch/SketchToolbox'
+import { SketchToolbox } from '../support/newUiSurfaces'
 
 function sketch(): Sketch {
   return {
-    id: 's', layerId: 'l',
+    id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l',
     entities: [
       { id: 'line', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 4, y: 0 } },
       { id: 'circle', kind: 'circle', construction: false, center: { x: 8, y: 2 }, radius: 2 },
@@ -77,13 +77,13 @@ describe('CAM sketch Arrow-key nudge', () => {
   it('routes I through the real CAM SketchInteraction, guards repeat/typing/modifiers, and closes on exit', () => {
     const { sketcher } = keyboardMount(vi.fn(() => false))
     useCamStore.setState({
+      workspace: 'cam', viewer: { ...useCamStore.getState().viewer, mode: 'sketch' },
       activeSketch: sketch(),
       sketchSelectedIds: ['line'],
     })
     render(createElement(SketchToolbox))
 
-    const measure = screen.getByTestId('cam-sketch-measure')
-    expect(measure.getAttribute('aria-pressed')).toBe('false')
+    expect(sketcherToolStore.getState().measureOpen).toBe(false)
     expect(screen.queryByTestId('sketch-measure-readout')).toBeNull()
 
     act(() => {
@@ -91,7 +91,7 @@ describe('CAM sketch Arrow-key nudge', () => {
         key: 'i', bubbles: true, cancelable: true,
       }))
     })
-    expect(measure.getAttribute('aria-pressed')).toBe('true')
+    expect(sketcherToolStore.getState().measureOpen).toBe(true)
     expect(screen.getByTestId('sketch-measure-readout').textContent).toContain('Line')
 
     // Held-key repeat must not oscillate the utility.
@@ -100,7 +100,7 @@ describe('CAM sketch Arrow-key nudge', () => {
         key: 'i', repeat: true, bubbles: true, cancelable: true,
       }))
     })
-    expect(measure.getAttribute('aria-pressed')).toBe('true')
+    expect(sketcherToolStore.getState().measureOpen).toBe(true)
 
     const input = document.createElement('input')
     document.body.appendChild(input)
@@ -118,12 +118,12 @@ describe('CAM sketch Arrow-key nudge', () => {
         key: 'i', metaKey: true, bubbles: true, cancelable: true,
       }))
     })
-    expect(measure.getAttribute('aria-pressed')).toBe('true')
+    expect(sketcherToolStore.getState().measureOpen).toBe(true)
 
     act(() => {
       sketcher.setDocumentPort(fakePort(vi.fn(() => false)))
     })
-    expect(measure.getAttribute('aria-pressed')).toBe('false')
+    expect(sketcherToolStore.getState().measureOpen).toBe(false)
     expect(screen.queryByTestId('sketch-measure-readout')).toBeNull()
 
     act(() => {
@@ -131,7 +131,7 @@ describe('CAM sketch Arrow-key nudge', () => {
         key: 'i', bubbles: true, cancelable: true,
       }))
     })
-    expect(measure.getAttribute('aria-pressed')).toBe('true')
+    expect(sketcherToolStore.getState().measureOpen).toBe(true)
 
     act(() => { sketcher.suspend() })
     act(() => {
@@ -139,11 +139,11 @@ describe('CAM sketch Arrow-key nudge', () => {
         key: 'i', bubbles: true, cancelable: true,
       }))
     })
-    expect(measure.getAttribute('aria-pressed')).toBe('true')
+    expect(sketcherToolStore.getState().measureOpen).toBe(true)
     act(() => { sketcher.resume() })
 
     act(() => { sketcher.exit() })
-    expect(measure.getAttribute('aria-pressed')).toBe('false')
+    expect(sketcherToolStore.getState().measureOpen).toBe(false)
     expect(screen.queryByTestId('sketch-measure-readout')).toBeNull()
     sketcher.dispose()
   })

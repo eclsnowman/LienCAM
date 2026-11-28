@@ -249,6 +249,17 @@ const ROUND_TOUCHES: ReadonlyArray<{
   { key: 'yPositive', axis: 'Y', direction: '+' },
 ]
 
+/** P4-MACHINE-OBS (Architect 11-18): the face or wall a round touch meets, in
+ *  the Probing screen's own words (probeScene faceName), never the internal
+ *  key. Moving X- meets a boss's RIGHT face and a bore's LEFT wall. */
+function roundTouchFace(spec: { axis: WorkProbeAxis; direction: WorkProbeDirection }, inside: boolean): string {
+  const side = spec.axis === 'X'
+    ? (spec.direction === '+') === inside ? 'right' : 'left'
+    : (spec.direction === '+') === inside ? 'back' : 'front'
+  return `${side} ${inside ? 'wall' : 'face'}`
+}
+
+
 function round4(value: number): number {
   return Number(value.toFixed(4))
 }
@@ -503,7 +514,7 @@ function bossPlanFromTop(
   const steps: ProbeCycleStep[] = ROUND_TOUCHES.map((spec) => ({
     ...touch(
       spec.key,
-      `Probe ${spec.key}`,
+      `Probe ${roundTouchFace(spec, false)}`,
       spec.axis,
       spec.direction,
       searchTravel,
@@ -616,8 +627,8 @@ function roundPlan(input: PlanFeatureProbeCycleInput, searchTravel: number): Pro
     // approach or search limit. Seek from the starting line, then return
     // away from that contact on its axis; WO-2517 guards those returns too.
     for (const spec of ROUND_TOUCHES) {
-      steps.push(touch(spec.key, `Probe ${spec.key}`, spec.axis, spec.direction, internalSearchMm(input, spec.axis, spec.direction), center))
-      steps.push(position(`Return toward start after ${spec.key}`, center, [spec.axis]))
+      steps.push(touch(spec.key, `Probe ${roundTouchFace(spec, true)}`, spec.axis, spec.direction, internalSearchMm(input, spec.axis, spec.direction), center))
+      steps.push(position(`Return toward start after the ${roundTouchFace(spec, true)}`, center, [spec.axis]))
     }
   } else {
     for (let index = 0; index < ROUND_TOUCHES.length; index++) {
@@ -644,11 +655,11 @@ function roundPlan(input: PlanFeatureProbeCycleInput, searchTravel: number): Pro
           tipRadiusMm,
           config.surfaceClearance,
         )
-        steps.push(position(`Lift clear after ${previous.key}`, { ...previousApproach, z: crossOverZ }, ['Z']))
-        steps.push(position(`Cross above boss to ${spec.key}`, { ...approach, z: crossOverZ }))
-        steps.push(position(`Lower outside ${spec.key}`, approach, ['Z']))
+        steps.push(position(`Lift clear after the ${roundTouchFace(previous, false)}`, { ...previousApproach, z: crossOverZ }, ['Z']))
+        steps.push(position(`Cross above boss to the ${roundTouchFace(spec, false)}`, { ...approach, z: crossOverZ }))
+        steps.push(position(`Lower outside the ${roundTouchFace(spec, false)}`, approach, ['Z']))
       }
-      steps.push(touch(spec.key, `Probe ${spec.key}`, spec.axis, spec.direction, searchTravel, approach))
+      steps.push(touch(spec.key, `Probe ${roundTouchFace(spec, false)}`, spec.axis, spec.direction, searchTravel, approach))
     }
     const last = ROUND_TOUCHES.at(-1)!
     const lastApproach = roundApproach(

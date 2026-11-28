@@ -1,3 +1,4 @@
+import { machineHomeConvention, machineTravel } from '../../types'
 // @vitest-environment jsdom
 
 import { act } from 'react'
@@ -224,7 +225,7 @@ describe('WO-1144 switch and datum authority', () => {
       { diameter: 40, topZ: 15 },
       {
         start: { x: 100, y: 100, z: 20 },
-        envelope: deriveMachineEnvelopeFromConvention(machine.homeConvention!, machine.travel),
+        envelope: deriveMachineEnvelopeFromConvention(machineHomeConvention(machine)!, machineTravel(machine)),
         probe,
         tipRadiusMm: 1.5,
         activeWcs: 'G54',

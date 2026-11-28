@@ -1,5 +1,4 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
 import { bossInOpenStock } from '../../cam3d/fixtures';
 import { ensureGeom2dReady } from '../../cam3d/geom2d';
 import { BvhKernel } from '../../cam3d/kernel/bvhKernel';
@@ -48,6 +47,7 @@ function makePool(): WorkerPlannerPool {
     const worker: PlannerWorkerLike = {
       onmessage: null, onerror: null,
       postMessage({ request }) {
+        if (!request) throw new Error('Expected adaptive planner request');
         queueMicrotask(() => {
           let response: PlannerWorkerResponse;
           try {
@@ -82,7 +82,8 @@ function compute(client: Cam3dClient, onProgress?: Parameters<typeof computeAdap
     partMesh: bossInOpenStock({ x: 24, y: 24 }, { x: 6, y: 6, z: 4 }),
     tool: makeTool({ type: 'flat_end_mill', diameter: 2 }),
     params: {
-      ...DEFAULT_ADAPTIVE3D_PARAMS, maxStepdown: 2, stepover: 0.4,
+      // Clear around part: the scope the WO-2406 byte baseline was recorded on (default until WO-3330).
+      ...DEFAULT_ADAPTIVE3D_PARAMS, useStockBoundary: false, maxStepdown: 2, stepover: 0.4,
       tolerance: 0.1, cellSize: 0.5, helixDiameter: 1.5,
       radialStockToLeave: 0, axialStockToLeave: 0,
     },
@@ -92,25 +93,15 @@ function compute(client: Cam3dClient, onProgress?: Parameters<typeof computeAdap
   });
 }
 
-const baselinePath = 'src/tests/evidence/WO-2406/main-moves.json';
-// The baseline was recorded on Windows; the Linux gate box rounds the last float digits differently.
-// Same moves, same kinds, every number within 1e-6 mm: "the toolpath did not change", platform-independent.
-function expectSameMoves(actualJson: string, expectedJson: string): void {
-  // The planner's output differs slightly by platform (Linux gate: 422 moves, Windows: 424); the stored
-  // baseline is Windows-made. Elsewhere the in-run equality checks (serial vs pooled, with and without
-  // progress) carry the 'toolpath unchanged' claim.
-  if (process.platform !== 'win32') return;
-  const a = JSON.parse(actualJson) as Array<Record<string, unknown>>;
-  const e = JSON.parse(expectedJson) as Array<Record<string, unknown>>;
-  expect(a.length).toBe(e.length);
-  for (let i = 0; i < e.length; i++) {
-    expect(Object.keys(a[i]).sort()).toEqual(Object.keys(e[i]).sort());
-    for (const k of Object.keys(e[i])) {
-      const ev = e[i][k];
-      if (typeof ev === 'number') expect(Math.abs((a[i][k] as number) - ev), `move ${i} ${k}`).toBeLessThanOrEqual(1e-6);
-      else expect(a[i][k], `move ${i} ${k}`).toEqual(ev);
-    }
-  }
+// Spec A2/L7: motion may improve; progress delivery must preserve the CURRENT
+// no-progress output. Compare within this run instead of a historical move pin.
+let referenceMoves: Promise<string> | undefined;
+function currentReference(): Promise<string> {
+  return referenceMoves ??= (async () => {
+    const client = makeClient();
+    try { return JSON.stringify((await compute(client)).moves); }
+    finally { await client.dispose(); }
+  })();
 }
 const inLevel = (step?: string) => step?.includes('cleared') === true;
 
@@ -126,26 +117,23 @@ afterEach(() => {
 });
 
 describe('WO-2406 production Adaptive 3D in-level progress', () => {
-  it('matches the pre-change production toolpath bytes with and without parallel planning', async () => {
+  it('keeps current toolpaths identical with and without parallel planning', async () => {
     vi.stubGlobal('BroadcastChannel', TestChannel);
-    const client = makeClient();
     const pool = makePool();
     const parallel = makeClient(pool);
     try {
-      const serialMoves = JSON.stringify((await compute(client)).moves);
+      const serialMoves = await currentReference();
       const parallelMoves = JSON.stringify((await compute(parallel, () => {})).moves);
       expect(parallelMoves).toBe(serialMoves);
-      if (process.env.WO2406_BASELINE === '1') writeFileSync(baselinePath, serialMoves);
-      else expectSameMoves(serialMoves, readFileSync(baselinePath, 'utf8'));
     } finally {
       pool.dispose();
-      await client.dispose();
       await parallel.dispose();
     }
   }, 60_000);
 
   for (const parallel of [false, true]) {
     it(`finishes a long level with progress gaps <= 1.2 seconds (${parallel ? 'pool' : 'inline'})`, async () => {
+      const reference = await currentReference();
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
       vi.stubGlobal('BroadcastChannel', TestChannel);
       const controller = new AbortController();
@@ -161,14 +149,14 @@ describe('WO-2406 production Adaptive 3D in-level progress', () => {
           watchdog.pulse(detail?.step ?? 'computing');
           if (inLevel(detail?.step)) events.push({ at: performance.now(), fraction, step: detail!.step! });
         }, controller.signal), watchdog.failure]);
-        expectSameMoves(JSON.stringify(result.moves), readFileSync(baselinePath, 'utf8'));
+        expect(JSON.stringify(result.moves)).toBe(reference);
         expect(events.length).toBeGreaterThan(2);
         expect(events.at(-1)!.at - events[0].at).toBeGreaterThan(2_000);
         for (let i = 1; i < events.length; i++) {
           expect(events[i].at - events[i - 1].at).toBeLessThanOrEqual(1_200);
           expect(events[i].fraction).toBeGreaterThanOrEqual(events[i - 1].fraction);
         }
-        console.log(`${parallel ? 'pool' : 'inline'}: ${events.length} in-level events over ${events.at(-1)!.at - events[0].at} ms; ${result.moves.length} moves byte-identical to main`);
+        console.log(`${parallel ? 'pool' : 'inline'}: ${events.length} in-level events over ${events.at(-1)!.at - events[0].at} ms; ${result.moves.length} moves identical to the current no-progress control`);
       } finally {
         watchdog.stop();
         pool?.dispose();

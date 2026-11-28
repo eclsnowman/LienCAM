@@ -55,9 +55,14 @@ const words: Translation<'cam-operations-new-operation'> = {
   },
   DisplayModeControl: {
     Display_mode: 'Mode d’affichage', Display_Mode: 'Mode d’affichage', Shaded_with_edges: 'Ombré avec arêtes', Shaded_no_edges: 'Ombré sans arêtes',
-    Unshaded_wireframe: 'Filaire sans ombrage', Translucent: 'Translucide', Grid_spacing: 'Espacement de la grille', Grid_spacing_tooltip: 'Espacement de la grille ({{p1}})',
+    Unshaded_wireframe: 'Filaire sans ombrage', Translucent: 'Translucide', Rendered: 'Rendu', Grid_spacing: 'Espacement de la grille', Grid_spacing_tooltip: 'Espacement de la grille ({{p1}})',
     Height_planes: 'Plans de hauteur', Clearance: 'Dégagement', Retract: 'Retrait', Feed_Height: 'Hauteur d’avance', Top_of_Stock: 'Dessus du brut', Bottom_of_Cut: 'Fond de coupe',
     Section_view: 'Vue en coupe', Axis: 'Axe', Flip_side: 'Inverser le côté', Drag_plane: 'Déplacer le plan', Clear: 'Effacer',
+    needsHeightPlanes: 'Activez d’abord Plans de hauteur.', needsSectionView: 'Activez d’abord Vue en coupe.',
+  },
+  ViewportOverlay: {
+    Link: "Liaison (sans coupe)",
+    Dismiss_hint: 'Masquer l’astuce'
   },
   ViewportToolbar: {
     Toggle_stock: 'Afficher ou masquer le brut', Toggle_geometry: 'Afficher ou masquer la géométrie', Toggle_grid: 'Afficher ou masquer la grille', Toggle_WCS: 'Afficher ou masquer le WCS',

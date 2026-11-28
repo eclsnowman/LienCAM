@@ -149,7 +149,14 @@ describe('WO-1680: a definition with three macros', () => {
   })
 
   it('a: its two lines, in order, and nothing else', async () => {
-    renderPanel()
+    const view = render(<MacroPanel onOpenActions={() => {}} rpm={10000} />)
+    // A displayed prop can refresh the panel while its live buttons are disabled.
+    // Returning to Idle must restore React click delivery as well as DOM availability.
+    act(() => useMachineControl.setState(s => ({ machineState: 'run', job: { ...s.job, phase: 'streaming' } })))
+    view.rerender(<MacroPanel onOpenActions={() => {}} rpm={10001} />)
+    expect((screen.getByTestId('control-user-macro-a') as HTMLButtonElement).disabled).toBe(true)
+    act(() => useMachineControl.setState(s => ({ machineState: 'idle', job: { ...s.job, phase: 'ready' } })))
+    expect((screen.getByTestId('control-user-macro-a') as HTMLButtonElement).disabled).toBe(false)
     await press('a')
     await advance(3000)
     expect(sent).toEqual(['M8', 'M9'])
@@ -260,6 +267,11 @@ describe('WO-1680: a definition with zero macros', () => {
     await connect(undefined)
     renderPanel()
     expect(screen.queryByTestId('control-user-macro-grid')).toBeNull()
-    expect(screen.getByTestId('control-macros-empty').textContent).toBe('Add macros (vacuum, dust boot, lights...)')
+    // UI-DESIGN-RULES 6.1 row 4 (owner 11-18): the Macros heading is the button to the macro
+    // editor, so the body's "Add macros" button is gone; the heading opens the editor.
+    expect(screen.queryByTestId('control-macros-empty')).toBeNull()
+    const heading = screen.getByTestId('control-macros-edit')
+    expect(heading.closest('.ui2-heading-button')).toBeTruthy()
+    expect(heading.textContent).toBe('Macros')
   })
 })

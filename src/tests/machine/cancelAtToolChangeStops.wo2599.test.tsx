@@ -172,6 +172,8 @@ describe('WO-2599 Stop at a program hold', () => {
     })
     await advance(300)
     await action(async () => expect(await executeOperatorCycleStart()).toBe(true))
+    // Owner 2026-11-19: DRO presentation precedes continuous status furniture.
+    await advance(40)
     expect(screen.getByTestId('machine-status-chip').getAttribute('data-state')).toBe('running')
     await until(() => /stopped at the M0 on line 4/.test(consoleText()) && getMachineController().machineState() === 'idle')
     await advance(300)
@@ -207,10 +209,17 @@ describe('WO-2599 Stop at a program hold', () => {
     await action(() => fireEvent.click(screen.getByTestId('control-runfrom-toolask-now')))
     await advance(1000)
     expect(useMachineControl.getState().armedFromLine).toBe(3)
-    expect(screen.getByText(/Run from line 3 - the machine will first/)).toBeTruthy()
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(/^Run from line 3\b/)
     await action(async () => expect(await executeOperatorCycleStart()).toBe(true))
-    await until(() => getMachineController().machineState() === 'hold')
-    expect(at().x).toBeCloseTo(10)
+    if (stop === 'M0') {
+      await until(() => getMachineController().machineState() === 'hold')
+      expect(at().x).toBeCloseTo(10)
+    } else {
+      // The automatic M6 parks at the setter; its controller Hold before
+      // that park is transient. Await the same persistent card as above.
+      await until(() => useMachineControl.getState().toolChange?.step === 'awaiting-swap')
+      expect(useMachineControl.getState().toolChange).toMatchObject({ tool: 1, resumeLine: 6 })
+    }
     expect(consoleText()).not.toMatch(/refused/)
   })
 
@@ -236,7 +245,8 @@ describe('WO-2599 Stop at a program hold', () => {
     await advance(1000)
     expect(useMachineControl.getState().job.phase).toBe('ready')
     expect.soft(screen.getByTestId('control-progress-text').textContent).toBe(fresh)
-    expect.soft(screen.getByTestId('control-progress-fill').style.width).toBe('0%')
+    // Owner 2026-11-17 (P4): progress changes its transform without relayout.
+    expect.soft(screen.getByTestId('control-progress-fill').style.transform).toBe('scaleX(0)')
     const from = screen.getByTestId('control-runfrom-input')
     await action(() => fireEvent.change(from, { target: { value: '3' } }))
     await action(() => fireEvent.click(screen.getByTestId('control-runfrom-plan')))
@@ -245,9 +255,14 @@ describe('WO-2599 Stop at a program hold', () => {
     await action(() => fireEvent.click(screen.getByTestId('control-runfrom-toolask-now')))
     await advance(1000)
     expect(useMachineControl.getState().armedFromLine).toBe(3)
-    expect(screen.getByText(/Run from line 3 - the machine will first/)).toBeTruthy()
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(/^Run from line 3\b/)
     await action(async () => expect(await executeOperatorCycleStart()).toBe(true))
     await until(() => at().x > 9.9 && getMachineController().machineState() === 'idle' && programPartsTransportState()?.held === true)
     expect(consoleText()).not.toMatch(/refused/)
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

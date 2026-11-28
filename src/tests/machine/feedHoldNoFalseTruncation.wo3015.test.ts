@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest'
 import type { MachineVec3 } from '../../lib/machine/types'
 
 const CSC = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
-const DRIVER = resolve('src/tests/evidence/WO-3015/bridge-cases.mjs')
+const DRIVER = resolve('src/tests/fixtures/WO-3015/bridge-cases.mjs')
 const canBuild = process.platform === 'win32' && existsSync(CSC)
 
 const TRUNCATED_LINE = '[bridge] THE MOVE WAS TRUNCATED AND IT REPORTED SUCCESS. a jog of 10 mm on Z at {feed} mm/min asked for 10 mm '

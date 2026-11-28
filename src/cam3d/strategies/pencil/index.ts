@@ -1,3 +1,9 @@
+import { surfaceRingMask } from '../../../lib/native/surfaceContours';
+import { protectFinishPasses } from '../protectFinishPasses';
+import { dropCoveredShortPasses } from './coveredShortPasses';
+import { FINISH_FIT_SHARE, fitFinishFeedRuns } from '../../rough/smoothPath';
+import { classifyProbedDrops, probeSeedBelow } from '../../kernel/dropClassify';
+import type { RasterLinkContext } from '../../../lib/cam/operationManifest';
 // Pencil cleanup: find ridges in the excess lift caused by simultaneous
 // cutter contact on both sides of a concave corner, thin them, then exact-drop
 // the resulting corner curves before passing them to the shared linker.
@@ -6,11 +12,13 @@ import type { CutterSpec, GeometryKernel, MeshHandle } from '../../kernel/types'
 import type { Ring } from '../../geom2d';
 import { validateRings } from '../../geom2d/rings';
 import type { ToolpathIR } from '../../ir/types';
-import { buildLinkedPath, type PathBuildHeights } from '../../pathbuild';
+import { linkFinishPasses, type PathBuildHeights } from '../../pathbuild';
+import { AREA_READ_SPREAD, linkRuntime, resample, sequentialEngagement } from '../../../lib/cam/operationManifest';
 
 export type PencilDirection = 'climb' | 'conventional';
 
 export interface PencilFinishInput {
+  linking?: RasterLinkContext;
   mesh: MeshHandle;
   cutter: CutterSpec;
   tolerance: number;
@@ -42,24 +50,6 @@ function cutterIdOf(spec: CutterSpec): string {
   return spec.kind === 'bull' ? `bull-d${spec.diameter}-cr${spec.cornerRadius}` : `ball-d${spec.diameter}`;
 }
 
-function pointInRegion(x: number, y: number, rings: readonly Ring[]): boolean {
-  let winding = 0;
-  for (const ring of rings) {
-    const count = ring.length / 2;
-    for (let i = 0, j = count - 1; i < count; j = i++) {
-      const ax = ring[2 * j], ay = ring[2 * j + 1];
-      const bx = ring[2 * i], by = ring[2 * i + 1];
-      const cross = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
-      if (Math.abs(cross) <= EPS && x >= Math.min(ax, bx) - EPS && x <= Math.max(ax, bx) + EPS &&
-          y >= Math.min(ay, by) - EPS && y <= Math.max(ay, by) + EPS) return true;
-      if (ay <= y) {
-        if (by > y && cross > 0) winding++;
-      } else if (by <= y && cross < 0) winding--;
-    }
-  }
-  return winding !== 0;
-}
-
 function boundsOf(input: PencilFinishInput): { rings: readonly Ring[]; minX: number; minY: number; maxX: number; maxY: number } {
   let rings: readonly Ring[];
   if (input.boundary) {
@@ -81,31 +71,60 @@ function boundsOf(input: PencilFinishInput): { rings: readonly Ring[]; minX: num
 /** Zhang-Suen thinning preserves the positive band's component and branch
  * topology. Its geometric midline is only a tracing scaffold; it is snapped
  * to the cutter-location minimum below before becoming a toolpath. */
-function thinBandForTopology(source: Uint8Array, nx: number, ny: number): Uint8Array {
+/** Exported for the S8 equivalence test only. */
+export function thinBandForTopology(source: Uint8Array, nx: number, ny: number): Uint8Array {
   const out = source.slice();
-  const remove: number[] = [];
-  const p = (x: number, y: number): number => out[y * nx + x];
+  // WO-6: only band cells can ever be removed. S8: a cell's verdict reads
+  // only its 8 neighbours, and each phase decides every removal from the
+  // state at its start. So once a phase has looked at every live cell, the
+  // next run of that phase only needs the live neighbours of cells removed
+  // since (in the last two phase runs): every other cell sees the same
+  // neighbourhood and gets the same verdict. Same removals, same result.
+  const all: number[] = [];
+  for (let i = 0; i < out.length; i++) if (out[i]) all.push(i);
+  const seen = new Uint32Array(out.length);
+  let stamp = 0;
+  let removedLast: number[] = [], removedBefore: number[] = [];
+  let runs = 0;
+  const candidates = (): number[] => {
+    if (runs < 2) return all;
+    stamp++;
+    const next: number[] = [];
+    for (const removed of [removedBefore, removedLast]) for (const r of removed) {
+      for (let dy = -nx; dy <= nx; dy += nx) for (let dx = -1; dx <= 1; dx++) {
+        const j = r + dy + dx;
+        if (j < 0 || j >= out.length || !out[j] || seen[j] === stamp) continue;
+        seen[j] = stamp;
+        next.push(j);
+      }
+    }
+    return next;
+  };
   let changed = true;
   while (changed) {
     changed = false;
     for (let phase = 0; phase < 2; phase++) {
-      remove.length = 0;
-      for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
-        const i = y * nx + x;
+      const remove: number[] = [];
+      for (const i of candidates()) {
         if (!out[i]) continue;
-        const q = [p(x, y - 1), p(x + 1, y - 1), p(x + 1, y), p(x + 1, y + 1),
-          p(x, y + 1), p(x - 1, y + 1), p(x - 1, y), p(x - 1, y - 1)];
-        const count = q.reduce((sum, value) => sum + value, 0);
+        const x = i % nx, y = (i - x) / nx;
+        if (x < 1 || y < 1 || x >= nx - 1 || y >= ny - 1) continue;
+        const q0 = out[i - nx], q1 = out[i - nx + 1], q2 = out[i + 1], q3 = out[i + nx + 1];
+        const q4 = out[i + nx], q5 = out[i + nx - 1], q6 = out[i - 1], q7 = out[i - nx - 1];
+        const count = q0 + q1 + q2 + q3 + q4 + q5 + q6 + q7;
         if (count < 2 || count > 6) continue;
-        let transitions = 0;
-        for (let k = 0; k < 8; k++) if (!q[k] && q[(k + 1) % 8]) transitions++;
+        const transitions = (!q0 && q1 ? 1 : 0) + (!q1 && q2 ? 1 : 0) + (!q2 && q3 ? 1 : 0) + (!q3 && q4 ? 1 : 0)
+          + (!q4 && q5 ? 1 : 0) + (!q5 && q6 ? 1 : 0) + (!q6 && q7 ? 1 : 0) + (!q7 && q0 ? 1 : 0);
         if (transitions !== 1) continue;
-        const a = phase === 0 ? q[0] * q[2] * q[4] : q[0] * q[2] * q[6];
-        const b = phase === 0 ? q[2] * q[4] * q[6] : q[0] * q[4] * q[6];
+        const a = phase === 0 ? q0 * q2 * q4 : q0 * q2 * q6;
+        const b = phase === 0 ? q2 * q4 * q6 : q0 * q4 * q6;
         if (a === 0 && b === 0) remove.push(i);
       }
-      if (remove.length > 0) changed = true;
       for (const i of remove) out[i] = 0;
+      if (remove.length > 0) changed = true;
+      removedBefore = removedLast;
+      removedLast = remove;
+      runs++;
     }
   }
   return out;
@@ -117,97 +136,74 @@ function adjacent(index: number, field: Uint8Array, nx: number, ny: number, allo
     const xx = x + NEIGHBORS[n], yy = y + NEIGHBORS[n + 1];
     if (xx < 0 || yy < 0 || xx >= nx || yy >= ny) continue;
     const j = yy * nx + xx;
+    // T5: a diagonal across an existing orthogonal connection is a shortcut,
+    // not a ridge branch. Keeping it makes DFS cut a closed corner both ways.
+    if (xx !== x && yy !== y && (field[y * nx + xx] || field[yy * nx + x])) continue;
     if (field[j] && (allowed === undefined || allowed.has(j))) result.push(j);
   }
   return result.sort((a, b) => a - b);
 }
 
-function componentWalk(component: readonly number[], skeleton: Uint8Array, nx: number, ny: number): number[] {
-  const set = new Set(component);
-  const endpoints = component.filter(index => adjacent(index, skeleton, nx, ny, set).length === 1).sort((a, b) => a - b);
-  // NOT `Math.min(...component)` (WO-1806). A closed ridge loop has no
-  // endpoint, so that spread passed EVERY cell of the component as a call
-  // argument, and the component is as large as the grid allows. It was not
-  // the measured cause of the September 20 overflow (the failing step spread
-  // only 5644 arguments) but its width has no bound, so it does not get to
-  // stay. Same value, no stack cost.
-  let smallest = component[0];
-  for (const index of component) if (index < smallest) smallest = index;
-  const start = endpoints[0] ?? smallest;
-  if (component.every(index => adjacent(index, skeleton, nx, ny, set).length <= 2)) {
-    const walk: number[] = [start];
-    let previous = -1, current = start;
+/**
+ * P1-17 (DI4): THE SKELETON IS CUT EDGE BY EDGE, NEVER AS ONE DEPTH-FIRST WALK.
+ *
+ * A branching ridge used to become one polyline: a depth-first walk that went out along every branch and
+ * came back along it. The way back cut the same corner the other way, so half of every branch was
+ * conventional whatever the operator chose, and the whole walk was oriented by one sum over both ways
+ * (finishMirrorAB.c3: climb on 47% of matched length). Now each edge of the skeleton graph (a chain of
+ * cells between two nodes, a node being an end or a junction) is its own pass, oriented below by its own
+ * wall side. The shared linker joins the edges; it decides where to stay down and where to lift.
+ */
+export function skeletonEdges(skeleton: Uint8Array, nx: number, ny: number): number[][] {
+  const degree = (index: number): number => adjacent(index, skeleton, nx, ny).length;
+  const usedStep = new Set<string>();
+  const stepKey = (a: number, b: number): string => (a < b ? `${a},${b}` : `${b},${a}`);
+  const edges: number[][] = [];
+  const isNode = (index: number): boolean => degree(index) !== 2;
+  const follow = (start: number, first: number): number[] => {
+    const chain = [start];
+    let previous = start, current = first;
+    usedStep.add(stepKey(start, first));
     while (true) {
-      const next = adjacent(current, skeleton, nx, ny, set).find(index => index !== previous && !walk.includes(index));
+      chain.push(current);
+      if (isNode(current) || current === start) break;
+      const next = adjacent(current, skeleton, nx, ny).find(j => j !== previous && !usedStep.has(stepKey(current, j)));
       if (next === undefined) break;
-      previous = current; current = next; walk.push(current);
+      usedStep.add(stepKey(current, next));
+      previous = current; current = next;
     }
-    return walk;
-  }
-  /**
-   * A BRANCHING RIDGE IS WALKED ON THE HEAP, NEVER ON THE CALL STACK (WO-1806).
-   *
-   * This walk used to recurse: `visit(next)` once per unvisited neighbour.
-   * Its depth is the length of the DFS path through the component, not the
-   * length of the final toolpath, so one ordinary corner ridge nested it
-   * thousands of frames deep. Measured on the `engagement-pocket-rest-pencil`
-   * benchmark chain, step `pencil-2-ball`: a single branching component of
-   * 5644 cells reached 5642 nested frames. That is close enough to V8's
-   * default ~1 MB stack that the SAME source on the SAME box both survived it
-   * and died on it in different runs, and on the ARM64 build box it died every
-   * time -- which is what `--stack-size=2500` was quietly hiding. Grid cells
-   * scale as (part extent / tolerance)^2, so a finer tolerance or a bigger
-   * part walks deeper: there is no depth this could have been tuned to.
-   *
-   * The emission order is the recursion's, exactly: push a cell on arrival,
-   * and push the parent again each time a child subtree finishes. Popping a
-   * frame here IS that child returning, so the re-push happens in the same
-   * place. Neighbours are read once on arrival and each is tested for
-   * membership at the moment it is consumed, as the `for`/`if` pair did.
-   */
-  const visited = new Set<number>(), walk: number[] = [];
-  const pending: Array<{ index: number; neighbors: number[]; cursor: number }> = [];
-  const arrive = (index: number): void => {
-    visited.add(index); walk.push(index);
-    pending.push({ index, neighbors: adjacent(index, skeleton, nx, ny, set), cursor: 0 });
+    return chain;
   };
-  arrive(start);
-  while (pending.length > 0) {
-    const frame = pending[pending.length - 1];
-    if (frame.cursor >= frame.neighbors.length) {
-      pending.pop();
-      if (pending.length > 0) walk.push(pending[pending.length - 1].index);
-      continue;
+  for (let index = 0; index < skeleton.length; index++) {
+    if (!skeleton[index] || !isNode(index)) continue;
+    for (const j of adjacent(index, skeleton, nx, ny)) {
+      if (usedStep.has(stepKey(index, j))) continue;
+      edges.push(follow(index, j));
     }
-    const next = frame.neighbors[frame.cursor++];
-    if (!visited.has(next)) arrive(next);
   }
-  return walk;
+  // Closed loops with no node left over.
+  for (let index = 0; index < skeleton.length; index++) {
+    if (!skeleton[index]) continue;
+    for (const j of adjacent(index, skeleton, nx, ny)) {
+      if (usedStep.has(stepKey(index, j))) continue;
+      edges.push(follow(index, j));
+    }
+  }
+  return edges;
 }
 
 function traceSkeleton(skeleton: Uint8Array, nx: number, ny: number, minX: number, minY: number, dx: number, dy: number): Float64Array[] {
-  const seen = new Uint8Array(skeleton.length), paths: Float64Array[] = [];
-  for (let seed = 0; seed < skeleton.length; seed++) {
-    if (!skeleton[seed] || seen[seed]) continue;
-    const component: number[] = [], pending = [seed]; seen[seed] = 1;
-    while (pending.length) {
-      const index = pending.pop()!; component.push(index);
-      for (const j of adjacent(index, skeleton, nx, ny)) if (!seen[j]) { seen[j] = 1; pending.push(j); }
-    }
-    if (component.length < 2) {
-      console.warn(`[pencil3d] unresolved one-cell corner ridge at grid index ${seed}`);
-      continue;
-    }
+  const paths: Float64Array[] = [];
+  for (const edge of skeletonEdges(skeleton, nx, ny)) {
     const xyz: number[] = [];
-    for (const index of componentWalk(component, skeleton, nx, ny)) {
-      xyz.push(minX + (index % nx) * dx, minY + Math.floor(index / nx) * dy, 0);
-    }
+    for (const index of edge) xyz.push(minX + (index % nx) * dx, minY + Math.floor(index / nx) * dy, 0);
     paths.push(new Float64Array(xyz));
   }
   return paths;
 }
 
-function snapToCutterLocationMinimum(
+/** Exported for the #16 retrace test only. */
+export function snapToCutterLocationMinimum(
   path: Float64Array,
   band: Uint8Array,
   skeleton: Uint8Array,
@@ -266,8 +262,13 @@ function snapToCutterLocationMinimum(
     return [Math.cos(angle), Math.sin(angle)];
   };
 
+  // #16: scaffold cells the walk has already passed through (a branching ridge's walk returns to its parent).
+  const walked = new Set<string>();
   for (let i = 0; i < pointCount; i++) {
     const x = path[i * 3], y = path[i * 3 + 1];
+    const cell = `${Math.round((x - minX) / dx)},${Math.round((y - minY) / dy)}`;
+    const forward = !walked.has(cell);
+    walked.add(cell);
     const previous = distinctPoint(i - 1, -1, x, y);
     const next = distinctPoint(i + 1, 1, x, y);
     const localTangent = skeletonTangent(x, y);
@@ -325,11 +326,279 @@ function snapToCutterLocationMinimum(
         if (visit(sign * k * sampleStep) === 'outside') break;
       }
     }
-    if (result.length < 3 || Math.hypot(bestX - result[result.length - 3], bestY - result[result.length - 2]) > EPS) {
+    // #16 (11-19): each scaffold point snaps on its own normal, and along a corner whose cutter-location floor is
+    // flat (bores, boss feet) the exact-height tie goes to whichever trough cell is nearest that point, so two
+    // neighbouring scaffold points can land on the trough in reverse order: the trace steps back and forth on
+    // one cell (P -> Q -> P -> Q; 28 such retraces on Plate-NEMA17). While the walk moves forward, a snap that
+    // returns to the point before last drops the excursion instead. Where the walk itself goes back (a
+    // branching ridge returning to its parent) the return is real and stays: dropping it there removed whole
+    // branches on the medallion (3,099 returns; rest 104 -> 135 mm3).
+    const n = result.length;
+    if (forward && n >= 6 && Math.hypot(bestX - result[n - 6], bestY - result[n - 5]) <= EPS) {
+      result.length = n - 3;
+    } else if (n < 3 || Math.hypot(bestX - result[n - 3], bestY - result[n - 2]) > EPS) {
       result.push(bestX, bestY, 0);
     }
   }
   return new Float64Array(result);
+}
+
+/**
+ * P1-17: neighbouring scaffold points can snap past each other on a trough (P, Q, then back between
+ * them): the trace turns back on itself for a cell or two. Cut climb, that step back is a conventional
+ * cut. A point where the trace turns back (more than 120 degrees) within `spikeMm` is dropped.
+ */
+export function dropSnapSpikes(path: Float64Array, spikeMm: number): Float64Array {
+  const pts: number[] = Array.from(path);
+  let changed = true;
+  while (changed && pts.length >= 9) {
+    changed = false;
+    for (let i = 3; i + 3 < pts.length; i += 3) {
+      const ux = pts[i] - pts[i - 3], uy = pts[i + 1] - pts[i - 2];
+      const vx = pts[i + 3] - pts[i], vy = pts[i + 4] - pts[i + 1];
+      const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+      if (lu <= EPS || lv <= EPS) { pts.splice(i, 3); changed = true; break; }
+      if (Math.min(lu, lv) <= spikeMm && (ux * vx + uy * vy) / (lu * lv) < -0.5) { pts.splice(i, 3); changed = true; break; }
+    }
+  }
+  return new Float64Array(pts);
+}
+
+/**
+ * P1-17: a snapped edge that jumps further than a few cells between neighbouring scaffold points has left
+ * its trough (a junction, where the scaffold's tangent says nothing about the corner). The jump is not a
+ * corner; the edge is split there and each side stands on its own.
+ */
+export function splitSnapJumps(path: Float64Array, maxStep: number): Float64Array[] {
+  const pieces: Float64Array[] = [];
+  let start = 0;
+  for (let i = 3; i <= path.length; i += 3) {
+    const end = i === path.length || Math.hypot(path[i] - path[i - 3], path[i + 1] - path[i - 2]) > maxStep;
+    if (!end) continue;
+    if (i - start >= 6) pieces.push(path.slice(start, i));
+    start = i;
+  }
+  return pieces;
+}
+
+/**
+ * P1 (tray lifts after #1701): a Pencil pass that ends a few millimetres from the next one rides
+ * the finished surface to it at cutting feed instead of lifting: the cutter-location surface (the
+ * same exact drop every pass sample is), sampled at the pass spacing. Where that surface steps
+ * (a wall: the ball's centre jumps up or down at a cutter radius from it) the ride goes straight
+ * up before it, or straight down after it, never across the step's chord. Every segment is then
+ * proved at its midpoint (the drop there is not above the ride) and held to the load the passes it
+ * joins take (`bite`, on the stock as cut so far). A ride that fails either proof, misses the
+ * model or goes below the finish depth is not taken: the shared linker links the passes as before.
+ * Of the passes within reach, the nearest few are tried, nearest first.
+ */
+export interface CornerRide {
+  /** Longest gap (XY) a ride may close. */
+  reachMm: number
+  /** Most the ride may sit below the surface between proof samples. */
+  proofMm: number
+  /** How far above the surface the ride's own samples sit (the finish fit may cut a chord into it by this much). */
+  clearMm: number
+  /** True when the ride (start, moves, end) takes no more stock than the two passes it joins
+   *  (indices into the passes chained); omitted = not read. */
+  bite?: (xyz: Float64Array, from: number, to: number) => boolean
+  /** Told each pass (with its index) and each ride (index -1) in cutting order, so `bite` reads the stock as cut. */
+  cut?: (xyz: Float64Array, pass: number) => void
+  /** P1-64: how far the lead onto pass `to` rises above it, when the pass's first cuts are heavy; omitted or 0 = no lead. */
+  leadRiseMm?: (to: number) => number
+}
+
+const RIDE_STEEP = 1;
+const RIDE_REACH_DIAMETERS = 4;
+const RIDE_TRIES = 4;
+/** P1-64: the lead comes down onto the pass at this angle (the shared entry ramp's is 10). */
+const LEAD_ANGLE_DEG = 5;
+/** P1-64: the lead stays this far into the stock the earlier operations left, so it is never an air move. */
+const LEAD_CONTACT_MM = 0.1;
+/** P1-64: a lead lower than this eases nothing. */
+const LEAD_MIN_RISE_MM = 0.2;
+
+/**
+ * P1-64: a ride arrives at the next pass's start at full depth, where the shared linker's entry ramp
+ * used to come down along the pass first and take the corner rest ahead of it (tray 25: steps at
+ * 25 mm2 and over 370 -> 680 after #1752). The lead puts that back for a pass whose first cuts are
+ * heavy: straight up `riseMm` at the pass start, along the pass's own first stretch at that height,
+ * and back down it at LEAD_ANGLE_DEG (steeper on a pass shorter than that) onto the start, every point at or above the pass sample under
+ * it. The pass then follows from its start. Returns the lead's points between the start (the ride's
+ * end) and the start again (the pass's first sample), or none when the pass is too short to lead along.
+ */
+export function cornerLead(pass: Float64Array, riseMm: number, angleDeg = LEAD_ANGLE_DEG): Float64Array {
+  const reach = riseMm / Math.tan((angleDeg * Math.PI) / 180);
+  const along: number[] = [0];
+  let k = 1;
+  for (const n = pass.length / 3; k < n && along[k - 1] < reach && Number.isFinite(pass[k * 3 + 2]); k++)
+    along.push(along[k - 1] + Math.hypot(pass[k * 3] - pass[k * 3 - 3], pass[k * 3 + 1] - pass[k * 3 - 2]));
+  const length = along[along.length - 1];
+  if (!(riseMm > 0) || length < EPS || !Number.isFinite(pass[2])) return new Float64Array(0);
+  const out: number[] = [];
+  // Up, then along at the rise ...
+  for (let j = 0; j < along.length; j++) out.push(pass[j * 3], pass[j * 3 + 1], pass[j * 3 + 2] + riseMm);
+  // ... then back down along the pass onto its start.
+  for (let j = along.length - 2; j >= 1; j--) out.push(pass[j * 3], pass[j * 3 + 1], pass[j * 3 + 2] + riseMm * along[j] / length);
+  return new Float64Array(out);
+}
+
+export async function rideFinishedSurface(
+  ax: number, ay: number, az: number, bx: number, by: number, bz: number, spacing: number,
+  sample: (xy: Float64Array) => Promise<Float64Array>, minFinishZ: number, ride: CornerRide, from = -1, to = -1,
+): Promise<Float64Array | undefined> {
+  const gap = Math.hypot(bx - ax, by - ay);
+  const steps = Math.max(1, Math.ceil(gap / spacing));
+  const xy = new Float64Array((steps - 1) * 2);
+  for (let k = 1; k < steps; k++) { xy[(k - 1) * 2] = ax + (bx - ax) * k / steps; xy[(k - 1) * 2 + 1] = ay + (by - ay) * k / steps; }
+  const z = steps > 1 ? await sample(xy) : new Float64Array(0);
+  if (!Array.from(z).every(v => Number.isFinite(v) && v >= minFinishZ)) return undefined;
+  // The ride with its ends: start (the pass end, not emitted), samples, end (the next pass start, not emitted).
+  const pts: number[] = [ax, ay, az];
+  for (let k = 0; k < z.length; k++) pts.push(xy[k * 2], xy[k * 2 + 1], z[k] + ride.clearMm);
+  pts.push(bx, by, bz);
+  // Steps: up before, down after.
+  const out: number[] = [ax, ay, az];
+  for (let k = 1; k < pts.length / 3; k++) {
+    const px = out[out.length - 3], py = out[out.length - 2], pz = out[out.length - 1];
+    const qx = pts[k * 3], qy = pts[k * 3 + 1], qz = pts[k * 3 + 2];
+    const run = Math.hypot(qx - px, qy - py);
+    if (qz - pz > RIDE_STEEP * run) out.push(px, py, qz);
+    else if (pz - qz > RIDE_STEEP * run) out.push(qx, qy, pz);
+    out.push(qx, qy, qz);
+  }
+  // Midpoint proof of every segment that moves in XY.
+  const mids: number[] = [], midZ: number[] = [];
+  for (let k = 1; k < out.length / 3; k++) {
+    const px = out[(k - 1) * 3], py = out[(k - 1) * 3 + 1], qx = out[k * 3], qy = out[k * 3 + 1];
+    if (Math.hypot(qx - px, qy - py) <= EPS) continue;
+    mids.push((px + qx) / 2, (py + qy) / 2); midZ.push((out[(k - 1) * 3 + 2] + out[k * 3 + 2]) / 2);
+  }
+  if (mids.length) {
+    const cl = await sample(new Float64Array(mids));
+    for (let k = 0; k < cl.length; k++) if (!Number.isFinite(cl[k]) || cl[k] > midZ[k] + ride.proofMm) return undefined;
+  }
+  const full = new Float64Array(out);
+  if (ride.bite && !ride.bite(full, from, to)) return undefined;
+  // Without the pass end (already in the chain) and the next pass start (its own first sample).
+  return full.subarray(3, full.length - 3);
+}
+
+/**
+ * P1-17: the edges come out in grid order, each already turned to cut climb, and the snap leaves a short
+ * gap where two edges meet at a junction. From the first edge on, the next is the one whose start is
+ * nearest the end just cut (XY); when that start is within `joinMm` the two become one pass, joined by
+ * a connector on the cutter-location surface (resampled at `spacing`, its Z dropped like any pass
+ * sample), so the tool goes on through the junction as the old walk did. Farther starts are left to the
+ * shared linker.
+ */
+export async function chainOrientedPasses(
+  passes: readonly Float64Array[], joinMm: number, spacing: number,
+  sample: (xy: Float64Array) => Promise<Float64Array>, minFinishZ = -Infinity,
+  ride?: CornerRide,
+): Promise<Float64Array[]> {
+  if (passes.length <= 1) return passes.slice();
+  const left = new Set<number>(passes.map((_, i) => i));
+  const out: Float64Array[] = [];
+  let chain: number[] = [];
+  let current = 0;
+  while (true) {
+    left.delete(current);
+    const pass = passes[current];
+    ride?.cut?.(pass, current);
+    for (let i = 0; i < pass.length; i++) chain.push(pass[i]);
+    const n = chain.length;
+    const ex = chain[n - 3], ey = chain[n - 2], ez = chain[n - 1];
+    // XY only: a pass sample with no drop under it carries NaN Z (protectFinishPasses splits there).
+    let best = -1, bestDistance = Infinity;
+    for (const j of left) {
+      const q = passes[j];
+      const d = Math.hypot(q[0] - ex, q[1] - ey);
+      if (d < bestDistance) { bestDistance = d; best = j; }
+    }
+    if (best < 0) break;
+    const q = passes[best];
+    const gap = bestDistance;
+    if (gap > joinMm && ride && Number.isFinite(ez)) {
+      // The nearest few passes within reach, nearest first: the first one a ride reaches is next.
+      const near = [...left].map(j => ({ j, d: Math.hypot(passes[j][0] - ex, passes[j][1] - ey) }))
+        .filter(c => c.d <= ride.reachMm && Number.isFinite(passes[c.j][2])).sort((a, b) => a.d - b.d || a.j - b.j).slice(0, RIDE_TRIES);
+      let rode = false;
+      for (const { j } of near) {
+        const r = passes[j];
+        const connector = await rideFinishedSurface(ex, ey, ez, r[0], r[1], r[2], spacing, sample, minFinishZ, ride, current, j);
+        if (!connector) continue;
+        const lead = cornerLead(r, ride.leadRiseMm?.(j) ?? 0);
+        ride.cut?.(Float64Array.of(ex, ey, ez, ...connector, r[0], r[1], r[2], ...lead), -1);
+        for (let k = 0; k < connector.length; k++) chain.push(connector[k]);
+        if (lead.length) { chain.push(r[0], r[1], r[2]); for (let k = 0; k < lead.length; k++) chain.push(lead[k]); }
+        current = j; rode = true; break;
+      }
+      if (rode) continue;
+    }
+    if (gap > joinMm || !Number.isFinite(ez) || !Number.isFinite(q[2])) { out.push(new Float64Array(chain)); chain = []; current = best; continue; }
+    const steps = Math.ceil(gap / spacing);
+    if (steps > 1) {
+      const xy = new Float64Array((steps - 1) * 2);
+      for (let k = 1; k < steps; k++) { xy[(k - 1) * 2] = ex + (q[0] - ex) * k / steps; xy[(k - 1) * 2 + 1] = ey + (q[1] - ey) * k / steps; }
+      const z = await sample(xy);
+      // A connector sample with no drop under it, or below the finish depth (WO-1195: the gap a
+      // finish-depth split leaves is never cut), ends the chain here; the linker takes the gap.
+      if (!Array.from(z).every(v => Number.isFinite(v) && v >= minFinishZ)) { out.push(new Float64Array(chain)); chain = []; current = best; continue; }
+      for (let k = 0; k < z.length; k++) chain.push(xy[k * 2], xy[k * 2 + 1], z[k]);
+    }
+    current = best;
+  }
+  if (chain.length) out.push(new Float64Array(chain));
+  return out;
+}
+
+/**
+ * P1-17 (DI4): "pencil orients by which side is uncut". `side(a, b)` is the segment's length times
+ * (cutter-location height on its right minus on its left): positive with the wall on the right. The
+ * pass is cut into runs that keep the wall on one side; a run shorter than `minRunMm` is a wobble of
+ * the snap, not a change of wall, and goes with the run before it (or after, at the start). Each run
+ * is then turned so the wall is on the cutter's right for climb (M3), left for conventional, and a
+ * run with no measurable side keeps its order.
+ */
+export function orientWallRuns(
+  pass: Float64Array, side: (ax: number, ay: number, bx: number, by: number) => number,
+  climb: boolean, minRunMm: number,
+): Float64Array[] {
+  const n = pass.length / 3;
+  const runs: Array<{ from: number; to: number; sum: number; length: number }> = [];
+  for (let i = 1; i < n; i++) {
+    const ax = pass[(i - 1) * 3], ay = pass[(i - 1) * 3 + 1], bx = pass[i * 3], by = pass[i * 3 + 1];
+    const v = side(ax, ay, bx, by), length = Math.hypot(bx - ax, by - ay);
+    const sign = v > EPS ? 1 : v < -EPS ? -1 : 0;
+    const last = runs.at(-1);
+    const lastSign = last ? (last.sum > EPS ? 1 : last.sum < -EPS ? -1 : 0) : 0;
+    if (last && (sign === 0 || lastSign === 0 || sign === lastSign)) { last.to = i; last.sum += v; last.length += length; }
+    else runs.push({ from: i - 1, to: i, sum: v, length });
+  }
+  // A short run is the snap's wobble: fold it into its neighbour (the one before, else the one after).
+  for (let k = 0; k < runs.length && runs.length > 1;) {
+    if (runs[k].length >= minRunMm) { k++; continue; }
+    const into = k > 0 ? k - 1 : k + 1;
+    const lo = Math.min(k, into), hi = Math.max(k, into);
+    runs.splice(lo, 2, { from: runs[lo].from, to: runs[hi].to, sum: runs[lo].sum + runs[hi].sum, length: runs[lo].length + runs[hi].length });
+    k = Math.max(0, lo - 1);
+  }
+  // Runs that now agree are one run again.
+  const merged: typeof runs = [];
+  for (const run of runs) {
+    const last = merged.at(-1);
+    if (last && Math.sign(last.sum) === Math.sign(run.sum)) { last.to = run.to; last.sum += run.sum; last.length += run.length; }
+    else merged.push({ ...run });
+  }
+  return merged.map(run => {
+    const piece = pass.slice(run.from * 3, run.to * 3 + 3);
+    const materialOnRight = run.sum >= -EPS;
+    if (materialOnRight === climb) return piece;
+    const reversed = new Float64Array(piece.length);
+    for (let i = 0, m = piece.length / 3; i < m; i++) reversed.set(piece.subarray((m - i - 1) * 3, (m - i) * 3), i * 3);
+    return reversed;
+  });
 }
 
 function resampleXY(path: Float64Array, spacing: number): Float64Array {
@@ -381,6 +650,8 @@ function splitPassAtMinZ(pass: Float64Array, minFinishZ: number): Float64Array[]
   return split;
 }
 
+const PENCIL_THIN_ROLES: ReadonlySet<string> = new Set(['cut']);
+
 export async function pencilFinish(
   kernel: GeometryKernel,
   input: PencilFinishInput,
@@ -414,10 +685,11 @@ export async function pencilFinish(
       x0: minX, y0: minY, nx, ny, dx, dy, zSeed,
     }, { signal: opts?.signal, surfaceZ, onProgress: fraction => opts?.onProgress?.(fraction * 0.45) });
     const inside = new Uint8Array(nx * ny), excess = new Float64Array(nx * ny);
+    const region = await surfaceRingMask(nx, ny, rings, { x0: minX, y0: minY, dx, dy }, opts?.signal);
     let maxExcess = 0;
     for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
-      const i = y * nx + x, worldX = minX + x * dx, worldY = minY + y * dy;
-      if (!pointInRegion(worldX, worldY, rings)) continue;
+      const i = y * nx + x;
+      if (!region[i]) continue;
       inside[i] = 1;
       const dzdx = (surfaceZ[i + 1] - surfaceZ[i - 1]) / (2 * dx);
       const dzdy = (surfaceZ[i + nx] - surfaceZ[i - nx]) / (2 * dy);
@@ -434,15 +706,17 @@ export async function pencilFinish(
     for (let i = 0; i < band.length; i++) if (inside[i] && excess[i] > threshold) band[i] = 1;
     const skeleton = thinBandForTopology(band, nx, ny);
     const topologyTraces = traceSkeleton(skeleton, nx, ny, minX, minY, dx, dy);
-    const traced = topologyTraces.map(path => snapToCutterLocationMinimum(
+    const traced = topologyTraces.flatMap(path => splitSnapJumps(snapToCutterLocationMinimum(
       path, band, skeleton, rawZ, nx, ny, minX, minY, dx, dy, radius * 2 + Math.max(dx, dy),
-    ));
+    ), 8 * Math.max(dx, dy)).map(piece => dropSnapSpikes(piece, 3 * Math.max(dx, dy))).filter(piece => piece.length >= 6));
     opts?.onProgress?.(0.65);
     if (traced.length === 0) fail('no concave corner ridge exceeded the tolerance-derived excess threshold');
 
     const normalStep = Math.max(tolerance, radius / 4);
     const sampleOffsetSurfaceZ = async (xy: Float64Array): Promise<Float64Array> => {
-      const center = await kernel.dropPoints(input.mesh, cutterHandle, xy, zSeed, { signal: opts?.signal });
+      const probed = await kernel.dropPoints(input.mesh, cutterHandle, xy, probeSeedBelow(zSeed), { signal: opts?.signal });
+      const { z: center, hit } = classifyProbedDrops(probed, zSeed);
+      for (let i = 0; i < center.length; i++) if (!hit[i]) center[i] = NaN;
       if (allowance === 0) return center;
       const neighborXY = new Float64Array(xy.length * 4);
       for (let i = 0; i < xy.length / 2; i++) {
@@ -461,31 +735,139 @@ export async function pencilFinish(
     };
 
     const passes: Float64Array[] = [];
+    const cutterLocationHeightAt = (x: number, y: number): number => {
+      const gx = Math.max(0, Math.min(nx - 1, (x - minX) / dx));
+      const gy = Math.max(0, Math.min(ny - 1, (y - minY) / dy));
+      const ix = Math.min(nx - 2, Math.floor(gx)), iy = Math.min(ny - 2, Math.floor(gy));
+      const tx = gx - ix, ty = gy - iy;
+      return (1 - ty) * ((1 - tx) * rawZ[iy * nx + ix] + tx * rawZ[iy * nx + ix + 1])
+        + ty * ((1 - tx) * rawZ[(iy + 1) * nx + ix] + tx * rawZ[(iy + 1) * nx + ix + 1]);
+    };
+    // LATER-5 (rule 11): a trace whose samples never touch the part (the cutter's outer
+    // silhouette) is not a corner ridge the finish depth removed. Count contact to say which.
+    let touchingSamples = 0;
     for (const path of traced) {
       const xy = resampleXY(path, tolerance);
       const z = await sampleOffsetSurfaceZ(xy);
       const xyz: number[] = [];
       for (let i = 0; i < z.length; i++) {
+        if (Number.isFinite(z[i])) touchingSamples++;
         xyz.push(xy[i * 2], xy[i * 2 + 1], z[i]);
       }
       const depthPasses = input.minFinishZ === undefined
         ? [new Float64Array(xyz)]
         : splitPassAtMinZ(new Float64Array(xyz), input.minFinishZ);
       for (const pass of depthPasses) if (pass.length >= 6) {
-        if (input.direction === 'conventional') {
-          const reversed = new Float64Array(pass.length);
-          for (let i = 0, n = pass.length / 3; i < n; i++) reversed.set(pass.subarray((n - i - 1) * 3, (n - i) * 3), i * 3);
-          passes.push(reversed);
-        } else passes.push(pass);
+        // T5: skeleton enumeration has no machining direction. Measure the
+        // wall side before choosing travel, just as waterline does. P1-17 (DI4): each run of the pass
+        // with the wall on one side is oriented on its own. A symmetric valley has contact on both
+        // sides; it keeps its deterministic order.
+        const probe = radius / 2;
+        const side = (ax: number, ay: number, bx: number, by: number): number => {
+          const length = Math.hypot(bx - ax, by - ay);
+          if (length <= EPS) return 0;
+          const x = (ax + bx) / 2, y = (ay + by) / 2;
+          const nx = (by - ay) / length * probe, ny = -(bx - ax) / length * probe;
+          return length * (cutterLocationHeightAt(x + nx, y + ny) - cutterLocationHeightAt(x - nx, y - ny));
+        };
+        for (const run of orientWallRuns(pass, side, input.direction === 'climb', radius)) passes.push(run);
       }
     }
-    if (passes.length === 0) fail('all traced corner ridges were removed by the finish-depth limit');
-    const moves = await buildLinkedPath(passes, heights, {
+    if (passes.length === 0) fail(touchingSamples === 0
+      ? 'no concave corner on the part is sharper than the cutter (the only traced ridge never touches the part)'
+      : 'all traced corner ridges were removed by the finish-depth limit');
+    // P1 (tray lifts): the ride is held as the shared linker holds its stay-down bridge, by load:
+    // removed area per mm no more than the larger of what the pass it leaves took over its last two
+    // diameters and what the pass it joins takes over its first two (read on the stock as cut so
+    // far), or than a full-width skim half the ball's radius deep. With no stock to read (no
+    // linking context) or a cutter the stock walk cannot read, there is no ride.
+    const startStock = input.linking && input.cutter.kind === 'ball' ? linkRuntime().stock(input.linking, input.cutter) : undefined;
+    const rideStock = startStock && (linkRuntime().forkStock?.(startStock) ?? startStock);
+    const stretchMm = 2 * input.cutter.diameter;
+    const points = (xyz: Float64Array, from: number, to: number) => {
+      const out: { x: number; y: number; z: number }[] = [];
+      // A pass sample with no drop under it (NaN Z) is not cut (protectFinishPasses splits there): not read.
+      for (let k = from; k < to; k++) if (Number.isFinite(xyz[k * 3 + 2])) out.push({ x: xyz[k * 3], y: xyz[k * 3 + 1], z: xyz[k * 3 + 2] });
+      return out;
+    };
+    // The pass's first (head) or last (tail) stretch, with one cutter radius before it read but not counted.
+    const stretchBite = (xyz: Float64Array, head: boolean) => {
+      const n = xyz.length / 3;
+      let walked = 0, k = head ? 0 : n - 1;
+      const step = head ? 1 : -1;
+      const counted = head ? stretchMm : stretchMm + radius;
+      while (k + step >= 0 && k + step < n && walked < counted) {
+        walked += Math.hypot(xyz[(k + step) * 3] - xyz[k * 3], xyz[(k + step) * 3 + 1] - xyz[k * 3 + 1]); k += step;
+      }
+      const path = resample(head ? points(xyz, 0, k + 1) : points(xyz, k, n));
+      const warmup = head ? 0 : Math.min(path.length - 2, Math.round(radius / 0.2));
+      return sequentialEngagement(rideStock!, input.cutter, path, Math.max(0, warmup));
+    };
+    // The highest a lead along `pass` may rise and still touch that stock everywhere along it.
+    const leadRise = (pass: Float64Array) => {
+      const reach = radius / Math.tan((LEAD_ANGLE_DEG * Math.PI) / 180);
+      let rise = radius, walked = 0;
+      for (let k = 0; k < pass.length / 3 && walked <= reach && Number.isFinite(pass[k * 3 + 2]); k++) {
+        if (k) walked += Math.hypot(pass[k * 3] - pass[k * 3 - 3], pass[k * 3 + 1] - pass[k * 3 - 2]);
+        const x = pass[k * 3], y = pass[k * 3 + 1], z = pass[k * 3 + 2];
+        rise = Math.min(rise, linkRuntime().intrusion(startStock!, { x0: x, y0: y, z0: z, x1: x, y1: y, z1: z }, input.cutter).intrusionMm - LEAD_CONTACT_MM);
+      }
+      return rise >= LEAD_MIN_RISE_MM ? rise : 0;
+    };
+    const tails = new Map<number, { worstMm: number; worstAreaMm2: number }>();
+    // A ball's full-width skim at half its radius deep, removed area per mm: a ride may always take that.
+    const skimDepth = radius / 2;
+    // ... but never more than the heaviest pass end cut so far (a light finish's rides stay as light as its passes).
+    let heaviest = 0;
+    const skimArea = radius * radius * Math.acos((radius - skimDepth) / radius) - (radius - skimDepth) * Math.sqrt(2 * radius * skimDepth - skimDepth * skimDepth);
+    const ride: CornerRide | undefined = rideStock && { reachMm: RIDE_REACH_DIAMETERS * input.cutter.diameter, proofMm: tolerance / 4,
+      clearMm: tolerance * FINISH_FIT_SHARE,
+        // P1-64: a joined pass whose first cuts take more than that skim is led into, at most one
+        // radius up and never higher than the stock the earlier operations left stands over the
+        // lead's whole stretch: a lead move in the air there would be run at rapid with a floor hop.
+        leadRiseMm: (to: number) => (stretchBite(passes[to], true)?.worstAreaMm2 ?? 0) > skimArea ? leadRise(passes[to]) : 0,
+        bite: (xyz: Float64Array, from: number, to: number) => {
+          const leaving = tails.get(from), joining = stretchBite(passes[to], true);
+          if (joining) heaviest = Math.max(heaviest, joining.worstAreaMm2);
+          const got = sequentialEngagement(rideStock, input.cutter, resample(points(xyz, 0, xyz.length / 3)));
+          if (!leaving || !joining || !got) return false;
+          return got.worstAreaMm2 <= Math.max(Math.max(leaving.worstAreaMm2, joining.worstAreaMm2) * (1 + AREA_READ_SPREAD), Math.min(skimArea, heaviest));
+        },
+        cut: (xyz: Float64Array, pass: number) => {
+          if (pass >= 0) {
+            const tail = stretchBite(xyz, false);
+            if (tail) { tails.set(pass, tail); heaviest = Math.max(heaviest, tail.worstAreaMm2); }
+          }
+          for (let k = 3; k < xyz.length; k += 3) if (Number.isFinite(xyz[k - 1]) && Number.isFinite(xyz[k + 2])) linkRuntime().remove(rideStock, {
+            x0: xyz[k - 3], y0: xyz[k - 2], z0: xyz[k - 1], x1: xyz[k], y1: xyz[k + 1], z1: xyz[k + 2] }, input.cutter);
+        },
+      };
+    const joined = await chainOrientedPasses(passes, Math.min(radius, 5 * Math.max(dx, dy)), tolerance, sampleOffsetSurfaceZ, input.minFinishZ, ride);
+    // P1-59: a piece no longer than the cutter that a longer pass already cuts (within tolerance) is dropped.
+    const chained = dropCoveredShortPasses(joined, 2 * radius, tolerance);
+    const protectedPasses = await protectFinishPasses(chained, sampleOffsetSurfaceZ);
+    // WO-1: thin the linked cut runs and connectors one-sided within half the
+    // tolerance (see simplifyFinishPass); after linking, so link decisions
+    // are made on the sampled passes as before.
+    const entryNotices: string[] = [];
+    const linked = await linkFinishPasses(protectedPasses, heights, {
+      cutter: input.cutter, linking: input.linking, onEntryNotice: m => { entryNotices.push(m); },
       stepover: radius, cutterContactRadiusMm: input.cutter.diameter / 2,
       connectorSampleStep: tolerance, zigzag: false,
     }, sampleOffsetSurfaceZ);
+    // Cut runs only. The entry ramp follows the traced pass down in dense
+    // short moves the controller joins into smooth lines; thinned, it keeps
+    // its one-sided extremes as corners and runs slower (freeform +2.6 s).
+    // F2: the shared Fit service fits the linked path; Pencil supplies only its own surface probe (the path's offset
+    // surface; a miss is not judged).
+    const moves = await fitFinishFeedRuns(linked, tolerance, async xy => {
+      const z = await sampleOffsetSurfaceZ(xy);
+      for (let i = 0; i < z.length; i++) if (!Number.isFinite(z[i])) z[i] = -Infinity;
+      return z;
+    }, PENCIL_THIN_ROLES);
     opts?.onProgress?.(1);
     return { moves, meta: { strategyId: 'pencil_finish', cutterId: cutterIdOf(input.cutter), params: {
+      ...(entryNotices.length ? { entryNotices } : {}),
       tolerance, gridCellSize: Math.max(dx, dy), gridNx: nx, gridNy: ny,
       excessThreshold: threshold, maxExcess, tracedPolylineCount: passes.length,
       direction: input.direction, zSeed, clearanceZ: heights.clearanceZ, retractZ: heights.retractZ,

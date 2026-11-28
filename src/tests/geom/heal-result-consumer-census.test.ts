@@ -43,6 +43,10 @@ function walk(dir: string): string[] {
 // `healRemoval` export, under any name. Excludes the `export function healRemoval` DEFINITION
 // (a declaration, not a call). No type-checker: purely per-file syntactic resolution.
 function scanSites(fileName: string, text: string): number[] {
+  // Avoid parsing unrelated source, retaining the AST resolver for every
+  // possible hit. A backslash can encode the name inside an identifier or
+  // string literal, so escaped source must always take the full AST path.
+  if (!text.includes(TARGET) && !text.includes('\\')) return []
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, /*setParentNodes*/ true, ts.ScriptKind.TS)
   const aliases = new Set<string>()   // local identifiers bound to the healRemoval export
 
@@ -147,6 +151,10 @@ describe('HealResult consumer census — alias-proof (GEO-11-R2 + GEO-14 BK-110a
         `import * as mod from '../../geom/worker/defeature.ts'`,
         `export function run(k: any, s: any, f: any, sc: any) { return mod['healRemoval'](k, s, f, sc) }`,
       ].join('\n'),
+    },
+    {
+      name: 'escaped bracket-property call',
+      src: String.raw`import * as mod from '../../geom/worker/defeature.ts'; mod['healRemov\u0061l'](k, s, f, sc)`,
     },
   ]
 

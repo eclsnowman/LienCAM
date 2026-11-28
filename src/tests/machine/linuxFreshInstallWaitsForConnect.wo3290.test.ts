@@ -16,7 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { electronMainRequire } from '../support/electronMainRequire'
 import { ensureBridgeForControl } from '../../components/machine/definition/useMachineDefinitionPanel'
 import { prepareHostedBridgeForConnect } from '../../lib/machine/bridgeHost'
@@ -108,6 +108,10 @@ function launch(computer: Computer = {}) {
       if (id === 'node:path') return posix
       if (id === 'node:fs') return disk
       if (id === 'node:fs/promises') return asyncDisk
+      if (id === './userDataFs.cjs') {
+        const data = electronMainRequire(id)
+        return { ...data, writeFileAtomic: (file: string, bytes: string | Uint8Array) => data.writeFileAtomic(hostPath(file), bytes) }
+      }
       if (id === 'electron') return { app, ipcMain, protocol: { registerSchemesAsPrivileged: vi.fn() } }
       if (id === 'node:net') return { createConnection: () => {
         // The started bridge answers on its port at once.
@@ -253,6 +257,9 @@ describe('WO-3290: a Linux fresh install waits for the first Connect', () => {
     const h = launch({ before: 'nothing', env })
     expect(await h.api.initializeMachineBridge()).toBeNull()
     expect(h.spawned).toHaveLength(0)
+    // Finish the first launch's persistence before constructing the next launch.
+    await h.writes()
+    expect(h.firstConnectRecord()).toBe('{"awaitingFirstConnect":true}')
     await h.api.stopMachineBridge()
     // The same profile again, once Connect was pressed: starts at launch.
     const again = launch({ hostRoot: h.hostRoot, env })
@@ -444,3 +451,8 @@ describe('WO-3290: opening Control is not Connect (astra 10-29 audit)', () => {
     await h.api.stopMachineBridge()
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

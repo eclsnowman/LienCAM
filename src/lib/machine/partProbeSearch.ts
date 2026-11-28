@@ -1,4 +1,5 @@
-import { definitionStatesAxisSoftLimits, type MachineConfig } from '../../types'
+import { machineControllerDefinition } from '../../types'
+import { axisTravelArea, definitionStatesAxisSoftLimits, type MachineConfig } from '../../types'
 
 export type PartProbeSearchBasis =
   | 'machine-limit'
@@ -40,9 +41,10 @@ export function partProbeMachineBottom(
   machine: Pick<MachineConfig, 'controller' | 'controllerDefinition'> | null | undefined,
 ): number | null {
   if (!machine || !definitionStatesAxisSoftLimits(machine, 'Z')) return null
-  const axis = machine.controllerDefinition?.axes.find((candidate) => candidate.axis === 'Z')
+  const axis = machineControllerDefinition(machine)?.axes.find((candidate) => candidate.axis === 'Z')
   if (!axis || !finite(axis.softLimitMin) || !finite(axis.softLimitMax)) return null
-  return axis.softLimitMax > axis.softLimitMin ? axis.softLimitMin : null
+  const travel = axisTravelArea(axis)
+  return travel.max > travel.min ? travel.min : null
 }
 
 /**
@@ -59,11 +61,13 @@ export function planPartProbeSearch(
   machine: Pick<MachineConfig, 'controller' | 'controllerDefinition' | 'probeOverrides'> | null | undefined,
   currentMachineZ: number | null | undefined,
   configuredMaxTravelMm: number,
+  /** G18: the operator typed this probe's Max travel on the probe screen (an override too). */
+  screenMaxTravel = false,
 ): PartProbeSearchPlan {
   const startMachineZ = finite(currentMachineZ) ? currentMachineZ : null
   const bottomMachineZ = partProbeMachineBottom(machine)
-  const hasOperatorOverride = machine?.probeOverrides !== undefined
-    && Object.prototype.hasOwnProperty.call(machine.probeOverrides, 'maxTravel')
+  const hasOperatorOverride = screenMaxTravel || (machine?.probeOverrides !== undefined
+    && Object.prototype.hasOwnProperty.call(machine.probeOverrides, 'maxTravel'))
 
   if (startMachineZ === null || bottomMachineZ === null) {
     return {

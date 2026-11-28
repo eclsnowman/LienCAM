@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 /**
@@ -32,7 +33,7 @@ import { describe, expect, it } from 'vitest'
 
 const CSC = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = resolve('pendant/uccnc-bridge')
-const KIT = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const KIT = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 // One fixed path of this order's own, never the shared rehearsal output or the desk path.
 const OUT = join(tmpdir(), 'liencam-wo2896-kit')
 const ROOT = join(tmpdir(), 'liencam-wo2896-kit-uccnc')
@@ -61,11 +62,11 @@ function buildKit(): void {
   mkdirSync(join(ROOT, 'API', 'DLL'), { recursive: true })
   mkdirSync(join(ROOT, 'Profiles'), { recursive: true })
   // The committed kit's files are not edited; this order compiles copies.
-  const sim = inject(readFileSync(join(KIT, 'SimUC100.cs'), 'utf8'),
+  const sim = inject(readFileSync(fixturePath(join(KIT, 'SimUC100.cs')), 'utf8'),
     'if (!FeedHold) Tick(dt);',
     // At 0% feed the board takes moves and runs none.
     'if (!FeedHold && Fro >= 0.5) Tick(dt);')
-  let api = readFileSync(join(KIT, 'SimUC100Api.cs'), 'utf8')
+  let api = readFileSync(fixturePath(join(KIT, 'SimUC100Api.cs')), 'utf8')
   api = inject(api,
     'public static int Stop() { SimBoard.StopAll(); return 0; }',
     'public static int Stop() { SimBoard.StopAll(); if (System.IO.File.Exists("fro-zero-after-stop")) '
@@ -104,7 +105,7 @@ function buildKit(): void {
   writeFileSync(join(OUT, 'liencam-bridge.config.json'),
     JSON.stringify({ installRoot: ROOT, profile: 'LienCNCV2.pro', board: -19 }), 'utf8')
   rmSync(join(OUT, 'liencam-bridge.definition.json'), { force: true })
-  const board = JSON.parse(readFileSync(join(KIT, 'sim-board.example.json'), 'utf8')) as Record<string, unknown>
+  const board = JSON.parse(readFileSync(fixturePath(join(KIT, 'sim-board.example.json')), 'utf8')) as Record<string, unknown>
   writeFileSync(BOARD, `${JSON.stringify(board, null, 2)}\n`, 'utf8')
   built = true
 }
@@ -185,7 +186,7 @@ class Link {
 const near = (a: number, b: number, tol = 0.01) => Math.abs(a - b) <= tol
 
 /** The calls the board saw since the last clear, in order. */
-const record = () => (existsSync(RECORD) ? readFileSync(RECORD, 'utf8') : '').split('\n').filter(Boolean)
+const record = () => (existsSync(RECORD) ? readFileSync(fixturePath(RECORD), 'utf8') : '').split('\n').filter(Boolean)
 const clearRecord = () => writeFileSync(RECORD, '', 'utf8')
 
 interface Session { link: Link; port: number; log: () => string; relink: () => Promise<Link> }
@@ -197,7 +198,7 @@ async function withBridge(run: (session: Session) => Promise<void>): Promise<voi
   const logPath = join(OUT, 'liencam-bridge.log')
   rmSync(logPath, { force: true })
   clearRecord()
-  const log = () => existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
+  const log = () => existsSync(logPath) ? readFileSync(fixturePath(logPath), 'utf8') : ''
   const child = spawn(EXE, ['--board', '-19', '--port', String(port)], {
     cwd: OUT, stdio: 'ignore', windowsHide: true, env: { ...process.env, LIENCAM_SIM_RECORD: RECORD },
   })
@@ -219,7 +220,7 @@ async function withBridge(run: (session: Session) => Promise<void>): Promise<voi
       while (Date.now() < until && !session.link.status) await wait(10)
       return session.link
     }
-    const machine = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+    const machine = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
     const definition = machine.controllerDefinition
     const provenance = definition.stated
       ?.map((row: { liencamProfileDriftProvenance?: unknown }) => row?.liencamProfileDriftProvenance)

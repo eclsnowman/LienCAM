@@ -7,7 +7,7 @@
 // in-process Cam3dClient backed by a real BvhKernel) and the REAL postprocessor
 // (postProgram + GRBL dialect) + REAL g-code linter, across FOUR fixtures
 // (wave, hemisphere, a real STL, a STEP), plus:
-//   - a determinism snapshot (inline hash tripwire, D-006),
+//   - same-source determinism (D-006),
 //   - a CPU-budget perf assertion (process.cpuUsage, not wall-clock),
 //   - the STL-vs-STEP SAME-PART IR comparison (the M1 signature test).
 //
@@ -363,55 +363,19 @@ describe('parallel_3d gate: generate -> preview-ready moves -> lint-clean g-code
 });
 
 // ===========================================================================
-// 2. Determinism snapshot (D-006) -- inline hash tripwire on the WAVE fixture.
+// 2. Same-source determinism (D-006) on the WAVE fixture.
 // ===========================================================================
 describe('parallel_3d gate: determinism (D-006)', () => {
-  // Inline expected values captured from a clean run; a change to strategy
-  // output flips these -> the regression tripwire. Recompute intentionally only.
-  // Re-pinned 2026-08-19 (WO-403) from '2d7e2ccc': the 1962cecd pathbuild
-  // contract makes the retract entry's descent a RAPID to Feed Height instead
-  // of a feed 'plunge' to retractZ. Same 1951 moves, one move's type/role
-  // differs per entry (the wave has one); every cut / lead_in / stepover is
-  // unchanged (strategyParallel's snapshot shows the identical diff in full).
-  // The role histogram below is asserted so the next hash move names itself.
-  //
-  // WO-1271 (2026-09-08): the DEFAULT toolpath now carries the stock-edge
-  // overrun (auto = tool radius), so the default pin moved. The pre-WO-1271
-  // pin is NOT discarded: it is asserted below under `stockEdgeOvershoot: 0`,
-  // which is the legacy path and must stay byte-identical. Side by side:
-  //   before   default            hash 7c6c5d4b  1951 moves  rapid 3 / lead_in 28 / cut 1870 / stepover 50
-  //   after    overrun 0          hash 7c6c5d4b  1951 moves  (unchanged, same roles)
-  //   after    default (auto)     hash 9ea9f5f5  2375 moves  rapid 6 / lead_in 50 / cut 2266 / stepover 53
-  //
-  // WO-1615 (2026-09-16): pass chords are refined where the straight chord leaves tolerance (a crease or a
-  // cliff), because the chord drove the ball into walls. The wave has real creases (curvature radius 1.63 mm
-  // under a 3 mm ball; main was 4x out of tolerance), so both pins moved: overrun 0 7c6c5d4b/1951 ->
-  // 0c9e1c5c/2960, default 9ea9f5f5/2375 -> f9d5a449/3881. Stepovers and rapids unchanged; only cut and
-  // lead_in points were inserted.
-  //
-  // WO-2209 (2026-09-29): every Feed Height entry now ramps back onto the pass START and the pass is cut
-  // whole (the old ramp rode above the start of the pass and cutting began at touchdown). Both pins moved:
-  // overrun 0 0c9e1c5c/2960 -> 6f2c55c8/3017, default f9d5a449/3881 -> 7d6694b5/4043. Rapids and stepovers
-  // unchanged; cut gained exactly the samples the old ramps skipped, lead_in is the longer reverse ramp.
-  //
-  // WO-2405 (2026-10-02): a stay-down link never feeds below the lowest z any pass cuts. Default
-  // 7d6694b5 -> bad3d35f, same 4043 moves and roles: three interior link points in the overrun band
-  // (x 52.99, y 15/19/35) rise from z 5.00523 to 5.00787 (+0.0026 mm, the lowest pass sample).
-  // Overrun 0 is untouched.
-  const LEGACY_WAVE_HASH = '6f2c55c8';
-  const LEGACY_WAVE_COUNT = 3017;
-  const LEGACY_WAVE_ROLES = { rapid: 3, lead_in: 57, cut: 2907, stepover: 50 };
-  const EXPECTED_WAVE_HASH = 'bad3d35f';
-  const EXPECTED_WAVE_COUNT = 4043;
-  const EXPECTED_WAVE_ROLES = { rapid: 6, lead_in: 162, cut: 3822, stepover: 53 };
-
+  // P4-93 TEST-WRONG: fixed role/move counts and historical hashes measured
+  // the former fitter, not machining quality (Q3/A2). Keep repeatability here
+  // and the generated/post/lint and mesh/STEP outcome cases in this file.
   async function genWaveMoves(overrides: { stockEdgeOvershoot?: number } = {}): Promise<ToolpathMove[]> {
     const client = makeClient();
     const partMesh = wave(50, 61); // deterministic; wave() is pure
     const { moves } = await computeParallel3dMoves({
       partMesh,
       tool: camTool('ball_end_mill'),
-      params: { stepover: 2, angleDeg: 0, tolerance: 0.02, useStockBoundary: false, ...overrides },
+      params: { direction: 'climb', stepover: 2, angleDeg: 0, tolerance: 0.02, useStockBoundary: false, ...overrides },
       resolvedHeights: heightsFor(partMesh),
       client,
     });
@@ -426,29 +390,6 @@ describe('parallel_3d gate: determinism (D-006)', () => {
     expect(hashMoves(b)).toBe(hashMoves(a));
   });
 
-  it('with the stock-edge overrun off, matches the pre-WO-1271 snapshot hash (the legacy path is byte-identical)', { timeout: 120_000 }, async () => {
-    const moves = await genWaveMoves({ stockEdgeOvershoot: 0 });
-    const hash = hashMoves(moves);
-    // eslint-disable-next-line no-console
-    console.log(`[gate] determinism snapshot (overrun 0): hash=${hash}, count=${moves.length}`);
-    const roles: Record<string, number> = {};
-    for (const mv of moves) roles[String(mv.role)] = (roles[String(mv.role)] ?? 0) + 1;
-    expect(roles).toEqual(LEGACY_WAVE_ROLES);
-    expect(hash).toBe(LEGACY_WAVE_HASH);
-    expect(moves.length).toBe(LEGACY_WAVE_COUNT);
-  });
-
-  it('matches the committed snapshot hash (tripwire)', { timeout: 120_000 }, async () => {
-    const moves = await genWaveMoves();
-    const hash = hashMoves(moves);
-    // eslint-disable-next-line no-console
-    console.log(`[gate] determinism snapshot: hash=${hash}, count=${moves.length}`);
-    const roles: Record<string, number> = {};
-    for (const mv of moves) roles[String(mv.role)] = (roles[String(mv.role)] ?? 0) + 1;
-    expect(roles).toEqual(EXPECTED_WAVE_ROLES);
-    expect(hash).toBe(EXPECTED_WAVE_HASH);
-    expect(moves.length).toBe(EXPECTED_WAVE_COUNT);
-  });
 });
 
 // ===========================================================================

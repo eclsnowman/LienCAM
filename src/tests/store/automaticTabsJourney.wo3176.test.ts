@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3220 (WO-3176 Brief A2): Suggest tab locations -> preview -> Apply ->
 // Generate -> Post, through the application's own seams.
 //
@@ -36,6 +37,12 @@ const TAB_WIDTH = 8
 const STOCK_DEPTH = 10
 const R = 3
 const MARGIN = TAB_WIDTH / 2 + R + 0.25
+
+/** Optional production-seam receipts for a requested baseline investigation. */
+function captureEntryRed(name: string, receipt: unknown): void {
+  const dir = process.env.ENTRY_REDS_CAPTURE_DIR
+  if (dir) writeFileSync(`${dir}/${name}.json`, JSON.stringify(receipt, null, 2))
+}
 
 function bbox(min: Vec3, max: Vec3): BoundingBox {
   return {
@@ -104,7 +111,7 @@ function mill(cutHand?: 'left'): Tool {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function contourOp(extra: Record<string, unknown> = {}, passes: Partial<PassParams> = {}): Operation {
@@ -306,7 +313,7 @@ async function expectAppliedTabsCutAndPosted(s: ContourTabSuggestion): Promise<v
   expect(topZ).toBe(TAB_HEIGHT)
   const lifts = tabLiftMidpoints(op().toolpathMoves as ToolpathMove[], topZ)
   expect(lifts.length).toBeGreaterThanOrEqual(centers.length)
-  for (const lift of lifts) expect(near(lift, centers, 1e-3)).toBe(true)
+  for (const lift of lifts) expect(near(lift, centers, 1e-3), JSON.stringify({ lift, centers })).toBe(true)
   for (const c of centers) expect(near(c, lifts, 1e-3)).toBe(true)
 
   // Posted program: the tab-top Z (work frame: world Z - origin 6) is held over the same spans.
@@ -325,6 +332,8 @@ async function expectAppliedTabsCutAndPosted(s: ContourTabSuggestion): Promise<v
   const postedLifts = tabLiftMidpoints(workMoves, topZ - origin.z)
   expect(postedLifts.length).toBe(lifts.length)
   for (const lift of postedLifts) expect(near(lift, centers, 1e-3)).toBe(true)
+  captureEntryRed(`applied-${op().params.geometryId}`, { request: lastContourRequest(),
+    moves: op().toolpathMoves, centers, lifts, postedLifts, gcode: posted.combined!.gcode })
 }
 
 // ── Tier 2 sources: the real DXF importer and a modeled body's mesh ─────────
@@ -709,10 +718,16 @@ describe('WO-3220: Suggest tab locations through the production seams', () => {
 
   // Recorded once with main's store (WO3220_RECORD_BASELINE=1, src/store and
   // src/types checked out from main); every later run must emit the same moves.
+  // Re-recorded 11-12 after #870 (TOOLPATH-SPEC H2): each descent onto uncut rough stock now
+  // rapids to Feed and feeds the rest (2 entries per scene). No other move changed (spec rule 5).
+  // Re-recorded 11-14 (final-run reds): the level-change lifts now carry their spec L6 liftReason
+  // fields; every move's type, role, position and feed is unchanged.
+  // #1470 (45b40f978a): liftProofCellMm records the proving grid; all motion stays pinned.
   it('even, disabled and hand-placed triangular seam-crossing tabs emit exactly the main baseline', async () => {
-    const baselinePath = 'src/tests/evidence/WO-3220/legacy-baseline.json'
+    const baselinePath = 'src/tests/fixtures/WO-3220/legacy-baseline.json'
     const scenes: Record<string, Operation> = {
-      even: contourOp(),
+      // The baseline holds box tabs; an unset shape is now ramped (spec section 7), so name box here.
+      even: contourOp({ tabShape: 'box' }),
       disabled: contourOp({ tabs: false }),
       triangularSeam: contourOp({ tabShape: 'triangular', tabLocations: { outline: [0.001, 0.5] } }),
     }
@@ -722,9 +737,10 @@ describe('WO-3220: Suggest tab locations through the production seams', () => {
       await generate()
       emitted[name] = op().toolpathMoves
     }
+    captureEntryRed('authored-baseline', emitted)
     if (process.env.WO3220_RECORD_BASELINE === '1') writeFileSync(baselinePath, JSON.stringify(emitted))
     expect(existsSync(baselinePath)).toBe(true)
-    expect(JSON.parse(JSON.stringify(emitted))).toEqual(JSON.parse(readFileSync(baselinePath, 'utf8')))
+    expect(JSON.parse(JSON.stringify(emitted))).toEqual(JSON.parse(readFileSync(fixturePath(baselinePath), 'utf8')))
   })
 
   it('real DXF import: a notched plate with a hole, through importGeometryFile, is suggested, applied, cut and posted', async () => {

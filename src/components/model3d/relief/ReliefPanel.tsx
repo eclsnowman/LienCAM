@@ -11,8 +11,9 @@
 // stays a separate control (reliefHeights.ts reliefStyleOf/reliefStyleSettings).
 
 import { useText } from '../../../i18n'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
-import { ChevronDown, ChevronRight, Mountain } from 'lucide-react'
+import { Toggle } from '../../kit'
+import { useCallback, useContext, useEffect, useMemo, useRef } from 'react'
+import { ChevronDown, ChevronRight, Mountain } from '../../modals/modalIcons'
 import { DockedPanel } from '../workbench/DockedPanel'
 import { useToolPaletteLayout } from '../../common/useToolPaletteLayout'
 import { NumericInput } from '../../ui/NumericInput'
@@ -21,6 +22,8 @@ import { DEFAULT_STEPS, picturePitchMm, reliefStyleOf, reliefStyleSettings, type
 import { currentAdjust, useReliefStore, type ReliefMapView } from './reliefStore'
 import { drawHistogram, drawReliefMap, drawReliefSection, drawThumbnail } from './reliefMap'
 import type { ReliefSession } from './useReliefSession'
+import { InModeCardContext } from '../runtime/modeSlot'
+import { ReliefCard } from './ReliefCard'
 import './relief.css'
 
 const MAP_SIZE = 260
@@ -30,6 +33,11 @@ const MAP_SIZE = 260
 
 
 export function ReliefPanel({ session }: { session: ReliefSession }) {
+  // Order A: in the New UI's Properties card the settings are one kit card (sections, one control a row)
+  return useContext(InModeCardContext) ? <ReliefCard session={session} /> : <ReliefDockedPanel session={session} />
+}
+
+function ReliefDockedPanel({ session }: { session: ReliefSession }) {
   const workbenchText = useText('sketch-and-model-workbench')
   const RELIEF_STYLES: Array<[ReliefStyle, string, string]> = [
   ['raise', workbenchText('ReliefPanel.raise'), workbenchText('ReliefPanel.theSubjectStandsProudOfTheFace')],
@@ -127,10 +135,10 @@ export function ReliefPanel({ session }: { session: ReliefSession }) {
               <>
                 <div className="relief-row">
                   <span className="relief-row-label">{workbenchText('ReliefPanel.auto')}</span>
-                  <label className="relief-check" data-testid="relief-auto-toggle">
-                    <input type="checkbox" checked={settings.auto} onChange={(e) => useReliefStore.getState().setAuto(e.target.checked)} />
-                    <span className="relief-hint">{settings.auto ? (autoLine ?? workbenchText('ReliefPanel.on')) : isManualDefault(settings.adjust) ? workbenchText('ReliefPanel.offThePictureAsItIs') : workbenchText('ReliefPanel.offYourOwnAdjustments')}</span>
-                  </label>
+                  <span className="relief-check" data-testid="relief-auto-toggle">
+                    <Toggle ariaLabel={workbenchText('ReliefPanel.auto')} on={settings.auto} onChange={(on) => useReliefStore.getState().setAuto(on)}
+                      label={settings.auto ? (autoLine ?? workbenchText('ReliefPanel.on')) : isManualDefault(settings.adjust) ? workbenchText('ReliefPanel.offThePictureAsItIs') : workbenchText('ReliefPanel.offYourOwnAdjustments')} />
+                  </span>
                 </div>
 
                 <AdjustSection />
@@ -147,7 +155,7 @@ export function ReliefPanel({ session }: { session: ReliefSession }) {
                   <span className="relief-seg" role="group" aria-label={workbenchText('ReliefPanel.raiseEmbossOrEngrave')}>
                     {RELIEF_STYLES.map(([style, label, title]) => (
                       <button
-                        key={style} type="button" data-testid={`relief-dir-${style}`} title={title}
+                        key={style} type="button" data-testid={`relief-dir-${style}`} data-tooltip={title}
                         className={reliefStyleOf(settings) === style ? 'active' : ''}
                         onClick={() => set(reliefStyleSettings(style))}
                       >{label}</button>
@@ -187,10 +195,9 @@ export function ReliefPanel({ session }: { session: ReliefSession }) {
                 </div>
                 <div className="relief-row">
                   <span className="relief-row-label">{workbenchText('ReliefPanel.invert')}</span>
-                  <label className="relief-check" data-testid="relief-invert">
-                    <input type="checkbox" checked={settings.invert} onChange={(e) => set({ invert: e.target.checked })} />
-                    <span className="relief-hint">{workbenchText('ReliefPanel.darkHigh')}</span>
-                  </label>
+                  <span className="relief-check" data-testid="relief-invert">
+                    <Toggle ariaLabel={workbenchText('ReliefPanel.invert')} label={workbenchText('ReliefPanel.darkHigh')} on={settings.invert} onChange={(on) => set({ invert: on })} />
+                  </span>
                 </div>
 
                 <StepsSection />
@@ -213,10 +220,10 @@ export function ReliefPanel({ session }: { session: ReliefSession }) {
                     onChange={(n) => set({ heightMm: n })} style={{ width: '4.6rem' }}
                   />
                   <span className="relief-unit">{workbenchText('ReliefPanel.mm')}</span>
-                  <label className="relief-check" title={workbenchText('ReliefPanel.keepThePictureSProportions')}>
-                    <input type="checkbox" data-testid="relief-keep" checked={settings.keepProportions} onChange={(e) => set({ keepProportions: e.target.checked })} />
-                    <span className="relief-hint">{workbenchText('ReliefPanel.keep')}</span>
-                  </label>
+                  <span className="relief-check" data-tooltip={workbenchText('ReliefPanel.keepThePictureSProportions')}>
+                    <Toggle inputTestId="relief-keep" ariaLabel={workbenchText('ReliefPanel.keepThePictureSProportions')} label={workbenchText('ReliefPanel.keep')}
+                      on={settings.keepProportions} onChange={(on) => set({ keepProportions: on })} />
+                  </span>
                 </div>
                 <div className="relief-row">
                   <span className="relief-row-label">{workbenchText('ReliefPanel.rotate')}</span>
@@ -317,10 +324,10 @@ function AdjustSection() {
         tooltip={workbenchText('ReliefPanel.gaussianSmoothInMmOnThePartSoftensEverything')} onChange={(n) => setA({ smoothMm: n })} />
       <div className="relief-row">
         <span className="relief-row-label">{workbenchText('ReliefPanel.edgeKeep')}</span>
-        <label className="relief-check" data-testid="relief-edge-toggle">
-          <input type="checkbox" checked={edgeOn} onChange={(e) => setA(e.target.checked ? { ...EDGE_SMOOTH_ON } : { edgeSmoothMm: 0 })} />
-          <span className="relief-hint">{edgeOn ? workbenchText('ReliefPanel.smoothsKeepsEdges') : workbenchText('ReliefPanel.off')}</span>
-        </label>
+        <span className="relief-check" data-testid="relief-edge-toggle">
+          <Toggle ariaLabel={workbenchText('ReliefPanel.edgeKeep')} on={edgeOn} onChange={(on) => setA(on ? { ...EDGE_SMOOTH_ON } : { edgeSmoothMm: 0 })}
+            label={edgeOn ? workbenchText('ReliefPanel.smoothsKeepsEdges') : workbenchText('ReliefPanel.off')} />
+        </span>
         {edgeOn && (
           <>
             <NumericInput

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { useMachineControl } from '../../store/machineControlStore'
 import type { Tool } from '../../types'
 import { calculateYawAngle, type YawAngleInput, type YawAngleResult } from './probeRoutines'
+import type { EffectiveProbeConfig } from './toolTable'
 
 // WO-1634: Operator probes with the cutter in the collet, not a dedicated
 // stylus - "That's pretty typical for low-cost cncs that don't have a
@@ -85,6 +86,44 @@ export function useProbingSessionState<T>(machineId: string, key: string, initia
     return { machineId, values: { ...values, [key]: resolved } }
   })
   return [value, set]
+}
+
+/**
+ * G18 (owner 11-14 16:04Z): "The machine can be where good default live, but the probe screen is
+ * what WILL be used during the probe when the probe action is called." The search values the
+ * operator sets on a probe screen for this probe. Until one is typed the screen shows (and runs)
+ * the machine definition's default; a typed value is the screen's own, kept with the probing
+ * session (so the Probing screen and the Tools tab show one value), and never written back to the
+ * machine. A disconnect or another machine ends the session, and the screen opens on the
+ * definition's defaults again.
+ */
+export const PROBE_SCREEN_FIELDS = ['maxTravel', 'surfaceClearance', 'overtravel'] as const
+export type ProbeScreenField = typeof PROBE_SCREEN_FIELDS[number]
+export const probeScreenKey = (field: ProbeScreenField) => `probeScreen.${field}`
+
+/** Set one probe-screen search value (mm) for this machine's probing session. */
+export function setProbeScreenValue(machineId: string, field: ProbeScreenField, mm: number): void {
+  useProbingSession.setState((s) => ({
+    machineId,
+    values: { ...(s.machineId === machineId ? s.values : {}), [probeScreenKey(field)]: mm },
+  }))
+}
+
+/** True when the operator typed this field on a probe screen for this machine's session. */
+export function probeScreenSets(machineId: string, field: ProbeScreenField): boolean {
+  const value = probingSessionValues(machineId)[probeScreenKey(field)]
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** probeScreenConfig, read once (the phone pendant's run, which shares the screen's session). */
+export function probeScreenConfig(machineId: string, defaults: EffectiveProbeConfig): EffectiveProbeConfig {
+  const values = probingSessionValues(machineId)
+  const config = { ...defaults }
+  for (const field of PROBE_SCREEN_FIELDS) {
+    const value = values[probeScreenKey(field)]
+    if (typeof value === 'number' && Number.isFinite(value)) config[field] = value
+  }
+  return config
 }
 
 /** Read only the setup for the machine this session belongs to. */

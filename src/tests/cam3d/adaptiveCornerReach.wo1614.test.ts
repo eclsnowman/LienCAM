@@ -159,7 +159,7 @@ function writeCornerPicture(
   const z = trueReach.s.z
   const atLevel = (chord: boolean) =>
     cuttingSamples(moves, chord).filter(s => Math.abs(s.z - z) < 1e-6)
-  const dir = resolve(process.cwd(), 'src/tests/evidence/WO-1614')
+  const dir = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-1614')
   mkdirSync(dir, { recursive: true })
   const before = resolve(dir, 'corner-before-chord-reading.png')
   const after = resolve(dir, 'corner-after-true-arcs.png')

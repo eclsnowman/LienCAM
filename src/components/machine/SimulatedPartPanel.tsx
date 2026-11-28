@@ -27,7 +27,7 @@ export function SimulatedPartPanel() {
   const units = useDisplayUnits()
   const fmt = (mm: number): string => Number.isFinite(mm) ? `${fmtMachineLength(mm, units)} ${unitLabel(units)}` : '-'
   const connectionKind = useMachineControl((s) => s.connectionKind)
-  const mpos = useMachineControl((s) => s.mpos)
+  const hasPosition = useMachineControl((s) => s.mpos !== null)
   // Subscribed only so a seed, placement or reset redraws the card.
   useMachineControl((s) => s.simulatedPartRevision)
 
@@ -35,6 +35,7 @@ export function SimulatedPartPanel() {
   const part = getSimulatedPart()
 
   const placeUnderProbe = () => {
+    const mpos = useMachineControl.getState().mpos
     if (!part || !mpos) return
     const boreCx = part.bore?.cx ?? part.origin.x + part.sizeX / 2
     const boreCy = part.bore?.cy ?? part.origin.y + part.sizeY / 2
@@ -74,7 +75,7 @@ export function SimulatedPartPanel() {
             type="button"
             className="panel-action-btn"
             data-testid="simulated-part-place-under-probe"
-            disabled={!part || !mpos}
+            disabled={!part || !hasPosition}
             onClick={placeUnderProbe}
             data-tooltip={controlText('SimulatedPartPanel.text008')}
           >{controlText('SimulatedPartPanel.text009')}</button>

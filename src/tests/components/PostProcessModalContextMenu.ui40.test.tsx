@@ -18,7 +18,7 @@ const memoryStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const originalComputeAllToolpaths = useCamStore.getState().computeAllToolpaths
 
@@ -111,9 +111,8 @@ describe('PostProcessModal G-code context menu (UI-40)', () => {
     writeText.mockRejectedValueOnce(new Error('permission denied'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copy all G-code' }))
 
-    const failure = await screen.findByRole('alert')
-    expect(failure.textContent).toContain('permission denied')
-    expect(failure.textContent).toContain('Ctrl+C')
+    await waitFor(() => expect(useCamStore.getState().consoleEvents.at(-1)?.message).toContain('permission denied'))
+    expect(useCamStore.getState().consoleEvents.at(-1)?.message).toContain('Ctrl+C')
     expect(useCamStore.getState().consoleEvents.at(-1)).toMatchObject({
       severity: 'error',
       source: 'post',

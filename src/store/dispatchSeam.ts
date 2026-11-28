@@ -63,6 +63,7 @@ export function syncFixedStocksToPhysical(
     const prior = existing.find((stock) => stock.id === fixed.id)
     return {
       ...prior,
+      shape: fixed.shape,
       id: fixed.id,
       name: fixed.name,
       mode: 'explicit',
@@ -154,4 +155,40 @@ export function writeFixedStockTwins(
   const stocks = write.refine ? write.refine(synced) : synced
   assertFixedStockTwins(stocks, write.fixedStocks, write.context)
   return { stocks, geometry: write.resort(write.geometry, stocks) }
+}
+
+// Load-boundary repair for the twin invariant's SECOND direction (Sim Truth
+// #1, PR #1287): a document can arrive carrying a mode:'explicit' stock with no
+// FixedStockItem source - "Adaptive Clearing Shapes" ships exactly that. Generate
+// reads project.stocks and cuts the stock; the viewport draws (and Simulate
+// carves) only stocks with a fixedStocks/autoStocks box, so Simulate showed no
+// stock at all. Rule 11: the software can draw this stock, so it does - the
+// orphan gets the FixedStockItem twin syncFixedStocksToPhysical would have made
+// it from (same min-corner position, size = bounds.size). PURE and IDEMPOTENT:
+// a project whose explicit stocks all have twins is returned as is.
+export function adoptOrphanExplicitStocks<P extends {
+  stocks?: PhysicalStock[]
+  sceneStock?: { fixedStocks?: FixedStockItem[] } & Record<string, unknown>
+}>(project: P): P {
+  const stocks = project.stocks
+  if (!stocks || !project.sceneStock) return project
+  const fixed = project.sceneStock.fixedStocks ?? []
+  const fixedIds = new Set(fixed.map((f) => f.id))
+  const adopted: FixedStockItem[] = []
+  for (const stock of stocks) {
+    if (stock.mode !== 'explicit' || fixedIds.has(stock.id)) continue
+    const size = stock.bounds?.size
+    const pos = stock.position
+    if (!size || !pos || !(size.x > 0 && size.y > 0 && size.z > 0)) continue
+    adopted.push({
+      id: stock.id,
+      name: stock.name,
+      width: size.x,
+      height: size.y,
+      depth: size.z,
+      position: { x: pos.x, y: pos.y, z: pos.z },
+    })
+  }
+  if (adopted.length === 0) return project
+  return { ...project, sceneStock: { ...project.sceneStock, fixedStocks: [...fixed, ...adopted] } }
 }

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { FeatureDag } from '../../doc'
 import {
@@ -6,13 +5,15 @@ import {
   projectBodyLineages,
   resolveBodyTargetLineage,
 } from '../../components/model3d/bodyLineage'
+import { readWorkbenchSplitSource } from './workbenchSplitSource'
 
-const WORKBENCH_SOURCE = new URL('../../components/model3d/SolidsWorkbenchPage.tsx', import.meta.url)
 
 function executorOpTypes(source: string): string[] {
-  const start = source.indexOf('const opType = payload.opType')
+  // WO-3246 (5b4941ef3aa) handles bodyCopies before the body-op type guard:
+  // that group replays child bodies and is not a single body-lineage operation.
+  const start = source.indexOf('if (!isWorkbenchBodyOpType(opType))')
   const end = source.indexOf('const unhandledOpType: never = opType', start)
-  expect(start, 'executor opType declaration moved or disappeared').toBeGreaterThanOrEqual(0)
+  expect(start, 'executor body-op type guard moved or disappeared').toBeGreaterThanOrEqual(0)
   expect(end, 'executor exhaustive tail moved or disappeared').toBeGreaterThan(start)
   return [...source.slice(start, end).matchAll(/if \(opType === '([^']+)'\)/g)].map((match) => match[1])
 }
@@ -28,6 +29,10 @@ function addFeature(dag: FeatureDag, id: string, opType: string, consumes: strin
     payload.targetFeatureId = consumes[0]
   } else if (opType === 'bodyTransform' && consumes.length > 0) {
     payload.sourceBodyId = consumes[0]
+  } else if (opType === 'featurePattern' && consumes.length > 0) {
+    // WO-3247: a pattern's target is the material; its seed edge is a recipe read
+    payload.targetBodyId = consumes[0]
+    payload.seedFeatureId = consumes[0]
   } else if (opType === 'boolean' && consumes.length > 0) {
     payload.boolOp = 'fuse'
     payload.targetFeatureId = consumes[0]
@@ -37,7 +42,8 @@ function addFeature(dag: FeatureDag, id: string, opType: string, consumes: strin
 }
 
 describe('WO UI-28 body-lineage projection', () => {
-  const sourceTypes = executorOpTypes(readFileSync(WORKBENCH_SOURCE, 'utf8'))
+  // WO-3300: the executor now lives in the files the workbench page was split into
+  const sourceTypes = executorOpTypes(readWorkbenchSplitSource())
 
   it('derives the complete opType census from the executor and matches the runtime type source', () => {
     expect(sourceTypes.length, 'a zero/small result means the source slice or regex became vacuous').toBeGreaterThan(5)

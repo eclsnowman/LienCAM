@@ -1,3 +1,5 @@
+import { gunzipSync } from 'node:zlib'
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 /**
  * WO-3158: the shipped Full Suite chamfer recipe uses the owner's selected 24,000 RPM.
  *
@@ -16,10 +18,10 @@ import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 import { buildPostInput, GRBL_CONFIG, postProject, UCCNC_CONFIG } from '../../lib/post'
 import { buildPreviewModel, type PreviewMove } from '../../lib/machine/previewGeometry'
+import { withGeneratorRevision } from '../../lib/cam/generationFingerprint'
 import { migrateProjectData } from '../../store/migrations/projectMigrations'
 import type { Operation, Project } from '../../types'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
-import { typedMock } from '../support/typedMock'
 
 const binaryCaches = vi.hoisted(() => ({
   stl: new Map<string, ArrayBuffer>(),
@@ -27,6 +29,7 @@ const binaryCaches = vi.hoisted(() => ({
 }))
 
 vi.mock('../../lib/stlCache', async (importOriginal) => {
+  const { typedMock } = await import('../support/typedMock')
   const actual = await importOriginal<typeof import('../../lib/stlCache')>()
   return typedMock<typeof import('../../lib/stlCache')>({
     ...actual,
@@ -36,6 +39,7 @@ vi.mock('../../lib/stlCache', async (importOriginal) => {
   })
 })
 vi.mock('../../lib/stepCache', async (importOriginal) => {
+  const { typedMock } = await import('../support/typedMock')
   const actual = await importOriginal<typeof import('../../lib/stepCache')>()
   return typedMock<typeof import('../../lib/stepCache')>({
     ...actual,
@@ -50,6 +54,7 @@ vi.mock('../../lib/stepCache', async (importOriginal) => {
 // The diagnosis is about CAM generation/posting, so keep that render-only
 // worker out of the shared 2D worker shim while still loading the real project.
 vi.mock('../../lib/cam/geometry/occt/model/modelClient', async (importOriginal) => {
+  const { typedMock } = await import('../support/typedMock')
   const actual = await importOriginal<typeof import('../../lib/cam/geometry/occt/model/modelClient')>()
   return typedMock<typeof import('../../lib/cam/geometry/occt/model/modelClient')>({
     ...actual,
@@ -58,7 +63,7 @@ vi.mock('../../lib/cam/geometry/occt/model/modelClient', async (importOriginal) 
   })
 })
 
-const FILE = path.resolve(__dirname, '../../../Example Projects/Full Suite.camproject')
+const PINNED = path.resolve(__dirname, '../fixtures/full-suite-rev25/full-suite.camproject.gz')
 const TOOL_ID = 'wo2935-chamfer90'
 const CHAMFER_IDS = [
   'wo2935-plate-chamfer-pre',
@@ -150,7 +155,10 @@ function sourceText(): string {
   const override = process.env.WO3158_SOURCE_PATH
   const sourceCommit = process.env.WO3158_SOURCE_COMMIT
   if (sourceCommit) return execFileSync('git', ['show', `${sourceCommit}:Example Projects/Full Suite.camproject`], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
-  return fs.readFileSync(override ?? FILE, 'utf8')
+  if (override) return fs.readFileSync(fixturePath(override), 'utf8')
+  // 11-27: the shipped file is re-saved by main's sample regeneration at every new generator revision; this test
+  // posts the revision-25 recipe, so it reads the pinned copy (Full Suite at e0d8603a3).
+  return gunzipSync(fs.readFileSync(fixturePath(PINNED))).toString()
 }
 
 function projectTextWithRpm(rpm: 24000 | 31000): string {
@@ -361,7 +369,10 @@ function sharedSideViewBounds(variants: VariantResult[], wcs: Record<'clearance'
 }
 
 describe('WO-3158: Full Suite chamfer recipe RPM', () => {
-  it('loads, resolves and posts all five chamfers at 24,000 RPM', () => {
+  // P4-97 (owner 11-25, card answer): Full Suite was regenerated on the current
+  // generators, so the shipped file posts at its own current stamps; the old
+  // adaptive_clearing_2d revision-6 pin for the frozen 11-17 archive is gone.
+  it('loads, resolves and posts the archived five chamfers at 24,000 RPM', () => {
     const project = importedFullSuite()
     const setup = project.setups.find((candidate) => candidate.name === 'Setup 1')!
     const tool = project.toolLibrary.find((candidate) => candidate.id === TOOL_ID)!
@@ -381,9 +392,13 @@ describe('WO-3158: Full Suite chamfer recipe RPM', () => {
       .map((operation) => [operation.op.id, operation.spindle.rpm])
     expect(resolved).toEqual(CHAMFER_IDS.map((id) => [id, 24000]))
 
-    // WO-3153: the shipped file now opens current (regenerated through File
-    // Open, Generate All, Save), so it posts; every chamfer cuts at 24,000 RPM.
-    const posted = postProject(project, [setup], GRBL_CONFIG, POST_OPTIONS)
+    // Owner C10a / P1-143: main's archived recipe was generated at revision 25.
+    // Inspect its RPM under that authoring revision; fullSuiteSliceReady
+    // separately requires revision 26 to invalidate the old predecessor chain.
+    // The pinned copy was saved at Adaptive 25 / Pocket 4 / Contour 5.
+    const posted = withGeneratorRevision('adaptive_clearing_2d', 25,
+      () => withGeneratorRevision('pocket_2d', 4, () => withGeneratorRevision('contour_2d', 5,
+        () => postProject(project, [setup], GRBL_CONFIG, POST_OPTIONS))))
     expect(posted.ok, JSON.stringify(posted.diagnostics)).toBe(true)
     expect(posted.diagnostics.filter((diagnostic) => diagnostic.level === 'error')).toEqual([])
     const lines = posted.combined!.gcode.split('\n')
@@ -424,7 +439,7 @@ describe('WO-3158: Full Suite chamfer recipe RPM', () => {
     expect(firstChamferRawZ).toBe(20)
     expect(firstChamferPostedMove.from.z).not.toBe(firstChamferRawZ)
     const sharedBounds = sharedSideViewBounds([thirtyOne, twentyFour], sharedWcs)
-    const evidenceDir = path.resolve(__dirname, '../evidence/WO-3158')
+    const evidenceDir = path.resolve(__dirname, '../fixtures/WO-3158')
     const files = {
       nc31k: 'regenerated-31k.nc',
       nc24k: 'regenerated-24k.nc',
@@ -450,7 +465,7 @@ describe('WO-3158: Full Suite chamfer recipe RPM', () => {
       expect(metadata.width).toBe(1600)
       expect(metadata.height).toBe(800)
       renderReadback[pngFile] = {
-        sha256: createHash('sha256').update(fs.readFileSync(pngPath)).digest('hex'),
+        sha256: createHash('sha256').update(fs.readFileSync(fixturePath(pngPath))).digest('hex'),
         bytes: stat.size,
         width: metadata.width!,
         height: metadata.height!,
@@ -474,11 +489,11 @@ describe('WO-3158: Full Suite chamfer recipe RPM', () => {
         },
       },
       operationIds: CHAMFER_IDS,
-      evidenceFiles: Object.fromEntries(Object.values(files).map((file) => [file, createHash('sha256').update(fs.readFileSync(path.join(evidenceDir, file))).digest('hex')])),
+      evidenceFiles: Object.fromEntries(Object.values(files).map((file) => [file, createHash('sha256').update(fs.readFileSync(fixturePath(path.join(evidenceDir, file)))).digest('hex')])),
       renderReadback,
       sourceHashes: {
-        test: createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
-        previewGeometry: createHash('sha256').update(fs.readFileSync(path.resolve(__dirname, '../../lib/machine/previewGeometry.ts'))).digest('hex'),
+        test: createHash('sha256').update(fs.readFileSync(fixturePath(__filename))).digest('hex'),
+        previewGeometry: createHash('sha256').update(fs.readFileSync(fixturePath(path.resolve(__dirname, '../../lib/machine/previewGeometry.ts')))).digest('hex'),
       },
       preview: {
         parser: 'buildPreviewModel(posted NC)',

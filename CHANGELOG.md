@@ -3,10 +3,49 @@
 All notable changes to LienCAM are recorded here. The layout follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-LienCAM is in alpha. Expect rough edges, and expect project files from one alpha to
+LienCAM is a beta. Expect rough edges, and expect project files from one release to
 need re-saving in the next; nothing is promised to keep working before 1.0. Unreleased versions are marked below.
 
 ## [Unreleased]
+
+## [0.38.0-beta.1] - 2026-11-27
+
+The first beta. Release notes: [v0.38.0-beta.1](https://github.com/eclsnowman/LienCAM/releases/tag/v0.38.0-beta.1).
+
+### Added
+
+- One new screen layout for Design, Setup, Toolpath, Simulate, Post and Control, with a ribbon, project browser, properties cards and searchable settings. The old Classic layout is gone.
+- Control: gamepad diagonal jogging with assignable buttons, a big boxed DRO, square Zero buttons, clearer probe and limit lights, and tool length in the Tool panel. Jog back off a soft limit without re-homing.
+- Modeling: two-distance and distance-plus-angle chamfers, and round bar, tube or model stock in Setup.
+- Chamfer on a modeled part cuts the whole outline and warns when the tip would plunge full depth into uncut material.
+- Part configurations, machine kits and a shop library for arranging parts and workholding.
+- Machining recipes: save a setup's operations and apply them to another part.
+- Drawings: hole and thread callouts written from the model.
+- Copy or move operations between setups, and duplicate a setup.
+- Side holes and tilted faces get toolpaths along their setup's Z.
+- Tool library: import a tool CSV from any source with a Match columns dialog.
+- Home > Add a machine: a blank machine or one of ten common hobby machines in one step.
+- 29 shop materials in a grouped Material menu, and wood grain, carbon weave and molded gloss finishes.
+
+### Changed
+
+- Fewer lifts and cleaner links: moves between cuts stay low when it is safe, hop just over leftover stock, and never cross standing stock or clamps.
+- 2D Adaptive: smooth leads into and off walls, native G2/G3 arcs in the posted file, entries through holes already cut, and faster generating.
+- 3D finishing and roughing: Parallel, Waterline, Scallop, Pencil and Steep & Shallow stay down more, bull-nose cutters work on Parallel and Scallop, and 3D Adaptive fits in an 8 GB PC.
+- A tool change that names a different tool, without a tool setter or an accurate tool table, asks for the Z offset to be set.
+- Simulation scrubs and plays back faster, with tool, path and stock in step.
+- Project files from this beta are not promised to open in later versions before 1.0.
+
+### Fixed
+
+- A browser session project that a newer version refuses to open is kept (Save a copy) instead of being replaced by a blank project.
+- Shipped example projects generate without refusals on Smart Height.
+
+### Known limitations
+
+- A few 3D cases are slow or refuse safely; see the release notes for the list.
+- Form, Relief, Mesh lab, Nesting and the ray-traced Rendered view are early or experimental.
+- The Mac build has not been run on a real Mac yet.
 
 ## [0.37.0-alpha.3.3] - 2026-10-31
 
@@ -49,6 +88,7 @@ Release notes: `docs/release/notes-0.37.0-alpha.3.1.md`.
 
 ### Added
 
+- Control on AXBB-E from Linux (native bridge) - ALPHA - one machine proven
 - More download formats: Linux x64 `.deb` and `.rpm`; Linux arm64 (AppImage, tar.gz, `.deb`, `.rpm`) with the native bridge; macOS Intel; Windows on Arm. Routes nobody has run are labelled untested.
 
 ### Changed
@@ -392,7 +432,11 @@ against simulators (grbl-sim and the LinuxCNC simulator), not on real hardware y
 machines, your test reports are exactly what we need - and once people have confirmed them on real machines,
 this note comes off.
 
-[Unreleased]: https://github.com/eclsnowman/LienCAM/compare/v0.36.0-alpha.1...HEAD
+[Unreleased]: https://github.com/eclsnowman/LienCAM/compare/v0.38.0-beta.1...HEAD
+[0.38.0-beta.1]: https://github.com/eclsnowman/LienCAM/releases/tag/v0.38.0-beta.1
+[0.37.0-alpha.3.3]: https://github.com/eclsnowman/LienCAM/releases/tag/v0.37.0-alpha.3.3
+[0.37.0-alpha.3.2]: https://github.com/eclsnowman/LienCAM/releases/tag/v0.37.0-alpha.3.2
+[0.37.0-alpha.3.1]: https://github.com/eclsnowman/LienCAM/releases/tag/v0.37.0-alpha.3.1
 [0.37.0-alpha.3]: https://github.com/eclsnowman/LienCAM/releases/tag/v0.37.0-alpha.3
 [0.36.0-alpha.2]: https://github.com/eclsnowman/LienCAM/releases/tag/v0.36.0-alpha.2
 [0.36.0-alpha.1]: https://github.com/eclsnowman/LienCAM/releases/tag/v0.36.0-alpha.1

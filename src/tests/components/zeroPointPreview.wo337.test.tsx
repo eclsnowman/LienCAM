@@ -1,3 +1,5 @@
+import { revealSetupDetails, boreEnd } from '../support/newUiSetup'
+import { viewportSceneStub } from '../support/viewportSceneStub'
 // @vitest-environment jsdom
 //
 // WO-337: "show me where the zero will land, before I confirm it" - a point
@@ -54,7 +56,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
 })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 // -- Fixtures (mirrors boreOriginBinding.wo294.test.ts's own known-good bore) --
@@ -125,6 +127,7 @@ async function flush() {
 async function openBorePicker() {
   render(<SetupModal />)
   act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
   fireEvent.click(screen.getByTestId('setup-origin-mode-bore'))
   fireEvent.click(screen.getByRole('button', { name: /pick circle \/ cylinder/i }))
   await flush()
@@ -151,7 +154,7 @@ beforeEach(() => {
   ) => {
     choiceCallback = choices ? (onSelect ?? null) : null
   })
-  ;(window as unknown as Record<string, unknown>).__cncViewport = {
+  ;(window as unknown as Record<string, unknown>).__cncViewport = viewportSceneStub({
     getStockBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 100, y: 50, z: 12 } }),
     setWCSOrigin,
     exitStockCornerPickMode: vi.fn(),
@@ -181,7 +184,7 @@ beforeEach(() => {
     },
     setZeroPointPreview: zeroPointPreview,
     setZeroPointChoices: zeroPointChoices,
-  }
+  })
   useCamStore.setState((state) => ({
     activeModal: null,
     editingSetupId: null,
@@ -232,7 +235,7 @@ describe('WO-337: zero-point preview marker', () => {
       { id: 'top', label: 'TOP', position: TOP },
       { id: 'bottom', label: 'BOTTOM', position: BOTTOM },
     ], expect.any(Function))
-    expect(screen.getByTestId('setup-bore-pick-status').textContent).toMatch(/Choose TOP or BOTTOM/i)
+    expect(screen.getByTestId('setup-bore-pick-banner').textContent).toMatch(/choose top or bottom/i)
     expect(screen.queryByTestId('setup-bore-picked')).toBeNull()
   })
 
@@ -245,12 +248,10 @@ describe('WO-337: zero-point preview marker', () => {
 
   it('clicking the BOTTOM workspace target confirms the bottom without a modal correction', async () => {
     await pickBore('bottom')
-    expect(screen.getByTestId('setup-bore-end-bottom').className).toMatch(/wcs-face-active/)
+    expect(boreEnd('bottom').getAttribute('aria-checked')).toBe('true')
     expect(setWCSOrigin).toHaveBeenLastCalledWith(BOTTOM, 'G54')
     expect(zeroPointPreview).toHaveBeenLastCalledWith(null)
-    expect(screen.getByTestId('setup-bore-picked').textContent).toMatch(
-      new RegExp(`Z ${BOTTOM.z.toFixed(3)}`),
-    )
+    expect(Number(screen.getByTestId('setup-origin-readout-z').textContent?.replace(/^Z/, ''))).toBe(BOTTOM.z)
   })
 
   it('switching Top/Bottom moves the shared WCS marker without restoring the temporary preview', async () => {
@@ -258,33 +259,29 @@ describe('WO-337: zero-point preview marker', () => {
     zeroPointPreview.mockClear()
     setWCSOrigin.mockClear()
 
-    fireEvent.click(screen.getByTestId('setup-bore-end-bottom'))
+    fireEvent.click(boreEnd('bottom'))
     expect(setWCSOrigin).toHaveBeenLastCalledWith(BOTTOM, 'G54')
     expect(zeroPointPreview).toHaveBeenLastCalledWith(null)
-    expect(screen.getByTestId('setup-bore-picked').textContent).toMatch(
-      new RegExp(`Z ${BOTTOM.z.toFixed(3)}`),
-    )
+    expect(Number(screen.getByTestId('setup-origin-readout-z').textContent?.replace(/^Z/, ''))).toBe(BOTTOM.z)
 
     zeroPointPreview.mockClear()
     setWCSOrigin.mockClear()
-    fireEvent.click(screen.getByTestId('setup-bore-end-top'))
+    fireEvent.click(boreEnd('top'))
     expect(setWCSOrigin).toHaveBeenLastCalledWith(TOP, 'G54')
     expect(zeroPointPreview).toHaveBeenLastCalledWith(null)
-    expect(screen.getByTestId('setup-bore-picked').textContent).toMatch(
-      new RegExp(`Z ${TOP.z.toFixed(3)}`),
-    )
+    expect(Number(screen.getByTestId('setup-origin-readout-z').textContent?.replace(/^Z/, ''))).toBe(TOP.z)
   })
 
   it('the explicitly selected Top remains active and the modal override stays available', async () => {
     await pickBore('top')
-    expect(screen.getByTestId('setup-bore-end-top').className).toMatch(/wcs-face-active/)
-    expect(screen.getByTestId('setup-bore-end-bottom').className).not.toMatch(/wcs-face-active/)
+    expect(boreEnd('top').getAttribute('aria-checked')).toBe('true')
+    expect(boreEnd('bottom').getAttribute('aria-checked')).toBe('false')
     expect(screen.getByTestId('setup-bore-picked').textContent).toMatch(/Z0 top/)
   })
 
   it('cancelling a re-pick reverts the marker to the last CONFIRMED end, not the hover it interrupted', async () => {
     await pickBore()
-    fireEvent.click(screen.getByTestId('setup-bore-end-bottom'))
+    fireEvent.click(boreEnd('bottom'))
     expect(setWCSOrigin).toHaveBeenLastCalledWith(BOTTOM, 'G54')
 
     // Re-pick the cylinder, reach the Top/Bottom choice stage, then cancel.
@@ -292,7 +289,7 @@ describe('WO-337: zero-point preview marker', () => {
     await flush()
     act(() => { pickCallback?.(FACE_SEL, true) })
     await flush()
-    expect(screen.getByTestId('setup-bore-pick-status').textContent).toMatch(/Choose TOP or BOTTOM/i)
+    expect(screen.getByTestId('setup-bore-pick-banner').textContent).toMatch(/choose top or bottom/i)
 
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
     expect(screen.queryByTestId('setup-bore-pick-banner')).toBeNull()
@@ -320,7 +317,7 @@ describe('WO-337: zero-point preview marker', () => {
     await pickBore()
     zeroPointPreview.mockClear()
 
-    const closeBtn = document.querySelector('.modal-close-btn') as HTMLElement
+    const closeBtn = screen.getByTestId('setup-work-origin-card').querySelector('.kit-card-close') as HTMLElement
     expect(closeBtn).not.toBeNull()
     fireEvent.click(closeBtn)
     expect(zeroPointPreview).toHaveBeenLastCalledWith(null)

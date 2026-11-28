@@ -99,7 +99,7 @@ describe('WO-3064 more download formats and architectures', () => {
     expect(run(directory).status).toBe(0)
     const table = downloadsTable(JSON.parse(readFileSync(join(directory, 'releases.json'), 'utf8'))) as string
     const lines = table.trim().split('\n').slice(2)
-    expect(lines).toHaveLength(matrixNames.length + 1 + 5) // files + gateway.py + 2 bridge archives + 3 metadata files
+    expect(lines).toHaveLength(matrixNames.length + 1 + 7) // files + gateway.py + 3 bridge archives + 4 metadata files
     for (const file of matrixNames) {
       const row = lines.filter(l => l.startsWith(`| \`${file}\``))
       expect(row, file).toHaveLength(1)
@@ -110,10 +110,10 @@ describe('WO-3064 more download formats and architectures', () => {
     expect(lines.find(l => l.includes('win-arm64-setup'))).toContain('x64 and runs under Windows x64 emulation')
     expect(lines.find(l => l.includes('mac-x64.dmg'))).toContain('Intel Mac')
     // Everything release-assets/* uploads has a row; bridge archives say untested; the sums row names what it covers.
-    for (const attached of ['liencam-bridge-linux-x64.tar.gz', 'liencam-bridge-linux-arm64.tar.gz']) {
+    for (const attached of ['liencam-bridge-linux-x64.tar.gz', 'liencam-bridge-linux-arm64.tar.gz', 'liencam-bridge-osx-arm64.tar.gz']) {
       expect(lines.find(l => l.startsWith(`| \`${attached}\``)), attached).toContain('Unsigned and untested.')
     }
-    for (const attached of ['SHA256SUMS.txt', 'native-bridge-SHA256SUMS.txt', 'releases.json']) expect(lines.some(l => l.startsWith(`| \`${attached}\``)), attached).toBe(true)
+    for (const attached of ['SHA256SUMS.txt', 'native-bridge-SHA256SUMS.txt', 'native-macos-bridge-SHA256SUMS.txt', 'releases.json']) expect(lines.some(l => l.startsWith(`| \`${attached}\``)), attached).toBe(true)
     expect(lines.find(l => l.startsWith('| `SHA256SUMS.txt`'))).not.toContain('every file')
   })
 })

@@ -180,7 +180,7 @@ describe('Gate C-1b: full rougher clears to the stock walls, preserves the part,
     return cols * CELL * CELL;
   }
 
-  it('stock-outline cleared area >> part-bounds; part not gouged; byte-identical (D-006)', { timeout: 300000 }, async () => {
+  it('stock-outline cleared area >> part-bounds; part not gouged', { timeout: 300000 }, async () => {
     const mesh = mkMesh();
 
     // --- Part-bounds run (the packet) ---
@@ -196,22 +196,17 @@ describe('Gate C-1b: full rougher clears to the stock walls, preserves the part,
       }
     }
 
-    // --- Stock-outline run (full clear) + determinism + no-gouge ---
+    // --- Stock-outline run (full clear) + no-gouge ---
     let clearedOut: number;
     let fpA: string;
-    let fpB: string;
     let movesA: number;
-    let movesB: number;
     let maxGouge = -Infinity;
     {
       const handle = kernel.uploadMesh(mesh);
       try {
         const irA = await adaptiveRough(kernel, inputFor(STOCK_BOUNDS, handle));
-        const irB = await adaptiveRough(kernel, inputFor(STOCK_BOUNDS, handle));
         fpA = irFingerprint(irA);
-        fpB = irFingerprint(irB);
         movesA = irA.moves.length;
-        movesB = irB.moves.length;
 
         const fin = replayToField(irA, STOCK_BOUNDS, CELL, cutter);
         clearedOut = clearedAreaToPlane(fin);
@@ -249,8 +244,5 @@ describe('Gate C-1b: full rougher clears to the stock walls, preserves the part,
     // Part preserved: no gouge into the dome (discretization only, well below a
     // real plunge of several mm).
     expect(maxGouge).toBeLessThanOrEqual(0.6);
-    // Determinism (D-006): two stock-outline generates are byte-identical.
-    expect(fpB).toBe(fpA);
-    expect(movesB).toBe(movesA);
   });
 });

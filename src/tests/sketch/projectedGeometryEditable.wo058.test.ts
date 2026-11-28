@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { toggleConstructionFlags } from '../../lib/sketch/tools/toolMachine'
 import { trimAtPoint, type SketchDoc } from '../../lib/sketch/tools/trimTool'
 import { extendClick } from '../../lib/sketch/tools/extendTool'
@@ -65,7 +66,7 @@ function ids(prefix: string): () => string {
 function expectProjectedColor(entities: SketchEntity[], entityIds: string[]): void {
   const sketch: Sketch = {
     id: 'wo-058-style',
-    layerId: 'workbench',
+    layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities,
     constraints: [],
     dimensions: [],
@@ -82,8 +83,8 @@ function expectProjectedColor(entities: SketchEntity[], entityIds: string[]): vo
     const entity = entities.find((candidate) => candidate.id === entityId)
     expect(entity, `source entity ${entityId}`).toBeDefined()
     const rendered = layer.group.children.find((child) => child.name === entityId)
-    expect(rendered, `rendered entity ${entityId}`).toBeInstanceOf(THREE.Line)
-    const material = (rendered as THREE.Line).material as THREE.LineBasicMaterial
+    expect(rendered, `rendered entity ${entityId}`).toBeInstanceOf(Line2)
+    const material = (rendered as Line2).material
     const expected = entity!.construction
       ? new THREE.Color(SKETCH_COLORS.reference)
         .lerp(new THREE.Color(SKETCH_COLORS.background), 0.45)

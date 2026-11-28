@@ -13,11 +13,7 @@
 //       Conn0Fn3="VFD Status",    Read_HoldingRegisters, 5 words, 12291
 //   - Profiles/Macro_LienCNC/M20002.txt, the UCCNC macro loop that drives it.
 //
-// `verified: false`, and that is not a formality. Nobody has run THIS code
-// against the inverter - transcribing a working configuration is not the same
-// as having talked to the hardware with it. Section 11.4 of
-// docs/research/uccnc-control-plan.md is the flow that changes this flag, and
-// until it has been walked, spindle-on is refused (vfdSafety.ts).
+// Owner 2026-11-23: the definition stores settings without a commissioning label.
 //
 // No other definition ships. Ten definitions written from datasheets are ten
 // untested claims about hardware that spins at 24,000 RPM.
@@ -32,7 +28,6 @@ export const HUANYANG_GT: VfdDefinition = {
   schemaVersion: VFD_DEFINITION_SCHEMA_VERSION,
   id: HUANYANG_GT_ID,
   name: 'Huanyang GT',
-  verified: false,
   provenance: {
     kind: 'factory',
     source: "transcribed from the operator's UCCNC profile [ModbusMaster] and macro M20002",

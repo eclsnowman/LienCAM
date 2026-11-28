@@ -157,17 +157,38 @@ describe('WO-1994 whole-program run clock', () => {
     expect(screen.getByTestId('control-run-clock').textContent).toContain('Est. remaining')
   })
 
+  it('updates the bare remaining countdown on the same node without a React status commit', () => {
+    let remaining = 409_000
+    const cursor = () => 128
+    const { rerender } = render(<RunClock leftOnly phase="paused" startedAt={0} pausedAt={0}
+      estimatedMs={null} movesLeft={{ estimate: { remainingAt: () => remaining }, cursor }} />)
+    const clock = screen.getByTestId('control-run-left')
+    expect(clock.textContent).toBe('6:49')
+    expect(clock.hasAttribute('data-elapsed-ms')).toBe(false)
+    remaining = 3_784_000
+    // Store publication writes the existing node before any React flush.
+    useMachineControl.setState({ feed: 123 })
+    expect(screen.getByTestId('control-run-left')).toBe(clock)
+    expect(clock.textContent).toBe('1:03:04')
+    rerender(<RunClock leftOnly phase="paused" startedAt={0} pausedAt={0} estimatedMs={null} />)
+    expect(screen.getByTestId('control-run-left').hidden).toBe(true)
+  })
+
   it('uses the posted program estimate and excludes a real simulator hold from elapsed time', async () => {
     const { project, gcode, context } = clockProject()
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('clock.nc', gcode, context) })
     render(<ProgramPanel />)
 
-    expect(screen.queryByTestId('control-run-clock')).toBeNull()
+    // Owner 2026-11-17: prepare the timer before Cycle Start, preserving its
+    // hidden idle presentation without a run-start mount.
+    const prepared = screen.getByTestId('control-run-clock')
+    expect(prepared.hidden).toBe(true)
     act(() => { expect(getMachineController().startJob()).toBe(true) })
     await settle(5_000)
 
     const running = screen.getByTestId('control-run-clock')
+    expect(running).toBe(prepared)
     const beforeHold = Number(running.getAttribute('data-elapsed-ms'))
     expect(beforeHold).toBeGreaterThanOrEqual(4_500)
     expect(Number(running.getAttribute('data-remaining-ms'))).toBe(120_000 - beforeHold)

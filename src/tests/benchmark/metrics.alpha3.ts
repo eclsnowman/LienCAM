@@ -321,6 +321,7 @@ export function collectAlpha3(input: CollectorInput) {
   // for every supported cutter/operation, with entries excluded by production.
   const windows: { fraction: number; length: number; index: number }[] = []
   const engagement = measurePathEngagement(ir, stock.bounds, stock.field.cell, stock.cutter, {
+    sampling: 'spatial',
     startingStock: stock.field, capFraction: Number.MIN_VALUE,
     onOverCap: h => windows.push({ fraction: h.fraction, length: h.lengthMm, index: h.moveIndex }),
   })

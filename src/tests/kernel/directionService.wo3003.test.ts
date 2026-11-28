@@ -101,30 +101,26 @@ function engineCases({ family, params, tool }: Input): Case[] {
       break
     }
     case 'pocket': {
-      // pocket2d.ts:2205 useClimb; :737-739 orientRoughRing (climb -> CCW); :1340-1341 / :1570-1571
-      // island walls (climb -> CW); :1493 outer wall (climb keeps the path).
-      const useClimb = directionForTool(dir, tool) !== 'conventional'
+      // MD-71: traversal follows remaining material, not a universal ring reversal.
+      const planner = directionForTool(dir, tool)
       for (const fill of ['outside_in', 'inside_out'] as const) add(`rough ring ${fill}`,
-        { preference: dir, role: 'pocket-rough-ring', fill }, { winding: useClimb ? 'ccw' : 'cw' })
-      add('island wall', { preference: dir, role: 'pocket-island-wall' }, { winding: useClimb ? 'cw' : 'ccw' })
+        { preference: dir, role: 'pocket-rough-ring', fill }, { winding: engineRule.loopWindingFor(planner, fill === 'outside_in') })
+      add('island wall', { preference: dir, role: 'pocket-island-wall' }, { winding: engineRule.loopWindingFor(planner, true) })
       for (const given of WINDINGS) add(`outer wall ${given}`, { preference: dir, role: 'pocket-outer-wall', loop: { closed: true, winding: given } },
-        { reverse: !useClimb, winding: useClimb ? given : flip(given) })
+        { reverse: given !== engineRule.loopWindingFor(planner, false), winding: engineRule.loopWindingFor(planner, false) })
       break
     }
     case 'face': {
-      // face2d/index.ts:189-191 plannerDirection; :367-373 bothWays / oneWayPlusX; :1067-1068 rings
-      // (climb -> CCW); :420 + :955-957 spiral.
       const d = params.direction as MillingDirection | 'both_ways'
       const plannerDirection = d === 'both_ways' ? 'both_ways' : directionForTool(d, tool)
-      const oneWayPlusX = plannerDirection !== 'conventional'
+      const single = directionForTool(d === 'both_ways' ? 'climb' : d, tool)
       for (const pattern of ['linear', 'zigzag', 'one_way'] as const) {
         const bothWays = pattern === 'zigzag' ? true : pattern === 'one_way' ? false : plannerDirection === 'both_ways'
         add(`pattern ${pattern}`, { preference: d, role: pattern === 'one_way' ? 'face-one-way' : `face-${pattern}` },
-          bothWays ? { engaged: 'both' } : { travelPlusX: oneWayPlusX })
+          bothWays ? { engaged: 'both' } : { travelPlusX: single === 'conventional' })
       }
-      add('offset rings', { preference: d, role: 'face-offset' }, { winding: oneWayPlusX ? 'ccw' : 'cw' })
-      const spiralClimb = directionForTool(d === 'both_ways' ? 'climb' : d, tool) === 'climb'
-      add('spiral', { preference: d, role: 'face-spiral' }, { winding: spiralClimb ? 'ccw' : 'cw' })
+      add('offset rings', { preference: d, role: 'face-offset' }, { winding: engineRule.loopWindingFor(single, true) })
+      add('spiral', { preference: d, role: 'face-spiral' }, { winding: engineRule.loopWindingFor(single, true) })
       break
     }
     case 'adaptive2d': {
@@ -260,8 +256,8 @@ describe('WO-3003 kernel direction service at parity', () => {
       families: [...new Set(covered.map(row => row.family))].sort(),
       rows,
     }
-    mkdirSync('src/tests/evidence/WO-3003', { recursive: true })
-    writeFileSync('src/tests/evidence/WO-3003/parity.json', JSON.stringify(summary, null, 1) + '\n')
+    mkdirSync('.test-scratch/src/tests/evidence/WO-3003', { recursive: true })
+    writeFileSync('.test-scratch/src/tests/evidence/WO-3003/parity.json', JSON.stringify(summary, null, 1) + '\n')
     expect(covered.length).toBeGreaterThan(50)
     expect(covered.flatMap(row => row.mismatches)).toEqual([])
     expect(covered.every(row => row.cases > 0)).toBe(true)
@@ -307,14 +303,14 @@ describe('WO-3003 kernel direction service at parity', () => {
     expect(resolveDirection({ family: 'contour', preference: 'auto' }).planner).toBe('climb')
   })
 
-  it('reports today\'s engaged sides, including the mismatched rows, and the carded flags correct them', () => {
-    // BL-397: pocket outside-in rings and facing rings labelled climb engage conventional today.
+  it('honors MD-71 by default and keeps the other carded decisions frozen', () => {
+    // Owner 2026-11-21 MD-71: Climb keeps standing stock on the right (DI3).
     const ring = resolveDirection({ family: 'pocket', preference: 'climb', role: 'pocket-rough-ring', fill: 'outside_in' })
-    expect(ring).toMatchObject({ winding: 'ccw', engaged: 'conventional', labelMatchesEngaged: false })
+    expect(ring).toMatchObject({ winding: 'cw', engaged: 'climb', labelMatchesEngaged: true })
     expect(resolveDirection({ family: 'pocket', preference: 'climb', role: 'pocket-rough-ring', fill: 'inside_out' }))
       .toMatchObject({ winding: 'ccw', engaged: 'climb', labelMatchesEngaged: true })
     expect(resolveDirection({ family: 'face', preference: 'climb', role: 'face-offset' }))
-      .toMatchObject({ winding: 'ccw', labelMatchesEngaged: false })
+      .toMatchObject({ winding: 'cw', labelMatchesEngaged: true })
     // An open engrave stroke keeps its drawn order at parity; the engaged side is reported, not corrected.
     expect(resolveDirection({ family: 'engrave', preference: 'climb', loop: { closed: false }, material: { source: 'side-parameter', sideOfDrawn: 'left' } }))
       .toMatchObject({ reverse: false, engaged: 'conventional', labelMatchesEngaged: false })
@@ -325,13 +321,17 @@ describe('WO-3003 kernel direction service at parity', () => {
     expect(resolveDirection({ family: 'adaptive2d' }).selected).toBe('conventional')
     expect(resolveDirection({ family: 'adaptive2d' }, { adaptive2d_default_climb: true }).selected).toBe('climb')
     expect(resolveDirection({ family: 'adaptive2d', adaptiveStoredBit: true }, { adaptive2d_default_climb: true }).selected).toBe('conventional')
-    // With labels_mean_engaged_side every ring engages its label, either hand, either direction.
+    // Every ring engages its label by default, for either hand and fill order.
     for (const cutHand of ['right', 'left']) for (const preference of DIRECTIONS) {
       for (const fill of ['outside_in', 'inside_out'] as const) {
-        expect(resolveDirection({ family: 'pocket', preference, cutHand, fill }, { labels_mean_engaged_side: true }).labelMatchesEngaged).toBe(true)
+        expect(resolveDirection({ family: 'pocket', preference, cutHand, fill }).labelMatchesEngaged).toBe(true)
+      }
+      for (const sideOfDrawn of ['left', 'right'] as const) {
+        expect(resolveDirection({ family: 'face', preference, cutHand, role: 'face-one-way',
+          material: { source: 'fill-order', sideOfDrawn } }).labelMatchesEngaged).toBe(true)
       }
       for (const role of ['face-offset', 'face-spiral'] as const) {
-        expect(resolveDirection({ family: 'face', preference, cutHand, role }, { labels_mean_engaged_side: true }).labelMatchesEngaged).toBe(true)
+        expect(resolveDirection({ family: 'face', preference, cutHand, role }).labelMatchesEngaged).toBe(true)
       }
     }
     // The material-side families engage their label in every case today.
@@ -345,8 +345,8 @@ describe('WO-3003 kernel direction service at parity', () => {
     }
   })
 
-  it('ships every carded flag off, frozen, and resolves deterministically with no store or DOM', () => {
-    expect(PARITY_FLAGS).toEqual({ adaptive2d_default_climb: false, labels_mean_engaged_side: false, fold_all_finishes: false })
+  it('ships the remaining carded flags off, frozen, and resolves deterministically with no store or DOM', () => {
+    expect(PARITY_FLAGS).toEqual({ adaptive2d_default_climb: false, fold_all_finishes: false })
     expect(Object.isFrozen(PARITY_FLAGS)).toBe(true)
     expect(createDirectionService().flags).toEqual(PARITY_FLAGS)
     expect(typeof (globalThis as { document?: unknown }).document).toBe('undefined')

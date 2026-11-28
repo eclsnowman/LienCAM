@@ -42,6 +42,9 @@ async function setup(previewCoversOwner = false) {
     }))
     await hooks().fullResync([id])
     await waitFor(() => expect(hooks().getBodyHandle(id)).toBeDefined())
+    // the body's handle lands before React draws its tree row; the tests toggle that row's eye, so
+    // wait for the row itself (reading it on the next line raced the render about 1 run in 4)
+    await waitFor(() => expect(screen.getByTestId(`body-visible-${id}`)).toBeTruthy())
   }
   runtime.rayOverride = { origin: { x: 10, y: 0, z: 100 }, direction: { x: 0, y: 0, z: -1 } }
   return runtime

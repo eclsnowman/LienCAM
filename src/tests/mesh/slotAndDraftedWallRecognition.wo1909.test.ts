@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1909: a slot or drafted wall is named and reachable.
@@ -14,6 +15,8 @@
 // wrong. The top face round each opening is triangulated by three's
 // ShapeUtils, so every part is a closed, valid solid.
 
+import { PLANAR_FIT_SHARE, PLANAR_FIT_DEFAULT_TOLERANCE_MM } from '../../cam3d/rough/smoothPath'
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { ShapeUtils, Vector2 } from 'three'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,6 +25,7 @@ import type {
   HeightParams, ImportedGeometry, LinkingParams, Operation, PassParams, PhysicalStock, Project, Setup, Tool,
 } from '../../types'
 import type { MeshBuffers, Vec3 } from '../../mesh/types'
+import type { RecognizedFeature } from '../../mesh/recognition/types'
 
 const stlBytesById = new Map<string, ArrayBuffer>()
 vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache')>({
@@ -292,7 +296,7 @@ const heights = {
 const passes = { stepdown: 2, stepover: 2.4, stockToLeave: 0, finishPasses: 0, springPasses: 0 } as unknown as PassParams
 const linking = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as unknown as LinkingParams
 
 function pocketOp(id: string, geometryId: string, loopId: string): Operation {
@@ -359,6 +363,10 @@ async function computePocket(opId: string, geometryId: string, loopId: string) {
   useCamStore.setState((s) => ({
     project: {
       ...s.project,
+      // TEST-WRONG / Owner 2026-11-24 LATER-23: the catalog overlays
+      // independent specimens. Machine one specimen; the other three solids
+      // at the same pose are real companion-part keep-outs, not test metadata.
+      geometry: s.project.geometry.filter(g => g.id === geometryId),
       setups: s.project.setups.map((setup) => setup.id === SETUP_ID
         ? { ...setup, operations: [pocketOp(opId, geometryId, loopId)] }
         : setup),
@@ -371,7 +379,8 @@ async function computePocket(opId: string, geometryId: string, loopId: string) {
 }
 
 function cuttingMoves(op: Operation) {
-  return (op.toolpathMoves ?? []).filter((m) =>
+  // F2-2D: a fitted Pocket carries arcs; walk them on their curve (an arc's far point is not an end point).
+  return sampleArcMovesForLinearConsumers(op.toolpathMoves ?? [], { maxChordMm: 0.05 }).filter((m) =>
     m.type !== 'rapid' && m.x !== undefined && m.y !== undefined && m.z !== undefined) as
     Array<{ x: number; y: number; z: number; type: string }>
 }
@@ -401,7 +410,7 @@ function undercutBite(op: Operation): number {
 //   node src/tests/evidence/WO-1909/shoot.mjs
 
 const WRITE = process.env.WRITE_EVIDENCE === '1'
-const EVIDENCE = 'src/tests/evidence/WO-1909'
+const EVIDENCE = 'src/tests/fixtures/WO-1909'
 const pathOf = (pts: P2[]) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
 
 /** Top view and a Y-Z section (at X 0) of one computed drafted-pocket op. */
@@ -612,10 +621,25 @@ describe('WO-1909: recognition proves a drafted wall', () => {
 
 describe('WO-1909: WO-1908 and WO-1846 fixtures read exactly as they did', () => {
   it('the WO-1846 plate gives the same round features and refusals as main, and nothing new', () => {
-    const bytes = readFileSync('src/tests/evidence/WO-1908/acceptance-plate.stl')
+    const bytes = readFileSync(fixturePath('src/tests/fixtures/WO-1908/acceptance-plate.stl'))
     const plate = recognise(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
-    const onMain = JSON.parse(readFileSync('src/tests/evidence/WO-1908/plate-round-features.main.json', 'utf8'))
-    expect(JSON.parse(JSON.stringify(plate.features))).toEqual(onMain.features)
+    const onMain = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-1908/plate-round-features.main.json'), 'utf8'))
+    // P4-112 / #2299: fitted diagnostics drift by 5.78e-11 mm across runtimes.
+    // Keep every other field exact, including all feature and band identities.
+    const fittedMm = (expected: number) => ({
+      asymmetricMatch: (actual: unknown) =>
+        typeof actual === 'number' && Math.abs(actual - expected) <= 1e-9,
+      toString: () => `within 1e-9 mm of ${expected}`,
+    })
+    expect(JSON.parse(JSON.stringify(plate.features))).toEqual(onMain.features.map((feature: RecognizedFeature) => ({
+      ...feature,
+      maxDeviationMm: fittedMm(feature.maxDeviationMm),
+      ...(feature.coreRadiusMm === undefined ? {} : { coreRadiusMm: fittedMm(feature.coreRadiusMm) }),
+      bands: feature.bands.map((band) => ({
+        ...band,
+        maxDeviationMm: fittedMm(band.maxDeviationMm),
+      })),
+    })))
     expect(JSON.parse(JSON.stringify(plate.refusals))).toEqual(onMain.refusals)
     expect(plate.pockets).toEqual([])
     expect(plate.slots).toEqual([])
@@ -659,15 +683,21 @@ describe('WO-1909: the store offers slots and drafted pockets as pocket floors',
     expect(Number(cutFloorZ(op).toFixed(4))).toBe(FLOOR)
     const cutting = cuttingMoves(op)
     // the 6 mm cutter's centre never strays more than 4 - 3 = 1 mm off the
-    // centreline (so its edge never passes a wall) ...
+    // centreline (so its edge never passes a wall) ... F2-2D: the Pocket's moves are fitted to lines and arcs within
+    // PLANAR_FIT_SHARE x 0.05 mm of the planned path (the post fitted the same path within 0.05 mm before), so a
+    // fitted end point may sit that far off the plan.
+    const fitShare = PLANAR_FIT_DEFAULT_TOLERANCE_MM * PLANAR_FIT_SHARE
     for (const m of cutting) {
       const along = Math.max(-15, Math.min(15, m.x))
-      expect(Math.hypot(m.x - along, m.y)).toBeLessThanOrEqual(4 - TOOL_R + 1e-3)
+      expect(Math.hypot(m.x - along, m.y)).toBeLessThanOrEqual(4 - TOOL_R + fitShare + 1e-3)
     }
     // ... and it reaches both ends: within 0.1 mm of the end arcs' reach
     expect(Math.max(...cutting.map((m) => m.x))).toBeGreaterThan(15 + (4 - TOOL_R) - 0.1)
     expect(Math.min(...cutting.map((m) => m.x))).toBeLessThan(-15 - (4 - TOOL_R) + 0.1)
-  })
+    // MEASURE-STALE / Owner 2026-11-24 LATER-23: this now runs the full
+    // assembly proof. The production worker's 180 s stall guard owns timeout;
+    // this fixture's assertions concern floor and coverage, not UI latency.
+  }, 180_000)
 
   it('lists the drafted pocket with its angle; its op stays clear of the undercut, the floor-edge pick gouges it', async () => {
     const targets = await useCamStore.getState().loadMeshFeatureTargets(DRAFT_ID)

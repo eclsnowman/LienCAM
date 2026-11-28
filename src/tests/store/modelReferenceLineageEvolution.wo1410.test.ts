@@ -119,7 +119,7 @@ const heights: HeightParams = {
 const passes: PassParams = { stepdown: 1, stepover: 3, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 2, rampLength: 5,
-  leadInRadius: 1.5, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 1.5, leadOutRadius: 1,
 }
 const tools = [
   {
@@ -345,8 +345,8 @@ describe('WO-1410 #3 a raw F1 in ANOTHER Model Item is still refused', () => {
     const op = await compute()
     expect(op.status).toBe('unsupported')
     expect(op.errorMessage).toContain(
-      'its drill targets belongs to body "F1" in Model Item "item-a", but its source "Block F1" is body "F1" ' +
-        'in Model Item "item-b". Refusing to resolve a reference against another item or body.',
+      'its drill targets belongs to body "F1" in Part "item-a", but its source "Block F1" is body "F1" ' +
+        'in Part "item-b". Refusing to resolve a reference against another item or body.',
     )
     expect(recognizedBodyIds).toEqual([])
     expect(workerRequests).toHaveLength(0)
@@ -378,8 +378,8 @@ describe('WO-1410 #4 a genuinely different body is still refused', () => {
     const op = await compute()
     expect(op.status).toBe('unsupported')
     expect(op.errorMessage).toContain(
-      'its drill targets belongs to body "F1" in Model Item "legacy", but its source "Block G1" is body "G1" ' +
-        'in Model Item "legacy". Refusing to resolve a reference against another item or body.',
+      'its drill targets belongs to body "F1" in Part "legacy", but its source "Block G1" is body "G1" ' +
+        'in Part "legacy". Refusing to resolve a reference against another item or body.',
     )
     expect(recognizedBodyIds).toEqual([])
     expect(workerRequests).toHaveLength(0)

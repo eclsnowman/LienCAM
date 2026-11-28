@@ -1,4 +1,5 @@
-import { distToPolyBoundary, pointInPolygon, segSegIntersect } from '../cam/geometry'
+import { BoundaryPolicy, BoundaryQuery } from '../native/boundaryQuery'
+import { pointInPolygon, segSegIntersect } from '../cam/geometry'
 import type { KeepOutLevel, Obstacle, ObstacleOmission } from '../../kernel/workholding/contracts'
 
 // Pure math for the in-viewport contour holding-tab editor (Tabs v2).
@@ -250,12 +251,21 @@ function tabSegments(arc: TabArc, start: number, end: number): Array<[Pt2, Pt2]>
   }))
 }
 
-function tabSegmentDistance(a: Pt2, b: Pt2, c: Pt2, d: Pt2): number {
-  if (segSegIntersect(a, b, c, d)) return 0
-  // The existing boundary-distance predicate handles endpoints, collinear
-  // overlap and zero-length segments that segSegIntersect deliberately omits.
-  return Math.min(Math.abs(distToPolyBoundary(a, [c, d])), Math.abs(distToPolyBoundary(b, [c, d])),
-    Math.abs(distToPolyBoundary(c, [a, b])), Math.abs(distToPolyBoundary(d, [a, b])))
+/** Segment-set distance: intersections retain the existing predicate, while
+ * independent endpoint projections cross the native boundary in two batches. */
+function tabSegmentSetDistance(spans: Array<[Pt2, Pt2]>, edges: Array<[Pt2, Pt2]>): number {
+  if (spans.some(([a, b]) => edges.some(([c, d]) => segSegIntersect(a, b, c, d)))) return 0
+  const endpointDistance = (segments: Array<[Pt2, Pt2]>, points: Array<[Pt2, Pt2]>): number => {
+    const xy = Float64Array.from(segments.flatMap(([a, b]) => [a.x, a.y, b.x, b.y]))
+    const owner = BoundaryQuery.create(xy, Uint32Array.from({ length: segments.length + 1 }, (_, i) => i * 4))
+    try {
+      const batch = owner.query(Float64Array.from(points.flatMap(([a, b]) => [a.x, a.y, b.x, b.y])), BoundaryPolicy.PolygonSquared)
+      let distance = Infinity
+      for (let i = 0; i < batch.values.length; i += 4) distance = Math.min(distance, batch.values[i])
+      return distance
+    } finally { owner.dispose() }
+  }
+  return Math.min(endpointDistance(edges, spans), endpointDistance(spans, edges))
 }
 
 /**
@@ -375,9 +385,7 @@ export function suggestTabFractions(input: TabSuggestionInput): TabSuggestions {
     // local arc reach is W/2 + 2R + epsilon; sharp exclusions stay W/2+R+epsilon.
     const nonlocal = tabSegments(sourceArc, projection.distance + margin + r, projection.distance + sourceArc.perimeter - margin - r)
     const checkEdges = (edges: Array<[Pt2, Pt2]>, radius: number) => {
-      let distance = Infinity
-      for (const [a, b] of spans) for (const [c, d] of edges) distance = Math.min(distance, tabSegmentDistance(a, b, c, d))
-      return distance - radius
+      return tabSegmentSetDistance(spans, edges) - radius
     }
     if (sourceArc.perimeter <= 2 * (margin + r)) reasons.push('no-local-material-span')
     else {

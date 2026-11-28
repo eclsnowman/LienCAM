@@ -233,7 +233,7 @@ describe.skipIf(process.env.WRITE_EVIDENCE !== '1')('WO-1619 evidence', () => {
       colour: '#e67e22', label: '0.5 mm the rough left', showLabel: false }
     const stock = { columns: [[-10 - dx, 40 - dx, SEQ_FRAME.stockBottom, 0] as const], colour: '#ecf0f1',
       label: 'fixed stock 50 x 40 x 15', showLabel: false }
-    const dir = 'src/tests/evidence/WO-1619'
+    const dir = '.test-scratch/src/tests/evidence/WO-1619'
     const lines = [
       { z: 0, label: 'stock top 0' }, { z: 5, label: 'retract 5' }, { z: LEFT_TOP, label: `material left ${LEFT_TOP}` },
       { z: SEQ_FRAME.partBottom, label: `box bottom ${SEQ_FRAME.partBottom}` },

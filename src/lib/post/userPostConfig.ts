@@ -12,6 +12,7 @@ import {
   type GcodeWordEntry,
   type GcodeWordTable,
 } from '../gcode/wordTable'
+import { operatorText } from '../../i18n/locales/en/console-and-operator-messages'
 
 export type OriginalVendorPost = { filename: string; bytesBase64: string }
 export type UserPostConfig = PostConfig & {
@@ -216,9 +217,13 @@ export function parseUserPostConfig(source: string): UserPostImportResult {
         machineCoordinates: bool(capabilitiesRaw.machineCoordinates, 'capabilities.machineCoordinates'),
       }),
       arcs: bool(capabilitiesRaw.arcs, 'capabilities.arcs'),
+      ...(capabilitiesRaw.planeArcs === undefined ? {} : {
+        planeArcs: bool(capabilitiesRaw.planeArcs, 'capabilities.planeArcs'),
+      }),
       arcFullCircle: bool(capabilitiesRaw.arcFullCircle, 'capabilities.arcFullCircle'),
       arcCenterMode: choice(capabilitiesRaw.arcCenterMode, 'capabilities.arcCenterMode', ['ijk', 'r']),
       cannedCycles: bool(capabilitiesRaw.cannedCycles, 'capabilities.cannedCycles'),
+      ...(capabilitiesRaw.cannedTapping === undefined ? {} : { cannedTapping: bool(capabilitiesRaw.cannedTapping, 'capabilities.cannedTapping') }),
       toolChange: choice(capabilitiesRaw.toolChange, 'capabilities.toolChange', ['m6', 'pause', 'none', 'macro']),
       workOffsets: {
         g54_59: bool(offsetsRaw.g54_59, 'capabilities.workOffsets.g54_59'),
@@ -279,7 +284,9 @@ export function parseUserPostConfig(source: string): UserPostImportResult {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : 'Post definition is invalid',
+      // P11-1: a damaged or cut-short file read as the raw JSON parser error.
+      error: error instanceof SyntaxError ? operatorText('postFileUnreadable')
+        : error instanceof Error ? error.message : 'Post definition is invalid',
     }
   }
 }

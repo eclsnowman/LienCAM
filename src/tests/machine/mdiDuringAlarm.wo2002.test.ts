@@ -105,6 +105,7 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
 
 const { useCamStore } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
+const { SimulatedController } = await import('../../lib/machine/simulatedController')
 const {
   ACTION_REFUSAL,
   __resetEstopInterlockForTest,
@@ -210,7 +211,12 @@ describe('WO-2002: MDI during an alarm on the simulator', () => {
     __resetEstopInterlockForTest()
     const controller = getMachineController()
     // A real alarm, not a hand-set state: jog into the wired X+ switch.
-    expect(controller.jog('X', 95, 60_000)).toBe(true)
+    // P4-18 (as WO-3327 did in simulatedLimitInputs.wo1202): the session's jog
+    // now stops inside a stated soft limit, so it never reaches a switch at
+    // travel end. The switch is driven through the simulator's unwrapped jog.
+    expect(SimulatedController.prototype.jog.call(
+      controller as InstanceType<typeof SimulatedController>, 'X', 95, 60_000,
+    )).toBe(true)
     await vi.advanceTimersByTimeAsync(100)
     expect(controller.machineState()).toBe('alarm')
     return controller

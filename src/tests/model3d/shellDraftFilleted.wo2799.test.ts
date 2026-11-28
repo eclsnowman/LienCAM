@@ -40,9 +40,9 @@ const { SolidsWorkbenchPage } = await import('../../components/model3d')
 const { createLocalGeomService } = await import('../../geom')
 const { useCamStore } = await import('../../store')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
 const part = (name: string) => resolve(PARTS, name)
-const EVIDENCE = resolve(process.cwd(), 'src/tests/evidence/WO-2804/shell')
+const EVIDENCE = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2804/shell')
 
 mkdirSync(EVIDENCE,{recursive:true})
 

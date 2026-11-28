@@ -113,6 +113,7 @@ const {
   loadMachineProgram,
   setWorkOffsetValue,
   armProgramFromLine,
+  setSimulatedPart,
 } = await import('../../lib/machine/machineSession')
 
 const MACHINE_ID = 'wo2556-simulator'
@@ -151,7 +152,7 @@ async function advance(ms: number): Promise<void> {
 
 function writeEvidence(name: string, evidence: unknown): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const directory = join(process.cwd(), 'src/tests/evidence/WO-2556')
+  const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2556')
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, name), `${JSON.stringify(evidence, null, 2)}\n`)
 }
@@ -184,7 +185,8 @@ async function runToEnd(): Promise<RunRecord> {
         resumeLine: s.toolChange.resumeLine,
         heldAtLine: s.toolChange.resumeLine - 1,
       })
-      expect(s.toolChange.message.split(/(?<=[.!?])\s+/).length).toBeLessThanOrEqual(2)
+      // Owner 2026-11-10, card #763: two short instruction lines, not two sentences.
+      expect(s.toolChange.message.split('\n').length).toBeLessThanOrEqual(2)
       fireEvent.click(screen.getByTestId('control-tc-continue'))
       await advance(20000)
     } else if ((s.machineState === 'hold' || s.job.phase === 'paused') && s.toolChange === null) {
@@ -213,6 +215,7 @@ for (const backend of ['simulator', 'bridge'] as const) for (const route of (bac
     const connected = connectMachine(backend, 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     if (backend === 'bridge') {
@@ -241,6 +244,9 @@ for (const backend of ['simulator', 'bridge'] as const) for (const route of (bac
     const tools = useMachineToolTable.getState()
     tools.recordProbedZ(MACHINE_ID, 1, -42, 1)
     tools.setReference(MACHINE_ID, 1)
+    // P4-MACHINE-TLO-FIRST-TOOL: the rehearsal file starts on its T19 preselect, so
+    // the work Z belongs to T19; with a reading it is not measured first at the M6.
+    tools.recordProbedZ(MACHINE_ID, 19, -42, 1)
     tools.setProbeConfig(MACHINE_ID, { maxTravel: 50 })
   })
 
@@ -410,3 +416,8 @@ for (const backend of ['simulator', 'bridge'] as const) for (const route of (bac
   })
 
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

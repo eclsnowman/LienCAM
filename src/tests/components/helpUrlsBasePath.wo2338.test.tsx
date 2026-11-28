@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HelpCenterModal } from '../../components/modals/HelpCenterModal'
+import { HelpCenterModal } from '../support/newUiSurfaces'
 import { openHelpTopic, useHelpOpen } from '../../help/helpOpen'
 import { useCamStore } from '../../store'
 
@@ -51,7 +51,6 @@ describe.each(['/', '/LienCAM/app/', './'])('WO-2338 Help URLs with base %s', (b
     await waitFor(() => expect(video.getAttribute('src')).toBe('blob:help-video'))
     expect(fetch).toHaveBeenCalledWith(`${base}help/form-walkthrough-lobed-knob/lobed-knob.mp4`)
     const button = screen.getByTestId('help-open-example')
-    expect(button.getAttribute('data-project')).toBe(`${base}help/form-walkthrough-lobed-knob/lobed-knob.camproject`)
     fireEvent.click(button)
     await waitFor(() => expect(enter).toHaveBeenCalledTimes(1))
     expect(fetch).toHaveBeenCalledWith(`${base}help/form-walkthrough-lobed-knob/lobed-knob.camproject`)

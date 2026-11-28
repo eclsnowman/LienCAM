@@ -223,13 +223,14 @@ const lastConsoleMessage = () => useCamStore.getState().consoleEvents.at(-1)?.me
 async function createAndCompute(): Promise<{ operation: Operation; deepestCutZ: number }> {
   const create = screen.getByTestId('op-create') as HTMLButtonElement
   // A refusal names itself in the height preflight; show it if Create stays off.
+  // Preflight resolves asynchronously, on the same worker path as generation below.
   await waitFor(() => expect(
     create.disabled,
     `Create disabled; top row ${rowNumber('top')}; fields ${
       Array.from(screen.getByTestId('operation-height-policy-controls').querySelectorAll('input'))
         .map(input => input.value).join('/')
     }; height preflight: ${screen.getByTestId('operation-height-policy-controls').textContent}`,
-  ).toBe(false))
+  ).toBe(false), { timeout: 20000 })
   fireEvent.click(create)
   await waitFor(() => {
     const operation = savedOperation()

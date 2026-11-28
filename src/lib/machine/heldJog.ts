@@ -23,6 +23,7 @@ import type { MachinePosition } from './types'
 import {
   currentResolvedMachineMotion,
   getMachineController,
+  JOG_SOFT_LIMIT_MARGIN_MM,
   type ControlAxis,
 } from './machineSession'
 import { unhomedAxes } from './controller'
@@ -141,6 +142,9 @@ export function heldBurstSender(
   feedMmMin: number,
   say: (text: string, severity: 'info' | 'error') => void,
   endIsKnown: boolean,
+  /** Owner ruling 11-20: told once when the axis is at its travel end (a gamepad
+   *  diagonal stops its other axis there too). */
+  onArrived?: () => void,
 ): () => false | void {
   const step = continuousStepMm(feedMmMin)
   const key = axis.toLowerCase() as keyof MachinePosition
@@ -160,9 +164,12 @@ export function heldBurstSender(
       // Said when the AXIS is there, not when the queue is: a line while it is
       // still on its way would be the same lie this order removes. Released
       // before it arrives, the interval is gone and nothing is said.
-      if (at !== undefined && Math.abs(at - travelEnd) <= ARRIVED_MM) {
+      // The session shortens the last step to stop its soft-limit margin
+      // inside the end, so the axis halts that far short of it.
+      if (at !== undefined && Math.abs(at - travelEnd) <= ARRIVED_MM + JOG_SOFT_LIMIT_MARGIN_MM) {
         finished = true
         say(`Jog ${axis}${sign > 0 ? '+' : '-'}: ${axis} reached the end of its travel at machine ${axis} ${travelEnd.toFixed(3)} and stopped there.`, 'info')
+        onArrived?.()
       }
       return
     }
@@ -203,6 +210,176 @@ const END_OF_TRAVEL_MM = 0.001
 const ARRIVED_MM = 0.01
 
 
+/** Owner 11-27: a held vector jog's direction (signed shares of each linear
+ *  axis, length 1) and its speed along that line. */
+export interface HeldJogVector {
+  direction: Partial<Record<'X' | 'Y' | 'Z', number>>
+  feedMmMin: number
+}
+
+/**
+ * Owner 11-27 (proportional gamepad on GRBL and the simulator): how far the
+ * vector train is primed ahead at the start of a hold, in intervals of travel.
+ * Each later step is exactly one interval of travel at the current speed, so
+ * the queue stays about this far ahead: a new speed or direction from the
+ * stick reaches the machine within ~2 intervals (300 ms), instead of the
+ * per-axis train's up-to-1.35 s.
+ */
+export const VECTOR_PRIME_STEPS = 2
+/** ...and the queue is never more than this many intervals ahead of where
+ *  the machine last said it was: a stale report (GRBL reports at 5 Hz while
+ *  it moves) pauses a send, it never stacks motion up. Release still stops at
+ *  once: jogCancel drops the queue, however long it is. */
+export const VECTOR_AHEAD_STEPS = 5
+
+/**
+ * Owner 11-27: the vector route's sender for one held stick push. Every call
+ * reads the hold's CURRENT direction and speed (`current`), so the stick
+ * steers it while it runs, and sends one short straight line of all its axes
+ * (`jogVector`) - one interval of travel at that speed, the first one primed
+ * VECTOR_PRIME_STEPS ahead. Paced like the per-axis train: nothing is sent
+ * while the queue is VECTOR_AHEAD_STEPS or more ahead of the reported
+ * position.
+ *
+ * The travel end is judged as heldBurstSender judges it (WO-2128), per axis
+ * where the end is known: the line is shortened so the first axis to arrive
+ * lands on its end, the direction kept. Owner ruling 11-20 (a diagonal at one
+ * axis's end stops both): once an axis has no room, nothing more is sent, and
+ * when that axis is there it is said once and `onArrived` runs.
+ *
+ * Returns false when the controller refused the step it sent.
+ */
+export function heldVectorSender(
+  ctrl: ReturnType<typeof getMachineController>,
+  current: () => HeldJogVector,
+  say: (text: string, severity: 'info' | 'error') => void,
+  endIsKnown: (axis: 'X' | 'Y' | 'Z') => boolean,
+  onArrived?: () => void,
+): () => false | void {
+  const AXES = ['X', 'Y', 'Z'] as const
+  const position = (): MachinePosition | undefined => {
+    const at = ctrl.status().machinePos
+    return at && [at.x, at.y, at.z].every((v) => typeof v === 'number' && Number.isFinite(v)) ? at : undefined
+  }
+  const start = position()
+  let queuedEnd: { x: number; y: number; z: number } | undefined = start ? { x: start.x, y: start.y, z: start.z } : undefined
+  let sentAny = false
+  let travelEnd: { axis: 'X' | 'Y' | 'Z'; sign: 1 | -1; endMm: number } | null = null
+  let finished = false
+  return () => {
+    if (finished || !ctrl.jogVector) return
+    const at = position()
+    if (travelEnd !== null) {
+      const key = travelEnd.axis.toLowerCase() as 'x' | 'y' | 'z'
+      if (at !== undefined && Math.abs(at[key] - travelEnd.endMm) <= ARRIVED_MM + JOG_SOFT_LIMIT_MARGIN_MM) {
+        finished = true
+        const { axis, sign, endMm } = travelEnd
+        say(`Jog ${axis}${sign > 0 ? '+' : '-'}: ${axis} reached the end of its travel at machine ${axis} ${endMm.toFixed(3)} and stopped there.`, 'info')
+        onArrived?.()
+      }
+      return
+    }
+    const { direction, feedMmMin } = current()
+    const parts = AXES.filter((a) => {
+      const d = direction[a]
+      return d !== undefined && Number.isFinite(d) && d !== 0
+    })
+    if (parts.length === 0 || !(feedMmMin > 0)) return
+    const step = Math.max(0.05, (feedMmMin / 60000) * CONTINUOUS_INTERVAL_MS)
+    let length = sentAny ? step : step * VECTOR_PRIME_STEPS
+    if (queuedEnd !== undefined && at !== undefined) {
+      const ahead = Math.hypot(queuedEnd.x - at.x, queuedEnd.y - at.y, queuedEnd.z - at.z)
+      if (ahead >= VECTOR_AHEAD_STEPS * step) return
+      const envelope = currentResolvedMachineMotion().envelope
+      for (const axis of parts) {
+        if (!endIsKnown(axis)) continue
+        const key = axis.toLowerCase() as 'x' | 'y' | 'z'
+        const env = envelope[key]
+        if (!env) continue
+        const share = direction[axis]!
+        const room = share > 0 ? env.max - queuedEnd[key] : queuedEnd[key] - env.min
+        if (room > END_OF_TRAVEL_MM) {
+          length = Math.min(length, room / Math.abs(share))
+        } else if (sentAny) {
+          travelEnd = { axis, sign: share > 0 ? 1 : -1, endMm: share > 0 ? env.max : env.min }
+          return
+        }
+        // Otherwise the push STARTED at (or past) this end: the step goes and
+        // the session's soft-limit check answers it, as for one axis.
+      }
+    }
+    const delta: Partial<Record<'X' | 'Y' | 'Z', number>> = {}
+    for (const axis of parts) delta[axis] = direction[axis]! * length
+    if (ctrl.jogVector(delta, feedMmMin)) {
+      sentAny = true
+      if (queuedEnd !== undefined) {
+        queuedEnd = {
+          x: queuedEnd.x + (delta.X ?? 0),
+          y: queuedEnd.y + (delta.Y ?? 0),
+          z: queuedEnd.z + (delta.Z ?? 0),
+        }
+      }
+    } else {
+      finished = true
+      return false
+    }
+  }
+}
+
+/**
+ * Owner 11-27: start the gamepad's held VECTOR jog - one hold for every axis
+ * the stick carries, on a controller with `jogVector` and no held jog of its
+ * own (GRBL, the simulator). Its speed and direction follow `setVector` while
+ * it is held; `stop` is the release exactly as for a per-axis hold (the timer
+ * first, then jogCancel), so letting go stops at once with no coast.
+ */
+export function startHeldVectorJog(
+  initial: HeldJogVector,
+  say: (text: string, severity: 'info' | 'error') => void,
+  options: HeldJogOptions = {},
+): HeldJog {
+  const inContext = options.sendContext ?? (<T,>(send: () => T): T => send())
+  const ctrl = getMachineController()
+  let target: HeldJogVector = { direction: { ...initial.direction }, feedMmMin: initial.feedMmMin }
+  let timer: ReturnType<typeof setInterval> | null = null
+  const stop = () => {
+    if (timer === null) return
+    clearInterval(timer)
+    timer = null
+    const current = getMachineController()
+    inContext(() => current.jogCancel())
+  }
+  if (!ctrl.jogVector) return { stop, started: Promise.resolve(false) }
+  const simulator = useMachineControl.getState().connectionKind === 'simulator'
+  const endIsKnown = (axis: 'X' | 'Y' | 'Z') => simulator || unhomedAxes(ctrl, [axis]).length === 0
+  const send = heldVectorSender(ctrl, () => target, say, endIsKnown, options.onArrived)
+  const sendStep = () => inContext(send)
+  // The timer is set before the first send so a refused first step can be
+  // released by the caller's stop like any other.
+  timer = setInterval(sendStep, CONTINUOUS_INTERVAL_MS)
+  const first = sendStep()
+  const setVector = (next: HeldJogVector): boolean => {
+    if (timer === null) return false
+    target = { direction: { ...next.direction }, feedMmMin: next.feedMmMin }
+    return true
+  }
+  return { stop, started: Promise.resolve(first !== false), setVector }
+}
+
+/** WO-3260: how a caller runs the held jog's sends as its own. */
+export interface HeldJogOptions {
+  /** Called around every send the held jog makes - the start, each keepalive,
+   *  each scheduled burst and the release's stops - with the send to run
+   *  synchronously inside it. The gamepad passes its WO-3258 gesture token
+   *  here, so a burst sent from a timer still reads as the gamepad's own and
+   *  not as another input. Absent, every send runs exactly as before. */
+  sendContext?: <T>(send: () => T) => T
+  /** Owner ruling 11-20: the burst route's axis arrived at its travel end. A native
+   *  jog is stopped there by the controller itself (the UCCNC bridge's
+   *  soft-limit watch sends JogCancel, which stops every axis). */
+  onArrived?: () => void
+}
+
 /** One held press, from the press to its release. */
 export interface HeldJog {
   /** The release. Clears the timer and the status-frame keep-alive BEFORE it
@@ -213,6 +390,16 @@ export interface HeldJog {
    *  whether the first burst was refused. The controller's own reason is
    *  already on the console through the session. */
   started: Promise<boolean>
+  /** Operator 11-21 (full analog mixing; a native jog on a controller with
+   *  capabilities.heldJogMix): a new speed for this running jog, same axis and
+   *  direction. False when refused or when this jog has already stopped. */
+  setFeed?(feedMmMin: number): Promise<boolean>
+  /** Operator 11-21: stop this axis only, the other held jogs run on. Clears
+   *  this jog's keep-alive first. False when the controller refused it. */
+  stopAxis?(): Promise<boolean>
+  /** Owner 11-27 (startHeldVectorJog only): the stick's new direction and
+   *  speed; the next step sent follows it. False once released. */
+  setVector?(vector: HeldJogVector): boolean
 }
 
 /**
@@ -230,7 +417,9 @@ export function startHeldJog(
   feedMmMin: number,
   say: (text: string, severity: 'info' | 'error') => void,
   onNotStarted: () => void,
+  options: HeldJogOptions = {},
 ): HeldJog {
+  const inContext = options.sendContext ?? (<T,>(send: () => T): T => send())
   const ctrl = getMachineController()
   let timer: ReturnType<typeof setInterval> | null = null
   let unsubscribe: (() => void) | null = null
@@ -247,11 +436,13 @@ export function startHeldJog(
     // disarms the bridge's deadman. jogCancel is still sent after it - this
     // is the release path, and sending one stop too many has never hurt
     // anybody. Both are safe to call when no jog is running.
-    if (native) {
-      native = false
-      current.jogStop?.()
-    }
-    current.jogCancel()
+    inContext(() => {
+      if (native) {
+        native = false
+        current.jogStop?.()
+      }
+      current.jogCancel()
+    })
   }
 
   // WO-1111: ONE MOTION IF THE CONTROLLER CAN DO ONE.
@@ -265,9 +456,22 @@ export function startHeldJog(
   // that MOVES the machine and becomes the thing that keeps it moving. Miss
   // those holds and the backend stops the axis itself, which is what makes a
   // run-until-stopped motion safe to start at all.
-  if (ctrl.jogStartContinuous && ctrl.jogHold) {
+  const startContinuous = ctrl.jogStartContinuous?.bind(ctrl)
+  const key = axis.toLowerCase()
+  const motion = currentResolvedMachineMotion()
+  const resolved = key === 'x' || key === 'y' || key === 'z' ? motion.axes[key] : null
+  const range = resolved?.effective
+  const soft = resolved?.controller
+  // A separate travel boundary is a bounded native move, still protected by the deadman.
+  const separate = resolved?.travelArea && range && (!soft || (sign > 0 ? range.max < soft.max : range.min > soft.min))
+  const known = (axis === 'X' || axis === 'Y' || axis === 'Z') && unhomedAxes(ctrl, [axis]).length === 0
+  const limit = separate && known ? (sign > 0 ? range.max : range.min) : undefined
+  // An older backend keeps the established bounded-step fallback.
+  if (startContinuous && ctrl.jogHold && (limit === undefined || ctrl.capabilities.boundedHeldJog === true)) {
     native = true
-    const started = ctrl.jogStartContinuous(axis, sign, feedMmMin).then((ok) => {
+    const started = inContext(() => limit === undefined
+      ? startContinuous(axis, sign, feedMmMin)
+      : startContinuous(axis, sign, feedMmMin, limit)).then((ok) => {
       if (!ok) onNotStarted()
       return ok
     })
@@ -276,15 +480,31 @@ export function startHeldJog(
     // first keepalive used to be a whole interval on top of the round trip -
     // the widest gap in the whole hold, sitting exactly where the app is
     // busiest (the press that follows a home).
-    const alive = keepHeldJogAlive(() => ctrl.jogHold?.())
+    const alive = keepHeldJogAlive(() => inContext(() => ctrl.jogHold?.()))
     timer = alive.timer
     unsubscribe = alive.unsubscribe
-    return { stop, started }
+    if (ctrl.capabilities.heldJogMix !== true || !ctrl.jogAxisStop) return { stop, started }
+    const setFeed = (feed: number): Promise<boolean> => {
+      if (timer === null) return Promise.resolve(false)
+      return inContext(() => startContinuous(axis, sign, feed, limit, { follow: true }))
+    }
+    const stopAxis = (): Promise<boolean> => {
+      if (timer === null) return Promise.resolve(true)
+      clearInterval(timer)
+      timer = null
+      unsubscribe?.()
+      unsubscribe = null
+      native = false
+      const current = getMachineController()
+      return inContext(() => current.jogAxisStop ? current.jogAxisStop(axis) : Promise.resolve(false))
+    }
+    return { stop, started, setFeed, stopAxis }
   }
 
   const endIsKnown = useMachineControl.getState().connectionKind === 'simulator'
     || ((axis === 'X' || axis === 'Y' || axis === 'Z') && unhomedAxes(ctrl, [axis]).length === 0)
-  const sendStep = heldBurstSender(ctrl, axis, sign, feedMmMin, say, endIsKnown)
+  const sendBurst = heldBurstSender(ctrl, axis, sign, feedMmMin, say, endIsKnown, options.onArrived)
+  const sendStep = () => inContext(sendBurst)
   const first = sendStep()
   timer = setInterval(sendStep, CONTINUOUS_INTERVAL_MS)
   return { stop, started: Promise.resolve(first !== false) }

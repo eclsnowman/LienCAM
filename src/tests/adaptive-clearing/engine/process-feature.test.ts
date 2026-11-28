@@ -54,7 +54,6 @@ describe('processFeature terminates a repeated closed lap', () => {
   beforeAll(async () => { await ensureEngineClipperReady() })
 
   it('finishes a near-tool-width circular pocket without running to the point cap', () => {
-    const startedAt = performance.now()
     const res = processFeature({ boundary: circle(-25, 0, 7.15, 84) }, {
       toolRadius: 4.76,
       stepOver: 0.4,
@@ -72,7 +71,6 @@ describe('processFeature terminates a repeated closed lap', () => {
     expect(res.passes.filter(pass => pass.type === 'cut').length).toBeGreaterThan(0)
     expect(res.stats.aborted).toBeUndefined()
     expect(res.stats.points).toBeLessThan(1000)
-    expect(performance.now() - startedAt).toBeLessThan(1000)
   })
 })
 

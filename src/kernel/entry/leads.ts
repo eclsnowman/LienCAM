@@ -15,7 +15,7 @@
 // ignored where today ignores them (policy.ts lead_fields_honoured, MD-70).
 
 import type { MoveRole, ToolpathMove, Vec2 } from '../../types'
-import { HELIX_FI_STEP, buildHelix, type HelixSpec } from './helix'
+import { HELIX_ARC_MIN_CHORD_MM, buildHelix, type HelixSpec } from './helix'
 import { rampDescent } from './ramp'
 import { onOneCircle } from './classify'
 
@@ -82,8 +82,10 @@ export interface LeadArcSpec {
 
 /**
  * The tangent lead semicircle of radius R/2 between the orbit centre O and the orbit point Q,
- * tangent to the orbit at Q (src/lib/cam/threadHelix.ts generateLeadArc). 'lead_in' runs
- * O .. just before Q (the helix emits Q); 'lead_out' runs just after Q .. O.
+ * tangent to the orbit at Q (src/lib/cam/threadHelix.ts generateLeadArc), as ONE true arc
+ * move (spec F4, AR5): 'lead_in' is the arc O -> Q in the orbit sense, 'lead_out' the same
+ * half circle run Q -> O. The tool already stands at the arc's start. A lead whose chord is
+ * under HELIX_ARC_MIN_CHORD_MM is one straight feed.
  */
 export function arcLead(spec: LeadArcSpec): ToolpathMove[] {
   const { cx, cy, radius, angle, dir, z, feed, kindRole } = spec
@@ -95,18 +97,11 @@ export function arcLead(spec: LeadArcSpec): ToolpathMove[] {
   const ccy = cy + rho * uy
   const qx = cx + radius * ux
   const qy = cy + radius * uy
-  const betaStart = dir === 1 ? angle - Math.PI : angle + Math.PI
-  const step = dir === 1 ? HELIX_FI_STEP : -HELIX_FI_STEP
-  const ptsOToQ: ToolpathMove[] = []
-  ptsOToQ.push({ type: 'feed', x: cx, y: cy, z, feed, role: kindRole })
-  let beta = betaStart + step
-  while (Math.abs(beta - angle) > 1e-9 && (angle - beta) * step > 1e-9) {
-    ptsOToQ.push({ type: 'feed', x: ccx + rho * Math.cos(beta), y: ccy + rho * Math.sin(beta), z, feed, role: kindRole })
-    beta += step
-  }
-  ptsOToQ.push({ type: 'feed', x: qx, y: qy, z, feed, role: kindRole })
-  if (kindRole === 'lead_in') return ptsOToQ.slice(0, ptsOToQ.length - 1)
-  return [...ptsOToQ].reverse().slice(1)
+  const leadIn = kindRole === 'lead_in'
+  const end = leadIn ? { x: qx, y: qy } : { x: cx, y: cy }
+  if (radius < HELIX_ARC_MIN_CHORD_MM) return [{ type: 'feed', ...end, z, feed, role: kindRole }]
+  const ccw = leadIn ? dir === 1 : dir !== 1
+  return [{ type: ccw ? 'arc_ccw' : 'arc_cw', ...end, z, cx: ccx, cy: ccy, feed, role: kindRole }]
 }
 
 /** Which library lead a run of lead moves is, read from the moves (`from` is where the tool
@@ -143,4 +138,18 @@ export function rebuildLeadRun(from: { x: number; y: number; z: number }, run: r
     rampLead(out, from, run, from.z, run[run.length - 1].z, feed, role)
   } else return undefined
   return out
+}
+
+/** A tangent quarter circle, sampled as the actual commanded chords. Z is
+ * linear in arc angle: a coordinated helical ease-in/out, with no flat normal
+ * tail and no separate plunge. The planner proves every emitted chord. */
+export function profileArcPoints(at: Vec2, tangent: Vec2, normal: Vec2, radius: number,
+  zCut: number, feedZ: number, entering: boolean): { x: number; y: number; z: number }[] {
+  return Array.from({ length: 25 }, (_, k) => {
+    const fraction = (entering ? 24 - k : k) / 24
+    const angle = fraction * Math.PI / 2
+    return { x: at.x + normal.x * radius * (1 - Math.cos(angle)) + tangent.x * radius * Math.sin(angle) * (entering ? -1 : 1),
+      y: at.y + normal.y * radius * (1 - Math.cos(angle)) + tangent.y * radius * Math.sin(angle) * (entering ? -1 : 1),
+      z: zCut + (feedZ - zCut) * fraction }
+  })
 }

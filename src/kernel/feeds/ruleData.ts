@@ -44,6 +44,7 @@ const PARITY_ROLE_RATES: Readonly<Record<LinkRole, RoleRate | null>> = Object.fr
   plunge: 'plungeRate',
   retract: 'leadOutRate', // preview-only, retains its programmed feed
   stepover: 'feedRate',
+  link: 'feedRate', // WO-3472: non-cutting returns retain their programmed feed.
   fast_traverse: 'fastTraverseRate',
   lead_in: 'leadInRate',
   lead_out: 'leadOutRate',

@@ -361,7 +361,7 @@ function drillOperation(body: ImportedGeometry): Operation {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId: body.id, loopIds: [DRILL_LOOP], cycleType: 'simple', peckDepth: 2, chipBreakRetract: 1,

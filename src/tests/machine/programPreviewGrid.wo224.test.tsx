@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
+import { controlShowInput } from '../support/controlShow'
 
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const harness = vi.hoisted(() => ({
   instances: [] as Array<{
@@ -17,6 +21,8 @@ const harness = vi.hoisted(() => ({
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -136,7 +142,7 @@ describe('WO-224 mounted ProgramPreview grid control', () => {
   it('keeps a specific G55 grid distinct from the active G54 program/cutter frame and persists only the choice', async () => {
     render(<ProgramPreview />)
     const viewport = harness.instances[0]
-    fireEvent.change(screen.getByLabelText('Preview coordinate grid'), { target: { value: 'G55' } })
+    fireEvent.change(screen.getByTestId('program-preview-grid-label'), { target: { value: 'G55' } })
 
     await waitFor(() => expect(viewport.setMachinePreviewCoordinateFrame).toHaveBeenLastCalledWith({
       programOriginMachine: { x: -100, y: -50, z: -2 },
@@ -151,9 +157,9 @@ describe('WO-224 mounted ProgramPreview grid control', () => {
     // WO-414: the card's fold state rides in the shared liencam-ui-prefs
     // record (the same one every Control-tab fold uses); the grid CHOICE is
     // still the only thing written under its own key.
-    expect([...mem.entries()].filter(([k]) => k !== 'liencam-ui-prefs')).toEqual([[PROGRAM_PREVIEW_GRID_STORAGE_KEY, 'G55']])
+    expect([...mem.entries()].filter(([k]) => k === PROGRAM_PREVIEW_GRID_STORAGE_KEY)).toEqual([[PROGRAM_PREVIEW_GRID_STORAGE_KEY, 'G55']])
 
-    act(() => { frames.shift()?.(0) })
+    act(() => { frames.splice(0).forEach(frame => frame(0)) })
     expect(viewport.setToolMarkerPosition).toHaveBeenCalledWith(10, 20, -1)
   })
 
@@ -169,7 +175,7 @@ describe('WO-224 mounted ProgramPreview grid control', () => {
     }))
 
     // Every G5x is always listed; an unknown one says so while selected.
-    fireEvent.change(screen.getByLabelText('Preview coordinate grid'), { target: { value: 'G56' } })
+    fireEvent.change(screen.getByTestId('program-preview-grid-label'), { target: { value: 'G56' } })
     await waitFor(() => {
       expect(selectedGridLabel()).toBe('G56 unavailable')
       expect(viewport.setMachinePreviewCoordinateFrame).toHaveBeenLastCalledWith({
@@ -182,13 +188,13 @@ describe('WO-224 mounted ProgramPreview grid control', () => {
   it('turns grid and origin off while retaining the program coordinate transform', async () => {
     render(<ProgramPreview />)
     const viewport = harness.instances[0]
-    fireEvent.change(screen.getByLabelText('Preview coordinate grid'), { target: { value: 'off' } })
+    fireEvent.change(screen.getByTestId('program-preview-grid-label'), { target: { value: 'off' } })
 
     await waitFor(() => expect(viewport.setMachinePreviewCoordinateFrame).toHaveBeenLastCalledWith({
       programOriginMachine: { x: -100, y: -50, z: -2 },
       grid: null,
     }))
-    expect(selectedGridLabel()).toBe('Off')
+    expect(controlShowInput('grid').checked).toBe(false)
     expect(mem.get(PROGRAM_PREVIEW_GRID_STORAGE_KEY)).toBe('off')
   })
 })

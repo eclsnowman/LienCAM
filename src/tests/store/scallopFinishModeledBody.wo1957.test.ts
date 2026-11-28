@@ -8,7 +8,9 @@
 // Model screen would publish. The scallop_3d operation is computed through the
 // production entry point, computeOperationToolpath, against a REAL cam3d engine
 // (Cam3dClient <-> Cam3dDispatcher over a real BvhKernel, in-process). Nothing
-// about the strategy is stubbed.
+// about the strategy is stubbed. The headless document seam below lends CAM
+// the real fixture body's tolerance-driven tessellation; this fixture builds
+// the body directly and has no archived feature history to replay.
 //
 // The equivalence case writes the SAME kernel triangles out as a binary STL
 // and imports it through the production STL importer (acquirePartMesh), placed
@@ -16,7 +18,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLocalGeomService, type GeomClient } from '../../geom'
-import type { BodyHandle, ProfileRegion } from '../../geom/geom-service'
+import type { BodyHandle, ProfileRegion, TessBuffers } from '../../geom/geom-service'
 import { GeometryCache } from '../../viewport3d/GeometryCache'
 import { progressiveTessellate } from '../../viewport3d/progressiveTessellate'
 import { modelBodyDisplayFromCached } from '../../viewport3d/modelBodyDisplay'
@@ -40,6 +42,15 @@ const bridge = vi.hoisted(() => ({
   stlBytes: null as ArrayBuffer | null,
   cam3dCalls: 0,
   client: null as unknown,
+  camTess: null as TessBuffers | null,
+}))
+
+vi.mock('../../lib/cam/modelBodyHoleRecognition', async (importOriginal) => typedMock<typeof import('../../lib/cam/modelBodyHoleRecognition')>({
+  ...(await importOriginal<typeof import('../../lib/cam/modelBodyHoleRecognition')>()),
+  tessellateModelBodyHeadless: async () => {
+    if (!bridge.camTess) throw new Error('The real fixture body has not been tessellated')
+    return structuredClone(bridge.camTess)
+  },
 }))
 
 vi.mock('../../cam3d/integration/appClient', async (importOriginal) => {
@@ -131,6 +142,9 @@ async function buildBlockWithBoss(): Promise<BuiltBody> {
       target: block.body as BodyHandle,
     })
     expect(boss.ok, JSON.stringify(boss.diagnostics)).toBe(true)
+    bridge.camTess = await client.tessellate(boss.body as BodyHandle, {
+      deflection: TOLERANCE / 4, angularDeflection: 0.35,
+    })
     await progressiveTessellate(client, cache, 'BOSS', boss.body as BodyHandle)
     const cached = cache.get('BOSS')!
     const display = modelBodyDisplayFromCached(cached)
@@ -249,7 +263,7 @@ function scallopOperation(geoId: string): Operation {
       passes: { stepover: 1.5, stepdown: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
       linking: {
         entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-        leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+        leadOutRadius: 0,
       },
       params: { scallopHeight: SCALLOP_HEIGHT, tolerance: TOLERANCE, stockToLeave: 0, useStockBoundary: false },
     } as unknown as Operation,
@@ -298,6 +312,25 @@ async function computeReady(geo: ImportedGeometry): Promise<ToolpathMove[]> {
 }
 
 const cuts = (moves: readonly ToolpathMove[]) => moves.filter((m) => m.type !== 'rapid' && m.role === 'cut')
+
+/** Points along every cutting segment, about every 0.5 mm. A pass across a
+ *  flat top is a straight segment that needs few or no interior points, so the
+ *  region checks look along the segments, not only at their ends. Interpolated points still test the cut: a segment that dipped
+ *  into a flat area would put them below its Z. */
+function cutPointsAlong(moves: readonly ToolpathMove[]): ToolpathMove[] {
+  const out: ToolpathMove[] = []
+  for (let i = 0; i < moves.length; i++) {
+    const b = moves[i]
+    if (b.type === 'rapid' || b.role !== 'cut') continue
+    const a = i > 0 ? moves[i - 1] : b
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.5))
+    for (let k = 1; k <= n; k++) {
+      const t = k / n
+      out.push({ ...b, x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z) })
+    }
+  }
+  return out
+}
 
 /** The cutting segments of a toolpath: each cut move from the point before it. */
 function cutSegments(moves: readonly ToolpathMove[]): [ToolpathMove, ToolpathMove][] {
@@ -398,13 +431,14 @@ describe('WO-1957 scallop finish cuts a modeled body', () => {
     const ox = PLACEMENT.position.x
     const oy = PLACEMENT.position.y
     const margin = R + 0.5
-    const onBossTop = cut.filter((m) =>
+    const along = cutPointsAlong(moves)
+    const onBossTop = along.filter((m) =>
       m.x > BOSS.x0 + ox + margin && m.x < BOSS.x1 + ox - margin &&
       m.y > BOSS.y0 + oy + margin && m.y < BOSS.y1 + oy - margin)
     const clearOfBoss = (m: ToolpathMove) =>
       m.x < BOSS.x0 + ox - margin || m.x > BOSS.x1 + ox + margin ||
       m.y < BOSS.y0 + oy - margin || m.y > BOSS.y1 + oy + margin
-    const onFloor = cut.filter((m) =>
+    const onFloor = along.filter((m) =>
       clearOfBoss(m) &&
       m.x > BLOCK.x0 + ox + margin && m.x < BLOCK.x1 + ox - margin &&
       m.y > BLOCK.y0 + oy + margin && m.y < BLOCK.y1 + oy - margin)

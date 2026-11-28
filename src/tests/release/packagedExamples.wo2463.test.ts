@@ -62,7 +62,11 @@ describe('WO-2463 packaged smoke checks bodies, not just the open', () => {
     for (const example of [KNOB, GRIP]) {
       mkdirSync(join(root, 'dist/help', example.topic), { recursive: true })
       writeFileSync(join(root, 'dist/help', example.topic, example.file), '{}')
+      writeFileSync(join(root, 'dist/help', example.topic, example.file.replace('.camproject', '.mp4')), '')
     }
+    // A project with no walkthrough video beside it opens from Home, not from its Help topic.
+    mkdirSync(join(root, 'dist/help/setup-wcs'), { recursive: true })
+    writeFileSync(join(root, 'dist/help/setup-wcs/setup-direction-side-hole-and-tilted-face.camproject'), '{}')
     mkdirSync(join(root, 'dist/help/first-toolpath'), { recursive: true })
     writeFileSync(join(root, 'dist/help/first-toolpath/step-1.png'), '')
     expect(shippedExamples(root)).toEqual([GRIP, KNOB])

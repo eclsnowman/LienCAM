@@ -1,0 +1,69 @@
+{
+  "request": {
+    "needs": "Fixing clipped text does not decide moving gamepad status below the Jog controls and closer button-row spacing; the review requires this visible-layout choice.",
+    "title": "Show full gamepad message in Jog",
+    "body": "The gamepad message is cut off beside the Jog title. Put the full message below the title buttons and bring the Jog button rows closer together. The mode, feed and fold button stay visible.\n\nThe pictures show your LienCNC V2 setup with a loaded program, idle, at 1680x979 and 3840x2160. Red boxes mark the changes; each picture includes before and after. The small console-time change is unrelated.\n\nRecommendation: use the full message row. This approves only this Jog text layout. The separately approved smaller maximum Jog pad keeps its existing approval. The screen-size check still needs that work combined before release. All movement was in the simulator.",
+    "options": "Use full message row (recommended)|Keep current title layout",
+    "onYes": "Record this answer for PR #2108 / P3-12, preserving the full Jog status row and closer vertical gaps only. Keep the PR draft until landed #1985 is integrated and the unchanged no-scroll checks pass. Do not approve or re-ask #1985 maximum Jog 260 px or change centered hold geometry."
+  },
+  "card": {
+    "id": "Q-SHOW-FULL-GAMEPAD-MESSAGE-IN-JOG-1795483756549",
+    "status": "open",
+    "title": "Show full gamepad message in Jog",
+    "body": "The gamepad message is cut off beside the Jog title. Put the full message below the title buttons and bring the Jog button rows closer together. The mode, feed and fold button stay visible.\n\nThe pictures show your LienCNC V2 setup with a loaded program, idle, at 1680x979 and 3840x2160. Red boxes mark the changes; each picture includes before and after. The small console-time change is unrelated.\n\nRecommendation: use the full message row. This approves only this Jog text layout. The separately approved smaller maximum Jog pad keeps its existing approval. The screen-size check still needs that work combined before release. All movement was in the simulator.",
+    "options": [
+      "Use full message row (recommended)",
+      "Keep current title layout"
+    ],
+    "sender": "Worker",
+    "filedBy": "seat codex-p3-12",
+    "filedAt": "2026-11-24T01:29:16.885Z",
+    "workOrder": "2108",
+    "images": [
+      "queue/mc/inbox/Q-SHOW-FULL-GAMEPAD-MESSAGE-IN-JOG-1795483756549/1-hl-jog-1680x979.png",
+      "queue/mc/inbox/Q-SHOW-FULL-GAMEPAD-MESSAGE-IN-JOG-1795483756549/2-hl-jog-3840x2160.png"
+    ],
+    "askedBy": {
+      "seat": "codex-p3-12",
+      "pr": 2108
+    },
+    "onYes": "Record this answer for PR #2108 / P3-12, preserving the full Jog status row and closer vertical gaps only. Keep the PR draft until landed #1985 is integrated and the unchanged no-scroll checks pass. Do not approve or re-ask #1985 maximum Jog 260 px or change centered hold geometry."
+  },
+  "highlights": [
+    {
+      "size": "1680x979",
+      "path": ".test-scratch/p3-12/round2/card/hl-jog-1680x979.png",
+      "bytes": 583046,
+      "sha256": "2efee156598d7997507ea27265f1ca57746f5b10bef34b391279a3211be331e0",
+      "tool": "tools/mc/highlight-changes.cjs"
+    },
+    {
+      "size": "3840x2160",
+      "path": ".test-scratch/p3-12/round2/card/hl-jog-3840x2160.png",
+      "bytes": 2275610,
+      "sha256": "269a182f736e63e1f5e0bd013ca7a146af4f40dc570d23c04c1631aba45dc424",
+      "tool": "tools/mc/highlight-changes.cjs"
+    }
+  ],
+  "servedAttachments": [
+    {
+      "path": "queue/mc/inbox/Q-SHOW-FULL-GAMEPAD-MESSAGE-IN-JOG-1795483756549/1-hl-jog-1680x979.png",
+      "bytes": 588654,
+      "sha256": "8293b7d27ef534dca3dea0fe309e3efaf603de56e8d944bcb2e8c416ef6b5ff8",
+      "contentType": "image/png"
+    },
+    {
+      "path": "queue/mc/inbox/Q-SHOW-FULL-GAMEPAD-MESSAGE-IN-JOG-1795483756549/2-hl-jog-3840x2160.png",
+      "bytes": 2293718,
+      "sha256": "70bae922ca533db487509be601fe0404b12eda593e84054e57ff4288a3adb6b0",
+      "contentType": "image/png"
+    }
+  ],
+  "answer": {
+    "yes": false,
+    "answeredAt": "2026-11-24T01:42:31Z",
+    "words": "Just have the Icon as it is now for the gamepad, and say Connected or Disconnected. Brevity is something you need to learn. You write sentences, where simplicity is better.",
+    "source": "PR #2108 fix-round brief and review, Owner answer on the named card"
+  },
+  "snapshotNote": "The card object is the filed-request snapshot, with private paths and account attribution removed. The separate answer is the later Owner response quoted in the PR #2108 fix-round review."
+}

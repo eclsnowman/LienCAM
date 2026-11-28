@@ -2,7 +2,7 @@
 //
 // WO-1979: the tools screen says what it does - Setter Z with a typed/measured
 // mark, the always-visible "star a Ref" line, the pad chosen beside Probe work
-// Z0 (last pad used preselected), and Main's "Open tool table" label.
+// Z0 (last pad used preselected), and Main's Tool panel (no "Open tool table" since 11-18).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
@@ -99,7 +99,9 @@ describe('WO-1979: Ref requirement line', () => {
 
     fireEvent.change(screen.getByTestId('control-tool-add-input'), { target: { value: '1' } })
     fireEvent.click(screen.getByTestId('control-tool-add'))
-    expect(screen.getByTestId('control-tools-ref-needed').textContent).toContain('Star the tool')
+    // The owner 11-18 17:55Z "DO NOT FILL MY UI WITH NOVELS": a short label; the instruction is its tooltip.
+    expect(screen.getByTestId('control-tools-ref-needed').textContent).toContain('No Ref tool')
+    expect(screen.getByTestId('control-tools-ref-needed').getAttribute('data-tooltip')).toContain('Star the tool')
 
     fireEvent.click(screen.getByTestId('control-tool-ref-1'))
     expect(screen.queryByTestId('control-tools-ref-needed')).toBeNull()
@@ -137,13 +139,13 @@ describe('WO-1979: pad chosen at probing', () => {
 })
 
 describe('WO-1979: Main TOOL box label', () => {
-  it('reads Open tool table and still calls onChangeTool', () => {
-    const onChangeTool = vi.fn()
-    render(<ToolGlance onChangeTool={onChangeTool} />)
-    const btn = screen.getByTestId('control-tool-glance-change')
-    expect(btn.textContent).toContain('Open tool table')
-    expect(btn.textContent).not.toContain('Change tool')
-    fireEvent.click(btn)
-    expect(onChangeTool).toHaveBeenCalledTimes(1)
+  // Owner 11-18 13:27Z (UI-DESIGN-RULES 6.1): the Tool heading opens the tool table, so the
+  // separate "Open tool table" button is gone; the panel body is the per-tool TLO list.
+  it('has no Open tool table button; the panel is the tool list', () => {
+    render(<ToolGlance onChangeTool={vi.fn()} />)
+    expect(screen.queryByTestId('control-tool-glance-change')).toBeNull()
+    expect(screen.queryByText(/Open tool table/)).toBeNull()
+    expect(screen.getByTestId('control-tool-glance')).toBeTruthy()
   })
+
 })

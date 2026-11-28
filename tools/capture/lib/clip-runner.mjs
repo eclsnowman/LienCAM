@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 import { isMain } from '../../lib/is-main.mjs';
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -8,10 +9,11 @@ import { chromium } from 'playwright'
 import { verifyBuild, withBuildServer } from './scene-runner.mjs'
 import { CHROMIUM_CAPTURE_ARGS } from './harness.mjs'
 import { readAppState } from '../../examples/lib/drive.mjs'
+import * as ui from './newui.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const ACTIONS = ['import', 'open', 'stock', 'setup', 'tools', 'operation', 'secondSide', 'regen', 'simulate', 'post', 'export', 'hold']
-const json = (file, value) => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`)
+const json = (file, value) => writeFileSync(runEvidencePath(file), `${JSON.stringify(value, null, 2)}\n`)
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex')
 
 export function loadClips(file = path.join(ROOT, 'tools/capture/clips/v01-v03.json')) {
@@ -78,26 +80,20 @@ async function caption(page, text) {
 async function perform(page, clip, step, record, evidence) {
   const state = () => readAppState(page)
   const visible = id => page.getByTestId(id).isVisible()
-  const tab = async id => {
-    await page.getByTestId(`mode-tab-${id}`).click()
-    await waitForClipState(clip.id, `tab ${id}`, async () => id === 'postprocess'
-      ? await visible('post-gcode-preview')
-      : (await page.getByTestId(`mode-tab-${id}`).getAttribute('class')).includes('mode-tab-active'))
-  }
+  const tab = id => ui.enterTab(page, id)
   const chooseSetup = async index => {
     await tab('toolpath')
-    await page.locator('.tree-setup-header').nth(index).click()
-    const wanted = (await state()).project.setups[index].id
-    await waitForClipState(clip.id, 'select complete setup', async () => { const p = (await state()).project; return p.activeSetupId === wanted && p.activeOperationId === null })
+    if (await page.getByTestId('sim-mode-toolpaths').getAttribute('aria-pressed') === 'false') await page.getByTestId('sim-mode-toolpaths').click()
+    await ui.selectSetup(page, index)
   }
   const framePart = async () => {
-    const canvas = page.locator('.viewport-canvas')
-    await canvas.click({ button: 'right', position: { x: 650, y: 350 } })
-    await page.locator('[role="menuitem"][data-action="fit-all"]').click()
-    await canvas.click({ button: 'right', position: { x: 650, y: 350 } })
-    await page.locator('[role="menuitem"][data-action="view-top"]').click()
-    const grid = page.getByRole('button', { name: 'Toggle grid', exact: true })
-    if ((await grid.getAttribute('class')).includes('vp-btn-on')) await grid.click()
+    // Esc drops the selected operation and its in-view handles, which would catch the wheel.
+    await page.keyboard.press('Escape')
+    for (const command of ['view.fitAll', 'view.top']) {
+      if (!await ui.viewCommand(page, command, { x: 1450, y: 300 })) throw new Error(`${clip.id}: view menu has no ${command}`)
+    }
+    // Hide grid is offered only while the grid shows (an earlier step may have hidden it).
+    await ui.viewCommand(page, 'view.hide.showGrid', { x: 1450, y: 300 })
     await page.mouse.move(970, 490)
     const camera = () => page.evaluate(() => {
       const c = window.__cncViewport?.getCamera()
@@ -121,80 +117,79 @@ async function perform(page, clip, step, record, evidence) {
     record.framing = { view: 'top', fit: 'Fit all', grid: false, stockWidthFraction: stock.width / after.width, stockHeightFraction: stock.height / after.height }
     if (record.framing.stockWidthFraction > 0.8 || record.framing.stockHeightFraction > 0.8) throw new Error(`${clip.id}: stock extends beyond framing margin`)
   }
+  const setupRow = async index => {
+    await tab('setup')
+    const setup = (await state()).project.setups[index]
+    await page.getByTestId(`browser-row-setup:${setup.id}`).click()
+    await waitForClipState(clip.id, 'setup card', async () => (await state()).project.activeSetupId === setup.id && await visible('setup-card'))
+    return setup
+  }
   switch (step.action) {
     case 'import': {
+      await tab('setup')
       const chooser = page.waitForEvent('filechooser')
-      await page.getByRole('button', { name: 'Import geometry', exact: true }).click()
+      await page.getByTestId('ui2-ribbon-import').click()
       await (await chooser).setFiles(path.join(ROOT, clip.drawing))
       await waitForClipState(clip.id, 'DXF loops and layers', async () => (await state())?.project.geometry.some(g => g.filename === path.basename(clip.drawing) && g.loops.length === 6 && g.layers2d.length === 3))
       break
     }
     case 'open': {
       const project = JSON.parse(readFileSync(path.join(ROOT, clip.project), 'utf8'))
-      const chooser = page.waitForEvent('filechooser')
-      await page.getByRole('button', { name: 'Open project', exact: true }).click()
-      await (await chooser).setFiles(path.join(ROOT, clip.project))
+      await ui.openKit(page, path.join(ROOT, clip.project), { projectId: project.id })
       await waitForClipState(clip.id, 'open kit recipe', async () => (await state())?.project.id === project.id && !await page.getByTestId('project-open-indicator').count())
-      const use = page.getByRole('button', { name: 'Use this machine', exact: true })
-      if (await use.isVisible()) { await page.locator('.machine-choice-item').filter({ hasText: 'Sample hobby router' }).click(); await use.click() }
       await waitForClipState(clip.id, 'generic starter machine', async () => (await state()).project.machine.name === 'Sample hobby router (GRBL)')
+      await tab('toolpath')
       await framePart()
       break
     }
     case 'stock': {
-      await tab('setup')
-      const fixed = page.locator('.fixed-stock-node').filter({ has: page.getByTestId('fixed-stock-gizmo-btn') })
-      if (!await fixed.locator('.stock-number-input').first().isVisible()) await fixed.locator('.fixed-stock-header').click()
-      await waitForClipState(clip.id, 'stock fields', () => fixed.locator('.stock-number-input').first().isVisible())
+      await setupRow(0)
+      await waitForClipState(clip.id, 'stock fields', () => page.getByTestId('setup-card-stock').isVisible())
       break
     }
-    case 'setup':
-      await tab('setup')
-      await page.locator('.viewport-canvas').click({ position: { x: 50, y: 250 } })
-      await page.locator('.tree-setup-header').nth(step.setup || 0).click()
-      await waitForClipState(clip.id, 'kit holding method visible', async () => {
-        const setup = (await state()).project.setups[step.setup || 0]
-        return !!setup.holdingMethod && await page.getByTestId('setup-holding-method').inputValue() === setup.holdingMethod
-      })
-      record.holdingMethod = await page.getByTestId('setup-holding-method').inputValue()
-      await page.screenshot({ path: path.join(evidence, `${clip.id}-holding-${step.setup || 0}.png`) })
+    case 'setup': {
+      const setup = await setupRow(step.setup || 0)
+      await waitForClipState(clip.id, 'kit holding method visible', async () => !!setup.holdingMethod && await visible('setup-holding-method'))
+      record.holdingMethod = setup.holdingMethod
+      await page.screenshot({ path: runEvidencePath(path.join(evidence, `${clip.id}-holding-${step.setup || 0}.png`)) })
       await page.waitForTimeout(1500)
-      await page.getByRole('button', { name: 'Edit setup', exact: true }).nth(step.setup || 0).click()
-      await waitForClipState(clip.id, 'setup offset', async () => await page.getByTestId('stock-work-offset-select').inputValue() === String(54 + (step.setup || 0)))
+      await waitForClipState(clip.id, 'setup offset', async () => (await page.getByTestId('setup-card-origin-row').innerText()).includes(`G${54 + (step.setup || 0)}`))
       await page.waitForTimeout(4000)
-      await page.locator('.setup-modal .modal-close-btn').click()
       break
-    case 'tools':
-      await page.getByTestId('mode-tab-toollibrary').click()
-      await waitForClipState(clip.id, 'four project tools', async () => (await state()).project.setups.flatMap(s => s.operations).map(o => o.toolId).filter((id, i, a) => a.indexOf(id) === i).length === 4 && await page.locator('.tool-modal').isVisible())
+    }
+    case 'tools': {
+      const library = await ui.openToolLibrary(page)
+      await waitForClipState(clip.id, 'four project tools', async () => (await state()).project.setups.flatMap(s => s.operations).map(o => o.toolId).filter((id, i, a) => a.indexOf(id) === i).length === 4 && await library.isVisible())
       await page.waitForTimeout(5000)
-      await page.locator('.tool-modal .modal-close-btn').click()
+      await library.getByRole('button', { name: 'Close window', exact: true }).click()
       break
+    }
     case 'operation': {
-      await tab('toolpath')
+      await chooseSetup(0)
       await framePart()
       const op = (await state()).project.setups[0].operations[step.index]
-      if (!await page.locator('.tree-op').filter({ hasText: op.name }).count()) await page.locator('.tree-setup-header').first().click()
-      await page.locator('.tree-op').filter({ hasText: op.name }).getByRole('button', { name: 'Edit operation', exact: true }).click()
-      await page.locator('.op-modal-tab').filter({ hasText: step.tab }).click()
-      await waitForClipState(clip.id, 'operation editor tab', () => page.locator('.op-modal-tab-active').filter({ hasText: step.tab }).isVisible())
+      const section = await ui.showOperation(page, op, step.tab)
+      await waitForClipState(clip.id, 'operation card group', () => section.isVisible())
       record.operation = { name: op.name, type: op.type, loopIds: op.params.loopIds, heights: op.heights, params: op.params }
       await page.waitForTimeout(4500)
-      await page.locator('.op-modal .modal-close-btn').click()
       break
     }
-    case 'secondSide':
+    case 'secondSide': {
       await tab('setup')
-      await page.getByRole('button', { name: 'Add setup', exact: true }).click()
-      await page.getByTestId('setup-second-side-of').selectOption((await state()).project.setups[0].id)
-      await page.getByTestId('setup-second-side-axis').selectOption('y')
-      await waitForClipState(clip.id, 'second side about Y', async () => await page.getByTestId('setup-second-side-axis').inputValue() === 'y' && !await visible('setup-second-side-refusal'))
+      await page.getByTestId('ui2-ribbon-newSetup').click()
+      await ui.input(page, 'setup-second-side-of', 'select').selectOption((await state()).project.setups[0].id)
+      await ui.input(page, 'setup-second-side-axis', 'select').selectOption('y')
+      await waitForClipState(clip.id, 'second side about Y', async () => await ui.input(page, 'setup-second-side-axis', 'select').inputValue() === 'y' && !await visible('setup-second-side-refusal'))
       await page.waitForTimeout(5000)
-      await page.locator('.setup-modal .modal-close-btn').click()
+      // The recipe already has both sides: the New setup card's own Cancel leaves it unchanged.
+      const card = page.getByTestId('setup-form-card')
+      await card.getByRole('button', { name: 'Cancel', exact: true }).last().click()
+      await card.waitFor({ state: 'hidden' })
       break
+    }
     case 'regen':
-      await tab('toolpath')
-      await page.getByRole('button', { name: 'REGEN ALL', exact: true }).click()
+      await chooseSetup(0)
+      await page.getByTestId('ui2-ribbon-generate-all').click()
       await waitForClipState(clip.id, 'all operations ready', async () => {
         const ops = (await state()).project.setups.flatMap(s => s.operations)
         if (ops.some(o => o.status === 'error')) throw new Error(`${clip.id}: production compute failed`)
@@ -204,40 +199,25 @@ async function perform(page, clip, step, record, evidence) {
       break
     case 'simulate': {
       await chooseSetup(step.setup || 0)
-      await tab('simulation')
-      await page.getByLabel('Simulate Stock Removal', { exact: true }).check()
-      await page.getByTestId('sim-hide-toolpath').check()
-      await page.getByTestId('sim-display-compare').click()
-      await page.getByTestId('sim-stock-opacity').fill('1')
-      record.stockOpacity = +await page.getByTestId('sim-stock-opacity').inputValue()
-      await page.getByTestId('sim-display-stock').click()
-      await page.getByRole('button', { name: 'Display mode', exact: true }).click()
-      await page.getByTestId('shading-shaded-edges').check()
-      await page.locator('.planes-flyout-close').click()
+      await ui.enterSimulate(page)
+      record.stockOpacity = (await ui.simShow(page, { stockRemoval: true, hideToolpath: true, display: 'compare', opacity: 1 })).opacity
+      await ui.simDisplay(page, 'stock').click()
+      await ui.viewStyle(page, '+ Edges')
       await framePart()
-      const slider = page.getByRole('slider', { name: 'Simulation position' })
-      await waitForClipState(clip.id, 'simulation duration', async () => +await slider.getAttribute('max') > 0)
-      const max = +await slider.getAttribute('max')
+      const slider = ui.scrubber(page)
       for (const fraction of [0.25, 0.55, 1]) {
-        await slider.fill(String(Math.min(Math.floor(max), Math.round(max * fraction))))
-        await waitForClipState(clip.id, 'production stock simulation synchronized', async () => await page.locator('.sim-panel').getAttribute('data-stock-sync') === 'exact' && !await visible('sim-frame-error') && Math.abs(+await page.locator('.sim-panel').getAttribute('data-stock-ms') - +await slider.inputValue()) <= 1)
+        const at = await ui.seek(page, fraction)
+        await waitForClipState(clip.id, 'production stock simulation synchronized', () => ui.simAt(page, { at }))
         await page.waitForTimeout(1500)
       }
-      await page.screenshot({ path: path.join(evidence, `${clip.id}-simulation-${step.setup || 0}.png`) })
-      record.simulation = { setup: step.setup || 0, durationMs: max, positionMs: +await slider.inputValue(), stockSync: await page.locator('.sim-panel').getAttribute('data-stock-sync'), stockOpacity: record.stockOpacity, displayStock: await page.getByTestId('sim-display-stock').getAttribute('aria-pressed') }
+      await page.screenshot({ path: runEvidencePath(path.join(evidence, `${clip.id}-simulation-${step.setup || 0}.png`)) })
+      record.simulation = { setup: step.setup || 0, durationMs: +await slider.getAttribute('max'), positionMs: +await slider.inputValue(), stockSync: await page.locator('[data-sim-panel="simulation"]').getAttribute('data-stock-sync'), stockOpacity: record.stockOpacity, displayStock: await ui.simDisplay(page, 'stock').getAttribute('aria-pressed') }
       break
     }
     case 'post': {
-      await tab('postprocess')
-      await page.getByTestId('post-definition-select').click()
-      await page.getByRole('option', { name: 'UCCNC', exact: true }).click()
-      await page.getByLabel('All operations', { exact: true }).check()
-      await page.getByRole('button', { name: 'Combined (one file)', exact: true }).click()
-      if (step.pause) {
-        const toggle = page.locator('.mform-row').filter({ hasText: 'Pause between setups (M0)' }).locator('label.toggle')
-        if (!await toggle.locator('input').isChecked()) await toggle.click()
-        await waitForClipState(clip.id, 'between-setup pause enabled', () => toggle.locator('input').isChecked())
-      }
+      await ui.openPost(page)
+      await ui.postChoices(page, { post: 'UCCNC', all: true, output: 'combined', ...(step.pause ? { pause: true } : {}) })
+      if (step.pause) await waitForClipState(clip.id, 'between-setup pause enabled', () => ui.input(page, 'post-pause-between-setups').isChecked())
       await waitForClipState(clip.id, 'posted preview', async () => {
         const text = await page.getByTestId('post-gcode-preview').innerText()
         return /G21/.test(text) && /G54/.test(text) && /M30/.test(text) && (!step.pause || /G55/.test(text) && /M0/.test(text))
@@ -249,9 +229,9 @@ async function perform(page, clip, step, record, evidence) {
     case 'export': {
       const [file] = await Promise.all([
         page.waitForEvent('download'),
-        page.locator('.post-modal').getByRole('button', { name: /^Export \./ }).click(),
+        page.getByTestId('post-export').click(),
       ])
-      await file.saveAs(path.join(evidence, `${clip.id}-export.nc`))
+      await file.saveAs(runEvidencePath(path.join(evidence, `${clip.id}-export.nc`)))
       record.exportBytes = statSync(path.join(evidence, `${clip.id}-export.nc`)).size
       if (!record.exportBytes) throw new Error(`${clip.id}: empty export`)
       break
@@ -263,14 +243,14 @@ async function perform(page, clip, step, record, evidence) {
     setups: snapshot.project.setups.map(s => ({ name: s.name, wcs: s.wcs, operations: s.operations.map(o => ({ name: o.name, type: o.type, status: o.status, toolId: o.toolId })) })) }
 }
 
-export async function runClips({ build, catalog, only, evidence = 'src/tests/evidence/WO-2396', runName = 'run' }) {
+export async function runClips({ build, catalog, only, evidence = '.test-scratch/src/tests/evidence/WO-2396', runName = 'run' }) {
   const list = loadClips(catalog), receipt = verifyBuild(path.resolve(build))
   if (!receipt.demoBuild) throw new Error('Clips require the release demo build')
   if (!/^[a-zA-Z0-9-]+$/.test(runName)) throw new Error('Invalid run name')
   if (only?.some(id => !list.clips.some(c => c.id === id))) throw new Error('Unknown clip id')
-  const out = path.join(ROOT, 'docs/media'), dir = path.resolve(ROOT, evidence)
-  if (!dir.startsWith(`${ROOT}src${path.sep}tests${path.sep}evidence${path.sep}`)) throw new Error('Evidence must stay in src/tests/evidence')
-  mkdirSync(out, { recursive: true }); mkdirSync(dir, { recursive: true })
+  const out = path.join(ROOT, 'docs/media'), dir = runEvidencePath(path.resolve(ROOT, evidence))
+  if (!dir.startsWith(`${path.resolve(ROOT, '.test-scratch/src/tests/evidence')}${path.sep}`)) throw new Error('Evidence must stay in .test-scratch/src/tests/evidence')
+  mkdirSync(runEvidencePath(out), { recursive: true }); mkdirSync(runEvidencePath(dir), { recursive: true })
   const result = { buildCommit: receipt.commit, buildHash: receipt.buildHash, clips: [] }
   const browser = await chromium.launch({ headless: true, args: CHROMIUM_CAPTURE_ARGS })
   try {
@@ -278,8 +258,8 @@ export async function runClips({ build, catalog, only, evidence = 'src/tests/evi
       for (const clip of list.clips.filter(c => !only || only.includes(c.id))) {
         const output = path.join(out, `${clip.id}.mp4`), strip = path.join(dir, `${clip.id}-strip.png`)
         const previousMtimeMs = existsSync(output) ? statSync(output).mtimeMs : null
-        for (const file of [output, strip, path.join(dir, `${clip.id}-provenance.json`), path.join(dir, `${clip.id}-failed.png`)]) rmSync(file, { force: true })
-        for (const file of readdirSync(dir).filter(name => name.startsWith(`${clip.id}-recording-`) && name.endsWith('.jpg'))) rmSync(path.join(dir, file), { force: true })
+        for (const file of [output, strip, path.join(dir, `${clip.id}-provenance.json`), path.join(dir, `${clip.id}-failed.png`)]) rmSync(runEvidencePath(file), { force: true })
+        for (const file of readdirSync(dir).filter(name => name.startsWith(`${clip.id}-recording-`) && name.endsWith('.jpg'))) rmSync(runEvidencePath(path.join(dir, file)), { force: true })
         const entry = { id: clip.id, actions: [], status: 'running', previousMtimeMs }; result.clips.push(entry)
         const context = await browser.newContext({ viewport: list.viewport, deviceScaleFactor: 1, acceptDownloads: true })
         const page = await context.newPage(), errors = []
@@ -292,20 +272,17 @@ export async function runClips({ build, catalog, only, evidence = 'src/tests/evi
           // holds use the real timestamps and the deliverable plays at 25 fps.
           if (frames.length && Date.now() - frames.at(-1).time < 200) return
           const file = path.join(dir, `${clip.id}-recording-${String(frameSequence++).padStart(6, '0')}.jpg`)
-          writeFileSync(file, Buffer.from(event.data, 'base64'))
+          writeFileSync(runEvidencePath(file), Buffer.from(event.data, 'base64'))
           frames.push({ file, time: Date.now() })
         })
         try {
           console.log(`[${clip.id}] Opening release build ${receipt.commit}`)
           await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120_000 })
-          await page.getByRole('button', { name: 'Start with an empty project' }).click()
+          await ui.waitForShell(page)
           await page.locator('#liencam-splash').waitFor({ state: 'hidden' })
-          await page.getByRole('button', { name: 'Application settings', exact: true }).click()
-          await page.getByTestId('settings-interface-scale').click()
-          await page.getByRole('option', { name: '100%', exact: true }).click()
-          await page.getByTestId('settings-light-mode').setChecked(false)
-          await page.locator('.settings-modal .modal-close-btn').click()
-          await waitForClipState(clip.id, 'dark 100% UI', async () => await page.locator('.app-shell').getAttribute('data-ui-scale') === '1' && await page.locator('html').getAttribute('data-color-mode') !== 'light')
+          await ui.closeHomeWindow(page)
+          await ui.setLook(page, { theme: 'dark', scale: 1 })
+          await waitForClipState(clip.id, 'dark 100% UI', async () => { const l = await ui.look(page); return l.theme === 'dark' && l.scale === 1 })
           const start = Date.now()
           frameStart = start
           await session.send('Page.startScreencast', { format: 'jpeg', quality: 85, maxWidth: 1920, maxHeight: 1080, everyNthFrame: 3 })
@@ -319,8 +296,8 @@ export async function runClips({ build, catalog, only, evidence = 'src/tests/evi
               // and imported/opened part as the opening, rather than blank UI.
               frameStart = Date.now()
               entry.leadingTrimMs = frameStart - start
-              while (frames.length && frames[0].time < frameStart) rmSync(frames.shift().file, { force: true })
-              await page.screenshot({ path: path.join(dir, `${clip.id}-opening.png`) })
+              while (frames.length && frames[0].time < frameStart) rmSync(runEvidencePath(frames.shift().file), { force: true })
+              await page.screenshot({ path: runEvidencePath(path.join(dir, `${clip.id}-opening.png`)) })
             }
             await page.mouse.move(1900, 1050)
             await page.waitForTimeout(3500)
@@ -329,7 +306,7 @@ export async function runClips({ build, catalog, only, evidence = 'src/tests/evi
           }
           await page.waitForTimeout(Math.max(0, 65_000 - (Date.now() - frameStart)))
           if (errors.length) throw new Error(`${clip.id}: browser errors: ${errors.join('; ')}`)
-          await page.screenshot({ path: path.join(dir, `${clip.id}-live.png`) })
+          await page.screenshot({ path: runEvidencePath(path.join(dir, `${clip.id}-live.png`)) })
           await session.send('Page.stopScreencast')
           const frameEnd = Date.now()
           await context.close()
@@ -340,7 +317,7 @@ export async function runClips({ build, catalog, only, evidence = 'src/tests/evi
           // the complete timeline, rather than truncating away the last steps.
           const scale = Math.min(1, 110_000 / (frameEnd - frameStart))
           const concat = path.join(dir, `${clip.id}-recording.txt`)
-          writeFileSync(concat, frames.map((frame, index) => {
+          writeFileSync(runEvidencePath(concat), frames.map((frame, index) => {
             const duration = ((frames[index + 1]?.time || frameEnd) - (index === 0 ? frameStart : frame.time)) * scale / 1000
             return `file '${path.basename(frame.file)}'\nduration ${Math.max(0.04, duration).toFixed(3)}\n`
           }).join('') + `file '${path.basename(frames.at(-1).file)}'\n`)
@@ -359,13 +336,13 @@ export async function runClips({ build, catalog, only, evidence = 'src/tests/evi
             captureCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim(), capturedAt: new Date().toISOString(), source: 'production Chromium rendered-frame recording; captions only', frameStrip: `${clip.id}-strip.png` })
         } catch (error) {
           entry.status = 'failed'; entry.error = `${clip.id}: ${error.message}`
-          await page.screenshot({ path: path.join(dir, `${clip.id}-failed.png`) }).catch(() => {})
+          await page.screenshot({ path: runEvidencePath(path.join(dir, `${clip.id}-failed.png`)) }).catch(() => {})
           await context.close().catch(() => {})
-          rmSync(output, { force: true })
+          rmSync(runEvidencePath(output), { force: true })
           console.error(entry.error)
         } finally {
-          for (const frame of frames) rmSync(frame.file, { force: true })
-          rmSync(path.join(dir, `${clip.id}-recording.txt`), { force: true })
+          for (const frame of frames) rmSync(runEvidencePath(frame.file), { force: true })
+          rmSync(runEvidencePath(path.join(dir, `${clip.id}-recording.txt`)), { force: true })
           json(path.join(dir, `${runName}.json`), result)
         }
       }

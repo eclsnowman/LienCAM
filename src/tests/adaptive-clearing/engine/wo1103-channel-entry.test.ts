@@ -5,7 +5,7 @@
 // across the width at r = 10.65 mm and strands ~21 mm of pocket at EACH end, so the walk has
 // to cross from one end of that disk to the other over standing stock -- 9.21 mm2 of it,
 // peaking at 5.8x the keep-down cap -- and every rung of the ladder correctly refuses to do
-// that at depth. Fusion enters 20.7 mm nearer the top end and never turns round.
+// that at depth. The reference enters 20.7 mm nearer the top end and never turns round.
 //
 // These are behavioural assertions on the emitted path, not on the source: where the entry
 // lands, how many times the roughing pass leaves the floor, and how wide the widest cut is.
@@ -106,7 +106,7 @@ describe('WO-1103 channel entry', () => {
 
     // Where it is. cutRegion is x[122.03, 143.33] y[-73.28, -10.44]: the channel runs in y,
     // and the old entry sat at the centroid, y = -41.86. The new one must be up at the +y
-    // end -- within ONE stepover of Fusion's own (132.68, -21.16), which is the order's own
+    // end -- within ONE stepover of the reference's own (132.68, -21.16), which is the order's own
     // criterion, and where the saturating disk stops being able to strand work behind the
     // walk. Measured: (132.68, -19.81), 1.35 mm out of the 1.60 mm allowance.
     const entry = res.entries[0].point
@@ -148,9 +148,9 @@ describe('WO-1103 channel entry', () => {
     expect(res.stats.residualWalkerArea).toBeLessThanOrEqual(4.1)
     expect(res.stats.residualMaxInscribedR).toBeLessThanOrEqual(0.35)
 
-    // Cut count against Fusion's 38 on the same part (gt-census.md). WO-1178 re-pin, 41 -> 46:
+    // Cut count against the reference's 38 on the same part (gt-census.md). WO-1178 re-pin, 41 -> 46:
     // the rings now nibble each corner progressively (four short arcs into every corner, as
-    // Fusion's own recording does at its top corners) instead of leaving a triangle for the
+    // the reference's own recording does at its top corners) instead of leaving a triangle for the
     // wall rides; measured 44 at these settings (src/tests/evidence/WO-1178/_probe).
     const cuts = res.passes.filter(p => p.type === 'cut').length
     expect(cuts).toBeGreaterThanOrEqual(35)

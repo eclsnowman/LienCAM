@@ -87,6 +87,12 @@ describe('WO-3283 schema service', () => {
 const POCKET_FIELDS: Record<string, Partial<ParamDecl>> = {
   'toolId': { type: 'tool', group: 'tool' },
   'params.clearanceAllowanceMm': { type: 'number', quantity: 'length', step: 0.05, range: { min: 0 }, group: 'tool' },
+  // WO-3388: the New Operation window's Minimize Z travel (its Heights tab) is a Pocket field too
+  'heights.minimizeZTravel': { type: 'boolean', group: 'heights' },
+  // WO-3388 step 2: and its End condition, inside a picked boundary
+  'heightPlan.mode': { type: 'choice', group: 'heights' },
+  'heightPlan.throughAllowanceMm': { type: 'number', quantity: 'length', step: 0.1, range: { min: 0 }, group: 'heights' },
+  'heightPlan.explicitTargetWcsMm': { type: 'number', quantity: 'length', step: 0.5, group: 'heights' },
   'params.boundarySource': { type: 'choice', group: 'geometry' },
   'params.geometryId': { type: 'geometry', group: 'geometry' },
   'params.direction': { type: 'choice', group: 'passes' },
@@ -116,6 +122,7 @@ const POCKET_FIELDS: Record<string, Partial<ParamDecl>> = {
 }
 
 const CHOICES: Record<string, string[]> = {
+  'heightPlan.mode': ['auto', 'geometry_floor', 'through_stock', 'explicit_depth'],
   'params.boundarySource': ['geometry', 'stock'],
   'params.direction': ['climb', 'conventional'],
   'params.fillStrategy': ['outside_in', 'inside_out'],
@@ -292,7 +299,7 @@ describe('WO-3283 Pocket edits store what the old editors store', () => {
   it('starts the linking from the Properties panel fallback when the operation has none', () => {
     const op = oldPocket()
     expect(applyEdit(POCKET_SCHEMA, op, 'linking.rampAngle', 4)).toEqual({
-      linking: { entryType: 'plunge', rampAngle: 4, rampLength: 5, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+      linking: { entryType: 'plunge', rampAngle: 4, rampLength: 5, leadInRadius: 0, leadOutRadius: 0, },
     })
   })
 
@@ -368,7 +375,7 @@ describe('WO-3283 renderer', () => {
 
   it('opens a folded section when a field in it has a reason to show', () => {
     render(<OpSchemaForm schema={POCKET_SCHEMA} values={{ ...opSchema.defaultsOf(POCKET_SCHEMA), 'params.overlapMm': 30 }} onChange={vi.fn()} />)
-    expect(screen.getByRole('alert').textContent).toBe('Ring overlap must be at most 20 mm')
+    expect(screen.getByRole('note').textContent).toBe('Ring overlap must be at most 20 mm')
   })
 
   it('offers the entry choices the fill strategy runs', () => {
@@ -380,13 +387,14 @@ describe('WO-3283 renderer', () => {
   it('uses the tool limits when the screen gives the tool', () => {
     const values = { ...opSchema.defaultsOf(POCKET_SCHEMA), 'params.cornerRelief': 'dogbone', 'params.cornerReliefGentle': true, 'params.cornerReliefEngagement': 4 }
     render(<OpSchemaForm schema={POCKET_SCHEMA} values={values} onChange={vi.fn()} context={{ toolDiameter: 6 }} />)
-    expect(screen.getByRole('alert').textContent).toBe('Max engagement must be at most 3 mm')
+    expect(screen.getByRole('note').textContent).toBe('Max engagement must be at most 3 mm')
   })
 
   it('draws one section per group in spec 6.4 order, with the kit parts', () => {
     const { container } = draw(opSchema.defaultsOf(POCKET_SCHEMA))
     const captions = [...container.querySelectorAll('[data-kit="Section"] > button > span:first-child')].map(e => e.textContent)
-    expect(captions).toEqual(['Tool', 'Geometry', 'Passes', 'Advanced', 'Linking', 'Feeds', 'Corners'])
+    // WO-3388: Heights holds the window's Minimize Z travel
+    expect(captions).toEqual(['Tool', 'Geometry', 'Heights', 'Passes', 'Advanced', 'Linking', 'Feeds', 'Corners'])
     expect(screen.getByRole('textbox', { name: 'Stepdown' }).closest('[data-kit="NumberField"]')).not.toBeNull()
     expect(screen.getByRole('radiogroup', { name: 'Milling direction' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Corner relief' })).toBeTruthy()
@@ -422,7 +430,7 @@ describe('WO-3283 renderer', () => {
 
   it('shows the reason beside a field whose value the software cannot run', () => {
     draw({ ...opSchema.defaultsOf(POCKET_SCHEMA), 'params.helixDiameter': 120 })
-    expect(screen.getByRole('alert').textContent).toBe('Helix diameter must be at most 95 %')
+    expect(screen.getByRole('note').textContent).toBe('Helix diameter must be at most 95 %')
   })
 
   it('disables every field while the operation cannot be edited', () => {

@@ -99,8 +99,6 @@ function operation(type: LiveType, variant: string, withAuthority = true): Opera
       leadOutRadius: 0,
       rampAngle: 2,
       rampLength: 5,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params: {},
   }

@@ -47,7 +47,7 @@ function toPx(local: { x: number; y: number }): { x: number; y: number } {
 }
 
 function sketch(entities: SketchEntity[], constraints: SketchConstraint[] = []): Sketch {
-  return { id: 's', layerId: 'l', entities, constraints, dimensions: [], solveStatus: null }
+  return { id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities, constraints, dimensions: [], solveStatus: null }
 }
 
 function makeLayer(sk: Sketch): SketchLayer {

@@ -1,4 +1,5 @@
-// WO-3257: the three non-motion CAM shortcuts the operator can remap.
+// WO-3257: the three non-motion CAM shortcuts the operator can remap. WO-3376: they live in the
+// one map of every command's keys (CommandShortcutOverrides), under their command ids.
 //
 // Pure data and functions: no store, no DOM, no React. useGlobalShortcuts asks
 // matchCamShortcut which action a key press means; Settings edits the bindings;
@@ -13,10 +14,13 @@ export interface CamShortcutBinding {
   shift: boolean
 }
 
-/** What uiPrefs stores. A missing entry inherits the default; null is unassigned. */
-export interface CamShortcutOverrides {
+/** WO-3376: the ONE stored map of the operator's keys, for every command (the CAM rows are command
+ *  ids too, CAM_COMMAND_ID). A key is the command layer's Shortcut spelling ('G', 'Shift+G',
+ *  'Mod+K'); null is unassigned; a command with no entry keeps its default. uiPrefs keeps it as
+ *  commandShortcutOverrides. */
+export interface CommandShortcutOverrides {
   version: 1
-  bindings: Partial<Record<CamShortcutId, CamShortcutBinding | null>>
+  bindings: Partial<Record<string, string | null>>
 }
 
 export type EffectiveCamBindings = Record<CamShortcutId, CamShortcutBinding | null>
@@ -27,6 +31,13 @@ export const CAM_SHORTCUT_IDS: readonly CamShortcutId[] = [
   'openModal:new-operation',
 ]
 
+/** WO-3376: the command each CAM row is, in the one map (the New UI's Toolpath commands). */
+export const CAM_COMMAND_ID: Readonly<Record<CamShortcutId, string>> = Object.freeze({
+  computeOperationToolpath: 'toolpath.generate',
+  computeAllToolpaths: 'toolpath.generateAll',
+  'openModal:new-operation': 'toolpath.newOperation',
+})
+
 export const DEFAULT_CAM_BINDINGS: Readonly<EffectiveCamBindings> = Object.freeze({
   computeOperationToolpath: Object.freeze({ key: 'g', shift: false }),
   computeAllToolpaths: Object.freeze({ key: 'g', shift: true }),
@@ -35,21 +46,22 @@ export const DEFAULT_CAM_BINDINGS: Readonly<EffectiveCamBindings> = Object.freez
 
 const LETTER = /^[a-z]$/
 
-function isBinding(value: unknown): value is CamShortcutBinding {
-  if (value === null || typeof value !== 'object') return false
-  const b = value as Record<string, unknown>
-  return typeof b.key === 'string' && LETTER.test(b.key) && typeof b.shift === 'boolean'
+/** A CAM row's stored key read back as its chord: 'G' or 'Shift+G' (a letter, Shift allowed). */
+export function parseCamBinding(text: string): CamShortcutBinding | null {
+  const m = /^(Shift\+)?([A-Z])$/.exec(text)
+  return m === null ? null : { key: m[2].toLowerCase(), shift: m[1] !== undefined }
 }
 
 function sameChord(a: CamShortcutBinding, b: CamShortcutBinding): boolean {
   return a.key === b.key && a.shift === b.shift
 }
 
-function resolve(bindings: CamShortcutOverrides['bindings']): EffectiveCamBindings {
+function resolve(bindings: CommandShortcutOverrides['bindings']): EffectiveCamBindings {
   const out = {} as EffectiveCamBindings
   for (const id of CAM_SHORTCUT_IDS) {
-    const own = bindings[id]
-    out[id] = own === undefined ? { ...DEFAULT_CAM_BINDINGS[id]! } : own === null ? null : { ...own }
+    const own = bindings[CAM_COMMAND_ID[id]]
+    const parsed = typeof own === 'string' ? parseCamBinding(own) : null
+    out[id] = own === undefined ? { ...DEFAULT_CAM_BINDINGS[id]! } : parsed
   }
   return out
 }
@@ -68,22 +80,24 @@ export function findCamShortcutConflict(
   return null
 }
 
-/** The stored blob if it is well formed and gives no chord to two rows; null when it is not. */
-export function readCamShortcutOverrides(raw: unknown): CamShortcutOverrides | null {
+/** The stored map if it is well formed (every key a non-empty string or null, each CAM row a
+ *  letter chord) and gives no chord to two CAM rows; null when it is not. */
+export function readCommandShortcutOverrides(raw: unknown): CommandShortcutOverrides | null {
   if (raw === null || typeof raw !== 'object') return null
   const blob = raw as Record<string, unknown>
   if (blob.version !== 1) return null
   const bindings = blob.bindings
   if (bindings === null || typeof bindings !== 'object' || Array.isArray(bindings)) return null
   const entries = Object.entries(bindings as Record<string, unknown>)
-  for (const [id, value] of entries) {
-    if (!CAM_SHORTCUT_IDS.includes(id as CamShortcutId)) return null
-    if (value !== null && !isBinding(value)) return null
+  for (const [, value] of entries) {
+    if (value !== null && (typeof value !== 'string' || value.length === 0)) return null
   }
-  const overrides: CamShortcutOverrides = {
-    version: 1,
-    bindings: Object.fromEntries(entries.map(([id, value]) => [id, value === null ? null : { key: (value as CamShortcutBinding).key, shift: (value as CamShortcutBinding).shift }])),
+  const own = Object.fromEntries(entries) as Record<string, string | null>
+  for (const id of CAM_SHORTCUT_IDS) {
+    const value = own[CAM_COMMAND_ID[id]]
+    if (typeof value === 'string' && parseCamBinding(value) === null) return null
   }
+  const overrides: CommandShortcutOverrides = { version: 1, bindings: own }
   const effective = resolve(overrides.bindings)
   for (const id of CAM_SHORTCUT_IDS) {
     const chord = effective[id]
@@ -92,9 +106,9 @@ export function readCamShortcutOverrides(raw: unknown): CamShortcutOverrides | n
   return overrides
 }
 
-/** The map in force: the stored overrides, or every default when they are absent or malformed. */
+/** The CAM map in force: the stored keys, or every default when they are absent or malformed. */
 export function effectiveCamBindings(raw: unknown): EffectiveCamBindings {
-  const overrides = readCamShortcutOverrides(raw)
+  const overrides = readCommandShortcutOverrides(raw)
   return resolve(overrides === null ? {} : overrides.bindings)
 }
 
@@ -138,36 +152,38 @@ export function camBindingLabel(binding: CamShortcutBinding | null): string | nu
 }
 
 export type CamShortcutEdit =
-  | { ok: true; overrides: CamShortcutOverrides }
+  | { ok: true; overrides: CommandShortcutOverrides }
   | { ok: false; conflictWith: CamShortcutId }
 
-/** Change one row. `'default'` drops the override so the row inherits again; null unassigns it.
- *  A chord another row already uses (restoring included) is refused, naming that row. A malformed stored blob is
- *  replaced by a fresh one built from the defaults. */
+/** Change one CAM row in the one map (other commands' keys are kept). `'default'` drops the
+ *  override so the row inherits again; null unassigns it. A chord another CAM row already uses
+ *  (restoring included) is refused, naming that row. A malformed stored map is replaced by a
+ *  fresh one built from the defaults. */
 export function editCamShortcut(
   raw: unknown,
   id: CamShortcutId,
   change: CamShortcutBinding | null | 'default',
 ): CamShortcutEdit {
-  const base = readCamShortcutOverrides(raw)?.bindings ?? {}
-  const bindings: CamShortcutOverrides['bindings'] = { ...base }
+  const base = readCommandShortcutOverrides(raw)?.bindings ?? {}
+  const bindings: CommandShortcutOverrides['bindings'] = { ...base }
+  const key = CAM_COMMAND_ID[id]
   if (change === 'default') {
     // The default chord may have been taken by another row since this one was remapped.
     const conflictWith = findCamShortcutConflict(resolve(base), id, DEFAULT_CAM_BINDINGS[id]!)
     if (conflictWith !== null) return { ok: false, conflictWith }
-    delete bindings[id]
+    delete bindings[key]
   } else if (change === null) {
-    bindings[id] = null
+    bindings[key] = null
   } else {
     const conflictWith = findCamShortcutConflict(resolve(base), id, change)
     if (conflictWith !== null) return { ok: false, conflictWith }
-    bindings[id] = { key: change.key, shift: change.shift }
+    bindings[key] = camBindingLabel(change)
   }
   return { ok: true, overrides: { version: 1, bindings } }
 }
 
-/** Every row back to its default. */
-export function restoreAllCamShortcuts(): CamShortcutOverrides {
+/** Every key back to its default (the CAM rows and every other command). */
+export function restoreAllCamShortcuts(): CommandShortcutOverrides {
   return { version: 1, bindings: {} }
 }
 

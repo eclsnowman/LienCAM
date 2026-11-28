@@ -14,6 +14,7 @@
 // number changed - before AND after.
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { samplePath } from '../benchmark/metrics'
 import { typedMock } from '../support/typedMock'
 import type { ImportedGeometry, Project, Setup } from '../../types'
 
@@ -488,8 +489,9 @@ describe('WO-1910 acceptance 3: recognition and CAM follow the new shape', () =>
   it('Parallel 3D rides over the added box: the tool is driven up to its top', async () => {
     // a ball tool's tip sits ON the surface it follows, so over the box it
     // reaches the box top, and without the box it never leaves the plate top.
+    // Spec A2/F3: straight cuts need not carry an interior vertex.
     const heightOver = (moves: ToolpathMove[]) => Math.max(
-      ...moves.filter((m) => m.x > 8 && m.x < 16 && m.y > 8 && m.y < 16).map((m) => m.z),
+      ...samplePath(moves, 0.25).filter(m => m.cutting && m.x > 8 && m.x < 16 && m.y > 8 && m.y < 16).map(m => m.z),
     )
     const lowPlain = (moves: ToolpathMove[]) => Math.min(...moves.map((m) => m.z))
     const plain = await movesOver([])

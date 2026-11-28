@@ -41,7 +41,7 @@ import {
   formatDeltaTable,
 } from './scorecard'
 
-const EVIDENCE_DIR = join(process.cwd(), 'src/tests/evidence/WO-1219')
+const EVIDENCE_DIR = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1219')
 
 function writeEvidence(name: string, body: string): void {
   // WO-1093: tests write evidence ONLY under WRITE_EVIDENCE=1.
@@ -208,7 +208,7 @@ describe('WO-1219 two setups (a flip): setup-scoped heights and WCS survive it',
 describe('WO-1219 rest composes across two stages, on a five-operation, four-diameter chain', () => {
   // engagement-pocket, not the feature block: its 6 mm neck is exactly where a
   // 6 mm rougher leaves material a 4 mm tool can still reach (WO-1218 found the
-  // feature block has no such residual -- a rest-rough attempt there refuses
+  // feature block has no such residual -- a second-Adaptive attempt there refuses
   // with "no toolpath moves"). This part is the one proven to have it.
   const CHAIN: BenchmarkChain = {
     id: 'wo1219-rest-composition',
@@ -225,7 +225,7 @@ describe('WO-1219 rest composes across two stages, on a five-operation, four-dia
         // Rest stage 1: adjacent adaptive_3d, same cellSize -- WO-279's automatic
         // retained-field chaining picks it up, so this starts from what the 6 mm
         // rough actually left, not the raw block.
-        id: 'rest-rough-4-flat', type: 'adaptive_3d', toolId: 'bm-flat-4', scope: WHOLE_PART,
+        id: 'second-adaptive-4-flat', type: 'adaptive_3d', toolId: 'bm-flat-4', scope: WHOLE_PART,
         params: roughParams({ cellSize: 0.4, maxStepdown: 3 }), stockToLeaveMm: 0.3, gougeToleranceMm: 0.05,
         lateralAllowanceMm: 0.05, engagementCapFraction: SIDE_ENTRY_ENGAGEMENT_CAP, engagementCellMm: 0.4,
       },
@@ -264,7 +264,7 @@ describe('WO-1219 rest composes across two stages, on a five-operation, four-dia
 
   it('runs five operations across four tool diameters end to end, one row per operation plus a chain total', () => {
     expect(result.rows.map((row) => row.stepId)).toEqual([
-      'rough-6-flat', 'rest-rough-4-flat', 'rest-finish-3-ball', 'finish-3-ball', 'pencil-2-ball',
+      'rough-6-flat', 'second-adaptive-4-flat', 'rest-finish-3-ball', 'finish-3-ball', 'pencil-2-ball',
     ])
     expect(result.rows).toHaveLength(5)
     expect(new Set(result.rows.map((row) => row.toolDiameterMm)).size).toBeGreaterThanOrEqual(3)
@@ -276,7 +276,7 @@ describe('WO-1219 rest composes across two stages, on a five-operation, four-dia
 
   it('proves the two rest stages by volume: each stage removes only what is left, and the total is bounded by the part\'s closed-form removed volume', () => {
     const rough = volumeOf(result.rows, 'rough-6-flat')
-    const restRough = volumeOf(result.rows, 'rest-rough-4-flat')
+    const restRough = volumeOf(result.rows, 'second-adaptive-4-flat')
     const restFinish = volumeOf(result.rows, 'rest-finish-3-ball')
 
     // Stage 1 is the bulk removal; stage 2 (rest of stage 1) works only the
@@ -310,7 +310,7 @@ describe('WO-1219 rest composes across two stages, on a five-operation, four-dia
     expect(totalRemoved).toBeGreaterThan(closedForm * 0.5)
 
     console.log(
-      `[WO-1219] rest composition by volume: rough-6 ${rough.toFixed(1)} mm^3, rest-rough-4 ` +
+      `[WO-1219] rest composition by volume: rough-6 ${rough.toFixed(1)} mm^3, second-adaptive-4 ` +
         `${restRough.toFixed(1)} mm^3 (< rough, corners only), rest-finish-3 ${restFinish.toFixed(1)} mm^3 ` +
         `(< rough, a whole-part skin not a bulk removal), chain total ${totalRemoved.toFixed(1)} mm^3 of a ` +
         `closed-form ${closedForm.toFixed(1)} mm^3 part`,
@@ -333,7 +333,7 @@ describe('WO-1219 rest composes across two stages, on a five-operation, four-dia
     // the plain chain re-run, no broken control involved); it is the same
     // crash class the audit's secondary finding already disclosed as a real,
     // out-of-scope product bug needing its own work order. The four rows
-    // compared here -- rough-6-flat, rest-rough-4-flat, rest-finish-3-ball,
+    // compared here -- rough-6-flat, second-adaptive-4-flat, rest-finish-3-ball,
     // finish-3-ball -- are exactly the ones that carry rest stock between
     // stages, which is the trap this assertion exists to catch.
     const rerunChain: BenchmarkChain = { ...CHAIN, steps: CHAIN.steps.slice(0, 4) }
@@ -365,7 +365,7 @@ describe('WO-1219 suppressing an operation mid-chain forces exactly the downstre
       },
       ...(includeRestRough
         ? [{
-            id: 'rest-rough-4-flat', type: 'adaptive_3d' as const, toolId: 'bm-flat-4', scope: WHOLE_PART,
+            id: 'second-adaptive-4-flat', type: 'adaptive_3d' as const, toolId: 'bm-flat-4', scope: WHOLE_PART,
             params: roughParams({ cellSize: 0.4, maxStepdown: 3 }), stockToLeaveMm: 0.3, gougeToleranceMm: 0.05,
             lateralAllowanceMm: 0.05, engagementCapFraction: SIDE_ENTRY_ENGAGEMENT_CAP, engagementCellMm: 0.4,
           }]
@@ -386,13 +386,13 @@ describe('WO-1219 suppressing an operation mid-chain forces exactly the downstre
   }
 
   it(
-    'moves only rest-finish-3-ball when rest-rough-4-flat is suppressed, and leaves rough-6-flat byte-identical',
+    'moves only rest-finish-3-ball when second-adaptive-4-flat is suppressed, and leaves rough-6-flat byte-identical',
     { timeout: 600_000 },
     async () => {
       const before = suppressChain(true)
       const beforePlanned = await planChain(before)
       const beforeRows = allRows([await scoreChain(before, beforePlanned)])
-      expect(beforeRows.map((row) => row.stepId)).toEqual(['rough-6-flat', 'rest-rough-4-flat', 'rest-finish-3-ball'])
+      expect(beforeRows.map((row) => row.stepId)).toEqual(['rough-6-flat', 'second-adaptive-4-flat', 'rest-finish-3-ball'])
 
       const after = suppressChain(false)
       const afterPlanned = await planChain(after)
@@ -401,7 +401,7 @@ describe('WO-1219 suppressing an operation mid-chain forces exactly the downstre
 
       const baseline = baselineFromRows('wo1219-suppress', beforeRows, 'WO-1219 suppress-and-recompute before table', new Date().toISOString())
       const delta = compareToBaseline(afterRows, baseline)
-      const table = formatDeltaTable(afterRows, delta, 'WO-1219 suppress rest-rough-4-flat, recompute (after vs before)')
+      const table = formatDeltaTable(afterRows, delta, 'WO-1219 suppress second-adaptive-4-flat, recompute (after vs before)')
       console.log(table)
       writeEvidence('suppress-recompute-delta-table.txt', table)
       writeEvidence(
@@ -410,7 +410,7 @@ describe('WO-1219 suppressing an operation mid-chain forces exactly the downstre
           `AFTER\n${formatChainTotals([{ chainId: after.id, rows: afterRows, totals: sumTotals(afterRows) }])}`,
       )
 
-      // rough-6-flat never depended on rest-rough-4-flat: every deterministic
+      // rough-6-flat never depended on second-adaptive-4-flat: every deterministic
       // metric is byte-identical; the planning stopwatch remains informational.
       const roughDelta = delta.rows.find((row) => row.key.includes('rough-6-flat'))!
       expect(roughDelta.present).toBe('both')
@@ -420,11 +420,11 @@ describe('WO-1219 suppressing an operation mid-chain forces exactly the downstre
         ),
       ).toEqual([])
 
-      // rest-rough-4-flat existed before and is gone after -- suppressed, not stale.
-      const restRoughDelta = delta.rows.find((row) => row.key.includes('rest-rough-4-flat'))!
+      // second-adaptive-4-flat existed before and is gone after -- suppressed, not stale.
+      const restRoughDelta = delta.rows.find((row) => row.key.includes('second-adaptive-4-flat'))!
       expect(restRoughDelta.present).toBe('baseline-only')
 
-      // rest-finish-3-ball is the downstream row: with rest-rough-4-flat gone,
+      // rest-finish-3-ball is the downstream row: with second-adaptive-4-flat gone,
       // its "previous_operations" toggle now sees only rough-6-flat, so it has
       // MORE material left to finish and its cells must actually move -- a
       // scorecard that does not move here is either a staleness bug or a
@@ -449,13 +449,13 @@ describe('WO-1219 suppressing an operation mid-chain forces exactly the downstre
       )
       // With the intermediate rest stage suppressed, the finish sees strictly
       // MORE standing material than in the "before" run (it never got the
-      // corner-clearing the 4 mm rest-rough did) -- the volumetric signature
+      // corner-clearing the 4 mm second Adaptive did) -- the volumetric signature
       // that it is reading the real, current stock and not a stale answer.
       expect(afterVolume).toBeGreaterThan(beforeVolume)
 
       console.log(
         `[WO-1219] suppress and recompute: rough-6-flat unchanged (${roughDelta.cells.length} cells), ` +
-          `rest-rough-4-flat gone, rest-finish-3-ball moved on ${moved.length} cell(s) -- removed volume ` +
+          `second-adaptive-4-flat gone, rest-finish-3-ball moved on ${moved.length} cell(s) -- removed volume ` +
           `${beforeVolume.toFixed(1)} mm^3 before suppression vs ${afterVolume.toFixed(1)} mm^3 after`,
       )
     },

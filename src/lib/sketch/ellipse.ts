@@ -345,3 +345,36 @@ export function distanceToEllipticalArc(
   const en = ellipsePointAt(e, endParam)
   return Math.min(Math.hypot(p.x - s.x, p.y - s.y), Math.hypot(p.x - en.x, p.y - en.y))
 }
+
+/**
+ * WO-3268: an elliptical arc as exact rational quadratic Bezier spans, one per
+ * at most a quarter of its CCW eccentric sweep. A circular arc of angle d is
+ * the rational quadratic over its ends and the meeting point of its end
+ * tangents with middle weight cos(d / 2); the ellipse is an affine image of
+ * the unit circle and an affine map keeps a rational Bezier exact (same
+ * weights, mapped poles). Empty for a zero sweep.
+ */
+export function ellipticalArcBezierSpans(
+  e: EllipseShape & { startParam: number; endParam: number },
+): Array<{ index: number; poles: Vec2[]; weights: number[] }> {
+  const sweep = ellipticalArcSweepRaw(e.startParam, e.endParam)
+  if (!(sweep > ELLIPTICAL_ARC_DEGENERATE_EPS)) return []
+  const count = Math.max(1, Math.ceil(sweep / (Math.PI / 2) - 1e-9))
+  const d = sweep / count
+  const c = Math.cos(e.rotation), s = Math.sin(e.rotation)
+  const map = (x: number, y: number): Vec2 => {
+    const lx = e.majorRadius * x, ly = e.minorRadius * y
+    return { x: e.center.x + lx * c - ly * s, y: e.center.y + lx * s + ly * c }
+  }
+  const out: Array<{ index: number; poles: Vec2[]; weights: number[] }> = []
+  for (let k = 0; k < count; k++) {
+    const t0 = e.startParam + d * k, t1 = t0 + d, tm = t0 + d / 2
+    const w = Math.cos(d / 2)
+    out.push({
+      index: k,
+      poles: [ellipsePointAt(e, t0), map(Math.cos(tm) / w, Math.sin(tm) / w), ellipsePointAt(e, t1)],
+      weights: [1, w, 1],
+    })
+  }
+  return out
+}

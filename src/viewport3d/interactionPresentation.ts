@@ -186,6 +186,7 @@ function interactionLine(
   color: THREE.ColorRepresentation,
   linewidthPx: number,
   resolution: InteractionResolution,
+  depthTest = true,
 ): BodyEdgeOverlay {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(segmentPositions, 3))
@@ -196,6 +197,7 @@ function interactionLine(
     resolution,
     opacity: 1,
     depthBias: true,
+    depthTest,
     toneMapped: false,
     ownsGeometry: true,
     renderOrder: 20,
@@ -256,6 +258,8 @@ export function createEdgeInteractionOverlay(args: {
   resolution: InteractionResolution
   clippingPlanes?: THREE.Plane[] | null
   color?: THREE.ColorRepresentation
+  /** P10-13: the pick-hidden-edges filter is on, so a lit edge a face hides still shows */
+  onTop?: boolean
 }): BodyEdgeOverlay | null {
   if (args.polylinePositions.length < 6 || args.polylinePositions.length % 3 !== 0) return null
   const pointCount = args.polylinePositions.length / 3
@@ -272,6 +276,7 @@ export function createEdgeInteractionOverlay(args: {
     color,
     args.variant === 'selected' ? INTERACTION_SELECTED_EDGE_WIDTH_PX : INTERACTION_EDGE_WIDTH_PX,
     args.resolution,
+    args.onTop !== true,
   )
   ;(line.material as THREE.Material).clippingPlanes = args.clippingPlanes === undefined
     ? null
@@ -413,6 +418,8 @@ export function createCachedBodyInteractionOverlay(args: {
   colors?: InteractionColors
   hiddenFaceIds?: ReadonlySet<string>
   hiddenEdgeIds?: ReadonlySet<string>
+  /** P10-13: lit edges draw over the faces (the pick-hidden-edges filter is on) */
+  edgesOnTop?: boolean
 }): THREE.Group | null {
   const group = new THREE.Group()
   group.userData.isInteractionOverlay = true
@@ -454,6 +461,7 @@ export function createCachedBodyInteractionOverlay(args: {
       resolution: args.resolution,
       clippingPlanes: args.clippingPlanes,
       color: args.colors?.[kind],
+      onTop: args.edgesOnTop,
     }))
   }
 

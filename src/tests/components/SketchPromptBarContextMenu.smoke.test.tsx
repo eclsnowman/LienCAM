@@ -32,7 +32,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { SketchPromptBar } = await import('../../lib/sketch/sketcher/overlays/SketchPromptBar')
-const { SketchContextMenu } = await import('../../lib/sketch/sketcher/overlays/SketchContextMenu')
+const { SketchContextMenu } = await import('../../components/sketcher/overlays/SketchContextMenu')
 // The store must be imported before anything drives `sketcherTools`: importing it binds CAM's
 // document sink into the package.
 const { useCamStore } = await import('../../store')

@@ -1,3 +1,4 @@
+import { newModelPart, leaveModelPart, runModelTool, finishModelTool, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // CAM-OPS-MODEL-E2E, Part 1 (Operator 2026-07-24): re-verify Operator's exact drill
@@ -38,7 +39,7 @@
 // bug in the hook-mount lifecycle itself.
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { createElement } from 'react'
 import { mintRectangleSketch } from './mintRectangleSketch'
@@ -46,6 +47,9 @@ import { DERIVED_STOCK_ID } from '../../store/migrateHierarchy'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
 import type { PhysicalStock, Setup, SceneStock } from '../../types'
 import { typedMock } from '../support/typedMock'
+import { openSection, shown } from '../support/oneOpenSection'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -86,14 +90,14 @@ const FOUR_CORNER_HOLES = [
   holeVerdict('hole-4', 25, 15),
 ]
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) =>
-      createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) =>
+      createElement(actual.ModelSceneRuntime, {
         ...props,
         createClient: () => createFakeGeomClient({ recognizeFeaturesResult: FOUR_CORNER_HOLES }),
         createSceneRuntime: fakeCreateSceneRuntime,
@@ -133,6 +137,8 @@ afterAll(() => {
 })
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
@@ -168,9 +174,7 @@ afterEach(() => {
 })
 
 async function waitReady() {
-  await waitFor(() =>
-    expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-  { timeout: 10000 })
+  await waitForModelReady()
 }
 
 function commitField(testId: string, raw: string): void {
@@ -182,9 +186,9 @@ function commitField(testId: string, raw: string): void {
 async function buildPlateWithHoles(): Promise<void> {
   await mintRectangleSketch({ width: '40', height: '20', offset: '10' })
   await waitFor(() => expect(screen.getByTestId('feature-row-SK1')).toBeTruthy())
-  fireEvent.click(screen.getByTestId('workbench-extrude'))
-  commitField('extrude-distance', '20')
-  fireEvent.click(screen.getByTestId('dialog-shell-apply'))
+  await runModelTool('extrude')
+  commitField('model-field-distance', '20')
+  finishModelTool()
   await waitFor(() => expect(screen.getByTestId('feature-row-F1')).toBeTruthy())
 }
 
@@ -225,14 +229,14 @@ describe('CAM-OPS-MODEL-E2E Part 1: drill Detect holes on a model-origin body, O
     // route into a new model is now Model tab -> New Model dialog -> Create
     // Model, which makes one real Model Item (a fresh id, not the 'legacy'
     // slot) and enters it. Still one continuous session, one item.
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    fireEvent.click(screen.getByTestId('model-entry-new'))
+    fireEvent.click(screen.getByTestId('ui2-tab-design'))
+    await newModelPart()
     await waitReady()
     const itemId = useCamStore.getState().activeModelItemId
     expect(itemId).toBeTruthy()
     expect(useCamStore.getState().project.modelItems).toHaveLength(1)
     await buildPlateWithHoles()
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     await waitFor(() => expect(useCamStore.getState().workspace).toBe('cam'))
 
     // Sanity: this is Operator's EXACT precondition -- one continuous session,
@@ -265,29 +269,27 @@ describe('CAM-OPS-MODEL-E2E Part 1: drill Detect holes on a model-origin body, O
     // Open the real New Operation wizard (same store field the Setup panel's
     // "New Operation" button flips) and drive it exactly as Operator did: Drill
     // type, the modeled body as source, Detect holes.
-    useCamStore.setState({ activeModal: 'new-operation' })
-    const drillCard = await screen.findByText('Drill', { selector: '.op-type-card *, .op-type-card' })
-    fireEvent.click(drillCard.closest('.op-type-card') ?? drillCard)
-
-    const geoTab = screen.getAllByText(/Geometry/i).find(el => el.closest('button'))
-    fireEvent.click(geoTab!.closest('button')!)
-
-    const select = await screen.findByTestId('op-geometry-select') as HTMLSelectElement
-    const modelOpt = Array.from(select.options).find(o => /modeled body/i.test(o.text))
-    expect(modelOpt, 'the wizard must offer the modeled body as a drill source').toBeTruthy()
-    fireEvent.change(select, { target: { value: modelOpt!.value } })
-
-    const detectBtn = await screen.findByTestId('brep-detect-holes')
+    const { requestOperationCreate } = await import('../../ui2/operation-card')
+    fireEvent.click(screen.getByTestId('ui2-tab-toolpath'))
+    act(() => requestOperationCreate('drill'))
+    for (let pass = 0; pass < 3; pass++) {
+      for (const button of document.querySelectorAll('.kit-section-header[aria-expanded="false"]')) fireEvent.click(button)
+    }
+    openSection('opschema-group-geometry')
+    const detectBtn = await screen.findByTestId('operation-card-find-holes')
     fireEvent.click(detectBtn)
 
     // THE ASSERTION: no refusal. Operator's screenshot showed exactly
     // `data-testid="brep-derive-error"` here with "Model hole recognition is
     // unavailable for body ... - open the Model tab once...".
-    await waitFor(() => expect(screen.queryByTestId('brep-deriving')).toBeNull(), { timeout: 5000 })
-    expect(screen.queryByTestId('brep-derive-error')).toBeNull()
+    await waitFor(() => expect((useCamStore.getState().project.geometry.find(g => g.id === modelGeo!.id)?.layers2d ?? []).some(l => (l.holes?.length ?? 0) === 4)).toBe(true), { timeout: 5000 })
+    expect(screen.queryByTestId('operation-card-holes-note')).toBeNull()
 
     // 4 holes actually landed on the geometry (not just "no error").
     const geoAfterDetect = useCamStore.getState().project.geometry.find(g => g.id === modelGeo!.id)!
+    const select = shown('operation-card-geometry-select').querySelector('select')!
+    expect([...select.options].some(o => o.value === modelGeo!.id), 'the modeled body remains a drill source').toBe(true)
+    expect(select.value).toBe(modelGeo!.id)
     const holeLayer = (geoAfterDetect.layers2d ?? []).find(l => (l.holes?.length ?? 0) > 0)
     expect(holeLayer?.holes?.length).toBe(4)
 
@@ -298,9 +300,10 @@ describe('CAM-OPS-MODEL-E2E Part 1: drill Detect holes on a model-origin body, O
     // Tool tab -> select the drill tool -- proves the wizard's own downstream
     // Create path is reachable (toolId settable) from this exact derived
     // state, not just the derive step in isolation.
-    const toolTab = screen.getAllByText(/^Tool$/i).find(el => el.closest('button'))
-    fireEvent.click(toolTab!.closest('button')!)
-    fireEvent.click(await screen.findByText('D6'))
+    const toolField = shown('operation-card-tool-select').querySelector('select')!
+    const toolOption = [...toolField.options].find(o => o.textContent?.includes('D6'))!
+    expect(toolOption).toBeTruthy()
+    fireEvent.change(toolField, { target: { value: toolOption.value } })
 
     // NOTE on scope: "Create Operation" (real store addOperation) triggers a
     // REAL `new Worker(new URL(...))` toolpath compute (store/index.ts

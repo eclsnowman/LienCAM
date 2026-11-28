@@ -44,6 +44,8 @@ export interface VoxelSimMaterialOpts {
   fillColor?: THREE.Color
   rimColor?: THREE.Color
   edgeColor?: THREE.Color
+  /** World Z of the uncut stock top. Surfaces at or above it (and the outer stock sides) read as uncut. */
+  stockTopZ?: number
 }
 
 export const VOXEL_SIM_DISPLAY_MODE: Readonly<Record<ShadingMode, number>> = {
@@ -119,6 +121,9 @@ uniform vec3 uFillColor;
 uniform vec3 uRimDir;
 uniform vec3 uRimColor;
 uniform vec3 uEdgeColor;
+// Machined finish (LATER-12): shading only. Uncut faces keep the base colour; cut floors are
+// brighter with a glint, cut walls cooler and darker, so the three read apart at a glance.
+uniform float uStockTopZ;
 uniform float uExposure;
 uniform float uAlpha;     // stock-sim opacity (Feature B); 1.0 = fully opaque
 // 0 = shaded-no-edges, 1 = shaded-edges, 2 = wireframe, 3 = translucent
@@ -126,8 +131,16 @@ uniform float uDisplayMode;
 // NOTE: THREE auto-declares projectionMatrix only in the VERTEX prefix, not the
 // fragment one, so we supply projection*view ourselves for the depth write.
 uniform mat4 uProjView;
+// Section view: the plane's kept side is dot(n, p) + w >= 0 (three.js clipping convention).
+// uClipOn = 0 leaves every sample as before.
+uniform float uClipOn;
+uniform vec4 uClipPlane;
 
 const int MAX_STEPS = 2048;
+
+bool keptBySection(vec3 p) {
+  return uClipOn < 0.5 || dot(uClipPlane.xyz, p) + uClipPlane.w >= 0.0;
+}
 
 // world point -> normalized texcoord in [0,1]^3
 vec3 toTexcoord(vec3 p) {
@@ -184,7 +197,7 @@ void main() {
   float fPrev = sampleField(entryP); // first solid hit = first f >= uIso
 
   // If we ENTER already inside solid, the entry itself is the surface.
-  if (fPrev >= uIso) {
+  if (fPrev >= uIso && keptBySection(entryP)) {
     hit = true;
     phit = entryP;
   } else {
@@ -192,14 +205,14 @@ void main() {
       if (i > nSteps) break;
       vec3 p = entryP + rd * (step * float(i));
       float f = sampleField(p);
-      if (f >= uIso) {
+      if (f >= uIso && keptBySection(p)) {
         // 3b. Bisect between last-air (pPrev) and first-solid (p) for a crisp
         //     surface position.
         vec3 a = pPrev; // air side  (f < uIso)
         vec3 b = p;     // solid side (f >= uIso)
         for (int k = 0; k < 4; k++) {
           vec3 m = 0.5 * (a + b);
-          if (sampleField(m) >= uIso) b = m; else a = m;
+          if (sampleField(m) >= uIso && keptBySection(m)) b = m; else a = m;
         }
         phit = b;
         hit = true;
@@ -227,6 +240,12 @@ void main() {
             - texture(uField, tc - vec3(0.0, 0.0, hstep.z)).r;
   vec3 grad = vec3(dfx, dfy, dfz);
   vec3 N = normalize(-grad);
+  // On the section plane with solid just past it, the hit is the cut face: it faces the cut away.
+  if (uClipOn > 0.5
+      && dot(uClipPlane.xyz, phit) + uClipPlane.w < uVoxelSize
+      && sampleField(phit - uClipPlane.xyz * (0.5 * uVoxelSize)) >= uIso) {
+    N = -uClipPlane.xyz;
+  }
 
   // 6. Surface-edge coverage from the ACTUAL raymarched isosurface. The field's
   //    voxel lattice is the voxel engine's real topology; deriving the grid at
@@ -264,10 +283,24 @@ void main() {
   if (uDisplayMode > 1.5 && uDisplayMode < 2.5 && wireCoverage < 0.16) discard;
 
   // 7. Lambert lighting. Light dir uniforms point FROM scene TOWARD the light.
-  vec3 col = uBaseColor * uAmbient;
-  col += uBaseColor * uKeyColor * max(dot(N, uKeyDir), 0.0);
-  col += uBaseColor * uFillColor * max(dot(N, uFillDir), 0.0);
-  col += uBaseColor * uRimColor * max(dot(N, uRimDir), 0.0);
+  float edgeTol = uVoxelSize * 0.75;
+  bool uncutTop = N.z > 0.9 && uStockTopZ - phit.z < edgeTol;
+  bool uncutSide = abs(N.z) < 0.5 && (
+    phit.x - uFieldMin.x < edgeTol || uFieldMax.x - phit.x < edgeTol ||
+    phit.y - uFieldMin.y < edgeTol || uFieldMax.y - phit.y < edgeTol);
+  bool isCut = !(uncutTop || uncutSide);
+  bool isFloor = N.z > 0.7;
+  vec3 tint = !isCut ? vec3(0.9) : (isFloor ? vec3(1.2, 1.15, 1.06) : vec3(0.78, 0.84, 0.95));
+  vec3 surf = uBaseColor * tint;
+  vec3 col = surf * uAmbient;
+  col += surf * uKeyColor * max(dot(N, uKeyDir), 0.0);
+  col += surf * uFillColor * max(dot(N, uFillDir), 0.0);
+  col += surf * uRimColor * max(dot(N, uRimDir), 0.0);
+  if (isCut) {
+    vec3 H = normalize(uKeyDir - rd);
+    float glint = pow(max(dot(N, H), 0.0), 40.0) * (isFloor ? 0.32 : 0.18);
+    col += uKeyColor * glint;
+  }
   if (uDisplayMode > 1.5 && uDisplayMode < 2.5) {
     col = uEdgeColor;
   } else if (uDisplayMode > 0.5) {
@@ -320,10 +353,13 @@ export function createVoxelSimMaterial(opts: VoxelSimMaterialOpts): THREE.Shader
       uRimDir: { value: RIM_DIR.clone() },
       uRimColor: { value: rim },
       uEdgeColor: { value: edge },
+      uStockTopZ: { value: opts.stockTopZ ?? opts.fieldMax.z },
       uExposure: { value: 1.2 },
       uAlpha: { value: 1.0 },
       uDisplayMode: { value: VOXEL_SIM_DISPLAY_MODE['shaded-edges'] },
       uProjView: { value: new THREE.Matrix4() },
+      uClipOn: { value: 0 },
+      uClipPlane: { value: new THREE.Vector4(0, 0, 1, 0) },
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -348,6 +384,16 @@ export function applyVoxelSimDisplayMode(
   material.transparent = style.transparent
   material.depthWrite = style.depthWrite
   material.needsUpdate = true
+}
+
+/**
+ * Section view on the voxel stock. The raymarch has no three.js clipping chunk, so the plane goes
+ * in as a uniform: samples on the cut-away side count as air, and the cut face is lit as a cap.
+ * null turns it off, which leaves the shader on its original path.
+ */
+export function setVoxelSimSection(material: THREE.ShaderMaterial, plane: THREE.Plane | null): void {
+  material.uniforms.uClipOn.value = plane ? 1 : 0
+  if (plane) (material.uniforms.uClipPlane.value as THREE.Vector4).set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant)
 }
 
 /**

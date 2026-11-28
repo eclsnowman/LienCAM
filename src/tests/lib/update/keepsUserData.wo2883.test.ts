@@ -30,7 +30,19 @@ describe('WO-2883 an update keeps the operator\'s data (ADR-0059)', () => {
   it('ships the update route with the app', () => {
     expect(builder).toMatch(/^\s+- electron\/update\/\*\*\/\*$/m)
   })
+  it('keeps the data folder\'s identity and never lets the update route near it (ADR-0061 rule 8)', () => {
+    const ipc = readFileSync('electron/userDataIpc.cjs', 'utf8')
+    expect(ipc).toContain("const DATA_FOLDER_POINTER = 'data-folder.json'")
+    expect(ipc).toContain("path.join(documentsDir, 'LienCAM')")
+    expect(builder).toMatch(/^\s+- electron\/userDataIpc\.cjs$/m)
+    expect(builder).toMatch(/^\s+- electron\/userDataFs\.cjs$/m)
+    expect(updater).not.toMatch(/getPath\(['"]documents|['"]LienCAM['"]|userDataIpc|userDataFs|data-folder/)
+  })
   it('the update route never reads or writes userData', () => {
-    expect(updater).not.toMatch(/userData|getPath\(/)
+    // WO-3365: the selected profile's folder is handed, as a path, to the relaunched installer
+    // (profileArgument). That neither reads nor writes the data; any other use stays banned.
+    const handOff = "if (options.userDataOverride) args.push(require('./profile.cjs').profileArgument(options.userDataOverride))"
+    expect(updater.split(handOff).length - 1).toBeLessThanOrEqual(1)
+    expect(updater.split(handOff).join('')).not.toMatch(/userData|getPath\(/)
   })
 })

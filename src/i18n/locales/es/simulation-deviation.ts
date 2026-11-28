@@ -25,6 +25,7 @@ const simulationDeviation: Translation<'simulation-deviation'> = {
   "comparing": "Comparando el material final...",
   "needStock": "Selecciona una configuración y su material para comparar la pieza final.",
   "domainUnavailable": "El dominio de la configuración o material seleccionado no está disponible.",
+  "skippedCutter": "Sin comprobar: {{value1}}. Su herramienta no tiene forma de arranque aquí, así que sus cortes faltan en esta comprobación.",
   "waitingHeader": "El material final espera estas operaciones. La comparación se ejecuta sola cuando estén listas:",
   "waitGenerate": "{{value1}}: genérala (sin trayectoria actual)",
   "waitComputing": "{{value1}}: calculándose ahora",

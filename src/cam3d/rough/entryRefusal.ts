@@ -83,3 +83,11 @@ export function parseStraightPlungeRefusal(message: string): StraightPlungeRefus
     where,
   };
 }
+
+/** A trial return may not consume stock at its arrival; it needs a real entry. */
+export class NonCuttingReturnRefusal extends Error {
+  constructor() {
+    super('Adaptive return has no stock-clear arrival; a bounded cutting entry is required.')
+    this.name = 'NonCuttingReturnRefusal'
+  }
+}

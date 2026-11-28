@@ -124,8 +124,6 @@ function makePayload(overrides: {
     rampLength: 10,
     leadInRadius: 0,
     leadOutRadius: 0,
-    retractType: 'minimum',
-    transitionType: 'avoid_stock',
   }
   return {
     opId: 'outside-in-entry',
@@ -310,6 +308,9 @@ describe.each([
   })
 
   it('physically recuts every descending cutter footprint before any stepover', () => {
+    // Owner 2026-11-21 MD-71: the actual outside-in entry follows the labelled hand.
+    const entryArea = signedArea(moves.slice(groups[0].start - 1, groups[0].end + 1))
+    expect(Math.sign(entryArea)).toBe(direction === 'climb' ? -1 : 1)
     assertProfileRampDepthContract(moves, groups[0], 0)
     assertProfileRampDepthContract(moves, groups[1], -2)
   })
@@ -400,7 +401,7 @@ describe('Pocket 2D outside-in Profile Ramp on complex outer geometry', () => {
       expect(segmentLength(moves[index - 1], moves[index])).toBeLessThan(15)
     }
     const betweenEntries = moves.slice(groups[0].end + 1, groups[1].start)
-    expect(betweenEntries.some(move => move.type === 'rapid' && move.z >= 10)).toBe(true)
+    expect(betweenEntries.some(move => move.type === 'rapid' && move.z >= makePayload().heights.retractHeight)).toBe(true)
   })
 })
 

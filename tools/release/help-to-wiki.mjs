@@ -58,6 +58,8 @@ export function pageForTopic(topic) {
  * a registry loader automatically adds its topics to the generated corpus. */
 export async function loadHelp(sourceRoot = ROOT) {
   const helpDir = resolve(sourceRoot, 'src/help')
+  // New UI default, M5: machine Help shares this English catalog with Control.
+  const controlCatalog = resolve(sourceRoot, 'src/i18n/locales/en/control-screens-not-probing')
   const cache = new Map()
   function load(file) {
     if (cache.has(file)) return cache.get(file).exports
@@ -69,7 +71,7 @@ export async function loadHelp(sourceRoot = ROOT) {
     }).outputText
     function localRequire(specifier) {
       const base = resolve(dirname(file), specifier)
-      if (!specifier.startsWith('.') || !base.startsWith(`${helpDir}/`) && !base.startsWith(`${helpDir}\\`)) {
+      if (!specifier.startsWith('.') || (base !== controlCatalog && !base.startsWith(`${helpDir}/`) && !base.startsWith(`${helpDir}\\`))) {
         throw new Error(`Help import outside src/help: ${specifier}`)
       }
       const target = existsSync(`${base}.ts`) ? `${base}.ts` : resolve(base, 'index.ts')

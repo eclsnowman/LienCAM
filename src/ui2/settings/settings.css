@@ -1,0 +1,80 @@
+/* WO-3304: Settings window pages and the root a registered window carries. Colours and sizes come
+   from the New UI tokens only. */
+.ui2-settings-page { display: flex; flex-direction: column; gap: var(--sp4); max-width: 640px; }
+.ui2-settings-page h3 { margin: 0; font-size: var(--f-title); color: var(--tx); }
+.ui2-settings-hint { margin: 0; font-size: var(--f-cap); color: var(--tx2); }
+.ui2-theme-cards { display: flex; flex-wrap: wrap; gap: var(--sp3); }
+.ui2-theme-card { display: flex; flex-direction: column; gap: var(--sp2); align-items: stretch; }
+.ui2-theme-swatch { display: flex; align-items: flex-start; justify-content: flex-end; width: 100%; height: var(--h-big); padding: var(--sp2); box-sizing: border-box; background: var(--app); border: 1px solid var(--b2); border-radius: var(--r-md); }
+.ui2-theme-dot { width: var(--sp3); height: var(--sp3); border-radius: var(--r-sm); background: var(--acc); }
+.ui2-scale-row { display: flex; flex-wrap: wrap; gap: var(--sp2); }
+/* a label may wrap (long words in German, Spanish and French) and the label column is wide enough for them */
+.ui2-settings-page .kit-proprow { grid-template-columns: minmax(var(--w-label), 160px) minmax(0, 1fr); }
+.ui2-settings-page .kit-proprow-label { white-space: normal; overflow-wrap: anywhere; }
+/* at a small interface scale a control is still at least the minimum hit size on screen */
+.ui2-windows[data-ui2] :is(.kit-select, .kit-window-page .kit-text, .kit-window-page .kit-number) { height: max(var(--h-ctl), calc((var(--min-hit) + 2px) / var(--ui2-scale, 1))); }
+/* M1 Settings: the page panel has a title band, then a body that scrolls; the nav and page fill the card */
+.kit-window-panels .kit-window-page { display: flex; flex-direction: column; overflow: hidden; }
+.kit-window-page > div[data-testid^='settings2-page-'] { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.ui2-settings-page { flex: 1; min-height: 0; max-width: none; gap: 0; }
+.ui2-settings-head { padding: 0 var(--sp5); min-height: var(--h-head); display: flex; align-items: center; gap: var(--sp2); border-bottom: 1px solid var(--b2); }
+.ui2-settings-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp3); padding: var(--sp3) 0; }
+.ui2-settings-body > :where(.kit-proprow, .kit-field, .ui2-settings-hint, .ui2-settings-helped) { margin: 0 var(--sp5); }
+.ui2-settings-body > .kit-proprow { max-width: 640px; }
+.ui2-settings-body .kit-section-body { display: flex; flex-direction: column; gap: var(--sp3); }
+/* the scale choices read as one segmented bar, as in the M1 picture */
+.ui2-scale-row { gap: 0; }
+.ui2-scale-row > .kit-buttonwrap:not(:first-child) { margin-left: -1px; }
+.ui2-scale-row .kit-button { border-radius: 0; }
+.ui2-scale-row > .kit-buttonwrap:first-child .kit-button { border-radius: var(--r-md) 0 0 var(--r-md); }
+.ui2-scale-row > .kit-buttonwrap:last-child .kit-button { border-radius: 0 var(--r-md) var(--r-md) 0; }
+/* M3 Settings R2: Search settings sits above the page; a hit opens the page that holds it */
+.ui2-settings-search { padding: var(--sp3) var(--sp5); border-bottom: 1px solid var(--b2); }
+.ui2-settings-search .kit-field { width: 100%; }
+.ui2-settings-results { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: var(--sp3) var(--sp5); gap: var(--sp1); }
+/* a hit is a kit text button, left-aligned across the list */
+.ui2-settings-results .kit-button { justify-content: flex-start; width: 100%; }
+
+/* WO-3376: the shortcut page. Each row keeps its key box and buttons right after the command's
+   name (proximity rule), never pushed to the far edge of a wide window. */
+.ui2-shortcuts { display: flex; flex-direction: column; gap: var(--sp4); }
+.ui2-settings-body > .ui2-shortcuts { margin: 0 var(--sp5); }
+.ui2-shortcuts-top { display: flex; align-items: center; gap: var(--sp3); flex-wrap: wrap; }
+.ui2-shortcuts-top .kit-field { width: 18rem; max-width: 100%; }
+.ui2-shortcuts-count { color: var(--tx2); }
+.ui2-shortcuts-group { display: flex; flex-direction: column; gap: var(--sp1); }
+.ui2-shortcuts-caption { margin: 0 0 var(--sp1); color: var(--tx2); font: 600 var(--f-sec)/1.2 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-shortcuts-row { display: flex; align-items: center; gap: var(--sp3); flex-wrap: wrap; min-height: var(--hit); }
+.ui2-shortcuts-name { flex: 0 0 13rem; min-width: 0; overflow-wrap: anywhere; }
+.ui2-shortcuts-row[data-changed] .ui2-shortcuts-name { font-weight: 600; }
+.ui2-shortcuts-key {
+  min-width: 7rem; min-height: var(--hit); padding: 0 var(--sp3); border: 1px solid var(--ctl-bd, var(--b2)); border-radius: var(--r-sm);
+  background: var(--ctl); color: var(--tx); font: var(--f-body)/1 var(--mono); text-align: left; cursor: text;
+  display: inline-flex; align-items: center; box-sizing: border-box;
+}
+.ui2-shortcuts-key:focus-visible, .ui2-shortcuts-key[data-draft] { outline: 2px solid var(--acc); outline-offset: 1px; }
+.ui2-shortcuts-problem { flex: 0 0 auto; }
+
+/* W3-4 (WO-3391): the Gamepad step and User data pages are kit rows. A row's buttons sit right
+   after its value (proximity rule); a run of toggles or buttons lines up with the fields. */
+.ui2-settings-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--sp2); min-width: 0; }
+.ui2-settings-value { min-width: 7rem; }
+.ui2-settings-lines { display: flex; flex-direction: column; gap: var(--sp1); min-width: 0; overflow-wrap: anywhere; }
+.ui2-settings-warn { color: var(--warn); }
+.ui2-settings-body .kit-section-body > :where(.kit-proprow, .ui2-settings-hint, .ui2-settings-inline, .kit-toggle) { margin: 0 var(--sp5); }
+.ui2-settings-body > .ui2-settings-userdata { display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-settings-userdata > :where(.kit-proprow, .ui2-settings-hint, .ui2-settings-userdata-preview) { margin: 0 var(--sp5); }
+/* the data folder row never widens the window, and the page keeps the height it had before the
+   row was added (the body scrolls), so Settings keeps one size and place on this page */
+.kit-window-page > div[data-testid='settings2-page-userdata'] { flex: 0 1 614px; width: 483px; }
+.ui2-settings-datafolder { contain: inline-size; display: flex; flex-direction: column; gap: var(--sp2); padding-bottom: var(--sp3); border-bottom: 1px solid var(--b2); }
+.ui2-settings-datafolder > :where(.kit-proprow, .ui2-settings-hint) { margin: 0 var(--sp5); }
+.ui2-settings-datafolder .kit-section-body > .ui2-settings-hint { margin: 0 var(--sp5) var(--sp2); }
+.ui2-settings-datafolder-path { color: var(--tx); overflow-wrap: anywhere; }
+.ui2-settings-userdata > [data-testid="user-data-inventory"] { margin-top: var(--sp3); border-top: 1px solid var(--b2); }
+.ui2-settings-userdata-preview { display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-settings-indent { padding-left: calc(160px + var(--sp3)); }
+/* #458 review: a stored collection is a row of this page, not a section caption: the kit row label's
+   size and case, its count beside it at body size */
+.ui2-settings-userdata [data-testid="user-data-inventory"] .kit-section-caption { font: 400 var(--f-body)/1.2 var(--sans); text-transform: none; letter-spacing: normal; color: var(--tx); }
+.ui2-settings-userdata [data-testid="user-data-inventory"] .kit-section-summary { font-size: var(--f-body); color: var(--tx2); }

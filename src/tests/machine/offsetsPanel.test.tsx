@@ -1,3 +1,4 @@
+import { revealControlOffsets } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // MACHINE-CONTROL: Work offsets panel collapse behavior (Operator 2026-07-31) -
@@ -142,7 +143,7 @@ describe('OffsetsPanel collapse', () => {
     expect(screen.queryByTestId('control-offset-stored-g55-x')).toBeNull()
   })
 
-  it('marks only the active WCS in the DRO header', () => {
+  it('keeps the WCS marker in Work offsets without a duplicate DRO label', () => {
     const machineId = useCamStore.getState().project.machine.id
     act(() => {
       useCamStore.getState().setMachineWorkOffset(machineId, 'G54', { x: 1 }, 'bridge-differs')
@@ -150,13 +151,17 @@ describe('OffsetsPanel collapse', () => {
     })
     render(<ControlPage />)
 
-    const marker = screen.getByTestId('control-active-wcs')
+    // Owner 2026-11-21: Work offsets is the single active-WCS readout.
+    expect(screen.queryByTestId('control-active-wcs')).toBeNull()
+    revealControlOffsets()
+    const marker = screen.getByTestId('control-offset-g55-x').closest('[data-offset-value-pair]')!
     expect(marker.hasAttribute('data-not-sent')).toBe(true)
     expect(marker.hasAttribute('data-not-applied')).toBe(false)
 
     act(() => useMachineControl.setState({ activeWcs: 'G54' }))
-    expect(marker.hasAttribute('data-not-sent')).toBe(false)
-    expect(marker.hasAttribute('data-not-applied')).toBe(true)
+    const active = screen.getByTestId('control-offset-g54-x').closest('[data-offset-value-pair]')!
+    expect(active.hasAttribute('data-not-sent')).toBe(false)
+    expect(active.hasAttribute('data-not-applied')).toBe(true)
   })
 })
 
@@ -199,4 +204,32 @@ describe('WO-1042: offset controls while a write is in flight', () => {
     expect(zeroX().disabled).toBe(false)
     expect(zeroAll().disabled).toBe(false)
   })
+})
+
+it('shows the same active register to three decimals beside the tool and in the Tools header, not in the work-offset footer', async () => {
+  const { ToolsProbePanel } = await import('../../components/machine/ToolsProbePanel')
+  const { ToolGlance } = await import('../../components/machine/ToolGlance')
+  useUiPrefs.setState({ machineOffsetsCollapsed: false })
+  useMachineControl.setState({ tlo: 5 })
+  render(<><OffsetsPanel /><ToolGlance onChangeTool={() => {}} /><ToolsProbePanel /></>)
+  expect(screen.queryByTestId('control-offsets-tlo')).toBeNull()
+  expect(screen.getByTestId('control-tool-glance-tlo').textContent).toMatch(/5\.000/)
+  expect(screen.getByTestId('control-tools-tlo').textContent).toContain('5.000')
+})
+
+// Owner 11-18: not on All 6, the rows are the work offsets the loaded program runs in, plus the
+// active one; with no program, the active one only.
+it('shows only the work offsets the loaded program uses, plus the active one, until All 6', async () => {
+  const rows = () => [...screen.getByTestId('control-offsets-table').querySelectorAll('.control-offsets-row:not(.control-offsets-head) .control-offsets-label')]
+    .map((el) => el.textContent)
+  useUiPrefs.setState({ machineOffsetsCollapsed: true })
+  useMachineControl.setState({ connectionPhase: 'connected', activeWcs: 'G54', programText: null, stagedProgram: null })
+  render(<OffsetsPanel />)
+  expect(rows()).toEqual(['G54'])
+  act(() => useMachineControl.setState({ programText: '( G57 in a comment )\nG55\nG0X1 ; G58\nG0G56Y2\nG54.1 P2' }))
+  expect(rows()).toEqual(['G54', 'G55', 'G56'])
+  act(() => useMachineControl.setState({ activeWcs: 'G59' }))
+  expect(rows()).toEqual(['G55', 'G56', 'G59'])
+  act(() => useUiPrefs.setState({ machineOffsetsCollapsed: false }))
+  expect(rows()).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59'])
 })

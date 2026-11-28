@@ -69,6 +69,12 @@ export async function readReleaseData({ file, latest = false, tag, fetchImpl = f
   return data
 }
 
+// The stage word in the version names the label (docs/CONVENTIONS.md versioning scheme).
+export function prereleaseLabel(version) {
+  const stage = /-(alpha|beta|rc)\b/i.exec(String(version))?.[1]?.toLowerCase()
+  return stage === 'alpha' ? 'Alpha prerelease' : stage === 'beta' ? 'Beta prerelease' : stage === 'rc' ? 'Release candidate' : 'Prerelease'
+}
+
 export function renderRelease(data, { preview = false } = {}) {
   validateRelease(data)
   const groups = Object.entries(platforms).map(([platform, label]) => {
@@ -89,7 +95,7 @@ export function renderRelease(data, { preview = false } = {}) {
     }).join('\n')
     return `<div class="platform-group" aria-labelledby="platform-${platform}"><h2 id="platform-${platform}">${label}</h2>${cells}</div>`
   }).join('\n')
-  return `<p class="release-version">${data.prerelease ? 'Alpha / prerelease' : 'Stable release'}: <strong>${escape(data.version)}</strong></p>
+  return `<p class="release-version">${data.prerelease ? prereleaseLabel(data.version) : 'Stable release'}: <strong>${escape(data.version)}</strong></p>
       ${preview ? '<p class="preview-note">Preview data: these sample entries show the download layout. Installers have not been published yet.</p>' : ''}
       <div class="download-grid">${groups}</div>`
 }

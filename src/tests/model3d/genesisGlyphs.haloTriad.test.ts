@@ -37,7 +37,7 @@ function collect(glyph: THREE.Object3D): { lines: THREE.Line[]; sprites: THREE.S
 }
 
 describe('Q-75 halo fainter (in-plane plane label)', () => {
-  it('the ambient XY plane label quad is fainter (opacity 0.5, was 0.9) and still tagged', () => {
+  it('the ambient XY plane label quad is fainter (opacity 0.35; 0.5 before the 11-01 quieter planes, 0.9 before Q-75) and still tagged', () => {
     const glyph = buildGenesisGlyph(BASE_PLANE_XY_NODE_ID, 'ambient')
     expect(glyph).not.toBeNull()
     const { labelMeshes } = collect(glyph as THREE.Object3D)
@@ -45,7 +45,7 @@ describe('Q-75 halo fainter (in-plane plane label)', () => {
     const mat = labelMeshes[0].material as THREE.MeshBasicMaterial
     expect(mat.transparent).toBe(true)
     // The reduced weight. A mutation back toward the old louder 0.9 fails here.
-    expect(mat.opacity).toBe(0.5)
+    expect(mat.opacity).toBe(0.35)
     expect(mat.opacity).toBeLessThan(0.9)
     expect(mat.map).toBeTruthy() // still a textured glyph (legible), not removed
     expect(labelMeshes[0].userData.planeLabel).toBe('XY')

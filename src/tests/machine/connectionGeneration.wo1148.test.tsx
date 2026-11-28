@@ -1,3 +1,5 @@
+import { controlDetail } from '../support/newUiControl'
+import { revealControlMachine } from '../support/newUiControl'
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +22,9 @@ import type { TransportEvents } from '../../lib/machine/types'
 import { HUANYANG_GT } from '../../lib/machine/vfd/huanyangGt'
 import type { MachineConfig, MachineSpindleLinkDefinition } from '../../types'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const CAPABILITIES: ControllerCapabilities = {
   geometryQueue: true,
@@ -269,11 +274,12 @@ afterEach(async () => {
 describe('WO-1148 backend generation ownership', () => {
   it('keeps Control transport selection stable across serial and bridge losses and machine switches', async () => {
     render(<ControlPage />)
-    const kindSelect = () => screen.getByTestId('control-kind-select') as HTMLSelectElement
+    revealControlMachine()
+    const kindSelect = () => controlDetail('control-kind-select') as HTMLSelectElement
     const machineSelect = screen.getByTestId('control-machine-select') as HTMLSelectElement
 
     expect(kindSelect().value).toBe('serial')
-    fireEvent.click(screen.getByTestId('control-connect'))
+    fireEvent.click(controlDetail('control-connect'))
     await waitFor(() => expect(useMachineControl.getState().connectionPhase).toBe('connected'))
     expect(useMachineControl.getState().connectionKind).toBe('serial')
 
@@ -298,7 +304,7 @@ describe('WO-1148 backend generation ownership', () => {
     expect(kindSelect().value).toBe('bridge')
     expect(useCamStore.getState().control.activeMachineId).toBe(uccncMachine.id)
 
-    fireEvent.click(screen.getByTestId('control-connect'))
+    fireEvent.click(controlDetail('control-connect'))
     await waitFor(() => expect(useMachineControl.getState()).toMatchObject({
       connectionPhase: 'connected',
       connectionKind: 'bridge',

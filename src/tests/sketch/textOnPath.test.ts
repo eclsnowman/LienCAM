@@ -243,7 +243,7 @@ describe('bake: on-path vs free', () => {
     id: 'ln', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 0, y: 60 },
   }
   function sketchOf(entities: SketchEntity[]): Sketch {
-    return { id: 'sk', layerId, entities, constraints: [], dimensions: [], solveStatus: null }
+    return { id: 'sk', layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities, constraints: [], dimensions: [], solveStatus: null }
   }
 
   it('a text bound to a missing path bakes IDENTICALLY to free text', () => {
@@ -389,7 +389,7 @@ describe('align modes: render and bake start at the SAME place', () => {
     start: { x: 0, y: 0 }, end: { x: 100, y: 0 },
   }
   function sketchOf(entities: SketchEntity[]): Sketch {
-    return { id: 'sk', layerId, entities, constraints: [], dimensions: [], solveStatus: null }
+    return { id: 'sk', layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities, constraints: [], dimensions: [], solveStatus: null }
   }
   function onPathText(over: Partial<SketchTextEntity>): SketchTextEntity {
     return {
@@ -594,7 +594,7 @@ describe('store: bind / unbind / pick round-trip', () => {
   beforeEach(() => {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L',
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
         entities: [
           { id: 'tx', kind: 'text', construction: false, at: { x: 1, y: 2 }, text: 'HI', height: 5, rotation: 0, fontStyle: 'single-line' },
           { id: 'ln', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 20, y: 0 } },

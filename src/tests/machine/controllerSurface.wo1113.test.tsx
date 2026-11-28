@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ControllerType, MachineConfig } from '../../types'
+import { createDefaultControllerDefinition, type ControllerType, type MachineConfig } from '../../types'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -17,8 +17,10 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 const { controllerSurface } = await import('../../lib/machine/controllerSurface')
 const { MachineLibraryModal } = await import('../../components/modals/MachineLibraryModal')
-const { SettingsModal } = await import('../../components/modals/SettingsModal')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { SettingsModal } = await import('../support/newUiSurfaces')
+const { MachineWindow } = await import('../../ui2/machine/MachineWindow')
+const { openMachineDefinition, closeMachineWindow } = await import('../../ui2/machine/windowState')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
 
@@ -27,6 +29,7 @@ const machine: MachineConfig = {
   name: 'WO-1113 machine',
   type: 'gantry_router',
   controller: 'uccnc',
+  controllerDefinition: createDefaultControllerDefinition(),
   travel: { x: 800, y: 600, z: 100 },
   rapidRate: 6000,
   maxSpindleRpm: 24000,
@@ -91,7 +94,7 @@ describe('WO-1113 declared controller surface', () => {
   })
 
   it('changing only the declaration flips every audited surface offline', async () => {
-    render(<><MachineLibraryModal /><SettingsModal /><PostProcessModal /></>)
+    render(<><MachineLibraryModal /><SettingsModal /><PostProcessModal /><MachineWindow /></>)
 
     open('machine-config')
     expect(await screen.findByTestId('disclosure-machine-uccnc-profile')).not.toBeNull()
@@ -101,15 +104,14 @@ describe('WO-1113 declared controller surface', () => {
     close()
 
     open('settings')
-    expect(screen.queryByText('GRBL Controller Settings')).toBeNull()
+    // Settings keeps a navigation link to the moved controller page for every declaration.
+    expect(screen.getByText('GRBL Controller Settings')).toBeTruthy()
     expect(screen.queryByTestId('settings-grbl-table')).toBeNull()
     close()
 
     open('post-process')
-    await waitFor(() => expect(screen.getByTestId('post-definition-select').textContent).toContain('UCCNC'))
-    fireEvent.click(screen.getByTestId('post-definition-select'))
-    expect(screen.queryByTestId('post-definition-select-option-grbl')).not.toBeNull()
-    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.getByTestId('post-definition-select').querySelector('select')!.selectedOptions[0].textContent).toContain('UCCNC'))
+    expect(screen.getByTestId('post-definition-select').querySelector('option[value="grbl"]')).toBeTruthy()
     close()
 
     open('machine-config')
@@ -117,8 +119,8 @@ describe('WO-1113 declared controller surface', () => {
     fireEvent.change(controllerSelect, { target: { value: 'grbl' } })
     expect(controllerSelect.value).toBe('grbl')
     await waitFor(() => expect(screen.queryByTestId('disclosure-machine-uccnc-profile')).toBeNull())
-    expect(screen.getByTestId('machine-library-import').getAttribute('data-tooltip')).toBe('Import JSON')
-    expect(screen.getByTestId('machine-library-import-input').getAttribute('accept')).toBe('.json')
+    expect(screen.getByTestId('machine-library-import').getAttribute('data-tooltip')).toBe('Import JSON or UCCNC .pro')
+    expect(screen.getByTestId('uccnc-profile-local-input').getAttribute('accept')).toBe('.json,.pro')
     close()
 
     // Runtime state is deliberately untouched: disconnected plus stale serial.
@@ -127,18 +129,21 @@ describe('WO-1113 declared controller surface', () => {
 
     open('settings')
     expect(await screen.findByText('GRBL Controller Settings')).not.toBeNull()
-    expect(screen.getByTestId('settings-grbl-table')).not.toBeNull()
+    expect(screen.queryByTestId('settings-grbl-table')).toBeNull()
+    close()
+    act(() => openMachineDefinition('controller'))
+    expect(await screen.findByTestId('machine-def-controller-grbl-table-link')).toBeTruthy()
+    act(() => closeMachineWindow())
     close()
 
     open('post-process')
     // WO-2898: a declaration change does not erase this project's last post.
-    await waitFor(() => expect(screen.getByTestId('post-definition-select').textContent).toContain('UCCNC'))
+    await waitFor(() => expect(screen.getByTestId('post-definition-select').querySelector('select')!.selectedOptions[0].textContent).toContain('UCCNC'))
     close()
     // A different project still starts on its declared machine's format.
     act(() => useCamStore.setState(s => ({ project: { ...s.project, id: `${s.project.id}-new` } })))
     open('post-process')
-    await waitFor(() => expect(screen.getByTestId('post-definition-select').textContent).toContain('GRBL'))
-    fireEvent.click(screen.getByTestId('post-definition-select'))
-    expect(screen.queryByTestId('post-definition-select-option-uccnc')).not.toBeNull()
+    await waitFor(() => expect(screen.getByTestId('post-definition-select').querySelector('select')!.selectedOptions[0].textContent).toContain('GRBL'))
+    expect(screen.getByTestId('post-definition-select').querySelector('option[value="uccnc"]')).toBeTruthy()
   })
 })

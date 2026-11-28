@@ -212,10 +212,13 @@ describe('WO-3244: Mirror (replace original) on the Model screen', () => {
     await hooks().fullResync(hooks().dag.featureOrder())
     await waitFor(() => expect(hooks().scheduler.statusOf('F3')).toBe('ok'), { timeout: 30_000 })
     expect(await xExtent('F3')).toEqual([-50, 15])
-    const exported = hooks().getExportBodies?.().map((b) => b.id)
-    expect(exported).toContain('F3')
-    expect(exported).not.toContain('F1')
-    expect(exported).not.toContain('F2')
+    // Export uses the rendered host snapshot, which follows the kernel/DAG update.
+    await waitFor(() => {
+      const exported = hooks().getExportBodies?.().map((b) => b.id)
+      expect(exported).toContain('F3')
+      expect(exported).not.toContain('F1')
+      expect(exported).not.toContain('F2')
+    }, { timeout: 30_000 })
     // replay is stable: a second full regen gives the same body
     await hooks().fullResync(hooks().dag.featureOrder())
     expect(hooks().scheduler.statusOf('F3')).toBe('ok')

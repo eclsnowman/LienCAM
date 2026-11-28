@@ -303,7 +303,7 @@ describe('WO-316: outside stock corners clear; the reach is bounded', () => {
         // WO-1093 rule (applied by WO-1280): written ONLY under WRITE_EVIDENCE=1; the
         // measurements above and the assertions below run regardless.
         if (process.env.WRITE_EVIDENCE === '1') {
-          const evidenceDir = resolve(process.cwd(), 'src/tests/evidence/WO-316');
+          const evidenceDir = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-316');
           mkdirSync(evidenceDir, { recursive: true });
           const partRadiusAtZRep = Math.sqrt(Math.max(0, DOME_R * DOME_R - (A_Z_REP - SLAB.t) ** 2));
           const beforeShot = renderPlanView(

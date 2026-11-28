@@ -28,7 +28,7 @@ const controlText = textFor('control-screens-not-probing')
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { MessageCircleQuestion, X } from 'lucide-react'
+import { MessageCircleQuestion, X } from './controlIcons'
 import {
   activeMacroAsk,
   answerMacroAsk,

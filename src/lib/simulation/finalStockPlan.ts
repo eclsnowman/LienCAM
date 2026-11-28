@@ -7,7 +7,10 @@
 import { stockCutterOf } from '../../store/toolReachInputs'
 import { operationGenerationIsCurrent } from '../cam/generationFingerprint'
 import type { Operation, Project, Setup, Tool } from '../../types'
-import type { SampledOperation } from './finalStockSampler'
+import { sweepShape } from '../../kernel/material/shape'
+import { buildToolProfile } from '../tool/toolProfile'
+import { toolTypeMeta } from '../tool/toolMeta'
+import type { SampledCutter, SampledOperation } from './finalStockSampler'
 
 /** generate: no toolpath; computing: being generated; regenerate: the tree marks it out of date. */
 export type FinalStockWaitKind = 'waitGenerate' | 'waitComputing' | 'waitRegenerate'
@@ -48,10 +51,49 @@ export function finalStockPlan(project: Project, setup: Setup, toolLibrary: read
     const name = op.name || op.id
     const kind = waitKindOf(op)
     if (kind) { waiting.push({ id: op.id, name, kind }); continue }
-    const replay = stockCutterOf(toolLibrary.find(tool => tool.id === op.toolId))
+    const tool = toolLibrary.find(candidate => candidate.id === op.toolId)
+    const replay = deviationCutterOf(tool)
     if (!replay) { unmodelled.push({ id: op.id, name }); continue }
     if (!operationGenerationIsCurrent(freshness, setup, op)) stored.push({ id: op.id, name })
-    operations.push({ moves: op.toolpathMoves!, cutter: replay.cutter, liftMm: replay.liftMm })
+    // LATER-14: stockCutterOf replays a bull nose as a ball (the rest-stock
+    // replay keeps that); the deviation check samples its real corner radius.
+    const cutter: SampledOperation['cutter'] = tool?.type === 'bull_nose' && Number.isFinite(tool.cornerRadius)
+      ? { kind: 'bull', diameter: replay.cutter.diameter, cornerRadiusMm: tool.cornerRadius! }
+      : replay.cutter
+    operations.push({ moves: op.toolpathMoves!, cutter, liftMm: replay.liftMm })
   }
   return { operations, waiting, stored, unmodelled }
+}
+
+/** Tool types the check carves as a cone: their head is a cone or a tapered
+ * frustum from the tip up to the full diameter. */
+const CONE_TYPES = new Set(['v_bit', 'chamfer_mill', 'countersink', 'tapered_endmill'])
+
+/**
+ * The cutter the deviation check carves an operation with. Flat, ball, bull-nose,
+ * face mills and drills are the stock replay's own cutter (stockCutterOf,
+ * unchanged). V-bits, chamfer mills, countersinks and tapered end mills carve
+ * as their cone, read from the one tool-shape source (buildToolProfile +
+ * sweepShape). Undefined when the tool has no removal shape here.
+ */
+export function deviationCutterOf(tool: Tool | undefined): { cutter: SampledCutter; liftMm: number } | undefined {
+  const replay = stockCutterOf(tool)
+  if (replay) return replay
+  if (!tool || !CONE_TYPES.has(tool.type) || !(tool.diameter > 0) || !Number.isFinite(tool.diameter)) return undefined
+  const angle = tool.angleFromAxisDeg
+  if (angle !== undefined && !(angle > 0 && angle < 90)) return undefined
+  const shape = sweepShape({ tool, profileKind: toolTypeMeta(tool.type).profileKind, profile: buildToolProfile(tool) })
+  if (!shape.ok) return undefined
+  const sweep = shape.value
+  let radius: number, tipRadius: number, coneHeight: number
+  if (sweep.kind === 'cone') {
+    ({ radius, tipRadius, coneHeight } = sweep)
+  } else if (sweep.kind === 'inscribed' && sweep.zs.length >= 2 && sweep.zs[0] === 0
+    && sweep.rs.slice(1).every(r => Math.abs(r - sweep.rs[1]) <= 1e-9 * Math.max(1, r))) {
+    // Tapered end mill: one straight side from the tip flat to its full radius,
+    // then the shank's cylinder (inscribed: never wider than the tool anywhere above).
+    radius = sweep.rs[1]; tipRadius = sweep.rs[0]; coneHeight = sweep.zs[1]
+  } else return undefined
+  if (![radius, tipRadius, coneHeight].every(Number.isFinite) || !(radius > 0) || tipRadius < 0 || tipRadius >= radius || !(coneHeight > 0)) return undefined
+  return { cutter: { kind: 'cone', diameter: 2 * radius, tipDiameter: 2 * tipRadius, coneHeight }, liftMm: 0 }
 }

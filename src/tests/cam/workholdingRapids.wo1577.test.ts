@@ -32,6 +32,7 @@ import { ZDexelField, removeSweep, type Box3 } from '../../cam3d/stock'
 import type { CutterSpec } from '../../cam3d/kernel/types'
 import type { IrMove } from '../../cam3d/ir/types'
 import { writeSideView, obstacleFromBox, type Band, type PathPoint, type ToolPlacement } from '../helpers/sideViewEvidence'
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 
 // ── Geometry ─────────────────────────────────────────────────────────────────
 
@@ -103,7 +104,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 1.5, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const BLOCK_LOOP: LoopData = {
   id: 'block', closed: true, type: 'contour',
@@ -195,12 +196,13 @@ async function drill(reach: ToolReachInputs): Promise<ToolpathCompleteWithNotice
 
 interface Sample { x: number; y: number; z: number; type: ToolpathMove['type']; role?: ToolpathMove['role'] }
 
-function samples(moves: readonly ToolpathMove[], step = 0.05): Sample[] {
+function samples(fitted: readonly ToolpathMove[], step = 0.05): Sample[] {
+  // F2-2D: Contour and Pocket post arcs; walk them on their curve at the same step.
+  const moves = sampleArcMovesForLinearConsumers(fitted, { maxChordMm: step })
   const out: Sample[] = []
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1]
     const b = moves[i]
-    expect(b.type === 'arc_cw' || b.type === 'arc_ccw', 'the fixtures are polyline-only').toBe(false)
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / step))
     for (let k = 0; k <= n; k++) {
       const t = k / n
@@ -467,7 +469,7 @@ function raisedPlacement(moves: readonly ToolpathMove[], box: Box): ToolPlacemen
 
 describe('WO-1577 evidence', () => {
   it('draws the side view of a raised rapid and of a raised link', async () => {
-    const dir = join('src', 'tests', 'evidence', 'WO-1577')
+    const dir = join('.test-scratch', 'src', 'tests', 'evidence', 'WO-1577')
     const drilled = await drill({ clearanceAllowanceMm: ALLOWANCE, workholding: [meshOf([DRILL_JAW])] })
     const rapidPlacement = raisedPlacement(drilled.moves, DRILL_JAW)
     writeSideView({

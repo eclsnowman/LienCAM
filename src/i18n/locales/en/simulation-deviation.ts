@@ -23,6 +23,7 @@ const simulationDeviation = {
   "comparing": "Comparing final stock...",
   "needStock": "Select a setup and its stock to compare the final part.",
   "domainUnavailable": "The selected setup/stock domain is unavailable.",
+  "skippedCutter": "Not checked: {{value1}}. Its cutter has no removal shape here, so its cuts are missing from this check.",
   "waitingHeader": "Final stock is waiting for these operations. The comparison runs by itself once they are ready:",
   "waitGenerate": "{{value1}}: generate it (no current toolpath)",
   "waitComputing": "{{value1}}: computing now",

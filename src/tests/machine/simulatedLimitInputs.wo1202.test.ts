@@ -138,8 +138,13 @@ describe('WO-1202 simulated limit inputs through machineSession', () => {
     expect(controller.status().machinePos?.x).toBe(5)
     // This case isolates limit behavior, not the fresh-connect E-STOP latch.
     __resetEstopInterlockForTest()
+    // WO-3327: the session's jog now stops JOG_SOFT_LIMIT_MARGIN_MM inside a
+    // stated limit, so it never reaches a switch placed at travel end. The
+    // simulator's switch is driven through its unwrapped jog, as below.
+    const rawJog = (axis: 'X', deltaMm: number, feed: number) =>
+      SimulatedController.prototype.jog.call(controller as InstanceType<typeof SimulatedController>, axis, deltaMm, feed)
 
-    expect(controller.jog('X', 95, 60_000)).toBe(true)
+    expect(rawJog('X', 95, 60_000)).toBe(true)
     expect(controller.machineState()).toBe('jog')
     await vi.advanceTimersByTimeAsync(100)
 
@@ -180,7 +185,12 @@ describe('WO-1202 simulated limit inputs through machineSession', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(controller.status().inputs?.limitMinus?.X).toBe(false)
 
-    expect(controller.jog('X', -5, 60_000)).toBe(true)
+    // WO-3327: the session's jog now stops JOG_SOFT_LIMIT_MARGIN_MM inside a
+    // stated limit, so it never reaches a switch placed at travel end. The
+    // simulator's switch is driven through its unwrapped jog, as below.
+    const rawJog = (axis: 'X', deltaMm: number, feed: number) =>
+      SimulatedController.prototype.jog.call(controller as InstanceType<typeof SimulatedController>, axis, deltaMm, feed)
+    expect(rawJog('X', -5, 60_000)).toBe(true)
     await vi.advanceTimersByTimeAsync(100)
     expect(controller.machineState()).toBe('alarm')
     expect(controller.status().inputs).toMatchObject({

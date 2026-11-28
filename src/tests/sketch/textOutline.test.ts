@@ -149,7 +149,7 @@ describe('outline text bake -> CLOSED contour + hole loops', () => {
   const layerId = 'L'
   function sketchOf(entities: SketchEntity[]): Sketch {
     return {
-      id: 'sk', layerId, entities, constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities, constraints: [], dimensions: [],
       solveStatus: { dof: 0, conflicting: [], redundant: [] },
     }
   }
@@ -229,7 +229,7 @@ describe('outline text tool wiring', () => {
       at: { x: 3, y: 5 }, text: 'O', height: 6, rotation: 0, fontStyle: 'outline',
     }
     const sketch: Sketch = {
-      id: 'sk', layerId: 'L', entities: [text], constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [text], constraints: [], dimensions: [],
       solveStatus: null,
     }
     const lookup = (id: string) =>

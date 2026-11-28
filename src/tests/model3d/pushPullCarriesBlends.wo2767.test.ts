@@ -54,7 +54,7 @@ const { SolidsWorkbenchPage } = await import('../../components/model3d')
 const { createLocalGeomService } = await import('../../geom')
 const { useCamStore } = await import('../../store')
 
-const part = (name: string) => resolve(process.cwd(), 'src/tests/evidence/WO-2757', name)
+const part = (name: string) => resolve(process.cwd(), 'src/tests/fixtures/WO-2757', name)
 const fixture = (name: string) => resolve(process.cwd(), 'test_fixtures/brep', name)
 
 type V3 = { x: number; y: number; z: number }
@@ -268,7 +268,7 @@ async function capture(cell: string, title: string, resultId: string, axis: 'x' 
   const Z = (v: number) => (70 + (z1 - v) * sc).toFixed(2)
   const lines = (segs: Seg[], color: string, width: number) => segs.map((g) =>
     `<line x1="${X(g[0])}" y1="${Z(g[1])}" x2="${X(g[2])}" y2="${Z(g[3])}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`).join('\n')
-  const dir = resolve(process.cwd(), 'src/tests/evidence/WO-2767')
+  const dir = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2767')
   mkdirSync(dir, { recursive: true })
   writeFileSync(resolve(dir, `${cell}-section.svg`), `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <rect width="100%" height="100%" fill="#ffffff"/>
@@ -415,7 +415,11 @@ describe('WO-2767 the same route, other blends, and what still refuses', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     const hint = () => screen.queryByTestId('solids-workbench-pushpull-hint')
     await waitFor(() => expect(hint()?.className.includes('refusal')).toBe(true), { timeout: 60_000 })
-    expect(hint()?.textContent).toMatch(/Push\/Pull can't move this face yet: it meets a cone \(taper or countersink\), and moving the face alone would leave a groove or step beside it\. Nothing was changed\./)
+    expect(hint()?.textContent).toContain('Push/Pull could not keep the body closed at this distance. Try a smaller distance or choose another face.')
+    const refusal = await hooks().client.editFeature({ featureId: 'refusal-detail', body: hooks().getBodyHandle('IMP1')!, featureKey: top.id, kind: 'faceOffset', delta: -2 })
+    expect(refusal.ok).toBe(false)
+    expect(refusal.body).toBeUndefined()
+    expect(refusal.diagnostics[0].params?.detail).toMatch(/cone.*groove or step/)
     expect(hooks().dag.featureOrder()).toEqual(before)
     expect(await volumeOf('IMP1')).toBeCloseTo(s.volume, 6)
   }, 180_000)

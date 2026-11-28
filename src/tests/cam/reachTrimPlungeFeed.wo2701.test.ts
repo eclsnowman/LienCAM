@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Production compute -> real CAM worker/kernel -> reach seam -> real UCCNC post.
 // Only the browser's worker and IndexedDB transports are replaced.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -89,12 +90,12 @@ function install(override: boolean, stickout = 4): void {
     enabled: true, status: 'pending', geometrySelections: ['part-2701'], params, heights,
     passes: { stepdown: 2, stepover: 4, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+      leadOutRadius: 0, },
     smartHeight: smartHeightAuthorityFixture('parallel_3d', {
       setupId: 'setup-2701', heights, params, geometryIds: ['part-2701'],
     }),
     ...(override ? { feedrateOverride: {
-      enabled: true, feedRate: 1200, plungeRate: 180, rampFeedrate: 450,
+      enabled: true, rpm: 10000, feedRate: 1200, plungeRate: 180, rampFeedrate: 450,
       leadInFeedrate: 1200, leadOutFeedrate: 1200, fastTraverseFeedrate: 1200,
     } } : {}),
   } as Operation
@@ -195,7 +196,7 @@ describe('WO-2701 reach-trim re-entry plunge feed', () => {
       const variant = `${route}-${override ? 'override' : 'default'}`
       const label = process.env.WO2701_EVIDENCE_LABEL
       if (label) {
-        const dir = evidenceOutDir('src/tests/evidence/WO-2701')
+        const dir = evidenceOutDir('src/tests/fixtures/WO-2701')
         mkdirSync(dir, { recursive: true })
         writeFileSync(join(dir, `${label}-${variant}.json`), JSON.stringify(capture, null, 2) + '\n')
         writeFileSync(join(dir, `${label}-${variant}.nc`), capture.gcode.join('\n') + '\n')
@@ -206,7 +207,7 @@ describe('WO-2701 reach-trim re-entry plunge feed', () => {
       expect(plunges.map(m => m.feed)).toEqual(plunges.map(() => rate))
       expect(capture.gcode.some(line => new RegExp(`^G1 Z[-\\d.]+ F${rate}(?:\\s|$)`).test(line))).toBe(true)
       if (label === 'branch') {
-        const main: Capture = JSON.parse(readFileSync(`src/tests/evidence/WO-2701/main-${variant}.json`, 'utf8'))
+        const main: Capture = JSON.parse(readFileSync(fixturePath(`src/tests/fixtures/WO-2701/main-${variant}.json`), 'utf8'))
         const expected = main.moves.map(m => m.role === 'plunge' && m.feed === (override ? 1200 : 1000)
           ? { ...m, feed: rate } : m)
         expect(capture.moves, 'only inserted plunge feeds differ from main').toEqual(expected)

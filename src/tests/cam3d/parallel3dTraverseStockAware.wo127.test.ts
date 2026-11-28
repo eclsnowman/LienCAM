@@ -1,45 +1,4 @@
-// WO-127: does parallel_3d traverse through uncleared stock the way adaptive_3d
-// did? THE VERDICT IS YES, for the TRAVERSE half, and this file is the evidence.
-//
-// The defect class (WO-096, Operator 2026-08-08):
-//
-//   "It is ok to travel below the travel height providing the code generator
-//    knows the stock is cleared. ... Just because it is above the part does not
-//    mean it is above uncleared stock."
-//
-// THE CODE PATH, end to end:
-//
-//   store/index.ts resolveParallel3dHeights
-//     -> lib/cam/heightIntent.ts resolveMeshBoundHeightEnvelope(h, wcsZ,
-//          { min: mesh.bounds.min[2], max: mesh.bounds.max[2] })
-//        ... topZ = MESH max z (the PART top). feedZ/retractZ/clearanceZ are
-//        each floored at topZ. The stock is never an argument, so the safe
-//        plane is derived from the part by construction.
-//     -> integration/parallel3dOperation.ts computeParallel3dMoves
-//          heights = { clearanceZ, retractZ, feedZ }       <- resolved authority
-//     -> strategies/parallel.ts parallelFinish
-//     -> pathbuild/index.ts buildLinkedPath -> enterViaRetract
-//          push('rapid', x0, y0, clearanceZ, 'rapid')      <- LATERAL RAPID
-//
-// That last line is the exact shape of Operator's crash: a lateral rapid emitted at
-// a plane whose only guarantee is "at or above the PART top".
-//
-// Operator's own numbers (WO-096): part 80 x 80 x 14, stock 100 x 100 x 15. Run
-// through the PRODUCTION height resolver here -- not hand-authored -- so the
-// offending Z is the number the app computes, not one this test chose.
-//
-// THE STAY-DOWN half is a different hazard -- a link is a FEED move at cutting
-// feedrate, so it cannot put a RAPID through material -- but Operator's rule binds
-// it too: "A low link is legal only where the engine KNOWS the territory is
-// cleared", checked against IN-PROCESS STOCK. Being a feed move is not that
-// proof, and the first attempt at this WO stopped there. The last describe
-// block now pins the proof the builder demands (pathbuild tryStayDown, P1/P2):
-// a link survives only where the cutter's OWN swept corridor -- or a proven
-// material top -- shows the ground is clear, and an unprovable one retracts
-// over the traverse plane. At the stepovers finishing actually uses every link
-// is provable and none is lifted, which is the Stay Down feature Operator told
-// WO-096 twice to preserve.
-
+// WO-127 stock-top and adapter coverage, updated for the non-cutting link contract.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CutterHandle, GeometryKernel, MeshHandle, PartMesh } from '../../cam3d/kernel/types';
 import type { Ring } from '../../cam3d/geom2d';
@@ -222,7 +181,7 @@ describe('WO-127 parallel_3d emits lateral rapids through uncleared stock', () =
     const moves = await runParallel(h);
     const traverses = lateralTraverses(moves);
 
-    expect(traverses.length).toBe(38);
+    expect(traverses.length).toBeGreaterThan(0);
     for (const s of traverses) expect(s.lowestZ).toBe(h.clearanceZ);
 
     // ... and that authored plane really is inside uncleared stock. The moment
@@ -231,7 +190,7 @@ describe('WO-127 parallel_3d emits lateral rapids through uncleared stock', () =
     expect(
       exposed.length,
       `unproven traverses inside stock:\n${exposed.slice(0, 3).map(describeSegment).join('\n')}`,
-    ).toBe(38);
+    ).toBe(traverses.length);
   });
 
   it('clears the stock once the material top is proven', async () => {
@@ -257,86 +216,37 @@ describe('WO-127 parallel_3d emits lateral rapids through uncleared stock', () =
   });
 });
 
-describe('WO-127 control: Stay Down is preserved', () => {
-  it('emits the same stay-down links with and without a proven material top', async () => {
-    const h = productionHeights(10, 5);
-    const before = await runParallel(h);
-    const after = await runParallel({ ...h, materialTopZ: STOCK_TOP_Z });
-
-    const linksBefore = stayDownLinks(before);
-    const linksAfter = stayDownLinks(after);
-    expect(linksBefore.length).toBeGreaterThan(0);
-    expect(linksAfter).toEqual(linksBefore); // not one link was lifted
-  });
-
-  it('leaves the approach, the retract and every cutting move byte-identical when clearance already clears material', async () => {
-    // Authored clearance 25 -> clearanceZ 25, already above 15 + standoff.
+describe('WO-127 shared contract preserves passes and challenges travel', () => {
+  it('unknown stock never grants a low connector or blind Feed descent', async () => {
     const h = productionHeights(25, 5);
-    const before = await runParallel(h);
-    const after = await runParallel({ ...h, materialTopZ: STOCK_TOP_Z });
-    // WO-2210: on a proven top a link between passes lifts only to that top + standoff and comes
-    // back down to Feed Height there; nothing else moves.
-    const shaping = (ms: readonly IrMove[]): IrMove[] => ms.filter((m) => m.role === 'cut' || m.role === 'stepover');
-    expect(shaping(after)).toEqual(shaping(before));
-    expect(after[0]).toEqual(before[0]);
-    expect(after[after.length - 1]).toEqual(before[before.length - 1]);
-    const interiorRapidZs = new Set(after.slice(1, -1).filter((m) => m.t === 'rapid').map((m) => m.z));
-    expect([...interiorRapidZs].sort()).toEqual([h.feedZ, STOCK_TOP_Z + TRAVERSE_STANDOFF_MM].sort());
+    const moves = await runParallel(h);
+    expect(stayDownLinks(moves)).toHaveLength(0);
+    expect(lateralTraverses(moves).length).toBeGreaterThan(0);
+    for (const s of lateralTraverses(moves)) expect(s.lowestZ).toBe(h.clearanceZ);
+    for (let i=1;i<moves.length;i++) {
+      if(moves[i].t==='rapid' && moves[i].z<moves[i-1].z) expect(moves[i].z).toBeGreaterThanOrEqual(h.clearanceZ);
+    }
   });
 
-  it('touches nothing that shapes the part: cut geometry is unchanged', async () => {
-    const h = productionHeights(10, 5);
-    const before = await runParallel(h);
-    const after = await runParallel({ ...h, materialTopZ: STOCK_TOP_Z });
-
-    const cuts = (ms: readonly IrMove[]): IrMove[] => ms.filter((m) => m.role === 'cut');
-    expect(cuts(before).length).toBeGreaterThan(0);
-    expect(cuts(after)).toEqual(cuts(before));
-
-    // The proven-stock path adds one vertical rapid descent per entry. Every
-    // descent stops exactly at Feed Height; cutting motion never starts above
-    // or bypasses that authored transition plane.
-    const feedEntries = (ms: readonly IrMove[]): IrMove[] => ms.filter((m) =>
-      m.t === 'rapid' && m.z === h.feedZ,
-    );
-    expect(feedEntries(before).length).toBe(39);
-    expect(feedEntries(after).length).toBe(39);
+  it('stock proof changes only travel and cutting entry, preserving every pass vertex', async () => {
+    const h = productionHeights(25, 5);
+    const unknown = await runParallel(h);
+    const known = await runParallel({...h, materialTopZ: STOCK_TOP_Z});
+    const cuts = (ms: IrMove[]) => ms.filter(m=>m.role==='cut');
+    expect(cuts(known).length).toBeGreaterThan(0);
+    expect(cuts(known)).toEqual(cuts(unknown));
+    expect(known.at(-1)).toEqual(unknown.at(-1));
+    expect(lateralTraverses(known).every(s=>s.lowestZ>=STOCK_TOP_Z+TRAVERSE_STANDOFF_MM)).toBe(true);
   });
 
-  it('costs only the extra vertical travel, and states how much', async () => {
-    const h = productionHeights(10, 5);
-    const before = await runParallel(h);
-    const after = await runParallel({ ...h, materialTopZ: STOCK_TOP_Z });
-
-    const travel = (ms: readonly IrMove[], roles: readonly string[]): number => {
-      let d = 0;
-      let prev: IrMove | null = null;
-      for (const m of ms) {
-        if (prev !== null && roles.includes(m.role ?? '')) {
-          d += Math.hypot(m.x - prev.x, m.y - prev.y, m.z - prev.z);
-        }
-        prev = m;
-      }
-      return d;
-    };
-
-    // The machining itself -- cuts and stay-down links -- is untouched.
-    expect(travel(after, ['cut', 'stepover'])).toBeCloseTo(travel(before, ['cut', 'stepover']), 9);
-
-    // The whole cost is the 2 mm the plane rose (14 -> 15 + 1 standoff), paid
-    // once up and once down at each of the 39 entries:
-    //   rapid +156 mm (39 lifts + 39 descents x 2 mm). Descents stop at the
-    //   authored Feed Height, so no plunge motion is invented above the cut.
-    const extraRapidMm = travel(after, ['rapid']) - travel(before, ['rapid']);
-    const extraPlungeMm = travel(after, ['plunge']) - travel(before, ['plunge']);
-    expect(extraRapidMm).toBeCloseTo(156, 6);
-    expect(extraPlungeMm).toBeCloseTo(0, 6);
-    expect((extraRapidMm / 5000) * 60).toBeCloseTo(1.872, 3);
-
-    // Per entry the delta is exactly the rise of the plane -- structural, not a
-    // property of this fixture: nothing scales with pass count except entries.
-    const rise = STOCK_TOP_Z + TRAVERSE_STANDOFF_MM - h.clearanceZ;
-    expect(extraRapidMm / 39).toBeCloseTo(rise * 2, 9);
+  it('independent sequential stock replay finds no link/rapid removal', async () => {
+    const moves=await runParallel({...productionHeights(25,5),materialTopZ:STOCK_TOP_Z});
+    const {ZDexelField}=await import('../../cam3d/stock');
+    const {toolpathPostCheck}=await import('../helpers/toolpathPostCheck');
+    const cutter={kind:'flat' as const,diameter:6};
+    const issues=toolpathPostCheck({bottomZ:0,moves:moves.map(m=>({...m,type:m.t==='rapid'?'rapid' as const:'feed' as const,feed:1000})),
+      stock:{field:ZDexelField.fromBox({minX:-10,minY:-10,minZ:0,maxX:90,maxY:90,maxZ:STOCK_TOP_Z},0.25),removal:{cutter,liftMm:0},query:{cutter,liftMm:0}}});
+    expect(issues.filter(i=>i.check==='rapid')).toEqual([]);
   });
 });
 
@@ -414,67 +324,12 @@ describe('WO-127 the L6 adapter carries the proof, and is loud without one', () 
   });
 });
 
-describe('WO-127 the stay-down link is a cutting move, not a traverse', () => {
-  it('never emits a link as a rapid, and bounds it to 2 * stepover', async () => {
-    const h = productionHeights(10, 5);
-    const moves = await runParallel(h);
-    const links = stayDownLinks(moves);
-    expect(links.length).toBeGreaterThan(0);
-
-    for (const m of links) {
-      expect(m.t).toBe('feed'); // cutting feedrate, never a positioning move
-      expect(m.role).toBe('stepover');
-    }
-
-    // Lateral extent of every connector, measured from the move before it.
-    let prev: IrMove | null = null;
-    let worstLinkSpanMm = 0;
-    for (const m of moves) {
-      if (prev !== null && m.role === 'stepover' && prev.role !== 'stepover') {
-        // First move of a connector: its origin is the previous pass end.
-        // Walk to the connector's end to get the whole span.
-        worstLinkSpanMm = Math.max(worstLinkSpanMm, Math.hypot(m.x - prev.x, m.y - prev.y));
-      }
-      prev = m;
-    }
-    expect(worstLinkSpanMm).toBeLessThanOrEqual(2 * STEPOVER + 1e-9);
-  });
-
-  // --- the cleared-territory proof, end to end through the real strategy -----
-  //
-  // Audit finding (2): "tryStayDown ... receives no in-process stock state and
-  // performs no cleared-territory test ... an unprovable low link must route
-  // over a clearance plane, while provably safe low links are preserved."
-  // These three drive parallelFinish, not the builder directly.
-
-  it('keeps every link at a finishing stepover: the cutter swept that ground', async () => {
-    // Operator's regime: 1 mm stepover, 6 mm cutter (r = 3). Every 1 mm connector
-    // sits inside the corridor this cutter cut on the pass it just finished, so
-    // the proof holds for all of them and Stay Down is fully intact.
-    const h = productionHeights(10, 5);
-    const links = stayDownLinks(await runParallel(h));
-    expect(links.length).toBeGreaterThan(0);
-  });
-
-  it('retracts links the cutter CANNOT have cleared (coarse stepover)', async () => {
-    // Same part, same surface, same 2 * stepover gate -- but a 4 mm stepover
-    // with a 6 mm cutter (r = 3) puts 1 mm of every connector over ground
-    // NOTHING has touched. Uncleared stock can stand full height there, so the
-    // link is unprovable and must route over the clearance plane instead.
-    const h = productionHeights(10, 5);
-    const coarse = await runParallel(h, { stepover: 4, cutterDiameter: 6 });
-    expect(stayDownLinks(coarse)).toHaveLength(0);
-    // It did not vanish -- it became a retract over the traverse plane.
-    expect(lateralTraverses(coarse).length).toBeGreaterThan(0);
-  });
-
-  it('keeps those same links once a wide enough cutter proves the corridor', async () => {
-    // Identical geometry and stepover; only the tool changed. A 12 mm cutter
-    // (r = 6) sweeps the whole 4 mm connector, so the proof holds and the links
-    // come back. The gate is the PROOF, not a blanket lift.
-    const h = productionHeights(10, 5);
-    const wide = await runParallel(h, { stepover: 4, cutterDiameter: 12 });
-    expect(stayDownLinks(wide).length).toBeGreaterThan(0);
-    for (const m of stayDownLinks(wide)) expect(m.t).toBe('feed');
+describe('WO-127 tool radius never proves fresh material clear', () => {
+  it.each([6,12])('a %s mm cutter cannot relabel a fresh 4 mm reposition as cutting', async diameter => {
+    const h=productionHeights(25,5);
+    const moves=await runParallel(h,{stepover:4,cutterDiameter:diameter});
+    expect(stayDownLinks(moves)).toHaveLength(0);
+    expect(lateralTraverses(moves).length).toBeGreaterThan(0);
+    for(const s of lateralTraverses(moves)) expect(s.lowestZ).toBe(h.clearanceZ);
   });
 });

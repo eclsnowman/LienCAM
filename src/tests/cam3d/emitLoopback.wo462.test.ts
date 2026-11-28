@@ -8,7 +8,7 @@
 //
 //   irToToolpathMoves: non-rapid move N has rapid role and no explicit feed.
 //
-// The fix is the ROLE, not the contract: 'stepover' -- the same at-depth, bounded-bite
+// Historical fix (before the Link role): 'stepover' -- the same at-depth, bounded-bite
 // category this emitter already gives the jumpType-1 keep-down link. It resolves through
 // IR_ROLE_TO_RATE to the operation's cutting feed, which is the conservative rate for a
 // ride bounded at ONE ENGAGE-BAND BITE (4-7x tighter than the cutting-role cap). The
@@ -44,6 +44,9 @@ function ctxWith(stock: ZDexelField): EmitContext {
     stock,
     cutter: CUTTER,
     stockProven: true,
+    // This regression exercises the explicit at-depth return, not the newer
+    // default stock-proven raised return.
+    floorHopMm: 0,
     millingDirection: 'climb',
   }
 }
@@ -68,8 +71,10 @@ function clearedStock(): ZDexelField {
   return stock
 }
 
+// Current authority: zero-removal returns are Link; contacting returns are Stepover.
+// Both are commanded feed motion and resolve through feedRate.
 const loopbackMoves = (moves: readonly IrMove[]): IrMove[] =>
-  moves.filter((m) => m.role === 'stepover')
+  moves.filter((m) => m.role === 'stepover' || m.role === 'link')
 
 describe('WO-462 a loopback is emittable in 3D', () => {
   it('emits the ride as a feed at depth whose rate the L6 boundary can resolve', () => {
@@ -86,7 +91,7 @@ describe('WO-462 a loopback is emittable in 3D', () => {
     // THE DEFECT, converted: the whole level goes through the boundary without throwing,
     // and the ride posts at the operation's cutting feed.
     const posted = irToToolpathMoves({ moves, meta: { strategyId: 's', cutterId: 'c' } }, FEEDS)
-    const postedRide = posted.filter((m) => m.role === 'stepover')
+    const postedRide = posted.filter((m) => m.role === 'stepover' || m.role === 'link')
     expect(postedRide).toHaveLength(2)
     for (const m of postedRide) {
       expect(m.type).toBe('feed')
@@ -99,14 +104,13 @@ describe('WO-462 a loopback is emittable in 3D', () => {
     expect(moves.filter((m) => m.t !== 'rapid' && m.role === 'rapid')).toEqual([])
   })
 
-  it('names the ride when the live field disagrees with the planner bound', () => {
+  it('refuses the return when the live field disagrees with the planner bound', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       // A full block: the "already-cleared" ground is solid stock, so the ride ploughs.
-      emitLevelPasses(PASSES, Z, HEIGHTS, ctxWith(ZDexelField.fromBox(BOUNDS, 0.5)))
-      const said = warn.mock.calls.map((c) => String(c[0])).filter((s) => s.includes('[loopback]'))
-      expect(said).toHaveLength(1)
-      expect(said[0]).toContain('WO-462')
+      expect(() => emitLevelPasses(PASSES, Z, HEIGHTS, ctxWith(ZDexelField.fromBox(BOUNDS, 0.5))))
+        .toThrow(/no stock-clear arrival/)
+      expect(warn.mock.calls.filter(c => String(c[0]).includes('[loopback]'))).toEqual([])
     } finally {
       warn.mockRestore()
     }

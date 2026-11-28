@@ -24,7 +24,7 @@ Status:
 
 Priority:
 
-- **Next** - Next after the alpha release.
+- **Next** - Next after this beta.
 - **After that** - After the Next items.
 - **Later** - Later, or on demand.
 
@@ -80,7 +80,7 @@ Have a request? Open an idea in [Discussions](https://github.com/eclsnowman/Lien
 | R-040 | Project vs shared tool library | Keep tools with a project or in a shared library, clearly | **Planned** - Explored; not built | Later |
 | R-041 | Ready-made definitions for the 10 most common hobby machines | Pick your machine from a list, no typing numbers | **Planned** - Sample machines exist; definitions need checking against manuals | Next |
 | R-042 | First-run wizard | A guided first start: machine, units, tool library | **Planned** - Not started | After that |
-| R-114 | Beds: several table loads in one project | Arrange several machine loads in one project. Each Bed has its own parts, stock, workholding, setups, program and job sheet. Share designs, tools and machine settings; move parts and machining between Beds. | **Planned** - Not started; after the alpha | After that |
+| R-114 | Beds: several table loads in one project | Arrange several machine loads in one project. Each Bed has its own parts, stock, workholding, setups, program and job sheet. Share designs, tools and machine settings; move parts and machining between Beds. | **Planned** - Not started; after the beta | After that |
 
 ## Machine control
 
@@ -126,7 +126,7 @@ Have a request? Open an idea in [Discussions](https://github.com/eclsnowman/Lien
 | ID | Item | Goal | Status | Priority |
 |---|---|---|---|---|
 | R-090 | Agent read commands | An AI agent can read the project | **Done** | - |
-| R-091 | MCP server, CAM planning first | An AI agent plans CAM in the project tree, with undo; desktop only, no machine motion | **Planned** - Designed; to be built after the alpha | Next |
+| R-091 | MCP server, CAM planning first | An AI agent plans CAM in the project tree, with undo; desktop only, no machine motion | **Planned** - Designed; to be built after the beta | Next |
 | R-092 | MCP server, modeling tools | The same agent models parts | **Planned** - Designed, follows R-091 | After that |
 | R-093 | Update check in the desktop app | Tell the user when a new version exists | **Planned** - Not started | After that |
 | R-094 | Graphics fallback | Recover cleanly when the graphics card resets | **Planned** - Not started | Later |

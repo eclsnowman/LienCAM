@@ -137,6 +137,8 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 function guardedFiles(): { file: string; screen: boolean }[] {
   return sourceFiles(join(ROOT, 'src'))
     .filter(file => !file.startsWith('src/tests/'))
+    // WO-3335: kit showcase pages are developer-only (?newui=1&gallery=1, linked from nowhere), never operator text.
+    .filter(file => !/^src\/components\/kit\/[^/]+\/gallery[^/]*\.tsx$/.test(file))
     .map(file => ({ file, screen: file.endsWith('.tsx') || file.startsWith('src/components/') }))
     .filter(({ file, screen }) => screen || file.startsWith('src/lib/') || file.startsWith('src/store/'))
 }
@@ -171,13 +173,30 @@ describe('WO-2328: hard-coded English guard', () => {
     const files = guardedFiles()
     // The tree walk itself is the point: it must see screens, lib and store.
     expect(files.some(f => f.file === 'src/App.tsx')).toBe(true)
-    expect(files.filter(f => f.file.startsWith('src/components/')).length).toBeGreaterThan(300)
+    // WO-3392 (W5, recon C item 5): the screens are src/components and the New UI together, so retiring
+    // old screens after the flip never trips the walk check; the walk must still see the New UI.
+    expect(files.filter(f => f.screen && /^src\/(?:components|ui2)\//.test(f.file)).length).toBeGreaterThan(300)
+    expect(files.some(f => f.file.startsWith('src/ui2/') && f.screen)).toBe(true)
     expect(files.some(f => f.file === 'src/lib/machine/machineSession.ts' && !f.screen)).toBe(true)
     const findings = files.flatMap(({ file, screen }) => scanSource(file, readFileSync(join(ROOT, file), 'utf8'), screen))
     if (process.env.WO2328_DUMP) writeFileSync(process.env.WO2328_DUMP, JSON.stringify(findings, null, 1))
     const fresh = unlisted(findings)
     if (fresh.length) throw new Error(report(fresh))
   }, 60000)
+
+  // 11-05 (#552, Architect): the kit Toggle's label is a ReactNode now; English inside it is still seen.
+  it('sees hard-coded English inside a ReactNode label (kit Toggle)', () => {
+    const file = 'src/components/fixture/Wo552Fixture.tsx'
+    const source = [
+      "export const Row = ({ n }: { n: number }) => <>",
+      "  <Toggle on label={<span>Path is clear</span>} ariaLabel={tx('k')} onChange={() => {}} />",
+      "  <Toggle on label={n > 1 ? 'Many moves' : 'One move'} ariaLabel={tx('k')} onChange={() => {}} />",
+      "</>",
+    ].join('\n')
+    expect(unlisted(scanSource(file, source, true)).map(f => `${f.line} ${f.text}`)).toEqual([
+      '2 Path is clear', '3 Many moves', '3 One move',
+    ])
+  })
 
   it('fails a fixture component that adds a hard-coded English label, and names file, line and text', () => {
     const file = 'src/components/fixture/Wo2328Fixture.tsx'
@@ -312,5 +331,17 @@ describe('WO-3207: extracted machine-definition text', () => {
     } finally {
       await applyLanguage('en')
     }
+  })
+})
+
+// WO-3335: the three operator sentences moved into the catalogue read the same in English.
+describe('WO-3335: english-guard-fixes wording', () => {
+  it('keeps the open-chain refusal and both jog soft-limit lines word for word', async () => {
+    const { applyLanguage, textFor } = await import('../../i18n')
+    await applyLanguage('en')
+    const t = textFor('english-guard-fixes.wo3335')
+    expect(t('openChainRequiresThin')).toBe('An open sketch chain requires Thin open walls.')
+    expect(t('jogAtSoftLimit', { axis: 'Z', limit: '129.10 mm' })).toBe('Jog Z not sent: Z is at its soft limit (129.10 mm).')
+    expect(t('jogStoppedAtSoftLimit', { axis: 'X', limit: '738.00 mm' })).toBe('Jog stopped at the X soft limit (738.00 mm).')
   })
 })

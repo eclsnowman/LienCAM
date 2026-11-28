@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 //
 // WO-3303 (UI M2 W2-10): the New UI Machine window, the machine pill, the gantry drawing and the
@@ -96,20 +97,20 @@ describe('WO-3303 machine pill', () => {
 })
 
 describe('WO-3303 machine window', () => {
-  it('lists the library page and the seven definition areas, and picks the project machine', () => {
+  it('lists the library machines and the seven definition areas, and picks the project machine', () => {
     const a = machineWith({}, 'Bench router', 'wo3303-a')
     const b = machineWith({}, 'Mill 3-axis', 'wo3303-b')
     seed([a, b], a)
     render(<MachineWindow />)
     act(() => { openMachineWindow() })
-    expect(MACHINE_PAGES).toEqual(['library', 'overview', 'machine', 'spindle', 'outputs', 'probing', 'controller', 'allSettings'])
+    expect(MACHINE_PAGES).toEqual(['overview', 'machine', 'spindle', 'outputs', 'probing', 'controller', 'allSettings'])
     const nav = within(screen.getByTestId('machine-window')).getByRole('navigation')
-    expect(within(nav).getAllByRole('button').map(b => b.textContent)).toEqual([
-      'Library', 'Overview', 'Machine', 'Spindle', 'Outputs & coolant', 'Probing', 'Controller', 'All settings',
+    expect(within(nav).getAllByRole('button').map(b => b.querySelector('.kit-window-navlabel')?.textContent)).toEqual([
+      'Bench router', 'Mill 3-axis', 'Overview', 'Machine', 'Spindle', 'Outputs & coolant', 'Probing', 'Controller', 'All settings', 'On the table',
     ])
     expect(id('machine-library-row-wo3303-a')).not.toBeNull()
     fireEvent.click(screen.getByTestId('machine-library-row-wo3303-b'))
-    fireEvent.click(screen.getByTestId('machine-library-use'))
+    fireEvent.click(screen.getByText('Use this machine'))
     expect(state().project.machine.id).toBe('wo3303-b')
   })
 
@@ -121,7 +122,8 @@ describe('WO-3303 machine window', () => {
     act(() => { openMachineWindow() })
     expect(id('machine-library-row-wo3303-b')).not.toBeNull()
     fireEvent.click(screen.getByTestId('machine-library-row-wo3303-b'))
-    fireEvent.click(screen.getByTestId('machine-library-remove'))
+    fireEvent.click(screen.getByTestId('machine-menu'))
+    fireEvent.click(screen.getByTestId('machine-menu-remove'))
     expect(state().machineLibrary).toHaveLength(2)
     fireEvent.click(screen.getByText('Remove Mill 3-axis'))
     expect(state().machineLibrary.map(m => m.id)).toEqual(['wo3303-a'])
@@ -132,13 +134,11 @@ describe('WO-3303 machine window', () => {
     render(<MachineWindow />)
     act(() => { openMachineDefinition('overview') })
     expect(id('machine-window')).not.toBeNull()
-    const nav = within(screen.getByTestId('machine-window')).getByRole('navigation')
     // the validator complaint belongs to Controller (its pin editor), and so does the import note
-    expect(within(nav).getByText('Controller (2)')).toBeTruthy()
-    expect(within(nav).getByText('Machine')).toBeTruthy()
-    expect(screen.getAllByTestId('machine-fixing-item')).toHaveLength(2)
+    expect(screen.getByTestId('machine-nav-controller').querySelector('.kit-window-navbadge')?.textContent).toBe('2')
+    expect(screen.getByTestId('machine-nav-machine').querySelector('.kit-window-navbadge')).toBeNull()
     expect(screen.getByTestId('machine-overview-fix-controller').textContent).toBe('2 to fix')
-    fireEvent.click(screen.getAllByTestId(/machine-fixing-go-/)[0])
+    fireEvent.click(screen.getByTestId('machine-overview-open-controller'))
     expect(screen.getByTestId('machine-definition').getAttribute('data-page')).toBe('controller')
     expect(screen.getAllByTestId('machine-def-fixing-item')).toHaveLength(2)
   })
@@ -147,7 +147,8 @@ describe('WO-3303 machine window', () => {
     seed([machineWith({ controllerDefinition: createDefaultControllerDefinition() })])
     render(<MachineWindow />)
     act(() => { openMachineDefinition('overview') })
-    expect(id('machine-fixing-none')).not.toBeNull()
+    expect(screen.getByTestId('machine-window').querySelectorAll('.kit-window-navbadge')).toHaveLength(0)
+    expect(screen.queryAllByTestId(/machine-overview-fix-/)).toHaveLength(0)
   })
 
   it('opens a definition area with today\'s editor in it, and Save writes the same record', () => {
@@ -156,15 +157,19 @@ describe('WO-3303 machine window', () => {
     act(() => { openMachineDefinition('spindle') })
     expect(id('machine-area-spindle')).not.toBeNull()
     expect(id('machine-def-save')).not.toBeNull()
-    fireEvent.change(within(screen.getByTestId('machine-def-kind')).getByRole('combobox'), { target: { value: 'laser' } })
+    // kind and controller sit at the top of the Controller page
+    act(() => { setMachinePage('controller') })
+    // P5-8 owner card 2026-11-26: the four Kind choices are visible kit segments.
+    fireEvent.click(within(screen.getByTestId('machine-def-kind')).getByRole('radio', { name: /^Laser$/ }))
     fireEvent.click(screen.getByTestId('machine-def-save'))
     expect(state().machineLibrary[0].kind).toBe('laser')
   })
 
-  it('carries the software-side machine capabilities on the Overview', () => {
+  it('carries the software-side machine capabilities in All settings', () => {
     seed([machineWith({ controllerDefinition: createDefaultControllerDefinition() })])
     render(<MachineWindow />)
-    act(() => { openMachineDefinition('overview') })
+    act(() => { openMachineDefinition('allSettings') })
+    fireEvent.click(within(screen.getByTestId('machine-capabilities')).getByRole('button'))
     const rows = ['homing', 'probing', 'coolant', 'softLimits', 'ramps']
     for (const row of rows) expect(id(`machine-capability-${row}`)).not.toBeNull()
     expect(id('machine-capability-ramps')?.textContent).toContain('Not configured in this machine definition')
@@ -278,7 +283,8 @@ describe('WO-3303 window selection', () => {
     act(() => { openMachineWindow() })
     expect(id('machine-library-row-wo3303-b')).not.toBeNull()
     fireEvent.click(screen.getByTestId('machine-library-row-wo3303-b'))
-    fireEvent.click(screen.getByTestId('machine-library-remove'))
+    fireEvent.click(screen.getByTestId('machine-menu'))
+    fireEvent.click(screen.getByTestId('machine-menu-remove'))
     fireEvent.click(screen.getByText('Remove Mill 3-axis'))
     expect(screen.getByTestId('machine-window-body').getAttribute('data-machine-id')).toBe('wo3303-a')
   })
@@ -293,7 +299,7 @@ describe('WO-3303 window selection', () => {
     fireEvent.click(screen.getByTestId('machine-library-row-wo3303-b'))
     fireEvent.click(screen.getByText('Use this machine'))
     expect(state().project.machine.id).toBe('wo3303-b')
-    expect(state().project.machine.travel.x).toBe(111)
+    expect(machineTravel(state().project.machine).x).toBe(111)
   })
 })
 
@@ -312,7 +318,7 @@ describe('WO-3303 project machine versus the Control machine', () => {
     fireEvent.click(screen.getByTestId('machine-pill-open'))
     expect(id('machine-window-body')).not.toBeNull()
     expect(screen.getByTestId('machine-window-body').getAttribute('data-machine-id')).toBe('wo3303-b')
-    expect(screen.getByTestId('machine-window').textContent).toContain('Machine: Mill 3-axis')
+    expect(screen.getByTestId('machine-window').textContent).toContain('Mill 3-axis')
   })
 
   it('shows the project machine on a definition area and after Remove of another profile', () => {
@@ -324,10 +330,11 @@ describe('WO-3303 project machine versus the Control machine', () => {
     expect(id('machine-definition') ?? id('machine-overview')).not.toBeNull()
     act(() => { openMachineWindow() })
     fireEvent.click(screen.getByTestId('machine-library-row-wo3303-a'))
-    fireEvent.click(screen.getByTestId('machine-library-remove'))
+    fireEvent.click(screen.getByTestId('machine-menu'))
+    fireEvent.click(screen.getByTestId('machine-menu-remove'))
     fireEvent.click(screen.getByText('Remove Bench router'))
     expect(screen.getByTestId('machine-window-body').getAttribute('data-machine-id')).toBe('wo3303-b')
-    expect(screen.getByTestId('machine-window').textContent).toContain('Machine: Mill 3-axis')
+    expect(screen.getByTestId('machine-window').textContent).toContain('Mill 3-axis')
   })
 })
 
@@ -353,25 +360,16 @@ describe('WO-3303 links inside the hosted areas navigate the window', () => {
 
 describe('WO-3303 gantry drawing', () => {
   it('draws a square gantry: both legs at the same Y, a rail and a carriage under each, the beam across', () => {
-    render(<GantryDrawing travel={{ x: 600, y: 400, z: 120 }} xHome="negative" yHome="positive" label="Gantry" />)
+    render(<GantryDrawing travel={{ x: 600, y: 400, z: 120 }} label="Gantry" />)
     expect(id('machine-gantry')).not.toBeNull()
     expect(screen.getByTestId('machine-gantry').getAttribute('data-gantry')).toBe('square')
     const legs = screen.getAllByTestId('machine-gantry-leg')
     expect(legs).toHaveLength(2)
     expect(legs[0].getAttribute('data-leg-y')).toBe(legs[1].getAttribute('data-leg-y'))
     expect(legs[0].getAttribute('data-leg-x')).not.toBe(legs[1].getAttribute('data-leg-x'))
-    for (const leg of legs) {
-      expect(leg.querySelector('.ui2-gantry-rail')).not.toBeNull()
-      expect(leg.querySelector('.ui2-gantry-block')).not.toBeNull()
-    }
+    for (const leg of legs) expect(leg.querySelector('.ui2-gantry-block')).not.toBeNull()
+    expect(screen.getByTestId('machine-gantry').querySelectorAll('.ui2-gantry-rail')).toHaveLength(2)
     expect(id('machine-gantry-beam')).not.toBeNull()
-    expect(id('machine-gantry-home')).not.toBeNull()
-  })
-
-  it('marks no home corner when the homing direction is not stated', () => {
-    render(<GantryDrawing travel={{ x: 600, y: 400, z: 120 }} xHome={null} yHome={null} label="Gantry" />)
-    expect(id('machine-gantry')).not.toBeNull()
-    expect(id('machine-gantry-home')).toBeNull()
   })
 })
 
@@ -394,7 +392,7 @@ describe('WO-3303 fixing list and commands', () => {
     const ctx = { workspace: 'setup' } as const
     await act(async () => { await registry.run('machine.open', ctx) })
     expect(id('machine-window-body')).not.toBeNull()
-    expect(screen.getByTestId('machine-window-body').getAttribute('data-page')).toBe('library')
+    expect(screen.getByTestId('machine-window-body').getAttribute('data-page')).toBe('overview')
     await act(async () => { await registry.run('machine.openDefinition', ctx) })
     expect(screen.getByTestId('machine-window-body').getAttribute('data-page')).toBe('overview')
     // it does not take over the hosted editor modal, which stays the door for the CAM half and import

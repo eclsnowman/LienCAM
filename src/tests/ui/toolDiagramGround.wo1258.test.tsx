@@ -2,12 +2,11 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { ToolDiagram } from '../../components/modals/ToolDiagram'
+import { ToolDiagram } from '../support/newUiSurfaces'
 import type { ToolCoating } from '../../types'
 
-const css = readFileSync('src/theme/tokens.css', 'utf8')
-// Original dark literals, pinned independently of the shipped CSS.
-const palette: string[][] = JSON.parse(readFileSync('src/tests/evidence/WO-1258/palette.json', 'utf8'))
+import { tokenCss } from '../../theme/tokens'
+const drawingCss = readFileSync('src/ui2/tool-library/toolLibrary.css', 'utf8')
 let browser: Browser
 beforeAll(async () => { browser = await chromium.launch({ headless: true }) }, 15000)
 afterAll(async () => { await browser?.close() })
@@ -23,21 +22,9 @@ function contrast(a: string, b: string) {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-it.each(['default', 'amber'])('preserves every original dark drawing value in %s identity', async theme => {
-  const page = await browser.newPage()
-  try {
-    await page.setContent(`<style>${css}</style>`)
-    const values = await page.evaluate(theme => {
-      document.documentElement.dataset.theme = theme
-      document.documentElement.dataset.colorMode = 'dark'
-      const style = getComputedStyle(document.documentElement)
-      return Object.fromEntries([...style].filter(k => k.startsWith('--diagram-')).map(k => [k, style.getPropertyValue(k).trim()]))
-    }, theme)
-    for (const [name, dark] of palette) expect(values[`--diagram-${name}`], name).toBe(dark)
-  } finally { await page.close() }
-})
-
-it.each(['default', 'amber'])('renders every light drawing ink at >= 3:1 in %s identity', async theme => {
+// Owner 2026-11-04 / ADR-0040: the removed Classic drawing's palette is not the New UI drawing.
+// Preserve its readable-ink and two physical silhouettes per cutter contracts on the live drawing.
+it.each(['light'])('renders every New UI drawing ink at >= 3:1 in %s', async theme => {
   const coatings: ToolCoating[] = ['none', 'tin', 'ticn', 'tialn', 'dlc', 'zrn']
   const markup = coatings.map(coating => renderToStaticMarkup(<ToolDiagram
     type="drill" diameter={10} shankDiameter={12} overallLength={80} fluteLength={35}
@@ -45,32 +32,22 @@ it.each(['default', 'amber'])('renders every light drawing ink at >= 3:1 in %s i
   />)).join('')
   const page = await browser.newPage()
   try {
-    await page.setContent(`<style>${css}</style>${markup}`)
-    const result = await page.evaluate(({theme, names}) => {
-      document.documentElement.dataset.theme = theme
-      document.documentElement.dataset.colorMode = 'light'
-      const ground = getComputedStyle(document.querySelector('svg > rect')!).fill
-      const unthemedLabels = [...document.querySelectorAll('svg text')].filter(el => !el.getAttribute('fill')?.startsWith('var(--diagram-')).map(el => el.textContent)
-      const ink = [...document.querySelectorAll('svg [fill],svg [stroke]')].flatMap(el =>
-        ['fill','stroke'].flatMap(property => {
-          const value = el.getAttribute(property) || ''
-          if (!value.startsWith('var(--diagram-') || /ground|fill|material-helix/.test(value)) return []
-          return [{name:value, color:getComputedStyle(el).getPropertyValue(property)}]
-        }))
-      // Also resolve the angle-help and holder family members not used by ToolDiagram.
-      const probe = document.createElement('span')
-      document.body.append(probe)
-      for (const name of names) {
-        if (/ground|fill|material-helix/.test(name)) continue
-        probe.style.color = `var(--diagram-${name})`
-        ink.push({name, color:getComputedStyle(probe).color})
-      }
-      return {ground,ink,unthemedLabels, silhouettes:document.querySelectorAll('.tool-diagram-silhouette').length}
-    }, {theme, names:palette.map(([name])=>name)})
-    expect(result.ground).toBe('rgb(234, 240, 245)')
+    await page.setContent(`<style>${tokenCss()}${drawingCss}</style><div data-ui2 data-ui2-theme="${theme}" style="background:var(--panel)">${markup}</div>`)
+    const result = await page.evaluate(() => {
+      const ground = getComputedStyle(document.querySelector('[data-ui2]')!).backgroundColor
+      const inks = [...document.querySelectorAll<SVGElement>('.tl-dw path,.tl-dw polygon,.tl-dw text')].flatMap(el => {
+        const style = getComputedStyle(el)
+        const color = el.tagName.toLowerCase() === 'text' ? style.fill : style.stroke
+        return color === 'none' ? [] : [{ name: el.getAttribute('class'), color }]
+      })
+      return { ground, inks, drawings: document.querySelectorAll('.tl-dw').length,
+        silhouettes: document.querySelectorAll('.tl-dw-shank,.tl-dw-flute').length,
+        dimensions: document.querySelectorAll('.tl-dw-value').length }
+    })
+    expect(result.drawings).toBe(6)
     expect(result.silhouettes).toBe(12)
-    expect(result.unthemedLabels).toEqual([])
-    expect(result.ink.length).toBeGreaterThan(100)
-    for (const {name,color} of result.ink) expect(contrast(color,result.ground), `${name}: ${color} on ${result.ground}`).toBeGreaterThanOrEqual(3)
+    expect(result.dimensions).toBe(30)
+    expect(result.inks.length).toBeGreaterThan(60)
+    for (const { name, color } of result.inks) expect(contrast(color, result.ground), `${name}: ${color} on ${result.ground}`).toBeGreaterThanOrEqual(3)
   } finally { await page.close() }
 })

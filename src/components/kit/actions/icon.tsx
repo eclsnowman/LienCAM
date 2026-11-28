@@ -1,14 +1,21 @@
 // WO-3318: keep the reserved slot for every id; draw only the shipped icon family.
+// WO-3304: and the monochrome chrome glyphs of the M1 pictures for the ids the family lacks.
 import type { IconId } from '../../../commands/types'
-import { UI2_ICON_IDS, ui2IconSvg } from '../../icons/ui2'
+import { UI2_ICON_IDS, ui2IconMarkup } from '../../icons/ui2'
+import { CHROME_GLYPHS, chromeGlyphMarkup } from './chromeGlyphs'
+import './iconSmall.css'
 
 const knownIcons = new Set(UI2_ICON_IDS)
 
 export function Icon({ id }: { id: IconId }) {
   const known = knownIcons.has(id)
+  const chrome = !known && Object.hasOwn(CHROME_GLYPHS, id) ? CHROME_GLYPHS[id] : undefined
   return (
-    <span className="kit-icon" data-icon={id} data-glyph={known || undefined} aria-hidden="true">
-      {known && <svg viewBox="0 0 48 48" width="100%" height="100%" fill="currentColor" aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: ui2IconSvg(id) }} />}
+    <span className="kit-icon" data-icon={id} data-glyph={known || chrome !== undefined || undefined} aria-hidden="true">
+      {known && <svg viewBox="0 0 48 48" width="100%" height="100%" fill="currentColor" aria-hidden="true" focusable="false" dangerouslySetInnerHTML={ui2IconMarkup(id)} />}
+      {chrome !== undefined && (
+        <svg viewBox="0 0 16 16" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" dangerouslySetInnerHTML={chromeGlyphMarkup(id)} />
+      )}
     </span>
   )
 }

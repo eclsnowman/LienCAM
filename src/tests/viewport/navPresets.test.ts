@@ -60,10 +60,14 @@ describe('resolveNavAction — exact modifier matching, not subset', () => {
 
 describe('resolveNavAction — bare-button presets ignore modifiers', () => {
   it('liencnc-default has no modifierRules: action is the static mapping', () => {
-    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'LEFT', NONE)).toBe('orbit')
-    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'LEFT', SHIFT)).toBe('orbit')
-    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'MIDDLE', NONE)).toBe('zoom')
-    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'RIGHT', CTRL)).toBe('pan')
+    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'LEFT', NONE)).toBe('none')
+    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'LEFT', SHIFT)).toBe('none')
+    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'MIDDLE', NONE)).toBe('pan')
+    expect(resolveNavAction(NAV_PRESETS['liencnc-default'], 'RIGHT', CTRL)).toBe('orbit')
+    // The former default, kept as the 'left-orbit' preset.
+    expect(resolveNavAction(NAV_PRESETS['left-orbit'], 'LEFT', NONE)).toBe('orbit')
+    expect(resolveNavAction(NAV_PRESETS['left-orbit'], 'MIDDLE', NONE)).toBe('zoom')
+    expect(resolveNavAction(NAV_PRESETS['left-orbit'], 'RIGHT', CTRL)).toBe('pan')
   })
 
   it('onshape / orbit-middle ignore modifiers entirely', () => {

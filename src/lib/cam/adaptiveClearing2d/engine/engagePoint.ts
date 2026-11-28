@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Ported from FreeCAD's Adaptive2d (src/Mod/CAM/libarea/Adaptive.cpp getEngagePoint/
 // _getEngagePoint), Copyright (c) 2018 Kresimir Tusek. This file remains under
-// LGPL-2.1-or-later; the LienCAM project as a whole is distributed under
-// GPL-3.0-or-later (see /LICENSE).
+// LGPL-2.1-or-later; the rest of LienCAM is Apache-2.0
+// (see /NOTICE).
 //
 // getEngagePoint: FreeCAD's outside-in "roll-in" engage-point search, in the
 // FIRST-REGION (no prevPos) simplification. Given the already-cleared region (for the
@@ -74,6 +74,9 @@ export function getEngagePoint(
   // legal one, instead of the first-hit centre being refused after the fact and the whole
   // roll-in falling back to a helix. Absent, the scan is exactly the FreeCAD first-hit port.
   accept?: (pt: Pt) => boolean,
+  // A refused descent candidate must not end the search for a legal side
+  // entry elsewhere on the same frontier.
+  acceptClear?: (clearPoint: Pt, engagePoint: Pt) => boolean,
 ): { pt: Pt; clearPoint: Pt; dir: Pt } | null {
   if (cleared.length === 0 || boundLoops.length === 0 || !(toolRadius > 0)) return null
 
@@ -194,7 +197,7 @@ export function getEngagePoint(
         const dir = bestDirAt(pt, tx, ty)
         if (dir) {
           const clearPoint = clearPointFor(pt)
-          if (clearPoint) return { pt, clearPoint, dir }
+          if (clearPoint && (!acceptClear || acceptClear(clearPoint, pt))) return { pt, clearPoint, dir }
         }
       }
     }

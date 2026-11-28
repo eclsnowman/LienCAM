@@ -495,8 +495,10 @@ export function describeToolChangeHold(
   // WO-2025: a guided change measures the new tool at the setter, so the hold
   // must not ask for a Z zero - following that re-zeroes the frame. Only that
   // clause changes; the spindle words stay exactly as they are.
-  const measured = `Take ${hold.leaving} out and fit ${hold.fit} - the ${hold.wcs} Z work zero is not changed; `
-    + 'the new tool is measured at the setter.'
+  // 11-15: the measure shifts Z in every work offset by the length difference
+  // (#1158, kept until a real tool offset lands), so the words say that.
+  const measured = `Take ${hold.leaving} out and fit ${hold.fit}. `
+    + 'The new tool is measured at the setter; its tool length register takes the measured difference.'
   if (!spindleStops) {
     // Both ends are the operator's here, so the speed to start at is named.
     const speed = fitSpindle === null

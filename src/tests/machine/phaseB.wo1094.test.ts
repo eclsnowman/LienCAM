@@ -253,6 +253,8 @@ describe('WO-1094 Phase B startup authority', () => {
       before: row.before,
       after: row.after,
     }))).toEqual([
+      // The imported profile also supplies the previously absent machine rapid.
+      { key: 'machine.rapidRate', label: 'rapid (units/min)', before: 'not in this machine', after: '8000' },
       { key: 'probing.toolSetter.x', label: 'tool setter X machine coordinate', before: 'not in this machine', after: '738' },
       { key: 'probing.toolSetter.y', label: 'tool setter Y machine coordinate', before: 'not in this machine', after: '724.5' },
       { key: 'probing.toolSetter.z', label: 'tool setter Z machine coordinate', before: 'not in this machine', after: '120' },
@@ -262,6 +264,6 @@ describe('WO-1094 Phase B startup authority', () => {
       { key: 'axis.A.acceleration', label: 'acceleration (units/s2)', before: '1000', after: '500' },
       { key: 'FaultSignals.Enable1', label: 'FaultSignals.Enable1', before: 'False', after: 'True' },
     ])
-    expect(preview.changedCount).toBe(8)
+    expect(preview.changedCount).toBe(9)
   })
 })

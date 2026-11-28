@@ -263,6 +263,13 @@ function loadMain(fixture: Fixture, options: LoadOptions = {}): {
     require: (id: string) => {
       if (id === 'electron') return electron
       if (id === 'node:fs/promises') return wrappedPromises
+      if (id === './userDataFs.cjs') {
+        const data = realRequire(id)
+        return { ...data, writeFileAtomic: (file: string, bytes: string | Uint8Array) => trackWrite(async () => {
+          if (path.basename(file) === 'machine-bridge-launch-settings.json') await options.backgroundWriteGate
+          await data.writeFileAtomic(file, bytes)
+        }) }
+      }
       if (id === 'node:net') return listeningNet()
       if (id === 'node:child_process') {
         return {

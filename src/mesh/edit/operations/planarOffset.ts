@@ -165,9 +165,44 @@ export interface FlatFaceMoveOutcome {
   /** the plain sentence naming what the software cannot do, when there is no
    *  move at all. Nothing is changed in that case. */
   refusal: string | null;
+  /** Optional already-proved geometry for a live preview; never journalled. */
+  result?: MeshEditApplyResult;
 }
 
 // ------------------------------------------------------------------ measuring
+
+interface CachedFaceMove {
+  positions: Uint32Array;
+  indices: Uint32Array;
+  facets: number[];
+  resolveNeighbours: boolean;
+  measured: ReturnType<typeof measureFace>;
+  prepared?: PreparedFaceMove;
+  folds?: FaceMoveLimits;
+}
+
+// One selected face per live source mesh. Welding, rim classification and
+// slide directions do not depend on the drag distance. Reuse them while its
+// exact input bytes stay unchanged; MeshBuffers are mutable, so object identity
+// alone is insufficient. Weak keys release the preparation with the old body.
+const faceMoveCache = new WeakMap<MeshBuffers, CachedFaceMove>();
+function faceMoveData(mesh: MeshBuffers, facets: readonly number[], resolveNeighbours: boolean): CachedFaceMove {
+  const positions = new Uint32Array(mesh.positions.buffer, mesh.positions.byteOffset, mesh.positions.length);
+  const same = (a: ArrayLike<number>, b: ArrayLike<number>): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+  const previous = Array.isArray(facets) ? faceMoveCache.get(mesh) : undefined;
+  if (previous && previous.resolveNeighbours === resolveNeighbours && same(previous.facets, facets) &&
+    same(previous.positions, positions) && same(previous.indices, mesh.indices)) return previous;
+  const measured = measureFace(mesh, facets);
+  const next: CachedFaceMove = {
+    positions: positions.slice(), indices: mesh.indices.slice(), facets: [...facets], resolveNeighbours, measured,
+  };
+  faceMoveCache.set(mesh, next);
+  return next;
+}
 
 function planeOf(w: WeldedMesh, facet: number): FacePlane {
   const normal = facetNormal(w, facet);
@@ -454,11 +489,7 @@ function carriedBlendFacets(w: WeldedMesh, selected: ReadonlySet<number>, face: 
 
 // ------------------------------------------------------------------ preparing
 
-function prepare(
-  mesh: MeshBuffers,
-  facets: readonly number[],
-  options: { resolveNeighbours?: boolean } = {},
-): PreparedFaceMove {
+function measureFace(mesh: MeshBuffers, facets: readonly number[]) {
   const total = facetCount(mesh);
   if (!Array.isArray(facets) || facets.length === 0) {
     throw new Error('No face was picked, so there was nothing to move. Nothing was changed.');
@@ -497,11 +528,30 @@ function prepare(
     );
   }
 
+  // A carried chamfer, tangent blend or spherical rim must start with a
+  // surface that leans into the move. If every rim neighbour runs along it,
+  // those walls only stretch. Prove that locally before asking whole-body
+  // recognisers about unrelated features on every drag sample (P2-40).
+  const hasLeaningRim = welded.edges.some((edge) =>
+    edge.facets.some((f) => selected.has(f)) &&
+    edge.facets.some((f) => !selected.has(f) && welded.areas[f] > 0 &&
+      !runsAlongMove(facetNormal(welded, f), plane.normal)),
+  );
+  return { welded, selected, plane, areaMm2, toleranceMm, hasLeaningRim };
+}
+
+function prepare(
+  mesh: MeshBuffers,
+  measured: ReturnType<typeof measureFace>,
+  options: { resolveNeighbours?: boolean } = {},
+): PreparedFaceMove {
+  const { welded, selected, plane, areaMm2, toleranceMm, hasLeaningRim } = measured;
+
   // Which vertices move, and which faces beside them hold them. A proved
   // chamfer directly on the rim rides with the face as one rigid band, and so
   // does a fillet the face runs tangent into (WO-2798).
-  const carried = carriedChamferFacets(mesh, welded, selected, plane);
-  for (const f of carriedBlendFacets(welded, selected, plane)) carried.add(f);
+  const carried = hasLeaningRim ? carriedChamferFacets(mesh, welded, selected, plane) : new Set<number>();
+  if (hasLeaningRim) for (const f of carriedBlendFacets(welded, selected, plane)) carried.add(f);
   const moving = new Set<number>();
   for (const f of selected) for (let c = 0; c < 3; c++) moving.add(welded.facets[f * 3 + c]);
   for (const f of carried) for (let c = 0; c < 3; c++) moving.add(welded.facets[f * 3 + c]);
@@ -712,12 +762,14 @@ function moveDetailed(
   }
   // WO-2802: a spherical rim has a changing intersection with this plane.
   // It must be clipped and re-closed, never solved as several fixed chord planes.
-  const curved = options.resolveNeighbours === false ? null
+  const cached = faceMoveData(mesh, facets, options.resolveNeighbours !== false);
+  const measured = cached.measured;
+  const curved = options.resolveNeighbours === false || !measured.hasLeaningRim ? null
     : moveBesideSphericalBoss(mesh, facets, distanceMm, (m, fs, d) => moveDetailed(m, fs, d));
   if (curved) return { ...curved, requestedMm: distanceMm, refusal: null };
-  const prepared = prepare(mesh, facets, options);
+  const prepared = cached.prepared ??= prepare(mesh, measured, options);
   const sign = distanceMm >= 0 ? 1 : -1;
-  const folds = foldLimits(prepared);
+  const folds = cached.folds ??= foldLimits(prepared);
   const fold = sign > 0 ? folds.out : -folds.in;
   const pierce = distanceMm === 0 ? Infinity : pierceLimit(prepared, sign, Math.abs(distanceMm));
   const limitMm = Math.min(fold, pierce);
@@ -941,10 +993,11 @@ export function flatFaceMoveOutcome(
   mesh: MeshBuffers,
   facets: readonly number[],
   distanceMm: number,
+  includeResult = false,
 ): FlatFaceMoveOutcome {
   try {
-    const { requestedMm, appliedMm, note } = moveDetailed(mesh, facets, distanceMm);
-    return { requestedMm, appliedMm, note, refusal: null };
+    const { requestedMm, appliedMm, note, result } = moveDetailed(mesh, facets, distanceMm);
+    return { requestedMm, appliedMm, note, refusal: null, ...(includeResult ? { result } : {}) };
   } catch (err) {
     return {
       requestedMm: distanceMm,

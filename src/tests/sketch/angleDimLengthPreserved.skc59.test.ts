@@ -76,7 +76,7 @@ function axisScenario(thetaDeg: number, value: number, reverseB: boolean, lenMm 
     { id: 'ang', kind: 'angle', driving: true, value, a: SKETCH_AXIS_X_ENTITY_ID, b: 'L',
       ...(reverseB ? { reverseB: true } : {}) },
   ]
-  const base: Sketch = { id: 'sk', layerId: 'layer', entities: [L], constraints: [], dimensions, solveStatus: null }
+  const base: Sketch = { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [L], constraints: [], dimensions, solveStatus: null }
   return injectSketchAnchors(base, { x: 0, y: 0 })
 }
 
@@ -92,7 +92,7 @@ function lineToLineScenario(thetaLDeg: number, value: number, lenA = 30, lenL = 
   const dimensions: SketchDimension[] = [
     { id: 'ang', kind: 'angle', driving: true, value, a: 'A', b: 'L' },
   ]
-  const base: Sketch = { id: 'sk', layerId: 'layer', entities: [A, L], constraints: [], dimensions, solveStatus: null }
+  const base: Sketch = { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [A, L], constraints: [], dimensions, solveStatus: null }
   return injectSketchAnchors(base, { x: 0, y: 0 })
 }
 
@@ -229,7 +229,7 @@ describe('SKC-59: an angle-value edit preserves line length (no collapse)', () =
       { id: 'len', kind: 'distance', driving: true, value: 50, a: ref('L', 'start'), b: ref('L', 'end') },
       { id: 'ang', kind: 'angle', driving: true, value: rad(120), a: SKETCH_AXIS_X_ENTITY_ID, b: 'L' },
     ]
-    const base: Sketch = { id: 'sk', layerId: 'ly', entities: [L],
+    const base: Sketch = { id: 'sk', layers: [{ id: 'ly', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'ly', entities: [L],
       constraints: [{ id: 'fx', kind: 'fix', point: ref('L', 'start') }], dimensions: dims, solveStatus: null }
     const sketch = injectSketchAnchors(base, { x: 0, y: 0 })
     const axisX = findLine(sketch, SKETCH_AXIS_X_ENTITY_ID)
@@ -261,7 +261,7 @@ describe('SKC-59: an angle-value edit preserves line length (no collapse)', () =
       { id: 'len', kind: 'distance', driving: true, value: 55, a: ref('L', 'start'), b: ref('L', 'end') },
       { id: 'ang', kind: 'angle', driving: true, value: rad(120), a: SKETCH_AXIS_X_ENTITY_ID, b: 'L' },
     ]
-    const base: Sketch = { id: 'sk', layerId: 'ly', entities: [L, FREE],
+    const base: Sketch = { id: 'sk', layers: [{ id: 'ly', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'ly', entities: [L, FREE],
       constraints: [{ id: 'fx', kind: 'fix', point: ref('L', 'start') }], dimensions: dims, solveStatus: null }
     const sketch = injectSketchAnchors(base, { x: 0, y: 0 })
     const axisX = findLine(sketch, SKETCH_AXIS_X_ENTITY_ID)

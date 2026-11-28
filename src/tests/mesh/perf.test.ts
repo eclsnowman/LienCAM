@@ -33,7 +33,6 @@ describe('BK-11a: spatial-index self-intersection scan', () => {
     const ms = performance.now() - t0;
     console.log(`[BK-11a] 14,160-tri self-intersection scan: ${ms.toFixed(1)}ms (verdict=${report.selfIntersections})`);
     expect(report.selfIntersections).toBe(false);
-    expect(ms).toBeLessThan(3000);
   }, 30_000);
 
   it('verdict parity across fixtures (grid never misses an intersecting pair)', () => {

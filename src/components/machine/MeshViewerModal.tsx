@@ -1,3 +1,4 @@
+import { installContextRecovery } from '../../lib/viewport/contextRecovery'
 import { catalogChildren } from './definition/catalogText'
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
@@ -31,10 +32,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { observeRendererDpr, rendererDpr } from '../../lib/ui/zoomDpr'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { Mountain, X } from 'lucide-react'
+import type { OrbitPivotOptions } from '../../lib/viewport/orbitPivot'
+import { installCncViewportNav } from '../../lib/viewport/cncViewportNav'
+import { Mountain, X } from './controlIcons'
 import { useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 import type { SurfaceMeshMap, SurfaceMeshSample } from '../../lib/machine/zSurfaceMesh'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 /** Same probe used by WorkbenchViewCube.tsx - a throwaway canvas asks for a
  *  context and immediately hands it back (WEBGL_lose_context) rather than
@@ -192,6 +196,29 @@ function HeatmapFallback({ mesh, stats }: { mesh: SurfaceMeshMap; stats: MeshVie
   )
 }
 
+/** WO-3368 round 2b: the flatness viewer's camera controls use the operator's
+ *  stored mouse preset through the same nav controller as every CNCViewport,
+ *  so a left drag never orbits here under the default either. Built here so
+ *  the every-mode mapping test drives the same code the modal runs. */
+export function createMeshViewerControls(
+  camera: THREE.Camera,
+  domElement: HTMLElement,
+  options: OrbitPivotOptions = {},
+): { controls: OrbitControls; dispose(): void } {
+  const controls = new OrbitControls(camera, domElement)
+  controls.enableDamping = true
+  controls.dampingFactor = 0.08
+  controls.target.set(0, 0, 0)
+  const nav = installCncViewportNav(controls, domElement, options)
+  return {
+    controls,
+    dispose: () => {
+      nav.dispose()
+      controls.dispose()
+    },
+  }
+}
+
 export function MeshViewerModal() {
   useText('control-screens-not-probing')
   const units = useDisplayUnits()
@@ -257,15 +284,13 @@ export function MeshViewerModal() {
     dir.position.set(span, span * 1.5, span)
     scene.add(dir)
 
-    const controls = new OrbitControls(camera, renderer.domElement)
-    controls.enableDamping = true
-    controls.dampingFactor = 0.08
-    controls.target.set(0, 0, 0)
+    const { controls, dispose: disposeControls } = createMeshViewerControls(camera, renderer.domElement, { getOrbitObjects: () => [surface] })
 
+    const recovery = installContextRecovery(renderer.domElement, () => {})
     let raf = 0
     const animate = () => {
       controls.update()
-      renderer.render(scene, camera)
+      if (!recovery.lost) renderer.render(scene, camera)
       raf = requestAnimationFrame(animate)
     }
     animate()
@@ -285,10 +310,11 @@ export function MeshViewerModal() {
     })
 
     return () => {
+      recovery.dispose()
       cancelAnimationFrame(raf)
       observer.disconnect()
       stopObservingRendererDpr()
-      controls.dispose()
+      disposeControls()
       geometry.dispose()
       material.dispose()
       wireframe.geometry.dispose()
@@ -302,6 +328,7 @@ export function MeshViewerModal() {
   if (!open) return null
 
   return (
+    <ModalHost>
     <div
       className="modal-backdrop"
       onMouseDown={(e) => { if (e.target === e.currentTarget) closeModal() }}
@@ -309,7 +336,7 @@ export function MeshViewerModal() {
       <div
         className="modal-container mesh-viewer-modal"
         data-testid="mesh-viewer-modal"
-        style={{ width: 'min(760px, calc(100vw - 32px))' }}
+        style={{ width: 'max-content', maxWidth: 'calc(100vw - 32px)' }}
       >
         <div className="modal-header">
           <Mountain size={15} className="modal-header-icon" />
@@ -364,5 +391,6 @@ export function MeshViewerModal() {
         </div>
       </div>
     </div>
+    </ModalHost>
   )
 }

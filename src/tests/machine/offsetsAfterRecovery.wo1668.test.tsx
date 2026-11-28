@@ -46,6 +46,8 @@ import { typedMock } from '../support/typedMock'
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setCameraView = vi.fn()
     fitBoundsPreservingView = vi.fn()
     fitToolpathPreservingView = vi.fn()

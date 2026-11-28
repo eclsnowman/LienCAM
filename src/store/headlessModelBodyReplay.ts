@@ -43,15 +43,9 @@ import { loadDocumentArchive, type LoadedDocument } from '../doc/persist'
 import { seedRecordingElementMap } from '../doc/documentHolder'
 import { applyFeatureDelta } from '../doc/replay'
 import { loadCachedStep } from '../lib/stepCache'
-import { GeometryCache } from '../viewport3d'
+import { ModelGeometryCache } from '../viewport3d/ModelGeometryCache'
 import { progressiveTessellate } from '../viewport3d/progressiveTessellate'
-import { modelBodyDisplayFromCached } from '../viewport3d/modelBodyDisplay'
-import {
-  bodyFeatureIds,
-  liveBodyFeatureIds,
-  featureLabel,
-  projectBodyLineages,
-} from '../components/model3d/bodyLineage'
+import { derivedModelBodies, liveModelBodies } from '../lib/model3d/modelBodySyncInput'
 import type { DagNodeSnapshot } from '../doc/dag'
 import type { ModelBodySyncInput, DerivedModelBody } from '../lib/cam/modelBodyAdapter'
 
@@ -193,20 +187,15 @@ export async function replayImportedBodiesHeadless(
       bodyHandles.set(node.id, handle)
     }
 
-    // live/derived gathered through the SAME shared helpers the workbench uses,
-    // so reconcileModelBodies receives equivalent input (see module header).
-    const bodyIds = bodyFeatureIds(dag)
-    const liveIds = liveBodyFeatureIds(dag, (id) => bodyHandles.has(id))
-    const live = projectBodyLineages(dag, bodyIds, liveIds).map(({ bodyId, lineageId }) => ({
-      bodyId,
-      lineageId,
-      name: featureLabel(dag, lineageId),
-    }))
+    // live/derived gathered through the ONE body pipeline the workbench uses
+    // (modelBodySyncInput), so reconcileModelBodies receives equivalent input.
+    const live = liveModelBodies(dag, (id) => bodyHandles.has(id))
 
-    const cache = new GeometryCache()
-    const derived: DerivedModelBody[] = []
+    // the Model screen's own cache (drops seam edges by the kernel's seam flag), as the workbench uses
+    const cache = new ModelGeometryCache()
+    let derived: DerivedModelBody[]
     try {
-      for (const { bodyId, lineageId } of live) {
+      for (const { bodyId } of live) {
         const handle = bodyHandles.get(bodyId)
         if (handle === undefined) {
           // Cannot happen -- live is derived from bodyHandles -- but refuse by
@@ -217,18 +206,10 @@ export async function replayImportedBodiesHeadless(
         // the CachedBody (and thus version/faceIds/edgeIds/display) matches the
         // workbench's first-regen tessellation.
         await progressiveTessellate(client, cache, bodyId, handle)
-        const cached = cache.get(bodyId)
-        if (cached === undefined) {
-          throw new HeadlessReplayError(bodyId, operatorText('headlessModelBodyReplay7', { value1: String(bodyId) }))
-        }
-        derived.push({
-          bodyId,
-          lineageId,
-          version: cached.version,
-          stableIds: [...cached.faceIds, ...cached.edgeIds],
-          display: modelBodyDisplayFromCached(cached),
-        })
       }
+      derived = derivedModelBodies(live, (bodyId) => cache.get(bodyId), {
+        missing: (bodyId) => { throw new HeadlessReplayError(bodyId, operatorText('headlessModelBodyReplay7', { value1: String(bodyId) })) },
+      })
     } finally {
       cache.disposeAll()
     }

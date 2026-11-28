@@ -1,3 +1,4 @@
+import { fixturePath, runEvidencePath } from '../lib/evidence-paths.mjs'
 // WO-2490: every Form rail tool, walked as a new user would - the real app, the real rail buttons, the real
 // viewport clicks. For each tool: (A) click it with nothing selected, (B) make the selection Help asks for with
 // viewport clicks and use it. Each step records a frame (or a strip of frames for the click-mode tools), the Form
@@ -20,7 +21,7 @@ import { dismissMachineModal } from './shoot.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(HERE, '../..')
-const OUT = path.join(REPO_ROOT, 'src/tests/evidence/WO-2490')
+const OUT = runEvidencePath(path.join(REPO_ROOT, '.test-scratch/src/tests/evidence/WO-2490'))
 const FRAMES = path.join(OUT, 'frames')
 const args = process.argv.slice(2)
 const PORT = Number(args.find((a) => /^\d+$/.test(a)) ?? 4790)
@@ -29,9 +30,9 @@ const PHASE = args.find((a) => /^[a-z]+$/.test(a) && a !== '--headless') ?? 'sta
 const VIEWPORT = { width: 1600, height: 900 }
 const LAUNCH_ARGS = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
 
-mkdirSync(FRAMES, { recursive: true })
+mkdirSync(runEvidencePath(FRAMES), { recursive: true })
 // delete-first: this phase's own frames (each phase writes its own, so phases run one at a time under a time cap)
-for (const f of readdirSync(FRAMES)) if (f.startsWith(`${PHASE}-`)) rmSync(path.join(FRAMES, f))
+for (const f of readdirSync(fixturePath(FRAMES))) if (f.startsWith(`${PHASE}-`)) rmSync(runEvidencePath(path.join(FRAMES, f)))
 
 const results = []
 const runLog = []
@@ -167,7 +168,7 @@ async function frame(page, tool, step) {
   await page.mouse.move(VIEWPORT.width - 10, VIEWPORT.height - 10)
   await sleep(350)
   const name = `${PHASE}-${String(++frameNo).padStart(3, '0')}-${tool.replace(/^form-/, '')}-${step}.jpg`
-  await page.screenshot({ path: path.join(FRAMES, name), type: 'jpeg', quality: 62 })
+  await page.screenshot({ path: runEvidencePath(path.join(FRAMES, name)), type: 'jpeg', quality: 62 })
   return `frames/${name}`
 }
 
@@ -678,8 +679,8 @@ await withViteCaptureServer({ port: PORT, repoRoot: REPO_ROOT, timeoutMs: 240_00
     const ctx = { page, consoleLines, log }
       try { if (PHASE === 'layout') layout = await layoutFacts(ctx); else await PHASES[PHASE](ctx) } catch (e) { log(`[phase ${PHASE}] STOPPED: ${e.stack ?? e}`) }
   } finally {
-    writeFileSync(path.join(OUT, `results-${PHASE}.json`), `${JSON.stringify({ phase: PHASE, headless: HEADLESS, viewport: VIEWPORT, layout, tools: results }, null, 2)}\n`)
-    writeFileSync(path.join(OUT, `run-log-${PHASE}.txt`), `${runLog.join('\n')}\n\n--- browser console (errors and warnings) ---\n${consoleLines.join('\n')}\n`)
+    writeFileSync(runEvidencePath(path.join(OUT, `results-${PHASE}.json`)), `${JSON.stringify({ phase: PHASE, headless: HEADLESS, viewport: VIEWPORT, layout, tools: results }, null, 2)}\n`)
+    writeFileSync(runEvidencePath(path.join(OUT, `run-log-${PHASE}.txt`)), `${runLog.join('\n')}\n\n--- browser console (errors and warnings) ---\n${consoleLines.join('\n')}\n`)
     await browser.close()
   }
 })

@@ -20,7 +20,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
 })
 
-const { NestModal } = await import('../../components/modals/NestModal')
+const { NestModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const PART_A = 'part-a'
@@ -124,7 +124,7 @@ afterEach(() => {
 })
 
 describe('UI-61 nest membership viewport selection', () => {
-  it('multi-toggles eligible parts through the shared picker and keeps the name list as a collapsed fallback', () => {
+  it('multi-toggles eligible parts through the shared picker and keeps the live name list in sync', () => {
     render(<NestModal />)
     act(() => { useCamStore.getState().openModal('new-nest') })
 
@@ -136,11 +136,11 @@ describe('UI-61 nest membership viewport selection', () => {
     expect(toggle).not.toBeNull()
     act(() => { toggle?.(PART_A) })
     expect(selectionUpdates.at(-1)).toEqual([PART_A])
-    expect(screen.getByTestId('nest-part-pick-count').textContent).toContain('1 selected')
+    expect(screen.getByTestId('nest-part-pick-banner').textContent).toContain('1 selected')
 
     act(() => { toggle?.(PART_B) })
     expect(selectionUpdates.at(-1)).toEqual([PART_A, PART_B])
-    expect(screen.getByTestId('nest-part-pick-count').textContent).toContain('2 selected')
+    expect(screen.getByTestId('nest-part-pick-banner').textContent).toContain('2 selected')
 
     act(() => { toggle?.(PART_A) })
     expect(selectionUpdates.at(-1)).toEqual([PART_B])
@@ -148,16 +148,12 @@ describe('UI-61 nest membership viewport selection', () => {
 
     expect(screen.queryByTestId('nest-part-pick-banner')).toBeNull()
     expect(pickedPart).toBeNull()
-    const fallback = screen.getByTestId('nest-part-name-fallback') as HTMLDetailsElement
-    expect(fallback.open).toBe(false)
-    expect((screen.getByTestId(`nest-part-check-${PART_A}`) as HTMLInputElement).checked).toBe(false)
-    expect((screen.getByTestId(`nest-part-check-${PART_B}`) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('nest-parts-list')).toBeTruthy()
+    expect((screen.getByTestId(`nest-part-check-${PART_A}`).querySelector('input') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByTestId(`nest-part-check-${PART_B}`).querySelector('input') as HTMLInputElement).checked).toBe(true)
 
-    const reopenedFallback = screen.getByTestId('nest-part-name-fallback') as HTMLDetailsElement
-    fireEvent.click(reopenedFallback.querySelector('summary') as HTMLElement)
-    expect(reopenedFallback.open).toBe(true)
-    fireEvent.click(screen.getByTestId(`nest-part-check-${PART_A}`))
-    expect((screen.getByTestId(`nest-part-check-${PART_A}`) as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(screen.getByTestId(`nest-part-check-${PART_A}`).querySelector('input')!)
+    expect((screen.getByTestId(`nest-part-check-${PART_A}`).querySelector('input')! as HTMLInputElement).checked).toBe(true)
   })
 
   it('the shared viewport session paints multiple part ids and preserves ordinary selection', () => {

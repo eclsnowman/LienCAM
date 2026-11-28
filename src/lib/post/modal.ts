@@ -10,6 +10,12 @@
 import { dimWord, sWord, word, type PostUnits } from './format'
 
 export interface ModalState {
+  /** Whether the endpoint equals the last written position at output precision.
+   * Only X/Y/Z: the post writes no rotary words (P1-30). */
+  samePosition(x: number, y: number, z: number, decimals: number, units: PostUnits): boolean
+  /** Keep redundant words on the next real block byte-stable, without treating
+   * a skipped block's motion or feed as written controller state. */
+  skipMove(mode: string, feed?: number): void
   /** Append the X/Y/Z words that changed since the last emission. Updates the
    *  remembered values. Dedup is on the canonical mm value; `units` controls the
    *  mm->export-unit conversion applied at formatting (ADR-0022). */
@@ -38,8 +44,20 @@ export function createModalState(): ModalState {
   let lastZ: number | null = null
   let lastF: number | null = null
   let lastS: number | null = null
+  let skippedMotion: string | null = null
+  let skippedFeed: number | null = null
 
   return {
+    skipMove(mode, feed) {
+      skippedMotion = mode
+      if (feed !== undefined) skippedFeed = feed
+    },
+    samePosition(x, y, z, decimals, units) {
+      return lastX !== null && lastY !== null && lastZ !== null
+        && dimWord('X', x, decimals, units) === dimWord('X', lastX, decimals, units)
+        && dimWord('Y', y, decimals, units) === dimWord('Y', lastY, decimals, units)
+        && dimWord('Z', z, decimals, units) === dimWord('Z', lastZ, decimals, units)
+    },
     coordWords(x, y, z, decimals, units) {
       const words: string[] = []
       if (lastX === null || x !== lastX) {
@@ -57,12 +75,16 @@ export function createModalState(): ModalState {
       return words
     },
     motionWord(mode) {
-      if (mode === lastMotion) return null
+      const redundant = skippedMotion !== null && mode !== skippedMotion
+      skippedMotion = null
+      if (mode === lastMotion && !redundant) return null
       lastMotion = mode
       return mode
     },
     feedWord(feed, decimals, units) {
-      if (lastF !== null && feed === lastF) return null
+      const redundant = skippedFeed !== null && feed !== skippedFeed
+      skippedFeed = null
+      if (lastF !== null && feed === lastF && !redundant) return null
       lastF = feed
       // Feed is mm/min canonical -> IPM via the same /25.4 scale at the seam.
       return word('F', feed / (units === 'inch' ? 25.4 : 1), decimals)
@@ -79,6 +101,8 @@ export function createModalState(): ModalState {
       lastZ = null
       lastF = null
       lastS = null
+      skippedMotion = null
+      skippedFeed = null
     },
   }
 }

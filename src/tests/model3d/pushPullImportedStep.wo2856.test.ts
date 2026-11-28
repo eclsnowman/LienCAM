@@ -261,7 +261,7 @@ describe('WO-2856 Push/Pull on an imported STEP applies', () => {
     fireEvent.change(screen.getByTestId('pushpull-delta-entry-input'), { target: { value: '-50' } })
     fireEvent.click(screen.getByTestId('pushpull-delta-entry-apply'))
     await waitFor(() => expect(screen.queryByTestId('pushpull-delta-entry')).toBeNull(), { timeout: 60_000 })
-    // one console line naming Push/Pull and that nothing changed
+    // WO-3458: one plain refusal line; history and volume below prove no change.
     let line = ''
     await waitFor(() => {
       const added = useCamStore.getState().consoleEvents.slice(consoleBefore).filter((e) => e.severity === 'warning' && /push\/pull/i.test(e.message))
@@ -269,7 +269,7 @@ describe('WO-2856 Push/Pull on an imported STEP applies', () => {
       line = added[0].message
     }, { timeout: 20_000 })
     console.log('WO-2856 refusal line:', line)
-    expect(line).toMatch(/nothing was changed|no changes were applied/i)
+    expect(line).toBe('Push/Pull could not keep the body closed at this distance. Try a smaller distance or choose another face.')
     expect(hooks().dag.featureOrder()).toEqual(before)
     expect(await volumeOf('IMP1')).toBeCloseTo(startVolume, 3)
     // and the hint bar carries the same line when the tool is armed again

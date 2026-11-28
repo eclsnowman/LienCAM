@@ -1,0 +1,308 @@
+/* WO-3299: the Sketch workspace's own layout. Colours, sizes and type come from the theme tokens
+   (src/theme/tokens.ts); the kit draws every button, field and card. */
+/* The groups' buttons sit straight in the kit RibbonGroup's three-row grid: the wrapper takes no
+   box, so the kit's grid places each button (a big one spans the three rows). */
+.ui2-sketch-group {
+  display: contents;
+}
+[data-ui2] .ui2-sketch-group > .kit-buttonwrap[data-form='big'],
+[data-ui2] .ui2-sketch-group > .ui2-sketch-split[data-big='true'],
+[data-ui2] .ui2-sketch-fold {
+  grid-row: 1 / -1;
+  align-self: center;
+}
+[data-ui2] .ui2-sketch-group > .kit-buttonwrap[data-form='big'] .kit-button,
+[data-ui2] .ui2-sketch-split[data-big='true'] > .kit-buttonwrap .kit-button[data-form='big'],
+[data-ui2] .ui2-sketch-fold .kit-button[data-form='big'] {
+  height: var(--h-big);
+}
+[data-ui2] .ui2-sketch-group > .kit-buttonwrap:not([data-form='big']),
+[data-ui2] .ui2-sketch-split:not([data-big='true']) > .kit-buttonwrap:first-child {
+  display: flex;
+}
+[data-ui2] .ui2-sketch-group > .kit-buttonwrap:not([data-form='big']) .kit-button,
+[data-ui2] .ui2-sketch-split:not([data-big='true']) > .kit-buttonwrap:first-child .kit-button {
+  flex: 1;
+}
+/* the group's tool grid as the kit draws it: the shell's fallback padding and row gap (for groups
+   of plain buttons) would push the third row out of the band */
+[data-ui2] .kit-ribbongroup-tools:has(> .ui2-sketch-group) {
+  padding: 0;
+  row-gap: 0;
+  /* a row is the kit's small height, or the 20 px touch floor after interface scale when that is
+     taller (below 100 %); three rows, or two at 75 % */
+  --ui2-sketch-row: max(var(--h-small), var(--hit, var(--min-hit)));
+  grid-template-rows: repeat(3, var(--ui2-sketch-row));
+}
+/* below 100 % the touch floor makes a row taller, so a group holds two rows (the group sets it) */
+[data-ui2] .kit-ribbongroup-tools:has(> .ui2-sketch-group[data-rows='2']) {
+  grid-template-rows: repeat(2, var(--ui2-sketch-row));
+}
+/* the caption is text, not a target: the shell's touch floor on it would squeeze the tools */
+[data-ui2] .kit-ribbongroup:has(.ui2-sketch-group) .kit-ribbongroup-caption {
+  min-height: 0;
+}
+/* the band's height follows the shell's size class (read after interface scale), not the device
+   window the kit's own short rule reads: short (captions hidden) is the short band, else the band */
+[data-ui2] [data-captions='true'] .kit-ribbongroup:has(.ui2-sketch-group) {
+  height: var(--h-band);
+}
+[data-ui2] [data-captions='false'] .kit-ribbongroup:has(.ui2-sketch-group) {
+  height: var(--h-band-short);
+}
+/* the kit's small ribbon buttons take the row's height: the shell's fallback lifts every kit
+   button to its touch height plus padding, which would push the last row out of the band */
+[data-ui2] .ui2-sketch-group .kit-button[data-form='small'] {
+  min-height: 0;
+  height: var(--ui2-sketch-row, var(--h-small));
+  min-width: var(--ui2-sketch-row, var(--h-small));
+}
+/* a split button: the face, and the menu chevron beside it (small) or on its lower corner (big) */
+.ui2-sketch-split {
+  display: inline-flex;
+  align-items: stretch;
+  position: relative;
+}
+[data-ui2] .ui2-sketch-split > .kit-buttonwrap .kit-button[data-form='icon'] {
+  width: var(--ui2-sketch-row, var(--h-small));
+  height: var(--ui2-sketch-row, var(--h-small));
+  min-width: var(--ui2-sketch-row, var(--h-small));
+  min-height: 0;
+  --kit-bd: transparent;
+  --kit-bg: transparent;
+}
+[data-ui2] .ui2-sketch-split > .kit-buttonwrap .kit-button[data-form='icon']:hover {
+  --kit-bg: var(--ctl-hover);
+}
+[data-ui2] .ui2-sketch-split > .kit-buttonwrap .kit-button[data-form='icon']::after {
+  content: '';
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  border-top: 4px solid currentColor;
+}
+.ui2-sketch-split[data-big='true'] > .kit-buttonwrap + .kit-buttonwrap {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.ui2-sketch-strip {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--sp3);
+  min-width: 0;
+  position: relative;
+}
+.ui2-sketch-strip-label {
+  color: var(--tx2);
+  font-size: var(--f-cap);
+  text-transform: var(--cap-case); letter-spacing: var(--cap-track);
+}
+.ui2-sketch-strip-profiles {
+  display: flex;
+  gap: var(--sp2);
+  min-width: 0;
+  overflow: hidden;
+}
+[data-ui2] .ui2-sketch-strip-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp2);
+  flex: none;
+  min-height: var(--hit, var(--min-hit));
+  padding: 0 var(--sp3);
+  font: inherit;
+  font-size: var(--f-body);
+  color: var(--tx);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+[data-ui2] .ui2-sketch-strip-profile:hover { background: var(--ctl-hover); }
+[data-ui2] .ui2-sketch-strip-profile[aria-pressed='true'] {
+  color: var(--acc-ink);
+  background: var(--acc-soft);
+  border-color: var(--acc);
+}
+.ui2-sketch-strip-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  color: var(--tx2);
+  font-size: var(--f-cap);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the strip carries the step words and the Sketch card Done and Cancel, so the view's own prompt bar
+   stands down in the New UI's Sketch tab */
+.ui2-shell[data-workspace='sketch'] .sketch-prompt-bar { display: none; }
+.ui2-sketch-conflict {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  z-index: 40;
+  width: min(26rem, 90vw);
+}
+/* the Browser's header tools and row actions are icon buttons at the touch floor */
+[data-ui2] .ui2-sketch-headtool,
+[data-ui2] .ui2-sketch-rowaction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--hit, var(--min-hit));
+  min-height: var(--hit, var(--min-hit));
+  padding: 0;
+  color: var(--tx2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+[data-ui2] .ui2-sketch-headtool:hover,
+[data-ui2] .ui2-sketch-rowaction:hover,
+[data-ui2] .ui2-sketch-headtool[aria-pressed='true'] { color: var(--tx); background: var(--ctl-hover); }
+.ui2-sketch-search { padding: var(--sp2) var(--sp3); }
+.ui2-sketch-tree,
+.ui2-sketch-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* a big latched button (Measure): the kit stacks its lamp above the icon and label, which pushes the
+   label out of the big button; here the lamp sits in the top-left corner */
+[data-ui2] .ui2-sketch-group .kit-button[data-form='big'][data-kind='latched'] { position: relative; }
+[data-ui2] .ui2-sketch-group .kit-button[data-form='big'][data-kind='latched'] > .kit-lamp {
+  position: absolute;
+  top: var(--sp2, 4px);
+  left: var(--sp2, 4px);
+}
+
+/* the group's caption carries its menu (the M1 picture's "Create ▾"): this caption button sits over
+   the kit's own caption, which keeps its place; it is never under the touch floor after scale */
+[data-ui2] .kit-ribbongroup:has(.ui2-sketch-caption) {
+  position: relative;
+}
+[data-ui2] .kit-ribbongroup:has(.ui2-sketch-caption) > .kit-ribbongroup-caption {
+  visibility: hidden;
+  height: var(--ui2-sketch-cap);
+  min-height: 0;
+}
+[data-ui2] .kit-ribbongroup:has(.ui2-sketch-caption) {
+  --ui2-sketch-cap: max(var(--h-cap), var(--hit, var(--min-hit)));
+}
+/* short class: the kit hides captions, so the caption takes the bottom of the tools area */
+[data-ui2] [data-captions='false'] .kit-ribbongroup-tools:has(> .ui2-sketch-group .ui2-sketch-caption) {
+  padding-bottom: var(--ui2-sketch-cap);
+}
+.ui2-sketch-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+}
+[data-ui2] .ui2-sketch-caption .kit-button {
+  height: var(--ui2-sketch-cap);
+  min-height: 0;
+  padding: 0 var(--pad-chip);
+  --kit-bd: transparent;
+  --kit-bg: transparent;
+  color: var(--tx2);
+  font-size: var(--f-cap);
+  gap: var(--sp2);
+}
+[data-ui2] .ui2-sketch-caption .kit-button:hover {
+  --kit-bg: var(--ctl-hover);
+  color: var(--tx);
+}
+[data-ui2] .ui2-sketch-caption .kit-button::after {
+  content: '';
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  border-top: 4px solid currentColor;
+}
+/* a big button never outgrows the rows it spans (two rows at 75 %) */
+[data-ui2] .ui2-sketch-group > .kit-buttonwrap[data-form='big'] .kit-button,
+[data-ui2] .ui2-sketch-split[data-big='true'] > .kit-buttonwrap .kit-button[data-form='big'] {
+  max-height: 100%;
+}
+[data-ui2] .ui2-sketch-group > .kit-buttonwrap[data-form='big'],
+[data-ui2] .ui2-sketch-group > .ui2-sketch-split[data-big='true'] {
+  max-height: 100%;
+}
+/* the Sketch card's words: the step instruction, a read-only value, the status hint; the snaps in
+   two columns as the M1 picture has them */
+.ui2-sketch-card-prompt,
+.ui2-sketch-card-hint {
+  margin: 0;
+  padding: var(--sp2) 0;
+  color: var(--tx2);
+  font-size: var(--f-cap);
+}
+.ui2-sketch-card-operands { color: var(--tx3); }
+.ui2-sketch-card-value { font-family: var(--mono); color: var(--tx); }
+.ui2-sketch-card-value[data-tone='warn'] { color: var(--warn); }
+.ui2-sketch-card-snaps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp2) var(--sp4);
+}
+
+/* a big split button sizes like Trim or Dimension beside it: its label stays whole when the rows are
+   shorter than the button (the short band, 75 %) */
+[data-ui2] .ui2-sketch-group > .ui2-sketch-split[data-big='true'],
+[data-ui2] .ui2-sketch-split[data-big='true'] > .kit-buttonwrap .kit-button[data-form='big'] {
+  max-height: none;
+}
+[data-ui2] .ui2-sketch-group > .ui2-sketch-split[data-big='true'] { align-self: start; }
+
+/* the touch floor after scale on the kit parts this workspace's Browser and card use */
+[data-ui2] .ui2-sketch-tree .kit-browserrow { min-height: var(--hit, var(--min-hit)); }
+[data-ui2] .ui2-sketch-tree .kit-browserrow-chevron {
+  width: var(--hit, var(--min-hit));
+  height: var(--hit, var(--min-hit));
+}
+[data-ui2] .ui2-sketch-card input:not([type='checkbox']) { min-height: var(--hit, var(--min-hit)); }
+/* a snap's whole row is its checkbox's target */
+[data-ui2] .ui2-sketch-card-snaps .kit-toggle-label { position: relative; min-height: max(var(--h-ctl), var(--hit, var(--min-hit))); }
+[data-ui2] .ui2-sketch-card-snaps .kit-toggle input { inset: 0; width: 100%; height: 100%; }
+[data-ui2] .ui2-sketch-card .kit-segmented { height: auto; }
+[data-ui2] .ui2-sketch-card .kit-segment { min-height: var(--hit, var(--min-hit)); }
+/* why a selected tree row is red: its sentence, on the sketch card's Selection section */
+.ui2-sketch-reason { margin: 0; color: var(--err); font-size: var(--f-cap); }
+
+/* full-size ribbon (11-01): in the short band every tool is still a full-size button; it takes
+   the tools area's height (the caption's row sits under it), so the caption never covers a label */
+[data-ui2] [data-captions='false'] .ui2-sketch-group > .kit-buttonwrap[data-form='big'],
+[data-ui2] [data-captions='false'] .ui2-sketch-group > .ui2-sketch-split[data-big='true'] {
+  align-self: stretch;
+}
+[data-ui2] [data-captions='false'] .ui2-sketch-group > .kit-buttonwrap[data-form='big'] .kit-button,
+[data-ui2] [data-captions='false'] .ui2-sketch-split[data-big='true'] > .kit-buttonwrap .kit-button[data-form='big'] {
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  gap: var(--sp1);
+  padding-top: var(--sp1);
+}
+[data-ui2] [data-captions='false'] .ui2-sketch-group .kit-button[data-form='big'] .kit-icon {
+  width: var(--ic-size-header);
+  height: var(--ic-size-header);
+}
+
+/* ICON-AUDIT-2 #1: the prompt bar's tool icon, the ribbon's kit icon at the bar's 14 px */
+.sketch-prompt-icon { display: inline-flex; flex: none; width: 14px; height: 14px; }
+.sketch-prompt-icon .kit-icon { display: block; width: 100%; height: 100%; }
+/* P10-7: the free-curves list inside the definition card */
+.ui2-sketch-free { display: flex; flex-direction: column; gap: var(--sp1); padding: var(--sp2) var(--sp3); }
+.ui2-sketch-free-head { color: var(--tx2); font-size: var(--f-cap); }
+.ui2-sketch-free-row {
+  text-align: left; min-height: var(--hit, var(--min-hit)); padding: 0 var(--sp3);
+  color: var(--tx); background: transparent; border: 0; border-radius: var(--r-sm); cursor: pointer;
+}
+.ui2-sketch-free-row:hover, .ui2-sketch-free-row[aria-pressed='true'] { background: var(--ctl-hover); }

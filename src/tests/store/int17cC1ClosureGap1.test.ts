@@ -149,7 +149,7 @@ describe('INT-17C Stage C1 CLOSURE gap 1: non-legacy Model Item content round-tr
     // Item B exists, tree-visible, alongside its own CAM row.
     const itemB = loaded.modelItems?.find((m) => m.id === itemBId)
     expect(itemB).toBeDefined()
-    expect(itemB!.name).toBe('Model Item 1')
+    expect(itemB!.name).toBe('Part 1')
     const bRows = loaded.geometry.filter((g) => g.modelItemId === itemBId)
     expect(bRows).toHaveLength(1)
     expect(bRows[0].modelBody?.ref.bodyId).toBe('bBody1')

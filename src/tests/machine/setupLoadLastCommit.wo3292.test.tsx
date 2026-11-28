@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { currentLoadFixture } from '../helpers/currentLoadFixture'
 //
 // WO-3292: the last commit after Setup Load stays under 200 ms. The slow test machine's
 // profile of WO-3125 r8 named one ~410 ms task: the read-set's full raw/ABA
@@ -18,6 +19,9 @@ const vp = vi.hoisted(() => ({ calls: [] as Array<{ name: string; task: number; 
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    // New UI preview layers and tool geometry are public viewport seams too.
+    setToolpathVisible = () => {}
+    updateToolGeometry = () => {}
     setMachinePreviewCoordinateFrame = () => {}
     renderToolpath = (moves: unknown[]) => { vp.calls.push({ name: 'renderToolpath', task: vp.task.value, moves: moves.length }) }
     setToolMarkerPosition = () => {}
@@ -65,7 +69,7 @@ class CountingChannel {
 let project: Project
 beforeEach(async () => {
   vp.calls.length = 0
-  project = JSON.parse(readFileSync('Example Projects/Full Suite.camproject', 'utf8'))
+  project = currentLoadFixture(JSON.parse(readFileSync('Example Projects/Full Suite.camproject', 'utf8')))
   useCamStore.setState(s => ({ project, toolLibrary: project.toolLibrary, machineLibrary: [project.machine],
     modelRefsVerifiedSinceLoad: true, control: { ...s.control, activeMachineId: project.machine.id, sessionMachine: null, appliedMachine: null } }))
   vi.useFakeTimers()
@@ -120,8 +124,11 @@ describe('WO-3292: the Setup Load adoption commit', () => {
     expect(machine.changed(input)).toBe(false)
     expect(machine.changed({ ...input, machine: { ...input.machine, name: input.machine.name + ' changed' } }, true)).toBe(true)
     const unscanned = preparation.observeSetupLoadInputs(input)
-    const move = project.setups[0].operations.find(op => op.toolpathMoves?.length)!.toolpathMoves![0]
-    move.x += 0.125
+    const op = project.setups[0].operations.find(op => op.toolpathMoves?.length)!
+    // WO-3126 ruling B: a stored moves list is frozen, so a raw edit is refused;
+    // a changed path is a new list.
+    expect(() => { (op.toolpathMoves![0] as { x: number }).x += 0.125 }).toThrow(TypeError)
+    op.toolpathMoves = op.toolpathMoves!.map((move, i) => i === 0 ? { ...move, x: (move as { x: number }).x + 0.125 } : move)
     expect(unscanned.changed(input, true), 'no full scan yet: the recheck is a full scan').toBe(true)
   }, 60000)
 
@@ -181,5 +188,5 @@ describe('WO-3292: the Setup Load adoption commit', () => {
     expect(drawn.length).toBeGreaterThan(0)
     expect(drawn[0].task).toBe(task)
     expect(vp.calls.some(call => call.name === 'fit' && call.task === task)).toBe(true)
-  }, 30000)
+  }, 120_000)
 })

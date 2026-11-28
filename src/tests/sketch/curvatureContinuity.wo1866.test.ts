@@ -1,3 +1,4 @@
+import { CONSTRAINTS } from '../../ui2/sketch/tools'
 // WO-1866: curvature (G2) and tangent (G1) continuity where a control-point
 // spline meets a line or an arc.
 //
@@ -22,7 +23,6 @@ import { buildBrowserModel } from '../../lib/sketch/browserModel'
 import { deleteFromSketch } from '../../lib/sketch/deleteSelection'
 import { captureSketchClipboard, instantiateSketchClipboard } from '../../lib/sketch/clipboard'
 import { linearPattern } from '../../lib/sketch/tools/patternTools'
-import { SECTIONS } from '../../components/panels/sketch/SketchToolbox'
 import { BADGE_TEXT, constraintBadgeAnchors, referencedEntityIds } from '../../lib/sketch/sketcher/sketchLayer'
 
 let wrapper: GcsWrapper
@@ -38,7 +38,7 @@ const line = (id: string, x1: number, y1: number, x2: number, y2: number): Sketc
   ({ id, kind: 'line', construction: false, start: { x: x1, y: y1 }, end: { x: x2, y: y2 } })
 
 function sketchOf(entities: SketchEntity[], constraints: SketchConstraint[], dimensions: SketchDimension[] = []): Sketch {
-  return { id: 'sk1866', layerId: 'L', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'sk1866', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints, dimensions, solveStatus: null }
 }
 
 function solve(sk: Sketch) {
@@ -317,8 +317,7 @@ describe('WO-1866 document life: planner, toolbox, browser, coincident, delete, 
       expect(plan).toEqual({ ok: true, constraints: [{ id: expect.any(String), kind,
         a: { entityId: 'sp', site: 'start' }, b: { entityId: 'arc', site: 'end' } }] })
     }
-    const ids = SECTIONS.find((s) => s.id === 'constraints')?.tools.map((t) => t.id)
-    expect(ids).toEqual(expect.arrayContaining(['continuity-g1', 'continuity-g2']))
+    expect(CONSTRAINTS.map(c => c.kind)).toEqual(expect.arrayContaining(['continuity_g1', 'continuity_g2']))
   })
 
   it('the planner says what it needs, and plans both levels between two splines (WO-1943)', () => {

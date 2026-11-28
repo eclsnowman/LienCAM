@@ -19,22 +19,16 @@
       "id": "M3-drop-sketch-restore",
       "file": "src/store/index.ts",
       "namedTest": "redo keeps interleaved project and sketch edits in lockstep",
-      "preimage": "    : {\n        project: resumedProject,\n        activeSketch: restoredSketch,\n        projectHistory: [...s.projectHistory.slice(-HISTORY_KEEP), s.project],\n        sketchHistory: [...s.sketchHistory.slice(-HISTORY_KEEP), s.activeSketch],\n        projectFuture: s.projectFuture.slice(0, -1),\n        sketchFuture: s.sketchFuture.slice(0, -1),\n        canUndo: true,\n        canRedo: s.projectFuture.length > 1,\n        workspace: restoredWorkspace,\n        activeModelItemId: restoredActiveModelItemId,\n        // WO-2853: an STL visit ends with the Model workspace; a redone STL\n        // open reopens it (round 4).\n        ...(restoredStlGeoId !== null\n          ? { modelStlGeoId: restoredStlGeoId }\n          : restoredWorkspace === 'part' ? {} : { modelStlGeoId: null }),\n        viewportRefreshTrigger: s.viewportRefreshTrigger + (projectChanged ? 1 : 0),\n      })",
-      "mutation": "    : {\n        project: resumedProject,\n        activeSketch: s.activeSketch,\n        projectHistory: [...s.projectHistory.slice(-HISTORY_KEEP), s.project],\n        sketchHistory: [...s.sketchHistory.slice(-HISTORY_KEEP), s.activeSketch],\n        projectFuture: s.projectFuture.slice(0, -1),\n        sketchFuture: s.sketchFuture.slice(0, -1),\n        canUndo: true,\n        canRedo: s.projectFuture.length > 1,\n        workspace: restoredWorkspace,\n        activeModelItemId: restoredActiveModelItemId,\n        // WO-2853: an STL visit ends with the Model workspace; a redone STL\n        // open reopens it (round 4).\n        ...(restoredStlGeoId !== null\n          ? { modelStlGeoId: restoredStlGeoId }\n          : restoredWorkspace === 'part' ? {} : { modelStlGeoId: null }),\n        viewportRefreshTrigger: s.viewportRefreshTrigger + (projectChanged ? 1 : 0),\n      })"
-    },
-    {
-      "id": "M4-drop-default-prevented-guard",
-      "file": "src/components/toolbar/TopToolbar.tsx",
-      "namedTest": "defaultPrevented redo chord is ignored while unclaimed Ctrl+Shift+Z is handled",
-      "preimage": "      if (e.defaultPrevented) return",
-      "mutation": ""
+      "preimage": "    : {\n        ...keptSketchSelection,\n        project: resumedProject,\n        activeSketch: restoredSketch,\n        projectHistory: [...s.projectHistory.slice(-HISTORY_KEEP), s.project],\n        sketchHistory: [...s.sketchHistory.slice(-HISTORY_KEEP), s.activeSketch],\n        projectFuture: s.projectFuture.slice(0, -1),\n        sketchFuture: s.sketchFuture.slice(0, -1),\n        canUndo: true,\n        canRedo: s.projectFuture.length > 1,\n        workspace: restoredWorkspace,\n        activeModelItemId: restoredActiveModelItemId,\n        // WO-2853: an STL visit ends with the Model workspace; a redone STL\n        // open reopens it (round 4).\n        ...(restoredStlGeoId !== null\n          ? { modelStlGeoId: restoredStlGeoId }\n          : restoredWorkspace === 'part' ? {} : { modelStlGeoId: null }),\n        viewportRefreshTrigger: s.viewportRefreshTrigger + (projectChanged ? 1 : 0),\n      })",
+      "mutation": "    : {\n        ...keptSketchSelection,\n        project: resumedProject,\n        activeSketch: s.activeSketch,\n        projectHistory: [...s.projectHistory.slice(-HISTORY_KEEP), s.project],\n        sketchHistory: [...s.sketchHistory.slice(-HISTORY_KEEP), s.activeSketch],\n        projectFuture: s.projectFuture.slice(0, -1),\n        sketchFuture: s.sketchFuture.slice(0, -1),\n        canUndo: true,\n        canRedo: s.projectFuture.length > 1,\n        workspace: restoredWorkspace,\n        activeModelItemId: restoredActiveModelItemId,\n        // WO-2853: an STL visit ends with the Model workspace; a redone STL\n        // open reopens it (round 4).\n        ...(restoredStlGeoId !== null\n          ? { modelStlGeoId: restoredStlGeoId }\n          : restoredWorkspace === 'part' ? {} : { modelStlGeoId: null }),\n        viewportRefreshTrigger: s.viewportRefreshTrigger + (projectChanged ? 1 : 0),\n      })"
     },
     {
       "id": "M5-construction-button-no-op",
-      "file": "src/components/panels/sketch/SketchToolbox.tsx",
-      "namedTest": "Construction selection action surfaces its entity flip in the notice",
-      "preimage": "                          onClick={toggleSketchConstruction}",
-      "mutation": "                          onClick={() => {}}"
+      "file": "src/ui2/sketch/commands.ts",
+      "namedTest": "ui2/sketch.wo3299: construction changes selected entities and preserves undo",
+      "preimage": "    run: () => sketcherTools.toggleConstruction(),",
+      "mutation": "    run: () => {},",
+      "repin": "Owner 2026-11-04 / ADR-0040: construction is a registered New UI command; the deleted Classic toolbar key handler has no mutation target."
     },
     {
       "id": "M6-static-workbench-finish-title",

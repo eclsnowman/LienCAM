@@ -22,9 +22,9 @@ import { standardViewFrame } from '../../lib/drawing/project'
 import { resolveDrawingReference, resolveLinearPlaneDimension } from '../../lib/drawing/resolve'
 import type { ProjectionScene } from '../../lib/drawing/types'
 
-const EVIDENCE_DIR = 'src/tests/evidence/WO-2750/D'
+const EVIDENCE_DIR = '.test-scratch/src/tests/evidence/WO-2750/D'
 const record: Record<string, unknown> = {}
-const BUILD = 'occt-8.0/occt-wasm-3.6.1-geo9-iges-history-stack/step-import-order-lineage-v1'
+const BUILD = 'occt-8.0/occt-wasm-3.6.1-geo9-iges-history-linear/step-import-order-lineage-v1'
 const SCOPE = { modelItemId: 'item-step', documentId: 'doc-step', lineageId: 'IMP1', importAssetId: 'asset-step-1' }
 
 let g: GeomClient

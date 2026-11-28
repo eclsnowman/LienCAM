@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 import { isMain } from '../../lib/is-main.mjs';
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -5,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { closeHomeWindow } from '../../capture/lib/harness.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const VIEWPORT = { width: 1600, height: 1000 }
@@ -65,17 +67,12 @@ export function portableSnapshot(project, tools = project.toolLibrary ?? []) {
   }
 }
 
-/**
- * Open a project file through the real Open button. Since WO-2725 Open shows
- * the "Open a project" window first; its Browse... raises the file chooser.
- * An operator who chose to open directly gets the chooser straight away.
- */
+/** Open through the production New UI File menu and its detached chooser. */
 export async function openProjectFile(page, file) {
+  await closeHomeWindow(page)
+  await page.getByTestId('ui2-home').click()
   const chooser = page.waitForEvent('filechooser')
-  await page.getByRole('button', { name: 'Open project', exact: true }).click()
-  const browse = page.locator('.project-picker-browse')
-  const windowShown = await Promise.race([chooser.then(() => false), browse.waitFor().then(() => true, () => false)])
-  if (windowShown) await browse.click()
+  await page.getByTestId('ui2-home-open').click()
   await (await chooser).setFiles(file)
 }
 
@@ -94,8 +91,8 @@ export class ExampleDriver {
   output(name) {
     const file = path.resolve(this.outDir, name)
     if (!file.startsWith(`${this.outDir}${path.sep}`)) throw new Error('Output must stay inside outDir')
-    mkdirSync(path.dirname(file), { recursive: true })
-    rmSync(file, { force: true })
+    mkdirSync(runEvidencePath(path.dirname(file)), { recursive: true })
+    rmSync(runEvidencePath(file), { force: true })
     return file
   }
 
@@ -105,7 +102,8 @@ export class ExampleDriver {
     this.page = await context.newPage()
     this.page.setDefaultTimeout(30_000)
     await this.page.goto(this.baseUrl, { waitUntil: 'domcontentloaded' })
-    await this.page.getByRole('button', { name: 'New project', exact: true }).waitFor()
+    await this.page.getByTestId('ui2-new-project').waitFor()
+    await closeHomeWindow(this.page)
     return this.page
   }
 
@@ -144,13 +142,13 @@ export class ExampleDriver {
       throw error
     } finally {
       entry.finishedAt = new Date().toISOString()
-      writeFileSync(this.output('steps.json'), `${JSON.stringify(this.steps, null, 2)}\n`)
+      writeFileSync(runEvidencePath(this.output('steps.json')), `${JSON.stringify(this.steps, null, 2)}\n`)
     }
   }
 
   async newProject() {
     const before = await this.readState()
-    return this.step('Create a new project', page => page.getByRole('button', { name: 'New project', exact: true }).click(),
+    return this.step('Create a new project', page => page.getByTestId('ui2-new-project').click(),
       state => state.project.id !== before?.project.id && state.project.setups.length === 0)
   }
 
@@ -219,7 +217,7 @@ export class ExampleDriver {
     await this.step('Save project through Save', async page => {
       const download = page.waitForEvent('download', { timeout: 120_000 })
       await page.getByRole('button', { name: 'Save project', exact: true }).click()
-      await (await download).saveAs(file)
+      await (await download).saveAs(runEvidencePath(file))
     }, state => state.project.id === before.project.id && statSync(file).size > 0)
     const saved = JSON.parse(readFileSync(file, 'utf8'))
     const expected = portableSnapshot(saved)
@@ -236,8 +234,8 @@ export class ExampleDriver {
     }, { timeoutMs: 120_000 })
     await originalPage.context().close()
     const capture = this.output('reopened.png')
-    await this.page.screenshot({ path: capture })
-    writeFileSync(this.output('round-trip.json'), `${JSON.stringify({ saved: expected, reopened: portableSnapshot((await this.readState()).project, (await this.readState()).toolLibrary) }, null, 2)}\n`)
+    await this.page.screenshot({ path: runEvidencePath(capture) })
+    writeFileSync(runEvidencePath(this.output('round-trip.json')), `${JSON.stringify({ saved: expected, reopened: portableSnapshot((await this.readState()).project, (await this.readState()).toolLibrary) }, null, 2)}\n`)
     return saved
   }
 }
@@ -247,7 +245,7 @@ export async function withExampleDriver({ outDir, repoRoot = ROOT, port = 0 }, r
   const dist = path.resolve(repoRoot, 'dist')
   if (!existsSync(path.join(dist, 'index.html'))) throw new Error('Build the app first: npm run build')
   const output = path.resolve(repoRoot, outDir)
-  mkdirSync(output, { recursive: true })
+  mkdirSync(runEvidencePath(output), { recursive: true })
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }
   const server = createServer((req, res) => {
     try {
@@ -271,7 +269,7 @@ export async function withExampleDriver({ outDir, repoRoot = ROOT, port = 0 }, r
     await driver.open()
     return await run(driver)
   } catch (error) {
-    if (driver?.page && !driver.page.isClosed()) await driver.page.screenshot({ path: driver.output('failed.png') }).catch(() => {})
+    if (driver?.page && !driver.page.isClosed()) await driver.page.screenshot({ path: runEvidencePath(driver.output('failed.png')) }).catch(() => {})
     throw error
   } finally {
     await browser?.close()
@@ -280,7 +278,7 @@ export async function withExampleDriver({ outDir, repoRoot = ROOT, port = 0 }, r
 }
 
 export async function selfCheck({ negativeControl = false } = {}) {
-  return withExampleDriver({ outDir: `src/tests/evidence/WO-2372/${negativeControl ? 'negative-control' : 'self-check'}` }, async driver => {
+  return withExampleDriver({ outDir: `.test-scratch/src/tests/evidence/WO-2372/${negativeControl ? 'negative-control' : 'self-check'}` }, async driver => {
     driver.output('self-check.camproject')
     await driver.newProject()
     await driver.setStock({ width: 100, height: 80, depth: 12 }, { expectedWidth: negativeControl ? 101 : 100 })

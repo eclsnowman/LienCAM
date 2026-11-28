@@ -13,7 +13,7 @@ import { sendProgramToControl } from '../../components/gcode/editedProgram'
 // session staging, parser, estimate and the insight component are production code.
 vi.mock('../../components/machine/ProgramPreview', async () => {
   const { typedMock } = await import('../support/typedMock')
-  return typedMock<typeof import('../../components/machine/ProgramPreview')>({ ProgramPreview: () => <div data-testid="preview" /> })
+  return typedMock<typeof import('../../components/machine/ProgramPreview')>({ ProgramPreview: (await import('../support/ProgramPreviewSlots')).ProgramPreviewSlots })
 })
 const text = 'G21 G90 G54 G94\nT1 M6\nM3 S12000\nG0 X0 Y0 Z5\nG1 Z-2 F300\nG1 X10 F600\nM30\n'
 const state = useMachineControl.getState
@@ -79,7 +79,7 @@ describe('WO-3171 production ProgramPanel routes', () => {
     act(() => loadMachineProgram('combined.nc', text))
     expect(screen.getByTestId('control-setup-notes-button').textContent).toBe('')
     expect(screen.getByTestId('control-setup-notes-button').getAttribute('aria-label')).toBe('Notes')
-    expect(screen.getByTestId('control-setup-notes-button').getAttribute('title')).toBe('Notes')
+    expect(screen.getByTestId('control-setup-notes-button').getAttribute('data-tooltip')).toBe('Notes')
     expect(body()).toContain('300 - 600 mm/min')
     expect(loadedProgramText()).toBe(text)
     expect(commands).not.toHaveBeenCalled()

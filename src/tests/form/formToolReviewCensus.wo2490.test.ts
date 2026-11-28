@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2490: the Form new-user review covers every Form rail button. The rail is read from the production hook
@@ -13,7 +14,7 @@ import { CommandHistory, FeatureDag } from '../../doc'
 import { useFormSession } from '../../components/model3d/form/useFormSession'
 import { useFormStore } from '../../form/formStore'
 
-const DIR = path.resolve(__dirname, '../evidence/WO-2490')
+const DIR = path.resolve(__dirname, '../fixtures/WO-2490')
 const VERDICTS = ['WORKS-CLEAR', 'WORKS-UNCLEAR', 'BROKEN', 'NEEDS-KNOWLEDGE']
 
 interface Verdict { verdict: string; card: string | null; saw: string; help: string }
@@ -35,8 +36,8 @@ function railTestIds(): string[] {
 
 function walked(): Map<string, Step[]> {
   const steps = new Map<string, Step[]>()
-  for (const f of readdirSync(DIR).filter((n) => /^results-[a-z]+\.json$/.test(n))) {
-    const run = JSON.parse(readFileSync(path.join(DIR, f), 'utf8')) as { tools: Array<{ tool: string; steps: Step[] }> }
+  for (const f of readdirSync(fixturePath(DIR)).filter((n) => /^results-[a-z]+\.json$/.test(n))) {
+    const run = JSON.parse(readFileSync(fixturePath(path.join(DIR, f)), 'utf8')) as { tools: Array<{ tool: string; steps: Step[] }> }
     for (const t of run.tools) steps.set(t.tool, [...(steps.get(t.tool) ?? []), ...t.steps])
   }
   return steps
@@ -56,9 +57,9 @@ describe('WO-2490 Form tool review census', () => {
   })
 
   it('every rail button has a verdict, walked frames on disk and, unless clear, a findings card', () => {
-    const verdicts = JSON.parse(readFileSync(path.join(DIR, 'verdicts.json'), 'utf8')) as { tools: Record<string, Verdict> }
+    const verdicts = JSON.parse(readFileSync(fixturePath(path.join(DIR, 'verdicts.json')), 'utf8')) as { tools: Record<string, Verdict> }
     const steps = walked()
-    const html = readFileSync(path.join(DIR, 'findings.html'), 'utf8')
+    const html = readFileSync(fixturePath(path.join(DIR, 'findings.html')), 'utf8')
     const missing: string[] = []
     for (const id of railTestIds()) {
       const v = verdicts.tools[id]

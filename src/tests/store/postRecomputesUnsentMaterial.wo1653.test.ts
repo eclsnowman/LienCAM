@@ -82,7 +82,7 @@ const POCKET_MILL = tool({ id: 'pocket-mill', name: '6 mm end mill' })
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const HEIGHTS: HeightParams = {
@@ -238,7 +238,7 @@ describe('WO-1653: an operation left out of this post/run counts exactly as disa
     expect(cutLevels(opById('op-pocket').toolpathMoves ?? [])).toEqual([-3, -6, -9, -10])
     expect(recomputed.map((r) => r.opId)).toEqual(['op-pocket'])
     expect(recomputed[0].reason).toMatch(/not part of this program/)
-    expect(consoleMessages().some((m) => m.includes('Recomputed "Pocket"') && m.includes('not part of this program'))).toBe(true)
+    expect(consoleMessages().some((m) => m.startsWith('Regenerating Pocket: ') && m.includes('not part of this program'))).toBe(true)
 
     restore()
 
@@ -287,7 +287,7 @@ describe('WO-1653: a predecessor changed since the last regenerate is recomputed
     restore() // no exclusion was staged (includedOpIds undefined) - this is a no-op
 
     expect(recomputed.map((r) => r.opId)).toEqual(['op-face', 'op-pocket'])
-    expect(consoleMessages().some((m) => m.includes('Recomputed "Pocket"') && m.includes('out of date'))).toBe(true)
+    expect(consoleMessages().some((m) => m.startsWith('Regenerating Pocket: ') && m.includes('changed'))).toBe(true)
 
     // The recompute PERSISTS - it is a real edit, not this call's own
     // exclusion, so there is nothing to put back. It reads the NEW face

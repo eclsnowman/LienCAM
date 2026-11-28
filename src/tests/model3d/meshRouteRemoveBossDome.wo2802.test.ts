@@ -43,8 +43,8 @@ const edit = await import('../../mesh/edit')
 const { analyzeAndMeasure } = await import('../../mesh/analysis')
 const { weldMesh } = await import('../../mesh/recognition/topology')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
-const EVIDENCE = resolve(process.cwd(), 'src/tests/evidence/WO-2802')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
+const EVIDENCE = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2802')
 const RECORD = process.env.WO2802_RECORD === '1'
 // WO2802_CAPTURE=1 writes the section pictures into src/tests/evidence/WO-2802/.
 const CAPTURE = process.env.WO2802_CAPTURE === '1'

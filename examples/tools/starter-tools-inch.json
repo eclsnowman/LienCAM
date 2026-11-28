@@ -94,7 +94,7 @@
     "shankDiameter": 6.35,
     "overallLength": 50.8,
     "fluteLength": 6,
-    "shoulderLength": 0,
+    "shoulderLength": 7.9375,
     "numberOfFlutes": 2,
     "cornerRadius": 0,
     "angleFromAxisDeg": 59,

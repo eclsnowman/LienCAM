@@ -39,6 +39,17 @@ const EPS_VERTICAL_NZ = 1e-9;
 export const NO_CONTACT = -Infinity;
 
 /**
+ * J1 (tray wall tops, 11-19): a ball contact whose point lies on the ball's
+ * equator -- r^2 - d^2 within this share of r^2 -- is a graze, not a contact.
+ * A row that runs exactly one radius from a wall's top edge otherwise flips
+ * between "touching" (the tip a radius below the edge) and the surface below
+ * on rounding noise, every sample. Ignoring the graze lets the ball overlap
+ * that edge by at most ~GRAZE * radius / 2 (1e-9 mm scale): nothing. Kept
+ * equal in native/drop-cutter/src/contact.rs (BALL_GRAZE_R2).
+ */
+export const BALL_GRAZE_R2 = 1e-9;
+
+/**
  * Drop a FLAT cutter (horizontal disk of radius `radius` at the tip) onto
  * one triangle. Returns the candidate tip z, or NO_CONTACT.
  *
@@ -202,25 +213,27 @@ export function dropTriangleBallCore(
 ): number {
   const r2 = radius * radius;
   let best = NO_CONTACT;
+  // A vertex at the equator (r2 - d2 <= graze) is a graze, not a contact (J1).
+  const reach2 = r2 * (1 - BALL_GRAZE_R2);
 
   // Vertex tests: the sphere rests on the vertex; center z solves
   // dist(center, v) = radius on the vertical line through (x, y).
   {
     const dxa = ax - x, dya = ay - y;
     const d2a = dxa * dxa + dya * dya;
-    if (d2a <= r2) {
+    if (d2a < reach2) {
       const z = az + Math.sqrt(r2 - d2a) - radius;
       if (z > best) best = z;
     }
     const dxb = bx - x, dyb = by - y;
     const d2b = dxb * dxb + dyb * dyb;
-    if (d2b <= r2) {
+    if (d2b < reach2) {
       const z = bz + Math.sqrt(r2 - d2b) - radius;
       if (z > best) best = z;
     }
     const dxc = cx - x, dyc = cy - y;
     const d2c = dxc * dxc + dyc * dyc;
-    if (d2c <= r2) {
+    if (d2c < reach2) {
       const z = cz + Math.sqrt(r2 - d2c) - radius;
       if (z > best) best = z;
     }
@@ -320,7 +333,7 @@ function ballEdgeRoot(
   if (!(s >= 0 && s <= 1)) return best; // endpoints belong to vertex tests
   if (dz * (g + e2 * s) < 0) return best; // spurious squaring root
   const rad2 = r2 - (w2 + 2 * g * s + e2 * s * s);
-  if (rad2 < 0) return best;
+  if (rad2 <= r2 * BALL_GRAZE_R2) return best; // J1: an equator graze is no contact
   const z = pz + s * dz + Math.sqrt(rad2) - radius;
   return z > best ? z : best;
 }

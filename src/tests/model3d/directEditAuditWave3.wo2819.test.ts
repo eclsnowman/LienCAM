@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2819: audit only. Real Model screen, real OCCT, original WO-2757 parts.
 // Fake scene runtime supplies deterministic rays; no edit calls go straight to a kernel.
@@ -80,7 +81,7 @@ const { useFormStore } = await import('../../form/formStore')
 const { useReliefStore } = await import('../../components/model3d/relief/reliefStore')
 const { resetDocumentHolder } = await import('../../doc/documentHolder')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
 const part = (name: string) => resolve(PARTS, name)
 
 type V3 = { x: number; y: number; z: number }
@@ -128,7 +129,7 @@ const canvas = () => screen.getByTestId('solids-workbench-canvas')
 
 function bytesOf(path: string): ArrayBuffer {
   fixtureInputs.add(path)
-  const b = readFileSync(path)
+  const b = readFileSync(fixturePath(path))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 
@@ -203,7 +204,7 @@ interface AuditOptions {
   onRecord?: (cell: string, outcome: Outcome) => Promise<void>
   wrapClient?: (client: ReturnType<typeof createLocalGeomService>) => ReturnType<typeof createLocalGeomService>
 }
-let audit: AuditOptions = { label: 'WO-2819', evidenceDir: 'src/tests/evidence/WO-2819' }
+let audit: AuditOptions = { label: 'WO-2819', evidenceDir: '.test-scratch/src/tests/evidence/WO-2819' }
 export function configureActionAudit(options: AuditOptions): void { audit = options }
 let mountProps: Parameters<typeof SolidsWorkbenchPage>[0]
 const fixtureInputs = new Set<string>()
@@ -1022,7 +1023,8 @@ for (const format of ['STEP', 'STL'] as const) {
   it(`${format}-NO-SOLID-PATTERN-SPLIT: inspect available imported-body routes`, async () => {
     if (format === 'STEP') await openStep(part('rib_part.step')); else await openPrismaticStl()
     const ids = [...document.querySelectorAll('button[data-testid]')].map((b) => b.getAttribute('data-testid'))
-    expect(ids.filter((id) => /workbench-(pattern|mirror|split|scale|rotate)/.test(id ?? ''))).toEqual([])
+    // WO-3244 69a54540f3 deliberately adds Model > Modify > Mirror; the other routes remain absent.
+    expect(ids.filter((id) => /workbench-(pattern|mirror|split|scale|rotate)/.test(id ?? ''))).toEqual(['workbench-mirror'])
     for (const tool of ['PATTERN', 'SPLIT']) await record(`${format}-${tool}`, { verdict: 'REFUSES', message: `No solid-body ${tool.toLowerCase()} tool on the Model rail. Sketch tools require sketch entities.`, detail: { route: 'Model rail', offered: false } })
   }, 180_000)
 }

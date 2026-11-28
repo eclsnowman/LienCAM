@@ -198,8 +198,6 @@ const MACHINING_PARAM_KEYS = [
   'threadDepth',
   'chamferWidth',
   'tipOffset',
-  'targetEngagement',
-  'maxEngagement',
   'stepDistance',
   'thetaMax',
   'climb',
@@ -295,6 +293,7 @@ function projectTool(tool: Tool): Tool {
       ? {}
       : { threadTeethCount: tool.threadTeethCount }),
     ...(tool.threadPitch === undefined ? {} : { threadPitch: tool.threadPitch }),
+    ...(tool.threadTpi === undefined ? {} : { threadTpi: tool.threadTpi }),
     ...(tool.neckTransitionAngleDeg === undefined
       ? {}
       : { neckTransitionAngleDeg: tool.neckTransitionAngleDeg }),
@@ -378,13 +377,12 @@ function projectPasses(passes: PassParams): PassParams {
 
 function projectLinking(linking: LinkingParams): LinkingParams {
   return {
+    ...(linking.leadInOutSizeMm === undefined ? {} : { leadInOutSizeMm: linking.leadInOutSizeMm }),
     entryType: linking.entryType,
     rampAngle: linking.rampAngle,
     rampLength: linking.rampLength,
     leadInRadius: linking.leadInRadius,
     leadOutRadius: linking.leadOutRadius,
-    retractType: linking.retractType,
-    transitionType: linking.transitionType,
   }
 }
 

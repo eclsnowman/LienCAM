@@ -24,10 +24,13 @@
 // Every boot here therefore sets workspace='part' BEFORE render.
 
 import * as THREE from 'three'
+import { useEffect } from 'react'
+import { installShortcutListener, type ShortcutManager } from '../../commands'
+import { withHistoryKeys } from '../../ui2/shell/undoKeys'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { expect, vi } from 'vitest'
 import { SolidsWorkbenchPage } from '../../components/model3d'
-import { TopToolbar } from '../../components/toolbar/TopToolbar'
+import { TopToolbar } from '../support/newUiSurfaces'
 import { SketchEntryModal } from '../../components/modals/SketchEntryModal'
 import { useGlobalShortcuts } from '../../hooks/useGlobalShortcuts'
 import { createFakeGeomClient } from '../model3d/fakeGeomClient'
@@ -43,6 +46,10 @@ import type { Sketch, SketchEntity } from '../../lib/sketch/types'
 /** App.tsx:117 mounts the CAM global shortcuts as a bare hook with no UI of its own. */
 function GlobalShortcutsHost(): null {
   useGlobalShortcuts()
+  // ADR-0040: AppBar no longer owns the document key listener; the shell does.
+  useEffect(() => installShortcutListener(document, withHistoryKeys({
+    bind: () => () => {}, lookup: () => undefined, handle: () => false, bindings: () => new Map(),
+  } as ShortcutManager)), [])
   return null
 }
 
@@ -332,7 +339,7 @@ const SK_P0: SketchEntity = { id: 'p0', kind: 'point', construction: false, at: 
 const SK_P1: SketchEntity = { id: 'p1', kind: 'point', construction: false, at: { x: 10, y: 0 } }
 
 function freshSketchDoc(): Sketch {
-  return { id: 's', layerId: 'l', entities: [SK_P0, SK_P1], constraints: [], dimensions: [], solveStatus: null }
+  return { id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities: [SK_P0, SK_P1], constraints: [], dimensions: [], solveStatus: null }
 }
 
 export interface RealSketcherMount {

@@ -1,3 +1,5 @@
+import { forwardEntryNotices } from '../../kernel/notices/entryReport';
+import type { RasterLinkContext } from '../../lib/cam/operationManifest';
 // cam3d integration (L6 bridge): the waterline_3d operation adapter (WO-1176).
 //
 // Mirrors parallel3dOperation.ts one-to-one: the store (browser) resolves the
@@ -77,6 +79,15 @@ export function waterlineTileNotice(
 }
 
 export interface ComputeWaterline3dArgs {
+  captureLinkStock?: boolean;
+  /** F1c board #25: cut only the passes that meet standing stock in `linking` (Steep and Shallow, Scallop). */
+  cutsRestOnly?: boolean;
+  /** With cutsRestOnly: rest no deeper than this (the op's own scallop plus tolerance) is not cut. */
+  restDepthMm?: number;
+  /** F1c (owner 11-20): no pass where no part is under the cutter centre (outside wall, through opening). */
+  overPartOnly?: boolean;
+  onDispatched?:()=>void;
+  linking?: RasterLinkContext;
   partMesh: PartMesh;
   tool: Tool;
   feedrateOverride?: FeedrateOverride;
@@ -109,6 +120,7 @@ export async function computeWaterline3dMoves(
   args: ComputeWaterline3dArgs,
 ): Promise<{
   moves: ToolpathMove[];
+  remainingStock?: RasterLinkContext['remaining'];
   computeTimeMs: number;
   /** WO-1540: what this generation substituted or left out, in plain words, for the app console. */
   notices?: string[];
@@ -176,6 +188,8 @@ export async function computeWaterline3dMoves(
     ir = await args.client.generateWaterline(
       {
         partMesh: args.partMesh,
+        captureLinkStock: args.captureLinkStock,
+        linking: args.linking,
         cutter,
         stepdown: args.params.stepdown,
         sampling,
@@ -191,8 +205,11 @@ export async function computeWaterline3dMoves(
         zSeed,
         ...(boundary !== undefined ? { boundary } : {}),
         ...(overrun.rings !== undefined ? { overrunBoundary: overrun.rings } : {}),
+        ...(args.cutsRestOnly ? { cutsRestOnly: true } : {}),
+        ...(args.restDepthMm !== undefined ? { restDepthMm: args.restDepthMm } : {}),
+        ...(args.overPartOnly ? { overPartOnly: true } : {}),
       },
-      { signal: args.signal, onProgress: args.onProgress },
+      { signal: args.signal, onProgress: args.onProgress,onDispatched:args.onDispatched },
     );
   } catch (err) {
     if (err instanceof Error && err.name === 'OclModulePoisoned') {
@@ -203,6 +220,7 @@ export async function computeWaterline3dMoves(
     throw err;
   }
   const computeTimeMs = performance.now() - t0;
+  forwardEntryNotices(ir.meta.params,onNotice);
 
   const resolvedFeeds = Object.prototype.hasOwnProperty.call(args, 'feedrateOverride')
     ? resolveFeedrates(args.tool, args.feedrateOverride)
@@ -217,6 +235,7 @@ export async function computeWaterline3dMoves(
 
   return {
     moves,
+    ...(ir.remainingStock ? { remainingStock: ir.remainingStock } : {}),
     computeTimeMs,
     ...(notices.length > 0 ? { notices } : {}),
   };

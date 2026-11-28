@@ -1,38 +1,315 @@
-/* WO-3303: the Machine window and pill. Token custom properties only (spec 3). */
+/* WO-3303, WO-3321: the Machine window and pill (M1 w2-machine, w3-machine-area). Token custom
+   properties only (spec 3). */
 .ui2-machine-pill { position: relative; display: inline-flex; align-items: center; gap: 6px; }
-.ui2-machine-choice { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 340px; max-width: 90vw; }
+.ui2-machine-choice { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 340px; max-width: calc(100vw - 16px); }
 .ui2-machine-choices { display: flex; flex-direction: column; gap: 6px; }
-.ui2-machine-note { color: var(--tx3); margin: 0 0 8px; }
-.ui2-machine-window { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.ui2-machine-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
-.ui2-machine-fact { margin: 0 0 4px; font-family: var(--mono); }
-.ui2-machine-library-split { display: flex; flex-direction: column; gap: 12px; }
-.ui2-machine-list { display: flex; flex-direction: column; }
-.ui2-machine-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.ui2-machine-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.ui2-machine-bar-spacer { flex: 1; }
+.ui2-machine-note { color: var(--tx3); margin: 0 0 var(--sp3); font-size: var(--f-cap); }
+.ui2-machine-warn { color: var(--warn); margin: 0 0 var(--sp3); font-size: var(--f-cap); }
+
+/* P5-3 (owner 11-24): the Machine window is a desk window, so it reads at the desk tier (UI-DESIGN-RULES
+   section 3), never the Control tier. The hosted editors and areas below were written against the
+   Control-tier tokens; a tier changes by re-pointing a token at another token, so here --fc-* point at the
+   desk sizes (title 14, body 12, label/meta 11). Control's own Machine tab keeps its readable tier. */
+.ui2-machine-window, [data-testid='vfd-library-window'] { --fc-title: var(--f-title); --fc-body: var(--f-body); --fc-label: var(--f-cap); }
+
+/* ---- the window's header strip and its left pane */
+.ui2-machine-state .kit-pill { gap: var(--sp3); }
+.ui2-machine-state .kit-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--tx3); }
+.ui2-machine-state[data-state='ready'] .kit-pill::before { background: var(--ok); }
+.ui2-machine-state:is([data-state='not-homed'], [data-state='held']) .kit-pill::before { background: var(--warn); }
+.ui2-machine-state:is([data-state='alarm'], [data-state='stopped']) .kit-pill::before { background: var(--err); }
+.ui2-machine-navactions { display: inline-flex; align-items: center; gap: var(--sp1); margin-left: auto; }
+.ui2-machine-navactions .kit-icon:is([data-icon='plus'], [data-icon='more']) { position: relative; display: inline-block; width: 14px; height: 14px; color: var(--tx2); background: transparent; opacity: 1; border-radius: 0; }
+.ui2-machine-navactions .kit-icon[data-icon='plus']::before, .ui2-machine-navactions .kit-icon[data-icon='plus']::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 1.5px; background: currentColor; transform: translate(-50%, -50%); }
+.ui2-machine-navactions .kit-icon[data-icon='plus']::after { transform: translate(-50%, -50%) rotate(90deg); }
+.ui2-machine-navactions .kit-icon[data-icon='more']::before { content: '\22EF'; position: absolute; inset: 0; display: grid; place-items: center; font: 600 var(--f-title)/1 var(--sans); }
+.ui2-machine-menuwrap { position: relative; display: inline-flex; }
+.kit-ctxmenu.ui2-machine-menu { min-width: var(--w-menu); padding: var(--sp2); }
+.ui2-machine-menu button, .ui2-machine-axiscard .kit-card-menu button { min-height: var(--h-row); padding: 0 var(--sp4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--tx); font: var(--f-body)/1 var(--sans); text-align: left; white-space: nowrap; cursor: pointer; }
+.ui2-machine-menu button:hover, .ui2-machine-axiscard .kit-card-menu button:hover { background: var(--ctl-hover); }
+
+/* ---- the page region: panes side by side */
+.ui2-machine-window { display: flex; flex: 1; min-width: 0; min-height: 0; gap: var(--sp4); }
+.ui2-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-lg); overflow: hidden; color: var(--tx); font: var(--f-body)/1.4 var(--sans); }
+.ui2-pane-head { display: flex; align-items: center; gap: var(--sp4); flex: none; min-height: var(--h-head); padding: 0 var(--sp4) 0 var(--sp5); background: var(--head); border-bottom: 1px solid var(--b2); }
+.ui2-pane-title { flex: none; font: 600 var(--f-title)/1 var(--sans); white-space: nowrap; }
+/* adaptive: the caption takes what the head leaves and wraps to a second line when that is short
+   (a 1024 window, a long language), never clipped; the head grows with it */
+.ui2-pane-caption { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; color: var(--tx3); font-size: var(--f-cap); line-height: 1.3; padding-block: var(--sp2); }
+.ui2-pane-end { display: inline-flex; align-items: center; gap: var(--sp3); margin-left: auto; flex: none; }
+.ui2-pane-body { flex: 1; min-height: 0; overflow: auto; }
+.ui2-machine-actions { display: inline-flex; align-items: center; gap: var(--sp3); }
+
+/* ---- Overview tiles: three to a row, a row shares one height */
+.ui2-machine-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--sp5); padding: var(--sp5); }
+/* Owner 2026-11-10: the window takes the size of what it holds. The overview's six areas ask for
+   three tiles a row (two rows), and wrap to what the window's maximum leaves. */
+.ui2-machine-tiles { contain: inline-size; contain-intrinsic-inline-size: calc(3 * 300px + 4 * var(--sp5)); }
+.ui2-machine-tile { display: flex; flex-direction: column; gap: var(--sp3); min-width: 0; min-height: 150px; padding: var(--sp5); background: var(--head); border: 1px solid var(--b1); border-radius: var(--r-lg); }
+.ui2-machine-tile-head { display: flex; align-items: center; gap: var(--sp4); }
+.ui2-machine-tile-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--f-title)/1.2 var(--sans); }
+.ui2-machine-tile-caption { margin: 0; color: var(--tx3); font-size: var(--f-cap); line-height: 1.35; }
+.ui2-machine-tile-art { display: flex; padding-left: var(--sp7); }
+.ui2-machine-tile-art .ui2-gantry { width: 120px; height: 80px; }
+.ui2-machine-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--sp5); margin: 0; font-size: var(--f-cap); }
+.ui2-machine-fact { display: contents; }
+.ui2-machine-fact dt { color: var(--tx2); }
+.ui2-machine-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); color: var(--tx); }
+.ui2-machine-tile-go { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--sp3); margin-top: auto; min-height: var(--min-hit); padding: 0; border: 0; background: transparent; color: var(--acc-ink); font: 600 var(--f-cap)/1 var(--sans); cursor: pointer; }
+.ui2-machine-tile-go::after { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
+.ui2-machine-tile-go:hover { text-decoration: underline; }
+.ui2-machine-tile-go:focus-visible, .ui2-axis-pick:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+.ui2-machine-overview .ui2-pane-body > :not(.ui2-machine-tiles) { margin: 0 var(--sp5) var(--sp5); }
+
+/* ---- the Machine page: drawing, axis table, whole-machine facts; the Axis card on the right */
+.ui2-machine-definition { display: flex; flex-direction: column; gap: var(--sp5); min-width: 0; padding: var(--sp5); }
+.ui2-machine-center .ui2-machine-definition { gap: var(--sp4); }
+.ui2-machine-drawing { display: flex; justify-content: center; }
+.ui2-gantry { display: block; max-width: 100%; }
+.ui2-machine-drawing .ui2-gantry { width: 460px; height: 300px; }
+.ui2-gantry-dims { font-family: var(--mono); fill: var(--acc-ink); }
+.ui2-axis-table { width: 100%; border-collapse: collapse; font-size: var(--f-cap); }
+.ui2-axis-table th { text-align: left; padding: var(--sp3) var(--sp4); border-bottom: 1px solid var(--b2); color: var(--tx3); font: 600 var(--f-micro)/1.2 var(--sans); white-space: nowrap; text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-axis-table td { height: 30px; padding: 0 var(--sp4); border-bottom: 1px solid var(--b3); white-space: nowrap; }
+.ui2-axis-table tbody tr { cursor: pointer; }
+.ui2-axis-table tbody tr:hover { background: var(--ctl-hover); }
+.ui2-axis-table tbody tr[aria-selected='true'] { background: var(--acc-soft); }
+.ui2-axis-table tbody tr:not([data-axis-enabled]) td { color: var(--tx3); }
+.ui2-axis-pick { min-width: var(--min-hit); min-height: var(--min-hit); padding: 0; border: 0; background: transparent; color: inherit; font: 700 var(--f-cap)/1 var(--sans); text-align: left; cursor: pointer; }
+.ui2-axis-off { margin-left: var(--sp3); color: var(--tx3); font-size: var(--f-micro); }
+.ui2-axis-mono { font-family: var(--mono); }
+.ui2-axis-tag { margin-left: var(--sp4); }
+.ui2-axis-tag .kit-pill { font-family: var(--mono); font-size: var(--f-micro); }
+.ui2-machine-axiscard { display: flex; flex: none; width: 340px; min-height: 0; }
+.ui2-machine-axiscard > .kit-card { flex: 1; border-radius: var(--r-lg); overflow: hidden; }
+.ui2-machine-axiscard .kit-card-header { border-radius: 0; }
+.ui2-machine-axiscard .kit-card-body { display: block; padding: 0; }
+.ui2-machine-axiscard .kit-section-body { padding: var(--sp2) var(--sp4) var(--sp4); display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-axis-pins { display: flex; flex-wrap: wrap; gap: var(--sp4); }
+.ui2-machine-props { display: flex; flex-direction: column; gap: var(--sp3); max-width: 420px; }
+.ui2-machine-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp4); }
+.ui2-machine-bar > [data-testid='machine-def-search'] { flex: 0 1 280px; min-width: 120px; }
+.ui2-machine-absent { margin-top: var(--sp3); }
 .ui2-machine-fixing { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.ui2-machine-fixing li { display: flex; align-items: center; gap: 8px; }
-.ui2-machine-fixing-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.ui2-machine-fixing-here { border-left: 3px solid var(--warn); padding-left: 8px; }
+.ui2-machine-fixing li { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.ui2-machine-fixing-here { border-left: 3px solid var(--warn); padding-left: 8px; font-size: var(--f-cap); }
 .ui2-machine-table { width: 100%; border-collapse: collapse; }
 .ui2-machine-table th, .ui2-machine-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--b2); }
 .ui2-machine-undefined { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.ui2-gantry { width: 100%; max-height: 240px; }
-.ui2-gantry-bed { fill: var(--panel); stroke: var(--b1); }
-.ui2-gantry-rail, .ui2-gantry-leg, .ui2-gantry-beam { fill: none; stroke: var(--acc); stroke-width: 2; }
-.ui2-gantry-block { fill: var(--acc); }
-.ui2-gantry-spindle { fill: var(--app); stroke: var(--b1); }
-.ui2-gantry-home { fill: var(--err); }
+.ui2-machine-area { display: flex; flex-direction: column; gap: var(--sp4); min-width: 0; }
 
-.ui2-machine-facts { display: flex; flex-direction: column; gap: 2px; }
-.ui2-machine-fact { overflow-wrap: anywhere; font-size: var(--f-cap); }
-.ui2-machine-bar > [data-testid='machine-def-kind'], .ui2-machine-bar > [data-testid='machine-def-controller'], .ui2-machine-bar > [data-testid='machine-def-search'] { flex: 0 1 220px; min-width: 120px; }
-.ui2-gantry { min-height: 120px; }
-.ui2-machine-window .kit-card-body { display: flex; flex-direction: column; gap: var(--sp3); }
-.ui2-machine-window .kit-card .kit-card-body { padding: var(--sp4) var(--sp5); }
 /* spec 5.1 rule 4 at every interface scale: the minimum hit target in this window's own pixels (the
    shell zooms its windows by --ui2-scale); the hosted editors' buttons and fields meet it too, and
    keep the taller of their own height and that minimum */
 .ui2-machine-window { --machine-hit: calc(var(--min-hit) / var(--ui2-scale, 1)); }
 .ui2-machine-window :is(button, select, input:not([type='hidden']), textarea, [role='tab'], a[href]) { min-height: max(var(--h-ctl, 0px), var(--machine-hit)); }
+.ui2-machine-window .ui2-machine-tile-go, .ui2-machine-window .ui2-axis-pick { min-height: var(--machine-hit); }
+.ui2-machine-window .ui2-axis-pick { min-width: var(--machine-hit); }
+/* a toggle's whole label is its hit target: the (invisible) box input covers it */
+.ui2-machine-window .kit-toggle-label { position: relative; min-height: max(var(--h-ctl), var(--machine-hit)); }
+/* a segmented row grows round its hit-sized segments instead of letting them overflow its frame */
+.ui2-machine-window :is(.kit-segmented, .kit-segments) { height: auto; }
+.ui2-machine-window .kit-toggle input { inset: 0; width: 100%; height: 100%; }
+.ui2-machine-axiscard .kit-segmented { flex: 1; }
+.ui2-machine-axiscard .kit-segmented .kit-segments { display: flex; flex: 1; }
+.ui2-machine-axiscard .kit-segmented .kit-segments > * { flex: 1; }
+/* today's pin fields inside the Axis card: their polarity boxes meet the hit floor too */
+.ui2-machine-window .ui2-machine-axiscard input[type='checkbox'] { min-width: var(--machine-hit); }
+/* WO-3353: the "No safe Z" warning (Machine tile, Post card) and its Set it editor. */
+.ui2-safe-z { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp2) var(--sp3); border: 1px solid var(--warn); border-radius: 6px; font-size: var(--f-cap); }
+.ui2-safe-z-text { margin: 0; color: var(--tx2); }
+.ui2-safe-z-text strong { color: var(--warn); }
+.ui2-safe-z > button { align-self: flex-start; }
+.ui2-safe-z-edit { display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-safe-z-field { display: flex; align-items: center; gap: var(--sp2); color: var(--tx2); }
+.ui2-safe-z-why { margin: 0; color: var(--tx3); }
+.ui2-safe-z-actions { display: flex; gap: var(--sp2); }
+
+/* proximity rule (11-03): a built-in command's field stops at a readable width, so its 'default'
+   tag and Reset sit beside the command instead of at the far right of a wide window */
+[data-ui2] .control-actions-row:not(.control-actions-custom-row):not(.control-park-row) { grid-template-columns: 130px minmax(0, 40rem) 70px; }
+
+/* ---- WO-3390: the definition areas built from the kit. These areas also show on Control at the
+   machine, so they read at the Control tier (spec 3.1: body 14, labels 13) and never smaller than the
+   classic areas did; rows keep the kit's capped width, so a value sits beside its label. */
+.ui2-machine-areabody { --w-label-max: 148px; display: flex; flex-direction: column; gap: var(--sp4); max-width: 760px; font-size: var(--fc-body); }
+.ui2-machine-areabody .kit-proprow-label { color: var(--tx); font-size: var(--f-body); }
+/* the kit caption's small caps drew the lowercase letters about 10 px tall, under the classic areas'
+   13 px uppercase heads; at the machine a section head reads at the Control tier's title size */
+.ui2-machine-areabody .kit-section-summary { color: var(--tx2); }
+.ui2-machine-rows { display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-machine-prose { max-width: 72ch; margin: 0 0 var(--sp2); color: var(--tx2); font-size: var(--fc-body); line-height: 1.45; }
+/* the drive picker is the classic select (it queues the drive change against the bridge); here it
+   sits in the kit select's frame and takes its type */
+.ui2-machine-legacy-select { max-width: 280px; }
+[data-ui2] .ui2-machine-legacy-select select.mform-select { width: 100%; height: 100%; padding: 0 var(--sp6) 0 0; border: 0; border-radius: 0; background: transparent; color: var(--tx); font: var(--f-body) / 1.2 var(--sans); appearance: none; cursor: pointer; }
+/* The VFD editor keeps its existing controls/commit handlers in the same label/field columns. */
+.ui2-machine-vfd-fields input.mform-input:not([data-vfd-compact]),
+.ui2-machine-vfd-fields select.mform-select { width: 280px !important; }
+.ui2-machine-vfd-fields [data-follows] { min-width: 0; }
+.ui2-machine-vfd-fields [data-follows] > span { flex-wrap: wrap; max-width: 100%; }
+.ui2-machine-vfd-fields .kit-proprow-label { white-space: normal; overflow-wrap: anywhere; }
+.ui2-machine-vfd-fields > div { margin-top: 0 !important; }
+.ui2-machine-legacy { font-size: var(--fc-body); }
+.ui2-machine-prose-warn { color: var(--warn); }
+.ui2-machine-muted { color: var(--tx2); font-size: var(--fc-body); }
+/* the kit pin field: port, pin and polarity, each with its caption, side by side */
+.ui2-machine-pin { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp3) var(--sp5); }
+.ui2-machine-pin-part { display: inline-flex; align-items: center; gap: var(--sp3); }
+.ui2-machine-pin-cap { color: var(--tx2); font-size: var(--fc-label); }
+.ui2-machine-pin .kit-number { width: 72px; }
+.ui2-machine-pin[data-compact] { flex-wrap: nowrap; gap: var(--sp2); }
+.ui2-machine-pin[data-compact] .kit-number { width: 76px; }
+/* adaptive: the outputs table keeps its columns while the section has room for them; narrower
+   (measured on the section, not the screen) each row becomes a wrapping form row with every
+   field's column name above it, so On delay and Remove never fall out of sight */
+.ui2-machine-legacy-outputs { container-type: inline-size; }
+/* the outputs page may use the pane's width for the table (its rows keep the kit's capped width) */
+.ui2-machine-areabody[data-testid='machine-def-area-outputs'] { max-width: 1200px; }
+@container (max-width: 860px) {
+  .ui2-machine-legacy-outputs table, .ui2-machine-legacy-outputs tbody { display: block; }
+  .ui2-machine-legacy-outputs thead { display: none; }
+  .ui2-machine-legacy-outputs tbody tr { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp3) var(--sp4); padding: var(--sp3) 0; border-bottom: 1px solid var(--b1); }
+  .ui2-machine-legacy-outputs tbody td { display: flex; flex-direction: column; gap: var(--sp1); padding: 0; border: 0; }
+  .ui2-machine-legacy-outputs tbody td[data-label]::before { content: attr(data-label); color: var(--tx2); font: 600 var(--fc-label) var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+}
+/* an empty number reads as "not set" in the hint style, not as a value */
+.ui2-machine-areabody .kit-number input::placeholder { color: var(--tx3); font-family: var(--sans); font-style: italic; }
+/* a section's help sits right after its caption and summary (proximity rule), not at the far edge */
+.ui2-machine-areabody .kit-section-head > .kit-section-header { flex: 0 1 auto; width: auto; }
+.ui2-machine-legacy-outputs td .kit-select { width: 120px; }
+.ui2-machine-pin-wrap { display: inline-flex; flex-direction: row; align-items: center; gap: var(--sp2); }
+.ui2-machine-pin-problem { margin: 0; }
+[data-ui2] .ui2-machine-pin[data-pin-problem] .kit-number { border-color: var(--err); }
+/* the outputs list is the classic table (its code-conflict, shared-switch and CAM-role rules) in
+   the kit's table look; its own section bar is the kit section's caption above it. The classic
+   bar is inline-styled, so only !important can fold it. Its long note is the section's help; the
+   page keeps one line. Pin and CAM role are kit parts (OutputRowParts). */
+.ui2-machine-legacy-outputs :is([data-testid='machine-def-panel-head-outputs'], [data-testid='machine-def-panel-outputs-boundary']) { display: none !important; }
+.ui2-machine-legacy-outputs [data-testid='machine-def-panel-outputs-none'] { max-width: 72ch; color: var(--tx2) !important; font-size: var(--fc-body) !important; line-height: 1.45; }
+.ui2-machine-legacy-outputs table { border-collapse: collapse; font-size: var(--fc-body); }
+.ui2-machine-legacy-outputs th { padding: var(--sp2) var(--sp3); color: var(--tx2); font: 600 var(--fc-label) var(--sans); text-align: left; border-bottom: 1px solid var(--b2); }
+.ui2-machine-legacy-outputs td { padding: var(--sp2) var(--sp3); border-bottom: 1px solid var(--b1); vertical-align: middle; }
+:is(.ui2-machine-legacy-outputs, .ui2-machine-legacy-setup, .ui2-machine-legacy-trajectory) :is(input.mform-input, select.mform-select) { height: var(--h-ctl); padding: 0 var(--sp3); border: 1px solid var(--ctl-bd); border-radius: var(--r-md); background: var(--ctl); color: var(--tx); font: var(--fc-body) var(--sans); }
+:is(.ui2-machine-legacy-outputs, .ui2-machine-legacy-setup, .ui2-machine-legacy-trajectory) input.mform-input-mono { font-family: var(--mono); }
+:is(.ui2-machine-legacy-outputs, .ui2-machine-legacy-setup, .ui2-machine-legacy-trajectory) .control-chip-btn { height: calc(var(--h-ctl) + var(--sp1)); padding: 0 var(--pad-ctl); border: 1px solid var(--ctl-bd); border-radius: var(--r-md); background: var(--ctl); color: var(--tx); font: 500 var(--fc-body) / 1 var(--sans); cursor: pointer; }
+:is(.ui2-machine-legacy-outputs, .ui2-machine-legacy-setup, .ui2-machine-legacy-trajectory) .control-chip-btn:hover { background: var(--ctl-hover); }
+/* Controller: this computer's link editor is the classic one (inline-styled, so !important) inside
+   the kit section "This computer"; its own box and title fold into the section */
+.ui2-machine-legacy-setup [data-testid='machine-controller-setup'] { padding: 0 !important; margin: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; }
+.ui2-machine-legacy-setup div:has(> [data-testid='machine-controller-setup-title']) { display: none !important; }
+.ui2-machine-legacy-trajectory { display: flex; flex-direction: column; gap: var(--sp2); font-size: var(--fc-body); }
+/* a built-in command: its code box, then "default" or Reset beside it */
+.ui2-machine-command { display: flex; align-items: flex-start; gap: var(--sp4); width: 100%; }
+.ui2-machine-command-field { display: flex; flex-direction: row; align-items: center; gap: var(--sp2); flex: 1 1 auto; min-width: 0; max-width: 360px; }
+/* P11-15: a command that cannot be read is a sign after its box, on the same line */
+.ui2-machine-command-field > .ui2-machine-code { flex: 1 1 auto; min-width: 0; }
+.ui2-machine-command > .ui2-machine-muted, .ui2-machine-command > .kit-buttonwrap { align-self: center; }
+.ui2-machine-code { box-sizing: border-box; width: 100%; height: var(--h-ctl); min-height: var(--h-ctl); padding: var(--sp2) var(--sp4); resize: vertical; border: 1px solid var(--ctl-bd); border-radius: var(--r-md); background: var(--ctl); color: var(--tx); font: var(--fc-body) / 1.4 var(--mono); }
+.ui2-machine-code:hover { background: var(--ctl-hover); }
+.ui2-machine-code:focus { outline: 0; border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc-soft); }
+.ui2-machine-code[aria-invalid='true'] { border-color: var(--err); }
+/* the area never grows past its pane: a wide table scrolls inside its own section */
+.ui2-machine-areabody, .ui2-machine-areabody :is(.kit-section, .kit-section-body) { min-width: 0; max-width: 100%; }
+.kit-window-split:has(.ui2-machine-window) { min-width: 0; }
+
+/* P5-8, owner card 2026-11-26: fit logical columns, with fields/window sized by their content. */
+.ui2-machine-definition[data-page='controller'] .kit-proprow { grid-template-columns: minmax(var(--w-label), 112px) minmax(0, 1fr); }
+.ui2-controller-columns { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); gap: var(--sp5); width: fit-content; max-width: 100%; }
+.ui2-controller-column { display: flex; flex-direction: column; gap: var(--sp4); min-width: 0; max-width: 52ch; }
+.ui2-controller-column .kit-proprow-label { white-space: normal; overflow: visible; text-overflow: clip; }
+.ui2-controller-column .kit-section-head { align-items: flex-start; }
+.ui2-controller-column .kit-section-header { flex-wrap: wrap; }
+.ui2-controller-column .ui2-machine-command-field { flex: 0 1 auto; width: auto; }
+.ui2-controller-column .ui2-machine-code { field-sizing: content; width: auto; height: auto; min-width: 10ch; max-width: 100%; line-height: 1.3; }
+.ui2-controller-column .kit-select, .ui2-machine-props .kit-select { width: auto; max-width: 100%; }
+.ui2-controller-column .ui2-machine-legacy-setup > div > div { min-width: 0; }
+.ui2-controller-column .ui2-machine-legacy-setup [data-testid='machine-controller-setup'] > div { flex-wrap: wrap !important; }
+.ui2-controller-column .ui2-machine-legacy-setup [data-testid='machine-controller-setup'] > div > div { min-width: 0 !important; max-width: 100%; }
+.ui2-machine-stored-number { display: inline-grid !important; grid-template-columns: minmax(6ch, max-content) max-content; width: fit-content !important; max-width: 100%; }
+.ui2-machine-stored-number .kit-unit { white-space: nowrap; }
+[data-ui2] .ui2-machine-stored-number input.mform-input { field-sizing: content; width: auto !important; min-width: 6ch; max-width: 100%; padding: 0; border: 0; background: transparent; height: 100%; }
+.ui2-machine-stored-number:has(input[aria-invalid='true']) { border-color: var(--err); }
+.ui2-machine-allsettings .ui2-machine-stored-number [data-setting-unit] { font-size: var(--f-cap) !important; color: var(--tx3) !important; }
+.ui2-machine-allsettings input.mform-input { field-sizing: content; width: auto !important; min-width: 6ch; max-width: 100%; }
+@media (max-width: 1100px) {
+  .ui2-controller-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- WO-3390 All settings: the classic table (one writer per fact) in a .ui2-machine-legacy block,
+   dressed in the kit's look at the Control tier. Its windowed list fills the pane's measured height
+   (flex to the pane's bottom, never smaller than 240 px) instead of a fixed 480 px, so a 3840 screen
+   shows more rows and a 1024 x 600 one still scrolls inside the pane. The !important lines override
+   the classic component's own inline sizes; the classic page is untouched. */
+.ui2-machine-definition[data-page='allSettings'] { box-sizing: border-box; min-height: 100%; }
+.ui2-machine-definition[data-page='allSettings'] > .ui2-machine-area { flex: 1 1 0; min-height: 0; }
+.ui2-machine-allsettings { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; font-size: var(--fc-body); color: var(--tx); container-type: inline-size; }
+.ui2-machine-allsettings > [data-testid='machine-def-all-settings'] { flex: 1 1 0; min-height: 0; }
+.ui2-machine-allsettings > [data-testid='machine-def-all-settings'] > div:last-child { display: flex; flex-direction: column; flex: 1 1 0; min-height: 240px; }
+.ui2-machine-allsettings [data-testid='machine-def-all-settings-viewport'] { flex: 1 1 0; height: auto !important; min-height: 240px; }
+/* the filter bar: label, then its control; the count sits beside the filters (proximity rule) */
+.ui2-machine-allsettings > [data-testid='machine-def-all-settings'] > div:first-child { gap: var(--sp3) var(--sp5) !important; margin-bottom: var(--sp4) !important; }
+.ui2-machine-allsettings .mform-label { min-width: 0; flex: 0 0 auto; font-size: var(--fc-label); color: var(--tx2); }
+[data-ui2] .ui2-machine-allsettings select.mform-select { box-sizing: border-box; width: auto; max-width: 280px; flex: 0 0 auto; min-width: 11em; height: var(--h-ctl); padding: 0 var(--sp4); background-color: var(--ctl); border: 1px solid var(--ctl-bd); border-radius: var(--r-md); color: var(--tx); font: var(--fc-body) / 1.2 var(--sans); }
+[data-ui2] .ui2-machine-allsettings input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--acc); }
+.ui2-machine-allsettings [data-testid='machine-def-all-settings-count'] { margin-left: 0 !important; font-size: var(--fc-label) !important; color: var(--tx2) !important; }
+/* the table: Control-tier type, strong contrast (names in the text colour, meanings one step down) */
+.ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] th { font-size: var(--fc-label); color: var(--tx2); }
+.ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] td { font-size: var(--fc-body); color: var(--tx); }
+.ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] td > div,
+.ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] td[data-tooltip] { font-size: var(--fc-label) !important; color: var(--tx2) !important; }
+[data-ui2] .ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] input.mform-input:not(:where(.ui2-machine-stored-number *)) { box-sizing: border-box; height: var(--h-ctl); padding: 0 var(--sp3); background: var(--ctl); border: 1px solid var(--ctl-bd); border-radius: var(--r-md); color: var(--tx); font: var(--fc-body) / 1.2 var(--mono); }
+/* sized from the measured width: under 960 px the five columns share it (the classic fixed widths
+   left "What it does" a few pixels at 1024 x 600) */
+@container (max-width: 960px) {
+  .ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] th:nth-child(1) { width: 14% !important; }
+  .ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] th:nth-child(2) { width: 26% !important; }
+  .ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] th:nth-child(3) { width: 22% !important; }
+  .ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] th:nth-child(4) { width: 12% !important; }
+}
+/* over 1400 px the setting names get room to sit on one line */
+@container (min-width: 1400px) {
+  .ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] th:nth-child(2) { width: 380px !important; }
+  .ui2-machine-allsettings [data-testid='machine-def-all-settings-table'] th:nth-child(3) { width: 240px !important; }
+}
+/* the capabilities section under the table: the same readable caption as the area sections */
+/* the GRBL settings table fits its pane: the Name column takes what the fixed columns leave (the
+   classic table's inline 720 px floor and 260 px Name column would push Readback state out of a
+   1024 window), and a long heading wraps rather than clips */
+.ui2-machine-window [data-testid='machine-def-grbl-table'] { min-width: 0 !important; }
+.ui2-machine-window [data-testid='machine-def-grbl-table'] thead th:nth-child(2) { width: auto !important; }
+.ui2-machine-window [data-testid='machine-def-grbl-table'] thead th:first-child { width: 6em !important; }
+.ui2-machine-window [data-testid='machine-def-grbl-table'] thead th { white-space: normal; }
+/* WO-1817 probe calibration (Probing area): the state reads at machine distance, body size in the
+   text colour; the warning colour only when no tip diameter is recorded */
+.ui2-machine-calib { display: flex; flex-direction: column; gap: var(--sp2); max-width: 72ch; }
+.ui2-machine-calib p { margin: 0; font-size: var(--fc-body); line-height: 1.45; }
+.ui2-machine-calib-fact { color: var(--tx2); }
+.ui2-machine-calib:empty { display: none; }
+.ui2-machine-calib-status { display: inline-flex; align-items: center; gap: var(--sp2); color: var(--tx2); font-size: var(--fc-body); white-space: nowrap; }
+
+/* The separate library window fits its rows and actions, with the same selection treatment as Tools. */
+.ui2-vfd-advanced { margin-top: var(--sp4); }
+[data-testid='vfd-library-window'] .kit-window-page { border: 0; }
+.ui2-vfd-library-body { padding: var(--sp3); }
+.ui2-vfd-library-body .kit-proprow { --w-label-max: 120px; }
+.ui2-vfd-library-body .ui2-vfd-actions { display: flex; flex-wrap: wrap; gap: var(--sp3); }
+.ui2-vfd-library-list { width: 100%; border: 1px solid var(--b1); border-radius: var(--r-md); overflow: hidden; }
+.ui2-vfd-library-row { position: relative; display: flex; align-items: center; gap: var(--sp4); width: 100%; min-height: 38px; padding: var(--sp2) var(--sp4); border: 0; border-bottom: 1px solid var(--b3); background: transparent; color: var(--tx); font: var(--fc-body)/1.25 var(--sans); text-align: left; cursor: pointer; }
+.ui2-vfd-library-row:last-child { border-bottom: 0; }
+.ui2-vfd-library-row:hover { background: var(--ctl-hover); }
+.ui2-vfd-library-row[data-selected='true'] { background: var(--acc-soft); }
+.ui2-vfd-library-row[data-selected='true']::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--acc); }
+.ui2-vfd-library-row:focus-within { outline: 2px solid var(--acc); outline-offset: -2px; }
+.ui2-vfd-library-row > .kit-buttonwrap { flex: 1; }
+.ui2-vfd-library-row .kit-button { width: 100%; justify-content: flex-start; }
+.ui2-vfd-library-name { flex: 1; min-width: 0; }
+.ui2-vfd-library-tag { flex: none; padding: var(--sp1) var(--sp2); border-radius: var(--r-sm); background: var(--ctl); color: var(--tx2); font-size: var(--fc-label); }
+
+.ui2-axis-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp3); width: 100%; }
+
+/* P5-3: the tool-change park picker is a classic inline-styled select; in this window it is a desk-tier
+   field like every other (26 high, body size) and its label takes the body size. */
+.ui2-machine-window [data-testid='machine-def-toolchange-park'] { --font-size-sm: var(--f-body); }
+.ui2-machine-window [data-testid='machine-def-toolchange-park-select'] { box-sizing: border-box; height: var(--h-ctl); padding: 0 var(--sp3); border: 1px solid var(--ctl-bd); border-radius: var(--r-md); background: var(--ctl); color: var(--tx); font: var(--f-body) / 1.2 var(--sans); }
+.ui2-machine-mono { font-family: var(--mono); }

@@ -96,7 +96,9 @@ describe('WO-354: jog differentiation is structural and theme-derived', () => {
   })
 
   it('keeps the Z host transparent instead of inheriting shared motion-green states', () => {
-    const zStates = ruleBody(/\n\.control-jog-zbtn:hover:not\(:disabled\),\s*\n\.control-jog-zbtn:active:not\(:disabled\),\s*\n\.control-jog-zbtn:disabled\s*\{([^}]*)\}/)
+    // Owner 2026-11-17: DRO freshness comes first. Native disabling remains
+    // immediate; only the disabled SVG appearance may follow the first paint.
+    const zStates = ruleBody(/\n\.control-jog-zbtn:hover:not\(:disabled\),\s*\n\.control-jog-zbtn:active:not\(:disabled\),\s*\n\.control-jog-zbtn:is\(:disabled:where\(:not\(\[data-gate-paint\]\)\), \[data-gate-disabled-painted\]\)\s*\{([^}]*)\}/)
     expect(zStates).toMatch(/border:\s*0/)
     expect(zStates).toMatch(/background:\s*transparent/)
     expect(zStates).toMatch(/color:\s*var\(--jog-label\)/)

@@ -266,7 +266,7 @@ describe('mirror - solver loopback (real planegcs)', () => {
       { id: newId(), kind: 'fix', entityId: 'a' },
     ]
     const sketch: Sketch = {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [moved, axis, ...r.entities],
       constraints, dimensions: [],
       solveStatus: null,

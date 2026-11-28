@@ -1,3 +1,4 @@
+import { reconciledMachineCoolant } from '../../types'
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -38,7 +39,7 @@ describe('WO-2703 machine JSON import selection', () => {
     expect(imported.id).not.toBe('foreign')
     expect(document.querySelector('.machine-list-item-active')?.textContent).toContain('Imported first')
     expect(useCamStore.getState().project.machine.id).toBe('old')
-    expect(screen.getByRole('button', { name: /Use for this project/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Use this machine/i })).toBeTruthy()
   })
   it('shows the adopted library document after import, including reconciled coolant', async () => {
     render(<MachineLibraryModal />)
@@ -46,9 +47,10 @@ describe('WO-2703 machine JSON import selection', () => {
     await importJson(makeMachine({ name: 'Reconciled import', controller: 'grbl', coolant: true, coolantCapability: { mist: false, flood: false } }))
     await waitFor(() => expect(screen.getByDisplayValue('Reconciled import')).toBeTruthy())
     const imported = useCamStore.getState().machineLibrary.find(m => m.name === 'Reconciled import')!
-    expect(imported.coolant).toBe(false)
+    // Owner 11-24: the channel answers own aggregate availability.
+    expect(reconciledMachineCoolant(imported)).toBe(false)
     fireEvent.click(screen.getByTestId('disclosure-machine-feeds'))
-    expect((screen.getByTestId('machine-form-coolant').querySelector('input') as HTMLInputElement).checked).toBe(imported.coolant)
+    expect((screen.getByTestId('machine-form-coolant').querySelector('input') as HTMLInputElement).checked).toBe(reconciledMachineCoolant(imported))
   })
   it('saves the previous dirty draft at the normal selection boundary', async () => {
     render(<MachineLibraryModal />)

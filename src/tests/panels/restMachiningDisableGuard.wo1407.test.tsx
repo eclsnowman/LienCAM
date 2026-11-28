@@ -48,7 +48,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { DEFAULT_PARALLEL3D_PARAMS } = await import('../../cam3d/integration/parallel3dOperation')
 
@@ -112,7 +112,7 @@ function finishOperation(restMachining: boolean): Operation {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', leadInRadius: 0, leadOutRadius: 0, rampAngle: 2,
-      rampLength: 5, retractType: 'full', transitionType: 'safe_height',
+      rampLength: 5,
     },
     params: { ...DEFAULT_PARALLEL3D_PARAMS, restMachining, stockSource: 'previous_operations' },
     toolpathMoves: [{ type: 'feed', x: 1, y: 0, z: 0, role: 'cut' }],
@@ -132,7 +132,7 @@ function precedingOperation(): Operation {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', leadInRadius: 0, leadOutRadius: 0, rampAngle: 2,
-      rampLength: 5, retractType: 'full', transitionType: 'safe_height',
+      rampLength: 5,
     },
     params: {},
     toolpathMoves: [{ type: 'feed', x: 0, y: 0, z: 2, role: 'cut' }],

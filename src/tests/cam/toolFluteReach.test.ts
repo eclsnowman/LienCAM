@@ -41,7 +41,7 @@ function heights(bottomHeight: number): HeightParams {
 const linking: LinkingParams = {
   entryType: 'ramp_linear', rampAngle: 3, rampLength: 8,
   leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'minimum', transitionType: 'avoid_stock',
+
 }
 
 const passes: PassParams = {
@@ -133,7 +133,6 @@ function adaptivePayload(fluteLength: number, bottomHeight = -5): ACWorkerPayloa
     opId: 'adaptive', setupId: 'setup',
     params: {
       geometryId: 'geometry', loopIds: [],
-      targetEngagement: 0.4, maxEngagement: 0.6,
       stepDistance: 1, thetaMax: Math.PI / 3,
       climb: true, rampAngle: 3, completionTolerance: 1,
       helixDiameter: 90, tolerance: 0.02,

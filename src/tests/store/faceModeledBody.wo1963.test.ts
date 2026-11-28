@@ -222,7 +222,7 @@ function faceOperation(geoId: string): Operation {
     passes: { stepdown: 2, stepover: 4, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       boundarySource: 'geometry', geometryId: geoId, loopIds: [],

@@ -1,0 +1,125 @@
+{
+  "records": [
+    {
+      "width": 1680,
+      "height": 979,
+      "jog": {
+        "status": "Gamepad: gamepad not connected",
+        "readout": "1 mm - 1000",
+        "headerHeight": 45,
+        "statusWidth": 260,
+        "statusTextWidth": 260,
+        "clipped": []
+      }
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "table": [
+        {
+          "label": "X homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 45,
+          "clipped": false
+        },
+        {
+          "label": "X slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 34,
+          "clipped": false
+        },
+        {
+          "label": "Y homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 45,
+          "clipped": false
+        },
+        {
+          "label": "Y slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 34,
+          "clipped": false
+        },
+        {
+          "label": "Z homing direction",
+          "text": "At max",
+          "needed": 44.95396423339844,
+          "available": 45,
+          "clipped": false
+        },
+        {
+          "label": "Z slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 34,
+          "clipped": false
+        }
+      ]
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "jog": {
+        "status": "Gamepad: gamepad not connected",
+        "readout": "1 mm - 1000",
+        "headerHeight": 45,
+        "statusWidth": 297,
+        "statusTextWidth": 297,
+        "clipped": []
+      }
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "table": [
+        {
+          "label": "X homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 45,
+          "clipped": false
+        },
+        {
+          "label": "X slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 34,
+          "clipped": false
+        },
+        {
+          "label": "Y homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 45,
+          "clipped": false
+        },
+        {
+          "label": "Y slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 34,
+          "clipped": false
+        },
+        {
+          "label": "Z homing direction",
+          "text": "At max",
+          "needed": 44.95396423339844,
+          "available": 45,
+          "clipped": false
+        },
+        {
+          "label": "Z slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 34,
+          "clipped": false
+        }
+      ]
+    }
+  ],
+  "failures": []
+}

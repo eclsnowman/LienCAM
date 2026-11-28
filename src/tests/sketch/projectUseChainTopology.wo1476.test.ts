@@ -76,7 +76,7 @@ function buildChamferedChain(): {
   if (typeof chamfer === 'string') throw new Error(chamfer)
 
   const sketch: Sketch = {
-    id: 'wo1476-chain', layerId: 'src-layer',
+    id: 'wo1476-chain', layers: [{ id: 'src-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'src-layer',
     entities: chamfer.transform.entities,
     constraints: chamfer.transform.constraints,
     dimensions: chamfer.transform.dimensions,
@@ -135,7 +135,7 @@ describe('WO-1476: project/use keeps chain-joint coincidents through a chamfer +
     if (!built.ok) throw new Error(built.message)
 
     const sketch: Sketch = {
-      id: 'wo1476-rect', layerId: 'src-layer',
+      id: 'wo1476-rect', layers: [{ id: 'src-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'src-layer',
       entities: built.commit.entities, constraints: built.commit.constraints,
       dimensions: [], solveStatus: null,
     }
@@ -162,7 +162,7 @@ describe('WO-1476: project/use keeps chain-joint coincidents through a chamfer +
 // Before/after PNG in src/tests/evidence/WO-1476/: the same chamfer + setback
 // edit as the regression test above, drawn so J2 (L2/L3, top right) visibly
 // stays one connected corner in both panels instead of pulling apart.
-const EVID = 'src/tests/evidence/WO-1476'
+const EVID = '.test-scratch/src/tests/evidence/WO-1476'
 const WRITE = !!process.env.WRITE_EVIDENCE
 
 const GLYPHS: Record<string, number[]> = {

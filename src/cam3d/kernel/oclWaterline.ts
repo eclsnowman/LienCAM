@@ -16,7 +16,9 @@
 //      not clear it, the work compounds, and the module dies by level 3 even
 //      on a 60 mm part. Every level here builds a fresh object. The triangle
 //      array (plain JS) is built once per mesh and handed over per level;
-//      the wasm-side surface is rebuilt by the library on every setSTL.
+//      the default native surface is released with each operation. Existing
+//      geometry workers may retain ONE immutable, exactly validated surface;
+//      replacing it evicts the old input before allocating the next one.
 //   3. The shipped wasm is 32-bit and hard-aborts at 2 GB. After an abort
 //      EVERY later call into the module fails, so a poisoned module is
 //      reported by name (`OclModulePoisonedError`) and the worker that hosts
@@ -34,10 +36,13 @@
 //
 // Loading is lazy. Use the shipped native WASM factory directly: the package's
 // JS wrapper leaks independently allocated inputs and copied results (WO-3134).
-// Node uses the package's supported native-addon entry point, whose values are
-// managed by its Node binding rather than Embind. Both loads remain injectable.
+// Browser, worker and Node all load that one factory (the patched build in
+// vendor/opencamlib), so tests exercise the slicer the app ships; the
+// package's published Node addon is never used. Both loads remain injectable.
 
 import type { CutterSpec, PartMesh } from './types';
+import { TriangleZIndex } from './triangleZIndex';
+import { mergeOverTessellatedFacets } from './coplanarMerge';
 import type { Ring } from '../geom2d';
 import { ensureGeom2dReady } from '../geom2d';
 import {
@@ -83,12 +88,24 @@ export class OclModulePoisonedError extends Error {
 /** Closed cutter-location loops at one Z. Strategies depend on this, never on the library. */
 export interface WaterlineSlicer {
   readonly name: string;
+  /** Release an explicitly retained native input; workers also release their
+   * complete WASM arena when the existing planner pool terminates them. */
+  dispose?(): Promise<void>;
   /**
    * Loops for `cutter` at height `z`, as geom2d Rings (xy pairs, implicitly
    * closed) in canonical order. An empty list is a valid answer (no material
    * at or above z under the cutter). Rejects with OclModulePoisonedError when
    * the module has died.
    */
+  /** Optional operation-scoped prefetch through the existing geometry workers.
+   * Results retain level order; dispose cancels all unfinished slices.
+   * onSliceDone fires as each level's slice finishes, in any order. `landed` (G17) settles when a level's
+   * own prefetched slice does: true when slice(levelIndex) now answers at once, false when it failed
+   * (slice then decides, e.g. the serial fallback, only when the level is read). */
+  prefetch?(
+    mesh: PartMesh, cutter: CutterSpec, levels: readonly number[], sampling: WaterlineSampling, signal?: AbortSignal,
+    onSliceDone?: () => void,
+  ): { slice(levelIndex: number): Promise<Ring[]>; landed?(levelIndex: number): Promise<boolean>; dispose(): void };
   slice(
     mesh: PartMesh,
     cutter: CutterSpec,
@@ -101,13 +118,14 @@ export interface WaterlineSlicer {
 // typings hide `chain` behind `protected`) ----------------------------------
 
 type OclTriangles = number[][][];
+interface OclSurfaceLike { triangles?: OclTriangles; retainNative?: boolean }
 
 interface OclOperationLike {
   chain: Promise<unknown>;
   /** Release the operation and any independently owned borrowed inputs after
    * getLoops() has copied results. The shipped wrapper only owns the operation. */
   actualClass?: { delete?: () => void };
-  setSTL(surface: { triangles?: OclTriangles }): void;
+  setSTL(surface: OclSurfaceLike): void;
   setCutter(cutter: unknown): void;
   setSampling(sampling: number): void;
   setMinSampling(minSampling: number): void;
@@ -118,7 +136,8 @@ interface OclOperationLike {
 
 export interface OclWaterlineModule {
   AdaptiveWaterline: new () => OclOperationLike;
-  STLSurf: new () => { triangles?: OclTriangles };
+  STLSurf: new () => OclSurfaceLike;
+  clearRetainedSurface?(): void;
   CylCutter: new (diameter: number, length: number) => unknown;
   BallCutter: new (diameter: number, length: number) => unknown;
   BullCutter: new (diameter: number, cornerRadius: number, length: number) => unknown;
@@ -219,7 +238,21 @@ function copyNativeLoops(raw: NativeVector<NativeVector<NativePoint>>): OclTrian
 // Match the existing wrapper API so injected package-wrapper controls still run.
 // Only this facade owns production native handles; it never patches the library.
 function ownedModule(native: NativeModule): OclWaterlineModule {
-  class Surface { triangles?: OclTriangles }
+  class Surface implements OclSurfaceLike { triangles?: OclTriangles; retainNative?: boolean }
+  // One immutable input, never an operation/result cache. Exact coordinate
+  // snapshots also validate structured-cloned meshes and in-place mutation.
+  let retained: { surface: NativeSurface; coordinates: Float64Array } | undefined;
+  const clearRetainedSurface=()=>{
+    const old=retained;retained=undefined;
+    old?.surface.delete();
+  };
+  const matches=(triangles:OclTriangles):boolean=>{
+    if(!retained || retained.coordinates.length!==triangles.length*9)return false;
+    let k=0;
+    for(const triangle of triangles)for(let i=0;i<3;i++)for(let j=0;j<3;j++)
+      if(!Object.is(retained.coordinates[k++],triangle[i][j]))return false;
+    return true;
+  };
   class CylCutter {
     readonly diameter: number;
     readonly length: number;
@@ -247,6 +280,13 @@ function ownedModule(native: NativeModule): OclWaterlineModule {
     } };
     setSTL(surface: Surface) {
       this.chain = this.chain.then(() => {
+        if(surface.retainNative && matches(surface.triangles!)) {
+          this.operation.setSTL(retained!.surface);
+          return;
+        }
+        // withOclOperation has already destroyed the preceding borrower.
+        // Evict before allocating replacement inputs, bounding native memory.
+        clearRetainedSurface();
         const surf = new native.STLSurf();
         this.inputs.push(surf);
         for (const vertices of surface.triangles!) {
@@ -263,6 +303,13 @@ function ownedModule(native: NativeModule): OclWaterlineModule {
           });
         }
         this.operation.setSTL(surf);
+        if(surface.retainNative) {
+          const coordinates=new Float64Array(surface.triangles!.length*9);
+          let k=0;
+          for(const triangle of surface.triangles!)for(let i=0;i<3;i++)for(let j=0;j<3;j++)coordinates[k++]=triangle[i][j];
+          retained={surface:surf,coordinates};
+          this.inputs.splice(this.inputs.indexOf(surf),1);
+        }
       });
     }
     setCutter(cutter: unknown) {
@@ -282,7 +329,24 @@ function ownedModule(native: NativeModule): OclWaterlineModule {
       return loops;
     }
   }
-  return { AdaptiveWaterline, STLSurf: Surface, CylCutter, BallCutter, BullCutter };
+  return { AdaptiveWaterline, STLSurf: Surface, CylCutter, BallCutter, BullCutter, clearRetainedSurface };
+}
+
+/**
+ * The shipped factory is compiled for the web only: it checks, synchronously
+ * when called, that `window` or `importScripts` exists, and never reads
+ * either again (its wasm is an embedded data URI). In Node, a `window` alias
+ * lives only for that synchronous call, so no other code ever sees it.
+ */
+function instantiateWebFactory(factory: () => Promise<unknown>): Promise<NativeModule> {
+  const g = globalThis as { window?: unknown; importScripts?: unknown };
+  const shim = g.window === undefined && g.importScripts === undefined;
+  if (shim) g.window = globalThis;
+  try {
+    return factory() as Promise<NativeModule>;
+  } finally {
+    if (shim) delete g.window;
+  }
 }
 
 // One shared factory/module, including across slicer instances and repeat jobs.
@@ -290,15 +354,13 @@ function ownedModule(native: NativeModule): OclWaterlineModule {
 let packagePromise: Promise<OclWaterlineModule> | null = null;
 async function loadPackage(): Promise<OclWaterlineModule> {
   if (!packagePromise) {
-    // The shipped WASM factory is compiled for web and requires window or
-    // importScripts. The package main selects the platform Node addon instead.
-    // Do not emulate a browser in Node or feed addon objects to Embind cleanup.
-    const runtime = typeof process === 'object' && process.versions?.node
-      ? import('@opencamlib/opencamlib').then(m =>
-        ('default' in m ? m.default : m) as unknown as OclWaterlineModule)
-      : import('@opencamlib/opencamlib/build/ocl.js')
-        .then(m => m.default() as Promise<NativeModule>)
-        .then(ownedModule);
+    // Node (tests, tools) runs the SAME patched WASM the app ships, through the
+    // same ownership adapter. The package main would select its published Node
+    // addon, which is a different build: a test against it proves nothing
+    // about ours (vendor/opencamlib, patches/opencamlib-*-waterline-perf.patch).
+    const runtime = import('@opencamlib/opencamlib/build/ocl.js')
+      .then(m => instantiateWebFactory(m.default))
+      .then(ownedModule);
     packagePromise = runtime
       .catch((error: unknown) => { packagePromise = null; throw error; });
   }
@@ -424,6 +486,9 @@ export function createOclWaterlineSlicer(
     maxFootprintRatio?: number;
     /** Native WASM factory injection; uses the production ownership adapter. */
     loadNative?: () => Promise<NativeModule>;
+    /** Existing persistent planner workers may retain one immutable surface.
+     * Current cutter/Z/sampling and the operation itself are always fresh. */
+    retainNativeSurface?: boolean;
   } = {},
 ): WaterlineSlicer {
   const load = opts.load ?? (opts.loadNative
@@ -432,9 +497,19 @@ export function createOclWaterlineSlicer(
   const maxRatio = opts.maxFootprintRatio ?? WATERLINE_MAX_FOOTPRINT_SAMPLING_RATIO;
   let modulePromise: Promise<OclWaterlineModule> | null = null;
   let poisoned: string | null = null;
-  const triangleCache = new WeakMap<PartMesh, OclTriangles>();
-  // One op slices every level with the same tiles; crop each box once per mesh.
-  const tileCache = new WeakMap<PartMesh, Map<string, OclTriangles>>();
+  const activeSlices=new Set<Promise<void>>();
+  let indexed: { positions: Float32Array; indices: Uint32Array; index?: TriangleZIndex;
+    tiles: Map<string, TriangleZIndex>; tileLayout?: string } | undefined;
+  const equal = (a: Float32Array | Uint32Array, b: Float32Array | Uint32Array) =>
+    a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+  // One immutable input snapshot, validated across structured clones and
+  // in-place edits. Both whole-mesh and cropped indexes share its lifetime.
+  const meshData = (mesh: PartMesh) => {
+    if (!indexed || !equal(indexed.positions, mesh.positions) || !equal(indexed.indices, mesh.indices)) {
+      indexed = { positions: mesh.positions.slice(), indices: mesh.indices.slice(), tiles: new Map() };
+    }
+    return indexed;
+  };
 
   const moduleOnce = (): Promise<OclWaterlineModule> => {
     if (!modulePromise) {
@@ -448,7 +523,23 @@ export function createOclWaterlineSlicer(
 
   return {
     name: 'ocl-adaptive-waterline',
+    async dispose() {
+      // A tiled slice enters the native queue once PER TILE. Drain the whole
+      // already-started slice, including loading/cropping/merging, before the
+      // final input release. Later newly-started slices may allocate anew.
+      await Promise.all([...activeSlices]);
+      indexed = undefined;
+      const pending=modulePromise;
+      if(pending) {
+        const mod=await pending;
+        await withOclOperation(async()=>{mod.clearRetainedSurface?.();});
+      }
+    },
     async slice(mesh, cutter, z, sampling) {
+      let complete!:()=>void;
+      const completed=new Promise<void>(resolve=>{complete=resolve;});
+      activeSlices.add(completed);
+      try {
       if (poisoned !== null) {
         throw new OclModulePoisonedError(
           `waterline: the slicing library aborted earlier (${poisoned}); it must be restarted before another level can run.`,
@@ -469,6 +560,7 @@ export function createOclWaterlineSlicer(
           await wl.chain;
           const surf = new mod.STLSurf();
           surf.triangles = triangles;
+          surf.retainNative=opts.retainNativeSurface;
           wl.setSTL(surf);
           wl.setCutter(cutterOf(mod, cutter));
           wl.setSampling(coarse);
@@ -498,6 +590,12 @@ export function createOclWaterlineSlicer(
           );
           try { await wl.chain; } catch (error) { cleanupFailure = error; }
         }
+        if(failed || cleanupFailure!==undefined) {
+          // The borrower was destroyed first. Never carry a failed operation's
+          // retained input into recovery; preserve the original error if native
+          // cleanup also fails (a poisoned worker is recycled by existing code).
+          try { mod.clearRetainedSurface?.(); } catch { /* original failure wins */ }
+        }
         if (failed) throw failure;
         if (cleanupFailure !== undefined) throw cleanupFailure;
         return result!;
@@ -505,28 +603,31 @@ export function createOclWaterlineSlicer(
       try {
         const plan = waterlineTilePlan(mesh.bounds, cutter.diameter / 2, sampling.sampling, maxRatio);
         if (plan === null) {
-          let triangles = triangleCache.get(mesh);
-          if (triangles === undefined) {
-            triangles = stableFacetOrder(trianglesOf(mesh));
-            triangleCache.set(mesh, triangles);
-          }
-          return await runOnce(triangles, sampling.sampling);
+          const data = meshData(mesh);
+          data.index ??= new TriangleZIndex(stableFacetOrder(mergeOverTessellatedFacets(trianglesOf(mesh))));
+          return await runOnce(data.index.at(z), sampling.sampling);
         }
         // Past the safe ratio: slice tile by tile and join (waterlineTiles.ts).
         await ensureGeom2dReady();
-        let crops = tileCache.get(mesh);
-        if (crops === undefined) {
-          crops = new Map();
-          tileCache.set(mesh, crops);
+        const data = meshData(mesh);
+        const layout = plan.tiles.map(({ box }) =>
+          `${box.minX},${box.minY},${box.maxX},${box.maxY}`).join(';');
+        // Different cutters/tolerances can produce arbitrarily many layouts
+        // for the same mesh. Retain only the current plan's cropped indexes.
+        if (data.tileLayout !== layout) {
+          data.tiles.clear();
+          data.tileLayout = layout;
         }
+        const crops = data.tiles;
         const perTile: { cell: (typeof plan.tiles)[number]['cell']; loops: Ring[] }[] = [];
         for (const tile of plan.tiles) {
           const key = `${tile.box.minX},${tile.box.minY},${tile.box.maxX},${tile.box.maxY}`;
-          let triangles = crops.get(key);
-          if (triangles === undefined) {
-            triangles = stableFacetOrder(cropTrianglesToBox(mesh, tile.box));
-            crops.set(key, triangles);
+          let index = crops.get(key);
+          if (index === undefined) {
+            index = new TriangleZIndex(stableFacetOrder(mergeOverTessellatedFacets(cropTrianglesToBox(mesh, tile.box))));
+            crops.set(key, index);
           }
+          const triangles = index.at(z);
           perTile.push({ cell: tile.cell, loops: triangles.length > 0 ? await runOnce(triangles, plan.sampling) : [] });
         }
         const loops: Ring[] = [];
@@ -548,6 +649,7 @@ export function createOclWaterlineSlicer(
         }
         throw err;
       }
+      } finally { activeSlices.delete(completed);complete(); }
     },
   };
 }

@@ -1,3 +1,4 @@
+import { fixturePath as resolveEvidenceFixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO UI-80-R3 criterion 2 -- EXECUTOR-TRUTH regeneration gate.
@@ -274,8 +275,8 @@ describe('WO UI-80-R3 C2: executor-truth regen after v3->v4 migration (ownerId c
 // ===========================================================================
 describe('WO UI-80-R3 C3: real-boundary .camproject through loadProjectFromFile + workbench mount', () => {
   it('opens a genuine v3 push/pull .camproject: promotes to a chained pushPull pair, rewires the downstream fillet, reconciles rollback, resolves lineage, regenerates measured geometry', async () => {
-    const fixturePath = resolve(process.cwd(), 'src/tests/evidence/UI-80/legacy-pushpull-real-r3.camproject')
-    const text = withCanonicalSketchRegions(readFileSync(fixturePath, 'utf8'))
+    const fixturePath = resolve(process.cwd(), 'src/tests/fixtures/UI-80/legacy-pushpull-real-r3.camproject')
+    const text = withCanonicalSketchRegions(readFileSync(resolveEvidenceFixturePath(fixturePath), 'utf8'))
 
     // THE REAL PROJECT-OPEN BOUNDARY: JSON.parse -> migrateProjectData ->
     // stashLoadedDocument (base64 decode -> loadDocumentArchive -> v3->v4 migration).

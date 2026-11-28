@@ -216,7 +216,7 @@ describe('WO-1005 on screen, connected to a machine that may be sitting on its s
     const el = chip()!
     expect(el.getAttribute('data-datum-mode')).toBe('needs-home')
     expect(el.textContent).toMatch(/no datum/i)
-    const title = el.getAttribute('title') ?? ''
+    const title = el.getAttribute('data-tooltip') ?? ''
     // WO-2817, the operator's 2026-10-15 card: show the remedy without an off-switch step.
     expect(title).toContain('Press Home All to establish the machine datum')
     // WO-2817, the operator's 2026-10-15 card: no superseded switch prerequisite.
@@ -227,7 +227,7 @@ describe('WO-1005 on screen, connected to a machine that may be sitting on its s
     render(<ControlTransportBar />)
     const el = chip()!
     // WO-2817, the operator's 2026-10-15 card: Press Home All is approved in the chip.
-    expect(`${el.textContent} ${el.getAttribute('title')}`).toMatch(/press home all/i)
+    expect(`${el.textContent} ${el.getAttribute('data-tooltip')}`).toMatch(/press home all/i)
   })
 })
 
@@ -253,10 +253,10 @@ describe('WO-1005 keeps WO-990 whole', () => {
     render(<ControlTransportBar />)
     const el = chip()!
     expect(el.getAttribute('data-datum-mode')).toBe('work-coordinates')
-    expect(`${el.textContent} ${el.getAttribute('title')} ${el.className}`).not.toMatch(/home/i)
+    expect(`${el.textContent} ${el.getAttribute('data-tooltip')} ${el.className}`).not.toMatch(/home/i)
     // Including the new precondition wording: a machine with no switches must
     // not be warned about driving into one.
-    expect(`${el.textContent} ${el.getAttribute('title')}`).not.toMatch(/switch/i)
+    expect(`${el.textContent} ${el.getAttribute('data-tooltip')}`).not.toMatch(/switch/i)
   })
 
   it('THE NEGATIVE CONTROL: a homed machine still shows NO CHIP AT ALL', () => {

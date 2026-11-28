@@ -1,3 +1,4 @@
+import { Button } from '../kit'
 // WO-2651: THE G-CODE EDITOR - one editor for the two places a user edits a
 // program: the Post Process preview and Control > program panel.
 //
@@ -449,7 +450,7 @@ export function GcodeEditor({
         className={`gce-lineno${mark !== undefined ? ' gce-lineno-mark' : ''}`}
         style={{ top }}
         data-testid={mark !== undefined ? `${testId}-mark-gutter-${n}` : undefined}
-        title={mark !== undefined ? t('editor.markTip', { message: mark }) : undefined}
+        data-tooltip={mark !== undefined ? t('editor.markTip', { message: mark }) : undefined}
       >
         {mark !== undefined ? '! ' : ''}{n}
       </div>,
@@ -524,10 +525,10 @@ export function GcodeEditor({
             }}
           />
           {popover === 'goto' && (
-            <div className="gce-popover" data-testid={`${testId}-goto-popover`} role="dialog" aria-label={t('editor.goToLine')}>
+            <div data-kit="Surface" className="gce-popover" data-testid={`${testId}-goto-popover`} role="dialog" aria-label={t('editor.goToLine')}>
               <input
                 ref={gotoRef}
-                className="mform-input mform-input-sm mform-input-mono gce-goto"
+                className="kit-popup-input gce-goto"
                 data-testid={`${testId}-goto`}
                 aria-label={t('editor.goToLine')}
                 placeholder={t('editor.goToLinePlaceholder')}
@@ -543,21 +544,21 @@ export function GcodeEditor({
                   }
                 }}
               />
-              <button
-                className="modal-btn modal-btn-ghost gce-btn"
+              <Button native
+                emphasis="ghost" className="gce-btn"
                 data-testid={`${testId}-goto-btn`}
                 onClick={() => { goToLine(Number(gotoValue)); setPopover(null) }}
               >
                 {t('editor.go')}
-              </button>
-              <button className="modal-btn modal-btn-ghost gce-btn" aria-label={t('editor.close')} data-testid={`${testId}-popover-close`} onClick={closePopover}>x</button>
+              </Button>
+              <Button native emphasis="ghost" className="gce-btn" aria-label={t('editor.close')} data-testid={`${testId}-popover-close`} onClick={closePopover}>x</Button>
             </div>
           )}
           {popover === 'find' && (
-            <div className="gce-popover" data-testid={`${testId}-find-popover`} role="dialog" aria-label={t('editor.find')}>
+            <div data-kit="Surface" className="gce-popover" data-testid={`${testId}-find-popover`} role="dialog" aria-label={t('editor.find')}>
               <input
                 ref={findRef}
-                className="mform-input mform-input-sm mform-input-mono gce-find"
+                className="kit-popup-input gce-find"
                 data-testid={`${testId}-find`}
                 aria-label={t('editor.find')}
                 placeholder={t('editor.findPlaceholder')}
@@ -575,16 +576,16 @@ export function GcodeEditor({
                   }
                 }}
               />
-              <button className="modal-btn modal-btn-ghost gce-btn" data-testid={`${testId}-find-prev`} aria-label={t('editor.findPrevious')} onClick={() => findFrom(-1)}>
+              <Button native emphasis="ghost" className="gce-btn" data-testid={`${testId}-find-prev`} aria-label={t('editor.findPrevious')} onClick={() => findFrom(-1)}>
                 {'<'}
-              </button>
-              <button className="modal-btn modal-btn-ghost gce-btn" data-testid={`${testId}-find-next`} aria-label={t('editor.findNext')} onClick={() => findFrom(1)}>
+              </Button>
+              <Button native emphasis="ghost" className="gce-btn" data-testid={`${testId}-find-next`} aria-label={t('editor.findNext')} onClick={() => findFrom(1)}>
                 {'>'}
-              </button>
+              </Button>
               {!readOnly && (
                 <>
                   <input
-                    className="mform-input mform-input-sm mform-input-mono gce-find"
+                    className="kit-popup-input gce-find"
                     data-testid={`${testId}-replace`}
                     aria-label={t('editor.replacePlaceholder')}
                     placeholder={t('editor.replacePlaceholder')}
@@ -598,12 +599,12 @@ export function GcodeEditor({
                       }
                     }}
                   />
-                  <button className="modal-btn modal-btn-ghost gce-btn" data-testid={`${testId}-replace-btn`} disabled={query === ''} onClick={replaceCurrent}>
+                  <Button native emphasis="ghost" className="gce-btn" data-testid={`${testId}-replace-btn`} disabled={query === ''} onClick={replaceCurrent}>
                     {t('editor.replace')}
-                  </button>
-                  <button className="modal-btn modal-btn-ghost gce-btn" data-testid={`${testId}-replace-all`} disabled={query === ''} onClick={replaceEvery}>
+                  </Button>
+                  <Button native emphasis="ghost" className="gce-btn" data-testid={`${testId}-replace-all`} disabled={query === ''} onClick={replaceEvery}>
                     {t('editor.replaceAll')}
-                  </button>
+                  </Button>
                 </>
               )}
               <span className="gce-note" data-testid={`${testId}-find-note`}>
@@ -611,7 +612,7 @@ export function GcodeEditor({
                   ? t('editor.matchOf', { index: matchIndex + 1, count: matches.length })
                   : matches.length > 0 ? t('editor.matchCount', { count: matches.length }) : t('editor.noMatches'))}
               </span>
-              <button className="modal-btn modal-btn-ghost gce-btn" aria-label={t('editor.close')} data-testid={`${testId}-popover-close`} onClick={closePopover}>x</button>
+              <Button native emphasis="ghost" className="gce-btn" aria-label={t('editor.close')} data-testid={`${testId}-popover-close`} onClick={closePopover}>x</Button>
             </div>
           )}
         </div>

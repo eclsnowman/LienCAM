@@ -28,6 +28,31 @@ using System.Threading;
 
 namespace LienCAM
 {
+    // Settings are published only after the replacement is flushed and closed.
+    static class AtomicFile
+    {
+        public static void WriteAllText(string file, string text)
+        {
+            string target = Path.GetFullPath(file);
+            string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                byte[] bytes = new System.Text.UTF8Encoding(false, true).GetBytes(text);
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                if (File.Exists(target)) File.Replace(temp, target, null);
+                else File.Move(temp, target);
+            }
+            finally
+            {
+                try { File.Delete(temp); } catch (Exception) { }
+            }
+        }
+    }
+
     // BEGIN WO-2842 CONTROLLER VERSIONS
     /** UC100.h has five ints; older UC100_wrapper.cs copies declare only the
      *  first four. Keep the native write inside this local allocation without
@@ -383,9 +408,7 @@ namespace LienCAM
             var doc = new Json.Obj().Set("format", Format).Set("schemaVersion", 1).Set("boards", boards);
             try
             {
-                File.WriteAllText(DllPin.PathBesideBridge() + ".pending", Json.Write(doc));
-                if (File.Exists(DllPin.PathBesideBridge())) File.Replace(DllPin.PathBesideBridge() + ".pending", DllPin.PathBesideBridge(), null);
-                else File.Move(DllPin.PathBesideBridge() + ".pending", DllPin.PathBesideBridge());
+                AtomicFile.WriteAllText(DllPin.PathBesideBridge(), Json.Write(doc));
                 return true;
             }
             catch (Exception error)
@@ -1149,7 +1172,10 @@ namespace LienCAM
         {
             public readonly string Text;
             public readonly string Severity;          // info | warn | error
-            public ReportLine(string text, string severity) { Text = text; Severity = severity; }
+            /** Said at ONE hello and then dropped (ReportOnce). */
+            public readonly bool Once;
+            public ReportLine(string text, string severity) : this(text, severity, false) { }
+            public ReportLine(string text, string severity, bool once) { Text = text; Severity = severity; Once = once; }
         }
 
         readonly List<ReportLine> openReport = new List<ReportLine>();
@@ -1169,6 +1195,9 @@ namespace LienCAM
          *  first - the session can end between the null check and the call. */
         public Action<string, string> LiveConsole;
 
+        /** The bridge log only (stdout): a line too frequent for the operator's console. */
+        static void LogOnly(string text) { Console.WriteLine(text); }
+
         void Report(string text, string severity)
         {
             Console.WriteLine(text);
@@ -1185,11 +1214,39 @@ namespace LienCAM
             }
         }
 
+        /** A line about an EVENT (a run that ended), said ONCE, when it happened.
+         *  Machine seat 11-13: Report() keeps every line for replay at every
+         *  hello, so "program STOPPED by E-STOP" was said again at the next
+         *  Connect, after the operator had already seen it - a stale event read
+         *  as a second stop. Delivered live, it is not kept. With nobody
+         *  connected (socket loss) it is kept for the next hello only. */
+        void ReportOnce(string text, string severity)
+        {
+            Console.WriteLine(text);
+            Action<string, string> live = LiveConsole;
+            if (live != null)
+            {
+                try { live(text, severity); return; }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[bridge] an operator message is durable, but its live copy "
+                        + "could not be queued: " + ex.Message);
+                }
+            }
+            lock (openReport) openReport.Add(new ReportLine(text, severity, true));
+        }
+
         /** A snapshot of the import report. Returns a copy, so a caller can
-         *  never hold the lock while writing to a socket. */
+         *  never hold the lock while writing to a socket. Once lines leave the
+         *  report with this snapshot: the hello that takes them says them. */
         public ReportLine[] OpenReport()
         {
-            lock (openReport) return openReport.ToArray();
+            lock (openReport)
+            {
+                ReportLine[] all = openReport.ToArray();
+                openReport.RemoveAll(line => line.Once);
+                return all;
+            }
         }
 
         // BEGIN WO-2847 FIRMWARE UPDATE LINES
@@ -1316,6 +1373,16 @@ namespace LienCAM
         readonly double[] homingValue = new double[6];
         readonly double[] travelPos = new double[6];
         readonly double[] travelNeg = new double[6];
+        /** WO-3327: each axis's configured acceleration, units/s^2 (0 = not known). */
+        readonly double[] accelPerSec2 = new double[6];
+        /** WO-3327: the native held jogs the soft-limit watch follows - direction
+         *  (+1/-1, 0 = none) and the speed the board was asked for, units/s. */
+        readonly int[] heldJogDir = new int[6];
+        readonly double[] heldJogPerSec = new double[6];
+        /** Operator 11-21: the app's travel edge for a held jog (machine mm), or NaN. */
+        readonly double[] heldJogEdge = new double[] { double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN };
+        /** Generalsettings.Softlimitsenable as last written to the board. */
+        volatile bool softLimitsEnforced = true;
         readonly bool[] axisOn = new bool[6];
         readonly bool[] homedThisSession = new bool[6];
         /** Whether X/Y/Z have a home switch and therefore must complete a
@@ -1600,6 +1667,7 @@ namespace LienCAM
         volatile bool boardLost;
 
         int reopenAttempts;
+        int reopenStartedTick;
         int lastReopenTick;
         bool staleHandleClosed;
         /** How often a reopen is retried. A controller that is still powered
@@ -2250,6 +2318,42 @@ namespace LienCAM
             return true;
         }
 
+        // P3-15: a fresh board read, independent of the imported seed or cache.
+        // Both wire routes run this on BoardOwner. Never write these values.
+        public static Json.Obj SegmentMergingUnavailable(string error)
+        {
+            var result = new Json.Obj();
+            result.Set("ok", false);
+            result.Set("error", error);
+            result.Set("maxLinearUnificationLength", null);
+            result.Set("maxLinearAddLength", null);
+            result.Set("sampledAt", null);
+            return result;
+        }
+
+        public Json.Obj ReadSegmentMerging()
+        {
+            BoardOwner.AssertOwner("ReadSegmentMerging");
+            if (!opened) return SegmentMergingUnavailable("The board is not open.");
+            try
+            {
+                UC100.TrajParam held = new UC100.TrajParam();
+                int rc = UC100.GetTrajParam(ref held);
+                if (rc != 0) return SegmentMergingUnavailable("Segment merging read failed: " + Explain(rc));
+                if (double.IsNaN(held.MaxLinearUnificationLenght) || double.IsInfinity(held.MaxLinearUnificationLenght)
+                    || double.IsNaN(held.MaxLinearAddLenght) || double.IsInfinity(held.MaxLinearAddLenght))
+                    return SegmentMergingUnavailable("The board returned invalid segment merging values.");
+                var result = new Json.Obj();
+                result.Set("ok", true);
+                result.Set("error", null);
+                result.Set("maxLinearUnificationLength", held.MaxLinearUnificationLenght);
+                result.Set("maxLinearAddLength", held.MaxLinearAddLenght);
+                result.Set("sampledAt", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                return result;
+            }
+            catch (Exception ex) { return SegmentMergingUnavailable("Segment merging read failed: " + ex.Message); }
+        }
+
         void ApplyProfile()
         {
             // WO-1011: this read is the base for a read-modify-write. A failed
@@ -2349,7 +2453,8 @@ namespace LienCAM
                            + back.MaxLinearUnificationLenght + "/" + back.MaxLinearAddLenght
                            + " (unification/add)", "info");
             }
-            UC100.SetSoftLimit(B("Generalsettings", "Softlimitsenable", true));
+            softLimitsEnforced = B("Generalsettings", "Softlimitsenable", true);   // WO-3327
+            UC100.SetSoftLimit(softLimitsEnforced);
 
             for (int ax = 0; ax < 6; ax++)
             {
@@ -2525,6 +2630,7 @@ namespace LienCAM
                     profileRefusals.Add(axisNames[ax] + ": SetAxisSetting " + Explain(setRc));
                 }
                 if (hasVelocity) maxVelPerSec[ax] = velSec;
+                if (hasAcceleration) accelPerSec2[ax] = a.MaxAccel;   // WO-3327
                 travelPos[ax] = a.SoftLimitP;
                 travelNeg[ax] = a.SoftLimitN;
 
@@ -3997,6 +4103,7 @@ namespace LienCAM
             {
                 int setRc;
                 lock (io.Api) setRc = UC100.SetSoftLimit(plan.SoftLimitsEnabled);
+                if (setRc == 0) softLimitsEnforced = plan.SoftLimitsEnabled;   // WO-3327
                 bool got = false;
                 int getRc;
                 bool hasReadback;
@@ -4394,6 +4501,7 @@ namespace LienCAM
                 // frame stop reading the .pro after an edit.
                 axisOn[ap.Index] = ap.Enabled;
                 maxVelPerSec[ap.Index] = want.MaxVel;
+                accelPerSec2[ap.Index] = want.MaxAccel;   // WO-3327
                 travelPos[ap.Index] = want.SoftLimitP;
                 travelNeg[ap.Index] = want.SoftLimitN;
                 wantSlave[ap.Index] = ap.SlaveAxis;
@@ -5099,6 +5207,7 @@ namespace LienCAM
                 bool wanted = B("Generalsettings", "Softlimitsenable", true);
                 int setRc;
                 lock (io.Api) setRc = UC100.SetSoftLimit(wanted);
+                if (setRc == 0) softLimitsEnforced = wanted;   // WO-3327
                 if (setRc != 0)
                     profileRefusals.Add("cached soft-limit enable: SetSoftLimit " + Explain(setRc));
 
@@ -5351,7 +5460,7 @@ namespace LienCAM
 
             try
             {
-                File.WriteAllText(DefinitionCachePath(), Json.Write(outDoc));
+                AtomicFile.WriteAllText(DefinitionCachePath(), Json.Write(outDoc));
                 Report("[bridge] WO-1040: captured the profile's seed from "
                        + Path.GetFileName(profilePath) + " into the bridge's own store - trajectory, "
                        + "soft-limit enable, per-axis comp accel, the drive-fault signal and the six "
@@ -5493,7 +5602,7 @@ namespace LienCAM
                 // caller to replace - only a user-driven re-import may.
                 object priorBaseline = CachedProfileBaseline();
                 if (priorBaseline != null) doc.Set("profileBaseline", priorBaseline);
-                File.WriteAllText(DefinitionCachePath(), Json.Write(doc));
+                AtomicFile.WriteAllText(DefinitionCachePath(), Json.Write(doc));
                 Add(res, "[bridge] cached this definition beside the bridge - the board will be configured "
                     + "from it at the next start, before any browser connects", "info");
             }
@@ -6331,6 +6440,7 @@ namespace LienCAM
             // WO-932: the latch clears on EVIDENCE, and this is the only place
             // that sees position over time.
             ObserveRecovery(posOk, x, y, z, state == "home");
+            WatchHeldJogLimits(posOk, x, y, z);   // WO-3327
             CheckMoveWatch(posOk, x, y, z, state, state != "hold" && state != "home", live && st.SoftLimit,
                            ProbeInputLevel(probePin, probeNegate, probeInputRc, probeInputBits) as bool?);
             // WO-1352: and a latched machine that moves anyway is said, loudly.
@@ -6574,6 +6684,7 @@ namespace LienCAM
          */
         public void JogCancel()
         {
+            ForgetHeldJogs();   // WO-3327: even when the board is closed, the held jog is over
             if (!opened) return;
             NoteMoveStopped("A jog stop ended it.");   // WO-2533
             lock (io.Api)
@@ -6623,6 +6734,7 @@ namespace LienCAM
             notOpenStreak++;
             if (notOpenStreak != NotOpenStreakToConclude || boardLost) return;
             boardLost = true;
+            ForgetHeldJogs();   // WO-3327: a lost board runs no jog
             Report("[bridge] *** THE CONTROLLER LINK IS GONE *** " + NotOpenStreakToConclude
                  + " status reads in a row came back \"" + Explain(1) + "\" while this bridge "
                  + "believed it held an open board. That is a handle this process still has and "
@@ -6677,6 +6789,7 @@ namespace LienCAM
 
             int now = Environment.TickCount;
             if (reopenAttempts > 0 && unchecked(now - lastReopenTick) < ReopenIntervalMs) return false;
+            if (reopenAttempts == 0) reopenStartedTick = now;
             lastReopenTick = now;
             reopenAttempts++;
 
@@ -6709,13 +6822,15 @@ namespace LienCAM
                 {
                     // Once, then every 15th attempt (~30 s), so a controller
                     // left off overnight cannot bury the log.
-                    if (reopenAttempts == 1 || reopenAttempts % 15 == 0)
+                    bool prolonged = unchecked(now - reopenStartedTick) >= 4000;
+                    if (reopenAttempts == 1 || (prolonged && (reopenAttempts == 3 || reopenAttempts % 15 == 0)))
                         Report("[bridge] waiting for the controller to come back (attempt "
                              + reopenAttempts + ") - "
                              + (lrc != 0 ? "ListDevices " + Explain(lrc)
                                          : found + " controller(s) are answering") + ". "
-                             + "Power it on and this bridge reconnects itself; nothing here needs "
-                             + "restarting and nothing reaches the machine meanwhile.", "warn");
+                             + (prolonged
+                                ? "Power it on and this bridge reconnects itself; nothing here needs restarting and nothing reaches the machine meanwhile."
+                                : "The controller connection is reopening; nothing reaches the machine meanwhile."), "warn");
                     return false;
                 }
                 Report("[bridge] the controller is answering again (attempt " + reopenAttempts
@@ -6804,19 +6919,31 @@ namespace LienCAM
                 Report("[bridge] the soft-limit latch is CLEARED for the same reason - the buffered "
                      + "motion it was protecting belonged to the connection that died.", "info");
 
-            for (int i = 0; i < 6; i++) homedThisSession[i] = false;
-            MarkPositionUnknown(true);
-
-            // The same datum rule as a power cycle: a fresh Open restarts the
-            // board's view of position, so every axis is unhomed and the
-            // operator re-homes. Said plainly, in place of the power-loss line.
+            // The owner 11-20: a soft limit is come off, not re-homed. The counters this
+            // bridge held a moment before its own Close go back on the board, and
+            // the homed axes stay homed, once the board reads them back.
             if (forSoftLimit)
             {
-                Report("[bridge] " + SoftLimitReopenedText + " Every axis is UNHOMED: the position "
-                     + "this bridge held belonged to the connection it just closed. Nothing here homes "
-                     + "it for you.", "warn");
+                string notKept = RestoreHeldPositionAfterSoftLimitReopen(attempt);
+                if (notKept == null)
+                {
+                    Array.Copy(softLimitHeldHomed, homedThisSession, 6);
+                    Report("[bridge] " + SoftLimitReopenedText + " X " + Mm(softLimitHeldPos[0])
+                         + " Y " + Mm(softLimitHeldPos[1]) + " Z " + Mm(softLimitHeldPos[2])
+                         + ", written back and read back off the board.", "info");
+                    return;
+                }
+                for (int i = 0; i < 6; i++) homedThisSession[i] = false;
+                MarkPositionUnknown(true);
+                Report("[bridge] " + SoftLimitReopenedPositionLostText + ": " + notKept + ". Every axis "
+                     + "is UNHOMED; Home All before moving. Nothing here homes it for you.", "warn");
                 return;
             }
+
+            // The datum rule of a power cycle: a fresh Open restarts the board's
+            // view of position, so every axis is unhomed and the operator re-homes.
+            for (int i = 0; i < 6; i++) homedThisSession[i] = false;
+            MarkPositionUnknown(true);
 
             // HOMING IS LOST AND MUST BE SAID. A power-cycled board has no
             // position counter: after one restart the board reported machinePos
@@ -6901,8 +7028,8 @@ namespace LienCAM
         internal const string SoftLimitTripText =
             "[bridge] SOFT LIMIT TRIPPED - buffered motion is latched off. "
           + "Press Stop/Reset (or Unlock): this bridge then closes and reopens its connection to "
-          + "the controller, which is what brings buffered motion back, and every axis needs "
-          + "Home All afterwards. Homing and stops work meanwhile.";
+          + "the controller, which is what brings buffered motion back, and keeps the position. "
+          + "Then jog off the limit; no homing is needed. Stops work meanwhile.";
 
         /** Sets the latch and says so, in the one sentence. `detail` is how this
          *  trip was SEEN - appended, never substituted, so the instruction the
@@ -6994,7 +7121,10 @@ namespace LienCAM
          *  commanded motion the latch permits, so it moves the mark instead. */
         void WatchMotionAfterTrip(bool posOk, double x, double y, double z, string state)
         {
-            if (!softLimitLatched || softLimitRecoveryAttempted) { tripMarked = false; return; }
+            // WO-3327: a Close/Open invalidates counter continuity before the
+            // successful Open clears the latch. Counter reset is not travel.
+            if (!softLimitLatched || softLimitRecoveryAttempted || boardLost || softLimitReopenPending)
+            { tripMarked = false; return; }
             if (!posOk) return;
             if (!tripMarked || state == "home")
             {
@@ -7079,7 +7209,7 @@ namespace LienCAM
                 if (!CancelPendingCompletion()) return;
                 total = jobTotal;
             }
-            Report("[bridge] program STOPPED by the E-STOP input: the run did NOT complete - all " + total
+            ReportOnce("[bridge] program STOPPED by the E-STOP input: the run did NOT complete - all " + total
                    + " move(s) had been sent, but the board had not finished executing them.", "warn");
             RaiseTerminal("stopped", null, 0);
         }
@@ -7267,7 +7397,7 @@ namespace LienCAM
             "this machine tripped a soft limit and BUFFERED MOTION IS STILL LATCHED OFF. "
           + "Homing and stops still work - that is why the machine looks healthy and only "
           + "jogs and programs are dead. Press Stop/Reset (or Unlock): this bridge reopens its "
-          + "connection to the controller to clear it, and every axis then needs Home All. "
+          + "connection to the controller to clear it and keeps the position; then jog off the limit. "
           + "A move accepted now would be silently "
           + "discarded, so this bridge refuses it instead of pretending it ran.";
 
@@ -7285,7 +7415,101 @@ namespace LienCAM
          *  The one sentence the operator reads when a soft-limit trip has been
          *  cleared by reopening the board. */
         internal const string SoftLimitReopenedText =
-            "Soft limit cleared by reopening the controller connection. Home All before jogging or running a program.";
+            "Soft limit cleared by reopening the controller connection. The position was kept: jog off the limit, no homing needed.";
+
+        /** The one case a soft-limit reopen still ends in homing: the counter the
+         *  board restarted at zero could not be put back and read back. Then the
+         *  position really is lost, and saying otherwise would be the lie. */
+        internal const string SoftLimitReopenedPositionLostText =
+            "Soft limit cleared by reopening the controller connection, but the position could not be kept";
+
+        /** The owner 11-20: "We don't have to home after a soft limit. We just need to
+         *  come off the soft limit."
+         *
+         *  The reopen that clears the latch restarts the board's position counters
+         *  at zero (an Open always does - the WO-1130 datum rule). But this reopen
+         *  is one this bridge makes on purpose, to a board that was NOT power-
+         *  cycled, with the machine stopped: nothing moved, so the counters it
+         *  held a moment before the Close are still the truth. They are read
+         *  while the machine stands still, written back after the Open, and read
+         *  back; only if that readback agrees do the homed axes stay homed. */
+        bool softLimitHeldOk;
+        readonly double[] softLimitHeldPos = new double[6];
+        readonly bool[] softLimitHeldHomed = new bool[6];
+        string softLimitHeldWhyNot;
+
+        /** Reads the position until three reads ~50 ms apart agree, so a machine
+         *  still decelerating from the Stop is never recorded mid-move. */
+        void HoldPositionForSoftLimitReopen()
+        {
+            softLimitHeldOk = false;
+            softLimitHeldWhyNot = "the machine did not stand still long enough to read where it is";
+            double[] last = null;
+            int same = 0;
+            int start = Environment.TickCount;
+            while (unchecked(Environment.TickCount - start) < 2000)
+            {
+                UC100.Stat st = new UC100.Stat();
+                double x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
+                int src, prc;
+                lock (io.Api)
+                {
+                    src = UC100.GetStatus(ref st);
+                    prc = UC100.GetAxisPosition(ref x, ref y, ref z, ref a, ref b, ref c);
+                }
+                double[] now = { x, y, z, a, b, c };
+                if (src != 0 || prc != 0 || st.Home)
+                {
+                    last = null; same = 0;
+                    if (prc != 0) softLimitHeldWhyNot = "the position could not be read before the reopen (" + Explain(prc) + ")";
+                }
+                else
+                {
+                    bool still = last != null;
+                    for (int i = 0; still && i < 6; i++)
+                        if (Math.Abs(now[i] - last[i]) > 0.0005) still = false;
+                    same = still ? same + 1 : 0;
+                    last = now;
+                    if (same >= 2)
+                    {
+                        Array.Copy(now, softLimitHeldPos, 6);
+                        Array.Copy(homedThisSession, softLimitHeldHomed, 6);
+                        softLimitHeldOk = true;
+                        softLimitHeldWhyNot = null;
+                        return;
+                    }
+                }
+                BoardOwner.Pump(50);
+            }
+        }
+
+        /** After the proved soft-limit reopen: write the held position back and
+         *  read it back. Null when the board now holds it; otherwise why not. */
+        string RestoreHeldPositionAfterSoftLimitReopen(int attempt)
+        {
+            if (!softLimitHeldOk) return softLimitHeldWhyNot ?? "the position was not read before the reopen";
+            softLimitHeldOk = false;
+            // A reopen that needed the retry loop may have met a controller that
+            // went away for real (power, cable); its counters are not ours to
+            // put back.
+            if (attempt != 1)
+                return "the controller took " + attempt + " attempts to reopen, so it may have lost power meanwhile";
+            double[] p = softLimitHeldPos;
+            double x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
+            int setRc, getRc;
+            lock (io.Api)
+            {
+                setRc = UC100.SetAxisPosition(p[0], p[1], p[2], p[3], p[4], p[5]);
+                getRc = UC100.GetAxisPosition(ref x, ref y, ref z, ref a, ref b, ref c);
+            }
+            if (setRc != 0) return "writing it back was refused (" + Explain(setRc) + ")";
+            if (getRc != 0) return "it could not be read back (" + Explain(getRc) + ")";
+            double[] got = { x, y, z };
+            for (int ax = 0; ax < 3; ax++)
+                if (Math.Abs(got[ax] - p[ax]) > 0.001)
+                    return axisNames[ax] + " read back " + Mm(got[ax]) + " after writing " + Mm(p[ax]);
+            return null;
+        }
 
         /** Set by ReopenToClearSoftLimit, consumed by the next PROVED reopen, so
          *  AfterProvedReopen says why the connection was reopened - also when
@@ -7308,7 +7532,9 @@ namespace LienCAM
          *  with the same profile, every check Open makes (board type and
          *  identity, compatibility, DLL pin, definition re-applied and read back)
          *  - and the latch is cleared by AfterProvedReopen only when that Open
-         *  succeeded. Its datum rule stands too: every axis unhomed.
+         *  succeeded. The position it held before the Close is written back after
+         *  the Open (owner 11-20: come off the limit, no homing), and only if
+         *  that cannot be read back is every axis unhomed.
          *
          *  NEVER under a running program, a long operation, or an e-stop. If the
          *  reopen fails after the Close, the board is left marked lost, so the
@@ -7345,11 +7571,13 @@ namespace LienCAM
                 return false;
             }
 
+            HoldPositionForSoftLimitReopen();
             Report("[bridge] " + how + ": a soft-limit trip leaves buffered motion dead on this "
                  + "controller until its connection is opened afresh, so this bridge is closing and "
                  + "reopening it now.", "warn");
             softLimitReopenPending = true;
             boardLost = true;
+            ForgetHeldJogs();   // WO-3327: the reopen ends any held jog
             notOpenStreak = 0;
             staleHandleClosed = false;
             reopenAttempts = 0;
@@ -7474,6 +7702,7 @@ namespace LienCAM
 
         void WatchMove(MoveMark mark, string what, double expectedMm)
         {
+            ForgetHeldJogs();   // WO-3327: any other motion ends the held-jog watch
             if (!mark.Ok) return;
             moveMarkX = mark.X; moveMarkY = mark.Y; moveMarkZ = mark.Z;
             moveTargetX = moveTargetY = moveTargetZ = double.NaN;   // WO-1332: no claim by default
@@ -7524,6 +7753,7 @@ namespace LienCAM
          *  only while the watched move is still running. */
         void NoteMoveStopped(string cause)
         {
+            ForgetHeldJogs();   // WO-3327: every stop ends the held jogs
             if (!moveWatch || moveStopCause != null) return;
             if (moveSawMotion && !moveHeld && Environment.TickCount - moveSettleTick >= MoveStillRunningMs) return;
             moveStopCause = cause;
@@ -7870,7 +8100,7 @@ namespace LienCAM
                 draining = CancelPendingCompletion();
             }
             if (!pushing && !draining) return;
-            Report("[bridge] program STOPPED by " + by + ": the run did NOT complete - "
+            ReportOnce("[bridge] program STOPPED by " + by + ": the run did NOT complete - "
                    + (draining
                       ? "all " + total + " move(s) had been sent, but the board had not finished executing them."
                       : "it was still being sent to the board."), "warn");
@@ -8055,7 +8285,7 @@ namespace LienCAM
          *  UNLOCK REOPENS THE CONTROLLER. The two-pass reset cycle it ran before
          *  read back idle and softLimit=False and left buffered motion dead; only
          *  a fresh Open cured it. ReopenToClearSoftLimit refuses in e-stop and
-         *  under a running program, and the reopen unhomes every axis. */
+         *  under a running program, and the reopen keeps the position. */
         public bool Unlock(out string err)
         {
             err = Refuse(); if (err != null) return false;
@@ -8982,6 +9212,11 @@ namespace LienCAM
          */
         public bool JogStart(string axis, int direction, double feedMmMin, out string err)
         {
+            return JogStart(axis, direction, feedMmMin, double.NaN, out err);
+        }
+
+        public bool JogStart(string axis, int direction, double feedMmMin, double travelLimitMm, out string err)
+        {
             err = RefuseMotion(); if (err != null) return false;
             int ax = AxisIndex(axis);
             if (ax < 0) { err = "unknown jog axis '" + axis + "'"; return false; }
@@ -8999,6 +9234,31 @@ namespace LienCAM
                 return false;
             }
 
+            // A distinct app travel edge is a NATIVE jog the status poll stops
+            // short of that edge (WatchHeldJogLimits), exactly as at the soft
+            // limit. Operator 11-21 at the machine: diagonals toward the travel
+            // edge never worked - this used to be a finite program move, and the
+            // board cannot run a program move beside the other axis's native
+            // jog: starting the Y jog ended the X move 0.38 mm in.
+            double edge = double.NaN;
+            if (!double.IsNaN(travelLimitMm))
+            {
+                if (double.IsInfinity(travelLimitMm) || ax > 2)
+                { err = "invalid travel boundary for held jog"; return false; }
+                double x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
+                int read;
+                lock (io.Api) read = UC100.GetAxisPosition(ref x, ref y, ref z, ref a, ref b, ref c);
+                if (read != 0) { err = "cannot read held-jog start position"; return false; }
+                double at = ax == 0 ? x : ax == 1 ? y : z;
+                if (double.IsNaN(at) || double.IsInfinity(at))
+                { err = "held-jog start position is not finite"; return false; }
+                double delta = travelLimitMm - at;
+                if (delta * direction <= 0.005) // 5 um: a stop at the edge can read just short of it
+                { err = "Jog " + axis.ToUpper() + " not sent: " + axis.ToUpper()
+                      + " is at its travel edge (" + travelLimitMm.ToString("0.###", CultureInfo.InvariantCulture) + ")."; return false; }
+                edge = travelLimitMm;
+            }
+
             double percent = JogSpeedPercent(feedMmMin, axisMaxPerSec);
             if (double.IsNaN(percent))
             { err = "cannot express a jog feed as a percentage without a positive axis maximum"; return false; }
@@ -9012,16 +9272,160 @@ namespace LienCAM
             // Below 1% it is not a slower jog, it is an out-of-range argument.
             if (percent < 1.0) percent = 1.0;
 
-            RestoreFeedOverrideAfterStop();   // WO-2896
+            // WO-3327: the native jog runs exactly as before. While the board
+            // enforces soft limits, a jog that already has no room to stop
+            // before the limit is not started, and the status poll stops a
+            // running one at its stopping distance (WatchHeldJogLimits).
+            double speedPerSec = axisMaxPerSec * percent / 100.0;
+            int sign = direction > 0 ? 1 : -1;
+            double room = HeldJogRoomMm(ax, sign);
+            if (!double.IsNaN(room) && room <= HeldJogStopBandMm(ax, speedPerSec))
+            {
+                Report("[bridge] Jog stopped at the " + axis.ToUpper() + " soft limit ("
+                     + Mm(sign > 0 ? travelPos[ax] : travelNeg[ax]) + ") - nothing sent.", "warn");
+                return true;
+            }
+            if (!double.IsNaN(edge))
+            {
+                double x0 = 0, y0 = 0, z0 = 0, a0 = 0, b0 = 0, c0 = 0;
+                lock (io.Api) UC100.GetAxisPosition(ref x0, ref y0, ref z0, ref a0, ref b0, ref c0);
+                double at0 = ax == 0 ? x0 : ax == 1 ? y0 : z0;
+                if ((edge - at0) * sign <= HeldJogStopBandMm(ax, speedPerSec))
+                {
+                    Report("[bridge] Jog " + axis.ToUpper() + (sign > 0 ? "+" : "-") + " stopped at the "
+                         + axis.ToUpper() + " travel edge (" + Mm(edge) + ") - nothing sent.", "warn");
+                    return true;
+                }
+            }
+
+            // Operator 11-21 (full analog mixing): a held stick follows the stick,
+            // so the same axis is sent again, same direction, at its new share of
+            // the feed while it runs. That is a speed change, not a new jog: the
+            // board's jog command is a signed speed per axis.
+            bool speedChange = heldJogDir[ax] == sign;
+            if (!speedChange) RestoreFeedOverrideAfterStop();   // WO-2896
             int rc;
             MoveWatchOvertaken();   // WO-2106
             lock (io.Api) rc = UC100.JogOnSpeed(ax, direction < 0, percent);
             if (rc != 0)
             { err = "the controller refused the continuous jog: " + Explain(rc); return false; }
-            Report("[bridge] continuous jog ON " + axis.ToUpper() + (direction < 0 ? "-" : "+")
+            heldJogDir[ax] = sign;
+            heldJogPerSec[ax] = speedPerSec;
+            heldJogEdge[ax] = edge;
+            string said = "[bridge] continuous jog " + (speedChange ? "speed " : "ON ") + axis.ToUpper() + (direction < 0 ? "-" : "+")
                    + " at " + feedMmMin + " mm/min (" + percent.ToString("0.###", CultureInfo.InvariantCulture)
-                   + "% of axis max) - runs until stopped or the deadman fires", "info");
+                   + "% of axis max)" + (speedChange ? "" : " - runs until stopped or the deadman fires");
+            // A stick turning sends several speed changes a second: the log
+            // keeps every one, the operator's console only the start.
+            if (speedChange) LogOnly(said); else Report(said, "info");
             return true;
+        }
+
+        /** Operator 11-21 (full analog mixing): a new speed for an axis whose
+         *  held jog is running in this direction. Refused when it is not
+         *  running any more (a stop, the travel-edge or soft-limit watch). */
+        public bool JogFollow(string axis, int direction, double feedMmMin, double travelLimitMm, out string err)
+        {
+            int ax = AxisIndex(axis);
+            if (ax < 0) { err = "unknown jog axis '" + axis + "'"; return false; }
+            // Silent (err null): whatever stopped it already said so on the console.
+            if (heldJogDir[ax] == 0 || heldJogDir[ax] != (direction > 0 ? 1 : -1))
+            { err = null; LogOnly("[bridge] Jog " + axis.ToUpper() + " speed not changed: its held jog has already stopped."); return false; }
+            return JogStart(axis, direction, feedMmMin, travelLimitMm, out err);
+        }
+
+        /** Operator 11-21 (full analog mixing): the stick left one axis of a
+         *  held stick jog - that axis stops, the others keep running. The DLL's
+         *  own one-axis jog stop is JogOnSpeed(axis, dir, 0) (JogOff does not
+         *  end a JogOnSpeed jog, measured 2026-08-29). A failure is reported
+         *  and the app then releases the whole hold (JogCancel). */
+        public bool JogAxisStop(string axis, out string err)
+        {
+            err = null;
+            if (!opened) return true;
+            int ax = AxisIndex(axis);
+            if (ax < 0) { err = "unknown jog axis '" + axis + "'"; return false; }
+            int sign = heldJogDir[ax];
+            if (sign == 0) return true;   // no held jog of ours on this axis
+            int rc;
+            lock (io.Api) rc = UC100.JogOnSpeed(ax, sign < 0, 0);
+            heldJogDir[ax] = 0;
+            heldJogEdge[ax] = double.NaN;
+            if (rc != 0) { err = "the controller refused to stop the " + axis.ToUpper() + " jog: " + Explain(rc); return false; }
+            LogOnly("[bridge] continuous jog OFF " + axis.ToUpper() + (sign < 0 ? "-" : "+") + " (the stick left this axis; the others keep running)");
+            return true;
+        }
+
+        // ---- WO-3327: the held jog stops before the soft limit -----------------
+        //
+        // Architect 11-20: keep the native jog, and stop it from the status
+        // poll through the release's own stop (JogCancel) once the room left is
+        // no more than the stopping distance: v^2/2a at the configured
+        // acceleration, plus the travel of two status passes, plus a margin.
+        // Nothing here waits, and nothing new stands in front of a stop.
+
+        /** Four 25 ms status passes. Board 11-22: at 50 ms a held X+ jog at 1500 mm/min was seen 0.82 mm from the
+         *  733 travel edge (it needed 1.61) and stopped at 733.14 - 0.14 mm past it; the real board needed ~60 ms. */
+        internal const double HeldJogPollBudgetSec = 0.1;
+        internal const double HeldJogMarginMm = 0.05;
+
+        /** Room left before `ax`'s soft limit in direction `sign`, or NaN when
+         *  there is no watch for it (soft limits off, no stated limits, not
+         *  X/Y/Z, or no position). */
+        double HeldJogRoomMm(int ax, int sign)
+        {
+            // Unhomed: the position means nothing yet, so no refusal from it;
+            // the board's own soft limit stays the backstop, as on main.
+            if (!softLimitsEnforced || ax > 2 || !homedThisSession[ax] || !(travelPos[ax] > travelNeg[ax])) return double.NaN;
+            double x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
+            int rc;
+            lock (io.Api) rc = UC100.GetAxisPosition(ref x, ref y, ref z, ref a, ref b, ref c);
+            if (rc != 0) return double.NaN;
+            double at = ax == 0 ? x : ax == 1 ? y : z;
+            if (double.IsNaN(at) || double.IsInfinity(at)) return double.NaN;
+            return sign > 0 ? travelPos[ax] - at : at - travelNeg[ax];
+        }
+
+        internal double HeldJogStopBandMm(int ax, double speedPerSec)
+        {
+            double accel = accelPerSec2[ax];
+            double brake = accel > 0 ? speedPerSec * speedPerSec / (2 * accel) : speedPerSec * 0.5;
+            return brake + speedPerSec * HeldJogPollBudgetSec + HeldJogMarginMm;
+        }
+
+        /** The held jog is over without a stop having run (board lost or
+         *  reopened, or other motion started): drop the watch so it can never
+         *  stop a later move that is not the jog it was armed for. */
+        void ForgetHeldJogs()
+        {
+            Array.Clear(heldJogDir, 0, 6);
+            for (int i = 0; i < 6; i++) heldJogEdge[i] = double.NaN;
+        }
+
+        /** Called from every status read. */
+        void WatchHeldJogLimits(bool posOk, double x, double y, double z)
+        {
+            if (!posOk || boardLost) return;
+            for (int ax = 0; ax < 3; ax++)
+            {
+                int sign = heldJogDir[ax];
+                if (sign == 0) continue;
+                double at = ax == 0 ? x : ax == 1 ? y : z;
+                bool soft = softLimitsEnforced && homedThisSession[ax] && travelPos[ax] > travelNeg[ax];
+                double edge = heldJogEdge[ax];
+                if (!soft && double.IsNaN(edge)) continue;
+                double limit = soft ? (sign > 0 ? travelPos[ax] : travelNeg[ax]) : edge;
+                string what = "soft limit";
+                if (!double.IsNaN(edge) && (!soft || (sign > 0 ? edge < limit : edge > limit))) { limit = edge; what = "travel edge"; }
+                double room = sign > 0 ? limit - at : at - limit;
+                double band = HeldJogStopBandMm(ax, heldJogPerSec[ax]);
+                if (room > band) continue;
+                JogCancel();   // the release's stop: JogOff, StopWithDeccel, Stop
+                Report("[bridge] Jog " + axisNames[ax] + (sign > 0 ? "+" : "-") + " stopped "
+                     + Mm(Math.Max(0, room)) + " mm before the " + axisNames[ax] + " " + what + " ("
+                     + Mm(limit) + "): at this speed it needs " + Mm(band) + " mm to stop.", "warn");
+                return;
+            }
         }
 
         public bool Jog(string axis, double deltaMm, double feedMmMin, out string err)
@@ -9786,6 +10190,7 @@ namespace LienCAM
 
         public bool HomeAxes(List<string> axes, out string err)
         {
+            ForgetHeldJogs();   // WO-3327: homing is not a held jog
             // WO-926. The cycle itself is unchanged and lives in HomeAxesCore -
             // this wrapper only claims the machine for its duration, so an
             // ordinary call the board owner services between homing samples
@@ -11099,6 +11504,7 @@ namespace LienCAM
 
         public bool StartJob(out string err)
         {
+            ForgetHeldJogs();   // WO-3327: a program is not a held jog
             // A program is absolute moves (StreamStaged uses AddLinearMoveP),
             // so it is the strongest form of the same requirement JogToWorkXY
             // has: the counter must mean something first.
@@ -11758,8 +12164,14 @@ namespace LienCAM
                 if (!singleBlock)
                     Report("[bridge] program finished: " + sent + " of " + total + " moves pushed, "
                            + "controller reported buffer-full " + bp + " time(s) across "
-                           + delayed + " move(s); CurrentID credit peak " + peakOutstanding
-                           + " of " + StreamingWindowMoves + ", waited " + creditWaits
+                           + delayed + " move(s); "
+                           // A program that fits the board ring is unpaced by design
+                           // (PacedJob), so its peak is the program length, not a
+                           // breach of the window (machine-seat rehearsal 11-10, F19).
+                           + (total > MaxProgramMoves
+                              ? "CurrentID credit peak " + peakOutstanding + " of " + StreamingWindowMoves
+                              : "unpaced (fits the board ring, <= " + MaxProgramMoves + "), " + peakOutstanding + " in flight")
+                           + ", waited " + creditWaits
                            + " poll(s), Puffer cross-check peak " + peakPuffer
                            + (bp == 0 && total > 4096
                               ? " - NOTE the controller NEVER reported full on a program of "

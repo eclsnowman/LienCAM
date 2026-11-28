@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Copyright 2026 Franja (Frank) Povazanj
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -163,6 +164,16 @@ function tooth(p: GearParams): { start: Vec2; segments: LoopSegment[]; root: num
   return { start: rootAt, segments, root }
 }
 
+/** Review B-17: the second click sets the PITCH RADIUS. Teeth stay as set; the module follows
+ * (pitch diameter = teeth x module), rounded to 0.001 mm so the panel reads cleanly; the pitch
+ * circle lands within 0.001 x teeth / 2 of the click. A click on the centre keeps the module. */
+export function gearParamsAt(center: Vec2, cursor: Vec2, input: GearParams): GearParams {
+  const p = normalizeGearParams(input)
+  const r = Math.hypot(cursor.x - center.x, cursor.y - center.y)
+  if (!(r > 1e-6)) return p
+  return normalizeGearParams({ ...p, module: Math.round(2 * r / p.teeth * 1000) / 1000 })
+}
+
 export function gearLoop(center: Vec2, cursor: Vec2, input: GearParams): Loop2D {
   const p = normalizeGearParams(input), template = tooth(p)
   const rotation = Math.atan2(cursor.y - center.y, cursor.x - center.x)
@@ -183,7 +194,7 @@ export function gearLoop(center: Vec2, cursor: Vec2, input: GearParams): Loop2D 
 }
 
 export function gearPreview(chain: GearChainState, cursor: Vec2, params: GearParams): Vec2[] {
-  const loop = gearLoop(chain.center, cursor, params), points = [loop.points[0]]
+  const loop = gearLoop(chain.center, cursor, gearParamsAt(chain.center, cursor, params)), points = [loop.points[0]]
   let from = points[0]
   for (const s of loop.segments!) {
     if (s.type === 'line') points.push(s.to)
@@ -201,7 +212,7 @@ export function gearPreview(chain: GearChainState, cursor: Vec2, params: GearPar
 
 export function gearClick(chain: GearChainState | null, world: Vec2, params: GearParams, construction: boolean, newId: () => string): { chain: GearChainState | null; commit: ToolCommit | null } {
   if (!chain) return { chain: { kind: 'gear', center: { ...world } }, commit: null }
-  const p = normalizeGearParams(params)
+  const p = gearParamsAt(chain.center, world, params)
   const lifted = liftLoops([gearLoop(chain.center, world, p)], { newId })
   // Land as ONE locked block, the way an imported curve layer does: the whole
   // outline chained loose is one solver component of hundreds of entities and

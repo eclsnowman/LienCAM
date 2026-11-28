@@ -1,15 +1,16 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Project } from '../../types'
-import { operationGenerationIsCurrent } from '../../lib/cam/generationFingerprint'
+import { operationGenerationIsCurrent, withGeneratorRevision } from '../../lib/cam/generationFingerprint'
 
 const root = resolve(import.meta.dirname, '../../..')
 const part = resolve(root, 'examples/02-toe-clamps')
-const evidence = resolve(root, 'src/tests/evidence/WO-2441')
-const json = (name: string) => JSON.parse(readFileSync(resolve(evidence, name), 'utf8'))
-const project = JSON.parse(readFileSync(resolve(part, 'toe-clamps.camproject'), 'utf8')) as Project
+const evidence = resolve(root, 'src/tests/fixtures/WO-2441')
+const json = (name: string) => JSON.parse(readFileSync(fixturePath(resolve(evidence, name)), 'utf8'))
+const project = JSON.parse(readFileSync(fixturePath(resolve(part, 'toe-clamps.camproject')), 'utf8')) as Project
 
 describe('WO-2441 taped and tabbed toe clamps', () => {
   it('records whole-blank tape and glue and the eight-tab removal instructions', () => {
@@ -60,7 +61,14 @@ describe('WO-2441 taped and tabbed toe clamps', () => {
     expect(reopened.setups[0].notes).toBe(project.setups[0].notes)
     for (const op of reopened.setups[0].operations) {
       expect(op.status).toBe('ready')
-      expect(operationGenerationIsCurrent(reopened, reopened.setups[0], op)).toBe(true)
+      // WO-3153 bumped drill and contour after this archived receipt.
+      // The live Open above proves the regenerated shipped file is current.
+      expect(op.toolpathMoves!.length).toBeGreaterThan(0)
+      expect(operationGenerationIsCurrent(reopened, reopened.setups[0], op)).toBe(false)
+      // Contour also hashes the preceding drill's revision: restore BOTH
+      // historical planners for this control, with no fixture stamp edits.
+      expect(withGeneratorRevision('pocket_2d', 1, () => withGeneratorRevision('pocket_2d', 1, () => withGeneratorRevision('drill', 1, () => withGeneratorRevision('contour_2d', 1,
+        () => operationGenerationIsCurrent(reopened, reopened.setups[0], op))))), op.name).toBe(true)
     }
     const roundTrip = json('round-trip.json')
     expect(roundTrip.reopened).toEqual(roundTrip.saved)
@@ -82,7 +90,7 @@ describe('WO-2441 taped and tabbed toe clamps', () => {
     }
     expect(json('simulation.json').removedVolumeMm3).toBeGreaterThan(0)
     for (const name of ['toolpaths.png', 'simulation-end.png']) {
-      const png = readFileSync(resolve(evidence, name))
+      const png = readFileSync(fixturePath(resolve(evidence, name)))
       expect(png.readUInt32BE(16)).toBe(1920)
       expect(png.readUInt32BE(20)).toBe(1080)
       expect(png.length).toBeGreaterThan(50000)
@@ -90,13 +98,13 @@ describe('WO-2441 taped and tabbed toe clamps', () => {
   })
 
   it('downloads job-sheet text and PDF with method, tabs and removal from the production button', () => {
-    const text = readFileSync(resolve(evidence, 'toe-clamps.setup.txt'), 'utf8')
+    const text = readFileSync(fixturePath(resolve(evidence, 'toe-clamps.setup.txt')), 'utf8')
     expect(text).toContain('Method: Tape and glue')
     expect(text).toContain('4 tabs per contour')
     expect(text).toContain('triangular')
     expect(text).toContain('8 tabs')
     expect(text).toContain('flush-cut the 8 tabs and file smooth')
-    const pdf = readFileSync(resolve(evidence, 'toe-clamps.setup.pdf'), 'utf8')
+    const pdf = readFileSync(fixturePath(resolve(evidence, 'toe-clamps.setup.pdf')), 'utf8')
     expect(pdf.startsWith('%PDF-')).toBe(true)
     const logicalText = Array.from(pdf.matchAll(/\/ActualText <feff([0-9a-f]*)>/g), m =>
       Array.from(m[1].matchAll(/.{4}/g), c => String.fromCharCode(parseInt(c[0], 16))).join('')).join('\n')

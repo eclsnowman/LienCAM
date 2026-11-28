@@ -171,7 +171,7 @@ describe('WO-3013 model.sketch.create T2 the same sketch the sketcher makes', ()
       start: { x: corners[i][0], y: corners[i][1] },
       end: { x: corners[(i + 1) % 4][0], y: corners[(i + 1) % 4][1] },
     }))
-    const sketch: Sketch = { id: 'sketch-ref', layerId: 'plane:xy', entities, constraints: [], dimensions: [], solveStatus: null }
+    const sketch: Sketch = { id: 'sketch-ref', layers: [{ id: 'plane:xy', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'plane:xy', entities, constraints: [], dimensions: [], solveStatus: null }
     drawn.session.dag.insertNode({ id: 'sketch3d:SK1', kind: 'sketch', consumes: ['datum:XY'], refs: [], payload: { sketch, planeNodeId: 'datum:XY', externalRefs: [], dimensionDiagnostics: [] } })
     drawn.session.scheduler.markDirty('sketch3d:SK1')
     await drawn.session.scheduler.run(drawn.session.params.executor)

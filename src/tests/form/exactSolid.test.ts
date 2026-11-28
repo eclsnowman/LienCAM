@@ -45,7 +45,7 @@ describe('the exact solid of a form (real occt-wasm)', () => {
     ['box with a bridged hole through it (genus 1)', throughHole], ['thickened plane (creased rims)', () => thicken(planeCage({ segments: { x: 3, y: 3, z: 1 } }), 3)!],
   ]
   for (const [name, make] of CASES) {
-    it(`${name}: reads back as ONE closed solid enclosing the limit surface's volume`, async () => {
+    it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')(`${name}: reads back as ONE closed solid enclosing the limit surface's volume`, async () => {
       const cage = make()
       const step = formStep(cage, name, 3)
       const res = await engine.importStep(bytes(step.text), 'FRM1')

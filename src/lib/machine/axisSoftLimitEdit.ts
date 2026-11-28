@@ -1,8 +1,11 @@
+import { cloneGrblSettings, recordGrblSettings } from './grbl/settings'
+import { withoutMachineSettingCopies } from '../../types'
+import { machineControllerDefinition } from '../../types'
 // WO-1705 (Operator, binding: "one location for data, two lenses").
 //
-// THE ONE WRITE PATH FOR AN AXIS'S SOFT LIMITS ONCE A DEFINITION EXISTS.
-// Travel IS the axis soft limits (ADR-0049, `machineTravel`). Two DIFFERENT
-// operations write them, and each caller names the one it means - intent is
+// Controller-limit edits and travel-area edits share this module. Existing
+// definitions default travel to their soft limits; explicit travel stays separate.
+// Two controller-limit operations write them, and each caller names the one it means - intent is
 // never inferred from the numbers:
 //
 //   - `withAxisSoftLimitEdited` - ONE END set, exactly as typed (the Machine
@@ -27,6 +30,7 @@
 // new limits; the existing envelope checks speak to that.
 
 import {
+  axisTravelArea,
   axisHomingIsStated,
   controllerZeroIsHomeSwitch,
   definitionStatesAxisSoftLimits,
@@ -47,7 +51,7 @@ const near = (a: number, b: number) => Math.abs(a - b) < AT_END_MM
 /** The stated soft-limit pair, or null when either end is still a placeholder
  *  (or the span is not a travel). */
 function statedSoftLimits(machine: EditableMachine, axis: AxisName): { min: number; max: number } | null {
-  const configured = machine.controllerDefinition?.axes.find((a) => a.axis === axis)
+  const configured = machineControllerDefinition(machine)?.axes.find((a) => a.axis === axis)
   if (!configured || !definitionStatesAxisSoftLimits(machine, axis)) return null
   const { softLimitMin: min, softLimitMax: max } = configured
   return Number.isFinite(min) && Number.isFinite(max) && max - min > 0 ? { min, max } : null
@@ -62,7 +66,7 @@ function statedSoftLimits(machine: EditableMachine, axis: AxisName): { min: numb
  *  field) the homing value is at an end when it is 0 (zero at the home end)
  *  or the far end's signed travel (zero at the other end). */
 function homingValueAtHomeEnd(machine: EditableMachine, axis: AxisName): number | null {
-  const homing = machine.controllerDefinition?.homing?.perAxis?.[axis]
+  const homing = machineControllerDefinition(machine)?.homing?.perAxis?.[axis]
   if (!homing || !Number.isFinite(homing.homingValue)) return null
   if (!axisHomingIsStated(machine, axis, 'direction') || !axisHomingIsStated(machine, axis, 'homingValue')) return null
   const side: 'min' | 'max' = homing.direction === 'positive' ? 'max' : 'min'
@@ -115,7 +119,7 @@ export function withAxisSoftLimitEdited(
   end: 'min' | 'max',
   value: number,
 ): ControllerDefinition | undefined {
-  const definition = machine.controllerDefinition
+  const definition = machineControllerDefinition(machine)
   if (!definition) return definition
   return writeSoftLimits(machine, definition, axis, { [end]: value })
 }
@@ -132,7 +136,7 @@ export function withAxisTravelEdited(
   min: number,
   max: number,
 ): ControllerDefinition | undefined {
-  const definition = machine.controllerDefinition
+  const definition = machineControllerDefinition(machine)
   if (!definition) return definition
   const oldHomeEnd = homingValueAtHomeEnd(machine, axis)
   const next = writeSoftLimits(machine, definition, axis, { min, max })
@@ -163,4 +167,45 @@ export function withAxisTravelEdited(
       perAxis: { ...next.homing.perAxis, [axis]: { ...homing, homingValue: newHomeEnd } },
     },
   }
+}
+
+/** Travel edits leave controller limits and home coordinates untouched. */
+export function withAxisTravelAreaEdited(
+  machine: EditableMachine, axis: AxisName, end: 'min' | 'max', value: number,
+  reportedSoft?: { min: number; max: number },
+): ControllerDefinition | undefined {
+  const definition = machineControllerDefinition(machine)
+  if (!definition) return definition
+  return { ...definition, axes: definition.axes.map(a => {
+    if (a.axis !== axis) return a
+    // A GRBL page may report a coordinate basis before an app area exists.
+    // Use that basis directly; writing it into controller-owned cells is masked.
+    const travel = a.travelMin === undefined && a.travelMax === undefined && reportedSoft
+      ? reportedSoft : axisTravelArea(a)
+    return { ...a, travelMin: travel.min, travelMax: travel.max,
+      [end === 'min' ? 'travelMin' : 'travelMax']: value }
+  }) }
+}
+
+/** The Library's span editor writes the selected travel authority. Explicit app
+ * travel stays separate from the controller boundary; no flat mirror is made. */
+export function withMachineTravelEdited(
+  machine: MachineConfig, axis: 'x' | 'y' | 'z', min: number, max: number,
+): MachineConfig {
+  const definition = machineControllerDefinition(machine)
+  const id = 130 + ['x', 'y', 'z'].indexOf(axis)
+  const settings = cloneGrblSettings(machine)
+  const configured = definition?.axes.find(a => a.axis === axis.toUpperCase())
+  const explicit = configured?.travelMin !== undefined || configured?.travelMax !== undefined
+  if (controllerZeroIsHomeSwitch(machine.controller) && settings[id] !== undefined && !explicit) {
+    return recordGrblSettings(machine, { ...settings, [id]: String(max - min) })
+  }
+  if (!definition) return { ...machine, travel: { ...machineTravel(machine), [axis]: max - min } }
+  const name = axis.toUpperCase() as AxisName
+  const current = definition.axes.find(a => a.axis === name)
+  if (!current) return machine
+  const next = explicit
+    ? { ...definition, axes: definition.axes.map(a => a.axis === name ? { ...a, travelMin: min, travelMax: max } : a) }
+    : withAxisTravelEdited(machine, name, min, max)
+  return withoutMachineSettingCopies({ ...machine, controllerDefinition: next })
 }

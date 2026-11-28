@@ -10,39 +10,46 @@
 //   flat: height(r) = 0                      for r <= R (horizontal disc)
 //   ball: height(r) = R - sqrt(R^2 - r^2)    for r <= R (sphere bottom)
 //
-// NOTE (unification debt, flagged in the Phase 2 digest): the kernel's
-// dropCutter.ts encodes the same cutter shapes as per-triangle CONTACT tests
-// but exposes no reusable height(r); when bull/vbit sweeps land, this profile
-// and the kernel cutter model should merge into one radial-profile module.
-// Until then bull/vbit FAIL LOUD here rather than silently under-removing.
+//   bull: flat core r <= R-c, then c - sqrt(c^2 - (r-(R-c))^2).
+// V-bit sweeps remain unsupported. Contact and stock use the same physical
+// cutter dimensions; this module supplies the underside for stock columns.
 
 import type { CutterSpec } from '../kernel/types';
 
-/** Cutter kinds the Phase 2 sweep supports. */
-export type SweepCutterKind = 'flat' | 'ball';
+/** Cutter kinds the shared stock sweep supports. */
+export type SweepCutterKind = 'flat' | 'ball' | 'bull';
 
 export interface SweepProfile {
   kind: SweepCutterKind;
   /** Cutter radius, mm. */
   radius: number;
+  /** Bull-nose corner radius, mm; absent for flat and ball. */
+  cornerRadius?: number;
 }
 
 /**
  * Validate a CutterSpec for sweeping and extract kind + radius. Throws for
- * bull/vbit (not yet supported -- see module header) and for non-positive or
+ * unsupported kinds, invalid bull corner radii, and non-positive or
  * non-finite diameters.
  */
 export function sweepProfile(cutter: CutterSpec): SweepProfile {
-  if (cutter.kind !== 'flat' && cutter.kind !== 'ball') {
+  if (cutter.kind !== 'flat' && cutter.kind !== 'ball' && cutter.kind !== 'bull') {
     throw new Error(
       `stock sweep: cutter kind '${cutter.kind}' is not supported yet ` +
-        `(Phase 2 sweeps flat and ball only; bull/vbit land with the unified ` +
+        `(sweeps flat, ball and bull-nose; other kinds need a ` +
         `kernel cutter profile).`,
     );
   }
   const d = cutter.diameter;
   if (!Number.isFinite(d) || d <= 0) {
     throw new Error(`stock sweep: cutter diameter must be positive and finite, got ${d}.`);
+  }
+  if (cutter.kind === 'bull') {
+    const c = cutter.cornerRadius;
+    if (!Number.isFinite(c) || c <= 0 || c > d / 2) {
+      throw new Error(`stock sweep: bull corner radius must be positive, finite and <= cutter radius, got ${c}.`);
+    }
+    return { kind: cutter.kind, radius: d / 2, cornerRadius: c };
   }
   return { kind: cutter.kind, radius: d / 2 };
 }
@@ -52,9 +59,16 @@ export function sweepProfile(cutter: CutterSpec): SweepProfile {
  * does not reach that column at all -- min() against +Infinity is a no-op,
  * which composes cleanly with the sweep's per-column min).
  */
-export function profileHeight(kind: SweepCutterKind, radius: number, r: number): number {
+export function profileHeight(kind: SweepCutterKind, radius: number, r: number, cornerRadius?: number): number {
   if (r > radius) return Number.POSITIVE_INFINITY;
   if (kind === 'flat') return 0;
+  if (kind === 'bull') {
+    if (cornerRadius === undefined || !Number.isFinite(cornerRadius) || cornerRadius <= 0 || cornerRadius > radius) {
+      throw new Error('stock sweep: bull profile requires a valid corner radius.');
+    }
+    const e = Math.max(0, r - (radius - cornerRadius));
+    return cornerRadius - Math.sqrt(Math.max(0, cornerRadius * cornerRadius - e * e));
+  }
   // ball: sphere of radius R centered R above the tip.
   const s = radius * radius - r * r;
   // r <= radius guarantees s >= 0 up to rounding; clamp the rounding case.

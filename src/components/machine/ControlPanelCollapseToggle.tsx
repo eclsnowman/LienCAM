@@ -2,7 +2,7 @@
 // SAME collapse affordance WORK OFFSETS already had (Operator ruling 2026-08-09: "Infact
 // allow all to be collapsed like work offsets"). The markup below copies
 // OffsetsPanel's chevron button exactly - .panel-action-btn riding right in
-// the .panel-header, 13px ChevronDown (collapsed) / ChevronUp (expanded),
+// the .panel-header, 13px ChevronRight (collapsed) / ChevronDown (expanded), the owner 11-20,
 // native button keyboard behavior - so there is ONE collapse mechanism on the
 // page, not a second one that looks slightly different (COHESION-STANDARD).
 //
@@ -14,8 +14,9 @@
 // and survives reload through the same persisted store the rest of the
 // Control-tab UI setup already uses (liencam-ui-prefs).
 
-import type { ReactNode } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
+import { ChevronDown, ChevronRight } from './controlIcons'
 import { useUiPrefs } from '../../store/uiPrefs'
 
 /** Persisted collapsed-state keys, one per collapsible Control-tab panel.
@@ -62,13 +63,24 @@ export function useControlPanelCollapsed(panel: ControlPanelId): boolean {
  */
 export function ControlCollapsedReadout({
   testId,
+  className,
   children,
 }: {
   testId: string
+  /** An extra class, e.g. the Jog readout's wrapping variant. */
+  className?: string
   children: ReactNode
 }) {
+  // WO-3298: in the New UI a folded module is one line and its readout may end in an ellipsis, so
+  // the readout carries its whole text as its tooltip
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
+  const ref = useRef<HTMLSpanElement | null>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el && newUi) el.dataset.tooltip = el.textContent ?? ''
+  })
   return (
-    <span className="control-version" data-testid={testId}>
+    <span className={className ? `control-version ${className}` : 'control-version'} data-testid={testId} ref={ref}>
       {children}
     </span>
   )
@@ -79,24 +91,32 @@ export function ControlPanelCollapseToggle({
   testId,
   collapseTip,
   expandTip,
+  fold,
 }: {
   panel: ControlPanelId
   testId: string
   /** Tooltip/aria text, collapsed-first like the Work offsets button. */
   collapseTip: string
   expandTip: string
+  /** WO-3298: the New UI's fold (the Run layout folds a module to its one-line header); the
+   *  chevron then folds and opens that, and the persisted collapse is left as it is. */
+  fold?: { folded: boolean; onToggle(): void }
 }) {
-  const collapsed = useControlPanelCollapsed(panel)
+  const collapsedPref = useControlPanelCollapsed(panel)
   const toggle = useUiPrefs((s) => s.togglePropsGroup)
+  const collapsed = fold ? fold.folded : collapsedPref
   return (
     <button
       className="panel-action-btn"
       data-testid={testId}
-      onClick={() => toggle(CONTROL_PANEL_COLLAPSE_KEYS[panel])}
+      aria-expanded={fold ? !fold.folded : undefined}
+      onClick={() => (fold ? fold.onToggle() : toggle(CONTROL_PANEL_COLLAPSE_KEYS[panel]))}
       data-tooltip={collapsed ? expandTip : collapseTip}
       aria-label={collapsed ? expandTip : collapseTip}
     >
-      {collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+      {fold
+        ? (fold.folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />)
+        : collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
     </button>
   )
 }

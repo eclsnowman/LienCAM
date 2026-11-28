@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2988 (WO-2750 Slice D): drawings of a raw STL row, through the adapter.
 //
 // Rows of docs/design/ASSOCIATIVE-TECHNICAL-DRAWINGS.md section 8 this file
@@ -54,7 +55,7 @@ const {
 type MeshDrawingSource = import('../../lib/drawing/meshSource').MeshDrawingSource
 type ProjectionScene = import('../../lib/drawing/types').ProjectionScene
 
-const EVIDENCE_DIR = 'src/tests/evidence/WO-2750/D'
+const EVIDENCE_DIR = 'src/tests/fixtures/WO-2750/D'
 const record: Record<string, unknown> = {}
 const GEO_ID = 'g-stl-2988'
 const SCOPE = { modelItemId: 'item-stl', documentId: 'doc-stl', lineageId: GEO_ID, importAssetId: GEO_ID }
@@ -402,7 +403,7 @@ describe('meshes that are not clean solids still draw', () => {
   })
 
   it('the mesh adapter never converts the mesh to a BREP', () => {
-    const text = readFileSync('src/lib/drawing/meshSource.ts', 'utf8')
+    const text = readFileSync(fixturePath('src/lib/drawing/meshSource.ts'), 'utf8')
     for (const route of ['stepFromMesh', 'promoteImportedMeshModel', 'prismaticBrep', 'buildPrismatic']) expect(text).not.toContain(route)
   })
 })

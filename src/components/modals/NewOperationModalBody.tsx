@@ -1,18 +1,21 @@
+import { machineAxisFeedLimits } from '../../types'
 import { EngraveVcarveFieldHelp } from './EngraveVcarveFieldHelp'
+import { ModalHost } from '../kit/surfaces/modalHost'
 import type { CamCommand } from '../../kernel/camCommands'
 import { operationAuthoringDecision, type OperationAuthoringFacts } from '../../kernel/authoring'
 import { geometryDisplayName, pickedFaceDisplayName, readableInternalIds } from '../../lib/operatorLabels'
 import { textFor, useText } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
 const txSlot = textFor('slot-centerline.wo3250')
+const txSpiral = textFor('surface-spiral.wo3254')
+const txSurfaceTarget = textFor('engrave-surface-target.wo3252')
 const txDir = textFor('thread-direction.wo3193')
-import {
-  ArrowDown, CheckCircle2, ChevronDown, ChevronRight, Circle, Gauge, Hand, Layers, Loader2, MousePointer2, PenTool, Scissors,
-  Spline, Square, Tornado, TriangleRight, Waves, Waypoints, Wrench, X,
-} from 'lucide-react'
+const txTap = textFor('sketch-and-model-workbench')
+import { ArrowDown, CheckCircle2, ChevronDown, ChevronRight, Circle, Gauge, Hand, Layers, Loader2, MousePointer2, PenTool, Scissors, Spline, Square, Tornado, TriangleRight, Waves, Waypoints, Wrench, X } from './modalIcons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { OpTypeIcon } from './OpTypeIcon'
 import { areaLabel, feedLabel, fmtArea, fmtDim, fmtFeed, fmtMachineLength, parseDimToMm, unitLabel } from '../../lib/ui/unitFormat'
-import { deriveModelThreadMillTarget, geometryForOperation, meshFeatureTargetAdmission, operationAcceptsMeshEdgeChains, resolveOpGeometrySources, setupProvenStockId, smartHeightModelTop, smartHeightStockBounds, useCamStore, modelItemHistoricalLineageLookup } from '../../store'
+import { deriveModelThreadMillTarget, faceSkimEndWcs, geometryForOperation, meshFeatureTargetAdmission, operationAcceptsMeshEdgeChains, resolveOpGeometrySources, setupProvenStockId, smartHeightModelTop, smartHeightStockBounds, useCamStore, modelItemHistoricalLineageLookup } from '../../store'
 import { DisclosureSection } from '../ui/DisclosureSection'
 import { NumericInput, OptionalNumericInput } from '../ui/NumericInput'
 import { heightOffsetBoxValue } from './useHeightOffsetDisplay'
@@ -27,13 +30,19 @@ import { DEFAULT_ADAPTIVE3D_PARAMS } from '../../cam3d/integration/adaptive3dOpe
 import { DEFAULT_PARALLEL3D_PARAMS, faceScopeForSource, readFaceScope } from '../../cam3d/integration/parallel3dOperation'
 import { DEFAULT_WATERLINE_PARAMS, defaultWaterlineStepdownFor } from '../../cam3d/integration/waterline3dOperation'
 import { RoughingScopeSelector } from '../panels/RoughingScopeSelector'
-import { deriveHeightPlaneOffsetUpdate, deriveHeightRefUpdate, intentReferenceForUiReference, uiReferenceForIntentReference, type HeightRefOpType, type HeightRefParams } from '../../lib/cam/heightReference'
+import {
+  chamferCreateAuthority, contourCreateAuthority, drillBoreCreateAuthority, engraveCreateAuthority, faceCreateAuthority,
+  planarGeometryCreateAuthority, planarStockCreateAuthority, threadMillCreateAuthority, vcarveCreateAuthority,
+  adaptive3dCreateAuthority, finish3dCreateAuthority, holesForDrill,
+} from '../../store/slices/toolpaths'
+import { deriveHeightPlaneOffsetUpdate, deriveHeightRefUpdate, uiReferenceForIntentReference, type HeightRefOpType, type HeightRefParams } from '../../lib/cam/heightReference'
 import {
   isModelOpSourceEligible, isModelOriginGeometry, MODEL_BODY_BINDING_CAPABILITIES,
   resolveOwningModelItemId,
 } from '../../lib/cam/modelOrigin'
 import { consumeCylinder } from '../../lib/cam/operationGeometry'
 import { drillSizeNoticeHoleDiameter } from '../../lib/cam/drillSizeNotice'
+import { flatDrillHoles, isFlatDrawing, smallestHoleUnderDrill } from '../../lib/project/flatDrillHoles'
 import { stlRecessFloorLocalZ } from '../../lib/cam/stlRecessFloor'
 import { getPocketEntryPolicy, isPocketEntryAllowed, normalizePocketEntryForFillStrategy, } from '../../lib/cam/pocketEntryPolicy'
 import {
@@ -49,7 +58,7 @@ import {
 import type {
   BoreParams, ChamferHeightReference, ContourCuttingStrategy, ContourParams, ContourRoughingStyle, CornerReliefStyle,
   EngraveStyle,
-  ModelReference, ModelReferenceRole, PocketParams, ThreadMillParams,
+  PocketParams, ThreadMillParams,
 } from '../../lib/cam/types'
 import { holeBottomWorldZ, isTiltedOffZ, ModelOriginComputeError, OwningStockError, ReferencePlaneError, resolveGeometryZToFrames, resolveGeometryZToFramesModelAwareSafe, resolveModelBottomZ, resolveTopZ, sourcesAreHeightlessOutlines, geometryLoopPlane, transformLoopPoints } from '../../store/dispatchGeo'
 import {
@@ -59,11 +68,16 @@ import {
 } from '../../lib/cam/chamferFromModel'
 import { loadCachedSTL } from '../../lib/stlCache'
 import { loadCachedStep } from '../../lib/stepCache'
-import type { FeedrateOverride, HeightParams, HeightPlaneName, HeightReference, ImportedGeometry, Loop2D, MachineActionKind, NestRecord, Operation, PassParams, Setup } from '../../types'
+import type { FeedrateOverride, HeightParams, HeightPlaneName, HeightReference, ImportedGeometry, Loop2D, MachineActionKind, NestRecord, Operation, PassParams, Setup, Units } from '../../types'
 import { MACHINE_ACTION_TYPES, callableMachineMacros, machineActionLabel } from '../../types'
 import { RefPlaneSelect } from '../ui/RefPlaneSelect'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { LEGACY_MODEL_ITEM_ID, ensureDocumentArchiveHydrated } from '../../doc/documentHolder'
+import { authorModelReference } from '../../store/slices/cardModelReferences'
+import {
+  boreTargetModelReferences as boreTargetModelReferencesOf, modelBoreAuthoringGeometry as modelBoreAuthoringGeometryOf,
+  modelBoreBindingForOp as modelBoreBindingForOpOf, unresolvedModelBoreLoops,
+} from '../../store/modelBoreAuthoring'
 import { resolveModelReferenceFrame } from '../../lib/cam/modelReferenceFrame'
 import {
   heightIntentAfterNumericEdit,
@@ -74,26 +88,16 @@ import {
   type OperationSafetyPlane,
 } from '../../lib/cam/heightIntent'
 import {
+  isEngraveSurfaceSolid,
   bindUnprovenStockTopSafety,
   buildAdaptive3dSmartIntent,
-  buildChamferSmartHeightIntent,
-  buildContourSmartHeightIntent,
-  buildDrillBoreAuthoringIntent,
-  buildEngraveSmartHeightIntent,
-  buildVCarveSmartHeightIntent,
   vcarveToolLimitDepthMm,
-  buildFaceSmartHeightIntent,
-  buildPlanarRoughSmartHeightIntent,
   buildParallel3dSmartIntent,
   buildScallop3dSmartIntent,
   buildPencil3dSmartIntent,
   buildSteepShallow3dSmartIntent,
   buildWaterline3dSmartIntent,
-  buildThreadMillSmartHeightIntent,
-  deriveContourFeatureBindings,
-  deriveChamferEdgeBindings,
   deriveDrillBoreFeatureBindings,
-  deriveThreadMillFeatureBindings,
   SMART_HEIGHT_V2_REPAIR_MESSAGE,
   validatePersistedSmartHeightState,
   operatorPlaneOverridesFromState,
@@ -109,9 +113,9 @@ import {
   modelEdgeChainAllowsOpenPaths, modelEdgeChainBodyMismatch, modelEdgeChainDeriveOptions,
   modelEdgeChainMismatchMessage, modelEdgeChainSourceGeometry, modelReferenceMatchesSource, modelReferenceSourceIdentity,
 } from '../../store/modelEdgeChainBinding'
-import { readModelBodyBoreFeatureResult, readModelBodyFaceFacts, recognizeModelBodyHoles } from '../../lib/cam/modelBodyHoleRecognition'
+import { proposeTappedHoleOperations, readModelBodyBoreFeatureResult, readModelBodyFaceFacts, readModelBodyFaceThread, recognizeModelBodyHoles, type TappedHoleOperation, type TappedHoleSpec } from '../../lib/cam/modelBodyHoleRecognition'
 import {
-  defaultACParams, defaultBoreParams, defaultChamferParams, defaultContourParams,
+  defaultACParams, defaultBoreParams, newChamferParams, defaultContourParams,
   defaultDrillParams, defaultEngraveParams, defaultFaceParams, defaultFeedrateOverride,
   defaultHeights, defaultLinking, defaultPasses, defaultPocketParams,
   defaultThreadMillParams, getVp, TABS,
@@ -124,6 +128,12 @@ import { AutoFromModelBadge, HeightDiagram, HeightlessOutlineNote, HeightsExplai
 import { useDrillBreakThroughDefault } from './useDrillBreakThroughDefault'
 import type { useNewOperationModalState } from './useNewOperationModalState'
 import type { VCarveParams } from '../../lib/cam/types'
+import { Select } from '../kit/inputs'
+import { WarnSign } from '../kit/inputs/WarnSign'
+import { resolveMessage } from '../../notices'
+import { chamferTipWarning } from '../../ui2/operation-card/chamferTipHint'
+import { chamferTipOffsetEdit, chamferTipOffsetEffective, chamferTipOffsetFieldValue } from './chamferTipOffsetField'
+import windowStyles from '../machine/gamepadArt/windowStyles.module.css'
 import {
   finishMachiningBoundaryPickPresentation,
   isCurrentMachiningBoundaryPick,
@@ -140,6 +150,9 @@ import {
   type MeshChainSourceBinding,
   type MeshChainSources,
 } from '../../lib/cam/meshChainInstances'
+import { Toggle } from '../kit/inputs'
+import { chamferLoopType, holeFeatureLoopIds } from '../../lib/project/holeFeatureLoops'
+import { chamferClosedSide } from '../../lib/cam/chamferSide'
 // A viewport callback can outlive the render that created it. Keying the active
 // session by this modal instance's stable state setter lets stop/reset invalidate
 // an old callback synchronously without adding hooks back to the decomposed body.
@@ -283,6 +296,10 @@ const PLANAR_BOTTOM_ROW_OPTIONS: ReadonlyArray<{ value: HeightReference; label: 
   { value: 'wcs_plane', get label() { return tx('NewOperationModalBody.WCS_Z_absolute') } },
 ]
 
+/** The smaller of two optional values. */
+const minDefined = (a: number | undefined, b: number | undefined): number | undefined =>
+  a === undefined ? b : b === undefined ? a : Math.min(a, b)
+
 function heightReferenceLabel(reference: HeightReference): string {
   for (const option of [...PLANAR_BOTTOM_ROW_OPTIONS, ...STANDARD_HEIGHT_ROWS.flatMap(row => row.references)]) {
     if (option.value === reference) return option.label
@@ -326,15 +343,25 @@ function LiveSmartHeightPlan({
   preview,
   idleMessage,
   repairMessage,
+  concise = false,
 }: {
   preview: LiveSmartHeightPreview
   idleMessage: string
   repairMessage?: string | null
+  /** WO-3332: show a refusal as its own short lines - no code, no generic repair line. */
+  concise?: boolean
 }) {
   useText('cam-operations-new-operation')
   if (preview.state === 'idle') return <div className="op-hint">{idleMessage}</div>
   if (preview.state === 'loading') {
     return <div className="op-hint"><Loader2 size={12} className="spin" />{tx('NewOperationModalBody.Resolving_Smart_Height')}</div>
+  }
+  if (preview.state === 'error' && concise) {
+    return (
+      <div className="op-hint op-hint-warn" role="alert" data-testid="stock-boundary-refusal">
+        {preview.message.split('\n').map((line, index) => <div key={index}>{line}</div>)}
+      </div>
+    )
   }
   if (preview.state === 'error') {
     return (
@@ -346,6 +373,52 @@ function LiveSmartHeightPlan({
     )
   }
   return <ResolvedHeightPlanInspector plan={preview.plan} />
+}
+
+/**
+ * WO-3332: Bottom of cut for the Stock boundary - the same name as on Selected
+ * geometry. Smart (absent) is the part's base, never below the stock bottom;
+ * typing a Z makes it the operator's own value until Smart is pressed again.
+ */
+function StockBottomOfCutField({
+  value,
+  smartValue,
+  units,
+  onChange,
+  testId,
+}: {
+  value: number | undefined
+  smartValue: number | undefined
+  units: Units
+  onChange: (value: number | undefined) => void
+  testId: string
+}) {
+  useText('cam-operations-new-operation')
+  const words = useText('stock-boundary.wo3332')
+  return (
+    <div data-testid={testId}>
+      <p className="op-section-label">{tx('NewOperationModalBody.Bottom_of_cut')}</p>
+      <div className="op-toggle-row">
+        <button
+          type="button"
+          className={`op-toggle-btn ${value === undefined ? 'op-toggle-active' : ''}`}
+          data-testid={`${testId}-smart`}
+          onClick={() => onChange(undefined)}
+        >{words('smart')}</button>
+      </div>
+      <NumberField
+        label={tx('NewOperationModalBody.Bottom_of_cut_Z')}
+        unit="mm"
+        units={units}
+        value={value ?? smartValue ?? 0}
+        step={0.5}
+        onChange={next => onChange(next)}
+      />
+      <div className="op-hint" data-testid={`${testId}-hint`}>
+        {value === undefined ? words('smartHint') : words('operatorHint')}
+      </div>
+    </div>
+  )
 }
 
 /** Counts CLOSED chains on purpose: that is what every chain-consuming family
@@ -424,22 +497,9 @@ function isViewportPickableOperationSource(
       || stlDerivesOnSelectionFor(geometry, operationType)
 }
 
-/** Every newly authored keyed-item reference carries the compound Model
- *  Item/body identity. Omission remains the persisted spelling for the legacy
- *  item only; it is never emitted for a non-legacy source. */
-export function authorModelReference(
-  modelItemId: string,
-  bodyId: string,
-  stableIds: readonly string[],
-  role: ModelReferenceRole,
-): ModelReference {
-  return {
-    ...(modelItemId === LEGACY_MODEL_ITEM_ID ? {} : { modelItemId }),
-    bodyId,
-    stableIds: [...stableIds],
-    role,
-  }
-}
+// WO-3388 slice 3: moved unchanged to src/lib/cam/modelReferenceAuthoring.ts (the card authors the
+// same references); re-exported here for the window's callers.
+export { authorModelReference }
 
 function isSafeEnterCreateTarget(target: EventTarget | null, panel: HTMLElement): boolean {
   if (!(target instanceof Element) || !panel.contains(target)) return false
@@ -660,7 +720,12 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
 }) {
   useText('cam-operations-new-operation')
   useText('slot-centerline.wo3250')
+  useText('surface-spiral.wo3254')
+  useText('engrave-surface-target.wo3252')
+  useText('sketch-and-model-workbench')
   const [runMacroId, setRunMacroId] = useState('')
+  // WO-3344: the picked bore wall's Tapped-hole thread and what it proposes.
+  const [tappedHole, setTappedHole] = useState<{ faceStableId: string; spec: TappedHoleSpec; ops: TappedHoleOperation[] } | null>(null)
   const {
     closeModal, project, toolLibrary, toolLibraries, editingOpPayload, computeToolpath,
     deriveBrepLayer, displayUnits, savedReviewCameraRef, tab, setTab, opType, setOpType,
@@ -676,7 +741,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     face, setFace, engrave, setEngrave, engraveExplicitDepthMm, setEngraveExplicitDepthMm,
     engraveDepthConfirmed: engraveDepthEntered, setEngraveDepthConfirmed: setEngraveDepthEntered,
     vcarve, setVCarve, vcarveClearingToolId, setVCarveClearingToolId,
-    adaptive, setAdaptive, parallel3d, setParallel3d,
+    adaptive, setAdaptive, parallel3d, setParallel3d, setParallel3dPathPattern,
     parallel3dPartId, setParallel3dPartId, parallel3dHeightAuthority, setParallel3dHeightAuthority,
     waterline3d, setWaterline3d, waterline3dPartId, setWaterline3dPartId, setWaterline3dHeightAuthority,
     steepShallow3d, setSteepShallow3d, steepShallow3dPartId, setSteepShallow3dPartId,
@@ -906,53 +971,43 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
       return next
     })
   }
-  const buildParallel3dSmartHeightAuthority = () => ({
-    kind: 'smart_v2' as const,
-    intent: buildParallel3dSmartIntent({
-      setupId: setup.id,
-      geometryIds: parallel3dPartIdEff ? [parallel3dPartIdEff] : [],
-      safetyIntent: operationSafetyIntent,
-      finishDepthMm: parallel3d.finishDepth,
-    }),
+  const buildParallel3dSmartHeightAuthority = () => finish3dCreateAuthority({
+    type: 'parallel_3d',
+    setupId: setup.id,
+    partId: parallel3dPartIdEff,
+    safetyIntent: operationSafetyIntent,
+    finishDepthMm: parallel3d.finishDepth,
   })
-  const buildSteepShallow3dSmartHeightAuthority = () => ({
-    kind: 'smart_v2' as const,
-    intent: buildSteepShallow3dSmartIntent({
-      setupId: setup.id,
-      geometryIds: steepShallow3dPartIdEff ? [steepShallow3dPartIdEff] : [],
-      safetyIntent: operationSafetyIntent,
-      finishDepthMm: steepShallow3d.finishDepth,
-    }),
+  const buildSteepShallow3dSmartHeightAuthority = () => finish3dCreateAuthority({
+    type: 'steep_shallow_3d',
+    setupId: setup.id,
+    partId: steepShallow3dPartIdEff,
+    safetyIntent: operationSafetyIntent,
+    finishDepthMm: steepShallow3d.finishDepth,
   })
-  const buildScallop3dSmartHeightAuthority = () => ({
-    kind: 'smart_v2' as const,
-    intent: buildScallop3dSmartIntent({
-      setupId: setup.id,
-      geometryIds: scallop3dPartIdEff ? [scallop3dPartIdEff] : [],
-      safetyIntent: operationSafetyIntent,
-      finishDepthMm: scallop3d.finishDepth,
-    }),
+  const buildScallop3dSmartHeightAuthority = () => finish3dCreateAuthority({
+    type: 'scallop_3d',
+    setupId: setup.id,
+    partId: scallop3dPartIdEff,
+    safetyIntent: operationSafetyIntent,
+    finishDepthMm: scallop3d.finishDepth,
   })
-  const buildPencil3dSmartHeightAuthority = () => ({
-    kind: 'smart_v2' as const,
-    intent: buildPencil3dSmartIntent({
-      setupId: setup.id,
-      geometryIds: pencil3dPartIdEff ? [pencil3dPartIdEff] : [],
-      safetyIntent: operationSafetyIntent,
-      finishDepthMm: pencil3d.finishDepth,
-    }),
+  const buildPencil3dSmartHeightAuthority = () => finish3dCreateAuthority({
+    type: 'pencil_3d',
+    setupId: setup.id,
+    partId: pencil3dPartIdEff,
+    safetyIntent: operationSafetyIntent,
+    finishDepthMm: pencil3d.finishDepth,
   })
   // waterline_3d (WO-1176) shares the solid picker and the target-field height
   // policy with the raster finish; only the family name and the params differ.
   const waterline3dPartIdEff = waterline3dPartId || singleSolidDefaultId
-  const buildWaterline3dSmartHeightAuthority = () => ({
-    kind: 'smart_v2' as const,
-    intent: buildWaterline3dSmartIntent({
-      setupId: setup.id,
-      geometryIds: waterline3dPartIdEff ? [waterline3dPartIdEff] : [],
-      safetyIntent: operationSafetyIntent,
-      finishDepthMm: waterline3d.finishDepth,
-    }),
+  const buildWaterline3dSmartHeightAuthority = () => finish3dCreateAuthority({
+    type: 'waterline_3d',
+    setupId: setup.id,
+    partId: waterline3dPartIdEff,
+    safetyIntent: operationSafetyIntent,
+    finishDepthMm: waterline3d.finishDepth,
   })
   // ---- WO-1223: "Faces to machine", shown in the Geometry tab -------------
   //
@@ -1002,7 +1057,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
           data-testid="op-face-scope-use-picked"
           disabled={!faceScopeSupported || faceScopePicked.length === 0}
           onClick={() => setFaceScopePick({ partId: faceScopeSourceId, faceIds: faceScopePicked })}
-          title={!faceScopeSupported
+          data-tooltip={!faceScopeSupported
             ? tx('NewOperationModalBody.This_part_is_a_mesh_with_no_BRep_faces')
             : faceScopePicked.length === 0
               ? tx('NewOperationModalBody.Click_faces_on_the_part_in_the_viewport_first')
@@ -1117,45 +1172,23 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     !isEditMode || editingPlanarUsesSmartV2 || planarGeometrySmartOptIn
   )
   const planarRoughOwningStockId = setupProvenStockId(setup, project)
-  const buildPlanarStockSmartHeightAuthority = useCallback(() => {
-    if (!planarRoughOwningStockId) {
-      throw new Error(tx('NewOperationModalBody.Smart_stock_roughing_requires_one_proven_stock_assigned_to'))
-    }
-    return {
-      kind: 'smart_v2' as const,
-      intent: buildPlanarRoughSmartHeightIntent({
-        setupId: setup.id,
-        operationType: planarRoughOperationType,
-        safetyIntent: operationSafetyIntent,
-        mode: 'stock_rough',
-        stockId: planarRoughOwningStockId,
-      }),
-    }
-  }, [heights.heightIntent, planarRoughOperationType, planarRoughOwningStockId, setup])
-  const buildPlanarGeometrySmartHeightAuthority = useCallback(() => {
-    if (!planarRoughScopeGeometryId) {
-      throw new Error(planarRoughGeometryId === '__all__'
-        ? tx('NewOperationModalBody.Smart_geometry_bound_roughing_under_All_Parts_needs_a')
-        : tx('NewOperationModalBody.Smart_geometry_bound_roughing_requires_one_selected_boundary_geometry'))
-    }
-    return {
-      kind: 'smart_v2' as const,
-      intent: buildPlanarRoughSmartHeightIntent({
-        setupId: setup.id,
-        operationType: planarRoughOperationType,
-        safetyIntent: operationSafetyIntent,
-        mode: planarRoughGeometryMode,
-        geometryIds: [planarRoughScopeGeometryId],
-        throughAllowanceMm: planarRoughGeometryMode === 'through_stock'
-          ? Math.max(0, -(planarRoughParams.planeOffset ?? 0))
-          : undefined,
-        explicitTargetWcsMm: planarRoughGeometryMode === 'explicit_depth'
-          ? planarRoughExplicitTargetWcs()
-          : undefined,
-      }),
-    }
+  const buildPlanarStockSmartHeightAuthority = useCallback(() => planarStockCreateAuthority({
+    setupId: setup.id,
+    operationType: planarRoughOperationType,
+    safetyIntent: operationSafetyIntent,
+    stockId: planarRoughOwningStockId,
+  }), [heights.heightIntent, planarRoughOperationType, planarRoughOwningStockId, setup])
+  const buildPlanarGeometrySmartHeightAuthority = useCallback(() => planarGeometryCreateAuthority({
+    setupId: setup.id,
+    operationType: planarRoughOperationType,
+    safetyIntent: operationSafetyIntent,
+    mode: planarRoughGeometryMode,
+    scopeGeometryId: planarRoughScopeGeometryId || undefined,
+    allParts: planarRoughGeometryId === '__all__',
+    planeOffset: planarRoughParams.planeOffset,
+    explicitTargetWcsMm: planarRoughExplicitTargetWcs,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
+  }), [
     heights.bottomHeight, heights.heightIntent, planarRoughGeometryId, planarRoughScopeGeometryId,
     planarRoughGeometryMode, planarRoughOperationType, planarRoughParams, project, setup,
   ])
@@ -1197,6 +1230,11 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     buildPlanarStockSmartHeightAuthority, pocket, previewOperationSmartHeightPlan, setup, toolId,
     project.geometry, project.stocks, heightRepairRequired,
   ])
+  // WO-3332: the Smart Bottom of cut the live plan resolved, shown in the field until the operator types one.
+  const stockBoundaryWords = useText('stock-boundary.wo3332')
+  const planarStockSmartBottomWcs = planarRoughHeightPreview.state === 'resolved'
+    ? planarRoughHeightPreview.plan.machining.physicalTarget?.wcsMm
+    : undefined
   useEffect(() => {
     const planarSmartActive = planarStockSmartActive || planarGeometrySmartActive
     if (!planarSmartActive) {
@@ -1496,19 +1534,23 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
   // authored choices and persisted/edit-mode authority never get replaced.
   const faceHeightChosen = faceHeightConfirmed || (!isEditMode && faceHeightAuthority === 'new' &&
     (faceHeightDraft.mode === 'target_face' ? !!face.targetPlaneGeo : !!faceOwningStockId))
+  // WO-3380 (C-02, workflow review): a new Face whose stock holds no model (a flat drawing) has
+  // no model top to stop at. It took the setup's default end (WCS -5), which faced a flat
+  // import's whole 5 mm blank away; while untouched it now skims the stock top instead.
+  const faceSkimEnd = isFace && !isEditMode ? faceSkimEndWcs(project, setup) : undefined
+  useEffect(() => {
+    if (faceSkimEnd === undefined || faceHeightAuthority !== 'new' || faceHeightConfirmed) return
+    if (faceHeightDraft.mode !== 'explicit_depth' || Math.abs(faceHeightDraft.explicitTargetWcsMm - faceSkimEnd) < 1e-9) return
+    setFaceHeightDraft(current => ({ ...current, explicitTargetWcsMm: faceSkimEnd }))
+  }, [faceSkimEnd, faceHeightAuthority, faceHeightConfirmed, faceHeightDraft, setFaceHeightDraft])
   const faceTargetGeometryIds = face.targetPlaneGeo ? [face.targetPlaneGeo.geoId] : []
-  const buildFaceSmartHeightAuthority = () => ({
-    kind: 'smart_v2' as const,
-    intent: buildFaceSmartHeightIntent({
-      setupId: setup.id,
-      safetyIntent: operationSafetyIntent,
-      mode: faceHeightDraft.mode,
-      geometryIds: faceHeightDraft.mode === 'target_face' ? faceTargetGeometryIds : undefined,
-      stockId: faceHeightDraft.mode !== 'target_face' ? faceOwningStockId : undefined,
-      explicitTargetWcsMm: faceHeightDraft.mode === 'explicit_depth'
-        ? faceHeightDraft.explicitTargetWcsMm
-        : undefined,
-    }),
+  // WO-3295: the one create-time builder, shared with the New UI's Operation card.
+  const buildFaceSmartHeightAuthority = () => faceCreateAuthority({
+    setupId: setup.id,
+    safetyIntent: operationSafetyIntent,
+    draft: faceHeightDraft,
+    targetGeometryIds: faceTargetGeometryIds,
+    stockId: faceOwningStockId,
   })
   const [faceHeightPreview, setFaceHeightPreview] = useDraftHeightPreview([
     editingOperation, face, faceHeightChosen, faceHeightDraft, faceHeightAuthority,
@@ -1574,6 +1616,9 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     isViewportPickableOperationSource(geometry, opType),
   )
 
+  // P7-24: the tip offset the cut uses (Auto: the last generate's value or the speed target), so the
+  // depth printed here is the generated path's.
+  const chamferTipShownMm = chamferTipOffsetEffective(chamfer, selectedTool, editingOperation?.chamferTipOffset)
   // Total Z drop = chamferWidth + tipOffset. chamferWidth is the Z depth below the face.
   const chamferDepthMm = (() => {
     if (!isChamfer || !selectedTool?.angleFromAxisDeg) return null
@@ -1582,7 +1627,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     const halfAngle = toolHalfAngleRad(selectedTool.angleFromAxisDeg)
     const tanHalf   = Math.tan(halfAngle)
     if (tanHalf < 1e-9) return null
-    return chamfer.chamferWidth + chamfer.tipOffset
+    return chamfer.chamferWidth + chamferTipShownMm
   })()
 
   // Resolved reference plane Z (WCS) — mirrors resolveChamferTopZ in store/index.ts
@@ -2003,39 +2048,17 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
   // WO-1942: Thread Mill authors its band from the same picked-cylinder stand-in.
   // A pick belongs to the family that made it (a Thread Mill pick lands on an
   // mthread: loop), so switching Bore <-> Thread Mill never carries it across.
-  const modelBoreBindingForOp = modelBoreBinding && (modelBoreBinding.boreFeatures ? isBore :
-      !modelBoreBinding.derived || modelBoreBinding.derived.loop.id.startsWith('mthread:') === isThreadMill)
-    ? modelBoreBinding
-    : null
-  const modelBoreTargets = modelBoreBindingForOp?.targets ??
-    (modelBoreBindingForOp?.derived ? [modelBoreBindingForOp.derived] : [])
-  // Partial STEP conversion keeps unresolved selected discovery rows visible.
-  // The operator can untick one without losing the valid wall bindings; merely
-  // opening Edit must never silently remove a selected target.
-  const unresolvedBoreLoops = isBore && modelBoreBindingForOp?.boreFeatures
-    ? (selectedGeo?.loops ?? []).filter(loop =>
-        (selectedLoopIds.includes(loop.id) || (editingOperation?.params as { loopIds?: string[] } | undefined)?.loopIds?.includes(loop.id)) &&
-        !modelBoreTargets.some(target => target.loop.id === loop.id) &&
-        selectedGeo?.layers2d?.some(layer => layer.id === loop.layerId && layer.id.startsWith('bore_detect:')))
-    : []
-  const unresolvedBoreIds = new Set(unresolvedBoreLoops.map(loop => loop.id))
-  const modelBoreAuthoringGeometry = (isBore || isThreadMill) && selectedGeo && modelBoreTargets.length > 0 &&
-      modelReferenceMatchesSource(modelBoreBindingForOp!, isBore
-        ? modelReferenceSourceIdentity(selectedGeo ?? undefined, resolveOwningModelItemId(selectedGeo), project.geometry,
-          modelItemHistoricalLineageLookup(resolveOwningModelItemId(selectedGeo)))
-        : { modelItemId: resolveOwningModelItemId(selectedGeo), bodyId: selectedGeo.modelBody?.ref.bodyId })
-    ? {
-        ...selectedGeo,
-        loops: [...modelBoreTargets.map(target => target.loop), ...unresolvedBoreLoops],
-        layers2d: [{
-          id: modelBoreTargets[0].loop.layerId,
-          name: isThreadMill ? tx('NewOperationModalBody.Census_Selected_model_cylinder') : tx('NewOperationModalBody.Census_Selected_model_bore'),
-          color: '#4ea1ff', visible: true, derived: true,
-          cylinders: modelBoreTargets.map(target => target.cylinder),
-        }, ...(selectedGeo.layers2d ?? []).filter(layer => unresolvedBoreLoops.some(loop => loop.layerId === layer.id))
-          .map(layer => ({ ...layer, cylinders: layer.cylinders?.filter(c => unresolvedBoreIds.has(c.loopId ?? '')) }))],
-      }
-    : undefined
+  // WO-3388 slice 4: the binding's logic lives in src/store/modelBoreAuthoring (moved unchanged)
+  const modelBoreBindingForOp = modelBoreBindingForOpOf(modelBoreBinding, isBore, isThreadMill)
+  const unresolvedBoreLoops = unresolvedModelBoreLoops(modelBoreBindingForOp, isBore, selectedGeo,
+    selectedLoopIds, (editingOperation?.params as { loopIds?: string[] } | undefined)?.loopIds)
+  const modelBoreAuthoringGeometry = modelBoreAuthoringGeometryOf(modelBoreBindingForOp, isBore, isThreadMill, selectedGeo,
+    selectedGeo ? (isBore
+      ? modelReferenceSourceIdentity(selectedGeo ?? undefined, resolveOwningModelItemId(selectedGeo), project.geometry,
+        modelItemHistoricalLineageLookup(resolveOwningModelItemId(selectedGeo)))
+      : { modelItemId: resolveOwningModelItemId(selectedGeo), bodyId: selectedGeo.modelBody?.ref.bodyId }) : undefined,
+    unresolvedBoreLoops,
+    isThreadMill ? tx('NewOperationModalBody.Census_Selected_model_cylinder') : tx('NewOperationModalBody.Census_Selected_model_bore'))
   const closedLoopRows = isAllGeo
     ? allGeoSources.flatMap(g => (g.loops ?? []).filter(loopIsPickable).map(loop => ({ loop, source: g })))
     : selectedGeo
@@ -2052,8 +2075,16 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
   const effectiveDrillBoreLoopIds = (isDrill || isBore)
     ? (selectedLoopIds.length > 0 ? [...selectedLoopIds] : closedLoops.map(loop => loop.id))
     : []
+  // WO-3380 (C-03): a flat drawing's polyline circles carry no hole size, so the notice also
+  // reads the round holes the Drill takes there (smallest picked hole the drill is larger than)
+  const flatDrillHoleList = isDrill
+    ? drillBoreSourceGeometries.filter(isFlatDrawing).flatMap(g => flatDrillHoles(geometryForOperation(g, 'drill').loops ?? []))
+    : []
   const drillSizeNoticeDiameter = isDrill && !(userClearedLoops && selectedLoopIds.length === 0)
-    ? drillSizeNoticeHoleDiameter(selectedTool?.diameter, closedLoopRows, selectedLoopIds)
+    ? minDefined(
+        drillSizeNoticeHoleDiameter(selectedTool?.diameter, closedLoopRows, selectedLoopIds),
+        smallestHoleUnderDrill(flatDrillHoleList,
+          selectedLoopIds.length > 0 ? selectedLoopIds : flatDrillHoleList.map(hole => hole.loopId), selectedTool?.diameter))
     : undefined
   const drillBoreSelectionAvailable = effectiveDrillBoreLoopIds.every(loopId =>
     drillBoreSourceGeometries.some(geometry => (geometry.loops ?? []).some(loop => loop.id === loopId)),
@@ -2070,19 +2101,16 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     drillBoreHeightDraft.mode === 'detected_features' &&
     !drillBoreSelectionAvailable &&
     persistedDrillBoreV2?.intent.policy.variant === 'detected_features'
-  const drillBoreHeightAuthorityForDraft = (): Operation['smartHeight'] => ({
-    kind: 'smart_v2',
-    intent: buildDrillBoreAuthoringIntent({
-      operationType: isDrill ? 'drill' : 'bore',
-      setupId: setup.id,
-      safetyIntent: operationSafetyIntent,
-      geometries: drillBoreSourceGeometries,
-      selectedLoopIds: effectiveDrillBoreLoopIds,
-      draft: drillBoreHeightDraft,
-      perFeatureEndOverridesWcsMm: isDrill
-        ? drill.perHoleDepthOverrides
-        : bore.perBoreDepthOverrides,
-    }),
+  const drillBoreHeightAuthorityForDraft = (): Operation['smartHeight'] => drillBoreCreateAuthority({
+    operationType: isDrill ? 'drill' : 'bore',
+    setupId: setup.id,
+    safetyIntent: operationSafetyIntent,
+    geometries: drillBoreSourceGeometries,
+    selectedLoopIds: effectiveDrillBoreLoopIds,
+    draft: drillBoreHeightDraft,
+    perFeatureEndOverridesWcsMm: isDrill
+      ? drill.perHoleDepthOverrides
+      : bore.perBoreDepthOverrides,
   })
   const drillBoreSmartHeightForSave = (): Operation['smartHeight'] => {
     if (preservesUnmaterializedModelFeature) return persistedDrillBoreV2
@@ -2100,45 +2128,15 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     perBoreDepth: drillBoreHeightDraft.mode === 'detected_features',
   })
 
-  const contourHeightAuthorityForDraft = (): Operation['smartHeight'] => {
-    const sourceGeometries = geoId === '__all__'
+  const contourHeightAuthorityForDraft = (): Operation['smartHeight'] => contourCreateAuthority({
+    setupId: setup.id,
+    safetyIntent: operationSafetyIntent,
+    sourceGeometries: geoId === '__all__'
       ? resolveOpGeometrySources(project.geometry, '__all__', 'contour_2d')
-      : project.geometry.filter(candidate => candidate.id === geoId)
-    const selectedIds = contour.loopIds
-    const geometryIds = sourceGeometries
-      .filter(geometry => (geometry.loops ?? []).some(loop => selectedIds.includes(loop.id)))
-      .map(geometry => geometry.id)
-    if (geometryIds.length === 0 && sourceGeometries.length === 1) {
-      geometryIds.push(sourceGeometries[0].id)
-    }
-    if (geometryIds.length === 0) {
-      throw new Error(tx('NewOperationModalBody.Contour_Smart_Height_requires_selected_machining_geometry'))
-    }
-    let features
-    if (contourHeightDraft.mode === 'selected_feature') {
-      const derived = deriveContourFeatureBindings(sourceGeometries, selectedIds)
-      if (!derived.ok) {
-        throw new Error(derived.refusals.map(refusal => refusal.message).join(' '))
-      }
-      features = derived.bindings.map(binding => binding.feature)
-    }
-    return {
-      kind: 'smart_v2',
-      intent: buildContourSmartHeightIntent({
-        setupId: setup.id,
-        safetyIntent: operationSafetyIntent,
-        mode: contourHeightDraft.mode,
-        geometryIds: contourHeightDraft.mode === 'selected_feature' ? undefined : geometryIds,
-        features,
-        explicitTargetWcsMm: contourHeightDraft.mode === 'explicit_depth'
-          ? contourHeightDraft.explicitTargetWcsMm
-          : undefined,
-        throughAllowanceMm: contourHeightDraft.mode === 'through_stock'
-          ? contourHeightDraft.throughAllowanceMm
-          : undefined,
-      }),
-    }
-  }
+      : project.geometry.filter(candidate => candidate.id === geoId),
+    selectedIds: contour.loopIds,
+    draft: contourHeightDraft,
+  })
   const contourSmartHeightForSave = (): Operation['smartHeight'] => {
     if (!heightRepairRequired) return contourHeightAuthorityForDraft()
     throw new Error(SMART_HEIGHT_V2_REPAIR_MESSAGE)
@@ -2362,65 +2360,13 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
   const [threadMillRepairConfirmed, setThreadMillRepairConfirmed] = useState(false)
   const threadMillHeightAuthority: 'smart_v2' | 'repair_required' =
     !heightRepairRequired || threadMillRepairConfirmed ? 'smart_v2' : 'repair_required'
-  const threadMillHeightAuthorityForDraft = (): Operation['smartHeight'] => {
-    const detected = threadMill.geometrySource === 'cylinder'
-    let features
-    let geometryIds: string[] | undefined
-    if (detected) {
-      const derived = deriveThreadMillFeatureBindings(
-        threadMillSourceGeometries,
-        effectiveThreadMillLoopIds,
-      )
-      if (!derived.ok) {
-        throw new Error(derived.refusals.map(refusal => refusal.message).join(' '))
-      }
-      features = derived.bindings.map(binding => ({
-        loopId: binding.loopId,
-        featureKind: binding.featureKind,
-        feature: { ...binding.feature },
-        // Physical values are validated during authoring. Runtime rebinds the
-        // stable feature and performs the model-aware frame conversion again.
-        topMachineMm: binding.topMm,
-        floorMachineMm: binding.floorMm,
-        fingerprint: binding.evidenceFingerprint,
-      }))
-    } else {
-      geometryIds = threadMillSourceGeometries
-        .filter(geometry => (geometry.loops ?? []).some(loop =>
-          effectiveThreadMillLoopIds.includes(loop.id)))
-        .map(geometry => geometry.id)
-      if (geometryIds.length === 0 && threadMillSourceGeometries.length === 1) {
-        geometryIds.push(threadMillSourceGeometries[0].id)
-      }
-      if (geometryIds.length === 0) {
-        throw new Error(tx('NewOperationModalBody.Thread_Mill_Smart_Height_requires_selected_machining_geometry'))
-      }
-    }
-    const datumPlane: HeightPlaneName =
-      threadMill.threadKind === 'external' && (threadMill.externalReference ?? 'top') === 'base'
-        ? 'bottom'
-        : 'top'
-    return {
-      kind: 'smart_v2',
-      intent: buildThreadMillSmartHeightIntent({
-        setupId: setup.id,
-        safetyIntent: operationSafetyIntent,
-        source: detected ? 'detected_feature' : 'explicit_band',
-        threadKind: threadMill.threadKind,
-        externalReference: threadMill.externalReference,
-        threadDepthMm: threadMill.threadDepth ?? 0,
-        planeOffsetMm: threadMill.planeOffset ?? 0,
-        datumReference: detected
-          ? undefined
-          : intentReferenceForUiReference(
-              threadMill.heightReference ?? 'geometry_face',
-              datumPlane,
-            ) as Exclude<HeightReference, HeightPlaneName>,
-        features,
-        geometryIds,
-      }),
-    }
-  }
+  const threadMillHeightAuthorityForDraft = (): Operation['smartHeight'] => threadMillCreateAuthority({
+    setupId: setup.id,
+    safetyIntent: operationSafetyIntent,
+    params: threadMill,
+    sourceGeometries: threadMillSourceGeometries,
+    loopIds: effectiveThreadMillLoopIds,
+  })
   const threadMillSmartHeightForSave = (): Operation['smartHeight'] =>
     threadMillHeightAuthority === 'smart_v2'
       ? threadMillHeightAuthorityForDraft()
@@ -2541,32 +2487,16 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
   const chamferHeightAuthorityForDraft = (
     params: typeof chamfer = chamfer,
     loopIds: readonly string[] = effectiveChamferLoopIds,
-  ): Operation['smartHeight'] => {
-    const derived = deriveChamferEdgeBindings(chamferSourceGeometries, [...loopIds])
-    if (!derived.ok) throw new Error(derived.refusals.map(refusal => refusal.message).join(' '))
-    return {
-      kind: 'smart_v2',
-      intent: buildChamferSmartHeightIntent({
-        setupId: setup.id,
-        safetyIntent: operationSafetyIntent,
-        datumReference: intentReferenceForUiReference(
-          params.heightReference ?? 'geometry_face',
-          'top',
-        ) as Exclude<HeightReference, HeightPlaneName>,
-        datumOffsetMm: params.planeOffset ?? 0,
-        // WO-3188: only this dialog's own unchosen datum is policy-owned; a
-        // modeled sibling pass carries the model's datum.
-        datumOwner: params === chamfer && !chamferDatumChosen ? 'policy' : 'user',
-        chamferWidthMm: params.chamferWidth,
-        tipOffsetMm: params.tipOffset,
-        features: derived.bindings.map(binding => ({
-          loopId: binding.loopId,
-          feature: { ...binding.feature },
-          fingerprint: binding.evidenceFingerprint,
-        })),
-      }),
-    }
-  }
+  ): Operation['smartHeight'] => chamferCreateAuthority({
+    setupId: setup.id,
+    safetyIntent: operationSafetyIntent,
+    params,
+    sourceGeometries: chamferSourceGeometries,
+    loopIds,
+    // WO-3188: only this dialog's own unchosen datum is policy-owned; a
+    // modeled sibling pass carries the model's datum.
+    datumOwner: params === chamfer && !chamferDatumChosen ? 'policy' : 'user',
+  })
   // WO-3188: a chamfer on a plain DXF/SVG outline with no datum chosen starts
   // at the material top (store resolveChamferSmartRuntime); say so.
   const chamferOnHeightlessOutline = isChamfer && !chamferDatumChosen &&
@@ -2910,32 +2840,29 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
   }, [editingOperation?.id, isEditMode])
   const engraveHeightAuthority: 'smart_v2' | 'repair_required' =
     !heightRepairRequired || engraveRepairConfirmed ? 'smart_v2' : 'repair_required'
-  const engraveParamsForSave = (): typeof engrave =>
-    engraveHeightAuthority === 'smart_v2'
+  const engraveParamsForSave = (): typeof engrave => {
+    const params = engraveHeightAuthority === 'smart_v2'
       ? { ...engrave, loopIds: [...effectiveEngraveLoopIds] }
       : engrave
-  const engraveHeightAuthorityForDraft = (): Operation['smartHeight'] => ({
-    kind: 'smart_v2',
-    intent: buildEngraveSmartHeightIntent({
-      setupId: setup.id,
-      safetyIntent: operationSafetyIntent,
-      datumReference: intentReferenceForUiReference(
-        engrave.heightReference ?? 'geometry_face',
-        'top',
-      ) as Exclude<HeightReference, HeightPlaneName>,
-      datumOffsetMm: engrave.planeOffset ?? 0,
-      axialOffsetMm: engrave.axialOffset,
-      depth: engrave.useWidthForDepth
-        ? { kind: 'line_width', targetLineWidthMm: engrave.targetLineWidth }
-        : { kind: 'explicit', depthMm: engraveExplicitDepthMm },
-      ...(engraveFollowSurface ? { followSurface: true } : {}),
-      scope: {
-        geometryIds: engraveSourceGeometries.map(geometry => geometry.id),
-        loopIds: [...effectiveEngraveLoopIds],
-        includeOpen: engrave.includeOpen,
-        includeClosed: engrave.includeClosed,
-      },
-    }),
+    // WO-3252: the target belongs to Follow the surface; a flat-depth Engrave
+    // saves exactly the params it always did.
+    if (engraveFollowSurface || params.surfaceTargetGeometryId === undefined) return params
+    const { surfaceTargetGeometryId: _target, ...flat } = params
+    return flat
+  }
+  // WO-3252: the solids Follow the surface can measure from, and the saved id
+  // when its solid is gone (shown, never silently reset to the scene top).
+  const engraveSurfaceSolids = project.geometry.filter(isEngraveSurfaceSolid)
+  const engraveSurfaceTargetMissing = engrave.surfaceTargetGeometryId !== undefined &&
+    !engraveSurfaceSolids.some(geometry => geometry.id === engrave.surfaceTargetGeometryId)
+  const engraveHeightAuthorityForDraft = (): Operation['smartHeight'] => engraveCreateAuthority({
+    setupId: setup.id,
+    safetyIntent: operationSafetyIntent,
+    params: engrave,
+    explicitDepthMm: engraveExplicitDepthMm,
+    followSurface: engraveFollowSurface,
+    sourceGeometries: engraveSourceGeometries,
+    loopIds: effectiveEngraveLoopIds,
   })
   const engraveSmartHeightForSave = (): Operation['smartHeight'] =>
     engraveHeightAuthority === 'smart_v2'
@@ -3054,25 +2981,13 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
       clearingToolDiameter: vcarve.flatClearing.mode === 'tool' ? vcarveClearingTool?.diameter : undefined,
     },
   })
-  const vcarveHeightAuthorityForDraft = (flatDepth?: { kind: 'explicit'; depthMm: number } | { kind: 'tool_limit' }): Operation['smartHeight'] => ({
-    kind: 'smart_v2',
-    intent: buildVCarveSmartHeightIntent({
-      setupId: setup.id,
-      safetyIntent: operationSafetyIntent,
-      datumReference: intentReferenceForUiReference(
-        vcarve.heightReference ?? 'stock_top',
-        'top',
-      ) as Exclude<HeightReference, HeightPlaneName>,
-      datumOffsetMm: vcarve.planeOffset ?? 0,
-      startDepthMm: vcarve.startDepthMm,
-      flatDepth: flatDepth ?? (vcarve.flatDepthMm !== undefined
-        ? { kind: 'explicit', depthMm: vcarve.flatDepthMm }
-        : { kind: 'tool_limit' }),
-      scope: {
-        geometryIds: vcarveSourceGeometries.map(geometry => geometry.id),
-        loopIds: [...effectiveVCarveLoopIds],
-      },
-    }),
+  const vcarveHeightAuthorityForDraft = (flatDepth?: { kind: 'explicit'; depthMm: number } | { kind: 'tool_limit' }): Operation['smartHeight'] => vcarveCreateAuthority({
+    setupId: setup.id,
+    safetyIntent: operationSafetyIntent,
+    params: vcarve,
+    sourceGeometries: vcarveSourceGeometries,
+    loopIds: effectiveVCarveLoopIds,
+    flatDepth,
   })
   const vcarveSmartHeightForSave = (): Operation['smartHeight'] =>
     vcarveHeightAuthority === 'smart_v2'
@@ -4062,23 +3977,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
         'drill-targets',
       )]
     : undefined
-  const boreTargetModelReferences = modelBoreBindingForOp
-      && modelReferenceMatchesSource(modelBoreBindingForOp, isBore
-        ? modelReferenceSourceIdentity(selectedGeo ?? undefined, resolveOwningModelItemId(selectedGeo), project.geometry,
-          modelItemHistoricalLineageLookup(resolveOwningModelItemId(selectedGeo)))
-        : selectedModelReferenceSource)
-    ? [authorModelReference(
-        modelBoreBindingForOp.modelItemId ?? LEGACY_MODEL_ITEM_ID,
-        modelBoreBindingForOp.bodyId,
-        modelBoreBindingForOp.boreFeatures
-          ? modelBoreBindingForOp.boreFeatures.filter(binding => bore.loopIds.includes(binding.loopId)).map(binding => binding.faceStableId)
-          : [modelBoreBindingForOp.faceStableId],
-        'bore-target',
-      )].map(ref => modelBoreBindingForOp.boreFeatures ? {
-        ...ref,
-        boreFeatures: modelBoreBindingForOp.boreFeatures.filter(binding => bore.loopIds.includes(binding.loopId)),
-      } : ref)
-    : undefined
+  const boreTargetModelReferences = boreTargetModelReferencesOf(modelBoreBindingForOp, isBore
+    ? modelReferenceSourceIdentity(selectedGeo ?? undefined, resolveOwningModelItemId(selectedGeo), project.geometry,
+      modelItemHistoricalLineageLookup(resolveOwningModelItemId(selectedGeo)))
+    : selectedModelReferenceSource, bore.loopIds)
 
   // A modeled-body edge chain belongs only to the compound Model Item/body
   // identity on which it was picked. A source or operation-type switch drops
@@ -4413,7 +4315,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     setBore(defaultBoreParams)
     setThreadMill(defaultThreadMillParams)
     setThreadMillRepairConfirmed(false)
-    setChamfer(defaultChamferParams)
+    setChamfer(newChamferParams)
     setChamferDatumChosen(false)
     setChamferRepairConfirmed(false)
     setFace(defaultFaceParams)
@@ -4761,31 +4663,9 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
           : validatePersistedSmartHeightState(existingOperation.smartHeight)
         const refreshedSmartHeight = !heightRepairRequired &&
           validatedAuthority?.ok && validatedAuthority.state.kind === 'smart_v2'
-          ? {
-              kind: 'smart_v2' as const,
-              intent: buildAdaptive3dSmartIntent({
-                setupId: setup.id,
-                geometryIds: adaptive3dPartIdEff ? [adaptive3dPartIdEff] : [],
-                safetyIntent: operationSafetyIntent,
-                mode: adaptive3dHeightDraft.mode,
-                boundedBand: adaptive3dHeightDraft.mode === 'bounded_band'
-                  ? adaptive3dHeightDraft
-                  : undefined,
-              }),
-            }
+          ? adaptive3dCreateAuthority({ setupId: setup.id, partId: adaptive3dPartIdEff, safetyIntent: operationSafetyIntent, draft: adaptive3dHeightDraft })
           : adaptive3dHeightAuthority === 'smart_v2'
-            ? {
-                kind: 'smart_v2' as const,
-                intent: buildAdaptive3dSmartIntent({
-                  setupId: setup.id,
-                  geometryIds: adaptive3dPartIdEff ? [adaptive3dPartIdEff] : [],
-                  safetyIntent: operationSafetyIntent,
-                  mode: adaptive3dHeightDraft.mode,
-                  boundedBand: adaptive3dHeightDraft.mode === 'bounded_band'
-                    ? adaptive3dHeightDraft
-                    : undefined,
-                }),
-              }
+            ? adaptive3dCreateAuthority({ setupId: setup.id, partId: adaptive3dPartIdEff, safetyIntent: operationSafetyIntent, draft: adaptive3dHeightDraft })
             : existingOperation?.smartHeight
         updateEditedOperation({
           type: 'adaptive_3d',
@@ -5104,18 +4984,9 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
           linking,
           feedrateOverride,
           params: adaptive3d as unknown as Record<string, unknown>,
-          smartHeight: {
-            kind: 'smart_v2',
-            intent: buildAdaptive3dSmartIntent({
-              setupId: setup.id,
-              geometryIds: adaptive3dPartIdEff ? [adaptive3dPartIdEff] : [],
-              safetyIntent: operationSafetyIntent,
-              mode: adaptive3dHeightDraft.mode,
-              boundedBand: adaptive3dHeightDraft.mode === 'bounded_band'
-                ? adaptive3dHeightDraft
-                : undefined,
-            }),
-          },
+          smartHeight: adaptive3dCreateAuthority({
+            setupId: setup.id, partId: adaptive3dPartIdEff, safetyIntent: operationSafetyIntent, draft: adaptive3dHeightDraft,
+          }),
         }
       } else {
         const effectivePasses: PassParams = {
@@ -5172,6 +5043,11 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
   // caller (the viewport picker below) can show its own "still working" state
   // without re-running or duplicating the derive itself - it observes the
   // SAME promise the dropdown's fire-and-forget call already produces.
+  /** WO-3380 (C-03): the round holes a Drill takes on a flat drawing source (every flat part
+   *  under All Parts); none on a model or mesh, whose holes come from detection. */
+  const flatDrillHolesIn = (id: string) =>
+    (id === '__all__' ? resolveOpGeometrySources(project.geometry, '__all__', 'drill') : project.geometry.filter(g => g.id === id))
+      .filter(isFlatDrawing).flatMap(g => flatDrillHoles(geometryForOperation(g, 'drill').loops ?? []))
   const setGeoId = (id: string): Promise<void> | undefined => {
     setBrepSectionZStr(null)  // new model -> section Z default re-derives (mid-height)
     setBrepDeriveError(null)
@@ -5183,8 +5059,12 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     const initialLoopIds = selectSketchLoops
       ? (geometryForOperation(selected, opType).loops ?? []).filter(loop => loop.closed).map(loop => loop.id)
       : []
-    setUserClearedLoops(initialLoopIds.length === 0)
+    // WO-3380 (C-03): a new Drill on a flat drawing starts on its round holes, one per centre,
+    // never on the outline (the Operation card's start)
+    const drillHoleIds = isDrill && !isEditMode ? flatDrillHolesIn(id).map(hole => hole.loopId) : []
+    setUserClearedLoops(initialLoopIds.length === 0 && drillHoleIds.length === 0)
     if (selectSketchLoops) pushPickedLoopsToViewport(initialLoopIds)
+    if (drillHoleIds.length > 0) pushPickedLoopsToViewport(drillHoleIds)
     // Every role is bound to the compound Model Item/body source. Hole and
     // face drafts clear immediately; edge chains retain their old identity
     // only long enough for the shared mismatch guard to explain the drop.
@@ -5193,7 +5073,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     setModelDrillBinding(null)
     setModelBoreBinding(null)
     if (isFace)            setFace(f => ({ ...f, geometryId: id, loopIds: [] }))
-    else if (isDrill)      setDrill(d => ({ ...d, geometryId: id, loopIds: [] }))
+    else if (isDrill)      setDrill(d => ({ ...d, geometryId: id, loopIds: drillHoleIds }))
     else if (isBore)       setBore(b => ({ ...b, geometryId: id, loopIds: [], geometrySource: 'loop' }))
     else if (isThreadMill) setThreadMill(t => ({
       ...t, geometryId: id, loopIds: [], geometrySource: 'loop',
@@ -5391,7 +5271,6 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
         setBore(prev => ({
           ...prev,
           geometrySource: 'loop',
-          targetDiameter: undefined,
           perBoreDepth: undefined,
           loopIds: nextLoopIds,
         }))
@@ -5565,6 +5444,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
     setBrepDeriveError(null)
     setBrepPickKind('model-bore')
     setIsModelBorePickResolving(false)
+    setTappedHole(null)
     // Q-92: arming a face pick turns whole-body selection OFF entirely.
     const suspensionToken = useCamStore.getState().beginFacePickBodySelection(vp)
     const presentationToken = startMachiningBoundaryPickPresentation(vp, geoId)
@@ -5619,6 +5499,11 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
           project.id, modelItemId, project.modelItems?.find((m) => m.id === modelItemId),
         ).then(() => readModelBodyFaceFacts(bodyId, faceStableId, modelItemId)).then(({ snapshot, verdicts }) => {
           if (!isCurrentMachiningBoundaryPick(presentationToken)) return
+          // WO-3344: a wall of a Tapped Model hole carries its thread; an
+          // unreadable thread leaves the pick exactly as it was.
+          let thread: TappedHoleSpec | undefined
+          try { thread = readModelBodyFaceThread(faceStableId, modelItemId) } catch { thread = undefined }
+          setTappedHole(thread === undefined ? null : { faceStableId, spec: thread, ops: proposeTappedHoleOperations(thread) })
           if (isThreadMill) {
             // WO-1942: a hole threads internally, a boss externally; size
             // and length snap from the picked cylinder, as the B-rep pick does.
@@ -5632,6 +5517,9 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
               modelItemId, bodyId, faceStableId,
               derived: { loop: target.loop, cylinder: c },
             })
+            const tappedMill = thread === undefined || kind !== 'internal'
+              ? undefined
+              : proposeTappedHoleOperations(thread).find(op => op.kind === 'thread_mill')
             setThreadMill(prev => ({
               ...prev,
               geometryId: geo.id,
@@ -5644,6 +5532,14 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
               heightReference: 'geometry_face',
               loopIds: [target.loop.id],
               geometrySource: 'cylinder',
+              // WO-3344: the hole's own thread wins over the size guess.
+              ...(tappedMill === undefined ? {} : {
+                majorDiameter: tappedMill.majorDiameter,
+                pitch: tappedMill.pitch,
+                tpi: tappedMill.tpi,
+                handedness: tappedMill.handedness,
+                threadDepth: tappedMill.threadDepth,
+              }),
             }))
             setOpHeightReference('geometry_face')
             useCamStore.getState().retargetFacePickBodySelection(geo.id)
@@ -5889,8 +5785,14 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
       if (newLayers.length === 0) return
       // Select the union of every newly landed layer.
       const newLayerIds = new Set(newLayers.map(l => l.id))
-      const layerLoopIds = (geo.loops ?? []).filter(l => newLayerIds.has(l.layerId)).map(l => l.id)
+      const landedLoopIds = (geo.loops ?? []).filter(l => newLayerIds.has(l.layerId)).map(l => l.id)
+      // M3 B11 (audit round 3, P3): a drill picks only the holes it fits, not every hole found
+      const layerLoopIds = kind === 'holes' && isDrill
+        ? holesForDrill(newLayers.flatMap(l => l.holes ?? []).filter(h => h.loopId && landedLoopIds.includes(h.loopId))
+          .map(h => ({ loopId: h.loopId!, diameter: h.diameter })), selectedTool?.diameter)
+        : landedLoopIds
       setLoopIds(layerLoopIds)
+      setUserClearedLoops(layerLoopIds.length === 0)
       pushPickedLoopsToViewport(layerLoopIds)
       if (kind === 'holes') {
         // Holes lands exactly one layer; read its hole table.
@@ -6010,7 +5912,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
       // A planar face giving a flat circle is the MANUAL/loop path for thread
       // milling (no bore-vs-boss inference) -> mark geometrySource 'loop'.
       if (isThreadMill) setThreadMill(t => ({ ...t, geometrySource: 'loop' }))
-      if (isBore) setBore(b => ({ ...b, geometrySource: 'loop', targetDiameter: undefined, perBoreDepth: undefined }))
+      if (isBore) setBore(b => ({ ...b, geometrySource: 'loop', perBoreDepth: undefined }))
       pushPickedLoopsToViewport(allLoopIds)
       if (faceZs.length > 0) {
         const minZ = Math.min(...faceZs)
@@ -6483,6 +6385,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
       // GOVERNED scrim in the UI-70 census (this is the editLoadError early-
       // return authoring site; the ordinary create/edit render below is the
       // second site).
+      <ModalHost>
       <div className="modal-backdrop" data-ui78-sanctioned="" onMouseDown={handleClose}>
         <div className="modal-container op-modal" onMouseDown={e => e.stopPropagation()} ref={dialogFocusRef}>
           <div className="modal-header">
@@ -6503,6 +6406,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
           </div>
         </div>
       </div>
+      </ModalHost>
     )
   }
   // ── Full modal render ──────────────────────────────────────────────────────
@@ -6516,6 +6420,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
       onCreate={handleCreate}
       onClose={handleClose}
     />
+    <ModalHost>
     <EngraveVcarveFieldHelp operation={opType}>
     {/* CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- the
         ordinary create/edit render's own MODAL-GOVERNED scrim (the second
@@ -6574,49 +6479,49 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   className={`op-type-card ${machineActionKind === null && opType === 'contour_2d' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('contour_2d')}
                 >
-                  <TriangleRight size={24} />
+                  <OpTypeIcon id="contour" stock={<TriangleRight size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.2D_Contour')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'pocket_2d' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('pocket_2d')}
                 >
-                  <Circle size={24} />
+                  <OpTypeIcon id="pocket" stock={<Circle size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.2D_Pocket')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'drill' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('drill')}
                 >
-                  <ArrowDown size={24} />
+                  <OpTypeIcon id="drill" stock={<ArrowDown size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Drill')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'bore' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('bore')}
                 >
-                  <Circle size={24} />
+                  <OpTypeIcon id="bore" stock={<Circle size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Bore')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'chamfer' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('chamfer')}
                 >
-                  <Scissors size={24} />
+                  <OpTypeIcon id="chamfer-op" stock={<Scissors size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.2D_Chamfer')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'face' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('face')}
                 >
-                  <Square size={24} />
+                  <OpTypeIcon id="face" stock={<Square size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.2D_Face')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'engrave' && !slotShortcut ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('engrave')}
                 >
-                  <PenTool size={24} />
+                  <OpTypeIcon id="engrave" stock={<PenTool size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Engrave_Trace')}</span>
                 </div>
                 {!isEditMode && (
@@ -6626,7 +6531,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     data-testid="op-type-slot"
                     data-tooltip={txSlot('cardTooltip')}
                   >
-                    <PenTool size={24} />
+                    <OpTypeIcon id="slot-op" stock={<PenTool size={24} />} />
                     <span className="op-type-name">{txSlot('card')}</span>
                   </div>
                 )}
@@ -6635,28 +6540,28 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   onClick={() => selectOperationType('vcarve')}
                   data-testid="op-type-vcarve"
                 >
-                  <TriangleRight size={24} />
+                  <OpTypeIcon id="vcarve" stock={<TriangleRight size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.V_Carve')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'adaptive_clearing_2d' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('adaptive_clearing_2d')}
                 >
-                  <Spline size={24} />
+                  <OpTypeIcon id="adaptive" stock={<Spline size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.2D_Adaptive_Clearing')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'thread_mill' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('thread_mill')}
                 >
-                  <Tornado size={24} />
+                  <OpTypeIcon id="thread" stock={<Tornado size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Thread_Mill')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'parallel_3d' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('parallel_3d')}
                 >
-                  <Layers size={24} />
+                  <OpTypeIcon id="parallel" stock={<Layers size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Parallel_Finish_3D')}</span>
                 </div>
                 <div
@@ -6664,7 +6569,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   onClick={() => selectOperationType('waterline_3d')}
                   data-testid="op-type-waterline3d"
                 >
-                  <Waves size={24} />
+                  <OpTypeIcon id="waterline" stock={<Waves size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Waterline_Finish_3D')}</span>
                 </div>
                 <div
@@ -6672,7 +6577,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   onClick={() => selectOperationType('scallop_3d')}
                   data-testid="op-type-scallop3d"
                 >
-                  <Circle size={24} />
+                  <OpTypeIcon id="scallop" stock={<Circle size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Scallop_Finish_3D')}</span>
                 </div>
                 <div
@@ -6680,7 +6585,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   onClick={() => selectOperationType('pencil_3d')}
                   data-testid="op-type-pencil3d"
                 >
-                  <PenTool size={24} />
+                  <OpTypeIcon id="pencil" stock={<PenTool size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Pencil_Cleanup_3D')}</span>
                 </div>
                 <div
@@ -6688,14 +6593,14 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   onClick={() => selectOperationType('steep_shallow_3d')}
                   data-testid="op-type-steep-shallow3d"
                 >
-                  <Gauge size={24} />
+                  <OpTypeIcon id="steep" stock={<Gauge size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Steep_and_Shallow_3D')}</span>
                 </div>
                 <div
                   className={`op-type-card ${machineActionKind === null && opType === 'adaptive_3d' ? 'op-type-card-active' : ''}`}
                   onClick={() => selectOperationType('adaptive_3d')}
                 >
-                  <Waypoints size={24} />
+                  <OpTypeIcon id="adaptive-3d" stock={<Waypoints size={24} />} />
                   <span className="op-type-name">{tx('NewOperationModalBody.Adaptive_Rough_3D')}</span>
                 </div>
               </div>
@@ -6711,7 +6616,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                         data-testid={`op-type-action-${kind}`}
                         onClick={() => { leaveSlotShortcut(); setMachineActionKind(kind); setTab('type') }}
                       >
-                        <Hand size={24} />
+                        <OpTypeIcon id={kind === 'operator_stop' ? 'op-stop' : 'macro'} stock={<Hand size={24} />} />
                         <span className="op-type-name">{label}</span>
                       </div>
                     ))}
@@ -6977,7 +6882,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                 <>
                   {hasBrepGeometry && (
                     <AutoFromModelBadge
-                      note={tx('NewOperationModalBody.Complete_assigned_STEP_target_note')}
+                      note={stockBoundaryWords('stockNote')}
                       onClear={() => {
                         setPlanarStockSmartOptIn(false)
                         setPlanarGeometrySmartOptIn(true)
@@ -6990,8 +6895,19 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                       preview={planarRoughHeightPreview}
                       idleMessage={SMART_HEIGHT_V2_REPAIR_MESSAGE}
                       repairMessage={heightRepairMessage}
+                      concise
                     />
                   </div>
+                  <StockBottomOfCutField
+                    testId="pocket-stock-bottom-of-cut"
+                    value={pocket.stockBottomOfCutWcsMm}
+                    smartValue={planarStockSmartBottomWcs}
+                    units={displayUnits}
+                    onChange={value => setPocket(current => {
+                      const { stockBottomOfCutWcsMm: _previous, ...rest } = current
+                      return value === undefined ? rest : { ...rest, stockBottomOfCutWcsMm: value }
+                    })}
+                  />
                 </>
               ) : (
                 <>
@@ -7045,7 +6961,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                 <>
                   {hasBrepGeometry && (
                     <AutoFromModelBadge
-                      note={tx('NewOperationModalBody.Complete_assigned_STEP_target_note')}
+                      note={stockBoundaryWords('stockNote')}
                       onClear={() => {
                         setPlanarStockSmartOptIn(false)
                         setPlanarGeometrySmartOptIn(true)
@@ -7058,8 +6974,19 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                       preview={planarRoughHeightPreview}
                       idleMessage={SMART_HEIGHT_V2_REPAIR_MESSAGE}
                       repairMessage={heightRepairMessage}
+                      concise
                     />
                   </div>
+                  <StockBottomOfCutField
+                    testId="adaptive-stock-bottom-of-cut"
+                    value={adaptive.stockBottomOfCutWcsMm}
+                    smartValue={planarStockSmartBottomWcs}
+                    units={displayUnits}
+                    onChange={value => setAdaptive(current => {
+                      const { stockBottomOfCutWcsMm: _previous, ...rest } = current
+                      return value === undefined ? rest : { ...rest, stockBottomOfCutWcsMm: value }
+                    })}
+                  />
                 </>
               ) : (
                 <>
@@ -7393,6 +7320,29 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                       {readableInternalIds(brepDeriveError)}
                     </span>
                   )}
+                  {tappedHole && (isBore || isThreadMill) && modelBoreBinding?.faceStableId === tappedHole.faceStableId && (
+                    <div className="op-hint" data-testid="tapped-hole-proposal">
+                      <strong>{txTap('TappedHoleProposal.title', { label: tappedHole.spec.label })}</strong>
+                      <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                        {tappedHole.ops.map(op => (
+                          <li key={op.kind} data-testid={`tapped-hole-proposal-${op.kind}`}>
+                            {op.kind === 'spot'
+                              ? txTap('TappedHoleProposal.spot', { angle: op.pointAngleDeg, diameter: op.toolDiameter, depth: op.depth })
+                              : op.kind === 'drill'
+                              ? txTap('TappedHoleProposal.drill', {
+                                  diameter: op.diameter,
+                                  depth: op.depth === 'through' ? txTap('TappedHoleProposal.drillThrough') : txTap('TappedHoleProposal.drillDepth', { depth: op.depth }),
+                                  angle: op.pointAngleDeg,
+                                })
+                              : op.tpi !== undefined
+                              ? txTap('TappedHoleProposal.threadMillTpi', { label: tappedHole.spec.label, tpi: op.tpi, pitch: Math.round(op.pitch * 10000) / 10000, depth: op.threadDepth })
+                              : txTap('TappedHoleProposal.threadMill', { label: tappedHole.spec.label, pitch: op.pitch, depth: op.threadDepth })}
+                          </li>
+                        ))}
+                      </ol>
+                      {isThreadMill && <span>{txTap('TappedHoleProposal.filled')}</span>}
+                    </div>
+                  )}
                   {brepFaceDepthHint && (
                     <span className="op-hint" data-testid="brep-face-depth-hint">
                       {brepFaceDepthHint}
@@ -7538,14 +7488,24 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                         ? isMeshChainInstancePicked(selectedLoopIds, meshChainPicks, loop.id, source.id)
                         : selectedLoopIds.includes(loop.id))
                       const sourceGeoName = isAllGeo ? source.name : undefined
-                      const chamferSide = chamfer.loopSides[loop.id] ??
-                        (loop.type === 'hole' ? 'inner' : 'outer')
+                      const loopInputId = `op-loop-${isAllGeo ? `${source.id}-` : ''}${loop.id}`
+                      const loopName = loop.name?.trim() || (loop.type === 'open' ? tx('NewOperationModalBody.Open_path') : loop.type === 'hole' ? tx('NewOperationModalBody.Hole_Island') : tx('NewOperationModalBody.Contour_2'))
+                      // The owner 11-27: the card's flip wins (chamferSide.ts); a per-loop pick here ends it,
+                      // keeping every other row where the flip put it
+                      const chamferSide = chamferClosedSide(chamfer, { id: loop.id, type: chamferLoopType(loop, holeFeatureLoopIds(source)) })
+                      const pickChamferSide = (picked: 'outer' | 'inner') => setChamfer(c => {
+                        const { side: flip, ...rest } = c
+                        const held = flip ? Object.fromEntries(closedLoopRows.map(r => [r.loop.id, flip])) : {}
+                        return { ...rest, loopSides: { ...c.loopSides, ...held, [loop.id]: picked } }
+                      })
                       return (
                         <div key={isAllGeo ? `${source.id}:${loop.id}` : loop.id} className={`op-loop-check ${checked && !allByDefault ? 'op-loop-check-active' : ''}`}>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, cursor: 'pointer' }}>
-                            <input
-                              type="checkbox"
-                              checked={checked}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
+                            <Toggle
+                              ariaLabel={loopName}
+                              label=""
+                              inputId={loopInputId}
+                              on={checked}
                               onChange={() => {
                                 // Compute the NEXT selection explicitly so we can both store it
                                 // and push the same value to the viewport (the old code pushed
@@ -7586,6 +7546,8 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                                 pushPickedLoopsToViewport(next)
                               }}
                             />
+                            {/* the row's name still ticks the box: a label for the kit Toggle's input */}
+                            <label htmlFor={loopInputId} style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, cursor: 'pointer' }}>
                             <span className={`tree-loop-type tree-loop-type-${loop.type}`} />
                             <span className="op-loop-label">
                               {loop.name?.trim() || (loop.type === 'open' ? tx('NewOperationModalBody.Open_path') : loop.type === 'hole' ? tx('NewOperationModalBody.Hole_Island') : tx('NewOperationModalBody.Contour_2'))}
@@ -7600,22 +7562,19 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                                 : <span className="op-loop-area">{fmtArea(loop.area, displayUnits)} {areaLabel(displayUnits)}</span>
                               }
                             </span>
-                          </label>
+                            </label>
+                          </div>
                           {isChamfer && (
                             <div className="op-toggle-row" style={{ marginLeft: 'auto', gap: 4 }}>
                               <button
                                 className={`op-toggle-btn ${chamferSide === 'outer' ? 'op-toggle-active' : ''}`}
                                 style={{ padding: '2px 8px', fontSize: 11 }}
-                                onClick={() => setChamfer(c => ({
-                                  ...c, loopSides: { ...c.loopSides, [loop.id]: 'outer' }
-                                }))}
+                                onClick={() => pickChamferSide('outer')}
                               >{tx('NewOperationModalBody.Outside')}</button>
                               <button
                                 className={`op-toggle-btn ${chamferSide === 'inner' ? 'op-toggle-active' : ''}`}
                                 style={{ padding: '2px 8px', fontSize: 11 }}
-                                onClick={() => setChamfer(c => ({
-                                  ...c, loopSides: { ...c.loopSides, [loop.id]: 'inner' }
-                                }))}
+                                onClick={() => pickChamferSide('inner')}
                               >{tx('NewOperationModalBody.Inside')}</button>
                             </div>
                           )}
@@ -7932,19 +7891,16 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   </div>
 
                   <div className="op-check-section" style={{ marginTop: 12 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={waterline3d.flatAreaDetection}
-                        data-testid="op-waterline3d-flat-areas"
-                        onChange={e => setWaterline3d(p => ({ ...p, flatAreaDetection: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Flat_area_detection')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Flat_area_detection')} label={tx('NewOperationModalBody.Flat_area_detection')} inputTestId="op-waterline3d-flat-areas" on={waterline3d.flatAreaDetection}
+                        onChange={on => setWaterline3d(p => ({ ...p, flatAreaDetection: on }))} />
+                    </span>
                   </div>
                   <div className="op-check-section" style={{ marginTop: 12 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={waterline3d.useStockBoundary}
-                        onChange={e => setWaterline3d(p => ({ ...p, useStockBoundary: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Clip_to_stock_outline')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Clip_to_stock_outline')} label={tx('NewOperationModalBody.Clip_to_stock_outline')} on={waterline3d.useStockBoundary}
+                        onChange={on => setWaterline3d(p => ({ ...p, useStockBoundary: on }))} />
+                    </span>
                   </div>
                 </>
               )}
@@ -7990,11 +7946,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     </div>
                   </div>
                   <div className="op-check-section" style={{ marginTop: 12 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={scallop3d.useStockBoundary}
-                        onChange={event => setScallop3d(p => ({ ...p, useStockBoundary: event.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Clip_to_stock_outline')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Clip_to_stock_outline')} label={tx('NewOperationModalBody.Clip_to_stock_outline')} on={scallop3d.useStockBoundary}
+                        onChange={on => setScallop3d(p => ({ ...p, useStockBoundary: on }))} />
+                    </span>
                   </div>
                 </>
               )}
@@ -8029,11 +7984,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     </div>
                   </div>
                   <div className="op-check-section" style={{ marginTop: 12 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={pencil3d.useStockBoundary}
-                        onChange={event => setPencil3d(p => ({ ...p, useStockBoundary: event.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Clip_to_stock_outline')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Clip_to_stock_outline')} label={tx('NewOperationModalBody.Clip_to_stock_outline')} on={pencil3d.useStockBoundary}
+                        onChange={on => setPencil3d(p => ({ ...p, useStockBoundary: on }))} />
+                    </span>
                   </div>
                 </>
               )}
@@ -8085,11 +8039,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     </div>
                   </div>
                   <div className="op-check-section" style={{ marginTop: 12 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={steepShallow3d.useStockBoundary}
-                        onChange={e => setSteepShallow3d(p => ({ ...p, useStockBoundary: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Clip_to_stock_outline')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Clip_to_stock_outline')} label={tx('NewOperationModalBody.Clip_to_stock_outline')} on={steepShallow3d.useStockBoundary}
+                        onChange={on => setSteepShallow3d(p => ({ ...p, useStockBoundary: on }))} />
+                    </span>
                   </div>
                 </>
               )}
@@ -8097,16 +8050,55 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
               {/* ── Parallel 3D finish passes ── */}
               {isParallel3d && (
                 <>
-                  <p className="op-section-label">{tx('NewOperationModalBody.Raster_fill')}</p>
+                  <p className="op-section-label" data-testid="op-parallel3d-section">
+                    {parallel3d.pathPattern === 'spiral' ? txSpiral('spiral') : tx('NewOperationModalBody.Raster_fill')}
+                  </p>
+                  {/* WO-3254: one optional pattern on the same Parallel Finish. */}
+                  <div className="op-field-row">
+                    <label className="op-field-label" htmlFor="parallel3d-path">{txSpiral('path')}</label>
+                    <div className="op-field-control">
+                      <span data-tooltip={txSpiral('pathTooltip')} ref={node => {
+                        const control = node?.querySelector('select')
+                        if (control) { control.className = 'op-select'; control.id = 'parallel3d-path'; control.dataset.testid = 'op-parallel3d-path' }
+                      }}>
+                        <Select ariaLabel={txSpiral('path')}
+                          value={parallel3d.pathPattern === 'spiral' ? 'spiral' : 'parallel'}
+                          onChange={setParallel3dPathPattern}
+                          options={[{ value: 'parallel', label: txSpiral('parallel') }, { value: 'spiral', label: txSpiral('spiral') }]} />
+                      </span>
+                    </div>
+                  </div>
                   <NumberField label={tx('NewOperationModalBody.Stepover')} unit="mm" units={displayUnits}
                     value={parallel3d.stepover} min={0.05} step={0.1}
                     max={selectedTool ? selectedTool.diameter : undefined}
                     onChange={v => setParallel3d(p => ({ ...p, stepover: v }))}
                   />
-                  <NumberField label={tx('NewOperationModalBody.Pass_angle')} unit="°"
-                    value={parallel3d.angleDeg} min={0} max={180} step={5}
-                    onChange={v => setParallel3d(p => ({ ...p, angleDeg: v }))}
-                  />
+                  {/* The raster's pass angle means nothing to a spiral; it stays saved, unchanged. */}
+                  {parallel3d.pathPattern !== 'spiral' && (
+                    <NumberField label={tx('NewOperationModalBody.Pass_angle')} unit="°"
+                      value={parallel3d.angleDeg} min={0} max={180} step={5}
+                      onChange={v => setParallel3d(p => ({ ...p, angleDeg: v }))}
+                    />
+                  )}
+                  {/* P2-7, spec T5: zigzag cuts both ways; climb or conventional cuts every pass one way. A spiral
+                      has no raster direction; the saved choice stays, unchanged. */}
+                  {parallel3d.pathPattern !== 'spiral' && (
+                    <div className="op-field-row">
+                      <label className="op-field-label" htmlFor="parallel3d-direction">{tx('NewOperationModalBody.Cut_direction')}</label>
+                      <div className="op-field-control">
+                        <select id="parallel3d-direction" data-testid="op-parallel3d-direction" className="op-select"
+                          value={parallel3d.direction ?? 'zigzag'}
+                          onChange={event => {
+                            const direction = event.target.value === 'climb' || event.target.value === 'conventional' ? event.target.value : 'zigzag'
+                            setParallel3d(p => ({ ...p, direction }))
+                          }}>
+                          <option value="zigzag">{tx('NewOperationModalBody.Zigzag')}</option>
+                          <option value="climb">{tx('NewOperationModalBody.Climb')}</option>
+                          <option value="conventional">{tx('NewOperationModalBody.Conventional')}</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
                   <NumberField label={tx('NewOperationModalBody.Tolerance')} unit="mm" units={displayUnits}
                     value={parallel3d.tolerance} min={0.001} step={0.01}
                     onChange={v => setParallel3d(p => ({ ...p, tolerance: v }))}
@@ -8139,9 +8131,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   </div>
 
                   <div className="op-check-section" style={{ marginTop: 12 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={parallel3d.useStockBoundary}
-                        onChange={e => setParallel3d(p => ({ ...p, useStockBoundary: e.target.checked }))} />
+                    <span className="op-check-label op-check-label-lg">
                       {/* WO-1271/1279 said this control's NAME promises more than it
                           does, and that is true - but the fix is NOT a hint span.
                           Operator, 2026-09-03 (WO-1182): "You keep adding text in fields
@@ -8149,8 +8139,11 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                           clutter census enforces it. The meaning lives in this
                           control's own tooltip and in the help topic, which are the
                           sanctioned channels. */}
-                      <span title={tx('NewOperationModalBody.Chooses_which_outline_contains_the_passes_the_stock_outline')}>{tx('NewOperationModalBody.Clip_to_stock_outline')}</span>
-                    </label>
+                      <span data-tooltip={tx('NewOperationModalBody.Chooses_which_outline_contains_the_passes_the_stock_outline')}>
+                        <Toggle ariaLabel={tx('NewOperationModalBody.Clip_to_stock_outline')} label={tx('NewOperationModalBody.Clip_to_stock_outline')} on={parallel3d.useStockBoundary}
+                          onChange={on => setParallel3d(p => ({ ...p, useStockBoundary: on }))} />
+                      </span>
+                    </span>
                   </div>
                   <div className="op-field-row" data-testid="op-parallel3d-overshoot">
                     <span className="op-field-label">{tx('NewOperationModalBody.Edge_overrun')}</span>
@@ -8162,8 +8155,8 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                           min={0}
                           step={0.1}
                           units={displayUnits}
-                          placeholder={tx('NewOperationModalBody.auto')}
-                          tooltip={tx('NewOperationModalBody.How_far_past_the_outline_the_tool_centre_travels')}
+                          placeholder={parallel3d.pathPattern === 'spiral' ? txSpiral('overrunNone') : tx('NewOperationModalBody.auto')}
+                          tooltip={parallel3d.pathPattern === 'spiral' ? txSpiral('overrunTooltip') : tx('NewOperationModalBody.How_far_past_the_outline_the_tool_centre_travels')}
                           onChange={v => setParallel3d(p => ({ ...p, stockEdgeOvershoot: v }))}
                         />
                         <span className="op-field-unit">{unitLabel(displayUnits)}</span>
@@ -8196,18 +8189,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                       onClick={() => setAdaptive3d(p => ({ ...p, millingDirection: 'conventional' }))}
                     >{tx('NewOperationModalBody.Conventional')}</button>
                   </div>
-                  <label
-                    className="op-check-label"
-                    title={tx('NewOperationModalBody.Adds_roughing_cuts_between_full_stepdowns_so_curved_and')}
-                  >
-                    <input
-                      type="checkbox"
-                      data-testid="op-adaptive3d-reduce-stair-steps"
-                      checked={adaptive3d.intermediateStepdown}
-                      onChange={e => setAdaptive3d(p => ({ ...p, intermediateStepdown: e.target.checked }))}
-                    />
-                    <span>{tx('NewOperationModalBody.Reduce_stair_steps')}</span>
-                  </label>
+                  <span className="op-check-label" data-tooltip={tx('NewOperationModalBody.Adds_roughing_cuts_between_full_stepdowns_so_curved_and')}>
+                    <Toggle ariaLabel={tx('NewOperationModalBody.Reduce_stair_steps')} label={tx('NewOperationModalBody.Reduce_stair_steps')} inputTestId="op-adaptive3d-reduce-stair-steps" on={adaptive3d.intermediateStepdown}
+                      onChange={on => setAdaptive3d(p => ({ ...p, intermediateStepdown: on }))} />
+                  </span>
                   <p className="op-hint">{tx('NewOperationModalBody.Adds_roughing_cuts_between_full_stepdowns_so_curved_and')}</p>
                   <p className="op-section-label" style={{ marginTop: 14 }}>{tx('NewOperationModalBody.Wall_transitions')}</p>
                   <NumberField label={tx('NewOperationModalBody.Wall_lead_in_radius')} unit="mm" units={displayUnits}
@@ -8222,14 +8207,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     value={adaptive3d.loopbackFilletPct} min={5} max={100} step={5}
                     onChange={v => setAdaptive3d(p => ({ ...p, loopbackFilletPct: v }))}
                   />
-                  <label className="op-check-label">
-                    <input
-                      type="checkbox"
-                      checked={adaptive3d.integralWallFollow}
-                      onChange={e => setAdaptive3d(p => ({ ...p, integralWallFollow: e.target.checked }))}
-                    />
-                    <span>{tx('NewOperationModalBody.Integral_wall_follow')}</span>
-                  </label>
+                  <span className="op-check-label">
+                    <Toggle ariaLabel={tx('NewOperationModalBody.Integral_wall_follow')} label={tx('NewOperationModalBody.Integral_wall_follow')} on={adaptive3d.integralWallFollow}
+                      onChange={on => setAdaptive3d(p => ({ ...p, integralWallFollow: on }))} />
+                  </span>
                   {adaptive3d.integralWallFollow && (
                     <NumberField label={tx('NewOperationModalBody.Maximum_direct_wall_ride')} unit={tx('NewOperationModalBody.Percent_straight_distance')}
                       value={adaptive3d.integralWallFollowLengthFactor * 100}
@@ -8262,11 +8243,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   />
 
                   <div className="op-check-section" style={{ marginTop: 12 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={adaptive3d.cellSize <= 0}
-                        onChange={e => setAdaptive3d(p => ({ ...p, cellSize: e.target.checked ? 0 : (p.cellSize > 0 ? p.cellSize : 0.3) }))} />
-                      <span>{tx('NewOperationModalBody.Auto_grid_resolution')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Auto_grid_resolution')} label={tx('NewOperationModalBody.Auto_grid_resolution')} on={adaptive3d.cellSize <= 0}
+                        onChange={on => setAdaptive3d(p => ({ ...p, cellSize: on ? 0 : (p.cellSize > 0 ? p.cellSize : 0.3) }))} />
+                    </span>
                   </div>
                   {adaptive3d.cellSize > 0 && (
                     <NumberField label={tx('NewOperationModalBody.Grid_cell_size')} unit="mm" units={displayUnits}
@@ -8278,7 +8258,6 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   <div className="op-check-section" style={{ marginTop: 12 }}>
                     {/* This persisted boolean is an explicit machining-scope choice. */}
                     <RoughingScopeSelector
-                      name="new-operation-adaptive3d-roughing-scope"
                       useStockBoundary={adaptive3d.useStockBoundary}
                       onChange={useStockBoundary =>
                         setAdaptive3d(p => ({ ...p, useStockBoundary }))
@@ -8646,18 +8625,37 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     onChange={v => setChamfer(c => ({ ...c, chamferWidth: v }))}
                   />
 
-                  <NumberField label={tx('NewOperationModalBody.Tip_offset')} unit="mm" units={displayUnits}
-                    value={chamfer.tipOffset} min={0} max={50} step={0.05}
-                    onChange={v => setChamfer(c => ({ ...c, tipOffset: v }))}
-                  />
+                  {/* P7-24: empty = Auto, as on the operation card; a typed value wins, clearing returns to Auto. */}
+                  <div className="op-field-row" data-testid="op-chamfer-tip-offset">
+                    <span className="op-field-label">{tx('NewOperationModalBody.Tip_offset')}</span>
+                    <div className="op-field-right">
+                      <div className="op-field-input-row">
+                        <OptionalNumericInput
+                          className="op-field-input"
+                          value={chamferTipOffsetFieldValue(chamfer, selectedTool, editingOperation?.chamferTipOffset)}
+                          min={0} max={50} step={0.05}
+                          units={displayUnits}
+                          placeholder={resolveMessage('ui2-operation-card.wo3295:choice.profileSize.auto')}
+                          tooltip={resolveMessage('ui2-operation-card.wo3295:help.tipOffset')}
+                          ariaLabel={tx('NewOperationModalBody.Tip_offset')}
+                          onChange={v => setChamfer(c => chamferTipOffsetEdit(c, v))}
+                        />
+                        <span className="op-field-unit">{unitLabel(displayUnits)}</span>
+                        {(() => {
+                          const warning = chamferTipWarning({ type: 'chamfer', params: chamfer as unknown as Record<string, unknown>, chamferTipOffset: editingOperation?.chamferTipOffset })
+                          return warning ? <WarnSign text={warning} testId="op-chamfer-tip-offset-warning" /> : null
+                        })()}
+                      </div>
+                    </div>
+                  </div>
 
                   {selectedTool?.angleFromAxisDeg && chamferDepthMm != null && (() => {
                     const halfAngle = toolHalfAngleRad(selectedTool.angleFromAxisDeg)
                     const tanHalf   = Math.tan(halfAngle)
-                    const xyOff     = chamfer.tipOffset * tanHalf
+                    const xyOff     = chamferTipShownMm * tanHalf
                     return (
                       <div className="op-pass-summary">
-                        <span>{tx('NewOperationModalBody.included_side_depth_total_Z_drop', { p1: selectedTool.angleFromAxisDeg * 2, p2: selectedTool.angleFromAxisDeg, p3: fmtDim(chamfer.chamferWidth, displayUnits), p4: unitLabel(displayUnits), p5: chamfer.tipOffset > 0 ? tx('NewOperationModalBody.Census_extra', { p1: fmtDim(chamfer.tipOffset, displayUnits), p2: unitLabel(displayUnits) }) : '', p6: fmtDim(chamferDepthMm, displayUnits), p7: unitLabel(displayUnits), p8: xyOff > 0 ? tx('NewOperationModalBody.XY_offset', { p1: fmtDim(xyOff, displayUnits), p2: unitLabel(displayUnits) }) : '' })}</span>
+                        <span>{tx('NewOperationModalBody.included_side_depth_total_Z_drop', { p1: selectedTool.angleFromAxisDeg * 2, p2: selectedTool.angleFromAxisDeg, p3: fmtDim(chamfer.chamferWidth, displayUnits), p4: unitLabel(displayUnits), p5: chamferTipShownMm > 0 ? tx('NewOperationModalBody.Census_extra', { p1: fmtDim(chamferTipShownMm, displayUnits), p2: unitLabel(displayUnits) }) : '', p6: fmtDim(chamferDepthMm, displayUnits), p7: unitLabel(displayUnits), p8: xyOff > 0 ? tx('NewOperationModalBody.XY_offset', { p1: fmtDim(xyOff, displayUnits), p2: unitLabel(displayUnits) }) : '' })}</span>
                       </div>
                     )
                   })()}
@@ -8729,11 +8727,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     value={passes.overlapMm ?? 0} min={0} step={0.1}
                     onChange={v => setPasses(p => ({ ...p, overlapMm: v }))} />
                   {heightRepairRequired && bore.perBoreDepth !== undefined && (
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={bore.perBoreDepth}
-                        onChange={e => setBore(b => ({ ...b, perBoreDepth: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Per_bore_depth_from_STEP_model')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Per_bore_depth_from_STEP_model')} label={tx('NewOperationModalBody.Per_bore_depth_from_STEP_model')} on={bore.perBoreDepth}
+                        onChange={on => setBore(b => ({ ...b, perBoreDepth: on }))} />
+                    </span>
                   )}
                   <p className="op-section-label" style={{ marginTop: 14 }}>{tx('NewOperationModalBody.Milling_direction')}</p>
                   <div className="op-toggle-row">
@@ -8794,11 +8791,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                       stays undefined otherwise. */}
                   {heightRepairRequired && drill.perHoleDepth !== undefined && (
                     <div className="op-check-section" style={{ marginTop: 14 }}>
-                      <label className="op-check-label op-check-label-lg">
-                        <input type="checkbox" checked={drill.perHoleDepth}
-                          onChange={e => setDrill(d => ({ ...d, perHoleDepth: e.target.checked }))} />
-                        <span>{tx('NewOperationModalBody.Per_hole_depth_from_model')}</span>
-                      </label>
+                      <span className="op-check-label op-check-label-lg">
+                        <Toggle ariaLabel={tx('NewOperationModalBody.Per_hole_depth_from_model')} label={tx('NewOperationModalBody.Per_hole_depth_from_model')} on={drill.perHoleDepth}
+                          onChange={on => setDrill(d => ({ ...d, perHoleDepth: on }))} />
+                      </span>
                     </div>
                   )}
 
@@ -9116,14 +9112,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     value={passes.floorStockToLeave ?? 0} min={0} step={0.05}
                     onChange={v => setPasses(p => ({ ...p, floorStockToLeave: v }))}
                   />
-                  <label className="op-check-label">
-                    <input
-                      type="checkbox"
-                      checked={adaptive.floorFinish ?? false}
-                      onChange={e => setAdaptive(a => ({ ...a, floorFinish: e.target.checked }))}
-                    />
-                    <span>{tx('NewOperationModalBody.Floor_finish_pass')}</span>
-                  </label>
+                  <span className="op-check-label">
+                    <Toggle ariaLabel={tx('NewOperationModalBody.Floor_finish_pass')} label={tx('NewOperationModalBody.Floor_finish_pass')} on={adaptive.floorFinish ?? false}
+                      onChange={on => setAdaptive(a => ({ ...a, floorFinish: on }))} />
+                  </span>
                 </>
               )}
 
@@ -9259,12 +9251,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   {/* WO-2317: Gentle corner - the relief cut in small orbits under a set width */}
                   {(contour.cornerRelief ?? 'none') !== 'none' && (
                   <div className="op-check-section" style={{ marginTop: 6 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" data-testid="contour-corner-relief-gentle"
-                        checked={contour.cornerReliefGentle === true}
-                        onChange={e => setContour(x => ({ ...x, cornerReliefGentle: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Gentle_corner_small_orbits')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Gentle_corner_small_orbits')} label={tx('NewOperationModalBody.Gentle_corner_small_orbits')} inputTestId="contour-corner-relief-gentle" on={contour.cornerReliefGentle === true}
+                        onChange={on => setContour(x => ({ ...x, cornerReliefGentle: on }))} />
+                    </span>
                   </div>
                   )}
                   {(contour.cornerRelief ?? 'none') !== 'none' && contour.cornerReliefGentle === true && selectedTool && (
@@ -9371,12 +9361,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   </div>
                   {/* WO-2296: ring corners as arcs where the ring outside takes what they skip */}
                   <div className="op-check-section" style={{ marginTop: 8 }}>
-                    <label className="op-check-label">
-                      <input type="checkbox" data-testid="pocket-round-ring-corners"
-                        checked={pocket.roundRingCorners === true}
-                        onChange={e => setPocket(p => ({ ...p, roundRingCorners: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Rounded_ring_corners')}</span>
-                    </label>
+                    <span className="op-check-label">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Rounded_ring_corners')} label={tx('NewOperationModalBody.Rounded_ring_corners')} inputTestId="pocket-round-ring-corners" on={pocket.roundRingCorners === true}
+                        onChange={on => setPocket(p => ({ ...p, roundRingCorners: on }))} />
+                    </span>
                   </div>
 
                   {/* Multiple-pocket ordering */}
@@ -9408,12 +9396,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   {/* WO-2317: Gentle corner - the relief cut in small orbits under a set width */}
                   {(pocket.cornerRelief ?? 'none') !== 'none' && (
                   <div className="op-check-section" style={{ marginTop: 6 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" data-testid="pocket-corner-relief-gentle"
-                        checked={pocket.cornerReliefGentle === true}
-                        onChange={e => setPocket(x => ({ ...x, cornerReliefGentle: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Gentle_corner_small_orbits')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Gentle_corner_small_orbits')} label={tx('NewOperationModalBody.Gentle_corner_small_orbits')} inputTestId="pocket-corner-relief-gentle" on={pocket.cornerReliefGentle === true}
+                        onChange={on => setPocket(x => ({ ...x, cornerReliefGentle: on }))} />
+                    </span>
                   </div>
                   )}
                   {(pocket.cornerRelief ?? 'none') !== 'none' && pocket.cornerReliefGentle === true && selectedTool && (
@@ -9426,11 +9412,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
 
                   {/* Finish contour pass */}
                   <div className="op-check-section" style={{ marginTop: 8 }}>
-                    <label className="op-check-label op-check-label-lg">
-                      <input type="checkbox" checked={pocket.finishContour}
-                        onChange={e => setPocket(p => ({ ...p, finishContour: e.target.checked }))} />
-                      <span>{tx('NewOperationModalBody.Finish_contour_pass_on_pocket_wall')}</span>
-                    </label>
+                    <span className="op-check-label op-check-label-lg">
+                      <Toggle ariaLabel={tx('NewOperationModalBody.Finish_contour_pass_on_pocket_wall')} label={tx('NewOperationModalBody.Finish_contour_pass_on_pocket_wall')} on={pocket.finishContour}
+                        onChange={on => setPocket(p => ({ ...p, finishContour: on }))} />
+                    </span>
                   </div>
                   {pocket.finishContour && (
                     <>
@@ -9443,11 +9428,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                         onChange={v => setPasses(p => ({ ...p, springPasses: Math.round(v) }))}
                       />
                       <div className="op-check-section" style={{ marginTop: 6 }}>
-                        <label className="op-check-label op-check-label-lg">
-                          <input type="checkbox" checked={pocket.stayDown ?? false}
-                            onChange={e => setPocket(p => ({ ...p, stayDown: e.target.checked }))} />
-                          <span>{tx('NewOperationModalBody.Stay_down_to_finish_contour')}</span>
-                        </label>
+                        <span className="op-check-label op-check-label-lg">
+                          <Toggle ariaLabel={tx('NewOperationModalBody.Stay_down_to_finish_contour')} label={tx('NewOperationModalBody.Stay_down_to_finish_contour')} on={pocket.stayDown ?? false}
+                            onChange={on => setPocket(p => ({ ...p, stayDown: on }))} />
+                        </span>
                       </div>
                       {(pocket.stayDown ?? false) && (
                         <NumberField label={tx('NewOperationModalBody.Stay_down_lift')} unit="mm" units={displayUnits}
@@ -10291,7 +10275,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                         {tx('NewOperationModalBody.Reference_plane_WCS_Z', { p1: fmtDim(chamferResolvedTopZ, displayUnits), p2: unitLabel(displayUnits) })}
                         {chamferDepthMm != null ? (() => {
                           const tipWcsZ = chamferResolvedTopZ - chamferDepthMm
-                          return tx('NewOperationModalBody.tip_at_WCS_Z_depth', { p1: fmtDim(tipWcsZ, displayUnits), p2: unitLabel(displayUnits), p3: fmtDim(chamfer.chamferWidth, displayUnits), p4: unitLabel(displayUnits), p5: chamfer.tipOffset > 0 ? tx('NewOperationModalBody.Census_extra', { p1: fmtDim(chamfer.tipOffset, displayUnits), p2: unitLabel(displayUnits) }) : '' })
+                          return tx('NewOperationModalBody.tip_at_WCS_Z_depth', { p1: fmtDim(tipWcsZ, displayUnits), p2: unitLabel(displayUnits), p3: fmtDim(chamfer.chamferWidth, displayUnits), p4: unitLabel(displayUnits), p5: chamferTipShownMm > 0 ? tx('NewOperationModalBody.Census_extra', { p1: fmtDim(chamferTipShownMm, displayUnits), p2: unitLabel(displayUnits) }) : '' })
                         })() : ''}
                         {chamfer.heightReference === 'geometry_face' && (() => {
                           if (!chamfer.geometryId) return tx('NewOperationModalBody.no_geometry_selected')
@@ -10571,6 +10555,34 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                           {engraveFollowSurface && (
                             <div className="op-hint" data-testid="engrave-follow-surface-note">{tx('NewOperationModalBody.Every_point_cuts_the_depth_below_the_part_surface')}</div>
                           )}
+                          {engraveFollowSurface && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }} data-testid="engrave-surface-target">
+                              <label className="op-field-label" htmlFor="engrave-surface-target-select">{txSurfaceTarget('target')}</label>
+                              <span data-tooltip={txSurfaceTarget('targetHint')} ref={node => {
+                                const control = node?.querySelector('select')
+                                if (control) {
+                                  control.className = `mform-select ${windowStyles.fullWidth}`
+                                  control.id = 'engrave-surface-target-select'
+                                  control.dataset.testid = 'engrave-surface-target-select'
+                                  control.dataset.fieldHelp = 'surfaceTarget'
+                                  control.dataset.tooltip = txSurfaceTarget('targetHint')
+                                  control.setAttribute('aria-description', txSurfaceTarget('targetHint'))
+                                }
+                              }}>
+                                <Select ariaLabel={txSurfaceTarget('target')}
+                                  value={engrave.surfaceTargetGeometryId ?? ''}
+                                  onChange={id => setEngrave(previous => {
+                                    const { surfaceTargetGeometryId: _previous, ...rest } = previous
+                                    return id ? { ...rest, surfaceTargetGeometryId: id } : rest
+                                  })}
+                                  options={[
+                                    { value: '', label: txSurfaceTarget('sceneTop') },
+                                    ...engraveSurfaceSolids.map(geometry => ({ value: geometry.id, label: geometry.name })),
+                                    ...(engraveSurfaceTargetMissing ? [{ value: engrave.surfaceTargetGeometryId!, label: txSurfaceTarget('missingTarget', { id: engrave.surfaceTargetGeometryId ?? '' }) }] : []),
+                                  ]} />
+                              </span>
+                            </div>
+                          )}
                           {!engrave.useWidthForDepth && (
                             <div
                               onFocusCapture={() => { engraveDepthDraftEdited.current = false }}
@@ -10663,12 +10675,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
               ))}
               </div>
               <div data-testid="minimize-z-travel" style={{ gridRow: 7 }}>
-                <label className="op-check-label">
-                  <input type="checkbox" checked={heights.minimizeZTravel !== false}
-                    onChange={e => setHeights(h => ({ ...h, minimizeZTravel: e.target.checked }))} />
-                  {tx('NewOperationModalBody.Minimize_Z_travel')}
-                </label>
-                <div>{tx('NewOperationModalBody.Unchecked_hops_at_Retract')}</div>
+                <span className="op-check-label" data-tooltip={tx('NewOperationModalBody.Unchecked_hops_at_Retract')}>
+                  <Toggle ariaLabel={tx('NewOperationModalBody.Minimize_Z_travel')} label={tx('NewOperationModalBody.Minimize_Z_travel')} on={heights.minimizeZTravel !== false}
+                    onChange={on => setHeights(h => ({ ...h, minimizeZTravel: on }))} />
+                </span>
               </div>
               {/* WO-1974: the diagram lives OUTSIDE the policy-controls div above, which is
                   `hidden` until Top/Bottom is expanded - inside it the diagram never showed.
@@ -10732,28 +10742,24 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
           {/* ── Feedrate Override ────────────────────────────────────────── */}
           {tab === 'feedrate' && (() => {
             const machine = project.machine
-            const maxXY   = machine.axisLimits?.x.maxCutting ?? machine.rapidRate
-            const maxZ    = machine.axisLimits?.z.maxCutting ?? machine.rapidRate
+            const maxXY   = machineAxisFeedLimits(machine).x.maxCutting ?? machine.rapidRate
+            const maxZ    = machineAxisFeedLimits(machine).z.maxCutting ?? machine.rapidRate
             const patchFO = (updates: Partial<FeedrateOverride>) =>
               setFeedrateOverride(prev => ({ ...prev, ...updates }))
             return (
               <div className="op-tab-content">
 
-                <label className="op-check-label op-check-label-lg" style={{ marginBottom: 4 }}>
-                  <input
-                    type="checkbox"
-                    checked={feedrateOverride.enabled}
-                    onChange={e => {
-                      const enabling = e.target.checked
-                      if (enabling) {
-                        setFeedrateOverride(prev => ({ ...prev, enabled: true }))
-                      } else {
-                        patchFO({ enabled: false })
-                      }
-                    }}
-                  />
-                  <span>{tx('NewOperationModalBody.Override_tool_feeds_speeds_for_this_operation')}</span>
-                </label>
+                <span className="op-check-label op-check-label-lg" style={{ marginBottom: 4 }}>
+                  <Toggle ariaLabel={tx('NewOperationModalBody.Override_tool_feeds_speeds_for_this_operation')} label={tx('NewOperationModalBody.Override_tool_feeds_speeds_for_this_operation')} on={feedrateOverride.enabled}
+                    onChange={on => {
+                        const enabling = on
+                        if (enabling) {
+                          setFeedrateOverride(prev => ({ ...prev, enabled: true }))
+                        } else {
+                          patchFO({ enabled: false })
+                        }
+                      }} />
+                </span>
 
                 {/* UI-BRAND-B2-8: same shared empty-state treatment the
                     Geometry tab already uses (.op-no-tool-notice) for its
@@ -10878,6 +10884,15 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
               {!isDrill && (
               <>
               <p className="op-section-label">{tx('NewOperationModalBody.Entry_type')}</p>
+              {isContour && (
+                <select aria-label={tx('NewOperationModalBody.Entry_type')} data-testid="contour-entry-policy"
+                  value={contour.entryPolicy ?? 'authored'}
+                  onChange={e => setContour(c => ({ ...c, entryPolicy: e.target.value as 'authored' | 'clear_space' }))}>
+                  <option value="clear_space">{tx('NewOperationModalBody.Chamfer_clear_space_entry')}</option>
+                  <option value="authored">{tx('NewOperationModalBody.Chamfer_authored_entry')}</option>
+                </select>
+              )}
+
 
               {isBore ? (
                 <>
@@ -10971,14 +10986,10 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   )}
 
                   <p className="op-section-label" style={{ marginTop: 14 }}>{tx('NewOperationModalBody.Stay_down')}</p>
-                  <label className="op-check-label">
-                    <input
-                      type="checkbox"
-                      checked={adaptive.integralWallFollow ?? false}
-                      onChange={e => setAdaptive(a => ({ ...a, integralWallFollow: e.target.checked }))}
-                    />
-                    <span>{tx('NewOperationModalBody.Integral_wall_follow')}</span>
-                  </label>
+                  <span className="op-check-label">
+                    <Toggle ariaLabel={tx('NewOperationModalBody.Integral_wall_follow')} label={tx('NewOperationModalBody.Integral_wall_follow')} on={adaptive.integralWallFollow ?? false}
+                      onChange={on => setAdaptive(a => ({ ...a, integralWallFollow: on }))} />
+                  </span>
                   {(adaptive.integralWallFollow ?? false) && (
                     <NumberField label={tx('NewOperationModalBody.Maximum_direct_wall_ride')} unit={tx('NewOperationModalBody.Percent_straight_distance')}
                       value={(
@@ -10994,28 +11005,20 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                       }))}
                     />
                   )}
-                  <label className="op-check-label">
-                    <input
-                      type="checkbox"
-                      checked={adaptive.wallCleanupAsWeGo ?? false}
-                      onChange={e => setAdaptive(a => ({ ...a, wallCleanupAsWeGo: e.target.checked }))}
-                    />
-                    <span>{tx('NewOperationModalBody.Wall_cleanup_as_we_go_integrated_finishing')}</span>
-                  </label>
+                  <span className="op-check-label">
+                    <Toggle ariaLabel={tx('NewOperationModalBody.Wall_cleanup_as_we_go_integrated_finishing')} label={tx('NewOperationModalBody.Wall_cleanup_as_we_go_integrated_finishing')} on={adaptive.wallCleanupAsWeGo ?? false}
+                      onChange={on => setAdaptive(a => ({ ...a, wallCleanupAsWeGo: on }))} />
+                  </span>
                   {(adaptive.wallCleanupAsWeGo ?? false) && (
                     <NumberField label={tx('NewOperationModalBody.Loopback_fillet')} unit={tx('NewOperationModalBody.Percent_tool_radius')}
                       value={adaptive.loopbackFilletPct ?? 25} min={5} max={100} step={5}
                       onChange={v => setAdaptive(a => ({ ...a, loopbackFilletPct: v }))}
                     />
                   )}
-                  <label className="op-check-label">
-                    <input
-                      type="checkbox"
-                      checked={adaptive.wallFinish ?? false}
-                      onChange={e => setAdaptive(a => ({ ...a, wallFinish: e.target.checked }))}
-                    />
-                    <span>{tx('NewOperationModalBody.Final_wall_cleanup')}</span>
-                  </label>
+                  <span className="op-check-label">
+                    <Toggle ariaLabel={tx('NewOperationModalBody.Final_wall_cleanup')} label={tx('NewOperationModalBody.Final_wall_cleanup')} on={adaptive.wallFinish ?? false}
+                      onChange={on => setAdaptive(a => ({ ...a, wallFinish: on }))} />
+                  </span>
                   {(adaptive.wallFinish ?? false) && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
                       <label className="op-field-label">{tx('NewOperationModalBody.Wall_finish_depth')}</label>
@@ -11044,7 +11047,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                     </div>
                   )}
                 </>
-              ) : isContour && contourPathType === 'open' ? (
+              ) : isContour && contourPathType === 'open' && contour.entryPolicy !== 'clear_space' ? (
                 <>
                   <div className="op-toggle-row" data-testid="contour-open-entry-type">
                     <button className="op-toggle-btn op-toggle-active" disabled>
@@ -11059,16 +11062,16 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                       <p className="op-section-label">{tx('NewOperationModalBody.Chamfer_entry_policy')}</p>
                       <select
                         aria-label={tx('NewOperationModalBody.Chamfer_entry_policy')}
+                        data-tooltip={chamfer.entryPolicy === 'clear_space' ? tx('NewOperationModalBody.Chamfer_clear_space_description') : undefined}
                         value={chamfer.entryPolicy ?? 'authored'}
                         onChange={e => setChamfer(c => ({ ...c, entryPolicy: e.target.value as 'authored' | 'clear_space' }))}
                       >
                         <option value="authored">{tx('NewOperationModalBody.Chamfer_authored_entry')}</option>
                         <option value="clear_space">{tx('NewOperationModalBody.Chamfer_clear_space_entry')}</option>
                       </select>
-                      {chamfer.entryPolicy === 'clear_space' && <p className="op-hint">{tx('NewOperationModalBody.Chamfer_clear_space_description')}</p>}
                     </div>
                   )}
-                  {!(isChamfer && chamfer.entryPolicy === 'clear_space') && (<>
+                  {!((isChamfer && chamfer.entryPolicy === 'clear_space') || (isContour && contour.entryPolicy === 'clear_space')) && (<>
                   <div className="op-toggle-row">
                     <button
                       className={`op-toggle-btn ${linking.entryType === 'plunge' ? 'op-toggle-active' : ''}`}
@@ -11091,18 +11094,13 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
                   {contourPathType === 'closed' && (
                   <>
                   <p className="op-section-label" style={{ marginTop: 14 }}>{tx('NewOperationModalBody.Tabs')}</p>
-                  <label className="op-check-label op-check-label-lg">
-                    <input
-                      type="checkbox"
-                      data-testid="contour-tabs-enabled"
-                      checked={contour.tabs}
-                      onChange={e => {
-                        const enabled = e.target.checked
-                        setContour(c => ({ ...c, tabs: enabled }))
-                      }}
-                    />
-                    <span>{tx('NewOperationModalBody.Hold_the_part_with_tabs')}</span>
-                  </label>
+                  <span className="op-check-label op-check-label-lg">
+                    <Toggle ariaLabel={tx('NewOperationModalBody.Hold_the_part_with_tabs')} label={tx('NewOperationModalBody.Hold_the_part_with_tabs')} inputTestId="contour-tabs-enabled" on={contour.tabs}
+                      onChange={on => {
+                          const enabled = on
+                          setContour(c => ({ ...c, tabs: enabled }))
+                        }} />
+                  </span>
                   {contour.tabs && (
                     <div data-testid="contour-tab-controls">
                       <NumberField
@@ -11193,6 +11191,7 @@ export function NewOperationModalBody({ state, setup, isEditMode, setupId: _setu
       </div>
     </div>
     </EngraveVcarveFieldHelp>
+    </ModalHost>
     {loopPickBanner}
     </>
   )

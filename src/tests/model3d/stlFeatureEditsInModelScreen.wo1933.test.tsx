@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-1933 (COHESION-STANDARD s19): changing an STL's geometry is modelling, so
 // Setup's Properties panel no longer shows the recognised-feature sections that
@@ -34,12 +35,12 @@ vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache'
   cacheSTL: async () => {},
   removeCachedSTL: async () => {},
   loadCachedSTL: async () => {
-    const plate = readFileSync(resolve(__dirname, '../evidence/WO-1846/acceptance-plate.stl'))
+    const plate = readFileSync(fixturePath(resolve(__dirname, '../fixtures/WO-1846/acceptance-plate.stl')))
     return plate.buffer.slice(plate.byteOffset, plate.byteOffset + plate.byteLength) as ArrayBuffer
   },
 }))
 
-const { GeometryProperties } = await import('../../components/panels/PropertiesPanel')
+const { GeometryProperties } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 type ImportedGeometry = import('../../types').ImportedGeometry
 
@@ -66,7 +67,7 @@ describe('WO-1933: Setup does not show an STL\'s recognised-feature sections', (
     // The panel is up and its cached-plate read has had time to settle (the
     // removed sections came off that read). WO-1961 moved the shape editor
     // this used to wait on to the Model screen.
-    await waitFor(() => expect(screen.getByTestId('geo-bbox-size')).toBeTruthy(), { timeout: 10000 })
+    await waitFor(() => expect(screen.getByTestId('part-card')).toBeTruthy(), { timeout: 10000 })
     await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
 
     for (const gone of ['pp-round-features', 'pp-round-feature', 'pp-edge-blends', 'pp-edge-blend', 'pp-flat-faces', 'pp-flat-face']) {
@@ -76,12 +77,9 @@ describe('WO-1933: Setup does not show an STL\'s recognised-feature sections', (
       expect(screen.queryByText(label)).toBeNull()
     }
 
-    // Everything else for this part renders as before.
-    expect(screen.getByText('File')).toBeTruthy()
-    expect(screen.getByText('acceptance-plate.stl')).toBeTruthy()
-    expect(screen.getByText('Format')).toBeTruthy()
-    expect(screen.getByText('STL')).toBeTruthy()
-    expect(screen.getByTestId('geo-bbox-size')).toBeTruthy()
+    // Everything else for this part renders (New UI part card; #684 removed the Classic File/Format rows).
+    expect(screen.getByTestId('part-name')).toBeTruthy()
+    expect(screen.getByTestId('part-size')).toBeTruthy()
     // WO-1961: "Add or cut a shape" is the Model screen's Boolean now.
     expect(screen.queryByText('Add or cut a shape')).toBeNull()
   }, 30000)

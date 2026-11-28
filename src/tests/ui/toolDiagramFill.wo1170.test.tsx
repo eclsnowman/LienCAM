@@ -2,7 +2,7 @@
 
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ToolDiagram, type ToolDiagramProps } from '../../components/modals/ToolDiagram'
+import { ToolDiagram, type ToolDiagramProps } from '../support/newUiSurfaces'
 
 const standard: ToolDiagramProps = {
   type: 'drill', diameter: 3, shankDiameter: 3, overallLength: 100,
@@ -18,20 +18,28 @@ const wide: ToolDiagramProps = {
 
 afterEach(cleanup)
 
-describe('WO-1170 ToolDiagram fill contract retained by WO-1173', () => {
+describe('New UI tool drawing fill and dimensions', () => {
   it.each([
     ['standard', standard, 'standard'],
     ['wide', wide, 'wide'],
-  ] as const)('%s layout keeps its large profile area while the viewBox grows around dimensions', (_name, props, layout) => {
+  ] as const)('%s layout keeps its large profile area while the viewBox grows around dimensions', (_name, props, _layout) => {
     const { container } = render(<ToolDiagram {...props} />)
     const svg = container.querySelector('svg')
-    expect(svg?.dataset.layout).toBe(layout)
-    const drawingWidth = Number(svg?.dataset.drawingRight) - Number(svg?.dataset.drawingLeft)
-    const drawingHeight = Number(svg?.dataset.drawingBottom) - Number(svg?.dataset.drawingTop)
-    expect(drawingWidth > 200 || drawingHeight >= 300).toBe(true)
+    expect(svg?.getAttribute('role')).toBe('img')
+    const points = [...(svg?.querySelectorAll('.tl-dw-flute, .tl-dw-shank') ?? [])]
+      .flatMap(p => (p.getAttribute('points') ?? '').split(' ').map(pair => pair.split(',').map(Number)))
+    expect(points.length).toBeGreaterThan(3)
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1])
+    const width = Math.max(...xs) - Math.min(...xs)
+    const height = Math.max(...ys) - Math.min(...ys)
+    expect(width >= 180 || height >= 300).toBe(true)
     const [, , viewWidth, viewHeight] = (svg?.getAttribute('viewBox') ?? '').split(/\s+/).map(Number)
-    expect(viewWidth).toBeGreaterThanOrEqual(Number(svg?.dataset.drawingRight))
-    expect(viewHeight).toBeGreaterThan(Number(svg?.dataset.drawingBottom))
-    expect(svg?.querySelectorAll('.tool-diagram-dimension').length).toBeGreaterThanOrEqual(4)
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0)
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...xs)).toBeLessThan(viewWidth)
+    expect(Math.max(...ys)).toBeLessThan(viewHeight)
+    for (const dimension of ['cutter', 'shank', 'lf', 'oal']) {
+      expect(svg?.querySelector(`[data-testid="tl-dim-${dimension}"]`)).not.toBeNull()
+    }
   })
 })

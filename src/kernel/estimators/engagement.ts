@@ -4,7 +4,7 @@
 // material sweep (WO-3017 part a, sweepMove) on a declared coarse cell and read
 // each lateral cutting move's fresh volume over what a full-width slot with this
 // cutter at that axial depth removes (1 = slot). The figure is the sustained
-// window the stick's engagement collector reports (2 mm sliding window over
+// spatial window the stick's engagement collector reports (2 mm sliding window over
 // contiguous cutting runs; slab depth = gap to the next cutting level above, or
 // the stock top), so the two read the same quantity; only the cell differs, and
 // the cell is reported with the value (engagementCellFor).
@@ -101,16 +101,30 @@ export function estimateEngagement(input: EngagementInput): Estimate<EngagementV
     runLength = []; runSlot = []
   }
   let lastIndex = 0
-  forEachSegment(moves, field.cell / 4, (segment, index) => {
+  forEachSegment(moves, field.cell / 4, (chord, index) => {
     if (index !== lastIndex) { if (!measured[index]) flush(); lastIndex = index }
-    const removed = sweepMove(field, segment, shape).removedVolumeMm3
-    if (!measured[index]) return
-    const depth = slab.get(moves[index].z) ?? 0
-    const length = Math.hypot(segment.x1 - segment.x0, segment.y1 - segment.y0)
-    if (depth > 0 && length > 1e-9) {
-      runLength.push(length)
-      runSlot.push(removed / slotCrossSectionMm2(shape, depth))
-      if (depth > maxAxialDepthMm) maxAxialDepthMm = depth
+    const lateralLength = Math.hypot(chord.x1 - chord.x0, chord.y1 - chord.y0)
+    // Match the published-path collector's spatial windows, independent of
+    // fitted move length. Invalid coordinates still reach sweepMove validation.
+    const pieces = measured[index] && Number.isFinite(lateralLength)
+      ? Math.max(1, Math.ceil(lateralLength / Math.min(field.cell, WINDOW_MM / 8))) : 1
+    for (let k = 0; k < pieces; k++) {
+      const at = (a: number, b: number, t: number) => a + (b - a) * t
+      const segment = pieces === 1 ? chord : {
+        x0: at(chord.x0, chord.x1, k / pieces), y0: at(chord.y0, chord.y1, k / pieces),
+        z0: at(chord.z0, chord.z1, k / pieces),
+        x1: at(chord.x0, chord.x1, (k + 1) / pieces), y1: at(chord.y0, chord.y1, (k + 1) / pieces),
+        z1: at(chord.z0, chord.z1, (k + 1) / pieces),
+      }
+      const removed = sweepMove(field, segment, shape).removedVolumeMm3
+      if (!measured[index]) continue
+      const depth = slab.get(moves[index].z) ?? 0
+      const length = Math.hypot(segment.x1 - segment.x0, segment.y1 - segment.y0)
+      if (depth > 0 && length > 1e-9) {
+        runLength.push(length)
+        runSlot.push(removed / slotCrossSectionMm2(shape, depth))
+        if (depth > maxAxialDepthMm) maxAxialDepthMm = depth
+      }
     }
   })
   flush()

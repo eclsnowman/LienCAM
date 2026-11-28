@@ -1,0 +1,113 @@
+/* Keep the shell out of descendant invalidation in other workspaces. A run-start
+   clock/log insertion in Control must never restyle the whole shell. */
+/* Design redo step 3: the Design home (picture 7). It fills Design's view; while it shows, the
+   ribbon's tool band and the Browser and Properties cards step aside (they are about an open part),
+   so the home takes the whole workspace under the ribbon card's top row, which holds its header. */
+.ui2-shell:where([data-workspace="sketch"]):has(.ui2-design-home) .ui2-band { display: none; }
+.ui2-shell:where([data-workspace="sketch"]):has(.ui2-design-home) .ui2-ribbon { grid-template-rows: auto auto; }
+.ui2-shell:where([data-workspace="sketch"]):has(.ui2-design-home) .ui2-cam { grid-template-columns: minmax(0, 1fr); }
+.ui2-shell:where([data-workspace="sketch"]):has(.ui2-design-home) .ui2-cam > .ui2-slot { display: none; }
+/* the view under the home (and the chips the viewport draws on it) is not shown either */
+.ui2-shell:where([data-workspace="sketch"]):has(.ui2-design-home) .ui2-viewport { visibility: hidden; }
+/* Owner 11-07 ("Is this on purpose?"): the floating-panel insets keep view furniture clear of the cards;
+   the home has no cards beside it, so it spans the whole work area - no empty panel columns */
+.ui2-shell:where([data-workspace="sketch"]):has(.ui2-design-home) .ui2-cam[data-floating="true"] :is(.ui2-framing, .ui2-overlays) { left: 0; right: 0; }
+
+.ui2-design-home {
+  position: absolute; inset: 0; z-index: 10; pointer-events: auto; overflow: auto;
+  display: flex; flex-direction: column; gap: var(--sp6, 24px);
+  padding: var(--sp5, 16px) var(--sp6, 24px); background: var(--app); color: var(--tx);
+}
+
+.ui2-dhome-header { display: flex; flex: 1 1 auto; align-items: center; gap: var(--sp3, 8px); min-width: 0; padding: var(--sp2) var(--sp4); }
+.ui2-dhome-title { flex: none; font-size: var(--f-title); font-weight: 600; white-space: nowrap; }
+.ui2-dhome-find { flex: 0 1 320px; min-width: 120px; }
+.ui2-dhome-find .kit-textfield { width: 100%; }
+.ui2-dhome-header-end { display: inline-flex; align-items: center; gap: var(--sp2); }
+.ui2-dhome-header .kit-button { min-height: max(26px, var(--hit, 20px)); white-space: nowrap; }
+
+.ui2-dhome-label { margin: 0 0 var(--sp2); color: var(--tx2); font-size: var(--f-cap); font-weight: 600; text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-dhome-empty { margin: var(--sp6, 24px) auto; color: var(--tx2); }
+/* P3-11: with no parts the line sits in the first bed's empty space, beside New part / Import part */
+.ui2-dhome-bedbody > .ui2-dhome-empty { flex: 1 1 200px; align-self: center; margin: 0; text-align: center; }
+.ui2-dhome-hint { color: var(--tx3, var(--tx2)); font-size: var(--f-cap); white-space: nowrap; }
+
+.ui2-dhome-bed {
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--b2); border-radius: var(--r-lg, 8px);
+  background: color-mix(in srgb, var(--panel) 45%, var(--app));
+}
+.ui2-dhome-bedhead {
+  display: flex; align-items: center; gap: var(--sp3, 8px); min-height: max(36px, var(--hit, 20px));
+  padding: var(--sp1, 4px) var(--sp4); border-bottom: 1px solid var(--b2);
+}
+.ui2-dhome-bedname {
+  display: flex; align-items: baseline; gap: var(--sp3, 8px); margin: 0; min-width: 0;
+  font-size: var(--f-body); font-weight: 700; white-space: nowrap;
+  text-transform: var(--cap-case); letter-spacing: var(--cap-track);
+}
+.ui2-dhome-machine { color: var(--tx2); font-weight: 500; letter-spacing: 0; text-transform: none; font-variant-caps: normal; overflow: hidden; text-overflow: ellipsis; }
+.ui2-dhome-start { display: inline-flex; align-items: center; gap: var(--sp1, 4px); margin-left: auto; }
+/* New part over Import part (the owner's pick V3): a part card's width at the start of each bed, and a
+   large pair in the middle of an empty home. Big, labelled, one line each. */
+.ui2-dhome-startcell {
+  display: flex; flex-direction: column; gap: var(--sp2); flex: none; width: 150px; min-height: 136px; padding: var(--sp2);
+  border: 1.5px dashed color-mix(in srgb, var(--acc) 60%, var(--b2)); border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--acc) 6%, var(--app));
+}
+.ui2-dhome-bedbody > .ui2-dhome-startcell { align-self: stretch; }
+/* the cell's two kit Buttons stack and share its height: icon over a one-line label */
+[data-ui2] .ui2-dhome-startcell > .kit-buttonwrap { flex: 1 1 0; display: flex; min-height: max(52px, var(--min-hit, 20px)); }
+[data-ui2] .ui2-dhome-startcell .kit-button[data-form] {
+  /* kit-pad: ellipsis -- the cells are one size, so a long label ellipsizes inside the pad (full name in the tooltip) */
+  flex: 1; flex-direction: column; gap: 4px; height: auto; min-width: 0; padding: var(--sp1) var(--pad-tile);
+  font-size: var(--f-val); font-weight: 600;
+}
+[data-ui2] .ui2-dhome-startcell .kit-button:not([data-emphasis="primary"]) { --kit-bg: var(--panel); --kit-bd: var(--b2); }
+[data-ui2] .ui2-dhome-startcell .kit-button:not([data-emphasis="primary"]):hover { --kit-bd: var(--acc); }
+[data-ui2] .ui2-dhome-startcell .kit-button[data-emphasis="primary"] { --kit-bg: var(--acc); --kit-bd: var(--acc); --kit-fg: var(--on-acc); }
+[data-ui2] .ui2-dhome-startcell .kit-button-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-ui2] .ui2-dhome-startcell .kit-button .kit-icon { width: 28px; height: 28px; }
+[data-ui2] .ui2-dhome-startcell .kit-icon > :is(svg, img) { width: 100%; height: 100%; }
+.ui2-dhome-bedbody { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp4); padding: var(--sp4); }
+.ui2-dhome-loosecards { padding: var(--sp4); }
+/* a setup is one panel: it wraps its own cards and never splits across the bed's rows */
+.ui2-dhome-setup {
+  display: flex; flex-direction: column; gap: var(--sp2); min-width: 0; max-width: 100%;
+  padding: var(--sp2) var(--sp3, 8px) var(--sp3, 8px);
+  border: 1px solid var(--b1); border-radius: var(--r-md); background: var(--panel);
+}
+.ui2-dhome-setuphead { color: var(--tx); font-size: var(--f-cap); font-weight: 600; white-space: nowrap; }
+.ui2-dhome-count { margin-left: var(--sp2); color: var(--tx2); font-weight: 400; }
+.ui2-dhome-cards { display: flex; flex-wrap: wrap; gap: var(--sp3, 8px); }
+
+.ui2-dhome-card {
+  display: grid; grid-template-rows: auto auto auto; justify-items: start; gap: var(--sp1, 4px);
+  width: 150px; min-height: var(--hit, 20px); padding: var(--sp2); cursor: pointer;
+  border: 1px solid var(--b1); border-radius: var(--r-md); background: var(--app); color: var(--tx); text-align: left;
+}
+.ui2-dhome-card:hover { border-color: var(--acc); }
+.ui2-dhome-card:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.ui2-dhome-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ui2-dhome-card .ui2-part-badge { margin-left: 0; }
+/* review B-15: the badge and the card's ⋯ menu button share the last row */
+.ui2-dhome-cardfoot { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+.ui2-dhome-card[data-menu-open] { border-color: var(--acc); }
+.ui2-dhome-rename { display: block; width: 100%; }
+.ui2-dhome-rename .kit-textfield { width: 100%; }
+.ui2-dhome-pic {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 84px;
+  border-radius: var(--r-sm, 3px); background: var(--view); color: var(--acc);
+}
+.ui2-dhome-pic[data-definition='2d'] { color: var(--ok); }
+.ui2-dhome-pic svg, .ui2-dhome-pic img { width: 100%; height: 100%; }
+.ui2-dhome-pic img { object-fit: contain; }
+.ui2-dhome-pic polygon, .ui2-dhome-pic polyline { fill: none; stroke: currentColor; stroke-width: 1.4; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ui2-dhome-pic polygon:not([data-hole]) { fill: color-mix(in srgb, currentColor 14%, transparent); }
+.ui2-dhome-pic .kit-icon { width: 44px; height: 44px; }
+
+/* the part switcher's groups (the part bar's switch) */
+.ui2-switcher-search { display: block; padding: var(--sp2); }
+.ui2-switcher-search .kit-textfield { width: 100%; }
+/* WO-3384: the caption's look is the kit menu caption's (.kit-menucaption) */
+.ui2-switcher-group { display: block; padding: var(--sp2) var(--sp3, 8px) 2px; }

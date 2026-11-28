@@ -1,3 +1,4 @@
+import { isTextEntry } from '../../../ui2/shell/undoKeys'
 // WO UI-6X: picker for deleting recognized coherent feature groups as one
 // history feature. Recognition happens before this dialog opens; this surface
 // only owns the user's accept mask and the standard DAG insertion transaction.
@@ -11,9 +12,14 @@
 // callers still rewrite the SAME node through EditFeaturePayloadCommand.
 
 import { useText, textFor } from '../../../i18n'
+import { Toggle } from '../../kit'
+import { draggedPlace, floatingBox, keptInside } from './floatingPlace'
+import { InCardTool, useToolInCard } from './inCardTool'
 const workbenchText = textFor('sketch-and-model-workbench')
+/** Rule 11: a pick cannot change while the removal applies. */
+const DEFEATURE_APPLYING = { ready: false, reason: 'sketch-and-model-workbench:DefeatureDialog.busyApplying' } as const
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { GripVertical, X } from 'lucide-react'
+import { GripVertical, X } from '../../ui/sharedIcons'
 import type { CommandHistory, FeatureDag } from '../../../doc'
 import type { FeatureClass, FeatureVerdict } from '../../../geom/geom-service'
 import { createDirectEditFeatureCommand } from './createFeatureCommand'
@@ -247,15 +253,23 @@ export function DefeatureDialog({ dag, history, ownerId, verdicts, mode = 'creat
   const previewBlocksApply = previewFeedback !== undefined && previewFeedback.kind !== 'ready'
   const invalid = selectedVerdicts.length === 0 || previewBlocksApply
   const cardRef = useRef<HTMLElement | null>(null)
+  const inCard = useToolInCard()
   const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
   const [cardPosition, setCardPosition] = useState(() => ({
     x: Math.min(276, Math.max(12, (typeof window === 'undefined' ? 1024 : window.innerWidth) - 340)),
     y: 76,
   }))
 
+  // 11-05: the opening place was set before the card could be measured; keep it inside the
+  // measured viewport in the card's own (zoomed) CSS pixels
+  useLayoutEffect(() => {
+    const box = floatingBox(cardRef.current)
+    if (box !== null && box.width > 0) setCardPosition((at) => keptInside(box, at))
+  }, [])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !applyingRef.current) onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented && !isTextEntry(event.target) && !applyingRef.current) onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -268,13 +282,10 @@ export function DefeatureDialog({ dag, history, ownerId, verdicts, mode = 'creat
     const onPointerMove = (event: PointerEvent): void => {
       const drag = dragRef.current
       if (drag === null || drag.pointerId !== event.pointerId) return
-      const bounds = cardRef.current?.getBoundingClientRect()
-      const width = bounds?.width ?? 328
-      const height = bounds?.height ?? 280
-      setCardPosition({
-        x: Math.max(8, Math.min(window.innerWidth - width - 8, event.clientX - drag.offsetX)),
-        y: Math.max(8, Math.min(window.innerHeight - height - 8, event.clientY - drag.offsetY)),
-      })
+      // 11-05: pointer and window are screen px; the card is placed in its zoomed CSS px
+      const box = floatingBox(cardRef.current)
+      if (box === null) return
+      setCardPosition(draggedPlace(box, event.clientX, event.clientY, drag.offsetX, drag.offsetY))
     }
     const stopDrag = (event: PointerEvent): void => {
       if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null
@@ -376,36 +387,10 @@ export function DefeatureDialog({ dag, history, ownerId, verdicts, mode = 'creat
     if (!applyingRef.current) onClose()
   }
 
-  return (
-    <aside
-      ref={cardRef}
-      className="defeature-command-card"
-      data-testid="defeature-command-card"
-      data-primary-interaction="viewport-pick"
-      data-ui78-sanctioned=""
-      aria-labelledby="defeature-command-title"
-      style={{ left: cardPosition.x, top: cardPosition.y }}
-    >
-      <header className="defeature-command-header" onPointerDown={beginCardDrag}>
-        <GripVertical size={14} aria-hidden="true" />
-        <div className="defeature-command-heading">
-          <span className="defeature-command-kicker">{workbenchText('DefeatureDialog.deleteFaces')}</span>
-          <strong id="defeature-command-title">{editing ? workbenchText('DefeatureDialog.editHealedRemoval') : workbenchText('DefeatureDialog.pickFeaturesInTheModel')}</strong>
-        </div>
-        <button
-          type="button"
-          className="modal-close-btn"
-          aria-label={workbenchText('DefeatureDialog.cancelDeleteFaces')}
-          data-testid="dialog-shell-close"
-          disabled={applying}
-          onClick={requestClose}
-        >
-          <X size={14} />
-        </button>
-      </header>
+  const body = (
       <div className="defeature-command-body">
         <div data-testid="defeature-picker" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {controlled && (
+        {controlled && !inCard && (
           <div style={{ color: 'var(--text-primary)', fontSize: 'var(--font-size-sm)', lineHeight: 1.4 }}>
             {workbenchText('DefeatureDialog.clickFacesInTheViewportARecognizedHolePocket')}</div>
         )}
@@ -451,7 +436,7 @@ export function DefeatureDialog({ dag, history, ownerId, verdicts, mode = 'creat
                 : (verdict.refuseReason?.trim() || workbenchText('DefeatureDialog.recognitionDidNotProvideARefusalReason'))
               const hovered = hoverKey === verdict.featureKey && verdict.removable
               return (
-                <label
+                <div
                   key={verdict.featureKey}
                   data-testid={`defeature-row-${verdict.featureKey}`}
                   data-hovered={hovered ? 'true' : undefined}
@@ -471,18 +456,23 @@ export function DefeatureDialog({ dag, history, ownerId, verdicts, mode = 'creat
                     color: verdict.removable ? 'var(--text-primary)' : 'var(--text-disabled)',
                   }}
                 >
-                  <input
-                    type="checkbox"
-                    data-testid={`defeature-check-${verdict.featureKey}`}
-                    checked={selectedKeys.has(verdict.featureKey)}
-                    disabled={applying || !verdict.removable}
+                  <Toggle
+                    label=""
+                    ariaLabel={classLabel(verdict.featureClass)}
+                    inputTestId={`defeature-check-${verdict.featureKey}`}
+                    inputId={`defeature-check-${verdict.featureKey}`}
+                    on={selectedKeys.has(verdict.featureKey)}
+                    availability={!verdict.removable
+                      ? { ready: false, reason: 'sketch-and-model-workbench:DefeatureDialog.declinedReason', params: { reason } }
+                      : applying ? DEFEATURE_APPLYING : undefined}
                     onChange={() => toggle(verdict.featureKey)}
                   />
-                  <span>
+                  {/* the row's text still ticks the box: a label for the kit Toggle's input */}
+                  <label htmlFor={`defeature-check-${verdict.featureKey}`} style={{ cursor: 'inherit' }}>
                     {classLabel(verdict.featureClass)}{workbenchText('DefeatureDialog.value')}{measuredParam(verdict)}
                     {!verdict.removable && <>{workbenchText('DefeatureDialog.declined')}{reason}</>}
-                  </span>
-                </label>
+                  </label>
+                </div>
               )
             })}
           </div>
@@ -494,6 +484,47 @@ export function DefeatureDialog({ dag, history, ownerId, verdicts, mode = 'creat
         )}
         </div>
       </div>
+  )
+  // One Finish (11-05): under the New UI the command card is the Properties card (inCardTool.tsx)
+  if (inCard) {
+    return (
+      <InCardTool testId="defeature-command-card" title={editing ? workbenchText('DefeatureDialog.editHealedRemoval') : workbenchText('DefeatureDialog.deleteFaces')} onCancel={requestClose} onApply={handleApply}
+        applyDisabled={invalid} cancelDisabled={applying}
+        help={controlled ? workbenchText('DefeatureDialog.clickFacesInTheViewportARecognizedHolePocket') : undefined}
+        cancelLabel={workbenchText('DefeatureDialog.cancel')} closeLabel={workbenchText('DefeatureDialog.cancelDeleteFaces')}>
+        {body}
+      </InCardTool>
+    )
+  }
+
+  return (
+    <aside
+      ref={cardRef}
+      className="defeature-command-card"
+      data-testid="defeature-command-card"
+      data-primary-interaction="viewport-pick"
+      data-ui78-sanctioned=""
+      aria-labelledby="defeature-command-title"
+      style={{ left: cardPosition.x, top: cardPosition.y }}
+    >
+      <header className="defeature-command-header" onPointerDown={beginCardDrag}>
+        <GripVertical size={14} aria-hidden="true" />
+        <div className="defeature-command-heading">
+          <span className="defeature-command-kicker">{workbenchText('DefeatureDialog.deleteFaces')}</span>
+          <strong id="defeature-command-title">{editing ? workbenchText('DefeatureDialog.editHealedRemoval') : workbenchText('DefeatureDialog.pickFeaturesInTheModel')}</strong>
+        </div>
+        <button
+          type="button"
+          className="modal-close-btn"
+          aria-label={workbenchText('DefeatureDialog.cancelDeleteFaces')}
+          data-testid="dialog-shell-close"
+          disabled={applying}
+          onClick={requestClose}
+        >
+          <X size={14} />
+        </button>
+      </header>
+      {body}
       <footer className="defeature-command-footer">
         <button type="button" className="modal-btn modal-btn-ghost" data-testid="dialog-shell-cancel" disabled={applying} onClick={requestClose}>
           {workbenchText('DefeatureDialog.cancel')}</button>

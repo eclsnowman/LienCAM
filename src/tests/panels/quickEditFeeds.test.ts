@@ -6,7 +6,7 @@
 // other lead/ramp/finish feeds.
 
 import { describe, it, expect } from 'vitest'
-import { resolveOpFeeds, patchFeedOverride, toolDefaultFeeds } from '../../components/panels/PropertiesPanel'
+import { resolveOpFeeds, patchFeedOverride, toolDefaultFeeds } from '../support/newUiSurfaces'
 import type { Operation, Tool } from '../../types'
 
 const tool = {

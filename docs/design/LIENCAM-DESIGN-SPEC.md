@@ -1,24 +1,51 @@
-# LienCAM Design Spec v1
+# LienCAM Design Spec v1.1
 
-Status: **binding for new UI work once adopted** (WO-3095 milestone M1, design study).
-Nothing in `src/` follows this spec yet; the app keeps its current design until
-the implementation plan (M2) is approved. From then on, every screen, panel,
-dialog and icon follows this document, and a change that cannot follow it
-changes this document first, in the same review.
+Status: **binding.** The New UI (`src/ui2/`, `src/components/kit/`,
+`src/theme/`) is built to this spec, and it is the Beta default; Classic is
+frozen (WO-3381, `docs/ui/RULES.md`). Every screen, panel, window and icon
+follows this document, and a change that cannot follow it changes this
+document first, in the same review.
 
-The reference implementation of every value below is in
-`src/tests/evidence/WO-3095/m1/`:
+v1.1 (2026-11-03, WO-3382; the owner: "Run all waves before Beta", and on icons:
+"One look per surface ... We want it to look like the UI was designed
+intentionally, not haphazardly or hodgepodge"). What changed from v1, each
+traced to `docs/design/STANDARDS-RECON-2026-11-03.md` section A3:
 
-| File | Contents |
+- The Control spec and the M1 pictures now live in the repo
+  (`docs/design/control/`, `docs/design/reference/m1/`).
+- Four workspaces, not seven (5); the full-size ribbon (6.2).
+- New rules: one icon look per surface (8.0); one theme across surfaces (15);
+  nearness on wide screens and 3840 x 2000 as a target (5.1, 5.2); captions
+  (6.2); one section header per card (6.3); property row anatomy (6.5);
+  buttons, links, chips and segments (6.6); tree rows (6.7); what goes in a
+  window (6.11); empty states (7.2); decimals (3); the Control touch tier
+  (3.1, 6.10).
+- Section 14 now agrees with section 8.
+- Superseded (and archived by WO-3393): `docs/ui-ux/COHESION-STANDARD.md` sections 8 and 9 (now `docs/archive/ui-ux/COHESION-sections-8-9.md`),
+  `docs/archive/ui-ux/standard/UI-STANDARD.md` with its `tokens.css`,
+  `docs/archive/ui-ux/COLOR-ROLES.md` and `docs/archive/ui-ux/DESIGN-REVIEW-CHECKLIST.md`.
+  Where any older UI document disagrees with this one, this one wins. The
+  other numbered COHESION rulings (13 console, 16 fits its space, 17 read
+  from a step back, 22 one control one look, 23 density first, 27 machine
+  decimals) still bind and are restated here where they touch the look.
+
+The reference implementation of every value below is the app itself:
+
+| What | Where |
 |---|---|
-| `tokens.mjs` | The token set |
-| `icons.mjs` | The icon family |
-| `kit.mjs` | The component builders |
-| `contrast.mjs` | The contrast gate |
-| `build.mjs` | The pictures |
+| The token set and themes | `src/theme/tokens.ts` |
+| The kit parts | `src/components/kit/`; the kit sheet is the gallery at `?newui=1&gallery=1` |
+| The command icons | `src/components/icons/ui2/iconData.ts`, drawn from `src/tests/evidence/WO-3286/icons/source.mjs` |
+| The line glyphs | `src/components/kit/actions/chromeGlyphs.ts` |
+| The layout rules as tests | `src/tests/ui2-layout/` |
+| The reference pictures (M1) | `docs/design/reference/m1/` |
+| The Control spec and pictures | `docs/design/control/CONTROL-LAYOUT.md`, `docs/design/control/png/` |
 
-Where this text and those files disagree, fix whichever is wrong in the same
-change.
+The M1 study code (`tokens.mjs`, `icons.mjs`, `kit.mjs`, `contrast.mjs`,
+`build.mjs`) stays on branch `wo/WO-3095`; the app's own files above replaced
+it. Where this text, the app and a reference picture disagree, this text wins
+and the other is fixed in the same change, or the disagreement is listed in
+section 16 with the order that owns it.
 
 Words: **MUST** is a rule a review rejects; **SHOULD** is the default that
 needs a written reason to break; **MAY** is allowed.
@@ -39,6 +66,8 @@ Contents:
 12. Words
 13. Adding a feature without breaking uniformity
 14. Identity: what is ours
+15. One theme across surfaces
+16. Where the app differs today
 
 ---
 
@@ -94,7 +123,7 @@ Every theme MUST fill every role.
 | Icon | `--ic-line`, `--ic-top`, `--ic-front`, `--ic-side`, `--ic-edge`, `--ic-acc`, `--ic-acc-fill`, `--ic-acc-fill2`, `--ic-acc-side`, `--ic-guide`, `--ic-bg` | Icons only (section 8) | Chrome |
 | Model | `--m-top`, `--m-front`, `--m-side`, `--m-edge`, `--m-floor`, `--m-hole`, `--stock-top`, `--stock-front`, `--stock-side` | Shaded part and stock in pictures and viewport | Chrome |
 
-Fixed across themes and reserved for the viewport, as `docs/ui-ux/COLOR-ROLES.md` already rules:
+Fixed across themes and reserved for the viewport, as `docs/archive/ui-ux/COLOR-ROLES.md` already rules:
 
 | Variable | Use |
 |---|---|
@@ -136,12 +165,17 @@ which recolours the whole family at once.
 - Control's run controls take status colours, not the accent: Stop/Reset with
   `--err`, Feed hold with `--warn`, Cycle start with `--ok`
   (`docs/design/control/CONTROL-LAYOUT.md` 3.5).
+- **No status colour on any other command.** A Done, Finish, Probe or Apply
+  button is a primary or secondary button (6.6), never green or red, filled or
+  outlined. Only the transport controls above and the Danger button (6.6) carry
+  a status colour.
 
 ### 2.4 The safety token
 
-- `--stop` (#e5484d) with `--on-stop` (#13161b) is the one colour no theme
+- `--stop` (#d7191c) with `--on-stop` (#ffffff) is the one colour no theme
   owns. It lives in `:root`, beside the fixed viewport colours, and a theme
-  that sets it is a bug.
+  that sets it is a bug. (The owner, 2026-11-18, card C2: "Use #d7191c
+  everywhere"; it was #e5484d with #13161b text.)
 - It is worn by E-STOP (armed and latched) and by the ALARM state chip and
   lamp, and by nothing else. An operator who has seen E-STOP in one theme
   knows it in every theme.
@@ -166,7 +200,7 @@ No other family.
 | `--f-title` | 14 | 600 | Card and window titles |
 | `--f-val` | 13 | 400 to 500 mono | Read-out values in stat rows |
 | `--f-body` | 12 | 400 | Body, labels, rows, control text |
-| `--f-sec` | 11.5 | 600, small caps, +0.04em | Section captions |
+| `--f-sec` | 11.5 | 600, caps, +0.06em (the caption token) | Section captions |
 | `--f-cap` | 11 | 400 | Ribbon labels, meta, captions, pills |
 | `--f-micro` | 10 | 400 to 600 | Key caps, badges, tab key numbers |
 
@@ -178,12 +212,59 @@ Rules:
   - 500 for tabs and filled pick fields.
   - Never bold for emphasis inside a sentence.
 - Every number with a unit is mono, tabular, with the unit in `--tx3` inside
-  the field or after the value. Decimals are fixed per quantity: lengths 2,
-  angles 2, feeds 0, times mm:ss.
-- Sentence case everywhere. Small caps only for section captions and the strip
-  label.
+  the field or after the value.
+- **Decimals are fixed per quantity** and come from the units service
+  (`src/lib/units/`), never from a component's own `toFixed`:
+
+  | Quantity | Shown |
+  |---|---|
+  | Length in mm | 2 decimals |
+  | Length in inches | 3 decimals (COHESION 27, the owner 2026-10-02) |
+  | Tool diameter | As many as it needs, at most 3 in mm and 4 in inches (a 1/8 in cutter is 3.175 mm) |
+  | Angle | 2 decimals, trailing zeros dropped |
+  | Feed, speed (rpm) | 0 decimals |
+  | Time | mm:ss, or h:mm:ss over an hour |
+
+  Only what is shown is rounded; stored values and everything sent to the
+  controller keep full precision. W5 checks it.
+- Sentence case everywhere, in the words as written. Captions (section, group,
+  strip and table captions) are shown in caps, as M1 draws them, through the
+  caption token only: `text-transform: var(--cap-case)` and
+  `letter-spacing: var(--cap-track)` (uppercase, +0.06em). No other uppercase,
+  and no small caps, apart from the view cube's face letters and the Control
+  exceptions in 3.1. (Architect, 2026-11-04: M1 wins over the v1.1 small caps.)
 - No font size outside the table. Code that sets a numeric font size is
   rejected.
+
+### 3.1 The Control touch tier
+
+Control is read from a step back with busy hands (COHESION 17) and is used on a
+machine-side touch panel, so it has its own row of sizes. These apply in the
+Control workspace only, to every view (Main, Offsets, Tools, Probing,
+Routines, Machine). Nothing else may use them.
+
+| Token | Size | Weight | Use |
+|---|---|---|---|
+| `--fc-title` | 15 | 600, sentence case | Module titles |
+| `--fc-body` | 14 | 400 | Body text, values in fields, table cells |
+| `--fc-label` | 13 | 400 | Labels and meta |
+| `--fc-dro` | 28, 40 on Wide | 500 mono | DRO work position (replaces `--f-display` in Control) |
+| `--fc-dro-machine` | 16 | 500 mono | DRO machine column, beside the work position (#484, readability at the machine) |
+
+- Targets: every control at least 40 x 40 (44 x 44 in the Compact class);
+  jog step chips 32 high.
+- E-STOP (52), the transport buttons (56), the 168 px jog pad and the 72 x 80
+  Z boxes keep their sizes.
+- Caps only on the transport labels and the state chip
+  (`CONTROL-LAYOUT.md` 3.7). Module titles are sentence case.
+- Machine lengths keep the decimals above (mm 2, inches 3).
+- **Density first still binds (COHESION 23).** Larger type and targets never
+  cost a visible row, control or read-out at any size class. Where a module
+  cannot fit them, it folds to its one-line read-out (3.1 of CONTROL-LAYOUT);
+  it never drops a control. Each Control order shows before/after captures at
+  1024 x 600, 1600 x 1000 and 3840 x 2000, and the owner decides from them.
+- The probing picture keeps its locked text sizes (`PROBING-SCREEN-V2.md`); the
+  tier applies to the controls around it.
 
 ## 4. Space, size and density
 
@@ -194,8 +275,8 @@ Rules:
 | Gap between related controls | 6 | |
 | Gap between cards and from the window edge | 8 | |
 | Radius `--r-sm` (4) | Checkbox, key cap, segment, badge | |
-| Radius `--r-md` (6) | Every control, button, row highlight, chip | |
-| Radius `--r-lg` (8) | Card, window, menu | |
+| Radius `--r-md` (6) | Every control, button, row highlight, chip, card, menu | |
+| Radius `--r-lg` (8) | Multi-pane window, pill | |
 
 Fixed heights:
 
@@ -219,32 +300,46 @@ Fixed widths:
 | Browser card | 264 (user-resizable 220 to 400) |
 | Properties card | 316 (resizable 280 to 440) |
 | Label column | 76, grows to fit the longest label in that card up to 112, never more than 40% of the card |
+| Row content in a window or home | At most 640 for a field row; a list row's name at most 24em (`--kit-row-name-max`) so its details follow it (5.2) |
 
 Density: one density in v1. Interface scale (the existing auto UI scale)
 multiplies every size token together; nothing is scaled on its own.
 
 ## 5. Layout
 
-![The five screens share one layout](../../src/tests/evidence/WO-3095/m1/png/4-toolpath-dark.png)
+![Every workspace shares one layout (M1 reference, Toolpath)](reference/m1/4-toolpath-dark.png)
+
+**Four workspaces**, one flat tab each, keys 1 to 4:
+
+| Tab | Holds |
+|---|---|
+| Setup | Beds, stock, workholding, setups and where each part sits |
+| Design | Parts. One part editor for every part (2D and 3D edit the same way); the sketch and the model are its modes |
+| Toolpath | Operations; **Simulate** and **Post** are modes inside it, entered from its ribbon and left by their Exit group |
+| Control | The machine |
+
+The M1 pictures show seven tabs (Setup, Sketch, Model, Toolpath, Simulate,
+Control and the windows); they are the reference for anatomy, not for the tab
+list. Every part is a **part**, never a "model".
 
 The window is one full-bleed viewport with floating cards over it. The parts
 and their positions are the same in every workspace:
 
 | Part | Place | Holds |
 |---|---|---|
-| App bar | Top, full width | Logo, home, save, undo, redo, document tabs, machine status pill, Tool library, settings, help |
+| App bar | Top, full width | File (folder glyph), save, undo, redo, document tabs, machine status pill, Tool library, settings (gear), help |
 | Ribbon card | Under the app bar, 8 from each side | Workspace tabs, command search, the active workspace's tool groups |
 | Browser card | Left, under the ribbon, down to the strip | The tree of the active workspace (setups, sketch entities, bodies, operations) |
 | Properties card | Right, same height as the browser | The running command or the current selection, never both |
 | Strip | Bottom, full width | The workspace's sequence: setups, profiles, feature history with rollback marker, operations, playback |
 | Navigation bar | Bottom centre of the view, above the strip | Orbit, pan, zoom, fit, view cube, grid, visibility |
 | View cube | Lower left of the clear view, above the strip, beside the Browser card | View orientation; its button opens the View style flyout (shading, grid spacing, height planes, nest seed outline) |
-| Show card | Bottom right of the clear view, beside the Properties card (Toolpath and Simulate); its header is the button and the list opens upward | What is drawn in the view (stock, model, fixtures, tool, grid, work origin) and the toolpath move colour key, one eye per row; folds to its header |
+| Show card | Bottom right of the clear view, beside the Properties card (Toolpath and Simulate); its header is the button and the list opens upward | What is drawn in the view (stock, model, fixtures, tool, grid, work origin) and the toolpath move colour key, one checkbox (kit Toggle) per row; folds to its header |
 | Viewport overlays | Over the view, anchored to geometry | Dimensions, handles, cursor read-outs, labels |
 
 Rules:
 
-- Workspace tabs stay **flat and one click apart**, with number keys 1 to 7.
+- Workspace tabs stay **flat and one click apart**, with number keys 1 to 4.
   This is where LienCAM is faster than a nested workspace menu, and it stays.
 - Libraries (Tool library, machines) and Settings are **windows**, opened from
   the app bar, never workspace tabs.
@@ -252,9 +347,9 @@ Rules:
   places the same cards edge to edge with the same anatomy). A card MUST NOT
   change its anatomy between floating and docked.
 - Window sizes are governed by section 5.1.
-- **One Sketch workspace for 2D and 3D.** There is no separate 2D-only
-  workflow. Sketch carries every tool of the old 2D environment and of the
-  3D sketch, and it is where DXF and SVG come in: an import is cleaned up
+- **One sketch environment for 2D and 3D**, inside Design's part editor.
+  There is no separate 2D-only workflow. The sketch carries every tool of the
+  old 2D environment and of the 3D sketch, and it is where DXF and SVG come in: an import is cleaned up
   (gaps closed, duplicates merged, the report shown) and becomes native sketch
   geometry, saved in the project's JSON. A part drawn only in 2D goes straight
   to Toolpath for flat stock; nobody has to model it. Sketch exports DXF as it
@@ -275,11 +370,17 @@ Rules:
 
 ### 5.1 Window sizes (binding, checked)
 
-![Model at the six target sizes, drawn to the same pixel scale](../../src/tests/evidence/WO-3095/m1/png/sizes-model.png)
+![Model at the six target sizes, drawn to the same pixel scale](reference/m1/sizes-model.png)
 
 The layout MUST work at every target below. Sizes are logical px after
-interface scale; the existing auto scale makes a 4K screen at 100 % system
-scale the 2560 × 1440 target.
+interface scale.
+
+**Auto scale above 2560.** With interface scale on Auto, a window whose
+physical width (CSS width x device pixel ratio) is 3200 or more at a pixel
+ratio of 1.1 or less draws at 1.5, so a 4K screen at 100 % system scale lays
+out as 2560 x 1333 (`resolveUiScale` in `src/store/uiPrefs.ts`). A 4K screen
+with Windows scaling already at 150 % stays at 1. The New UI root MUST apply
+this scale (`--ui-scale`); it is measured, not assumed.
 
 | Target | Typical screen | Class |
 |---|---|---|
@@ -289,10 +390,11 @@ scale the 2560 × 1440 target.
 | 1440 × 900 | Reference for every picture in this spec | Regular |
 | 1920 × 1080 | Desktop monitor | Wide |
 | 2560 × 1440 | QHD; 4K at auto scale 1.5 | Wide |
+| 3840 × 2000 | 4K at 100 % system scale (the owner's screen), checked as captured | Wide |
 
 Classes come from the window, never from the screen being shown: **Compact**
 under 1280 wide, **Regular** 1280 to 1919, **Wide** 1920 and up; **short**
-under 760 tall. The values live in `LAYOUT` in `m1/tokens.mjs`.
+under 760 tall. The values live in `src/theme/tokens.ts` (`sizeClassFor`).
 
 What changes per class, and nothing else does:
 
@@ -332,11 +434,29 @@ Rules, each enforced by `m1/layout-check.mjs` at every target:
    low-resolution screen (at 80 % a 1024 x 600 panel lays out as 1280 x 750),
    and the 20 px hit-target floor is checked after scaling.
 
-`node src/tests/evidence/WO-3095/m1/build.mjs sizes` renders every screen,
-Control included, at every target, runs the check and writes `m1/LAYOUT-CHECK.md`; it exits 1 on
-any failure. A layout change MUST pass it before review. M2 ports the same
-rules into the app's own Playwright suite, so the shipped layout is held to
-them too.
+The app's Playwright suite `src/tests/ui2-layout/` holds these rules
+(`layout.wo3285` for 1 to 8, `proximity.sweep` for 5.2). A layout change MUST
+pass it before review, with captures at 1600 x 1000 and 3840 x 2000 (Control
+also 1024 x 600).
+
+### 5.2 Nearness on wide screens (binding)
+
+The owner, 2026-11-03: things tied to a label get lost when they are pushed to the
+far right of a wide row; it is worst on a 3840 px screen.
+
+- A value, a detail or an action that belongs to a label sits **beside** that
+  label, after a gap of 6 to 12, never pinned to the far edge of a row.
+  `margin-left: auto`, `justify-content: space-between` and right-aligned
+  columns are not used to separate a label from what belongs to it.
+- Rows in windows and homes have a capped content width (4); the extra width
+  of a wide window stays empty at the right or goes to more columns of
+  items, never into the gap between a name and its details.
+- The exceptions are the card header's close and overflow buttons (6.3), the
+  footer's primary action (6.3) and the menu key hints (6.9), which sit at
+  the card's edge because the card itself is narrow.
+- Check: at 3840 x 2000 and 1600 x 1000, the gap from any label to its value,
+  detail or action is under 48 px (`proximity.sweep`; W5 extends it to every
+  surface).
 
 **Dense tools are windows.** The Tool library, machine definitions, post
 processors, settings and other information-dense tools open as full-screen or
@@ -367,26 +487,32 @@ Command search sits at the right end, 22 high with a `/` key cap. Search runs
 any command by name and shows its ribbon place.
 
 **Group band (86).** Groups of tools, separated by `--b3` hairlines. Each group
-has a caption row (20) with a ▾ that opens the group's full menu.
+has a caption row (20).
 
-There are exactly two button forms:
+**Captions, one style.** Every caption is `--f-cap` `--tx2`, sentence case,
+centred under its group, with no ground or border. A group that has less-used
+tools or variants shows a ▾ after the caption and the whole caption opens the
+group's menu. A group with nothing more to show has the same caption with no
+▾ and no hover; a caption never looks like a button unless it is one.
 
-| Form | Size | Icon | Label | Use |
-|---|---|---|---|---|
-| Big | 60 high, 54 to 76 wide | 32, above the label | Up to two lines, `--f-cap` | The most used tools of the group |
-| Small | 20 high, stacked three to a column | 16, left of the label | One line | The rest |
+**Every ribbon tool is a full-size button** (the owner 2026-11-01): 60 high, 54 to
+76 wide, icon 32 above a label of at most two lines in `--f-cap`. There are no
+small stacked buttons. A tool the group uses less often is marked "less used"
+and is the first to move into the caption menu when the band is short of room.
 
 - A tool with variants shows a small ▾ after its label; the variants open in a menu, and the last used variant becomes the button.
+- Labels never wrap inside a word and never wrap a one-word label.
 - **Active tool:** `--acc-soft` ground, 1 px `--acc` border, label in `--acc-ink` 600.
 - **Primary command of a group** (Generate, New setup, Finish): label 600, no colour.
+- Every button has a tooltip: its name, and its key if it has one.
 
-**Overflow, in this order:**
-1. Big buttons narrow to their minimum.
-2. Big buttons become small.
-3. Whole groups fold into their caption button, which opens the full group.
-4. Groups fold into a » menu at the right.
+**Overflow, in this order** (`src/ui2/shell/ribbonLook.ts`):
+1. Less-used tools move into their group's caption menu, right to left.
+2. Whole groups fold into their caption button, which opens the full group.
+3. Groups fold into a » menu at the right.
 
-A tool is never dropped, and never greyed out to save room.
+Buttons never shrink. A group marked `keep` (an Exit or Finish group) never
+trims or folds. A tool is never dropped, and never greyed out to save room.
 
 **Context mode (Sketch).** Entering a sketch swaps the band to sketch tools.
 The Sketch tab shows "Editing Sketch 2" in the tab's own place. **Finish** and
@@ -396,22 +522,24 @@ modes are:
 
 | Mode | Where |
 |---|---|
-| Sketch | Model, Setup |
-| Form | Model |
-| Relief | Model |
-| Drawing | Model; the sheet takes the view |
+| Sketch | Design, Setup |
+| Form | Design |
+| Relief | Design |
+| Drawing | Design; the sheet takes the view |
 | Nest | Setup |
 | Block edit | Inside Sketch |
+| Simulate | Toolpath |
+| Post | Toolpath |
 
-Each is mapped in `docs/design/inventory/` (M08, M09, M10, M27).
+Each was mapped in the M1 inventory (M08, M09, M10, M27, on branch `wo/WO-3095`).
 
 A mode is not a tab: Exit returns to the workspace it was entered from. No
-feature adds a workspace tab; `docs/design/MISFIT-HOMES.md` places every
-misfit in Setup, Sketch, Model, Toolpath, Simulate, Control, a window or the
-Home menu.
+feature adds a workspace tab; every feature lives in Setup, Design,
+Toolpath, Control, a window or the Home menu (the M1 placement study,
+`MISFIT-HOMES.md`, stays on branch `wo/WO-3095`).
 
 ### 6.3 Card
-- `--panel` ground, `--b1` 1 px outline, `--r-lg`, the theme's single shadow.
+- `--panel` ground, `--b1` 1 px outline, `--r-md` (as built and approved; sweep 2026-11-18), the theme's single shadow.
 - Header (40), `--head` ground with a `--b2` rule below. Left to right:
   - command icon 20;
   - title (`--f-title` 600);
@@ -426,11 +554,17 @@ Home menu.
   - Cancel;
   - the one primary action.
 - Cards never nest. A card inside a card is a section.
+- **One section header per card.** Every section in a card uses the one header
+  of 6.4. A card does not mix caption-token captions, bold titles, ruled headings
+  and plain labels as headers.
+- **An empty card keeps its size** and shows the empty state of 7.2; it does
+  not collapse to a one-line "Nothing selected" strip.
 
 ### 6.4 Sections
 - Header row 26: chevron (down when open, right when closed), caption in
-  `--f-sec` small caps `--tx2`, and at the right a one-line summary of the
-  section's values in `--f-cap` `--tx3`.
+  `--f-sec` caps (the caption token) `--tx2`, then, after a gap of 8, a one-line summary of
+  the section's values in `--f-cap` `--tx3` (beside the caption, 5.2; in a
+  narrow card it may end at the card edge with an ellipsis).
 - The summary is always shown, open or closed, so a folded section still tells
   its state ("helix 2°", "8 000 rpm · 1 600 mm/min").
 - Body: inset 12 on the sides and bottom, 6 between rows. Sections are divided
@@ -463,7 +597,20 @@ A property row is the label column plus one control, 26 high. Controls:
 | Empty | `--ctl` ground, prompt in `--tx3` italic | Optional or not started |
 
 Only one pick field is active at a time. Clicking a filled field makes it
-active.
+active. A geometry input is always a pick field, never a button that opens a
+picker somewhere else.
+
+**Row anatomy, the cases v1 left open:**
+
+| Case | Anatomy |
+|---|---|
+| Help | The `?` help chip (`FieldHelp`, 16 round, `--tx3`) sits right after the label text. If the label and chip do not fit on one line, the chip moves to the start of the value column; it never sits at the far right of the row. Its tooltip is a few words; a click opens the Help section |
+| Read-only value with an action | The value as a stat row value, then an icon button (26, line glyph) beside it. Never a field that looks editable but is not |
+| Edited elsewhere | The value, then a ghost button naming where ("Edit in Setup"). It opens that place in the New UI; it never opens an old editor |
+| Notes | A text area the card's width, its label above it, 3 lines tall, growing to 8, then scrolling |
+| On/off | A checkbox (the kit `Toggle`). The kit has no switch; a switch is not used |
+| Choice of 2 to 4 | Segmented (6.6). No radio buttons, no chips |
+| Unit beside the value | Inside the field, at its right, in `--tx3` |
 
 ### 6.6 Buttons
 | Kind | Look | Use |
@@ -472,18 +619,40 @@ active.
 | Secondary | `--ctl` ground, `--ctl-bd` outline | Cancel, other complete actions |
 | Ghost | No ground or border, `--tx2` | One side action in a footer, toolbar actions |
 | Danger | `--err` text on secondary; confirm step | Delete, discard. Never for machine stops (Control spec) |
-| Icon button | 26 square (32 in the navigation bar), monochrome | Header and toolbar actions |
+| Icon button | 26 square (32 in the navigation bar), monochrome line glyph | Header and toolbar actions |
 
-All buttons are 28 high with `--r-md` corners and 12 side padding.
+All buttons are 28 high with `--r-md` corners and 12 side padding. A button
+label is one line; it never wraps.
+
+**Buttons, links, chips and segments.**
+
+- **Every action is a button.** Underlined or coloured text that does
+  something ("Remove stock" in red with an ×) is not used. A Danger action is
+  the Danger button.
+- **A link only goes somewhere**: a Help section, a web page, the place an
+  item lives. It is `--acc-ink` text, underlined on hover, and it never
+  changes data.
+- **Segmented** picks one of 2 to 4 values of one setting (Auto / Fixed,
+  mm / in). Its options are words, or icons with a tooltip, never both.
+- **A chip is a thing, not a choice**: a strip chip (6.8), a filter token that
+  can be removed, a pill (6.9). Chips are never used as an exclusive choice.
 
 ### 6.7 Browser rows
 - 26 high, one font. Left to right:
   - indent 16 per level;
   - chevron;
   - icon 18;
-  - name;
-  - at the right, meta in `--f-cap` `--tx3`;
+  - name (at most 24em in windows and homes, 5.2);
+  - meta in `--f-cap` `--tx3`, after the name;
   - a 7 px status dot (`--ok`, `--warn`, `--err`, or none).
+- **A thing is one row.** An item that belongs to two groupings (a part that
+  is in a stock and in a setup) shows once, under the grouping that owns it,
+  and its other link is meta on that row ("in Stock 1"), not a second row.
+- **No dead rows.** A row that does nothing in the current workspace is not
+  shown there; a group with nothing in it shows its empty state (7.2), not an
+  empty expandable row.
+- **No links or extra words in a row.** "Why?" and similar reasons belong in
+  the row's tooltip and the Properties card, not inline in the tree.
 - Group rows: name 600, count as meta.
 - Selected: `--acc-soft` ground with a 2 px `--acc` left edge, name in `--acc-ink` 600.
 - Hover: `--ctl-hover` ground, and the row actions (visibility, ⋯) appear in place of part of the meta. **Row actions show only on hover or selection.**
@@ -492,19 +661,30 @@ All buttons are 28 high with `--r-md` corners and 12 side padding.
 
 ### 6.8 Strip
 - One card, 44 high.
-- At the left, a small-caps label naming the sequence.
+- At the left, a caption (the caption token) naming the sequence.
 - Then chips: 32 high, `--r-md`, icon 20 with an optional label. The current chip uses the active-tool look.
 - Feature history shows a 2 px `--acc` rollback marker after the last active feature; later features show at 45% opacity.
 - Status pills and totals sit at the right.
 
 ### 6.9 Pills, badges, tooltips, menus
-- **Pill:** 22 high, radius 11, `--f-cap` 600.
+- **Pill:** `--h-small` (20) high, radius `--r-lg` (8), `--f-cap` 600 (as built and approved; sweep 2026-11-18).
   - Neutral: `--b1` outline.
   - Accent: `--acc-soft` with `--acc-ink`.
   - Status: a status tint (16% of the status colour) with the status colour as text.
 - **Badge:** `--f-micro` mono, 16 high, `--r-sm`.
 - **Menus** are cards without header or footer: rows 26, `--b3` dividers between groups, key hints right-aligned in mono.
-- **Tooltips:** `--panel`, `--b1`, `--r-md`, one line plus the shortcut, after 500 ms.
+  Every menu (context menu, ribbon drop-down, Parts menu, a row's ⋯ menu, a window's menu) draws its rows
+  with the one kit menu row and its group captions with the one menu caption (WO-3384):
+  - Hover and keyboard focus: `--ctl-hover` ground, text stays `--tx`. Never an accent.
+  - The current or chosen row (the open part, a checked option): the browser row's selected look (6.7),
+    `--acc-soft` ground, a 2 px `--acc` inset edge, `--acc-ink` 600. Hover and chosen never look alike.
+  - A delete row: `--err` text, the Danger button's colour (6.6); hover stays neutral.
+  - A group caption: `--f-cap` 600 in `--tx3`, sentence-case text shown in caps through the caption token.
+- **Tooltips:** `--panel`, `--b1`, `--r-md`, one line plus the shortcut, after 1 s (`TOOLTIP_DELAY_MS`, one place).
+  - Every hint is the kit Tooltip (or `data-tooltip`, read by the one themed tooltip); never a native `title`. Truncated names use the same one.
+  - Any longer explanation goes in Help, not in the tooltip. A hover reveal never carries its own delay number.
+  - **Clean-UI rule:** always-on explanation goes to hover or Help first; then fewer words; then layout. Never a longer line of permanent text.
+  - `tooltipOneDelay.guard.test.ts` fails on a native title tooltip and on a second hover-delay number.
 
 ### 6.10 Control parts
 Control adds kit parts specified in `docs/design/control/CONTROL-LAYOUT.md` 3.7:
@@ -523,10 +703,23 @@ Control adds kit parts specified in `docs/design/control/CONTROL-LAYOUT.md` 3.7:
 
 They follow this section's anatomy and the tokens; nothing else uses them.
 
+v1.1 changes two things in `CONTROL-LAYOUT.md` 3.6 (Density): module bodies
+use the Control touch tier (3.1) instead of the 26 px control height and 12 px
+text, and every Control view, the task views included, is built from these
+parts and the kit. Tables (offsets, tools) have a capped width with each row's
+actions beside its label (5.2). Machine buttons use the line glyphs (8.0); no
+stock icon set.
+
 ### 6.11 Windows and confirms
 - Settings, the Tool library and the machine library are windows: a card at
   80% of the window, same header and footer, with a left navigation list in
   browser-row style.
+- **What goes inside a window:** sections (6.4) of kit rows (6.5), lists of
+  browser rows (6.7) and the one primary action. A window does not host a
+  screen from the old UI whole; an old panel moved into a window is rebuilt
+  from kit parts first.
+- Navigation icons in a window's list come from one register: the line
+  glyphs (8.0).
 - A confirm is a small card with a title, one sentence saying what will happen,
   Cancel, and the action named by its verb ("Delete 3 operations"), never "OK".
 
@@ -543,12 +736,12 @@ They follow this section's anatomy and the tokens; nothing else uses them.
 | Running | Accent pill "running" in the header; strip shows progress | Live machine state follows the Control spec |
 | Edited, unsaved | `--warn` status pill "edited"; `--warn` dot on the row | |
 | Error | `--err` dot on the row; the section with the problem opens and names it in one line | Fix-it text says what the software did or needs, not what the user did wrong |
-| Empty | One line in `--tx2` and the one command that fills it | No illustrations |
+| Empty | One line in `--tx2` and the one command that fills it (7.2) | No illustrations |
 | Loading | The card keeps its anatomy; values show `—` in `--tx3` | No spinners over 300 ms without a label |
 
 ### 7.1 Action states (binding)
 
-![Action states](../../src/tests/evidence/WO-3095/m1/png/states-dark.png)
+![Action states](reference/m1/states-dark.png)
 
 Every control that acts is one of four kinds, and each kind looks the same
 everywhere, on Control and in the workspaces:
@@ -565,18 +758,72 @@ everywhere, on Control and in the workspaces:
   machine is held. E-STOP keeps its own rules (2.4).
 
 A control never relies on colour alone: held also sinks, on also lights a
-lamp, unavailable also dashes its edge. `src/tests/evidence/WO-3095/m1/states.mjs`
-draws the sheet.
+lamp, unavailable also dashes its edge. The M1 sheet is
+`reference/m1/states-dark.png` and `states-light.png`.
+
+### 7.2 Empty states (binding)
+
+- An empty card or list keeps its size and anatomy: header, then one line in
+  `--tx2` saying what would be here, then the one command that fills it as a
+  secondary button, at the top of the body.
+- The one command per place:
+
+| Place | Line | Command |
+|---|---|---|
+| Properties, nothing selected (Design) | Select a part, sketch or feature | New part |
+| Properties, nothing selected (Setup) | Select a part, stock or setup | Add part |
+| Properties, nothing selected (Toolpath) | Select an operation | New operation |
+| Browser, no parts (Design) | No parts yet | New part |
+| Browser, no operations (Toolpath) | No operations yet | New operation |
+| Setup, no stock | No stock yet | Add stock |
+| Shop library, empty | No items yet | Add item |
+| Tool library, empty library | No tools yet | New tool |
+| Search with no match | Nothing matches "…" | Clear search |
+
+  A new empty place adds its row here.
 
 ## 8. Icons
 
-![The LienCAM icon family in three themes](../../src/tests/evidence/WO-3095/m1/png/icons.png)
+![The LienCAM icon family in three themes](reference/m1/icons.png)
+
+### 8.0 One look per surface (binding, the owner 2026-11-03)
+
+The owner chose "One look per surface", and added: "try and maintain a consistent
+theme across surfaces where applicable. We want it to look like the UI was
+designed intentionally, not haphazardly or hodgepodge."
+
+There are two registers, and each surface uses one:
+
+| Register | Where | Look |
+|---|---|---|
+| **Command solids** | Every ribbon band except Sketch; the strip; the icon that names a thing in a tree row, card header or menu of things (an operation, a part, a fixture) | Solid, one trimetric engineering view, the grammar of 8.1 |
+| **Sketch flats** | The Sketch band and the sketch's own rows, only | Flat strokes of 8.1, square vertices |
+| **Line glyphs** | Chrome everywhere: app bar, row actions (eye, ⋯), card headers' buttons, menus of commands, window navigation, the View cube and Show card, all of Control's machine buttons | Monochrome, `currentColor`, 1.5 stroke on a 16 grid (`chromeGlyphs.ts`) |
+
+- **One band, one register.** A ribbon band never mixes solids and flats.
+  A flat drawing that today sits in a solid band (Point, Measure, Nest parts)
+  is redrawn as a solid. Playback and step commands on the ribbon or the strip
+  are drawn as solids in the same view.
+- **Letters only inside a badge.** A letter-only icon (M0, {G}, F/S, 2x) is not
+  used; where a standard symbol is a letter (G2, M0, Ø) it sits inside the
+  constraint badge shape of 8.1 on a drawn object.
+- **Red only for a live alarm.** `--err` appears in an icon only while the
+  thing it signals is true now (a collision found, a stop in force). An idle
+  Stop or Contact icon is neutral.
+- **One drawing per command** (8.3.4): two commands never share a drawing
+  (To start and To end, New sketch and Use sketch, Stock removal and Cut stock,
+  Simulate and Play each get their own).
+- **No stock icon set** (`lucide-react`) in `src/ui2` or in any old part the
+  New UI mounts; the line glyphs replace it.
+- **One theme across surfaces:** both drawn registers take their colours from
+  the `--ic-*` roles, and the line glyphs from the text roles, so a theme
+  recolours all three together.
 
 ### 8.1 The LienCAM icon grammar (v2)
 
 Icons v2 replaced the M1 oblique family after the owner's review: M1 drew almost every solid as
 the same thin plate, so fillet, extrude, revolve and the toolpaths did not say what they do.
-`src/tests/evidence/WO-3095/m1/ICON-AUDIT.md` records, for every command, what it does, what M1
+The M1 icon audit (`ICON-AUDIT.md`, on branch `wo/WO-3095`) records, for every command, what it does, what M1
 showed and what v2 shows.
 
 | Rule | Value |
@@ -589,15 +836,15 @@ showed and what v2 shows.
 | The machined edge | A 1.1-unit `--ic-edge` line just inside every visible top edge of a prism: the LienCAM signature, an edge that catches the light |
 | Hero | **What the command creates or changes is the accent**; everything it works on is neutral. Fillet: only the round. Extrude: the new solid. Pocket: the pocket walls |
 | Toolpaths | Drawn as 2.2-unit lines in `--ic-acc-side` on a neutral part (in `--ic-acc` when no part is drawn); a tool appears only when it explains the operation (drill, V-bit, ball, thread mill) |
-| Outline | 1.3 units, round joins, on every solid (`--ic-line` neutral, `--ic-acc-line` accent); faceted surfaces get one silhouette outline |
+| Outline | 1.3 units, round joins, on every solid (`--ic-line` neutral, `--ic-acc-line` accent); faceted surfaces get one silhouette outline. Round, not mitred (14) |
 | Action | At most one action arrow per icon: 2.6 units, round caps, `--ic-acc`, **open chevron** head |
 | Flat strokes | 2.6 units in `--ic-acc` for the geometry the command makes; existing geometry in `--ic-front`; construction dashed in `--ic-guide` |
 | Sketch vertices | Hollow **squares** (4.4 units) in `--ic-bg` outlined in `--ic-acc`; a filled square marks the point that matters |
 | Constraints | Inside a rounded-square **badge** (radius 8) tinted with `--ic-acc-fill` |
 | Tags | A round 15-unit tag at a corner: plus (new), check (confirm), in (import), calc (compute), eye (show), label (mark), send, play (simulate only); the remove tag is `--err` |
-| Signal | `--err` only for remove, trim-away, stop and collision |
-| Letters | Only where the standard symbol is a letter: G1, G2, R, the diameter sign, 2x, M0, fx, 2:1, PDF, a balloon number, sketch text |
-| Documents and transport | A third register: filled sheet and playback glyphs (page with folded corner; play, step) drawn with the same outline and tags |
+| Signal | `--err` only for remove and trim-away (what the command takes away), and for stop and collision only while live (8.0) |
+| Letters | Only inside a badge, and only where the standard symbol is a letter: G1, G2, R, the diameter sign, M0, fx, 2:1, PDF, a balloon number, sketch text. Never a letter-only icon (8.0) |
+| Documents and transport | Drawn as solids in the band's view: the sheet with a folded corner, the play and step shapes, with the same outline, light and tags |
 | Forbidden | Gradients, shadows, photographs, brand marks, fixed colours, isometric, oblique or perspective views |
 
 ### 8.2 Meaning by shape
@@ -611,39 +858,39 @@ showed and what v2 shows.
 | Before and after | What the command removed or replaced is a dashed guide outline where it was (the sharp corner of a fillet or chamfer, the faced layer), so the change reads without an arrow |
 | Flat tones | A result face is one tone: a round or bevel is a single flat accent face, never banded, so the icon holds at 16 px. Shading comes only from the one light (top, left, right) |
 | Inspect | Plain instruments: a ruler for measure, the quartered centre-of-mass mark, a section plane |
-| Simulate | Playback glyphs, display toggles, and checks (signal colour only when something is wrong) |
-| Commands and windows | Monochrome glyphs (`currentColor`), 1.5 stroke on a 16 grid, for chrome only (close, search, chevrons, navigation) |
+| Simulate | Playback, display toggles and checks, as solids (signal colour only when something is wrong) |
+| Commands and windows | The line glyphs (8.0): monochrome, `currentColor`, 1.5 stroke on a 16 grid, for chrome only |
 
 Because meaning lives in the shape, a theme recolours the whole family through
 the `--ic-*` roles, and the same tool looks the same in every ribbon.
 
 ### 8.3 Adding an icon
-1. Write its row in `icon-intent.mjs` first: what the command does, and what the icon will show.
-2. Draw it from the helpers in `icons.mjs` only: `solid` (fit), `box`, `prismZ`, `prismX`,
-   `prismY`, `lathe`, `tube`, `sink`, `sphere3` for solids; `path`, `arrow`, `chev`, `vx`,
-   `badge`, `sheet`, `tag` for flat parts.
-3. Check it at 24 px in all three themes on the icon sheet, then run `icon-audit.mjs`.
+1. Write what the command does and what the icon will show first, beside its
+   entry in `src/tests/evidence/WO-3286/icons/source.mjs`.
+2. Draw it in that file from its solid and flat helpers only, in the register
+   of the surface it sits on (8.0), and regenerate `iconData.ts`.
+3. Check it at 24 px in all three themes on the icon sheet.
 4. It MUST NOT reuse another command's drawing; each operation has its own icon.
 5. Check it side by side with the nearest icon of any other CAD/CAM product. Take the intent
    (what a fillet icon must say), never the composition. If the shape, view and accent
    placement all match, redraw it.
 6. A blind read decides: someone who has not seen the label names the command from the icon.
 
-The icons that the inventory's proposals still need are listed in
-`docs/design/inventory/FEATURE-INVENTORY.md` ("Icons the solutions need").
-That list shrinks as `icons.mjs` gains them.
+The M1 icon audit (`ICON-AUDIT.md`) and the inventory of icons still needed
+stay on branch `wo/WO-3095`; `src/tests/evidence/design-standards-2026-11-03/icons.json`
+on main is the current inventory of every icon in use.
 
 ## 9. Viewport
 - Ground `--view` with a 24 px minor and 120 px major grid. In dark themes the
   view is lighter than the cards so the model stands forward.
 - Part shading uses the `--m-*` roles; stock uses the `--stock-*` roles.
   Selection and previews in the view use `--acc` and `--acc-soft`.
-- Toolpath moves use the app's ten move roles (`MOVES` in `m1/tokens.mjs`:
+- Toolpath moves use the app's ten move roles (`MOVES` in `src/theme/tokens.ts`:
   cut, rapid dashed, fast traverse, helix and ramp, plunge, retract, finish,
   stepover, wall follow, lead in and out), with a darker set on the light
   canvas. They are viewport colours only, never chrome.
 - **Show card** (Toolpath and Simulate): object visibility, then the move
-  colour key, one eye per row, a count of moves shown in its header. It sits
+  colour key, one checkbox (kit Toggle) per row, a count of moves shown in its header. It sits
   at the bottom right of the view with its header as the button, opens
   upward, folds to its header and remembers its state. It is the one place visibility is
   set; ribbons and Properties do not repeat it.
@@ -658,6 +905,14 @@ That list shrinks as `icons.mjs` gains them.
   spacing, height planes with their colours, nest seed outline.
 - On-view read-outs (dimension values, cursor length and angle) use a small
   card: `--panel`, `--b1`, `--r-md`, mono text.
+- **Pick preview (binding):** Every pick shows what a click will pick, and
+  snaps, before the click (owner 11-05). While a tool waits for a pick, the
+  thing under the pointer lights up: a face is tinted, an edge is
+  highlighted, a vertex or placement point shows a snap marker. The hover
+  uses the same filter as the click, so the two never disagree. Where it is
+  cheap, the outcome shows as a ghost (Point: the point at the snapped spot).
+  The census test `src/tests/model3d/pickPreviewCensus.test.ts` lists every
+  pick mode and fails on one without a preview.
 - **Prompt bar** (one component for every pick prompt): one line at the top
   centre of the view, a small card with the prompt in `--tx`, an `Esc` key cap,
   then Cancel and Done. It replaces the separate confirm bars today
@@ -679,7 +934,7 @@ That list shrinks as `icons.mjs` gains them.
   tooltip or meta; the active tool also has a border; errors also name the
   problem.
 - Every command is reachable by keyboard:
-  - number keys 1 to 7 switch workspaces;
+  - number keys 1 to 4 switch workspaces;
   - `/` opens command search;
   - Tab moves through card controls in reading order;
   - Esc cancels the running command;
@@ -707,6 +962,10 @@ That list shrinks as `icons.mjs` gains them.
 - Units always appear: in the field, in the summary and in the read-out.
 - A refusal or warning follows LIENCAM.md rule 11: the software does what it
   can, says what it did in one line, and refuses only what it cannot do.
+- Short: a tooltip is the control's name or a few words; the longer
+  explanation lives in Help.
+- No pop-ups and no blocking dialogs for information; reasons go to the
+  console (COHESION 13).
 
 ## 13. Adding a feature without breaking uniformity
 
@@ -722,7 +981,7 @@ Before any new UI ships, answer these in the change description:
    - a viewport overlay.
 
    If none fits, the spec changes first (in the same review), and the
-   inventory's "does not map" list (`docs/design/inventory/`) gains a row.
+   section 16 gains a row naming the order that builds it.
 2. **Which kit parts?** Only parts from section 6. A new part is a spec
    change, with a kit-sheet render in all themes.
 3. **Which tokens?** None new. If a value is needed, it is added to the token
@@ -737,7 +996,13 @@ Before any new UI ships, answer these in the change description:
    - no raw colour, font size or radius;
    - no raw control outside the kit.
 
-   M2 decides how these checks become build gates.
+   - the nearness check (5.2) and the captures at 1600 x 1000 and
+     3840 x 2000.
+
+   W5 (WO-3392) makes these build gates: icon source, font sizes from the
+   tables, no uppercase outside the caption token, label-to-value gap at
+   3840, no old-component marker on a New UI screen, no `lucide-react` in
+   `src/ui2`, no raw font size, no Danger action as a link.
 
 ## 14. Identity: what is ours
 
@@ -754,17 +1019,55 @@ LienCAM shares those principles and none of the look. What is ours:
 
 | Area | Reference approach | LienCAM |
 |---|---|---|
-| Icon projection | Isometric | Oblique drafting view |
-| Solid edge | Plain | Machined-edge chamfer band |
+| Icon projection | Isometric | Front-dominant trimetric engineering view (8.1) |
+| Solid edge | Plain | The machined edge: a light line just inside every top edge |
 | Sketch vertices | Round | Hollow squares |
-| Joins on solids | Round | Mitred |
+| Joins on solids | Mitred | Round, 1.3-unit outline (8.1) |
 | Direction marks | Filled heads | Open chevrons |
 | Constraints | Bare glyphs | In badges |
 | Colour of meaning | Fixed hues per category | Theme roles; meaning by shape |
 | Workspace colour | Per-tab accent | One theme accent |
-| Workspaces | Behind a menu | Flat one-click tabs with number keys |
+| Workspaces | Behind a menu | Four flat one-click tabs with number keys |
 | Fonts | Their own | DM Sans and JetBrains Mono |
 | Palettes | Their own | Our Default, Amber and Light themes |
 
 The side-by-side check of icons against the reference is kept outside the
 repository; no reference asset is stored here.
+
+## 15. One theme across surfaces (binding)
+
+The owner, 2026-11-03: "We want it to look like the UI was designed intentionally,
+not haphazardly or hodgepodge." Every surface (the four workspaces, every
+window, every home and every menu) draws from one set of each:
+
+| One | Is | Not |
+|---|---|---|
+| Type scale | The table in 3, plus the Control tier in 3.1 | The old `--font-size-*` scale of `src/styles/tokens.css`, a raw `px` size |
+| Spacing scale | 2, 4, 6, 8, 12, 16, 24 (4) | Any other gap or padding |
+| Radius set | `--r-sm` 4, `--r-md` 6, `--r-lg` 8 (4) | A pill radius on a button, a square field |
+| Button family per role | Primary, Secondary, Ghost, Danger, Icon (6.6); Control's transport and E-STOP (6.10) | A coloured command, a text link that acts, a native button |
+| Field family | Number, Select, Segmented, Checkbox, Pick, Text (6.5) | A native select, a radio set, a switch |
+| Header | The card header (6.3) and one section header (6.4) | A second header style in the same card |
+| Icon registers | Command solids, sketch flats, line glyphs, each on its own surfaces (8.0) | A stock icon set, a letter icon |
+
+An old part the New UI still mounts is held to this table too (WO-3381: Classic
+is frozen, so it no longer protects a shared part's old look). The kit sheet
+(the gallery at `?newui=1&gallery=1`) shows every row of this table in each
+theme.
+
+## 16. Where the app differs today
+
+The recon of 2026-11-03 (`docs/design/STANDARDS-RECON-2026-11-03.md`) measured
+the gaps. Each has an owner; a row leaves this table when its order lands.
+
+| Gap | Spec | Order |
+|---|---|---|
+| Letter icons, red-when-idle icons, shared drawings, flat icons in solid bands, `lucide-react` in `src/ui2` | 8.0 | W2a WO-3383 |
+| Help chip, read-only + action, notes, one section header, segmented for chips, Danger as a button, status colours on commands, empty-state card, decimals | 2.3, 3, 6.3, 6.5, 6.6, 7.2 | W2b WO-3384 |
+| Details far right at 3840, auto scale not applied | 5.1, 5.2 | W2c WO-3385 |
+| Caption styles, Stop and Macro on the 2D band, 8 px heights figure, "Why?" in the tree, Geometry as a button, Edit buttons to the old editor | 6.2, 6.5, 6.7 | W2d WO-3386 |
+| A part shown twice per setup, dead Operations row | 6.7 | W2e WO-3387 |
+| Old full editor, About and Help center, machine sections, Settings pages and Post slots inside the New UI | 6.11, 15 | W3 WO-3388 to WO-3391 |
+| Control built from old components; touch tier | 3.1, 6.10 | C1 to C4, WO-3394 to WO-3397 |
+| Prompt bar at the bottom centre (spec 9: top centre) | 9 | W2d WO-3386 |
+| Checks for all of the above | 13 | W5 WO-3392 |

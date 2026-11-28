@@ -22,8 +22,9 @@
 //   - The gate threshold is pinned to the FROZEN package's private
 //     RIGHT_DRAG_PAN_PX (one-source rule): a drift test parses the frozen
 //     source and fails BY NAME if the two values ever diverge.
-//   - Every OTHER preset's bindings are BYTE-UNCHANGED by the override, and
-//     liencnc-default itself is byte-unchanged while no session is active.
+//   - Every preset whose right drag does not orbit is BYTE-UNCHANGED by the
+//     override (WO-3368 round 2: left-orbit included), and every preset is
+//     byte-unchanged while no session is active.
 //
 // Also home to the pure sceneRuntime helper units: presetCameraPosition's
 // documented pose table (AC5) and buildPlaneGrid's frame quaternion (AC6).
@@ -246,8 +247,8 @@ describe('WO UI-17 Q-15 / UI-17-R1: gated right-drag orbit inside a sketch sessi
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
     const gate = createSketchRightDragOrbitGate(controls, canvas)
-    nav.apply('liencnc-default', false, false)
-    applySketchRightDragOrbitOverride(controls.mouseButtons, 'liencnc-default', false)
+    nav.apply('left-orbit', false, false)
+    applySketchRightDragOrbitOverride(controls.mouseButtons, 'left-orbit', false)
     gate.setEnabled(false)
     expect(controls.mouseButtons.RIGHT).toBe(THREE.MOUSE.PAN)
 
@@ -262,15 +263,27 @@ describe('WO UI-17 Q-15 / UI-17-R1: gated right-drag orbit inside a sketch sessi
     controls.dispose()
   })
 
-  it("every OTHER preset's bindings are byte-unchanged by an active override; liencnc-default is byte-unchanged while inactive", () => {
+  it("every preset whose right drag does not orbit is byte-unchanged by an active override; every preset is byte-unchanged while inactive", () => {
     const { controls, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
+    // WO-3368 round 2: the override only ARMS a right drag that already orbits
+    // (the click-vs-drag gate); it never adds an orbit to a preset that pans
+    // on right, so left-orbit's right button means pan in and out of a sketch.
+    // Read from the table's data: every bare-button preset whose RIGHT is orbit
+    // (the default and "Right-button orbit").
+    const rightOrbitPresets = new Set((Object.keys(NAV_PRESETS) as NavPresetId[])
+      .filter((id) => NAV_PRESETS[id].mouseButtons.RIGHT === 'orbit' && !NAV_PRESETS[id].modifierRules))
+    expect(rightOrbitPresets.has('liencnc-default')).toBe(true)
+    expect(rightOrbitPresets.size).toBe(2)
 
     for (const presetId of Object.keys(NAV_PRESETS) as NavPresetId[]) {
       nav.apply(presetId, false, false)
       const before = JSON.stringify(controls.mouseButtons)
-      // Session ACTIVE on a non-default preset: untouched.
-      if (presetId !== 'liencnc-default') {
+      if (rightOrbitPresets.has(presetId)) {
+        applySketchRightDragOrbitOverride(controls.mouseButtons, presetId, true)
+        expect(controls.mouseButtons.RIGHT, `${presetId} armed in session`).toBeNull()
+        nav.apply(presetId, false, false)
+      } else {
         applySketchRightDragOrbitOverride(controls.mouseButtons, presetId, true)
         expect(JSON.stringify(controls.mouseButtons), `${presetId} w/ session`).toBe(before)
       }

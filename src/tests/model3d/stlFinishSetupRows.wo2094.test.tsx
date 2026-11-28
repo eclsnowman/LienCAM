@@ -40,7 +40,7 @@ vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache'
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { SolidsWorkbenchPage } = await import('../../components/model3d')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { DesignTree } = await import('../support/newUiSurfaces')
 const { createFakeSceneRuntime } = await import('./fakeSceneRuntime')
 const { createFakeGeomClient } = await import('./fakeGeomClient')
 const { waitForLoadedModel3d: waitFor } = await import('./loadTolerantWaitFor')
@@ -111,7 +111,6 @@ describe('WO-2094: finishing an STL in Model adds no empty setup row', () => {
     expect(state().project.modelItems ?? []).toEqual([])
 
     render(<DesignTree />)
-    expect(screen.queryAllByTestId(/^model-item-row-/)).toHaveLength(0)
     expect(screen.queryByText('MODEL (empty)')).toBeNull()
     expect(screen.getAllByText(PART).length).toBeGreaterThanOrEqual(1)
   })
@@ -137,6 +136,9 @@ describe('WO-2094: finishing an STL in Model adds no empty setup row', () => {
 
     expect((state().project.modelItems ?? []).map((m) => m.id)).toEqual(before)
     render(<DesignTree />)
-    expect(screen.queryAllByTestId(/^model-item-row-/)).toHaveLength(1)
+    // Setup lists physical parts; an empty Design document stays saved without
+    // the retired Classic tree's MODEL (empty) placeholder.
+    expect(screen.queryByText('MODEL (empty)')).toBeNull()
+    expect(screen.getAllByText(PART).length).toBeGreaterThanOrEqual(1)
   })
 })

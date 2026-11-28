@@ -1,7 +1,7 @@
 # GRBL 1.1 protocol digest (implementation reference)
 
-Researched 2026-07-30 from gnea/grbl wiki + doc/ CSVs, cncjs GrblController,
-UGS, gSender, Candle. This is the ground-truth contract the machine-control
+Researched 2026-07-30 from gnea/grbl wiki + doc/ CSVs, cncjs GrblController
+and other open-source GRBL senders. This is the ground-truth contract the machine-control
 subsystem is built against. Sources at bottom.
 
 ## Serial fundamentals
@@ -134,7 +134,7 @@ subsystem is built against. Sources at bottom.
 
 - cncjs: composable widgets (connection, visualizer, console, DRO+jog,
   overrides, job status).
-- UGS: five dockable panels (visualizer, DRO/state, jog, overrides,
+- A Java sender: five dockable panels (visualizer, DRO/state, jog, overrides,
   console).
 - gSender: single "Carve" workspace praised by beginners; every control
   that MOVES the machine shares one accent color so motion is never a

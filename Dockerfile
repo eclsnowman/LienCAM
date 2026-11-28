@@ -3,9 +3,9 @@
 # LienCAM geometry kernel (GEO-9 / BK-65) - reproducible build recipe.
 #
 # Builds the patched occt-wasm package we ship as
-# vendor/occt-wasm/occt-wasm-3.6.1-geo9-bk65.tgz. Derived from the upstream
+# vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history-linear.tgz. Derived from the upstream
 # Dockerfile at github.com/andymai/occt-wasm v3.6.1 (same layer order, same
-# emsdk base, same cmake flags), with one LienCAM change: the layers that
+# emsdk base, same cmake flags), with LienCAM patches: the layers that
 # fetch upstream source, apply patches/occt-wasm-3.6.1-geo9-defeature.patch and
 # re-run `cargo xtask codegen` before the facade is compiled.
 #
@@ -32,7 +32,7 @@
 # that directory for hashes and logs. This Dockerfile is the from-scratch
 # recipe for the same inputs; it was NOT executed end-to-end in WO-1836.
 
-FROM emscripten/emsdk:5.0.3
+FROM emscripten/emsdk:5.0.3@sha256:7b5d14203bb4ef20da6f5b71b90c8f37ec09c2776d342efff3bc989ebf1aa873
 
 ARG OCCT_WASM_REPO=https://github.com/andymai/occt-wasm.git
 ARG OCCT_WASM_TAG=v3.6.1
@@ -80,6 +80,20 @@ RUN (npm ci --ignore-scripts || npm install --ignore-scripts) \
 # --- Layer 5: RapidJSON fetch + patch (rarely changes) ---
 RUN bash scripts/fetch-rapidjson.sh
 
+# Apply source patches BEFORE compiling OCCT: the linear law changes TKFillet.
+COPY patches/ /liencam-patches/
+RUN patch -p1 --no-backup-if-mismatch < /liencam-patches/occt-wasm-3.6.1-geo9-defeature.patch \
+    && patch -p1 --no-backup-if-mismatch < /liencam-patches/occt-wasm-3.6.1-iges-import.patch \
+    && patch -p1 --no-backup-if-mismatch < /liencam-patches/occt-wasm-3.6.1-kernel-history.patch \
+    && patch -p1 --no-backup-if-mismatch < /liencam-patches/occt-wasm-3.6.1-stack-size.patch \
+    && patch -p1 --no-backup-if-mismatch < /liencam-patches/occt-wasm-variable-fillet.patch \
+    && rm -rf facade/generated \
+    && cargo run --release --package xtask -- codegen \
+    && grep -q BRepAlgoAPI_Defeaturing facade/generated/kernel.cpp \
+    && grep -q IGESControl_Reader facade/generated/kernel.cpp \
+    && grep -q prepareBoolean facade/generated/kernel.cpp \
+    && grep -q filletLinearWithHistory facade/generated/kernel.cpp
+
 # --- Layer 6: OCCT cmake build (THE EXPENSIVE LAYER ~60 min) ---
 # Flags are upstream's, verbatim. BuildKit cache mount persists ccache.
 RUN --mount=type=cache,target=/cache/ccache \
@@ -101,18 +115,8 @@ RUN --mount=type=cache,target=/cache/ccache \
         -DCMAKE_C_FLAGS="-fwasm-exceptions -O3 -msimd128 -DIGNORE_NO_ATOMICS=1 -DOCCT_NO_PLUGINS" \
         -DCMAKE_CXX_FLAGS="-fwasm-exceptions -O3 -msimd128 -DIGNORE_NO_ATOMICS=1 -DOCCT_NO_PLUGINS" \
         -Wno-dev \
-    && cmake --build . --parallel \
+    && cmake --build . --parallel 12 \
     && echo "OCCT build complete: $(ls -1 lin32/clang/lib/*.a 2>/dev/null | wc -l) static libs"
-
-# --- Layer 7: THE LIENCAM PATCH ---
-# Our only divergence from upstream v3.6.1. Applied to the codegen SOURCE, then
-# the committed generated facade is deleted so codegen has to re-emit it.
-COPY patches/ /liencam-patches/
-RUN patch -p1 --no-backup-if-mismatch < /liencam-patches/occt-wasm-3.6.1-geo9-defeature.patch \
-    && rm -rf facade/generated \
-    && cargo run --release --package xtask -- codegen \
-    && test -f facade/generated/kernel.cpp \
-    && grep -q BRepAlgoAPI_Defeaturing facade/generated/kernel.cpp
 
 # --- Layer 8: facade compile + link + wasm-opt ---
 RUN --mount=type=cache,target=/cache/ccache \

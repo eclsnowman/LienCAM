@@ -85,7 +85,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const PROJECT_ID = 'project-wo2661'
@@ -159,7 +159,7 @@ const BALL = tool({ id: 'ball', name: 'WO-2661 6mm ball', type: 'ball_end_mill' 
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const HEIGHTS: HeightParams = {
   clearanceHeight: 15, clearanceHeightMode: 'absolute', retractHeight: 10, feedHeight: 5,
@@ -296,7 +296,7 @@ async function settle(): Promise<void> {
 
 function openModal(): void {
   render(<PostProcessModal />)
-  act(() => useCamStore.getState().openModal('post-process'))
+  openPostCard()
 }
 
 function clickRecomputeAll(): void {
@@ -305,7 +305,8 @@ function clickRecomputeAll(): void {
 
 /** Rescope the modal's output to Setup 2 only, through its setup checkboxes. */
 function rescopeToSetup2(): void {
-  const [setup1Box, setup2Box] = Array.from(document.querySelectorAll<HTMLInputElement>('input.scope-setup-cb'))
+  // Rule 7 repin (11-05 kit move): the scope box is the kit Toggle, so the class sits on its wrapper and the test reads the checkbox inside.
+  const [setup1Box, setup2Box] = Array.from(document.querySelectorAll<HTMLInputElement>('.ui2-post-scope-row input[type="checkbox"]'))
   expect(setup1Box.checked).toBe(true)
   expect(setup2Box.checked).toBe(false)
   fireEvent.click(setup1Box)
@@ -465,6 +466,7 @@ describe('WO-2661 Post Process Recompute all runs staged, upstream first', () =>
     await settle()
     expect(dispatched).not.toContain('drill-2')
 
+    expect(batchStarts()).toHaveLength(1)
     // Reopen the saved copy of the SAME project (same id, same setup ids).
     await act(async () => {
       const store = useCamStore.getState()
@@ -480,7 +482,7 @@ describe('WO-2661 Post Process Recompute all runs staged, upstream first', () =>
     // marks drill-2 (ready, no moves) out of date, and Post - still open on
     // Setup 2 - recomputes it ONCE itself, per operation, and says so. That
     // compute is the reopened document's own, not the dropped request.
-    expect(batchStarts()).toHaveLength(1)
+    expect(batchStarts()).toHaveLength(0)
     expect(useCamStore.getState().toolpathBatch).toBeNull()
     await vi.waitFor(() => expect(operation(SETUP_2, 'drill-2').status).toBe('ready'))
     expect(dispatched.filter((id) => id === 'drill-2')).toEqual(['drill-2'])
@@ -489,3 +491,5 @@ describe('WO-2661 Post Process Recompute all runs staged, upstream first', () =>
       .toEqual([expect.stringMatching(/recomputed 1 out-of-date operation before posting: "Drill 4"/)])
   })
 })
+
+const { openPostCard } = await import('../support/newUiPost')

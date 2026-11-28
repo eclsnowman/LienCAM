@@ -26,6 +26,14 @@ export interface Vec2 {
 interface SketchEntityBase {
   id: string
   construction: boolean
+  /** WO-3357: the sketch layer (`Sketch.layers[].id`) this entity is on. Every
+   *  entity a Sketch document holds carries it; the store stamps the current
+   *  layer on anything a tool or paste adds without one (stampEntityLayers in
+   *  ./layers), so a stored document never relies on a fallback. Optional in
+   *  the TYPE only so tool code and fixtures can build an entity before it is
+   *  placed on a layer. A block's MEMBERS ignore it: they take the top-level
+   *  instance's layer (owner ruling 1, 2026-11-01). */
+  layerId?: string
   /** Durable display semantics for geometry copied from another layer/body.
    *  Project/Use emits a static, fixed copy; preserving that origin lets every
    *  sketch renderer distinguish reference geometry from native geometry
@@ -35,6 +43,9 @@ interface SketchEntityBase {
    *  This durable lifecycle bit distinguishes a later user Fix from the
    *  unmarked automatic Fix stored by pre-migration project files. */
   projectionDetached?: true
+  /** The source drawing's layer name (a DXF or SVG layer the entity was imported from). Unset =
+   *  no layer; files saved before the field load unchanged. */
+  layer?: string
   /** ASSOCIATIVE OFFSET (WO-1859): this entity is one piece of an offset that
    *  stays tied to the chain it was offset from. Present on EVERY piece of one
    *  offset result; all of them carry the same `id` and the same source
@@ -893,20 +904,50 @@ export interface SolveStatus {
 
 // ---- Sketch document ---------------------------------------------------
 
+/** WO-3357: line look of a sketch layer - display only, never written to DXF
+ *  export (owner ruling 4, 2026-11-01). */
+export type SketchLineLook = 'solid' | 'dashed' | 'dotted' | 'center'
+
+/** WO-3357: one layer of a sketch. The id is minted ONCE and never changes (it
+ *  is not the DXF layer name): Finish writes a normal 2D layer with this SAME
+ *  id, so loop ids and the operations that picked them stay stable. */
+export interface SketchLayer {
+  id: string
+  name: string
+  color: string
+  lineLook: SketchLineLook
+  /** A hidden layer bakes nothing at Finish - it stays out of Toolpath
+   *  (owner ruling 2, 2026-11-01). */
+  visible: boolean
+  /** A locked layer refuses every edit to its entities (checked per edit). */
+  locked: boolean
+  /** A reference layer is drawn and snapped to, but bakes nothing at Finish, so it never reaches
+   *  Toolpath (outlines, stock edges, notes). Absent = a cut layer. */
+  reference?: boolean
+  /** Stroke weight on screen, px (display only, like lineLook). Absent = 1. */
+  lineWeight?: number
+}
+
+/** WO-3357: a named set of entity ids; may span several layers (owner ruling 3). */
+export interface SketchGroup {
+  id: string
+  name: string
+  memberIds: string[]
+}
+
 export interface Sketch {
   id: string
-  /** Owning Layer2D — the layer whose loops this sketch bakes to/lifted from. */
-  layerId: string
+  /** WO-3357: one sketch holds many layers. Never empty. */
+  layers: SketchLayer[]
+  /** The layer new entities land on; always one of `layers`. */
+  currentLayerId: string
+  groups?: SketchGroup[]
   /** WO-1377: the ImportedGeometry this sketch was opened from/for, resolved
    *  by every real open path (openSketchForLayer's own geoId-first lookup,
    *  or the fixed SKETCH_CONTAINER_ID a fresh "New sketch"/tool-click document
-   *  always lands on). layerId alone is not unique across geometries — two
-   *  imports can both produce layer id "color-0" — so bake must never fall
-   *  back to a first-match-by-layerId search once the owner is known.
-   *  Undefined only for a Sketch built outside the store's real open paths
-   *  (older persisted documents, ad-hoc test fixtures); bake falls back to
-   *  the old first-match search in that case, same as before this field
-   *  existed. */
+   *  always lands on). WO-3357: Finish bakes into this part only; with no
+   *  owner (a document built outside the store's open paths) Finish lands the
+   *  layers on a new sketch part - there is no first-match search. */
   ownerGeometryId?: string
   entities: SketchEntity[]
   /** WO-2616: one durable definition per dependent copy operation. */

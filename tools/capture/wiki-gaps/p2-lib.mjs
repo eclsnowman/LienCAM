@@ -1,3 +1,4 @@
+import { fixturePath, runEvidencePath } from '../../lib/evidence-paths.mjs'
 // WO-2710 shared pieces for the P2 wiki-gap shoot (p2.mjs): the production
 // build + `vite preview` server, a fresh browser context per gap, real-UI
 // helpers (clicks and file pickers only - no store writes, no test hooks),
@@ -13,11 +14,11 @@ import { captureSourceProvenance } from '../lib/provenance.mjs'
 
 export const ROOT = process.cwd()
 // WIKI_GAPS_EVIDENCE: a later picture run (WO-2848) keeps its candidates in its own evidence.
-export const EVIDENCE = path.resolve(ROOT, process.env.WIKI_GAPS_EVIDENCE || 'src/tests/evidence/WO-2710')
+export const EVIDENCE = runEvidencePath(path.resolve(ROOT, process.env.WIKI_GAPS_EVIDENCE || '.test-scratch/src/tests/evidence/WO-2710'))
 export const OUT = path.join(EVIDENCE, 'candidates')
 export const DEBUG = path.join(EVIDENCE, 'debug')
 export const VIEWPORT = { width: 1920, height: 1080 }
-fs.mkdirSync(OUT, { recursive: true })
+fs.mkdirSync(runEvidencePath(OUT), { recursive: true })
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -34,7 +35,7 @@ export function build({ outDir, demo = false }) {
 
 /** Hash of a build's index.html: ties every picture to the exact bundle it shows. */
 export function buildIdentity(outDir) {
-  const html = fs.readFileSync(path.join(ROOT, outDir, 'index.html'))
+  const html = fs.readFileSync(fixturePath(path.join(ROOT, outDir, 'index.html')))
   return createHash('sha256').update(html).digest('hex').slice(0, 16)
 }
 
@@ -145,33 +146,33 @@ export async function openApp(browser, baseUrl, { gap, runId, buildId, route }) 
       await h.chooseStarterMachine()
     },
     async debug(name) {
-      fs.mkdirSync(DEBUG, { recursive: true })
+      fs.mkdirSync(runEvidencePath(DEBUG), { recursive: true })
       const base = path.join(DEBUG, `${gap}-${name}`)
-      await page.screenshot({ path: base + '.png' })
+      await page.screenshot({ path: runEvidencePath(base + '.png') })
       const ids = await page.evaluate(() => [...document.querySelectorAll('[data-testid]')]
         .filter((el) => el.getClientRects().length)
         .map((el) => el.getAttribute('data-testid')))
-      fs.writeFileSync(base + '.txt', (await page.locator('body').innerText()) + '\n\n--- visible testids ---\n' + [...new Set(ids)].join('\n'))
+      fs.writeFileSync(runEvidencePath(base + '.txt'), (await page.locator('body').innerText()) + '\n\n--- visible testids ---\n' + [...new Set(ids)].join('\n'))
       console.log('[debug]', base)
     },
     /** Whole frame, delete-first. */
     async shot(name) {
       const file = path.join(OUT, name)
-      for (const f of [file, file.replace(/\.png$/, '.json')]) fs.rmSync(f, { force: true })
+      for (const f of [file, file.replace(/\.png$/, '.json')]) fs.rmSync(runEvidencePath(f), { force: true })
       await page.mouse.move(1, 1)
       await page.waitForTimeout(400)
-      await page.screenshot({ path: file, animations: 'disabled' })
+      await page.screenshot({ path: runEvidencePath(file), animations: 'disabled' })
       return file
     },
     /** Crop an already-shot whole frame into `cropName` (box in frame pixels). */
     async crop(name, cropName, box) {
       const src = path.join(OUT, name)
       const dst = path.join(OUT, cropName)
-      for (const f of [dst, dst.replace(/\.png$/, '.json')]) fs.rmSync(f, { force: true })
+      for (const f of [dst, dst.replace(/\.png$/, '.json')]) fs.rmSync(runEvidencePath(f), { force: true })
       const left = Math.max(0, Math.floor(box.x)), top = Math.max(0, Math.floor(box.y))
       const width = Math.min(VIEWPORT.width - left, Math.ceil(box.width + (box.x - left)))
       const height = Math.min(VIEWPORT.height - top, Math.ceil(box.height + (box.y - top)))
-      await sharp(src).extract({ left, top, width, height }).png().toFile(dst)
+      await sharp(src).extract({ left, top, width, height }).png().toFile(runEvidencePath(dst))
       return dst
     },
     async box(locator) {
@@ -190,7 +191,7 @@ export async function openApp(browser, baseUrl, { gap, runId, buildId, route }) 
         route, viewport: [VIEWPORT.width, VIEWPORT.height], deviceScaleFactor: 1,
         wholeFrame, crop, appState, ...extra,
       }
-      fs.writeFileSync(file.replace(/\.png$/, '.json'), JSON.stringify(json, null, 2) + '\n')
+      fs.writeFileSync(runEvidencePath(file.replace(/\.png$/, '.json')), JSON.stringify(json, null, 2) + '\n')
       pictures.push(name)
       console.log('[candidate]', name, json.bytes, 'bytes')
       return json

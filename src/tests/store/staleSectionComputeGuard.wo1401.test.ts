@@ -151,7 +151,7 @@ const passes: PassParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 2, rampLength: 5,
-  leadInRadius: 1.5, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 1.5, leadOutRadius: 1,
 }
 const tool = {
   id: 'tool-1', name: 'EM6', type: 'flat_end_mill', diameter: 6,
@@ -159,7 +159,10 @@ const tool = {
 } as Tool
 
 function makeContourOp(geometryId: string, loopIds: string[] = []): Operation {
-  const params = { geometryId, loopIds, side: 'outside', direction: 'climb' }
+  // Re-pin (P4-143, a2cb219f96): 'outside' was never a Contour side; the old engine read any
+  // value but 'outer' as an inside cut, which is what every box below measures (one tool radius
+  // in per edge). Since P4-143 an unknown side cuts outside, so the fixture now names 'inner'.
+  const params = { geometryId, loopIds, side: 'inner', direction: 'climb' }
   return {
     id: 'op-1', name: 'Model Op', type: 'contour_2d', enabled: true, status: 'ready',
     toolId: 'tool-1', geometrySelections: [],
@@ -366,7 +369,7 @@ describe('WO-1401: computeOperationToolpath refreshes a stale Section-at-Z befor
     const cuts = cutXY(currentOp().toolpathMoves ?? [])
     expect(cuts.length).toBeGreaterThan(0)
     const box = bbox2d(cuts)
-    // The 6mm tool's 'outside'-side contour insets the cut by one radius
+    // The 6mm tool's inside contour insets the cut by one radius
     // (3mm) per edge (same convention camBindingStage4.test.ts pins): the
     // CURRENT 26x18 top cuts to ~20x12. The captured (stale) 20x15 top would
     // instead have cut to ~14x9 - clearly distinct, so this box proves the
@@ -541,5 +544,60 @@ describe('WO-1401: computeOperationToolpath refreshes a stale Section-at-Z befor
     const cuts = cutXY(currentOp().toolpathMoves ?? [])
     expect(cuts.length).toBeGreaterThan(0)
     for (const p of cuts) expect(p.x).toBeLessThan(0)
+  })
+})
+
+// B-05 slice 3b part 2, Architect condition (e): the section-layer write-back writes to the row the
+// operation actually used. A placed copy in configuration Thin cuts Thin's saved row; refreshing its
+// stale section lands on that row, and the history's own row of the same body is untouched.
+describe('B-05: a configured copy\'s section refresh writes to the configuration row it cut', () => {
+  it('(e) the refresh lands on the Thin row; the history row is byte-for-byte what it was', async () => {
+    const { finalizeSeedArchive, newSeededModelDag } = await import('../../doc/seedModelArchive')
+    const { resetDocumentHolder, stashLoadedDocument } = await import('../../doc/documentHolder')
+    const { configurationKey } = await import('../../store/configurationRows')
+    resetDocumentHolder()
+    stashLoadedDocument(finalizeSeedArchive(newSeededModelDag()))
+    const thin = { id: 'thin', name: 'Thin', valueOverrides: { 'param:thick': '4' }, suppressedStepIds: [] }
+    const key = configurationKey('legacy', thin)!
+    const history = steppedModelGeo('m-part', 'Stepped', 20, 15)
+    const configured = { ...steppedModelGeo('m-part', 'Stepped', 20, 15), id: 'm-part@cfg:thin', configurationId: 'thin', configurationKey: key } as ImportedGeometry
+    const op = makeContourOp(configured.id)
+    installProject([history, configured], op, IDENTITY_LEGACY_PLACEMENT)
+    useCamStore.setState(s => ({
+      project: {
+        ...s.project,
+        parts: [{ id: 'legacy', name: 'Stepped', history: { modelItemId: 'legacy' }, params: [], revision: 0, defaultConfigurationId: 'default',
+          configurations: [{ id: 'default', name: 'Default', valueOverrides: {}, suppressedStepIds: [] }, thin] }],
+        setups: [{ ...s.project.setups[0], partLinks: [{ id: 'l-1', partId: 'legacy', partKind: 'model-item', pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }, turn: 'none', configurationId: 'thin' }] }],
+      } as Project,
+    }))
+    await useCamStore.getState().deriveBrepLayer(configured.id, 'section', { z: 8 })
+    const captured = (currentGeo(configured.id).loops ?? []).map(l => l.id)
+    expect(captured.length).toBeGreaterThan(0)
+    // the configuration's body changed under its captured section (as installStaleSection does)
+    useCamStore.setState(s => {
+      const geo = s.project.geometry.find(g => g.id === configured.id)!
+      const layer = geo.layers2d!.find(l => l.derived)!
+      const edited = { ...geo, modelBody: { ...geo.modelBody!, display: steppedModelGeo('m-part', 'Stepped', 26, 18).modelBody!.display },
+        layers2d: geo.layers2d!.map(l => (l.id === layer.id ? { ...l, sectionStale: true } : l)) }
+      const o = s.project.setups[0].operations[0]
+      return { project: { ...s.project, geometry: s.project.geometry.map(g => (g.id === configured.id ? edited : g)),
+        setups: [{ ...s.project.setups[0], operations: [{ ...o, params: { ...o.params, loopIds: captured } }] }] } }
+    })
+    const historyBefore = JSON.stringify(currentGeo(history.id))
+
+    await useCamStore.getState().computeOperationToolpath('setup-1', 'op-1')
+
+    expect(currentOp().status, `errorMessage: ${currentOp().errorMessage}`).toBe('ready')
+    expect((currentOp().params as { geometryId: string }).geometryId).toBe(configured.id)
+    expect(sectionLayer(configured.id).sectionStale, 'the Thin row\'s section was refreshed').not.toBe(true)
+    const thinLoops = new Set((currentGeo(configured.id).loops ?? []).map(l => l.id))
+    for (const id of (currentOp().params as { loopIds: string[] }).loopIds) expect(thinLoops.has(id)).toBe(true)
+    expect(JSON.stringify(currentGeo(history.id)), 'the history row is untouched').toBe(historyBefore)
+    expect(currentGeo(history.id).layers2d ?? []).toEqual([])
+    const box = bbox2d(cutXY(currentOp().toolpathMoves ?? []))
+    expect(box.w).toBeCloseTo(20, 0)
+    expect(box.h).toBeCloseTo(12, 0)
+    resetDocumentHolder()
   })
 })

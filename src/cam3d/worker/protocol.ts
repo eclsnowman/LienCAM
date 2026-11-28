@@ -1,3 +1,6 @@
+import type { StockVolume } from '../../lib/geometry/stockShape';
+import type { RasterLinkContext } from '../../lib/cam/operationManifest';
+import type { AdaptiveReturnTiming } from '../../lib/cam/adaptiveClearing2d/engine/repositionTime';
 // cam3d worker protocol: the typed message contract between the main-thread
 // client (client.ts) and the worker-side dispatcher (dispatcher.ts).
 //
@@ -127,6 +130,11 @@ export type StockDisposeRequest = {
  * mirror ParallelFinishInput minus the mesh handle (created worker-side).
  */
 export type ParallelFinishRequest = {
+  /** Geometry may run early; stock-dependent linking waits for its update. */
+  waitForLinking?: true;
+  /** Preserve the composing operation's backend policy. */
+  contactFamily?: 'steep_shallow_3d';
+  linking?: RasterLinkContext;
   kind: 'parallelFinish';
   requestId: number;
   mesh: PartMesh;
@@ -137,22 +145,41 @@ export type ParallelFinishRequest = {
   surfaceStockToLeave?: number;
   maxSlopeDeg?: number;
   minFinishZ?: number;
+  /** F1a: in-region drape floor (see ParallelFinishInput.missFloorZ). */
+  missFloorZ?: number;
+  /** F1a: the part's outline from above (see ParallelFinishInput.partOutline). */
+  partOutline?: readonly Ring[];
   heights: PathBuildHeights;
   zSeed: number;
   boundary?: readonly Ring[];
   xyBounds?: { minX: number; minY: number; maxX: number; maxY: number };
   /** WO-1271: the tool-centre region (see ParallelFinishInput.overrunBoundary). */
   overrunBoundary?: readonly Ring[];
+  /**
+   * WO-3254: 'spiral' runs the surface spiral (strategies/spiral.ts) instead of
+   * the raster; absent = the raster, so a raster request is byte-identical.
+   */
+  pathPattern?: 'spiral';
+  /** Spec F2: where the previous operation left the tool (see ParallelFinishInput.startNearXY). */
+  startNearXY?: { x: number; y: number };
+  /** Spec T5: one-way cut direction; absent = climb. */
+  direction?: 'conventional';
+  /** P1 D19: cut both ways (zigzag); absent = one-way, byte-identical. */
+  zigzag?: true;
   /** True only when the caller registered onProgress (see DropGridRequest). */
   wantProgress: boolean;
+  /** BETA-PLAN S8a: the operation whose raster passes this worker may keep and reuse. Absent: none. */
+  pathStageSlot?: string;
 };
 
 export type ScallopFinishRequest = {
+  linking?: RasterLinkContext;
   kind: 'scallopFinish';
   requestId: number;
   mesh: PartMesh;
   cutter: CutterSpec;
   scallopHeight: number;
+  wallRestTransition?: boolean;
   tolerance: number;
   surfaceStockToLeave?: number;
   minFinishZ?: number;
@@ -162,9 +189,13 @@ export type ScallopFinishRequest = {
   boundary?: readonly Ring[];
   xyBounds?: { minX: number; minY: number; maxX: number; maxY: number };
   wantProgress: boolean;
+  /** BETA-PLAN S8a: the operation whose feed-independent path stage this worker may keep and reuse
+   *  (pathStageCache.ts). Absent: nothing is kept or reused. */
+  pathStageSlot?: string;
 };
 
 export type PencilFinishRequest = {
+  linking?: RasterLinkContext;
   kind: 'pencilFinish';
   requestId: number;
   mesh: PartMesh;
@@ -215,6 +246,8 @@ export type RestFinishRequest = {
  * stock box + cell size (it carves stock), so both cross the boundary.
  */
 export type AdaptiveRoughRequest = {
+  /** Serializable target-machine limits and resolved execution feeds (WO-3471). */
+  returnTiming?: AdaptiveReturnTiming;
   kind: 'adaptiveRough';
   requestId: number;
   mesh: PartMesh;
@@ -240,11 +273,15 @@ export type AdaptiveRoughRequest = {
   helixAngleDeg: number;
   radialStockToLeave?: number;
   axialStockToLeave?: number;
+  /** Internal compatibility for reference-tool rest stock. */
+  localFloorLayers?: boolean;
   heights: { clearanceZ: number; retractZ: number; feedZ: number };
   materialTopZ: number;
   /** WO-096: caller's assertion that stockBounds is real, complete stock
    *  containing this part. Absent/false -> the traverse guard proves nothing. */
   stockBoundsAreRealStock?: boolean;
+  /** Full selected stock envelope, independent of the scoped cutting field. */
+  realStockBounds?: Box3;
   floorZ?: number;
   boundary?: readonly Ring[];
   /** Corner-reach (Stage C-2), mm the cut region is dilated past the stock edge
@@ -266,6 +303,7 @@ export type AdaptiveRoughRequest = {
    * deliberately no quiet fallback to a full box, because a quiet fallback is
    * how a caller never learns its sequencing is wrong.
    */
+  initialStockVolume?: StockVolume;
   startFromStock?: StockHandle;
   /** True only when the caller registered onProgress (see DropGridRequest). */
   wantProgress: boolean;
@@ -281,6 +319,8 @@ export type AdaptiveRoughRequest = {
  * the mesh handle (created worker-side).
  */
 export type WaterlineRequest = {
+  captureLinkStock?: boolean;
+  linking?: RasterLinkContext;
   kind: 'waterline';
   requestId: number;
   mesh: PartMesh;
@@ -302,6 +342,11 @@ export type WaterlineRequest = {
   /** WO-1340: wider stock-edge tool-centre region; boundary stays unchanged. */
   overrunBoundary?: readonly Ring[];
   rampAngleDeg?: number;
+  /** F1c board #25: only the passes that cut the stock in `linking`. */
+  cutsRestOnly?: boolean;
+  restDepthMm?: number;
+  /** F1c (owner 11-20): no passes with no part under the cutter centre. */
+  overPartOnly?: boolean;
   /** True only when the caller registered onProgress (see DropGridRequest). */
   wantProgress: boolean;
 };
@@ -315,6 +360,9 @@ export type CancelRequest = { kind: 'cancel'; targetRequestId: number };
 
 /** Release every live kernel handle and reset the dispatcher. */
 export type DisposeRequest = { kind: 'dispose'; requestId: number };
+/** BETA-PLAN S8a: forget every kept path stage (the next Generate of each operation is cold). */
+export type ClearPathStagesRequest = { kind: 'clearPathStages' };
+export type ParallelLinkingRequest = {kind:'parallelLinking';targetRequestId:number;linking?:RasterLinkContext};
 
 export type Cam3dRequest =
   | InitRequest
@@ -335,6 +383,8 @@ export type Cam3dRequest =
   | AdaptiveRoughRequest
   | WaterlineRequest
   | CancelRequest
+  | ParallelLinkingRequest
+  | ClearPathStagesRequest
   | DisposeRequest;
 
 // ---- Responses (worker -> main) ----
@@ -395,6 +445,7 @@ export type StockDisposedResponse = { kind: 'stockDisposed'; requestId: number }
  * buffers (mesh/z), not the modest move list.
  */
 export type ParallelFinishedResponse = {
+  usedDeferredLinking?: true;
   kind: 'parallelFinished';
   requestId: number;
   ir: ToolpathIR;

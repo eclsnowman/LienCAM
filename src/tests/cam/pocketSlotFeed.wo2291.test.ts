@@ -11,7 +11,14 @@
 // Fixture: a 60 x 40 mm rectangular pocket, 6 mm flat end mill (cutting feed 1000),
 // stepover 2.4 mm (40%), outside-in with Profile Ramp - the outside-in entries are
 // Profile Ramp or Plunge; Helix belongs to inside-out, which is checked too.
+//
+// P1-T2 (Architect 11-12): the shared load-feed pass now runs on every flat-end-mill Pocket,
+// with or without Slot feed. Cuts post at 50 to 100% of the cutting feed wherever the cut is
+// wider than the stepover, and a lowered feed rises again only after one tool diameter of cut.
+// On this pocket T2 already slows the full-width laps to 50%, so Slot feed 50% adds nothing
+// here. The toolpath XYZ is unchanged from before T2; only where the feed changes moved.
 
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { useCamStore } from '../../store'
 import { UCCNC_CONFIG } from '../../lib/post'
@@ -61,7 +68,7 @@ const heights: HeightParams = {
 function linking(entryType: 'ramp_linear' | 'ramp_helical'): LinkingParams {
   return {
     entryType, rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-    retractType: 'full', transitionType: 'safe_height',
+
   } as LinkingParams
 }
 
@@ -158,6 +165,8 @@ function install(op: Operation, points: Vec2[]): void {
 
 interface Run {
   moves: ToolpathMove[]
+  /** The moves as the operation stores them (fitted lines and arcs), before the chord sampling. */
+  stored: ToolpathMove[]
   estimateMs: number
   gcode: string[]
 }
@@ -177,7 +186,9 @@ async function run(op: Operation, points: Vec2[] = POCKET_RECT): Promise<Run> {
   const lines = result.gcode.split('\n')
   const span = result.operationSpans!.find(s => s.opId === op.id)!
   return {
-    moves: done.toolpathMoves ?? [],
+    // F2-2D: the Pocket posts arcs; the readers below walk them as 0.25 mm chords (an arc is one move, not a lap).
+    moves: sampleArcMovesForLinearConsumers(done.toolpathMoves ?? [], { maxChordMm: 0.25 }),
+    stored: done.toolpathMoves ?? [],
     estimateMs: done.estimatedCutTimeMs ?? NaN,
     gcode: lines.slice(span.startLine - 1, span.endLine),
   }
@@ -278,8 +289,10 @@ describe('WO-2291: Slot feed 100% (and absent) changes nothing', () => {
     expect(full.estimateMs).toBe(absent.estimateMs)
   })
 
-  it('without the field every cut runs at the cutting feed', () => {
-    for (const { b } of cutSegments(absent.moves)) expect(b.feed).toBe(FEED)
+  it('without the field, T2 alone keeps every cut within [50%, 100%] of the cutting feed', () => {
+    const feeds = cutSegments(absent.moves).map(({ b }) => b.feed!)
+    for (const f of feeds) { expect(f).toBeGreaterThanOrEqual(FEED / 2); expect(f).toBeLessThanOrEqual(FEED) }
+    expect(feeds).toContain(FEED)
   })
 })
 
@@ -288,23 +301,26 @@ describe('WO-2291: Slot feed 50% on the 60 x 40 pocket', () => {
     const laps = firstLaps(half.moves)
     expect(laps.length).toBeGreaterThan(1)
     for (const lap of laps) {
-      expect(lap.length).toBeGreaterThan(20)
+      // F2-2D: a fitted lap is its four sides (and the feed changes on them), not hundreds of samples.
+      expect(lap.length).toBeGreaterThanOrEqual(4)
       expect(half.moves[lap[0]].feed).toBe(FEED / 2)
       // The lap meets its own start at the end; until then it is a full-width slot.
       expect(shareAt(half.moves, lap, FEED / 2)).toBeGreaterThan(0.9)
     }
-    // Without the setting the same laps ran at full feed.
-    for (const lap of firstLaps(absent.moves)) expect(shareAt(absent.moves, lap, FEED)).toBe(1)
+    // T2: without the setting the same full-width laps already run at 50%.
+    for (const lap of firstLaps(absent.moves)) expect(shareAt(absent.moves, lap, FEED / 2)).toBeGreaterThan(0.9)
   })
 
-  it('runs the interior rings at 100%: going outside-in, a ring corner is an outside corner of the stock left', () => {
+  it('runs the interior rings at full feed outside the short T2 slow-downs (50 to 100%)', () => {
     const inLap = new Set(firstLaps(half.moves).flat())
     const interior = cutSegments(half.moves).filter(({ index }) => !inLap.has(index))
-    expect(interior.length).toBeGreaterThan(1000)
-    for (const { b } of interior) expect(b.feed).toBe(FEED)
+    expect(interior.length).toBeGreaterThan(100)
+    for (const { b } of interior) { expect(b.feed!).toBeGreaterThanOrEqual(FEED / 2); expect(b.feed!).toBeLessThanOrEqual(FEED) }
+    // Measured on #914: 98.7% of the interior ring length runs at the cutting feed.
+    expect(shareAt(half.moves, interior.map(({ index }) => index), FEED)).toBeGreaterThan(0.95)
     // Ring 2 sits r + stepover in from the wall: its long bottom edge is y = 15.4.
     const ring2 = interior.filter(({ a, b }) => Math.abs(a.y - 15.4) < 1e-6 && Math.abs(b.y - 15.4) < 1e-6)
-    expect(ring2.length).toBeGreaterThan(10)
+    expect(ring2.length).toBeGreaterThanOrEqual(1)
   })
 
   it('keeps every cut move within [50%, 100%] and every other feed unchanged', () => {
@@ -334,7 +350,9 @@ describe('WO-2291: Slot feed 50% on the 60 x 40 pocket', () => {
     const halfPosted = postedMotion(half.gcode).length
     const absentPosted = postedMotion(absent.gcode).length
     // Each ring edge posts as one line whatever its feed: only the lap ends add lines.
-    expect(halfPosted).toBeLessThan(half.moves.length / 3)
+    // F2-2D: the fit already joins each ring edge into one move, so the post emits no more lines than the
+    // operation's stored (fitted) moves.
+    expect(halfPosted).toBeLessThanOrEqual(half.stored.length)
     expect(halfPosted).toBeLessThan(absentPosted * 1.2)
   })
 
@@ -349,27 +367,33 @@ describe('WO-2291: Slot feed 50% on the 60 x 40 pocket', () => {
     expect(postedMotion(roundHalf.gcode).length).toBeLessThan(postedMotion(roundAbsent.gcode).length * 1.5)
   })
 
-  it('raises the cut-time estimate', () => {
+  it('costs no time over T2 on this pocket: T2 already runs the slot laps at 50%', () => {
     expect(Number.isFinite(half.estimateMs)).toBe(true)
-    expect(half.estimateMs).toBeGreaterThan(absent.estimateMs)
+    // F2-2D: the fit breaks at the builder's 50% laps, so the two runs fit a few chords differently (7 ms in 482 s).
+    expect(half.estimateMs).toBeLessThanOrEqual(absent.estimateMs * 1.0001)
   })
 })
 
 describe('WO-2291: Slot feed 50% with inside-out and Helix', () => {
-  it('slows the first ring after the helix and keeps every cut within [50%, 100%]', () => {
+  it('leaves the clean bore at full feed and keeps every cut within [50%, 100%]', () => {
     const cuts = cutSegments(helixHalf.moves)
     for (const { b } of cuts) {
       expect(b.feed!).toBeGreaterThanOrEqual(FEED / 2)
       expect(b.feed!).toBeLessThanOrEqual(FEED)
     }
-    const lastHelix = helixHalf.moves.findIndex((m, i) => m.role === 'helix' && helixHalf.moves[i + 1]?.role !== 'helix')
-    const firstCut = cuts.find(c => c.index > lastHelix)!
-    expect(firstCut.b.feed!).toBeLessThan(FEED)
+    // P1-T2 (11-12): the helix ends with one floor turn, so the bore is clean and the first cut
+    // out of it is no longer a slot: the load pass leaves it at full feed, with or without the
+    // setting (before the floor turn it left the bore 2.5 mm wide on this tool and was slowed).
+    const firstCutAfterHelix = (moves: ToolpathMove[], segments: ReturnType<typeof cutSegments>) => {
+      const lastHelix = moves.findIndex((m, i) => m.role === 'helix' && moves[i + 1]?.role !== 'helix')
+      return segments.find(c => c.index > lastHelix)!
+    }
+    expect(firstCutAfterHelix(helixHalf.moves, cuts).b.feed).toBe(FEED)
     expect(cuts.some(c => c.b.feed === FEED)).toBe(true)
-    expect(helixHalf.estimateMs).toBeGreaterThan(helixAbsent.estimateMs)
+    expect(firstCutAfterHelix(helixAbsent.moves, cutSegments(helixAbsent.moves)).b.feed).toBe(FEED)
   })
 
-  it('slows into each ring corner, where engagement rises above the stepover, and nowhere mid-edge', () => {
+  it('slows only into ring corners and just after a ring stepover, where engagement rises above the stepover', () => {
     const cuts = cutSegments(helixHalf.moves)
     // Ring corners: where the cut direction turns by more than 45 deg.
     const corners: Vec2[] = []
@@ -382,10 +406,24 @@ describe('WO-2291: Slot feed 50% with inside-out and Helix', () => {
     }
     const reduced = cuts.filter(({ b }) => b.feed! < FEED)
     expect(reduced.length).toBeGreaterThan(50)
-    // Every slowed move ends within two tool diameters of a ring corner.
-    for (const { b } of reduced) {
+    // Cut length since the last stepover: a stepover cuts full width, and T2 lets the feed
+    // rise again only after one tool diameter (2R) of cutting.
+    const sinceStepover: number[] = []
+    let run = Infinity
+    for (let i = 0; i < helixHalf.moves.length; i++) {
+      const m = helixHalf.moves[i], p = helixHalf.moves[i - 1]
+      if (m.type === 'rapid') run = Infinity
+      else if (m.role === 'stepover') run = 0
+      else if (m.role === 'cut' && p) run += Math.hypot(m.x - p.x, m.y - p.y)
+      sinceStepover.push(run)
+    }
+    // Every slowed move ends within two tool diameters of a ring corner, or within one tool
+    // diameter after a ring stepover. Measured on #914: no slowed move is outside both. Before
+    // T2 every slowed move was within the corner bound alone (furthest 9.6 mm); the new ones are
+    // the stepover-and-hold runs (furthest 18.7 mm from a corner, 5.5 mm after its stepover).
+    for (const { b, index } of reduced) {
       const near = Math.min(...corners.map(c => Math.hypot(c.x - b.x, c.y - b.y)))
-      expect(near).toBeLessThanOrEqual(4 * R + 1e-6)
+      if (near > 4 * R + 1e-6) expect(sinceStepover[index], `move ${index}`).toBeLessThanOrEqual(2 * R + 1e-6)
     }
     // The 50% runs reach the corner itself: the move ending at a ring corner is slowest.
     const atCorner = reduced.filter(({ b }) => corners.some(c => Math.hypot(c.x - b.x, c.y - b.y) < 1e-6))

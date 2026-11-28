@@ -6,11 +6,12 @@
 // later operation being touched, and the row's words name the earlier
 // operation the material came from.
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation, PhysicalStock, Setup, Tool } from '../../types'
 import type { ResolvedHeightPlanV2 } from '../../lib/cam/smartHeights'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { shown } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -23,7 +24,7 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 const { buildPlanarRoughSmartHeightIntent } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
@@ -78,7 +79,7 @@ function pocketOperation(): Operation {
     passes: { stepdown: 2, stepover: 2, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0,
-      leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadInRadius: 0, leadOutRadius: 0,
     },
     params: { ...defaultPocketParams, boundarySource: 'stock', geometryId: '', loopIds: [] },
   } as Operation
@@ -103,7 +104,7 @@ function faceOperation(overrides: Partial<Operation> = {}): Operation {
     passes: { stepdown: 2, stepover: 2, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0,
-      leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadInRadius: 0, leadOutRadius: 0,
     },
     params: {},
     ...overrides,
@@ -144,10 +145,12 @@ function seed(pocket: Operation, face: Operation) {
       && (currentFace.toolpathMoves?.length ?? 0) > 0
     return {
       ...plan,
+      evidenceGraph: leftByFace ? [{ id: 'earlier', kind: 'material_artifact' as const, role: 'material_artifact' as const, entityId: 'op-face', dependencyNodeIds: [], dependencyFingerprint: currentFace!.generationFingerprint ?? '' }] : [],
       machining: {
         ...plan.machining,
         materialStart: {
           ...plan.machining.materialStart,
+          proofNodeIds: leftByFace ? ['earlier'] : [],
           wcsMm: leftByFace ? -Number((currentFace!.generationFingerprint ?? '').replace(/\D/g, '')) : 0,
         },
         materialArtifact: leftByFace ? materialArtifact(currentFace!.generationFingerprint ?? '') : undefined,
@@ -185,11 +188,9 @@ function updateFace(patch: Partial<Operation>) {
   })))
 }
 
-const topRowText = () => screen.getByTestId('props-height-row-top').textContent ?? ''
-const topFormula = () => screen.getByTestId('props-height-formula-top').textContent ?? ''
+const topFormula = () => screen.getByTestId('operation-card-how-note-top').textContent ?? ''
 function topNumber(): number {
-  const match = topRowText().match(/-?\d+(\.\d+)?/)
-  return match ? Number(match[0]) : NaN
+  return Number(screen.getByTestId('operation-card-height-figure').querySelectorAll('.opcard-planes-value')[3].textContent)
 }
 
 beforeEach(() => {
@@ -204,29 +205,39 @@ describe('WO-1612: the Top row follows the operations before it', () => {
     const face = faceOperation()
     const { planPreview } = seed(pocket, face)
     render(<PropertiesPanel />)
+    fireEvent.click(shown('operation-card-how'))
 
     await waitFor(() => expect(topNumber()).toBeCloseTo(-2, 3))
-    expect(topFormula()).toContain('Material left by earlier operations')
+    expect(topFormula()).toContain('earlier operations')
     const callsAfterFirstRender = planPreview.mock.calls.length
 
     // Face recomputed to 3mm - the Pocket is never touched, only Face's record changes.
     updateFace({ generationFingerprint: 'face-3mm' })
     await waitFor(() => expect(topNumber()).toBeCloseTo(-3, 3))
-    expect(topFormula()).toContain('Material left by earlier operations')
+    expect(topFormula()).toContain('earlier operations')
     expect(planPreview.mock.calls.length).toBeGreaterThan(callsAfterFirstRender)
 
     // Face disabled - the Pocket reads as it would with no earlier cut.
     updateFace({ enabled: false })
     await waitFor(() => expect(topNumber()).toBeCloseTo(0, 3))
-    expect(topFormula()).toBe('Current material')
+    expect(topFormula()).toBe('Worked out')
+    updateFace({ enabled: true, status: 'computing' })
+    await waitFor(() => expect(topNumber()).toBe(0))
+    updateFace({ status: 'ready' })
+    await waitFor(() => expect(topNumber()).toBe(-3))
+    act(() => useCamStore.setState(s => ({ project: { ...s.project, setups: s.project.setups.map(setup => ({
+      ...setup, operations: setup.operations.filter(o => o.id !== 'op-face'),
+    })) } })))
+    await waitFor(() => expect(topNumber()).toBe(0))
   })
 
   it('with no earlier operation the row reads as today', async () => {
     const pocket = pocketOperation()
     seed(pocket, faceOperation({ enabled: false }))
     render(<PropertiesPanel />)
+    fireEvent.click(shown('operation-card-how'))
 
     await waitFor(() => expect(topNumber()).toBeCloseTo(0, 3))
-    expect(topFormula()).toBe('Current material')
+    expect(topFormula()).toBe('Worked out')
   })
 })

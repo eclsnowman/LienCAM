@@ -1,0 +1,19 @@
+[package]
+name = "stock_envelope"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Resident finite cone stock envelope"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true

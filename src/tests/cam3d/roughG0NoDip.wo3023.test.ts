@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3023 (WO-3019 item 5): the 3D adaptive cylinder row's G0 that dipped into stock.
 //
 // The dip was real motion, not a replay artifact (a uniform 1.077 mm layer under the whole
@@ -82,7 +83,7 @@ describe('WO-3023 the reach trim never stops part-way down a rapid', () => {
   })
 
   it('the committed cylinder-row capture has no rapid into stock after the fix', () => {
-    const record = JSON.parse(readFileSync('src/tests/evidence/WO-3023/cylinder-rapids.json', 'utf8')) as {
+    const record = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-3023/cylinder-rapids.json'), 'utf8')) as {
       row: string; before: { rapidsIntoStock: number; worstMm: number }; after: { rapidsIntoStock: number; worstMm: number }
     }
     expect(record.row).toBe('form-cylinder-default')

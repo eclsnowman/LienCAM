@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 // WO-3256: record conservation. Opening, closing or skipping the guide changes
 // exactly zero project ids, machines, tools, libraries, holders, appSettings or
 // history entries, and persists nothing of its own.
@@ -64,7 +66,7 @@ afterEach(() => {
 
 async function openFromSettings() {
   act(() => useCamStore.getState().openModal('settings'))
-  fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+  fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
   return within(await screen.findByRole('dialog', { name: 'Guided setup' }))
 }
 

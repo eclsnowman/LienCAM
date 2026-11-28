@@ -16,6 +16,7 @@ import type {
 } from '../types'
 import type { ChamferHeightReference, LoopData } from '../lib/cam/types'
 import { deriveStockBounds, stockWorldBounds } from './stockAssignment'
+import { autoOffsetsOf, padXyBySides } from '../kernel/world/autoMargins'
 import { isModelOriginGeometry, modelOriginRefusal } from '../lib/cam/modelOrigin'
 import { resolveModelReferenceFrame } from '../lib/cam/modelReferenceFrame'
 import type { ModelItemPlacementRegistryEntry } from '../lib/cam/modelItemPlacement'
@@ -815,7 +816,7 @@ export function geometryWorldBounds(
  */
 export function deriveAutoStockBounds(
   geometry: ReadonlyArray<ImportedGeometry>,
-  sceneStock: Pick<SceneStock, 'mode' | 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom'>,
+  sceneStock: Pick<SceneStock, 'mode' | 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom' | 'autoOffsetSides'>,
   placementRecords: readonly ModelItemPlacementRegistryEntry[] = NO_PLACEMENTS,
 ): { min: Vec3; max: Vec3 } | null {
   if (sceneStock.mode !== 'auto') return null
@@ -837,10 +838,10 @@ export function deriveAutoStockBounds(
     }
   }
   if (!box) return null
-  const off = sceneStock.autoOffsetXY
+  const xy = padXyBySides(box, sceneStock)
   return {
-    min: { x: box.min.x - off, y: box.min.y - off, z: box.min.z - (sceneStock.autoOffsetZBottom ?? 0) },
-    max: { x: box.max.x + off, y: box.max.y + off, z: box.max.z + sceneStock.autoOffsetZTop },
+    min: { x: xy.minX, y: xy.minY, z: box.min.z - (sceneStock.autoOffsetZBottom ?? 0) },
+    max: { x: xy.maxX, y: xy.maxY, z: box.max.z + sceneStock.autoOffsetZTop },
   }
 }
 
@@ -1051,7 +1052,7 @@ export function resolveOwningStock(
 export function owningStockWorldBounds(
   stock: PhysicalStock,
   geometryAll: ReadonlyArray<ImportedGeometry>,
-  sceneStock: Pick<SceneStock, 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom' | 'autoStocks'>,
+  sceneStock: Pick<SceneStock, 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom' | 'autoOffsetSides' | 'autoStocks'>,
   placementRecords: readonly ModelItemPlacementRegistryEntry[] = NO_PLACEMENTS,
   // CAM-BINDING Stage 3 follow-on (audited, default false = STRICT/HEAD
   // behavior). true ONLY from resolveTopZ's stock_top/stock_bottom branch -
@@ -1081,9 +1082,7 @@ export function owningStockWorldBounds(
   // the global offset here while the WCS used the per-stock offset is the
   // offset-source mismatch that floats stock_top above the stock.
   const item = sceneStock.autoStocks?.find(a => a.id === stock.id)
-  const offsets = item
-    ? { autoOffsetXY: item.autoOffsetXY, autoOffsetZTop: item.autoOffsetZTop, autoOffsetZBottom: item.autoOffsetZBottom ?? 0 }
-    : { autoOffsetXY: sceneStock.autoOffsetXY, autoOffsetZTop: sceneStock.autoOffsetZTop, autoOffsetZBottom: sceneStock.autoOffsetZBottom ?? 0 }
+  const offsets = autoOffsetsOf(item ?? sceneStock)
   const b = deriveStockBounds(stock, geometry, offsets, placementRecords)
   if (!b) {
     throw new OwningStockError(

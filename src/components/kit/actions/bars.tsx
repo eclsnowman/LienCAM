@@ -5,19 +5,20 @@ import { Button } from './Button'
 import { resolveMessage } from '../../../notices'
 import { useText } from '../../../i18n'
 import { units } from '../../../lib/units'
+import { commitEntryParameter, parseNumberEntry } from '../../../lib/units/numberEntry'
 
 /** A band of tools over a caption. A caption with a menu is a button (the ▾ opens the group's
  *  full menu); without one it is plain text. */
 export function RibbonGroup(p: RibbonGroupProps) {
   return (
-    <div className="kit-ribbongroup" role="group" aria-label={p.caption} data-kit="RibbonGroup" data-testid={p.testId}>
+    <div className="kit-ribbongroup" role="group" aria-label={p.caption} data-kit="RibbonGroup" data-testid={p.testId} data-folded={p.folded === true ? '' : undefined}>
       <div className="kit-ribbongroup-tools">{p.children}</div>
       {p.onOpenMenu !== undefined ? (
         <button type="button" className="kit-ribbongroup-caption" aria-haspopup="menu" onClick={() => p.onOpenMenu?.()}>
           {p.caption}<span className="kit-caret" aria-hidden="true" />
         </button>
       ) : (
-        <span className="kit-ribbongroup-caption">{p.caption}</span>
+        <span className="kit-ribbongroup-caption" aria-hidden={p.folded === true ? true : undefined}>{p.caption}</span>
       )}
     </div>
   )
@@ -37,7 +38,7 @@ export function PromptBar(p: PromptBarProps) {
       {p.step && <span className="kit-promptbar-step">{p.step.index}/{p.step.count}</span>}
       <span className="kit-promptbar-text">{p.prompt}</span>
       {p.onCancel !== undefined && <kbd className="kit-keycap">{t('escKey')}</kbd>}
-      {p.onCancel !== undefined && <Button kind="momentary" emphasis="ghost" label={t('cancel')} onPress={p.onCancel} />}
+      {p.onCancel !== undefined && p.cancelOnCard !== true && <Button kind="momentary" emphasis="ghost" label={t('cancel')} onPress={p.onCancel} />}
       {p.actions}
     </div>
   )
@@ -49,6 +50,7 @@ export function AnchoredValue(p: AnchoredValueProps) {
   const [text, setText] = useState(p.value === null ? '' : units.format(p.quantity, p.value, { withUnit: false }))
   const [error, setError] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const pendingEntry = useRef(false)
   useEffect(() => { input.current?.focus(); input.current?.select() }, [])
   const where = { '--kit-x': `${p.anchor.x}px`, '--kit-y': `${p.anchor.y}px` } as CSSProperties
   const unit = units.unitLabel(p.quantity)
@@ -56,9 +58,15 @@ export function AnchoredValue(p: AnchoredValueProps) {
   const keyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') { e.stopPropagation(); p.onCancel(); return }
     if (e.key !== 'Enter') return
-    const parsed = units.parse(p.quantity, text)
-    if (parsed.ok) p.onCommit(parsed.value)
-    else setError(resolveMessage(parsed.reason))
+    if (pendingEntry.current) return
+    const parsed = parseNumberEntry(p.quantity, text)
+    if (!parsed.ok) { setError(resolveMessage(parsed.reason)); return }
+    if (parsed.parameter === undefined) { p.onCommit(parsed.value); return }
+    pendingEntry.current = true
+    void commitEntryParameter(parsed).then(refusal => {
+      if (refusal === null) p.onCommit(parsed.value)
+      else setError(refusal)
+    }).catch(error => setError(String(error))).finally(() => { pendingEntry.current = false })
   }
   return (
     <div className="kit-anchoredvalue" data-kit="AnchoredValue" data-testid={p.testId} style={where}>

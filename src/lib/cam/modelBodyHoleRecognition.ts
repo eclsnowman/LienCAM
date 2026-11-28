@@ -22,12 +22,19 @@
 // one-off fallback for a harness that installs them without a session, and
 // are ignored when they belong to a different Model Item (two items may share
 // a raw body id).
+//
+// WO-3344: a Tapped Model hole carries its thread on the hole feature's payload
+// (HoleDialog `thread`). A selected hole face names the hole feature that cut it
+// (`<featureId>:HOL:i<n>:<role>`, also inside pattern/move ids), so the face
+// binding reads the thread from the same document and CAM can propose spot,
+// pilot drill and thread mill. A hole that is not Tapped binds exactly as before.
 
-import type { BodyHandle, FeatureVerdict } from '../../geom/geom-service'
+import type { BodyHandle, Diag, FeatureVerdict, TessBuffers, TessQuality } from '../../geom/geom-service'
 import type { BodyResolution } from './modelReferenceResolution'
 import { createGeomService, type GeomClient } from '../../geom'
 import type { GeometrySnapshot } from '../../geom'
-import { RegenScheduler, type DagNodeSnapshot, type ElementMap, type FeatureDag, type FeatureOp } from '../../doc'
+import { makeParameterAwareExecutor } from '../../doc/params/executor'
+import { RegenScheduler, applyConfiguration, type DagNodeSnapshot, type DocumentConfiguration, type ElementMap, type FeatureDag, type FeatureOp } from '../../doc'
 import { loadDocumentArchive } from '../../doc/persist'
 import {
   archiveFeatureResultScope,
@@ -46,12 +53,17 @@ import {
   type ModelBodyFeatureResult,
   type ModelBodySourceToken,
 } from '../geometry/partFeatureBinding'
-import type { PartFeature } from '../../kernel/features'
+// Read the feature shape from the recognition seam that supplies it.
+type PartFeature = ModelBodyFeatureResult['features']['features'][number]
 import { isDatumPlanePayload, type DatumPlanePayload } from '../../sketch3d/datumPlane'
 import { makeSketch3dExecutor, sketch3dIdFromNodeId } from '../../sketch3d/regen'
 import { createSketch3dSolveService, type Sketch3dSolveService } from '../../sketch3d/solveService'
 import type { PlaneFrame } from '../../sketch3d'
 import { extractSketchProfile } from '../../components/model3d/workbench/sketchProfile'
+import { resolveSketchNodeParameters } from '../../components/model3d/workbench/sketchParameters'
+import { isNamedDimension } from '../sketch/sketchParameters'
+import { createGcsWrapper } from '../planegcs/planegcsLoader'
+import type { GcsWrapper } from '@salusoft89/planegcs'
 import { expandSweepPathSelection } from '../../geom/sweep-path'
 import { expandBlocksForGeometry } from '../sketch/blocks'
 import type { Sketch as CamSketch } from '../../lib/sketch/sketcher'
@@ -64,6 +76,7 @@ import {
   type HeadlessReplayWorld,
 } from './headlessFeatureReplay'
 import { loadCachedStep } from '../stepCache'
+import { findTappedThread, type TappedThreadSeries } from './threadPresets'
 
 export type ModelBodyHoleRecognizer = (bodyId: string) => Promise<FeatureVerdict[]>
 export type ModelBodyFaceSnapshotReader = (
@@ -139,7 +152,7 @@ function isFiniteFrame(frame: PlaneFrame | undefined): frame is PlaneFrame {
 function drawsSweepPath(dag: FeatureDag, nodeId: string, sketch: CamSketch): boolean {
   const lookup = (id: string) => dag.getNode(id)
   const flat = expandBlocksForGeometry(sketch.entities ?? [], sketch.constraints ?? [], sketch.blockDefs)
-  return flat.entities.some((e) => (e.kind === 'line' || e.kind === 'arc') && e.construction !== true &&
+  return flat.entities.some((e) => (e.kind === 'line' || e.kind === 'arc' || e.kind === 'elliptical-arc' || (e.kind === 'spline' && !e.closed)) && e.construction !== true &&
     expandSweepPathSelection(nodeId, e.id, lookup).ok)
 }
 
@@ -148,20 +161,34 @@ function drawsSweepPath(dag: FeatureDag, nodeId: string, sketch: CamSketch): boo
  *  recomputeSketchProfileInDag, minus the concurrent-session stale-result
  *  guard (nothing else can touch this transient dag while this single pass
  *  runs, so there is nothing to race). */
-async function recomputePackageSketchProfile(dag: FeatureDag, nodeId: string): Promise<Awaited<ReturnType<FeatureOp>>> {
-  const node = dag.getNode(nodeId)
-  if (node === undefined) return { ok: true, diagnostics: [] }
-  const payload = node.payload as { sketch?: CamSketch; planeNodeId?: string }
-  const sketch = payload.sketch
-  if (sketch === undefined || sketch === null) return { ok: true, diagnostics: [] }
+async function recomputePackageSketchProfile(
+  dag: FeatureDag,
+  nodeId: string,
+  getWrapper: () => Promise<GcsWrapper | null>,
+): Promise<Awaited<ReturnType<FeatureOp>>> {
+  const initial = dag.getNode(nodeId)
+  if (initial === undefined) return { ok: true, diagnostics: [] }
+  const initialPayload = initial.payload as { sketch?: CamSketch; planeNodeId?: string }
+  if (initialPayload.sketch === undefined || initialPayload.sketch === null) return { ok: true, diagnostics: [] }
 
-  const planeNode = payload.planeNodeId !== undefined ? dag.getNode(payload.planeNodeId) : undefined
+  const planeNode = initialPayload.planeNodeId !== undefined ? dag.getNode(initialPayload.planeNodeId) : undefined
   const frame = planeNode !== undefined && isDatumPlanePayload(planeNode.payload)
     ? (planeNode.payload as DatumPlanePayload).lastGoodFrame
     : undefined
   if (!isFiniteFrame(frame)) {
     return kernelOpFailure(nodeId, 'the sketch plane has no resolved frame')
   }
+
+  // B-04 slice 2: the SAME re-solve the live replay runs (workbench/sketchParameters.ts). A sketch
+  // with no named dimension returns at once and never loads the solver.
+  const paramDiagnostics: Diag[] = []
+  if (hasNamedDimension(initialPayload.sketch)) {
+    const params = resolveSketchNodeParameters(dag, nodeId, frame, await getWrapper())
+    if (!params.ok) return { ok: false, diagnostics: params.diagnostics }
+    paramDiagnostics.push(...params.diagnostics)
+  }
+  const node = dag.getNode(nodeId) ?? initial
+  const sketch = (node.payload as { sketch: CamSketch }).sketch
 
   const rawId = sketch3dIdFromNodeId(nodeId) ?? nodeId
   const result = await extractSketchProfile(sketch, frame, rawId)
@@ -181,7 +208,11 @@ async function recomputePackageSketchProfile(dag: FeatureDag, nodeId: string): P
   }
 
   dag.setPayload(nodeId, { ...node.payload, regions: result.regions })
-  return { ok: true, diagnostics: [] }
+  return { ok: true, diagnostics: paramDiagnostics }
+}
+
+function hasNamedDimension(sketch: CamSketch): boolean {
+  return (sketch.dimensions ?? []).some(isNamedDimension)
 }
 
 /** Replay one 'import' node (a STEP-imported body) against the transient
@@ -260,6 +291,14 @@ function makeHeadlessExecutor(
     return solveServicePromise
   }
 
+  // B-04 slice 2: one planegcs wrapper per headless replay, loaded only when a named dimension
+  // needs it. A wasm load failure leaves the sketch at its last solved shape, with a warning.
+  let wrapperPromise: Promise<GcsWrapper | null> | null = null
+  const getWrapper = (): Promise<GcsWrapper | null> => {
+    if (wrapperPromise === null) wrapperPromise = createGcsWrapper().catch(() => null)
+    return wrapperPromise
+  }
+
   const world: HeadlessReplayWorld = { dag, map, scheduler, client, bodyHandles, modelItemId }
   return async (node) => {
     if (node.kind === 'datum') return runHeadlessDatum(world, node)
@@ -267,7 +306,7 @@ function makeHeadlessExecutor(
     if (node.kind === 'sketch') {
       const payload = node.payload as { sketch?: unknown; document?: unknown }
       if (payload.sketch !== undefined && payload.sketch !== null) {
-        return recomputePackageSketchProfile(dag, node.id)
+        return recomputePackageSketchProfile(dag, node.id, getWrapper)
       }
       if (payload.document !== undefined && payload.document !== null) {
         const solveService = await getSolveService()
@@ -300,7 +339,7 @@ function makeHeadlessExecutor(
  *  in one sentence -- the first failed node in dag order, with its own
  *  recorded reason if one was given. Never names an internal component to
  *  visit; it states the fact and lets the caller decide the consequence. */
-function describeHeadlessFailure(dag: FeatureDag, scheduler: RegenScheduler): string {
+export function describeHeadlessFailure(dag: FeatureDag, scheduler: RegenScheduler): string {
   for (const id of dag.nodeIds()) {
     if (scheduler.statusOf(id) !== 'failed') continue
     const reason = scheduler.diagnosticsOf(id).find((d) => typeof d.params?.reason === 'string')?.params?.reason
@@ -309,7 +348,7 @@ function describeHeadlessFailure(dag: FeatureDag, scheduler: RegenScheduler): st
   return 'its geometry could not be rebuilt'
 }
 
-interface HeadlessReplay {
+export interface HeadlessReplay {
   client: GeomClient
   scheduler: RegenScheduler
   bodyHandles: Map<string, BodyHandle>
@@ -317,19 +356,29 @@ interface HeadlessReplay {
 
 /** Mount a transient kernel and replay every node of `dag` through it. The
  *  caller owns the returned client (must terminate() it); on a throw this
- *  terminates it itself. */
-async function replayDocumentHeadless(
+ *  terminates it itself. B-05 slice 3b: exported for the configuration body
+ *  maker (store/configurationBodies), the one other caller. */
+export async function replayDocumentHeadless(
   dag: FeatureDag,
   map: ElementMap,
   modelItemId: string,
+  configuration?: DocumentConfiguration,
 ): Promise<HeadlessReplay> {
+  // B-05 slice 1: a configuration is put into this working copy of the document (never the open
+  // one), then the ordinary replay below builds it. A refusal names the configuration and the reason.
+  if (configuration !== undefined) {
+    const applied = applyConfiguration(dag, configuration)
+    if (!applied.ok) throw new Error(applied.text)
+  }
   const scheduler = new RegenScheduler(dag, map)
   for (const id of dag.nodeIds()) scheduler.markDirty(id)
   const client = clientFactory()
   try {
     await client.init()
     const bodyHandles = new Map<string, BodyHandle>()
-    await scheduler.run(makeHeadlessExecutor(dag, map, scheduler, client, bodyHandles, modelItemId))
+    // B-05 slice 3b: parameter nodes evaluate exactly as the live parameter table runs them
+    // (ParameterTable.executor), so a part with parameters - or a configuration of one - rebuilds here
+    await scheduler.run(makeParameterAwareExecutor(dag, makeHeadlessExecutor(dag, map, scheduler, client, bodyHandles, modelItemId)))
     return { client, scheduler, bodyHandles }
   } catch (err) {
     await client.terminate().catch(() => undefined)
@@ -362,6 +411,7 @@ function kernelFailure(err: unknown, subject: string): Error {
 export async function resolveModelReferencesHeadless(
   modelItemId: string,
   stableIdsByBody: ReadonlyMap<string, readonly string[]>,
+  configuration?: DocumentConfiguration,
 ): Promise<BodyResolution[]> {
   const bytes = collectDocumentArchive(modelItemId)
   if (bytes === undefined) {
@@ -369,7 +419,7 @@ export async function resolveModelReferencesHeadless(
   }
   const loaded = loadDocumentArchive(bytes)
   const dag = loaded.dag
-  const { client, scheduler, bodyHandles } = await replayDocumentHeadless(dag, loaded.elementMap, modelItemId)
+  const { client, scheduler, bodyHandles } = await replayDocumentHeadless(dag, loaded.elementMap, modelItemId, configuration)
     .catch((err: unknown) => { throw kernelFailure(err, `Model Item "${modelItemId}"`) })
   try {
     for (const bodyId of stableIdsByBody.keys()) {
@@ -414,6 +464,7 @@ export async function resolveModelReferencesHeadless(
 async function regenerateModelBodyHeadless(
   bodyId: string,
   modelItemId: string = LEGACY_MODEL_ITEM_ID,
+  configuration?: DocumentConfiguration,
 ): Promise<{ client: GeomClient; handle: BodyHandle }> {
   const bytes = collectDocumentArchive(modelItemId)
   if (bytes === undefined) {
@@ -437,7 +488,7 @@ async function regenerateModelBodyHeadless(
   if (!dag.has(bodyId)) {
     throw new Error(`body "${bodyId}" no longer exists in this project's model.`)
   }
-  const { client, scheduler, bodyHandles } = await replayDocumentHeadless(dag, loaded.elementMap, modelItemId)
+  const { client, scheduler, bodyHandles } = await replayDocumentHeadless(dag, loaded.elementMap, modelItemId, configuration)
     .catch((err: unknown) => { throw kernelFailure(err, `body "${bodyId}"`) })
   try {
     if (scheduler.statusOf(bodyId) !== 'ok') {
@@ -455,6 +506,22 @@ async function regenerateModelBodyHeadless(
   } catch (err) {
     await client.terminate().catch(() => undefined)
     throw kernelFailure(err, `body "${bodyId}"`)
+  }
+}
+
+/** Read machining triangles from the held model, without requiring a Model
+ * workspace mount or changing its display tessellation. */
+export async function tessellateModelBodyHeadless(
+  bodyId: string,
+  modelItemId: string,
+  quality: TessQuality,
+  configuration?: DocumentConfiguration,
+): Promise<TessBuffers> {
+  const { client, handle } = await regenerateModelBodyHeadless(bodyId, modelItemId, configuration)
+  try {
+    return await client.tessellate(handle, quality)
+  } finally {
+    await client.terminate().catch(() => undefined)
   }
 }
 
@@ -564,6 +631,8 @@ export interface ModelBodyFaceBinding {
   /** the common feature on the selected face whose verdict is a hole -- the
    *  same feature Resize Hole selects for that face */
   feature?: PartFeature
+  /** WO-3344: present only when the face belongs to a Tapped Model hole */
+  thread?: TappedHoleSpec
 }
 
 type FaceFactsObserver = (binding: ModelBodyFaceBinding, bodyId: string, faceStableId: string) => void
@@ -645,10 +714,12 @@ export async function readModelBodyFaceBinding(
   const snapshot = result.snapshots[faceStableId]
   if (!snapshot) throw unavailableFace(bodyId, faceStableId)
   const feature = holeFeatureOnFace(result, faceStableId)
+  const thread = readTappedHoleSpec(owner, faceStableId)
   const binding: ModelBodyFaceBinding = {
     facts: { snapshot, verdicts: [...result.verdicts] },
     result,
     ...(feature !== undefined ? { feature } : {}),
+    ...(thread !== undefined ? { thread } : {}),
   }
   faceFactsObserver?.(binding, bodyId, faceStableId)
   return binding
@@ -677,4 +748,135 @@ export async function readModelBodyBoreFeatureResult(
     }
   }
   return readModelBodyFeatureResult(bodyId, modelItemId)
+}
+
+// ---------------------------------------------------------------------------
+// WO-3344: tapped holes.
+
+/** The thread a Tapped Model hole carries, resolved against the thread list. */
+export interface TappedHoleSpec {
+  /** the hole feature (DAG node) that holds the thread */
+  holeFeatureId: string
+  designation: string
+  label: string
+  series: TappedThreadSeries
+  majorDiameter: number
+  pitch: number
+  tpi?: number
+  /** the modelled hole's diameter (the thread's pilot unless the operator changed it) */
+  pilotDiameter: number
+  /** mm of thread below the hole top */
+  tapDepth: number
+  /** blind drill depth in mm, or 'through' */
+  drillDepth: number | 'through'
+  drillPointDeg: number
+}
+
+type NodeLookup = (id: string) => { kind: string; payload: Record<string, unknown> } | undefined
+
+/** The hole feature that cut a face: the innermost `<id>:HOL:i<n>:` owner, so a
+ *  pattern member or moved body (`<p>:PAT:i<k>:<id>:HOL:...`) names its seed hole. */
+export function holeFeatureIdOfFace(faceStableId: string): string | undefined {
+  let found: string | undefined
+  for (const m of faceStableId.matchAll(/(?:^|:)([^:]+):HOL:i\d+:/g)) found = m[1]
+  return found
+}
+
+/** The thread on the Tapped hole that cut `faceStableId`, or undefined when that
+ *  hole is not Tapped (or its thread is not in the list). */
+export function tappedHoleSpecForFace(lookup: NodeLookup | undefined, faceStableId: string): TappedHoleSpec | undefined {
+  const holeFeatureId = holeFeatureIdOfFace(faceStableId)
+  if (lookup === undefined || holeFeatureId === undefined) return undefined
+  const node = lookup(holeFeatureId)
+  if (node === undefined || node.kind !== 'feature' || node.payload.opType !== 'hole') return undefined
+  const style = node.payload.style as { kind?: unknown; diameter?: unknown } | undefined
+  const thread = node.payload.thread as { designation?: unknown; tapDepth?: unknown; drillPointDeg?: unknown } | undefined
+  if (style?.kind !== 'simple' || typeof thread !== 'object' || thread === null) return undefined
+  const preset = findTappedThread(String(thread.designation))
+  if (preset === undefined) return undefined
+  const depth = node.payload.depth as { kind?: unknown; distance?: unknown } | undefined
+  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+  return {
+    holeFeatureId,
+    designation: preset.id,
+    label: preset.label,
+    series: preset.series,
+    majorDiameter: preset.majorDiameter,
+    pitch: preset.pitch,
+    ...(preset.tpi !== undefined ? { tpi: preset.tpi } : {}),
+    pilotDiameter: finite(style.diameter) ? style.diameter : preset.pilotDiameter,
+    tapDepth: finite(thread.tapDepth) ? thread.tapDepth : 0,
+    drillDepth: depth?.kind === 'blind' && finite(depth.distance) ? depth.distance : 'through',
+    drillPointDeg: finite(thread.drillPointDeg) ? thread.drillPointDeg : 118,
+  }
+}
+
+/** The Model Item's feature nodes: the open model's live DAG, else the held
+ *  document. Undefined when neither is held (an injected test seam). */
+function modelDocumentNodeLookup(modelItemId: string): NodeLookup | undefined {
+  const session = getModelSession(modelItemId)
+  if (session !== undefined) return (id) => session.dag.getNode(id)
+  const bytes = collectDocumentArchive(modelItemId)
+  if (bytes === undefined) return undefined
+  const dag = loadDocumentArchive(bytes).dag
+  return (id) => dag.getNode(id)
+}
+
+/** The thread for a picked face, read only for a hole wall/floor. A document
+ *  that cannot be read leaves the face unthreaded: the thread is a proposal
+ *  default, never a reason to refuse the pick. */
+function readTappedHoleSpec(modelItemId: string, faceStableId: string): TappedHoleSpec | undefined {
+  if (holeFeatureIdOfFace(faceStableId) === undefined) return undefined
+  try {
+    return tappedHoleSpecForFace(modelDocumentNodeLookup(modelItemId), faceStableId)
+  } catch {
+    return undefined
+  }
+}
+
+/** WO-3344: the thread on a picked hole face, read the same way
+ *  readModelBodyFaceBinding reads `binding.thread`, without a second kernel
+ *  read. Undefined for a face that is not on a Tapped hole. */
+export function readModelBodyFaceThread(faceStableId: string, modelItemId?: string): TappedHoleSpec | undefined {
+  return readTappedHoleSpec(modelItemId ?? LEGACY_MODEL_ITEM_ID, faceStableId)
+}
+
+/** One operation a Tapped hole proposes. Every value is an editable default. */
+export type TappedHoleOperation =
+  | { kind: 'spot'; toolDiameter: number; pointAngleDeg: number; depth: number }
+  | { kind: 'drill'; diameter: number; depth: number | 'through'; pointAngleDeg: number }
+  | {
+      kind: 'thread_mill'
+      threadKind: 'internal'
+      designation: string
+      majorDiameter: number
+      pitch: number
+      tpi?: number
+      handedness: 'right'
+      threadDepth: number
+    }
+
+/** Spot drills are 90 deg; the spot is sunk until it is as wide as the thread
+ *  major, which leaves the usual chamfer at the thread's entry. */
+const SPOT_ANGLE_DEG = 90
+
+/** WO-3344: what CAM proposes for a Tapped hole, in machining order: spot,
+ *  drill at the pilot to the drill depth, thread mill at the pitch to the tap
+ *  depth. A starting point the operator edits; it refuses nothing. */
+export function proposeTappedHoleOperations(spec: TappedHoleSpec): TappedHoleOperation[] {
+  const spotDepth = spec.majorDiameter / 2 / Math.tan((SPOT_ANGLE_DEG / 2) * Math.PI / 180)
+  return [
+    { kind: 'spot', toolDiameter: spec.majorDiameter, pointAngleDeg: SPOT_ANGLE_DEG, depth: Math.round(spotDepth * 1000) / 1000 },
+    { kind: 'drill', diameter: spec.pilotDiameter, depth: spec.drillDepth, pointAngleDeg: spec.drillPointDeg },
+    {
+      kind: 'thread_mill',
+      threadKind: 'internal',
+      designation: spec.designation,
+      majorDiameter: spec.majorDiameter,
+      pitch: spec.pitch,
+      ...(spec.tpi !== undefined ? { tpi: spec.tpi } : {}),
+      handedness: 'right',
+      threadDepth: spec.tapDepth,
+    },
+  ]
 }

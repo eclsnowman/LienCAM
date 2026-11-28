@@ -53,7 +53,8 @@ const PROBE_FIELD_CASES = [
   { field: 'fastFeed', testId: 'control-probe-cfg-fast', initial: 400, next: 612, shown: '612.0', gesture: 'enter' },
   { field: 'slowFeed', testId: 'control-probe-cfg-slow', initial: 50, next: 37, shown: '37.0', gesture: 'tab' },
   { field: 'retract', testId: 'control-probe-cfg-retract', initial: 2, next: 7, shown: '7.00', gesture: 'blur' },
-  { field: 'maxTravel', testId: 'control-probe-cfg-travel', initial: 50, next: 100, shown: '100.00', gesture: 'tab' },
+  // G18 (owner 11-14 16:04Z): Max travel on this screen is the probe's own search value, not a
+  // definition write - pinned in probeScreenOwnsSearch.g18.test.tsx.
   { field: 'padThickness', testId: 'control-probe-cfg-pad', initial: 10, next: 3.16, shown: '3.16', gesture: 'enter' },
 ] as const
 
@@ -165,7 +166,9 @@ describe('WO-1797: part-pad assumption is visible before probing', () => {
 
     const assumption = screen.getByTestId('control-probe-pad-assumption')
     const button = screen.getByTestId('control-probe-z0') as HTMLButtonElement
-    expect(assumption.textContent).toBe('Work Z0 will be set 3.16 mm below pad contact.')
+    // The owner 11-18 17:55Z "DO NOT FILL MY UI WITH NOVELS": the row shows the pad value; the sentence is its tooltip.
+    expect(assumption.textContent).toBe('3.16 mm')
+    expect(assumption.getAttribute('data-tooltip')).toBe('Work Z0 will be set 3.16 mm below pad contact.')
     expect(assumption.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(button.textContent).toContain('Probe work Z0')
     expect(button.disabled).toBe(true)
@@ -184,14 +187,14 @@ describe('WO-1797: part-pad assumption is visible before probing', () => {
     zeroThroughPlate(second.id)
     render(<ToolsProbePanel />)
 
-    expect(screen.getByTestId('control-probe-pad-assumption').textContent)
+    expect(screen.getByTestId('control-probe-pad-assumption').getAttribute('data-tooltip'))
       .toBe('Work Z0 will be set 3.16 mm below pad contact.')
     act(() => useCamStore.getState().setDisplayUnits('inch'))
-    expect(screen.getByTestId('control-probe-pad-assumption').textContent)
+    expect(screen.getByTestId('control-probe-pad-assumption').getAttribute('data-tooltip'))
       .toBe('Work Z0 will be set 0.124 in below pad contact.')
 
     act(() => useCamStore.getState().setControlMachineId(second.id))
-    expect(screen.getByTestId('control-probe-pad-assumption').textContent)
+    expect(screen.getByTestId('control-probe-pad-assumption').getAttribute('data-tooltip'))
       .toBe('Work Z0 will be set 0.394 in below pad contact.')
     expect((screen.getByTestId('control-probe-cfg-pad') as HTMLInputElement).value).toBe('0.394')
   })
@@ -230,7 +233,7 @@ describe('WO-1797: part-pad assumption is visible before probing', () => {
     cleanup()
     render(<ToolsProbePanel />)
     expect((screen.getByTestId('control-probe-cfg-pad') as HTMLInputElement).value).toBe('10.00')
-    expect(screen.getByTestId('control-probe-pad-assumption').textContent)
+    expect(screen.getByTestId('control-probe-pad-assumption').getAttribute('data-tooltip'))
       .toBe('Work Z0 will be set 10.00 mm below pad contact.')
   })
 
@@ -282,7 +285,7 @@ describe('WO-1797: part-pad assumption is visible before probing', () => {
     act(() => connectIdleWith(savedImported))
     cleanup()
     render(<ToolsProbePanel />)
-    expect(screen.getByTestId('control-probe-pad-assumption').textContent)
+    expect(screen.getByTestId('control-probe-pad-assumption').getAttribute('data-tooltip'))
       .toBe('Work Z0 will be set 10.00 mm below pad contact.')
 
     act(() => {
@@ -296,7 +299,7 @@ describe('WO-1797: part-pad assumption is visible before probing', () => {
   })
 })
 
-describe('WO-1797: all five probe fields share the live definition commit path', () => {
+describe('WO-1797: the four probe fields share the live definition commit path', () => {
   it.each(PROBE_FIELD_CASES)(
     'connected applied snapshot commits $field at the rendered panel -> routine boundary',
     async (fieldCase) => {
@@ -395,7 +398,7 @@ describe('WO-1797: all five probe fields share the live definition commit path',
     }
 
     render(<ToolsProbePanel />)
-    commitProbeField(PROBE_FIELD_CASES[4])
+    commitProbeField(PROBE_FIELD_CASES.find((c) => c.field === 'padThickness')!)
     await act(async () => { fireEvent.click(screen.getByTestId('control-probe-z0')) })
     const captured = actualConfigs[0]
     expect(captured.padThickness).toBe(3.16)

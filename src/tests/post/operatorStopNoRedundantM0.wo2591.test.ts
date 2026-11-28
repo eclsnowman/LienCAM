@@ -28,7 +28,7 @@ function post(config: PostConfig, stopAt?: number, twoTools = false): string {
   const gcode = result.combined!.gcode
   if (process.env.WO2591_CAPTURE && (stopAt === 1 || twoTools)
       && [UCCNC_CONFIG, GENERIC_CONFIG, LINUXCNC_CONFIG, GRBL_CONFIG].includes(config)) {
-    writeFileSync(`src/tests/evidence/WO-2591/${config.id}-${twoTools ? 'two-tool' : 'operator-stop'}.nc`, gcode)
+    writeFileSync(`.test-scratch/src/tests/evidence/WO-2591/${config.id}-${twoTools ? 'two-tool' : 'operator-stop'}.nc`, gcode)
   }
   return gcode
 }
@@ -81,7 +81,7 @@ describe('WO-2591 operator stop emitted through postProject', () => {
       // M9 also appears in coolant/end framing; bind the macro to this stop.
       expect(lines[lines.indexOf('M0') - 1]).toBe(macro)
       if (process.env.WO2591_FIX_CAPTURE) {
-        writeFileSync(`src/tests/evidence/WO-2591/fix-imported-${macro}-boundary-${stopAt}.nc`, gcode)
+        writeFileSync(`.test-scratch/src/tests/evidence/WO-2591/fix-imported-${macro}-boundary-${stopAt}.nc`, gcode)
       }
     })
   }
@@ -109,7 +109,7 @@ describe('WO-2591 operator stop emitted through postProject', () => {
       expect(lines.filter(l => l === 'M0')).toHaveLength(1)
       expect(lines[lines.indexOf('M2001') + 1]).toBe('M0')
       if (process.env.WO2591_BOUNDARY_CAPTURE) {
-        writeFileSync(`src/tests/evidence/WO-2591/boundary-${config.id}-stop-${stopAt}.nc`, gcode)
+        writeFileSync(`.test-scratch/src/tests/evidence/WO-2591/boundary-${config.id}-stop-${stopAt}.nc`, gcode)
       }
     })
   }

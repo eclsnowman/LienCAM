@@ -1,6 +1,7 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3038 (alpha.3 A3-07): the kernel medial-axis service at parity with today's V-carve axis.
 //
-// Oracle: today's engine, untouched. A shadow on today's axis (src/lib/cam/vcarve2d/medialAxis.ts)
+// Oracle: frozen legacy numerical engine in tests/helpers/medialLegacy.ts. A shadow on today's axis (src/lib/cam/vcarve2d/medialAxis.ts)
 // records every call the V-carve routes make, with its input, options and output:
 //   - production: the store's compute through the real toolpath worker (heightScenario.ts,
 //     the WO-1604..1622 harness) on drawn sketches, and the ex05 name-sign V-carve step of the
@@ -21,15 +22,14 @@ const rec = vi.hoisted(() => ({ route: '', substitute: false, calls: [] as AxisC
 
 vi.mock('../../lib/cam/vcarve2d/medialAxis', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/cam/vcarve2d/medialAxis')>()
-  const { createMedialService } = await import('../../kernel/medial')
-  const service = createMedialService()
+  const { medialAxis: legacyAxis } = await import('../helpers/medialLegacy')
   return typedMock<typeof import('../../lib/cam/vcarve2d/medialAxis')>({
     ...actual,
     medialAxis: (region, opts) => {
-      if (rec.substitute) { rec.substituted++; return service.axis(region, opts) }
+      if (rec.substitute) { rec.substituted++; return actual.medialAxis(region, opts) }
       const input = structuredClone(region)
       const options = { ...opts }
-      const out = actual.medialAxis(region, opts)
+      const out = legacyAxis(region, opts)
       rec.calls.push({ route: rec.route, region: input, opts: options, out: structuredClone(out) })
       return out
     },
@@ -49,7 +49,7 @@ import * as kernel from '../../kernel/medial'
 
 installRealToolpathWorker()
 
-const EVIDENCE = 'src/tests/evidence/WO-3038/parity.json'
+const EVIDENCE = 'src/tests/fixtures/WO-3038/parity.json'
 
 // ─── production: the store through the real worker ────────────────────────────
 
@@ -101,7 +101,7 @@ const heights = (top = 0, maxDepth = 6): HeightParams => ({
 const passes = (stepdown = 0): PassParams => ({ stepdown, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 }) as PassParams
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const params = (over: Partial<VCarveParams> = {}): VCarveParams => ({
   geometryId: 'g', loopIds: [], role: 'carve', flatDepthMm: undefined, startDepthMm: 0, allowanceMm: 0,
@@ -252,38 +252,27 @@ describe('WO-3038 kernel medial axis at parity with today', () => {
   })
 })
 
-describe('WO-3038 parameter table cites today\'s numbers', () => {
-  // The literal each cited line holds today; the value must be that literal's number.
-  const LITERALS: Record<kernel.MedialParameterName, string> = {
-    minSpacing: 'Math.max(1e-3, opts.spacing)', normalizeEps: 'eps = 1e-9', minContourVertices: 'out.length >= 3',
-    convexCrossEps: 'cross > 1e-12', circumcircleDegenerate: '< 1e-14', gridCellPerSpacing: 'spacing * 8',
-    gridCellMin: 'spacing * 8, 0.5', onBoundaryPerSpacing: 'spacing * 1e-3', cornerAngleDeg: '?? 40',
-    pruneLengthPerSpacing: '3 * spacing', peelGuard: '100_000', pruneGuard: '10_000', simplifyPerSpacing: 'spacing / 4',
-    dedupeEps: '< 1e-9', carveSpacingMin: 'Math.max(0.05,', carveSpacingMax: 'Math.min(0.5,', carveSpacingPerTolerance: 'tol * 8',
-    sampleBudget: '/ 60_000', floorCoreSpacingPerStepover: 'stepover / 4',
-  }
-  const NUMBERS: Record<string, number> = { '/ 4': 0.25 }
-  it.each(Object.entries(LITERALS))('%s', (name, literal) => {
-    const row = kernel.MEDIAL_PARAMETERS[name as kernel.MedialParameterName]
-    const [file, lines] = row.source.split(':')
-    const text = readFileSync(file, 'utf8').split('\n')
-    const line = text[Number(lines.split(',')[0]) - 1]
-    expect(line, `${row.source}`).toContain(literal)
-    const quoted = Object.entries(NUMBERS).find(([k]) => literal.endsWith(k))?.[1]
-      ?? Number(/(\d[\d_.e-]*)(?!.*\d)/.exec(literal)![1].replace(/_/g, ''))
-    expect(row.value).toBe(quoted)
+// Owner 2026-11-08 C10a: consolidation retires source-location and unused-service
+// implementation pins. Preserve independent numeric defaults and caller ownership.
+describe('medial consolidation defaults and ownership', () => {
+  it('keeps every legacy default, without depending on retired source line numbers', () => {
+    expect(Object.fromEntries(Object.entries(kernel.MEDIAL_PARAMETERS).map(([name, row]) => [name, row.value]))).toEqual({
+      minSpacing: 1e-3, normalizeEps: 1e-9, minContourVertices: 3, convexCrossEps: 1e-12,
+      circumcircleDegenerate: 1e-14, gridCellPerSpacing: 8, gridCellMin: 0.5, onBoundaryPerSpacing: 1e-3,
+      cornerAngleDeg: 40, pruneLengthPerSpacing: 3, peelGuard: 100_000, pruneGuard: 10_000,
+      simplifyPerSpacing: 0.25, dedupeEps: 1e-9, carveSpacingMin: 0.05, carveSpacingMax: 0.5,
+      carveSpacingPerTolerance: 8, sampleBudget: 60_000, floorCoreSpacingPerStepover: 0.25,
+    })
   })
-})
-
-describe('WO-3038 nothing in the app calls the service yet', () => {
-  it('no app source outside src/kernel/medial imports it', () => {
-    const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+  it('only the V-carve policy and compatibility boundary consume the shared service', () => {
+    const walk = (dir: string): string[] => readdirSync(fixturePath(dir), { withFileTypes: true }).flatMap(entry => {
       const path = `${dir}/${entry.name}`
       if (entry.isDirectory()) return path === 'src/tests' || path === 'src/kernel/medial' ? [] : walk(path)
       return /\.[cm]?[jt]sx?$/.test(entry.name) ? [path] : []
     })
     const sources = walk('src')
-    expect(sources.length).toBeGreaterThan(500)
-    expect(sources.filter(path => /kernel\/medial|['"]\.\/medial['"/]|['"]\.\.\/medial['"/]/.test(readFileSync(path, 'utf8')))).toEqual([])
+    expect(sources.filter(path => /kernel\/medial|['"]\.\/medial['"/]|['"]\.\.\/medial['"/]/.test(readFileSync(fixturePath(path), 'utf8'))).sort()).toEqual([
+      'src/lib/cam/vcarve2d/index.ts', 'src/lib/cam/vcarve2d/medialAxis.ts',
+    ])
   })
 })

@@ -18,7 +18,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const originalProject = useCamStore.getState().project
@@ -95,15 +95,16 @@ afterEach(() => {
 describe('WO-2043 Post Process scope', () => {
   it('opens on the active generated setup and omits named pending operations from All operations export', async () => {
     render(<PostProcessModal />)
-    act(() => useCamStore.getState().openModal('post-process'))
+    openPostCard()
 
     const allOperations = screen.getByRole('checkbox', { name: /^All operations/ }) as HTMLInputElement
     await waitFor(() => expect(allOperations.checked).toBe(false))
 
-    const setupRows = Array.from(document.querySelectorAll('.scope-setup-row'))
+    const setupRows = Array.from(document.querySelectorAll('.ui2-post-scope-row'))
     const setupSelection = setupRows.map((row) => ({
-      name: row.querySelector('.scope-setup-name')?.textContent,
-      checked: (row.querySelector('.scope-setup-cb') as HTMLInputElement).checked,
+      name: row.querySelector('.kit-toggle-label')?.textContent,
+      // Rule 7 repin (11-05 kit move): the scope box is the kit Toggle, so the class sits on its wrapper and the test reads the checkbox inside.
+      checked: (row.querySelector('.ui2-post-scope-row input[type="checkbox"]') as HTMLInputElement).checked,
     }))
     expect(setupSelection).toEqual([
       { name: 'Setup 1', checked: true },
@@ -112,11 +113,11 @@ describe('WO-2043 Post Process scope', () => {
       { name: 'Setup 5', checked: false },
     ])
     // WO-2935 (ad7fabbc7a) re-saved Full Suite: Setup 1 now holds the motor-plate demo, 13 operations.
-    expect(document.querySelector('.modal-title')?.textContent).toContain('1 setup, 13 operations')
-    expect(Array.from(document.querySelectorAll('.diag-err')).map((row) => row.textContent)).toEqual([])
+    expect(screen.getByTestId('post-scope').querySelector('.kit-section-summary')?.textContent).toContain('1 setup, 13 operations')
+    expect(Array.from(document.querySelectorAll('[data-level="error"]')).map((row) => row.textContent)).toEqual([])
 
     // Select the posted program download, not another export action's prefix.
-    const exportButton = screen.getByRole('button', { name: /^Export \./ }) as HTMLButtonElement
+    const exportButton = screen.getByTestId('post-export') as HTMLButtonElement
     expect(exportButton.disabled).toBe(false)
 
     fireEvent.click(allOperations)
@@ -131,13 +132,13 @@ describe('WO-2043 Post Process scope', () => {
     ]
     // The row is found by its sentence; the raw code stays off screen (WO-2880).
     const omissionText = await screen.findByText((text) => text.includes('Generate them first.'))
-    const omission = omissionText.closest('.diag-row')
+    const omission = omissionText.closest('[data-code]')
     if (!omission) throw new Error('OPS_NOT_GENERATED diagnostic row is missing')
     expect(omission.getAttribute('data-code')).toBe('OPS_NOT_GENERATED')
     expect(omission.textContent).not.toContain('OPS_NOT_GENERATED')
     for (const name of pendingNames) expect(omission.textContent).toContain(name)
     expect(omission.textContent?.match(/Generate them first\./g)).toHaveLength(1)
-    expect(Array.from(document.querySelectorAll('.diag-err')).map((row) => row.textContent)).toEqual([])
+    expect(Array.from(document.querySelectorAll('[data-level="error"]')).map((row) => row.textContent)).toEqual([])
     expect(exportButton.disabled).toBe(false)
 
     const preview = screen.getByTestId('post-gcode-preview').textContent ?? ''
@@ -153,3 +154,5 @@ describe('WO-2043 Post Process scope', () => {
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1)
   })
 })
+
+const { openPostCard } = await import('../support/newUiPost')

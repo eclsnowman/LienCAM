@@ -19,7 +19,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'welcome-overview',
     title: 'What LienCAM is',
     category: 'getting-started',
-    summary: 'A CAM and CAD app that turns drawings and models into G-code and saves self-contained project files.',
+    summary: "A CAM and CAD app that turns drawings and models into G-code and saves self-contained project files.",
     keywords:
       'welcome overview introduction what is browser cam cad workspace start beginner about tabs tool library setup sketch model toolpath simulate post process control',
     contextKeys: ['workspace:cam'],
@@ -64,9 +64,9 @@ export const entries: HelpIndexEntry[] = [
     id: 'ui-tour',
     title: 'The five screen regions',
     category: 'getting-started',
-    summary: 'The header, design tree, 3D view, properties panel, and console with status bar each have one job.',
+    summary: "The workspace tabs and ribbon, Browser, view, Properties cards and console strip each have one job.",
     keywords:
-      'ui tour layout screen regions panels header toolbar tabs design tree viewport 3d view properties console status bar machine status interface where',
+      "ui tour layout screen regions panels header toolbar tabs Browser viewport 3d view properties console status bar machine status interface where",
     contextKeys: ['workspace:cam'],
   },
 ]

@@ -7,6 +7,9 @@ import { drawValueScalar, resolveCreationSize, hasCreationSize } from '../../too
 import { toDisplay, parseDimToMm, unitLabel } from '../../../ui/unitFormat'
 import { useTypeToSet } from '../../../../components/ui/useTypeToSet'
 import type { SketcherOverlaysPort } from './port'
+import { posedSurface } from './port'
+import { normalizeEntryScalar, splitNumberEntry } from '../../../units/numberEntry'
+import { defineNumberEntry } from './numberEntry'
 
 // Heads-up "type a value mid-draw" (Tier 1b). While a supported draw tool
 // is rubber-banding (line, circle-center), a small numeric box follows the
@@ -65,6 +68,11 @@ export function SketchDrawValueInput({ port }: Props) {
   // The (already ortho-locked) cursor the last frame showed -- the exact
   // point Enter bakes against, so "shown value === baked value".
   const cursorRef = useRef<{ x: number; y: number } | null>(null)
+  // G5: an arc's sweep step reads in DEGREES (no unit conversion, ° label)
+  const angleRef = useRef(false)
+  const parseEntry = (raw: string) => angleRef.current
+    ? parseDimToMm(normalizeEntryScalar(splitNumberEntry(raw).text).replace(/\s*(°|deg)\s*$/i, ''), 'mm')
+    : parseDimToMm(normalizeEntryScalar(splitNumberEntry(raw).text), units)
   // Staged-size tools only: true while the size is being typed here. The
   // box's Enter SETS the size (it does not apply); the batch then needs a SECOND Enter
   // (once the box blurs) at the confirm overlay. Surfacing that two-Enter
@@ -77,13 +85,45 @@ export function SketchDrawValueInput({ port }: Props) {
   // their persistent store scalar is surfaced near the cursor the moment
   // the tool is active, even before a corner is staged.
   const isStagedSizeTool = sketchTool === 'fillet' || sketchTool === 'chamfer'
+  // Review B-25: once a staged batch is APPLIED (its picks clear and the sketch's entities change),
+  // the box closes and stays closed until the next pick stages something. Before, it stayed on the
+  // canvas until Escape. Arming the tool still shows it before the first pick (discoverable size
+  // entry), and clearing picks without applying (Escape, unpicking) keeps it as before.
+  const staged = isStagedSizeTool && (sketchToolChain?.kind === 'fillet' || sketchToolChain?.kind === 'chamfer') &&
+    (sketchToolChain.corners.length > 0 || sketchToolChain.pendingClick !== null)
+  const entities = activeSketch?.entities ?? null
+  const [stagedOn, setStagedOn] = useState<unknown>(null)
+  const [resting, setResting] = useState(false)
+  if (!isStagedSizeTool) {
+    if (resting) setResting(false)
+    if (stagedOn !== null) setStagedOn(null)
+  } else if (staged) {
+    if (resting) setResting(false)
+    if (stagedOn !== entities) setStagedOn(entities)
+  } else if (stagedOn !== null && entities !== stagedOn) {
+    // The picks cleared and the sketch then changed (the apply lands its geometry right after it
+    // clears the chain, so this may be a render later). Rest until the next pick.
+    setStagedOn(null)
+    setResting(true)
+  }
+
+  // In-view handles B5: the offset tool's distance is armed-is-enough too;
+  // polygon (radius) and slot (length, then width) rubber-band like a circle.
   const supported =
     isSketch && !!activeSketch && (
-      isStagedSizeTool ||
+      (isStagedSizeTool && !(resting && !staged)) || sketchTool === 'offset' ||
       (!!sketchToolChain && (
         (sketchTool === 'line' && sketchToolChain.kind === 'line') ||
         (sketchTool === 'circle-center' &&
-          sketchToolChain.kind === 'circle' && sketchToolChain.mode === 'center')
+          sketchToolChain.kind === 'circle' && sketchToolChain.mode === 'center') ||
+        (sketchTool === 'polygon' && sketchToolChain.kind === 'polygon') ||
+        (sketchTool === 'slot' && sketchToolChain.kind === 'slot') ||
+        (sketchTool === 'ellipse' && sketchToolChain.kind === 'ellipse') ||
+        // G5: arc values while drawing (radius/sweep, chord/radius)
+        (sketchTool === 'arc-center' && sketchToolChain.kind === 'arc' && sketchToolChain.mode === 'center') ||
+        (sketchTool === 'arc-3pt' && sketchToolChain.kind === 'arc' && sketchToolChain.mode === '3pt') ||
+        // G7: the gear's module while sizing it
+        (sketchTool === 'gear' && sketchToolChain.kind === 'gear')
       ))
     )
 
@@ -98,7 +138,7 @@ export function SketchDrawValueInput({ port }: Props) {
     let raf = 0
     const tick = () => {
       raf = requestAnimationFrame(tick)
-      const vp = port.getSurface()
+      const vp = posedSurface(port)
       const root = rootRef.current
       const input = inputRef.current
       if (!vp || !root || !input) return
@@ -107,10 +147,15 @@ export function SketchDrawValueInput({ port }: Props) {
       const ts = sketcherToolStore.getState()
       const scalar = drawValueScalar(
         { tool: ts.tool, chain: ts.chain }, cursor,
-        { filletRadius: ts.filletRadius, chamferSetback: ts.chamferSetback },
+        { filletRadius: ts.filletRadius, chamferSetback: ts.chamferSetback, offsetDistance: ts.offsetDistance, gearParams: ts.gearParams },
       )
       if (!scalar) return
       cursorRef.current = { x: cursor.x, y: cursor.y }
+      const angle = scalar.kind === 'angle'
+      if (angle !== angleRef.current) {
+        angleRef.current = angle
+        if (unitRef.current) unitRef.current.textContent = angle ? '°' : unitLabel(units)
+      }
       // Position. Line / circle follow the CURSOR (rubber-band tools: the
       // cursor IS the geometry). FILLET/CHAMFER anchor to the geometry being
       // edited: the FIRST staged corner (the box stays put while more
@@ -156,8 +201,8 @@ export function SketchDrawValueInput({ port }: Props) {
       }
       root.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`
       if (!userEditedRef.current) {
-        input.value = formatScalar(toDisplay(scalar.value, units))
-        if (unitRef.current) unitRef.current.textContent = unitLabel(units)
+        input.value = formatScalar(angle ? scalar.value : toDisplay(scalar.value, units))
+        if (unitRef.current) unitRef.current.textContent = angle ? '°' : unitLabel(units)
       }
     }
     tick()
@@ -173,6 +218,11 @@ export function SketchDrawValueInput({ port }: Props) {
     return <RectangleSizeInput key={`${activeSketch.id}:${units}`} port={port} units={units} documentId={activeSketch.id} />
   }
   if (!supported) return null
+  // The box names a value its number alone does not say: an arc's sweep (G5), a gear's module (G7)
+  const valueLabel =
+    sketchTool === 'gear' ? workbenchText('SketchDrawValueInput.module')
+      : sketchTool === 'arc-center' && sketchToolChain?.kind === 'arc' && sketchToolChain.mode === 'center' && sketchToolChain.start
+        ? workbenchText('SketchDrawValueInput.sweep') : null
 
   return (
     <div
@@ -185,6 +235,7 @@ export function SketchDrawValueInput({ port }: Props) {
       // itself; numeric-entry capture (window keydown) needs no clicks.
       style={{ transform: 'translate(-1000px, -1000px)', pointerEvents: 'none' }}
     >
+      {valueLabel !== null && <span>{valueLabel}</span>}
       <input
         ref={inputRef}
         className="sketch-dim-input"
@@ -193,6 +244,7 @@ export function SketchDrawValueInput({ port }: Props) {
         defaultValue=""
         style={{ pointerEvents: 'auto' }}
         onPointerDown={(e) => e.stopPropagation()}
+        onInput={e => e.currentTarget.setCustomValidity('')}
         onFocus={() => {
           // Clicking the cursor-side box enters the same protected editing
           // mode as type-while-selecting. Otherwise the next animation frame
@@ -204,9 +256,14 @@ export function SketchDrawValueInput({ port }: Props) {
           if (skipBlurCommitRef.current) { skipBlurCommitRef.current = false; return }
           // Click-away with a valid typed value (cross-workspace parity: matches the
           // bottom confirm overlay's live-commit behavior). Same guard as Enter.
-          const mm = parseDimToMm(inputRef.current?.value ?? '', units)
+          const mm = parseEntry(inputRef.current?.value ?? '')
           const cursor = cursorRef.current
-          if (!Number.isNaN(mm) && mm > 0 && cursor) sketcherTools.commitDrawValueAt(mm, cursor)
+          if (!Number.isNaN(mm) && mm > 0 && cursor) {
+            const input = inputRef.current
+            const refusal = defineNumberEntry(port, input?.value ?? '', mm)
+            if (refusal !== null) { input?.setCustomValidity(refusal); input?.reportValidity(); return }
+            sketcherTools.commitDrawValueAt(mm, cursor)
+          }
           userEditedRef.current = false
           setEditing(false)
         }}
@@ -214,9 +271,11 @@ export function SketchDrawValueInput({ port }: Props) {
           e.stopPropagation()
           if (e.key === 'Enter') {
             e.preventDefault()
-            const mm = parseDimToMm((e.target as HTMLInputElement).value, units)
+            const mm = parseEntry((e.target as HTMLInputElement).value)
             const cursor = cursorRef.current
             if (Number.isNaN(mm) || mm <= 0 || !cursor) return // keep editing
+            const refusal = defineNumberEntry(port, (e.target as HTMLInputElement).value, mm)
+            if (refusal !== null) { e.currentTarget.setCustomValidity(refusal); e.currentTarget.reportValidity(); return }
             sketcherTools.commitDrawValueAt(mm, cursor)
             userEditedRef.current = false
             setEditing(false)
@@ -259,7 +318,7 @@ function RectangleSizeInput({ port, units, documentId }: Props & { units: 'mm' |
     let raf = 0
     const tick = () => {
       raf = requestAnimationFrame(tick)
-      const surface = port.getSurface()
+      const surface = posedSurface(port)
       const s = sketcherToolStore.getState()
       const ch = s.chain
       if (!surface || ch?.kind !== 'rect' || !ch.anchor) return
@@ -283,7 +342,16 @@ function RectangleSizeInput({ port, units, documentId }: Props & { units: 'mm' |
       if (sketcherToolStore.getState().creationDocumentId === documentId) sketcherTools.clearCreationSize()
     }
   }, [port, units, text, documentId])
-  const apply = () => sketcherTools.commitCreationSizeAt(port.getSurface()?.getLastSketchCursor() ?? cursor.current)
+  const apply = () => {
+    for (const ref of [width, height]) {
+      const input = ref.current
+      if (!input) continue
+      const value = parseDimToMm(normalizeEntryScalar(splitNumberEntry(input.value).text), units)
+      const refusal = defineNumberEntry(port, input.value, value)
+      if (refusal !== null) { input.setCustomValidity(refusal); input.reportValidity(); return false }
+    }
+    return sketcherTools.commitCreationSizeAt(port.getSurface()?.getLastSketchCursor() ?? cursor.current)
+  }
   return <div ref={root} className="sketch-dim-editor sketch-draw-value"
     style={{ transform: 'translate(-1000px, -1000px)', pointerEvents: 'none' }}>
     {(['width', 'height'] as const).map((field, index) => {
@@ -294,7 +362,7 @@ function RectangleSizeInput({ port, units, documentId }: Props & { units: 'mm' |
           aria-label={text(index === 0 ? 'SketchDrawValueInput.width' : 'SketchDrawValueInput.height')}
           style={{ pointerEvents: 'auto' }}
           onPointerDown={e => e.stopPropagation()}
-          onInput={e => sketcherTools.setCreationSize(field, parseDimToMm(e.currentTarget.value, units))}
+          onInput={e => { e.currentTarget.setCustomValidity(''); sketcherTools.setCreationSize(field, parseDimToMm(normalizeEntryScalar(splitNumberEntry(e.currentTarget.value).text), units)) }}
           onBlur={e => {
             if (e.relatedTarget instanceof Node && root.current?.contains(e.relatedTarget)) return
             // Tool/mode/cancel buttons change the current operation. Browser

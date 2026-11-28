@@ -19,7 +19,7 @@
 import * as THREE from 'three'
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import { useCamStore } from '../../store'
-import { commitTransformAxis } from '../../components/panels/PropertiesPanel'
+import { commitTransformAxis } from '../support/newUiSurfaces'
 import { CNCViewport } from '../../lib/viewport/CNCViewport'
 import { deriveAutoStockBounds } from '../../store/dispatchGeo'
 import type {
@@ -112,7 +112,7 @@ const passes: PassParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 10,
-  leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 0, leadOutRadius: 0,
 }
 
 // A READY op directly referencing the moved geometry: the panel input path

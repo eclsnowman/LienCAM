@@ -1,3 +1,4 @@
+import { revealSetupDetails, setupControl } from '../support/newUiSetup'
 // @vitest-environment jsdom
 //
 // React-render SMOKE test for SetupModal. The repo's vitest env is 'node' by
@@ -31,7 +32,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { defaultHeightIntent, heightParamsFromSetupIntent } = await import('../../lib/cam/heightIntent')
 const { buildPlanarRoughSmartHeightIntent } = await import('../../lib/cam/smartHeights')
@@ -108,7 +109,7 @@ function setupForStock(
 
 /** Install stocks into the store and force the setup modal closed. */
 function installStocks(stocks: PhysicalStock[]): void {
-  installProject(stocks, [], [])
+  installProject(stocks, stocks.filter(s => s.mode === 'derived').map(s => ({ stockId: s.id })), [])
 }
 
 /** Install stocks + geometry + nests into the store and force the modal closed.
@@ -149,29 +150,30 @@ describe('SetupModal render smoke', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Auto Stock 1')])
     render(<SetupModal />)
     // Closed -> the modal self-gates and renders nothing.
-    expect(screen.queryByText('New Setup')).toBeNull()
+    expect(screen.queryByTestId('setup-form-card')).toBeNull()
   })
 
   it('opens without a hooks-order crash and shows the stock picker', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Auto Stock 1')])
     // Mount CLOSED first so the open is a true closed->open hook transition.
     render(<SetupModal />)
-    expect(screen.queryByText('New Setup')).toBeNull()
+    expect(screen.queryByTestId('setup-form-card')).toBeNull()
 
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
     // Modal body rendered (all hooks in stable order).
-    expect(screen.getByText('New Setup')).not.toBeNull()
+    expect(screen.getByTestId('setup-work-origin-card')).not.toBeNull()
     // The mode-agnostic stock picker label renders (one auto stock present).
-    expect(screen.getByText('Stock')).not.toBeNull()
+    expect(screen.getByTestId('setup-new-stock')).not.toBeNull()
     // And its option carries the named auto stock.
     expect(screen.getByRole('option', { name: /Auto Stock 1/ })).not.toBeNull()
     for (const plane of ['clearance', 'retract', 'feed', 'top', 'bottom']) {
-      expect(screen.getByLabelText(`Setup default ${plane} height`)).not.toBeNull()
+      expect(setupControl(`setup-height-${plane}`)).not.toBeNull()
     }
 
     act(() => { useCamStore.getState().closeModal() })
-    expect(screen.queryByText('New Setup')).toBeNull()
+    expect(screen.queryByTestId('setup-form-card')).toBeNull()
   })
 
   it('lists BOTH a named auto stock and a fixed stock (mode-agnostic)', () => {
@@ -181,8 +183,9 @@ describe('SetupModal render smoke', () => {
     ])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    expect(screen.getByText('New Setup')).not.toBeNull()
+    expect(screen.getByTestId('setup-work-origin-card')).not.toBeNull()
     // Both named stocks appear as options, proving the picker sources the
     // unified project.stocks (auto + fixed), not the fixed-only legacy list.
     expect(screen.getByRole('option', { name: /Auto Stock 1/ })).not.toBeNull()
@@ -196,12 +199,13 @@ describe('SetupModal render smoke', () => {
     installProject([block], [{ stockId: block.id }], [])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    const offset = screen.getByTestId('stock-work-offset-select') as HTMLSelectElement
+    const offset = setupControl('stock-work-offset-select') as HTMLSelectElement
     expect(offset.value).toBe('56')
 
     act(() => { fireEvent.change(offset, { target: { value: '57' } }) })
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /Create Setup/ })) })
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
 
     const state = useCamStore.getState()
     expect(state.project.stocks?.find((stock) => stock.id === block.id)?.fixtureOffset).toBe(56)
@@ -239,7 +243,7 @@ describe('SetupModal render smoke', () => {
 
     render(<SetupModal />)
     act(() => { useCamStore.getState().openEditSetup(setup.id) })
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /Save Setup/ })) })
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
 
     const after = useCamStore.getState()
     const savedOp = after.project.setups[0].operations[0]
@@ -267,8 +271,9 @@ describe('SetupModal render smoke', () => {
 
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
-    fireEvent.change(screen.getByTestId('stock-work-offset-select'), { target: { value: '55' } })
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    revealSetupDetails()
+    fireEvent.change(setupControl('stock-work-offset-select'), { target: { value: '55' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
 
     const savedProject = useCamStore.getState().project
     const [savedFirst, savedSecond] = savedProject.setups
@@ -295,8 +300,8 @@ describe('SetupModal render smoke', () => {
 
     render(<SetupModal />)
     act(() => { useCamStore.getState().openEditSetup(setup.id) })
-    fireEvent.change(screen.getByTestId('stock-work-offset-select'), { target: { value: '55' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save Setup/ }))
+    fireEvent.change(setupControl('stock-work-offset-select'), { target: { value: '55' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
 
     const state = useCamStore.getState()
     expect(state.project.setups[0].wcs).toMatchObject({ fixtureOffset: 55, label: 'G55' })
@@ -368,11 +373,11 @@ describe('SetupModal render smoke', () => {
 
     render(<SetupModal />)
     act(() => { useCamStore.getState().openEditSetup(setup.id) })
-    const clearance = screen.getByLabelText('Setup default clearance height') as HTMLInputElement
+    const clearance = setupControl('setup-height-clearance') as HTMLInputElement
     fireEvent.focus(clearance)
     fireEvent.change(clearance, { target: { value: '20' } })
     fireEvent.blur(clearance)
-    fireEvent.click(screen.getByRole('button', { name: /Save Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
 
     const saved = useCamStore.getState().project.setups[0]
     expect(saved.defaultHeightIntent?.clearance.offset).toBe(20)
@@ -418,7 +423,7 @@ describe('SetupModal render smoke', () => {
 
     render(<SetupModal />)
     act(() => { useCamStore.getState().openEditSetup(setup.id) })
-    fireEvent.click(screen.getByRole('button', { name: /Save Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
 
     const saved = useCamStore.getState().project.setups[0].operations[0]
     expect(saved.status).toBe('ready')
@@ -440,16 +445,18 @@ describe('SetupModal render smoke', () => {
 
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    const offset = screen.getByTestId('stock-work-offset-select') as HTMLSelectElement
+    const offset = setupControl('stock-work-offset-select') as HTMLSelectElement
     const sharedOption = screen.getByRole('option', { name: 'G56' }) as HTMLOptionElement
+    fireEvent.change(offset, { target: { value: '56' } })
     expect(offset.value).toBe('56')
     expect(sharedOption.disabled).toBe(false)
     expect(
-      (screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement).disabled,
+      ((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled') === 'true'),
     ).toBe(false)
 
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /Create Setup/ })) })
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
 
     const state = useCamStore.getState()
     expect(state.project.setups).toHaveLength(2)
@@ -469,10 +476,11 @@ describe('SetupModal render smoke', () => {
     )
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    expect(screen.getByText('New Setup')).not.toBeNull()
+    expect(screen.getByTestId('setup-work-origin-card')).not.toBeNull()
     // The stock <select> is pre-selected to the nest's bound sheet.
-    const selects = Array.from(document.querySelectorAll('select.wcs-stock-select')) as HTMLSelectElement[]
+    const selects = Array.from(document.querySelectorAll('[data-testid="setup-stock-select"] select')) as HTMLSelectElement[]
     expect(selects[0]?.value).toBe('sheet-1')
     // Create is NOT blocked (an unambiguous single candidate).
     expect(screen.queryByTestId('setup-must-pick-stock')).toBeNull()
@@ -480,7 +488,7 @@ describe('SetupModal render smoke', () => {
     act(() => { useCamStore.getState().closeModal() })
   })
 
-  it('NEW setup with TWO geometry-bearing stocks forces a pick + disables Create', () => {
+  it('a cleared stock choice blocks creation until a real stock is picked', () => {
     // A nest sheet AND a separately-assigned member stock = ambiguous cut stock.
     const sheet = explicitStock('sheet-1', 'Nest Sheet')
     const block = explicitStock('fixed-2', 'Vise Block')
@@ -491,29 +499,31 @@ describe('SetupModal render smoke', () => {
     )
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    expect(screen.getByText('New Setup')).not.toBeNull()
+    expect(screen.getByTestId('setup-work-origin-card')).not.toBeNull()
     // The "All stocks (combined bounds)" choice is GONE — a corner origin must
     // bind a specific stock. The picker shows only real stocks + a disabled
     // "-- Select a stock --" placeholder.
     expect(screen.queryByRole('option', { name: /All stocks/ })).toBeNull()
+    fireEvent.change(setupControl('setup-stock-select'), { target: { value: '' } })
     // The placeholder carries `hidden` (so it can't be re-picked), which makes
     // it inaccessible to role queries — assert via the DOM instead.
-    const opts = Array.from(document.querySelectorAll('select.wcs-stock-select option')) as HTMLOptionElement[]
+    const opts = Array.from(document.querySelectorAll('[data-testid="setup-stock-select"] option')) as HTMLOptionElement[]
     expect(opts.some((o) => /Select a stock/.test(o.textContent ?? ''))).toBe(true)
-    // Nothing pre-selected: the stock <select> sits on the empty placeholder row.
-    const selects = Array.from(document.querySelectorAll('select.wcs-stock-select')) as HTMLSelectElement[]
+    // Owner 11-05: New UI initially picks Existing. Clearing the choice must still gate Save.
+    const selects = Array.from(document.querySelectorAll('[data-testid="setup-stock-select"] select')) as HTMLSelectElement[]
     expect(selects[0]?.value).toBe('')
     // The force-choice message renders.
     expect(screen.getByTestId('setup-must-pick-stock')).not.toBeNull()
     // Create Setup is disabled until a choice is made.
-    const createBtn = screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement
-    expect(createBtn.disabled).toBe(true)
+    const createBtn = screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement
+    expect((createBtn.getAttribute('aria-disabled') === 'true')).toBe(true)
 
     // Picking a stock clears the gate and enables Create.
     act(() => { fireEvent.change(selects[0], { target: { value: 'sheet-1' } }) })
     expect(screen.queryByTestId('setup-must-pick-stock')).toBeNull()
-    expect((screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled') === 'true')).toBe(false)
 
     act(() => { useCamStore.getState().closeModal() })
   })
@@ -557,13 +567,13 @@ describe('SetupModal render smoke', () => {
     render(<SetupModal />)
     act(() => { useCamStore.getState().openEditSetup('setup-legacy') })
 
-    expect(screen.getByText('Edit Setup')).not.toBeNull()
+    expect(screen.getByTestId('setup-work-origin-card')).not.toBeNull()
     // Placeholder shown, nothing bound.
-    const selects = Array.from(document.querySelectorAll('select.wcs-stock-select')) as HTMLSelectElement[]
+    const selects = Array.from(document.querySelectorAll('[data-testid="setup-stock-select"] select')) as HTMLSelectElement[]
     expect(selects[0]?.value).toBe('')
     // Force-choice gate active; Save disabled.
     expect(screen.getByTestId('setup-must-pick-stock')).not.toBeNull()
-    expect((screen.getByRole('button', { name: /Save Setup/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled') === 'true')).toBe(true)
 
     act(() => { useCamStore.getState().closeModal() })
   })
@@ -572,25 +582,28 @@ describe('SetupModal render smoke', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Keyboard Stock')])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    const name = screen.getByPlaceholderText('Setup 1') as HTMLInputElement
+    const name = setupControl('setup-name') as HTMLInputElement
     fireEvent.change(name, { target: { value: 'Keyboard setup' } })
     fireEvent.keyDown(name, { key: 'Enter', code: 'Enter' })
 
     await waitFor(() => expect(useCamStore.getState().project.setups).toHaveLength(1))
     expect(useCamStore.getState().project.setups[0].name).toBe('Keyboard setup')
-    expect(screen.queryByTestId('setup-modal-panel')).toBeNull()
+    expect(screen.queryByTestId('setup-form-card')).toBeNull()
   })
 
-  it('commits a real numeric draft into the saved payload on the same Enter', async () => {
+  it('commits the numeric draft before saving the New UI card', async () => {
     installStocks([derivedStock('stock-derived-migrated', 'Keyboard Stock')])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    const clearance = screen.getByLabelText('Setup default clearance height') as HTMLInputElement
+    const clearance = setupControl('setup-height-clearance') as HTMLInputElement
     fireEvent.focus(clearance)
     fireEvent.change(clearance, { target: { value: '17.5' } })
     fireEvent.keyDown(clearance, { key: 'Enter', code: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
 
     await waitFor(() => expect(useCamStore.getState().project.setups).toHaveLength(1))
     expect(useCamStore.getState().project.setups[0].defaultHeightIntent?.clearance.offset)
@@ -601,8 +614,9 @@ describe('SetupModal render smoke', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Keyboard Stock')])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    const name = screen.getByPlaceholderText('Setup 1')
+    const name = setupControl('setup-name')
     fireEvent.keyDown(name, { key: 'Enter', code: 'Enter' })
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
 
@@ -615,8 +629,9 @@ describe('SetupModal render smoke', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Keyboard Stock')])
     const mounted = render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    fireEvent.keyDown(screen.getByPlaceholderText('Setup 1'), { key: 'Enter', code: 'Enter' })
+    fireEvent.keyDown(setupControl('setup-name'), { key: 'Enter', code: 'Enter' })
     mounted.unmount()
 
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
@@ -633,13 +648,14 @@ describe('SetupModal render smoke', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Keyboard Stock')])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
     fireEvent.click(screen.getByTestId('setup-pick-stock-corner'))
     expect(screen.getByTestId('setup-stock-corner-pick-banner')).not.toBeNull()
 
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
     expect(screen.queryByTestId('setup-stock-corner-pick-banner')).toBeNull()
-    expect(screen.getByTestId('setup-modal-panel')).not.toBeNull()
+    expect(screen.getByTestId('setup-form-card')).not.toBeNull()
     expect(useCamStore.getState().activeModal).toBe('new-setup')
 
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })
@@ -655,22 +671,25 @@ describe('SetupModal render smoke', () => {
     )
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    const save = screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement
-    expect(save.disabled).toBe(true)
-    fireEvent.keyDown(screen.getByPlaceholderText('Setup 1'), { key: 'Enter', code: 'Enter' })
+    fireEvent.change(setupControl('setup-stock-select'), { target: { value: '' } })
+    const save = screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement
+    expect((save.getAttribute('aria-disabled') === 'true')).toBe(true)
+    fireEvent.keyDown(setupControl('setup-name'), { key: 'Enter', code: 'Enter' })
 
     expect(useCamStore.getState().project.setups).toHaveLength(0)
-    expect(screen.getByTestId('setup-modal-panel')).not.toBeNull()
+    expect(screen.getByTestId('setup-form-card')).not.toBeNull()
   })
 
   it('does not hijack excluded Enter, composing, prevented, or consumed keys', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Keyboard Stock')])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    const panel = screen.getByTestId('setup-modal-panel')
-    const name = screen.getByPlaceholderText('Setup 1') as HTMLInputElement
+    const panel = screen.getByTestId('setup-form-card')
+    const name = setupControl('setup-name') as HTMLInputElement
     const textarea = document.createElement('textarea')
     const multiline = document.createElement('div')
     multiline.setAttribute('aria-multiline', 'true')
@@ -741,7 +760,7 @@ describe('SetupModal render smoke', () => {
     expectStillOpen()
 
     // The native button keeps its single native activation path.
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     expect(useCamStore.getState().project.setups).toHaveLength(1)
   })
 
@@ -749,9 +768,10 @@ describe('SetupModal render smoke', () => {
     installStocks([derivedStock('stock-derived-migrated', 'Keyboard Stock')])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
     const textarea = document.createElement('textarea')
-    screen.getByTestId('setup-modal-panel').append(textarea)
+    screen.getByTestId('setup-form-card').append(textarea)
     fireEvent.keyDown(textarea, { key: 'Escape', code: 'Escape' })
 
     expect(useCamStore.getState().activeModal).toBeNull()

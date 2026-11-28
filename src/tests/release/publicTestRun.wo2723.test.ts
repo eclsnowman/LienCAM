@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error Public Node ESM tool has no declaration file.
-import { checkCoverage, classifyResult, validateReport } from '../../../tools/release/public-test-run.mjs'
+import { checkCoverage, classifyResult, configuredPublicTestFiles, validateReport } from '../../../tools/release/public-test-run.mjs'
 
 const directory = resolve(import.meta.dirname, '../../../test_fixtures/release/public-test-run')
 const fixture = (name: string) => ({
@@ -13,6 +14,30 @@ const fixture = (name: string) => ({
 })
 const timeout = () => fixture('timeout')
 const classify = (data: ReturnType<typeof fixture>) => classifyResult(data.rawExit, data.output, data.report)
+
+describe('public CI coverage follows the configured tier', () => {
+  it('requires only the explicit gate selection, while a slow public test stays on disk', async () => {
+    const root = mkdtempSync(resolve(tmpdir(), 'liencam-public-tier-'))
+    try {
+      writeFileSync(resolve(root, 'fast.test.ts'), "import { it } from 'vitest'; it('fast', () => {})")
+      writeFileSync(resolve(root, 'slow.test.ts'), "import { it } from 'vitest'; it('slow', () => {})")
+      writeFileSync(resolve(root, 'vitest.public.config.mts'), "export default { test: { include: ['fast.test.ts'], exclude: ['slow.test.ts'] } }")
+      expect(await configuredPublicTestFiles(root)).toEqual(['fast.test.ts'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a glob selection that cannot prove exact shard coverage', async () => {
+    const root = mkdtempSync(resolve(tmpdir(), 'liencam-public-tier-'))
+    try {
+      writeFileSync(resolve(root, 'vitest.public.config.mts'), "export default { test: { include: ['**/*.test.ts'] } }")
+      await expect(configuredPublicTestFiles(root)).rejects.toThrow(/explicit file selection/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('WO-2723 narrow public result conversion', () => {
   it('converts only the captured all-pass RPC timeout and preserves its error count', () => {

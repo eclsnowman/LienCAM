@@ -70,7 +70,7 @@ function writeSideView(name: string, reading: Awaited<ReturnType<typeof runHeigh
 <text x="${px(Math.max(box.min.x, x0)) }" y="${(Number(pz(box.max.z)) + 22).toFixed(1)}" font-size="16" fill="white" dx="6">Vise (top Z ${box.max.z.toFixed(2)})</text>
 ${path ? `<path d="${path}" fill="none" stroke="#d62728" stroke-width="1.5"/>` : ''}
 </g></svg>`
-  const dir = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-1618')
+  const dir = join(process.cwd(), '.test-scratch', 'src', 'tests', 'evidence', 'WO-1618')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, `${tag}-${name}.svg`), svg)
 }

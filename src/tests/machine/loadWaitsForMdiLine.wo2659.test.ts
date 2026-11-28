@@ -205,6 +205,12 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
         reply(true, null)
         return
       }
+      // Native reconnect restores await the actual offset receipt.
+      if (message.m === 'setWorkOffset') {
+        const a = message.a as { x?: number; y?: number; z?: number }
+        reply(true, { ok: true, reason: null, offset: { x: a.x ?? 0, y: a.y ?? 0, z: a.z ?? 0 } })
+        return
+      }
       if (message.m === 'selectWcs' && board.holdSelectWcs) return
       reply(true, true)
     }
@@ -423,7 +429,7 @@ describe('WO-2659: Load waits for the moving typed MDI line', () => {
   it('keeps the moving line until completed, then stages the requested file once without starting it', async () => {
     await movingMdi()
     const mark = socket().sent.length
-    expect(requestFile('next.nc')).toEqual({ door: 'program', ok: true, reason: null })
+    expect(requestFile('next.nc')).toEqual({ door: 'program', ok: false, pending: true, reason: 'Load waits for the MDI line' })
     expect(consoleText()).toContain('Load of "next.nc" waits for the MDI line to finish.')
     expect(wire(mark)).not.toContain('loadMoves')
     await polls(1) // First Idle is not the bridge's completed edge.
@@ -443,7 +449,7 @@ describe('WO-2659: Load waits for the moving typed MDI line', () => {
     await settle(20)
     await movingMdi()
     const mark = socket().sent.length
-    expect(requestFile('after.nc')).toMatchObject({ ok: true })
+    expect(requestFile('after.nc')).toMatchObject({ ok: false, pending: true })
     expect(useMachineControl.getState().job.name).toBe('before.nc')
     await finishLine()
     expect(wire(mark).filter((m) => m === 'loadMoves')).toHaveLength(1)
@@ -455,7 +461,7 @@ describe('WO-2659: Load waits for the moving typed MDI line', () => {
     await movingMdi()
     const staged = vi.fn()
     const mark = socket().sent.length
-    expect(loadGcodeTextToolpathProgram('direct.nc', NC, { publishListing: true, onStageResult: staged }).ok).toBe(true)
+    expect(loadGcodeTextToolpathProgram('direct.nc', NC, { publishListing: true, onStageResult: staged }).ok).toBe(false)
     expect(staged).not.toHaveBeenCalled()
     expect(wire(mark)).not.toContain('loadMoves')
     await finishLine()
@@ -558,7 +564,7 @@ describe('WO-2659: Load waits for the moving typed MDI line', () => {
     await settle(20)
     await movingMdi()
     const mark = socket().sent.length
-    expect(loadGcodeFile('invalid.nc', 'G999 X1\nM30\n', null)).toMatchObject({ ok: true })
+    expect(loadGcodeFile('invalid.nc', 'G999 X1\nM30\n', null)).toMatchObject({ ok: false, pending: true })
     await finishLine()
     expect(useMachineControl.getState().job.name).toBeNull()
     expect(useMachineControl.getState().programReadiness.ready, consoleText()).toBe(false)

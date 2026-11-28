@@ -1,4 +1,8 @@
+import { useCommittedDialogSettings } from './committedSettings'
+import { setProfileTargetConsumer } from '../runtime/profileTarget'
+import { Button } from '../../kit'
 import { readableInternalIds } from '../../../lib/operatorLabels'
+import { Toggle } from '../../kit'
 // WO INT-4A: extrude dialog on the BoxSizeDialog pattern -- 'create' mode
 // picks a sketch profile + a DRIVING distance and inserts a new 'feature'
 // DAG node (InsertNodeCommand, undo removes it); 'edit' mode reuses the
@@ -34,6 +38,10 @@ import { readableInternalIds } from '../../../lib/operatorLabels'
 // Center of the chain's persisted direction; Reverse flips that direction and
 // the viewport arrow shows it. An open chain is never built solid: with Thin
 // off it says so in one line and Apply stays off.
+// WO-3239: Output - Solid (absent, as before) or Surface. Surface sweeps the
+// chosen open chain, or the chosen regions' boundaries, into an uncapped sheet
+// written as output 'surface'. It is a new body only: Result is fixed to New
+// body and one line says why; Thin is not offered (a sheet has no wall).
 //
 // WO-035 (UI-107 slice 2): the dialog's live-preview seam, following the
 // OffsetPlaneDialog shape. The intent is geometric only; the page owns the
@@ -43,20 +51,31 @@ import { readableInternalIds } from '../../../lib/operatorLabels'
 
 import { useText, textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
+/** Rule 11: why a region box cannot change (a sketch with one profile; the last region left). */
+const EXTRUDE_WHOLE_SKETCH_ONLY = { ready: false, reason: 'sketch-and-model-workbench:ExtrudeDialog.wholeSketchOnly' } as const
+const EXTRUDE_KEEP_ONE_REGION = { ready: false, reason: 'sketch-and-model-workbench:ExtrudeDialog.keepOneRegion' } as const
 const thinText = textFor('thin-extrude.wo3234')
 const thinEndsText = textFor('thin-extrude-ends.wo3235')
 const thinOpenText = textFor('thin-open-extrude.wo3237')
-import { useEffect, useMemo, useRef, useState } from 'react'
+const runtimeText = textFor('model-runtime.wo3300')
+const surfaceText = textFor('surface-extrude.wo3239')
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { NumericInput } from '../../ui/NumericInput'
 import type { CommandHistory, FeatureDag } from '../../../doc'
-import type { ExtrudeEndTargetIdentity, ProfileRegion, ThinExtrudeSide, ThinOpenSide } from '../../../geom/geom-service'
+import type { ExtrudeEndTargetIdentity, ExtrudeOutput, ProfileRegion, ThinExtrudeSide, ThinOpenSide } from '../../../geom/geom-service'
 import { reverseSweepPathSelector } from '../../../geom/sweep-path'
 import { sweepPathKey } from '../workbench/sweepPathPicker'
 import { DialogShell } from './DialogShell'
+import { RowSelect } from './RowSelect'
+import { usePublishRunningCard } from '../runtime/runningCard'
+import { extrudeHandleSpecs } from '../inview/handleSpec'
+import type { MessageKey } from '../../../notices/types'
 import { EditFeaturePayloadCommand } from './EditFeaturePayloadCommand'
 import { createFeatureCommand } from './createFeatureCommand'
 import { nextId } from './nextId'
-import { featureExpressionParamConsumes, validateFeatureExpression } from '../workbench/featureDimension'
+import { validateFeatureExpression } from '../workbench/featureDimension'
+import { useDrivenFields } from './drivenFields'
+import type { DrivenExpressions } from '../../../doc'
 import {
   DEFAULT_EXTRUDE_BOOL_MODE,
   DEFAULT_EXTRUDE_DIRECTION,
@@ -70,6 +89,8 @@ import {
   EXTRUDE_DIRECTION_LABELS,
   EXTRUDE_END_CONDITIONS,
   EXTRUDE_END_CONDITION_LABELS,
+  EXTRUDE_OUTPUTS,
+  EXTRUDE_OUTPUT_LABELS,
   THIN_OPEN_WALL_SIDES,
   THIN_OPEN_WALL_SIDE_LABELS,
   THIN_WALL_SIDES,
@@ -77,6 +98,7 @@ import {
   isExtrudeBoolMode,
   isExtrudeDirection,
   isExtrudeEndCondition,
+  isExtrudeOutput,
   isThinOpenWallSide,
   isThinWallSide,
   type ExtrudeBoolMode,
@@ -91,6 +113,7 @@ import {
   type StartProfilePick,
 } from '../workbench/profileRegionPicker'
 import { openChainCandidatesForSketch, type ProfileSelector, type RegionSignature } from '../workbench/regionSelector'
+import { isNoProfile, profileHeld, toggleProfile, type HeldProfile } from '../workbench/profileToggle'
 
 export interface ExtrudeFeaturePayload {
   opType: 'extrude'
@@ -110,13 +133,15 @@ export interface ExtrudeFeaturePayload {
   boolMode: ExtrudeBoolMode
   /** required iff boolMode !== 'newBody': the target body feature id. */
   targetFeatureId?: string
-  /** Optional driving expression (e.g. "2*base+5") -- see featureDimension.ts. */
-  expression?: string
+  /** B-04: the formulas that drive its sizes, by field ('distance': '2*base+5'); see doc/params/driven.ts. */
+  expressions?: DrivenExpressions
   /** WO-3234: absent = solid. 'thin' requires wallThickness and wallSide. */
   wallMode?: 'solid' | 'thin'
   wallThickness?: number
   /** WO-3237: left / right / center of travel when profileSelector is a sketch-chain. */
   wallSide?: ThinExtrudeSide | ThinOpenSide
+  /** WO-3239: absent = solid. 'surface' = an uncapped sheet, newBody only. */
+  output?: ExtrudeOutput
   name: string
 }
 
@@ -138,11 +163,24 @@ export function extrudeWallPayloadFields(wall: ExtrudeWallIntent, priorWallMode?
   return priorWallMode === undefined ? {} : { wallMode: 'solid' }
 }
 
+/** WO-3239: the Output part of a preview intent / payload; present only for Surface. */
+export interface ExtrudeOutputIntent {
+  output?: 'surface'
+}
+
+/** WO-3239: the output key an Apply (and its preview) writes. Surface writes
+ *  'surface'. Solid writes nothing on a new extrude -- absent means solid --
+ *  and an edited extrude that said 'surface' is written back as 'solid'. */
+export function extrudeOutputPayloadFields(intent: ExtrudeOutputIntent, priorOutput?: unknown): Record<string, unknown> {
+  if (intent.output === 'surface') return { output: 'surface' }
+  return priorOutput === undefined ? {} : { output: 'solid' }
+}
+
 // WO-035 (UI-107 slice 2): one preview request. Geometric fields only (the
 // feature name never rides here, so renaming can't kill the ghost). This shape
 // is deliberately the PROFILE-CONSUMING template revolve/sweep/loft will
 // extend: a sketch profile reference + a newBody/add-or-cut target.
-export interface ExtrudePreviewIntent extends ExtrudeWallIntent {
+export interface ExtrudePreviewIntent extends ExtrudeWallIntent, ExtrudeOutputIntent {
   mode: 'create' | 'edit'
   /** edit mode only */
   featureId?: string
@@ -157,8 +195,8 @@ export interface ExtrudePreviewIntent extends ExtrudeWallIntent {
   boolMode: ExtrudeBoolMode
   /** present iff boolMode !== 'newBody' */
   targetFeatureId?: string
-  /** Optional driving expression; the scratch replay re-evaluates it. */
-  expression?: string
+  /** B-04: the formulas that drive its sizes; the scratch replay works them out. */
+  expressions?: DrivenExpressions
 }
 
 export type ExtrudePreviewState =
@@ -229,6 +267,9 @@ export interface ExtrudeDialogProps {
    *  dialog intent IS the accepted ready intent and the session baseline
    *  fingerprint still matches the authored model. */
   onApplyGuard?: (intent: ExtrudePreviewIntent) => Promise<string | ExtrudeApplyAcceptance | undefined>
+  /** The open mesh part (an STL) as an Add / Remove target, create only. Choosing it takes the
+   *  mesh into the model as its own step (`take`), and the target becomes that body. */
+  meshTarget?: { id: string; label: string; take: () => Promise<{ ok: true; id: string } | { ok: false; error: string }> }
 }
 
 const DEFAULT_DISTANCE = 15
@@ -282,9 +323,10 @@ export function isUpstreamProducer(dag: FeatureDag, featureId: string | undefine
   return true
 }
 
-export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, treeSketchPick, onTreePickConsumed, bodyOptions, onStartProfilePick, onProfileSelectionChange, onRequestTargetPick, onRequestEndTargetPick, onCancelEndTargetPick, endTargetLabel, onApplied, onClose, previewState, onPreviewIntent, onApplyGuard }: ExtrudeDialogProps) {
+export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, treeSketchPick, onTreePickConsumed, bodyOptions, onStartProfilePick, onProfileSelectionChange, onRequestTargetPick, onRequestEndTargetPick, onCancelEndTargetPick, endTargetLabel, onApplied, onClose, previewState, onPreviewIntent, onApplyGuard, meshTarget }: ExtrudeDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const editing = mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'extrude', editing)
   const existing = editing && featureId !== undefined ? (dag.getNode(featureId)?.payload as Record<string, unknown> | undefined) : undefined
   const suppliedSketches = sketchOptions ?? dag.nodeIds()
     .filter((id) => dag.getNode(id)?.kind === 'sketch')
@@ -292,6 +334,8 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
   const suppliedBodies = bodyOptions ?? []
   const sketches = suppliedSketches.filter((option) => !editing || isUpstreamProducer(dag, featureId, option.id))
   const bodies = suppliedBodies.filter((option) => !editing || isUpstreamProducer(dag, featureId, option.id))
+  const meshOption = editing ? undefined : meshTarget
+  const targetOptions = meshOption === undefined ? bodies : [...bodies, { id: meshOption.id, label: meshOption.label }]
   const [sketchId, setSketchId] = useState<string>((existing?.sketchId as string | undefined) ?? sketchOptions?.[0]?.id ?? '')
   const [profileSelector, setProfileSelector] = useState<ProfileSelector | undefined>(
     existing?.profileSelector as ProfileSelector | undefined,
@@ -299,42 +343,46 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
   const [treeSelectionActive, setTreeSelectionActive] = useState(false)
   const [isPickingProfile, setIsPickingProfile] = useState(false)
   const [profilePickDraft, setProfilePickDraft] = useState<readonly ProfilePickResult[]>([])
+  const [draftReported, setDraftReported] = useState(false)
   const stopProfilePickRef = useRef<ProfilePickStopper | undefined>(undefined)
   const handledTreeSketchPickNonceRef = useRef(0)
-  const [distance, setDistance] = useState<number>((existing?.distance as number | undefined) ?? DEFAULT_DISTANCE)
-  const [expression, setExpression] = useState<string>((existing?.expression as string | undefined) ?? '')
-  const [direction, setDirection] = useState<ExtrudeDirection>(isExtrudeDirection(existing?.direction) ? existing.direction : DEFAULT_EXTRUDE_DIRECTION)
-  const [endCondition, setEndCondition] = useState<ExtrudeEndCondition>(
-    isExtrudeEndCondition(existing?.endCondition)
+  const [distance, setDistance] = useState<number>(initial('distance', (existing?.distance as number | undefined) ?? DEFAULT_DISTANCE))
+  // B-04: the sizes a formula drives (distance, wall, offset), kept as the payload's one map
+  const driven = useDrivenFields(initial('driven', existing), dag)
+  const expression = driven.of('distance') ?? ''
+  const setExpression = (text: string): void => driven.setRaw('distance', text)
+  const [direction, setDirection] = useState<ExtrudeDirection>(initial('direction', isExtrudeDirection(existing?.direction) ? existing.direction : DEFAULT_EXTRUDE_DIRECTION))
+  const [endCondition, setEndCondition] = useState<ExtrudeEndCondition>(initial('endCondition', isExtrudeEndCondition(existing?.endCondition)
       ? existing.endCondition
       : existing?.direction === 'midplane'
         ? 'symmetric'
-        : DEFAULT_EXTRUDE_END_CONDITION,
-  )
-  const [terminalOffset, setTerminalOffset] = useState<number>(
-    typeof existing?.terminalOffset === 'number' && Number.isFinite(existing.terminalOffset) ? existing.terminalOffset : 0,
-  )
+        : DEFAULT_EXTRUDE_END_CONDITION))
+  const [terminalOffset, setTerminalOffset] = useState<number>(initial('terminalOffset', typeof existing?.terminalOffset === 'number' && Number.isFinite(existing.terminalOffset) ? existing.terminalOffset : 0))
   const [endTarget, setEndTarget] = useState<ExtrudeEndTargetIdentity | undefined>(
     existing?.endTarget !== null && typeof existing?.endTarget === 'object'
       ? existing.endTarget as ExtrudeEndTargetIdentity
       : undefined,
   )
   const [pickedEndTargetLabel, setPickedEndTargetLabel] = useState<string | undefined>(undefined)
-  const [boolMode, setBoolMode] = useState<ExtrudeBoolMode>(isExtrudeBoolMode(existing?.boolMode) ? existing.boolMode : DEFAULT_EXTRUDE_BOOL_MODE)
+  const [chosenBoolMode, setBoolMode] = useState<ExtrudeBoolMode>(initial('chosenBoolMode', isExtrudeBoolMode(existing?.boolMode) ? existing.boolMode : DEFAULT_EXTRUDE_BOOL_MODE))
+  // WO-3239: Surface output. A surface is a new body and never Thin; the
+  // solid-only choices stay remembered and come back when Solid is chosen.
+  const [output, setOutput] = useState<ExtrudeOutput>(initial('output', isExtrudeOutput(existing?.output) ? existing.output : 'solid'))
+  const surface = output === 'surface'
+  const boolMode: ExtrudeBoolMode = surface ? 'newBody' : chosenBoolMode
   const [targetFeatureId, setTargetFeatureId] = useState<string>(
     typeof existing?.targetFeatureId === 'string' ? (existing.targetFeatureId as string) : bodies[0]?.id ?? '',
   )
-  const [thin, setThin] = useState<boolean>(existing?.wallMode === 'thin')
-  const [wallThickness, setWallThickness] = useState<number>(
-    typeof existing?.wallThickness === 'number' && Number.isFinite(existing.wallThickness) && existing.wallThickness > 0
+  const [thinChosen, setThin] = useState<boolean>(initial('thinChosen', existing?.wallMode === 'thin'))
+  const thin = thinChosen && !surface
+  const [wallThickness, setWallThickness] = useState<number>(initial('wallThickness', typeof existing?.wallThickness === 'number' && Number.isFinite(existing.wallThickness) && existing.wallThickness > 0
       ? existing.wallThickness
-      : DEFAULT_THIN_WALL_THICKNESS,
-  )
-  const [wallSide, setWallSide] = useState<ThinExtrudeSide | ThinOpenSide>(
-    isThinWallSide(existing?.wallSide) || isThinOpenWallSide(existing?.wallSide) ? existing.wallSide : DEFAULT_THIN_WALL_SIDE,
-  )
+      : DEFAULT_THIN_WALL_THICKNESS))
+  const [wallSide, setWallSide] = useState<ThinExtrudeSide | ThinOpenSide>(initial('wallSide', isThinWallSide(existing?.wallSide) || isThinOpenWallSide(existing?.wallSide) ? existing.wallSide : DEFAULT_THIN_WALL_SIDE))
   const [expressionError, setExpressionError] = useState<string | undefined>(undefined)
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
+  // The mesh part as the target: taken into the model once, while the dialog waits.
+  const meshTakeRef = useRef<'idle' | 'taking' | 'failed'>('idle')
 
   const profileAvailable = sketches.some((option) => option.id === sketchId)
   const treeSketchPickAvailable = treeSketchPick !== undefined && sketches.some((option) => option.id === treeSketchPick.sketchId)
@@ -345,6 +393,12 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
     sketchNode?.payload.regions as ProfileRegion[] | undefined,
   )
   const explicitRegions = explicitRegionSignatures(profileSelector)
+  // P2-26: every region unpicked leaves no profile; nothing previews and Finish waits for a pick.
+  // While the view pick runs, what it has lit (nothing at first) is the profile the preview follows.
+  const liveSelector = useMemo<ProfileSelector | undefined>(() => isPickingProfile && draftReported
+    ? selectorFromProfilePicks(profilePickDraft) ?? { kind: 'regions', regions: [] }
+    : profileSelector, [isPickingProfile, draftReported, profilePickDraft, profileSelector])
+  const noProfile = isNoProfile(liveSelector)
   // WO-3237: an open chain chosen for a Thin wall, and the side read from its
   // travel direction. A side kept from the other kind of selection (Inside on
   // a chain, Left on a region) shows and builds as that kind's default.
@@ -353,10 +407,10 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
   const effectiveWallSide: ThinExtrudeSide | ThinOpenSide = chainSelected
     ? (isThinOpenWallSide(wallSide) ? wallSide : DEFAULT_THIN_OPEN_WALL_SIDE)
     : (isThinWallSide(wallSide) ? wallSide : DEFAULT_THIN_WALL_SIDE)
-  // Listed only while Thin is on: the chain chooser lives in the Thin rows.
-  const chainCandidates = thin ? openChainCandidatesForSketch(sketchId, (id) => dag.getNode(id)).candidates : []
+  // Listed only while Thin or Surface is on: the chain chooser lives in those rows.
+  const chainCandidates = thin || surface ? openChainCandidatesForSketch(sketchId, (id) => dag.getNode(id)).candidates : []
   const chainKey = chainSelector === undefined ? '' : sweepPathKey(chainSelector)
-  const chainNeedsThin = chainSelected && !thin
+  const chainNeedsThin = chainSelected && !thin && !surface
   const selectedRegionCount = isPickingProfile
     ? profilePickDraft.length
     : chainSelected ? 0 : explicitRegions?.length ?? profileCandidates.length
@@ -365,6 +419,21 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
   const explicitlySelectedKeys = new Set((explicitRegions ?? []).map((region) =>
     profilePickKey(sketchId, { kind: 'region', ...region }),
   ))
+  // In-view handles (B1): the distance arrow on the picked regions (all of them for a whole-sketch
+  // pick), drawn by the New UI's view only; the card's distance field stays the one value.
+  const handleProfiles = chainSelected ? [] : explicitRegions === null
+    ? profileCandidates.map((candidate) => candidate.profile)
+    : profileCandidates.filter((candidate) => explicitlySelectedKeys.has(candidate.key)).map((candidate) => candidate.profile)
+  const handles = useMemo(() => extrudeHandleSpecs({
+    profiles: handleProfiles,
+    distance,
+    direction,
+    endCondition,
+    expressionBound: expression.trim() !== '',
+    label: workbenchText('ExtrudeDialog.distance'),
+    ...(thin ? { thin: { thickness: wallThickness, side: effectiveWallSide, label: thinText('wall') } } : {}),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the profiles are read from the keys below
+  }), [sketchNode?.payload, profileSelector, chainSelected, distance, direction, endCondition, expression, thin, wallThickness, effectiveWallSide])
 
   useEffect(() => {
     if (treeSketchPick === undefined || treeSketchPick.nonce <= handledTreeSketchPickNonceRef.current) return
@@ -380,32 +449,61 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
     onTreePickConsumed?.(treeSketchPick.nonce)
   }, [treeSketchPick, treeSketchPickAvailable, isPickingProfile, onTreePickConsumed])
 
+  // P1-86: while Extrude is open (and no armed pick session runs) a click inside a sketch region in
+  // the view picks that region: the card's Sketch and Profile follow it (runtime/profileTarget.ts).
+  const sketchIdsKey = sketches.map((option) => option.id).join('\n')
+  // P2-26: a click on a region Extrude already holds gives it back (workbench/profileToggle.ts). The
+  // held profile is read through a ref, set at once by a click, so the hover right after it is true.
+  const heldRef = useRef<HeldProfile>({ sketchId, profileSelector })
+  useLayoutEffect(() => { heldRef.current = { sketchId, profileSelector } }, [sketchId, profileSelector])
+  useEffect(() => {
+    if (isPickingProfile || sketchIdsKey === '') return
+    const candidatesOf = (id: string) => {
+      const node = dag.getNode(id)
+      return profilePickCandidatesForSketch(id, node?.payload.profile as ProfileRegion | undefined, node?.payload.regions as ProfileRegion[] | undefined)
+    }
+    return setProfileTargetConsumer({
+      allowedIds: sketchIdsKey.split('\n'),
+      holds: (hit) => profileHeld(heldRef.current, hit, candidatesOf(hit.sketchId)),
+      accept: (hit) => {
+        const next = toggleProfile(heldRef.current, hit, candidatesOf(hit.sketchId))
+        heldRef.current = { sketchId: hit.sketchId, profileSelector: next }
+        setSketchId(hit.sketchId)
+        setProfileSelector(next)
+        setTreeSelectionActive(false)
+      },
+    })
+  }, [isPickingProfile, sketchIdsKey, dag])
+
   useEffect(() => {
     // WO-035: edit mode restores + visibly highlights the SAVED profile even
     // when it is a whole-sketch/legacy selector (the region case already
     // highlighted); create keeps its prior region-only behavior.
+    // P2-26: every region the extrude takes is lit, the auto-picked whole sketch too, so a click on
+    // a lit region reads as giving it back; while the view pick runs its own lit set is the one shown.
     onProfileSelectionChange?.(
-      profileSelector?.kind === 'region' || profileSelector?.kind === 'regions' || profileSelector?.kind === 'sketch-chain'
-        ? { sketchId, profileSelector }
-        : editing && profileAvailable
-          ? { sketchId, profileSelector: { kind: 'whole-sketch' } }
-          : null,
+      isPickingProfile || noProfile ? null
+        : profileSelector?.kind === 'region' || profileSelector?.kind === 'regions' || profileSelector?.kind === 'sketch-chain'
+          ? { sketchId, profileSelector }
+          : profileAvailable
+            ? { sketchId, profileSelector: { kind: 'whole-sketch' } }
+            : null,
     )
     return () => onProfileSelectionChange?.(null)
-  }, [sketchId, profileSelector, onProfileSelectionChange, editing, profileAvailable])
+  }, [sketchId, profileSelector, onProfileSelectionChange, profileAvailable, isPickingProfile, noProfile])
 
   const needsTarget = boolMode !== 'newBody'
   const needsEndTarget = endCondition === 'toFace' || endCondition === 'toPart' || endCondition === 'toVertex'
   const supportsTerminalOffset = endCondition === 'upToNext' || needsEndTarget
   const targetAvailable = !needsTarget || bodies.some((option) => option.id === targetFeatureId)
-  const noTargetAvailable = needsTarget && bodies.length === 0
+  const noTargetAvailable = needsTarget && targetOptions.length === 0
   const missingTarget = needsTarget && (targetFeatureId === '' || !targetAvailable)
   const previewControlled = onPreviewIntent !== undefined
   const thinWallValid = !thin || (Number.isFinite(wallThickness) && wallThickness > 0)
   // A pending preview does NOT disable Apply: the page's onApplyGuard awaits
   // the in-flight evaluation and commits only its accepted candidate. Only an
   // explicit refusal (bad geometry, drifted model) blocks the button.
-  const applyDisabled = !profileAvailable || noTargetAvailable || missingTarget || (needsEndTarget && endTarget === undefined) ||
+  const applyDisabled = !profileAvailable || noProfile || noTargetAvailable || missingTarget || (needsEndTarget && endTarget === undefined) ||
     !thinWallValid || chainNeedsThin ||
     (previewControlled && previewState?.status === 'refused')
 
@@ -415,8 +513,12 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
   // that fails validation. The numeric field clamps at its own min, so
   // distance <= 0 is only reachable through a stale initial payload.
   const boundExpression = expression.trim()
+  // the distance formula counts only while the extent is a distance
+  const usesField = (field: string): boolean => field !== 'distance' || endCondition === 'blind' || endCondition === 'symmetric'
+  const expressionsKey = JSON.stringify(driven.patch(usesField))
+  const expressionsPatch = useMemo(() => JSON.parse(expressionsKey) as { expressions?: DrivenExpressions }, [expressionsKey])
   const previewIntent = useMemo<ExtrudePreviewIntent | null>(() => {
-    if (!profileAvailable || noTargetAvailable || missingTarget) return null
+    if (!profileAvailable || noProfile || noTargetAvailable || missingTarget) return null
     if ((endCondition === 'blind' || endCondition === 'symmetric') && (!Number.isFinite(distance) || distance <= 0)) return null
     if ((endCondition === 'blind' || endCondition === 'symmetric') && boundExpression !== '' && !validateFeatureExpression(boundExpression).ok) return null
     if (supportsTerminalOffset && !Number.isFinite(terminalOffset)) return null
@@ -427,7 +529,7 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
       mode,
       ...(editing && featureId !== undefined ? { featureId } : {}),
       sketchId,
-      ...(profileSelector !== undefined ? { profileSelector } : {}),
+      ...(liveSelector !== undefined ? { profileSelector: liveSelector } : {}),
       distance,
       direction,
       endCondition,
@@ -435,15 +537,31 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
       ...(needsEndTarget && endTarget !== undefined ? { endTarget } : {}),
       boolMode,
       ...(needsTarget ? { targetFeatureId } : {}),
-      ...((endCondition === 'blind' || endCondition === 'symmetric') && boundExpression !== '' ? { expression: boundExpression } : {}),
+      ...expressionsPatch,
       ...(thin ? { wallMode: 'thin' as const, wallThickness, wallSide: effectiveWallSide } : {}),
+      ...(surface ? { output: 'surface' as const } : {}),
     }
   // eslint-disable-next-line react-hooks/preserve-manual-memoization -- advisory: no React Compiler runs in this build; the manual memo is intentional
-  }, [profileAvailable, noTargetAvailable, missingTarget, distance, boundExpression, mode, editing, featureId, sketchId, profileSelector, direction, endCondition, supportsTerminalOffset, terminalOffset, needsEndTarget, endTarget, boolMode, needsTarget, targetFeatureId, thin, thinWallValid, chainNeedsThin, wallThickness, effectiveWallSide])
+  }, [profileAvailable, noProfile, noTargetAvailable, missingTarget, distance, boundExpression, expressionsPatch, mode, editing, featureId, sketchId, liveSelector, direction, endCondition, supportsTerminalOffset, terminalOffset, needsEndTarget, endTarget, boolMode, needsTarget, targetFeatureId, thin, thinWallValid, chainNeedsThin, wallThickness, effectiveWallSide, surface])
 
   useEffect(() => {
     onPreviewIntent?.(previewIntent)
   }, [onPreviewIntent, previewIntent])
+
+  useEffect(() => {
+    if (meshOption === undefined || !needsTarget) return
+    if (targetFeatureId === '' && bodies.length === 0) {
+      setTargetFeatureId(meshOption.id)
+      return
+    }
+    if (targetFeatureId !== meshOption.id || meshTakeRef.current !== 'idle') return
+    meshTakeRef.current = 'taking'
+    void meshOption.take().then((taken) => {
+      meshTakeRef.current = taken.ok ? 'idle' : 'failed'
+      if (taken.ok) setTargetFeatureId(taken.id)
+      else setApplyError(taken.error)
+    })
+  }, [meshOption, needsTarget, targetFeatureId, bodies.length])
 
   // MW-PICKS-1: arms the shared workbench viewport target-body pick (ports
   // BooleanDialog's requestViewportSequence pattern -- single role here, no
@@ -473,11 +591,13 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
     if (onStartProfilePick === undefined) return
     setIsPickingProfile(true)
     setProfilePickDraft([])
+    setDraftReported(false)
     const stop = onStartProfilePick({
       allowedIds: sketches.map((option) => option.id),
       prompt: workbenchText('ExtrudeDialog.clickRegionsToToggleThemThenPressEnterOr'),
       maxPicks: 'many',
-      onSelectionChange: setProfilePickDraft,
+      // P2-26: once the view says what it has lit, the preview follows that set
+      onSelectionChange: (results) => { setProfilePickDraft(results); setDraftReported(true) },
       onDone: (results) => {
         const result = results[0]
         if (result !== undefined) {
@@ -564,13 +684,14 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
       }
       acceptance = refusal
     }
-    const paramConsumes = featureExpressionParamConsumes(bound === '' ? undefined : bound)
+    const paramConsumes = driven.consumes(usesField)
     const wallIntent: ExtrudeWallIntent = thin ? { wallMode: 'thin', wallThickness, wallSide: effectiveWallSide } : {}
+    const outputIntent: ExtrudeOutputIntent = surface ? { output: 'surface' } : {}
 
     if (editing && featureId !== undefined) {
       const node = dag.getNode(featureId)
       const {
-        expression: _priorExpression,
+        expressions: _priorExpressions,
         targetFeatureId: _priorTargetFeatureId,
         profileSelector: _priorProfileSelector,
         endCondition: _priorEndCondition,
@@ -580,6 +701,7 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
         wallMode: priorWallMode,
         wallThickness: _priorWallThickness,
         wallSide: _priorWallSide,
+        output: priorOutput,
         ...restPayload
       } = node?.payload ?? {}
       const payload = {
@@ -598,8 +720,9 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
         ...(acceptance?.resolvedEndTargets !== undefined ? { resolvedEndTargets: acceptance.resolvedEndTargets } : {}),
         boolMode,
         ...(needsTarget ? { targetFeatureId } : {}),
-        ...((endCondition === 'blind' || endCondition === 'symmetric') && bound !== '' ? { expression: bound } : {}),
+        ...expressionsPatch,
         ...extrudeWallPayloadFields(wallIntent, priorWallMode),
+        ...extrudeOutputPayloadFields(outputIntent, priorOutput),
       }
       const targetConsumes = needsTarget ? [targetFeatureId] : []
       const endTargetConsumes = endTarget !== undefined && 'planeFeatureId' in endTarget ? [endTarget.planeFeatureId] : []
@@ -615,6 +738,7 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ distance, direction, endCondition, terminalOffset, chosenBoolMode, output, thinChosen, wallThickness, wallSide, driven: driven.patch() })
       onApplied(featureId)
     } else {
       const id = nextId(dag, 'F')
@@ -632,8 +756,9 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
         ...(acceptance?.resolvedEndTargets !== undefined ? { resolvedEndTargets: acceptance.resolvedEndTargets } : {}),
         boolMode,
         ...(boolMode !== 'newBody' ? { targetFeatureId } : {}),
-        ...((endCondition === 'blind' || endCondition === 'symmetric') && bound !== '' ? { expression: bound } : {}),
+        ...expressionsPatch,
         ...extrudeWallPayloadFields(wallIntent),
+        ...extrudeOutputPayloadFields(outputIntent),
         name: extrudeNameWithRegionSummary(workbenchText('ExtrudeDialog.extrude2', { id: String(id) }), featureRegionSummary),
       }
       try {
@@ -642,10 +767,112 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ distance, direction, endCondition, terminalOffset, chosenBoolMode, output, thinChosen, wallThickness, wallSide, driven: driven.patch() })
       onApplied(id)
     }
     onClose()
   }
+
+  function changeEndCondition(next: ExtrudeEndCondition): void {
+    onCancelEndTargetPick?.()
+    setEndCondition(next)
+    setEndTarget(undefined)
+    setPickedEndTargetLabel(undefined)
+    if (next === 'symmetric') setDirection('midplane')
+    else if (direction === 'midplane' && next !== 'throughAll') setDirection('up')
+  }
+
+  // WO-3300: the same values and edits for the New UI's feature card (this dialog stays their owner)
+  const blankable = (value: string | number | boolean | null): string => (typeof value === 'string' ? value : '')
+  const directionChoices = EXTRUDE_DIRECTIONS.filter((d) => endCondition === 'symmetric' ? d === 'midplane' : endCondition === 'throughAll' || d !== 'midplane')
+  const applyBlocked: MessageKey | undefined = !profileAvailable ? 'sketch-and-model-workbench:ExtrudeDialog.selectAnAvailableUpstreamSketchProfile'
+    : isPickingProfile ? 'sketch-and-model-workbench:ExtrudeDialog.clickRegionsToToggleThemPressEnterOrDone'
+      : noProfile ? 'sketch-and-model-workbench:ExtrudeDialog.pickProfileInViewport'
+      : noTargetAvailable || missingTarget ? 'sketch-and-model-workbench:ExtrudeDialog.selectAnAvailableUpstreamTargetBody'
+        : needsEndTarget && endTarget === undefined
+          ? (endCondition === 'toFace' ? 'sketch-and-model-workbench:ExtrudeDialog.pickFaceOrPlane' : endCondition === 'toPart' ? 'sketch-and-model-workbench:ExtrudeDialog.pickPartOrBody' : 'sketch-and-model-workbench:ExtrudeDialog.pickVertexOrPoint')
+          : chainNeedsThin ? 'thin-open-extrude.wo3237:needsThin' : undefined
+  // The prompt bar: what the view waits for now, in the dialog's own words.
+  const endPickWord = workbenchText(endCondition === 'toFace' ? 'ExtrudeDialog.pickFaceOrPlane' : endCondition === 'toPart' ? 'ExtrudeDialog.pickPartOrBody' : 'ExtrudeDialog.pickVertexOrPoint')
+  // P2-26: while the view pick runs, its own bar (prompt, count, Cancel, Done) is the one bar; a
+  // second prompt here stacked on top of it.
+  const prompt = isPickingProfile ? undefined
+    : !profileAvailable ? workbenchText('ExtrudeDialog.selectAnAvailableUpstreamSketchProfile')
+      : noProfile ? workbenchText('ExtrudeDialog.pickProfileInViewport')
+      : needsEndTarget && endTarget === undefined ? endPickWord : undefined
+  // A5: the Sketch row below names the sketch, so Profile says which regions
+  // (a chain keeps the sketch name; it has no region count).
+  const cardProfileValue = profileCandidates.length === 0 || chainSelected
+    ? sketches.find((option) => option.id === sketchId)?.label ?? (sketchId || null)
+    : !isPickingProfile && explicitRegions === null ? workbenchText('ExtrudeDialog.wholeSketch') : profileRegionSummary
+  usePublishRunningCard({
+    kind: 'extrude',
+    applyBlocked,
+    prompt,
+    handles: isPickingProfile ? [] : handles,
+    needsDialog: applyError !== undefined || !thinWallValid || (previewControlled && previewState?.status === 'refused'),
+    sections: [
+      {
+        id: 'input', caption: runtimeText('card.input'), fields: [
+          { kind: 'reference', id: 'profile', label: workbenchText('ExtrudeDialog.profile'), value: cardProfileValue, placeholder: workbenchText('ExtrudeDialog.pickProfileInViewport'), active: isPickingProfile },
+          { kind: 'select', id: 'sketch', label: workbenchText('ExtrudeDialog.sketch').replace(/[:\s]+$/, ''), value: sketchId, options: sketches.map((option) => ({ value: option.id, label: option.label })) },
+        ],
+      },
+      {
+        id: 'extent', caption: runtimeText('card.extent'), summary: `${EXTRUDE_END_CONDITION_LABELS[endCondition]}, ${EXTRUDE_DIRECTION_LABELS[direction]}`, fields: [
+          { kind: 'choice', id: 'endCondition', label: workbenchText('ExtrudeDialog.end'), value: endCondition, options: EXTRUDE_END_CONDITIONS.map((condition) => ({ value: condition, label: EXTRUDE_END_CONDITION_LABELS[condition] })) },
+          { kind: 'select', id: 'direction', label: workbenchText('ExtrudeDialog.direction'), value: direction, options: directionChoices.map((d) => ({ value: d, label: EXTRUDE_DIRECTION_LABELS[d] })) },
+          ...(endCondition === 'blind' || endCondition === 'symmetric'
+            ? [{ kind: 'number' as const, id: 'distance', label: workbenchText('ExtrudeDialog.distance'), value: distance, quantity: 'length' as const, drivable: true, expression: driven.of('distance') }]
+            : []),
+          ...(needsEndTarget
+            ? [{ kind: 'reference' as const, id: 'endTarget', label: endPickWord, placeholder: workbenchText('ExtrudeDialog.none'),
+              value: endTarget === undefined ? null : pickedEndTargetLabel ?? endTargetLabel?.(endTarget) ?? ('planeFeatureId' in endTarget ? endTarget.planeFeatureId : endTarget.bodyFeatureId) }]
+            : []),
+          ...(supportsTerminalOffset
+            ? [{ kind: 'number' as const, id: 'terminalOffset', label: workbenchText('ExtrudeDialog.offset'), value: terminalOffset, quantity: 'length' as const, drivable: true, expression: driven.of('terminalOffset') }]
+            : []),
+        ],
+      },
+      {
+        id: 'result', caption: workbenchText('ExtrudeDialog.result'), fields: [
+          { kind: 'choice', id: 'boolMode', label: workbenchText('ExtrudeDialog.result'), value: boolMode, options: EXTRUDE_BOOL_MODES.map((m) => ({ value: m, label: EXTRUDE_BOOL_MODE_LABELS[m] })) },
+          ...(needsTarget
+            ? [{ kind: 'select' as const, id: 'target', label: workbenchText('ExtrudeDialog.target'), value: targetFeatureId, options: targetOptions.map((option) => ({ value: option.id, label: option.label })) }]
+            : []),
+        ],
+      },
+      {
+        id: 'options', caption: runtimeText('card.options'), fields: [
+          { kind: 'toggle', id: 'thin', label: thinText('thin'), on: thin },
+          ...(thin ? [{ kind: 'number' as const, id: 'wallThickness', label: thinText('wall'), value: wallThickness, quantity: 'length' as const, drivable: true, expression: driven.of('wallThickness') }] : []),
+        ],
+      },
+    ],
+    setField: (id, value) => {
+      if (id === 'sketch') { setSketchId(blankable(value)); setProfileSelector({ kind: 'whole-sketch' }); setTreeSelectionActive(false) }
+      else if (id === 'endCondition' && isExtrudeEndCondition(value)) changeEndCondition(value)
+      else if (id === 'direction' && isExtrudeDirection(value)) setDirection(value)
+      else if (id === 'distance' && typeof value === 'number') { driven.setRaw('distance', ''); setDistance(value) }
+      else if (id === 'boolMode' && isExtrudeBoolMode(value)) setBoolMode(value)
+      else if (id === 'target') setTargetFeatureId(blankable(value))
+      else if (id === 'thin') setThin(value === true)
+      else if (id === 'wallThickness' && typeof value === 'number') { driven.setRaw('wallThickness', ''); setWallThickness(value) }
+      else if (id === 'terminalOffset' && typeof value === 'number') { driven.setRaw('terminalOffset', ''); setTerminalOffset(value) }
+    },
+    setFieldFormula: (id, text) => {
+      if (id === 'distance') return driven.bind(id, text, setDistance)
+      if (id === 'wallThickness') return driven.bind(id, text, setWallThickness)
+      if (id === 'terminalOffset') return driven.bind(id, text, setTerminalOffset)
+      return null
+    },
+    activateField: (id) => {
+      if (id === 'profile') { if (isPickingProfile) finishProfilePick(); else beginProfilePick() }
+      else if (id === 'endTarget') beginEndTargetPick()
+    },
+    apply: () => { if (applyBlocked === undefined && !applyDisabled) void handleApply() },
+    cancel: isPickingProfile ? cancelProfilePick : onClose,
+  })
 
   return (
     <DialogShell
@@ -656,7 +883,7 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
       applyDisabled={applyDisabled || isPickingProfile}
       floatingPalette
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="mdlg-col">
         <button
           type="button"
           className="op-pick-btn"
@@ -672,45 +899,44 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
           </span>
         </button>
         {treeSelectionActive && (
-          <div data-testid="extrude-tree-sketch-status" style={{ color: 'var(--text-accent)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-tree-sketch-status" className="mdlg-accent">
             {workbenchText('ExtrudeDialog.sketch')}{sketches.find((option) => option.id === sketchId)?.label ?? sketchId}{workbenchText('ExtrudeDialog.fromTheDesignTreeWholeSketch')}</div>
         )}
         {isPickingProfile && (
-          <div data-testid="extrude-profile-pick-guidance" style={{ color: 'var(--text-accent)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-profile-pick-guidance" className="mdlg-accent">
             {workbenchText('ExtrudeDialog.clickRegionsToToggleThemPressEnterOrDone')}</div>
         )}
         {(profileSelector?.kind === 'region' || profileSelector?.kind === 'regions' || chainSelected) && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span data-testid="extrude-selected-profile-region" style={{ color: 'var(--text-accent)', fontSize: 'var(--font-size-sm)' }}>
+            <span data-testid="extrude-selected-profile-region" className="mdlg-accent">
               {workbenchText('ExtrudeDialog.chosen')}{chainSelector !== undefined
                 ? thinOpenText('chainOption', { sketch: sketches.find((option) => option.id === sketchId)?.label ?? sketchId, curves: chainSelector.steps.map((step) => step.entityId).join(' \u2192 ') })
                 : profileRegionSummary}
             </span>
-            <button
+            <Button native
               type="button"
-              className="modal-btn"
+              emphasis="secondary"
               data-testid="extrude-use-whole-sketch"
               onClick={() => {
                 setProfileSelector({ kind: 'whole-sketch' })
                 setTreeSelectionActive(false)
               }}
             >
-              {workbenchText('ExtrudeDialog.useWholeSketch')}</button>
+              {workbenchText('ExtrudeDialog.useWholeSketch')}</Button>
           </div>
         )}
         <details>
-          <summary style={{ color: 'var(--text-muted)', cursor: 'pointer' }}>{workbenchText('ExtrudeDialog.chooseProfileByNameFallback')}</summary>
+          <summary className="mdlg-summary">{workbenchText('ExtrudeDialog.chooseProfileByNameFallback')}</summary>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-            <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.profile')}</span>
-            <select
-              data-testid="extrude-profile-select"
+            <span className="mdlg-caption">{workbenchText('ExtrudeDialog.profile')}</span>
+            <RowSelect
+              testId="extrude-profile-select"
               value={sketchId}
-              onChange={(e) => {
-                setSketchId(e.target.value)
+              onChange={(value) => {
+                setSketchId(value)
                 setProfileSelector({ kind: 'whole-sketch' })
                 setTreeSelectionActive(false)
               }}
-              style={{ flex: 1 }}
             >
               {!profileAvailable && sketchId !== '' && <option value={sketchId}>{workbenchText('ExtrudeDialog.unavailable')}{sketchId}{workbenchText('ExtrudeDialog.value')}</option>}
               {sketches.map((opt) => (
@@ -718,7 +944,7 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </RowSelect>
           </label>
           {profileCandidates.length > 0 && (
             <div data-testid="extrude-profile-region-fallback" style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8, paddingLeft: 78 }}>
@@ -726,75 +952,65 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
                 const checked = (explicitRegions === null && !chainSelected) || explicitlySelectedKeys.has(candidate.key)
                 const onlyExplicitChoice = explicitRegions?.length === 1 && checked
                 return (
-                  <label key={candidate.key} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <input
-                      type="checkbox"
-                      data-testid={`extrude-profile-region-${index + 1}`}
-                      checked={checked}
-                      disabled={candidate.profileSelector.kind !== 'region' || onlyExplicitChoice}
-                      onChange={(event) => setFallbackRegionChecked(candidate.key, event.target.checked)}
-                    />
-                    {workbenchText('ExtrudeDialog.region')}{index + 1}
-                  </label>
+                  <Toggle
+                    key={candidate.key}
+                    inputTestId={`extrude-profile-region-${index + 1}`}
+                    ariaLabel={`${workbenchText('ExtrudeDialog.region')}${index + 1}`}
+                    label={`${workbenchText('ExtrudeDialog.region')}${index + 1}`}
+                    on={checked}
+                    availability={candidate.profileSelector.kind !== 'region' ? EXTRUDE_WHOLE_SKETCH_ONLY
+                      : onlyExplicitChoice ? EXTRUDE_KEEP_ONE_REGION : undefined}
+                    onChange={(on) => setFallbackRegionChecked(candidate.key, on)}
+                  />
                 )
               })}
             </div>
           )}
         </details>
         {!profileAvailable && (
-          <div data-testid="extrude-profile-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-profile-error" className="mdlg-danger">
             {workbenchText('ExtrudeDialog.selectAnAvailableUpstreamSketchProfile')}</div>
         )}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.end')}</span>
-          <select
-            data-testid="extrude-end-condition-select"
+        <label className="mdlg-row">
+          <span className="mdlg-caption">{workbenchText('ExtrudeDialog.end')}</span>
+          <RowSelect
+            testId="extrude-end-condition-select"
             value={endCondition}
-            onChange={(e) => {
-              const next = e.target.value as ExtrudeEndCondition
-              onCancelEndTargetPick?.()
-              setEndCondition(next)
-              setEndTarget(undefined)
-              setPickedEndTargetLabel(undefined)
-              if (next === 'symmetric') setDirection('midplane')
-              else if (direction === 'midplane' && next !== 'throughAll') setDirection('up')
-            }}
-            style={{ flex: 1 }}
+            onChange={(value) => changeEndCondition(value as ExtrudeEndCondition)}
           >
             {EXTRUDE_END_CONDITIONS.map((condition) => (
               <option key={condition} value={condition} data-testid={`extrude-end-condition-option-${condition}`}>
                 {EXTRUDE_END_CONDITION_LABELS[condition]}
               </option>
             ))}
-          </select>
+          </RowSelect>
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.direction')}</span>
-          <select
-            data-testid="extrude-direction-select"
+        <label className="mdlg-row">
+          <span className="mdlg-caption">{workbenchText('ExtrudeDialog.direction')}</span>
+          <RowSelect
+            testId="extrude-direction-select"
             value={direction}
-            onChange={(e) => setDirection(e.target.value as ExtrudeDirection)}
+            onChange={(value) => setDirection(value as ExtrudeDirection)}
             disabled={endCondition === 'symmetric'}
-            style={{ flex: 1 }}
           >
             {EXTRUDE_DIRECTIONS.filter((d) => endCondition === 'symmetric' ? d === 'midplane' : endCondition === 'throughAll' || d !== 'midplane').map((d) => (
               <option key={d} value={d} data-testid={`extrude-direction-option-${d}`}>
                 {EXTRUDE_DIRECTION_LABELS[d]}
               </option>
             ))}
-          </select>
+          </RowSelect>
         </label>
         {(endCondition === 'blind' || endCondition === 'symmetric') && (
           <>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.distance')}</span>
-              <span data-testid="extrude-distance" style={{ flex: 1 }}>
+            <label className="mdlg-row">
+              <span className="mdlg-caption">{workbenchText('ExtrudeDialog.distance')}</span>
+              <span data-testid="extrude-distance" className="mdlg-grow">
                 <NumericInput value={distance} onChange={setDistance} min={0.1} disabled={expression.trim() !== ''} style={{ width: '100%' }} />
               </span>
-              <span style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>{workbenchText('ExtrudeDialog.mm')}</span>
+              <span className="mdlg-note">{workbenchText('ExtrudeDialog.mm')}</span>
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.fx')}</span>
+            <label className="mdlg-row">
+              <span className="mdlg-caption">{workbenchText('ExtrudeDialog.fx')}</span>
               <input
                 data-testid="extrude-distance-expression"
                 type="text"
@@ -806,34 +1022,77 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
             </label>
           </>
         )}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 70, color: 'var(--text-muted)' }}>{thinText('wall')}</span>
-          <input
-            type="checkbox"
-            data-testid="extrude-thin-toggle"
-            checked={thin}
-            onChange={(e) => setThin(e.target.checked)}
-          />
-          <span>{thinText('thin')}</span>
+        <label className="mdlg-row">
+          <span className="mdlg-caption">{surfaceText('output')}</span>
+          <RowSelect
+            testId="extrude-output-select"
+            value={output}
+            onChange={(value) => setOutput(value as ExtrudeOutput)}
+          >
+            {EXTRUDE_OUTPUTS.map((o) => (
+              <option key={o} value={o} data-testid={`extrude-output-option-${o}`}>
+                {EXTRUDE_OUTPUT_LABELS[o]}
+              </option>
+            ))}
+          </RowSelect>
         </label>
+        {surface && (
+          <>
+            <label className="mdlg-row">
+              <span className="mdlg-caption">{surfaceText('surfaceSource')}</span>
+              <RowSelect
+                testId="extrude-surface-chain-select"
+                value={chainKey}
+                onChange={(value) => {
+                  const picked = chainCandidates.find((candidate) => candidate.key === value)
+                  setProfileSelector(picked === undefined ? { kind: 'whole-sketch' } : picked.selector)
+                  setTreeSelectionActive(false)
+                }}
+                shrink
+              >
+                <option value="">{surfaceText('surfaceSourceRegions')}</option>
+                {chainKey !== '' && !chainCandidates.some((candidate) => candidate.key === chainKey) && (
+                  <option value={chainKey}>{chainSelector!.sketchId}: {chainSelector!.steps.map((step) => step.entityId).join(' \u2192 ')}</option>
+                )}
+                {chainCandidates.map((candidate) => (
+                  <option key={candidate.key} value={candidate.key}>
+                    {thinOpenText('chainOption', {
+                      sketch: sketches.find((option) => option.id === sketchId)?.label ?? sketchId,
+                      curves: candidate.selector.steps.map((step) => step.entityId).join(' \u2192 '),
+                    })}
+                  </option>
+                ))}
+              </RowSelect>
+            </label>
+            <div data-testid="extrude-surface-summary" className="mdlg-accent">
+              {surfaceText('surfaceSummary')}
+            </div>
+          </>
+        )}
+        {!surface && (
+          <div className="mdlg-row">
+            <span className="mdlg-caption">{thinText('wall')}</span>
+            <Toggle inputTestId="extrude-thin-toggle" ariaLabel={thinText('thin')} label={thinText('thin')} on={thin} onChange={setThin} />
+          </div>
+        )}
         {chainNeedsThin && (
-          <div data-testid="extrude-thin-open-needs-thin" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
-            {thinOpenText('needsThin')}
+          <div data-testid="extrude-thin-open-needs-thin" className="mdlg-danger">
+            {thinOpenText('needsThin')} {surfaceText('orSurface')}
           </div>
         )}
         {thin && (
           <>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 70, color: 'var(--text-muted)' }}>{thinOpenText('source')}</span>
-              <select
-                data-testid="extrude-thin-open-chain-select"
+            <label className="mdlg-row">
+              <span className="mdlg-caption">{thinOpenText('source')}</span>
+              <RowSelect
+                testId="extrude-thin-open-chain-select"
                 value={chainKey}
-                onChange={(e) => {
-                  const picked = chainCandidates.find((candidate) => candidate.key === e.target.value)
+                onChange={(value) => {
+                  const picked = chainCandidates.find((candidate) => candidate.key === value)
                   setProfileSelector(picked === undefined ? { kind: 'whole-sketch' } : picked.selector)
                   setTreeSelectionActive(false)
                 }}
-                style={{ flex: 1, minWidth: 0 }}
+                shrink
               >
                 <option value="">{thinOpenText('sourceRegions')}</option>
                 {chainKey !== '' && !chainCandidates.some((candidate) => candidate.key === chainKey) && (
@@ -847,39 +1106,38 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
                     })}
                   </option>
                 ))}
-              </select>
-              <button
+              </RowSelect>
+              <Button native
                 type="button"
-                className="modal-btn modal-btn-ghost"
+                emphasis="ghost"
                 data-testid="extrude-thin-open-reverse"
                 disabled={chainSelector === undefined}
                 onClick={() => { if (chainSelector !== undefined) setProfileSelector(reverseSweepPathSelector(chainSelector)) }}
               >
                 {thinOpenText('reverse')}
-              </button>
+              </Button>
             </label>
             {chainSelector !== undefined && (
-              <div data-testid="extrude-thin-open-direction" style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>
+              <div data-testid="extrude-thin-open-direction" className="mdlg-note">
                 {thinOpenText('travels', { curve: chainSelector.steps[0].entityId, last: chainSelector.steps[chainSelector.steps.length - 1].entityId })}
               </div>
             )}
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 70, color: 'var(--text-muted)' }}>{thinText('thickness')}</span>
-              <span data-testid="extrude-thin-thickness" style={{ flex: 1 }}>
+            <label className="mdlg-row">
+              <span className="mdlg-caption">{thinText('thickness')}</span>
+              <span data-testid="extrude-thin-thickness" className="mdlg-grow">
                 {/* No min: any finite positive wall is built exactly as typed. A
                     floor would clamp 0.005 to itself; zero or negative is refused
                     below with its reason instead. */}
                 <NumericInput value={wallThickness} onChange={setWallThickness} style={{ width: '100%' }} />
               </span>
-              <span style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>{workbenchText('ExtrudeDialog.mm')}</span>
+              <span className="mdlg-note">{workbenchText('ExtrudeDialog.mm')}</span>
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 70, color: 'var(--text-muted)' }}>{thinText('side')}</span>
-              <select
-                data-testid="extrude-thin-side"
+            <label className="mdlg-row">
+              <span className="mdlg-caption">{thinText('side')}</span>
+              <RowSelect
+                testId="extrude-thin-side"
                 value={effectiveWallSide}
-                onChange={(e) => setWallSide(e.target.value as ThinExtrudeSide | ThinOpenSide)}
-                style={{ flex: 1 }}
+                onChange={(value) => setWallSide(value as ThinExtrudeSide | ThinOpenSide)}
               >
                 {chainSelected
                   ? THIN_OPEN_WALL_SIDES.map((side) => (
@@ -892,14 +1150,14 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
                         {THIN_WALL_SIDE_LABELS[side]}
                       </option>
                     ))}
-              </select>
+              </RowSelect>
             </label>
             {!thinWallValid ? (
-              <div data-testid="extrude-thin-thickness-invalid" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+              <div data-testid="extrude-thin-thickness-invalid" className="mdlg-danger">
                 {thinText('thicknessMustBePositive', { thickness: String(wallThickness) })}
               </div>
             ) : (
-              <div data-testid="extrude-thin-summary" data-side={effectiveWallSide} style={{ color: 'var(--text-accent)', fontSize: 'var(--font-size-sm)' }}>
+              <div data-testid="extrude-thin-summary" data-side={effectiveWallSide} className="mdlg-accent">
                 {chainSelected
                   ? effectiveWallSide === 'left'
                     ? thinOpenText('summaryLeft', { thickness: String(wallThickness) })
@@ -914,19 +1172,19 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
               </div>
             )}
             {(endCondition === 'upToNext' || endCondition === 'toPart') && (
-              <div data-testid="extrude-thin-end-note" style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>
+              <div data-testid="extrude-thin-end-note" className="mdlg-note">
                 {thinEndsText('wallsStopOnTheirOwnSection')}
               </div>
             )}
           </>
         )}
         {supportsTerminalOffset && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.offset')}</span>
-            <span data-testid="extrude-terminal-offset" style={{ flex: 1 }}>
+          <label className="mdlg-row">
+            <span className="mdlg-caption">{workbenchText('ExtrudeDialog.offset')}</span>
+            <span data-testid="extrude-terminal-offset" className="mdlg-grow">
               <NumericInput value={terminalOffset} onChange={setTerminalOffset} style={{ width: '100%' }} />
             </span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>{workbenchText('ExtrudeDialog.mm')}</span>
+            <span className="mdlg-note">{workbenchText('ExtrudeDialog.mm')}</span>
           </label>
         )}
         {needsEndTarget && (
@@ -948,24 +1206,29 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
           </button>
         )}
         {needsEndTarget && endTarget === undefined && (
-          <div data-testid="extrude-end-target-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-end-target-error" className="mdlg-danger">
             {EXTRUDE_END_CONDITION_LABELS[endCondition]}{workbenchText('ExtrudeDialog.needsAnEligibleTargetFromTheViewportOrModel')}</div>
         )}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.result')}</span>
-          <select
-            data-testid="extrude-boolmode-select"
+        <label className="mdlg-row">
+          <span className="mdlg-caption">{workbenchText('ExtrudeDialog.result')}</span>
+          <RowSelect
+            testId="extrude-boolmode-select"
             value={boolMode}
-            onChange={(e) => setBoolMode(e.target.value as ExtrudeBoolMode)}
-            style={{ flex: 1 }}
+            onChange={(value) => setBoolMode(value as ExtrudeBoolMode)}
+            disabled={surface}
           >
             {EXTRUDE_BOOL_MODES.map((m) => (
               <option key={m} value={m} data-testid={`extrude-boolmode-option-${m}`}>
                 {EXTRUDE_BOOL_MODE_LABELS[m]}
               </option>
             ))}
-          </select>
+          </RowSelect>
         </label>
+        {surface && (
+          <div data-testid="extrude-surface-new-body-only" className="mdlg-note">
+            {surfaceText('surfaceNewBodyOnly')}
+          </div>
+        )}
         {needsTarget && (
           <>
             <button
@@ -975,40 +1238,39 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
               disabled={onRequestTargetPick === undefined}
               onClick={beginTargetPick}
             >
-              {workbenchText('ExtrudeDialog.pickBodyInViewport')}<span className="op-pick-count">{(bodies.find((option) => option.id === targetFeatureId)?.label ?? targetFeatureId) || workbenchText('ExtrudeDialog.none')}</span>
+              {workbenchText('ExtrudeDialog.pickBodyInViewport')}<span className="op-pick-count">{(targetOptions.find((option) => option.id === targetFeatureId)?.label ?? targetFeatureId) || workbenchText('ExtrudeDialog.none')}</span>
             </button>
             <details>
-              <summary style={{ color: 'var(--text-muted)', cursor: 'pointer' }}>{workbenchText('ExtrudeDialog.chooseTargetByNameFallback')}</summary>
+              <summary className="mdlg-summary">{workbenchText('ExtrudeDialog.chooseTargetByNameFallback')}</summary>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('ExtrudeDialog.target')}</span>
-                <select
-                  data-testid="extrude-target-select"
+                <span className="mdlg-caption">{workbenchText('ExtrudeDialog.target')}</span>
+                <RowSelect
+                  testId="extrude-target-select"
                   value={targetFeatureId}
-                  onChange={(e) => setTargetFeatureId(e.target.value)}
-                  style={{ flex: 1 }}
+                  onChange={(value) => setTargetFeatureId(value)}
                 >
-                  {!targetAvailable && targetFeatureId !== '' && <option value={targetFeatureId}>{workbenchText('ExtrudeDialog.unavailable')}{targetFeatureId}{workbenchText('ExtrudeDialog.value')}</option>}
-                  {bodies.length === 0 && <option value="">{workbenchText('ExtrudeDialog.noBodyAvailable')}</option>}
-                  {bodies.map((opt) => (
+                  {!targetAvailable && targetFeatureId !== '' && targetFeatureId !== meshOption?.id && <option value={targetFeatureId}>{workbenchText('ExtrudeDialog.unavailable')}{targetFeatureId}{workbenchText('ExtrudeDialog.value')}</option>}
+                  {targetOptions.length === 0 && <option value="">{workbenchText('ExtrudeDialog.noBodyAvailable')}</option>}
+                  {targetOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </RowSelect>
               </label>
             </details>
           </>
         )}
         {noTargetAvailable && (
-          <div data-testid="extrude-target-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-target-error" className="mdlg-danger">
             {EXTRUDE_BOOL_MODE_LABELS[boolMode]}{workbenchText('ExtrudeDialog.needsAnExistingBodyToTargetCreateOneFirst')}</div>
         )}
         {needsTarget && !noTargetAvailable && !targetAvailable && (
-          <div data-testid="extrude-target-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-target-error" className="mdlg-danger">
             {workbenchText('ExtrudeDialog.selectAnAvailableUpstreamTargetBody')}</div>
         )}
         {expressionError !== undefined && (
-          <div data-testid="extrude-distance-expression-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-distance-expression-error" className="mdlg-danger">
             {readableInternalIds(expressionError)}
           </div>
         )}
@@ -1032,7 +1294,7 @@ export function ExtrudeDialog({ dag, history, mode, featureId, sketchOptions, tr
           </div>
         )}
         {applyError !== undefined && (
-          <div data-testid="extrude-apply-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+          <div data-testid="extrude-apply-error" className="mdlg-danger">
             {readableInternalIds(applyError)}
           </div>
         )}

@@ -168,16 +168,16 @@ describe('WO-905: spindleCommands is derived from the link, not read off the wir
   })
 })
 
-describe('WO-905: RPM becomes a setpoint word HERE, using the definition', () => {
+describe.each(['cw', 'ccw'] as const)('WO-905: RPM becomes a setpoint word HERE, using the definition (%s)', direction => {
   it('sends the call with the definition-scaled word, never a G-code line', async () => {
     const { ctrl, transport } = await connect(GT)
-    expect(ctrl.spindleOn?.('cw', 5000)).toBe(true)
+    expect(ctrl.spindleOn?.(direction, 5000)).toBe(true)
 
     const calls = transport.calls('spindleOn')
     expect(calls).toHaveLength(1)
     // 5000 RPM * 10000 / 24000 = 2083.33 -> 2083. The same word the machine
     // ran on 2026-08-22, and the same number as the macro's rpm / 2.4.
-    expect(calls[0].a).toEqual({ direction: 'cw', setpointWord: 2083 })
+    expect(calls[0].a).toEqual({ direction, setpointWord: 2083 })
 
     // Nothing text-shaped went out - that is the whole point of this order.
     expect(transport.calls('sendCommand')).toHaveLength(0)
@@ -186,8 +186,8 @@ describe('WO-905: RPM becomes a setpoint word HERE, using the definition', () =>
 
   it('scales the top of the range too', async () => {
     const { ctrl, transport } = await connect(GT)
-    ctrl.spindleOn?.('cw', 24000)
-    expect(transport.calls('spindleOn')[0].a).toEqual({ direction: 'cw', setpointWord: 10000 })
+    ctrl.spindleOn?.(direction, 24000)
+    expect(transport.calls('spindleOn')[0].a).toEqual({ direction, setpointWord: 10000 })
   })
 
   it('carries the direction through', async () => {
@@ -198,14 +198,14 @@ describe('WO-905: RPM becomes a setpoint word HERE, using the definition', () =>
 
   it('refuses, and says why, when no definition is active', async () => {
     const { ctrl, transport, events } = await connect(null)
-    expect(ctrl.spindleOn?.('cw', 5000)).toBe(false)
+    expect(ctrl.spindleOn?.(direction, 5000)).toBe(false)
     expect(transport.calls('spindleOn')).toHaveLength(0)
     expect(events.consoles.some((c) => c.severity === 'error' && /inverter/i.test(c.text))).toBe(true)
   })
 
   it('reports clamping instead of silently running a wrapped word', async () => {
     const { ctrl, events } = await connect(GT)
-    ctrl.spindleOn?.('cw', 999999)
+    ctrl.spindleOn?.(direction, 999999)
     expect(events.consoles.some((c) => c.severity === 'warn' && /limited/i.test(c.text))).toBe(true)
   })
 })

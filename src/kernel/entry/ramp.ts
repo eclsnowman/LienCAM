@@ -5,6 +5,7 @@
 // Contour's tab-clamped ramp keep their own walks (mapping.ts cites them).
 
 import type { MoveRole, ToolpathMove, Vec2 } from '../../types'
+import { entryFallback, entrySkipMessage, zigzagEntry } from './fallback'
 
 /** Visits points along an operation's own path, `traveled` mm from the ramp start, until
  *  `length` mm have been covered (the last visit at or past `length`). */
@@ -40,6 +41,18 @@ export function rampTo(
   const totalDrop = fromZ - toZ
   if (totalDrop <= 1e-6) return fromIdx
 
+  // Owner 2026-11-13 (no auto-plunge), as the library's rampTo: a contour too short to carry
+  // the ramp in 50 laps zigzags on it, or the region is not cut - never a vertical finish.
+  let perimeter = 0
+  for (let i = 0; i < n; i++) perimeter += Math.hypot(path[(i + 1) % n].x - path[i].x, path[(i + 1) % n].y - path[i].y)
+  if (totalDrop / tanAngle > 50 * perimeter) {
+    const rotated = Array.from({ length: n + 1 }, (_, i) => ({ ...path[(fromIdx + i) % n], z: toZ }))
+    const selected = entryFallback({ ramp: () => zigzagEntry(rotated, fromZ, tanAngle) })
+    if (!selected) throw new Error(entrySkipMessage(`Profile at (${path[fromIdx].x.toFixed(2)}, ${path[fromIdx].y.toFixed(2)})`))
+    for (const p of selected.value) moves.push({ type: 'feed', ...p, feed: rampRate, role: 'ramp' })
+    return fromIdx
+  }
+
   let landed = -1
   rampDescent(moves, (length, visit) => {
     let distAccum = 0
@@ -50,8 +63,6 @@ export function rampTo(
       visit(path[j], distAccum)
       if (distAccum >= length) landed = j
     }
-    // A contour too short to carry the ramp in 50 laps: finish the drop where it began.
-    if (landed < 0) visit(path[fromIdx], length)
   }, fromZ, toZ, totalDrop / tanAngle, rampRate)
   return landed < 0 ? fromIdx : landed
 }

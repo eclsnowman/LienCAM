@@ -4,7 +4,7 @@
 // the Smart Height authority the old editors re-author on every finish-depth edit.
 import { operationSafetyHeightIntent, operationSafetyUserOverridePlanes, setupDefaultHeightIntent } from '../../../cam/heightIntent'
 import type { OperationHeightIntentV2 } from '../../../cam/smartHeights/types'
-import type { HeightIntentV1, HeightParams, Operation, Setup } from '../../../../types'
+import type { HeightIntentV1, HeightParams, Operation, Setup, Tool } from '../../../../types'
 import type { EditContext, OpContext, ParamChoice, ParamDecl, ParamGroup, ParamRange, ParamValue, StoredOperation } from '../..'
 import type { MessageKey } from '../../../../notices/types'
 
@@ -23,6 +23,16 @@ export interface Op3dContext extends OpContext {
   readonly libraryStepoverMm?: number
 }
 
+/** WO-2211: the tool record's library stepover (mm), read from the entry the feed seed reads
+ *  ('default', else the first material); undefined when the tool has none. The window and the
+ *  card both seed a new 3D operation's stepover from it. */
+export function toolLibraryStepoverMm(tool: Pick<Tool, 'feedsAndSpeeds'>): number | undefined {
+  const entry = tool.feedsAndSpeeds?.['default']
+    ?? (tool.feedsAndSpeeds ? Object.values(tool.feedsAndSpeeds)[0] : undefined)
+  const stepover = entry?.stepover
+  return typeof stepover === 'number' && Number.isFinite(stepover) && stepover > 0 ? stepover : undefined
+}
+
 /** What a finish-depth edit needs beyond the contract's EditContext: the Setup that owns the
  *  operation, whose default heights the old Properties panel falls back to when the operation has
  *  no height intent of its own (contract request: add it to EditContext). */
@@ -34,6 +44,9 @@ export interface Edit3dContext extends EditContext {
  *  aimed at (params.faceScope): both are picked in the viewport, so the card's slot draws them. */
 export const SOURCE_SOLID: ParamDecl = { key: 'geometrySelections', type: 'geometry', default: null, labelKey: field('sourceSolid'), group: 'geometry' }
 export const FACE_SCOPE: ParamDecl = { key: 'params.faceScope', type: 'geometry', default: null, labelKey: field('faceScope'), helpKey: help('faceScope'), group: 'geometry' }
+/** WO-3388: the New Operation window's "Minimize Z travel" on its Heights tab (on unless turned
+ *  off; off makes the non-cutting hops rise to Retract). */
+export const MINIMIZE_Z_TRAVEL: ParamDecl = { key: 'heights.minimizeZTravel', type: 'boolean', default: true, labelKey: field('minimizeZTravel'), helpKey: help('minimizeZTravel'), group: 'heights' }
 export const TOOL: ParamDecl = { key: 'toolId', type: 'tool', default: null, labelKey: field('tool'), group: 'tool' }
 
 export const DIRECTIONS = ['climb', 'conventional'] as const
@@ -88,19 +101,34 @@ type IntentBuilder = (input: {
  *  Setup default) with the planes the operator overrode on this operation kept as overrides. */
 export function finishDepthWrites(build: IntentBuilder, value: ParamValue, op: StoredOperation, context: EditContext): Record<string, unknown> {
   const finishDepth = typeof value === 'number' && Number.isFinite(value) ? value : undefined
-  const out: Record<string, unknown> = { 'params.finishDepth': finishDepth }
+  const geometryIds = Array.isArray(op.geometrySelections) ? [...op.geometrySelections as readonly string[]] : []
+  return { 'params.finishDepth': finishDepth, ...reauthoredHeights(build, op, context, geometryIds, finishDepth) }
+}
+
+/** P1 D10 (H3): picking another Source solid re-authors the Smart Height scope over the new solid,
+ *  as a finish-depth edit does, so Generate machines the solid the card shows instead of refusing
+ *  with the old solid's scope. */
+export function sourceSolidWrites(build: IntentBuilder, value: ParamValue, op: StoredOperation, context: EditContext): Record<string, unknown> {
+  const picked = pickWrites('geometrySelections', value) as { geometrySelections: string[] }
+  const params = op.params as { finishDepth?: unknown } | undefined
+  const finishDepth = typeof params?.finishDepth === 'number' && Number.isFinite(params.finishDepth) ? params.finishDepth : undefined
+  return { ...picked, ...reauthoredHeights(build, op, context, picked.geometrySelections, finishDepth) }
+}
+
+/** The operation's Smart Height authority rebuilt from its own height intent (else the Setup
+ *  default), the planes the operator overrode on this operation kept as overrides. */
+function reauthoredHeights(build: IntentBuilder, op: StoredOperation, context: EditContext, geometryIds: string[], finishDepth: number | undefined): Record<string, unknown> {
   const setup = (context as Edit3dContext).setup
-  if (!setup) return out
+  if (!setup) return {}
   const heights = op.heights as HeightParams | undefined
   const base = heights?.heightIntent ?? setupDefaultHeightIntent(setup)
   const safetyIntent = operationSafetyHeightIntent(base, operationSafetyUserOverridePlanes(op as Pick<Operation, 'smartHeight'>))
-  const geometryIds = Array.isArray(op.geometrySelections) ? [...op.geometrySelections as readonly string[]] : []
   try {
-    out.smartHeight = { kind: 'smart_v2', intent: build({ setupId: setup.id, geometryIds, safetyIntent, finishDepthMm: finishDepth }) }
+    return { smartHeight: { kind: 'smart_v2', intent: build({ setupId: setup.id, geometryIds, safetyIntent, finishDepthMm: finishDepth }) } }
   } catch {
     // the builder refuses an operation with no source solid (the old panel's edit threw there and
-    // stored nothing); the depth is kept and the authority left as it is (an operation with no
+    // stored nothing); the edit is kept and the authority left as it is (an operation with no
     // solid cannot compute)
+    return {}
   }
-  return out
 }

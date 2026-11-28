@@ -211,9 +211,11 @@ describe('WO-2868 a Push/Pull inserted above a Fillet by rollback', () => {
     await waitFor(() => expect(hooks().scheduler.statusOf(fillet), status(fillet)).toBe('failed'), { timeout: 60_000 })
     const diag = hooks().scheduler.diagnosticsOf(fillet)
     expect(diag.map((d) => d.code), status(fillet)).toEqual(['REFERENCE_UNRESOLVED'])
-    // the tree row carries the reason in plain words, not the code
+    // P2-15 shows unresolved references as needs-repair (degraded); the
+    // scheduler still records the failed operation and its exact diagnostic.
+    // The tree row carries the reason in plain words, not the code.
     const badge = () => screen.getByTestId(`feature-row-${fillet}`).querySelector('[data-testid="feature-status-badge"]')
-    await waitFor(() => expect(badge()?.getAttribute('data-status')).toBe('failed'))
+    await waitFor(() => expect(badge()?.getAttribute('data-status')).toBe('degraded'))
     expect(badge()?.getAttribute('data-tooltip')).toBe('The picked edge or face is no longer on the model - pick it again')
     // and rolling forward said so once in the console, naming the Fillet
     await waitFor(() => expect(consoleLines.filter((line) => /refused/.test(line))).toHaveLength(1))

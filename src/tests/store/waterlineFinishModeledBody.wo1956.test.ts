@@ -17,7 +17,7 @@
 import { createRequire } from 'node:module'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLocalGeomService, type GeomClient } from '../../geom'
-import type { BodyHandle, ProfileRegion } from '../../geom/geom-service'
+import type { BodyHandle, ProfileRegion, TessBuffers } from '../../geom/geom-service'
 import { GeometryCache } from '../../viewport3d/GeometryCache'
 import { progressiveTessellate } from '../../viewport3d/progressiveTessellate'
 import { modelBodyDisplayFromCached } from '../../viewport3d/modelBodyDisplay'
@@ -46,6 +46,17 @@ const bridge = vi.hoisted(() => ({
   stlBytes: null as ArrayBuffer | null,
   cam3dCalls: 0,
   client: null as unknown,
+  camTess: null as TessBuffers | null,
+}))
+
+// P1-115: this fixture constructs its B-rep directly, without a saved DAG.
+// Supply the actual tolerance-driven kernel tessellation at the headless seam.
+vi.mock('../../lib/cam/modelBodyHoleRecognition', async (importOriginal) => typedMock<typeof import('../../lib/cam/modelBodyHoleRecognition')>({
+  ...(await importOriginal<typeof import('../../lib/cam/modelBodyHoleRecognition')>()),
+  tessellateModelBodyHeadless: vi.fn(async () => {
+    if (!bridge.camTess) throw new Error('The real fixture body has not been tessellated')
+    return structuredClone(bridge.camTess)
+  }),
 }))
 
 vi.mock('../../cam3d/integration/appClient', async (importOriginal) => {
@@ -131,6 +142,9 @@ async function buildBlockWithBoss(): Promise<BuiltBody> {
       target: block.body as BodyHandle,
     })
     expect(boss.ok, JSON.stringify(boss.diagnostics)).toBe(true)
+    bridge.camTess = await client.tessellate(boss.body as BodyHandle, {
+      deflection: 0.05 / 4, angularDeflection: 0.35,
+    })
     await progressiveTessellate(client, cache, 'BOSS', boss.body as BodyHandle)
     const cached = cache.get('BOSS')!
     const display = modelBodyDisplayFromCached(cached)
@@ -259,7 +273,7 @@ function waterlineOperation(geoId: string): Operation {
       passes: { stepdown: 2, stepover: 1.5, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
       linking: {
         entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-        leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+        leadOutRadius: 0,
       },
       params: {
         stepdown: 2, tolerance: 0.05, stockToLeave: 0, minSlopeDeg: 0,
@@ -383,6 +397,10 @@ describe('WO-1956 waterline finish cuts a modeled body', () => {
   it('computes contour rings at each Z level that follow the boss walls and the block walls', async () => {
     expect(built.modeled.format).toBe('model')
     const moves = await computeReady(built.modeled)
+    const { tessellateModelBodyHeadless } = await import('../../lib/cam/modelBodyHoleRecognition')
+    expect(tessellateModelBodyHeadless).toHaveBeenCalledWith(
+      'BOSS', PLACEMENT.modelItemId, { deflection: 0.05 / 4, angularDeflection: 0.35 }, undefined,
+    )
     const cut = cuts(moves)
     expect(cut.length).toBeGreaterThan(20)
     expect(bridge.cam3dCalls).toBeGreaterThan(0)

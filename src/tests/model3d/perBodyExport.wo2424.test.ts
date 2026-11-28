@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // Production button -> geometry writer -> saveFile. STEPControl_Reader and
 // Three's STLLoader independently read the saved bytes, rather than inspecting
@@ -175,7 +176,7 @@ describe('WO-2424 per-body exports and project filenames', () => {
   it('exports the selected mesh-backed body as STL, including current edits and hidden state', async () => {
     const originalState = useCamStore.getState()
     try {
-      const fixture = readFileSync(resolve(__dirname, '../evidence/WO-1846/acceptance-plate.stl'))
+      const fixture = readFileSync(fixturePath(resolve(__dirname, '../fixtures/WO-1846/acceptance-plate.stl')))
       stlCache.set('plate', fixture.buffer.slice(fixture.byteOffset, fixture.byteOffset + fixture.byteLength) as ArrayBuffer)
       const geometry: ImportedGeometry = {
         id: 'plate', name: 'acceptance plate', filename: 'acceptance plate.stl', type: 'mesh', format: 'stl',

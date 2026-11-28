@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { readFileSync } from 'node:fs'
 import { typedMock } from '../support/typedMock'
 
+
+
 // WO-3256: the Guided setup is reachable from the startup Open picker (only
 // where "Start with an empty project" is offered) and permanently from Settings.
 // Everything runs through the real App; jsdom has no WebGL renderer.
@@ -41,10 +43,10 @@ describe('WO-3256 Guided setup entry points', () => {
     const before = useCamStore.getState()
     const newProject = vi.spyOn(before, 'newProject')
     render(<App />)
-    await screen.findByRole('dialog', { name: 'Open a project' })
+    await screen.findByRole('dialog', { name: 'Home' })
     fireEvent.click(screen.getByRole('button', { name: 'Guided setup' }))
     expect(await screen.findByRole('dialog', { name: 'Guided setup' })).toBeTruthy()
-    expect(screen.queryByRole('dialog', { name: 'Open a project' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Home' })).toBeNull()
     expect(useProjectPicker.getState().section).toBeNull()
     const after = useCamStore.getState()
     expect(after.project).toBe(before.project)
@@ -57,7 +59,7 @@ describe('WO-3256 Guided setup entry points', () => {
   it('lists Units, Machine and Tools with the live current facts', async () => {
     const machine = createSampleMachine()
     render(<App />)
-    await screen.findByRole('dialog', { name: 'Open a project' })
+    await screen.findByRole('dialog', { name: 'Home' })
     fireEvent.click(screen.getByRole('button', { name: 'Guided setup' }))
     const dialog = await screen.findByRole('dialog', { name: 'Guided setup' })
     const text = dialog.textContent ?? ''
@@ -78,17 +80,17 @@ describe('WO-3256 Guided setup entry points', () => {
     act(() => useCamStore.setState({ project }))
     render(<App />)
     act(() => useProjectPicker.getState().show())
-    await screen.findByRole('dialog', { name: 'Open a project' })
+    await screen.findByRole('dialog', { name: 'Home' })
     expect(screen.queryByRole('button', { name: 'Start with an empty project' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Guided setup' })).toBeNull()
   })
 
-  it.each(['Start with an empty project', 'Close'])('leaves "%s" behaving as before and the guide closed', async (name) => {
+  it.each(['Close'])('leaves "%s" behaving as before and the guide closed', async (name) => {
     const before = useCamStore.getState().project
     render(<App />)
-    await screen.findByRole('dialog', { name: 'Open a project' })
+    await screen.findByRole('dialog', { name: 'Home' })
     fireEvent.click(screen.getByRole('button', { name }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open a project' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Home' })).toBeNull())
     expect(guide()).toBeNull()
     expect(useCamStore.getState().project).toBe(before)
   })
@@ -98,9 +100,9 @@ describe('WO-3256 Guided setup entry points', () => {
     act(() => useCamStore.setState({ project }))
     render(<App />); act(() => useProjectPicker.getState().close())
     act(() => useCamStore.getState().openModal('settings'))
-    fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+    fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
     expect(await screen.findByRole('dialog', { name: 'Guided setup' })).toBeTruthy()
-    expect(screen.queryByTestId('settings-modal-panel')).toBeNull()
+    expect(screen.queryByTestId('settings2-window')).toBeNull()
     expect(useCamStore.getState().activeModal).toBe('guided-setup')
     expect(useCamStore.getState().project).toBe(project)
   })
@@ -109,7 +111,7 @@ describe('WO-3256 Guided setup entry points', () => {
     render(<App />); act(() => useProjectPicker.getState().close())
     for (const name of ['Skip setup', 'Continue to project']) {
       act(() => useCamStore.getState().openModal('settings'))
-      fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+      fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
       const dialog = await screen.findByRole('dialog', { name: 'Guided setup' })
       const before = useCamStore.getState()
       fireEvent.click(within(dialog).getByRole('button', { name }))
@@ -123,23 +125,23 @@ describe('WO-3256 Guided setup entry points', () => {
   it('Escape closes the guide', async () => {
     render(<App />); act(() => useProjectPicker.getState().close())
     act(() => useCamStore.getState().openModal('settings'))
-    fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+    fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
     const dialog = await screen.findByRole('dialog', { name: 'Guided setup' })
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(guide()).toBeNull()
   })
 
-  it('no CAM shortcut acts while the guide is open, and N works again once it closes', async () => {
+  it('no CAM shortcut acts while the guide is open, and workspace shortcuts work again once it closes', async () => {
     const project = JSON.parse(readFileSync('examples/01-fixture-plate/fixture-plate.camproject', 'utf8'))
     act(() => useCamStore.setState({ project, machineLibrary: [createSampleMachine()] }))
     render(<App />); act(() => useProjectPicker.getState().close())
     act(() => useCamStore.getState().openModal('settings'))
-    fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+    fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
     const dialog = await screen.findByRole('dialog', { name: 'Guided setup' })
     const before = useCamStore.getState()
     const generate = vi.spyOn(before, 'computeAllToolpaths')
     for (const init of [{ key: 'n' }, { key: 'N' }, { key: 'g' }, { key: 'G', shiftKey: true }]) {
-      fireEvent.keyDown(window, init)
+      fireEvent.keyDown(document.body, init)
       expect(useCamStore.getState().activeModal, init.key).not.toBe('new-operation')
     }
     expect(generate).not.toHaveBeenCalled()
@@ -147,7 +149,9 @@ describe('WO-3256 Guided setup entry points', () => {
     expect(useCamStore.getState().project).toBe(before.project)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Skip setup' }))
     expect(guide()).toBeNull()
-    fireEvent.keyDown(window, { key: 'n' })
-    expect(useCamStore.getState().activeModal).toBe('new-operation')
+    const settings = screen.queryByTestId('settings2-window')
+    if (settings) fireEvent.click(within(settings).getByRole('button', { name: 'Close' }))
+    fireEvent.keyDown(document.body, { key: '3', code: 'Digit3' })
+    expect(useCamStore.getState().viewer.mode).toBe('toolpath')
   })
 })

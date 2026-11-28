@@ -29,6 +29,7 @@
 // correctness (which is INT-17A/CAM-1's territory, not this gate's).
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { ShapeUtils, Vector2 } from 'three'
 import { useCamStore } from '../../store'
 import { DERIVED_STOCK_ID } from '../../store/migrateHierarchy'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
@@ -66,6 +67,16 @@ function buildWallMesh(polygons: Pt2[][], z0: number, z1: number): { positions: 
       indices.push(b0, b1, t1)
       indices.push(b0, t1, t0)
     }
+  }
+  // TEST-WRONG (P5-6 review): the fixture declares a solid, so supply its
+  // real caps too. Side-wall billboards are not a closed-part certificate.
+  const flat = polygons.flat(), base = positions.length / 3
+  for (const p of flat) positions.push(p.x, p.y, z0, p.x, p.y, z1)
+  const triangles = ShapeUtils.triangulateShape(polygons[0].map(p => new Vector2(p.x, p.y)),
+    polygons.slice(1).map(ring => ring.map(p => new Vector2(p.x, p.y))))
+  for (const [a, b, c] of triangles) {
+    indices.push(base + 2 * a, base + 2 * b, base + 2 * c)
+    indices.push(base + 2 * a + 1, base + 2 * c + 1, base + 2 * b + 1)
   }
   return { positions, indices }
 }
@@ -175,7 +186,7 @@ const passes: PassParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 2, rampLength: 5,
-  leadInRadius: 1.5, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 1.5, leadOutRadius: 1,
 }
 const tool = {
   id: 'tool-1', name: 'EM6', type: 'flat_end_mill', diameter: 6,
@@ -188,11 +199,13 @@ function makeOp(
   heights: HeightParams,
 ): Operation {
   const params = type === 'contour_2d'
-      ? { geometryId, loopIds: [], side: 'outside', direction: 'climb' }
+      // TEST-WRONG: 'outside' was never a valid side; it selected the
+      // inner route through the claimed solid. Keep the intended outer profile.
+      ? { geometryId, loopIds: [], side: 'outer', direction: 'climb' }
       : type === 'adaptive_clearing_2d'
       ? {
           geometryId, loopIds: [], boundarySource: 'geometry',
-          targetEngagement: 0.4, maxEngagement: 0.7, stepDistance: 0.4,
+          stepDistance: 0.4,
           thetaMax: Math.PI / 3, climb: true, rampAngle: 3,
           completionTolerance: 1, helixDiameter: 90, tolerance: 0.05,
           integralWallFollow: true, wallCleanupAsWeGo: false,
@@ -341,6 +354,28 @@ describe('CAM-BINDING Stage 2: a modeled body really computes (contour_2d)', () 
         if (v !== undefined) expect(Number.isFinite(v as number)).toBe(true)
       }
     }
+  })
+})
+
+describe('G5 11-14: an Outside Contour with no pick on a modelled part cuts its outline, not its holes', () => {
+  it('leaves the through hole alone instead of cutting a ring around it into the part', async () => {
+    // a 40x30 box with a 10x10 through hole: the whole-body profile is the outline and the hole
+    const geo = modelGeo('mbh', 'Box With Hole', true)
+    const square: Pt2[] = [{ x: -5, y: -5 }, { x: 5, y: -5 }, { x: 5, y: 5 }, { x: -5, y: 5 }]
+    const mesh = buildWallMesh([rectCW(40, 30), square], 0, 10)
+    Object.assign((geo as unknown as { modelBody: { display: { positions: number[]; indices: number[] } } }).modelBody.display,
+      { positions: mesh.positions, indices: mesh.indices })
+    const op = makeOp('contour_2d', 'mbh', absoluteHeights)
+    ;(op.params as unknown as { side: string }).side = 'outer'
+    installProject([geo], op, IDENTITY_LEGACY_PLACEMENT)
+
+    await useCamStore.getState().computeOperationToolpath('setup-1', 'op-1')
+
+    expect(currentOp().status, `errorMessage: ${currentOp().errorMessage}`).toBe('ready')
+    const cuts = cuttingMoves(currentOp().toolpathMoves ?? [])
+    expect(cuts.length).toBeGreaterThan(0)
+    // every cut is the 6 mm cutter outside the 40x30 outline; none circles the hole inside the part
+    for (const m of cuts) expect(Math.abs(m.x) >= 20 || Math.abs(m.y) >= 15, `cut at X${m.x} Y${m.y}`).toBe(true)
   })
 })
 

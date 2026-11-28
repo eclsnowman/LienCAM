@@ -1,0 +1,361 @@
+{
+  "productCommit": "1a9da2f1c6f",
+  "captureCommit": "5b3ae15ac57",
+  "forcedTypeScript": {
+    "command": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc -b --force --pretty false",
+    "log": "%TEMP%/render-mode-round4-tsc-closeout.log",
+    "priorExitCode": 0,
+    "exitCode": 0
+  },
+  "directTests": {
+    "files": 5,
+    "passedTests": 32,
+    "failedTests": 0,
+    "exitCode": 0,
+    "report": "%TEMP%/render-mode-round4-recheck.json",
+    "log": "%TEMP%/render-mode-round4-recheck.log"
+  },
+  "negativeControl": {
+    "target": "WorkbenchInspectBody.tsx mesh part target",
+    "failure": "Appearance did not persist on the STL part",
+    "exitCode": 1,
+    "method": "isolated browser response mutation; no repository source mutation",
+    "log": "%TEMP%/render-mode-round4-negative.log"
+  },
+  "captures": {
+    "width": 1680,
+    "height": 979,
+    "baselineChangedPixels": 0,
+    "roundTripChangedPixels": 0,
+    "defaultAfterMaterialEditChangedPixels": 0,
+    "scriptSha256": "d9fa7619214b4fef7c421172bcca299599876e2f3d1a3b61017da6bc15c1c66e",
+    "results": "round4-results.json"
+  },
+  "focused": {
+    "state": "complete_with_failures",
+    "relatedFiles": 3094,
+    "selectedFiles": 737,
+    "selection": "Related cam/cam3d/kernel/post/benchmark/heights files plus direct runtime importers and changed test files. Interface-only edits are covered by forced tsc; their type-only test imports do not execute changed code. No whole folders, partitions or main rerun.",
+    "fileList": "round4-focused-files.txt",
+    "report": "%TEMP%/render-mode-round4-focused.json",
+    "log": "%TEMP%/render-mode-round4-focused.log",
+    "exitCode": 1,
+    "passedFiles": 719,
+    "failedFiles": 18,
+    "tests": 7226,
+    "passedTests": 7072,
+    "failedTests": 38,
+    "pendingTests": 116,
+    "unhandledWorkerRpcErrors": 10,
+    "failures": [
+      {
+        "file": "src/tests/benchmark/adaptiveQualityOracle.wo3226.test.ts",
+        "message": "Hook timed out in 240000ms.",
+        "tests": []
+      },
+      {
+        "file": "src/tests/benchmark/chainRunner.refusalRow.alpha3.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2899 refusal rows records the real form-cylinder default rough as ready M-PART-4 PASS",
+            "durationMs": 306790.271,
+            "failure": "Error: STACK_TRACE_ERROR"
+          },
+          {
+            "name": "WO-2899 refusal rows records torus PASS on the default starter controls",
+            "durationMs": 149491.89139999996,
+            "failure": "AssertionError: expected 'FAIL' to be 'PASS' // Object.is equality"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/full.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-1218 full benchmark scorecard compares every full row with its committed baseline",
+            "durationMs": 40.321100000001024,
+            "failure": "AssertionError: expected [ \u2026(81) ] to deeply equal []"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/settingsMetrics.alpha3.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2900 settings measurements collects settings at the production scoring boundary without mutating moves",
+            "durationMs": 180040.03830000001,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/smoke.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-1217 benchmark smoke scorecard prints a delta table against the committed baseline",
+            "durationMs": 51.71050000000105,
+            "failure": "AssertionError: expected [ \u2026(21) ] to deeply equal []"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/toolpathQuality.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "toolpath quality measured on shared stock F18: scallop is the height left normal to the surface (flat control and a 45 degree ramp)",
+            "durationMs": 71416.32400000001,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/faceSmartBottomIsModelTop.wo2694.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2694: a new Face with smart heights stops at the model top (d) the same project's Adaptive, Contour and Pocket post byte-identical to the approved output",
+            "durationMs": 6369.952799999999,
+            "failure": "AssertionError: approved Adaptive modal feed-change budget: expected 21 to be less than or equal to 11"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/gentleCornerRelief.wo2317.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2317: Gentle corner through the production compute (b) Pocket with an L-shaped island: four wall corners and the island reflex corner t_bone gentle: every corner cut at full depth, engagement <= the cap at the island corner",
+            "durationMs": 30812.666999999994,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/linkContractEngrave.production.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "sign: production Generate benchmark, median of three",
+            "durationMs": 8672.378499999999,
+            "failure": "AssertionError: every Chromium cut/start pose within 1e-9; exact Node hashes are separately pinned: expected [ \u2026(11858) ] to deeply equal [ \u2026(11858) ]"
+          },
+          {
+            "name": "surface-slot: production Generate benchmark, median of three",
+            "durationMs": 682.5137000000013,
+            "failure": "AssertionError: every Chromium cut/start pose within 1e-9; exact Node hashes are separately pinned: expected [ \u2026(903) ] to deeply equal [ \u2026(150) ]"
+          },
+          {
+            "name": "pattern: production Generate benchmark, median of three",
+            "durationMs": 1673.8935999999994,
+            "failure": "AssertionError: every Chromium cut/start pose within 1e-9; exact Node hashes are separately pinned: expected [ \u2026(1948) ] to deeply equal [ \u2026(288) ]"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/linkContractHoles.production.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "'boss' minimize=true: production Generate, median of three, and two-resolution sequential stock replay",
+            "durationMs": 2338.5311,
+            "failure": "AssertionError: expected [ { tool: { \u2026(18) }, \u2026(1) } ] to deeply equal [ { tool: { \u2026(18) }, \u2026(1) } ]"
+          },
+          {
+            "name": "'boss' minimize=false: production Generate, median of three, and two-resolution sequential stock replay",
+            "durationMs": 1690.673200000001,
+            "failure": "AssertionError: expected [ { tool: { \u2026(18) }, \u2026(1) } ] to deeply equal [ { tool: { \u2026(18) }, \u2026(1) } ]"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/pocket2d-travel-safety.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "Pocket 2D travel safety - inside-out helix across a split waist retracts and plunges for the first unproven lobe link, never stepping through stock",
+            "durationMs": 15.395700000000033,
+            "failure": "AssertionError: expected false to be true // Object.is equality"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/pocketEntryAroundIsland.wo2876.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2876: Pocket 2D finds an entry around a round island in a plain square a Helix with no room uses an island-clear ramp and says so - 'no room at all (0.2 mm)'",
+            "durationMs": 889.7034000000003,
+            "failure": "AssertionError: said once: expected [] to have a length of 1 but got +0"
+          },
+          {
+            "name": "WO-2876: Pocket 2D finds an entry around a round island in a plain square a Helix with no room uses an island-clear ramp and says so - 'room under the smallest real helix (0\u2026'",
+            "durationMs": 847.4709000000003,
+            "failure": "AssertionError: said once: expected [] to have a length of 1 but got +0"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/stlAsDrillAdaptiveSource.wo2859.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding cuts both plates when both bore rows are ticked, through Create, edit Save and reopen",
+            "durationMs": 31906.642200000002,
+            "failure": "Error: STACK_TRACE_ERROR"
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding shows the ticked instance alone as checked when the dialog reopens",
+            "durationMs": 78.45289999998931,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding still cuts the ticked copy after the unticked plate is removed",
+            "durationMs": 63.97050000001036,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding cuts only the SECOND plate for a Pocket too - the one shared chain binder",
+            "durationMs": 54.6987999999983,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Pocket. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding binds only the STL in an All Parts STL + STEP pair and computes the picked bore",
+            "durationMs": 48.44509999999718,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding saves no chain binding for an Adaptive on one directly chosen STL",
+            "durationMs": 9.786899999991874,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding cuts only the SECOND plate after tick first -> Source Plate -> All Parts -> tick second",
+            "durationMs": 58.64190000000235,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding cuts only the SECOND plate after tick first -> Source Plate copy -> All Parts -> tick second",
+            "durationMs": 58.09290000000328,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding 2D Adaptive Clearing: cuts only the SECOND plate after tick first -> Stock -> Selected geometry -> All Parts -> tick second",
+            "durationMs": 64.97869999999239,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding 2D Pocket: cuts only the SECOND plate after tick first -> Stock -> Selected geometry -> All Parts -> tick second",
+            "durationMs": 74.89350000000559,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Pocket. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding binds only the SECOND plate after tick first -> Open contour -> Closed profile -> tick second (Contour)",
+            "durationMs": 59.87010000000009,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Contour. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding cuts only the SECOND plate after tick first -> Clear selection -> tick second",
+            "durationMs": 71.2109000000055,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding cuts only the SECOND plate after a cancelled dialog ticked the first",
+            "durationMs": 54.40249999999651,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding cuts both copies after a viewport click on the bore, which names no copy",
+            "durationMs": 49.54000000000815,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "WO-2859: an Adaptive picked under All Parts keeps its STL source binding drops a saved binding outside the saved selection when the operation is opened for edit",
+            "durationMs": 53.216700000004494,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam3d/adaptive3dGateC1.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "adaptive_3d gate: CPU budget (responsiveness stand-in) engagementPocket rough completes within the CPU budget",
+            "durationMs": 43.82029999999213,
+            "failure": "AssertionError: expected 33610 to be less than 30000"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam3d/fullSuiteSpeed.wo2096.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2096 Full Suite Test adaptive roughs: same bytes in-line and pooled builds the live in-line reference for each captured app request",
+            "durationMs": 799050.7362,
+            "failure": "Error: STACK_TRACE_ERROR"
+          },
+          {
+            "name": "WO-2096 Full Suite Test adaptive roughs: same bytes in-line and pooled replays the captured app requests to the live in-line digests, in-line and pooled",
+            "durationMs": 7.419299999950454,
+            "failure": "AssertionError: expected [] to have a length of 3 but got +0"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/components/ViewportCarvedStockCensus.sim7.test.tsx",
+        "message": "",
+        "tests": [
+          {
+            "name": "Viewport carved-stock census (Simulation mode, render-level) stays at exactly ONE visible body: the heightmap, never the adaptive preview",
+            "durationMs": 246.6934000000001,
+            "failure": "TypeError: Cannot read properties of undefined (reading 'material')"
+          },
+          {
+            "name": "Viewport carved-stock census (Simulation mode, render-level) SIM-8 toggles only the Toolpath-mode roughing preview",
+            "durationMs": 42.39680000000044,
+            "failure": "TypeError: Cannot read properties of undefined (reading 'material')"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/machine/probingStopSaysWhy.wo2664.test.tsx",
+        "message": "",
+        "tests": [
+          {
+            "name": "WO-2664 part 1: the production session on the desk simulator, through the real Probing screen a fine-pass miss (Probe touches part) leaves \"Stopped at step N\" and a brief cause, in red, with full console details and no pad advice; a refused restart replaces it",
+            "durationMs": 60193.5113,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/nesting/compact.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "packs six square-envelope copies into a connected compact block on a square sheet",
+            "durationMs": 33537.8887,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      }
+    ]
+  },
+  "originalProductCommit": "c36350e6219114a7db7408946d27fbd958cd04d5",
+  "followup": {
+    "fixed": "ViewportCarvedStockCensus.sim7.test.tsx: two failures from reading absent setup.stock; optional fallback fixes the presentation read without changing the fixture",
+    "recheckedFiles": 5,
+    "passedTests": 32,
+    "failedTests": 0,
+    "remainingFailedFiles": 17,
+    "remainingFailedTests": 36,
+    "fullBatchRerun": false
+  },
+  "verdict": "Requested part Appearance behavior, five-file focused recheck, captures and forced TypeScript pass. The expanded gate remains red: 17 unresolved files / 36 failed tests after the targeted fix, plus 10 worker RPC timeout errors. No all-green gate claimed."
+}

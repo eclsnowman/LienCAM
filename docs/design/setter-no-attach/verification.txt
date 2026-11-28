@@ -1,0 +1,269 @@
+Setter no attach - branch verification
+Base product source: 597c97f58b (main); implementation: codex/setter-no-attach.
+All execution was on this branch, using simulator or fake-native receipts. No hardware, push, gh, or origin/main test run.
+
+Commands:
+  node docs/design/setter-no-attach/capture.mjs
+  node docs/design/setter-no-attach/capture.mjs --after
+  node node_modules/vitest/vitest.mjs related --run src/components/machine/ToolsProbePanel.tsx src/components/machine/ProbingPanel.tsx src/components/machine/ProgramPanel.tsx src/help/topics/machine/index.ts
+  node node_modules/vitest/vitest.mjs run --maxWorkers=4 <remaining budget files and reported failures; see below>
+  node node_modules/vitest/vitest.mjs run --maxWorkers=4 src/tests/help/simulatorSetterTopics.wo2704.test.ts src/tests/machine/cancelToolChangeSaysSo.wo2565.test.tsx
+  node --max-old-space-size=8192 node_modules/typescript/bin/tsc -b --force
+
+Final forced TypeScript result: PASS (exit 0; no diagnostics).
+Final git diff --check: PASS.
+
+The related command expanded through Help and the store. It was interrupted after 648 file results, without claiming a green related gate.
+The narrowed budget is direct importers plus related cam/cam3d/kernel/post/benchmark/heights files: 216 files.
+Latest budget results across the original run and targeted rechecks: 212 files passed, 3 files red, 1 excluded by the existing slow-tier config.
+Excluded by config: src/tests/cam3d/controlLoadGeneratedKnob.test.ts.
+The targeted 24-file recheck: 16 files passed, 8 files failed; 208 tests passed, 10 failed, 7 skipped, 1 todo.
+After repinning the remaining selected-tool Help and ready-card cancellation expectations: 2 files / 10 tests passed.
+All changed behavior tests passed, including selected-before-measure, console-only results, retained retry/Continue behavior, held measurement Resume, contact receipts, and the one-time work Z zero / two-tool length-register workflow.
+
+Negative control before product edits:
+  node node_modules/vitest/vitest.mjs run src/tests/machine/measureToolNoT.wo1672.test.tsx src/tests/machine/probeMeasurementWorkflow.wo1799.test.tsx src/tests/machine/guidedToolChange.test.tsx
+  7 failed / 7 passed. Relevant failures: no-tool Measure and Tool Z were enabled; ready information card remained; selected-tool success did not publish its prior status line in the console.
+  The workflow's star toggle was also stale after selecting T1 before Work Z0 (Work Z0 had already set Ref); the redundant toggle was removed. No negative-control source mutation remains.
+
+Remaining reds (reported honestly; no baseline comparison or unrelated product changes):
+1. src/tests/machine/angleConfirmRotates.wo2188.test.tsx:447
+   Historical whole-DOM hashes differ already for workZero (expected first hash 179a9dbaa83b..., received fc78c84ad5fc...). Tool Z was removed from this unchanged-render list under the owner ruling, but the workZero hash remains red. No workZero render code changed here.
+2. src/tests/machine/gcodeTextCapability.wo1046.test.tsx:345
+   Stale full-HTML baseline: the complete diff is old Jog chevron coordinates (plus 150/160 -> 162/170, minus 16/26 -> 6/14), and the removed TLO footer span. None is a setter-selection change; baseline was not regenerated.
+3. src/tests/machine/loadMultiToolSetup.wo2013.test.ts:416
+   Fixture setup post returned posted.ok=false before all 7 tests. The first broader attempt was slow; the targeted recheck reached this concrete post assertion. Not labelled flaky or passed.
+4. src/tests/store/examplesOpenReady.wo2861.test.ts:79,86 (outside narrowed budget, found by initial related command)
+   Four failures: Full Suite, Knob Handwheel and Relief Medallion contain outdated operations with zero moves; Full Suite's all-ready assertion also fails. Saved-example/cache behavior unchanged.
+5. src/tests/ui2/control.wo3298.test.tsx:237 (outside narrowed budget)
+   Machine heading returns aria-selected=false for Diagnostics, expected true. Navigation unchanged.
+6. src/tests/workholding/clampScreens.wo2192.test.tsx:238 (outside narrowed budget)
+   Expected lost-edge sentence "Its edge is gone; it keeps its last place." absent from the clamp card. Clamp UI unchanged.
+
+Reproduce a remaining red with:
+  node node_modules/vitest/vitest.mjs run --maxWorkers=4 <exact test file above>
+These reds remain review/landing limitations; no green overall gate is claimed.
+
+Captures: real New UI, 1680x979, DPR 1; page errors=[] before and after.
+  Before: no-tool Measure enabled; after no-tool measurement then T1 selection, attach options=1 and result boxes=2.
+  After: no-tool Measure disabled; actual hover tooltip rendered; T1 chosen before measuring; attach options=0, result boxes=0.
+  G54-G59 offsets compare equal before and after the T1 measurement.
+  after.json source hashes match all four final changed product files.
+
+Focused budget file list:
+src/tests/cam/boreZeroOwnerResolution.wo355.test.ts
+src/tests/cam/boreZeroUnresolvedOwner.wo362.test.ts
+src/tests/cam/partialPostFreshness.wo2860.test.ts
+src/tests/cam/zeroPointWorkspaceChoice.wo366.test.tsx
+src/tests/cam3d/controlLoadGeneratedKnob.test.ts
+src/tests/components/ProgramPanel.mcTier1.test.tsx
+src/tests/components/numericSelectOnFocus.test.tsx
+src/tests/components/programContextLoad.wo379.test.tsx
+src/tests/components/programInsight.wo3171.test.tsx
+src/tests/help/docsPass1008.wo2688.test.ts
+src/tests/help/helpContent.wo1508.test.ts
+src/tests/help/helpGaps.wo2691.test.ts
+src/tests/help/machineHelpTruth.wo2612.test.ts
+src/tests/help/simulatorSetterTopics.wo2704.test.ts
+src/tests/i18n/extract.wo2324.test.ts
+src/tests/i18n/extract.wo2325.test.ts
+src/tests/lib/probeAfterFlip.wo289.test.ts
+src/tests/lib/probeRoutines.wo261.test.ts
+src/tests/machine/activeToolOnBridge.wo2105.test.ts
+src/tests/machine/angleConfirmRotates.wo2188.test.tsx
+src/tests/machine/anglePictureAngled.wo2182.test.tsx
+src/tests/machine/anglePreviewStepsOnce.wo2178.test.tsx
+src/tests/machine/angleShowsAngle.wo2112.test.tsx
+src/tests/machine/approvedProbingEveryRoute.wo2800.test.ts
+src/tests/machine/backupCarriesBridgeLaunch.wo2628.test.ts
+src/tests/machine/bossCrossOverClearsTop.wo2035.test.ts
+src/tests/machine/bossSaysHowFarOutside.wo2284.test.tsx
+src/tests/machine/bossTopFromWorkZero.wo2266.test.tsx
+src/tests/machine/calibrateIsBossAndBore.wo2176.test.tsx
+src/tests/machine/cancelAtToolChangeStops.wo2599.test.tsx
+src/tests/machine/cancelToolChangeSaysSo.wo2565.test.tsx
+src/tests/machine/confirmShowsSecondSide.wo2122.test.tsx
+src/tests/machine/connectKeepsToolpaths.wo1334.test.tsx
+src/tests/machine/consoleNamesTheRightControl.wo1327.test.tsx
+src/tests/machine/controlLengthDecimals.wo2474.test.tsx
+src/tests/machine/controlLoadRegenerationReason.test.ts
+src/tests/machine/controlMachineSelection.wo1065.test.tsx
+src/tests/machine/controlStatusRowFits.wo2885.test.tsx
+src/tests/machine/controlStatusText.wo3087.test.tsx
+src/tests/machine/controlTabDeclutterBatch3.wo414.test.tsx
+src/tests/machine/controlTabQuietPart2.wo2008.test.tsx
+src/tests/machine/controllerResolver.wo1024.test.ts
+src/tests/machine/displayFollowsExecutingMove.wo2580.test.tsx
+src/tests/machine/eachToolChangeOnce.wo1997.test.ts
+src/tests/machine/editedProgram.wo2651.test.ts
+src/tests/machine/everyM0StopsOnEveryRoute.wo2586.test.ts
+src/tests/machine/feedHoldDuringToolChangePark.wo2259.test.ts
+src/tests/machine/firstActionOnConnect.wo1186.test.tsx
+src/tests/machine/firstRefusedStartStill.wo2768.test.tsx
+src/tests/machine/freshPostNotStale.wo2690.test.tsx
+src/tests/machine/gcodeTextCapability.wo1046.test.tsx
+src/tests/machine/gcodeTextRoute.wo1335.test.tsx
+src/tests/machine/ghostRunningAfterProbeAlarm.wo2022.test.ts
+src/tests/machine/guided-and-header-words.wo2140.test.ts
+src/tests/machine/guidedToolChange.test.tsx
+src/tests/machine/guidedToolChangeHoldHeader.wo2031.test.tsx
+src/tests/machine/guidedToolChangeWords.wo2025.test.ts
+src/tests/machine/holeRoutineStartWords.wo2114.test.tsx
+src/tests/machine/homeHintStartsOnSwitches.wo2817.test.tsx
+src/tests/machine/interpreterHandoverNoRefusal.wo3264.test.ts
+src/tests/machine/listingRowsAreFileLines.wo2561.test.tsx
+src/tests/machine/listingShowsLinesAsWritten.wo2683.test.tsx
+src/tests/machine/loadBeforeOffsets.wo1980.test.ts
+src/tests/machine/loadCommentStyle.wo2464.test.tsx
+src/tests/machine/loadMultiToolSetup.wo2013.test.ts
+src/tests/machine/loadRoot.test.tsx
+src/tests/machine/loadedProgramRunsFromLine1.wo2686.test.tsx
+src/tests/machine/loadedProgramShowsStock.wo2047.test.tsx
+src/tests/machine/logicalProbeDefaults.wo2060.test.tsx
+src/tests/machine/m0AlwaysStops.wo2556.test.ts
+src/tests/machine/machineControlSafety.test.tsx
+src/tests/machine/macroCodesBuiltIn.wo1652.test.ts
+src/tests/machine/materialFitTrace.test.tsx
+src/tests/machine/mdiToolChangeWithoutProgram.wo2521.test.ts
+src/tests/machine/measureEstopSaysHowFar.wo3262.test.ts
+src/tests/machine/measureNeverProbesInPlace.wo2021.test.ts
+src/tests/machine/measureToolNoT.wo1672.test.tsx
+src/tests/machine/measureToolResume.wo3198.test.tsx
+src/tests/machine/meshTraverseFromTop.panel.wo2064.test.tsx
+src/tests/machine/meshViewer.wo416.test.tsx
+src/tests/machine/missedMeasureKeepsProgram.wo1996.test.tsx
+src/tests/machine/multiSetupProgram.wo1323.test.tsx
+src/tests/machine/offsetsPanel.test.tsx
+src/tests/machine/oneStepAtATime.wo2063.test.tsx
+src/tests/machine/openedFileListing.wo1347.test.tsx
+src/tests/machine/operationSemanticProgress.wo382.test.tsx
+src/tests/machine/operatorPausePark.wo2437.test.ts
+src/tests/machine/padAssumption.wo1797.test.tsx
+src/tests/machine/parksAreMacros.wo1681.test.tsx
+src/tests/machine/partProbeSearchPlan.wo1798.test.tsx
+src/tests/machine/pathCheckAcrossGuidedToolChange.wo2033.test.ts
+src/tests/machine/pathCheckThroughG53Lift.wo3272.test.ts
+src/tests/machine/pathCheckZeroAtToolChangeHold.test.tsx
+src/tests/machine/pendantProbingMatchesScreen.wo2809.test.ts
+src/tests/machine/pictureAfterTopMiss.wo2152.test.tsx
+src/tests/machine/plainFileHeaderAndListing.wo2680.test.tsx
+src/tests/machine/probeCalibration.wo2166.test.tsx
+src/tests/machine/probeContactReporting.wo1799.test.tsx
+src/tests/machine/probeDrawnAtRealDepthAtThePart.wo2587.test.tsx
+src/tests/machine/probeDrawnInStartZoneBeforeStart.test.tsx
+src/tests/machine/probeLampEveryProbingScreen.wo2553.test.tsx
+src/tests/machine/probeLampSpindleTurning.wo2075.test.tsx
+src/tests/machine/probeLamps.wo1633.test.tsx
+src/tests/machine/probeMeasurementWorkflow.wo1799.test.tsx
+src/tests/machine/probeOrPlateSensing.wo2059.test.ts
+src/tests/machine/probeRefusalCause.wo1045.test.tsx
+src/tests/machine/probeScreenOwnsSearch.g18.test.tsx
+src/tests/machine/probeSettingsEveryRoute.rc1.test.tsx
+src/tests/machine/probeTipFromActiveTool.wo1634.test.tsx
+src/tests/machine/probeToolCalibratedRadius.wo2156.test.tsx
+src/tests/machine/probing-play-button-steps-through-the-preview.wo2126.test.tsx
+src/tests/machine/probing-result-survives-leaving-the-screen.wo2139.test.tsx
+src/tests/machine/probing-views-named-by-their-real-view.wo2127.test.tsx
+src/tests/machine/probingDiagram.wo357.test.tsx
+src/tests/machine/probingDiagramReacts.wo358.test.tsx
+src/tests/machine/probingHelpLink.wo2205.test.tsx
+src/tests/machine/probingKeepsTouches.wo1998.test.tsx
+src/tests/machine/probingLabelsFit.wo2179.test.tsx
+src/tests/machine/probingLayout.wo368.test.tsx
+src/tests/machine/probingLeftColumnFits.wo2270.test.tsx
+src/tests/machine/probingMachineState.wo304.test.tsx
+src/tests/machine/probingPanel.wo297.test.tsx
+src/tests/machine/probingScreenConsole.wo2665.test.tsx
+src/tests/machine/probingScreenV2.wo2063.test.tsx
+src/tests/machine/probingSettingsTakeEffect.wo2603.test.tsx
+src/tests/machine/probingSizes.wo2181.test.tsx
+src/tests/machine/probingSizesAreSeparate.wo2518.test.ts
+src/tests/machine/probingStopChipAndStepBar.wo2774.test.tsx
+src/tests/machine/probingStopSaysWhy.wo2664.test.tsx
+src/tests/machine/probingTabLimits.wo1669.test.tsx
+src/tests/machine/programAutoScroll.test.tsx
+src/tests/machine/programDoneTime.wo2236.test.tsx
+src/tests/machine/programImportContextRoute.wo1506.test.tsx
+src/tests/machine/programListAllLines.test.tsx
+src/tests/machine/programListing.wo1328.test.tsx
+src/tests/machine/programListingColours.wo2672.test.tsx
+src/tests/machine/programParts.wo1054.test.ts
+src/tests/machine/programPreviewPostIdentity.wo1404.test.tsx
+src/tests/machine/programStaysArmed.wo1977.test.ts
+src/tests/machine/programToolsFillTable.wo1978.test.ts
+src/tests/machine/progressByTime.wo2040.test.tsx
+src/tests/machine/progressResetsOnLoad.wo1549.test.tsx
+src/tests/machine/projectMachineCopy.wo2014.test.tsx
+src/tests/machine/reArmFromTop.test.tsx
+src/tests/machine/readoutsAfterStopAndToolChange.wo2863.test.ts
+src/tests/machine/readoutsMoveInStep.wo2562.test.tsx
+src/tests/machine/readoutsTellTheTruthInAPause.wo2519.test.ts
+src/tests/machine/refRemeasureCarriesDelta.wo2042.test.ts
+src/tests/machine/refToolBeforeRun.wo2016.test.ts
+src/tests/machine/refusedFileStillPreviews.wo3186.test.tsx
+src/tests/machine/refusedLoadAfterMdi.wo2826.test.tsx
+src/tests/machine/refusedLoadSaysWhyOnce.wo2689.test.tsx
+src/tests/machine/refusedProbeStartKeepsScreenStill.wo2557.test.tsx
+src/tests/machine/remainingTimeCountsMovesLeft.wo2684.test.tsx
+src/tests/machine/resumeKeepsFileNumbering.wo2256.test.tsx
+src/tests/machine/resumeKeepsLaterToolChange.wo2400.test.ts
+src/tests/machine/retryMeasureStaysAtSetter.wo2555.test.ts
+src/tests/machine/runClock.wo1994.test.tsx
+src/tests/machine/runFromLine.wo1989.test.tsx
+src/tests/machine/runFromLineBoxSaysWhatToPress.wo2671.test.tsx
+src/tests/machine/runFromLineEndsCleanly.wo2608.test.tsx
+src/tests/machine/runFromLineInformsToolChange.wo2810.test.tsx
+src/tests/machine/runFromLineUccncPosted.wo2598.test.tsx
+src/tests/machine/runFromSnapNotice.test.tsx
+src/tests/machine/safeZOneEditor.wo1710.test.tsx
+src/tests/machine/searchFollowsProbe.wo2115.test.tsx
+src/tests/machine/secondSideActiveFrame.wo3108.test.tsx
+src/tests/machine/setterCrossingRapid.wo2017.test.ts
+src/tests/machine/setupLoadLastCommit.wo3292.test.tsx
+src/tests/machine/setupLoadPreparedRenderer.wo3125.test.tsx
+src/tests/machine/setupNotesOnControl.wo2992.test.tsx
+src/tests/machine/setupToolpathDoor.wo1267.test.tsx
+src/tests/machine/simulatedHoming.wo1199.test.tsx
+src/tests/machine/simulatedSetterFromMeasuredContacts.wo2695.test.ts
+src/tests/machine/simulatorRunsCannedDrillCycles.wo2687.test.ts
+src/tests/machine/simulatorStoredOffsetsReady.wo3184.test.ts
+src/tests/machine/simulatorToolSetter.wo2692.test.ts
+src/tests/machine/spindleUpToSpeedGate.wo1275.test.tsx
+src/tests/machine/startToolChange.test.tsx
+src/tests/machine/statusAfterMdiProbeRoutine.wo2560.test.tsx
+src/tests/machine/stepBack.test.tsx
+src/tests/machine/stoppedRunSaysWhy.wo2113.test.tsx
+src/tests/machine/switchlessWording.wo988.test.tsx
+src/tests/machine/tier1SmallItems.test.tsx
+src/tests/machine/toolChangeBoundary.wo1330.test.tsx
+src/tests/machine/toolChangeCardsOneCycleStartAnswer.wo2773.test.tsx
+src/tests/machine/toolChangeMacro.wo1369.test.tsx
+src/tests/machine/toolMeasureNumbersAgree.wo2522.test.ts
+src/tests/machine/toolSetterMessagesSayWhatHappened.wo2559.test.ts
+src/tests/machine/toolZRoundSetter.wo2180.test.tsx
+src/tests/machine/toolsProbePanel.test.tsx
+src/tests/machine/toolsScreenExplains.wo1979.test.tsx
+src/tests/machine/topSearchDistance.wo2108.test.tsx
+src/tests/machine/transferCheck.wo1075.test.ts
+src/tests/machine/userStopIsAStop.wo1663.test.tsx
+src/tests/machine/workZeroIsNotAToolLength.wo1995.test.tsx
+src/tests/machine/workZeroToolFirst.test.ts
+src/tests/machine/xySearchBoundedByClearance.wo2036.test.ts
+src/tests/machine/z-surface-after-mdi.wo2141.test.ts
+src/tests/machine/z0OnProbingScreen.wo2061.test.ts
+src/tests/machine/z0ToolZShowNumber.wo2123.test.tsx
+src/tests/machine/zSurfaceGrid.wo2184.test.tsx
+src/tests/machine/zSurfaceMeshPanel.test.tsx
+src/tests/machine/zSurfaceOnBridge.wo2104.test.ts
+src/tests/machine/zSurfaceShowSurface.wo2268.test.tsx
+src/tests/post/duplicateToolNumberResolvedOnPost.wo2637.test.tsx
+src/tests/post/postNamesNotIdsLeftovers.wo2880.test.tsx
+src/tests/post/programContextEnvelopeUi.wo381.test.tsx
+src/tests/post/setupSheet.wo1842.test.ts
+src/tests/post/tabRemovalPostDialog.wo3176.test.tsx
+src/tests/post/vendorPostImportSheetcamMastercam.wo2300.test.ts
+src/tests/post/vendorPostOriginal.wo2419.test.ts
+src/tests/release/docsReadFixes.wo2626.test.ts
+src/tests/store/loadPostsDuplicatedOperation.wo3273.test.ts
+src/tests/ui/overlayRuntimeCensus.test.tsx
+src/tests/ui2/controlProgramTools.m3b13.test.tsx

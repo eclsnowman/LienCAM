@@ -2,39 +2,48 @@ import { describe, expect, it } from 'vitest'
 
 const AREA = 'desktop-update.wo3267'
 
-// WO-3267: the desktop update offer reads its text from the catalogue.
+// WO-3267: the desktop update offer reads its text from the catalogue (WO-3365: the pill and the update window).
 describe('WO-3267: desktop update offer text', () => {
   it('keeps the English wording word for word, with interpolated values', async () => {
     const { applyLanguage, textFor } = await import('../../i18n')
     await applyLanguage('en')
     const t = textFor(AREA)
+    // WO-3365 repin: the floating offer's keys (offerAvailable*, notNow, download, downloadingPercent,
+    // installExplanation, later) left with the floating box; the pill and window keys joined.
     expect([
-      t('offerAvailable', { version: '0.2.0', currentVersion: '0.1.0' }),
-      t('offerAvailableSized', { version: '0.2.0', currentVersion: '0.1.0', size: '12.5 MB' }),
-      t('notNow'), t('download'),
-      t('downloadingPercent', { version: '0.2.0', percent: 42 }),
       t('downloading', { version: '0.2.0' }),
       t('downloaded', { version: '0.2.0' }),
-      t('installExplanation'), t('showFileExplanation'),
-      t('later'), t('installAndRestart'), t('showFile'), t('close'), t('downloadAgain'),
+      t('showFileExplanation'),
+      t('installAndRestart'), t('showFile'), t('close'), t('downloadAgain'),
       t('downloadFailed', { version: '0.2.0', error: 'offline' }),
       t('downloadedMatched', { version: '0.2.0' }),
       t('installChecking', { version: '0.2.0' }),
       t('installFailed', { version: '0.2.0', error: 'disk full' }),
+      t('pillUpdateTo', { version: '0.2.0' }),
+      t('pillDownloading', { version: '0.2.0', percent: 42 }),
+      t('windowTitle', { version: '0.2.0' }),
+      t('youHave', { currentVersion: '0.1.0' }),
+      t('downloadingOf', { version: '0.2.0', received: '118', total: '192' }),
+      t('speed', { speed: '4.1' }), t('timeLeft', { seconds: 18 }),
+      t('skipVersion'), t('remindLater'), t('installWhenDownloaded'),
+      t('restartText'),
     ]).toEqual([
-      'LienCAM 0.2.0 is available (you have 0.1.0).',
-      'LienCAM 0.2.0 is available (you have 0.1.0), 12.5 MB.',
-      'Not now', 'Download',
-      'Downloading LienCAM 0.2.0: 42%',
       'Downloading LienCAM 0.2.0...',
       'LienCAM 0.2.0 is downloaded and checked.',
-      'Installing closes LienCAM and the machine bridge, then starts the new version. Your settings, machine, tools and projects are kept.',
       'This copy cannot replace itself; LienCAM shows you the checked file to start instead.',
-      'Later', 'Install and restart', 'Show the file', 'Close', 'Download again',
+      'Install and restart', 'Show the file', 'Close', 'Download again',
       'LienCAM could not download 0.2.0 (offline); nothing was installed.',
       'LienCAM 0.2.0 downloaded and matched its published SHA-256 checksum.',
       'Checking LienCAM 0.2.0 again before installing...',
       'LienCAM could not install 0.2.0 (disk full); this copy is unchanged.',
+      'Update to 0.2.0',
+      'Update to 0.2.0: 42%',
+      'LienCAM 0.2.0 is available',
+      'you have 0.1.0',
+      'Downloading LienCAM 0.2.0: 118 of 192 MB',
+      '4.1 MB/s', 'about 18 s left',
+      'Skip this version', 'Remind me later', 'Install and restart (when downloaded)',
+      'Install and restart closes LienCAM and the machine bridge; a LienCAM window shows the install until the new version opens with your project. Settings, machine and tools are kept. After the restart, toolpaths regenerate (Regen All), and the machine needs Connect, then Home All.',
     ])
   })
 
@@ -57,8 +66,8 @@ describe('WO-3267: desktop update offer text', () => {
       const t = textFor(AREA)
       expect(t('downloadFailed', { version: '0.2.0', error: 'Error: <offline> & timeout' }))
         .toBe(String(translated.downloadFailed).replace('{{version}}', '0.2.0').replace('{{error}}', 'Error: <offline> & timeout'))
-      expect(t('offerAvailableSized', { version: '0.2.0', currentVersion: '0.1.0', size: '12.5 MB' }))
-        .toBe(String(translated.offerAvailableSized).replace('{{version}}', '0.2.0').replace('{{currentVersion}}', '0.1.0').replace('{{size}}', '12.5 MB'))
+      expect(t('downloadingOf', { version: '0.2.0', received: '118', total: '192' }))
+        .toBe(String(translated.downloadingOf).replace('{{version}}', '0.2.0').replace('{{received}}', '118').replace('{{total}}', '192'))
     } finally {
       await applyLanguage('en')
     }

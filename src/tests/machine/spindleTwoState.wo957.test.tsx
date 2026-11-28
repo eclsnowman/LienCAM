@@ -170,8 +170,6 @@ vi.mock('../../store/machineControlStore', async (importOriginal) => {
   })
 })
 
-const cw = () => screen.getByTestId('control-spindle-cw')
-const ccw = () => screen.getByTestId('control-spindle-ccw')
 const off = () => screen.getByTestId('control-spindle-off')
 const mist = () => screen.getByTestId('control-coolant-mist')
 const flood = () => screen.getByTestId('control-coolant-flood')
@@ -213,18 +211,20 @@ describe('WO-964: the spindle keeps its Off; the coolant does not have one', () 
   })
 })
 
-describe('WO-964: the spindle is a three-way choice again', () => {
-  it('CW starts CW; Off stops; exactly one member is ever lit', () => {
+describe.each(['cw', 'ccw'] as const)('WO-964: the spindle is a three-way choice again (%s)', direction => {
+  const start = () => screen.getByTestId(`control-spindle-${direction}`)
+  const other = () => screen.getByTestId(`control-spindle-${direction === 'cw' ? 'ccw' : 'cw'}`)
+  it('a direction starts the spindle; Off stops; exactly one member is ever lit', () => {
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
-    expect(lit(cw())).toBe(true)
+    fireEvent.click(start())
+    expect(lit(start())).toBe(true)
     expect(litCount('[data-spindle-dir]')).toBe(1)
-    expect(commandSpindle.mock.calls[0][0]).toBe('cw')
+    expect(commandSpindle.mock.calls[0][0]).toBe(direction)
 
     fireEvent.click(off())
     expect(lit(off())).toBe(true)
-    expect(lit(cw())).toBe(false)
+    expect(lit(start())).toBe(false)
     expect(commandSpindle.mock.calls[1][0]).toBe('off')
   })
 
@@ -232,24 +232,24 @@ describe('WO-964: the spindle is a three-way choice again', () => {
   // spindle is no longer two-state - Operator's ruling - so pressing CW while CW is
   // lit re-sends CW. That is the three-button behaviour he asked to keep, and
   // asserting it here is what stops the two-state press being re-derived.
-  it('a second press on CW does NOT stop the spindle - that is what Off is for', () => {
+  it('a second direction press does NOT stop the spindle - that is what Off is for', () => {
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
-    fireEvent.click(cw())
+    fireEvent.click(start())
+    fireEvent.click(start())
 
-    expect(commandSpindle.mock.calls.map((c) => c[0])).toEqual(['cw', 'cw'])
-    expect(lit(cw())).toBe(true)
+    expect(commandSpindle.mock.calls.map((c) => c[0])).toEqual([direction, direction])
+    expect(lit(start())).toBe(true)
   })
 
-  it('CCW replaces CW without going through Off', () => {
+  it('the other direction replaces the first without going through Off', () => {
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
-    fireEvent.click(ccw())
+    fireEvent.click(start())
+    fireEvent.click(other())
 
-    expect(lit(ccw())).toBe(true)
-    expect(lit(cw())).toBe(false)
+    expect(lit(other())).toBe(true)
+    expect(lit(start())).toBe(false)
     expect(litCount('[data-spindle-dir]')).toBe(1)
   })
 })
@@ -270,11 +270,12 @@ describe('WO-957 (kept): the coolant half is two-state and stays that way', () =
   })
 })
 
-describe('WO-474 (unchanged by WO-964): the latch follows what the machine DID', () => {
+describe.each(['cw', 'ccw'] as const)('WO-474 (unchanged by WO-964): the latch follows what the machine DID (%s)', direction => {
+  const start = () => screen.getByTestId(`control-spindle-${direction}`)
   // THE NEGATIVE CONTROL. The refusal is INJECTED and the button must stay
   // plain. This is the property WO-964 explicitly must not weaken, and it is
   // the one the whole Off-button argument was really about.
-  it('a REFUSED spindle press leaves CW plain and leaves Off lit', () => {
+  it('a REFUSED spindle press leaves its direction plain and leaves Off lit', () => {
     commandSpindle.mockReturnValue({
       ok: false,
       route: 'calls',
@@ -282,9 +283,9 @@ describe('WO-474 (unchanged by WO-964): the latch follows what the machine DID',
     })
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
+    fireEvent.click(start())
 
-    expect(lit(cw())).toBe(false)
+    expect(lit(start())).toBe(false)
     // The panel still says what it knows: nothing was started, so Off stands.
     expect(lit(off())).toBe(true)
   })
@@ -301,9 +302,9 @@ describe('WO-474 (unchanged by WO-964): the latch follows what the machine DID',
 
   it('the machine stopping on its own moves the latch to Off', () => {
     render(<SpindlePanel onOpenActions={() => {}} />)
-    fireEvent.click(cw())
+    fireEvent.click(start())
     reportedRunning = true
-    expect(lit(cw())).toBe(true)
+    expect(lit(start())).toBe(true)
 
     // Something that is not this UI stops the spindle - the bridge watchdog,
     // an M5 in a program. The panel must not keep claiming CW.

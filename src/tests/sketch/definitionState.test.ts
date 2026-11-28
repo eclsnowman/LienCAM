@@ -87,7 +87,7 @@ function cornerSketch(opts: { dims?: boolean } = {}): Sketch {
       a: ref('l2', 'start'), b: ref('l2', 'end') },
   ] : []
   return {
-    id: 'sk', layerId: 'layer', entities, constraints, dimensions,
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions,
     solveStatus: null,
   }
 }

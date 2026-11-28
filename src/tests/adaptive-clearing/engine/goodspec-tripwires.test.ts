@@ -5,7 +5,7 @@
 //
 // WHY THESE ARE "PINNED", NOT "BUDGET-ASSERTED": T1's budget and T2's K-multiple are
 // GOOD-SPEC working assumptions the engine does not meet on every fixture today (measured
-// gap: current engine sits at 2.5-4x Fusion's pass count). Asserting `lifts <= budget`
+// gap: current engine sits at 2.5-4x the reference's pass count). Asserting `lifts <= budget`
 // directly would either (a) fail out of the box on fixtures already over budget -- correct,
 // but gives no way to tell "still over budget, unchanged" from "got worse" -- or (b) invite
 // widening the budget to go green, which GOOD-SPEC and this WO explicitly forbid ("Never
@@ -64,7 +64,7 @@ import { installHostIndependentMath, hostIndependentMathFallbacks } from '../../
 //   belief-uncut (T5, zero tolerance) and hops at the 2 mm micro-lift height instead of
 //   flying to clearance. Honest, but it is more hopping than before.
 // - CUTS (T2) WORSE ON ALL NINE: 263->277, 301->354, 264->267, 142->152, 79->94,
-//   232->236, 106->154, 296->304, 174->203. K-multiple vs Fusion moved 4.17->4.40,
+//   232->236, 106->154, 296->304, 174->203. K-multiple vs reference moved 4.17->4.40,
 //   3.81->4.48, 2.59->2.62, 2.41->2.58, 2.08->2.47, 2.17->2.21, 1.77->2.57, 5.48->5.63,
 //   2.07->2.42. THIS IS THE WRONG DIRECTION FOR T2 AND IS NOT CLAIMED AS PROGRESS. Part
 //   of it is honest (the engine now removes material it used to abandon -- see the
@@ -291,14 +291,39 @@ import { installHostIndependentMath, hostIndependentMathFallbacks } from '../../
 // Pre-WO-3266 pins, for the record:
 //   micro     { 0:1, 1:28, 2:0, 3:0, 4:0, 5:0, 6:0, 7:26, 8:0 }
 //   cuts      { 0:166, 1:236, 2:221, 3:136, 4:89, 5:247, 6:144, 7:190, 8:194 }
+// Owner 2026-11-07: stay down when faster or within 10%; a Link never cuts
+// stock. PR #639's physical-prefix returns and restored cutting wall rides
+// deliberately change these canonical counts. 2026-11-08 single-pass table:
+// clearance SquareIsland 1 -> 0; micro CommaSpiral 1 -> 0, Kidney 28 -> 5,
+// Barbell 25 -> 9. Cut-pass counts CommaSpiral 167 -> 170, Kidney 236 -> 237,
+// Barbell 193 -> 195; more pass objects are not a material-removal improvement.
+// Entries stay 1; unattributed/T3 stay 0. Keep ALLOWANCE=4, K=3 and the
+// explicit Barbell over-target report. These pins do not certify stock safety
+// or faster machining; the separate production-return tests provide that proof.
+// 2026-11-13 (main red, bisected): 85a38326c (WO-4 step 1, simplified stay-down keep-out
+// outline) lets three more Barbell transitions stay down: micro Barbell 9 -> 6, cuts 195 -> 194.
+// Clearance lifts, entries, unattributed and T3 unchanged.
 const PINNED_CLEARANCE_LIFTS: Record<number, number> = {
-  0: 0, 1: 0, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0,
+  0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0,
 }
+// Re-pin 11-14 (TEST-WRONG; micro lifts are reported, not budgeted): Kidney 5 -> 4 (better).
+// Barbell 6 -> 12 (94af6c3e86, void-shaft landing; Architect 11-14 ruled TEST-WRONG). Before,
+// the emitted program skipped 6 regions ("no room for a helix or ramp"): 216.4 s / 3544 mm
+// feed = 0.061 s/mm. After, 0 skips: 499.5 s / 10316 mm = 0.048 s/mm. All 12 lifts are 2 mm
+// hops (0.5-1.3 mm XY) whose straight chord gouges, each with a named reason and a proven
+// clear-air landing; ramps 135 and plunges 1 unchanged. The old count was not a fair baseline.
 const PINNED_MICRO_LIFTS: Record<number, number> = {
-  0: 1, 1: 28, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 25, 8: 0,
+  0: 0, 1: 4, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 12, 8: 0,
 }
+// PR #639 / 2026-11-08: stock-proved returns change BootL 247 -> 246 cuts.
+// Entry remains 1; clearance/micro lifts, unattributed and T3 remain zero.
+// Residual 7.411518 -> 7.414543 mm2 (+0.003025); no material-removal improvement
+// is claimed. K=3, ALLOWANCE=4 and every attribution/continuity check stay fixed.
+// 11-14: Barbell 194 -> 195 from the same 94af6c3e86 void-shaft change (see micro lifts above).
+// P4-16 RE-PIN: BootL 246 -> 245 cuts. A wall ride that stopped just short of a corner now
+// carries on into it, absorbing a 0.07 mm cut and its loop back (ride cap and peak bite held).
 const PINNED_CUTS: Record<number, number> = {
-  0: 167, 1: 236, 2: 221, 3: 134, 4: 89, 5: 247, 6: 144, 7: 193, 8: 194,
+  0: 170, 1: 237, 2: 221, 3: 134, 4: 89, 5: 245, 6: 144, 7: 195, 8: 194,
 }
 // Every fixture must have zero unattributed lifts. This is NOT pinned -- it is the hard
 // invariant T1's "an unattributed lift is a red" requires. If this table ever needs a
@@ -307,6 +332,8 @@ const PINNED_UNATTRIBUTED: Record<number, number> = {
   0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0,
 }
 
+// Test prune 11-26: the recorded counts are CEILINGS, not exact pins. An engine change that
+// lowers lifts, cuts or unattributed links passes without a re-pin; only a rise fails.
 describe('GOOD-SPEC tripwires T1/T2/T3 (section 6)', () => {
   // WO-3266: the engine runs on host-independent sin/cos/tan/acos/atan2/hypot (pure-JS fdlibm,
   // bit-identical on every host). The host's own are not: V8 builds its Math in C++ per platform
@@ -332,23 +359,23 @@ describe('GOOD-SPEC tripwires T1/T2/T3 (section 6)', () => {
 
       // ---- T1a: attribution mandatory. An unattributed lift is a red, full stop. ----
       expect(m.unattributed, `gt_fix${meta.fix} ${meta.name}: ${m.unattributed} unattributed lift(s): `
-        + JSON.stringify(m.unattributedDetail)).toBe(PINNED_UNATTRIBUTED[meta.fix])
+        + JSON.stringify(m.unattributedDetail)).toBeLessThanOrEqual(PINNED_UNATTRIBUTED[meta.fix])
 
       // ---- T1b: retract budget. WO-437: PINNED to today's honest tier-3/tier-2 split; the
       // budget itself now counts ONLY clearanceLifts (tier 3). ----
-      expect(m.clearanceLifts, `gt_fix${meta.fix} ${meta.name}: clearance lifts drifted from the pinned `
+      expect(m.clearanceLifts, `gt_fix${meta.fix} ${meta.name}: clearance lifts rose above the recorded `
         + `${PINNED_CLEARANCE_LIFTS[meta.fix]} to ${m.clearanceLifts} (budget target ${m.budget} -- see table)`)
-        .toBe(PINNED_CLEARANCE_LIFTS[meta.fix])
-      expect(m.microLifts, `gt_fix${meta.fix} ${meta.name}: micro lifts drifted from the pinned `
-        + `${PINNED_MICRO_LIFTS[meta.fix]} to ${m.microLifts}`).toBe(PINNED_MICRO_LIFTS[meta.fix])
+        .toBeLessThanOrEqual(PINNED_CLEARANCE_LIFTS[meta.fix])
+      expect(m.microLifts, `gt_fix${meta.fix} ${meta.name}: micro lifts rose above the recorded `
+        + `${PINNED_MICRO_LIFTS[meta.fix]} to ${m.microLifts}`).toBeLessThanOrEqual(PINNED_MICRO_LIFTS[meta.fix])
 
-      // ---- T2: pass-count sanity, PINNED to today's honest count (K x Fusion printed below). ----
-      expect(m.cuts, `gt_fix${meta.fix} ${meta.name}: cuts drifted from the pinned ${PINNED_CUTS[meta.fix]} `
-        + `to ${m.cuts} (K=${K} x Fusion ${meta.fusionPasses} = ${m.fusionTarget} target -- see table)`).toBe(PINNED_CUTS[meta.fix])
+      // ---- T2: pass-count sanity, PINNED to today's honest count (K x reference printed below). ----
+      expect(m.cuts, `gt_fix${meta.fix} ${meta.name}: cuts rose above the recorded ${PINNED_CUTS[meta.fix]} `
+        + `to ${m.cuts} (K=${K} x reference ${meta.fusionPasses} = ${m.fusionTarget} target -- see table)`).toBeLessThanOrEqual(PINNED_CUTS[meta.fix])
 
       // ---- T3: spiral continuity. Reuses the T1 attribution signal (see file header). ----
       expect(m.t3Violations, `gt_fix${meta.fix} ${meta.name}: ${m.t3Violations} forced-reposition(s) `
-        + 'with no named reason').toBe(PINNED_UNATTRIBUTED[meta.fix])
+        + 'with no named reason').toBeLessThanOrEqual(PINNED_UNATTRIBUTED[meta.fix])
     }, 120_000) // generous per-fixture timeout: the larger corpus fixtures take several seconds
   }
 

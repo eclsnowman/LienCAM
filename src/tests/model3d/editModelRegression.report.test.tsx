@@ -1,3 +1,4 @@
+import { newModelPart, leaveModelPart, editModelPart, runModelTool, finishModelTool, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // EDIT-MODEL-REGRESSION (Operator, same-hour URGENT, 2026-07-24). Operator's live
@@ -29,11 +30,13 @@
 // assertion (feature tree, live kernel handle, scene mesh, CAM display) is kept.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { createElement, StrictMode } from 'react'
 import { mintRectangleSketch } from './mintRectangleSketch'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -50,14 +53,14 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) =>
-      createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) =>
+      createElement(actual.ModelSceneRuntime, {
         ...props,
         createClient: createFakeGeomClient,
         createSceneRuntime: fakeCreateSceneRuntime,
@@ -73,6 +76,8 @@ let savedCreateObjectURL: typeof URL.createObjectURL
 let savedRevokeObjectURL: typeof URL.revokeObjectURL
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
@@ -91,9 +96,7 @@ afterEach(() => {
 })
 
 async function waitReady() {
-  await waitFor(() =>
-    expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-  { timeout: 10000 })
+  await waitForModelReady()
 }
 
 function commitField(testId: string, raw: string): void {
@@ -106,9 +109,9 @@ async function buildRealContent(): Promise<void> {
   await mintRectangleSketch({ width: '40', height: '20', offset: '10' })
   await waitFor(() => expect(screen.getByTestId('feature-row-SK1')).toBeTruthy())
 
-  fireEvent.click(screen.getByTestId('workbench-extrude'))
-  commitField('extrude-distance', '20')
-  fireEvent.click(screen.getByTestId('dialog-shell-apply'))
+  await runModelTool('extrude')
+  commitField('model-field-distance', '20')
+  finishModelTool()
   await waitFor(() => expect(screen.getByTestId('feature-row-F1')).toBeTruthy())
   await expectLiveModelBody('F1')
 }
@@ -134,13 +137,13 @@ describe('EDIT-MODEL-REGRESSION: every model workspace transition preserves the 
 
     // Plain Model tab -> New Model dialog -> Create Model (WO-2700), the
     // operator's own route into a new model.
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    fireEvent.click(screen.getByTestId('model-entry-new'))
+    fireEvent.click(screen.getByTestId('ui2-tab-design'))
+    await newModelPart()
     await waitReady()
     const itemAId = useCamStore.getState().activeModelItemId!
     expect(itemAId).toBeTruthy()
     await buildRealContent()
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     await waitFor(() => expect(useCamStore.getState().workspace).toBe('cam'))
     const finishedRow = camModelBodyRow('F1')
     // A real (non-legacy) item scopes its CAM row id (modelBodyAdapter.ts).
@@ -150,8 +153,7 @@ describe('EDIT-MODEL-REGRESSION: every model workspace transition preserves the 
 
     // Re-enter from the selected CAM model-origin row through its Edit Model
     // (WO-2700: the plain tab no longer acts on the selection).
-    fireEvent.click(screen.getByTestId('tree-name-geometry'))
-    fireEvent.click(screen.getByTestId(`model-edit-btn-${itemAId}`))
+    await editModelPart(itemAId)
     await waitReady()
     expect(useCamStore.getState().activeModelItemId).toBe(itemAId)
     await waitFor(() => expect(screen.getByTestId('feature-row-F1')).toBeTruthy(), { timeout: 10000 })
@@ -159,7 +161,7 @@ describe('EDIT-MODEL-REGRESSION: every model workspace transition preserves the 
 
     // Create B from inside the workspace. This forces A's live document to
     // stash and remounts the same host on a different modelItemId.
-    fireEvent.click(screen.getByTestId('model-workspace-new-model-btn'))
+    await newModelPart()
     await waitReady()
     const itemBId = useCamStore.getState().activeModelItemId!
     expect(itemBId).not.toBe(itemAId)
@@ -168,8 +170,7 @@ describe('EDIT-MODEL-REGRESSION: every model workspace transition preserves the 
     // StrictMode's discarded render consumed A's seed and the committed A
     // mount showed only the four genesis rows.
     const switchTo = async (id: string): Promise<void> => {
-      fireEvent.click(screen.getByTestId('model-workspace-switcher-trigger'))
-      fireEvent.click(screen.getByTestId(`model-workspace-switcher-item-${id}`))
+      await editModelPart(id)
       await waitReady()
     }
     await switchTo(itemAId)
@@ -189,9 +190,9 @@ describe('EDIT-MODEL-REGRESSION: every model workspace transition preserves the 
     // Finish/save-to-CAM and repeatedly re-enter the same item. The retained
     // host and the active-item resume path must never degrade the live model.
     for (let cycle = 0; cycle < 3; cycle++) {
-      fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+      await leaveModelPart()
       await waitFor(() => expect(useCamStore.getState().workspace).toBe('cam'))
-      fireEvent.click(screen.getByTestId(`model-edit-btn-${itemAId}`))
+      await editModelPart(itemAId)
       await waitReady()
       expect(useCamStore.getState().activeModelItemId).toBe(itemAId)
       await waitFor(() => expect(screen.getByTestId('feature-row-F1')).toBeTruthy(), { timeout: 10000 })
@@ -213,22 +214,22 @@ describe('DEFECT 2 lock-in: the CAM geometry row context menu offers "Edit model
     render(<App />)
 
     // WO-2707 (WO-2700 154b13a79): Model tab -> New Model dialog -> Create Model.
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    fireEvent.click(screen.getByTestId('model-entry-new'))
+    fireEvent.click(screen.getByTestId('ui2-tab-design'))
+    await newModelPart()
     await waitReady()
     const itemId = useCamStore.getState().activeModelItemId!
     expect(itemId).toBeTruthy()
     await buildRealContent()
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     await waitFor(() => expect(useCamStore.getState().workspace).toBe('cam'))
 
     // Right-click the CAM tree's own geometry row for the modeled body.
-    fireEvent.contextMenu(screen.getByTestId('tree-name-geometry'))
-    const menu = screen.getByTestId('tree-context-menu')
+    const { contextMenu } = await import('../../ui2/context-menu/menuState')
+    act(() => contextMenu.open({ kind: 'part', partId: itemId, partKind: 'model-item' }, { x: 20, y: 20 }))
+    const menu = screen.getByRole('menu')
     const firstItem = menu.querySelector('button[role="menuitem"]') as HTMLButtonElement
     expect(firstItem).toBeTruthy()
-    expect(firstItem.dataset.action).toBe('geo-edit-model')
-    expect(firstItem.textContent).toBe('Edit model')
+    expect(firstItem.textContent).toMatch(/Edit part/)
 
     fireEvent.click(firstItem)
     expect(useCamStore.getState().workspace).toBe('part')

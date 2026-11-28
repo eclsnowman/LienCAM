@@ -4,6 +4,9 @@ const controlText = textFor('control-screens-not-probing')
 import type { ProgramStep } from '../../lib/machine/controller'
 import { fmtNum } from '../../lib/post/format'
 import type { StagedProgramView } from '../../store/machineControlStore'
+import { Fragment, memo, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { listingCommentParts, type ProgramListingKind } from '../../lib/gcode/text'
+import { useText } from '../../i18n'
 
 import type { ProgramListingLine } from '../../lib/gcode/text'
 export { programListingKinds, listingCommentParts, type ProgramListingLine, type ProgramListingKind } from '../../lib/gcode/text'
@@ -13,6 +16,82 @@ export { programListingKinds, listingCommentParts, type ProgramListingLine, type
 export function listingRowIsMove(line: ProgramListingLine, moveId: number | null): boolean {
   return moveId !== null && (line.moveId === moveId || (line.moreMoveIds?.includes(moveId) ?? false))
 }
+
+/** First row wins, just as the listing's former findIndex did. */
+export function programListingIndex(lines: readonly ProgramListingLine[]) {
+  const source = new Map<number, number>()
+  const move = new Map<number, number>()
+  lines.forEach((line, row) => {
+    if (line.lineNumber !== null && !source.has(line.lineNumber)) source.set(line.lineNumber, row)
+    if (line.moveId !== null && !move.has(line.moveId)) move.set(line.moveId, row)
+    for (const id of line.moreMoveIds ?? []) if (!move.has(id)) move.set(id, row)
+  })
+  return { source, move }
+}
+
+export interface ProgramListingActions {
+  pick(sourceLine: number | null, editLine: number | null, pickable: boolean): void
+  edit(line: number | null): void
+  menu(event: MouseEvent, line: number | null, editLine: number | null, sourceLine: number | null, pickable: boolean): void
+  run(line: number): void
+  insert(line: number, text: string): void
+}
+
+/** Keep syntax spans, hover and handlers in a memoized scroll window. The
+ * listing applies the live cursor class directly without replacing rows. */
+export const ProgramListingRow = memo(function ProgramListingRow({
+  line, row, kind, pickable, staged, refusal, menuTarget, sourceLine, editLine, actions,
+}: {
+  line: ProgramListingLine
+  kind: ProgramListingKind
+  row: number
+  pickable: boolean
+  staged: boolean
+  refusal: string | null
+  menuTarget: boolean
+  sourceLine: number | null
+  editLine: number | null
+  actions: RefObject<ProgramListingActions>
+}) {
+  const t = useText('control-screens-not-probing')
+  const [hover, setHover] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const row = ref.current!
+    if (row.hasAttribute('data-live-cursor') && !row.classList.contains('gcode-line-hl')) row.classList.add('gcode-line-hl')
+  })
+  const lineNo = line.lineNumber
+  const canPick = () => pickable && !ref.current?.closest('[data-running="true"]')
+  return <div
+    ref={ref}
+    className={`gcode-line ${pickable ? 'gcode-line-pickable' : ''}${staged ? ' gcode-line-staged' : ''}${menuTarget ? ' gcode-line-menu-target' : ''}`}
+    data-listing-row={row}
+    onClick={() => actions.current.pick(sourceLine, editLine, canPick())}
+    onDoubleClick={() => actions.current.edit(editLine)}
+    data-testid={lineNo !== null ? `control-gcode-line-${lineNo}` : undefined}
+    data-staged={staged ? 'true' : undefined}
+    data-refused={refusal !== null ? 'true' : undefined}
+    data-tooltip={refusal ?? undefined}
+    data-listing-kind={kind}
+    onMouseEnter={() => setHover(true)}
+    onMouseLeave={() => setHover(false)}
+    onContextMenu={e => actions.current.menu(e, lineNo, editLine, sourceLine, canPick())}
+  >
+    <span className={`gcode-lineno${refusal !== null ? ' gce-lineno-mark' : ''}`}>{lineNo}</span>
+    <span className="gcode-linetext" style={refusal !== null ? {color:'var(--text-danger)'} : undefined}>{kind === 'header' ? line.text
+      : listingCommentParts(line.text).map((part, i) => part.comment
+        ? <span key={i} className="gcode-comment">{part.text}</span>
+        : <Fragment key={i}>{part.text}</Fragment>)}</span>
+    {pickable && hover && <button
+      className="modal-btn modal-btn-ghost"
+      data-testid={`control-runfrom-here-${lineNo}`}
+      data-listing-runfrom=""
+      style={{ marginLeft: 'auto', padding: '0 6px', fontSize: 11 }}
+      onClick={e => { e.stopPropagation(); if (canPick() && sourceLine !== null) actions.current.run(sourceLine) }}
+      data-tooltip={t('ProgramPanel.text113')}
+    >{t('ProgramPanel.text114')}</button>}
+  </div>
+})
 
 function word(letter: string, value: number | undefined): string | null {
   return value === undefined ? null : `${letter}${fmtNum(value, 3)}`

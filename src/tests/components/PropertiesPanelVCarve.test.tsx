@@ -4,10 +4,11 @@
 // start depth, flat depth, floors, outline scope) and re-authors the V2
 // formula when a depth field is edited in place.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { shown } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -18,7 +19,8 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
+const { VCARVE_DEPTH_MODE_KEY } = await import('../../lib/opschema/schemas/2d/vcarve')
 const { useCamStore } = await import('../../store')
 const { buildVCarveSmartHeightIntent, validatePersistedSmartHeightState } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
@@ -68,7 +70,7 @@ function operation(flatDepthMm: number | undefined = 2): Operation {
     passes: { stepdown: 0, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     params: {
       geometryId: 'art-1', loopIds: ['letter'], role: 'carve',
@@ -106,6 +108,15 @@ function seed(activeOperation: Operation) {
   return { planPreview }
 }
 
+function show() {
+  render(<PropertiesPanel />)
+  for (let n = 0; n < 12; n++) {
+    const closed = document.querySelector<HTMLButtonElement>('.kit-section-header[aria-expanded="false"]')
+    if (!closed) break
+    fireEvent.click(closed)
+  }
+}
+
 beforeEach(() => {
   act(() => useCamStore.getState().newProject())
   act(() => useCamStore.getState().closeModal())
@@ -116,25 +127,19 @@ describe('V-carve Properties panel', () => {
   it('shows the carve authority: datum, start depth, flat depth, floors, outline scope, and the live plan', async () => {
     const active = operation(2)
     const { planPreview } = seed(active)
-    render(<PropertiesPanel />)
+    show()
 
-    // WO-2007 fix round (CS 21): Role, Datum, Flat floors and Outlines read-outs are gone; Edit carve settings changes them.
-    for (const gone of ['props-vcarve-role', 'props-vcarve-datum', 'props-vcarve-flat-clearing', 'props-vcarve-scope']) {
-      expect(screen.queryByTestId(gone)).toBeNull()
-    }
-    expect(screen.getByTestId('props-vcarve-edit-height')).not.toBeNull()
-    // WO-2007 (CS 21): the live plan is read from the height rows, not a diagnostics copy.
-    await waitFor(() => {
-      expect(screen.queryByTestId('props-live-height-plan-loading')).toBeNull()
-      expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/ mm WCS/)
-    })
+    expect(shown('opschema-params.startDepthMm')).not.toBeNull()
+    expect(screen.getByTestId('opschema-params.heightReference')).not.toBeNull()
+    fireEvent.click(screen.getByTestId('operation-card-how'))
+    await waitFor(() => expect(screen.getByTestId('operation-card-how-bottom').textContent).toContain('8'))
     expect(planPreview).toHaveBeenCalledWith('setup-1', active)
   })
 
   it('editing the flat depth in place re-authors the V2 formula', () => {
     seed(operation(2))
-    render(<PropertiesPanel />)
-    const input = screen.getByTestId('props-vcarve-flat-depth').querySelector('input') as HTMLInputElement
+    show()
+    const input = shown('opschema-params.flatDepthMm').querySelector('input') as HTMLInputElement
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: '3' } })
     fireEvent.blur(input)
@@ -152,8 +157,8 @@ describe('V-carve Properties panel', () => {
 
   it('switching to the bit\'s own limit changes the policy variant', () => {
     seed(operation(2))
-    render(<PropertiesPanel />)
-    fireEvent.click(screen.getByTestId('props-vcarve-clear-flat-depth'))
+    show()
+    fireEvent.click(within(shown(`opschema-${VCARVE_DEPTH_MODE_KEY}`)).getByRole('radio', { name: 'Bit limit' }))
     const saved = useCamStore.getState().project.setups[0].operations[0]
     expect((saved.params as { flatDepthMm?: number }).flatDepthMm).toBeUndefined()
     const validated = validatePersistedSmartHeightState(saved.smartHeight)

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 /**
@@ -30,7 +31,7 @@ import { describe, expect, it } from 'vitest'
 
 const CSC = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = resolve('pendant/uccnc-bridge')
-const KIT = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const KIT = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 // This order's own paths, never the shared rehearsal output or the desk path.
 const BASE_OUT = join(tmpdir(), 'liencam-wo2186-kit')
 const BRIDGE_FILES = ['Bridge.cs', 'Machine.cs', 'Json.cs', 'Vfd.cs'] as const
@@ -197,7 +198,7 @@ async function withBridge(exe: string, record: string, run: (link: Link, port: n
   // everything after it at 10x. The sim re-reads this file every ~0.5 s.
   const boardFile = join(out, 'sim-board.json')
   writeFileSync(boardFile, `${JSON.stringify(SIM_BOARD, null, 2)}\n`, 'utf8')
-  const log = () => existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
+  const log = () => existsSync(logPath) ? readFileSync(fixturePath(logPath), 'utf8') : ''
   const child = spawn(exe, ['--board', '-19', '--port', String(port)], {
     cwd: out, stdio: 'ignore', windowsHide: true, env: { ...process.env, LIENCAM_SIM_RECORD: record },
   })
@@ -210,7 +211,7 @@ async function withBridge(exe: string, record: string, run: (link: Link, port: n
     }
     if (!log().includes(`listening on ws://127.0.0.1:${port}/`)) throw new Error(`bridge did not listen:\n${log()}`)
     link = await Link.open(port)
-    const machine = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+    const machine = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
     const definition = machine.controllerDefinition
     const provenance = definition.stated
       ?.map((row: { liencamProfileDriftProvenance?: unknown }) => row?.liencamProfileDriftProvenance)
@@ -238,7 +239,7 @@ async function withBridge(exe: string, record: string, run: (link: Link, port: n
 interface Rec { kind: string; fields: Record<string, string> }
 function readRecord(path: string): Rec[] {
   if (!existsSync(path)) return []
-  return readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => {
+  return readFileSync(fixturePath(path), 'utf8').split('\n').filter(Boolean).map((line) => {
     const parts = line.split(' ')
     const fields: Record<string, string> = {}
     for (let i = 1; i + 1 < parts.length; i += 2) fields[parts[i]] = parts[i + 1]
@@ -517,8 +518,8 @@ describe('WO-2186 the AXBB-E bridge rotates the work offset the way LinuxCNC doe
     let baseWork: Vec | null = null
     await withBridge(branchExe, branchRec, async (link) => { branchWork = (await script(link)).work })
     await withBridge(baseExe, baseRec, async (link) => { baseWork = (await script(link)).work })
-    const a = readFileSync(branchRec, 'utf8')
-    const b = readFileSync(baseRec, 'utf8')
+    const a = readFileSync(fixturePath(branchRec), 'utf8')
+    const b = readFileSync(fixturePath(baseRec), 'utf8')
     expect(a.split('\n').filter((l) => l.startsWith('line') || l.startsWith('arc')).length).toBeGreaterThan(PROGRAM.length)
     expect(a).toBe(b)
     expect(branchWork).toEqual(baseWork)

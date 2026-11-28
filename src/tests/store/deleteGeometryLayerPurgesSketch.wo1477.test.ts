@@ -28,7 +28,7 @@ function squareLoop(id: string, layerId: string, x0: number, y0: number, s: numb
 function sketchFor(id: string, layerId: string): Sketch {
   // solveStatus is required on Sketch; null is the codebase's own 'never solved'
   // fixture value (contourNoViolation, loop-consumer-census, wholeSketchExtrudeHoles).
-  return { id, layerId, entities: [], constraints: [], dimensions: [], solveStatus: null }
+  return { id, layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities: [], constraints: [], dimensions: [], solveStatus: null }
 }
 
 function make2DGeoWithSketches(): ImportedGeometry {
@@ -65,7 +65,7 @@ describe('deleteGeometryLayer purges the deleted layer\'s sketch (WO-1477)', () 
     state().deleteGeometryLayer('geo-1', 'L-a')
 
     const g = geo('geo-1')
-    expect(g.sketches?.map(sk => sk.layerId)).toEqual(['L-b'])
+    expect(g.sketches?.map(sk => sk.currentLayerId)).toEqual(['L-b'])
     expect(g.sketches?.find(sk => sk.id === 'sketch-b')).toBeDefined()
   })
 
@@ -84,12 +84,12 @@ describe('deleteGeometryLayer purges the deleted layer\'s sketch (WO-1477)', () 
 
     state().pushHistory()
     state().deleteGeometryLayer('geo-1', 'L-a')
-    expect(geo('geo-1').sketches?.map(sk => sk.layerId)).toEqual(['L-b'])
+    expect(geo('geo-1').sketches?.map(sk => sk.currentLayerId)).toEqual(['L-b'])
 
     state().undo()
 
     const g = geo('geo-1')
-    expect(g.sketches?.map(sk => sk.layerId).sort()).toEqual(['L-a', 'L-b'])
+    expect(g.sketches?.map(sk => sk.currentLayerId).sort()).toEqual(['L-a', 'L-b'])
     expect(g.layers2d?.map(l => l.id).sort()).toEqual(['L-a', 'L-b'])
     expect(g.loops?.map(lp => lp.id).sort()).toEqual(['loop-a', 'loop-b'])
   })

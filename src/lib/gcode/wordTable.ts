@@ -90,6 +90,7 @@ const COMMON_ROWS: readonly Row[] = [
   ['G38.2', 'probe', null, 'probes toward the named point'],
   ['G40', 'cutter compensation', 'cutter compensation', 'cancels cutter compensation'],
   ['G43', 'tool length offset', 'tool length offset', 'applies the tool length offset named by H'],
+  ['G44', 'tool length offset', 'tool length offset', 'applies the negative tool length offset named by H'],
   ['G43.1', 'tool length offset', 'tool length offset', 'applies the tool length offset given by Z'],
   ['G49', 'tool length offset', 'tool length offset', 'cancels the tool length offset'],
   ['G53', 'machine frame', null, 'reads this block\'s axis words in machine coordinates'],
@@ -101,6 +102,8 @@ const COMMON_ROWS: readonly Row[] = [
   ['G59', 'work offset', 'work offset', 'selects work offset 6'],
   ['G61', 'path control', 'path control', 'stops exactly at each point'],
   ['G64', 'path control', 'path control', 'blends the path between points'],
+  ['G74', 'canned cycle', 'motion', 'left-hand tapping; reverses spindle and feeds out'],
+  ['G84', 'canned cycle', 'motion', 'right-hand tapping; reverses spindle and feeds out'],
   ['G80', 'canned cycle', 'motion', 'cancels the canned cycle'],
   ['G81', 'canned cycle', 'motion', 'drills to Z and retracts'],
   ['G82', 'canned cycle', 'motion', 'drills to Z, dwells for P and retracts'],
@@ -149,7 +152,7 @@ const PROBE_FORM_ROWS: readonly Row[] = [
 ]
 
 const BUILT_IN: Record<GcodeTableDialect, GcodeWordTable> = {
-  // UCCNC runs M-codes from 1000 up as user macro files (Fusion's UCCNC post
+  // UCCNC runs M-codes from 1000 up as user macro files (a CAM UCCNC post
   // calls M2001). This is only the DEFAULT for a machine that states nothing:
   // the machine's own range and bound codes win (`gcodeWordTableForMachine`).
   uccnc: buildTable('uccnc', 'UCCNC', COMMON_ROWS, { from: 1000, to: null }),

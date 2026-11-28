@@ -33,7 +33,7 @@ import { sketcherMenuStore } from '../../lib/sketch/sketcher/overlays/menuStore'
 import { useCamStore } from '../../store'
 import { useUiPrefs } from '../../store/uiPrefs'
 import { __resetPartWorkspaceHistory } from '../../lib/workspace/activeWorkspaceHistory'
-import { getByTooltip } from '../support/tooltipQuery'
+
 
 /** See INT-13C.mirrorDefect.faceA.test.tsx for why this must be vi.hoisted. */
 vi.hoisted(() => {
@@ -454,7 +454,7 @@ describe('INT-13C AC7 (D5.4): TopToolbar Undo button and Ctrl+Z resolve to the S
     expect(workbenchSketchPresent()).toBe(true)
 
     // The same button the operator clicks, found the same way -- by its label.
-    fireEvent.click(getByTooltip('Undo (Ctrl+Z)'))
+    fireEvent.click(screen.getByTestId('ui2-undo'))
     await settle()
 
     // Identical outcome to pressing Ctrl+Z in this workspace (proved in the round trip above):
@@ -474,7 +474,7 @@ describe('INT-13C AC7 (D5.4): TopToolbar Undo button and Ctrl+Z resolve to the S
     await mintWorkbenchSketch()
     switchToCam()
 
-    fireEvent.click(getByTooltip('Undo (Ctrl+Z)'))
+    fireEvent.click(screen.getByTestId('ui2-undo'))
     await settle()
 
     expect(spies.camUndo).toHaveBeenCalledTimes(1)
@@ -491,9 +491,10 @@ describe('INT-13C AC7 (D5.4): TopToolbar Undo button and Ctrl+Z resolve to the S
     await mintWorkbenchSketch()
     switchToPart()
 
-    expect((getByTooltip('Undo (Ctrl+Z)') as HTMLButtonElement).disabled).toBe(false)
+    // MEASURE-STALE: wait for the existing workspace history publication.
+    await waitFor(() => expect(screen.getByTestId('ui2-undo').getAttribute('aria-disabled') === 'true').toBe(false))
 
     switchToCam()
-    expect((getByTooltip('Undo (Ctrl+Z)') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('ui2-undo').getAttribute('aria-disabled') === 'true').toBe(true)
   }, 40_000)
 })

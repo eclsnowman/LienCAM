@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3008 08b: one placement transform per part instance, one STL recentring
 // rule, Z = 0 at the table, the rotated-part policy (MD-43) and the loop-typing
 // policy (MD-44), both OFF at parity.
@@ -30,14 +31,14 @@ import type { PartMesh } from '../../cam3d/kernel/types'
 // The world service names keys as plain strings; the typed i18n function wants its key union.
 const say = (key: string, values: Record<string, unknown>) => (operatorText as unknown as (k: string, o: Record<string, unknown>) => string)(key, values)
 
-const EVIDENCE = 'src/tests/evidence/WO-3008'
+const EVIDENCE = 'src/tests/fixtures/WO-3008'
 const bb = (min: [number, number, number], max: [number, number, number]) => ({
   min: { x: min[0], y: min[1], z: min[2] }, max: { x: max[0], y: max[1], z: max[2] },
   size: { x: max[0] - min[0], y: max[1] - min[1], z: max[2] - min[2] },
   center: { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 },
 })
 function readStl(path: string) {
-  const bytes = readFileSync(path)
+  const bytes = readFileSync(fixturePath(path))
   return parseStl(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
 }
 const stlPositions = (path: string): Float32Array => readStl(path).positions
@@ -124,7 +125,7 @@ function operation(type: OperationType, params: Record<string, unknown>): Operat
     heights: { clearanceHeight: 25, clearanceHeightMode: 'absolute', retractHeight: 17, feedHeight: 16, topHeight: 0,
       topHeightMode: 'model_top', bottomHeight: 0, bottomHeightMode: 'model_bottom' },
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
-    linking: { entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+    linking: { entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0, },
     params,
   }, { setupId: 'setup', geometryIds: ['geo'], stockId: 'stock' })
 }

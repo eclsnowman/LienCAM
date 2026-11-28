@@ -129,7 +129,7 @@ function commitProjection(candidate: ProjectCandidate): { entities: SketchEntity
 }
 
 function sketchOf(entities: SketchEntity[], constraints: SketchConstraint[]): Sketch {
-  return { id: 'wo1864', layerId: 'workbench', entities, constraints, dimensions: [], solveStatus: null }
+  return { id: 'wo1864', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities, constraints, dimensions: [], solveStatus: null }
 }
 
 /** The model-side resolver a regen pass hands relinkProjectedEntities (body found live). */

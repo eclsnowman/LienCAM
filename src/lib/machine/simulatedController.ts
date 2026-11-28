@@ -1,3 +1,4 @@
+import { machinePositionEnvelope } from './resolvedMachineMotion'
 // SimulatedController - MachineController implemented natively, in software,
 // with no protocol underneath at all (ADR-0041).
 //
@@ -80,7 +81,7 @@ import { plannedMoveDurationsMs, type CutTimeMotion } from '../cam/runtime'
 import { UCCNC_CONFIG } from '../post/dialects/uccnc'
 import {
   parseSimulatedProgramLines, prepareSimulatedProgram, simulatorParseIdentity,
-  simulatorSpindleDirectionRefusal, simulatorSpindleRpm, simulatorTableRefusal,
+  simulatorSpindleRpm, simulatorTableRefusal,
   tokenizeWords, withoutNestedComments,
   type SimulatorParseInput, type PreparedSimulatedProgram,
   type TextWord, type LineEffect, type StartRelativeAxes,
@@ -199,7 +200,7 @@ export interface SimulatedControllerOptions {
   /** Assigned limit inputs from the selected controller definition. The
    * simulator needs only presence here; pin numbers remain a hardware fact. */
   limitWiring?: Partial<Record<AxisName, { minus: boolean; plus: boolean }>>
-  /** The selected machine's spindle limits, allowed direction and optional
+  /** The selected machine's spindle limits, default direction and optional
    * inverter link. Production supplies this as one snapshot with the other
    * machine facts; omission preserves older direct-controller fixtures. */
   spindle?: {
@@ -222,6 +223,11 @@ export interface SimulatedControllerOptions {
    *  spindle's radius (machineSession.ts). Absent: 0, a point - the touch every
    *  probe test before WO-2779 depends on. */
   probeTipRadiusMm?: () => number
+  /** Whether the mounted library tool is a probe, read live after tool changes.
+   *  Other tools sense the part only during a probe move; the setter and
+   *  touch pad remain available to every tool. Absent: no probe mounted. */
+  mountedToolIsProbe?: () => boolean
+  toolLengthsMm?: () => Record<number, number>
   /** WO-2024: the machine definition's accelerations and axis velocities
    *  (machineCutTimeMotion). When supplied, each program move runs at the
    *  average speed the cut-time planner gives it, so a run takes the time the
@@ -294,6 +300,8 @@ function positionAxisKey(axis: ControlAxis): PositionAxisKey {
 
 
 interface RunningMove {
+  /** Ordered effects embedded in a canned tap, between its axis moves. */
+  embeddedEffect?: LineEffect
   id: number
   kind: 'line' | 'arc' | 'dwell' | 'marker' | 'probe'
   /** G38.3 reaches its target quietly when no surface is touched. */
@@ -340,7 +348,7 @@ export class SimulatedController implements MachineController {
       dialect: this.dialect, table: this.wordTable(), outputCodes: [...this.outputWords.keys()],
       wco: this.wco, tlo: this.tlo, homePosition: this.homePosition, rapidMmMin: this.rapidMmMin,
       refusedAxes: [...this.refusedAxes], spindle: this.spindle ?? null, rereadingStaged: this.rereadingStaged,
-      parser: this.parserState(),
+      parser: this.parserState(), toolLengthsMm: this.toolLengthsSource(),
     })
   }
 
@@ -450,6 +458,10 @@ export class SimulatedController implements MachineController {
   private toolSetter: SimulatedToolSetter | null
   /** WO-2779: where the probe tip's radius comes from (see the option). */
   private probeTipRadiusSource: () => number
+  private toolLengthsSource: () => Record<number, number>
+  private mountedToolIsProbeSource: () => boolean
+  /** Keep a G38 contact closed until motion backs away, even with a cutter. */
+  private probeContactHeld = false
 
   private queue: RunningMove[] = []
   private executingMoveId: number | null = null
@@ -487,6 +499,7 @@ export class SimulatedController implements MachineController {
   private mdiProbeAwaiters = new Map<number, (ack: { ok: boolean; message: string | null }) => void>()
 
   private pendingProgram: QueuedMove[] = []
+  private embeddedEffects = new Map<QueuedMove, LineEffect>()
   /** WO-2037: the G43.1 length baked into `pendingProgram` and the moves whose
    *  Z carries it, so Cycle Start runs under the length in force THEN - an
    *  Apply between load and start moves them, as it moves the machine's. */
@@ -570,13 +583,15 @@ export class SimulatedController implements MachineController {
     this.part = options.part ?? null
     this.toolSetter = options.toolSetter ?? null
     this.probeTipRadiusSource = options.probeTipRadiusMm ?? (() => 0)
+    this.mountedToolIsProbeSource = options.mountedToolIsProbe ?? (() => false)
+    this.toolLengthsSource = options.toolLengthsMm ?? (() => ({}))
     this.refusedAxes = new Set(
       (['x', 'y', 'z'] as const).filter((axis) => {
         const state = options.motion?.axes[axis].definitionState
         return state === 'disabled' || state === 'undefined'
       }),
     )
-    this.envelope = options.motion?.envelope ?? (options.homeConvention
+    this.envelope = (options.motion ? machinePositionEnvelope(options.motion) : null) ?? (options.homeConvention
       ? deriveMachineEnvelopeFromConvention(options.homeConvention, this.travelMm)
       : { x: null, y: null, z: null })
     this.rapidMmMin = options.motion?.rapidMmMin && options.motion.rapidMmMin > 0
@@ -598,8 +613,9 @@ export class SimulatedController implements MachineController {
     })) as Record<WcsId, MachinePosition>
 
     const axisHome = (axis: AxisKey): number => {
-      const resolved = options.motion?.envelope[axis]
+      const resolved = options.motion ? machinePositionEnvelope(options.motion)[axis] : null
       const resolvedToward = options.motion?.axes[axis].homesToward
+      if (options.motion?.axes[axis].homePositionMm !== undefined) return options.motion.axes[axis].homePositionMm!
       if (resolved && resolvedToward) return resolvedToward === 'max' ? resolved.max : resolved.min
       const travel = options.travelMm?.[axis]
       const convention = options.homeConvention?.[axis]
@@ -709,7 +725,7 @@ export class SimulatedController implements MachineController {
       overrides: { feed: this.feedOvr, rapid: this.rapidOvr, spindle: this.spindleOvr },
       executingMoveId: this.executingMoveId,
       buffer: {
-        moves: this.queue.filter((m) => m.program).length,
+        moves: this.queuedProgramMoves(),
         capacitySeconds: null, // capabilities.bufferSeconds is false - never faked
       },
       // Contract v4: door and hold remain null because the simulator has no
@@ -908,6 +924,7 @@ export class SimulatedController implements MachineController {
       nextPosition[key] = position[key]!
       nextHomed[axis] = true
     }
+    this.probeContactHeld = false
     this.pos = nextPosition
     this.lastEnqueuedTarget = { ...nextPosition }
     this.homed = nextHomed
@@ -932,6 +949,25 @@ export class SimulatedController implements MachineController {
     const key = positionAxisKey(axis)
     const target = { ...this.lastEnqueuedTarget, [key]: this.lastEnqueuedTarget[key]! + deltaMm }
     if ((key === 'x' || key === 'y' || key === 'z') && !this.withinEnvelope(target, [key])) return false
+    this.enqueueJog(target, feedMmMin)
+    return true
+  }
+
+  /** Owner 11-27: several axes in one straight jog, F along the line - as GRBL
+   *  runs `$J=G91 X.. Y.. F..`. Refused whole if its end leaves travel. */
+  jogVector(deltaMm: Partial<Record<'X' | 'Y' | 'Z', number>>, feedMmMin: number): boolean {
+    if (!this.canJog() || !Number.isFinite(feedMmMin) || feedMmMin <= 0) return false
+    const target = { ...this.lastEnqueuedTarget }
+    const addressed: AxisKey[] = []
+    for (const axis of ['X', 'Y', 'Z'] as const) {
+      const d = deltaMm[axis]
+      if (d === undefined || d === 0) continue
+      if (!Number.isFinite(d) || !this.controlAxes.includes(axis)) return false
+      const key = positionAxisKey(axis) as AxisKey
+      target[key] = target[key]! + d
+      addressed.push(key)
+    }
+    if (addressed.length === 0 || !this.withinEnvelope(target, addressed)) return false
     this.enqueueJog(target, feedMmMin)
     return true
   }
@@ -1089,6 +1125,7 @@ export class SimulatedController implements MachineController {
     this.hardLimitTripped = null
     this.softLimitTripped = false
     this.toolNumber = 0
+    this.resetOverrides()
     this.setState(this.estopTripped ? 'alarm' : 'idle')
     this.resetInProgressFlag = false
     this.resetListeners.forEach((fn) => fn())
@@ -1203,6 +1240,17 @@ export class SimulatedController implements MachineController {
     return { ok: true, reason: null }
   }
 
+  /** Control QA 11-27 finding 7: GRBL's soft reset (0x18) puts feed, rapid
+   *  and spindle overrides back to 100% (grbl main.c re-inits them on every
+   *  reset), and GRBL's stopJob ends in that reset. The simulator's Stop and
+   *  Reset do the same, so a demo run never keeps an override a real board
+   *  would have dropped. */
+  private resetOverrides(): void {
+    this.feedOvr = 100
+    this.rapidOvr = 100
+    this.spindleOvr = 100
+  }
+
   setOverride(change: OverrideChange): void {
     const next = (current: number): number => {
       if (change.to === 'reset') return 100
@@ -1237,7 +1285,9 @@ export class SimulatedController implements MachineController {
   private applyWorkZero(axis: ControlAxis): ZeroWorkAxisReceipt {
     const key = positionAxisKey(axis)
     const wcs = this.activeWcs
-    this.wco[wcs] = { ...this.wco[wcs], [key]: this.pos[key] }
+    // A DRO touch-off is taken through the length already in force (plan J).
+    const zero = this.pos[key]! - (axis === 'Z' ? this.tlo : 0)
+    this.wco[wcs] = { ...this.wco[wcs], [key]: zero }
     return { confirmed: true, wcs, offset: { ...this.wco[wcs] } }
   }
 
@@ -1456,9 +1506,8 @@ export class SimulatedController implements MachineController {
     return !inHole
   }
 
-  /** WO-2517: the probe pin - closed while the tip touches a surface or has
-   *  been pushed into it, by a probe move or by any other move (a real board
-   *  runs a plain move through the part, and the probe deflects). A touch
+  /** WO-2517: a mounted probe deflects on plain moves as well as probe moves.
+   *  A cutting tool senses the part only on an explicit probe move. A touch
    *  stops ON the surface, so material within a few microns counts. */
   private probeTouching(p: MachineVec3): boolean {
     const part = this.part
@@ -1471,6 +1520,7 @@ export class SimulatedController implements MachineController {
     // that (probeContactPoint never finds it from below or from the side), so
     // the pin closes on it, not anywhere under it.
     if (!part) return p.z <= PROBE_PAD_Z + 1e-6 && p.z >= PROBE_PAD_Z - reach
+    if (!this.mountedToolIsProbeSource() && this.queue[0]?.kind !== 'probe' && !this.probeContactHeld) return false
     const atTip = [
       p,
       { ...p, x: p.x + reach },
@@ -1602,13 +1652,20 @@ export class SimulatedController implements MachineController {
 
   sendCommand(text: string): boolean {
     if (this.phase !== 'connected') return false
-    return this.executeMdiLine(text).ok
+    const outcome = this.executeMdiLine(text)
+    // A refused line used to vanish: the text door returns only a boolean, so
+    // the reason (e.g. the travel limit) is said here, on the console.
+    if (!outcome.ok) this.events.onConsole?.({ dir: 'rx', text: outcome.message, severity: 'error' })
+    return outcome.ok
   }
 
   sendCommandAwait(text: string): Promise<{ ok: boolean; message: string | null }> | null {
     if (this.phase !== 'connected') return null
     const outcome = this.executeMdiLine(text)
-    if (!outcome.ok) return Promise.resolve({ ok: false, message: outcome.message })
+    if (!outcome.ok) {
+      this.events.onConsole?.({ dir: 'rx', text: outcome.message, severity: 'error' })
+      return Promise.resolve({ ok: false, message: outcome.message })
+    }
     // A queued G38.2 resolves later, when finishProbe() reads the contact
     // (or the miss) - everything else acks as soon as it is queued/applied,
     // exactly like real GRBL's "ok" (queued, not completed).
@@ -1738,11 +1795,6 @@ export class SimulatedController implements MachineController {
     if (mWords.includes(3) || mWords.includes(4)) {
       const direction = mWords.includes(4) ? 'ccw' : 'cw'
       const rpm = wWords.get('S')
-      const refusal = this.spindleDirectionRefusal(direction)
-      if (refusal) {
-        this.events.onConsole?.({ dir: 'rx', text: refusal, severity: 'error' })
-        return { ok: false, message: refusal }
-      }
       const resolved = this.resolveSpindleRpm(direction, rpm)
       if (resolved.notice) {
         this.events.onConsole?.({ dir: 'rx', text: resolved.notice, severity: 'warn' })
@@ -1900,7 +1952,7 @@ export class SimulatedController implements MachineController {
         .filter((axis) => wWords.has(axis))
         .map((axis) => axis.toLowerCase() as AxisKey)
       if (!this.withinEnvelope(target, addressedAxes)) {
-        return { ok: false, message: "This move would leave the machine's declared travel." }
+        return { ok: false, message: this.travelRefusalMessage(target, addressedAxes) }
       }
       this.lastEnqueuedTarget = target
       const feedMmMin = rapid ? this.rapidMmMin : this.mdiFeed
@@ -1917,10 +1969,6 @@ export class SimulatedController implements MachineController {
     // bare T word - GRBL takes "T5" and reports it as T in $G.
     if (gWords.length > 0 || mWords.length > 0 || typedTool !== undefined) return { ok: true }
     return { ok: false, message: `'${text}' is not part of the manual-command vocabulary.` }
-  }
-
-  private spindleDirectionRefusal(direction: 'cw' | 'ccw'): string | null {
-    return simulatorSpindleDirectionRefusal(this.spindle ?? null, direction)
   }
 
   private resolveSpindleRpm(direction: 'cw' | 'ccw', rpm: number | undefined) {
@@ -2058,7 +2106,7 @@ export class SimulatedController implements MachineController {
     if (!validation.ok) return { ok: false, reason: validation.reason }
     // MachineProgram declares WORK coordinates (controller.ts), and the bridge
     // applies the active WCS while loading. WO-2004 (readiness walk 2026-09-25):
-    // this door used to apply it to A/B/C only, so a Fusion file read by the
+    // this door used to apply it to A/B/C only, so a CAM-posted file read by the
     // interpreter on "Simulate LienCNC V2" ran its XYZ as MACHINE coordinates -
     // with G54 at X300 the tool went to machine X20 and the path check read
     // hundreds of mm off. Every axis now crosses the same boundary the bridge
@@ -2122,8 +2170,15 @@ export class SimulatedController implements MachineController {
       // This controller's buffer IS its queue, and it knows the occupancy
       // exactly - so a number, never null. Jog moves are not program steps and
       // are not counted, the same rule status().buffer.moves follows.
-      queuedOnController: this.queue.filter((m) => m.program).length,
+      queuedOnController: this.queuedProgramMoves(),
     }
+  }
+
+  private queuedProgramMoves(): number {
+    // Every staged program move is enqueued at Start and counted exactly once
+    // by completeRunning. Pending (not yet started) and abandoned programs own
+    // no running queue. Jog/probe moves do not enter these program counters.
+    return this.programActive ? Math.max(0, this.programTotal - this.programSent) : 0
   }
 
   loadMoves(moves: QueuedMove[]): { ok: boolean; reason: string | null } {
@@ -2140,6 +2195,7 @@ export class SimulatedController implements MachineController {
       }
     }
     this.pendingProgram = moves
+    this.embeddedEffects = new Map()
     this.pendingLength = null
     this.pendingStart = null
     this.pendingRead = null
@@ -2160,8 +2216,10 @@ export class SimulatedController implements MachineController {
     lengthMoves: Set<QueuedMove>
     start: MachinePosition
     startRelative: Map<QueuedMove, StartRelativeAxes>
+    embeddedEffects: Map<QueuedMove, LineEffect>
   }, lines: StreamLine[]): void {
     if (!this.loadMoves(parsed.moves).ok) return
+    this.embeddedEffects = new Map(parsed.embeddedEffects)
     this.pendingLength = { mm: this.tlo, moves: parsed.lengthMoves }
     this.pendingStart = { from: { ...parsed.start }, moves: parsed.startRelative }
     this.pendingRead = { lines, zeros: this.workZerosKey() }
@@ -2421,6 +2479,7 @@ export class SimulatedController implements MachineController {
     if (spindleWasOn) {
       this.events.onAccessories?.({ spindle: 'off', flood: this.floodOn, mist: this.mistOn })
     }
+    this.resetOverrides()
     if (this.state !== 'alarm') this.setState('idle')
     if (!loaded) return
     this.events.onJobEvent?.('stopped', null)
@@ -2511,6 +2570,24 @@ export class SimulatedController implements MachineController {
 
   private canJog(): boolean {
     return this.phase === 'connected' && this.state !== 'alarm' && this.state !== 'home'
+  }
+
+  /** The sentence for a typed move past the travel: which axis, which end,
+   *  and the limit it would have crossed (rule 11: a refusal says why). */
+  private travelRefusalMessage(target: MachinePosition, addressedAxes: ReadonlyArray<AxisKey>): string {
+    for (const axis of addressedAxes) {
+      const env = this.envelope[axis]
+      if (!env) continue
+      const name = axis.toUpperCase()
+      const mm = (v: number) => `${(Math.round(v * 1000) / 1000).toString()} mm`
+      if (target[axis] < env.min - ENVELOPE_FIT_TOLERANCE_MM) {
+        return `Move not sent: ${name} would go to ${mm(target[axis])} (machine), past its minimum travel limit of ${mm(env.min)}.`
+      }
+      if (target[axis] > env.max + ENVELOPE_FIT_TOLERANCE_MM) {
+        return `Move not sent: ${name} would go to ${mm(target[axis])} (machine), past its maximum travel limit of ${mm(env.max)}.`
+      }
+    }
+    return "This move would leave the machine's declared travel."
   }
 
   private withinEnvelope(target: MachinePosition, addressedAxes: ReadonlyArray<AxisKey>): boolean {
@@ -2619,7 +2696,7 @@ export class SimulatedController implements MachineController {
     if (move.kind === 'dwell') {
       return { id: move.id, kind: 'dwell', target, feedMmMin: 0, seconds: move.seconds, ...opts }
     }
-    return { id: move.id, kind: 'marker', target, feedMmMin: 0, ...opts }
+    return { id: move.id, kind: 'marker', target, feedMmMin: 0, ...opts, embeddedEffect: this.embeddedEffects.get(move) }
   }
 
   private tick(): void {
@@ -2639,6 +2716,7 @@ export class SimulatedController implements MachineController {
         const axis = this.homingQueue.shift()
         if (axis) {
           const key = positionAxisKey(axis)
+          this.probeContactHeld = false
           this.pos = { ...this.pos, [key]: this.homePosition[key] }
           this.homed = { ...this.homed, [axis]: true }
           this.lastEnqueuedTarget = { ...this.pos }
@@ -2820,6 +2898,7 @@ export class SimulatedController implements MachineController {
           return { completed: false, usedMs: budgetMs }
         }
       }
+      this.probeContactHeld = false
       this.pos = next
       usedMs += complete ? Math.min(stepMs, travelledMm / mmPerMs) : stepMs
       if (!complete) continue
@@ -2891,8 +2970,10 @@ export class SimulatedController implements MachineController {
         const key = positionAxisKey(axis)
         stopped[key] = this.pos[key]! + (next[key]! - this.pos[key]!) * trip.fraction
       }
+      this.probeContactHeld = false
       this.pos = stopped
     } else {
+      this.probeContactHeld = false
       this.pos = { ...next }
       this.softLimitTripped = true
     }
@@ -2928,6 +3009,7 @@ export class SimulatedController implements MachineController {
       this.lineEffects.delete(running.id)
       this.applyLineEffect(effect)
     }
+    if (running.embeddedEffect) this.applyLineEffect(running.embeddedEffect)
     if (this.queue.length === 0) {
       this.executingMoveId = null
     } else if (running.program && this.singleBlock && this.queue.some((m) => m.program)) {
@@ -2966,10 +3048,15 @@ export class SimulatedController implements MachineController {
     }
     if (effect.wcs) this.activeWcs = effect.wcs
     if (effect.tool !== undefined) this.toolNumber = effect.tool
+    if (effect.tlo !== undefined) {
+      this.tlo = effect.tlo
+      this.events.onOffset?.({ label: 'TLO', values: [this.tlo] })
+    }
     if (effect.pause && this.state !== 'alarm') this.setState('hold')
   }
 
   private finishProbe(running: RunningMove, success: boolean): void {
+    this.probeContactHeld = success
     this.lastProbe = { ok: success, at: success ? { ...this.pos } : null }
     // WO-433: a probe move's QUEUED target (set eagerly when the line was
     // parsed - see the G38.2 branch of executeMdiLine and the native probe()

@@ -57,11 +57,10 @@ describe('region entry vs the helix floor', () => {
     expect(res.passes.filter(p => p.type === 'cut').length).toBeGreaterThan(0)
   })
 
-  it('a bore too tight for any helix is an honest plunge', () => {
+  it('leaves a bore too tight for any helix or real ramp uncut', () => {
     const res = processFeature({ boundary: circle(0, 0, TOOL_RADIUS + 0.12) }, params)
-    if (res.entries.length > 0) {
-      expect(res.entries[0].mode).toBe('plunge')
-      expect(res.entries[0].radius).toBeLessThan(MIN_DESCENT_HELIX_RADIUS)
-    }
+    expect(res.entries).toEqual([])
+    expect(res.passes).toEqual([])
+    expect(res.stats.aborted).toBe('no-start-point')
   })
 })

@@ -21,7 +21,7 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 function bbox(min: Vec3, max: Vec3): BoundingBox {
@@ -46,14 +46,20 @@ const viseStock: PhysicalStock = {
 }
 
 function commitNumber(label: string, value: string) {
-  const input = screen.getByLabelText(label) as HTMLInputElement
+  const input = screen.getByRole('textbox', { name: label }) as HTMLInputElement
   fireEvent.focus(input)
   fireEvent.change(input, { target: { value } })
   fireEvent.blur(input)
 }
 
 function readoutText(): string {
+  if (!screen.queryByTestId('setup-support-plane-readout')) fireEvent.click(screen.getByText('Workholding').closest('button')!)
   return screen.getByTestId('setup-support-plane-readout').textContent ?? ''
+}
+
+function planeSelect(): HTMLSelectElement {
+  readoutText()
+  return screen.getByTestId('setup-support-plane-mode').querySelector('select')!
 }
 
 beforeEach(() => {
@@ -97,7 +103,7 @@ describe('WO-1420 unresolvable support plane readout', () => {
     // Baseline: the default machine-table plane resolves and prints numbers.
     expect(readoutText()).toContain('at Z')
 
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'fixed_jaw_shelf' } })
+    fireEvent.change(planeSelect(), { target: { value: 'fixed_jaw_shelf' } })
 
     const readout = readoutText()
     expect(readout).toBe('Grid: machine table (plane unavailable).')
@@ -105,26 +111,26 @@ describe('WO-1420 unresolvable support plane readout', () => {
     expect(readout).not.toContain('at Z')
     expect(readout).not.toMatch(/G\d+ Z[+-]/)
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
-    expect((screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     const saved = useCamStore.getState().project.setups[0]
     expect(saved.supportPlane).toEqual({ mode: 'fixed_jaw_shelf', offset: 0 })
     act(() => {
       useCamStore.setState({ editingSetupId: saved.id })
       useCamStore.getState().openModal('edit-setup')
     })
-    expect((screen.getByTestId('setup-support-plane-mode') as HTMLSelectElement).value).toBe('fixed_jaw_shelf')
+    expect(planeSelect().value).toBe('fixed_jaw_shelf')
     expect(readoutText()).toBe('Grid: machine table (plane unavailable).')
-    expect((screen.getByRole('button', { name: /Save Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(false)
 
     fireEvent.click(screen.getByTestId('setup-add-fixture-layer'))
     fireEvent.change(screen.getByLabelText('Fixture layer 1 type'), { target: { value: 'fixed_jaw' } })
     commitNumber('Fixture layer 1 height', '19')
-    expect((screen.getByTestId('setup-support-plane-mode') as HTMLSelectElement).value).toBe('fixed_jaw_shelf')
+    expect(planeSelect().value).toBe('fixed_jaw_shelf')
     expect(readoutText()).toContain('Fixed-jaw shelf at Z 19')
     expect(readoutText()).toContain('G55 Z+7')
-    fireEvent.click(screen.getByRole('button', { name: /Save Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     expect(useCamStore.getState().project.setups[0].supportPlane).toEqual({ mode: 'fixed_jaw_shelf', offset: 0 })
     expect(useCamStore.getState().project.setups[0].fixtureStack?.[0].height).toBe(19)
   })
@@ -133,12 +139,12 @@ describe('WO-1420 unresolvable support plane readout', () => {
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
 
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'vise_bed' } })
+    fireEvent.change(planeSelect(), { target: { value: 'vise_bed' } })
     expect(readoutText()).toBe('Grid: machine table (plane unavailable).')
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
-    expect((screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(false)
 
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'custom' } })
+    fireEvent.change(planeSelect(), { target: { value: 'custom' } })
     commitNumber('Custom support plane Z', '-6')
     commitNumber('Support plane signed offset', '1.5')
 

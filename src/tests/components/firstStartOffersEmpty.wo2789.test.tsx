@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { typedMock } from '../support/typedMock'
+
+
 
 // Keep the real App/startup/store path; jsdom has no WebGL renderer.
 vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../../components/viewport/Viewport')>({
@@ -39,9 +41,9 @@ describe('WO-2789 first-start empty choice through the real App', () => {
     const before = useCamStore.getState().project
     const newProject = vi.spyOn(useCamStore.getState(), 'newProject')
     render(<App />)
-    await screen.findByRole('dialog', { name: 'Open a project' })
-    fireEvent.click(screen.getByRole('button', { name: 'Start with an empty project' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open a project' })).toBeNull())
+    await screen.findByRole('dialog', { name: 'Home' })
+    fireEvent.click(within(screen.getByTestId('ui2-start-window')).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Home' })).toBeNull())
     expect(useProjectPicker.getState().section).toBeNull()
     expect(useCamStore.getState().project).toBe(before)
     expect(before.geometry).toEqual([])
@@ -53,17 +55,17 @@ describe('WO-2789 first-start empty choice through the real App', () => {
     act(() => useCamStore.setState({ project: { ...initial.project, id: 'another-empty-project' } }))
     render(<App />)
     act(() => useProjectPicker.getState().show(section))
-    fireEvent.click(await screen.findByRole('button', { name: 'Start with an empty project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     expect(useProjectPicker.getState().section).toBeNull()
     expect(useCamStore.getState().project.id).toBe('another-empty-project')
   })
 
-  it('keeps the existing machine choice after starting empty', async () => {
+  it('new project reaches the existing machine choice', async () => {
     const operator = { ...createSampleMachine(), id: 'operator', name: 'Operator machine' }
     act(() => useCamStore.setState({ machineLibrary: [createSampleMachine(), operator] }))
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Start with an empty project' }))
-    await screen.findByText('Choose a machine for this project')
+    fireEvent.click(await screen.findByTestId('ui2-start-new-project'))
+    await waitFor(() => expect(useCamStore.getState().machineChoiceRequired).toBe(true))
     expect(useCamStore.getState().project.geometry).toEqual([])
     expect(useCamStore.getState().machineChoiceRequired).toBe(true)
   })
@@ -73,9 +75,9 @@ describe('WO-2789 first-start empty choice through the real App', () => {
     act(() => useCamStore.setState({ project }))
     render(<App />)
     act(() => useProjectPicker.getState().show())
-    await screen.findByRole('dialog', { name: 'Open a project' })
-    expect(screen.queryByRole('button', { name: 'Start with an empty project' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Close project picker' }))
+    await screen.findByRole('dialog', { name: 'Home' })
+    expect(screen.queryByTestId('ui2-new-project')).not.toBeNull()
+    fireEvent.click(within(screen.getByTestId('ui2-start-window')).getByRole('button', { name: 'Close' }))
     expect(useCamStore.getState().project).toBe(project)
   })
 })

@@ -1,3 +1,5 @@
+import { chooseControlView } from '../support/newUiControl'
+import { languageLabel } from '../support/newUiI18n'
 // @vitest-environment jsdom
 //
 // WO-2329: the Probing screen in German, through the real app. The operator
@@ -12,6 +14,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -68,18 +72,18 @@ describe('WO-2329: Probing in German', () => {
       })
       render(<App />)
       act(() => { useCamStore.getState().openModal('settings') })
-      act(() => { fireEvent.click(byTestId('settings-language')) })
-      act(() => { fireEvent.click(byTestId('settings-language-option-de')) })
-      await waitFor(() => { expect(byTestId('settings-language-header').textContent).toBe('Sprache') })
+      act(() => { fireEvent.change(document.querySelector('[data-testid="settings2-language"] select')!, { target: { value: 'de' } }) })
+      // Locale chunks load asynchronously; use the same budget as Control below.
+      await waitFor(() => { expect(languageLabel()).toContain('Oberfl') }, { timeout: 30_000 })
       expect(i18n.language).toBe('de')
       act(() => { useCamStore.getState().closeModal() })
 
       act(() => { useCamStore.getState().setWorkspace('control') })
       await waitFor(() => {
         expect(document.querySelector('[data-testid="control-workspace-loading"]')).toBeNull()
-        expect(document.querySelector('[data-testid="control-view-probing"]')).not.toBeNull()
+        expect((document.querySelector('[data-testid="control-view-probing"]') ?? document.querySelector('[data-testid="control-view-select"]'))).not.toBeNull()
       }, { timeout: 30_000 })
-      act(() => { fireEvent.click(byTestId('control-view-probing')) })
+      act(() => { chooseControlView('probing') })
       const probing = () => wordsOf(byTestId('control-probing-panel'))
       await waitFor(() => { expect(probing()).toContain('Kante') })
       const words = probing()

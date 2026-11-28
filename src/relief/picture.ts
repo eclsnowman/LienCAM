@@ -6,6 +6,7 @@
 // interlaced PNG) go through the browser's own decoder and are 8-bit anyway.
 
 import { unzlibSync } from 'fflate'
+import { operatorText } from '../i18n/locales/en/console-and-operator-messages'
 
 /** A picture as grey levels: row 0 is the TOP of the picture, values 0 (black) .. 1 (white). */
 export interface Picture {
@@ -140,7 +141,10 @@ export function decodePng(bytes: Uint8Array): Picture | null {
 
 /** Any picture file the browser can open, as 8-bit grey (JPG, WebP, interlaced PNG). Browser only. */
 export async function decodeWithBrowser(bytes: Uint8Array, mime = 'image/*'): Promise<Picture> {
-  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }))
+  // P11-1: a file the browser cannot decode is refused in plain words, not as
+  // the browser's "The source image could not be decoded" DOMException.
+  let bitmap: ImageBitmap
+  try { bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime })) } catch { throw new Error(operatorText('pictureDamaged')) }
   const cols = bitmap.width, rows = bitmap.height
   const canvas = typeof OffscreenCanvas !== 'undefined'
     ? new OffscreenCanvas(cols, rows)
@@ -166,7 +170,8 @@ export async function decodeWithBrowser(bytes: Uint8Array, mime = 'image/*'): Pr
 
 /** Decode picture bytes: PNG here (16-bit kept), anything else by the browser. */
 export async function decodePicture(bytes: Uint8Array, mime?: string): Promise<Picture> {
-  const png = decodePng(bytes)
+  let png: Picture | null
+  try { png = decodePng(bytes) } catch { throw new Error(operatorText('pictureDamaged')) }
   return png ?? decodeWithBrowser(bytes, mime)
 }
 

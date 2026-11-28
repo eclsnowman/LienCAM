@@ -1,3 +1,5 @@
+import { revealSetupDetails, setupControl } from '../support/newUiSetup'
+import { viewportSceneStub } from '../support/viewportSceneStub'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -13,7 +15,7 @@ const storage: Storage = {
   setItem: (key, value) => { memory.set(key, String(value)) },
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const stock: PhysicalStock = {
@@ -27,11 +29,11 @@ const stock: PhysicalStock = {
 
 beforeEach(() => {
   memory.clear()
-  ;(window as unknown as Record<string, unknown>).__cncViewport = {
+  ;(window as unknown as Record<string, unknown>).__cncViewport = viewportSceneStub({
     getStockBounds: () => stock.bounds,
     setWCSOrigin: () => {}, exitWCSGizmoMode: () => {},
     exitStockCornerPickMode: () => {}, exitVertexPickMode: () => {},
-  }
+  })
   useCamStore.setState((state) => ({
     activeModal: null, editingSetupId: null,
     project: {
@@ -50,9 +52,10 @@ afterEach(() => {
 function openNew() {
   render(<SetupModal />)
   act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 }
 function selectPlane(mode: string) {
-  fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: mode } })
+  fireEvent.change(setupControl('setup-support-plane-mode'), { target: { value: mode } })
 }
 function expectFallback() {
   const note = screen.getByTestId('setup-support-plane-readout').textContent ?? ''
@@ -61,7 +64,7 @@ function expectFallback() {
   expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
 }
 function saveButton() {
-  return screen.getByRole('button', { name: /(?:Create|Save) Setup/ }) as HTMLButtonElement
+  return screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement
 }
 
 describe('WO-2635 planning grid never blocks a setup', () => {
@@ -69,7 +72,7 @@ describe('WO-2635 planning grid never blocks a setup', () => {
     'creates and preserves an unresolved %s plane without changing WCS or stock', (mode) => {
       openNew()
       selectPlane(mode)
-      expect(saveButton().disabled).toBe(false)
+      expect((saveButton().getAttribute('aria-disabled') === 'true')).toBe(false)
       expectFallback()
       const stocksBefore = structuredClone(useCamStore.getState().project.stocks)
       fireEvent.click(saveButton())
@@ -84,12 +87,15 @@ describe('WO-2635 planning grid never blocks a setup', () => {
   )
 
   it.each(['Manual', 'Snap'])(
-    'creates with an unresolved stock-bottom grid in %s origin mode', (originMode) => {
+    'creates with the retained stock-bottom grid in %s origin mode', (originMode) => {
       openNew()
       fireEvent.click(screen.getByRole('button', { name: originMode }))
       selectPlane('stock_bottom')
-      expect(saveButton().disabled).toBe(false)
-      expectFallback()
+      expect((saveButton().getAttribute('aria-disabled') === 'true')).toBe(false)
+      // P7-25 retains the chosen stock, so origin tracking does not erase its grid plane.
+      expect(screen.getByTestId('setup-support-plane-readout').textContent)
+        .toBe('Grid: Stock bottom at Z 0 mm | G55 Z-12')
+      expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
       fireEvent.click(saveButton())
       expect(useCamStore.getState().project.setups[0].supportPlane).toEqual({ mode: 'stock_bottom', offset: 0 })
     },
@@ -104,7 +110,8 @@ describe('WO-2635 planning grid never blocks a setup', () => {
       useCamStore.setState({ editingSetupId: existing.id })
       useCamStore.getState().openModal('edit-setup')
     })
-    expect(saveButton().disabled).toBe(false)
+    revealSetupDetails()
+    expect((saveButton().getAttribute('aria-disabled') === 'true')).toBe(false)
     expectFallback()
     fireEvent.click(saveButton())
     const saved = useCamStore.getState().project.setups[0]
@@ -116,7 +123,7 @@ describe('WO-2635 planning grid never blocks a setup', () => {
   it('submits through the deferred Enter route with an unresolved grid', async () => {
     openNew()
     selectPlane('soft_jaw_step')
-    fireEvent.keyDown(screen.getByTestId('setup-modal-panel'), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByTestId('setup-form-card'), { key: 'Enter' })
     await waitFor(() => expect(useCamStore.getState().project.setups).toHaveLength(1))
     expect(useCamStore.getState().project.setups[0].supportPlane?.mode).toBe('soft_jaw_step')
   })
@@ -127,17 +134,17 @@ describe('WO-2635 planning grid never blocks a setup', () => {
     expectFallback()
     fireEvent.click(screen.getByTestId('setup-add-fixture-layer'))
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('Spoilboard top at Z')
-    expect(saveButton().disabled).toBe(false)
+    expect((saveButton().getAttribute('aria-disabled') === 'true')).toBe(false)
     fireEvent.change(screen.getByLabelText('Fixture layer 1 name'), { target: { value: '' } })
     expect(screen.getByTestId('setup-fixture-stack-error').textContent).toContain('needs a name')
-    expect(saveButton().disabled).toBe(true)
+    expect((saveButton().getAttribute('aria-disabled') === 'true')).toBe(true)
   })
 
   it('still blocks a bore origin until an actual circular feature is picked', () => {
     openNew()
     selectPlane('vise_bed')
     fireEvent.click(screen.getByTestId('setup-origin-mode-bore'))
-    expect(saveButton().disabled).toBe(true)
+    expect((saveButton().getAttribute('aria-disabled') === 'true')).toBe(true)
     expect(useCamStore.getState().project.setups).toHaveLength(0)
   })
 })

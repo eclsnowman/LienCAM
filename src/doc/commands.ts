@@ -14,6 +14,7 @@
 
 import { markerInsertIndex, type DagNodeInput, type DagNodeSnapshot, type FeatureDag, type RollbackMarker } from './dag'
 import type { TreeFolderStore } from './folders'
+import { GenesisNodeError, isGenesisNodeId } from './genesis'
 import { BODY_IDENTITY_PAYLOAD_CARRIERS } from './persist/versioning'
 
 export interface Command {
@@ -181,6 +182,50 @@ export class SetHiddenCommand implements Command {
 
   serialize(): unknown {
     return { type: 'setHidden', id: this.id, hidden: this.hidden }
+  }
+}
+
+/**
+ * Feature tree rename (the owner 11-04, 5:24 PM CT: "Yes, add rename"). Sets the name a step shows
+ * ("Extrude F1" -> "Base plate"): the node's `payload.name`, which featureDisplayName already reads
+ * everywhere (tree, history chips, dialogs, body rows). Additive and display-only: the payload's
+ * other keys, consumes, refs and flags are untouched and nothing is re-dirtied, so a rename never
+ * rebuilds the part. Undo restores the prior name exactly, including "no name" (the key is removed
+ * again, so an undone rename leaves the node byte-identical). A genesis node (Origin, the base
+ * planes) keeps its name. The caller refuses an empty or duplicate name before executing (rule 11).
+ */
+export class RenameNodeCommand implements Command {
+  readonly label = 'renameNode'
+  private prior: { had: boolean; name: unknown } | undefined
+  private readonly id: string
+  private readonly name: string
+
+  constructor(id: string, name: string) {
+    this.id = id
+    this.name = name
+  }
+
+  do(dag: FeatureDag): void {
+    if (isGenesisNodeId(this.id)) throw new GenesisNodeError(this.id, 'renamed')
+    const node = dag.getNode(this.id)
+    if (node === undefined) throw new Error(`RenameNodeCommand.do: no node '${this.id}'.`)
+    this.prior = { had: Object.prototype.hasOwnProperty.call(node.payload, 'name'), name: node.payload.name }
+    dag.setPayload(this.id, { ...node.payload, name: this.name })
+  }
+
+  undo(dag: FeatureDag): void {
+    if (this.prior === undefined) {
+      throw new Error(`RenameNodeCommand.undo: '${this.id}' was never renamed (do() has not run yet).`)
+    }
+    const node = dag.getNode(this.id)
+    if (node === undefined) throw new Error(`RenameNodeCommand.undo: no node '${this.id}'.`)
+    const { name: _named, ...rest } = node.payload
+    void _named
+    dag.setPayload(this.id, this.prior.had ? { ...rest, name: this.prior.name } : rest)
+  }
+
+  serialize(): unknown {
+    return { type: 'renameNode', id: this.id, name: this.name }
   }
 }
 

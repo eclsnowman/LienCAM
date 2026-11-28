@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2930 measurement round: where does Adaptive Clearing 2D spend its time?
 //
 // Operator, 2026-10-27: "looking at where the computation takes time, finding ways
@@ -74,7 +75,7 @@ vi.mock('../../lib/stepCache', async (importOriginal) => typedMock<typeof import
 const { useCamStore, smartHeightStockBounds } = await import('../../store')
 
 const ROOT = path.resolve(__dirname, '../../..')
-const EVIDENCE = path.join(ROOT, 'src/tests/evidence/WO-2930')
+const EVIDENCE = path.join(ROOT, 'src/tests/fixtures/WO-2930')
 // examples/ and Sample Parts/ hold no adaptive_clearing_2d operation (census in
 // profile-summary.md); the in-app Example Projects and the operator's own Full Suite
 // file (the WO-2930 report) hold all thirteen.
@@ -83,13 +84,13 @@ const CORPUS: { label: string; file: string }[] = [
   { label: 'Example Projects/Corner Helix Bar', file: 'Example Projects/Corner Helix Bar.camproject' },
   { label: 'Example Projects/Feature Tour v0.31', file: 'Example Projects/Feature Tour v0.31 (2026-07-25).camproject' },
   { label: 'Example Projects/Full Suite', file: 'Example Projects/Full Suite.camproject' },
-  { label: "Operator's Full_Suite (1) (WO-2930 report)", file: 'src/tests/evidence/WO-2930/owner-project.camproject.gz' },
+  { label: "Operator's Full_Suite (1) (WO-2930 report)", file: 'src/tests/fixtures/WO-2930/owner-project.camproject.gz' },
 ]
 const EXPECTED_OPS = 13
 const ONLY = process.env.WO2930_ONLY
 
 function readProject(file: string): string {
-  const bytes = fs.readFileSync(path.join(ROOT, file))
+  const bytes = fs.readFileSync(fixturePath(path.join(ROOT, file)))
   return file.endsWith('.gz') ? gunzipSync(bytes).toString('utf8') : bytes.toString('utf8')
 }
 

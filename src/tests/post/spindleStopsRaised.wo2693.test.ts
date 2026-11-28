@@ -133,7 +133,7 @@ const { useCamStore, smartHeightStockBounds } = await import('../../store')
 const { resetDocumentHolder, setDocumentStorage } = await import('../../doc/documentHolder')
 const { InMemoryDocumentStorage } = await import('../../doc/persist')
 const post = await import('../../lib/post')
-const { operationGenerationIsCurrent } = await import('../../lib/cam/generationFingerprint')
+const { operationGenerationIsCurrent, projectOperationFingerprint } = await import('../../lib/cam/generationFingerprint')
 
 // 2D families: the real toolpathWorker behind a Worker shim (heightScenario's
 // pattern). Operations are computed one at a time, so one active shim suffices.
@@ -380,7 +380,7 @@ describe.skipIf(!ACCEPT)('WO-2693: the spindle stops only with the tool raised',
   })
 })
 
-// Cached-project route: the current examples prove their own Open -> verify ->
+// Cached-project route: fixtures derived from the examples prove Open -> verify ->
 // stage -> post route, without assuming a low endpoint.
 // WO-3322: the WO-2934 legacy knob/medallion cases are retired under ADR-0040 (no
 // legacy before 1.0: an old saved project opening outdated and refusing to post is correct).
@@ -390,8 +390,8 @@ interface StoredCase {
   rough: string
 }
 const STORED_KITS: StoredCase[] = [
-  { label: 'current medallion', file: 'examples/07-relief-medallion/relief-medallion.camproject', rough: '3D Rough 2' },
-  { label: 'current knob', file: 'examples/06-knob-handwheel/knob-handwheel.camproject', rough: '3D Rough 1' },
+  { label: 'stored medallion fixture', file: 'examples/07-relief-medallion/relief-medallion.camproject', rough: '3D Rough 2' },
+  { label: 'stored knob fixture', file: 'examples/06-knob-handwheel/knob-handwheel.camproject', rough: '3D Rough 1' },
 ]
 describe('WO-2693: stored paths through Open, stage and post', () => {
   it.each(STORED_KITS)('$label ($file)', { timeout: 600_000 }, async ({ file, rough }) => {
@@ -414,8 +414,15 @@ describe('WO-2693: stored paths through Open, stage and post', () => {
       const saved = JSON.parse(text) as import('../../types').Project
       const storedPaths = (project: import('../../types').Project) => project.setups.flatMap(s => s.operations)
         .map(op => ({ id: op.id, toolId: op.toolId, status: op.status, fingerprint: op.generationFingerprint, moves: op.toolpathMoves }))
+      // #1425 bumps Parallel/Waterline revisions; #1450 changes Adaptive's method
+      // identity; #1495 bumps its revision. Those old example claims must expire.
+      // This test owns a current in-memory fixture: keep every saved move and
+      // height, stamp only the inputs, then require Open/stage/post to preserve it.
+      for (const setup of saved.setups) for (const op of setup.operations) {
+        op.generationFingerprint = projectOperationFingerprint(saved, setup, op, op.resolvedHeights!)
+      }
       const originalPaths = storedPaths(saved)
-      await useCamStore.getState().loadProjectFromFile(text)
+      await useCamStore.getState().loadProjectFromFile(JSON.stringify(saved))
       expect(storedPaths(useCamStore.getState().project), `${file}: Open preserves saved paths and stamps`).toEqual(originalPaths)
       await useCamStore.getState().verifyModelReferences()
       const live = useCamStore.getState()

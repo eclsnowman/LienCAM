@@ -15,7 +15,7 @@
 // substitute path is ever returned.
 
 import { ensureCCW, polyBBox, centroid, pointInPolygon } from './geometry'
-import { offsetLoop } from './face2d/clipperOffset'
+import { offsetLoop, type OffsetLoopOptions } from './face2d/clipperOffset'
 
 type Pt = { x: number; y: number }
 
@@ -30,7 +30,7 @@ const MAX_POINTS = 100_000
 //   retrace - a return along already-cut history (between split children)
 //   attach  - the hop from cut history onto a split child's outer contour
 export type SpiralTopology = 'entry' | 'lap' | 'band' | 'leaf' | 'retrace' | 'attach'
-export type SpiralPlanPoint = Pt & { role: 'cut' | 'stepover'; topology: SpiralTopology }
+export type SpiralPlanPoint = Pt & { role: 'cut' | 'stepover' | 'link'; topology: SpiralTopology }
 
 /**
  * Plan the inward spiral over `region` (a closed cutter-centre loop).
@@ -67,7 +67,7 @@ export function planInwardSpiral(
   const entry = nearestAngleIdx(outer, centroid(outer), entryPhase)
   const start = outer[entry]
   const path: SpiralPlanPoint[] = [{ ...start, role: 'cut', topology: 'entry' }]
-  const append = (point: Pt, topology: SpiralTopology, role: 'cut' | 'stepover' = 'cut') => {
+  const append = (point: Pt, topology: SpiralTopology, role: 'cut' | 'stepover' | 'link' = 'cut') => {
     const last = path[path.length - 1]
     if (Math.hypot(point.x - last.x, point.y - last.y) < 1e-8) return
     // Partition at EVERY edge crossing; five point samples cannot establish
@@ -168,7 +168,8 @@ export function planInwardSpiral(
     // Each child's attachment must be within one cutter radius of ACTUAL cut
     // history, with its entire link inside the final parent contour. Visiting
     // siblings retraces this history verbatim, so a concave divider cannot be
-    // crossed by an invented straight link. These moves are marked 'stepover'.
+    // crossed by an invented straight link. WO-3472: retraces are 'link';
+    // attachments into material remain 'stepover'.
     const parentEnd = path.length - 1
     const parent = node.rings[Math.max(0, node.rings.length - 2)]
     const children = [...node.children].sort((a, b) => {
@@ -189,9 +190,9 @@ export function planInwardSpiral(
       // Return from the preceding child along its own emitted moves to parent.
       if (path.length - 1 > parentEnd) {
         const childHistory = path.slice(parentEnd)
-        for (let k = childHistory.length - 2; k >= 0; k--) append(childHistory[k], 'retrace', 'stepover')
+        for (let k = childHistory.length - 2; k >= 0; k--) append(childHistory[k], 'retrace', 'link')
       }
-      for (let k = history.length - 2; k >= 0; k--) append(history[k], 'retrace', 'stepover')
+      for (let k = history.length - 2; k >= 0; k--) append(history[k], 'retrace', 'link')
       append(best.point, 'attach', 'stepover')
       visit(child)
     }
@@ -211,14 +212,15 @@ export type RegionNode = { rings: Pt[][]; children: RegionNode[] }
 // Build the offset tree from one outer loop. Iterative along each non-splitting
 // run (so recursion depth = number of splits, not ring count); `budget` caps the
 // total ring count across the whole tree.
-export function buildRegionTree(loop: Pt[], step: number, minArea: number, budget: { n: number }): RegionNode {
+export function buildRegionTree(loop: Pt[], step: number, minArea: number, budget: { n: number },
+  offsetOptions?: OffsetLoopOptions): RegionNode {
   const rings: Pt[][] = [ensureCCW([...loop]) as Pt[]]
   let current = rings[0]
   while (budget.n-- > 0) {
-    const inner = offsetLoop(current, -step, minArea).map(l => ensureCCW(l) as Pt[])
+    const inner = offsetLoop(current, -step, minArea, offsetOptions).map(l => ensureCCW(l) as Pt[])
     if (inner.length === 0) return { rings, children: [] }
     if (inner.length === 1) { rings.push(inner[0]); current = inner[0]; continue }
-    return { rings, children: inner.map(l => buildRegionTree(l, step, minArea, budget)) }
+    return { rings, children: inner.map(l => buildRegionTree(l, step, minArea, budget, offsetOptions)) }
   }
   return { rings, children: [] }
 }

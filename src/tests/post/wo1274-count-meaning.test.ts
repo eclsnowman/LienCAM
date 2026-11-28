@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -14,7 +15,7 @@ import { resolveCoolant, resolveSpindle } from '../../lib/post/resolve'
 import type { PostInput, PostOperation } from '../../lib/post/types'
 import { makeMachine, makeOp, makeTool, makeWcs } from './helpers'
 
-const STL = fileURLToPath(new URL('../evidence/SHAKEDOWN-2026-09-07/wo1267-baseline/shakedown-wave.stl', import.meta.url))
+const STL = fileURLToPath(new URL('../fixtures/SHAKEDOWN-2026-09-07/wo1267-baseline/shakedown-wave.stl', import.meta.url))
 
 function client(): Cam3dClient {
   const kernel = new BvhKernel()
@@ -34,7 +35,7 @@ function motionLines(gcode: string): string[] {
 }
 
 async function regenerate(): Promise<ToolpathMove[]> {
-  const bytes = readFileSync(STL)
+  const bytes = readFileSync(fixturePath(STL))
   const mesh = await acquirePartMesh({ format: 'stl', bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }, 0.05)
   // Normalize this count fixture's local mesh to its highest surface. The
   // captured setup's stock-corner placement is count-equivalent; the explicit
@@ -64,12 +65,15 @@ function input(moves: ToolpathMove[]): PostInput {
 describe('WO-1274 regenerated crosshatch count meanings', () => {
   it('pins the geometry route and both dialect renderings', { timeout: 60_000 }, async () => {
     const moves = await regenerate()
-    expect(buildStraightLineProgram(moves, makeWcs(), 5000, { opId: 'crosshatch', setupId: 'setup-1' })).toMatchObject({ ok: true, motionCount: 6_240 }) // WO-2209 (9d05b10c8): the lead-in ends on each re-entered pass start, +15 moves (was 6_225; WO-1615 was 4_865)
+    // Spec T5/A2: the one-way raster changes counts. The builder stages every
+    // generated move; each dialect adds its approach and final parking motion.
+    expect(moves.length).toBeGreaterThan(0)
+    expect(buildStraightLineProgram(moves, makeWcs(), 5000, { opId: 'crosshatch', setupId: 'setup-1' })).toMatchObject({ ok: true, motionCount: moves.length })
     const uccnc = postProgram(input(moves), UCCNC_CONFIG)
     const grbl = postProgram(input(moves), { ...GRBL_CONFIG, capabilities: { ...GRBL_CONFIG.capabilities, arcs: false } })
     expect(uccnc.ok).toBe(true)
     expect(grbl.ok).toBe(true)
-    expect(motionLines(uccnc.gcode)).toHaveLength(6_230) // WO-2209: +15 lead-in moves (was 6_215; WO-2023 added the Z-only lift before the first XY travel)
-    expect(motionLines(grbl.gcode)).toHaveLength(6_242) // WO-2209: +15 lead-in moves (was 6_227; WO-2023 added the Z-only lift)
+    expect(motionLines(uccnc.gcode)).toHaveLength(moves.length + 2)
+    expect(motionLines(grbl.gcode)).toHaveLength(moves.length + 2)
   })
 })

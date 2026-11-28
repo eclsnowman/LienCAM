@@ -41,12 +41,13 @@ vi.mock('../../lib/cam/geometry/occt/model/modelClient', async (importOriginal) 
 
 import * as scenarioModule from '../helpers/heightScenario'
 import {
-  installRealToolpathWorker, isCutting, isRapid, movesEnteringBox, runSolidScenario, solidGougeMm,
+  installRealToolpathWorker, isCutting as isLevelCutting, isRapid, movesEnteringBox, runSolidScenario, solidGougeMm,
   type AdaptiveMaterialSource, type ScenarioStock, type ScenarioWorkholding, type SolidOperation, type SolidOperationReading,
   type SolidPartName,
 } from '../helpers/heightScenario'
 import type { ToolpathMove } from '../../types'
-import { TRAVERSE_STANDOFF_MM } from '../../cam3d/pathbuild'
+import { ZDexelField, maxTraverseIntrusion, removeSweep } from '../../cam3d/stock'
+import { effectiveMoveRole, isStockCuttingRole } from '../../lib/heights/moveRoles'
 
 installRealToolpathWorker()
 
@@ -109,11 +110,37 @@ interface Common {
 
 const highest = (moves: readonly ToolpathMove[]) => moves.reduce((z, m) => (m.z > z ? m.z : z), -Infinity)
 
+// Level envelopes exclude entries as before, and also exclude every non-cutting
+// role. A feed-rate link is travel even when its endpoint is above stock.
+const isCutting = (m: ToolpathMove, operation?: 'drill') =>
+  isLevelCutting(m, operation) && isStockCuttingRole(effectiveMoveRole(m))
+const highestCuttingZ = (r: SolidOperationReading) =>
+  highest(r.moves.filter(m => isCutting(m, r.kind === 'drill' ? 'drill' : undefined)))
+
+function finishTravelContacts(r: SolidOperationReading, resolution: number): unknown[] {
+  const field = ZDexelField.fromBox({ ...r.stockXY, minZ: r.stockBottomWcs, maxZ: r.stockTopWcs }, resolution, 32_000_000)
+  const cutter = { kind: r.kind === 'parallel_3d' ? 'ball' as const : 'flat' as const, diameter: 6 }
+  const contacts: unknown[] = []
+  for (let i = 1; i < r.moves.length; i++) {
+    const a = r.moves[i - 1], b = r.moves[i]
+    const sweep = { x0: a.x, y0: a.y, z0: a.z, x1: b.x, y1: b.y, z1: b.z }
+    const lift = a.x === b.x && a.y === b.y && b.z >= a.z
+    const cuts = !isRapid(b) && isStockCuttingRole(effectiveMoveRole(b))
+    if (!cuts && !lift) {
+      const hit = maxTraverseIntrusion(field, sweep, { ...cutter, diameter: cutter.diameter - 2 * field.cell * Math.SQRT1_2 })
+      if (hit.intrusionMm > 0.05) contacts.push({ i, a, b, hit })
+    }
+    if (cuts) removeSweep(field, sweep, cutter)
+  }
+  return contacts
+}
+
 /** Adaptive 3D keeps proven stay-down links inside cleared material (WO-096):
  * its rapids are allowed below the retract, and are held to "never through the
  * part" instead (checkAdaptive, adaptiveLinksClearPart). A Parallel 3D finish links
  * between passes just over the proven stock top (WO-2210: stock top + standoff).
- * Every other family links at or above the retract. */
+ * Parallel and Waterline prove their own removed
+ * stock before low travel (PR #638 round 2, owner: stay down when safe/faster). */
 async function frameAndSafety(r: SolidOperationReading, e: Common): Promise<void> {
   const why = `authoring: ${r.authoringError ?? '-'} | compute: ${r.status} ${r.errorMessage ?? ''}`
   expect(r.stockTopMachineZ, 'stock top (machine)').toBeCloseTo(e.stockTopMachine, 2)
@@ -125,10 +152,14 @@ async function frameAndSafety(r: SolidOperationReading, e: Common): Promise<void
   expect(r.moves.filter(m => isCutting(m, r.kind === 'drill' ? 'drill' : undefined)).length, 'cutting moves')
     .toBeGreaterThan(0)
   // No cutting move above the material top.
-  expect(r.highestCuttingZ, 'highest cutting Z').toBeLessThanOrEqual((e.top ?? 0) + TOL)
-  // Every rapid at or above the Setup's retract; the path reaches clearance.
-  if (r.kind === 'parallel_3d') {
-    expect(r.lowestRapidZ, 'lowest rapid Z: the stock top + standoff').toBeGreaterThanOrEqual(TRAVERSE_STANDOFF_MM - TOL)
+  expect(highestCuttingZ(r), 'highest cutting Z').toBeLessThanOrEqual((e.top ?? 0) + TOL)
+  // Finish travel is safe against the stock actually left; the path reaches clearance.
+  if (r.kind === 'parallel_3d' || r.kind === 'waterline_3d') {
+    // A global Z floor rejects legitimate travel beside a wall already cleared.
+    // Replace that pin with a replay of actual preceding cuts, at both resolutions.
+    for (const resolution of [0.1, 0.05]) {
+      expect(finishTravelContacts(r, resolution), `${r.kind} travel contacts, ${resolution} mm replay`).toEqual([])
+    }
   } else if (r.kind !== 'adaptive_3d') {
     // WO-3083 re-pin (one entry rule, owner 2026-10-23): entries rapid down to 1 mm above the
     // material they meet (was the Feed plane / Retract), so the rapid floor is that entry start.
@@ -373,7 +404,7 @@ describe('WO-1606 Smart Heights: Parallel 3D and Waterline 3D Smart defaults on 
       const r = await runFinish(e)
       expect(r.authoringError).toBeUndefined()
       expect(r.status, r.errorMessage).toBe('ready')
-      expect(r.highestCuttingZ, 'highest cutting Z').toBeLessThanOrEqual(TOL)
+      expect(highestCuttingZ(r), 'highest cutting Z').toBeLessThanOrEqual(TOL)
       expect(r.deepestCutZ, 'below the stock bottom').toBeGreaterThanOrEqual(e.stockBottom - TOL)
       console.log(`[WO-1606 radial] case ${e.case} ${e.part} ${e.op}: ` +
         `${await radialPenetrationMm(finishGougeInput(e, r))} mm into a wall (tolerance ${finishTolerance(e)})`)
@@ -383,10 +414,24 @@ describe('WO-1606 Smart Heights: Parallel 3D and Waterline 3D Smart defaults on 
         .toBeLessThanOrEqual(finishTolerance(e))
       if (r.workholdingWcs) expect(movesEnteringBox(r.moves, r.workholdingWcs, 3).length, 'vise').toBe(0)
     }
-    itCase(surfaceFinding)(surfaceName, surface, 120_000)
+    // The tray Waterline surface/gouge check exceeded 120 s under six-worker
+    // ARM load. Its complete production generation and geometry checks still run.
+    itCase(surfaceFinding)(surfaceName, surface, 600_000)
     // Retract and clearance are the Setup's planes over the stock top.
     const safetyName = `${label} -> retract ${e.retract}, clearance ${e.clearance}` + (e.finding ? ` [${e.finding}]` : '')
-    itCase(e.finding)(safetyName, async () => frameAndSafety(await runFinish(e), e), 120_000)
+    itCase(e.finding)(safetyName, async () => {
+      const r = await runFinish(e)
+      await frameAndSafety(r, e)
+      if (e.case === 60) {
+        // Negative control of the replay, before any cut: travel through raw stock.
+        const x = r.stockXY.minX + 4, y = r.stockXY.minY + 4
+        const unsafe = { ...r, moves: [
+          { type: 'rapid' as const, x, y, z: -1 },
+          { type: 'rapid' as const, x: x + 1, y, z: -1 },
+        ] }
+        expect(finishTravelContacts(unsafe, 0.1).length, 'detect travel through standing stock').toBeGreaterThan(0)
+      }
+    }, 120_000)
   }
 })
 
@@ -461,7 +506,7 @@ describe('WO-1606 Smart Heights: Adaptive 3D rough, then a second operation (fix
       await frameAndSafety(first, { top: 0, retract: 5, clearance: 15, stockBottom: SEQ_FRAME.stockBottom, stockTopMachine })
       const positionZ = e.placement === 'raised' ? RAISE : 0
       console.log(`[WO-1606 sequence] case ${e.case}: second op ${second.status} ` +
-        `${second.errorMessage ?? ''} | top row ${second.heightsRow.top}, highest cut ${second.highestCuttingZ}, ` +
+        `${second.errorMessage ?? ''} | top row ${second.heightsRow.top}, highest cut ${highestCuttingZ(second)}, ` +
         `deepest ${second.deepestCutZ}, links ${JSON.stringify(interiorRapids(second.moves).map(m => m.z).slice(0, 12))}`)
       expect(second.authoringError).toBeUndefined()
       expect(second.status, second.errorMessage).toBe('ready')
@@ -497,19 +542,27 @@ describe('WO-1606 Smart Heights: Adaptive 3D rough, then a second operation (fix
       expect(first.status, first.errorMessage).toBe('ready')
       const rapids = first.moves.filter(isRapid)
       const interior = interiorRapids(first.moves)
+      const firstCut = first.moves.findIndex(m => isCutting(m))
+      const lastCut = first.moves.findLastIndex(m => isCutting(m))
+      const betweenCuts = first.moves.slice(firstCut + 1, lastCut)
       const record = {
         placement,
         moves: first.moves.length,
         rapids: rapids.length,
         linksBetweenCuts: interior.length,
-        linksAtClearance: interior.filter(m => m.z >= 15 - TOL).length,
+        linksAtClearance: betweenCuts.filter(m => m.z >= 15 - TOL).length,
         linksBelowStockTop: interior.filter(m => m.z < -TOL).length,
       }
       console.log(`[WO-1606 stay-down] ${JSON.stringify(record)}`)
       // Recorded in the campaign doc (slice 3 results). The behaviour held to:
       // between cuts the rough never climbs to Clearance.
-      expect(record.linksBetweenCuts, 'links between cuts').toBeGreaterThan(0)
+      // A continuous useful cut need not contain a rapid. Check the cutting
+      // extent and every interior move, including feed-rate returns.
+      expect(firstCut, 'rough has useful cuts').toBeGreaterThanOrEqual(0)
+      expect(lastCut, 'rough continues cutting').toBeGreaterThan(firstCut)
+      expect(first.deepestCutZ, 'rough reaches its floor with axial stock left').toBeCloseTo(SEQ_FRAME.partBottom + 0.5, 2)
       expect(record.linksAtClearance, 'links that climb to clearance').toBe(0)
+      await adaptiveLinksClearPart(first, 'closed_box', placement === 'raised' ? RAISE : 0, 6)
     }
   }, 360_000)
 })

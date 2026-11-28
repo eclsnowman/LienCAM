@@ -169,21 +169,46 @@ export async function chooseMachinePath(kind: MachinePathKind): Promise<string |
  * Windows, and the next poll used to open a second one behind it (native-kit
  * run, WO-2106 evidence: the refusals came in threes).
  */
-const SUPERVISOR_RETRY_FIRST_MS = 5_000
-const SUPERVISOR_RETRY_MAX_MS = 60_000
+const SUPERVISOR_RETRY_FIRST_MS = 30_000
+const SUPERVISOR_RETRY_MAX_MS = 300_000
 const supervisorQuiet = new Map<number, { until: number; waitMs: number }>()
 const supervisorStatusReads = new Map<number, Promise<BridgeProcessStatus | null>>()
+
+/**
+ * Beta QA 11-26: a plain browser has no supervisor, and every refused read is a
+ * red console line. The pause now starts at 30 s and doubles to 5 min, and the
+ * operator's own Connect press (or a bridge lifecycle event) ends it at once, so
+ * a supervisor started by hand is found the moment someone goes to connect.
+ */
+export function resetSupervisorQuiet(): void {
+  supervisorQuiet.clear()
+  supervisorProbeArmed = true
+}
+
+/**
+ * Beta QA 11-27 (new-user walk): the very first look for a supervisor in a plain
+ * browser is itself one red console line, and the Machine window made it just by
+ * opening. A look that is only background (`passive`) is skipped until something
+ * says a supervisor may be there: an earlier answer, or an operator press / bridge
+ * lifecycle event (resetSupervisorQuiet). The operator's Connect, Start and
+ * Restart always ask, so a refusal that matters is still said where it matters.
+ */
+let supervisorProbeArmed = false
 
 function supervisorAnswered(bridgePort: number): void {
   supervisorReachability = 'reachable'
   supervisorQuiet.delete(bridgePort)
 }
 
-export async function bridgeProcessStatus(bridgePort = 8325): Promise<BridgeProcessStatus | null> {
+export async function bridgeProcessStatus(
+  bridgePort = 8325,
+  options: { passive?: boolean } = {},
+): Promise<BridgeProcessStatus | null> {
   const host = hostedBridgeProcess()
   if (host !== null && typeof host.machineBridgeStatus === 'function') {
     return host.machineBridgeStatus()
   }
+  if (options.passive === true && !supervisorProbeArmed && supervisorReachability === 'unknown') return null
   const quiet = supervisorQuiet.get(bridgePort)
   if (quiet !== undefined && Date.now() < quiet.until) return null
   const inFlight = supervisorStatusReads.get(bridgePort)

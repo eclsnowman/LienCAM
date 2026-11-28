@@ -1,4 +1,4 @@
-import type { MachineConfig } from '../../types'
+import { withoutMachineSettingCopies, type MachineConfig } from '../../types'
 
 // The text the Machine Library's "Export" and "Export All" buttons download.
 // Plain JSON, described by docs/formats/machine-definition.schema.json
@@ -7,10 +7,10 @@ import type { MachineConfig } from '../../types'
 
 /** One machine: `<name>.machine.json`. */
 export function machineDefinitionText(machine: MachineConfig): string {
-  return JSON.stringify(machine, null, 2)
+  return JSON.stringify(withoutMachineSettingCopies(machine), null, 2)
 }
 
 /** The whole library: `machine_library.json`, an array of machines. */
 export function machineLibraryText(library: MachineConfig[]): string {
-  return JSON.stringify(library, null, 2)
+  return JSON.stringify(library.map(withoutMachineSettingCopies), null, 2)
 }

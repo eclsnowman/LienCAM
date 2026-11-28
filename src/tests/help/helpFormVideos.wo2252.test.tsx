@@ -24,8 +24,8 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { HelpCenterModal } = await import('../../components/modals/HelpCenterModal')
-const { ConfirmModal } = await import('../../components/modals/ConfirmModal')
+const { HelpCenterModal } = await import('../support/newUiSurfaces')
+const { ConfirmModal } = await import('../../ui2/confirm/ConfirmModal')
 const { useCamStore, liveProjectSaveState } = await import('../../store')
 const { useHelpOpen, openHelpTopic } = await import('../../help/helpOpen')
 const { helpIndexEntry, loadTopic } = await import('../../help/registry')
@@ -138,7 +138,7 @@ describe('WO-2252: Form and Model help', () => {
     expect(useCamStore.getState().project).toBe(before)
     expect(globalThis.fetch).toHaveBeenCalledWith('/help/form-walkthrough-grip-handle/grip-handle.camproject')
     expect(screen.queryByTestId('confirm-dialog')).toBeNull()
-    expect(screen.getByTestId('help-center-backdrop').hasAttribute('inert')).toBe(false)
+    expect(screen.getByTestId('help-layer').hasAttribute('inert')).toBe(false)
   })
 
   it('Help opened while Form is open suggests the Form topic first', async () => {
@@ -148,8 +148,8 @@ describe('WO-2252: Form and Model help', () => {
     useCamStore.setState({ workspace: 'part' })
     render(<HelpCenterModal />)
     act(() => { useCamStore.getState().openModal('help') })
-    const suggested = await screen.findByTestId('help-suggested')
-    const rows = [...suggested.querySelectorAll('[data-testid^="help-topic-"]')].map((e) => e.getAttribute('data-testid'))
+    await screen.findByTestId('help-suggested-form-workspace')
+    const rows = screen.getAllByTestId(/^help-suggested-/).map(e => e.getAttribute('data-testid')?.replace('help-suggested-', 'help-topic-'))
     expect(rows[0]).toBe('help-topic-form-workspace')
     expect(rows.slice(0, 3)).toEqual(['help-topic-form-workspace', 'help-topic-form-walkthrough-lobed-knob', 'help-topic-form-walkthrough-grip-handle'])
   })

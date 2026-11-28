@@ -24,7 +24,7 @@ import {
 import type { ProjectionScene, StandardViewName } from '../../lib/drawing/types'
 import type { MeshBuffers } from '../../mesh/types'
 
-const EVIDENCE_DIR = 'src/tests/evidence/WO-2750/A'
+const EVIDENCE_DIR = '.test-scratch/src/tests/evidence/WO-2750/A'
 const measured: Record<string, unknown> = {}
 
 let k: OcctKernel

@@ -49,7 +49,7 @@ function sketchOf(
   entities: SketchEntity[], constraints: SketchConstraint[], dimensions: SketchDimension[] = [],
   solveStatus: Sketch['solveStatus'] = null,
 ): Sketch {
-  return { id: 'sk', layerId: LAYER, entities, constraints, dimensions, solveStatus }
+  return { id: 'sk', layers: [{ id: LAYER, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: LAYER, entities, constraints, dimensions, solveStatus }
 }
 
 const cutArcs = (entities: SketchEntity[]): SketchArcEntity[] =>

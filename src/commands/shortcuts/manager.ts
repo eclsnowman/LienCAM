@@ -11,6 +11,7 @@
 // A command that throws or rejects is contained and reported; it never becomes an unhandled
 // rejection, even when the error handler itself throws.
 import { notices } from '../../notices'
+import { typeAhead as appTypeAhead, type TypeAhead } from '../typeAhead'
 import type {
   Availability, CommandContext, CommandId, CommandRegistry, DialogStack, KeyChord, Shortcut, ShortcutManager,
 } from '../types'
@@ -30,8 +31,11 @@ export interface ShortcutManagerOptions<Ctx extends CommandContext> {
    *  camRemappedBindings). They win over a declared binding of the same chord. */
   readonly remapped?: () => ReadonlyMap<Shortcut, CommandId>
   /** Commands that answer only to `remapped` (camShortcutSource): their declared binding never
-   *  runs, so an unassigned row stays unassigned. */
-  readonly remappedCommands?: ReadonlySet<CommandId>
+   *  runs, so an unassigned row stays unassigned. WO-3376: or read at key time (commandShortcutSource). */
+  readonly remappedCommands?: ReadonlySet<CommandId> | (() => ReadonlySet<CommandId>)
+  /** Plain keys a view claims while it shows a value box (in-view handles: type-first). Default:
+   *  the app's one type-ahead. */
+  readonly typeAhead?: TypeAhead
 }
 
 /** The manager this module builds: the contract plus `claims`, the same decision as handle()
@@ -53,8 +57,10 @@ export function createShortcutManager<Ctx extends CommandContext>(options: Short
   const declared = new Map<Shortcut, CommandId>()
   const isMac = options.isMac ?? isMacPlatform()
   const onRefused = options.onRefused ?? ((id: CommandId, availability: Availability) => { notices.refuse(id, availability) })
+  const typeAheadOf = options.typeAhead ?? appTypeAhead
   const remapped = () => options.remapped?.() ?? new Map<Shortcut, CommandId>()
-  const remappedCommands = () => new Set([...(options.remappedCommands ?? []), ...remapped().values()])
+  const ownCommands = () => typeof options.remappedCommands === 'function' ? options.remappedCommands() : options.remappedCommands ?? []
+  const remappedCommands = () => new Set([...ownCommands(), ...remapped().values()])
   const runsHere = (id: CommandId | undefined, ctx: Ctx) => {
     const spec = id === undefined ? undefined : options.registry.get(id)
     return !!spec && (spec.place === 'global' || spec.place === ctx.workspace)
@@ -91,6 +97,10 @@ export function createShortcutManager<Ctx extends CommandContext>(options: Short
     },
     handle(chord: KeyChord) {
       if (chord.key === 'Escape' && options.dialogs.handleEscape()) return true
+      // a plain key typed outside any field, with no dialog open, goes to a view's open value box
+      // first (in-view handles: type-first), so it starts a value instead of running a shortcut
+      if (chord.key !== 'Escape' && !chord.editable && options.dialogs.size === 0 && !chord.ctrlKey && !chord.metaKey && !chord.altKey
+        && typeAheadOf.take(chord.key)) return true
       const found = resolve(chord)
       if (!found) return false
       const { id, ctx } = found

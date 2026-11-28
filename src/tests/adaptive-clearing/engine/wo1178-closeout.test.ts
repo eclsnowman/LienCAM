@@ -5,7 +5,7 @@
 //
 //   item 0  WO-1141B  the routed landing enters under the configured engagement, measured
 //   item 1  WO-1177   corners are nibbled by the rings, progressively, under the cap
-//   item 2  WO-439    pass counts sit within 1.2x Fusion's on every fixture, one entry each
+//   item 2  WO-439    pass counts sit within 1.2x the reference's on every fixture, one entry each
 //   item 3  WO-438    every fixture is inside the T1 retract budget (why the +10000 bias is moot)
 //   item 4  WO-430    no credit without motion; no fed move over the 0.75-slot gate
 //   item 5  WO-431    an exterior seed starts a side entry that clears its region
@@ -45,7 +45,7 @@ vi.mock('../../../kernel/ops/adaptive/policy', async (importOriginal) => {
 
 const PROJECT = 'Example Projects/Adaptive Clearing Shapes.camproject'
 const SHAPES = ['CommaSpiral', 'Kidney', 'SquareIsland', 'Tee', 'Bar', 'BootL', 'Triangle', 'Barbell', 'Boomerang']
-// Fusion's recorded pass counts (GOOD-SPEC section 5, gt-census.md), same order.
+// the reference's recorded pass counts (GOOD-SPEC section 5, gt-census.md), same order.
 const FUSION_PASSES: Record<string, number> = {
   CommaSpiral: 63, Kidney: 79, SquareIsland: 102, Tee: 59, Bar: 38, BootL: 107, Triangle: 60, Barbell: 54, Boomerang: 84,
 }
@@ -227,7 +227,7 @@ describe('WO-1178 adaptive close-out', () => {
     expect(Object.keys(cornerKinds).sort()).toEqual(['bottomLeft', 'bottomRight', 'topLeft', 'topRight'])
   }, 120_000)
 
-  it('item 2 (WO-439): every corpus shape roughs in one entry and within 1.2x Fusion\'s pass count', () => {
+  it('item 2 (WO-439): every corpus shape roughs in one entry and within 1.2x reference\'s pass count', () => {
     const rows: string[] = []
     for (const name of SHAPES) {
       const { res } = plan(name)
@@ -238,9 +238,9 @@ describe('WO-1178 adaptive close-out', () => {
       expect(res.entries, `${name} entries`).toHaveLength(1)
       // Before WO-1178 the corpus sat at 0.94-1.19x here (corner triangles ridden, not cut);
       // measured after: 0.95-1.16x. The bar is the round number just above both.
-      expect(ratio, `${name}: ${cuts} cuts vs Fusion ${FUSION_PASSES[name]}`).toBeLessThanOrEqual(1.2)
+      expect(ratio, `${name}: ${cuts} cuts vs reference ${FUSION_PASSES[name]}`).toBeLessThanOrEqual(1.2)
     }
-    console.log('[wo1178] passes vs Fusion:\n  ' + rows.join('\n  '))
+    console.log('[wo1178] passes vs reference:\n  ' + rows.join('\n  '))
   }, 600_000)
 
   it('item 3 (WO-438 residue): every shape is inside the T1 retract budget, and why the ancestor\'s link-cost bias has nothing to buy', () => {
@@ -343,9 +343,19 @@ describe('WO-1178 adaptive close-out', () => {
       const arcTol = Math.max(fx.params.tolerance * 0.25, 0.01)
       const stepOverDistance = 2 * R * fx.params.stepOver
       const routed = new Set(res.routedLoopbackPassIndices ?? [])
+      // WO-3471 ruling: "we should not be cutting on the loopback". Its
+      // endpoint-inclusive proof splits old direct links into clear travel +
+      // a WO-466 stop-short tail. The parent CommaSpiral link #52 has exactly
+      // the same chord as that new pair (x64-reds evidence, parent/current probe).
+      // Those tails retain their existing cut-through contract; this test's
+      // configured engagement belongs to the WO-1138 routed LANDING producer.
+      // Keep the legacy selection for before-fix negative-control comparison.
+      const landings = res.routedLandingLeadPassIndices === undefined
+        ? undefined : new Set(res.routedLandingLeadPassIndices)
       let measured = 0
       replay(res, R, arcTol, (pass, index, before) => {
-        if (pass.type !== 'lead' || !routed.has(index - 1)) return
+        if (pass.type !== 'lead' || !(landings ? landings.has(index) : routed.has(index - 1))) return
+        expect(routed.has(index - 1), `${name} landing lead follows its routed travel`).toBe(true)
         measured++
         const load = contourOverCap(pass.points, before, R, stepOverDistance, arcTol, true)
         expect(load.maxStep, `${name} routed lead #${index} deepest sub-step bite`).toBeLessThanOrEqual(stepOverDistance + 0.05)

@@ -15,6 +15,8 @@
 // ownHandle, face-id migration) has no counterpart here: this pass owns a
 // transient kernel that is terminated as soon as the caller has read the body.
 
+import { filletShapeOf } from '../../geom/filletShape'
+import { chamferShapeOf } from '../../geom/chamferShape'
 import type { GeomClient, GeometrySnapshot } from '../../geom'
 import type {
   BodyHandle,
@@ -32,13 +34,13 @@ import type {
   Vec3,
 } from '../../geom/geom-service'
 import type { HoleDepthEditRequest, HoleStepDiameterEditRequest, ReliefEditRequest } from '../../geom/worker/geom-engine'
-import type { DagNodeSnapshot, ElementMap, FeatureDag, FeatureStatus, RegenScheduler } from '../../doc'
+import { resolveDrivenPayload, resolveDrivenField, type DagNodeSnapshot, type ElementMap, type FeatureDag, type FeatureStatus, type RegenScheduler } from '../../doc'
 import {
-  axisLineOfNode,
   isOffsetPlaneDatumPayload,
   makeDatumAxisExecutor,
   makeDatumPlaneExecutor,
   makeDatumPointExecutor,
+  revolveAxisLine,
   type AxisFaceGeometry,
   type PlaneFrame,
 } from '../../sketch3d'
@@ -54,7 +56,6 @@ import {
   draftPullDir,
   liveBodyFeatureIds,
   resolveBodyTargetLineage,
-  resolveDrivenField,
   resolveExtrudeSelection,
   resolveProfileSelector,
 } from './modelWorkbenchHelpers'
@@ -65,6 +66,7 @@ import type { ShellFeaturePayload } from '../../components/model3d/dialogs/Shell
 import type { FilletFeaturePayload } from '../../components/model3d/dialogs/FilletDialog'
 import type { DefeatureFeaturePayload } from '../../components/model3d/dialogs/DefeatureDialog'
 import type { DraftFeaturePayload } from '../../components/model3d/dialogs/DraftDialog'
+import { draftUnderChamfer, draftUnderChamferReason } from './draftUnderChamfer'
 import type { RevolveFeaturePayload } from '../../components/model3d/dialogs/RevolveDialog'
 import type { SweepFeaturePayload } from '../../components/model3d/dialogs/SweepDialog'
 import type { LoftFeaturePayload } from '../../components/model3d/dialogs/LoftDialog'
@@ -76,8 +78,12 @@ import { resolveSweepPathChain } from '../../geom/sweep-path'
 import { loadCachedSTL } from '../stlCache'
 import { importStl } from '../../mesh/stl'
 import { convertPrismaticMesh } from '../../mesh/prismatic'
+import { replayBodyCopiesGroup } from '../../doc/features/bodyCopies'
 import { replayBodyTransform, resolveReferencesThroughMirrors } from '../../doc/features/bodyTransform'
-import { bodyTransformRefusalText, mirrorCarryReplayText } from '../operatorLabels'
+import { hasBodyAtPositionOf, isIndependentBodyCopy } from '../../doc/features/bodyDependencies'
+import { bodyCopiesRefusalText, bodyTransformRefusalText, featurePatternRefusalText, mirrorCarryReplayText } from '../operatorLabels'
+import { resolveExtrudePatternRecipe } from '../../doc/features/extrudePattern'
+import { replayFeaturePattern } from '../../doc/features/featurePattern'
 
 /** Everything one headless pass shares across nodes. */
 export interface HeadlessReplayWorld {
@@ -99,8 +105,6 @@ export function kernelOpFailure(nodeId: string, reason: string): { ok: false; di
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
-
-const Z_AXIS = { origin: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 } }
 
 /** The body a single-owner feature replays onto -- the headless counterpart of
  *  the live executor's lookupLiveBody gate: the SAME shared liveBodyFeatureIds
@@ -335,6 +339,14 @@ function profilesOf(world: HeadlessReplayWorld, node: DagNodeSnapshot, sketchId:
  *  kernel op and request. Returns undefined for an opType the workbench does
  *  not define, so the caller's by-name refusal stands for it. */
 export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: DagNodeSnapshot): Promise<Result | undefined> {
+  // B-04: the sizes a formula drives, worked out by the one resolver the Model screen runs too.
+  const driven = resolveDrivenPayload(world.dag, stored)
+  const result = await runHeadlessFeatureOp(world, driven.node)
+  if (result === undefined || driven.diagnostics.length === 0) return result
+  return { ...result, diagnostics: [...result.diagnostics, ...driven.diagnostics] }
+}
+
+async function runHeadlessFeatureOp(world: HeadlessReplayWorld, stored: DagNodeSnapshot): Promise<Result | undefined> {
   const { dag, client, bodyHandles } = world
   // WO-3244: a feature authored on a body a Mirror later replaced keeps its
   // own references; they are resolved through the Mirror's CURRENT plane here,
@@ -350,8 +362,10 @@ export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: Dag
   const live = (id: string): BodyHandle | undefined => lookupHeadlessLiveBody(dag, bodyHandles, id)
   const noLiveBody = (label: string, id: string) =>
     kernelOpFailure(node.id, `${label} '${id}' has no live body (missing or already consumed)`)
-  const withDriven = (result: Result, diag: Result['diagnostics'][number] | undefined): Result =>
-    diag === undefined ? result : { ...result, diagnostics: [...result.diagnostics, diag] }
+
+  if (opType === 'bodyCopies') {
+    return replayBodyCopiesGroup(dag, node, { client, lookupLiveBody: (id) => liveBodyFeatureIds(dag, hasBodyAtPositionOf(dag, node.id, bid => bodyHandles.has(bid))).includes(id) ? bodyHandles.get(id) : undefined, refusalText: () => bodyCopiesRefusalText() })
+  }
 
   if (opType === 'extrude') {
     const sketchId = payload.sketchId
@@ -367,14 +381,13 @@ export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: Dag
       (id) => dag.getNode(id),
     )
     if (!sel.ok) return kernelOpFailure(node.id, `extrude profile selector ${sel.code} for '${sketchId}': ${sel.message}`)
-    const driven = resolveDrivenField(dag, node, 'distance')
     const liveIds = () => liveBodyFeatureIds(dag, (id) => live(id) !== undefined)
     const build = buildExtrudeRequest({
       featureId: node.id,
       payload: payload as ExtrudeParamsInput,
       profiles: sel.profiles,
       openChain: sel.openChain,
-      distance: driven.value,
+      distance: payload.distance as number,
       lookupTarget: live,
       resolveBodyTarget: (id) => resolveBodyTargetLineage(dag, bodyFeatureIds(dag), liveIds(), id),
       modelItemId: world.modelItemId,
@@ -383,23 +396,19 @@ export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: Dag
         .map((id) => ({ identity: { modelItemId: world.modelItemId, bodyFeatureId: id }, body: live(id)! })),
       lookupPlaneTarget: (id) => extrudePlaneDef(dag, id, world.scheduler.statusOf(id)),
     })
-    if (!build.ok) return withDriven(kernelOpFailure(node.id, build.reason), driven.diag)
-    return withDriven(await finalizeBody(world, node, await client.makeExtrude(build.req)), driven.diag)
+    if (!build.ok) return kernelOpFailure(node.id, build.reason)
+    return finalizeBody(world, node, await client.makeExtrude(build.req))
   }
 
   if (opType === 'revolve') {
     const p = payload as unknown as RevolveFeaturePayload
     const sel = profilesOf(world, node, p.sketchId, p.profileSelector, 'revolve')
     if (!sel.ok) return sel.failure
-    let axis = Z_AXIS
-    if (p.axisDatumId !== undefined) {
-      const line = axisLineOfNode(dag, p.axisDatumId)
-      if (line === undefined) return kernelOpFailure(node.id, `revolve axis '${p.axisDatumId}' has no resolved line`)
-      axis = { origin: line.origin, dir: line.dir }
-    }
-    const driven = resolveDrivenField(dag, node, 'angleDeg')
-    const req: RevolveRequest = { featureId: node.id, profile: sel.profiles[0], axis, angleDeg: driven.value, op: 'newBody' }
-    return withDriven(await finalizeBody(world, node, await client.makeRevolve(req)), driven.diag)
+    const resolved = revolveAxisLine(dag, p)
+    if (!resolved.ok) return kernelOpFailure(node.id, resolved.reason)
+    const axis = resolved.axis
+    const req: RevolveRequest = { featureId: node.id, profile: sel.profiles[0], axis, angleDeg: p.angleDeg, op: 'newBody' }
+    return finalizeBody(world, node, await client.makeRevolve(req))
   }
 
   if (opType === 'boolean') {
@@ -417,7 +426,7 @@ export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: Dag
     if (body === undefined) return noLiveBody('fillet owner', p.ownerId)
     const result = isImportedFilletPayload(p)
       ? await client.applyFillet(importedFilletRequest(node.id, body, p))
-      : await client.applyFillet({ featureId: node.id, body, edges: p.edges, radius: p.radius, propagateTangent: true } satisfies FilletRequest)
+      : await client.applyFillet({ featureId: node.id, body, edges: p.edges, radius: p.radius, ...filletShapeOf(p), propagateTangent: true } satisfies FilletRequest)
     return finalizeBody(world, node, result)
   }
 
@@ -450,7 +459,7 @@ export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: Dag
     if (body === undefined) return noLiveBody('chamfer owner', p.ownerId)
     const req: ChamferRequest = isImportedChamferPayload(p)
       ? importedChamferRequest(node.id, body, p)
-      : { featureId: node.id, body, edges: p.edges, distance: p.distance, propagateTangent: true }
+      : { featureId: node.id, body, edges: p.edges, distance: p.distance, ...chamferShapeOf(p), propagateTangent: true }
     return finalizeBody(world, node, await client.applyChamfer(req))
   }
 
@@ -497,7 +506,20 @@ export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: Dag
       neutralPlane = draftNeutralPlane(pullDir, p.offset)
     }
     const req: DraftRequest = { featureId: node.id, body, faces, neutralPlane, pullDir, angleDeg: p.angleDeg }
-    return finalizeBody(world, node, await client.applyDraft(req))
+    // 11-03: the Model tab's own fallback for a wall an earlier Chamfer bevelled (one function, so
+    // both routes make the same body)
+    const drafted = await draftUnderChamfer({
+      client, dag, req, ownerId: p.ownerId,
+      bodyOf: (id) => bodyHandles.get(id),
+      chamferRequest: (chamferId, chamfer, on) => {
+        const c = chamfer as unknown as ChamferFeaturePayload
+        return isImportedChamferPayload(c)
+          ? importedChamferRequest(chamferId, on, c)
+          : { featureId: chamferId, body: on, edges: c.edges, distance: c.distance, ...chamferShapeOf(c), propagateTangent: true }
+      },
+    })
+    if (drafted.kind === 'refused') return kernelOpFailure(node.id, draftUnderChamferReason(drafted.refusal))
+    return finalizeBody(world, node, drafted.result)
   }
 
   if (opType === 'sweep') {
@@ -611,12 +633,38 @@ export async function runHeadlessFeature(world: HeadlessReplayWorld, stored: Dag
   }
 
   if (opType === 'bodyTransform') {
-    // WO-3244: the same adapter the live executor calls.
+    // WO-3244: the same adapter the live executor calls. WO-3245: a New body
+    // copy reads its source as it stood at the copy's own position in history
+    // (the Model screen's rule), so a later feature on the kept original never
+    // takes it away; Replace original keeps the live census.
+    const copy = isIndependentBodyCopy(payload)
+    const sourceAtPosition = (id: string): BodyHandle | undefined =>
+      liveBodyFeatureIds(dag, hasBodyAtPositionOf(dag, node.id, (bid) => bodyHandles.has(bid))).includes(id) ? bodyHandles.get(id) : undefined
     return finalizeBody(world, node, await replayBodyTransform(node, {
-      client,
-      lookupLiveBody: live,
+      dag, client,
+      lookupLiveBody: copy ? sourceAtPosition : live,
       resolvePlane: (id) => extrudePlaneDef(dag, id, world.scheduler.statusOf(id)),
       refusalText: bodyTransformRefusalText,
+    }))
+  }
+
+  if (opType === 'featurePattern') {
+    // WO-3247: the same adapter the live executor calls, the seed read
+    // through any Mirror exactly as the seed itself replays.
+    const planeOf = (id: string) => extrudePlaneDef(dag, id, world.scheduler.statusOf(id))
+    return finalizeBody(world, node, await replayFeaturePattern(node, {
+      dag,
+      map: world.map,
+      client,
+      lookupLiveBody: live,
+      seedNode: (id) => {
+        const seed = dag.getNode(id)
+        if (seed === undefined) return undefined
+        const carried = resolveReferencesThroughMirrors(dag, seed, planeOf)
+        return carried.ok ? carried.node : seed
+      },
+      resolveExtrudeRecipe: (seed, target) => resolveExtrudePatternRecipe(dag, seed, target, { buildExtrudeRequest, resolveDrivenField, resolveExtrudeSelection }),
+      refusalText: featurePatternRefusalText,
     }))
   }
 

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Explicit WO-2904 parity capture. Not a directory-wide desk suite.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -8,8 +9,8 @@ import { baselineFromRows, type BaselineRow } from '../benchmark/scorecard'
 import { specFor } from '../benchmark/metricRegistry'
 
 const enabled = process.env.WO2904_BASELINE === '1'
-const evidence = 'src/tests/evidence/WO-2904'
-const baseline = JSON.parse(readFileSync('src/tests/benchmark/baseline.alpha3.json', 'utf8')) as { rows: BaselineRow[] }
+const evidence = 'src/tests/fixtures/WO-2904'
+const baseline = JSON.parse(readFileSync(fixturePath('src/tests/benchmark/baseline.alpha3.json'), 'utf8')) as { rows: BaselineRow[] }
 const nonTiming = (row: BaselineRow) => {
   const { planMs: _planMs, ...rest } = row
   void _planMs

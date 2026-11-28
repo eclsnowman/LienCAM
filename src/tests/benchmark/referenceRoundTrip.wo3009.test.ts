@@ -17,7 +17,7 @@ const ROWS = [
   { chainId: 'stepped-boss-rough-finish-declared', type: 'adaptive_3d' },
   { chainId: 'engagement-pocket-pocket_2d-declared', type: 'pocket_2d' },
 ]
-const EVIDENCE = 'src/tests/evidence/WO-3009'
+const EVIDENCE = '.test-scratch/src/tests/evidence/WO-3009'
 const noProgram = parseProgram('')
 
 describe('WO-3009 reference round trip through every dialect', () => {

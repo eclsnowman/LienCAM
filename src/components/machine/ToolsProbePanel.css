@@ -206,6 +206,19 @@
   flex: 1 1 auto;
 }
 
+/* New UI: the console sits under the Tools panel, never under the right rail, so E-STOP keeps its place. */
+.resizable-split-pane > .control-tools-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.control-tools-main > .control-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 /* WO-2429: the Probe card and the stop cluster sit under the jog in the
    right rail, stacked, like Control > Probing's command cluster. */
 .control-tools-jog .control-tools-probe-card {
@@ -239,4 +252,13 @@
 .control-tools-jog .control-tools-probe-card .control-tools-resume {
   background: var(--green-600);
   color: #fff;
+}
+
+/* WO-3396: the Work Z0 sensing choice, the look it had as inline styles (Classic); the New UI draws it
+   as a segmented choice in src/ui2/control/control.css */
+.control-tools-probe-card .control-probe-sensing { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+
+/* The New UI replaces the stock star with a kit glyph whose SVG has fill=none. */
+.control-tools-body .control-tool-ref-on svg {
+  fill: currentColor;
 }

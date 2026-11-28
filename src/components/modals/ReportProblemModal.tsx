@@ -16,7 +16,7 @@ import { textFor, useText } from '../../i18n'
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
-import { Bug, Camera, ExternalLink, FileDown, RefreshCw, Trash2, X } from 'lucide-react'
+import { Bug, Camera, ExternalLink, FileDown, RefreshCw, Trash2, X } from './modalIcons'
 import {
   CATEGORY_IDS, DEFAULT_CHOICES, FAILURE_CHOICES, LIMITS, REPORT_FILENAME, buildReport, captureApp, clearDiagnosticHistory,
   diagnosticHistory, freezeReportSources, issueFormUrl, openIssueForm, optionalSourceAvailable, prefillFields,
@@ -29,8 +29,12 @@ import { saveFile } from '../../lib/saveFile'
 import { useUiPrefs } from '../../store/uiPrefs'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import './ReportProblemModal.css'
+import { Toggle } from '../kit/inputs'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 const shellText = textFor('app-shell-settings-menus')
+/** A category with nothing to collect: its row says why (rule 11), never only greyed out. */
+const NOT_AVAILABLE = { ready: false, reason: 'app-shell-settings-menus:ReportProblemModal.notAvailable' } as const
 const t = (key: string, values?: Record<string, unknown>): string =>
   String(shellText(`ReportProblemModal.${key}` as Parameters<typeof shellText>[0], values as never))
 
@@ -405,6 +409,7 @@ function ReportProblemDialog({ clearGeneration }: { clearGeneration: number }) {
   const incidentEvents = sources.incident?.events ?? []
 
   return (
+    <ModalHost>
     <div className="modal-backdrop report-problem-backdrop" data-testid="report-problem-backdrop" data-ui78-sanctioned=""
       style={capturing ? { visibility: 'hidden' } : undefined}
       onMouseDown={(event) => { if (event.target === event.currentTarget) closeReportProblem() }}>
@@ -483,16 +488,15 @@ function ReportProblemDialog({ clearGeneration }: { clearGeneration: number }) {
                 const isAvailable = available(id)
                 return (
                   <li key={id} className="report-problem-category" data-testid={`report-problem-cat-${id}`}>
-                    <label>
-                      <input type="checkbox" checked={choices[id]} disabled={!isAvailable}
-                        data-testid={`report-problem-check-${id}`}
-                        onChange={(event) => setChoices((c) => ({ ...c, [id]: event.target.checked }))} />
-                      <span className="report-problem-category-title">{t(`cat${CATEGORY_KEY[id]}Title`)}</span>
+                    <div className="report-problem-check-row">
+                      <Toggle ariaLabel={t(`cat${CATEGORY_KEY[id]}Title`)} label={t(`cat${CATEGORY_KEY[id]}Title`)}
+                        availability={isAvailable ? undefined : NOT_AVAILABLE} inputTestId={`report-problem-check-${id}`}
+                        on={choices[id]} onChange={(on) => setChoices((c) => ({ ...c, [id]: on }))} />
                       {DEFAULT_CHOICES[id] && <span className="report-problem-tag">{t('recommended')}</span>}
                       <span className="report-problem-size">
                         {!isAvailable ? t('notAvailable') : file ? formatBytes(file.size) : ''}
                       </span>
-                    </label>
+                    </div>
                     <p>{t(`cat${CATEGORY_KEY[id]}Text`)}</p>
                     {id === 'appImage' && captureInfo && (
                       <p className="report-problem-note" data-testid="report-problem-capture-kind">
@@ -553,11 +557,10 @@ function ReportProblemDialog({ clearGeneration }: { clearGeneration: number }) {
                           </li>
                         ))}
                       </ul>
-                      <label className="report-problem-row">
-                        <input type="checkbox" checked={hidePrivate} data-testid="report-problem-hide-private"
-                          onChange={(event) => setHidePrivate(event.target.checked)} />
-                        <span>{t('privateHide')}</span>
-                      </label>
+                      <div className="report-problem-row">
+                        <Toggle ariaLabel={t('privateHide')} label={t('privateHide')} inputTestId="report-problem-hide-private"
+                          on={hidePrivate} onChange={setHidePrivate} />
+                      </div>
                       <p className="report-problem-note">{t('privateKeepNote')}</p>
                     </>
                   )}
@@ -593,16 +596,16 @@ function ReportProblemDialog({ clearGeneration }: { clearGeneration: number }) {
                       <ul className="report-problem-events">
                         {incidentEvents.map((e) => (
                           <li key={e.seq}>
-                            <label>
-                              <input type="checkbox" checked={!excluded.has(e.seq)} aria-label={t('keepEvent')}
-                                onChange={(event) => setExcluded((x) => {
+                            <div className="report-problem-check-row">
+                              <Toggle ariaLabel={t('keepEvent')} label="" on={!excluded.has(e.seq)}
+                                onChange={(on) => setExcluded((x) => {
                                   const next = new Set(x)
-                                  if (event.target.checked) next.delete(e.seq)
+                                  if (on) next.delete(e.seq)
                                   else next.add(e.seq)
                                   return next
                                 })} />
                               <code>{`#${e.seq} +${(e.t / 1000).toFixed(1)}s ${e.code}`}</code>
-                            </label>
+                            </div>
                           </li>
                         ))}
                       </ul>
@@ -625,17 +628,16 @@ function ReportProblemDialog({ clearGeneration }: { clearGeneration: number }) {
                 <ul className="report-problem-categories">
                   {offered.map((f) => (
                     <li key={f.id} className="report-problem-category">
-                      <label>
-                        <input type="checkbox" checked={!prefillDropped.has(f.id)} data-testid={`report-problem-prefill-${f.id}`}
-                          onChange={(event) => setPrefillDropped((d) => {
+                      <div className="report-problem-check-row">
+                        <Toggle ariaLabel={f.label} label={f.label} inputTestId={`report-problem-prefill-${f.id}`} on={!prefillDropped.has(f.id)}
+                          onChange={(on) => setPrefillDropped((d) => {
                             const next = new Set(d)
-                            if (event.target.checked) next.delete(f.id)
+                            if (on) next.delete(f.id)
                             else next.add(f.id)
                             return next
                           })} />
-                        <span className="report-problem-category-title">{f.label}</span>
                         <span className="report-problem-size">{f.value}</span>
-                      </label>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -659,11 +661,10 @@ function ReportProblemDialog({ clearGeneration }: { clearGeneration: number }) {
 
           <section className="report-problem-section" aria-labelledby="report-problem-history">
             <h3 id="report-problem-history">{t('historyHeading')}</h3>
-            <label className="report-problem-row">
-              <input type="checkbox" checked={recording} data-testid="report-problem-record"
-                onChange={(event) => setRecording(event.target.checked)} />
-              <span>{t('recordLabel')}</span>
-            </label>
+            <div className="report-problem-row">
+              <Toggle ariaLabel={t('recordLabel')} label={t('recordLabel')} inputTestId="report-problem-record"
+                on={recording} onChange={setRecording} />
+            </div>
             <p className="report-problem-note">{t('recordHelp')}</p>
             <p className="report-problem-note">
               {history.status.available
@@ -706,5 +707,6 @@ function ReportProblemDialog({ clearGeneration }: { clearGeneration: number }) {
         </div>
       </div>
     </div>
+    </ModalHost>
   )
 }

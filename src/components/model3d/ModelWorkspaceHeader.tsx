@@ -60,10 +60,13 @@ export interface ModelWorkspaceHeaderProps {
   onSwitch(id: string): void
   onNewModel(): void
   onFinish(): void
+  /** False while a sketch is open: the sketch card's Finish is then the one Finish, so this one is
+   *  not in the page at all (a hidden button can still take Tab focus and be read out). */
+  finishShown?: boolean
 }
 
 export function ModelWorkspaceHeader({
-  activeItem, items, onRename, onSwitch, onNewModel, onFinish,
+  activeItem, items, onRename, onSwitch, onNewModel, onFinish, finishShown = true,
 }: ModelWorkspaceHeaderProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const [renaming, setRenaming] = useState(false)
@@ -149,13 +152,15 @@ export function ModelWorkspaceHeader({
         >
           <Plus size={12} />
         </button>
-        <button
-          type="button"
-          className="model-item-finish-btn"
-          data-testid="model-item-finish-btn"
-          onClick={onFinish}
-        >
-          {workbenchText('ModelWorkspaceHeader.finish')}</button>
+        {finishShown && (
+          <button
+            type="button"
+            className="model-item-finish-btn"
+            data-testid="model-item-finish-btn"
+            onClick={onFinish}
+          >
+            {workbenchText('ModelWorkspaceHeader.finish')}</button>
+        )}
       </div>
     </div>
   )

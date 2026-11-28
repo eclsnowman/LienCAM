@@ -1,3 +1,4 @@
+import { newModelPart, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // WO INT-13A acceptance tests A1 (real 'Ready' status through a real tab
@@ -17,9 +18,10 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { createElement, StrictMode } from 'react'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -36,14 +38,14 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) =>
-      createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) =>
+      createElement(actual.ModelSceneRuntime, {
         ...props,
         createClient: createFakeGeomClient,
         createSceneRuntime: fakeCreateSceneRuntime,
@@ -55,6 +57,8 @@ const { default: App } = await import('../../App')
 const { useCamStore } = await import('../../store')
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
@@ -69,14 +73,12 @@ describe('INT-13A A1: clicking the Part Studio tab reaches a real Ready status',
   it('mounts the real SolidsWorkbenchPage and reaches Ready after a real tab click', async () => {
     render(<App />)
     // WO-2707 (WO-2700 154b13a79, owner 10-09 'Keep it'): Model tab -> New Model dialog -> Create Model.
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    fireEvent.click(screen.getByTestId('model-entry-new'))
+    fireEvent.click(screen.getByTestId('ui2-tab-design'))
+    await newModelPart()
     // Generous timeout: this crosses a REAL dynamic import() (React.lazy, D1's genuine
     // code-split) plus the real component's own kernel-init effect chain — measured
     // ~2s in this environment, well past testing-library's 1s default.
-    await waitFor(() =>
-      expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-    { timeout: 10000 })
+    await waitForModelReady()
     expect(useCamStore.getState().workspace).toBe('part')
   })
 })
@@ -87,11 +89,9 @@ describe('INT-13A A3: the workbench mounts under StrictMode double-invoke withou
     try {
       expect(() => render(createElement(StrictMode, null, createElement(App)))).not.toThrow()
       // WO-2707 (WO-2700 154b13a79, owner 10-09 'Keep it'): Model tab -> New Model dialog -> Create Model.
-      fireEvent.click(screen.getByTestId('mode-tab-part'))
-      fireEvent.click(screen.getByTestId('model-entry-new'))
-      await waitFor(() =>
-        expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-      )
+      fireEvent.click(screen.getByTestId('ui2-tab-design'))
+      await newModelPart()
+      await waitForModelReady()
       const hooksOrderCalls = errorSpy.mock.calls.filter(([msg]) =>
         typeof msg === 'string' && /hooks|hook order|Rendered (more|fewer) hooks/i.test(msg),
       )

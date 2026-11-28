@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 import { buildPocketToolpath } from '../../lib/cam/pocket2d'
 import { buildContourToolpath } from '../../lib/cam/contour2d'
 import { ensureClipperReady } from '../../lib/cam/face2d/clipperOffset'
-import { skipAirOnlyPasses } from '../../lib/cam/restAir2d'
+import { skipAirOnlyPasses, skipAirSpans } from '../../lib/cam/restAir2d'
 import {
   applyStockOperation, createStockState, type StockState,
 } from '../../lib/cam/stockState'
@@ -63,7 +63,7 @@ const heights: HeightParams = {
 const linking: LinkingParams = {
   entryType: 'ramp_linear', rampAngle: 3, rampLength: 8,
   leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'minimum', transitionType: 'avoid_stock',
+
 }
 
 function pocketPayload(options: {
@@ -235,13 +235,13 @@ describe('WO-1888 2D operations skip passes that only cut air', () => {
     )
     const without = buildPocketToolpath(pocketPayload({ stockToLeave: 0 }))
 
-    // Every feed move that survived travels the SAME segment it travelled
-    // before: same end point, and the same point before it.
+    // C10a / L1/L2: shared non-cutting fed links may take a new route.
+    // Retained cutting moves still start at their original cutting pose.
     const segmentsBefore = new Set<string>()
     for (let index = 1; index < without.length; index++) {
       const from = without[index - 1]
       const to = without[index]
-      if (to.type !== 'feed') continue
+      if (to.type !== 'feed' || to.role === 'link' && !to.motionRole || to.role === 'fast_traverse') continue
       segmentsBefore.add(
         `${from.x.toFixed(6)},${from.y.toFixed(6)},${from.z.toFixed(6)}->` +
         `${to.x.toFixed(6)},${to.y.toFixed(6)},${to.z.toFixed(6)}`,
@@ -250,7 +250,7 @@ describe('WO-1888 2D operations skip passes that only cut air', () => {
     for (let index = 1; index < withRest.length; index++) {
       const from = withRest[index - 1]
       const to = withRest[index]
-      if (to.type !== 'feed') continue
+      if (to.type !== 'feed' || to.role === 'link' && !to.motionRole || to.role === 'fast_traverse') continue
       expect(segmentsBefore).toContain(
         `${from.x.toFixed(6)},${from.y.toFixed(6)},${from.z.toFixed(6)}->` +
         `${to.x.toFixed(6)},${to.y.toFixed(6)},${to.z.toFixed(6)}`,
@@ -471,6 +471,37 @@ describe('WO-1888 skipAirOnlyPasses, on a path built by hand', () => {
   })
 })
 
+describe('F2-2D an emptied ring whose corners are arcs is one crossing, not a side at a time', () => {
+  // The 2D fit posts a rounded ring's corners as arcs. The stretch-at-rapid rule judges the arcs as well
+  // as the lines, so a ring with nothing left to cut is still one stretch (Full Suite Contour 2, linkb).
+  const block = createStockState({ minX: -10, minY: -10, minZ: -10, maxX: 30, maxY: 30, maxZ: 0 }, STOCK_CELL_MM, 1_000_000)
+  const remaining = applyStockOperation(block, [{ move: { x0: -20, y0: -20, z0: -5, x1: 40, y1: 40, z1: -5 }, cutter: { kind: 'flat', diameter: 200 } }])
+  const z = -4, cut = (m: Omit<ToolpathMove, 'z' | 'role' | 'feed'>): ToolpathMove => ({ ...m, z, feed: 900, role: 'cut' } as ToolpathMove)
+  const ring: ToolpathMove[] = [
+    { type: 'rapid', x: 2, y: 0, z: 5, role: 'rapid' },
+    { type: 'feed', x: 2, y: 0, z, feed: 250, role: 'plunge' },
+    cut({ type: 'feed', x: 18, y: 0 }), cut({ type: 'arc_ccw', x: 20, y: 2, cx: 18, cy: 2 }),
+    cut({ type: 'feed', x: 20, y: 18 }), cut({ type: 'arc_ccw', x: 18, y: 20, cx: 18, cy: 18 }),
+    cut({ type: 'feed', x: 2, y: 20 }), cut({ type: 'arc_ccw', x: 0, y: 18, cx: 2, cy: 18 }),
+    cut({ type: 'feed', x: 0, y: 2 }), cut({ type: 'arc_ccw', x: 2, y: 0, cx: 2, cy: 2 }),
+    { type: 'rapid', x: 2, y: 0, z: 5, role: 'rapid' },
+  ]
+
+  it('crosses the whole ring as one stretch and keeps no arc of it', () => {
+    const result = skipAirSpans({ moves: ring, tool: makeTool(), remaining })
+    expect(result.skippedSpans).toBe(1)
+    expect(result.moves.filter(m => m.type === 'arc_cw' || m.type === 'arc_ccw')).toEqual([])
+    const sideways = result.moves.filter((m, i) => i > 0 && m.type === 'rapid' && m.z < 0 && (m.x !== result.moves[i - 1].x || m.y !== result.moves[i - 1].y))
+    expect(sideways).toEqual([])
+  })
+
+  it('an arc that still cuts is kept as drawn', () => {
+    const deeper = ring.map((m, i) => (i === 3 ? { ...m, z: -6 } : m))
+    const result = skipAirSpans({ moves: deeper, tool: makeTool(), remaining })
+    expect(result.moves).toContainEqual(deeper[3])
+  })
+})
+
 /**
  * WO-1888 review, reproduced through the real builders: a rapid after a dropped
  * pass keeps its target but inherits a new start, and the app's own Smart
@@ -566,8 +597,22 @@ describe('WO-1888 a dropped pass never re-routes a rapid through standing stock'
     // drop is the traverse it would leave behind: the engine's retract rapid
     // to the far end of the chain would start from the entry instead of the
     // exit and cross the corner of the L, where the block still stands at 0.
-    expect(withRest).toEqual(withoutRest)
-    expect(withRest.some(move => move.type === 'feed')).toBe(true)
+    // D6 rule 3 may still cross the air stretches at rapid between points of the same
+    // path (each rapid proved clear of standing stock by the shared crossing proof), so
+    // every published point is a point of the original path, in order, ends kept; the
+    // next test proves no rapid crosses the standing corner.
+    const xyz = (moves: typeof withRest) => moves.map(({ x, y, z }) => `${x},${y},${z}`)
+    const original = xyz(withoutRest), kept = xyz(withRest)
+    let cursor = 0
+    for (const point of kept) {
+      const found = original.indexOf(point, cursor)
+      expect(found, `${point} is a point of the original path, in order`).toBeGreaterThanOrEqual(cursor)
+      cursor = found + 1
+    }
+    expect(kept[0]).toBe(original[0])
+    expect(kept.at(-1)).toBe(original.at(-1))
+    // The pass is kept: it is still there as feed or as proved rapids, never dropped whole.
+    expect(kept.length).toBeGreaterThanOrEqual(original.length - 1)
   })
 
   it('emits no rapid through standing material on that path', () => {

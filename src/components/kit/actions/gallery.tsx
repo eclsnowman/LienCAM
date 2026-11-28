@@ -58,5 +58,5 @@ export const ACTION_GALLERY: readonly GalleryEntry[] = [
   { part: 'AnchoredValue', state: 'value', node: <div className="kit-gallery-anchor"><AnchoredValue anchor={{ x: 8, y: 8 }} value={25} quantity="length" ariaLabel="Distance" onCommit={noop} onCancel={noop} /></div> },
   { part: 'ShowCard', state: 'folded', node: <ShowCard title="Show" items={SHOW} onToggle={noop} open={false} /> },
   { part: 'ShowCard', state: 'open', node: <ShowCard title="Show" items={SHOW} onToggle={noop} open /> },
-  { part: 'ViewCube', state: 'shaded', node: <ViewCube onView={noop} faceLabels={FACES} style="shaded" onStyle={noop} /> },
+  { part: 'ViewCube', state: 'default', node: <ViewCube onView={noop} faceLabels={FACES} onSetHome={noop} /> },
 ]

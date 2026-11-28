@@ -168,7 +168,7 @@ describe('elliptical-arc tool -> bake (OPEN Loop2D)', () => {
   const layerId = 'L'
   function sketchOf(entities: SketchEntity[]): Sketch {
     return {
-      id: 'sk', layerId, entities, constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities, constraints: [], dimensions: [],
       solveStatus: { dof: 0, conflicting: [], redundant: [] },
     }
   }

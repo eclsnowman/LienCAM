@@ -31,7 +31,7 @@ function sketch(
   entities: SketchEntity[], constraints: SketchConstraint[], dimensions: SketchDimension[],
 ): Sketch {
   return {
-    id: 'sk', layerId: 'layer',
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities, constraints, dimensions,
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }

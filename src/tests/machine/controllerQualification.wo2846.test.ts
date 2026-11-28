@@ -1,8 +1,10 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const doc = readFileSync(resolve('docs/machine/CONTROLLER-QUALIFICATION.md'), 'utf8');
+// The qualification wording is portable across checkout line endings.
+const doc = readFileSync(fixturePath(resolve('docs/machine/CONTROLLER-QUALIFICATION.md')), 'utf8').replace(/\r\n/g, '\n');
 const rows = doc.split(/\r?\n/).filter(line => /^\| Q\d{2} \|/.test(line))
   .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
 const ids = Array.from({ length: 18 }, (_, i) => `Q${String(i + 1).padStart(2, '0')}`);
@@ -50,7 +52,7 @@ describe('WO-2846 controller qualification contract', () => {
       'DLL path/version/SHA256', 'board type/serial', 'firmware', 'hardware and API']) {
       expect(doc).toContain(field);
     }
-    expect(doc).toContain('src/tests/evidence/WO-2846/runs/<run-id>/');
+    expect(doc).toContain('.test-scratch/src/tests/evidence/WO-2846/runs/<run-id>/');
     expect(new Set(rows.map(row => row[4])).size).toBe(18);
     expect(doc).toContain('not claims that those captures exist today');
   });
@@ -59,16 +61,16 @@ describe('WO-2846 controller qualification contract', () => {
     for (const file of ['NATIVE-PROBE-REHEARSAL/README.md',
       'NATIVE-PROBE-REHEARSAL/probe-check.mjs', 'NATIVE-PROBE-REHEARSAL/build.ps1',
       'G6-NATIVE-KIT-2026-10-09/README.md', 'G6-NATIVE-KIT-2026-10-09/driver/final19-desk.mjs']) {
-      expect(existsSync(resolve('src/tests/evidence', file))).toBe(true);
+      expect(existsSync(resolve('src/tests/fixtures', file))).toBe(true);
     }
   });
 
   it('has a captured production-bridge dry run with actual simulated readbacks', () => {
-    const output = readFileSync(resolve('src/tests/evidence/WO-2846/kit-dry-run.txt'), 'utf8');
+    const output = readFileSync(fixturePath(resolve('src/tests/fixtures/WO-2846/kit-dry-run.txt')), 'utf8');
     expect(output).toContain('37 passed, 0 failed');
     for (const reading of ['got 46.94', 'got 195.2525', 'got 48.203', 'got 48.263',
       'retract RAN', 'bare-face search ends at its bound']) expect(output).toContain(reading);
-    const log = readFileSync(resolve('src/tests/evidence/WO-2846/kit-bridge.log'), 'utf8');
+    const log = readFileSync(fixturePath(resolve('src/tests/fixtures/WO-2846/kit-bridge.log')), 'utf8');
     expect(log).toContain('SIMULATED UC100');
     expect(log).toContain('controller: AXBB-E serial 7777 fw 7777 hw 1 api 1');
   });

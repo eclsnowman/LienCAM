@@ -56,6 +56,8 @@ import type { StockState } from './stockState'
 import { highestMaterialOver } from './smartHeights/earlierMaterial'
 import { effectiveMoveMotion, effectiveMoveRole, isStockCuttingRole } from './stockCuttingRoles'
 import { floorHop } from './moves'
+import { pointAlongArcMove } from './toolpathArcSampling'
+import { linkRuntime, planOpenAirCrossing, type LinkWorkholdingProof } from './operationManifest'
 
 /**
  * How far BELOW the tool a column's material top may read and still count as
@@ -382,6 +384,184 @@ export function applyRestAir2d(
     return result.moves
   } catch (err) {
     console.warn(`${operation}: every pass was kept; earlier operations' material could not be read.`, err)
+    return moves
+  }
+}
+
+// -- D6 (Architect 11-12, Owner 09-16 H1): air SPANS inside a profile pass --------------------
+// "I also don't want to waste cycle time avoiding stock which is no longer present."
+// A Contour pass is one continuous ramped trace through every level, so rule 1 (whole
+// passes) almost never fires on it: one corner of real stock keeps the whole trace. Rule 3
+// cuts the trace instead. A run of cutting moves that the remaining material proves air
+// end to end is crossed at rapid, at the depth it was programmed: as one straight rapid
+// when that line is proved air, else move by move along the same path. A rapid keeps the
+// 1 mm link gap from standing stock (L3) and never climbs, so no lift is added; a move that
+// cannot be proved as such a rapid stays the feed it was. The proof is the cutter's DISC grown by one dexel cell
+// (every column whose cell the grown disc touches counts), so a wall skin thinner than a
+// cell still keeps the cut - the same one-cell reach rule 1 buys with its square. A rapid is
+// proved at the lower end of its line, as rule 2 proves its links.
+
+export interface RestAirSpans2dInput {
+  readonly moves: readonly ToolpathMove[]
+  readonly tool: Tool
+  readonly remaining: StockState
+  /** Spec S1: the setup's modelled clamps, vises and fixtures, as the shared link proof reads them. */
+  readonly workholding?: LinkWorkholdingProof
+}
+
+export interface RestAirSpans2dResult {
+  moves: ToolpathMove[]
+  skippedSpans: number
+  cutLengthRemovedMm: number
+}
+
+/** No column within one cell of the cutter disc at (x, y) stands above z. */
+function discClearsAt(remaining: StockState, x: number, y: number, z: number, radius: number, gap: number): boolean {
+  const cell = remaining.resolutionMm
+  const reach = radius + Math.max(cell, gap)
+  const { bounds, nx, ny, topZ } = remaining
+  const i0 = Math.max(0, Math.floor((x - reach - bounds.minX) / cell))
+  const i1 = Math.min(nx - 1, Math.floor((x + reach - bounds.minX) / cell))
+  const j0 = Math.max(0, Math.floor((y - reach - bounds.minY) / cell))
+  const j1 = Math.min(ny - 1, Math.floor((y + reach - bounds.minY) / cell))
+  for (let j = j0; j <= j1; j++) {
+    const cy0 = bounds.minY + j * cell
+    const dy = y < cy0 ? cy0 - y : y > cy0 + cell ? y - cy0 - cell : 0
+    for (let i = i0; i <= i1; i++) {
+      const cx0 = bounds.minX + i * cell
+      const dx = x < cx0 ? cx0 - x : x > cx0 + cell ? x - cx0 - cell : 0
+      if (dx * dx + dy * dy > reach * reach) continue
+      if (topZ[j * nx + i] > z + AIR_TOLERANCE_MM) return false
+    }
+  }
+  return true
+}
+
+function discSegmentIsAir(
+  remaining: StockState,
+  start: { x: number; y: number; z: number },
+  end: { x: number; y: number; z: number },
+  radius: number,
+  step: number,
+  atZ?: number,
+  gap = 0,
+): boolean {
+  const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z
+  const samples = Math.max(1, Math.ceil(Math.hypot(dx, dy, atZ === undefined ? dz : 0) / step))
+  for (let sample = 0; sample <= samples; sample++) {
+    const t = sample / samples
+    const z = atZ ?? start.z + dz * t
+    if (!discClearsAt(remaining, start.x + dx * t, start.y + dy * t, z, radius, gap)) return false
+  }
+  return true
+}
+
+/** F2-2D: an arc move is air when every chord of it, sampled finer than `step`, is air (the 2D fit posts a
+ *  ring's rounded corners as arcs; a ring judged by its lines alone would split at every corner). */
+function discArcIsAir(remaining: StockState, start: ToolpathMove, move: ToolpathMove, radius: number, step: number): boolean {
+  let pieces = 16, length = 0, prev: { x: number; y: number; z: number } = start
+  for (let k = 1; k <= pieces; k++) {
+    const q = pointAlongArcMove(start, move, k / pieces)
+    if (!q) return false
+    length += Math.hypot(q.x - prev.x, q.y - prev.y); prev = q
+  }
+  pieces = Math.max(pieces, Math.ceil(length / step))
+  prev = start
+  for (let k = 1; k <= pieces; k++) {
+    const q = pointAlongArcMove(start, move, k / pieces)!
+    if (!discSegmentIsAir(remaining, prev, q, radius, step)) return false
+    prev = q
+  }
+  return true
+}
+
+export function skipAirSpans(input: RestAirSpans2dInput): RestAirSpans2dResult {
+  const { moves, tool, remaining } = input
+  const unchanged = { moves: [...moves], skippedSpans: 0, cutLengthRemovedMm: 0 }
+  const radius = sweptRadiusOf(tool)
+  if (radius === undefined || moves.length < 2) return unchanged
+  const step = Math.max(remaining.resolutionMm / 2, 1e-3)
+  // Whether a proved-empty stretch may be crossed at rapid is a link question: the shared
+  // linker's one open-air crossing proof answers it (stock gap L3, G0 at the lower end S2,
+  // modelled workholding S1). Which moves cut nothing stays this module's question (ST5).
+  const kind = tool.type === 'ball_end_mill' ? 'ball' as const : 'flat' as const
+  const cutter = { kind, diameter: tool.diameter }
+  const stock = linkRuntime().stock({ remaining }, cutter)
+  if (!stock) return unchanged
+
+  // The entry descent after a rapid (plunge, ramp or lead-in) is the feature entry the
+  // shared height policy owns (WO-3083: it starts just above the material); it is kept.
+  const entryRoles = new Set(['plunge', 'ramp', 'lead_in', 'helix'])
+  const air = new Array<boolean>(moves.length).fill(false)
+  let entering = false
+  for (let index = 1; index < moves.length; index++) {
+    const move = moves[index]
+    if (moves[index - 1].type === 'rapid') entering = true
+    if (entering && entryRoles.has(String(effectiveMoveRole(move)))) continue
+    entering = false
+    const arc = move.type === 'arc_cw' || move.type === 'arc_ccw'
+    if ((move.type !== 'feed' && !arc) || !isStockCuttingRole(effectiveMoveRole(move))) continue
+    air[index] = arc ? discArcIsAir(remaining, moves[index - 1], move, radius, step) : discSegmentIsAir(remaining, moves[index - 1], move, radius, step)
+  }
+
+  const out: ToolpathMove[] = []
+  let skippedSpans = 0, cutLengthRemovedMm = 0
+  for (let index = 0; index < moves.length; index++) {
+    if (!air[index]) { out.push(moves[index]); continue }
+    let last = index
+    while (last + 1 < moves.length && air[last + 1]) last++
+    const from = moves[index - 1]
+    let length = 0
+    for (let at = index; at <= last; at++) {
+      const p = moves[at - 1], q = moves[at]
+      length += Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z)
+    }
+    // The shared crossing: one straight rapid when that line is proved, else the longest
+    // proved straight rapids along the stretch. A move that cannot be proved as a rapid
+    // keeps cutting air at feed: no lift is ever added (Owner 11-11: retracts and lift
+    // must never rise).
+    let rapids = 0
+    const crossing = planOpenAirCrossing({ from, path: moves.slice(index, last + 1), cutter, stock, stockBottomZ: remaining.bottomZ, workholding: input.workholding })
+    if (!crossing) for (let at = index; at <= last; at++) out.push(moves[at])
+    else for (const step of crossing.steps) {
+      const q = moves[index + step.index]
+      if (step.rapid) { out.push({ type: 'rapid', x: q.x, y: q.y, z: q.z, role: 'rapid' }); rapids++ }
+      else out.push(q)
+    }
+    if (rapids > 0) {
+      skippedSpans++; cutLengthRemovedMm += length
+      // The crossing ends where the original cut resumes, on space proved empty: an
+      // arrival back onto the programmed path, not a new feature entry.
+      const end = out.length - 1
+      if (out[end].type === 'rapid') out[end] = { ...out[end], linkArrival: 'cleared-floor' }
+    }
+    index = last
+  }
+  if (skippedSpans === 0) return unchanged
+  return { moves: out, skippedSpans, cutLengthRemovedMm }
+}
+
+/** Rule 3 as the profile engines call it; says once on the console what it left out. */
+export function applyRestAirSpans2d(
+  operation: string,
+  moves: ToolpathMove[],
+  input: Omit<RestAirSpans2dInput, 'moves' | 'remaining'> & { remaining: StockState | undefined },
+  notify?: (message: string) => void,
+): ToolpathMove[] {
+  const { remaining } = input
+  if (!remaining) return moves
+  try {
+    const result = skipAirSpans({ ...input, remaining, moves })
+    if (result.skippedSpans > 0) {
+      const said = `${operation}: ${result.skippedSpans} stretch${result.skippedSpans === 1 ? '' : 'es'} ` +
+        `(${result.cutLengthRemovedMm.toFixed(1)} mm of cutting) had nothing left to cut - earlier operations in this ` +
+        'setup already took that material out - so the tool crosses them at rapid instead.'
+      if (notify) notify(said)
+      else console.info(`${said} (D6)`)
+    }
+    return result.moves
+  } catch (err) {
+    console.warn(`${operation}: every stretch was kept; earlier operations' material could not be read.`, err)
     return moves
   }
 }

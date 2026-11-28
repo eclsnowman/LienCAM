@@ -193,13 +193,14 @@ describe('AnchoredValueEntry (mounted: the clamp is actually wired to the rAF lo
     } finally {
       vi.useRealTimers()
     }
-    // The card's background was `var(--surface-panel)`, a token defined NOWHERE
-    // in src/theme/tokens.css (this component was its only user in the repo), so
-    // the 3D body rendered straight through it. jsdom does not resolve custom
-    // properties, so assert against the real token file instead: every token the
-    // card names must actually be declared there.
-    const tokens = await import('node:fs').then((fs) => fs.readFileSync('src/theme/tokens.css', 'utf8'))
-    const named = [...card.getAttribute('style')!.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1])
+    // Owner 2026-11-10: the kit now owns the surface paint. Check its real
+    // stylesheet and token emitter; inline styles only place the anchor.
+    expect(card.getAttribute('data-kit')).toBe('Surface')
+    const css = await import('node:fs').then((fs) => fs.readFileSync('src/components/kit/surfaces/surfaces.css', 'utf8'))
+    const surface = css.match(/\[data-kit='Surface'\]\s*\{([^}]+)\}/)![1]
+    expect(surface).toContain('background: var(--panel)')
+    const tokens = (await import('../../theme/tokens')).tokenCss()
+    const named = [...surface.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1])
     expect(named.length, 'the card should reference design tokens, not raw values').toBeGreaterThan(0)
     const undefinedTokens = [...new Set(named)].filter((t) => !tokens.includes(`${t}:`))
     expect(undefinedTokens, `these tokens are used by the card but declared nowhere in tokens.css`).toEqual([])

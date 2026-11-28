@@ -18,7 +18,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'sketch-entry',
     title: 'Starting a sketch',
     category: 'sketching',
-    summary: 'The Sketch tab opens the Enter Sketch Mode chooser: start a new sketch, pick a part in the viewport, or choose an existing 2D layer to edit.',
+    summary: "The Design tab opens the Enter Sketch Mode chooser: start a new sketch, pick a part in the viewport, or choose an existing 2D layer to edit.",
     keywords:
       'sketch tab enter sketch mode chooser new sketch pick existing viewport edit layer lift dxf svg png jpg picture trace import export true size print template 1:1 paper orientation actual fit page overlap Letter Legal Tabloid A4 A3 threshold locked read-only stl projection block explode open',
     contextKeys: ['modal:sketch-entry', 'mode:sketch'],

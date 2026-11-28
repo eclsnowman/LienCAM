@@ -1,3 +1,5 @@
+import { commitEntryParameter, normalizeEntryScalar, splitNumberEntry } from '../../../lib/units/numberEntry'
+import { useCamStore } from '../../../store'
 // WO-2994 (WO-2750 Slice C): the sheet editor that replaces the Model canvas
 // while a drawing is open (docs/design/ASSOCIATIVE-TECHNICAL-DRAWINGS.md
 // section 3).
@@ -37,18 +39,26 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { useText } from '../../../i18n'
+import { useNewUi } from '../../../ui2/newUiSwitch'
 import { drawingEditorPort, drawingEditorSignature, type DrawingEditorSession } from './drawingModePort'
 import type { BodyHandle, TessBuffers } from '../../../geom/geom-service'
 import type { GeomClient } from '../../../geom'
 import { projectMesh, toSheet } from '../../../lib/drawing/project'
 import { buildSheetScene, type AnnotationRender, type SceneInputs } from '../../../lib/drawing/scene'
+import { addAnchoredBalloon, leaderEnd, resolveAnchors, shownAnchor, withAnchorPositions, type AnchorStatus } from '../../../lib/drawing/anchoredAnnotations'
+import { addHoleCallout, calloutGraphic, CALLOUT_LINE_MM, calloutTextRect, calloutTextSide, calloutTextWidthMm, CALLOUT_TEXT_GAP_MM, defaultCalloutLabel, holeCalloutLines, holeFeatureIdOfFace, readHoleRecipe, resolveHoleCallout, type HoleCalloutStatus } from '../../../lib/drawing/holeCallouts'
 import { exportDrawingPdf } from '../../../lib/drawing/exportPdf'
 import { exportDrawingDxf } from '../../../lib/drawing/exportDxf'
 import { safeFilenameComponent, saveFile } from '../../../lib/saveFile'
 import {
   DRAWING_TITLE_BAND_MM,
+  drawingScaleFits,
+  fitDrawingScale,
+  formatDrawingScale,
+  parseDrawingScale,
   putDrawingDocument,
   resizeDrawingSheet,
+  setDrawingScale,
   sheetSizeName,
   type DrawingDimension,
   type DrawingDocument,
@@ -66,6 +76,7 @@ import {
   bodyFacesFromTess,
   brepSourceForBody,
   defaultDimensionLabel,
+  existingLabelRects,
   detailCircle,
   detailCircleOnParent,
   dimensionGraphic,
@@ -77,6 +88,7 @@ import {
   generalToleranceUpdate,
   lastGoodDiffers,
   makeFaceReference,
+  modelToSheet,
   measureFaces,
   moveDetailView,
   nextDrawingItemId,
@@ -90,6 +102,7 @@ import {
   setSheetUnits,
   updateAnnotation,
   viewAtPoint,
+  viewBounds,
   withLastGood,
   type BodyFaces,
   type DimensionReason,
@@ -209,6 +222,8 @@ export function drawingExportInputs(
   scenes: ReadonlyMap<string, ReturnType<typeof projectMesh>> | undefined,
   statuses: ReadonlyMap<string, DimensionStatus>,
   partName: string,
+  callouts?: ReadonlyMap<string, HoleCalloutStatus>,
+  anchors?: ReadonlyMap<string, AnchorStatus>,
 ): SceneInputs {
   const projections: SceneInputs['projections'] = {}
   for (const view of sheet.views) {
@@ -217,15 +232,23 @@ export function drawingExportInputs(
   }
   const annotations: Record<string, AnnotationRender> = {}
   for (const a of doc.annotations) {
-    if (a.kind !== 'dimension') continue
+    if (a.kind !== 'dimension') {
+      // LATER-75: a balloon or note on a model face carries what the face proved (its leader end now, or its state)
+      const an = a.referenceId === undefined ? undefined : anchors?.get(a.id)
+      if (an !== undefined) annotations[a.id] = { state: an.state, ...(an.reason !== undefined && an.reason !== 'reference-record-missing' ? { reason: an.reason } : {}), ...(an.anchorSheetMm !== undefined ? { anchor: an.anchorSheetMm } : {}) }
+      continue
+    }
     const st = statuses.get(a.id)
     // an unresolved dimension is left out so the sheet says it was not checked; anything else carries its state
     if (st === undefined) continue
     const render: AnnotationRender = { state: st.state, ...(st.reason !== undefined ? { reason: st.reason as AnnotationRender['reason'] } : {}) }
     if (st.state === 'current' && st.value !== undefined) render.valueMm = st.value
     const view = sheet.views.find((v) => v.id === a.viewId)
+    const callout = callouts?.get(a.id)
+    if (callout !== undefined && st.state === 'current') render.holeLines = callout.lines
     if (st.state === 'current' && st.faces !== undefined && view !== undefined) {
-      const graphic = dimensionGraphic(a.measurement, view, st.faces, a.labelSheetMm ?? view.sheetOriginMm)
+      const at = a.labelSheetMm ?? view.sheetOriginMm
+      const graphic = a.hole !== undefined ? calloutGraphic(view, st.faces[0], at) : dimensionGraphic(a.measurement, view, st.faces, at)
       if (!('problem' in graphic)) render.graphic = { lines: graphic.lines, arrows: graphic.arrows, label: graphic.label }
     }
     annotations[a.id] = render
@@ -251,7 +274,7 @@ export interface DrawingEditorProps {
 
 type Phase = 'current' | 'updating' | 'waiting' | 'error'
 
-type Tool = DrawingMeasurementKind | 'detail' | 'balloon'
+type Tool = DrawingMeasurementKind | 'detail' | 'balloon' | 'callout'
 
 const VIEW_LABEL_KEYS = {
   front: 'editor.viewFront',
@@ -266,6 +289,7 @@ const TOOL_TEXT = {
   angle: ['annotate.toolAngle', 'annotate.toolAngleTip'],
   radius: ['annotate.toolRadius', 'annotate.toolRadiusTip'],
   diameter: ['annotate.toolDiameter', 'annotate.toolDiameterTip'],
+  callout: ['annotate.toolCallout', 'annotate.toolCalloutTip'],
   detail: ['annotate.toolDetail', 'annotate.toolDetailTip'],
   balloon: ['annotate.toolBalloon', 'annotate.toolBalloonTip'],
 } as const
@@ -362,6 +386,7 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
   const [phase, setPhase] = useState<Phase>('waiting')
   const [problem, setProblem] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool | null>(null)
+  const newUi = useNewUi()
   const [picks, setPicks] = useState<Array<{ viewId: string; faceId: string }>>([])
   const [detailClicks, setDetailClicks] = useState<Array<{ viewId: string; at: Pt }>>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -469,23 +494,36 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
       if (!factsCache.has(id)) factsCache.set(id, faceFacts(session.map, views.faces, id))
       return factsCache.get(id)
     }
+    const callouts = new Map<string, HoleCalloutStatus>()
+    const recipeOf = (featureId: string) => {
+      const node = session?.dag.getNode(featureId)
+      return node?.kind === 'feature' ? readHoleRecipe(node.payload as Record<string, unknown>) : undefined
+    }
     for (const a of doc.annotations) {
       if (a.kind !== 'dimension') continue
-      out.set(a.id, source === null
-        ? { state: 'updating', unit: a.measurement === 'angle' ? 'deg' : 'mm', references: [], candidates: [] }
-        : resolveDimension(a, doc, { source, facts }))
+      if (source === null) {
+        out.set(a.id, { state: 'updating', unit: a.measurement === 'angle' ? 'deg' : 'mm', references: [], candidates: [] })
+      } else if (a.hole !== undefined && sheet !== undefined) {
+        const r = resolveHoleCallout(a, doc, { source, facts, recipeOf }, sheet)
+        out.set(a.id, r.status)
+        callouts.set(a.id, r)
+      } else {
+        out.set(a.id, resolveDimension(a, doc, { source, facts }))
+      }
     }
-    return { statuses: out, facts }
-  }, [doc, status, upToDate, views, session])
+    const anchors = resolveAnchors(doc, source === null ? null : { source, facts })
+    return { statuses: out, callouts, facts, anchors }
+  }, [doc, status, upToDate, views, session, sheet])
 
   // Proved values become the dimensions' last-good cache (not a drawing edit).
   useEffect(() => {
-    const updates: Array<{ id: string; value: number; unit: 'mm' | 'deg'; measuredAt: SourceRevision }> = []
+    const updates: Array<{ id: string; value: number; unit: 'mm' | 'deg'; measuredAt: SourceRevision; text?: string[] }> = []
     for (const a of doc.annotations) {
       if (a.kind !== 'dimension') continue
       const st = resolution.statuses.get(a.id)
-      if (st?.state === 'current' && st.value !== undefined && st.measuredAt !== undefined && lastGoodDiffers(a, st.value, st.measuredAt)) {
-        updates.push({ id: a.id, value: st.value, unit: st.unit, measuredAt: st.measuredAt })
+      const text = resolution.callouts.get(a.id)?.lines
+      if (st?.state === 'current' && st.value !== undefined && st.measuredAt !== undefined && lastGoodDiffers(a, st.value, st.measuredAt, text)) {
+        updates.push({ id: a.id, value: st.value, unit: st.unit, measuredAt: st.measuredAt, ...(text !== undefined ? { text } : {}) })
       }
     }
     if (updates.length === 0) return
@@ -495,12 +533,21 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
     saveItemDrawings(modelItemId, putDrawingDocument(fresh, withLastGood(current, updates)))
   }, [resolution, doc, modelItemId])
 
+  // The last place a model-anchored balloon proved becomes its saved position (not a drawing edit), so a stale one stays put.
+  useEffect(() => {
+    const fresh = getDrawingRecords(modelItemId)
+    const current = fresh.documents.find((d) => d.id === doc.id)
+    if (current === undefined) return
+    const next = withAnchorPositions(current, resolution.anchors)
+    if (next !== current) saveItemDrawings(modelItemId, putDrawingDocument(fresh, next))
+  }, [resolution, doc, modelItemId])
+
   // ---- export (WO-3016): the sheet on screen, through the WO-3012 writers and the app's one save route ----
   const exportSheet = async (kind: ExportKind): Promise<void> => {
     if (sheet === undefined) return
     const label = kind === 'pdf' ? 'PDF' : 'DXF'
     try {
-      const scene = buildSheetScene(doc, drawingExportInputs(doc, sheet, views?.scenes, resolution.statuses, partLabel))
+      const scene = buildSheetScene(doc, drawingExportInputs(doc, sheet, views?.scenes, resolution.statuses, partLabel, resolution.callouts, resolution.anchors))
       const stem = `${safeFilenameComponent(doc.name, 'drawing')}-sheet${doc.sheets.indexOf(sheet) + 1}`
       let saved: Array<string | null>
       let assetsFolder = `${stem}-assets`
@@ -612,13 +659,15 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
   const problemText = (p: MeasureProblem | 'faces-face-viewer', kind: DrawingMeasurementKind): string =>
     t(PROBLEM_KEYS[p] as 'annotate.problemNeedsPlane', { kind: t(TOOL_TEXT[kind][0]) })
 
+  const pxPerMmRef = useRef(2.4)
   /** The face under a sheet point, or a sentence saying why there is none. */
   const pickAt = (at: Pt): { view: DrawingView; faceId: string } | string => {
     if (sheet === undefined) return t('annotate.pickOnView')
     if (!upToDate || views === undefined) return t('annotate.notCurrent')
     const view = viewAtPoint(sheet, views.faces, at)
     if (view === undefined) return t('annotate.pickOnView')
-    const faceId = pickFace(view, views.faces, at)
+    // A fixed ~9 px reach on screen, so a small hole is as easy to click at 1:2 as a big one.
+    const faceId = pickFace(view, views.faces, at, Math.max(1.5, 9 / Math.max(pxPerMmRef.current, 0.01)))
     return faceId === null ? t('annotate.noFaceHere') : { view, faceId }
   }
 
@@ -626,6 +675,7 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
     if (sheet === undefined) return
     const at = sheetPointOf(e.currentTarget, sheet.sizeMm, e.clientX, e.clientY)
     if (at === null) return
+    pxPerMmRef.current = e.currentTarget.getBoundingClientRect().width / sheet.sizeMm[0]
     if (repair !== null) {
       const hit = pickAt(at)
       if (typeof hit === 'string') { setNotice(hit); return }
@@ -645,6 +695,22 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
     if (tool === 'balloon') {
       const viewId = views === undefined ? undefined : viewAtPoint(sheet, views.faces, at)?.id
       let id = ''
+      // LATER-75: a click on a model face attaches the balloon to it; anywhere else it stays anchored to the sheet
+      const hit = pickAt(at)
+      const revision = views?.revision
+      const face = typeof hit === 'string' ? undefined : resolution.facts(hit.faceId)
+      if (typeof hit !== 'string' && face !== undefined && revision !== undefined) {
+        const labelAt: Pt = [at[0] + 10, at[1] - 10]
+        commit((current, now) => {
+          const ref = makeFaceReference(nextDrawingItemId(current, 'ref'), current, revision, face)
+          const made = addAnchoredBalloon(current, { viewId: hit.view.id, reference: ref, anchorSheetMm: leaderEnd(hit.view, face, labelAt), labelSheetMm: labelAt }, now)
+          id = made.id
+          return made.doc
+        })
+        setSelected(id)
+        setNotice(null)
+        return
+      }
       commit((current, now) => {
         const made = addBalloon(current, { anchorSheetMm: at, labelSheetMm: [at[0] + 10, at[1] - 10], ...(viewId !== undefined ? { viewId } : {}) }, now)
         id = made.id
@@ -690,6 +756,38 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
       setNotice(t('annotate.detailMade', { label, numerator: '2', denominator: '1' }))
       return
     }
+    if (tool === 'callout') {
+      const hit = pickAt(at)
+      if (typeof hit === 'string') { setNotice(hit); return }
+      const f = resolution.facts(hit.faceId)
+      const measured = measureFaces('diameter', [f])
+      const revision = views?.revision
+      if (!measured.ok || f === undefined) { setNotice(t('annotate.problemNotAHole')); return }
+      if (revision === undefined || views === undefined) return
+      const featureId = holeFeatureIdOfFace(hit.faceId)
+      const recipe = featureId === undefined || session === undefined ? undefined : (() => { const node = session.dag.getNode(featureId); return node?.kind === 'feature' ? readHoleRecipe(node.payload as Record<string, unknown>) : undefined })()
+      // A hole already called out in this view is selected, not called out again: a second click would stack identical text.
+      const already = doc.annotations.find((a) => a.kind === 'dimension' && a.hole !== undefined && a.viewId === hit.view.id && resolution.statuses.get(a.id)?.faces?.[0]?.id === f.id)
+      if (already !== undefined) { setNotice(t('annotate.calloutExists')); setSelected(already.id); return }
+      const lines = holeCalloutLines(recipe, measured.value, unit, sheet.precision)
+      const label = defaultCalloutLabel(hit.view, f, viewBounds(hit.view, views.faces), { minX: sheet.marginsMm + 2, maxX: sheet.sizeMm[0] - sheet.marginsMm - 2, minY: sheet.marginsMm + 2, maxY: sheet.sizeMm[1] - sheet.marginsMm - DRAWING_TITLE_BAND_MM - 2, textWidthMm: calloutTextWidthMm(lines), lineCount: lines.length, taken: doc.annotations.flatMap((a) => {
+        if (a.kind !== 'dimension' || a.hole === undefined || a.labelSheetMm === undefined) return []
+        const v = sheet.views.find((x) => x.id === a.viewId)
+        const face = resolution.statuses.get(a.id)?.faces?.[0]
+        if (v === undefined || face === undefined) return []
+        return [calloutTextRect(a.labelSheetMm, modelToSheet(v, face.centroid), resolution.callouts.get(a.id)?.lines ?? a.hole.lastGoodText ?? [])]
+      }) })
+      let id = ''
+      commit((current, now) => {
+        const ref = makeFaceReference(nextDrawingItemId(current, 'ref'), current, revision, f)
+        const made = addHoleCallout(current, { viewId: hit.view.id, references: [ref], labelSheetMm: label, value: measured.value, revision, lines, ...(featureId !== undefined ? { featureId } : {}) }, now)
+        id = made.id
+        return made.doc
+      })
+      setNotice(null)
+      setSelected(id)
+      return
+    }
     // A dimension tool.
     const hit = pickAt(at)
     if (typeof hit === 'string') { setNotice(hit); return }
@@ -699,7 +797,7 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
     const faces = next.map((p) => resolution.facts(p.faceId))
     const measured = measureFaces(tool, faces)
     if (!measured.ok) { setPicks([]); setNotice(problemText(measured.problem, tool)); return }
-    const graphic = dimensionGraphic(tool, hit.view, faces as FaceFacts[], defaultDimensionLabel(tool, hit.view, faces as FaceFacts[]))
+    const graphic = dimensionGraphic(tool, hit.view, faces as FaceFacts[], defaultDimensionLabel(tool, hit.view, faces as FaceFacts[], existingLabelRects(doc)))
     if ('problem' in graphic) { setPicks([]); setNotice(problemText(graphic.problem, tool)); return }
     const revision = views?.revision
     if (revision === undefined) return
@@ -768,6 +866,7 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
     return formatDimensionText(dim.measurement, value, unit, places, dim.tolerance, dim.prefix, dim.suffix, table)
   }
   const dimLine = (dim: DrawingDimension, st: DimensionStatus | undefined): string => {
+    if (dim.hole !== undefined) return (resolution.callouts.get(dim.id)?.lines ?? dim.hole.lastGoodText ?? []).join(' / ')
     const text = dimText(dim, st)
     return [text.main, text.upper, text.lower].filter((s) => s !== undefined && s !== '').join(' ')
   }
@@ -776,6 +875,7 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
     ? (repair.pick === undefined ? t('annotate.hintRepair', { n: String(repair.index + 1) }) : t('annotate.hintRepairPicked'))
     : tool === null ? null
       : tool === 'balloon' ? t('annotate.hintBalloon')
+        : tool === 'callout' ? t('annotate.hintCallout')
         : tool === 'detail' ? t(detailClicks.length === 0 ? 'annotate.hintDetail1' : detailClicks.length === 1 ? 'annotate.hintDetail2' : 'annotate.hintDetail3')
           : facesNeeded(tool) === 1 ? t('annotate.hintRound')
             : t(picks.length === 0 ? 'annotate.hintPick1' : 'annotate.hintPick2')
@@ -790,11 +890,11 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
     <div className="drawing-editor" data-testid="drawing-editor" data-drawing-id={doc.id} data-model-item={modelItemId} role="region" aria-label={t('editor.label')}>
       <div className="drawing-editor-bar">
         <div className="drawing-editor-switch" role="group">
-          <button type="button" data-testid="drawing-switch-model" title={t('editor.backToModel')} onClick={() => setOpenDrawing(modelItemId, null)}>{t('editor.model')}</button>
+          <button type="button" data-testid="drawing-switch-model" data-tooltip={t('editor.backToModel')} onClick={() => setOpenDrawing(modelItemId, null)}>{t('editor.model')}</button>
           <button type="button" className="is-active" aria-pressed="true" data-testid="drawing-switch-drawing">{t('editor.drawing')}</button>
         </div>
         <nav className="drawing-editor-crumbs" data-testid="drawing-breadcrumb">
-          <button type="button" className="drawing-editor-link" title={t('editor.breadcrumbTip')} onClick={() => setOpenDrawing(modelItemId, null)}>{partLabel}</button>
+          <button type="button" className="drawing-editor-link" data-tooltip={t('editor.breadcrumbTip')} onClick={() => setOpenDrawing(modelItemId, null)}>{partLabel}</button>
           <span aria-hidden="true">{' > '}</span>
           <span className="drawing-editor-name">{doc.name}</span>
         </nav>
@@ -813,27 +913,32 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
           </label>
         )}
       </div>
-      <div className="drawing-editor-tools" role="toolbar" aria-label={t('annotate.toolbar')}>
-        {(Object.keys(TOOL_TEXT) as Tool[]).map((k) => (
-          <button
-            key={k}
-            type="button"
-            className={tool === k ? 'is-active' : undefined}
-            aria-pressed={tool === k}
-            data-testid={`drawing-tool-${k}`}
-            title={t(TOOL_TEXT[k][1])}
-            onClick={() => chooseTool(k)}
-          >
-            {t(TOOL_TEXT[k][0])}
-          </button>
-        ))}
-        <span className="drawing-editor-tools-gap" />
-        <button type="button" data-testid="drawing-export-pdf" disabled={sheet === undefined} title={t('export.pdfTip')} onClick={() => { void exportSheet('pdf') }}>{t('export.pdf')}</button>
-        <button type="button" data-testid="drawing-export-dxf" disabled={sheet === undefined} title={t('export.dxfTip')} onClick={() => { void exportSheet('dxf') }}>{t('export.dxf')}</button>
-        {hasLogo && <button type="button" data-testid="drawing-export-dxf-logo" disabled={sheet === undefined} title={t('export.dxfLogoTip')} onClick={() => { void exportSheet('dxf-logo') }}>{t('export.dxfLogo')}</button>}
-        <button type="button" data-testid="drawing-undo" disabled={history.past.length === 0} title={t('annotate.undoTip')} onClick={undo}>{t('annotate.undo')}</button>
-        <button type="button" data-testid="drawing-redo" disabled={history.future.length === 0} title={t('annotate.redoTip')} onClick={redo}>{t('annotate.redo')}</button>
-      </div>
+      {/* Owner ruling 11-04 5:44 PM CT: "Keep the ribbon, remove the sheet bar". In the New UI the Drawing
+          mode ribbon (ui2/model-modes) carries every one of these tools through drawingEditorPort,
+          so the sheet has no second toolbar; the classic window keeps its bar until old-UI slice 3. */}
+      {!newUi && (
+        <div className="drawing-editor-tools" role="toolbar" aria-label={t('annotate.toolbar')}>
+          {(Object.keys(TOOL_TEXT) as Tool[]).map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={tool === k ? 'is-active' : undefined}
+              aria-pressed={tool === k}
+              data-testid={`drawing-tool-${k}`}
+              data-tooltip={t(TOOL_TEXT[k][1])}
+              onClick={() => chooseTool(k)}
+            >
+              {t(TOOL_TEXT[k][0])}
+            </button>
+          ))}
+          <span className="drawing-editor-tools-gap" />
+          <button type="button" data-testid="drawing-export-pdf" disabled={sheet === undefined} data-tooltip={t('export.pdfTip')} onClick={() => { void exportSheet('pdf') }}>{t('export.pdf')}</button>
+          <button type="button" data-testid="drawing-export-dxf" disabled={sheet === undefined} data-tooltip={t('export.dxfTip')} onClick={() => { void exportSheet('dxf') }}>{t('export.dxf')}</button>
+          {hasLogo && <button type="button" data-testid="drawing-export-dxf-logo" disabled={sheet === undefined} data-tooltip={t('export.dxfLogoTip')} onClick={() => { void exportSheet('dxf-logo') }}>{t('export.dxfLogo')}</button>}
+          <button type="button" data-testid="drawing-undo" disabled={history.past.length === 0} data-tooltip={t('annotate.undoTip')} onClick={undo}>{t('annotate.undo')}</button>
+          <button type="button" data-testid="drawing-redo" disabled={history.future.length === 0} data-tooltip={t('annotate.redoTip')} onClick={redo}>{t('annotate.redo')}</button>
+        </div>
+      )}
       <div className="drawing-editor-status" data-testid="drawing-status" data-state={state} role="status">
         {sentence !== null
           ? <>{sentence} {views === undefined ? t('editor.noViewsYet') : t('editor.lastKnown')}</>
@@ -844,11 +949,13 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
                 : <>{t('editor.current')}. {t('editor.approximate')}</>}
       </div>
       {(hint !== null || notice !== null) && (
+        <div className="drawing-editor-hintslot">
         <div className="drawing-editor-hint" data-testid="drawing-hint" role="status">
           {notice !== null ? <span className="drawing-editor-notice" data-testid="drawing-notice">{notice}</span> : hint}
           {(tool !== null || repair !== null) && (
             <button type="button" className="drawing-editor-link" data-testid="drawing-tool-cancel" onClick={cancelAll}>{t('annotate.stop')}</button>
           )}
+        </div>
         </div>
       )}
       <div className="drawing-editor-body">
@@ -909,8 +1016,12 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
                 const off = dragOffset('dimension', dim.id)
                 const base = dim.labelSheetMm ?? view.sheetOriginMm
                 const label: Pt = [base[0] + off[0], base[1] + off[1]]
-                const graphic = st?.state === 'current' && st.faces !== undefined ? dimensionGraphic(dim.measurement, view, st.faces, label) : null
-                const text = dimText(dim, st)
+                const graphic = st?.state === 'current' && st.faces !== undefined ? (dim.hole !== undefined ? calloutGraphic(view, st.faces[0], label) : dimensionGraphic(dim.measurement, view, st.faces, label)) : null
+                const holeLines = dim.hole === undefined ? undefined : (resolution.callouts.get(dim.id)?.lines ?? dim.hole.lastGoodText ?? [])
+                const text = holeLines !== undefined ? { main: holeLines[0] ?? '?', upper: undefined, lower: undefined } : dimText(dim, st)
+                // a callout's text runs away from the hole, from the end of its leader
+                const side = dim.hole !== undefined && graphic !== null && !('problem' in graphic) && graphic.arrows[0] !== undefined ? calloutTextSide(label, graphic.arrows[0].tip) : undefined
+                const textX = side === undefined ? label[0] : label[0] + (side === 'start' ? CALLOUT_TEXT_GAP_MM : -CALLOUT_TEXT_GAP_MM)
                 return (
                   <g
                     key={dim.id}
@@ -929,9 +1040,9 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
                     <text
                       className="drawing-dim-text"
                       data-testid={`drawing-dim-label-${dim.id}`}
-                      x={label[0]}
+                      x={textX}
                       y={label[1] - 0.8}
-                      textAnchor="middle"
+                      textAnchor={side ?? 'middle'}
                       onPointerDown={(e) => startDrag(e, 'dimension', dim.id, base)}
                       onClick={(e) => { if (tool === null && repair === null) { e.stopPropagation(); setSelected(dim.id) } }}
                     >
@@ -939,6 +1050,7 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
                       {text.main}
                       {text.upper !== undefined && <tspan className="drawing-dim-tol" dx={0.8} dy={-1.3}>{text.upper}</tspan>}
                       {text.lower !== undefined && <tspan className="drawing-dim-tol" dx={-(text.upper?.length ?? 0) * 1.2} dy={2.6}>{text.lower}</tspan>}
+                      {holeLines?.slice(1).map((l, i) => <tspan key={i} x={textX} dy={CALLOUT_LINE_MM} data-testid={`drawing-dim-line-${dim.id}-${i + 1}`}>{l}</tspan>)}
                     </text>
                   </g>
                 )
@@ -949,13 +1061,16 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
                 const base = a.labelSheetMm ?? [a.anchorSheetMm[0] + 10, a.anchorSheetMm[1] - 10]
                 const c: Pt = [base[0] + off[0], base[1] + off[1]]
                 const r = 3.5
-                const dir: Pt = [a.anchorSheetMm[0] - c[0], a.anchorSheetMm[1] - c[1]]
+                const an = resolution.anchors.get(a.id)
+                const end = shownAnchor(a, an)
+                const broken = an !== undefined && an.state !== 'current'
+                const dir: Pt = [end[0] - c[0], end[1] - c[1]]
                 const len = Math.hypot(dir[0], dir[1]) || 1
                 const edge: Pt = [c[0] + (dir[0] / len) * r, c[1] + (dir[1] / len) * r]
                 return (
-                  <g key={a.id} className={`drawing-balloon${selected === a.id ? ' is-selected' : ''}`} data-testid={`drawing-balloon-${a.id}`} data-number={a.number}>
-                    {len > r && <line x1={edge[0]} y1={edge[1]} x2={a.anchorSheetMm[0]} y2={a.anchorSheetMm[1]} />}
-                    <circle className="drawing-balloon-dot" cx={a.anchorSheetMm[0]} cy={a.anchorSheetMm[1]} r={0.5} />
+                  <g key={a.id} className={`drawing-balloon${broken ? ' is-broken' : ''}${selected === a.id ? ' is-selected' : ''}`} data-testid={`drawing-balloon-${a.id}`} data-number={a.number} data-state={an?.state ?? 'sheet'} data-anchor={`${end[0].toFixed(2)},${end[1].toFixed(2)}`}>
+                    {len > r && <line x1={edge[0]} y1={edge[1]} x2={end[0]} y2={end[1]} />}
+                    <circle className="drawing-balloon-dot" cx={end[0]} cy={end[1]} r={0.5} />
                     <circle
                       className="drawing-balloon-ring"
                       cx={c[0]}
@@ -965,6 +1080,7 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
                       onClick={(e) => { if (tool === null && repair === null) { e.stopPropagation(); setSelected(a.id) } }}
                     />
                     <text className="drawing-balloon-text" x={c[0]} y={c[1] + 1.1} textAnchor="middle">{a.number}</text>
+                    {broken && <text className="drawing-balloon-flag" x={c[0] + r + 0.8} y={c[1] - r + 1} data-testid={`drawing-balloon-flag-${a.id}`}><title>{t('annotate.balloonStale')}</title>{'!'}</text>}
                   </g>
                 )
               })}
@@ -1061,14 +1177,14 @@ function DrawingSheetEditor({ modelItemId, bodies, getClient, getBodyHandle, sou
               <button
                 type="button"
                 data-testid="drawing-detail-delete"
-                title={t('annotate.detailDeleteTip', { count: doc.annotations.filter((a) => (a.kind === 'dimension' || a.kind === 'balloon') && a.viewId === selectedDetail.id).length })}
+                data-tooltip={t('annotate.detailDeleteTip', { count: doc.annotations.filter((a) => (a.kind === 'dimension' || a.kind === 'balloon') && a.viewId === selectedDetail.id).length })}
                 onClick={() => { commit((current, now) => removeDetailView(current, selectedDetail.id, now)); setSelected(null) }}
               >
                 {t('annotate.delete')}
               </button>
             </section>
           )}
-          {sheet !== undefined && <TemplatePanel doc={doc} sheet={sheet} partName={partLabel} commit={commit} />}
+          {sheet !== undefined && <TemplatePanel doc={doc} sheet={sheet} partName={partLabel} box={views?.box ?? null} commit={commit} />}
         </aside>
       </div>
     </div>
@@ -1177,18 +1293,42 @@ function TitleBlock({ doc, sheet, partName }: { doc: DrawingDocument; sheet: Dra
 // ---------------------------------------------------------------------------
 
 /** A text field that commits once, on blur or Enter (one Undo step per change, not per key). */
-function CommitInput({ value, onCommit, testId, type = 'text', placeholder }: { value: string; onCommit(v: string): void; testId: string; type?: 'text' | 'number'; placeholder?: string }) {
+function CommitInput({ value, onCommit, testId, type = 'text', placeholder, canonical }: { value: string; onCommit(v: string): void; testId: string; type?: 'text' | 'number'; placeholder?: string; canonical?(v: number): number }) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
+  const pending = useRef(false)
+  const commit = async () => {
+    if (draft === value || pending.current) return
+    if (type !== 'number') { onCommit(draft); return }
+    const { text, parameter } = splitNumberEntry(draft)
+    const normalized = normalizeEntryScalar(text).trim()
+    const number = normalized === '' ? NaN : Number(normalized)
+    if (!Number.isFinite(number)) return
+    if (parameter !== undefined) {
+      pending.current = true
+      try {
+        const refusal = await commitEntryParameter({ ok: true, value: canonical?.(number) ?? number, parameter })
+        if (refusal !== null) {
+          useCamStore.getState().addConsoleEvent({ severity: 'error', source: 'input', message: refusal })
+          return
+        }
+      } catch (error) {
+        useCamStore.getState().addConsoleEvent({ severity: 'error', source: 'input', message: String(error) })
+        return
+      } finally { pending.current = false }
+    }
+    onCommit(String(number))
+  }
   return (
     <input
       data-testid={testId}
-      type={type}
+      type="text"
+      inputMode={type === 'number' ? 'decimal' : undefined}
       step={type === 'number' ? 'any' : undefined}
       value={draft}
       placeholder={placeholder}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => { if (draft !== value) onCommit(draft) }}
+      onBlur={() => { void commit() }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
     />
   )
@@ -1228,7 +1368,7 @@ function DimensionPanel({ doc, dim, sheet, status, text, commit, onRepair, onDel
   const refCount = dim.referenceIds.length
   return (
     <section className="drawing-panel-section" data-testid="drawing-dim-panel" data-dimension={dim.id}>
-      <h3>{t(`annotate.kind_${dim.measurement}` as 'annotate.kind_linear')}</h3>
+      <h3>{dim.hole !== undefined ? t('annotate.kind_callout') : t(`annotate.kind_${dim.measurement}` as 'annotate.kind_linear')}</h3>
       <div className="drawing-panel-value" data-testid="drawing-dim-value">{text}</div>
       <div className={`drawing-panel-status is-${status?.state ?? 'updating'}`} data-testid="drawing-dim-status" data-state={status?.state ?? 'updating'}>
         {t(sentenceKey)}
@@ -1236,7 +1376,7 @@ function DimensionPanel({ doc, dim, sheet, status, text, commit, onRepair, onDel
           <> {t('annotate.lastGood', { value: `${toDisplay(dim.lastGood.value).toFixed(dim.precision ?? sheet.precision)} ${unitWord}` })}</>
         )}
       </div>
-      <label className="drawing-panel-field">
+      {dim.hole === undefined && <label className="drawing-panel-field">
         {t('annotate.tolerance')}
         <select data-testid="drawing-tol-kind" value={tol.kind} onChange={(e) => changeKind(e.target.value as DrawingToleranceIntent['kind'])}>
           <option value="none">{t('annotate.tolNone')}</option>
@@ -1245,24 +1385,24 @@ function DimensionPanel({ doc, dim, sheet, status, text, commit, onRepair, onDel
           <option value="limits">{t('annotate.tolLimits')}</option>
           <option value="reference">{t('annotate.tolReference')}</option>
         </select>
-      </label>
+      </label>}
       {tol.kind === 'bilateral' && (
         <div className="drawing-panel-row">
           <label className="drawing-panel-field">{t('annotate.tolUpper', { unit: unitWord })}
-            <CommitInput testId="drawing-tol-upper" type="number" value={String(Number(toDisplay(tol.upper).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, upper: fromDisplay(n) }) }} />
+            <CommitInput testId="drawing-tol-upper" type="number" canonical={fromDisplay} value={String(Number(toDisplay(tol.upper).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, upper: fromDisplay(n) }) }} />
           </label>
           <label className="drawing-panel-field">{t('annotate.tolLower', { unit: unitWord })}
-            <CommitInput testId="drawing-tol-lower" type="number" value={String(Number(toDisplay(tol.lower).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, lower: fromDisplay(n) }) }} />
+            <CommitInput testId="drawing-tol-lower" type="number" canonical={fromDisplay} value={String(Number(toDisplay(tol.lower).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, lower: fromDisplay(n) }) }} />
           </label>
         </div>
       )}
       {tol.kind === 'limits' && (
         <div className="drawing-panel-row">
           <label className="drawing-panel-field">{t('annotate.limitUpper', { unit: unitWord })}
-            <CommitInput testId="drawing-tol-upper" type="number" value={String(Number(toDisplay(tol.upper).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, upper: fromDisplay(n) }) }} />
+            <CommitInput testId="drawing-tol-upper" type="number" canonical={fromDisplay} value={String(Number(toDisplay(tol.upper).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, upper: fromDisplay(n) }) }} />
           </label>
           <label className="drawing-panel-field">{t('annotate.limitLower', { unit: unitWord })}
-            <CommitInput testId="drawing-tol-lower" type="number" value={String(Number(toDisplay(tol.lower).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, lower: fromDisplay(n) }) }} />
+            <CommitInput testId="drawing-tol-lower" type="number" canonical={fromDisplay} value={String(Number(toDisplay(tol.lower).toFixed(6)))} onCommit={(v) => { const n = num(v); if (n !== null) setTol({ ...tol, lower: fromDisplay(n) }) }} />
           </label>
         </div>
       )}
@@ -1289,7 +1429,7 @@ function DimensionPanel({ doc, dim, sheet, status, text, commit, onRepair, onDel
       </label>
       <div className="drawing-panel-row">
         {Array.from({ length: refCount }, (_, i) => (
-          <button key={i} type="button" data-testid={`drawing-repair-${i}`} title={t('annotate.repairTip')} onClick={() => onRepair(i)}>
+          <button key={i} type="button" data-testid={`drawing-repair-${i}`} data-tooltip={t('annotate.repairTip')} onClick={() => onRepair(i)}>
             {refCount === 1 ? t('annotate.repairOne') : t('annotate.repairEnd', { n: String(i + 1) })}
           </button>
         ))}
@@ -1365,7 +1505,7 @@ function RepairBox({ doc, repair, status, facts, unit, precision, revision, onCa
   )
 }
 
-function TemplatePanel({ doc, sheet, partName, commit }: { doc: DrawingDocument; sheet: DrawingSheet; partName: string; commit: Commit }) {
+function TemplatePanel({ doc, sheet, partName, box, commit }: { doc: DrawingDocument; sheet: DrawingSheet; partName: string; box: DrawingSourceBox | null; commit: Commit }) {
   const t = useText('technical-drawings')
   const template = effectiveTemplate(doc.template)
   const values = titleBlockValues(doc, partName)
@@ -1441,6 +1581,40 @@ function TemplatePanel({ doc, sheet, partName, commit }: { doc: DrawingDocument;
           </select>
         </label>
       </div>
+      <SheetScaleField sheet={sheet} box={box} commit={commit} />
     </section>
+  )
+}
+
+/**
+ * P10-14: the scale the standard views print at. Empty = the largest standard
+ * scale that fits (shown as the placeholder); a typed ratio such as 1:3 is kept
+ * when the sheet size changes. Detail views keep their magnification of it.
+ */
+function SheetScaleField({ sheet, box, commit }: { sheet: DrawingSheet; box: DrawingSourceBox | null; commit: Commit }) {
+  const t = useText('technical-drawings')
+  const auto = fitDrawingScale(sheet.views.filter((v) => v.detail === undefined), box, sheet.sizeMm)
+  const shown = sheet.scale ?? sheet.views.find((v) => v.detail === undefined)?.scale ?? auto
+  const fits = drawingScaleFits(sheet.views, box, sheet.sizeMm, shown)
+  const [bad, setBad] = useState(false)
+  return (
+    <label className="drawing-panel-field" data-testid="drawing-scale-field">
+      <span>
+        {t('template.scale')}
+        {!fits && <span className="drawing-scale-warn" data-testid="drawing-scale-overflow" role="img" aria-label={t('template.scaleOverflow')} data-tooltip={t('template.scaleOverflow')}>{' \u26A0'}</span>}
+        {bad && <span className="drawing-scale-warn" data-testid="drawing-scale-unread" role="img" aria-label={t('template.scaleUnread')} data-tooltip={t('template.scaleUnread')}>{' \u26A0'}</span>}
+      </span>
+      <CommitInput
+        testId="drawing-scale"
+        value={sheet.scale === undefined ? '' : formatDrawingScale(sheet.scale)}
+        placeholder={t('template.scaleAuto', { scale: formatDrawingScale(auto) })}
+        onCommit={(text) => {
+          if (text.trim() === '') { setBad(false); commit((current, now) => setDrawingScale(current, sheet.id, null, box, now)); return }
+          const scale = parseDrawingScale(text)
+          setBad(scale === null)
+          if (scale !== null) commit((current, now) => setDrawingScale(current, sheet.id, scale, box, now))
+        }}
+      />
+    </label>
   )
 }

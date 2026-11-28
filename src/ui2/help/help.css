@@ -1,0 +1,10 @@
+/* M3 Help (H2): What's this? The pointer is a help cursor, the control under it is outlined, and
+   a chip names its Help section. Nothing here takes a press (the layer listens on the window). */
+body[data-whats-this="on"], body[data-whats-this="on"] * { cursor: help !important; }
+.ui2-whatsthis-outline { position: fixed; z-index: 10000; pointer-events: none; border: 2px solid var(--acc); border-radius: 4px;
+  left: calc(var(--wt-x) - 2px); top: calc(var(--wt-y) - 2px); width: calc(var(--wt-w) + 4px); height: calc(var(--wt-h) + 4px); }
+.ui2-whatsthis-chip { position: fixed; z-index: 10001; pointer-events: none; max-width: 32ch; padding: 2px 8px; border-radius: 4px; background: var(--acc); color: var(--on-acc); font-size: var(--f-cap); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  left: var(--wt-x); top: calc(var(--wt-y) + var(--wt-h) + 6px); }
+.ui2-whatsthis-hint { position: fixed; z-index: 10001; pointer-events: none; bottom: 56px; left: 50%; transform: translateX(-50%); padding: 4px 12px; border-radius: 4px; background: var(--acc); color: var(--on-acc); font-size: var(--f-cap); }
+/* the controls' own tooltips step aside: the chip says what a click opens */
+body[data-whats-this="on"] [role="tooltip"] { display: none; }

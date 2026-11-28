@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // WO-1579: a clamp inside a clearing region is cleared around like an island.
 //
 // Pocket and Adaptive Clearing take the workholding's footprint out of the region

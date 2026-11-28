@@ -114,8 +114,6 @@ function makeOperation(id: string, toolId: string, geometrySelections: string[])
       rampLength: 5,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'direct',
     },
     params: { depth: 1 },
     toolpathMoves: MOVES,
@@ -226,14 +224,16 @@ function operationById(id: string): Operation {
 beforeEach(() => installProject(readyProject()))
 
 describe('WO-1372: tool edits and model-item deletes stale dependent operations', () => {
-  it('BUG-506: updateTool destales the operation on the edited cutter, leaves an unrelated tool\'s operation ready', () => {
+  // Spec L3: the later Face reads the earlier cutter through stock history,
+  // even though its own cutter is different and it has no recorded rest use.
+  it('BUG-506: updateTool outdates both the edited cutter and later stock consumers', () => {
     expect(operationById('op-tool').status).toBe('ready')
     expect(operationById('op-other-tool').status).toBe('ready')
 
     useCamStore.getState().updateTool(TOOL.id, { diameter: 12 })
 
     expect(operationById('op-tool').status).not.toBe('ready')
-    expect(operationById('op-other-tool').status).toBe('ready')
+    expect(operationById('op-other-tool').status).toBe('outdated')
   })
 
   it('BUG-506: removeTool destales the operation that resolved the deleted cutter', () => {
@@ -242,7 +242,7 @@ describe('WO-1372: tool edits and model-item deletes stale dependent operations'
     useCamStore.getState().removeTool(TOOL.id)
 
     expect(operationById('op-tool').status).not.toBe('ready')
-    expect(operationById('op-other-tool').status).toBe('ready')
+    expect(operationById('op-other-tool').status).toBe('outdated')
   })
 
   it('BUG-479: removeModelItem destales the Contour built on the deleted item', () => {

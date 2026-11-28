@@ -1,6 +1,7 @@
 import { useText } from '../../../../i18n'
 import { useEffect, useRef } from 'react'
 import type { SketcherOverlaySurface, SketcherOverlaysPort } from './port'
+import { posedSurface } from './port'
 
 // WYSIWYG in-canvas text entry (Operator: "wysiwyg typing in the workspace would
 // be best"; then: "having a text box floating, and the real text appearing next
@@ -98,7 +99,7 @@ export function SketchTextInput({ port }: Props) {
     let raf = 0
     const tick = () => {
       raf = requestAnimationFrame(tick)
-      const vp = port.getSurface()
+      const vp = posedSurface(port)
       const root = rootRef.current
       const input = inputRef.current
       if (!vp || !root || !input) return

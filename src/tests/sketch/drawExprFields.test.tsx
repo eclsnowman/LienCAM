@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Sketch } from '../../lib/sketch/types'
 import type { SketcherOverlaysPort } from '../../lib/sketch/sketcher'
+import { readWorkbenchSplitSource } from '../model3d/workbenchSplitSource'
 
 let SketchConfirmOverlay: typeof import('../../lib/sketch/sketcher/overlays/SketchConfirmOverlay').SketchConfirmOverlay
 let sketcherToolStore: typeof import('../../lib/sketch/sketcher').sketcherToolStore
@@ -27,7 +28,7 @@ afterEach(() => {
 const repoRoot = join(__dirname, '../../..')
 
 const blankSketch: Sketch = {
-  id: 's', layerId: 'l', entities: [], constraints: [], dimensions: [],
+  id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities: [], constraints: [], dimensions: [],
   solveStatus: null,
 }
 
@@ -315,8 +316,8 @@ describe('SketchConfirmOverlay count field equation support', () => {
 describe('Sketcher parity: both hosts mount the same shared SketchConfirmOverlay', () => {
   it('CAM Viewport and Part-studio SolidsWorkbenchPage both render <SketcherOverlays>, which unconditionally includes <SketchConfirmOverlay>', () => {
     const camViewport = readFileSync(join(repoRoot, 'src/components/viewport/Viewport.tsx'), 'utf8')
-    const workbenchPage = readFileSync(join(repoRoot, 'src/components/model3d/SolidsWorkbenchPage.tsx'), 'utf8')
-    const overlaysShell = readFileSync(join(repoRoot, 'src/lib/sketch/sketcher/overlays/SketcherOverlays.tsx'), 'utf8')
+    const workbenchPage = readWorkbenchSplitSource(repoRoot) // WO-3300: the page's split files
+    const overlaysShell = readFileSync(join(repoRoot, 'src/components/sketcher/overlays/SketcherOverlays.tsx'), 'utf8')
 
     expect(camViewport).toMatch(/<SketcherOverlays\s+port=\{camOverlaysPort\}/)
     expect(workbenchPage).toMatch(/<SketcherOverlays\s+port=\{workbenchOverlaysPort\}/)

@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '../../..')
 const part = path.join(root, 'examples/06-knob-handwheel/knob-handwheel.camproject')
 const project = JSON.parse(readFileSync(part, 'utf8'))
 
-// WO-3331 (Eric 10-31 "if the test is the problem, kill the test"): the browser Generate-all + simulate
+// WO-3331 (owner ruling 10-31: if the test is the problem, kill the test): the browser Generate-all + simulate
 // case was removed. It read the saved snapshot (still "ready" from the shipped file) as Generate all
 // finished, simulated while generation was still running, and then waited 15 min for an end it never
 // re-requested - a driver race, not a product hang. tools/examples/verify-knob-finish.mjs stays for manual use.

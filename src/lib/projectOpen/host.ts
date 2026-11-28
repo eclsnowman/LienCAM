@@ -5,7 +5,8 @@ export interface RecentProject {
   thumbnail?: string
   missing?: boolean
 }
-export interface ProjectFile { path: string; text: string }
+/** readOnly: the operator chose "Open read-only" when another window held it (WO-3371). */
+export interface ProjectFile { path: string; text: string; readOnly?: boolean }
 export interface ProjectHost {
   openProjectFile: (path?: string) => Promise<ProjectFile | null>
   recentProjects: () => Promise<RecentProject[]>

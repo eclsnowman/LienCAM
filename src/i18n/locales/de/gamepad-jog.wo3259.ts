@@ -45,7 +45,7 @@ const words: Translation<'gamepad-jog.wo3259'> = {
   stateArmed: 'scharf',
   stateActive: 'verfährt',
   stateAway: 'pausiert - Steuerung nicht in Benutzung',
-  stateStale: 'pausiert - das Gamepad meldet sich nicht mehr',
+  stateStale: 'gestoppt - Seite zwischen Gamepad-Abfragen pausiert; alle Tasten loslassen',
   stateInvalid: 'pausiert - das Gamepad lieferte einen ungültigen Wert',
   stateNotEligible: 'Verfahren ist gerade nicht möglich',
   stateStopped: 'gestoppt - alle Tasten loslassen',

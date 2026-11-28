@@ -16,17 +16,26 @@
  * every downstream feature (CAM, edit-as-model, offline recovery) work on it
  * for free.
  *
- * WHAT IT REFUSES: only a file the kernel cannot read at all, and only by name
- * (LIENCAM.md rule 11). IGES is NOT a solid format - a real file may hold an
- * MSBO solid, a sewn shell, a pile of trimmed surfaces, or bare wireframe
- * curves. Surfaces and wireframe are imported, not refused; what they are is
- * reported in `label` so the operator is told plainly what he got instead of
- * being shown surfaces dressed up as a solid. There is no silent retry as
- * STEP and no "re-export your file from your CAD" remedy.
+ * WHAT IT REFUSES: only a file that is not all there (LIENCAM.md rule 11).
+ * IGES is NOT a solid format - a real file may hold an MSBO solid, a sewn
+ * shell, a pile of trimmed surfaces, or bare wireframe curves. Surfaces and
+ * wireframe are imported, not refused; what they are is reported in `label` so
+ * the operator is told plainly what he got instead of being shown surfaces
+ * dressed up as a solid. There is no silent retry as STEP.
+ *
+ * WO-3400 (A-09): a file cut off partway through (no Terminate record) is
+ * refused BEFORE the kernel is asked, and a file the kernel throws on or reads
+ * nothing from gets the same plain reason - never the kernel's raw
+ * KERNEL_OP_FAILED code. Those are the only cases where the import route adds
+ * "re-export it from the program that made it": the missing bytes were never
+ * in the file, so no reader can supply them.
  */
 
 import type { GeomClient } from '../../geom'
 import type { Diag, IgesContent } from '../../geom/geom-service'
+import { textFor } from '../../i18n'
+
+const igesText = textFor('iges-import.wo3400')
 
 type ServiceFactory = () => GeomClient | Promise<GeomClient>
 
@@ -79,6 +88,33 @@ export function describeIgesContent(content: IgesContent): string {
   return 'no geometry'
 }
 
+/** WO-3400: the one refusal, with the plain reason as its message and the
+ *  kernel's own diagnostic (if any) kept in `detail` for whoever debugs it.
+ *  importGeometryFile recognises it by `name`. */
+export class IgesUnreadableError extends Error {
+  readonly detail: string | undefined
+  constructor(reason: string, detail?: string) {
+    super(reason)
+    this.name = 'IgesUnreadableError'
+    this.detail = detail
+  }
+}
+
+/** WO-3400: does the file end with its Terminate record? Every fixed-format
+ *  IGES file ends with one 80-column T record that counts the S, G, D and P
+ *  records before it, e.g.
+ *    S      1G      4D    140P     75 ...                      T0000001
+ *  A file cut off partway through has none. Trailing blank lines, CR/LF and
+ *  the NUL / Ctrl-Z padding some old writers append are ignored. */
+export function igesEndSectionPresent(bytes: ArrayBuffer): boolean {
+  const tail = new TextDecoder('latin1').decode(bytes.slice(Math.max(0, bytes.byteLength - 1024)))
+  // Every padding character is a control or space (NUL, Ctrl-Z, CR, LF, tab).
+  let end = tail.length
+  while (end > 0 && tail.charCodeAt(end - 1) <= 0x20) end--
+  const trimmed = tail.slice(0, end)
+  return /S[ \d]{7}G[ \d]{7}D[ \d]{7}P[ \d]{7}[ \d]*T[ \d]{7}$/.test(trimmed)
+}
+
 /** The first error/warning diagnostic's message, or undefined when the read was
  *  clean. Diagnostics are structured codes; this formats one for the operator. */
 function failureMessage(diagnostics: Diag[]): string | undefined {
@@ -94,8 +130,9 @@ function failureMessage(diagnostics: Diag[]): string | undefined {
  * Read an IGES file on the geometry kernel and return it as STEP bytes plus an
  * honest description of what was in it.
  *
- * Throws (with a named, operator-readable reason) only when the kernel cannot
- * produce geometry from the file at all. Every other outcome - surfaces,
+ * Throws IgesUnreadableError (with a plain, operator-readable reason) only when
+ * the file stops before its end section or the kernel cannot produce geometry
+ * from it at all. Every other outcome - surfaces,
  * wireframe, a multi-solid assembly - returns successfully and is described in
  * `label`.
  *
@@ -109,6 +146,9 @@ export async function importIGES(
   importId: string,
   makeService?: ServiceFactory,
 ): Promise<IgesImportResult> {
+  // Checked before any kernel work: a truncated file must not be half-read.
+  if (!igesEndSectionPresent(bytes)) throw new IgesUnreadableError(igesText('endMissing'))
+
   let service: GeomClient | undefined
 
   const attempt = async (): Promise<IgesImportResult> => {
@@ -121,10 +161,10 @@ export async function importIGES(
     const { bodies, diagnostics, content } = await svc.importIges(bytes, importId)
     const failure = failureMessage(diagnostics)
     if (bodies.length === 0) {
-      // The one genuine refusal: the reader produced nothing usable. Name the
-      // kernel's own reason rather than blaming the operator's file or telling
-      // him to re-post it.
-      throw new Error(failure ?? 'the geometry kernel read no shapes from this IGES file')
+      // The one genuine refusal: the reader produced nothing usable. A kernel
+      // throw and an empty read get the same plain reason; the kernel's code
+      // stays in `detail`, never in front of the operator.
+      throw new IgesUnreadableError(igesText('noShapes'), failure)
     }
 
     try {

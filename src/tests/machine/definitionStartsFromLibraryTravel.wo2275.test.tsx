@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AXIS_NAMES, createDefaultControllerDefinition, machineTravel, type MachineConfig } from '../../types'
+import { AXIS_NAMES, createDefaultControllerDefinition, machineControllerDefinition, machineTravel, type MachineConfig } from '../../types'
 import { makeMachine } from '../post/helpers'
 
 const mem = new Map<string, string>()
@@ -53,7 +53,7 @@ describe('WO-2275 Define starts from Machine Library travel', () => {
     fireEvent.click(screen.getByTestId('machine-def-tab-machine'))
     // Define is only an edit: neither persistent carrier nor the live board
     // receives a definition until the existing Save/Apply gestures run.
-    expect(useCamStore.getState().machineLibrary[0].controllerDefinition).toBeUndefined()
+    expect(machineControllerDefinition(useCamStore.getState().machineLibrary[0])).toBeUndefined()
     expect(useCamStore.getState().project.machine.controllerDefinition).toBeUndefined()
     expect(useCamStore.getState().control.appliedMachine).toBeNull()
     expect(useMachineControl.getState().consoleLines).toEqual([])
@@ -73,9 +73,10 @@ describe('WO-2275 Define starts from Machine Library travel', () => {
     const machine = useCamStore.getState().machineLibrary[0]
     expect(machineTravel(machine)).toEqual({ x: 610, y: 450, z: 120 })
     const defaults = createDefaultControllerDefinition(AXIS_NAMES)
-    expect(machine.controllerDefinition?.homing).toEqual(defaults.homing)
-    expect(machine.controllerDefinition?.io).toEqual(defaults.io)
-    expect(machine.controllerDefinition?.axes.map((axis) => ({ ...axis, softLimitMin: 0, softLimitMax: 0 })))
+    // Owner 11-24: firmware-owned GRBL zero is projected, never stored twice.
+    expect(machineControllerDefinition(machine)?.homing).toEqual(defaults.homing)
+    expect(machineControllerDefinition(machine)?.io).toEqual(defaults.io)
+    expect(machineControllerDefinition(machine)?.axes.map((axis) => ({ ...axis, softLimitMin: 0, softLimitMax: 0 })))
       .toEqual(defaults.axes)
     fireEvent.click(screen.getByTestId('machine-def-tab-overview'))
     expect(screen.getByTestId('machine-def-overview-card-machine').textContent)
@@ -86,7 +87,7 @@ describe('WO-2275 Define starts from Machine Library travel', () => {
     define({ travel: { x: 0, y: 0, z: 0 } })
     for (const axis of ['X', 'Y', 'Z']) expect(limits(axis)).toEqual([0, 0])
     fireEvent.click(screen.getByTestId('machine-def-panel-save'))
-    expect(useCamStore.getState().machineLibrary[0].controllerDefinition)
+    expect(machineControllerDefinition(useCamStore.getState().machineLibrary[0]))
       .toEqual(createDefaultControllerDefinition(AXIS_NAMES))
   })
 

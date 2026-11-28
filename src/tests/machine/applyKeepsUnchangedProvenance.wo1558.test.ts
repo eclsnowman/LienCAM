@@ -241,7 +241,8 @@ describe('WO-1558 an apply stamps a new source only on the values it changes', (
     // Apply 1, 2026-09-11 20:10 - Operator edits X acceleration. This is the
     // apply that establishes X's provenance.
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-09-11T20:10:00-05:00'))
+    // Daytime Central stamps so the date reads the same in any US or UTC host time zone.
+    vi.setSystemTime(new Date('2026-09-11T10:10:00-05:00'))
     setNumber('X acceleration (units per second squared)', 1000)
     await pressApply()
     const firstFrame = lastApplyProvenance()
@@ -257,7 +258,7 @@ describe('WO-1558 an apply stamps a new source only on the values it changes', (
     // Apply 2, 2026-09-14 19:37 - the machine seat presses Apply again with
     // NOTHING edited. THE DEFECT: this used to re-stamp X with today's date
     // even though its number never moved.
-    vi.setSystemTime(new Date('2026-09-14T19:37:17-05:00'))
+    vi.setSystemTime(new Date('2026-09-14T09:37:17-05:00'))
     await pressApply()
     const secondFrame = lastApplyProvenance()
     expect(secondFrame['axes.X.acceleration']).toEqual(firstFrame['axes.X.acceleration'])
@@ -293,7 +294,7 @@ describe('WO-1558 an apply stamps a new source only on the values it changes', (
 
     // Apply 1, 2026-09-11 20:10 - X acceleration set to 1000, stamped 9/11.
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-09-11T20:10:00-05:00'))
+    vi.setSystemTime(new Date('2026-09-11T10:10:00-05:00'))
     setNumber('X acceleration (units per second squared)', 1000)
     await pressApply()
     const firstFrame = lastApplyProvenance()
@@ -312,7 +313,7 @@ describe('WO-1558 an apply stamps a new source only on the values it changes', (
     // Apply 3, 2026-09-14 - X set to 1000 again. This is a NEW edit (500 ->
     // 1000, not a no-op), so it must get TODAY's stamp, not the stale 9/11
     // one restated from before the revert.
-    vi.setSystemTime(new Date('2026-09-14T19:37:17-05:00'))
+    vi.setSystemTime(new Date('2026-09-14T09:37:17-05:00'))
     setNumber('X acceleration (units per second squared)', 1000)
     await pressApply()
     const thirdFrame = lastApplyProvenance()
@@ -328,12 +329,17 @@ describe('WO-1558 an apply stamps a new source only on the values it changes', (
   // 1000, Z soft limit minimum 0. A no-change Apply against it must not move
   // any of the five; changing only X must move only X's.
   it('WO-1657: a no-change Apply against the recorded 2026-09-17 cache keeps all five stamps', async () => {
-    seedLibraryAndProject(shopRouter())
+    const machine = shopRouter()
+    // Owner 2026-11-20: shrink soft limits only after travel fits inside them.
+    // The imported Z minimum is -0.1; this fixture applies a soft minimum of 0.
+    machine.controllerDefinition!.axes = machine.controllerDefinition!.axes.map(axis => axis.axis === 'Z'
+      ? { ...axis, travelMin: 0, travelMax: axis.softLimitMax } : axis)
+    seedLibraryAndProject(machine)
     await connectBridge()
     render(createElement(MachineDefinitionPanel))
 
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-09-14T19:37:17-05:00'))
+    vi.setSystemTime(new Date('2026-09-14T09:37:17-05:00'))
     setNumber('X acceleration (units per second squared)', 1000)
     setNumber('Y acceleration (units per second squared)', 1000)
     setNumber('Z acceleration (units per second squared)', 1000)
@@ -349,7 +355,7 @@ describe('WO-1558 an apply stamps a new source only on the values it changes', (
     }
 
     // The no-change Apply, at the board's own moment: 2026-09-17, 6:53:53 PM.
-    vi.setSystemTime(new Date('2026-09-17T18:53:53-05:00'))
+    vi.setSystemTime(new Date('2026-09-17T08:53:53-05:00'))
     await pressApply()
     const noChange = lastApplyProvenance()
     for (const key of [

@@ -5,15 +5,15 @@ import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { typedMock } from '../support/typedMock'
 
-vi.mock('../../components/machine/ProgramPreview', () =>
+vi.mock('../../components/machine/ProgramPreview', async () =>
   typedMock<typeof import('../../components/machine/ProgramPreview')>({
-    ProgramPreview: () => createElement('div', { 'data-testid': 'program-preview-stub' }),
+    ProgramPreview: (await import('../support/ProgramPreviewSlots')).ProgramPreviewSlots,
   }))
 
 import { MachineActionsModal } from '../../components/machine/MachineActionsModal'
 import { ProgramPanel } from '../../components/machine/ProgramPanel'
 import { SpindlePanel } from '../../components/machine/SpindlePanel'
-import { PostProcessModal } from '../../components/modals/PostProcessModal'
+import { PostProcessModal } from '../support/newUiSurfaces'
 import { CONTROLLER_NEUTRAL_STOP_LINES } from '../../lib/machine/machineActions'
 import {
   resolveDeclaredController,
@@ -231,11 +231,12 @@ describe('WO-1024 machine action boundaries', () => {
     )
   })
 
-  it('keeps an operator-typed pendant override usable without a default controller', async () => {
+  it.each(['cw', 'ccw'] as const)('keeps an operator-typed pendant %s override usable without a default controller', async direction => {
+    const action = direction === 'cw' ? 'spindleCw' : 'spindleCcw'
     const machineId = useCamStore.getState().project.machine?.id ?? 'default'
     useMachineActions.setState({
       byMachine: {
-        [machineId]: { overrides: { spindleCw: ['M42'] }, custom: [], parks: [] },
+        [machineId]: { overrides: { [action]: ['M42'] }, custom: [], parks: [] },
       },
     })
     const runMachineAction = vi
@@ -243,14 +244,14 @@ describe('WO-1024 machine action boundaries', () => {
       .mockReturnValue({ ok: true, sent: 1 })
 
     const outcome = await executePendantMachineCommand(
-      { kind: 'spindle', direction: 'cw' },
+      { kind: 'spindle', direction },
       { clientId: 'phone-wo1024', emit: vi.fn() },
     )
 
     expect(outcome).toEqual({ ok: true })
     expect(runMachineAction).toHaveBeenCalledWith(
       ['M42'],
-      { action: 'spindleCw' },
+      { action },
     )
   })
 
@@ -328,8 +329,9 @@ describe('WO-1024 post boundaries', () => {
     // WO-1653: loading a setup now stages a recompute (stageOperationsForEmission)
     // before this resolver check runs, so the refusal is no longer synchronous
     // with the click.
+    // The current ProgramPanel keeps the detailed refusal in the console.
     await waitFor(() => expect(screen.getByTestId('control-load-error').textContent).toBe(
-      UNDECLARED_CONTROLLER_REASON,
+      'Load refused - see the console.',
     ))
     expect(useMachineControl.getState().consoleLines.at(-1)?.text).toBe(
       UNDECLARED_CONTROLLER_REASON,

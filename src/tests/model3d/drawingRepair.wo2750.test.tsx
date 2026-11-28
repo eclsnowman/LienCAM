@@ -50,6 +50,9 @@ import type { SolidsWorkbenchHooks } from '../../components/model3d'
 import { mintRectangleSketch } from './mintRectangleSketch'
 import { modelToSheet } from '../../lib/drawing/annotations'
 import type { DrawingDimension, DrawingDocument, DrawingView } from '../../lib/drawing/document'
+// M5 (New UI is the default): the New UI has no sheet toolbar. Its Drawing ribbon drives tools,
+// export and undo through the open editor's session (drawingEditorPort), the route used here.
+import { drawingEditorPort } from '../../components/model3d/drawing/drawingModePort'
 
 afterEach(cleanup)
 
@@ -202,10 +205,10 @@ async function dimState(dimId: string, state: string): Promise<void> {
 /** Linear between the bottom (Z 0) and top (Z depth) faces, picked in the front view. */
 async function addHeightDimension(id: string, depth: number): Promise<string> {
   const before = new Set(dims(id).map((d) => d.id))
-  fireEvent.click(screen.getByTestId('drawing-tool-linear'))
+  act(() => { drawingEditorPort.get()!.chooseTool('linear') })
   pickModel(id, 'view-front', [30, 0, 0])
   pickModel(id, 'view-front', [30, 0, depth])
-  fireEvent.click(screen.getByTestId('drawing-tool-linear'))
+  act(() => { drawingEditorPort.get()!.chooseTool('linear') })
   const made = dims(id).find((d) => !before.has(d.id))
   expect(made, screen.queryByTestId('drawing-notice')?.textContent ?? 'no dimension made').toBeDefined()
   return made!.id
@@ -214,9 +217,9 @@ async function addHeightDimension(id: string, depth: number): Promise<string> {
 /** Diameter of the hole at X `x`, picked on its wall seen end-on in the top view. */
 async function addHoleDiameter(id: string, x: number): Promise<string> {
   const before = new Set(dims(id).map((d) => d.id))
-  fireEvent.click(screen.getByTestId('drawing-tool-diameter'))
+  act(() => { drawingEditorPort.get()!.chooseTool('diameter') })
   pickModel(id, 'view-top', [x + 4, 20, 50])
-  fireEvent.click(screen.getByTestId('drawing-tool-diameter'))
+  act(() => { drawingEditorPort.get()!.chooseTool('diameter') })
   const made = dims(id).find((d) => !before.has(d.id))
   expect(made, screen.queryByTestId('drawing-notice')?.textContent ?? 'no dimension made').toBeDefined()
   return made!.id
@@ -336,12 +339,12 @@ describe('WO-3006 drawing dimensions through the Model page (WO-2750 section 8)'
     expect(faceOf(id, height, 0)).toBe('F1:XTR:SK1:capStart')
 
     // The drawing's Undo restores the old face and its missing state; Redo the repair.
-    fireEvent.click(screen.getByTestId('drawing-undo'))
+    act(() => { drawingEditorPort.get()!.undo() })
     await dimState(holeB, 'missing')
     expect(faceOf(id, holeB)).toBe('F3:HOL:i0:wall')
     expect(dims(id).find((d) => d.id === holeB)!.repairs ?? []).toHaveLength(0)
     expect(dims(id).find((d) => d.id === holeB)!.lastGood?.value).toBeCloseTo(8, 3)
-    fireEvent.click(screen.getByTestId('drawing-redo'))
+    act(() => { drawingEditorPort.get()!.redo() })
     await dimState(holeB, 'current')
     expect(faceOf(id, holeB)).toBe('F2:HOL:i0:wall')
   }, 300_000)
@@ -353,7 +356,7 @@ describe('WO-3006 drawing dimensions through the Model page (WO-2750 section 8)'
     const createdAt = drawing(id).createdAt
 
     // A round detail of the front view's bottom-left corner, 2:1.
-    fireEvent.click(screen.getByTestId('drawing-tool-detail'))
+    act(() => { drawingEditorPort.get()!.chooseTool('detail') })
     const front = view(id, 'view-front')
     const centre = modelToSheet(front, [5, 0, 5])
     clickSheet(id, centre)
@@ -371,10 +374,10 @@ describe('WO-3006 drawing dimensions through the Model page (WO-2750 section 8)'
     const height = await addHeightDimension(id, 100)
     await dimState(height, 'current')
     // In the detail, dimension the hole floor (Z 12) to the bottom (Z 0) near X 15.
-    fireEvent.click(screen.getByTestId('drawing-tool-linear'))
+    act(() => { drawingEditorPort.get()!.chooseTool('linear') })
     pickModel(id, detail.id, [5, 0, 0])
     pickModel(id, detail.id, [13, 0, 12])
-    fireEvent.click(screen.getByTestId('drawing-tool-linear'))
+    act(() => { drawingEditorPort.get()!.chooseTool('linear') })
     const inDetail = dims(id).find((d) => d.viewId === detail.id)
     expect(inDetail, screen.queryByTestId('drawing-notice')?.textContent ?? '').toBeDefined()
     await dimState(inDetail!.id, 'current')
@@ -395,10 +398,10 @@ describe('WO-3006 drawing dimensions through the Model page (WO-2750 section 8)'
     expect(Number(dimEl(height).getAttribute('data-value'))).toBeCloseTo(100, 6)
 
     // Two manual balloons, numbered 1 and 2; the second renumbered to 5.
-    fireEvent.click(screen.getByTestId('drawing-tool-balloon'))
+    act(() => { drawingEditorPort.get()!.chooseTool('balloon') })
     clickSheet(id, modelToSheet(front, [60, 0, 50]))
     clickSheet(id, modelToSheet(view(id, 'view-top'), [15, 20, 100]))
-    fireEvent.click(screen.getByTestId('drawing-tool-balloon'))
+    act(() => { drawingEditorPort.get()!.chooseTool('balloon') })
     const balloons = () => drawing(id).annotations.filter((a) => a.kind === 'balloon')
     expect(balloons().map((b) => (b.kind === 'balloon' ? b.number : 0))).toEqual([1, 2])
     typeInto('drawing-balloon-number', '5')
@@ -499,10 +502,10 @@ describe('WO-3006 drawing dimensions through the Model page (WO-2750 section 8)'
     const id = await createAndOpenDrawing()
     // Linear between the two hole floors (Z 12 and Z 20), seen edge-on in the front view.
     const before = new Set(dims(id).map((d) => d.id))
-    fireEvent.click(screen.getByTestId('drawing-tool-linear'))
+    act(() => { drawingEditorPort.get()!.chooseTool('linear') })
     pickModel(id, 'view-front', [15, 0, 12])
     pickModel(id, 'view-front', [45, 0, 20])
-    fireEvent.click(screen.getByTestId('drawing-tool-linear'))
+    act(() => { drawingEditorPort.get()!.chooseTool('linear') })
     const made = dims(id).find((d) => !before.has(d.id))
     expect(made, screen.queryByTestId('drawing-notice')?.textContent ?? 'no dimension made').toBeDefined()
     const floors = made!.id
@@ -542,10 +545,10 @@ describe('WO-3006 drawing dimensions through the Model page (WO-2750 section 8)'
     expect(dims(id).find((d) => d.id === floors)!.repairs).toHaveLength(2)
 
     // Drawing Undo takes the repairs back one end at a time.
-    fireEvent.click(screen.getByTestId('drawing-undo'))
+    act(() => { drawingEditorPort.get()!.undo() })
     expect(faceOf(id, floors, 1)).toMatch(/^F3:/)
     expect(faceOf(id, floors, 0)).toBe('F1:XTR:SK1:capStart')
-    fireEvent.click(screen.getByTestId('drawing-undo'))
+    act(() => { drawingEditorPort.get()!.undo() })
     expect(faceOf(id, floors, 0)).toMatch(/^F2:/)
   }, 300_000)
 
@@ -557,7 +560,7 @@ describe('WO-3006 drawing dimensions through the Model page (WO-2750 section 8)'
     const front = view(id, 'view-front')
     const k = (s: { numerator: number; denominator: number }) => s.numerator / s.denominator
     const centre = modelToSheet(front, [15, 0, 0])
-    fireEvent.click(screen.getByTestId('drawing-tool-detail'))
+    act(() => { drawingEditorPort.get()!.chooseTool('detail') })
     clickSheet(id, centre)
     clickSheet(id, [centre[0] + 0.5, centre[1]])
     clickSheet(id, [140, 98])

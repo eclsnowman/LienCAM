@@ -170,7 +170,7 @@ describe('WO-990 a machine WITH home switches, connected and unhomed', () => {
   it('makes HOME the obvious next action, and names the control by its real label', () => {
     render(<ControlTransportBar />)
     expect(chip()!.textContent).toMatch(/home first/i)
-    expect(chip()!.getAttribute('title')).toContain('Home All')
+    expect(chip()!.getAttribute('data-tooltip')).toContain('Home All')
     expect(chip()!.getAttribute('data-datum-mode')).toBe('needs-home')
   })
 
@@ -195,7 +195,7 @@ describe('WO-990 a machine that cannot home never gets sent to HOME', () => {
     render(<ControlTransportBar />)
     expect(chip()!.getAttribute('data-datum-mode')).toBe('work-coordinates')
     expect(chip()!.textContent).toMatch(/work coordinates/i)
-    expect(chip()!.getAttribute('title')).toMatch(/work coordinate system/i)
+    expect(chip()!.getAttribute('data-tooltip')).toMatch(/work coordinate system/i)
   })
 
   it('says nothing about homing - visible text, tooltip and classes all clean', () => {
@@ -203,7 +203,7 @@ describe('WO-990 a machine that cannot home never gets sent to HOME', () => {
     freshlyConnected(false)
     render(<ControlTransportBar />)
     const el = chip()!
-    expect(`${el.textContent} ${el.getAttribute('title')} ${el.className}`).not.toMatch(/home/i)
+    expect(`${el.textContent} ${el.getAttribute('data-tooltip')} ${el.className}`).not.toMatch(/home/i)
   })
 
   it('honours the WO-301 noHomingSwitches declaration too - the other way a machine says it', () => {

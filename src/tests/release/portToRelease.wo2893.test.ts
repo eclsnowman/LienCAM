@@ -1,42 +1,11 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { describe, expect, it } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 const moduleUrl = (path: string) => new URL(`../../../${path}`, import.meta.url).href
-const { landingFixture } = await import(moduleUrl('src/tests/evidence/WO-2893/landing-fixture.mjs'))
-// Keep all six Windows assertions visible as platform skips on Linux.
-const hosts = ['powershell.exe', 'pwsh.exe']
-
-describe.skipIf(process.platform !== 'win32')('WO-2893 landing refuses before mutation', () => {
-  it.each(hosts)('refuses a missing git-store junction before any git command on %s', host => {
-    const result = landingFixture(host, 'missing-junction')
-    expect(result.status, JSON.stringify(result)).toBe(1)
-    expect(result.commands).not.toContain('git ')
-    expect(result.commands).not.toContain('npm')
-  })
-  it.each(hosts)('refuses scan hits before landing commit, tests, build or main merge on %s', host => {
-    const result = landingFixture(host, 'scan-red')
-    expect(result.status, JSON.stringify(result)).toBe(1)
-    expect(result.commands).toContain('--scan-changed main HEAD')
-    expect(result.commands).not.toContain('git commit')
-    expect(result.commands).not.toContain('npx')
-    expect(result.commands).not.toContain('npm')
-    expect(result.commands).not.toContain('git merge --no-edit wo/')
-  })
-  it.each(hosts)('retains native stderr and successful landing with a clean scan on %s', host => {
-    const result = landingFixture(host, 'clean')
-    expect(result.status, JSON.stringify(result)).toBe(0)
-    expect(result.log).toContain('benign-native-diagnostic')
-    expect(result.log).toContain('release changed-file scan green')
-    expect(result.commands).toContain('git push origin main')
-    expect(result.commands.indexOf('--scan-changed')).toBeLessThan(result.commands.indexOf('git commit'))
-    const source = readFileSync(resolve('.planning/architect-scripts/hand-land.ps1'), 'utf8')
-    expect(source).toContain("$ErrorActionPreference = 'Continue'")
-    expect(source).toContain('main-busy.mjs')
-    expect(source).toContain('LIENCAM_HAND_LAND_TOKEN')
-  })
-})
+// P0-61: the six hand-land.ps1 landing cases went with the retired hand landing (the merge batch lands now).
 
 const git = (root: string, ...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const manifest = {
@@ -86,7 +55,7 @@ describe('WO-2893 manifest release plumbing', () => {
     const f = fixtureRepo()
     try {
       const port = await loadPort()
-      const index = readFileSync(join(f.root, '.git/index'))
+      const index = readFileSync(fixturePath(join(f.root, '.git/index')))
       const result = await port.portToRelease({ root: f.root, branch: 'release/fixture' }, { checkJunction: noJunction, protect: unlocked })
       expect(result.writes).toBe(true)
       expect(git(f.root, 'show', 'release/fixture:Example Projects/ready.lcam')).toBe('new example')
@@ -96,7 +65,7 @@ describe('WO-2893 manifest release plumbing', () => {
       expect(git(f.root, 'show', 'release/fixture:queue/private.md')).toBe('old queue')
       expect(git(f.root, 'ls-tree', '-r', 'release/fixture', '--', 'src/deleted.ts')).toBe('')
       expect(git(f.root, 'rev-parse', 'HEAD')).toBe(f.source)
-      expect(readFileSync(join(f.root, '.git/index'))).toEqual(index)
+      expect(readFileSync(fixturePath(join(f.root, '.git/index')))).toEqual(index)
       expect(git(f.root, 'status', '--porcelain')).toBe('')
       const again = await port.portToRelease({ root: f.root, branch: 'release/fixture' }, { checkJunction: noJunction, protect: unlocked })
       expect(again).toMatchObject({ writes: false, changed: [] })
@@ -112,7 +81,7 @@ describe('WO-2893 manifest release plumbing', () => {
       expect(result.changed).toContain('Example Projects/ready.lcam')
       expect(git(f.root, 'rev-parse', 'release/fixture')).toBe(f.base)
       expect(git(f.root, 'rev-parse', 'HEAD')).toBe(f.source)
-      expect(readFileSync(join(f.root, 'tools/release/manifest.json'), 'utf8')).toBe('{ broken uncommitted manifest')
+      expect(readFileSync(fixturePath(join(f.root, 'tools/release/manifest.json')), 'utf8')).toBe('{ broken uncommitted manifest')
     } finally { f.close() }
   })
   it('refuses selected drift and any candidate modification outside the manifest', async () => {
@@ -205,7 +174,8 @@ describe('WO-2893 actual Windows junction check', () => {
     try {
       expect(() => assertGitJunction(root, store)).toThrow()
       mkdirSync(link)
-      expect(() => assertGitJunction(root, store)).toThrow('must be a Junction')
+      // 10-25: a plain .git directory that is not the store is refused as a non-gitfile.
+      expect(() => assertGitJunction(root, store)).toThrow('must be a gitfile')
       rmdirSync(link)
       symlinkSync(other, link, 'junction')
       expect(() => assertGitJunction(root, store)).toThrow('wrong store')

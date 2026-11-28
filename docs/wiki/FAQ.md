@@ -6,7 +6,7 @@ Yes. It is free and open source, runs on your own computer, and needs no account
 
 ## Is it finished?
 
-No. It is in alpha: it works, and it has rough edges. See [Known limitations](Known-Limitations) for what is not proven.
+No. It is a beta: it works, and it still has rough edges. See [Known limitations](Known-Limitations) for what is not proven.
 
 ## Which machines does it run?
 
@@ -30,7 +30,7 @@ Builds exist but nobody has run them yet, and they are unsigned. See [Install on
 
 ## Do old project files keep working?
 
-Not promised before 1.0. Expect to re-save projects from one alpha to the next.
+Not promised before 1.0. Expect to re-save projects from one release to the next.
 
 ## Is the G-code safe to run?
 

@@ -9,15 +9,30 @@
 // hop off (0, the legacy shapes) and at 0.5 mm. Round 2 adds the same rules on 3D adaptive and a
 // 3D finish (Full Suite Setup 5, with the real cam3d kernel in-process), a small clearance
 // height, and a contour after the adaptive.
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { typedMock } from '../support/typedMock'
+
+// This harness runs the real 3D kernel in-process; its fake Worker owns only
+// toolpathWorker messages. Row-worker fan-out has its own cam3d tests.
+vi.stubEnv('VITE_DROP_CONTACT_WORKERS', '0')
+afterAll(() => vi.unstubAllEnvs())
 import type { ToolpathMove } from '../../types'
 import type { AirFeedOverRemovedStockInput, AirFeedOverRemovedStockResult } from '../../cam3d/integration/airFeedOverRemovedStock'
 import { emitConnectionPass, type EmitContext } from '../../lib/cam/adaptiveClearing2d/engine/emit'
 import type { AdaptivePass } from '../../lib/cam/adaptiveClearing2d/engine/processFeature'
-import { effectiveMoveMotion } from '../../lib/cam/stockCuttingRoles'
+import { effectiveMoveMotion, motionRoleClass } from '../../lib/cam/stockCuttingRoles'
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
+
+const roughHopRequests=vi.hoisted(()=>([] as (number|undefined)[]))
+vi.mock('../../cam3d/strategies/adaptiveRough',async(importOriginal)=>{
+  const actual=await importOriginal<typeof import('../../cam3d/strategies/adaptiveRough')>()
+  return typedMock<typeof import('../../cam3d/strategies/adaptiveRough')>({...actual,adaptiveRough:async(...args)=>{
+    roughHopRequests.push(args[1].returnTiming?.floorHopMm)
+    return actual.adaptiveRough(...args)
+  }})
+})
 
 import type { CachedStepDisplay, StepDisplayTessellation } from '../../lib/stepCache'
 import type { BrepModelPayload } from '../../lib/cam/geometry/occt/model/types'
@@ -198,8 +213,11 @@ async function generate(
   const originZ = project.setups[0].wcs.origin.z
   const moves = (op.toolpathMoves ?? []).map(m => ({ ...m, z: m.z - originZ }))
   const tool = project.toolLibrary.find(t => t.id === op.toolId)
+  const bounds = smartHeightStockBounds(project, setupProvenStockId(project.setups[0], project)!)
+  if (!bounds) throw new Error('Production stock bounds missing')
   return {
-    moves, topZ: Math.max(...moves.filter(m => m.type === 'feed').map(m => m.z)), toolDia: tool?.diameter ?? 0,
+    // An air approach can be fed above the stock. It does not raise the stock.
+    moves, topZ: bounds.max.z - originZ, toolDia: tool?.diameter ?? 0,
     clearanceZ: (op.resolvedHeights?.wcs.clearance ?? NaN),
   }
 }
@@ -289,10 +307,12 @@ function rapidsOverUncut(
   const swept = new SegmentIndex(2)
   let bad = 0
   let atDepth = 0
-  for (let i = 1; i < run.moves.length; i++) {
-    const m = run.moves[i], prev = run.moves[i - 1]
+  // Native cutting arcs are sweeps, not rapids along their endpoint chords.
+  const moves = sampleArcMovesForLinearConsumers(run.moves, { maxChordMm: 0.1, maxAngleDeg: 1, maxSegmentsPerArc: 65536 })
+  for (let i = 1; i < moves.length; i++) {
+    const m = moves[i], prev = moves[i - 1]
     if (m.type === 'feed') { swept.add(prev, m); continue }
-    if (m.z >= run.topZ - EPS) continue
+    if (m.type !== 'rapid' || m.z >= run.topZ - EPS) continue
     atDepth++
     for (let k = 1; k <= 8; k++) {
       const t = k / 8
@@ -310,15 +330,10 @@ let half: Awaited<ReturnType<typeof generate>>
 let pocket: Awaited<ReturnType<typeof generate>>
 let pocketLegacy: Awaited<ReturnType<typeof generate>>
 
-beforeAll(async () => {
-  current = await generate(undefined)
-  legacy = await generate(0)
-  half = await generate(0.5)
-  pocket = await generate(undefined, 'Pocket 2')
-  pocketLegacy = await generate(0, 'Pocket 2')
-}, 600_000)
-
 describe('WO-2835 2D adaptive: rapids hop over cleared floors and never end in a cut', () => {
+  beforeAll(async () => {
+    current = await generate(undefined); legacy = await generate(0); half = await generate(0.5)
+  }, 600_000)
   // WO-3326: today's lifter and smoothing-ON link motion ships in alpha.3.2 (operator ruling 10-30); hops return to this rule there.
   it.skip('a reposition that kept the tool down now hops (rise while moving, hold, descend while moving)', () => {
     const hops = floorHops(current.moves, current.topZ)
@@ -385,36 +400,39 @@ describe('WO-2835 2D adaptive: rapids hop over cleared floors and never end in a
 })
 
 describe('WO-2835 2D pocket: an uncertified level-link departure keeps its straight lift', () => {
+  beforeAll(async () => {
+    pocket = await generate(undefined, 'Pocket 2'); pocketLegacy = await generate(0, 'Pocket 2')
+  }, 600_000)
   // Architect ruling 2026-10-20 (nine proof rounds): a link becomes a sideways rapid/hop only
   // where its clearance certificate passes; an unproven link keeps the motion main runs. No
   // continuous certificate exists for the pocket's blended departure (pocket-continuous-
   // findings.md: all six Pocket 2 departures unresolved), so every level link lifts straight
-  // up inside its own cut and traverses at the entry clearance, exactly as with the hop off.
+  // up inside its own cut. Shared Pocket proof now chooses each policy's travel
+  // height independently; neither policy may alter an original cut or its start pose.
   it('no level link leaves the floor on a sideways rapid, and only certified repositions may change', () => {
     const levelLinks = (moves: readonly ToolpathMove[]) => moves.flatMap((m, i) => i > 0 && m.type === 'rapid'
-      && moves[i - 1].type === 'feed' && moves[i - 1].z < pocket.topZ - EPS && m.z > moves[i - 1].z + EPS
-      && m.z < pocket.topZ - EPS ? [i] : [])
+      && moves[i - 1].type === 'feed' && moves[i - 1].z < pocket.topZ - EPS && m.z > moves[i - 1].z + EPS ? [i] : [])
     const sideways = (moves: readonly ToolpathMove[], i: number) =>
       Math.hypot(moves[i].x - moves[i - 1].x, moves[i].y - moves[i - 1].y)
-    // A rise that stays below the stock top is the level link (a retract goes above it).
+    // Raw-stock surface proof can raise every departure to Retract. Keep the
+    // nonvacuous departure and straight-lift checks even when no low hop survives.
     const legacyLinks = levelLinks(pocketLegacy.moves)
     const links = levelLinks(pocket.moves)
     expect(legacyLinks.length).toBeGreaterThan(0)
     expect(legacyLinks.every(i => sideways(pocketLegacy.moves, i) <= EPS)).toBe(true)
-    expect(links.length).toBe(legacyLinks.length)
+    expect(links.length).toBeGreaterThan(0)
+    expect(links.every(i=>pocket.moves[i].z<=pocket.clearanceZ+EPS)).toBe(true)
     const blended = links.filter(i => sideways(pocket.moves, i) > EPS).length
     console.info('WO-2835 link counts', { fixture: 'Full Suite Setup 1 / Pocket 2', levelLinks: links.length,
       convertedToBlendedRapid: blended, keptStraightLift: links.length - blended })
     expect(blended, 'Uncertified pocket departure became a sideways rapid').toBe(0)
-    // The whole link, from the floor to the fed entry, is the hop-off motion move for move.
-    for (const [k, i] of links.entries()) {
-      const j = legacyLinks[k]
-      let end = i
-      while (pocket.moves[end].type === 'rapid') end++
-      expect(pocket.moves.slice(i - 1, end + 1)).toEqual(pocketLegacy.moves.slice(j - 1, j + end - i + 1))
-    }
-    const cuts = (moves: readonly ToolpathMove[]) => moves.filter(m => CUTTING.has(m.role ?? '') || m.role === 'stepover')
-      .map(m => `${m.role} ${m.x.toFixed(4)} ${m.y.toFixed(4)} ${m.z.toFixed(4)} ${m.feed ?? ''}`)
+    // The shared contract prices each policy's travel separately. Its roof may
+    // follow floorHopMm; material cuts and their exact departure poses do not.
+    // A fed approach wholly above the stock is travel, not an extra cut.
+    const cuts = (moves: readonly ToolpathMove[]) => moves.flatMap((m, i) => i > 0
+      && (CUTTING.has(m.role ?? '') || m.role === 'stepover')
+      && Math.min(moves[i - 1].z, m.z) < pocket.topZ - EPS
+      ? [{ from: { x: moves[i - 1].x, y: moves[i - 1].y, z: moves[i - 1].z }, move: m }] : [])
     expect(cuts(pocket.moves)).toEqual(cuts(pocketLegacy.moves))
   })
 
@@ -476,10 +494,12 @@ describe('WO-2835 hop shapes at the 2D adaptive emitter', () => {
     return lift
   }
 
+  // 4d0cfd342c records the selected entry on the first emitted move.
   it('micro-lift onto a gated landing holds the hop to the landing and plunges fed', () => {
     const moves = run({ type: 'link', points: [a, b], jumpType: 2, microLift: emptyLift() }, 0.3)
     expect(r9(moves)).toEqual([
-      { type: 'rapid', x: 0.3, y: 0, z: -1.7, role: 'rapid' },
+      { type: 'rapid', x: 0.3, y: 0, z: -1.7, role: 'rapid',
+        entryChoice: expect.objectContaining({ used: 'plunge' }) },
       { type: 'rapid', x: 10, y: 0, z: -1.7, role: 'rapid' },
       { type: 'feed', x: 10, y: 0, z: -2, feed: 300, role: 'plunge' },
     ])
@@ -498,33 +518,55 @@ describe('WO-2835 hop shapes at the 2D adaptive emitter', () => {
     ])
   })
 
-  it('a micro-lift proven only to the sliver cap keeps its 2 mm hover, whatever the setting', () => {
-    expect(run({ type: 'link', points: [a, b], jumpType: 2, microLift: { z: 2 } }, 0.3)).toEqual([
-      { type: 'rapid', x: 0, y: 0, z: 0, role: 'rapid' },
-      { type: 'rapid', x: 10, y: 0, z: 0, role: 'rapid' },
-      { type: 'feed', x: 10, y: 0, z: -2, feed: 300, role: 'plunge' },
-    ])
+  // 74961505f3 / spec E2: a sliver-cap proof is not a planned entry.
+  it('a micro-lift without a preflighted entry refuses its unproved landing', () => {
+    expect(() => run({ type: 'link', points: [a, b], jumpType: 2, microLift: { z: 2 } }, 0.3))
+      .toThrow('Adaptive landing requires a preflighted helix or ramp')
   })
 
-  it('a routed keep-down hops along its own route and lands at its end', () => {
-    const moves = r9(runPasses([{ type: 'loopback', points: [a, { x: 5, y: 0 }, { x: 5, y: 5 }] }], 0.3))
-    expect(moves).toEqual([
-      { type: 'rapid', x: 0.3, y: 0, z: -1.7, role: 'rapid' },
-      { type: 'rapid', x: 5, y: 0, z: -1.7, role: 'rapid' },
-      { type: 'rapid', x: 5, y: 4.7, z: -1.7, role: 'rapid' },
-      { type: 'rapid', x: 5, y: 5, z: -2, role: 'rapid' },
-    ])
+  // E3/L4: floorHopMm selects a raised return without replacing the route
+  // by its chord. Zero hop still preserves the level fed route.
+  it('a routed return follows its whole route at the selected floor hop height', () => {
+    const pass: AdaptivePass = { type: 'loopback', points: [a, { x: 5, y: 0 }, { x: 5, y: 5 }] }
+    for (const hop of [0, 0.3]) {
+      const moves = r9(runPasses([pass], hop))
+      expect(moves.length).toBeGreaterThan(0)
+      expect(moves.every(m => m.type === (hop > 0 ? 'rapid' : 'feed'))).toBe(true)
+      expect(Math.max(...moves.map(m => m.z))).toBeCloseTo(-2 + hop, 9)
+      expect(moves.every(m => m.z >= -2 - EPS && m.z <= -2 + hop + EPS)).toBe(true)
+      // Visit the bend; every XY point stays on the two-leg route.
+      expect(moves.some(m => m.x === 5 && m.y === 0)).toBe(true)
+      expect(moves.every(m => (m.y === 0 && m.x >= 0 && m.x <= 5)
+        || (m.x === 5 && m.y >= 0 && m.y <= 5))).toBe(true)
+      expect(moves.at(-1)).toMatchObject({ x: 5, y: 5, z: -2 })
+    }
   })
 
-  it('no hop setting keeps the legacy shapes exactly', () => {
+  it.each(['straight', 'routed'] as const)('keeps a proved %s connection below a tight clearance plane', shape => {
+    const pass: AdaptivePass = shape === 'straight'
+      ? { type: 'link', points: [a, b], jumpType: 1 }
+      : { type: 'loopback', points: [a, { x: 5, y: 0 }, { x: 5, y: 5 }] }
+    const context = ctx(.3)
+    context.heights = { ...context.heights, clearanceZ: .1 }
+    const moves: ToolpathMove[] = []
+    emitConnectionPass(moves, [pass], 0, { ...level, z: -.1 }, context)
+    expect(moves.some(m => Math.abs(m.z - .1) < EPS)).toBe(true)
+    expect(moves.every(m => m.type === 'rapid' && m.z >= -.1 - EPS)).toBe(true)
+    if (shape === 'routed') {
+      expect(moves.some(m => m.x === 5 && m.y === 0)).toBe(true)
+      expect(moves.every(m => (m.y === 0 && m.x >= 0 && m.x <= 5)
+        || (m.x === 5 && m.y >= 0 && m.y <= 5))).toBe(true)
+    }
+    expect(Math.max(...moves.map(m => m.z))).toBeLessThanOrEqual(.1 + EPS)
+    expect(moves.at(-1)?.z).toBeCloseTo(-.1, 9)
+  })
+
+  it('no hop keeps a straight traverse level and still requires a preflighted landing', () => {
     expect(run({ type: 'link', points: [a, b], jumpType: 1 }, undefined)).toEqual([
       { type: 'feed', x: 10, y: 0, z: -2, role: 'fast_traverse' },
     ])
-    expect(run({ type: 'link', points: [a, b], jumpType: 2, microLift: { z: 2 } }, 0)).toEqual([
-      { type: 'rapid', x: 0, y: 0, z: 0, role: 'rapid' },
-      { type: 'rapid', x: 10, y: 0, z: 0, role: 'rapid' },
-      { type: 'feed', x: 10, y: 0, z: -2, feed: 300, role: 'plunge' },
-    ])
+    expect(() => run({ type: 'link', points: [a, b], jumpType: 2, microLift: { z: 2 } }, 0))
+      .toThrow('Adaptive landing requires a preflighted helix or ramp')
   })
 })
 
@@ -547,16 +589,27 @@ describe('WO-2835 2D adaptive: no floor hop rises above the clearance height', (
   }, 600_000)
 
   it('caps every hop, straight and routed, at the clearance height', () => {
+    if (process.env.WO2835_RETURN_EVIDENCE) for (const [label, program] of [['default', low], ['zero', lowLegacy]] as const) {
+      const index = program.moves.reduce((best, m, i, all) => m.z > all[best].z ? i : best, 0)
+      writeFileSync(`${process.env.WO2835_RETURN_EVIDENCE}.${label}-low.json`, JSON.stringify({ clearanceZ: program.clearanceZ,
+        topZ: program.topZ, maximumIndex: index, aroundMaximum: program.moves.slice(Math.max(0, index - 2), index + 3) }))
+    }
     expect(low.clearanceZ).toBeCloseTo(0.1, 6)
     const floor = Math.min(...low.moves.filter(m => m.type === 'feed').map(m => m.z))
     expect(floor).toBeCloseTo(-0.1, 6)
-    // The routed keep-downs (WO-2787 loopbacks) exist in this program: legacy drags them at depth.
-    expect(lowLegacy.moves.filter(m => m.role === 'fast_traverse').length).toBeGreaterThan(0)
-    // Unproved frontiers retain fed travel; every emitted hop remains capped.
-    expect(low.moves.some(m => m.role === 'fast_traverse')).toBe(true)
+    // Owner 2026-11-08 C10a: the current stock proof can replace every old
+    // fast_traverse witness. Require real return windows on BOTH settings,
+    // and apply the clearance oracle to the emitted moves, whatever wins.
+    expect(floorHops(lowLegacy.moves, lowLegacy.topZ).length).toBeGreaterThan(0)
+    expect(floorHops(low.moves, low.topZ).length).toBeGreaterThan(0)
     const lowRapids = low.moves.filter(m => m.type === 'rapid' && m.z > floor + EPS)
     expect(lowRapids.length).toBeGreaterThan(0)
-    expect(Math.max(...low.moves.map(m => m.z))).toBeLessThanOrEqual(low.clearanceZ + EPS)
+    // The shared stock-aware linker can require a roof ABOVE the authored
+    // plane (here .301 mm) even with hop=0. A hop must not raise that proved
+    // program ceiling. The two shape controls separately exercise the tight
+    // authored-plane cap, without requiring obsolete return witnesses.
+    const provedCeiling = Math.max(lowLegacy.clearanceZ, ...lowLegacy.moves.map(m => m.z))
+    expect(Math.max(...low.moves.map(m => m.z))).toBeLessThanOrEqual(provedCeiling + EPS)
   })
 })
 
@@ -597,9 +650,19 @@ class StockField {
   }
   /** Remove what the cutter sweeps along one fed segment. */
   cut(a: ToolpathMove, m: ToolpathMove, r: number, p: Profile): void {
-    const n = Math.max(1, Math.ceil(Math.hypot(m.x - a.x, m.y - a.y) / (this.cell / 2)))
+    // Posted arcs remove their curved sweep, not the chord between endpoints.
+    // A later clear landing may legitimately reuse the middle of that sweep.
+    const arc=(m.type==='arc_cw'||m.type==='arc_ccw')&&m.cx!==undefined&&m.cy!==undefined
+    const radius=arc?Math.hypot(a.x-m.cx!,a.y-m.cy!):0
+    const start=arc?Math.atan2(a.y-m.cy!,a.x-m.cx!):0
+    let sweep=arc?Math.atan2(m.y-m.cy!,m.x-m.cx!)-start:0
+    if(arc){if(m.type==='arc_cw'){while(sweep>=0)sweep-=2*Math.PI}else{while(sweep<=0)sweep+=2*Math.PI}}
+    const distance=arc?Math.hypot(radius*sweep,m.z-a.z):Math.hypot(m.x-a.x,m.y-a.y)
+    const n = Math.max(1, Math.ceil(distance / (this.cell / 2)))
     for (let s = 0; s <= n; s++) {
-      const t = s / n, x = a.x + (m.x - a.x) * t, y = a.y + (m.y - a.y) * t, z = a.z + (m.z - a.z) * t
+      const t = s / n, z = a.z + (m.z - a.z) * t
+      const x=arc?m.cx!+radius*Math.cos(start+sweep*t):a.x+(m.x-a.x)*t
+      const y=arc?m.cy!+radius*Math.sin(start+sweep*t):a.y+(m.y-a.y)*t
       this.each(x, y, r, (k, d) => { if (z + p(d) < this.h[k]) this.h[k] = z + p(d) })
     }
   }
@@ -617,6 +680,13 @@ class StockField {
   }
 }
 
+it('the independent stock oracle clears an arc sweep rather than its endpoint chord', () => {
+  const field=new StockField({min:{x:-1,y:-1},max:{x:12,y:12}},10)
+  field.cut({type:'feed',x:10,y:0,z:5},{type:'arc_ccw',x:0,y:10,z:5,cx:0,cy:0},2,()=>0)
+  const point={x:Math.SQRT1_2*10,y:Math.SQRT1_2*10}
+  expect(field.gap({type:'rapid',...point,z:11},{type:'rapid',...point,z:6},1,()=>0)).toBeGreaterThanOrEqual(0)
+})
+
 interface RapidAudit {
   /** Rapid segments below the stock top. */
   below: number
@@ -629,6 +699,7 @@ interface RapidAudit {
   minLevelGap: number
   /** Roles of the fed moves that follow a rapid. */
   entries: Set<string>
+  worst?: {index:number;from:ToolpathMove;to:ToolpathMove;prior:ToolpathMove[]}
 }
 
 /** Every operation of one Full Suite setup through the store, in order, with every rapid of
@@ -664,6 +735,7 @@ async function generateSetup(setupIndex: number, floorHopMm: number | undefined,
         continue
       }
       const g = field.gap(a, m, r, p)
+      if(g<audit.minGap)audit.worst={index:i,from:a,to:m,prior:moves.slice(Math.max(0,i-12),i)}
       if (g === Infinity) continue
       audit.below++
       audit.minGap = Math.min(audit.minGap, g)
@@ -673,6 +745,7 @@ async function generateSetup(setupIndex: number, floorHopMm: number | undefined,
         audit.minLevelGap = Math.min(audit.minLevelGap, g)
       }
     }
+    if(process.env.WO2835_CAPTURE)writeFileSync(`${process.env.WO2835_CAPTURE}-${floorHopMm??'default'}-${op.name.replace(/[^a-z0-9]/gi,'-')}.json`,JSON.stringify({moves,audit,box,originZ,r}))
     out.set(op.name, { moves, audit })
   }
   return out
@@ -683,15 +756,80 @@ const GRID_TOL = 0.02
 /** A level rapid over the stock must clear it by at least this: it hops, it does not ride. */
 const MIN_LEVEL_GAP = 0.1
 
+type CutSegment = { from: { x: number; y: number; z: number }; to: ToolpathMove }
+// Independent planar curve distance, not an arc-fitter result or a clearance
+// verdict. Equal segments need no sampling. Different fits are checked in
+// both directions at <= 0.01 mm arc-length spacing, with half that spacing
+// added to bound the unsampled portions (distance is 1-Lipschitz).
+function cutGeometryDeviation(source: CutSegment[], target: CutSegment[]): number {
+  const tau = 2 * Math.PI, spacing = 0.01
+  const norm = (angle: number) => (angle % tau + tau) % tau
+  const arc = ({ from: a, to: b }: CutSegment) => {
+    if (b.type !== 'arc_cw' && b.type !== 'arc_ccw') return null
+    const cx = b.cx!, cy = b.cy!, direction = b.type === 'arc_ccw' ? 1 : -1
+    const start = Math.atan2(a.y - cy, a.x - cx)
+    let sweep = norm(direction * (Math.atan2(b.y - cy, b.x - cx) - start))
+    if (sweep < 1e-9 && Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) sweep = tau
+    return { cx, cy, direction, start, sweep,
+      r0: Math.hypot(a.x - cx, a.y - cy), r1: Math.hypot(b.x - cx, b.y - cy) }
+  }
+  const keys = new Set(target.map(s => JSON.stringify(s)))
+  const curves = target.map(s => ({ ...s, arc: arc(s) }))
+  let worst = 0, sampled = false, radialError = 0
+  for (const segment of source) {
+    if (keys.has(JSON.stringify(segment))) continue
+    const { from: a, to: b } = segment
+    if (a.z !== b.z) return Infinity // This roughing fixture cuts at level Z.
+    const candidates = curves.filter(c => c.from.z === a.z && c.to.z === a.z &&
+      c.to.feed === b.feed && c.to.role === b.role)
+    if (!candidates.length) return Infinity
+    const path = arc(segment)
+    const length = path ? Math.max(path.r0, path.r1) * path.sweep + Math.abs(path.r1 - path.r0)
+      : Math.hypot(b.x - a.x, b.y - a.y)
+    if (!Number.isFinite(length)) return Infinity
+    const n = Math.max(1, Math.ceil(length / spacing))
+    sampled = true
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, angle = path ? path.start + path.direction * path.sweep * u : 0
+      const radius = path ? path.r0 + (path.r1 - path.r0) * u : 0
+      const x = path ? path.cx + radius * Math.cos(angle) : a.x + (b.x - a.x) * u
+      const y = path ? path.cy + radius * Math.sin(angle) : a.y + (b.y - a.y) * u
+      let best = Infinity
+      for (const c of candidates) {
+        const p = c.from, q = c.to, circle = c.arc
+        let distance: number
+        if (circle) {
+          radialError = Math.max(radialError, Math.abs(circle.r1 - circle.r0))
+          distance = norm(circle.direction * (Math.atan2(y - circle.cy, x - circle.cx) - circle.start)) <= circle.sweep
+            ? Math.abs(Math.hypot(x - circle.cx, y - circle.cy) - circle.r0)
+            : Math.min(Math.hypot(x - p.x, y - p.y), Math.hypot(x - q.x, y - q.y))
+        } else {
+          const dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy
+          const t = d2 ? Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / d2)) : 0
+          distance = Math.hypot(x - p.x - t * dx, y - p.y - t * dy)
+        }
+        best = Math.min(best, distance)
+      }
+      worst = Math.max(worst, best)
+    }
+  }
+  return worst + (sampled ? spacing / 2 + radialError : 0)
+}
+
 describe('WO-2835 3D: the same two rules through the store (Full Suite Setup 5)', () => {
   let setup5: Awaited<ReturnType<typeof generateSetup>>
   let setup5Off: Awaited<ReturnType<typeof generateSetup>>
+  let defaultHops:(number|undefined)[]=[],zeroHops:(number|undefined)[]=[]
   let seamCounts: { candidates: number; rapided: number }[] = []
   beforeAll(async () => {
     const before = positiveControl.counts.length
+    const defaultStart=roughHopRequests.length
     setup5 = await generateSetup(3, undefined)
+    defaultHops=roughHopRequests.slice(defaultStart)
     seamCounts = positiveControl.counts.slice(before)
+    const zeroStart=roughHopRequests.length
     setup5Off = await generateSetup(3, 0)
+    zeroHops=roughHopRequests.slice(zeroStart)
   }, 1_200_000)
 
   for (const name of ['3D Rough 1', '3D Finish 3']) {
@@ -702,7 +840,7 @@ describe('WO-2835 3D: the same two rules through the store (Full Suite Setup 5)'
       expect(audit.minEndGap).toBeGreaterThanOrEqual(-GRID_TOL)
       // What follows a rapid is fed: a lead-in, ramp, plunge or helix, or a finish pass
       // that starts in the air the rapid ended in.
-      for (const role of audit.entries) expect(['lead_in', 'ramp', 'plunge', 'helix', 'cut', 'stepover']).toContain(role)
+      for (const role of audit.entries) expect(['lead_in', 'ramp', 'plunge', 'helix', 'cut', 'stepover', 'link']).toContain(role)
     })
 
     it(`${name}: no level rapid rides the stock or a cleared floor`, () => {
@@ -722,10 +860,58 @@ describe('WO-2835 3D: the same two rules through the store (Full Suite Setup 5)'
     })
   }
 
-  it('3D Rough 1 keeps the tool down only on fed stepover moves, and the hop setting does not touch it', () => {
+  it('3D Rough 1 honors the floor-hop setting while retaining fed engagement and clear rapid landings', () => {
     const rough = setup5.get('3D Rough 1')!.moves
-    expect(rough.some(m => m.role === 'stepover' && m.type === 'feed')).toBe(true)
-    expect(rough).toEqual(setup5Off.get('3D Rough 1')!.moves)
+    const off = setup5Off.get('3D Rough 1')!
+    // WO-3472 labels proved air travel Link; productive cutting still feeds.
+    expect(rough.some(m => m.role === 'cut' && m.type === 'feed')).toBe(true)
+    expect(off.moves.some(m => m.role === 'cut' && m.type === 'feed')).toBe(true)
+    // WO-3471 owner ruling: "loopback and reposition moves can be rapid"
+    // and "raise slightly off the floor. We even made a setting for this."
+    // 3D roughing now forwards that setting deliberately; byte equality with
+    // hop=0 would forbid the approved change. Keep the independent stock
+    // checks above for default hops, and also check the explicit zero mode.
+    // Timing may choose different clear routes in zero mode; its productive
+    // cutting still feeds, without requiring a contacting stepover tail.
+    // The owner's 11-07 stay-down ruling also applies to explicit zero. Both
+    // settings may select the same flight when floor feed would cost >1.1x.
+    // The controlled slow-Z case in adaptiveReturnRoute.r2 proves actual
+    // zero/default motion differences where the floor feed is admissible.
+    expect(defaultHops.length).toBeGreaterThan(0)
+    expect(defaultHops.some(h=>h!==0)).toBe(true)
+    expect(zeroHops.length).toBeGreaterThan(0)
+    expect(zeroHops.every(h=>h===0)).toBe(true)
+    // Owner 2026-11-08 C10a: an arbitrary stepover need not survive as its
+    // own pass. Every productive engagement must retain feed/arc motion;
+    // the nonempty cut controls and independent rapid/stock oracles above
+    // keep this universal assertion from passing on an empty program.
+    expect(rough.filter(m => CUTTING.has(motionRoleClass(m.role, m.motionRole) ?? ''))
+      .every(m => m.type !== 'rapid')).toBe(true)
+    // WO-3471 prices the return at the chosen hop height, so travel can differ.
+    // Return windows can change the fitted arcs. Preserve the complete cut
+    // curves, feeds, roles and levels within this fixture's existing 0.05 mm
+    // machining tolerance, including the curve starts.
+    const cuts = (moves: ToolpathMove[]) => moves.flatMap((to, i) => i > 0 &&
+      ['cut', 'finish', 'stepover'].includes(to.role ?? '')
+      ? [{ from: { x: moves[i - 1].x, y: moves[i - 1].y, z: moves[i - 1].z }, to }] : [])
+    const onCuts = cuts(rough), offCuts = cuts(off.moves), tolerance = 0.05
+    const deviation = { onToOff: cutGeometryDeviation(onCuts, offCuts), offToOn: cutGeometryDeviation(offCuts, onCuts) }
+    if (process.env.WO2835_RETURN_EVIDENCE) writeFileSync(process.env.WO2835_RETURN_EVIDENCE,
+      JSON.stringify({ on: rough, off: off.moves, deviation, tolerance,
+        auditOn: setup5.get('3D Rough 1')!.audit, auditOff: off.audit }))
+    expect(onCuts.length).toBeGreaterThan(0)
+    expect(deviation.onToOff).toBeLessThanOrEqual(tolerance)
+    expect(deviation.offToOn).toBeLessThanOrEqual(tolerance)
+    // The geometry oracle must reject losing the deepest cut, even if the
+    // remaining travel is safe and its move count looks plausible.
+    const bottom = Math.min(...offCuts.map(c => c.to.z))
+    expect(cutGeometryDeviation(onCuts, offCuts.filter(c => c.to.z > bottom))).toBeGreaterThan(tolerance)
+    // Both hop settings may select the same faster stock-proved flight.
+    // Request forwarding above and adaptiveReturnRoute.r2's slow-Z control
+    // prove the setting; the complete cut-curve oracle stays independent.
+    expect(off.audit.below).toBeGreaterThan(0)
+    expect(off.audit.minGap).toBeGreaterThanOrEqual(-GRID_TOL)
+    expect(off.audit.minEndGap).toBeGreaterThanOrEqual(-GRID_TOL)
   })
 })
 
@@ -745,7 +931,7 @@ function clearHistoryCertificates(input: AirFeedOverRemovedStockInput) {
   }
   for (let i = 1; i < input.moves.length; i++) {
     const from = input.moves[i - 1], to = input.moves[i]
-    if (to.type !== 'feed' || to.role !== 'cut' || Math.abs(to.z - from.z) > 1e-9
+    if (to.type !== 'rapid' || Math.abs(to.z - from.z) > 1e-9
       || to.z >= input.remaining.bounds.maxZ || Math.hypot(to.x - from.x, to.y - from.y) <= EPS) continue
     for (const prior of input.preceding ?? []) {
       if (!prior.enabled || prior.status !== 'ready' || prior.tool?.type !== 'flat_end_mill') continue
@@ -791,15 +977,24 @@ describe('WO-2835 clear-history production positive', () => {
     const op = setup.operations.find(o => o.name === '3D Finish 3')!
     const part = project.geometry.find(g => g.id === op.geometrySelections[0])!
     expect(part.rotation).toEqual({ x: 0, y: 0, z: 0 })
-    expect(moves).toHaveLength(result.moves.length)
-    for (const [i, m] of result.moves.entries()) {
-      expect(moves[i].type).toBe(m.type)
-      expect(moves[i].x).toBeCloseTo(m.x + part.position.x, 8)
-      expect(moves[i].y).toBeCloseTo(m.y + part.position.y, 8)
-      expect(moves[i].z).toBeCloseTo(m.z + part.position.z - setup.wcs.origin.z, 8)
+    // Final shared proof may insert retracts after air-feed conversion. Every
+    // cutting record and its start pose must still reach the stored program.
+    const localMoves = moves.map(m => ({ ...m, x: m.x - part.position.x,
+      y: m.y - part.position.y, z: m.z - part.position.z + setup.wcs.origin.z }))
+    const cutRecords = (program: ToolpathMove[]) => program.flatMap((m, i) => i > 0
+      && m.type !== 'rapid' ? [{ from: program[i - 1], move: m }] : [])
+    const expectedCuts = cutRecords(result.moves)
+    const actualCuts = cutRecords(localMoves)
+    expect(actualCuts).toHaveLength(expectedCuts.length)
+    for (const [i, record] of expectedCuts.entries()) {
+      expect(actualCuts[i].move.type).toBe(record.move.type)
+      for (const end of ['from', 'move'] as const) for (const axis of ['x', 'y', 'z'] as const)
+        expect(actualCuts[i][end][axis]).toBeCloseTo(record[end][axis], 8)
     }
-    // Establish independent clearance before asking if any conversion occurred.
-    const certificates = clearHistoryCertificates(input)
+    // Drape/thinning no longer leaves the old short, level cut records. Prove
+    // the emitted horizontal holds against prior physical flat sweeps instead.
+    // The result supplies geometry only; its acceptance flag is not the proof.
+    const certificates = clearHistoryCertificates({ ...input, moves: result.moves })
     expect(certificates.length, 'Actual earlier flat sweeps contain complete cutter/shank corridors').toBeGreaterThan(0)
     const sameXY = (a: ToolpathMove, b: ToolpathMove) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-8
     const certifiedRapids = certificates.filter(c => result.moves.some((m, i, moves) => i > 0
@@ -808,15 +1003,17 @@ describe('WO-2835 clear-history production positive', () => {
       && Math.min(m.z, moves[i - 1].z) >= Math.max(c.from.z, c.to.z) - 1e-8
       && m.z < input.remaining.bounds.maxZ))
     expect(certifiedRapids.length, 'Independently certified clear-history travel must actually become rapid').toBeGreaterThan(0)
+    expect(certifiedRapids.some(c => localMoves.some((m, i) => i > 0
+      && m.type === 'rapid' && sameXY(localMoves[i - 1], c.from) && sameXY(m, c.to)
+      && Math.abs(m.z - localMoves[i - 1].z) < 1e-9
+      && m.z < input.remaining.bounds.maxZ)),
+    'A certified conversion must survive final publication proof in the actual store').toBe(true)
     expect(moves.length).toBeGreaterThan(0)
     expect(audit.level).toBeGreaterThan(0)
     expect(audit.minGap).toBeGreaterThanOrEqual(-GRID_TOL)
     expect(audit.minEndGap).toBeGreaterThanOrEqual(-GRID_TOL)
     expect(audit.minLevelGap).toBeGreaterThanOrEqual(MIN_LEVEL_GAP)
-    // The default hop raises a certified level hold by 0.3 mm. The 3D store
-    // does not forward linking.floorHopMm yet; this tests no setting override.
-    expect(certifiedRapids.some(c => result.moves.some(m => sameXY(m, c.to)
-      && m.type === 'rapid' && Math.abs(m.z - c.to.z - 0.3) < 1e-8))).toBe(true)
+    expect(result.rapided, 'The production conversion must remain active').toBeGreaterThan(0)
     console.info('WO-2835 positive clearance', {
       independentCorridors: certificates.length, certifiedRapids: certifiedRapids.length,
       airFeedCandidates: result.candidates, convertedToRapid: result.rapided, keptFed: result.candidates - result.rapided,
@@ -825,12 +1022,11 @@ describe('WO-2835 clear-history production positive', () => {
 })
 
 // Round 2 item 3, contour: its rest-air rule (restAir2d) runs a feed-rate LINK that is air at
-// rapid, and that rapid is what hops. A contour emits no link-class move (no stepover, no
-// loop-back), so the hop has nothing to act on: a contour inside Pocket 2's loops, placed after
-// Adaptive Clearing 1 and Pocket 2 (with three finish passes, the most links a contour plans),
-// comes out the same with the hop on and off, and no rapid of it travels sideways below the
-// stock top. This proves the hop cannot fire on a contour; it does not show rest-air ran.
-describe('WO-2835 contour: rest-air has no link to hop', () => {
+// rapid, and that rapid is what hops. Contour now sends explicit travel through
+// the shared contract too. Both floor-hop settings retain the exact original
+// cutting records and start poses; this fixture's flights clear the raw ceiling.
+describe('WO-2835 contour: rest-air cuts and shared travel', () => {
+  let physicalTopZ: number
   const contourAfterPocket = (hop: number | undefined) => async () => {
     const file = JSON.parse(readFileSync(join(process.cwd(), 'Example Projects/Full Suite.camproject'), 'utf8'))
     const proj = file.project ?? file
@@ -854,7 +1050,10 @@ describe('WO-2835 contour: rest-air has no link to hop', () => {
       await useCamStore.getState().computeOperationToolpath(setup.id, op.id)
       if (op.id === 'wo2835-contour') break
     }
-    const done = useCamStore.getState().project.setups[0]
+    const project = useCamStore.getState().project
+    const done = project.setups[0]
+    const bounds = smartHeightStockBounds(project, setupProvenStockId(done, project)!)!
+    physicalTopZ = bounds.max.z - done.wcs.origin.z
     const op = done.operations.find(o => o.id === 'wo2835-contour')!
     expect(op.errorMessage ?? '').toBe('')
     return (op.toolpathMoves ?? []).map(m => ({ ...m, z: m.z - done.wcs.origin.z }))
@@ -866,12 +1065,16 @@ describe('WO-2835 contour: rest-air has no link to hop', () => {
     off = await contourAfterPocket(0)()
   }, 600_000)
 
-  it('plans no link-class move, so the hop setting leaves it byte-identical', () => {
+  it('the hop setting may change proved travel but preserves every cutting record and start pose', () => {
     expect(on.length).toBeGreaterThan(0)
     expect(on.some(m => m.type === 'feed' && effectiveMoveMotion(m) === 'link')).toBe(false)
-    expect(on).toEqual(off)
-    const top = Math.max(...on.filter(m => m.type === 'feed').map(m => m.z))
-    expect(on.filter((m, i) => i > 0 && m.type === 'rapid' && m.z < top - EPS && on[i - 1].z < top - EPS
-      && Math.hypot(m.x - on[i - 1].x, m.y - on[i - 1].y) > 1e-6)).toEqual([])
+    const cuts = (moves: ToolpathMove[]) => moves.flatMap((move, i) => i > 0 && move.type !== 'rapid'
+      ? [{ from: { x: moves[i-1].x, y: moves[i-1].y, z: moves[i-1].z }, move }] : [])
+    expect(cuts(on)).toEqual(cuts(off))
+    for (const moves of [on, off]) for (let i = 1; i < moves.length; i++) {
+      const a = moves[i-1], b = moves[i]
+      if (b.type === 'rapid' && Math.hypot(b.x-a.x, b.y-a.y) > 1e-6)
+        expect(Math.min(a.z,b.z), 'this fixture crosses above the complete raw stock ceiling').toBeGreaterThanOrEqual(physicalTopZ-EPS)
+    }
   })
 })

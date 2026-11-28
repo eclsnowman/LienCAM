@@ -47,6 +47,7 @@ const {
   getMachineController,
   loadGcodeFile,
   setWorkOffsetValue,
+  setSimulatedPart,
 } = await import('../../lib/machine/machineSession')
 const { executeOperatorCycleStart } = await import('../../lib/machine/operatorTransport')
 
@@ -57,7 +58,7 @@ const POINTER = 'Cycle Start: no reference tool is measured yet'
 const MID_PROGRAM_FAILURE = /cannot run the fixed-pad tool change/
 
 /** Two tools, T1 fitted at the top, T2's M6 after T1 has cut. `staged` retracts
- *  for the change with a Fusion-style G53, and carries G91.1 (the interpreter's
+ *  for the change with a CAM-style G53, and carries G91.1 (the interpreter's
  *  default arc mode, a no-op there) - a word the simulator's text reader
  *  refuses since WO-2437 taught it G53 - so the file door reads it through the
  *  interpreter the machine bridge uses (WO-1977). */
@@ -116,7 +117,7 @@ function consoleText(): string[] {
 
 function writeEvidence(name: string, evidence: unknown): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const directory = join(process.cwd(), 'src/tests/evidence/WO-2016')
+  const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2016')
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, name), `${JSON.stringify(evidence, null, 2)}\n`)
 }
@@ -168,6 +169,7 @@ async function connectSimulator(): Promise<void> {
   const connected = connectMachine('simulator', 115200)
   await vi.advanceTimersByTimeAsync(300)
   await connected
+  setSimulatedPart(null)
   act(() => { __resetEstopInterlockForTest() })
   getMachineController().home()
   await vi.advanceTimersByTimeAsync(2000)
@@ -512,3 +514,8 @@ describe('WO-2016 a program that needs a reference tool says so at Load', () => 
     expect(consoleText().some((line) => line.includes(NOTICE))).toBe(false)
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

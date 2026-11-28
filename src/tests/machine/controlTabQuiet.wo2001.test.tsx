@@ -28,13 +28,18 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('WO-2001: Single Block console row', () => {
-  it('starting and ending a run keeps the Re-arm reason in place without echoing it or "Single Block OFF"', () => {
+  it('starting and ending a run keeps the Re-arm reason in place without echoing it or "Single Block OFF"', async () => {
     const job = useMachineControl.getState().job
     act(() => { useMachineControl.setState({ job: { ...job, phase: 'ready' } }) })
     render(<ControlStepRow />)
     act(() => { useMachineControl.setState({ job: { ...job, phase: 'streaming' } }) })
+    // Owner 2026-11-19 (#1430): at Cycle Start the DRO paints first; continuous status furniture
+    // such as this reason line follows two frames later.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) })
     const reason = screen.getByTestId('control-rearm-reason')
-    expect(reason.textContent).toBe(RE_ARM_REFUSAL.running)
+    // The owner 11-18 17:55Z ("DO NOT FILL MY UI WITH NOVELS"): two words show, the reason is the tooltip.
+    expect(reason.textContent).toBe('Re-arm off')
+    expect(screen.getByTestId('control-singleblock-explainer').getAttribute('data-tooltip')).toBe(RE_ARM_REFUSAL.running)
     act(() => { useMachineControl.setState({ job: { ...job, phase: 'ready' } }) })
     const texts = useMachineControl.getState().consoleLines.map((l) => l.text)
     expect(texts).toEqual([])

@@ -1,6 +1,8 @@
+import { machineControllerDefinition } from '../../types'
+import { useLiveControlGates } from './useLiveControlGates'
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
-const gamepadText = textFor('gamepad-jog.wo3259')
+const gamepadText = textFor('gamepad-jog-hold.wo3260')
 
 // JogPanel - manual machine motion (MACHINE-CONTROL plan, stage 5).
 //
@@ -42,8 +44,9 @@ const gamepadText = textFor('gamepad-jog.wo3259')
 // - continuous mode: press-and-hold re-sends short increments on an interval,
 //   pointer release sends the realtime jog-cancel byte (0x85)
 
-import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowUpToLine, Gamepad2, Home, Unlock } from 'lucide-react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowUpToLine, Gamepad2, Home, Settings2, Unlock } from './controlIcons'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
 import { controlMachine, useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 import { parkCarrierMachine, useMachineActions } from '../../store/machineActionsStore'
@@ -66,7 +69,7 @@ import {
 import { enabledControlAxes, resolveHomingOrder } from '../../lib/machine/controller'
 import { authorize } from '../../lib/machine/operatorAuthority'
 import { jogAuthorityFacts } from '../../lib/machine/jogAuthorityFacts'
-import { useUiPrefs } from '../../store/uiPrefs'
+import { useUiPrefs, JOG_STEP_CHOICES, JOG_FEED_INCREMENT } from '../../store/uiPrefs'
 import { useDisplayUnits } from './useDisplayUnits'
 import {
   ControlCollapsedReadout,
@@ -82,15 +85,10 @@ import {
   unitLabel,
 } from '../../lib/ui/unitFormat'
 import { NumCell } from './NumCell'
+import { GamepadSetupWindow } from './GamepadSetupWindow'
+import { JogReadoutParts } from './JogReadoutParts'
+import { useGamepadJogPauseReason } from '../../hooks/useControlGamepadJog'
 import { gamepadJogStatusLine, readGamepadJogPrefs, useGamepadJogSession } from '../../lib/machine/gamepadJogInput'
-
-/** Step choices per display unit; stored pref stays mm (canonical). */
-const STEP_CHOICES: Record<'mm' | 'inch', number[]> = {
-  mm: [0.01, 0.1, 1, 10, 50, 100],
-  // Keep the unit toggle equivalent at the large end: 2 and 4 inches are
-  // the inch-sized counterparts to the new 50 and 100 mm choices.
-  inch: [0.001, 0.01, 0.1, 1, 2, 4],
-}
 
 /** WO-2817: shared Home guidance, not an off-switch prerequisite.
  * Revert 313b6a630cfe records two normal re-homes from the resting switches.
@@ -142,7 +140,9 @@ function JogButtonPlate({ axis, sign }: { axis: ControlAxis; sign: 1 | -1 }) {
     ? sign === 1 ? 'translate(0.85 0)' : 'translate(-0.85 0)'
     : sign === 1 ? 'translate(0 4.23)' : 'translate(0 -4.23)'
   const rails = axis === 'X'
-    ? (sign === 1 ? [150, 160] : [16, 26]).map((x) => (
+    // The owner 11-20: X- and X+ crowded their rails; the rails sit out toward the edge so the words get the same
+    // clear space from their rails as Y+ and Y- have from theirs, without moving onto the step readout.
+    ? (sign === 1 ? [162, 170] : [6, 14]).map((x) => (
         <line key={x} x1={x} y1="62" x2={x} y2="114" />
       ))
     : [sign === 1 ? 16 : 160].map((y) => (
@@ -166,21 +166,34 @@ function JogPanelView({
 } = {}) {
   useText('control-screens-not-probing')
   useText('gamepad-jog.wo3259')
+  useText('gamepad-jog-hold.wo3260')
   // WO-3259: the gamepad's session state, shown in the header only while its
-  // Enable is on. It says "Gamepad step" in Continuous too: the pad only steps.
+  // Enable is on. WO-3260: the pad steps on its Step set and holds on its
+  // Continuous set, whatever this panel's own mode, so the line says which.
   const gamepadEnabled = useGamepadJogSession((s) => s.enabled)
   const gamepadPhase = useGamepadJogSession((s) => s.phase)
   const gamepadHold = useGamepadJogSession((s) => s.hold)
+  const gamepadPauseReason = useGamepadJogPauseReason((s) => s.reason)
+  const gamepadStatus = gamepadHold === 'away' && gamepadPauseReason !== null
+    ? gamepadText(gamepadPauseReason === 'typing' ? 'pausedTyping' : gamepadPauseReason === 'dialog' ? 'pausedDialog' : 'pausedAway')
+    : gamepadJogStatusLine(gamepadPhase, gamepadHold)
+  // Owner card Q-SHOW-FULL-GAMEPAD-MESSAGE-IN-JOG-1795483756549:
+  // "Just have the Icon as it is now for the gamepad, and say Connected or Disconnected."
+  const gamepadDisconnected = gamepadPhase === 'session-disabled'
+    || gamepadHold === 'no-pad' || gamepadHold === 'disabled' || gamepadHold === 'unmapped'
+    || gamepadHold === 'unreadable'
+  const gamepadConnectionLabel = gamepadText(gamepadDisconnected ? 'disconnected' : 'connected')
   const setGamepadEnabled = useGamepadJogSession((s) => s.setEnabled)
   const gamepadRead = readGamepadJogPrefs(useUiPrefs((s) => s.gamepadJog))
   const gamepadUnusable = gamepadRead.status !== 'ok'
-  const machineState = useMachineControl((s) => s.machineState)
+  // WO-3260: the gear beside the toggle opens the same window as Settings.
+  const [gamepadSetupOpen, setGamepadSetupOpen] = useState(false)
+  const homing = useMachineControl((s) => s.machineState === 'home')
   const connectionPhase = useMachineControl((s) => s.connectionPhase)
   const connectionKind = useMachineControl((s) => s.connectionKind)
   const connectionDetail = useMachineControl((s) => s.connectionDetail)
   const bridgeControllerPresence = useMachineControl((s) => s.bridgeControllerPresence)
   const bridgeProcessPresence = useMachineControl((s) => s.bridgeProcessPresence)
-  const jobPhase = useMachineControl((s) => s.job.phase)
   /**
    * WO-1330: THE ONE PAUSED STATE THAT MAY BE JOGGED.
    *
@@ -212,6 +225,7 @@ function JogPanelView({
   // WO-328/WO-1349, Operator 2026-09-14 ("A: Flash, all motion off"): while the
   // E-STOP blinks for CLEAR, home, jog and safe Z are dead, not merely refused.
   const estopLatched = useSyncExternalStore(subscribeEstopNeedsReset, estopNeedsReset, () => true)
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
   const machine = useCamStore(controlMachine)
   const machineId = machine.id ?? 'default'
   // WO-1670: the definition's safe Z (a UCCNC profile states it), never retyped.
@@ -250,7 +264,7 @@ function JogPanelView({
   // nobody passed an order at all and the bridge held one hardcoded C#
   // literal for every machine on earth. `resolveHomingOrder` is the ONE place
   // the fallback lives - it is USED here, never duplicated.
-  const controllerDefinition = machine.controllerDefinition ?? null
+  const controllerDefinition = machineControllerDefinition(machine) ?? null
   const homingOrder = resolveHomingOrder(controllerDefinition)
   const controlAxes = enabledControlAxes(controllerDefinition)
   const hasXJog = controlAxes.includes('X')
@@ -278,7 +292,7 @@ function JogPanelView({
   // connect/disconnect, and that transition moves `connectionPhase` in the
   // store, which re-renders this panel.
   const perAxisHoming = controllerCapabilities()?.perAxisHoming === true
-  const homingInFlight = homeRequestPending || machineState === 'home'
+  const homingInFlight = homeRequestPending || homing
   // WO-1330 (audit): the tool-change hold lends jog and the incoming frame's Z
   // zero, nothing else. Homing replaces the machine datum the staged setup is
   // about to run on, so the Home buttons stay locked for the whole hold.
@@ -287,30 +301,42 @@ function JogPanelView({
   // every motion control is dead and says why, in the transport header's words.
   // WO-3259: assembled in jogAuthorityFacts.ts, the one derivation the
   // gamepad's step jog asks with too; this panel still subscribes to each fact.
-  const authorityFacts = jogAuthorityFacts({
-    connectionPhase,
-    connectionKind,
-    connectionDetail,
-    bridgeControllerPresence,
-    bridgeProcessPresence,
-    selectedConnectionKind,
-    machineState,
-    jobPhase,
-    homed,
-    machine,
-    safeZ,
-    estopLatched,
-    softLimitLatched,
-    toolChangeHold,
-    pauseTakesCommands,
-    homingInFlight,
+  const liveGates = useLiveControlGates(() => {
+    const state = useMachineControl.getState()
+    const authorityFacts = jogAuthorityFacts({
+      connectionPhase,
+      connectionKind,
+      connectionDetail,
+      bridgeControllerPresence,
+      bridgeProcessPresence,
+      selectedConnectionKind,
+      machineState: state.machineState,
+      jobPhase: state.job.phase,
+      homed,
+      machine,
+      safeZ,
+      estopLatched,
+      softLimitLatched,
+      toolChangeHold,
+      pauseTakesCommands,
+      homingInFlight,
+    })
+    return { jog: authorize('jog', authorityFacts), home: authorize('home', authorityFacts),
+      safeZ: authorize('safeZ', authorityFacts), unlock: authorize('unlock', authorityFacts),
+      bridge: { disabled: false, allowed: true, refusal: authorityFacts.bridgeJogRefusal ?? null } }
   })
-  const bridgeJogRefusal = authorityFacts.bridgeJogRefusal ?? null
-  const jogGate = authorize('jog', authorityFacts)
-  const jogAllowed = jogGate.allowed
-  const homeGate = authorize('home', authorityFacts)
-  const safeZGate = authorize('safeZ', authorityFacts)
-  const unlockGate = authorize('unlock', authorityFacts)
+  const jogGate = liveGates.gate('jog')
+  const homeGate = liveGates.gate('home')
+  const safeZGate = liveGates.gate('safeZ')
+  const unlockGate = liveGates.gate('unlock')
+  const padRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const sync = () => padRef.current?.toggleAttribute('data-jog-disabled', jogGate.disabled)
+    sync()
+    return useMachineControl.subscribe((next, previous) => {
+      if (next.machineState !== previous.machineState || next.job.phase !== previous.job.phase) sync()
+    })
+  })
 
   // The status push normally changes to `home` almost immediately, but the
   // click must close before that round trip: the measured duplicates arrived
@@ -319,11 +345,11 @@ function JogPanelView({
   // it rather than leaving the controls dead for the rest of the session.
   useEffect(() => {
     homingInFlightRef.current = homingInFlight
-    if (machineState !== 'home' || !homeRequestPending) return
+    if (!homing || !homeRequestPending) return
     if (homePendingTimer.current !== null) clearTimeout(homePendingTimer.current)
     homePendingTimer.current = null
     setHomeRequestPending(false)
-  }, [homeRequestPending, homingInFlight, machineState])
+  }, [homeRequestPending, homingInFlight, homing])
 
   useEffect(() => () => {
     if (homePendingTimer.current !== null) clearTimeout(homePendingTimer.current)
@@ -526,11 +552,12 @@ function JogPanelView({
   }
 
   const pressJog = (axis: ControlAxis, sign: 1 | -1) => {
+    const bridgeJogRefusal = liveGates.gate('bridge').refusal
     if (bridgeJogRefusal !== null) {
       say(bridgeJogRefusal, 'error')
       return
     }
-    if (!jogAllowed) return
+    if (!jogGate.allowed) return
     // WO-931: ALT NO LONGER HOMES ANYTHING. Operator rejected the modifier - "sets
     // a user up to crash or break an endmill if they don't know the
     // functionality exists. I want selecting things to be explicit." A plain
@@ -571,7 +598,7 @@ function JogPanelView({
       // Keep the bridge-failure refusal reachable: a native disabled button
       // receives no pointer event and would recreate the silent-dead-jog
       // defect. The handler above refuses before reading any controller.
-      disabled={jogGate.disabled}
+      ref={liveGates.bind('jog', gate => gate.refusal ?? controlText('JogPanel.text023', { value1: String(label) }))}
       onPointerDown={() => pressJog(axis, sign)}
       onPointerUp={stopContinuous}
       onPointerLeave={stopContinuous}
@@ -596,7 +623,8 @@ function JogPanelView({
         aria-label={controlText('JogPanel.text024', { value1: String(label) })}
         data-tooltip={jogGate.refusal
           ?? controlText('JogPanel.text027', { value1: String(label), value2: String(jogContinuous ? controlText('JogPanel.text025') : controlText('JogPanel.text026', { value1: String(jogStep) })) })}
-        disabled={jogGate.disabled}
+        ref={liveGates.bind('jog', gate => gate.refusal
+          ?? controlText('JogPanel.text027', { value1: String(label), value2: String(jogContinuous ? controlText('JogPanel.text025') : controlText('JogPanel.text026', { value1: String(jogStep) })) }))}
         onPointerDown={() => pressJog(axis, sign)}
         onPointerUp={stopContinuous}
         onPointerLeave={stopContinuous}
@@ -607,6 +635,106 @@ function JogPanelView({
     )
   }
 
+  // WO-3298: the home, Safe Z and Unlock buttons, named once. Switch off they sit in today's two
+  // rows; the New UI puts Home all beside the axis homes and Safe Z / Unlock under them (M1 c1).
+  const axisHomeButtons = (
+    <>
+      {homeButtonAxes.map((axis) => {
+        if (!perAxisHoming) return null
+        return (
+          <button
+            key={axis}
+            type="button"
+            className="control-jog-btn control-jog-sidebtn control-home-outline"
+            data-testid={`control-home-${axis.toLowerCase()}`}
+            data-home-axis={axis}
+            ref={liveGates.bind('home', gate => gate.refusal ??
+              controlText('JogPanel.text037', { value1: String(axis) })
+              + controlText('JogPanel.text038', { value1: String(homingOrder.join(', ')) })
+              + HOME_PRECONDITION)}
+            onClick={() => homeOneAxis(axis)}
+            aria-label={homingInFlight ? controlText('JogPanel.text035') : controlText('JogPanel.text036', { value1: String(axis) })}
+            aria-busy={homingInFlight}
+            style={{ color: axisHomeColour(axis) }}
+            data-tooltip={
+              homeGate.refusal ??
+              controlText('JogPanel.text037', { value1: String(axis) })
+              + controlText('JogPanel.text038', { value1: String(homingOrder.join(', ')) })
+              + HOME_PRECONDITION
+            }
+          >
+            <Home size={13} /> {homingInFlight ? '...' : axis}
+          </button>
+        )
+      })}
+    </>
+  )
+  const homeAllButton = (
+    <button
+      className="control-jog-btn control-jog-sidebtn control-home-outline"
+      data-testid="control-home"
+      ref={liveGates.bind('home', gate => gate.refusal ?? (perAxisHoming
+          ? controlText('JogPanel.text039', { value1: String(homingOrder.join(', ')) })
+          : controlText('JogPanel.text040'))
+        + HOME_PRECONDITION)}
+      aria-busy={homingInFlight}
+      onClick={homeAll}
+      data-tooltip={
+        homeGate.refusal ?? (perAxisHoming
+          ? controlText('JogPanel.text039', { value1: String(homingOrder.join(', ')) })
+          : controlText('JogPanel.text040'))
+        + HOME_PRECONDITION
+      }
+    >
+      <Home size={13} /> {homingInFlight ? 'Homing...' : controlText('JogPanel.text041')}
+    </button>
+  )
+  const safeZButton = (
+    <button
+      className="control-jog-btn control-jog-sidebtn control-motion-outline"
+      data-testid="control-safez"
+      ref={liveGates.bind('safeZ', gate => gate.refusal
+          ?? controlText('JogPanel.text042', { value1: String(safeZ) }))}
+      onClick={() => {
+        const rapid = controlMachine(useCamStore.getState()).rapidRate ?? 3000
+        jogToSafeZ(safeZ, rapid)
+      }}
+      data-tooltip={
+        safeZGate.refusal
+          ?? controlText('JogPanel.text042', { value1: String(safeZ) })
+      }
+    >
+      <ArrowUpToLine size={13} />{controlText('JogPanel.text043')}</button>
+  )
+  const unlockButton = (
+    <button
+      className="modal-btn modal-btn-ghost control-jog-sidebtn"
+      data-testid="control-unlock"
+      ref={liveGates.bind('unlock', gate => gate.refusal ?? controlText('JogPanel.text044'))}
+      onClick={() => getMachineController().unlock()}
+      data-tooltip={unlockGate.refusal ?? controlText('JogPanel.text044')}
+    >
+      <Unlock size={13} />{controlText('JogPanel.text045')}</button>
+  )
+  // WO-3298: the jog feed and its unit, one element for both layouts
+  const jogFeedCell = (
+    <>
+      <NumCell
+        className="mform-input mform-input-sm control-jog-feed control-jog-feed-narrow"
+        ariaLabel={controlText('JogPanel.jogFeedLabel')}
+        shown={String(Math.round(feedToDisplay(jogFeed, units)))}
+        min={1}
+        step={JOG_FEED_INCREMENT[units]}
+        onCommit={(text) => {
+          const mm = parseFeedToMmMin(text, units)
+          if (!Number.isFinite(mm) || mm <= 0) return false
+          if (mm === jogFeed) return false
+          setPref({ machineJogFeedMmMin: mm })
+        }}
+      />
+      <span className="control-field-label">{feedLabel(units)}</span>
+    </>
+  )
   const stepLabel = jogContinuous
     ? controlText('JogPanel.continuousShort')
     : `${fmtMachineLength(jogStep, units)} ${unitLabel(units)}`
@@ -615,31 +743,51 @@ function JogPanelView({
     <section className="panel control-panel">
       <div className="panel-header">
         <span className="panel-title jog-panel-title">{controlText('JogPanel.text029')}</span>
-        <button
-          type="button"
-          className="panel-action-btn jog-gamepad-toggle"
-          data-testid="control-jog-gamepad-toggle"
-          aria-pressed={gamepadEnabled}
-          disabled={gamepadUnusable}
-          data-tooltip={gamepadUnusable
-            ? gamepadJogStatusLine(gamepadPhase, gamepadRead.status === 'unreadable' ? 'unreadable' : 'unmapped')
-            : gamepadEnabled ? gamepadText('toggleOn') : gamepadText('toggleOff')}
-          aria-label={gamepadEnabled ? gamepadText('toggleOn') : gamepadText('toggleOff')}
-          onClick={() => setGamepadEnabled(!gamepadEnabled)}
-        >
-          <Gamepad2 size={20} strokeWidth={2.25} />
-        </button>
+        {/* Folded means folded: the gamepad toggle and its gear are controls, so a folded Jog
+            header leaves only the readout and the fold behind (WO-184; sync #479 follow-up). */}
+        {!collapsed && (
+          <>
+            <button
+              type="button"
+              className="panel-action-btn jog-gamepad-toggle"
+              data-testid="control-jog-gamepad-toggle"
+              aria-pressed={gamepadEnabled}
+              disabled={gamepadUnusable}
+              data-tooltip={gamepadUnusable
+                ? gamepadJogStatusLine(gamepadPhase, gamepadRead.status === 'unreadable' ? 'unreadable' : 'unmapped')
+                : gamepadEnabled ? gamepadText('toggleOn') : gamepadText('toggleOff')}
+              aria-label={gamepadEnabled ? gamepadText('toggleOn') : gamepadText('toggleOff')}
+              onClick={() => setGamepadEnabled(!gamepadEnabled)}
+            >
+              <Gamepad2 size={20} strokeWidth={2.25} />
+            </button>
+            {/* WO-3260: the gear beside the toggle (the owner, 2026-11-01: "a
+                little settings button next to it where it could directly take you
+                into that modal"). The Spindle gear's own button; no added row. */}
+            {/* W5 (WO-3392): the New UI Control header icon, not the old .panel-action-btn class. */}
+            <button
+              type="button"
+              className="ui2-control-header-icon"
+              data-testid="control-jog-gamepad-gear"
+              data-tooltip={gamepadText('setupGear')}
+              aria-label={gamepadText('setupGear')}
+              onClick={() => setGamepadSetupOpen(true)}
+            >
+              <Settings2 size={13} />
+            </button>
+          </>
+        )}
+        {gamepadSetupOpen && <GamepadSetupWindow onClose={() => setGamepadSetupOpen(false)} />}
         {gamepadEnabled && (
-          // One line, never a taller header (the rail's no-growth rule); the
-          // whole sentence rides the tooltip when it is cut.
+          // The concise connection label stays on one line; full session detail is in the tooltip.
           <span
             className="control-field-label"
             data-testid="control-jog-gamepad-status"
             data-gamepad-phase={gamepadPhase}
-            data-tooltip={gamepadJogStatusLine(gamepadPhase, gamepadHold)}
+            data-tooltip={gamepadStatus}
             style={{ flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
           >
-            {gamepadJogStatusLine(gamepadPhase, gamepadHold)}
+            {gamepadConnectionLabel}
           </span>
         )}
         {/* WO-184: folded, Jog used to show NOTHING - Operator's annotated shot
@@ -648,9 +796,15 @@ function JogPanelView({
             folded; what the operator glances at before touching it - how far
             one press moves and how fast - rides the header. Both come from
             uiPrefs, so changing the mode or feed anywhere updates this live. */}
-        {collapsed && (
-          <ControlCollapsedReadout testId="control-jog-collapsed-values">
-            {stepLabel} - {Math.round(feedToDisplay(jogFeed, units))} {feedLabel(units)}
+        {/* WO-3298: the New UI shows the step and feed in the header open or folded (M1 c1) */}
+        {(collapsed || newUi) && (
+          // Owner 2026-11-08: short New UI header; full units remain in the readout tooltips.
+          <ControlCollapsedReadout testId="control-jog-collapsed-values" className="control-jog-readout">
+            <JogReadoutParts
+              compact={newUi}
+              step={stepLabel}
+              feed={`${Math.round(feedToDisplay(jogFeed, units))} ${feedLabel(units)}`}
+            />
           </ControlCollapsedReadout>
         )}
         <ControlPanelCollapseToggle
@@ -672,7 +826,7 @@ function JogPanelView({
         {(hasXJog || hasYJog || hasZJog) && (
           <div className="control-jog-cluster">
             {(hasXJog || hasYJog) && (
-              <div className="control-jog-pad">
+              <div ref={padRef} className="control-jog-pad">
                 {hasYJog && jogBtn('Y', 1, 'Y+', 'control-jog-y-plus', 'control-jog-wedge wedge-n')}
                 {hasXJog && jogBtn('X', 1, 'X+', 'control-jog-x-plus', 'control-jog-wedge wedge-e')}
                 {hasYJog && jogBtn('Y', -1, controlText('JogPanel.text032'), 'control-jog-y-minus', 'control-jog-wedge wedge-s')}
@@ -720,72 +874,19 @@ function JogPanelView({
             Ordered Z, X, Y - his machine's real homing order, NOT alphabetical.
             Z first is a safety default: homing Z last with a tool in the
             spindle drives it through the work on the way to the X or Y switch. */}
-        <div className="control-jog-actions" data-testid="control-home-row">
-          {homeButtonAxes.map((axis) => {
-            if (!perAxisHoming) return null
-            return (
-              <button
-                key={axis}
-                type="button"
-                className="control-jog-btn control-jog-sidebtn control-home-outline"
-                data-testid={`control-home-${axis.toLowerCase()}`}
-                data-home-axis={axis}
-                disabled={homeGate.disabled}
-                onClick={() => homeOneAxis(axis)}
-                aria-label={homingInFlight ? controlText('JogPanel.text035') : controlText('JogPanel.text036', { value1: String(axis) })}
-                aria-busy={homingInFlight}
-                style={{ color: axisHomeColour(axis) }}
-                data-tooltip={
-                  homeGate.refusal ??
-                  controlText('JogPanel.text037', { value1: String(axis) })
-                  + controlText('JogPanel.text038', { value1: String(homingOrder.join(', ')) })
-                  + HOME_PRECONDITION
-                }
-              >
-                <Home size={13} /> {homingInFlight ? '...' : axis}
-              </button>
-            )
-          })}
-        </div>
-
-        <div className="control-jog-actions">
-          <button
-            className="control-jog-btn control-jog-sidebtn control-home-outline"
-            data-testid="control-home"
-            disabled={homeGate.disabled}
-            aria-busy={homingInFlight}
-            onClick={homeAll}
-            data-tooltip={
-              homeGate.refusal ?? (perAxisHoming
-                ? controlText('JogPanel.text039', { value1: String(homingOrder.join(', ')) })
-                : controlText('JogPanel.text040'))
-              + HOME_PRECONDITION
-            }
-          >
-            <Home size={13} /> {homingInFlight ? 'Homing...' : controlText('JogPanel.text041')}
-          </button>
-          <button
-            className="control-jog-btn control-jog-sidebtn control-motion-outline"
-            data-testid="control-safez"
-            disabled={safeZGate.disabled}
-            onClick={() => {
-              const rapid = controlMachine(useCamStore.getState()).rapidRate ?? 3000
-              jogToSafeZ(safeZ, rapid)
-            }}
-            data-tooltip={
-              safeZGate.refusal
-                ?? controlText('JogPanel.text042', { value1: String(safeZ) })
-            }
-          >
-            <ArrowUpToLine size={13} />{controlText('JogPanel.text043')}</button>
-          <button
-            className="modal-btn modal-btn-ghost control-jog-sidebtn"
-            data-testid="control-unlock"
-            disabled={unlockGate.disabled}
-            onClick={() => getMachineController().unlock()}
-            data-tooltip={unlockGate.refusal ?? controlText('JogPanel.text044')}
-          >
-            <Unlock size={13} />{controlText('JogPanel.text045')}</button>
+        {/* Owner 11-17 (Control layout restore): the New UI keeps the classic rows he runs the
+            machine with - Home Z, X, Y on one row; Home All, Safe Z, Unlock on the next; then Step or
+            Cont, the step size and the feed (below). Three rows at every window size: the column
+            never rearranges them into a stack. */}
+        {homeButtonAxes.length > 0 && perAxisHoming && (
+          <div className={`control-jog-actions${newUi ? ' ui2-jog-row ui2-jog-homes' : ''}`} data-testid="control-home-row">
+            {axisHomeButtons}
+          </div>
+        )}
+        <div className={`control-jog-actions${newUi ? ' ui2-jog-row ui2-jog-moves' : ''}`}>
+          {homeAllButton}
+          {safeZButton}
+          {unlockButton}
         </div>
         {/* WO-993: THE "Set machine position" BUTTON WAS DELETED HERE, and it
             is deleted rather than moved. Operator, 2026-08-25, at the machine:
@@ -826,7 +927,8 @@ function JogPanelView({
             select shows its current value, and the pad's own step readout
             still shows it too. This does not hide a number an operator jogs
             by; it stops spending a whole row on four buttons. */}
-        <div className="control-jog-config">
+        {(
+        <div className={`control-jog-config${newUi ? ' ui2-jog-config' : ''}`}>
           <div className="control-jog-config-row" style={{ gap: 4 }}>
             <button
               className={`control-chip-btn ${!jogContinuous ? 'control-chip-active' : ''}`}
@@ -851,7 +953,7 @@ function JogPanelView({
               disabled={jogContinuous}
               style={{ flex: '0 0 auto', width: 52, padding: '3px 2px' }}
               value={String(
-                STEP_CHOICES[units].find((s) => {
+                JOG_STEP_CHOICES[units].find((s) => {
                   const mm = units === 'inch' ? s * MM_PER_INCH : s
                   return Math.abs(jogStep - mm) < 1e-9
                 }) ?? '',
@@ -862,25 +964,14 @@ function JogPanelView({
                 setPref({ machineJogStepMm: units === 'inch' ? s * MM_PER_INCH : s })
               }}
             >
-              {STEP_CHOICES[units].map((s) => (
+              {JOG_STEP_CHOICES[units].map((s) => (
                 <option key={s} value={String(s)}>{fmtMachineLength(units === 'inch' ? s * MM_PER_INCH : s, units)}</option>
               ))}
             </select>
-            <NumCell
-              className="mform-input mform-input-sm control-jog-feed control-jog-feed-narrow"
-              shown={String(Math.round(feedToDisplay(jogFeed, units)))}
-              min={1}
-              step={units === 'inch' ? 5 : 100}
-              onCommit={(text) => {
-                const mm = parseFeedToMmMin(text, units)
-                if (!Number.isFinite(mm) || mm <= 0) return false
-                if (mm === jogFeed) return false
-                setPref({ machineJogFeedMmMin: mm })
-              }}
-            />
-            <span className="control-field-label">{feedLabel(units)}</span>
+            {jogFeedCell}
           </div>
         </div>
+        )}
 
       </div>
       )}

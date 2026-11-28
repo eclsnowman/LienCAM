@@ -15,6 +15,11 @@ export interface MachineChipFacts {
   jobPhase: StreamerPhase
   /** Only the session's M0 boundary, not a Feed Hold or a guided stop. */
   programM0Held?: boolean
+  /** F16 (beta rehearsal 11-10): the program held between its parts (an M2001-style part hold),
+   *  the same fact the Control state chip reads as "Held" (programPartsTransportState().held). */
+  programPartsHeld?: boolean
+  /** F22 (beta rehearsal 11-10): a probe routine paused mid-seek is held, not idle. */
+  probePaused?: boolean
   /** A stationary tool-change card waiting for Continue, including a typed M6. */
   toolChangeWaiting?: boolean
   /** WO-2774: the Probing screen holds a stopped probe run - its red
@@ -56,6 +61,8 @@ export function deriveMachineChip(facts: MachineChipFacts): MachineChipView {
   if (facts.estopTripped) return ESTOP
   if (facts.machineState === 'alarm') return ALARM
   if (facts.programM0Held) return HELD
+  if (facts.programPartsHeld && facts.machineState !== 'door') return HELD
+  if (facts.probePaused) return HELD
   if (facts.machineState === 'hold') return HELD
   if (facts.toolChangeWaiting && facts.machineState === 'idle') return HELD
 

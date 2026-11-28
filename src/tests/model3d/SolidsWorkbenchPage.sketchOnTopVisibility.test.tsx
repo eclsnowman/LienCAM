@@ -54,7 +54,7 @@ async function bootPage(): Promise<FakeSceneRuntime> {
 
 function blankSketch(entities: CamSketchEntity[]): CamSketch {
   return {
-    id: 'q77-sketch', layerId: 'workbench',
+    id: 'q77-sketch', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities, constraints: [], dimensions: [],
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }

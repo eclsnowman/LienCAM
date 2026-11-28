@@ -530,7 +530,8 @@ describe('WO-379: end-to-end "Load setup" through the real post + UI path', () =
 
     // Motion digest is the canonical SHA-256 of the exact emitted program.
     expect(ctx!.motionDigest).toBe(computeMotionDigest(expected.combined!.gcode))
-    expect(ctx!.motionDigest).toMatch(/^sha256:[0-9a-f]{64}$/)
+    // Owner 2026-11-10: motion-only, versioned export context.
+    expect(ctx!.motionDigest).toMatch(/^motion-v2:7,8,9:sha256:[0-9a-f]{64}$/)
 
     // Emitted operation order + verified source-line spans come from the post.
     expect(ctx!.operations.map((o) => o.id)).toEqual(

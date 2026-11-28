@@ -6,6 +6,7 @@ import type { ImportedGeometry, Operation, ResolvedHeightSnapshotV1, Setup, Tool
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
 import { defaultHeightIntent } from '../../lib/cam/heightIntent'
 import { resolveStockOutlineMode } from '../../cam3d/integration/adaptive3dOperation'
+import { openSection } from '../support/oneOpenSection'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -19,7 +20,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
 const { useCamStore } = await import('../../store')
 
 const SETUP_ID = 'setup-wo112'
@@ -174,7 +175,7 @@ function expectTwoModeSelector(scope: HTMLElement): void {
   const radios = within(scope).getAllByRole('radio') as HTMLInputElement[]
   expect(radios).toHaveLength(2)
   expect(within(scope).getByRole('radio', { name: /Clear all stock/i })).not.toBeNull()
-  expect(within(scope).getByRole('radio', { name: /Clear around part/i })).not.toBeNull()
+  expect(within(scope).getByRole('radio', { name: /(?:Clear around|Around) part/i })).not.toBeNull()
   expect(within(scope).queryByRole('checkbox', { name: /Clear (whole|all) stock/i })).toBeNull()
   // WO-1182 (363b55c65) deliberately removed helper prose from operation
   // surfaces. Keep the selector behavior sharp while pinning that the retired
@@ -186,15 +187,16 @@ describe('WO-112 roughing scope selector', () => {
   it('persists the selected mode from the Properties panel', () => {
     seedForPanel()
     render(<PropertiesPanel />)
+    openSection('opschema-group-geometry')
 
-    const selector = screen.getByTestId('props-adaptive3d-roughing-scope')
+    const selector = screen.getByRole('radiogroup', { name: 'Roughing scope' })
     expectTwoModeSelector(selector)
     const allStock = within(selector).getByRole('radio', { name: /Clear all stock/i })
     fireEvent.click(allStock)
 
     const persisted = useCamStore.getState().project.setups[0].operations[0]
     expect((persisted.params as { useStockBoundary?: boolean }).useStockBoundary).toBe(true)
-    expect(persisted.status).toBe('outdated')
+    expect(persisted.status).toBe('pending')
   })
 
   it('persists the selected mode when a new operation is created', async () => {
@@ -223,9 +225,11 @@ describe('WO-112 roughing scope selector', () => {
   it('keeps Clear all stock selected on a rotated part with no fallback notice row', () => {
     seedForPanel(Math.PI / 8, true)
     render(<PropertiesPanel />)
+    openSection('opschema-group-geometry')
 
-    const selector = screen.getByTestId('props-adaptive3d-roughing-scope')
-    expect((within(selector).getByRole('radio', { name: /Clear all stock/i }) as HTMLInputElement).checked).toBe(true)
+    const selector = screen.getByRole('radiogroup', { name: 'Roughing scope' })
+    // One checkbox look area 4 (11-05): the kit Segmented's options are role=radio buttons (aria-checked).
+    expect(within(selector).getByRole('radio', { name: /Clear all stock/i }).getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByTestId('props-adaptive3d-scope-fallback')).toBeNull()
     expect(document.body.textContent).not.toContain('Clear all stock cannot run')
 

@@ -110,8 +110,8 @@ export function MeasurePanel({ state, onModeChange, onClear }: MeasurePanelProps
           type="button"
           data-testid="measure-clear"
           onClick={onClear}
+          // beside the mode buttons, not pinned to the far edge of a wide card (the proximity rule)
           style={{
-            marginLeft: 'auto',
             background: 'transparent',
             color: 'var(--text-muted)',
             border: '1px solid var(--border-subtle)',

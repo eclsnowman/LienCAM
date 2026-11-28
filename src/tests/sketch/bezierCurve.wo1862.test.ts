@@ -31,7 +31,6 @@ import { mirrorEntities } from '../../lib/sketch/tools/mirrorTool'
 import { linearPattern } from '../../lib/sketch/tools/patternTools'
 import { filletLines } from '../../lib/sketch/tools/filletTool'
 import { TOOL_ICONS } from '../../lib/sketch/sketcher/overlays/SketchPromptBar'
-import { SECTIONS as CAM_SECTIONS } from '../../components/panels/sketch/SketchToolbox'
 import { SKETCH_SECTIONS as WORKBENCH_SECTIONS } from '../../components/model3d/workbench/WorkbenchToolRail'
 import { SKETCH_TOOL_LABELS } from '../../lib/sketch/promptBar'
 import { buildContourToolpath } from '../../lib/cam/contour2d'
@@ -115,7 +114,7 @@ function denseChain(points: readonly Pt[], closed: boolean, perSeg = 4000): Pt[]
 }
 
 function sketchOf(entities: SketchEntity[]): Sketch {
-  return { id: 'sk', layerId: 'L', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 function bez(id: string, points: Pt[], closed = false, smooth?: boolean[]): SketchSplineEntity {
   return {
@@ -469,7 +468,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 describe('WO-1862: it bakes to a loop and a contour follows the curve', () => {
@@ -623,9 +622,7 @@ describe('WO-1862: save/reload, copy/paste, undo/redo, mirror, pattern, fillet',
 describe('WO-1862: the Bezier tool on both surfaces', () => {
   it('has a label, a prompt-bar icon, and the SAME icon in the CAM toolbox and the workbench rail', () => {
     expect(SKETCH_TOOL_LABELS.bezier).toBe('Bezier')
-    const cam = CAM_SECTIONS.flatMap((s) => s.tools).find((t) => t.id === 'bezier')
     const wb = WORKBENCH_SECTIONS.flatMap((s) => s.tools).find((t) => t.id === 'bezier')
-    expect(cam?.icon).toBe(TOOL_ICONS.bezier)
     expect(wb?.icon).toBe(TOOL_ICONS.bezier)
   })
 

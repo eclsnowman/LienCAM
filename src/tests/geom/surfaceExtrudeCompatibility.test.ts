@@ -100,7 +100,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => {
   if (process.env.WRITE_EVIDENCE === '1') writeFileSync(
-    'src/tests/evidence/WO-3238/measurements.json', JSON.stringify(observations, null, 2) + '\n',
+    '.test-scratch/src/tests/evidence/WO-3238/measurements.json', JSON.stringify(observations, null, 2) + '\n',
   )
   cache.disposeAll()
   await svc.disposeAll()

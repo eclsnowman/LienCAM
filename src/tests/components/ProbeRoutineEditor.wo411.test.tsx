@@ -133,7 +133,9 @@ describe('WO-411 slice 4 - the Routines station (its own Control sub-tab)', () =
     expect(screen.getByTestId('probe-routine-editor-empty')).toBeTruthy()
     const run = screen.getByTestId('probe-routine-run') as HTMLButtonElement
     expect(run.disabled).toBe(true)
-    expect(screen.getByTestId('probe-routine-run-note').textContent).toBe('Check the routine first; Run appears with a clean preview.')
+    // The owner 11-18 17:55Z "DO NOT FILL MY UI WITH NOVELS": the reason is the disabled Run button's tooltip, not a line beside it.
+    expect(screen.queryByTestId('probe-routine-run-note')).toBeNull()
+    expect(run.getAttribute('data-tooltip')).toBe('Check the routine first; Run appears with a clean preview.')
   })
 
   it('selecting the factory bore shows a read-only editor: badge, inputs, numbered steps as sentences, outputs, Duplicate to edit', () => {

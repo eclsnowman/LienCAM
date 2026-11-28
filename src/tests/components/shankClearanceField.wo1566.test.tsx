@@ -1,3 +1,4 @@
+import { viewportSceneStub } from '../support/viewportSceneStub'
 // @vitest-environment jsdom
 //
 // WO-1566: the shank clearance is shown on the operation and the operator can
@@ -61,7 +62,7 @@ class InProcessToolpathWorker {
 }
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
 const { useCamStore } = await import('../../store')
 const { clearanceAllowanceMmOf } = await import('../../lib/cam/holderClearanceGate')
 
@@ -150,7 +151,7 @@ const CASE2_HEIGHTS: HeightParams = {
 const CASE2_PASSES: PassParams = { stepdown: 5, stepover: 1.5, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const CASE2_LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const CASE2_PART = meshOf([STEM, LIP])
@@ -268,7 +269,7 @@ function seedPanelOperation(params: Record<string, unknown>): void {
     params,
     linking: {
       entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     heights: {
       clearanceHeight: 10, clearanceHeightMode: 'absolute', retractHeight: 5, feedHeight: 2,
@@ -304,9 +305,9 @@ function typeInto(input: HTMLInputElement, value: string): void {
 
 beforeEach(() => {
   ;(globalThis as { Worker?: unknown }).Worker = InProcessToolpathWorker
-  ;(window as unknown as Record<string, unknown>).__cncViewport = {
+  ;(window as unknown as Record<string, unknown>).__cncViewport = viewportSceneStub({
     getStockBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 100, y: 80, z: 20 } }),
-  }
+  })
   act(() => useCamStore.getState().newProject())
   act(() => useCamStore.getState().closeModal())
   act(() => useCamStore.getState().setDisplayUnits('mm'))
@@ -429,15 +430,14 @@ describe('WO-1566 the shank clearance field in the New Operation dialog', () => 
   })
 })
 
-// ── The field in the Properties panel ────────────────────────────────────────
 
-describe('WO-1566 the shank clearance field in the Properties panel', () => {
+describe('WO-1566 the shank clearance field in the New UI Operation card', () => {
   it('an existing operation without the value shows the 0.25 default; typing 0.125 persists it, marks the op stale, and the notice reads 0.125', async () => {
     seedPanelOperation({ side: 'outer', direction: 'climb', geometryId: 'g', loopIds: [], tabs: false })
     render(<PropertiesPanel />)
-    expect(shankClearanceInput('props-shank-clearance').value).toBe('0.25')
+    expect(shankClearanceInput('opschema-params.clearanceAllowanceMm').value).toBe('0.25')
 
-    typeInto(shankClearanceInput('props-shank-clearance'), '0.125')
+    typeInto(shankClearanceInput('opschema-params.clearanceAllowanceMm'), '0.125')
     const operation = savedOperation()
     expect(clearanceAllowanceMmOf(operation.params)).toBe(0.125)
     expect(operation.status).toBe('pending')
@@ -450,9 +450,9 @@ describe('WO-1566 the shank clearance field in the Properties panel', () => {
   it('an operation carrying a value shows it; a negative draft clamps to 0', async () => {
     seedPanelOperation({ side: 'outer', direction: 'climb', geometryId: 'g', loopIds: [], tabs: false, clearanceAllowanceMm: 0.5 })
     render(<PropertiesPanel />)
-    expect(shankClearanceInput('props-shank-clearance').value).toBe('0.5')
+    expect(Number(shankClearanceInput('opschema-params.clearanceAllowanceMm').value)).toBe(0.5)
 
-    typeInto(shankClearanceInput('props-shank-clearance'), '-1')
+    typeInto(shankClearanceInput('opschema-params.clearanceAllowanceMm'), '-1')
     expect(clearanceAllowanceMmOf(savedOperation().params)).toBe(0)
   })
 
@@ -484,6 +484,6 @@ describe('WO-1566 the shank clearance field in the Properties panel', () => {
       viewer: { ...s.viewer, selectedGeometryId: null, selectedStockId: null, selectedNestId: null },
     }))
     render(<PropertiesPanel />)
-    expect(screen.queryByTestId('props-shank-clearance')).toBeNull()
+    expect(screen.queryByTestId('opschema-params.clearanceAllowanceMm')).toBeNull()
   })
 })

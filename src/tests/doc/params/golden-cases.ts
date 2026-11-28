@@ -50,7 +50,7 @@ export const GOLDEN_CASES: Array<[string, number]> = [
   ['100000000.0001', 100000000.0001],
   ['0.0001*0.0001', 0.0001 * 0.0001],
   // WO DOC-4-R1.4.A: exponent operator -- right-associative, binds TIGHTER
-  // than unary minus (the binding Fusion/standard-math golden row).
+  // than unary minus (the binding standard-math golden row).
   ['2^3', 8],
   ['2^3^2', 512], // right-associative: 2^(3^2), NOT (2^3)^2 = 64
   ['-2^2', -4], // -(2^2), NOT (-2)^2

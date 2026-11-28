@@ -106,6 +106,8 @@ export interface DrawingSheet {
   unit: 'mm' | 'inch'
   precision: number
   views: DrawingView[]
+  /** P10-14: the scale the operator typed for the standard views; absent = the largest standard scale that fits */
+  scale?: RationalScale
 }
 
 export interface DrawingDimension {
@@ -126,6 +128,16 @@ export interface DrawingDimension {
   viewId?: string
   /** WO-3006: every explicit reassociation, oldest first (plan section 4.2: "records old/new selectors and revision") */
   repairs?: DrawingRepairRecord[]
+  /** LATER-26: present on a hole callout (a diameter dimension whose text is written from the model's hole, holeCallouts.ts) */
+  hole?: DrawingHoleCallout
+}
+
+/** LATER-26: what a hole callout keeps beside its diameter reference. */
+export interface DrawingHoleCallout {
+  /** the Hole feature the callout was placed on; used only when the resolved wall id carries no feature id */
+  featureId?: string
+  /** the text last proved from the model, top to bottom: what a stale callout still shows */
+  lastGoodText?: string[]
 }
 
 /** One accepted repair of one dimension endpoint. */
@@ -150,7 +162,10 @@ export interface DrawingBalloon {
   labelSheetMm?: [number, number]
   /** WO-3006: the view the balloon was placed on, when it was placed on one */
   viewId?: string
-  /** geometry leader; absent for an explicit sheet anchor, which has no invented model association */
+  /**
+   * LATER-75: the model face the leader ends on; absent for an explicit sheet anchor, which has no invented model
+   * association. When set, `anchorSheetMm` is the last position the face proved (shown while the balloon reads stale).
+   */
   referenceId?: string
 }
 
@@ -158,7 +173,12 @@ export interface DrawingNote {
   kind: 'note'
   id: string
   text: string
+  /** where the note's text starts, sheet mm */
   anchorSheetMm: [number, number]
+  /** LATER-75: the view the note's leader was placed on, and the last place its leader ended (kept for a stale one) */
+  viewId?: string
+  leaderToSheetMm?: [number, number]
+  /** LATER-75: the model face the note's leader ends on; absent for a plain sheet note */
   referenceId?: string
 }
 
@@ -376,12 +396,57 @@ export function fitDrawingScale(views: Array<{ frame: ViewFrame }>, box: Drawing
   return { ...SCALE_STEPS[SCALE_STEPS.length - 1] }
 }
 
-/** Place the standard views on a sheet of `sizeMm`, keeping each view's frame. */
-export function layoutStandardViews(views: DrawingView[], sizeMm: [number, number], projection: DrawingSheet['projection'], box: DrawingSourceBox | null): DrawingView[] {
+/** True when every standard view at `scale` fits inside its quarter of the sheet. */
+export function drawingScaleFits(views: Array<{ frame: ViewFrame; detail?: unknown }>, box: DrawingSourceBox | null, sizeMm: [number, number], scale: RationalScale): boolean {
+  if (box === null) return true
+  const [cw, ch] = cellSize(sizeMm)
+  const k = scale.numerator / scale.denominator
+  return views.filter((v) => v.detail === undefined).every(({ frame }) => {
+    const [eu, ev] = frameExtent(frame, box)
+    return eu * k <= cw && ev * k <= ch
+  })
+}
+
+const MAX_SCALE_TERM = 10000
+
+/**
+ * P10-14: read a typed drawing scale. "1:3", "1/3", "2:1", "1:2.5" (= 2:5),
+ * "0.5" (= 1:2) and "3" (= 3:1) all read; the ratio is reduced. Anything that
+ * is not a positive ratio reads as null.
+ */
+export function parseDrawingScale(text: string): RationalScale | null {
+  const t = text.trim().replace(',', '.')
+  const m = /^(\d+(?:\.\d+)?|\.\d+)\s*(?:[:/]\s*(\d+(?:\.\d+)?|\.\d+))?$/.exec(t)
+  if (m === null) return null
+  const a = Number(m[1])
+  const b = m[2] === undefined ? 1 : Number(m[2])
+  if (!(a > 0) || !(b > 0)) return null
+  // Clear the decimals: 1:2.5 -> 10:25 -> 2:5.
+  const places = Math.max(decimals(m[1]), m[2] === undefined ? 0 : decimals(m[2]))
+  const f = 10 ** places
+  const n = Math.round(a * f), d = Math.round(b * f)
+  const g = gcd(n, d)
+  const scale = { numerator: n / g, denominator: d / g }
+  if (scale.numerator > MAX_SCALE_TERM || scale.denominator > MAX_SCALE_TERM) return null
+  return scale
+}
+
+function decimals(s: string): number {
+  const dot = s.indexOf('.')
+  return dot < 0 ? 0 : s.length - dot - 1
+}
+
+/** "1:3" */
+export function formatDrawingScale(scale: RationalScale): string {
+  return `${scale.numerator}:${scale.denominator}`
+}
+
+/** Place the standard views on a sheet of `sizeMm`, keeping each view's frame. `fixed` is the operator's scale; absent = fit. */
+export function layoutStandardViews(views: DrawingView[], sizeMm: [number, number], projection: DrawingSheet['projection'], box: DrawingSourceBox | null, fixed?: RationalScale): DrawingView[] {
   const cells = viewCells(sizeMm, projection)
   // WO-3006: a detail view is placed by the operator and follows its parent's
   // scale times its own magnification; it never takes a standard cell.
-  const scale = fitDrawingScale(views.filter((v) => v.detail === undefined), box, sizeMm)
+  const scale = fixed ?? fitDrawingScale(views.filter((v) => v.detail === undefined), box, sizeMm)
   const laid = views.map((view) => {
     const name = view.frame.name
     const cell = name !== undefined && view.detail === undefined ? cells[name] : undefined
@@ -390,8 +455,26 @@ export function layoutStandardViews(views: DrawingView[], sizeMm: [number, numbe
   return laid.map((view) => {
     if (view.detail === undefined) return view
     const parent = laid.find((p) => p.id === view.detail?.parentViewId)
-    return parent === undefined ? view : { ...view, scale: multiplyScale(parent.scale, view.detail.magnification) }
+    if (parent === undefined) return view
+    return keepDetailCentre(view, multiplyScale(parent.scale, view.detail.magnification))
   })
+}
+
+/**
+ * A detail view at a new scale, its crop centre left where the operator put
+ * it on the sheet (the same rule as a magnification change, annotations.ts).
+ */
+function keepDetailCentre(view: DrawingView, scale: RationalScale): DrawingView {
+  if (view.detail === undefined) return { ...view, scale }
+  const { frame } = view
+  const c = view.detail.centerLocalMm
+  const d = [c[0] - frame.origin[0], c[1] - frame.origin[1], c[2] - frame.origin[2]]
+  const u = d[0] * frame.xAxis[0] + d[1] * frame.xAxis[1] + d[2] * frame.xAxis[2]
+  const v = d[0] * frame.upAxis[0] + d[1] * frame.upAxis[1] + d[2] * frame.upAxis[2]
+  const kOld = view.scale.numerator / view.scale.denominator
+  const kNew = scale.numerator / scale.denominator
+  const at: [number, number] = [view.sheetOriginMm[0] + u * kOld, view.sheetOriginMm[1] - v * kOld]
+  return { ...view, scale, sheetOriginMm: [at[0] - u * kNew, at[1] + v * kNew] }
 }
 
 /** a x b as a reduced ratio. */
@@ -465,7 +548,25 @@ export function resizeDrawingSheet(doc: DrawingDocument, sheetId: string, size: 
     sheets: doc.sheets.map((sheet) => sheet.id !== sheetId ? sheet : {
       ...sheet,
       sizeMm,
-      views: layoutStandardViews(sheet.views, sizeMm, sheet.projection, box),
+      views: layoutStandardViews(sheet.views, sizeMm, sheet.projection, box, sheet.scale),
+    }),
+  }
+}
+
+/**
+ * P10-14: set the sheet's scale (null = back to the largest standard scale
+ * that fits) and lay the standard views out again. Detail views keep their
+ * magnification of the new parent scale.
+ */
+export function setDrawingScale(doc: DrawingDocument, sheetId: string, scale: RationalScale | null, box: DrawingSourceBox | null, now?: string): DrawingDocument {
+  return {
+    ...doc,
+    editedAt: now ?? doc.editedAt,
+    sheets: doc.sheets.map((sheet) => {
+      if (sheet.id !== sheetId) return sheet
+      const { scale: _old, ...rest } = sheet
+      const next: DrawingSheet = scale === null ? rest : { ...rest, scale: { ...scale } }
+      return { ...next, views: layoutStandardViews(sheet.views, sheet.sizeMm, sheet.projection, box, next.scale) }
     }),
   }
 }

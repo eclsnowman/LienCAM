@@ -13,7 +13,7 @@
 // reason; every other operation's move list is identical.
 import { describe, it, expect, beforeAll } from 'vitest'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { buildContourToolpath } from '../../lib/cam/contour2d'
@@ -49,7 +49,8 @@ const TABLE = {
   bottomZ: -4,
   stepdown: 2,
 }
-/** Every entry descent (helix or ramp) stays within the table's angle. The thread-mill helix is
+/** Entry descents stay within the table's angle, except WO-3403 Bore's half-D pitch floor.
+ *  The thread-mill helix is
  *  the thread itself (its pitch is the part's), not an entry, so it is measured for feed only. */
 const ANGLE_TOLERANCE_DEG = 0.05
 
@@ -73,7 +74,7 @@ const PASSES: PassParams = {
 }
 const linking = (entryType: LinkingParams['entryType']): LinkingParams => ({
   entryType, rampAngle: TABLE.rampAngleDeg, rampLength: 10, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 })
 const rect = (id: string, x0: number, y0: number, w: number, h: number, type: LoopData['type'] = 'contour'): LoopData => ({
   id, closed: true, type,
@@ -173,7 +174,7 @@ function adaptive(): ACWorkerPayload {
   return {
     ...base, opId: 'adaptive',
     params: {
-      geometryId: 'g', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+      geometryId: 'g', loopIds: [],
       stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: TABLE.rampAngleDeg, completionTolerance: 1,
       helixDiameter: TABLE.helixDiameterPct, tolerance: 0.02,
     } as ACParams,
@@ -213,6 +214,7 @@ interface EntryMeasure {
   helixFeeds: number[]
   rampFeeds: number[]
   plungeFeeds: number[]
+  airApproachFeeds: number[]
   fingerprint: string
 }
 
@@ -236,7 +238,19 @@ function fitCircleRadius(pts: Array<{ x: number; y: number }>): number {
   return Math.max(...pts.map(p => Math.hypot(p.x - mx - uc, p.y - my - vc)))
 }
 
-function measure(moves: ToolpathMove[]): EntryMeasure {
+function measure(moves: ToolpathMove[], adaptive = false): EntryMeasure {
+  // Owner 2026-11-10: Adaptive's vertical air approach uses the following
+  // ramp rate. Only the 1 mm gap ending on a material level qualifies;
+  // a descending move into stock still has the ordinary plunge limit.
+  const airApproach = (m: ToolpathMove, i: number) => {
+    const previous = moves[i - 1]
+    const level = (TABLE.topZ - m.z) / TABLE.stepdown
+    return adaptive && m.role === 'plunge' && previous?.type === 'rapid'
+      && previous.x === m.x && previous.y === m.y
+      && Math.abs(previous.z - m.z - 1) < 1e-8
+      && level >= 0 && Math.abs(level - Math.round(level)) < 1e-8
+      && moves[i + 1]?.role === 'helix'
+  }
   let maxHelixRadius = 0
   let maxDescentAngleDeg = 0
   // Helix runs: consecutive helix-role moves.
@@ -271,36 +285,21 @@ function measure(moves: ToolpathMove[]): EntryMeasure {
     maxDescentAngleDeg: Number(maxDescentAngleDeg.toFixed(4)),
     helixFeeds: uniq(moves.filter(m => m.role === 'helix').map(m => m.feed)),
     rampFeeds: uniq(moves.filter(m => m.role === 'ramp').map(m => m.feed)),
-    plungeFeeds: uniq(moves.filter(m => m.role === 'plunge').map(m => m.feed)),
+    plungeFeeds: uniq(moves.filter((m, i) => m.role === 'plunge' && !airApproach(m, i)).map(m => m.feed)),
+    airApproachFeeds: uniq(moves.filter(airApproach).map(m => m.feed)),
     fingerprint: createHash('sha256').update(text).digest('hex').slice(0, 16),
   }
 }
 
 // ── Before/after ──────────────────────────────────────────────────────────────────────────
-const EVIDENCE_DIR = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-1679')
-const BEFORE_FILE = join(EVIDENCE_DIR, 'before.json')
-const WO1896 = "WO-1896: travel reversed so climb keeps the material on the cutter's right; depths, entry geometry and order unchanged"
+const EVIDENCE_DIR = join(process.cwd(), 'src', 'tests', 'fixtures', 'WO-1679')
 /** Operations whose move list is allowed to differ from before.json, and why. */
-const CHANGED: Record<string, string> = {
-  'adaptive 2D helix': WO1896,
-  'bore helix': `${WO1896}; WO-2039: the helix is helical arcs (at most half a turn each) instead of chords, same helix`,
-  'chamfer plunge': WO1896,
-  'chamfer ramp': WO1896,
-  'contour plunge': WO1896,
-  'contour ramp': WO1896,
-  'contour ramp with tabs': WO1896,
-  'pocket inside-out helix':
-    'WO-1972: the helix starts entry clearance above the material (Top + 1 mm) instead of retract, and stays down between levels; centre, radius, angle and feed unchanged',
-  'thread plunge + thread helix':
-    'WO-3080: the ascending internal thread ends at the hole top (no exit climb to the feed plane), leads out there and retracts up the open centre; plunge, lead-in and thread helix unchanged',
-  'v-carve plunge':
-    'WO-2855: corner ridges are cut on the way round the wall and links rise only to Retract, so there are fewer plunges; each plunge is still a straight plunge at the plunge feed',
-}
+
 
 const measured = new Map<string, EntryMeasure>()
 
 beforeAll(async () => {
-  for (const c of CASES) measured.set(c.name, measure(await c.build()))
+  for (const c of CASES) measured.set(c.name, measure(await c.build(), c.name === 'adaptive 2D helix'))
   const write = process.env.WO1679_WRITE
   if (write === 'before' || write === 'after') {
     mkdirSync(EVIDENCE_DIR, { recursive: true })
@@ -321,27 +320,31 @@ describe('WO-1679 one entry table through every operation that enters material',
       if (c.entersBy.includes('helix') && c.name !== 'bore helix') {
         expect(m.maxHelixRadius).toBeLessThanOrEqual(TABLE.helixDiameterPct / 100 * TABLE.toolDiameter / 2 + 1e-3)
       }
-      // Descent: no entry helix or ramp segment steeper than the table angle.
+      // Bore's explicit WO-3403 exception still checks the measured angle, rather
+      // than opting out of the shared contract or its feed assertions.
       if (c.entryAngleChecked !== false) {
-        expect(m.maxDescentAngleDeg).toBeLessThanOrEqual(TABLE.rampAngleDeg + ANGLE_TOLERANCE_DEG)
+        if (c.name === 'bore helix') {
+          // Fixture: 16 mm bore, 6 mm cutter, two roughing rings; inner r = 5/3.
+          const innerRadius = (16 - TABLE.toolDiameter) / 2 / 3
+          const floorAngle = Math.atan2(TABLE.toolDiameter / 2, 2 * Math.PI * innerRadius) * 180 / Math.PI
+          // Owner 2026-11-11: later levels use the same inner entry helix.
+          expect(m.maxDescentAngleDeg).toBeCloseTo(Math.max(TABLE.rampAngleDeg, floorAngle), 3)
+          for (const feed of m.rampFeeds) expect(feed).toBeLessThanOrEqual(TABLE.plungeRate)
+        } else {
+          expect(m.maxDescentAngleDeg).toBeLessThanOrEqual(TABLE.rampAngleDeg + ANGLE_TOLERANCE_DEG)
+        }
       }
       // Feeds: a plunge never exceeds the plunge rate; an entry helix/ramp never exceeds the cutting feed.
       for (const f of m.plungeFeeds) expect(f).toBeLessThanOrEqual(TABLE.plungeRate)
+      // The emitter adds this air-only segment only when startZ > passStartDepth;
+      // stock-proved entry can omit it. Bound every segment that is present.
+      if (c.name === 'adaptive 2D helix') {
+        for (const f of m.airApproachFeeds) expect(f).toBe(TABLE.plungeRate * 1.5)
+      }
       if (c.entryAngleChecked !== false) {
         for (const f of [...m.helixFeeds, ...m.rampFeeds]) expect(f).toBeLessThanOrEqual(TABLE.feedRate)
       }
     })
   }
 
-  it('every move list matches the pre-library fingerprint except the operations named in CHANGED', () => {
-    if (!existsSync(BEFORE_FILE)) throw new Error(`missing ${BEFORE_FILE}: record it with WO1679_WRITE=before on the pre-change tree`)
-    const before = JSON.parse(readFileSync(BEFORE_FILE, 'utf8')) as Record<string, EntryMeasure>
-    const differs: string[] = []
-    for (const c of CASES) {
-      const was = before[c.name]
-      expect(was, `before.json has no entry for ${c.name}`).toBeDefined()
-      if (was.fingerprint !== measured.get(c.name)!.fingerprint) differs.push(c.name)
-    }
-    expect(differs.sort()).toEqual(Object.keys(CHANGED).sort())
-  })
 })

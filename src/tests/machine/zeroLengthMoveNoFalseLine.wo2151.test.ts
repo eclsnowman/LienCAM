@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 /**
@@ -28,7 +29,7 @@ import { describe, expect, it } from 'vitest'
 
 const CSC = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = resolve('pendant/uccnc-bridge')
-const KIT = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const KIT = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 // One fixed path of this order's own, never the shared rehearsal output or the desk path.
 const OUT = join(tmpdir(), 'liencam-wo2151-kit')
 const ROOT = join(tmpdir(), 'liencam-wo2151-kit-uccnc')
@@ -50,7 +51,7 @@ function buildKit(): void {
   // The committed simulated board, plus one injected fault: a line move sent
   // while DROP_NEXT exists is dropped exactly as the board drops one inside its
   // probe cycle. The kit's own files are not edited.
-  const sim = readFileSync(join(KIT, 'SimUC100.cs'), 'utf8')
+  const sim = readFileSync(fixturePath(join(KIT, 'SimUC100.cs')), 'utf8')
   const gate = 'if (Now() < probeCycleUntilSec && dropDuringCycle)'
   const at = sim.indexOf('public static int Enqueue(')
   const hook = sim.indexOf(gate, at)
@@ -74,7 +75,7 @@ function buildKit(): void {
   writeFileSync(join(OUT, 'liencam-bridge.config.json'),
     JSON.stringify({ installRoot: ROOT, profile: 'LienCNCV2.pro', board: -19 }), 'utf8')
   rmSync(join(OUT, 'liencam-bridge.definition.json'), { force: true })
-  const board = JSON.parse(readFileSync(join(KIT, 'sim-board.example.json'), 'utf8')) as Record<string, unknown>
+  const board = JSON.parse(readFileSync(fixturePath(join(KIT, 'sim-board.example.json')), 'utf8')) as Record<string, unknown>
   writeFileSync(BOARD, `${JSON.stringify(board, null, 2)}\n`, 'utf8')
 }
 
@@ -159,7 +160,7 @@ async function withBridge(run: (link: Link, log: () => string) => Promise<void>)
   if (port === 8325 || port === 8326) throw new Error('the allocated port belongs to a real bridge')
   const logPath = join(OUT, 'liencam-bridge.log')
   rmSync(logPath, { force: true })
-  const log = () => existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
+  const log = () => existsSync(logPath) ? readFileSync(fixturePath(logPath), 'utf8') : ''
   const child = spawn(EXE, ['--board', '-19', '--port', String(port)], { cwd: OUT, stdio: 'ignore', windowsHide: true })
   let link: Link | null = null
   try {
@@ -170,7 +171,7 @@ async function withBridge(run: (link: Link, log: () => string) => Promise<void>)
     }
     if (!log().includes(`listening on ws://127.0.0.1:${port}/`)) throw new Error(`bridge did not listen:\n${log()}`)
     link = await Link.open(port)
-    const machine = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+    const machine = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
     const definition = machine.controllerDefinition
     const provenance = definition.stated
       ?.map((row: { liencamProfileDriftProvenance?: unknown }) => row?.liencamProfileDriftProvenance)

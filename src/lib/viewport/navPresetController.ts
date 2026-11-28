@@ -7,6 +7,7 @@
 // mouseButtons/touches mapping, modifier-aware remap, and invert-zoom/pan
 // behavior instead of each viewport growing its own copy.
 import * as THREE from 'three'
+import { installOrbitPivot, type OrbitPivotOptions } from './orbitPivot'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import {
   NAV_PRESETS,
@@ -60,7 +61,9 @@ export interface NavPresetController {
   dispose(): void
 }
 
-export interface NavPresetControllerOptions {
+export interface NavPresetControllerOptions extends OrbitPivotOptions {
+  /** Read at gesture end so an open viewport follows the saved preference. */
+  getOrbitCoasting?: () => boolean
   /** Opt into three.js's native wheel-dolly anchor. Kept runtime-scoped rather
    *  than embedded in NAV_PRESETS until Operator decides whether it is taste or a
    *  universal navigation rule. */
@@ -111,8 +114,32 @@ export function createNavPresetController(
   domElement: HTMLElement,
   options: NavPresetControllerOptions = {},
 ): NavPresetController {
+  // Keep native damping while dragging. At release discard its pending deltas,
+  // rather than disabling damping (which would change the drag speed/feel).
+  // OrbitControls exposes no stop-inertia API; these are the same internals
+  // its update() clears when damping is disabled, without moving the camera.
+  const stopCoasting = () => {
+    if (options.getOrbitCoasting?.() ?? false) return
+    const native = controls as unknown as {
+      _sphericalDelta: THREE.Spherical
+      _panOffset: THREE.Vector3
+      _scale: number
+    }
+    native._sphericalDelta.set(0, 0, 0)
+    native._panOffset.set(0, 0, 0)
+    native._scale = 1
+  }
+  controls.addEventListener('end', stopCoasting)
   const originalZoomToCursor = controls.zoomToCursor
   controls.zoomToCursor = options.zoomToCursor ?? false
+  let appliedPreset: NavPreset = NAV_PRESETS['liencnc-default']
+  const pivot = installOrbitPivot(controls, domElement, options, event => {
+    const button = event.button === 0 ? 'LEFT' : event.button === 1 ? 'MIDDLE' : event.button === 2 ? 'RIGHT' : null
+    if (!button) return false
+    if (appliedPreset.modifierRules) return resolveNavAction(appliedPreset, button, { shift: event.shiftKey, ctrl: event.ctrlKey, alt: event.altKey }) === 'orbit'
+    const action = controls.mouseButtons[button]
+    return event.shiftKey || event.ctrlKey || event.metaKey ? action === THREE.MOUSE.PAN : action === THREE.MOUSE.ROTATE
+  })
   let navModifierPreset: NavPreset | null = null
   let navInvertZoom = false
   let navInvertPan = false
@@ -229,6 +256,7 @@ export function createNavPresetController(
   return {
     apply: (presetId, invertZoom, invertPan) => {
       const preset = NAV_PRESETS[presetId] ?? NAV_PRESETS['liencnc-default']
+      appliedPreset = preset
       controls.mouseButtons = {
         LEFT:   navActionToMouse(preset.mouseButtons.LEFT),
         MIDDLE: navActionToMouse(preset.mouseButtons.MIDDLE),
@@ -253,6 +281,8 @@ export function createNavPresetController(
       return dx * dx + dy * dy > thresholdSqPx
     },
     dispose: () => {
+      controls.removeEventListener('end', stopCoasting)
+      pivot.dispose()
       domElement.removeEventListener('pointerdown', handleRightButtonPointerDown)
       setNavModifierPreset(null)
       setInvertZoom(false)

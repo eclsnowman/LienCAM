@@ -7,12 +7,6 @@
 //   GATE D: exact planar section (BRepAlgoAPI_Section vs gp_Pln)
 //   GATE E: surface classification (BRepAdaptor_Surface.GetType, D5 groundwork)
 //
-// NOTE on TopTools_IndexedMapOfShape: the binding exists in the d.ts but its base class
-// NCollection_BaseMap was NOT bound, so constructing it throws UnboundTypeError at
-// runtime. Until the module is rebuilt with that base bound, unique-subshape indexing
-// uses TopExp_Explorer + IsSame dedup in first-encounter order — which is exactly the
-// traversal order TopExp::MapShapes uses internally, so GATE B still proves the
-// determinism ADR 0018 D3 requires.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -23,6 +17,7 @@ import {
   _resetOcctModelForTest,
   type OcctModelModule,
 } from "../../lib/cam/geometry/occt/model/loader";
+import { uniqueSubshapes as mapSubshapes } from "../../lib/cam/geometry/occt/model/core";
 import type {
   TopoDS_Shape,
   TopAbs_ShapeEnum,
@@ -70,27 +65,9 @@ function readStepShape(file: string): TopoDS_Shape {
   }
 }
 
-/**
- * Unique subshapes of a type, in first-encounter (deterministic DFS) order — the same
- * order TopExp::MapShapes would index them. See header note for why the indexed map
- * itself is unusable in this build.
- */
-// `type` is widened to `| object` because the d.ts types enum MEMBERS as {} while
-// parameters want the enum alias; the cast below bridges that declaration quirk.
+/** Unique subshapes in OCCT MapShapes index order (ADR 0018 D3). */
 function uniqueSubshapes(shape: TopoDS_Shape, type: TopAbs_ShapeEnum | object): TopoDS_Shape[] {
-  const out: TopoDS_Shape[] = [];
-  const ex = new oc.TopExp_Explorer_2(
-    shape,
-    type as TopAbs_ShapeEnum,
-    oc.TopAbs_ShapeEnum.TopAbs_SHAPE as TopAbs_ShapeEnum,
-  );
-  for (; ex.More(); ex.Next()) {
-    const s = ex.Current();
-    if (out.some((u) => u.IsSame(s))) s.delete();
-    else out.push(s);
-  }
-  ex.delete();
-  return out;
+  return mapSubshapes(oc, shape, type as TopAbs_ShapeEnum);
 }
 
 function freeAll(list: TopoDS_Shape[]): void {

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 // WO-3256: the guide comes back ONCE when the exact editor it opened closes,
 // and is cleared by anything else that could make a return stale.
 vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../../components/viewport/Viewport')>({
@@ -19,7 +21,7 @@ const desktopHost = { openProjectFile: vi.fn(async () => null), recentProjects: 
 const guide = () => screen.queryByRole('dialog', { name: 'Guided setup' })
 async function openGuide() {
   act(() => useCamStore.getState().openModal('settings'))
-  fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+  fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
   return within(await screen.findByRole('dialog', { name: 'Guided setup' }))
 }
 const operator = { ...createSampleMachine(), id: 'operator', name: 'Operator machine' }
@@ -145,7 +147,7 @@ describe('WO-3256 Guided setup return', () => {
     await openGuide()
     act(() => useCamStore.getState().openModal('settings'))
     expect(guide()).toBeNull()
-    expect(screen.getByTestId('settings-modal-panel')).toBeTruthy()
+    expect(screen.getByTestId('settings2-window')).toBeTruthy()
     act(() => useCamStore.getState().closeModal())
     expect(guide()).toBeNull()
   })

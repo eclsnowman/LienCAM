@@ -2,6 +2,7 @@
 // declared filters (filters.ts) and chain extraction (extract.ts), with every number from
 // parameters.ts. At parity `axis` equals today's V-carve medialAxis on every input.
 
+import { evaluateMedialBatch, type MedialBatchInput, type MedialBatchOptions } from './batch'
 import { MEDIAL_PARAMETERS as P } from './parameters'
 import { PARITY_MEDIAL_POLICY, type MedialPolicy } from './policy'
 import { construct, normalizeRegion } from './construct'
@@ -59,10 +60,15 @@ export function regionPerimeter(region: Region): number {
 export function createMedialService(policy: MedialPolicy = PARITY_MEDIAL_POLICY) {
   /** The medial axis of one region as chains: today's medialAxis. Contours must be simple and
    *  non-overlapping (weld overlapping outlines first). */
-  function axis(region: Region, opts: MedialAxisOptions): AxisPath[] {
+  function solve(region: Region, opts: MedialAxisOptions): { paths: AxisPath[]; graph: MedialGraph | null } {
     const built = filteredGraph(region, opts)
-    if (!built || built.graph.nodes.length === 0) return []
-    return extractPaths(built.graph.nodes, built.settings.simplifyTol)
+    return { paths: built ? extractPaths(built.graph.nodes, built.settings.simplifyTol) : [], graph: built?.graph ?? null }
+  }
+  function axis(region: Region, opts: MedialAxisOptions): AxisPath[] {
+    return solve(region, opts).paths
+  }
+  function batch(input: MedialBatchInput, options?: MedialBatchOptions) {
+    return evaluateMedialBatch(input, solve, options)
   }
   /** The axis plus its point sites (single-point chains: a disc, a dot). */
   function analyse(region: Region, opts: MedialAxisOptions): MedialResult {
@@ -74,7 +80,7 @@ export function createMedialService(policy: MedialPolicy = PARITY_MEDIAL_POLICY)
   function graph(region: Region, opts: MedialAxisOptions): MedialGraph | null {
     return filteredGraph(region, opts)?.graph ?? null
   }
-  return { policy, parameters: P, axis, analyse, graph, trimByRadius, carveSpacing, floorCoreSpacing }
+  return { policy, parameters: P, axis, analyse, graph, batch, trimByRadius, carveSpacing, floorCoreSpacing }
 }
 
 export type MedialService = ReturnType<typeof createMedialService>

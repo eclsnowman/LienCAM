@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +11,9 @@ import type {
 } from '../../lib/machine/bridgeTransport'
 import type { UccncTransport } from '../../lib/machine/uccncController'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -192,17 +196,19 @@ describe('WO-998 controller setup bodies', () => {
 describe('WO-998 zero-row door', () => {
   it('opens Machine Definitions at the highlighted setup group and removes baud from the Control rail', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await screen.findByTestId('control-page', {}, { timeout: 10000 })
 
-    let gear = screen.getByTestId('control-controller-setup')
-    expect(gear.closest('.panel-header')).toBeTruthy()
-    expect(gear.parentElement?.querySelector('[data-testid="control-machine-toggle"]')).toBeTruthy()
+    // UI-DESIGN-RULES 6.1 row 3 (owner 11-18): in the New UI the door is the Machine heading
+    // itself, one button with the gear inside, so it stays a heading when the panel folds.
+    let gear = controlDetail('control-controller-setup')
+    expect(gear.closest('.ui2-heading-button')).toBeTruthy()
+    expect(gear.closest('.panel-header')?.querySelector('[data-testid="control-machine-toggle"]')).toBeTruthy()
     expect(screen.queryByTestId('control-baud')).toBeNull()
 
     fireEvent.click(screen.getByTestId('control-machine-toggle'))
     expect(screen.getByTestId('control-machine-collapsed-values')).toBeTruthy()
-    expect(screen.queryByTestId('control-controller-setup')).toBeNull()
+    expect(screen.getByTestId('control-controller-setup').closest('.ui2-heading-button')).toBeTruthy()
 
     fireEvent.click(screen.getByTestId('control-machine-toggle'))
     gear = screen.getByTestId('control-controller-setup')

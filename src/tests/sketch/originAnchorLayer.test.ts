@@ -24,7 +24,7 @@ const ORDINARY_POINT: SketchEntity = {
 function sketch(entities: SketchEntity[] = [ORIGIN, ORDINARY_POINT]): Sketch {
   return {
     id: 'sketch',
-    layerId: 'layer',
+    layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities,
     constraints: [],
     dimensions: [],

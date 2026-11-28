@@ -280,8 +280,9 @@ describe('Smart Height V2-only persistence', () => {
   it('loads schema v18 without inventing authority and leaves re-authoring to the operation boundary', () => {
     const input = projectWithOperations([operationRecord()])
     const migrated = migrateProjectData(JSON.parse(JSON.stringify(input))) as any
-    expect(CURRENT_PROJECT_SCHEMA_VERSION).toBe(19)
-    expect(migrated.schemaVersion).toBe(19)
+    // WO-3357 (4f2b9327a9): schema v20 changes sketch storage, not height
+    // authority. The sketch-free v18 fixture migrates to the current schema.
+    expect(migrated.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION)
     expect(migrated.setups[0].operations[0]).not.toHaveProperty('smartHeight')
 
     const reopened = migrateProjectData(JSON.parse(JSON.stringify(migrated))) as any

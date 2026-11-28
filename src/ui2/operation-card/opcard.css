@@ -1,0 +1,201 @@
+/* WO-3295: the Operation card's own parts (the kit draws the card, sections, rows and fields).
+   Colours and sizes are the custom properties of src/theme/tokens.ts only. */
+
+.opcard { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; container-type: inline-size; }
+
+/* a narrow card (the smallest windows, a large interface scale) gives the value column more of
+   the row and tightens the segmented choices, so nothing runs past the card */
+@container (max-width: 300px) {
+  [data-ui2] .opcard .kit-proprow { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  [data-ui2] .opcard .kit-segment { padding: 0 var(--pad-chip); }
+}
+
+/* the card is the one card in the shell's Properties slot (it draws its own header): it fills the
+   slot, its header names the operation, its body scrolls, its footer stays in view */
+.opcard > .kit-card { flex: 1; min-height: 0; }
+.opcard > .kit-card > .kit-card-body { overflow-x: hidden; overflow-y: auto; padding: var(--sp3) 0; }
+
+.opcard-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp2);
+  min-width: 0;
+}
+
+.opcard-next { display: flex; margin-bottom: var(--sp2); }
+.opcard-loops { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2); }
+
+.opcard-figure {
+  display: block;
+  width: 100%;
+  max-width: var(--w-props);
+  color: var(--tx2);
+}
+.opcard-figure svg { display: block; width: 100%; height: auto; max-height: calc(var(--h-row) * 3); }
+
+.opcard-heights, .opcard-feeds { display: grid; gap: var(--sp2); }
+
+.opcard-note { margin: 0; color: var(--tx2); font-size: var(--f-cap); }
+
+.opcard-target { margin: 0 0 var(--sp2); color: var(--tx2); font-size: var(--f-cap); overflow-wrap: anywhere; }
+.opcard-target[data-tone='warn'] { color: var(--tx); border-left: 2px solid var(--warn); padding-left: var(--sp2); }
+.opcard-hint { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp2); }
+.opcard-hint > span { flex: 1 1 12em; min-width: 0; }
+
+.opcard-reason {
+  margin: 0 0 var(--sp2);
+  color: var(--tx);
+  font-size: var(--f-cap);
+  border-left: 2px solid var(--warn);
+  padding-left: var(--sp2);
+}
+
+/* a locked field's reason opens toward the card, and only while it is shown, so a hidden one
+   never widens the scrolling body (kit popovers open rightward from the field) */
+[data-ui2] .opcard .kit-reason { left: auto; right: 0; }
+[data-ui2] .opcard .kit-field:not(:hover):not(:focus-within) > .kit-reason { display: none; }
+
+/* every control keeps the 20 px hit floor after interface scale (rule 4; --hit is the shell's
+   floor divided by the scale, as shell.css lifts its own fields) */
+[data-ui2] .opcard :is(.kit-number, .kit-text) { height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px)); }
+/* a segmented choice whose words need two lines grows to show them rather than clipping them */
+[data-ui2] .opcard .kit-segmented { height: auto; min-height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px)); }
+[data-ui2] .opcard .kit-segments { height: auto; min-height: inherit; }
+[data-ui2] .opcard .kit-segment { line-height: 1.15; }
+/* and a choice whose words do not fit the value column side by side wraps onto a second row of
+   segments, in every language, instead of running past the card */
+[data-ui2] .opcard .kit-segmented { max-width: 100%; min-width: 0; }
+[data-ui2] .opcard .kit-segments { display: flex; flex-wrap: wrap; max-width: 100%; }
+[data-ui2] .opcard .kit-segment { flex: 1 1 auto; }
+[data-ui2] .opcard :is(.kit-number, .kit-text) input,
+[data-ui2] .opcard .kit-segment,
+[data-ui2] .opcard .kit-button { min-height: var(--hit, var(--min-hit)); }
+/* a toggle's (invisible) box fills its whole label, so the hit target is the row, not the 14 px
+   square (as the Sketch snaps and Model cards do) */
+[data-ui2] .opcard .kit-toggle-label { position: relative; min-height: max(var(--h-ctl), var(--hit, var(--min-hit))); }
+[data-ui2] .opcard .kit-toggle input { inset: 0; width: 100%; height: 100%; }
+
+/* the Name row and the reason line line up with the section rows */
+/* rule 11: a disabled Create's reason, pinned to the foot of the scrolling body, next to Create */
+.opcard > .kit-card > .kit-card-body > .opcard-create-why {
+  position: sticky;
+  bottom: calc(-1 * var(--sp5));
+  margin: var(--sp4) calc(-1 * var(--sp5)) calc(-1 * var(--sp5));
+  padding: var(--sp3) calc(var(--sp5) + var(--sp4));
+  background: var(--panel);
+  border-top: 1px solid var(--b2);
+}
+.opcard-create-why > .opcard-reason { margin: 0; }
+.opcard-create-why > .opcard-next { margin: var(--sp2) 0 0; }
+.opcard > .kit-card > .kit-card-body > :is(.kit-proprow, .opcard-reason, .opcard-target, .opcard-note, .opcard-next) { margin-left: var(--sp4); margin-right: var(--sp4); }
+
+/* the tool section: one picker across the row (M1's tool row) */
+.opschema-form .opschema-wide { padding-left: var(--sp4); padding-right: var(--sp4); }
+.opcard-toolpick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp3);
+  min-height: calc(var(--h-row) * 1.6);
+  padding: var(--sp2) var(--sp4) var(--sp2) var(--sp3);
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+}
+.opcard-toolpick:hover { background: var(--ctl-hover); }
+.opcard-toolpick:focus-within { outline: 2px solid var(--acc-soft); outline-offset: 1px; }
+.opcard-toolpick-figure { flex: none; display: block; width: calc(var(--h-row) * 0.6); }
+.opcard-toolglyph { display: block; width: 100%; height: auto; }
+.opcard-toolpick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.opcard-toolpick-name { color: var(--tx); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opcard-toolpick-detail { color: var(--tx2); font-size: var(--f-cap); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the kit list sits over the whole row, see-through: pressing the row opens it; its chevron shows */
+[data-ui2] .opcard-toolpick > .kit-select { position: absolute; inset: 0; height: auto; border: 0; background: transparent; }
+[data-ui2] .opcard-toolpick > .kit-select > select { width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+/* the geometry chip (M1's Regions row): the source in the accent, its loop count, a clear button */
+.opcard-geometry { display: flex; flex-direction: column; gap: var(--sp2); flex: 1; min-width: 0; }
+.opcard-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp2);
+  min-height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px));
+  padding: 0 0 0 var(--sp3);
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+}
+.opcard-chip[data-picked='yes'] { border-color: var(--acc); background: var(--acc-soft); color: var(--acc-ink); }
+.opcard-chip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opcard-chip[data-picked='no'] .opcard-chip-name { color: var(--tx3); font-style: italic; }
+.opcard-chip-count { flex: none; min-width: 1.4em; padding: 0 var(--sp2); border-radius: var(--r-sm); background: var(--acc); color: var(--on-acc); font-size: var(--f-cap); text-align: center; }
+[data-ui2] .opcard-chip > .kit-select { position: absolute; inset: 0; height: auto; border: 0; background: transparent; }
+[data-ui2] .opcard-chip > .kit-select > select { width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+[data-ui2] .opcard-chip > .kit-select > .kit-chevron { display: none; }
+.opcard-chip-clear { position: relative; z-index: 1; flex: none; }
+.opcard-geometry > .kit-section { border-bottom: 0; }
+/* M3 B11: Pick on part, under the chip; armed, it says what to click */
+.opcard-facepick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2); min-width: 0; }
+.opcard-facepick[data-armed='yes'] > .opcard-note { flex: 1 1 12em; color: var(--tx); }
+/* WO-3388 slice 7: the Reference plane row with its Picked surface pick */
+.opcard-datum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2); min-width: 0; }
+.opcard-datum > .opcard-note { flex: 1 1 12em; }
+/* M3 B11 (audit round 3): the Drill card's holes, one size per row */
+.opcard-holes { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp2); min-width: 0; }
+
+/* the height planes (M1's Heights figure), in the theme's tokens */
+.opcard-planes { display: block; width: 100%; height: auto; }
+.opcard-planes-label { fill: var(--tx2); font: var(--f-cap) var(--sans); }
+.opcard-planes-value { fill: var(--tx); font-family: var(--mono); font-size: var(--f-cap); }
+
+/* the section summaries read as M1's: small and in the body face */
+[data-ui2] .opcard .kit-section-summary { font-family: var(--sans); font-size: var(--f-cap); color: var(--tx2); }
+/* segments hug their words, so a two-word choice fits the value column on one row as M1's does */
+[data-ui2] .opcard .kit-segment { padding: 0 var(--pad-chip); }
+/* a segmented choice fills the value column, as M1's Climb | Conventional does */
+[data-ui2] .opcard .kit-proprow .kit-segmented { flex: 1; }
+[data-ui2] .opcard .kit-proprow .kit-segments { width: 100%; }
+
+/* M3 B11: the Tool row's empty library (starter set, New tool) and the New tool form, in the
+   row's full width under the pick */
+/* one column that never grows past the card: a long tool name is cut with an ellipsis, inside the edge */
+.opcard-notools { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp2); min-width: 0; }
+.opcard-newtool {
+  display: grid;
+  gap: var(--sp2);
+  padding: var(--sp2);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+}
+/* "How was this calculated": each plane's value and who set it, the full working folded under them */
+.opcard-how { display: grid; gap: var(--sp1); }
+.opcard-how-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp2); min-width: 0; }
+.opcard-signed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2); min-width: 0; }
+
+/* Design parts D4: a 2D part's Top/Bottom picks: the pick, then its offset or Z */
+.opcard-flat { display: flex; flex-direction: column; gap: var(--sp1); margin-bottom: var(--sp2); }
+/* the edge names are short (Top, Bottom), so the pick and its number take the rest of the row and
+   "Stock bottom" and a through offset show whole, at every card width */
+[data-ui2] .opcard .opcard-flat .kit-proprow { grid-template-columns: 4.5em minmax(0, 1fr); }
+.opcard-flat-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 7.5em); gap: var(--sp2); align-items: center; min-width: 0; flex: 1; }
+.opcard-flat-value { min-width: 0; }
+
+/* WO-3388 picture check: a segmented choice keeps the kit's inset round its lit segment at the
+   value column's edge, and a choice that wraps to a second row of segments keeps air above and
+   below each word (Finished face, Tool containment) */
+[data-ui2] .opcard .kit-segments { padding: 2px; gap: 2px; }
+[data-ui2] .opcard .kit-segment { padding: var(--sp1) var(--pad-chip); }
+/* each switch is its own row, so two in a row ("Both sides at each level", "Finish pass") never
+   run into each other */
+[data-ui2] .opcard .kit-toggle { display: flex; }
+/* WO-3388 picture check (proximity): a Geometry row that grows (its loop list, Find holes, Section
+   at Z) keeps its label on its first line, beside the source chip, not halfway down the list */
+[data-ui2] .opcard .kit-proprow:has(.opcard-geometry) { align-items: start; }
+[data-ui2] .opcard .kit-proprow:has(.opcard-geometry) > .kit-proprow-label {
+  display: flex; align-items: center; min-height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px));
+}
+/* the Section height field carries its own label, right beside it */
+.opcard-inline-label { color: var(--tx2); font-size: var(--f-cap); white-space: nowrap; }

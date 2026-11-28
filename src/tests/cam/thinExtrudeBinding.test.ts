@@ -62,7 +62,7 @@ const BODY = 'F1'
 const SKETCH = 'sketch3d:S1'
 
 const sketchOf = (entities: SketchEntity[]): Sketch =>
-  ({ id: 'S1', layerId: 'L1', constraints: [], dimensions: [], solveStatus: null, entities }) as unknown as Sketch
+  ({ id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', constraints: [], dimensions: [], solveStatus: null, entities }) as unknown as Sketch
 
 const RECT: SketchEntity[] = [
   { id: 'r0', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 40, y: 0 } },
@@ -145,7 +145,7 @@ function op(id: string, geometryId: string, extra: Record<string, unknown> = {})
       topHeight: 0, topHeightMode: 'absolute', bottomHeight: -5, bottomHeightMode: 'absolute',
     },
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
-    linking: { entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+    linking: { entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, },
     params: { geometryId, loopIds: [] },
     toolpathMoves: [{ type: 'rapid', x: 0, y: 0, z: 10, role: 'rapid' }],
     ...extra,

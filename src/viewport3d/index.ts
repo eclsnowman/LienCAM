@@ -84,3 +84,4 @@ export {
   type ImportedBodySummary,
   type AdoptedBodySummary,
 } from './geomBridgeSession';
+export { attachBodySilhouette, detachBodySilhouette, curvedTriangleData, curvedTrianglesOf, silhouetteSegmentsFor } from './bodySilhouette'

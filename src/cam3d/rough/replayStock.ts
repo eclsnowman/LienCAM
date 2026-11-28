@@ -2,7 +2,15 @@ import type { CutterSpec } from '../kernel/types';
 import type { IrMove } from '../ir/types';
 import type { ToolpathMove } from '../../types';
 import { effectiveMoveRole, isStockCuttingRole } from '../../lib/cam/stockCuttingRoles';
-import { removeSweep, type LinearMove, type ZDexelField } from '../stock';
+import { removeSweep, type Box3, type LinearMove, type ZDexelField } from '../stock';
+
+/** Accepted predecessor programs, before any sampled-field reconstruction.
+ * Planning keeps its retained grid; publication replays each cutter from the
+ * original box so sub-cell remnants cannot become fictional cleared stock. */
+export interface PredecessorStockReplay {
+  bounds: Box3;
+  paths: ReadonlyArray<{ cutter: CutterSpec; moves: readonly IrMove[] }>;
+}
 
 export type ToolTipPosition = {
   x: number;

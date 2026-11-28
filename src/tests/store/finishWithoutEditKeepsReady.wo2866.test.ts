@@ -140,7 +140,7 @@ function readyOp(id: string, type: 'contour_2d' | 'adaptive_clearing_2d' | 'dril
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: type === 'contour_2d'
       ? { geometryId, loopIds: [] }
@@ -151,7 +151,7 @@ function readyOp(id: string, type: 'contour_2d' | 'adaptive_clearing_2d' | 'dril
         }
       : {
           geometryId, loopIds: [], boundarySource: 'geometry',
-          targetEngagement: 0.4, maxEngagement: 0.7, stepDistance: 0.4,
+          stepDistance: 0.4,
           thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
         },
   } as unknown as Operation, { geometryIds: [geometryId] })

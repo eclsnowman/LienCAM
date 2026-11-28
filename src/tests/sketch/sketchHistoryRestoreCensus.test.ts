@@ -57,7 +57,7 @@ describe('SKC-56-R2: sketchHistory/sketchFuture call-site census (AST-derived)',
   const allHits = DERIVED_FILES.flatMap((f) => sweepFile(f))
   const storeSource = readFileSync(sourceUrl(DERIVED_FILES[0]), 'utf8')
 
-  it('sanity: the sweep actually found the 20 known writes -- a much-lower count means the parser or the file broke, not that sites vanished', () => {
+  it('sanity: the sweep actually found the 22 known writes -- a much-lower count means the parser or the file broke, not that sites vanished', () => {
     // 10 originals + the SKC-65 entry-snapshot pair (snapshotSketchEntry
     // clone x2, cancelActiveSketch restore x2) + the INT-21 newProject
     // document-reset pair (16) + the WO-1585 discardPendingHistory pop (1 --
@@ -65,8 +65,9 @@ describe('SKC-56-R2: sketchHistory/sketchFuture call-site census (AST-derived)',
     // a single site, not a matched pair like every other approved function).
     // + the withReferenceImagesOnSketchCancel snapshot rebuild (1: sketchFuture reset; its local
     // sketchHistory variable is not a store write, see EXTRA_CENSUS_ENTRIES) + the WO-3133
-    // rejected-dimension transaction's paired pre-push stack rollback (2).
-    expect(allHits.length).toBe(20)
+    // rejected-dimension transaction's paired pre-push stack rollback (2) + the WO-3375 toolpath
+    // Cancel restore point's guarded pair (2, captureRestorePoint).
+    expect(allHits.length).toBe(22)
   })
 
   it('every sketchHistory/sketchFuture write site matches EXACTLY ONE census entry', () => {
@@ -138,7 +139,9 @@ describe('SKC-56-R2: sketchHistory/sketchFuture call-site census (AST-derived)',
       // discard-pending census class).
       'discardPendingHistory',
       // Cancel-snapshot rebuild (see EXTRA_CENSUS_ENTRIES).
-      REFERENCE_IMAGE_CANCEL_FN])
+      REFERENCE_IMAGE_CANCEL_FN,
+      // WO-3375 toolpath Cancel restore point (see the guarded-restore class).
+      'captureRestorePoint'])
     const outside = allHits.filter((h) => !approved.has(h.enclosingFunction))
     expect(outside.map((h) => `${h.enclosingFunction}:${h.line}`)).toEqual([])
   })

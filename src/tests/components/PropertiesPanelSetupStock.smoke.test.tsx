@@ -1,25 +1,11 @@
 // @vitest-environment jsdom
-//
-// React-render SMOKE test for the PropertiesPanel SETUP branch one-stock-per-setup
-// fail-loud banner (ADR 0026 + ADR 0003). The repo's vitest env is 'node' by
-// default (vite.config.ts); the directive above flips THIS file to jsdom so a real
-// React tree can mount.
-//
-// WHY THIS GATE EXISTS: a hooks-order bug ("Rendered more hooks than during the
-// previous render") shipped once because a hook sat below an early return and tsc
-// + the pure-logic suite did not catch it (feedback_render_gate_ui_changes). The
-// banner adds useMemo + three useCamStore selectors to SetupProperties; this file
-// mounts PropertiesPanel with a selected setup so that render path runs.
-//
-// WHAT IT ASSERTS:
-//  (a) a setup whose two ops resolve to TWO different stocks -> the conflict
-//      banner renders and contains the checker's "spans multiple stocks" reason.
-//  (b) a single-stock setup -> no conflict banner.
-// Resilient: render + presence/absence, not pixel-perfect.
+// New UI Setup card stock conflicts, name editing and Work origin handoff.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
+import { makeOp } from '../post/helpers'
 import type { BoundingBox, PhysicalStock, Setup, Operation, ImportedGeometry } from '../../types'
+import { shown } from '../support/oneOpenSection'
 
 // jsdom's built-in localStorage is broken under vitest's node launch flags, and
 // the Zustand store uses persist() which writes on every set(). Install a minimal
@@ -36,7 +22,9 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { SetupObjectCard: PropertiesPanel } = await import('../../ui2/setup/objectCards')
+const { SetupDialog } = await import('../../ui2/setup/SetupDialog')
+const { SetupFormCard } = await import('../../ui2/setup/SetupFormCard')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -72,10 +60,7 @@ function geo(id: string, name: string, stockId: string): ImportedGeometry {
 }
 
 function op(id: string, geometryId: string): Operation {
-  return {
-    id, name: id, toolId: 't1', params: { geometryId }, status: 'ready',
-    toolpathMoves: [{ type: 'rapid', x: 1, y: 2, z: 3 }],
-  } as unknown as Operation
+  return makeOp({ id, name: id, toolId: 't1', params: { geometryId }, status: 'ready', toolpathMoves: [{ type: 'rapid', x: 1, y: 2, z: 3 }] })
 }
 
 // Seed N geometries (each bound to its own stock) + a setup with one op per
@@ -113,14 +98,14 @@ describe('PropertiesPanel setup one-stock-per-setup banner render smoke', () => 
   it('mounts the setup view without throwing (guards hooks-order)', () => {
     seedSetup(['stock-a'])
     render(<PropertiesPanel />)
-    expect(screen.getByText('Properties')).not.toBeNull()
-    expect((screen.getByTestId('setup-name-input') as HTMLInputElement).value).toBe('Setup A')
+    expect(screen.getByTestId('setup-card')).not.toBeNull()
+    expect((shown('setup-card-name').querySelector('input') as HTMLInputElement).value).toBe('Setup A')
   })
 
   it('(a) a setup spanning TWO stocks renders the conflict banner with the reason', () => {
     seedSetup(['stock-a', 'stock-b'])
     render(<PropertiesPanel />)
-    const banner = screen.getByTestId('setup-stock-conflict')
+    const banner = screen.getByTestId('setup-card-stock-conflict')
     expect(banner).not.toBeNull()
     expect(banner.textContent).toContain('spans multiple stocks')
     // The reason names both bound stocks.
@@ -131,13 +116,13 @@ describe('PropertiesPanel setup one-stock-per-setup banner render smoke', () => 
   it('(b) a single-stock setup renders NO conflict banner', () => {
     seedSetup(['stock-a'])
     render(<PropertiesPanel />)
-    expect(screen.queryByTestId('setup-stock-conflict')).toBeNull()
+    expect(screen.queryByTestId('setup-card-stock-conflict')).toBeNull()
   })
 
   it('edits the setup name through updateSetup and records an undo entry', () => {
     seedSetup(['stock-a'])
     render(<PropertiesPanel />)
-    const input = screen.getByTestId('setup-name-input') as HTMLInputElement
+    const input = shown('setup-card-name').querySelector('input') as HTMLInputElement
     fireEvent.change(input, { target: { value: 'Second setup' } })
     fireEvent.blur(input)
 
@@ -146,19 +131,18 @@ describe('PropertiesPanel setup one-stock-per-setup banner render smoke', () => 
     expect(useCamStore.getState().project.setups[0].name).toBe('Setup A')
   })
 
-  it.each([
-    ['x', 12, { x: 12, y: 2, z: 3 }],
-    ['y', 13, { x: 1, y: 13, z: 3 }],
-    ['z', 14, { x: 1, y: 2, z: 14 }],
-  ] as const)('edits manual WCS %s and centrally invalidates ready toolpaths', (axis, value, expectedOrigin) => {
+  it.each(['x', 'y', 'z'] as const)('edits manual WCS %s through Work origin and invalidates old paths', async axis => {
     seedSetup(['stock-a'])
-    render(<PropertiesPanel />)
-    const input = screen.getByLabelText(`WCS origin ${axis.toUpperCase()} (mm)`) as HTMLInputElement
-    fireEvent.change(input, { target: { value: String(value) } })
+    render(<><PropertiesPanel /><SetupDialog /><SetupFormCard /></>)
+    fireEvent.click(shown('setup-card-origin-row'))
+    const input = screen.getByTestId(`setup-origin-${axis}`).querySelector('input')!
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '14' } })
     fireEvent.blur(input)
-
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    await waitFor(() => expect(useCamStore.getState().activeModal).toBeNull())
     const changed = useCamStore.getState().project.setups[0]
-    expect(changed.wcs.origin).toEqual(expectedOrigin)
+    expect(changed.wcs.origin).toEqual({ x: 1, y: 2, z: 3, [axis]: 14 })
     expect(changed.wcs.originBinding).toEqual({ kind: 'manual' })
     expect(changed.wcs.stockId).toBeUndefined()
     expect(changed.wcs.snapGeoId).toBeUndefined()
@@ -173,14 +157,12 @@ describe('PropertiesPanel setup one-stock-per-setup banner render smoke', () => 
     [{ originBinding: { kind: 'part_feature', geoId: 'g-0', featureRef: { kind: 'vertex', localPt: { x: 0, y: 0, z: 0 } } } }, 'model vertex'],
     [{ originBinding: undefined, stockId: 'stock-a', cornerRow: 0, cornerCol: 0, cornerFace: 'top' }, 'stock corner'],
     [{ originBinding: undefined, snapGeoId: 'g-0', snapLocalPt: { x: 0, y: 0, z: 0 } }, 'model vertex'],
-  ] as const)('keeps a bound origin read-only and directs it to Edit setup', (wcsUpdates, label) => {
+  ] as const)('keeps a bound origin read-only and directs it to Edit setup', (wcsUpdates, _label) => {
     seedSetup(['stock-a'], wcsUpdates as Partial<Setup['wcs']>)
     render(<PropertiesPanel />)
-    expect(screen.queryByTestId('setup-wcs-origin-manual')).toBeNull()
-    // WO-2007 (CS 21): the binding is the origin value's tooltip, not a sentence under it.
-    const bound = screen.getByTestId('setup-wcs-origin-bound')
-    expect(bound.textContent).not.toContain('Bound to')
-    expect(bound.getAttribute('data-tooltip')).toContain(`Bound to ${label}`)
-    expect(bound.getAttribute('data-tooltip')).toContain('Use Edit setup')
+    expect(screen.getByTestId('setup-card-origin').querySelector('input')).toBeNull()
+    fireEvent.click(shown('setup-card-origin-row'))
+    expect(useCamStore.getState().activeModal).toBe('edit-setup')
+    expect(useCamStore.getState().editingSetupId).toBe('setup-1')
   })
 })

@@ -1,7 +1,8 @@
 import { textFor, useText } from '../../../../../i18n'
+import { Toggle } from '../../../../kit'
 const controlText = textFor('control-screens-not-probing')
 
-import { AXIS_NAMES } from '../../../../../types'
+import { AXIS_NAMES, axisTravelArea } from '../../../../../types'
 import { DefNumber } from '../../DefinitionFields'
 import { StepsPerMm } from '../StepsPerMm'
 import type { MachineDefinitionPanelState } from '../../useMachineDefinitionPanel'
@@ -10,7 +11,7 @@ import type { MachineDefinitionPanelState } from '../../useMachineDefinitionPane
 // draws, trimmed to what this step asks: which axes exist, their steps per
 // unit, and how far each may travel. Pins, homing and the drawer belong to
 // step 3 and to the Machine area itself - this step edits the SAME fields
-// through the SAME callbacks (`patchAxis`, `patchAxisSoftLimit`,
+// through the SAME callbacks (`patchAxis`, `patchAxisTravel`,
 // `toggleAxisEnabled`), never a second copy of the record.
 //
 // WO-1697 (v2/SLICES.md T14) - "work it out": a popover beside the steps/mm
@@ -18,11 +19,11 @@ import type { MachineDefinitionPanelState } from '../../useMachineDefinitionPane
 // stepsPerUnit: v })` callback the box above calls directly - one field, two
 // ways in, never a second writer.
 
-type Step2Props = Pick<MachineDefinitionPanelState, 'draft' | 'patchAxis' | 'patchAxisSoftLimit' | 'toggleAxisEnabled'> & {
+type Step2Props = Pick<MachineDefinitionPanelState, 'draft' | 'patchAxis' | 'patchAxisTravel' | 'toggleAxisEnabled'> & {
   def: NonNullable<MachineDefinitionPanelState['def']>
 }
 
-export function Step2AxesAndTravel({ def, patchAxis, patchAxisSoftLimit, toggleAxisEnabled }: Step2Props) {
+export function Step2AxesAndTravel({ def, patchAxis, patchAxisTravel, toggleAxisEnabled }: Step2Props) {
   useText('control-screens-not-probing')
   return (
     <div data-testid="setup-step-axes">
@@ -51,17 +52,13 @@ export function Step2AxesAndTravel({ def, patchAxis, patchAxisSoftLimit, toggleA
             return (
               <tr key={name} data-testid={`setup-step-axes-${name}`}>
                 <td>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <input
-                      type="checkbox"
-                      aria-label={controlText('Step2AxesAndTravel.text007', { value1: String(name) })}
-                      data-testid={`setup-step-axes-enabled-${name}`}
-                      checked={a.enabled}
-                      onChange={(e) => toggleAxisEnabled(name, e.target.checked)}
-                      style={{ margin: 0 }}
-                    />
-                    {name}
-                  </label>
+                  <Toggle
+                    on={a.enabled}
+                    label={name}
+                    ariaLabel={controlText('Step2AxesAndTravel.text007', { value1: String(name) })}
+                    inputTestId={`setup-step-axes-enabled-${name}`}
+                    onChange={(on) => toggleAxisEnabled(name, on)}
+                  />
                 </td>
                 <td>
                   <DefNumber
@@ -75,16 +72,16 @@ export function Step2AxesAndTravel({ def, patchAxis, patchAxisSoftLimit, toggleA
                 </td>
                 <td>
                   <DefNumber
-                    label="" name={`${name} soft limit minimum`} width={72}
-                    value={a.softLimitMin} step={1}
-                    onChange={(v) => patchAxisSoftLimit(name, 'min', v)}
+                    label="" name={`${name} travel minimum`} width={72}
+                    value={axisTravelArea(a).min} step={1}
+                    onChange={(v) => patchAxisTravel(name, 'min', v)}
                   />
                 </td>
                 <td>
                   <DefNumber
-                    label="" name={`${name} soft limit maximum`} width={72}
-                    value={a.softLimitMax} step={1}
-                    onChange={(v) => patchAxisSoftLimit(name, 'max', v)}
+                    label="" name={`${name} travel maximum`} width={72}
+                    value={axisTravelArea(a).max} step={1}
+                    onChange={(v) => patchAxisTravel(name, 'max', v)}
                   />
                 </td>
               </tr>

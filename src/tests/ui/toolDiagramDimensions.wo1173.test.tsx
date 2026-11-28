@@ -2,9 +2,9 @@
 
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ToolDiagram, type ToolDiagramProps } from '../../components/modals/ToolDiagram'
+import { ToolDiagram, type ToolDiagramProps } from '../support/newUiSurfaces'
 import type { Tool } from '../../types'
-import { buildToolProfile, radiusAtZ } from '../../lib/tool/toolProfile'
+import { buildToolProfile } from '../../lib/tool/toolProfile'
 
 const fixtures: Array<{ name: string; props: ToolDiagramProps }> = [
   {
@@ -71,123 +71,60 @@ const fixtures: Array<{ name: string; props: ToolDiagramProps }> = [
   },
 ]
 
-const numberAttr = (element: Element, name: string) => Number(element.getAttribute(name))
-const dimensionLine = (svg: SVGSVGElement, key: string) => {
-  const line = svg.querySelector(`.tool-diagram-dimension-line[data-dimension-key="${key}"]`)
-  if (!line) throw new Error(`Missing dimension line ${key}`)
-  return line
-}
-
 function asTool(props: ToolDiagramProps): Tool {
-  return {
-    id: 'test', name: '', numberOfFlutes: 0, material: 'carbide', notes: '', feedsAndSpeeds: {},
-    ...props,
-  }
+  return { id: 'test', name: '', numberOfFlutes: 0, material: 'carbide', notes: '', feedsAndSpeeds: {}, ...props }
 }
-
+function line(svg: SVGSVGElement, id: string) {
+  const group = svg.querySelector(`[data-testid="${id}"]`)!
+  const path = group.querySelector('path')!
+  const coords = path.getAttribute('d')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+  expect(coords).toHaveLength(4)
+  expect(coords.every(Number.isFinite)).toBe(true)
+  expect(path.getAttribute('marker-start')).toMatch(/^url\(#/)
+  expect(path.getAttribute('marker-end')).toBe(path.getAttribute('marker-start'))
+  return { group, x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3] }
+}
 afterEach(cleanup)
 
-describe('WO-1173 ToolDiagram drafting dimensions', () => {
-  it.each(fixtures)('$name attaches every dimension to profile-derived feature anchors', ({ props }) => {
-    const { container } = render(<ToolDiagram {...props} />)
-    const svg = container.querySelector('svg')
-    if (!svg) throw new Error('Missing tool diagram')
-    const scale = Number(svg.dataset.profileScale)
-    const cx = Number(svg.dataset.centerX)
-    const tipY = Number(svg.dataset.drawingBottom)
-    const profile = buildToolProfile(asTool(props))
-    const maxZ = Math.max(...profile.vertices.map((vertex) => vertex.z))
-    const cuttingR = props.diameter / 2
-
-    const oal = dimensionLine(svg, 'oal')
-    expect(numberAttr(oal, 'y1')).toBeCloseTo(tipY - maxZ * scale, 6)
-    expect(numberAttr(oal, 'y2')).toBeCloseTo(tipY, 6)
-    const flute = dimensionLine(svg, 'flute')
-    expect(numberAttr(flute, 'y1')).toBeCloseTo(tipY - profile.cuttingMaxZ * scale, 6)
-    expect(numberAttr(flute, 'y2')).toBeCloseTo(tipY, 6)
-    const lbh = dimensionLine(svg, 'lbh')
-    const expectedLbh = Math.min(props.lengthBelowHolder ?? Math.max(props.fluteLength, props.shoulderLength ?? 0), maxZ)
-    expect(numberAttr(lbh, 'y1')).toBeCloseTo(tipY - expectedLbh * scale, 6)
-    expect(numberAttr(lbh, 'y2')).toBeCloseTo(tipY, 6)
-
-    const cutter = dimensionLine(svg, 'cutter-diameter')
-    expect(numberAttr(cutter, 'x1')).toBeCloseTo(cx - cuttingR * scale, 6)
-    expect(numberAttr(cutter, 'x2')).toBeCloseTo(cx + cuttingR * scale, 6)
-    expect(numberAttr(cutter, 'x2') - numberAttr(cutter, 'x1')).toBeCloseTo(props.diameter * scale, 6)
-    expect(numberAttr(cutter, 'x2')).toBeGreaterThan(numberAttr(cutter, 'x1'))
-    expect(numberAttr(cutter, 'y1')).toBe(numberAttr(cutter, 'y2'))
-    const cutterExtension = svg.querySelector('[data-dimension-key="cutter-diameter"] .tool-diagram-extension-line')
-    if (!cutterExtension) throw new Error('Missing cutter extension line')
-    const cutterAnchorZ = (tipY - (numberAttr(cutterExtension, 'y1') - 3)) / scale
-    expect(radiusAtZ(profile, cutterAnchorZ)).toBeCloseTo(cuttingR, 5)
-
-    const axial = ['flute', 'lbh', 'oal'].map((key) => dimensionLine(svg, key))
-    const ordered = [...axial].sort((a, b) => Math.abs(numberAttr(a, 'y2') - numberAttr(a, 'y1')) - Math.abs(numberAttr(b, 'y2') - numberAttr(b, 'y1')))
-    const columns = ordered.map((line) => numberAttr(line, 'x1'))
-    expect(new Set(columns).size).toBe(columns.length)
-    expect(columns[1] - columns[0]).toBeCloseTo(34, 6)
-    expect(columns[2] - columns[1]).toBeCloseTo(34, 6)
-
-    for (const line of axial) {
-      const key = line.getAttribute('data-dimension-key')
-      const label = svg.querySelector(`[data-dimension-label-for="${key}"]`)
-      expect(numberAttr(label!, 'x')).toBeGreaterThan(numberAttr(line, 'x1'))
-      expect(numberAttr(label!, 'y')).toBeCloseTo((numberAttr(line, 'y1') + numberAttr(line, 'y2')) / 2, 6)
-      expect(label?.getAttribute('text-anchor')).toBe('middle')
-    }
-
-    for (const line of svg.querySelectorAll('.tool-diagram-dimension-line')) {
-      const key = line.getAttribute('data-dimension-key')
-      expect(svg.querySelector(`[data-dimension-label-for="${key}"]`)).not.toBeNull()
-    }
-    expect(svg.textContent).not.toContain('ledger')
-  })
-
-  it('draws a differing shank diameter above the shank at its exact profile width', () => {
-    const props = fixtures[0].props
+// Owner 2026-10-31 / ADR-0040: New UI dimensions are boxed paths, not Classic
+// extension lines. Lbh and the tip-angle flank leader belonged only to Classic.
+describe('New UI ToolDrawing dimensions', () => {
+  it.each(fixtures)('$name keeps dimensions attached to the drawn tool profile', ({ props }) => {
     const { container } = render(<ToolDiagram {...props} />)
     const svg = container.querySelector('svg')!
-    const line = dimensionLine(svg, 'shank-diameter')
-    const scale = Number(svg.dataset.profileScale)
-    const cx = Number(svg.dataset.centerX)
-    expect(numberAttr(line, 'x1')).toBeCloseTo(cx - props.shankDiameter / 2 * scale, 6)
-    expect(numberAttr(line, 'x2')).toBeCloseTo(cx + props.shankDiameter / 2 * scale, 6)
-    expect(numberAttr(line, 'y1')).toBeLessThan(Number(svg.dataset.anchorTopY))
-    const label = svg.querySelector('[data-dimension-label-for="shank-diameter"]')!
-    expect(numberAttr(label, 'y')).toBeLessThan(numberAttr(line, 'y1'))
-  })
-
-  it('uses outside-in arrows and a beside-the-line label for a hairline drill', () => {
-    const { container } = render(<ToolDiagram {...fixtures[1].props} />)
-    const group = container.querySelector('[data-dimension-key="cutter-diameter"]')
-    expect(group?.querySelectorAll('path')).toHaveLength(2)
-    const line = group?.querySelector('.tool-diagram-dimension-line')
-    const label = group?.querySelector('.tool-diagram-dimension-label')
-    expect(numberAttr(label!, 'x')).toBeGreaterThan(numberAttr(line!, 'x2'))
-    expect(numberAttr(label!, 'y')).toBeGreaterThan(numberAttr(line!, 'y1'))
-  })
-
-  it('attaches angle text directly to a flank leader using the per-side convention', () => {
-    const props = fixtures[1].props
-    const { container } = render(<ToolDiagram {...props} />)
-    const svg = container.querySelector('svg')!
-    const angle = container.querySelector('[data-dimension-key="tip-angle"]')
-    const line = angle?.querySelector('.tool-diagram-dimension-line')
-    expect(line?.getAttribute('data-dimension-kind')).toBe('angular')
-    expect(angle?.querySelector('.tool-diagram-dimension-label')?.textContent).toContain('59 deg/side')
-
+    const polygons = [...svg.querySelectorAll<SVGPolygonElement>('.tl-dw-shank, .tl-dw-flute')]
+    const points = polygons.flatMap(p => p.getAttribute('points')!.split(' ').map(point => point.split(',').map(Number)))
+    expect(points.length).toBeGreaterThan(3)
+    expect(points.flat().every(Number.isFinite)).toBe(true)
+    const top = Math.min(...points.map(p => p[1]))
+    const bottom = Math.max(...points.map(p => p[1]))
+    const left = Math.min(...points.map(p => p[0]))
+    const right = Math.max(...points.map(p => p[0]))
+    const cx = (left + right) / 2
     const profile = buildToolProfile(asTool(props))
-    const flank = profile.vertices.slice(0, -1).map((a, index) => ({ a, b: profile.vertices[index + 1] })).find(({ a, b }) => (
-      b.z > a.z + 1e-7 && a.z < profile.cuttingMaxZ - 1e-7 && Math.abs(b.r - a.r) > 1e-7
-    ))
-    if (!flank) throw new Error('Expected the drill profile to have a tip flank')
-    const anchorZ = flank.a.z + (Math.min(profile.cuttingMaxZ, flank.b.z) - flank.a.z) / 2
-    const anchorR = flank.a.r + (flank.b.r - flank.a.r) * ((anchorZ - flank.a.z) / (flank.b.z - flank.a.z))
-    const scale = Number(svg.dataset.profileScale)
-    const cx = Number(svg.dataset.centerX)
-    const tipY = Number(svg.dataset.drawingBottom)
-    expect(numberAttr(line!, 'x1')).toBeCloseTo(cx - anchorR * scale, 6)
-    expect(numberAttr(line!, 'y1')).toBeCloseTo(tipY - anchorZ * scale, 6)
-    expect(numberAttr(line!, 'x1')).toBeGreaterThan(cx - props.diameter / 2 * scale)
+    const maxZ = Math.max(...profile.vertices.map(v => v.z))
+    const scale = (bottom - top) / maxZ
+    const oal = line(svg, 'tl-dim-oal')
+    expect(oal.y1).toBeCloseTo(top, 0)
+    expect(oal.y2).toBeCloseTo(bottom, 0)
+    const flute = line(svg, 'tl-dim-lf')
+    expect(flute.y1).toBeCloseTo(bottom - profile.fluteTopZ * scale, 0)
+    expect(flute.y2).toBeCloseTo(bottom, 0)
+    expect(oal.x1).toBeGreaterThan(flute.x1)
+    expect(flute.x1).toBeGreaterThan(right)
+    const cutter = line(svg, 'tl-dim-cutter')
+    expect(cutter.x1).toBeCloseTo(cx - props.diameter / 2 * scale, 0)
+    expect(cutter.x2).toBeCloseTo(cx + props.diameter / 2 * scale, 0)
+    expect(cutter.y1).toBe(cutter.y2)
+    expect(cutter.y1).toBeGreaterThan(bottom)
+    const shank = line(svg, 'tl-dim-shank')
+    expect(shank.x1).toBeCloseTo(cx - props.shankDiameter / 2 * scale, 0)
+    expect(shank.x2).toBeCloseTo(cx + props.shankDiameter / 2 * scale, 0)
+    expect(shank.y1).toBeLessThan(top)
+    for (const { group } of [oal, flute, cutter, shank]) {
+      expect(group.querySelector('rect')).toBeTruthy()
+      expect(group.querySelector('text')!.textContent).toMatch(/\d/)
+      expect(group.querySelector('text')!.getAttribute('text-anchor')).toBe('middle')
+    }
   })
 })

@@ -1,0 +1,5 @@
+/* Design tree (11-01): the Document group's setting rows and a named view's rename field. */
+.ui2-doc-settings { display: flex; flex-direction: column; gap: var(--sp1); padding: var(--sp1) var(--sp2) var(--sp2) var(--sp4); }
+.ui2-doc-view-edit { display: flex; padding-left: var(--sp4); min-height: var(--min-hit); }
+.ui2-doc-rename { display: inline-flex; flex: 1 1 auto; min-width: 0; }
+.ui2-doc-rename .kit-field { flex: 1 1 auto; min-width: 0; }

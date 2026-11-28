@@ -59,6 +59,11 @@ export type SketchHistoryCensusClass =
    *  transaction top remains live. It cancels that forward transaction; it is
    *  not an undo/redo restore of geometry from either stack. */
   | 'transaction-rollback'
+  /** WO-3375 captureRestorePoint: the toolpath Cancel's restore point holds both stacks by
+   *  reference with the project and project stacks, and puts them back only while every stack is
+   *  still the captured array (nobody pushed an undo step during the run). A guarded rollback of
+   *  the run's own writes, never a restore from history into activeSketch. */
+  | 'guarded-restore'
   /** restoreSketchFromHistorySeam: the ONE choke point undo() and redo()
    *  both delegate to -- enforces both invariant halves (invalidate +
    *  re-solve) the DECISIONS ruling requires. */
@@ -448,6 +453,26 @@ export const SKETCH_HISTORY_RESTORE_CENSUS: readonly SketchHistoryCensusEntry[] 
     text: 'sketchFuture: []',
     class: 'push-forward',
     note: 'pushHistory: a fresh edit branches history -- the redo stream is cleared, never restored.',
+  },
+  {
+    id: 'captureRestorePoint-sketchHistory',
+    file: 'src/store/index.ts',
+    enclosingFunction: 'captureRestorePoint',
+    text: 'sketchHistory: state.sketchHistory',
+    class: 'guarded-restore',
+    note:
+      'WO-3375 (Architect 11-03, option A): the toolpath Cancel restore point holds the sketch undo ' +
+      'stack by reference. cancelToolpathRun puts it back, with the project and the other stacks, ' +
+      'only while every stack is still the captured array; an operator who pushed an undo step during ' +
+      'the run keeps the edit and both lockstep stacks (longJobs.wo3375 tests both paths).',
+  },
+  {
+    id: 'captureRestorePoint-sketchFuture',
+    file: 'src/store/index.ts',
+    enclosingFunction: 'captureRestorePoint',
+    text: 'sketchFuture: state.sketchFuture',
+    class: 'guarded-restore',
+    note: 'WO-3375: the paired redo half of the same guarded restore point (see captureRestorePoint-sketchHistory).',
   },
   {
     id: 'pushHistory-dimension-transaction-history-rollback',

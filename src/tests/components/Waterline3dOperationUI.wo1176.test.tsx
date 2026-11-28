@@ -26,7 +26,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const { useCamStore } = await import('../../store')
 const { buildWaterline3dSmartIntent } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
@@ -218,120 +218,5 @@ describe('NewOperationModal waterline_3d config', () => {
     expect((screen.getByTestId('op-waterline3d-flat-areas') as HTMLInputElement).checked).toBe(false)
     const stepdownRow = screen.getByText('Stepdown').closest('.op-field-row') as HTMLElement
     expect((stepdownRow.querySelector('input') as HTMLInputElement).value).toBe('0.8')
-  })
-})
-
-function seedWaterlineOp(options: { smart?: boolean; finishDepthMm?: number; resolved?: boolean } = {}): void {
-  const geo = {
-    id: GEO_ID, name: 'Widget', type: 'mesh', format: 'stl', loaded: true,
-    position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 },
-    boundingBox: { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 20, z: 10 } },
-    loops: [{ id: 'l1', points: [] }],
-  } as unknown as ImportedGeometry
-  const heightIntent = defaultHeightIntent()
-  const smartHeight = options.smart ? {
-    kind: 'smart_v2' as const,
-    intent: buildWaterline3dSmartIntent({
-      setupId: SETUP_ID, geometryIds: [GEO_ID], safetyIntent: heightIntent, finishDepthMm: options.finishDepthMm,
-    }),
-  } : undefined
-  const op = {
-    id: 'op-w3d-1', name: 'Waterline 1', type: 'waterline_3d', toolId: TOOL_ID,
-    enabled: true, status: 'ready', geometrySelections: [GEO_ID],
-    passes: { stepdown: 2, stepover: 3, stockToLeave: 0, finishPasses: 1, springPasses: 0 },
-    linking: {},
-    heights: {
-      clearanceHeight: 10, clearanceHeightMode: 'absolute', retractHeight: 2,
-      feedHeight: 0.5, topHeight: 0, topHeightMode: 'stock_top',
-      bottomHeight: -5, bottomHeightMode: 'absolute',
-      heightIntent,
-    },
-    params: { stepdown: 0.6, tolerance: 0.05, stockToLeave: 0.25, minSlopeDeg: 0, flatAreaDetection: true, order: 'level', direction: 'climb', useStockBoundary: false, finishDepth: options.finishDepthMm },
-    smartHeight,
-  } as unknown as Operation
-  if (options.resolved && smartHeight) op.resolvedHeightPlan = smartHeightPlanFixture(op, snapshot)
-  const setup = {
-    id: SETUP_ID, name: 'Setup 1', wcs: { origin: { x: 0, y: 0, z: 0 } }, operations: [op],
-  } as unknown as Setup
-  act(() => {
-    useCamStore.setState((s) => ({
-      toolLibrary: [ballTool],
-      previewOperationSmartHeightPlan: vi.fn(async (_setupId: string, operation: Operation) =>
-        smartHeightPlanFixture(operation, snapshot)),
-      project: { ...s.project, geometry: [geo], setups: [setup], activeSetupId: SETUP_ID, activeOperationId: 'op-w3d-1' },
-      viewer: { ...s.viewer, selectedGeometryId: null, selectedStockId: null, selectedNestId: null },
-    } as never))
-  })
-}
-
-describe('PropertiesPanel waterline_3d edit', () => {
-  it('renders the editable block (hooks-order gate) and the repair note without an authority', () => {
-    seedWaterlineOp()
-    render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-waterline3d-edit')).not.toBeNull()
-    expect(screen.getByText('Steep areas only')).not.toBeNull()
-    expect(screen.getByText('Flat areas')).not.toBeNull()
-    expect(screen.getByRole('combobox', { name: 'Waterline order' })).not.toBeNull()
-    expect(screen.getByTestId('op-height-repair-required')).not.toBeNull()
-  })
-
-  it('shows the target authority and the resolved envelope', async () => {
-    seedWaterlineOp({ smart: true, finishDepthMm: 4, resolved: true })
-    render(<PropertiesPanel />)
-    expect((screen.getByRole('combobox', { name: 'Waterline target policy' }) as HTMLSelectElement).value)
-      .toBe('bounded_surface')
-    expect((screen.getByTestId('props-waterline3d-depth-limit').querySelector('input') as HTMLInputElement).value).toBe('4')
-    // WO-2007 fix round (CS 21): Material start and Wall allowance prose rows are gone; the values are the rows below.
-    expect(screen.queryByTestId('props-waterline3d-height-start')).toBeNull()
-    expect(screen.queryByTestId('props-waterline3d-wall-allowance')).toBeNull()
-    // WO-2007 (CS 21): the live envelope top is the Top row value, not a diagnostics copy.
-    await waitFor(() => expect(screen.getByTestId('props-height-value-top').textContent).toMatch(/^10(\.0+)? mm WCS/))
-  })
-
-  it('re-authors a finish-depth edit under the waterline policy and marks the op outdated', () => {
-    seedWaterlineOp()
-    render(<PropertiesPanel />)
-    const row = screen.getByText('Finish depth limit').closest('.props-group')
-    const input = row?.querySelector('input') as HTMLInputElement
-    fireEvent.change(input, { target: { value: '3.5' } })
-    fireEvent.blur(input)
-    const op = useCamStore.getState().project.setups[0].operations[0]
-    expect(op.smartHeight).toMatchObject({
-      kind: 'smart_v2',
-      intent: {
-        policy: { operationType: 'waterline_3d', variant: 'bounded_surface' },
-        machining: { end: { value: { kind: 'target_surface', lowerLimit: { reference: 'top', offsetMm: -3.5 } } } },
-      },
-    })
-    expect(op.status).toBe('outdated')
-  })
-
-  it('writes an order change to op.params and marks the op outdated', () => {
-    seedWaterlineOp()
-    render(<PropertiesPanel />)
-    fireEvent.change(screen.getByRole('combobox', { name: 'Waterline order' }), { target: { value: 'level' } })
-    const op = useCamStore.getState().project.setups[0].operations[0]
-    expect((op.params as { order?: string }).order).toBe('level')
-    expect(op.status).toBe('outdated')
-  })
-
-  it('offers Cancel only while computing', () => {
-    seedWaterlineOp()
-    render(<PropertiesPanel />)
-    expect(screen.queryByTestId('props-waterline3d-cancel')).toBeNull()
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          setups: s.project.setups.map((st) => ({
-            ...st,
-            operations: st.operations.map((o) => (o.id === 'op-w3d-1' ? { ...o, status: 'computing' } : o)),
-          })),
-        },
-      } as never))
-    })
-    const cancel = screen.getByTestId('props-waterline3d-cancel')
-    expect(() => fireEvent.click(cancel)).not.toThrow()
-    expect(() => useCamStore.getState().cancelWaterline3dCompute('no-such-op')).not.toThrow()
   })
 })

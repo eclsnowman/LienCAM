@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 /**
  * WO-1142: static armor over the committed fit-sweep artifact.
  *
@@ -11,9 +12,6 @@
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-
-const findingsUrl = new URL('../evidence/WO-1142/findings.json', import.meta.url)
-const findingsPath = findingsUrl.pathname.replace(/^\/([A-Za-z]:)/, '$1')
 
 const SURFACES = [
   'Part', 'Tool Library', 'Post Process', 'Control',
@@ -39,10 +37,15 @@ type Row = {
 // OPEN and an operation SELECTED.
 const PROJECT_SURFACES = ['Setup', 'Toolpath', 'Simulate', 'Sketch', 'Model']
 
-const raw = readFileSync(findingsPath, 'utf8')
-const rows = JSON.parse(raw) as Row[]
+describe.each([
+  ['Classic WO-1142', '../fixtures/WO-1142/findings.json'],
+  ['New UI', '../fixtures/WO-1142/new-ui-findings.json'],
+])('%s fit sweep artifact', (_name, relativePath) => {
+  const findingsUrl = new URL(relativePath, import.meta.url)
+  const findingsPath = findingsUrl.pathname.replace(/^\/([A-Za-z]:)/, '$1')
+  const raw = readFileSync(fixturePath(findingsPath), 'utf8')
+  const rows = JSON.parse(raw) as Row[]
 
-describe('WO-1142 fit sweep artifact', () => {
   it('findings.json exists and is an array', () => {
     expect(existsSync(findingsPath)).toBe(true)
     expect(Array.isArray(rows)).toBe(true)

@@ -34,7 +34,7 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-const { default: App } = await import('../../App')
+const { ConsolePill: App } = await import('../../ui2/home/ConsolePill')
 const { useCamStore } = await import('../../store')
 const { makeOp, makeWcs } = await import('../post/helpers')
 type Operation = ReturnType<typeof makeOp>
@@ -72,7 +72,7 @@ describe('App render smoke test (BottomConsole mounted)', () => {
 
   it('mounts the BottomConsole strip in the shell', () => {
     render(<App />)
-    expect(screen.getByTestId('console-strip')).toBeTruthy()
+    expect(screen.getByTestId('ui2-console-pill')).toBeTruthy()
   })
 
   it('writer (a): a statusLabel transition to Computing... then back to Ready lands exactly one info + one success app event', () => {

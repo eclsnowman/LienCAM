@@ -14,6 +14,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 import { getByTooltip } from '../support/tooltipQuery'
+import * as THREE from 'three'
+import { createRenderedMaterial, DEFAULT_RENDERED_SURFACE } from '../../lib/viewport/renderedMaterials'
+import { expectInertToggle } from '../helpers/unavailableToggle'
 
 // jsdom's built-in localStorage is broken under vitest's node launch flags, and
 // the Zustand store uses persist() which writes on every set(). Install a minimal
@@ -31,6 +34,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 const { DisplayModeControl } = await import('../../components/viewport/DisplayModeControl')
 const { useCamStore } = await import('../../store')
+const { setRenderedEnabled } = await import('../../lib/viewport/renderedPreferences')
 
 afterEach(cleanup)
 
@@ -38,6 +42,8 @@ afterEach(cleanup)
 // before each test so the tests are order-independent.
 beforeEach(() => {
   act(() => {
+    setRenderedEnabled(false)
+    useCamStore.setState(s => ({ viewer: { ...s.viewer, selectedGeometryId: null } }))
     const s = useCamStore.getState()
     s.setShadingMode('shaded-edges')
     s.setSectionView({
@@ -55,6 +61,15 @@ beforeEach(() => {
 })
 
 describe('DisplayModeControl Display Mode flyout', () => {
+  it('restores triangle fill when a part was first warmed in wireframe', () => {
+    const source = new THREE.MeshStandardMaterial({ wireframe: true })
+    const rendered = createRenderedMaterial(source)
+    // Owner 2026-11-14: Rendered fills the part, preserving the overlay mode.
+    rendered.update(DEFAULT_RENDERED_SURFACE)
+    expect(rendered.material.wireframe).toBe(false)
+    expect(source.wireframe).toBe(true)
+    rendered.material.dispose(); source.dispose()
+  })
   // The shading radios write the Zustand store (setShadingMode); the GL effect
   // lives in Viewport.tsx, so the radios do NOT need a live viewport.
   it('opens the flyout and radios drive store.viewer.shadingMode', () => {
@@ -66,12 +81,23 @@ describe('DisplayModeControl Display Mode flyout', () => {
     act(() => { fireEvent.click(getByTooltip('Display mode')) })
     expect(screen.getByTestId('display-mode-flyout')).not.toBeNull()
 
-    // Default mode radio is checked.
-    expect((screen.getByTestId('shading-shaded-edges') as HTMLInputElement).checked).toBe(true)
+    // Default mode is checked. One checkbox look area 4 (11-05): the shading choice is the kit
+    // Segmented, whose options are role=radio buttons, so checked is aria-checked.
+    expect(screen.getByTestId('shading-shaded-edges').getAttribute('aria-checked')).toBe('true')
+
+    // Rendered is opt-in, and leaving it restores the existing mode choice.
+    act(() => { fireEvent.click(screen.getByTestId('shading-rendered')) })
+    expect(screen.getByTestId('shading-rendered').getAttribute('aria-checked')).toBe('true')
+    expect(useCamStore.getState().viewer.shadingMode).toBe('shaded-edges')
+    // Owner 2026-11-14: material belongs in per-part Appearance.
+    expect(screen.queryByLabelText('Rendered metal')).toBeNull()
+    expect(screen.queryByLabelText('Rendered finish')).toBeNull()
+    expect(screen.queryByLabelText('Finish size')).toBeNull()
 
     // Pick 'unshaded' -> store updates.
     act(() => { fireEvent.click(screen.getByTestId('shading-unshaded')) })
     expect(useCamStore.getState().viewer.shadingMode).toBe('unshaded')
+    expect(screen.queryByLabelText('Rendered finish')).toBeNull()
 
     // Pick 'translucent' -> store updates.
     act(() => { fireEvent.click(screen.getByTestId('shading-translucent')) })
@@ -190,9 +216,24 @@ describe('P11 relocated viewport prefs (grid spacing, seed outline, height plane
     // Per-plane checkbox drives hiddenHeightPlanes via toggleHeightPlane.
     const clearance = screen.getByLabelText(/Clearance/) as HTMLInputElement
     expect(clearance.disabled).toBe(false)
+    // One checkbox look area 4 (11-05): the kit Toggle says unavailable with aria-disabled, never native disabled.
+    expect(clearance.getAttribute('aria-disabled')).toBeNull()
     act(() => { fireEvent.click(clearance) })
     expect(useCamStore.getState().viewer.hiddenHeightPlanes).toContain('clearance')
     // Restore so other tests see the default hidden-planes list.
     act(() => { useCamStore.getState().toggleHeightPlane('clearance') })
+  })
+
+  // One checkbox look area 4 (11-05, rule 11): a box that waits on its parent switch is an
+  // unavailable kit Toggle that says why on hover, instead of a silently greyed native checkbox.
+  it('a plane box with Height planes off, and Flip side with Section view off, are inert and say why', () => {
+    render(<DisplayModeControl />)
+    act(() => { fireEvent.click(getByTooltip('Display mode')) })
+    expect(useCamStore.getState().viewer.showHeightPlanes).toBe(false)
+    expect(expectInertToggle(screen.getByLabelText(/Clearance/) as HTMLInputElement,
+      () => useCamStore.getState().viewer.hiddenHeightPlanes)).toBe('Turn on Height planes first.')
+    expect(useCamStore.getState().viewer.sectionEnabled).toBe(false)
+    expect(expectInertToggle(screen.getByTestId('section-flip') as HTMLInputElement,
+      () => useCamStore.getState().viewer.sectionFlip)).toBe('Turn on Section view first.')
   })
 })

@@ -20,7 +20,7 @@
  * sketch entity generates more than one face (e.g. a periodic cylinder the
  * kernel split at its seam) — the common one-edge-one-face case stays clean.
  */
-import type { ProfileRegion } from '../geom-service.ts'
+import type { PathSegment, ProfileRegion } from '../geom-service.ts'
 
 export type Vec3T = [number, number, number]
 export type P2 = [number, number]
@@ -304,24 +304,170 @@ export function revolveCapId(featureId: string, sketchId: string, which: 'start'
  * plane of the two tangents, so the inner side of a left turn (q > 0) loses
  * q * tan(phi / 2) on each leg; an arc at offset q runs on radius R - sign * q.
  * Everything below is pure 2D math in path-plane coordinates.
+ *
+ * WO-3268: a spline (or elliptical arc) path step becomes one leg per exact
+ * Bezier span. On such a leg u is the span's own Bezier parameter in [0, 1];
+ * the transported frame still only turns about N, by the tangent's own turn,
+ * and the offset point (q, h) lies inside the curve's band only while q stays
+ * short of the curvature radius on that side.
  */
 export interface ChainLeg {
   srcId: string
-  kind: 'line' | 'arc'
+  kind: 'line' | 'arc' | 'spline'
   start: P2
   end: P2
   tStart: P2
   tEnd: P2
-  /** line: length; arc: R * |sweep| */
+  /** line: length; arc: R * |sweep|; spline span: arc length (Gauss-Legendre) */
   length: number
   /** arc only: centre, radius, start angle and signed sweep (ccw positive) */
   c?: P2
   r?: number
   a0?: number
   sweep?: number
+  /** spline span only: the exact (rational) Bezier and its signed tangent turn */
+  bez?: BezierSpan2D
+  turn?: number
+  /** Face-id suffix of this leg: `#s<k>` for span k of a path entity with more
+   *  than one span (k in the entity's stored order), '' otherwise. */
+  idSuffix: string
   /** signed corner turn into this leg (0 at the chain start) and out of it */
   turnIn: number
   turnOut: number
+}
+
+/** One exact Bezier span in 2D: degree = poles.length - 1, optional weights. */
+export interface BezierSpan2D { poles: P2[]; weights?: number[] }
+type H3 = [number, number, number]
+
+function homog(b: BezierSpan2D): H3[] {
+  return b.poles.map((p, i) => { const w = b.weights?.[i] ?? 1; return [p[0] * w, p[1] * w, w] })
+}
+function casteljau(h: H3[], t: number): H3 {
+  const d = h.map((v): H3 => [v[0], v[1], v[2]])
+  for (let r = 1; r < d.length; r++) {
+    for (let j = 0; j < d.length - r; j++) {
+      d[j] = [(1 - t) * d[j][0] + t * d[j + 1][0], (1 - t) * d[j][1] + t * d[j + 1][1], (1 - t) * d[j][2] + t * d[j + 1][2]]
+    }
+  }
+  return d[0]
+}
+function hodograph(h: H3[]): H3[] {
+  const n = h.length - 1
+  const out: H3[] = []
+  for (let i = 0; i < n; i++) out.push([n * (h[i + 1][0] - h[i][0]), n * (h[i + 1][1] - h[i][1]), n * (h[i + 1][2] - h[i][2])])
+  return out
+}
+
+/** Point, first and second derivative of a (rational) Bezier span at t. */
+export function bezierDerivs(b: BezierSpan2D, t: number): { p: P2; d1: P2; d2: P2 } {
+  const h0 = homog(b)
+  const h1 = h0.length > 1 ? hodograph(h0) : []
+  const h2 = h1.length > 1 ? hodograph(h1) : []
+  const A = casteljau(h0, t)
+  const A1: H3 = h1.length > 0 ? casteljau(h1, t) : [0, 0, 0]
+  const A2: H3 = h2.length > 0 ? casteljau(h2, t) : [0, 0, 0]
+  const w = A[2], w1 = A1[2], w2 = A2[2]
+  const p: P2 = [A[0] / w, A[1] / w]
+  const d1: P2 = [(A1[0] - w1 * p[0]) / w, (A1[1] - w1 * p[1]) / w]
+  const d2: P2 = [(A2[0] - 2 * w1 * d1[0] - w2 * p[0]) / w, (A2[1] - 2 * w1 * d1[1] - w2 * p[1]) / w]
+  return { p, d1, d2 }
+}
+
+/** Unit travel tangent of a span at t; at a zero-speed end (a handle lying on
+ *  its anchor) the curve's own limiting direction, read from the second
+ *  derivative and then from the chord to the nearest distinct pole. */
+export function bezierTangent(b: BezierSpan2D, t: number): P2 {
+  const { d1, d2 } = bezierDerivs(b, t)
+  const unit = (v: P2): P2 | null => { const l = Math.hypot(v[0], v[1]); return l > 1e-12 ? [v[0] / l, v[1] / l] : null }
+  const u = unit(d1) ?? unit(t < 0.5 ? d2 : [-d2[0], -d2[1]])
+  if (u) return u
+  const ps = t < 0.5 ? b.poles : b.poles.slice().reverse()
+  const far = ps.find((q) => Math.hypot(q[0] - ps[0][0], q[1] - ps[0][1]) > 1e-12) ?? ps[ps.length - 1]
+  const c = unit(t < 0.5 ? [far[0] - ps[0][0], far[1] - ps[0][1]] : [ps[0][0] - far[0], ps[0][1] - far[1]])
+  return c ?? [1, 0]
+}
+
+/** Signed curvature (ccw positive) of a span at t. */
+export function bezierCurvature(b: BezierSpan2D, t: number): number {
+  const { d1, d2 } = bezierDerivs(b, t)
+  const sp = Math.hypot(d1[0], d1[1])
+  return sp > 1e-12 ? (d1[0] * d2[1] - d1[1] * d2[0]) / (sp * sp * sp) : 0
+}
+
+/** The span restricted to [t0, t1], exactly (de Casteljau split, homogeneous). */
+export function bezierSubSpan(b: BezierSpan2D, t0: number, t1: number): BezierSpan2D {
+  const split = (h: H3[], t: number): [H3[], H3[]] => {
+    let d = h.map((v): H3 => [v[0], v[1], v[2]])
+    const left: H3[] = [d[0]], right: H3[] = [d[d.length - 1]]
+    while (d.length > 1) {
+      d = d.slice(0, -1).map((v, j): H3 => [(1 - t) * v[0] + t * d[j + 1][0], (1 - t) * v[1] + t * d[j + 1][1], (1 - t) * v[2] + t * d[j + 1][2]])
+      left.push(d[0])
+      right.push(d[d.length - 1])
+    }
+    return [left, right.reverse()]
+  }
+  let h = homog(b)
+  if (t0 > 0) h = split(h, t0)[1]
+  if (t1 < 1) h = split(h, (t1 - t0) / (1 - t0))[0]
+  return {
+    poles: h.map((v): P2 => [v[0] / v[2], v[1] / v[2]]),
+    ...(b.weights !== undefined ? { weights: h.map((v) => v[2]) } : {}),
+  }
+}
+
+const GL_X = [-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498, 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363]
+const GL_W = [0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620, 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763]
+/** Arc length of a span (8-point Gauss-Legendre on 16 sub-intervals). */
+export function bezierLength(b: BezierSpan2D): number {
+  let L = 0
+  const n = 16
+  for (let k = 0; k < n; k++) {
+    const a = k / n, c = (k + 1) / n
+    for (let i = 0; i < GL_X.length; i++) {
+      const { d1 } = bezierDerivs(b, (a + c) / 2 + ((c - a) / 2) * GL_X[i])
+      L += ((c - a) / 2) * GL_W[i] * Math.hypot(d1[0], d1[1])
+    }
+  }
+  return L
+}
+
+const TURN_SAMPLES = 64
+/** Signed tangent turn of a span from t = 0 to t (unwrapped through samples,
+ *  each step far below a half turn, so the total is exact). */
+export function bezierTurn(b: BezierSpan2D, t = 1): number {
+  let a = 0
+  let prev = bezierTangent(b, 0)
+  const n = Math.max(1, Math.ceil(TURN_SAMPLES * t))
+  for (let i = 1; i <= n; i++) {
+    const cur = bezierTangent(b, (t * i) / n)
+    a += signedTurn(prev, cur)
+    prev = cur
+  }
+  return a
+}
+
+/** The largest curvature a span reaches on each side (left = ccw), where it
+ *  reaches it: samples seed a golden-section refinement on the exact
+ *  curvature, never a tessellation. */
+export function bezierCurvatureExtremes(b: BezierSpan2D): { left: { k: number; t: number }; right: { k: number; t: number } } {
+  const pick = (sign: number): { k: number; t: number } => {
+    const f = (t: number): number => sign * bezierCurvature(b, t)
+    const n = 64
+    let best = 0, bestV = -Infinity
+    for (let i = 0; i <= n; i++) { const v = f(i / n); if (v > bestV) { bestV = v; best = i / n } }
+    let lo = Math.max(0, best - 1 / n), hi = Math.min(1, best + 1 / n)
+    const gr = (Math.sqrt(5) - 1) / 2
+    let x1 = hi - gr * (hi - lo), x2 = lo + gr * (hi - lo)
+    for (let i = 0; i < 60; i++) {
+      if (f(x1) > f(x2)) { hi = x2; x2 = x1; x1 = hi - gr * (hi - lo) } else { lo = x1; x1 = x2; x2 = lo + gr * (hi - lo) }
+    }
+    const tm = (lo + hi) / 2
+    const cands = [best, tm, 0, 1]
+    const tb = cands.reduce((bt, c) => (f(c) > f(bt) ? c : bt), cands[0])
+    return { k: Math.max(0, f(tb)), t: tb }
+  }
+  return { left: pick(1), right: pick(-1) }
 }
 
 /** Signed angle (radians, ccw positive) that turns unit 2D vector a onto b. */
@@ -332,57 +478,174 @@ export function signedTurn(a: P2, b: P2): number {
 /** Left normal of a 2D travel direction (ccw by 90 degrees). */
 export function leftNormal2d(t: P2): P2 { return [-t[1], t[0]] }
 
+/** A spline joint inside one path entity this close to straight is the
+ *  curve's own smooth joint (C1 by construction, rounded in the last bits). */
+const SPAN_JOINT_SMOOTH_RAD = 1e-9
+
 /** Path segments as legs with their corner turns. Pure. */
-export function chainLegs(segs: ProfileSeg[]): ChainLeg[] {
-  const legs: ChainLeg[] = segs.map((s) => {
+export function chainLegs(segs: PathSegment[]): ChainLeg[] {
+  const legs: ChainLeg[] = segs.flatMap((s): ChainLeg[] => {
+    if (s.kind === 'spline') {
+      return s.spans.map((sp) => {
+        const bez: BezierSpan2D = { poles: sp.poles.map((p): P2 => [p[0], p[1]]), ...(sp.weights ? { weights: sp.weights.slice() } : {}) }
+        const n = bez.poles.length - 1
+        return {
+          srcId: s.srcId, kind: 'spline', start: bez.poles[0], end: bez.poles[n],
+          tStart: bezierTangent(bez, 0), tEnd: bezierTangent(bez, 1), length: bezierLength(bez),
+          bez, turn: bezierTurn(bez), idSuffix: s.spans.length > 1 ? `#s${sp.index}` : '', turnIn: 0, turnOut: 0,
+        }
+      })
+    }
     const g = segGeom2d(s)
     if (s.kind === 'line') {
-      return { srcId: s.srcId, kind: 'line', start: g.start, end: g.end, tStart: g.tStart, tEnd: g.tEnd, length: Math.hypot(g.end[0] - g.start[0], g.end[1] - g.start[1]), turnIn: 0, turnOut: 0 }
+      return [{ srcId: s.srcId, kind: 'line', start: g.start, end: g.end, tStart: g.tStart, tEnd: g.tEnd, length: Math.hypot(g.end[0] - g.start[0], g.end[1] - g.start[1]), idSuffix: '', turnIn: 0, turnOut: 0 }]
     }
     let sweep = s.a1 - s.a0
     if (s.ccw && sweep <= 0) sweep += Math.PI * 2
     if (!s.ccw && sweep >= 0) sweep -= Math.PI * 2
-    return { srcId: s.srcId, kind: 'arc', start: g.start, end: g.end, tStart: g.tStart, tEnd: g.tEnd, length: s.r * Math.abs(sweep), c: s.c, r: s.r, a0: s.a0, sweep, turnIn: 0, turnOut: 0 }
+    return [{ srcId: s.srcId, kind: 'arc', start: g.start, end: g.end, tStart: g.tStart, tEnd: g.tEnd, length: s.r * Math.abs(sweep), c: s.c, r: s.r, a0: s.a0, sweep, idSuffix: '', turnIn: 0, turnOut: 0 }]
   })
   for (let i = 0; i + 1 < legs.length; i++) {
     const phi = signedTurn(legs[i].tEnd, legs[i + 1].tStart)
     // A tangent joint is exactly straight: keep it 0 so tangent chains stay exact.
-    const turn = Math.abs(phi) < 1e-12 ? 0 : phi
+    const sameCurve = legs[i].kind === 'spline' && legs[i + 1].kind === 'spline' && legs[i].srcId === legs[i + 1].srcId
+    const turn = Math.abs(phi) < (sameCurve ? SPAN_JOINT_SMOOTH_RAD : 1e-12) ? 0 : phi
     legs[i].turnOut = turn
     legs[i + 1].turnIn = turn
   }
   return legs
 }
 
+/** Signed tangent turn along leg `leg` from its start to parameter u. */
+export function turnWithinLeg(leg: ChainLeg, u: number): number {
+  if (leg.kind === 'arc') return Math.sign(leg.sweep!) * u
+  if (leg.kind === 'spline') return u >= 1 ? leg.turn! : bezierTurn(leg.bez!, u)
+  return 0
+}
+
 /** Total signed turn from the chain start to the START of leg `i`. */
 export function turnBeforeLeg(legs: ChainLeg[], i: number): number {
   let a = 0
-  for (let j = 0; j < i; j++) a += (legs[j].kind === 'arc' ? legs[j].sweep! : 0) + legs[j].turnOut
+  for (let j = 0; j < i; j++) a += (legs[j].kind === 'arc' ? legs[j].sweep! : legs[j].kind === 'spline' ? legs[j].turn! : 0) + legs[j].turnOut
   return a
 }
+
+/** Parameter at the end of a leg: a line's length, an arc's |sweep|, a span's 1. */
+export function legEndU(leg: ChainLeg): number {
+  return leg.kind === 'line' ? leg.length : leg.kind === 'arc' ? Math.abs(leg.sweep!) : 1
+}
+
+/** Smallest curvature radius of a spline leg on the side of offset q, or
+ *  Infinity when the leg never bends towards that side. */
+function splineRadiusToward(leg: ChainLeg, q: number): { r: number; t: number } {
+  const ex = bezierCurvatureExtremes(leg.bez!)
+  const side = q > 0 ? ex.left : ex.right
+  return { r: side.k > 0 ? 1 / side.k : Infinity, t: side.t }
+}
+
+/**
+ * How far the offset of a spline leg at left offset q runs backwards: the
+ * integral of max(0, kappa |q| - 1) over arc length, where kappa is the
+ * curvature towards the offset side. Zero when the profile never reaches past
+ * a curvature centre. kappa times speed stays bounded even where the speed
+ * vanishes, so Gauss-Legendre on fixed sub-intervals integrates it exactly
+ * enough; no sampling decides whether a fold is seen.
+ */
+export function splineFoldDepth(b: BezierSpan2D, q: number): number {
+  let depth = 0
+  const n = 64
+  for (let k = 0; k < n; k++) {
+    const a = k / n, c = (k + 1) / n
+    for (let i = 0; i < GL_X.length; i++) {
+      const { d1, d2 } = bezierDerivs(b, (a + c) / 2 + ((c - a) / 2) * GL_X[i])
+      const sp = Math.hypot(d1[0], d1[1])
+      if (!(sp > 0)) continue
+      const towards = Math.sign(q) * (d1[0] * d2[1] - d1[1] * d2[0]) / (sp * sp)
+      depth += ((c - a) / 2) * GL_W[i] * Math.max(0, towards * Math.abs(q) - sp)
+    }
+  }
+  return depth
+}
+
+/**
+ * Offset folds shallower than this are below the sketch's own curve
+ * resolution (half its 0.02 mm curve-fit tolerance). They exist: where a
+ * through-point spline's end handle collapses onto its end point the exact
+ * curve's curvature is unbounded (about c / t), and a profile of offset q
+ * folds there by a depth that grows with q squared (measured 2e-5 to 8e-5 mm
+ * for q = 1 on gentle splines), which the kernel builds as a valid solid
+ * within its own volume tolerance.
+ */
+export const SPLINE_FOLD_TOL_MM = 0.01
 
 /**
  * The part of leg `leg` that the profile point at left offset `q` sweeps, as a
  * parameter span [u0, u1]: distance along a line, or unsigned angle from the
- * arc start along an arc. A line's ends are where the corner bisector planes
- * (or the perpendicular end planes at the chain ends) cross its offset line.
- * Arcs only ever meet tangent joints here (chainDefect refuses an arc at a
- * corner), so an arc's span is its whole sweep. Returns null for an arc whose
- * offset radius is not positive, or an arc with a corner.
+ * arc start along an arc, or the span's own Bezier parameter. A line's ends
+ * are where the corner bisector planes (or the perpendicular end planes at the
+ * chain ends) cross its offset line. Arcs only ever meet tangent joints here
+ * (chainDefect refuses an arc at a corner), so their span is the whole leg; a
+ * spline span at a corner is cut where its offset curve crosses that corner's
+ * bisector plane. Returns null for an arc whose offset radius is not positive,
+ * an arc with a corner, a spline span whose offset folds deeper than
+ * SPLINE_FOLD_TOL_MM, or one whose offset never reaches past its cut plane.
  */
 export function legSpanAt(leg: ChainLeg, q: number): { u0: number; u1: number } | null {
   if (leg.kind === 'line') {
     return { u0: q * Math.tan(leg.turnIn / 2), u1: leg.length - q * Math.tan(leg.turnOut / 2) }
+  }
+  if (leg.kind === 'spline') {
+    if (q !== 0 && splineFoldDepth(leg.bez!, q) > SPLINE_FOLD_TOL_MM) return null
+    // WO-3268: at a corner the span is cut where the offset point crosses the
+    // corner's bisector plane (the line case above, solved along the curve).
+    const u0 = leg.turnIn === 0 ? 0 : splineCut(leg, q, leg.start, rot2(leg.tStart, -leg.turnIn / 2), 1)
+    const u1 = leg.turnOut === 0 ? 1 : splineCut(leg, q, leg.end, rot2(leg.tEnd, leg.turnOut / 2), -1)
+    return u0 === null || u1 === null ? null : { u0, u1 }
   }
   if (leg.turnIn !== 0 || leg.turnOut !== 0) return null
   if (!(leg.r! - Math.sign(leg.sweep!) * q > 0)) return null
   return { u0: 0, u1: Math.abs(leg.sweep!) }
 }
 
+function rot2(v: P2, a: number): P2 {
+  return [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)]
+}
+
+/** Where the offset point at q of a spline leg crosses the bisector plane
+ *  through `at` with normal `b` (pointing along travel). side 1: the first u
+ *  from which the point is on or past the plane (a cut at the leg's start);
+ *  side -1: the last u up to which it is on or before it (a cut at its end).
+ *  Null when the point never reaches the kept side. */
+function splineCut(leg: ChainLeg, q: number, at: P2, b: P2, side: 1 | -1): number | null {
+  const f = (u: number): number => {
+    const { p, t } = legPointAt(leg, u)
+    const n = leftNormal2d(t)
+    return side * ((p[0] + q * n[0] - at[0]) * b[0] + (p[1] + q * n[1] - at[1]) * b[1])
+  }
+  const N = 256
+  const u = (i: number): number => (side === 1 ? i / N : 1 - i / N)
+  if (f(u(0)) >= 0) return u(0)
+  for (let i = 1; i <= N; i++) {
+    if (f(u(i)) < 0) continue
+    let lo = u(i - 1), hi = u(i)
+    for (let it = 0; it < 60; it++) {
+      const mid = (lo + hi) / 2
+      if (f(mid) >= 0) hi = mid; else lo = mid
+    }
+    return hi
+  }
+  return null
+}
+
 /** 2D point and unit tangent at parameter u (see legSpanAt) on the leg centreline. */
 export function legPointAt(leg: ChainLeg, u: number): { p: P2; t: P2 } {
   if (leg.kind === 'line') {
     return { p: [leg.start[0] + leg.tStart[0] * u, leg.start[1] + leg.tStart[1] * u], t: leg.tStart }
+  }
+  if (leg.kind === 'spline') {
+    if (u <= 0) return { p: leg.start, t: leg.tStart }
+    if (u >= 1) return { p: leg.end, t: leg.tEnd }
+    return { p: bezierDerivs(leg.bez!, u).p, t: bezierTangent(leg.bez!, u) }
   }
   const sigma = Math.sign(leg.sweep!)
   const a = leg.a0! + sigma * u
@@ -403,6 +666,12 @@ export function chainRepPoint(basis: PlaneBasis, leg: ChainLeg, q: number, h: nu
   const span = legSpanAt(leg, q)
   if (!span) return null
   return chainPoint3d(basis, leg, (span.u0 + span.u1) / 2, q, h)
+}
+
+/** Per-leg 2D geometry in the SegGeom2D shape the pipe lineage reads. */
+export function legGeom2d(leg: ChainLeg): SegGeom2D {
+  const mid = legPointAt(leg, legEndU(leg) / 2)
+  return { start: leg.start, end: leg.end, mid: mid.p, tStart: leg.tStart, tMid: mid.t, tEnd: leg.tEnd }
 }
 
 /** Offset range [qMin, qMax] that a profile loop covers along `g`, where
@@ -428,12 +697,46 @@ export function profileOffsetRange(loop: ProfileSeg[], g: P2): { qMin: number; q
   return { qMin, qMax }
 }
 
+function legName(leg: ChainLeg): string {
+  return leg.kind === 'arc' ? `arc ${leg.srcId}` : leg.kind === 'spline' ? `spline ${leg.srcId}` : leg.srcId
+}
+
+/**
+ * Corners (index i: the joint between legs i and i + 1) that touch a spline
+ * and no arc. The kernel's right-corner joint there is sometimes the true
+ * bisector mitre and sometimes not (WO-3268 corner-control.json: true mitres,
+ * invalid solids and valid solids with the wrong shape), so each one is built
+ * and kept only when it measures as the mitre. Arc corners stay refused in
+ * chainDefect (WO-3229).
+ */
+export function mitreCheckedCorners(legs: ChainLeg[]): number[] {
+  const out: number[] = []
+  for (let i = 0; i + 1 < legs.length; i++) {
+    const a = legs[i], b = legs[i + 1]
+    if (a.turnOut !== 0 && (a.kind === 'spline' || b.kind === 'spline') && a.kind !== 'arc' && b.kind !== 'arc') out.push(i)
+  }
+  return out
+}
+
+/** One-line refusal for a checked corner (see mitreCheckedCorners) whose
+ *  kernel joint did not measure as the true mitre; `why` says how. */
+export function curveCornerRefusal(legs: ChainLeg[], i: number, why: string): string {
+  const leg = legs[i], nxt = legs[i + 1]
+  const at = `(${round3(leg.end[0])}, ${round3(leg.end[1])})`
+  return leg.kind === 'spline' && nxt.kind === 'spline' && leg.srcId === nxt.srcId
+    ? `spline ${leg.srcId} turns a corner at ${at}, and the kernel's right-corner joint there is not a true mitre (${why}), so it cannot be swept with that sharp corner (make that joint smooth)`
+    : `${legName(leg)} meets ${legName(nxt)} at a corner at ${at}, and the kernel's right-corner joint there is not a true mitre (${why}), so it cannot be swept with that sharp corner (join the curve tangentially)`
+}
+
 /**
  * Why a chain cannot give one correct right-corner solid, or null. Each reason
  * is a geometric fact of the request, not a threshold: a zero-length segment,
  * a gap between segments, a corner that reverses travel (its bisector plane
- * collapses), an arc whose inner offset radius reaches zero, or a leg whose two
- * cut planes cross inside the profile so the leg turns inside out.
+ * collapses), an arc whose inner offset radius reaches zero, a spline whose
+ * offset folds back deeper than the sketch resolves (SPLINE_FOLD_TOL_MM), or a
+ * leg whose two cut planes cross inside the profile so the leg turns inside out.
+ * A corner at a spline is not refused here: the kernel builds it and it is kept
+ * only when it measures as the true mitre (mitreCheckedCorners).
  */
 export function chainDefect(legs: ChainLeg[], range: { qMin: number; qMax: number }, tol = 1e-6): string | null {
   for (let i = 0; i < legs.length; i++) {
@@ -445,7 +748,7 @@ export function chainDefect(legs: ChainLeg[], range: { qMin: number; qMax: numbe
         return `path segments ${leg.srcId} and ${nxt.srcId} do not connect`
       }
       if (leg.turnOut !== 0 && (leg.kind === 'arc' || nxt.kind === 'arc')) {
-        const [x, y] = [leg.kind === 'arc' ? `arc ${leg.srcId}` : leg.srcId, nxt.kind === 'arc' ? `arc ${nxt.srcId}` : nxt.srcId]
+        const [x, y] = [legName(leg), legName(nxt)]
         return `${x} meets ${y} at a corner; the kernel's right-corner joint at an arc is not a true mitre, so only lines may meet at corners (join an arc tangentially)`
       }
       if (Math.PI - Math.abs(leg.turnOut) < 1e-9) {
@@ -456,6 +759,13 @@ export function chainDefect(legs: ChainLeg[], range: { qMin: number; qMax: numbe
     for (const q of qs) {
       if (leg.kind === 'arc' && !(leg.r! - Math.sign(leg.sweep!) * q > tol)) {
         return `the profile reaches past the centre of arc ${leg.srcId} (radius ${round3(leg.r!)} mm), so the swept solid would cross itself`
+      }
+      if (leg.kind === 'spline' && q !== 0) {
+        const { r, t } = splineRadiusToward(leg, q)
+        if (splineFoldDepth(leg.bez!, q) > SPLINE_FOLD_TOL_MM) {
+          const at = bezierDerivs(leg.bez!, t).p
+          return `the profile reaches past the smallest curvature radius of spline ${leg.srcId} (radius ${round3(r)} mm at (${round3(at[0])}, ${round3(at[1])})), so the swept solid would cross itself`
+        }
       }
       const span = legSpanAt(leg, q)
       if (!span || !(span.u1 - span.u0 > 1e-9)) {

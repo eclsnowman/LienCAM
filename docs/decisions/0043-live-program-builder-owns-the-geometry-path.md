@@ -424,7 +424,7 @@ would be a readout that quietly lies.
 ## Amendment 5 - 2026-09-11, the dialect is what the UCCNC posts EMIT (WO-1335)
 
 **Amendment 4 said the file route reads "LienCAM's own post, exactly", and that
-was the wrong boundary.** Drawn there, the route refused the operator's own Fusion
+was the wrong boundary.** Drawn there, the route refused the operator's own CAM-posted
 output at `G43 H19` AND our own `two-setup-combined-posted.nc` at its `T2 M6` -
 the two files the order's own acceptance names. A file route that cannot read
 the files the machine is given is the same failure this ADR was amended to fix,
@@ -467,7 +467,7 @@ rules are:
   every release, so the second speed is honoured by the mechanism that honours
   the first; the one-intent rule belongs to the multi-setup toolpath route.
 - **`G64`/`G94` are accepted and SAID once** on the load line, and a user macro
-  call (Fusion's `M2001`) HOLDS and names itself by number rather than refusing
+  call (a CAM post's `M2001`) HOLDS and names itself by number rather than refusing
   the file or being dropped.
 - **A spindle start this machine cannot command is a HOLD.** Saying "start it at
   the machine" and releasing the cut in the same breath named an instruction

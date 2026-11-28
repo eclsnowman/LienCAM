@@ -52,10 +52,10 @@ const { SolidsWorkbenchPage } = await import('../../components/model3d')
 const { createLocalGeomService } = await import('../../geom')
 const { useCamStore } = await import('../../store')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
 const part = (name: string) => resolve(PARTS, name)
 // parts this order adds (src/tests/evidence/WO-2766/generate_parts.mjs)
-const ownPart = (name: string) => resolve(process.cwd(), 'src/tests/evidence/WO-2766', name)
+const ownPart = (name: string) => resolve(process.cwd(), 'src/tests/fixtures/WO-2766', name)
 
 type V3 = { x: number; y: number; z: number }
 

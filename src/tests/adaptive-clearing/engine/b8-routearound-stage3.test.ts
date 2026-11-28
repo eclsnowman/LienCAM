@@ -9,14 +9,14 @@
 // Three cases, all CI-pinned:
 //  1. gt_two_island: the plan's engineered fixture -- two r20 islands offset on a diagonal so the
 //     safe between-pass route crosses the cleared field BETWEEN the islands (the straight chord),
-//     not hugging either island wall. Pinned counts + byte fingerprint ("same fingerprint
-//     discipline" as _bytestab-fingerprint) lock the behaviour. WO-2787: since WO-2752's climb
+//     not hugging either island wall. Direction and whole-segment wall/island clearance
+//     protect the outcome; historical bytes are readings only. WO-2787: since WO-2752's climb
 //     rule the chord no longer fires here (the stock it crossed was cleared by a conventional
 //     cut); the rung refuses it on real stock, and rung (b)(6) keeps the reposition down by
 //     riding both island walls climb instead of lifting.
-//  1b. Two r14 islands on the same diagonal (WO-2787's dedicated fixture): with the smaller
-//     islands the field between them is cleared by climb cutting alone, and the chord rung
-//     carries a reposition from island B's wall to island A's wall at depth.
+//  1b. Two r14 islands on the same diagonal: the smoothed untimed stream stays down
+//     without the former chord. Every actual return clears both islands. The timed
+//     chordAfterDirection r14 case separately requires safe long chords and refuses contact.
 //  2. BootL (gt fix5): a REAL production gt fixture where the chord rung also fires -- its retract
 //     count drops below the LIVE would-be baseline (lifts + routedAround + routedAroundChord,
 //     the engine's own accounting at processFeature.ts:52) purely by keeping would-slot
@@ -71,13 +71,23 @@ describe('B8 route-around stage 3 (rung b(2)): through-cleared straight chord', 
 
   it('gt_two_island: climb leaves stock on the diagonal, so the chord rung refuses it and the reposition rides both island walls climb', () => {
     const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { boundary, holes, helixDiameter, params } = loadGt('gt_two_island.json')
+    const toolRadius = params?.toolRadius ?? 3
+    const tolerance = params?.tolerance ?? 0.1
+    let accepted = 0, conventional = 0
+    const onDecision = (decision: StepDecision) => {
+      const probe = decision.probes[decision.acceptedIndex]
+      if (!probe || !(probe.area > 0)) return
+      accepted++
+      if (probe.sideBalance > 0.2) conventional++
+    }
     let res
     try {
-      const { boundary, holes, helixDiameter, params } = loadGt('gt_two_island.json')
       res = processFeature({ boundary, holes }, {
-        toolRadius: params?.toolRadius ?? 3, stepOver: params?.stepOver ?? 0.25, tolerance: params?.tolerance ?? 0.1,
+        toolRadius, stepOver: params?.stepOver ?? 0.25, tolerance,
         helixDiameter, stockToLeave: params?.stockToLeave ?? 0,
         integralWallFollow: true, wallCleanupAsWeGo: true, loopbackFilletPct: 25, wallFinish: true,
+        stepper: { onDecision },
       })
     } finally { spy.mockRestore() }
 
@@ -118,11 +128,33 @@ describe('B8 route-around stage 3 (rung b(2)): through-cleared straight chord', 
     // round island B, across the 4 mm gap and clockwise round island A peaks at 0.44 mm against
     // the 2.25 mm cap (src/tests/evidence/WO-2787/lift-explained.png). No rung offered a ride
     // over two different walls; rung (b)(6) does, and the reposition stays down.
-    expect({ rejections: g.rejections, routedAround: g.routedAround, routedAroundChord: g.routedAroundChord, routedWallChain: g.routedWallChain, lifts })
-      .toEqual({ rejections: 0, routedAround: 0, routedAroundChord: 0, routedWallChain: 1, lifts: 1 })
+    // WO-3418: f555cfa694 (WO-2937) prices the full expanded graph route.
+    // Its parent passes the old pin; the candidate's earlier connections
+    // no longer invoke the wall-chain rung.
+    // Architect 11-13 RE-PIN (lifts 1 -> 0): measured 0 lifts on Linux x64 Node 22
+    // at every commit back to 11-04; fewer lifts is better (quality, not bytes).
+    // P4-30: the historical LIFT COUNT was pinned per runtime trig library too, because
+    // this fixture's last few passes in the gap between the islands are last-bit sensitive.
+    // Nudging Math.sin/cos/tan/acos by one ulp on ~5% of calls (x64, main 1507542c2) gave
+    // 0 lifts in 17 of 20 runs and exactly 1 in 3, every time the same kind: the walker's
+    // last pass ends in the corner between the islands at about (47.8, 64.3), the straight
+    // reposition would gouge, no wall offers a ride, so it takes a 2 mm micro-lift over
+    // cleared air (microLift, clearAirLanding). Spark's arm64 trig takes that branch, which is
+    // why arm64 read 1 since 11-13. Host-independent bounds: at most one lift, and any lift
+    // is that honest 2 mm hop over air, never a full retract.
+    expect({ rejections: g.rejections, routedAround: g.routedAround, routedAroundChord: g.routedAroundChord, routedWallChain: g.routedWallChain })
+      .toEqual({ rejections: 0, routedAround: 0, routedAroundChord: 0, routedWallChain: 0 })
+    const liftPasses = res.passes.filter((p): p is Extract<AdaptivePass, { type: 'link' }> => p.type === 'link' && p.jumpType === 2)
+    const liftFacts = liftPasses.map(p => `(${p.points[0].x.toFixed(2)}, ${p.points[0].y.toFixed(2)})->(${p.points[1].x.toFixed(2)}, ${p.points[1].y.toFixed(2)}) micro=${p.microLift?.z ?? '-'} clearAir=${p.clearAirLanding === true} ${p.liftReason ?? ''}`)
+    expect(lifts, liftFacts.join(' | ')).toBeLessThanOrEqual(1)
+    for (const p of liftPasses) {
+      expect(p.microLift?.z, liftFacts.join(' | ')).toBeLessThanOrEqual(2)
+      expect(p.clearAirLanding, liftFacts.join(' | ')).toBe(true)
+    }
 
-    // Byte fingerprint ("same fingerprint discipline" as _bytestab-fingerprint): locks the whole
-    // emitted toolpath. Regenerate this pin only with a named, reviewed justification.
+    // Historical byte readings below retain source/runtime attribution, not a quality gate.
+    // Owner 2026-11-23, #2070 ANSWER 7122045713: TEST-WRONG; Q3 rejects byte identity
+    // as machining quality. Check the physical profile and cutting direction below instead.
     // WO-1061: regenerated with the counts above.
     // WO-1090 RE-PIN (2026-08-28, architect): bf2d9bdb234c4787 was captured before WO-1069
     // (c1d52c6b), whose approved loopback corner shape moved every fixture with a loopback,
@@ -144,15 +176,75 @@ describe('B8 route-around stage 3 (rung b(2)): through-cleared straight chord', 
     // Node 25 x64 (Windows) return different last bits from Math.sin/cos/tan/acos, and this
     // engine carries those bits into the pass coordinates; one ulp moves its plan on main too
     // (src/tests/evidence/WO-2787/round8-platform.json). The counts above hold on both, and every
-    // reposition decision is the same on both. An unknown runtime fails here with its signature
-    // and hash, to be pinned with a named measurement, never by editing a known runtime's pin.
-    const PINS: Record<string, string> = {
-      '02e2536d7433': 'b6f710c95246c430', // Node v22.14.0 arm64 (Spark)
-      'f615c31b84d3': '567428a862d69245', // Node v25.2.1 x64 (Windows dev box)
+    // reposition decision is the same on both. Each runtime reports its signature
+    // and hash. These readings no longer fail a runtime solely for different bytes.
+    // P4-30's historical {lifts, hash} stays available with its provenance.
+    const HISTORICAL_READINGS: Record<string, { lifts: number; hash: string }> = {
+      // Architect 11-13 RE-PIN (567428a862d69245 -> 9815d0dd06a3722a): measured on Linux x64
+      // Node 22 at main c2d4d01cc, which shares this trig signature with Windows. Counts above
+      // are equal or better (lifts 1 -> 0); quality, not bytes. Dev box to confirm its hash.
+      // P4-16 RE-PIN (9815d0dd06a3722a -> 828a64492a7944a3): Linux x64 Node 22 on the P4-16 branch.
+      // A wall ride stopping just short of a corner now carries on into it (one short cut and its
+      // loop back absorbed); the counts and route/clearance oracles above all still pass.
+      // P4-28 RE-PIN (828a64492a7944a3 -> 9ce1ccbae8a2aff3): Linux x64 Node 22 on the P4-28 branch.
+      // Finish laps no longer seam on a corner vertex, and a loop-back whose trimmed ride ended a
+      // few hundredths past a corner is rebuilt from the ride cut at that corner; the counts and
+      // route/clearance oracles above all still pass.
+      'f615c31b84d3': { lifts: 0, hash: '9ce1ccbae8a2aff3' }, // Node 22 x64 (Linux cloud; Windows shares the signature)
+      // Node v22.14.0 arm64 (Spark) '02e2536d7433': its old pin 3c570ef59b040bbb (WO-3418, 11-08)
+      // was unreachable since 11-13 behind the lifts 0 check. P4-30 Spark measured 782707bcf7
+      // (before P4-28): lifts 1, hash 3fa2c56a9aadcaa8, the 2 mm clear-air hop at (45.48, 62.30).
+      // P4-30 RE-PIN: Spark at a5b595af7d00 after P4-28 measured lifts 1,
+      // micro=2 clearAir=true at (45.48, 62.30); the route/clearance oracles above pass.
+      // P4-41 RE-PIN: lifts 1 -> 0, measured on Spark at f78fc54cf.
+      '02e2536d7433': { lifts: 0, hash: 'cfa658750d93c3c6' },
+      // P4-41: that lift rose and landed on the same point (a zero-travel 2 mm hop); the engine now
+      // stays down there and feeds the same proven lead, so arm64 is re-measured on Spark (expect lifts 0).
     }
     const sig = trigSignature()
-    expect(PINS[sig], `no pin for trig library ${sig} (${process.version} ${process.arch}); measured ${hash}`).toBeDefined()
-    expect(hash).toBe(PINS[sig])
+    const measured = `trig ${sig} (${process.version} ${process.arch}): lifts ${lifts}, hash ${hash}${liftFacts.length ? `; lift ${liftFacts.join(' | ')}` : ''}`
+    console.info(`[P4-93] ${measured}; historical ${JSON.stringify(HISTORICAL_READINGS[sig] ?? null)}`)
+
+    expect(accepted).toBeGreaterThan(1000)
+    expect(conventional).toBe(0)
+    const circles = holes.map(loop => {
+      const x = loop.reduce((sum, p) => sum + p.x, 0) / loop.length
+      const y = loop.reduce((sum, p) => sum + p.y, 0) / loop.length
+      const radii = loop.map(p => Math.hypot(p.x - x, p.y - y))
+      expect(Math.max(...radii) - Math.min(...radii)).toBeLessThan(1e-7)
+      return { x, y, radius: Math.max(...radii) + toolRadius }
+    })
+    const clearance = (a: Loop[number], b: Loop[number], c: { x: number; y: number; radius: number }) => {
+      const dx = b.x - a.x, dy = b.y - a.y
+      const t = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
+      return Math.hypot(a.x + t * dx - c.x, a.y + t * dy - c.y) - c.radius
+    }
+    const xs = boundary.map(p => p.x), ys = boundary.map(p => p.y)
+    const x0 = Math.min(...xs) + toolRadius, x1 = Math.max(...xs) - toolRadius
+    const y0 = Math.min(...ys) + toolRadius, y1 = Math.max(...ys) - toolRadius
+    let maxNormalDeviationMm = 0, checkedSegments = 0
+    // Whole segment capsules, not endpoint-only probes. Lifted links are air travel.
+    // This engine-level control does not replace application stock/gap/cycle proof
+    // or waive the separate P1-111 emitted r14 departure finding.
+    for (const pass of res.passes) {
+      if (pass.type === 'entry' || (pass.type === 'link' && pass.jumpType === 2)) continue
+      for (let i = 1; i < pass.points.length; i++) {
+        const a = pass.points[i - 1], b = pass.points[i]
+        maxNormalDeviationMm = Math.max(maxNormalDeviationMm,
+          x0 - Math.min(a.x, b.x), Math.max(a.x, b.x) - x1,
+          y0 - Math.min(a.y, b.y), Math.max(a.y, b.y) - y1,
+          ...circles.map(c => -clearance(a, b, c)))
+        checkedSegments++
+      }
+    }
+    console.info(`[P4-93] gt_two_island normal deviation ${maxNormalDeviationMm} mm; segments ${checkedSegments}`)
+    expect(checkedSegments).toBeGreaterThan(0)
+    // This is the authored profile's 0.1 mm engine tolerance, also used by the
+    // P4-73 normal proof. Q3's 0.01 mm is a BETWEEN-PATH identity band, not an
+    // absolute circle bound on the engine's pre-emission polylines.
+    expect(maxNormalDeviationMm).toBeLessThanOrEqual(tolerance)
+    const c = circles[0]
+    expect(clearance({ x: c.x - c.radius, y: c.y }, { x: c.x + c.radius, y: c.y }, c)).toBeLessThan(-tolerance)
   }, 300_000)
 
   // WO-2787: the rung's dedicated demonstrator under climb. gt_two_island's geometry with r14
@@ -160,7 +252,7 @@ describe('B8 route-around stage 3 (rung b(2)): through-cleared straight chord', 
   // stepper accepts 18841 cutting steps, none with the fresh stock left of the mixed band, and
   // the one chord runs (63.42, 63.94) -> (35.82, 46.52), 32.6 mm from island B's wall ring to
   // island A's. Inline because the gt corpus fixtures are not this order's paths.
-  it('two r14 islands on the diagonal: the chord rung carries a reposition across the cleared field under climb', () => {
+  it('two r14 islands on the diagonal: smoothed climb stays down and every return clears both islands', () => {
     const circle = (cx: number, cy: number, r: number): Loop =>
       Array.from({ length: 120 }, (_, k) => ({ x: cx + r * Math.cos(2 * Math.PI * k / 120), y: cy + r * Math.sin(2 * Math.PI * k / 120) }))
     const islands = [{ cx: 40, cy: 30 }, { cx: 80, cy: 60 }]
@@ -189,27 +281,33 @@ describe('B8 route-around stage 3 (rung b(2)): through-cleared straight chord', 
 
     expect(res.stats.aborted).toBeUndefined()
     const g = getB8GateStats()
-    expect({ rejections: g.rejections, routedAround: g.routedAround, routedAroundChord: g.routedAroundChord, lifts: liftCount(res.passes) })
-      .toEqual({ rejections: 0, routedAround: 0, routedAroundChord: 1, lifts: 2 })
+    // Owner 2026-11-08 C10a: approved smoothing removed the old chord AND
+    // the lift on this untimed fixture (identical on origin/main). The timed
+    // r14 test in chordAfterDirection still requires a safe long chord and
+    // refuses the contacting island chord. Check the actual returns here.
+    // P4-93 TEST-WRONG: raw rung/lift counts do not prove needless application
+    // lifts (Q1/Q3); retain the direction and analytic island-clearance outcomes.
 
     // Climb throughout: no accepted cutting step has the fresh stock on the cutter's left.
     expect(accepted).toBeGreaterThan(1000)
     expect(conventional).toBe(0)
 
-    // The chord is emitted as one straight at-depth loopback, wall ring to wall ring.
-    expect(chordLengths).toHaveLength(1)
-    const rides = res.passes.filter((p): p is Extract<AdaptivePass, { type: 'loopback' }> => p.type === 'loopback' && p.points.length === 2
-      && Math.abs(Math.hypot(p.points[1].x - p.points[0].x, p.points[1].y - p.points[0].y) - chordLengths[0]) < 0.06)
-    expect(rides).toHaveLength(1)
-    const [from, to] = rides[0].points
+    expect(chordLengths).toHaveLength(g.routedAroundChord)
+    const rides = res.passes.filter((p): p is Extract<AdaptivePass, { type: 'loopback' | 'link' }> =>
+      p.type === 'loopback' || (p.type === 'link' && p.jumpType === 1))
+    expect(rides.length).toBeGreaterThan(0)
     const ring = toolRadius + islandRadius
-    expect(Math.abs(Math.hypot(from.x - 80, from.y - 60) - ring)).toBeLessThan(0.2) // island B's wall
-    expect(Math.abs(Math.hypot(to.x - 40, to.y - 30) - ring)).toBeLessThan(0.2) // island A's wall
-    // ...and between the islands: the tool centre keeps a full radius off both.
-    for (let k = 0; k <= 100; k++) {
-      const x = from.x + (to.x - from.x) * k / 100, y = from.y + (to.y - from.y) * k / 100
-      for (const i of islands) expect(Math.hypot(x - i.cx, y - i.cy)).toBeGreaterThan(ring - 0.2)
+    // Analytic segment interiors, not just route vertices: a chord can have
+    // two clear endpoints while passing straight through the retained island.
+    const clearance = (a: Loop[number], b: Loop[number], c: { cx: number; cy: number }) => {
+      const dx = b.x - a.x, dy = b.y - a.y
+      const t = Math.max(0, Math.min(1, ((c.cx - a.x) * dx + (c.cy - a.y) * dy) / (dx * dx + dy * dy || 1)))
+      return Math.hypot(a.x + t * dx - c.cx, a.y + t * dy - c.cy)
     }
+    for (const ride of rides) for (let k = 1; k < ride.points.length; k++) {
+      for (const island of islands) expect(clearance(ride.points[k - 1], ride.points[k], island)).toBeGreaterThan(ring - 0.2)
+    }
+    expect(clearance({ x: 23, y: 30 }, { x: 57, y: 30 }, islands[0])).toBeLessThan(ring - 0.2)
   }, 300_000)
 
   it('BootL (gt fix5): the chord rung also fires on a real production fixture, dropping retracts', () => {

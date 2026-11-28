@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Manual alpha3 baseline refresh; outside the landing slice, no env-gated skips.
 // BENCHMARK_BASELINE_REASON='<reason>' npx vitest run --config src/tests/benchmark/collectorsCapture.vitest.config.mts
 import { execFileSync } from 'node:child_process'
@@ -9,7 +10,7 @@ import { planChain, scoreChain, type ScorecardRow } from './chainRunner'
 import { alpha3Chains } from './registry'
 import { baselineFromRows, deterministicMetrics, readBaseline, writeBaseline } from './scorecard'
 import { COLLECTOR_KEYS } from './metrics.alpha3'
-const directory = 'src/tests/evidence/WO-2902'
+const directory = 'src/tests/fixtures/WO-2902'
 const baselinePath = 'src/tests/benchmark/baseline.alpha3.json'
 const save = (file: string, value: unknown) => writeFileSync(`${directory}/${file}`, JSON.stringify(value, null, 2) + '\n')
 it('records deterministic collectors on production paths for every alpha3 row', async () => {
@@ -22,10 +23,10 @@ it('records deterministic collectors on production paths for every alpha3 row', 
   mkdirSync(directory, { recursive: true })
   mkdirSync(`${directory}/plans`, { recursive: true })
   const plannerHash = createHash('sha256').update(['chainRunner.ts', 'registry.ts', 'alpha3Registry.ts', 'alpha3Defaults.ts']
-    .map(name => readFileSync(`src/tests/benchmark/${name}`, 'utf8')).join('\n')).digest('hex')
+    .map(name => readFileSync(fixturePath(`src/tests/benchmark/${name}`), 'utf8')).join('\n')).digest('hex')
   for (const chain of alpha3Chains()) {
     const path = `${directory}/plans/${plannerHash.slice(0, 12)}-${chain.id}.json.gz`
-    const cached = existsSync(path) ? JSON.parse(gunzipSync(readFileSync(path)).toString()) : undefined
+    const cached = existsSync(path) ? JSON.parse(gunzipSync(readFileSync(fixturePath(path))).toString()) : undefined
     if (cached) {
       expect(cached.plannerHash).toBe(plannerHash)
       expect(cached.chain).toEqual(JSON.parse(JSON.stringify(chain)))

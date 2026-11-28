@@ -31,8 +31,8 @@ describe('WO-1218 / WO-2460 bull-nose pencil through production compute', () => 
     const planned = await planChain(chain)
     const moves = planned.steps[0].moves
     const measured = measureBullPencil(engagementPocket(), moves)
-    mkdirSync('src/tests/evidence/WO-2460', { recursive: true })
-    writeFileSync('src/tests/evidence/WO-2460/bull-pencil.json', JSON.stringify({ measured,
+    mkdirSync('.test-scratch/src/tests/evidence/WO-2460', { recursive: true })
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2460/bull-pencil.json', JSON.stringify({ measured,
       moves: moves.map(m => [m.x, m.y, m.z, m.role]) }))
     console.log('WO-2460 bull-pencil:', JSON.stringify(measured))
     expect(measured.cutSamples).toBeGreaterThan(100)

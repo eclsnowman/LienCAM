@@ -79,7 +79,7 @@ interface Harness {
 function makeHarness(entities: SketchEntity[]): Harness {
   const h = {
     sketch: {
-      id: 'r3-census-sketch', layerId: 'l', entities, constraints: [], dimensions: [],
+      id: 'r3-census-sketch', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities, constraints: [], dimensions: [],
       solveStatus: null,
     } as Sketch,
     selection: [] as string[],

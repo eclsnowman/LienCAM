@@ -139,7 +139,16 @@ describe('WO-1928 the rest-pencil row: rotating each wall ring leaves its level 
     const rings = closedRings(rough.moves)
     expect(rings.length).toBeGreaterThan(0)
 
-    const base = pathMetrics(rough.moves)
+    // Rotate the closed rings themselves. Keeping the old entry/exit feeds while
+    // moving a seam changes their geometry, so the whole connected path is not
+    // an invariant of this operation. Rapid separators isolate each measured ring.
+    const isolated = rings.flatMap(ring => [
+      { ...rough.moves[ring.from - 1], type: 'rapid' as const, role: 'rapid' as const },
+      ...rough.moves.slice(ring.from, ring.to + 1),
+    ])
+    const isolatedRings = closedRings(isolated)
+    expect(isolatedRings).toHaveLength(rings.length)
+    const base = pathMetrics(isolated)
     const lines = [
       `rough-6-flat moves=${rough.moves.length} closedRings=${rings.length}`,
       `original    turns=${base.turns} flips=${base.flips} worstZFlipRatePct=${base.worstZFlipRatePct.toFixed(4)}`,
@@ -149,7 +158,7 @@ describe('WO-1928 the rest-pencil row: rotating each wall ring leaves its level 
       ['second    ', (n: number) => Math.min(1, n - 1)],
       ['last      ', (n: number) => n - 1],
     ] as const) {
-      const rotated = pathMetrics(rotateRings(rough.moves, rings, pick))
+      const rotated = pathMetrics(rotateRings(isolated, isolatedRings, pick))
       lines.push(`${label} turns=${rotated.turns} flips=${rotated.flips} worstZFlipRatePct=${rotated.worstZFlipRatePct.toFixed(4)}`)
       expect(rotated.turns, label).toBe(base.turns)
       expect(rotated.flips, label).toBe(base.flips)
@@ -157,7 +166,7 @@ describe('WO-1928 the rest-pencil row: rotating each wall ring leaves its level 
     }
     console.log(`\n[WO-1928 rest-pencil rotation]\n${lines.join('\n')}`)
     if (process.env.WRITE_EVIDENCE === '1') {
-      const dir = join(process.cwd(), 'src/tests/evidence/WO-1928')
+      const dir = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1928')
       mkdirSync(dir, { recursive: true })
       writeFileSync(join(dir, 'rotation.txt'), `${lines.join('\n')}\n`, 'utf-8')
     }

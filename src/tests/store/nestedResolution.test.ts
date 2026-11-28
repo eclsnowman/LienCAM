@@ -383,7 +383,7 @@ const passes: PassParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 10,
-  leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 0, leadOutRadius: 0,
 }
 function makeTool(): Tool {
   return {
@@ -483,7 +483,7 @@ describe('Phase 2 routing: each op type resolves its plane from the OWNING stock
   for (const [type, params] of [
     ['contour_2d', { geometryId: 'geo-1', loopIds: [], side: 'outer', direction: 'climb', tabs: false }],
     ['adaptive_clearing_2d', {
-      geometryId: 'geo-1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.7,
+      geometryId: 'geo-1', loopIds: [],
       stepDistance: 0.4, thetaMax: 1, climb: true, rampAngle: 3, completionTolerance: 1,
     }],
   ] as const) {

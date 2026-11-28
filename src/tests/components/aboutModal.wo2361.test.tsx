@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react'
+import { dialogStack } from '../../commands'
+import { ABOUT_COPYRIGHT_LINE, ABOUT_LICENCE_LINE } from '../../components/modals/AboutModal'
 import { readFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -7,8 +9,8 @@ import pkg from '../../../package.json'
 import credits from '../../about/credits.json'
 import { APP_VERSION, BUILD_DATE, GIT_COMMIT_LABEL } from '../../version'
 import { assetUrl } from '../../lib/assetUrl'
-import { AboutModal } from '../../components/modals/AboutModal'
-import { HelpCenterModal } from '../../components/modals/HelpCenterModal'
+import { AboutModal } from '../support/newUiSurfaces'
+import { HelpCenterModal } from '../support/newUiSurfaces'
 import { useCamStore } from '../../store'
 import { useHelpOpen } from '../../help/helpOpen'
 
@@ -19,18 +21,18 @@ afterEach(() => {
   useHelpOpen.setState({ overlay: false, requested: null })
 })
 
-function select(label: string) { fireEvent.click(screen.getByRole('tab', { name: label })) }
+function select(label: string) { fireEvent.click(screen.getByRole('button', { name: label })) }
 
 describe('WO-2361 About LienCAM', () => {
   it('renders package version, build provenance, copyright and the exact licence statement', () => {
     render(<AboutModal isOpen onClose={() => {}} />)
-    const panel = screen.getByRole('tabpanel')
+    const panel = screen.getByTestId('about-modal')
     expect(APP_VERSION).toBe(pkg.version)
     expect(panel.textContent).toContain(`Version ${pkg.version}`)
     expect(panel.textContent).toContain(GIT_COMMIT_LABEL)
     expect(panel.textContent).toContain(BUILD_DATE)
-    expect(panel.textContent).toContain('Copyright (c) 2026 Eric Lien and LienCAM contributors')
-    expect(panel.textContent).toContain("Apache-2.0 for LienCAM's own code; the adaptive-clearing engine is a separate LGPL-2.1-or-later module")
+    expect(panel.textContent).toContain(ABOUT_COPYRIGHT_LINE)
+    expect(panel.textContent).toContain(ABOUT_LICENCE_LINE)
     expect(screen.getByRole('img', { name: 'LienCAM' }).getAttribute('src')).toContain('liencam-wordmark.svg')
   })
 
@@ -43,7 +45,7 @@ describe('WO-2361 About LienCAM', () => {
       const row = rows.find((element) => element.dataset.creditId === entry.id)!
       expect(row.textContent).toContain(entry.name)
       expect(row.textContent).toContain(entry.thanks)
-      expect(row.closest('section')?.querySelector('h2')?.textContent)
+      expect(row.closest('section')?.querySelector('h3')?.textContent)
         .toBe(credits.categories.find((category) => category.id === entry.category)?.title)
       if (entry.link) expect(within(row).getByRole('link').getAttribute('href')).toBe(entry.link)
       else expect(within(row).queryByRole('link')).toBeNull()
@@ -76,8 +78,8 @@ describe('WO-2361 About LienCAM', () => {
     vi.stubGlobal('fetch', fetcher)
     render(<AboutModal isOpen onClose={() => {}} />)
     select('Licence texts')
-    await waitFor(() => expect(screen.getByRole('tabpanel').querySelectorAll('pre')).toHaveLength(2))
-    const shown = [...screen.getByRole('tabpanel').querySelectorAll('pre')]
+    await waitFor(() => expect(screen.getByTestId('about-modal').querySelectorAll('pre')).toHaveLength(2))
+    const shown = [...screen.getByTestId('about-modal').querySelectorAll('pre')]
     expect(shown.map((element) => element.textContent)).toEqual(texts)
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual(files.map(assetUrl))
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
@@ -98,16 +100,15 @@ describe('WO-2361 About LienCAM', () => {
     await waitFor(() => expect(screen.getAllByText('Restored text')).toHaveLength(2))
   })
 
-  it('supports keyboard tabs and resets to About on a fresh open', () => {
+  it('switches pages and resets to About on a fresh open', () => {
     const onClose = vi.fn()
     const { rerender } = render(<AboutModal isOpen onClose={onClose} />)
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'About' }), { key: 'ArrowRight' })
-    expect(screen.getByRole('tab', { name: 'Credits' }).getAttribute('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Credits' }))
+    select('Credits')
+    expect(screen.getByTestId('about-credits')).toBeTruthy()
     rerender(<AboutModal isOpen={false} onClose={onClose} />)
     expect(screen.queryByRole('dialog')).toBeNull()
     rerender(<AboutModal isOpen onClose={onClose} />)
-    expect(screen.getByRole('tab', { name: 'About' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('about-about')).toBeTruthy()
   })
 
   it('opens from real Help, and Escape or Close returns to Help without clearing an underlying editor', async () => {
@@ -127,20 +128,19 @@ describe('WO-2361 About LienCAM', () => {
     opener.focus()
     fireEvent.click(opener)
     expect(screen.getByTestId('about-modal')).toBeTruthy()
-    expect(screen.getByTestId('help-center-backdrop').hasAttribute('inert')).toBe(true)
-    fireEvent.keyDown(window, { key: 'Escape' })
+    act(() => { dialogStack.handleEscape() })
     await waitFor(() => expect(screen.queryByTestId('about-modal')).toBeNull())
     expect(useCamStore.getState().activeModal).toBe('post-process')
     expect(useHelpOpen.getState().overlay).toBe(true)
     expect(document.activeElement).toBe(opener)
     fireEvent.click(opener)
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(within(screen.getByTestId('about-modal')).getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(screen.queryByTestId('about-modal')).toBeNull()
     expect(useHelpOpen.getState().overlay).toBe(true)
     fireEvent.click(opener)
-    fireEvent.click(screen.getByRole('button', { name: 'Close About LienCAM' }))
+    fireEvent.click(within(screen.getByTestId('about-modal')).getAllByRole('button', { name: 'Close' })[0])
     expect(screen.queryByTestId('about-modal')).toBeNull()
-    fireEvent.keyDown(window, { key: 'Escape' })
+    act(() => { dialogStack.handleEscape() })
     expect(useHelpOpen.getState().overlay).toBe(false)
     expect(useCamStore.getState().activeModal).toBe('post-process')
   })

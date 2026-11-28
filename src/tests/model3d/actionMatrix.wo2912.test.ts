@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // Extend WO-2819, rather than introduce a second set of command implementations.
 // Scene rays and download/cache I/O are deterministic; all mutations go through
@@ -11,6 +12,7 @@ import { act, fireEvent, screen } from '@testing-library/react'
 import { actionAudit as runner, configureActionAudit, type Outcome } from './directEditAuditWave3.wo2819.test'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { useCamStore } from '../../store'
+// rule 7 (11-05 kit move): the box is the kit Toggle; a pick that cannot change is aria-disabled with its reason, not native disabled.
 
 type Verdict = 'WORKS' | 'REFUSES' | 'BROKEN'
 interface Stage { verdict: Verdict; message: string; witness?: unknown }
@@ -23,14 +25,14 @@ interface Cell {
 // jsdom has no object-URL lifecycle; the product revokes URLs on a later task.
 URL.revokeObjectURL ??= () => {}
 
-const evidenceRoot = resolve('src/tests/evidence/WO-2912')
+const evidenceRoot = resolve('src/tests/fixtures/WO-2912')
 const negativeControl = process.env.WO2912_BREAK_FILLET === '1'
 const directory = negativeControl ? resolve(evidenceRoot, 'negative-control') : process.env.WO2912_RAIL_PROBE === '1' ? resolve(evidenceRoot, 'rail-probe') : evidenceRoot
 mkdirSync(directory, { recursive: true })
 const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const matrix: Record<string, Cell> = {}
 const discovering = process.env.WO2912_DISCOVER === '1'
-const baseline: Record<string, Record<string, Verdict>> = discovering ? {} : JSON.parse(readFileSync(resolve(evidenceRoot, 'baseline.json'), 'utf8'))
+const baseline: Record<string, Record<string, Verdict>> = discovering ? {} : JSON.parse(readFileSync(fixturePath(resolve(evidenceRoot, 'baseline.json')), 'utf8'))
 const reds: string[] = []
 const hooks = runner.hooks
 const payload = (id: string) => JSON.parse(JSON.stringify(hooks().dag.getNode(id)?.payload ?? null))
@@ -133,11 +135,12 @@ async function edit(id: string): Promise<unknown> {
     fireEvent.keyDown(screen.getByTestId('pushpull-delta-entry-input'), { key: 'Enter' })
     await waitFor(() => expect(screen.queryByTestId('pushpull-delta-entry-input')).toBeNull(), { timeout: 30_000 })
   } else if (op === 'resizeHole') {
-    await waitFor(() => expect(screen.queryByTestId('move-hole-x') ?? screen.queryByTestId('resize-hole-anchor-entry-input')).not.toBeNull())
-    if (screen.queryByTestId('move-hole-x')) {
-      change('move-hole-x', '3')
-      await waitFor(() => expect(screen.getByTestId('move-hole-status').getAttribute('data-status')).toBe('ready'), { timeout: 30_000 })
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
+    await waitFor(() => expect(screen.queryByTestId('move-hole-anchor-entry-input') ?? screen.queryByTestId('move-hole-x') ?? screen.queryByTestId('resize-hole-anchor-entry-input')).not.toBeNull())
+    const anchoredMove = screen.queryByTestId('move-hole-anchor-entry-input')
+    if (anchoredMove || screen.queryByTestId('move-hole-x')) {
+      change(anchoredMove ? 'move-hole-anchor-entry-input' : 'move-hole-x', anchoredMove ? '3,0,0' : '3')
+      await waitFor(() => expect(screen.getByTestId(anchoredMove ? 'move-hole-anchor-entry-status' : 'move-hole-status').getAttribute('data-status')).toBe('ready'), { timeout: 30_000 })
+      fireEvent.click(screen.getByTestId(anchoredMove ? 'move-hole-anchor-entry-apply' : 'move-hole-apply'))
     } else {
       change('resize-hole-anchor-entry-input', '7')
       await waitFor(() => expect(screen.getByTestId('resize-hole-anchor-entry-status').getAttribute('data-status')).toBe('ready'), { timeout: 30_000 })
@@ -167,7 +170,7 @@ async function edit(id: string): Promise<unknown> {
       runner.commitField(op === 'shell' ? 'shell-thickness' : 'draft-angle', op === 'shell' ? '0.6' : '3')
     } else if (op === 'defeature') {
       // Edit the stored mask using another actual offered removable group.
-      const choices = [...document.querySelectorAll<HTMLInputElement>('input[data-testid^="defeature-check-"]')].filter((e) => !e.disabled)
+      const choices = [...document.querySelectorAll<HTMLInputElement>('input[data-testid^="defeature-check-"]')].filter((e) => e.getAttribute('aria-disabled') !== 'true')
       const extra = choices.find((e) => !e.checked)
       expect(extra, 'another removable face group').toBeDefined()
       fireEvent.click(extra!)
@@ -211,7 +214,7 @@ async function stage(cell: string, name: string, run: () => Promise<unknown>): P
     const message = String(error).slice(0, 1800)
     matrix[cell].stages[name] = { verdict: 'BROKEN', message, witness: uiText() }
     console.log(`WO-2912 STAGE ${cell} ${name} BROKEN ${message.slice(0, 300)}`)
-    reds.push('RED: ' + JSON.stringify({ id: `actionMatrix.wo2912.test.ts::${cell}::${name}`, class: 'unresolved', owner: 'WO-2912 discovery; architect triage', evidence: `src/tests/evidence/WO-2912/matrix.json#${cell}/${name}`, nextAction: 'Review this production-route failure before granting a product fix' }))
+    reds.push('RED: ' + JSON.stringify({ id: `actionMatrix.wo2912.test.ts::${cell}::${name}`, class: 'unresolved', owner: 'WO-2912 discovery; architect triage', evidence: `src/tests/fixtures/WO-2912/matrix.json#${cell}/${name}`, nextAction: 'Review this production-route failure before granting a product fix' }))
     return false
   }
 }
@@ -219,11 +222,11 @@ async function stage(cell: string, name: string, run: () => Promise<unknown>): P
 async function recordLifecycle(cell: string, outcome: Outcome): Promise<void> {
   const id = typeof outcome.detail.id === 'string' ? outcome.detail.id : hooks().dag.featureOrder().at(-1) ?? null
   matrix[cell] = {
-    inputs: [...runner.fixtureInputs].map((path) => ({ path: relative(process.cwd(), path), sha256: createHash('sha256').update(readFileSync(path)).digest('hex') })),
+    inputs: [...runner.fixtureInputs].map((path) => ({ path: relative(process.cwd(), path), sha256: createHash('sha256').update(readFileSync(fixturePath(path))).digest('hex') })),
     entity: id, placement: 'original fixture coordinates (mm)',
     stages: { apply: { verdict: outcome.verdict === 'WORKS' ? 'WORKS' : outcome.verdict === 'REFUSES' ? 'REFUSES' : 'BROKEN', message: outcome.message, witness: { ...outcome.detail, operatorText: outcome.verdict === 'REFUSES' ? { rendered: uiText(), console: runner.consoleLines.slice(-2) } : undefined } } },
   }
-  if (matrix[cell].stages.apply.verdict === 'BROKEN') reds.push('RED: ' + JSON.stringify({ id: `actionMatrix.wo2912.test.ts::${cell}::apply`, class: 'unresolved', owner: 'WO-2912 discovery; architect triage', evidence: `src/tests/evidence/WO-2912/matrix.json#${cell}/apply`, nextAction: 'Review the geometry mismatch before granting a product fix' }))
+  if (matrix[cell].stages.apply.verdict === 'BROKEN') reds.push('RED: ' + JSON.stringify({ id: `actionMatrix.wo2912.test.ts::${cell}::apply`, class: 'unresolved', owner: 'WO-2912 discovery; architect triage', evidence: `src/tests/fixtures/WO-2912/matrix.json#${cell}/apply`, nextAction: 'Review the geometry mismatch before granting a product fix' }))
   const documentCommand = /EXPORT|DEBUG/.test(cell)
   if (outcome.verdict !== 'WORKS' || id === null) {
     // Refused/unoffered commands have no mutation to edit or undo; record the
@@ -315,7 +318,7 @@ for (const format of ['STEP', 'STL'] as const) {
     it(`${format}-RAIL-${tool}: apply on a real imported part and exercise its lifecycle`, async () => {
       const fixture = format === 'STEP' && /resize|move|defeature/.test(tool) ? 'stepped_holes' : 'rib_part'
       const session = format === 'STEP'
-        ? await runner.openStep(resolve('src/tests/evidence/WO-2757', fixture + '.step'))
+        ? await runner.openStep(resolve('src/tests/fixtures/WO-2757', fixture + '.step'))
         : await runner.openPrismaticStl(fixture)
       const bodyId = hooks().dag.featureOrder().find((id) => hooks().getBodyHandle(id) !== undefined)!
       const before = hooks().dag.featureOrder()
@@ -333,15 +336,17 @@ for (const format of ['STEP', 'STL'] as const) {
         const wall = runner.findFace(faces, '5 mm through-hole at x55', (face) => face.type === 'cylinder' && Math.abs(face.centroid.x - 55) < 0.1)
         runner.aimAtFace(session.runtime, wall); runner.click()
         const moving = tool === 'move-hole'
-        await waitFor(() => expect(screen.queryByTestId(moving ? 'move-hole-x' : 'resize-hole-anchor-entry-input')).not.toBeNull())
-        if (moving) change('move-hole-x', '2')
+        const anchoredMove = moving && format === 'STEP'
+        await waitFor(() => expect(screen.queryByTestId(moving ? (anchoredMove ? 'move-hole-anchor-entry-input' : 'move-hole-x') : 'resize-hole-anchor-entry-input')).not.toBeNull())
+        // STEP's live New UI entry accepts the complete XYZ translation.
+        if (moving) change(anchoredMove ? 'move-hole-anchor-entry-input' : 'move-hole-x', anchoredMove ? '2,0,0' : '2')
         else change('resize-hole-anchor-entry-input', '6')
-        const status = moving ? 'move-hole-status' : 'resize-hole-anchor-entry-status'
+        const status = moving ? (anchoredMove ? 'move-hole-anchor-entry-status' : 'move-hole-status') : 'resize-hole-anchor-entry-status'
         await waitFor(() => expect(['ready', 'refused']).toContain(screen.getByTestId(status).getAttribute('data-status')), { timeout: 30_000 })
         if (screen.getByTestId(status).getAttribute('data-status') !== 'ready') {
           outcome = { verdict: 'REFUSES', message: screen.getByTestId(status).textContent ?? '', detail: { check: 'picked cylindrical wall at x55, diameter5, full height15' } }
         } else {
-          fireEvent.click(screen.getByTestId(moving ? 'move-hole-apply' : 'resize-hole-anchor-entry-apply'))
+          fireEvent.click(screen.getByTestId(moving ? (anchoredMove ? 'move-hole-anchor-entry-apply' : 'move-hole-apply') : 'resize-hole-anchor-entry-apply'))
           outcome = await runner.judgeApplied(before, session.volume, moving ? 0 : -15 * Math.PI * (9 - 6.25))
           if (outcome.verdict === 'WORKS') {
             const resultFaces = await runner.facesOf(String(outcome.detail.id))
@@ -351,7 +356,7 @@ for (const format of ['STEP', 'STL'] as const) {
         }
       } else if (tool === 'defeature') {
         await waitFor(() => expect(screen.queryByTestId('defeature-picker')).not.toBeNull())
-        const checks = [...document.querySelectorAll<HTMLInputElement>('input[data-testid^="defeature-check-"]')].filter((e) => !e.disabled)
+        const checks = [...document.querySelectorAll<HTMLInputElement>('input[data-testid^="defeature-check-"]')].filter((e) => e.getAttribute('aria-disabled') !== 'true')
         if (checks.length === 0) {
           const message = screen.getByTestId('defeature-empty').textContent ?? ''
           expect(hooks().dag.featureOrder()).toEqual(before)
@@ -397,7 +402,7 @@ for (const format of ['STEP', 'STL'] as const) {
     }, 180_000)
   }
   it(`${format}-NEW-SKETCH: start on the imported face, edit with Project, undo and reopen`, async () => {
-    const session = format === 'STEP' ? await runner.openStep(resolve('src/tests/evidence/WO-2757/rib_part.step')) : await runner.openPrismaticStl()
+    const session = format === 'STEP' ? await runner.openStep(resolve('src/tests/fixtures/WO-2757/rib_part.step')) : await runner.openPrismaticStl()
     const body = hooks().dag.featureOrder().find((id) => hooks().getBodyHandle(id) !== undefined)!
     const face = runner.findFace(await runner.facesOf(body), 'rib base top', (f) => f.type === 'plane' && f.normal.z > 0.99 && Math.abs(f.centroid.z - 5) < 0.01)
     runner.aimAtFace(session.runtime, face); runner.click()
@@ -411,7 +416,7 @@ for (const format of ['STEP', 'STL'] as const) {
     await recordLifecycle(`${format}-NEW-SKETCH`, { verdict: 'WORKS', message: 'blank sketch started on the imported planar face and finished', detail: { id, check: 'face-bound blank-by-default sketch; Edit explicitly projects its source boundary', face: face.id, aim: face.aim } })
   }, 180_000)
   it(`${format}-SKETCH-CONTEXT: sketch-only solid commands are disabled without sketches`, async () => {
-    if (format === 'STEP') await runner.openStep(resolve('src/tests/evidence/WO-2757/rib_part.step'))
+    if (format === 'STEP') await runner.openStep(resolve('src/tests/fixtures/WO-2757/rib_part.step'))
     else await runner.openPrismaticStl()
     for (const tool of ['extrude', 'revolve', 'sweep', 'loft']) {
       const button = screen.getByTestId(`workbench-${tool}`) as HTMLButtonElement
@@ -431,7 +436,21 @@ afterAll(() => {
   if (inventory) {
     const ids = Object.fromEntries((['model', 'form'] as const).map((rail) => [rail, inventory[rail].map((button: { id: string }) => button.id)]))
     if (discovering) writeFileSync(resolve(directory, 'inventory.json'), JSON.stringify(ids, null, 2) + '\n')
-    else if (!negativeControl) expect(ids, 'a changed rail needs an explicit matrix coverage decision').toEqual(JSON.parse(readFileSync(resolve(evidenceRoot, 'inventory.json'), 'utf8')))
+    else if (!negativeControl) {
+      const expected = JSON.parse(readFileSync(fixturePath(resolve(evidenceRoot, 'inventory.json')), 'utf8')) as { model: string[]; form: string[] }
+      // WO-3247 fd311d6893 adds this exact entry; its behavior is covered by
+      // SolidsWorkbenchPage.featurePattern, and this older matrix retains every original
+      // route, order and verdict. WO-3244's workbench-mirror is pinned in inventory.json
+      // itself (1e2bd64da4, covered by SolidsWorkbenchPage.mirror), so it is not added here.
+      expected.model.splice(expected.model.indexOf('workbench-offset-plane'), 0, 'workbench-feature-pattern')
+      // WO-3246 5b4941ef3a adds linear body copies just before it; covered by
+      // SolidsWorkbenchPage.bodyCopies.
+      expected.model.splice(expected.model.indexOf('workbench-feature-pattern'), 0, 'workbench-body-copies')
+      // LATER-6 adds the Plane palette's other ways as tools of their own, after Tangent plane;
+      // covered by src/tests/model3d/planeWays.later6.test.ts.
+      expected.model.splice(expected.model.indexOf('workbench-tangent-plane') + 1, 0, 'workbench-plane-two-edges', 'workbench-plane-point-parallel', 'workbench-plane-edge-normal')
+      expect(ids, 'a changed rail needs an explicit matrix coverage decision').toEqual(expected)
+    }
   }
   const verdicts = Object.fromEntries(Object.entries(matrix).map(([cell, value]) => [cell, Object.fromEntries(Object.entries(value.stages).map(([name, stage]) => [name, stage.verdict]))]))
   writeFileSync(resolve(directory, 'matrix.json'), JSON.stringify({ source, route: 'WO-2819 production Model actions + tree Edit + Undo/Redo + saveProjectToFile/loadProjectFromFile', cells: matrix }, null, 2) + '\n')

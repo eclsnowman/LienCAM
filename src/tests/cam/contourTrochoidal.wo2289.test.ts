@@ -17,6 +17,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCamStore } from '../../store'
+import {recordEntryCount} from '../helpers/entryFallbackCounts'
 import { HeightmapSimulator } from '../../lib/simulation/HeightmapSimulator'
 import { createMachiningRecipe, deserializeRecipe, serializeRecipe } from '../../lib/recipes/recipeModel'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
@@ -72,7 +73,7 @@ const heights: HeightParams = {
 }
 const plungeLinking = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as LinkingParams
 const rampLinking = { ...plungeLinking, entryType: 'ramp_linear' } as LinkingParams
 
@@ -442,6 +443,20 @@ describe('WO-2289: Contour Roughing style Trochoidal through the production comp
   }
 
   describe('Ramp entry: a helix on the orbit circle, same clearance', () => {
+    it('ramps along a narrow channel instead of automatically plunging', async()=>{
+      const op=contourOp('outer','outer','trochoidal',{linking:rampLinking,tabs:false})
+      Object.assign(op.params,{trochoidalWidth:1.15,trochoidalAdvance:0.1})
+      install(op)
+      useCamStore.setState({toolLibrary:[{...tool(),diameter:1,shankDiameter:1}]})
+      await useCamStore.getState().computeOperationToolpath('setup-1',op.id)
+      const done=useCamStore.getState().project.setups[0].operations[0]
+      expect(done.status,done.errorMessage).toBe('ready')
+      const moves=done.toolpathMoves??[]
+      const initial=moves.slice(0,moves.findIndex(m=>m.role==='cut'))
+      recordEntryCount('contour-narrow-channel',initial,TOP)
+      expect(initial.some(m=>m.role==='ramp')).toBe(true)
+      expect(initial.some(m=>m.role==='plunge')).toBe(false)
+    },60_000)
     it('descends by helix moves and keeps every chord clear of the wall', async () => {
       const moves = await compute(contourOp('outer', 'outer', 'trochoidal', { linking: rampLinking, tabs: false }))
       expect(moves.some(m => m.role === 'helix')).toBe(true)
@@ -456,12 +471,10 @@ describe('WO-2289: Contour Roughing style Trochoidal through the production comp
 
   describe('A hole smaller than the channel', () => {
     it('is roughed with Offset and one plain console line names it', async () => {
-      const info = vi.spyOn(console, 'info').mockImplementation(() => {})
       const offset = await compute(contourOp('small', 'inner', 'offset', { tabs: false }))
-      info.mockClear()
       const troch = await compute(contourOp('small', 'inner', 'trochoidal', { tabs: false }))
       expect(troch).toEqual(offset)
-      const lines = info.mock.calls.map(args => String(args[0])).filter(l => l.includes('trochoidal'))
+      const lines = useCamStore.getState().consoleEvents.map(event => String(event.message).replace(/^".*?": /, '')).filter(l => l.includes('trochoidal'))
       expect(lines).toEqual([
         // The operator sees no internal loop id (WO-2880); an unnamed loop is "a selected loop".
         'Contour: a selected loop was roughed with Offset - the trochoidal channel does not fit it. ' +

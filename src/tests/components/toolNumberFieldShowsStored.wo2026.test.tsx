@@ -20,7 +20,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const LIBRARY_ID = 'wo2026-library'
@@ -47,9 +47,8 @@ function seedTool(tool: Tool): void {
 
 function openPostTab(): HTMLInputElement {
   act(() => { useCamStore.getState().openModal('tool-library') })
-  fireEvent.click(screen.getByRole('button', { name: 'Post' }))
-  const row = screen.getByText('Tool number').closest('.mform-row')
-  const input = row?.querySelector('input')
+  fireEvent.click(screen.getByTestId('tl-section-post').querySelector('button')!)
+  const input = screen.getByTestId('tl-f-toolNumber').querySelector('input')
   if (!(input instanceof HTMLInputElement)) throw new Error('Tool number input not rendered')
   return input
 }
@@ -110,7 +109,7 @@ describe('WO-2026 tool number field shows what is stored', () => {
     const input = openPostTab()
 
     expect(input.value).toBe('')
-    expect(input.placeholder).toBe('Auto-post')
+    expect(input.getAttribute('aria-label')).toBe('Tool number')
     expect(useCamStore.getState().toolLibrary[0].toolNumber).toBeUndefined()
   })
 
@@ -124,7 +123,7 @@ describe('WO-2026 tool number field shows what is stored', () => {
       fireEvent.change(input, { target: { value: '1' } })
       fireEvent.blur(input)
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save tool' }))
 
     const saved = useCamStore.getState().toolLibrary[0]
     expect(saved.toolNumber).toBe(1)

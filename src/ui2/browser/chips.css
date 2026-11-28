@@ -1,0 +1,15 @@
+/* M3 B1: setup chips after a row's name (plan page: the filled chip is the setup you're in). Theme tokens only. */
+.ui2-browser-chips { display: inline-flex; gap: var(--sp1); margin-left: var(--sp3); vertical-align: middle; }
+/* A linked leaf has no disclosure action. Give its empty chevron space to
+   the single-line operator name and setup chips instead. */
+.ui2-browser-node .kit-browserrow:has(.ui2-browser-chips) > span.kit-browserrow-chevron { display: none; }
+.ui2-browser-chip {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 14px; height: 14px; padding: 0 2px;
+  border: 1px solid var(--acc); border-radius: var(--r-sm); color: var(--acc-ink);
+  font: 600 var(--f-cap)/1 var(--sans);
+}
+.ui2-browser-chip[data-filled] { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+/* P10-8: a closed folder's roll-up of an error or warning inside; icon only, words on hover */
+.ui2-browser-rolled { display: inline-flex; margin-left: var(--sp3); vertical-align: middle; color: var(--warn); }
+.ui2-browser-rolled[data-tone='err'] { color: var(--err); }
+.ui2-browser-rolled > .kit-icon { width: 1.2em; height: 1.2em; }

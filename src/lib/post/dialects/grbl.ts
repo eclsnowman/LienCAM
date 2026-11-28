@@ -25,9 +25,11 @@ export const GRBL_CONFIG: PostConfig = {
   builtin: true,
   capabilities: {
     arcs: true, // arcs enabled: feed runs collapse to G2/G3 with I/J offsets
+    planeArcs: true,
     arcFullCircle: false, // collapse splits at 180deg; never a 360deg arc
     arcCenterMode: 'ijk',
     cannedCycles: false,
+    // No indexed H registers; an absent capability keeps existing GRBL intent unchanged.
     toolChange: 'pause', // GRBL has no M6 -> M0 pause + comment
     workOffsets: { g54_59: true, extended: false, g10: true },
     feedMode: 'g94',

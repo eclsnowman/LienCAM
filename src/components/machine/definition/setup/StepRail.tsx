@@ -1,7 +1,7 @@
 import { textFor, useText } from '../../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { Check, SkipForward } from 'lucide-react'
+import { Check, SkipForward } from '../../controlIcons'
 
 // WO-1696 (v2/SLICES.md T13) - the left rail. Every step is always reachable
 // by a click: rule 11 forbids a refusal, and a wizard that only lets you go

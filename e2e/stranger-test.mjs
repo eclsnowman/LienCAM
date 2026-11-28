@@ -1,3 +1,4 @@
+import { fixturePath, runEvidencePath } from '../tools/lib/evidence-paths.mjs'
 // Run with `node e2e/stranger-test.mjs`. No hashbang: a CRLF checkout of one breaks
 // Vitest's module transform for strangerTest.wo2526 (WO-2652).
 // One foreground release rehearsal. Generated exports and profiles never enter git.
@@ -13,6 +14,14 @@ import { simulateToEnd } from './steps/simulate-steps.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const EXAMPLE = 'fixture-plate'
+
+// Resume current local runs first; historical receipts remain immutable inputs.
+export function evidenceRecordPath(run) {
+  const legacy = path.join(ROOT, 'src/tests/evidence/WO-2526', run, 'result.json')
+  const current = runEvidencePath(legacy)
+  return existsSync(current) ? current : fixturePath(legacy)
+}
+
 export const xml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
 
 export function runtimeDirectory(run, temporaryRoot = tmpdir()) {
@@ -63,13 +72,13 @@ export async function recordStep(page, steps, directory, name, action) {
 
 export function findingsMarkdown(record) {
   const lines = ['# Stranger test findings', '', `Source main: ${record.sourceCommit}`, `Run: ${record.run}`, '', '## Browser', '']
-  lines.push(`Evidence: src/tests/evidence/WO-2526/${record.browserEvidenceRun ?? record.run}/browser/`, '')
+  lines.push(`Evidence: .test-scratch/src/tests/evidence/WO-2526/${record.browserEvidenceRun ?? record.run}/browser/`, '')
   for (const step of record.browser ?? []) {
     lines.push(`- ${step.status}: ${step.name} (${step.ms} ms), screenshot ${step.screenshot ?? 'unavailable'}`)
     if (step.reason) lines.push(`  Finding: ${step.reason.split('\n')[0]}`)
     for (const finding of step.findings ?? []) lines.push(`  Finding: ${finding}`)
   }
-  lines.push('', '## Windows Sandbox', '', `Status: ${record.sandbox?.status ?? 'NOT RUN'}`, record.sandbox?.reason ?? '', `Evidence: src/tests/evidence/WO-2526/${record.run}/sandbox/`, '')
+  lines.push('', '## Windows Sandbox', '', `Status: ${record.sandbox?.status ?? 'NOT RUN'}`, record.sandbox?.reason ?? '', `Evidence: .test-scratch/src/tests/evidence/WO-2526/${record.run}/sandbox/`, '')
   for (const step of record.sandbox?.steps ?? []) lines.push(`- ${step.status}: ${step.name} (${step.ms} ms) ${step.reason ?? ''}`.trimEnd())
   lines.push('', '## Limits and decisions', '', ...(record.notes ?? []).map(note => `- ${note}`), '', 'No product fixes were made. The architect owns follow-up orders.', '')
   return lines.join('\n')
@@ -90,7 +99,7 @@ async function buildExport(runtime, record, resume, onPages) {
     record.export = exportPublic(record.sourceCommit, tree, { cwd: ROOT, log: line => log.push(line) })
     writeFileSync(path.join(runtime, 'export.log'), log.join('\n'))
   } else {
-    const prior = JSON.parse(readFileSync(path.join(ROOT, 'src/tests/evidence/WO-2526', resume, 'result.json'), 'utf8'))
+    const prior = JSON.parse(readFileSync(evidenceRecordPath(resume), 'utf8'))
     if (!prior.export || prior.export.commit !== prior.sourceCommit) throw new Error('Resume requires a completed export with matching source SHA')
     // Other lanes can advance main during this foreground rehearsal. A resume
     // must keep the original source identity rather than relabel old bytes.
@@ -309,14 +318,14 @@ async function main() {
   const destination = path.join(ROOT, '.planning/public-release/alpha-1/stranger')
   const run = new Date().toISOString().replace(/[:.]/g, '-')
   const runtime = runtimeDirectory(resume ?? run)
-  const evidence = path.join(ROOT, 'src/tests/evidence/WO-2526', run)
+  const evidence = path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2526', run)
   mkdirSync(runtime, { recursive: true }); mkdirSync(evidence, { recursive: true })
   const record = { run, sourceCommit: execFileSync('git', ['rev-parse', 'main'], { cwd: ROOT, encoding: 'utf8' }).trim(), notes: ['Fresh nonpersistent Chromium context; no existing browser or desktop profile accessed.', 'Finding: Desktop starter-kit discovery needs follow-up. The driver extracts the same bundled example bytes and uses Open project; this verifies opening and simulation but does not prove a stranger can discover the hidden asset. Browser-only Try an example is absent in the non-demo desktop.', 'Guest video is a 1 fps recording of real Playwright page screenshots. Electron native video produced only a white startup frame; JSON preserves real elapsed times and the trace preserves actions.'] }
   try {
     let built
     if (sandboxOnly) {
-      const prior = JSON.parse(readFileSync(path.join(ROOT, 'src/tests/evidence/WO-2526', args[2], 'result.json'), 'utf8'))
-      const exported = JSON.parse(readFileSync(path.join(ROOT, 'src/tests/evidence/WO-2526', resume, 'result.json'), 'utf8'))
+      const prior = JSON.parse(readFileSync(evidenceRecordPath(args[2]), 'utf8'))
+      const exported = JSON.parse(readFileSync(evidenceRecordPath(resume), 'utf8'))
       if (prior.sourceCommit !== exported.sourceCommit || !prior.installer || prior.browser?.length !== 5) throw new Error('Sandbox retry requires matching built installer and completed browser record')
       const installer = path.join(runtime, 'export/release', prior.installer.name)
       if (createHash('sha256').update(readFileSync(installer)).digest('hex') !== prior.installer.sha256) throw new Error('Installer changed since prior browser run')

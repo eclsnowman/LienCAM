@@ -26,7 +26,7 @@ import { alpha3Chains } from '../benchmark/registry'
 import { chainScene } from '../benchmark/chainRunner'
 import type { ImportedGeometry, NestRecord, PhysicalStock, Project, SceneStock, Setup } from '../../types'
 
-const EVIDENCE = 'src/tests/evidence/WO-3008'
+const EVIDENCE = '.test-scratch/src/tests/evidence/WO-3008'
 /** The viewport draws a Float32 BoxGeometry, so its box carries Float32 rounding of the half-sizes. */
 const VIEWPORT_FLOAT32_MM = 1e-4
 
@@ -41,6 +41,8 @@ function viewportBounds(project: Pick<Project, 'stocks' | 'sceneStock'>, stockId
     wcsFixed: true, _stockBounds: null, workpieceGroup: new THREE.Group(), stockGroup: new THREE.Group(),
     toolpathGroup: new THREE.Group(), wcsGroup: new THREE.Group(), currentStockConfig: project.sceneStock,
     updateSelectableObjects: () => {}, applyShadingMode: () => {},
+    // the class's own initial value (M3 B11): no Operation card focus, so rebuildStock's focus pass dims nothing
+    operationFocus: null,
   })
   vp.rebuildStock(project.sceneStock)
   return vp.getStockBounds(stockId)
@@ -218,7 +220,8 @@ describe('WO-3008 kernel stock record', () => {
     // Today the store passes no stock bottom when no viewport is mounted, and the tab block refuses.
     expect(resolveTabs({ ...request, stockBottomWcsZ: undefined }).ok).toBe(false)
     const tabs = resolveTabs({ ...request, stockBottomWcsZ: stockBottomWcsZ(unitRecord, setup) })
-    expect(tabs).toEqual({ ok: true, value: { width: 4, count: 3, tabTopZ: 2, stockBottomZ: 0, shape: 'box' } })
+    // Shape never chosen: ramped (spec section 7); 4 wide = 2 x the 2 mm height, so the 45 deg ramps fit.
+    expect(tabs).toEqual({ ok: true, value: { width: 4, count: 3, tabTopZ: 2, stockBottomZ: 0, shape: 'triangular' } })
     expect(stockFootprint(unitRecord, setup)).toEqual([{ x: 10, y: 10 }, { x: 40, y: 10 }, { x: 40, y: 40 }, { x: 10, y: 40 }])
   })
 

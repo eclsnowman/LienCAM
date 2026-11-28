@@ -409,15 +409,24 @@ export function reconcileModelBodies(
   // dropped when their body is gone.
   const nextGeometry: ImportedGeometry[] = []
   for (const geo of current) {
-    if (!isModelBodyEntry(geo) || itemScope(geo.modelItemId) !== scope) {
+    // B-05: a configuration's row (configurationId set) is another shape of the part, built and
+    // removed by store/configurationRows; a sync of the history's bodies passes it through.
+    if (!isModelBodyEntry(geo) || geo.configurationId !== undefined || itemScope(geo.modelItemId) !== scope) {
       nextGeometry.push(geo)
       continue
     }
     const ref = geo.modelBody!.ref
     const bodyId = ref.bodyId
-    const live =
+    // WO-3245 (granted): a row carrying a lineage falls back to its raw bodyId
+    // only when that live body has the same lineage - a Mirror copy's row
+    // (lineage F3) must not land on the reflection that now continues F1 - and
+    // one live body matches at most one row, so a mode edit never leaves two
+    // rows naming one body.
+    const byId = liveById.get(bodyId)
+    const candidate =
       (ref.lineageId !== undefined ? liveByLineage.get(ref.lineageId) : undefined) ??
-      liveById.get(bodyId)
+      (byId !== undefined && (ref.lineageId === undefined || (byId.lineageId ?? byId.bodyId) === ref.lineageId) ? byId : undefined)
+    const live = candidate !== undefined && !matchedLiveBodyIds.has(candidate.bodyId) ? candidate : undefined
     if (live === undefined) {
       removed.push(bodyId)
       // WO-1413: the row (and the saved Section it alone carries) stops
@@ -531,7 +540,8 @@ export function repairDanglingModelBodyBindings(
   const targetByScopeAndLineage = new Map<string, ImportedGeometry | null>()
   let geometryChanged = false
   const geometry = project.geometry.map((geo) => {
-    if (!isModelBodyEntry(geo)) return geo
+    // B-05: a configuration's row is never a repair target (its history row of the same lineage is).
+    if (!isModelBodyEntry(geo) || geo.configurationId !== undefined) return geo
     const scope = itemScope(geo.modelItemId)
     const lineageId = geo.modelBody!.ref.lineageId ?? indexByScope.get(scope)?.get(geo.modelBody!.ref.bodyId)
     if (lineageId === undefined) return geo

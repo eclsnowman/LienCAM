@@ -1,3 +1,5 @@
+import { useCommittedDialogSettings } from './committedSettings'
+import { Button } from '../../kit'
 import { readableInternalIds } from '../../../lib/operatorLabels'
 // WO INT-4A: revolve dialog -- same create/edit split as ExtrudeDialog.tsx
 // (see its header). Axis is fixed to the world Z axis through the origin:
@@ -32,12 +34,18 @@ import { DialogShell } from './DialogShell'
 import { EditFeaturePayloadCommand } from './EditFeaturePayloadCommand'
 import { createFeatureCommand } from './createFeatureCommand'
 import { nextId } from './nextId'
-import { featureExpressionParamConsumes, validateFeatureExpression } from '../workbench/featureDimension'
+import { validateFeatureExpression } from '../workbench/featureDimension'
+import { useDrivenFields } from './drivenFields'
+import type { DrivenExpressions } from '../../../doc'
 import type { ProfilePickResult, StartProfilePick } from '../workbench/profileRegionPicker'
 import { resolveProfileSelector, type ProfileSelector } from '../workbench/regionSelector'
 import type { ProfileRegion, Vec3 } from '../../../geom/geom-service'
 import { useCamStore } from '../../../store'
-import { axisLineOfNode, isAxisDatumPayload } from '../../../sketch3d'
+import { isAxisDatumPayload, revolveAxisLine, revolveAxisConsumes, sketchLinesOf, type RevolveAxisFields, type RevolveAxisRef } from '../../../sketch3d'
+import type { MessageKey } from '../../../notices/types'
+import { usePublishRunningCard } from '../runtime/runningCard'
+import { angleHandleSpec, profilesCentre } from '../inview/handleSpec'
+const runtimeText = textFor('model-runtime.wo3300')
 
 export interface RevolveFeaturePayload {
   opType: 'revolve'
@@ -45,11 +53,14 @@ export interface RevolveFeaturePayload {
   /** Missing means legacy first closed region; explicit picks remain stable across region reorder. */
   profileSelector?: ProfileSelector
   angleDeg: number
-  /** Optional driving expression (e.g. "180+extra") -- see featureDimension.ts. */
-  expression?: string
+  /** B-04: the formulas that drive its sizes ('angleDeg': '180+extra'); see doc/params/driven.ts. */
+  expressions?: DrivenExpressions
   name: string
   /** WO-2222: the axis datum node revolved about; absent means world Z through the origin. */
   axisDatumId?: string
+  /** B-08: world X or Y, or a line of the sketch, revolved about; wins over axisDatumId. Absent
+   *  (with no axisDatumId) means world Z through the origin, as every revolve saved before it. */
+  axisRef?: RevolveAxisRef
 }
 
 /** WO-039: the revolve axis reference. The workbench only ever creates
@@ -57,7 +68,46 @@ export interface RevolveFeaturePayload {
  *  file's header), so 'world-z' is the only member today; carrying it in the
  *  preview intent makes the commit-time guard's intent equality cover the
  *  axis and gives a future axis picker a union to extend. */
-export type RevolveAxisReference = { kind: 'world-z' } | { kind: 'datum'; id: string }
+export type RevolveAxisReference =
+  | { kind: 'world-z' }
+  | { kind: 'datum'; id: string }
+  // B-08: world X or Y, or a line of the profile's sketch
+  | { kind: 'world'; axis: 'x' | 'y' }
+  | { kind: 'sketch-line'; sketchId: string; lineId: string }
+
+/** B-08: the payload fields one axis reference saves (none for world Z, as before). */
+export function revolveAxisFieldsOf(axis: RevolveAxisReference): RevolveAxisFields {
+  if (axis.kind === 'datum') return { axisDatumId: axis.id }
+  if (axis.kind === 'world') return { axisRef: { kind: 'world', axis: axis.axis } }
+  if (axis.kind === 'sketch-line') return { axisRef: { kind: 'sketch-line', sketchId: axis.sketchId, lineId: axis.lineId } }
+  return {}
+}
+
+/** B-08: the dialog's Axis list value for an axis reference, and back: world:x|y|z, line:<id>, or
+ *  an axis datum's node id (as the list held before). */
+export function revolveAxisKey(axis: RevolveAxisReference): string {
+  if (axis.kind === 'datum') return axis.id
+  if (axis.kind === 'world') return `world:${axis.axis}`
+  if (axis.kind === 'sketch-line') return `line:${axis.lineId}`
+  return 'world:z'
+}
+
+function axisOfKey(key: string, sketchId: string): RevolveAxisReference {
+  if (key === 'world:x' || key === 'world:y') return { kind: 'world', axis: key === 'world:x' ? 'x' : 'y' }
+  if (key.startsWith('line:')) return { kind: 'sketch-line', sketchId, lineId: key.slice('line:'.length) }
+  if (key === 'world:z' || key === '') return { kind: 'world-z' }
+  // an axis datum, by its node id
+  return { kind: 'datum', id: key }
+}
+
+function savedAxis(payload: RevolveFeaturePayload | undefined): RevolveAxisReference | undefined {
+  if (payload === undefined) return undefined
+  const ref = payload.axisRef
+  if (ref?.kind === 'world') return { kind: 'world', axis: ref.axis }
+  if (ref?.kind === 'sketch-line') return { kind: 'sketch-line', sketchId: ref.sketchId, lineId: ref.lineId }
+  if (payload.axisDatumId !== undefined) return { kind: 'datum', id: payload.axisDatumId }
+  return { kind: 'world-z' }
+}
 
 // WO-039 (UI-107 slice 3): one preview request. Geometric fields only (the
 // feature name never rides here) -- ExtrudePreviewIntent's template minus the
@@ -72,8 +122,8 @@ export interface RevolvePreviewIntent {
   /** Degrees in (0, 360], already clamped by the dialog's numeric field. */
   angleDeg: number
   axis: RevolveAxisReference
-  /** Optional driving expression; the scratch replay re-evaluates it. */
-  expression?: string
+  /** B-04: the formulas that drive its sizes; the scratch replay works them out. */
+  expressions?: DrivenExpressions
 }
 
 export type RevolvePreviewState =
@@ -115,7 +165,6 @@ const DEFAULT_ANGLE = 360
 // The refusal stays; the operator gets the reason on the app console instead of
 // a silently disabled Apply. WO-2222: the axis is world Z or the chosen axis datum.
 const AXIS_PARALLEL_EPS = 1e-6
-const WORLD_Z: Vec3 = { x: 0, y: 0, z: 1 }
 const axisIncompatibleMessage = (axisWords: string): string =>
   workbenchText('RevolveDialog.revolveRefusedTheSelectedProfileLiesInAPlane', { axisWords: String(axisWords) })
 
@@ -173,6 +222,7 @@ function isUpstreamProducer(dag: FeatureDag, featureId: string | undefined, prod
 export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, treeSketchPick, onTreePickConsumed, onStartProfilePick, onProfileSelectionChange, onApplied, onClose, previewState, onPreviewIntent, onApplyGuard }: RevolveDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const editing = mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'revolve', editing)
   const existing = editing && featureId !== undefined ? (dag.getNode(featureId)?.payload as unknown as RevolveFeaturePayload | undefined) : undefined
   const suppliedSketches = sketchOptions ?? dag.nodeIds()
     .filter((id) => dag.getNode(id)?.kind === 'sketch')
@@ -184,19 +234,47 @@ export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, tr
   const [isPickingProfile, setIsPickingProfile] = useState(false)
   const stopProfilePickRef = useRef<(() => void) | undefined>(undefined)
   const handledTreeSketchPickNonceRef = useRef(0)
-  const [angleDeg, setAngleDeg] = useState<number>(existing?.angleDeg ?? DEFAULT_ANGLE)
-  const axisOptions = revolveAxisOptions(dag, featureId, editing)
-  const [axisDatumId, setAxisDatumId] = useState<string>(existing?.axisDatumId ?? '')
-  const axisDir = axisDatumId === '' ? WORLD_Z : axisLineOfNode(dag, axisDatumId)?.dir
-  const axisWords = axisDatumId === '' ? workbenchText('RevolveDialog.worldZ') : (axisOptions.find((option) => option.id === axisDatumId)?.label ?? axisDatumId)
-  const [expression, setExpression] = useState<string>(existing?.expression ?? '')
+  const [angleDeg, setAngleDeg] = useState<number>(initial('angleDeg', existing?.angleDeg ?? DEFAULT_ANGLE))
+  const datumOptions = revolveAxisOptions(dag, featureId, editing)
+  // B-08: the chosen axis, as its Axis list value; null until the operator picks one, when the first
+  // axis the profile can turn about is used (world Z, then Y, then X)
+  const saved = savedAxis(existing)
+  const [chosenAxisKey, setAxisKey] = useState<string | null>(initial('worldAxisKey', saved === undefined ? null : revolveAxisKey(saved)))
+  // B-04: the angle a formula drives, kept as the payload's one map
+  const driven = useDrivenFields(initial('driven', existing as Readonly<Record<string, unknown>> | undefined), dag)
+  const expression = driven.of('angleDeg') ?? ''
+  const setExpression = (text: string): void => driven.setRaw('angleDeg', text)
   const [expressionError, setExpressionError] = useState<string | undefined>(undefined)
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const profileAvailable = sketches.some((option) => option.id === sketchId)
   const treeSketchPickAvailable = treeSketchPick !== undefined && sketches.some((option) => option.id === treeSketchPick.sketchId)
   // WO-1474: computed inline each render -- `dag` keeps its identity while a
   // sketch's regions regenerate, so a memo keyed on it would go stale.
-  const profileAxisIncompatible = profileAvailable && axisDir !== undefined && profileNormalIsRevolveAxis(dag.getNode(sketchId)?.payload.regions, profileSelector, axisDir)
+  const regionsOfSketch = dag.getNode(sketchId)?.payload.regions
+  const sketchLines = sketchLinesOf(dag, sketchId)
+  const axisOptions = [
+    { value: 'world:x', label: workbenchText('RevolveDialog.axisWorldX') },
+    { value: 'world:y', label: workbenchText('RevolveDialog.axisWorldY') },
+    { value: 'world:z', label: workbenchText('RevolveDialog.axisWorldZ') },
+    ...sketchLines.map((line, i) => ({ value: `line:${line.id}`, label: workbenchText(line.construction ? 'RevolveDialog.sketchCentreline' : 'RevolveDialog.sketchLine', { n: String(i + 1) }) })),
+    ...datumOptions.map((option) => ({ value: option.id, label: option.label })),
+  ]
+  const dirOfKey = (key: string): Vec3 | undefined => {
+    const resolved = revolveAxisLine(dag, revolveAxisFieldsOf(axisOfKey(key, sketchId)))
+    return resolved.ok ? resolved.axis.dir : undefined
+  }
+  const turnsAbout = (key: string): boolean => {
+    const dir = dirOfKey(key)
+    return dir !== undefined && !profileNormalIsRevolveAxis(regionsOfSketch, profileSelector, dir)
+  }
+  const autoAxisKey = ['world:z', 'world:y', 'world:x'].find(turnsAbout) ?? 'world:z'
+  const axisKey = chosenAxisKey !== null && (!chosenAxisKey.startsWith('line:') || sketchLines.some((l) => `line:${l.id}` === chosenAxisKey)) ? chosenAxisKey : autoAxisKey
+  const axis = axisOfKey(axisKey, sketchId)
+  const axisFields = revolveAxisFieldsOf(axis)
+  const axisDir = dirOfKey(axisKey)
+  // world Z keeps the words the model.revolve command refuses with (one sentence for both)
+  const axisWords = axisKey === 'world:z' ? workbenchText('RevolveDialog.worldZ') : (axisOptions.find((option) => option.value === axisKey)?.label ?? axisKey)
+  const profileAxisIncompatible = profileAvailable && axisDir !== undefined && profileNormalIsRevolveAxis(regionsOfSketch, profileSelector, axisDir)
   const axisWarnedRef = useRef(false)
 
   useEffect(() => {
@@ -256,6 +334,8 @@ export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, tr
   // field clamps to [1, 360], so out-of-range angles are only reachable
   // through a stale initial payload.
   const boundExpression = expression.trim()
+  const expressionsKey = JSON.stringify(driven.patch())
+  const expressionsPatch = useMemo(() => JSON.parse(expressionsKey) as { expressions?: DrivenExpressions }, [expressionsKey])
   const previewIntent = useMemo<RevolvePreviewIntent | null>(() => {
     if (!revolvableProfile) return null
     if (!Number.isFinite(angleDeg) || angleDeg <= 0 || angleDeg > 360) return null
@@ -266,10 +346,12 @@ export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, tr
       sketchId,
       ...(profileSelector !== undefined ? { profileSelector } : {}),
       angleDeg,
-      axis: axisDatumId === '' ? { kind: 'world-z' } : { kind: 'datum', id: axisDatumId },
-      ...(boundExpression !== '' ? { expression: boundExpression } : {}),
+      axis,
+      ...expressionsPatch,
     }
-  }, [revolvableProfile, angleDeg, boundExpression, mode, editing, featureId, sketchId, profileSelector, axisDatumId])
+  // the axis is read from its key
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revolvableProfile, angleDeg, boundExpression, expressionsPatch, mode, editing, featureId, sketchId, profileSelector, axisKey])
 
   useEffect(() => {
     onPreviewIntent?.(previewIntent)
@@ -331,27 +413,28 @@ export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, tr
         return
       }
     }
-    const paramConsumes = featureExpressionParamConsumes(bound === '' ? undefined : bound)
+    const paramConsumes = driven.consumes()
 
     if (editing && featureId !== undefined) {
       const node = dag.getNode(featureId)
-      const { expression: _priorExpression, profileSelector: _priorProfileSelector, axisDatumId: _priorAxis, ...restPayload } = node?.payload ?? {}
+      const { expressions: _priorExpressions, profileSelector: _priorProfileSelector, axisDatumId: _priorAxis, axisRef: _priorAxisRef, ...restPayload } = node?.payload ?? {}
       const payload = {
         ...restPayload,
         sketchId,
         ...(profileSelector !== undefined ? { profileSelector } : {}),
         angleDeg,
-        ...(bound !== '' ? { expression: bound } : {}),
-        ...(axisDatumId !== '' ? { axisDatumId } : {}),
+        ...driven.patch(),
+        ...axisFields,
       }
       const nonProfileConsumes = (node?.consumes ?? []).filter((c) => c !== existing?.sketchId && c !== existing?.axisDatumId && !c.startsWith('param:'))
-      const axisConsumes = axisDatumId === '' ? [] : [axisDatumId]
+      const axisConsumes = revolveAxisConsumes(axisFields)
       try {
         history.execute(new EditFeaturePayloadCommand(featureId, payload, [...new Set([sketchId, ...nonProfileConsumes, ...axisConsumes, ...paramConsumes])]))
       } catch (err) {
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ angleDeg, worldAxisKey: axisKey.startsWith('world:') ? axisKey : null, driven: driven.patch() })
       onApplied(featureId)
     } else {
       const id = nextId(dag, 'F')
@@ -360,20 +443,82 @@ export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, tr
         sketchId,
         ...(profileSelector !== undefined ? { profileSelector } : {}),
         angleDeg,
-        ...(bound !== '' ? { expression: bound } : {}),
-        ...(axisDatumId !== '' ? { axisDatumId } : {}),
+        ...driven.patch(),
+        ...axisFields,
         name: workbenchText('RevolveDialog.revolve', { id: String(id) }),
       }
       try {
-        history.execute(createFeatureCommand(dag, { id, kind: 'feature', consumes: [sketchId, ...(axisDatumId === '' ? [] : [axisDatumId]), ...paramConsumes], payload }))
+        history.execute(createFeatureCommand(dag, { id, kind: 'feature', consumes: [...new Set([sketchId, ...revolveAxisConsumes(axisFields), ...paramConsumes])], payload }))
       } catch (err) {
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ angleDeg, worldAxisKey: axisKey.startsWith('world:') ? axisKey : null, driven: driven.patch() })
       onApplied(id)
     }
     onClose()
   }
+
+  // In-view handles (B4c): the same values and edits for the New UI's feature card (this dialog stays
+  // their owner), and the angle as an arc about the axis from the profile's middle. A driving
+  // expression owns the angle: no handle then, and the dialog stays in view to show it.
+  const axisResolved = revolveAxisLine(dag, axisFields)
+  const axisLine = axisResolved.ok ? axisResolved.axis : undefined
+  const handleProfileKey = JSON.stringify([sketchId, profileSelector ?? null])
+  const angleHandles = useMemo(() => {
+    if (isPickingProfile || expression.trim() !== '' || axisLine === undefined) return []
+    const regions = dag.getNode(sketchId)?.payload.regions
+    if (!Array.isArray(regions)) return []
+    const resolution = resolveProfileSelector(regions as ProfileRegion[], profileSelector)
+    const centre = resolution.ok ? profilesCentre(resolution.profiles) : null
+    if (centre === null) return []
+    const t = (v: Vec3) => [v.x, v.y, v.z] as const
+    return angleHandleSpec({ fieldId: 'angle', label: workbenchText('RevolveDialog.angle'), value: angleDeg,
+      axisOrigin: t(axisLine.origin), axisDir: t(axisLine.dir), from: centre, min: 1, max: 360 })
+  // the profile is read from its key; the axis from its id
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleProfileKey, axisKey, angleDeg, expression, isPickingProfile])
+  // A5: the Sketch row below names the sketch, so Profile says which regions.
+  const sketchRegionCount = Array.isArray(regionsOfSketch) ? regionsOfSketch.length : 0
+  const profileLabel = sketchRegionCount > 0
+    ? profileSelector?.kind === 'region'
+      ? workbenchText('ExtrudeDialog.ofRegions', { selectedCount: '1', totalCount: String(sketchRegionCount) })
+      : workbenchText('ExtrudeDialog.wholeSketch')
+    : sketches.find((option) => option.id === sketchId)?.label ?? (sketchId || null)
+  usePublishRunningCard({
+    kind: 'revolve',
+    handles: angleHandles,
+    applyBlocked: !profileAvailable ? 'sketch-and-model-workbench:RevolveDialog.selectAnAvailableUpstreamSketchProfile' as MessageKey
+      // B-08: the card says why, instead of the floating dialog with its own OK/Cancel
+      : profileAxisIncompatible ? 'sketch-and-model-workbench:RevolveDialog.axisLiesAcrossProfile' as MessageKey
+      : previewControlled && previewState?.status === 'pending' ? 'sketch-and-model-workbench:RevolveDialog.updatingPreview' as MessageKey : undefined,
+    ...(isPickingProfile ? { prompt: workbenchText('RevolveDialog.clickAClosedSketchProfileInTheViewportHover') } : {}),
+    // what the card cannot carry keeps the dialog in view: a refusal or an error (B-04: the card
+    // shows a formula itself now)
+    needsDialog: applyError !== undefined || expressionError !== undefined
+      || (previewControlled && previewState?.status === 'refused'),
+    sections: [
+      { id: 'input', caption: runtimeText('card.input'), fields: [
+        { kind: 'reference', id: 'profile', label: workbenchText('RevolveDialog.profile'), value: profileLabel, placeholder: workbenchText('RevolveDialog.pickProfileInViewport'), active: isPickingProfile },
+        { kind: 'select', id: 'sketch', label: workbenchText('RevolveDialog.sketch').replace(/[:\s]+$/, ''), value: sketchId, options: sketches.map((option) => ({ value: option.id, label: option.label })) },
+        { kind: 'select', id: 'axis', label: workbenchText('RevolveDialog.axis'), value: axisKey, options: axisOptions },
+      ] },
+      { id: 'extent', caption: runtimeText('card.extent'), fields: [
+        { kind: 'number', id: 'angle', label: workbenchText('RevolveDialog.angle'), value: Number.isFinite(angleDeg) ? angleDeg : null, quantity: 'angle', drivable: true, expression: driven.of('angleDeg') },
+      ] },
+    ],
+    setField: (id, value) => {
+      if (id === 'sketch' && typeof value === 'string') { setSketchId(value); setProfileSelector({ kind: 'whole-sketch' }); setTreeSelectionActive(false) }
+      else if (id === 'axis' && typeof value === 'string') setAxisKey(value)
+      else if (id === 'angle' && typeof value === 'number') { driven.setRaw('angleDeg', ''); setAngleDeg(Math.min(360, Math.max(1, value))) }
+    },
+    setFieldFormula: (id, text) => (id === 'angle' ? driven.bind('angleDeg', text, setAngleDeg) : null),
+    activateField: (id) => {
+      if (id === 'profile') { if (isPickingProfile) cancelProfilePick(); else beginProfilePick() }
+    },
+    apply: () => { if (!applyDisabled && !isPickingProfile) void handleApply() },
+    cancel: isPickingProfile ? cancelProfilePick : onClose,
+  })
 
   return (
     <DialogShell
@@ -411,16 +556,16 @@ export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, tr
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <span data-testid="revolve-selected-profile-region" style={{ color: 'var(--text-accent)', fontSize: 'var(--font-size-sm)' }}>
               {workbenchText('RevolveDialog.chosenOneClosedRegion')}</span>
-            <button
+            <Button native
               type="button"
-              className="modal-btn"
+              emphasis="secondary"
               data-testid="revolve-use-whole-sketch"
               onClick={() => {
                 setProfileSelector({ kind: 'whole-sketch' })
                 setTreeSelectionActive(false)
               }}
             >
-              {workbenchText('RevolveDialog.useWholeSketch')}</button>
+              {workbenchText('RevolveDialog.useWholeSketch')}</Button>
           </div>
         )}
         <details>
@@ -452,10 +597,9 @@ export function RevolveDialog({ dag, history, mode, featureId, sketchOptions, tr
         )}
         <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('RevolveDialog.axis')}</span>
-          <select data-testid="revolve-axis" value={axisDatumId} onChange={(e) => setAxisDatumId(e.target.value)} style={{ flex: 1 }}>
-            <option value="">{workbenchText('RevolveDialog.worldZThroughOrigin')}</option>
-            {axisDatumId !== '' && !axisOptions.some((option) => option.id === axisDatumId) && <option value={axisDatumId}>{workbenchText('RevolveDialog.unavailable')}{axisDatumId}{workbenchText('RevolveDialog.value')}</option>}
-            {axisOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+          <select data-testid="revolve-axis" value={axisKey} onChange={(e) => setAxisKey(e.target.value)} style={{ flex: 1 }}>
+            {!axisOptions.some((option) => option.value === axisKey) && <option value={axisKey}>{workbenchText('RevolveDialog.unavailable')}{axisKey}{workbenchText('RevolveDialog.value')}</option>}
+            {axisOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
 

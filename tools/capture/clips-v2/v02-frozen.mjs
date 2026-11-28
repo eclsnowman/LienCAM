@@ -40,7 +40,7 @@ export async function withFrozenV02Server(run) {
     }],
     cacheDir: path.join(destination, '.vite-cache'),
     define: { __APP_GIT_COMMIT__: JSON.stringify(release), __APP_GIT_BRANCH__: JSON.stringify('main'), __APP_BUILD_DATE__: JSON.stringify('2026-10-28') },
-    server: { host: '127.0.0.1', port: 2572, strictPort: true, fs: { allow: [root, realpathSync(path.join(root, 'node_modules'))] }, watch: { ignored: ['**/src/tests/**', '**/.git/**'] } },
+    server: { host: '127.0.0.1', port: 2572, strictPort: true, fs: { allow: [root, realpathSync(path.join(root, 'node_modules'))] }, watch: { ignored: ['**/src/tests/**', '**/.git/**', '**/.test-scratch/**'] } },
     optimizeDeps: { entries: ['index.html'], include: ['three'], exclude: ['occt-wasm', '@salusoft89/planegcs', 'clipper2-wasm'] },
   })
   try { await server.listen(); return await run({ baseUrl: 'http://127.0.0.1:2572/', source }) }

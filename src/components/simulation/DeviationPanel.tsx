@@ -1,14 +1,18 @@
-import { ChevronDown, ChevronUp } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { setupDisplayPartTurn, setupProvenStockId, smartHeightStockBounds, useCamStore } from '../../store'
 import { operationMaterialStockIdOf, operationStockWorldFrame } from '../../store/operationStockInputs'
 import { wcsBoundStockId } from '../../lib/post/workOffsets'
 import { loadDeviationTarget } from '../../lib/simulation/deviationTarget'
-import { compareDeviation, type DeviationResult } from '../../lib/simulation/deviationComparison'
+import { compareDeviation, minRemainingMm, type DeviationResult } from '../../lib/simulation/deviationComparison'
+import { buildLivePartMap, type LivePartMap } from '../../lib/simulation/livePartMap'
+import { getLiveDeviation, publishLiveDeviation, subscribeLiveDeviation } from '../../lib/simulation/liveDeviation'
 import { finalStockPlan, type FinalStockWaitKind } from '../../lib/simulation/finalStockPlan'
 import { sampleFinalStock } from '../../lib/simulation/finalStockSampler'
-import { DEVIATION_COLORS } from '../../lib/viewport/deviationOverlay'
+import { deviationColors } from '../../lib/viewport/deviationOverlay'
+import { colourSafeOn, subscribeColourSafe } from '../../theme/colourSafe'
 import { useText } from '../../i18n'
+import { publishDeviationActions, publishDeviationState } from './deviationController'
 
 // Stylesheet, not words: kept out of the JSX so the English guard reads only text.
 const STACK_OFFSET_CSS = `
@@ -56,6 +60,8 @@ export function DeviationPanel({ onOverlay }: DeviationPanelProps) {
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<DeviationResult | null>(null)
   const [message, setMessage] = useState<Status>(null)
+  // Operations whose cutter has no removal shape: the check removes nothing for them.
+  const [skipped, setSkipped] = useState<readonly string[]>([])
   // WO-3096: a running compare shows how far it got and can be stopped.
   const [progress, setProgress] = useState<number | null>(null)
   const running = useRef<AbortController | null>(null)
@@ -64,6 +70,16 @@ export function DeviationPanel({ onOverlay }: DeviationPanelProps) {
   const checks = useRef(0)
   const setup = project.setups.find(candidate => candidate.id === project.activeSetupId)
   const stockId = selectedStockId ?? (setup ? wcsBoundStockId(setup.wcs) : undefined)
+  // LATER-13 row B: the heightmap engine's grid, and the part map built on it for the live colours.
+  const liveGrid = useSyncExternalStore(subscribeLiveDeviation, () => getLiveDeviation().grid, () => null)
+  const liveGridKey = liveGrid ? [liveGrid.x0, liveGrid.y0, liveGrid.cellMm, liveGrid.nx, liveGrid.ny, liveGrid.stockBottomZ].join() : ''
+  // A map is drawn only on the grid, tolerance and stock it was built for. A restart of the check
+  // (any project write) keeps the last map on screen until the new one replaces it, so the colours
+  // never drop back to plain stock while it rebuilds.
+  const liveKey = `${liveGridKey}|${toleranceMm}|${stockId ?? ''}`
+  const [liveBuilt, setLiveMap] = useState<{ map: LivePartMap; key: string } | null>(null)
+  const liveMap = liveBuilt?.key === liveKey ? liveBuilt.map : null
+  const liveMinMm = useSyncExternalStore(subscribeLiveDeviation, () => getLiveDeviation().minRemainingMm, () => null)
 
   // SimulationPanel owns the clock privately and writes this slider on every
   // seek (scrub, rewind, skip-end and rAF playback). Read that same cursor;
@@ -130,11 +146,20 @@ export function DeviationPanel({ onOverlay }: DeviationPanelProps) {
         // Only this stock's operations count (audit 2026-10-23).
         const plan = finalStockPlan(project, setup, useCamStore.getState().toolLibrary, { stockId,
           stockIdOf: op => operationMaterialStockIdOf(project, op, () => setupProvenStockId(setup, project)) })
+        const skippedNames = plan.unmodelled.map(item => item.name)
+        setSkipped(prev => prev.length === skippedNames.length && prev.every((n, i) => n === skippedNames[i]) ? prev : skippedNames)
         if (plan.waiting.length) { setMessage({ waiting: plan.waiting }); stamp(); return }
         const frame = operationStockWorldFrame(project.id)
         // WO-3196: a second side's cuts are compared with the part as it holds it.
         target = await loadDeviationTarget(project, stockId, frame, controller.signal,
           geo => setupDisplayPartTurn(project, setup, geo))
+        // LATER-13: the live colours' part map, from the same part, on the sim engine's grid. It is
+        // built first (under 2 s for the knob) so the colours show while the end check still samples.
+        const grid = getLiveDeviation().grid
+        if (grid) {
+          const map = await buildLivePartMap(target, grid, { toleranceMm, signal: controller.signal })
+          if (!controller.signal.aborted) setLiveMap({ map, key: liveKey })
+        }
         const surface = await sampleFinalStock(plan.operations, { frame, cellMm: maxCellMm, signal: controller.signal,
           bounds: { minX: bounds.min.x, minY: bounds.min.y, minZ: bounds.min.z, maxX: bounds.max.x, maxY: bounds.max.y, maxZ: bounds.max.z },
           onProgress: fraction => { if (!controller.signal.aborted) setProgress(fraction / 2) } })
@@ -156,12 +181,60 @@ export function DeviationPanel({ onOverlay }: DeviationPanelProps) {
       }
     })(), 0)
     return () => { clearTimeout(start); controller.abort(); target?.dispose() }
-  }, [enabled, mode, project, setup, stockId, toleranceMm, maxCellMm, revision])
+  }, [enabled, mode, project, setup, stockId, toleranceMm, maxCellMm, revision, liveGridKey, liveKey])
 
+  // WO-3374: the overlay is drawn again in the other palette when the colour-blind switch flips.
+  const colourSafe = useSyncExternalStore(subscribeColourSafe, colourSafeOn, () => false)
+  const colors = deviationColors(colourSafe)
   useEffect(() => {
     onOverlay(enabled && atEnd && mode === 'simulation' ? result : null, opacity, scaleMm)
     return () => onOverlay(null, opacity, scaleMm)
-  }, [enabled, atEnd, mode, result, opacity, scaleMm, onOverlay])
+  }, [enabled, atEnd, mode, result, opacity, scaleMm, onOverlay, colourSafe])
+
+  // LATER-13 row B: the viewport colours the heightmap stock from the map while Deviation is on.
+  useEffect(() => {
+    publishLiveDeviation({ live: enabled && mode === 'simulation' && liveMap
+      ? { map: liveMap, style: { colours: { gouge: colors.gouge, residual: colors.residual, match: colors.match }, scaleMm } }
+      : null })
+  }, [enabled, mode, liveMap, colors.gouge, colors.residual, colors.match, scaleMm])
+  useEffect(() => () => publishLiveDeviation({ live: null }), [])
+
+  // WO-3297: the New UI's Simulation card draws this check from the published state; the setters
+  // are read through a ref so the published object keeps one identity for the panel's life.
+  const handlers = useRef({
+    setEnabled, setTolerance, setCell, setScale, setOpacity,
+    compareAgain: () => setRevision(value => value + 1),
+    cancel: () => { running.current?.abort(); running.current = null; setProgress(null); setMessage(null) },
+  })
+  useEffect(() => {
+    const h = handlers
+    publishDeviationActions({
+      setEnabled: on => h.current.setEnabled(on), setTolerance: v => h.current.setTolerance(v), setCell: v => h.current.setCell(v),
+      setScale: v => h.current.setScale(v), setOpacity: v => h.current.setOpacity(v),
+      compareAgain: () => h.current.compareAgain(), cancel: () => h.current.cancel(),
+    })
+    return () => publishDeviationActions(null)
+  }, [])
+  const statusText = message === null ? '' : 'waiting' in message
+    ? [t('waitingHeader'), ...message.waiting.map(item => t(item.kind, { value1: item.name }))].join(' ')
+    : 'key' in message ? t(message.key) : message.text
+  const legendRows = ([['gouge', t('legendGouge')], ['residual', t('legendResidual')], ['match', t('legendMatch')],
+    ['possible-residual', t('legendPossibleResidual')], ['unknown', t('legendUnknown')]] as const)
+    .map(([kind, label]) => ({ kind, label, amount: result ? legendAmount(result, kind) : '', color: colors[kind] }))
+  const summaryLines = result ? [
+    t('cells', { value1: result.sourceCellMm.toFixed(3), value2: result.cellMm.toFixed(3) }),
+    t('samples', { value1: result.cells.length.toLocaleString(), value2: result.elapsedMs.toFixed(0), value3: (result.estimatedBytes / 1048576).toFixed(1) }),
+  ] : []
+  const skippedText = skipped.length ? t('skippedCutter', { value1: skipped.join(', ') }) : ''
+  const checkedLine = checked ? t('checkedAt', { value1: checked.at.toLocaleTimeString(), value2: checked.count }) : ''
+  useEffect(() => {
+    publishDeviationState({
+      atEnd, enabled, toleranceMm, cellMm: maxCellMm, scaleMm, opacity, status: statusText, progress, checkedLine,
+      summaryLines, legend: legendRows, skippedText,
+      // At the end the exact check's number; while it plays, the live one from the sim stock.
+      minRemainingMm: !atEnd && enabled && liveMap ? liveMinMm : result ? minRemainingMm(result) : null,
+    })
+  })
 
   return (<>
     <span hidden ref={anchor} />
@@ -184,7 +257,7 @@ export function DeviationPanel({ onOverlay }: DeviationPanelProps) {
         <div aria-label={t('legendAria')}>
           {([['gouge', t('legendGouge')], ['residual', t('legendResidual')], ['match', t('legendMatch')],
             ['possible-residual', t('legendPossibleResidual')], ['unknown', t('legendUnknown')]] as const).map(([kind, label]) =>
-            <span className="tp-legend-item" key={kind} data-testid={`deviation-legend-${kind}`}><i className="tp-legend-line" style={{ background: DEVIATION_COLORS[kind], height: 10, width: 14 }} />{label}{result ? `: ${legendAmount(result, kind)}` : ''}</span>)}
+            <span className="tp-legend-item" key={kind} data-testid={`deviation-legend-${kind}`}><i className="tp-legend-line" style={{ background: colors[kind], height: 10, width: 14 }} />{label}{result ? `: ${legendAmount(result, kind)}` : ''}</span>)}
         </div>
         <div role="status" data-testid="deviation-status">{message && ('waiting' in message ? <>
           {t('waitingHeader')}
@@ -194,10 +267,8 @@ export function DeviationPanel({ onOverlay }: DeviationPanelProps) {
           <button type="button" className="sim-speed-btn" data-testid="deviation-cancel" onClick={() => {
             running.current?.abort(); running.current = null; setProgress(null); setMessage(null)
           }}>{shellText('ConfirmModal.cancel')}</button>
-        </>}{result && <>
-          <div>{t('cells', { value1: result.sourceCellMm.toFixed(3), value2: result.cellMm.toFixed(3) })}</div>
-          <div>{t('samples', { value1: result.cells.length.toLocaleString(), value2: result.elapsedMs.toFixed(0), value3: (result.estimatedBytes / 1048576).toFixed(1) })}</div>
-        </>}</div>
+        </>}{summaryLines.map(line => <div key={line}>{line}</div>)}</div>
+        {skippedText && <span role="img" aria-label={skippedText} data-tooltip={skippedText} data-testid="deviation-skipped"><AlertTriangle size={14} /></span>}
         {checked && <div aria-live="polite" data-testid="deviation-checked">{t('checkedAt', { value1: checked.at.toLocaleTimeString(), value2: checked.count })}</div>}
         <small>{t('stockHint')}</small>
         <button type="button" className="sim-speed-btn" onClick={() => setRevision(value => value + 1)}>{t('compareAgain')}</button>

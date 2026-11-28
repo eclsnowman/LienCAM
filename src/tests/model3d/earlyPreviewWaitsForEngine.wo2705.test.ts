@@ -19,6 +19,16 @@ vi.mock('../../geom', async (original) => typedMock<typeof import('../../geom')>
   createGeomService: () => transport.create(),
 }))
 
+// Part-open step 2 (caf3f06f31): once a part is open the page boots a spare kernel for the NEXT
+// part through the same transport. These tests count the page's own boot, so the spare is
+// recorded here instead of booted (spareKernel.partOpen covers the spare itself); each test
+// checks the page still asks for it once its boot is done.
+const spare = vi.hoisted(() => ({ prepare: vi.fn() }))
+vi.mock('../../components/model3d/runtime/spareKernel', async (original) => typedMock<typeof import('../../components/model3d/runtime/spareKernel')>({
+  ...await original<typeof import('../../components/model3d/runtime/spareKernel')>(),
+  prepareSpareKernel: spare.prepare,
+}))
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason: Error) => void
@@ -49,6 +59,7 @@ let restoreCanvas: () => void
 beforeEach(() => {
   restoreCanvas = stubCanvas2d()
   transport.create.mockReset()
+  spare.prepare.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
 afterEach(() => {
@@ -95,6 +106,8 @@ describe('WO-2705 early preview through the production page client', () => {
     await waitFor(() => expect(hooks.getBodyHandle('F1')).toBeDefined())
     expect(hooks.history.size()).toBe(historyBefore + 1)
     expect(cold.client.init).toHaveBeenCalledTimes(1)
+    // once the part is open the page asks for the next part's spare kernel, once
+    expect(spare.prepare).toHaveBeenCalledTimes(1)
   })
 
   it('recovers the same early dialog after init without another preview request', async () => {

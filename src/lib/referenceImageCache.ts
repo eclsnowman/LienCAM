@@ -66,13 +66,18 @@ export function referenceImageStateStorage(storage: StateStorage): StateStorage 
       if (raw === null) return null
       const envelope = JSON.parse(raw) as { state?: { project?: Project } }
       const project = envelope.state?.project
-      if (!project?.referenceImages2d?.some((entry) => !entry.payload.image.dataUrl)) return raw
-      project.referenceImages2d = await Promise.all(project.referenceImages2d.map(async (entry) => {
-        if (entry.payload.image.dataUrl) return entry
-        const dataUrl = await loadCachedReferenceImage(project.id, entry.id).catch(() => null)
-        return dataUrl ? { ...entry, payload: { ...entry.payload, image: { ...entry.payload.image, dataUrl } } } : entry
-      }))
-      return JSON.stringify(envelope)
+      if (!project) return raw
+      let recovered = false
+      for (const workspace of [project, ...(project.beds ?? []).flatMap(b => b.workspace ? [b.workspace] : [])]) {
+        if (!workspace.referenceImages2d?.some((entry) => !entry.payload.image.dataUrl)) continue
+        recovered = true
+        workspace.referenceImages2d = await Promise.all(workspace.referenceImages2d.map(async (entry) => {
+          if (entry.payload.image.dataUrl) return entry
+          const dataUrl = await loadCachedReferenceImage(project.id, entry.id).catch(() => null)
+          return dataUrl ? { ...entry, payload: { ...entry.payload, image: { ...entry.payload.image, dataUrl } } } : entry
+        }))
+      }
+      return recovered ? JSON.stringify(envelope) : raw
     },
   }
 }

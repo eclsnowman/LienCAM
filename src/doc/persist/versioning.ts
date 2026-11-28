@@ -1,7 +1,7 @@
 import { stableStringify, type JsonObject, type JsonValue } from './stable-json'
 import { compareIds } from '../stable-id'
 
-export const CURRENT_SCHEMA_VERSION = 9
+export const CURRENT_SCHEMA_VERSION = 12
 export const MIN_SCHEMA_VERSION = 1
 
 export interface MigrationPackage {
@@ -90,6 +90,39 @@ export function migrateToCurrent(manifest: JsonObject, document: JsonObject): Mi
         manifest: JSON.parse(stableStringify({ ...pkg.manifest, schemaVersion: 9 })) as JsonObject,
       }
       version = 9
+      continue
+    }
+    // WO-3239: v10 lets an extrude say output 'surface' - an uncapped sheet
+    // swept from an open chain or a closed boundary. A v9 extrude has no output
+    // key and means the solid it always meant, so nothing is rewritten; the
+    // stamp alone advances. A v9 reader, which ignores the key, would rebuild a
+    // saved sheet as a filled solid (or a Thin-only refusal), so it meets a v10
+    // file as a future version through FutureSchemaVersionError instead.
+    if (version === 9) {
+      pkg = {
+        ...pkg,
+        manifest: JSON.parse(stableStringify({ ...pkg.manifest, schemaVersion: 10 })) as JsonObject,
+      }
+      version = 10
+      continue
+    }
+    // WO-3247: v11 adds the Feature Pattern feature (opType 'featurePattern',
+    // src/doc/features/featurePattern.ts). A v10 document holds none, so the
+    // step is pure identity and only advances the stamp; a v10 reader meets a
+    // v11 file as a future version and refuses it instead of showing its
+    // history without the pattern's holes.
+    if (version === 10) {
+      pkg = {
+        ...pkg,
+        manifest: JSON.parse(stableStringify({ ...pkg.manifest, schemaVersion: 11 })) as JsonObject,
+      }
+      version = 11
+      continue
+    }
+    // WO-3246: independent body-copy groups require a reader that understands them.
+    if (version === 11) {
+      pkg = { ...pkg, manifest: { ...pkg.manifest, schemaVersion: 12 } }
+      version = 12
       continue
     }
     const migration = migrations.get(version)

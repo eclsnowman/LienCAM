@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-365: WO-362 fixed exactly ONE call site (SetupModal's bore-pick click
@@ -78,7 +79,7 @@ const { modelBoreLoopId } = await import('../../lib/cam/modelBodyDerive')
 const { DERIVED_STOCK_ID } = await import('../../store/migrateHierarchy')
 
 const FIXTURE_PATH = path.resolve(
-  __dirname, '../evidence/WO-362/operator-boss-pick-refuses.camproject',
+  __dirname, '../fixtures/WO-362/operator-boss-pick-refuses.camproject',
 )
 
 // Operator's own file (WO-362's fixture, read-only here). The modeled body row
@@ -87,7 +88,7 @@ const FIXTURE_PATH = path.resolve(
 const BORE_FACE_INDEX = 6
 
 function readFixtureText(): string {
-  return fs.readFileSync(FIXTURE_PATH, 'utf8')
+  return fs.readFileSync(fixturePath(FIXTURE_PATH), 'utf8')
 }
 
 type PickSelection = { geoId: string; kind: 'face' | 'edge'; index: number; isModelFace?: boolean }
@@ -331,7 +332,7 @@ function makeWo365BoreOp(geometryId: string, bodyId: string, faceStableId: strin
     },
     linking: {
       entryType: 'ramp_helical', rampAngle: 3, rampLength: 10,
-      leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadInRadius: 0, leadOutRadius: 0,
     },
     params,
     smartHeight: smartHeightAuthorityFixture('bore', {

@@ -2,8 +2,9 @@
 // original band scan. These tests keep that scan here as an independent oracle
 // and drive the optimized behavior only through trimToolpathToAssemblyReach.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import {strictlyInsideRadius,radiusAtMostDistance} from '../../lib/cam/radialBoundary'
 import type { Tool, ToolpathMove } from '../../types'
 import { buildToolProfile } from '../../lib/tool/toolProfile'
 import {
@@ -176,6 +177,110 @@ function nextDown(value: number): number {
 }
 
 describe('WO-1813 indexed cutting-head clearance', () => {
+  it('invalidates exact column-radius reuse across repeated heights and lift changes',()=>{
+    const nx=32,ny=24,spanStart=new Uint32Array(nx*ny+1),spans:number[]=[]
+    for(let c=0;c<nx*ny;c++) {spanStart[c]=spans.length;spans.push(-3,-1,.1+(c%7)*.1,2+(c%5)*.125)}
+    spanStart[nx*ny]=spans.length
+    const part:SolidColumns={nx,ny,cell:.25,originX:-4,originY:-3,spanStart,spanZ:Float64Array.from(spans)}
+    for(const t of TOOLS) {
+      const moves:ToolpathMove[]=[]
+      for(const z of [0,0,1,0,3,-1,0]) {
+        moves.push({type:'feed',role:'cut',x:-6,y:-1,z,feed:100},{type:'feed',role:'cut',x:6,y:1,z,feed:100},
+          {type:'rapid',x:6,y:1,z:z+10},{type:'feed',role:'cut',x:-6,y:1,z,feed:100})
+      }
+      const input={moves,tool:t,part,allowanceMm:0}
+      expect(trimToolpathToAssemblyReach(input),t.name).toEqual(trimToolpathToAssemblyReach({...input,columnTiles:false}))
+    }
+  })
+  it('matches the old search across repeated and changing multi-span columns',()=>{
+    const nx=24,ny=16,spanStart=new Uint32Array(nx*ny+1),spans:number[]=[]
+    for(let c=0;c<nx*ny;c++) {
+      spanStart[c]=spans.length
+      if(c%13!==0)spans.push(-3,-1,.1+(c%4)*.125,2+(c%3)*.25)
+    }
+    spanStart[nx*ny]=spans.length
+    const part:SolidColumns={nx,ny,cell:.25,originX:-3,originY:-2,spanStart,spanZ:Float64Array.from(spans)}
+    for(const t of TOOLS)for(const z of [-2,0,2]) {
+      const moves:ToolpathMove[]=[{type:'feed',role:'cut',x:-6,y:-1,z,feed:100},
+        {type:'feed',role:'cut',x:6,y:1,z,feed:100},{type:'feed',role:'cut',x:6,y:1,z:z+10,feed:100}]
+      const input={moves,tool:t,part,allowanceMm:0}
+      expect(trimToolpathToAssemblyReach(input),t.name).toEqual(trimToolpathToAssemblyReach({...input,columnTiles:false}))
+    }
+  })
+
+  it('matches hypot at radial ULP neighbours and underflow/overflow scales',()=>{
+    for(const scale of [1e-160,1e-154,1e-150,1e-100,1,1e100,1e150,1e154,1e160])for(let i=0;i<200;i++) {
+      const x=scale*Math.cos(i*.177),y=scale*Math.sin(i*.177),r=Math.hypot(x,y)
+      for(const radius of [nextDown(r),r,nextUp(r),r*.5,r*2,r*(1-1e-12),r*(1+1e-12)])
+        expect(strictlyInsideRadius(x,y,radius)).toBe(radius>Math.hypot(x,y))
+      const square=x*x+y*y,approximate=square>=1e-300&&Number.isFinite(square)
+      const distance=approximate?Math.sqrt(square):Math.hypot(x,y),error=approximate?32*Number.EPSILON*distance:0
+      for(const radius of [nextDown(r),r,nextUp(r),r*.5,r*2,r*(1-1e-12),r*(1+1e-12)])
+        expect(radiusAtMostDistance(radius,distance,error,x,y)).toBe(radius<=Math.hypot(x,y))
+    }
+    for(const x of [0,-0,NaN,Infinity,Number.MAX_VALUE])for(const y of [0,NaN,Number.MAX_VALUE])for(const r of [0,NaN,Infinity,Number.MAX_VALUE])
+      expect(strictlyInsideRadius(x,y,r)).toBe(r>Math.hypot(x,y))
+  })
+  it('validates cached band endpoints at smoothly changing heights and after lifts',()=>{
+    const nx=32,ny=24,spanStart=Uint32Array.from({length:nx*ny+1},(_,i)=>2*i)
+    const part:SolidColumns={originX:-4,originY:-3,cell:.25,nx,ny,spanStart,
+      spanZ:Float64Array.from(Array.from({length:nx*ny},(_,i)=>[-3,1+(i%9)*.01]).flat())}
+    for(const t of TOOLS) {
+      const moves:ToolpathMove[]=[]
+      for(const base of [0,.05,2,-1])for(let i=0;i<40;i++)moves.push({type:'feed',role:'cut',x:-6+i*.3,y:Math.sin(i*.2),z:base+i*.001,feed:100})
+      const request={moves,tool:t,part,allowanceMm:0}
+      expect(trimToolpathToAssemblyReach(request),t.name).toEqual(trimToolpathToAssemblyReach({...request,columnTiles:false}))
+    }
+  })
+  it('uses the old hypot verdict only near a radial boundary, with the same complete reach result',()=>{
+    const nx=8,ny=8,part:SolidColumns={originX:0,originY:0,cell:.25,nx,ny,
+      spanStart:Uint32Array.from({length:nx*ny+1},(_,i)=>2*i),spanZ:Float64Array.from(Array.from({length:nx*ny},()=>[.1,1]).flat())}
+    const cutter=tool({type:'ball_end_mill',diameter:4,shankDiameter:4})
+    const moves:ToolpathMove[]=[{type:'feed',role:'cut',x:0,y:0,z:0,feed:1000}]
+    const spy=vi.spyOn(Math,'hypot')
+    try {
+      const tiled=trimToolpathToAssemblyReach({moves,tool:cutter,part,allowanceMm:0})
+      const count=spy.mock.calls.length;spy.mockClear()
+      const scalar=trimToolpathToAssemblyReach({moves,tool:cutter,part,allowanceMm:0,columnTiles:false})
+      expect(tiled).toEqual(scalar)
+      expect(referencePartHits(cutter,part,0,0)).toBe(true)
+      expect(count).toBe(0)
+    } finally {spy.mockRestore()}
+  })
+  it('rejects axially empty columns within a live tile before radial work, with the same complete result', () => {
+    const nx=8,ny=8,spanStart=Uint32Array.from({length:nx*ny+1},(_,i)=>2*i)
+    const spans=Array.from({length:nx*ny},(_,i)=>i===nx*ny-1?[10,11]:[-2,-1]).flat()
+    const part:SolidColumns={originX:0,originY:0,cell:0.25,nx,ny,spanStart,spanZ:Float64Array.from(spans)}
+    const cutter=tool({diameter:4,shankDiameter:4})
+    const moves:ToolpathMove[]=[{type:'feed',role:'cut',x:0,y:0,z:0,feed:1000}]
+    const original=Math.hypot
+    let calls=0
+    const spy=vi.spyOn(Math,'hypot').mockImplementation((...values)=>{calls++;return original(...values)})
+    let tiled,scalar,tiledCalls=0,scalarCalls=0
+    try {
+      tiled=trimToolpathToAssemblyReach({moves,tool:cutter,part,allowanceMm:0,columnTiles:true})
+      tiledCalls=calls;calls=0
+      scalar=trimToolpathToAssemblyReach({moves,tool:cutter,part,allowanceMm:0,columnTiles:false})
+      scalarCalls=calls
+    } finally {spy.mockRestore()}
+    expect(tiled).toEqual(scalar)
+    expect(tiled!.trimmed).toBe(false)
+    expect(scalarCalls).toBeGreaterThan(0)
+    expect(tiledCalls).toBeLessThan(scalarCalls)
+  })
+
+  it('matches the independent band scan after translating axial boundaries and their ULP neighbours', () => {
+    for(const t of TOOLS)for(const z of [-1e6,-0.1,1e6])for(const band of referenceBands(t)) {
+      const bottom=(z+band.bottom)+GOUGE_TOLERANCE,top=(z+0)+band.top
+      const distance=nextDown(band.radius)
+      for(const spans of [[bottom-0.001,bottom],[bottom-0.001,nextUp(bottom)],
+        [nextDown(top),top+0.001],[top,top+0.001]]) {
+        expect(optimizedPointHits(t,spans,distance,z),`${t.name} Z=${z} spans=${spans}`)
+          .toBe(referenceHits(t,spans,distance,z))
+      }
+    }
+  })
+
   it('matches the old scan at every radial and axial boundary for monotone and undercut profiles', () => {
     let comparisons = 0
     for (const t of TOOLS) {

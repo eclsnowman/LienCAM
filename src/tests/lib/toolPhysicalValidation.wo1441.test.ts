@@ -1,6 +1,6 @@
 // WO-1441: one shared normalize-and-validate step for a Tool/ToolHolder,
 // used by every write path. This file proves the primitives themselves
-// (src/lib/tool/toolValidation.ts) and the Fusion importer paths wired to
+// (src/lib/tool/toolValidation.ts) and the tool-library importer paths wired to
 // them (BUG-509 unit double-conversion, BUG-510 unknown-type preservation,
 // BUG-511 negative geometry, BUG-519 holder-section validation).
 // The component-level batch-diagnostics + manual-edit-rejection acceptance

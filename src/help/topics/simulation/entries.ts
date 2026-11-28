@@ -10,7 +10,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'stock-simulation',
     title: 'Stock simulation',
     category: 'simulation',
-    summary: 'The Simulate tab plays generated toolpaths and, with Simulate Stock Removal on, carves them out of the setup\'s stock.',
+    summary: "The Play action in Toolpath plays generated toolpaths and, with Simulate Stock Removal on, carves them out of the setup's stock.",
     keywords: 'stock simulation simulate playback removal voxel heightmap engine toolpath resolution cell size fast normal fine very fine',
     contextKeys: ['mode:simulation'],
   },
@@ -18,7 +18,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'simulation-playback',
     title: 'Playing back a toolpath',
     category: 'simulation',
-    summary: 'The Simulate tab plays the computed toolpath against a clock, with transport buttons, a draggable timeline, speed presets, and live position and move readouts.',
+    summary: "The Play action in Toolpath plays the computed toolpath against a clock, with transport buttons, a draggable timeline, speed presets, and live position and move readouts.",
     keywords:
       'playback play pause rewind skip to end scrubber timeline transport speed 1x 100x feed true clock time readout wcs position move role tool change per operation feed estimate commanded real feed acceleration cycle time chipload',
     contextKeys: ['mode:simulation'],

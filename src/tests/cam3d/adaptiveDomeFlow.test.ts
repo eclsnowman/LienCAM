@@ -12,6 +12,9 @@ describe('3D dome-to-square adaptive flow', () => {
       const ir = await adaptiveRough(kernel, {
         mesh, cutter: { kind: 'flat', diameter: 9.52 },
         stockBounds: { minX: -5, minY: -5, minZ: 0, maxX: 45, maxY: 45, maxZ: 29 },
+        // This fixture declares the actual block, not a part-bounds stand-in.
+        // Live-stock return proof and zero-removal classification require it.
+        stockBoundsAreRealStock: true,
         cellSize: 9.52 / 12, maxStepdown: 3, stepover: 0.4, tolerance: 0.05,
         helixDiameter: 3, sideEntry: true, reachStockEdgeBy: 9.52,
         // WO-1896: the material-left stream this flow was tuned on (labelled climb before
@@ -49,7 +52,8 @@ describe('3D dome-to-square adaptive flow', () => {
       // 0.424 mm; preserve the path-length pin and all coverage/direction guards.
       // WO-3067 RE-PIN (435.10 -> 390.11 mm at every level, a length): steering smoothing ships
       // ON (owner 2026-10-22 "Turn it on (recommended)"); still two circuits, inside 300..500.
-      expect(length).toBeCloseTo(390.11, 1)
+      // Owner 2026-11-19: bitmap planning and half-tolerance fit change the seam length.
+      expect(length).toBeCloseTo(390.01, 1)
       }
       expect(ir.meta?.params?.smoothingSafetyFallback).toBe(false)
       expect(ir.meta?.params?.wallCleanupSafetyFallback).toBe(false)

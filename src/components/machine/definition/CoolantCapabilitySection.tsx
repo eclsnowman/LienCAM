@@ -1,3 +1,5 @@
+import { reconciledMachineCoolant } from '../../../types'
+import { machineControllerDefinition } from '../../../types'
 import { liveCatalog } from './catalogText'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
@@ -67,7 +69,7 @@ export function CoolantCapabilitySection({ machine, onChange }: {
    * (see the module doc) - so the Yes/No block stays exactly where it was for
    * that machine, unowned by any other surface.
    */
-  const hasOutputsList = machine.controllerDefinition != null
+  const hasOutputsList = machineControllerDefinition(machine) != null
   const vacuum = machineVacuumCapability(machine)
   const vacuumStated = statedCoolantCapability(machine, 'vacuum')
   /**
@@ -97,7 +99,7 @@ export function CoolantCapabilitySection({ machine, onChange }: {
     return next
   }
   const vacuumRelay = vacuum
-    ? vacuumRelayFromUccncDefinition(machine.controllerDefinition, vacuum.onCode)
+    ? vacuumRelayFromUccncDefinition(machineControllerDefinition(machine), vacuum.onCode)
     : null
   const vacuumMapping = vacuum
     ? vacuumRelay
@@ -304,7 +306,7 @@ export function CoolantCapabilitySection({ machine, onChange }: {
         data-testid="machine-def-panel-coolant-cam"
         style={{ fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)', marginTop: 6 }}
       >
-        {machine.coolant
+        {reconciledMachineCoolant(machine)
           ? controlText('CoolantCapabilitySection.text041')
           : controlText('CoolantCapabilitySection.text042')}
         {vacuum

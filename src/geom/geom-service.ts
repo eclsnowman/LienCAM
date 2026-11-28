@@ -174,8 +174,27 @@ export interface ProfileRegion {
 export interface PathChain {
   sketchId: string;
   plane: PlaneDef;
-  segments: ProfileSegment[];
+  segments: PathSegment[];
 }
+
+/** WO-3268 — one sketch curve that is neither line nor arc (a spline or an
+ *  elliptical arc) as a sweep path step: the exact (rational) Bezier spans
+ *  the sketch curve is made of, in travel order, in sketch-plane coords.
+ *  Degree = poles.length - 1 (1..3); `weights` absent = polynomial. `index`
+ *  is the span's place in the entity's own stored order, so it does not
+ *  change when the path is walked the other way. Path-only: profiles never
+ *  carry it (ProfileSegment is unchanged). */
+export interface SplinePathSegment {
+  kind: 'spline';
+  /** Which sketch curve it is (names only; the spans are the geometry). */
+  curve: 'spline' | 'elliptical-arc';
+  spans: Array<{ index: number; poles: Array<[number, number]>; weights?: number[] }>;
+  srcId: string;
+}
+
+/** A sweep path step: a profile line/arc, or (WO-3268, an additive member
+ *  every older PathChain still satisfies) an exact spline piece. */
+export type PathSegment = ProfileSegment | SplinePathSegment;
 
 /** Durable identity for geometry selected as an extrude terminator. Kernel
  * handles are intentionally absent: the workbench persists this record, then
@@ -267,6 +286,33 @@ interface ExtrudeRequestBase {
    * way; a missing side means 'left'. Nothing closes the chain, fills it or
    * joins its ends. */
   thin?: ThinExtrudeClosed | ThinExtrudeOpen;
+  /** WO-3239: what the extrude makes. Absent or 'solid' = the ordinary solid
+   * (or Thin wall), exactly as before. 'surface' = an exact uncapped sheet:
+   * every chain is swept as a wire, so an open chain gives one face per source
+   * curve and a closed boundary gives its side walls with NO caps, never a
+   * floor or a lid. NewBody only (a sheet is not a solid Boolean tool), never
+   * Thin, and never healed or thickened into a solid. A surface reads its
+   * chains from the `wires` branch, or from every loop of `profiles` taken as
+   * a closed boundary. */
+  output?: ExtrudeOutput;
+}
+
+/** WO-3239: an extrude's output. */
+export type ExtrudeOutput = 'solid' | 'surface'
+
+/** WO-3239: the wire input of a surface extrude - chains on one sketch plane.
+ * Each chain is in travel order, segments joined end to start; `closed` says
+ * whether its last point meets its first (a closed boundary) or not (an open
+ * chain). Nothing closes an open chain or fills a closed one. */
+export interface ExtrudeWireInput {
+  sketchId: string;
+  plane: PlaneDef;
+  chains: [ExtrudeWireChain, ...ExtrudeWireChain[]];
+}
+
+export interface ExtrudeWireChain {
+  segments: ProfileSegment[];
+  closed: boolean;
 }
 
 /** Where a thin extrude wall sits relative to its sketch loop (WO-3233). */
@@ -283,11 +329,19 @@ export type ExtrudeRequest = ExtrudeRequestBase & (
       /** One or more selected regions, fused into one tool before the feature boolean. */
       profiles: [ProfileRegion, ...ProfileRegion[]];
       profile?: never;
+      wires?: never;
     }
   | {
       /** @deprecated Source compatibility for out-of-lane callers; new code uses profiles. */
       profile: ProfileRegion;
       profiles?: never;
+      wires?: never;
+    }
+  | {
+      /** WO-3239: chains swept as wires; only with output 'surface'. */
+      wires: ExtrudeWireInput;
+      profiles?: never;
+      profile?: never;
     }
 );
 
@@ -311,18 +365,36 @@ export interface FilletRequest {
   featureId: string;
   body: BodyHandle;
   edges: StableId[];
-  radius: number;                // constant; variable-radius added Stage 5
+  /** constant radius; with `radiusEnd`, the radius at each edge's Start end */
+  radius: number;
   propagateTangent: boolean;
+  /** P5-2: present = variable radius, linear from `radius` at each edge's
+   *  Start end to this at its End end (geom/filletShape.ts says which end). */
+  radiusEnd?: number;
+  /** P5-2: swap Start and End on every edge. */
+  flip?: boolean;
 }
 
-/** v0.4 — equal-distance chamfer (distance-angle/two-distance variants later,
- *  optional fields only). */
+/** v0.4 equal-distance chamfer; P2-17 adds the uneven kinds as optional fields
+ *  (absent `kind` = today's equal-distance chamfer, unchanged). */
+export type ChamferKind = 'equal' | 'two-distance' | 'distance-angle';
+
 export interface ChamferRequest {
   featureId: string;
   body: BodyHandle;
   edges: StableId[];
+  /** equal: the setback on both faces. two-distance / distance-angle: the
+   *  setback on each edge's FIRST face. */
   distance: number;
   propagateTangent: boolean;
+  /** P2-17: absent or 'equal' = equal distance. */
+  kind?: ChamferKind;
+  /** two-distance: the setback on each edge's SECOND face. */
+  distance2?: number;
+  /** distance-angle: the chamfer face's angle to the FIRST face, degrees (0..90 exclusive). */
+  angleDeg?: number;
+  /** Swap which face of every edge is its first face. */
+  flip?: boolean;
 }
 
 /** v0.4 — open-face shell; thickness > 0 hollows inward. */

@@ -27,12 +27,25 @@ jobs:
           cache: npm
       - name: Install pinned dependencies
         run: npm ci
+      # WO-3339: the cleared-area index is Rust -> wasm committed as bytes
+      # (src/lib/cam/geometry/clipper/clearedIndexWasm.generated.ts), so no route needs Rust to
+      # build or run. This rebuilds it with the pinned toolchain (native/cleared-index/
+      # rust-toolchain.toml) and fails if the committed bytes are not this source's build.
+      - name: Install the pinned Rust toolchain
+        working-directory: native/cleared-index
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - name: Committed wasm matches its Rust source
+        run: npm run check:native
       - name: Typecheck
         run: npx tsc -b
       - name: Lint
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: List untranslated i18n keys
+        run: node tools/i18n-freshness.mjs --missing
 
   # One 97-minute vitest run on a hosted runner ended with vitest's own worker RPC timeout
   # ("Timeout calling onTaskUpdate") although every test passed (10-09, both first-commit runs).

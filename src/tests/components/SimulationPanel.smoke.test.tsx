@@ -134,7 +134,11 @@ describe('SimulationPanel stock-sim view controls', () => {
         const setup = {
           id: 'setup-broken',
           name: 'Setup 1',
-          wcs: { origin: { x: 0, y: 0, z: 0 }, rotationDeg: 0, stockId: undefined },
+          // Keep the WCS valid so this negative control reaches the feed check.
+          wcs: { id: 'wcs-broken', label: 'G54', fixtureOffset: 54,
+            origin: { x: 0, y: 0, z: 0 }, stockId: undefined,
+            xAxis: { x: 1, y: 0, z: 0 }, yAxis: { x: 0, y: 1, z: 0 }, zAxis: { x: 0, y: 0, z: 1 },
+          },
           operations: [brokenOp],
           notes: '',
         }

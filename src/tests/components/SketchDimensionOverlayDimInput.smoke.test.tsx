@@ -121,7 +121,7 @@ describe('SketchDimensionOverlay: dim editor render smoke', () => {
     act(() => {
       useCamStore.setState({
         activeSketch: {
-          id: 's1', layerId: 'L1', entities: [pa, pb],
+          id: 's1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities: [pa, pb],
           constraints: [], dimensions: [dimD1],
           solveStatus: { dof: 0, conflicting: [], redundant: [] },
         },

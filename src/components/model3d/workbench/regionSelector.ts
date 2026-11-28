@@ -1,13 +1,14 @@
 import { textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 const thinOpenText = textFor('thin-open-extrude.wo3237')
+const guardFixText = textFor('english-guard-fixes.wo3335')
 import type { ProfileRegion } from '../../../geom/geom-service'
 import {
   expandSweepPathSelection,
   resolveSweepPathChain,
   type SketchChainPathSelector,
   type SweepPathNodeLookup,
-  type SweepPathResolution,
+  type LineArcPathResolution,
 } from '../../../geom/sweep-path'
 import { sweepPathCandidatesForSketch, type SweepPathSketchCandidates } from './sweepPathPicker'
 import { expandBlocksForGeometry } from '../../../lib/sketch/blocks'
@@ -127,7 +128,7 @@ export function resolveProfileSelector(
   // An open wire is never a region. Existing face-only replay consumers must
   // refuse it until they explicitly support the open-wall request in WO-3237.
   if (selector?.kind === 'sketch-chain') {
-    return { ok: false, code: 'open-chain-requires-thin', message: 'An open sketch chain requires Thin open walls.' }
+    return { ok: false, code: 'open-chain-requires-thin', message: guardFixText('openChainRequiresThin') }
   }
   if (selector === undefined || selector.kind === 'whole-sketch') {
     return regions === undefined || regions.length === 0
@@ -244,8 +245,8 @@ function openChainSourceLookup(lookup: SweepPathNodeLookup): SweepPathNodeLookup
 export function resolveOpenChainProfileSelector(
   selector: unknown,
   lookup: SweepPathNodeLookup,
-): SweepPathResolution {
-  return resolveSweepPathChain(selector, openChainSourceLookup(lookup))
+): LineArcPathResolution {
+  return resolveSweepPathChain(selector, openChainSourceLookup(lookup), { linesAndArcsOnly: true })
 }
 
 /** One click expands only when the shared authority finds a unique open chain.
@@ -255,7 +256,7 @@ export function expandOpenChainProfileSelection(
   entityId: string,
   lookup: SweepPathNodeLookup,
 ) {
-  return expandSweepPathSelection(sketchId, entityId, openChainSourceLookup(lookup))
+  return expandSweepPathSelection(sketchId, entityId, openChainSourceLookup(lookup), { linesAndArcsOnly: true })
 }
 
 /** WO-3237: what an Extrude is built from. */
@@ -293,5 +294,5 @@ export function resolveExtrudeSelection(
 /** WO-3237: every open chain of one sketch an Extrude wall may follow - the
  * Sweep path list, read through the Extrude source rule (no construction). */
 export function openChainCandidatesForSketch(sketchId: string, lookup: SweepPathNodeLookup): SweepPathSketchCandidates {
-  return sweepPathCandidatesForSketch(sketchId, openChainSourceLookup(lookup))
+  return sweepPathCandidatesForSketch(sketchId, openChainSourceLookup(lookup), { linesAndArcsOnly: true })
 }

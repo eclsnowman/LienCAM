@@ -120,7 +120,8 @@ export function buildPublicTestList(root = process.cwd(), manifest = JSON.parse(
   const privateReason = path => {
     if (privacy.has(path)) return privacy.get(path)
     let reason = null
-    if (contains('src/tests/evidence', path)) reason = 'evidence read'
+    if (contains('src/tests/evidence', path)
+      || contains('src/tests/fixtures', path) && !selectedForExport(path, manifest)) reason = 'evidence read'
     else if (contains('src/tests/tools', path) && !contains('src/tests/tools/capture-proof', path)) reason = 'harness'
     const explicit = (manifest.publicTests?.privateOnly ?? []).find(entry => contains(entry.path, path))
     if (!reason && explicit) reason = `manifest private-only: ${explicit.reason}`
@@ -146,7 +147,7 @@ export function buildPublicTestList(root = process.cwd(), manifest = JSON.parse(
     const literal = node => ts.isStringLiteralLike(node) ? node.text : ts.isTemplateExpression(node) ? node.head.text : null
     const addInput = value => {
       const normalized = slash(value)
-      const evidence = normalized.match(/^(?:\/|https?:\/\/[^/]+\/)(src\/tests\/evidence(?:\/.*)?$)/)
+      const evidence = normalized.match(/^(?:\/|https?:\/\/[^/]+\/)(src\/tests\/(?:evidence|fixtures)(?:\/.*)?$)/)
       if (evidence) result.inputs.add(evidence[1])
       const input = repoPath(value, path)
       if (input) result.inputs.add(input)

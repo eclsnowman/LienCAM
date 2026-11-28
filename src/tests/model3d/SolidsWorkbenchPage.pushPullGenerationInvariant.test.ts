@@ -42,10 +42,7 @@
 
 import { describe, it, expect } from 'vitest'
 import ts from 'typescript'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
-const SOURCE_PATH = fileURLToPath(new URL('../../components/model3d/SolidsWorkbenchPage.tsx', import.meta.url))
+import { readWorkbenchSplitSource } from './workbenchSplitSource'
 
 /** Blanks out comments and string/template literals (preserving every byte
  *  offset and newline, so slice arithmetic on the result maps 1:1 back onto the
@@ -113,7 +110,8 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 describe('SolidsWorkbenchPage push/pull generation invariant (WO UI-14A-R2, criterion 4)', () => {
-  const raw = readFileSync(SOURCE_PATH, 'utf8')
+  // WO-3300: the page's code now lives in the files it was split into
+  const raw = readWorkbenchSplitSource()
   const code = blankCommentsAndLiterals(raw)
 
   // Scanner sanity: if blankCommentsAndLiterals ever eats real code, these go
@@ -217,7 +215,7 @@ describe('SolidsWorkbenchPage push/pull generation invariant (WO UI-14A-R2, crit
 // re-executed them by name); these are additive.
 // ===========================================================================
 describe('SolidsWorkbenchPage push/pull writer-TIMING AST scan (WO UI-14A-R3, audit finding 2)', () => {
-  const source = ts.createSourceFile(SOURCE_PATH, readFileSync(SOURCE_PATH, 'utf8'), ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX)
+  const source = ts.createSourceFile('workbench-split.tsx', readWorkbenchSplitSource(), ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX)
 
   type Fn = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
 

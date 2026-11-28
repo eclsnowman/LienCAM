@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve as resolvePath } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import {
   buildProgramContext,
@@ -126,8 +128,9 @@ describe('WO-379: SHA-256 canonical motion identity', () => {
 
   it('identifies the algorithm in the stored value', () => {
     const digest = computeMotionDigest('G1 X10 F500')
-    expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/)
-    expect(digest).toBe(`sha256:${sha256Hex('G1 X10 F500')}`)
+    // Owner 2026-11-10: version the motion-only digest; accessories do not bind context.
+    expect(digest).toMatch(/^motion-v2:7,8,9:sha256:[0-9a-f]{64}$/)
+    expect(digest).toBe(`motion-v2:7,8,9:sha256:${sha256Hex('G1X10F500')}`)
   })
 
   it('excludes blanks, percent markers, and both comment styles', () => {
@@ -290,7 +293,7 @@ describe('WO-379: buildProgramContext from a direct setup load', () => {
     expect(ctx.wcs.origin).toEqual({ x: 0, y: 0, z: 0 })
     expect(ctx.notes).toBe('Flip once before drilling.')
     expect(ctx.post).toEqual({ id: GRBL_CONFIG.id, label: GRBL_CONFIG.label })
-    expect(ctx.motionDigest).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(ctx.motionDigest).toMatch(/^motion-v2:7,8,9:sha256:[0-9a-f]{64}$/)
     expect(ctx.projectFingerprint).toMatch(/^sha256:[0-9a-f]{64}$/)
     expect(typeof ctx.generatedAt).toBe('number')
   })
@@ -451,10 +454,15 @@ describe('WO-379: complete manufacturing-intent drift detection', () => {
     // programContextEnvelope). The post config is an intent input, so the live
     // fingerprint legitimately moved with it; the CANONICALIZER pin is kept by
     // hashing the same inputs the pin was taken from - the config as it was.
-    const { maxLineLength: _l, programContextEnvelope: _e, ...preWo381Capabilities } = GRBL_CONFIG.capabilities
+    // P4-18: 1494e21126 (11-18, plane arcs) added planeArcs the same way; the
+    // canonicalizer (programContext.ts) was not touched, so it is left out too.
+    const { maxLineLength: _l, programContextEnvelope: _e, planeArcs: _p, ...preWo381Capabilities } = GRBL_CONFIG.capabilities
     const preWo381 = buildProgramContext(project, setup, { ...GRBL_CONFIG, capabilities: preWo381Capabilities }, GCODE, SPANS)
-    expect(preWo381.projectFingerprint).toBe('sha256:a3565c9cf0297c87fffb70ebfd6e44955c01d5735ff289eca21b2a9fb2f2a182')
-    expect(ctx.motionDigest).toBe('sha256:0fe34611fe2a6ff5cee9ac63fb8d12d5521577d6186f3f4844a692bbebde207a')
+    // 74ae0fc23b (11-11, "Remove inert linking settings and centralize clearances") changed the
+    // operation intent this hashes; the canonicalizer is unchanged (the parent commit still gives a3565c9c...).
+    expect(preWo381.projectFingerprint).toBe('sha256:524042742c98fbeb44fbec0cb196207a848444814e130b594db4dc35480f5536')
+    // Owner 2026-11-10: preserve the historical algorithm for unchanged old exports.
+    expect(computeMotionDigest(GCODE, 'sha256:legacy')).toBe('sha256:0fe34611fe2a6ff5cee9ac63fb8d12d5521577d6186f3f4844a692bbebde207a')
   })
 
   it('WO-398: the digest refuses, by name and path, every value it cannot represent losslessly', () => {
@@ -531,6 +539,17 @@ describe('WO-379: complete manufacturing-intent drift detection', () => {
     expect(id3.every((v, i) => Object.is(v, id1[i]))).toBe(false)
   })
 
+  it('WO-396: both Control memos key on every entry of programIntentIdentity', () => {
+    // The memo dependency lists are spelled out by hand; a field added to the identity
+    // and left out of a list would let that edit read "current" on a stale program.
+    const size = programIntentIdentity(makeProject(), []).length
+    const want = Array.from({ length: size }, (_, i) => `intentIdentity[${i}]`).join(', ')
+    for (const file of ['src/components/machine/ProgramPanel.tsx', 'src/components/machine/ProgramPreview.tsx']) {
+      const text = readFileSync(resolvePath(process.cwd(), file), 'utf8')
+      expect(text, file).toContain(`[${want}]`)
+    }
+  })
+
   it('reports current when project, program, and post are unchanged', () => {
     expect(compareProgramContext(ctx, makeProject(), GCODE, GRBL_CONFIG)).toBe('current')
   })
@@ -559,6 +578,32 @@ describe('WO-379: complete manufacturing-intent drift detection', () => {
   it('a comment-only change does NOT report program changed', () => {
     const commented = GCODE.replace('(Demo part - posted from Setup 1)', '(changed comment)')
     expect(compareProgramContext(ctx, makeProject(), commented, GRBL_CONFIG)).toBe('current')
+  })
+
+  it('reports project changed when a clamp is moved, added or a body is marked as a clamp', () => {
+    // A program checked against one clamp layout must not read current against another:
+    // the operator would run code that never saw the clamp where it now sits.
+    const clamp = (x: number): NonNullable<Project['workholding']> => ({
+      definitions: [{ id: 'clamp-def', revision: 1, name: 'Toe clamp', kind: 'clamp', components: [] }],
+      instances: [{
+        id: 'clamp-1', definitionId: 'clamp-def', definitionRevision: 1, setupScope: { kind: 'all' },
+        worldPose: { position: { x, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }, jointValuesMm: {},
+      }],
+    })
+    const held = makeProject({ workholding: clamp(0) })
+    const heldCtx = buildProgramContext(held, held.setups[0], GRBL_CONFIG, GCODE, SPANS)
+    expect(compareProgramContext(heldCtx, makeProject({ workholding: clamp(0) }), GCODE, GRBL_CONFIG)).toBe('current')
+    expect(compareProgramContext(heldCtx, makeProject({ workholding: clamp(12) }), GCODE, GRBL_CONFIG)).toBe('project-changed')
+    expect(compareProgramContext(heldCtx, makeProject(), GCODE, GRBL_CONFIG)).toBe('project-changed')
+    expect(compareProgramContext(ctx, held, GCODE, GRBL_CONFIG)).toBe('project-changed')
+
+    const body = { id: 'g-clamp', name: 'Clamp body', format: 'stl', workholding: true,
+      boundingBox: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } },
+      position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } } as unknown as Project['geometry'][number]
+    const withBody = makeProject({ geometry: [body] })
+    const bodyCtx = buildProgramContext(withBody, withBody.setups[0], GRBL_CONFIG, GCODE, SPANS)
+    const movedBody = makeProject({ geometry: [{ ...body, position: { x: 30, y: 0, z: 0 } }] })
+    expect(compareProgramContext(bodyCtx, movedBody, GCODE, GRBL_CONFIG)).toBe('project-changed')
   })
 
   it('reports project changed on a stock change', () => {

@@ -1,4 +1,4 @@
-name: Build draft alpha release
+name: Build draft beta release
 
 on:
   push:
@@ -272,7 +272,7 @@ jobs:
       - name: Write release notes with one Downloads row per file
         run: |
           cat > release-notes.txt <<'NOTES'
-          Alpha release. All installers are unsigned.
+          Beta release. All installers are unsigned.
           Every download except the Windows x64 builds is untested.
           Review the installers before publishing this draft.
           Copy gateway.py to your LinuxCNC PC; it is a separate release download.

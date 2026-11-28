@@ -20,7 +20,7 @@ import type { ProfileRegion } from '../../geom/geom-service'
 
 function squareSketch(id = 'sk-1'): Sketch {
   return {
-    id, layerId: 'lay-1',
+    id, layers: [{ id: 'lay-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'lay-1',
     entities: [
       { id: 'e1', construction: false, kind: 'line', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       { id: 'e2', construction: false, kind: 'line', start: { x: 10, y: 0 }, end: { x: 10, y: 10 } },
@@ -37,7 +37,7 @@ function squareSketch(id = 'sk-1'): Sketch {
  *  fallback owns producing one once it closes). */
 function openSketch(id = 'sk-open'): Sketch {
   return {
-    id, layerId: 'lay-1',
+    id, layers: [{ id: 'lay-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'lay-1',
     entities: [
       { id: 'e1', construction: false, kind: 'line', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       { id: 'e2', construction: false, kind: 'line', start: { x: 10, y: 0 }, end: { x: 10, y: 10 } },

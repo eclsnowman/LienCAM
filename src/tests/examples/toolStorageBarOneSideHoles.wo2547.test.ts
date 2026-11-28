@@ -81,9 +81,11 @@ describe('WO-2547: one side makes each storage-bar hole', () => {
     for (const x of [-55, -12, 41]) {
       const moves = drill.toolpathMoves!.filter(m => Math.abs(m.x - x) < 0.001 && Math.abs(m.y) < 0.001)
       const plunges = moves.filter(m => m.type === 'feed' && m.role === 'plunge')
-      expect(plunges.map(m => m.z)).toEqual([-3, -6, -9, -12, -13])
+      // Lock regen 11-13: a G83 peck counts its 3 mm increments from the R plane
+      // (Z1) and each peck clears the chips back to the R plane, not to Z5.
+      expect(plunges.map(m => m.z)).toEqual([-2, -5, -8, -11, -13])
       for (const plunge of plunges.slice(0, -1)) {
-        expect(moves[moves.indexOf(plunge) + 1]).toMatchObject({ type: 'rapid', z: 5 })
+        expect(moves[moves.indexOf(plunge) + 1]).toMatchObject({ type: 'rapid', z: 1 })
       }
     }
   })

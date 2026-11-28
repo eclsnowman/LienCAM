@@ -34,7 +34,7 @@ const heights: HeightParams = {
 const passes: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function holeLoop(id: string, cx: number, cy: number): LoopData {
@@ -91,6 +91,7 @@ function noCanned(base: PostConfig): PostConfig {
 
 afterEach(() => { vi.restoreAllMocks() })
 
+// Owner 2026-11-18: G43 is a tool-length command, not a G4 dwell.
 describe('WO-1516 drill dwell on the canonical toolpath', () => {
   it('a dwell drill stamps dwellMs on each hole-bottom plunge and emits no zero-length duplicate', () => {
     const moves = build(params({ cycleType: 'dwell', dwell: 0.75 }))
@@ -124,7 +125,7 @@ describe('WO-1516 drill dwell on the canonical toolpath', () => {
     const g82 = lines.filter((l) => l.includes('G82'))
     expect(g82).toHaveLength(1)
     expect(g82[0]).toContain('P750')
-    expect(lines.some((l) => l.startsWith('G4'))).toBe(false)
+    expect(lines.some((l) => /^G4(?:\s|$)/.test(l))).toBe(false)
     expect(diagnostics).toHaveLength(0)
   })
 
@@ -170,9 +171,9 @@ describe('WO-1516 drill dwell on the canonical toolpath', () => {
     const zero = params({ cycleType: 'dwell', dwell: 0 })
     const zl = emitProgram(input(makeOp(zero, build(zero))), UCCNC_CONFIG).lines
     expect(zl.find((l) => l.includes('G82'))).toContain('P0')
-    expect(zl.some((l) => l.startsWith('G4'))).toBe(false)
+    expect(zl.some((l) => /^G4(?:\s|$)/.test(l))).toBe(false)
     const simple = params()
     const gl = emitProgram(input(makeOp(simple, build(simple))), GRBL_CONFIG).lines
-    expect(gl.some((l) => l.startsWith('G4'))).toBe(false)
+    expect(gl.some((l) => /^G4(?:\s|$)/.test(l))).toBe(false)
   })
 })

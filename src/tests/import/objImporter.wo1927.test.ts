@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1927: a .obj mesh file imports like an STL. Proves, through the REAL
@@ -50,8 +51,8 @@ const { importGeometryFile } = await import('../../lib/import/importGeometryFile
 const { parseObj, objToBinaryStl } = await import('../../lib/import/objImporter')
 
 const here = dirname(fileURLToPath(import.meta.url))
-const OBJ_TEXT = readFileSync(join(here, '../evidence/WO-1927/box.obj'), 'utf8')
-const STL_BYTES = readFileSync(join(here, '../evidence/WO-1927/box.stl'))
+const OBJ_TEXT = readFileSync(fixturePath(join(here, '../fixtures/WO-1927/box.obj')), 'utf8')
+const STL_BYTES = readFileSync(fixturePath(join(here, '../fixtures/WO-1927/box.stl')))
 
 interface Box3 { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }
 interface MeshSeen { triangles: number; min: Box3['min']; max: Box3['max'] }
@@ -167,12 +168,12 @@ describe('WO-1927: OBJ import through the real dispatch path', () => {
     expect(() => objToBinaryStl('# nothing here\n', 'empty.obj')).toThrow(/empty\.obj.*line 1/)
   })
 
-  it('both file pickers accept .obj', () => {
-    const srcRoot = join(here, '../..')
-    for (const rel of ['components/panels/DesignTree.tsx', 'components/modals/NestModal.tsx']) {
-      const source = readFileSync(join(srcRoot, rel), 'utf8')
-      expect(source).toMatch(/accept="[^"]*\bobj\b[^"]*"/)
-    }
+  it('the New UI part, solid and nest pickers accept .obj', async () => {
+    const { IMPORT_ACCEPT } = await import('../../ui2/setup/importFile')
+    expect(IMPORT_ACCEPT.part.split(',')).toContain('.obj')
+    expect(IMPORT_ACCEPT.solid.split(',')).toContain('.obj')
+    const nest = readFileSync(fixturePath(join(here, '../../ui2/setup/NestCard.tsx')), 'utf8')
+    expect(nest).toContain('.obj')
   })
 
   it('negative control: existing STL and STEP dispatch arms are unchanged', async () => {

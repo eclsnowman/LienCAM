@@ -1,10 +1,12 @@
 /* WO-2448: the Export window - layout only; colours are the existing theme tokens. */
+/* Owner 2026-11-10: sized to its content, never past the window. */
 .export-modal {
-  width: min(34rem, calc(100vw - 2rem));
+  width: max-content;
+  max-width: calc(100vw - 2rem);
 }
 
 .export-modal .modal-body {
-  max-height: min(70vh, 40rem);
+  min-height: 0;
   overflow-y: scroll;
   scrollbar-gutter: stable;
 }

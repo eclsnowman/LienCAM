@@ -164,28 +164,32 @@ describe('WO-1667 MDI rows on the geometry route (G54 Z 110)', () => {
     vi.useRealTimers()
   })
 
-  it("G53 G0 Z0 ends at 'G54 Z -110.00 mm (machine Z 0.00 mm)'", () => {
+  // Sweep 11-18 (Architect): a G53 move is in MACHINE coordinates, so the row
+  // says the machine position first; the work position is in brackets at most.
+  it("G53 G0 Z0: 'one move in machine coordinates, ending at machine Z 0.00 mm (G54 Z -110.00 mm)'", () => {
     expect(sendMdiLine('G53 G0 Z0')).toBe(true)
     const row = mdiRow('G53 G0 Z0')
-    expect(row).toContain('ending at G54 Z -110.00 mm (machine Z 0.00 mm)')
+    expect(row).toContain('one move in machine coordinates, ending at machine Z 0.00 mm (G54 Z -110.00 mm)')
+    expect(row).not.toContain('in G54')
     expect(row).not.toContain('in work coordinates')
   })
 
-  it("G28 Z18 ends at 'G54 Z -110.00 mm (machine Z 0.00 mm)' - the row that hid the bottom of travel", () => {
+  it("G28 Z18 ends at 'machine Z 0.00 mm (G54 Z -110.00 mm)' - the row that hid the bottom of travel", () => {
     expect(sendMdiLine('G28 Z18')).toBe(true)
-    expect(mdiRow('G28 Z18')).toContain('ending at G54 Z -110.00 mm (machine Z 0.00 mm)')
+    expect(mdiRow('G28 Z18')).toContain('ending at machine Z 0.00 mm (G54 Z -110.00 mm)')
   })
 
-  it('G30 ends at reference point 1 in both frames', () => {
+  it('G30 ends at reference point 1 in both frames, machine first', () => {
     expect(sendMdiLine('G30')).toBe(true)
-    expect(mdiRow('G30')).toMatch(/ending at G54 (X -?[\d.]+ mm )?(Y -?[\d.]+ mm )?Z -110\.00 mm \(machine (X 0\.00 mm )?(Y 0\.00 mm )?Z 0\.00 mm\)/)
+    expect(mdiRow('G30')).toMatch(/ending at machine (X 0\.00 mm )?(Y 0\.00 mm )?Z 0\.00 mm \(G54 (X -?[\d.]+ mm )?(Y -?[\d.]+ mm )?Z -110\.00 mm\)/)
   })
 
-  it('an ordinary G1 feed move names its WCS and leaves the machine value out', () => {
+  // Sweep 11-18 (Architect): one format for every move - a G1 row carries the
+  // machine value in brackets exactly as every G0 row does.
+  it('an ordinary G1 feed move names its WCS and the machine value, like G0', () => {
     expect(sendMdiLine('G1 Z-100 F500')).toBe(true)
     const row = mdiRow('G1 Z-100 F500')
-    expect(row).toContain('ending at G54 Z -100.00 mm,')
-    expect(row).not.toContain('(machine')
+    expect(row).toContain('one move in G54, ending at G54 Z -100.00 mm (machine Z 10.00 mm),')
   })
 })
 

@@ -17,6 +17,7 @@ function makeEvents(): ControllerEvents & {
   onParserState: Spy
   onOffset: Spy
   onAccessories: Spy
+  onConsole: Spy
   onAlarm: Spy
   onJobEvent: Spy
 } {
@@ -194,6 +195,16 @@ describe('SimulatedController MDI interpreter (WO-434)', () => {
     expect(ctrl.sendCommand('G21 G90 G53 G0 X99999 Y0 Z0')).toBe(false)
     await vi.advanceTimersByTimeAsync(500)
     expect(ctrl.status().machinePos).toEqual(before)
+  })
+
+  it('a refused move past the travel says which axis and which limit on the console', async () => {
+    const { ctrl, events } = await connected()
+    expect(ctrl.sendCommand('G21 G90 G53 G0 X99999 Y0 Z0')).toBe(false)
+    const said = events.onConsole.mock.calls.map((c) => c[0] as { text: string; severity: string })
+    expect(said).toContainEqual(expect.objectContaining({
+      severity: 'error',
+      text: expect.stringMatching(/X would go to 99999 mm.*maximum travel limit of 300 mm/),
+    }))
   })
 
   it('a bare G0 (no G53) moves in the active WCS frame', async () => {

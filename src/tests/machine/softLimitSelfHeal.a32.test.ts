@@ -11,7 +11,7 @@ import path from 'node:path'
 // Same fake-board harness as softLimitRecovery.wo932, against the real sources.
 const CSC = path.join(process.env.WINDIR ?? 'C:\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = 'pendant/uccnc-bridge'
-const FAKE = 'src/tests/evidence/WO-1326'
+const FAKE = 'src/tests/fixtures/WO-1326'
 
 function runSection(section: string): string {
   const root = mkdtempSync(path.join(tmpdir(), 'liencam-a32heal-'))
@@ -37,13 +37,17 @@ describe.skipIf(!existsSync(CSC))('soft-limit trip heals itself (operator ruling
   beforeAll(() => { out = runSection('selfheal') }, 180_000)
   const line = (name: string) => out.split(/\r?\n/).find((l) => l.slice(6).startsWith(`selfheal/${name}`)) ?? `MISSING selfheal/${name}`
 
-  it('Stop/Reset reopens the controller, clears the latch on that proof, unhomes, and the next jog moves', () => {
+  // f2acd08386 (Owner 2026-11-20): the harness restores proved position/homing, and requires Home All
+  // only when restoring position failed. Follow those receipts, not retired labels.
+  it('Stop/Reset reopens the controller, clears the latch, keeps proved position and homing, and the next jog moves', () => {
     for (const name of [
       'the trip latches',
       'Stop/Reset REOPENS THE CONTROLLER (Close, ListDevices, Open)',
       'the latch clears on the proved reopen',
-      'the operator is told it was cleared and to Home All',
-      'every axis is unhomed by the reopen',
+      'the operator is told it was cleared and to jog off the limit',
+      'THE POSITION IS KEPT across the reopen',
+      'the homed axes stay homed - no Home All',
+      'no Home All advice',
       'no TRY ONE SHORT JOG advice',
       'THE NEXT JOG MOVES',
     ]) expect(line(name)).toMatch(/^PASS/)

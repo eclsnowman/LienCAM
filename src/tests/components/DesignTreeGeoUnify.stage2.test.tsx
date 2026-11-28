@@ -25,22 +25,24 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { browserFrame } = await import('../../ui2/browser/frameState')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 afterEach(cleanup)
 
 const st = () => useCamStore.getState()
 
-// Minimal stub: DesignTree's drag handlers key off refs set in onDragStart,
-// never off dataTransfer payload contents — only the effectAllowed/dropEffect
-// setter calls need to not throw.
+// New UI drag/drop carries the row id in DataTransfer; preserve it across events.
 function dataTransferStub() {
-  return { effectAllowed: '', dropEffect: '', setData: () => undefined, getData: () => '' }
+  const data = new Map<string, string>()
+  return { effectAllowed: '', dropEffect: '', get types() { return [...data.keys()] }, setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? '' }
 }
 
 beforeEach(() => {
   act(() => {
+    browserFrame.reset()
     useCamStore.getState().newProject()
     useCamStore.setState({ activeModal: null })
     useUiPrefs.setState({
@@ -62,21 +64,21 @@ describe('GEO-UNIFY Stage 2: dragging a placeholder row into a folder', () => {
     })
     const { container } = render(<DesignTree />)
 
-    const placeholderRow = screen.getByTestId('model-item-row-item-a')
-    const folderRow = container.querySelector('.tree-folder-row') as HTMLElement
+    const placeholderRow = screen.getByTestId('browser-row-model-item:item-a')
+    const folderRow = container.querySelector('[data-testid^="browser-row-folder:"]') as HTMLElement
     expect(folderRow).toBeTruthy()
 
-    fireEvent.dragStart(placeholderRow, { dataTransfer: dataTransferStub() })
-    fireEvent.dragOver(folderRow, { dataTransfer: dataTransferStub() })
-    fireEvent.drop(folderRow, { dataTransfer: dataTransferStub() })
+    const dataTransfer = dataTransferStub()
+    fireEvent.dragStart(placeholderRow, { dataTransfer })
+    fireEvent.dragOver(folderRow, { dataTransfer })
+    fireEvent.drop(folderRow, { dataTransfer })
 
     expect(st().project.modelItems?.find((m) => m.id === 'item-a')?.folderId).toBe(folderId)
 
     // Re-render: the placeholder now lives inside the folder's own contents,
     // not at the tree root (the folder's collapse state defaults expanded).
-    const rerendered = render(<DesignTree />).container
-    const folderBlock = rerendered.querySelector('.tree-folder-block') as HTMLElement
-    expect(folderBlock.querySelector('[data-testid="model-item-row-item-a"]')).toBeTruthy()
+    const folderBlock = container.querySelector('[data-testid^="browser-node-folder:"]')!
+    expect(folderBlock.querySelector('[data-testid="browser-row-model-item:item-a"]')).toBeTruthy()
   })
 
   it('is a no-op (no history) when the folder is unchanged (mirrors setGeometryFolderId)', () => {
@@ -87,12 +89,13 @@ describe('GEO-UNIFY Stage 2: dragging a placeholder row into a folder', () => {
     })
     const before = st().projectHistory.length
     render(<DesignTree />)
-    const placeholderRow = screen.getByTestId('model-item-row-item-a')
+    const placeholderRow = screen.getByTestId('browser-row-model-item:item-a')
 
-    fireEvent.dragStart(placeholderRow, { dataTransfer: dataTransferStub() })
+    const dataTransfer = dataTransferStub()
+    fireEvent.dragStart(placeholderRow, { dataTransfer })
     // Drop back to the root drop zone — item is already at the root (undefined).
-    const rootZone = document.querySelector('.tree-folder-root-zone') as HTMLElement
-    fireEvent.drop(rootZone, { dataTransfer: dataTransferStub() })
+    const rootZone = screen.getByTestId('browser-drop-parts') as HTMLElement
+    fireEvent.drop(rootZone, { dataTransfer })
 
     expect(st().projectHistory.length).toBe(before)
   })
@@ -109,11 +112,12 @@ describe('GEO-UNIFY Stage 2: dragging a placeholder row into a folder', () => {
       }))
     })
     render(<DesignTree />)
-    const placeholderRow = screen.getByTestId('model-item-row-item-a')
+    const placeholderRow = screen.getByTestId('browser-row-model-item:item-a')
 
-    fireEvent.dragStart(placeholderRow, { dataTransfer: dataTransferStub() })
-    const rootZone = document.querySelector('.tree-folder-root-zone') as HTMLElement
-    fireEvent.drop(rootZone, { dataTransfer: dataTransferStub() })
+    const dataTransfer = dataTransferStub()
+    fireEvent.dragStart(placeholderRow, { dataTransfer })
+    const rootZone = screen.getByTestId('browser-drop-parts') as HTMLElement
+    fireEvent.drop(rootZone, { dataTransfer })
 
     expect(st().project.modelItems?.find((m) => m.id === 'item-a')?.folderId).toBeNull()
   })
@@ -189,11 +193,9 @@ describe('GEO-UNIFY Stage 2: folder delete re-parents an empty placeholder to ro
         project: { ...s.project, modelItems: [{ id: 'item-a', name: 'Item A', folderId }] },
       }))
     })
-    render(<DesignTree />)
-
-    const delBtn = Array.from(document.querySelectorAll('button'))
-      .find((b) => b.getAttribute('data-tooltip') === 'Delete folder (and its contents)')!
-    fireEvent.click(delBtn)
+    render(<><DesignTree /><ContextMenuHost /></>)
+    fireEvent.contextMenu(screen.getByTestId(`browser-row-folder:${folderId}`))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
 
     // The item survives (empty models are never deleted by a folder cascade)
     // and is re-parented to the root, not left pointing at a vanished folder.

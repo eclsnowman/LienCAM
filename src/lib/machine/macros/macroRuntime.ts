@@ -1,3 +1,4 @@
+import { machineControllerDefinition } from '../../../types'
 // WO-1680: RUNNING A USER MACRO.
 //
 // The machine definition carries the user's macros (`MachineConfig.macros`);
@@ -512,7 +513,7 @@ function goToLegs(target: unknown, options: unknown, line = 0): GoToLeg[] {
 /** The word that switches the definition's output `name` on or off. */
 function outputLine(name: unknown, on: unknown, line: number): string {
   const wanted = macroValueText(name ?? '').trim().toLowerCase()
-  const outputs = activeMachine().controllerDefinition?.outputs ?? []
+  const outputs = machineControllerDefinition(activeMachine())?.outputs ?? []
   const output = outputs.find((candidate) => candidate.name.trim().toLowerCase() === wanted)
   if (!output) {
     const names = outputs.map((candidate) => `"${candidate.name}"`).join(', ')

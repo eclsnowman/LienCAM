@@ -1,22 +1,14 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2754: adapt the preserved passive production trace. Only the new policy
 // changes in memory; original diagnosis receipts and project stay untouched.
 import { createHash } from 'node:crypto'
-import { execFileSync, fork, type ChildProcess } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { fork, type ChildProcess } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { typedMock } from '../support/typedMock'
-import { postProject } from '../../lib/post/postProject'
-import { UCCNC_CONFIG } from '../../lib/post/dialects/uccnc'
-import { parseGcode } from '../../lib/gcode/parse'
-import { toWork } from '../../lib/post/coords'
 
 const source = resolve('examples/01-fixture-plate/fixture-plate.camproject')
-// WO-2784: the original pin 3e87c9f1caac03bb9b07c7b3f4b10e1602fcbec0a37eeaaf7928e3935e568036
-// was the CRLF rendering of committed blob c738102770 (WO-2515); an LF
-// checkout (Linux, no autocrlf) holds the same content as a1b089fc. Hash the
-// LF-normalized text so the pin names the committed content on every host.
-const expectedSourceSha256 = 'a1b089fcf7ca1f580784da20dd8b68ce3cbe7c97b2d1b4256e9648dbea31350c'
 const bytes = new Map<string, ArrayBuffer>()
 
 vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache')>({
@@ -62,7 +54,7 @@ class ProductionWorker {
   readonly closed: Promise<void>
   constructor() {
     this.child = fork(resolve('node_modules/vite-node/vite-node.mjs'),
-      [resolve('src/tests/evidence/WO-2754/production-worker-child.ts')], {
+      [resolve('src/tests/fixtures/WO-2754/production-worker-child.ts')], {
         cwd: process.cwd(), execArgv: [], serialization: 'advanced',
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       })
@@ -121,170 +113,8 @@ afterEach(async () => {
   finally { clearTimeout(force) }
 })
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
-const shaFile = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 const sourceSha256 = (text: string) => sha256(text.replace(/\r\n/g, '\n'))
-type Move = { type: string; role?: string; x: number; y: number; z: number; feed?: number }
 
-function summarize(moves: Move[], stockTop: number, facedTop: number) {
-  const starts = moves.flatMap((m, i) =>
-    m.type === 'rapid' && moves[i + 1]?.type === 'rapid' && moves[i + 2]?.type === 'rapid'
-      && moves[i + 3]?.role === 'ramp' ? [i] : [])
-  const surfaceTime = (surface: number) => {
-    let minutes = 0
-    for (let j = 1; j < moves.length; j++) {
-      const a = moves[j - 1], b = moves[j]
-      if (b.role !== 'ramp' || !b.feed) continue
-      const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
-      const fraction = a.z > surface && b.z > surface ? 1
-        : a.z <= surface && b.z <= surface ? 0
-        : a.z > b.z ? (a.z - surface) / (a.z - b.z)
-        : (b.z - surface) / (b.z - a.z)
-      minutes += fraction * d / b.feed
-    }
-    return minutes
-  }
-  return {
-    count: moves.length,
-    sha256: sha256(JSON.stringify(moves)),
-    loopEntries: starts.length,
-    entryTriples: starts.map(i => moves.slice(i, i + 3).map(m => m.z)),
-    rampMoves: moves.filter(m => m.role === 'ramp').length,
-    firstHole: starts[1] !== undefined ? moves.slice(starts[1], starts[1] + 12) : [],
-    cutZ: [...new Set(moves.filter(m => m.role === 'cut').map(m => m.z))].sort((a, b) => a - b),
-    rampMinutes: surfaceTime(-Infinity),
-    aboveStockRampMinutes: surfaceTime(stockTop),
-    aboveFacedRampMinutes: surfaceTime(facedTop),
-  }
-}
-
-describe('WO-2754 unchanged Fixture Plate through production', () => {
-  // WO-2784: WO-2754 made this a coordinator-granted, on-demand receipt run
-  // (explicit create-only WO2754_PRODUCTION_OUT, commit e8b6653176). Without
-  // that destination it cannot run, so it is skipped in ordinary suite runs.
-  it.skipIf(!process.env.WO2754_PRODUCTION_OUT)('generates all 15 clear-space entries and exits while retaining the saved heights', { timeout: 120_000 }, async () => {
-    const configuredOutput = process.env.WO2754_PRODUCTION_OUT
-    if (!configuredOutput) throw new Error('Set WO2754_PRODUCTION_OUT to a fresh coordinator-approved receipt destination.')
-    const output = resolve(configuredOutput)
-    if (existsSync(output)) throw new Error(`Preserving existing receipt; choose a fresh WO2754_PRODUCTION_OUT: ${output}`)
-    const originalText = readFileSync(source, 'utf8')
-    const originalHash = sourceSha256(originalText)
-    expect(originalHash).toBe(expectedSourceSha256)
-    const original = JSON.parse(originalText)
-    const cached = original.setups[0].operations[4]
-    expect(cached.name).toBe('Chamfer 5')
-    mem.clear(); bytes.clear(); dispatched.length = 0; completed.length = 0; resetDocumentHolder()
-    setDocumentStorage(new InMemoryDocumentStorage())
-    useCamStore.getState().newProject()
-    await useCamStore.getState().loadProjectFromFile(originalText)
-    // A headless file open has no mounted viewport. Publish only the stock
-    // bounds hook for compute, after the production open has completed.
-    host.window!.__cncViewport = {
-      getStockBounds: (stockId?: string) => {
-        const project = useCamStore.getState().project
-        const activeSetup = project.setups[0]
-        return smartHeightStockBounds(project, stockId ?? setupProvenStockId(activeSetup, project)!)
-      },
-    }
-    const setup = useCamStore.getState().project.setups[0]
-    const op = setup.operations.find((item: { name: string }) => item.name === 'Chamfer 5')!
-    useCamStore.getState().updateOperation(setup.id, op.id, { params: { ...op.params, entryPolicy: 'clear_space' } })
-    await useCamStore.getState().computeOperationToolpath(setup.id, op.id)
-    const result = useCamStore.getState().project.setups[0].operations.find(item => item.id === op.id)!
-    const chamferRequests = dispatched.filter(message => message.type === 'COMPUTE_CHAMFER' && message.payload && (message.payload as { opId?: string }).opId === op.id)
-    const chamferCompletions = completed.filter(message => message.type === 'TOOLPATH_COMPLETE' && message.opId === op.id)
-    const afterHash = sourceSha256(readFileSync(source, 'utf8'))
-    expect(afterHash).toBe(originalHash)
-    const cachedMoves = cached.toolpathMoves as Move[]
-    const emittedMoves = (result.toolpathMoves ?? []) as Move[]
-    const sourceFiles = [
-      'src/store/index.ts', 'src/store/toolReachInputs.ts', 'src/lib/cam/types.ts', 'src/lib/cam/generationFingerprint.ts',
-      'src/lib/cam/smartHeights/chamfer.ts',
-      'src/lib/cam/chamfer2d.ts', 'src/lib/cam/moves/index.ts',
-      'src/lib/cam/toolpathWorker.ts', 'src/lib/cam/holderClearance.ts', 'src/lib/cam/holderClearanceGate.ts',
-      'src/tests/store/chamferClearSpaceEntry.wo2754.production.test.ts',
-    ]
-    const current = useCamStore.getState()
-    const posted = result.status === 'ready' ? postProject({ ...current.project, toolLibrary: current.toolLibrary }, current.project.setups, UCCNC_CONFIG, {
-      mode: 'combined', pauseBetweenSetups: false, baseName: 'WO-2754', ext: 'nc', selectedOpIds: { [setup.id]: [op.id] },
-      modelRefsVerifiedSinceLoad: current.modelRefsVerifiedSinceLoad,
-    }) : null
-    const postedProgram = posted?.combined ? parseGcode(posted.combined.gcode) : null
-    const entries = emittedMoves.flatMap((m, i) => m.role === 'lead_in' ? [{ approach: emittedMoves.slice(i - 4, i), lead: m, firstCut: emittedMoves[i + 1] }] : [])
-    const exits = emittedMoves.flatMap((m, i) => m.role === 'lead_out' ? [{ lastCut: emittedMoves[i - 1], lead: m, retract: emittedMoves.slice(i + 1, i + 3) }] : [])
-    const record = {
-      source,
-      sourceSha256Before: originalHash,
-      sourceSha256After: afterHash,
-      gitHead: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-      sourceHashes: Object.fromEntries(sourceFiles.map(path => [path, shaFile(path)])),
-      projectId: original.id, setupId: setup.id, operationId: op.id,
-      loadedStatus: op.status, emittedStatus: result.status, errorMessage: result.errorMessage ?? null,
-      clearSpaceObservation: { available: false, reason: 'Real off-thread production worker; parent-only optional stage observer is not installed.' },
-      workerDispatchCount: chamferRequests.length,
-      workerCompletionCount: chamferCompletions.length,
-      actualWorkerRequest: chamferRequests[0] ?? null,
-      completionMoveSha256: chamferCompletions[0]?.moves ? sha256(JSON.stringify(chamferCompletions[0].moves)) : null,
-      cachedResolvedHeights: cached.resolvedHeights?.wcs,
-      emittedResolvedHeights: result.resolvedHeights?.wcs,
-      cached: summarize(cachedMoves, 0, -.5),
-      emitted: summarize(emittedMoves, 0, -.5),
-      estimatedCutTimeMs: result.estimatedCutTimeMs ?? null,
-      computeTimeMs: result.computeTimeMs ?? null,
-      entries, exits, posted, postedProgram,
-      actualWorkerCompletion: chamferCompletions[0] ?? null,
-      notices: current.consoleEvents.map(e => e.message),
-      priorStockSha256: sha256(JSON.stringify((chamferRequests[0]?.payload as { remainingStock?: unknown } | undefined)?.remainingStock ?? null)),
-      cachedMoves,
-      emittedMoves,
-    }
-    // Exclusive creation also protects a receipt created after the admission check.
-    writeFileSync(output, JSON.stringify(record, null, 2), { flag: 'wx' })
-    expect(chamferRequests).toHaveLength(1)
-    expect(chamferCompletions).toHaveLength(1)
-    expect(chamferCompletions[0].moves).toEqual(emittedMoves)
-    expect(result.status, result.errorMessage).toBe('ready')
-    expect(emittedMoves.length).toBeGreaterThan(0)
-    expect(entries).toHaveLength(15)
-    expect(exits).toHaveLength(15)
-    expect(emittedMoves.filter(m => m.role === 'ramp')).toHaveLength(0)
-    expect(result.resolvedHeights?.wcs).toEqual(cached.resolvedHeights?.wcs)
-    expect(posted?.ok, JSON.stringify(posted?.diagnostics)).toBe(true)
-    for (const move of emittedMoves.filter(m => m.role === 'lead_in' || m.role === 'lead_out' || m.role === 'plunge')) {
-      const point = toWork(move, setup.wcs)
-      expect(postedProgram?.segments.some(s => s.kind === 'feed' && s.feed === move.feed &&
-        Math.abs(s.to.x - point.x) <= 0.002 && Math.abs(s.to.y - point.y) <= 0.002 && Math.abs(s.to.z - point.z) <= 0.002)).toBe(true)
-    }
-    const request = chamferRequests[0].payload as import('../../lib/cam/types').ChamferWorkerPayload
-    expect(request.params.entryPolicy).toBe('clear_space')
-    expect(request.entryEvidence!.stockSource).toBe('prior-result-envelope')
-    expect(request.entryEvidence!.workholding.complete).toBe(true)
-    expect(request.loops.filter(l => l.type === 'hole')).toHaveLength(14)
-    // Actual store dispatch carries original ready predecessor moves/tool data,
-    // not the center-sampled top array relabeled as a clearance certificate.
-    expect(request.clearSpacePredecessors).toHaveLength(3)
-    expect(request.clearSpacePredecessors!.map(p => p.tool.type)).toEqual(['flat_end_mill', 'drill', 'flat_end_mill'])
-    for (const predecessor of request.clearSpacePredecessors!) {
-      expect(setup.operations.some(op => op.toolId === predecessor.tool.id &&
-        JSON.stringify(op.toolpathMoves) === JSON.stringify(predecessor.moves))).toBe(true)
-      expect(predecessor.moves.every(m => ['rapid', 'feed'].includes(m.type))).toBe(true)
-    }
-    expect(request.clearSpacePredecessors!.some(p => p.tool.type === 'thread_mill')).toBe(false)
-    expect((result as typeof result & { dependsOnPredecessors?: boolean }).dependsOnPredecessors).toBe(true)
-    for (const e of entries) {
-      expect(e.lead.z).toBe(-0.8)
-      expect(e.lead.feed).toBe(400)
-      expect(e.approach.map(m => m.z)).toEqual([15, 5, 4.5, -0.8])
-      expect(e.approach[3].feed).toBe(150)
-      expect(Math.hypot(e.lead.x - e.approach[3].x, e.lead.y - e.approach[3].y)).toBeGreaterThan(0)
-    }
-    for (const e of exits) {
-      expect(e.lastCut.role).toBe('cut')
-      expect(e.lastCut.z).toBe(e.lead.z)
-      expect(e.retract.map(m => m.z)).toEqual([5, 15])
-      expect(e.retract.every(m => m.x === e.lead.x && m.y === e.lead.y)).toBe(true)
-    }
-  })
-})
 
 
 // Resolver boundary controls share this order's production test lane. These are
@@ -371,7 +201,7 @@ describe('WO-2754 absent replay predecessor dependency', () => {
     // transport controls prove the file is unchanged by the run rather than
     // pinning one regeneration; the on-demand receipt run above keeps the
     // WO-2515 pin its receipts describe.
-    const originalText = readFileSync(source, 'utf8')
+    const originalText = readFileSync(fixturePath(source), 'utf8')
     const originalSha256 = sourceSha256(originalText)
     const fixture = JSON.parse(originalText)
     const savedSetup = fixture.setups[0]
@@ -478,7 +308,7 @@ describe('WO-2754 absent replay predecessor dependency', () => {
       } finally {
         host.Worker = realWorker
         host.window!.__cncViewport = oldViewport
-        expect(sourceSha256(readFileSync(source, 'utf8'))).toBe(originalSha256)
+        expect(sourceSha256(readFileSync(fixturePath(source), 'utf8'))).toBe(originalSha256)
       }
     }
   })

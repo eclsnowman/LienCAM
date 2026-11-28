@@ -1,0 +1,132 @@
+/* Owner 2026-11-10 F28: the Post content moves as one unit into the kit window. */
+.ui2-post-card-slot { height: 100%; min-height: 0; display: flex; }
+.ui2-post-card-slot .post-card { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.ui2-post-card-slot .post-gcode-section > summary { list-style: none; display: flex; align-items: center; gap: var(--sp2); cursor: pointer; min-height: var(--min-hit); padding: var(--sp2) var(--sp3); color: var(--tx2); font-weight: 600; }
+/* M3 B7: in the narrow card a long G-code line (a comment) wraps instead of running out of view */
+/* The safe Z notice keeps its place above the settings. */
+.ui2-post-card-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ui2-post-card-wrap > .ui2-post-card-slot { flex: 1; min-height: 0; height: auto; }
+.ui2-post-card-wrap > .ui2-safe-z { margin: var(--sp3); }
+/* icon audit: the G-code fold draws the kit chevron, like every other disclosure (no text triangle) */
+.ui2-post-card-slot .post-gcode-section > summary::-webkit-details-marker { display: none; }
+.ui2-post-card-slot .post-gcode-section > summary .post-gcode-chevron { position: relative; display: inline-block; width: var(--sp6); height: var(--sp6); flex: none; transition: transform .12s; }
+.ui2-post-card-slot .post-gcode-section > summary .post-gcode-chevron::before { content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-right: 1.5px solid var(--tx2); border-bottom: 1.5px solid var(--tx2); transform: translate(-50%, -50%) rotate(-45deg); }
+.ui2-post-card-slot .post-gcode-section[open] > summary .post-gcode-chevron { transform: rotate(90deg); }
+/* WO-3391 (W3-4): the Post card is kit parts (Section, PropRow, Segmented, Toggle, NumberField, Notes,
+   Button). These rules only lay them out in the narrow card; every look is the kit's. */
+.ui2-post-kit { gap: 0; }
+.ui2-post-kit > .kit-toggle, .ui2-post-kit .kit-section > .kit-toggle { padding-inline: var(--sp3); }
+.ui2-post-inline { display: flex; align-items: center; gap: var(--sp2); min-width: 0; }
+.ui2-post-inline > .kit-field { flex: 1 1 auto; min-width: 0; }
+.ui2-post-inline > :not(.kit-field) { flex: none; }
+.ui2-post-lines { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp1); min-width: 0; }
+.ui2-post-hint { margin: 0; padding-inline: var(--sp3); color: var(--tx2); font: 400 var(--f-body); overflow-wrap: anywhere; }
+.ui2-post-lines > .ui2-post-hint { padding-inline: 0; }
+.ui2-post-value, .ui2-post-code, .ui2-post-unit { color: var(--tx); font: 400 var(--f-body); }
+.ui2-post-code { font-family: var(--mono); color: var(--tx2); }
+.ui2-post-context { display: flex; flex-direction: column; gap: var(--sp1); }
+.ui2-post-filename { display: contents; }
+.ui2-post-filenames { display: flex; flex-direction: column; gap: var(--sp1); }
+/* a stacked row's Segmented takes the card's width; each half takes its text's width and shares the rest */
+.ui2-post-kit .kit-segmented { min-width: 0; max-width: 100%; }
+.ui2-post-kit .kit-segments { flex-wrap: nowrap; }
+.ui2-post-kit .kit-segment { white-space: nowrap; }
+/* All operations: a mixed scope draws the dash in the kit box */
+.ui2-post-scope-all { display: block; padding-inline: var(--sp3); }
+.ui2-post-scope-all[data-state="mixed"] .kit-box { background: var(--acc); border-color: var(--acc); }
+.ui2-post-scope-all[data-state="mixed"] .kit-box::after { content: ""; position: absolute; left: 25%; right: 25%; top: calc(50% - 1px); height: 2px; background: var(--acc-ink); }
+.ui2-post-scope-all .kit-box { position: relative; }
+/* Reference footer: post definitions left, output actions right. */
+.ui2-post-footer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp2); padding: var(--sp2) var(--sp3); border-top: 1px solid var(--b1); }
+.ui2-post-footer-left, .ui2-post-footer-right { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp2); }
+.ui2-post-footer-right { margin-left: auto; }
+/* the context help sits right after its toggle (proximity rule), never pushed to the far edge */
+.ui2-post-context .ui2-post-inline > .kit-field { flex: none; }
+/* WO-3391: the scope list. A setup row is the kit chevron, the setup's box and its work offset; its
+   operations are kit boxes one step in. A setup that clashes says so under its row. */
+.ui2-post-scope { display: flex; flex-direction: column; gap: var(--sp1); padding-inline: var(--sp3); margin-bottom: var(--sp3); }
+.ui2-post-scope-row { display: flex; align-items: center; gap: var(--sp2); min-width: 0; }
+.ui2-post-scope-row > .kit-toggle { flex: none; min-width: 0; }
+.ui2-post-scope-ops { display: flex; flex-direction: column; gap: var(--sp1); padding-left: calc(var(--sp6) + var(--sp2)); }
+.ui2-post-scope-setup[data-conflict] .kit-toggle-text { color: var(--tx2); }
+/* WO-3391 slice 4: the G-code fold and its window. The program text is the session's own; only the
+   chrome is the kit's (small buttons, the kit Select, a diagnostics list with a tone mark per line). */
+.ui2-post-gcode { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp2) var(--sp3); min-width: 0; }
+.ui2-post-gcode-head, .ui2-post-gcode-edits { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp2); min-width: 0; }
+.ui2-post-gcode-head > .ui2-post-hint { padding-inline: 0; margin-right: auto; }
+.ui2-post-gcode-edits > .ui2-post-hint { padding-inline: 0; flex: 1 1 100%; }
+.ui2-post-gcode-caption { color: var(--tx2); font: 600 var(--f-body); margin-right: auto; }
+.ui2-post-gcode-text { margin: 0; max-height: 18rem; overflow: auto; padding: var(--sp2); border: 1px solid var(--b1); border-radius: var(--r-sm); background: var(--panel); color: var(--tx); font: 400 var(--f-body); font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui2-post-gcode-empty { font-family: var(--sans); color: var(--tx2); }
+.ui2-post-diags { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp1); }
+.ui2-post-diags > li { display: flex; gap: var(--sp2); align-items: baseline; color: var(--tx); font: 400 var(--f-body); overflow-wrap: anywhere; }
+.ui2-post-diags > li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tx3); transform: translateY(-1px); }
+.ui2-post-diags > li[data-level="ok"]::before { background: var(--ok); }
+.ui2-post-diags > li[data-level="warning"]::before { background: var(--warn); }
+.ui2-post-diags > li[data-level="error"]::before { background: var(--err); }
+.ui2-post-gcode-goto { flex-wrap: nowrap; }
+.ui2-post-gcode-goto > .kit-field { width: 8rem; flex: none; }
+.ui2-post-gcode-lines { height: 100%; overflow: auto; font-family: var(--mono); color: var(--tx); }
+.ui2-post-gcode-line { display: flex; gap: var(--sp3); padding-inline: var(--sp2); }
+.ui2-post-gcode-line[data-lit] { background: var(--acc-soft); }
+.ui2-post-gcode-lineno { flex: none; min-width: 4em; text-align: right; color: var(--tx3); user-select: none; }
+.ui2-post-gcode-linetext { white-space: pre; }
+
+/* Owner 2026-11-10: restore the modal's left-to-right settings/output arrangement.
+   Each pane scrolls independently; the unchanged footer always stays in view. */
+[data-testid="post-window"] > .kit-card > .kit-card-body,
+[data-testid="post-window"] .kit-window-page { overflow: hidden; }
+[data-testid="post-window"] .kit-window-page { display: flex; flex-direction: column; padding: 0; }
+[data-testid="post-window"] .ui2-post-card-wrap { height: auto; }
+/* Owner 2026-11-10, round 5: settings determine the natural size; the program
+   fills that height without contributing its entire text to the window size. */
+[data-testid="post-window"] > .kit-card,
+[data-testid="post-window"] .kit-card-body,
+[data-testid="post-window"] .kit-window-split,
+[data-testid="post-window"] .kit-window-page,
+[data-testid="post-window"] .ui2-post-card-wrap,
+[data-testid="post-window"] .ui2-post-card-slot,
+[data-testid="post-window"] .post-card { flex: 1 1 auto; }
+.ui2-post-content-layout { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, calc(48ch + 8 * var(--sp3))); flex: 1 1 auto; min-height: 0; font-family: var(--mono); font-size: var(--f-body); }
+.ui2-post-content-scroll { min-width: 0; min-height: 0; overflow: auto; padding: var(--sp3); }
+.ui2-post-content-scroll { font-family: var(--sans); }
+/* Owner 2026-11-10: compact kit rows, with short fields sharing the wider settings pane. */
+.ui2-post-settings { border-right: 1px solid var(--b1); --h-row: var(--h-small); --h-ctl: var(--h-small); max-width: calc(640px + 2 * var(--sp3)); }
+.ui2-post-settings > * { margin-bottom: var(--sp1); }
+.ui2-post-settings .kit-section-body { padding: var(--sp2) var(--sp3) var(--sp3); }
+.ui2-post-settings > .kit-section { max-width: 640px; }
+.ui2-post-settings .kit-proprow { max-width: 616px; column-gap: var(--sp2); }
+.ui2-post-settings .kit-proprow:not([data-stacked]),
+.ui2-post-settings [data-testid="post-output-row"] { grid-template-columns: 152px minmax(0, 1fr); }
+.ui2-post-settings .kit-select, .ui2-post-settings .kit-text { width: 300px; max-width: 100%; flex: 0 1 300px; }
+.ui2-post-settings .kit-number { width: 108px; max-width: 108px; flex: 0 1 108px; }
+/* in a column of lines the flex basis would be the field's height: keep the control height */
+.ui2-post-settings .ui2-post-lines > .kit-number { flex: none; }
+.ui2-post-settings .ui2-post-inline > .kit-toggle { flex: none; }
+.ui2-post-settings .kit-section-header { min-height: calc(var(--h-row) + var(--sp2)); }
+.ui2-post-settings .kit-section-body > * + * { margin-top: var(--sp2); }
+.ui2-post-field-pair { display: grid; width: 564px; max-width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 276px), 276px)); gap: var(--sp2) var(--sp5); }
+.ui2-post-outputs { display: flex; flex-direction: column; gap: var(--sp3); contain: size; min-height: 240px; }
+.ui2-post-outputs > .post-gcode-section { flex: 1; min-height: 0; overflow: auto; }
+/* Owner 2026-11-10: the program fills the output pane, with diagnostics below it. */
+.ui2-post-outputs > .post-gcode-section[open],
+.ui2-post-outputs > .post-gcode-section[open]::details-content { display: flex; flex-direction: column; }
+.ui2-post-outputs > .post-gcode-section[open]::details-content { flex: 1; min-height: 0; }
+.ui2-post-outputs .ui2-post-gcode { flex: 1; min-height: 0; }
+.ui2-post-outputs .ui2-post-gcode > * { flex-shrink: 0; }
+.ui2-post-outputs .ui2-post-gcode-text,
+.ui2-post-outputs .ui2-post-gcode-editor { flex: 1 1 0; min-height: 96px; max-height: none; }
+[data-testid="post-window"] { width: max-content; height: auto; max-width: calc(100% - 32px); max-height: calc(100% - 32px); transform: none; }
+.ui2-post-tabs { display: flex; flex: none; border-bottom: 1px solid var(--b1); padding-inline: var(--sp3); }
+.ui2-post-tabs > button { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--tx2); padding: var(--sp3); font: inherit; cursor: pointer; }
+.ui2-post-tabs > button[aria-selected="true"] { color: var(--acc-ink); border-bottom-color: var(--acc); }
+.ui2-post-content-layout[data-tab="preview"], .ui2-post-content-layout[data-tab="about"] { grid-template-columns: minmax(0, 1fr); }
+.ui2-post-content-layout > [hidden] { display: none; }
+.ui2-post-kit > .ui2-post-filenames { flex: none; max-height: 20vh; overflow: auto; padding-block: var(--sp2); border-top: 1px solid var(--b1); }
+.ui2-post-footer { flex: none; }
+
+/* The filename spans both panes, as in the reference, without the card's field-row cap. */
+.ui2-post-filenames > .kit-proprow { max-width: none; grid-template-columns: max-content minmax(0, 1fr); padding-inline: var(--sp3); }
+.ui2-post-filenames .kit-proprow-label { max-width: 40vw; }
+.ui2-post-filenames .kit-field { width: 100%; }
+[data-testid="post-definition-row"] .ui2-post-inline { flex: 1; }

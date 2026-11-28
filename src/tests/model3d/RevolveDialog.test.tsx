@@ -102,7 +102,7 @@ describe('RevolveDialog (WO INT-4A)', () => {
     expect(dag.getNode('F1')?.payload.angleDeg).toBe(270)
   })
 
-  it('WO INT-4A-R1.1: binding a driving expression sets payload.expression and consumes the referenced parameter', () => {
+  it('WO INT-4A-R1.1: binding a driving expression sets payload.expressions and consumes the referenced parameter', () => {
     const { dag, history } = setupWithSketch()
     dag.insertNode({ id: 'param:sweep', kind: 'parameter', payload: { name: 'sweep', expression: '90', value: 90 } })
     dag.insertNode({ id: 'F1', kind: 'feature', consumes: ['SK1'], payload: { opType: 'revolve', sketchId: 'SK1', angleDeg: 270, name: 'Revolve F1' } })
@@ -113,7 +113,7 @@ describe('RevolveDialog (WO INT-4A)', () => {
     fireEvent.click(screen.getByTestId('dialog-shell-apply'))
 
     const node = dag.getNode('F1')
-    expect(node?.payload.expression).toBe('sweep*4')
+    expect(node?.payload.expressions).toEqual({ angleDeg: 'sweep*4' }) // B-04: one expressions map (ADR-0040)
     expect(node?.consumes.slice().sort()).toEqual(['SK1', 'param:sweep'])
   })
 })
@@ -123,6 +123,8 @@ describe('WO-1474: a profile whose plane normal is the world-Z revolve axis is r
     const { dag, history } = setupWithPlaneSketch({ x: 0, y: 0, z: 1 })
     const props = { dag, history, mode: 'create' as const, sketchOptions: [{ id: 'SK1', label: 'Sketch SK1' }], onApplied: () => {}, onClose: () => {} }
     const { rerender } = render(<RevolveDialog {...props} />)
+    // B-08 repin: an XY profile now starts on World Y; the refusal holds on World Z, chosen here
+    fireEvent.change(screen.getByTestId('revolve-axis'), { target: { value: 'world:z' } })
 
     expect(applyButton().disabled).toBe(true)
     rerender(<RevolveDialog {...props} />)
@@ -168,6 +170,8 @@ describe('WO-1474: a profile whose plane normal is the world-Z revolve axis is r
 
     fireEvent.click(screen.getByTestId('workbench-revolve'))
     expect(select().value).toBe('SK1')
+    // B-08 repin: the axis is held on World Z (an XY profile would otherwise start on World Y)
+    fireEvent.change(screen.getByTestId('revolve-axis'), { target: { value: 'world:z' } })
     await waitFor(() => expect(previewStatus()).toBe('ready'), { timeout: 20_000 })
     expect(applyButton().disabled).toBe(false)
     expect(axisWarnings()).toHaveLength(0)

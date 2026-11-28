@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-1648: the Control tab's Machine panel and Spindle / Coolant panel, as the
@@ -28,6 +29,9 @@ import React from 'react'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const memory = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -109,25 +113,46 @@ describe('WO-1648: the Machine panel status block', () => {
   it.each(['simulator', 'bridge'] as const)('the disconnect button says exactly "Disconnect" on a %s connection', (kind) => {
     connectAs(kind)
     render(React.createElement(ControlPage))
-    expect(screen.getByTestId('control-disconnect').textContent?.trim()).toBe('Disconnect')
+    expect(controlDetail('control-disconnect').textContent?.trim()).toBe('Disconnect')
   })
 
-  it('names the input lights in words: LIMIT X Y Z, DOOR, HOLD - no bare D or H', () => {
+  it('names the input lights X Y Z, DOOR, HOLD with no LIMIT word - no bare D or H', () => {
     render(React.createElement(ControlPage))
-    const row = screen.getByTestId('control-pin-leds')
+    const row = controlDetail('control-pin-leds')
     const lights = Array.from(row.querySelectorAll('.control-led')).map((el) => el.textContent)
     expect(lights).toEqual(['X', 'Y', 'Z', 'DOOR', 'HOLD', 'HOME'])
-    expect(row.textContent).toContain('LIMIT')
-    // The caption reads before the three limit lamps it names.
-    expect(row.textContent!.indexOf('LIMIT')).toBeLessThan(row.textContent!.indexOf('XYZ'))
+    // Owner 2026-11-18: "for Limits remove limit text ... No additional text needed (cleaner)."
+    expect(row.textContent).not.toContain('LIMIT')
+    expect(row.querySelector('.control-led-caption')).toBeNull()
     expect(lights).not.toContain('D')
     expect(lights).not.toContain('H')
+  })
+
+  it('a made X / Y / Z limit turns its own chip blue, and only that chip', () => {
+    render(React.createElement(ControlPage))
+    const light = (text: string) =>
+      Array.from(controlDetail('control-pin-leds').querySelectorAll('.control-led'))
+        .find((el) => el.textContent === text)!
+    for (const axis of ['X', 'Y', 'Z']) expect(light(axis).classList).not.toContain('control-led-limit')
+    act(() => { useMachineControl.setState({ inputs: { ...BASE_INPUTS, limits: { x: true, y: false, z: false } } }) })
+    expect(light('X').classList).toContain('control-led-limit')
+    expect(light('X').textContent).toBe('X')
+    expect(light('Y').classList).not.toContain('control-led-limit')
+    act(() => { useMachineControl.setState({ inputs: { ...BASE_INPUTS, limits: { x: false, y: true, z: true } } }) })
+    expect(light('X').classList).not.toContain('control-led-limit')
+    expect(light('Y').classList).toContain('control-led-limit')
+    expect(light('Z').classList).toContain('control-led-limit')
+    expect(light('Y').getAttribute('data-tooltip')).toBe('Y limit input TRIGGERED')
+    // DOOR is not a limit: it keeps the red lit look.
+    act(() => { useMachineControl.setState({ inputs: { ...BASE_INPUTS, door: true } }) })
+    expect(light('DOOR').classList).toContain('control-led-on')
+    expect(light('DOOR').classList).not.toContain('control-led-limit')
   })
 
   it('DOOR and HOLD still light from their own inputs, and say so', () => {
     render(React.createElement(ControlPage))
     const light = (text: string) =>
-      Array.from(screen.getByTestId('control-pin-leds').querySelectorAll('.control-led'))
+      Array.from(controlDetail('control-pin-leds').querySelectorAll('.control-led'))
         .find((el) => el.textContent === text)!
     expect(light('DOOR').classList).not.toContain('control-led-on')
     act(() => { useMachineControl.setState({ inputs: { ...BASE_INPUTS, door: true } }) })
@@ -136,18 +161,15 @@ describe('WO-1648: the Machine panel status block', () => {
     expect(light('HOLD').classList).not.toContain('control-led-on')
     act(() => { useMachineControl.setState({ inputs: { ...BASE_INPUTS, hold: null } }) })
     expect(light('HOLD').classList).toContain('control-led-unavailable')
-    // The caption is words, never a lamp that could read as lit.
-    expect(screen.getByTestId('control-pin-leds').querySelector('.control-led-caption')!.classList)
-      .not.toContain('control-led')
   })
 
   it('keeps the pendant button and the lamps in the one machine status block', () => {
     render(React.createElement(ControlPage))
-    const status = screen.getByTestId('control-pin-leds').closest('.control-machine-status-row')!
+    const status = controlDetail('control-pin-leds').closest('.control-machine-status-row')!
     expect(status).toBeTruthy()
     expect(screen.getByTestId('pendant-status-button').parentElement).toBe(status)
     expect(status.textContent).toContain('PROBE')
-    expect(status.textContent).toContain('PROBING')
+    expect(status.textContent).not.toContain('PROBING')
   })
 })
 

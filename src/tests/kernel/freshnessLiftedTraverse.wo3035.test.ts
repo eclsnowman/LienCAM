@@ -1,6 +1,6 @@
 // WO-3035 (alpha.3 A3-23, step 1): G-15 characterisation on engine `current`.
 // A Parallel 3D finish with a low operator Clearance over a proven stock top:
-// the path builder lifts its traverse plane to max(Clearance, stock top + 1)
+// the path builder lifts its traverse plane to max(Clearance, stock top + the shared gap)
 // (cam3d/pathbuild, WO-127), so the saved rapids sit ABOVE the snapshot's
 // Clearance. The saved-toolpath height check (generationFingerprint.ts,
 // savedToolpathMatchesHeightSnapshot) bounded every move by that Clearance and
@@ -49,9 +49,10 @@ installRealToolpathWorker()
 const EPS = 1e-6
 const FINISH_DEPTH = 1.5
 // Stock 3 mm above the part, so the operator can set Clearance between the
-// stock top and stock top + 1 while Feed stays above the part (Material Start).
+// stock top and stock top + the shared gap while Feed stays above the part (Material Start).
 const STOCK = { kind: 'auto' as const, offsetXY: 5, offsetZTop: 3, offsetZBottom: 0 }
-const LOW_CLEARANCE_WCS = 0.5
+// Spec L7: remain below the common 0.5 mm proven-top gap to exercise a lift.
+const LOW_CLEARANCE_WCS = 0.25
 
 let savedProjectText = ''
 const evidence: Record<string, unknown> = {}
@@ -69,8 +70,8 @@ afterAll(async () => {
   if (process.env.WO3035_EVIDENCE !== '1') return
   const { mkdirSync, writeFileSync } = await import('node:fs')
   const { execFileSync } = await import('node:child_process')
-  mkdirSync('src/tests/evidence/WO-3035', { recursive: true })
-  writeFileSync('src/tests/evidence/WO-3035/lifted-traverse.json', JSON.stringify({
+  mkdirSync('.test-scratch/src/tests/evidence/WO-3035', { recursive: true })
+  writeFileSync('.test-scratch/src/tests/evidence/WO-3035/lifted-traverse.json', JSON.stringify({
     source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     command: 'WO3035_EVIDENCE=1 npx vitest run src/tests/kernel/freshnessLiftedTraverse.wo3035.test.ts',
     entry: 'computeOperationToolpath -> real toolpathWorker / in-process cam3d -> saveProjectToFile -> loadProjectFromFile',
@@ -131,7 +132,7 @@ async function computeSaveReopen(
 }
 
 describe('WO-3035 G-15: lifted-traverse 3D finish, reconciled on load (current engine, characterisation)', () => {
-  it('control: Clearance above stock top + 1, no lift - current after compute and after reopen', async () => {
+  it('control: Clearance above stock top + the shared gap, no lift - current after compute and after reopen', async () => {
     const observed = await computeSaveReopen()
     evidence.control = observed
     expect(observed.status).toBe('ready')
@@ -145,7 +146,7 @@ describe('WO-3035 G-15: lifted-traverse 3D finish, reconciled on load (current e
     }).toEqual({ liveCurrentAfterCompute: true, reopenedStatus: 'ready', reopenedCurrent: true })
   }, 300_000)
 
-  it('lifted: operator Clearance 0.5 mm above the proven stock top - current after compute and after reopen (WO-3039)', async () => {
+  it('lifted: operator Clearance 0.25 mm above the proven stock top - current after compute and after reopen (WO-3039)', async () => {
     const observed = await computeSaveReopen((setupId, op) => {
       // The operation dialog's Clearance/Retract/Feed rows, set by the operator.
       const intent = setupDefaultHeightIntent(useCamStore.getState().project.setups[0])
@@ -157,12 +158,19 @@ describe('WO-3035 G-15: lifted-traverse 3D finish, reconciled on load (current e
         setupId, geometryIds: op.geometrySelections, safetyIntent, finishDepthMm: FINISH_DEPTH,
       }) } } as Partial<Operation>
     })
+    // The lifted entry may begin in air above authored Clearance, but a CUT
+    // above that plane still violates the saved result's geometry envelope.
+    const project = useCamStore.getState().project
+    const setup = project.setups[0], op = setup.operations[0]
+    const badCut = {...op,toolpathMoves:op.toolpathMoves?.map(m => m.role === 'cut'
+      ? {...m,z:observed.clearanceMachineZ + 0.1} : m)}
+    expect(operationGenerationIsCurrent(project, setup, badCut)).toBe(false)
     evidence.lifted = observed
     // The scenario is real: the compute succeeded and the traverse plane WAS
-    // lifted to stock top + 1 (WCS origin is the stock top), above Clearance.
+    // Spec L7: lifted to stock top + 0.5, above the authored Clearance.
     expect(observed.status).toBe('ready')
     expect(observed.clearanceMachineZ).toBeCloseTo(observed.stockTopMachineZ + LOW_CLEARANCE_WCS, 9)
-    expect(observed.traversePlaneMachineZ).toBeCloseTo(observed.stockTopMachineZ + 1, 9)
+    expect(observed.traversePlaneMachineZ).toBeCloseTo(observed.stockTopMachineZ + 0.5, 9)
     expect(observed.traversePlaneMachineZ).toBeGreaterThan(observed.clearanceMachineZ + EPS)
     // WO-3039 verdict: the lifted rapids sit on the resolved traverse plane,
     // so the operation is current after its own compute and after reopen -

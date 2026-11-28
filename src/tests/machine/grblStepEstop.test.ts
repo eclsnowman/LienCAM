@@ -99,6 +99,12 @@ describe('GrblController stepping and E-stop', () => {
     ft.feed('ok\n')
     expect(ctrl.stepJob()).toBe(true)
     ft.feed('ok\n')
+    // P4 (R048/R050): the last ok is a parse; the step completes the job once
+    // the board answers Idle to a status query sent after it.
+    expect(events.onJobEvent).not.toHaveBeenCalledWith('completed', null)
+    await vi.advanceTimersByTimeAsync(150) // past the post-banner pairing window
+    ctrl.queryStatus()
+    ft.feed('<Idle|MPos:0.000,0.000,0.000|FS:0,0>\n')
     expect(ctrl.jobProgress().phase).toBe('complete')
     expect(events.onJobEvent).toHaveBeenCalledWith('completed', null)
   })

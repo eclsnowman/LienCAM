@@ -1,4 +1,7 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+// Owner 2026-10-28 F6 / WO-3463: pin the sole New UI rendering; controller assertions stay unchanged.
 // @vitest-environment jsdom
+// Rule 7: probing-step bytes stay pinned; the shared Position and Jog panels are not this file's pin (R031).
 //
 // WO-2188 - ANGLE'S CONFIRM ROTATES THE WORK OFFSET.
 //
@@ -22,8 +25,10 @@
 //
 // Every other routine, every step, and its result step after a run, renders
 // byte-identical to main: hashes recorded from main's ProbingPanel.tsx /
-// probeRoutines.ts in src/tests/evidence/WO-2592/baselines/WO-2188-others-panel.main.json
-// (WRITE_EVIDENCE=1 re-records them - only ever on main's code).
+// probeRoutines.ts in src/tests/evidence/WO-3463/angle-others-new-ui.json
+// (WRITE_EVIDENCE=1 re-records them - only ever on main's code). R031 (11-22):
+// recorded on c9434b8e9, the commit the previous baseline came from (all 86 old
+// hashes reproduced there first), then compared on main.
 
 import React from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -85,7 +90,10 @@ const RAD = Math.PI / 180
  *  shift by the same amount), which is the point of modelling it. */
 const BALL_MM = 1.5
 
+
+
 beforeEach(() => {
+
   memory.clear()
   __resetProbingSessionForTest()
   useCamStore.getState().newProject()
@@ -314,22 +322,49 @@ describe('WO-2188 Angle: Confirm rotates the work offset by the measured angle',
 
 // ---- HARD LIMIT (Operator 09-28): every other routine byte-identical ---------------
 
-const OTHERS = ['workZero', 'edge', 'outsideCorner', 'insideCorner', 'bore', 'boss', 'rectPocket', 'rectBoss', 'zSurface', 'toolZ', 'calibrate'] as const
+// Owner 2026-11-21: Tool Z now requires a selected tool; covered by measureToolNoT.
+// It deliberately no longer matches this historical no-tool render.
+const OTHERS = ['workZero', 'edge', 'outsideCorner', 'insideCorner', 'bore', 'boss', 'rectPocket', 'rectBoss', 'zSurface', 'calibrate'] as const
 const RUNNABLE = new Set<string>(['edge', 'outsideCorner', 'insideCorner', 'bore', 'boss', 'rectPocket', 'rectBoss'])
 // WO-2592: approved landed WO-2553 adds the shared lamp; WO-2554 changes internal wall seeks.
 // WO-2474 keeps current length precision and WO-2557 delays running display until motion.
-const BASELINE = join(process.cwd(), 'src/tests/evidence/WO-2592/baselines/WO-2188-others-panel.main.json')
+const BASELINE = join(process.cwd(), 'src/tests/fixtures/WO-3463/angle-others-new-ui.json')
 // Operator ruling WO-2600: "We should have a stop or pause that only effects probing,
 // not the entire program." Exclude ONLY its added Pause control and the
 // Start button's new grid span; every other byte keeps the approved baseline.
 const hash = (text: string) => {
   const unchanged = document.createElement('div')
   unchanged.innerHTML = text
+  // P4 (R031, 11-22): the pin covers the PROBING screen only. The Position panel
+  // (DRO) and the Jog panel are shared with the Control tab and pinned by their own
+  // tests; between this baseline's recording (c9434b8e9) and main they changed four
+  // times, all owner-asked, none in a probing byte:
+  //   ecf105555 Jog pad X rails sit out toward the edge (the owner 11-20)
+  //   ee29d6021 collapse chevrons down when open (the owner 11-20)
+  //   2aa1ea59b New UI: no WCS chip in the Position title, "Zero all" without "(G54)"
+  // Their bytes leave the hash here; every other byte stays pinned.
+  unchanged.querySelector('[data-testid="control-position-toggle"]')?.closest('section')?.remove()
+  unchanged.querySelector('[data-testid="control-jog-toggle"]')?.closest('section')?.remove()
   // WO-2764: WO-2665's center column, identity picture-scale wrapper and four shortened
   // setup sentences are excused, nothing else.
   removeWo2665Wrappers(unchanged)
   unchanged.innerHTML = wo2665OldSetupWords(unchanged.innerHTML)
   unchanged.querySelector('[data-testid="control-probe-pause"]')?.remove()
+  // Red-debt 2026-11-05 (rule 7): 800ca1c227 (tooltip and hit-size sweep) names each setup
+  // select by its row's words (a label id and aria-labelledby); excused, nothing else.
+  for (const label of unchanged.querySelectorAll('span[id^="pbn-label-"]')) label.removeAttribute('id')
+  for (const select of unchanged.querySelectorAll('[aria-labelledby^="pbn-label-"]')) select.removeAttribute('aria-labelledby')
+  // 81b0719489 (owner ruling 10-31: "tips a few words, details in Help") shortened the
+  // E-stop and Stop/Reset tips; the words before it are put back, every other byte stands.
+  const shortTips: Record<string, string> = {
+    'Stopped: CLEAR unlocks in a moment': 'Stopped. This becomes CLEAR in a moment - the delay is there so an accidental double tap cannot clear the stop you just made.',
+    'Release the E-stop': 'CLEAR the E-STOP - the machine is already stopped; this releases the stop and returns this control to E-STOP. Refused until the controller confirms it has stopped.',
+    'Stop motion and clear the program': 'Stop/Reset - stops motion right now and clears the queued program, returning the controller to a known, ready state. Not the same as the E-STOP\'s own reset.',
+  }
+  for (const tipped of unchanged.querySelectorAll<HTMLElement>('[data-tooltip]')) {
+    const before = shortTips[tipped.getAttribute('data-tooltip')!]
+    if (before) tipped.setAttribute('data-tooltip', before)
+  }
   const start = unchanged.querySelector<HTMLElement>('[data-testid="control-probe-run-guided"]')
   // Only the grid span is excused; any other inline style still changes the hash.
   if (start) { start.style.removeProperty('grid-column'); if (!start.getAttribute('style')?.trim()) start.removeAttribute('style') }
@@ -384,7 +419,7 @@ describe('WO-2188 every other routine renders byte-identical to main', () => {
     expect(setWorkRotation).not.toHaveBeenCalled()
     if (process.env.WRITE_EVIDENCE === '1') writeFileSync(BASELINE, `${JSON.stringify(recorded, null, 2)}\n`)
     expect(existsSync(BASELINE), 'record the baseline on main first (WRITE_EVIDENCE=1)').toBe(true)
-    const main = JSON.parse(readFileSync(BASELINE, 'utf-8')) as Record<string, string[]>
+    const main = JSON.parse(readFileSync(fixturePath(BASELINE), 'utf-8')) as Record<string, string[]>
     for (const kind of OTHERS) expect(recorded[kind], kind).toEqual(main[kind])
   })
 })

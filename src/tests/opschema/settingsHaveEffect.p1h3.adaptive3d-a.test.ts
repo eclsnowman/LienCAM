@@ -1,0 +1,19 @@
+// P1-H3 guard, shard 2 of 7: Adaptive 3D, even cases.
+// Sharded so the heavy 3D cases run in parallel workers; together the shards cover every
+// WORKS row of src/tests/evidence/P1-H3/TABLE.md.
+import { vi } from 'vitest'
+import { typedMock } from '../support/typedMock'
+import { settingsGuard } from './settingsHaveEffect.p1h3.harness'
+
+// The 3D transport and cached mesh run in process (see settingsHaveEffect.p1h3.harness.ts).
+vi.mock('../../cam3d/integration/appClient', async original => {
+  const { transport } = await import('./settingsHaveEffect.p1h3.transport')
+  return typedMock<typeof import('../../cam3d/integration/appClient')>({ ...await original<typeof import('../../cam3d/integration/appClient')>(), getCam3dClient: () => transport.client as never })
+})
+vi.mock('../../cam3d/integration/parallel3dOperation', async original => {
+  const { transport } = await import('./settingsHaveEffect.p1h3.transport')
+  return typedMock<typeof import('../../cam3d/integration/parallel3dOperation')>({ ...await original<typeof import('../../cam3d/integration/parallel3dOperation')>(), acquirePartMesh: async () => transport.mesh as never })
+})
+vi.mock('../../lib/stepCache', async original => typedMock<typeof import('../../lib/stepCache')>({ ...await original<typeof import('../../lib/stepCache')>(), loadCachedStep: async () => new ArrayBuffer(8) }))
+
+settingsGuard({ name: 'adaptive3d-a', select: (row, i) => row.op === 'adaptive_3d' && i % 2 === 0 })

@@ -149,8 +149,10 @@ describe('SolidsWorkbenchPage body list panel (WO UI-25 A2/A3 real-workbench ren
     expect(bodiesSection.querySelector('.tree-count')?.textContent).toBe('1')
     expect(screen.queryByTestId('body-row-F1')).toBeNull()
     expect(row.getAttribute('data-lineage-id')).toBe('F1')
-    expect(row.textContent).toContain('Extrude F1')
-    expect(row.textContent).not.toContain('Fillet F2')
+    // P4-159 (#2585): the row name follows the body's newest feature, as the Mass card does; the
+    // body's identity (lineage id F1) is unchanged.
+    expect(row.textContent).toContain('Fillet F2')
+    expect(row.textContent).not.toContain('Extrude F1')
     expect(screen.getByTestId('body-visible-F2')).toBeTruthy()
     expect(screen.getByTestId('body-color-F2')).toBeTruthy()
 

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -11,7 +12,7 @@ import type { QueuedMove } from '../../lib/machine/controller'
 
 const CAPTURE = join(
   process.cwd(),
-  'src', 'tests', 'evidence', 'WO-1312', 'machine-2026-09-10',
+  'src', 'tests', 'fixtures', 'WO-1312', 'machine-2026-09-10',
   'session-b-from-connect.ws-frames.ndjson',
 )
 
@@ -122,7 +123,7 @@ function recordedTwoSetupRun(): {
   samples: PathFidelitySample[]
   frameChange: PathFidelityFrameChange
 } {
-  const frames = readFileSync(CAPTURE, 'utf8').trim().split('\n').map((line) => {
+  const frames = readFileSync(fixturePath(CAPTURE), 'utf8').trim().split('\n').map((line) => {
     const wire = JSON.parse(line) as WireFrame
     return { ...wire, decoded: JSON.parse(wire.payload) as StatusPayload }
   })

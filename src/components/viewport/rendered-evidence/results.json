@@ -1,0 +1,101 @@
+{
+  "source": "167b1541b65b34eaec321a84adaf86c220448b12",
+  "software": false,
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A4000 (0x000024B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "mainDefaultDiff": {
+    "bytes": 5315520,
+    "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "toggleOn": {
+    "frames": 0,
+    "active": true
+  },
+  "overlays": {
+    "objects": 135,
+    "unchanged": true
+  },
+  "fullSuiteOrbit": {
+    "frames": 60,
+    "meanMs": 4.973333332687616,
+    "p50Ms": 5,
+    "p95Ms": 6,
+    "shadowUpdates": 0
+  },
+  "toggleOff": {
+    "frames": 0,
+    "active": false
+  },
+  "defaultRoundTrip": {
+    "bytes": 5315520,
+    "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "toolpathOverlays": {
+    "objects": 143,
+    "unchanged": true
+  },
+  "toolpathRefinementSamples": 32,
+  "groundShadow": {
+    "pixels": 1356,
+    "maxChannelDifference": 23
+  },
+  "trayRefinement": {
+    "samples": 32,
+    "wallMs": 318.90000000596046,
+    "software": false
+  },
+  "refinementInput": {
+    "samplesBefore": 2,
+    "samplesAtNextDraw": 0,
+    "completedFrameMs": 24
+  },
+  "trayOrbit": {
+    "frames": 60,
+    "meanMs": 2.886666666716337,
+    "p50Ms": 2.600000001490116,
+    "p95Ms": 5.5,
+    "shadowUpdates": 0
+  },
+  "finishChanges": {
+    "times": [
+      {
+        "finish": "smooth",
+        "ms": 4.399999998509884
+      },
+      {
+        "finish": "machined",
+        "ms": 3.5999999940395355
+      },
+      {
+        "finish": "brushed",
+        "ms": 3.7000000029802322
+      },
+      {
+        "finish": "fine",
+        "ms": 3.5999999940395355
+      },
+      {
+        "finish": "coarse",
+        "ms": 3.5
+      },
+      {
+        "finish": "cast",
+        "ms": 3.7999999970197678
+      },
+      {
+        "finish": "anodized",
+        "ms": 4.399999998509884
+      },
+      {
+        "finish": "painted",
+        "ms": 4.5
+      }
+    ],
+    "programs": 18,
+    "programsBefore": 18
+  },
+  "errors": []
+}

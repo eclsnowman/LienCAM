@@ -47,7 +47,7 @@ describe('a fillet along a slot cut into an exact form (real occt-wasm)', () => 
     // the vendored kernel's 64 KB C stack overflowed into its heap here: the fillet "worked", then every
     // later call failed (memory access out of bounds). The next import must still work.
     const next = await engine.importStep(bytes(formStep(knob(), 'Knob', 3).text), 'FRM9')
-    expect(next.diagnostics.filter((d) => d.severity === 'error'), 'the kernel broke after the fillet: is node_modules/occt-wasm the 8 MB-stack build (npm ci installs vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history-stack.tgz)?').toEqual([])
+    expect(next.diagnostics.filter((d) => d.severity === 'error'), 'the kernel broke after the fillet: is node_modules/occt-wasm the 8 MB-stack build (npm ci installs vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history-linear.tgz)?').toEqual([])
     expect(next.bodies).toHaveLength(1)
   }, 180_000)
 })

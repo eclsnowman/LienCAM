@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 // Replay the recorded Help routes without writing into another order's evidence.
 // Generated adapters are disposable; the source route and its hash are recorded.
 import fs from 'node:fs'
@@ -11,13 +12,13 @@ import { HELP_EVIDENCE } from './evidence-root.mjs'
 const [lane, script, ...args] = process.argv.slice(2)
 if (!/^WO-(2129|2130|2131|2132|2133|2134|2135|2252)$/.test(lane)) throw new Error('Unknown route lane')
 const root = process.cwd()
-const original = path.join(root, 'src/tests/evidence', lane)
+const original = path.join(root, '.test-scratch/src/tests/evidence', lane)
 const output = path.join(root, HELP_EVIDENCE, 'routes', lane)
 const generated = path.join(output, 'generated')
-fs.mkdirSync(generated, { recursive: true })
+fs.mkdirSync(runEvidencePath(generated), { recursive: true })
 for (const asset of ['fixtures', 'Shop endmills.json', 'Engraving.json']) {
   const src = path.join(original, asset)
-  if (fs.existsSync(src)) fs.cpSync(src, path.join(output, asset), { recursive: true })
+  if (fs.existsSync(src)) fs.cpSync(src, runEvidencePath(path.join(output, asset)), { recursive: true })
 }
 // WO-2708: the help demo is today's Full Suite example; follow its name and
 // setup count instead of the retired "Full Suite Test" (5 setups, one empty).
@@ -40,7 +41,7 @@ if (publisher) {
   }
 } else if (!stamp || !runId || stamp.runId !== runId) {
   stamp = { runId, startedAtMs: Date.now(), startedAt: new Date().toISOString(), script, args }
-  fs.writeFileSync(stampPath, JSON.stringify(stamp, null, 2) + '\n')
+  fs.writeFileSync(runEvidencePath(stampPath), JSON.stringify(stamp, null, 2) + '\n')
 }
 // Every sharp() input under this lane's folder must be younger than the run.
 const freshGuard = (code) => code.replace(/^import sharp from 'sharp'$/m, [
@@ -64,7 +65,7 @@ for (const name of names) {
   let code = raw
     .replace(/dirname\(fileURLToPath\(import\.meta\.url\)\)/g, JSON.stringify(output))
     .replace(/(?:path\.)?resolve\(HERE, '\.\.\/\.\.\/\.\.\/\.\.'\)/g, 'process.cwd()')
-    .replaceAll('src/tests/evidence/' + lane + '/', HELP_EVIDENCE + '/routes/' + lane + '/')
+    .replaceAll('.test-scratch/src/tests/evidence/' + lane + '/', HELP_EVIDENCE + '/routes/' + lane + '/')
     .replace(/width: (?:1440|1600), height: (?:900|950|1000)/g, 'width: 1920, height: 1080')
     .replace(/viewport: tall \? \{ width: 1400, height: 1900 \} : \{ width: 1920, height: 1080 \}/g, 'viewport: { width: 1920, height: 1080 }')
     .replace("chromium.launch()", "chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })")
@@ -142,8 +143,8 @@ for (const name of names) {
     const target = path.dirname(abs) === original ? path.join(generated, path.basename(abs)) : abs
     return quote + pathToFileURL(target).href + quote
   })
-  fs.writeFileSync(path.join(generated, name), code)
+  fs.writeFileSync(runEvidencePath(path.join(generated, name)), code)
 }
-fs.writeFileSync(path.join(output, 'route-sources.json'), JSON.stringify({ viewport: [1920, 1080], records }, null, 2) + '\n')
+fs.writeFileSync(runEvidencePath(path.join(output, 'route-sources.json')), JSON.stringify({ viewport: [1920, 1080], records }, null, 2) + '\n')
 const result = spawnSync(process.execPath, [path.join(generated, script), ...args], { stdio: 'inherit', cwd: root })
 process.exitCode = result.status ?? 1

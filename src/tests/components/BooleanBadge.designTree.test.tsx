@@ -21,7 +21,7 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   cacheStep: async () => {}, loadCachedStep: async () => null, removeCachedStep: async () => {},
 }))
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection: DesignTree } = await import('../../ui2/setup/sections')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 type ImportedGeometry = import('../../types').ImportedGeometry
@@ -58,16 +58,16 @@ describe('DesignTree boolean-result badge', () => {
   it('an approximate result shows an "approx" badge', () => {
     seed(resultRow(true))
     render(<DesignTree />)
-    const badge = screen.getByTestId('boolean-badge-r1')
-    expect(badge.textContent).toBe('approx')
-    expect(badge.className).toMatch(/badge-warning/)
+    const badge = screen.getByTestId('browser-row-part:r1')
+    expect(badge.textContent).toContain('Approx')
+    expect(badge.textContent).not.toContain('Exact')
   })
 
   it('an exact result shows an "exact" badge (never falsely "approx")', () => {
     seed(resultRow(false))
     render(<DesignTree />)
-    const badge = screen.getByTestId('boolean-badge-r1')
-    expect(badge.textContent).toBe('exact')
-    expect(badge.className).toMatch(/badge-neutral/)
+    const badge = screen.getByTestId('browser-row-part:r1')
+    expect(badge.textContent).toContain('Exact')
+    expect(badge.textContent).not.toContain('Approx')
   })
 })

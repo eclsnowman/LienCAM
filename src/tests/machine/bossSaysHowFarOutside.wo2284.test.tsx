@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2284: real ProbingPanel, all four faces and both Top choices.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -123,9 +124,9 @@ describe('WO-2284 Boss says how far outside each face it descends', () => {
     }
     // WO-2592: the historical baseline predates this order's final Boss sentences (WO-2284).
     // Approved WO-2554 changes only the Bore/Rect pocket wall pictures and sentences.
-    const baseline = join(process.cwd(), 'src/tests/evidence/WO-2592/baselines/WO-2284-panel-main.json')
+    const baseline = join(process.cwd(), 'src/tests/fixtures/WO-2592/baselines/WO-2284-panel-main.json')
     if (process.env.WRITE_WO2284_MAIN === '1') writeFileSync(baseline, `${JSON.stringify(now, null, 2)}\n`)
-    const main = JSON.parse(readFileSync(baseline, 'utf8')) as typeof now
+    const main = JSON.parse(readFileSync(fixturePath(baseline), 'utf8')) as typeof now
     expect(Object.keys(now)).toEqual(Object.keys(main))
     expect(Object.keys(now).some((key) => key.startsWith('calibrate '))).toBe(true)
     for (const [key, value] of Object.entries(now)) {

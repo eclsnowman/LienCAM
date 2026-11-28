@@ -47,14 +47,15 @@ function baseInput(kernel: BvhKernel, over: Partial<WaterlineFinishInput> = {}):
     spindle: 'cw',
     topZ: 14,
     bottomZ: 0,
-    heights: { clearanceZ: 30, retractZ: 25, feedZ: 19 },
+    // Spec S1: this analytic fixture must supply its known material roof.
+    heights: { clearanceZ: 30, retractZ: 25, feedZ: 19, materialTopZ: 14 },
     zSeed: -1,
     ...over,
   };
 }
 
 describe('waterlineFinish', () => {
-  it('cuts one loop per level, every cut on a planned level, and stays down between them', async () => {
+  it('cuts one loop per level and never accepts an unproved distance chord', async () => {
     const kernel = new BvhKernel();
     const sliced: number[] = [];
     const ir = await waterlineFinish(kernel, fakeSlicer(sliced), baseInput(kernel));
@@ -67,9 +68,9 @@ describe('waterlineFinish', () => {
       expect(m.z).toBeGreaterThanOrEqual(0);
       expect(m.z).toBeLessThanOrEqual(30);
     }
-    // Same wall at every level: one entry, no retract between levels, one lift.
-    expect(ir.moves.filter((m) => m.t === 'rapid' && m.z === 30)).toHaveLength(2);
-    expect(ir.moves.filter((m) => m.role === 'stepover').length).toBeGreaterThanOrEqual(0);
+    // No stock proof: distance alone cannot authorize a non-cutting chord.
+    expect(ir.moves.filter((m) => m.t === 'rapid' && m.z === 30).length).toBeGreaterThanOrEqual(2);
+    expect(ir.moves.some((m) => m.role === 'stepover')).toBe(false);
     // Climb around a boss with a cw spindle is clockwise: signed area of the
     // first level's cut polygon is negative.
     const first = ir.moves.filter((m) => m.role === 'cut' && m.z === 10);

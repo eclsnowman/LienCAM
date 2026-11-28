@@ -85,7 +85,7 @@ beforeEach(() => {
   requests.length = 0
   sketcherToolStore.__reset()
   useCamStore.setState(s => ({
-    activeSketch: { id: 'wo3133', layerId: 'layer', entities: [], constraints: [], dimensions: [], solveStatus: null },
+    activeSketch: { id: 'wo3133', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [], constraints: [], dimensions: [], solveStatus: null },
     sketchSelectedIds: [], sketchDimEditor: null, sketchHistory: [], sketchFuture: [],
     projectHistory: [], projectFuture: [], toolSlicesHistory: [], toolSlicesFuture: [], sketchNotice: null,
     viewer: { ...s.viewer, mode: 'sketch' }, appSettings: { ...s.appSettings, displayUnits: 'mm' },
@@ -226,7 +226,7 @@ describe('WO-3133 conflicting dimension result through production UI and store',
       const layer = store().createSketchLayer(); layerId = layer.id
       const owner = store().project.geometry.find(g => g.layers2d?.some(l => l.id === layer.id))!
       ownerId = owner.id
-      store().setActiveSketch({ ...sketch(), layerId, ownerGeometryId: ownerId })
+      store().setActiveSketch({ ...sketch(), layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, ownerGeometryId: ownerId })
     })
     flushSolver()
     act(() => store().bakeActiveSketch())

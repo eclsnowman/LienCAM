@@ -1,10 +1,12 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ensureGeom2dReady } from '../../cam3d/geom2d';
 import { bossInOpenStock } from '../../cam3d/fixtures';
 import { BvhKernel } from '../../cam3d/kernel/bvhKernel';
 import {
   ExactAdaptiveLevelPlanCache,
+  exactAdaptiveRequestKey,
+  exactAdaptiveLevelPlanKey,
   type AdaptiveLevelPlanRequest,
 } from '../../cam3d/rough/adaptivePlanCache';
 import { emitLevelPasses } from '../../cam3d/rough/emit';
@@ -69,6 +71,19 @@ function result(): FeatureResult {
 }
 
 describe('ExactAdaptiveLevelPlanCache', () => {
+  it('encodes a production-owned immutable request once across component and level lookups', async () => {
+    const expected=exactAdaptiveRequestKey(request());
+    const item=request();
+    const readTolerance=vi.fn(()=>0.05);
+    Object.defineProperty(item.params,'tolerance',{enumerable:true,get:readTolerance});
+    const cache=new ExactAdaptiveLevelPlanCache(true,true);
+    expect(cache.requestKey(item)).toBe(expected);
+    await cache.getOrPlanEach([item],()=>result());
+    expect(cache.getOrPlan([item],()=>{throw Error('Exact level should already be cached')}).reused).toBe(true);
+    expect(cache.requestKey(item)).toBe(expected);
+    expect(exactAdaptiveLevelPlanKey([request()])).toBe(`array:1[${expected}]`);
+    expect(readTolerance).toHaveBeenCalledTimes(1);
+  });
   it('reuses only exact geometry, seed, and planner flags', () => {
     const cache = new ExactAdaptiveLevelPlanCache();
     let calls = 0;
@@ -97,6 +112,22 @@ describe('ExactAdaptiveLevelPlanCache', () => {
     expect(cache.hits).toBe(1);
     expect(cache.misses).toBe(5);
     expect(cache.uniquePlans).toBe(5);
+  });
+
+  it('does not reuse identical XY against different remaining stock', () => {
+    const cache = new ExactAdaptiveLevelPlanCache();
+    const item = request({ returnStockProof: {
+      rough3d: { z: 0, toolRadius: 1, cutter: { kind: 'flat', diameter: 2 },
+        stockProven: true, materialTopZ: 2,
+        stock: { nx: 1, ny: 1, originX: 0, originY: 0, cell: 1, tops: [2], bottom: 0 } },
+      ctx: { heights: { clearanceZ: 4, retractZ: 3, feedZ: 2, topZ: 2, bottomZ: 0 }, helixAngleDeg: 10 },
+    } });
+    const plan = (input: AdaptiveLevelPlanRequest) => cache.getOrPlan([input], () => [result()]);
+    expect(plan(item).reused).toBe(false);
+    expect(plan(structuredClone(item)).reused).toBe(true);
+    const changed = structuredClone(item);
+    changed.params.returnStockProof!.rough3d.stock.tops[0] = 1;
+    expect(plan(changed).reused).toBe(false);
   });
 
   it('keeps cached planner results immutable through ordering and emission', () => {
@@ -161,16 +192,31 @@ describe('Adaptive 3D exact level-plan cache integration', () => {
       stockBoundsAreRealStock: true,
     };
 
+    const requests: AdaptiveLevelPlanRequest[][] = [];
+    let recording = true;
+    const original = ExactAdaptiveLevelPlanCache.prototype.getOrPlanEach;
+    const observer = vi.spyOn(ExactAdaptiveLevelPlanCache.prototype, 'getOrPlanEach')
+      .mockImplementation(function (this: ExactAdaptiveLevelPlanCache, items, planOne) {
+        if (recording) requests.push(structuredClone([...items]));
+        return original.call(this, items, planOne);
+      });
     try {
       const cached = await adaptiveRough(kernel, input);
+      recording = false;
       const uncached = await adaptiveRough(kernel, input, {
         disableExactPlanCache: true,
       } as never);
 
       expect(JSON.stringify(cached.moves)).toBe(JSON.stringify(uncached.moves));
-      expect(cached.meta.params?.plannerCacheHits).toBe(2);
-      expect(cached.meta.params?.plannerCacheMisses).toBe(1);
-      expect(cached.meta.params?.plannerUniquePlans).toBe(1);
+      // Live stock is a planner input. Equal XY sections no longer imply
+      // identical requests at different Z. Derive expected reuse independently
+      // from the observed full requests, rather than discarding stock to keep
+      // the former two-hit pin. Exact cloned-input reuse is exercised above.
+      const unique = new Set(requests.map(items => JSON.stringify(items))).size;
+      expect(requests.length).toBeGreaterThan(1);
+      expect(cached.meta.params?.plannerCacheHits).toBe(requests.length - unique);
+      expect(cached.meta.params?.plannerCacheMisses).toBe(unique);
+      expect(cached.meta.params?.plannerUniquePlans).toBe(unique);
 
       const cachedParams = { ...cached.meta.params };
       const uncachedParams = { ...uncached.meta.params };
@@ -182,6 +228,7 @@ describe('Adaptive 3D exact level-plan cache integration', () => {
       delete uncachedParams.plannerUniquePlans;
       expect(cachedParams).toEqual(uncachedParams);
     } finally {
+      observer.mockRestore();
       kernel.releaseMesh(handle);
     }
   });

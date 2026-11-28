@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2982 - scripted decorative pattern library, Phase A of WO-2962's PLAN.
 // Acceptance A1-A4, negatives N1-N7 and checks C1-C8 (PLAN sections 6 and 8).
 // The independent truth for A1/N4/N5 is the WO-2962 oracle's measured numbers
@@ -9,8 +10,9 @@ import {
 } from '../../lib/cam/pattern2d'
 import type { PatternWorkerPayload } from '../../lib/cam/pattern2d'
 import type { HeightParams, Tool, ToolpathMove } from '../../types'
+import {measure} from '../helpers/corpusEntryCensus'
 
-const oracle = JSON.parse(readFileSync('src/tests/evidence/WO-2962/first-example-metrics.json', 'utf8'))
+const oracle = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2962/first-example-metrics.json'), 'utf8'))
 
 function ball(diameter = 3, fluteLength = 10): Tool {
   return {
@@ -49,9 +51,22 @@ function roseSpec(over: { r0?: number; pitch?: number } = {}) {
 function payload(spec: unknown, over: Partial<PatternWorkerPayload> = {}): PatternWorkerPayload {
   return {
     spec, tool: ball(), heights, wcsOrigin: { x: 0, y: 0, z: 0 }, region: [circle(30)],
+    linking:{entryType:'plunge',rampAngle:3},
     spindleRpm: 18000, machine: { maxCuttingFeed: 5000, minSpindleRpm: 6000, maxSpindleRpm: 24000 }, ...over,
   }
 }
+
+it('honours Pattern ramp entry instead of silently plunging, while selected Plunge stays unchanged',()=>{
+  const spec={version:1,units:'mm',anchor:'wcs-origin',depth:.15,
+    curves:[{kind:'xy',x:'t',y:'0',t:[0,10]}]}
+  const request=payload(spec,{region:[rect(40,40)],linking:{entryType:'ramp_linear',rampAngle:3}})
+  const result=buildPatternToolpath(request)
+  const replay=measure({moves:result.moves,tool:request.tool,entryType:'ramp_linear',family:'pattern',cellMm:.1,
+    bounds:{minX:-20,minY:-20,minZ:-1,maxX:20,maxY:20,maxZ:0},prior:[]})
+  expect(replay.automaticPlungesIntoMaterial).toBe(0)
+  expect(result.moves.some(m=>m.role==='cut'&&m.x===10)).toBe(true)
+  expect(buildPatternToolpath({...request,linking:{entryType:'plunge',rampAngle:3}}).moves.some(m=>m.role==='plunge')).toBe(true)
+})
 
 /** Split the cut moves into passes: each starts at a plunge. */
 function passes(moves: ToolpathMove[]): ToolpathMove[][] {

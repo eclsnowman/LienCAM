@@ -1,0 +1,21 @@
+/* Owner 2026-11-11: compact the selection summary without changing other cards. */
+.ui2-selection-summary .kit-card-header {
+  min-height: var(--h-ctl);
+  padding-inline: var(--sp4);
+}
+.ui2-selection-summary .kit-card-body { padding: 0; }
+.ui2-selection-summary .kit-section-header { min-height: var(--h-ctl); }
+.ui2-selection-summary .kit-section-body {
+  padding: var(--sp1) var(--sp4) var(--sp3);
+  gap: var(--sp1);
+}
+.ui2-selection-summary .kit-proprow { min-height: var(--h-small); }
+.ui2-selection-summary .ui2-summary-counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp1) var(--sp4);
+}
+[data-ui2] .ui2-selection-summary .ui2-summary-counts .kit-proprow {
+  grid-template-columns: minmax(0, max-content) max-content;
+  column-gap: var(--sp2);
+}

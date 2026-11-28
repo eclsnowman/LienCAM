@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { shown } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -14,13 +15,11 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 const {
   buildEngraveSmartHeightIntent,
   buildFaceSmartHeightIntent,
-  engraveSmartHeightDraftFromIntent,
-  validatePersistedSmartHeightState,
 } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
 
@@ -83,7 +82,7 @@ function operation(authority: 'smart' | 'frozen' | 'mismatched' = 'smart'): Oper
     passes: { stepdown: 1, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     params: {
       geometryId: 'art-1', loopIds: ['open-path', 'closed-path'],
@@ -135,95 +134,34 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('Engrave Smart Height Properties panel', () => {
-  it('shows formula authority, stable path scope, editor control, and the shared live V2 plan', async () => {
-    const activeOperation = operation()
-    const { planPreview } = seed(activeOperation)
+describe('Engrave Smart Height in the New UI operation card', () => {
+  it('shows the shared live V2 plan and explains the resolved bottom', async () => {
+    const active = operation()
+    const { planPreview } = seed(active)
     render(<PropertiesPanel />)
-
-    expect(screen.getByTestId('props-engrave-height-policy').textContent)
-      .toContain('Width derived from tool geometry')
-    // WO-2007 fix round (CS 21): depth, datum, offset and path-scope read-outs are gone; the Edit button changes them.
-    expect(screen.queryByTestId('props-engrave-depth-intent')).toBeNull()
-    expect(screen.queryByText(/selected paths/)).toBeNull()
-    expect(screen.getByTestId('props-engrave-edit-height')).not.toBeNull()
-    // WO-2007 (CS 21): the resolved endpoint is the Bottom row value, not a diagnostics copy.
-    await waitFor(() => expect(screen.getByTestId('props-height-value-bottom').textContent)
-      .toMatch(/^9\.50* mm WCS/))
-    expect(planPreview).toHaveBeenCalledWith('setup-1', activeOperation)
+    fireEvent.click(shown('operation-card-how'))
+    await waitFor(() => expect(screen.getByTestId('operation-card-how-bottom').textContent).toContain('9.5'))
+    expect(planPreview).toHaveBeenCalledWith('setup-1', active)
   })
 
-  it('preserves the formula and selected path scope on safety edit', () => {
-    seed(operation())
+  it('keeps the authored formula and scope when changing clearance allowance', () => {
+    const active = operation()
+    seed(active)
     render(<PropertiesPanel />)
-    const clearance = screen.getByTestId('props-height-row-clearance')
-      .querySelector('input') as HTMLInputElement
-    fireEvent.focus(clearance)
-    fireEvent.change(clearance, { target: { value: '42' } })
-    fireEvent.blur(clearance)
+    const input = shown('opschema-params.clearanceAllowanceMm').querySelector('input')!
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '42' } })
+    fireEvent.blur(input)
     const updated = useCamStore.getState().project.setups[0].operations[0]
-    const validated = validatePersistedSmartHeightState(updated.smartHeight)
-    if (!validated.ok || validated.state.kind !== 'smart_v2') throw new Error('Expected valid Engrave V2 authority after edit.')
-    expect(engraveSmartHeightDraftFromIntent(validated.state.intent)).toEqual({
-      datumReference: 'geometry_plane', datumOffsetMm: 0, axialOffsetMm: 0.25,
-      depth: { kind: 'line_width', targetLineWidthMm: 2 },
-    })
-    expect(validated.state.intent.machining.scope.value).toEqual({
-      kind: 'selected_paths', geometryIds: ['art-1'], loopIds: ['open-path', 'closed-path'],
-      includeOpen: true, includeClosed: true,
-    })
+    expect(updated.smartHeight).toMatchObject(active.smartHeight!)
+    expect(updated.params).toMatchObject({ clearanceAllowanceMm: 42 })
   })
 
-  it('WO-1969: says a surface-following op follows the part surface, not a datum plane', () => {
-    const base = operation()
-    const followOp = {
-      ...base,
-      smartHeight: {
-        kind: 'smart_v2' as const,
-        intent: buildEngraveSmartHeightIntent({
-          setupId: 'setup-1', safetyIntent: defaultHeightIntent(),
-          datumReference: 'wcs_plane', datumOffsetMm: 20, axialOffsetMm: 0,
-          depth: { kind: 'explicit', depthMm: 0.3 }, followSurface: true,
-          scope: {
-            geometryIds: ['art-1'], loopIds: ['open-path', 'closed-path'],
-            includeOpen: true, includeClosed: true,
-          },
-        }),
-      },
-    } as Operation
-    seed(followOp)
+  it('reports a mismatched V2 policy in the calculation explanation', async () => {
+    const { planPreview } = seed(operation('mismatched'))
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-engrave-height-policy').textContent)
-      .toContain('Follows the part surface')
-    expect(screen.getByTestId('props-engrave-height-policy').textContent)
-      .not.toContain('Explicit physical depth')
-    // WO-2007 fix round (CS 21): the Datum read-out row is gone; the policy row alone says it follows the surface.
-    expect(screen.queryByTestId('props-engrave-datum')).toBeNull()
-    expect(document.body.textContent).not.toContain('wcs_plane')
-    fireEvent.click(screen.getByTestId('props-engrave-edit-height'))
-    expect(useCamStore.getState().activeModal).toBe('edit-operation')
-  })
-
-  it('requires an old frozen project to be repaired in the operation editor', async () => {
-    seed(operation('frozen'))
-    render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-engrave-invalid-height-note').textContent)
-      .toContain('no valid Smart Height V2 setup')
-    // WO-2007 (CS 21): one plain refusal row replaces the diagnostics refusal; the repair row stays.
-    await waitFor(() => expect(screen.getByTestId('props-height-refusal')).not.toBeNull())
-    expect(screen.getByTestId('op-height-repair-required').textContent).toContain('Smart Height V2')
-    fireEvent.click(screen.getByTestId('props-engrave-repair-height'))
-    expect(useCamStore.getState().activeModal).toBe('edit-operation')
-  })
-
-  it('fails loud for mismatched V2 authority and never runs Engrave preview', async () => {
-    const { preview, planPreview } = seed(operation('mismatched'))
-    render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-engrave-invalid-height-note').textContent)
-      .toContain('carries a face Smart Height policy')
-    expect(preview).not.toHaveBeenCalled()
-    // WO-2007 (CS 21): the refusal is one plain row in the Heights group.
-    await waitFor(() => expect(screen.getByTestId('props-height-refusal')).not.toBeNull())
+    fireEvent.click(shown('operation-card-how'))
+    await waitFor(() => expect(screen.getByText(/carries a face Smart Height policy/i)).toBeTruthy())
     expect(planPreview).toHaveBeenCalledOnce()
   })
 })

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3048 (WO-3028 item 5, split): the tool-reach trim leaves no empty visits.
 //
 // form-cylinder adaptive_3d, switch ON: the strategy cuts down to Z0.83, and the store's
@@ -18,7 +19,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Tool, ToolpathMove } from '../../types'
 import type { StockState } from '../../lib/cam/stockState'
-import { trimToolpathToToolReachFor3d } from '../../lib/cam/holderClearanceGate'
+import { dropEmptyReachVisits, trimToolpathToToolReachFor3d } from '../../lib/cam/holderClearanceGate'
 import { trimToToolReachInPartFrame } from '../../store/toolReachInputs'
 
 const STOCK_TOP = 15
@@ -67,7 +68,10 @@ const trim = (moves: readonly ToolpathMove[], dropEmptyVisits?: boolean) => trim
 const isTraverse = (m: ToolpathMove) => m.type === 'rapid' || m.role === 'rapid'
 
 /** Every visit (from a move at the path's top down and back up to the top) whose moves
- *  are all rapids or straight feed descents: it goes somewhere and cuts nothing. */
+ *  are all rapids or straight feed descents: it goes somewhere and cuts nothing. Since
+ *  #1073 the trim re-enters by an entry ramp instead of a straight plunge, so a visit whose
+ *  only feed moves are its entry ramp is empty too (Architect 11-14 Fix A). A ramp followed
+ *  by any cutting move is not: that cutting move fails the check. */
 function emptyVisits(moves: readonly ToolpathMove[]): number[][] {
   const top = Math.max(...moves.map(m => m.z))
   const atTop = (m: ToolpathMove) => m.z >= top - 1e-6
@@ -80,7 +84,7 @@ function emptyVisits(moves: readonly ToolpathMove[]): number[][] {
     const inside = moves.slice(from + 1, back + 1)
     const cutsNothing = inside.every((m, k) => {
       const previous = moves[from + k]
-      return isTraverse(m) || (m.x === previous.x && m.y === previous.y && m.z < previous.z)
+      return isTraverse(m) || m.role === 'ramp' || (m.x === previous.x && m.y === previous.y && m.z < previous.z)
     })
     if (back > from + 1 && cutsNothing) visits.push([from + 1, back])
     from = back
@@ -116,6 +120,19 @@ describe('WO-3048 the tool-reach trim leaves no empty visits', () => {
     expect(on.slice(lift, lift + 3)).toEqual([rapid(-10, -20, TOP), rapid(20, 20, TOP), rapid(20, 20, 16)])
   })
 
+  it('Fix A: a visit that is only its entry ramp goes; a visit with a ramp and then a cut stays', () => {
+    const ramp = (x: number, y: number, z: number): ToolpathMove => ({ type: 'feed', role: 'ramp', x, y, z, feed: 350 })
+    const keep = [rapid(0, 0, TOP), cut(10, 0, TOP)]
+    const rampOnly = [rapid(-5, 0, TOP), ramp(-4, 0, 20), ramp(-5, 0, 15), ramp(-5, 0, 12), rapid(-5, 0, TOP)]
+    const rampThenCut = [rapid(5, 0, TOP), ramp(6, 0, 20), ramp(5, 0, 15), cut(9, 0, 15), rapid(9, 0, TOP)]
+    const last = [rapid(20, 0, TOP), rapid(20, 0, 16), cut(25, 0, 16), rapid(25, 0, TOP)]
+    const dropped = dropEmptyReachVisits([...keep, ...rampOnly, ...last])
+    expect(dropped.dropped).toBe(1)
+    expect(dropped.moves.some(m => m.role === 'ramp')).toBe(false)
+    const kept = [...keep, ...rampThenCut, ...last]
+    expect(dropEmptyReachVisits(kept)).toEqual({ moves: kept, dropped: 0 })
+  })
+
   it('switch on, nothing stopped: the moves object is untouched', () => {
     const shallow: ToolpathMove[] = [
       rapid(0, 0, TOP), rapid(0, 0, 16), cut(10, 0, 16), rapid(10, 0, TOP),
@@ -132,7 +149,7 @@ describe('WO-3048 the tool-reach trim leaves no empty visits', () => {
     expect(on.filter(m => m.role === 'cut' && m.z >= 15)).toHaveLength(cuts(PLANNED).filter(m => m.z >= 15).length)
   })
 
-  it('the store seam passes the option through; only the adaptive_3d route sets it, from the WO-3028 switch', () => {
+  it('the store seam passes the option through; the adaptive_3d route still takes the WO-3028 switch alongside finish routes', () => {
     const seam = (dropEmptyVisits?: boolean) => trimToToolReachInPartFrame({
       operation: 'Adaptive 3D', moves: PLANNED, tool: SHORT_FLUTE, part: { positions: [], indices: [] },
       partToleranceMm: 0.05, params: { clearanceAllowanceMm: 0.25 }, workholding: [], remainingStock: block,
@@ -141,10 +158,12 @@ describe('WO-3048 the tool-reach trim leaves no empty visits', () => {
     expect(emptyVisits(seam(true))).toEqual([])
     expect(seam(false)).toEqual(seam())
     expect(emptyVisits(seam()).length).toBeGreaterThan(0)
-    const store = readFileSync('src/store/index.ts', 'utf8')
+    const store = readFileSync(fixturePath('src/store/index.ts'), 'utf8')
     const sets = [...store.matchAll(/dropEmptyVisits: ADAPTIVE_ENTRY_POLICY\.entriesAtMaterial/g)]
     expect(sets).toHaveLength(1)
-    expect(store.match(/dropEmptyVisits/g)).toHaveLength(1)
+    expect([...store.matchAll(/dropEmptyVisits: ([^,\n]+)/g)].map(match => match[1])).toEqual([
+      'isSteepShallow', 'true', 'ADAPTIVE_ENTRY_POLICY.entriesAtMaterial',
+    ])
     // The one setter is the adaptive_3d strategy's own trim: the nearest trim call above it
     // comes after the adaptive strategy ran, with no other 3D strategy in between.
     const before = store.slice(0, sets[0].index)
@@ -156,7 +175,7 @@ describe('WO-3048 the tool-reach trim leaves no empty visits', () => {
   it('the committed stick record: switch off identical, switch on no empty adaptive visits and every other step identical', () => {
     // The long production runs (planChain over every alpha.3 chain, ~70 min a side) are an evidence capture, not a slice
     // test: src/tests/evidence/WO-3048/p0Capture.capture.ts wrote this record, compare.py compared it.
-    const record = JSON.parse(readFileSync('src/tests/evidence/WO-3048/benchmark-before-after.json', 'utf8')) as {
+    const record = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-3048/benchmark-before-after.json'), 'utf8')) as {
       off: { chainsBefore: number; chainsAfter: number; differences: string[] }
       on: { adaptive3dStepsChanged: { chain: string; step: string; emptyVisits: [number, number] }[]
         otherStepDifferences: string[]; adaptive3dRows: Record<string, { status: [string, string]; 'M-SAFE-2': [number, number] }> }

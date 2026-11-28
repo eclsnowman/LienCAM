@@ -27,7 +27,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox')
+const { SketchToolbox } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { sketcherToolStore } = await import('../../lib/sketch/sketcher')
 
@@ -46,7 +46,7 @@ beforeEach(() => {
 // Text field needs a selector NumericInput can't collide with. The "Text" tool
 // arm-button (SketchToolbox toolbar) also shares the plain string "Text",
 // ruling out getByText('Text') for presence checks too.
-const TEXT_FIELD_SELECTOR = 'input[spellcheck="false"]'
+const TEXT_FIELD_SELECTOR = 'input[spellcheck="false"]:not([inputmode="decimal"])'
 
 describe('WO-1473: TextInputRow Text field only live once an entity is being edited', () => {
   it('does NOT render the Text field while the text tool is armed pre-placement', () => {

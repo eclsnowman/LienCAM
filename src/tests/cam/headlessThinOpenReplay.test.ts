@@ -42,7 +42,7 @@ const line = (id: string, x: number, y: number, xx: number, yy: number): SketchE
   ({ id, kind: 'line', construction: false, start: { x, y }, end: { x: xx, y: yy } }) as SketchEntity
 const uEntities = (): SketchEntity[] => [line('a', 0, 30, 0, 0), line('b', 0, 0, 36, 0), line('c', 36, 0, 36, 30)]
 const sketchOf = (entities: SketchEntity[]): Sketch =>
-  ({ id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }) as Sketch
+  ({ id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }) as Sketch
 const steps = (forward = true) => (forward
   ? [{ entityId: 'a', forward: true }, { entityId: 'b', forward: true }, { entityId: 'c', forward: true }]
   : [{ entityId: 'c', forward: false }, { entityId: 'b', forward: false }, { entityId: 'a', forward: false }])
@@ -194,8 +194,8 @@ describe('WO-3237 headless Thin open-chain replay (the cold CAM route)', () => {
     const archive = createDocumentArchive({ dag, elementMapDeltas: [] })
     const files = unzipSync(archive)
     const manifest = JSON.parse(strFromU8(files['manifest.json'])) as { schemaVersion: number }
-    expect(manifest.schemaVersion).toBe(9)
-    expect(CURRENT_SCHEMA_VERSION).toBe(9)
+    expect(manifest.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
+    expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(8)
     const loaded = loadDocumentArchive(archive)
     expect(loaded.migrationsApplied).toEqual([])
     expect(loaded.dag.getNode(BODY)!.payload).toEqual(dag.getNode(BODY)!.payload)

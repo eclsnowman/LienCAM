@@ -1,5 +1,5 @@
 // WO-3038 (alpha.3 A3-07): medial-axis construction, re-hosted from today's V-carve axis
-// (src/lib/cam/vcarve2d/medialAxis.ts, read-only; copied, not moved).
+// (src/lib/cam/vcarve2d/medialAxis.ts, retired; test oracle: src/tests/helpers/medialLegacy.ts).
 //
 // The Voronoi diagram of a dense boundary sampling approximates the medial axis (Brandt and
 // Algazi 1994; Amenta, Bern and Eppstein 1998). The samples are triangulated (vendored

@@ -1,3 +1,4 @@
+import { machineControllerDefinition } from '../../../types'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 const networkText = textFor('machine-definition.wo3207')
@@ -13,7 +14,7 @@ import { useCamStore } from '../../../store'
 import { useUiPrefs } from '../../../store/uiPrefs'
 import { BRIDGE_DEFAULT_PORT } from '../../../lib/machine/bridgeTransport'
 import { droppedTypedValuesMessage } from '../../../lib/machine/operatorMessages'
-import { bridgeProcessStatus } from '../../../lib/machine/bridgeHost'
+import { bridgeProcessStatus, resetSupervisorQuiet } from '../../../lib/machine/bridgeHost'
 import { startBridge } from '../../../lib/machine/bridgeHost'
 import { useMachineDefHideEmptySettings } from '../../../lib/machine/uiPrefs'
 import { useSyncExternalStore } from 'react'
@@ -95,7 +96,7 @@ import { withVfdValue } from './SpindleLinkSection'
 import { type MachineSpindleLinkDefinition } from '../../../types'
 import { validateVfdDefinition } from '../../../lib/machine/vfd'
 import { completeVfdRunStateValues, VFD_MODEL_TEMPLATES } from '../../../lib/machine/vfd'
-import { applyMachineSpindleLinkDefinition } from '../../../lib/machine/machineSession'
+import { applyMachineSpindleLinkDefinition, removeMachineVfdLink } from '../../../lib/machine/machineSession'
 import { type VfdEditContext } from './SpindleLinkSection'
 import { type ApplyReportLine } from '../../../lib/machine/machineSession'
 import { type DefGroup } from './DefinitionNavigation'
@@ -113,7 +114,7 @@ import { uccncSettingField } from '../../../lib/machine/uccncProfileImport'
 import { createDefaultControllerDefinition } from '../../../types'
 import { AXIS_NAMES } from '../../../types'
 import { type AxisDefinition } from '../../../types'
-import { withAxisSoftLimitEdited, withAxisTravelEdited } from '../../../lib/machine/axisSoftLimitEdit'
+import { withAxisTravelAreaEdited, withAxisSoftLimitEdited, withAxisTravelEdited } from '../../../lib/machine/axisSoftLimitEdit'
 import { machineHomeConvention, machineTravel } from '../../../types'
 import { signedAxisRange } from '../../../lib/machine/machineEnvelope'
 import { createDefaultAxisDefinition } from '../../../types'
@@ -127,18 +128,18 @@ import { createDefaultAxisHomingDefinition } from '../../../types'
 import { withAxisHomingStated } from '../../../types'
 import { withAxisHomeBackOffStated } from '../../../types'
 import { withAxisHomeInputStated } from '../../../types'
-import { validateControllerDefinition } from '../../../types'
+import { axisTravelArea, machineBoundaryProblem, validateControllerDefinition } from '../../../types'
 import { withMachineDefinitionProfileBaseline } from '../../../lib/machine/machineSession'
 import { machineDefinitionApplyProvenance } from '../../../lib/machine/machineSession'
 import { applyActiveMachineDefinition } from '../../../lib/machine/machineSession'
 import { describeApplyOutcome } from '../../../lib/machine/machineSession'
 import { controllerDefinitionPins } from '../../../types'
 import { axisSoftLimitsAreStated } from '../../../lib/machine/resolvedMachineMotion'
-import { isPinAssigned } from '../../../types'
+import { isPinAssigned, withoutMachineSettingCopies } from '../../../types'
 import { controllerSurface } from '../../../lib/machine/controllerSurface'
 import { definitionProblemGroup } from './DefinitionNavigation'
 import { axisColorVar } from './DefinitionFields'
-import { Plus } from 'lucide-react'
+import { Plus } from '../controlIcons'
 
 
 /** WHICH definition an apply answer was about: the machine's id plus its
@@ -146,9 +147,9 @@ import { Plus } from 'lucide-react'
  *  stale "Applied" can never stand over a definition the board has not seen.
  *  (WO-928's rule, carried here with the verb - not a second one.) */
 export function definitionSignature(m: MachineConfig | null): string | null {
-  return m && m.controllerDefinition
-    ? `${m.id}:${JSON.stringify(m.controllerDefinition)}`
-    : null
+  if (!m) return null
+  const definition = machineControllerDefinition(withoutMachineSettingCopies(m))
+  return definition ? `${m.id}:${JSON.stringify(definition)}` : null
 }
 
 /** Profile fields that cannot become live through controller-definition Apply.
@@ -170,7 +171,7 @@ export function reconnectBoundSignature(machine: MachineConfig): string {
     unsentSettings: _unsentSettings,
     skew: _skew,
     ...reconnectBound
-  } = machine
+  } = withoutMachineSettingCopies(machine)
   return JSON.stringify(reconnectBound)
 }
 
@@ -232,6 +233,8 @@ export function withDefinitionAxisHomingEdited(
 // ---------------------------------------------------------------------------
 
 export interface MachineDefinitionPanelProps {
+  /** The New UI stages VFD edits until its Save action. */
+  deferVfdEdits?: boolean
   /** Control's selected transport. Standalone/library tests fall back to the
    * machine's declared controller so the surface remains useful on its own. */
   connectionKind?: MachineConnectionKind
@@ -328,6 +331,7 @@ function controlUsesBridge(): boolean {
 export async function ensureBridgeForControl(press = false): Promise<boolean> {
   // A UCCNC profile can run on the in-app simulator without its bridge.
   if (!controlUsesBridge()) return true
+  if (press) resetSupervisorQuiet()
   if (automaticBridgeStart !== null) return automaticBridgeStart
   automaticBridgeStart = (async () => {
     const bridgePort = currentBridgePort()
@@ -429,7 +433,7 @@ if (typeof document !== 'undefined') {
         })
         return
       }
-      const opensControl = target?.closest('[data-testid="mode-tab-control"]') !== null
+      const opensControl = target?.closest('[data-testid="ui2-tab-control"]') != null
       if (!opensControl) return
       void ensureBridgeForControl()
     }, true)
@@ -451,6 +455,7 @@ if (typeof document !== 'undefined') {
 }
 
 export function useMachineDefinitionPanel({
+  deferVfdEdits = false,
   connectionKind,
   connectionBusy = false,
   controllerSetupFocus = 0,
@@ -521,6 +526,7 @@ export function useMachineDefinitionPanel({
   const appliedMachine         = useCamStore((s) => s.control.appliedMachine)
   const projectMachine         = useCamStore((s) => s.project.machine)
   const updateMachineInLibrary = useCamStore((s) => s.updateMachineInLibrary)
+  const addMachineToLibrary    = useCamStore((s) => s.addMachineToLibrary)
   const setProjectMachine      = useCamStore((s) => s.setProjectMachine)
   const addConsoleEvent        = useCamStore((s) => s.addConsoleEvent)
   // WO-1263: used-only choice. The legacy hook/storage name preserves prefs.
@@ -675,7 +681,7 @@ export function useMachineDefinitionPanel({
   const refreshBridgeProcessState = useCallback(async (): Promise<BridgePanelState> => {
     if (!bridgeRoute) return { kind: 'unavailable' }
     try {
-      const next = bridgePanelState(await bridgeProcessStatus(bridgePort))
+      const next = bridgePanelState(await bridgeProcessStatus(bridgePort, { passive: true }))
       if (mountedRef.current) setBridgeProcessState(next)
       return next
     } catch {
@@ -692,7 +698,7 @@ export function useMachineDefinitionPanel({
     }
     let current = true
     setBridgeProcessState({ kind: 'checking' })
-    void bridgeProcessStatus(bridgePort)
+    void bridgeProcessStatus(bridgePort, { passive: true })
       .then((status) => {
         if (!current) return
         setBridgeProcessState(bridgePanelState(status))
@@ -774,6 +780,8 @@ export function useMachineDefinitionPanel({
     { id: string; values: Record<string, string> } | null
   >(null)
   const pendingVfdValues = pendingVfdEdit?.id === source.id ? pendingVfdEdit.values : {}
+  const [stagedVfdError, setStagedVfdError] = useState<string | null>(null)
+  useEffect(() => { setStagedVfdError(null) }, [source.id])
   const vfdRefusalReported = useRef(new Set<string>())
   // The machine session owns this fact because the bridge call survives this
   // panel unmounting. Event handlers also query it directly to close the
@@ -841,7 +849,6 @@ export function useMachineDefinitionPanel({
     const changed = withVfdValue(spindleDefinition as VfdDefinition, path, parsed.value)
     const candidate = {
       ...changed,
-      verified: false,
       provenance: { kind: 'edited-here', source: controlText('useMachineDefinitionPanel.text014', { value1: String(source.id) }) },
     } as MachineSpindleLinkDefinition
     // WO-2009: checked as it will be SENT - a saved link that names a shipped
@@ -1055,14 +1062,14 @@ export function useMachineDefinitionPanel({
   >(null)
   const pendingOwned = (
     p: { id: string; definition: ControllerDefinition | undefined } | null,
-  ): boolean => p !== null && p.id === source.id && p.definition === source.controllerDefinition
+  ): boolean => p !== null && p.id === source.id && p.definition === machineControllerDefinition(source)
   const pendingSettings: PendingSettings = pendingOwned(pendingEdit) && pendingEdit
     ? pendingEdit.values
     : {}
   const setPendingSettings = (next: (p: PendingSettings) => PendingSettings): void => {
     setPendingEdit((p) => ({
       id: source.id,
-      definition: source.controllerDefinition,
+      definition: machineControllerDefinition(source),
       values: next(pendingOwned(p) && p ? p.values : {}),
     }))
   }
@@ -1262,7 +1269,7 @@ export function useMachineDefinitionPanel({
     // reads are the dependencies, and naming them is what makes the effect run
     // on a machine switch rather than on every keystroke's new map.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingEdit, source.id, source.controllerDefinition, addConsoleEvent])
+  }, [pendingEdit, source.id, machineControllerDefinition(source), addConsoleEvent])
 
   // THE RECORD-LEVEL EDIT, and it is what decides WHICH record is rendered.
   const editing = edit !== null && edit.id === source.id
@@ -1293,7 +1300,7 @@ export function useMachineDefinitionPanel({
    *  Revert was greyed out, and the unsaved-changes guard saw nothing to warn
    *  about. Any pending entry counts, not only the refused ones: `pending` is
    *  by definition text the record has not taken verbatim. */
-  const dirty = editing || skewRefused || Object.keys(pendingSettings).length > 0
+  const dirty = editing || skewRefused || stagedVfdError !== null || Object.keys(pendingSettings).length > 0
     || Object.keys(allSettingsTyped).length > 0
   const saved = savedId === source.id && !dirty
 
@@ -1306,7 +1313,7 @@ export function useMachineDefinitionPanel({
     setSavedId(null)
   }
 
-  const def = draft.controllerDefinition
+  const def = machineControllerDefinition(draft)
 
   /** THE SLAVED AXIS: the axis NAMED as another axis's slave, which is the one
    *  a gantry skew is measured about. On Operator's machine Y carries
@@ -1348,7 +1355,7 @@ export function useMachineDefinitionPanel({
    *  of from its text twin. Renaming it is a second diff and belongs in one.
    */
   const unsent = createSettingSource({
-    definition: draft.controllerDefinition ?? null,
+    definition: machineControllerDefinition(draft) ?? null,
     unsent: draft.unsentSettings,
     controller: draft.controller,
     // THE MACHINE'S CONTROLLER AND THE CATALOGUE'S ARE TWO FACTS, and this line
@@ -1389,8 +1396,8 @@ export function useMachineDefinitionPanel({
     .filter((key) => unsent.invalid(key)).length
 
   const patchDefinition = (mut: (d: ControllerDefinition) => ControllerDefinition) => {
-    editDraft((m) => (m.controllerDefinition
-      ? { ...m, controllerDefinition: mut(m.controllerDefinition) }
+    editDraft((m) => (machineControllerDefinition(m)
+      ? { ...m, controllerDefinition: mut(machineControllerDefinition(m)!) }
       : m))
   }
 
@@ -1431,10 +1438,22 @@ export function useMachineDefinitionPanel({
    *  modal's Travel field uses too. A ONE-END edit: the homing value is left
    *  exactly as typed - pulling a soft limit inside the switch is routine and
    *  never moves the switch. */
+  const patchAxisTravel = (axis: AxisName, end: 'min' | 'max', value: number, reportedSoft?: { min: number; max: number }) => {
+    editDraft(m => {
+      return { ...m, controllerDefinition: withAxisTravelAreaEdited(m, axis, end, value, reportedSoft) }
+    })
+  }
   const patchAxisSoftLimit = (axis: AxisName, end: 'min' | 'max', value: number) => {
-    editDraft((m) => (m.controllerDefinition
-      ? { ...m, controllerDefinition: withAxisSoftLimitEdited(m, axis, end, value) }
-      : m))
+    editDraft(m => {
+      const configured = machineControllerDefinition(m)?.axes.find(a => a.axis === axis)
+      if (!configured) return m
+      const travel = axisTravelArea(configured)
+      const statedArea = configured.travelMin !== undefined || configured.travelMax !== undefined || axisSoftLimitsAreStated(m, axis)
+      const usableArea = Number.isFinite(travel.min) && Number.isFinite(travel.max) && travel.max > travel.min
+      const frozen = statedArea && usableArea
+        ? { ...m, controllerDefinition: withAxisTravelAreaEdited(m, axis, 'min', travel.min) } : m
+      return { ...m, controllerDefinition: withAxisSoftLimitEdited(frozen, axis, end, value) }
+    })
   }
 
   /** A `.pro` carries a section only for the axes the machine has, so a
@@ -1543,9 +1562,14 @@ export function useMachineDefinitionPanel({
    *  same write-through to the active-machine mirror, same "saved as typed with
    *  its problems reported into the machine console" behaviour. Anything else
    *  would be a second persistence path. */
-  const commit = (): MachineConfig => {
-    const problems = draft.controllerDefinition
-      ? validateControllerDefinition(draft.controllerDefinition)
+  const commit = (acceptedVfd?: { definition: MachineSpindleLinkDefinition | null }): MachineConfig | null => {
+    const boundaryProblem = machineBoundaryProblem(machineControllerDefinition(draft))
+    if (boundaryProblem) {
+      addConsoleEvent({ severity: 'warning', source: 'machine', message: boundaryProblem })
+      return null
+    }
+    const problems = machineControllerDefinition(draft)
+      ? validateControllerDefinition(machineControllerDefinition(draft)!)
       : []
     if (problems.length > 0) {
       addConsoleEvent({
@@ -1569,18 +1593,18 @@ export function useMachineDefinitionPanel({
     // measured must not come out of a save carrying the word "skew".
     const clearingSkew = 'skew' in source && !('skew' in draft)
     const controllerDefinition = withMachineDefinitionProfileBaseline(
-      source.controllerDefinition,
-      draft.controllerDefinition,
+      machineControllerDefinition(source),
+      machineControllerDefinition(draft),
     )
     const record: MachineConfig = clearingSkew
       ? { ...draft, controllerDefinition, skew: undefined }
       : { ...draft, controllerDefinition }
-    // Spindle-link edits deliberately bypass this panel's ordinary draft: the
-    // bridge receipt becomes the machine record immediately. A draft opened
-    // before that receipt therefore holds an older document and must not take
-    // authority back when Save persists unrelated definition fields. Preserve
-    // both the live value and whether the machine has stated this key at all.
-    if (Object.prototype.hasOwnProperty.call(source, 'spindleLinkDefinition')) {
+    // Classic stores accepted link edits immediately. New UI Save supplies
+    // the accepted receipt explicitly; other commits preserve the latest
+    // stored link instead of promoting a stale or unvalidated draft.
+    if (acceptedVfd !== undefined) {
+      record.spindleLinkDefinition = acceptedVfd.definition
+    } else if (Object.prototype.hasOwnProperty.call(source, 'spindleLinkDefinition')) {
       record.spindleLinkDefinition = source.spindleLinkDefinition
     } else {
       delete record.spindleLinkDefinition
@@ -1599,8 +1623,37 @@ export function useMachineDefinitionPanel({
         if (Object.prototype.hasOwnProperty.call(source, 'macros')) record.macros = source.macros
         else delete record.macros
       }
+      // rc1 (S13): the Tools tab writes the tool table, probe overrides and pads at once, the
+      // same way. A draft that never touched one of them keeps what the record now says, so a
+      // Save here never puts back a Tools-tab number (or a measured length) from before it.
+      for (const key of ['toolTable', 'probeOverrides', 'probePads', 'activeProbePadId'] as const) {
+        if (draft[key] !== edit.base[key]) continue
+        if (Object.prototype.hasOwnProperty.call(source, key)) (record as unknown as Record<string, unknown>)[key] = source[key]
+        else delete record[key]
+      }
+      // A draft that changed some probe overrides takes ONLY those fields over what the record
+      // now holds, so a Tools-tab value typed while this window was open is not lost on Save.
+      if (draft.probeOverrides !== edit.base.probeOverrides && source.probeOverrides) {
+        const merged = { ...source.probeOverrides }
+        const before = edit.base.probeOverrides ?? {}
+        for (const [field, value] of Object.entries(draft.probeOverrides ?? {})) {
+          if (before[field as keyof typeof before] !== value) (merged as Record<string, unknown>)[field] = value
+        }
+        record.probeOverrides = merged
+      }
     }
-    updateMachineInLibrary(record.id, record)
+    // A project machine that is not in the library (a job opened on another
+    // PC, or a lost library) has no entry to update: Save adds it, and says
+    // so, instead of updating nothing.
+    if (useCamStore.getState().machineLibrary.some((m) => m.id === record.id)) {
+      updateMachineInLibrary(record.id, record)
+    } else {
+      addMachineToLibrary(record)
+      addConsoleEvent({
+        severity: 'info', source: 'machine',
+        message: controlText('useMachineDefinitionPanel.text063', { value1: String(record.name) }),
+      })
+    }
     // WO-928 / F17 - preserve CAM's separate project copy only when this is
     // also CAM's selected record. A distinct Control pick stays independent.
     if (record.id === projectMachine.id) setProjectMachine(record)
@@ -1627,7 +1680,37 @@ export function useMachineDefinitionPanel({
       ?? (stored.project.machine.id === record.id ? stored.project.machine : record)
   }
 
+  /** Save is the sole New UI boundary that may send a staged VFD definition. */
+  const save = async (): Promise<MachineConfig | null> => {
+    const boundaryProblem = machineBoundaryProblem(machineControllerDefinition(draft))
+    if (boundaryProblem) {
+      addConsoleEvent({ severity: 'warning', source: 'machine', message: boundaryProblem })
+      return null
+    }
+    if (stagedVfdError) {
+      addConsoleEvent({ severity: 'warning', source: 'machine', message: stagedVfdError })
+      return null
+    }
+    if (deferVfdEdits && editing && edit && draft.spindleLinkDefinition !== edit.base.spindleLinkDefinition) {
+      const next = draft.spindleLinkDefinition
+      if (next) {
+        const validation = validateVfdDefinition(next as VfdDefinition)
+        if (!validation.ok) {
+          addConsoleEvent({ severity: 'warning', source: 'machine', message: validation.errors.map(e => e.sentence).join(' ') })
+          return null
+        }
+      }
+      const outcome = next
+        ? await applyMachineSpindleLinkDefinition(source.id, next, { declaring: !source.spindleLinkDefinition })
+        : await removeMachineVfdLink(source.id)
+      if (!outcome.stored) return null
+      return commit({ definition: outcome.definition })
+    }
+    return commit()
+  }
+
   const revert = () => {
+    setStagedVfdError(null)
     setEdit(null)
     setSavedId(null)
     setPendingEdit(null)
@@ -1688,8 +1771,8 @@ export function useMachineDefinitionPanel({
     // provenance carries the imported profile projection that `commit` stored,
     // so this comparison still means profile -> sent on every later Apply.
     const provenance = machineDefinitionApplyProvenance(
-      source.controllerDefinition,
-      draft.controllerDefinition,
+      machineControllerDefinition(source),
+      machineControllerDefinition(draft),
       draft.name,
     )
     // ALWAYS, not just when dirty. `commit` is what writes the edited
@@ -1698,7 +1781,8 @@ export function useMachineDefinitionPanel({
     // "what the app homes with" and "what goes on the wire" ONE set of values.
     // Gating this on `dirty` could leave Apply sending a definition the page is
     // not showing.
-    const savedRecord = commit()
+    const savedRecord = await save()
+    if (savedRecord === null) return
 
     // From here on nothing is claimed until the controller answers.
     setApplying(true)
@@ -1706,7 +1790,7 @@ export function useMachineDefinitionPanel({
     let ok = false
     let lines: ApplyReportLine[]
     try {
-      const definition = savedRecord.controllerDefinition
+      const definition = machineControllerDefinition(savedRecord)
       const outcome = definition
         ? await applyActiveMachineDefinition(provenance, definition, savedRecord.id)
         : {
@@ -1868,8 +1952,8 @@ export function useMachineDefinitionPanel({
   // The import issues, BY NAME. A surface that said "3 issues" instead of
   // naming them would rebuild the exact class of defect that cost this project
   // an evening - a report that says something happened without saying what.
-  const importIssues = draft.controllerDefinition?.importIssues ?? []
-  return { linuxSetup, absentAxisRow, editsConnectedMachine, allSettingsTyped, applyIsCurrent, applyState, applyTooltip, applying, assignedPins, authorityState, authorityText, bridgeAction, bridgeCapability, bridgeHello, bridgePort, bridgeProcessState, bridgeTextBlurred, bridgeTextFocused, commit, connectedMachineName, connectionBusy, connectionKind, connectionPhase, controllerSetupHighlighted, controllerSetupRef, def, defineController, defineHoming, detectedInstallRoot, dirty, draft, editDraft, enabledAxes, handleApply, handleBridgeAction, hideEmpty, importIssues, legacyBridgeStatusHost, linuxcncHello, linuxcncJoints, linuxcncOwnsSpindle, localLink, notAcceptedCount, noteBridgeSettingChanged, order, panelBodyRef, patchAxis, patchAxisPin, patchAxisSoftLimit, patchHoming, patchIoPin, pinProblem, pinText, polarityBoxFor, problems, rememberBridgeSetting, rememberPickedPath, revert, saved, section, sectionProblemCount, serialBaud, setAllSettingsTyped, setHideEmpty, setHomingOrderAt, setMachineBridgePort, setSection, setSettingSearch, setSkewTyped, settingSearch, setupKind, skewTyped, slavedAxis, source, spindleLink, spindleLinkIsForeign, spindleLinkOtherMachine, spindleStoredIsStated, toggleAxisEnabled, uccnc, unsent, unsetSoftLimitAxes, vfdEdit, visiblePins }
+  const importIssues = machineControllerDefinition(draft)?.importIssues ?? []
+  return { stagedVfdError, setStagedVfdError, save, linuxSetup, absentAxisRow, editsConnectedMachine, allSettingsTyped, applyIsCurrent, applyState, applyTooltip, applying, assignedPins, authorityState, authorityText, bridgeAction, bridgeCapability, bridgeHello, bridgePort, bridgeProcessState, bridgeTextBlurred, bridgeTextFocused, commit, connectedMachineName, connectionBusy, connectionKind, connectionPhase, controllerSetupHighlighted, controllerSetupRef, def, defineController, defineHoming, detectedInstallRoot, dirty, draft, editDraft, enabledAxes, handleApply, handleBridgeAction, hideEmpty, importIssues, legacyBridgeStatusHost, linuxcncHello, linuxcncJoints, linuxcncOwnsSpindle, localLink, notAcceptedCount, noteBridgeSettingChanged, order, panelBodyRef, patchAxis, patchAxisPin, patchAxisTravel, patchAxisSoftLimit, patchHoming, patchIoPin, pinProblem, pinText, polarityBoxFor, problems, rememberBridgeSetting, rememberPickedPath, revert, saved, section, sectionProblemCount, serialBaud, setAllSettingsTyped, setHideEmpty, setHomingOrderAt, setMachineBridgePort, setSection, setSettingSearch, setSkewTyped, settingSearch, setupKind, skewTyped, slavedAxis, source, spindleLink, spindleLinkIsForeign, spindleLinkOtherMachine, spindleStoredIsStated, toggleAxisEnabled, uccnc, unsent, unsetSoftLimitAxes, vfdEdit, visiblePins }
 }
 
 export type MachineDefinitionPanelState = ReturnType<typeof useMachineDefinitionPanel>

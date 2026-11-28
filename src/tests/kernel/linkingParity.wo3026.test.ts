@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3026 (alpha.3 A3-12): the kernel linking service at parity with today's links.
 //
 // Oracle: today's engine, untouched. Shadows on today's link code record every call the
@@ -19,7 +20,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { typedMock } from '../support/typedMock'
-import type { ToolpathMove } from '../../types'
+import { machineVelocityCaps, type ToolpathMove } from '../../types'
+import { CHIP_FEED_RUNGS } from '../../kernel/estimators/chipFeed'
 import type { IrMove } from '../../cam3d/ir/types'
 import type { PathBuildHeights, LinkPolicy, ConnectorSampler } from '../../cam3d/pathbuild'
 import type { WaterlinePass } from '../../cam3d/strategies/waterline/loops'
@@ -33,6 +35,8 @@ interface RasterCall {
 }
 interface WaterlineCall {
   passes: WaterlinePass[]; heights: PathBuildHeights; policy: WaterlineLinkPolicy; result?: IrMove[]; error?: string
+  /** The owner 11-18: the bridged entry (linkWaterlinePassesBridged) asks the surface; replayed from these. */
+  samples?: Array<{ xy: Float64Array; z: Float64Array }>
 }
 const rec = vi.hoisted(() => ({
   primitives: [] as PrimitiveCall[],
@@ -62,18 +66,24 @@ vi.mock('../../lib/cam/moves', async (importOriginal) => {
     floorHopAlong: wrap('floorHopAlong', actual.floorHopAlong),
     resolveFloorHopMm: (linking) => {
       const ret = actual.resolveFloorHopMm(linking)
-      rec.hopSettings.push({ input: structuredClone(linking), ret })
+      // Snapshot the resolver's value contract. Emit contexts also carry local
+      // proof/timing callbacks, which are not settings and cannot be cloned.
+      rec.hopSettings.push({ input: linking === undefined ? undefined : { floorHopMm: linking.floorHopMm }, ret })
       return ret
     },
   })
 })
+// #1073: Waterline and raster (E-NOTICE) policies carry an entry-notice callback; record only its settings (a
+// function cannot be cloned, and the replay below takes the notices on its own default).
+const settingsOnly = <T extends object>(value: T): T =>
+  Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v !== 'function')) as T
 vi.mock('../../cam3d/pathbuild', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../cam3d/pathbuild')>()
   return typedMock<typeof import('../../cam3d/pathbuild')>({
     ...actual,
     buildLinkedPath: async (passes, heights, policy, sampleSurface) => {
       const call: RasterCall = {
-        passes: passes.map(p => p.slice()), heights: structuredClone(heights), policy: structuredClone(policy), samples: [],
+        passes: passes.map(p => p.slice()), heights: structuredClone(heights), policy: structuredClone(settingsOnly(policy)), samples: [],
       }
       rec.raster.push(call)
       const sampler: ConnectorSampler = async (xy) => {
@@ -96,10 +106,25 @@ vi.mock('../../cam3d/strategies/waterline/link', async (importOriginal) => {
   return typedMock<typeof import('../../cam3d/strategies/waterline/link')>({
     ...actual,
     linkWaterlinePasses: (passes, heights, policy) => {
-      const call: WaterlineCall = { passes: structuredClone(passes as WaterlinePass[]), heights: structuredClone(heights), policy: structuredClone(policy) }
+      const call: WaterlineCall = { passes: structuredClone(passes as WaterlinePass[]), heights: structuredClone(heights), policy: structuredClone(settingsOnly(policy)) }
       rec.waterline.push(call)
       try {
         call.result = structuredClone(actual.linkWaterlinePasses(passes, heights, policy))
+        return call.result
+      } catch (error) {
+        call.error = (error as Error).message
+        throw error
+      }
+    },
+    linkWaterlinePassesBridged: async (passes, heights, policy, bridge) => {
+      const call: WaterlineCall = { passes: structuredClone(passes as WaterlinePass[]), heights: structuredClone(heights), policy: structuredClone(settingsOnly(policy)), samples: [] }
+      rec.waterline.push(call)
+      try {
+        call.result = structuredClone(await actual.linkWaterlinePassesBridged(passes, heights, policy, { surface: async xy => {
+          const z = await bridge.surface(xy)
+          call.samples!.push({ xy: xy.slice(), z: z.slice() })
+          return z
+        } }))
         return call.result
       } catch (error) {
         call.error = (error as Error).message
@@ -207,6 +232,8 @@ interface Program {
   toolDiameterMm: number
   /** Resolved rates for the role-feed check (2.5D and solid scenario tools). */
   rates?: ResolvedFeedrates
+  rapidRate?: number
+  caps?: { x?: number; y?: number; z?: number }
   status: string
 }
 const programs: Program[] = []
@@ -226,11 +253,12 @@ function planesOf(plan: { safety: { clearance: { wcsMm: number }; retract: { wcs
 }
 
 async function production(): Promise<void> {
+  const {useCamStore}=await import('../../store')
   for (const [label, scenario] of SCENARIOS_2D) {
     const reading = await runHeightScenario(scenario)
     programs.push({
       label, family: scenario.operation, moves: reading.moves, planes: planesOf(reading.plan),
-      toolDiameterMm: scenario.toolDiameter ?? (scenario.operation === 'drill' ? 5 : 6), rates: FALLBACK_RATES,
+      toolDiameterMm: scenario.toolDiameter ?? (scenario.operation === 'drill' ? 5 : 6), rates: FALLBACK_RATES, rapidRate:useCamStore.getState().project.machine.rapidRate, caps:machineVelocityCaps(useCamStore.getState().project.machine),
       status: `${reading.status} ${reading.errorMessage ?? reading.authoringError ?? ''}`.trim(),
     })
   }
@@ -254,7 +282,7 @@ async function production(): Promise<void> {
       const op = scenario.operations[index]
       programs.push({
         label: `${label} #${index + 1} ${op.kind}`, family: op.kind, moves: reading.moves, planes: planesOf(reading.plan),
-        toolDiameterMm: op.toolDiameter, rates: SOLID_RATES,
+        toolDiameterMm: op.toolDiameter, rates: SOLID_RATES, rapidRate:useCamStore.getState().project.machine.rapidRate, caps:machineVelocityCaps(useCamStore.getState().project.machine),
         status: `${reading.status}${reading.errorMessage ? ` (${reading.errorMessage})` : ''}`,
       })
     })
@@ -315,15 +343,24 @@ async function replayRaster(call: RasterCall): Promise<{ result?: IrMove[]; erro
   }
 }
 
-function replayWaterline(call: WaterlineCall): { result?: IrMove[]; error?: string } {
+async function replayWaterline(call: WaterlineCall): Promise<{ result?: IrMove[]; error?: string }> {
   try {
-    return { result: kernel.linkWaterlinePasses(call.passes, call.heights, call.policy) }
+    if (!call.samples) return { result: kernel.linkWaterlinePasses(call.passes, call.heights, call.policy) }
+    let k = 0
+    const surface = async (xy: Float64Array): Promise<Float64Array> => {
+      const sample = call.samples![k++]
+      if (!sample || sample.xy.length !== xy.length || sample.xy.some((v, i) => v !== xy[i])) throw new Error(`kernel linker asked for bridge sample ${k - 1} that today's did not`)
+      return sample.z.slice()
+    }
+    const result = await kernel.linkWaterlinePassesBridged(call.passes, call.heights, call.policy, { surface })
+    if (k !== call.samples.length) return { error: `kernel used ${k} of ${call.samples.length} bridge samples` }
+    return { result }
   } catch (error) {
     return { error: (error as Error).message }
   }
 }
 
-const EVIDENCE = resolvePath('src/tests/evidence/WO-3026/parity.json')
+const EVIDENCE = resolvePath('src/tests/fixtures/WO-3026/parity.json')
 
 // ─── the parity assertions ───────────────────────────────────────────────────
 
@@ -401,17 +438,17 @@ describe('WO-3026 kernel linking at parity with today\'s links', () => {
     expect(mismatches).toEqual([])
   })
 
-  it('waterline linker: the kernel copy equals today\'s on every recorded production call', () => {
+  it('waterline linker: the kernel copy equals today\'s on every recorded production call', async () => {
     const mismatches: string[] = []
     for (const [index, call] of rec.waterline.entries()) {
-      const out = replayWaterline(call)
+      const out = await replayWaterline(call)
       const same = call.error !== undefined ? out.error === call.error : JSON.stringify(out.result) === JSON.stringify(call.result)
       if (!same) mismatches.push(`${index}: ${out.error ?? 'moves differ'}`)
     }
     expect(mismatches).toEqual([])
   })
 
-  it('every production link is one the parity policy table allows for its family, whatever the retract / transition fields say', () => {
+  it('classifies production links by family without inert selectors (spec H3)', () => {
     const observed: Record<string, Record<string, Record<string, number>>> = {}
     const outside: string[] = []
     for (const program of programs) {
@@ -421,10 +458,8 @@ describe('WO-3026 kernel linking at parity with today\'s links', () => {
         const outcome = kernel.classifyLinkOutcome(span, program.planes)
         const cell = ((observed[program.family] ??= {})[linkCase] ??= {})
         cell[outcome] = (cell[outcome] ?? 0) + 1
-        for (const retractType of kernel.RETRACT_TYPES) for (const transitionType of kernel.TRANSITION_TYPES) {
-          const allowed = kernel.parityLinkOutcomes(program.family, { retractType, transitionType }, linkCase)
-          if (!allowed.includes(outcome)) outside.push(`${program.label} link@${span.start} ${linkCase} -> ${outcome} (${retractType}/${transitionType})`)
-        }
+        const allowed = kernel.familyLinkOutcomes(program.family, linkCase)
+        if (!allowed.includes(outcome)) outside.push(`${program.label} link@${span.start} ${linkCase} -> ${outcome}`)
       }
     }
     // Evidence is written only on request (WO3026_WRITE_EVIDENCE=1), so a run never rewrites a tracked file.
@@ -436,8 +471,14 @@ describe('WO-3026 kernel linking at parity with today\'s links', () => {
     }, null, 1) + '\n')
     expect(outside.slice(0, 20)).toEqual([])
     // Every family the production runs drove has at least one observed link.
-    for (const family of ['face', 'pocket_2d', 'adaptive_clearing_2d', 'bore', 'drill', 'vcarve', 'adaptive_3d', 'parallel_3d', 'scallop_3d'] as const) {
+    for (const family of ['face', 'pocket_2d', 'adaptive_clearing_2d', 'drill', 'vcarve', 'adaptive_3d', 'parallel_3d', 'scallop_3d'] as const) {
       expect(Object.keys(observed[family] ?? {}).length, family).toBeGreaterThan(0)
+    }
+    // Owner 2026-11-10: these single-hole Bore cases stay down through
+    // their levels and bottom finish, so no inter-pass link is required.
+    for (const program of programs.filter(p => p.family === 'bore')) {
+      expect(program.moves.some(m => m.role === 'cut' && (m.type === 'arc_cw' || m.type === 'arc_ccw')), program.label).toBe(true)
+      expect(kernel.linkSpans(program.moves), program.label).toHaveLength(0)
     }
   })
 
@@ -451,6 +492,7 @@ describe('WO-3026 kernel linking at parity with today\'s links', () => {
     }
     const offRow: string[] = []
     let checked = 0
+    let edgeFedHelices = 0
     for (const program of programs) {
       if (!program.rates) continue
       for (const [index, move] of program.moves.entries()) {
@@ -462,12 +504,69 @@ describe('WO-3026 kernel linking at parity with today\'s links', () => {
         if (!fedRapid && (row.motion === 'rapid') !== (move.type === 'rapid')) offRow.push(`${program.label} move ${index} ${move.role} as ${move.type}`)
         if (move.type === 'rapid' || typeof move.feed !== 'number') continue
         checked++
-        const rates = [...(row.rate ? [row.rate] : []), ...exceptions.map(e => e.rate)]
-        if (!rates.some(rate => program.rates![rate] === move.feed)) offRow.push(`${program.label} move ${index} ${move.role} F${move.feed}`)
+        // WO-3194 (f32cc5d318, lead-in correction 80f1e938c5): cutting
+        // helices use centre feed F*R/(R+r) so the edge runs at the set feed.
+        // This fixture is an internal 10 mm thread with a 6 mm cutter. The
+        // level arc finishing its lead-in keeps its own row, as ordered.
+        const cuttingThreadHelix = program.family === 'thread_mill' && move.role === 'helix'
+          && index > 0 && move.z !== program.moves[index - 1].z
+        if (cuttingThreadHelix) {
+          const toolRadius = program.toolDiameterMm / 2
+          const orbitRadius = 10 / 2 - toolRadius
+          expect(orbitRadius).toBeGreaterThan(0)
+          const centreFeed = program.rates.feedRate * orbitRadius / (orbitRadius + toolRadius)
+          if (move.feed !== centreFeed) offRow.push(`${program.label} move ${index} ${move.role} F${move.feed}, expected edge-compensated F${centreFeed}`)
+          edgeFedHelices++
+        } else if (program.family === 'adaptive_clearing_2d' && move.role === 'plunge'
+          && (program.moves[index - 1]?.type === 'rapid' || program.moves[index - 1]?.role === 'plunge')
+          && program.moves[index + 1]?.role === 'helix'
+          && move.x === program.moves[index - 1].x && move.y === program.moves[index - 1].y
+          && Math.abs(program.moves[index - 1].z - move.z - 1) < 1e-8) {
+          // emit.ts: the 1 mm air approach ends on the helix's material
+          // surface at ramp rate. The worker may precede it with a fed
+          // approach to the 1 mm standoff. Actual material plunges keep their row.
+          expect(move.feed, program.label).toBe(program.rates.rampRate)
+        } else if (move.role === 'plunge' && program.moves[index - 1]?.type === 'rapid'
+          && move.x === program.moves[index - 1].x && move.y === program.moves[index - 1].y
+          && ((program.moves[index + 1]?.role !== 'plunge' && program.moves[index + 1]?.feed === move.feed)
+            // H2: rough-stock air approach at cut feed, then the slower real entry.
+            || (move.feed===program.rates.feedRate&&program.moves[index+1]?.z<move.z
+              && ['plunge','helix','ramp'].includes(program.moves[index+1]?.role??'')))) {
+          // P1-H2 (#870, TOOLPATH-SPEC H2): a vertical rapid onto uncut rough stock stops at
+          // Feed and the rest of the approach is fed at the entry's own rate, like the 1 mm
+          // air approach above. Bore's approved motion (O67) posts this approach at its helix rate.
+          expect(program.moves[index + 1]!.type, program.label).not.toBe('rapid')
+        } else if(move.role==='link') {
+          // Architect 2026-11-11 P1-B (owner: lifts are defects): proved non-cutting transitions retain their
+          // priced feed; the flight may use the machine's feed traverse rate.
+          const rates=['feedRate','leadInRate','leadOutRate','fastTraverseRate'] as const
+          // Owner 2026-11-13 P1-T: shared G1 travel may be clamped by a slow axis.
+          // The independently calculated vector cap must explain an off-row F.
+          const from=program.moves[index-1],length=from?Math.hypot(move.x-from.x,move.y-from.y,move.z-from.z):0
+          let cap=Infinity
+          if(from&&move.type==='feed')for(const axis of ['x','y','z'] as const) {
+            const delta=Math.abs(move[axis]-from[axis]),limit=program.caps?.[axis]
+            if(delta>1e-12&&limit!==undefined&&limit>0)cap=Math.min(cap,limit*length/delta)
+          }
+          const commanded=[program.rapidRate,...rates.map(rate=>program.rates![rate])].filter((f):f is number=>f!==undefined)
+          const clamped=cap<Infinity&&commanded.some(f=>cap<f&&move.feed===Math.floor(cap))
+          if(move.feed!==program.rapidRate&&!rates.some(rate=>program.rates![rate]===move.feed)&&!clamped)offRow.push(`${program.label} move ${index} link F${move.feed}`)
+        } else {
+          const rates = [...(row.rate ? [row.rate] : []), ...exceptions.map(e => e.rate)]
+          // P1-T2 (Architect 11-12): the shared load-feed pass posts a cut that engages wider than
+          // the stepover at one rung of the cutting feed (90 to 50%), never above its role row.
+          const t2 = [0.9, 0.8, 0.7, 0.6, 0.5].map(rung => Math.round(program.rates!.feedRate * rung))
+            .filter(feed => rates.some(rate => feed <= program.rates![rate]!))
+          // Spec T2 chipload (owner 11-13; Architect gate 11-13): a thin cut's feed rises one chip-feed rung
+          // toward the programmed chip, capped at CHIP_FEED_CAP x the cutting feed, on cutting moves only.
+          const chip = move.role === 'cut' ? CHIP_FEED_RUNGS.map(rung => Math.round(program.rates!.feedRate * rung)) : []
+          if (!rates.some(rate => program.rates![rate] === move.feed) && !t2.includes(move.feed!) && !chip.includes(move.feed!)) offRow.push(`${program.label} move ${index} ${move.role} F${move.feed}`)
+        }
       }
     }
     expect(checked).toBeGreaterThan(0)
-    expect(offRow.slice(0, 20)).toEqual([])
+    expect(edgeFedHelices).toBeGreaterThan(0)
+    expect(offRow.slice(0, 20), JSON.stringify(offRow.slice(0, 20))).toEqual([])
   })
 
   it('role feeds: the deferred rows and the 3D IR mapping equal today\'s output boundaries', () => {
@@ -488,17 +587,18 @@ describe('WO-3026 kernel linking at parity with today\'s links', () => {
       expect(move.role).toBe(kernel.IR_ROLE_TO_LINK_ROLE[irRole])
       if (irRole !== 'rapid') expect(move.feed).toBe(feeds[kernel.IR_ROLE_TO_RATE[irRole]])
     })
-    expect(Object.keys(kernel.IR_ROLE_TO_LINK_ROLE).sort()).toEqual(['cut', 'finish', 'lead_in', 'lead_out', 'plunge', 'ramp', 'rapid', 'stepover'])
+    expect(Object.keys(kernel.IR_ROLE_TO_LINK_ROLE).sort()).toEqual(['cut', 'finish', 'lead_in', 'lead_out', 'link', 'plunge', 'ramp', 'rapid', 'stepover'])
   })
 
-  it('standoff table: each row equals today\'s local constant', () => {
-    expect(kernel.STANDOFFS.finish_3d_traverse.valueMm).toBe(TRAVERSE_STANDOFF_MM)
-    expect(kernel.STANDOFFS.adaptive_3d_traverse.valueMm).toBe(ADAPTIVE_TRAVERSE_STANDOFF_MM)
-    expect(kernel.STANDOFFS.adaptive_2d_micro_lift.valueMm).toBe(LIFT_DISTANCE)
-    expect(kernel.STANDOFFS.rough_3d_low_travel_headroom.valueMm).toBe(LOW_TRAVEL_HEADROOM_MM)
-    // drill2d.ts keeps its constant private: read it from today's source text.
-    const drill = /const PECK_REAPPROACH_CLEARANCE = ([0-9.]+)/.exec(readFileSync(resolvePath('src/lib/cam/drill2d.ts'), 'utf8'))
-    expect(Number(drill?.[1])).toBe(kernel.STANDOFFS.drill_peck_reapproach.valueMm)
-    expect(Object.keys(kernel.STANDOFFS)).toHaveLength(5)
+  it('uses the shared table by physical purpose instead of family (spec L7)', () => {
+    expect(kernel.standoffMm('material_top')).toBe(TRAVERSE_STANDOFF_MM)
+    expect(kernel.standoffMm('material_top')).toBe(ADAPTIVE_TRAVERSE_STANDOFF_MM)
+    expect(kernel.standoffMm('sliver_hover')).toBe(LIFT_DISTANCE)
+    expect(kernel.standoffMm('standing_stock')).toBe(LOW_TRAVEL_HEADROOM_MM)
+    const drill = readFileSync(fixturePath(resolvePath('src/lib/cam/drill2d.ts')), 'utf8')
+    expect(drill).toContain("standoffMm('peck_reapproach')")
+    // P1-LINK-LADDER (D13, Architect 11-12): link_hop is the one cited ladder margin.
+    // F1b (owner 11-18, LANE-BRIEFS): finished_surface is the finish microhop.
+    expect(Object.keys(kernel.STANDOFFS)).toHaveLength(7)
   })
 })

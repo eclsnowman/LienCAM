@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { liveCatalog } from './definition/catalogText'
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
@@ -7,7 +8,7 @@ const controlText = textFor('control-screens-not-probing')
 // it is a glance-when-needed view, and the left column's safety cluster and
 // probe tools come first.
 
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown, ChevronUp } from './controlIcons'
 import { useMachineControl, type CycleEvent } from '../../store/machineControlStore'
 import { useUiPrefs } from '../../store/uiPrefs'
 
@@ -26,14 +27,76 @@ function hms(at: number): string {
 
 export function CycleLogPanel() {
   useText('control-screens-not-probing')
-  const events = useMachineControl((s) => s.cycleEvents)
+  const countRef = useRef<HTMLSpanElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const collapsed = useUiPrefs((s) => s.machineCycleLogCollapsed)
+
+  useLayoutEffect(() => {
+    const count = countRef.current!
+    const body = bodyRef.current
+    const rows = new Map<number, { event: CycleEvent; node: HTMLDivElement }>()
+    const empty = count.ownerDocument.createElement('div')
+    empty.className = 'panel-empty'; empty.textContent = controlText('CycleLogPanel.text012')
+    const sync = () => {
+      const events = useMachineControl.getState().cycleEvents
+      count.hidden = events.length === 0
+      const number = String(events.length)
+      if (count.textContent !== number) count.textContent = number
+      if (!body) return
+      const ids = new Set(events.map(event => event.id))
+      for (const [id, row] of rows) if (!ids.has(id)) { row.node.remove(); rows.delete(id) }
+      if (!events.length) { if (empty.parentNode !== body) body.append(empty); return }
+      empty.remove()
+      let before = body.firstChild
+      for (const event of [...events].reverse()) {
+        let row = rows.get(event.id)
+        if (row && row.event !== event) { if (before === row.node) before = row.node.nextSibling; row.node.remove(); row = undefined }
+        if (!row) {
+          const node = body.ownerDocument.createElement('div')
+          node.className = `control-cyclelog-row ${event.event === 'failed' ? 'control-cyclelog-failed' : ''}`
+          const span = (className: string, text: string) => {
+            const element = body.ownerDocument.createElement('span')
+            element.className = className; element.textContent = text; node.append(element)
+            return element
+          }
+          span('control-cyclelog-time', hms(event.at))
+          span('control-cyclelog-event', EVENT_LABEL[event.event])
+          const name = span('control-cyclelog-name', (event.name ?? '(unnamed)')
+            + (event.line !== null ? controlText('CycleLogPanel.text013', { value1: String(event.line) }) : ''))
+          if (event.operation !== null) {
+            const operation = body.ownerDocument.createElement('span')
+            operation.className = 'control-cyclelog-operation'; operation.dataset.testid = 'control-cyclelog-operation'
+            operation.textContent = ` - ${event.operation}`; name.append(operation)
+          }
+          row = { event, node }; rows.set(event.id, row)
+        }
+        if (row.node !== before) body.insertBefore(row.node, before)
+        before = row.node.nextSibling
+      }
+    }
+    sync()
+    let frame = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cancel = () => { cancelAnimationFrame(frame); frame = 0; clearTimeout(timer); timer = undefined }
+    const off = useMachineControl.subscribe((next, previous) => {
+      if (next.cycleEvents === previous.cycleEvents) return
+      cancel()
+      // The event is already recorded. Building its display row must not
+      // compete with the first DRO paint after a continuous Cycle Start.
+      if (next.job.phase === 'streaming' && !next.singleBlock && typeof requestAnimationFrame === 'function') {
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => { frame = 0; timer = setTimeout(() => { timer = undefined; sync() }, 0) })
+        })
+      } else sync()
+    })
+    return () => { off(); cancel(); body?.replaceChildren() }
+  })
 
   return (
     <section className="panel control-panel">
       <div className="panel-header">
         <span className="panel-title">{controlText('CycleLogPanel.text007')}</span>
-        {events.length > 0 && <span className="control-cyclelog-count">{events.length}</span>}
+        <span ref={countRef} className="control-cyclelog-count" hidden />
         <button
           className="panel-action-btn"
           data-testid="control-cyclelog-toggle"
@@ -45,32 +108,7 @@ export function CycleLogPanel() {
         </button>
       </div>
       {!collapsed && (
-        <div className="panel-body control-cyclelog-body" data-testid="control-cyclelog">
-          {events.length === 0 ? (
-            <div className="panel-empty">{controlText('CycleLogPanel.text012')}</div>
-          ) : (
-            [...events].reverse().map((e) => (
-              <div
-                key={e.id}
-                className={`control-cyclelog-row ${e.event === 'failed' ? 'control-cyclelog-failed' : ''}`}
-              >
-                <span className="control-cyclelog-time">{hms(e.at)}</span>
-                <span className="control-cyclelog-event">{EVENT_LABEL[e.event]}</span>
-                <span className="control-cyclelog-name">
-                  {e.name ?? '(unnamed)'}
-                  {e.line !== null ? controlText('CycleLogPanel.text013', { value1: String(e.line) }) : ''}
-                  {/* WO-382: the operation the event happened in, only when the
-                      context was verified current at that moment. */}
-                  {e.operation !== null && (
-                    <span className="control-cyclelog-operation" data-testid="control-cyclelog-operation">
-                      {` - ${e.operation}`}
-                    </span>
-                  )}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
+        <div ref={bodyRef} className="panel-body control-cyclelog-body" data-testid="control-cyclelog" />
       )}
     </section>
   )

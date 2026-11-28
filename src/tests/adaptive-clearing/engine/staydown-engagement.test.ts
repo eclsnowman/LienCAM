@@ -116,22 +116,32 @@ function worstSustainedWidth(move: Pt[], cleared: Loops): { maxWidth: number; at
   return { maxWidth, at, acc }
 }
 
+// Both independent audits below need the same unchanged engine generation.
+// Capture warnings with it, and give each audit its own mutable copy.
+let islandCapture: { result: ReturnType<typeof processFeature>; warnings: string[] } | undefined
+function islandFixture() {
+  if (!islandCapture) {
+    const warnings: string[] = []
+    const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warnings.push(args.map(String).join(' ')) })
+    try {
+      const params: ProcessParams = {
+        toolRadius: TOOLR, stepOver: STEPOVER, tolerance: TOL,
+        helixDiameter: TOOLR * 2 * 0.9, stockToLeave: 0,
+        integralWallFollow: true, wallCleanupAsWeGo: true, loopbackFilletPct: 25, wallFinish: true,
+      }
+      islandCapture = { result: processFeature({ boundary: square, holes: [island] }, params), warnings }
+    } finally {
+      spy.mockRestore()
+    }
+  }
+  return structuredClone(islandCapture)
+}
+
 describe('stay-down engagement cap (B8 regression, island fixture)', () => {
   beforeAll(async () => { await ensureEngineClipperReady() })
 
   it('no stay-down wallfollow exceeds 1.5x stepover sustained width over uncleared stock', () => {
-    const params: ProcessParams = {
-      toolRadius: TOOLR,
-      stepOver: STEPOVER,
-      tolerance: TOL,
-      helixDiameter: TOOLR * 2 * 0.9,
-      stockToLeave: 0,
-      integralWallFollow: true,   // the B8 feature, ON
-      wallCleanupAsWeGo: true,
-      loopbackFilletPct: 25,
-      wallFinish: true,
-    }
-    const res = processFeature({ boundary: square, holes: [island] }, params)
+    const { result: res } = islandFixture()
     expect(res.stats.aborted).toBeUndefined()
 
     // Replay the ordered pass stream against a physical cleared accumulator.
@@ -268,19 +278,7 @@ describe('lift-landing gate (B8 follow-up: plunge lands over cleared stock)', ()
   // are untouched; control run with the band forced empty passes the old pin
   // (src/tests/evidence/WO-443/island-landing-finding.json).
   it('island repro: every over-cap lift landing carries a planned helix descent (no straight plunge)', () => {
-    const warns: string[] = []
-    const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warns.push(args.map(String).join(' ')) })
-    let res
-    try {
-      const params: ProcessParams = {
-        toolRadius: TOOLR, stepOver: STEPOVER, tolerance: TOL,
-        helixDiameter: TOOLR * 2 * 0.9, stockToLeave: 0,
-        integralWallFollow: true, wallCleanupAsWeGo: true, loopbackFilletPct: 25, wallFinish: true,
-      }
-      res = processFeature({ boundary: square, holes: [island] }, params)
-    } finally {
-      spy.mockRestore()
-    }
+    const { result: res, warnings: warns } = islandFixture()
     expect(res.stats.aborted).toBeUndefined()
 
     const landings = measureLiftLandings(res.passes, TOOLR)

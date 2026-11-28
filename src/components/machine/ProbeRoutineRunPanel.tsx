@@ -1,4 +1,5 @@
 import { catalogChildren } from './probing/catalogText'
+import { Toggle } from '../kit'
 import { jsxTextValue } from '../../i18n/locales/en/probing-screens'
 import { textFor, useText } from '../../i18n'
 const probeText = textFor('probing-screens')
@@ -183,23 +184,24 @@ export function ProbeRoutineRunPanel({ expanded, stale, probe, envelope, activeW
 
   return (
     <div className="probe-routine-run" data-testid="probe-routine-run-panel" data-busy={busy ? 'true' : undefined}>
-      <label className="probe-routine-path-clear" data-testid="probe-routine-path-clear">
-        <input
-          type="checkbox"
-          data-testid="probe-routine-path-clear-tick"
-          checked={ticked}
-          disabled={busy || stale}
-          onChange={(e) => setTickedHash(e.target.checked ? expanded.hash : null)}
+      <div className="probe-routine-path-clear" data-testid="probe-routine-path-clear">
+        <Toggle
+          on={ticked}
+          label={catalogChildren(probeText('probeRoutineRunPanel13', { value1: '\u0000value1\u0000' }), { value1: motionSteps.length })}
+          ariaLabel={probeText('probeRoutineRunPanel13', { value1: String(motionSteps.length) })}
+          inputTestId="probe-routine-path-clear-tick"
+          availability={busy ? { ready: false, reason: 'probing-screens:toolsProbePanel2' }
+            : stale ? { ready: false, reason: 'probing-screens:probeRoutineRunPanel14' } : undefined}
+          onChange={(on) => setTickedHash(on ? expanded.hash : null)}
         />
-        <span>{catalogChildren(probeText('probeRoutineRunPanel13', { value1: '\u0000value1\u0000' }), { value1: motionSteps.length })}</span>
-      </label>
+      </div>
       <div className="probe-routine-run-row">
         <button
           type="button"
           className="modal-btn modal-btn-primary"
           data-testid="probe-routine-run"
           disabled={!ticked || busy || Boolean(capabilityRefusal)}
-          title={capabilityRefusal ?? (stale ? probeText('probeRoutineRunPanel14') : !ticked ? probeText('probeRoutineRunPanel15') : probeText('probeRoutineRunPanel16', { value1: String(expanded.routineName) }))}
+          data-tooltip={capabilityRefusal ?? (stale ? probeText('probeRoutineRunPanel14') : !ticked ? probeText('probeRoutineRunPanel15') : probeText('probeRoutineRunPanel16', { value1: String(expanded.routineName) }))}
           onClick={() => { void onRun() }}
         >
           {busy ? probeText('probeRoutineRunPanel17') : probeText('probeRoutineRunPanel18')}
@@ -270,7 +272,7 @@ export function ProbeRoutineRunPanel({ expanded, stale, probe, envelope, activeW
                     className="modal-btn modal-btn-primary"
                     data-testid="probe-routine-confirm-offset"
                     disabled={!wcs || axes.length === 0}
-                    title={wcs ? probeText('probeRoutineRunPanel20', { value1: String(axes.join(' and ')), value2: String(wcs) }) : probeText('probeRoutineRunPanel21')}
+                    data-tooltip={wcs ? probeText('probeRoutineRunPanel20', { value1: String(axes.join(' and ')), value2: String(wcs) }) : probeText('probeRoutineRunPanel21')}
                     onClick={() => onConfirm(p)}
                   >{probeText('probeRoutineRunPanel24', { value1: jsxTextValue(wcs ?? probeText('probeRoutineRunPanel23')) })}
                   </button>
@@ -294,7 +296,7 @@ export function ProbeRoutineRunPanel({ expanded, stale, probe, envelope, activeW
                     className="modal-btn modal-btn-primary"
                     data-testid="probe-routine-confirm-tool-length"
                     disabled={refusal !== null}
-                    title={refusal ?? probeText('probeRoutineRunPanel30', { value1: String(resolvedTool) })}
+                    data-tooltip={refusal ?? probeText('probeRoutineRunPanel30', { value1: String(resolvedTool) })}
                     onClick={() => onConfirmToolLength(p)}
                   >{probeText('probeRoutineRunPanel33', { value1: jsxTextValue(resolvedTool !== null ? `T${resolvedTool}` : probeText('probeRoutineRunPanel32')) })}
                   </button>

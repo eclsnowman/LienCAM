@@ -4,11 +4,13 @@ import type { Translation } from '../../index'
 
 const words: Translation<'app-shell-settings-menus'> = {
   App: {
+  "partial": "Resultados parciales - queda trayectoria de corte sin mecanizar",
+
     opening: 'Abriendo - {{message}}',
     units: 'Unidades: {{value}}',
     noGeometryLoaded: 'No hay geometría cargada',
     computingToolpaths: 'Calculando trayectorias... {{completed}} / {{total}}',
-    loadingModel: 'Cargando modelo...', loadingControl: 'Cargando Control...',
+    loadingModel: 'Cargando pieza...', loadingControl: 'Cargando Control...',
     computing: 'Calculando...', modelChanged: 'Modelo modificado',
     computePending: 'Cálculo pendiente', modelSourcePending: 'Origen del modelo pendiente',
     ready: 'Listo',
@@ -40,6 +42,7 @@ const words: Translation<'app-shell-settings-menus'> = {
     unknownBrowserFileReadError: 'error desconocido del navegador al leer el archivo',
     new: 'Nuevo', newProject: 'Nuevo proyecto', saveChangesTitle: '¿Guardar los cambios en "{{name}}"?',
     saveChangesBody: 'Nuevo cierra este proyecto. Se perderá todo lo que no se haya guardado en un archivo.',
+    closeChangesBody: 'Al cerrar la ventana se perderá todo lo que no se haya guardado en un archivo.',
     saveChangesSave: 'Guardar', saveChangesDiscard: 'Descartar', saveChangesCancel: 'Cancelar',
     open: 'Abrir', openProject: 'Abrir proyecto', save: 'Guardar', saveProject: 'Guardar proyecto',
     export: 'Exportar', undo: 'Deshacer', undoCtrlZ: 'Deshacer (Ctrl+Z)', redo: 'Rehacer',
@@ -65,6 +68,12 @@ const words: Translation<'app-shell-settings-menus'> = {
     aiAssistantMcp: 'Asistente de IA (MCP)',
     allowMcpClients: 'Permitir clientes MCP',
     mcpClientsHint: 'Permite que un asistente de IA en este equipo (por ejemplo Claude Desktop) lea y edite el modelo abierto en la página Modelo. Solo modelado: sin comandos de CAM ni de máquina. Cada edición es un paso de Deshacer.',
+    mcpClientsTitle: 'Hacer que LienCAM esté disponible para las aplicaciones de IA de este equipo',
+    mcpClientsDetail: 'Añade una entrada «liencam» en Claude Desktop, Claude Code, Codex, Cursor y VS Code donde estén instalados, y mantiene su ruta al día. Las entradas que usted haya editado nunca se tocan. Desactivar esto solo elimina las entradas propias de LienCAM que no se hayan tocado.',
+    mcpClientsServerOn: 'Las aplicaciones solo llegan a LienCAM mientras Permitir clientes MCP esté activado.',
+    mcpClientsServerOff: 'Las aplicaciones solo llegan a LienCAM mientras Permitir clientes MCP esté activado (ahora está desactivado).',
+    mcpClientsWorking: 'Trabajando...',
+    mcpClientsCouldNotFinish: 'No se pudo terminar: {{error}}',
     notStated: '{{axis}} sin especificar', notConfiguredInThisMachineDefinition: 'Sin configurar en esta definición de máquina',
     homingOrderBackOff: 'Orden de búsqueda de referencia / separación', backOff: '{{value}}; separación {{homingBackOff}}',
     probingRoutines: 'Rutinas de palpado', machineProbingDefaultsConfigured: 'Valores predeterminados de palpado de la máquina configurados',

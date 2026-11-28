@@ -68,7 +68,7 @@ const heights: HeightParams = {
 }
 const plungeLinking = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as LinkingParams
 const rampLinking = { ...plungeLinking, entryType: 'ramp_linear' } as LinkingParams
 const passes: PassParams = { stepdown: 2, stepover: 3, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
@@ -403,9 +403,10 @@ describe('WO-2299: Engrave Style Trochoidal through the production compute', () 
       const pts = sCurve()
       const moves = await compute(engraveOp('s', 'trochoidal', rampLinking))
       expect(moves.some(m => m.role === 'helix')).toBe(true)
-      // The only plunges run down the bore an earlier level cut, to that level's floor.
+      // P1-PACKV4-RAMPS, Owner 2026-11-17: rapid to the previous floor's
+      // material gap, then helix; do not feed down the already cleared bore.
       const plunges = moves.filter(m => m.role === 'plunge').map(m => m.z)
-      expect(plunges).toEqual([10, 8])
+      expect(plunges).toEqual([])
       let worst = -Infinity
       for (const m of moves) if (m.z < TOP) worst = Math.max(worst, curveDistance(pts, false, m) + TR - HALF)
       expect(worst).toBeLessThanOrEqual(SAGITTA)
@@ -414,12 +415,10 @@ describe('WO-2299: Engrave Style Trochoidal through the production compute', () 
 
   describe('A curve too short for one orbit', () => {
     it('is cut Plain and one plain console line names it', async () => {
-      const info = vi.spyOn(console, 'info').mockImplementation(() => {})
       const plain = await compute(engraveOp('tiny', 'plain'))
-      info.mockClear()
       const troch = await compute(engraveOp('tiny', 'trochoidal'))
       expect(troch).toEqual(plain)
-      const lines = info.mock.calls.map(args => String(args[0])).filter(l => l.includes('trochoidal'))
+      const lines = useCamStore.getState().consoleEvents.map(e=>String(e.message).replace(/^".*?": /,'')).filter(l => l.includes('trochoidal'))
       expect(lines).toEqual(['Engrave: curve "tiny" was cut Plain - it is too short for one trochoidal orbit.'])
     })
   })

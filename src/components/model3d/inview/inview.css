@@ -1,0 +1,30 @@
+/* In-view handles (B1): the arrow, its grip and the value box over the Model view. */
+.inview-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.inview-arrow { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+/* fill none: the angle arc is a polyline, and SVG fills an open polyline black by default
+   (a full-turn Revolve arc filled the whole ring black) */
+.inview-arrow-line { stroke: var(--accent); stroke-width: 2; fill: none; }
+.inview-arrow-head { fill: var(--accent); }
+.inview-grip {
+  /* Our own grip (owner ruling 11-04, look A "kit tab"): a rounded square in the kit's control radius,
+     filled with the accent and crossed by grip lines, like our buttons; not a round dot */
+  position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: var(--r-sm, 5px);
+  border: 2px solid var(--surface-1); box-sizing: border-box;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 4px, color-mix(in srgb, var(--accent) 55%, var(--surface-1)) 4px 5.5px);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+  pointer-events: auto; cursor: grab; touch-action: none;
+}
+.inview-grip:hover, .inview-grip--dragging { background: var(--accent); border-color: var(--text-primary); box-shadow: 0 1px 6px rgb(0 0 0 / 0.5); }
+.inview-grip--dragging { cursor: grabbing; }
+.inview-box {
+  position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  padding: 3px 6px; border-radius: 6px; pointer-events: auto;
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); font-size: var(--font-size-sm, 12px);
+}
+.inview-box-label { color: var(--text-muted); }
+.inview-box input { width: 72px; }
+/* P2-27: a box in the Model view drags aside by its frame or label (the number field still types) */
+.inview-box--movable { cursor: move; touch-action: none; user-select: none; }
+.inview-box--movable input { cursor: text; }
+.inview-box--dragging { border-color: var(--accent); box-shadow: 0 3px 12px rgb(0 0 0 / 0.4); }

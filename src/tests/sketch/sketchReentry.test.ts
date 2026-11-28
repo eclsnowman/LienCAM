@@ -59,7 +59,7 @@ function line(id: string, x0: number, y0: number, x1: number, y1: number): Sketc
  *  Returns the layer id it baked to. */
 function finishRectangleSketch(): string {
   useCamStore.getState().setViewerMode('sketch')
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   useCamStore.getState().addEntity(line('b', 0, 0, 10, 0))
   useCamStore.getState().addEntity(line('r', 10, 0, 10, 10))
   useCamStore.getState().addEntity(line('t', 10, 10, 0, 10))
@@ -83,7 +83,7 @@ describe('re-entry round trip', () => {
     const st = useCamStore.getState()
     expect(st.viewer.mode).toBe('sketch')
     expect(st.activeSketch).not.toBeNull()
-    expect(st.activeSketch!.layerId).toBe(layerId)
+    expect(st.activeSketch!.currentLayerId).toBe(layerId)
     // WO SKC-49: + three injected anchors, appended after the four stored rectangle entities.
     expect(st.activeSketch!.entities).toHaveLength(7) // parametric re-edit
 
@@ -98,7 +98,7 @@ describe('re-entry round trip', () => {
     expect(loops).toHaveLength(2) // REPLACED (append would give 3)
     expect(loops.every((l) => l.closed && l.type === 'contour')).toBe(true)
     // The stored document was updated to the modified version.
-    const stored = container(layerId)!.sketches!.find((sk) => sk.layerId === layerId)!
+    const stored = container(layerId)!.sketches!.find((sk) => sk.currentLayerId === layerId)!
     expect(stored.entities).toHaveLength(8)
     // Still exactly one layer — re-edit never spawns "Sketch 2".
     expect(container(layerId)!.layers2d).toHaveLength(1)
@@ -123,7 +123,7 @@ describe('re-entry round trip', () => {
     useCamStore.getState().enterSketchWorkspace()
     const st = useCamStore.getState()
     expect(st.activeSketch).not.toBeNull()
-    expect(st.activeSketch!.layerId).toBe(layerId)
+    expect(st.activeSketch!.currentLayerId).toBe(layerId)
     // WO SKC-49: re-entry now ALSO carries the three injected anchors alongside the four stored
     // rectangle entities (appended after them, so they never disturb the stored geometry's order).
     expect(st.activeSketch!.entities).toHaveLength(7)
@@ -153,7 +153,7 @@ describe('re-entry round trip', () => {
 describe('bake guardrails', () => {
   it('an all-open-chain sketch bakes open loops (ops filter closed themselves)', () => {
     useCamStore.getState().setViewerMode('sketch')
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     useCamStore.getState().addEntity(line('a', 0, 0, 10, 0))
     useCamStore.getState().addEntity(line('b', 10, 0, 10, 10))
     useCamStore.getState().addEntity(line('c', 40, 40, 50, 40)) // disjoint
@@ -170,7 +170,7 @@ describe('bake guardrails', () => {
 
   it('a solver-CONFLICTING sketch still bakes, with a warning in the notice', () => {
     useCamStore.getState().setViewerMode('sketch')
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     useCamStore.getState().addEntity(line('b', 0, 0, 10, 0))
     useCamStore.getState().addEntity(line('r', 10, 0, 10, 10))
     useCamStore.getState().addEntity(line('t', 10, 10, 0, 10))
@@ -187,7 +187,7 @@ describe('bake guardrails', () => {
     expect(notice).toContain('Sketch baked to layer')
     expect(notice).toContain('conflicting')
     // The stored document carries the conflict state for the re-open UX.
-    const stored = container(layerId)!.sketches!.find((sk) => sk.layerId === layerId)!
+    const stored = container(layerId)!.sketches!.find((sk) => sk.currentLayerId === layerId)!
     expect(stored.solveStatus?.conflicting).toEqual(['dim-1', 'dim-2'])
   })
 })

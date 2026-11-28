@@ -1,0 +1,280 @@
+{
+  "productCommit": "60c7edce197496d937d00055944153919a9cc7cf",
+  "artifactCommit": "4a7dbb0da09",
+  "mainMerge": "d1b2486c918",
+  "forcedTypeScript": {
+    "exitCode": 0,
+    "command": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc -b --force --pretty false",
+    "log": "%TEMP%/render-mode-round3-tsc-final.log"
+  },
+  "focused": {
+    "relatedFiles": 2661,
+    "selectedFiles": 318,
+    "passedFiles": 305,
+    "failedFiles": 13,
+    "tests": 3066,
+    "passedTests": 2950,
+    "failedTests": 31,
+    "pendingTests": 85,
+    "exitCode": 1,
+    "rawReport": "%TEMP%/render-mode-round3-focused.json",
+    "log": "%TEMP%/render-mode-round3-focused.log",
+    "selection": "Existing tools/test-gate.mjs vitestRelated; standing >150-file rule: related cam/cam3d/kernel/post/benchmark/heights plus direct importers and DisplayModeControl smoke.",
+    "failures": [
+      {
+        "file": "src/tests/benchmark/adaptiveQualityOracle.wo3226.test.ts",
+        "message": "Hook timed out in 240000ms.",
+        "tests": []
+      },
+      {
+        "file": "src/tests/benchmark/chainRunner.refusalRow.alpha3.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "records the real form-cylinder default rough as ready M-PART-4 PASS",
+            "durationMs": 306829.86179999996,
+            "failure": "Error: STACK_TRACE_ERROR"
+          },
+          {
+            "name": "records torus PASS on the default starter controls",
+            "durationMs": 112217.70449999999,
+            "failure": "AssertionError: expected 'FAIL' to be 'PASS' // Object.is equality"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/full.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "compares every full row with its committed baseline",
+            "durationMs": 22.278099999995902,
+            "failure": "AssertionError: expected [ ?(81) ] to deeply equal []"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/settingsMetrics.alpha3.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "collects settings at the production scoring boundary without mutating moves",
+            "durationMs": 185631.1313,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/smoke.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "prints a delta table against the committed baseline",
+            "durationMs": 15.840700000000652,
+            "failure": "AssertionError: expected [ ?(21) ] to deeply equal []"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/benchmark/toolpathQuality.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "F18: scallop is the height left normal to the surface (flat control and a 45 degree ramp)",
+            "durationMs": 75163.0868,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/faceSmartBottomIsModelTop.wo2694.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "(d) the same project's Adaptive, Contour and Pocket post byte-identical to the approved output",
+            "durationMs": 6465.951500000003,
+            "failure": "AssertionError: approved Adaptive modal feed-change budget: expected 21 to be less than or equal to 11"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/gentleCornerRelief.wo2317.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "t_bone gentle: every corner cut at full depth, engagement <= the cap at the island corner",
+            "durationMs": 42792.094399999994,
+            "failure": "Error: STACK_TRACE_ERROR"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/linkContractEngrave.production.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "sign: production Generate benchmark, median of three",
+            "durationMs": 12491.927199999998,
+            "failure": "AssertionError: every Chromium cut/start pose within 1e-9; exact Node hashes are separately pinned: expected [ ?(11858) ] to deeply equal [ ?(11858) ]"
+          },
+          {
+            "name": "surface-slot: production Generate benchmark, median of three",
+            "durationMs": 1057.863699999998,
+            "failure": "AssertionError: every Chromium cut/start pose within 1e-9; exact Node hashes are separately pinned: expected [ ?(903) ] to deeply equal [ ?(150) ]"
+          },
+          {
+            "name": "pattern: production Generate benchmark, median of three",
+            "durationMs": 1736.148299999997,
+            "failure": "AssertionError: every Chromium cut/start pose within 1e-9; exact Node hashes are separately pinned: expected [ ?(1948) ] to deeply equal [ ?(288) ]"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/linkContractHoles.production.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "'boss' minimize=true: production Generate, median of three, and two-resolution sequential stock replay",
+            "durationMs": 2595.5131,
+            "failure": "AssertionError: expected [ { tool: { ?(18) }, ?(1) } ] to deeply equal [ { tool: { ?(18) }, ?(1) } ]"
+          },
+          {
+            "name": "'boss' minimize=false: production Generate, median of three, and two-resolution sequential stock replay",
+            "durationMs": 1821.3289999999997,
+            "failure": "AssertionError: expected [ { tool: { ?(18) }, ?(1) } ] to deeply equal [ { tool: { ?(18) }, ?(1) } ]"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/pocketEntryAroundIsland.wo2876.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "a Helix with no room uses an island-clear ramp and says so - 'no room at all (0.2 mm)'",
+            "durationMs": 950.7173000000003,
+            "failure": "AssertionError: said once: expected [] to have a length of 1 but got +0"
+          },
+          {
+            "name": "a Helix with no room uses an island-clear ramp and says so - 'room under the smallest real helix (0\u2026'",
+            "durationMs": 793.2016000000003,
+            "failure": "AssertionError: said once: expected [] to have a length of 1 but got +0"
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam/stlAsDrillAdaptiveSource.wo2859.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "cuts both plates when both bore rows are ticked, through Create, edit Save and reopen",
+            "durationMs": 32680.64480000001,
+            "failure": "Error: STACK_TRACE_ERROR"
+          },
+          {
+            "name": "shows the ticked instance alone as checked when the dialog reopens",
+            "durationMs": 87.6707999999926,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "still cuts the ticked copy after the unticked plate is removed",
+            "durationMs": 67.505799999999,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "cuts only the SECOND plate for a Pocket too - the one shared chain binder",
+            "durationMs": 51.62919999999576,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Pocket. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "binds only the STL in an All Parts STL + STEP pair and computes the picked bore",
+            "durationMs": 31.904099999999744,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "saves no chain binding for an Adaptive on one directly chosen STL",
+            "durationMs": 8.257499999992433,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "cuts only the SECOND plate after tick first -> Source Plate -> All Parts -> tick second",
+            "durationMs": 51.67740000000049,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "cuts only the SECOND plate after tick first -> Source Plate copy -> All Parts -> tick second",
+            "durationMs": 50.11040000000503,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "2D Adaptive Clearing: cuts only the SECOND plate after tick first -> Stock -> Selected geometry -> All Parts -> tick second",
+            "durationMs": 55.4832000000024,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "2D Pocket: cuts only the SECOND plate after tick first -> Stock -> Selected geometry -> All Parts -> tick second",
+            "durationMs": 56.15020000000368,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Pocket. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "binds only the SECOND plate after tick first -> Open contour -> Closed profile -> tick second (Contour)",
+            "durationMs": 63.9829999999929,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Contour. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "cuts only the SECOND plate after tick first -> Clear selection -> tick second",
+            "durationMs": 54.42299999999523,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "cuts only the SECOND plate after a cancelled dialog ticked the first",
+            "durationMs": 61.08760000001348,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "cuts both copies after a viewport click on the bore, which names no copy",
+            "durationMs": 80.26410000000033,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          },
+          {
+            "name": "drops a saved binding outside the saved selection when the operation is opened for edit",
+            "durationMs": 66.05250000000524,
+            "failure": "TestingLibraryElementError: Unable to find an element with the text: 2D Adaptive Clearing. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible."
+          }
+        ]
+      },
+      {
+        "file": "src/tests/cam3d/adaptive3dGateC1.test.ts",
+        "message": "",
+        "tests": [
+          {
+            "name": "engagementPocket rough completes within the CPU budget",
+            "durationMs": 38.37750000000233,
+            "failure": "AssertionError: expected 33001 to be less than 30000"
+          }
+        ]
+      }
+    ]
+  },
+  "directUI": {
+    "files": 2,
+    "passedTests": 24,
+    "failedTests": 0
+  },
+  "negativeControl": {
+    "removed": "Rendered Look choice only",
+    "failedTests": 1,
+    "skippedTests": 14,
+    "restored": true,
+    "log": "%TEMP%/render-mode-round3-negative.log"
+  },
+  "captures": {
+    "results": "round3-results.json",
+    "width": 1680,
+    "height": 979,
+    "lookCardWidth": 302,
+    "baselineChangedPixels": 0,
+    "setupRoundTripChangedPixels": 0,
+    "scriptSha256": "f02b1db8f5514a3bc4fd33c334fd7d6ad4279d0e675f6a0dae7e3ea69792924d"
+  },
+  "verdict": "Requested Look behavior, captures, forced TypeScript and default pixel check pass. Expanded focused verification is red; not an all-green gate. No main comparison run or repeated sweep was performed."
+}

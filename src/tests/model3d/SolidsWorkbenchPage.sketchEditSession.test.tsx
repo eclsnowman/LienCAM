@@ -47,6 +47,8 @@
 
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { SolidsWorkbenchPage, type SolidsWorkbenchHooks } from '../../components/model3d'
@@ -176,10 +178,10 @@ function liveSketchLayer(runtime: FakeSceneRuntime): THREE.Group {
 
 function paintedLineColor(runtime: FakeSceneRuntime, entityId: string): number {
   const line = liveSketchLayer(runtime).children.find((child) => child.name === entityId)
-  if (!(line instanceof THREE.Line)) throw new Error(`test: painted line '${entityId}' not found`)
+  if (!(line instanceof Line2)) throw new Error(`test: painted line '${entityId}' not found`)
   const material = Array.isArray(line.material) ? line.material[0] : line.material
-  if (!(material instanceof THREE.LineBasicMaterial)) {
-    throw new Error(`test: painted line '${entityId}' does not use LineBasicMaterial`)
+  if (!(material instanceof LineMaterial)) {
+    throw new Error(`test: painted line '${entityId}' does not use LineMaterial`)
   }
   return material.color.getHex()
 }

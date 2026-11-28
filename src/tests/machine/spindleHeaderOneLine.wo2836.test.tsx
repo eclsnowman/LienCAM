@@ -51,7 +51,7 @@ const { CONTROL_PANEL_COLLAPSE_KEYS } = await import('../../components/machine/C
 
 const ORIGIN = 'http://wo2836.test'
 const RAIL_W = 280
-const CSS_FILES = ['src/theme/tokens.css', 'src/styles/app.css', 'src/app.css']
+const CSS_FILES = ['src/theme/tokens.css', 'src/styles/app.css', 'src/components/kit/surfaces/surfaces.css', 'src/components/kit/actions/actions.css', 'src/ui2/control/control.css', 'src/ui2/control/controlFloating.css']
 
 /** The three machine records that used to give the header its three long
  *  titles (WO-965 / WO-1058 / WO-1650) - each now reads just "Spindle". */
@@ -82,9 +82,9 @@ function mountPanel(coolantCapability: MachineConfig['coolantCapability'], colla
 function pageHtml(panel: string): string {
   const links = CSS_FILES.map((file) => `<link rel="stylesheet" href="/${file}">`).join('')
   return `<!doctype html><html data-ui-scale="1" style="--ui-scale:1"><head>${links}</head>`
-    + `<body><div class="app-shell control-page" style="height:900px">`
-    + `<aside class="control-col control-col-right" style="width:${RAIL_W}px;min-width:${RAIL_W}px;height:900px">`
-    + `<div class="control-col-scroll">${panel}</div></aside></div></body></html>`
+    + `<body><div data-ui2="" data-ui2-theme="dark"><div class="ui2-control"><div class="control-columns ui2-control-run ui2-control-floating" style="height:900px">`
+    + `<aside class="control-col control-col-right ui2-control-col" style="width:${RAIL_W}px;min-width:${RAIL_W}px;height:900px">`
+    + `<div class="control-col-scroll ui2-control-col-scroll"><section class="ui2-control-module" data-module="spindle">${panel}</section></div></aside></div></div></div></body></html>`
 }
 
 interface Measured {
@@ -93,6 +93,8 @@ interface Measured {
   titleText: string
   titleLines: number
   titleTruncated: boolean
+  /** The New UI heading button carries the gear inside the title (owner 11-18). */
+  gearInTitle: boolean
   rpmText: string | null
   rpmLines: number
   /** px of horizontal overlap between neighbouring header items (0 = none). */
@@ -121,17 +123,23 @@ async function measure(panel: string): Promise<Measured> {
     await page.goto(`${ORIGIN}/`)
     await page.evaluate(async () => { await document.fonts.ready })
     return await page.evaluate(() => {
+      // P4-18: lines of TEXT. In the New UI the title is the heading button
+      // with its icon inside (owner 11-18); the icon's box sits at its own top
+      // and is not a second line of words, so only text nodes are counted.
       const lineCount = (el: Element): number => {
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        const tops = new Set(
-          Array.from(range.getClientRects())
-            .filter((r) => r.width > 0 && r.height > 0)
-            .map((r) => Math.round(r.top)),
-        )
+        const tops = new Set<number>()
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          for (const r of Array.from(range.getClientRects())) {
+            if (r.width > 0 && r.height > 0) tops.add(Math.round(r.top))
+          }
+        }
         return tops.size
       }
-      const section = document.querySelector('.control-col-scroll > .control-panel')!
+      const section = document.querySelector('[data-module="spindle"] > .control-panel')!
       const header = section.querySelector(':scope > .panel-header')!
       const title = header.querySelector('.panel-title') as HTMLElement
       const hb = header.getBoundingClientRect()
@@ -149,6 +157,7 @@ async function measure(panel: string): Promise<Measured> {
         titleText: title.textContent ?? '',
         titleLines: lineCount(title),
         titleTruncated: title.scrollWidth > title.clientWidth + 0.5,
+        gearInTitle: title.querySelector('[data-testid="control-spindle-gear"]') !== null,
         rpmText: rpm?.textContent ?? null,
         rpmLines: rpm ? lineCount(rpm) : 0,
         overlaps: kids.slice(1).map((b, i) => Math.max(0, Math.round(kids[i].right - b.left))),
@@ -175,17 +184,20 @@ afterEach(() => {
 
 describe('WO-2836: the expanded Spindle panel header fits on one line', () => {
   for (const { config, coolantCapability } of CONFIGS) {
-    it(`${config} machine at 10000 rpm: "Spindle", the rpm, gear and chevron on one 26px line, nothing overlapping`, async () => {
+    it(`${config} machine at 10000 rpm: "Spindle", the rpm, gear and chevron on one New UI header line, nothing overlapping`, async () => {
       const m = await measure(mountPanel(coolantCapability, false))
       expect(m.titleText, 'the title is just "Spindle" on every machine').toBe('Spindle')
-      expect(m.headerH, 'the rail header keeps its 26px row').toBe(26)
+      expect(m.headerH, 'the current New UI header minimum').toBeGreaterThanOrEqual(30)
       expect(m.titleLines, `"${m.titleText}" wrapped onto ${m.titleLines} lines`).toBe(1)
       expect(m.titleTruncated, 'the title fits whole at the default rail width - no ellipsis').toBe(false)
       // The live rpm stays IN the header (WO-116), on one line.
-      expect(m.headerKids).toEqual(['panel-title', 'control-version', 'control-spindle-gear', 'control-spindle-toggle'])
+      // P4-18: UI-DESIGN-RULES 6.1 (owner 11-18) put the gear inside the
+      // heading button, so the header row is title, rpm, chevron.
+      expect(m.headerKids).toEqual(['panel-title', 'control-version', 'control-spindle-toggle'])
+      expect(m.gearInTitle, 'the gear is inside the Spindle heading button').toBe(true)
       expect(m.rpmText).toBe('10000 rpm')
       expect(m.rpmLines, '"10000 rpm" wrapped').toBe(1)
-      expect(m.overlaps, 'title, rpm, gear and chevron may not overlap').toEqual([0, 0, 0])
+      expect(m.overlaps, 'title (with its gear), rpm and chevron may not overlap').toEqual([0, 0])
       expect(m.overflowing, 'nothing may overflow the header row').toEqual([])
     }, 30_000)
   }

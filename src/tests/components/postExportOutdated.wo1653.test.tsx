@@ -39,7 +39,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const SETUP_1 = 'setup-1'
@@ -66,7 +66,7 @@ const DRILL = {
 } as unknown as Tool
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const HEIGHTS: HeightParams = {
   clearanceHeight: 15, clearanceHeightMode: 'absolute', retractHeight: 10, feedHeight: 5,
@@ -189,7 +189,7 @@ describe('PostProcessModal Export button (WO-1653 fix round)', () => {
     render(<PostProcessModal />)
     act(() => { useCamStore.getState().openModal('post-process') })
 
-    const exportBtn = screen.getByRole('button', { name: /Export \.nc/i })
+    const exportBtn = screen.getByTestId('post-export')
 
     // THE DEFECT: before the fix, canExport read the live OP_OUTDATED
     // diagnostic and this was `true` (button disabled), with tooltip "Fix

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 
 // A 2D Pocket on an STL's bore picked ALONE. An STL's bores load as edge chains
@@ -68,10 +69,10 @@ const TOOLS = [
 
 // WO-3063: Sample Parts/plate.stl is now the NEMA17 plate; the earlier plate's exact bytes are a fixture.
 const OLD_PLATE = 'src/tests/fixtures/plate-old-18mm-bore.stl'
-const NEMA17 = 'src/tests/evidence/WO-2935/attempt3/Plate-NEMA17.stl'
+const NEMA17 = 'src/tests/fixtures/WO-2935/attempt3/Plate-NEMA17.stl'
 
 function bytesOf(file: string): ArrayBuffer {
-  const bytes = readFileSync(file)
+  const bytes = readFileSync(fixturePath(file))
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 

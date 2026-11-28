@@ -49,7 +49,7 @@ function sketchWith(
   constraints: SketchConstraint[] = [],
   dimensions: SketchDimension[] = [],
 ): Sketch {
-  return { id: 'sk', layerId: 'L', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints, dimensions, solveStatus: null }
 }
 
 const ref = (entityId: string, site: PointRef['site']): PointRef => ({ entityId, site })

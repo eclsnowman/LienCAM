@@ -13,7 +13,7 @@ import type { ImportedGeometry } from '../../types'
 import { SketchOverlayPainter } from '../../lib/sketch/sketcher/overlayPainter'
 import { toolOverlay } from '../../lib/sketch/tools/toolOverlay'
 
-const fixture = (): Sketch => ({ id: 's', layerId: 'l', constraints: [], solveStatus: null,
+const fixture = (): Sketch => ({ id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', constraints: [], solveStatus: null,
   entities: [
     { id: 'v', kind: 'line', construction: false, start: { x: 10, y: 10 }, end: { x: 10, y: 60 } },
     { id: 'h', kind: 'line', construction: false, start: { x: 10, y: 10 }, end: { x: 60, y: 10 } },
@@ -56,6 +56,17 @@ function line(container: HTMLElement) {
   return el!
 }
 const n = (el: SVGElement, attr: string) => Number(el.getAttribute(attr))
+// P2-29 review: preserve the circle operand and pose guards; the accepted
+// placement now pins the badge to its anchor and suppresses the cursor link.
+function anchoredBadge(container: HTMLElement) {
+  const badge = container.querySelector<HTMLElement>('.sketch-dim-preview')!
+  expect(badge.dataset.onAnchor).toBe('1')
+  expect(container.querySelector<SVGElement>('.sketch-dim-preview-connector line')!.style.display).toBe('none')
+  return badge
+}
+function expectAnchor(badge: HTMLElement, x: number, y: number) {
+  expect(badge.style.transform).toBe(`translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`)
+}
 
 beforeEach(() => {
   sketch = fixture(); active = true; editor = null; cursor = null; scale = 10; width = 100; height = 20
@@ -76,7 +87,7 @@ beforeEach(() => {
   sketcherToolStore.setState({ tool: 'select', chain: null })
 })
 
-describe('WO-2748 connector host display projection', () => {
+describe('WO-2748 circle-to-line host display projection', () => {
   let saved: ReturnType<typeof useCamStore.getState>
   beforeEach(() => { saved = useCamStore.getState() })
   afterEach(() => { useCamStore.setState(saved, true) })
@@ -91,7 +102,7 @@ describe('WO-2748 connector host display projection', () => {
       project: { ...saved.project, geometry } })
     return createCamOverlaysPort(port.getSurface)
   }
-  function carrierEndpoint(pose: { x: number; y: number; rotationDeg: number }) {
+  function carrierAnchor(pose: { x: number; y: number; rotationDeg: number }) {
     const root = new THREE.Group(), painter = new SketchOverlayPainter(root, () => 0.1)
     painter.setOffset(pose)
     painter.setToolOverlayDisplay(toolOverlay({ tool: 'smart-dimension',
@@ -100,28 +111,23 @@ describe('WO-2748 connector host display projection', () => {
     root.updateMatrixWorld(true)
     const guides: THREE.Line[] = []
     root.traverse(o => { if (o instanceof THREE.Line) guides.push(o) })
-    // Actual distancePL measurement bar buffer, posed by the production painter.
-    const bar = guides[2], positions = bar.geometry.getAttribute('position')
-    const ends = [0, 1].map(i => bar.localToWorld(new THREE.Vector3(positions.getX(i), positions.getY(i), positions.getZ(i))))
-    // With this 90 deg fixture and the unchanged badge below it, the higher Y
-    // endpoint is the nearest point on the displayed vertical measurement bar.
-    const p = ends[0].y > ends[1].y ? ends[0] : ends[1]
+    // Sample the label anchor in the actual preview carrier's posed frame.
+    const p = guides[2].localToWorld(new THREE.Vector3(cursor!.x, cursor!.y, 0))
     painter.dispose()
     return { x: p.x * scale, y: p.y * scale }
   }
   it('attaches to the actual translated AND rotated CAM preview carrier', () => {
     operands([{ entityId: 'c', site: 'center' }, 'v'])
-    const h = mount(undefined, cam([owner()])), l = line(h.container)
-    const p = carrierEndpoint({ x: 70, y: 0, rotationDeg: 90 })
-    expect(n(l, 'x1')).toBeCloseTo(p.x, 4); expect(n(l, 'y1')).toBeCloseTo(p.y, 4)
-    expect(h.container.querySelector('.sketch-dim-preview')?.getAttribute('style')).toContain('translate(194.0px, 414.0px)')
+    const h = mount(undefined, cam([owner()])), badge = anchoredBadge(h.container)
+    const p = carrierAnchor({ x: 70, y: 0, rotationDeg: 90 })
+    expectAnchor(badge, p.x, p.y)
     expect(h.container.querySelector('.sketch-dim-preview-value')?.textContent).toBe('5.63')
     // Same pointer/chain, live host pose changes: no pointer event or remount.
     const seed = owner(); seed.position.x = 74
     act(() => useCamStore.setState({ project: { ...saved.project, geometry: [seed] } }))
     frame()
-    const next = carrierEndpoint({ x: 74, y: 0, rotationDeg: 90 })
-    expect(n(l, 'x1')).toBeCloseTo(next.x, 4); expect(n(l, 'y1')).toBeCloseTo(next.y, 4)
+    const next = carrierAnchor({ x: 74, y: 0, rotationDeg: 90 })
+    expectAnchor(badge, next.x, next.y)
   })
   // WO-2854 (237b9369bb): every CAM owner draws its open sketch at the part's
   // own pose, not only nest seeds; only a layer no part holds stays at identity.
@@ -129,15 +135,14 @@ describe('WO-2748 connector host display projection', () => {
     operands([{ entityId: 'c', site: 'center' }, 'v'])
     const geometry = [owner(false)]
     if (route === 'ad-hoc') geometry[0].id = '__sketch_container__'
-    const h = mount(undefined, cam(geometry)), l = line(h.container)
-    const p = carrierEndpoint({ x: 70, y: 0, rotationDeg: 90 })
-    expect(n(l, 'x1')).toBeCloseTo(p.x, 4); expect(n(l, 'y1')).toBeCloseTo(p.y, 4)
+    const h = mount(undefined, cam(geometry)), badge = anchoredBadge(h.container)
+    const p = carrierAnchor({ x: 70, y: 0, rotationDeg: 90 })
+    expectAnchor(badge, p.x, p.y)
   })
   it('retains identity projection for missing-owner CAM sketches', () => {
     operands([{ entityId: 'c', site: 'center' }, 'v'])
-    const h = mount(undefined, cam([])), l = line(h.container)
-    expect(n(l, 'x1')).toBeCloseTo(156.3); expect(n(l, 'y1')).toBe(400)
-    expect(n(l, 'x2')).toBe(194); expect(n(l, 'y2')).toBe(424)
+    const h = mount(undefined, cam([]))
+    expectAnchor(anchoredBadge(h.container), 180, 400)
   })
   it('uses the workbench plane projection once, including its host gutter', () => {
     operands([{ entityId: 'c', site: 'center' }, 'v'])
@@ -148,35 +153,31 @@ describe('WO-2748 connector host display projection', () => {
       getFrame: () => ({ origin: { x: 30, y: 0, z: 9 }, normal: { x: 0, y: -1, z: 0 }, xDir: { x: 1, y: 0, z: 0 } }),
       getLastCursor: () => cursor,
       runtime: { projectToCanvas: (p: THREE.Vector3) => ({ x: p.x * scale, y: p.z * scale }) } as never })
-    const h = mount(undefined, { ...port, getSurface: () => surface }), l = line(h.container)
-    // Nearest bar end: (10, 40) -> (40, 0, 49); canvas gutter adds (5, 5).
-    expect(n(l, 'x1')).toBe(405); expect(n(l, 'y1')).toBe(495)
-    expect(h.container.querySelector('.sketch-dim-preview')?.getAttribute('style')).toContain('translate(194.0px, 414.0px)')
+    const h = mount(undefined, { ...port, getSurface: () => surface })
+    // Anchor (18, 40) -> (48, -0.4, 49); canvas gutter adds (5, 5).
+    expectAnchor(anchoredBadge(h.container), 485, 495)
   })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('WO-2748 active dimension readout connector through the mounted overlay', () => {
-  it('joins the short perpendicular bar endpoint to the nearest badge boundary and preserves +14 px', () => {
+  it('pins the perpendicular circle value without a cursor connector or visible mode suffix', () => {
     operands([{ entityId: 'c', site: 'center' }, 'v'])
     const { container } = mount()
-    const l = line(container)
-    expect(n(l, 'x1')).toBeCloseTo(156.3); expect(n(l, 'y1')).toBeCloseTo(400)
-    expect(n(l, 'x2')).toBeCloseTo(194); expect(n(l, 'y2')).toBeCloseTo(424)
-    expect(container.querySelector('.sketch-dim-preview')?.getAttribute('style')).toContain('translate(194.0px, 414.0px)')
+    expectAnchor(anchoredBadge(container), 180, 400)
     expect(container.querySelector('.sketch-dim-preview-value')?.textContent).toBe('5.63')
-    expect(container.querySelector('.sketch-dim-preview-mode')?.textContent).toBe('Perpendicular')
-    const svg = container.querySelector('.sketch-dim-preview-connector') as SVGElement
-    expect(svg.style.pointerEvents).toBe('none'); expect(svg.style.overflow).toBe('hidden')
-    expect(l.getAttribute('stroke-width')).toBe('1')
-    expect(l.hasAttribute('marker-end')).toBe(false)
-    expect(container.querySelectorAll('.sketch-dim-preview-connector line')).toHaveLength(1)
+    expect(container.querySelector<HTMLElement>('.sketch-dim-preview-mode')!.style.display).toBe('none')
     expect(sketch!.dimensions).toEqual([])
   })
   it('connects the diameter leader, retains D4.25 and its clamped placement', () => {
     operands(['c'])
     const { container } = mount({ x: 25, y: 36 })
     const l = line(container)
+    const svg = container.querySelector('.sketch-dim-preview-connector') as SVGElement
+    expect(svg.style.pointerEvents).toBe('none'); expect(svg.style.overflow).toBe('hidden')
+    expect(l.getAttribute('stroke-width')).toBe('1')
+    expect(l.hasAttribute('marker-end')).toBe(false)
+    expect(container.querySelectorAll('.sketch-dim-preview-connector line')).toHaveLength(1)
     // Radial attachment + the existing 0.35 x diameter placement band.
     const span = 2.125 + 0.35 * 4.25, len = Math.hypot(25 - 15.63, 6)
     expect(n(l, 'x1')).toBeCloseTo((15.63 + span * (25 - 15.63) / len) * 10)
@@ -193,19 +194,18 @@ describe('WO-2748 active dimension readout connector through the mounted overlay
     expect(n(l, 'x2')).toBe(414); expect(n(l, 'y2')).toBe(64)
     expect(container.querySelector('.sketch-dim-preview-value')?.textContent).toBe('50.00')
   })
-  it('refreshes on camera-only zoom, pointer motion and measured badge size changes', () => {
+  it('refreshes its anchor on camera-only zoom and pointer motion without depending on badge size', () => {
     operands([{ entityId: 'c', site: 'center' }, 'v'])
-    const h = mount(), l = line(h.container)
+    const h = mount(), badge = anchoredBadge(h.container)
     scale = 8; frame()
-    expect(n(l, 'x1')).toBeCloseTo(125.04); expect(n(l, 'y1')).toBe(320)
+    expectAnchor(badge, 144, 320)
     cursor = { x: 18, y: 45 }
     fireEvent.pointerMove(window, { clientX: 244, clientY: 410 }); frame()
-    expect(n(l, 'y1')).toBe(360); expect(n(l, 'x2')).toBe(158)
-    // Put the cursor left of the bar so the connector uses the badge's right edge.
-    cursor = { x: 0, y: 40 }; fireEvent.pointerMove(window, { clientX: 100, clientY: 370 }); frame()
+    expectAnchor(badge, 144, 360)
     width = 40; frame()
-    expect(n(l, 'x2')).toBe(54)
-    width = 60; frame(); expect(n(l, 'x2')).toBe(74)
+    expectAnchor(badge, 144, 360)
+    width = 60; frame()
+    expectAnchor(badge, 144, 360)
   })
   it.each([{ ids: [] }, { ids: [{ entityId: 'c', site: 'center' }] }, { ids: ['missing'] }])('suppresses incomplete/invalid operands $ids', ({ ids }) => {
     operands(ids)

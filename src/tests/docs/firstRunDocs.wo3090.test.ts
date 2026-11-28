@@ -10,19 +10,22 @@ const read = (path: string) => readFileSync(resolve(root, path), 'utf8').replace
 describe('WO-3090 first-run and Linux documentation', () => {
   it('20: locates the first example in the first-launch window and explains how to reopen it', () => {
     const quick = read('README.md').split('## Quick start\n')[1].split('\n## ')[0]
-    const picker = read('src/components/modals/DemoExamplePickerModal.tsx')
-    expect(picker).toContain('id="demo-example-title">Open a project</span>')
-    expect(picker).toContain(">Examples</button>")
-    expect(quick).toMatch(/first launch[^.]*\*\*Open a project\*\*/i)
-    expect(quick).toMatch(/\*\*Examples\*\* at the top/)
+    const picker = read('src/ui2/home/StartWindow.tsx')
+    expect(picker).toContain('data-testid="ui2-start-examples"')
+    expect(picker).toContain("{w('samples')}")
+    expect(picker).toContain('testId="ui2-start-show-examples"')
+    expect(quick).toMatch(/first launch[^.]*\*\*Home\*\*/i)
+    expect(quick).toContain('**Samples**')
+    expect(quick).toContain('**Show examples**')
     expect(quick).toMatch(/\*\*Full Suite\*\*[^.]*first example/)
-    expect(quick).toMatch(/closed[^.]*\*\*Open\*\* at the top left[^.]*\*\*Examples\*\*/)
+    expect(quick).toMatch(/closed Home[^.]*\*\*Home\*\* in the header/)
+
   })
 
   it('21: separates the current release from the dated native Linux board test', () => {
     const page = read('docs/wiki/Install-on-Linux.md')
-    const { version } = JSON.parse(read('package.json')) as { version: string }
-    expect(page).toContain(`**Current release:** [${version}](../releases/tag/v${version})`)
+    // Owner 11-26: beta wording links the release list, independent of the source package stamp.
+    expect(page).toContain('**Current release:** see [Releases](../releases).')
     // The Linux O61 session predates the Windows alpha.3.1 receipt. Do not
     // relabel that historical session as proof of a newer Linux release.
     expect(page).toContain('The Linux board test below was run before this release')

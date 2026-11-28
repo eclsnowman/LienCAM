@@ -1,3 +1,4 @@
+import { Button } from '../../kit'
 // WO UI-6Y: resize an existing recognized hole by typing its new ABSOLUTE
 // diameter.
 //
@@ -266,7 +267,7 @@ export function ResizeHoleDialog({ rows, onSelect, onClose }: ResizeHoleDialogPr
           {rows.map((row, index) => {
             const disabled = row.disabledReason !== undefined
             return (
-              <button
+              <Button native
                 key={`${row.ownerId}:${row.featureKey}`}
                 type="button"
                 role="radio"
@@ -278,7 +279,7 @@ export function ResizeHoleDialog({ rows, onSelect, onClose }: ResizeHoleDialogPr
                 data-current-diameter={Number.isFinite(row.currentDiameter) ? String(row.currentDiameter) : 'invalid'}
                 disabled={disabled}
                 data-tooltip={row.disabledReason}
-                className="modal-btn modal-btn-ghost"
+                emphasis="ghost"
                 style={{
                   width: '100%',
                   minHeight: 28,
@@ -308,7 +309,7 @@ export function ResizeHoleDialog({ rows, onSelect, onClose }: ResizeHoleDialogPr
                 <span style={{ flexShrink: 0, marginLeft: 8, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
                   {formatMm(row.currentDiameter)}
                 </span>
-              </button>
+              </Button>
             )
           })}
           {rows.length === 0 && (

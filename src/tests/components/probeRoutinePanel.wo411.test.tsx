@@ -4,6 +4,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expectInertToggle } from '../helpers/unavailableToggle'
 import { deriveMachineEnvelopeFromConvention } from '../../lib/machine/machineEnvelope'
 import { resolveProbeConfig } from '../../lib/machine/toolTable'
 import { useMachineControl } from '../../store/machineControlStore'
@@ -224,9 +225,11 @@ describe('WO-411 slice 3 - Run in the Routines tab', () => {
     expect((screen.getByTestId('probe-routine-run') as HTMLButtonElement).disabled).toBe(false)
     type('probe-routine-input-value-diameter', '30')
     expect(screen.getByTestId('probe-routine-preview-stale')).toBeTruthy()
-    expect((screen.getByTestId('probe-routine-path-clear-tick') as HTMLInputElement).disabled).toBe(true)
+    // 11-05 repin (#552, Architect option b): the box is unavailable (aria-disabled, kit reason hover), never natively disabled
+    expect(expectInertToggle(screen.getByTestId('probe-routine-path-clear-tick') as HTMLInputElement,
+      () => (screen.getByTestId('probe-routine-run') as HTMLButtonElement).disabled)).toContain('out of date')
     expect((screen.getByTestId('probe-routine-run') as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByTestId('probe-routine-run') as HTMLButtonElement).title).toContain('out of date')
+    expect((screen.getByTestId('probe-routine-run') as HTMLButtonElement).getAttribute('data-tooltip')).toContain('out of date')
   })
 
   it('a missed contact stops at the named step: no proposal, no Confirm, the error names the step', async () => {

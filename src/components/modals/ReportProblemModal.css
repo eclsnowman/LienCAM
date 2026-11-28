@@ -5,8 +5,10 @@
   z-index: 570;
 }
 
+/* Owner 2026-11-10: sized to its content, never past the window. */
 .report-problem-modal {
-  width: min(46rem, calc(100vw - 2rem));
+  width: max-content;
+  max-width: calc(100vw - 2rem);
   max-height: calc(100vh - 2rem);
   display: flex;
   flex-direction: column;
@@ -64,7 +66,7 @@
   padding: 6px 8px;
 }
 
-.report-problem-category label {
+.report-problem-category .report-problem-check-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -79,7 +81,7 @@
   margin: 6px 0 0 24px;
 }
 
-.report-problem-category-title {
+.report-problem-category .kit-toggle-text {
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -169,7 +171,7 @@
   overflow: auto;
 }
 
-.report-problem-events label {
+.report-problem-events .report-problem-check-row {
   display: flex;
   gap: 6px;
   align-items: center;

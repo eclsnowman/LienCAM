@@ -5,6 +5,9 @@
 // hand is sign(dz / signed sweep) - whatever the kind, spindle or direction.
 // The direction is the sign of dz, and each pass must start and end at the
 // thread bottom/top in the chosen order. No choice made = today's output.
+// WO-3354 (ADR-0031 A13): "the top" a pass reaches is the HELIX top - the thread top
+// plus the top overrun, max(1 x pitch, 0.5 mm) by default, never above Feed or
+// Retract. topOverrun 0 keeps the WO-3080 exact thread top.
 import { describe, it, expect } from 'vitest'
 import { buildThreadMillToolpath } from '../../lib/cam/threadmill2d'
 import type { ThreadMillParams, ThreadMillWorkerPayload, LoopData } from '../../lib/cam/types'
@@ -13,6 +16,10 @@ import type { Tool, HeightParams, ToolpathMove } from '../../types'
 const TOP = 0
 const BOTTOM = -9
 const PITCH = 1
+const FEED = 1
+const RETRACT = 5
+// Thread top 0 + max(1 x 1, 0.5) = 1, capped at Feed 1 / Retract 5 -> 1.
+const HELIX_TOP = Math.min(TOP + Math.max(PITCH, 0.5), FEED, RETRACT)
 
 function makeTool(cutHand: 'right' | 'left' = 'right'): Tool {
   return {
@@ -25,7 +32,7 @@ function makeTool(cutHand: 'right' | 'left' = 'right'): Tool {
 
 const heights: HeightParams = {
   clearanceHeight: 10, clearanceHeightMode: 'absolute',
-  retractHeight: 5, feedHeight: 1,
+  retractHeight: RETRACT, feedHeight: FEED,
   topHeight: TOP, topHeightMode: 'absolute',
   bottomHeight: BOTTOM, bottomHeightMode: 'absolute',
 }
@@ -54,7 +61,7 @@ function build(over: Partial<ThreadMillParams>, cutHand: 'right' | 'left' = 'rig
     passes: { stepdown: 5, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     tool: makeTool(cutHand),
     loops: [circleLoop(params.threadKind === 'internal' ? 5 : 6)],
@@ -115,9 +122,9 @@ describe('WO-3193 thread mill: the chosen direction is followed and still cuts t
                 expect(m.zPerRev).toBeCloseTo(PITCH, 9)
                 if (direction === 'bottom-up') {
                   expect(m.startZ).toBeCloseTo(BOTTOM, 9)
-                  expect(m.endZ).toBeCloseTo(TOP, 9)
+                  expect(m.endZ).toBeCloseTo(HELIX_TOP, 9)
                 } else {
-                  expect(m.startZ).toBeCloseTo(TOP, 9)
+                  expect(m.startZ).toBeCloseTo(HELIX_TOP, 9)
                   expect(m.endZ).toBeCloseTo(BOTTOM, 9)
                 }
               }
@@ -130,11 +137,27 @@ describe('WO-3193 thread mill: the chosen direction is followed and still cuts t
 
   it('RH internal M6 with Top-down chosen descends where the default ascends', () => {
     const down = measure(helixRuns(build({ axialDirection: 'top-down' }))[0])
-    expect(down.startZ).toBeCloseTo(TOP, 9)
+    expect(down.startZ).toBeCloseTo(HELIX_TOP, 9)
     expect(down.endZ).toBeCloseTo(BOTTOM, 9)
     expect(down.hand).toBe('right')
     expect(down.orbitSense).toBe(-1)
   })
+
+  for (const kind of KINDS) {
+    for (const direction of DIRECTIONS) {
+      it(`${kind} ${direction}, topOverrun 0: every pass keeps the WO-3080 exact thread top`, () => {
+        const runs = helixRuns(build({ threadKind: kind, axialDirection: direction, topOverrun: 0 }))
+        expect(runs.length).toBe(3)
+        for (const run of runs) {
+          const m = measure(run)
+          expect(m.zPerRev).toBeCloseTo(PITCH, 9)
+          expect(direction === 'bottom-up' ? [m.startZ, m.endZ] : [m.endZ, m.startZ]).toEqual([
+            expect.closeTo(BOTTOM, 9), expect.closeTo(TOP, 9),
+          ])
+        }
+      })
+    }
+  }
 })
 
 describe('WO-3193 thread mill: no choice made keeps today\'s output', () => {

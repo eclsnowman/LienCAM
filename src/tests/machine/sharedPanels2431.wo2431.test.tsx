@@ -1,3 +1,4 @@
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 // WO-2431: Control > Offsets - the quick card and the setup workspace sit
 // either side of the shared ResizableSplit; the workspace folds to its header.
@@ -11,6 +12,9 @@ import { offsetsSplitPx } from '../../components/machine/OffsetsWorkspace'
 import { splitBounds } from '../../components/common/ResizableSplit'
 import { useUiPrefs } from '../../store/uiPrefs'
 import { PERSISTED_USER_DATA_REGISTRY } from '../../store/persistedKeys'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const uiKey = PERSISTED_USER_DATA_REGISTRY.uiPreferences.key
 const KEY = 'control-offsets-quick'
@@ -27,7 +31,7 @@ const quickPane = () => screen.getByLabelText('Quick work offsets').parentElemen
 
 function mount() {
   render(<ControlPage />)
-  fireEvent.click(screen.getByTestId('control-view-offsets'))
+  chooseControlView('offsets')
 }
 
 async function reload() {

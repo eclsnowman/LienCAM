@@ -13,7 +13,7 @@ invariant stops and asks the architect.
    face runs off over the probed length, and which way to tap).
 2. LinuxCNC rotates natively (`G10 L2 P1 R..`). The AXBB-E (no interpreter) is rotated by LienCAM before the moves go
    out - including the work DRO, jogs to a work position, and probing.
-3. The rotation applies to every program: LienCAM CAM programs and G-code files from Fusion alike.
+3. The rotation applies to every program: LienCAM CAM programs and G-code files from other CAM programs alike.
 4. It stays until cleared. While it is on, "G54 rotated 0.73 deg" and a Clear button are always visible.
 5. The 5 deg limit on the Angle routine is removed.
 

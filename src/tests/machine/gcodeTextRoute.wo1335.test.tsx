@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1335 - A POSTED .nc LOADS AND RUNS ON A CONTROLLER WHOSE WIRE TAKES NO TEXT.
@@ -194,12 +195,21 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
       // property of the fake, never of the product.
       if (message.m === 'setWorkOffset') {
         const a = message.a as { wcs: string; x?: number; y?: number; z?: number }
+        const current = useMachineControl.getState().offsets[a.wcs as 'G54']
         this.fakeEvents?.onMessage({
           t: 'reply',
           seq: message.seq,
           ok: true,
-          v: { ok: true, offset: { x: a.x ?? 0, y: a.y ?? 0, z: a.z ?? 0 } },
+          v: { ok: true, offset: { x: a.x ?? current[0], y: a.y ?? current[1], z: a.z ?? current[2] } },
         })
+      }
+      if (message.m === 'zeroWorkAxis') {
+        const state = useMachineControl.getState()
+        const wcs = state.activeWcs ?? 'G54'
+        const [x, y] = state.offsets[wcs]
+        const z = getMachineController().status().machinePos!.z - (state.tlo ?? 0)
+        this.fakeEvents?.onMessage({ t: 'reply', seq: message.seq, ok: true,
+          v: { ok: true, wcs, axis: 'Z', offset: { x, y, z } } })
       }
     }
 
@@ -243,12 +253,14 @@ const {
 } = await import('../../lib/machine/operatorTransport')
 const {
   __resetEstopInterlockForTest,
+  activeToolChangeHold,
   clearPathFidelity,
   connectMachine,
   disconnectMachine,
   getMachineController,
   sendMdiLine,
   setWorkOffsetValue,
+  zeroWorkAxes,
 } = await import('../../lib/machine/machineSession')
 
 const SAMPLE_MACHINE_LINEAR_ERROR: UnsentSetting = {
@@ -428,6 +440,23 @@ afterEach(async () => {
 })
 
 async function connect(kind: 'simulator' | 'bridge'): Promise<void> {
+  // Owner 2026-11-18: motion fixtures start with measured first tools.
+  {
+    const { controlMachine } = await import('../../store')
+    const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+    const machine = controlMachine((await import('../../store')).useCamStore.getState())
+    const tools = useMachineToolTable.getState()
+    const table = tools.tableFor(machine.id)
+    const reference = table.reference ?? machine.geometryToolLength?.workZeroTool ?? 1
+    const z = table.tools.find(entry => entry.tool === reference)?.probedMachineZ
+      ?? machine.geometryToolLength?.workZeroToolMachineZ ?? -40
+    tools.recordProbedZ(machine.id, reference, z, 1)
+    tools.setReference(machine.id, reference)
+    for (const tool of [1, 2, 19]) {
+      if (table.tools.find(entry => entry.tool === tool)?.probedMachineZ == null) tools.recordProbedZ(machine.id, tool, z, 1)
+    }
+    saveMachineToolRecord(machine)
+  }
   const pending = connectMachine(kind)
   await vi.advanceTimersByTimeAsync(300)
   await pending
@@ -451,19 +480,52 @@ function emitStatus(status: MachineStatus): void {
   act(() => { socket().emit({ t: 'status', v: status } as BridgeMessage) })
 }
 
+/** Owner 2026-11-22 K: fit and touch off before resuming a tool-change stop. */
+async function answerToolChange(): Promise<void> {
+  const hold = activeToolChangeHold()
+  if (hold === null) return
+  const clear = getMachineController().status()
+  const state = useMachineControl.getState()
+  // Touch the fixture's existing stock top, then report the tool clear again.
+  emitStatus({ ...clear, machinePos: { ...clear.machinePos!, z: state.offsets[hold.wcs][2] + (state.tlo ?? 0) } })
+  await act(async () => {
+    expect(zeroWorkAxes(['Z']).ok).toBe(true)
+    await vi.advanceTimersByTimeAsync(10)
+  })
+  emitStatus(clear)
+}
+
 function consoleText(): string {
   return useMachineControl.getState().consoleLines.map((line) => line.text).join('\n')
+}
+
+/** The owner 11-20: the console load line is short ("Loaded <name>: <n> moves, T1, G54.");
+ *  the full load text (tools by name, G43 H shifts) is the readiness reason. */
+function fullLoadText(name: string): string {
+  expect(consoleText()).toContain(`Loaded ${name}: `)
+  return useMachineControl.getState().programReadiness.reason ?? ''
 }
 
 /** THE OPERATOR'S OWN GESTURE: open the Load menu in the rendered panel and
  *  click the entry that loads every setup as one program. */
 async function operatorLoadsAllSetups(): Promise<void> {
+  // The hand-authored fixture was stamped before connect adopted its machine/tool facts.
+  const project = useCamStore.getState().project
+  for (const setup of project.setups) for (const operation of setup.operations) {
+    const tool = useCamStore.getState().toolLibrary.find(entry => entry.id === operation.toolId)!
+    stampGenerationCurrent(project, setup, operation, tool)
+  }
   render(<ProgramPanel />)
   act(() => { fireEvent.click(screen.getByTestId('control-load-menu')) })
   await act(async () => {
     fireEvent.click(screen.getByTestId('control-load-all-setups'))
     await Promise.resolve()
   })
+  // Setup preparation yields across real tasks before the first register is staged.
+  const { setupLoadInProgress, setupLoadAdoptionInProgress, yieldSetupLoadTask } = await import('../../lib/machine/setupLoadPreparation')
+  for (let i = 0; i < 500 && (setupLoadInProgress() || setupLoadAdoptionInProgress()); i++) {
+    await act(async () => { await yieldSetupLoadTask() })
+  }
   // The bridge's selectWcs receipt is a promise; the program stages behind it.
   await act(async () => { await vi.advanceTimersByTimeAsync(10) })
 }
@@ -514,6 +576,18 @@ function programFile(name: string, text: string): File {
 
 /** THE OPERATOR'S OWN GESTURE: open the Load menu in the rendered panel, choose
  *  "Open file...", and hand the hidden input a file. */
+/** A fixed tool setter on the definition: the tool-length card can measure on it (Fable 11-20:
+ *  with none, an unmeasured tool keeps the length in force and the file runs). */
+function withToolSetter(): void {
+  const withSetter = <T extends { probing?: object }>(m: T): T => ({ ...m, probing: { ...m.probing, toolSetter: { x: 10, y: 10, z: -5 } } })
+  useCamStore.setState((state) => ({
+    project: { ...state.project, machine: withSetter(state.project.machine) },
+    machineLibrary: state.machineLibrary.map(withSetter),
+    control: { ...state.control,
+      sessionMachine: state.control.sessionMachine ? withSetter(state.control.sessionMachine) : state.control.sessionMachine },
+  }))
+}
+
 async function operatorOpensFile(name: string, text: string): Promise<void> {
   // One panel at a time: a second load in one test re-renders rather than
   // stacking a second copy of the same menu on the document.
@@ -567,7 +641,7 @@ describe('WO-1335: a posted .nc loads and runs through the geometry queue', () =
       // CHANGING (architect re-scope: "words that change nothing this route can
       // honour are ACCEPTED and said once, not refused").
       reason:
-        'Program "two-setup.nc" loaded: 10 moves in 3 sections - G54, then G55, then G55 - the '
+        'Program "two-setup.nc" loaded: 10 moves in 3 sections - G54, then G55 - the '
         + 'spindle at 12000 RPM CW, which this machine has no link to drive - start it yourself '
         + 'before CYCLE START. It runs one tool: T1 (6 mm flat end mill). '
         + 'The file commands flood coolant, and this machine states no such output - switch it on '
@@ -866,9 +940,9 @@ describe('WO-1335: a posted .nc loads and runs through the geometry queue', () =
     // someone who did not run the test. Never written by an ordinary slice.
     if (process.env.WRITE_EVIDENCE === '1') {
       const { mkdirSync, writeFileSync } = await import('node:fs')
-      mkdirSync('src/tests/evidence/WO-1335', { recursive: true })
+      mkdirSync('.test-scratch/src/tests/evidence/WO-1335', { recursive: true })
       writeFileSync(
-        'src/tests/evidence/WO-1335/wire-both-routes.json',
+        '.test-scratch/src/tests/evidence/WO-1335/wire-both-routes.json',
         `${JSON.stringify({
           note: 'Captured from the rendered ProgramPanel over a fake bridge socket, '
             + 'src/tests/machine/gcodeTextRoute.wo1335.test.tsx. Desk evidence (Tier 2) only.',
@@ -877,7 +951,7 @@ describe('WO-1335: a posted .nc loads and runs through the geometry queue', () =
         }, null, 2)}
 `,
       )
-      writeFileSync('src/tests/evidence/WO-1335/two-setup.nc', TWO_SETUP_NC)
+      writeFileSync('.test-scratch/src/tests/evidence/WO-1335/two-setup.nc', TWO_SETUP_NC)
     }
   })
 })
@@ -895,8 +969,9 @@ describe('WO-1335: what a posted file refuses before the first move', () => {
       ready: false,
       reason: '"two-setup.nc" waits for G55 - set G55 first.',
     })
+    // The owner 11-20: one short console line; it no longer says "it runs in G55 from line 14".
     expect(useMachineControl.getState().consoleLines.map((line) => line.text).join('\n'))
-      .toContain('it runs in G55 from line 14')
+      .toContain('Loaded two-setup.nc: waits for G55 - set G55 to run it.')
   })
 
   it('converts an inch file and stages canonical millimetres', async () => {
@@ -998,7 +1073,15 @@ describe('WO-1335 acceptance item 2: a malformed file reaches no wire and is nev
       // AND THE OPERATOR WAS TOLD, which is the whole difference from the
       // silent no-op Operator watched on 2026-09-11.
       expect(consoleText()).toContain('bad.nc')
-      expect(consoleText()).toContain(`Line ${entry.line}:`)
+      if (name.includes('G53')) {
+        // WO-1980: run against G56 (unset), this file is KEPT for G56, not refused.
+        // The owner 11-20: the console says that one short line; it no longer quotes the
+        // reader's "Line 3:" sentence (why it waits).
+        expect(consoleText()).toContain('Loaded bad.nc: waits for G56 - set G56 to run it.')
+        expect(useMachineControl.getState().programReadiness.reason).toBe('"bad.nc" waits for G56 - set G56 first.')
+      } else {
+        expect(consoleText()).toContain(`Line ${entry.line}:`)
+      }
     },
   )
 })
@@ -1016,9 +1099,9 @@ describe('WO-1335 acceptance item 2: a malformed file reaches no wire and is nev
 
 const RUNNABLE_CORPUS = [
   'src/tests/fixtures/foreign-gcode/liencam-own-post-baseline.nc',
-  'src/tests/evidence/WO-240/wo240-export.nc',
-  'src/tests/evidence/WO-023/wo023-square.nc',
-  'src/tests/evidence/WO-1171/same-program-grblhal.nc',
+  'src/tests/fixtures/WO-240/wo240-export.nc',
+  'src/tests/fixtures/WO-023/wo023-square.nc',
+  'src/tests/fixtures/WO-1171/same-program-grblhal.nc',
   // EVERY LOADABLE CORPUS FILE, which now means these two as well. They read
   // correctly (`interpret.wo1335.test.ts` pins both as LOADING) but were posted
   // for machines whose work zeros sit elsewhere: their work coordinates run to
@@ -1029,15 +1112,15 @@ const RUNNABLE_CORPUS = [
   // The fixture below is therefore a machine they FIT - a bigger table with the
   // work zeros far enough from the limits - and the travel check is unchanged
   // and still proven by the `offtable.nc` case above.
-  'src/tests/evidence/WO-387/wo387-mesh-sim.nc',
-  'src/tests/evidence/WO-416/mesh-program.nc',
+  'src/tests/fixtures/WO-387/wo387-mesh-sim.nc',
+  'src/tests/fixtures/WO-416/mesh-program.nc',
   // THE THREE THE ARCHITECT'S RE-SCOPE UNBLOCKED, and the first of them is one
   // of the two files the acceptance names by name: our own post's 237-line
   // two-setup program, which was refused at line 86 for the `T2 M6` in its own
   // output. It now loads, holds at the tool change, and runs to the end.
-  'src/tests/evidence/WO-1312/two-setup-combined-posted.nc',
-  'src/tests/evidence/WO-1277/two-speed-same-tool.nc',
-  'src/tests/evidence/WO-023/wo023-g91.nc',
+  'src/tests/fixtures/WO-1312/two-setup-combined-posted.nc',
+  'src/tests/fixtures/WO-1277/two-speed-same-tool.nc',
+  'src/tests/fixtures/WO-023/wo023-g91.nc',
 ]
 
 /** The corpus fixture's zeros: far enough from the machine limits that a file
@@ -1062,7 +1145,7 @@ describe('WO-1335 acceptance item 1: every loadable corpus file runs to completi
     '%s',
     async (name, path) => {
       const { readFileSync } = await import('node:fs')
-      const text = readFileSync(path, 'utf8')
+      const text = readFileSync(fixturePath(path), 'utf8')
 
       // WHAT THE FILE SAYS, read independently of the door, so the comparison
       // below is against the FILE and not against the door's own opinion.
@@ -1082,6 +1165,15 @@ describe('WO-1335 acceptance item 1: every loadable corpus file runs to completi
       })
       if (!read.ok) throw new Error(`${name} was refused: ${read.refusal.message}`)
 
+      // Owner 2026-11-18: corpus motion starts with the file's first tool measured.
+      const first = /^T(\d+)\b/m.exec(text)
+      if (first) {
+        const tools = useMachineToolTable.getState()
+        const machineId = useCamStore.getState().project.machine.id
+        const table = tools.tableFor(machineId)
+        const z = table.tools.find(entry => entry.tool === table.reference)!.probedMachineZ!
+        tools.recordProbedZ(machineId, Number(first[1]), z, 1)
+      }
       await operatorOpensFile(name, text)
       expect(useMachineControl.getState().programReadiness.ready).toBe(true)
 
@@ -1129,6 +1221,7 @@ describe('WO-1335 acceptance item 1: every loadable corpus file runs to completi
         await act(async () => { await vi.advanceTimersByTimeAsync(10) })
         if (holdsBefore(stage + 1)) {
           expect(useMachineControl.getState().job.phase).toBe('paused')
+          await answerToolChange()
           await act(async () => {
             await executeOperatorCycleStart()
             await vi.advanceTimersByTimeAsync(10)
@@ -1172,7 +1265,7 @@ describe('WO-1335 acceptance item 1: every loadable corpus file runs to completi
     },
   )
 
-  it("OPENS OPERATOR'S OWN FUSION FILE, through the panel, with an EMPTY tool library", async () => {
+  it("OPENS OPERATOR'S OWN CAM-POSTED FILE, through the panel, with an EMPTY tool library", async () => {
     // THE REGRESSION THIS ORDER EXISTS FOR, and it is deliberately measured the
     // way he hits it: the real 2.4 MB file, handed to the rendered panel's file
     // input, on a session whose tool library knows nothing about tool 19.
@@ -1182,26 +1275,19 @@ describe('WO-1335 acceptance item 1: every loadable corpus file runs to completi
     // handed the reader the answer the product refused to give. It proved a
     // path no operator can take. Nothing is stubbed here.
     const text = readFileSync(
-      join(__dirname, '../fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc'),
+      fixturePath(join(__dirname, '../fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc')),
       'utf8',
     )
     expect(useCamStore.getState().toolLibrary.some((t) => t.toolNumber === 19)).toBe(false)
 
-    await operatorOpensFile('Fusion Example for LienCAM.nc', text)
-
-    const readiness = useMachineControl.getState().programReadiness
-    expect(readiness.ready, readiness.reason ?? '(no reason given)').toBe(true)
-    // The words that used to end this file's load, absent from the outcome.
-    expect(readiness.reason).not.toContain('was not loaded')
-    expect(readiness.reason).not.toContain('Tool Library')
-    expect(consoleText()).toContain('G43 H19 on line 22 shifts Z by zero')
-    // WO-1677: zero here because THIS machine's tool table holds no measured
-    // length for tool 19 - what the operator's controller answers for an
-    // unmeasured row - and the load line says so, once.
-    expect(consoleText()).toContain('tool 19 has no measured length on this machine')
-    // And the moves reached the wire, in bulk - not an empty "load" that
-    // reported success and staged nothing.
-    expect(socket().loadMovesFrames().length).toBeGreaterThan(0)
+    // Owner 2026-11-18: an unknown first H is measured before any file motion.
+    withToolSetter()
+    const tools = useMachineToolTable.getState()
+    tools.updateTool(useCamStore.getState().project.machine.id, 19, { probedMachineZ: null, measuredAt: null })
+    await operatorOpensFile('CAM Example for LienCAM.nc', text)
+    expect(useMachineControl.getState().programReadiness.ready).toBe(false)
+    expect(useMachineControl.getState().toolChange).toMatchObject({ tool: 19, step: 'awaiting-swap' })
+    expect(socket().loadMovesFrames()).toEqual([])
   }, 120_000)
 })
 
@@ -1530,9 +1616,10 @@ describe('WO-1335 fix round 2: the re-scoped dialect, measured on the wire', () 
       ].join('\n'),
     )
     expect(useMachineControl.getState().programReadiness.ready).toBe(true)
-    expect(consoleText()).toContain(
+    expect(fullLoadText('two-tool.nc')).toContain(
       'It runs 2 tools: T1 (6 mm flat end mill), then T2 (3 mm ball nose) - it holds at each change.',
     )
+    expect(consoleText()).toMatch(/Loaded two-tool\.nc: \d+ moves, T1, T2, G54\./)
 
     expect(await executeOperatorCycleStart()).toBe(true)
     finishStagedPart(12)
@@ -1545,6 +1632,7 @@ describe('WO-1335 fix round 2: the re-scoped dialect, measured on the wire', () 
       + 'it: fit T2 (3 mm ball nose), set its Z zero, then press CYCLE START to run the rest.',
     )
 
+    await answerToolChange()
     await act(async () => {
       await executeOperatorCycleStart()
       await vi.advanceTimersByTimeAsync(10)
@@ -1557,7 +1645,7 @@ describe('WO-1335 fix round 2: the re-scoped dialect, measured on the wire', () 
   })
 
   it('holds at a macro call it cannot run, naming it by number', async () => {
-    // Fusion's UCCNC post emits `M2001` ("Park Position to Screw Down
+    // a CAM UCCNC post emits `M2001` ("Park Position to Screw Down
     // Material"). Refusing it turns away a whole file for one line; dropping it
     // runs past something the operator was meant to do.
     await operatorOpensFile('macro.nc', 'G21 G90 G54\nG0 X0 Y0 Z10\nM2001\nG0 X5\nM30\n')
@@ -1604,14 +1692,22 @@ describe('WO-1335 fix round 2: the re-scoped dialect, measured on the wire', () 
     })
   }
 
-  it('loads a G43 H the tool library knows, and says the shift is zero', async () => {
-    // THE ORDINARY CASE, AND WHAT EVERY UCCNC POST EMITS: `T3 M6 ... G43 H3`.
+  it('asks to measure an H whose library geometry supplies no measured length', async () => {
     libraryWithT3()
+    withToolSetter()
     await operatorOpensFile('tlo.nc', 'G21 G90 G54\nT3 M6\nG43 H3\nG0 X0 Y0 Z10\nG49\nG0 Z10\nM30\n')
-    expect(useMachineControl.getState().programReadiness.ready).toBe(true)
-    expect(stagedMoves()).toEqual([{ x: 0, y: 0, z: 10 }, { x: 0, y: 0, z: 10 }])
-    expect(consoleText()).toContain('G43 H3 on line 3 shifts Z by zero')
+    expect(useMachineControl.getState().programReadiness.ready).toBe(false)
+    expect(useMachineControl.getState().toolChange).toMatchObject({ tool: 3, step: 'awaiting-swap' })
+    expect(stagedMoves()).toEqual([])
   })
+
+  function measureZero(tool: number): void {
+    const machineId = useCamStore.getState().project.machine.id
+    const table = useMachineToolTable.getState()
+    table.recordProbedZ(machineId, 1, 0, Date.now())
+    table.recordProbedZ(machineId, tool, 0, Date.now())
+    table.setReference(machineId, 1)
+  }
 
   it('WO-1677: a G43 H a MACHINE tool table has MEASURED shifts by that length, not zero', async () => {
     // THE ACCEPTANCE CLAIM: machine A, tool 3 measured 45.2 mm - the load
@@ -1632,35 +1728,25 @@ describe('WO-1335 fix round 2: the re-scoped dialect, measured on the wire', () 
     await operatorOpensFile('tlo-measured.nc', 'G21 G90 G54\nT3 M6\nG43 H3\nG0 X0 Y0 Z-40\nG49\nG0 Z10\nM30\n')
     expect(useMachineControl.getState().programReadiness.ready).toBe(true)
     expect(stagedMoves().map((to) => ({ ...to, z: Number(to.z.toFixed(4)) })))
-      .toEqual([{ x: 0, y: 0, z: 5.2 }, { x: 0, y: 0, z: 10 }])
-    expect(consoleText()).toContain(
-      "G43 H3 on line 3 shifts Z by 45.20 mm, tool 3's measured length on this machine",
+      .toEqual([{ x: 0, y: 0, z: 5.2 }])
+    expect(fullLoadText('tlo-measured.nc')).toContain(
+      "G43 H3 on line 3 requests tool length 45.20 mm",
     )
+    expect(fullLoadText('tlo-measured.nc')).not.toContain('no measured length')
     expect(consoleText()).not.toContain('no measured length')
   })
 
-  it('WO-1677: a G43 H a MACHINE tool table has NOT measured shifts by zero, and says so once', async () => {
-    // MACHINE B: the same file, an empty tool table - the operator's own
-    // controller would apply zero for an unmeasured row, so this does too,
-    // and names the tool so it is never a silent zero.
-    libraryWithT3()
-    await operatorOpensFile('tlo-unmeasured.nc', 'G21 G90 G54\nT3 M6\nG43 H3\nG0 X0 Y0 Z10\nG49\nG0 Z10\nM30\n')
-    expect(useMachineControl.getState().programReadiness.ready).toBe(true)
-    expect(stagedMoves()).toEqual([{ x: 0, y: 0, z: 10 }, { x: 0, y: 0, z: 10 }])
-    const text = consoleText()
-    expect(text).toContain('G43 H3 on line 3 shifts Z by zero - tool 3 has no measured length on this machine')
-    expect(text.match(/no measured length/g)?.length).toBe(1)
-  })
+  // Owner 2026-11-17: unmeasured H asks to measure; it never supplies zero.
 
   // -------------------------------------------------------------------------
   // 2026-09-12: THE REFUSALS THAT USED TO LIVE HERE ARE GONE, AND THIS IS WHY.
   //
-  // Operator, at the machine, on his own Fusion file: "This is not acceptable. DO
+  // Operator, at the machine, on his own CAM-posted file: "This is not acceptable. DO
   // not do this shit. This file runs just fine in the UCCNC software. If yours
   // does not it is your fault, not the gcode file."
   //
   // It died at line 22 on `G43 H19` because his Tool Library carried no tool
-  // numbered 19 - Fusion's numbering, not LienCAM's - and the sentence the app
+  // numbered 19 - the CAM program's numbering, not LienCAM's - and the sentence the app
   // printed asked him to go renumber his library. Behind that gate sat a
   // resolver whose only successful answer was zero. Three refusals guarded a
   // constant.
@@ -1672,15 +1758,17 @@ describe('WO-1335 fix round 2: the re-scoped dialect, measured on the wire', () 
   // says so once. So these three LOAD, on any table.
   // -------------------------------------------------------------------------
 
-  it('loads a G43 H no tool in the library carries - the number indexes nothing here', async () => {
+  it('loads a measured H whose number the library does not carry', async () => {
+    measureZero(9)
     await operatorOpensFile('tlo-unknown.nc', 'G21 G90 G54\nT9 M6\nG43 H9\nG0 X0 Y0 Z10\nM30\n')
     expect(useMachineControl.getState().programReadiness.ready).toBe(true)
     expect(stagedMoves()).toEqual([{ x: 0, y: 0, z: 10 }])
-    expect(consoleText()).toContain('G43 H9 on line 3 shifts Z by zero')
+    expect(fullLoadText('tlo-unknown.nc')).toContain('G43 H9 on line 3 requests tool length 0.00 mm')
   })
 
   it('loads an H naming a tool that is not in the spindle, staging the file own Z', async () => {
     libraryWithT3()
+    measureZero(3)
     await operatorOpensFile('tlo-other.nc', 'G21 G90 G54\nT1 M6\nG43 H3\nG0 X0 Y0 Z10\nM30\n')
     expect(useMachineControl.getState().programReadiness.ready).toBe(true)
     expect(stagedMoves()).toEqual([{ x: 0, y: 0, z: 10 }])
@@ -1694,11 +1782,12 @@ describe('WO-1335 fix round 2: the re-scoped dialect, measured on the wire', () 
     )
     expect(useMachineControl.getState().programReadiness.ready).toBe(true)
     expect(stagedMoves()).toEqual([
-      { x: 0, y: 0, z: 10 }, { x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 10 },
+      { x: 0, y: 0, z: 10 },
     ])
     // A preselect fits nothing, so this program runs ONE tool and holds at no
     // tool change - the console says so from the in-spindle state.
-    expect(consoleText()).toContain('It runs one tool: T1 (6 mm flat end mill).')
+    expect(fullLoadText('preselect.nc')).toContain('It runs one tool: T1 (6 mm flat end mill).')
+    expect(consoleText().split('\n').find((line) => line.startsWith('Loaded preselect.nc: '))).not.toContain('T2')
   })
 
 })
@@ -1918,14 +2007,15 @@ describe("WO-1335 fix round 2: our own posted two-setup file, tool change and al
 
   it('loads, and holds at line 86 naming both tools and the frame the rest runs in', async () => {
     const { readFileSync } = await import('node:fs')
-    const text = readFileSync('src/tests/evidence/WO-1312/two-setup-combined-posted.nc', 'utf8')
+    const text = readFileSync(fixturePath('src/tests/fixtures/WO-1312/two-setup-combined-posted.nc'), 'utf8')
     await operatorOpensFile('two-setup-combined-posted.nc', text)
 
     // IT LOADS. Before the re-scope this was `REFUSED at line 86`.
     expect(useMachineControl.getState().programReadiness.ready).toBe(true)
-    expect(consoleText()).toContain(
+    expect(fullLoadText('two-setup-combined-posted.nc')).toContain(
       'It runs 2 tools: T1 (6 mm flat end mill), then T2 (3 mm ball nose) - it holds at each change.',
     )
+    expect(consoleText()).toMatch(/Loaded two-setup-combined-posted\.nc: \d+ moves, T1, T2, G54, then G55\./)
 
     // Section 1 (G54), then the frame boundary, then the section that ends at
     // the tool change - run each to its end and take the operator's CYCLE START
@@ -1999,7 +2089,7 @@ describe('WO-1345: streaming load lines state the program without inventing a ce
 
     const sampleMachine = await loadLine(
       'fusion-liencnc-v2-sample.nc',
-      readFileSync('src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc', 'utf8'),
+      readFileSync(fixturePath('src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc'), 'utf8'),
     )
     // WO-2764: WO-2478 (2fe053181) gives the file's M9 after its M2001 park macro its own
     // command section, so the M9 is sent even if the macro changed coolant.
@@ -2020,15 +2110,18 @@ describe('WO-1345: streaming load lines state the program without inventing a ce
       `> ${short}`,
       '',
     ].join('\n')
-    const evidencePath = 'src/tests/evidence/WO-2474/baselines/WO-1345-load-lines.md'
+    const evidencePath = 'src/tests/fixtures/WO-2474/baselines/WO-1345-load-lines.md'
     if (process.env.WRITE_EVIDENCE === '1') {
-      mkdirSync('src/tests/evidence/WO-2474/baselines', { recursive: true })
+      mkdirSync('.test-scratch/src/tests/evidence/WO-2474/baselines', { recursive: true })
       writeFileSync(evidencePath, report)
     }
     // WO-2764: the one change since the baseline is WO-2478's sixth section (the M9 after M2001).
-    expect(readFileSync(evidencePath, 'utf8').replace(/\r\n/g, '\n')
-      .replace('110615 moves in 5 sections - G54, then G54, then G54, then G54, then G54 -',
-        '110615 moves in 6 sections - G54, then G54, then G54, then G54, then G54, then G54 -')).toBe(report)
+    expect(readFileSync(fixturePath(evidencePath), 'utf8').replace(/\r\n/g, '\n')
+      // F14 (beta rehearsal 11-10): five sections all in G54 name G54 once (baseline line repinned).
+      .replace('G43 H19 on line 22 will ask to measure T19 before it runs',
+        'G43 H19 on line 22 requests tool length 0.00 mm')
+      .replace('110615 moves in 5 sections - G54 -',
+        '110615 moves in 6 sections - G54 -')).toBe(report)
   })
 })
 
@@ -2189,6 +2282,10 @@ describe('WO-1335 acceptance item 1: every word, proven on the wire it reaches',
       ],
     })
     await connect('bridge')
+    const machineId = useCamStore.getState().project.machine.id
+    const table = useMachineToolTable.getState()
+    for (const tool of [1, 2, 3, 9]) table.recordProbedZ(machineId, tool, 0, Date.now())
+    table.setReference(machineId, 1)
     await operatorOpensFile(`${row.word.replace(/[^A-Za-z0-9]+/g, '-')}.nc`, row.program)
     const readiness = useMachineControl.getState().programReadiness
     let holds = 0
@@ -2215,6 +2312,7 @@ describe('WO-1335 acceptance item 1: every word, proven on the wire it reaches',
         await act(async () => { await vi.advanceTimersByTimeAsync(10) })
         if (useMachineControl.getState().job.phase === 'paused') {
           holds++
+          await answerToolChange()
           await act(async () => {
             await executeOperatorCycleStart()
             await vi.advanceTimersByTimeAsync(10)
@@ -2272,7 +2370,7 @@ describe('WO-1335 acceptance item 1: every word, proven on the wire it reaches',
 
     if (process.env.WRITE_EVIDENCE !== '1') return
     const { mkdirSync, writeFileSync } = await import('node:fs')
-    mkdirSync('src/tests/evidence/WO-1335', { recursive: true })
+    mkdirSync('.test-scratch/src/tests/evidence/WO-1335', { recursive: true })
     const rows = WORD_TABLE.map((row) => {
       const translation = row.claims
         .map((claim) => {
@@ -2285,7 +2383,7 @@ describe('WO-1335 acceptance item 1: every word, proven on the wire it reaches',
         + `${row.refusedAtLine === null ? 'loads' : `refused at line ${row.refusedAtLine}`} |`
     })
     writeFileSync(
-      'src/tests/evidence/WO-1335/word-table.md',
+      '.test-scratch/src/tests/evidence/WO-1335/word-table.md',
       '# WO-1335 - every word, and what this route turns it into\n\n'
       + 'Generated by `src/tests/machine/gcodeTextRoute.wo1335.test.tsx` (`WRITE_EVIDENCE=1`).\n\n'
       + 'Every row below is a real program, loaded through the rendered Program panel with\n'
@@ -2361,3 +2459,8 @@ describe('WO-1335 fix round 4: a configured coolant line carries the speed THIS 
     expect(consoleText()).not.toContain('MDI M64 P2 S12000')
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

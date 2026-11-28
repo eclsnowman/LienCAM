@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2015 Jack Qiao
 /* Placement worker for the nesting engine - true-shape part placement.
  *
  * PORTED from the vendored SVGnest placement worker
@@ -16,8 +18,8 @@
  *  - Inner-fit containment uses noFitPolygonRectangle (the sheet is an
  *    axis-aligned rectangle). The feasible region for the i-th part is
  *    (inner-fit rectangle NFP) MINUS (union of placed-part NFPs); the placement
- *    point is chosen by SVGnest's gravity / min-bounding rule (weigh width x2),
- *    with a bottom-left (smallest x+y) gravity tie-break so a fixed finite sheet
+ *    point is chosen by minimum bounding area, with a bottom-left gravity
+ *    tie-break on the physical outline so a fixed finite sheet
  *    fills in rows instead of one tall column (see the tie-break note below).
  *    DETERMINISTIC: no Math.random here (all GA randomness lives in ga.ts, seeded).
  *
@@ -81,7 +83,7 @@ export interface PlacementResult {
   placed: PlacedInstance[]
   /** instances that did not fit on the single fixed sheet (ADR 0003). */
   unplaced: { partId: string; instanceId: string }[]
-  /** Lower is better. Mirrors SVGnest fitness: penalises wasted bounding width
+  /** Lower is better. Penalises unused area within the occupied bounds
    *  plus a heavy penalty per unplaced part so the GA prefers placing more. */
   fitness: number
 }
@@ -184,6 +186,8 @@ export function placeParts(
   const placements: PlacedInstance[] = []
   const unplaced: { partId: string; instanceId: string }[] = []
   let fitness = 0
+  // Normalised area dust from rotations and Clipper's 0.1-micron rounding.
+  const scoreEpsilon = 1e-6
 
   // pre-rotate every part once (rotation is fixed for this pass)
   const rotated = parts.map((p) => ({
@@ -191,7 +195,7 @@ export function placeParts(
     ring: rotatePolygon(p.outer, p.rotationDeg),
   }))
 
-  let minwidth: number | null = null
+  const sheetArea = Math.abs(sheet.width * sheet.height)
 
   for (let i = 0; i < rotated.length; i++) {
     if (budget?.exhausted) {
@@ -309,20 +313,16 @@ export function placeParts(
       // NEW bin for the skipped part; P1.2 has a single sheet, so it is unplaced.
       const feasible = combined.length === 0 ? innerNfp : difference(innerNfp, combined)
 
-      // gravity / min-bounding rule: pick the feasible vertex that yields the
-      // smallest weighted bounding box (width weighed x2). TIE-BREAK = bottom-left
-      // gravity (smallest sx+sy), NOT smallest-x. A pure smallest-x tie-break
-      // strands parts: when several candidate poses tie on bounding score (the
-      // common case for grid-tileable parts on a finite sheet), smallest-x always
-      // picks the x=0 column slot, building ONE vertical column that leaves no
-      // room for later parts (measured: 4x 25mm squares on 70x70 -> only 3 placed,
-      // the 4th's feasible region was EMPTY because the column NFP-union covered
-      // the inner-fit). SVGnest's smallest-x tie-break is sound for its multi-bin
-      // model (a new column opens a new bin); on a single fixed sheet it must be
-      // bottom-left gravity so parts fill rows, not one tall column. The bounding
-      // SCORE is unchanged (still the SVGnest width-weighted rule).
+      // Owner 2026-11-08: compact the whole nest. The inherited width*2+height
+      // heuristic and width-only GA fitness tolerated a stray copy alongside a
+      // near-grid. Minimise candidate bounding area and GA bounding-box waste.
+      // Normalise candidate scores to the sheet so floating-point noise does
+      // not beat gravity on otherwise equal poses.
+      // Gravity measures the physical bounds, not the rotation-dependent source
+      // origin (sx+sy can prefer a distant pose merely because it is rotated).
       let minarea: number | null = null
       let minsum: number | null = null
+      const ownBounds = getPolygonBounds(ring)
       for (const nf of feasible) {
         if (Math.abs(polygonArea(nf)) < 2) continue
         for (const cand of nf) {
@@ -340,16 +340,15 @@ export function placeParts(
           for (const p of ring) allpoints.push({ x: p.x + sx, y: p.y + sy })
 
           const b = getPolygonBounds(allpoints)
-          const area = b.width * 2 + b.height
-          const sum = sx + sy
+          const area = sheetArea > 0 ? b.width * b.height / sheetArea : 0
+          const sum = sx + ownBounds.x + sy + ownBounds.y
 
           if (
             minarea === null ||
-            area < minarea ||
-            (Math.abs(minarea - area) < 1e-9 && (minsum === null || sum < minsum))
+            area < minarea - scoreEpsilon ||
+            (Math.abs(minarea - area) < scoreEpsilon && (minsum === null || sum < minsum))
           ) {
             minarea = area
-            minwidth = b.width
             minsum = sum
             position = {
               partId: part.partId,
@@ -371,11 +370,18 @@ export function placeParts(
     }
   }
 
-  // fitness: wasted bounding width (lower = tighter), plus a per-unplaced penalty
-  // so a gene that places MORE parts always beats one that places fewer.
-  const sheetArea = Math.abs(sheet.width * sheet.height)
-  if (minwidth !== null && sheetArea > 0) {
-    fitness += minwidth / sheetArea
+  // Bounding-box waste is in [0,1], so two per leftover always prefers more
+  // parts. Normalise to placed area, not sheet area: on a count tie, a lone
+  // small part must not beat a large window-host merely for being smaller.
+  if (placed.length > 0) {
+    let placedArea = 0
+    const bounds = getPolygonBounds(placed.flatMap((p, j) => {
+      const pr = rotated.find(r => r.part.instanceId === p.instanceId)!.ring
+      placedArea += Math.abs(polygonArea(pr))
+      return pr.map(v => ({ x: v.x + placements[j].x, y: v.y + placements[j].y }))
+    }))
+    const occupiedArea = bounds.width * bounds.height
+    if (occupiedArea > 0) fitness += Math.max(0, 1 - placedArea / occupiedArea)
   }
   fitness += 2 * unplaced.length
 

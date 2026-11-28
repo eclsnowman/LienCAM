@@ -26,9 +26,9 @@
 
 Calibrate a tracing picture to a real distance using two marks or a selected sketch line, then lock its scale and place it with X, Y, Angle, drag and flips.
 
-Add a picture with Import... \> Reference image (tracing underlay) in the Sketch tab, or Reference image \> Insert... in a Model-tab sketch. To reopen it later, choose it in the Edit image list (Sketch tab) or click its row in the feature tree (Model tab). Choose Calibrate, pick two marks on the picture, type their real distance in your display units, and press Enter. Alternatively, select an ordinary sketch line between the marks before choosing Calibrate. The picture scales uniformly about the first mark; the sketch line stays unchanged. Esc cancels. Lock scale hides Calibrate until you unlock it. X and Y set the picture center in your display units; Angle turns it about that center in degrees. Flip horizontal and Flip vertical mirror the picture in place. While this palette is open, press and drag the picture to move it; X and Y follow the cursor. Release adds one Undo step; Esc cancels the drag. Drag a corner handle to resize evenly about the opposite corner; width updates live, one release is one Undo step, and Lock scale hides the handles. Close the palette to trace through the picture with sketch tools. Placement works with Lock scale on and preserves calibrated distances. Placement, calibration and the lock are saved with the project and can be undone.
+Add a picture with Import... \> Reference image (tracing underlay) in the Design tab, or Reference image \> Insert... in a Model-tab sketch. To reopen it later, choose it in the Edit image list (Design tab) or click its row in the feature tree (Design tab). Choose Calibrate, pick two marks on the picture, type their real distance in your display units, and press Enter. Alternatively, select an ordinary sketch line between the marks before choosing Calibrate. The picture scales uniformly about the first mark; the sketch line stays unchanged. Esc cancels. Lock scale hides Calibrate until you unlock it. X and Y set the picture center in your display units; Angle turns it about that center in degrees. Flip horizontal and Flip vertical mirror the picture in place. While this palette is open, press and drag the picture to move it; X and Y follow the cursor. Release adds one Undo step; Esc cancels the drag. Drag a corner handle to resize evenly about the opposite corner; width updates live, one release is one Undo step, and Lock scale hides the handles. Close the palette to trace through the picture with sketch tools. Placement works with Lock scale on and preserves calibrated distances. Placement, calibration and the lock are saved with the project and can be undone.
 
-![Sketch tab with medallion.png as the reference image: two marks picked on the picture and the Calibrate reference image box showing Current distance 152.905 mm, Real distance 152.905 mm selected for typing, Scale Uniform, Cancel and Apply](images/reference-image-calibration/calibrate.webp)
+![Design tab with medallion.png as the reference image: two marks picked on the picture and the Calibrate reference image box showing Current distance 152.905 mm, Real distance 152.905 mm selected for typing, Scale Uniform, Cancel and Apply](images/reference-image-calibration/calibrate.webp)
 
 See also: [Starting a sketch](Sketch#sketch-entry).
 
@@ -36,14 +36,14 @@ See also: [Starting a sketch](Sketch#sketch-entry).
 
 ## Starting a sketch
 
-The Sketch tab opens the Enter Sketch Mode chooser: start a new sketch, pick a part in the viewport, or choose an existing 2D layer to edit.
+The Design tab opens the Enter Sketch Mode chooser: start a new sketch, pick a part in the viewport, or choose an existing 2D layer to edit.
 
-1. Click the Sketch tab. If the part selected in the design tree has exactly one layer you can edit, that layer opens straight away. If it has several, the chooser opens showing only that part's layers. With nothing selected, the chooser opens (or, if a sketch is already open, the Sketch tab just shows it).
+1. Click the Design tab. If the part selected in the Browser has exactly one layer you can edit, that layer opens straight away. If it has several, the chooser opens showing only that part's layers. With nothing selected, the chooser opens (or, if a sketch is already open, the Design tab just shows it).
 2. In the Enter Sketch Mode chooser, click New sketch to start on a new, empty layer.
 3. Or click Pick existing in viewport, then click the part in the viewport - the parts you can pick highlight, and Esc goes back to the chooser. A part with one editable layer opens it; a part with several lists them so you can choose one.
 4. Or pick a layer from the list under "Or choose an existing layer". Layers are grouped by part and show their loop count; a layer that already holds a sketch says "parametric".
 
-A layer you cannot sketch on stays in the list, greyed out, with the reason under it: "Layer is locked" (unlock it in the design tree), or an STL projection, which is read-only.
+A layer you cannot sketch on stays in the list, greyed out, with the reason under it: "Layer is locked" (unlock it in the Browser), or an STL projection, which is read-only.
 
 The first time you open an imported DXF or SVG layer, its loops arrive in the sketch as one block: a single rigid object that counts as fully defined, which you place as a whole. Right-click it and choose Explode block when you want to edit the curves themselves. Finishing the sketch stores it on the layer, so the next time you open that layer you get the same sketch back with its constraints and dimensions.
 
@@ -163,6 +163,14 @@ The chip beside the Sketch title reads "N DoF" while N degrees of freedom are le
 ![A fully defined near-white rectangle beside blue under-defined geometry, with the chip reading 17 DoF](images/sketch-definition-states/color-states.webp)
 
 ![The red Over-defined banner with its Resolve button, the Solve failed chip, and the two conflicting dimensions drawn red](images/sketch-definition-states/conflict-banner.webp)
+
+<a id="sketch-definition-states-free-curves"></a>
+
+### Which curves can still move
+
+Press the definition chip beside the Sketch title (for example "17 DoF") to open a short Free curves list: "N curves can still move". It names the curves that are not yet fully held by a dimension or constraint, so you can find what is left to lock. The list opens only when you press the chip. The part editor's sketch card has the same list.
+
+![The Free curves list opened from the definition chip, naming how many curves can still move](images/sketch-definition-states/free-curves.webp)
 
 See also: [Constraints](Sketch#sketch-constraints), [Smart dimensions](Sketch#sketch-dimensions), [Sketch size limits](Sketch#sketch-limits).
 
@@ -307,11 +315,11 @@ See also: [Smart dimensions](Sketch#sketch-dimensions).
 Finish (at the top of the sketch tools) bakes the sketch onto its layer as cutting loops and keeps the sketch itself, so you can open it again later with everything intact.
 
 1. Click Finish at the top of the toolbox. Connected entities chain into loops, sorted into outlines and holes, and land on the layer the same way imported DXF loops do - ready for operations. The console says how many loops were baked and how many are closed. You return to the tab you came from.
-2. Clicking another tab at the top does the same bake, so leaving the Sketch tab never throws work away.
+2. Clicking another tab at the top does the same bake, so leaving the Design tab never throws work away.
 3. Cancel throws away everything done since you opened the sketch and puts it back the way it was.
 4. Opening the layer again brings back the sketch with all its constraints and dimensions.
 
-Finishing an empty sketch removes the layer it made, so trying things out never leaves empty layers in the design tree. Construction entities and lone points are left out of the bake.
+Finishing an empty sketch removes the layer it made, so trying things out never leaves empty layers in the Browser. Construction entities and lone points are left out of the bake.
 
 ![The Finish and Cancel buttons at the top of the sketch toolbox](images/finish-and-bake/finish-button.webp)
 

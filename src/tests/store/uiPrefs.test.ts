@@ -421,6 +421,13 @@ describe('saved camera persistence', () => {
     expect(useUiPrefs.getState().savedCamera).toEqual({ projectId: 'proj-1', camera: cam })
   })
 
+  it('the same view restored under a new project id, with float noise, is not saved again (G19)', () => {
+    useUiPrefs.getState().setSavedCamera('proj-1', { ...cam, position: [-105.9784560141214, 2, 3] })
+    const held = useUiPrefs.getState().savedCamera
+    useUiPrefs.getState().setSavedCamera('proj-2', { ...cam, position: [-105.97845601412146, 2, 3] })
+    expect(useUiPrefs.getState().savedCamera).toBe(held)
+  })
+
   it('PERSISTS then RESTORES the saved camera on rehydrate', () => {
     useUiPrefs.getState().setSavedCamera('proj-1', cam)
     const raw = JSON.parse(mem.getItem(UI_PREFS_STORAGE_KEY)!)

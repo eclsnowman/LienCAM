@@ -72,12 +72,12 @@ const SKETCH_NODE_ID = 'sketch3d:s1'
 let restoreCanvas2d: (() => void) | null = null
 
 function blankSketch(): Sketch {
-  return { id: 's1', layerId: 'workbench', entities: [], constraints: [], dimensions: [], solveStatus: null }
+  return { id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities: [], constraints: [], dimensions: [], solveStatus: null }
 }
 
 function arcLengthSketch(): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [{
       id: 'seam', kind: 'arc', construction: false,
       center: { x: 0, y: 0 }, radius: 5,
@@ -99,7 +99,7 @@ function arcLengthSketch(): Sketch {
 // `rect()` fixture, so a real equation commit actually reaches applyWithVerdict's real solve.
 function rectSketch(): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [
       { id: 'l1', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 40, y: 0 } },
       { id: 'l2', kind: 'line', construction: false, start: { x: 40, y: 0 }, end: { x: 40, y: 30 } },
@@ -131,7 +131,7 @@ function rectSketch(): Sketch {
  *  pair on it (WO-1858 made both states reachable). */
 function d1xd2Sketch(driving = false, value = 3, d2 = 3): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [
       { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 7, y: 0 } },
       { id: 'B', kind: 'line', construction: false, start: { x: 10, y: 3 }, end: { x: 10, y: 10 } },
@@ -158,7 +158,7 @@ function d1xd2Sketch(driving = false, value = 3, d2 = 3): Sketch {
 
 function filletSketch(): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [
       {
         id: 'fillet-a', kind: 'line', construction: false,
@@ -176,7 +176,7 @@ function filletSketch(): Sketch {
 function overlaySizingSketch(y: number): Sketch {
   return {
     id: 'overlay-sizing',
-    layerId: 'workbench',
+    layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [
       {
         id: 'line-near', kind: 'line', construction: false,
@@ -1399,7 +1399,7 @@ describe('the host: surface primitives are honest under a PERSPECTIVE camera', (
 // staged-size member) is what makes this a genuinely second host, not a re-run of the first.
 function filletSketchArm(armLength: number): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [
       { id: 'fillet-a', kind: 'line', construction: false, start: { x: -armLength, y: 0 }, end: { x: 0, y: 0 } },
       { id: 'fillet-b', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 0, y: armLength } },
@@ -1515,7 +1515,7 @@ describe('SKC-46-R2: real preselection refusal gate (workbench concrete host)', 
    *  hosts. */
   function collinearPairSketch(): Sketch {
     return {
-      id: 's1', layerId: 'workbench',
+      id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
       entities: [
         { id: 'col-a', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 20, y: 0 } },
         { id: 'col-b', kind: 'line', construction: false, start: { x: 20, y: 0 }, end: { x: 40, y: 0 } },
@@ -1546,7 +1546,7 @@ describe('SKC-46-R2: real preselection refusal gate (workbench concrete host)', 
 
     it('a degenerate near-zero-length leg (len <= EPS_LEN) also refuses by name through this host', () => {
       M = mount('xy', {
-        id: 's1', layerId: 'workbench',
+        id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
         entities: [
           { id: 'deg-a', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 20, y: 0 } },
           // A degenerate zero-length "leg" at the shared corner (0,0)-(0,1e-9): trimSide's

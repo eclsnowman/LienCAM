@@ -9,14 +9,15 @@ from analyze import inspect, run, ROOT
 
 # The shipped V01 is the frozen re-capture. Keep WO-2571's approved take
 # intact; its receipts describe different bytes and remain historical evidence.
-OUT = ROOT / 'src/tests/evidence/WO-2631/freeze/v01'
+OUT = ROOT / '.test-scratch/src/tests/evidence/WO-2631/freeze/v01'
+INPUT = ROOT / 'src/tests/fixtures/WO-2631/freeze/v01' if '--verify-only' in sys.argv else OUT
 VIDEO = ROOT / 'docs/media/clips-v2/V01.mp4'
 
 
 def measure():
     frames, info = inspect(VIDEO, 30)
-    capture = json.loads((OUT / 'capture.json').read_text())
-    telemetry = json.loads((OUT / 'telemetry.json').read_text())
+    capture = json.loads((INPUT / 'capture.json').read_text())
+    telemetry = json.loads((INPUT / 'telemetry.json').read_text())
     info.pop('orbitNearDuplicateFractions')
     info['durationSeconds'] = len(frames) / 30
     info['sha256'] = hashlib.sha256(VIDEO.read_bytes()).hexdigest()
@@ -43,7 +44,7 @@ def measure():
     info['finishedTailSamples'] = len(tail)
     info['finishedTailExact'] = bool(tail) and all(abs(x['sim']-duration) <= 1 and abs(x['stockMs']-duration) <= 1 and x['stockSync'] == 'exact' and not x['playing'] for x in tail)
     # Tie the terminal app readback/screenshot to the actual decoded last frame.
-    with Image.open(OUT / 'finished.png') as image:
+    with Image.open(INPUT / 'finished.png') as image:
         last = np.asarray(image.convert('L').resize((480,270)), dtype=np.int16)
     info['lastFrameVsFinishedScreenshotMad'] = float(np.mean(np.abs(last - frames[-1].astype(np.int16))))
     return frames, info
@@ -51,6 +52,7 @@ def measure():
 
 if __name__ == '__main__':
     if '--verify-only' not in sys.argv:
+        OUT.mkdir(parents=True, exist_ok=True)
         for name in ['busiest-5s-sheet.jpg', 'last-5s-sheet.jpg', 'last-5s.mp4',
                      'play-click.jpg', 'cutting.jpg', 'finished-decoded.jpg', 'motion.json']:
             (OUT / name).unlink(missing_ok=True)

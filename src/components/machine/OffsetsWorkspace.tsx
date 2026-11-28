@@ -1,7 +1,7 @@
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { Crosshair, Upload } from 'lucide-react'
+import { Crosshair, Upload } from './controlIcons'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   useCamStore,
@@ -117,7 +117,7 @@ export function pushStoredWorkOffset(
   for (const axis of WORK_OFFSET_AXES) {
     const value = stored.offset[axisKey(axis)]
     if (value === undefined) continue
-    const accepted = writeValue(wcs, axis, value)
+    const accepted = writeValue(wcs, axis, value, undefined, { typed: true })
     started = accepted || started
   }
   return started

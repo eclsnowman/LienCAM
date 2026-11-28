@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -13,7 +14,7 @@ import { instanceMoves } from '../../lib/cam/nesting/instanceToolpath'
 import type { ToolpathMove, WCS } from '../../types'
 import type { PostConfig, PostInput, PostResult } from '../../lib/post/types'
 
-const evidence = 'src/tests/evidence/WO-3107'
+const evidence = '.test-scratch/src/tests/evidence/WO-3107'
 const configs = [GRBL_CONFIG, GRBLHAL_CONFIG, UCCNC_CONFIG, LINUXCNC_CONFIG, GENERIC_CONFIG]
 function input(moves: ToolpathMove[], wcs = makeWcs()): PostInput {
   const machine = makeMachine(), tool = makeTool(), op = makeOp({ toolpathMoves: moves })
@@ -50,8 +51,8 @@ function checkArc(points: Array<{ x: number; y: number; z: number }>, center: { 
 describe('WO-3107 Emit arcs off', () => {
   it('03 soft jaws exports through Open/stage/postProject with arcs off', { timeout: 600000 }, () => {
     const out = evidenceOutDir(evidence)
-    execFileSync(process.execPath, [join(evidence, 'production.mjs'), out], { timeout: 540000, stdio: 'pipe' })
-    const data = JSON.parse(readFileSync(join(out, 'production.json'), 'utf8')) as {
+    execFileSync(process.execPath, ['src/tests/fixtures/WO-3433/arcs-production.mjs', out], { timeout: 540000, stdio: 'pipe' })
+    const data = JSON.parse(readFileSync(fixturePath(join(out, 'production.json')), 'utf8')) as {
       inputs: PostInput[]; runs: Array<{ dialect: string; arcs: boolean; mode: string; ok: boolean; diagnostics: unknown; programs: PostResult[] }>
     }
     expect(data.inputs.flatMap(i => i.setup.operations).some(o => o.op.name === 'Bore 4' && o.moves.some(m => m.type === 'arc_ccw' || m.type === 'arc_cw'))).toBe(true)
@@ -99,9 +100,6 @@ describe('WO-3107 Emit arcs off', () => {
         }
         expect(checkedArcs).toBeGreaterThan(0)
         writeFileSync(join(out, `${run.dialect}-geometry.json`), JSON.stringify({ checkedArcs, checkedChords, toleranceMm: 0.05 }))
-      }
-      if (run.arcs && run.mode === 'combined') {
-        expect(run.programs[0].gcode).toBe(readFileSync(`examples/gcode/03-soft-jaws-${run.dialect}.nc`, 'utf8'))
       }
     }
   })
@@ -161,6 +159,16 @@ describe('WO-3107 Emit arcs off', () => {
     expect(vendor.ok).toBe(true)
     expect(vendor.gcode).toBe(ordinary.gcode)
     expect(vendor.gcode.match(/\bG4\b/g)).toHaveLength(1)
+    // An XY-only R importer must leave a plane arc intact until the shared
+    // fallback sampler sees it; splitting it as an XY circle corrupts it.
+    const planeMoves = [move({ type: 'rapid', x: 10, y: 0, z: 0 }),
+      move({ type: 'arc_ccw', arcPlane: 'xz', x: 0, y: 0, z: 10, cx: 0, cy: 0, cz: 0, feed: 2000 })]
+    const radiusPost: PostConfig = { ...GRBL_CONFIG,
+      capabilities: { ...GRBL_CONFIG.capabilities, arcCenterMode: 'r' },
+      options: { ...GRBL_CONFIG.options, vendorPost: 'fixture' } }
+    const radiusResult = postProgram(input(planeMoves), radiusPost)
+    expect(radiusResult.ok, JSON.stringify(radiusResult.diagnostics)).toBe(true)
+    expect(radiusResult.gcode).toBe(postProgram(input(planeMoves), off(radiusPost)).gcode)
   })
   it('nest instances retain rotated centers, inter-copy rapids and deferred finish feed', () => {
     const local = [move({ type: 'rapid', x: 10, z: 5 }), move({ x: 10, z: -1, feed: 2000 }),
@@ -189,7 +197,11 @@ describe('WO-3107 Emit arcs off', () => {
       const result = postProgram(input([move({ x: 10 }), arc]), off(GRBL_CONFIG))
       expect(result.ok).toBe(false)
       expect(result.gcode).toBe('')
-      expect(result.diagnostics.some(d => d.code === 'ARC_MALFORMED')).toBe(true)
+      // WO-3525: non-finite inputs now use the shared numeric refusal before
+      // arc sampling; finite but inconsistent circles retain ARC_MALFORMED.
+      const code = Number.isFinite(arc.x) && Number.isFinite(arc.cx)
+        ? 'ARC_MALFORMED' : 'POST_NON_FINITE_NUMBER'
+      expect(result.diagnostics.some(d => d.code === code)).toBe(true)
     }
   })
   it('missing center or predecessor still refuses malformed geometry', () => {

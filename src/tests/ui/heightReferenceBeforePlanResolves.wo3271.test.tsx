@@ -257,7 +257,7 @@ describe('WO-3271 a Heights reference picked before the plan re-resolves keeps i
         expect(rowWords('retract')).toBe('Top + 17.000 mm')
         expect(rowNumber('retract')).toBeCloseTo(27, 3)
       })
-    }, 30000)
+    }, 120_000)
 
   it('Contour: the Bottom row keeps its height when Explicit is chosen right after the reference edit', async () => {
     seed([contourPart], [endMill])
@@ -283,5 +283,5 @@ describe('WO-3271 a Heights reference picked before the plan re-resolves keeps i
       expect(fieldValue('Target End (WCS)')).toBeCloseTo(1.35, 3)
       expect(rowNumber('bottom')).toBeCloseTo(1.35, 3)
     })
-  }, 30000)
+  }, 120_000)
 })

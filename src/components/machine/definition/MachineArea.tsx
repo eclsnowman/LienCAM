@@ -1,9 +1,11 @@
+import { cloneGrblSettings } from '../../../lib/machine/grbl/settings'
 import { catalogChildren } from './catalogText'
+import { Toggle } from '../../kit'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
 import { useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight } from '../controlIcons'
 import { SectionHead } from './DefinitionFields'
 import { axisColorVar } from './DefinitionFields'
 import { DefNumber } from './DefinitionFields'
@@ -11,8 +13,8 @@ import { NumericInput, OptionalNumericInput } from '../../ui/NumericInput'
 import { SkewField } from './SkewField'
 import { AxisDrawer } from './AxisDrawer'
 import { MachineDrawing, type HomeDirection } from './MachineDrawing'
-import { AXIS_NAMES, type AxisName } from '../../../types'
-import { machineSafeZ, withMachineSafeZ } from '../../../types'
+import { AXIS_NAMES, axisTravelArea, type AxisName } from '../../../types'
+import { machineSafeZ, machineTravel, withMachineSafeZ } from '../../../types'
 import type { MachineDefinitionPanelState } from './useMachineDefinitionPanel'
 import { useMachineControl } from '../../../store/machineControlStore'
 import { controllerSurface } from '../../../lib/machine/controllerSurface'
@@ -37,13 +39,13 @@ import { grblFlag, grblMaskBit } from '../../../lib/machine/grbl/settings'
 
 type MachineAreaProps = Pick<MachineDefinitionPanelState,
   | 'absentAxisRow' | 'draft' | 'editDraft' | 'order' | 'patchAxis' | 'patchAxisPin'
-  | 'patchAxisSoftLimit' | 'patchHoming' | 'defineHoming' | 'setHomingOrderAt' | 'pinProblem'
+  | 'patchAxisSoftLimit' | 'patchAxisTravel' | 'patchHoming' | 'defineHoming' | 'setHomingOrderAt' | 'pinProblem'
   | 'polarityBoxFor' | 'skewTyped' | 'setSkewTyped' | 'toggleAxisEnabled'
   | 'unsetSoftLimitAxes' | 'enabledAxes' | 'pinText' | 'unsent'
 > & { def: NonNullable<MachineDefinitionPanelState['def']> }
 
 export function MachineArea({
-  absentAxisRow, def, draft, editDraft, order, patchAxis, patchAxisPin, patchAxisSoftLimit,
+  absentAxisRow, def, draft, editDraft, order, patchAxis, patchAxisPin, patchAxisSoftLimit, patchAxisTravel,
   patchHoming, defineHoming, setHomingOrderAt, pinProblem, polarityBoxFor, skewTyped, setSkewTyped,
   toggleAxisEnabled, unsetSoftLimitAxes, enabledAxes, pinText, unsent,
 }: MachineAreaProps) {
@@ -58,7 +60,7 @@ export function MachineArea({
     ? reportedGrblSettings
     : undefined
   const grblValue = (id: number): string | null =>
-    liveGrblSettings?.[id] ?? draft.grblSettings?.[id] ?? null
+    liveGrblSettings?.[id] ?? cloneGrblSettings(draft)?.[id] ?? null
   const grblAxisOffset = (axis: AxisName): number | null =>
     axis === 'X' ? 0 : axis === 'Y' ? 1 : axis === 'Z' ? 2 : null
   const grblAxisValue = (axis: AxisName, base: number): string | null => {
@@ -81,7 +83,7 @@ export function MachineArea({
     if (value === null) return '--'
     return Number(value) === 0 ? 'off' : 'on'
   }
-  const grblSettingsRecord = liveGrblSettings ?? draft.grblSettings ?? {}
+  const grblSettingsRecord = liveGrblSettings ?? cloneGrblSettings(draft) ?? {}
   /** GRBL owns the polarity of a wired pin through its own $3/$5 masks - not
    *  named/typed like everything else here, but a live controller fact this
    *  page must not offer a second editor for. Ported unchanged from the
@@ -156,6 +158,8 @@ export function MachineArea({
               <th data-tooltip={controlText('MachineArea.text014')}>{controlText('MachineArea.text015')}</th>
               <th data-tooltip={controlText('MachineArea.text016')}>{controlText('MachineArea.text017')}</th>
               <th data-tooltip={controlText('MachineArea.text018')}>{controlText('MachineArea.text019')}</th>
+              <th data-tooltip={controlText('MachineArea.softFromTip')}>{controlText('MachineArea.softFrom')}</th>
+              <th data-tooltip={controlText('MachineArea.softToTip')}>{controlText('MachineArea.softTo')}</th>
               <th data-tooltip={controlText('MachineArea.text020')}>{controlText('MachineArea.text021')}</th>
               <th data-tooltip={controlText('MachineArea.text022')}>{controlText('MachineArea.text023')}</th>
               <th data-tooltip={controlText('MachineArea.text024')}>{controlText('MachineArea.text025')}</th>
@@ -177,23 +181,19 @@ export function MachineArea({
                   style={{ opacity: a.enabled ? 1 : 0.72 }}
                 >
                   <td>
-                    <label
+                    <span
                       data-wired=""
                       data-tooltip={controlText('MachineArea.text027', { value1: String(name) })}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      style={{ display: 'inline-flex', alignItems: 'center' }}
                     >
-                      <input
-                        type="checkbox"
-                        aria-label={controlText('MachineArea.text028', { value1: String(name) })}
-                        data-testid={`machine-def-panel-axis-enabled-${name}`}
-                        checked={a.enabled}
-                        onChange={(e) => toggleAxisEnabled(name, e.target.checked)}
-                        style={{ margin: 0 }}
+                      <Toggle
+                        on={a.enabled}
+                        label={<span className="mform-axis-label" style={{ color: axisColorVar(name) }}>{name}</span>}
+                        ariaLabel={controlText('MachineArea.text028', { value1: String(name) })}
+                        inputTestId={`machine-def-panel-axis-enabled-${name}`}
+                        onChange={(on) => toggleAxisEnabled(name, on)}
                       />
-                      <span className="mform-axis-label" style={{ color: axisColorVar(name) }}>
-                        {name}
-                      </span>
-                    </label>
+                    </span>
                   </td>
                   <td>
                     {grblAxisValue(name, 100) !== null ? (
@@ -223,10 +223,27 @@ export function MachineArea({
                     />}
                   </td>
                   {grblAuthority ? (
-                    <td colSpan={2} data-testid={`machine-def-grbl-travel-${name}`}>
+                    <td colSpan={4} data-testid={`machine-def-grbl-travel-${name}`}>
                       {grblValue(130 + offset!) ?? '--'}
                     </td>
                   ) : <>
+                    {/* Two boundaries (operator 11-20/21): the travel area the app keeps every
+                        jog, MDI and program inside, and the controller soft limit outside it.
+                        Editing travel never moves the soft limit, and the reverse. */}
+                    <td>
+                      <DefNumber
+                        label="" name={`${name} travel minimum`} width={72}
+                        value={axisTravelArea(a).min} step={1}
+                        onChange={(v) => patchAxisTravel(name, 'min', v)}
+                      />
+                    </td>
+                    <td>
+                      <DefNumber
+                        label="" name={`${name} travel maximum`} width={72}
+                        value={axisTravelArea(a).max} step={1}
+                        onChange={(v) => patchAxisTravel(name, 'max', v)}
+                      />
+                    </td>
                     <td>
                       <DefNumber
                         label="" name={`${name} soft limit minimum`} width={72}
@@ -445,7 +462,7 @@ export function MachineArea({
       </div>
 
       <MachineDrawing
-        travel={draft.travel}
+        travel={machineTravel(draft)}
         xHome={xAxis?.enabled ? xHome : null}
         yHome={yAxis?.enabled ? yHome : null}
       />

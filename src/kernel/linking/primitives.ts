@@ -5,6 +5,7 @@
 // builders (helix, ramp) in the same file belong to the entry service (A3-13), not here.
 
 import type { MoveRole, ToolpathMove, Vec2 } from '../../types'
+import { standoffMm } from './standoffs'
 
 /** Rapid to point `p` at clearanceZ → retractZ → feedZ. */
 export function rapidEntryAt(
@@ -47,7 +48,7 @@ export function retractFrom(moves: ToolpathMove[], retractZ: number, clearanceZ:
 // through here, so the shape and the height setting live in one place.
 
 /** WO-2835 default floor-hop height (mm): the middle of the operator's 0.2-0.5 mm (2026-10-15). */
-export const DEFAULT_FLOOR_HOP_MM = 0.3
+export const DEFAULT_FLOOR_HOP_MM = standoffMm('cleared_floor')
 
 /** The operation's floor-hop height from its linking settings: absent is the default, 0 turns
  *  the hop off (the operation keeps its legacy reposition), anything negative or not finite

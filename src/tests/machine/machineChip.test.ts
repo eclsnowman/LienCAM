@@ -3,11 +3,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
-import { readFileSync } from 'node:fs'
 import { deriveMachineChip, type MachineChipFacts } from '../../lib/machine/machineChip'
 import type { MachineController } from '../../lib/machine/controller'
 import { connectMachine, disconnectMachine, estopNeedsReset, getMachineController, pressEstop } from '../../lib/machine/machineSession'
-import { TopToolbar } from '../../components/toolbar/TopToolbar'
+import { TopToolbar } from '../support/newUiSurfaces'
 import { useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 
@@ -47,8 +46,6 @@ describe('WO-1153 machine header chip derivation', () => {
       .toEqual({ state: 'offline', label: 'Offline' })
     expect(deriveMachineChip(facts({ programM0Held: true, machineState: 'alarm' })))
       .toEqual({ state: 'alarm', label: 'Alarm' })
-    const css = readFileSync('src/styles/app.css', 'utf8')
-    expect(css).toMatch(/\.machine-status-chip\[data-state='held'\]\s*\{\s*color:\s*var\(--accent-amber\)/)
   })
 
   it.each([
@@ -135,7 +132,7 @@ describe('WO-1153 shared header wiring', () => {
     })
     render(createElement(TopToolbar))
 
-    const chip = screen.getByTestId('machine-status-chip')
+    const chip = screen.getByTestId('machine-pill')
     expect(chip.getAttribute('data-state')).toBe('ready')
 
     homedAxes.mockReturnValue({ X: false, Y: true, Z: true })
@@ -147,52 +144,23 @@ describe('WO-1153 shared header wiring', () => {
     expect(chip.getAttribute('data-state')).toBe('ready')
   })
 
-  it('renders the machine chip at the right end of the shared toolbar', () => {
-    useCamStore.setState({ workspace: 'cam' })
-    useMachineControl.setState({ connectionPhase: 'disconnected', machineState: 'unknown' })
-
-    const { container } = render(createElement(TopToolbar))
-    const right = container.querySelector('.toolbar-section-right')
-    const chip = screen.getByTestId('machine-status-chip')
-
-    expect(chip.parentElement).toBe(right)
-    expect(right?.lastElementChild).toBe(chip)
-    expect(chip.getAttribute('data-state')).toBe('offline')
-    expect(chip.getAttribute('aria-label')).toBe('Machine status: Offline')
-  })
-
-  it('removes CAM undo and redo only in Control while keeping the chip', () => {
+  it('renders the live machine pill in the application bar and names its state accessibly', () => {
     useCamStore.setState({ workspace: 'cam' })
     useMachineControl.setState({ connectionPhase: 'disconnected', machineState: 'unknown' })
     render(createElement(TopToolbar))
-
-    expect(screen.getByText('Undo')).toBeTruthy()
-    expect(screen.getByText('Redo')).toBeTruthy()
-
+    const pill = screen.getByTestId('machine-pill')
+    expect(pill.closest('[data-testid="ui2-appbar"]')).not.toBeNull()
+    expect(pill.getAttribute('data-state')).toBe('offline')
+    expect(screen.getByTestId('machine-pill-state-wrap').getAttribute('aria-label')).toContain('Offline')
+  })
+  it('Control has no project history while the machine pill remains visible', () => {
+    useCamStore.setState({ workspace: 'cam', canUndo: true, canRedo: true })
+    render(createElement(TopToolbar))
+    expect(screen.getByTestId('ui2-undo').getAttribute('aria-disabled')).toBe('false')
+    expect(screen.getByTestId('ui2-redo').getAttribute('aria-disabled')).toBe('false')
     act(() => useCamStore.setState({ workspace: 'control' }))
-    expect(screen.queryByText('Undo')).toBeNull()
-    expect(screen.queryByText('Redo')).toBeNull()
-    expect(screen.getByTestId('machine-status-chip')).toBeTruthy()
-
-    act(() => useCamStore.setState({ workspace: 'part' }))
-    expect(screen.getByText('Undo')).toBeTruthy()
-    expect(screen.getByText('Redo')).toBeTruthy()
-  })
-
-  it('marks Control as the separately backed machine-end tab', () => {
-    useCamStore.setState({ workspace: 'cam' })
-    useMachineControl.setState({ connectionPhase: 'disconnected', machineState: 'unknown' })
-    render(createElement(TopToolbar))
-
-    expect(screen.getByTestId('mode-tab-control').className).toContain('mode-tab-machine-end')
-    expect(screen.getByTestId('mode-tab-setup').className).not.toContain('mode-tab-machine-end')
-  })
-
-  it('keeps labels through 1600px and switches to marks below that threshold', () => {
-    const css = readFileSync('src/styles/app.css', 'utf8')
-    expect(css).toMatch(
-      /@media \(max-width: 1599px\)[\s\S]*?\.machine-status-label\s*\{\s*display:\s*none;/,
-    )
-    expect(css).not.toMatch(/@media \(max-width: 1600px\)[\s\S]*?\.machine-status-label/)
+    expect(screen.getByTestId('ui2-undo').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByTestId('ui2-redo').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByTestId('machine-pill')).not.toBeNull()
   })
 })

@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 //
 // WO-913 - a person edits their machine, with no UCCNC anywhere.
@@ -470,8 +471,19 @@ describe('WO-913 THE ROUND TRIP: from scratch, filled in, saved, still there', (
     act(() => {
       fireEvent.change(screen.getByDisplayValue('New Machine'), { target: { value: 'Bench Router' } })
     })
-    act(() => { fireEvent.click(screen.getByText('Use for this project')) })
+    // Owner 2026-11-20: the controller boundary must enclose the app travel area.
+    act(() => { fireEvent.click(screen.getByTestId('disclosure-machine-travel')) })
+    const travelX = screen.getByTestId('disclosure-machine-travel')
+      .closest('.disclosure-section')!.querySelectorAll('input')[0]
+    act(() => { fireEvent.change(travelX, { target: { value: '730' } }) })
+    act(() => { fireEvent.keyDown(travelX, { key: 'Enter', code: 'Enter' }) })
+    act(() => { fireEvent.click(screen.getByTestId('disclosure-machine-home-convention')) })
+    act(() => {
+      fireEvent.change(screen.getByLabelText('X home switch location'), { target: { value: 'min' } })
+    })
+    act(() => { fireEvent.click(screen.getByText('Use this machine')) })
     expect(state().project.machine.id).toBe(newId)
+    expect(machineTravel(state().project.machine).x).toBe(730)
     cleanup()
 
     // 3. Control -> Machine -> Definition: define the axes/homing/pins that
@@ -492,8 +504,8 @@ describe('WO-913 THE ROUND TRIP: from scratch, filled in, saved, still there', (
     setNumber('X steps per unit', 640)
     setNumber('X max velocity (units per minute)', 7500)
     setNumber('X acceleration (units per second squared)', 420)
-    setNumber('X soft limit minimum', -3)
-    setNumber('X soft limit maximum', 742)
+    setNumber('X travel minimum', 3)
+    setNumber('X travel maximum', 700)
     setPin('X step', 1, 2, false)
     setPin('X dir', 1, 3, true)
     setPin('X home', 2, 4, false)
@@ -532,8 +544,8 @@ describe('WO-913 THE ROUND TRIP: from scratch, filled in, saved, still there', (
     expect(x.stepsPerUnit).toBe(640)
     expect(x.maxVelocity).toBe(7500)
     expect(x.acceleration).toBe(420)
-    expect(x.softLimitMin).toBe(-3)
-    expect(x.softLimitMax).toBe(742)
+    expect(x.travelMin).toBe(3)
+    expect(x.travelMax).toBe(700)
     expect(x.stepPin).toEqual({ port: 1, pin: 2, negate: false })
     expect(x.dirPin).toEqual({ port: 1, pin: 3, negate: true })
     expect(x.homePin).toEqual({ port: 2, pin: 4, negate: false })

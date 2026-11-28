@@ -1018,6 +1018,24 @@ export function recognizeFeatures(k: OcctKernel, shape: ShapeHandle, recs?: Face
       }
     }
 
+    // WO-3458: separate absorbed refusal rows can have the same rounded centre
+    // (opposite sides of an imported B-spline seam). Keep both findings and the
+    // host's complete face set (GEO-20 P8); only their colliding display keys need
+    // disambiguation. These non-removable rows claim no faces and cannot be saved
+    // as edits. Use source face order, never process-local OCCT hash/handle values.
+    // Unique keys and all removable feature keys keep their existing spelling.
+    const absorbedRefusals = new Map<string, RecognizedFeature[]>()
+    for (const feature of features) {
+      if (!feature.key.startsWith('absorbed:') || feature.removable || feature.dropHashes.length !== 0) continue
+      const group = absorbedRefusals.get(feature.key) ?? []
+      group.push(feature)
+      absorbedRefusals.set(feature.key, group)
+    }
+    const faceOrder = new Map(faces.map((face, index) => [face.hash, index]))
+    for (const group of absorbedRefusals.values()) {
+      if (group.length < 2) continue
+      for (const feature of group) feature.key += `:face:${faceOrder.get(feature.neighbourHashes[0])}`
+    }
     features.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     return features
   } finally {

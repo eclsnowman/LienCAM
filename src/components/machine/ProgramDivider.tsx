@@ -1,7 +1,7 @@
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from 'react'
+import { memo, useEffect, useRef, type CSSProperties, type KeyboardEvent } from 'react'
 import { PROGRAM_PREVIEW_DEFAULT_PERCENT, useUiPrefs } from '../../store/uiPrefs'
 
 export { PROGRAM_PREVIEW_DEFAULT_PERCENT }
@@ -57,7 +57,7 @@ export function programSplitGridStyle(previewPercent: number): CSSProperties {
   } as CSSProperties
 }
 
-export function ProgramDivider({ previewPercent }: { previewPercent: number }) {
+export const ProgramDivider = memo(function ProgramDivider({ previewPercent }: { previewPercent: number }) {
   useText('control-screens-not-probing')
   const removeDragListeners = useRef<(() => void) | null>(null)
 
@@ -119,4 +119,4 @@ export function ProgramDivider({ previewPercent }: { previewPercent: number }) {
       }}
     />
   )
-}
+})

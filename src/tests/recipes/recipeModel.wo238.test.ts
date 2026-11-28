@@ -68,8 +68,6 @@ function operation(id: string, name: string, toolId: string, depth: number): Ope
       rampLength: 10,
       leadInRadius: 1,
       leadOutRadius: 1,
-      retractType: 'partial',
-      transitionType: 'avoid_stock',
     },
     feedrateOverride: {
       enabled: true,

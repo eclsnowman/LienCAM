@@ -8,9 +8,9 @@ import type { HelpIndexEntry } from '../../types'
 export const entries: HelpIndexEntry[] = [
   {
     id: 'form-workspace',
-    title: 'Form (smooth organic shapes in the Model tab)',
+    title: "Form (smooth organic shapes in the Design tab)",
     category: 'modeling',
-    summary: 'Form shapes smooth organic parts - knobs, handles, grips - by moving a coarse control cage; a smooth surface follows it, and Finish Form makes it an exact solid in the design tree.',
+    summary: "Form shapes smooth organic parts - knobs, handles, grips - by moving a coarse control cage; a smooth surface follows it, and Finish Form makes it an exact solid in the Browser.",
     keywords: 'form subd subdivision catmull clark organic smooth cage skin knob handle grip start from box cylinder sphere torus plane pipe extrude revolve loft face from body segments move rotate scale gizmo alt drag extrude soft flatten straighten uniform pull pull to body insert loop crease uncrease weight insert point add face chain subdivide weld weld close unweld loop ring grow shrink all delete fill hole bridge thicken mirror circular between duplicate symmetry display cage both smooth tolerance level palette fold scroll finish exact bspline body undo redo limits',
     contextKeys: ['interaction:form', 'workspace:part'],
   },

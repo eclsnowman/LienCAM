@@ -1123,7 +1123,7 @@ class Expander {
     let ceiling: number | null = null
     for (const axis of axes) {
       const limit = limits[axis.toLowerCase() as ExpandAxisKey]
-      if (!limit || !Number.isFinite(limit.maxCutting) || limit.maxCutting <= 0) continue
+      if (!limit || typeof limit.maxCutting !== 'number' || !Number.isFinite(limit.maxCutting) || limit.maxCutting <= 0) continue
       ceiling = ceiling === null ? limit.maxCutting : Math.min(ceiling, limit.maxCutting)
     }
     return ceiling

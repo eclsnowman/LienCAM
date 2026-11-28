@@ -1,7 +1,5 @@
-// Parity policy table (draft WO-A3-14 step 4): each family's current default and
-// label behaviour, reproduced exactly so a later re-hosting is cell-identical.
-// The carded policies (step 5) are flags that ship OFF; turning one on is a
-// later order with the operator looking at the actual toolpaths (rule 11 CARD class).
+// Direction policy. MD-71 is the default (Owner 2026-11-21); the remaining
+// carded policies stay off pending their separate decisions.
 
 export type DirectionFamily =
   | 'contour' | 'chamfer' | 'bore' | 'thread' | 'trochoid' | 'engrave'
@@ -11,9 +9,6 @@ export type DirectionFamily =
 export interface DirectionFlags {
   /** MD-73: an Adaptive 2D operation with no stored direction bit resolves to climb. */
   adaptive2d_default_climb: boolean
-  /** MD-71 / BL-397: pocket outside-in rings and facing rings are wound so the
-   *  label names the side they engage. */
-  labels_mean_engaged_side: boolean
   /** MD-72: scallop and pencil apply the cut-hand fold like every other family. */
   fold_all_finishes: boolean
 }
@@ -21,7 +16,6 @@ export interface DirectionFlags {
 /** Parity: every carded flag off. Frozen so no caller can turn one on by mutation. */
 export const PARITY_FLAGS: Readonly<DirectionFlags> = Object.freeze({
   adaptive2d_default_climb: false,
-  labels_mean_engaged_side: false,
   fold_all_finishes: false,
 })
 
@@ -45,8 +39,8 @@ export const FAMILY_POLICY: Readonly<Record<DirectionFamily, Readonly<FamilyPoli
   thread: { fold: true, materialSource: 'side-parameter', current: 'src/lib/cam/threadHelix.ts threadOrbitSense(kind, cut, spindleSign)' },
   trochoid: { fold: true, materialSource: 'side-parameter', current: 'src/lib/cam/trochoidal2d.ts orbitSenseFor (climb -> CCW)' },
   engrave: { fold: true, materialSource: 'side-parameter', current: 'src/lib/cam/engrave2d/index.ts as_drawn | directionForTool; orbits turn the climb way' },
-  pocket: { fold: true, materialSource: 'fill-order', current: 'src/lib/cam/pocket2d.ts useClimb: rough rings CCW, outer wall as found, island walls CW' },
-  face: { fold: true, materialSource: 'fill-order', current: 'src/lib/cam/face2d/index.ts both_ways | directionForTool; one-way +X, rings CCW, spiral CCW for climb' },
+  pocket: { fold: true, materialSource: 'fill-order', current: 'src/lib/cam/pocket2d.ts useClimb: ring winding from fill-order material side, outer wall material outside, island material inside' },
+  face: { fold: true, materialSource: 'fill-order', current: 'src/lib/cam/face2d/index.ts both_ways | directionForTool; one-way from row advance, rings/spiral from stock inside' },
   adaptive2d: { fold: true, materialSource: 'side-parameter', current: 'src/lib/cam/types.ts resolveAdaptiveMillingDirection (stored bit: false -> climb, else conventional)' },
   adaptive3d: { fold: true, missingPreference: 'climb', materialSource: 'side-parameter', current: 'src/cam3d/rough/millingDirection.ts directionForClockwisePlanner; adaptiveRough.ts:1207 missing -> climb' },
   rest3d: { fold: true, materialSource: 'side-parameter', current: 'src/cam3d/strategies/rest/index.ts -> adaptive rough millingDirection + spindleRotation' },

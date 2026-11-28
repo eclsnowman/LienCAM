@@ -171,8 +171,8 @@ describe('WO-1362 G30.1 machine workflow', () => {
 
     if (process.env.WRITE_EVIDENCE === '1') {
       const { mkdirSync, writeFileSync } = await import('node:fs')
-      mkdirSync('src/tests/evidence/WO-1362', { recursive: true })
-      writeFileSync('src/tests/evidence/WO-1362/g30-park-staged.json', `${JSON.stringify({
+      mkdirSync('.test-scratch/src/tests/evidence/WO-1362', { recursive: true })
+      writeFileSync('.test-scratch/src/tests/evidence/WO-1362/g30-park-staged.json', `${JSON.stringify({
         tier: 2,
         hardwareClaim: false,
         source: 'g30-park.nc: G21 G90 G54 / G30 / M30',
@@ -213,10 +213,13 @@ describe('WO-1362 G30.1 machine workflow', () => {
   })
 })
 
+// Exercise the production filter: unrelated settings made repeated table edits
+// exceed 30/60 seconds at eight workers; all twelve park cells remain checked.
 describe('WO-1362 Machine Definition reference-position editor', () => {
   it('shows all four points in All settings and saves an edited machine coordinate', () => {
     render(<MachineDefinitionPanel />)
     fireEvent.click(screen.getByTestId('machine-def-tab-allSettings'))
+    fireEvent.change(screen.getByTestId('machine-def-bar-search'), { target: { value: 'park.P' } })
 
     expect(screen.getAllByTestId(/^machine-def-all-settings-row-machine-park\.P/)).toHaveLength(12)
     const x = screen.getByLabelText('park.P2.x') as HTMLInputElement
@@ -231,6 +234,7 @@ describe('WO-1362 Machine Definition reference-position editor', () => {
     install(machine({}))
     render(<MachineDefinitionPanel />)
     fireEvent.click(screen.getByTestId('machine-def-tab-allSettings'))
+    fireEvent.change(screen.getByTestId('machine-def-bar-search'), { target: { value: 'park.P' } })
     expect(screen.getByTestId('machine-def-all-settings-row-machine-park.P1.x').textContent)
       .toContain('G30.1 stores P1')
     expect((screen.getByLabelText('park.P1.x') as HTMLInputElement).value).toBe('')
@@ -240,6 +244,7 @@ describe('WO-1362 Machine Definition reference-position editor', () => {
     install(machine({}))
     render(<MachineDefinitionPanel />)
     fireEvent.click(screen.getByTestId('machine-def-tab-allSettings'))
+    fireEvent.change(screen.getByTestId('machine-def-bar-search'), { target: { value: 'park.P' } })
 
     expect(screen.getAllByTestId(/^machine-def-all-settings-row-machine-park\.P/)).toHaveLength(12)
     for (const [axis, value] of [['X', '82.5'], ['Y', '24'], ['Z', '91']] as const) {

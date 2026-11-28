@@ -7,9 +7,9 @@
 // bodies only, so the STL body the Bodies panel lists (and has selected) was
 // not one it could draw: the button sat disabled, saying "Select a body".
 //
-// Driven through the REAL SolidsWorkbenchPage with the real store, the real
-// recogniser and edit journal, and the example's own STL bytes
-// (examples/01-fixture-plate/fixture-plate.stl). The scene runtime is faked
+// Driven through the REAL SolidsWorkbenchPage with the real store, recogniser
+// and edit journal. The gate uses the smaller plate fixture; the slow project
+// retains the shipped example's full STL. The scene runtime is faked
 // (jsdom has no WebGL); the drawing is read from the store's records and the
 // editor's DOM.
 import { readFileSync } from 'node:fs'
@@ -42,7 +42,10 @@ type ImportedGeometry = import('../../types').ImportedGeometry
 const GEO = 'fixture-plate'
 const NAME = 'fixture-plate'
 const bytes = (() => {
-  const b = readFileSync(resolve(__dirname, '../../../examples/01-fixture-plate/fixture-plate.stl'))
+  const file = process.env.LIENCAM_SLOW_TESTS === '1'
+    ? 'examples/01-fixture-plate/fixture-plate.stl'
+    : 'src/tests/fixtures/plate-old-18mm-bore.stl'
+  const b = readFileSync(resolve(__dirname, '../../..', file))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 })()
 
@@ -65,8 +68,15 @@ afterEach(() => {
 
 const state = () => useCamStore.getState()
 
+// The unedited mesh is an input to both the UI fixture and the edit oracle.
+// Reuse that input; drawing regeneration after each journal edit stays real.
+let originalModel: ReturnType<typeof buildStlModelBodyModel> | undefined
+function plateModel() {
+  return originalModel ??= buildStlModelBodyModel({ geoId: GEO, name: NAME, bytes, meshEdits: [] })
+}
+
 function stlRow(): ImportedGeometry {
-  const m = buildStlModelBodyModel({ geoId: GEO, name: NAME, bytes, meshEdits: [] })
+  const m = plateModel()
   const p = m.mesh.positions
   const min = { x: Infinity, y: Infinity, z: Infinity }
   const max = { x: -Infinity, y: -Infinity, z: -Infinity }
@@ -82,7 +92,7 @@ function stlRow(): ImportedGeometry {
   }
 }
 
-/** The example's STL opened in the REAL Model screen, as the web demo opens it. */
+/** The STL opened in the real Model screen, as the web demo opens it. */
 async function fixturePlateInModel(): Promise<void> {
   stlBytes.set(GEO, bytes)
   act(() => { useCamStore.setState((s) => ({ project: { ...s.project, geometry: [stlRow()] } })) })
@@ -101,7 +111,7 @@ const modelItemId = (): string => screen.getByTestId('drawing-editor').getAttrib
 
 const frontLines = (): number => Number(screen.getByTestId('drawing-view-front').getAttribute('data-lines'))
 
-describe('WO-3092: Create drawing on the fixture plate example (an STL kept as an STL)', () => {
+describe('WO-3092: Create drawing on a plate (an STL kept as an STL)', () => {
   it('makes a mesh drawing whose views follow appended and same-ID replaced edits while closed', async () => {
     await fixturePlateInModel()
     const create = screen.getByTestId('drawing-create') as HTMLButtonElement
@@ -125,7 +135,7 @@ describe('WO-3092: Create drawing on the fixture plate example (an STL kept as a
     // A chamfer on the plate's top outer edge, through the journal the Model
     // screen's Chamfer writes: the drawing redraws from the edited mesh.
     await primeBoringKernel()
-    const part = buildStlModelBodyModel({ geoId: GEO, name: NAME, bytes, meshEdits: [] })
+    const part = plateModel()
     const box = stlRow().boundingBox
     const edge = findStlSharpEdge(part.mesh, { x: (box.min.x + box.max.x) / 2, y: box.min.y, z: box.max.z }, 0.5)
     expect(edge).not.toBeNull()

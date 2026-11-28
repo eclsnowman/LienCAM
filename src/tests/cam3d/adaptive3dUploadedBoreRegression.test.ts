@@ -108,7 +108,10 @@ describe('uploaded Adaptive 3D bore diagnostic', () => {
         fullClearanceReturns,
         'a stock-proven depth branch must not return to full clearance between stepdowns',
       ).toEqual([])
-      expect(ir.meta.params?.traverseRerouted).toBe(0)
+      // Owner 11-04 / 11-07 / C10a: safe local roofs may replace old
+      // contacting returns. Keep the zero full-clearance and cleanup oracles.
+      expect(Number(ir.meta.params?.traverseChecked)).toBeGreaterThan(0)
+      expect(ir.meta.params?.traverseReroutedUnprovable).toBe(0)
 
       expect(carvedStock).toBeDefined()
       expect(diagnostics?.adaptiveRough?.skippedRegions).toBe(0)

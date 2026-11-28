@@ -1,3 +1,5 @@
+import { chooseBrowserControlView } from '../support/newUiBrowser.mjs'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   mkdirSync,
@@ -12,7 +14,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron, type ElectronApplication, type Locator, type Page } from 'playwright'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { fmtMachineLength } from '../../lib/ui/unitFormat'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -33,6 +35,42 @@ afterEach(async () => {
 })
 afterAll(() => rmSync(runRoot, { recursive: true, force: true }))
 
+// The desktop app needs a display. On a Linux machine with none (a headless test box), the test
+// starts its own virtual one with Xvfb, the same thing `xvfb-run` does, so it runs the same with or
+// without a desktop. The app remains hidden even when using a real desktop display.
+let virtualDisplay: string | undefined
+let xvfb: ChildProcess | undefined
+beforeAll(async () => {
+  {
+    // Build once per suite so an earlier checkout's renderer cannot be reused.
+    // Type checking is a separate gate; Vite alone produces the needed assets.
+    execFileSync(process.execPath, [
+      '--max-old-space-size=8192', path.join(root, 'node_modules/vite/bin/vite.js'), 'build',
+    ], {
+      cwd: root,
+      // Vitest sets NODE_ENV=test; the renderer needs production JSX/runtime.
+      env: { ...process.env, NODE_ENV: 'production' },
+      stdio: 'inherit', timeout: 240_000, windowsHide: true,
+    })
+  }
+  if (process.platform !== 'linux' || process.env.DISPLAY) return
+  virtualDisplay = await new Promise<string>((resolveDisplay, reject) => {
+    // -displayfd: Xvfb picks a free display number and writes it to fd 3 once it is ready.
+    const child = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1920x1080x24', '-nolisten', 'tcp'], {
+      stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+    })
+    xvfb = child
+    let text = ''
+    child.once('error', (error) => reject(new Error(`WO-2030 needs a display: no DISPLAY is set and Xvfb could not start (${error.message})`)))
+    child.once('exit', (code) => reject(new Error(`WO-2030 needs a display: Xvfb exited (${code}) before it was ready`)))
+    child.stdio[3]!.on('data', (chunk: Buffer) => {
+      text += chunk.toString()
+      if (text.includes('\n')) resolveDisplay(`:${text.trim()}`)
+    })
+  })
+}, 300_000)
+afterAll(() => { xvfb?.kill() })
+
 interface ProfileValues {
   g54: { x: number; y: number; z: number }
   tool: number
@@ -50,6 +88,8 @@ function cleanLaunchEnvironment(userData?: string): Record<string, string> {
     Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
   )
   env.LIENCAM_UCCNC_SEARCH_ROOT = noUccncHere
+  env.LIENCAM_TEST_HIDDEN_WINDOW = '1'
+  if (virtualDisplay !== undefined) env.DISPLAY = virtualDisplay
   delete env.ELECTRON_RUN_AS_NODE
   delete env.LIENCAM_BRIDGE_EXECUTABLE
   delete env.LIENCAM_BRIDGE_ARGS_JSON
@@ -71,7 +111,11 @@ async function openDesktop(userData?: string, chromiumUserData?: string): Promis
   runningApps.add(app)
   try {
     const page = await app.firstWindow({ timeout: 30_000 })
-    await page.getByTestId('mode-tab-control').waitFor({ timeout: 30_000 })
+    // This profile-boundary fixture edits Classic offsets/tools chrome;
+    // ported to New UI in WO-3463. Keep the real Electron profile and UI.
+    await page.waitForURL('liencam://app/index.html', { waitUntil: 'domcontentloaded' })
+    await page.goto('liencam://app/index.html?newui=0', { waitUntil: 'domcontentloaded' })
+    await page.getByTestId('ui2-tab-control').waitFor({ timeout: 30_000 })
     // A first-run profile opens the "Try an example" picker. That decision is
     // unrelated to this boundary proof; the default project machine is already
     // the record whose offsets and tool table the UI below edits. Answer it as
@@ -80,15 +124,10 @@ async function openDesktop(userData?: string, chromiumUserData?: string): Promis
     // ("insertBefore ... not a child", WO-2650/WO-2652).
     await page.locator('#liencam-splash').waitFor({ state: 'detached', timeout: 30_000 })
     // WO-2764: WO-2725 made it the shared "Open a project" picker; its header Close is the same answer.
-    const picker = page.locator('.modal-backdrop.project-picker-backdrop').filter({ hasText: 'Open a project' })
-    try {
-      await picker.first().waitFor({ state: 'visible', timeout: 10_000 })
-      await picker.first().getByRole('button', { name: 'Close project picker' }).click()
-      await picker.first().waitFor({ state: 'detached', timeout: 10_000 })
-    } catch (error) {
-      if (await picker.count()) throw error
-    }
+    const picker = page.getByTestId('ui2-start-window')
+    if (await picker.count()) await picker.getByRole('button', { name: 'Close', exact: true }).click()
     const resolvedUserData = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(window => !window.isVisible()))).toBe(true)
     return { app, page, userData: resolvedUserData }
   } catch (error) {
     await app.close()
@@ -102,7 +141,7 @@ async function closeDesktop(desktop: OpenDesktop): Promise<void> {
 }
 
 async function enterControl(page: Page): Promise<void> {
-  await page.getByTestId('mode-tab-control').click({ force: true })
+  await page.getByTestId('ui2-tab-control').click({ force: true })
   try {
     await page.getByTestId('control-page').waitFor({ timeout: 30_000 })
   } catch (error) {
@@ -138,17 +177,17 @@ async function waitForNumericValue(locator: Locator, expected: number): Promise<
 
 async function writeThroughApp(page: Page, values: ProfileValues): Promise<void> {
   await enterControl(page)
-  await page.getByTestId('control-view-offsets').click()
+  await chooseBrowserControlView(page, 'offsets')
   await page.getByTestId('offsets-workspace').waitFor()
   await commitInput(page.getByTestId('offsets-workspace-g54-x'), String(values.g54.x))
   await commitInput(page.getByTestId('offsets-workspace-g54-y'), String(values.g54.y))
   await commitInput(page.getByTestId('offsets-workspace-g54-z'), String(values.g54.z))
 
-  await page.getByTestId('control-view-tools').click()
+  await chooseBrowserControlView(page, 'tools')
   await page.getByTestId('control-tools-panel').waitFor()
   await page.getByTestId('control-tool-add-input').fill(String(values.tool))
   await page.getByTestId('control-tool-add').click()
-  await page.getByTestId(`control-tool-row-${values.tool}`).waitFor()
+  await page.getByTestId('control-tools-table').getByTestId(`control-tool-row-${values.tool}`).waitFor()
   await commitInput(page.getByTestId(`control-tool-len-${values.tool}`), String(values.setterZ))
   await page.getByTestId(`control-tool-ref-${values.tool}`).click()
 
@@ -160,14 +199,14 @@ async function writeThroughApp(page: Page, values: ProfileValues): Promise<void>
 
 async function readThroughApp(page: Page, values: ProfileValues): Promise<void> {
   await enterControl(page)
-  await page.getByTestId('control-view-offsets').click()
+  await chooseBrowserControlView(page, 'offsets')
   await page.getByTestId('offsets-workspace').waitFor()
   await waitForNumericValue(page.getByTestId('offsets-workspace-g54-x'), values.g54.x)
   await waitForNumericValue(page.getByTestId('offsets-workspace-g54-y'), values.g54.y)
   await waitForNumericValue(page.getByTestId('offsets-workspace-g54-z'), values.g54.z)
 
-  await page.getByTestId('control-view-tools').click()
-  await page.getByTestId(`control-tool-row-${values.tool}`).waitFor({ timeout: 10_000 })
+  await chooseBrowserControlView(page, 'tools')
+  await page.getByTestId('control-tools-table').getByTestId(`control-tool-row-${values.tool}`).waitFor({ timeout: 10_000 })
   await waitForNumericValue(page.getByTestId(`control-tool-len-${values.tool}`), values.setterZ)
   await expect(page.getByTestId(`control-tool-ref-${values.tool}`).getAttribute('aria-label'))
     .resolves.toBe(`T${values.tool} is the reference tool`)

@@ -48,5 +48,9 @@ interface RayOverridable {
 export function enterBasePlaneSketchViaPick(runtime: RayOverridable, kind: BasePlaneKind = 'xy'): void {
   fireEvent.click(screen.getByTestId('workbench-new-sketch'))
   runtime.rayOverride = rayForPlane(kind)
-  fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
+  // A real click: its own press first. Since 11-10 the canvas tells a click from a drag by the
+  // press, and a draw press earlier in a test (pointerdown/up, no click in jsdom) is not this one.
+  const canvas = screen.getByTestId('solids-workbench-canvas')
+  fireEvent.pointerDown(canvas, { button: 0 })
+  fireEvent.click(canvas)
 }

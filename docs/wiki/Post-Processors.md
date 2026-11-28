@@ -45,6 +45,12 @@ Your machine's Controller field ([Set up your machine](Set-Up-Your-Machine)) pic
 - The neutral dialect: no dialect-specific header, comments in parentheses, arcs as `G2`/`G3` with I/J (turn off "Emit arcs" for lines only), tool change `T<n> M6` with no extra `M0`, dwell in milliseconds.
 - Use it when your controller has no matching built-in dialect, then adjust it in the dialog.
 
+## Tapping
+
+Choose a tap tool and enter its pitch or threads per inch in the Tool Library. Select **Tap** in Drill's existing Cycle list. Cutting hand selects `G84` with `M3` or `G74` with `M4`; the feed is the posted spindle RPM multiplied by pitch. For example, a 20 TPI tap at 600 RPM posts `F30` in inch units.
+
+[LinuxCNC's G84/G74 commands](https://www.linuxcnc.org/docs/html/gcode/g-code.html) post this cycle using a floating chuck rather than spindle-synchronized rigid tapping. GRBL, grblHAL, UCCNC and Generic refuse this Tap cycle with an explanation and produce no G-code. The [UCCNC manual](https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf) (pp. 50, 61-62) documents a different G84 rigid peck cycle using K for pitch and H for hand, and no G74. UCCNC's other drilling cycles are unchanged.
+
 ## Your own posts
 
 In the Post Process dialog, "New / Save Post As..." keeps an edited copy under Saved posts, "Share Post..." saves it as a `.lienpost.json` file, and "Import Post..." loads one. Import Post also reads post files from other CAM programs (`.pp`, `.cps`, `.scpost`, `.pst`) as text, without running them. The "About this post" tab shows exactly what the selected post does before you export.

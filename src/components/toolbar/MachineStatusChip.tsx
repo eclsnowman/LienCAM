@@ -6,8 +6,11 @@ import { deriveMachineChip } from '../../lib/machine/machineChip'
 import {
   estopNeedsReset,
   getMachineController,
+  isProbeCyclePaused,
   programM0HoldLine,
+  programPartsTransportState,
   subscribeEstopNeedsReset,
+  subscribeProbeCycleActive,
 } from '../../lib/machine/machineSession'
 
 const shellText = textFor('app-shell-settings-menus')
@@ -20,12 +23,13 @@ export function useMachineChipView() {
   useText('app-shell-settings-menus')
   const connectionPhase = useMachineControl((s) => s.connectionPhase)
   const machineState = useMachineControl((s) => s.machineState)
-  const job = useMachineControl((s) => s.job)
+  const jobPhase = useMachineControl((s) => s.job.phase)
   const toolChange = useMachineControl((s) => s.toolChange)
   const probeRunStopped = useMachineControl((s) => s.probeRunStopped)
   // WO-3190 (CT-2): the whole latch, connect-time included - the same fact
   // the Control state chip and the motion gates read.
   const estopTripped = useSyncExternalStore(subscribeEstopNeedsReset, estopNeedsReset, () => false)
+  const probePaused = useSyncExternalStore(subscribeProbeCycleActive, isProbeCyclePaused, () => false)
   // Subscribe only to schedule datum repaints; the controller resolver below
   // remains the authority for which axes are homed.
   useMachineControl((s) => s.homed)
@@ -33,8 +37,10 @@ export function useMachineChipView() {
   // Do not install a fallback controller merely to paint the disconnected
   // header. Once connected, machineSession necessarily owns the live one.
   const datumResolver = connectionPhase === 'connected' ? getMachineController() : null
-  const chip = deriveMachineChip({ connectionPhase, machineState, jobPhase: job.phase, datumResolver,
+  const chip = deriveMachineChip({ connectionPhase, machineState, jobPhase, datumResolver,
     programM0Held: programM0HoldLine() !== null, probeRunStopped, estopTripped,
+    // F16/F22: the same held facts the Control state chip reads, so the two never disagree
+    programPartsHeld: programPartsTransportState()?.held === true, probePaused,
     toolChangeWaiting: toolChange?.mode === 'toolChange'
       && (toolChange.step === 'awaiting-swap' || toolChange.step === 'ready') })
   return { chip, label: machineStateLabel(chip.label) }

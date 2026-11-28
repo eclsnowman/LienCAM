@@ -147,7 +147,7 @@ const { resetDocumentHolder, setDocumentStorage } = await import('../../doc/docu
 const { InMemoryDocumentStorage } = await import('../../doc/persist')
 const files = fs.readdirSync(EXAMPLES_DIR).filter(f => f.endsWith('.camproject')).sort()
 const summary: Record<string, unknown>[] = []
-const evidence = path.resolve('src/tests/evidence/WO-3197')
+const evidence = path.resolve('.test-scratch/src/tests/evidence/WO-3197')
 afterAll(() => fs.writeFileSync(path.join(evidence, 'example-coverage.json'), JSON.stringify(summary) + '\n'))
 
 for (const file of files) {

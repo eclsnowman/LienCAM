@@ -49,7 +49,7 @@ function polygonLoop(id: string, n: number, r = 50): Loop2D {
 }
 
 function sketchOf(entities: SketchEntity[], constraints: SketchConstraint[]): Sketch {
-  return { id: 'sk', layerId: 'L', entities: [...entities], constraints: [...constraints], dimensions: [], solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [...entities], constraints: [...constraints], dimensions: [], solveStatus: null }
 }
 
 // ---- 1. wrap a fresh lift into ONE born-locked block -----------------------

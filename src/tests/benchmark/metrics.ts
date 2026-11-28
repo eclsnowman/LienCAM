@@ -1,3 +1,5 @@
+import { flipMetrics, arcSweep, linkTurnMetrics, type LinkTurnMetrics } from '../../lib/cam/pathSteering'
+export { ARC_JOIN_TOLERANCE_DEG, LINK_SHARP_TURN_DEG, linkTurnMetrics, type LinkTurnMetrics } from '../../lib/cam/pathSteering'
 // WO-1217 -- the benchmark metric collectors.
 //
 // Every metric here was paid for by a defect this project actually shipped, and
@@ -79,25 +81,8 @@ const XY_EPS = 1e-6
 /** Arc chord length used when expanding an arc move into samples, mm. */
 const ARC_CHORD_MM = 0.2
 
-/**
- * Two cutting moves are at the same Z level when their z agree to this, mm.
- * Four decimals: a constant-Z strategy emits one identical z per level, so this
- * only has to absorb f64 noise, and no real level spacing this project uses
- * comes anywhere near 0.0001 mm.
- */
-const Z_LEVEL_EPS = 1e-4
-
-/** A Z level needs this many turns before its flip rate is quoted -- a
- *  three-segment level reporting 100% is noise, not a finding. */
-const MIN_TURNS_PER_Z = 20
-
 function motionOf(move: ToolpathMove): MoveMotion {
   return effectiveMoveMotion(move)
-}
-
-/** A cutting move that advances through material rather than entering it. */
-function isLateralCut(move: ToolpathMove): boolean {
-  return isCutting(move) && !(move.role !== undefined && ENTRY_CUT_ROLES.has(move.role))
 }
 
 /**
@@ -113,17 +98,8 @@ function isPassMove(move: ToolpathMove): boolean {
   return motionOf(move) === 'pass'
 }
 
-/**
- * A lateral cut ON A PROGRAMMED PASS -- the steering the flip rate is about.
- * A stepover cuts and is lateral, but it is the move BETWEEN two passes; a
- * heading measured across it is not an in-pass steering decision, and the
- * reference band WO-1214 quotes was measured over `cut` moves only
- * (`src/tests/evidence/WO-1211/capture.mjs`). It therefore breaks the run,
- * like any other link, while still counting as cut length and being tested for
- * stock-to-leave.
- */
-function isPassCut(move: ToolpathMove): boolean {
-  return isLateralCut(move) && motionOf(move) === 'pass'
+function isLateralCut(move: ToolpathMove): boolean {
+  return isCutting(move) && !(move.role !== undefined && ENTRY_CUT_ROLES.has(move.role))
 }
 
 function isAir(move: ToolpathMove): boolean {
@@ -149,20 +125,6 @@ export function moveLength(from: Point3, move: ToolpathMove): number {
   const radius = Math.hypot(from.x - move.cx, from.y - move.cy)
   const sweep = arcSweep(from, to, move.cx, move.cy, move.type === 'arc_cw')
   return Math.hypot(radius * sweep, to.z - from.z)
-}
-
-/** Absolute swept angle of an arc, radians, in the emitted direction. */
-function arcSweep(from: Point3, to: Point3, cx: number, cy: number, clockwise: boolean): number {
-  const a0 = Math.atan2(from.y - cy, from.x - cx)
-  let a1 = Math.atan2(to.y - cy, to.x - cx)
-  if (clockwise) {
-    while (a1 > a0) a1 -= 2 * Math.PI
-  } else {
-    while (a1 < a0) a1 += 2 * Math.PI
-  }
-  // A full circle emitted as a single word arrives with equal endpoints.
-  const sweep = Math.abs(a1 - a0)
-  return sweep < 1e-12 ? 2 * Math.PI : sweep
 }
 
 export interface Point3 { x: number; y: number; z: number }
@@ -240,7 +202,7 @@ export interface PathMetrics extends LinkTurnMetrics {
   /**
    * Turns whose signed heading delta changed sign against the previous turn --
    * WO-1214's definition, verbatim -- counted PER Z. deg/mm provably does not
-   * discriminate (Fusion runs 0.2-4.7% flips at 2.8-4.1 deg/mm while we run
+   * discriminate (the reference runs 0.2-4.7% flips at 2.8-4.1 deg/mm while we run
    * 30-35% at 3.3-4.9); the flip rate does, and the reference is quoted per
    * cutting level, so a pair is only ever compared when BOTH its segments cut
    * at the same z. A pair straddling two levels is not a steering decision at
@@ -251,7 +213,7 @@ export interface PathMetrics extends LinkTurnMetrics {
   /**
    * The worst and best flip rate of any single Z level carrying at least
    * MIN_TURNS_PER_Z turns -- exactly the band WO-1214 quotes the reference in
-   * ("Fusion, cutting levels: flip rate 0.2% - 4.7%"). The turn floor keeps a
+   * ("Reference CAM, cutting levels: flip rate 0.2% - 4.7%"). The turn floor keeps a
    * three-segment level from reporting 100%.
    */
   worstZFlipRatePct: number
@@ -385,196 +347,11 @@ function linkMetrics(
 }
 
 /**
- * WO-3036: a join that touches an arc and turns by less than this, degrees, is
- * read as tangent -- not a turn. The adaptive smoother fits arcs to the dense
- * path within a POSITION tolerance (src/cam3d/rough/smoothPath.ts,
- * collapsePolyline at a quarter of the authored tolerance) and does not make
- * them tangent to their neighbours, so every arc join carries a small heading
- * jog, often against the arc's own direction. Measured on the alpha3 rows they
- * sit mostly between 0.3 and 5 deg (src/tests/evidence/WO-3036/). Below this
- * angle such a jog is fitting residue, not a steering decision. A line-to-line
- * join keeps its historic 1e-12 floor, so a path with no arcs reads exactly as
- * it always did.
- */
-export const ARC_JOIN_TOLERANCE_DEG = 2
-
-/** A join within ARC_JOIN_TOLERANCE_DEG of a full reversal is read as exactly +180 degrees. */
-const REVERSAL_EPS_RAD = (ARC_JOIN_TOLERANCE_DEG * Math.PI) / 180
-
-/** One segment of a flip run, as the tool travels it (WO-3036). */
-interface RunSegment {
-  /** Heading the tool starts the segment on, and the one it leaves on. For a
-   *  line both are the chord itself (unnormalised, as the flip rule always read
-   *  it); for an arc they are its tangents at its two ends. */
-  entryX: number
-  entryY: number
-  exitX: number
-  exitY: number
-  arc: boolean
-  /** The arc's own signed turn, radians: + for G3 (left), - for G2 (right). */
-  arcTurn: number
-  /** No XY heading: a zero-length line or a zero-radius arc. */
-  degenerate: boolean
-}
-
-function runSegment(from: Point3, to: Point3, move: ToolpathMove | undefined): RunSegment {
-  const isArc = move !== undefined && (move.type === 'arc_cw' || move.type === 'arc_ccw') &&
-    typeof move.cx === 'number' && typeof move.cy === 'number'
-  if (!isArc) {
-    const dx = to.x - from.x
-    const dy = to.y - from.y
-    return { entryX: dx, entryY: dy, exitX: dx, exitY: dy, arc: false, arcTurn: 0,
-      degenerate: Math.hypot(dx, dy) <= 1e-9 }
-  }
-  const cx = move.cx as number
-  const cy = move.cy as number
-  const clockwise = move.type === 'arc_cw'
-  const r0x = from.x - cx
-  const r0y = from.y - cy
-  const r1x = to.x - cx
-  const r1y = to.y - cy
-  // The tangent is the radius turned a quarter toward the direction of travel.
-  const side = clockwise ? -1 : 1
-  return {
-    entryX: -side * r0y, entryY: side * r0x,
-    exitX: -side * r1y, exitY: side * r1x,
-    arc: true,
-    arcTurn: side * arcSweep(from, to, cx, cy, clockwise),
-    degenerate: Math.hypot(r0x, r0y) <= 1e-9 || Math.hypot(r1x, r1y) <= 1e-9,
-  }
-}
-
-/**
- * WO-3036: a corner inside a link run that turns the tool by more than this,
- * degrees, doubles it back on itself -- the V-shaped keep-down detour the operator saw
- * on the torus ("there would be no reason a part of this smooth geometry would
- * have spikes in the toolpath that look like this", 2026-10-21). A link that
- * merely rounds a corner of the part turns by less.
- */
-export const LINK_SHARP_TURN_DEG = 90
-
-/** Sharp corners in linking motion, and what the runs carrying them cost. */
-export interface LinkTurnMetrics {
-  /** Corners of a feed-rate link ride (leaving its pass, inside it, handing back to
-   *  the next pass) that turn by more than LINK_SHARP_TURN_DEG. */
-  linkSharpTurns: number
-  /** Link runs carrying at least one such corner -- one per spike ride. */
-  linkSpikeRides: number
-  /** Feed travelled by those rides, mm. */
-  linkSpikeFeedMm: number
-  /** The straight hop each of those rides joins, summed, mm. */
-  linkSpikeHopMm: number
-  /** linkSpikeFeedMm - linkSpikeHopMm: what the spikes add over going straight, mm. */
-  linkSpikeExtraMm: number
-  /** linkSpikeFeedMm as a share of all feed-rate travel, %. */
-  linkSpikeFeedSharePct: number
-}
-
-/**
- * Read the sharp corners of the LINKING motion. The flip rate only ever looks at
- * steering within a pass (a link breaks its run, by design), so a planner that
- * keeps the tool down between two passes by feeding out into cleared space and
- * turning back 125-180 deg is invisible to it -- WO-3027 measured 46 such rides on
- * the form torus, 900 mm of feed where the straight hops are 623 mm.
- *
- * The runs are exactly linkMetrics' runs: the non-pass motion BETWEEN two
- * programmed passes. A corner counts when a feed-rate link move meets the move
- * before or after it (a rapid is air, not a ride through the work, and breaks
- * the heading) and the XY heading turns by more than LINK_SHARP_TURN_DEG; headings are read tangent to
- * tangent, as the flip rate reads them, so an arc is never mistaken for a corner.
- * A move with no XY travel (a peck) carries the heading through. The corners
- * where the ride LEAVES its pass and where it hands back to the next one count
- * too: the torus rides often double back along the pass they leave (a 175-180
- * deg corner at the junction) and the V's apex is then inside the run, or the
- * apex is the junction itself. A plain stepover between two zigzag passes turns
- * 90 deg at each end and is not sharper than the stated angle.
- */
-export function linkTurnMetrics(moves: readonly ToolpathMove[], startPoint?: Point3): LinkTurnMetrics {
-  const sharpRad = (LINK_SHARP_TURN_DEG * Math.PI) / 180
-  let linkSharpTurns = 0
-  let linkSpikeRides = 0
-  let linkSpikeFeedMm = 0
-  let linkSpikeHopMm = 0
-  let feedMm = 0
-
-  let seenPass = false
-  let runStart: Point3 | undefined
-  let runFeedMm = 0
-  let runSharp = 0
-  // The heading the tool is on: the exit tangent of the last move with XY travel,
-  // pass or feed link. Undefined after air or a move with no XY heading of its own.
-  let heading: { x: number; y: number } | undefined
-  // True once the current run holds a feed link move with XY travel.
-  let rode = false
-  // A run that went through the air is a lifted link, not a ride on the work.
-  let lifted = false
-
-  const sharp = (next: RunSegment): boolean => {
-    if (!heading) return false
-    const turn = Math.abs(Math.atan2(
-      heading.x * next.entryY - heading.y * next.entryX,
-      heading.x * next.entryX + heading.y * next.entryY,
-    ))
-    return turn > sharpRad + 1e-9
-  }
-
-  let from: Point3 | undefined = startPoint
-  for (const move of moves) {
-    const to: Point3 = { x: move.x, y: move.y, z: move.z }
-    const length = from ? moveLength(from, move) : 0
-    if (!isAir(move)) feedMm += length
-    const segment = from ? runSegment(from, to, move) : undefined
-    if (isPassMove(move)) {
-      // The corner where the ride hands the tool back to the next pass.
-      if (rode && segment && !segment.degenerate && sharp(segment)) runSharp++
-      if (seenPass && runStart && runSharp > 0 && !lifted && from) {
-        linkSharpTurns += runSharp
-        linkSpikeRides++
-        linkSpikeFeedMm += runFeedMm
-        linkSpikeHopMm += segLength(runStart, from)
-      }
-      seenPass = true
-      runStart = to
-      runFeedMm = 0
-      runSharp = 0
-      rode = false
-      lifted = false
-      heading = segment && !segment.degenerate ? { x: segment.exitX, y: segment.exitY } : undefined
-    } else if (seenPass && segment) {
-      if (isAir(move)) {
-        // Air breaks the ride: a corner across a rapid is not the tool turning on the work.
-        heading = undefined
-        rode = false
-        lifted = true
-      } else {
-        runFeedMm += length
-        if (!segment.degenerate) {
-          // The first corner is where the ride leaves the pass; the rest are inside it.
-          if (sharp(segment)) runSharp++
-          heading = { x: segment.exitX, y: segment.exitY }
-          rode = true
-        }
-      }
-    }
-    from = to
-  }
-
-  return {
-    linkSharpTurns,
-    linkSpikeRides,
-    linkSpikeFeedMm,
-    linkSpikeHopMm,
-    linkSpikeExtraMm: linkSpikeFeedMm - linkSpikeHopMm,
-    linkSpikeFeedSharePct: feedMm > 0 ? (linkSpikeFeedMm / feedMm) * 100 : 0,
-  }
-}
-
-/**
  * Flips, PER Z -- WO-1214's definition, verbatim, and its grouping.
  *
  * A flip is the sign change of the signed heading delta between consecutive
  * segment pairs. WO-1214 measured the reference "per Z" and quotes it as a band
- * across cutting levels (Fusion 0.2-4.7%, us 30-35%), so the grouping is the Z
+ * across cutting levels (reference 0.2-4.7%, us 30-35%), so the grouping is the Z
  * the tool is cutting at -- NOT a maximal run of cutting moves. The two are not
  * the same thing: `plunge` is a cutting role, so a maximal cutting run walks
  * straight through a plunge and compares a heading on one level against a
@@ -592,156 +369,6 @@ export function linkTurnMetrics(moves: readonly ToolpathMove[], startPoint?: Poi
  * is quoting (it grouped on `role === 'cut'`), generalised from one role to any
  * lateral cutting move on a pass.
  */
-function flipMetrics(
-  moves: readonly ToolpathMove[],
-  startPoint?: Point3,
-  arcJoinToleranceDeg = ARC_JOIN_TOLERANCE_DEG,
-): {
-  turns: number
-  flips: number
-  worstZFlipRatePct: number
-  bestZFlipRatePct: number
-  scoredZLevels: number
-  maxFlipDeg: number
-  p95FlipDeg: number
-} {
-  interface ZBucket { turns: number; flips: number }
-  const arcJoinEpsRad = (arcJoinToleranceDeg * Math.PI) / 180
-  const byZ = new Map<number, ZBucket>()
-  const flipDegrees: number[] = []
-
-  let run: Point3[] = []
-  // WO-3036: the move that ARRIVES at run[i] (undefined for the anchor), so an
-  // arc is read as the arc it is rather than as its chord.
-  let arrivals: (ToolpathMove | undefined)[] = []
-  let runKey: number | undefined
-  let from: Point3 | undefined = startPoint
-
-  const levelKey = (z: number): number => Math.round(z / Z_LEVEL_EPS)
-
-  const closeRun = (): void => {
-    if (runKey !== undefined && run.length >= 3) {
-      let bucket = byZ.get(runKey)
-      if (!bucket) {
-        bucket = { turns: 0, flips: 0 }
-        byZ.set(runKey, bucket)
-      }
-      // WO-1928: a closed run (it ends where it began) is a ring, and a ring has
-      // no seam. Its last point repeats its first, so the closing segment ends
-      // ON the first point and the walk wraps: the turn at the start vertex and
-      // the pair that spans the start count like any other, so the count no
-      // longer depends on where the ring starts. An open run keeps the plain
-      // first-to-last walk.
-      const first = run[0]
-      const last = run[run.length - 1]
-      const closed =
-        run.length >= 4 && Math.hypot(last.x - first.x, last.y - first.y) <= XY_EPS
-      const segments: RunSegment[] = []
-      for (let k = 0; k + 1 < run.length; k++) {
-        const end = closed && k + 2 === run.length ? first : run[k + 1]
-        segments.push(runSegment(run[k], end, arrivals[k + 1]))
-      }
-      // WO-3036: the turn sequence, read tangent to tangent. A join turns from the
-      // heading one segment LEAVES on to the heading the next one STARTS on (for a
-      // line both are its chord, so a line-only run reads exactly as before); an
-      // arc is one turn of its own, its sweep, to the side it is drawn (G3 left,
-      // G2 right). A run of arcs and lines that is tangent at every join therefore
-      // reads as the curve it is, not as a chord polygon whose joins look like
-      // steering.
-      const signs: number[] = []
-      const degrees: number[] = []
-      const record = (angle: number, floor: number): void => {
-        if (Math.abs(angle) <= floor) return
-        signs.push(Math.sign(angle))
-        degrees.push((Math.abs(angle) * 180) / Math.PI)
-      }
-      const join = (a: RunSegment, b: RunSegment): void => {
-        if (a.degenerate || b.degenerate) return
-        const raw = Math.atan2(
-          a.exitX * b.entryY - a.exitY * b.entryX,
-          a.exitX * b.entryX + a.exitY * b.entryY,
-        )
-        // A join that reverses the heading (an arc ending antiparallel to the
-        // next segment's start) has no turn side: atan2 returns +pi or -pi from
-        // the sign of a cross product that is only rounding noise, so the same
-        // geometry read from two sources would score different flips (WO-3056).
-        // It is read as +pi, the same on every source.
-        const angle = Math.abs(raw) > Math.PI - REVERSAL_EPS_RAD ? Math.PI : raw
-        record(angle, a.arc || b.arc ? arcJoinEpsRad : 1e-12)
-      }
-      for (let k = 0; k < segments.length; k++) {
-        if (k > 0) join(segments[k - 1], segments[k])
-        if (segments[k].arc && !segments[k].degenerate) record(segments[k].arcTurn, 1e-12)
-      }
-      if (closed) join(segments[segments.length - 1], segments[0])
-      // A new run never inherits the previous run's heading, even at the same z.
-      bucket.turns += signs.length
-      for (let i = closed ? 0 : 1; i < signs.length; i++) {
-        const before = signs[(i - 1 + signs.length) % signs.length]
-        if (signs[i] !== before) {
-          bucket.flips++
-          flipDegrees.push(degrees[i])
-        }
-      }
-    }
-    run = []
-    arrivals = []
-    runKey = undefined
-  }
-
-  for (const move of moves) {
-    const to: Point3 = { x: move.x, y: move.y, z: move.z }
-    if (!isPassCut(move)) {
-      closeRun()
-      from = to
-      continue
-    }
-    const key = levelKey(move.z)
-    if (runKey !== undefined && key !== runKey) closeRun()
-    if (run.length === 0) {
-      runKey = key
-      // Anchor on where the tool already stands, but ONLY if it stands at this
-      // level: a heading measured from a point at another z is the cross-level
-      // pair this grouping exists to refuse.
-      if (from && levelKey(from.z) === key) {
-        run.push(from)
-        arrivals.push(undefined)
-      }
-    }
-    run.push(to)
-    arrivals.push(move)
-    from = to
-  }
-  closeRun()
-
-  let turns = 0
-  let flips = 0
-  let worstZFlipRatePct = 0
-  let bestZFlipRatePct = Number.POSITIVE_INFINITY
-  let scoredZLevels = 0
-  for (const bucket of byZ.values()) {
-    turns += bucket.turns
-    flips += bucket.flips
-    if (bucket.turns < MIN_TURNS_PER_Z) continue
-    const rate = (bucket.flips / bucket.turns) * 100
-    worstZFlipRatePct = Math.max(worstZFlipRatePct, rate)
-    bestZFlipRatePct = Math.min(bestZFlipRatePct, rate)
-    scoredZLevels++
-  }
-
-  flipDegrees.sort((a, b) => a - b)
-  return {
-    turns,
-    flips,
-    worstZFlipRatePct,
-    bestZFlipRatePct: scoredZLevels > 0 ? bestZFlipRatePct : 0,
-    scoredZLevels,
-    maxFlipDeg: flipDegrees.at(-1) ?? 0,
-    p95FlipDeg: flipDegrees.length
-      ? flipDegrees[Math.floor(0.95 * (flipDegrees.length - 1))]
-      : 0,
-  }
-}
 
 /**
  * WO-3036 evidence: the flip rate of a path read at another arc-join tolerance,
@@ -1024,12 +651,14 @@ export function carveCoverage(input: {
   //
   // `toolpathMovesToLinearSweeps` is the app's own persisted-moves -> sweeps
   // converter (it handles the absolute cx/cy -> start-relative i/j centre
-  // conversion and walks the arc to a bounded sagitta), and `replaySagittaFor`
-  // is the sagitta bound the production replay uses for a field of this cell
-  // size. It also applies the shared `isStockCuttingRole` authority, so a rapid
+  // conversion and walks the arc to a bounded sagitta). Cap the quarter-cell
+  // walk at 0.0005 mm, as remainingStockBefore and the kernel material replay
+  // do (Spec L3). Coarser chords can erase columns beside an arc, so the next
+  // operation would otherwise inherit different stock from the store replay.
+  // It also applies the shared `isStockCuttingRole` authority, so a rapid
   // or a loop-back advances the cursor without carving -- the same rule the
   // simulator and rest machining use, rather than a private one.
-  for (const sweep of toolpathMovesToLinearSweeps(moves, replaySagittaFor(field))) {
+  for (const sweep of toolpathMovesToLinearSweeps(moves, Math.min(replaySagittaFor(field), 0.0005))) {
     removedVolumeMm3 += removeSweep(field, sweep, cutter).removedVolumeMm3
   }
   const cellArea = field.cell * field.cell
@@ -1084,6 +713,7 @@ const MOVE_ROLE_TO_IR_ROLE = {
   cut: 'cut',
   finish: 'finish',
   stepover: 'stepover',
+  link: 'link', // WO-3472: replay non-cutting returns without counting a cutting bite.
   lead_in: 'lead_in',
   lead_out: 'lead_out',
   plunge: 'plunge',
@@ -1168,31 +798,64 @@ export interface RadialEngagementMetrics {
 const ENGAGEMENT_ENUMERATE_THRESHOLD = 1e-12
 
 /**
+ * Derive the emitted cutting planes from horizontal cuts, rather than every
+ * cut endpoint. Sloped arrivals can stop micrometres above a plane; treating
+ * those endpoints as levels divides the next cut's load by a fictitious slab.
+ * Stepovers ride the cutting plane they join and do not establish new slabs.
+ */
+function physicalEngagementSlabs(moves: readonly IrMove[], stockTopZ: number): Map<number, number> {
+  const planes = new Set<number>()
+  for (let index = 1; index < moves.length; index++) {
+    const move = moves[index]
+    const prev = moves[index - 1]
+    if ((move.role === 'cut' || move.role === 'finish') && move.z === prev.z &&
+        (move.t === 'arc' || Math.hypot(move.x - prev.x, move.y - prev.y) > 1e-9)) {
+      planes.add(move.z)
+    }
+  }
+  const levels = [...planes].sort((a, b) => b - a)
+  const slabs = new Map<number, number>()
+  let above = stockTopZ
+  for (const z of levels) {
+    slabs.set(z, Math.max(above - z, 0))
+    above = Math.min(above, z)
+  }
+  for (const move of moves) {
+    if (move.role !== 'stepover' || slabs.has(move.z)) continue
+    const plane = levels.find(z => z <= move.z) ?? levels[levels.length - 1]
+    if (plane !== undefined) slabs.set(move.z, slabs.get(plane)!)
+  }
+  return slabs
+}
+
+/**
  * Sustained radial engagement over an emitted toolpath, measured by the engine.
  *
- * `stockBounds` is the UNCUT stock box: the measure replays the path from fresh
- * stock, which is right for the first operation of a chain and wrong for a later
- * one. That is why the registry only declares a cap on operations the promise
- * belongs to; a step with no declared cap is not measured rather than being
- * given a number that is quietly measured against the wrong stock.
+ * Later operations supply the stock left by their predecessors. Without that
+ * field the replay starts from the uncut box, which is correct for a first step.
  */
 export function measureRadialEngagement(input: {
   moves: readonly ToolpathMove[]
   stockBounds: Box3
   /** Cell size of the replay field, mm. */
   cellMm: number
+  startingStock?: ZDexelField
   cutter: CutterSpec
   /** What the strategy promises, as a fraction of a full-width slot. */
   capFraction: number
 }): RadialEngagementMetrics {
   const windows: { lengthMm: number; fraction: number }[] = []
+  const moves = toIrMoves(input.moves)
   const measured = measurePathEngagement(
-    toIrMoves(input.moves),
+    moves,
     input.stockBounds,
     input.cellMm,
     input.cutter,
     {
+      sampling: 'spatial',
       capFraction: ENGAGEMENT_ENUMERATE_THRESHOLD,
+      startingStock: input.startingStock,
+      slabDepthsByZ: physicalEngagementSlabs(moves, input.stockBounds.maxZ),
       onOverCap: (hit) => windows.push({ lengthMm: hit.lengthMm, fraction: hit.fraction }),
     },
   )

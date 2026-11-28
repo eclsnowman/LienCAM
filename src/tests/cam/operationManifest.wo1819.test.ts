@@ -179,9 +179,8 @@ function requestFor(type: OperationType, extra: Partial<OperationRequestContext>
   return route.buildRequest(contextFor(type, extra))
 }
 
-/** The messages the PRE-REFACTOR chain built, transcribed branch by branch from
- *  src/store/index.ts at 673f47db1. Each case pairs a context with the exact
- *  message that chain posted for it. */
+/** Historical messages transcribed from src/store/index.ts at 673f47db1, plus
+ *  explicitly adopted payload extensions such as Pocket's link-pricing rate. */
 const PARAMS = { geometryId: 'g1', loopIds: ['L1'], tolerance: 0.01, floorStockToLeave: 0.4 }
 
 /** WO-1820: what the store's earlier-pocket subtraction hands the face row -
@@ -206,13 +205,22 @@ const BYTE_IDENTICAL_CASES: Array<{
     type: 'pocket_2d',
     expected: {
       type: 'COMPUTE_POCKET',
-      payload: { ...BASE_PAYLOAD, params: PARAMS, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
+      payload: { ...BASE_PAYLOAD, params: PARAMS, machineRapidRate: undefined, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
+    },
+  },
+  {
+    name: 'pocket_2d carries the machine rapid rate for link pricing',
+    type: 'pocket_2d',
+    extra: { machineRapidRate: 4200 },
+    expected: {
+      type: 'COMPUTE_POCKET',
+      payload: { ...BASE_PAYLOAD, params: PARAMS, machineRapidRate: 4200, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
     },
   },
   {
     name: 'drill keeps the op heights and omits holeBottoms when none resolved',
     type: 'drill',
-    expected: { type: 'COMPUTE_DRILL', payload: { ...BASE_PAYLOAD, params: PARAMS } },
+    expected: { type: 'COMPUTE_DRILL', payload: { ...BASE_PAYLOAD, machineRapidRate: undefined, params: PARAMS } },
   },
   {
     name: 'drill sends holeBottoms and the stamped model loop ids when both exist',
@@ -220,15 +228,16 @@ const BYTE_IDENTICAL_CASES: Array<{
     extra: { featureBottoms: FEATURE_BOTTOMS, drillLoopIdsOverride: ['M1', 'M2'] },
     expected: {
       type: 'COMPUTE_DRILL',
-      payload: { ...BASE_PAYLOAD, params: { ...PARAMS, loopIds: ['M1', 'M2'] }, holeBottoms: FEATURE_BOTTOMS },
+      payload: { ...BASE_PAYLOAD, machineRapidRate: undefined, params: { ...PARAMS, loopIds: ['M1', 'M2'] }, holeBottoms: FEATURE_BOTTOMS },
     },
   },
   {
+    // Owner 2026-11-11 rule 7: the empty non-circle fixture is correctly omitted.
     name: 'bore sends both planes and omits boreBottoms when none resolved',
     type: 'bore',
     expected: {
       type: 'COMPUTE_BORE',
-      payload: { ...BASE_PAYLOAD, params: PARAMS, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
+      payload: { ...BASE_PAYLOAD, loops: [], machineRapidRate: undefined, params: { ...PARAMS, loopIds: [] }, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
     },
   },
   {
@@ -238,8 +247,9 @@ const BYTE_IDENTICAL_CASES: Array<{
     expected: {
       type: 'COMPUTE_BORE',
       payload: {
-        ...BASE_PAYLOAD,
-        params: PARAMS,
+        ...BASE_PAYLOAD, machineRapidRate: undefined,
+        loops: [],
+        params: { ...PARAMS, loopIds: [] },
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
         boreBottoms: FEATURE_BOTTOMS,
       },
@@ -250,7 +260,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     type: 'chamfer',
     expected: {
       type: 'COMPUTE_CHAMFER',
-      payload: { ...BASE_PAYLOAD, heights: { ...OP_HEIGHTS, topHeight: TOP }, params: PARAMS },
+      payload: { ...BASE_PAYLOAD, machineRapidRate: undefined, heights: { ...OP_HEIGHTS, topHeight: TOP }, params: PARAMS },
     },
   },
   {
@@ -261,6 +271,7 @@ const BYTE_IDENTICAL_CASES: Array<{
       type: 'COMPUTE_CHAMFER',
       payload: {
         ...BASE_PAYLOAD,
+        machineRapidRate: undefined,
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
         params: { ...PARAMS, smart: true },
       },
@@ -276,6 +287,7 @@ const BYTE_IDENTICAL_CASES: Array<{
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
         passes: { ...BASE_PAYLOAD.passes, floorStockToLeave: 0 },
         params: { ...PARAMS, floorStockToLeave: 0 },
+        machineRapidRate: undefined,
       },
     },
   },
@@ -295,6 +307,7 @@ const BYTE_IDENTICAL_CASES: Array<{
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
         passes: { ...BASE_PAYLOAD.passes, floorStockToLeave: 0 },
         params: { ...PARAMS, floorStockToLeave: 0 },
+        machineRapidRate: undefined,
         regionHoles: REST_HOLES,
       },
     },
@@ -314,6 +327,7 @@ const BYTE_IDENTICAL_CASES: Array<{
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
         passes: { ...BASE_PAYLOAD.passes, floorStockToLeave: 0 },
         params: { ...PARAMS, floorStockToLeave: 0 },
+        machineRapidRate: undefined,
         regionHoles: [],
       },
     },
@@ -323,7 +337,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     type: 'engrave',
     expected: {
       type: 'COMPUTE_ENGRAVE',
-      payload: { ...BASE_PAYLOAD, heights: { ...OP_HEIGHTS, topHeight: TOP }, params: PARAMS },
+      payload: { ...BASE_PAYLOAD, machineRapidRate: undefined, heights: { ...OP_HEIGHTS, topHeight: TOP }, params: PARAMS },
     },
   },
   {
@@ -333,7 +347,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     expected: {
       type: 'COMPUTE_ENGRAVE',
       payload: {
-        ...BASE_PAYLOAD,
+        ...BASE_PAYLOAD, machineRapidRate: undefined,
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
         params: { ...PARAMS, smart: true },
       },
@@ -344,7 +358,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     type: 'vcarve',
     expected: {
       type: 'COMPUTE_VCARVE',
-      payload: { ...BASE_PAYLOAD, params: PARAMS, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
+      payload: { ...BASE_PAYLOAD, machineRapidRate: undefined, params: PARAMS, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
     },
   },
   {
@@ -355,7 +369,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     type: 'pattern',
     expected: {
       type: 'COMPUTE_PATTERN',
-      payload: { ...BASE_PAYLOAD, params: PARAMS, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
+      payload: { ...BASE_PAYLOAD, machineRapidRate: undefined, params: PARAMS, heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM } },
     },
   },
   {
@@ -365,7 +379,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     expected: {
       type: 'COMPUTE_PATTERN',
       payload: {
-        ...BASE_PAYLOAD,
+        ...BASE_PAYLOAD, machineRapidRate: undefined,
         params: PARAMS,
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
         spindleRpm: 18000,
@@ -390,7 +404,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     expected: {
       type: 'COMPUTE_THREAD_MILL',
       payload: {
-        ...BASE_PAYLOAD,
+        ...BASE_PAYLOAD, machineRapidRate: undefined,
         params: { ...PARAMS, smart: true },
         heights: { ...OP_HEIGHTS, topHeight: TOP, bottomHeight: BOTTOM },
       },
@@ -400,7 +414,7 @@ const BYTE_IDENTICAL_CASES: Array<{
     name: 'contour with tabs off and a closed path omits every optional field',
     type: 'contour_2d',
     extra: { contour: { params: PARAMS as never } },
-    expected: { type: 'COMPUTE_CONTOUR', payload: { ...BASE_PAYLOAD, params: PARAMS } },
+    expected: { type: 'COMPUTE_CONTOUR', payload: { ...BASE_PAYLOAD, machineRapidRate: undefined, params: PARAMS } },
   },
   {
     name: 'contour carries loopBottoms, the tab stock bottom and the open-contour bounds',
@@ -417,6 +431,7 @@ const BYTE_IDENTICAL_CASES: Array<{
       type: 'COMPUTE_CONTOUR',
       payload: {
         ...BASE_PAYLOAD,
+        machineRapidRate: undefined,
         params: PARAMS,
         loopBottoms: { L1: -6 },
         stockBottomZ: -23,
@@ -531,4 +546,8 @@ describe('WO-1819 — the manifest is the whole enumeration', () => {
       expect(consumer.migrated).toBe(false)
     }
   })
+})
+
+it.each(['drill','bore','thread_mill','contour_2d','chamfer'] as const)('%s forwards the actual machine rapid rate for shared link pricing',type=>{
+  expect(requestFor(type,{machineRapidRate:4321,...(type==='contour_2d'?{contour:{params:PARAMS as never}}:{})})).toMatchObject({payload:{machineRapidRate:4321}})
 })

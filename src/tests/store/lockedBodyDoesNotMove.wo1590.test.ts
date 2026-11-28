@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { ImportedGeometry, Loop2D, Vec3, FixedStockItem } from '../../types'
 import { typedMock } from '../support/typedMock'
-import { commitTransformAxis } from '../../components/panels/PropertiesPanel'
+import { commitTransformAxis } from '../support/newUiSurfaces'
 
 vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache')>({
   cacheSTL: vi.fn(async () => {}),

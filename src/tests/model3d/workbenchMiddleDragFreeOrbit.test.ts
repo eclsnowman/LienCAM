@@ -17,7 +17,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { createNavPresetController } from '../../lib/viewport/navPresetController'
 import {
   applyPresetCameraView,
-  applyWorkbenchMiddleDragOverride,
+  applyWorkbenchNav,
+  createSketchRightDragOrbitGate,
   foldPolarAngle,
   installFreeOrbit,
   willResolveToRotate,
@@ -71,82 +72,58 @@ function drag(
   canvas.dispatchEvent(pointerEvent('pointerup', { clientX: last.x, clientY: last.y, button, ctrlKey: opts?.ctrlKey }))
 }
 
-describe('WO UI-23 C1: workbench middle-drag = orbit, Ctrl+middle-drag = pan (liencnc-default only)', () => {
-  it('applyWorkbenchMiddleDragOverride maps MIDDLE to ROTATE on liencnc-default only', () => {
+// WO-3368 round 2 RETIRED the UI-23 C1 workbench-only MIDDLE=orbit override: it
+// made a middle drag orbit in the workbench while the same preset zoomed with it
+// in the CAM view (the owner, 2026-11-03: "try and not have it change under the
+// user"). The workbench now applies the shared NAV_PRESETS row unchanged; the
+// oracle below is that row, and a user who wants middle-drag orbit picks
+// "Orbit on middle button", where a real middle drag still orbits.
+describe('WO UI-23 C1 (retired by WO-3368 round 2): the workbench middle button follows the shared preset row', () => {
+  function workbenchNav(presetId: NavPresetId) {
+    const env = makeControls()
+    const nav = createNavPresetController(env.controls, env.canvas)
+    const gate = createSketchRightDragOrbitGate(env.controls, env.canvas)
+    applyWorkbenchNav(env.controls, nav, gate, { presetId, invertZoom: false, invertPan: false }, false)
+    return { ...env, nav, gate }
+  }
+
+  it('the workbench mapping equals the CAM view mapping on every preset (no MIDDLE override)', () => {
     for (const presetId of Object.keys(NAV_PRESETS) as NavPresetId[]) {
-      const mouseButtons: { MIDDLE?: THREE.MOUSE | null } = { MIDDLE: THREE.MOUSE.DOLLY }
-      applyWorkbenchMiddleDragOverride(mouseButtons, presetId)
-      if (presetId === 'liencnc-default') expect(mouseButtons.MIDDLE).toBe(THREE.MOUSE.ROTATE)
-      else expect(mouseButtons.MIDDLE).toBe(THREE.MOUSE.DOLLY) // untouched
+      const cam = makeControls()
+      const camNav = createNavPresetController(cam.controls, cam.canvas)
+      camNav.apply(presetId, false, false)
+      const wb = workbenchNav(presetId)
+      expect(JSON.stringify(wb.controls.mouseButtons), presetId).toBe(JSON.stringify(cam.controls.mouseButtons))
+      wb.gate.dispose(); wb.nav.dispose(); wb.controls.dispose()
+      camNav.dispose(); cam.controls.dispose()
     }
   })
 
-  it('a real middle-drag orbits: camera pose changes, orbit target stays fixed', () => {
-    const { controls, camera, canvas } = makeControls()
-    const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
-    applyWorkbenchMiddleDragOverride(controls.mouseButtons, 'liencnc-default')
-    expect(controls.mouseButtons.MIDDLE).toBe(THREE.MOUSE.ROTATE)
-
-    const before = camera.position.clone()
-    drag(canvas, 1, [{ x: 400, y: 300 }, { x: 480, y: 300 }])
-    expect(camera.position.distanceTo(before)).toBeGreaterThan(1e-3)
-    expect(controls.target.length()).toBeLessThan(1e-9) // rotate, not pan: target untouched
-    nav.dispose()
-    controls.dispose()
+  it('left-orbit: a workbench middle drag zooms, exactly as in the CAM view (camera moves along the view ray, target fixed)', () => {
+    const { controls, camera, canvas, nav, gate } = workbenchNav('left-orbit')
+    expect(controls.mouseButtons.MIDDLE).toBe(THREE.MOUSE.DOLLY)
+    const beforeDir = camera.position.clone().sub(controls.target).normalize()
+    const beforeDist = camera.position.distanceTo(controls.target)
+    drag(canvas, 1, [{ x: 400, y: 300 }, { x: 400, y: 380 }])
+    const afterDir = camera.position.clone().sub(controls.target).normalize()
+    expect(Math.abs(camera.position.distanceTo(controls.target) - beforeDist)).toBeGreaterThan(1e-3)
+    expect(afterDir.angleTo(beforeDir)).toBeLessThan(1e-6) // no orbit
+    expect(controls.target.length()).toBeLessThan(1e-9) // no pan
+    gate.dispose(); nav.dispose(); controls.dispose()
   })
 
-  it('Ctrl+middle-drag pans: orbit target moves (OrbitControls\' own modifier swap, no extra remap code)', () => {
-    const { controls, camera, canvas } = makeControls()
-    const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
-    applyWorkbenchMiddleDragOverride(controls.mouseButtons, 'liencnc-default')
+  it('orbit-middle: a real middle drag orbits in the workbench; Ctrl+middle drag pans (OrbitControls\' own swap)', () => {
+    const a = workbenchNav('orbit-middle')
+    const before = a.camera.position.clone()
+    drag(a.canvas, 1, [{ x: 400, y: 300 }, { x: 480, y: 300 }])
+    expect(a.camera.position.distanceTo(before)).toBeGreaterThan(1e-3)
+    expect(a.controls.target.length()).toBeLessThan(1e-9)
+    a.gate.dispose(); a.nav.dispose(); a.controls.dispose()
 
-    const beforePos = camera.position.clone()
-    drag(canvas, 1, [{ x: 400, y: 300 }, { x: 480, y: 300 }], { ctrlKey: true })
-    expect(controls.target.length()).toBeGreaterThan(1e-3) // pan: target moved
-    expect(camera.position.distanceTo(beforePos)).toBeGreaterThan(1e-3)
-    nav.dispose()
-    controls.dispose()
-  })
-
-  it('a middle CLICK (zero travel) leaves the camera pose unchanged (no perceptible orbit)', () => {
-    const { controls, camera, canvas } = makeControls()
-    const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
-    applyWorkbenchMiddleDragOverride(controls.mouseButtons, 'liencnc-default')
-
-    const beforePos = camera.position.clone()
-    const beforeTarget = controls.target.clone()
-    drag(canvas, 1, [{ x: 400, y: 300 }, { x: 400, y: 300 }])
-    // Unlike RIGHT (which the sketch override arms to null until a drag
-    // exceeds a pixel threshold, so a click never even reaches update()),
-    // MIDDLE latches ROTATE at pointerdown same as today's stock mapping --
-    // a zero-delta move still round-trips position through OrbitControls'
-    // spherical<->cartesian conversion, so this asserts NO PERCEPTIBLE
-    // movement (tight tolerance), not bit-exact equality (never a property
-    // of this button, before or after this override).
-    expect(camera.position.distanceTo(beforePos)).toBeLessThan(1e-9)
-    expect(controls.target.distanceTo(beforeTarget)).toBeLessThan(1e-9)
-    nav.dispose()
-    controls.dispose()
-  })
-
-  it('every OTHER preset\'s mouseButtons mapping is byte-unchanged by the override', () => {
-    const { controls, canvas } = makeControls()
-    const nav = createNavPresetController(controls, canvas)
-    for (const presetId of Object.keys(NAV_PRESETS) as NavPresetId[]) {
-      nav.apply(presetId, false, false)
-      const before = JSON.stringify(controls.mouseButtons)
-      applyWorkbenchMiddleDragOverride(controls.mouseButtons, presetId)
-      if (presetId === 'liencnc-default') {
-        expect(controls.mouseButtons.MIDDLE).toBe(THREE.MOUSE.ROTATE)
-      } else {
-        expect(JSON.stringify(controls.mouseButtons), presetId).toBe(before)
-      }
-    }
-    nav.dispose()
-    controls.dispose()
+    const b = workbenchNav('orbit-middle')
+    drag(b.canvas, 1, [{ x: 400, y: 300 }, { x: 480, y: 300 }], { ctrlKey: true })
+    expect(b.controls.target.length()).toBeGreaterThan(1e-3)
+    b.gate.dispose(); b.nav.dispose(); b.controls.dispose()
   })
 })
 
@@ -212,7 +189,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
     (view) => {
       const { controls, camera, canvas } = makeControls()
       const nav = createNavPresetController(controls, canvas)
-      nav.apply('liencnc-default', false, false)
+      nav.apply('left-orbit', false, false)
       const freeOrbit = installFreeOrbit(controls, camera, canvas)
 
       applyPresetCameraView(camera, controls, view)
@@ -264,7 +241,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
   it('WO UI-29 B6: a collinear pole-start camera.up is reseeded without a first-step basis flip', () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const freeOrbit = installFreeOrbit(controls, camera, canvas)
 
     applyPresetCameraView(camera, controls, 'top')
@@ -296,7 +273,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
     (view) => {
       const { controls, camera, canvas } = makeControls()
       const nav = createNavPresetController(controls, canvas)
-      nav.apply('liencnc-default', false, false)
+      nav.apply('left-orbit', false, false)
       const freeOrbit = installFreeOrbit(controls, camera, canvas)
 
       applyPresetCameraView(camera, controls, view)
@@ -330,7 +307,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
   it('WO UI-29-R1: a non-finite view direction refuses pointerdown before stock rotate can consume it', () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const freeOrbit = installFreeOrbit(controls, camera, canvas)
 
     const beforeQuaternion = camera.quaternion.clone()
@@ -353,7 +330,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
   it('WITHOUT installFreeOrbit, stock OrbitControls JAMS at the pole (documents the root cause)', () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
 
     // One big drag straight down -- far more than enough phi delta (2*PI*dy/600)
     // to run the polar angle (~1.075 rad from +Z here) past the pole and pin it
@@ -371,7 +348,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
   it('WITH installFreeOrbit, the SAME repeated past-pole drag keeps moving the camera -- no jam', () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const freeOrbit = installFreeOrbit(controls, camera, canvas)
 
     const positions: THREE.Vector3[] = [camera.position.clone()]
@@ -410,7 +387,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
   it('azimuth (pure horizontal drag) stays exactly as continuous as before -- no theta-flip regression', () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const freeOrbit = installFreeOrbit(controls, camera, canvas)
 
     const radius0 = camera.position.distanceTo(controls.target)
@@ -442,7 +419,7 @@ describe('WO UI-23 C2: free orbit -- continues through the pole (no jam, no NaN)
     // every frame.
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const freeOrbit = installFreeOrbit(controls, camera, canvas)
 
     const target = controls.target

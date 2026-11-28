@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Ported from FreeCAD's Adaptive2d (src/Mod/CAM/libarea/Adaptive.cpp and Path Adaptive Python), Copyright (c) 2018 Kresimir Tusek.
-// This file remains under LGPL-2.1-or-later; the LienCAM project as a whole is distributed under GPL-3.0-or-later (see /LICENSE).
+// This file remains under LGPL-2.1-or-later; the rest of LienCAM is Apache-2.0 (see /NOTICE).
 // Clipper wrapper for the adaptive-clearing engine (FreeCAD Adaptive2d port).
 //
 // The Tusek algorithm is built almost entirely out of polygon clipping: the tool
@@ -22,7 +22,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // @ts-expect-error - clipper2-wasm's default export is the untyped Emscripten factory.
 import Clipper2ZFactory from 'clipper2-wasm'
+import { memoizedOffset } from './offsetMemo'
 import wasmUrl from 'clipper2-wasm/dist/es/clipper2z.wasm?url'
+import { ensureClearedIndexReady } from '../../geometry/clipper/clearedIndex'
+// The engine ships as its own bundle (vite: adaptive2d-engine.js), so the cam3d geom2d it reaches
+// (repositionTime -> cam3d/rough/entryRegions offset) is the engine's own copy and must be
+// initialised here; the caller's ensureGeom2dReady() readies only the caller's copy.
+import { ensureGeom2dReady } from '../../../../cam3d/geom2d'
 
 export type Pt = { x: number; y: number }
 export type Loop = Pt[]
@@ -47,7 +53,8 @@ export function ensureEngineClipperReady(): Promise<void> {
   if (mod) return Promise.resolve()
   if (!initPromise) {
     const opts = isNode ? {} : { locateFile: (p: string) => (p.endsWith('.wasm') ? wasmUrl : p) }
-    initPromise = Clipper2ZFactory(opts).then((m: any) => { mod = m })
+    // WO-3339: the cleared-area index loads with Clipper, so every route that can plan has it
+    initPromise = Promise.all([Clipper2ZFactory(opts).then((m: any) => { mod = m }), ensureClearedIndexReady(), ensureGeom2dReady()]).then(() => undefined)
   }
   return initPromise as Promise<void>
 }
@@ -109,6 +116,18 @@ export function resetEngineMarshalStats(): void {
   marshalled.fromWasm = 0
 }
 
+// PathD.assign copies a stride-three typed buffer synchronously. MakePathD's
+// JS number array crosses embind once per coordinate; the planner sends the
+// same local crescent for every steering probe. Reuse staging storage, with
+// zero Z words, and retain the exact input doubles and translation arithmetic.
+let pathStaging = new Float64Array(0)
+function pathBuffer(vertices: number): Float64Array {
+  const size = vertices * 3
+  if (size > 1_000_000) return new Float64Array(size)
+  if (pathStaging.length < size) pathStaging = new Float64Array(Math.max(size, pathStaging.length * 2))
+  return pathStaging.subarray(0, size)
+}
+
 function toPathsD(loops: Loops): any {
   const m = requireMod()
   const paths = new m.PathsD()
@@ -116,10 +135,13 @@ function toPathsD(loops: Loops): any {
     for (const loop of loops) {
       if (loop.length === 0) continue
       marshalled.toWasm += loop.length
-      const flat: number[] = []
-      for (const p of loop) flat.push(p.x, p.y)
-      const pd = m.MakePathD(flat)
-      try { paths.push_back(pd) } finally { pd.delete() }
+      const flat = pathBuffer(loop.length)
+      for (let j = 0; j < loop.length; j++) {
+        flat[j * 3] = loop[j].x
+        flat[j * 3 + 1] = loop[j].y
+      }
+      const pd = new m.PathD()
+      try { pd.assign(flat); paths.push_back(pd) } finally { pd.delete() }
     }
   } catch (e) {
     paths.delete()
@@ -182,11 +204,11 @@ export function capsulePath(a: Pt, b: Pt, r: number, arcTol = 0.02): Loops {
 export function offsetOpenRound(path: Pt[], r: number, arcTol = 0.02): Loops {
   if (path.length < 2) return []
   const m = requireMod()
-  return withWasm(own => {
+  return memoizedOffset('open', [path], r, arcTol, () => withWasm(own => {
     const open = own(toPathsD([path]))
     const res = own(m.InflatePathsD(open, r, m.JoinType.Round, m.EndType.Round, 2.0, PREC, arcTol))
     return fromPathsD(res)
-  })
+  }))
 }
 
 // --- offsets -------------------------------------------------------------------
@@ -196,11 +218,11 @@ export function offsetOpenRound(path: Pt[], r: number, arcTol = 0.02): Loops {
 export function offsetClosed(loops: Loops, delta: number, arcTol = 0.02): Loops {
   if (loops.length === 0) return []
   const m = requireMod()
-  return withWasm(own => {
+  return memoizedOffset('closed', loops, delta, arcTol, () => withWasm(own => {
     const paths = own(toPathsD(loops))
     const res = own(m.InflatePathsD(paths, delta, m.JoinType.Round, m.EndType.Polygon, 2.0, PREC, arcTol))
     return fromPathsD(res)
-  })
+  }))
 }
 
 /** Closed-polygon offset returned as a nesting PolyTree (parent contours + hole
@@ -358,13 +380,13 @@ function toPathsDTranslated(loops: Loops, dx: number, dy: number): any {
     for (const loop of loops) {
       if (loop.length === 0) continue
       marshalled.toWasm += loop.length
-      const flat: number[] = new Array(loop.length * 2)
-      for (let j = 0, k = 0; j < loop.length; j++, k += 2) {
-        flat[k] = loop[j].x + dx
-        flat[k + 1] = loop[j].y + dy
+      const flat = pathBuffer(loop.length)
+      for (let j = 0; j < loop.length; j++) {
+        flat[j * 3] = loop[j].x + dx
+        flat[j * 3 + 1] = loop[j].y + dy
       }
-      const pd = m.MakePathD(flat)
-      try { paths.push_back(pd) } finally { pd.delete() }
+      const pd = new m.PathD()
+      try { pd.assign(flat); paths.push_back(pd) } finally { pd.delete() }
     }
   } catch (e) {
     paths.delete()

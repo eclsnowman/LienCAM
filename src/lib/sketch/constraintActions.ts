@@ -373,13 +373,13 @@ function curveEnds(e: SketchEntity): Array<{ site: EndSite; at: Vec2 }> {
   return []
 }
 
-/** Select a control spline and the line, arc or control spline it meets; the joint is the pair of ends closest together. The spline is
+/** Select a control spline and the curve (line, arc or control spline) it meets; the joint is the pair of ends closest together. The spline is
  *  operand `a`. The constraint carries the joint coincidence itself, so the
  *  ends need not touch yet -- the solve brings them together. */
 function planContinuity(
   ents: SketchEntity[], operandCount: number, kind: 'continuity_g1' | 'continuity_g2',
 ): ConstraintPlanResult {
-  const need = 'select a control spline and the line, arc or control spline it meets'
+  const need = 'select a control spline and the curve it meets'
   if (ents.length !== 2 || operandCount !== 2) return invalid(need)
   const splineIdx = isOpenControlSpline(ents[0]) ? 0 : isOpenControlSpline(ents[1]) ? 1 : -1
   if (splineIdx < 0) return invalid(need)

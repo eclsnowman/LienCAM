@@ -308,7 +308,7 @@ describe('WO-3202 unmount handoff: completed live evidence rides into the captur
 // ── Headless archive: one replay per archive, the correct owner ───────────
 
 function sketch(id: string, entities: SketchEntity[]): Sketch {
-  return { id, layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id, layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 const BODY = 'PLATE-HOLE-CUT'
 function plateWithHole(radius: number): Uint8Array {

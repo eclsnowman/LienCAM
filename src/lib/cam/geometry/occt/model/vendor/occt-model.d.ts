@@ -55,6 +55,15 @@ export declare class BRep_Tool {
   delete(): void;
 }
 
+export declare class NCollection_BaseMap {
+  NbBuckets(): Graphic3d_ZLayerId;
+  Extent(): Graphic3d_ZLayerId;
+  IsEmpty(): Standard_Boolean;
+  Statistics(S: Standard_OStream): void;
+  Allocator(): Handle_NCollection_BaseAllocator;
+  delete(): void;
+}
+
 export declare class TopTools_IndexedMapOfShape extends NCollection_BaseMap {
   cbegin(): any;
   cend(): any;
@@ -176,6 +185,31 @@ export declare class BRepTools {
   static CheckLocations(theS: TopoDS_Shape, theProblemShapes: TopTools_ListOfShape): void;
   delete(): void;
 }
+
+export declare class BRepTools_WireExplorer {
+  Init_1(W: TopoDS_Wire): void;
+  Init_2(W: TopoDS_Wire, F: TopoDS_Face): void;
+  Init_3(W: TopoDS_Wire, F: TopoDS_Face, UMin: Standard_Real, UMax: Standard_Real, VMin: Standard_Real, VMax: Standard_Real): void;
+  More(): Standard_Boolean;
+  Next(): void;
+  Current(): TopoDS_Edge;
+  Orientation(): TopAbs_Orientation;
+  CurrentVertex(): TopoDS_Vertex;
+  Clear(): void;
+  delete(): void;
+}
+
+  export declare class BRepTools_WireExplorer_1 extends BRepTools_WireExplorer {
+    constructor();
+  }
+
+  export declare class BRepTools_WireExplorer_2 extends BRepTools_WireExplorer {
+    constructor(W: TopoDS_Wire);
+  }
+
+  export declare class BRepTools_WireExplorer_3 extends BRepTools_WireExplorer {
+    constructor(W: TopoDS_Wire, F: TopoDS_Face);
+  }
 
 export declare class gp_Ax2 {
   SetAxis(A1: gp_Ax1): void;
@@ -1967,6 +2001,7 @@ declare namespace FS {
 
 export type OpenCascadeInstance = {FS: typeof FS} & {
   BRep_Tool: typeof BRep_Tool;
+  NCollection_BaseMap: typeof NCollection_BaseMap;
   TopTools_IndexedMapOfShape: typeof TopTools_IndexedMapOfShape;
   TopTools_IndexedMapOfShape_1: typeof TopTools_IndexedMapOfShape_1;
   TopTools_IndexedMapOfShape_2: typeof TopTools_IndexedMapOfShape_2;
@@ -1976,6 +2011,10 @@ export type OpenCascadeInstance = {FS: typeof FS} & {
   XSControl_Reader_2: typeof XSControl_Reader_2;
   XSControl_Reader_3: typeof XSControl_Reader_3;
   BRepTools: typeof BRepTools;
+  BRepTools_WireExplorer: typeof BRepTools_WireExplorer;
+  BRepTools_WireExplorer_1: typeof BRepTools_WireExplorer_1;
+  BRepTools_WireExplorer_2: typeof BRepTools_WireExplorer_2;
+  BRepTools_WireExplorer_3: typeof BRepTools_WireExplorer_3;
   gp_Ax2: typeof gp_Ax2;
   gp_Ax2_1: typeof gp_Ax2_1;
   gp_Ax2_2: typeof gp_Ax2_2;

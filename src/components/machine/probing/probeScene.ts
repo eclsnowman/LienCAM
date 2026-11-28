@@ -311,7 +311,8 @@ function faceName(axis: WorkProbeAxis, direction: WorkProbeDirection, inside: bo
   // Moving X+ meets the LEFT face of material (outside) or the RIGHT wall of a hole (inside).
   const plus = axis === 'X' ? (inside ? probeText('probeScene1') : probeText('probeScene2')) : (inside ? probeText('probeScene3') : probeText('probeScene4'))
   const minus = axis === 'X' ? (inside ? probeText('probeScene5') : probeText('probeScene6')) : (inside ? probeText('probeScene7') : probeText('probeScene8'))
-  return `${direction === '+' ? plus : minus} ${inside ? probeText('probeScene9') : probeText('probeScene10')}`
+  // One template, so a language that puts the side after the noun ("cara izquierda") can.
+  return probeText('faceNamed', { side: direction === '+' ? plus : minus, face: inside ? probeText('probeScene9') : probeText('probeScene10') })
 }
 
 function cornerName(x: WorkProbeDirection, y: WorkProbeDirection, inside: boolean): string {

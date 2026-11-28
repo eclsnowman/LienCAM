@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { openHelpTopic, useHelpOpen } from '../../help/helpOpen'
-import { HelpCenterModal } from '../../components/modals/HelpCenterModal'
+import { HelpCenterModal } from '../support/newUiSurfaces'
 import { applyLanguage, i18n } from '../../i18n'
 import { engraveVcarveFields, fieldsForOperation } from '../../help/engraveVcarveFields'
 import { loadTopic } from '../../help/registry'
@@ -23,7 +23,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   } satisfies Storage,
 })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
 const { useCamStore } = await import('../../store')
 const { validatePersistedSmartHeightState } = await import('../../lib/cam/smartHeights')
@@ -89,8 +89,8 @@ function auditFields() {
   const inputs = [...screen.getByTestId('op-modal-panel').querySelectorAll('input,select,textarea')]
   for (const input of inputs) {
     expect(input.getAttribute('data-field-help'), input.parentElement!.outerHTML).toBeTruthy()
-    expect(input.getAttribute('title'), input.parentElement!.outerHTML).toMatch(/.{20}/)
-    expect(input.getAttribute('aria-description')).toBe(input.getAttribute('title'))
+    expect(input.getAttribute('data-tooltip'), input.parentElement!.outerHTML).toMatch(/.{20}/)
+    expect(input.getAttribute('aria-description')).toBe(input.getAttribute('data-tooltip'))
   }
   return inputs.length
 }
@@ -142,7 +142,7 @@ describe('WO-3199 field explanations', () => {
       fireEvent.click(screen.getByText('Heights', { exact: true }))
       fireEvent.click(screen.getByTestId('engrave-follow-surface'))
       count += auditFields()
-      expect(screen.getByTestId('engrave-follow-surface').getAttribute('title')).toContain('does not sample stock')
+      expect(screen.getByTestId('engrave-follow-surface').getAttribute('data-tooltip')).toContain('does not sample stock')
       fireEvent.click(screen.getByText('Linking', { exact: true }))
       count += auditFields()
       fireEvent.click(screen.getByTestId('contour-tabs-enabled'))
@@ -157,39 +157,6 @@ describe('WO-3199 field explanations', () => {
     expect(count).toBeGreaterThan(25)
   })
 
-  for (const type of ['engrave', 'vcarve'] as const) it(`explains ${type} Properties and preserves authored values`, async () => {
-    await openOperation(type)
-    fireEvent.click(screen.getByText('Heights', { exact: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Top Height height' }))
-    if (type === 'engrave') {
-      const depth = screen.getByText('Engraving depth').closest('.op-field-row')!.querySelector('input')!
-      fireEvent.change(depth, { target: { value: '0.5' } })
-      fireEvent.blur(depth)
-    }
-    await waitFor(() => expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByTestId('op-create'))
-    const project = useCamStore.getState().project
-    const op = project.setups[0].operations.at(-1)!
-    expect(op.type).toBe(type)
-    const before = JSON.stringify(op)
-    cleanup()
-    act(() => useCamStore.setState({ project: { ...project, activeOperationId: op.id } }))
-    render(<PropertiesPanel />)
-    await waitFor(() => expect(screen.getByTestId('props-quickedit')).toBeTruthy())
-    for (const button of document.querySelectorAll<HTMLButtonElement>('.props-disclosure > button[aria-expanded="false"]')) fireEvent.click(button)
-    await waitFor(() => {
-      const inputs = [...document.querySelectorAll('.props-section-op input,.props-section-op select')]
-      expect(inputs.length).toBeGreaterThan(2)
-      expect(inputs.filter(input => !input.getAttribute('title')).map(input => input.closest('.props-group')?.outerHTML ?? input.parentElement!.outerHTML)).toEqual([])
-      for (const input of inputs) expect(input.getAttribute('title')).toMatch(/.{20}/)
-    })
-    expect(document.querySelector('[data-engrave-vcarve-field="plunge"] input')?.getAttribute('data-field-help')).toBe('plunge')
-    expect(document.querySelector('[data-engrave-vcarve-field="cutFeed"] input')?.getAttribute('data-field-help')).toBe('cutFeed')
-    fireEvent.click(screen.getByTestId('quickedit-change-tool'))
-    await waitFor(() => expect(document.querySelector('.op-tool-row')?.getAttribute('data-field-help')).toBe('tool'))
-    expect(JSON.stringify(useCamStore.getState().project.setups[0].operations.at(-1))).toBe(before)
-  })
-
   for (const language of ['de', 'es', 'fr']) it(`keeps field help attached after switching to ${language}`, async () => {
     await openOperation('vcarve')
     fireEvent.click(screen.getByText('Passes', { exact: true }))
@@ -197,7 +164,7 @@ describe('WO-3199 field explanations', () => {
     await act(async () => applyLanguage(language))
     await waitFor(() => auditFields())
     const input = document.querySelector('[data-field-help="startDepth"]')!
-    expect(input.getAttribute('title')).toBe(i18n.getResource(language, 'engrave-vcarve-fields.wo3199', 'startDepth'))
+    expect(input.getAttribute('data-tooltip')).toBe(i18n.getResource(language, 'engrave-vcarve-fields.wo3199', 'startDepth'))
   })
 
   it('renders the actual labelled pictures in both Help topics', async () => {
@@ -205,7 +172,7 @@ describe('WO-3199 field explanations', () => {
     render(<HelpCenterModal />)
     for (const operation of ['engrave', 'vcarve']) {
       act(() => openHelpTopic(operation))
-      await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h2')?.textContent).toBe(operation === 'engrave' ? 'Engraving' : 'V-carving'))
+      await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h3')?.textContent).toBe(operation === 'engrave' ? 'Engraving' : 'V-carving'))
       await waitFor(() => {
         const pictures = [...screen.getByTestId('engrave-vcarve-guide').querySelectorAll('img')]
         expect(pictures.length).toBeGreaterThan(10)

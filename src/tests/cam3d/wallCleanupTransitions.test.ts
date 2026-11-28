@@ -25,11 +25,16 @@ describe('Adaptive 3D retained-wall transitions', () => {
     const finish = plan.moves.filter((move) => move.role === 'finish');
 
     expect(plan.contourCount).toBe(1);
-    expect(finish).toHaveLength(5);
-    // WO-1896: conventional keeps the exterior wall's material on the left -> CCW.
-    expect(finish.map(({ x, y }) => [x, y])).toEqual([
-      [5, 5], [15, 5], [15, 15], [5, 15], [5, 5],
-    ]);
+    // SEAM=edge adds collinear midpoints; judge the same rectangular wall and its CCW direction.
+    expect(finish.length).toBeGreaterThanOrEqual(5);
+    let twiceArea = 0;
+    for (let i = 0; i < finish.length; i++) {
+      const p = finish[i], q = finish[(i + 1) % finish.length];
+      expect(p.x >= 5 && p.x <= 15 && p.y >= 5 && p.y <= 15).toBe(true);
+      expect(Math.min(Math.abs(p.x - 5), Math.abs(p.x - 15), Math.abs(p.y - 5), Math.abs(p.y - 15))).toBeLessThan(1e-9);
+      twiceArea += p.x * q.y - q.x * p.y;
+    }
+    expect(twiceArea / 2).toBeCloseTo(100, 9);
   });
 
   it('keeps the selected physical cut direction across exterior and interior cleanup', () => {

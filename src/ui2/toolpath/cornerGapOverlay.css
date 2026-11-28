@@ -1,0 +1,13 @@
+/* WO-3378: the corner and gap readout over the view, and its marks. The readout sits at the view's
+   top left, its numbers beside their own words; each mark's number sits beside its mark. */
+.ui2-cornergap-marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 2; }
+.ui2-cornergap-marks circle { fill: none; stroke: var(--warn, var(--acc)); stroke-width: 2; }
+.ui2-cornergap-marks line { stroke: var(--warn, var(--acc)); stroke-width: 2; stroke-dasharray: 4 3; }
+.ui2-cornergap-tag {
+  left: var(--ui2-cornergap-left); top: var(--ui2-cornergap-top);
+  position: absolute; z-index: 3; padding: 0 var(--sp1); border-radius: var(--r-sm); background: var(--panel); color: var(--tx);
+  font: var(--f-sec)/1.4 var(--sans); white-space: nowrap; pointer-events: none;
+}
+
+/* Hidden wrappers still have measurable boxes. Child handle placement writes visibility inline. */
+[data-density-hidden="true"], [data-density-hidden="true"] * { visibility: hidden !important; }

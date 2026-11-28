@@ -2,7 +2,6 @@ import { catalogChildren } from './catalogText'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import type { MachineConfig } from '../../../types'
 
 // WO-1690 - THE MACHINE, DRAWN. v2/SLICES.md T7: "the machine is drawn on the
 // right with the home corner marked and redraws as values change." A top-down
@@ -19,7 +18,7 @@ const DRAWING_MIN = 40
 export type HomeDirection = 'positive' | 'negative' | null
 
 export function MachineDrawing({ travel, xHome, yHome }: {
-  travel: MachineConfig['travel']
+  travel: { x: number; y: number; z: number }
   xHome: HomeDirection
   yHome: HomeDirection
 }) {

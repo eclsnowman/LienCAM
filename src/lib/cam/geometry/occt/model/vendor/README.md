@@ -20,30 +20,54 @@ build author's draft `sanity.node.mjs`, now removed).
 bash build.sh
 ```
 
-Needs docker (WSL Ubuntu-24.04 on the dev box, or any Linux host). Docker is
-only needed to REGENERATE the artifacts (pinned image
-`donalffons/opencascade.js:2.0.0-beta.b5ff984`, OCCT 7.6.2, emscripten
-3.1.14); consumers just use the committed `occt-model.{js,wasm,d.ts}`.
+Needs Docker on ARM64 or x86-64. Consumers use the committed
+`occt-model.{js,wasm,d.ts}`; Docker is only needed to regenerate them.
 
-WO-3047: the image ships its OCCT objects precompiled with `-Os` and
-emscripten's JS-emulated exceptions (`-fexceptions`). With that emulation
-every C++ call that can throw leaves wasm for a JS `invoke_*` trampoline and
-comes back; a CPU profile of a STEP read spent ~44% of its time there.
-`build-inside.py` recompiles the same OCCT sources and the bound classes with
-native wasm exceptions (`-fwasm-exceptions`) and `-O3`, then links with the
-image's own `buildFromYaml.py`. Same OCCT commit and source files, so the model
-is byte-identical (src/tests/import/occtModelReaderSpeed.wo3047.test.ts); the
-STEP read + heal is ~4-5x faster (src/tests/evidence/WO-3047/). The image's
-OCCT is built without `OCC_CONVERT_SIGNALS`, so it never calls `setjmp` and
-native exceptions need no `SUPPORT_LONGJMP`. Objects are cached in
-`OCCT_MODEL_CACHE`: the first build compiles ~5,400 files (about an hour on 4
-cores), later builds only relink (~17 min). buildFromYaml.py writes the d.ts in
-filesystem order; the committed d.ts keeps its old order with new classes
-inserted, so its diff stays readable (same lines, `sort | diff` is empty).
+`Dockerfile` takes the OCCT 7.6.2 sources and generated bindings from the
+pinned `donalffons/opencascade.js:2.0.0-beta.b5ff984` image as data, then uses
+native Emscripten 5.0.3 to compile and link. Both images are pinned by digest.
+The old image's Emscripten 3.1.14 executables are x86-only. No emulated
+executables or old bitcode are linked into this build.
+
+`build-inside.py` preserves WO-3047's native wasm exceptions and `-O3`,
+recompiling exactly the image's 5,387 OCCT sources and the bindings named in
+`occt-model.yml`. The image builds without `OCC_CONVERT_SIGNALS`, so native
+exceptions need no `SUPPORT_LONGJMP`. Empty custom binding code is skipped;
+the existing generated class declarations are retained. The shared reference
+helper is re-emitted from `generateBindings.py` after applying
+`patches/opencascade-js-embind-reference-policy.patch` (explicit pointer policy
+required by Emscripten 5). Embind is included before OCCT's include-all
+preamble to avoid its leaked `CONSTRUCTOR` macro. No clang regeneration of the
+class declarations is needed. The committed declaration order is retained;
+all declarations still come from the image's generated JSON metadata.
+`STACK_SIZE=5242880` explicitly preserves Emscripten 3.1.14's 5 MiB default.
+The modern 64 KiB default corrupts the heap during STEP import; the retained
+reader regression catches that failure. `OCCT_MODEL_JOBS` defaults to 8.
+`OCCT_MODEL_CACHE` defaults to
+`.test-scratch/occt-model-emsdk-5.0.3` under this checkout. Keep caches separate
+when changing compiler flags or toolchain versions.
+
+The old `USE_ES6_IMPORT_META=0` flag is no longer needed. Emscripten 5.0.3's
+ES-module bootstrap uses `import.meta.url` for its script URL and detects a
+module worker through `globalThis.WorkerGlobalScope`, without depending on
+`document.currentScript` or `importScripts`. The production loader supplies
+`locateFile` with `new URL("./vendor/occt-model.wasm", import.meta.url)`, so Vite
+rewrites the wasm URL to its emitted asset independently of the generated
+script directory. The production-app Tray and fix_block_pocket imports verify
+this worker route; see the committed captures and accepted JOB RESULT linked
+in the [P5-1 summary](../../../../../../../.planning/P5-1.md).
+
+P5-1 adds `NCollection_BaseMap` and `BRepTools_WireExplorer`. Production
+indexing uses `TopExp.MapShapes_1` plus `FindKey(i)`; planar boundaries use
+`BRepTools_WireExplorer_3(wire, face)`, reversing samples for a reversed edge.
+Endpoint matching remains appropriate for picked edges and section results,
+which do not carry connected wire topology.
 
 ## Artifact size
 
-- `occt-model.wasm` (WO-3047 build): 15916308 bytes raw / about 4.83 MB gzip.
+- `occt-model.wasm` (P5-1): 15260198 bytes raw / 4797441 gzip.
+  SHA-256: `2c7a88a2e7285c99312eb87241495d4bbc028e8053fa366e2859636d7ae61c89`.
+- Previous WO-3047 build: 15916308 bytes raw / about 4.83 MB gzip.
   Before WO-3047 (`-Os`, JS exceptions): 11593758 raw / 3880699 gzip.
 - This exceeds the 10 MiB soft tripwire in docs/brep/PLAN.md Stage 0 and
   is ACCEPTED: the module lazy-loads only on STEP import, in a dedicated
@@ -58,17 +82,14 @@ inserted, so its diff stays readable (same lines, `sort | diff` is empty).
 These were hit while writing the smoke test. They will save the Stage 1
 implementer real time.
 
-1. TopTools_IndexedMapOfShape is UNUSABLE in this build. The class is in
-   the d.ts, but its base `NCollection_BaseMap` was not bound in
-   occt-model.yml, so `new oc.TopTools_IndexedMapOfShape_1()` throws
-   `UnboundTypeError: ... unbound types: 19NCollection_BaseMap` at
-   runtime. Workaround (used by the smoke test): TopExp_Explorer +
-   `IsSame()` dedup in first-encounter order — that is the same DFS
-   order TopExp::MapShapes uses internally, and GATE B proves it is
-   deterministic across reads. On the next rebuild add
-   `- symbol: NCollection_BaseMap` to the yml; then MapShapes_1 +
-   FindKey(i) becomes available. (Note: the map exposes `Size()`, not
-   `Extent()`.)
+1. `TopTools_IndexedMapOfShape` is usable: `NCollection_BaseMap` is bound.
+   Construct `TopTools_IndexedMapOfShape_1()`, call `TopExp.MapShapes_1(shape,
+   type, map)`, then `Size()` and 1-based `FindKey(i)`. Returned shape wrappers
+   survive map deletion and must each be deleted. Map order matches the former
+   DFS/IsSame indexing, preserving saved face/edge indices (ADR 0018 D3).
+   `BRepTools_WireExplorer_3(wire, face)` visits connected, oriented edges;
+   `Current()` returns an owned edge wrapper, and `Orientation()` determines
+   whether geometric curve samples must be reversed.
 
 2. No C++ default arguments anywhere (ocjs limitation). Every
    `Message_ProgressRange` parameter must be passed explicitly:
@@ -113,10 +134,10 @@ implementer real time.
    then `reader.ReadFile("/part.step")`. There is no
    read-from-ArrayBuffer path bound.
 
-8. Node/ESM quirks: `occt-model.js` is an ES6 module (EXPORT_ES6) whose
-   emscripten Node branch still references the CJS globals `require`,
-   `__dirname`, `__filename` — shim them onto `globalThis` before
-   `loadOcctModel()` in Node (see the smoke test header). The repo's
+8. Node/ESM quirks: `occt-model.js` is an ES6 module (EXPORT_ES6). The modern
+   Node bootstrap creates its own `require` with `createRequire(import.meta.url)`
+   and derives its directory from that URL; it no longer needs CJS globals
+   shimmed onto `globalThis`. The repo's
    `package.json` is `"type": "commonjs"`, so plain `node` cannot import
    the `.js` directly by path; vitest's transform handles it.
 

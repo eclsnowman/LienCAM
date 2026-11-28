@@ -4,7 +4,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -12,14 +12,27 @@ export const RELEASE_VERSION = '0.36.0-alpha.1'
 const LEGAL = ['LICENSE', 'THIRD_PARTY_LICENSES.md', 'NOTICE-GEO9.md', 'patches']
 
 export function assertExportIsolation(root) {
-  for (const name of ['.git', 'queue', '.planning', 'src/tests/evidence', 'node_modules']) {
+  for (const name of ['.git', 'queue', '.planning', 'node_modules']) {
     if (existsSync(join(root, name))) throw new Error(`Export contains forbidden path: ${name}`)
   }
+  // Use the exported source's manifest, including its ordered exclusions.
+  // Broad source/directory includes never grant private evidence access.
+  const manifestPath = join(root, 'tools/release/manifest.json')
+  const selection = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')).selection : []
+  const allowedEvidence = selection.filter((entry, index) => entry.action === 'include'
+    && /^src\/tests\/(evidence|fixtures)\//.test(entry.path) && !entry.path.endsWith('/') && !entry.destination
+    && !selection.slice(index + 1).some(later => later.action === 'exclude'
+      && (entry.path === later.path.replace(/\/$/, '') || entry.path.startsWith(later.path.replace(/\/$/, '') + '/'))))
+    .map(entry => entry.path)
   const visit = directory => {
     for (const name of readdirSync(directory)) {
       const file = join(directory, name)
       const stat = lstatSync(file)
       if (stat.isSymbolicLink()) throw new Error(`Export contains a link: ${file}`)
+      const path = relative(root, file).replaceAll('\\', '/')
+      if (/^src\/tests\/(evidence|fixtures)(\/|$)/.test(path)
+        && !(stat.isDirectory() ? allowedEvidence.some(allowed => allowed.startsWith(path + '/')) : allowedEvidence.includes(path)))
+        throw new Error(`Export contains forbidden path: ${path}`)
       if (stat.isDirectory()) visit(file)
     }
   }
@@ -124,7 +137,10 @@ export function releaseBuildEnv(commit) {
 }
 
 // The desktop app offers its examples through Help walkthroughs ("Open this
-// example"); each ships as dist/help/<topic>/<name>.camproject.
+// example"); each ships as dist/help/<topic>/<name>.camproject beside its
+// <name>.mp4/.webm, the way HelpTopicPage's Walkthrough finds it. A project with
+// no video beside it (setup-wcs's side-hole example since P7-23) is a Home
+// example: its topic page has no "Open this example" to press.
 export function shippedExamples(root) {
   const help = join(root, 'dist/help')
   const examples = []
@@ -132,7 +148,9 @@ export function shippedExamples(root) {
     for (const topic of readdirSync(help).sort()) {
       if (!statSync(join(help, topic)).isDirectory()) continue
       for (const file of readdirSync(join(help, topic)).sort()) {
-        if (file.endsWith('.camproject')) examples.push({ topic, file, search: file.replace(/\.camproject$/, '').replace(/-/g, ' ') })
+        const name = file.replace(/\.camproject$/, '')
+        const video = ['.mp4', '.webm'].some(ext => existsSync(join(help, topic, name + ext)))
+        if (file.endsWith('.camproject') && video) examples.push({ topic, file, search: file.replace(/\.camproject$/, '').replace(/-/g, ' ') })
       }
     }
   }
@@ -172,6 +190,7 @@ export async function smokePackagedApp({ appPath, outDir, version, commit, examp
   // implementation to keep this packaging check within its declared slice.
   const { Journey, assert } = await import(pathToFileURL(join(harnessRoot, 'e2e/lib/harness.mjs')).href)
   const { firstLaunch } = await import(pathToFileURL(join(harnessRoot, 'e2e/steps/setup-steps.mjs')).href)
+  const { readAbout, closeAbout } = await import(pathToFileURL(join(harnessRoot, 'e2e/lib/app.mjs')).href)
   const journey = new Journey({ appPath, outDir, shots: true, offline: true })
   let aboutText = ''
   let aboutCommit = ''
@@ -184,16 +203,15 @@ export async function smokePackagedApp({ appPath, outDir, version, commit, examp
     if (journey.steps[0].status !== 'PASS') throw new Error(journey.steps[0].reason)
     await journey.step(2, 'packaged About version and build commit', async () => {
       const page = journey.page
-      await page.getByTestId('toolbar-help').click()
-      // WO-2831 put an About button in the header too; this is Help's.
-      await page.getByTestId('help-center').getByRole('button', { name: 'About LienCAM', exact: true }).click()
-      aboutText = await page.getByTestId('about-modal').locator('.about-version').innerText()
+      // B3: the New UI's Help menu opens its About window (src/ui2/about/AboutWindow.tsx).
+      const about = await readAbout(page)
+      aboutText = about.version
       assert(aboutText === `Version ${version}`, `About reads ${aboutText}; expected Version ${version}`)
-      aboutCommit = await page.getByTestId('about-modal').locator('.about-build dd').first().innerText() // "Build commit"
+      aboutCommit = about.commit
       journey.log(`ABOUT ${aboutText} commit ${aboutCommit}`)
       await journey.shot('about-version')
       assert(aboutCommit === commit, `About commit reads ${aboutCommit}; expected ${commit}`)
-      await page.getByRole('button', { name: 'Close About LienCAM' }).click()
+      await closeAbout(page)
     })
     // Each example on its own empty profile, so a body count is never the
     // previous example's; the open goes through Help's "Open this example".
@@ -205,16 +223,18 @@ export async function smokePackagedApp({ appPath, outDir, version, commit, examp
         await journey.launch(join(outDir, `profile-${example.topic}`))
         await firstLaunch(journey)
         const page = journey.page
-        await page.getByTestId('toolbar-help').click()
-        await page.getByTestId('help-search').fill(example.search)
+        // B3: New UI Help center; the topic page's "Open this example" opens it in Design.
+        await page.getByTestId('ui2-help-menu').click()
+        await page.getByTestId('ui2-help-center').click()
+        await page.getByTestId('help-search').locator('input').fill(example.search)
         await page.getByTestId(`help-topic-${example.topic}`).click()
         await page.getByTestId('help-open-example').first().click()
         await page.getByTestId('help-center').waitFor({ state: 'detached', timeout: 30_000 })
-        await page.getByTestId('solids-workbench-root').waitFor({ timeout: 60_000 })
-        const count = page.getByTestId('workbench-status-bodies')
-        const result = await waitForBodies(async () => Number.parseInt(await count.innerText().catch(() => '0'), 10) || 0)
+        const bodies = page.getByTestId('model-section-bodies')
+        await bodies.waitFor({ timeout: 60_000 })
+        const result = await waitForBodies(() => bodies.locator('[role=treeitem][data-testid^="model-body-"]').count())
         await page.waitForTimeout(1_000) // let the viewport paint the body before the capture
-        const status = (await count.locator('..').innerText()).replace(/\s+/g, ' ')
+        const status = (await page.getByTestId('model-group-bodies').innerText()).replace(/\s+/g, ' ')
         journey.log(`EXAMPLE ${example.topic}/${example.file}: ${result.bodies} bodies after ${result.ms} ms; status ${status}`)
         opened.push({ ...example, ...result, status })
       })
@@ -254,10 +274,11 @@ export async function buildFromExport({ source = 'HEAD', version = RELEASE_VERSI
     const npm = process.env.npm_execpath ?? join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')
     const isolation = prepareExportBuildIsolation(tree, npm)
     run(tree, out, 'npm-ci', [npm, 'ci', '--no-audit', '--no-fund'], isolation.env)
+    // Lint first (11-26 dry run): a lint red after the 14-minute build cost ~55 minutes before it showed.
+    run(tree, out, 'lint', [npm, 'run', 'lint'], isolation.env)
     record.buildCommit = buildCommitLabel(exported.commit)
     run(tree, out, 'build', [npm, 'run', 'build', '--', '--config', isolation.viteConfig],
       { ...isolation.env, ...releaseBuildEnv(exported.commit) })
-    run(tree, out, 'lint', [npm, 'run', 'lint'], isolation.env)
     record.examples = shippedExamples(tree)
     run(tree, out, 'package', [join(tree, 'node_modules/electron-builder/cli.js'), '--win', 'nsis', 'portable', '--x64', '-c.forceCodeSigning=false'], isolation.env)
     const resources = join(tree, 'release/win-unpacked/resources')

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 // Reopen through the built application's Open button, never a second store or
 // an engine-only payload. The builder captures Post and live Cut Stock evidence.
@@ -10,7 +11,7 @@ import type { Project } from '../../types'
 
 const root = path.resolve(__dirname, '../../..')
 const part = path.join(root, 'examples/01-fixture-plate')
-const evidence = path.join(root, 'src/tests/evidence/WO-2515')
+const evidence = path.join(root, 'src/tests/fixtures/WO-2515')
 const projectFile = process.env.WO2440_PROJECT ?? path.join(part, 'fixture-plate.camproject')
 // A test run never rewrites tracked evidence (a dirty tree stops the gate); the
 // committed test-reopen/ folder is the worker's recorded run.
@@ -24,15 +25,13 @@ beforeAll(() => {
       const file = ${JSON.stringify(projectFile)};
       const id = JSON.parse((await import('node:fs')).readFileSync(file, 'utf8')).id;
       await driver.step('Open fixture plate through production Open', async page => {
-        // WO-3059: since WO-2725 Open shows the "Open a project" window first;
-        // the shared helper presses its Browse... like the operator does.
         await openProjectFile(page, file);
       }, state => state.project.id === id, { timeoutMs: 120000 });
       // Autosave intentionally omits move arrays. Save exposes the real loaded
       // runtime results without recomputing them or importing another store.
       const target = driver.output('reopened.camproject');
       const download = driver.page.waitForEvent('download');
-      await driver.page.getByRole('button', { name: 'Save project', exact: true }).click();
+      await driver.page.getByTestId('ui2-save').click();
       await (await download).saveAs(target);
       console.log('__REOPEN__' + JSON.stringify(JSON.parse((await import('node:fs')).readFileSync(target, 'utf8'))));
     });`
@@ -86,7 +85,7 @@ describe('WO-2440 fixture plate workholding', () => {
 
   it('posts the same operation order and breakthrough in each production dialect', () => {
     for (const file of ['fixture-plate.nc', 'uccnc.nc', 'grbl.nc', 'grblhal.nc', 'generic.nc']) {
-      const nc = readFileSync(path.join(part, file), 'utf8')
+      const nc = readFileSync(fixturePath(path.join(part, file)), 'utf8')
       const starts = reopened.setups[0].operations.map(op => nc.indexOf(op.name))
       expect(starts.every(index => index >= 0), file).toBe(true)
       expect(starts, file).toEqual([...starts].sort((a, b) => a - b))
@@ -101,14 +100,14 @@ describe('WO-2440 fixture plate workholding', () => {
   })
 
   it('downloads a job sheet with the holding method and complete instructions', () => {
-    const sheet = readFileSync(path.join(part, 'fixture-plate.setup.txt'), 'utf8')
+    const sheet = readFileSync(fixturePath(path.join(part, 'fixture-plate.setup.txt')), 'utf8')
     expect(sheet).toContain('Method: Tape and glue')
     expect(sheet).toContain(reopened.setups[0].notes!)
-    expect(readFileSync(path.join(part, 'fixture-plate.setup.pdf')).subarray(0, 5).toString()).toBe('%PDF-')
+    expect(readFileSync(fixturePath(path.join(part, 'fixture-plate.setup.pdf'))).subarray(0, 5).toString()).toBe('%PDF-')
   })
 
   it('finishes real Cut Stock with no solid exterior lip in the bottom 0.5 mm', () => {
-    const simulation = JSON.parse(readFileSync(path.join(evidence, 'simulation.json'), 'utf8'))
+    const simulation = JSON.parse(readFileSync(fixturePath(path.join(evidence, 'simulation.json')), 'utf8'))
     expect(Math.abs(Number(simulation.progress) - Number(simulation.end))).toBeLessThanOrEqual(1)
     expect(simulation.removedVolumeMm3).toBeGreaterThan(0)
     expect(simulation.bottomExteriorSamples).toBeGreaterThan(0)

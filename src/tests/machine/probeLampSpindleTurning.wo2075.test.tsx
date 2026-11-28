@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-2075: the PROBE lamp (`ProbeLamp.tsx`, one component on the Control
@@ -16,6 +17,9 @@
 import React from 'react'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const memory = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -91,37 +95,35 @@ beforeEach(() => {
 
 afterEach(() => cleanup())
 
-type Lit = 'on' | 'off' | 'unavailable'
+type Lit = 'on' | 'probing' | 'off' | 'unavailable'
 
 function classOf(testId: string): Lit {
-  const el = screen.getByTestId(testId)
+  const el = (testId.startsWith('control-') ? controlDetail(testId) : screen.getByTestId(testId))
   if (el.classList.contains('probe-lamp-on')) return 'on'
+  if (el.classList.contains('probe-lamp-probing')) return 'probing'
   if (el.classList.contains('probe-lamp-unavailable')) return 'unavailable'
   expect(el.classList.contains('probe-lamp-off')).toBe(true)
   return 'off'
 }
 
 function tooltipOf(testId: string): string | null {
-  return screen.getByTestId(testId).getAttribute('data-tooltip')
+  return (testId.startsWith('control-') ? controlDetail(testId) : screen.getByTestId(testId)).getAttribute('data-tooltip')
 }
 
 const SURFACES: Array<{
   name: string
   render: () => void
   probeTestId: string
-  probingTestId: string
 }> = [
   {
     name: 'Control screen',
     render: () => render(React.createElement(ControlPage)),
     probeTestId: 'control-lamp-probe',
-    probingTestId: 'control-lamp-probing',
   },
   {
     name: 'Tools/Probe panel',
     render: () => render(React.createElement(ToolsProbePanel)),
     probeTestId: 'tools-probe-lamp-probe',
-    probingTestId: 'tools-probe-lamp-probing',
   },
 ]
 
@@ -199,20 +201,16 @@ describe('WO-2075 PROBE lamp is not read while the spindle turns', () => {
         expect(tooltipOf(surface.probeTestId)).toBe('PROBE: the probe input is triggered (a touch)')
       })
 
-      it('PROBING is unaffected: it keeps reading probeCycle while the spindle turns', () => {
-        setSignals(false, 24000, true)
+      it('a probe cycle still shows probing (yellow) while the spindle turns; the pin is not read', () => {
+        // Owner 2026-11-18: the one PROBE chip carries the cycle as its yellow state.
+        setSignals(true, 24000, true)
         surface.render()
-        expect(classOf(surface.probingTestId)).toBe('on')
-        expect(tooltipOf(surface.probingTestId)).toBe('PROBING: a probe cycle is in process')
-        // PROBE still greys out on the same frame.
+        expect(classOf(surface.probeTestId)).toBe('probing')
+        expect(tooltipOf(surface.probeTestId)).toBe('PROBING: a probe cycle is in process')
+
+        setSignals(true, 24000, false)
         expect(classOf(surface.probeTestId)).toBe('unavailable')
-
-        setSignals(false, 24000, false)
-        expect(classOf(surface.probingTestId)).toBe('off')
-
-        setSignals(false, 24000, null)
-        expect(classOf(surface.probingTestId)).toBe('unavailable')
-        expect(tooltipOf(surface.probingTestId)).toBe('PROBING: not reported by this controller')
+        expect(tooltipOf(surface.probeTestId)).toBe('PROBE: not read while the spindle turns')
       })
     })
   }

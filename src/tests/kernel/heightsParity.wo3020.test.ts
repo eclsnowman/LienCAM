@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3020 (alpha.3 A3-11): the kernel heights service at parity with today's
 // version-2 resolver.
 //
@@ -297,7 +298,7 @@ function kernelThreeD(run: MeshRun) {
 // ─── today's private 2.5D ladders, compiled from their own source ────────────
 
 function privateFunction<F>(file: string, name: string): { fn: F; text: string } {
-  const source = readFileSync(resolvePath(file), 'utf8')
+  const source = readFileSync(fixturePath(resolvePath(file)), 'utf8')
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   let text: string | undefined
   sf.forEachChild(node => {
@@ -367,7 +368,7 @@ describe('WO-3020 kernel heights at parity with today\'s resolver', () => {
     }
     // WO3020_EVIDENCE=1 writes the table this order's evidence records.
     if (process.env.WO3020_EVIDENCE === '1') {
-      writeFileSync(resolvePath('src/tests/evidence/WO-3020/parity.json'), JSON.stringify({
+      writeFileSync(resolvePath('.test-scratch/src/tests/evidence/WO-3020/parity.json'), JSON.stringify({
         order: 'WO-3020', command: 'WO3020_EVIDENCE=1 npx vitest run src/tests/kernel/heightsParity.wo3020.test.ts',
         runs: runIndex.map(run => ({ label: run.label, status: run.status, resolutions: run.to - run.from })),
         recordedCalls: recorded.length, rows,

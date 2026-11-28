@@ -91,7 +91,7 @@ const PASSES = { stepdown: 2, stepover: 1, finishPasses: 1, stockToLeave: 0.5 }
 const LINKING = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 10,
   leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function seedToolAndSetup(): void {

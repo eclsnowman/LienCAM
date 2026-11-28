@@ -200,7 +200,7 @@ describe('wallFinish: dedicated true-wall finishing contour', () => {
     const SLACK = 0.25 // same facet slack as (a): distance-to-wall, never exact coords
 
     const tool = {
-      id: 't1', name: 'EM4', type: 'flat', diameter: TOOL_DIA, fluteLength: 20,
+      id: 't1', name: 'EM4', type: 'flat_end_mill', diameter: TOOL_DIA, fluteLength: 20,
       shankDiameter: 4, overallLength: 50, numberOfFlutes: 3, material: 'carbide',
       coating: 'none', notes: '',
       feedsAndSpeeds: { default: { feedRate: 1200, plungeRate: 400, rampFeedrate: 600, rpm: 10000 } },
@@ -209,7 +209,7 @@ describe('wallFinish: dedicated true-wall finishing contour', () => {
     const payload = (toNet?: boolean): ACWorkerPayload => ({
       opId: 'op1', setupId: 's1',
       params: {
-        geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+        geometryId: 'g1', loopIds: [],
         stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3,
         completionTolerance: 1, helixDiameter: 90, tolerance: 0.05,
         wallFinish: true,
@@ -223,7 +223,7 @@ describe('wallFinish: dedicated true-wall finishing contour', () => {
       passes: { stepdown: 3, stepover: 1.6, stockToLeave: STOCK, finishPasses: 0, springPasses: 0 },
       linking: {
         entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 1,
-        leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+        leadOutRadius: 1,
       },
       tool,
       loops: [{ id: 'L0', closed: true, type: 'boundary', points: square }],
@@ -280,7 +280,7 @@ describe('wallFinish: dedicated true-wall finishing contour', () => {
     const STEPDOWN = 2  // -> levels at -2, -4, -6; the lap belongs to -6 alone
 
     const tool = {
-      id: 't1', name: 'EM4', type: 'flat', diameter: TOOL_DIA, fluteLength: 20,
+      id: 't1', name: 'EM4', type: 'flat_end_mill', diameter: TOOL_DIA, fluteLength: 20,
       shankDiameter: 4, overallLength: 50, numberOfFlutes: 3, material: 'carbide',
       coating: 'none', notes: '',
       feedsAndSpeeds: { default: { feedRate: 1200, plungeRate: 400, rampFeedrate: 600, rpm: 10000 } },
@@ -289,7 +289,7 @@ describe('wallFinish: dedicated true-wall finishing contour', () => {
     const payload = (mode: 'final' | 'each_stepdown' | 'final_to_size'): ACWorkerPayload => ({
       opId: 'op1', setupId: 's1',
       params: {
-        geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+        geometryId: 'g1', loopIds: [],
         stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3,
         completionTolerance: 1, helixDiameter: 90, tolerance: 0.05,
         wallFinish: true, wallFinishMode: mode,
@@ -301,7 +301,7 @@ describe('wallFinish: dedicated true-wall finishing contour', () => {
       passes: { stepdown: STEPDOWN, stepover: 1.6, stockToLeave: STOCK, finishPasses: 0, springPasses: 0 },
       linking: {
         entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-        leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+        leadOutRadius: 0,
       },
       tool,
       loops: [{ id: 'L0', closed: true, type: 'boundary', points: square }],

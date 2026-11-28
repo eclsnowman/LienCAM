@@ -87,7 +87,9 @@ describe('WO-2841 Edit macros and the real panel', () => {
 
   it('lists legacy wiring parks, keeps native position macros single and isolates machines', () => {
     const machine = useCamStore.getState().project.machine
-    useCamStore.getState().setProjectMachine({ ...machine, referencePositions: {} })
+    // Owner 11-24: an explicit empty record owns No parks; this control has
+    // no record-owned positions, so the wiring list is its sole legacy value.
+    useCamStore.getState().setProjectMachine({ ...machine, referencePositions: undefined })
     useMachineActions.getState().addPark('wo2841', { id: 'old', label: 'Legacy park', x: 10, y: 15 })
     mount(); edit()
     expect(editorNames()).toEqual(['Legacy park', 'Clamp pause'])

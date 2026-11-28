@@ -1,3 +1,4 @@
+import { statusState } from '../../ui2/home/statusLine'
 // WO-2272: operations stay current once they compute; Regen All leaves them
 // current; Post Process takes them.
 //
@@ -16,7 +17,7 @@
 // stock so the 3D Finish reads what the 2D operations before it removed.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { typedMock } from '../support/typedMock'
+
 // This node suite must import the picker without a window or page address.
 import { DEMO_EXAMPLES } from '../../components/modals/DemoExamplePickerModal'
 import { useCamStore } from '../../store'
@@ -38,6 +39,7 @@ const engine = vi.hoisted(() => ({
 }))
 
 vi.mock('../../cam3d/integration/parallel3dOperation', async (importOriginal) => {
+  const { typedMock } = await import('../support/typedMock')
   const actual = await importOriginal<typeof import('../../cam3d/integration/parallel3dOperation')>()
   return typedMock<typeof import('../../cam3d/integration/parallel3dOperation')>({
     ...actual,
@@ -47,11 +49,13 @@ vi.mock('../../cam3d/integration/parallel3dOperation', async (importOriginal) =>
 })
 
 vi.mock('../../lib/stlCache', async (importOriginal) => {
+  const { typedMock } = await import('../support/typedMock')
   const actual = await importOriginal<typeof import('../../lib/stlCache')>()
   return typedMock<typeof import('../../lib/stlCache')>({ ...actual, loadCachedSTL: engine.loadCachedSTL })
 })
 
 vi.mock('../../cam3d/integration/appClient', async (importOriginal) => {
+  const { typedMock } = await import('../support/typedMock')
   const actual = await importOriginal<typeof import('../../cam3d/integration/appClient')>()
   return typedMock<typeof import('../../cam3d/integration/appClient')>({
     ...actual,
@@ -134,7 +138,7 @@ const BALL = tool({ id: 'ball', name: 'Journey 6mm ball', type: 'ball_end_mill' 
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const HEIGHTS: HeightParams = {
@@ -220,12 +224,11 @@ let workerQueue: Promise<void> = Promise.resolve()
 
 // The status bar's own label derivation. App.tsx registers a dev seed on
 // `window` at import, so it is imported once a window exists.
-let statusBarLabel: typeof import('../../App').statusBarLabel
+
 
 beforeAll(async () => {
   const g = globalThis as unknown as { window?: Record<string, unknown> }
   if (g.window === undefined) g.window = {}
-  statusBarLabel = (await import('../../App')).statusBarLabel
   ;(globalThis as { self?: unknown }).self = {
     postMessage: (m: WorkerResponseMsg) => { activeShim?.onmessage?.({ data: m }) },
     onmessage: null,
@@ -305,6 +308,25 @@ async function createLikeTheJourney(): Promise<void> {
 }
 
 describe('WO-2272 operations stay current after they compute', () => {
+  it('outdates a pocket generated first when roughing is inserted ahead of it (spec L3)', async () => {
+    const pocket = journeyOperations().find(operation => operation.id === 'pocket')!
+    useCamStore.getState().addOperation(SETUP_ID, pocket)
+    await useCamStore.getState().computeOperationToolpath(SETUP_ID, pocket.id)
+    expect(statusById()).toEqual({ pocket: 'ready' })
+
+    // Adding after the pocket leaves its stock history alone. Moving the rough
+    // ahead must invalidate even before the rough has a generated result.
+    const rough = journeyOperations().find(operation => operation.id === 'adaptive')!
+    useCamStore.getState().addOperation(SETUP_ID, rough)
+    expect(statusById().pocket).toBe('ready')
+    useCamStore.getState().reorderOperations(SETUP_ID, 1, 0)
+
+    const outdated = operations().find(operation => operation.id === pocket.id)!
+    expect(outdated.status).toBe('outdated')
+    expect(outdated.toolpathMoves).toBeUndefined()
+    expect(outdated.generationFingerprint).toBeUndefined()
+  })
+
   it('imports the demo catalog without a browser page address (WO-2457)', () => {
     expect((globalThis as unknown as { window: { location?: unknown } }).window.location).toBeUndefined()
     expect(DEMO_EXAMPLES.length).toBeGreaterThan(0)
@@ -320,7 +342,7 @@ describe('WO-2272 operations stay current after they compute', () => {
     await useCamStore.getState().computeAllToolpaths()
 
     expect(statusById()).toEqual(ALL_READY)
-    expect(statusBarLabel(useCamStore.getState())).toBe('Ready')
+    expect(statusState(useCamStore.getState().project)).toBe('ready') // WO-3463: the New UI status authority.
     expect(postDiagnostics().filter((d) => d.code === 'OP_OUTDATED')).toEqual([])
   })
 
@@ -345,7 +367,7 @@ describe('WO-2272 operations stay current after they compute', () => {
 
     expect(statusById()).toEqual(ALL_READY)
     expect(Object.fromEntries(operations().map((o) => [o.id, o.generationFingerprint]))).toEqual(before)
-    expect(statusBarLabel(useCamStore.getState())).toBe('Ready')
+    expect(statusState(useCamStore.getState().project)).toBe('ready') // WO-3463: the New UI status authority.
     expect(postDiagnostics().filter((d) => d.code === 'OP_OUTDATED')).toEqual([])
   })
 
@@ -382,7 +404,7 @@ describe('WO-2272 operations stay current after they compute', () => {
     await vi.waitFor(() => expect(useCamStore.getState().toolpathBatch).toBeNull())
 
     expect(statusById()).toEqual(ALL_READY)
-    expect(statusBarLabel(useCamStore.getState())).toBe('Ready')
+    expect(statusState(useCamStore.getState().project)).toBe('ready') // WO-3463: the New UI status authority.
     expect(postDiagnostics().filter((d) => d.code === 'OP_OUTDATED')).toEqual([])
   })
 })

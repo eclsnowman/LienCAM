@@ -58,7 +58,7 @@ function line(id: string, ax: number, ay: number, bx: number, by: number): CamSk
  *  a genuine profile(S0) to (wrongly) publish. */
 function closedTriangle(): CamSketch {
   return {
-    id: 'S0', layerId: 'plane:xy',
+    id: 'S0', layers: [{ id: 'plane:xy', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'plane:xy',
     entities: [line('l1', 0, 0, 20, 0), line('l2', 20, 0, 10, 15), line('l3', 10, 15, 0, 0)],
     constraints: [], dimensions: [], solveStatus: null,
   }
@@ -66,7 +66,7 @@ function closedTriangle(): CamSketch {
 /** The replaced sketch: empty -> no profile. A fresh recompute drops the profile; the stale one must
  *  NOT resurrect it. */
 function emptySketch(): CamSketch {
-  return { id: 'S1', layerId: 'plane:xy', entities: [], constraints: [], dimensions: [], solveStatus: { dof: 0, conflicting: [], redundant: [] } }
+  return { id: 'S1', layers: [{ id: 'plane:xy', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'plane:xy', entities: [], constraints: [], dimensions: [], solveStatus: { dof: 0, conflicting: [], redundant: [] } }
 }
 
 async function bootAndClose(): Promise<void> {

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-1217 attempt 2 -- THE COLLECTORS ARE TESTED AGAINST CLOSED-FORM TRUTH.
 //
 // The lane's first attempt shipped nine passing tests while two metrics were
@@ -26,6 +27,7 @@ import {
 import type { MoveRole, ToolpathMove } from '../../types'
 
 import { CHAINS } from './registry'
+import { compareTwinLinkClearance } from './twinLinkClearance'
 import {
   carveCoverage,
   measureRadialEngagement,
@@ -106,6 +108,48 @@ function flatPlate(): PartMesh {
     source: 'fixture',
   }
 }
+
+it('pairs link positions instead of unrelated minima and detects a one-sided clearance loss', async () => {
+  // Closed-form control: both plates are Z=0, but the paths' minima occur at
+  // different XY positions. These are the measured A3D-TWIN minima/band.
+  const mesh = {
+    mesh: flatPlate(), cutter: CUTTER, shrinkMm: 0,
+    samples: [
+      { x: 0, y: 0, z: 0.353290, cutting: false, endpoint: true, steep: false },
+      { x: -10, y: 0, z: 1, cutting: false, endpoint: true, steep: false },
+    ],
+  }
+  const step = {
+    ...mesh, mesh: flatPlate(),
+    samples: [
+      { x: 0, y: 0, z: 0.338312, cutting: false, endpoint: true, steep: false },
+      { x: 10, y: 0, z: 0.305844, cutting: false, endpoint: true, steep: false },
+    ],
+  }
+  const input = { mesh, step, bandMm: 0.035329, safeMinimumMm: 0.3 - 1e-6 }
+  const healthy = await compareTwinLinkClearance(input)
+  expect(healthy.pairedLocations).toBe(1)
+  expect(healthy.failures).toEqual([])
+
+  // Lower only the mesh link at the shared XY by 0.1 mm: a real path
+  // clearance loss, not a fabricated metric or a missing correspondence.
+  const lowered = mesh.samples.map((point, index) => index === 0 ? { ...point, z: point.z - 0.1 } : point)
+  const loss = await compareTwinLinkClearance({ ...input, mesh: { ...mesh, samples: lowered } })
+  expect(loss.meshBelowStepMm).toBeCloseTo(0.085022)
+  expect(loss.stepBelowMeshMm).toBe(0)
+  expect(loss.failures).toEqual(['mesh clearance loss exceeds band', 'mesh clearance below safe minimum'])
+
+  // The unmatched XY has no paired-band protection: a positive clearance
+  // below the shared linker's 0.3 mm floor must fail on its own.
+  const unmatched = mesh.samples.map((point, index) => index === 1 ? { ...point, z: 0.299 } : point)
+  const floorLoss = await compareTwinLinkClearance({ ...input, mesh: { ...mesh, samples: unmatched } })
+  expect(floorLoss.pairedLocations).toBe(healthy.pairedLocations)
+  expect(floorLoss.unmatchedMeshLocations).toBe(1)
+  expect(floorLoss.meshBelowStepMm).toBe(healthy.meshBelowStepMm)
+  expect(floorLoss.stepBelowMeshMm).toBe(healthy.stepBelowMeshMm)
+  expect(floorLoss.minimumMesh).toMatchObject({ x: -10, y: 0, z: 0.299, clearanceMm: 0.299 })
+  expect(floorLoss.failures).toEqual(['mesh clearance below safe minimum'])
+})
 
 /**
  * Position the tool at the arc start WITHOUT cutting, so the measurement isolates
@@ -201,7 +245,10 @@ describe('WO-1217 engagement collector: the engine measures it, in the engine un
    */
   const SLOT_LENGTH_MM = 40
   const slotMoves: ToolpathMove[] = [
-    parkAt(-SLOT_LENGTH_MM / 2, 0, -CUT_DEPTH_MM),
+    // P1-101 / C10a: establish the cutter's physical starting disk. Merely
+    // placing the first pose at depth leaves that disk uncut in the replay.
+    parkAt(-SLOT_LENGTH_MM / 2, 0, STOCK.maxZ),
+    { type: 'feed', role: 'plunge', x: -SLOT_LENGTH_MM / 2, y: 0, z: -CUT_DEPTH_MM },
     { type: 'feed', role: 'cut', x: SLOT_LENGTH_MM / 2, y: 0, z: -CUT_DEPTH_MM },
   ]
 
@@ -221,9 +268,8 @@ describe('WO-1217 engagement collector: the engine measures it, in the engine un
 
     // Now cut a second pass alongside the first, offset by the cutter radius: half
     // the cutter runs in the groove it just made, so only half its width is in
-    // fresh material. It is emitted as eight short segments rather than one long
-    // move so the sliding window really slides -- one move is one window, and a
-    // single-window path would not exercise the averaging at all.
+    // fresh material. The reader now samples by distance, independently of
+    // these eight authored segments.
     const twoPasses: ToolpathMove[] = [...slotMoves]
     twoPasses.push(parkAt(SLOT_LENGTH_MM / 2, CUTTER_RADIUS_MM, -CUT_DEPTH_MM))
     const SEGMENTS = 8
@@ -239,10 +285,12 @@ describe('WO-1217 engagement collector: the engine measures it, in the engine un
     measurePathEngagement(toIrMoves(twoPasses), STOCK, 0.25, CUTTER, {
       capFraction: 1e-12,
       onOverCap: (hit) => {
-        if (hit.y > 1) windows.push(hit.fraction)
+        // Compare the straight half-width strip, clear of the curved end
+        // discs where the second pass legitimately meets more fresh material.
+        if (hit.y > 1 && Math.abs(hit.x) < SLOT_LENGTH_MM / 2 - 2 * CUTTER_RADIUS_MM) windows.push(hit.fraction)
       },
     })
-    expect(windows.length).toBe(SEGMENTS)
+    expect(windows.length).toBeGreaterThan(0)
     const secondPassPeak = Math.max(...windows)
     expect(secondPassPeak).toBeGreaterThan(0.4)
     expect(secondPassPeak).toBeLessThan(0.62)
@@ -257,7 +305,8 @@ describe('WO-1217 engagement collector: the engine measures it, in the engine un
     // fraction must read the SAME on both; an mm^2 cross-section reads double.
     // This is the audit's finding, expressed as a test.
     const deep: ToolpathMove[] = [
-      parkAt(-SLOT_LENGTH_MM / 2, 0, -2 * CUT_DEPTH_MM),
+      parkAt(-SLOT_LENGTH_MM / 2, 0, STOCK.maxZ),
+      { type: 'feed', role: 'plunge', x: -SLOT_LENGTH_MM / 2, y: 0, z: -2 * CUT_DEPTH_MM },
       { type: 'feed', role: 'cut', x: SLOT_LENGTH_MM / 2, y: 0, z: -2 * CUT_DEPTH_MM },
     ]
     const shallow = measureRadialEngagement({
@@ -272,6 +321,35 @@ describe('WO-1217 engagement collector: the engine measures it, in the engine un
         `${shallow.peakEngagementFraction.toFixed(4)}, ${2 * CUT_DEPTH_MM} mm deep reads ` +
         `${deeper.peakEngagementFraction.toFixed(4)} -- a cross-section in mm^2 would have doubled`,
     )
+  })
+
+  it('derives physical slabs from level cuts without admitting sloped arrival endpoints', () => {
+    const moves: ToolpathMove[] = [
+      parkAt(-35, 0, -CUT_DEPTH_MM),
+      { type: 'feed', role: 'cut', x: 20, y: 0, z: -CUT_DEPTH_MM },
+      parkAt(-40, 0, 2),
+      // Outside the stock: this sloped arrival removes nothing and establishes no plane.
+      { type: 'feed', role: 'cut', x: -35, y: 0, z: -3.7475 },
+      { type: 'feed', role: 'plunge', x: -35, y: 0, z: -3.75 },
+      { type: 'feed', role: 'cut', x: 20, y: 0, z: -3.75 },
+    ]
+    const actual = measureRadialEngagement({
+      moves, stockBounds: STOCK, cellMm: 0.25, cutter: CUTTER, capFraction: 0.75,
+    })
+    const physical = measurePathEngagement(toIrMoves(moves), STOCK, 0.25, CUTTER, {
+      slabDepthsByZ: new Map([[-CUT_DEPTH_MM, CUT_DEPTH_MM], [-3.75, 2.5]]),
+      capFraction: 0.75,
+    })
+    expect(actual.peakEngagementFraction).toBeCloseTo(physical.peakFraction, 9)
+    expect(actual.peakEngagementFraction).toBeGreaterThan(0.95)
+    expect(actual.peakEngagementFraction).toBeLessThan(1.15)
+    expect(actual.p95EngagementFraction).toBeCloseTo(physical.peakFraction, 9)
+    expect(actual.engagementOverCapLengthMm).toBeCloseTo(physical.overCapLengthMm, 9)
+    // Spatial windows resolve the air before the cutter enters stock at X -30.
+    // Both long in-stock legs must still be seen as sustained full-width slots.
+    expect(actual.engagementOverCapLengthMm).toBeGreaterThan(2 * (20 - STOCK.minX - CUTTER_RADIUS_MM - 2 - 0.25))
+    expect(actual.engagementOverCapPct).toBeLessThan(100)
+    expect(actual.measuredCuttingLengthMm).toBeCloseTo(110, 9)
   })
 
   it('accounts over-cap length exactly as the engine does', () => {
@@ -718,8 +796,8 @@ describe('WO-2902 collector completeness and arithmetic', () => {
     for (const row of result.rows) { assertAlpha3RowComplete(row.key, row.metrics); expect(row.hardVerdicts).toBeDefined() }
   }, 180000)
   it('commits a complete 16-family baseline and a two-replay determinism record', () => {
-    const baseline = JSON.parse(readFileSync('src/tests/benchmark/baseline.alpha3.json', 'utf8'))
-    const record = JSON.parse(readFileSync('src/tests/evidence/WO-2902/determinism.json', 'utf8'))
+    const baseline = JSON.parse(readFileSync(fixturePath('src/tests/benchmark/baseline.alpha3.json'), 'utf8'))
+    const record = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2902/determinism.json'), 'utf8'))
     expect(record).toMatchObject({ rows: 220, families: 16, runs: 2, identicalNonTiming: true })
     for (const row of baseline.rows) for (const key of COLLECTOR_KEYS) {
       const cell = row.metrics[key]

@@ -21,8 +21,9 @@ const {
   UCCNC_CONFIG,
   userPostDefinitionFilename,
 } = await import('../../lib/post')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
+const { HomeMenu } = await import('../../ui2/home/HomeMenu')
 
 const USER_POSTS_KEY = 'liencam.userPosts'
 const customPost: PostConfig = {
@@ -98,19 +99,20 @@ afterEach(() => {
 // trigger (aria-label "Post definition", testId "post-definition-select") to
 // open, then click the option. Value/onChange semantics are unchanged.
 function pickPost(id: string) {
-  act(() => { fireEvent.click(screen.getByTestId('post-definition-select')) })
-  act(() => { fireEvent.click(screen.getByTestId(`post-definition-select-option-${id}`)) })
+  fireEvent.change(screen.getByTestId('post-definition-select').querySelector('select')!, { target: { value: id } })
 }
 
 describe('PostProcessModal portable post sharing (INT-11)', () => {
   it('downloads built-in-derived and custom definitions without a CAM setup', () => {
-    render(<PostProcessModal />)
+    render(<><HomeMenu /><PostProcessModal /></>)
     act(() => useCamStore.getState().openModal('post-process'))
 
-    expect(screen.getByText(/No CAM setup is available/)).not.toBeNull()
+    expect(screen.getByText('No setup').getAttribute('data-tooltip')).toMatch(/No CAM setup is available/)
     expect(screen.queryByTestId('post-delete-custom')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Share Post...' }))
+    fireEvent.click(screen.getByTestId('ui2-home'))
+    fireEvent.click(screen.getByTestId('ui2-home-libraries'))
+    fireEvent.click(screen.getByTestId('ui2-home-lib-share-post'))
     expect(capturedFilenames[0]).toBe(userPostDefinitionFilename(UCCNC_CONFIG))
     expect(capturedBlobs[0].type).toBe('application/json')
     const builtInSource = String(capturedBlobs[0].parts[0])
@@ -123,7 +125,9 @@ describe('PostProcessModal portable post sharing (INT-11)', () => {
 
     pickPost(customPost.id)
     expect(screen.getByTestId('post-delete-custom')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Share Post...' }))
+    fireEvent.click(screen.getByTestId('ui2-home'))
+    fireEvent.click(screen.getByTestId('ui2-home-libraries'))
+    fireEvent.click(screen.getByTestId('ui2-home-lib-share-post'))
 
     expect(capturedFilenames[1]).toBe('Shop_Router_Mk_2.lienpost.json')
     const customSource = String(capturedBlobs[1].parts[0])
@@ -134,7 +138,7 @@ describe('PostProcessModal portable post sharing (INT-11)', () => {
       expect(customRoundTrip.config.label).toBe(customPost.label)
       expect(customRoundTrip.config.format.xyzDecimals).toBe(5)
     }
-    expect(screen.getByRole('status').textContent).toContain('Shop_Router_Mk_2.lienpost.json')
+    expect(screen.getByTestId('post-action-notice').textContent).toContain('Shop_Router_Mk_2.lienpost.json')
     expect(useCamStore.getState().consoleEvents.at(-1)).toMatchObject({
       severity: 'success',
       source: 'post',
@@ -145,12 +149,14 @@ describe('PostProcessModal portable post sharing (INT-11)', () => {
     createObjectURL.mockImplementationOnce(() => {
       throw new Error('downloads blocked')
     })
-    render(<PostProcessModal />)
+    render(<><HomeMenu /><PostProcessModal /></>)
     act(() => useCamStore.getState().openModal('post-process'))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Share Post...' }))
+    fireEvent.click(screen.getByTestId('ui2-home'))
+    fireEvent.click(screen.getByTestId('ui2-home-libraries'))
+    fireEvent.click(screen.getByTestId('ui2-home-lib-share-post'))
 
-    expect(screen.getByRole('alert').textContent).toContain('downloads blocked')
+    expect(screen.getByTestId('post-action-notice').textContent).toContain('downloads blocked')
     expect(useCamStore.getState().consoleEvents.at(-1)).toMatchObject({
       severity: 'error',
       source: 'post',
@@ -158,7 +164,7 @@ describe('PostProcessModal portable post sharing (INT-11)', () => {
   })
 
   it('deletes only the selected custom post after confirmation', async () => {
-    render(<PostProcessModal />)
+    render(<><HomeMenu /><PostProcessModal /></>)
     act(() => useCamStore.getState().openModal('post-process'))
 
     expect(screen.queryByTestId('post-delete-custom')).toBeNull()
@@ -171,6 +177,6 @@ describe('PostProcessModal portable post sharing (INT-11)', () => {
     expect(screen.queryByTestId('post-delete-custom')).toBeNull()
     expect(screen.getByTestId('post-definition-select').textContent).toContain(UCCNC_CONFIG.label)
     expect(JSON.parse(memory.get(USER_POSTS_KEY) ?? 'null')).toEqual([])
-    expect(screen.getByRole('status').textContent).toContain(`Deleted ${customPost.label}`)
+    expect(screen.getByTestId('post-action-notice').textContent).toContain(`Deleted ${customPost.label}`)
   })
 })

@@ -37,15 +37,20 @@ const schemaOf = (opType: string) => {
 type Row = readonly [key: string, quantity: string | undefined, min: number | undefined, max: number | undefined]
 const PICKS: readonly Row[] = [['toolId', undefined, undefined, undefined], ['geometrySelections', undefined, undefined, undefined]]
 const FACES: Row = ['params.faceScope', undefined, undefined, undefined]
+// WO-3388: every type also declares the New Operation window's Minimize Z travel (its Heights tab
+// shows it for every 3D type; the card lacked it), last.
+const MIN_Z: Row = ['heights.minimizeZTravel', undefined, undefined, undefined]
 const FIELDS: Record<string, readonly Row[]> = {
   parallel_3d: [...PICKS, FACES,
     ['params.useStockBoundary', undefined, undefined, undefined],
     ['params.stockEdgeOvershoot', 'length', 0, undefined],
+    // Owner 2026-11-12 T5: both raster cards expose the same Direction choice.
+    ['params.direction', undefined, undefined, undefined],
     ['params.stepover', 'length', 0.05, undefined],
     ['params.angleDeg', 'angle', 0, 180],
     ['params.surfaceStockToLeave', 'length', 0, undefined],
     ['params.finishDepth', 'length', 0.01, undefined],
-    ['params.tolerance', 'length', 0.001, undefined]],
+    ['params.tolerance', 'length', 0.001, undefined], MIN_Z],
   waterline_3d: [...PICKS, FACES,
     ['params.useStockBoundary', undefined, undefined, undefined],
     ['params.stepdown', 'length', 0.05, undefined],
@@ -55,7 +60,7 @@ const FIELDS: Record<string, readonly Row[]> = {
     ['params.order', undefined, undefined, undefined],
     ['params.direction', undefined, undefined, undefined],
     ['params.flatAreaDetection', undefined, undefined, undefined],
-    ['params.tolerance', 'length', 0.001, undefined]],
+    ['params.tolerance', 'length', 0.001, undefined], MIN_Z],
   adaptive_3d: [...PICKS,
     ['params.useStockBoundary', undefined, undefined, undefined],
     ['params.stockEdgeOvershoot', 'length', 0, undefined],
@@ -73,29 +78,37 @@ const FIELDS: Record<string, readonly Row[]> = {
     ['params.integralWallFollow', undefined, undefined, undefined],
     ['params.integralWallFollowLengthFactor', 'none', 0.1, 10],
     ['params.tolerance', 'length', 0.001, undefined],
-    ['params.cellSize', 'length', 0.1, undefined]],
+    ['params.cellSize', 'length', 0.1, undefined],
+    // G10: the window's Heights tab, Material source and its WCS band (no limits there either:
+    // the band is any Top at or above its Bottom, which the builder refuses with its reason)
+    ['heightPlan.mode', undefined, undefined, undefined],
+    ['heightPlan.topWcsMm', 'length', undefined, undefined],
+    ['heightPlan.bottomWcsMm', 'length', undefined, undefined], MIN_Z],
   scallop_3d: [...PICKS, FACES,
     ['params.useStockBoundary', undefined, undefined, undefined],
+    ['params.skipRoughFinished', undefined, undefined, undefined],
     ['params.scallopHeight', 'length', 0.001, undefined],
     ['params.stockToLeave', 'length', 0, undefined],
     ['params.finishDepth', 'length', 0.01, undefined],
     ['params.direction', undefined, undefined, undefined],
-    ['params.tolerance', 'length', 0.001, undefined]],
+    ['params.tolerance', 'length', 0.001, undefined], MIN_Z],
   steep_shallow_3d: [...PICKS, FACES,
     ['params.useStockBoundary', undefined, undefined, undefined],
     ['params.thresholdDeg', 'angle', 0, 90],
     ['params.stepdown', 'length', 0.05, undefined],
+    // Owner 2026-11-12 T5: both raster cards expose the same Direction choice.
+    ['params.direction', undefined, undefined, undefined],
     ['params.stepover', 'length', 0.05, undefined],
     ['params.angleDeg', 'angle', 0, undefined],
     ['params.stockToLeave', 'length', 0, undefined],
     ['params.finishDepth', 'length', 0.01, undefined],
-    ['params.tolerance', 'length', 0.001, undefined]],
+    ['params.tolerance', 'length', 0.001, undefined], MIN_Z],
   pencil_3d: [...PICKS, FACES,
     ['params.useStockBoundary', undefined, undefined, undefined],
     ['params.stockToLeave', 'length', 0, undefined],
     ['params.finishDepth', 'length', 0.01, undefined],
     ['params.direction', undefined, undefined, undefined],
-    ['params.tolerance', 'length', 0.001, undefined]],
+    ['params.tolerance', 'length', 0.001, undefined], MIN_Z],
 }
 const TYPES_3D = Object.keys(FIELDS)
 
@@ -138,7 +151,8 @@ describe('WO-3307 the 3D operation schemas', () => {
     expect(defaultsFor(schemaOf('waterline_3d'), { toolDiameter: 1 })['params.stepdown']).toBe(0.2)
     // no library stepover: the flat defaults
     expect(defaultsFor(schemaOf('parallel_3d'), { toolDiameter: 6 })['params.stepover']).toBe(1)
-    expect(defaultsFor(schemaOf('adaptive_3d'), { toolDiameter: 6 })['params.stepover']).toBe(0.4)
+    // Q10 (owner 11-13, 398d63a0a7): the Adaptive 3D default is 25% of the tool
+    expect(defaultsFor(schemaOf('adaptive_3d'), { toolDiameter: 6 })['params.stepover']).toBe(0.25)
   })
 
   it('reads a blank optional number as blank, and an automatic grid as blank', () => {
@@ -241,7 +255,8 @@ describe('WO-3307 the operation card draws the 3D schemas', () => {
 
   it('Waterline: sections in spec order, its fields, and slots for the tool, solid and faces', () => {
     const { container } = draw('waterline_3d')
-    expect(captions(container)).toEqual(['Tool', 'Geometry', 'Passes', 'Options'])
+    // WO-3388: Minimize Z travel adds the Heights section (the old window's Heights tab)
+    expect(captions(container)).toEqual(['Tool', 'Geometry', 'Heights', 'Passes', 'Options'])
     for (const name of ['Stepdown', 'Wall stock', 'Steep only above', 'Finish depth limit', 'Tolerance']) {
       expect(screen.getByRole('textbox', { name })).toBeTruthy()
     }
@@ -254,7 +269,7 @@ describe('WO-3307 the operation card draws the 3D schemas', () => {
 
   it('Parallel: sections in spec order and its fields; the blank finish depth is an optional field', () => {
     const { container } = draw('parallel_3d')
-    expect(captions(container)).toEqual(['Tool', 'Geometry', 'Advanced', 'Passes', 'Options'])
+    expect(captions(container)).toEqual(['Tool', 'Geometry', 'Advanced', 'Heights', 'Passes', 'Options'])
     for (const name of ['Stepover', 'Pass angle', 'Surface stock', 'Finish depth limit', 'Edge overrun', 'Tolerance']) {
       expect(screen.getByRole('textbox', { name })).toBeTruthy()
     }
@@ -263,12 +278,14 @@ describe('WO-3307 the operation card draws the 3D schemas', () => {
 
   it('Adaptive: the edge overrun shows only when clearing all stock, the wall-ride limit only with wall follow', () => {
     const schema = schemaOf('adaptive_3d')
+    // WO-3330 (bb23807a1e8, owner ruling 2026-10-31): Clear all stock is the default scope, so the
+    // defaults show the edge overrun; Clear around part hides it (WO-3342).
     draw('adaptive_3d')
-    expect(screen.queryByRole('textbox', { name: 'Edge overrun' })).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Edge overrun' })).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'Max wall ride' })).toBeTruthy()
     cleanup()
-    draw('adaptive_3d', { ...opSchema.defaultsOf(schema), 'params.useStockBoundary': true, 'params.integralWallFollow': false })
-    expect(screen.getByRole('textbox', { name: 'Edge overrun' })).toBeTruthy()
+    draw('adaptive_3d', { ...opSchema.defaultsOf(schema), 'params.useStockBoundary': false, 'params.integralWallFollow': false })
+    expect(screen.queryByRole('textbox', { name: 'Edge overrun' })).toBeNull()
     expect(screen.queryByRole('textbox', { name: 'Max wall ride' })).toBeNull()
   })
 
@@ -286,6 +303,7 @@ describe('WO-3307 the operation card draws the 3D schemas', () => {
     for (const type of TYPES_3D) {
       draw(type)
       expect(screen.queryAllByRole('alert'), type).toEqual([])
+      expect(document.querySelectorAll('.opschema-issue'), type).toHaveLength(0) // P11-14: an issue is a sign now
       cleanup()
     }
   })

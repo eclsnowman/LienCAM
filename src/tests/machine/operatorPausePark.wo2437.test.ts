@@ -28,6 +28,7 @@ const { useMachineActions } = await import('../../store/machineActionsStore')
 const { useMachineControl } = await import('../../store/machineControlStore')
 const {
   __resetEstopInterlockForTest,
+  __reportWorkOffsetsForTest,
   cancelGuidedToolChange,
   connectMachine,
   continueClampPause,
@@ -51,6 +52,8 @@ const { useUiPrefs } = await import('../../store/uiPrefs')
 const { postProject } = await import('../../lib/post/postProject')
 const { GRBL_CONFIG, LINUXCNC_CONFIG, UCCNC_CONFIG } = await import('../../lib/post')
 const { positionMacroBody } = await import('../../types')
+const { SimulatedController } = await import('../../lib/machine/simulatedController')
+const { sendProgramToControl } = await import('../../components/gcode/editedProgram')
 const { makeOp, makeTool, makeWcs, move, stampGenerationCurrent } = await import('../post/helpers')
 
 type MachineConfig = import('../../types').MachineConfig
@@ -193,6 +196,23 @@ async function openFile(name: string, text: string): Promise<void> {
 }
 
 async function connectSimulator(): Promise<void> {
+  // Owner 2026-11-18: motion fixtures start with measured first tools.
+  {
+    const { controlMachine } = await import('../../store')
+    const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+    const machine = controlMachine((await import('../../store')).useCamStore.getState())
+    const tools = useMachineToolTable.getState()
+    const table = tools.tableFor(machine.id)
+    const reference = table.reference ?? machine.geometryToolLength?.workZeroTool ?? 1
+    const z = table.tools.find(entry => entry.tool === reference)?.probedMachineZ
+      ?? machine.geometryToolLength?.workZeroToolMachineZ ?? -40
+    tools.recordProbedZ(machine.id, reference, z, 1)
+    tools.setReference(machine.id, reference)
+    for (const tool of [1]) {
+      if (table.tools.find(entry => entry.tool === tool)?.probedMachineZ == null) tools.recordProbedZ(machine.id, tool, z, 1)
+    }
+    saveMachineToolRecord(machine)
+  }
   const connecting = connectMachine('simulator', 115200)
   await vi.advanceTimersByTimeAsync(300)
   await connecting
@@ -200,7 +220,7 @@ async function connectSimulator(): Promise<void> {
   getMachineController().home()
   await advance(3000)
   for (const axis of ['X', 'Y', 'Z'] as const) {
-    expect(setWorkOffsetValue('G54', axis, OFFSET[axis])).toBe(true)
+    expect(setWorkOffsetValue('G54', axis, OFFSET[axis]), consoleText()).toBe(true)
     await advance(50)
   }
   useMachineControl.setState({ consoleLines: [] })
@@ -260,6 +280,43 @@ describe('WO-2437 operator stop on the simulator, through the real session', () 
     await vi.advanceTimersByTimeAsync(100)
     await disconnecting
     vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('F28 routes a posted program sent before Connect onto the connected program door', async () => {
+    const machine = selectMachine('uccnc')
+    // Owner 2026-11-18: a pre-connect program also needs a measured first tool.
+    const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+    const tools = useMachineToolTable.getState()
+    tools.recordProbedZ(machine.id, 1, -40, 1)
+    tools.setReference(machine.id, 1)
+    saveMachineToolRecord(machine)
+    const gcode = postedFile(machine, UCCNC_CONFIG)
+    render(createElement(ProgramPanel))
+    act(() => { sendProgramToControl({ name: 'before-connect.nc', text: gcode }) })
+    await advance(50)
+    expect(useMachineControl.getState().programText).toBe(gcode)
+    const connect = SimulatedController.prototype.connect
+    vi.spyOn(SimulatedController.prototype, 'connect').mockImplementation(function (this: InstanceType<typeof SimulatedController>, ...args) {
+      ;(this.capabilities as { gcodeText: boolean }).gcodeText = false
+      return connect.apply(this, args)
+    })
+    const connecting = connectMachine('simulator', 115200)
+    await advance(300)
+    await connecting
+    act(() => { __resetEstopInterlockForTest() })
+    getMachineController().home()
+    await advance(3000)
+    // Fixture register writes: this simulator has no typed offset method.
+    expect(getMachineController().sendCommand(`G10 L2 P1 X${OFFSET.X} Y${OFFSET.Y} Z${OFFSET.Z}`)).toBe(true)
+    __reportWorkOffsetsForTest({ G54: { x: OFFSET.X, y: OFFSET.Y, z: OFFSET.Z } })
+    await advance(100)
+    expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
+    const path: Sample[] = []
+    await advance(20_000, 50, sampler(path))
+    expect(cutA(path)).toBe(true)
+    expect(useMachineControl.getState().programText).toBeNull()
+    expect(consoleText()).not.toContain('load the setup instead')
   })
 
   // GRBL through Control's Load -> Open file and CYCLE START, as the operator
@@ -420,7 +477,10 @@ describe('WO-2437 operator stop on the simulator, through the real session', () 
     // WO-2591 (9693d8f371): built-in UCCNC has one operator stop, M2001.
     // Its card release must run B without a second M0/CYCLE START.
     expect(gcode.split('\n').slice(macroLine)).not.toContain('M0')
-    expect(consoleText()).toContain(
+    // The owner 11-20: the console load line is short; the bound-macro sentence is in the full
+    // load text (the readiness reason).
+    expect(consoleText()).toContain('Loaded wo2437.nc: ')
+    expect(useMachineControl.getState().programReadiness.reason).toContain(
       `The file calls M2001 on line ${macroLine} (this machine's macro "Clamp pause") - the program holds there and runs it.`,
     )
     const before: Sample[] = []
@@ -710,7 +770,9 @@ describe('WO-2437 operator stop on the simulator, through the real session', () 
     await connectSimulator()
 
     expect(await loadSetupToolpathProgram('s1'), consoleText()).toEqual({ ok: true, reason: null })
-    expect(consoleText()).toContain('Program "Setup 1 (posted)" loaded')
+    // The owner 11-20: the console load line is short; the full text is the readiness reason.
+    expect(consoleText()).toContain('Loaded Setup 1 (posted): ')
+    expect(useMachineControl.getState().programReadiness.reason).toContain('Program "Setup 1 (posted)" loaded')
     const before: Sample[] = []
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await advance(20_000, 50, sampler(before))
@@ -751,7 +813,9 @@ describe('WO-2437 operator stop on the simulator, through the real session', () 
       await advance(50)
     }
     expect(await loadSetupsToolpathProgram(['s1', 's2'], options), consoleText()).toEqual({ ok: true, reason: null })
-    expect(consoleText()).toContain('Program "Setup 1 + Setup 2 (posted)" loaded')
+    // The owner 11-20: the console load line is short; the full text is the readiness reason.
+    expect(consoleText()).toContain('Loaded Setup 1 + Setup 2 (posted): ')
+    expect(useMachineControl.getState().programReadiness.reason).toContain('Program "Setup 1 + Setup 2 (posted)" loaded')
     const machineX: number[] = []
     return () => {
       const m = getMachineController().status().machinePos
@@ -858,7 +922,8 @@ describe('WO-2437 operator stop on the simulator, through the real session', () 
       }
       expect(await loadSetupsToolpathProgram(['s1', 's2']), consoleText()).toEqual({ ok: true, reason: null })
       expect(staged).toEqual(['s1', 's2'])
-      expect(consoleText()).toContain('Program "Setup 1 + Setup 2 (posted)" loaded')
+      expect(consoleText()).toContain('Loaded Setup 1 + Setup 2 (posted): ')
+      expect(useMachineControl.getState().programReadiness.reason).toContain('Program "Setup 1 + Setup 2 (posted)" loaded')
       expect(consoleText()).not.toContain('not ready to post')
     } finally {
       useCamStore.setState({ stageOperationsForEmission: realStage })
@@ -889,3 +954,8 @@ describe('WO-2437 the program stop a held controller is past', () => {
     expect(programStopFollowing(POSTED, 6)).toBeNull()
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

@@ -17,7 +17,7 @@
 
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import { useCamStore } from '../../store'
-import { commitTransformAxis } from '../../components/panels/PropertiesPanel'
+import { commitTransformAxis } from '../support/newUiSurfaces'
 import type { ImportedGeometry, SceneStock } from '../../types'
 
 function makeGeo(over: Partial<ImportedGeometry> = {}): ImportedGeometry {
@@ -139,7 +139,6 @@ describe('B1: gizmo move is one undo step', () => {
       linking: {
         entryType: 'plunge' as const, rampAngle: 3, rampLength: 10,
         leadInRadius: 0, leadOutRadius: 0,
-        retractType: 'full' as const, transitionType: 'safe_height' as const,
       },
       params: { geometryId: 'geo-1', loopIds: [] },
       toolpathMoves: [],

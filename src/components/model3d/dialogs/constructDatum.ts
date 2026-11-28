@@ -29,6 +29,7 @@ import {
 } from '../../../sketch3d'
 import { asNumber } from '../../../theme/viewportColors'
 import { axisFromEdgePick, facesOfEdge, type AxisFaceLookup, type AxisPickedPoint } from './axisDatum'
+const planeWaysText = textFor('plane-ways.later6')
 
 /** One picked edge, as the line it makes (a round edge: its centre line). */
 export interface PickedLine {
@@ -46,6 +47,8 @@ export interface PickedPlanePick {
   ownerIds: string[]
   seed: PickedPlaneState
   lineKinds?: [ConstructLineKind, ConstructLineKind]
+  /** normal to an edge: how the edge became a line */
+  lineKind?: ConstructLineKind
   /** in the operator's words: what the plane goes through */
   said: string
 }
@@ -168,6 +171,58 @@ export async function planeTangentAt(body: CachedBody, ownerId: string, faceId: 
       ? workbenchText('constructDatum.tangentToTheRoundFaceWhereYouClicked')
       : workbenchText('constructDatum.squareToTheFaceWhereYouClickedHeldThere', { surfaceType: String(geometry.surfaceType) })
   return { ok: true, pick: { kind: 'tangent', faces: roleFaces('tangentFace', [faceId]), ownerIds: [ownerId], seed, said } }
+}
+
+/** LATER-6: through a picked point, parallel to a plane: a datum plane (consumed: World XY and
+ *  every construction plane) or a flat face (referenced). */
+export function planeThroughPointParallel(
+  point: AxisPickedPoint,
+  plane: { kind: 'datum'; id: string; frame: Pick<PlaneFrame, 'normal' | 'xDir'>; label: string } | { kind: 'face'; faceId: StableId; ownerId: string; frame: Pick<PlaneFrame, 'normal'> },
+): Outcome<PickedPlanePick> {
+  const xDir = plane.kind === 'datum' ? plane.frame.xDir : { x: 1, y: 0, z: 0 }
+  const seed: PickedPlaneState = { kind: 'point-parallel', point: point.point, normal: plane.frame.normal, xDir }
+  const framed = pickedPlaneFrame(seed, false)
+  if (!framed.ok) return { ok: false, message: planeWaysText('planeNoDirection') }
+  return {
+    ok: true,
+    pick: {
+      kind: 'point-parallel',
+      faces: [...roleFaces('pointA', point.faceIds), ...(plane.kind === 'face' ? roleFaces('planeFace', [plane.faceId]) : [])],
+      ownerIds: [...new Set([point.ownerId, ...(plane.kind === 'datum' ? [plane.id] : [plane.ownerId])])],
+      seed,
+      said: planeWaysText('throughPointParallelTo', { value1: plane.kind === 'datum' ? plane.label : workbenchText('constructDatum.theFace') }),
+    },
+  }
+}
+
+/** LATER-6: square to a picked edge (a round edge: its centre line), through a picked vertex, or
+ *  with none where the edge was clicked. */
+export function planeNormalToEdge(line: PickedLine, at: { kind: 'vertex'; point: AxisPickedPoint } | { kind: 'click'; point: Vec3 }): Outcome<PickedPlanePick> {
+  const dir = line.line.dir
+  const d = Math.hypot(dir.x, dir.y, dir.z)
+  // with no vertex: the click, brought onto the line
+  const onLine = (p: Vec3): Vec3 => {
+    const t = d > 0 ? ((p.x - line.line.origin.x) * dir.x + (p.y - line.line.origin.y) * dir.y + (p.z - line.line.origin.z) * dir.z) / (d * d) : 0
+    return { x: line.line.origin.x + dir.x * t, y: line.line.origin.y + dir.y * t, z: line.line.origin.z + dir.z * t }
+  }
+  const point = at.kind === 'vertex' ? at.point.point : onLine(at.point)
+  const seed: PickedPlaneState = { kind: 'edge-normal', line: line.line, point }
+  const framed = pickedPlaneFrame(seed, false)
+  if (!framed.ok) return { ok: false, message: planeWaysText('edgeNoDirection') }
+  const edgeWord = line.kind === 'cylinder' ? workbenchText('constructDatum.theRoundEdgeSCentreLine') : workbenchText('constructDatum.theEdge')
+  return {
+    ok: true,
+    pick: {
+      kind: 'edge-normal',
+      faces: [...roleFaces('lineA', line.faceIds), ...(at.kind === 'vertex' ? roleFaces('pointA', at.point.faceIds) : [])],
+      ownerIds: [...new Set([line.ownerId, ...(at.kind === 'vertex' ? [at.point.ownerId] : [])])],
+      seed,
+      lineKind: line.kind,
+      said: at.kind === 'vertex'
+        ? planeWaysText('squareAtVertex', { value1: edgeWord })
+        : planeWaysText('squareWhereClicked', { value1: edgeWord }),
+    },
+  }
 }
 
 // ------------------------------------------------------------------ points

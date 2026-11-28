@@ -17,18 +17,11 @@ const storage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const { useCamStore } = await import('../../store')
-const {
-  buildContourSmartHeightIntent,
-  buildFaceSmartHeightIntent,
-  deriveContourFeatureBindings,
-  validatePersistedSmartHeightState,
-} = await import('../../lib/cam/smartHeights')
-const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
-const { defaultContourParams, defaultHeights, defaultLinking, defaultPasses } = await import(
-  '../../components/modals/newOperationModalDefaults'
-)
+
+
+
 
 const stock = {
   id: 'stock-1', name: 'Stock 1', mode: 'explicit',
@@ -84,38 +77,6 @@ function geometry(withFeature = true): ImportedGeometry {
       } : {}),
     }],
   } as ImportedGeometry
-}
-
-function baseContour(): Operation {
-  return {
-    id: 'base-contour', name: 'Base Contour', type: 'contour_2d',
-    enabled: true, status: 'ready', toolId: tool.id, geometrySelections: ['loop-1'],
-    heights: { ...defaultHeights, bottomHeight: -7.25 },
-    passes: { ...defaultPasses }, linking: { ...defaultLinking },
-    params: { ...defaultContourParams, geometryId: 'part-1', loopIds: ['loop-1'] },
-} as unknown as Operation
-}
-
-function smartContour(): Operation {
-  const source = geometry(true)
-  const derived = deriveContourFeatureBindings([source], ['loop-1'])
-  if (!derived.ok) throw new Error(derived.refusals[0].message)
-  const safetyIntent = defaultHeightIntent()
-  return {
-    ...baseContour(),
-    id: 'smart-contour',
-    name: 'Smart Contour',
-    heights: { ...defaultHeights, heightIntent: safetyIntent },
-    smartHeight: {
-      kind: 'smart_v2',
-      intent: buildContourSmartHeightIntent({
-        setupId: 'setup-1',
-        safetyIntent,
-        mode: 'selected_feature',
-        features: derived.bindings.map(binding => binding.feature),
-      }),
-    },
-} as unknown as Operation
 }
 
 function seed(options: { withFeature?: boolean; operations?: Operation[] } = {}) {
@@ -210,79 +171,4 @@ describe('Contour Smart Height authoring UI', () => {
       .toMatchObject({ kind: 'smart_v2', intent: { policy: { variant: 'explicit_depth' } } })
   })
 
-})
-
-describe('Contour Smart Height Properties panel', () => {
-  it('shows V2 authority, stable scope, and live resolved height truth', async () => {
-    const activeOperation = smartContour()
-    const preview = seed({ operations: [activeOperation] })
-    render(<PropertiesPanel />)
-
-    await waitFor(() => {
-      // WO-2007 (CS 21): the live plan is read from the height rows, not a diagnostics copy.
-      expect(screen.queryByTestId('props-live-height-plan-loading')).toBeNull()
-      expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/ mm WCS/)
-    })
-    expect(screen.getByTestId('props-contour-height-policy').textContent)
-      .toContain('Detected feature floor')
-    // WO-2007 fix round (CS 21): the Physical scope read-out is gone; End policy stays because it carries Edit Target End.
-    expect(screen.queryByTestId('props-contour-height-scope')).toBeNull()
-    // f589407e: the five conventional height rows are shared across families.
-    expect(screen.getByTestId('props-height-row-top').textContent).toContain('20.000')
-    expect(screen.getByTestId('props-height-row-bottom').textContent).toContain('4.500')
-    expect(screen.queryByTestId('op-ref-plane-select')).toBeNull()
-    expect(preview).toHaveBeenCalledWith('setup-1', activeOperation)
-  })
-
-  it('preserves exact feature authority when safety is edited', () => {
-    seed({ operations: [smartContour()] })
-    render(<PropertiesPanel />)
-    const clearance = screen.getByTestId('props-height-row-clearance')
-      .querySelector('input') as HTMLInputElement
-    fireEvent.focus(clearance)
-    fireEvent.change(clearance, { target: { value: '35' } })
-    fireEvent.blur(clearance)
-
-    const updated = useCamStore.getState().project.setups[0].operations[0]
-    const validated = validatePersistedSmartHeightState(updated.smartHeight)
-    if (!validated.ok || validated.state.kind !== 'smart_v2') {
-      throw new Error('Expected valid Contour V2 authority after safety edit.')
-    }
-    expect(validated.state.intent.policy).toEqual({
-      operationType: 'contour_2d', variant: 'selected_feature',
-    })
-    expect(validated.state.intent.machining.scope.value).toMatchObject({
-      kind: 'selected_features',
-      features: [{ stableId: 'loop-1', sourceVersion: 2 }],
-    })
-
-  })
-
-
-  it('fails loud for mismatched policy and hides stale scalar controls', () => {
-    const invalid = smartContour()
-    invalid.smartHeight = {
-      kind: 'smart_v2',
-      intent: buildFaceSmartHeightIntent({
-        setupId: 'setup-1',
-        safetyIntent: defaultHeightIntent(),
-        mode: 'explicit_depth',
-        stockId: stock.id,
-        explicitTargetWcsMm: 4.5,
-      }),
-    }
-    const preview = seed({ operations: [invalid] })
-    render(<PropertiesPanel />)
-
-    expect(screen.getByTestId('props-contour-invalid-height-note').textContent)
-      .toContain('carries a face Smart Height policy')
-    expect(screen.queryByTestId('op-ref-plane-select')).toBeNull()
-    // Another family's envelope is not this operation's authority: the shared
-    // height rows offer no edit and say so, exactly as compute would refuse.
-    for (const plane of ['clearance', 'retract', 'feed', 'top', 'bottom']) {
-      expect(screen.getByTestId(`props-height-formula-${plane}`).textContent).toBe('Repair required')
-      expect(screen.getByTestId(`props-height-row-${plane}`).querySelector('input')).toBeNull()
-    }
-    expect(preview).toHaveBeenCalledOnce()
-  })
 })

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 
 import { readFileSync } from 'node:fs'
@@ -6,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Operation, Project, Setup } from '../../types'
 import { makeMachine, makeOp, makeStock, makeTool, makeWcs } from '../post/helpers'
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 type SelectionSnapshot = {
@@ -29,7 +30,7 @@ type SelectionEvidence = {
 // (others unchecked; collapsed on each open) and an active-setup change while
 // open re-answers the scope. Progress writes still change nothing.
 const evidence = JSON.parse(readFileSync(
-  'src/tests/evidence/WO-2620/post-process-selection-snapshots.json',
+  fixturePath('src/tests/fixtures/WO-2620/post-process-selection-snapshots.json'),
   'utf8',
 )) as SelectionEvidence
 
@@ -95,20 +96,21 @@ function openScopeTree(): void {
 }
 
 function captureSelection(): SelectionSnapshot {
-  const tree = document.querySelector('.scope-tree')
+  const tree = screen.getByTestId('post-scope-tree')
   if (!tree) throw new Error('Post Process scope tree is not visible')
 
   return {
     setups: Array.from(tree.children).map((setupContainer) => {
-      const setupName = setupContainer.querySelector('.scope-setup-name')?.textContent ?? ''
-      const setupCheckbox = setupContainer.querySelector('.scope-setup-cb') as HTMLInputElement
+      const setupName = setupContainer.querySelector('[data-testid^="post-scope-setup-toggle-"] .kit-toggle-text')?.textContent ?? ''
+      // Rule 7 repin (11-05 kit move): the scope box is the kit Toggle, so the class sits on its wrapper and the test reads the checkbox inside.
+      const setupCheckbox = setupContainer.querySelector('[data-testid^="post-scope-setup-toggle-"] input') as HTMLInputElement
       return {
         name: setupName,
         checked: setupCheckbox.checked,
-        operations: Array.from(setupContainer.querySelectorAll('.scope-op-row')).map((row) => {
-          const checkbox = row.querySelector('.scope-op-cb') as HTMLInputElement
+        operations: Array.from(setupContainer.querySelectorAll('[data-testid^="post-scope-op-"]')).map((row) => {
+          const checkbox = row.querySelector('input') as HTMLInputElement
           return {
-            name: row.querySelector('label')?.textContent?.trim() ?? '',
+            name: row.querySelector('.kit-toggle-text')?.textContent ?? '',
             checked: checkbox.checked,
           }
         }),

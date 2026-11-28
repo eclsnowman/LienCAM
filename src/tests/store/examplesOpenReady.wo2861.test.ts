@@ -38,10 +38,10 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 const { useCamStore } = await import('../../store')
-const { DEMO_EXAMPLES, prepareExampleProject } = await import('../../components/modals/DemoExamplePickerModal')
+const { DEMO_EXAMPLES, prepareExampleProject } = await import('../support/newUiSurfaces')
 
 const root = resolve(import.meta.dirname, '../../..')
-type Opened = { name: string; operations: { name: string; status: string; moves: number }[] }
+type Opened = { id: string; fileId: string; name: string; operations: { name: string; status: string; moves: number }[] }
 const opened = new Map<string, Opened>()
 
 beforeAll(async () => {
@@ -51,6 +51,8 @@ beforeAll(async () => {
     await store.loadProjectFromFile(prepareExampleProject(text, example.label), store.beginProjectOpen())
     const { project } = useCamStore.getState()
     opened.set(example.label, {
+      id: project.id,
+      fileId: JSON.parse(text).id,
       name: project.name,
       operations: project.setups.flatMap((setup) => setup.operations.map((op) => ({
         name: `${setup.name} / ${op.name}`, status: op.status, moves: op.toolpathMoves?.length ?? 0,
@@ -62,6 +64,14 @@ beforeAll(async () => {
 describe('WO-2861: every shipped example opens ready, under its own name', () => {
   it('opens all of them', () => {
     expect([...opened.keys()]).toEqual(DEMO_EXAMPLES.map((example) => example.label))
+  })
+
+  // WO-3369: a refused open leaves the previous example in the store, and every
+  // check below would then read that one (Gear Pair and Sketches did, after
+  // WO-3357's sketch-layers refusal).
+  it.each(DEMO_EXAMPLES.map((example) => example.label))('%s opens at all (the store holds that file)', (label) => {
+    const { id, fileId } = opened.get(label)!
+    expect(id).toBe(fileId)
   })
 
   it.each(DEMO_EXAMPLES.map((example) => example.label))('%s opens with every operation ready and drawn', (label) => {

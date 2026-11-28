@@ -84,6 +84,14 @@ TopTools_MapOfShape). Use them as smoke-test constants.
 - Purpose: accepted reference fixture for the Smart Height prismatic target
   classifier. Regenerate with `generate_smart_height_prismatic_fixture.py`.
 
+## fix_plain_box.step
+
+- Plain block 100 x 60 x 20 (x 0..100, y 0..60, z 0..20), no features.
+- Counts: FACES 6, EDGES 12, SOLIDS 1.
+- Purpose (WO-3329): a part the size of its stock. Its only upward face is its
+  top, so the Stock-boundary roughing floor is the stock top and there is
+  nothing to clear. Regenerate with `generate_plain_box_fixture.py`.
+
 ## Verification table (recorded from the generator run, 2026-06-09)
 
 ```

@@ -1,0 +1,107 @@
+/* WO-3297: the shared view layer, New UI only (everything is scoped to [data-ui2]; the shipped
+   UI never loads these rules). Tokens only. */
+/* Owner 2026-11-09: center on the full view, independent of expanding surfaces. */
+.ui2-vtool-lane { position: absolute; left: 8px; right: 8px; bottom: calc(var(--sp4) + var(--ui2-sim-h)); display: flex; justify-content: center; pointer-events: none; }
+.ui2-vtool { position: absolute; left: 50%; bottom: calc(var(--sp4) + var(--ui2-sim-h)); transform: translateX(-50%); display: flex; gap: var(--sp2); padding: var(--sp2); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-lg); box-shadow: var(--shadow); pointer-events: auto; }
+.ui2-vtool-lane > .ui2-vtool { position: static; transform: none; max-width: 100%; flex-wrap: wrap; justify-content: center; }
+.ui2-vtool-btn { display: inline-flex; align-items: center; justify-content: center; min-width: var(--hit, var(--min-hit)); min-height: var(--hit, var(--min-hit)); padding: 0 var(--sp3); border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--tx2); cursor: pointer; }
+.ui2-vtool-btn:hover { background: var(--ctl-hover); color: var(--tx); }
+.ui2-vtool-btn:focus-visible { outline: none; border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc-soft); }
+.ui2-vtool-btn[aria-pressed='true'] { color: var(--acc-ink); background: var(--acc-soft); }
+.ui2-vtool-sep { align-self: stretch; width: 1px; margin: var(--sp2) var(--sp2); background: var(--b2); }
+.ui2-view-prompt { position: absolute; top: var(--sp4); left: 50%; transform: translateX(-50%); pointer-events: auto; }
+
+/* the mode badge and the axis legend are said elsewhere (tab, cube); the machine label stays until the app bar pill opens machine settings */
+[data-ui2] .viewport-mode-badge,
+[data-ui2] .viewport-axis-legend,
+[data-ui2] .viewport-selection-info { display: none; }
+
+/* instruction banners read as the prompt bar: one line, top centre */
+[data-ui2] .viewport-mode-banner { top: var(--sp4); left: 50%; transform: translateX(-50%); padding: var(--sp3) var(--sp5); background: var(--panel); color: var(--tx); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--shadow); font: var(--f-body)/1.3 var(--sans); }
+
+/* WO-3384: the sketch's right-click menu wears the kit menu (components/kit/surfaces/surfaces.css) */
+
+/* a view error is an empty-state card in the view */
+.ui2-view-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp4); height: 100%; padding: var(--sp6); text-align: center; color: var(--tx2); }
+.ui2-view-error pre { max-width: 100%; margin: 0; padding: var(--sp4); overflow: auto; background: var(--head); border: 1px solid var(--b2); border-radius: var(--r-md); font: var(--f-cap)/1.3 var(--mono); }
+
+/* Simulate: the Show card lists the move colours the legend chip listed */
+[data-ui2][data-workspace='simulate'] .tp-legend-wrap { display: none; }
+
+/* the shipped display-mode gizmo and viewport toolbar are replaced: what is shown by the Show card,
+   the selected part's tools by the view toolbar */
+[data-ui2] .display-mode-control,
+[data-ui2] .viewport-toolbar { display: none; }
+.ui2-vtool-btn[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+.ui2-vtool-btn[aria-disabled='true']:hover { background: transparent; color: var(--tx2); }
+/* 11-02: a host submenu (Move to layer) opens in place under its row, its entries indented */
+[data-ui2] .sketch-context-subitem { display: flex; align-items: center; gap: var(--sp2); }
+
+/* W2d (audit B2, B3; spec 9 "one component for every pick prompt"): the part editor's two shipped
+   pick bars (a sketch tool's step bar, the plane pick and other workbench confirm bars) read as the
+   kit prompt bar and sit where it sits, top centre, so none covers the view toolbar at the bottom.
+   The kit bar's look: panel card, b1 hairline, large radius, prompt in --tx, step in --tx2 mono,
+   Esc as a key cap, ghost Cancel, primary Done. */
+[data-ui2] .ui2-view .sketch-prompt-bar,
+[data-ui2] .ui2-view .workbench-confirm-bar {
+  top: var(--sp4); bottom: auto;
+  gap: var(--sp3);
+  min-height: var(--h-strip);
+  padding: var(--sp2) var(--sp3) var(--sp2) var(--sp5);
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+  color: var(--tx);
+  font: 400 var(--f-body) / 1.3 var(--sans);
+}
+[data-ui2] .ui2-view .sketch-prompt-bar-idle { border-color: var(--b1); color: var(--tx2); }
+[data-ui2] .ui2-view .sketch-prompt-text,
+[data-ui2] .ui2-view .workbench-confirm-message { font-weight: 500; color: var(--tx); }
+[data-ui2] .ui2-view .sketch-prompt-hint,
+[data-ui2] .ui2-view .workbench-confirm-readout { color: var(--tx2); }
+[data-ui2] .ui2-view .sketch-prompt-tool { color: var(--acc-ink); font-weight: 600; gap: var(--sp2); }
+[data-ui2] .ui2-view .sketch-prompt-step-chip { padding: 0; border: 0; background: none; color: var(--tx2); font: 500 var(--f-cap) / 1 var(--sans); }
+[data-ui2] .ui2-view .sketch-prompt-operands { color: var(--tx2); font-size: var(--f-cap); }
+[data-ui2] .ui2-view .sketch-prompt-actions,
+[data-ui2] .ui2-view .workbench-confirm-actions { gap: var(--sp2); }
+[data-ui2] .ui2-view .sketch-prompt-btn,
+[data-ui2] .ui2-view .workbench-confirm-actions .modal-btn {
+  display: inline-flex; align-items: center; gap: var(--sp2);
+  min-height: var(--h-ctl); padding: 0 var(--sp4);
+  border: 1px solid transparent; border-radius: var(--r-md);
+  background: transparent; color: var(--tx2);
+  font: 500 var(--f-body) / 1 var(--sans); cursor: pointer;
+}
+[data-ui2] .ui2-view .sketch-prompt-btn:hover,
+[data-ui2] .ui2-view .workbench-confirm-actions .modal-btn:hover { background: var(--ctl-hover); border-color: transparent; }
+[data-ui2] .ui2-view .sketch-prompt-btn-confirm,
+[data-ui2] .ui2-view .workbench-confirm-actions .modal-btn-primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); font-weight: 700; }
+[data-ui2] .ui2-view .sketch-prompt-btn-confirm:hover,
+[data-ui2] .ui2-view .workbench-confirm-actions .modal-btn-primary:hover { background: var(--acc); filter: brightness(1.08); }
+[data-ui2] .ui2-view .sketch-prompt-btn kbd {
+  padding: var(--sp1) var(--sp2); border: 1px solid var(--b1); border-radius: var(--r-sm);
+  background: var(--ctl); color: var(--tx2); font: 500 var(--f-micro) / 1 var(--mono);
+}
+/* the confirm overlay that sat just above the bottom bar now sits just under the top one */
+[data-ui2] .ui2-view .sketch-confirm-overlay { top: calc(var(--sp4) + var(--h-strip) + var(--sp3)); bottom: auto; }
+/* The edge and face tool strips (Fillet, Chamfer, Shell) show only to explain a refusal in the New
+   UI. Their reason is read in full: it wraps onto its own line instead of ending in "..." (review
+   #457: "(10 mm is to..."). And one number has one box: while the in-view box is up, it is the
+   value's only entry, so the strip does not show a second copy that can disagree with it. */
+[data-ui2] .ui2-view .fillet-command-strip { flex-wrap: wrap; overflow: visible; }
+[data-ui2] .ui2-view .fillet-command-strip .fillet-command-status { white-space: normal; max-width: 72ch; overflow: visible; }
+[data-ui2] .ui2-view:has([data-inview-box]) .fillet-command-strip .sketch-confirm-field { display: none; }
+
+
+/* Simulate audit: Flip side, Drag plane and Clear sat flush against each other on one line.
+   They keep one row with a real gap, and wrap as a group when the card is narrow. */
+.ui2-section-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp4) var(--sp6); padding-top: var(--sp2); }
+
+/* Beta QA 11-26: a double-click on the part card selected the hidden view-cube labels, and the highlight
+   flooded the Drawing sheet and panels once Drawing opened. The view and the sheet are not text to select;
+   real text entry inside them keeps its selection. */
+[data-ui2] .ui2-view,
+[data-ui2] .drawing-editor { user-select: none; -webkit-user-select: none; }
+[data-ui2] .ui2-view :is(input, textarea, [contenteditable='true'], [contenteditable='plaintext-only']),
+[data-ui2] .drawing-editor :is(input, textarea, [contenteditable='true'], [contenteditable='plaintext-only']) { user-select: text; -webkit-user-select: text; }

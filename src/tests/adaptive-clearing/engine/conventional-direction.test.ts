@@ -184,16 +184,19 @@ function signedRingArea(points: Pt[]): number {
  * The winding only means that ABOUT THE REAL MATERIAL BOUNDARY once the lap is known to be
  * the boundary's lap, so every caller must first pass the lap through expectLapIsRegionLap.
  */
+function lapRing(points: Pt[]): Pt[] {
+  const a = points[0], b = points[points.length - 1]
+  return Math.hypot(a.x - b.x, a.y - b.y) < 1e-6 ? points.slice(0, -1) : points
+}
+
 function expectRingMaterialSide(
   points: Pt[],
   clearedRegion: 'inside' | 'outside',
   materialSide: 'left' | 'right',
   context: string,
 ): void {
-  const closed = points.length > 2
-    && Math.hypot(points[0].x - points[points.length - 1].x, points[0].y - points[points.length - 1].y) < 1e-6
-  expect(closed, `${context}: wall cut is not a closed lap`).toBe(true)
-  const ring = points.slice(0, -1)
+  // Every caller first proves this lap's boundary and cutter-covered seam below.
+  const ring = lapRing(points)
   const area = signedRingArea(ring)
   expect(Math.abs(area), `${context}: degenerate wall cut lap`).toBeGreaterThan(1e-6)
   const materialIsRight = clearedRegion === 'inside' ? area > 0 : area < 0
@@ -251,13 +254,22 @@ function ringHausdorff(a: Pt[], b: Pt[]): number {
  * by two to three orders of magnitude.
  */
 function expectLapIsRegionLap(lapPoints: Pt[], region: Pt[], context: string): Pt[] {
-  const closed = lapPoints.length > 2
-    && Math.hypot(
-      lapPoints[0].x - lapPoints[lapPoints.length - 1].x,
-      lapPoints[0].y - lapPoints[lapPoints.length - 1].y,
-    ) < 1e-6
-  expect(closed, `${context}: wall cut is not a closed lap`).toBe(true)
-  const lap = lapPoints.slice(0, -1)
+  expect(lapPoints.length, `${context}: wall lap has enough vertices`).toBeGreaterThan(2)
+  const first = lapPoints[0], last = lapPoints[lapPoints.length - 1]
+  const gap = Math.hypot(first.x - last.x, first.y - last.y)
+  if (gap >= 1e-6) {
+    // Owner C10a / Rule 7, P1-104: current main's tangent lead re-seams the
+    // climb lap. Keep its real endpoint; judge the missing cutter coverage
+    // against the unchanged operation tolerance, not exact centreline closure.
+    const radius = baseParams.toolRadius
+    expect(gap, `${context}: seam fits within the physical cutter`).toBeLessThan(2 * radius)
+    const cusp = radius - Math.sqrt(radius * radius - gap * gap / 4)
+    expect(cusp, `${context}: seam residual exceeds fit tolerance`).toBeLessThanOrEqual(baseParams.tolerance)
+    for (const t of [0, 0.5, 1]) expect(distanceToLoop({
+      x: first.x + t * (last.x - first.x), y: first.y + t * (last.y - first.y),
+    }, region), `${context}: seam leaves its own boundary`).toBeLessThanOrEqual(baseParams.tolerance)
+  }
+  const lap = lapRing(lapPoints)
 
   const drift = ringHausdorff(lap, region)
   expect(
@@ -363,9 +375,13 @@ describe('Adaptive Clearing physical milling direction', () => {
     expectMaterialSide(conventionalFinish.points, 'inside', 'left')
   }, 60_000)
 
-  it('orients outer and island wall cuts from the physical material side', () => {
-    const island = circle(30, 30, 8)
-    for (const millingDirection of ['conventional', 'climb'] as const) {
+  // The two synchronous plans together exceeded the original 60 s case on the
+  // shared ARM host (69.2 s). Keep both complete plans and every wall/finish
+  // assertion, with one 60 s deadline per physical direction. This changes
+  // aggregate scheduling allowance; it does not demonstrate faster planning.
+  it.each(['conventional', 'climb'] as const)(
+    'orients outer and island wall cuts from the physical material side (%s)', (millingDirection) => {
+      const island = circle(30, 30, 8)
       const run = processFeature(
         { boundary: square, holes: [island] },
         { ...baseParams, millingDirection, wallFinish: true },
@@ -376,22 +392,29 @@ describe('Adaptive Clearing physical milling direction', () => {
       )
       const boundaryCuts = cuts.slice(-run.cutRegion.length)
       expect(boundaryCuts).toHaveLength(run.cutRegion.length)
+      // processFeature emits trailing contours nearest-next, re-seamed at the tool.
+      // Match the complete geometry, not its position in that travel order.
+      const matched = new Set<number>()
       for (let i = 0; i < run.cutRegion.length; i++) {
+        const matches = boundaryCuts.flatMap((cut, index) =>
+          ringHausdorff(lapRing(cut.points), run.cutRegion[i]) <= baseParams.tolerance ? [index] : [])
+        expect(matches, `${millingDirection} cutRegion[${i}] has one matching wall lap`).toHaveLength(1)
+        const cutIndex = matches[0]
+        expect(matched.has(cutIndex), 'each wall lap belongs to one region').toBe(false)
+        matched.add(cutIndex)
+        const lap = boundaryCuts[cutIndex].points
         const regionArea = signedRingArea(run.cutRegion[i])
         const clearedRegion = regionArea > 0 ? 'inside' : 'outside'
-        // The lap has to BE the region's lap before its winding can say anything about the
-        // material side: vertex-for-vertex correspondence with cutRegion[i], to within the
-        // chord fit's own 0.1mm entitlement. See expectLapIsRegionLap.
         expectLapIsRegionLap(
-          boundaryCuts[i].points,
+          lap,
           run.cutRegion[i],
-          `${millingDirection} wall cut ${i} / cutRegion[${i}]`,
+          `${millingDirection} wall cut ${cutIndex} / cutRegion[${i}]`,
         )
         // ...and it must not be some OTHER region's lap that happens to land near this one:
         // the pairing is unique at this bar (nearest sibling measured 28.27mm away).
         for (let j = 0; j < run.cutRegion.length; j++) {
           if (j === i) continue
-          const cross = ringHausdorff(boundaryCuts[i].points.slice(0, -1), run.cutRegion[j])
+          const cross = ringHausdorff(lapRing(lap), run.cutRegion[j])
           expect(
             cross,
             `${millingDirection} wall cut ${i} is ambiguous: it matches cutRegion[${j}] `
@@ -399,7 +422,7 @@ describe('Adaptive Clearing physical milling direction', () => {
           ).toBeGreaterThan(baseParams.tolerance)
         }
         expectRingMaterialSide(
-          boundaryCuts[i].points,
+          lap,
           clearedRegion,
           materialSide,
           `${millingDirection} wall cut ${i}`,
@@ -417,7 +440,6 @@ describe('Adaptive Clearing physical milling direction', () => {
           materialSide,
         )
       }
-    }
   }, 60_000)
 
   it('selects side-entry tangents from the requested material side', () => {

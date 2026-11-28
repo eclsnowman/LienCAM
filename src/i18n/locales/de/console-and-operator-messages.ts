@@ -5,6 +5,18 @@
 import type { Translation } from '../../index'
 
 const messages: Translation<'console-and-operator-messages'> = {
+  // PR #610: explain Control load regeneration before it starts.
+  "emissionRegenerating": "{{name}} wird neu berechnet: {{reason}}.",
+  // Review A-09: why an IGES file could not be read.
+  "importUnreadable": "\"{{name}}\" konnte nicht gelesen werden: {{reason}}.",
+  "igesStopsPartway": "die IGES-Datei bricht mittendrin ab (der Endabschnitt fehlt), sie wirkt also unvollst\u00e4ndig oder besch\u00e4digt; exportieren Sie sie erneut aus dem Programm, das sie erstellt hat",
+  "igesNoShapes": "der Geometriekern hat aus dieser IGES-Datei keine Formen gelesen",
+  "igesNoShapesDetail": "der Geometriekern hat aus dieser IGES-Datei keine Formen gelesen ({{detail}})",
+  "softLimitReopenJogOffAdvice": "Stop/Reset oder Unlock dr\u00fccken, um die Verbindung zum Controller wieder zu \u00f6ffnen, dann von der Grenze wegfahren. Kein Home All n\u00f6tig.",
+  // WO-3360: the stand-up offer's console lines (WO-3348), wording unchanged.
+  "standUpMovedAfterImport": "\"{{name}}\" wurde nach dem Import verschoben - nicht aufgerichtet; drehen Sie es von Hand, falls n\u00f6tig.",
+  "standUpPartGone": "Dieses Teil ist nicht mehr im Projekt - nichts wurde aufgerichtet.",
+  "standUpDone": "\"{{name}}\" wurde aufgerichtet (Y oben -> Z oben).",
   "postToolNumberAssigned": "T{{number}} wurde „{{name}}“ für dieses Programm zugewiesen.",
   "g53BottomOfTravel": "„{{name}}“, Zeile {{line}}: {{code}} fährt auf Maschinen-Z {{z}}, das untere Ende des Z-Verfahrwegs dieser Maschine. Es läuft wie geschrieben.",
   "g53BottomOfTravelMore": "„{{name}}“: {{count}} weitere Zeilen fahren ebenfalls an das untere Ende des Z-Verfahrwegs, die nächste in Zeile {{line}}.",
@@ -30,7 +42,18 @@ const messages: Translation<'console-and-operator-messages'> = {
   "outdatedReasonInterrupted": "er wurde noch berechnet, als das Programm geschlossen wurde",
   "outdatedReasonNoToolpath": "er hat keinen gespeicherten Werkzeugweg",
   "outdatedReasonOpened": "sein gespeicherter Werkzeugweg passt nicht zu seinen aktuellen Eingaben",
-  "outdatedReasonInputs": "seine Eingaben wurden nach dieser Berechnung geändert"
+  "outdatedReasonInputs": "seine Eingaben wurden nach dieser Berechnung geändert",
+  "outdatedReasonPartJoined": "{{part}} kam in {{stock}} dazu",
+  "userSpaceStorage71": "Blockbibliothek, Projektvorlagen und Bearbeitungsrezepte",
+  "userSpaceStorage72": "Skizzenblöcke, Projektvorlagen und Bearbeitungsrezepte, auf diesem Computer für jeden Auftrag abgelegt.",
+  // P11-1: post output and pictures that cannot be used
+  "postFileUnreadable": "die Datei ist kein Postprozessor, den LienCAM lesen kann (sie ist beschädigt, abgeschnitten oder keine Postprozessor-Datei)",
+  "pictureDamaged": "die Bilddatei ist beschädigt oder abgeschnitten",
+  "postFeedNotPositive": "Operation „{{operation}}“ würde bei Ausgabezeile {{line}} den Vorschub F{{value}} ausgeben; ein Vorschub muss über null liegen. Stellen Sie den Vorschub für ihr Werkzeug oder die Operation ein. Es wurde kein G-Code erzeugt.",
+  "postFeedMissing": "Operation „{{operation}}“ hat eine Bewegung ({{role}}) ohne Vorschub über null und würde mit dem Vorschub der vorigen Bewegung laufen. Stellen Sie den Vorschub für ihr Werkzeug oder die Operation ein. Es wurde kein G-Code erzeugt.",
+  "postSpindleNegative": "Operation „{{operation}}“ würde die Spindeldrehzahl S{{value}} ausgeben; eine Spindeldrehzahl kann nicht unter null liegen. Stellen Sie die Drehzahl für ihr Werkzeug oder die Operation ein. Es wurde kein G-Code erzeugt.",
+  "postToolNumberInvalid": "Werkzeug „{{tool}}“ (von Operation „{{operation}}“ verwendet) hat die Werkzeugnummer {{value}}; eine Werkzeugnummer ist eine ganze Zahl ab 0. Vergeben Sie eine in der Werkzeugbibliothek oder unter „Werkzeugnummern“ im Bildschirm Postprozessor.",
+  "sectionNoOpening": "{{operation}}: Der Schnitt ist auf dieser Höhe ganz aus Material, es gibt darin keine Tasche zum Ausräumen. Es wurde nichts geschnitten. Legen Sie den Schnitt dorthin, wo die Tasche ist, wählen Sie den Taschenboden, oder stellen Sie Begrenzung auf Rohteil, um um das Teil herum auszuräumen.",
 }
 
 export default messages

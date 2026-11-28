@@ -26,8 +26,10 @@
 //
 // Advisory only. The block never changes motion: ordinary controllers discard
 // comments, the streamer drops comment-only lines before sending, and the
-// motion digest is computed over prepared executable lines so it is invariant
-// to the block's presence.
+// versioned motion digest excludes comments and spindle/coolant words. Its
+// machine-specific coolant codes travel in the digest; operation motion anchors
+// travel in the descriptors so deleting accessory lines preserves source spans.
+// Unversioned exports retain their original executable-line hash verifier.
 //
 // V1 (WO-381): one envelope = ONE setup (header `v=1`, payload `setup: {...}`).
 // V2 (WO-412): one envelope = a SETUP LIST (header `v=2`, payload

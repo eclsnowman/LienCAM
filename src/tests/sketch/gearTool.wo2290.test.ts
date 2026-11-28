@@ -27,9 +27,12 @@ beforeEach(() => {
   tools.setGearParams?.({ teeth: 20, module: 2, pressureAngle: 20, rootFillet: 0.3 })
 })
 const center = { x: 7, y: -3 }
-const cursor = { x: 29, y: -3 }
+// Review B-17 repin (rule 7): the second click now sets the pitch radius, so draw() clicks AT the
+// pitch radius of the typed teeth x module. Every outline below keeps the size it pinned before.
 function draw(teeth = 20, pressureAngle: 14.5 | 20 | 25 = 20): Sketch {
   tools.setGearParams({ teeth, pressureAngle })
+  const { module } = toolStore.getState().gearParams
+  const cursor = { x: center.x + teeth * module / 2, y: center.y }
   tools.armTool('gear')
   tools.click(center, 0.05, null, false)
   expect(store.getState().activeSketch!.entities).toHaveLength(3)
@@ -139,7 +142,10 @@ describe('WO-2290 gear through the production sketch engine', () => {
     expect(preview[0]).toEqual(preview[preview.length - 1])
     tools.click(rotatedCursor, 0.05, null, false)
     const sk = store.getState().activeSketch!
-    expect(sk.entities.find((e) => e.kind === 'circle')).toMatchObject({ radius: 22.5 })
+    // Review B-17 repin: the click 10 mm from the centre sets the pitch radius (was 30 x 1.5 / 2 =
+    // 22.5 whatever the click); teeth stay 30 and the module follows, 2 x 10 / 30 = 0.667 (rounded to 0.001 mm).
+    expect((sk.entities.find((e) => e.kind === 'circle') as { radius: number }).radius).toBeCloseTo(10, 1)
+    expect(toolStore.getState().gearParams).toMatchObject({ teeth: 30, module: 0.667 })
     for (const e of outer(sk)) {
       const pts = samples(e, 1)
       for (const p of pts) expect(preview.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-8)).toBe(true)
@@ -216,7 +222,7 @@ describe('WO-2290 gear through the production sketch engine', () => {
       tool: { id: 't', name: '1mm endmill', type: 'flat_end_mill', diameter: 1, fluteLength: 20, shankDiameter: 1, overallLength: 40, numberOfFlutes: 2, material: 'carbide', coating: 'none', notes: '', feedsAndSpeeds: { default: { rpm: 10000, feedRate: 500, plungeRate: 100, depthOfCut: 2, stepover: 0.5 } } },
       heights: { clearanceHeight: 5, retractHeight: 3, feedHeight: 1, topHeight: 0, topHeightMode: 'absolute', bottomHeight: -2, bottomHeightMode: 'absolute' },
       passes: { stepdown: 5, stepover: 0.5, stockToLeave: 0, finishPasses: 1, springPasses: 0 },
-      linking: { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+      linking: { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, },
     } as unknown as ContourWorkerPayload
     const cuts = buildContourToolpath(payload).filter((m) => m.role === 'cut')
     expect(cuts.length).toBeGreaterThan(40)

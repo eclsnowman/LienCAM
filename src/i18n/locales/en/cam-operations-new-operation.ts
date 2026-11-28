@@ -1,5 +1,7 @@
 // WO-2321: English UI text; numeric formatting remains at the call sites.
 const words = {
+  "Simulation_cell_size": "Simulation cell size",
+  "Auto_from_job": "Auto (from job)",
   "NewOperationModalBody": {
     "Drill_larger_than_hole": "Drill {{drill}} {{unit}} is larger than this {{hole}} {{unit}} hole",
     "Minimize_Z_travel": "Minimize Z travel",
@@ -1573,7 +1575,12 @@ const words = {
     "left_uncut_a_tool_with_a_longer_reach_cuts": "left uncut; a tool with a longer reach cuts the rest.",
     "Reach": "Reach",
     "Stopped_short": "Stopped short",
-    "message": "Stopped short: reached Z {{reached}} of Z {{asked}} asked - {{uncut}} mm of cutting path left uncut; a tool with a longer reach cuts the rest."
+    "message": "Stopped short: reached Z {{reached}} of Z {{asked}} asked - {{uncut}} mm of cutting path left uncut; a tool with a longer reach cuts the rest.",
+    "messageFit": "Stopped short: reached Z {{reached}} of Z {{asked}} asked - {{uncut}} mm of cutting path left uncut; a cutter that fits beside the part cuts the rest.",
+    "messageWorkholding": "Stopped short: reached Z {{reached}} of Z {{asked}} asked - {{uncut}} mm of cutting path left uncut; a setup that holds the part clear of this spot cuts the rest.",
+    "trimmed": "{{uncut}} mm of path left uncut where the tool would rub.",
+    "trimmedFit": "{{uncut}} mm left uncut: cutter would cut the part.",
+    "trimmedWorkholding": "{{uncut}} mm left uncut: tool would hit the workholding."
   },
   "ResolvedHeightPlanInspector": {
     "Invalid": "Invalid",
@@ -1688,6 +1695,7 @@ const words = {
     "Shaded_no_edges": "Shaded, no edges",
     "Unshaded_wireframe": "Unshaded (wireframe)",
     "Translucent": "Translucent",
+    "Rendered": "Rendered",
     "Grid_spacing": "Grid spacing",
     "Grid_spacing_tooltip": "Grid spacing ({{p1}})",
     "Nest_seed_outline": "Nest seed outline",
@@ -1703,7 +1711,9 @@ const words = {
     "mm": "{{p1}} mm",
     "Flip_side": "Flip side",
     "Drag_plane": "Drag plane",
-    "Clear": "Clear"
+    "Clear": "Clear",
+    "needsHeightPlanes": "Turn on Height planes first.",
+    "needsSectionView": "Turn on Section view first."
   },
   "SeatInViseStrip": {
     "Moving_marks_no_operations_outdated": "Moving {{p1}} marks no operations outdated.",
@@ -1789,6 +1799,7 @@ const words = {
     "Retry_this_view": "Retry this view"
   },
   "ViewportOverlay": {
+    "Link": "Link (non-cutting)",
     "Cut": "Cut",
     "Rapid": "Rapid",
     "Helix": "Helix",

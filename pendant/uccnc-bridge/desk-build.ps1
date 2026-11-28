@@ -18,6 +18,8 @@
 # precisely the bug. If you need two binaries at once (an A/B control), use the
 # bridge's own --inject-* flags, which run the SAME binary both ways by design.
 
+param([switch]$CheckPrerequisites)
+
 $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -53,19 +55,36 @@ function Get-Sha256([string]$path) {
   }
 }
 
+# Keep the test preflight and the actual build on the same input lookup rules.
+# Exit 2 means an external prerequisite is absent; other errors remain failures.
+$wrapper = Join-Path $here 'UC100_wrapper.cs'
+$fromMain = Join-Path $sourceRoot 'pendant\uccnc-bridge\UC100_wrapper.cs'
+$bin = Join-Path $here 'bin'
+if (-not (Test-Path (Join-Path $bin 'UC100.dll'))) { $bin = Join-Path $sourceRoot 'pendant\uccnc-bridge\bin' }
+$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$missing = @(
+  if (-not (Test-Path $wrapper) -and -not (Test-Path $fromMain)) { 'UC100_wrapper.cs (ignored native API header)' }
+  if (-not (Test-Path (Join-Path $bin 'UC100.dll'))) { 'UC100.dll (ignored native library)' }
+  if (-not (Test-Path (Join-Path $bin 'FTD2XX.dll'))) { 'FTD2XX.dll (ignored native library)' }
+  if (-not (Test-Path (Join-Path $sourceRoot 'docs\machine\profiles\LienCNCV2.pro'))) { 'LienCNCV2.pro (local desk profile)' }
+  if (-not (Test-Path $csc)) { '.NET Framework C# compiler' }
+)
+if ($missing.Count -gt 0) {
+  $reason = 'needs native desk prerequisites: ' + ($missing -join ', ')
+  if ($CheckPrerequisites) { Write-Output $reason; exit 2 }
+  throw $reason
+}
+if ($CheckPrerequisites) { exit 0 }
+
 New-Item -ItemType Directory -Force $out, "$root\API\DLL", "$root\Profiles" | Out-Null
 
 # UC100_wrapper.cs is CNCdrive's proprietary header and is gitignored, so a
 # runner worktree does not have it. It lives in the main checkout.
-$wrapper = Join-Path $here 'UC100_wrapper.cs'
 if (-not (Test-Path $wrapper)) {
-  $fromMain = (Join-Path $sourceRoot 'pendant\uccnc-bridge\UC100_wrapper.cs')
-  if (-not (Test-Path $fromMain)) { throw "UC100_wrapper.cs not found here or at $fromMain" }
   Copy-Item $fromMain $wrapper -Force
   Write-Output "copied UC100_wrapper.cs from the main checkout"
 }
 
-$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc /nologo /unsafe /platform:x64 /target:winexe /out:"$exe" `
     (Join-Path $here 'Bridge.cs') (Join-Path $here 'Machine.cs') `
     (Join-Path $here 'Json.cs')   (Join-Path $here 'Vfd.cs') $wrapper
@@ -89,8 +108,6 @@ Copy-Item -LiteralPath $boardSource -Destination $boardOutput -Recurse -Force
 
 # The bridge refuses to start unless it resolves the profile, API\DLL\UC100.dll
 # under the install root, and ftd2xx64.dll AT the root.
-$bin = Join-Path $here 'bin'
-if (-not (Test-Path (Join-Path $bin 'UC100.dll'))) { $bin = (Join-Path $sourceRoot 'pendant\uccnc-bridge\bin') }
 Copy-Item (Join-Path $bin 'UC100.dll')  "$root\API\DLL\UC100.dll" -Force
 Copy-Item (Join-Path $bin 'FTD2XX.dll') "$root\ftd2xx64.dll"      -Force
 Copy-Item (Join-Path $sourceRoot 'docs\machine\profiles\LienCNCV2.pro') "$root\Profiles\" -Force

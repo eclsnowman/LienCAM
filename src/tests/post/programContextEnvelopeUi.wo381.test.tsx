@@ -13,9 +13,9 @@ import type { Operation, Project, Setup, Stock } from '../../types'
 import { makeMachine, makeOp, makeTool, makeWcs, move, stampGenerationCurrent } from './helpers'
 import { typedMock } from '../support/typedMock'
 
-vi.mock('../../components/machine/ProgramPreview', () =>
+vi.mock('../../components/machine/ProgramPreview', async () =>
   typedMock<typeof import('../../components/machine/ProgramPreview')>({
-    ProgramPreview: () => <div data-testid="program-preview-stub" />,
+    ProgramPreview: (await import('../support/ProgramPreviewSlots')).ProgramPreviewSlots,
   }))
 
 const mem = new Map<string, string>()
@@ -29,7 +29,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
 const { useCamStore } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
@@ -81,22 +81,32 @@ afterEach(() => {
 function openModal(project: Project): void {
   act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary } as never) })
   render(<PostProcessModal />)
-  act(() => { useCamStore.getState().openModal('post-process') })
+  openPostCard()
 }
 
 const toggleInput = () =>
   screen.getByTestId('post-include-context-row').querySelector('input[type="checkbox"]') as HTMLInputElement
+// Owner 11-09: the same explanation belongs to hover/Help, not a permanent paragraph.
+const contextHint = () => {
+  const help = screen.getByTestId('post-include-context-help')
+  fireEvent.focus(help)
+  const text = document.getElementById(help.getAttribute('aria-describedby') ?? '')?.textContent
+  fireEvent.blur(help)
+  return text
+}
 const previewText = () => screen.getByTestId('post-gcode-preview').textContent ?? ''
 
 describe('WO-381: Post Process "Include LienCAM context"', () => {
   it('is ON by default for a certified post (UCCNC from the machine), and the preview ends in the LCX1 block after M30', () => {
     openModal(makeProject([makeSetup('s1', 'Setup One', 54)]))
     expect(toggleInput().checked).toBe(true)
-    expect(toggleInput().disabled).toBe(false)
+    // Rule 7 repin (11-05 kit move): the kit Toggle stays focusable and says why it is unavailable
+    // (aria-disabled plus a reason), instead of the native disabled attribute.
+    expect(toggleInput().getAttribute('aria-disabled')).toBeNull()
     const text = previewText()
     expect(text).toMatch(/M30\n\( LCX1 v=1 n=\d+ bytes=\d+ \)\n\( LCX1 sha256=/)
     expect(text.trimEnd().endsWith('( LCX1 end )')).toBe(true)
-    expect(screen.getByTestId('post-include-context-hint').textContent).toMatch(/written after M30 as \d+ comment lines/)
+    expect(contextHint()).toMatch(/written after M30 as \d+ comment lines/)
   })
 
   it('OFF removes the whole block and the preview is the plain program', () => {
@@ -106,15 +116,15 @@ describe('WO-381: Post Process "Include LienCAM context"', () => {
     expect(toggleInput().checked).toBe(false)
     expect(previewText()).not.toMatch(/LCX1/)
     expect(previewText().trimEnd().endsWith('M30')).toBe(true)
-    expect(screen.getByTestId('post-include-context-hint').textContent).toMatch(/off - the file is the plain program only/)
+    expect(contextHint()).toMatch(/off - the file is the plain program only/)
   })
 
   it('is OFF and disabled for an uncertified post (Generic)', () => {
     openModal(makeProject([makeSetup('s1', 'Setup One', 54)], 'generic'))
     expect(toggleInput().checked).toBe(false)
-    expect(toggleInput().disabled).toBe(true)
+    expect(toggleInput().getAttribute('aria-disabled')).toBe('true')
     expect(previewText()).not.toMatch(/LCX1/)
-    expect(screen.getByTestId('post-include-context-hint').textContent).toMatch(/not certified for LienCAM context/)
+    expect(contextHint()).toMatch(/not certified for LienCAM context/)
   })
 
   it('WO-412: a combined multi-setup program carries one v=2 block and the hint names the setup count', () => {
@@ -131,7 +141,7 @@ describe('WO-381: Post Process "Include LienCAM context"', () => {
     expect(previewText().match(/LCX1 v=2 /g)).toHaveLength(1)
     expect(previewText()).toMatch(/\nG54\n/)
     expect(previewText()).toMatch(/\nG55\n/)
-    expect(screen.getByTestId('post-include-context-hint').textContent).toMatch(/setup information for 2 setups written after M30 as \d+ comment lines/)
+    expect(contextHint()).toMatch(/setup information for 2 setups written after M30 as \d+ comment lines/)
   })
 })
 
@@ -169,3 +179,5 @@ describe('WO-381: Control "Open file" binds an exported file to its setup', () =
     expect(screen.getByTestId('control-program-context').getAttribute('data-staleness')).toBe('no-context')
   })
 })
+
+const { openPostCard } = await import('../support/newUiPost')

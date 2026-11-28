@@ -1,0 +1,196 @@
+/* WO-3294: Setup cards. Colours and sizes come from the theme tokens only. */
+.ui2-card-body { display: flex; flex-direction: column; gap: var(--sp3); padding: var(--sp3); min-width: 0; }
+.ui2-card-actions { display: flex; gap: var(--sp2); flex-wrap: wrap; }
+.ui2-readout { color: var(--tx2); overflow-wrap: anywhere; }
+.ui2-selection-row { display: flex; align-items: center; gap: var(--sp2); justify-content: space-between; }
+.ui2-textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: var(--sp2); font: inherit;
+  /* grows with its text (three lines at least, twelve at most) so a long note is not cut off in a roomy card */
+  field-sizing: content; min-height: calc(3lh + 2 * var(--sp2) + 2px); max-height: calc(12lh + 2 * var(--sp2) + 2px);
+  color: var(--tx); background: var(--app); border: 1px solid var(--b1); border-radius: var(--r-sm);
+}
+
+.ui2-lead { margin: 0 0 var(--sp2); color: var(--tx2); }
+.ui2-choice { display: flex; flex-direction: column; gap: var(--sp1); margin-bottom: var(--sp2); }
+.ui2-hint { margin: 0; color: var(--tx3); font-size: var(--f-body); }
+
+.ui2-alert { margin: 0 0 var(--sp2); color: var(--err); overflow-wrap: anywhere; }
+.ui2-setup-form { display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-corner-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp2); }
+.ui2-fixture-row { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp3) 0; border-top: 1px solid var(--b1); }
+.ui2-setup-pickbar { position: fixed; top: var(--sp5); left: 50%; transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 2 * var(--sp5)); }
+/* Reserve the quantity input hit width after padding, the unit gap and borders. */
+.ui2-nest-part, .ui2-nest-part-head { display: grid; grid-template-columns: minmax(0, 1fr) max(6ch, calc(var(--hit) + 2 * var(--sp4) + var(--sp2) + 2px)) max(var(--h-ctl), var(--hit)); align-items: center; gap: var(--sp2); margin-bottom: var(--sp2); }
+.ui2-nest-part-head { color: var(--tx3); font-size: var(--f-cap); }
+.ui2-nest-part .kit-toggle-label { min-width: var(--hit); gap: var(--sp1); }
+.ui2-nest-part > .kit-toggle, .ui2-nest-part-name > .kit-toggle { min-width: 0; }
+.ui2-nest-part .kit-toggle-text { overflow-wrap: anywhere; }
+.ui2-nest-part .kit-number { min-width: 0; }
+[data-ui2] .ui2-nest-part .kit-number input { min-width: var(--hit); }
+/* Disabled quantity and lock reasons grow into the card, clear of its right edge. */
+[data-ui2] .ui2-nest-part .kit-reason {
+  left: auto; right: 0;
+  max-width: calc(var(--ui2-panel-w, var(--w-props)) - 6 * var(--sp3));
+  overflow-wrap: anywhere;
+}
+/* Design parts D5: a 3D part's row carries a small 3D badge after its name. */
+.ui2-nest-part-name { display: flex; align-items: center; gap: var(--sp1); min-width: 0; }
+.ui2-nest-part-badge { flex: none; padding: 0 var(--sp1); border: 1px solid var(--b1); border-radius: var(--r-sm); font-size: var(--f-cap); color: var(--tx2); }
+/* Owner 2026-11-08: keep Seed / Copy numbers readable beside long source names in both views. */
+.ui2-browser-node[data-testid^="browser-node-nest:"] .kit-browserrow-meta { flex: none; }
+.ui2-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp2); }
+.button.ui2-alert, button.ui2-alert { background: none; border: 0; padding: 0; font: inherit; text-align: left; cursor: pointer; }
+/* windows are drawn zoomed by the interface scale, so the viewport limit of a dialog is divided by it */
+.ui2-windows .kit-dialog { max-height: calc(100vh / var(--ui2-scale, 1) - var(--sp7)); }
+/* spec 5.1 rule 4 in the dialogs this lane draws (windows sit beside the shell, so the floor is set here too):
+   every control keeps the 20 px floor after the interface scale */
+.ui2-windows { --hit: calc(var(--min-hit, 20px) / var(--ui2-scale, 1)); }
+.ui2-windows .kit-select { height: max(var(--h-ctl), calc(var(--hit) + 2px)); }
+.ui2-windows .kit-dialog :is(input:not([type="checkbox"]), select, button, textarea, .kit-button, .kit-textfield) { min-height: var(--hit); }
+
+/* the Work origin card: the kit Card fills the Properties slot; its body scrolls, Cancel and OK stay in the footer */
+.ui2-setup-card { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ui2-setup-card > .kit-card { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ui2-setup-card .kit-card-body { flex: 1; min-height: 0; overflow: auto; }
+/* the setup pill sits beside the title, as in the M1 Work origin card */
+.ui2-setup-card .kit-card-header > .kit-card-title { flex: 0 1 auto; }
+.ui2-setup-card .kit-card-header > .kit-pill { margin-right: auto; }
+.ui2-setup-display { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp3); padding: var(--sp2) 0; }
+
+/* the setup chips of the strip */
+.ui2-setup-chips { display: flex; align-items: center; gap: var(--sp2); flex-wrap: wrap; }
+.ui2-setup-chips-label { color: var(--tx2); font-size: var(--f-cap); padding: 0 var(--sp4); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-setup-chip {
+  display: inline-flex; align-items: center; gap: var(--sp3); min-height: max(var(--hit, 20px), 28px); padding: 0 var(--sp4);
+  border: 1px solid transparent; border-radius: var(--r-md); background: transparent; color: var(--tx); font: inherit; cursor: pointer;
+}
+.ui2-setup-chip:hover { background: var(--ctl-hover); }
+.ui2-setup-chip[data-active="true"] { border-color: var(--acc); background: var(--acc-soft); color: var(--acc-ink); }
+.ui2-setup-chip .kit-icon { width: var(--ic-size-strip); height: var(--ic-size-strip); display: inline-block; }
+/* each option keeps the 20 px hit floor at every scale (the segments sit 1 px inside a 1 px border) */
+
+/* M3 B1: a part import in progress (Parts section): file and seconds, a bar over the four steps, the step */
+.ui2-import-progress { display: flex; flex-direction: column; gap: var(--sp2); width: 100%; padding: var(--sp3); border: 1px solid var(--acc); border-radius: var(--r-md); background: var(--acc-soft); }
+.ui2-import-progress-title { display: flex; gap: var(--sp3); align-items: baseline; color: var(--tx); font-weight: 600; }
+.ui2-import-progress-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ui2-import-progress-time { flex: none; color: var(--tx2); font-variant-numeric: tabular-nums; font-weight: 400; }
+.ui2-import-progress-bar { display: block; height: 4px; border-radius: 2px; background: var(--b2); overflow: hidden; }
+.ui2-import-progress-bar > span { display: block; width: 0; height: 100%; background: var(--acc); transition: width .3s; }
+.ui2-import-progress-bar[data-step='1'] > span { width: 25%; }
+.ui2-import-progress-bar[data-step='2'] > span { width: 50%; }
+.ui2-import-progress-bar[data-step='3'] > span { width: 75%; }
+.ui2-import-progress-bar[data-step='4'] > span { width: 100%; }
+
+/* M3 B8: the Work origin picker (the Edit Setup window's look, in kit tokens). */
+.ui2-origin-modes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp1); margin-bottom: var(--sp1); }
+.ui2-origin-modes > .kit-buttonwrap { min-width: 0; display: flex; }
+/* M9 (the 1024 x 600 census): five one-word tiles need about 250 px. In a narrower card (the compact
+   Properties, 280 px) they no longer fit one row and the wider words pushed into their neighbours, so the
+   row becomes three and two: every word stays whole and no tile covers another. */
+.ui2-origin-modesbox { container-type: inline-size; }
+@container (max-width: 250px) { .ui2-origin-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+[data-ui2] .ui2-origin-modes .kit-button[data-form="big"] {
+  flex: 1; min-width: min-content; max-width: none; height: auto; min-height: var(--h-big);
+  padding: var(--sp2) var(--pad-tile); border-radius: var(--r-sm);
+}
+/* a tile label is one line (spec 6.6): the words are one word each, and a narrow card ends one with an ellipsis */
+[data-ui2] .ui2-origin-modes .kit-button[data-form="big"] .kit-button-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+[data-ui2] .ui2-origin-modes .kit-button[data-form="big"][data-on="true"] { box-shadow: inset 0 -2px 0 var(--acc); }
+.ui2-origin-picker {
+  --ui2-origin-inset: 14px;
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp1);
+  padding: var(--sp2) 0;
+}
+.ui2-origin-edge { font-family: var(--mono); font-size: var(--f-cap); color: var(--tx2); }
+.ui2-origin-plate {
+  position: relative; width: min(100%, 240px);
+  background: var(--app); border: 1px solid var(--b1); border-radius: var(--r-md);
+}
+.ui2-origin-stock {
+  position: absolute; inset: var(--ui2-origin-inset);
+  background: var(--ctl-hover); border: 1.5px solid var(--b3); border-radius: 2px;
+}
+.ui2-origin-dot {
+  /* the hit target keeps the 20 px floor at every interface scale (--hit); the mark stays small inside */
+  --ui2-origin-dot-size: max(24px, var(--hit, 24px));
+  position: absolute; width: var(--ui2-origin-dot-size); height: var(--ui2-origin-dot-size); min-width: 0; min-height: 0;
+  margin: calc(var(--ui2-origin-dot-size) / -2) 0 0 calc(var(--ui2-origin-dot-size) / -2); padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; cursor: pointer;
+}
+.ui2-origin-dot-mark {
+  width: 10px; height: 10px; border-radius: 50%; background: var(--tx3);
+  box-shadow: 0 0 0 2px var(--app); transition: transform 80ms ease-out, background 80ms;
+}
+.ui2-origin-dot:hover .ui2-origin-dot-mark, .ui2-origin-dot:focus-visible .ui2-origin-dot-mark { background: var(--tx); transform: scale(1.3); }
+.ui2-origin-dot:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.ui2-origin-dot[aria-checked="true"] .ui2-origin-dot-mark { background: var(--acc); transform: scale(1.4); box-shadow: 0 0 0 3px var(--acc-soft), 0 0 0 1px var(--app); }
+.ui2-origin-dot[aria-disabled="true"] { cursor: not-allowed; opacity: 0.6; }
+/* the nine points sit on the stock outline: row 0 is the back, column 0 the left */
+.ui2-origin-sizer { display: block; width: 100%; height: auto; }
+:is(.ui2-origin-dot, .ui2-origin-axes-at)[data-col="0"] { left: var(--ui2-origin-inset); }
+:is(.ui2-origin-dot, .ui2-origin-axes-at)[data-col="1"] { left: 50%; }
+:is(.ui2-origin-dot, .ui2-origin-axes-at)[data-col="2"] { left: calc(100% - var(--ui2-origin-inset)); }
+:is(.ui2-origin-dot, .ui2-origin-axes-at)[data-row="0"] { top: var(--ui2-origin-inset); }
+:is(.ui2-origin-dot, .ui2-origin-axes-at)[data-row="1"] { top: 50%; }
+:is(.ui2-origin-dot, .ui2-origin-axes-at)[data-row="2"] { top: calc(100% - var(--ui2-origin-inset)); }
+/* the picked point's X and Y, drawn from it along the stock edges */
+.ui2-origin-axes-at { position: absolute; width: 0; height: 0; pointer-events: none; }
+.ui2-origin-axes-at::before, .ui2-origin-axes-at::after { content: ''; position: absolute; left: 0; top: 0; }
+.ui2-origin-axes-at::before { width: 26px; height: 2px; margin-top: -1px; background: var(--axis-x); }
+.ui2-origin-axes-at::after { width: 2px; height: 26px; margin: -26px 0 0 -1px; background: var(--axis-y); }
+.ui2-origin-axes { display: flex; align-items: flex-end; gap: var(--sp2); align-self: center; font-family: var(--mono); font-size: var(--f-cap); font-weight: 700; }
+.ui2-origin-ax { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.ui2-origin-ax[data-axis="x"], .ui2-origin-axes [data-axis="x"] { stroke: var(--axis-x); color: var(--axis-x); }
+.ui2-origin-ax[data-axis="y"], .ui2-origin-axes [data-axis="y"] { stroke: var(--axis-y); color: var(--axis-y); }
+.ui2-origin-readout {
+  display: flex; flex-direction: column; gap: var(--sp1);
+  padding: var(--sp2) var(--sp3); border: 1px solid var(--b1); border-radius: var(--r-sm); background: var(--app);
+  font-family: var(--mono); font-variant-numeric: tabular-nums;
+}
+.ui2-origin-readout-label { display: flex; justify-content: space-between; color: var(--tx2); font-size: var(--f-cap); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-origin-readout-vals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp2); font-size: var(--f-body); }
+.ui2-origin-readout-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui2-origin-readout-axis { margin-right: 0.4em; font-weight: 700; }
+.ui2-origin-readout-val[data-axis="x"] { color: var(--axis-x); }
+.ui2-origin-readout-val[data-axis="y"] { color: var(--axis-y); }
+.ui2-origin-readout-val[data-axis="z"] { color: var(--axis-z); }
+/* the Top / Bottom face toggle spans the card, as in the window */
+.ui2-setup-form [data-testid="setup-corner-face"] { width: 100%; }
+.ui2-setup-form [data-testid="setup-corner-face"] .kit-segments { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+/* a new setup's stock choice spans the card and, where its words do not fit side by side in a
+   language or a narrow card, wraps onto a second row of segments instead of running past the card */
+.ui2-setup-form [data-testid="setup-new-stock-kind"] { width: 100%; max-width: 100%; min-width: 0; height: auto; min-height: var(--h-ctl); }
+.ui2-setup-form [data-testid="setup-new-stock-kind"] .kit-segments { display: flex; flex-wrap: wrap; width: 100%; max-width: 100%; height: auto; min-height: inherit; }
+.ui2-setup-form [data-testid="setup-new-stock-kind"] .kit-segment { flex: 1 1 auto; }
+/* W3: the setup card's Stock section: Auto | Fixed side by side, then the parts in the stock as a list */
+/* the part's name is the kit Button at its own size; a name too long for the row puts the trash can
+   on the next line rather than squeezing the name */
+.ui2-setup-stock-partrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp1); }
+.ui2-setup-stock-partrow > .kit-buttonwrap:first-child { flex: 1; display: flex; }
+[data-ui2] .ui2-setup-stock-partrow > .kit-buttonwrap:first-child > .kit-button { flex: 1; justify-content: flex-start; }
+.ui2-setup-stock-parts { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp1); margin-top: var(--sp1); }
+/* Move stock sits beside Lock, not pinned to the far edge of a wide card (the proximity rule) */
+.ui2-setup-stock-lockrow { display: flex; align-items: center; justify-content: flex-start; gap: var(--sp5); margin-top: var(--sp1); }
+.ui2-setup-stock-align { display: flex; align-items: center; gap: var(--sp1); }
+
+/* In-view handles B6: Move's typed position beside the gizmo (same look as the model view's in-view box) */
+.setup-move-box {
+  position: fixed; left: 0; top: 0; z-index: 20; display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  padding: 3px 6px; border-radius: 6px;
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); font-size: var(--f-body);
+}
+.setup-move-box[hidden] { display: none; }
+.setup-move-box-field { display: flex; align-items: center; gap: 3px; }
+.setup-move-box-label, .setup-move-box-unit { color: var(--text-muted); }
+.setup-move-box input { width: 64px; }
+/* WO-3379: the reach check; its count sits right beside the switch, never pushed to the far edge */
+.ui2-setup-reach { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: var(--sp2) var(--sp3); padding: var(--sp2) 0; }
+
+/* review A-16: the Turn box shares its row with -90 and +90; the box gives way so the row never runs past the card */
+.ui2-turn-row { display: flex; align-items: center; gap: var(--sp2); min-width: 0; width: 100%; }
+[data-ui2] .ui2-turn-row > .kit-field { flex: 1 1 0; min-width: 0; width: auto; }
+.ui2-turn-row > :not(.kit-field) { flex: none; }
+
+/* Owner 11-08: Parts and the other bed sections are children of their bed row. */
+.ui2-bed-contents { margin-inline-start: var(--sp6); }

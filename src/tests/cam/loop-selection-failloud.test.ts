@@ -34,7 +34,7 @@ const heights: HeightParams = {
 const passes: PassParams = { stepdown: 5, stepover: 1.5, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 // A generous 40x40 closed square so generateRings cannot collapse with a 3mm tool.
 const SQUARE: LoopData = {

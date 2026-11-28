@@ -1,11 +1,17 @@
+import { setupNeedsMachiningFrame } from '../../lib/cam/setupMachiningFrame'
+import { stockVolume } from '../../kernel/world/stock'
 import { textFor, useText } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
+const operatorMessage = textFor('console-and-operator-messages')
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { Play, Pause, SkipBack, SkipForward, ChevronUp, MonitorPlay } from 'lucide-react'
 import { useCamStore } from '../../store'
+import { Toggle } from '../kit/inputs'
+import { isNewUiOn } from '../../ui2/newUiSwitch'
 import { feedLabel, fmtDim, fmtFeed, unitLabel } from '../../lib/ui/unitFormat'
 import { toWork } from '../../lib/post/coords'
-import { HeightmapSimulator } from '../../lib/simulation/HeightmapSimulator'
+import { jobCellSize, type DetailCut } from '../../lib/simulation/simDetail'
+import { HeightmapSimulator, type HeightmapDirty } from '../../lib/simulation/HeightmapSimulator'
 import { publishSimulationStock } from '../../lib/exportCenter'
 import { VoxelSimulator, type VoxelSimTool } from '../../lib/simulation/VoxelSimulator'
 import type { StockBounds, VoxelField } from '../../lib/simulation/voxel/VoxelField'
@@ -21,16 +27,22 @@ import {
   type ToolpathWindowSegment,
 } from '../../lib/simulation/toolpathWindow'
 import { seedPoseKeyForGeo } from '../../lib/cam/nesting/instanceToolpath'
-import { collectToolpathSections } from '../../lib/cam/nesting/nestRuntime'
+import { collectToolpathSections, partGridKey } from '../../lib/cam/nesting/nestRuntime'
 import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
-import { buildToolProfile, tipOffsetAtRadius, undercutBodyTopAtRadius, undercutSolidFor } from '../../lib/tool/toolProfile'
+import { buildToolProfile, tipOffsetAtRadius, undercutBodyResumeAtRadius, undercutBodyTopAtRadius, undercutSolidFor } from '../../lib/tool/toolProfile'
 import { isStockCuttingRole, effectiveMoveRole } from '../../lib/cam/stockCuttingRoles'
+import { motionRoleClass } from '../../lib/heights/moveRoles'
 import { requireFinitePositiveFeed } from '../../lib/cam/runtime'
 import { resolveFeedrates } from '../../lib/cam/feedrates'
 import { selectEnabledOperations } from '../../lib/cam/operationSuppression'
+import { stableSimSetup } from '../../lib/simulation/simSetupIdentity'
 import { operationDependsOnPredecessors, operationRegenerationInputsKey } from '../../lib/cam/generationFingerprint'
 import { ToolpathFeedEstimatePanel } from '../toolpath/ToolpathFeedEstimatePanel'
+import { getLiveDeviation, publishLiveDeviation } from '../../lib/simulation/liveDeviation'
+import { IDLE_SIM, getSimSnapshot, publishSimActions, publishSimPosition, publishSimReset, publishSimState, type SimContactHit, type SimNote, type SimOpSegment } from './simController'
 import { clearanceAllowanceMmOf } from '../../lib/cam/holderClearanceGate'
+import { TravelStockCheck, travelContactConsoleLines } from '../../lib/simulation/travelStockContact'
+import { startKeyframeFill, type KeyframeFill } from '../../lib/simulation/keyframeFill'
 import {
   checkWorkholdingContact,
   primeWorkholdingContactShapes,
@@ -64,6 +76,7 @@ const KEYFRAME_BUDGET_BYTES = 384 * 1024 * 1024
 const KEYFRAME_MAX = 48
 
 export interface SimFrame {
+  profileData?: ReturnType<typeof buildToolProfile> | null
   fromX: number; fromY: number; fromZ: number
   toX: number;   toY: number;   toZ: number
   startMs: number
@@ -76,6 +89,7 @@ export interface SimFrame {
   toolRadius: number              // resolved at frame-build time (heightmap carving)
   profile: (d: number) => number  // radial Z-offset profile for shaped tools (heightmap)
   bodyTop?: (d: number) => number // undercut tools only: top of the body over the tip (heightmap, WO-1964)
+  bodyResume?: (d: number) => number // undercut tools only: where the body starts again above that gap (Sim Truth #4)
   tool?: VoxelSimTool             // resolved tool shape for voxel carving (ADR-0028)
 }
 
@@ -121,9 +135,18 @@ function toolBodyTop(cfg: ToolGeoCfg | null): ((d: number) => number) | undefine
   return solid === null ? undefined : (d) => undercutBodyTopAtRadius(solid, d)
 }
 
+// Sim Truth #4: the companion of toolBodyTop - where the body resumes above the
+// gap (a D5 shank straight over a thread tooth). A column taller than it is cut
+// down to it instead of kept whole. undefined exactly where toolBodyTop is.
+function toolBodyResume(cfg: ToolGeoCfg | null): ((d: number) => number) | undefined {
+  if (!cfg) return undefined
+  const solid = undercutSolidFor(buildToolProfile(cfgToTool(cfg)), cfg.diameter / 2)
+  return solid === null ? undefined : (d) => undercutBodyResumeAtRadius(solid, d)
+}
+
 // Build a Tool-shaped object from the panel's ToolGeoCfg so buildToolProfile (which
 // keys on Tool.type / diameter / fluteLength / etc.) can derive the profile.
-function cfgToTool(cfg: ToolGeoCfg): Tool {
+export function cfgToTool(cfg: ToolGeoCfg): Tool {
   return {
     id: '',
     name: '',
@@ -138,6 +161,12 @@ function cfgToTool(cfg: ToolGeoCfg): Tool {
     angleFromAxisDeg: cfg.angleFromAxisDeg,
     tipDiameter: cfg.tipDiameter,
     neckDiameter: cfg.neckDiameter,
+    // Sim Truth #4: the teeth shape the 2.5D carve exactly as they shape the
+    // voxel carve and the tool drawing. Dropping them carved a plain cylinder.
+    threadPitch: cfg.threadPitch,
+    threadTeethCount: cfg.threadTeethCount,
+    threadFormAngleDeg: cfg.threadFormAngleDeg,
+    neckTransitionAngleDeg: cfg.neckTransitionAngleDeg,
     material: 'carbide',
     coating: 'none',
     notes: '',
@@ -168,16 +197,28 @@ function toolShapeCfg(cfg: ToolGeoCfg | null): VoxelSimTool {
   }
 }
 
+/** LATER-13 row B: keep the earliest program time a live gouge showed, with its operation. */
+function noteLiveGouge(atMs: number): void {
+  const first = getLiveDeviation().firstGouge
+  if (first && first.atMs <= atMs) return
+  const op = getSimSnapshot().ops.find(seg => atMs >= seg.startMs && atMs <= seg.endMs)
+  publishLiveDeviation({ firstGouge: { atMs, opName: op?.name ?? '' } })
+}
+
 type VpHandle = {
   setToolMarkerPosition?: (x: number, y: number, z: number) => void
   showToolMarker?:        (v: boolean) => void
   updateToolGeometry?:    (cfg: ToolGeoCfg) => void
-  initStockSim?:          (cellSize: number, stockId?: string) => {
+  initStockSim?:          (cellSize: number, stockId?: string, boundCells?: boolean) => {
     x0: number; y0: number; nx: number; ny: number
     cellSize: number; stockTop: number; stockBot: number
   } | null
-  updateStockSimHeights?: (heights: Float32Array) => void
+  updateStockSimHeights?: (heights: Float32Array, changed?: HeightmapDirty) => void
   disposeStockSim?:       () => void
+  /** LATER-13: true once since the last call when the live deviation colours showed a gouge. */
+  takeLiveGouge?:         () => boolean
+  setStockDetailSource?: (source: (() => DetailCut[] | null) | null) => void
+  refreshStockDetail?: () => void
   // Feature B: opacity of the live sim stock (heightmap mesh and/or voxel volume)
   // so the target model reads through. One method handles whichever engine is up.
   setStockSimOpacity?:    (opacity: number) => void
@@ -206,13 +247,13 @@ const getVp = (): VpHandle | null =>
 // methods (typedZTransform pattern).
 export function syncStockSimSurface(
   vp: VpHandle | null,
-  opts: { mode: string; enabled: boolean; resolution: number; stockId?: string },
+  opts: { mode: string; enabled: boolean; resolution: number; stockId?: string; boundCells?: boolean },
 ): {
   x0: number; y0: number; nx: number; ny: number
   cellSize: number; stockTop: number; stockBot: number
 } | null {
   if (opts.enabled && opts.mode === 'simulation') {
-    return vp?.initStockSim?.(opts.resolution, opts.stockId) ?? null
+    return vp?.initStockSim?.(opts.resolution, opts.stockId, opts.boundCells) ?? null
   }
   vp?.disposeStockSim?.()
   return null
@@ -222,8 +263,31 @@ function resolveRapidSpeed(rapidRate: number): number {
   return Number.isFinite(rapidRate) && rapidRate > 0 ? rapidRate : RAPID_SPEED
 }
 
-export function buildFrames(
-  moves: { x: number; y: number; z: number; type: string; feed?: number; role?: string; cx?: number; cy?: number }[],
+/** Speed S5: a large toolpath's frames are built a slice at a time (one page task each). */
+export const SIM_FRAME_SLICE = 50_000
+type BuiltFrames = { frames: SimFrame[]; totalMs: number }
+
+export function buildFrames(...args: Parameters<typeof buildFrameSteps>): BuiltFrames {
+  const steps = buildFrameSteps(...args)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/** The same frames as buildFrames, a page task per SIM_FRAME_SLICE moves; null once `stale`. */
+export async function buildFramesSliced(stale: () => boolean, ...args: Parameters<typeof buildFrameSteps>): Promise<BuiltFrames | null> {
+  const steps = buildFrameSteps(...args)
+  let step = steps.next()
+  while (!step.done) {
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    if (stale()) return null
+    step = steps.next()
+  }
+  return step.value
+}
+
+function* buildFrameSteps(
+  moves: { x: number; y: number; z: number; type: string; feed?: number; role?: string; motionRole?: 'cut' | 'finish'; cx?: number; cy?: number }[],
   rapidRate: number,
   baseMs = 0,
   toolRadius = 3,
@@ -239,7 +303,8 @@ export function buildFrames(
   fastTraverseRate: number = rapidRate,
   finishRate: number = rapidRate,
   bodyTop?: (d: number) => number,
-): { frames: SimFrame[]; totalMs: number } {
+  bodyResume?: (d: number) => number,
+): Generator<void, BuiltFrames, void> {
   const originIndices: number[] = []
   const linearMoves = sampleArcMovesForLinearConsumers(moves as ToolpathMove[], {}, originIndices)
   if (linearMoves.length === 0) return { frames: [], totalMs: 0 }
@@ -253,24 +318,32 @@ export function buildFrames(
   const finishSpeed       = Number.isFinite(finishRate)       && finishRate       > 0 ? finishRate       : rapidSpeed
 
   for (let i = 1; i < linearMoves.length; i++) {
+    if (i % SIM_FRAME_SLICE === 0) yield
     const m = linearMoves[i]
     const dx = m.x - prevX, dy = m.y - prevY, dz = m.z - prevZ
     const dist = Math.sqrt(dx*dx + dy*dy + dz*dz)
     const role = effectiveMoveRole(m)
+    // WO-3472: playback retains the predecessor's resolved speed; stock and
+    // the readout below retain the semantic, non-cutting Link role.
+    const motionRole = motionRoleClass(role, m.motionRole)
     let speed: number
     if (m.type === 'rapid') {
       speed = rapidSpeed
-    } else if (role === 'fast_traverse') {
+    } else if (motionRole === 'fast_traverse') {
       // Feedless BY DESIGN (ADR-0001): resolve by role instead of refusing. A keep-down
       // reposition rides the cleared stock at the operation's fast-traverse rate.
       speed = fastTraverseSpeed
-    } else if (role === 'finish') {
+    } else if (motionRole === 'finish') {
       // Feedless BY DESIGN (ADR-0001): the wall-finish contour rides the finish rate.
       speed = finishSpeed
     } else {
       // Every OTHER non-rapid move must carry a finite positive baked feed. A genuinely
       // feedless cut is bad data and STILL refuses by name (SIM-4/ADR-0003) -- unchanged.
-      speed = requireFinitePositiveFeed(m.feed, tx('SimulationPanel.Simulation_frame_build_refused_move', { p1: i, p2: role }))
+      // Large roughs contain hundreds of thousands of valid feeds. Constructing
+      // their unused translated errors blocks result landing on the main thread.
+      speed = Number.isFinite(m.feed) && (m.feed as number) > 0
+        ? m.feed as number
+        : requireFinitePositiveFeed(m.feed, tx('SimulationPanel.Simulation_frame_build_refused_move', { p1: i, p2: role }))
     }
     const durationMs = dist > 0.001 ? (dist / speed) * 60000 : 0
 
@@ -285,6 +358,7 @@ export function buildFrames(
       toolRadius,
       profile,
       bodyTop,
+      bodyResume,
       tool,
     })
     t += durationMs
@@ -407,6 +481,28 @@ const RES_OPTIONS     = [
 // rAF loop advances small deltas) so it stays continuous, never async-stuttered.
 const CARVE_SYNC_MAX = 64
 const CARVE_CHUNK_BUDGET_MS = 16
+// While a chunked settle runs, the stock is re-meshed/uploaded at most this often (P4-12).
+const SETTLE_SYNC_MS = 250
+
+// The point `t` of the way along a frame. ONE function for the live seek and the
+// background keyframe fill (P4-12), so both carve the exact same floats.
+function alongFrame(fr: SimFrame, t: number): { x: number; y: number; z: number } {
+  return {
+    x: fr.fromX + t * (fr.toX - fr.fromX),
+    y: fr.fromY + t * (fr.toY - fr.fromY),
+    z: fr.fromZ + t * (fr.toZ - fr.fromZ),
+  }
+}
+const voxelFrameCuts = (fr: SimFrame) => isStockCuttingRole(fr.role) && !!fr.tool
+function carveVoxelFrame(sim: VoxelSimulator, fr: SimFrame, t: number): void {
+  if (voxelFrameCuts(fr)) sim.sweepMove({ x: fr.fromX, y: fr.fromY, z: fr.fromZ }, alongFrame(fr, t), fr.tool!)
+}
+const heightFrameCuts = (fr: SimFrame) => isStockCuttingRole(fr.role)
+function carveHeightFrame(sim: HeightmapSimulator, fr: SimFrame, t: number): void {
+  if (!heightFrameCuts(fr)) return
+  // The whole move's samples up to t (#1581): a tick's re-carved prefix matches the last one.
+  sim.sweepMoveWithProfile(fr.fromX, fr.fromY, fr.fromZ, fr.toX, fr.toY, fr.toZ, fr.toolRadius, fr.profile, fr.bodyTop, fr.bodyResume, t)
+}
 
 // WO-3153: each object a store write produces gets a number, so a selector can
 // say "an input of a regeneration changed" without hashing anything.
@@ -423,6 +519,8 @@ export function SimulationPanel() {
   useText('cam-operations-new-operation')
   const viewer             = useCamStore(s => s.viewer)
   const stockSimEnabled    = useCamStore(s => s.viewer.stockSimEnabled)
+  const [autoDetail, setAutoDetail] = useState(true)
+  const [detailHeightmap, setDetailHeightmap] = useState(false)
   const stockSimResolution = useCamStore(s => s.viewer.stockSimResolution)
   const setStockSimEnabled    = useCamStore(s => s.setStockSimEnabled)
   const setStockSimResolution = useCamStore(s => s.setStockSimResolution)
@@ -448,6 +546,17 @@ export function SimulationPanel() {
     return setup?.operations.find(o => o.id === s.project.activeOperationId)?.name ?? null
   })
 
+  // Object identity also catches same-length path replacement and stock/WCS
+  // edits; the historical string key intentionally only counted moves.
+  // P4-23: an operation regenerating writes its progress many times a second, and
+  // each write is a new setup object; that alone must not rebuild the simulation.
+  const detailSetupRef = useRef<Setup | undefined>(undefined)
+  const detailSetup = useCamStore(s => {
+    const next = stableSimSetup(detailSetupRef.current, s.project.setups.find(st => st.id === s.project.activeSetupId))
+    detailSetupRef.current = next
+    return next
+  })
+  const detailSceneStock = useCamStore(s => s.project.sceneStock)
   const toolpathKey = useCamStore(s => {
     const setup = s.project.setups.find(st => st.id === s.project.activeSetupId)
     if (!setup) return ''
@@ -469,7 +578,7 @@ export function SimulationPanel() {
       }
       return `${o.id}:${o.status}:${o.toolpathMoves?.length ?? 0}:${seedPoseKeyForGeo(geo)}${nestFrag}`
     }
-    return selectEnabledOperations(setup.operations, s.project.activeOperationId)
+    return partGridKey(s.project, setup) + selectEnabledOperations(setup.operations, s.project.activeOperationId)
       .map(opKey)
       .join('|')
   })
@@ -487,6 +596,10 @@ export function SimulationPanel() {
   // which the compute discards) tried nothing, so its operation stays due. A
   // successful attempt leaves nothing to remember.
   const renewingRef = useRef(false)
+  // P4-23: while a pass runs the simulation is built once, from what it can
+  // play now, and held (below); the pass ending rebuilds it once, in place.
+  const [renewing, setRenewing] = useState(false)
+  const renewalEndedForRef = useRef<string | null>(null)
   const triedRef = useRef(new WeakMap<Operation, string>())
   const [renewPass, setRenewPass] = useState(0)
   // An edit to an outdated operation keeps it outdated, so toolpathKey alone
@@ -516,8 +629,11 @@ export function SimulationPanel() {
     if (before.size === 0) return
     const stale = [...before.keys()]
     renewingRef.current = true
+    setRenewing(true)
     void regenerateOutdatedForSimulation(setup.id, stale).finally(() => {
       renewingRef.current = false
+      renewalEndedForRef.current = (lastBuildRef.current?.toolpathKey as string | undefined) ?? null
+      setRenewing(false)
       const now = useCamStore.getState()
       const after = now.project.setups.find(st => st.id === setup.id)
       for (const op of after?.operations ?? []) {
@@ -537,6 +653,9 @@ export function SimulationPanel() {
   const totalMsRef          = useRef(0)
   const currentMsRef        = useRef(0)
   const isPlayingRef        = useRef(false)
+  /** What the last frame build was for (M3 B7: a rebuild of the same program keeps its place). */
+  const lastBuildRef        = useRef<{ toolpathKey: unknown; mode: string; toolLibrary: unknown; holders: unknown } | null>(null)
+  const seekToRef           = useRef<(ms: number) => void>(() => {})
   const speedRef            = useRef<number>(SPEED_OPTIONS[INITIAL_SPEED_IDX])
   const lastRealTimeRef     = useRef<number | null>(null)
   const rafIdRef            = useRef(0)
@@ -580,6 +699,8 @@ export function SimulationPanel() {
   const maxKeyframesRef     = useRef(2)          // ring capacity (sized from RAM budget)
   const isScrubbingRef      = useRef(false)      // true while the user drags the scrubber (approximate)
   const carveTokenRef       = useRef(0)          // bumped per seek; an in-flight async carve abandons when superseded
+  const keyframeFillRef     = useRef<KeyframeFill | null>(null) // P4-12 background ring fill of the live sim, if any
+  const travelCheckTokenRef = useRef(0)          // bumped per frame rebuild; an in-flight travel-in-stock check abandons
   const initTokenRef        = useRef(0)          // bumped per init-effect run; an in-flight async pre-carve abandons when superseded
 
   // DOM refs
@@ -709,11 +830,41 @@ export function SimulationPanel() {
   }, [])
 
   // ── Rebuild frames + init stock sim ────────────────────────────────────────
+  // P4-23: while Simulate's own regeneration pass runs, the build already made
+  // stays as it is: the operations it regenerates change status (and the setup
+  // object) as each one starts and ends, and rebuilding on each threw away a
+  // jump made meanwhile. The pass ending releases the hold: one rebuild.
+  const builtForRef = useRef<{ toolpathKey: string; setup: Setup | undefined } | null>(null)
+  const holdForRenewal = renewing && viewer.mode === 'simulation' && builtForRef.current !== null
+  const simToolpathKey = holdForRenewal ? builtForRef.current!.toolpathKey : toolpathKey
+  const simSetup = holdForRenewal ? builtForRef.current!.setup : detailSetup
   useEffect(() => {
+    builtForRef.current = viewer.mode === 'simulation' ? { toolpathKey: simToolpathKey, setup: simSetup } : null
     // Bumped on every run so a large rest-machining pre-carve still chunking
     // from a PRIOR run (below) abandons instead of racing this one's result
     // into voxelSimRef/simRef with stale data.
     const myInitToken = ++initTokenRef.current
+    panelRef.current?.removeAttribute('data-keyframe-fill') // P4-12: a rebuild starts a new fill
+    // M3 B7 (first-time-user review): a rebuild for the same program in the same view (stock
+    // removal turned on or off, its resolution, the engine) changes the stock, not the moves, so
+    // playback keeps its place instead of starting over at 0:00.
+    const lastBuild = lastBuildRef.current
+    // the shipped UI keeps its start-over rebuild (switch off = no change)
+    // P4-23: so does the one rebuild that ends Simulate's regeneration pass (the
+    // moves changed, but it is the program the operator was already watching).
+    const afterRenewal = renewalEndedForRef.current !== null && lastBuild !== null && renewalEndedForRef.current === lastBuild.toolpathKey
+    renewalEndedForRef.current = null
+    const keepMs = isNewUiOn() && lastBuild !== null && (lastBuild.toolpathKey === simToolpathKey || afterRenewal) && lastBuild.mode === viewer.mode
+      && lastBuild.toolLibrary === toolLibrary && lastBuild.holders === holders ? currentMsRef.current : 0
+    lastBuildRef.current = { toolpathKey: simToolpathKey, mode: viewer.mode, toolLibrary, holders }
+    const keepPlace = () => {
+      if (keepMs > 0 && myInitToken === initTokenRef.current) seekToRef.current(Math.min(keepMs, totalMsRef.current))
+    }
+    // Engine and resolution notices for this build, in the order they are logged; the
+    // card shows every one (the heightmap can need both).
+    const simNotes: SimNote[] = []
+    const addSimNote = (note: SimNote) => { simNotes.push(note); publishSimState({ notes: [...simNotes] }) }
+    publishSimState({ notes: [] })
     // WO-2448: the Export window saves the same live stock as the button below;
     // it follows the engine refs (null here, the engine once its baseline is real).
     publishSimulationStock(null)
@@ -741,6 +892,9 @@ export function SimulationPanel() {
       currentPositionRef.current = null
       totalMsRef.current = 0
       currentMsRef.current = 0
+      publishSimState({ ops: IDLE_SIM.ops, contact: IDLE_SIM.contact })
+      publishLiveDeviation({ firstGouge: null })
+      publishSimReset(null)
       toolTimelineRef.current = []
       lastAppliedCfgRef.current = null
       simRef.current = null
@@ -776,10 +930,19 @@ export function SimulationPanel() {
     // Everything below builds the simulation frames + stock-sim baseline. Any throw
     // here (e.g. a genuinely feedless CUT move that legitimately refuses per SIM-4) is
     // caught and surfaced IN THE PANEL, never allowed to reach the app-level boundary.
+    // Speed S5: frames are built only in Simulate (Play), where they are shown and played; a large
+    // toolpath's frames a slice at a time. A newer run, or leaving, abandons this one.
+    let cancelled = false
+    const stale = () => cancelled || myInitToken !== initTokenRef.current
+    const build = async () => {
     try {
     setFrameBuildError(null)
 
-    if (!setup) { clear(); return }
+    if (!setup || viewer.mode !== 'simulation') { clear(); return }
+    if (setupNeedsMachiningFrame(setup.wcs)) {
+      clear()
+      throw new Error(operatorMessage('setupTiltedSimulation'))
+    }
 
     const enabledOps = setup.operations.filter((operation) => operation.enabled)
     const activeId = project.activeOperationId
@@ -791,7 +954,7 @@ export function SimulationPanel() {
     // pass-through). by-part nests interleave tools across sections, so each
     // section resolves its OWN tool (sec.toolId). With no nests this is one
     // section per op, byte-identical to the prior per-op simulation.
-    const simSections = collectToolpathSections(opsToSim, project.geometry, project.nests)
+    const simSections = collectToolpathSections(opsToSim, project.geometry, project.nests, { project, setup })
 
     // WO-1578: vises, jaws and clamps marked workholding (WO-1572) in world
     // space. WO-2177: a placed vise or clamp comes from the one resolver the
@@ -806,8 +969,13 @@ export function SimulationPanel() {
     const layerPreviewSections: LayerPreviewSection[] = []
     const timeline: typeof toolTimelineRef.current = []
     let cumulativeMs = 0
+    const opSegments: SimOpSegment[] = []
+    let contactChecked = false
+    let contactHits = 0
+    const contactList: SimContactHit[] = []
 
     for (const sec of simSections) {
+      const pendingHits: { opName: string; moveIndex: number; text: string }[] = []
       const opMoves = sec.moves
       if (opMoves.length === 0) continue
       // Include the synthetic inter-section travel in the upcoming section so
@@ -855,6 +1023,7 @@ export function SimulationPanel() {
       const toolRadius = (tool?.diameter ?? 6) / 2
       const profile = toolProfile(cfg)
       const bodyTop = toolBodyTop(cfg)
+      const bodyResume = toolBodyResume(cfg)
       const voxelTool = toolShapeCfg(cfg)
       // Resolve THIS section's operation-scoped fast-traverse / finish rates (the same
       // machine-bounded resolution the store feeds estimateRuntimeMs), so the feedless-
@@ -884,8 +1053,13 @@ export function SimulationPanel() {
           workholding: workholdingMeshes,
           allowanceMm: clearanceAllowanceMmOf(secOp?.params),
         })
+        contactChecked = true
+        contactHits += contactReport.hits.length
         if (contactReport.hits.length > 0) {
           const opLabel = secOp?.name ?? tx('SimulationPanel.Operation')
+          const lines = workholdingContactConsoleLines(opLabel, opMoves, contactReport)
+          // placed once this operation's frames are built (below): the time of the first contacting move
+          contactReport.hits.forEach((hit, k) => pendingHits.push({ opName: opLabel, moveIndex: hit.firstMoveIndex, text: lines[k] ?? '' }))
           const entityRef = secOp ? { kind: 'op' as const, id: secOp.id } : undefined
           const standing = new Set(
             useCamStore.getState().consoleEvents
@@ -896,7 +1070,7 @@ export function SimulationPanel() {
               ))
               .map((event) => event.message),
           )
-          for (const message of workholdingContactConsoleLines(opLabel, opMoves, contactReport)) {
+          for (const message of lines) {
             if (standing.has(message)) continue
             useCamStore.getState().addConsoleEvent({ severity: 'warning', source: 'simulation', message, entityRef })
           }
@@ -906,14 +1080,17 @@ export function SimulationPanel() {
       const secFeeds = tool ? resolveFeedrates(tool, secOp?.feedrateOverride, rapidSpeed) : null
       const fastTraverseRate = secFeeds?.fastTraverseRate ?? rapidSpeed
       const finishRate = secFeeds?.finishRate ?? rapidSpeed
-      const { frames: opFrames, totalMs: opMs } = buildFrames(
-        opMoves, rapidSpeed, cumulativeMs, toolRadius, profile, voxelTool, fastTraverseRate, finishRate, bodyTop,
-      )
+      const frameArgs = [opMoves, rapidSpeed, cumulativeMs, toolRadius, profile, voxelTool, fastTraverseRate, finishRate, bodyTop, bodyResume] as const
+      const built = opMoves.length > SIM_FRAME_SLICE ? await buildFramesSliced(stale, ...frameArgs) : buildFrames(...frameArgs)
+      if (!built) return
+      const { frames: opFrames, totalMs: opMs } = built
       // Append iteratively, NOT `push(...opFrames)`: a dense op (e.g. a full-stock
       // adaptive clear is 100k+ frames) spreads every frame as a call argument and
       // overflows the stack ("Maximum call stack size exceeded"), crashing the
       // panel into the error boundary. Same fix as the AC engine emit.
+      const profileData = cfg ? buildToolProfile(cfgToTool(cfg)) : null
       for (let i = 0; i < opFrames.length; i++) {
+        opFrames[i].profileData = profileData
         opFrames[i].sourceOperationId = sec.opId
         allFrames.push(opFrames[i])
       }
@@ -923,6 +1100,11 @@ export function SimulationPanel() {
           endFrame: allFrames.length,
           operationType: secOp.type,
         })
+      }
+      if (opFrames.length > 0) opSegments.push({ id: sec.opId, name: secOp?.name ?? '', startMs: cumulativeMs, endMs: cumulativeMs + opMs })
+      for (const hit of pendingHits) {
+        const frame = opFrames.find((candidate) => (candidate.sourceMoveIndex ?? -1) >= hit.moveIndex)
+        contactList.push({ opName: hit.opName, atMs: frame?.startMs ?? cumulativeMs, text: hit.text })
       }
       cumulativeMs += opMs
     }
@@ -955,6 +1137,9 @@ export function SimulationPanel() {
     // tool's dimensions show without requiring an unrelated seek to settle it.
     applyToolCfg(timeline[0]?.cfg ?? null)
     currentMsRef.current  = 0
+    publishSimState({ ops: opSegments, contact: { checked: contactChecked, hits: contactHits, list: contactList } })
+    publishLiveDeviation({ firstGouge: null })
+    publishSimReset(initialPosition?.work ?? null)
     lastCarvedIdxRef.current = -1
     partialIdxRef.current = -1
     activeBaseRef.current = null
@@ -1006,28 +1191,86 @@ export function SimulationPanel() {
         publishStockSync('exact', 0)
       }
 
+      // P4-12 (issue #1587): fill the ring in the background on a SHADOW sim so
+      // the first forward jump starts from a keyframe near its target instead of
+      // re-carving from frame 0. The live field is never touched; the fill waits
+      // while playback, a drag or a chunked settle runs, and stops for good when
+      // this init is superseded or the engine's sim is retired.
+      const fillKeyframeRing = <S,>(
+        live: () => S | null,
+        sim: S,
+        makeShadow: () => { restore: (s: Float32Array) => void; snapshot: () => Float32Array; carve: (fr: SimFrame) => void },
+      ) => {
+        let shadow: ReturnType<typeof makeShadow> | null = null
+        const shadowSim = () => (shadow ??= makeShadow())
+        // Benches and the machine seat read this to time the fill (no visible change).
+        const markFill = (state: string) => {
+          if (myInitToken === initTokenRef.current) panelRef.current?.setAttribute('data-keyframe-fill', state)
+        }
+        markFill('filling')
+        const fill: KeyframeFill = startKeyframeFill({
+          frameCount: allFrames.length,
+          ring: () => keyframesRef.current,
+          nextIdx: () => nextKeyframeIdxRef.current,
+          setNextIdx: (n) => { nextKeyframeIdxRef.current = n },
+          interval: keyframeIntervalRef.current,
+          maxKeyframes: maxKeyframesRef.current,
+          restore: (snap) => shadowSim().restore(snap),
+          carve: (fi) => shadowSim().carve(allFrames[fi]),
+          snapshot: () => shadowSim().snapshot(),
+          // A chunked settle does NOT pause the fill: the fill carves without
+          // redrawing, so it runs ahead and the settle jumps to its keyframes.
+          busy: () => isPlayingRef.current || isScrubbingRef.current,
+          alive: () => myInitToken === initTokenRef.current && live() === sim && framesRef.current === allFrames,
+        }, undefined, () => markFill(`done ${keyframesRef.current.length}/${maxKeyframesRef.current}`), () => {
+          // Filled or superseded: free the shadow field now, and the handle with it.
+          shadow = null
+          if (keyframeFillRef.current === fill) keyframeFillRef.current = null
+        })
+        keyframeFillRef.current = fill
+      }
+
       // Resolve the EFFECTIVE stock-sim engine (ADR-0028). The user setting is
       // 'auto' | 'voxel' | 'heightmap'; 'auto' (and an explicit 'voxel' on a GPU
       // that can't run it) fall back to the 2.5D heightmap. ADR-0003: name the
       // fallback in the console rather than silently degrading.
+      const initialStockVolume = simSetup ? stockVolume(project, simSetup) : undefined
       const voxelSupported = vp?.supportsVoxelSim?.() ?? false
       const useVoxel = simEngineSetting !== 'heightmap' && voxelSupported
+      setDetailHeightmap(!useVoxel)
       if (!useVoxel && simEngineSetting !== 'heightmap') {
         // WO-1531: name the fallback where the operator can see it (console,
         // not a panel badge - COHESION-STANDARD rule 13).
+        const engineText = tx('SimulationPanel.Census_Voxel_simulation_unavailable_GPU_lacks_WebGL2_float_3D_texture')
+        addSimNote({ kind: 'engine', text: engineText })
         useCamStore.getState().addConsoleEvent({
           severity: 'warning',
           source: 'simulation',
-          message: tx('SimulationPanel.Census_Voxel_simulation_unavailable_GPU_lacks_WebGL2_float_3D_texture'),
+          message: engineText,
         })
       }
 
+      const requestedCell = !useVoxel && autoDetail
+        ? jobCellSize(toolLibrary.filter(t => enabledOps.some(op => op.toolId === t.id)), enabledOps)
+        : stockSimResolution
       const bounds = syncStockSimSurface(vp, {
         mode: viewer.mode,
         enabled: stockSimEnabled,
-        resolution: stockSimResolution,
+        resolution: requestedCell,
         stockId: setup.wcs.stockId,
+        boundCells: !useVoxel,
       })
+      // ADR-0003: the heightmap's cell budget (boundedCellSize) can widen the cells past what
+      // was asked for, Auto included. Name it like the voxel path does, console and card.
+      if (!useVoxel && bounds && bounds.cellSize > requestedCell * (1 + 1e-6)) {
+        const coarsenedText = tx('SimulationPanel.Census_Simulation_resolution_coarsened_from_to_to_fit_the_stock', { p1: fmtDim(requestedCell, displayUnits), p2: unitLabel(displayUnits), p3: fmtDim(bounds.cellSize, displayUnits), p4: unitLabel(displayUnits) })
+        addSimNote({ kind: 'resolution', text: coarsenedText })
+        useCamStore.getState().addConsoleEvent({
+          severity: 'warning',
+          source: 'simulation',
+          message: coarsenedText,
+        })
+      }
 
       // Collect the ops BEFORE the selected op (rest-machining baseline). Same
       // section collection as the frame build (P7): a nest carves all its copies
@@ -1036,7 +1279,7 @@ export function SimulationPanel() {
         if (!activeId) return []
         const activeSetupIdx = enabledOps.findIndex((operation) => operation.id === activeId)
         const prevOps = activeSetupIdx > 0 ? enabledOps.slice(0, activeSetupIdx) : []
-        return collectToolpathSections(prevOps, project.geometry, project.nests)
+        return collectToolpathSections(prevOps, project.geometry, project.nests, { project, setup })
       }
       const prevCfgForSection = (sec: { toolId?: string }): ToolGeoCfg | null => {
         const prevTool = toolLibrary.find(t => t.id === sec.toolId) ?? null
@@ -1052,6 +1295,52 @@ export function SimulationPanel() {
           threadPitch: prevTool.threadPitch, threadTeethCount: prevTool.threadTeethCount,
           threadFormAngleDeg: prevTool.threadFormAngleDeg, neckTransitionAngleDeg: prevTool.neckTransitionAngleDeg,
         } : null
+      }
+
+      // Sim Truth #2/#3: name every travel move that runs through standing
+      // stock (a link or rapid the carve never cuts). Its own 2.5D replay of
+      // this setup - earlier ops' cuts, then these frames in playback order -
+      // so it reads the stock each move really meets, on either engine.
+      // Chunked like the carve so a dense job never blocks the page; a rebuild
+      // abandons it. Console only, once per operation, never changes playback.
+      const travelToken = ++travelCheckTokenRef.current
+      if (bounds && viewer.mode === 'simulation') {
+        const checkSim = new HeightmapSimulator(
+          bounds.x0, bounds.y0, bounds.nx * bounds.cellSize, bounds.ny * bounds.cellSize,
+          bounds.stockTop, bounds.stockBot, bounds.cellSize, initialStockVolume,
+        )
+        const check = new TravelStockCheck(checkSim)
+        for (const sec of prevSectionsFor()) {
+          const prevCfg = prevCfgForSection(sec)
+          const r = (prevCfg?.diameter ?? 6) / 2
+          const prevProfile = toolProfile(prevCfg)
+          const prevBodyTop = toolBodyTop(prevCfg)
+          const prevBodyResume = toolBodyResume(prevCfg)
+          const mvs = sampleArcMovesForLinearConsumers(sec.moves)
+          for (let i = 1; i < mvs.length; i++) {
+            const m = mvs[i], p = mvs[i - 1]
+            if (isStockCuttingRole(effectiveMoveRole(m))) checkSim.sweepMoveWithProfile(p.x, p.y, p.z, m.x, m.y, m.z, r, prevProfile, prevBodyTop, prevBodyResume)
+          }
+        }
+        let next = 0
+        const checkChunk = () => {
+          if (travelToken !== travelCheckTokenRef.current) return
+          const deadline = performance.now() + CARVE_CHUNK_BUDGET_MS
+          while (next < allFrames.length && performance.now() < deadline) check.step(allFrames[next++])
+          if (next < allFrames.length) { setTimeout(checkChunk, 0); return }
+          const hits = check.result()
+          if (hits.length === 0) return
+          const opName = (id: string) => setup.operations.find((operation) => operation.id === id)?.name ?? tx('SimulationPanel.Operation')
+          const lines = travelContactConsoleLines(hits, opName)
+          const store = useCamStore.getState()
+          hits.forEach((hit, k) => {
+            const message = lines[k]
+            const standing = store.consoleEvents.some((event) => event.source === 'simulation'
+              && event.entityRef?.kind === 'op' && event.entityRef.id === hit.opId && event.message === message)
+            if (!standing) store.addConsoleEvent({ severity: 'warning', source: 'simulation', message, entityRef: { kind: 'op', id: hit.opId } })
+          })
+        }
+        setTimeout(checkChunk, 0)
       }
 
       // WO-1533 / BUG-433: the rest-machining pre-carve (a nested/multi-op job
@@ -1098,14 +1387,16 @@ export function SimulationPanel() {
         const jobTools = new Set<VoxelSimTool>()
         for (const fr of allFrames) if (fr.tool) jobTools.add(fr.tool)
         for (const sec of prevSectionsFor()) jobTools.add(toolShapeCfg(prevCfgForSection(sec)))
-        const voxelSim = new VoxelSimulator(stockBounds, stockSimResolution, VOXEL_MAX_VOXELS, [...jobTools])
+        const voxelSim = new VoxelSimulator(stockBounds, stockSimResolution, VOXEL_MAX_VOXELS, [...jobTools], initialStockVolume)
         if (voxelSim.coarsened) {
           // ADR-0003 / WO-1531: no silent fallback - name the effective voxel
           // size on the console, in display units, where the operator can see it.
+          const coarsenedText = tx('SimulationPanel.Census_Simulation_resolution_coarsened_from_to_to_fit_the_stock', { p1: fmtDim(stockSimResolution, displayUnits), p2: unitLabel(displayUnits), p3: fmtDim(voxelSim.field.dims.voxelSize, displayUnits), p4: unitLabel(displayUnits) })
+          addSimNote({ kind: 'resolution', text: coarsenedText })
           useCamStore.getState().addConsoleEvent({
             severity: 'warning',
             source: 'simulation',
-            message: tx('SimulationPanel.Census_Simulation_resolution_coarsened_from_to_to_fit_the_stock', { p1: fmtDim(stockSimResolution, displayUnits), p2: unitLabel(displayUnits), p3: fmtDim(voxelSim.field.dims.voxelSize, displayUnits), p4: unitLabel(displayUnits) }),
+            message: coarsenedText,
           })
         }
         // WO-1533 audit fix: do NOT publish voxelSimRef yet. Until `finish` below
@@ -1144,6 +1435,15 @@ export function SimulationPanel() {
           // seekTo's carve branch treat this engine as active.
           voxelSimRef.current = voxelSim
           publishSimulationStock(voxelSim)
+          keepPlace()
+          fillKeyframeRing(() => voxelSimRef.current, voxelSim, () => {
+            const shadow = new VoxelSimulator(stockBounds, stockSimResolution, VOXEL_MAX_VOXELS, [...jobTools], initialStockVolume)
+            return {
+              restore: (snap) => shadow.restore(snap),
+              snapshot: () => shadow.snapshot(),
+              carve: (fr) => carveVoxelFrame(shadow, fr, 1),
+            }
+          })
         })
       } else if (bounds) {
         const sim = new HeightmapSimulator(
@@ -1151,7 +1451,7 @@ export function SimulationPanel() {
           bounds.nx * bounds.cellSize,
           bounds.ny * bounds.cellSize,
           bounds.stockTop, bounds.stockBot,
-          bounds.cellSize,
+          bounds.cellSize, initialStockVolume,
         )
         // WO-1533 audit fix: same reasoning as the voxel branch above -- simRef
         // stays null until `finish` has built the baseline + keyframe ring.
@@ -1159,16 +1459,21 @@ export function SimulationPanel() {
 
         // Pre-carve all ops that appear BEFORE the selected op in setup order.
         const heightmapPrecarveOps: Array<() => void> = []
+        const baselineCuts: DetailCut[] = []
         for (const sec of prevSectionsFor()) {
           const prevCfg = prevCfgForSection(sec)
           const r = (prevCfg?.diameter ?? 6) / 2
           const prevProfile = toolProfile(prevCfg)
           const prevBodyTop = toolBodyTop(prevCfg)
+          const prevBodyResume = toolBodyResume(prevCfg)
+          const prevProfileData = prevCfg ? buildToolProfile(cfgToTool(prevCfg)) : null
           const mvs = sampleArcMovesForLinearConsumers(sec.moves)
           for (let i = 1; i < mvs.length; i++) {
             const m = mvs[i], p = mvs[i - 1]
             if (isStockCuttingRole(effectiveMoveRole(m))) {
-              heightmapPrecarveOps.push(() => sim.sweepMoveWithProfile(p.x, p.y, p.z, m.x, m.y, m.z, r, prevProfile, prevBodyTop))
+              baselineCuts.push({ fromX: p.x, fromY: p.y, fromZ: p.z, toX: m.x, toY: m.y, toZ: m.z,
+                toolRadius: r, profileData: prevProfileData })
+              heightmapPrecarveOps.push(() => sim.sweepMoveWithProfile(p.x, p.y, p.z, m.x, m.y, m.z, r, prevProfile, prevBodyTop, prevBodyResume))
             }
           }
         }
@@ -1176,7 +1481,9 @@ export function SimulationPanel() {
         runPrecarve(heightmapPrecarveOps, () => {
           baseHeightsRef.current = sim.snapshot()
           seedKeyframeRing(baseHeightsRef.current)
-          vp?.updateStockSimHeights?.(sim.heights)
+          vp?.updateStockSimHeights?.(sim.heights, sim.takeDirty())
+          // LATER-13: a gouge already in the stock before this timeline starts is not one it cut.
+          vp?.takeLiveGouge?.()
           // Feature B: a freshly built mesh starts opaque — re-apply current opacity.
           const s = useCamStore.getState().viewer
           vp?.setStockSimVisible?.(s.stockSimDisplayMode !== 'target')
@@ -1186,21 +1493,62 @@ export function SimulationPanel() {
           // Publish LAST: only once the baseline/ring above are real does seekTo's
           // carve branch treat this engine as active.
           simRef.current = sim
+          // Read the actually carved cursor, including drag/keyframe previews,
+          // rather than the requested time while a chunked seek is settling.
+          vp?.setStockDetailSource?.(() => {
+            if (isPlayingRef.current || isScrubbingRef.current) return null
+            const cuts = baselineCuts.slice()
+            const last = lastCarvedIdxRef.current
+            for (let i = 0; i <= last; i++) {
+              const fr = allFrames[i]
+              if (isStockCuttingRole(fr.role)) cuts.push({ fromX: fr.fromX, fromY: fr.fromY, fromZ: fr.fromZ,
+                toX: fr.toX, toY: fr.toY, toZ: fr.toZ, toolRadius: fr.toolRadius, profileData: fr.profileData })
+            }
+            const prefix = partialIdxRef.current
+            if (prefix >= 0) {
+              const fr = allFrames[prefix]
+              const t = Math.max(0, Math.min(1, (currentMsRef.current - fr.startMs) / fr.durationMs))
+              cuts.push({ fromX: fr.fromX, fromY: fr.fromY, fromZ: fr.fromZ,
+                toX: fr.fromX + t * (fr.toX - fr.fromX), toY: fr.fromY + t * (fr.toY - fr.fromY),
+                toZ: fr.fromZ + t * (fr.toZ - fr.fromZ), toolRadius: fr.toolRadius, profileData: fr.profileData })
+            }
+            return cuts
+          })
           publishSimulationStock(sim)
+          keepPlace()
+          fillKeyframeRing(() => simRef.current, sim, () => {
+            const shadow = new HeightmapSimulator(
+              bounds.x0, bounds.y0,
+              bounds.nx * bounds.cellSize,
+              bounds.ny * bounds.cellSize,
+              bounds.stockTop, bounds.stockBot,
+              bounds.cellSize, initialStockVolume,
+            )
+            return {
+              restore: (snap) => shadow.restore(snap),
+              snapshot: () => shadow.snapshot(),
+              carve: (fr) => carveHeightFrame(shadow, fr, 1),
+            }
+          })
         })
       } else {
         simRef.current = null
         voxelSimRef.current = null
+        keepPlace()
       }
     }
     } catch (err) {
+      if (stale()) return
       // View-scoped failure: keep the app alive, name the reason in the panel.
       const msg = err instanceof Error ? err.message : String(err)
       console.error('[simulation] Toolpath preview failed to build; keeping the app alive:', err)
       clear()
       setFrameBuildError(msg)
     }
-  }, [toolpathKey, viewer.mode, stockSimEnabled, stockSimResolution, simEngineSetting, syncToolpathLayerPreview, toolLibrary, holders, applyToolCfg, publishStockSync])
+    }
+    void build()
+    return () => { cancelled = true }
+  }, [simToolpathKey, simSetup, detailSceneStock, viewer.mode, stockSimEnabled, stockSimResolution, autoDetail, simEngineSetting, syncToolpathLayerPreview, toolLibrary, holders, applyToolCfg, publishStockSync])
 
   // UI-44: one display-mode seam owns both stock visibility and effective
   // opacity. Compare honors the slider, Stock is opaque, and Target hides only
@@ -1243,9 +1591,11 @@ export function SimulationPanel() {
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100
     if (carveProgressFillRef.current) carveProgressFillRef.current.style.width = pct + '%'
     if (carveProgressTextRef.current) carveProgressTextRef.current.textContent = tx('SimulationPanel.Simulating', { p1: pct })
+    publishSimState({ carvePct: pct })
   }, [])
   const hideCarveProgress = useCallback(() => {
     if (carveProgressRef.current) carveProgressRef.current.style.display = 'none'
+    publishSimState({ carvePct: null })
   }, [])
 
   // Keyframe-aware carve cursor advance, shared by both stock-sim engines. The
@@ -1383,13 +1733,38 @@ export function SimulationPanel() {
     setCarveProgress(0, span)
     publishStockSync('settling', endMsOf(start - 1))
     const settledMs = currentMsRef.current
+    // P4-12: re-meshing (heightmap, ~66 ms at 120k cells) or uploading the stock
+    // after EVERY 16 ms carve slice gave most of a far jump's time to the redraw.
+    // The stock still recedes live, a few times a second.
+    let lastSyncAt = -Infinity
     const carveChunk = () => {
       if (myToken !== carveTokenRef.current) return  // superseded — abandon
       const deadline = performance.now() + CARVE_CHUNK_BUDGET_MS
+      // P4-12: more than a keyframe interval to go and the background fill is
+      // behind the target: spend this slice on the fill (it carves without
+      // redrawing) instead of the live field.
+      const fill = keyframeFillRef.current
+      if (fill && !fill.state.done && fill.state.shadowAt < fullTarget && fullTarget - fi > interval) fill.pump(deadline)
+      // The fill may have put a keyframe between here and the target since the
+      // last slice. Jump to it: the field there is exact.
+      const ring = keyframesRef.current
+      for (let k = ring.length - 1; k >= 0 && ring[k].idx >= fi; k--) {
+        if (ring[k].idx <= fullTarget) {
+          restore(ring[k].snap)
+          lastCarvedIdxRef.current = ring[k].idx
+          fi = ring[k].idx + 1
+          break
+        }
+      }
       while (fi <= fullTarget && performance.now() < deadline) { carveOne(fi); fi++ }
       if (fi > fullTarget) carveActivePrefix()
-      syncGpu()
-      setCarveProgress(fi - start, span)
+      if (fi > fullTarget || performance.now() - lastSyncAt >= SETTLE_SYNC_MS) {
+        syncGpu()
+        lastSyncAt = performance.now()
+      }
+      // While the fill runs ahead for this settle, its frontier is the progress.
+      const ahead = fill && !fill.state.done ? Math.min(fill.state.shadowAt + 1, fullTarget + 1) : fi
+      setCarveProgress(Math.max(fi, ahead) - start, span)
       if (fi <= fullTarget) {
         publishStockSync('settling', endMsOf(fi - 1))
         setTimeout(carveChunk, 0)
@@ -1420,6 +1795,7 @@ export function SimulationPanel() {
       ? resolvePlaybackPosition(f, currentMsRef.current, currentWcsRef.current)
       : null
     currentPositionRef.current = position
+    publishSimPosition(currentMsRef.current, position?.work ?? null, { role: f.role, speedMmPerMin: f.speedMmPerMin })
     if (position) {
       getVp()?.setToolMarkerPosition?.(
         position.machine.x,
@@ -1449,17 +1825,9 @@ export function SimulationPanel() {
     const fraction = f.durationMs > 0
       ? Math.max(0, Math.min(1, (currentMsRef.current - f.startMs) / f.durationMs))
       : 1
-    const along = (fr: SimFrame, t: number) => ({
-      x: fr.fromX + t * (fr.toX - fr.fromX),
-      y: fr.fromY + t * (fr.toY - fr.fromY),
-      z: fr.fromZ + t * (fr.toZ - fr.fromZ),
-    })
     if (voxelSim) {
-      const voxelCuts = (fi: number) => isStockCuttingRole(frames[fi].role) && !!frames[fi].tool
-      const sweepTo = (fi: number, t: number) => {
-        const fr = frames[fi]
-        if (voxelCuts(fi)) voxelSim.sweepMove({ x: fr.fromX, y: fr.fromY, z: fr.fromZ }, along(fr, t), fr.tool!)
-      }
+      const voxelCuts = (fi: number) => voxelFrameCuts(frames[fi])
+      const sweepTo = (fi: number, t: number) => carveVoxelFrame(voxelSim, frames[fi], t)
       seekCarve(
         lo,
         fraction,
@@ -1484,13 +1852,8 @@ export function SimulationPanel() {
         },
       )
     } else if (sim) {
-      const heightCuts = (fi: number) => isStockCuttingRole(frames[fi].role)
-      const sweepTo = (fi: number, t: number) => {
-        const fr = frames[fi]
-        if (!heightCuts(fi)) return
-        const to = along(fr, t)
-        sim.sweepMoveWithProfile(fr.fromX, fr.fromY, fr.fromZ, to.x, to.y, to.z, fr.toolRadius, fr.profile, fr.bodyTop)
-      }
+      const heightCuts = (fi: number) => heightFrameCuts(frames[fi])
+      const sweepTo = (fi: number, t: number) => carveHeightFrame(sim, frames[fi], t)
       seekCarve(
         lo,
         fraction,
@@ -1502,7 +1865,20 @@ export function SimulationPanel() {
         (fi) => sweepTo(fi, 1),
         sweepTo,
         heightCuts,
-        () => getVp()?.updateStockSimHeights?.(sim.heights),
+        // P4-10: hand over only the cells changed since the last sync.
+        () => {
+          const vp = getVp()
+          vp?.updateStockSimHeights?.(sim.heights, sim.takeDirty())
+          // LATER-13: the playbar marks where the live colours first showed a gouge.
+          if (vp?.takeLiveGouge?.()) noteLiveGouge(currentMsRef.current)
+        },
+        // Same bounded prefix rollback as the voxel path: the box of everything written
+        // since the last sync (completed moves too, which is conservative) is restored
+        // from `base`, so a playback tick re-meshes that box instead of the whole grid.
+        (base) => {
+          const box = sim.peekDirty()
+          return () => sim.restore(base, box)
+        },
       )
     }
 
@@ -1518,6 +1894,7 @@ export function SimulationPanel() {
       writeReadoutText(positionReadoutRef.current, formatPositionReadout(currentPositionRef.current?.work ?? null, displayUnits))
     }
   }, [applyToolCfg, displayUnits, seekCarve, syncToolpathLayerPreview])
+  useEffect(() => { seekToRef.current = seekTo }, [seekTo])
 
   // WO-1500: the scrubber arms only after the frame rebuild flips totalMsState
   // from 0, so at the moment the rebuild effect writes the ref the <input> is
@@ -1550,6 +1927,7 @@ export function SimulationPanel() {
     if (framesRef.current.length === 0) return
     if (currentMsRef.current >= totalMsRef.current) seekTo(0)
     isPlayingRef.current = true
+    getVp()?.refreshStockDetail?.()
     setIsPlaying(true)
     lastRealTimeRef.current = null
     rafIdRef.current = requestAnimationFrame(animate)
@@ -1557,6 +1935,7 @@ export function SimulationPanel() {
 
   const handlePause = useCallback(() => {
     isPlayingRef.current = false
+    getVp()?.refreshStockDetail?.()
     setIsPlaying(false)
     cancelAnimationFrame(rafIdRef.current)
     lastRealTimeRef.current = null
@@ -1587,8 +1966,8 @@ export function SimulationPanel() {
     speedRef.current = SPEED_OPTIONS[idx]
   }, [])
 
-  const handleTrailMode = useCallback((e: React.ChangeEvent<HTMLSelectElement>) => {
-    trailModeRef.current = e.target.value === 'trail'
+  const applyTrailMode = useCallback((on: boolean) => {
+    trailModeRef.current = on
     setTrailMode(trailModeRef.current)
     // Invalidate only display caching. Never seek/carve/rebuild on a display change.
     lastPreviewLayerRef.current = -2
@@ -1600,6 +1979,9 @@ export function SimulationPanel() {
     }
     syncToolpathLayerPreview(lo)
   }, [syncToolpathLayerPreview])
+  const handleTrailMode = useCallback((e: React.ChangeEvent<HTMLSelectElement>) => {
+    applyTrailMode(e.target.value === 'trail')
+  }, [applyTrailMode])
 
   const handleTrailDuration = useCallback((side: 'recent' | 'upcoming', seconds: number) => {
     if (!Number.isFinite(seconds)) return
@@ -1621,8 +2003,7 @@ export function SimulationPanel() {
     syncToolpathLayerPreview(lo)
   }, [syncToolpathLayerPreview])
 
-  const handleToggleStockSim = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const enabled = e.target.checked
+  const applyStockSim = useCallback((enabled: boolean) => {
     setStockSimEnabled(enabled)
     if (!enabled) {
       getVp()?.disposeStockSim?.()
@@ -1632,10 +2013,50 @@ export function SimulationPanel() {
       publishSimulationStock(null)
     }
   }, [setStockSimEnabled])
+  const handleToggleStockSim = useCallback((on: boolean) => {
+    applyStockSim(on)
+  }, [applyStockSim])
+
+  // WO-3297: the New UI's Simulate ribbon, Simulation card and playback strip drive this same
+  // engine through simController; they never run a second clock. The handlers are read through a
+  // ref so the published object stays one identity for the panel's life.
+  const handlersRef = useRef({
+    play: handlePlay, pause: handlePause, rewind: handleRewind, skipEnd: handleSkipEnd,
+    seek: (ms: number) => { handlePause(); seekTo(ms) }, setSpeedIdx: handleSpeedChange,
+    scrubStart: handleScrubberPointerDown, scrubEnd: handleScrubberPointerUp,
+    setTrailMode: applyTrailMode, setTrailSeconds: handleTrailDuration, setStockSim: applyStockSim,
+  })
+  useEffect(() => {
+    handlersRef.current = {
+      play: handlePlay, pause: handlePause, rewind: handleRewind, skipEnd: handleSkipEnd,
+      seek: (ms: number) => { handlePause(); seekTo(ms) }, setSpeedIdx: handleSpeedChange,
+      scrubStart: handleScrubberPointerDown, scrubEnd: handleScrubberPointerUp,
+      setTrailMode: applyTrailMode, setTrailSeconds: handleTrailDuration, setStockSim: applyStockSim,
+    }
+  })
+  useEffect(() => {
+    const h = handlersRef
+    publishSimActions({
+      play: () => h.current.play(), pause: () => h.current.pause(), rewind: () => h.current.rewind(),
+      skipEnd: () => h.current.skipEnd(), seek: ms => h.current.seek(ms), setSpeedIdx: i => h.current.setSpeedIdx(i),
+      scrubStart: () => h.current.scrubStart(), scrubEnd: () => h.current.scrubEnd(),
+      setTrailMode: on => h.current.setTrailMode(on), setTrailSeconds: (side, sec) => h.current.setTrailSeconds(side, sec),
+      setStockSim: on => h.current.setStockSim(on),
+    })
+    return () => publishSimActions(null)
+  }, [])
+  useEffect(() => {
+    publishSimState({
+      idle: totalMsState <= 0, playing: isPlaying, speedIdx, speeds: SPEED_OPTIONS, totalMs: totalMsState,
+      trailMode, trailSeconds, leadSeconds, trailLimitSeconds: TOOLPATH_WINDOW_MAX_MS / 1000,
+      frameError: frameBuildError, opName: activeOpName,
+    })
+  }, [totalMsState, isPlaying, speedIdx, trailMode, trailSeconds, leadSeconds, frameBuildError, activeOpName])
 
   useEffect(() => () => {
     cancelAnimationFrame(rafIdRef.current)
     getVp()?.setSimulationToolpathPreview?.(null)
+    getVp()?.setStockDetailSource?.(null)
     publishSimulationStock(null)
   }, [])
 
@@ -1659,7 +2080,7 @@ export function SimulationPanel() {
     // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- covers
     // this panel's own children too (speed flyout etc.), already COHESIVE in
     // the UI-70 census.
-    <div className="sim-panel" ref={panelRef} data-ui78-sanctioned="">
+    <div className="sim-panel" ref={panelRef} data-ui78-sanctioned="" data-sim-panel="simulation">
       <ToolpathFeedEstimatePanel />
       {frameBuildError ? (
         // View-scoped failure notice: the frame build refused a move (or errored). The
@@ -1786,7 +2207,7 @@ export function SimulationPanel() {
       <div className="sim-stock-row">
         <label className="sim-stock-check">
           {tx('SimulationPanel.Path_display')}
-          <select title={tx('SimulationPanel.Cutter_trail_help')} aria-label={tx('SimulationPanel.Path_display')} value={trailMode ? 'trail' : 'layer'} onChange={handleTrailMode}>
+          <select data-tooltip={tx('SimulationPanel.Cutter_trail_help')} aria-label={tx('SimulationPanel.Path_display')} value={trailMode ? 'trail' : 'layer'} onChange={handleTrailMode}>
             <option value="layer">{tx('SimulationPanel.Normal_preview')}</option>
             <option value="trail">{tx('SimulationPanel.Cutter_trail')}</option>
           </select>
@@ -1806,18 +2227,21 @@ export function SimulationPanel() {
           </label>
           <span className="sim-role-badge">{tx('SimulationPanel.Cutter_trail_limit')}</span>
         </>}
-        <label className="sim-stock-check">
-          <input
-            type="checkbox"
-            checked={stockSimEnabled}
-            onChange={handleToggleStockSim}
-          />{tx('SimulationPanel.Simulate_Stock_Removal')}</label>
+        <span className="sim-stock-check">
+          <Toggle ariaLabel={tx('SimulationPanel.Simulate_Stock_Removal')} label={tx('SimulationPanel.Simulate_Stock_Removal')}
+            on={stockSimEnabled} onChange={handleToggleStockSim} />
+        </span>
         {stockSimEnabled && (
           <select
             className="sim-res-select"
-            value={stockSimResolution}
-            onChange={e => setStockSimResolution(parseFloat(e.target.value))}
+            aria-label={tx('Simulation_cell_size')}
+            value={autoDetail && detailHeightmap ? 'auto' : stockSimResolution}
+            onChange={e => {
+              setAutoDetail(e.target.value === 'auto')
+              if (e.target.value !== 'auto') setStockSimResolution(parseFloat(e.target.value))
+            }}
           >
+            {detailHeightmap && <option value="auto">{tx('Auto_from_job')}</option>}
             {RES_OPTIONS.map(o => (
               <option key={o.value} value={o.value}>
                 {fmtDim(o.value, displayUnits)} {unitLabel(displayUnits)}{tx('SimulationPanel.symbol')}{o.tag}{tx('SimulationPanel.symbol_2')}</option>
@@ -1853,13 +2277,10 @@ export function SimulationPanel() {
           </div>
           {/* Feature A: hide the toolpath lines so the busy path stops obscuring
               the receding stock (sim view only). Default unchecked = VISIBLE. */}
-          <label className="sim-stock-check">
-            <input
-              type="checkbox"
-              data-testid="sim-hide-toolpath"
-              checked={simHideToolpath}
-              onChange={e => setSimHideToolpath(e.target.checked)}
-            />{tx('SimulationPanel.Hide_Toolpath')}</label>
+          <span className="sim-stock-check">
+            <Toggle ariaLabel={tx('SimulationPanel.Hide_Toolpath')} label={tx('SimulationPanel.Hide_Toolpath')}
+              inputTestId="sim-hide-toolpath" on={simHideToolpath} onChange={setSimHideToolpath} />
+          </span>
           {/* Feature B: make the simulated stock translucent so the target model
               shows through and the user can judge how close the cut got. */}
           {stockSimDisplayMode === 'compare' && (

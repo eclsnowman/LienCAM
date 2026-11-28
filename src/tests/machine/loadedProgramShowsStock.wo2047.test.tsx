@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// Rule 7: port baseline c9's Show-menu fixture for the retired stock-card layout, not changed program behavior.
 //
 // WO-2047 - A LOADED POSTED PROGRAM SHOWS ITS STOCK ON CONTROL.
 //
@@ -18,14 +19,14 @@
 // RENDERED and its "Export .nc" CLICKED with the desktop app's native save host
 // installed; the bytes that host received opened through Control's own file
 // input; Control's Load menu CLICKED for the setup. Each route shows the
-// intended stock line with the setup's name and a box drawn in the scene, and
+// New UI Show toggle and the intended stock box drawn in the scene, and
 // the program that reached the board is unchanged. A file from another CAM
 // system still loads with no stock and no console nag.
 //
 // NOT CLAIMED: hardware. Nothing here touches the real board.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type {
   BridgeCallMessage,
   BridgeMessage,
@@ -63,6 +64,8 @@ const sceneStockCalls: unknown[] = []
 // CNCViewport needs WebGL; the preview's scene calls are recorded instead.
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn((box: unknown) => { sceneStockCalls.push(box) })
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -175,7 +178,7 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { useCamStore } = await import('../../store')
 const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const {
   __resetEstopInterlockForTest,
   clearPathFidelity,
@@ -304,6 +307,23 @@ beforeEach(async () => {
       return `C:\\workspace\\Documents\\${filename}`
     },
   }
+  // Owner 2026-11-18: motion fixtures start with measured first tools.
+  {
+    const { controlMachine } = await import('../../store')
+    const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+    const machine = controlMachine((await import('../../store')).useCamStore.getState())
+    const tools = useMachineToolTable.getState()
+    const table = tools.tableFor(machine.id)
+    const reference = table.reference ?? machine.geometryToolLength?.workZeroTool ?? 1
+    const z = table.tools.find(entry => entry.tool === reference)?.probedMachineZ
+      ?? machine.geometryToolLength?.workZeroToolMachineZ ?? -40
+    tools.recordProbedZ(machine.id, reference, z, 1)
+    tools.setReference(machine.id, reference)
+    for (const tool of [1]) {
+      if (table.tools.find(entry => entry.tool === tool)?.probedMachineZ == null) tools.recordProbedZ(machine.id, tool, z, 1)
+    }
+    saveMachineToolRecord(machine)
+  }
   const pending = connectMachine('bridge')
   await vi.advanceTimersByTimeAsync(300)
   await pending
@@ -334,7 +354,7 @@ afterEach(async () => {
 async function exportFromPostProcess(): Promise<{ filename: string; text: string }> {
   const modal = render(<PostProcessModal />)
   act(() => { useCamStore.getState().openModal('post-process') })
-  fireEvent.click(screen.getByRole('button', { name: /Export \.nc/i }))
+  fireEvent.click(screen.getByTestId('post-export'))
   await flush(200)
   expect(nativeSaves).toHaveLength(1)
   const saved = nativeSaves[0]
@@ -375,21 +395,25 @@ async function loadSetupOnControl(): Promise<void> {
   await flush()
 }
 
-const stockCard = () => screen.getByTestId('program-preview-intended-stock')
-const stockSummary = () => screen.getByTestId('program-preview-intended-stock-summary').textContent ?? ''
 const lastSceneStock = () => sceneStockCalls[sceneStockCalls.length - 1] ?? null
 
-/** The one claim the operator reads: the setup's stock, current, with a box. */
+function stockToggle(): HTMLInputElement {
+  const show = screen.getByTestId('control-preview-show')
+  if (show.getAttribute('data-open') !== 'true') {
+    fireEvent.click(within(show).getByRole('button', { name: /^Show/ }))
+  }
+  return within(show).getByRole('checkbox', { name: 'Intended stock' }) as HTMLInputElement
+}
+
+/** ADR-0040: intended stock lives in New UI Show; the preview still draws its envelope. */
 function expectIntendedStockShown(): void {
-  expect(stockSummary()).toBe('Intended stock - CURRENT - Setup 1 (G54)')
-  expect(stockCard().getAttribute('data-context-state')).toBe('current')
+  expect(stockToggle().checked).toBe(true)
+  expect(stockToggle().getAttribute('aria-disabled')).not.toBe('true')
   expect(lastSceneStock()).toMatchObject({ stale: false })
-  // Open the facts: the stock and its size, read from the envelope.
-  fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
-  expect(screen.getByTestId('program-preview-intended-stock-setup').textContent).toBe('Setup 1')
-  expect(screen.getByTestId('program-preview-intended-stock-size').textContent).not.toBe('no volume (not drawn)')
-  expect(screen.getByTestId('program-preview-intended-stock-wcs').textContent).toBe('G54')
-  fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
+  expect(stagedProgramContext()?.context).toMatchObject({
+    setup: { name: 'Setup 1' }, wcs: { fixtureOffset: 54 },
+  })
+  expect(screen.queryByTestId('program-preview-intended-stock')).toBeNull()
 }
 
 describe('WO-2047: a program posted by LienCAM shows its stock on Control, whichever way it was loaded', () => {
@@ -397,7 +421,7 @@ describe('WO-2047: a program posted by LienCAM shows its stock on Control, which
     expect(controllerNeedsToolpathProgram()).toBe(true)
   })
 
-  it('Post Process > Export .nc (native save) > Control Open file: the stock box and CURRENT badge show, the board got the program', async () => {
+  it('Post Process > Export .nc (native save) > Control Open file: the intended stock is available in Show and drawn, the board got the program', async () => {
     applyProject([op('op1', 't1')])
     const exported = await exportFromPostProcess()
     expect(exported.filename).toMatch(/\.nc$/)
@@ -444,12 +468,12 @@ describe('WO-2047: a program posted by LienCAM shows its stock on Control, which
     expectIntendedStockShown()
   })
 
-  it('an edit to the setup after loading reads STALE, not CURRENT', async () => {
+  it('an edit to the setup after loading marks the drawn stock stale', async () => {
     applyProject([op('op1', 't1')])
     const exported = await exportFromPostProcess()
     render(<ProgramPanel />)
     await openOnControl(exported.filename, exported.text)
-    expect(stockCard().getAttribute('data-context-state')).toBe('current')
+    expect(lastSceneStock()).toMatchObject({ stale: false })
 
     act(() => {
       const project = useCamStore.getState().project
@@ -461,8 +485,8 @@ describe('WO-2047: a program posted by LienCAM shows its stock on Control, which
       })
     })
     await flush()
-    expect(stockCard().getAttribute('data-context-state')).toBe('project-changed')
-    expect(stockSummary()).toMatch(/^Intended stock - STALE - Setup 1 \(G54\)$/)
+    expect(lastSceneStock()).toMatchObject({ stale: true })
+    expect(stockToggle().getAttribute('aria-disabled')).not.toBe('true')
   })
 
   it('a file from another CAM system loads with no stock and no nag', async () => {
@@ -475,7 +499,8 @@ describe('WO-2047: a program posted by LienCAM shows its stock on Control, which
 
     expect(useMachineControl.getState().stagedProgram).not.toBeNull()
     expect(stagedProgramContext()).toBeNull()
-    expect(stockSummary()).toBe('Intended stock - NONE')
+    expect(stockToggle().getAttribute('aria-disabled')).toBe('true')
+    expect(stockToggle().checked).toBe(false)
     expect(lastSceneStock()).toBeNull()
     const warnings = useMachineControl.getState().consoleLines.filter((l) => l.severity === 'warn' || l.severity === 'error')
     expect(warnings).toEqual([])
@@ -486,11 +511,12 @@ describe('WO-2047: a program posted by LienCAM shows its stock on Control, which
     const exported = await exportFromPostProcess()
     render(<ProgramPanel />)
     await openOnControl(exported.filename, exported.text)
-    expect(stockSummary()).toBe('Intended stock - CURRENT - Setup 1 (G54)')
+    expectIntendedStockShown()
 
     const foreign = ['G90 G21 G54', 'G0 X0 Y0 Z10', 'G1 Z1 F300', 'G1 X40 F900', 'G0 Z10', 'M30'].join('\n')
     await openOnControl('other.nc', foreign)
-    expect(stockSummary()).toBe('Intended stock - NONE')
+    expect(stockToggle().getAttribute('aria-disabled')).toBe('true')
+    expect(stockToggle().checked).toBe(false)
     expect(lastSceneStock()).toBeNull()
   })
 })

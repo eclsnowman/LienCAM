@@ -1,4 +1,5 @@
 import type { Vec2 } from '../../types'
+import { assembleR2000Dxf, FIRST_ENTITY_HANDLE, MODEL_SPACE_BLOCK_RECORD } from '../drawing/dxfR2000'
 import { bakeSketch } from './bake'
 import type { Sketch } from './types'
 
@@ -11,21 +12,16 @@ export function exportSketchDxf(sketch: Sketch): string {
   const lines: string[] = []
   const pair = (code: number, value: string | number) => { lines.push(String(code), String(value)) }
   const point = (p: Vec2, code = 10) => { pair(code, p.x); pair(code + 10, p.y); pair(code + 20, 0) }
-  let handle = 256
+  let handle = FIRST_ENTITY_HANDLE
   const entity = (kind: string, subclass: string) => {
     pair(0, kind); pair(5, (handle++).toString(16).toUpperCase())
+    pair(330, MODEL_SPACE_BLOCK_RECORD)
     pair(100, 'AcDbEntity'); pair(8, '0'); pair(100, subclass)
   }
   const degrees = (p: Vec2, center: Vec2) => {
     const a = Math.atan2(p.y - center.y, p.x - center.x) * 180 / Math.PI
     return (a + 360) % 360
   }
-  pair(0, 'SECTION'); pair(2, 'HEADER')
-  pair(9, '$ACADVER'); pair(1, 'AC1015')
-  pair(9, '$INSUNITS'); pair(70, 4)
-  pair(9, '$MEASUREMENT'); pair(70, 1)
-  pair(0, 'ENDSEC')
-  pair(0, 'SECTION'); pair(2, 'ENTITIES')
   for (const loop of bakeSketch(sketch).loops) {
     const segments = loop.segments ?? []
     if (!segments.length) continue
@@ -58,6 +54,11 @@ export function exportSketchDxf(sketch: Sketch): string {
       from = s.to
     }
   }
-  pair(0, 'ENDSEC'); pair(0, 'EOF')
-  return lines.join('\n') + '\n'
+  return assembleR2000Dxf({
+    entities: lines.join('\n'),
+    nextHandle: handle,
+    eol: '\n',
+    insUnits: 4,
+    measurement: true,
+  })
 }

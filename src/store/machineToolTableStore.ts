@@ -51,22 +51,10 @@ interface MachineToolRecord {
   activePadId?: string | null
 }
 
-/** A successful fine setter contact that has not yet been associated with a
- * T number. It is transient controller-session evidence, not machine-profile
- * data and not an absolute physical tool length. */
-export interface AvailableToolMeasurement {
-  machineId: string
-  sessionGeneration: number
-  coordinate: 'machineZ'
-  machineZ: number
-  measuredAt: number
-}
-
 const EMPTY_RECORD: MachineToolRecord = { table: EMPTY_TOOL_TABLE, probe: {}, pads: [], activePadId: null }
 
 interface MachineToolTableState {
   byMachine: Record<string, MachineToolRecord>
-  availableMeasurement: AvailableToolMeasurement | null
 
   tableFor: (machineId: string) => MachineToolTable
   probeConfigFor: (machineId: string) => ZProbeConfig
@@ -88,14 +76,6 @@ interface MachineToolTableState {
   updateTool: (machineId: string, tool: number, patch: Partial<Omit<ToolTableEntry, 'tool'>>) => void
   /** Record a successful pad measurement. */
   recordProbedZ: (machineId: string, tool: number, probedMachineZ: number, at: number) => void
-  retainAvailableMeasurement: (measurement: AvailableToolMeasurement) => void
-  /** Attach only to an existing operator-selected row in the same live
-   * machine generation. Returns the consumed receipt for truthful logging. */
-  attachAvailableMeasurement: (
-    machineId: string,
-    sessionGeneration: number,
-    tool: number,
-  ) => AvailableToolMeasurement | null
   setReference: (machineId: string, tool: number | null) => void
   setProbeConfig: (machineId: string, patch: Partial<ZProbeConfig>) => void
   clearProbeConfig: (machineId: string) => void
@@ -122,7 +102,6 @@ function mutateTable(
 
 export const useMachineToolTable = create<MachineToolTableState>()((set, get) => ({
   byMachine: {},
-  availableMeasurement: null,
 
   tableFor: (machineId) => (get().byMachine[machineId] ?? EMPTY_RECORD).table,
   probeConfigFor: (machineId) =>
@@ -197,29 +176,6 @@ export const useMachineToolTable = create<MachineToolTableState>()((set, get) =>
         }
       }),
     })),
-
-  retainAvailableMeasurement: (measurement) => set({ availableMeasurement: measurement }),
-
-  attachAvailableMeasurement: (machineId, sessionGeneration, tool) => {
-    const measurement = get().availableMeasurement
-    const table = get().tableFor(machineId)
-    if (
-      !measurement
-      || measurement.machineId !== machineId
-      || measurement.sessionGeneration !== sessionGeneration
-      || !table.tools.some((entry) => entry.tool === tool)
-    ) return null
-    set((s) => ({
-      availableMeasurement: null,
-      byMachine: mutateTable(s.byMachine, machineId, (current) => ({
-        ...current,
-        tools: current.tools.map((entry) => entry.tool === tool
-          ? { ...entry, probedMachineZ: measurement.machineZ, measuredAt: measurement.measuredAt }
-          : entry),
-      })),
-    }))
-    return measurement
-  },
 
   setReference: (machineId, tool) =>
     set((s) => ({

@@ -29,7 +29,7 @@ function armed(tool: ToolState['tool']): ToolState {
 
 function sketchOf(entities: SketchEntity[]): Sketch {
   return {
-    id: 'sk', layerId: 'L', entities, constraints: [], dimensions: [],
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [], dimensions: [],
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
 }

@@ -6,7 +6,7 @@
 // Bore and boss faces use the same second stage.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { FeatureVerdict } from '../../geom/geom-service'
 import type { GeometrySnapshot } from '../../geom'
 import type { ImportedGeometry, ModelItemPlacementRecord, PhysicalStock, Vec3 } from '../../types'
@@ -30,7 +30,7 @@ const memoryStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const placements: ModelItemPlacementRecord[] = [{
@@ -260,14 +260,14 @@ describe('WO-366 SetupModal workspace workflow', () => {
       { id: 'top', label: 'TOP', position: BOSS_TOP },
       { id: 'bottom', label: 'BOTTOM', position: BOSS_BOTTOM },
     ])
-    expect(screen.getByTestId('setup-bore-pick-status').textContent).toMatch(/Choose TOP or BOTTOM/i)
+    expect(screen.getByTestId('setup-bore-pick-banner').textContent).toMatch(/Choose TOP or BOTTOM/i)
 
     act(() => { choiceCallback?.(end) })
     await flush()
     expect(setWCSOrigin).toHaveBeenLastCalledWith(expected, 'G54')
     expect(zeroPointPreview).toHaveBeenLastCalledWith(null)
-    expect(screen.getByTestId(`setup-bore-end-${end}`).className).toMatch(/wcs-face-active/)
-    expect((screen.getByTestId('setup-circular-stock-select') as HTMLSelectElement).value)
+    expect(within(screen.getByTestId('setup-bore-end-toggle')).getByRole('radio', { name: end === 'top' ? 'Top' : 'Bottom' }).getAttribute('aria-checked')).toBe('true')
+    expect((screen.getByTestId('setup-circular-stock-select').querySelector('select') as HTMLSelectElement).value)
       .toBe(FEATURE_STOCK.id)
   })
 
@@ -288,7 +288,7 @@ describe('WO-366 SetupModal workspace workflow', () => {
     expect(setWCSOrigin).toHaveBeenLastCalledWith(EDGE_ORIGIN, 'G54')
     expect(zeroPointPreview).toHaveBeenLastCalledWith(null)
 
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^OK$/i }))
     const created = useCamStore.getState().project.setups.at(-1)
     expect(created?.wcs.origin).toEqual(EDGE_ORIGIN)
     const binding = created?.wcs.originBinding

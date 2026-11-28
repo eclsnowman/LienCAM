@@ -28,6 +28,8 @@ import {
 import { optimizeLoops } from '../../geometry/loopOptimizer'
 import { importDXF } from '../../import/dxfImporter'
 import type { DxfImportReport } from '../../import/dxfImporter'
+import { assertDxfSizeWithinLimit } from '../../import/dxfLimits'
+import { operatorText } from '../../../i18n/locales/en/console-and-operator-messages'
 import { importSVG } from '../../import/svgImporter'
 import { saveFile } from '../../saveFile'
 import { exportSketchSvg as sketchSvg } from '../exportSvg'
@@ -36,7 +38,7 @@ import { buildSketchPrintDocument, printSketchDocument, type SketchPrintOptions 
 import { decodeRaster, traceBitmap, TRACE_DEFAULT_THRESHOLD, TRACE_DEFAULT_WIDTH_MM } from '../../import/rasterTrace'
 import { inferenceConstraints } from '../inference'
 import { liftLoops } from '../lift'
-import { normalizeGearParams, type GearParams } from '../tools/gearTool'
+import { gearParamsAt, normalizeGearParams, type GearParams } from '../tools/gearTool'
 import { orthoAnchor, orthoLockCursor } from '../orthoLock'
 import { toolCommitFlash, toolReplaceFlash } from '../promptBar'
 import {
@@ -55,7 +57,7 @@ import {
   chamferApplyAll, chamferChainMaxSetback, chamferMaxUsableSetback,
   type ChamferCornerPick,
 } from '../tools/chamferTool'
-import { commitDrawValue, commitCreationSize, resolveCreationSize, hasCreationSize } from '../tools/drawValue'
+import { commitDrawValue, commitDrawAngle, drawValueScalar, gearRimForModule, commitCreationSize, resolveCreationSize, hasCreationSize } from '../tools/drawValue'
 import { formatDimensionValue } from '../tools/dimTool'
 import { resolveDimPlacement } from '../tools/dimPlacement'
 import { formatLiveDim } from '../tools/liveDims'
@@ -383,6 +385,7 @@ export function armTool(tool: SketchToolId): void {
   const seedResult = sketch
     ? stagedSizeSeedPatch(null, filteredChain, sketch, armFallback)
     : { chain: filteredChain, sizePatch: {}, notice: null }
+  sketcherToolStore.rememberArm(tool)
   sketcherToolStore.setState({
     tool: next.tool, chain: seedResult.chain, wakeRefs: [], ...seedResult.sizePatch,
   })
@@ -891,6 +894,8 @@ export function click(
       chain: r.state.chain,
       // Commit clears the woken alignment references (they served the entity that just landed).
       wakeRefs: [],
+      // Review B-17: the gear was sized by the click, so the panel shows the module it used.
+      ...(s.tool === 'gear' && s.chain?.kind === 'gear' ? { gearParams: gearParamsAt(s.chain.center, at, s.gearParams) } : {}),
     })
     // MIRROR consumed the selection as its operands -- clear it (same convention as the fillet
     // overlay apply). Leaving it live made the NEXT line click re-enter selection-seeded mode and
@@ -1186,6 +1191,7 @@ export function commitCreationSizeAt(
 }
 
 /** The "type a value mid-draw" box. */
+/** `value` is in the live scalar's unit: mm, or degrees for an arc's sweep step (G5). */
 export function commitDrawValueAt(value: number, cursor: SketchVec2): void {
   if (!doc) return
   const sketch = doc.getSketch()
@@ -1212,11 +1218,37 @@ export function commitDrawValueAt(value: number, cursor: SketchVec2): void {
     }
     return
   }
-  const res = commitDrawValue(
-    { tool: s.tool, chain: s.chain }, cursor, value, uuid, s.constructionMode,
-  )
+  // In-view handles B5: the offset tool's box sets its distance live, as fillet's sets its radius
+  if (s.tool === 'offset') {
+    if (value > 0 && Number.isFinite(value)) setOffsetDistance(value)
+    else doc.notice('Offset: distance must be a positive number', 'warning')
+    return
+  }
+  // G7: a typed module places the gear's second click where it bakes exactly that module
+  if (s.tool === 'gear') {
+    const rim = gearRimForModule({ tool: s.tool, chain: s.chain }, cursor, value, s.gearParams)
+    // the click is ONE undo step of its own, as a pointer click's gesture step makes it
+    const d = doc
+    if (rim) click(rim, 0, null, false, () => d.beginStep())
+    else doc.notice('Gear: module must be a positive number', 'warning')
+    return
+  }
+  // G5: the arc's sweep step shows (and takes) DEGREES; every other step is mm
+  const angleStep = drawValueScalar({ tool: s.tool, chain: s.chain }, cursor)?.kind === 'angle'
+  const res = angleStep
+    ? commitDrawAngle({ tool: s.tool, chain: s.chain }, value, uuid, s.constructionMode)
+    : commitDrawValue(
+      { tool: s.tool, chain: s.chain }, cursor, value, uuid, s.constructionMode,
+      { polygonSides: s.polygonSides, polygonMode: s.polygonMode },
+    )
   if (!res) {
     doc.notice('Type a value: not available for this draw step', 'warning')
+    return
+  }
+  // A step that only moves the chain on (a slot's typed length places cap B) changes no geometry:
+  // no undo step, exactly as the click it stands for
+  if (res.commit.entities.length === 0) {
+    sketcherToolStore.setState({ chain: res.nextChain, wakeRefs: [] })
     return
   }
   // Entities + auto constraints + the driving dimension land as ONE undo step; the chain advances
@@ -1533,6 +1565,45 @@ export function pasteSelection(point?: SketchVec2): boolean {
   }
 }
 
+/** Ctrl/Cmd+D: a copy of the selection set 10 mm up and right, selected, in one step. Unlike Copy
+ *  then Paste it leaves the sketch clipboard alone. */
+export function duplicateSelection(): boolean {
+  if (doc === null) return false
+  const sketch = doc.getSketch()
+  if (sketch === null) {
+    doc.notice('Duplicate: there is no active sketch.', 'warning')
+    return false
+  }
+  try {
+    const captured = captureSketchClipboard(sketch, doc.getSelection())
+    if (captured === null) {
+      doc.notice('Duplicate: select one or more sketch entities first.', 'info')
+      return false
+    }
+    // the one paste path: the selection goes through pasteSelection (its sanctioned append, its
+    // notice, its selection of the copy) offset 10 mm, and the sketch clipboard is put back after
+    const kept = clipboard
+    clipboard = captured
+    try {
+      return pasteSelection({ x: captured.anchor.x + 10, y: captured.anchor.y + 10 })
+    } finally {
+      clipboard = kept
+    }
+  } catch (error) {
+    doc.notice(`Duplicate failed: ${error instanceof Error ? error.message : String(error)}`, 'error')
+    return false
+  }
+}
+
+/** Ctrl/Cmd+A: every sketch entity selected. */
+export function selectAllEntities(): boolean {
+  if (doc === null) return false
+  const sketch = doc.getSketch()
+  if (sketch === null || sketch.entities.length === 0) return false
+  doc.setSelection(sketch.entities.map((entity) => entity.id))
+  return true
+}
+
 // ---- WO-1860: DXF/SVG import straight into the open sketch --------------------------------------
 
 /** Default curve-fit tolerance for a fresh sketch import -- mirrors the fallback DesignTree's
@@ -1600,7 +1671,10 @@ function formatDxfImportNote(report: DxfImportReport): string {
   const parts: string[] = []
   if (report.gapsClosed > 0) {
     const largest = Number(report.largestGapMM.toFixed(3))
-    parts.push(`${report.gapsClosed} gap${report.gapsClosed === 1 ? '' : 's'} closed (largest ${largest}mm)`)
+    // A-30: a largest gap that rounds to 0 read as '(largest 0mm)'. Say what it was.
+    parts.push(largest === 0
+      ? `${report.gapsClosed} tiny gap${report.gapsClosed === 1 ? '' : 's'} closed (all under 0.001 mm)`
+      : `${report.gapsClosed} gap${report.gapsClosed === 1 ? '' : 's'} closed (largest ${largest}mm)`)
   }
   if (report.openChains > 0) {
     parts.push(`${report.openChains} chain${report.openChains === 1 ? '' : 's'} left open`)
@@ -1661,6 +1735,10 @@ export async function importFileIntoSketch(
 ): Promise<void> {
   if (!doc) return
   const ext = file.name.split('.').pop()?.toLowerCase()
+  if (ext === 'dwg') {
+    doc.notice(operatorText('dwgUnsupported', { name: file.name }), 'error')
+    return
+  }
   const isPicture = ext === 'png' || ext === 'jpg' || ext === 'jpeg'
   if (ext !== 'dxf' && ext !== 'svg' && !isPicture) {
     doc.notice(`Import into sketch: "${file.name}" is not a DXF, SVG, PNG or JPG file`, 'warning')
@@ -1682,6 +1760,7 @@ export async function importFileIntoSketch(
       const heightMm = (bitmap.height / bitmap.width) * widthMm
       parseNote = `traced at ${Number(widthMm.toFixed(2))} x ${Number(heightMm.toFixed(2))} mm, threshold ${threshold}; curves fit to line/arc segments`
     } else if (ext === 'dxf') {
+      assertDxfSizeWithinLimit(file.size)
       const text = await file.text()
       // WO-1904: the remembered drawing-origin choice, passed through by the host
       // row (this package is store-free; see the file header).
@@ -1706,14 +1785,24 @@ export async function importFileIntoSketch(
     return
   }
 
+  appendTracedLoops(file.name, loops, parseNote)
+}
+
+/**
+ * Review A-11: the tail of every import into the open sketch, for loops already read or traced:
+ * fit lines and arcs, lift, and append as one undo step, with the same notices. The New UI's Import
+ * card traces a picture in a worker and shows it first, then commits it here on Import.
+ */
+export function appendTracedLoops(fileName: string, loops: Loop2D[], parseNote: string): void {
+  if (!doc) return
   if (loops.length === 0) {
-    doc.notice(`Import into sketch: "${file.name}" contains no importable geometry`, 'warning')
+    doc.notice(`Import into sketch: "${fileName}" contains no importable geometry`, 'warning')
     return
   }
 
   const lifted = liftLoops(closeFittedLoops(fitImportedCurves(loops)))
   if (lifted.entities.length === 0) {
-    doc.notice(`Import into sketch: "${file.name}" produced no usable geometry`, 'warning')
+    doc.notice(`Import into sketch: "${fileName}" produced no usable geometry`, 'warning')
     return
   }
 
@@ -1724,7 +1813,7 @@ export async function importFileIntoSketch(
     ? `, ${lifted.skippedLoops} loop${lifted.skippedLoops === 1 ? '' : 's'} skipped (no usable geometry)`
     : ''
   doc.notice(
-    `Imported "${file.name}" into sketch: ${lifted.liftedLoops} loop${lifted.liftedLoops === 1 ? '' : 's'} ` +
+    `Imported "${fileName}" into sketch: ${lifted.liftedLoops} loop${lifted.liftedLoops === 1 ? '' : 's'} ` +
     `(${parseNote})${skippedNote}`,
   )
 }
@@ -1738,9 +1827,9 @@ export const sketcherTools = {
   editSelectedPattern, breakSelectedPattern,
   clearCreationSize, setCreationSize, creationCursor, trackCreationCursor, trackCreationModifiers, commitCreationSizeAt,
   setCreationPlacementPending, isCreationPlacementPending,
-  armTool, beginPierce, piercePending, bezierJointsInSelection, bezierPress, breakOffsetLink, breakProjectionLink, clearBezierPress, click, copySelection, cycleDimForce, commitDrawValueAt,
+  armTool, beginPierce, piercePending, bezierJointsInSelection, bezierPress, breakOffsetLink, breakProjectionLink, clearBezierPress, click, copySelection, duplicateSelection, selectAllEntities, cycleDimForce, commitDrawValueAt,
   conicDrawRhoValue, conicsInSelection, deleteSelection, end, escape,
-  importFileIntoSketch, exportSketchSvg, exportSketchDxf, printSketch, linkedOffsetInSelection, lockCursor,
+  importFileIntoSketch, appendTracedLoops, exportSketchSvg, exportSketchDxf, printSketch, linkedOffsetInSelection, lockCursor,
   overlay, overlayApply, setChamferSetback, setCircularPatternAngle, setCircularPatternCount,
   pasteSelection, setClipboardPlacement, setLinkedOffsetDistance,
   setFilletRadius, setLinearPatternCount, setMeasureOpen, setOffsetDistance, setPolygonMode,

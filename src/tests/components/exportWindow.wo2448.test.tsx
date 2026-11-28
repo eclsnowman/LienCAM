@@ -20,7 +20,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { TopToolbar } = await import('../../components/toolbar/TopToolbar')
+const { TopToolbar } = await import('../support/newUiSurfaces')
 const { ExportModal } = await import('../../components/modals/ExportModal')
 const { useCamStore } = await import('../../store')
 const { useFormStore } = await import('../../form/formStore')
@@ -68,8 +68,15 @@ function dxfPairs(source: string): Array<[number, string]> {
   expect(pairs.at(-1)).toEqual([0, 'EOF'])
   return pairs
 }
-const dxfEntities = (source: string) => dxfPairs(source).filter(([c, v], i, all) => c === 0 && i > 0 &&
-  all.slice(0, i).some(([cc, vv]) => cc === 2 && vv === 'ENTITIES') && !['SECTION', 'ENDSEC', 'EOF'].includes(v)).map(([, v]) => v)
+// The entity types inside the ENTITIES section only (an R2000 file's later OBJECTS
+// section holds DICTIONARY records, which are not drawn entities).
+const dxfEntities = (source: string) => {
+  const pairs = dxfPairs(source)
+  const start = pairs.findIndex(([c, v]) => c === 2 && v === 'ENTITIES')
+  if (start < 0) return []
+  const end = pairs.findIndex(([c, v], i) => i > start && c === 0 && v === 'ENDSEC')
+  return pairs.slice(start + 1, end < 0 ? undefined : end).filter(([c]) => c === 0).map(([, v]) => v)
+}
 function svgRoot(source: string): Element {
   const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
   expect(doc.querySelector('parsererror')).toBeNull()
@@ -101,7 +108,7 @@ const plate = {
   loops: [loop('o', [[0, 0], [40, 0], [40, 20], [0, 20]], 'contour')],
 } as unknown as ImportedGeometry
 const sketch: Sketch = {
-  id: 'sk-1', layerId: 'layer-1', ownerGeometryId: 'g-sketches', constraints: [], dimensions: [], solveStatus: null,
+  id: 'sk-1', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1', ownerGeometryId: 'g-sketches', constraints: [], dimensions: [], solveStatus: null,
   entities: [{ id: 'e1', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 25, y: 10 } }],
 } as unknown as Sketch
 const sketches = {
@@ -178,7 +185,8 @@ describe('WO-2448 the one Export window', () => {
     render(<><TopToolbar /><ExportModal /></>)
     expect(screen.queryByText('Bundle (.zip)')).toBeNull()
     expect(screen.queryByTestId('export-modal')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    fireEvent.click(screen.getByTestId('ui2-home'))
+    fireEvent.click(screen.getByTestId('ui2-home-export'))
     expect(screen.getByTestId('export-modal')).toBeTruthy()
     // Only what this project has; no Model workspace was opened, so no Model group.
     expect(groupIds()).toEqual(['project', 'sketches', 'toolpaths', 'nesting', 'simulation', 'form', 'setups', 'libraries', 'settings'])
@@ -492,7 +500,8 @@ describe('WO-2448 Simulation: the live stock reaches the window', () => {
       render(<><TopToolbar /><SimulationPanel /><ExportModal /></>)
       // The panel carries no stock button of its own (WO-2449); the window's Simulation
       // group appears once the baseline is real.
-      fireEvent.click(await screen.findByRole('button', { name: 'Export' }))
+      fireEvent.click(screen.getByTestId('ui2-home'))
+      fireEvent.click(screen.getByTestId('ui2-home-export'))
       await waitFor(() => expect(groupIds()).toContain('simulation'))
       expect(screen.queryByRole('button', { name: 'Export stock (STL)' })).toBeNull()
       // The engine named is the one that ran.

@@ -14,6 +14,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -50,7 +53,7 @@ const JOG_LOCKED = 'A program is running - jogging is locked out.'
 
 async function mountControlTab() {
   render(<App />)
-  fireEvent.click(screen.getByTestId('mode-tab-control'))
+  fireEvent.click(screen.getByTestId('ui2-tab-control'))
   await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 }
 

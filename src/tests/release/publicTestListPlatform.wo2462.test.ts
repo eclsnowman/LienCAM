@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 interface PublicList { kept: string[]; excluded: { path: string; reasons: string[] }[] }
 const ROOT = process.cwd()
-const EVIDENCE = resolve(ROOT, 'src/tests/evidence/WO-2462')
+const EVIDENCE = resolve(ROOT, '.test-scratch/src/tests/evidence/WO-2462')
 const directories: string[] = []
 // Independent expectations: adding another exception or changing its reason
 // must be reviewed here as well as in the release selector.
@@ -29,6 +29,11 @@ const expectedReasons: Record<string, string> = {
     'desktop runtime: profile-isolation journey requires an Electron binary and a built desktop renderer, not just public source inputs.',
 }
 const face = 'src/tests/components/faceCreateOnFreshProject.wo2333.test.tsx'
+// The control builds the REAL repository's public list twice (before and after the exceptions):
+// each build parses every test file and its imports with TypeScript. About 25 s on an idle Linux
+// box; past 120 s on the Windows release desk under full-suite load or file scanning (beta freeze
+// 11-27, ETIMEDOUT in public CI and alone). The work is the proof, so it gets room, not a stub.
+const CONTROL_BUILD_MS = 420_000
 const selector = pathToFileURL(join(ROOT, 'tools/release/public-tests.mjs')).href
 
 function publicList(root: string, manifest: object): PublicList & { summary: string } {
@@ -106,14 +111,14 @@ describe('WO-2462 public platform test list', () => {
       import {buildPublicTestList as after} from './tools/release/public-tests.mjs';
       console.log(JSON.stringify({before:before(), after:after()}));`
     const lists: { before: PublicList; after: PublicList } = JSON.parse(execFileSync(process.execPath,
-      ['--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 }))
+      ['--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: CONTROL_BUILD_MS, maxBuffer: 4 * 1024 * 1024 }))
     const removed = lists.before.kept.filter(path => !lists.after.kept.includes(path))
     // WO-3266: a candidate that is already excluded as private (the goodspec
     // tripwire now imports a private host-independent helper) cannot be "newly
     // removed" by the platform exceptions.
     expect(Object.keys(expectedReasons)).toHaveLength(8)
     const alreadyPrivate = new Set(lists.before.excluded.map(entry => entry.path))
-    expect(removed).toEqual(Object.keys(expectedReasons).filter(path => !alreadyPrivate.has(path)).sort())
+    expect(removed).toEqual(Object.keys(expectedReasons).filter(path => lists.before.kept.includes(path)).sort())
     expect(lists.after.kept.filter(path => !lists.before.kept.includes(path))).toEqual([])
     const candidates = new Set(Object.keys(expectedReasons))
     expect(lists.after.excluded.filter(entry => !candidates.has(entry.path)))
@@ -125,7 +130,7 @@ describe('WO-2462 public platform test list', () => {
     }
     for (const path of removed) expect(lists.after.excluded.find(entry => entry.path === path)?.reasons).toEqual([expectedReasons[path]])
     expect(lists.after.kept).toContain(face)
-  }, 120_000)
+  }, CONTROL_BUILD_MS + 30_000)
 
   it('imports the Face journey using only exported e2e files without launching Electron', () => {
     const root = temporaryDirectory('public-e2e')

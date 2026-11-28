@@ -1,3 +1,6 @@
+import { installContextRecovery } from '../../lib/viewport/contextRecovery'
+import { FLOOR_GRID_LINE_ALPHA, FLOOR_GRID_TOKEN } from './workbench/genesisGlyphs'
+import { applyVisibleFrame, visibleFrame } from '../../lib/viewport/visibleFrame'
 // 3D Lab: injectable Three.js scene/camera/renderer runtime (WO UI-2).
 //
 // Lab3DView never constructs THREE.WebGLRenderer directly -- it only calls a
@@ -30,8 +33,10 @@ import {
 import { isDepthExtentExempt } from '../../viewport3d/depthExtent'
 import { planeYDir } from '../../sketch3d/planeMath'
 import type { PlaneFrame } from '../../sketch3d/planeMath'
-import { createNavPresetController, type NavPresetController } from '../../lib/viewport/navPresetController'
-import type { NavPresetId } from '../../types'
+import { orbitCameraPosition } from '../../lib/viewport/orbitPivot'
+import { useCamStore } from '../../store'
+import { createNavPresetController, type NavPresetController, type NavPresetControllerOptions } from '../../lib/viewport/navPresetController'
+import { NAV_PRESETS, type NavPresetId } from '../../types'
 // WO INT-13B (D1.2): the shared design-token bridge CNCViewport already resolves
 // its clear colour through -- so the two hosts' backgrounds cannot drift apart.
 import { asNumber } from '../../theme/viewportColors'
@@ -47,6 +52,11 @@ import { createSectionCapController } from '../../lib/viewport/sectionCaps'
 // GEO-23 L4 (audit cure C2): per-vertex ambient occlusion so bored holes read as
 // recesses (darker-with-depth) from every orbit direction in the Model workspace.
 import { applyBodyAO } from '../../lib/viewport/lighting/vertexAO'
+import { RenderedDisplay } from '../../lib/viewport/renderedDisplay'
+import type { RenderedSurface } from '../../lib/viewport/renderedMaterials'
+import type { RenderedEnvironmentId } from '../../lib/viewport/renderedEnvironments'
+import { ContactShading } from '../../lib/viewport/lighting/contactShading'
+import { contactShadingEnabled, subscribeContactShading } from '../../lib/viewport/contactShadingPreferences'
 
 export { applySectionCapPairVisibility } from '../../lib/viewport/sectionCaps'
 
@@ -389,6 +399,8 @@ export function observeSceneViewportResize(
   }
   const observer = new ResizeObserver(() => onResize())
   observer.observe(canvas)
+  const framing = canvas.closest?.('.ui2-view')?.querySelector('.ui2-framing')
+  if (framing) observer.observe(framing)
   return () => observer.disconnect()
 }
 
@@ -437,10 +449,10 @@ export function applyPresetCameraView(
   camera.lookAt(target)
 }
 
-/** WO UI-17 (criterion 8): fallback grid colors for an environment where the
+/** Fallback sketch guide color for an environment where the
  *  CSS custom properties are not resolvable (jsdom, a detached document) --
- *  the literal values tokens.css assigns to --vp-grid / --vp-grid-accent. */
-const VP_GRID_FALLBACK = 0x2a2f36
+ *  the same --sketch-badge token the floor grid uses. */
+const SKETCH_GRID_FALLBACK = 0x9fb0c2
 
 function resolveCssColor(name: string, fallback: number): THREE.Color {
   try {
@@ -466,7 +478,7 @@ export function planeGridQuaternion(frame: PlaneFrame): THREE.Quaternion {
 }
 
 /** WO UI-17 (criterion 8): the sketch-plane grid -- CNCViewport.buildGrid()'s
- *  GridHelper recipe (size/spacing -> divisions, --vp-grid token) oriented by
+ *  GridHelper recipe (size/spacing -> divisions) oriented by
  *  the session plane's frame instead of hardwired world
  *  XY. Pure THREE (no renderer), so it is unit-testable in jsdom. Lines only:
  *  the CAM ground grid's fill plane is scenery for a whole machine envelope,
@@ -484,12 +496,14 @@ export function buildPlaneGrid(frame: PlaneFrame, spacingMm: number, sizeMm: num
     // construction geometry. A second, solid accent pair from GridHelper read
     // as two infinite user lines at oblique camera angles. Keep every grid
     // segment, but render the center pair as ordinary grid scenery.
-    resolveCssColor('--vp-grid', VP_GRID_FALLBACK),
-    resolveCssColor('--vp-grid', VP_GRID_FALLBACK),
+    // P2-24: use the floor grid's guide color. Fading the already-dark
+    // --vp-grid color again made the sketch grid disappear on the dark canvas.
+    resolveCssColor(FLOOR_GRID_TOKEN, SKETCH_GRID_FALLBACK),
+    resolveCssColor(FLOOR_GRID_TOKEN, SKETCH_GRID_FALLBACK),
   )
   const material = grid.material as THREE.LineBasicMaterial
   material.transparent = true
-  material.opacity = 0.55
+  material.opacity = FLOOR_GRID_LINE_ALPHA
   material.depthWrite = false
   group.add(grid)
   group.quaternion.copy(planeGridQuaternion(frame))
@@ -509,9 +523,23 @@ export function buildPlaneGrid(frame: PlaneFrame, spacingMm: number, sizeMm: num
  *  if the two values ever diverge. */
 export const RIGHT_DRAG_PAN_PX = 5
 
+/** WO-3368 round 2: does this preset's right DRAG orbit? True for every
+ *  bare-button preset whose RIGHT is 'orbit' (the default and "Right-button
+ *  orbit"); those are the presets whose right press must still be a menu CLICK
+ *  under the threshold. Keyed on the mapping, never on a preset id, so the
+ *  sketch session keeps exactly the mapping the user chose -- the owner
+ *  2026-11-03: "try and not have it change under the user". */
+export function presetRightDragOrbits(presetId: NavPresetId): boolean {
+  const preset = NAV_PRESETS[presetId] ?? NAV_PRESETS['liencnc-default']
+  return preset.mouseButtons.RIGHT === 'orbit' && !preset.modifierRules
+}
+
 /** WO UI-17 (Q-15, Operator-answered) + UI-17-R1 (audit finding 1): inside a
- *  sketch session, on the liencnc-default preset ONLY, right-DRAG orbits while
- *  a right-CLICK (travel <= RIGHT_DRAG_PAN_PX) opens the sketch context menu.
+ *  sketch session, on a preset whose right drag orbits (presetRightDragOrbits),
+ *  right-DRAG orbits while a right-CLICK (travel <= RIGHT_DRAG_PAN_PX) opens the
+ *  sketch context menu. WO-3368 round 2: this no longer ADDS a right orbit to a
+ *  preset that pans on right (the former left-orbit default) -- that made the
+ *  right button mean pan outside a sketch and orbit inside it.
  *
  *  R1 change: while the override is active this ARMS the gesture by mapping
  *  RIGHT to null instead of THREE.MOUSE.ROTATE. OrbitControls latches its
@@ -530,7 +558,7 @@ export function applySketchRightDragOrbitOverride(
   presetId: NavPresetId,
   sketchSessionActive: boolean,
 ): void {
-  if (sketchSessionActive && presetId === 'liencnc-default') {
+  if (sketchSessionActive && presetRightDragOrbits(presetId)) {
     mouseButtons.RIGHT = null
   }
 }
@@ -541,7 +569,7 @@ export function applySketchRightDragOrbitOverride(
 const GATE_SYNTHETIC = '__liencamRightDragOrbitGate'
 
 export interface SketchRightDragOrbitGate {
-  /** Reflect the override state (sketch session active AND liencnc-default).
+  /** Reflect the override state (sketch session active AND presetRightDragOrbits).
    *  Enabling installs the capture-phase listeners; disabling removes them and
    *  discards any half-tracked gesture. Idempotent both ways. */
   setEnabled(enabled: boolean): void
@@ -676,38 +704,20 @@ export function createSketchRightDragOrbitGate(
   }
 }
 
-/** WO UI-23 (C1, Operator's "middle-orbit + ctrl-middle-pan" finding): workbench-
- *  only override -- middle-DRAG orbits, Ctrl+middle-drag pans, both inside and
- *  outside a sketch session. Scoped to liencnc-default ONLY (every other
- *  preset already defines its own MIDDLE scheme -- orbit-first modifier presets already do
- *  exactly this via modifierRules, right-orbit, orbit-middle, and pan-first presets use
- *  MIDDLE for something else on purpose -- an override here would corrupt a
- *  scheme a user deliberately picked).
- *
- *  DIVERGENCE NOTE (WO premise: "check what the CAM viewport does with the
- *  same gesture before diverging"): liencnc-default's MIDDLE=zoom mapping is
- *  the CAM viewport's shipping default too (NAV_PRESETS is the shared table,
- *  types/index.ts), and it is PINNED there by
- *  src/tests/store/appSettings.test.ts:132-135 (`mouseButtons` equals
- *  `{LEFT:'orbit', MIDDLE:'zoom', RIGHT:'pan'}`, `modifierRules` asserted
- *  `undefined`) -- a CAM-owned test outside this WO's ownership manifest
- *  (types/index.ts and that test file are not in the UI-23 manifest, and
- *  "the CAM route's Viewport/nav files" are explicitly off-limits). Editing
- *  the shared preset table would silently change CAM viewport feel and break
- *  that pinned test. So this is a genuine, DISCLOSED workbench-only
- *  divergence: the CAM viewport keeps MIDDLE=zoom, the workbench gets
- *  MIDDLE=orbit/Ctrl+MIDDLE=pan. Ctrl+middle=pan needs NO extra remap code --
- *  OrbitControls' own onMouseDown swaps ROTATE->PAN whenever ctrl/shift/meta
- *  is held (OrbitControls.js onMouseDown, MOUSE.ROTATE case), the exact same
- *  built-in swap navPresetController.ts's navDesiredToBaseMouse already
- *  leans on for the orbit-first modifier-rule presets. */
-export function applyWorkbenchMiddleDragOverride(
-  mouseButtons: { MIDDLE?: THREE.MOUSE | null },
-  presetId: NavPresetId,
+/** WO-3368 round 2: the ONE composition of the workbench's mouse mapping, in and
+ *  out of a sketch session. The shared preset row first (navController.apply
+ *  resets mouseButtons), then the sketch click-vs-drag arming, then the gate.
+ *  Exported so the every-mode mapping test drives the code the runtime runs. */
+export function applyWorkbenchNav(
+  controls: { mouseButtons: { RIGHT?: THREE.MOUSE | null } },
+  navController: Pick<NavPresetController, 'apply'>,
+  rightDragGate: Pick<SketchRightDragOrbitGate, 'setEnabled'>,
+  nav: { presetId: NavPresetId; invertZoom: boolean; invertPan: boolean },
+  sketchSessionActive: boolean,
 ): void {
-  if (presetId === 'liencnc-default') {
-    mouseButtons.MIDDLE = THREE.MOUSE.ROTATE
-  }
+  navController.apply(nav.presetId, nav.invertZoom, nav.invertPan)
+  applySketchRightDragOrbitOverride(controls.mouseButtons, nav.presetId, sketchSessionActive)
+  rightDragGate.setEnabled(sketchSessionActive && presetRightDragOrbits(nav.presetId))
 }
 
 /** WO UI-23 (C2): fold an UNBOUNDED accumulated polar angle into three.js's
@@ -810,8 +820,13 @@ export interface FreeOrbitController {
 export function createWorkbenchNavController(
   controls: OrbitControls,
   domElement: HTMLElement,
+  options: NavPresetControllerOptions = {},
 ): NavPresetController {
-  return createNavPresetController(controls, domElement, { zoomToCursor: true })
+  return createNavPresetController(controls, domElement, {
+    ...options, zoomToCursor: true,
+    getOrbitAround: () => useCamStore.getState().appSettings.orbitAround ?? 'last-zoom-point',
+    getOrbitCoasting: () => useCamStore.getState().appSettings.orbitCoasting ?? false,
+  })
 }
 
 /** Seed screen-up from the current pose without allowing a collinear or
@@ -928,10 +943,11 @@ export function installFreeOrbit(
     if (name === null) return
     const action = controls.mouseButtons[name] ?? null
     if (!willResolveToRotate(action, { shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey })) return
+    const eye = orbitCameraPosition(controls)
     const offset = {
-      x: camera.position.x - controls.target.x,
-      y: camera.position.y - controls.target.y,
-      z: camera.position.z - controls.target.z,
+      x: eye.x - controls.target.x,
+      y: eye.y - controls.target.y,
+      z: eye.z - controls.target.z,
     }
     const direction = new THREE.Vector3(offset.x, offset.y, offset.z)
     const radius = direction.length()
@@ -1874,6 +1890,16 @@ export interface SceneRuntime {
   addObject(obj: THREE.Object3D): void
   removeObject(obj: THREE.Object3D): void
   requestRender(): void
+  /** Part-open speed (11-03): start compiling and linking the GL programs `object` will need in
+   *  this scene, without adding it to the scene, drawing anything, or waiting for the GPU. A mesh
+   *  flagged `userData.precompileAsSectionable` is first given the AO material patch
+   *  registerSectionable gives a real body, so its program is the one a registered body asks for.
+   *  Optional: a test runtime has no renderer. */
+  precompile?(object: THREE.Object3D): Promise<void>
+  /** The Show card's Rendered look for this part: the same RenderedDisplay the Setup
+   *  viewport runs, with the open part's material and finish. Optional: a test runtime
+   *  has no renderer. */
+  setRendered?(active: boolean, surface: Readonly<RenderedSurface>, look?: { readonly environment: RenderedEnvironmentId; readonly exposure: number }): void
   /** Drawing-buffer ratio used by every screen-space overlay in this scene. */
   getPixelRatio?(): number
   /** WO INT-13B (spec 3.2 step 5, "stop rendering"): quiesce this runtime while
@@ -2037,6 +2063,9 @@ export interface SceneRuntime {
   /** WO UI-17 (acceptance 2): total frames actually rendered -- the
    *  frame-count seam the frame-drive test asserts on. */
   frameCount(): number
+  /** Paint this instant instead of on the next frame (render() and requestRender() paint once
+   *  per animation frame). For a caller that reads the canvas straight after a paint. */
+  paintNow(): void
   /** WO UI-17 (criterion 6): drive the camera to a documented preset pose
    *  (presetCameraPosition), keeping the current target + distance. The
    *  ViewCube bridge dispatches these. */
@@ -2069,9 +2098,9 @@ export interface SceneRuntime {
    *  otherwise only observable as absent pixels, which is exactly the weak proxy
    *  the pre-fix bug hid behind. */
   getDepthClipProbe(): DepthClipProbe
-  /** WO UI-17 (Q-15): flag a live sketch session so the liencnc-default
-   *  preset's RIGHT button orbits for its duration -- see
-   *  applySketchRightDragOrbitOverride. Other presets are untouched. */
+  /** WO UI-17 (Q-15): flag a live sketch session so a preset whose right drag
+   *  orbits keeps a right CLICK for the sketch menu -- see
+   *  applySketchRightDragOrbitOverride. The mapping itself never changes. */
   setSketchRightDragOrbit(active: boolean): void
   /** WO UI-23 (C4): the live camera projection -- 'perspective' at construction, always. */
   getCameraProjection(): CameraProjectionMode
@@ -2188,7 +2217,8 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
   // change when the projection swaps.
   let camera: THREE.Camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000)
   camera.up.set(0, 0, 1) // Z-up, matching engine convention
-  camera.position.set(85, -85, 65)
+  // 11-02: the empty part opens far enough back that the small origin planes sit in open floor
+  camera.position.set(180, -180, 140)
   camera.lookAt(0, 0, 0)
 
   let controls = new OrbitControls(camera, canvas)
@@ -2219,23 +2249,17 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
   // capture listeners fire in registration order): if both ever ran for one
   // event, the gate's write would win. Today they cannot conflict at all --
   // the remapper only installs for modifierRules presets and the gate only
-  // enables on liencnc-default, which has none.
-  let navController: NavPresetController = createWorkbenchNavController(controls, canvas)
+  // enables on presets without them (presetRightDragOrbits).
+  const orbitRoots = new Set<THREE.Object3D>()
+  const orbitOptions = { getOrbitObjects: () => [...orbitRoots] }
+  let navController: NavPresetController = createWorkbenchNavController(controls, canvas, orbitOptions)
   let lastNav: { presetId: NavPresetId; invertZoom: boolean; invertPan: boolean } = {
     presetId: 'liencnc-default', invertZoom: false, invertPan: false,
   }
   let sketchRightDragOrbit = false
   let rightDragGate = createSketchRightDragOrbitGate(controls, canvas)
   const applyNav = (): void => {
-    navController.apply(lastNav.presetId, lastNav.invertZoom, lastNav.invertPan)
-    // WO UI-23 (C1): unconditional -- both inside and outside a sketch
-    // session -- applied AFTER the shared preset apply so it always wins over
-    // liencnc-default's static MIDDLE=zoom, and BEFORE the sketch override/
-    // gate below (which only ever touches RIGHT, so ordering between the two
-    // cannot matter, but this keeps every MIDDLE-vs-RIGHT override grouped).
-    applyWorkbenchMiddleDragOverride(controls.mouseButtons, lastNav.presetId)
-    applySketchRightDragOrbitOverride(controls.mouseButtons, lastNav.presetId, sketchRightDragOrbit)
-    rightDragGate.setEnabled(sketchRightDragOrbit && lastNav.presetId === 'liencnc-default')
+    applyWorkbenchNav(controls, navController, rightDragGate, lastNav, sketchRightDragOrbit)
   }
   applyNav()
   // WO UI-23 (C2): free (pole-continuous) orbit -- rebuilt on every
@@ -2263,7 +2287,7 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
   // irradiance from EVERY direction -- orbit to a bottom/side face and it is lit
   // "from the space" (Operator's ask), never the near-black a fixed all-above rig
   // left it. One-time bake at construction; disposed below.
-  const environment: ViewportEnvironment = installViewportEnvironment(
+  let environment: ViewportEnvironment = installViewportEnvironment(
     renderer,
     scene,
     MODELED_BODY_STUDIO_ENV_INTENSITY,
@@ -2283,6 +2307,8 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
   let renderedFrames = 0
   /** WO INT-13B (spec 3.2 step 5): true while this workspace is suspended. */
   let renderSuspended = false
+  /** V2-CONTACT-AO: present only while the Contact shading option is on; off is today's single draw. */
+  let contactShading: ContactShading | undefined
   const render = (): void => {
     // WO INT-13B: the ONE choke point every render path in this runtime goes
     // through (controls-change via cameraSafety.onControlsChange, addObject/
@@ -2293,9 +2319,62 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
     // construction. renderedFrames deliberately does not advance either: it is
     // the seam B4 reads to prove a suspended workspace repainted zero times.
     if (renderSuspended) return
-    renderedFrames += 1
-    renderer.render(scene, camera)
+    // Part-open speed (11-04): one paint per animation frame. Every scene edit asks for a paint
+    // (addObject, setClipPlanes, frameBox, requestRender, ...), and an open made ~35 of them,
+    // each a full frame nobody saw. Asks within one frame now share the next frame's paint.
+    if (paintPending !== null) return
+    if (typeof requestAnimationFrame !== 'function') { paintNow(); return }
+    paintPending = requestAnimationFrame(() => {
+      paintPending = null
+      paintNow()
+    })
   }
+  let paintPending: number | null = null
+  const cancelPendingPaint = (): void => {
+    if (paintPending === null) return
+    cancelAnimationFrame(paintPending)
+    paintPending = null
+  }
+  /** Paint this instant (and drop a paint already asked for): for a caller that reads the
+   *  canvas straight after, and for the sketch frame drive, which is already in a frame. */
+  const paintNow = (): void => {
+    cancelPendingPaint()
+    if (renderSuspended || recovery.lost) return
+    renderedFrames += 1
+    if (renderedDisplay?.active) {
+      renderedDisplay.setCamera(camera as THREE.PerspectiveCamera | THREE.OrthographicCamera)
+      renderedDisplay.sync([...renderedBodies].map(body => [RENDERED_PART, body] as const))
+      renderedDisplay.render(renderedDisplay.refining)
+      // Converge without an idle loop: one more paint per frame until settled.
+      if (renderedDisplay.refining) render()
+    } else if (contactShading) {
+      contactShading.render(renderer, scene, camera)
+      // still frames refine the contact shading; the next paint is batched as any other
+      if (contactShading.refining) render()
+    } else renderer.render(scene, camera)
+  }
+  // The Rendered look (Show card): built on first use, so the default look pays nothing.
+  const RENDERED_PART = 'design-part'
+  const renderedBodies = new Set<THREE.Mesh>()
+  let renderedDisplay: RenderedDisplay | null = null
+  const syncContactShading = (): void => {
+    const on = contactShadingEnabled()
+    if (on === (contactShading !== undefined)) return
+    if (on) contactShading = new ContactShading()
+    else { contactShading?.dispose(); contactShading = undefined }
+    render()
+  }
+  const recovery = installContextRecovery(canvas, render, () => {
+    environment.dispose()
+    environment = installViewportEnvironment(renderer, scene, MODELED_BODY_STUDIO_ENV_INTENSITY)
+    contactShading?.reset()
+    renderedDisplay?.restoreContext()
+  })
+  syncContactShading()
+  const stopContactShading = subscribeContactShading(syncContactShading)
+
+  // Read the WebGL buffer in the same turn as this paint; ordinary rendering stays batched.
+  canvas.addEventListener('liencam:capture-preview', paintNow)
 
   // WO-1200: scene.background is a THREE.Color snapshot, whereas the CSS
   // custom property is live. Observe both orthogonal token selectors so a
@@ -2362,7 +2441,7 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
       frameDriveId = requestAnimationFrame(animate)
       controls.update()
       frameDriveOnFrame?.()
-      render()
+      paintNow()
     }
     animate()
   }
@@ -2405,7 +2484,8 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
     const w = canvas.clientWidth || 1
     const h = canvas.clientHeight || 1
     renderer.setSize(w, h, false)
-    resizeSceneCameraProjection(camera, w, h)
+    resizeSceneCameraProjection(camera, visibleFrame(canvas).width, h)
+    applyVisibleFrame(camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, canvas)
     cameraSafety.applyDepthSafety()
     // GEO-25: keep every fat-line body-edge overlay's stroke width correct
     // after a resize -- LineMaterial.resolution must track the renderer
@@ -2451,7 +2531,7 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
     controls = new OrbitControls(camera, canvas)
     controls.target.copy(target)
     controls.update()
-    navController = createWorkbenchNavController(controls, canvas)
+    navController = createWorkbenchNavController(controls, canvas, orbitOptions)
     rightDragGate = createSketchRightDragOrbitGate(controls, canvas)
     applyNav()
     freeOrbit = installFreeOrbit(controls, camera, canvas)
@@ -2462,15 +2542,15 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
 
   const setCameraProjection = (mode: CameraProjectionMode): void => {
     if (mode === projectionMode) return
-    const w = canvas.clientWidth || 1
     const h = canvas.clientHeight || 1
-    const aspect = w / h
+    const aspect = visibleFrame(canvas).width / h
     const target = controls.target.clone()
     const newCamera = buildProjectionSwapCamera(camera, target, mode, aspect)
 
     camera = newCamera
     rebindCameraControls(target)
     projectionMode = mode
+    applyVisibleFrame(camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, canvas)
     render()
   }
 
@@ -2483,9 +2563,28 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
     get camera() {
       return camera
     },
-    addObject: visibleSceneObjects.addObject,
-    removeObject: visibleSceneObjects.removeObject,
+    addObject: obj => { orbitRoots.add(obj); visibleSceneObjects.addObject(obj) },
+    removeObject: obj => { orbitRoots.delete(obj); visibleSceneObjects.removeObject(obj) },
     requestRender: render,
+    setRendered: (active, surface, look) => {
+      if (!active && renderedDisplay === null) return
+      if (renderedDisplay === null) {
+        renderedDisplay = new RenderedDisplay(renderer, scene, camera as THREE.PerspectiveCamera | THREE.OrthographicCamera)
+        renderedDisplay.onFrameWanted = render // P2-30: a traced picture or the ray-trace switch
+      }
+      renderedDisplay.setSurface(RENDERED_PART, surface)
+      // The Show card's Light and Exposure: a light not baked yet draws when its bake lands.
+      if (look) { renderedDisplay.setEnvironment(look.environment, render); renderedDisplay.setExposure(look.exposure) }
+      renderedDisplay.setActive(active)
+      render()
+    },
+    precompile: async (object) => {
+      object.traverse((o) => { if (o instanceof THREE.Mesh && o.userData.precompileAsSectionable === true) applyBodyAO(o) })
+      // compile(), not compileAsync(): it only issues the compile and link calls, which the GPU
+      // process runs on its own, and nothing here waits on them. (compileAsync's readiness poll
+      // also threw on a program three had not created, as an uncaught error from a timer.)
+      renderer.compile(object, camera, scene)
+    },
     getPixelRatio: () => renderer.getPixelRatio(),
     screenToRay: (ndcX, ndcY) => {
       raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera)
@@ -2520,6 +2619,8 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
       // shared controller's stencil helpers reuse mesh.geometry but use Basic
       // materials that never sample the AO attribute, so this is body-only.
       applyBodyAO(mesh)
+      mesh.userData.isRenderedBody = true
+      renderedBodies.add(mesh)
       const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       const edgeMaterials = Array.isArray(edgeLines.material) ? edgeLines.material : [edgeLines.material]
       sectionCaps.register(mesh, [...meshMaterials, ...edgeMaterials])
@@ -2541,12 +2642,14 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
     },
     unregisterSectionable: (mesh, edgeLines) => {
       void edgeLines
+      renderedBodies.delete(mesh)
       sectionCaps.unregister(mesh)
       sectionableCameraDepth.unregister(mesh)
       render()
     },
     frameBox: (min, max) => {
-      applyFrameBox(camera, controls, min, max, canvas.clientWidth || 1, canvas.clientHeight || 1)
+      applyFrameBox(camera, controls, min, max, visibleFrame(canvas).width, canvas.clientHeight || 1)
+      applyVisibleFrame(camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, canvas)
       render()
     },
     getCameraPose: () => ({
@@ -2583,6 +2686,19 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
       camera.position.copy(origin).addScaledVector(normal, distance)
       controls.target.copy(origin)
       camera.lookAt(origin)
+      // an orthographic camera's size is its frustum, not its distance: size it like frameBox does,
+      // or a sketch opens at whatever zoom the view had before (11-02 replay: the sketch opened small)
+      const ortho = camera as THREE.OrthographicCamera
+      if (ortho.isOrthographicCamera === true) {
+        const aspect = (ortho.right - ortho.left) / Math.max(ortho.top - ortho.bottom, 1e-9)
+        const halfHeight = orthographicHalfHeightForDistance(distance)
+        ortho.left = -halfHeight * aspect
+        ortho.right = halfHeight * aspect
+        ortho.top = halfHeight
+        ortho.bottom = -halfHeight
+        ortho.zoom = 1
+        ortho.updateProjectionMatrix()
+      }
       controls.update()
       render()
     },
@@ -2627,9 +2743,10 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
       // the resumed workspace could show a stale frame until the user happens to
       // move the camera.
       runSketchFrameDrive()
-      render()
+      paintNow()
     },
     isRenderSuspended: () => renderSuspended,
+    paintNow,
     frameCount: () => renderedFrames,
     setCameraView: (view) => {
       applyPresetCameraView(camera, controls, view)
@@ -2718,7 +2835,13 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
       },
     }),
     dispose: () => {
+      recovery.dispose()
+      canvas.removeEventListener('liencam:capture-preview', paintNow)
+      cancelPendingPaint()
       colorModeObserver?.disconnect()
+      stopContactShading()
+      contactShading?.dispose()
+      contactShading = undefined
       stopSketchFrameDrive()
       removeSketchGrid()
       stopObservingViewportResize()
@@ -2730,6 +2853,8 @@ export const createDefaultSceneRuntime: CreateSceneRuntime = (canvas) => {
       freeOrbit.dispose()
       navController.dispose()
       sectionCaps.dispose()
+      renderedDisplay?.dispose()
+      renderedBodies.clear()
       // GEO-23 L1: free the PMREM environment texture (detaches scene.environment).
       environment.dispose()
       controls.dispose()

@@ -6,6 +6,9 @@ const tx = textFor('cam-operations-new-operation')
 
 import { positionNumber } from '../../lib/machine/positionFrames'
 import type { OperationReachShortfall } from '../../lib/cam/holderClearanceGate'
+import { isDepthShort } from '../../store'
+
+export { isDepthShort }
 
 /** This field is never user-authored, but it round-trips through a saved
  *  project like any other operation field, so a hand-edited or corrupted file
@@ -15,8 +18,20 @@ export function isValidReachShortfall(value: unknown): value is OperationReachSh
   return !!v && Number.isFinite(v.reachedZ) && Number.isFinite(v.askedZ) && Number.isFinite(v.uncutMm)
 }
 
+/** C-08: "Stopped short" only when the depth asked was not reached; a trim that left the depth
+ *  reached but cut some path out says just that, in one plain line. */
 export function reachShortfallMessage(shortfall: OperationReachShortfall): string {
-  return tx('ReachShortfallNotice.message', { reached: positionNumber(shortfall.reachedZ), asked: positionNumber(shortfall.askedZ), uncut: shortfall.uncutMm.toFixed(1) })
+  const uncut = shortfall.uncutMm.toFixed(1)
+  // rule 11: the remedy is the console line's, from what stopped the first cut (an older result
+  // without a blocker reads as reach, the words it always showed) - depth reached or not
+  if (!isDepthShort(shortfall)) {
+    const trimmed = shortfall.blocker === 'fit' ? 'ReachShortfallNotice.trimmedFit'
+      : shortfall.blocker === 'workholding' ? 'ReachShortfallNotice.trimmedWorkholding' : 'ReachShortfallNotice.trimmed'
+    return tx(trimmed, { uncut })
+  }
+  const key = shortfall.blocker === 'fit' ? 'ReachShortfallNotice.messageFit'
+    : shortfall.blocker === 'workholding' ? 'ReachShortfallNotice.messageWorkholding' : 'ReachShortfallNotice.message'
+  return tx(key, { reached: positionNumber(shortfall.reachedZ), asked: positionNumber(shortfall.askedZ), uncut })
 }
 
 export interface ReachShortfallNoticeProps {
@@ -30,7 +45,7 @@ export function ReachShortfallNotice({ shortfall }: ReachShortfallNoticeProps) {
     <div className="props-group props-error-msg" data-testid="op-reach-shortfall">
       <div className="props-label">{tx('ReachShortfallNotice.Reach')}</div>
       <div className="props-value" data-tooltip={message}>
-        <span className="badge badge-warning">{tx('ReachShortfallNotice.Stopped_short')}</span> {message}
+        {isDepthShort(shortfall) && <><span className="badge badge-warning">{tx('ReachShortfallNotice.Stopped_short')}</span>{' '}</>}{message}
       </div>
     </div>
   )

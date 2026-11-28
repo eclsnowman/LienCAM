@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
@@ -26,6 +27,30 @@ const WINDOWS_TEMP_RM_OPTIONS = {
   maxRetries: 10,
   retryDelay: 100,
 } as const
+
+// WO-3433: run the real compiler on both desks, as WO-3088 does. The VM
+// still exercises the Windows production launcher; only OS process execution
+// is adapted on Linux. Missing tooling is a setup error, never a skipped test.
+function linuxCompiler() {
+  if (process.platform === 'win32') return null
+  for (const root of [process.env.DOTNET_ROOT, path.join(os.homedir(), '.dotnet'), '/usr/share/dotnet']) {
+    if (!root || !existsSync(path.join(root, 'dotnet'))) continue
+    const newest = (dir: string) => existsSync(dir) ? readdirSync(dir).sort().reverse()[0] : undefined
+    const sdk = newest(path.join(root, 'sdk'))
+    const pack = newest(path.join(root, 'packs', 'Microsoft.NETCore.App.Ref'))
+    const runtime = newest(path.join(root, 'shared', 'Microsoft.NETCore.App'))
+    if (!sdk || !pack || !runtime) continue
+    const refRoot = path.join(root, 'packs', 'Microsoft.NETCore.App.Ref', pack, 'ref')
+    const tfm = newest(refRoot)
+    if (!tfm) continue
+    const refs = readdirSync(path.join(refRoot, tfm)).filter(name => name.endsWith('.dll'))
+      .map(name => `/reference:${path.join(refRoot, tfm, name)}`)
+    return { executable: path.join(root, 'dotnet'), csc: path.join(root, 'sdk', sdk, 'Roslyn', 'bincore', 'csc.dll'), refs, runtime, tfm }
+  }
+  throw new Error('WO-3433 first-run harness requires a .NET SDK on Linux')
+}
+
+const dotnet = linuxCompiler()
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -70,6 +95,7 @@ internal static class FirstRunBridge
 
 interface MainApi {
   initializeMachineBridge: () => Promise<ChildProcess | null>
+  restartMachineBridge: (settings: { installRoot: string }) => Promise<{ ok: boolean }>
   machineBridgeSocketListening: (port: number, timeoutMs?: number) => Promise<boolean>
   machineBridgeStatus: () => BridgeProcessStatus
 }
@@ -152,7 +178,7 @@ function loadMain(fixture: ReturnType<typeof createFixture>): MainHarness {
     powerSaveBlocker: { isStarted: vi.fn(() => false), start: vi.fn(() => 1), stop: vi.fn() },
     protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
   }
-  const compiler = path.join(
+  const compiler = dotnet?.csc ?? path.join(
     process.env.WINDIR ?? 'C:\\Windows',
     'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
   )
@@ -192,7 +218,22 @@ function loadMain(fixture: ReturnType<typeof createFixture>): MainHarness {
       if (id === 'node:child_process') {
         return {
           spawn: (executable: string, args: string[], options: Record<string, unknown>) => {
-            const child = spawn(executable, args, options)
+            let child: ChildProcess
+            if (dotnet && executable === compiler) {
+              // The Spark is ARM64. Retain/assert the production x64 request
+              // below, but compile the desk-only socket fixture as AnyCPU.
+              child = spawn(dotnet.executable, [dotnet.csc,
+                ...args.map(arg => arg === '/platform:x64' ? '/platform:anycpu' : arg), ...dotnet.refs], options)
+            } else if (dotnet) {
+              const runtimeconfig = path.join(fixture.root, 'harness.runtimeconfig.json')
+              writeFileSync(runtimeconfig, JSON.stringify({ runtimeOptions: {
+                tfm: dotnet.tfm, framework: { name: 'Microsoft.NETCore.App', version: dotnet.runtime },
+              } }))
+              child = spawn(dotnet.executable, ['exec', '--runtimeconfig', runtimeconfig, executable, ...args], options)
+            } else {
+              child = spawn(executable, args, options)
+            }
+            child.stderr?.on('data', data => console.error(String(data)))
             spawnCalls.push({ executable, args, options, child })
             return child
           },
@@ -262,8 +303,9 @@ describe('WO-1183 packaged desktop first run', () => {
 
       expect(main.spawnCalls).toHaveLength(2)
       const compile = main.spawnCalls[0]
-      expect(compile.executable.toLowerCase()).toContain('framework64')
+      expect(compile.executable.toLowerCase()).toContain(dotnet ? 'csc.dll' : 'framework64')
       expect(compile.args).toContain('/target:winexe')
+      expect(compile.args).toContain('/platform:x64')
       expect(compile.args).toContain(path.join(
         fixture.installRoot, 'API', 'Interface', 'UC100_wrapper.cs',
       ))
@@ -345,12 +387,12 @@ describe('WO-1183 packaged desktop first run', () => {
         path.join(nextWrapper, 'UC100_wrapper.cs'),
         'namespace FakeUccnc { public sealed class NewWrapperStub {} }\n',
       )
-      writeFileSync(
-        path.join(fixture.userData, 'machine-bridge-launch-settings.json'),
-        JSON.stringify({ installRoot: nextInstall }),
-      )
+      // Select the new folder through the Machine page's production action.
+      // The VM intentionally does not run app.whenReady's settings hydration;
+      // writing its file alone cannot select one of two installs (WO-2845).
       const third = loadMain(fixture)
-      thirdChild = await third.api.initializeMachineBridge()
+      expect((await third.api.restartMachineBridge({ installRoot: nextInstall })).ok).toBe(true)
+      thirdChild = third.spawnCalls.at(-1)!.child
       expect(third.spawnCalls).toHaveLength(2)
       // WO-1786: the rebuild lands on the SAME stable executable path; the
       // sidecar proves the new UCCNC folder (wrapper + install root identity)
@@ -370,7 +412,8 @@ describe('WO-1183 packaged desktop first run', () => {
         '// changed bundled Json.cs\n',
       )
       const fourth = loadMain(fixture)
-      fourthChild = await fourth.api.initializeMachineBridge()
+      expect((await fourth.api.restartMachineBridge({ installRoot: nextInstall })).ok).toBe(true)
+      fourthChild = fourth.spawnCalls.at(-1)!.child
       expect(fourth.spawnCalls).toHaveLength(2)
       expect(fourth.spawnCalls[1].executable).toBe(firstExecutable)
       const changedSourceManifest = readManifest()

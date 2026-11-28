@@ -14,6 +14,7 @@ import type { Cam3dClient } from '../../cam3d/worker/client'
 import { defaultHeightIntent } from '../../lib/cam/heightIntent'
 import type { ImportedGeometry, Operation, ResolvedHeightSnapshotV1, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { openSectionWith } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const memoryStorage: Storage = {
@@ -27,7 +28,7 @@ const memoryStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
 const { useCamStore } = await import('../../store')
 
 const SETUP_ID = 'setup-wo1368'
@@ -230,7 +231,7 @@ describe('WO-1368 optional reduced-stair-step wiring', () => {
 
     const toggle = screen.getByTestId('op-adaptive3d-reduce-stair-steps') as HTMLInputElement
     expect(toggle.checked).toBe(false)
-    expect(toggle.closest('label')?.title).toContain('finish path and finish time stay unchanged')
+    expect(toggle.closest('[data-tooltip]')?.getAttribute('data-tooltip') /* rule 7 repin 11-05: the kit Toggle owns its label; the tooltip is on its wrapper */).toContain('finish path and finish time stay unchanged')
     fireEvent.click(toggle)
 
     fireEvent.click(screen.getByText('Tool'))
@@ -251,15 +252,15 @@ describe('WO-1368 optional reduced-stair-step wiring', () => {
   it('defaults an existing operation off and carries a Properties edit to the strategy', async () => {
     seedProperties()
     render(createElement(PropertiesPanel))
+    openSectionWith('opschema-params.intermediateStepdown')
 
-    const toggle = screen.getByTestId('props-adaptive3d-reduce-stair-steps') as HTMLInputElement
+    const toggle = screen.getByTestId('opschema-params.intermediateStepdown').querySelector('input') as HTMLInputElement
     expect(toggle.checked).toBe(false)
-    expect(toggle.closest('label')?.title).toContain('roughing removes more material')
     fireEvent.click(toggle)
 
     const updated = useCamStore.getState().project.setups[0].operations[0]
     expect((updated.params as Partial<Adaptive3dParams>).intermediateStepdown).toBe(true)
-    expect(updated.status).toBe('outdated')
+    expect(updated.status).toBe('pending')
 
     const disabled = await emitRough({ ...updated.params, intermediateStepdown: false })
     const enabled = await emitRough(updated.params)

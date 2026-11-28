@@ -1,0 +1,1111 @@
+diff --git a/src/algo/adaptivewaterline.cpp b/src/algo/adaptivewaterline.cpp
+index 393ac50..477ffb9 100644
+--- a/src/algo/adaptivewaterline.cpp
++++ b/src/algo/adaptivewaterline.cpp
+@@ -18,6 +18,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #include <algorithm>
+ #include <vector>
+@@ -139,7 +141,7 @@ void AdaptiveWaterline::adaptive_sampling_run() {
+ }
+ 
+ 
+-void AdaptiveWaterline::xfiber_adaptive_sample(const Span* span, double start_t, double stop_t, Fiber start_f, Fiber stop_f) {
++void AdaptiveWaterline::xfiber_adaptive_sample(const Span* span, double start_t, double stop_t, const Fiber& start_f, const Fiber& stop_f) {
+     const double mid_t = start_t + (stop_t-start_t)/2.0; // mid point sample
+     assert( mid_t > start_t );  assert( mid_t < stop_t );
+     //std::cout << "xfiber sample= ( " << start_t << " , " << stop_t << " ) \n";
+@@ -162,7 +164,7 @@ void AdaptiveWaterline::xfiber_adaptive_sample(const Span* span, double start_t,
+     }
+ }
+ 
+-void AdaptiveWaterline::yfiber_adaptive_sample(const Span* span, double start_t, double stop_t, Fiber start_f, Fiber stop_f) {
++void AdaptiveWaterline::yfiber_adaptive_sample(const Span* span, double start_t, double stop_t, const Fiber& start_f, const Fiber& stop_f) {
+     const double mid_t = start_t + (stop_t-start_t)/2.0; // mid point sample
+     assert( mid_t > start_t );  assert( mid_t < stop_t );
+     //std::cout << "yfiber sample= ( " << start_t << " , " << stop_t << " ) \n";
+@@ -186,7 +188,7 @@ void AdaptiveWaterline::yfiber_adaptive_sample(const Span* span, double start_t,
+ }
+ 
+ // flat predicate to determine when we subdivide
+-bool AdaptiveWaterline::flat( Fiber& start, Fiber& mid, Fiber& stop ) const {
++bool AdaptiveWaterline::flat( const Fiber& start, const Fiber& mid, const Fiber& stop ) const {
+     if ( start.size() != stop.size() ) // start, mid, and stop need to have same size()
+         return false;
+     else if ( start.size() != mid.size() )
+diff --git a/src/algo/adaptivewaterline.hpp b/src/algo/adaptivewaterline.hpp
+index e00042c..590b50d 100644
+--- a/src/algo/adaptivewaterline.hpp
++++ b/src/algo/adaptivewaterline.hpp
+@@ -18,6 +18,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #ifndef ADAPTIVEWATERLINE_HPP
+ #define ADAPTIVEWATERLINE_HPP
+@@ -63,11 +65,11 @@ class AdaptiveWaterline : public Waterline {
+         /// adaptive waterline algorithm
+         void adaptive_sampling_run();
+         /// x-direction adaptive sampling
+-        void xfiber_adaptive_sample(const Span* span, double start_t, double stop_t, Fiber start_f, Fiber stop_f);
++        void xfiber_adaptive_sample(const Span* span, double start_t, double stop_t, const Fiber& start_f, const Fiber& stop_f);
+         /// y-direction adaptive sampling
+-        void yfiber_adaptive_sample(const Span* span, double start_t, double stop_t, Fiber start_f, Fiber stop_f);
++        void yfiber_adaptive_sample(const Span* span, double start_t, double stop_t, const Fiber& start_f, const Fiber& stop_f);
+         /// flatness predicate for fibers. Checks Fiber.size() and then calls flat() on cl-points
+-        bool flat( Fiber& start, Fiber& mid, Fiber& stop ) const;
++        bool flat( const Fiber& start, const Fiber& mid, const Fiber& stop ) const;
+         /// flatness predicate for cl-points. checks for angle metween start-mid-stop
+         bool flat(Point start_cl, Point mid_cl, Point stop_cl) const;
+ 
+diff --git a/src/algo/fiber.cpp b/src/algo/fiber.cpp
+index 66ce67b..3310f63 100644
+--- a/src/algo/fiber.cpp
++++ b/src/algo/fiber.cpp
+@@ -18,6 +18,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #include <boost/foreach.hpp>
+ 
+@@ -39,7 +41,7 @@ void Fiber::calcDir() {
+ }
+ 
+ bool Fiber::contains(Interval& i) const {
+-    BOOST_FOREACH( Interval fi, ints) {
++    BOOST_FOREACH( const Interval& fi, ints) {
+         if ( i.inside( fi ) )
+             return true;
+     }
+@@ -48,7 +50,7 @@ bool Fiber::contains(Interval& i) const {
+ 
+ bool Fiber::missing(Interval& i) const {
+     bool result = true;
+-    BOOST_FOREACH( Interval fi, ints) {
++    BOOST_FOREACH( const Interval& fi, ints) {
+         if ( !i.outside( fi ) ) // all existing ints must be non-overlapping
+             result = false; 
+     }
+diff --git a/src/algo/fiberpushcutter.cpp b/src/algo/fiberpushcutter.cpp
+index a213d05..75c7560 100644
+--- a/src/algo/fiberpushcutter.cpp
++++ b/src/algo/fiberpushcutter.cpp
+@@ -18,6 +18,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #include <boost/foreach.hpp>
+ 
+@@ -74,9 +76,8 @@ void FiberPushCutter::pushCutter1(Fiber& f) {
+ }
+ 
+ void FiberPushCutter::pushCutter2(Fiber& f) {
+-    std::list<Triangle>::iterator it,it_end;    // for looping over found triangles
+-    Interval* i;
+-    std::list<Triangle>* tris;
++    // LienCAM perf: the kd-tree returns pointers in the same order as the old
++    // by-value std::list, so every push and addInterval call is unchanged.
+     CLPoint cl;
+     if ( x_direction ) {
+         cl.x=0;
+@@ -87,16 +88,35 @@ void FiberPushCutter::pushCutter2(Fiber& f) {
+         cl.y=0;
+         cl.z=f.p1.z;
+     }
+-    tris = root->search_cutter_overlap(cutter, &cl);
+-    it_end = tris->end();
+-    for ( it=tris->begin() ; it!=it_end ; ++it) {
+-		i = new Interval();
+-		cutter->pushCutter(f,*i,*it);
+-		f.addInterval(*i);
+-		++nCalls;
+-		delete i;
++    root->search_cutter_overlap_ptr(cutter, &cl, found);
++    const size_t n_found = found.size();
++    // LienCAM perf: skip a triangle whose every possible contact already lies
++    // strictly inside ONE interval of this fiber. Any contact puts the cutter
++    // axis within the cutter radius (XY) of a point of the triangle, so its
++    // interval lies in the triangle's bbox along the fiber widened by the
++    // radius (+1e-3 mm for rounding). Fiber::addInterval returns at once for
++    // an interval inside an existing one (contains(), strict), so skipping
++    // the push leaves the fiber exactly as it was.
++    const double reach = cutter->getRadius() + 1e-3;
++    const double L = x_direction ? (f.p2.x - f.p1.x) : (f.p2.y - f.p1.y);
++    const double origin = x_direction ? f.p1.x : f.p1.y;
++    for (size_t n = 0; n < n_found; ++n) {
++        const Triangle& t = *found[n];
++        const std::vector<Interval>& ints = f.ints;
++        if (!ints.empty()) {
++            const double lo = x_direction ? (t.bb.minpt.x - reach - origin)/L : (t.bb.minpt.y - reach - origin)/L;
++            const double hi = x_direction ? (t.bb.maxpt.x + reach - origin)/L : (t.bb.maxpt.y + reach - origin)/L;
++            bool covered = false;
++            for (size_t k = 0; k < ints.size(); ++k) {
++                if (lo > ints[k].lower && hi < ints[k].upper) { covered = true; break; }
++            }
++            if (covered) { ++nCalls; continue; }
++        }
++        Interval i;
++        cutter->pushCutter(f,i,t);
++        f.addInterval(i);
++        ++nCalls;
+     }
+-    delete( tris );
+ }
+ 
+ }// end namespace
+diff --git a/src/algo/fiberpushcutter.hpp b/src/algo/fiberpushcutter.hpp
+index ed51db8..18d0db5 100644
+--- a/src/algo/fiberpushcutter.hpp
++++ b/src/algo/fiberpushcutter.hpp
+@@ -18,6 +18,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #ifndef FIBERPUSHCUTTER_H
+ #define FIBERPUSHCUTTER_H
+@@ -64,6 +66,8 @@ class FiberPushCutter : public Operation {
+         bool x_direction;
+         /// true if we have y-direction fibers
+         bool y_direction;
++        /// LienCAM perf: reused kd-tree search result buffer
++        std::vector<const Triangle*> found;
+ };
+ 
+ } // end namespace
+diff --git a/src/algo/interval.cpp b/src/algo/interval.cpp
+index 3cea20f..3b67ada 100644
+--- a/src/algo/interval.cpp
++++ b/src/algo/interval.cpp
+@@ -18,6 +18,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #include <iostream>
+ #include <sstream>
+@@ -50,7 +52,8 @@ void Interval::update(const double t, CCPoint& p) {
+ 
+ bool Interval::update_ifCCinEdgeAndTrue( double t_cl, CCPoint& cc_tmp, const Point& p1, const Point& p2, bool condition) {
+     //if ( cc_tmp.isInsidePoints(p1,p2)  && condition ) {
+-    if ( cc_tmp.isInside(p1,p2)  && condition ) {
++    // LienCAM perf: test the cheap flag first; isInside() has no side effects.
++    if ( condition && cc_tmp.isInside(p1,p2) ) {
+         update( t_cl  , cc_tmp ); // both updateUpper(t,p) and updateLower(t,p)
+         return true;  
+     } else {
+@@ -62,16 +65,12 @@ void Interval::updateUpper(const double t, CCPoint& p) {
+     if (upper_cc.type == NONE) {
+         upper = t;
+         lower = t;
+-        CCPoint* tmp = new CCPoint(p);
+-        upper_cc = *tmp;
+-        lower_cc = *tmp;
+-        delete tmp;
++        upper_cc = p;
++        lower_cc = p;
+     }
+     if ( t > upper ) {
+         upper = t;
+-        CCPoint* tmp = new CCPoint(p);
+-        upper_cc = *tmp;
+-        delete tmp;
++        upper_cc = p;
+     } 
+ }
+ 
+@@ -79,16 +78,12 @@ void Interval::updateLower(const double t, CCPoint& p) {
+     if (lower_cc.type == NONE) {
+         lower = t;
+         upper = t;
+-        CCPoint* tmp = new CCPoint(p);
+-        lower_cc = *tmp;
+-        upper_cc = *tmp;
+-        delete tmp;
++        lower_cc = p;
++        upper_cc = p;
+     }
+     if ( t < lower ) {
+         lower = t; 
+-        CCPoint* tmp = new CCPoint(p);
+-        lower_cc = *tmp;
+-        delete tmp;
++        lower_cc = p;
+     }
+ }
+ 
+diff --git a/src/algo/simple_weave.cpp b/src/algo/simple_weave.cpp
+index 89ff2d5..6c6f0ee 100644
+--- a/src/algo/simple_weave.cpp
++++ b/src/algo/simple_weave.cpp
+@@ -1,3 +1,4 @@
++#include <algorithm>
+ /*  $Id$
+  * 
+  *  Copyright (c) 2010-2011 Anders Wallin (anders.e.e.wallin "at" gmail.com).
+@@ -18,6 +19,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #include <iostream>
+ #include <sstream>
+@@ -52,6 +55,14 @@ std::pair<Vertex,Vertex> SimpleWeave::find_neighbor_vertices( VertexPair v_pair,
+ // vertices/edges belonging to non-toolpath-producing faces could then be deleted
+ // and the RAM consumption should be limited to N+N (i.e. the length/perimeter of the part/toolpath
+ // in contrast to the area for the naive implementation)
++namespace {
++struct YFiberXLess {
++    const std::vector<Fiber>& f;
++    explicit YFiberXLess(const std::vector<Fiber>& fibers) : f(fibers) {}
++    bool operator()(size_t a, size_t b) const { return f[a].p1.x < f[b].p1.x; }
++};
++}
++
+ void SimpleWeave::build() {
+     // 1) add CL-points of X-fiber (if not already in graph)
+     // 2) add CL-points of Y-fiber (if not already in graph)
+@@ -63,6 +74,15 @@ void SimpleWeave::build() {
+     // provide this "via" connection
+     //int n_xfiber=0;
+     // std::cout << " SimpleWeave::build()... \n";
++    // LienCAM perf: index the y-fibers by x once. For each x-interval only the
++    // y-fibers strictly inside (xmin, xmax) can intersect; they are visited in
++    // their ORIGINAL vector order, exactly as the full scan visited them.
++    std::vector<size_t> yorder(yfibers.size());
++    for (size_t k = 0; k < yorder.size(); ++k) yorder[k] = k;
++    std::stable_sort(yorder.begin(), yorder.end(), YFiberXLess(yfibers));
++    std::vector<double> yxs(yorder.size());
++    for (size_t k = 0; k < yorder.size(); ++k) yxs[k] = yfibers[yorder[k]].p1.x;
++    std::vector<size_t> ycandidates;
+     BOOST_FOREACH( Fiber& xf, xfibers) {
+         assert( !xf.empty() ); // no empty fibers please
+         BOOST_FOREACH( Interval& xi, xf.ints ) {
+@@ -86,7 +106,13 @@ void SimpleWeave::build() {
+             g[e1].prev = e2;
+             g[e2].prev = e1;
+             //int n_yfiber=0;
+-            BOOST_FOREACH( Fiber& yf, yfibers ) { // loop through all y-fibers for all x-intervals
++            ycandidates.clear();
++            for (std::vector<double>::const_iterator it = std::upper_bound(yxs.begin(), yxs.end(), xmin);
++                 it != yxs.end() && *it < xmax; ++it)
++                ycandidates.push_back(yorder[it - yxs.begin()]);
++            std::sort(ycandidates.begin(), ycandidates.end());
++            for (size_t yk = 0; yk < ycandidates.size(); ++yk) {
++                Fiber& yf = yfibers[ycandidates[yk]];
+                 if ( (xmin < yf.p1.x) && ( yf.p1.x < xmax ) ) {// potential intersection between y-fiber and x-interval
+                     BOOST_FOREACH( Interval& yi, yf.ints ) {
+                         //std::cout << "y-fiber " << n_yfiber++ << "\n";
+diff --git a/src/algo/waterline.cpp b/src/algo/waterline.cpp
+index c6d0f36..d2ae125 100644
+--- a/src/algo/waterline.cpp
++++ b/src/algo/waterline.cpp
+@@ -18,7 +18,11 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
++#include <algorithm>
++#include <iostream>
+ #include <boost/foreach.hpp> 
+ 
+ #ifdef _OPENMP
+@@ -94,13 +98,283 @@ void Waterline::reset() {
+     subOp[1]->reset();
+ }
+ 
++namespace {
++// LienCAM perf: the loops of SimpleWeave without building its graph.
++//
++// SimpleWeave links every x-interval with every y-interval it crosses (an
++// INT vertex where both open intervals strictly contain the crossing point),
++// joins consecutive vertices along each interval, and sets each half-edge's
++// "next" so that a walk turns RIGHT at every INT vertex (add_int_vertex:
++// +x->-y, +y->+x, -x->+y, -y->-x). Interval ends are CL vertices with one
++// out-edge, along their own interval. face_traverse starts at a CL vertex,
++// leaves along its interval, follows "next" until the next CL vertex, and
++// repeats until the loop closes. That walk is computed here directly on the
++// sorted crossing lists of each interval: same vertices, same edges, same
++// turns, so the same loops of the same points (Fiber::point of the same t).
++// The graph (about one vertex and eight half-edges per crossing, plus
++// interval sets) is never allocated or freed.
++//
++// SimpleWeave starts each loop at the lowest-ADDRESS remaining CL vertex.
++// Here loops start in CL-vertex creation order, the order SimpleWeave
++// allocates them; LienCAM's adapter rotates every loop to a canonical start
++// and sorts the loops (canonicalLoop / sortLoops), so the start never
++// reaches a toolpath either way.
++//
++// Inputs that could make SimpleWeave's std::set keys collide (two x-fibres
++// at one y, two y-fibres at one x, or two crossings at one position along an
++// interval) return false, and the caller runs SimpleWeave itself.
++struct ImplicitWeave {
++    struct XInt { const Fiber* f; const Interval* i; size_t order; };
++    struct YInt { const Fiber* f; const Interval* i; size_t fiber; size_t slot; };
++
++    static bool run(const std::vector<Fiber>& xin, const std::vector<Fiber>& yin,
++                    std::vector< std::vector<Point> >& out) {
++        // Weave::addFiber: classify and drop empty fibres, xfibers then yfibers.
++        std::vector<const Fiber*> xf, yf;
++        classify(xin, xf, yf);
++        classify(yin, xf, yf);
++        // y-fibres by x (SimpleWeave::build's index); duplicate keys -> fallback.
++        std::vector<size_t> yorder(yf.size());
++        for (size_t k = 0; k < yorder.size(); ++k) yorder[k] = k;
++        std::stable_sort(yorder.begin(), yorder.end(), ByX(yf));
++        std::vector<double> yxs(yorder.size());
++        for (size_t k = 0; k < yorder.size(); ++k) yxs[k] = yf[yorder[k]]->p1.x;
++        for (size_t k = 1; k < yxs.size(); ++k) if (!(yxs[k-1] < yxs[k])) return false;
++        {
++            std::vector<double> xys(xf.size());
++            for (size_t k = 0; k < xf.size(); ++k) xys[k] = xf[k]->p1.y;
++            std::sort(xys.begin(), xys.end());
++            for (size_t k = 1; k < xys.size(); ++k) if (!(xys[k-1] < xys[k])) return false;
++        }
++        // y-interval ids: (fibre, slot) in vector order.
++        std::vector<size_t> yfirst(yf.size() + 1, 0);
++        for (size_t k = 0; k < yf.size(); ++k) yfirst[k+1] = yfirst[k] + yf[k]->ints.size();
++        std::vector<YInt> ys(yfirst.back());
++        for (size_t k = 0; k < yf.size(); ++k)
++            for (size_t j = 0; j < yf[k]->ints.size(); ++j) {
++                YInt& y = ys[yfirst[k] + j];
++                y.f = yf[k]; y.i = &yf[k]->ints[j]; y.fiber = k; y.slot = j;
++            }
++        // x-intervals in SimpleWeave::build order, each with its crossings in x order.
++        std::vector<XInt> xs;
++        std::vector<size_t> xstart(1, 0);
++        std::vector<size_t> xcross; // y-interval id per crossing
++        const size_t NONE = static_cast<size_t>(-1);
++        std::vector<size_t> yFirstX(ys.size(), NONE); // first x-interval (build order) crossing it
++        size_t order = 0;
++        for (size_t a = 0; a < xf.size(); ++a) {
++            const Fiber& f = *xf[a];
++            for (size_t b = 0; b < f.ints.size(); ++b) {
++                const Interval& xi = f.ints[b];
++                const double xmin = f.point(xi.lower).x;
++                const double xmax = f.point(xi.upper).x;
++                if (!((xmax - xmin) > 0)) continue;
++                const double y = f.p1.y;
++                for (std::vector<double>::const_iterator it = std::upper_bound(yxs.begin(), yxs.end(), xmin);
++                     it != yxs.end() && *it < xmax; ++it) {
++                    const size_t k = yorder[it - yxs.begin()];
++                    const Fiber& g = *yf[k];
++                    size_t hits = 0;
++                    for (size_t j = 0; j < g.ints.size(); ++j) {
++                        const Interval& yi = g.ints[j];
++                        const double ymin = g.point(yi.lower).y;
++                        const double ymax = g.point(yi.upper).y;
++                        if ((ymin < y) && (y < ymax)) {
++                            if (++hits > 1) return false;
++                            const size_t yid = yfirst[k] + j;
++                            xcross.push_back(yid);
++                            if (yFirstX[yid] == NONE) yFirstX[yid] = order;
++                        }
++                    }
++                }
++                XInt x; x.f = &f; x.i = &xi; x.order = order++;
++                if (xcross.size() == xstart.back()) continue; // no crossing: SimpleWeave removes it
++                xs.push_back(x);
++                xstart.push_back(xcross.size());
++            }
++        }
++        // The SAME crossings listed per y-interval, in y order.
++        std::vector<size_t> ystart(ys.size() + 1, 0);
++        for (size_t c = 0; c < xcross.size(); ++c) ++ystart[xcross[c] + 1];
++        for (size_t k = 0; k < ys.size(); ++k) ystart[k+1] += ystart[k];
++        std::vector<size_t> xsByY(xs.size());
++        for (size_t k = 0; k < xsByY.size(); ++k) xsByY[k] = k;
++        std::stable_sort(xsByY.begin(), xsByY.end(), XByY(xs));
++        std::vector<size_t> fill(ystart.begin(), ystart.end() - 1);
++        std::vector<size_t> ycross(xcross.size());    // x-interval id per crossing
++        std::vector<size_t> ycrossPos(xcross.size()); // its 1-based index on the x-interval
++        std::vector<size_t> xcrossPos(xcross.size()); // 1-based index on the y-interval
++        for (size_t n = 0; n < xsByY.size(); ++n) {
++            const size_t xid = xsByY[n];
++            for (size_t c = xstart[xid]; c < xstart[xid+1]; ++c) {
++                const size_t yid = xcross[c];
++                const size_t d = fill[yid]++;
++                ycross[d] = xid;
++                ycrossPos[d] = c - xstart[xid] + 1;
++                xcrossPos[c] = d - ystart[yid] + 1;
++            }
++        }
++        for (size_t yid = 0; yid < ys.size(); ++yid)
++            for (size_t d = ystart[yid] + 1; d < ystart[yid+1]; ++d)
++                if (!(xs[ycross[d-1]].f->p1.y < xs[ycross[d]].f->p1.y)) return false;
++
++        // CL vertices in SimpleWeave's creation order: an x-interval's two ends,
++        // then the ends of each y-interval it is the first to cross (y-fibre
++        // vector order, then interval order). Removed x-intervals make none.
++        struct Cl { size_t key0, key1, key2; int end; bool x; size_t id; };
++        std::vector<Cl> cls;
++        cls.reserve(2 * xs.size() + 2 * ys.size());
++        for (size_t xid = 0; xid < xs.size(); ++xid)
++            for (int e = 0; e < 2; ++e) { Cl c = { xs[xid].order, 0, 0, e, true, xid }; cls.push_back(c); }
++        for (size_t yid = 0; yid < ys.size(); ++yid) {
++            if (ystart[yid] == ystart[yid+1]) continue;
++            for (int e = 0; e < 2; ++e) {
++                Cl c = { yFirstX[yid], ys[yid].fiber + 1, ys[yid].slot, e, false, yid };
++                cls.push_back(c);
++            }
++        }
++        std::sort(cls.begin(), cls.end(), ClOrder());
++        // visited flags: x ends at 2*xid+end, y ends at 2*(nx+yid)+end
++        const size_t nx = xs.size();
++        std::vector<char> done(2 * (nx + ys.size()), 0);
++        for (size_t s = 0; s < cls.size(); ++s) {
++            bool isX = cls[s].x; size_t id = cls[s].id; int end = cls[s].end;
++            if (done[slot(isX, id, end, nx)]) continue;
++            std::vector<Point> loop;
++            const bool firstX = isX; const size_t firstId = id; const int firstEnd = end;
++            do {
++                done[slot(isX, id, end, nx)] = 1;
++                loop.push_back(isX ? xs[id].f->point(end ? xs[id].i->upper : xs[id].i->lower)
++                                   : ys[id].f->point(end ? ys[id].i->upper : ys[id].i->lower));
++                // leave the CL end along its own interval
++                size_t n = isX ? xstart[id+1] - xstart[id] : ystart[id+1] - ystart[id];
++                size_t k = end ? n + 1 : 0;
++                int dir = end ? -1 : +1;
++                for (;;) {
++                    k = static_cast<size_t>(static_cast<long>(k) + dir);
++                    if (k == 0 || k == n + 1) { end = (k == 0) ? 0 : 1; break; } // reached a CL end
++                    if (isX) { // INT: moving +x turns to -y, moving -x turns to +y
++                        const size_t c = xstart[id] + k - 1;
++                        const size_t yid = xcross[c];
++                        k = xcrossPos[c]; id = yid; isX = false; dir = -dir;
++                        n = ystart[id+1] - ystart[id];
++                    } else {   // INT: moving +y turns to +x, moving -y turns to -x
++                        const size_t d = ystart[id] + k - 1;
++                        k = ycrossPos[d]; id = ycross[d]; isX = true;
++                        n = xstart[id+1] - xstart[id];
++                    }
++                }
++            } while (!(isX == firstX && id == firstId && end == firstEnd));
++            out.push_back(loop);
++        }
++        return true;
++    }
++
++    static size_t slot(bool isX, size_t id, int end, size_t nx) {
++        return 2 * (isX ? id : nx + id) + static_cast<size_t>(end);
++    }
++    static void classify(const std::vector<Fiber>& in, std::vector<const Fiber*>& xf, std::vector<const Fiber*>& yf) {
++        for (size_t k = 0; k < in.size(); ++k) {
++            const Fiber& f = in[k];
++            if (f.dir.xParallel() && !f.empty()) xf.push_back(&f);
++            else if (f.dir.yParallel() && !f.empty()) yf.push_back(&f);
++        }
++    }
++    struct ByX {
++        const std::vector<const Fiber*>& f;
++        explicit ByX(const std::vector<const Fiber*>& fibers) : f(fibers) {}
++        bool operator()(size_t a, size_t b) const { return f[a]->p1.x < f[b]->p1.x; }
++    };
++    struct XByY {
++        const std::vector<XInt>& x;
++        explicit XByY(const std::vector<XInt>& xs) : x(xs) {}
++        bool operator()(size_t a, size_t b) const { return x[a].f->p1.y < x[b].f->p1.y; }
++    };
++    struct ClOrder {
++        template <class C> bool operator()(const C& a, const C& b) const {
++            if (a.key0 != b.key0) return a.key0 < b.key0;
++            if (a.key1 != b.key1) return a.key1 < b.key1;
++            if (a.key2 != b.key2) return a.key2 < b.key2;
++            return a.end < b.end;
++        }
++    };
++};
++} // namespace
++
++#ifdef LIENCAM_WEAVE_VERIFY
++namespace {
++std::vector<Point> minRotation(const std::vector<Point>& l) {
++    std::vector<Point> best = l;
++    for (size_t r = 1; r < l.size(); ++r) {
++        std::vector<Point> c(l.begin() + r, l.end());
++        c.insert(c.end(), l.begin(), l.begin() + r);
++        for (size_t i = 0; i < c.size(); ++i) {
++            if (c[i].x != best[i].x) { if (c[i].x < best[i].x) best = c; break; }
++            if (c[i].y != best[i].y) { if (c[i].y < best[i].y) best = c; break; }
++            if (c[i].z != best[i].z) { if (c[i].z < best[i].z) best = c; break; }
++        }
++    }
++    return best;
++}
++bool lessLoop(const std::vector<Point>& a, const std::vector<Point>& b) {
++    if (a.size() != b.size()) return a.size() < b.size();
++    for (size_t i = 0; i < a.size(); ++i) {
++        if (a[i].x != b[i].x) return a[i].x < b[i].x;
++        if (a[i].y != b[i].y) return a[i].y < b[i].y;
++        if (a[i].z != b[i].z) return a[i].z < b[i].z;
++    }
++    return false;
++}
++}
++int liencam_weave_verify_mismatch = 0, liencam_weave_verify_runs = 0, liencam_weave_verify_fallbacks = 0,
++    liencam_weave_verify_samestart = 0, liencam_weave_verify_loops = 0;
++#endif
++
+ void Waterline::weave_process() {
+-    // std::cout << "Weave...\n" << std::flush;
++    // LienCAM perf: the implicit weave first; SimpleWeave on degenerate keys.
++    {
++        std::vector< std::vector<Point> > fast;
++        if (ImplicitWeave::run(xfibers, yfibers, fast)) {
++#ifndef LIENCAM_WEAVE_VERIFY
++            loops.swap(fast);
++            return;
++#else
++            weave::SimpleWeave ref;
++            BOOST_FOREACH( Fiber& f, xfibers ) ref.addFiber(f);
++            BOOST_FOREACH( Fiber& f, yfibers ) ref.addFiber(f);
++            ref.build(); ref.face_traverse();
++            std::vector< std::vector<Point> > slow = ref.getLoops();
++            ++liencam_weave_verify_runs;
++            liencam_weave_verify_loops += static_cast<int>(slow.size());
++            for (size_t k = 0; k < slow.size() && k < fast.size(); ++k)
++                if (slow[k].size() == fast[k].size() && !slow[k].empty() && slow[k][0] == fast[k][0]) ++liencam_weave_verify_samestart;
++            std::vector< std::vector<Point> > a, b;
++            for (size_t k = 0; k < slow.size(); ++k) a.push_back(minRotation(slow[k]));
++            for (size_t k = 0; k < fast.size(); ++k) b.push_back(minRotation(fast[k]));
++            std::sort(a.begin(), a.end(), lessLoop); std::sort(b.begin(), b.end(), lessLoop);
++            bool same = a.size() == b.size();
++            for (size_t k = 0; same && k < a.size(); ++k) same = !lessLoop(a[k], b[k]) && !lessLoop(b[k], a[k]);
++            if (!same) {
++                ++liencam_weave_verify_mismatch;
++                std::cout << "LIENCAM_WEAVE_VERIFY mismatch: slow " << slow.size() << " loops, fast " << fast.size() << "\n";
++            }
++            std::cout << "LIENCAM_WEAVE_VERIFY runs=" << liencam_weave_verify_runs << " mismatch=" << liencam_weave_verify_mismatch
++                      << " fallbacks=" << liencam_weave_verify_fallbacks << " loops=" << liencam_weave_verify_loops
++                      << " samestart=" << liencam_weave_verify_samestart << "\n";
++            loops = slow;
++            return;
++#endif
++        }
++#ifdef LIENCAM_WEAVE_VERIFY
++        ++liencam_weave_verify_fallbacks;
++        std::cout << "LIENCAM_WEAVE_VERIFY fallback\n";
++#endif
++    }
+     weave::SimpleWeave weave;
+-    BOOST_FOREACH( Fiber f, xfibers ) {
++    BOOST_FOREACH( Fiber& f, xfibers ) {
+         weave.addFiber(f);
+     }
+-    BOOST_FOREACH( Fiber f, yfibers ) {
++    BOOST_FOREACH( Fiber& f, yfibers ) {
+         weave.addFiber(f);
+     }
+    
+@@ -120,10 +394,10 @@ void Waterline::weave_process() {
+ void Waterline::weave_process2() {
+     // std::cout << "Weave...\n" << std::flush;
+     weave::SmartWeave weave;
+-    BOOST_FOREACH( Fiber f, xfibers ) {
++    BOOST_FOREACH( Fiber& f, xfibers ) {
+         weave.addFiber(f);
+     }
+-    BOOST_FOREACH( Fiber f, yfibers ) {
++    BOOST_FOREACH( Fiber& f, yfibers ) {
+         weave.addFiber(f);
+     }
+    
+diff --git a/src/common/kdnode.hpp b/src/common/kdnode.hpp
+index 28e8521..9786be8 100644
+--- a/src/common/kdnode.hpp
++++ b/src/common/kdnode.hpp
+@@ -18,6 +18,8 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ #ifndef KDNODE_H
+ #define KDNODE_H
+ 
+@@ -26,6 +28,7 @@
+ #include <string>
+ 
+ #include <list>
++#include <vector>
+ 
+ namespace ocl
+ {
+@@ -37,66 +40,44 @@ namespace ocl
+ template < class BBObj > 
+ class KDNode {
+     public:
+-        /// Create a node which partitions(cuts) along dimension d, at 
+-        /// cut value cv, with child-nodes hi_c and lo_c.
+-        /// If this is a bucket-node containing triangles, 
+-        /// they are in the list tris
+-        /// depth indicates the depth of the node in the tree
+-        KDNode(int d, double cv,  KDNode<BBObj> *parentNode,                        // parent node
+-                                  KDNode<BBObj> *hi_child,                        // hi-child
+-                                  KDNode<BBObj> *lo_child,                        // lo-child
+-                                  const std::list< BBObj >* tlist,     // list of tris, if bucket
+-                                  int nodeDepth)                           // depth of node
++        // LienCAM perf: a bucket holds POINTERS into the caller's triangle list
++        // (which must outlive the tree) instead of by-value copies. Same order.
++        KDNode(int d, double cv,  KDNode<BBObj> *parentNode,
++                                  KDNode<BBObj> *hi_child,
++                                  KDNode<BBObj> *lo_child,
++                                  const std::vector< const BBObj* >* tlist,
++                                  int nodeDepth)
+                                   {
+             dim = d;
+             cutval = cv;
+             parent = parentNode;
+             hi = hi_child;
+             lo = lo_child;
+-            tris = new std::list<BBObj>();
+             depth = nodeDepth;
+             isLeaf = false;
+             if (tlist) {
+                 isLeaf = true;
+-                BOOST_FOREACH(BBObj bo, *tlist) {
+-                    tris->push_back(bo);
+-                }
++                tris = *tlist;
+             }
+         }
+         virtual ~KDNode() {
+-            // std::cout << " ~KDNode3()\n";
+             if (hi)
+                 delete hi;
+             if (lo)
+                 delete lo;
+-            if (tris)
+-                delete tris;
+         }
+-        /// string repr
+         std::string str() const {
+             std::ostringstream o;
+             o << "KDNode d:" << dim << " cv:" << cutval; 
+             return o.str();
+         }
+-        
+-    // DATA
+-        /// level of node in tree 
+         int depth;
+-        /// dimension of cut
+         int dim;
+-        /// Cut value.
+-        /// Child node hi contains only triangles with a higher value than this.
+-        /// Child node lo contains triangles with lower values.
+         double cutval;
+-        /// parent-node
+         KDNode* parent; 
+-        /// Child-node hi.
+         KDNode* hi; 
+-        /// Child-node lo.
+         KDNode* lo; 
+-        /// A list of triangles, if this is a bucket-node (NULL for internal nodes)
+-        std::list< BBObj >* tris;
+-        /// flag to indicate leaf in the tree. Leafs or bucket-nodes contain triangles in the list tris.
++        std::vector< const BBObj* > tris;
+         bool isLeaf;
+ };
+ 
+diff --git a/src/common/kdtree.hpp b/src/common/kdtree.hpp
+index 11fc9c2..652dc25 100644
+--- a/src/common/kdtree.hpp
++++ b/src/common/kdtree.hpp
+@@ -18,12 +18,15 @@
+  *  You should have received a copy of the GNU Lesser General Public License
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
++// Modified by LienCAM, 2026-11-18: Waterline speed, output unchanged
++// (patches/opencamlib-2023.01.11-waterline-perf.patch in the LienCAM repository).
+ 
+ #ifndef KDTREE_H
+ #define KDTREE_H
+ 
+ #include <iostream>
+ #include <list>
++#include <vector>
+ 
+ #include <boost/foreach.hpp>
+ 
+@@ -115,195 +118,135 @@ class KDTree {
+         } // for Y-fibers
+         /// build the kd-tree based on a list of input objects
+         void build(const std::list<BBObj>& list){
+-            //std::cout << "KDTree::build() list.size()= " << list.size() << " \n";
+-	    delete root;
+-	    root = build_node( &list, 0, NULL ); 
++            delete root;
++            root = nullptr;
++            // LienCAM perf: build on pointers into `list` (it must outlive the
++            // tree). Identical split values and child order to the copying build.
++            std::vector<const BBObj*> ptrs;
++            ptrs.reserve(list.size());
++            for (typename std::list<BBObj>::const_iterator it = list.begin(); it != list.end(); ++it)
++                ptrs.push_back(&*it);
++            root = build_node( ptrs, 0, NULL ); 
+         }
+-        /// search for overlap with input Bbox bb, return found objects
++        /// search for overlap with input Bbox bb, return found objects (copies)
+         std::list<BBObj>* search( const Bbox& bb ){
+             assert( !dimensions.empty() );
++            std::vector<const BBObj*> found;
++            this->search_node( found, bb, root );
+             std::list<BBObj>* tris = new std::list<BBObj>();
+-            this->search_node( tris, bb, root );
++            for (size_t n = 0; n < found.size(); ++n)
++                tris->push_back(*found[n]);
+             return tris;
+         }
++        /// LienCAM perf: same search, same order, into a caller-owned buffer of pointers.
++        void search_ptr( const Bbox& bb, std::vector<const BBObj*>& found ){
++            assert( !dimensions.empty() );
++            found.clear();
++            this->search_node( found, bb, root );
++        }
+         /// search for overlap with a MillingCutter c positioned at cl, return found objects
+         std::list<BBObj>* search_cutter_overlap(const MillingCutter* c, CLPoint* cl ){
+             double r = c->getRadius();
+-            // build a bounding-box at the current CL
+             Bbox bb( cl->x-r, cl->x+r, cl->y-r, cl->y+r, cl->z, cl->z+c->getLength() );    
+             return this->search( bb );
+         }
+-        /// string repr
++        void search_cutter_overlap_ptr(const MillingCutter* c, CLPoint* cl, std::vector<const BBObj*>& found ){
++            double r = c->getRadius();
++            Bbox bb( cl->x-r, cl->x+r, cl->y-r, cl->y+r, cl->z, cl->z+c->getLength() );    
++            this->search_ptr( bb, found );
++        }
+         std::string str() const;
+-        
+     protected:
+-        /// build and return a KDNode containing list *tris at depth dep.
+-        KDNode<BBObj>* build_node(     const std::list<BBObj> *tris,  // triangles 
+-                                        int dep,                       // depth of node
+-                                        KDNode<BBObj> *par)   {       // parent node
+-            //std::cout << "KDNode::build_node list.size()=" << tris->size() << "\n";
+-            
+-            if (tris->size() == 0 ) { //this is a fatal error.
++        KDNode<BBObj>* build_node( const std::vector<const BBObj*>& tris, int dep, KDNode<BBObj> *par) {
++            if (tris.size() == 0 ) {
+                 std::cout << "ERROR: KDTree::build_node() called with tris->size()==0 ! \n";
+                 assert(0);
+                 return 0;
+             }
+-            Spread* spr = calc_spread(tris); // calculate spread in order to know how to cut
+-            double cutvalue = spr->start + spr->val/2; // cut in the middle
+-            //std::cout << " cutvalue= " << cutvalue << "\n";
+-            if ( (tris->size() <= bucketSize) ||  isZero_tol( spr->val ) ) {  // then return a bucket/leaf node
+-                //std::cout << "KDNode::build_node BUCKET list.size()=" << tris->size() << "\n";
+-                KDNode<BBObj> *bucket;   //  dim   cutv   parent   hi    lo   triangles depth
+-                bucket = new KDNode<BBObj>(spr->d, cutvalue , par , NULL, NULL, tris, dep);
++            Spread spr = calc_spread(tris);
++            double cutvalue = spr.start + spr.val/2;
++            if ( (tris.size() <= bucketSize) ||  isZero_tol( spr.val ) ) {
++                KDNode<BBObj> *bucket = new KDNode<BBObj>(spr.d, cutvalue , par , NULL, NULL, &tris, dep);
+                 assert( bucket->isLeaf );
+-                delete spr;
+-                return bucket; // this is the leaf/end of the recursion-tree
++                return bucket;
+             }
+-            // build lists of triangles for hi and lo child nodes
+-            std::list<BBObj>* lolist = new std::list<BBObj>();
+-            std::list<BBObj>* hilist = new std::list<BBObj>();
+-            BOOST_FOREACH(BBObj t, *tris) { // loop through each triangle and put it in either lolist or hilist
+-                if (t.bb[spr->d] > cutvalue) 
+-                    hilist->push_back(t);
++            std::vector<const BBObj*> lolist;
++            std::vector<const BBObj*> hilist;
++            for (size_t n = 0; n < tris.size(); ++n) {
++                const BBObj* t = tris[n];
++                if (t->bb[spr.d] > cutvalue) 
++                    hilist.push_back(t);
+                 else
+-                    lolist->push_back(t);
++                    lolist.push_back(t);
+             } 
+-            
+-            /*
+-            if (hilist->empty() || lolist->empty()) {// an error ??
+-                std::cout << "kdtree: hilist.size()==0! or lolist.size()==0! \n";
+-                std::cout << "kdtree: tris->size()= " << tris->size()<< "\n";
+-                std::cout << "kdtree: hilist.size()= " << hilist->size()<< "\n";
+-                std::cout << "kdtree: lolist.size()= " << lolist->size()<< "\n";
+-                BOOST_FOREACH(BBObj t, *tris) {
+-                    std::cout << t << "\n";
+-                    std::cout << t.bb << "\n";
+-                }
+-                std::cout << "kdtree: spr->d= " << spr->d << "\n";
+-                std::cout << "kdtree: cutvalue= " << cutvalue << "\n";
+-                assert(0);
+-            }*/
+-            
+-            
+-            // create the current node  dim     value    parent  hi   lo   trilist  depth
+-            KDNode<BBObj> *node = new KDNode<BBObj>(spr->d, cutvalue, par, NULL,NULL,NULL, dep);
+-            // create the child-nodes through recursion
+-            //                    list    depth   parent
+-            if (!hilist->empty())
++            KDNode<BBObj> *node = new KDNode<BBObj>(spr.d, cutvalue, par, NULL,NULL,NULL, dep);
++            if (!hilist.empty())
+                 node->hi = build_node(hilist, dep+1, node); 
+-            //else
+-                //std::cout << "hilist empty!\n";
+-                
+-            if (!lolist->empty()) {
++            if (!lolist.empty())
+                 node->lo = build_node(lolist, dep+1, node); 
+-            } else {
+-                //std::cout << "lolist empty!\n";
+-            }
+-             
+-            lolist->clear();
+-            hilist->clear();
+-            delete spr;
+-            delete lolist;
+-            delete hilist;
+-            
+-            return node; // return a new node
++            return node;
+         };
+-        
+-        /// calculate the spread of list *tris                        
+-        Spread* calc_spread(const std::list<BBObj> *tris) {
+-            std::vector<double> maxval( 6 );
+-            std::vector<double> minval( 6 );
+-            if ( tris->empty() ) {
+-                std::cout << " ERROR, KDTree::calc_spread() called with tris->size()==0 ! \n";
+-                assert( 0 );
+-                return NULL;
+-            } else {
+-                // find out the maximum spread
+-                //std::cout << "calc_spread()...\n";
+-                bool first=true;
+-                BOOST_FOREACH(BBObj t, *tris) { // check each triangle
+-                    for (unsigned int m=0;m<dimensions.size();++m) {
+-                        // dimensions[m] is the dimensions we want to update
+-                        // t.bb[ dimensions[m] ]   is the update value
+-                        double point = dimensions[m];
+-                        double tbbpoint = t.bb[point];
+-                        if (first) {
+-                            maxval[point] = tbbpoint;
+-                            minval[point] = tbbpoint;
+-                            if (m==(dimensions.size()-1) )
+-                                first=false;
+-                        } else {
+-                            if (maxval[point] < tbbpoint )
+-                                maxval[point] = tbbpoint;
+-                            if (minval[point] > tbbpoint)
+-                                minval[point] = tbbpoint;
+-                        }
++        Spread calc_spread(const std::vector<const BBObj*>& tris) {
++            double maxval[6] = {0,0,0,0,0,0};
++            double minval[6] = {0,0,0,0,0,0};
++            bool first=true;
++            for (size_t k = 0; k < tris.size(); ++k) {
++                const BBObj* t = tris[k];
++                for (unsigned int m=0;m<dimensions.size();++m) {
++                    double point = dimensions[m];
++                    double tbbpoint = t->bb[point];
++                    if (first) {
++                        maxval[(int)point] = tbbpoint;
++                        minval[(int)point] = tbbpoint;
++                        if (m==(dimensions.size()-1) )
++                            first=false;
++                    } else {
++                        if (maxval[(int)point] < tbbpoint )
++                            maxval[(int)point] = tbbpoint;
++                        if (minval[(int)point] > tbbpoint)
++                            minval[(int)point] = tbbpoint;
+                     }
+                 }
+-
+-                double max = 0;
+-                double maxM = 0;
+-                // std::vector<Spread*> spreads;// calculate the spread along each dimension
+-                for (unsigned int m=0;m<dimensions.size();++m) {   // dim,  spread, start
+-                    double val = maxval[dimensions[m]] - minval[dimensions[m]];
+-                    if (val > max) {
+-                        max = val;
+-                        maxM = m;
+-                    }
+-                    // spreads.push_back( new Spread(dimensions[m] , 
+-                    //                    maxval[dimensions[m]]-minval[dimensions[m]], 
+-                    //                    minval[dimensions[m]] ) );  
+-                }// priority-queue could also be used ??  
+-                // assert( !spreads.empty() );
+-                //std::cout << " spreads.size()=" << spreads.size() << "\n";
+-                // std::sort(spreads.begin(), spreads.end(), Spread::spread_compare); // sort the list
+-                // Spread* s= new Spread(*spreads[0]); // this is the one we want to return
+-                // while(!spreads.empty()) delete spreads.back(), spreads.pop_back(); // delete the others
+-                //std::cout << "calc_spread() done\n";
+-                return new Spread(dimensions[maxM] , 
+-                                       maxval[dimensions[maxM]]-minval[dimensions[maxM]], 
+-                                       minval[dimensions[maxM]] );
+-                // return s; // select the biggest spread and return
+-            } // end tris->size != 0
+-        } // end spread();
+-        
+-        
+-        /// search kd-tree starting at *node, looking for overlap with bb, and placing
+-        /// found objects in *tris
+-        void search_node( std::list<BBObj> *tris, const Bbox& bb, KDNode<BBObj> *node) {
+-            if (node->isLeaf ) { // we found a bucket node, so add all triangles and return.
+-            
+-                BOOST_FOREACH( BBObj t, *(node->tris) ) {
+-                        tris->push_back(t); 
+-                } 
+-                //std::cout << " search_node Leaf bucket tris-size() = " << tris->size() << "\n";
+-                return; // end recursion
+-            } else if ( (node->dim % 2) == 0) { // cutting along a min-direction: 0, 2, 4
+-                // not a bucket node, so recursevily search hi/lo branches of KDNode
++            }
++            double max = 0;
++            double maxM = 0;
++            for (unsigned int m=0;m<dimensions.size();++m) {
++                double val = maxval[dimensions[m]] - minval[dimensions[m]];
++                if (val > max) {
++                    max = val;
++                    maxM = m;
++                }
++            }
++            return Spread(dimensions[maxM] , 
++                          maxval[dimensions[maxM]]-minval[dimensions[maxM]], 
++                          minval[dimensions[maxM]] );
++        }
++        void search_node( std::vector<const BBObj*>& tris, const Bbox& bb, KDNode<BBObj> *node) {
++            if (node->isLeaf ) {
++                tris.insert(tris.end(), node->tris.begin(), node->tris.end());
++                return;
++            } else if ( (node->dim % 2) == 0) {
+                 unsigned int maxdim = node->dim+1;
+-                if ( node->cutval > bb[maxdim] ) { // search only lo
++                if ( node->cutval > bb[maxdim] ) {
+                     search_node(tris, bb, node->lo );
+-                } else { // need to search both child nodes
++                } else {
+                     if (node->hi)
+                         search_node(tris, bb, node->hi );
+                     if (node->lo)
+                         search_node(tris, bb, node->lo );
+                 }
+-            } else { // cutting along a max-dimension: 1,3,5
++            } else {
+                 unsigned int mindim = node->dim-1;
+-                if ( node->cutval < bb[mindim] ) { // search only hi
++                if ( node->cutval < bb[mindim] ) {
+                     search_node(tris, bb, node->hi);
+-                } else { // need to search both child nodes
++                } else {
+                     if (node->hi)
+                         search_node(tris, bb, node->hi);
+                     if (node->lo)
+                         search_node(tris, bb, node->lo);
+                 }
+             }
+-            return; // Done. We get here after all the recursive calls above.
+-        } // end search_kdtree();
+-    // DATA
+-        /// bucket size of tree
++        }
+         unsigned int bucketSize;
+         /// pointer to root KDNode
+         KDNode<BBObj>* root;
+diff --git a/src/cutters/ballcutter.cpp b/src/cutters/ballcutter.cpp
+index 20b911b..167d1a6 100644
+--- a/src/cutters/ballcutter.cpp
++++ b/src/cutters/ballcutter.cpp
+@@ -19,6 +19,7 @@
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
++#include <algorithm>
+ #include <iostream>
+ #include <sstream>
+ #include <string>
+@@ -68,6 +69,13 @@ bool BallCutter::generalEdgePush(const Fiber& f, Interval& i,  const Point& p1,
+     if ( isZero_tol( (p2-p1).xyNorm() ) ) { // this would be a vertical edge
+         return result;
+     }
++    // LienCAM perf: a ball contact is accepted only for a cc-point ON the edge
++    // (Point::isInside) at or below the ball centre (cl_center.z-cc.z >= 0, the
++    // centre is at f.p1.z+radius). A point on the edge has z within the edge's
++    // endpoint z range (to rounding, far below 1e-6 mm), so an edge wholly above
++    // the centre can never update the interval: skip the roots. Same result.
++    if ( std::min(p1.z, p2.z) > f.p1.z + radius + 1e-6 )
++        return result;
+     
+     const Point ufp1 = f.p1 + Point(0,0,radius); // take a fiber which is raised up by radius
+     const Point ufp2 = f.p2 + Point(0,0,radius); // and intersect it with a cylinder around the edge p1-p2
+diff --git a/src/cutters/millingcutter.cpp b/src/cutters/millingcutter.cpp
+index ab70259..32cde54 100644
+--- a/src/cutters/millingcutter.cpp
++++ b/src/cutters/millingcutter.cpp
+@@ -19,6 +19,8 @@
+  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
++#include <algorithm>
++#include <cmath>
+ #include <boost/foreach.hpp>
+ 
+ #include "millingcutter.hpp"
+@@ -148,11 +150,21 @@ bool MillingCutter::vertexPush(const Fiber& f, Interval& i, const Triangle& t) c
+ bool MillingCutter::singleVertexPush(const Fiber& f, Interval& i, const Point& p, CCType cctyp) const {
+     bool result = false;
+     if ( ( p.z >= f.p1.z ) && ( p.z <= (f.p1.z+ this->getLength()) ) ) { // p.z is within cutter
+-        Point pq = p.xyClosestPoint(f.p1, f.p2); // closest point on fiber
+-        double q = (p-pq).xyNorm(); // distance in XY-plane from fiber to p
+         double h = p.z - f.p1.z;
+         assert( h>= 0.0);
+         double cwidth = this->width( h );
++        // LienCAM perf: on an X-fiber the closest point pq has pq.y == f.p1.y
++        // exactly (p1.y + t*0), so q = sqrt(dx*dx + dy*dy) >= |p.y - f.p1.y|
++        // up to one rounding of the square root; likewise |p.x - f.p1.x| on a
++        // Y-fiber. A vertex more than cwidth + 1e-9 mm across the fiber can
++        // never pass q <= cwidth, so skip the closest-point arithmetic.
++        if ( f.p1.y == f.p2.y ) {
++            if ( std::fabs(p.y - f.p1.y) > cwidth + 1e-9 ) return result;
++        } else if ( f.p1.x == f.p2.x ) {
++            if ( std::fabs(p.x - f.p1.x) > cwidth + 1e-9 ) return result;
++        }
++        Point pq = p.xyClosestPoint(f.p1, f.p2); // closest point on fiber
++        double q = (p-pq).xyNorm(); // distance in XY-plane from fiber to p
+         if ( q <= cwidth ) { // we are going to hit the vertex p
+             double ofs = sqrt( square( cwidth ) - square(q) ); // distance along fiber 
+             Point start = pq - ofs*f.dir;
+@@ -306,6 +318,13 @@ bool MillingCutter::shaftEdgePush(const Fiber& f, Interval& i,  const Point& p1,
+     // contact with cylindrical cutter shaft
+     double u,v;
+     bool result = false;
++    // LienCAM perf: a shaft contact is accepted only for a cc-point ON the edge
++    // (Point::isInside) at or above the shaft bottom (cc.z >= f.p1.z+center_height).
++    // A point on the edge has z within the edge's endpoint z range (to rounding,
++    // far below 1e-6 mm), so an edge wholly below the shaft bottom can never
++    // update the interval: skip the intersections. Same interval, same result.
++    if ( std::max(p1.z, p2.z) < f.p1.z + center_height - 1e-6 )
++        return result;
+     if ( xy_line_line_intersection(p1, p2, u, f.p1, f.p2, v ) ) { // find XY-intersection btw fiber and edge
+         Point q = p1 + u*(p2-p1); // edge/fiber intersection point, on edge
+         // Point q = f.p1 + v*(f.p2-f.p1); // q on fiber

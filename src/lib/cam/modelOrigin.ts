@@ -1,4 +1,4 @@
-import type { OperationType } from '../../types'
+import type { ImportedGeometry, OperationType } from '../../types'
 
 // INT-17A-R1: the ONE model-origin predicate every consumer seam refuses on.
 //
@@ -238,7 +238,17 @@ export function isWrappableStepRow(geo: StepRowCandidate | null | undefined): bo
  * that refusal unreachable -- worse under ADR-0003.)
  */
 export function isWrappableMeshRow(geo: StepRowCandidate | null | undefined): boolean {
-  return geo?.format === 'stl' && !geo?.ownerNestId
+  return isStlBackedMeshFormat(geo?.format) && !geo?.ownerNestId
+}
+
+/**
+ * Review A-13: the mesh formats whose bytes the import caches as binary STL. An
+ * OBJ is parsed and re-emitted as binary STL at import (objImporter.ts), cached
+ * under its row id like an STL, so Edit part, the mesh route and the mesh-edit
+ * journal read it exactly as they read an STL.
+ */
+export function isStlBackedMeshFormat(format: string | null | undefined): boolean {
+  return format === 'stl' || format === 'obj'
 }
 
 /**
@@ -265,4 +275,13 @@ export function modelOriginRefusal(seam: string, subject: string, consequence: s
     `read-only projection of a live Model-workbench body in Stage 1 (INT-17A), ` +
     `so ${consequence}`
   )
+}
+
+/** Physical rows consumed by profile certificates and their currency claim. */
+export function isProfilePhysicalGeometry(g: ImportedGeometry): boolean {
+  if (isModelOriginGeometry(g) || isStlBackedMeshFormat(g.format)) return true
+  if (g.format === 'sketch' || g.format === 'svg' || g.format === 'dxf') return false
+  const low = g.boundingBox?.min?.z, high = g.boundingBox?.max?.z
+  // Unknown physical extent cannot justify dropping a certificate dependency.
+  return !Number.isFinite(low) || !Number.isFinite(high) || high > low
 }

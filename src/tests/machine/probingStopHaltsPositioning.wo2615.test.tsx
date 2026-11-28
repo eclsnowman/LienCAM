@@ -11,6 +11,8 @@ class ProbePipe extends FakeBytePipe {
   moving = false
   hold = false
   suppressAcks = false
+  wcs = 'G54'
+  jogging = false
   async start(events: TransportEvents) {
     await super.start(events)
     queueMicrotask(() => this.feed("Grbl 1.1h ['$' for help]\r\n"))
@@ -20,12 +22,13 @@ class ProbePipe extends FakeBytePipe {
     await super.write(data)
     const text = new TextDecoder().decode(data).trim()
     if (data.length === 1) {
-      if (data[0] === 0x21) { this.moving = false; this.hold = true }
+      if (data[0] === 0x21) { this.moving = false; this.hold = !this.jogging; this.jogging = false }
       if (data[0] === 0x18) { this.moving = false; this.hold = false; this.feed("Grbl 1.1h ['$' for help]\r\n") }
       if (data[0] === 0x3f) this.report()
-      if (data[0] === 0x7e) { this.hold = false; this.moving = true; this.report() }
+      if (data[0] === 0x7e) { if (this.hold) { this.hold = false; this.moving = true }; this.report() }
       return
     }
+    if (text.startsWith('$J=')) { this.moving = true; this.jogging = true; this.report(); this.feed('ok\r\n'); return }
     if (/G38\.|\bG[01]\b/.test(text) && /[XYZ]/.test(text)) {
       this.moving = true; this.report()
       if (!/G38/.test(text)) this.feed('ok\r\n')
@@ -33,7 +36,7 @@ class ProbePipe extends FakeBytePipe {
     }
     if (this.suppressAcks) return
     if (text === '$$') this.feed('$13=0\r\n$100=200\r\n$101=200\r\n$102=200\r\n')
-    if (text === '$G') this.feed('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]\r\n')
+    if (text === '$G') this.feed(`[GC:G0 ${this.wcs} G17 G21 G90 G94 M5 M9 T0 F0 S0]\r\n`)
     if (text === '$#') this.feed('[G54:0,0,0]\r\n[PRB:0,0,0:0]\r\n')
     this.feed('ok\r\n')
   }
@@ -98,6 +101,8 @@ const session = await import('../../lib/machine/machineSession')
 const { planFeatureProbeCycle } = await import('../../lib/machine/probeFeatureCycle')
 const { deriveMachineEnvelopeFromConvention } = await import('../../lib/machine/machineEnvelope')
 const { resolveProbeConfig } = await import('../../lib/machine/toolTable')
+const { validateProbeRoutine } = await import('../../lib/machine/probeRoutineFormat')
+const { expandProbeRoutine } = await import('../../lib/machine/probeRoutineExpand')
 const CONFIG = { fastFeed: 60, slowFeed: 30, retract: 2, maxTravel: 50, padThickness: 0 }
 const PROGRAM = 'G21 G90 G54\nG0 X5 Y5 Z-5\nG1 X10 F600\nM0\nG1 X15\nM30\n'
 const seekLines = () => pipe.writtenItems().filter(l => /G38\./.test(l))
@@ -215,6 +220,36 @@ describe('WO-2615 Stop owns every probing motion phase', () => {
     expect(ctrl.startJob()).toBe(true)
   })
 
+  // G12 (Architect, 11-14): the Probing screen's Pause during any move the
+  // cycle sent halts it within 1 mm on every route, and Resume carries on.
+  it.each([false, true])('G12 simulator native=%s: Pause halts ordinary positioning at once', async native => {
+    const ctrl = await connect('simulator')
+    if (native) ctrl.capabilities.gcodeText = false
+    const config = resolveProbeConfig(null, { ...CONFIG, positioningFeed: 60 })
+    const planned = planFeatureProbeCycle({ kind: 'bore', start: ctrl.status().machinePos!,
+      envelope: deriveMachineEnvelopeFromConvention({ x: { homesToward: 'min', machineZeroAt: 'min' },
+        y: { homesToward: 'min', machineZeroAt: 'min' }, z: { homesToward: 'max', machineZeroAt: 'max' } },
+      { x: 100, y: 100, z: 100 }), config, tipRadiusMm: 1.5, nominalSizeXmm: 25,
+      nominalSizeYmm: 25, rimTopMachineZMm: -5, depthBelowTopMm: 5 })
+    if (!planned.ok) throw new Error(planned.reason)
+    const pending = session.runFeatureProbeCycle(planned.plan, config, true)
+    await until('initial positioning moves', () => ['jog', 'run'].includes(ctrl.machineState()))
+    await vi.advanceTimersByTimeAsync(100)
+    const at = ctrl.status().machinePos!
+    session.pauseProbing()
+    await vi.advanceTimersByTimeAsync(5000)
+    const now = ctrl.status().machinePos!
+    expect(Math.hypot(now.x - at.x, now.y - at.y, now.z - at.z)).toBeLessThan(1)
+    expect(session.isProbeCycleActive()).toBe(true)
+    // Resume sends the same absolute endpoint again (WO-2600): the cycle goes on.
+    session.resumeProbing()
+    await vi.advanceTimersByTimeAsync(3000)
+    const resumed = ctrl.status().machinePos!
+    expect(Math.hypot(resumed.x - now.x, resumed.y - now.y, resumed.z - now.z)).toBeGreaterThan(1)
+    session.stopProbing()
+    await finish(pending, 5000)
+  })
+
   it.each([false, true])('simulator native=%s: Stop between fast and fine seeks halts the retract, with no re-touch', async native => {
     const ctrl = await connect('simulator')
     if (native) ctrl.capabilities.gcodeText = false
@@ -236,6 +271,36 @@ describe('WO-2615 Stop owns every probing motion phase', () => {
     expect(probe.mock.calls).toHaveLength(probes)
     expect(ctrl.jobProgress()).toEqual(progress)
     expect(session.estopNeedsReset()).toBe(false)
+  })
+
+  // G12: the same phases Stop is pinned on, held by Pause: the seek, the lift
+  // and the park each halt within 1 mm, and Resume finishes the cycle.
+  it.each([false, true].flatMap(native => (native ? ['fine pass', 'final retract'] : ['fine pass', 'final retract', 'final park']).map(phase => ({ native, phase }))))(
+    'G12 simulator native=$native: Pause halts $phase within 1 mm and Resume finishes', async ({ native, phase }) => {
+    const ctrl = await connect('simulator')
+    if (native) ctrl.capabilities.gcodeText = false
+    const send = vi.spyOn(ctrl, 'sendCommandAwait')
+    const probe = vi.spyOn(ctrl, 'probe')
+    const jog = vi.spyOn(ctrl, 'jogToMachineZ')
+    const config = { ...CONFIG, fastFeed: 600, slowFeed: 60, positioningFeed: 60, surfaceClearance: 10 }
+    const pending: Promise<{ ok: boolean; message: string; stopped?: true }> = native ? session.runDirectionalProbeTouch('Z', '-', config) : session.runZProbeCycle('workZero', config)
+    await until(phase + ' starts', () => {
+      if (phase === 'fine pass') return native ? probe.mock.calls.length === 2 : send.mock.calls.filter(c => /G38.2/.test(c[0])).length === 2
+      if (native) return jog.mock.calls.length >= (phase === 'final retract' ? 2 : 3)
+      return phase === 'final retract' ? send.mock.calls.filter(c => /G91 G0/.test(c[0])).length === 2
+        : send.mock.calls.some(c => /G53 G0 Z/.test(c[0]))
+    }, 20000)
+    await vi.advanceTimersByTimeAsync(50)
+    const at = ctrl.status().machinePos!
+    session.pauseProbing()
+    await vi.advanceTimersByTimeAsync(5000)
+    const now = ctrl.status().machinePos!
+    expect(Math.hypot(now.x - at.x, now.y - at.y, now.z - at.z)).toBeLessThan(1)
+    expect(session.isProbeCycleActive()).toBe(true)
+    session.resumeProbing()
+    const result = await finish(pending, 60000)
+    expect(result.stopped).toBeUndefined()
+    expect(result.ok, result.message).toBe(true)
   })
 
   it.each([false, true].flatMap(native => (native ? ['fine pass', 'final retract'] : ['fine pass', 'final retract', 'final park']).map(phase => ({ native, phase }))))(
@@ -293,6 +358,125 @@ describe('WO-2615 Stop owns every probing motion phase', () => {
     expect(ctrl.jobProgress()).toEqual(progress)
     expect(useMachineControl.getState().job).toEqual(job)
     expect(ctrl.startJob()).toBe(true)
+  })
+
+  // rc1 (Architect 11-14): Pause during a probe cycle never resets the GRBL
+  // parser. A soft reset drops G55..G59 to G54, so the resumed cycle and its
+  // final zero would land in G54. The cycle stays in G55 across Pause/Resume.
+  it('rc1: a G55 probe-cycle Pause/Resume on GRBL stays in G55', async () => {
+    const ctrl = await connect('serial')
+    pipe.wcs = 'G55'
+    ctrl.sendCommand('$G')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(useMachineControl.getState().activeWcs).toBe('G55')
+    const config = resolveProbeConfig(null, { ...CONFIG, positioningFeed: 60 })
+    const planned = planFeatureProbeCycle({ kind: 'bore', start: ctrl.status().machinePos!,
+      envelope: deriveMachineEnvelopeFromConvention({ x: { homesToward: 'min', machineZeroAt: 'min' },
+        y: { homesToward: 'min', machineZeroAt: 'min' }, z: { homesToward: 'max', machineZeroAt: 'max' } },
+      { x: 100, y: 100, z: 100 }), config, tipRadiusMm: 1.5, nominalSizeXmm: 25,
+      nominalSizeYmm: 25, rimTopMachineZMm: -5, depthBelowTopMm: 5 })
+    if (!planned.ok) throw new Error(planned.reason)
+    const pending = session.runFeatureProbeCycle(planned.plan, config, true)
+    await until('GRBL positioning in flight', () => pipe.moving)
+    const sent = pipe.writtenItems().length
+    session.pauseProbing()
+    await vi.advanceTimersByTimeAsync(1000)
+    // G12: GRBL's own feed hold holds the move where it is.
+    expect(pipe.writtenItems().slice(sent)).toContain('!')
+    expect(pipe.hold).toBe(true)
+    const moves = pipe.writtenItems().filter(l => /^G|^\$J/.test(l)).length
+    session.resumeProbing()
+    await vi.advanceTimersByTimeAsync(1000)
+    // Resume is cycle start: the held move goes on, nothing is sent again.
+    expect(pipe.writtenItems().slice(sent)).toContain('~')
+    expect(pipe.moving).toBe(true)
+    expect(pipe.writtenItems().filter(l => /^G|^\$J/.test(l))).toHaveLength(moves)
+    expect(pipe.writtenItems().slice(sent)).not.toContain('[0x18]')
+    expect(useMachineControl.getState().activeWcs).toBe('G55')
+    // Nothing after the Pause is sent in another frame (no G54 or bare reset state).
+    expect(pipe.writtenItems().slice(sent).filter(l => /\bG54\b/.test(l))).toEqual([])
+    session.stopProbing()
+    await finish(pending, 5000)
+  })
+
+  // G12: a GRBL seek is held by feed hold too - never a soft reset.
+  it('G12 GRBL: Pause during a seek holds it and Resume continues it, with no soft reset', async () => {
+    await connect('serial')
+    const pending = session.runDirectionalProbeTouch('Z', '-', { ...CONFIG, positioningFeed: 60 })
+    await until('the seek is in flight', () => seekLines().length > 0 && pipe.moving)
+    const sent = pipe.writtenItems().length
+    session.pauseProbing()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(pipe.writtenItems().slice(sent)).toContain('!')
+    expect(pipe.hold).toBe(true)
+    session.resumeProbing()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(pipe.writtenItems().slice(sent)).toContain('~')
+    expect(pipe.moving).toBe(true)
+    expect(seekLines()).toHaveLength(1)
+    expect(pipe.writtenItems().slice(sent)).not.toContain('[0x18]')
+    session.stopProbing()
+    await finish(pending, 5000)
+  })
+
+  // G12: a GRBL feed hold during a $J jog cancels the jog (Idle, not Hold).
+  // Resume sends the same absolute jog again, in the same parser state.
+  it('G12 GRBL: Pause during a routine jog cancels it and Resume resends the absolute jog', async () => {
+    const ctrl = await connect('serial')
+    const valid = validateProbeRoutine({ schemaVersion: 1, id: 'user.pause-jog', name: 'Pause jog', version: '1.0.0',
+      provenance: { kind: 'user' }, description: 'Pause during a jog.', requires: { homed: true, envelope: 'full', probe: 'touch' },
+      inputs: [], steps: [{ kind: 'move', name: 'up', frame: 'machine', to: { z: -2 } }], outputs: [] })
+    if (!valid.ok) throw new Error(valid.errors.map(e => e.sentence).join('\n'))
+    const envelope = deriveMachineEnvelopeFromConvention({ x: { homesToward: 'min', machineZeroAt: 'min' },
+      y: { homesToward: 'min', machineZeroAt: 'min' }, z: { homesToward: 'max', machineZeroAt: 'max' } }, { x: 100, y: 100, z: 100 })
+    const expanded = expandProbeRoutine(valid.routine, {}, { start: ctrl.status().machinePos!, envelope,
+      probe: resolveProbeConfig(null, { ...CONFIG, positioningFeed: 60 }), tipRadiusMm: 1.5, activeWcs: 'G54' })
+    if (!expanded.ok) throw new Error(expanded.errors.map(e => e.sentence).join('\n'))
+    const pending = session.runProbeRoutine(expanded.expanded, resolveProbeConfig(null, { ...CONFIG, positioningFeed: 60 }), true, expanded.expanded.hash, { envelope })
+    const jogs = () => pipe.writtenItems().filter(l => l.startsWith('$J='))
+    await until('the jog is in flight', () => jogs().length === 1 && pipe.moving)
+    const sent = pipe.writtenItems().length
+    session.pauseProbing()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(pipe.writtenItems().slice(sent)).toContain('!')
+    expect(pipe.moving).toBe(false)
+    expect(jogs()).toHaveLength(1)
+    session.resumeProbing()
+    await until('the jog is sent again', () => jogs().length === 2)
+    expect(jogs()[1]).toBe(jogs()[0])
+    expect(pipe.writtenItems().slice(sent)).not.toContain('[0x18]')
+    session.stopProbing()
+    await finish(pending, 5000)
+  })
+
+  // G12: LinuxCNC's gateway cannot hold an MDI move, so Pause aborts it and
+  // Resume sends the same machine (G53) endpoint again.
+  it('G12 LinuxCNC: Pause aborts the positioning move and Resume resends its G53 endpoint', async () => {
+    const ctrl = await connect('gateway')
+    const config = resolveProbeConfig(null, { ...CONFIG, positioningFeed: 60 })
+    const planned = planFeatureProbeCycle({ kind: 'bore', start: ctrl.status().machinePos!,
+      envelope: deriveMachineEnvelopeFromConvention({ x: { homesToward: 'min', machineZeroAt: 'min' },
+        y: { homesToward: 'min', machineZeroAt: 'min' }, z: { homesToward: 'max', machineZeroAt: 'max' } },
+      { x: 100, y: 100, z: 100 }), config, tipRadiusMm: 1.5, nominalSizeXmm: 25,
+      nominalSizeYmm: 25, rimTopMachineZMm: -5, depthBelowTopMm: 5 })
+    if (!planned.ok) throw new Error(planned.reason)
+    const pending = session.runFeatureProbeCycle(planned.plan, config, true)
+    await until('LinuxCNC positioning in flight', () => linux.moving)
+    const aborted = [...linux.calls].reverse().find(c => /\bG[01]\b/.test(String(c.a.text)))!
+    const words = (text: string) => text.match(/[XYZ][+-]?[\d.]+/g)
+    const sent = linux.calls.length
+    session.pauseProbing()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(linux.calls.slice(sent).map(c => c.m)).toContain('reset')
+    expect(linux.moving).toBe(false)
+    const paused = linux.calls.length
+    session.resumeProbing()
+    await until('LinuxCNC resends the move', () => linux.moving)
+    const resent = linux.calls.slice(paused).find(c => /\bG[01]\b/.test(String(c.a.text)))!
+    expect(String(resent.a.text)).toMatch(/^G21 G90 G53 G1 /)
+    expect(words(String(resent.a.text))).toEqual(words(String(aborted.a.text)))
+    session.stopProbing()
+    await finish(pending, 5000)
   })
 
   it.each([false, true])('GRBL: positioning Stop uses controlled reset and keeps the file (cancel failure=%s)', async failed => {

@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-//
-// WO-2044 Tier 2: drive the real DesignTree and store routes. Operation rows
-// have two render paths (setup root and operation folder), and both must open
-// the existing operation editor on double-click. Rename remains available via
-// F2 and the context menu; setup and geometry name gestures stay unchanged.
+// Owner 2026-10-31 / ADR-0040: operation selection edits through the New UI
+// card; its context menu still opens the full editor and inline Rename.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -19,7 +16,11 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { OperationsSection } = await import('../../ui2/toolpath/OperationsSection')
+const { OperationPropertiesCard } = await import('../../ui2/operation-card/OperationCard')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { browserFrame } = await import('../../ui2/browser/frameState')
+function DesignTree() { return <><OperationsSection /><OperationPropertiesCard /><ContextMenuHost /></> }
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 type Operation = import('../../types').Operation
@@ -39,6 +40,8 @@ function seedDesignTree({ foldered = false }: { foldered?: boolean } = {}) {
   const folderId = foldered ? 'folder-1' : undefined
   act(() => {
     useCamStore.setState((state) => ({
+      workspace: 'cam',
+      viewer: { ...state.viewer, mode: 'toolpath' },
       activeModal: null,
       editingOpPayload: null,
       project: {
@@ -75,28 +78,13 @@ function seedDesignTree({ foldered = false }: { foldered?: boolean } = {}) {
   })
 }
 
-function operationLabel(name: string) {
-  return screen.getAllByTestId('tree-name-op').find((node) => node.textContent === name)!
-}
-
-function expectEditorOpen() {
-  expect(st().activeModal).toBe('edit-operation')
-  expect(st().editingOpPayload).toEqual({ setupId: 'setup-1', opId: 'op-1' })
-  expect(screen.queryByTestId('tree-rename-input')).toBeNull()
-}
-
-function clickContextRename() {
-  const menu = screen.getByTestId('tree-context-menu')
-  const rename = Array.from(menu.querySelectorAll('button')).find((button) => button.textContent === 'Rename')
-  expect(rename).toBeTruthy()
-  fireEvent.click(rename!)
-}
-
 afterEach(cleanup)
 
 beforeEach(() => {
   mem.clear()
   act(() => {
+    browserFrame.reset()
+    browserFrame.setAllOpen(true)
     st().newProject()
     useUiPrefs.setState({
       expandedSetupIds: [],
@@ -107,85 +95,48 @@ beforeEach(() => {
   })
 })
 
-describe('WO-2044 operation double-click contract', () => {
-  it('double-clicking a root operation name opens that operation editor instead of rename', () => {
-    seedDesignTree()
+// Owner 2026-10-31 / ADR-0040: New UI selects an operation into its card
+// with one click. Edit operation and Rename live in its shared context menu;
+// Classic's double-click-to-modal and setup/geometry double-click-rename pins retire.
+describe('WO-2044 New UI operation editing routes', () => {
+  it.each([false, true])('a root or foldered operation (foldered=%s) selects its live card', foldered => {
+    seedDesignTree({ foldered })
     render(<DesignTree />)
-
-    const label = operationLabel('Root Contour')
-    expect(label.getAttribute('data-tooltip')).toBe('Double-click to edit operation')
-    fireEvent.doubleClick(label)
-
-    expectEditorOpen()
+    fireEvent.click(screen.getByTestId('ui2-op-op-1'))
+    expect(st().project.activeSetupId).toBe('setup-1')
+    expect(st().project.activeOperationId).toBe('op-1')
+    expect(screen.getByTestId('operation-card').getAttribute('data-mode')).toBe('edit')
+    expect(st().activeModal).toBeNull()
   })
 
-  it('double-clicking the root operation row body opens the same editor route', () => {
-    seedDesignTree()
+  it.each([false, true])('Edit operation reaches the editor for root or foldered rows (foldered=%s)', foldered => {
+    seedDesignTree({ foldered })
     render(<DesignTree />)
-
-    const row = operationLabel('Root Contour').closest('.tree-op')!
-    fireEvent.doubleClick(row.querySelector('.tree-op-num')!)
-
-    expectEditorOpen()
+    fireEvent.contextMenu(screen.getByTestId('ui2-op-op-1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Edit operation/ }))
+    expect(st().activeModal).toBe('edit-operation')
+    expect(st().editingOpPayload).toEqual({ setupId: 'setup-1', opId: 'op-1' })
   })
 
-  it('double-clicking an operation nested in an operation folder also opens its editor', () => {
-    seedDesignTree({ foldered: true })
-    render(<DesignTree />)
-
-    fireEvent.doubleClick(operationLabel('Folder Contour'))
-
-    expectEditorOpen()
-  })
-
-  it('F2 still renames the active operation and does not open its editor', () => {
+  it('the context menu renames the operation without opening its editor', () => {
     seedDesignTree()
     render(<DesignTree />)
-    act(() => { st().setActiveOperation('op-1') })
-
-    fireEvent.keyDown(window, { key: 'F2' })
-    const input = screen.getByTestId('tree-rename-input') as HTMLInputElement
+    fireEvent.contextMenu(screen.getByTestId('ui2-op-op-1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Rename/ }))
+    const input = screen.getByTestId('ui2-op-name-op-1').querySelector('input')!
     expect(input.value).toBe('Root Contour')
-    expect(st().activeModal).toBeNull()
-
-    fireEvent.change(input, { target: { value: 'F2 Renamed' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(st().project.setups[0].operations[0].name).toBe('F2 Renamed')
-  })
-
-  it('the operation context menu still renames inline without opening the editor', () => {
-    seedDesignTree()
-    render(<DesignTree />)
-
-    fireEvent.contextMenu(operationLabel('Root Contour'))
-    clickContextRename()
-
-    expect((screen.getByTestId('tree-rename-input') as HTMLInputElement).value).toBe('Root Contour')
+    fireEvent.change(input, { target: { value: 'Renamed contour' } })
+    fireEvent.click(screen.getByTestId('ui2-op-rename-ok-op-1'))
+    expect(st().project.setups[0].operations[0].name).toBe('Renamed contour')
     expect(st().activeModal).toBeNull()
   })
 
-  it('setup and geometry name double-clicks keep their inline rename behavior', () => {
+  it('the suppression action keeps the operation selected without opening a modal', () => {
     seedDesignTree()
     render(<DesignTree />)
-
-    fireEvent.doubleClick(screen.getByTestId('tree-name-setup'))
-    expect((screen.getByTestId('tree-rename-input') as HTMLInputElement).value).toBe('Top Setup')
+    fireEvent.click(screen.getByTestId('ui2-op-suppress-op-1'))
+    expect(st().project.setups[0].operations[0].enabled).toBe(false)
+    expect(st().project.activeOperationId).toBe('op-1')
     expect(st().activeModal).toBeNull()
-    fireEvent.keyDown(screen.getByTestId('tree-rename-input'), { key: 'Escape' })
-
-    fireEvent.doubleClick(screen.getByTestId('tree-name-geometry'))
-    expect((screen.getByTestId('tree-rename-input') as HTMLInputElement).value).toBe('Plate')
-    expect(st().activeModal).toBeNull()
-  })
-
-  it('double-clicking an operation action button does not leak into the row gesture', () => {
-    seedDesignTree()
-    render(<DesignTree />)
-
-    const row = operationLabel('Root Contour').closest('.tree-op')!
-    fireEvent.doubleClick(row.querySelector('[aria-label="Suppress operation"]')!)
-
-    expect(st().activeModal).toBeNull()
-    expect(st().project.setups[0].operations[0].enabled).toBe(true)
   })
 })

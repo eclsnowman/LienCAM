@@ -95,7 +95,10 @@ describe('GEO-11-R2 every HealResult consumer fail-closes on a non-finite succes
     expect(r.body, 'no body handle is returned on refusal').toBeUndefined()
     const item = r.report?.items.find((i) => i.featureKey === hole.featureKey)
     expect(item?.healed, 'the poisoned item is counted a failure, not a heal').toBe(false)
-    expect(item?.reason, 'the item refusal names the non-finite delta at the consumer boundary').toMatch(/non-finite volumeDelta|Infinity/i)
+    expect(item?.reason).toBe('Defeature could not close the body after removing this selection. Try removing one feature at a time or choose another feature.')
+    const detail = JSON.parse(String(r.diagnostics[0].params?.detail))
+    expect(detail.report.items.find((entry: { featureKey: string }) => entry.featureKey === hole.featureKey)?.reason,
+      'the original item measurement remains in the technical detail').toMatch(/non-finite volumeDelta|Infinity/i)
     clear()
   }, 120_000)
 

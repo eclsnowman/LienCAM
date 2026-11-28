@@ -29,8 +29,21 @@ import type { CachedStepDisplay, StepDisplayTessellation } from '../../lib/stepC
 import type { BrepModelPayload } from '../../lib/cam/geometry/occt/model/types'
 import { typedMock } from '../support/typedMock'
 
+// Preflight may regenerate a stale predecessor after a generator revision.
+// Supply the real CAM worker through the established in-process transport.
+import { installRealToolpathWorker } from '../helpers/heightScenario'
+installRealToolpathWorker()
+beforeEach(() => {
+  // Vite's jsdom worker URL transform reads self.location. The node transport
+  // installs a plain worker scope, so retain the browser URL base here.
+  Object.assign(globalThis.self, { location: window.location })
+})
+
 const REGEN = process.env.REGEN_EXAMPLE_PROJECTS === '1'
-const EXAMPLES_DIR = path.resolve(__dirname, '../../../Example Projects')
+const REPO_ROOT = path.resolve(__dirname, '../../..')
+// Sample Parts/ ships projects with operations too (D-Shape Contour, Mixed Operations Demo):
+// they open from the same Open button, so they carry the same authority.
+const EXAMPLE_DIRS = ['Example Projects', 'Sample Parts'].map(dir => path.join(REPO_ROOT, dir))
 
 // In-memory binary caches so a load -> save round trip keeps every embedded
 // STL/STEP byte-identical (the real ones live in IndexedDB).
@@ -159,7 +172,11 @@ import type {
 
 type ChamferUiReference = Parameters<typeof intentReferenceForUiReference>[0]
 
-const EXAMPLE_FILES = fs.readdirSync(EXAMPLES_DIR).filter(name => name.endsWith('.camproject'))
+const EXAMPLE_FILES = EXAMPLE_DIRS.flatMap(dir => fs.readdirSync(dir)
+  .filter(name => name.endsWith('.camproject'))
+  .map(name => path.relative(REPO_ROOT, path.join(dir, name)))
+  .filter(file => (JSON.parse(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')) as { setups?: Array<{ operations?: unknown[] }> })
+    .setups?.some(setup => (setup.operations ?? []).length > 0)))
 
 function sourcesFor(op: Operation, geometry: ImportedGeometry[]): ImportedGeometry[] {
   const params = op.params as { geometryId?: string }
@@ -439,7 +456,7 @@ afterEach(() => {
 
 describe('Example Projects carry Smart Height V2 authority', () => {
   it.each(EXAMPLE_FILES)('%s: every operation is V2-authored and its preflight resolves', async (fileName) => {
-    const filePath = path.join(EXAMPLES_DIR, fileName)
+    const filePath = path.join(REPO_ROOT, fileName)
     await useCamStore.getState().loadProjectFromFile(fs.readFileSync(filePath, 'utf8'))
     const state = useCamStore.getState()
     const project = state.project

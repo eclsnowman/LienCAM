@@ -1,6 +1,6 @@
 # Install on Windows
 
-Windows is the platform LienCAM is built and tested on. The desktop app is in alpha.
+Windows is the platform LienCAM is built and tested on. The desktop app is a beta.
 
 ## What you need
 

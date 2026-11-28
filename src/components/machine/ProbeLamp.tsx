@@ -1,17 +1,21 @@
 import { textFor, useText } from '../../i18n'
 const probeText = textFor('probing-screens')
 
-// WO-1633: two probe lamps - PROBE (the probe input, a touch) and PROBING (a
-// probe cycle in process). Operator ruling 2026-09-17: "those are two separate
-// indicators with two different use cases." One shared component and one
-// selector for both signals, used by all three surfaces (Control screen,
-// Probing panel, Tools/Probe panel) so there is never a second reading of
-// either input that could disagree with the first.
+// WO-1633 made two probe lamps, PROBE (the probe input, a touch) and PROBING (a
+// probe cycle in process). Owner 2026-11-18 folded them into ONE chip with two
+// colours: "Removing probing. Probe now has two modes, one color for probing and
+// one for probe triggered (Yellow Probing, Green Triggered)." The two signals
+// stay separate in the store; this one component reads both, on every surface
+// (Control's Machine panel, Probing, Routines, Tools/Probe, tool change), so no
+// two chips can disagree.
 
 import { useMachineControl } from '../../store/machineControlStore'
 
 export type ProbeLampValue = boolean | null
-export type ProbeLampKind = 'probe' | 'probing'
+export type ProbeLampKind = 'probe'
+/** What the one PROBE chip shows. Owner 2026-11-18: "Probe now has two modes, one color for
+ *  probing and one for probe triggered (Yellow Probing, Green Triggered)." */
+export type ProbeLampState = 'on' | 'probing' | 'off' | 'unavailable'
 
 export function useProbeSignals(): { probe: ProbeLampValue; probeCycle: ProbeLampValue } {
   const probe = useMachineControl((s) => s.inputs?.probe ?? null)
@@ -20,32 +24,25 @@ export function useProbeSignals(): { probe: ProbeLampValue; probeCycle: ProbeLam
   return { probe, probeCycle }
 }
 
-function lampState(value: ProbeLampValue): 'on' | 'off' | 'unavailable' {
-  return value === true ? 'on' : value === null ? 'unavailable' : 'off'
+/** Triggered (the pin made) outranks probing (a probe cycle in process): the touch is the moment
+ *  the operator watches for. A pin not read (null, or the spindle turning) still shows probing. */
+export function probeLampState(pin: ProbeLampValue, cycle: ProbeLampValue): ProbeLampState {
+  if (pin === true) return 'on'
+  if (cycle === true) return 'probing'
+  return pin === false ? 'off' : 'unavailable'
 }
 
-const LAMP_LABEL: Record<ProbeLampKind, string> = {
-  get probe() { return probeText('probeLamp1') },
-  get probing() { return probeText('probeLamp2') },
-}
-
-const LAMP_TOOLTIP: Record<ProbeLampKind, Record<'on' | 'off' | 'unavailable', string>> = {
-  probe: {
-    get on() { return probeText('probeLamp3') },
-    get off() { return probeText('probeLamp4') },
-    get unavailable() { return probeText('probeLamp5') },
-  },
-  probing: {
-    get on() { return probeText('probeLamp6') },
-    get off() { return probeText('probeLamp7') },
-    get unavailable() { return probeText('probeLamp8') },
-  },
+const LAMP_TOOLTIP: Record<ProbeLampState, string> = {
+  get on() { return probeText('probeLamp3') },
+  get probing() { return probeText('probeLamp6') },
+  get off() { return probeText('probeLamp4') },
+  get unavailable() { return probeText('probeLamp5') },
 }
 
 // WO-2075: a wire recording (2026-09-26) showed 186 false PROBE pulses in
 // 24.1 min of spindle-turning run time and 0 in 41.6 min stopped, no debounce
 // threshold separating them from a real 53-216 ms touch. Nobody probes with
-// the spindle spinning, so the PROBE input (never PROBING, a cycle-in-process
+// the spindle spinning, so the PROBE input (never the probing colour, a cycle-in-process
 // flag unrelated to the raw input) is shown not-read - greyed like the
 // existing "unavailable" look - whenever the spindle is reported turning.
 // The store's `inputs.probe` and every probe/measure cycle are untouched;
@@ -60,28 +57,27 @@ const LAMP_TOOLTIP: Record<ProbeLampKind, Record<'on' | 'off' | 'unavailable', s
 // Resolve the spindle tooltip at render time, like the state-specific getters.
 
 export function ProbeLamp({
-  kind,
   value,
   testId,
 }: {
-  kind: ProbeLampKind
+  kind?: ProbeLampKind
   value: ProbeLampValue
   testId: string
 }) {
   useText('probing-screens')
-  const spindleRpm = useMachineControl((s) => s.spindleRpm)
+  const probeCycle = useMachineControl((s) => s.probeCycle)
+  const spindleTurning = useMachineControl((s) => (s.spindleRpm ?? 0) > 0)
   const spindleAccessory = useMachineControl((s) => s.reportedAccessories.spindle)
-  const notReadWhileTurning =
-    kind === 'probe' && ((spindleRpm ?? 0) > 0 || spindleAccessory !== 'off')
-  const state = notReadWhileTurning ? 'unavailable' : lampState(value)
-  const tooltip = notReadWhileTurning ? probeText('probeLamp9') : LAMP_TOOLTIP[kind][state]
+  const notReadWhileTurning = spindleTurning || spindleAccessory !== 'off'
+  const state = probeLampState(notReadWhileTurning ? null : value, probeCycle)
+  const tooltip = notReadWhileTurning && state === 'unavailable' ? probeText('probeLamp9') : LAMP_TOOLTIP[state]
   return (
     <span
-      className={`probe-lamp probe-lamp-${kind} probe-lamp-${state}`}
+      className={`probe-lamp probe-lamp-probe probe-lamp-${state}`}
       data-testid={testId}
       data-tooltip={tooltip}
     >
-      {LAMP_LABEL[kind]}
+      {probeText('probeLamp1')}
     </span>
   )
 }

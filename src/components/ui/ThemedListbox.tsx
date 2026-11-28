@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown } from './sharedIcons'
 
 // ============================================================
 // ThemedListbox - a themed, fully-accessible custom select control
@@ -47,6 +47,8 @@ export interface ThemedListboxOption {
   /** Display text AND the string matched by type-ahead. */
   label: string
   disabled?: boolean
+  /** One-line explanation on hover/focus. */
+  hint?: string
 }
 
 export interface ThemedListboxGroup {
@@ -384,6 +386,7 @@ export function ThemedListbox({
         key={opt.value}
         id={optionId(index)}
         role="option"
+        data-tooltip={opt.hint}
         aria-selected={isSelected}
         aria-disabled={opt.disabled || undefined}
         data-testid={testId ? `${testId}-option-${opt.value}` : undefined}

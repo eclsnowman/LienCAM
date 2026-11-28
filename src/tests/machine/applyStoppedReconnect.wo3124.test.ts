@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 // Real production bridge + the stock timed SimUC100. No hardware endpoint.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
@@ -6,22 +7,24 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { takeNativeRehearsalKit } from '../helpers/nativeRehearsalKitLock'
 
 const out = join(tmpdir(), 'liencam-native-rehearsal')
 const exe = join(out, 'liencam-bridge-sim.exe')
-const evidence = resolve('src/tests/evidence/WO-3124')
+const evidence = resolve('src/tests/fixtures/WO-3124')
 const csc = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe'
 const stall = join(out, 'wo3124-stall.txt')
 const entered = join(out, 'wo3124-stall-entered.txt')
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done, ms))
 type Frame = { t: string; seq?: number; ok?: boolean; error?: string; v?: any }
 let child: ChildProcess | undefined
+let releaseKit: (() => void) | undefined
 let ws: WebSocket
 let port: number
 let seq = 0
 const frames: Frame[] = []
 const wire: unknown[] = []
-const machine = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+const machine = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
 const definition = machine.controllerDefinition
 const provenance = definition.stated?.map((r: any) => r?.liencamProfileDriftProvenance)
   .find((r: unknown) => r && typeof r === 'object') ?? {}
@@ -44,7 +47,7 @@ async function connect() {
   const hello = frames.findLast(f => f.t === 'hello')!
   expect(hello.v.uccnc.board).toBe(-19)
   // Confirm the actual process was built with the stock fake API BEFORE traffic.
-  expect(readFileSync(join(out, 'liencam-bridge.log'), 'utf8')).toContain('SIMULATED UC100')
+  expect(readFileSync(fixturePath(join(out, 'liencam-bridge.log')), 'utf8')).toContain('SIMULATED UC100')
 }
 async function call(m: string, a?: unknown): Promise<Frame> {
   const s = ++seq
@@ -81,6 +84,30 @@ async function refusesApply() {
   expect(reply.ok && reply.v?.ok, JSON.stringify(reply)).toBe(false)
   expect(reply.v?.lines ?? []).toHaveLength(0)
 }
+// Load every module the production scenario imports, then wait until the page
+// stops navigating: a first-time dependency optimisation reloads the page once.
+// Only this side-effect-free warm-up is retried, never the scenario.
+const SESSION_MODULES = ['/src/lib/machine/machineSession.ts', '/src/store/index.ts',
+  '/src/store/uiPrefs.ts', '/src/store/machineControlStore.ts']
+async function settleProductionPage(page: import('playwright').Page) {
+  let navigations = 0
+  page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations++ })
+  for (let attempt = 1; ; attempt++) {
+    const before = navigations
+    try {
+      await page.evaluate(async paths => {
+        const loadModule = new Function('path', 'return import(path)') as (path: string) => Promise<unknown>
+        for (const path of paths) await loadModule(path)
+      }, SESSION_MODULES)
+      await wait(2000)
+      if (navigations === before) return
+    } catch (error) {
+      if (!/context was destroyed|navigat/i.test(String(error)) || attempt >= 5) throw error
+    }
+    if (attempt >= 5) throw new Error('the production page kept reloading')
+    await page.waitForLoadState('load')
+  }
+}
 async function reconnect() {
   const oldHelloCount = frames.filter(f => f.t === 'hello').length
   await new Promise<void>(done => { ws.onclose = () => done(); ws.close() })
@@ -91,12 +118,14 @@ async function reconnect() {
 }
 
 describe.skipIf(process.platform !== 'win32' || !existsSync(csc))('WO-3124 stopped Apply, real bridge and timed SimUC100', () => {
+  // The rehearsal kit folder is shared with other test files; take turns (helper header).
+  beforeAll(async () => { releaseKit = await takeNativeRehearsalKit('WO-3124') }, 16 * 60_000)
   beforeAll(async () => {
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-      resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL/build.ps1')], { encoding: 'utf8', timeout: 120_000 })
+      resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL/build.ps1')], { encoding: 'utf8', timeout: 120_000 })
     // Test-only delayed board read, at the SAME established simulator output.
     // No product/stock-kit source is edited. Normally the API is unchanged.
-    const stock = readFileSync(resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL/SimUC100Api.cs'), 'utf8')
+    const stock = readFileSync(fixturePath(resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL/SimUC100Api.cs')), 'utf8')
     const anchor = 'public static int GetStatus(ref Stat SStat)'
     const at = stock.indexOf(anchor)
     expect(at).toBeGreaterThan(0)
@@ -111,11 +140,11 @@ describe.skipIf(process.platform !== 'win32' || !existsSync(csc))('WO-3124 stopp
 ` + stock.slice(brace + 1))
     execFileSync(csc, ['/nologo', '/unsafe', '/platform:x64', '/target:exe', '/main:LienCAM.Bridge', `/out:${exe}`,
       ...['Bridge.cs', 'Machine.cs', 'Json.cs', 'Vfd.cs'].map(name => resolve('pendant/uccnc-bridge', name)),
-      resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL/SimUC100.cs'), api,
+      resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL/SimUC100.cs'), api,
     ], { encoding: 'utf8', timeout: 120_000 })
     rmSync(stall, { force: true })
     rmSync(entered, { force: true })
-    const board = JSON.parse(readFileSync(resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL/sim-board.example.json'), 'utf8'))
+    const board = JSON.parse(readFileSync(fixturePath(resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL/sim-board.example.json')), 'utf8'))
     board.boxes = board.boxes.filter((b: { name: string }) => b.name === 'setter')
     writeFileSync(join(out, 'sim-board.json'), JSON.stringify(board))
     port = await new Promise<number>(done => {
@@ -126,18 +155,26 @@ describe.skipIf(process.platform !== 'win32' || !existsSync(csc))('WO-3124 stopp
       })
     })
     if ([8325, 8326].includes(port)) throw new Error('hardware ports forbidden')
-    child = spawn(exe, ['--board', '-19', '--port', String(port)], { cwd: out, windowsHide: true, stdio: 'ignore' })
-    await wait(800)
+    let startupOutput = ''
+    child = spawn(exe, ['--board', '-19', '--port', String(port)], { cwd: out, windowsHide: true, stdio: 'pipe' })
+    child.stdout!.on('data', chunk => { startupOutput += String(chunk) })
+    child.stderr!.on('data', chunk => { startupOutput += String(chunk) })
+    await until(() => startupOutput.includes(`listening on ws://127.0.0.1:${port}/`) || child!.exitCode !== null)
+    expect(child.exitCode, startupOutput).toBeNull()
     await connect()
     await idle()
   }, 150_000)
   afterAll(async () => {
-    writeFileSync(join(evidence, process.env.WO3124_WIRE ?? 'wire.json'), JSON.stringify(wire))
-    ws?.close()
-    if (child && child.exitCode === null) {
-      const ended = new Promise(done => child!.once('exit', done))
-      child.kill()
-      await ended
+    try {
+      writeFileSync(join(evidence, process.env.WO3124_WIRE ?? 'wire.json'), JSON.stringify(wire))
+      ws?.close()
+      if (child && child.exitCode === null) {
+        const ended = new Promise(done => child!.once('exit', done))
+        child.kill()
+        await ended
+      }
+    } finally {
+      releaseKit?.()
     }
   })
   it('fresh Apply reads settings back from the simulated board', async () => {
@@ -232,7 +269,11 @@ describe.skipIf(process.platform !== 'win32' || !existsSync(csc))('WO-3124 stopp
     const { chromium } = await import('playwright')
     await new Promise<void>(done => { ws.onclose = () => done(); ws.close() })
     await wait(300)
-    const server = await createViteServer({ server: { host: '127.0.0.1', port: 0, open: false } })
+    // Own optimizer cache (vite.config.mts cacheDir note): on the dev box the repo's
+    // .vite-cache is shared with the running dev server, and two servers re-optimising
+    // one cache reload each other's pages - here, mid-evaluate (dev box 11-20,
+    // "Execution context was destroyed").
+    const server = await createViteServer({ cacheDir: join(out, 'vite-cache'), server: { host: '127.0.0.1', port: 0, open: false } })
     let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
     try {
       await server.listen()
@@ -244,6 +285,7 @@ describe.skipIf(process.platform !== 'win32' || !existsSync(csc))('WO-3124 stopp
         socket.on('framereceived', event => wire.push({ route: 'production-session', direction: 'rx', frame: JSON.parse(String(event.payload)) }))
       })
       await page.goto(server.resolvedUrls!.local[0])
+      await settleProductionPage(page)
       const fixture = structuredClone(machine)
       fixture.spindleLinkDefinition.link.port = 'FAKE'
       const result = await page.evaluate(async ({ fixture, port }) => {
@@ -317,7 +359,8 @@ describe.skipIf(process.platform !== 'win32' || !existsSync(csc))('WO-3124 stopp
       expect(result.cancelled.ok).toBe(false)
       expect(result.cancelled.authorityRefusal).toMatch(/replaced|session/)
       expect(result.fresh.ok, JSON.stringify(result.fresh)).toBe(true)
-      expect(result.waitingLoad.ok).toBe(true)
+      // Owner 2026-11-10: queued Load is pending, never successful before it runs.
+      expect(result.waitingLoad).toMatchObject({ ok: false, pending: true })
       expect(result.mdiCancelled).toBe(true)
       expect(result.jobAfterMdi).not.toBe('wo3124-cancelled.nc')
       expect(result.pendingProbe).toBe(true)

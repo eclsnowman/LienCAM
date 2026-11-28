@@ -315,7 +315,7 @@ describe('WO-3031 entry reading', () => {
   })
 })
 
-describe('WO-3031 kernel entry is headless, deterministic and called by no app path', () => {
+describe('kernel entry remains deterministic as profile callers adopt it', () => {
   const pure = new Set(['src/types'])
   it('imports only its own kernel files and the pure type module (no engine, store, UI or package import)', () => {
     const offending = files(resolve('src/kernel/entry')).flatMap(path => imports(path)
@@ -331,6 +331,9 @@ describe('WO-3031 kernel entry is headless, deterministic and called by no app p
   })
 
   it('adds no operator text: no notice or warning string, and its only throws are today\'s', () => {
+    for (const path of files(resolve('src/kernel/entry'))) {
+      expect(readFileSync(path, 'utf8'), rel(path)).not.toMatch(/\bnotify\b|\bnotice\b|\bwarning\b|console\./)
+    }
     const throws = files(resolve('src/kernel/entry')).flatMap(path =>
       [...readFileSync(path, 'utf8').matchAll(/throw new Error\(\s*[`'"]([^`'"$]*)/g)].map(m => m[1]))
     const todays = [
@@ -340,13 +343,27 @@ describe('WO-3031 kernel entry is headless, deterministic and called by no app p
     for (const text of throws) expect(todays, text).toContain(text)
   })
 
-  it('no file under src outside the service and src/tests imports src/kernel/entry', () => {
+  it('only shared CAM profile orchestration calls the pure sampler through the manifest registry', () => {
     const callers = files(resolve('src'))
       .filter(path => !rel(path).startsWith('src/kernel/entry/') && !rel(path).startsWith('src/tests/'))
       .flatMap(path => imports(path)
         .filter(specifier => specifier.startsWith('.') && rel(resolve(dirname(path), specifier)).startsWith('src/kernel/entry'))
         .map(specifier => `${rel(path)} -> ${specifier}`))
-    expect(callers).toEqual([])
+    // The sampler uses #612's granted registry route. Clearance and operator
+    // reporting stay with the shared CAM orchestration, outside the kernel.
+    // Spec E2 / Owner 11-13 no-auto-plunge: the pure fallback ladder and zigzag geometry are read
+    // through ONE route, the shared CAM report module (kernel/notices/entryReport, value and type import).
+    expect(callers.sort()).toEqual([
+      'src/kernel/notices/entryReport.ts -> ../entry/fallback',
+      'src/kernel/notices/entryReport.ts -> ../entry/fallback',
+      'src/kernel/registry.ts -> ./entry/leads',
+    ])
+    const consumers = files(resolve('src/lib/cam')).filter(path =>
+      /\b(planProfilePass|proveProfileWorkholding)\b/.test(readFileSync(path, 'utf8')))
+    // Final profile links retain the same fixture proof after reach trimming.
+    expect(consumers.map(rel).sort()).toEqual(['src/lib/cam/chamfer2d.ts', 'src/lib/cam/contour2d.ts', 'src/lib/cam/profileEntry.ts', 'src/lib/cam/profileLinking.ts'])
+    for (const consumer of consumers) expect(imports(consumer)).toContain(
+      rel(consumer) === 'src/lib/cam/profileEntry.ts' ? './operationManifest' : './profileEntry')
     // Negative control: the same check sees a store import of the service.
     expect(imports(resolve('src/store/negative-control.ts'), "import { createEntryService } from '../kernel/entry'")
       .filter(specifier => rel(resolve(resolve('src/store'), specifier)).startsWith('src/kernel/entry'))).toEqual(['../kernel/entry'])

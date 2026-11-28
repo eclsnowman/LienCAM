@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// WO-2278: another project is named only in the Intended stock readout.
+// WO-2278: another project keeps its frozen stock and stale verdict.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
 const mem = new Map<string, string>()
@@ -22,6 +22,8 @@ const harness = vi.hoisted(() => ({
 // CNCViewport has private nominal members; use the established WebGL mock cast.
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -101,13 +103,12 @@ function loadPostedProgram(multi: boolean) {
   return { project, gcode, context }
 }
 
-const badge = () => screen.getByTestId('program-preview-intended-stock-badge').textContent
-const note = () => screen.getByTestId('program-preview-intended-stock-note').textContent
-const state = () => screen.getByTestId('program-preview-intended-stock').getAttribute('data-context-state')
-const openDetails = () => fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
+// Owner 2026-11-09 / ADR-0040 / #684: New UI has one intended-stock Show toggle.
+// The Classic facts/badge/popover is retired; assert the real preview scene instead.
+const lastBox = () => harness.instances.at(-1)!.setIntendedStock.mock.calls.at(-1)?.[0]
 
 // Real Control preview, real post and comparison; only the WebGL viewport is mocked.
-// The verdict must stay project-changed: this is a words-only distinction.
+// The verdict stays project-changed; the scene keeps the posted stock.
 describe.each([false, true])('WO-2278 Intended stock (multi-setup=%s)', (multi) => {
   beforeEach(() => {
     mem.clear()
@@ -119,21 +120,17 @@ describe.each([false, true])('WO-2278 Intended stock (multi-setup=%s)', (multi) 
     act(() => { useMachineControl.getState().setProgram('', '', [], null) })
   })
 
-  it('an unchanged post from another project says so, including when setup IDs coincide', async () => {
+  it('an unchanged post from another project tints stale, including when setup IDs coincide', async () => {
     const { project, gcode, context } = loadPostedProgram(multi)
     render(<ProgramPreview />)
-    expect(badge()).toBe('CURRENT')
+    expect(lastBox()?.stale).toBe(false)
     const other = { ...project, id: 'another-project', name: 'Open project' }
     const consoleError = vi.spyOn(console, 'error')
     const consoleWarn = vi.spyOn(console, 'warn')
     try {
       act(() => { useCamStore.setState({ project: other }) })
       await act(async () => {})
-      openDetails()
-      expect(badge()).toBe('other project')
-      expect(note()).toBe('This program was posted from another project. The block shows the stock AS POSTED in that project.')
-      expect(state()).toBe('project-changed')
-      expect(screen.getByTestId('program-preview-intended-stock-setup').textContent).toBe('Top')
+      expect(lastBox()?.stale).toBe(true)
       expect(compareProgramContext(context, other, gcode, GRBL_CONFIG)).toBe('project-changed')
       expect(compareProgramContextPerSetup(context, other, gcode, GRBL_CONFIG).map((v) => v.verdict))
         .toEqual(project.setups.map(() => 'project-changed'))
@@ -141,30 +138,26 @@ describe.each([false, true])('WO-2278 Intended stock (multi-setup=%s)', (multi) 
       expect(calls.at(-1)![0]).toMatchObject({ stale: true })
       expect(consoleError).not.toHaveBeenCalled()
       expect(consoleWarn).not.toHaveBeenCalled()
-      // A live project switch back clears the words-only distinction.
+      // A live project switch back clears the stale tint.
       act(() => { useCamStore.setState({ project }) })
-      expect(badge()).toBe('CURRENT')
-      expect(screen.queryByTestId('program-preview-intended-stock-note')).toBeNull()
+      expect(lastBox()?.stale).toBe(false)
     } finally {
       consoleError.mockRestore()
       consoleWarn.mockRestore()
     }
   })
 
-  it('an edit to the same project still says STALE and names the setup change', async () => {
+  it('an edit to the same project tints the frozen block stale', async () => {
     const { project } = loadPostedProgram(multi)
     act(() => {
       useCamStore.setState({ project: { ...project, setups: project.setups.map((s) => ({ ...s, notes: 'edited after post' })) } })
     })
     render(<ProgramPreview />)
     await act(async () => {})
-    openDetails()
-    expect(badge()).toBe('STALE')
-    expect(state()).toBe('project-changed')
-    expect(note()).toMatch(/^Setup changed since this program was posted/)
+    expect(lastBox()?.stale).toBe(true)
   })
 
-  it('changed executable text wins over another project and still says STALE', async () => {
+  it('changed executable text wins over another project and still tints stale', async () => {
     const { project, gcode, context } = loadPostedProgram(multi)
     const changed = gcode.replace('X30', 'X31')
     expect(changed).not.toBe(gcode)
@@ -176,10 +169,7 @@ describe.each([false, true])('WO-2278 Intended stock (multi-setup=%s)', (multi) 
     })
     render(<ProgramPreview />)
     await act(async () => {})
-    openDetails()
-    expect(badge()).toBe('STALE')
-    expect(state()).toBe('program-changed')
-    expect(note()).toMatch(/^Program text changed since it was posted/)
+    expect(lastBox()?.stale).toBe(true)
     expect(compareProgramContext(context, other, changed, GRBL_CONFIG)).toBe('program-changed')
     expect(compareProgramContextPerSetup(context, other, changed, GRBL_CONFIG).map((v) => v.verdict))
       .toEqual(project.setups.map(() => 'program-changed'))

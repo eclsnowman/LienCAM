@@ -992,3 +992,112 @@ export function conicSelectionSummary(
   }
   return entityIds.length > 0 ? { entityIds, rho, mixed } : null
 }
+
+// ---- Exact Bezier spans (WO-3268) ---------------------------------------------
+
+/** One exact piece of a sketch curve: a polynomial (no `weights`) or rational
+ *  Bezier of degree poles.length - 1, parameter t in [0, 1]. `index` is the
+ *  piece's place in the curve's own stored order. */
+export interface CurveBezierSpan {
+  index: number
+  poles: Vec2[]
+  weights?: number[]
+}
+
+/** Bezier poles of the degree-p polynomial that takes the values `q` at
+ *  t = 0, 1/p, ..., 1 (exact inverse of the Bernstein interpolation matrix;
+ *  p <= 3). A polynomial span is fixed by p+1 of its points, so this
+ *  reproduces it exactly, never fits it. */
+function bezierFromSamples(q: readonly Vec2[]): Vec2[] {
+  const comb = (cs: number[]): Vec2 => ({
+    x: cs.reduce((s, c, i) => s + c * q[i].x, 0),
+    y: cs.reduce((s, c, i) => s + c * q[i].y, 0),
+  })
+  if (q.length === 2) return [{ ...q[0] }, { ...q[1] }]
+  if (q.length === 3) return [{ ...q[0] }, comb([-0.5, 2, -0.5]), { ...q[2] }]
+  return [{ ...q[0] }, comb([-5 / 6, 3, -1.5, 1 / 3]), comb([1 / 3, -1.5, 3, -5 / 6]), { ...q[3] }]
+}
+
+/** segmentPoint with each coincident-point knot gap at exactly zero: the
+ *  curve the 1e-6 minimum gap in `nextKnot` stands in for. That minimum only
+ *  keeps the Barry-Goldman form from dividing by zero; at an open end (whose
+ *  point is duplicated for its one-sided tangent) it bends the first
+ *  ~1e-6 mm of the curve away from that tangent, a hook too small for any
+ *  drawing or tessellation to show but a real fold to a solid swept along the
+ *  exact curve. With the gap at zero the duplicated point drops out of its
+ *  own lerp (a lerp between one point and itself is that point). */
+function segmentPointClamped(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, u: number): Vec2 {
+  const gap = (a: Vec2, b: Vec2): number => Math.pow(Math.hypot(b.x - a.x, b.y - a.y), ALPHA)
+  const t0 = 0
+  const t1 = t0 + gap(p0, p1)
+  const t2 = t1 + gap(p1, p2)
+  const t3 = t2 + gap(p2, p3)
+  const t = t1 + (t2 - t1) * u
+  const lerp = (a: Vec2, b: Vec2, ta: number, tb: number): Vec2 => {
+    if (tb === ta) return { x: a.x, y: a.y }
+    const w = (t - ta) / (tb - ta)
+    return { x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w }
+  }
+  const A1 = lerp(p0, p1, t0, t1)
+  const A2 = lerp(p1, p2, t1, t2)
+  const A3 = lerp(p2, p3, t2, t3)
+  const B1 = lerp(A1, A2, t0, t2)
+  const B2 = lerp(A2, A3, t1, t3)
+  return lerp(B1, B2, t1, t2)
+}
+
+/**
+ * The OPEN sketch spline as the exact (rational) Bezier spans it is made of,
+ * in stored order, with every span's end poles the exact stored end points.
+ * Every form is piecewise polynomial or rational: 'fit' is one cubic per
+ * through-point gap (centripetal Catmull-Rom is cubic in its knot
+ * parameter; its duplicated end points taken at a zero knot gap, see
+ * segmentPointClamped), 'control' one degree-p span per knot span, 'bezier' its own
+ * segments, 'conic' one rational quadratic (weight 0 is its chord). Spans of
+ * zero length (repeated points) carry no curve and are left out. A closed
+ * spline returns [] (it is no open curve).
+ */
+export function splineBezierSpans(
+  points: readonly Vec2[], closed: boolean, form: SplineForm = 'fit',
+): CurveBezierSpan[] {
+  const n = points.length
+  if (closed || n < 2) return []
+  const pts = points.map((p) => ({ x: p.x, y: p.y }))
+  let spans: CurveBezierSpan[]
+  if (form === 'conic' && n >= 4) {
+    const { ctrl, w } = conicControl(pts)
+    spans = [w > 0 ? { index: 0, poles: ctrl, weights: [1, w, 1] } : { index: 0, poles: [ctrl[0], ctrl[2]] }]
+  } else if (form === 'bezier') {
+    spans = []
+    for (let start = 0, k = 0; start < n - 1; start += 3, k++) {
+      spans.push({ index: k, poles: pts.slice(start, Math.min(start + 3, n - 1) + 1) })
+    }
+  } else if (form === 'control') {
+    const b = controlBSpline(pts, false)
+    spans = []
+    for (let u = b.u0; u < b.u1; u++) {
+      const q: Vec2[] = []
+      for (let j = 0; j <= b.p; j++) q.push(evalNurbs(b.ctrl, b.p, b.knots, undefined, u + j / b.p))
+      spans.push({ index: u - b.u0, poles: bezierFromSamples(q) })
+    }
+    spans[0].poles[0] = { ...pts[0] }
+    spans[spans.length - 1].poles[spans[spans.length - 1].poles.length - 1] = { ...pts[n - 1] }
+  } else {
+    spans = []
+    for (let i = 0; i < n - 1; i++) {
+      const [p0, p1, p2, p3] = controlsFor(pts, false, i)
+      const q = [0, 1 / 3, 2 / 3, 1].map((u) => segmentPointClamped(p0, p1, p2, p3, u))
+      const poles = bezierFromSamples(q)
+      // The curve passes through every stored point exactly, and a clamped end
+      // (its point duplicated, a zero knot gap) leaves with a handle of exactly
+      // zero length: rounding in the sample inverse must not hand the kernel a
+      // 1e-15 handle pointing some other way.
+      poles[0] = { ...pts[i] }
+      poles[3] = { ...pts[i + 1] }
+      if (p0.x === p1.x && p0.y === p1.y) poles[1] = { ...pts[i] }
+      if (p2.x === p3.x && p2.y === p3.y) poles[2] = { ...pts[i + 1] }
+      spans.push({ index: i, poles })
+    }
+  }
+  return spans.filter((s) => s.poles.some((p) => Math.hypot(p.x - s.poles[0].x, p.y - s.poles[0].y) > 1e-12))
+}

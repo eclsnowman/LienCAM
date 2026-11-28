@@ -1,3 +1,4 @@
+import { standoffMm } from '../../kernel/linking/standoffs'
 // cam3d rough: the no-rapid-through-material rule, enforced on emitted moves.
 //
 // WO-096. Operator's rule, verbatim:
@@ -59,6 +60,7 @@
 // itself is strictly above a proven materialTopZ. Without that proof the operation
 // fails before any move can be accepted or rerouted.
 
+import { linkAdaptiveProgram, linkRuntime, type LinkMotionFacts, type FinishedPartMesh, type StockBox } from '../../lib/cam/operationManifest';
 import type { CutterSpec } from '../kernel/types';
 import type { IrMove } from '../ir/types';
 import { effectiveMoveRole, isStockCuttingRole } from '../../lib/cam/stockCuttingRoles';
@@ -66,7 +68,7 @@ import { workholdingClearTipZ, type SolidColumns } from '../../lib/cam/holderCle
 import { DEFAULT_CLEARANCE_ALLOWANCE_MM } from '../../lib/cam/holderClearanceGate';
 import { maxTraverseIntrusion, removeSweep, type LinearMove, type ZDexelField } from '../stock';
 import { forEachLinearSweep, replaySagittaFor } from './replayStock';
-import type { ToolTipPosition } from './replayStock';
+import type { PredecessorStockReplay, ToolTipPosition } from './replayStock';
 
 /**
  * Material may rise this far into the swept corridor before a traverse counts as
@@ -105,14 +107,44 @@ export const DESCENT_STANDOFF_MM = 0.05;
  * any clear corridor that has less than this under it. emit.ts and wallCleanup.ts
  * import it so what they author already meets it and nothing needs lifting.
  */
-export const LOW_TRAVEL_HEADROOM_MM = 1.0;
+export interface TraverseProofCheckpoint {
+  stock: import('../../kernel/linking/runtime').StockField;
+  links: import('../../kernel/linking/adaptiveLinker').AdaptiveLinkCheckpoint;
+}
+
+export const LOW_TRAVEL_HEADROOM_MM = standoffMm('standing_stock');
 
 const EPS = 1e-9;
 
 /** XY pitch the workholding columns are sampled at along a traverse corridor, mm. */
 const FIXTURE_SAMPLE_STEP_MM = 0.25;
 
+/** Does this move remove stock in the shared link proof's walk? (The walk's own rule, named for levelLinkProof.ts.) */
+export const linkProofMoveCuts = (m: IrMove): boolean =>
+  isStockCuttingRole(m.role==='link'&&m.motionRole?m.motionRole:effectiveMoveRole({type:m.t==='rapid'?'rapid':'feed',role:m.role}));
+
 export interface TraverseSafetyInput {
+  /** A speculative shared proof may leave the caller field unchanged; its private fine proof still replays every cut. */
+  replayCallerStock?: false;
+  /** Final published Adaptive proof. Planning guards retain their existing
+   * coarse stock; the shared planner sees a fine, predecessor-only replay. */
+  sharedLinking?: { adaptive3d?: boolean; motion: LinkMotionFacts; finishedPart?: FinishedPartMesh; stockBounds?: StockBox; retainedPart?: ZDexelField
+    /** Accepted predecessor cuts, replayed with their own cutters before this program. */
+    predecessorReplay?: PredecessorStockReplay
+    /** Resume the stock and cut history at the start of a non-cutting span. */
+    resume?: TraverseProofCheckpoint
+    onReplayCheckpoint?: (checkpoint: TraverseProofCheckpoint) => void
+    replayOnlyBefore?: number
+    /** S1: an exact keep-out the operation knows better than any sampled stock (a 2D region's
+     *  walls). Every candidate link route must pass it as well as the stock proof. */
+    acceptsRoute?: (from: { x: number; y: number; z: number }, route: readonly IrMove[]) => boolean
+    /** Minimize Z unchecked (owner 9A): links travel at or above Retract. Undefined when checked. */
+    minimumTravelZ?: number
+    /** G21: authored tangent returns (2D wall loopbacks) the linker keeps when proved clear. */
+    keepAuthored?: (route: readonly IrMove[]) => boolean }
+  /** Reporting provenance only; every purpose runs the identical proof. */
+  proofPurpose?: 'planning' | 'pricing';
+  onTick?: () => void;
   /** In-process stock, MUTATED in place by the replay (as replayMovesIntoStock did). */
   stock: ZDexelField;
   cutter: CutterSpec;
@@ -128,6 +160,8 @@ export interface TraverseSafetyInput {
   stockProven: boolean;
   /** Tool tip carried across level calls; null before the first move. */
   initialTip: ToolTipPosition | null;
+  /** Called as the path is walked (fraction 0..1): the caller's liveness pulse for a long proof. */
+  onProgress?: (fraction: number) => void;
   intrusionToleranceMm?: number;
   /** Air a low lateral traverse must keep over the field, mm (default LOW_TRAVEL_HEADROOM_MM). */
   lowTravelHeadroomMm?: number;
@@ -269,6 +303,7 @@ export function enforceTraverseSafety(
   input: TraverseSafetyInput,
 ): TraverseSafetyResult {
   const { stock, cutter, clearanceZ, materialTopZ, stockProven } = input;
+  const tick = input.onTick ?? (() => {});
   if (!Number.isFinite(clearanceZ)) {
     throw new Error(`enforceTraverseSafety: clearanceZ must be finite, got ${clearanceZ}.`);
   }
@@ -309,19 +344,133 @@ export function enforceTraverseSafety(
   const fixtureAllowance = Math.max(0, input.workholdingAllowanceMm ?? DEFAULT_CLEARANCE_ALLOWANCE_MM);
   const cutterRadius = cutter.diameter / 2;
   /** Lowest tip z that clears every jaw under an XY corridor; -Infinity if none. */
-  const fixtureFloorAlong = (x0: number, y0: number, x1: number, y1: number): number => {
+  const fixtureFloorAlong = (x0: number, y0: number, x1: number, y1: number, margin = 0): number => {
     if (fixtures.length === 0) return Number.NEGATIVE_INFINITY;
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / FIXTURE_SAMPLE_STEP_MM));
     let need = Number.NEGATIVE_INFINITY;
     for (let step = 0; step <= steps; step++) {
       const t = step / steps;
       const clear = workholdingClearTipZ(
-        fixtures, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, cutterRadius, fixtureAllowance);
+        fixtures, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, cutterRadius + margin, fixtureAllowance);
       if (clear > need) need = clear;
     }
     return need;
   };
 
+  if(input.sharedLinking) {
+    // Preserve sparse/local control fields and retained-stock inputs. Whole-box
+    // production callers supply a fine field at this boundary.
+    const runtime=linkRuntime();
+    const bottomZ=stock.bottom[0];
+    const untouchedBox=stock.originalBoxTopZ!==undefined&&stock.top.every(z=>z===Math.fround(stock.originalBoxTopZ!));
+    const bounds={minX:stock.originX,minY:stock.originY,minZ:bottomZ,maxX:stock.originX+stock.nx*stock.cell,maxY:stock.originY+stock.ny*stock.cell,maxZ:materialTopZ};
+    const predecessor=input.sharedLinking.predecessorReplay;
+    const proof=input.sharedLinking.resume ? runtime.forkStock!(input.sharedLinking.resume.stock,!input.sharedLinking.replayOnlyBefore) : runtime.stock({...(predecessor?{stockBounds:predecessor.bounds}:!untouchedBox?{remaining:{bounds:{minX:stock.originX,minY:stock.originY,minZ:bottomZ,
+      maxX:stock.originX+stock.nx*stock.cell,maxY:stock.originY+stock.ny*stock.cell,maxZ:materialTopZ},
+      nx:stock.nx,ny:stock.ny,resolutionMm:stock.cell,topZ:stock.top,bottomZ}}:{stockBounds:input.sharedLinking.stockBounds??bounds}),
+      proofResolutionMm:.05,finishedPart:input.sharedLinking.finishedPart})!;
+    // A coarse retained grid cannot certify a thin remainder between its
+    // centres. Rebuild publication stock from the actual accepted programs,
+    // with each predecessor's cutter and conservative arc removal.
+    if (predecessor && !input.sharedLinking.resume) for (const path of predecessor.paths) {
+      let previous: ToolTipPosition | undefined;
+      for (const move of path.moves) {
+        tick();
+        if (previous && linkProofMoveCuts(move)) {
+          const replayCutter = move.t === 'arc' ? { ...path.cutter, diameter: Math.max(.001, path.cutter.diameter - .001) } : path.cutter;
+          forEachLinearSweep(previous, move, .0005, sweep => runtime.remove(proof, sweep, replayCutter));
+          if (move.t === 'arc') runtime.remove(proof, { x0: move.x, y0: move.y, z0: move.z, x1: move.x, y1: move.y, z1: move.z }, path.cutter);
+        }
+        previous = move;
+      }
+    }
+    const fullBounds=input.sharedLinking.stockBounds;
+    const partial=!untouchedBox&&fullBounds&&(fullBounds.minX<bounds.minX||fullBounds.minY<bounds.minY||fullBounds.maxX>bounds.maxX||fullBounds.maxY>bounds.maxY);
+    let replayedOut=input.sharedLinking.resume?.links.context.length??0;
+    const rewritten=linkAdaptiveProgram(moves,{adaptive3d:input.sharedLinking.adaptive3d,stock:proof,cutter,clearanceZ:Math.max(clearanceZ,...fixtures.map(f=>{
+        let top=-Infinity;for(let k=1;k<f.spanZ.length;k+=2)top=Math.max(top,f.spanZ[k]);
+        return top+fixtureAllowance+.001;
+      })),materialTopZ,stockProven,keepAuthored:input.sharedLinking.keepAuthored,proofBounds:partial?bounds:undefined,materialBounds:partial?fullBounds:undefined,
+      acceptsCandidate:fixtures.length||input.sharedLinking.retainedPart||input.sharedLinking.acceptsRoute?(from,route)=>{
+        if(input.sharedLinking!.acceptsRoute&&!input.sharedLinking!.acceptsRoute(from,route))return false;
+        // A routed stay-down is a cut (role 'stepover') that starts and ends where cuts stand. Where those cuts already
+        // touch the retained part (mesh against exact, a few microns), the route may touch it as deeply, never deeper:
+        // otherwise every route from such a pass end is refused at its first point. Practical resolution 0.01 mm.
+        const retained=input.sharedLinking!.retainedPart
+        const standing=(p:{x:number;y:number;z:number})=>retained?Math.max(0,maxTraverseIntrusion(retained,{x0:p.x,y0:p.y,z0:p.z,x1:p.x,y1:p.y,z1:p.z},cutter).intrusionMm):0
+        const routed=route.length>0&&route.every(m=>m.role==='stepover')
+        const partLimit=routed?Math.max(TRAVERSE_INTRUSION_TOLERANCE_MM,Math.min(.01,Math.max(standing(from),standing(route.at(-1)!))+1e-6)):TRAVERSE_INTRUSION_TOLERANCE_MM
+        // Ring-end exit (P1-A3D X part): a wall ring's last pose stands against the retained part, so the part's wall
+        // columns sit inside the cutter's footprint and every leg from that pose reads the wall's height as intrusion
+        // at its first point. A leg that steps straight off the wall is proved from one part cell along it (where the
+        // cutter has left the contact it already had); a leg along or into the wall still meets the part and is
+        // refused. The same holds for a last leg onto a pose against the wall.
+        const touches=(p:{x:number;y:number;z:number})=>retained!==undefined&&standing(p)>partLimit
+        const stepCell=(retained?.cell??0)+1e-3
+        const inset=(p:{x:number;y:number;z:number},q:{x:number;y:number;z:number})=>{
+          const d=Math.hypot(q.x-p.x,q.y-p.y,q.z-p.z),t=d>stepCell?stepCell/d:1
+          return {x:p.x+(q.x-p.x)*t,y:p.y+(q.y-p.y)*t,z:p.z+(q.z-p.z)*t}
+        }
+        let a=from;
+        for(const [k,b] of route.entries()) {
+          tick();
+          // Prove the actual arc bulge against retained parts and jaws, not
+          // just its endpoint chord. The widened chord encloses the sagitta.
+          let safe=true
+          const margin=b.t==='arc' ? .0001 : 0
+          const departs=k===0&&b.t!=='arc'&&touches(a),arrives=k===route.length-1&&b.t!=='arc'&&touches(b)
+          const partFrom=departs?inset(a,b):a,partTo=arrives?inset(b,partFrom):b
+          // A leg shorter than a cell never ends deeper in the part than it started.
+          if(retained&&(departs||arrives)&&((partFrom.x!==partTo.x||partFrom.y!==partTo.y)
+            ?maxTraverseIntrusion(retained,{x0:partFrom.x,y0:partFrom.y,z0:partFrom.z,x1:partTo.x,y1:partTo.y,z1:partTo.z},cutter).intrusionMm>partLimit
+            :standing(b)>standing(a)+1e-6))safe=false
+          forEachLinearSweep(a,b,.0001,sweep=>{
+            if(input.sharedLinking!.retainedPart&&!departs&&!arrives&&(sweep.x0!==sweep.x1||sweep.y0!==sweep.y1)&&
+              maxTraverseIntrusion(input.sharedLinking!.retainedPart,sweep,widenedCutter(cutter,margin)).intrusionMm>partLimit)safe=false
+            if(!(sweep.x0===sweep.x1&&sweep.y0===sweep.y1&&sweep.z1>=sweep.z0)&&
+              Math.min(sweep.z0,sweep.z1)<fixtureFloorAlong(sweep.x0,sweep.y0,sweep.x1,sweep.y1,margin))safe=false
+          })
+          if(!safe)return false;
+          a=b;
+        }
+        return true;
+      }:undefined,
+      routedStayDown:input.proofPurpose===undefined,
+      machine:{...input.sharedLinking.motion,floorHopMm:Math.max(input.sharedLinking.motion.floorHopMm??standoffMm('cleared_floor'),input.lowTravelHeadroomMm??0)},initialTip:tip,onProgress:input.onProgress,arcSagittaMm:.0005,minimumTravelZ:input.sharedLinking.minimumTravelZ,
+      isCutting:m=>isStockCuttingRole(m.role==='link'&&(m as IrMove).motionRole?(m as IrMove).motionRole!:effectiveMoveRole({type:m.t==='rapid'?'rapid':'feed',role:m.role})),
+      sweeps:(a,m,visit)=>{tick();forEachLinearSweep(a,m,.0005,visit)},
+      replayOnlyBefore:input.sharedLinking.replayOnlyBefore,onReplayed:length=>{replayedOut=length},
+      resume:input.sharedLinking.resume?.links,
+      onReplayCheckpoint:input.sharedLinking.onReplayCheckpoint ? links=>input.sharedLinking!.onReplayCheckpoint!({stock:proof,links}) : undefined,
+      onRoute:(from,original,chosen)=>{
+        let a=from,lowest=Infinity;
+        for(const b of chosen) {
+          if(a.x!==b.x||a.y!==b.y) {
+            report.checked++;
+            if(b.t==='rapid'&&Math.min(a.z,b.z)<clearanceZ)lowest=Math.min(lowest,-runtime.intrusion(proof,
+              {x0:a.x,y0:a.y,z0:a.z,x1:b.x,y1:b.y,z1:b.z},cutter).intrusionMm);
+          }
+          a=b;
+        }
+        report.minLowTravelGapMm=Math.min(report.minLowTravelGapMm,lowest);
+        if(chosen.length!==original.length||chosen.some((m,i)=>{
+          const b=original[i];return !b||m.x!==b.x||m.y!==b.y||m.z!==b.z||m.t!==b.t||m.role!==b.role;
+        })) {
+          if(input.lowTravelHeadroomMm!==undefined)report.liftedForHeadroom++;
+          else {report.rerouted++;if(stockProven)report.reroutedHitMaterial++;else report.reroutedUnprovable++;}
+        }
+      },
+    });
+    // Only emitted cutting entries advance the caller's stock as well.
+    let p=tip;
+    for(const m of input.sharedLinking.resume ? rewritten.slice(input.sharedLinking.resume.links.context.length) : rewritten) {
+      tick();
+      if(input.replayCallerStock!==false&&p&&isStockCuttingRole(m.role==='link'&&(m as IrMove).motionRole?(m as IrMove).motionRole!:effectiveMoveRole({type:m.t==='rapid'?'rapid':'feed',role:m.role})))
+        forEachLinearSweep(p,m,.0005,sweep=>removeSweep(stock,sweep,cutter,'analytic'));
+      p=m;
+    }
+    return {moves:replayedOut>0?rewritten.slice(replayedOut):rewritten,lastTip:p,report};
+  }
   // A kept low traverse must have at least this much air under it; the
   // intrusion tolerance is granted on the same side it is granted to a hit, so a
   // move authored at exactly material + headroom is kept, float noise and all.
@@ -405,7 +554,10 @@ export function enforceTraverseSafety(
     removeSweep(stock, { x0: x, y0: y, z0: feedFromZ, x1: x, y1: y, z1: targetZ }, cutter);
   };
 
+  let walked = 0;
   for (const move of moves) {
+    tick();
+    if (input.onProgress && (++walked & 0x3fff) === 0) input.onProgress(walked / moves.length);
     const hasOrigin = tip !== null && Number.isFinite(tip.x) && Number.isFinite(tip.y);
     const lateral = hasOrigin && (tip!.x !== move.x || tip!.y !== move.y);
     const descending = hasOrigin && Number.isFinite(tip!.z) && move.z < tip!.z - EPS;

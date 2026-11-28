@@ -2,6 +2,10 @@
 import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// M5 (New UI is the default): this shared Control behaviour now runs on the New UI, at a desktop
+// window. jsdom's 1024x768 is the New UI's compact Control size, which folds the Machine card.
+Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true })
+Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true })
 
 const memory = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -62,7 +66,7 @@ describe.sequential('WO-2394 browser demo console notice', () => {
     expect(text.closest('[role="dialog"], [role="alert"], .modal-container, .modal-backdrop')).toBeNull()
     expect(screen.getAllByText(NOTICE)).toHaveLength(1)
 
-    fireEvent.click(screen.getByRole('button', { name: /^Machine$/ }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Control workspace views' })).getByRole('button', { name: /^Machine$/ }))
     fireEvent.click(screen.getByRole('button', { name: /^Main$/ }))
     view.rerender(<StrictMode><ControlPage /></StrictMode>)
     expect(noticeLines()).toHaveLength(1)

@@ -1,3 +1,4 @@
+import { machineActionOverride } from './machineActions'
 import { controlMachine, useCamStore } from '../../store'
 import { parkCarrierMachine, useMachineActions } from '../../store/machineActionsStore'
 import { useMachineControl } from '../../store/machineControlStore'
@@ -39,8 +40,8 @@ import {
   calculateBossCenter,
   calculateEdge,
 } from './probeRoutines'
-import { resolveProbeConfig } from './toolTable'
-import { activeToolFromLibrary, faceAngleFromTouches, probingSessionValues } from './probingSession'
+import { machineProbeOverride, resolveProbeConfig } from './toolTable'
+import { activeToolFromLibrary, faceAngleFromTouches, probeScreenConfig, probingSessionValues } from './probingSession'
 import { probeCalibratedRadius } from '../tool/probeTool'
 import type {
   PendantCommand,
@@ -129,30 +130,36 @@ function setDirectOverride(channel: 'feed' | 'rapid' | 'spindle', value: number)
 }
 
 function runSpindle(direction: 'cw' | 'ccw' | 'off'): PendantCommandOutcome {
+  return runBuiltinAction(direction === 'cw' ? 'spindleCw' : direction === 'ccw' ? 'spindleCcw' : 'spindleOff')
+}
+
+/** One built-in action (spindle, coolant) as the Spindle and Coolant buttons send it: the
+ *  machine's own override lines, else its controller's default; a stop never waits on the
+ *  controller being declared. The phone pendant and the gamepad's action buttons (P2-13) use it. */
+export function runBuiltinAction(action: BuiltinActionId): PendantCommandOutcome {
   const connection = requireConnected()
   if (connection) return connection
   const machine = controlMachine(useCamStore.getState())
   const machineId = machine?.id ?? 'default'
-  const action: BuiltinActionId = direction === 'cw' ? 'spindleCw' : direction === 'ccw' ? 'spindleCcw' : 'spindleOff'
   const config = useMachineActions.getState().configFor(machineId)
-  const override = config.overrides[action]
+  const override = machineActionOverride(machine, config)?.[action]
   const controllerResolution = resolveDeclaredController(machine)
   let rawLines: string[]
   if (override && override.length > 0) {
     rawLines = override
   } else {
     if (!controllerResolution.ok) {
-      if (direction === 'off') {
-        // A declaration gate never blocks a stop. M5 is controller-neutral
+      if (action === 'spindleOff' || action === 'coolantOff') {
+        // A declaration gate never blocks a stop. M5 / M9 are controller-neutral
         // across the supported set, so this attempts the text route without
         // selecting a default controller.
-        rawLines = CONTROLLER_NEUTRAL_STOP_LINES.spindleOff
+        rawLines = CONTROLLER_NEUTRAL_STOP_LINES[action]
       } else {
         useMachineControl.getState().pushConsole('tx', controllerResolution.reason, 'error')
         return fail(controllerResolution.reason)
       }
     } else {
-      rawLines = resolveBuiltinLines(config, controllerResolution.controller, action)
+      rawLines = resolveBuiltinLines(config, controllerResolution.controller, action, machine)
     }
   }
   const lines = substituteActionLines(
@@ -283,7 +290,10 @@ async function runProbe(
   if (!state.mpos) return fail('Wait for a live machine position before probing.')
   if (command.routineId === 'zSurface') {
     if (!command.params.pathClearConfirmed) return fail('Confirm that the probe and positioning path are clear before running.')
-    const base = resolveProbeConfig(machine.probing, useMachineToolTable.getState().probeConfigFor(machine.id))
+    // rc1 (S13): the one record's stated overrides. `probeConfigFor` was a COMPLETE config of
+    // factory defaults, which hid the machine's own probing settings (a saved overtravel 8 ran as 5).
+    // G18: the probe screen's own search values over them (the phone shares the screen's session).
+    const base = probeScreenConfig(machine.id, resolveProbeConfig(machine.probing, machineProbeOverride(machine)))
     const searchTravel = command.params.searchTravel
     if (!Number.isFinite(searchTravel) || searchTravel <= base.retract) {
       return fail(`Probe search travel must be greater than the ${base.retract} mm retract.`)
@@ -325,7 +335,9 @@ async function runProbe(
   // WO-2809: screen session values are shared, including boss work Z0 and
   // separate rectangular sizes. -1 on the existing numeric wire fields means
   // the phone input is blank (inherit); an explicit phone input wins this run.
-  const probeCfg = resolveProbeConfig(machine.probing, useMachineToolTable.getState().byMachine[machine.id]?.probe)
+  // G18: the probe screen's search values (Maximum search, Clearance, Search overtravel) over the
+  // machine's defaults, as the Probing screen runs them.
+  const probeCfg = probeScreenConfig(machine.id, resolveProbeConfig(machine.probing, machineProbeOverride(machine)))
   const kind = command.routineId === 'corner' ? 'insideCorner' : command.routineId
   const values = probingSessionValues(machine.id)
   const value = <T,>(key: string, fallback: T): T => key in values ? values[key] as T : fallback

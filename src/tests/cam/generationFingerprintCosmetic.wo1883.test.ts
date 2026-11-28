@@ -116,8 +116,6 @@ function makeOperation(id: string, type: Operation['type'], geometryId: string):
       rampLength: 5,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'direct',
     },
     params: { geometryId },
     toolpathMoves: MOVES,

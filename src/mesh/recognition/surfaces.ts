@@ -449,10 +449,11 @@ function coneResidual(point: Vec3, surface: ConeSurface): number {
  * The residual above is CONVEX over a facet (a norm minus an affine function),
  * so its maximum is at a vertex - but its minimum is in the interior, which is
  * exactly where a flat chord sits deepest inside the cone. Barycentric
- * coordinates map the facet affinely onto a convex domain, so the residual is
- * jointly convex there and a nested ternary search (the inner partial minimum
- * of a jointly convex function is itself convex) reaches the true minimum.
- * 40 iterations each side leave <1e-7 of the facet's own size.
+ * coordinates map the facet affinely onto a convex domain. Away from the axis,
+ * an interior stationary point has a radial direction with unit gradient;
+ * following that ray to the boundary keeps the residual constant. Thus the
+ * minimum is on an edge or at the axis itself. Inspect those directly instead
+ * of a nested 40 x 40 search for every facet on every model redraw (P2-40).
  */
 export function inspectCone(
   w: WeldedMesh,
@@ -465,13 +466,8 @@ export function inspectCone(
   let maxDeviationMm = 0;
   for (const f of facets) {
     const points = facetPoints(w, f);
-    const at = (l1: number, l2: number): Vec3 => [
-      points[0][0] + l1 * (points[1][0] - points[0][0]) + l2 * (points[2][0] - points[0][0]),
-      points[0][1] + l1 * (points[1][1] - points[0][1]) + l2 * (points[2][1] - points[0][1]),
-      points[0][2] + l1 * (points[1][2] - points[0][2]) + l2 * (points[2][2] - points[0][2]),
-    ];
     const upper = Math.max(...points.map((p) => coneResidual(p, surface)));
-    const lower = minimiseOverTriangle((l1, l2) => coneResidual(at(l1, l2), surface));
+    const lower = minimumConeResidual(points, surface);
     const deviation = Math.max(Math.abs(upper), Math.abs(lower));
     if (deviation > maxDeviationMm) maxDeviationMm = deviation;
     if (deviation > toleranceMm) outOfTolerance.push(f);
@@ -489,25 +485,42 @@ export function inspectCone(
   };
 }
 
-function minimiseOverTriangle(f: (l1: number, l2: number) => number): number {
-  const inner = (l1: number): number => {
-    let lo = 0;
-    let hi = 1 - l1;
-    for (let i = 0; i < 40; i++) {
-      const a = lo + (hi - lo) / 3;
-      const b = hi - (hi - lo) / 3;
-      if (f(l1, a) <= f(l1, b)) hi = b;
-      else lo = a;
-    }
-    return f(l1, (lo + hi) / 2);
-  };
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 40; i++) {
-    const a = lo + (hi - lo) / 3;
-    const b = hi - (hi - lo) / 3;
-    if (inner(a) <= inner(b)) hi = b;
-    else lo = a;
+function minimumConeResidual(points: readonly Vec3[], surface: ConeSurface): number {
+  const { u, v } = axisFrame(surface.axis);
+  const flat = points.map((p) => {
+    const d = sub(p, surface.origin);
+    return [dot(d, u), dot(d, v), dot(d, surface.axis)];
+  });
+  const residual = (x: number, y: number, z: number): number =>
+    (Math.hypot(x, y) - surface.radiusMm - surface.radialSlope * (z - surface.referenceStationMm)) /
+      Math.hypot(1, surface.radialSlope);
+  let minimum = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const a = flat[i], b = flat[(i + 1) % 3];
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const dd = dx * dx + dy * dy;
+    const pd = a[0] * dx + a[1] * dy;
+    const h = surface.radialSlope * dz;
+    // Derivative: (p.d + t*d.d) / |p+t*d| = slope*dz.
+    // A collinear edge can attain its minimum at the axis cusp instead.
+    const cross2 = a[0] * dy - a[1] * dx;
+    const denominator = dd - h * h;
+    const t = dd > 0 && denominator > 0
+      ? Math.max(0, Math.min(1, (h * Math.abs(cross2) / Math.sqrt(denominator) - pd) / dd))
+      : 0;
+    minimum = Math.min(minimum, residual(a[0], a[1], a[2]), residual(b[0], b[1], b[2]),
+      residual(a[0] + t * dx, a[1] + t * dy, a[2] + t * dz));
   }
-  return inner((lo + hi) / 2);
+  const [a, b, c] = flat;
+  const bx = b[0] - a[0], by = b[1] - a[1];
+  const cx = c[0] - a[0], cy = c[1] - a[1];
+  const det = bx * cy - by * cx;
+  if (det !== 0) {
+    const s = (a[1] * cx - a[0] * cy) / det;
+    const t = (a[0] * by - a[1] * bx) / det;
+    if (s >= 0 && t >= 0 && s + t <= 1) {
+      minimum = Math.min(minimum, residual(0, 0, a[2] + s * (b[2] - a[2]) + t * (c[2] - a[2])));
+    }
+  }
+  return minimum;
 }

@@ -19,7 +19,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { TOOL_TYPE_META, TOOL_TYPE_ORDER } = await import('../../lib/tool/toolMeta')
 const { loadCategoryTopics } = await import('../../help/registry')
@@ -42,26 +42,18 @@ async function topic(id: string): Promise<HelpTopic> {
   return found
 }
 
-function rowOf(label: string): HTMLElement {
-  const match = Array.from(document.querySelectorAll<HTMLElement>('.tool-form-section .mform-row'))
-    .find((el) => el.querySelector('.mform-label')?.textContent?.trim() === label)
-  if (!match) throw new Error(`Missing Tool Library row: ${label}`)
-  return match
-}
-
 /** What the Cutter tab shows for a new Probe, read from the production editor. */
 function probeCutterTab(): { labels: string[]; options: string[]; notes: string[] } {
   render(createElement(ToolLibraryModal))
   act(() => { useCamStore.getState().openModal('tool-library') })
-  act(() => { fireEvent.click(screen.getByRole('button', { name: 'New' })) })
-  act(() => { fireEvent.click(screen.getByRole('button', { name: 'General' })) })
-  act(() => { fireEvent.change(rowOf('Type').querySelector('select')!, { target: { value: 'probe' } }) })
-  act(() => { fireEvent.click(screen.getByRole('button', { name: 'Cutter' })) })
-  const rows = Array.from(document.querySelectorAll<HTMLElement>('.tool-form-section .mform-row'))
+  act(() => { fireEvent.click(screen.getByTestId('tl-new-tool')) })
+  act(() => { fireEvent.change(screen.getByTestId('tl-f-type').querySelector('select')!, { target: { value: 'probe' } }) })
+  fireEvent.click(screen.getByTestId('tl-section-cutter-more').querySelector('button')!)
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="tl-section-cutter"] .kit-proprow'))
   return {
-    labels: rows.map((r) => r.querySelector('.mform-label')?.textContent?.trim() ?? '').filter(Boolean),
+    labels: rows.map((r) => r.querySelector('.kit-proprow-label')?.textContent?.trim() ?? '').filter(Boolean),
     options: rows.flatMap((r) => Array.from(r.querySelectorAll('option')).map((o) => o.textContent?.trim() ?? '')),
-    notes: Array.from(document.querySelectorAll<HTMLElement>('.tool-form-section .tool-post-tip'))
+    notes: Array.from(document.querySelectorAll<HTMLElement>('[data-testid="tl-section-cutter"] .tl-hint'))
       .map((n) => n.textContent?.trim() ?? ''),
   }
 }

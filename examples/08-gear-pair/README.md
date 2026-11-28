@@ -22,17 +22,12 @@ Teaches: involute gear sketches, pitch-circle centre distance, explicit
 operation boundaries, bore milling, keyway pockets, shared-sheet tape and glue.
 Wiki page: Sketching.
 
-Rebuild through the production app controls:
+Refresh the toolpaths through the regen tool:
 
 ```powershell
-npm run build
-node tools/examples/build-gear-pair.mjs --from-project
+node tools/examples/regenerate-all.mjs --part examples/08-gear-pair/gear-pair.camproject
 ```
 
-This command reopens the shipped job, sets the outline breakthrough through
-production controls, runs Generate all, saves and reopens, and captures both
-Cut Stock end states. Omit --from-project to rebuild the stock assignments,
-setups and operations from the original app-made sketches.camproject.
 Cut Stock simulates one setup at a time; the two end pictures are labelled.
 
 Licence: Apache-2.0. Original project geometry made for the release.

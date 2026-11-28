@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Ported from FreeCAD's Adaptive2d (src/Mod/CAM/libarea/Adaptive.cpp and Path Adaptive Python), Copyright (c) 2018 Kresimir Tusek.
-// This file remains under LGPL-2.1-or-later; the LienCAM project as a whole is distributed under GPL-3.0-or-later (see /LICENSE).
+// This file remains under LGPL-2.1-or-later; the rest of LienCAM is Apache-2.0 (see /NOTICE).
 // Tool geometry and the optimal-load model for the adaptive-clearing engine.
 //
 // This is the heart of "constant cutting load": the tool is a disk POLYGON, and the
@@ -20,6 +20,7 @@ import {
   diskPath, capsulePath, difference, totalArea,
   intersectionHeld, emptyHeld, differenceHeld, differenceTranslatedHeld, intersectionWithHeld,
 } from './clipperEngine'
+import { uncutBounds } from '../../geometry/clipper/clearedIndex'
 
 /** WO-1226. The cutting-SIDE split of one step's cut: how much of the material this step
  *  removes lies to the LEFT of the direction of travel, and how much to the RIGHT.
@@ -91,7 +92,42 @@ export interface ToolGeometry {
    *  material HERE that a pass could actually work on? Separate entry point on purpose --
    *  `diskBite` and `cutArea` keep their exact behaviour for every other caller. */
   diskBiteIn(c: Pt, cleared: Loops, region: Loops): number
+  /** WO-3339: `diskBiteIn` as an interval [lo, hi] that holds its value, from the cleared-area
+   *  index; `exact()` is diskBiteIn's own number (measured on first ask, against the box the
+   *  call would have clipped). Compare with biteAbove / biteBelow / biteRising, which ask for
+   *  the exact number only when the threshold falls inside the interval. */
+  diskBiteInProbe(c: Pt, cleared: Loops, region: Loops): BiteProbe
   cacheStats(): { hits: number; misses: number; boundClips: number }
+  /** Free the wasm-held clip sets now. Safe at any time: a later query clips afresh. */
+  release(): void
+}
+
+/** WO-3339: a disk bite known to lie in [lo, hi]; `exact()` is the number itself. */
+export interface BiteProbe {
+  readonly lo: number
+  readonly hi: number
+  exact(): number
+}
+/** A bite whose exact value is already known. */
+export const exactBite = (v: number): BiteProbe => ({ lo: v, hi: v, exact: () => v })
+
+/** `probe.exact() > t`, asking for the exact number only if `t` is inside [lo, hi]. */
+export function biteAbove(p: BiteProbe, t: number): boolean {
+  if (p.lo > t) return true
+  if (p.hi <= t) return false
+  return p.exact() > t
+}
+/** `probe.exact() < t`, likewise. */
+export function biteBelow(p: BiteProbe, t: number): boolean {
+  if (p.hi < t) return true
+  if (p.lo >= t) return false
+  return p.exact() < t
+}
+/** `bite.exact() >= prev.exact() - slack`, likewise. */
+export function biteRising(bite: BiteProbe, prev: BiteProbe, slack: number): boolean {
+  if (bite.lo >= prev.hi - slack) return true
+  if (bite.hi < prev.lo - slack) return false
+  return bite.exact() >= prev.exact() - slack
 }
 
 const dist2 = (a: Pt, b: Pt) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
@@ -143,13 +179,18 @@ function halfPlaneAbsArea(loop: readonly Pt[], ox: number, oy: number, nx: numbe
   return Math.abs(acc) / 2
 }
 
-/** WO-2930: the wasm-held sets of one ToolGeometry. Callers never dispose a geometry, so the
- *  sets still held when it becomes unreachable are freed then; every earlier set was freed
- *  the moment it was replaced. Emscripten memory never shrinks, so nothing may leak. */
+/** WO-2930: the wasm-held sets of one ToolGeometry. Every set is freed the moment it is
+ *  replaced; the last ones by `release()` (processFeature, when the feature is done).
+ *  Emscripten memory never shrinks, so nothing may leak.
+ *  D21: freeing a set also forgets it, so a query after a free clips afresh (the same set)
+ *  instead of reading a freed one. The collection backstop below, for a geometry nobody
+ *  released, frees the same way: when it runs can never change a result. */
 interface HeldSets { bound: HeldLoops | null; region: HeldLoops | null; empty: HeldLoops | null }
-const freeHeldWithGeometry = new FinalizationRegistry<HeldSets>(sets => {
+function freeHeldSets(sets: HeldSets): void {
   sets.bound?.dispose(); sets.region?.dispose(); sets.empty?.dispose()
-})
+  sets.bound = null; sets.region = null; sets.empty = null
+}
+const freeHeldWithGeometry = new FinalizationRegistry<HeldSets>(freeHeldSets)
 
 /**
  * Build a ToolGeometry for a given tool radius and step-over fraction (0..1).
@@ -159,7 +200,10 @@ const freeHeldWithGeometry = new FinalizationRegistry<HeldSets>(sets => {
  * crescent depends only on the displacement vector (to - from), which repeats
  * constantly along a pass, so we compute it once at the origin and translate.
  */
-export function createToolGeometry(radius: number, stepOver: number, arcTol = 0.02): ToolGeometry {
+/** Pack v4 M4: when given, step load is counted on the bitmap twin of `cleared` instead of clipped. */
+export interface BitmapLoad { of(cleared: Loops): { cutArea(from: Pt, to: Pt, r: number): CutAreaResult }; stats: { probes: number } }
+
+export function createToolGeometry(radius: number, stepOver: number, arcTol = 0.02, bitmapLoad?: BitmapLoad): ToolGeometry {
   const origin: Pt = { x: 0, y: 0 }
 
   // referenceCutArea: disk minus disk shifted by radius/2 = crescent swept over r/2 at
@@ -212,6 +256,14 @@ export function createToolGeometry(radius: number, stepOver: number, arcTol = 0.
   let boundRef: Loops | null = null
   let boundCx = 0, boundCy = 0
   let boundClips = 0
+  // WO-3339: the box is chosen exactly as before (same reuse window, same centres), but
+  // clipped only when a Clipper query needs it. A walker probe answered by the cleared-area
+  // index moves the box without clipping; the next cutArea clips once at the box the old code
+  // would have held, so it measures against the identical set. `heldRef/heldCx/heldCy` name
+  // the box held.bound actually holds.
+  let boundChosen = false
+  let heldRef: Loops | null = null
+  let heldCx = 0, heldCy = 0
   // The wasm-held sets: the cleared box, the region box, and the empty set a query against
   // an empty `cleared` / `region` clips with (as `difference(x, [])` did before).
   const held: HeldSets = { bound: null, region: null, empty: null }
@@ -225,18 +277,35 @@ export function createToolGeometry(radius: number, stepOver: number, arcTol = 0.
     ]]
   }
 
-  function clearedNear(cleared: Loops, c: Pt): HeldLoops {
-    if (cleared.length === 0) return emptySet()
-    if (boundRef === cleared && held.bound &&
+  /** Choose the box a query at `c` uses (the old cache's rule, unchanged); clip nothing. */
+  function chooseBox(cleared: Loops, c: Pt): void {
+    if (boundRef === cleared && boundChosen &&
         Math.abs(c.x - boundCx) <= BOUND_HALF - BOUND_MARGIN &&
         Math.abs(c.y - boundCy) <= BOUND_HALF - BOUND_MARGIN) {
-      return held.bound
+      return
     }
-    const next = intersectionHeld(cleared, boxAround(c))
-    held.bound?.dispose()
-    held.bound = next
+    boundChosen = true
     boundRef = cleared; boundCx = c.x; boundCy = c.y; boundClips++
-    return next
+  }
+
+  /** The held clip of `cleared` to the box centred (cx, cy): the held one when it is that
+   *  box, else clipped now - kept when it is the chosen box, freed after `fn` otherwise. */
+  function withBox<T>(cleared: Loops, cx: number, cy: number, fn: (h: HeldLoops) => T): T {
+    if (held.bound && heldRef === cleared && heldCx === cx && heldCy === cy) return fn(held.bound)
+    const next = intersectionHeld(cleared, boxAround({ x: cx, y: cy }))
+    if (boundRef === cleared && boundCx === cx && boundCy === cy) {
+      held.bound?.dispose()
+      held.bound = next
+      heldRef = cleared; heldCx = cx; heldCy = cy
+      return fn(next)
+    }
+    try { return fn(next) } finally { next.dispose() }
+  }
+
+  function clearedNear(cleared: Loops, c: Pt): HeldLoops {
+    if (cleared.length === 0) return emptySet()
+    chooseBox(cleared, c)
+    return withBox(cleared, boundCx, boundCy, h => h)
   }
 
   // WO-439 fix 2: the SAME box-clip cache, for the cut region diskBiteIn clips against.
@@ -265,6 +334,7 @@ export function createToolGeometry(radius: number, stepOver: number, arcTol = 0.
     if (d === 0) return NO_CUT()
     const dx = to.x - from.x, dy = to.y - from.y
     if (dx * dx + dy * dy < QUANT * QUANT) return NO_CUT() // cutShape's empty crescent
+    if (bitmapLoad) { bitmapLoad.stats.probes++; return bitmapLoad.of(cleared).cutArea(from, to, radius) }
     const shape = cutShapeAtOrigin(dx, dy)
     if (shape.length === 0) return NO_CUT()
     // Clip against only the cleared material near the tool (identical result, see above).
@@ -303,11 +373,26 @@ export function createToolGeometry(radius: number, stepOver: number, arcTol = 0.
   }
 
   function diskBiteIn(c: Pt, cleared: Loops, region: Loops): number {
+    return diskBiteInProbe(c, cleared, region).exact()
+  }
+
+  function diskBiteInProbe(c: Pt, cleared: Loops, region: Loops): BiteProbe {
     // disk ∩ region first (cheap: both small once the region is box-clipped), then minus
     // the locally clipped cleared -- same set as clipping against the monoliths, faster.
     const reach = intersectionWithHeld(diskPath(c, radius, arcTol), regionNear(region, c))
-    if (reach.length === 0) return 0
-    return totalArea(differenceHeld(reach, clearedNear(cleared, c)))
+    if (reach.length === 0) return exactBite(0)
+    if (cleared.length === 0) return exactBite(totalArea(differenceHeld(reach, emptySet())))
+    // WO-3339: the box this query measures against, chosen as before; the cleared-area index
+    // bounds the bite without clipping it, and the exact number (if a caller's threshold
+    // falls inside the bound) is measured against that same box.
+    chooseBox(cleared, c)
+    const cx = boundCx, cy = boundCy
+    const measure = (): number => withBox(cleared, cx, cy, h => totalArea(differenceHeld(reach, h)))
+    const b = uncutBounds(reach, cleared, radius / 2, [cx - BOUND_HALF, cy - BOUND_HALF, cx + BOUND_HALF, cy + BOUND_HALF])
+    if (!b) return exactBite(measure())
+    if (b.exactZero) return exactBite(0)
+    let exact: number | null = null
+    return { lo: b.lo, hi: b.hi, exact: () => (exact ??= measure()) }
   }
 
   const geometry: ToolGeometry = {
@@ -319,7 +404,9 @@ export function createToolGeometry(radius: number, stepOver: number, arcTol = 0.
     cutArea,
     diskBite,
     diskBiteIn,
+    diskBiteInProbe,
     cacheStats: () => ({ hits, misses, boundClips }),
+    release: () => { freeHeldSets(held); heldRef = null; regionRef = null },
   }
   freeHeldWithGeometry.register(geometry, held)
   return geometry

@@ -9,11 +9,17 @@ const net = require('node:net')
 const path = require('node:path')
 const { net: electronNet } = require('electron')
 const { createAgentChannel } = require('./agentChannel.cjs')
+const { createProjectGuard, copyPath: projectCopyPath } = require('./projectGuard.cjs')
+const { registerUserDataIpc, userDataFolderRoot } = require('./userDataIpc.cjs')
+const { writeFileAtomic } = require('./userDataFs.cjs')
 const { createMcpServer } = require('./mcp/server.cjs')
+const mcpClientRegistration = require('./mcp/clientRegistration.cjs')
 
 const APP_SCHEME = 'liencam'
 const APP_HOST = 'app'
 const PENDANT_PORT = 8324
+// Test processes must never reveal a window on the operator's desktop.
+const testHiddenWindow = process.env.LIENCAM_TEST_HIDDEN_WINDOW === '1'
 const traceEnabled = process.env.LIENCAM_EVIDENCE_TRACE === '1'
 const trace = (message) => { if (traceEnabled) console.error(`[LienCAM trace] ${message}`) }
 
@@ -107,7 +113,8 @@ const linuxControllerNetwork = createLinuxControllerNetwork({
 // A rehearsal must select its profile before Chromium opens localStorage,
 // IndexedDB or OPFS and before either machine-bridge path below is read. With
 // no override this does nothing, preserving Electron's existing default.
-const userDataOverride = process.env.LIENCAM_USER_DATA_DIR?.trim()
+const { resolveProfile } = require('./update/profile.cjs')
+const userDataOverride = resolveProfile(process.argv, process.env)
 // WO-3290: whether this computer has run LienCAM before, read before anything
 // of this run can create the user-data folder. Electron creates it on the first
 // app.getPath('userData') and Chromium writes Crashpad into it before ready
@@ -167,6 +174,52 @@ function mcpServerInstance() {
     })
   }
   return mcpServer
+}
+// WO-3350: LienCAM adds its MCP entry to the AI apps on this computer while the
+// Settings switch is on (default OFF; the page hands main the saved value at boot
+// and on every change). Runs one at a time, after the window is up, on async file
+// I/O. Automated runs write nothing (clientRegistration.cjs registrationEnvironment).
+let mcpClientsReport = Object.freeze({ enabled: false, busy: false, automated: false, results: [] })
+let mcpClientsQueue = Promise.resolve()
+function reportMcpClients(report) {
+  mcpClientsReport = Object.freeze(report)
+  if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('liencam:mcp-clients-changed', mcpClientsReport)
+}
+function mcpLauncherEntry() {
+  const script = app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar.unpacked', 'electron', 'mcp', 'liencam-mcp.cjs')
+    : path.join(__dirname, 'mcp', 'liencam-mcp.cjs')
+  return mcpClientRegistration.launcherEntry({
+    execPath: process.execPath,
+    script,
+    endpointFile: path.join(app.getPath('userData'), 'mcp', 'endpoint.json'),
+    appImage: process.env.APPIMAGE,
+    portableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+  })
+}
+function syncMcpClients(enabled) {
+  const run = mcpClientsQueue.then(async () => {
+    reportMcpClients({ ...mcpClientsReport, enabled, busy: true })
+    const where = mcpClientRegistration.registrationEnvironment()
+    const mcpDir = path.join(app.getPath('userData'), 'mcp')
+    try {
+      const report = await mcpClientRegistration.syncClientRegistrations({
+        enabled,
+        automated: where.automated,
+        targets: mcpClientRegistration.clientTargets({ platform: where.platform, env: where.env, home: where.home }),
+        entry: mcpLauncherEntry(),
+        stateFile: path.join(mcpDir, 'client-registrations.json'),
+        backupDir: path.join(mcpDir, 'backups'),
+      })
+      reportMcpClients({ ...report, busy: false })
+    } catch (error) {
+      console.warn(`[LienCAM] Adding LienCAM to AI apps failed: ${error?.message ?? error}`)
+      reportMcpClients({ enabled, busy: false, automated: where.automated, results: [], error: String(error?.message ?? error) })
+    }
+    return mcpClientsReport
+  })
+  mcpClientsQueue = run.catch(() => undefined)
+  return run
 }
 let pendantProcess = null
 // WO-2883: the pendant an update stopped, so a failed install can start it again.
@@ -294,7 +347,7 @@ function persistMachineBridgeLaunchSettings(settings) {
   const filePath = machineBridgeSettingsPath()
   if (filePath === null) return Promise.resolve()
   machineBridgeSettingsWriteChain = machineBridgeSettingsWriteChain
-    .then(() => writeFile(filePath, JSON.stringify(settings), 'utf8'))
+    .then(() => writeFileAtomic(filePath, JSON.stringify(settings)))
     .catch((error) => {
       console.warn('[LienCAM] Could not persist machine bridge launch settings:', error)
     })
@@ -322,7 +375,7 @@ function persistMachineBridgeFirstConnect(awaitingFirstConnect) {
   const filePath = machineBridgeFirstConnectPath()
   if (filePath === null) return Promise.resolve()
   machineBridgeSettingsWriteChain = machineBridgeSettingsWriteChain
-    .then(() => writeFile(filePath, JSON.stringify({ awaitingFirstConnect }), 'utf8'))
+    .then(() => writeFileAtomic(filePath, JSON.stringify({ awaitingFirstConnect })))
     .catch((error) => {
       console.warn('[LienCAM] Could not record the first Connect:', error)
     })
@@ -2075,6 +2128,7 @@ function createWindow() {
     },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  require('./projectWindow.cjs').installProjectWindow(window, ipcMain, app)
   window.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(`${APP_SCHEME}://${APP_HOST}/`)) event.preventDefault()
   })
@@ -2087,6 +2141,8 @@ function createWindow() {
     console.error(`[LienCAM] renderer process gone: ${details.reason} (${details.exitCode})`)
   })
   window.once('ready-to-show', () => {
+    // maximize() can itself reveal a hidden native window on Windows.
+    if (testHiddenWindow) return
     const { width, height } = screen.getPrimaryDisplay().workAreaSize
     window.setSize(Math.min(1440, width), Math.min(900, height))
     window.center()
@@ -2231,6 +2287,35 @@ const selectedProjectPaths = new Set()
 let recentProjectWrites = Promise.resolve()
 function recentProjectsPath() { return path.join(app.getPath('userData'), 'recent-projects.json') }
 function projectPathKey(value) { return process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value) }
+// WO-3371: the project another LienCAM window holds, and what this window last read or
+// wrote at each project path (electron/projectGuard.cjs).
+// Made on first use: user data is only asked for when a project is opened or saved.
+let projectGuardInstance = null
+function projectGuard() {
+  if (projectGuardInstance === null) projectGuardInstance = createProjectGuard({ dir: app.getPath('userData'), keyOf: projectPathKey })
+  return projectGuardInstance
+}
+async function askProjectOpenElsewhere(holders) {
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'question', title: 'Already open',
+    message: 'This project is already open in another LienCAM window.',
+    buttons: ['Switch to it', 'Open read-only', 'Open anyway', 'Cancel'], defaultId: 0, cancelId: 3, noLink: true,
+  })
+  if (response === 0) { await projectGuard().requestFocus(holders[0]); return 'switched' }
+  return ['switched', 'read-only', 'anyway', 'cancel'][response] ?? 'cancel'
+}
+async function askSaveOverProject(conflict) {
+  const changed = conflict === 'changed'
+  const buttons = changed ? ['Save as copy', 'Overwrite', 'Reload', 'Cancel'] : ['Save as copy', 'Overwrite', 'Cancel']
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', title: changed ? 'Changed on disk' : 'Opened read-only',
+    message: changed
+      ? 'This project changed on disk since you opened it (another PC or window).'
+      : 'You opened this project read-only.',
+    buttons, defaultId: 0, cancelId: buttons.length - 1, noLink: true,
+  })
+  return ['copy', 'overwrite', ...(changed ? ['reload'] : []), 'cancel'][response] ?? 'cancel'
+}
 function cleanProjectThumbnail(value) {
   return typeof value === 'string' && value.length <= 400000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : undefined
 }
@@ -2246,8 +2331,7 @@ function updateRecentProjects(update) {
     const next = update(await readRecentProjects())
     const target = recentProjectsPath()
     await mkdir(path.dirname(target), { recursive: true })
-    await writeFile(`${target}.tmp`, JSON.stringify(next), 'utf8')
-    await rename(`${target}.tmp`, target)
+    await writeFileAtomic(target, JSON.stringify(next))
   })
   recentProjectWrites = write
   return write
@@ -2274,7 +2358,16 @@ ipcMain.handle('liencam:open-project-file', async (event, requestedPath) => {
     await recentProjectWrites.catch(() => {})
     if (!(await readRecentProjects()).some((item) => projectPathKey(item.path) === projectPathKey(selected))) throw new Error('Choose this project with Browse first.')
   }
-  return { path: selected, text: await readFile(selected, 'utf8') }
+  const text = await readFile(selected, 'utf8')
+  // WO-3371: another LienCAM window holds this project. The ordinary case reads one
+  // small file and asks nothing.
+  const holders = await projectGuard().holders(selected)
+  const answer = holders.length === 0 ? 'anyway' : await askProjectOpenElsewhere(holders)
+  if (answer === 'switched' || answer === 'cancel') return null
+  const readOnly = answer === 'read-only'
+  projectGuard().remember(selected, text, readOnly)
+  if (!readOnly) await projectGuard().claim(selected)
+  return readOnly ? { path: selected, text, readOnly } : { path: selected, text }
 })
 ipcMain.handle('liencam:remember-project', async (event, item) => {
   if (mainWindow === null || event.sender !== mainWindow.webContents) return
@@ -2295,7 +2388,15 @@ ipcMain.handle('liencam:remove-recent-project', async (event, selected) => {
 // the operator 09-25 at the machine: Export .nc, project Save and every other download
 // did nothing in the desktop app. The renderer hands the bytes here; the operator
 // picks where they go. Answers the saved path, or null when the operator cancels.
-ipcMain.handle('liencam:save-file', async (event, filename, data) => {
+// P7-4: save progress. A save that names a save id reports the bytes written to the page
+// ('liencam:save-progress') and can be stopped ('liencam:save-cancel'); a stopped save never
+// renames over the target, so the old file stays byte-identical and the save answers null.
+const saveAborts = new Map()
+ipcMain.handle('liencam:save-cancel', async (event, saveId) => {
+  if (mainWindow !== null && event.sender !== mainWindow.webContents) return
+  if (typeof saveId === 'string') saveAborts.get(saveId)?.abort()
+})
+ipcMain.handle('liencam:save-file', async (event, filename, data, saveId) => {
   if (mainWindow !== null && event.sender !== mainWindow.webContents) return null
   if (typeof filename !== 'string' || filename.length === 0) throw new Error('Save needs a file name.')
   if (typeof data !== 'string' && !(data instanceof Uint8Array)) throw new Error('Save needs text or bytes.')
@@ -2306,9 +2407,56 @@ ipcMain.handle('liencam:save-file', async (event, filename, data) => {
     ...(extension ? { filters: [{ name: `.${extension} files`, extensions: [extension] }, { name: 'All files', extensions: ['*'] }] } : {}),
   })
   if (result.canceled || !result.filePath) return null
-  await writeFile(result.filePath, data)
-  if (/\.camproject$/i.test(result.filePath)) selectedProjectPaths.add(projectPathKey(result.filePath))
-  return result.filePath
+  let target = result.filePath
+  // P7-2: Save keeps project data; Export creates model or toolpath files.
+  const targetExtension = path.extname(target).toLowerCase()
+  if (/\.(?:camproject|liencam)$/i.test(filename) && ['.stl', '.step', '.nc'].includes(targetExtension)) {
+    await dialog.showMessageBox(mainWindow ?? undefined, {
+      type: 'info',
+      title: 'Save project',
+      message: `A project cannot be saved as ${targetExtension}. Use Export to create a ${targetExtension} file.`,
+      buttons: ['OK'],
+    })
+    return null
+  }
+  const project = /\.camproject$/i.test(target)
+  // WO-3371: never write silently over a project that changed on disk since this window
+  // read it, or over one it opened read-only. Every other save is unchanged.
+  const conflict = project ? await projectGuard().conflict(target) : null
+  if (conflict !== null) {
+    const answer = await askSaveOverProject(conflict)
+    if (answer === 'cancel') return null
+    if (answer === 'reload') {
+      if (mainWindow !== null) mainWindow.webContents.send('liencam:project-reload', target)
+      return null
+    }
+    if (answer === 'copy') target = projectCopyPath(target, (candidate) => existsSync(candidate))
+  }
+  if (typeof saveId === 'string' && saveId.length > 0) {
+    const controller = new AbortController()
+    saveAborts.set(saveId, controller)
+    try {
+      await writeFileAtomic(target, data, {
+        signal: controller.signal,
+        onProgress: (written, total) => { if (!event.sender.isDestroyed?.()) event.sender.send('liencam:save-progress', { id: saveId, written, total }) },
+      })
+    } catch (error) {
+      if (error && error.name === 'AbortError') return null
+      throw error
+    } finally {
+      saveAborts.delete(saveId)
+    }
+  } else {
+    await writeFileAtomic(target, data)
+  }
+  if (project) {
+    selectedProjectPaths.add(projectPathKey(target))
+    // Overwrite on a read-only project writes this once; the next Save asks again.
+    const readOnly = projectGuard().readOnly(target)
+    projectGuard().remember(target, typeof data === 'string' ? data : Buffer.from(data).toString('utf8'), readOnly)
+    if (!readOnly) await projectGuard().claim(target)
+  }
+  return target
 })
 ipcMain.on('liencam:set-job-wake-lock', (event, active) => {
   if (typeof active !== 'boolean') {
@@ -2337,9 +2485,24 @@ ipcMain.handle('liencam:mcp-set-enabled', async (event, enabled) => {
   }
 })
 
+// WO-3350: the "Make LienCAM available to AI apps" switch and its per-client list.
+ipcMain.handle('liencam:mcp-clients-state', (event) => {
+  if (mainWindow === null || event.sender !== mainWindow.webContents) return null
+  return mcpClientsReport
+})
+ipcMain.handle('liencam:mcp-clients-set-enabled', (event, enabled) => {
+  if (mainWindow === null || event.sender !== mainWindow.webContents) return null
+  return syncMcpClients(enabled === true)
+})
+
 app.whenReady().then(async () => {
   trace('app ready')
   if (!existsSync(path.join(appRoot(), 'index.html'))) {
+    if (testHiddenWindow) {
+      console.error('[LienCAM test] Built renderer missing (dist/index.html); run npm run build first.')
+      app.exit(1)
+      return
+    }
     rendererBuildStatus = Object.freeze({
       state: 'missing',
       message: 'LienCAM cannot start because the built app is missing. Run npm run build, then open LienCAM again.',
@@ -2353,14 +2516,25 @@ app.whenReady().then(async () => {
   reportMachineBridgeOverrides()
   void initializeMachineBridge()
   createWindow()
+  // WO-3371: another LienCAM window's "Switch to it" brings this one to the front.
+  try {
+    projectGuard().watchFocusRequests(() => {
+      if (testHiddenWindow || mainWindow === null) return
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    })
+  } catch (error) { console.warn('[LienCAM] Switch to it is unavailable:', error) }
   // WO-2883: the desktop app updates itself from the published releases. A failure to set
   // updates up is logged and never stops LienCAM from starting.
   try {
     const { createUpdateRoute, registerUpdateIpc } = require(path.join(__dirname, 'update', 'updater.cjs'))
+    const { showInstallWindow } = require(path.join(__dirname, 'update', 'installWindow.cjs'))
     const updateRoute = createUpdateRoute({
       currentVersion: app.getVersion(), platform: process.platform, arch: process.arch, packaged: app.isPackaged,
       portableFile: process.env.PORTABLE_EXECUTABLE_FILE, appImage: process.env.APPIMAGE,
       updatesDir: path.join(app.getPath('temp'), 'LienCAM-updates'),
+      userDataOverride,
       fetch: (url, init) => electronNet.fetch(url, init),
       isJobRunning: () => jobRunning,
       spawn,
@@ -2369,19 +2543,57 @@ app.whenReady().then(async () => {
       // take it again, because app.exit skips will-quit and its cleanup.
       shutdown: shutdownForUpdate,
       resume: resumeAfterUpdate,
-      quit: () => { void shutdownForUpdate().catch(() => false).then(() => app.quit()) },
+      // P7-1: the Save / Discard / Cancel question comes before anything stops; once it is
+      // answered the quit passes the native close without a second question.
+      askToClose: () => require('./projectWindow.cjs').askProjectWindowClose(mainWindow),
+      quit: () => {
+        void shutdownForUpdate().catch(() => false).then(() => {
+          require('./projectWindow.cjs').closeApproved(mainWindow)
+          app.quit()
+        })
+      },
       relaunch: (execPath) => {
         void shutdownForUpdate().catch(() => false).then(() => { app.relaunch({ execPath }); app.exit(0) })
       },
       showItemInFolder: (file) => shell.showItemInFolder(file),
       openPath: (file) => shell.openPath(file),
       emitProgress: (progress) => { if (mainWindow) mainWindow.webContents.send('liencam:update-progress', progress) },
+      // WO-3365 O7: the Windows installer route shows the LienCAM install window from the press to the new window.
+      showInstallWindow: process.platform === 'win32'
+        ? ({ version, file }) => showInstallWindow({ version, file, spawn, parentPid: process.pid })
+        : undefined,
+      // WO-3365 decision (b): a test profile proves the install against a local stand-in feed.
+      feed: process.env.LIENCAM_UPDATE_FEED,
     })
     registerUpdateIpc({ ipcMain, route: updateRoute, isTrustedSender: (sender) => mainWindow !== null && sender === mainWindow.webContents })
   } catch (error) {
     console.error('[LienCAM] update check unavailable:', error)
   }
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
+})
+
+// G19 step 3 (ADR-0061): the operator's data folder, Documents\LienCAM by default.
+registerUserDataIpc({
+  ipcMain,
+  isTrustedSender: (sender) => mainWindow !== null && sender === mainWindow.webContents,
+  where: () => userDataFolderRoot({
+    env: process.env,
+    userDataDir: app.getPath('userData'),
+    documentsDir: app.getPath('documents'),
+    automated: testHiddenWindow || Boolean(userDataOverride),
+  }),
+  desk: {
+    chooseFolder: async () => {
+      const result = await dialog.showOpenDialog(mainWindow ?? undefined, { title: 'Choose the data folder', properties: ['openDirectory', 'createDirectory'] })
+      return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
+    },
+    openFolder: async (folder) => {
+      const failed = await shell.openPath(folder)
+      if (failed) throw new Error(failed)
+    },
+    userDataDir: () => app.getPath('userData'),
+    relaunch: () => { app.relaunch(); app.quit() },
+  },
 })
 
 app.on('window-all-closed', () => {
@@ -2400,6 +2612,8 @@ app.on('will-quit', (event) => {
   releaseJobWakeLock()
   stopPendant()
   void stopMachineBridge()
+  // WO-3371: this window no longer holds its project.
+  if (projectGuardInstance !== null) projectGuardInstance.releaseNow()
   // WO-3010: the endpoint file names a token that dies with this run.
   if (mcpServer !== null) void mcpServer.stop()
 })

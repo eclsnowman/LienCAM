@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-305 - adaptive 3D refused every modeled body, including Operator's own: he
 // built a part in this app's own modeller, took the auto stock, added one 3D
 // adaptive rough, and got "the top of material is not proven" on the easiest
@@ -53,11 +54,11 @@ import type { ImportedGeometry, Operation, PhysicalStock, Project, Setup } from 
 import { buildAdaptive3dSmartIntent } from '../../lib/cam/smartHeights'
 import { legacyHeightIntentForOperation, resolveHeightIntent } from '../../lib/cam/heightIntent'
 
-const EVIDENCE_DIR = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-305')
+const EVIDENCE_DIR = join(process.cwd(), 'src', 'tests', 'fixtures', 'WO-305')
 const PROJECT_PATH = join(EVIDENCE_DIR, 'operator-adaptive-3d-refuses.camproject')
 
 function loadSampleMachineProject(): Project {
-  return JSON.parse(readFileSync(PROJECT_PATH, 'utf8')) as Project
+  return JSON.parse(readFileSync(fixturePath(PROJECT_PATH), 'utf8')) as Project
 }
 
 function activeOp(project: Project): Operation {

@@ -56,15 +56,20 @@ beforeEach(() => {
 afterEach(cleanup)
 
 const surfaces = [
-  { name: 'Probing', component: ProbingPanel, lamp: 'probing-lamp-probe' },
-  { name: 'Routines', component: ProbeRoutinesTab, lamp: 'routines-lamp-probe' },
-  { name: 'tool-change measure', component: ProgramPanel, lamp: 'toolchange-lamp-probe' },
+  { name: 'Probing', component: ProbingPanel, lamp: 'probing-lamp-probe', step: 'probing' as Step },
+  { name: 'Routines', component: ProbeRoutinesTab, lamp: 'routines-lamp-probe', step: 'probing' as Step },
+  // The owner 11-20: no informational text in the UI - the tool-change card shows only at the steps the
+  // operator acts on, so its lamp is read at the swap (where the measure is set up and re-tried).
+  { name: 'tool-change measure', component: ProgramPanel, lamp: 'toolchange-lamp-probe', step: 'awaiting-swap' as Step },
 ]
+
+/** The owner 11-20: the steps the tool-change card is on screen for ('ready' only with a measured retry, owner 11-21). */
+const CARD_STEPS: readonly Step[] = ['awaiting-swap', 'failed']
 
 describe('WO-2553 shared PROBE lamp on every probing surface', () => {
   for (const surface of surfaces) {
     it(`${surface.name}: follows the real store input and unavailable pin`, () => {
-      toolChange('probing')
+      toolChange(surface.step)
       render(React.createElement(surface.component))
       for (const [value, state] of [[true, 'on'], [false, 'off'], [null, 'unavailable']] as const) {
         input(value)
@@ -74,7 +79,7 @@ describe('WO-2553 shared PROBE lamp on every probing surface', () => {
     })
 
     it(`${surface.name}: retains spindle speed and reported-running suppression`, () => {
-      toolChange('probing')
+      toolChange(surface.step)
       input(true)
       render(React.createElement(surface.component))
       for (const [spindleRpm, spindle] of [[1, 'off'], [0, 'cw'], [null, 'ccw']] as const) {
@@ -123,9 +128,15 @@ describe('WO-2553 shared PROBE lamp on every probing surface', () => {
   it('tool-change: keeps the lamp through all steps; clamp pause does not add one', () => {
     toolChange('probing')
     render(<ProgramPanel />)
-    for (const step of ['stopping', 'parking', 'awaiting-swap', 'probing', 'arming', 'ready', 'failed'] as const) {
+    for (const step of ['stopping', 'parking', 'awaiting-swap', 'probing', 'arming', 'failed'] as const) {
       act(() => toolChange(step))
       input(true)
+      // The owner 11-20: stopping, parking, probing and arming are console lines, not a card.
+      if (!CARD_STEPS.includes(step)) {
+        expect(screen.queryByTestId('control-toolchange-card')).toBeNull()
+        expect(screen.queryByTestId('toolchange-lamp-probe')).toBeNull()
+        continue
+      }
       const card = screen.getByTestId('control-toolchange-card')
       const lamp = within(card).getByTestId('toolchange-lamp-probe')
       expect(lamp.classList.contains('probe-lamp-on')).toBe(true)
@@ -138,6 +149,7 @@ describe('WO-2553 shared PROBE lamp on every probing surface', () => {
     act(() => useMachineControl.setState({ toolChange: {
       ...useMachineControl.getState().toolChange!, mode: 'clampPause',
     } }))
+    expect(screen.getByTestId('control-toolchange-card')).toBeTruthy()
     expect(screen.queryByTestId('toolchange-lamp-probe')).toBeNull()
   })
 

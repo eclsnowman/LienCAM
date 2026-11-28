@@ -17,7 +17,7 @@ describe('WO-2358 machine test personal-information scrub', () => {
   let result: Result
   beforeAll(() => {
     result = JSON.parse(execFileSync(process.execPath, [
-      join(process.cwd(), 'src/tests/evidence/WO-2358/scrub.mjs'), 'check',
+      join(process.cwd(), 'src/tests/fixtures/WO-2358/scrub.mjs'), 'check',
     ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })) as Result
   }, 120_000)
 

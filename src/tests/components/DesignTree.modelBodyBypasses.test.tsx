@@ -1,16 +1,8 @@
 // @vitest-environment jsdom
-//
-// INT-17A-R1 C3 + C4, UI side: the two bypasses that are reachable only by
-// CLICKING - the stock-membership control the DesignTree rendered on a modeled
-// row, and the folder-delete cascade that swept a modeled entry away.
-//
-// A React MOUNT test (render-gate rule): the pure store tests in
-// src/tests/store/int17aR1Bypasses.test.ts prove the store refuses; this proves
-// the CONTROL that reaches the store is not offered in the first place, and
-// that the folder-delete confirm names the real outcome. tsc cannot see either.
+// Model row protections and stale tracked sections on the production New UI Parts tree.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
 import type { ImportedGeometry, ModelBodyDisplay } from '../../types'
 import { typedMock } from '../support/typedMock'
 
@@ -57,7 +49,10 @@ vi.mock('../../lib/modelBodyDisplayCache', () => typedMock<typeof import('../../
   pruneModelBodyDisplayCache: vi.fn(async () => {}),
 }))
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { browserFrame } = await import('../../ui2/browser/frameState')
+await import('../../ui2/registry')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 
@@ -82,6 +77,7 @@ const dxfGeo = (id: string, folderId?: string): ImportedGeometry => ({
 
 afterEach(cleanup)
 beforeEach(() => {
+  browserFrame.setAllOpen(true)
   displayStore.clear()
   vi.clearAllMocks()
   act(() => {
@@ -143,8 +139,8 @@ describe('SECTION-STALENESS-MARK: DesignTree warning badge', () => {
       useUiPrefs.setState({ expandedDerivedGeoIds: [modelId] })
     })
 
-    render(<DesignTree />)
-    expect(screen.queryByTestId(`section-stale-badge-${modelId}-section-1`)).toBeNull()
+    render(<><DesignTree /><ContextMenuHost /></>)
+    expect(screen.getByTestId(`browser-row-layer:${modelId}:section-1`).textContent).not.toContain('Stale')
 
     act(() => {
       useCamStore.setState((s) => ({
@@ -163,90 +159,43 @@ describe('SECTION-STALENESS-MARK: DesignTree warning badge', () => {
       }))
     })
 
-    const badge = screen.getByTestId(`section-stale-badge-${modelId}-section-1`)
-    expect(badge.textContent).toBe('stale')
-    expect(badge.classList.contains('badge')).toBe(true)
-    expect(badge.classList.contains('badge-warning')).toBe(true)
-    expect(badge.getAttribute('data-tooltip'))
-      .toBe('Source model changed after this section was created. Create a new section before using it.')
+    const row = screen.getByTestId(`browser-row-layer:${modelId}:section-1`)
+    expect(row.textContent).toContain('Stale')
   })
 })
 
-describe('CAM-BINDING Stage 3 UI: the DesignTree now offers a stock-membership control on a modeled row too', () => {
-  it('a modeled row renders a stock select, same as an ordinary part on the same tree', () => {
-    const modelId = seedModelBody()
-    act(() => {
-      useCamStore.setState((s) => ({ project: { ...s.project, geometry: [...s.project.geometry, dxfGeo('a')] } }))
-    })
-    // The project has stocks (a fresh project carries the default auto stock),
-    // so the control IS rendered for eligible parts - this is not a vacuous pass.
-    expect((useCamStore.getState().project.stocks ?? []).length).toBeGreaterThan(0)
-
-    const { container } = render(<DesignTree />)
-    const selects = Array.from(container.querySelectorAll('.tree-geo-stock-select'))
-    expect(selects.length).toBe(2)                       // pre-Stage-3: 1 (model row excluded)
-
-    // Both rows render the control: scope by geometry ROW (.tree-geo-block), so
-    // this cannot pass by finding a shared ancestor that happens to contain
-    // both rows.
-    const rows = Array.from(container.querySelectorAll('.tree-geo-block'))
-    const modelRow = rows.find((r) => r.textContent?.includes('Extrude F1'))
-    const partRow  = rows.find((r) => r.textContent?.includes('Part a'))
-    expect(modelRow).toBeDefined()
-    expect(partRow).toBeDefined()
-    expect(modelRow!.querySelector('.tree-geo-stock-select')).not.toBeNull()
-    expect(partRow!.querySelector('.tree-geo-stock-select')).not.toBeNull()
-    expect(modelId).toBeTruthy()
-  })
-
-  it('the modeled row is still LISTED and its own controls (colour, eye) stay', () => {
-    seedModelBody()
-    render(<DesignTree />)
-    expect(screen.getByText(/Extrude F1/)).not.toBeNull()
+describe('New UI model body row protections', () => {
+  it('lists a modeled body and keeps visibility interactive while omitting independent duplicate/remove', () => {
+    const id = seedModelBody()
+    render(<><DesignTree /><ContextMenuHost /></>)
+    expect(screen.getByTestId(`browser-row-part:${id}`).textContent).toContain('Extrude F1')
+    fireEvent.click(screen.getByTestId(`browser-action-visible-part:${id}`))
+    expect(useCamStore.getState().project.geometry.find(g => g.id === id)?.hidden).toBe(true)
+    fireEvent.click(screen.getByTestId(`browser-menu-part:${id}`))
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Duplicate' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull()
   })
 })
 
-describe('C4 UI: folder delete around a modeled entry', () => {
-  it('deletes the ordinary part without prompting, keeps the modeled body, and Undo restores the folder contents', () => {
-    const modelId = seedModelBody()
-    let folderId = ''
+describe('New UI folder removal around a modeled body', () => {
+  it.each([true, false])('removes ordinary parts and preserves model bodies, with Undo (model present: %s)', async model => {
+    const id = model ? seedModelBody() : null
+    let folder = ''
     act(() => {
-      folderId = useCamStore.getState().addGeometryFolder('Parts')
-      useCamStore.setState((s) => ({ project: { ...s.project, geometry: [...s.project.geometry, dxfGeo('a', folderId)] } }))
-      useCamStore.getState().setGeometryFolderId(modelId, folderId)
+      folder = useCamStore.getState().addGeometryFolder('Parts')
+      useCamStore.setState(s => ({ project: { ...s.project, geometry: [...s.project.geometry, dxfGeo('a', folder)] } }))
+      if (id) useCamStore.getState().setGeometryFolderId(id, folder)
     })
-
-    const { container } = render(<DesignTree />)
-    const delBtn = Array.from(container.querySelectorAll('button'))
-      .find((b) => b.getAttribute('data-tooltip') === 'Delete folder (and its contents)')
-    expect(delBtn).toBeDefined()
-    act(() => { fireEvent.click(delBtn!) })
-
-    const after = useCamStore.getState().project.geometry
-    expect(after.find((g) => g.id === 'a')).toBeUndefined()
-    const survivor = after.find((g) => g.id === modelId)
-    expect(survivor).toBeDefined()
-    expect(survivor!.folderId ?? null).toBeNull()
+    render(<><DesignTree /><ContextMenuHost /></>)
+    fireEvent.contextMenu(screen.getByTestId(`browser-row-folder:${folder}`))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
+    await waitFor(() => expect(useCamStore.getState().confirmDialog).not.toBeNull())
+    await act(async () => useCamStore.getState().resolveConfirm(true))
+    await waitFor(() => expect(useCamStore.getState().project.geometry.some(g => g.id === 'a')).toBe(false))
+    if (id) expect(useCamStore.getState().project.geometry.find(g => g.id === id)?.folderId ?? null).toBeNull()
     act(() => useCamStore.getState().undo())
-    expect(useCamStore.getState().project.geometry.find((g) => g.id === 'a')?.folderId).toBe(folderId)
-    expect(useCamStore.getState().project.geometry.find((g) => g.id === modelId)?.folderId).toBe(folderId)
-  })
-
-  it('a folder of ordinary parts deletes wholesale without prompting and Undo restores it', () => {
-    let folderId = ''
-    act(() => {
-      folderId = useCamStore.getState().addGeometryFolder('Parts')
-      useCamStore.setState((s) => ({
-        project: { ...s.project, geometry: [dxfGeo('a', folderId), dxfGeo('b', folderId)] },
-      }))
-    })
-    const { container } = render(<DesignTree />)
-    const delBtn = Array.from(container.querySelectorAll('button'))
-      .find((b) => b.getAttribute('data-tooltip') === 'Delete folder (and its contents)')
-    act(() => { fireEvent.click(delBtn!) })
-
-    expect(useCamStore.getState().project.geometry).toHaveLength(0)
-    act(() => useCamStore.getState().undo())
-    expect(useCamStore.getState().project.geometry.map((geo) => geo.id).sort()).toEqual(['a', 'b'])
+    expect(useCamStore.getState().project.geometry.find(g => g.id === 'a')?.folderId).toBe(folder)
+    if (id) expect(useCamStore.getState().project.geometry.find(g => g.id === id)?.folderId).toBe(folder)
   })
 })

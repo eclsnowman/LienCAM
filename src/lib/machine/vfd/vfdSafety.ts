@@ -1,22 +1,19 @@
 // WO-425 - the safety rules of the VFD link, as pure functions so they can be
 // tested without a spindle.
 //
-// Three rules, in order of who wins:
+// Stop rules:
 //
-//   1. NOTHING MAY BLOCK A STOP. Not an unverified definition, not a disabled
-//      link, not a broken definition, not a lost port. `vfdStopIsAllowed` is a
+//   1. NOTHING MAY BLOCK A STOP. Not a disabled link, not a broken definition,
+//      not a lost port. `vfdStopIsAllowed` is a
 //      function that returns true and takes no arguments, and that is the whole
 //      point of it: there is no state in which it can say no.
 //   2. The spindle stops when anything goes wrong: the serial link being quiet
 //      past its wall-clock budget, the bridge socket going away, LienCAM
 //      disconnecting, or the link being switched off while it spins.
-//   3. `verified: false` gates SPINDLE-ON, and only spindle-on.
 //
 // Ours is the second layer, never the only one. Operator's inverter is set with
 // `PC.05 = 0` so it raises its own communication-loss alarm; that stays, and
-// the verification flow proves it trips before anything here is relied on.
-
-import { validateVfdDefinition, type VfdCommand, type VfdDefinition } from './vfdDefinition'
+// hardware commissioning checks that independent protection.
 
 /** The link is OFF until somebody switches it on. Shipping default, not a hint. */
 export const VFD_LINK_DEFAULT_ENABLED = false
@@ -139,88 +136,4 @@ export function vfdStopRequired(state: VfdLinkState): VfdStopDecision {
     }
   }
   return { stop: false }
-}
-
-// --- the spindle-on gate -----------------------------------------------------
-
-export type VfdGateRefusal =
-  | 'no-definition'
-  | 'definition-invalid'
-  | 'unverified'
-  | 'link-disabled'
-  | 'not-connected'
-  | 'faulted'
-  | 'command-missing'
-
-export type VfdGateDecision =
-  | { allowed: true }
-  | { allowed: false; refusal: VfdGateRefusal; sentence: string }
-
-const STARTS_THE_SPINDLE: readonly VfdCommand[] = ['runCw', 'runCcw']
-
-/**
- * May this command be sent? `stop` is allowed unconditionally - including with
- * no definition at all, which is the case the rule exists for. Everything that
- * could START the spindle passes every gate; `resetFault` and `releaseReset`
- * pass the link gates but not the verified gate, because clearing a fault does
- * not spin anything.
- */
-export function vfdCommandGate(
-  command: VfdCommand,
-  state: VfdLinkState,
-  definition: VfdDefinition | null,
-): VfdGateDecision {
-  if (command === 'stop') return { allowed: true }
-
-  if (!state.enabled) {
-    return {
-      allowed: false,
-      refusal: 'link-disabled',
-      sentence: 'The spindle link is not configured for this session, so the command was not sent.',
-    }
-  }
-  if (!definition) {
-    return {
-      allowed: false,
-      refusal: 'no-definition',
-      sentence: 'No inverter has been set up, so there is nothing to send the command to.',
-    }
-  }
-  const validation = validateVfdDefinition(definition)
-  if (!validation.ok) {
-    return {
-      allowed: false,
-      refusal: 'definition-invalid',
-      sentence: `The inverter setup has ${validation.errors.length} problem${validation.errors.length === 1 ? '' : 's'} and cannot be used until they are fixed.`,
-    }
-  }
-  if (!state.connected) {
-    return {
-      allowed: false,
-      refusal: 'not-connected',
-      sentence: 'The inverter is not answering, so the spindle cannot be started.',
-    }
-  }
-  if (STARTS_THE_SPINDLE.includes(command)) {
-    if (!definition.verified) {
-      return {
-        allowed: false,
-        refusal: 'unverified',
-        sentence: `The setup for '${definition.name}' has not been checked against the inverter yet, so the spindle cannot be started. Run the spindle check first.`,
-      }
-    }
-    if (state.faulted) {
-      return {
-        allowed: false,
-        refusal: 'faulted',
-        sentence: 'The inverter is reporting a fault. Clear the fault before starting the spindle.',
-      }
-    }
-  }
-  return { allowed: true }
-}
-
-/** Shorthand for the one question the Control page asks. */
-export function vfdSpindleOnAllowed(state: VfdLinkState, definition: VfdDefinition | null): VfdGateDecision {
-  return vfdCommandGate('runCw', state, definition)
 }

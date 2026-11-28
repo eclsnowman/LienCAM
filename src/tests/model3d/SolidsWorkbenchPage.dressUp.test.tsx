@@ -24,6 +24,7 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { SolidsWorkbenchPage, type SolidsWorkbenchHooks } from '../../components/model3d'
 import { createLocalGeomService } from '../../geom'
+import type * as THREE from 'three'
 import { createFakeSceneRuntime } from './fakeSceneRuntime'
 import { mintRectangleSketch } from './mintRectangleSketch'
 
@@ -298,6 +299,37 @@ describe('SolidsWorkbenchPage dress-up wiring (WO UI-13A, real occt-wasm kernel)
     expect(hooks().getBodyHandle('F2')).toBeUndefined()
     expect((screen.getByTestId('body-visible-F1') as HTMLInputElement).checked).toBe(true)
   }, 60_000)
+
+  // P0-126 (owner report: "no indication of what is about to be selected"): once a Fillet edge is
+  // picked the preview hides the source body, so the live preview ghost is the only surface that can
+  // show the hover. FAILS-IF the ghost is not rebuilt when the hovered edge changes.
+  it('hover (edge) while the Fillet preview shows lights the edge on the preview ghost (P0-126)', async () => {
+    const runtime = createFakeSceneRuntime()
+    render(<SolidsWorkbenchPage createClient={createLocalGeomService} createSceneRuntime={() => runtime} />)
+    await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 20_000 })
+    await buildBox()
+    fireEvent.click(screen.getByTestId('workbench-fillet'))
+    runtime.rayOverride = { origin: { x: 30, y: 0, z: 100 }, direction: { x: 0, y: 0, z: -1 } }
+    fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
+    await waitFor(() => expect(screen.getByTestId('fillet-edge-count').textContent).toMatch(/1 edge/))
+    await waitFor(() => expect(screen.getByTestId('fillet-preview-status').getAttribute('data-status')).toBe('ready'), { timeout: 20_000 })
+
+    const hoveredStrokes = (): number => runtime.addedObjects
+      .filter((o) => !runtime.removedObjects.includes(o))
+      .reduce((n, ghost) => {
+        let c = 0
+        ghost.traverse((child) => { if (child.userData.interactionKind !== 'edge-stroke' || child.userData.interactionVariant !== 'hovered') return
+          for (let node: THREE.Object3D | null = child; node !== null; node = node.parent) if (!node.visible) return
+          c++ })
+        return n + c
+      }, 0)
+    expect(hoveredStrokes()).toBe(0)
+    // top edge x=10, y:[0,20] -- midpoint (10,10,20); never picked.
+    runtime.rayOverride = { origin: { x: 10, y: 10, z: 100 }, direction: { x: 0, y: 0, z: -1 } }
+    fireEvent.pointerMove(screen.getByTestId('solids-workbench-canvas'))
+    await waitFor(() => expect(hoveredIds('edge')).toHaveLength(1))
+    await waitFor(() => expect(hoveredStrokes()).toBeGreaterThan(0))
+  }, 90_000)
 
   // WO UI-15 (B1): hover feedback on the dress-up edge/face pick paths -- one case for an EDGE
   // (fillet) and one for a FACE (shell), since B1's own enumeration calls out both entity kinds.

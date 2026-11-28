@@ -2,6 +2,8 @@ import type { ToolpathMove, ToolpathStockBlock } from '../types'
 import type { MoveRole, Vec2 } from '../../../types'
 import type { StockState } from '../stockState'
 import { highestMaterialOver } from '../smartHeights/earlierMaterial'
+import { standoffMm } from '../../../kernel/linking/standoffs'
+import { entryFallback, entrySkipMessage, zigzagEntry } from '../../../kernel/notices/entryReport'
 
 // -- WO-3083: where every entry starts - one rule for every operation ------------------------
 // The owner, 2026-10-23 release review: "chamfer start height helix entry is really high ...
@@ -336,6 +338,16 @@ export function rampTo(
   const totalDrop = fromZ - toZ
   if (totalDrop <= 1e-6) return fromIdx
 
+  let perimeter=0
+  for(let i=0;i<n;i++)perimeter+=Math.hypot(path[(i+1)%n].x-path[i].x,path[(i+1)%n].y-path[i].y)
+  if(totalDrop/tanAngle>50*perimeter) {
+    const rotated=Array.from({length:n+1},(_,i)=>({...path[(fromIdx+i)%n],z:toZ}))
+    const selected=entryFallback({ramp:()=>zigzagEntry(rotated,fromZ,tanAngle)})
+    if(!selected)throw new Error(entrySkipMessage(`Profile at (${path[fromIdx].x.toFixed(2)}, ${path[fromIdx].y.toFixed(2)})`))
+    for(const p of selected.value)moves.push({type:'feed',...p,feed:rampRate,role:'ramp'})
+    return fromIdx
+  }
+
   let landed = -1
   rampDescent(moves, (length, visit) => {
     let distAccum = 0
@@ -346,8 +358,6 @@ export function rampTo(
       visit(path[j], distAccum)
       if (distAccum >= length) landed = j
     }
-    // A contour too short to carry the ramp in 50 laps: finish the drop where it began.
-    if (landed < 0) visit(path[fromIdx], length)
   }, fromZ, toZ, totalDrop / tanAngle, rampRate)
   return landed < 0 ? fromIdx : landed
 }
@@ -419,7 +429,7 @@ export function retractFrom(moves: ToolpathMove[], retractZ: number, clearanceZ:
 // through here, so the shape and the height setting live in one place.
 
 /** WO-2835 default floor-hop height (mm): the middle of the operator's 0.2-0.5 mm (2026-10-15). */
-export const DEFAULT_FLOOR_HOP_MM = 0.3
+export const DEFAULT_FLOOR_HOP_MM = standoffMm('cleared_floor')
 
 /** The operation's floor-hop height from its linking settings: absent is the default, 0 turns
  *  the hop off (the operation keeps its legacy reposition), anything negative or not finite
@@ -480,4 +490,20 @@ export function floorHopAlong(
     const last = i === path.length - 1
     moves.push({ type: 'rapid', x: b.x, y: b.y, z: last ? (land ? z : z + hop) : lift(sb), role: 'rapid' })
   }
+}
+
+/** P1-H2 (TOOLPATH-SPEC H2): true when a tool of radius `reach` landing at `centre` meets
+ *  UNCUT rough stock - the stock as loaded, still at its original top, whose real height is
+ *  not known. Open air beside the stock and material already machined read false: there the
+ *  approach stays stock-aware. With no stock information at all, nothing is rough. */
+export function landsOnRoughStock(
+  src: { readonly remaining?: StockState; readonly stockBlock?: ToolpathStockBlock }, centre: Vec2, reach: number,
+): boolean {
+  const r = Math.max(0, reach)
+  if (src.remaining) {
+    const high = highestMaterialOver(src.remaining, { minX: centre.x - r, minY: centre.y - r, maxX: centre.x + r, maxY: centre.y + r })
+    return high !== undefined && high >= src.remaining.bounds.maxZ - 1e-6
+  }
+  const b = src.stockBlock
+  return !!b && centre.x + r >= b.min.x && centre.x - r <= b.max.x && centre.y + r >= b.min.y && centre.y - r <= b.max.y
 }

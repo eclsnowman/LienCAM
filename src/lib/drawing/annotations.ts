@@ -448,7 +448,43 @@ function leaderTo(view: DrawingView, f: FaceFacts, label: Pt): DimensionGraphic 
 }
 
 /** Where a new dimension's label goes: beside the faces, off the part. */
-export function defaultDimensionLabel(kind: DrawingMeasurementKind, view: DrawingView, faces: FaceFacts[]): Pt {
+export function defaultDimensionLabel(kind: DrawingMeasurementKind, view: DrawingView, faces: FaceFacts[], taken: ReadonlyArray<LabelRect> = []): Pt {
+  const first = firstDimensionLabel(kind, view, faces)
+  if (taken.length === 0) return first.at
+  // another label already sits there: step straight out from the part until the text is clear of it
+  let at = first.at
+  for (let i = 0; i < 12 && labelHits(at, taken); i++) at = add2(at, scale2(first.out, LABEL_STEP_MM))
+  return at
+}
+
+/** A label's text box on paper, sheet mm. */
+export interface LabelRect { x0: number; y0: number; x1: number; y1: number }
+
+/** A generous box for a dimension label: its widest line runs about 1.6 mm a character at 3.5 mm text, plus the tolerance stack. */
+const LABEL_MIN_W_MM = 18
+const LABEL_H_MM = 7
+const LABEL_STEP_MM = 6
+
+const labelBox = (at: Pt, widthMm = LABEL_MIN_W_MM): LabelRect => ({ x0: at[0] - widthMm / 2, x1: at[0] + widthMm / 2, y0: at[1] - LABEL_H_MM / 2 - 1.5, y1: at[1] + LABEL_H_MM / 2 })
+const labelHits = (at: Pt, taken: ReadonlyArray<LabelRect>): boolean => {
+  const b = labelBox(at)
+  return taken.some((t) => b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0)
+}
+
+/** The boxes of the labels already on the sheet (dimensions and hole callouts), so a new label can be put clear of them. */
+export function existingLabelRects(doc: Pick<DrawingDocument, 'annotations'>): LabelRect[] {
+  const out: LabelRect[] = []
+  for (const a of doc.annotations) {
+    if (a.kind !== 'dimension' || a.labelSheetMm === undefined) continue
+    const chars = a.hole !== undefined ? Math.max(0, ...(a.hole.lastGoodText ?? []).map((l) => l.length)) : 0
+    const w = Math.max(LABEL_MIN_W_MM, chars * 1.6 + 2)
+    // a callout's text runs to either side of its label point, so cover both
+    out.push(a.hole !== undefined ? labelBox(a.labelSheetMm, w * 2) : labelBox(a.labelSheetMm))
+  }
+  return out
+}
+
+function firstDimensionLabel(kind: DrawingMeasurementKind, view: DrawingView, faces: FaceFacts[]): { at: Pt; out: Pt } {
   const centre = view.sheetOriginMm
   if (kind === 'linear' && faces[0].normal) {
     const pts = faces.flatMap((f) => f.points.map((p) => modelToSheet(view, p)))
@@ -461,14 +497,14 @@ export function defaultDimensionLabel(kind: DrawingMeasurementKind, view: Drawin
     const side = Math.sign(dot2(sub2(mid, centre), perp)) || -1
     let extent = -Infinity
     for (const p of pts) extent = Math.max(extent, dot2(sub2(p, mid), perp) * side)
-    return add2(mid, scale2(perp, side * (Math.max(0, extent) + 8)))
+    return { at: add2(mid, scale2(perp, side * (Math.max(0, extent) + 8))), out: scale2(perp, side) }
   }
   const anchor = modelToSheet(view, faces[0].centroid)
   const away = sub2(anchor, centre)
   const d = Math.hypot(away[0], away[1])
   const u: Pt = d < 1e-6 ? [0.7071, -0.7071] : [away[0] / d, away[1] / d]
   const r = (faces[0].radiusMm ?? 0) * viewK(view)
-  return add2(anchor, scale2(u, r + 10))
+  return { at: add2(anchor, scale2(u, r + 10)), out: u }
 }
 
 // ---------------------------------------------------------------------------
@@ -856,20 +892,22 @@ export function setSheetUnits(doc: DrawingDocument, sheetId: string, unit: 'mm' 
 }
 
 /** Record proved values as last-good (a cache with provenance, plan 4.2 step 7). Not a drawing edit: `editedAt` stays. */
-export function withLastGood(doc: DrawingDocument, updates: ReadonlyArray<{ id: string; value: number; unit: 'mm' | 'deg'; measuredAt: SourceRevision }>): DrawingDocument {
+export function withLastGood(doc: DrawingDocument, updates: ReadonlyArray<{ id: string; value: number; unit: 'mm' | 'deg'; measuredAt: SourceRevision; /** a hole callout's proved text */ text?: string[] }>): DrawingDocument {
   if (updates.length === 0) return doc
   const byId = new Map(updates.map((u) => [u.id, u]))
   return {
     ...doc,
     annotations: doc.annotations.map((a) => {
       const u = byId.get(a.id)
-      return u === undefined || a.kind !== 'dimension' ? a : { ...a, lastGood: { value: u.value, unit: u.unit, measuredAt: u.measuredAt } }
+      if (u === undefined || a.kind !== 'dimension') return a
+      return { ...a, lastGood: { value: u.value, unit: u.unit, measuredAt: u.measuredAt }, ...(a.hole !== undefined && u.text !== undefined ? { hole: { ...a.hole, lastGoodText: u.text } } : {}) }
     }),
   }
 }
 
 /** True when a proved value differs from what the dimension caches. */
-export function lastGoodDiffers(dim: DrawingDimension, value: number, measuredAt: SourceRevision | undefined): boolean {
+export function lastGoodDiffers(dim: DrawingDimension, value: number, measuredAt: SourceRevision | undefined, text?: readonly string[]): boolean {
+  if (text !== undefined && dim.hole !== undefined && (dim.hole.lastGoodText ?? []).join('\n') !== text.join('\n')) return true
   const lg = dim.lastGood
   if (lg === undefined) return true
   return Math.abs(lg.value - value) > 1e-9 || lg.measuredAt.geometryFingerprint !== (measuredAt?.geometryFingerprint ?? '')
@@ -894,7 +932,7 @@ export function restoreDrawingEdit(target: DrawingDocument, current: DrawingDocu
       const c = now.get(a.id)
       if (a.kind !== 'dimension' || c === undefined || c.kind !== 'dimension') return a
       const same = c.referenceIds.length === a.referenceIds.length && c.referenceIds.every((id, i) => id === a.referenceIds[i])
-      return same && c.lastGood !== undefined ? { ...a, lastGood: c.lastGood } : a
+      return same && c.lastGood !== undefined ? { ...a, lastGood: c.lastGood, ...(a.hole !== undefined && c.hole !== undefined ? { hole: { ...a.hole, ...(c.hole.lastGoodText !== undefined ? { lastGoodText: c.hole.lastGoodText } : {}) } } : {}) } : a
     }),
   }
 }

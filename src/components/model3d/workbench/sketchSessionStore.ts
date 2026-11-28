@@ -38,6 +38,7 @@ import type { SketchPointEntity } from '../../../lib/sketch/types'
 import type { BlockEditSessionMeta } from '../../../lib/sketch/blocks'
 import type { Units } from '../../../lib/ui/unitFormat'
 import { resolveSolverAvailability, type SolverAvailability } from './solverAvailability'
+import { isNewUiOn } from '../../../ui2/newUiSwitch'
 import {
   injectWorkbenchOrigin,
   WORKBENCH_ORIGIN_ENTITY_ID,
@@ -72,9 +73,12 @@ export interface SketchSessionState {
   /** Sketch-scoped selection. NOT the DAG/tree selection the page's `selectedId` holds. */
   selectedIds: string[]
   dimEditor: SketchDimEditorState | null
-  /** Always null: the workbench arms no text tool. Kept because the port's shape demands it, and a
-   *  NAMED always-null is a contract, where a missing member is a crash. */
+  /** B-03: the text entity under a live in-canvas edit (placed by the Text tool or opened by a
+   *  double-click), or null. Mirrors CAM's `sketchTextEditId`; `SketchTextInput` mounts while it is
+   *  set and takes the keyboard, so typed letters never reach the shortcut map. */
   textEditId: string | null
+  /** B-03: the insertion caret of that edit (CAM's `sketchTextCaretIndex`). The layer draws it. */
+  textCaretIndex: number | null
   /** WO SKC-17 (BK-123(2)): CAM parity for the constraint-glyph show/hide toggle
    *  (useCamStore.sketchGlyphsVisible). A display PREFERENCE, not per-document state -- like CAM's
    *  field, it survives across `begin()`/`end()` (a session boundary is not a reason to re-show
@@ -93,7 +97,7 @@ export interface SketchSessionState {
 
 const REST: SketchSessionState = {
   active: false, solverAvailability: 'not-started', sketch: null, sketchNodeId: null, frame: null,
-  selectedIds: [], dimEditor: null, textEditId: null, glyphsVisible: true,
+  selectedIds: [], dimEditor: null, textEditId: null, textCaretIndex: null, glyphsVisible: true,
   blockEditId: null, blockEditOuterIds: null,
 }
 
@@ -148,6 +152,10 @@ export interface SketchSessionDeps {
    *  actually executes a command, and the page records `[nodeId]` and clears the redo tail -- keeping
    *  the two stacks in lockstep exactly as every dialog/suppress/reorder command already does. */
   onHistoryStep: (nodeId: string) => void
+  /** B-04 slice 2 (Make a parameter): add part parameter `name` = `source` as one undo step on the
+   *  model history. Answers the refusal sentence, or null when it was added. Optional so the test
+   *  harnesses that predate it keep compiling (the sketch then says it has no parameters). */
+  defineParameter?: (name: string, source: string) => string | null
 }
 
 type Listener = () => void
@@ -209,6 +217,7 @@ class SketchSessionStore {
       selectedIds: [],
       dimEditor: null,
       textEditId: null,
+      textCaretIndex: null,
     })
   }
 
@@ -236,7 +245,17 @@ class SketchSessionStore {
    *  (a pure display toggle changes no geometry, so a re-run produces the identical profile) and
    *  cheaper than adding a repaint-only deps member the page would have to wire on top of it. */
   toggleGlyphsVisible = (): void => {
-    this.setState({ glyphsVisible: !this.state.glyphsVisible })
+    this.setGlyphsVisible(!this.state.glyphsVisible)
+  }
+
+  /** Set the glyph preference outright (the new UI's part editor starts it off; see
+   *  ui2/sketch/session.ts PART_SKETCH_SHOWS_ALL_CONSTRAINTS). Repaints like the toggle. */
+  /** Host display mode, not session state: set by the new UI's part editor (session.ts). */
+  glyphsFocus = false
+
+  setGlyphsVisible = (visible: boolean): void => {
+    if (visible === this.state.glyphsVisible) return
+    this.setState({ glyphsVisible: visible })
     const { sketchNodeId } = this.state
     if (sketchNodeId !== null) this.deps?.onDocumentChanged(sketchNodeId)
   }
@@ -258,12 +277,17 @@ class SketchSessionStore {
     return {
       selectedIds: new Set(this.state.selectedIds),
       glyphsVisible: this.state.glyphsVisible,
-      editingId: null,
-      caretIndex: null,
+      // ONE-PART-EDITOR (11-02): in the part editor, "Show constraints" off still shows the badges
+      // of what is selected or hovered; the old UI's workbench keeps off = none
+      glyphsFocus: this.glyphsFocus,
+      editingId: this.state.textEditId,
+      caretIndex: this.state.textCaretIndex,
       originAnchorId: WORKBENCH_ORIGIN_ENTITY_ID,
       originAnchorFixId: WORKBENCH_ORIGIN_FIX_ID,
       axisEntityIds: AXIS_ENTITY_IDS,
       axisFixIds: AXIS_FIX_IDS,
+      // the new UI draws a corner where two line ends meet as a plain dot, not a badge (display only)
+      plainEndJoins: isNewUiOn(),
       // SKC-BLOCKS Stage 4: while a block edit-in-place session is open, ghost everything that is
       // NOT part of the edited block (the captured outerIds), excluding the origin/axis anchors --
       // those are the shared session backdrop, not "the rest of the sketch", exactly like CAM's own

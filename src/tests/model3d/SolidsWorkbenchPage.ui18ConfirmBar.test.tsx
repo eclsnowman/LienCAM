@@ -103,7 +103,8 @@ describe('SolidsWorkbenchPage shared confirm bar (WO UI-18 D2)', () => {
     expect(bar.className).toContain('workbench-confirm-bar')
     // e149adaa (WO-193) added visible construction planes as a valid target,
     // widening this hint's wording.
-    expect(bar.textContent).toMatch(/click a base plane, visible construction plane, or flat face/i)
+    // repinned 11-03 (audit A6): the same ask in one short line, plane or flat face
+    expect(bar.textContent).toMatch(/click a plane or a flat face to start the sketch/i)
 
     fireEvent.click(screen.getByTestId('workbench-cancel-plane-pick'))
     expect(screen.queryByTestId('solids-workbench-plane-pick-hint')).toBeNull()
@@ -193,7 +194,7 @@ describe('SolidsWorkbenchPage shared confirm bar (WO UI-18 D2)', () => {
         const bar = screen.getByTestId('solids-workbench-pushpull-hint')
         expect(bar.className).toContain('workbench-confirm-bar--refusal')
       }, { timeout: 20_000 })
-      expect(screen.getByTestId('solids-workbench-pushpull-hint').textContent).toMatch(/DEFEATURE_UNSUPPORTED|solid|out-of-class/i)
+      expect(screen.getByTestId('solids-workbench-pushpull-hint').textContent).toContain('Push/Pull could not keep the body closed at this distance. Try a smaller distance or choose another face.')
     } finally {
       // WO FLAKE-1 audit (minor finding 3): a throw from waitForCompletion() or
       // the assertions above must still release the monkey-patched editFeature,

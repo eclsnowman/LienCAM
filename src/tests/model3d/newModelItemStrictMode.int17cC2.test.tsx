@@ -1,3 +1,4 @@
+import { newModelPart, leaveModelPart, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // WO INT-17C Stage C2: RENDER-GATE regression guard for the "Maximum update
@@ -32,10 +33,11 @@
 // non-StrictMode sibling test already proves.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
+import { render, screen, cleanup } from '@testing-library/react'
 import { createElement, StrictMode } from 'react'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -52,14 +54,14 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) =>
-      createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) =>
+      createElement(actual.ModelSceneRuntime, {
         ...props,
         createClient: createFakeGeomClient,
         createSceneRuntime: fakeCreateSceneRuntime,
@@ -71,6 +73,8 @@ const { default: App } = await import('../../App')
 const { useCamStore } = await import('../../store')
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
@@ -82,9 +86,7 @@ afterEach(() => {
 })
 
 async function waitReady() {
-  await waitFor(() =>
-    expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-  { timeout: 10000 })
+  await waitForModelReady()
 }
 
 describe('INT-17C Stage C2: New Model Item under StrictMode (dev-mount parity)', () => {
@@ -100,7 +102,7 @@ describe('INT-17C Stage C2: New Model Item under StrictMode (dev-mount parity)',
     // cleanup's cascading setState-in-render loop, or React logs "Maximum
     // update depth exceeded" and the tree never reaches 'ready'. Either way
     // waitReady() below times out/fails; after the fix it resolves normally.
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
 
     expect(useCamStore.getState().workspace).toBe('part')
     const itemAId = useCamStore.getState().activeModelItemId
@@ -111,7 +113,7 @@ describe('INT-17C Stage C2: New Model Item under StrictMode (dev-mount parity)',
 
     // GEO-UNIFY-S1b: the floating banner is gone; the equivalent is now the
     // in-panel model-workspace-header row (ModelWorkspaceHeader.tsx).
-    expect(screen.getByTestId('model-workspace-header')).toBeTruthy()
+    expect(screen.getByTestId('model-switcher')).toBeTruthy()
 
     // The crash-loop's own signature: an exploding, monotonically-growing
     // document generation for the new item. A healthy create settles at a
@@ -121,7 +123,7 @@ describe('INT-17C Stage C2: New Model Item under StrictMode (dev-mount parity)',
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(getDocumentGeneration(itemAId!)).toBe(generationAfterReady)
 
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     expect(useCamStore.getState().workspace).toBe('cam')
     expect(useCamStore.getState().project.modelItems).toHaveLength(1)
   })

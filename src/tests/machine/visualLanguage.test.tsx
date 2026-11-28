@@ -346,7 +346,8 @@ describe('WO-049: four-role visual language — role classes applied', () => {
   })
 
   it('LATCHING: the latched treatment survives :disabled (contrast fix)', () => {
-    const body = ruleBody('.control-page .control-chip-active:disabled')
+    // Owner 2026-11-17: disabled appearance uses the deferred paint flag.
+    const body = ruleBody('.control-page .control-chip-active:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])')
     expect(body).toContain('var(--text-active)')
     expect(body).toContain('var(--accent)')
     // The :disabled selector is in the same rule as the non-disabled one.

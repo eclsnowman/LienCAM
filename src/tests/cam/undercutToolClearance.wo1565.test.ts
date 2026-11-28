@@ -36,7 +36,11 @@ import type { ToolpathCompleteWithNotices } from '../../lib/cam/toolpathWorker'
 import type { ClearanceMesh } from '../../lib/cam/holderClearance'
 import { buildContourToolpath } from '../../lib/cam/contour2d'
 import { buildPocketToolpath } from '../../lib/cam/pocket2d'
+import { expectT2Feeds, feedBlindMoves, profileFeedBlindDigest } from '../helpers/profileLinkReplay'
+import { resolveFeedrates } from '../../lib/cam/feedrates'
 import { ensureClipperReady } from '../../lib/cam/face2d/clipperOffset'
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
+import { fitPlanarFeedRuns } from '../../cam3d/rough/smoothPath'
 
 // ── Geometry ─────────────────────────────────────────────────────────────────
 
@@ -137,7 +141,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 1.5, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const STEM_LOOP: LoopData = {
   id: 'stem', closed: true, type: 'contour',
@@ -186,12 +190,13 @@ async function contour(t: Tool, reach: ToolReachInputs = {}): Promise<ToolpathCo
 
 interface Sample { x: number; y: number; z: number; type: ToolpathMove['type'] }
 
-function samples(moves: readonly ToolpathMove[], step = 0.1): Sample[] {
+function samples(fitted: readonly ToolpathMove[], step = 0.1): Sample[] {
+  // F2-2D: Contour and Pocket post arcs; walk them on their curve at the same step.
+  const moves = sampleArcMovesForLinearConsumers(fitted, { maxChordMm: step })
   const out: Sample[] = []
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1]
     const b = moves[i]
-    expect(b.type === 'arc_cw' || b.type === 'arc_ccw', 'the contour fixture is polyline-only').toBe(false)
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / step))
     for (let k = 0; k <= n; k++) {
       const t = k / n
@@ -230,7 +235,7 @@ function stopNotices(response: ToolpathCompleteWithNotices): string[] {
 
 // ── Evidence (WRITE_EVIDENCE=1 only) ─────────────────────────────────────────
 
-const EVIDENCE_DIR = join('src', 'tests', 'evidence', 'WO-1565')
+const EVIDENCE_DIR = join('.test-scratch', 'src', 'tests', 'evidence', 'WO-1565')
 
 function writePicture(name: string, title: string, boxes: readonly Box[], before: readonly ToolpathMove[],
   after: ToolpathMove[], notices: readonly string[]): void {
@@ -313,7 +318,8 @@ describe('WO-1565 lollipop under the lip', () => {
     const t = lollipop(12)
     const builder = buildContourToolpath(contourPayload(t))
     const response = await contour(t, { clearancePart: part, remainingStock, clearanceAllowanceMm: ALLOWANCE })
-    expect(response.moves).toEqual(builder)
+    // F2-2D: the worker's one 2D fit is the only change from the builder: nothing is trimmed.
+    expect(response.moves).toEqual(fitPlanarFeedRuns(builder))
     expect(stopNotices(response)).toEqual([])
     // Checked here from plain geometry: the neck clears the lip by the allowance.
     expect(smallestGap(response.moves, LIP, LOLLIPOP_NECK_BOTTOM, LOLLIPOP_NECK_BOTTOM + 12, 1.5))
@@ -359,7 +365,7 @@ describe('WO-1565 slot cutter under a shelf', () => {
     const response = await contour(DISC_20, {
       clearancePart: meshOf([STEM, SHELF_5]), remainingStock: silhouetteStock([STEM, SHELF_5]), clearanceAllowanceMm: ALLOWANCE,
     })
-    expect(response.moves).toEqual(buildContourToolpath(contourPayload(DISC_20)))
+    expect(response.moves).toEqual(fitPlanarFeedRuns(buildContourToolpath(contourPayload(DISC_20))))
     expect(stopNotices(response)).toEqual([])
   })
 
@@ -496,7 +502,11 @@ describe('WO-1565 an open pocket with a no-neck tool', () => {
   it('6. gives today\'s result unchanged', async () => {
     const response = await runWorker('COMPUTE_POCKET', payload)
     expect(response.type).toBe('TOOLPATH_COMPLETE')
-    expect((response as ToolpathCompleteWithNotices).moves).toEqual(buildPocketToolpath(payload))
+    // P1-T2 (Architect 11-12): the worker's load-feed pass may split a cut and lower its feed
+    // (50 to 100%); the toolpath is the builder's, move for move, with those splits folded.
+    const built = buildPocketToolpath(payload), moves = (response as ToolpathCompleteWithNotices).moves
+    expect(feedBlindMoves(moves)).toEqual(feedBlindMoves(built))
+    expectT2Feeds(profileFeedBlindDigest(moves).feeds, profileFeedBlindDigest(built).feeds, resolveFeedrates(FLAT_6, undefined).feedRate)
     expect((response as ToolpathCompleteWithNotices).notices).toBeUndefined()
   })
 })

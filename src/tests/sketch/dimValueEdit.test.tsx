@@ -133,7 +133,7 @@ function makeSketch(
   constraints: SketchConstraint[] = [],
   dimensions: SketchDimension[] = [],
 ): Sketch {
-  return { id: 'sk', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
 }
 
 /** Fully defined 40x30 rectangle, l1 = bottom, l3 = top — l3's length is

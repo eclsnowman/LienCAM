@@ -362,7 +362,7 @@ describe('INT-14 AC6: the v8 -> v9 project migration', () => {
   // it does not perturb this fixture's v12-era assertions. See
   // src/tests/store/blockMigration.test.ts for the v12->13 chain's own
   // additive/identity coverage.
-  it('CURRENT_PROJECT_SCHEMA_VERSION is 18 -- the claim an older build fails loud against', () => {
+  it('CURRENT_PROJECT_SCHEMA_VERSION is 20 -- the claim an older build fails loud against', () => {
     // 13 -> 14 (SKC-BLOCKS-S5): adds Sketch.blockDefs + SketchBlockEntity.defId,
     // additive/identity for any project without def-backed blocks (this fixture
     // has none). Chain coverage: src/tests/store/migrations.
@@ -371,7 +371,9 @@ describe('INT-14 AC6: the v8 -> v9 project migration', () => {
     // adds setup default-height intent and each operation's height source.
     // 16 -> 17 claims persisted Adaptive Clearing authored semantics. 17 -> 18
     // repairs persisted open-contour entry intent to match pre-v18 plunge motion.
-    expect(CURRENT_PROJECT_SCHEMA_VERSION).toBe(19)
+    // WO-3357 (4f2b9327a9): v20 adds sketch layers. These sketch-free
+    // fixtures still round-trip; the newer-schema refusal matrix remains intact.
+    expect(CURRENT_PROJECT_SCHEMA_VERSION).toBe(20)
   })
 })
 

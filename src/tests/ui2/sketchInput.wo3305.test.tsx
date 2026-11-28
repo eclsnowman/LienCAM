@@ -26,7 +26,7 @@ function rect(prefix: string, w: number, h: number): SketchEntity[] {
 }
 
 function sketch(id: string, w: number): Sketch {
-  return { id, layerId: `${id}-layer`, entities: rect(id, w, 20), constraints: [], dimensions: [], solveStatus: null } as unknown as Sketch
+  return { id, layers: [{ id: `${id}-layer`, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: `${id}-layer`, entities: rect(id, w, 20), constraints: [], dimensions: [], solveStatus: null } as unknown as Sketch
 }
 
 function model(): FeatureDag {

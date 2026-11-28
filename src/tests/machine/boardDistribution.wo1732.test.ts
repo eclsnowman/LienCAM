@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { deskBuildSkipReason } from '../support/deskBuildPrerequisites'
 
 // WO-1732 - the canonical Windows desk build must ship the board data beside
 // the executable, and the existing smoke must drive that data through the real
@@ -22,7 +23,7 @@ const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex
 let buildOutput = ''
 let smokeOutput = ''
 
-describe.skipIf(process.platform !== 'win32')('WO-1732 board data distribution', () => {
+describe.skipIf(deskBuildSkipReason(BUILD_SCRIPT) !== null)('WO-1732 board data distribution', () => {
   beforeAll(() => {
     mkdirSync(BUILT_BOARDS, { recursive: true })
     writeFileSync(join(BUILT_BOARDS, 'stale.json'), '{"deviceType":999}')

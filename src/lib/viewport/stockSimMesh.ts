@@ -70,6 +70,36 @@ export interface StockSimLayout {
    * A bottom quad follows them when bottomZ is set.
    */
   sides: ReadonlyArray<{ ix: number; iy: number; side: 0 | 1 | 2 | 3 }>
+  /**
+   * Per-cell normalized gradient scratch, kept between updates so a partial update
+   * (stock-sim plan P4-10) recomputes only the cells near a change. Allocated on the
+   * first update; valid only once `meshed` is true.
+   */
+  gradX?: Float32Array
+  gradY?: Float32Array
+  gradZ?: Float32Array
+  /** True once a whole-grid update has filled every vertex and the gradient scratch. */
+  meshed?: boolean
+}
+
+/** Inclusive cell-index box. */
+export interface StockSimCellBox { readonly ix0: number; readonly ix1: number; readonly iy0: number; readonly iy1: number }
+
+/**
+ * What an update rewrote, for a partial GPU upload: `null` = everything. Otherwise
+ * per-row runs of top vertices and of wall-buffer quads (interior walls and outer
+ * sides), as [firstVertex, vertexCount] pairs into the layout's top / wall buffers.
+ */
+export interface StockSimMeshChange {
+  readonly top: ReadonlyArray<readonly [number, number]>
+  readonly wall: ReadonlyArray<readonly [number, number]>
+}
+
+/** Index of cell (ix, iy)'s first interior wall: walls are pushed row-major, +x then +y. */
+function firstWallOfCell(ix: number, iy: number, nx: number, ny: number): number {
+  // Rows below the last carry nx-1 (+x) + nx (+y) walls; within such a row each cell
+  // before the last carries 2. The last row carries only the nx-1 (+x) walls.
+  return iy < ny - 1 ? iy * (2 * nx - 1) + 2 * ix : iy * (2 * nx - 1) + ix
 }
 
 // Top-vert corner offsets within a cell base (each entry is 3 floats stride).
@@ -95,6 +125,7 @@ export function buildStockSimTopology(
   x0: number,
   y0: number,
   bottomZ?: number,
+  initialTops?: ArrayLike<number>,
 ): StockSimLayout {
   const cellCount = nx * ny
 
@@ -126,6 +157,7 @@ export function buildStockSimTopology(
       topIndices[t++] = base + C00
       topIndices[t++] = base + C11
       topIndices[t++] = base + C01
+      if (initialTops && bottomZ !== undefined && initialTops[cell] <= bottomZ) topIndices.fill(base, t - 6, t)
     }
   }
 
@@ -151,7 +183,8 @@ export function buildStockSimTopology(
       sides.push({ ix, iy: ny - 1, side: 3 })
     }
   }
-  const wallQuadCount = walls.length + sides.length + (closed ? 1 : 0)
+  const bottomCount = closed ? initialTops ? nx * ny : 1 : 0
+  const wallQuadCount = walls.length + sides.length + bottomCount
 
   const wallPositions = new Float32Array(wallQuadCount * 4 * 3)
   const wallNormals = new Float32Array(wallQuadCount * 4 * 3)
@@ -168,16 +201,35 @@ export function buildStockSimTopology(
     wallIndices[i + 5] = vb + 3
   }
 
-  // The bottom face never moves: fill it once, facing -Z.
-  if (bz !== null) {
-    const vb = (wallQuadCount - 1) * 4
-    const xR = nx * csx + x0
-    const yT = ny * csy + y0
-    setVert(wallPositions, vb + 0, x0, y0, bz)
-    setVert(wallPositions, vb + 1, x0, yT, bz)
-    setVert(wallPositions, vb + 2, xR, yT, bz)
-    setVert(wallPositions, vb + 3, xR, y0, bz)
+  // A zero-area wall still draws a line in wire view. Collapse every edge
+  // whose adjacent original columns are both air, including the outer frame.
+  if (initialTops && bz !== null) {
+    const empty = (cell: number) => initialTops[cell] <= bz
+    for (let w = 0; w < walls.length; w++) {
+      const { ix, iy, axis } = walls[w], cell = iy * nx + ix
+      if (empty(cell) && empty(cell + (axis === 0 ? 1 : nx))) wallIndices.fill(w * 4, w * 6, w * 6 + 6)
+    }
+    for (let s = 0; s < sides.length; s++) {
+      const { ix, iy } = sides[s], w = walls.length + s
+      if (empty(iy * nx + ix)) wallIndices.fill(w * 4, w * 6, w * 6 + 6)
+    }
+  }
+
+  // A shaped blank has a bottom tile only under occupied columns. One large
+  // rectangle would fill a tube's bore and the air outside a round bar.
+  if (bz !== null) for (let cell = 0; cell < bottomCount; cell++) {
+    const vb = (walls.length + sides.length + cell) * 4
+    const ix = cell % nx, iy = Math.floor(cell / nx)
+    const left = initialTops ? x0 + ix * csx : x0
+    const lower = initialTops ? y0 + iy * csy : y0
+    const right = initialTops ? left + csx : x0 + nx * csx
+    const upper = initialTops ? lower + csy : y0 + ny * csy
+    setVert(wallPositions, vb, left, lower, bz)
+    setVert(wallPositions, vb + 1, left, upper, bz)
+    setVert(wallPositions, vb + 2, right, upper, bz)
+    setVert(wallPositions, vb + 3, right, lower, bz)
     for (let k = 0; k < 4; k++) wallNormals[(vb + k) * 3 + 2] = -1
+    if (initialTops && initialTops[cell] <= bz) wallIndices.fill(vb, (walls.length + sides.length + cell) * 6, (walls.length + sides.length + cell + 1) * 6)
   }
 
   return {
@@ -206,11 +258,17 @@ function setXY(arr: Float32Array, vert: number, x: number, y: number): void {
 }
 
 /**
- * Fill top Z + normals and wall positions + normals from a fresh heights array.
+ * Fill top Z + normals and wall positions + normals from the heights array.
  * Mutates the layout's typed arrays in place (fixed topology; no reallocation).
  *
  * @param threshold absolute height delta above which a corner is a "cliff".
  *   Compute as STOCK_SIM_CLIFF_THRESHOLD_FACTOR * min(csx,csy) at the call site.
+ * @param changed the cells whose heights changed since the previous update on this
+ *   layout (stock-sim plan P4-10). Omitted or 'all' = rebuild everything. A box
+ *   rewrites only what those cells reach: gradients 1 cell out (central differences),
+ *   corners 2 cells out (a corner averages 4 cells' gradients), and the walls and sides
+ *   of those cells. The result is byte-identical to a whole rebuild.
+ * @returns the vertex runs rewritten, or null when everything was.
  */
 export function updateStockSimMesh(
   heights: Float32Array,
@@ -218,18 +276,38 @@ export function updateStockSimMesh(
   ny: number,
   layout: StockSimLayout,
   threshold: number,
-): void {
+  changed?: StockSimCellBox | 'all' | null,
+): StockSimMeshChange | null {
   const { csx, csy, topPositions, topNormals, wallPositions, wallNormals, walls } = layout
 
   const hAt = (ix: number, iy: number): number => heights[iy * nx + ix]
 
+  if (layout.gradX === undefined || layout.gradX.length !== nx * ny) {
+    layout.gradX = new Float32Array(nx * ny)
+    layout.gradY = new Float32Array(nx * ny)
+    layout.gradZ = new Float32Array(nx * ny)
+    layout.meshed = false
+  }
+  const gradX = layout.gradX
+  const gradY = layout.gradY!
+  const gradZ = layout.gradZ!
+
+  const whole = changed === undefined || changed === 'all' || !layout.meshed
+  if (!whole && changed === null) return { top: [], wall: [] }
+  const box: StockSimCellBox = whole || changed === null || typeof changed === 'string' || changed === undefined
+    ? { ix0: 0, ix1: nx - 1, iy0: 0, iy1: ny - 1 }
+    : changed
+  const clampX = (v: number) => Math.max(0, Math.min(nx - 1, v))
+  const clampY = (v: number) => Math.max(0, Math.min(ny - 1, v))
+  // Gradients read the 4-neighbourhood: 1 cell out. Corners average the gradients of
+  // the up-to-4 cells round a grid corner: cells owning such a corner sit 2 cells out.
+  const gx0 = clampX(box.ix0 - 1), gx1 = clampX(box.ix1 + 1), gy0 = clampY(box.iy0 - 1), gy1 = clampY(box.iy1 + 1)
+  const rx0 = clampX(box.ix0 - 2), rx1 = clampX(box.ix1 + 2), ry0 = clampY(box.iy0 - 2), ry1 = clampY(box.iy1 + 2)
+
   // Per-cell gradient (central differences, clamped at borders), normalized.
   // g = (-dh/dx, -dh/dy, 1) so the surface normal points up the slope.
-  const gradX = new Float32Array(nx * ny)
-  const gradY = new Float32Array(nx * ny)
-  const gradZ = new Float32Array(nx * ny)
-  for (let iy = 0; iy < ny; iy++) {
-    for (let ix = 0; ix < nx; ix++) {
+  for (let iy = gy0; iy <= gy1; iy++) {
+    for (let ix = gx0; ix <= gx1; ix++) {
       const xl = ix > 0 ? ix - 1 : ix
       const xr = ix < nx - 1 ? ix + 1 : ix
       const yl = iy > 0 ? iy - 1 : iy
@@ -259,8 +337,8 @@ export function updateStockSimMesh(
   //   cell(gx,gy-1)   -> its c01
   //   cell(gx-1,gy-1) -> its c11
   // We compute the resolved Z + normal once per (cell, localCorner) pair.
-  for (let iy = 0; iy < ny; iy++) {
-    for (let ix = 0; ix < nx; ix++) {
+  for (let iy = ry0; iy <= ry1; iy++) {
+    for (let ix = rx0; ix <= rx1; ix++) {
       const cell = iy * nx + ix
       const base = cell * 4
       // The four corners of THIS cell map to four grid corners:
@@ -353,8 +431,19 @@ export function updateStockSimMesh(
   const topZ = (cell: number, localCorner: number): number =>
     topPositions[(cell * 4 + localCorner) * 3 + 2]
 
-  // Walls. Each fills 4 verts: [top@A, top@B, bot@B, bot@A].
-  for (let w = 0; w < walls.length; w++) {
+  // Walls: every wall whose cells include a re-resolved cell. A cell's walls go to its
+  // +x and +y neighbours, so the cells one to the left and one below the resolved box
+  // own walls that touch it. Walls of a row's cell run are contiguous.
+  const wy0 = Math.max(0, ry0 - 1), wx0 = Math.max(0, rx0 - 1)
+  const wallRuns: Array<readonly [number, number]> = []
+  for (let iy = wy0; iy <= ry1; iy++) {
+    const first = firstWallOfCell(wx0, iy, nx, ny)
+    const end = rx1 + 1 < nx ? firstWallOfCell(rx1 + 1, iy, nx, ny) : (iy < ny - 1 ? firstWallOfCell(0, iy + 1, nx, ny) : walls.length)
+    for (let w = first; w < end; w++) writeWall(w)
+    if (end > first) wallRuns.push([first * 4, (end - first) * 4])
+  }
+
+  function writeWall(w: number): void {
     const { ix, iy, axis } = walls[w]
     const vb = w * 4
 
@@ -422,40 +511,55 @@ export function updateStockSimMesh(
 
   // Outer sides (WO-2509): each border cell edge drops from that cell's own top
   // corners to the stock bottom, so the side meets the top surface exactly.
+  // Sides are stored [-x(iy), +x(iy)] per row, then [-y(ix), +y(ix)] per column.
   const bottomZ = layout.bottomZ
-  if (bottomZ === null) return
-  const { sides, x0, y0 } = layout
-  for (let s = 0; s < sides.length; s++) {
-    const { ix, iy, side } = sides[s]
-    const vb = (walls.length + s) * 4
-    const cell = iy * nx + ix
-    const xL = ix * csx + x0
-    const xR = (ix + 1) * csx + x0
-    const yB = iy * csy + y0
-    const yT = (iy + 1) * csy + y0
-    // [A corner, B corner] of the edge, each with its local top-corner index.
-    // A -> B runs clockwise round the rim seen from above, so the quad
-    // [topA, topB, bottomB, bottomA] winds counter-clockwise seen from
-    // OUTSIDE: its front face is the outer face, matching the outward normal
-    // (the material is DoubleSide, which flips the normal on a back face).
-    let ax: number, ay: number, bx: number, by: number, ca: number, cb: number
-    let normalX = 0, normalY = 0
-    if (side === 0) { ax = xL; ay = yB; bx = xL; by = yT; ca = C00; cb = C01; normalX = -1 }
-    else if (side === 1) { ax = xR; ay = yT; bx = xR; by = yB; ca = C11; cb = C10; normalX = 1 }
-    else if (side === 2) { ax = xR; ay = yB; bx = xL; by = yB; ca = C10; cb = C00; normalY = -1 }
-    else { ax = xL; ay = yT; bx = xR; by = yT; ca = C01; cb = C11; normalY = 1 }
+  if (bottomZ !== null) {
+    const { sides, x0, y0 } = layout
+    const writeSide = (s: number): void => {
+      const { ix, iy, side } = sides[s]
+      const vb = (walls.length + s) * 4
+      const cell = iy * nx + ix
+      const xL = ix * csx + x0
+      const xR = (ix + 1) * csx + x0
+      const yB = iy * csy + y0
+      const yT = (iy + 1) * csy + y0
+      // [A corner, B corner] of the edge, each with its local top-corner index.
+      // A -> B runs clockwise round the rim seen from above, so the quad
+      // [topA, topB, bottomB, bottomA] winds counter-clockwise seen from
+      // OUTSIDE: its front face is the outer face, matching the outward normal
+      // (the material is DoubleSide, which flips the normal on a back face).
+      let ax: number, ay: number, bx: number, by: number, ca: number, cb: number
+      let normalX = 0, normalY = 0
+      if (side === 0) { ax = xL; ay = yB; bx = xL; by = yT; ca = C00; cb = C01; normalX = -1 }
+      else if (side === 1) { ax = xR; ay = yT; bx = xR; by = yB; ca = C11; cb = C10; normalX = 1 }
+      else if (side === 2) { ax = xR; ay = yB; bx = xL; by = yB; ca = C10; cb = C00; normalY = -1 }
+      else { ax = xL; ay = yT; bx = xR; by = yT; ca = C01; cb = C11; normalY = 1 }
 
-    setVert(wallPositions, vb + 0, ax, ay, topZ(cell, ca))
-    setVert(wallPositions, vb + 1, bx, by, topZ(cell, cb))
-    setVert(wallPositions, vb + 2, bx, by, bottomZ)
-    setVert(wallPositions, vb + 3, ax, ay, bottomZ)
+      setVert(wallPositions, vb + 0, ax, ay, topZ(cell, ca))
+      setVert(wallPositions, vb + 1, bx, by, topZ(cell, cb))
+      setVert(wallPositions, vb + 2, bx, by, bottomZ)
+      setVert(wallPositions, vb + 3, ax, ay, bottomZ)
 
-    for (let k = 0; k < 4; k++) {
-      wallNormals[(vb + k) * 3] = normalX
-      wallNormals[(vb + k) * 3 + 1] = normalY
-      wallNormals[(vb + k) * 3 + 2] = 0
+      for (let k = 0; k < 4; k++) {
+        wallNormals[(vb + k) * 3] = normalX
+        wallNormals[(vb + k) * 3 + 1] = normalY
+        wallNormals[(vb + k) * 3 + 2] = 0
+      }
+      wallRuns.push([(walls.length + s) * 4, 4])
     }
+    if (rx0 === 0) for (let iy = ry0; iy <= ry1; iy++) writeSide(2 * iy)
+    if (rx1 === nx - 1) for (let iy = ry0; iy <= ry1; iy++) writeSide(2 * iy + 1)
+    if (ry0 === 0) for (let ix = rx0; ix <= rx1; ix++) writeSide(2 * ny + 2 * ix)
+    if (ry1 === ny - 1) for (let ix = rx0; ix <= rx1; ix++) writeSide(2 * ny + 2 * ix + 1)
   }
+
+  if (whole) {
+    layout.meshed = true
+    return null
+  }
+  const topRuns: Array<readonly [number, number]> = []
+  for (let iy = ry0; iy <= ry1; iy++) topRuns.push([(iy * nx + rx0) * 4, (rx1 - rx0 + 1) * 4])
+  return { top: topRuns, wall: wallRuns }
 }
 
 function setVert(arr: Float32Array, vert: number, x: number, y: number, z: number): void {

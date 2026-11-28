@@ -24,7 +24,7 @@ const entities: SketchEntity[] = [
 
 function sketch(): Sketch {
   return {
-    id: 'sketch', layerId: 'layer', entities,
+    id: 'sketch', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities,
     constraints: [], dimensions: [], solveStatus: null,
   }
 }

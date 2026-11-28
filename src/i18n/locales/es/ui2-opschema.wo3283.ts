@@ -34,6 +34,10 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
   pocket: {
     tool: 'Herramienta',
     clearanceAllowanceMm: 'Holgura del mango',
+    minimizeZTravel: 'Minimizar recorrido en Z',
+    endCondition: 'Condición de fin',
+    pastStockBottom: 'Bajo la base del material',
+    targetEndWcs: 'Fin del corte (Z del WCS)',
     boundarySource: 'Contorno',
     geometry: 'Geometría',
     direction: 'Sentido de fresado',
@@ -62,6 +66,8 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
     cornerReliefEngagement: 'Compromiso máximo',
     help: {
       clearanceAllowanceMm: 'Holgura entre el cuello, el mango o el portaherramientas y la pieza o el material restante',
+      minimizeZTravel: 'Desactivado: los traslados entre cortes suben a la altura de retracción',
+      endCondition: 'Dónde termina el vaciado. Automático lo elige según el contorno',
       stepdown: 'Profundidad axial de corte por pasada',
       stepover: 'Compromiso radial entre pasadas',
       stockToLeave: 'Material dejado en las paredes para una pasada de acabado',
@@ -76,6 +82,7 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
     },
   },
   choice: {
+    planarEnd: { auto: 'Automático', geometry_floor: 'Fondo del contorno', through_stock: 'A través del material', explicit_depth: 'Z del WCS' },
     boundary: { geometry: 'Geometría seleccionada', stock: 'Bruto' },
     direction: { climb: 'Concordante', conventional: 'Convencional' },
     fill: { outside_in: 'De fuera a dentro', inside_out: 'De dentro a fuera' },

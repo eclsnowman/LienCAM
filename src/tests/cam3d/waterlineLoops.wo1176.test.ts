@@ -158,6 +158,75 @@ describe('classifyLevel: steep areas only', () => {
   });
 });
 
+/** An axis-aligned box (x0..x1, y0..y1, 0..h) added to `b`, faces CCW from outside. */
+function addBox(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number, h: number): void {
+  const v = (x: number, y: number, z: number) => b.vertex(x, y, z);
+  const p = [v(x0, y0, 0), v(x1, y0, 0), v(x1, y1, 0), v(x0, y1, 0), v(x0, y0, h), v(x1, y0, h), v(x1, y1, h), v(x0, y1, h)];
+  b.quad(p[0], p[3], p[2], p[1]); // bottom
+  b.quad(p[4], p[5], p[6], p[7]); // top
+  b.quad(p[0], p[1], p[5], p[4]); // south
+  b.quad(p[1], p[2], p[6], p[5]); // east
+  b.quad(p[2], p[3], p[7], p[6]); // north
+  b.quad(p[3], p[0], p[4], p[7]); // west
+}
+
+describe('classifyLevel: a short shallow gap between steep runs is closed (F1c)', () => {
+  // Two 10 mm boxes, x 0..20, y 0..16 and y 24..40, with an 8 mm gap between them. Around both at
+  // z 5 the flat 6 mm cutter's loop runs at x = 23 on the east side; across the middle of the gap
+  // nothing stands beside it for about 2 mm, so those edges read shallow.
+  const twoBoxes = () => { const b = new MeshBuilder(); addBox(b, 0, 0, 20, 16, 10); addBox(b, 0, 24, 20, 40, 10); return b.build(); };
+  const loop = () => rect(-3, -3, 23, 43, 92);
+  const onEast = (p: WaterlinePass, y: number) => {
+    for (let i = 0; i + 3 < p.xy.length; i += 2) {
+      const ax = p.xy[i], ay = p.xy[i + 1], bx = p.xy[i + 2], by = p.xy[i + 3];
+      if (Math.abs(ax - 23) < 1e-6 && Math.abs(bx - 23) < 1e-6 && Math.min(ay, by) <= y && Math.max(ay, by) >= y) return true;
+    }
+    return false;
+  };
+
+  it('keeps the side one pass across a gap shorter than minRunMm', async () => {
+    const passes = await classify(twoBoxes(), [loop()], 5, { minSlopeDeg: 40, minRunMm: 6 });
+    expect(passes.length).toBeGreaterThan(0);
+    expect(passes.some((p) => onEast(p, 20)), 'the east side runs straight across the gap').toBe(true);
+  });
+
+  it('still splits at a shallow gap of minRunMm or more', async () => {
+    const passes = await classify(twoBoxes(), [loop()], 5, { minSlopeDeg: 40, minRunMm: 1 });
+    expect(passes.some((p) => onEast(p, 20))).toBe(false);
+  });
+});
+
+describe('classifyLevel: confetti is judged on truly steep length, after gaps close (F1c)', () => {
+  // Posts stand beside the east side (x = 23) of a large loop; elsewhere nothing is near, so only
+  // the stretch beside each post reads steep (about the post's width plus 3.3 mm).
+  const posts = (w: number, ys: number[]) => {
+    const b = new MeshBuilder();
+    for (const y of ys) addBox(b, 16, y, 20, y + w, 10);
+    return b.build();
+  };
+  const loop = () => rect(-20, -20, 23, 60, 400);
+  const steepLen = (passes: WaterlinePass[]) => {
+    let len = 0;
+    for (const p of passes) for (let i = 2; i < p.xy.length; i += 2) len += Math.hypot(p.xy[i] - p.xy[i - 2], p.xy[i + 1] - p.xy[i - 1]);
+    return len;
+  };
+
+  it('two short steep runs joined across a short gap, together over minRunMm, are kept as one pass', async () => {
+    // Each run is about 5.8 mm (under 8); the gap between them about 2.6 mm.
+    const mesh = posts(2.5, [18, 26.5]);
+    expect(await classify(mesh, [loop()], 5, { minSlopeDeg: 40, minRunMm: 2 })).toHaveLength(2);
+    const passes = await classify(mesh, [loop()], 5, { minSlopeDeg: 40, minRunMm: 8 });
+    expect(passes).toHaveLength(1);
+    expect(steepLen(passes)).toBeGreaterThan(12);
+  });
+
+  it('scattered specks whose steep total stays under minRunMm are dropped, gaps closed or not', async () => {
+    // Two 0.4 mm posts: about 3.7 mm steep each (7.4 together, under 8), about 0.8 mm apart.
+    const passes = await classify(posts(0.4, [20, 24.5]), [loop()], 5, { minSlopeDeg: 40, minRunMm: 8 });
+    expect(passes).toHaveLength(0);
+  });
+});
+
 describe('clipPassToRegion', () => {
   const region = [new Float64Array([-5, -5, 5, -5, 5, 15, -5, 15])]; // x in [-5, 5]
   const square: WaterlinePass = {

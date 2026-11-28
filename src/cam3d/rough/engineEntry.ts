@@ -1,3 +1,4 @@
+import { adaptive3dSetting, ADAPTIVE_3D_ACTIVE } from '../../kernel/ops/adaptive/mode';
 // cam3d rough: the SINGLE read-only bridge to the 2D adaptive-clearing engine.
 //
 // The 3D rougher reuses the proven 2D adaptive engine
@@ -24,11 +25,39 @@ export type ProcessParams = EngineProcessParams & {
   plannerProgressChannel?: string;
 };
 
+// Pack v4 M4: the 3D rougher's load measure. The bitmap method is the default (graded stack,
+// kernel/ops/adaptive/mode.ts, since 11-19); the polygon measure stays as the fallback
+// (build with VITE_ADAPTIVE_3D=old).
+const BITMAP_LOAD = adaptive3dSetting('LOAD_METHOD') === 'bitmap';
+// Pack v4 experiment, opt-in (VITE_ADAPTIVE_3D_TRANSIT=final): the planner emits a transit between passes as a
+// plain lift; the rougher's final shared linker, which re-plans every non-cutting span anyway, decides stay-down.
+// 'budget' (Architect 11-18 rule b): the final linker takes only the transits whose planner search works over a large
+// cleared region (more than TRANSIT_BUDGET_VERTICES vertices); smaller parts keep the planner's own routed stay-downs.
+// Picked from the measured distribution (fable-tray/tcost): tray 40% heavy requests median 3,143 / 6,151 vertices per
+// transit; Freeform dome max 1,327; knob max 2,408.
+const TRANSIT_BUDGET = adaptive3dSetting('TRANSIT') === 'budget';
+const TRANSIT_BUDGET_VERTICES = Number(adaptive3dSetting('TRANSIT_VERTS') ?? 2500) || 2500;
+const TRANSIT_BY_FINAL_LINKER = adaptive3dSetting('TRANSIT') === 'final' || TRANSIT_BUDGET;
+// Pack v4 (C), with TRANSIT=final: only transits longer than this many tool diameters go to the final linker.
+const TRANSIT_MIN_DIAMETERS = Number(adaptive3dSetting('TRANSIT_MIN') ?? 0) || 0;
+// Pack v4 KNOB PASS ORDER, opt-in (VITE_ADAPTIVE_3D_NEXT_START=reach): a next start across standing stock from the
+// pass end is replaced by the walk's start nearest the pass end when that one is reached through cleared space.
+const NEXT_START_REACH = adaptive3dSetting('NEXT_START') === 'reach';
+
 export function processFeature(
   feature: Feature,
-  params: ProcessParams,
+  requested: ProcessParams,
   onPassProgress?: (fraction: number) => void,
 ): FeatureResult {
+  const params: ProcessParams = {
+    ...requested,
+    adaptive3d: ADAPTIVE_3D_ACTIVE,
+    ...(BITMAP_LOAD && requested.loadMethod === undefined ? { loadMethod: 'bitmap' as const } : {}),
+    ...(TRANSIT_BY_FINAL_LINKER && requested.transitByFinalLinker === undefined ? { transitByFinalLinker: true } : {}),
+    ...(TRANSIT_MIN_DIAMETERS > 0 && requested.transitMinDiameters === undefined ? { transitMinDiameters: TRANSIT_MIN_DIAMETERS } : {}),
+    ...(TRANSIT_BUDGET && requested.transitMinClearedVertices === undefined ? { transitMinClearedVertices: TRANSIT_BUDGET_VERTICES } : {}),
+    ...(NEXT_START_REACH && requested.nextStartReach === undefined ? { nextStartReach: true } : {}),
+  };
   if (params.plannerProgressChannel === undefined) {
     return engineProcessFeature(feature, params, onPassProgress);
   }

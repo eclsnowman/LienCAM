@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
 // SIM-7-R1 load-boundary + last-consumer regression gate. This file drives the
-// real `.camproject` action and Zustand persist rehydrate, then mounts the real
-// PropertiesPanel/DesignTree consumers. A stale pre-SIM-7 numeric estimate must
+// real `.camproject` action and Zustand persist rehydrate, then mounts the production New UI
+// Operations tree. A stale pre-SIM-7 numeric estimate must
 // never survive either boundary as a plausible duration.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,8 +22,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { useCamStore } = await import('../../store')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { OperationsSection: DesignTree } = await import('../../ui2/toolpath/OperationsSection')
 
 const STORAGE_KEY = 'cnc-cam-project'
 
@@ -59,8 +58,6 @@ function makeOperation(overrides: Partial<Operation> = {}): Operation {
       rampLength: 5,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params: {},
     ...overrides,
@@ -120,6 +117,7 @@ function loadedOperation(): Operation {
 beforeEach(() => {
   vi.stubGlobal('alert', vi.fn())
   act(() => { useCamStore.getState().newProject() })
+  act(() => useCamStore.setState(s => ({ workspace: 'cam', viewer: { ...s.viewer, mode: 'simulation' } })))
   mem.clear()
 })
 
@@ -146,7 +144,8 @@ describe('SIM-7-R1 runtime estimate load truth', () => {
     expect(op.estimatedCutTimeMs).toBeUndefined()
     expect(op.estimatedCutTimeMsError).toBeUndefined()
 
-    render(<PropertiesPanel />)
+    render(<DesignTree />)
+    expect(screen.getByTestId('ui2-op-op-legacy-estimate')).not.toBeNull()
     expect(screen.queryByText('Cut time')).toBeNull()
     expect(screen.queryByText('2m 03s')).toBeNull()
   })
@@ -203,7 +202,7 @@ describe('SIM-7-R1 runtime estimate load truth', () => {
     expect(op.estimatedCutTimeMsError).toBeUndefined()
   })
 
-  it('operation card gives a refusal precedence when malformed state carries both fields', () => {
+  it('the Play row gives a refusal precedence when malformed state carries both fields', () => {
     const diagnostic = 'estimateRuntimeMs refused move 1 (cut): expected a finite positive feed.'
     const project = makeLegacyProject([
       makeOperation({
@@ -214,11 +213,11 @@ describe('SIM-7-R1 runtime estimate load truth', () => {
     project.schemaVersion = 8 // CURRENT post-UI-50C-R6 renumbering; this test bypasses migration entirely
     act(() => { useCamStore.setState((state) => ({ project: { ...state.project, ...project } })) })
 
-    render(<PropertiesPanel />)
-    expect(screen.getAllByText('Cut time')).toHaveLength(1)
-    const refusal = screen.getByText('Unavailable (recompute to fix)')
-    expect(refusal.getAttribute('data-tooltip')).toBe(diagnostic)
-    expect(screen.queryByText('2m 03s')).toBeNull()
+    render(<DesignTree />)
+    const row = screen.getByTestId('ui2-op-op-legacy-estimate')
+    expect(row.textContent).toContain('Unavailable')
+    expect(row.closest('[data-tooltip]')?.getAttribute('data-tooltip')).toBe(diagnostic)
+    expect(row.textContent).not.toContain('2:03')
   })
 
   it('setup badge refuses a plausible partial sum when any ready op estimate refused', () => {
@@ -236,9 +235,12 @@ describe('SIM-7-R1 runtime estimate load truth', () => {
     act(() => { useCamStore.setState((state) => ({ project: { ...state.project, ...project } })) })
 
     render(<DesignTree />)
-    const badge = screen.getByTestId('setup-cuttime-unavailable')
-    expect(badge.textContent).toBe('Unavailable')
-    expect(badge.getAttribute('data-tooltip')).toBe(diagnostic)
-    expect(screen.queryByText('1m 00s')).toBeNull()
+    const row = screen.getByTestId('ui2-setup-setup-legacy-estimate')
+    expect(row.textContent).toContain('Unavailable')
+    expect(row.textContent).not.toContain('1:00')
+    // The same summary outside Play must not offer a plausible partial estimate either.
+    act(() => useCamStore.getState().setViewerMode('toolpath'))
+    expect(row.textContent).toContain('Unavailable')
+    expect(row.textContent).not.toContain('1m 00s')
   })
 })

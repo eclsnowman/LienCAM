@@ -427,6 +427,8 @@ describe('NewOperationModal open-contour UI', () => {
     openModalOnGeometry()
 
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     const tabs = screen.getByTestId('contour-tabs-enabled') as HTMLInputElement
     fireEvent.click(tabs)
     expect((screen.getByTestId('contour-tabs-enabled') as HTMLInputElement).checked).toBe(true)
@@ -434,6 +436,8 @@ describe('NewOperationModal open-contour UI', () => {
     fireEvent.click(screen.getByText('Geometry'))
     fireEvent.click(screen.getByTestId('contour-path-open'))
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     expect(screen.queryByTestId('contour-tabs-enabled')).toBeNull()
 
     fireEvent.click(screen.getByText('Passes'))
@@ -445,6 +449,8 @@ describe('NewOperationModal open-contour UI', () => {
     fireEvent.click(screen.getByTestId('contour-path-closed'))
     fireEvent.click(screen.getByRole('button', { name: /All loops/ }))
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     expect((screen.getByTestId('contour-tabs-enabled') as HTMLInputElement).checked).toBe(true)
   })
 
@@ -455,6 +461,8 @@ describe('NewOperationModal open-contour UI', () => {
 
     fireEvent.click(screen.getByTestId('contour-path-open'))
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
 
     const fixedPlunge = screen.getByRole('button', { name: 'Plunge (outside stock)' }) as HTMLButtonElement
     expect(fixedPlunge.disabled).toBe(true)
@@ -475,17 +483,23 @@ describe('NewOperationModal open-contour UI', () => {
     })
 
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     fireEvent.click(screen.getByRole('button', { name: 'Plunge' }))
     fireEvent.click(screen.getByRole('button', { name: 'Ramp (linear)' }))
     fireEvent.click(screen.getByText('Geometry'))
     fireEvent.click(screen.getByTestId('contour-path-open'))
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     expect(screen.getByRole('button', { name: 'Plunge (outside stock)' })).not.toBeNull()
 
     fireEvent.click(screen.getByText('Geometry'))
     fireEvent.click(screen.getByTestId('contour-path-closed'))
     fireEvent.click(screen.getByRole('button', { name: /All loops/ }))
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     expect(screen.getByRole('button', { name: 'Ramp (linear)' }).className)
       .toContain('op-toggle-active')
     await waitForContourHeightReady()
@@ -533,6 +547,8 @@ describe('NewOperationModal open-contour UI', () => {
     // Enable tabs while closed, then switch to open. Draft closed settings stay
     // intact, while the saved open operation must normalize unsupported fields.
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     fireEvent.click(screen.getByTestId('contour-tabs-enabled'))
     fireEvent.click(screen.getByText('Geometry'))
     fireEvent.click(screen.getByTestId('contour-path-open'))
@@ -591,6 +607,8 @@ describe('NewOperationModal open-contour UI', () => {
     })
 
     fireEvent.click(screen.getByText('Linking'))
+    // Exercise the authored route; Clear-space is now the default entry policy.
+    fireEvent.change(screen.getByTestId('contour-entry-policy'), { target: { value: 'authored' } })
     expect(screen.getByRole('button', { name: 'Plunge (outside stock)' })).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Ramp (linear)' })).toBeNull()
     await waitForContourHeightReady()

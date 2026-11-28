@@ -291,7 +291,7 @@ async function finishJob(): Promise<void> {
 }
 
 function header(): string {
-  return screen.getByTestId('control-next-action').textContent ?? ''
+  return screen.getByTestId('control-next-action-sentence').textContent ?? ''
 }
 
 function redConsoleLines(): string[] {
@@ -393,7 +393,9 @@ describe('WO-2140 the header after MDI and a probe routine - native route', () =
     expect(screen.getByTestId('control-runfrom-input')).toBeTruthy()
     expect(screen.getByTestId('control-runfrom-plan').textContent).toBe('Plan')
     // WO-2686 (the operator, 10-08): CYCLE START, on screen, runs the file again from line 1.
-    expect(header()).toBe('Cycle complete. CYCLE START runs the program from line 1.')
+    // Beta rehearsal 2026-11-10 F21 (O18): the MDI line ran last, so the header
+    // no longer opens with "Cycle complete." (was the run's sentence).
+    expect(header()).toBe('CYCLE START runs the program from line 1.')
     expect(redConsoleLines()).toEqual([])
   })
 })

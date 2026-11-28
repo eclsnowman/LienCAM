@@ -1,4 +1,5 @@
 import { textFor } from '../../i18n'
+import { previewActivity } from './previewActivity'
 const workbenchText = textFor('sketch-and-model-workbench')
 /**
  * Reusable scratch-evaluation lifecycle for feature create/edit previews.
@@ -169,6 +170,8 @@ export class FeaturePreviewSession<TBaseline, TIntent, TMaterialized, TCandidate
 
   private async run(request: PendingRequest<TIntent>): Promise<void> {
     let evaluatedCandidate: TCandidate | undefined
+    // P2-18: a drag handle sends its next value once no preview is computing (previewActivity.ts)
+    const finished = previewActivity.begin()
     try {
       const preFeature = await this.ensurePreFeature()
       if (!this.isCurrent(request.generation)) {
@@ -178,12 +181,15 @@ export class FeaturePreviewSession<TBaseline, TIntent, TMaterialized, TCandidate
         return
       }
 
+      // timing marks (DevTools Performance panel, the in-view drag trace): wall time per step
+      const evalStart = performance.now()
       const evaluated = await this.adapter.evaluate({
         ...this.baseline,
         generation: request.generation,
         intent: request.intent,
         preFeature,
       })
+      performance.measure('preview:evaluate', { start: evalStart, end: performance.now() })
       if (!evaluated.ok) {
         if (this.isCurrent(request.generation)) {
           await this.disposeCandidateOnce(this.candidate)
@@ -206,11 +212,13 @@ export class FeaturePreviewSession<TBaseline, TIntent, TMaterialized, TCandidate
         return
       }
 
+      const presentStart = performance.now()
       await this.adapter.presentCandidate?.({
         generation: request.generation,
         candidate: evaluatedCandidate,
         isCurrent: () => this.isCurrent(request.generation),
       })
+      performance.measure('preview:present', { start: presentStart, end: performance.now() })
       if (!this.isCurrent(request.generation)) {
         await this.disposeCandidateOnce(evaluatedCandidate)
         evaluatedCandidate = undefined
@@ -251,6 +259,7 @@ export class FeaturePreviewSession<TBaseline, TIntent, TMaterialized, TCandidate
           : { status: 'superseded', generation: request.generation })
       }
     } finally {
+      finished()
       this.running = false
       const next = this.pending
       this.pending = null

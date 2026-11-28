@@ -1,8 +1,8 @@
-import { catalogChildren } from './definition/catalogText'
-import { textFor, useText } from '../../i18n'
-const controlText = textFor('control-screens-not-probing')
+import { fillMachineText, machineTextNode } from './LiveMachineText'
+import { useText } from '../../i18n'
+import { controlText } from './controlText'
 
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import type { StreamerPhase } from '../../lib/machine/controller'
 import type { ProgramRunEstimate } from '../../lib/machine/programRunEstimate'
 import { useMachineControl } from '../../store/machineControlStore'
@@ -44,123 +44,112 @@ export function formatRunClockMs(ms: number): string {
   return `${seconds}s`
 }
 
-export function RunClock({
-  phase,
-  startedAt,
-  pausedAt,
-  estimatedMs,
-  movesLeft,
-}: {
+/** Owner 11-18: a bare countdown, numbers only: "6:48", "0:09", or "1:03:04" with hours. */
+export function formatCountdownMs(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000))
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = String(totalSeconds % 60).padStart(2, '0')
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`
+}
+
+export interface LiveRunClock {
+  nowMs: number
+  excludedUnstampedHoldMs: number
+  unstampedHoldStartedAt: number | null
+  stamp: string
+}
+
+export function newLiveRunClock(): LiveRunClock {
+  return { nowMs: 0, excludedUnstampedHoldMs: 0, unstampedHoldStartedAt: null, stamp: '' }
+}
+
+/** The existing pause accounting, sampled by a cell instead of React state. */
+export function sampleLiveRunClock(clock: LiveRunClock, phase: StreamerPhase, startedAt: number | null,
+  pausedAt: number | null, estimatedMs: number | null, tick = false): RunClockSnapshot | null {
+  const active = phase === 'streaming' || phase === 'paused'
+  if (!active || startedAt === null) {
+    Object.assign(clock, newLiveRunClock())
+    return null
+  }
+  const sampledAt = pausedAt ?? Date.now()
+  const stamp = `${phase}:${startedAt}:${pausedAt}`
+  const changed = clock.stamp !== stamp
+  if (changed) {
+    if (phase === 'paused') {
+      clock.unstampedHoldStartedAt = pausedAt === null ? clock.unstampedHoldStartedAt ?? sampledAt : null
+    } else {
+      if (clock.unstampedHoldStartedAt !== null) clock.excludedUnstampedHoldMs += Math.max(0, sampledAt - clock.unstampedHoldStartedAt)
+      clock.unstampedHoldStartedAt = null
+    }
+    clock.stamp = stamp
+  }
+  if (changed || tick) clock.nowMs = clock.unstampedHoldStartedAt ?? sampledAt
+  return runClockSnapshot(clock.nowMs, startedAt + clock.excludedUnstampedHoldMs, pausedAt, estimatedMs)
+}
+
+export function RunClock({ phase, startedAt, pausedAt, estimatedMs, movesLeft, leftOnly = false, visible, readTiming }: {
   phase: StreamerPhase
+  readTiming?: () => { phase: StreamerPhase; startedAt: number | null; pausedAt: number | null }
   startedAt: number | null
   pausedAt: number | null
   estimatedMs: number | null
-  /** WO-2684: the program's own moves and its cursor - the move executing, or
-   *  the next one when held between moves. Est. remaining is the unfinished
-   *  part of that move plus every move after it. */
-  movesLeft?: { estimate: Pick<ProgramRunEstimate, 'remainingAt'>; cursor: number }
+  /** The approved countdown-only row, sampled without React status commits. */
+  leftOnly?: boolean
+  visible?: () => boolean
+  movesLeft?: { estimate: Pick<ProgramRunEstimate, 'remainingAt'>; cursor: number | (() => number) }
 }) {
   useText('control-screens-not-probing')
-  const active = phase === 'streaming' || phase === 'paused'
-  // Where the machine stands along the move it is in (machine seat 10-08:
-  // a 6 s cut read 6 s from its start to its end, and at a Feed Hold halfway).
-  const at = useMachineControl((s) => (movesLeft && active ? s.wpos : null))
-  // When the cursor reached this move, on the run's own clock (holds excluded):
-  // how far along it is when the controller reports no usable position.
-  const [moveSince, setMoveSince] = useState<{ key: string; elapsedMs: number } | null>(null)
-  const [clock, setClock] = useState({
-    nowMs: 0,
-    excludedUnstampedHoldMs: 0,
-    unstampedHoldStartedAt: null as number | null,
-  })
-
-  useEffect(() => {
-    if (!active || startedAt === null) {
-      setMoveSince(null)
-      setClock({
-        nowMs: 0,
-        excludedUnstampedHoldMs: 0,
-        unstampedHoldStartedAt: null,
-      })
-      return
+  const ref = useRef<HTMLSpanElement>(null)
+  const clock = useRef(newLiveRunClock())
+  const moveSince = useRef<{ key: number; elapsedMs: number } | null>(null)
+  const sentence = controlText('RunClock.text001', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000' })
+  const elapsedLabel = controlText('RunClock.text002', { value1: '\u0000value1\u0000' })
+  const remainingLabel = controlText('RunClock.text003', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' })
+  const unavailable = controlText('RunClock.unavailable')
+  useLayoutEffect(() => {
+    const host = ref.current
+    if (!host) { Object.assign(clock.current, newLiveRunClock()); moveSince.current = null; return }
+    const text = machineTextNode(host)
+    const attribute = (key: string, value: string | null) => {
+      if (host.getAttribute(key) === value) return
+      if (value === null) host.removeAttribute(key)
+      else host.setAttribute(key, value)
     }
-
-    const sampledAt = pausedAt ?? Date.now()
-    setClock((current) => {
-      if (phase === 'paused') {
-        // Program M0 holds arrive through progress updates rather than a
-        // paused event, so the store has no pausedAt to shift startedAt on
-        // resume. Remember that hold locally; stamped holds remain owned by
-        // the store and must not be counted twice.
-        const unstampedHoldStartedAt = pausedAt === null
-          ? current.unstampedHoldStartedAt ?? sampledAt
-          : null
-        return {
-          ...current,
-          nowMs: unstampedHoldStartedAt ?? sampledAt,
-          unstampedHoldStartedAt,
-        }
+    const sync = (tick = false) => {
+      const timing = readTiming?.() ?? { phase, startedAt, pausedAt }
+      const snapshot = sampleLiveRunClock(clock.current, timing.phase, timing.startedAt, timing.pausedAt, estimatedMs, tick)
+      if (!snapshot) { if (!host.hidden) host.hidden = true; moveSince.current = null; return }
+      const cursor = typeof movesLeft?.cursor === 'function' ? movesLeft.cursor() : movesLeft?.cursor
+      if (cursor !== undefined && moveSince.current?.key !== cursor) moveSince.current = { key: cursor, elapsedMs: snapshot.elapsedMs }
+      const msInMove = moveSince.current !== null && moveSince.current.key === cursor ? snapshot.elapsedMs - moveSince.current.elapsedMs : 0
+      const remainingMs = cursor === undefined ? undefined
+        : movesLeft?.estimate.remainingAt(cursor, useMachineControl.getState().wpos, msInMove)
+      if (remainingMs !== undefined && Number.isFinite(remainingMs)
+          && (snapshot.remainingMs === null || snapshot.remainingMs === 0 || timing.phase === 'paused')) {
+        snapshot.remainingMs = Math.max(0, remainingMs)
       }
-
-      const completedHoldMs = current.unstampedHoldStartedAt === null
-        ? 0
-        : Math.max(0, sampledAt - current.unstampedHoldStartedAt)
-      return {
-        nowMs: sampledAt,
-        excludedUnstampedHoldMs: current.excludedUnstampedHoldMs + completedHoldMs,
-        unstampedHoldStartedAt: null,
-      }
-    })
-
-    if (phase === 'paused') return
-    const timer = setInterval(() => {
-      setClock((current) => ({ ...current, nowMs: Date.now() }))
-    }, 500)
-    return () => clearInterval(timer)
-  }, [active, phase, pausedAt, startedAt])
-
-  if (!active || startedAt === null) return null
-  const snapshot = runClockSnapshot(
-    clock.nowMs,
-    startedAt + clock.excludedUnstampedHoldMs,
-    pausedAt,
-    estimatedMs,
-  )
-  // WO-2684 (the operator, 10-08): "time remaining is not based on number of moves,
-  // but on time to execute moves remaining". A current post's whole-program
-  // estimate keeps counting down while the program runs (WO-1994); held with
-  // moves left, or once that count has run out under motion still to come,
-  // the moves left decide - never "0s" at an M0 with a move to run.
-  // Keyed by the cursor alone: resuming a Feed Hold moves startedAt forward,
-  // and a dwell held halfway must carry on from halfway, not start over. A
-  // run's end clears it (above).
-  const moveKey = movesLeft ? String(movesLeft.cursor) : null
-  if (moveKey !== null && moveSince?.key !== moveKey) {
-    setMoveSince({ key: moveKey, elapsedMs: snapshot.elapsedMs })
-  }
-  const msInMove = moveSince !== null && moveSince.key === moveKey
-    ? snapshot.elapsedMs - moveSince.elapsedMs : 0
-  const remainingMs = movesLeft?.estimate.remainingAt(movesLeft.cursor, at, msInMove)
-  if (
-    remainingMs !== undefined && Number.isFinite(remainingMs)
-    && (snapshot.remainingMs === null || snapshot.remainingMs === 0 || phase === 'paused')
-  ) {
-    snapshot.remainingMs = Math.max(0, remainingMs)
-  }
-
-  return (
-    <span
-      className="control-run-clock"
-      data-testid="control-run-clock"
-      data-elapsed-ms={snapshot.elapsedMs}
-      data-remaining-ms={snapshot.remainingMs ?? undefined}
-      data-paused={phase === 'paused' ? 'true' : 'false'}
-      role="timer"
-      aria-label={
-        snapshot.remainingMs === null
-          ? controlText('RunClock.text002', { value1: String(formatRunClockMs(snapshot.elapsedMs)) })
-          : controlText('RunClock.text003', { value1: String(formatRunClockMs(snapshot.elapsedMs)), value2: String(formatRunClockMs(snapshot.remainingMs)) })
-      }
-    >{catalogChildren(controlText('RunClock.text001', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000' }), { value1: formatRunClockMs(snapshot.elapsedMs), value2: ' | ', value3: snapshot.remainingMs === null ? controlText('RunClock.unavailable') : formatRunClockMs(snapshot.remainingMs) })}</span>
-  )
+      const elapsed = formatRunClockMs(snapshot.elapsedMs)
+      const remaining = snapshot.remainingMs === null ? unavailable : formatRunClockMs(snapshot.remainingMs)
+      const hidden = leftOnly && (snapshot.remainingMs === null || visible?.() === false)
+      if (host.hidden !== hidden) host.hidden = hidden
+      const shown = leftOnly
+        ? snapshot.remainingMs === null ? '' : formatCountdownMs(snapshot.remainingMs)
+        : fillMachineText(sentence, { value1: elapsed, value2: ' | ', value3: remaining })
+      if (text.data !== shown) text.data = shown
+      attribute('data-elapsed-ms', leftOnly ? null : String(snapshot.elapsedMs))
+      attribute('data-remaining-ms', snapshot.remainingMs === null ? null : String(snapshot.remainingMs))
+      attribute('data-paused', leftOnly ? null : timing.phase === 'paused' ? 'true' : 'false')
+      attribute('aria-label', leftOnly ? null : fillMachineText(snapshot.remainingMs === null ? elapsedLabel : remainingLabel, {
+        value1: elapsed, value2: remaining,
+      }))
+    }
+    sync()
+    const off = useMachineControl.subscribe(() => sync())
+    const timer = setInterval(() => sync(true), 500)
+    return () => { off(); clearInterval(timer) }
+  }, [phase, startedAt, pausedAt, readTiming, estimatedMs, movesLeft, leftOnly, visible, sentence, elapsedLabel, remainingLabel, unavailable])
+  // Keep the timer node ready while idle. Cycle Start only fills/unhides it;
+  // inserting clocks during the run-state commit invalidates ancestor styles.
+  return <span ref={ref} className={leftOnly ? "control-run-left" : "control-run-clock"} data-testid={leftOnly ? "control-run-left" : "control-run-clock"} role="timer" />
 }

@@ -78,7 +78,8 @@ describe('UI-92 Extrude and Revolve viewport profile workflow', () => {
     expect((screen.getByTestId('extrude-profile-select') as HTMLSelectElement).value).toBe('SK2')
     expect(chosenRegionOverlayCount(runtime)).toBe(1)
     fireEvent.click(screen.getByTestId('extrude-use-whole-sketch'))
-    expect(chosenRegionOverlayCount(runtime)).toBe(0)
+    // P2-26: the whole sketch Extrude holds is lit too (SK2 has one region)
+    expect(chosenRegionOverlayCount(runtime)).toBe(1)
     fireEvent.click(screen.getByTestId('extrude-pick-profile'))
     pickXzProfile(runtime, 'SK2')
     doneProfilePick()
@@ -217,7 +218,7 @@ describe('BUG-MODEL-REGION-PICK: extruding an enclosed sub-region picked in the 
       id: SKETCH_NODE, kind: 'sketch', consumes: [PLANE_NODE], refs: [],
       payload: {
         sketch: {
-          id: 'skreg', layerId: 'workbench', entities: CROSSING_WITH_SPUR,
+          id: 'skreg', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities: CROSSING_WITH_SPUR,
           constraints: [], dimensions: [], solveStatus: { dof: 0, conflicting: [], redundant: [] },
         },
         planeNodeId: PLANE_NODE, externalRefs: [], dimensionDiagnostics: [],
@@ -283,7 +284,7 @@ describe('BUG-MODEL-REGION-PICK: extruding an enclosed sub-region picked in the 
       id: SKETCH_NODE, kind: 'sketch', consumes: [PLANE_NODE], refs: [],
       payload: {
         sketch: {
-          id: 'skreg', layerId: 'workbench', entities: CROSSING_WITH_SPUR,
+          id: 'skreg', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities: CROSSING_WITH_SPUR,
           constraints: [], dimensions: [], solveStatus: { dof: 0, conflicting: [], redundant: [] },
         },
         planeNodeId: PLANE_NODE, externalRefs: [], dimensionDiagnostics: [],
@@ -323,7 +324,7 @@ describe('BUG-MODEL-REGION-PICK: extruding an enclosed sub-region picked in the 
       id: SKETCH_NODE, kind: 'sketch', consumes: [PLANE_NODE], refs: [],
       payload: {
         sketch: {
-          id: 'skreg', layerId: 'workbench', entities: CROSSING_WITH_SPUR,
+          id: 'skreg', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities: CROSSING_WITH_SPUR,
           constraints: [], dimensions: [], solveStatus: { dof: 0, conflicting: [], redundant: [] },
         },
         planeNodeId: PLANE_NODE, externalRefs: [], dimensionDiagnostics: [],

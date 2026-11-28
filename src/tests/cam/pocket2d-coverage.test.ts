@@ -33,7 +33,7 @@ const heights: HeightParams = {
 const linking: LinkingParams = {
   entryType: 'ramp_linear', rampAngle: 3, rampLength: 8,
   leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'minimum', transitionType: 'avoid_stock',
+
 }
 
 function rectangle(
@@ -151,12 +151,13 @@ function distanceToClosedPath(point: Pt2, path: Pt2[]): number {
   return best
 }
 
-function longestBottomCutRunNearPath(moves: ToolpathMove[], path: Pt2[], tolerance: number): Pt2[] {
+function longestBottomFinishRunNearPath(moves: ToolpathMove[], path: Pt2[], tolerance: number): Pt2[] {
   let current: Pt2[] = []
   let longest: Pt2[] = []
   for (const move of moves) {
     const point = { x: move.x, y: move.y }
-    const matches = move.type === 'feed' && move.role === 'cut' &&
+    // P1-95: island wall finishing carries the Finish role through the fit seam.
+    const matches = move.type === 'feed' && move.role === 'finish' &&
       Math.abs(move.z - BOTTOM_Z) <= 1e-7 && distanceToClosedPath(point, path) <= tolerance
     if (matches) {
       current.push(point)
@@ -269,7 +270,7 @@ describe('Pocket 2D coverage and linking regressions', () => {
       TOOL_RADIUS,
       0,
     )[0] as Pt2[]
-    const finishRun = longestBottomCutRunNearPath(moves, finishPath, 0.03)
+    const finishRun = longestBottomFinishRunNearPath(moves, finishPath, 0.03)
 
     expect(finishRun.length).toBeGreaterThan(50)
     expect(Math.sign(signedArea(finishRun))).toBe(expectedSign)
@@ -336,12 +337,23 @@ describe('Pocket 2D coverage and linking regressions', () => {
     }))).toThrowError(/island clearance is too narrow.*wall-overcutting toolpath/i)
   })
 
-  it('fails loudly when complete contours for two close islands would overlap', () => {
-    expect(() => buildPocketToolpath(makePayload({
+  it('cuts around two islands too close for the tool as one, never into either (rule 11)', () => {
+    // P1 D11 repin (TEST-WRONG under LIENCAM rule 11): the tool cannot pass
+    // between the islands, which is no reason to refuse the pocket. It goes
+    // around them as one and says so; it still never enters either keep-out.
+    const notes: string[] = []
+    const moves = buildPocketToolpath(makePayload({
       loops: [NARROW_OUTER, CLOSE_ISLAND_A, CLOSE_ISLAND_B],
       stockToLeave: 0.2,
       finishContour: false,
-    }))).toThrowError(/clearance between islands is too narrow.*incomplete island toolpath/i)
+    }), undefined, note => notes.push(note))
+    expect(notes.some(note => /2 islands sit closer together than the tool can pass/.test(note))).toBe(true)
+    const samples = bottomFeedSweepSamples(moves)
+    expect(samples.length).toBeGreaterThan(0)
+    for (const point of samples) for (const island of [CLOSE_ISLAND_A, CLOSE_ISLAND_B])
+      // Same 0.03 mm chord allowance as the single-island sweep checks above
+      // (one island alone measures 3.188 here on main).
+      expect(distToPolyBoundary(point, island.points as Pt2[])).toBeGreaterThanOrEqual(TOOL_RADIUS + 0.2 - 0.03)
   })
 
   it('keeps a valid concave island whose arithmetic centroid lies in the outer notch', () => {

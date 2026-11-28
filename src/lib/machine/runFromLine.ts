@@ -58,6 +58,10 @@ export interface RunFromLinePlan {
   /** WO-1989: the tool in the spindle at the line - the T of the last M6
    *  before it. Null when no tool change says. */
   tool: { number: number; changedOnLine: number } | null
+  /** rc1 F1: the work offset in force at the line (54 for G54), selected
+   *  before a tool change the restart runs first. Null when the program names
+   *  none; absent on plans that run no tool change ahead of the line. */
+  lineWcs?: number | null
   /** Operator-facing sentences: what the prelude does, and any snap. */
   warnings: string[]
   /** Operator's ruling 2026-09-26: one console line for each state the prelude
@@ -696,7 +700,7 @@ function planFrom(
   if (!Number.isInteger(requestedLine)) {
     return { ok: false, reason: `"${requestedLine}" is not a whole line number.` }
   }
-  const rawLines = programText.split(/\r?\n/)
+  const rawLines = programText.replace(/\r?\n$/, '').split(/\r?\n/)
   if (requestedLine < 1 || requestedLine > rawLines.length) {
     return { ok: false, reason: `Line ${requestedLine} is outside the program (1-${rawLines.length}).` }
   }
@@ -785,14 +789,41 @@ function planFrom(
   const pos = resumeAt
     ? { ...resumeAt.point }
     : { x: inUnits(state.pos.x), y: inUnits(state.pos.y), z: inUnits(state.pos.z) }
+  // An absolute rapid supplies its own addressed coordinates. Returning those
+  // axes to an earlier point first adds travel the selected line does not need
+  // (and can create an entire obsolete work-offset section). Cutting moves and
+  // omitted/incremental axes still need their reconstructed start position.
+  const replaces = new Set<Axis>()
+  if (!resumeAt) {
+    let incremental = state.incremental
+    let motion = end.motion
+    for (let i = startLine - 1; i < rawLines.length; i++) {
+      const line = tokenizeLine(stripGcodeComments(rawLines[i]), i + 1)
+      const gs = gCodesOf(line)
+      if (gs.includes(90)) incremental = false
+      if (gs.includes(91)) incremental = true
+      if (gs.includes(0)) motion = 'G0'
+      if (gs.some(g => [1, 2, 3].includes(g))) motion = 'G1'
+      // Do not look through actions or coordinate writes to infer motion.
+      const rapidModal = [0, 17, 18, 19, 20, 21, 40, 43, 49, 54, 55, 56, 57, 58, 59, 80, 90, 90.1, 91, 91.1, 94, 98, 99]
+      if (line.words.some(w => w.letter === 'M' && ![3, 4, 5, 7, 8, 9].includes(w.value))
+        || gs.some(g => !rapidModal.includes(g))) break
+      const axes = AXES.filter(a => wordOf(line, a.toUpperCase()) !== null)
+      if (axes.length === 0) continue
+      if (!incremental && motion === 'G0' && (state.cycle === null || gs.includes(0) || gs.includes(80))) {
+        for (const a of axes) { replaces.add(a); pos[a] = null }
+      }
+      break
+    }
+  }
   // WO-2054 fix round: only a plan that lifts to the machine safe Z puts X/Y
   // back with G53. A text door that refuses G53 (the native simulator) is
   // retried with no safe Z (loadRunFromSlice), so that plan carries no G53
   // word - X/Y left by G53 stay, and the console names them.
-  const atMachine = (a: Axis) => !resumeAt && machineLift && a !== 'z' && state.pos[a] === null && state.machine[a] !== null
+  const atMachine = (a: Axis) => !replaces.has(a) && !resumeAt && machineLift && a !== 'z' && state.pos[a] === null && state.machine[a] !== null
   // The lift runs in Z's own offset; with Z unknown, in the line's offset or
   // the last one the program lifted in.
-  const liftFrame = resumeAt || state.pos.z !== null
+  const liftFrame = replaces.has('z') ? frameAt : resumeAt || state.pos.z !== null
     ? frameOf('z')
     : state.clearance.has(frameAt) ? frameAt : state.clearanceFrame ?? frameAt
   // WO-2237 review 2: a return's moves go in the reported offset, but the walk
@@ -847,6 +878,9 @@ function planFrom(
   const inOther = (f: Frame) => (typeof f === 'number' && f !== frameAt ? ` in G${f}` : '')
 
   if (machineLift) {
+    // Select the reconstruction's frame before even its G53 lift. Otherwise
+    // the file reader turns that lift into a section of the live session WCS.
+    if (first !== null) prelude.push(`G${first}`)
     // The safe Z is a millimetre machine coordinate: lift in G21, then put
     // the program's units back. G53 is absolute in any distance mode.
     prelude.push('G21', 'G90')
@@ -868,7 +902,7 @@ function planFrom(
   const lineG = resumeAt ? gCodesOf(tokenizeLine(stripGcodeComments(rawLines[resumeAt.line - 1] ?? ''), resumeAt.line)) : []
   const inverseTime = resumeAt !== undefined && state.inverseTime
   if (inverseTime || lineG.includes(93)) prelude.push('G94')
-  if (first !== null) prelude.push(`G${first}`)
+  if (!machineLift && first !== null) prelude.push(`G${first}`)
   // Audit 10: the plane gives an arc (inherited or named) and its centre
   // words their meaning - put back the one the program selected.
   if (state.plane !== null) prelude.push(`G${state.plane}`)
@@ -947,7 +981,7 @@ function planFrom(
         : reason === 'frame' ? ` (it was placed before line ${state.frameLostAt.get(a.toUpperCase())} selected a work offset)` : '')
   }
   for (const a of ['x', 'y'] as const) {
-    if (pos[a] === null && state.lostAt[a] === null) {
+    if (!replaces.has(a) && pos[a] === null && state.lostAt[a] === null) {
       warnings.push(`${lostSentence(a)} - it stays where it is.`)
     }
   }
@@ -980,7 +1014,7 @@ function planFrom(
   // Audit 10: every Z sentence is read from the prelude's own last Z move -
   // the machine safe-Z lift, the program's clearance, or none.
   const zRest = pos.z === null ? lastZMove(prelude, frameAt) : null
-  if (pos.z === null) {
+  if (pos.z === null && !replaces.has('z')) {
     warnings.push(`${lostSentence('z')} - the tool stays ${zRest ?? 'where it is'}.`)
   }
   inFrame(frameAt)
@@ -1065,6 +1099,7 @@ function planFrom(
       zRest,
 
       tool: state.tool,
+      lineWcs: frameAt,
       warnings,
       notSetUp,
       resumeMotion,
@@ -1673,7 +1708,7 @@ export function buildResumeAtPointPlan(
   atMm: PausePoint,
   options: RunFromLineOptions = {},
 ): ResumeAtPointResult {
-  const rawLines = programText.split(/\r?\n/)
+  const rawLines = programText.replace(/\r?\n$/, '').split(/\r?\n/)
   if (!Number.isInteger(line) || line < 1 || line > rawLines.length) {
     return { ok: false, reason: `Line ${line} is outside the program (1-${rawLines.length}).` }
   }

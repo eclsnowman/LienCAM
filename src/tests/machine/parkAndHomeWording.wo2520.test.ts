@@ -60,8 +60,8 @@ const evidence: Record<string, unknown> = {}
 function record(name: string, data: unknown) {
   evidence[name] = data
   if (process.env.WRITE_EVIDENCE === '1') {
-    mkdirSync('src/tests/evidence/WO-2520', { recursive: true })
-    writeFileSync('src/tests/evidence/WO-2520/readbacks.json', JSON.stringify(evidence, null, 2) + '\n')
+    mkdirSync('.test-scratch/src/tests/evidence/WO-2520', { recursive: true })
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2520/readbacks.json', JSON.stringify(evidence, null, 2) + '\n')
   }
 }
 beforeEach(() => {

@@ -17,6 +17,7 @@
 // positions, diagnostic-id mapping). The one pure non-solver helper it also held
 // (sketch3dPointSamples) moved to the neutral src/sketch3d/pointSamples.ts.
 
+import { makeSketchLayer } from '../lib/sketch/layers'
 import type { GcsWrapper, SketchPrimitive } from '@salusoft89/planegcs'
 import {
   SketchMappingError,
@@ -232,7 +233,11 @@ export function sketch3dToSketch(document: Sketch3dDocument): Sketch {
     }
   }
 
-  return { id: document.id, layerId: 'sketch3d', entities, constraints, dimensions, solveStatus: null }
+  // WO-3357: a solver-only document - one placeholder layer, never baked to a 2D layer.
+  return {
+    id: document.id, layers: [makeSketchLayer('sketch3d', 'sketch3d')], currentLayerId: 'sketch3d',
+    entities, constraints, dimensions, solveStatus: null,
+  }
 }
 
 // The 2D mapping INTERLEAVES each entity's points with its geometry primitive,

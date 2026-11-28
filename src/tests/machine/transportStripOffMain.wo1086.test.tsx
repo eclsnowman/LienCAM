@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 
 import { readFileSync } from 'node:fs'
@@ -26,7 +27,7 @@ const { ControlStepRow, ControlTransportBar } = await import(
 )
 
 const OFF_MAIN_VIEWS = ['offsets', 'tools', 'probing', 'routines', 'machine'] as const
-const appCss = readFileSync('src/styles/app.css', 'utf8')
+const appCss = readFileSync(fixturePath('src/styles/app.css'), 'utf8')
 
 /* WO-1092 evidence. Produced by `node src/tests/evidence/WO-1092/shoot.mjs`
    against this branch's own dev server; the assertions below read ONLY these
@@ -46,7 +47,7 @@ interface ControlMeasurement {
   iconLabelGapPx: number | null
 }
 const centering = JSON.parse(
-  readFileSync('src/tests/evidence/WO-1092/measurements.json', 'utf8'),
+  readFileSync(fixturePath('src/tests/fixtures/WO-1092/measurements.json'), 'utf8'),
 ) as {
   centerTolerancePx: number
   iconLabelGapPx: number
@@ -62,7 +63,7 @@ const centering = JSON.parse(
   }>
 }
 const compactMain = JSON.parse(
-  readFileSync('src/tests/evidence/WO-1099/measurements.json', 'utf8'),
+  readFileSync(fixturePath('src/tests/fixtures/WO-1099/measurements.json'), 'utf8'),
 ) as {
   centerTolerancePx: number
   compactIconLabelGapPx: number
@@ -122,7 +123,7 @@ describe('WO-1086 off-Main transport strip', () => {
     for (const name of ['CYCLE START', 'Single Block', 'Back', 'Step']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
-    expect(screen.queryByText(/CYCLE START runs it all/)).toBeNull()
+    expect(screen.queryByTestId('control-singleblock-explainer')).toBeNull()
   })
 
   it('keeps the complete Main transport and STEP controls', () => {
@@ -136,7 +137,11 @@ describe('WO-1086 off-Main transport strip', () => {
     for (const name of ['E-STOP', 'CYCLE START', 'Feed Hold', 'Stop/Reset', 'Single Block', 'Back', 'Step']) {
       expect(screen.getByRole('button', { name })).toBeTruthy()
     }
-    expect(screen.getByText(/CYCLE START runs it all/)).toBeTruthy()
+    // P4-18: the owner 11-18 ("DO NOT FILL MY UI WITH NOVELS") removed the
+    // Single Block sentence; the STEP row's status line is still there, empty
+    // for the Single Block mode.
+    const status = screen.getByTestId('control-singleblock-explainer')
+    expect(status.getAttribute('data-status-kind')).toBe('single-block')
   })
 
   it('uses the same Feed Hold and Stop/Reset executors on Main and off Main', () => {

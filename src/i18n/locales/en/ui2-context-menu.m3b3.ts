@@ -1,0 +1,72 @@
+// M3 (B3): words of the New UI right-click menus.
+const ui2ContextMenu = {
+  // the title row: what the menu is about
+  titlePlain: '{{name}}',
+  titleOnTable: '{{name}} · on the table',
+  titleOnSetup: '{{name}} · on {{setup}}',
+  titleInSetup: '{{name}} · in {{setup}}',
+  titleWorkOrigin: 'Work origin · {{setup}}',
+  titleStock: 'Stock · {{setup}}',
+  // entries
+  newSetup: 'New setup…',
+  machine: 'Machine…',
+  makeActive: 'Make active setup',
+  editSetup: 'Edit setup…',
+  editOrigin: 'Edit work origin…',
+  editStock: 'Edit stock…',
+  newOperation: 'New operation…',
+  flipSide: 'Flip side…',
+  removeSetup: 'Remove setup',
+  closeJawsOnStock: 'Close jaws on stock',
+  closeJaws: 'Close jaws on part…',
+  slideAlongEdge: 'Slide along edge',
+  closedOnStock: 'Close on stock: the vise "{{vise}}" is set to {{opening}} - the stock is {{width}} across the jaw.',
+  closedOnStockAtEnd: 'Close on stock: the vise "{{vise}}" is set to {{opening}}, the end of its travel - the stock is {{width}} across the jaw.',
+  placeAnother: 'Place another',
+  removeFromBed: 'Remove from bed',
+  remove: 'Remove',
+  editInDesign: 'Edit part',
+  lock: 'Lock in place',
+  unlock: 'Unlock',
+  duplicate: 'Duplicate',
+  copyToSetup: 'Copy to setup',
+  moveToSetup: 'Move to setup',
+  keepOffset: 'Keep {{offset}}',
+  nextOffset: 'Next free offset ({{offset}})',
+  hide: 'Hide',
+  show: 'Show',
+  editOperation: 'Edit operation…',
+  generate: 'Generate',
+  suppress: 'Suppress',
+  unsuppress: 'Unsuppress',
+  deleteOperation: 'Delete',
+  pin: 'Pin to Quick access',
+  unpin: 'Unpin from Quick access',
+  titleView: '3D view',
+  openProperties: 'Open properties',
+  fitAll: 'Fit all',
+  viewIso: 'Isometric view',
+  viewTop: 'Top view',
+  hideStock: 'Hide stock',
+  showStock: 'Show stock',
+  hideParts: 'Hide parts',
+  showParts: 'Show parts',
+  hideToolpaths: 'Hide toolpaths',
+  showToolpaths: 'Show toolpaths',
+  hideGrid: 'Hide grid',
+  showGrid: 'Show grid',
+  rename: 'Rename…',
+  moveUp: 'Move up',
+  moveDown: 'Move down',
+  moveToFolder: 'Move to folder',
+  exportSvg: 'Export toolpath as SVG',
+  exportDxf: 'Export toolpath as DXF',
+} as const
+
+export default ui2ContextMenu
+
+declare module 'i18next' {
+  interface ResourceNamespaceMap {
+    'ui2-context-menu.m3b3': typeof ui2ContextMenu
+  }
+}

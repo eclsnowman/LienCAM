@@ -1,18 +1,25 @@
+import { useCommittedDialogSettings } from './committedSettings'
 // WO-3244: Model > Modify > Mirror. Pick one solid body and a base or
 // construction plane; Apply records ONE feature node (opType 'bodyTransform',
 // src/doc/features/bodyTransform.ts) whose reflection replaces the original
 // body. Edit reopens the same body and plane choice and rewrites the payload
 // and its two dependencies in one history step.
 //
-// This slice offers "Replace original" only - the result row says so, and no
-// keep-the-original or join option is advertised. An open, unconverted mesh
-// cannot be mirrored exactly: one line says so and the mesh is left alone.
+// Result (WO-3245): "Replace original" (the default, WO-3244) or "New body" -
+// the original stays and the reflection becomes a second, independent body
+// (its own row, pick, colour, export and CAM target; its id is this Mirror's
+// node id). Same payload, `result: 'replace' | 'copy'`; overlapping bodies are
+// never joined here - that is an explicit Boolean. Edit can switch the mode:
+// replace -> copy brings the original back beside the reflection, copy ->
+// replace removes the copy's body row through the ordinary sync. No join
+// option is advertised. An open, unconverted mesh cannot be mirrored exactly:
+// one line says so and the mesh is left alone.
 //
 // The page previews the reflection as the choices change (onSelectionChange);
 // the preview is never written to history and never hides the source.
 //
-// Timeline (audit fix round): a Mirror applied at a rolled-back marker
-// replaces its source there, so the rolled-back features below that worked on
+// Timeline (audit fix round): a Mirror (replace original) applied at a
+// rolled-back marker replaces its source there, so the rolled-back features below that worked on
 // the source move onto the Mirror in the same history step
 // (RewireReplacedBodyConsumersCommand). Their own edge/face references and
 // stored positions are kept: every replay resolves them through this Mirror's
@@ -26,6 +33,7 @@
 // edge (DagCycleError), so no route commits the loop.
 
 import { useEffect, useState } from 'react'
+import { Toggle } from '../../kit'
 import { useText } from '../../../i18n'
 import { readableInternalIds } from '../../../lib/operatorLabels'
 import { CompositeCommand, type CommandHistory, type FeatureDag } from '../../../doc'
@@ -34,10 +42,12 @@ import {
   RewireReplacedBodyConsumersCommand,
   bodyTransformConsumes,
   bodyTransformCyclicChoice,
-  mirrorReplacePayload,
+  mirrorPayload,
   parseBodyTransformPayload,
+  type BodyTransformResult,
 } from '../../../doc/features/bodyTransform'
 import { DialogShell } from './DialogShell'
+import { RowSelect } from './RowSelect'
 import { createFeatureCommand } from './createFeatureCommand'
 import { EditFeaturePayloadCommand } from './EditFeaturePayloadCommand'
 import { nextId } from './nextId'
@@ -84,13 +94,16 @@ export function MirrorDialog({
   onClose,
 }: MirrorDialogProps) {
   const text = useText('body-mirror.wo3244')
+  const copyText = useText('body-mirror-copy.wo3245')
   const editing = mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'mirror', editing)
   const downstream = editing && dag.has(featureId) ? new Set([featureId, ...dag.transitiveConsumersOf(featureId)]) : undefined
   const bodyOptions = downstream === undefined ? offeredBodies : offeredBodies.filter((o) => !downstream.has(o.id))
   const planeOptions = downstream === undefined ? offeredPlanes : offeredPlanes.filter((o) => !downstream.has(o.id))
   const existing = editing ? parseBodyTransformPayload(dag.getNode(featureId)?.payload ?? {}) : undefined
   const [sourceBodyId, setSourceBodyId] = useState<string>(existing?.sourceBodyId ?? bodyOptions[0]?.id ?? '')
   const [planeNodeId, setPlaneNodeId] = useState<string>(existing?.transform.planeNodeId ?? planeOptions[0]?.id ?? '')
+  const [result, setResult] = useState<BodyTransformResult>(initial('result', existing?.result ?? 'replace'))
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
 
   const referenceError = editing && existing === undefined ? text('notAMirror', { featureId: readableInternalIds(featureId) }) : undefined
@@ -121,18 +134,22 @@ export function MirrorDialog({
           setApplyError(text('notAMirror', { featureId: readableInternalIds(featureId) }))
           return
         }
-        const next = { ...live.payload, sourceBodyId, transform: { kind: 'mirror', planeNodeId } }
+        const next = { ...live.payload, sourceBodyId, transform: { kind: 'mirror', planeNodeId }, result }
         history.execute(new EditFeaturePayloadCommand(featureId, next, bodyTransformConsumes({ sourceBodyId, transform: { kind: 'mirror', planeNodeId } })))
+        remember({ result })
         onApplied(featureId)
         onClose()
         return
       }
       const id = nextId(dag, 'F')
-      const payload = mirrorReplacePayload({ sourceBodyId, planeNodeId, name: text('defaultName', { id }) })
+      const payload = mirrorPayload({ sourceBodyId, planeNodeId, name: text('defaultName', { id }), result })
       const insert = createFeatureCommand(dag, { id, kind: 'feature', consumes: bodyTransformConsumes(payload), payload: { ...payload } })
-      history.execute(dag.getRollbackMarker().kind === 'end'
+      // A New body copy replaces nothing, so the features below the marker
+      // stay on the original.
+      history.execute(dag.getRollbackMarker().kind === 'end' || result === 'copy'
         ? insert
         : new CompositeCommand([insert, new RewireReplacedBodyConsumersCommand(id, sourceBodyId)], insert.label))
+      remember({ result })
       onApplied(id)
       onClose()
     } catch (err) {
@@ -163,22 +180,29 @@ export function MirrorDialog({
       allowViewportInteraction
       floatingPalette
     >
-      <div data-testid="mirror-dialog" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div data-testid="mirror-dialog" className="mdlg-col">
         <label style={row}>
           <span style={caption}>{text('body')}</span>
-          <select data-testid="mirror-body-select" value={sourceBodyId} onChange={(e) => setSourceBodyId(e.target.value)} style={{ flex: 1 }}>
+          <RowSelect testId="mirror-body-select" value={sourceBodyId} onChange={setSourceBodyId}>
             {bodyOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-          </select>
+          </RowSelect>
         </label>
         <label style={row}>
           <span style={caption}>{text('plane')}</span>
-          <select data-testid="mirror-plane-select" value={planeNodeId} onChange={(e) => setPlaneNodeId(e.target.value)} style={{ flex: 1 }}>
+          <RowSelect testId="mirror-plane-select" value={planeNodeId} onChange={setPlaneNodeId}>
             {planeOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-          </select>
+          </RowSelect>
         </label>
         <div style={row}>
           <span style={caption}>{text('result')}</span>
-          <span data-testid="mirror-result" title={text('replaceOriginalTip')} style={{ flex: 1 }}>{text('replaceOriginal')}</span>
+          <span data-testid="mirror-result" data-tooltip={result === 'copy' ? copyText('newBodyTip') : text('replaceOriginalTip')} className="mdlg-grow">
+            {result === 'copy' ? copyText('newBody') : text('replaceOriginal')}
+          </span>
+        </div>
+        <div style={row} data-tooltip={copyText('keepOriginalTip')}>
+          <span style={caption} />
+          <Toggle inputTestId="mirror-keep-original" ariaLabel={copyText('keepOriginal')} label={copyText('keepOriginal')}
+            on={result === 'copy'} onChange={(on) => setResult(on ? 'copy' : 'replace')} />
         </div>
         {bodyOptions.length === 0 && <div data-testid="mirror-no-body" style={note}>{text('noBody')}</div>}
         {planeOptions.length === 0 && <div data-testid="mirror-no-plane" style={note}>{text('noPlane')}</div>}

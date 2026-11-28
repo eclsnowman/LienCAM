@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../../tools/lib/evidence-paths.mjs'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
@@ -10,7 +11,7 @@ import {
   type AdaptivePass, type Feature, type ProcessParams,
 } from '../../../lib/cam/adaptiveClearing2d/engine/processFeature'
 
-const evidence = 'src/tests/evidence/WO-2937/'
+const evidence = 'src/tests/fixtures/WO-2937/'
 const length = (pts: Pt[]) => pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - pts[i].x, p.y - pts[i].y), 0)
 const box = [{ x: -20, y: -20 }, { x: 140, y: -20 }, { x: 140, y: 140 }, { x: -20, y: 140 }]
 const tree = [{ contour: box, isHole: false, children: [] }]
@@ -23,7 +24,7 @@ interface Capture {
   nodes: Pt[]; passes: AdaptivePass[]; clearedBeforePass: Loops; cutRegion: Loops
   feature: Feature; params: ProcessParams
 }
-const capture = (host: string): Capture => JSON.parse(gunzipSync(readFileSync(`${evidence}${host}-planner.json.gz`)).toString())
+const capture = (host: string): Capture => JSON.parse(gunzipSync(readFileSync(fixturePath(`${evidence}${host}-planner.json.gz`))).toString())
 
 // Independent retained-region check. Segment samples must stay in the outer square
 // and outside the nominal retained island with the FULL cutter, not just its centre.

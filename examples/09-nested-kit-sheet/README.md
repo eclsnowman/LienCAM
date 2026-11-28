@@ -11,7 +11,7 @@ outside loop (quantity 2), original 80 x 18 mm soft-jaw base sketch
 (quantity 2), 16- and 24-tooth gear loops (quantity 1 each), and sign
 profile (quantity 1). Gear and clamp outlines are copied from the saved
 projects without rescaling. The jaw base rectangle matches the dimensions
-in the original build-soft-jaws script and saved jaw bodies.
+in the original soft-jaws build and saved jaw bodies.
 
 Nesting is EXPERIMENTAL. This is intended as a sheet layout and outside
 profile lesson. These thin cutouts omit holes, recesses, jaw grips and
@@ -30,11 +30,10 @@ cut the tabs and sand the stubs. Review workholding, feeds and speeds for
 your own stock and machine. Tabs on the gear profiles are for this layout
 lesson; use example 08 for functional gears without tooth-flank stubs.
 
-Regenerate through the production app controls:
+Refresh the toolpaths through the regen tool:
 
 ```powershell
-npm run build
-node tools/examples/build-nested-kit-sheet.mjs
+node tools/examples/regenerate-all.mjs --part examples/09-nested-kit-sheet/nested-kit-sheet.camproject
 npx vitest run src/tests/tools/exampleKitNestedkitsheet.wo2381.test.ts
 ```
 

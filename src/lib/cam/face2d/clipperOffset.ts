@@ -1,3 +1,5 @@
+import { packPolyline, PolylinePolicy, selectPolylines } from '../../native/boundedPolyline'
+import { squareShrunkCorners } from './ringCorners'
 // Robust inward polygon offsetting via clipper2-wasm.
 //
 // The face ring fills (offset/spiral) need an offsetter that, unlike the naive
@@ -51,13 +53,13 @@ export function clipperReady(): boolean {
 
 // CAM-14: shared fidelity bound for the round-join offset approximation, in mm
 // of max SAGITTA (chord-to-arc deviation) — both arcTolerance and the
-// sagitta-bounded decimate() below are pinned to this one named constant
+// sagitta-bounded decimateBatch() below are pinned to this one named constant
 // (ADR-0003: no silent tolerance). 0.005mm is a full order of magnitude tighter than the old
 // 0.1mm arcTolerance CAM-14 Phase A convicted, comfortably within typical CNC
 // router positioning accuracy; src/tests/cam/contourNoViolation.test.ts's
 // standing gate asserts clearance >= -0.005mm (the design ceiling itself; R1
 // tightened it from the earlier -0.006mm slush bound).
-const CORNER_FIDELITY_MM = 0.005
+export const CORNER_FIDELITY_MM = 0.005
 
 // CAM-14-R1: the pipeline has TWO independent lossy stages between the raw
 // clipper offset and the emitted chord — clipper's own round-join tessellation
@@ -95,7 +97,7 @@ const ARC_TOLERANCE_MM = HALF_FIDELITY_MM
 // 4x past the ceiling). A min-spacing decimator can never be made to bound
 // sagitta in general — it decimates on DISTANCE, not on the deviation it causes.
 //
-// decimate() below therefore drops points by MEASURED deviation instead: it is
+// decimateBatch() below therefore drops points by MEASURED deviation instead: it is
 // Douglas-Peucker with epsilon = HALF_FIDELITY_MM (the decimate stage's half
 // of the shared budget — see HALF_FIDELITY_MM above). This makes the fidelity
 // invariant true BY CONSTRUCTION for every retained chord — the max
@@ -115,13 +117,20 @@ const DECIMATE_EPSILON_MM = HALF_FIDELITY_MM
 // apply their own decimation/filtering.
 function inflate(loop: Pt[], delta: number): Pt[][] {
   if (Math.abs(delta) < 1e-9) return [loop.slice()]
+  return inflateAll([loop], delta)
+}
 
-  const flat: number[] = []
-  for (const p of loop) flat.push(p.x, p.y)
-
+// One InflatePathsD call over several loops: clipper unions what the grown
+// loops overlap (positive fill), so same-orientation loops come back merged.
+function inflateAll(loops: Pt[][], delta: number): Pt[][] {
   const paths = new mod.PathsD()
-  const inPath = mod.MakePathD(flat)
-  paths.push_back(inPath)
+  const inPaths = loops.map(loop => {
+    const flat: number[] = []
+    for (const p of loop) flat.push(p.x, p.y)
+    const inPath = mod.MakePathD(flat)
+    paths.push_back(inPath)
+    return inPath
+  })
 
   const out = mod.InflatePathsD(paths, delta, mod.JoinType.Round, mod.EndType.Polygon, 2.0, 6, ARC_TOLERANCE_MM)
 
@@ -134,7 +143,7 @@ function inflate(loop: Pt[], delta: number): Pt[][] {
   }
 
   // Free the wasm-side temporaries (the worker is short-lived, but stay tidy).
-  out.delete?.(); inPath.delete?.(); paths.delete?.()
+  out.delete?.(); for (const inPath of inPaths) inPath.delete?.(); paths.delete?.()
   return result
 }
 
@@ -147,7 +156,14 @@ function inflate(loop: Pt[], delta: number): Pt[][] {
  * offsets smooth. Throws if clipper is not yet initialised — call
  * `ensureClipperReady()` first.
  */
-export function offsetLoop(loop: Pt[], delta: number, minArea = 0): Pt[][] {
+/** offsetLoop options. */
+export interface OffsetLoopOptions {
+  /** P1-60 (Face Offset rings): before decimating, snap each rounded corner that the offset shrank
+   *  to nothing (a cluster of tiny chords turning a corner) to where its two straight edges meet. */
+  squareShrunkCorners?: boolean
+}
+
+export function offsetLoop(loop: Pt[], delta: number, minArea = 0, options?: OffsetLoopOptions): Pt[][] {
   if (!mod) throw new Error('Face: clipper2 is not initialised (call ensureClipperReady() before offsetLoop).')
   // CAM-14-R1: restore the pre-CAM-14, byte-identical zero-delta contract — an
   // unmodified copy, no decimate, no area filter — rather than routing delta=0
@@ -155,11 +171,26 @@ export function offsetLoop(loop: Pt[], delta: number, minArea = 0): Pt[][] {
   if (Math.abs(delta) < 1e-9) return [loop.slice()]
 
   const result: Pt[][] = []
-  for (const arr of inflate(loop, delta)) {
+  const raw = inflate(loop, delta)
+  for (const dec of decimateBatch(options?.squareShrunkCorners ? raw.map(squareShrunkCorners) : raw, DECIMATE_EPSILON_MM)) {
     // Decimate to the sagitta ceiling. Each successive inward offset would otherwise
     // ACCUMULATE round-join vertices (offset of an already-rounded ring), so inner
     // rings grow to thousands of points and resampling them blows up.
-    const dec = decimate(arr, DECIMATE_EPSILON_MM)
+    if (dec.length >= 3 && Math.abs(polyArea(dec)) >= minArea) result.push(dec)
+  }
+  return result
+}
+
+/**
+ * P1 D11: grow several closed loops of one orientation by `delta` (> 0) and
+ * return the union of the grown loops, decimated exactly like `offsetLoop`.
+ * Used where loops that grow into each other must be treated as one.
+ */
+export function offsetLoopsUnited(loops: Pt[][], delta: number, minArea = 0): Pt[][] {
+  if (!mod) throw new Error('Face: clipper2 is not initialised (call ensureClipperReady() before offsetLoopsUnited).')
+  if (!(delta > 0)) throw new Error('offsetLoopsUnited: delta must be > 0.')
+  const result: Pt[][] = []
+  for (const dec of decimateBatch(inflateAll(loops, delta), DECIMATE_EPSILON_MM)) {
     if (dec.length >= 3 && Math.abs(polyArea(dec)) >= minArea) result.push(dec)
   }
   return result
@@ -169,7 +200,7 @@ export function offsetLoop(loop: Pt[], delta: number, minArea = 0): Pt[][] {
  * Instrumentation-only seam (CAM-14 Phase A): same call as `offsetLoop` but
  * returns the PRE-DECIMATE clipper output — measures how much of the finish
  * offset's deviation from the ideal parallel curve is introduced by the
- * sagitta-bounded decimate() simplification step vs. clipper's own round-join
+ * sagitta-bounded decimateBatch() simplification step vs. clipper's own round-join
  * approximation. No production caller uses this; `offsetLoop`'s nonzero-delta
  * behavior is unchanged (byte-identical — see `inflate` factoring above; the
  * zero-delta contract is `offsetLoop`-only, restored in CAM-14-R1).
@@ -184,50 +215,17 @@ export function offsetLoopRaw(loop: Pt[], delta: number, minArea = 0): Pt[][] {
   return result
 }
 
-// Douglas-Peucker simplification with epsilon = the sagitta ceiling: recursively
-// keep the point of max perpendicular deviation from its enclosing chord whenever
-// that deviation exceeds `epsilonMm`, so every point this DROPS is, by
-// construction, within `epsilonMm` of the chord that replaces it — the fidelity
-// invariant holds for every retained chord regardless of local curvature (see the
-// DECIMATE_EPSILON_MM comment above for why a min-spacing decimator cannot make
-// the same guarantee). Endpoints loop[0] and loop[length-1] are always kept,
-// matching the prior decimator's treatment of the array as an open path (the
-// closing edge back to loop[0] is left to the caller, same as before).
-function decimate(loop: Pt[], epsilonMm: number): Pt[] {
-  if (loop.length < 4) return loop
-  const keep = new Uint8Array(loop.length)
-  keep[0] = 1
-  keep[loop.length - 1] = 1
-  simplifyRange(loop, 0, loop.length - 1, epsilonMm, keep)
-  const out: Pt[] = []
-  for (let i = 0; i < loop.length; i++) if (keep[i]) out.push(loop[i])
-  return out.length >= 3 ? out : loop
-}
-
-// Core DP recursion over pts[startIdx..endIdx] (inclusive): finds the point with
-// the largest perpendicular distance from the chord pts[startIdx]->pts[endIdx];
-// if that distance exceeds epsilon, marks it kept and recurses on both halves.
-function simplifyRange(pts: Pt[], startIdx: number, endIdx: number, epsilon: number, keep: Uint8Array): void {
-  if (endIdx <= startIdx + 1) return
-  const a = pts[startIdx], b = pts[endIdx]
-  const dx = b.x - a.x, dy = b.y - a.y
-  const lenSq = dx * dx + dy * dy
-  let maxDist = -1
-  let maxIdx = -1
-  for (let i = startIdx + 1; i < endIdx; i++) {
-    const p = pts[i]
-    // Degenerate (coincident) chord endpoints: fall back to point-to-point
-    // distance from `a` rather than dividing by a near-zero length.
-    const dist = lenSq < 1e-12
-      ? Math.hypot(p.x - a.x, p.y - a.y)
-      : Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / Math.sqrt(lenSq)
-    if (dist > maxDist) { maxDist = dist; maxIdx = i }
-  }
-  if (maxDist > epsilon) {
-    keep[maxIdx] = 1
-    simplifyRange(pts, startIdx, maxIdx, epsilon, keep)
-    simplifyRange(pts, maxIdx, endIdx, epsilon, keep)
-  }
+// Preserve Face's open infinite-line policy and minimum-ring fallback.
+function decimateBatch(loops: Pt[][], epsilon: number): Pt[][] {
+  if (!loops.length) return loops
+  const selected = selectPolylines(loops.map(packPolyline), epsilon, PolylinePolicy.OpenLine)
+  let base = 0
+  return loops.map((loop, r) => {
+    const offset = base
+    base += loop.length
+    return selected.originals[r] ? loop : Array.from(
+      selected.indices.subarray(selected.offsets[r], selected.offsets[r + 1]), i => loop[i - offset])
+  })
 }
 
 function polyArea(pts: Pt[]): number {

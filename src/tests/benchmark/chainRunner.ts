@@ -271,8 +271,6 @@ function operationFor(
         rampLength: 10,
         leadInRadius: 0,
         leadOutRadius: 0,
-        retractType: 'full',
-        transitionType: 'safe_height',
       },
       params: step.params,
     },
@@ -487,6 +485,23 @@ async function makeScene(input: {
       ...(await importOriginal<typeof import('../../cam3d/integration/appClient')>()),
       getCam3dClient: () => client,
     }))
+  // Headless import features read the file's embedded bytes. Scene installation
+  // does not go through browser IndexedDB hydration, so keep those exact bytes
+  // in the same in-process cache seam as the existing STEP fixture below.
+  if (input.project?.binaries) {
+    const { base64ToArrayBuffer } = await import('../../lib/projectBinaries')
+    const step = new Map<string, ArrayBuffer>(), stl = new Map<string, ArrayBuffer>()
+    for (const [id, entry] of Object.entries(input.project.binaries)) {
+      if (entry.step) step.set(id, base64ToArrayBuffer(entry.step))
+      if (entry.stl) stl.set(id, base64ToArrayBuffer(entry.stl))
+    }
+    vi.doMock('../../lib/stepCache', async importOriginal => typedMock<typeof import('../../lib/stepCache')>({
+      ...await importOriginal<typeof import('../../lib/stepCache')>(), loadCachedStep: vi.fn(async id => step.get(id) ?? null),
+    }))
+    vi.doMock('../../lib/stlCache', async importOriginal => typedMock<typeof import('../../lib/stlCache')>({
+      ...await importOriginal<typeof import('../../lib/stlCache')>(), loadCachedSTL: vi.fn(async id => stl.get(id) ?? null),
+    }))
+  }
   if (input.mesh) vi.doMock('../../cam3d/integration/parallel3dOperation', async (importOriginal) =>
     typedMock<typeof import('../../cam3d/integration/parallel3dOperation')>({
       ...(await importOriginal<typeof import('../../cam3d/integration/parallel3dOperation')>()),
@@ -511,6 +526,9 @@ async function makeScene(input: {
     } = { postMessage: message => deliver?.(message), onmessage: null }
     vi.stubGlobal('self', workerSelf)
     vi.stubGlobal('Worker', class {
+      constructor(url: string | URL) {
+        if (!String(url).includes('/toolpathWorker.')) throw new Error('Module worker unavailable in this test transport')
+      }
       onmessage: ((event: { data: WorkerResponseMsg }) => void) | null = null
       onerror: ((event: unknown) => void) | null = null
       postMessage(request: WorkerRequestMsg): void {
@@ -523,6 +541,20 @@ async function makeScene(input: {
   }
 
   const { useCamStore } = await import('../../store')
+  // P1-115: direct scene installation must retain the same model archives as
+  // File Open. Do not substitute display triangles or migrate authored inputs.
+  const { resetDocumentHolder, setDocumentStorage, stashLoadedDocument, LEGACY_MODEL_ITEM_ID } = await import('../../doc/documentHolder')
+  const { InMemoryDocumentStorage } = await import('../../doc/persist')
+  const { base64ToArrayBuffer } = await import('../../lib/projectBinaries')
+  const { createLocalGeomService } = await import('../../geom')
+  const { __setModelBodyHeadlessClientFactoryForTests } = await import('../../lib/cam/modelBodyHoleRecognition')
+  resetDocumentHolder()
+  setDocumentStorage(new InMemoryDocumentStorage())
+  if (input.project?.document) stashLoadedDocument(new Uint8Array(base64ToArrayBuffer(input.project.document)), LEGACY_MODEL_ITEM_ID)
+  for (const [id, archive] of Object.entries(input.project?.modelItemDocuments ?? {})) {
+    stashLoadedDocument(new Uint8Array(base64ToArrayBuffer(archive)), id)
+  }
+  __setModelBodyHeadlessClientFactoryForTests(createLocalGeomService)
 
   useCamStore.setState((state) => ({
     project: {
@@ -555,9 +587,12 @@ async function makeScene(input: {
     },
     dispose: async () => {
       await client.dispose()
+      __setModelBodyHeadlessClientFactoryForTests(null)
+      resetDocumentHolder()
       vi.doUnmock('../../cam3d/integration/appClient')
       vi.doUnmock('../../cam3d/integration/parallel3dOperation')
       vi.doUnmock('../../lib/stepCache')
+      vi.doUnmock('../../lib/stlCache')
       vi.unstubAllGlobals()
       vi.resetModules()
     },
@@ -678,25 +713,36 @@ export async function scoreChain(chain: BenchmarkChain, planned: PlannedChain): 
     // left out -- a row that silently lacks a metric is invisible, and that is the
     // defect this shape exists to make impossible.
     if (step.engagementCapFraction !== undefined) {
+      // Coverage and engagement may use different grids. Replay the actual
+      // predecessor programs at this collector's declared resolution instead
+      // of measuring a later operation against the original stock box.
+      const preceding = chain.steps.slice(0, chain.steps.indexOf(step))
+      const cellMm = step.engagementCellMm ?? part.coverageCell
+      let startingStock: ZDexelField | undefined
+      if (preceding.length) {
+        startingStock = ZDexelField.fromBox(box, cellMm)
+        const incomingSurface = await surfaceHeightField(mesh, startingStock)
+        for (const prior of preceding) {
+          const program = planned.steps.find(candidate => candidate.stepId === prior.id)
+          if (!program) throw new Error(`benchmark chain ${chain.id}: nothing planned for step ${prior.id}`)
+          carveCoverage({ field: startingStock, surfaceZ: incomingSurface,
+            cutter: toolToCutterSpec(toolFor(toolById(prior.toolId))), moves: program.moves })
+        }
+      }
       const engagement = measureRadialEngagement({
         moves,
         stockBounds: box,
-        cellMm: step.engagementCellMm ?? part.coverageCell,
+        cellMm,
+        startingStock,
         cutter,
         capFraction: step.engagementCapFraction,
       })
       for (const name of ENGAGEMENT_METRIC_KEYS) metrics[name] = round6(engagement[name])
     } else {
-      // measurePathEngagement (src/cam3d/rough/pathEngagement.ts) builds its replay
-      // field from the UNCUT stock box and takes no pre-carved field, so for a step
-      // that is not the first of its chain it would attribute the rougher's removal
-      // to this path. Neither is this strategy making an engagement promise to
-      // score against. A wrong number is worse than a reasoned absence -- the audit
-      // proved that twice on this very order (rounds 1 and 2).
+      // Only a strategy declaring a cap makes an engagement promise to score.
       const why =
-        `${step.type} declares no engagement cap (BenchmarkStep.engagementCapFraction), and ` +
-        'measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry ' +
-        'point, so a later step in a chain cannot be measured against the stock it really cuts.'
+        `${step.type} declares no engagement cap (BenchmarkStep.engagementCapFraction), so the ` +
+        'strategy makes no engagement promise to score.'
       for (const name of ENGAGEMENT_METRIC_KEYS) metrics[name] = notApplicable(why)
     }
 

@@ -231,7 +231,10 @@ const FILE = 'G21 G90 G54\nT1\nG0 X10 Y0 Z-1\nG0 X20\nG0 X35\nM30'
 const EDITED = 'G21 G90 G54\nT1\nG0 X10 Y0 Z-1\nG0 X20\nM0\nG0 X35\nM30'
 
 const consoleText = () => useMachineControl.getState().consoleLines.map((l) => l.text).join('\n')
-const textarea = () => screen.getByTestId('control-gcode-editor-text') as HTMLTextAreaElement
+/** The owner 11-20: the run-from box keeps its title; the target line is the console line said when it opens. */
+const runFromSaid = (line: number) => [...useMachineControl.getState().consoleLines].reverse()
+  .find((l) => l.dir === 'rx' && l.text.startsWith(`Run from line ${line}:`))?.text ?? ''
+const textarea = () =>screen.getByTestId('control-gcode-editor-text') as HTMLTextAreaElement
 
 async function openFile(name: string, text: string): Promise<void> {
   const input = screen.getByTestId('control-file-input') as HTMLInputElement
@@ -470,7 +473,8 @@ for (const backend of ['simulator', 'bridge'] as const) describe(`WO-2651 Contro
     expect(useMachineControl.getState().armedFromLine).toBeNull()
     await act(async () => { fireEvent.click(screen.getByTestId('control-runfrom-toolask-now')) })
     await advance(300)
-    expect(screen.getByTestId('control-runfrom-target').textContent).toBe('4: G0 X20')
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(/^Run from line 4\b/)
+    expect(runFromSaid(4)).toMatch(/^Run from line 4: G0 X20\./)
     expect((screen.getByTestId('control-runfrom-input') as HTMLInputElement).value).toBe('4')
   })
 
@@ -512,7 +516,8 @@ for (const backend of ['simulator', 'bridge'] as const) describe(`WO-2651 Contro
     expect(useMachineControl.getState().armedFromLine).toBeNull()
     await act(async () => { fireEvent.click(screen.getByTestId('control-runfrom-toolask-now')) })
     await advance(300)
-    expect(screen.getByTestId('control-runfrom-target').textContent).toMatch(/^7: .*X23/)
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(/^Run from line 7\b/)
+    expect(runFromSaid(7)).toMatch(/^Run from line 7: .*X23/)
     expect(useMachineControl.getState().armedFromLine).toBe(7)
     await cycleStart()
     const xs: number[] = []
@@ -883,7 +888,8 @@ describe('WO-2651 amendment 2 - rerun after an edit, UCCNC fake-board bridge', (
     expect(row32.getAttribute('data-testid')).toBe(`control-gcode-line-${line32}`)
     lineMenu(line32, 'runfrom')
     await advance(300)
-    expect(screen.getByTestId('control-runfrom-target').textContent).toMatch(new RegExp(`^${line32}: .*X32`))
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(new RegExp(`^Run from line ${line32}\\b`))
+    expect(runFromSaid(line32)).toMatch(new RegExp(`^Run from line ${line32}: .*X32`))
     const fromAt = loadMovesFrames().length
     await cycleStart()
     const fromFrames = await pumpRun()
@@ -1062,3 +1068,8 @@ describe('WO-2651 amendment 2 - rerun after an edit, UCCNC fake-board bridge', (
     expect(useMachineControl.getState().job.phase, consoleText().slice(-600)).toBe('complete')
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

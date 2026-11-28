@@ -15,17 +15,20 @@ import {
   expandSweepPathSelection,
   resolveSweepPathChain,
   type SweepPathNodeLookup,
-  type SweepPathResolution,
+  type LineArcPathResolution,
 } from '../../geom/sweep-path'
 import { expandBlocksForGeometry } from '../../lib/sketch/blocks'
+// WO-3245: the body replacement/lineage rules are imported, not copied - one
+// authority shared with components/model3d/bodyLineage.ts.
+import { bodyEdgeCarriesMaterial, replacedProducerIds } from '../../doc/features/bodyDependencies'
 import type { Sketch } from '../../lib/sketch/types'
 import type { Sketch3dDocument } from '../../sketch3d/types'
 
 import { textFor } from '../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
+const guardFixText = textFor('english-guard-fixes.wo3335')
 import type {
   BodyHandle,
-  Diag,
   ExtrudeEnd,
   ExtrudeEndTargetIdentity,
   ExtrudePlaneTargetIdentity,
@@ -39,19 +42,15 @@ import type {
   ResolvedExtrudeTarget,
   ThinExtrudeSide,
   ThinOpenSide,
+  ExtrudeOutput,
+  ExtrudeWireChain,
   Vec3,
 } from '../../geom/geom-service'
 import {
   BASE_PLANE_XY_NODE_ID,
   BASE_PLANE_XZ_NODE_ID,
   BASE_PLANE_YZ_NODE_ID,
-  evaluate,
-  paramNodeId,
-  parseExpression,
-  type DagNodeSnapshot,
   type FeatureDag,
-  type ParamDiag,
-  type ParamLookup,
 } from '../../doc'
 import type { BasePlaneKind, PlaneFrame } from '../../sketch3d'
 import type { ExtrudeSelectionResolution, ProfileSelector, ProfileSelectorResolution } from '../../components/model3d/workbench/regionSelector'
@@ -61,11 +60,11 @@ import type {
   ExtrudeDirection,
   ExtrudeEndCondition,
   ExtrudeEndResolution,
+  ExtrudeOutputResolution,
   ExtrudeParamsInput,
   ExtrudeRequestBuild,
   ExtrudeWallResolution,
 } from '../../components/model3d/workbench/extrudeParams'
-import type { DrivenFieldResult } from '../../components/model3d/workbench/featureDimension'
 import type { BodyTargetLineageResolution, WorkbenchBodyOpType } from '../../components/model3d/bodyLineage'
 import type { DraftFaceFrame, DraftFaceNormalResult, PathAxis } from '../../components/model3d/dialogs/dressUpGeometry'
 
@@ -100,7 +99,7 @@ export function resolveProfileSelector(
   // An open wire is never a region. Existing face-only replay consumers must
   // refuse it until they explicitly support the open-wall request in WO-3237.
   if (selector?.kind === 'sketch-chain') {
-    return { ok: false, code: 'open-chain-requires-thin', message: 'An open sketch chain requires Thin open walls.' }
+    return { ok: false, code: 'open-chain-requires-thin', message: guardFixText('openChainRequiresThin') }
   }
   if (selector === undefined || selector.kind === 'whole-sketch') {
     return regions === undefined || regions.length === 0
@@ -217,8 +216,8 @@ function openChainSourceLookup(lookup: SweepPathNodeLookup): SweepPathNodeLookup
 export function resolveOpenChainProfileSelector(
   selector: unknown,
   lookup: SweepPathNodeLookup,
-): SweepPathResolution {
-  return resolveSweepPathChain(selector, openChainSourceLookup(lookup))
+): LineArcPathResolution {
+  return resolveSweepPathChain(selector, openChainSourceLookup(lookup), { linesAndArcsOnly: true })
 }
 
 /** One click expands only when the shared authority finds a unique open chain.
@@ -228,7 +227,7 @@ export function expandOpenChainProfileSelection(
   entityId: string,
   lookup: SweepPathNodeLookup,
 ) {
-  return expandSweepPathSelection(sketchId, entityId, openChainSourceLookup(lookup))
+  return expandSweepPathSelection(sketchId, entityId, openChainSourceLookup(lookup), { linesAndArcsOnly: true })
 }
 
 export function resolveExtrudeSelection(
@@ -267,6 +266,8 @@ const thinText = textFor('thin-extrude.wo3234')
 
 const thinOpenText = textFor('thin-open-extrude.wo3237')
 
+const surfaceText = textFor('surface-extrude.wo3239')
+
 export const EXTRUDE_END_CONDITION_LABELS: Record<ExtrudeEndCondition, string> = {
   get blind() { return workbenchText('extrudeParams.blind') },
   get symmetric() { return workbenchText('extrudeParams.symmetric') },
@@ -303,6 +304,23 @@ export const DEFAULT_THIN_OPEN_WALL_SIDE: ThinOpenSide = 'left'
 
 export function isThinOpenWallSide(v: unknown): v is ThinOpenSide {
   return typeof v === 'string' && (THIN_OPEN_WALL_SIDES as readonly string[]).includes(v)
+}
+
+export const EXTRUDE_OUTPUTS = ['solid', 'surface'] as const satisfies readonly ExtrudeOutput[]
+
+export const DEFAULT_EXTRUDE_OUTPUT: ExtrudeOutput = 'solid'
+
+export function isExtrudeOutput(v: unknown): v is ExtrudeOutput {
+  return typeof v === 'string' && (EXTRUDE_OUTPUTS as readonly string[]).includes(v)
+}
+
+export function resolveExtrudeOutput(payload: ExtrudeParamsInput, op: ExtrudeRequest['op'], rawMode: string): ExtrudeOutputResolution {
+  const output = payload.output === undefined ? DEFAULT_EXTRUDE_OUTPUT : payload.output
+  if (!isExtrudeOutput(output)) return { ok: false, reason: surfaceText('unknownOutput', { output: String(output) }) }
+  if (output === 'solid') return { ok: true, output }
+  if (op !== 'newBody') return { ok: false, reason: surfaceText('newBodyOnly', { mode: rawMode }) }
+  if (payload.wallMode !== undefined && payload.wallMode !== 'solid') return { ok: false, reason: surfaceText('notThin') }
+  return { ok: true, output }
 }
 
 export function resolveExtrudeWall(payload: ExtrudeParamsInput, openChain = false): ExtrudeWallResolution {
@@ -481,6 +499,11 @@ export function buildExtrudeRequest(args: BuildExtrudeRequestArgs): ExtrudeReque
     return { ok: false, reason: workbenchText('extrudeParams.unknownExtrudeBooleanMode', { value1: String(String(rawMode)) }) }
   }
   const op = extrudeKernelOp(rawMode)
+  // WO-3239: a surface is decided before any Boolean target or wall is read,
+  // so Add / Remove / Intersect on a sheet refuses as what it is, and an open
+  // chain chosen for a surface is not sent to the Thin-only rule.
+  const output = resolveExtrudeOutput(payload, op, rawMode)
+  if (!output.ok) return output
 
   let targetId: string | undefined
   let target: BodyHandle | undefined
@@ -533,7 +556,7 @@ export function buildExtrudeRequest(args: BuildExtrudeRequestArgs): ExtrudeReque
   if (!isExtrudeEndCondition(rawEnd)) {
     return { ok: false, reason: workbenchText('extrudeParams.unknownExtrudeEndCondition', { value1: String(String(rawEnd)) }) }
   }
-  const wall = resolveExtrudeWall(payload, args.openChain === true)
+  const wall: ExtrudeWallResolution = output.output === 'surface' ? { ok: true } : resolveExtrudeWall(payload, args.openChain === true)
   if (!wall.ok) return wall
 
   let end: ExtrudeEnd
@@ -640,45 +663,34 @@ export function buildExtrudeRequest(args: BuildExtrudeRequestArgs): ExtrudeReque
     }
   }
 
-  const req: ExtrudeRequest = {
-    featureId,
-    profiles,
+  const placement = {
     end,
     op,
     ...(target !== undefined ? { target } : {}),
     ...(modelItemId !== undefined ? { modelItemId } : {}),
-    ...(wall.thin !== undefined ? { thin: wall.thin } : {}),
   }
+  // WO-3239: a surface sweeps wires - the open chain as it travels, or every
+  // loop of every chosen region as a closed boundary. Nothing is filled.
+  const req: ExtrudeRequest = output.output === 'surface'
+    ? {
+        featureId,
+        wires: {
+          sketchId: profiles[0].sketchId,
+          plane: profiles[0].plane,
+          chains: profiles.flatMap((profile) => profile.loops.map((segments) => ({ segments, closed: args.openChain !== true }))) as [ExtrudeWireChain, ...ExtrudeWireChain[]],
+        },
+        ...placement,
+        output: 'surface',
+      }
+    : {
+        featureId,
+        profiles,
+        ...placement,
+        ...(wall.thin !== undefined ? { thin: wall.thin } : {}),
+      }
   return op === 'newBody'
     ? { ok: true, req }
     : { ok: true, req, hideTargetId: targetId }
-}
-
-// ---- verbatim from src/components/model3d/workbench/featureDimension.ts ----
-
-function paramLookup(dag: FeatureDag): ParamLookup {
-  return (name) => {
-    const producer = dag.getNode(paramNodeId(name))
-    if (producer === undefined || producer.kind !== 'parameter') return { ok: false }
-    const value = (producer.payload as { value?: unknown }).value
-    return typeof value === 'number' ? { ok: true, value } : { ok: false }
-  }
-}
-
-function toFeatureDimensionDiag(nodeId: string, field: string, diag: ParamDiag): Diag {
-  return { code: 'KERNEL_OP_FAILED', severity: 'warning', params: { id: nodeId, field, paramCode: diag.code, ...diag.params } }
-}
-
-export function resolveDrivenField(dag: FeatureDag, node: DagNodeSnapshot, field: string): DrivenFieldResult {
-  const payload = node.payload
-  const literal = payload[field] as number
-  const expression = payload.expression as string | undefined
-  if (expression === undefined || expression.trim() === '') return { value: literal }
-  const { ast } = parseExpression(expression)
-  const result = evaluate(ast, paramLookup(dag))
-  if (!result.ok) return { value: literal, diag: toFeatureDimensionDiag(node.id, field, result.diag) }
-  if (result.value !== literal) dag.setPayload(node.id, { ...payload, [field]: result.value })
-  return { value: result.value }
 }
 
 // ---- verbatim from src/components/model3d/workbench/basePlanes.ts ----
@@ -700,7 +712,7 @@ export function basePlaneFrame(nodeId: string): PlaneFrame | undefined {
   return kind === undefined ? undefined : BASE_PLANE_FRAMES[kind]
 }
 
-// ---- verbatim from src/components/model3d/bodyLineage.ts ----
+// ---- verbatim from src/lib/model3d/bodyLineage.ts ----
 
 export const WORKBENCH_BODY_OP_DEFINITIONS = Object.freeze([
   { opType: 'extrude', historyRole: 'feature' },
@@ -732,10 +744,16 @@ export const WORKBENCH_BODY_OP_DEFINITIONS = Object.freeze([
   // (payload = the picture + every control); replays through the geometry
   // worker's relief op (editFeature kind 'relief') and supersedes its owner.
   { opType: 'relief', historyRole: 'feature' },
-  // WO-3244 Mirror (replace original): ONE consumed body moved by an exact
-  // transform (src/doc/features/bodyTransform.ts); the reflection replaces
-  // its source, which carries the body's identity forward.
+  // WO-3244 Mirror: ONE consumed body moved by an exact transform
+  // (src/doc/features/bodyTransform.ts). Replace original: the reflection
+  // replaces its source and carries the body's identity forward. WO-3245 New
+  // body: the source stays and the reflection is its own body (what each
+  // mode replaces is src/doc/features/bodyDependencies.ts's answer).
   { opType: 'bodyTransform', historyRole: 'feature' },
+  // WO-3247 Feature pattern: the seed feature's recipe replayed at each member
+  // slot on ONE consumed target body, which it replaces; the seed edge is a
+  // recipe dependency only (src/doc/features/featurePattern.ts).
+  { opType: 'featurePattern', historyRole: 'feature' },
 ] as const)
 
 export const WORKBENCH_BODY_OP_TYPES: readonly WorkbenchBodyOpType[] = Object.freeze(
@@ -746,66 +764,6 @@ const WORKBENCH_BODY_OP_TYPE_SET: ReadonlySet<string> = new Set(WORKBENCH_BODY_O
 
 export function isWorkbenchBodyOpType(value: unknown): value is WorkbenchBodyOpType {
   return typeof value === 'string' && WORKBENCH_BODY_OP_TYPE_SET.has(value)
-}
-
-function bodyEdgeCarriesMaterial(dag: FeatureDag, consumerId: string, producerId: string): boolean {
-  const node = dag.getNode(consumerId)
-  if (node?.kind !== 'feature') return false
-
-  const payload = node.payload
-  switch (payload.opType) {
-    case 'boolean': {
-      const isTarget = payload.targetFeatureId === producerId
-      const isTool = payload.toolFeatureId === producerId
-      switch (payload.boolOp) {
-        case 'fuse':
-        case 'intersect':
-          return isTarget || isTool
-        case 'cut':
-          return isTarget
-        default:
-          return false
-      }
-    }
-    case 'extrude': {
-      if (payload.boolMode !== 'add' && payload.boolMode !== 'remove' && payload.boolMode !== 'intersect') {
-        return false
-      }
-      if (payload.targetFeatureIds !== undefined) {
-        const targets = payload.targetFeatureIds
-        if (
-          !Array.isArray(targets) ||
-          targets.length === 0 ||
-          !targets.every((id): id is string => typeof id === 'string' && id.length > 0) ||
-          new Set(targets).size !== targets.length ||
-          targets.some((id) => !node.consumes.includes(id))
-        ) {
-          return false
-        }
-        return targets.includes(producerId)
-      }
-      return payload.targetFeatureId === producerId
-    }
-    case 'revolve':
-    case 'fillet':
-    case 'defeature':
-    case 'chamfer':
-    case 'shell':
-    case 'draft':
-    case 'sweep':
-    case 'loft':
-    case 'hole':
-    case 'pushPull':
-    case 'resizeHole':
-    case 'form':
-    case 'relief':
-      return true
-    // The source body is the material; the plane is only where it reflects.
-    case 'bodyTransform':
-      return payload.sourceBodyId === producerId
-    default:
-      return false
-  }
 }
 
 export function resolveBodyTargetLineage(
@@ -877,12 +835,14 @@ export function liveBodyFeatureIds(dag: FeatureDag, hasBody: (id: string) => boo
     // for F1 and F3; stopping at bodyless F2 would incorrectly resurrect F1 as a
     // second live row/pick candidate. A failed child has no handle and never
     // starts this traversal, preserving the valid-owner fallback.
-    const pending = [...(dag.getNode(id)?.consumes ?? [])]
+    // WO-3245: only REPLACEMENT edges supersede - a Mirror's New body copy
+    // reads its source and leaves it live (bodyDependencies.ts).
+    const pending = [...replacedProducerIds(dag, id)]
     while (pending.length > 0) {
       const producer = pending.pop()!
       if (!bodyIdSet.has(producer) || superseded.has(producer)) continue
       superseded.add(producer)
-      pending.push(...(dag.getNode(producer)?.consumes ?? []))
+      pending.push(...replacedProducerIds(dag, producer))
     }
   }
   // hasBody(id) is REQUIRED in the returned set itself, not just while building

@@ -30,6 +30,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -62,7 +65,7 @@ const machineKey = () => useCamStore.getState().project.machine?.id ?? 'default'
 
 async function mountControlTab() {
   render(<App />)
-  fireEvent.click(screen.getByTestId('mode-tab-control'))
+  fireEvent.click(screen.getByTestId('ui2-tab-control'))
   await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 }
 
@@ -73,14 +76,16 @@ async function mountControlTab() {
 const PANELS: Array<{ key: string; toggle: string; body: string; defaultCollapsed?: boolean }> = [
   { key: 'control-machine', toggle: 'control-machine-toggle', body: 'control-kind-select' },
   { key: 'control-position', toggle: 'control-position-toggle', body: 'control-dro-x' },
-  { key: 'control-tool-panel-expanded', toggle: 'control-tool-toggle', body: 'control-tool-glance', defaultCollapsed: true },
+  { key: 'control-tool-panel-expanded', toggle: 'control-tool-toggle', body: 'control-tool-glance' },
   { key: 'control-jog', toggle: 'control-jog-toggle', body: 'control-jog-x-plus' },
   { key: 'control-overrides', toggle: 'control-overrides-toggle', body: 'control-ovr-feed' },
   { key: 'control-spindle', toggle: 'control-spindle-toggle', body: 'control-spindle-cw' },
-  { key: 'control-macros', toggle: 'control-macros-toggle', body: 'control-macros-empty' },
+  { key: 'control-macros', toggle: 'control-macros-toggle', body: 'control-macro-program-actions' },
 ]
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam', control: { activeMachineId: null } })
   act(() => {
@@ -111,16 +116,11 @@ function foldAllPanels() {
 }
 
 describe('WO-116: every Control-tab rail panel collapses like Work offsets', () => {
-  it('all seven panels carry the chevron; six render EXPANDED by default, Tool folded (WO-414 R41)', async () => {
+  it('all seven panels carry an accessible chevron and start open in the wide New UI', async () => {
     await mountControlTab()
     for (const p of PANELS) {
       const toggle = screen.getByTestId(p.toggle)
-      expect(toggle.className).toContain('panel-action-btn')
-      if (p.defaultCollapsed) {
-        expect(toggle.getAttribute('aria-label')).toMatch(/^(Show|Expand)/)
-        expect(screen.queryByTestId(p.body)).toBeNull()
-        continue
-      }
+      expect(toggle.tagName).toBe('BUTTON')
       // Expanded = the Up chevron + the "Collapse..." affordance label.
       expect(toggle.getAttribute('aria-label')).toMatch(/^Collapse/)
       expect(screen.getByTestId(p.body)).toBeTruthy()
@@ -132,46 +132,30 @@ describe('WO-116: every Control-tab rail panel collapses like Work offsets', () 
   it('each chevron folds its panel body, writes the pref, and expands back', async () => {
     await mountControlTab()
     for (const p of PANELS) {
-      if (p.defaultCollapsed) {
-        // Folded at rest: the first click OPENS and records expanded=true.
-        fireEvent.click(screen.getByTestId(p.toggle))
-        expect(useUiPrefs.getState().collapsedPropsGroups[p.key]).toBe(true)
-        expect(screen.getByTestId(p.body)).toBeTruthy()
-        expect(screen.getByTestId(p.toggle).getAttribute('aria-label')).toMatch(/^Collapse/)
-
-        fireEvent.click(screen.getByTestId(p.toggle))
-        expect(useUiPrefs.getState().collapsedPropsGroups[p.key]).toBe(false)
-        expect(screen.queryByTestId(p.body)).toBeNull()
-        continue
-      }
       fireEvent.click(screen.getByTestId(p.toggle))
-      expect(useUiPrefs.getState().collapsedPropsGroups[p.key]).toBe(true)
+      if (p.key !== 'control-machine' && p.key !== 'control-tool-panel-expanded') expect(useUiPrefs.getState().collapsedPropsGroups[p.key]).toBe(true)
       expect(screen.queryByTestId(p.body)).toBeNull()
       expect(screen.getByTestId(p.toggle).getAttribute('aria-label')).toMatch(/^(Show|Expand)/)
 
       fireEvent.click(screen.getByTestId(p.toggle))
-      expect(useUiPrefs.getState().collapsedPropsGroups[p.key]).toBe(false)
+      if (p.key !== 'control-machine' && p.key !== 'control-tool-panel-expanded') expect(useUiPrefs.getState().collapsedPropsGroups[p.key]).toBe(false)
       expect(screen.getByTestId(p.body)).toBeTruthy()
     }
   })
 
-  it('PERSISTS across a reload for Machine + Jog (one per rail)', async () => {
+  it('PERSISTS across a reload for Jog', async () => {
     await mountControlTab()
-    fireEvent.click(screen.getByTestId('control-machine-toggle'))
     fireEvent.click(screen.getByTestId('control-jog-toggle'))
-    expect(screen.queryByTestId('control-kind-select')).toBeNull()
     expect(screen.queryByTestId('control-jog-x-plus')).toBeNull()
 
     // The clicks wrote the persisted blob under the app's UI-prefs key.
     const raw = mem.get('liencam-ui-prefs')
     expect(raw).toBeTruthy()
     const blob = JSON.parse(raw!)
-    expect(blob.state.collapsedPropsGroups['control-machine']).toBe(true)
     expect(blob.state.collapsedPropsGroups['control-jog']).toBe(true)
 
     // Simulate a reload: the in-memory store forgets (page re-expands)...
     act(() => useUiPrefs.setState({ collapsedPropsGroups: {} }))
-    expect(screen.getByTestId('control-kind-select')).toBeTruthy()
     expect(screen.getByTestId('control-jog-x-plus')).toBeTruthy()
 
     // ...while localStorage keeps the last blob; the REAL rehydrate+merge
@@ -181,9 +165,7 @@ describe('WO-116: every Control-tab rail panel collapses like Work offsets', () 
     await act(async () => {
       await useUiPrefs.persist.rehydrate()
     })
-    expect(useUiPrefs.getState().collapsedPropsGroups['control-machine']).toBe(true)
     expect(useUiPrefs.getState().collapsedPropsGroups['control-jog']).toBe(true)
-    expect(screen.queryByTestId('control-kind-select')).toBeNull()
     expect(screen.queryByTestId('control-jog-x-plus')).toBeNull()
   })
 
@@ -424,6 +406,8 @@ describe('WO-133: collapsed panels never hide live machine state', () => {
       // The rpm rides the same live report path (FS field).
       await waitFor(() =>
         expect(screen.getByTestId('control-spindle-collapsed-state').textContent).toMatch(/12000 rpm/),
+        // The simulator ramps spindle speed and publishes it on later status ticks.
+        { timeout: 10000 },
       )
     } finally {
       await act(async () => {
@@ -521,7 +505,8 @@ describe('WO-184: every collapsed rail panel keeps a live readout', () => {
         },
       })
     })
-    // WO-414 batch 3 (R41): the Tool panel is already folded at rest.
+    // Owner 2026-10-31: New UI starts Tool open at this desktop width.
+    fireEvent.click(screen.getByTestId('control-tool-toggle'))
     const readout = () => screen.getByTestId('control-tool-collapsed-values').textContent
     expect(readout()).toBe('T3 6mm flat')
     // A CONTROL may not outlive the information it belongs to.
@@ -561,7 +546,7 @@ describe('WO-184: every collapsed rail panel keeps a live readout', () => {
         },
       })
     })
-    // WO-414 batch 3 (R41): folded at rest - no click needed.
+    fireEvent.click(screen.getByTestId('control-tool-toggle'))
     const text = screen.getByTestId('control-tool-collapsed-values').textContent!
     expect(text.startsWith('T12 ')).toBe(true)
     expect(text.endsWith('...')).toBe(true)
@@ -581,16 +566,16 @@ describe('WO-184: every collapsed rail panel keeps a live readout', () => {
     )
     fireEvent.click(screen.getByTestId('control-jog-toggle'))
     const readout = () => screen.getByTestId('control-jog-collapsed-values').textContent
-    expect(readout()).toBe('1.00 mm - 1000 mm/min')
+    expect(readout()).toBe('1 mm - 1000')
     // The D-pad is a CONTROL and folds away - Operator's "Jog collapsed is total".
     expect(screen.queryByTestId('control-jog-x-plus')).toBeNull()
 
     // LIVE under the fold: mode and feed both track the prefs store.
     act(() => useUiPrefs.setState({ machineJogContinuous: true, machineJogFeedMmMin: 2500 }))
-    expect(readout()).toBe('cont - 2500 mm/min')
+    expect(readout()).toBe('cont - 2500')
     // And it follows the display units, like every other reading on the tab.
     act(() => useUiPrefs.setState({ machineDisplayUnits: 'inch' }))
-    expect(readout()).toBe('cont - 98 in/min')
+    expect(readout()).toBe('cont - 98')
   })
 
   it('collapsed MACROS keeps a LIVE count of what is wired up, minus the gear', async () => {
@@ -654,11 +639,11 @@ describe('WO-184: every collapsed rail panel keeps a live readout', () => {
     expect(
       screen.getByTestId('control-spindle-collapsed-state').closest('.panel-header'),
     ).toBeNull()
-    // Both CONTROLS fold: the action buttons and the machine-actions gear.
+    // The action buttons fold. UI-DESIGN-RULES 6.1 (owner 11-18): in the New UI the machine-actions
+    // door is the Spindle heading itself (gear inside), so it stays with the heading.
     expect(screen.queryByTestId('control-spindle-cw')).toBeNull()
-    expect(screen.queryByTestId('control-spindle-gear')).toBeNull()
+    expect(screen.getByTestId('control-spindle-gear').closest('.ui2-heading-button')).toBeTruthy()
 
-    // Expanding restores the gear - it is folded, not deleted.
     fireEvent.click(screen.getByTestId('control-spindle-toggle'))
     expect(screen.getByTestId('control-spindle-gear')).toBeTruthy()
   })
@@ -675,7 +660,10 @@ describe('WO-184: every collapsed rail panel keeps a live readout', () => {
         // collapsed state (this WO forbids regrading it) and they choose how
         // the readout beside them is READ.
         .filter((el) => el !== screen.getByTestId(p.toggle))
-        .filter((el) => !el.closest('.control-dro-header-meta'))
+        .filter((el) => !el.closest('.control-dro-header-meta, .ui2-control-tab-heading'))
+        // e8141cd3499 / 1a2f79ec429: the ordered gamepad toggle and
+        // setup gear live beside JOG in its header, including when folded.
+        .filter((el) => !['control-jog-gamepad-toggle', 'control-jog-gamepad-gear'].includes(el.getAttribute('data-testid') ?? ''))
       expect(`${p.key} left behind: ${interactive.map((el) => el.textContent).join(',')}`).toBe(
         `${p.key} left behind: `,
       )

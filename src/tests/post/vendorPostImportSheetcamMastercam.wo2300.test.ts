@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   removeItem: (key: string) => memory.delete(key), clear: () => memory.clear(),
 } })
 const { useCamStore } = await import('../../store')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const names = ['router-mm.scpost', 'router-inch.scpost', 'router-mm.pst', 'router-inch.pst']
 const fixture = (name: string) => readFileSync(`src/tests/post/fixtures/wo2300/${name}`, 'utf8')
 const options = { mode: 'combined' as const, pauseBetweenSetups: false, baseName: 'wo2300', ext: 'nc' }
@@ -74,16 +74,16 @@ describe('WO-2300 static SheetCAM and Mastercam imports', () => {
     }
     it(`${name} saves and selects via the real modal, previews and reports`, async () => {
       render(createElement(PostProcessModal))
-      act(() => useCamStore.getState().openModal('post-process'))
+      openPostCard()
       const input = screen.getByTestId('post-import-input') as HTMLInputElement
       expect(input.accept).toContain('.scpost')
       expect(input.accept).toContain('.pst')
-      fireEvent.click(screen.getByRole('button', { name: 'Import Post...' }))
+      runPostCommand('post.importPost')
       const source = fixture(name)
       await act(async () => fireEvent.change(input, { target: { files: [{ name, size: source.length, text: async () => source }] } }))
       await waitFor(() => expect(JSON.parse(memory.get('liencam.userPosts') ?? '[]')).toHaveLength(1))
       const [saved] = JSON.parse(memory.get('liencam.userPosts')!)
-      expect(screen.getByTestId('post-definition-select').textContent).toContain(saved.label)
+      expect(selectedPostLabel()).toContain(saved.label)
       expect(saved.builtin).toBe(false)
       expect(parseUserPostConfig(serializeUserPostConfig(saved)).ok).toBe(true)
       const events = useCamStore.getState().consoleEvents
@@ -210,13 +210,13 @@ end`
       expect(code).not.toMatch(/Filename:|Post processor:|Date:|Finished:/)
     }
     render(createElement(PostProcessModal))
-    act(() => useCamStore.getState().openModal('post-process'))
+    openPostCard()
     const input = screen.getByTestId('post-import-input')
     await act(async () => fireEvent.change(input, { target: { files: [{ name: 'stock.scpost', size: source.length, text: async () => source }] } }))
     await waitFor(() => expect(JSON.parse(memory.get('liencam.userPosts') ?? '[]')).toHaveLength(1))
     const [saved] = JSON.parse(memory.get('liencam.userPosts')!)
     expect(saved.framing.programStart).toEqual(imported.config.framing.programStart)
-    expect(screen.getByTestId('post-definition-select').textContent).toContain(saved.label)
+    expect(selectedPostLabel()).toContain(saved.label)
     expect(screen.getByTestId('post-gcode-preview').textContent).toContain('G53 G90 G40\nF1\nG21\n')
   })
   it('keeps SheetCAM dynamic output pending until a literal newline boundary', () => {
@@ -251,3 +251,5 @@ end`, 'boundaries.scpost')
     }
   })
 })
+
+const { openPostCard, selectedPostLabel, runPostCommand } = await import('../support/newUiPost')

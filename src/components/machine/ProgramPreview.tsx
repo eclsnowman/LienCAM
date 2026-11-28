@@ -1,7 +1,11 @@
+import { PreviewContent, type PreviewContentStore, type PreviewContentFields } from './programPreviewContent'
+import { ControlMoveLegend } from '../../ui2/control/ControlMoveLegend'
+import { moveRole } from '../../lib/viewport/toolpathSegments'
+import { onEscapeClose } from '../ui/escapeClosers'
 import { preparedSourceProgram, preparedSetupLoadComparison, setupLoadAdoptionInProgress, yieldSetupLoadTask } from '../../lib/machine/setupLoadPreparation'
 import { catalogChildren, liveCatalog } from './definition/catalogText'
 import { textFor, useText } from '../../i18n'
-const controlText = textFor('control-screens-not-probing')
+import { controlText } from './controlText'
 const g53PreviewText = () => textFor('g53-preview.wo3263')
 
 // ProgramPreview - LIVE 3D view of the loaded program (MACHINE-CONTROL Tier 1).
@@ -22,8 +26,14 @@ const g53PreviewText = () => textFor('g53-preview.wo3263')
 // reads the store imperatively (getState, not a hook) and writes straight to the
 // THREE objects, so motion is smooth and React never re-renders for it.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Eye, EyeOff } from 'lucide-react'
+import { memo, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { usePreviewToolBody, type PreviewToolGeometry } from '../../ui2/control/toolBody'
+import { machineTravel } from '../../types'
+import { ControlPreviewRail, ControlLayerRow, ControlViewCube } from '../../ui2/control/PreviewViewControls'
+import { usePreviewLayerScene } from '../../ui2/control/previewLayers'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
+import { usePreviewLayers } from '../../store/slices/control'
+import { Eye, EyeOff } from './controlIcons'
 import {
   executingProgramMoveId,
   executingProgramMoveShown,
@@ -69,6 +79,7 @@ import {
   workXYPointsForFit,
 } from '../../lib/machine/machineEnvelope'
 import { buildPreviewModel } from '../../lib/machine/previewGeometry'
+import { previewWorkFrameFit } from '../../lib/machine/previewWorkFrameFit'
 import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 import {
   resolvedMotionCoversAddressedAxes,
@@ -76,6 +87,7 @@ import {
 } from '../../lib/machine/resolvedMachineMotion'
 import {
   armEpoch,
+  loadedProgramText,
   pausedProgramReadout,
   programLoadEpoch,
   refusedFileView,
@@ -96,6 +108,7 @@ import {
   sceneMachineBounds,
 } from './previewGeometry'
 import {
+  DEFAULT_PROGRAM_PREVIEW_GRID,
   persistProgramPreviewGridSelection,
   ProgramPreviewGridControl,
   readProgramPreviewGridSelection,
@@ -205,6 +218,33 @@ export const CURRENT_TRAIL_UPDATE_MS = 100
  * running frame rate. The trail stops at whichever limit it reaches first. */
 export const CURRENT_TRAIL_MAX_POINTS = 48
 
+// The loaded path and staged step order are immutable for their lifetime.
+// Build lookups once, rather than walking a large job from its start at every
+// cursor frame. Weak keys release the index when the program is replaced.
+const pathCursorIndexes = new WeakMap<ProgramPath['moveLines'], {
+  first: Map<number, number>
+  last: Map<number, number>
+  maxima: number[]
+  orders: WeakMap<readonly number[], Map<number, number>>
+}>()
+
+function pathCursorIndex(path: ProgramPath) {
+  let index = pathCursorIndexes.get(path.moveLines)
+  if (!index) {
+    index = { first: new Map(), last: new Map(), maxima: [], orders: new WeakMap() }
+    let maximum = -Infinity
+    path.moveLines.forEach((id, i) => {
+      if (!index!.first.has(id)) index!.first.set(id, i)
+      // Trail geometry includes only the contiguous run at the first match.
+      if (i === index!.first.get(id) || index!.last.get(id) === i - 1) index!.last.set(id, i)
+      maximum = Math.max(maximum, id)
+      index!.maxima.push(maximum)
+    })
+    pathCursorIndexes.set(path.moveLines, index)
+  }
+  return index
+}
+
 /** The current line's points plus up to `trailMm` (and at most
  * `CURRENT_TRAIL_MAX_POINTS` points) of path run before it, as one polyline. Null when the line produced no geometry, so a caller clears
  * the highlight instead of pointing it at the wrong move. WO-2580: the
@@ -217,10 +257,10 @@ export function currentMoveTrailPoints(
   fromTool: ToolFollowPoint | null = null,
 ): Array<{ x: number; y: number; z: number }> | null {
   if (line <= 0) return null
-  const first = path.moveLines.indexOf(line)
+  const index = pathCursorIndex(path)
+  const first = index.first.get(line) ?? -1
   if (first < 0) return null
-  let last = first
-  while (last + 1 < path.moveLines.length && path.moveLines[last + 1] === line) last++
+  const last = index.last.get(line)!
   const point = ({ x, y, z }: ToolFollowPoint): ToolFollowPoint => ({ x, y, z })
   if (fromTool && first === 0) {
     return sampleArcMovesForLinearConsumers([
@@ -267,18 +307,31 @@ export function firstRemainingMoveIndex(
   stepOrder: readonly number[] | null = null,
 ): number {
   if (cursor <= 0 || path.moveLines.length !== path.moves.length) return 0
-  const exact = path.moveLines.indexOf(cursor)
-  if (exact >= 0) return exact
-  const at = stepOrder ? stepOrder.indexOf(cursor) : -1
-  if (stepOrder && at >= 0) {
-    for (let next = at + 1; next < stepOrder.length; next++) {
-      const index = path.moveLines.indexOf(stepOrder[next])
-      if (index >= 0) return index
+  const index = pathCursorIndex(path)
+  const exact = index.first.get(cursor)
+  if (exact !== undefined) return exact
+  if (stepOrder) {
+    let order = index.orders.get(stepOrder)
+    if (!order) {
+      order = new Map()
+      let nextMotion = path.moves.length
+      for (let i = stepOrder.length - 1; i >= 0; i--) {
+        const id = stepOrder[i]
+        order.set(id, nextMotion)
+        nextMotion = index.first.get(id) ?? nextMotion
+      }
+      index.orders.set(stepOrder, order)
     }
-    return path.moves.length
+    const next = order.get(cursor)
+    if (next !== undefined) return next
   }
-  const firstRemaining = path.moveLines.findIndex((line) => line >= cursor)
-  return firstRemaining < 0 ? path.moves.length : firstRemaining
+  let low = 0, high = index.maxima.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (index.maxima[mid] < cursor) low = mid + 1
+    else high = mid
+  }
+  return low
 }
 
 /** WO-2580: the path of the program the LISTING shows, in the listing's own
@@ -445,23 +498,28 @@ function frameLoadedProgram(vp: CNCViewport, path: ProgramPath, programText: str
   vp.fitToolpath()
 }
 
-export function ProgramPreview() {
+const PreviewToolBody = memo(function PreviewToolBody({ apply }: { apply: (geometry: PreviewToolGeometry) => void }) {
+  usePreviewToolBody(apply)
+  return null
+})
+
+type ProgramPreviewProps = PreviewContentFields & { content?: PreviewContentStore }
+export const ProgramPreview: (props?: ProgramPreviewProps) => ReactNode = memo(function ProgramPreview({ content, holdCard, loadControls, notesControls, programReadouts, programControls, programError }: ProgramPreviewProps = {}) {
   useText('control-screens-not-probing')
   useText('g53-preview.wo3263')
   const programText = useMachineControl((s) => s.programText)
   const storeProgramContext = useMachineControl((s) => s.programContext)
   const stagedProgram = useMachineControl((s) => s.stagedProgram)
   const jobName = useMachineControl((s) => s.job.name)
-  const jobPhase = useMachineControl((s) => s.job.phase)
-  const ackedSourceLine = useMachineControl((s) => s.job.ackedSourceLine)
   // WO-2580: the move the controller is executing (executingProgramMoveId) -
   // not the line it acknowledged, which runs ahead of it while lines buffer.
-  const pausedProgram = useSyncExternalStore(useMachineControl.subscribe, pausedProgramReadout, () => null)
-  const cursorMove = useMachineControl((s) => {
-    if (!executingProgramMoveShown(s.job.phase, pausedProgram)) return null
-    const move = executingProgramMoveId(s, pausedProgram)
+  const readCursorMove = useCallback(() => {
+    const s = useMachineControl.getState()
+    const paused = pausedProgramReadout()
+    if (!executingProgramMoveShown(s.job.phase, paused)) return null
+    const move = executingProgramMoveId(s, paused)
     return move !== null && move > 0 ? move : null
-  })
+  }, [])
   const armedFromLine = useMachineControl((s) => s.armedFromLine)
   const project = useCamStore((s) => s.project)
   const toolLibrary = useCamStore((s) => s.toolLibrary)
@@ -473,10 +531,17 @@ export function ProgramPreview() {
   const connectionKind = useMachineControl((s) => s.connectionKind)
   const homed = useMachineControl((s) => s.homed)
   const machine = useCamStore(controlMachine)
-  const configuredTravel = machine?.travel
+  const configuredTravel = useMemo(() => machine ? machineTravel(machine) : undefined, [machine])
   const [gridSelection, setGridSelection] = useState<ProgramPreviewGridSelection>(
     readProgramPreviewGridSelection,
   )
+  // WO-3298: the New UI's Grid layer turns the grid off and back on to the frame it last showed.
+  const lastGridRef = useRef<ProgramPreviewGridSelection>(gridSelection === 'off' ? DEFAULT_PROGRAM_PREVIEW_GRID : gridSelection)
+  const chooseGrid = useCallback((selection: ProgramPreviewGridSelection) => {
+    if (selection !== 'off') lastGridRef.current = selection
+    setGridSelection(selection)
+    persistProgramPreviewGridSelection(selection)
+  }, [])
   // WO-414 batch 2: the intended-stock box in the 3D scene can be hidden
   // (persisted); the line in the corner still says what it is.
   const stockVisible = useIntendedStockVisible()
@@ -485,13 +550,18 @@ export function ProgramPreview() {
 
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const vpRef = useRef<CNCViewport | null>(null)
+  const toolBodyRef = useRef<PreviewToolGeometry | null>(null)
   const pathRef = useRef<ProgramPath>({ moves: [], moveLines: [] })
   // Last values pushed into THREE, so the frame loop only touches the scene on
   // a real change.
   const lastPosRef = useRef<string>('')
   const lastMoveRef = useRef<string>('')
-  const cursorMoveRef = useRef<number | null>(cursorMove)
-  cursorMoveRef.current = cursorMove
+  const cursorMoveRef = useRef<number | null>(readCursorMove())
+  useLayoutEffect(() => {
+    const sync = () => { cursorMoveRef.current = readCursorMove() }
+    sync()
+    return useMachineControl.subscribe(sync)
+  }, [readCursorMove])
   const followEnabledRef = useRef(toolFollowEnabled)
   const followPointRef = useRef<ToolFollowPoint | null>(null)
   const followFrameTimeRef = useRef<number | null>(null)
@@ -516,12 +586,19 @@ export function ProgramPreview() {
   // Geometry programs have no text by design. The arm epoch is the session's
   // existing notification that a different controller queue became current;
   // on that route render the exact staged moves instead of an empty text parse.
-  const epoch = useSyncExternalStore(subscribeArmEpoch, armEpoch, armEpoch)
-  // WO-2580: a published listing is the program drawn - see
-  // stagedListingProgramPath. Without one the armed queue is all there is. A
-  // listing is redrawn only when a different listing is published; an arm of
-  // the way back or an MDI line changes neither it nor its ids.
-  const armedPathEpoch = stagedProgram ? null : epoch
+  const readArmedPath = useMemo(() => {
+    let seen = -1
+    let current: ReturnType<typeof stagedGeometryProgramPath> = null
+    return () => {
+      const epoch = armEpoch()
+      if (seen !== epoch) { seen = epoch; current = programText ? null : stagedGeometryProgramPath() }
+      return current
+    }
+  }, [programText, stagedProgram])
+  // Published text/listings already own the drawn path. A temporary MDI queue
+  // changes the fit calculation below, not the viewport or its furniture.
+  const armedPathEpoch = useSyncExternalStore(subscribeArmEpoch,
+    () => programText || stagedProgram ? null : armEpoch(), () => null)
   // WO-3186: a file his Load refused for a reason outside it (a line below the
   // Z travel at this G54) is still drawn - the moves the file door read, each
   // section in its own work frame, exactly as it would stage them. Nothing is
@@ -536,7 +613,8 @@ export function ProgramPreview() {
   // targets, placed by the work offset rows and rotations the controller
   // reports - the same rows the fit and grid read. Keyed so a program with no
   // G53 word is not rebuilt when an offset changes.
-  const machinePlacementKey = programText !== null && /G\s*0*53(?![\d.])/i.test(programText)
+  const hasMachineFrameMoves = useMemo(() => programText !== null && /G\s*0*53(?![\d.])/i.test(programText), [programText])
+  const machinePlacementKey = hasMachineFrameMoves
     ? JSON.stringify([activeWcs, offsets, rotations])
     : ''
   const placeMachineFrame = useMemo(
@@ -556,6 +634,7 @@ export function ProgramPreview() {
             : stagedGeometryProgramPath() ?? buildProgramPath(null),
     [programText, stagedProgram, armedPathEpoch, refusedDrawn, waitingText, placeMachineFrame],
   )
+  useEffect(() => { pathCursorIndex(path) }, [path])
   // WO-2047: a program staged through the program door (a controller that
   // runs staged programs, Operator's LienCNC) has no text in the store, so its
   // LienCAM context rides with the staged listing instead. The intended-stock
@@ -573,7 +652,6 @@ export function ProgramPreview() {
   const contextText = storeProgramContext ? programText : staged?.text ?? null
   /** The context's source line for the controller's cursor. The program door's
    *  cursor is a staged step id, mapped back to its file line. */
-  const contextAckedLine = storeProgramContext || !staged ? ackedSourceLine : staged.lineOfStep(ackedSourceLine) ?? 0
 
   const motion = useMemo(
     () => resolveMachineMotion({
@@ -672,14 +750,13 @@ export function ProgramPreview() {
     () => (programText ? preparedSourceProgram(programText)?.preview ?? buildPreviewModel(programText) : null),
     [programText],
   )
-  const stagedPath = useMemo(
-    () => (programText ? null : stagedGeometryProgramPath()),
-    [programText, epoch],
+  // P4-MACHINE-OBS item 1: the native file door stages geometry and leaves
+  // programText null; its kept source still names the G5x of every move.
+  const fitSourceText = programText ?? (stagedProgram ? loadedProgramText() : null)
+  const fitPreviewModel = useMemo(
+    () => (fitSourceText ? preparedSourceProgram(fitSourceText)?.preview ?? buildPreviewModel(fitSourceText) : null),
+    [fitSourceText],
   )
-  const programBounds = previewModel ? previewModel.workBounds : stagedPath?.workBounds ?? null
-  const machineAxisRanges: MachineAxisRanges = previewModel
-    ? previewModel.machineCoordinateRanges
-    : stagedPath?.machineAxisRanges ?? {}
   // WO-1999: the fit is measured against the offset the PROGRAM selects (its
   // own first G54..G59 word), not whichever offset happens to be active - a
   // G58 program is not judged against G54. A program with no G5x word runs in
@@ -705,32 +782,45 @@ export function ProgramPreview() {
   // that offset's origin, by the rotation it REPORTS (`rotations`, above) - so
   // the fit measures it there, from the program's own XY points. No rotation,
   // no argument: the verdict is computed exactly as before.
-  const fitRotation = useMemo<WorkRotationForFit | null>(() => {
-    const degrees = fitWcs ? rotations[fitWcs] ?? 0 : 0
-    if (degrees === 0) return null
-    if (previewModel) return { degrees, workPoints: workXYPointsForFit(previewModel.moves) }
-    return { degrees, workPoints: stagedPath?.workXYPoints ?? null, workArcs: stagedPath?.workArcs ?? null }
-  }, [fitWcs, rotations, previewModel, stagedPath])
-  const programFit = useMemo(
-    () => (!programAxesCovered || gridEnvelopeStatus === 'unknown' || gridEnvelopeStatus === 'no-datum' || !fitOrigin
-      ? null
-      : fitProgramToEnvelope(
-          programBounds,
-          fitOrigin,
-          gridEnvelope,
-          ENVELOPE_FIT_TOLERANCE_MM,
-          machineAxisRanges,
-          fitRotation,
-        )),
-    [programAxesCovered, programBounds, fitOrigin, gridEnvelope, gridEnvelopeStatus, machineAxisRanges, fitRotation],
-  )
-
   // WO-414 batch 2: the Table card is gone; the verdict is published to
   // ProgramFitStatusLine, which (WO-414, Operator on Chat: "use console for
   // messages") writes it to the console only - never re-derived there.
+  // P4-MACHINE-OBS item 1: one work box shifted by one offset is meaningful
+  // only inside one frame. A file that switches G5x has each move checked in
+  // the frame it commands.
+  const multiFrameFit = useMemo(
+    () => (!fitPreviewModel || !programAxesCovered || gridEnvelopeStatus === 'unknown' || gridEnvelopeStatus === 'no-datum'
+      ? undefined
+      : previewWorkFrameFit(fitPreviewModel, activeWcs, offsets, rotations, machine, motion)),
+    [fitPreviewModel, programAxesCovered, gridEnvelopeStatus, activeWcs, offsets, rotations, machine, motion],
+  )
   useEffect(() => {
-    publishProgramFit(programFit ? { fit: programFit, wcs: fitWcs } : null)
-  }, [programFit, fitWcs])
+    let active = true
+    let scheduled = false
+    const sync = () => {
+      const stagedPath = readArmedPath()
+      const programBounds = previewModel ? previewModel.workBounds : stagedPath?.workBounds ?? null
+      const machineAxisRanges: MachineAxisRanges = previewModel
+        ? previewModel.machineCoordinateRanges : stagedPath?.machineAxisRanges ?? {}
+      const degrees = fitWcs ? rotations[fitWcs] ?? 0 : 0
+      const fitRotation: WorkRotationForFit | null = degrees === 0 ? null
+        : previewModel ? { degrees, workPoints: workXYPointsForFit(previewModel.moves) }
+          : { degrees, workPoints: stagedPath?.workXYPoints ?? null, workArcs: stagedPath?.workArcs ?? null }
+      const programFit = !programAxesCovered || gridEnvelopeStatus === 'unknown' || gridEnvelopeStatus === 'no-datum' || !fitOrigin
+        ? null : fitProgramToEnvelope(programBounds, fitOrigin, gridEnvelope, ENVELOPE_FIT_TOLERANCE_MM, machineAxisRanges, fitRotation)
+      const fit = multiFrameFit === undefined ? programFit : multiFrameFit.fit
+      publishProgramFit(fit ? { fit, wcs: multiFrameFit?.wcs ?? fitWcs } : null)
+    }
+    sync()
+    const off = subscribeArmEpoch(() => {
+      if (scheduled) return
+      scheduled = true
+      // Keep fit publication after the staging/start continuation, as it was
+      // with the passive React effect. No viewport React commit is needed.
+      queueMicrotask(() => { scheduled = false; if (active) sync() })
+    })
+    return () => { active = false; off() }
+  }, [readArmedPath, previewModel, fitWcs, rotations, programAxesCovered, gridEnvelopeStatus, fitOrigin, gridEnvelope, multiFrameFit])
   useEffect(() => () => publishProgramFit(null), [])
 
   // WO-380: the loaded program's snapshot against the LIVE project - the same
@@ -746,7 +836,7 @@ export function ProgramPreview() {
   const intentProject = useMemo(
     () => ({ ...project, toolLibrary }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what the digest reads, not on the project object (WO-396)
-    [intentIdentity[0], intentIdentity[1], intentIdentity[2], intentIdentity[3], intentIdentity[4], intentIdentity[5], intentIdentity[6], intentIdentity[7], intentIdentity[8]],
+    [intentIdentity[0], intentIdentity[1], intentIdentity[2], intentIdentity[3], intentIdentity[4], intentIdentity[5], intentIdentity[6], intentIdentity[7], intentIdentity[8], intentIdentity[9], intentIdentity[10]],
   )
   // WO-1404: the post config used for this comparison must be the project's
   // ACTUAL declared post, the same resolution ProgramPanel's header chip uses
@@ -762,12 +852,16 @@ export function ProgramPreview() {
   // setup the acknowledged line is in (or about to enter), the lead setup while
   // nothing is armed - and shows THAT setup's verdict, so one stale setup does
   // not hide the others. A one-setup context has exactly one setup: unchanged.
-  const activeSetup = useMemo<ProgramContextSetupSnapshot | null>(() => {
+  const singleSetup = useMemo(() => programContext && !isMultiSetupProgramContext(programContext)
+    ? programContextSetups(programContext)[0] : null, [programContext])
+  const activeSetup = useMachineControl((s): ProgramContextSetupSnapshot | null => {
+    const ackedSourceLine = s.job.ackedSourceLine
+    const contextAckedLine = storeProgramContext || !staged ? ackedSourceLine : staged.lineOfStep(ackedSourceLine) ?? 0
     if (!programContext) return null
-    if (!isMultiSetupProgramContext(programContext)) return programContextSetups(programContext)[0]
-    const progress = deriveOperationProgress(programContext, contextText, { phase: jobPhase, ackedSourceLine: contextAckedLine, armedFromLine })
+    if (!isMultiSetupProgramContext(programContext)) return singleSetup
+    const progress = deriveOperationProgress(programContext, contextText, { phase: s.job.phase, ackedSourceLine: contextAckedLine, armedFromLine })
     return progress?.activeSetup ?? setupAtSourceLine(programContext, contextAckedLine) ?? programContext.setups[0]
-  }, [programContext, contextText, jobPhase, contextAckedLine, armedFromLine])
+  })
   // WO-3120: fingerprint intent only on real input changes. Progress still
   // selects the active setup above, but must never repeat the project walk.
   const intendedStockVerdicts = useMemo<ReadonlyMap<string, IntendedStockState>>(() => {
@@ -794,6 +888,16 @@ export function ProgramPreview() {
     ? 'no-context'
     : intendedStockVerdicts.get(activeSetup.setup.id) ?? 'comparison-failed'
   const intendedStockBox = useMemo(() => intendedStockWorkBox(activeSetup), [activeSetup])
+  // WO-3298 fix 2: the New UI's layer row. The Model layer is offered only for a program posted
+  // from this project (its bodies are what the layer draws).
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
+  const layers = usePreviewLayers()
+  const hiddenMoveRoles = useCamStore(s => s.viewer.hiddenToolpathRoles)
+  const moveRoles = useMemo(() => new Set(path.moves.map(moveRole)), [path])
+  useEffect(() => drawProgram(() => {
+    if (newUi) vpRef.current?.setHiddenToolpathRoles?.(new Set(hiddenMoveRoles))
+  }), [hiddenMoveRoles, newUi])
+  const postedFromThisProject = programContext?.project?.id != null && programContext.project.id === project.id
   const intendedStockStale = intendedStockState !== 'current' && intendedStockState !== 'no-context'
   // Last block pushed into THREE: the scene is touched only on a real change
   // (and never at all while no setup was ever loaded).
@@ -824,11 +928,12 @@ export function ProgramPreview() {
     let vp: CNCViewport
     try {
       // WO-3265: the wheel zooms at the pointer in this view only.
-      vp = new CNCViewport(el, undefined, undefined, undefined, undefined, { zoomToCursor: true })
+      vp = new CNCViewport(el, undefined, undefined, undefined, undefined, { zoomToCursor: true, frameBudgetMs: 8 })
     } catch {
       return
     }
     vpRef.current = vp
+    if (toolBodyRef.current) vp.updateToolGeometry(toolBodyRef.current)
     // A program preview is the PATH plus the tool, not the CAM scene furniture.
     vp.setStockVisible(false)
     vp.setWorkpieceVisible(false)
@@ -849,6 +954,27 @@ export function ProgramPreview() {
         /* a already-lost GL context is not worth failing the unmount over */
       }
     }
+  }, [])
+
+  useEffect(() => {
+    if (newUi && wrapRef.current?.closest('.ui2-control-floating')) vpRef.current?.setPreviewMachineBounds?.(machineBounds)
+  }, [machineBounds, newUi])
+
+  // Declared after the mount effect on purpose: its effects need the viewport that effect builds, and
+  // run in declaration order (a remount with the Model layer left on must draw it).
+  usePreviewLayerScene(vpRef, {
+    on: newUi,
+    toolpath: layers.toolpath,
+    model: layers.model && postedFromThisProject,
+    workOrigin: activeSetup?.wcs.origin ?? null,
+  })
+
+  // WO-3298: in the New UI the marker is the body of the tool in the spindle, drawn from its
+  // profile (see-through, like Simulate). With the switch off nothing here runs.
+  const applyToolBody = useCallback((geometry: PreviewToolGeometry) => {
+    // Child effects can publish before the viewport mount effect. Retain the initial body.
+    toolBodyRef.current = geometry
+    vpRef.current?.updateToolGeometry(geometry)
   }, [])
 
   // WO-2675: the operator's own zoom (wheel, pinch) or drag (pan, orbit) on the
@@ -893,6 +1019,7 @@ export function ProgramPreview() {
     // dim it at the old program's boundary.
     if (typeof vp.setToolpathDoneBoundary === 'function') vp.setToolpathDoneBoundary(null)
     vp.renderToolpath(path.moves, true)
+    if (isNewUiOn()) vp.setHiddenToolpathRoles?.(new Set(useCamStore.getState().viewer.hiddenToolpathRoles))
     staticPathClearedRef.current = false
     vp.setActiveToolpathSegment(null)
     lastMoveRef.current = ''
@@ -938,36 +1065,55 @@ export function ProgramPreview() {
   // each replaced geometry, and keeps fit-to-program based on the full job.
   // Older test doubles predate that public viewport method, so the capability
   // check leaves those unrelated seams on their established full-path view.
-  useEffect(() => drawProgram(() => {
-    const vp = vpRef.current
-    if (!vp || typeof vp.setSimulationToolpathPreview !== 'function') return
-    const running = cursorMove !== null && (jobPhase === 'streaming' || jobPhase === 'paused' || pausedProgram !== null)
-    if (!remainingPathOnly || !running) {
-      vp.setSimulationToolpathPreview(null)
-      if (staticPathClearedRef.current) {
-        vp.renderToolpath(path.moves, true)
-        staticPathClearedRef.current = false
-      }
-      return
-    }
+  useEffect(() => {
+    let previous = ''
+    const sync = () => {
+      const cursorMove = readCursorMove()
+      const jobPhase = useMachineControl.getState().job.phase
+      const pausedProgram = pausedProgramReadout()
+      const key = `${cursorMove}:${jobPhase}`
+      if (previous === key) return
+      previous = key
+      drawProgram(() => {
+        const vp = vpRef.current
+        if (!vp || typeof vp.setSimulationToolpathPreview !== 'function') return
+        const running = cursorMove !== null && (jobPhase === 'streaming' || jobPhase === 'paused' || pausedProgram !== null)
+        if (typeof vp.setToolpathRemainingOnly === 'function') {
+          // Static GPU buffers already carry the done boundary. Hide their done
+          // ranges instead of rebuilding a potentially 120k-move overlay per tick.
+          vp.setToolpathRemainingOnly(remainingPathOnly && running)
+          return
+        }
+        if (!remainingPathOnly || !running) {
+          vp.setSimulationToolpathPreview(null)
+          if (staticPathClearedRef.current) {
+            vp.renderToolpath(path.moves, true)
+            staticPathClearedRef.current = false
+          }
+          return
+        }
 
-    const remaining = remainingProgramPath(path, cursorMove, stepOrder)
-    if (remaining.moves.length >= 2) {
-      if (staticPathClearedRef.current) {
-        vp.renderToolpath(path.moves, true)
-        staticPathClearedRef.current = false
-      }
-      vp.setSimulationToolpathPreview(remaining.moves)
-      return
-    }
+        const remaining = remainingProgramPath(path, cursorMove, stepOrder)
+        if (remaining.moves.length >= 2) {
+          if (staticPathClearedRef.current) {
+            vp.renderToolpath(path.moves, true)
+            staticPathClearedRef.current = false
+          }
+          vp.setSimulationToolpathPreview(remaining.moves)
+          return
+        }
 
-    // setSimulationToolpathPreview(null) reveals its static path. At the end
-    // of the job there is no remainder to overlay, so clear that static path
-    // too; toggling off or leaving the running/paused phases restores it above.
-    vp.setSimulationToolpathPreview(null)
-    vp.renderToolpath([], true)
-    staticPathClearedRef.current = true
-  }), [cursorMove, jobPhase, path, pausedProgram, remainingPathOnly, stepOrder])
+        // setSimulationToolpathPreview(null) reveals its static path. At the end
+        // of the job there is no remainder to overlay, so clear that static path
+        // too; toggling off or leaving the running/paused phases restores it above.
+        vp.setSimulationToolpathPreview(null)
+        vp.renderToolpath([], true)
+        staticPathClearedRef.current = true
+      })
+    }
+    sync()
+    return useMachineControl.subscribe(sync)
+  }, [readCursorMove, path, remainingPathOnly, stepOrder])
 
   // Keep every program-owned object in one canonical machine frame. The
   // viewport translates its shared program group from the active WCS offset;
@@ -1107,6 +1253,84 @@ export function ProgramPreview() {
     return () => cancelAnimationFrame(raf)
   }, [])
 
+  // Both UI variants use these same fit handlers.
+  const fitMachine = useCallback(() => {
+    const vp = vpRef.current
+    if (machineBounds && vp) {
+      operatorViewRef.current = true
+      vp.fitBoundsPreservingView(machineBounds)
+      if (followEnabledRef.current) {
+        vp.setOrbitFocus(null)
+        followPointRef.current = null
+        followFrameTimeRef.current = null
+        followAppliedRef.current = false
+        lastPosRef.current = ''
+      }
+    }
+  }, [machineBounds])
+  const fitProgram = useCallback(() => {
+    const vp = vpRef.current
+    if (vp) {
+      operatorViewRef.current = true
+      // WO-3265: frame the cutting part; with no cutting move (all
+      // rapids) the whole drawn path, as before.
+      const cuts = cuttingMovePoints(path, programText)
+      const framed = cuts.length > 0
+        && typeof vp.fitProgramPointsPreservingView === 'function'
+        && vp.fitProgramPointsPreservingView(cuts)
+      if (!framed) vp.fitToolpathPreservingView()
+      if (followEnabledRef.current) {
+        vp.setOrbitFocus(null)
+        followPointRef.current = null
+        followFrameTimeRef.current = null
+        followAppliedRef.current = false
+        lastPosRef.current = ''
+      }
+    }
+  }, [path, programText])
+
+  // Status and run lifecycle do not change this furniture. Preserve its
+  // element identity while the readout/control slots update independently.
+  const viewCube = useMemo(() => <ControlViewCube camera={() => vpRef.current} onOperatorView={() => { operatorViewRef.current = true }} />, [])
+  const moveLegend = useMemo(() => <ControlMoveLegend present={moveRoles} layers={{
+    intendedStock: intendedStockBox ? stockVisible : null,
+    stock: stockVisible, toolpath: layers.toolpath, model: postedFromThisProject ? layers.model : null,
+    grid: gridSelection !== 'off', onStock: toggleIntendedStockVisible,
+    onToolpath: () => layers.setToolpath(!layers.toolpath), onModel: () => layers.setModel(!layers.model),
+    onGrid: () => chooseGrid(gridSelection === 'off' ? lastGridRef.current : 'off'),
+  }} />, [moveRoles, intendedStockBox, stockVisible, layers, postedFromThisProject, gridSelection, chooseGrid])
+  const viewRail = useMemo(() => <ControlPreviewRail
+    onView={view => { operatorViewRef.current = true; vpRef.current?.setCameraView(view) }}
+    remaining={remainingPathOnly} onRemaining={toggleRemainingPathOnly}
+    follow={toolFollowEnabled} onFollow={toggleToolFollowEnabled}
+    canFitMachine={machineBounds !== null} onFitMachine={fitMachine}
+    canFitProgram={path.moves.length > 0} onFitProgram={fitProgram}
+  />, [remainingPathOnly, toolFollowEnabled, machineBounds, path.moves.length, fitMachine, fitProgram])
+  const gridPicker = useMemo(() => <ProgramPreviewGridControl bare value={gridSelection} onChange={chooseGrid} resolution={gridResolution} />,
+    [gridSelection, chooseGrid, gridResolution])
+  const previewNotes = useMemo(() => <div className="ui2-control-preview-notes" data-testid="control-preview-notes">
+    <TravelMismatchLine mismatches={travelMismatches} />
+  </div>, [travelMismatches])
+
+  // Owner 2026-11-09 9:01 AM CT: New UI intended stock is one Show toggle.
+  const intendedStock = !newUi && jobName && !standaloneMdiJob() ? (
+    <IntendedStockReadout
+      state={intendedStockState}
+      postedFromAnotherProject={programContext?.project?.id != null && programContext.project.id !== project.id}
+      context={activeSetup}
+      box={intendedStockBox}
+      units={units}
+      visible={stockVisible}
+      onToggleVisible={toggleIntendedStockVisible}
+    />
+  ) : null
+
+  const emptyHint = path.moves.length === 0 ? (
+    <div className="panel-empty control-preview-empty">{path.unplacedMachineLines
+      ? g53PreviewText()('machineMovesUnplaced')
+      : controlText('ProgramPreview.text027')}</div>
+  ) : null
+
   return (
     // data-viewport-host: THREE appends this host's canvas at runtime, so the
     // overlay census cannot see an authored <canvas> to infer it from.
@@ -1116,133 +1340,110 @@ export function ProgramPreview() {
       data-testid="control-preview"
       data-viewport-host=""
     >
-      <ProgramPreviewGridControl
-        value={gridSelection}
-        onChange={(selection) => {
-          setGridSelection(selection)
-          persistProgramPreviewGridSelection(selection)
-        }}
-        resolution={gridResolution}
-      />
-      <div className="control-preview-view-rail" aria-label={controlText('ProgramPreview.text010')}>
-        {VIEW_BUTTONS.map(({ view, label, short }) => (
-          <button
-            key={view}
-            type="button"
-            className="control-preview-view-button"
-            aria-label={label}
-            title={label}
-            onClick={() => {
-              operatorViewRef.current = true
-              vpRef.current?.setCameraView(view)
-            }}
-          >
-            {short}
-          </button>
-        ))}
-        <span className="control-preview-view-divider" aria-hidden="true" />
-        <button
-          type="button"
-          className="control-preview-view-button"
-          aria-label={controlText('ProgramPreview.text011')}
-          aria-pressed={toolFollowEnabled}
-          data-testid="program-preview-tool-follow"
-          data-follow-mode={toolFollowEnabled ? 'follow' : 'fixed'}
-          title={toolFollowEnabled
-            ? controlText('ProgramPreview.text012')
-            : controlText('ProgramPreview.text013')}
-          onClick={toggleToolFollowEnabled}
-        >
-          {toolFollowEnabled ? controlText('ProgramPreview.text014') : controlText('ProgramPreview.text015')}
-        </button>
-        <button
-          type="button"
-          className="control-preview-view-button"
-          aria-label={controlText('ProgramPreview.text016')}
-          aria-pressed={remainingPathOnly}
-          data-testid="program-preview-remaining-path"
-          data-path-view={remainingPathOnly ? 'remaining' : 'all'}
-          title={remainingPathOnly
-            ? controlText('ProgramPreview.text017')
-            : controlText('ProgramPreview.text018')}
-          onClick={toggleRemainingPathOnly}
-        >
-          {remainingPathOnly ? controlText('ProgramPreview.text019') : controlText('ProgramPreview.text020')}
-        </button>
-        <span className="control-preview-view-divider" aria-hidden="true" />
-        <button
-          type="button"
-          className="control-preview-view-button control-preview-fit-button"
-          aria-label={controlText('ProgramPreview.text021')}
-          title={controlText('ProgramPreview.text022')}
-          disabled={!machineBounds}
-          onClick={() => {
-            const vp = vpRef.current
-            if (machineBounds && vp) {
-              operatorViewRef.current = true
-              vp.fitBoundsPreservingView(machineBounds)
-              if (followEnabledRef.current) {
-                vp.setOrbitFocus(null)
-                followPointRef.current = null
-                followFrameTimeRef.current = null
-                followAppliedRef.current = false
-                lastPosRef.current = ''
-              }
-            }
-          }}
-        >{controlText('ProgramPreview.text023')}</button>
-        <button
-          type="button"
-          className="control-preview-view-button control-preview-fit-button"
-          aria-label={controlText('ProgramPreview.text024')}
-          title={controlText('ProgramPreview.text025')}
-          disabled={path.moves.length === 0}
-          onClick={() => {
-            const vp = vpRef.current
-            if (vp) {
-              operatorViewRef.current = true
-              // WO-3265: frame the cutting part; with no cutting move (all
-              // rapids) the whole drawn path, as before.
-              const cuts = cuttingMovePoints(path, programText)
-              const framed = cuts.length > 0
-                && typeof vp.fitProgramPointsPreservingView === 'function'
-                && vp.fitProgramPointsPreservingView(cuts)
-              if (!framed) vp.fitToolpathPreservingView()
-              if (followEnabledRef.current) {
-                vp.setOrbitFocus(null)
-                followPointRef.current = null
-                followFrameTimeRef.current = null
-                followAppliedRef.current = false
-                lastPosRef.current = ''
-              }
-            }
-          }}
-        >{controlText('ProgramPreview.text026')}</button>
-      </div>
+      <PreviewToolBody apply={applyToolBody} />
+      {newUi ? (
+        <>
+          {viewCube}
+          {moveLegend}
+          <div className="ui2-control-display" data-testid="control-display-controls">
+            <ControlLayerRow
+              loadControls={content ? <PreviewContent store={content} field="loadControls" /> : loadControls}
+              programControls={content ? <PreviewContent store={content} field="programControls" /> : programControls}
+              notesControls={content ? <PreviewContent store={content} field="notesControls" /> : notesControls}
+              grid={gridSelection !== 'off'}
+              gridPicker={gridPicker}
+            />
+            {content ? <PreviewContent store={content} field="holdCard" /> : holdCard}
+            {content ? <PreviewContent store={content} field="programReadouts" /> : programReadouts}
+            {content ? <PreviewContent store={content} field="programError" /> : programError}
+            {!!path.unplacedMachineLines?.length && emptyHint}
+            {viewRail}
+          </div>
+        </>
+      ) : (
+        <>
+          <ProgramPreviewGridControl
+            value={gridSelection}
+            onChange={chooseGrid}
+            resolution={gridResolution}
+          />
+          <div className="control-preview-view-rail" aria-label={controlText('ProgramPreview.text010')}>
+            {VIEW_BUTTONS.map(({ view, label, short }) => (
+              <button
+                key={view}
+                type="button"
+                className="control-preview-view-button"
+                aria-label={label}
+                data-tooltip={label}
+                onClick={() => {
+                  operatorViewRef.current = true
+                  vpRef.current?.setCameraView(view)
+                }}
+              >
+                {short}
+              </button>
+            ))}
+            <span className="control-preview-view-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="control-preview-view-button"
+              aria-label={controlText('ProgramPreview.text011')}
+              aria-pressed={toolFollowEnabled}
+              data-testid="program-preview-tool-follow"
+              data-follow-mode={toolFollowEnabled ? 'follow' : 'fixed'}
+              data-tooltip={toolFollowEnabled
+                ? controlText('ProgramPreview.text012')
+                : controlText('ProgramPreview.text013')}
+              onClick={toggleToolFollowEnabled}
+            >
+              {toolFollowEnabled ? controlText('ProgramPreview.text014') : controlText('ProgramPreview.text015')}
+            </button>
+            <button
+              type="button"
+              className="control-preview-view-button"
+              aria-label={controlText('ProgramPreview.text016')}
+              aria-pressed={remainingPathOnly}
+              data-testid="program-preview-remaining-path"
+              data-path-view={remainingPathOnly ? 'remaining' : 'all'}
+              data-tooltip={remainingPathOnly
+                ? controlText('ProgramPreview.text017')
+                : controlText('ProgramPreview.text018')}
+              onClick={toggleRemainingPathOnly}
+            >
+              {remainingPathOnly ? controlText('ProgramPreview.text019') : controlText('ProgramPreview.text020')}
+            </button>
+            <span className="control-preview-view-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="control-preview-view-button control-preview-fit-button"
+              aria-label={controlText('ProgramPreview.text021')}
+              data-tooltip={controlText('ProgramPreview.text022')}
+              disabled={!machineBounds}
+              onClick={fitMachine}
+            >{controlText('ProgramPreview.text023')}</button>
+            <button
+              type="button"
+              className="control-preview-view-button control-preview-fit-button"
+              aria-label={controlText('ProgramPreview.text024')}
+              data-tooltip={controlText('ProgramPreview.text025')}
+              disabled={path.moves.length === 0}
+              onClick={fitProgram}
+            >{controlText('ProgramPreview.text026')}</button>
+          </div>
+        </>
+      )}
       {/* WO-414 batch 2: the Table card is gone (Operator: "remove it"). A travel
           mismatch (Machine Library vs controller) is the one thing it showed
           that lives nowhere else; it keeps one amber line, bottom-left, only
           while present. */}
-      <TravelMismatchLine mismatches={travelMismatches} />
-      {jobName && !standaloneMdiJob() && (
-        <IntendedStockReadout
-          state={intendedStockState}
-          postedFromAnotherProject={programContext?.project?.id != null && programContext.project.id !== project.id}
-          context={activeSetup}
-          box={intendedStockBox}
-          units={units}
-          visible={stockVisible}
-          onToggleVisible={toggleIntendedStockVisible}
-        />
-      )}
-      {path.moves.length === 0 && (
-        <div className="panel-empty control-preview-empty">{path.unplacedMachineLines
-          ? g53PreviewText()('machineMovesUnplaced')
-          : controlText('ProgramPreview.text027')}</div>
-      )}
+      {/* M1: notes at the lower left, leaving the layer chips at the top. */}
+      {newUi ? (
+        previewNotes
+      ) : <><TravelMismatchLine mismatches={travelMismatches} />{intendedStock}</>}
+      {!newUi && emptyHint}
     </div>
   )
-}
+})
 
 /** WO-292 named the travel disagreement (Machine Library vs controller); the
  *  Table card that carried it is gone (WO-414 batch 2), so the line rides
@@ -1292,6 +1493,7 @@ const INTENDED_STOCK_STATE_TEXT: Record<IntendedStockState, { badge: string; not
  *  together - never by colour alone. Advisory: nothing here can arm, start, or
  *  alter a line. */
 function IntendedStockReadout({
+  inline = false,
   state,
   postedFromAnotherProject,
   context,
@@ -1300,6 +1502,7 @@ function IntendedStockReadout({
   visible,
   onToggleVisible,
 }: {
+  inline?: boolean
   state: IntendedStockState
   postedFromAnotherProject: boolean
   /** The setup the line describes: the active one of a multi-setup program
@@ -1325,20 +1528,19 @@ function IntendedStockReadout({
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
+    // In-flow details must stay put until the outside control receives its click.
+    const outsideEvent = inline ? 'click' : 'mousedown'
+    document.addEventListener(outsideEvent, onDown)
+    const unregister = onEscapeClose(() => setOpen(false))
+    return () => { document.removeEventListener(outsideEvent, onDown); unregister() }
+  }, [open, inline])
   const wcsShort = context ? `G${context.wcs.fixtureOffset}` : null
   const eyeTip = visible ? controlText('ProgramPreview.text039') : controlText('ProgramPreview.text040')
   return (
     <div
       ref={rootRef}
-      className="control-overlay-card control-overlay-bottom-right control-intended-stock-card"
+      onKeyDown={(e) => { if (open && e.key === 'Escape') setOpen(false) }}
+      className={inline ? "ui2-control-layer-chip control-intended-stock-card" : "control-overlay-card control-overlay-bottom-right control-intended-stock-card"}
       data-testid="program-preview-intended-stock"
       data-context-state={state}
       data-expanded={open ? 'true' : 'false'}
@@ -1387,7 +1589,7 @@ function IntendedStockReadout({
           style={state === 'project-changed' && postedFromAnotherProject ? { whiteSpace: 'normal' } : undefined}
           data-tooltip={open ? controlText('ProgramPreview.text048') : controlText('ProgramPreview.text049')}
           onClick={() => setOpen((v) => !v)}
-        >{controlText('ProgramPreview.text050')}{' - '}
+        ><span className="control-intended-stock-label">{controlText('ProgramPreview.text050')}{' - '}</span>
           <span
             className="control-intended-stock-badge"
             data-testid="program-preview-intended-stock-badge"

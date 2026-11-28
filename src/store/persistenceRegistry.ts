@@ -37,6 +37,21 @@
 // not extend to.
 
 import type { Operation, Project } from '../types'
+import type { BedWorkspace } from '../lib/project/bedWorkspace'
+
+/** Inactive beds follow exactly the same heavy-field policy as the active one. */
+export function persistedBedWorkspace(workspace: BedWorkspace, target: 'file' | 'localstorage'): BedWorkspace {
+  return {
+    ...workspace,
+    setups: workspace.setups.map(s => ({ ...s, operations: s.operations.map(op => stripOperationForPersistence(op, target)) })),
+    ...(target === 'localstorage' ? {
+      geometry: workspace.geometry.map(g => g.format === 'model' && g.modelBody ? { ...g, modelBody: { ref: g.modelBody.ref } } : g),
+      nests: workspace.nests?.map(({ status: _status, error: _error, computeStartedAt: _started, ...n }) => n),
+      referenceImages2d: workspace.referenceImages2d?.map(entry => ({ ...entry,
+        payload: { ...entry.payload, image: { ...entry.payload.image, dataUrl: '' } } })),
+    } : {}),
+  }
+}
 
 // ---- The one Project-document keep-list ------------------------------------
 
@@ -98,7 +113,12 @@ export const PROJECT_FIELD_TREATMENT: Record<keyof Project, ProjectFieldTreatmen
   geometry: 'localstorage-heavy',
   geometryFolders: 'core',
   modelItems: 'core',
+  parts: 'core',
   modelItemPlacements: 'core',
+  // UI M3: machine beds (src/types/beds.ts), small records; copied as is.
+  beds: 'core',
+  activeBedId: 'core',
+  hiddenObjects: 'core',
   // Full original bytes travel in .camproject; localStorage keeps metadata
   // only, with bytes restored from the project/image-scoped IndexedDB cache.
   referenceImages2d: 'localstorage-heavy',
@@ -133,6 +153,10 @@ export const PROJECT_FIELD_TREATMENT: Record<keyof Project, ProjectFieldTreatmen
   // WO-2637: per-program tool numbers chosen on the Post Process screen -
   // plain data, saved as-is in both legs.
   postToolNumbers: 'core',
+  // Design tree (11-01): the document's Design settings and its named views, small records;
+  // copied as is into both legs.
+  designSettings: 'core',
+  namedViews: 'core',
 }
 
 function fieldsWithTreatment<T extends ProjectFieldTreatment>(treatment: T): (keyof Project)[] {

@@ -34,6 +34,8 @@
 // the test file's, and those are two different races.
 import '../support/mockContractGuard'
 import './trackedFileGuard'
+// P4-45: progress reports must not time out while a test holds the thread.
+import './taskUpdateWithoutTimer'
 
 function installMemoryLocalStorage(): void {
   if (typeof window === 'undefined') return

@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
-//
-// WO-2172 (workholding assemblies, slice 2): make a vise and set its opening
-// through the RENDERED screens - the Properties panel's Make vise form and
-// Opening field, the design tree's vise item - and the viewport draw step
-// (applyViseDrawPoses) the Viewport runs, against a recording viewport. The
-// drawn jaw must sit exactly where the one resolver puts it.
-//
-// jsdom's localStorage is broken under vitest's node flags and the store
-// persists on every set(): install an in-memory Storage first (same shim as
-// workholdingTreeAndProperties.wo1573.test.tsx).
+// The New UI vise card edits per-setup jaws, retaining resolver draw and undo coverage.
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -37,8 +28,10 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: vi.fn(async () => {}),
 }))
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
+const { addWorkholdingSetup, seedVise, inputOf, openingOf, cardMenu } = await import('../support/workholdingUi')
+const { SetupsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { browserFrame } = await import('../../ui2/browser/frameState')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { applyViseDrawPoses } = await import('../../components/workholding/viseViewport')
@@ -85,6 +78,8 @@ function typeInto(input: HTMLElement, text: string) {
 beforeEach(() => {
   act(() => {
     state().newProject()
+    addWorkholdingSetup()
+    browserFrame.reset()
     useUiPrefs.setState({
       treeStockExpanded: true, treeGeometryExpanded: true, treeSetupsExpanded: true,
       collapsedPartIds: [], collapsedFolderIds: [], collapsedNestIds: [],
@@ -98,24 +93,12 @@ beforeEach(() => {
 })
 
 async function makeViseThroughThePanel() {
+  seedVise()
   render(<PropertiesPanel />)
-  // Before: no vise section, the row's own Position fields show.
-  expect(screen.queryByTestId('vise-props')).toBeNull()
-  fireEvent.click(screen.getByTestId('geo-make-vise-btn'))
-  const form = screen.getByTestId('make-vise-form')
-  expect(within(form).getByTestId('make-vise-fixed').textContent).toBe('Fixed body')
-  expect((within(form).getByTestId('make-vise-jaw') as HTMLSelectElement).value).toBe('geo-jaw')
-  // The jaw sits beside the fixed body along Y, so Jaw Y is offered first.
-  expect((within(form).getByTestId('make-vise-axis') as HTMLSelectElement).value).toBe('y')
-  typeInto(within(form).getByTestId('make-vise-name'), 'Bench vise')
-  const inch = state().appSettings.displayUnits === 'inch'
-  typeInto(within(form).getByTestId('make-vise-min'), '0')
-  typeInto(within(form).getByTestId('make-vise-max'), inch ? String(60 / 25.4) : '60')
-  fireEvent.click(within(form).getByTestId('make-vise-create'))
 }
 
-describe('WO-2172: make a vise and set its opening through the screens', () => {
-  it('Make vise -> Opening 20 / 5 / 80: the jaw moves by exactly the change; 80 is set to 60 and the field shows 60', async () => {
+describe('WO-2172: vise opening on the New UI card', () => {
+  it('Opening 20 / 5 / 80: the jaw moves by exactly the change; 80 is set to 60 and the field shows 60', async () => {
     const before = await jawBounds()
     expect(before).toEqual([-50, 50, 40, 60])
     const depth = state().projectHistory.length
@@ -124,88 +107,62 @@ describe('WO-2172: make a vise and set its opening through the screens', () => {
     expect(state().projectHistory.length).toBe(depth + 1)
     expect(instance()?.jointValuesMm).toEqual({ moving: 0 })
     expect(state().project.workholding?.definitions[0].name).toBe('Bench vise')
-    const props = screen.getByTestId('vise-props')
-    expect(within(props).getByTestId('vise-travel').textContent).toBe('0 to 60 mm')
-    expect(within(props).getByTestId('vise-body-fixed').textContent).toBe('Fixed body')
-    expect(within(props).getByTestId('vise-body-moving').textContent).toBe('Moving jaw')
-    // The vise places the body: the row's Position fields step aside.
-    expect(screen.queryByText(/^Position/)).toBeNull()
+    const props = screen.getByTestId('gear-card')
+    expect(within(props).getByTestId('gear-card-template').textContent).toBe('Bench vise')
     expect(await jawBounds()).toEqual(before) // making it moved nothing
 
-    const field = () => screen.getByTestId('vise-opening-input') as HTMLInputElement
-    expect(field().value).toBe('0')
+    const field = () => inputOf('gear-card-jaw-setup-a')
+    expect(Number(field().value)).toBe(0)
     typeInto(field(), '20')
-    expect(instance()?.jointValuesMm.moving).toBe(20)
-    expect(field().value).toBe('20')
+    expect(openingOf()).toBe(20)
+    expect(Number(field().value)).toBe(20)
     expect(await jawBounds()).toEqual([-50, 50, 60, 80])
 
     typeInto(field(), '5')
-    expect(instance()?.jointValuesMm.moving).toBe(5)
+    expect(openingOf()).toBe(5)
     expect(await jawBounds()).toEqual([-50, 50, 45, 65])
 
     typeInto(field(), '80')
-    expect(instance()?.jointValuesMm.moving).toBe(60)
-    expect(field().value).toBe('60')
+    expect(openingOf()).toBe(60)
+    expect(Number(field().value)).toBe(60)
     expect(await jawBounds()).toEqual([-50, 50, 100, 120])
     // At 60 already: typing 80 again uses 60 again, writes nothing, still shows 60.
     const d = state().projectHistory.length
     typeInto(field(), '80')
-    expect(field().value).toBe('60')
+    expect(Number(field().value)).toBe(60)
     expect(state().projectHistory.length).toBe(d)
 
     // Undo / redo through the store the toolbar calls; the field follows.
     act(() => { state().undo() })
-    expect(field().value).toBe('5')
+    expect(Number(field().value)).toBe(5)
     act(() => { state().redo() })
-    expect(field().value).toBe('60')
+    expect(Number(field().value)).toBe(60)
   })
 
   it('inch display: the opening is typed in inches and stored in mm', async () => {
     act(() => { state().setDisplayUnits('inch') })
     await makeViseThroughThePanel()
-    typeInto(screen.getByTestId('vise-opening-input'), '1')
-    expect(instance()?.jointValuesMm.moving).toBeCloseTo(25.4, 9)
-    expect(screen.getByTestId('vise-travel').textContent).toBe('0 to 2.3622 in')
+    typeInto(inputOf('gear-card-jaw-setup-a'), '1')
+    expect(openingOf()).toBeCloseTo(25.4, 9)
+    expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(1)
     act(() => { state().setDisplayUnits('mm') })
   })
 
-  it('the design tree lists the vise as one item with its two bodies under it; rename and remove', async () => {
+  it('the New UI table row selects the vise and its card removes it without deleting its source bodies', async () => {
     await makeViseThroughThePanel()
     cleanup()
-    act(() => { state().setWorkholdingJointValue(instance()!.id, 'moving', 37.5) })
-    render(<DesignTree />)
-    const group = screen.getByTestId('tree-workholding-group')
-    const vise = within(group).getByTestId(`tree-vise-${instance()!.id}`)
-    expect(within(vise).getByTestId('tree-name-vise').textContent).toBe('Bench vise')
-    expect(within(vise).getByTestId('tree-vise-opening').textContent).toBe('37.5 mm')
-    const bodies = within(vise).getByTestId('tree-vise-bodies')
-    expect(within(bodies).getByText('Fixed body')).toBeTruthy()
-    expect(within(bodies).getByText('Moving jaw')).toBeTruthy()
-    // Listed once each: not also flat in the group.
-    expect(within(group).getAllByText('Moving jaw')).toHaveLength(1)
-
-    // Selecting the vise selects its fixed body (the panel then shows the vise).
+    const id = instance()!.id
+    render(<><DesignTree /><PropertiesPanel /></>)
+    const row = screen.getByTestId(`browser-row-table-item:bed-1:${id}`)
     act(() => { state().setSelectedGeometry(null) })
-    fireEvent.click(within(vise).getByTestId('tree-vise-row'))
+    fireEvent.click(row)
     expect(state().viewer.selectedGeometryId).toBe('geo-fixed')
-
-    // Rename: double-click the name, type, Enter - one undo step.
-    const d = state().projectHistory.length
-    fireEvent.doubleClick(within(vise).getByTestId('tree-name-vise'))
-    const input = within(screen.getByTestId(`tree-vise-${instance()!.id}`)).getByRole('textbox')
-    fireEvent.change(input, { target: { value: '6 inch Kurt' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(state().project.workholding?.definitions[0].name).toBe('6 inch Kurt')
-    expect(state().projectHistory.length).toBe(d + 1)
-
-    // Remove: the vise goes, both bodies stay as workholding, flat in the group.
-    fireEvent.click(screen.getByTestId(`remove-vise-btn-${instance()!.id}`))
+    cardMenu('gear-card')
+    fireEvent.click(screen.getByTestId('gear-card-remove'))
     expect(state().project.workholding?.instances).toEqual([])
-    expect(screen.queryByTestId('tree-vise-row')).toBeNull()
-    const after = screen.getByTestId('tree-workholding-group')
-    expect(within(after).getByText('Fixed body')).toBeTruthy()
-    expect(within(after).getByText('Moving jaw')).toBeTruthy()
-    expect(state().project.geometry.every((g) => g.workholding === true)).toBe(true)
+    expect(screen.queryByTestId(`browser-row-table-item:bed-1:${id}`)).toBeNull()
+    expect(state().project.geometry.map(g => g.id)).toEqual(['geo-fixed', 'geo-jaw'])
+    expect(state().project.geometry.every(g => g.workholding)).toBe(true)
   })
 
   it('the viewport draws each vise body at the resolver\'s pose, and puts it back at its row pose when the vise is removed', async () => {

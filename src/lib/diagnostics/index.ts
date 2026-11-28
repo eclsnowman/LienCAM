@@ -54,6 +54,15 @@ export function recordBoundaryError(error: unknown) {
   diagnosticHistory().record('renderer.uncaught-error', { kind: 'boundary', frames: stackLocations(stack, appOrigins()) })
 }
 
+/**
+ * Browsers fire a window "error" for "ResizeObserver loop completed with undelivered
+ * notifications". It is a harmless layout notice, not a crash, so it must not count as a
+ * failure in Report a problem.
+ */
+export function isBenignBrowserNotice(message: unknown): boolean {
+  return typeof message === 'string' && /^ResizeObserver loop (limit exceeded|completed with undelivered notifications)/.test(message)
+}
+
 let installed = false
 let clearChannel: BroadcastChannel | null = null
 // Design section 5: prune periodically while open, not only at startup.
@@ -83,6 +92,7 @@ export function installDiagnostics(): void {
   })
 
   window.addEventListener('error', (event) => {
+    if (isBenignBrowserNotice(event.message)) return
     const stack = (event.error as Error | undefined)?.stack
     h.record('renderer.uncaught-error', { kind: 'error', frames: stackLocations(stack, appOrigins()) })
   })

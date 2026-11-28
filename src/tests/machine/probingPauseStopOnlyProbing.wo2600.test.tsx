@@ -438,6 +438,56 @@ describe('WO-2600 probing controls isolate the routine (real UccncController, fa
     expect(calls('stopJob')).toHaveLength(0)
   })
 
+  // G12 follow-up (machine sim 11-14): the bridge reports the paused move as stopped short by a jog
+  // stop. That is the operator's Pause: the console says "Paused.", once; the resent move's own report stands.
+  it('names the bridge jog-stop report of a paused move as the Pause, once', async () => {
+    await connectBridge()
+    const start = { x: 500, y: 450, z: 40 }
+    standAt(start)
+    const pending = runFeatureProbeCycle(plan(start, { kind: 'bore', nominalSizeXmm: 43.5, nominalSizeYmm: 43.5 }), CONFIG, true)
+    for (let i = 0; i < 100 && calls().filter(c => MOTION_VERBS.has(c.m)).length === 0; i++) await vi.advanceTimersByTimeAsync(10)
+    await vi.advanceTimersByTimeAsync(10)
+    const original = calls().filter(c => c.m === 'jogToMachineZ' || c.m === 'jogToWorkXY').at(-1)!
+    const a = original.a as { x?: number; y?: number; z?: number }
+    const what = original.m === 'jogToMachineZ' ? `an absolute Z move to Z${a.z}` : `an absolute XY move to X${a.x} Y${a.y}`
+    const report = `[bridge] THE MOVE STOPPED SHORT. ${what} asked for 12.00 mm and the machine moved 3.00 mm. A jog stop ended it.`
+    const say = (text: string) => bridgeEvents?.onMessage({ t: 'console', v: { dir: 'rx', text, severity: 'info' } } as BridgeMessage)
+    useMachineControl.setState({ consoleLines: [] })
+    pauseProbing()
+    say(report)
+    const texts = () => useMachineControl.getState().consoleLines.map(l => l.text)
+    expect(texts()).toContain(session.PAUSED_MOVE_NOTICE)
+    expect(texts()).not.toContain(report)
+    expect(getMachineController().cycleResume()).toBe(true)
+    expect((await settle(pending))?.ok).toBe(true)
+    say(report)
+    expect(texts().filter(t => t === session.PAUSED_MOVE_NOTICE)).toHaveLength(1)
+    expect(texts()).toContain(report)
+  })
+
+  // H2 on #1186: the notice belongs to one pause. Pause, then Stop with no report in between:
+  // a later jog-stop report of that move keeps the bridge's words.
+  it('a Stop after Pause ends the Paused notice', async () => {
+    await connectBridge()
+    const start = { x: 500, y: 450, z: 40 }
+    standAt(start)
+    const pending = runFeatureProbeCycle(plan(start, { kind: 'bore', nominalSizeXmm: 43.5, nominalSizeYmm: 43.5 }), CONFIG, true)
+    for (let i = 0; i < 100 && calls().filter(c => MOTION_VERBS.has(c.m)).length === 0; i++) await vi.advanceTimersByTimeAsync(10)
+    await vi.advanceTimersByTimeAsync(10)
+    const original = calls().filter(c => c.m === 'jogToMachineZ' || c.m === 'jogToWorkXY').at(-1)!
+    const a = original.a as { x?: number; y?: number; z?: number }
+    const what = original.m === 'jogToMachineZ' ? `an absolute Z move to Z${a.z}` : `an absolute XY move to X${a.x} Y${a.y}`
+    const report = `[bridge] THE MOVE STOPPED SHORT. ${what} asked for 12.00 mm and the machine moved 3.00 mm. A jog stop ended it.`
+    pauseProbing()
+    stopProbing()
+    await settle(pending)
+    useMachineControl.setState({ consoleLines: [] })
+    bridgeEvents?.onMessage({ t: 'console', v: { dir: 'rx', text: report, severity: 'info' } } as BridgeMessage)
+    const texts = useMachineControl.getState().consoleLines.map(l => l.text)
+    expect(texts).not.toContain(session.PAUSED_MOVE_NOTICE)
+    expect(texts).toContain(report)
+  })
+
   it.each([false, true])('Stop from paused=%s ends only probing, sends no more motion, and permits a new routine', async (paused) => {
     await connectBridge()
     const start = { x: 500, y: 450, z: 40 }

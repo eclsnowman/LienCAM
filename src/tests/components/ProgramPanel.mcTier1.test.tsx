@@ -139,23 +139,34 @@ describe('MC-TIER1: run-from-line per-line gesture and caution surface', () => {
     fireEvent.mouseEnter(screen.getByText('G1 X10 Y0 F800').closest('.gcode-line')!)
     await act(async () => { fireEvent.click(screen.getByTestId('control-runfrom-here-6')) })
 
+    // The owner 11-20: no informational text in the UI - the box keeps its title; WHAT resumes and
+    // WHERE it goes first are console lines said when the box opens.
+    expect(screen.getByTestId('control-runfrom-title').textContent).toBe('Run from line 6')
+    const rx = () => useMachineControl.getState().consoleLines.filter((l) => l.dir === 'rx').map((l) => l.text)
+    const lastStarting = (prefix: string) => [...rx()].reverse().find((t) => t.startsWith(prefix)) ?? ''
+
     // WHAT resumes: the actual g-code of the target line, not just its number.
-    expect(screen.getByTestId('control-runfrom-target').textContent).toContain('G1 X10 Y0 F800')
+    expect(lastStarting('Run from line 6:')).toContain('G1 X10 Y0 F800')
 
     // WHERE it goes first: the reconstructed position, to 2dp in mm, in WCS.
-    const resume = screen.getByTestId('control-runfrom-resume').textContent ?? ''
+    const resume = lastStarting('Resume position')
     expect(resume).toContain('WCS')
-    expect(resume).toMatch(/X\s*0\.00(?![\d.])/)
-    expect(resume).toMatch(/Y\s*0\.00(?![\d.])/)
-    expect(resume).toMatch(/Z\s*-2\.00(?![\d.])/)
+    expect(resume).toMatch(/X\s*0\.00(?!\d|\.\d)/)
+    expect(resume).toMatch(/Y\s*0\.00(?!\d|\.\d)/)
+    expect(resume).toMatch(/Z\s*-2\.00(?!\d|\.\d)/)
 
+    // The same plan, planned with the display in inch, is said in inch.
+    cleanup()
     act(() => { useUiPrefs.setState({ machineDisplayUnits: 'inch' }) })
-    const inchResume = screen.getByTestId('control-runfrom-resume').textContent ?? ''
-    expect(inchResume).toMatch(/X\s*0\.000(?![\d.])/)
-    expect(inchResume).toMatch(/Y\s*0\.000(?![\d.])/)
-    expect(inchResume).toMatch(/Z\s*-0\.079(?![\d.])/)
+    render(<ProgramPanel />)
+    fireEvent.mouseEnter(screen.getByText('G1 X10 Y0 F800').closest('.gcode-line')!)
+    await act(async () => { fireEvent.click(screen.getByTestId('control-runfrom-here-6')) })
+    const inchResume = lastStarting('Resume position')
+    expect(inchResume).toMatch(/X\s*0\.000(?!\d|\.\d)/)
+    expect(inchResume).toMatch(/Y\s*0\.000(?!\d|\.\d)/)
+    expect(inchResume).toMatch(/Z\s*-0\.079(?!\d|\.\d)/)
     // Presentation changes; the G21 program and reconstructed mm state do not.
-    expect(screen.getByTestId('control-runfrom-target').textContent).toContain('G1 X10 Y0 F800')
+    expect(lastStarting('Run from line 6:')).toContain('G1 X10 Y0 F800')
   })
 
   it('line 1 is never a resume target - there is no modal state ahead of it', () => {

@@ -69,8 +69,6 @@ function operation(smartHeight?: Operation['smartHeight']): Operation {
       rampLength: 0,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params: { boundarySource: 'stock' },
   }

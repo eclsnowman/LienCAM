@@ -24,8 +24,8 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { BODY_IDENTITY_PAYLOAD_CARRIERS } from '../../../doc/persist/versioning'
+import { readWorkbenchSplitSource } from '../../model3d/workbenchSplitSource'
 
-const WORKBENCH_PATH = resolve(process.cwd(), 'src/components/model3d/SolidsWorkbenchPage.tsx')
 const EXTRUDE_PARAMS_PATH = resolve(process.cwd(), 'src/components/model3d/workbench/extrudeParams.ts')
 
 /** Strip line (`//`) and block (`/* *\/`) comments so a census scan measures
@@ -44,7 +44,8 @@ function stripComments(src: string): string {
 }
 
 describe('WO UI-80-R3 C1: the migration rewire set is a superset of the executor body read-set', () => {
-  const workbenchSrc = stripComments(readFileSync(WORKBENCH_PATH, 'utf8'))
+  // WO-3300: the workbench page's code now lives in the files it was split into
+  const workbenchSrc = stripComments(readWorkbenchSplitSource())
   const extrudeSrc = stripComments(readFileSync(EXTRUDE_PARAMS_PATH, 'utf8'))
   const carriers = new Set<string>(BODY_IDENTITY_PAYLOAD_CARRIERS)
 

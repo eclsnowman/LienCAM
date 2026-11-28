@@ -1,4 +1,5 @@
 import { jsxTextValue } from '../../i18n/locales/en/probing-screens'
+import { Segmented } from '../kit'
 import { textFor, useText } from '../../i18n'
 const probeText = textFor('probing-screens')
 const resumeText = textFor('measure-tool-resume.wo3198')
@@ -17,12 +18,15 @@ const resumeText = textFor('measure-tool-resume.wo3198')
 // fixed-pad Z probe stay here unchanged; they measure and record TOOL
 // length, not a workpiece feature.
 
-import { useMemo, useState, useSyncExternalStore } from 'react'
-import { ArrowDownToLine, CirclePlay, Plus, Star, Trash2 } from 'lucide-react'
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
+import { ArrowDownToLine, CirclePlay, Plus, Star, Trash2 } from './controlIcons'
 import { controlMachine, useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 import { currentToolOf } from '../../lib/machine/currentTool'
 import { saveMachineToolRecord, useMachineToolTable } from '../../store/machineToolTableStore'
+import { probeScreenSets, setProbeScreenValue } from '../../lib/machine/probingSession'
+import { useProbeScreenConfig } from './useProbeScreenConfig'
 import {
   findTool,
   machineProbeOverride,
@@ -53,8 +57,8 @@ import { ResizableSplit } from '../common/ResizableSplit'
 import { MACHINE_PANEL_RIGHT_DEFAULT, MACHINE_PANEL_RIGHT_MAX, MACHINE_PANEL_RIGHT_MIN } from '../../store/uiPrefs'
 import {
   feedLabel,
-  fmtMachineLength,
   fmtDim,
+  fmtMachineLength,
   fmtFeed,
   parseDimToMm,
   parseFeedToMmMin,
@@ -83,7 +87,34 @@ export const TOOLS_PANEL_MIN_PX = 440
  *  and the held measurement is still this tab's when they return. */
 let toolsTabMeasureRunning = false
 
-export function ToolsProbePanel() {
+/** The owner 11-20: one short line for a probe result in the panel; the whole sentence is in the console. */
+function probeResultLine(
+  result: { ok: boolean; message: string; probedMachineZ: number | null },
+  mode: ZProbeMode,
+  current: boolean,
+  tool: number | null,
+  machineZ: (mm: number) => string,
+): string {
+  if (result.ok && !current) return probeText('toolsProbePanelShortStale')
+  if (!result.ok) return firstSentence(result.message)
+  if (mode === 'workZero') {
+    return result.probedMachineZ === null
+      ? probeText('toolsProbePanelShortZ0Plain')
+      : probeText('toolsProbePanelShortZ0', { value1: machineZ(result.probedMachineZ) })
+  }
+  return tool !== null ? probeText('toolsProbePanelShortMeasured', { value1: String(tool) }) : probeText('toolsProbePanelShortHeld')
+}
+
+function firstSentence(text: string): string {
+  // Not at ':' - "Measure tool: stopped by E-STOP during the approach ..." keeps its reason.
+  const end = text.search(/[.;](\s|$)/)
+  return end < 0 ? text : text.slice(0, end)
+}
+
+/** `console`: New UI Tools shows the shared console under the Tools panel only, so the right rail
+ *  (Jog, Probe, E-STOP, Feed hold, Stop/Reset) keeps its full height (owner 11-21: measure info to the console). */
+export function ToolsProbePanel({ console: machineConsole }: { console?: ReactNode } = {}) {
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
   useText('probing-screens')
   const machine = useCamStore(controlMachine)
   const hasSetter = Boolean(fixedToolSetterPosition(machine))
@@ -98,16 +129,19 @@ export function ToolsProbePanel() {
   const probeOverride = machineProbeOverride(machine)
   const probePads = machine?.probePads ?? []
   const activeProbePadId = machine?.activeProbePadId ?? ''
-  const probeCfg = useMemo(
+  const machineProbeCfg = useMemo(
     () => resolveProbeConfig(machine?.probing, probeOverride),
     [machine?.probing, probeOverride],
   )
+  // G18 (owner 11-14 16:04Z): Max travel here is the probe screen's own search value (the same
+  // one the Probing screen shows), seeded from the machine definition; Probe work Z0 and Measure
+  // run it, and an edit here never rewrites the machine's default.
+  const probeCfg = useProbeScreenConfig(machineId, machineProbeCfg)
   // WO-2059: Work Z0 subtracts the pad only when this machine's Work Z0 is
   // sensed through a plate; the first-time default is the probe on the part.
   const workZeroSensing: ProbeSensing =
     useMachineProbeSensing(machineId)?.workZero ?? DEFAULT_PROBE_SENSING
   const store = useMachineToolTable
-  const availableMeasurement = useMachineToolTable((s) => s.availableMeasurement)
   // WO-1676: the store's own mutators stay pure cache writes (so a direct
   // test call against an arbitrary id never perturbs a machine record it
   // was not for - see the store's file comment); this panel is the one
@@ -136,6 +170,11 @@ export function ToolsProbePanel() {
   const [selected, setSelected] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<ProbeStatus | null>(null)
+  // Owner 2026-11-21: information belongs in the console; only recovery needs a box.
+  const reportStatus = (next: ProbeStatus | null) => {
+    setStatus(next?.kind === 'error' ? next : null)
+    if (next) useMachineControl.getState().pushConsole('rx', next.text, next.kind === 'error' ? 'error' : 'info')
+  }
   const [addText, setAddText] = useState('')
 
   const streaming = jobPhase === 'streaming' || jobPhase === 'paused'
@@ -159,9 +198,11 @@ export function ToolsProbePanel() {
   // The tool a probe measurement records against: explicit row pick first,
   // else the controller's active T number.
   const probeTool = selected ?? activeTool
+  // G18: a Max travel typed here is this probe's operator override (the screen's own value).
+  const screenMaxTravel = probeScreenSets(machineId, 'maxTravel')
   const partProbeSearch = useMemo(
-    () => planPartProbeSearch(machine, machineZ, probeCfg.maxTravel),
-    [machine, machineZ, probeCfg.maxTravel],
+    () => planPartProbeSearch(machine, machineZ, probeCfg.maxTravel, screenMaxTravel),
+    [machine, machineZ, probeCfg.maxTravel, screenMaxTravel],
   )
 
   const commitDim = (text: string, apply: (mm: number) => void): boolean => {
@@ -178,12 +219,14 @@ export function ToolsProbePanel() {
   }
 
   const runProbe = async (mode: ZProbeMode) => {
-    if (busy) return
+    if (busy || (mode === 'measureTool' && probeTool === null)) return
     // A row click may happen while the native receipt is in flight. Bind the
     // result to the tool and controller session that started the action; a
     // later selection must not silently retarget it.
     const receiptMachineId = machineId
     const receiptGeneration = sessionGeneration
+    let workZeroReferenceTool = probeTool
+    let savedWorkZeroReference: string | null = null
     const receiptTool = probeTool
     setBusy(true)
     setStatus(null)
@@ -212,21 +255,46 @@ export function ToolsProbePanel() {
         && mode === 'workZero'
       ) {
         // WO-1995: a part-surface contact is never a tool's setter reading.
-        // Work Z0 sets the WORK offset and marks the tool in the spindle as
-        // the Ref; the Ref's setter reading comes only from Measure Tn, so
+        // Work Z0 sets the WORK offset. A latched work-Z reference remains
+        // the length baseline; its setter reading comes only from Measure Tn, so
         // Apply length / the guided change only ever subtract setter from
         // setter. (Storing this contact once offered G43.1 Z-18.72.)
-        store.getState().setReference(receiptMachineId, receiptTool)
+        const baseline = controlMachine(receiptState).geometryToolLength
+        const before = store.getState().tableFor(receiptMachineId)
+        const baselineZ = baseline?.workZeroToolMachineZ
+        const hasBaseline = typeof baselineZ === 'number' && Number.isFinite(baselineZ)
+        const matches = hasBaseline ? before.tools.filter((entry) => entry.probedMachineZ !== null
+          && Math.abs(entry.probedMachineZ - baselineZ) < 1e-9) : []
+        const matchingReference = matches.find((entry) => entry.tool === before.reference)
+        workZeroReferenceTool = baseline?.workZeroTool
+          ?? (hasBaseline ? matchingReference?.tool ?? (matches.length === 1 ? matches[0].tool : null) : receiptTool)
+        if (workZeroReferenceTool !== null) {
+          store.getState().setReference(receiptMachineId, workZeroReferenceTool)
+          if (baseline && hasBaseline && baseline.workZeroTool === undefined) {
+            useCamStore.getState().persistMachineToolRecord(receiptMachineId, {
+              toolTable: store.getState().tableFor(receiptMachineId),
+              geometryToolLength: { ...baseline, workZeroTool: workZeroReferenceTool },
+            })
+          }
+        } else if (hasBaseline) {
+          // An older record can retain a datum without enough facts to name
+          // its tool. Report the reading instead of assigning the probing tool.
+          savedWorkZeroReference = probeText('toolsProbePanelSavedReference', {
+            value1: String(fmtMachineLength(baselineZ, units)), value2: String(unitLabel(units)),
+          })
+        }
         save()
         // WO-2105: the pad was touched with this tool, so it is in the spindle.
         useMachineControl.getState().setActiveTool(receiptTool)
-        const refSetterZ = findTool(store.getState().tableFor(receiptMachineId), receiptTool)?.probedMachineZ ?? null
+        const refSetterZ = workZeroReferenceTool === null ? null : findTool(store.getState().tableFor(receiptMachineId), workZeroReferenceTool)?.probedMachineZ ?? null
         useMachineControl.getState().pushConsole(
           'rx',
-          probeText('toolsProbePanel11', { value1: String(fmtMachineLength(result.probedMachineZ, units)), value2: String(unitLabel(units)), value3: String(receiptTool) })
-            + (refSetterZ === null
-              ? probeText('toolsProbePanel12', { value1: String(receiptTool), value2: String(receiptTool) })
-              : probeText('toolsProbePanel13', { value1: String(fmtMachineLength(refSetterZ, units)), value2: String(unitLabel(units)) })),
+          savedWorkZeroReference !== null
+            ? probeText('toolsProbePanelSavedReferenceContact', { value1: String(fmtMachineLength(result.probedMachineZ, units)), value2: String(unitLabel(units)), value3: savedWorkZeroReference })
+            : probeText('toolsProbePanel11', { value1: String(fmtMachineLength(result.probedMachineZ, units)), value2: String(unitLabel(units)), value3: String(workZeroReferenceTool) })
+              + (refSetterZ === null
+                ? probeText('toolsProbePanel12', { value1: String(workZeroReferenceTool), value2: String(workZeroReferenceTool) })
+                : probeText('toolsProbePanel13', { value1: String(fmtMachineLength(refSetterZ, units)), value2: String(unitLabel(units)) })),
           'info',
         )
       } else if (result.ok && result.probedMachineZ !== null && receiptIsCurrent && receiptTool !== null) {
@@ -239,42 +307,25 @@ export function ToolsProbePanel() {
           probeText('toolsProbePanel14', { value1: String(fmtMachineLength(result.probedMachineZ, units)), value2: String(unitLabel(units)), value3: String(receiptTool) }),
           'info',
         )
-      } else if (
-        result.ok
-        && result.probedMachineZ !== null
-        && receiptIsCurrent
-        && mode === 'measureTool'
-      ) {
-        const measuredAt = Date.now()
-        store.getState().retainAvailableMeasurement({
-          machineId: receiptMachineId,
-          sessionGeneration: receiptGeneration,
-          coordinate: 'machineZ',
-          machineZ: result.probedMachineZ,
-          measuredAt,
-        })
-        useMachineControl.getState().pushConsole(
-          'rx',
-          probeText('toolsProbePanel15', { value1: String(fmtMachineLength(result.probedMachineZ, units)), value2: String(unitLabel(units)), value3: String(machine?.name ?? receiptMachineId) }),
-          'info',
-        )
       }
       const suffix =
         result.ok && result.probedMachineZ !== null && !receiptIsCurrent
           ? probeText('toolsProbePanel16')
           : result.ok && receiptTool !== null
           ? mode === 'workZero'
-            ? probeText('toolsProbePanel17', { value1: String(receiptTool) })
+            ? savedWorkZeroReference ?? probeText('toolsProbePanel17', { value1: String(workZeroReferenceTool) })
             : probeText('toolsProbePanel18', { value1: String(receiptTool) })
           : result.ok
             ? mode === 'measureTool'
               ? probeText('toolsProbePanel19')
               : probeText('toolsProbePanel20')
             : ''
-      setStatus({
-        kind: result.ok && receiptIsCurrent ? 'ok' : 'error',
-        text: result.message + suffix,
-      })
+      // The owner 11-20 ("word salad under Measure T1"): the panel says the result in one short line;
+      // the full sentence goes to the console.
+      const ok = result.ok && receiptIsCurrent
+      const full = result.message + suffix
+      useMachineControl.getState().pushConsole('rx', full, ok ? 'info' : 'error')
+      setStatus({ kind: ok ? 'ok' : 'error', text: probeResultLine(result, mode, receiptIsCurrent, receiptTool, (z) => fmtMachineLength(z, units)) })
     } finally {
       if (mode === 'measureTool') toolsTabMeasureRunning = false
       setBusy(false)
@@ -310,15 +361,12 @@ export function ToolsProbePanel() {
       ? probeText('toolsProbePanel21', { value1: String(table.reference), value2: String(table.reference), value3: String(table.reference) })
       : applyResult.reason
     : null
-  const availableForThisSession = connected
-    && availableMeasurement?.machineId === machineId
-    && availableMeasurement.sessionGeneration === sessionGeneration
 
   const toolsPanel = (
     <section className="panel control-panel" data-testid="control-tools-panel">
       <div className="panel-header">
         <span className="panel-title">{probeText('toolsProbePanel23')}</span>
-        <span className="control-offsets-meta">{probeText('toolsProbePanel25', { value1: jsxTextValue(tlo === null ? '-' : fmtMachineLength(tlo, units)), value2: jsxTextValue(unitLabel(units)) })}
+        <span className="control-offsets-meta" data-testid="control-tools-tlo">{probeText('toolsProbePanel25', { value1: jsxTextValue(tlo === null ? '-' : fmtDim(tlo, units, 3)), value2: jsxTextValue(unitLabel(units)) })}
         </span>
       </div>
       <div className="panel-body control-tools-body">
@@ -437,40 +485,7 @@ export function ToolsProbePanel() {
           </div>
         )}
         {table.tools.length > 0 && table.reference === null && (
-          <div className="control-offsets-meta" data-testid="control-tools-ref-needed">{probeText('toolsProbePanel48')}</div>
-        )}
-        {availableForThisSession && (
-          <div
-            className="control-probe-status"
-            data-testid="control-tool-available-measurement"
-            data-machine-id={availableMeasurement.machineId}
-            data-session-generation={availableMeasurement.sessionGeneration}
-            data-measured-at={availableMeasurement.measuredAt}
-          >
-            <span>{probeText('toolsProbePanel52', { value1: jsxTextValue(machine?.name ?? machineId), value2: jsxTextValue(' '), value3: jsxTextValue(fmtMachineLength(availableMeasurement.machineZ, units)), value4: jsxTextValue(unitLabel(units)) })}</span>
-            <button
-              className="modal-btn modal-btn-ghost"
-              data-testid="control-tool-attach-measurement"
-              disabled={!canEdit || selected === null}
-              data-tooltip={selected === null
-                ? probeText('toolsProbePanel53')
-                : probeText('toolsProbePanel54', { value1: String(selected) })}
-              onClick={() => {
-                if (selected === null) return
-                const attached = store.getState().attachAvailableMeasurement(
-                  machineId,
-                  sessionGeneration,
-                  selected,
-                )
-                if (!attached) return
-                save()
-                const text = probeText('toolsProbePanel55', { value1: String(fmtMachineLength(attached.machineZ, units)), value2: String(unitLabel(units)), value3: String(selected) })
-                setStatus({ kind: 'ok', text })
-                useMachineControl.getState().pushConsole('rx', probeText('toolsProbePanel56', { value1: String(text) }), 'info')
-              }}
-            >{probeText('toolsProbePanel59', { value1: jsxTextValue(selected === null ? '' : probeText('toolsProbePanel58', { value1: String(selected) })) })}
-            </button>
-          </div>
+          <div className="control-offsets-meta" data-testid="control-tools-ref-needed" data-tooltip={probeText('toolsProbePanel48')}>{probeText('toolsProbePanel48Short')}</div>
         )}
         <div className="control-tools-addrow">
           <input
@@ -503,10 +518,10 @@ export function ToolsProbePanel() {
                   : probeText('toolsProbePanel65')
             }
             onClick={() => {
-              if (applyResult?.ok && applyToolLengthOffset(applyResult.deltaMm)) {
+              if (applyResult?.ok && applyToolLengthOffset(applyResult.deltaMm, 0, probeTool)) {
                 const reference = table.tools.find((entry) => entry.tool === table.reference)
                 const measured = table.tools.find((entry) => entry.tool === probeTool)
-                setStatus({
+                reportStatus({
                   kind: 'ok',
                   text: probeText('toolsProbePanel66', { value1: String(probeTool), value2: String(applyResult.line) }),
                 })
@@ -526,7 +541,11 @@ export function ToolsProbePanel() {
             disabled={!canAct || tlo === null || tlo === 0}
             data-tooltip={probeText('toolsProbePanel71')}
             onClick={() => {
-              if (clearToolLengthOffset()) setStatus({ kind: 'ok', text: probeText('toolsProbePanel72') })
+              if (clearToolLengthOffset()) {
+                const text = probeText('toolsProbePanel72')
+                setStatus({ kind: 'ok', text })
+                useMachineControl.getState().pushConsole('rx', text, 'info')
+              }
             }}
           >{probeText('toolsProbePanel74')}</button>
         </div>
@@ -567,37 +586,38 @@ export function ToolsProbePanel() {
                 shown={fmtMachineLength(probeCfg.maxTravel, units)}
                 editable={canEdit}
                 testId="control-probe-cfg-travel"
-                onCommit={(t) => commitDim(t, (v) => {
-                  store.getState().setProbeConfig(machineId, { maxTravel: v })
-                  save()
-                })}
+                onCommit={(t) => commitDim(t, (v) => setProbeScreenValue(machineId, 'maxTravel', v))}
               />
             </label>
           </div>
           <div className="control-probe-feedback">
             <div className="probe-lamp-group" data-testid="control-tools-probe-lamps">
               <ProbeLamp kind="probe" value={probeSignals.probe} testId="tools-probe-lamp-probe" />
-              <ProbeLamp kind="probing" value={probeSignals.probeCycle} testId="tools-probe-lamp-probing" />
             </div>
             <div className="control-probe-summary">
               <div className="control-probe-summary-row">
                 <span className="control-probe-summary-label">{probeText('toolsProbePanel84')}</span>
-                <span className="control-offsets-meta" data-testid="control-probe-pad-assumption">
-                  {workZeroSensing === 'plate'
+                {/* the owner 11-18 "no novels": the value shows; the sentence is its tooltip. */}
+                <span className="control-offsets-meta" data-testid="control-probe-pad-assumption"
+                  data-tooltip={workZeroSensing === 'plate'
                     ? probeText('toolsProbePanel85', { value1: String(fmtMachineLength(probeCfg.padThickness, units)), value2: String(unitLabel(units)) })
-                    : probeText('toolsProbePanel86')}
+                    : probeText('toolsProbePanel86')}>
+                  {workZeroSensing === 'plate'
+                    ? probeText('toolsProbePanel85Short', { value1: String(fmtMachineLength(probeCfg.padThickness, units)), value2: String(unitLabel(units)) })
+                    : probeText('toolsProbePanel86Short')}
                 </span>
               </div>
               <div className="control-probe-summary-row">
                 <span className="control-probe-summary-label">{probeText('toolsProbePanel88')}</span>
-                <span className="control-offsets-meta" data-testid="control-probe-z0-search-plan">
-                  {partProbeSearch.basis === 'machine-limit'
+                <span className="control-offsets-meta" data-testid="control-probe-z0-search-plan"
+                  data-tooltip={partProbeSearch.basis === 'machine-limit'
                     ? probeText('toolsProbePanel89', { value1: String(fmtMachineLength(partProbeSearch.startMachineZ!, units)), value2: String(fmtMachineLength(partProbeSearch.bottomMachineZ!, units)), value3: String(fmtMachineLength(partProbeSearch.travelMm, units)), value4: String(unitLabel(units)) })
                     : partProbeSearch.basis === 'operator-override'
                       ? partProbeSearch.targetMachineZ === partProbeSearch.bottomMachineZ
                         ? probeText('toolsProbePanel90', { value1: String(fmtMachineLength(partProbeSearch.startMachineZ!, units)), value2: String(fmtMachineLength(partProbeSearch.bottomMachineZ!, units)), value3: String(fmtMachineLength(partProbeSearch.travelMm, units)), value4: String(unitLabel(units)) })
                         : probeText('toolsProbePanel91', { value1: String(fmtMachineLength(partProbeSearch.startMachineZ!, units)), value2: String(fmtMachineLength(partProbeSearch.travelMm, units)), value3: String(unitLabel(units)), value4: String(fmtMachineLength(partProbeSearch.targetMachineZ!, units)) })
-                      : probeText('toolsProbePanel94', { value1: String(fmtMachineLength(partProbeSearch.travelMm, units)), value2: String(unitLabel(units)), value3: String(partProbeSearch.bottomMachineZ !== null ? probeText('toolsProbePanel92') : probeText('toolsProbePanel93')) })}
+                      : probeText('toolsProbePanel94', { value1: String(fmtMachineLength(partProbeSearch.travelMm, units)), value2: String(unitLabel(units)), value3: String(partProbeSearch.bottomMachineZ !== null ? probeText('toolsProbePanel92') : probeText('toolsProbePanel93')) })}>
+                  {probeText('toolsProbePanel85Short', { value1: String(fmtMachineLength(partProbeSearch.travelMm, units)), value2: String(unitLabel(units)) })}
                 </span>
               </div>
             </div>
@@ -654,7 +674,6 @@ export function ToolsProbePanel() {
         {/* WO-297: workpiece probing (edge/corner/bore/boss, second-side zero)
             used to live here. An operator who knows the old place must not
             find a hole - it moved to its own Probing tab, unchanged. */}
-        <span className="control-offsets-meta" data-testid="control-tools-probing-pointer">{probeText('toolsProbePanel105')}</span>
       </div>
     </section>
   )
@@ -669,32 +688,19 @@ export function ToolsProbePanel() {
       </div>
       <div className="panel-body control-tools-probe-card-body">
         <div className="control-probe-actions">
-              <div
-                className="control-probe-sensing"
-                role="radiogroup"
-                aria-label={probeText('toolsProbePanel108')}
-                data-testid="control-probe-z0-sensing"
-                style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}
-              >
+              <div className="control-probe-sensing" data-testid="control-probe-z0-sensing">
                 <span>{probeText('toolsProbePanel110')}</span>
-                {([
-                  ['probe', probeText('toolsProbePanel111')],
-                  ['plate', probeText('toolsProbePanel112', { value1: String(fmtMachineLength(probeCfg.padThickness, units)), value2: String(unitLabel(units)) })],
-                ] as const).map(([value, label]) => (
-                  <label key={value} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <input
-                      style={{ width: 'auto', margin: 0, flex: '0 0 auto' }}
-                      type="radio"
-                      name="control-probe-z0-sensing"
-                      value={value}
-                      checked={workZeroSensing === value}
-                      disabled={busy}
-                      data-testid={`control-probe-z0-sensing-${value}`}
-                      onChange={() => setProbeSensing(machineId, 'workZero', value)}
-                    />
-                    {label}
-                  </label>
-                ))}
+                {/* WO-3396: the two choices are one kit segmented choice (one look for a choice of one) */}
+                <Segmented<ProbeSensing>
+                  value={workZeroSensing}
+                  ariaLabel={probeText('toolsProbePanel108')}
+                  availability={busy ? { ready: false, reason: 'probing-screens:toolsProbePanel2' } : undefined}
+                  options={[
+                    { value: 'probe', label: probeText('toolsProbePanel111'), testId: 'control-probe-z0-sensing-probe' },
+                    { value: 'plate', label: probeText('toolsProbePanel112', { value1: String(fmtMachineLength(probeCfg.padThickness, units)), value2: String(unitLabel(units)) }), testId: 'control-probe-z0-sensing-plate' },
+                  ]}
+                  onChange={(value) => setProbeSensing(machineId, 'workZero', value)}
+                />
               </div>
               <button
                 className="control-jog-btn control-motion-outline control-probe-btn"
@@ -724,15 +730,13 @@ export function ToolsProbePanel() {
               <button
                 className="control-jog-btn control-motion-outline control-probe-btn"
                 data-testid="control-probe-measure"
-                disabled={!canAct || (probeTool === null && !hasSetter)}
+                disabled={!canAct || probeTool === null}
                 data-tooltip={
                   whyNotIdle !== null
                     ? whyNotIdle
                     : probeTool !== null
                     ? probeText('toolsProbePanel117', { value1: String(hasSetter ? 'setter' : 'pad'), value2: String(probeTool) })
-                    : hasSetter
-                      ? probeText('toolsProbePanel118')
-                      : probeText('toolsProbePanel119')
+                    : probeText('toolsProbePanel119')
                 }
                 onClick={() => void runProbe('measureTool')}
               >
@@ -740,18 +744,22 @@ export function ToolsProbePanel() {
               </button>
               )}
         </div>
-            {status && (
+            {status && (!newUi || (status.kind === 'error' && machineState === 'alarm')) && (
           <div
-            className={`control-probe-status ${status.kind === 'error' ? 'control-probe-status-error' : ''}`}
-            data-testid="control-probe-status"
+            className={newUi ? undefined : `control-probe-status ${status.kind === 'error' ? 'control-probe-status-error' : ''}`}
+            data-testid={newUi ? undefined : 'control-probe-status'}
           >
-            {status.text}
+            {!newUi && status.text}
             {status.kind === 'error' && machineState === 'alarm' && (
               <button
                 className="modal-btn modal-btn-ghost control-probe-unlock"
                 data-testid="control-probe-unlock"
                 onClick={() => {
-                  if (recoverFromProbeAlarm()) setStatus({ kind: 'ok', text: probeText('toolsProbePanel122') })
+                  if (recoverFromProbeAlarm()) {
+                    const text = probeText('toolsProbePanel122')
+                    setStatus({ kind: 'ok', text })
+                    useMachineControl.getState().pushConsole('rx', text, 'info')
+                  }
                 }}
               >{probeText('toolsProbePanel124')}</button>
             )}
@@ -777,7 +785,9 @@ export function ToolsProbePanel() {
       maxSize={MACHINE_PANEL_RIGHT_MAX}
       fillMinSize={TOOLS_PANEL_MIN_PX}
       label={probeText('toolsProbePanel125')}
-      first={toolsPanel}
+      first={machineConsole
+        ? <div className="control-tools-main" data-testid="control-tools-main">{toolsPanel}<div className="ui2-measure-console">{machineConsole}</div></div>
+        : toolsPanel}
       second={
         <aside className="control-tools-jog" aria-label={probeText('toolsProbePanel126')} data-testid="control-tools-jog">
           <div className="control-col-scroll">

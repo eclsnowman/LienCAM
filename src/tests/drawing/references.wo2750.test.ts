@@ -30,7 +30,7 @@ import { extractMeshEdgeChains } from '../../mesh/edgeChains'
 import { recognizeMeshFeatures } from '../../mesh/recognition/recognize'
 import type { MeshBuffers } from '../../mesh/types'
 
-const EVIDENCE_DIR = 'src/tests/evidence/WO-2750/A'
+const EVIDENCE_DIR = '.test-scratch/src/tests/evidence/WO-2750/A'
 const record: Record<string, unknown> = {}
 
 let g: GeomClient

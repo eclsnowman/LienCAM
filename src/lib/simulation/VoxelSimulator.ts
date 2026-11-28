@@ -17,6 +17,7 @@
 // angleFromAxisDeg one-to-one. toolShapeFromTool passes it straight through with no
 // conversion; carve.ts uses tan(angleFromAxisDeg) directly (no halving).
 
+import { stockRayGrid, type StockVolume } from '../geometry/stockShape'
 import { VoxelField, planVoxelGrid, type StockBounds } from './voxel/VoxelField'
 import { carveSweep, initSolidStock, type ToolShape } from './voxel/carve'
 import { buildToolProfile } from '../tool/toolProfile'
@@ -149,6 +150,7 @@ export function voxelSizeForTools(requestedVoxelSize: number, tools: readonly Vo
 }
 
 export class VoxelSimulator {
+  private readonly volume?: StockVolume
   readonly field: VoxelField
   /** Narrow-band half-width in mm (3 voxels), shared by init + every carve. */
   readonly band: number
@@ -173,7 +175,9 @@ export class VoxelSimulator {
     requestedVoxelSize: number,
     maxVoxels: number,
     tools: readonly VoxelSimTool[] = [],
+    volume?: StockVolume,
   ) {
+    this.volume = volume
     const jobVoxelSize = voxelSizeForTools(requestedVoxelSize, tools)
     let plan = planVoxelGrid(bounds, jobVoxelSize, maxVoxels)
     // A refined grid the budget pushes past the operator's size is no better
@@ -186,7 +190,7 @@ export class VoxelSimulator {
     this.field = new VoxelField(plan.dims)
     this.band = 3 * plan.dims.voxelSize
     this.bounds = bounds
-    initSolidStock(this.field, this.band, this.bounds)
+    this.seedStock()
   }
 
   /** Carve a linear move of the tool TIP from `from` to `to` (world mm). */
@@ -210,6 +214,36 @@ export class VoxelSimulator {
 
   /** Re-initialize the field to solid stock (drops all carved material). */
   reset(): void {
-    initSolidStock(this.field, this.band, this.bounds)
+    this.seedStock()
   }
+  private seedStock(): void {
+    initSolidStock(this.field, this.band, this.bounds)
+    if (!this.volume) return
+    const { nx, ny, nz, voxelSize } = this.field.dims
+    const volume = this.volume
+    const { x0, y0 } = this.field.dims
+    const rays = volume.shape.kind === 'mesh' ? stockRayGrid(volume, { x0, y0, nx, ny, cell: voxelSize }) : undefined
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const pt = this.field.voxelCenterWorld(i, j, 0)
+      const hits = rays?.[j * nx + i] ?? []
+      const rho = Math.hypot(pt.x - (volume.min.x + volume.max.x) / 2, pt.y - (volume.min.y + volume.max.y) / 2)
+      for (let k = 0; k < nz; k++) {
+        const z = this.field.voxelCenterWorld(i, j, k).z
+        let distance = -this.band
+        for (let h = 0; h + 1 < hits.length; h += 2) {
+          distance = Math.max(distance, Math.min(z - hits[h], hits[h + 1] - z))
+        }
+        if (volume.shape.kind === 'cylinder') {
+          const radius = Math.min(volume.max.x - volume.min.x, volume.max.y - volume.min.y) / 2
+          distance = Math.min(radius - rho, z - volume.min.z, volume.max.z - z,
+            (volume.shape.innerDiameter ?? 0) > 0 ? rho - volume.shape.innerDiameter! / 2 : Infinity)
+        }
+        // The lateral boundary is sampled on the voxel grid; the signed band
+        // remains positive in material and negative in air for the carve CSG.
+        this.field.data[this.field.idx(i, j, k)] = volume.shape.kind === 'cylinder' ? Math.max(-this.band, Math.min(this.band, distance)) : Math.max(-voxelSize / 2, Math.min(voxelSize / 2, distance))
+      }
+    }
+    this.field.resetColumnTopSolid()
+  }
+
 }

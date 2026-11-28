@@ -4,6 +4,26 @@ import { editOperation } from './operationEdits'
 import { operationAuthoringDecision, setupAuthoringDecision } from './authoring'
 import type { AuthoringText, OperationAuthoringFacts, SetupAuthoringFacts } from './authoring'
 
+// Speed S5 A1: a generated moves list the store has deep-frozen (every move and the list).
+// It cannot be written - any write throws - so an update carries it by reference instead of
+// copying millions of moves on the page. Only a frozen list may be registered.
+const sealedMoveLists = new WeakSet<object>()
+export function registerSealedMoveList(moves: readonly object[]): void {
+  if (!Object.isFrozen(moves)) throw new Error('registerSealedMoveList: the list is not frozen')
+  sealedMoveLists.add(moves)
+}
+function clonePatch(patch: Partial<Operation>): Partial<Operation> {
+  const moves = patch.toolpathMoves
+  if (!moves || !sealedMoveLists.has(moves)) return structuredClone(patch)
+  // Same keys in the same order; only the sealed list is shared.
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(patch)) {
+    const value = (patch as Record<string, unknown>)[key]
+    out[key] = key === 'toolpathMoves' ? value : structuredClone(value)
+  }
+  return out as Partial<Operation>
+}
+
 export type SetupPatch = Omit<Partial<Setup>, 'wcs' | 'id' | 'machineActions'> & { wcs?: Partial<WCS> }
 export type CamCommand =
   | { kind: 'setup.add'; setup: Setup }
@@ -29,11 +49,15 @@ export interface CamCommandServices {
 
 // WO-1434 / WO-1582: compute publication is not an authored edit. Preserve the
 // model-reference fallback and ready dependsOnPredecessors publication routes.
+// The reach trim's shortfall rides every family's ready publication (WO-1683); it is a
+// generated result like the moves, so a generated toolpath is never an undo step and never
+// empties Redo (Simulate regenerates after an undo; WO-3169 had exempted Bore alone).
 const RESULT_FIELDS: ReadonlySet<string> = new Set<keyof Operation>([
   'status', 'toolpathMoves', 'computeTimeMs', 'estimatedCutTimeMs',
   'estimatedCutTimeMsError', 'errorMessage', 'progress', 'progressPhase',
   'resolvedHeights', 'resolvedHeightPlan', 'generationFingerprint',
   'diagnostics', 'contourTabPreview', 'modelReferences', 'modelReferenceNote', 'outdatedReason',
+  'reachShortfall', 'linkingNotes', 'cornerLoad', 'chamferTipOffset', 'tipIntoStock',
 ])
 export function isAuthoredOperationUpdate(patch: Partial<Operation>): boolean {
   return Object.keys(patch).some(key => !RESULT_FIELDS.has(key)
@@ -117,7 +141,7 @@ export function prepareCamCommands(project: Project, commands: readonly CamComma
         if (!command.patch || 'id' in command.patch || 'provenance' in command.patch || 'itemKey' in command.patch || 'userEdited' in command.patch
           || (command.patch.type !== undefined && !Object.hasOwn(OPERATION_REGISTRY, command.patch.type))) return { ok: false, code: 'invalid-command' }
         updated = { ...setup, operations: setup.operations.map(op => op === operation
-          ? operationPatch(op, structuredClone(command.patch)) : op) }
+          ? operationPatch(op, clonePatch(command.patch)) : op) }
         authored ||= isAuthoredOperationUpdate(command.patch)
       }
     }

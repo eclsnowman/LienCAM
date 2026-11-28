@@ -85,6 +85,8 @@ export async function restFinish(
       retractZ: input.heights.retractZ,
       feedZ: input.heights.feedZ,
     },
+    // This operation retains its reference-tool recipe; local skins belong to Adaptive.
+    localFloorLayers: false,
     materialTopZ: input.topZ,
     floorZ: input.bottomZ,
     stockBoundsAreRealStock: true,

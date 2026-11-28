@@ -1,0 +1,575 @@
+{
+  "oracleSha256": "388f9402ecb0f6c2a37f98150521ae1cae80a1cbc852c43e208f41c6ea41a129",
+  "records": [
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "idle",
+      "view": "main",
+      "column": "default",
+      "geometry": {
+        "railWidth": 284,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "right column fits only by tightening (level 1)"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "idle",
+      "view": "main",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "right column fits only by tightening (level 1)"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "idle",
+      "view": "main",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "right column fits only by tightening (level 2)"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "idle",
+      "view": "tools",
+      "column": "default",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "idle",
+      "view": "tools",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 72.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "panel-body control-jog-body scrolls horizontally by 8"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "idle",
+      "view": "tools",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 520,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "idle",
+      "view": "probing",
+      "column": "fixed",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "running",
+      "view": "main",
+      "column": "default",
+      "geometry": {
+        "railWidth": 284,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "right column fits only by tightening (level 2)"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "running",
+      "view": "main",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "right column fits only by tightening (level 2)"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "running",
+      "view": "main",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "right column fits only by tightening (level 2)"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "running",
+      "view": "tools",
+      "column": "default",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "running",
+      "view": "tools",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 72.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "panel-body control-jog-body scrolls horizontally by 8"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "running",
+      "view": "tools",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 520,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "stage": "running",
+      "view": "probing",
+      "column": "fixed",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "idle",
+      "view": "main",
+      "column": "default",
+      "geometry": {
+        "railWidth": 284,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "idle",
+      "view": "main",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "idle",
+      "view": "main",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "idle",
+      "view": "tools",
+      "column": "default",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "idle",
+      "view": "tools",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 72.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "panel-body control-jog-body scrolls horizontally by 8"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "idle",
+      "view": "tools",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 520,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "idle",
+      "view": "probing",
+      "column": "fixed",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "running",
+      "view": "main",
+      "column": "default",
+      "geometry": {
+        "railWidth": 284,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "running",
+      "view": "main",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "running",
+      "view": "main",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "running",
+      "view": "tools",
+      "column": "default",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "running",
+      "view": "tools",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 240,
+        "headerHeight": 72.1875,
+        "foldInside": true
+      },
+      "fit": [
+        "panel-body control-jog-body scrolls horizontally by 8"
+      ]
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "running",
+      "view": "tools",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 520,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 1680,
+      "height": 1050,
+      "stage": "running",
+      "view": "probing",
+      "column": "fixed",
+      "geometry": {
+        "railWidth": 280,
+        "headerHeight": 46.1875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "idle",
+      "view": "main",
+      "column": "default",
+      "geometry": {
+        "railWidth": 480,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "idle",
+      "view": "main",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 360,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "idle",
+      "view": "main",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 630,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "idle",
+      "view": "tools",
+      "column": "default",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "idle",
+      "view": "tools",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 360,
+        "headerHeight": 107.796875,
+        "foldInside": true
+      },
+      "fit": [
+        "panel-body control-jog-body scrolls horizontally by 7"
+      ]
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "idle",
+      "view": "tools",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 780,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "idle",
+      "view": "probing",
+      "column": "fixed",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "running",
+      "view": "main",
+      "column": "default",
+      "geometry": {
+        "railWidth": 480,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "running",
+      "view": "main",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 360,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "running",
+      "view": "main",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 630,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "running",
+      "view": "tools",
+      "column": "default",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "running",
+      "view": "tools",
+      "column": "narrow",
+      "geometry": {
+        "railWidth": 360,
+        "headerHeight": 107.796875,
+        "foldInside": true
+      },
+      "fit": [
+        "panel-body control-jog-body scrolls horizontally by 7"
+      ]
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "running",
+      "view": "tools",
+      "column": "wide",
+      "geometry": {
+        "railWidth": 780,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "stage": "running",
+      "view": "probing",
+      "column": "fixed",
+      "geometry": {
+        "railWidth": 420,
+        "headerHeight": 68.796875,
+        "foldInside": true
+      },
+      "fit": []
+    }
+  ]
+}

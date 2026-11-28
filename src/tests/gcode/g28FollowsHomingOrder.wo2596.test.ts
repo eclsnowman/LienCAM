@@ -169,7 +169,7 @@ describe('WO-2596 G28 home leg follows the machine homing order', () => {
         { id: 2, kind: 'line', to: { x: HOME.x }, feedMmMin: 3000, rapid: true, machineAbsolute: true },
         { id: 3, kind: 'line', to: { y: HOME.y }, feedMmMin: 3000, rapid: true, machineAbsolute: true },
       ])
-      if (process.env.WO2596_CAPTURE === '1') writeFileSync('src/tests/evidence/WO-2596/protocol-wire.json', JSON.stringify({
+      if (process.env.WO2596_CAPTURE === '1') writeFileSync('.test-scratch/src/tests/evidence/WO-2596/protocol-wire.json', JSON.stringify({
         evidence: 'Real interpreter, builder and UccncController; protocol fake, no native kit or board readback', calls: transport.calls,
       }, null, 2) + '\n')
     } finally { await controller.disconnect() }

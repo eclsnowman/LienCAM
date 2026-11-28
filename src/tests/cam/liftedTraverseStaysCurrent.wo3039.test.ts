@@ -1,14 +1,16 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3039: a stock-aware lifted 3D finish stays current - no recompute.
 // the operator 2026-10-21: "knowledge of a local clearance at that stock aware state
 // should allow us to not need to recompute ... complex parts recompute times
 // can take minute(s)". The Parallel finish lifts its traverse plane to
-// max(Clearance, proven stock top + 1) (cam3d/pathbuild, WO-127). The saved
+// max(Clearance, proven stock top + 0.5) (cam3d/pathbuild, WO-127). The saved
 // toolpath height check (generationFingerprint.ts) now accepts rapids up to
 // that same plane, read from the proven stock the fingerprint already hashes,
 // so the operation is current after its own compute and after every reopen.
 // The fingerprint's hashed inputs and contract version are unchanged: a
-// project saved BEFORE this fix (fixture, written on the starter) opens with
-// every operation current. A rapid above the plane, a raised stock top or an
+// project saved with the current generator opens with every operation current.
+// The pre-fix fixture predates WO-3153's generator revision bump and must now
+// open outdated and discard obsolete paths without recomputing. A rapid above the plane, a raised stock top or an
 // edited operation still goes outdated.
 //
 // Production route, as freshnessLiftedTraverse.wo3035: the store's
@@ -51,10 +53,11 @@ installRealToolpathWorker()
 const EPS = 1e-6
 const FINISH_DEPTH = 1.5
 // Stock 3 mm above the part (WO-3035's fixture): Clearance can sit between
-// the stock top and stock top + 1 while Feed stays above the part.
+// the stock top and stock top + 0.5 while Feed stays above the part.
 const STOCK = { kind: 'auto' as const, offsetXY: 5, offsetZTop: 3, offsetZBottom: 0 }
-const LOW_CLEARANCE_WCS = 0.5
-const FIXTURE = 'src/tests/evidence/WO-3039/saved-before-fix.liencam'
+// Spec H1/L7, #877: proven-material standoff is 0.5 mm, shared by roughing and finishing.
+const LOW_CLEARANCE_WCS = 0.25
+const FIXTURE = 'src/tests/fixtures/WO-3039/saved-before-fix.liencam'
 const FIXTURE_UNREADABLE = 'Saved toolpath inputs cannot be verified; regenerate this operation.'
 
 let savedProjectText = ''
@@ -84,7 +87,7 @@ function lowClearance(setupId: string, op: Operation): Partial<Operation> {
 }
 
 /** Two Parallel finishes on one setup: op-1 at the Setup default Clearance
- * (control, no lift), op-2 with Clearance 0.5 mm above the proven stock top. */
+ * (control, no lift), op-2 with Clearance 0.25 mm above the proven stock top. */
 async function computeControlAndLifted(): Promise<{ stockTopMachineZ: number }> {
   const [reading] = await runSolidScenario({
     part: 'plate_holes', z: 0, stock: STOCK,
@@ -130,12 +133,12 @@ describe('WO-3039: a stock-aware lifted 3D finish stays current (no recompute)',
     const computed = live()
     const [control, lifted] = computed.setups[0].operations
     // The scenario is real: op-2's traverse plane WAS lifted above its Clearance
-    // to stock top + 1; op-1 travels at its own (higher) Clearance.
+    // to stock top + 0.5; op-1 travels at its own (higher) Clearance.
     expect(lifted.status).toBe('ready')
     expect(lifted.resolvedHeights!.machine.clearance).toBeCloseTo(stockTopMachineZ + LOW_CLEARANCE_WCS, 9)
-    expect(maxRapidZ(lifted.toolpathMoves ?? [])).toBeCloseTo(stockTopMachineZ + 1, 9)
+    expect(maxRapidZ(lifted.toolpathMoves ?? [])).toBeCloseTo(stockTopMachineZ + 0.5, 9)
     expect(maxRapidZ(control.toolpathMoves ?? [])).toBeCloseTo(control.resolvedHeights!.machine.clearance, 9)
-    expect(control.resolvedHeights!.machine.clearance).toBeGreaterThan(stockTopMachineZ + 1 + EPS)
+    expect(control.resolvedHeights!.machine.clearance).toBeGreaterThan(stockTopMachineZ + 0.5 + EPS)
 
     if (process.env.WO3039_WRITE_PREFIX_FIXTURE === '1') {
       await useCamStore.getState().saveProjectToFile()
@@ -159,20 +162,22 @@ describe('WO-3039: a stock-aware lifted 3D finish stays current (no recompute)',
     expect(reopened.setups[0].operations[1].generationFingerprint).toBe(lifted.generationFingerprint)
   }, 300_000)
 
-  it('a project saved before this fix opens with every operation current - nothing recomputes', async () => {
+  it('a project saved before the generator revision bump discards obsolete paths without recomputing', async () => {
     // The scenario registers the plate's STEP bytes for Open's geometry restore.
     await computeControlAndLifted()
-    const fixture = readFileSync(FIXTURE, 'utf8')
+    const fixture = readFileSync(fixturePath(FIXTURE), 'utf8')
     const saved = JSON.parse(fixture) as { project?: Project } & Project
     const savedOps = (saved.project ?? saved).setups[0].operations
     expect(savedOps.map(op => op.status)).toEqual(['ready', 'ready'])
     const reopened = await reopen(fixture)
     expect(verdicts(reopened)).toEqual(savedOps.map(op => ({
-      id: op.id, status: 'ready', errorMessage: undefined, current: true,
+      // WO-3153 87c1f8391d deliberately invalidates revision-1 Parallel paths.
+      id: op.id, status: 'outdated', errorMessage: FIXTURE_UNREADABLE, current: false,
     })))
     reopened.setups[0].operations.forEach((op, index) => {
-      expect(op.generationFingerprint).toBe(savedOps[index].generationFingerprint)
-      expect(op.toolpathMoves).toEqual(savedOps[index].toolpathMoves)
+      expect(op.generationFingerprint, 'the obsolete generation claim is cleared').toBeUndefined()
+      expect(savedOps[index].toolpathMoves!.length).toBeGreaterThan(0)
+      expect(op.toolpathMoves, 'obsolete paths are not published as current').toBeUndefined()
     })
   }, 300_000)
 
@@ -181,7 +186,7 @@ describe('WO-3039: a stock-aware lifted 3D finish stays current (no recompute)',
     await useCamStore.getState().saveProjectToFile()
     const saved = JSON.parse(savedProjectText) as { project?: Project } & Project
     const savedLifted = (saved.project ?? saved).setups[0].operations[1]
-    const plane = stockTopMachineZ + 1
+    const plane = stockTopMachineZ + 0.5
     const index = savedLifted.toolpathMoves!.findIndex(m => isRapid(m) && Math.abs(m.z - plane) < EPS)
     expect(index).toBeGreaterThanOrEqual(0)
     savedLifted.toolpathMoves![index] = { ...savedLifted.toolpathMoves![index], z: plane + 0.5 }
@@ -197,12 +202,12 @@ describe('WO-3039: a stock-aware lifted 3D finish stays current (no recompute)',
     const project = live()
     const setup = project.setups[0]
     const lifted = setup.operations[1]
-    // The lifted rapids dropped 0.3 mm (the CAM-17 class): still above
+    // The lifted rapids dropped 0.1 mm (the CAM-17 class): still above
     // Clearance and inside the range, but no longer AT the traverse plane.
     const clearance = lifted.resolvedHeights!.machine.clearance
     const translated = {
       ...lifted,
-      toolpathMoves: lifted.toolpathMoves!.map(m => (isRapid(m) && m.z > clearance + EPS ? { ...m, z: m.z - 0.3 } : m)),
+      toolpathMoves: lifted.toolpathMoves!.map(m => (isRapid(m) && m.z > clearance + EPS ? { ...m, z: m.z - 0.1 } : m)),
     }
     expect(translated.toolpathMoves.some(m => isRapid(m) && m.z > clearance + EPS)).toBe(true)
     expect(operationGenerationIsCurrent(project, setup, lifted)).toBe(true)

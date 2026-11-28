@@ -28,7 +28,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -74,21 +74,21 @@ beforeEach(() => {
 describe('INT-17C Stage C2: PropertiesPanel Model Item Placement branch', () => {
   it('mounts without throwing and shows the Model Item name (guards hooks-order)', () => {
     render(<PropertiesPanel />)
-    expect(screen.getByText('Properties')).not.toBeNull()
+    expect(screen.getByTestId('model-part-card')).not.toBeNull()
     expect(screen.getByText('Bracket Item')).not.toBeNull()
     // WO-2007 fix round (CS 21): the 'Type: Model Item' read-out is gone; the Model Item branch is its action row.
     expect(screen.queryByText('Model Item')).toBeNull()
-    expect(screen.getByTestId('model-item-action-row')).not.toBeNull()
+    expect(screen.getByTestId('model-part-position')).not.toBeNull()
   })
 
   it('shows the RESOLVED Placement (12, -4, 0.5 / 0, 0, 30), never the row\'s own identity position/rotation', () => {
     render(<PropertiesPanel />)
-    const inputs = Array.from(document.querySelectorAll('input.props-number-input')) as HTMLInputElement[]
-    const values = inputs.map((i) => i.value)
-    expect(values).toContain('12')
-    expect(values).toContain('-4')
-    expect(values).toContain('0.5')
-    expect(values).toContain('30')
+    const inputs = Array.from(document.querySelectorAll('[data-testid^="model-part-position-"] input, [data-testid^="model-part-rotation-"] input')) as HTMLInputElement[]
+    const values = inputs.map((i) => Number(i.value))
+    expect(values).toContain(12)
+    expect(values).toContain(-4)
+    expect(values).toContain(0.5)
+    expect(values).toContain(30)
   })
 
   it('does NOT render the ordinary GeometryProperties file/format block for a model row', () => {
@@ -99,13 +99,8 @@ describe('INT-17C Stage C2: PropertiesPanel Model Item Placement branch', () => 
 
   it('a typed X commit writes updateModelItemPlacement and is undoable in one step; geometry row is untouched', () => {
     render(<PropertiesPanel />)
-    // UI-BRAND B2-10: CollapsibleGroup now renders DisclosureSection, whose
-    // header + body both live inside one ".disclosure-section" wrapper
-    // (previously a bare Fragment, so the group's own container is now the
-    // reliable scope instead of the old ".props-group-toggle" header class).
-    const positionGroup = screen.getByText(/Position/).closest('.disclosure-section')!
-    const xInput = positionGroup.querySelector('input.props-number-input') as HTMLInputElement
-    expect(xInput.value).toBe('12')
+    const xInput = screen.getByTestId('model-part-position-x').querySelector('input')!
+    expect(Number(xInput.value)).toBe(12)
 
     fireEvent.focus(xInput)
     fireEvent.change(xInput, { target: { value: '99' } })

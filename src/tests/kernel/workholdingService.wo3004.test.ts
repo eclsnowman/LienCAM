@@ -11,6 +11,7 @@ import {
   reduceRegionAroundKeepOuts, workholdingDepthBands, workholdingKeepOuts,
 } from '../../lib/cam/adaptiveClearing2d/engine/workholdingIsland'
 import { buildContourTabPlan, computeContourTabPreviewLoop } from '../../lib/cam/contour2d'
+import { contourLoopSide } from '../../lib/cam/contourSide'
 import { resolveHeights } from '../../lib/cam/heights'
 import type { ContourWorkerPayload } from '../../lib/cam/types'
 import { closestArcPosition } from '../../lib/viewport/tabPlacement'
@@ -107,7 +108,7 @@ function minDistanceToBox(loop: Pt[], b: { minX: number; minY: number; maxX: num
 
 const evidence: Record<string, unknown> = { order: 'WO-3004', policy: PARITY_POLICY }
 function writeEvidence() {
-  const path = 'src/tests/evidence/WO-3004/parity.json'
+  const path = '.test-scratch/src/tests/evidence/WO-3004/parity.json'
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, JSON.stringify(evidence, null, 1) + '\n')
 }
@@ -121,8 +122,9 @@ describe('WO-3004 workholding service: keep-out at parity', () => {
     for (const family of ['adaptive_3d', 'contour_2d', 'face', 'parallel_3d', 'drill'] as const) {
       expect(service.islandRouting(family)).toEqual({ family, route: 'trim-after', backstop: 'reach-trim' })
     }
+    // WO-3195 (314fd77515): split rough regions now retain tabs in the engine.
     expect(service.tabRoutes()).toEqual({ 'offset-rough': 'honoured', 'trochoidal-rough': 'honoured', finish: 'honoured',
-      'multi-region': 'not-honoured', 'split-finish': 'refused', 'open-chain': 'refused' })
+      'multi-region': 'honoured', 'split-finish': 'refused', 'open-chain': 'refused' })
   })
 
   it('equals the engine keep-outs, depth bands and reduced regions on unit fixtures', () => {
@@ -313,7 +315,7 @@ function compareCall(label: string, call: Recorded, count: Counters): void {
   }
   const tabs = outcome.value!.tabs
   for (const loop of payload.loops) {
-    const preview = computeContourTabPreviewLoop(loop.points as Pt[], payload.params.side, payload.params.direction,
+    const preview = computeContourTabPreviewLoop(loop.points as Pt[], contourLoopSide(payload.params.side, loop, payload.loopReadings), payload.params.direction,
       payload.tool.diameter, payload.tool.cutHand)
     if (!preview) continue
     const custom = payload.params.tabLocations?.[loop.id]

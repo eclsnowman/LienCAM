@@ -22,7 +22,8 @@ import { parseHoleMove } from '../dialogs/MoveHoleEntry'
 import { useText, textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
-import type { CommandHistory } from '../../../doc'
+import type { CommandHistory, FeatureDag } from '../../../doc'
+import { resizeHoleDefault, rememberResizeHole } from '../dialogs/committedSettings'
 import type { FeatureVerdict } from '../../../geom/geom-service'
 import { createMeshEditRecord, MOVE_HOLE_KIND, MOVE_FLAT_FACE_KIND, resolveEditedStlMesh, primeBoringKernel, type BooleanBodyParameters, type MeshEditRecord } from '../../../mesh/edit'
 import type { MeshBuffers } from '../../../mesh/types'
@@ -94,6 +95,7 @@ type SessionPlan =
 const IDLE_DEFEATURE: StlToolPreview = { kind: 'idle', get message() { return workbenchText('useStlToolSession.selectAFeatureToPreviewItsRemoval') } }
 
 export interface StlToolSessionOptions {
+  settingsScope?: FeatureDag
   presentationRef: MutableRefObject<StlModelBodyPresentation | null>
   /** the open STL row, or null when none is open */
   geoId: string | null
@@ -452,16 +454,25 @@ export function useStlToolSession(options: StlToolSessionOptions): StlToolSessio
       return
     }
     if (picked === null) return
+    const seedResize = (next: Extract<StlToolSession, { kind: 'resize-hole' }>): void => {
+      const field = next.depth === undefined ? undefined : 'depth'
+      const draft = resizeHoleDefault(optionsRef.current.settingsScope, field, next.draft, next.step)
+      if (draft === next.draft) setSession(next)
+      else showPreview({ ...next, draft })
+    }
     const target = picked.target
     if (tool === 'move-hole' && target.family === 'round') {
-      setSession({kind: 'move-hole', featureId: picked.id, draft: '0,0,0', preview: {kind: 'idle', message: workbenchText('MoveHoleEntry.hint')}})
+      const draft = resizeHoleDefault(optionsRef.current.settingsScope, 'move', '0,0,0')
+      const next = {kind: 'move-hole' as const, featureId: picked.id, draft, preview: {kind: 'idle' as const, message: workbenchText('MoveHoleEntry.hint')}}
+      if (draft === '0,0,0') setSession(next)
+      else showPreview(next)
     } else if (tool === 'resize-hole' && target.family === 'round' && field === 'depth') {
       // WO-2117: the depth from the hole's opening, as the kernel route's card
       // shows it. A hole neither end of which opens still opens the card; its
       // preview then says why the depth cannot change.
       const facts = stlHoleDepth(body, picked)
       const currentMm = Number((facts?.depthMm ?? target.feature.depthMm).toFixed(3))
-      setSession({
+      seedResize({
         kind: 'resize-hole',
         featureId: picked.id,
         currentDiameter: Number(target.feature.diameterMm.toFixed(3)),
@@ -475,7 +486,7 @@ export function useStlToolSession(options: StlToolSessionOptions): StlToolSessio
       const counterbore = counterboreStepAt(body, picked, facet) === 'counterbore' ? stlCounterboreStep(picked) : null
       const onCounterbore = counterbore !== null
       const diameter = Number((counterbore?.diameterMm ?? target.feature.diameterMm).toFixed(3))
-      setSession({
+      seedResize({
         kind: 'resize-hole',
         featureId: picked.id,
         currentDiameter: diameter,
@@ -705,6 +716,8 @@ export function useStlToolSession(options: StlToolSessionOptions): StlToolSessio
       history.execute(new RewriteStlMeshEditCommand(port, geoId, before, after))
       optionsRef.current.onStepPushed()
       editRef.current = null
+      if (current.kind === 'resize-hole') rememberResizeHole(optionsRef.current.settingsScope, current.depth === undefined ? undefined : 'depth', current.draft, current.step)
+      else if (current.kind === 'move-hole') rememberResizeHole(optionsRef.current.settingsScope, 'move', current.draft)
       setSession({ kind: 'none' })
       if (appliedLine !== undefined) notify('success', appliedLine)
       return undefined
@@ -745,6 +758,8 @@ export function useStlToolSession(options: StlToolSessionOptions): StlToolSessio
       return failure
     }
     hoverKeyRef.current = null
+    if (current.kind === 'resize-hole') rememberResizeHole(optionsRef.current.settingsScope, current.depth === undefined ? undefined : 'depth', current.draft, current.step)
+    else if (current.kind === 'move-hole') rememberResizeHole(optionsRef.current.settingsScope, 'move', current.draft)
     setSession({ kind: 'none' })
     // The preview stays on screen until the part redraws from the edited
     // journal, so the shape does not flick back to the old one in between.

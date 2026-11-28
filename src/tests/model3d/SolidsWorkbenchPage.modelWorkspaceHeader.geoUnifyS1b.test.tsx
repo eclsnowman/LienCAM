@@ -1,3 +1,4 @@
+import { newModelPart, leaveModelPart, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // WO GEO-UNIFY-S1b RENDER GATE (standing repo rule: UI changes need a real
@@ -18,9 +19,10 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { createElement } from 'react'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -37,14 +39,14 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) =>
-      createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) =>
+      createElement(actual.ModelSceneRuntime, {
         ...props,
         createClient: createFakeGeomClient,
         createSceneRuntime: fakeCreateSceneRuntime,
@@ -57,6 +59,8 @@ const { useCamStore } = await import('../../store')
 const { hasLiveDocument } = await import('../../doc/documentHolder')
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
@@ -68,77 +72,76 @@ afterEach(() => {
 })
 
 async function waitReady() {
-  await waitFor(() =>
-    expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-  { timeout: 10000 })
+  await waitForModelReady()
 }
 
 describe('GEO-UNIFY-S1b: Model workspace header replaces the floating banner', () => {
   it('renders in-panel (not the old floating banner) once a Model Item is active', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
 
     expect(screen.queryByTestId('model-item-editing-banner')).toBeNull()
-    const header = screen.getByTestId('model-workspace-header')
+    const header = screen.getByTestId('model-switcher')
     expect(header).toBeTruthy()
     // Lives inside the docked left panel, not floating over the app-shell.
-    expect(screen.getByTestId('workbench-left-panel').contains(header)).toBe(true)
-    expect(header.textContent).toContain('Model Item 1')
-    expect(header.textContent).toContain('Finish')
+    expect(header.closest('[data-testid="ui2-model-browser"]')).not.toBeNull()
+    expect(header.textContent).toContain('Part 1')
+    expect(header.textContent).not.toContain('Finish')
   })
 
-  it('rename: double-click commits through the SAME renameModelItem action the tree uses', async () => {
+  it('rename: the part menu commits through the SAME renameModelItem action the tree uses', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemId = useCamStore.getState().activeModelItemId!
 
-    fireEvent.doubleClick(screen.getByTestId('model-workspace-header-name'))
-    const input = screen.getByTestId('tree-rename-input') as HTMLInputElement
+    fireEvent.click(screen.getByTestId('model-switcher-title'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename part' }))
+    const input = screen.getByTestId('model-switcher-name').querySelector('input')!
     fireEvent.change(input, { target: { value: 'Bracket' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
     expect(useCamStore.getState().project.modelItems!.find((m) => m.id === itemId)?.name).toBe('Bracket')
-    expect(screen.getByTestId('model-workspace-header-name').textContent).toBe('Bracket')
+    expect(screen.getByTestId('model-switcher-title').textContent).toBe('Bracket')
     // Tree row reflects the SAME rename (one canonical action, two surfaces).
-    expect(screen.getByTestId(`model-item-row-${itemId}`).textContent).toContain('Bracket')
   })
 
   it('rename: Escape cancels, name unchanged', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
 
-    fireEvent.doubleClick(screen.getByTestId('model-workspace-header-name'))
-    const input = screen.getByTestId('tree-rename-input') as HTMLInputElement
+    fireEvent.click(screen.getByTestId('model-switcher-title'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename part' }))
+    const input = screen.getByTestId('model-switcher-name').querySelector('input')!
     fireEvent.change(input, { target: { value: 'Should not stick' } })
     fireEvent.keyDown(input, { key: 'Escape' })
 
-    expect(screen.getByTestId('model-workspace-header-name').textContent).toBe('Model Item 1')
+    expect(screen.getByTestId('model-switcher-title').textContent).toBe('Part 1')
   })
 
   it('switcher: opens, lists every item with the current one marked, and switching remounts to the picked item\'s own document', async () => {
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemAId = useCamStore.getState().activeModelItemId!
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
 
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemBId = useCamStore.getState().activeModelItemId!
     expect(itemBId).not.toBe(itemAId)
 
     // Currently viewing B -- open the switcher and pick A.
-    fireEvent.click(screen.getByTestId('model-workspace-switcher-trigger'))
-    const menu = screen.getByTestId('model-workspace-switcher-menu')
-    expect(menu.textContent).toContain('Model Item 1')
-    expect(menu.textContent).toContain('Model Item 2')
-    expect(screen.getByTestId(`model-workspace-switcher-item-${itemBId}`).className).toMatch(/current/)
+    fireEvent.click(screen.getByTestId('model-switcher-title'))
+    const menu = screen.getByTestId('model-switcher-switch-menu')
+    expect(menu.textContent).toContain('Part 1')
+    expect(menu.textContent).toContain('Part 2')
+    expect(screen.getByTestId('model-switcher-title').textContent).toContain('Part 2')
 
-    fireEvent.click(screen.getByTestId(`model-workspace-switcher-item-${itemAId}`))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Part 1/ }))
 
     expect(useCamStore.getState().activeModelItemId).toBe(itemAId)
     expect(useCamStore.getState().workspace).toBe('part')
@@ -149,30 +152,31 @@ describe('GEO-UNIFY-S1b: Model workspace header replaces the floating banner', (
     // out, not discarded (save-correctness: see ModelWorkspaceHeader.tsx's
     // own header comment).
     expect(hasLiveDocument(itemAId)).toBe(true)
-    expect(screen.getByTestId('model-workspace-header-name').textContent).toBe('Model Item 1')
+    expect(screen.getByTestId('model-switcher-title').textContent).toBe('Part 1')
   })
 
   it('"+ New model" in the header creates a fresh item and switches to it, same as the Geometry header\'s own New model', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemAId = useCamStore.getState().activeModelItemId!
 
-    fireEvent.click(screen.getByTestId('model-workspace-new-model-btn'))
+    fireEvent.click(screen.getByTestId('model-switcher-title'))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^New part$/ }))
     await waitReady()
 
     const itemBId = useCamStore.getState().activeModelItemId!
     expect(itemBId).not.toBe(itemAId)
     expect(useCamStore.getState().project.modelItems).toHaveLength(2)
-    expect(screen.getByTestId('model-workspace-header-name').textContent).toBe('Model Item 2')
+    expect(screen.getByTestId('model-switcher-title').textContent).toBe('Part 2')
   })
 
-  it('Finish still returns to the project workspace', async () => {
+  it('leaving Design returns to the project workspace', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
 
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     expect(useCamStore.getState().workspace).toBe('cam')
   })
 })

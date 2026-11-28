@@ -40,7 +40,7 @@ function sketch(
   entities: SketchEntity[], constraints: SketchConstraint[], dimensions: SketchDimension[],
 ): Sketch {
   return {
-    id: 'sk', layerId: 'layer', entities, constraints, dimensions,
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions,
     solveStatus: null, // null = never solved, exactly how a fresh lift is born.
   }
 }

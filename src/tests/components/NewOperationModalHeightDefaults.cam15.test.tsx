@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { HeightIntentV1, Setup } from '../../types'
+import { defaultChamferParams } from '../../kernel/parameterDefaults'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -86,7 +87,8 @@ describe('CAM-15 new-operation wizard height defaults', () => {
     })
 
     expect(value.chamfer).toMatchObject({
-      heightReference: 'geometry_face', planeOffset: 0, chamferWidth: 1, tipOffset: 0,
+      heightReference: 'geometry_face', planeOffset: 0,
+      chamferWidth: defaultChamferParams.chamferWidth, tipOffset: defaultChamferParams.tipOffset,
     })
     expect(value.threadMill).toMatchObject({
       heightReference: 'geometry_face', planeOffset: 0, threadDepth: 9, geometrySource: 'loop',

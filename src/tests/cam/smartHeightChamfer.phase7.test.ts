@@ -184,7 +184,8 @@ describe('Chamfer stable edge binding', () => {
       .toMatchObject({ ok: true, bindings: [{ loopId: 'edge-1' }] })
   })
 
-  it('refuses open and duplicate edge identities', () => {
+  // The owner 11-27: an open path is a Chamfer edge (bevelled on the side the operator picks)
+  it('binds an open edge and refuses a duplicate edge identity', () => {
     const geometry = {
       id: 'flat-dxf', name: 'Flat DXF', type: 'dxf',
       position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 },
@@ -192,7 +193,7 @@ describe('Chamfer stable edge binding', () => {
       layers2d: [{ id: 'layer-1', name: 'Layer 1', visible: true }],
     } as unknown as ImportedGeometry
     expect(deriveChamferEdgeBindings([geometry], ['edge-1']))
-      .toMatchObject({ ok: false, refusals: [{ code: 'open_loop' }] })
+      .toMatchObject({ ok: true, bindings: [{ loopId: 'edge-1' }] })
     expect(deriveChamferEdgeBindings([geometry], ['edge-1', 'edge-1']))
       .toMatchObject({ ok: false, refusals: [{ code: 'ambiguous_loop' }] })
   })

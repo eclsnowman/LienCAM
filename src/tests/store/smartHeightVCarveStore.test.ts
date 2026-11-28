@@ -89,7 +89,7 @@ function operation(flatDepth: { kind: 'explicit'; depthMm: number } | { kind: 't
     passes: { stepdown: 0, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId: 'drawing-1', loopIds: ['rect-1'], role: 'carve',

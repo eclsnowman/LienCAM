@@ -86,7 +86,8 @@ const HEIGHTS = { clearanceZ: 30, retractZ: 20, feedZ: 20 };
 const Z_SEED = -10;
 
 function cutMoves(ir: ToolpathIR): IrMove[] {
-  return ir.moves.filter(m => m.role === 'cut');
+  // Spec T5/F3: coverage includes the entry end of each one-way cut segment.
+  return ir.moves.flatMap((m, i) => m.role === 'cut' && i > 0 ? [ir.moves[i - 1], m] : []);
 }
 
 async function redrop(mesh: MeshHandle, cutter: CutterHandle, pts: readonly { x: number; y: number }[]): Promise<Float64Array> {
@@ -178,8 +179,18 @@ describe('WO-1279 strategy: a finish cuts only where the cutter meets the part',
       kernel.releaseCutter(c);
     }
     expect(legacyHits.size).toBeGreaterThan(100);
-    const emitted = new Set(ir.moves.map(key));
-    for (const k of legacyHits) expect(emitted.has(k), `legacy hit ${k} moved or vanished`).toBe(true);
+    // WO-1: passes are thinned to half the tolerance (points only removed), so
+    // a legacy hit lies on the emitted path rather than being emitted itself.
+    const segs = ir.moves.flatMap((m, k) => k > 0 && m.role === 'cut' ? [[ir.moves[k - 1], m] as const] : []);
+    const onPath = (p: { x: number; y: number; z: number }) => segs.some(([a, b]) => {
+      const d = [b.x - a.x, b.y - a.y, b.z - a.z], l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+      const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * d[0] + (p.y - a.y) * d[1] + (p.z - a.z) * d[2]) / l2)) : 0;
+      return Math.hypot(p.x - a.x - t * d[0], p.y - a.y - t * d[1], p.z - a.z - t * d[2]) <= input.tolerance / 2 + 1e-9;
+    });
+    for (const k of legacyHits) {
+      const [x, y, z] = k.split('|').map(Number);
+      expect(onPath({ x, y, z }), `legacy hit ${k} moved or vanished`).toBe(true);
+    }
     // A pass's FIRST sample is emitted by the linker as the lead-in touchdown,
     // the plunge, or the end of a stay-down stepover link, so pass samples are
     // gathered across those roles; connector interior samples sit between
@@ -187,8 +198,20 @@ describe('WO-1279 strategy: a finish cuts only where the cutter meets the part',
     const onRow = (y: number) => Math.abs(y / input.stepover - Math.round(y / input.stepover)) < 1e-9 && y >= 0 && y <= SIZE;
     const passRoles = new Set(['cut', 'lead_in', 'plunge', 'stepover']);
     const refinedPositions = new Set<string>();
+    // #1073 P1-T: a short pass may enter on a zigzag ramp along its own samples; ramp vertices
+    // (lead_in above the pass surface, interpolated between the row's cut samples) are not samples.
+    const rowCuts = new Map<number, { x: number; z: number }[]>()
+    for (const m of ir.moves) if (m.role === 'cut') (rowCuts.get(m.y) ?? rowCuts.set(m.y, []).get(m.y)!).push({ x: m.x, z: m.z })
+    for (const row of rowCuts.values()) row.sort((a, b) => a.x - b.x)
+    const aboveSurface = (m: { x: number; y: number; z: number }) => {
+      const row = rowCuts.get(m.y); if (!row?.length) return false
+      const i = row.findIndex(p => p.x >= m.x); if (i <= 0) return m.z > (i === 0 ? row[0].z : row[row.length - 1].z) + 1e-6
+      const a = row[i - 1], b = row[i], t = (m.x - a.x) / (b.x - a.x || 1)
+      return m.z > a.z + t * (b.z - a.z) + 1e-6
+    }
     for (const m of ir.moves) {
       if (!passRoles.has(String(m.role)) || !onRow(m.y)) continue;
+      if (m.role === 'lead_in' && aboveSurface(m)) continue;
       if (legacyHits.has(key(m))) continue;
       const nearEdge = Math.abs(m.x - (-R)) <= step + 0.01 || Math.abs(m.x - (SIZE + R)) <= step + 0.01;
       if (m.role === 'stepover' && !nearEdge) continue; // a connector endpoint on a legacy sample it links to
@@ -224,14 +247,16 @@ describe('WO-1279 strategy: a finish cuts only where the cutter meets the part',
     for (const m of cuts) expect(m.z).toBeGreaterThanOrEqual(Z0 - 1e-9);
     const gapLo = SIZE + R;
     const gapHi = SIZE + NEST_GAP - R;
-    let left = 0, right = 0;
+    const left = new Set<number>(), right = new Set<number>();
     for (const m of cuts) {
       expect(m.x > gapLo + 1e-9 && m.x < gapHi - 1e-9, `cut at x=${m.x} in the gap`).toBe(false);
-      if (m.x < gapLo) left++;
-      else right++;
+      (m.x < gapLo ? left : right).add(m.y);
     }
-    expect(left).toBeGreaterThan(100);
-    expect(right).toBeGreaterThan(100);
+    // Each part is finished on every row over it (row count, not point count:
+    // WO-1 thins a flat row to its two ends).
+    const rows = SIZE / (ir.meta.params?.stepover as number) + 1;
+    expect(left.size).toBeGreaterThanOrEqual(rows);
+    expect(right.size).toBeGreaterThanOrEqual(rows);
     // Any feed move that spans the gap rides at or above the part tops, never the floor.
     for (const m of ir.moves) {
       if (m.role === 'cut') continue;
@@ -270,8 +295,8 @@ const PARAMS: Parallel3dParams = { stepover: 2, angleDeg: 0, tolerance: 0.05, us
 
 function extent(moves: readonly ToolpathMove[]) {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, cuts = 0;
-  for (const m of moves) {
-    if (m.role !== 'cut') continue;
+  // Spec T5/F3: the first endpoint of a one-way cut may carry the entry role.
+  for (const m of moves.flatMap((m, i) => m.role === 'cut' && i > 0 ? [moves[i - 1], m] : [])) {
     cuts++;
     minX = Math.min(minX, m.x); maxX = Math.max(maxX, m.x); minZ = Math.min(minZ, m.z);
   }

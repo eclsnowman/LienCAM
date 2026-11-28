@@ -137,8 +137,6 @@ function telemetry(running: boolean | null): MachineStatus['spindle'] {
   return { volts: null, amps: null, torque: null, power: null, upToSpeed: null, running, linkUp: null }
 }
 
-const cw = () => screen.getByTestId('control-spindle-cw')
-const ccw = () => screen.getByTestId('control-spindle-ccw')
 // WO-957 RE-PIN: there is no Off button any more (Operator removed it; CW/CCW are
 // two-state). The assertions that used it meant "nothing in the group claims
 // the spindle is on", so that is what they now say - and it is a STRONGER
@@ -171,7 +169,9 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('the spindle buttons follow the machine', () => {
+describe.each(['cw', 'ccw'] as const)('the spindle buttons follow the machine (%s)', direction => {
+  const primary = () => screen.getByTestId(`control-spindle-${direction}`)
+  const other = () => screen.getByTestId(`control-spindle-${direction === 'cw' ? 'ccw' : 'cw'}`)
   it('un-latches when the machine stops the spindle on its own', async () => {
     // Operator's exact case: the command went, then the bridge's watchdog stopped
     // the spindle, and the button stayed lit through it.
@@ -184,15 +184,15 @@ describe('the spindle buttons follow the machine', () => {
     // made the opening click mean the opposite of what the test intended.
     reported = telemetry(false)
     render(<SpindlePanel onOpenActions={() => {}} />)
-    fireEvent.click(cw())
+    fireEvent.click(primary())
     reported = telemetry(true) // the machine now says it is turning
     await nextPoll()
-    expect(isLatched(cw())).toBe(true)
+    expect(isLatched(primary())).toBe(true)
 
     reported = telemetry(false) // stopped by something that was not this UI
     await nextPoll()
 
-    expect(isLatched(cw())).toBe(false)
+    expect(isLatched(primary())).toBe(false)
     // WO-964: Operator restored the Off button, so "stopped" has a member to light
     // again. Exactly one lit, and it is Off.
     expect(isLatched(screen.getByTestId('control-spindle-off'))).toBe(true)
@@ -208,12 +208,12 @@ describe('the spindle buttons follow the machine', () => {
     reported = telemetry(false)
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(ccw())
+    fireEvent.click(other())
     reported = telemetry(true)
     await nextPoll()
 
-    expect(isLatched(ccw())).toBe(true)
-    expect(isLatched(cw())).toBe(false)
+    expect(isLatched(other())).toBe(true)
+    expect(isLatched(primary())).toBe(false)
   })
 
   it('latches nothing when it is turning and this UI did not start it', async () => {
@@ -224,8 +224,8 @@ describe('the spindle buttons follow the machine', () => {
 
     await nextPoll()
 
-    expect(isLatched(cw())).toBe(false)
-    expect(isLatched(ccw())).toBe(false)
+    expect(isLatched(primary())).toBe(false)
+    expect(isLatched(other())).toBe(false)
     // Running, and this UI did not start it: "Off" would be a lie and a
     // direction would be a guess, so NOTHING is lit even though Off exists.
     expect(nothingLatched()).toBe(true)
@@ -237,10 +237,10 @@ describe('the spindle buttons follow the machine', () => {
     reported = null
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
+    fireEvent.click(primary())
     await nextPoll()
 
-    expect(isLatched(cw())).toBe(true)
+    expect(isLatched(primary())).toBe(true)
   })
 
   it('does not latch a direction the machine never confirmed turning', async () => {
@@ -249,9 +249,9 @@ describe('the spindle buttons follow the machine', () => {
     reported = telemetry(false)
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
+    fireEvent.click(primary())
     await nextPoll()
 
-    expect(isLatched(cw())).toBe(false)
+    expect(isLatched(primary())).toBe(false)
   })
 })

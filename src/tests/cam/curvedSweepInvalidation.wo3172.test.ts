@@ -66,7 +66,7 @@ const PROFILE_SKETCH = 'sketch3d:S1'
 const arc = (id: string, [cx, cy]: number[], radius: number, startAngle: number, endAngle: number): SketchEntity =>
   ({ id, kind: 'arc', construction: false, center: { x: cx, y: cy }, radius, startAngle, endAngle }) as SketchEntity
 const sketchOf = (id: string, entities: SketchEntity[]): Sketch =>
-  ({ id, layerId: 'L1', constraints: [], dimensions: [], solveStatus: null, entities }) as unknown as Sketch
+  ({ id, layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', constraints: [], dimensions: [], solveStatus: null, entities }) as unknown as Sketch
 
 /** Quarter arc on XY from the origin heading +X; radius 20 unless edited. */
 const quarter = (radius: number): SketchEntity => arc('pa0', [0, radius], radius, -Math.PI / 2, 0)
@@ -156,7 +156,7 @@ function op(id: string, geometryId: string, extra: Record<string, unknown> = {})
       topHeight: 0, topHeightMode: 'absolute', bottomHeight: -5, bottomHeightMode: 'absolute',
     },
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
-    linking: { entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+    linking: { entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, },
     params: { geometryId, loopIds: [] },
     toolpathMoves: [{ type: 'rapid', x: 0, y: 0, z: 10, role: 'rapid' }],
     ...extra,

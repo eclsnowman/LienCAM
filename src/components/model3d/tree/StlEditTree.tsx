@@ -27,7 +27,7 @@ export function StlEditTree({ records, selectedId, onSelect, editEntryFor }: {
         cursor: 'pointer', background: selected ? 'var(--select-ui-bg)' : 'transparent',
         borderLeft: selected ? '2px solid var(--accent-blue)' : '2px solid transparent', borderBottom: '1px solid var(--border-subtle)' }}>
       <Settings2 size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} aria-hidden="true" />
-      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={describeMeshEdit(record)}>
+      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} data-tooltip={describeMeshEdit(record)}>
         {describeMeshEdit(record)}
       </span>
       {editable && <button type="button" className="wb-row-action" data-testid={`stl-edit-reopen-${record.id}`}

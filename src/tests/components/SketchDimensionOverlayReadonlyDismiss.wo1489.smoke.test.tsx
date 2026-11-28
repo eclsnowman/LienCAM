@@ -74,7 +74,7 @@ function openChamferReadout() {
   act(() => {
     useCamStore.setState({
       activeSketch: {
-        id: 's1', layerId: 'L1', entities: [pa, pb, chamferLine],
+        id: 's1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities: [pa, pb, chamferLine],
         constraints: [], dimensions: [drivingDim, chamferDim],
         solveStatus: { dof: 0, conflicting: [], redundant: [] },
       },

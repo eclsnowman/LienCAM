@@ -1,4 +1,5 @@
-import { ListChecks, X } from 'lucide-react'
+import { ListChecks, X } from './modalIcons'
+import { ModalHost } from '../kit/surfaces/modalHost'
 import { useCamStore } from '../../store'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { useText } from '../../i18n'
@@ -52,9 +53,9 @@ export function GuidedSetupModal({ onOpenChild, onLeave }: {
       summary: machineName ? t('machineSummary', { name: machineName }) : t('machineNone'), action: t('machineOpen') },
     { child: 'tool-library', title: t('toolsTitle'), summary: t('toolsSummary', { count: toolCount }), action: t('toolsOpen') },
   ]
-  return <div className="modal-backdrop" data-ui78-sanctioned="" inert={confirmPending || undefined}>
+  return <ModalHost><div className="modal-backdrop" data-ui78-sanctioned="" inert={confirmPending || undefined}>
     <div className="modal-container guided-setup" role="dialog" aria-modal="true" aria-labelledby="guided-setup-title"
-      style={{ width: 'min(36rem, calc(100vw - 2rem))' }} ref={focusRef}
+      style={{ width: 'max-content', maxWidth: 'calc(100vw - 2rem)' }} ref={focusRef}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); leave() } }}>
       <div className="modal-header">
         <ListChecks size={14} className="modal-header-icon" />
@@ -81,5 +82,5 @@ export function GuidedSetupModal({ onOpenChild, onLeave }: {
         <button className="modal-btn modal-btn-primary" onClick={leave}>{t('continue')}</button>
       </div>
     </div>
-  </div>
+  </div></ModalHost>
 }

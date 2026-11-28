@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 // WO-2714: integrate only the ten architect-accepted production candidates.
 // Original PNGs and sidecars stay immutable; publish at native size, WebP q88.
 import fs from 'node:fs'
@@ -35,14 +36,14 @@ const sourceFiles = {
 }
 
 for (const [name, topic, slot] of accepted) {
-  const candidate = `src/tests/evidence/WO-2714/candidates/${name}.png`
+  const candidate = `.test-scratch/src/tests/evidence/WO-2714/candidates/${name}.png`
   const sidecar = JSON.parse(fs.readFileSync(candidate.replace(/\.png$/, '.json'), 'utf8'))
   const file = `public/help/${topic}/${slot}.webp`
   assert.equal(sidecar.picture, name + '.png')
   assert.equal(sidecar.bytes, fs.statSync(candidate).size)
-  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.mkdirSync(runEvidencePath(path.dirname(file)), { recursive: true })
   const bytes = await sharp(candidate).webp({ quality: 88 }).toBuffer()
-  fs.writeFileSync(file, bytes)
+  fs.writeFileSync(runEvidencePath(file), bytes)
   const entry = {
     topic, slot, path: `public/help/${topic}/`, subject: sidecar.appState,
     surroundings: name === 'G03-routine-chooser' ? ['control-machine-panel'] : surroundings,
@@ -62,5 +63,5 @@ for (const [name, topic, slot] of accepted) {
     manifest.images[index] = entry
   }
 }
-fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
+fs.writeFileSync(runEvidencePath(manifestPath), JSON.stringify(manifest, null, 2) + '\n')
 console.log('Published 10 WO-2714 pictures; manifest total ' + manifest.images.length)

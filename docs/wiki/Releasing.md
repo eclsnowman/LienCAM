@@ -32,7 +32,7 @@ Some public files are generated from one source so they cannot drift:
 1. The version in `package.json` is set and `CHANGELOG.md` is updated.
 2. The build and the public tests pass: `npm run build` and `npm run test:public`.
 3. The export is made and scanned clean.
-4. A tag is pushed. Alpha releases are marked as pre-releases.
+4. A tag is pushed. Alpha and beta releases are marked as pre-releases.
 5. Installers for Windows, Linux and macOS are built with the `package:` scripts in `package.json`, checksums are written, and release notes are published on GitHub Releases, including the known limitations.
 6. The project site and the live demo are rebuilt from the tag, and the wiki is regenerated.
 

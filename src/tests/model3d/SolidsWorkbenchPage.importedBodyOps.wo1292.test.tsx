@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -21,8 +22,8 @@ import { WORKBENCH_BODY_OP_TYPES, type WorkbenchBodyOpType } from '../../compone
 import { createFakeSceneRuntime } from './fakeSceneRuntime'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 
-const FIXTURE = resolve(process.cwd(), 'src/tests/evidence/WO-1292/FailtoFillet.camproject')
-const OLDER_FIXTURE = resolve(process.cwd(), 'src/tests/evidence/WO-1292/fillets-cause-undefined.camproject')
+const FIXTURE = resolve(process.cwd(), 'src/tests/fixtures/WO-1292/FailtoFillet.camproject')
+const OLDER_FIXTURE = resolve(process.cwd(), 'src/tests/fixtures/WO-1292/fillets-cause-undefined.camproject')
 const MODEL_ITEM_ID = 'bbc394b0-772d-4211-a705-69fd44a02abc'
 const STEP_CACHE_KEY = '471ed7f8-9b1c-4e9b-8d02-df2d25bef110'
 const STEP_FIXTURE = resolve(process.cwd(), 'test_fixtures/brep/fix_freeform.step')
@@ -44,6 +45,7 @@ const BODY_INPUT_CLASSIFICATION = {
   form: 'creator',
   relief: 'existing',
   bodyTransform: 'existing',
+  featurePattern: 'existing',
 } as const satisfies Record<WorkbenchBodyOpType, 'creator' | 'existing'>
 
 function hooks(): SolidsWorkbenchHooks {
@@ -77,10 +79,10 @@ async function applySampleMachineFillet(runtime: ReturnType<typeof createFakeSce
 
 async function openSavedProject(): Promise<ReturnType<typeof createFakeSceneRuntime>> {
   const runtime = createFakeSceneRuntime()
-  const source = readFileSync(STEP_FIXTURE)
+  const source = readFileSync(fixturePath(STEP_FIXTURE))
   const sourceBytes = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer
   await cacheStep(STEP_CACHE_KEY, sourceBytes)
-  await useCamStore.getState().loadProjectFromFile(readFileSync(FIXTURE, 'utf8'))
+  await useCamStore.getState().loadProjectFromFile(readFileSync(fixturePath(FIXTURE), 'utf8'))
   render(
     <SolidsWorkbenchPage
       modelItemId={MODEL_ITEM_ID}
@@ -169,7 +171,7 @@ describe('WO-1292 saved imported-body operations', () => {
   it('also applies the same fillet immediately after a fresh import', async () => {
     useCamStore.getState().newProject()
     const runtime = createFakeSceneRuntime()
-    const source = readFileSync(STEP_FIXTURE)
+    const source = readFileSync(fixturePath(STEP_FIXTURE))
     const sourceBytes = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer
     const { container } = render(
       <SolidsWorkbenchPage createClient={createLocalGeomService} createSceneRuntime={() => runtime} />,
@@ -195,7 +197,7 @@ describe('WO-1292 saved imported-body operations', () => {
 
   it('boolean applies through its dialog after the operator imports a second body', async () => {
     await openSavedProject()
-    const source = readFileSync(STEP_FIXTURE)
+    const source = readFileSync(fixturePath(STEP_FIXTURE))
     const sourceBytes = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer
     const input = screen.getByTestId('workbench-import-step-input') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File([sourceBytes], 'second.step')] } })
@@ -289,7 +291,7 @@ describe('WO-1292 saved imported-body operations', () => {
   }, 120_000)
 
   it('classifies the older fillet project from its loaded runtime, not its filename', async () => {
-    await useCamStore.getState().loadProjectFromFile(readFileSync(OLDER_FIXTURE, 'utf8'))
+    await useCamStore.getState().loadProjectFromFile(readFileSync(fixturePath(OLDER_FIXTURE), 'utf8'))
     render(<SolidsWorkbenchPage modelItemId="legacy" createClient={createLocalGeomService} createSceneRuntime={createFakeSceneRuntime} />)
     await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 20_000 })
     const runtime = hooks().dag.featureOrder().map((id) => ({ id, kind: hooks().dag.getNode(id)?.kind }))
@@ -302,9 +304,10 @@ describe('WO-1292 saved imported-body operations', () => {
   it('classifies every body operation and behaviorally covers every existing-body operation', () => {
     expect(Object.keys(BODY_INPUT_CLASSIFICATION).sort()).toEqual([...WORKBENCH_BODY_OP_TYPES].sort())
     const existingOps = WORKBENCH_BODY_OP_TYPES.filter((opType) => BODY_INPUT_CLASSIFICATION[opType] === 'existing')
-    expect(existingOps).toEqual(['boolean', 'fillet', 'defeature', 'chamfer', 'shell', 'draft', 'hole', 'pushPull', 'resizeHole', 'relief', 'bodyTransform'])
+    expect(existingOps).toEqual(['boolean', 'fillet', 'defeature', 'chamfer', 'shell', 'draft', 'hole', 'pushPull', 'resizeHole', 'relief', 'bodyTransform', 'featurePattern'])
     // WO-2171: relief on an imported body (Relief on the rail, a face click, Apply) is driven in src/tests/relief/reliefMode.test.tsx
     // WO-3244: Mirror of an imported STEP body, saved and replayed, is driven in src/tests/cam/bodyTransformReplay.test.ts
-    expect([...LIVENESS_GATE_OPS].sort()).toEqual(existingOps.filter((opType) => !['boolean', 'resizeHole', 'relief', 'bodyTransform'].includes(opType)).sort())
+    // WO-3247: a Feature Pattern on an imported STEP plate, saved and replayed, is driven in src/tests/cam/featurePatternReferences.test.ts
+    expect([...LIVENESS_GATE_OPS].sort()).toEqual(existingOps.filter((opType) => !['boolean', 'resizeHole', 'relief', 'bodyTransform', 'featurePattern'].includes(opType)).sort())
   })
 })

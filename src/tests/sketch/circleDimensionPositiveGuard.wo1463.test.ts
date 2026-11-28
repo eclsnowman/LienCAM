@@ -101,7 +101,7 @@ function arc(id: string, radius: number): SketchEntity {
   }
 }
 function makeSketch(entities: SketchEntity[], dimensions: SketchDimension[] = []): Sketch {
-  return { id: 'sk', layerId: 'layer', entities, constraints: [], dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints: [], dimensions, solveStatus: null }
 }
 function radiusOf(id: string): number {
   const e = useCamStore.getState().activeSketch!.entities.find((x) => x.id === id)

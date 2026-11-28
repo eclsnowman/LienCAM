@@ -40,17 +40,17 @@ export interface AccentLightDescriptor {
 export const WORKBENCH_HEMISPHERE = {
   sky: 0xffffff,
   ground: 0x5b6572,
-  intensity: 0.22,
+  intensity: 0.30,
 } as const
 
 export const WORKBENCH_KEY_COLOR = 0xfff8f0
-export const WORKBENCH_FILL_COLOR = 0xb0d4ff
+export const WORKBENCH_FILL_COLOR = 0xe8f0ff
 export const WORKBENCH_RIM_COLOR = 0xffffff
 
 export const WORKBENCH_ACCENT_LIGHTS: readonly AccentLightDescriptor[] = [
-  { role: 'key', position: [600, -300, 800], intensity: 0.60 },
-  { role: 'fill', position: [-400, 400, 200], intensity: 0.30 },
-  { role: 'rim', position: [0, 0, -600], intensity: 0.22 },
+  { role: 'key', position: [350, -450, 1200], intensity: 1.8 },
+  { role: 'fill', position: [-600, 200, 500], intensity: 0.4 },
+  { role: 'rim', position: [0, 0, -600], intensity: 0.10 },
 ] as const
 
 // ---------------------------------------------------------------------------
@@ -60,9 +60,8 @@ export const WORKBENCH_ACCENT_LIGHTS: readonly AccentLightDescriptor[] = [
 // its baked light directions and the SAME intensities folded into its colour
 // uniforms (preflight AMENDMENT 1) -- one rig, one set of numbers.
 //
-// GEO-23 L3: retuned DOWN from (ambient 0.4, key 1.4, fill 0.5, rim 0.3) for the
-// same reason as the workbench rig -- the IBL base + headlight now carry the
-// scene, these shape form.
+// P2-UI-LIGHTING: the overhead key establishes top/wall contrast; the
+// environment and hemisphere keep walls and cavities readable.
 // ---------------------------------------------------------------------------
 
 export const CAM_AMBIENT = { token: '--vp-light-ambient', intensity: 0.22 } as const
@@ -72,11 +71,9 @@ export interface CamAccentLightDescriptor extends AccentLightDescriptor {
   readonly token: string
 }
 
-export const CAM_ACCENT_LIGHTS: readonly CamAccentLightDescriptor[] = [
-  { role: 'key', token: '--vp-light-key', position: [600, -300, 800], intensity: 0.60 },
-  { role: 'fill', token: '--vp-light-fill', position: [-400, 400, 200], intensity: 0.30 },
-  { role: 'rim', token: '--vp-light-rim', position: [0, 0, -600], intensity: 0.22 },
-] as const
+export const CAM_ACCENT_LIGHTS: readonly CamAccentLightDescriptor[] = WORKBENCH_ACCENT_LIGHTS.map(desc => ({
+  ...desc, token: `--vp-light-${desc.role}`,
+}))
 
 /** Flat white ambient the VOXEL stock-sim raymarch shader adds to stand in for
  *  the IBL base the MeshStandard bodies now receive (preflight AMENDMENT 1). The
@@ -89,11 +86,8 @@ export const CAM_ACCENT_LIGHTS: readonly CamAccentLightDescriptor[] = [
 export const CAM_SIM_IBL_AMBIENT = 0.35
 
 // ---------------------------------------------------------------------------
-// Camera-following HEADLIGHT (GEO-23 L2), shared tuning for both viewports.
-// A directional light that tracks the camera every render so the surface being
-// looked at always receives direct light -- Operator's "rotating should expose light
-// to the bottom" made literal. Intensity is a COMPLEMENT to the IBL base, tuned
-// (via the G1 render matrix) not to flatten form.
+// Legacy headlight descriptors, retained for render probes. The live CAM and
+// Model hosts install only the fixed world-space rig above.
 // ---------------------------------------------------------------------------
 
 export const HEADLIGHT = {
@@ -114,7 +108,11 @@ export const WORKBENCH_HEADLIGHT_INTENSITY = 0.14
 // MeshStandardMaterial). Tuned so nothing the user can orbit to reads black.
 // ---------------------------------------------------------------------------
 
-export const MODELED_BODY_STUDIO_ENV_INTENSITY = 0.40
+// Owner 2026-11-17, V1: broad side reflections with the approved dim top.
+// Keep scene decorations at main intensity; only the body shader lifts sides.
+export const MODELED_BODY_STUDIO_ENV_INTENSITY = 0.10
+export const MODELED_BODY_SIDE_ENV_INTENSITY = 0.32
+export const MODELED_BODY_TOP_ENV_INTENSITY = 0.1
 export const WORKBENCH_ENV_INTENSITY = MODELED_BODY_STUDIO_ENV_INTENSITY
 export const CAM_ENV_INTENSITY = MODELED_BODY_STUDIO_ENV_INTENSITY
 
@@ -167,12 +165,11 @@ export const AO_MIN = 0.12
  * lower bound rather than comparing a quantized sample to the double literal. */
 export const AO_MIN_F32 = Math.fround(AO_MIN)
 
-/** Fraction of DIRECT diffuse also dimmed by AO (indirect is fully AO-scaled).
- *  The camera-following headlight rakes light straight into whatever bore you look
- *  at, which fights the "holes read dark" cue; dimming most of the direct term in
- *  occluded interiors is what keeps a bore reading as a recess. 0 = AO touches
- *  only indirect. */
-export const AO_DIRECT_DIM = 0.8
+/** Cached geometric AO is an indirect-light cue, never a shadow on the key.
+ * Keep its maximum visible attenuation bounded, including old saved bakes with
+ * values near AO_MIN, and sparse planar faces whose corner AO interpolates. */
+export const AO_INDIRECT_FLOOR = 0.65
+export const AO_DIRECT_DIM = 0
 
 /** normalize(position) as a plain tuple -- the surface->light (Lambert L)
  *  direction for an accent whose light travels position -> origin. Pure, so both

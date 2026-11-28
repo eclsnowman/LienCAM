@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 //
 // WO-377: the Machine Library shows the SIGNED machine range beside each axis
@@ -142,7 +143,7 @@ describe('WO-377 Machine Library signed envelope preview', () => {
     const saved = updateMachineInLibrary.mock.calls[0][1] as MachineConfig
     expect(saved.homeConvention?.y).toEqual({ homesToward: 'max', machineZeroAt: 'max' })
     expect(saved.homeConvention?.x).toEqual({ homesToward: 'max', machineZeroAt: 'max' })
-    expect(saved.travel.y).toBe(724.5)
+    expect(machineTravel(saved).y).toBe(724.5)
   })
 
   it('says "no datum" when the machine declares no homing switches', () => {

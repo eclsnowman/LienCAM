@@ -68,7 +68,7 @@ const POCKET_MILL = tool({ id: 'pocket-mill', name: '6 mm end mill' })
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const HEIGHTS: HeightParams = {
@@ -79,7 +79,7 @@ const HEIGHTS: HeightParams = {
 function pocketParams(type: OperationType): Record<string, unknown> {
   if (type === 'adaptive_clearing_2d') {
     return {
-      geometryId: 'dxf-pocket', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.7,
+      geometryId: 'dxf-pocket', loopIds: [],
       stepDistance: 0.4, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
     }
   }

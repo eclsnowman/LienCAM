@@ -9,6 +9,8 @@ the depth/height scaling, zero plane clipping, invert depth direction, etc."
 
 Status: RECON AND PLAN ONLY. No product code was changed. Pictures: `src/tests/evidence/RELIEF-RECON/`.
 
+The photo-depth AI route was removed 2026-11-04 on the owner's ruling; brightness-to-height relief remains.
+
 ---
 
 ## 1. What would it take (the short answer)

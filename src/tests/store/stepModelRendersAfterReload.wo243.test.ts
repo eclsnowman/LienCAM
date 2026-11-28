@@ -56,13 +56,15 @@ let addBrepModelCalls: AddBrepModelCall[] = []
 
 vi.mock('../../lib/viewport/CNCViewport', () => {
   const METHODS = [
+    // Viewport.tsx hides the part selection outline while the Appearance panel is open (a5ddb372c8): called on mount.
+    'setSelectionHighlightHidden',
     'add2DGeometry', 'addModelBody', 'addSTL', 'applyNavPreset', 'clearCarvedStock',
     'clearPartLoopsOnFacePlane', 'clearScene', 'dispose', 'enterSketchView',
     'exitSketchView', 'markCameraUserPositioned', 'partPointToScreen', 'rebuildStock',
     'removeSTL', 'renderToolpath', 'restoreCameraState',
     'restoreSelectedPartAfterSceneRestore', 'resumeRender', 'saveCameraState',
     'setAxesVisible', 'setBrepPickMode', 'setCameraChangeHandler', 'setGridSpacing',
-    'setGridVisible', 'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible',
+    'setGridVisible', 'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible', 'setToolPartsVisible', 'setFixturesVisible',
     'setMoveSelectCallback', 'setPartProjectedLoops', 'setPartTransform',
     'setSectionView', 'setSeedOutlineVisible', 'setSelectedPart', 'setShadingMode',
     'setSetupSupportPlane', 'setSketchDocumentPort', 'setSketchEditingLayer', 'setSketchMenuPort',

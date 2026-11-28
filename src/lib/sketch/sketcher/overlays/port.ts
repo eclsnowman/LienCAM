@@ -35,6 +35,7 @@
 // doctrine SKC-6/SKC-11 established). A rAF callback cannot call a hook, so those loops read
 // `getSketch()` / `getDisplayUnits()` / `getTextEditId()` -- the same values, sampled rather than
 // subscribed.
+import type { ParamLookup } from '../../../../doc/params/evaluator'
 import type { Sketch, SketchConstraintKind, TextPathAlign, Vec2 } from '../../types'
 import type { Units } from '../../../ui/unitFormat'
 
@@ -86,6 +87,12 @@ export interface SketcherOverlaysPort {
   useSelectedIds(): string[]
   /** The open dimension value editor, or null. */
   useDimEditor(): SketchDimEditorState | null
+  /** B-04 slice 2: the part parameters a dimension may name ("w", "w*2"), or undefined where the
+   *  host has none (CAM). Optional: a host without it keeps names out, as before. */
+  paramLookup?(): ParamLookup | undefined
+  /** B-04 slice 2 (Make a parameter): add part parameter `name` = `source` as its own undo step.
+   *  Answers the refusal sentence, or null when it was added. Absent where the host has none. */
+  defineParameter?(name: string, source: string): string | null
   /** The text entity open for editing (placement or double-click), or null. */
   useTextEditId(): string | null
   /** SKC-BLOCKS Stage 4: the block currently open for edit-in-place, or null.
@@ -105,11 +112,11 @@ export interface SketcherOverlaysPort {
   getTextEditId(): string | null
   /** Null until the mount has a live surface (first render, or after unmount). */
   getSurface(): SketcherOverlaySurface | null
-  /** Active measurement connector only: sketch-LOCAL mm -> overlay-local pixels,
-   *  including the host's display pose. Omit when the surface already projects
-   *  local coordinates (workbench plane). Null means no live surface. This does
-   *  not change the existing final-label/editor projection contract. */
-  projectDimensionPreview?(point: Vec2): Vec2 | null
+  /** Dimension preview AND committed dimension labels (P2-33): sketch-LOCAL mm ->
+   *  overlay-local pixels, including the host's display pose; `z` is the label lift
+   *  passed through to worldToScreen. Omit when the surface already projects local
+   *  coordinates (workbench plane). Null means no live surface. */
+  projectDimensionPreview?(point: Vec2, z?: number): Vec2 | null
 
   // ---- Dimension commands --------------------------------------------------------------------
 
@@ -146,6 +153,12 @@ export interface SketcherOverlaysPort {
 
   applyConstraint(kind: SketchConstraintKind): void
   deleteSelection(): void
+  /** OPTIONAL: the host's own part of the context menu (11-02), the ONE host hook. `where` says
+   *  what was right-clicked: 'selection' (selectedIds is the selection) or 'empty' (empty space,
+   *  selectedIds is empty). The menu draws the host's plain rows and labelled submenus (each opening
+   *  to its entries, e.g. "Move to layer >") after its own items. The lib knows nothing of what they
+   *  do; a host without it sees the menu exactly as before. */
+  hostMenu?(where: 'selection' | 'empty', selectedIds: readonly string[]): SketchHostMenu
 
   // ---- Block commands (SKC-BLOCKS: the context menu shares these with panels) --------------
 
@@ -181,4 +194,41 @@ export interface SketcherOverlaysPort {
   finishBlockEdit?(): void
   /** Cancel edit-in-place, reverting to the pre-edit block. */
   cancelBlockEdit?(): void
+}
+
+/** The host's part of the sketch context menu (see SketcherOverlaysPort.hostMenu). */
+export interface SketchHostMenu {
+  readonly items?: readonly SketchHostItem[]
+  readonly submenus?: readonly SketchSelectionSubmenu[]
+}
+
+/** One host row of the sketch context menu (see SketcherOverlaysPort.hostMenu). */
+export interface SketchHostItem {
+  readonly id: string
+  readonly label: string
+  /** The row's hover line. */
+  readonly hint?: string
+  /** A checked row (an on/off setting). */
+  readonly checked?: boolean
+  run(): void
+}
+
+/** One host submenu of the sketch context menu (see SketcherOverlaysPort.hostMenu). */
+export interface SketchSelectionSubmenu {
+  readonly id: string
+  readonly label: string
+  readonly items: readonly { readonly id: string; readonly label: string; readonly color?: string; run(): void }[]
+}
+
+/** P2-35: the overlay surface as the HOST shows the sketch. In a Toolpath/Setup sketch the host's
+ *  projection carries the owning part's display pose (a part at x 70, rotationDeg 90 put every
+ *  overlay off its point); the Design workbench has no port projection and gets its surface as is.
+ *  Overlays place their elements through this, never through the raw surface. */
+export function posedSurface(port: SketcherOverlaysPort): SketcherOverlaySurface | null {
+  const vp = port.getSurface()
+  if (!vp || !port.projectDimensionPreview) return vp
+  return {
+    worldToScreen: (x, y, z = 0) => port.projectDimensionPreview?.({ x, y }, z) ?? vp.worldToScreen(x, y, z),
+    getLastSketchCursor: () => vp.getLastSketchCursor(),
+  }
 }

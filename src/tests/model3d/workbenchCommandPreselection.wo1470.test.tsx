@@ -46,7 +46,11 @@ describe('WO-1470 command dialogs honor the preselected tree sketch', () => {
 
     fireEvent.click(screen.getByTestId('workbench-loft'))
     await waitForLoadedModel3d(() => expect((screen.getByTestId('loft-section1-select') as HTMLSelectElement).value).toBe('SK3'))
-    expect((screen.getByTestId('loft-section2-select') as HTMLSelectElement).value).toBe('SK2')
+    // Owner 11-26: Loft no longer chooses an unrelated second section automatically.
+    expect((screen.getByTestId('loft-section2-select') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByTestId('dialog-shell-apply') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByTestId('loft-section2-select'), { target: { value: 'SK2' } })
+    expect((screen.getByTestId('dialog-shell-apply') as HTMLButtonElement).disabled).toBe(false)
   }, 30_000)
 
   it('a non-sketch tree selection falls back to the first sketch', async () => {

@@ -123,7 +123,7 @@ const passes: PassParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 2, rampLength: 5,
-  leadInRadius: 1.5, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 1.5, leadOutRadius: 1,
 }
 const tool = {
   id: 'tool-1', name: 'EM6', type: 'flat_end_mill', diameter: 6,
@@ -131,7 +131,7 @@ const tool = {
 } as Tool
 
 function makeContourOp(geometryId: string, loopIds: string[] = []): Operation {
-  const params = { geometryId, loopIds, side: 'outside', direction: 'climb' }
+  const params = { geometryId, loopIds, side: 'inner', direction: 'climb' }
   return {
     id: 'op-1', name: 'Model Op', type: 'contour_2d', enabled: true, status: 'ready',
     toolId: 'tool-1', geometrySelections: [],
@@ -148,7 +148,7 @@ function makeContourOp(geometryId: string, loopIds: string[] = []): Operation {
 function makeAdaptiveOp(geometryId: string, loopIds: string[] = []): Operation {
   const params = {
     geometryId, loopIds, boundarySource: 'geometry',
-    targetEngagement: 0.4, maxEngagement: 0.7, stepDistance: 0.4,
+    stepDistance: 0.4,
     thetaMax: Math.PI / 3, climb: true, rampAngle: 3,
     completionTolerance: 1, helixDiameter: 90, tolerance: 0.05,
     integralWallFollow: true, wallCleanupAsWeGo: false,
@@ -385,17 +385,12 @@ describe('CAM-BINDING Stage 4: compute uses the SELECTED Section-at-Z snapshot, 
 
     await useCamStore.getState().computeOperationToolpath('setup-1', 'op-1')
 
-    expect(workerRequests).toHaveLength(1)
-    const request = workerRequests[0]
-    expect(request.type).toBe('COMPUTE_ADAPTIVE_CLEARING')
-    if (request.type !== 'COMPUTE_ADAPTIVE_CLEARING') {
-      throw new Error(`Expected adaptive request, got ${request.type}`)
-    }
-    const inputPoints = request.payload.loops.flatMap((loop) => loop.points)
-    const inputBox = bbox2d(inputPoints)
-    expect(inputBox.w).toBeCloseTo(20, 0)
-    expect(inputBox.h).toBeCloseTo(15, 0)
-    expect(currentOp().status, `errorMessage: ${currentOp().errorMessage}`).toBe('ready')
+    // Shop QA 11-27 (finding 2): this used to dispatch the 20 x 15 section as the region to
+    // clear. That section is the top step's SOLID outline at Z 8, so clearing it cut the step
+    // away. A section with no opening is now refused before any cut.
+    expect(workerRequests).toHaveLength(0)
+    expect(currentOp().status).toBe('error')
+    expect(currentOp().errorMessage).toMatch(/no pocket in it to clear/)
   })
 
   it('WO-2713 audit: an adaptive with NO loops picked after a real placement move dispatches the body at its NEW position, never the old section', async () => {

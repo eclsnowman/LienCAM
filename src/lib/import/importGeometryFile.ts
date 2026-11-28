@@ -12,20 +12,33 @@
 import type { ImportedGeometry } from '../../types'
 import { importSVG } from './svgImporter'
 import { importDXF } from './dxfImporter'
+import { assertDxfSizeWithinLimit } from './dxfLimits'
 import { importIGES } from './igesImporter'
 import { objToBinaryStl } from './objImporter'
+import { stlUnreadableReason } from './stlReadable'
 import type { DxfImport2DResult, DxfImportReport } from './dxfImporter'
 import type { JoinReport } from '../geometry/path2d'
 import { assignStableLoopIds } from '../geometry/loopId'
 import { cacheSTL } from '../stlCache'
 import { cache2DGeometry } from '../geometry2dCache'
 import { originalFileFromBytes } from './originalFile'
+import { readStepExporterUp, type StepExporterUp } from './stepAttributes'
+import { decideStandUp, flatAreaBuckets, standUpPose, type StandUpDecision } from './standUpOffer'
+import { isModelOriginGeometry } from '../cam/modelOrigin'
 // WO UI-11B IMPORT lane: this module has no store deps injected (only the two
 // narrow ones below), and BOTH call sites (DesignTree, NestModal) already sit
 // behind the store, so importing it directly here (no store->this cycle
 // exists — verified) is the minimal way to land import success/failure +
 // cache-path warning events at every caller without widening ImportGeometryDeps.
 import { useCamStore } from '../../store'
+// WO-3360: the stand-up console lines live in the operator-message catalog;
+// operatorText is the same reader lib/machine and lib/post use, with this
+// catalog's English as the fallback before the i18n boot has run.
+import { operatorText } from '../../i18n/locales/en/console-and-operator-messages'
+import { textFor } from '../../i18n'
+
+const igesText = textFor('iges-import.wo3400')
+const hostileText = textFor('hostile-input.p11-1')
 
 /** Store actions the import path needs (subset of the Zustand store). */
 export interface ImportGeometryDeps {
@@ -40,7 +53,11 @@ export interface ImportGeometryOptions {
   keepOrigin?: boolean
 }
 
+type Vec3 = { x: number; y: number; z: number }
+
 type VpAdd = {
+  collectWorldPositions?: (id: string) => Float32Array | null
+  setPartTransform?: (id: string, position: Vec3, rotation: Vec3) => void
   addSTL?: (
     b: ArrayBuffer, id: string, n: string,
   ) => Promise<
@@ -65,7 +82,10 @@ export function formatDxfImportReport(report: DxfImportReport): string {
   const parts: string[] = []
   if (report.gapsClosed > 0) {
     const largest = Number(report.largestGapMM.toFixed(3))
-    parts.push(`${report.gapsClosed} gap${report.gapsClosed === 1 ? '' : 's'} closed (largest ${largest}mm)`)
+    // A-30: a largest gap that rounds to 0 read as '(largest 0mm)'. Say what it was.
+    parts.push(largest === 0
+      ? `${report.gapsClosed} tiny gap${report.gapsClosed === 1 ? '' : 's'} closed (all under 0.001 mm)`
+      : `${report.gapsClosed} gap${report.gapsClosed === 1 ? '' : 's'} closed (largest ${largest}mm)`)
   }
   if (report.openChains > 0) {
     parts.push(`${report.openChains} chain${report.openChains === 1 ? '' : 's'} left open`)
@@ -91,7 +111,10 @@ export function formatSvgImportReport(report: JoinReport | undefined): string {
   const parts: string[] = []
   if (report.gapsClosed > 0) {
     const largest = Number(report.largestGapMM.toFixed(3))
-    parts.push(`${report.gapsClosed} gap${report.gapsClosed === 1 ? '' : 's'} closed (largest ${largest}mm)`)
+    // A-30: a largest gap that rounds to 0 read as '(largest 0mm)'. Say what it was.
+    parts.push(largest === 0
+      ? `${report.gapsClosed} tiny gap${report.gapsClosed === 1 ? '' : 's'} closed (all under 0.001 mm)`
+      : `${report.gapsClosed} gap${report.gapsClosed === 1 ? '' : 's'} closed (largest ${largest}mm)`)
   }
   const tJunctions = report.tJunctionsSplit ?? 0
   if (tJunctions > 0) {
@@ -120,10 +143,34 @@ export async function importGeometryFile(
 ): Promise<void> {
   const ext = file.name.split('.').pop()?.toLowerCase()
 
+  // P11-6 (WO-3513): LienCAM cannot read .dwg files. Refuse with a plain
+  // message and import nothing, instead of falling through to curves_2d.
+  if (ext === 'dwg') {
+    useCamStore.getState().addConsoleEvent({
+      severity: 'error', source: 'import',
+      message: operatorText('dwgUnsupported', { name: file.name }),
+    })
+    return
+  }
+
   // STEP -> model worker pipeline (ADR 0018). Its own error surfacing
   // (setBrepImportError) is a separate, already-wired path — untouched here.
   if (ext === 'step' || ext === 'stp') {
+    // WO-3348: the header says which way up the exporting program draws. Read
+    // before the import (readStep transfers its own copy of the bytes).
+    const exporter = readStepExporterUp(await file.arrayBuffer())
+    const existingIds = new Set(useCamStore.getState().project.geometry.map(geo => geo.id))
     await deps.importBrepGeometry(file)
+    const added = useCamStore.getState().project.geometry
+      .filter(geo => !existingIds.has(geo.id) && geo.filename === file.name)
+    // A-29: a good STEP import says so, like every other format (a failure keeps its own path).
+    if (added.length > 0) {
+      useCamStore.getState().addConsoleEvent({
+        severity: 'success', source: 'import',
+        message: igesText(added.length === 1 ? 'stepImportedOne' : 'stepImportedMany', { name: file.name.replace(/\.[^.]+$/, ''), count: added.length }),
+      })
+    }
+    for (const geo of added) offerStandUp(geo.id, exporter)
     return
   }
 
@@ -145,11 +192,23 @@ export async function importGeometryFile(
     try {
       result = await importIGES(sourceBytes, importId)
     } catch (err) {
+      // WO-3400 (A-09): a damaged file is reported in one sentence and the
+      // import is over - nothing is rethrown, because both pickers (DesignTree,
+      // NestModal) await this without a catch and a rejection there is an
+      // unhandled page error. Matched by name, not instanceof: the importer
+      // module is replaced wholesale in the dispatch tests.
+      if (err instanceof Error && err.name === 'IgesUnreadableError') {
+        useCamStore.getState().addConsoleEvent({
+          severity: 'error', source: 'import',
+          message: igesText('importFailed', { name: file.name, reason: err.message }),
+        })
+        return
+      }
       useCamStore.getState().addConsoleEvent({
         severity: 'error', source: 'import',
-        message: `Import failed for "${file.name}": ${err instanceof Error ? err.message : String(err)}`,
+        message: operatorText('importUnreadable', { name: file.name, reason: err instanceof Error ? err.message : String(err) }),
       })
-      throw err
+      throw markReported(err)
     }
     // The File keeps its own name (the operator's file is what it is); only its
     // BYTES are the kernel's STEP re-emission, which is what readStep consumes.
@@ -179,6 +238,7 @@ export async function importGeometryFile(
   // below. Behavior is unchanged for every existing caller — this only adds
   // console events around the same steps that ran before.
   try {
+    if (ext === 'dxf') assertDxfSizeWithinLimit(file.size)
     const text = ext === 'stl'
       ? await file.arrayBuffer()
       : await file.text()
@@ -208,6 +268,10 @@ export async function importGeometryFile(
     }
 
     if (ext === 'stl' && text instanceof ArrayBuffer && vp?.addSTL) {
+      // P11-1: the viewport's STL reader never refuses (an empty or cut-short
+      // file throws a raw DataView error, NaN corners import as a NaN part).
+      const unreadable = stlUnreadableReason(text)
+      if (unreadable) throw new Error(unreadable)
       const bb = await vp.addSTL(text, geo.id, geo.name)
       if (bb) {
         geo.boundingBox = {
@@ -265,6 +329,15 @@ export async function importGeometryFile(
       // WO-1904: the DXF drawing-origin choice (absent on every SVG import and
       // on the unset default) reaches the importer here.
       const result = ext === 'svg' ? importSVG(text) : importDXF(text, { keepOrigin: options.keepOrigin })
+      // P11-1: an empty, garbage or cut-short drawing read as no loops and was
+      // added as an empty part with a success line. Say why instead (the
+      // sketch import already refuses the same file).
+      if (result.loops.length === 0) {
+        const skipped = ext === 'dxf' ? (result as DxfImport2DResult).report.skipped : []
+        throw new Error(skipped.length > 0
+          ? hostileText('drawingEmptySkipped', { skipped: skipped.map(item => `${item.type} x${item.count}`).join(', ') })
+          : hostileText('drawingEmpty'))
+      }
       geo.loops = assignStableLoopIds(result.loops, geo.id)
       geo.layers2d = result.layers
       geo.boundingBox = result.boundingBox
@@ -307,6 +380,9 @@ export async function importGeometryFile(
       message: `Imported "${geo.name}" (${(ext ?? '').toUpperCase()}${unitNote})`,
       entityRef: { kind: 'geometry', id: geo.id },
     })
+    // WO-3348: a mesh carries no exporter header - the shape test alone, so at
+    // most a note (never the button).
+    if (geo.type === 'mesh') offerStandUp(geo.id, { up: 'unknown' })
 
     // IMPORT-STOCK-PROMPT: ask which stock this new part joins. A no-op (returns
     // immediately, no modal) when the ONLY stock is the lone catch-all auto
@@ -323,6 +399,98 @@ export async function importGeometryFile(
       severity: 'error', source: 'import',
       message: `Import failed for "${file.name}": ${err instanceof Error ? err.message : String(err)}`,
     })
-    throw err
+    throw markReported(err)
   }
+}
+
+/** Review A-09: import errors this module has already put in the console, so a caller that only
+ *  needs the import to stop (a file picker) does not say it a second time, rawer. */
+const reported = new WeakSet<object>()
+function markReported(err: unknown): unknown {
+  if (typeof err === 'object' && err !== null) reported.add(err)
+  return err
+}
+/** Whether the import already told the operator about `err` in the console. */
+export function importErrorReported(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && reported.has(err)
+}
+
+/** WO-3348: an offer made at import, keyed by geometry id, with the pose the
+ *  part was imported in. In memory only: a reopened project never re-offers. */
+interface PendingStandUp {
+  decision: Extract<StandUpDecision, { kind: 'offer' }>
+  position: Vec3
+  rotation: Vec3
+}
+const pendingStandUps = new Map<string, PendingStandUp>()
+
+/** The open stand-up offer for a part (message + button label), if any. */
+export function standUpOfferFor(geoId: string): Extract<StandUpDecision, { kind: 'offer' }> | undefined {
+  return pendingStandUps.get(geoId)?.decision
+}
+
+/**
+ * WO-3348: look at a just-imported part and, when it seems to lie on its side,
+ * SAY so on the import console line - a note, or an offer when the STEP header
+ * and the shape agree. Never turns the part, never blocks, never asks.
+ */
+export function offerStandUp(geoId: string, exporter: StepExporterUp): StandUpDecision {
+  const geo = useCamStore.getState().project.geometry.find(g => g.id === geoId)
+  // A Model Item body moves through its placement, not this row - nothing to offer.
+  if (!geo || isModelOriginGeometry(geo)) return { kind: 'none' }
+  const vp = (window as unknown as Record<string, unknown>).__cncViewport as VpAdd | undefined
+  const positions = vp?.collectWorldPositions?.(geoId) ?? null
+  const decision = decideStandUp(geo.name, exporter, positions ? flatAreaBuckets(positions) : null)
+  if (decision.kind === 'none') return decision
+  if (decision.kind === 'offer') {
+    pendingStandUps.set(geoId, { decision, position: { ...geo.position }, rotation: { ...geo.rotation } })
+  }
+  useCamStore.getState().addConsoleEvent({
+    severity: 'info', source: 'import',
+    message: decision.message,
+    entityRef: { kind: 'geometry', id: geoId },
+    // The offer's button rides on its own line (BottomConsole renders it while
+    // the offer is open); a note carries none.
+    ...(decision.kind === 'offer'
+      ? { action: { kind: 'stand-up' as const, label: decision.buttonLabel, geometryId: geoId } }
+      : {}),
+  })
+  return decision
+}
+
+/**
+ * WO-3348: the offer's button. Turns the part up (rotate about X, rest on Z 0)
+ * through updateGeometryTransform - the same one-undo-step write a manual
+ * rotate commits, so work zero and stock follow exactly as they do for it.
+ * Returns false (and says why) when there is no open offer or the part has
+ * been moved since import, because then the offer's premise no longer holds.
+ */
+export function applyStandUp(geoId: string): boolean {
+  const pending = pendingStandUps.get(geoId)
+  if (!pending) return false
+  pendingStandUps.delete(geoId)
+  const store = useCamStore.getState()
+  const geo = store.project.geometry.find(g => g.id === geoId)
+  const same = (a: Vec3, b: Vec3) => a.x === b.x && a.y === b.y && a.z === b.z
+  const vp = (window as unknown as Record<string, unknown>).__cncViewport as VpAdd | undefined
+  const positions = vp?.collectWorldPositions?.(geoId) ?? null
+  if (!geo || !positions || !same(geo.position, pending.position) || !same(geo.rotation, pending.rotation)) {
+    store.addConsoleEvent({
+      severity: 'info', source: 'import',
+      message: geo
+        ? operatorText('standUpMovedAfterImport', { name: geo.name })
+        : operatorText('standUpPartGone'),
+      ...(geo ? { entityRef: { kind: 'geometry' as const, id: geoId } } : {}),
+    })
+    return false
+  }
+  const pose = standUpPose(positions, geo.position, geo.rotation, pending.decision.rotateXDeg)
+  store.updateGeometryTransform(geoId, pose.position, pose.rotation)
+  vp?.setPartTransform?.(geoId, pose.position, pose.rotation)
+  store.addConsoleEvent({
+    severity: 'success', source: 'import',
+    message: operatorText('standUpDone', { name: geo.name }),
+    entityRef: { kind: 'geometry', id: geoId },
+  })
+  return true
 }

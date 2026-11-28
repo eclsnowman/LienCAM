@@ -1,72 +1,57 @@
-import { textFor, useText } from '../../i18n'
-const words = textFor('setup-stock-tools-machine-post')
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import {
-  X,
-  Download,
-  FileCode2,
-  Maximize2,
-  RefreshCw,
-  ChevronRight,
-  ChevronDown,
-  FilePen,
-  Send,
-} from 'lucide-react'
-import { useCamStore } from '../../store'
-import { operationGenerationIsCurrent } from '../../lib/cam/generationFingerprint'
+import { useEffect,useMemo,useRef,useState } from 'react'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
-import {
-  postProject,
-  postSupportsProgramContextEnvelope,
-  BUILT_IN_DIALECTS,
-  downloadFilenameForConfig,
-  extForConfig,
-  parseUserPostConfig,
-  importPostFile,
-  registerUserPostController,
-  serializeUserPostConfig,
-  syncUserPostControllers,
-  unregisterUserPostController,
-  userPostDefinitionFilename,
-  withUserPostWordTable,
-  postToolNumbersOf,
-  withPostToolNumber,
-  isPostToolNumber,
-} from '../../lib/post'
-import type {
-  PostConfig,
-  PostResult,
-  PostProjectResult,
-  PostDiagnostic,
-  ProgramEndMode,
-  UserPostConfig,
-} from '../../lib/post'
-import {
-  resolveSetupWorkOffset,
-  findResolvedWorkOffsetConflicts,
-  type ResolvedSetupWorkOffset,
-} from '../../lib/post/workOffsets'
-import { buildSetupSheetData, renderSetupSheetText, setupSheetFilenameFor } from '../../lib/post/setupSheet'
-import { buildSetupSheetPdf, setupSheetPdfFilenameFor } from '../../lib/post/setupSheetPdf'
+import { textFor,useText } from '../../i18n'
+import { operationGenerationIsCurrent } from '../../lib/cam/generationFingerprint'
 import { resolveDeclaredController } from '../../lib/machine/machineChoice'
-import { DIM_DECIMALS, FEED_DECIMALS, unitLabel } from '../../lib/ui/unitFormat'
-import { DisclosureSection } from '../ui/DisclosureSection'
-import { ThemedListbox, type ThemedListboxItems } from '../ui/ThemedListbox'
-import { useSelectAllOnClick } from '../ui/selectAllOnClick'
-import type { Project, Setup, Tool, Units } from '../../types'
+import type {
+PostConfig,
+PostDiagnostic,
+PostProjectResult,
+PostResult,
+UserPostConfig
+} from '../../lib/post'
 import {
-  readRegisteredLocalData,
-  writeRegisteredLocalData,
+BUILT_IN_DIALECTS,
+downloadFilenameForConfig,
+extForConfig,
+importPostFile,
+parseUserPostConfig,
+postProject,
+postSupportsProgramContextEnvelope,
+postToolNumbersOf,
+registerUserPostController,
+serializeUserPostConfig,
+syncUserPostControllers,
+unregisterUserPostController,
+userPostDefinitionFilename,
+withPostToolNumber,
+withUserPostWordTable
+} from '../../lib/post'
+import { operatorDownloadFilename } from '../../lib/post/downloadExtension'
+import { buildSetupSheetData,renderSetupSheetText,setupSheetFilenameFor } from '../../lib/post/setupSheet'
+import { buildSetupSheetPdf,setupSheetPdfFilenameFor } from '../../lib/post/setupSheetPdf'
+import {
+findResolvedWorkOffsetConflicts,
+resolveSetupWorkOffset,
+type ResolvedSetupWorkOffset,
+} from '../../lib/post/workOffsets'
+import { activeBedOf } from '../../lib/project/bedMachines'
+import { saveFile } from '../../lib/saveFile'
+import { DIM_DECIMALS,FEED_DECIMALS } from '../../lib/ui/unitFormat'
+import { DEFAULT_POST_ACCESSORIES, usePostAccessoryChoices, savePostAccessoryChoice } from '../../store/postAccessoryPreferences'
+import { useCamStore } from '../../store'
+import {
+readRegisteredLocalData,
+writeRegisteredLocalData,
 } from '../../store/persistedKeys'
 import { stockWorldBounds } from '../../store/stockAssignment'
-import { HelpLink } from '../ui/HelpLink'
-import { ResizableSplit, SPLIT_BAR_PX } from '../common/ResizableSplit'
-import { PanelCollapseToggle, usePanelCollapsed } from '../common/CollapsiblePanel'
-import { saveFile } from '../../lib/saveFile'
-import { operatorDownloadFilename } from '../../lib/post/downloadExtension'
-import { GcodeEditor } from '../gcode/GcodeEditor'
-import { readerMarks, withLineEndingsOf, withoutContextStamp, type GcodeLineMark } from '../gcode/gcodeEditing'
-import { describeEdit, sendProgramToControl } from '../gcode/editedProgram'
+import type { Project,Setup,Tool,Units } from '../../types'
+import { usePanelCollapsed } from '../common/CollapsiblePanel'
+import { describeEdit,sendProgramToControl } from '../gcode/editedProgram'
+import { withLineEndingsOf,withoutContextStamp } from '../gcode/gcodeEditing'
+import { type ThemedListboxItems } from '../ui/ThemedListbox'
+import { useSelectAllOnClick } from '../ui/selectAllOnClick'
+const words = textFor('setup-stock-tools-machine-post')
 
 // ============================================================
 // Post Process dialog (C-P1d) — Screen 1 of the mockup.
@@ -126,19 +111,7 @@ function loadUserPosts(): UserPostConfig[] {
 function saveUserPosts(posts: UserPostConfig[]): void {
   writeRegisteredLocalData('userPosts', JSON.stringify(posts))
 }
-
-// WO-2433: the old fixed split was two 720px columns.
-const POST_PREVIEW_DEFAULT_PX = 720
 const POST_PREVIEW_PANEL_KEY = 'post-process.preview'
-
-// The pane limits are px, but the form inside them grows with the UI scale
-// (rem sizing), so the limits grow with it. App.tsx publishes the resolved
-// scale as --ui-scale on the root.
-function readUiScale(): number {
-  if (typeof document === 'undefined') return 1
-  const raw = Number.parseFloat(document.documentElement.style.getPropertyValue('--ui-scale'))
-  return Number.isFinite(raw) && raw > 0 ? raw : 1
-}
 
 type TabId ='properties' | 'preview' | 'about'
 type PostActionNotice = { kind: 'success' | 'error'; message: string }
@@ -160,9 +133,30 @@ function separateEditKey(file: { filename: string; setupId?: string }): string {
   return file.setupId ? `setup:${file.setupId}` : `file:${file.filename.replace(/\.[^./\\]+$/, '')}`
 }
 
-export function PostProcessModal() {
+/** What the New UI Post card and ribbon can ask the open Post view to do (WO-3296). */
+export interface PostActions {
+  exportGcode(): void
+  sendToControl(): void
+  setupSheet(): void
+  importPost(): void
+  sharePost(): void
+  savePostAs(): void
+}
+
+/** The New UI lays this component out as a Properties card instead of a window (the G-code is a
+ *  folded section of the card, the view stays the 3D toolpath): `card` is the element it renders
+ *  into, `bindActions` hands the ribbon its Export group. Omitted, the component is the window it has always been. */
+export interface PostEmbed {
+  readonly card: HTMLElement | null
+  bindActions(actions: PostActions | null): void
+}
+
+/** WO-3391 (W3-4): the Post view's state and actions, shared by this window and the New UI Post card.
+ *  Null while the Post view is closed. A pure move: the window renders the same parts from the same values. */
+export function usePostSession(embed?: PostEmbed) {
   const words = useText('setup-stock-tools-machine-post')
   const ed = useText('gcode-editor')
+  const uiWords = useText('ui2-toolpath-post.wo3296')
   const activeModal = useCamStore((s) => s.activeModal)
   const isOpen = activeModal === 'post-process'
   const dialogFocusRef = useDialogFocus<HTMLDivElement>()
@@ -193,7 +187,13 @@ export function PostProcessModal() {
   const modelRefCheckInFlight = useCamStore((s) => s.modelRefCheckInFlight)
   const computeAllToolpaths = useCamStore((s) => s.computeAllToolpaths)
   const stageOperationsForEmission = useCamStore((s) => s.stageOperationsForEmission)
-  const addConsoleEvent = useCamStore((s) => s.addConsoleEvent)
+  const emitConsoleEvent = useCamStore((s) => s.addConsoleEvent)
+  const noticeBedId = useCamStore(s => activeBedOf(s.project).id)
+  const noticeProjectId = useCamStore(s => s.project.id)
+  const noticeScope = `${noticeProjectId}/${noticeBedId}`
+  const addConsoleEvent = useMemo(() => (event: Parameters<typeof emitConsoleEvent>[0]) =>
+    emitConsoleEvent({ ...event, bedId: noticeBedId, projectId: noticeProjectId }),
+  [emitConsoleEvent, noticeBedId, noticeProjectId])
   // WO-1653: guards handleExport against re-entrancy while it stages a
   // recompute. Declared here (ahead of the `if (!isOpen) return null` below)
   // so this hook always runs, open or closed.
@@ -247,11 +247,17 @@ export function PostProcessModal() {
   //   checkedOps:    setupId -> Set<opId> of KEPT enabled ops within that setup
   // Opening starts on the setup the operator is working in; the master is
   // checked only if that already includes every enabled operation.
-  const [outputMode, setOutputMode] = useState<'combined' | 'separate'>('combined')
+  // W5 (workflow plan decision 4): in the New UI each setup posts as its own program (one
+  // clamping, one work origin, one file); one combined file stays a choice in the Output row.
+  const [outputMode, setOutputMode] = useState<'combined' | 'separate'>(embed ? 'separate' : 'combined')
   // App.tsx keeps this modal mounted. Names are session-only, per project and
   // selected operations; setup identity keeps separate names off neighboring files.
   const [exportNames, setExportNames] = useState<Record<string, string>>({})
   const [pauseBetweenSetups, setPauseBetweenSetups] = useState(false)
+  const accessoryChoices = usePostAccessoryChoices()
+  const { noSpindle, noCoolant } = accessoryChoices[project.machine.id] ?? DEFAULT_POST_ACCESSORIES
+  const setNoSpindle = (value: boolean) => savePostAccessoryChoice(project.machine.id, { noSpindle: value, noCoolant })
+  const setNoCoolant = (value: boolean) => savePostAccessoryChoice(project.machine.id, { noSpindle, noCoolant: value })
   const [expandedSetups, setExpandedSetups] = useState<Set<string>>(new Set())
   const [checkedSetups, setCheckedSetups] = useState<Set<string>>(new Set())
   const [checkedOps, setCheckedOps] = useState<Record<string, Set<string>>>({})
@@ -356,13 +362,18 @@ export function PostProcessModal() {
   // If the selectable tree changes while the dialog stays open, retain the
   // historical behavior of including every newly selectable setup/op. Progress
   // writes do not change this signature and therefore do not disturb choices.
+  // M3 B7 (audit A8): the New UI ribbon may press Export the moment this view opens; its actions are
+  // handed over only once the opening seed has ticked the operations, so the press never reads the
+  // empty ticks of the render before ("Post export refused: nothing selected").
+  const [seededOpen, setSeededOpen] = useState(false)
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) { setSeededOpen(false); return }
     const seed = JSON.parse(selectionSeedSignature) as [string, string[]][]
     setCheckedSetups(new Set(seed.map(([setupId]) => setupId)))
     setCheckedOps(Object.fromEntries(
       seed.map(([setupId, operationIds]) => [setupId, new Set(operationIds)]),
     ))
+    setSeededOpen(true)
   }, [isOpen, selectionSeedSignature])
 
   // Every open is a fresh answer to "what am I working on?". This effect runs
@@ -406,8 +417,14 @@ export function PostProcessModal() {
   // file, not just file 1). Combined mode ignores it. Clamped below so it never
   // points past the end when the selection/config changes the file list.
   const [previewFileIndex, setPreviewFileIndex] = useState(0)
-  const [importError, setImportError] = useState<string | null>(null)
-  const [postActionNotice, setPostActionNotice] = useState<PostActionNotice | null>(null)
+  // Deferred Post actions keep their originating bed even if the card stays
+  // mounted across navigation. The console carries the same ownership.
+  const [importErrors, setImportErrors] = useState<Record<string, string | null>>({})
+  const importError = importErrors[noticeScope] ?? null
+  const setImportError = (message: string | null) => setImportErrors(all => ({ ...all, [noticeScope]: message }))
+  const [postActionNotices, setPostActionNotices] = useState<Record<string, PostActionNotice | null>>({})
+  const postActionNotice = postActionNotices[noticeScope] ?? null
+  const setPostActionNotice = (notice: PostActionNotice | null) => setPostActionNotices(all => ({ ...all, [noticeScope]: notice }))
   // WO-381: "Include LienCAM context". null = follow the post's default (ON for
   // a post certified for the envelope, OFF and disabled otherwise); a user
   // choice sticks until another post is selected. OFF is byte-for-byte the
@@ -545,7 +562,7 @@ export function PostProcessModal() {
     return { setups, selectedOpIds }
   }, [project.setups, checkedSetups, checkedOps, enabledOpsBySetup])
 
-  // A pending operation has never produced toolpath bytes, so it cannot be in
+  // A pending or failed operation has no usable toolpath bytes, so it cannot be in
   // a program. That fact does not make already-generated operations
   // unexportable: keep the requested scope for the UI, but narrow the post
   // boundary to the generated subset and say exactly what was omitted.
@@ -558,8 +575,32 @@ export function PostProcessModal() {
       .map((operation) => ({ setupName: setup.name, operation }))
   }), [scope])
 
+  const failedSelections = useMemo(() => scope.setups.flatMap(setup => {
+    const selected = scope.selectedOpIds[setup.id]
+    return setup.operations.filter(op => op.enabled && op.status === 'error'
+      && (selected === undefined || selected.includes(op.id)))
+      .map(operation => ({ setupName: setup.name, operation }))
+  }), [scope])
+
+  // F27 omits failures only when another selected operation can produce output.
+  // Otherwise keep them at the post boundary: its OP_ERROR diagnostics name
+  // the actual failures instead of posting an empty scope or an unrelated reason.
+  const canOmitFailures = useMemo(() => scope.setups.some(setup => {
+    const selected = scope.selectedOpIds[setup.id]
+    return setup.operations.some(op => op.enabled && op.status !== 'pending' && op.status !== 'error'
+      && (selected === undefined || selected.includes(op.id)))
+  }), [scope])
+
+  const failedDiagnostics: PostDiagnostic[] = useMemo(() => (canOmitFailures ? failedSelections : []).map(({ setupName, operation }) => ({
+    level: 'warning', code: 'OP_FAILED_OMITTED', opId: operation.id,
+    message: words('PostProcessModal.failed_operation_omitted', {
+      name: `${setupName} / ${operation.name}`,
+      reason: operation.errorMessage || words('PostProcessModal.generation_failed'),
+    }),
+  })), [failedSelections, canOmitFailures, words])
+
   const postableScope = useMemo(() => {
-    if (pendingSelections.length === 0) return scope
+    if (pendingSelections.length === 0 && failedSelections.length === 0) return scope
     const setups: Setup[] = []
     const selectedOpIds: Record<string, string[]> = {}
     for (const setup of scope.setups) {
@@ -567,7 +608,7 @@ export function PostProcessModal() {
       const postableIds = setup.operations
         .filter((operation) => operation.enabled)
         .filter((operation) => selected === undefined || selected.includes(operation.id))
-        .filter((operation) => operation.status !== 'pending')
+        .filter((operation) => operation.status !== 'pending' && (operation.status !== 'error' || !canOmitFailures))
         .map((operation) => operation.id)
       if (postableIds.length === 0) continue
       setups.push(setup)
@@ -575,7 +616,7 @@ export function PostProcessModal() {
       if (postableIds.length !== enabledCount) selectedOpIds[setup.id] = postableIds
     }
     return { setups, selectedOpIds }
-  }, [scope, pendingSelections])
+  }, [scope, pendingSelections, failedSelections, canOmitFailures])
 
   // Total selected (enabled) ops across the chosen setups — drives the empty
   // guard + the footer/preview counts.
@@ -654,6 +695,8 @@ export function PostProcessModal() {
       return postProject({ ...project, toolLibrary }, postableScope.setups, exportConfig, {
         mode: outputMode,
         pauseBetweenSetups,
+        noSpindle,
+        noCoolant,
         selectedOpIds: postableScope.selectedOpIds,
         baseName,
         ext,
@@ -677,7 +720,7 @@ export function PostProcessModal() {
         ],
       }
     }
-  }, [isOpen, project, toolLibrary, postableScope, exportConfig, outputMode, pauseBetweenSetups, baseName, ext, modelRefsVerifiedSinceLoad, includeContext])
+  }, [isOpen, project, toolLibrary, postableScope, exportConfig, outputMode, pauseBetweenSetups, noSpindle, noCoolant, baseName, ext, modelRefsVerifiedSinceLoad, includeContext])
 
   // WO-2788: an out-of-date operation in scope is recomputed, not refused
   // (rule 11). A restart is the common route: the browser copy of the project
@@ -689,7 +732,7 @@ export function PostProcessModal() {
   // recomputed is recomputed when it is reached. A pending (never generated)
   // operation is not in the post (WO-2043) and is never computed here: it stays
   // omitted. Then ONE console line says what was recomputed. A genuine compute
-  // failure leaves that operation 'error', which the preview still refuses with
+  // failure leaves that operation 'error', which the preview omits with
   // its own reason. Each operation is tried once per opening, so a result that
   // stays out of date cannot loop, and closing Post stops a run between
   // operations.
@@ -895,17 +938,19 @@ export function PostProcessModal() {
     const shown = (diags: PostDiagnostic[]): PostDiagnostic[] => diags.filter((d) =>
       !(modelRefCheckInFlight && d.code === 'OP_MODEL_REFS_UNVERIFIED') &&
       !(d.code === 'OP_OUTDATED' && d.opId && autoRecomputing?.has(d.opId)))
-    if (outputMode === 'combined') {
+    // With no usable selection, show every failing operation, including those
+    // in other separate files. Nothing can be exported in this state.
+    if (outputMode === 'combined' || !canOmitFailures) {
       return pendingDiagnostic
-        ? shown([...(projectResult.diagnostics ?? []), pendingDiagnostic])
-        : projectResult.diagnostics ? shown(projectResult.diagnostics) : null
+        ? shown([...(projectResult.diagnostics ?? []), ...failedDiagnostics, pendingDiagnostic])
+        : shown([...(projectResult.diagnostics ?? []), ...failedDiagnostics])
     }
     const orchestrator = (projectResult.diagnostics ?? []).filter(
       (d) => d.code === 'DUPLICATE_WORK_OFFSET' || d.code === 'POST_THREW' || d.code === 'CONTROLLER_UNDECLARED',
     )
     const fileDiags = result?.diagnostics ?? []
-    return shown([...orchestrator, ...fileDiags, ...(pendingDiagnostic ? [pendingDiagnostic] : [])])
-  }, [projectResult, outputMode, result, pendingDiagnostic, modelRefCheckInFlight, autoRecomputing])
+    return shown([...orchestrator, ...fileDiags, ...failedDiagnostics, ...(pendingDiagnostic ? [pendingDiagnostic] : [])])
+  }, [projectResult, outputMode, result, pendingDiagnostic, failedDiagnostics, canOmitFailures, modelRefCheckInFlight, autoRecomputing])
 
   // WO-2637 (Operator ruling 2026-10-06): two different tools in one program sharing a
   // tool number do not post; this screen names them and lets the operator give
@@ -1048,8 +1093,9 @@ export function PostProcessModal() {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : words("PostProcessModal.post_definition_could_not_be_imported")
+      // P11-15 (owner 11-25 "say it once"): the failure is the sign on the Post row (words on hover)
+      // and one console line, not also a banner over the G-code
       setImportError(message)
-      setPostActionNotice({ kind: 'error', message: words("PostProcessModal.import_failed", { value1: message }) })
       addConsoleEvent({
         severity: 'error',
         source: 'post',
@@ -1128,6 +1174,14 @@ export function PostProcessModal() {
 
   // ---- empty-selection guard: zero setups or zero ops chosen ----
   const nothingSelected = postableScope.setups.length === 0 || postableOpCount === 0
+  // Rule 11: say why nothing can go out. A ticked setup with no operations yet (a new flip side)
+  // is not "nothing selected": name it and the next step.
+  const emptyTicked = scope.setups.length > 0 && scope.setups.every((setup) => setup.operations.length === 0)
+    ? scope.setups.map((setup) => setup.name).join(', ')
+    : null
+  const nothingMessage = (action: 'export' | 'send' | 'sheet'): string => emptyTicked !== null
+    ? words(action === 'send' ? "PostProcessModal.nothing_to_send_no_operations" : "PostProcessModal.nothing_to_post_no_operations", { value1: emptyTicked })
+    : words(action === 'sheet' ? "PostProcessModal.setup_sheet_refused_nothing_selected" : action === 'send' ? "PostProcessModal.send_refused_nothing_selected" : "PostProcessModal.post_export_refused_nothing_selected")
 
   // ---- single anchor download helper ----
   const downloadFile = (filename: string, contents: string | Blob, mimeType = 'text/plain') => {
@@ -1207,6 +1261,8 @@ export function PostProcessModal() {
         const result = postProject(freshProject, freshSetups, exportConfig, {
           mode: outputMode,
           pauseBetweenSetups,
+          noSpindle,
+          noCoolant,
           selectedOpIds: postableScope.selectedOpIds,
           baseName,
           ext,
@@ -1237,7 +1293,7 @@ export function PostProcessModal() {
 
   const handleExport = async () => {
     if (nothingSelected) {
-      addConsoleEvent({ severity: 'warning', source: 'post', message: words("PostProcessModal.post_export_refused_nothing_selected") })
+      addConsoleEvent({ severity: 'warning', source: 'post', message: nothingMessage('export') })
       return
     }
     if (isExportingRef.current) return
@@ -1310,7 +1366,7 @@ export function PostProcessModal() {
   // output sends the file being previewed.
   const handleSendToControl = async () => {
     if (nothingSelected) {
-      addConsoleEvent({ severity: 'warning', source: 'post', message: words("PostProcessModal.post_export_refused_nothing_selected") })
+      addConsoleEvent({ severity: 'warning', source: 'post', message: nothingMessage('send') })
       return
     }
     if (isExportingRef.current) return
@@ -1322,7 +1378,13 @@ export function PostProcessModal() {
       isExportingRef.current = false
     }
     const errDiag = result.ok ? undefined : result.diagnostics.find((d) => d.level === 'error')
-    const fileIndex = previewFileIndex < (result.files?.length ?? 0) ? previewFileIndex : 0
+    // W5: the New UI sends the active setup's own program; the old window sends the previewed file.
+    const activeFileIndex = embed
+      ? (result.files ?? []).findIndex((candidate) => candidate.setupId === useCamStore.getState().project.activeSetupId)
+      : -1
+    const fileIndex = activeFileIndex >= 0
+      ? activeFileIndex
+      : previewFileIndex < (result.files?.length ?? 0) ? previewFileIndex : 0
     const file = outputMode === 'combined'
       ? (result.combined ? { filename: combinedFilename, gcode: result.combined.gcode } : null)
       : (() => {
@@ -1365,7 +1427,7 @@ export function PostProcessModal() {
   // both use G54, so the `-G<offset>` name no longer identifies one file).
   const handleDownloadSetupSheet = async () => {
     if (nothingSelected) {
-      addConsoleEvent({ severity: 'warning', source: 'post', message: words("PostProcessModal.setup_sheet_refused_nothing_selected") })
+      addConsoleEvent({ severity: 'warning', source: 'post', message: nothingMessage('sheet') })
       return
     }
     if (isExportingRef.current) return
@@ -1505,1593 +1567,190 @@ export function PostProcessModal() {
     .filter((s) => s.trim() !== '')
     .join(' | ')
 
-  // ============ RIGHT: preview + diagnostics ============
-  const previewPane = (collapsible: boolean) => (
-    <PreviewPane
-      result={result}
-      config={working}
-      enabledOpCount={postableOpCount}
-      selectedOpCount={selectedOpCount}
-      separateFiles={separateFiles.map((f) => f.filename)}
-      previewFileIndex={previewFileIndex < separateFiles.length ? previewFileIndex : 0}
-      previewFilename={previewFilename}
-      onSelectFile={setPreviewFileIndex}
-      diagnostics={previewDiagnostics}
-      onExpand={() => setFlyoutOpen(true)}
-      onCopyAll={handleCopyGcode}
-      showRecompute={hasNoToolpathDiag}
-      onRecomputeAll={handleRecomputeAll}
-      collapsible={collapsible}
-      shownGcode={shownGcode}
-      editing={previewEditing || handEdit !== null}
-      onStartEdit={() => setPreviewEditing(true)}
-      onEditText={setHandEdit}
-      handEditSummary={handEditSummary}
-      editsStale={editsStale}
-      onKeepEdits={keepHandEdit}
-      onDiscardEdits={() => { setHandEdit(null); setPreviewEditing(false) }}
-      machine={project.machine}
-    />
-  )
+  return {
+    words,
+    ed,
+    uiWords,
+    activeModal,
+    isOpen,
+    dialogFocusRef,
+    closeModal,
+    stagedFromRef,
+    setStagingEnded,
+    project,
+    toolLibrary,
+    modelRefsVerifiedSinceLoad,
+    verifyModelReferences,
+    modelRefCheckInFlight,
+    computeAllToolpaths,
+    stageOperationsForEmission,
+    addConsoleEvent,
+    isExportingRef,
+    handEdits,
+    setHandEdits,
+    previewEditing,
+    setPreviewEditing,
+    editsProjectId,
+    previewCollapsed,
+    exportUnits,
+    standardExportUnitsOverride,
+    setStandardExportUnitsOverride,
+    vendorExportUnitsOverride,
+    setVendorExportUnitsOverride,
+    outputMode,
+    setOutputMode,
+    exportNames,
+    setExportNames,
+    pauseBetweenSetups,
+    setPauseBetweenSetups,
+    noSpindle,
+    setNoSpindle,
+    noCoolant,
+    setNoCoolant,
+    expandedSetups,
+    setExpandedSetups,
+    checkedSetups,
+    setCheckedSetups,
+    checkedOps,
+    setCheckedOps,
+    enabledOpsBySetup,
+    selectableOpCount,
+    checkedOpCount,
+    allOperations,
+    someOperations,
+    resolvedWorkOffsets,
+    conflicts,
+    conflictPartner,
+    resolvedWcsLabel,
+    selectionSeedSignature,
+    seededOpen,
+    setSeededOpen,
+    userPosts,
+    setUserPosts,
+    controllerResolution,
+    defaultPostId,
+    selectedId,
+    setSelectedId,
+    working,
+    setWorking,
+    exportUnitsOverride,
+    setExportUnitsOverride,
+    tab,
+    setTab,
+    flyoutOpen,
+    setFlyoutOpen,
+    previewFileIndex,
+    setPreviewFileIndex,
+    importError,
+    setImportError,
+    postActionNotice,
+    setPostActionNotice,
+    contextChoice,
+    setContextChoice,
+    importInputRef,
+    selectAllNumeric,
+    lastChoiceRef,
+    restoredOpenRef,
+    allPosts,
+    postDefinitionOptions,
+    selectedUserPost,
+    isBuiltinSelected,
+    ext,
+    baseName,
+    combinedFilename,
+    scope,
+    pendingSelections,
+    postableScope,
+    selectedOpCount,
+    postableOpCount,
+    pendingDiagnostic,
+    exportConfig,
+    contextReady,
+    includeContext,
+    projectResult,
+    autoRecomputing,
+    setAutoRecomputing,
+    autoRecomputeTried,
+    postIsOpen,
+    autoRecomputeRun,
+    contextHint,
+    separateFiles,
+    filenameScope,
+    combinedNameKey,
+    separateNameKey,
+    namedDownload,
+    combinedExportFilename,
+    filenameField,
+    result,
+    previewFilename,
+    editKey,
+    handEdit,
+    postedText,
+    editsStale,
+    shownGcode,
+    handEditSummary,
+    setHandEdit,
+    keepHandEdit,
+    previewDiagnostics,
+    postToolNumbers,
+    toolNumberRows,
+    setPostToolNumber,
+    patch,
+    onSelectPost,
+    handleSavePostAs,
+    handleImportPost,
+    handleDeletePost,
+    wcsLabel,
+    setupCount,
+    headerScope,
+    nothingSelected,
+    emptyTicked,
+    nothingMessage,
+    downloadFile,
+    handleSharePost,
+    exportBlockingDiagnostics,
+    canExport,
+    runFreshPost,
+    handleExport,
+    handleSendToControl,
+    handleDownloadSetupSheet,
+    handleCopyGcode,
+    hasNoToolpathDiag,
+    handleRecomputeAll,
+    endMode,
+    toolChangeMode,
+    dwellUnit,
+    fmtSummary,
+    formatSummary,
+    arcsSummary,
+    workOffsetsSummary,
+    framingSummary,
+  }
+}
 
-  return (
-    // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- this
-    // modal's own scrim, MODAL-GOVERNED in the UI-70 census (COHESION-
-    // STANDARD.md section 5 governs modality, not the overlay census).
-    <div
-      className="modal-backdrop"
-      data-ui78-sanctioned=""
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeModal()
-      }}
-    >
-      <div
-        className="modal-container post-modal"
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          // Nested listboxes/editors consume their own Escape first. The full
-          // preview is a sibling with its own close handler, not part of this panel.
-          if (e.key !== 'Escape' || e.defaultPrevented) return
-          e.preventDefault()
-          e.stopPropagation()
-          closeModal()
-        }}
-        ref={dialogFocusRef}
-      >
-        {/* Header */}
-        <div className="modal-header">
-          <FileCode2 size={14} className="modal-header-icon" />
-          <span className="modal-title">{words("PostProcessModal.post_process", { value1: project.name?.trim() || words("PostProcessModal.project"), value2: headerScope })}</span>
-          <button className="modal-close-btn" onClick={closeModal} data-tooltip={words("PostProcessModal.close")}
-          aria-label={words("PostProcessModal.close")}>
-            <X size={16} />
-          </button>
-        </div>
+export type PostSession = NonNullable<ReturnType<typeof usePostSession>>
 
-        {/* Tabs */}
-        <div className="op-modal-tabs">
-          <button
-            className={`op-modal-tab${tab === 'properties' ? ' op-modal-tab-active' : ''}`}
-            onClick={() => setTab('properties')}
-          >{words("PostProcessModal.properties")}</button>
-          <button
-            className={`op-modal-tab${tab === 'preview' ? ' op-modal-tab-active' : ''}`}
-            onClick={() => setTab('preview')}
-          >{words("PostProcessModal.preview")}</button>
-          <button
-            className={`op-modal-tab${tab === 'about' ? ' op-modal-tab-active' : ''}`}
-            onClick={() => setTab('about')}
-          >{words("PostProcessModal.about_this_post")}</button>
-        </div>
-
-        <div className="modal-body post-body">
-          {postActionNotice && (
-            <div
-              className={`post-action-notice post-action-notice-${postActionNotice.kind}`}
-              data-testid="post-action-notice"
-              role={postActionNotice.kind === 'error' ? 'alert' : 'status'}
-            >
-              {postActionNotice.message}
-            </div>
-          )}
-          {/* Empty-state guard: no setups at all in the project. */}
-          {project.setups.length === 0 ? (
-            <div className="post-empty">
-              <div className="post-selector" style={{ textAlign: 'left' }}>
-                <span className="lbl">{words("PostProcessModal.post")}</span>
-                <ThemedListbox
-                  ariaLabel={words("PostProcessModal.post_definition")}
-                  testId="post-definition-select"
-                  value={selectedId}
-                  options={postDefinitionOptions}
-                  onChange={onSelectPost}
-                />
-                <span className={`badge ${isBuiltinSelected ? 'badge-builtin' : 'badge-custom'}`}>
-                  {isBuiltinSelected ? words("PostProcessModal.builtIn") : words("PostProcessModal.customBadge")}
-                </span>
-              </div>{words("PostProcessModal.no_cam_setup_is_available_for_g")}</div>
-          ) : tab === 'about' ? (
-            <AboutTab config={working} />
-          ) : (
-            // WO-2433: the Properties tab splits its form and the live preview
-            // with the shared resizable bar (preview = the sized pane, so it can
-            // fold to its header); the Preview tab is the preview alone.
-            tab === 'properties' ? (
-              // The width the two 720px grid columns + gap gave the modal, so its
-              // fit-content shell is unchanged; it shrinks with the viewport cap.
-              <div style={{ display: 'flex', width: Math.round(POST_PREVIEW_DEFAULT_PX * 2 * readUiScale()) + SPLIT_BAR_PX, maxWidth: '100%' }}>
-              <ResizableSplit
-                prefKey="post-process.preview"
-                testId="post-split"
-                className="post-split"
-                sizedPane="second"
-                defaultSize={Math.round(POST_PREVIEW_DEFAULT_PX * readUiScale())}
-                minSize={Math.round(420 * readUiScale())}
-                maxSize={Math.round(1100 * readUiScale())}
-                fillMinSize={Math.round(560 * readUiScale())}
-                label={words("PostProcessModal.resize_the_post_settings_and_g_code")}
-                sizedCollapsed={previewCollapsed}
-                first={(
-                <div>
-                  {/* Post selector */}
-                  <div className="post-selector">
-                    <span className="lbl">{words("PostProcessModal.post")}</span>
-                    <ThemedListbox
-                      ariaLabel={words("PostProcessModal.post_definition")}
-                      testId="post-definition-select"
-                      value={selectedId}
-                      options={postDefinitionOptions}
-                      onChange={onSelectPost}
-                    />
-                    <span
-                      className={`badge ${isBuiltinSelected ? 'badge-builtin' : 'badge-custom'}`}
-                    >
-                      {isBuiltinSelected ? words("PostProcessModal.builtIn") : words("PostProcessModal.customBadge")}
-                    </span>
-                  </div>
-                  {importError && (
-                    <div
-                      data-testid="post-import-error"
-                      style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)', marginBottom: 8 }}
-                    >{words("PostProcessModal.import_failed", { value1: importError })}</div>
-                  )}
-
-                  {toolNumberRows.length > 0 && (
-                    <ToolNumbersSection rows={toolNumberRows} onSet={setPostToolNumber} />
-                  )}
-
-                  {/* Output scope (E2 multi-setup selection) */}
-                  <div className="mform-section-header">{words("PostProcessModal.output_scope")}</div>
-                  <label className="scope-master">
-                    {/* The themed checkbox (app.css) draws checked and unchecked only;
-                        a mixed scope gets the accent fill and a dash drawn here. */}
-                    <span style={{ position: 'relative', display: 'inline-flex' }}>
-                    <input
-                      type="checkbox"
-                      data-testid="post-scope-all"
-                      data-state={allOperations ? 'checked' : someOperations ? 'mixed' : 'unchecked'}
-                      checked={allOperations}
-                      style={someOperations ? { background: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
-                      ref={(node) => { if (node) node.indeterminate = someOperations }}
-                      onChange={(e) => {
-                        const on = e.target.checked
-                        setCheckedSetups(new Set(on ? project.setups.map(setup => setup.id) : []))
-                        if (on) setCheckedOps(Object.fromEntries(
-                          Object.entries(enabledOpsBySetup).map(([id, ops]) => [id, new Set(ops.map(op => op.id))]),
-                        ))
-                      }}
-                    />
-                    {someOperations && (
-                      <span
-                        aria-hidden="true"
-                        data-testid="post-scope-all-mixed"
-                        style={{
-                          position: 'absolute', left: '25%', right: '25%', top: 'calc(50% - 1px)', height: 2,
-                          background: 'var(--text-on-accent)', pointerEvents: 'none',
-                        }}
-                      />
-                    )}
-                    </span>{words("PostProcessModal.all_operations")}</label>
-
-                  <ScopeTree
-                      setups={project.setups}
-                      enabledOpsBySetup={enabledOpsBySetup}
-                      checkedSetups={checkedSetups}
-                      checkedOps={checkedOps}
-                      expandedSetups={expandedSetups}
-                      conflictPartner={conflictPartner}
-                      resolvedWcsLabel={resolvedWcsLabel}
-                      onToggleSetup={(id, on) =>
-                        setCheckedSetups((prev) => {
-                          const next = new Set(prev)
-                          if (on) next.add(id)
-                          else next.delete(id)
-                          return next
-                        })
-                      }
-                      onToggleOp={(setupId, opId, on) =>
-                        setCheckedOps((prev) => {
-                          const next = { ...prev }
-                          const set = new Set(next[setupId] ?? [])
-                          if (on) set.add(opId)
-                          else set.delete(opId)
-                          next[setupId] = set
-                          return next
-                        })
-                      }
-                      onToggleExpand={(id) =>
-                        setExpandedSetups((prev) => {
-                          const next = new Set(prev)
-                          if (next.has(id)) next.delete(id)
-                          else next.add(id)
-                          return next
-                        })
-                      }
-                  />
-
-
-                  <div className="scope-mode-row">
-                    <span className="mform-label">{words("PostProcessModal.output")}</span>
-                    <div className="seg">
-                      <button
-                        className={outputMode === 'combined' ? 'on' : ''}
-                        onClick={() => setOutputMode('combined')}
-                      >{words("PostProcessModal.combined_one_file")}</button>
-                      <button
-                        className={outputMode === 'separate' ? 'on' : ''}
-                        onClick={() => setOutputMode('separate')}
-                      >{words("PostProcessModal.separate_files_one_per_setup")}</button>
-                    </div>
-                  </div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.pause_between_setups_m0")}</span>
-                    <Toggle
-                      checked={pauseBetweenSetups && outputMode === 'combined'}
-                      disabled={outputMode !== 'combined'}
-                      onChange={(v) => setPauseBetweenSetups(v)}
-                    />
-                  </div>
-                  <div className="mform-row" data-testid="post-include-context-row">
-                    <span className="mform-label">{words("PostProcessModal.include_liencam_context")}{/* WO-413: Help opens OVER this modal and returns here with the choice intact */}
-                      <HelpLink topic="post-include-context" testId="post-include-context-help" />
-                    </span>
-                    <Toggle
-                      checked={includeContext}
-                      disabled={!contextReady}
-                      onChange={(v) => setContextChoice(v)}
-                    />
-                    <span className="op-hint" style={{ margin: 0 }} data-testid="post-include-context-hint">
-                      {contextHint}
-                    </span>
-                  </div>
-
-                  {/* Output / Format details (clutter P5): collapsed by
-                      default behind the standard disclosure; the summary
-                      shows units / xyz decimals / feed decimals (/ N step). */}
-                  <DisclosureSection
-                    title={words("PostProcessModal.output_format")}
-                    summary={formatSummary}
-                    testId="disclosure-output-format"
-                  >
-                  <div className="mform-row">
-                    <div className="post-unit-control" data-testid="post-export-units">
-                      <span className="mform-label">{words("PostProcessModal.export_units")}</span>
-                      <div className="post-unit-segmented" role="radiogroup" aria-label={words("PostProcessModal.export_units")}>
-                        <label className={exportUnitsOverride === 'mm' ? 'post-unit-option post-unit-option-active' : 'post-unit-option'}>
-                          <input
-                            type="radio"
-                            name="post-export-units"
-                            value="mm"
-                            checked={exportUnitsOverride === 'mm'}
-                            onChange={() => setExportUnitsOverride('mm')}
-                          />
-                          <span>{words("PostProcessModal.mm")}</span>
-                        </label>
-                        <label className={exportUnitsOverride === 'inch' ? 'post-unit-option post-unit-option-active' : 'post-unit-option'}>
-                          <input
-                            type="radio"
-                            name="post-export-units"
-                            value="inch"
-                            checked={exportUnitsOverride === 'inch'}
-                            onChange={() => setExportUnitsOverride('inch')}
-                          />
-                          <span>{words("PostProcessModal.in")}</span>
-                        </label>
-                      </div>
-                    </div>
-                    <span className="badge badge-config">
-                      {exportUnitsOverride === 'inch' ? 'G20' : 'G21'}{words("PostProcessModal.symbol")}{unitLabel(exportUnitsOverride)}{words("PostProcessModal.symbol_2")}</span>
-                  </div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.xyz_decimals")}</span>
-                    <input
-                      className="mform-input mform-input-sm mform-input-mono"
-                      type="text" inputMode="decimal"
-                      onFocus={selectAllNumeric.onFocus}
-                      onMouseUp={selectAllNumeric.onMouseUp}
-                      min={0}
-                      max={6}
-                      value={working.format.xyzDecimals}
-                      onChange={(e) =>
-                        patch((d) => {
-                          d.format.xyzDecimals = clampInt(e.target.value, 0, 6)
-                        })
-                      }
-                    />
-                    <span
-                      className="mform-label"
-                      style={{ minWidth: 'auto', marginLeft: 18 }}
-                    >{words("PostProcessModal.feed_decimals")}</span>
-                    <input
-                      className="mform-input mform-input-sm mform-input-mono"
-                      type="text" inputMode="decimal"
-                      onFocus={selectAllNumeric.onFocus}
-                      onMouseUp={selectAllNumeric.onMouseUp}
-                      min={0}
-                      max={4}
-                      value={working.format.feedDecimals}
-                      onChange={(e) =>
-                        patch((d) => {
-                          d.format.feedDecimals = clampInt(e.target.value, 0, 4)
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.line_sequence_numbers")}</span>
-                    <Toggle
-                      checked={working.format.lineNumbers}
-                      onChange={(v) => patch((d) => { d.format.lineNumbers = v })}
-                    />
-                    <span
-                      className="mform-label"
-                      style={{ minWidth: 'auto', marginLeft: 18 }}
-                    >{words("PostProcessModal.increment")}</span>
-                    <input
-                      className="mform-input mform-input-sm mform-input-mono"
-                      type="text" inputMode="decimal"
-                      onFocus={selectAllNumeric.onFocus}
-                      onMouseUp={selectAllNumeric.onMouseUp}
-                      min={1}
-                      disabled={!working.format.lineNumbers}
-                      value={working.format.lineNumberStep || 5}
-                      onChange={(e) =>
-                        patch((d) => {
-                          d.format.lineNumberStep = clampInt(e.target.value, 1, 1000)
-                        })
-                      }
-                    />
-                  </div>
-                  </DisclosureSection>
-
-                  {/* Arcs (clutter P5): whole section behind the disclosure.
-                      The "Emit arcs" toggle is always shown inside so a user
-                      can force linear-segment-only output (off) or toleranced
-                      G2/G3 collapse (on); the tuning controls appear only when
-                      on. Summary: center mode / min R / max R / min sweep. */}
-                  <DisclosureSection
-                    title={words("PostProcessModal.arcs")}
-                    summary={arcsSummary}
-                    testId="disclosure-arcs"
-                  >
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.emit_arcs_g2_g3")}</span>
-                    <Toggle
-                      checked={working.capabilities.arcs}
-                      onChange={(v) =>
-                        patch((d) => { d.capabilities.arcs = v })
-                      }
-                    />
-                  </div>
-                  {working.capabilities.arcs && (
-                    <>
-                      <div className="mform-row">
-                        <span className="mform-label">{words("PostProcessModal.arc_center_mode")}</span>
-                        <div className="seg">
-                          <button
-                            className={working.capabilities.arcCenterMode === 'ijk' ? 'on' : ''}
-                            onClick={() =>
-                              patch((d) => { d.capabilities.arcCenterMode = 'ijk' })
-                            }
-                          >
-                            IJK
-                          </button>
-                          <button
-                            className={working.capabilities.arcCenterMode === 'r' ? 'on' : ''}
-                            onClick={() =>
-                              patch((d) => { d.capabilities.arcCenterMode = 'r' })
-                            }
-                          >
-                            R
-                          </button>
-                        </div>
-                      </div>
-                      <div className="mform-row">
-                        <span className="mform-label">{words("PostProcessModal.min_arc_radius")}</span>
-                        <input
-                          className="mform-input mform-input-sm mform-input-mono"
-                          type="text" inputMode="decimal"
-                          onFocus={selectAllNumeric.onFocus}
-                          onMouseUp={selectAllNumeric.onMouseUp}
-                          min={0}
-                          step={0.01}
-                          value={working.capabilities.minArcRadius}
-                          onChange={(e) =>
-                            patch((d) => {
-                              d.capabilities.minArcRadius = floatClamp(e.target.value, 0, 100)
-                            })
-                          }
-                        />
-                        <span className="unit-suffix">{words("PostProcessModal.mm")}</span>
-                      </div>
-                      <div className="mform-row">
-                        <span className="mform-label">{words("PostProcessModal.max_arc_radius")}</span>
-                        <input
-                          className="mform-input mform-input-sm mform-input-mono"
-                          type="text" inputMode="decimal"
-                          onFocus={selectAllNumeric.onFocus}
-                          onMouseUp={selectAllNumeric.onMouseUp}
-                          min={0}
-                          step={1}
-                          value={working.capabilities.maxArcRadius ?? 1e4}
-                          onChange={(e) =>
-                            patch((d) => {
-                              d.capabilities.maxArcRadius = floatClamp(e.target.value, 0, 1e6)
-                            })
-                          }
-                        />
-                        <span className="unit-suffix">{words("PostProcessModal.mm")}</span>
-                      </div>
-                      <div className="mform-row">
-                        <span className="mform-label">{words("PostProcessModal.min_sweep_angle")}</span>
-                        <input
-                          className="mform-input mform-input-sm mform-input-mono"
-                          type="text" inputMode="decimal"
-                          onFocus={selectAllNumeric.onFocus}
-                          onMouseUp={selectAllNumeric.onMouseUp}
-                          min={0}
-                          step={0.5}
-                          value={working.capabilities.minSweepDeg ?? 2}
-                          onChange={(e) =>
-                            patch((d) => {
-                              d.capabilities.minSweepDeg = floatClamp(e.target.value, 0, 180)
-                            })
-                          }
-                        />
-                        <span className="unit-suffix">{words("PostProcessModal.deg")}</span>
-                      </div>
-                      <div className="mform-row">
-                        <span className="mform-label">{words("PostProcessModal.arc_tolerance")}</span>
-                        <input
-                          className="mform-input mform-input-sm mform-input-mono"
-                          type="text" inputMode="decimal"
-                          onFocus={selectAllNumeric.onFocus}
-                          onMouseUp={selectAllNumeric.onMouseUp}
-                          min={0.001}
-                          step={0.005}
-                          value={working.options.arcTolerance ?? 0.05}
-                          onChange={(e) =>
-                            patch((d) => {
-                              d.options.arcTolerance = floatClamp(e.target.value, 0.001, 1)
-                            })
-                          }
-                        />
-                        <span className="unit-suffix">{words("PostProcessModal.mm")}</span>
-                      </div>
-                    </>
-                  )}
-                  </DisclosureSection>
-
-                  {/* Work offsets (clutter P5): collapsed disclosure with the
-                      live WCS label (+ G10 L2 when enabled) as the summary. */}
-                  <DisclosureSection
-                    title={words("PostProcessModal.work_offsets")}
-                    summary={workOffsetsSummary}
-                    testId="disclosure-work-offsets"
-                  >
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.fixture_offset_from_wcs")}</span>
-                    <span className="post-readonly">{wcsLabel}</span>
-                  </div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.write_offsets_via_g10_l2")}</span>
-                    <Toggle
-                      checked={working.options.writeWorkOffsets}
-                      onChange={(v) =>
-                        patch((d) => { d.options.writeWorkOffsets = v })
-                      }
-                    />
-                  </div>
-                  </DisclosureSection>
-
-                  {/* Tool change */}
-                  <div className="mform-section-header">{words("PostProcessModal.tool_change")}</div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.tool_change_mode")}</span>
-                    <div className="seg">
-                      {(['m6', 'pause', 'macro', 'none'] as const).map((m) => (
-                        <button
-                          key={m}
-                          className={toolChangeMode === m ? 'on' : ''}
-                          onClick={() =>
-                            patch((d) => { d.capabilities.toolChange = m })
-                          }
-                        >
-                          {m === 'm6'
-                            ? 'M6'
-                            : m === 'pause'
-                              ? words("PostProcessModal.pause_m0")
-                              : m === 'macro'
-                                ? words("PostProcessModal.custom")
-                                : words("PostProcessModal.none")}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  {toolChangeMode === 'macro' && (
-                    <>
-                      <div className="mform-row" style={{ alignItems: 'flex-start' }}>
-                        <span className="mform-label" style={{ paddingTop: 5 }}>{words("PostProcessModal.custom_g_code")}</span>
-                        <textarea
-                          className="mform-textarea"
-                          rows={3}
-                          value={working.options.toolChangeMacro ?? ''}
-                          onChange={(e) =>
-                            patch((d) => { d.options.toolChangeMacro = e.target.value })
-                          }
-                          placeholder="M6 T{tool}"
-                        />
-                      </div>
-                    </>
-                  )}
-
-
-                  {/* Spindle / Coolant (read-only — derived per op) */}
-                  <div className="mform-section-header">{words("PostProcessModal.spindle_coolant")}</div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.spindle_settle_dwell")}</span>
-                    <input
-                      className="mform-input mform-input-sm mform-input-mono"
-                      type="text" inputMode="decimal"
-                      onFocus={selectAllNumeric.onFocus}
-                      onMouseUp={selectAllNumeric.onMouseUp}
-                      min={0}
-                      value={Number(working.options.dwellMs ?? 0)}
-                      onChange={(e) =>
-                        patch((d) => {
-                          d.options.dwellMs = clampInt(e.target.value, 0, 600000)
-                        })
-                      }
-                    />
-                    <span className="unit-suffix">{dwellUnit}</span>
-                  </div>
-
-                  {/* Program end */}
-                  <div className="mform-section-header">{words("PostProcessModal.program_end")}</div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.end_behavior")}</span>
-                    <ThemedListbox
-                      testId="post-program-end-mode"
-                      ariaLabel={words("PostProcessModal.end_behavior")}
-                      value={endMode}
-                      options={[
-                        { value: 'safe_z_only', label: words("PostProcessModal.safe_z_only") },
-                        { value: 'machine_coords', label: words("PostProcessModal.machine_coords_g53_") },
-                        { value: 'home', label: words("PostProcessModal.home") },
-                        { value: 'custom', label: words("PostProcessModal.custom_verbatim_") },
-                      ]}
-                      onChange={(v) =>
-                        patch((d) => {
-                          d.options.programEndMode = v as ProgramEndMode
-                        })
-                      }
-                    />
-                  </div>
-                  {endMode === 'machine_coords' && (
-                    <div className="mform-row">
-                      <span className="mform-label">{words("PostProcessModal.machine_x_y_z")}</span>
-                      <input
-                        className="mform-input mform-input-sm mform-input-mono"
-                        type="text" inputMode="decimal"
-                        onFocus={selectAllNumeric.onFocus}
-                        onMouseUp={selectAllNumeric.onMouseUp}
-                        placeholder={words("PostProcessModal.x")}
-                        value={numOrEmpty(working.options.programEndMachineX)}
-                        onChange={(e) =>
-                          patch((d) => {
-                            d.options.programEndMachineX = floatOrUndef(e.target.value)
-                          })
-                        }
-                      />
-                      <input
-                        className="mform-input mform-input-sm mform-input-mono"
-                        type="text" inputMode="decimal"
-                        onFocus={selectAllNumeric.onFocus}
-                        onMouseUp={selectAllNumeric.onMouseUp}
-                        placeholder={words("PostProcessModal.y")}
-                        value={numOrEmpty(working.options.programEndMachineY)}
-                        onChange={(e) =>
-                          patch((d) => {
-                            d.options.programEndMachineY = floatOrUndef(e.target.value)
-                          })
-                        }
-                      />
-                      <input
-                        className="mform-input mform-input-sm mform-input-mono"
-                        type="text" inputMode="decimal"
-                        onFocus={selectAllNumeric.onFocus}
-                        onMouseUp={selectAllNumeric.onMouseUp}
-                        placeholder={words("PostProcessModal.z")}
-                        value={numOrEmpty(working.options.programEndMachineZ)}
-                        onChange={(e) =>
-                          patch((d) => {
-                            d.options.programEndMachineZ = floatOrUndef(e.target.value)
-                          })
-                        }
-                      />
-                    </div>
-                  )}
-                  {endMode === 'home' && (
-                    <div className="mform-row">
-                      <span className="mform-label">{words("PostProcessModal.home_command")}</span>
-                      <input
-                        className="mform-input mform-input-mono"
-                        value={String(working.options.homeCommand ?? '')}
-                        onChange={(e) =>
-                          patch((d) => { d.options.homeCommand = e.target.value })
-                        }
-                        placeholder="G28"
-                      />
-                    </div>
-                  )}
-                  {endMode === 'custom' && (
-                    <>
-                      <div className="mform-row" style={{ alignItems: 'flex-start' }}>
-                        <span className="mform-label" style={{ paddingTop: 5 }}>{words("PostProcessModal.end_g_code")}</span>
-                        <textarea
-                          className="mform-textarea"
-                          rows={3}
-                          value={working.options.programEndCustom ?? ''}
-                          onChange={(e) =>
-                            patch((d) => { d.options.programEndCustom = e.target.value })
-                          }
-                          placeholder="M5&#10;G53 G0 Z0&#10;M30"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {/* Program framing (clutter P5): preamble/postamble behind
-                      the disclosure; summary previews the literal lines. */}
-                  <DisclosureSection
-                    title={words("PostProcessModal.program_framing")}
-                    summary={framingSummary}
-                    testId="disclosure-program-framing"
-                  >
-                  <div className="mform-row" style={{ alignItems: 'flex-start' }}>
-                    <span className="mform-label" style={{ paddingTop: 5 }}>{words("PostProcessModal.preamble")}</span>
-                    <textarea
-                      className="mform-textarea"
-                      rows={3}
-                      value={working.framing.programStart.join('\n')}
-                      onChange={(e) =>
-                        patch((d) => {
-                          d.framing.programStart = splitLines(e.target.value)
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="mform-row" style={{ alignItems: 'flex-start' }}>
-                    <span className="mform-label" style={{ paddingTop: 5 }}>{words("PostProcessModal.postamble")}</span>
-                    <textarea
-                      className="mform-textarea"
-                      rows={2}
-                      value={working.framing.programEnd.join('\n')}
-                      onChange={(e) =>
-                        patch((d) => {
-                          d.framing.programEnd = splitLines(e.target.value)
-                        })
-                      }
-                    />
-                  </div>
-                  </DisclosureSection>
-
-                  {/* Comments */}
-                  <div className="mform-section-header">{words("PostProcessModal.comments")}</div>
-                  <div className="mform-row">
-                    <span className="mform-label">{words("PostProcessModal.section_comments")}</span>
-                    <Toggle
-                      checked={working.framing.sectionComment}
-                      onChange={(v) =>
-                        patch((d) => { d.framing.sectionComment = v })
-                      }
-                    />
-                    <span
-                      className="mform-label"
-                      style={{ minWidth: 'auto', marginLeft: 18 }}
-                    >{words("PostProcessModal.comment_style")}</span>
-                    <span className="post-readonly">
-                      {working.capabilities.comment === 'paren'
-                        ? words("PostProcessModal.parenComment")
-                        : words("PostProcessModal.semicolonComment")}
-                    </span>
-                  </div>
-                </div>
-                )}
-                second={previewPane(true)}
-              />
-              </div>
-            ) : (
-              <div className="post-grid post-grid-single">{previewPane(false)}</div>
-            )
-          )}
-        </div>
-
-        {/* Export names stay beside the action, including on Preview/About tabs. */}
-        <div data-testid="post-export-filenames" style={{
-          display: 'flex', flexWrap: 'wrap', gap: '0.5rem 1rem', padding: '0.7rem 0.875rem',
-          borderTop: '1px solid var(--border)', background: 'var(--bg-panel-alt)',
-          flexShrink: 0, maxHeight: '9rem', overflowY: 'auto',
-        }}>
-          {outputMode === 'combined'
-            ? filenameField(combinedNameKey, combinedFilename, words("PostProcessModal.file_name"))
-            : separateFiles.map(file => filenameField(
-              separateNameKey(file), file.filename,
-              words("PostProcessModal.separate_file_name", { name: file.filename }),
-            ))}
-        </div>
-        {/* Footer */}
-        <div className="modal-footer">
-          <input
-            ref={importInputRef}
-            data-testid="post-import-input"
-            type="file"
-            accept=".json,.lienpost.json,.pp,.cps,.scpost,.pst,application/json"
-            style={{ display: 'none' }}
-            onChange={(event) => void handleImportPost(event.target.files?.[0])}
-          />
-          <button
-            className="modal-btn modal-btn-ghost"
-            onClick={() => importInputRef.current?.click()}
-            data-tooltip={words("PostProcessModal.import_a_liencam_json_vectric_estlcam_pp")}
-          >{words("PostProcessModal.import_post")}</button>
-          <button
-            className="modal-btn modal-btn-ghost"
-            onClick={handleSharePost}
-            data-tooltip={words("PostProcessModal.download_the_currently_edited_post_as_a")}
-          >{words("PostProcessModal.share_post")}</button>
-          <button
-            className="modal-btn modal-btn-ghost"
-            onClick={handleSavePostAs}
-            data-tooltip={words("PostProcessModal.save_the_current_edited_settings_as_a")}
-          >{words("PostProcessModal.new_save_post_as")}</button>
-          {selectedUserPost && !isBuiltinSelected && (
-            <button
-              className="modal-btn modal-btn-danger"
-              data-testid="post-delete-custom"
-              onClick={handleDeletePost}
-              data-tooltip={words("PostProcessModal.delete_the_saved_post", { value1: selectedUserPost.label })}
-            >{words("PostProcessModal.delete_post")}</button>
-          )}
-          <span className="footer-spacer" />
-          {modelRefCheckInFlight && (
-            <span className="post-model-ref-check" data-testid="post-model-ref-check" role="status">{words("PostProcessModal.checking_model_references")}</span>
-          )}
-          <button className="modal-btn modal-btn-ghost" onClick={closeModal}>{words("PostProcessModal.cancel")}</button>
-          <button
-            className="modal-btn modal-btn-ghost"
-            data-testid="post-send-to-control"
-            // Never disabled (WO-1182 census): a click that cannot send runs
-            // the same checks Export runs and the console says why.
-            onClick={() => void handleSendToControl()}
-            data-tooltip={
-              !canExport
-                ? nothingSelected
-                  ? words("PostProcessModal.select_at_least_one_setup_and_operation")
-                  : modelRefCheckInFlight
-                    ? words("PostProcessModal.checking_model_references")
-                    : words("PostProcessModal.fix_the_errors_below_before_exporting")
-                : outputMode === 'separate'
-                  ? ed('post.sendToControlSeparateTip', { name: previewFilename ?? '' })
-                  : ed('post.sendToControlTip')
-            }
-          >
-            <Send size={14} />{ed('post.sendToControl')}</button>
-          <button
-            className="modal-btn modal-btn-ghost"
-            data-testid="post-download-setup-sheet"
-            onClick={handleDownloadSetupSheet}
-            disabled={!canExport}
-            data-tooltip={
-              !canExport
-                ? nothingSelected
-                  ? words("PostProcessModal.select_at_least_one_setup_and_operation")
-                  : modelRefCheckInFlight
-                    ? words("PostProcessModal.checking_model_references")
-                    : words("PostProcessModal.fix_the_errors_below_before_exporting")
-                : words("PostProcessModal.download_the_setup_sheet_text_and_pdf")
-            }
-          >
-            <Download size={14} />{words("PostProcessModal.setup_sheet")}</button>
-          <button
-            className="modal-btn modal-btn-primary"
-            onClick={handleExport}
-            disabled={!canExport}
-            data-tooltip={
-              !canExport
-                ? nothingSelected
-                  ? words("PostProcessModal.select_at_least_one_setup_and_operation")
-                  : modelRefCheckInFlight
-                    ? words("PostProcessModal.checking_model_references")
-                    : words("PostProcessModal.fix_the_errors_below_before_exporting")
-                : outputMode === 'separate'
-                  ? words("PostProcessModal.download_named_files", { count: projectResult?.files?.length ?? 0 })
-                  : words("PostProcessModal.download_named", { name: combinedExportFilename })
-            }
-          >
-            <Download size={14} />
-            {outputMode === 'separate'
-              ? words("PostProcessModal.export_files", { value1: projectResult?.files?.length ?? 0 })
-              : words("PostProcessModal.export", { value1: ext })}
-          </button>
-        </div>
-      </div>
-
-      {/* Full-g-code flyout viewer (G) */}
-      {flyoutOpen && (
-        <GcodeFlyout
-          gcode={shownGcode}
-          dialect={working.label}
-          onCopyAll={handleCopyGcode}
-          showRecompute={hasNoToolpathDiag}
-          onRecomputeAll={handleRecomputeAll}
-          onClose={() => setFlyoutOpen(false)}
-        />
-      )}
-    </div>
-  )
+/** Hands the New UI ribbon the open view's actions for as long as the view is open. */
+export function BindPostActions({ embed, actions }: { embed: PostEmbed; actions: PostActions }) {
+  useEffect(() => {
+    embed.bindActions(actions)
+    return () => embed.bindActions(null)
+  })
+  return null
 }
 
 // ============================================================
 // Sub-components
 // ============================================================
 
-// Collapsible setup/op selection tree. One row per setup with a setup-level checkbox (multi-select + select-all
-// of its enabled ops) and a chevron to reveal per-op checkboxes. A setup whose
-// work offset collides with another is greyed and flagged inline (export will
-// fail loud on it via DUPLICATE_WORK_OFFSET).
-function ScopeTree({
-  setups,
-  enabledOpsBySetup,
-  checkedSetups,
-  checkedOps,
-  expandedSetups,
-  conflictPartner,
-  resolvedWcsLabel,
-  onToggleSetup,
-  onToggleOp,
-  onToggleExpand,
-}: {
-  setups: Setup[]
-  enabledOpsBySetup: Record<string, { id: string; name: string }[]>
-  checkedSetups: Set<string>
-  checkedOps: Record<string, Set<string>>
-  expandedSetups: Set<string>
-  conflictPartner: Record<string, string>
-  resolvedWcsLabel: Record<string, string>
-  onToggleSetup: (id: string, on: boolean) => void
-  onToggleOp: (setupId: string, opId: string, on: boolean) => void
-  onToggleExpand: (id: string) => void
-}) {
-  const words = useText('setup-stock-tools-machine-post')
-  return (
-    <div className="scope-tree">
-      {setups.map((s) => {
-        const ops = enabledOpsBySetup[s.id] ?? []
-        const expanded = expandedSetups.has(s.id)
-        const setupChecked = checkedSetups.has(s.id)
-        const conflict = conflictPartner[s.id]
-        return (
-          <div key={s.id}>
-            <div className={`scope-setup-row${conflict ? ' scope-conflict' : ''}`}>
-              <button
-                className="scope-chevron"
-                onClick={() => onToggleExpand(s.id)}
-                data-tooltip={expanded ? words("PostProcessModal.collapse") : words("PostProcessModal.expand_operations")}
-                aria-label={expanded ? words("PostProcessModal.collapse") : words("PostProcessModal.expand_operations")}
-              >
-                {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              </button>
-              <input
-                className="scope-setup-cb"
-                type="checkbox"
-                checked={setupChecked}
-                onChange={(e) => onToggleSetup(s.id, e.target.checked)}
-              />
-              <span className="scope-setup-name">{s.name}</span>
-              <span className="scope-setup-wcs">{resolvedWcsLabel[s.id] ?? s.wcs.label}</span>
-              {conflict && (
-                <span className="scope-conflict-note">{words("PostProcessModal.conflicts_with", { value1: resolvedWcsLabel[s.id] ?? s.wcs.label, value2: conflict })}</span>
-              )}
-            </div>
-            {expanded && (
-              <div className="scope-op-list">
-                {ops.length === 0 ? (
-                  <div className="scope-op-empty">{words("PostProcessModal.no_enabled_operations")}</div>
-                ) : (
-                  ops.map((op) => (
-                    <div key={op.id} className="scope-op-row">
-                      <label>
-                        <input
-                          className="scope-op-cb"
-                          type="checkbox"
-                          checked={setupChecked && !!checkedOps[s.id]?.has(op.id)}
-                          disabled={!setupChecked}
-                          onChange={(e) => onToggleOp(s.id, op.id, e.target.checked)}
-                        />
-                        {op.name}
-                      </label>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-function PreviewPane({
-  result,
-  config,
-  enabledOpCount,
-  selectedOpCount,
-  separateFiles,
-  previewFileIndex,
-  previewFilename,
-  onSelectFile,
-  diagnostics,
-  onExpand,
-  onCopyAll,
-  showRecompute,
-  onRecomputeAll,
-  collapsible = false,
-  shownGcode,
-  editing,
-  onStartEdit,
-  onEditText,
-  handEditSummary,
-  editsStale,
-  onKeepEdits,
-  onDiscardEdits,
-  machine,
-}: {
-  result: PostResult | null
-  config: PostConfig
-  enabledOpCount: number
-  selectedOpCount: number
-  separateFiles: string[]
-  previewFileIndex: number
-  previewFilename: string | null
-  onSelectFile: (i: number) => void
-  diagnostics: PostDiagnostic[] | null
-  onExpand: () => void
-  onCopyAll: (gcode: string) => Promise<void>
-  showRecompute: boolean
-  onRecomputeAll: () => void
-  /** WO-2433: the Properties-tab split lets the preview fold to its header. */
-  collapsible?: boolean
-  /** WO-2651: the text shown and written - the hand edit when there is one. */
-  shownGcode: string
-  editing: boolean
-  onStartEdit: () => void
-  onEditText: (text: string) => void
-  handEditSummary: string | null
-  editsStale: boolean
-  onKeepEdits: () => void
-  onDiscardEdits: () => void
-  machine: Project['machine']
-}) {
-  const words = useText('setup-stock-tools-machine-post')
-  const ed = useText('gcode-editor')
-  const folded = usePanelCollapsed(POST_PREVIEW_PANEL_KEY) && collapsible
-  // WO-2651: the shared reader's verdict on the edited text, marked in the
-  // editor - never a refusal (rule 11).
-  const [marks, setMarks] = useState<GcodeLineMark[]>([])
-  useEffect(() => {
-    if (!editing) return
-    const timer = setTimeout(() => setMarks(readerMarks(shownGcode, machine)), 250)
-    return () => clearTimeout(timer)
-  }, [editing, shownGcode, machine])
-  // While the preview is edited, the header counts the edited buffer the same way the editor does (a final newline
-  // ends the last line; it does not add one) - Rholand's 10-07 visual review.
-  const hasSelection = selectedOpCount > 0
-  const lineCount = !hasSelection ? 0 : editing
-    ? (shownGcode === '' ? 0 : shownGcode.replace(/\r?\n$/, '').split(/\r?\n/).length)
-    : result?.meta?.lineCount ?? 0
-  const dialect = config.label
-  const hasGcode = hasSelection && !!result && result.gcode.length > 0
-  // Diagnostics are resolved by the parent (combined: orchestrator; separate:
-  // selected file + any orchestrator-level conflicts); fall back to result's own.
-  const diags = diagnostics ?? result?.diagnostics ?? []
-  // Separate mode shows a file selector (preview EACH file, not just file 1).
-  const showFileSelector = separateFiles.length > 0
-  const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null)
-  const openContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
-    if (!hasGcode && !showRecompute) return
-    event.preventDefault()
-    event.stopPropagation()
-    setContextAt({ x: event.clientX, y: event.clientY })
-  }
-
-  return (
-    <div className="preview-pane">
-      <div className="preview-head">
-        <span className="ttl">{words("PostProcessModal.g_code_preview")}{previewFilename ? <>{words("PostProcessModal.symbol_3")}{previewFilename}</> : null}
-        </span>
-        <div className="preview-head-right">
-          {/* The hand-edit notice lives in this head, never a row of its own: nothing
-              pushes the preview down (WO-2651 amendment item 6, Post as on Control). */}
-          {editing && !folded && hasGcode && (<>
-            {editsStale && handEditSummary && (
-              <div className="gce-post-line gce-post-line-head" data-testid="post-stale-edits" role="status">
-                <span>{ed('post.staleEdits', { summary: handEditSummary })}</span>
-                <button className="post-expand-btn" data-testid="post-keep-edits" data-tooltip={ed('post.keepEditsTip')} onClick={onKeepEdits}>
-                  {ed('post.keepEdits')}</button>
-                <button className="post-expand-btn" data-testid="post-repost" data-tooltip={ed('post.repostTip')} onClick={onDiscardEdits}>
-                  {ed('post.repost')}</button>
-              </div>
-            )}
-            {!editsStale && handEditSummary && (
-              <div className="gce-post-line gce-post-line-head" data-testid="post-hand-edited">
-                <span>{ed('post.handEdited', { summary: handEditSummary })}</span>
-                <button className="post-expand-btn" data-testid="post-discard-edits" data-tooltip={ed('post.discardEditsTip')} onClick={onDiscardEdits}>
-                  {ed('post.discardEdits')}</button>
-              </div>
-            )}
-          </>)}
-          <span className="lib-meta">{words("PostProcessModal.lines", { value1: dialect, value2: lineCount.toLocaleString() })}</span>
-          <button
-            className="post-expand-btn"
-            onClick={onExpand}
-            disabled={!hasGcode}
-            data-tooltip={hasGcode ? words("PostProcessModal.expand_full_g_code_viewer") : words("PostProcessModal.no_g_code_to_expand")}
-          >
-            <Maximize2 size={13} />{words("PostProcessModal.expand")}</button>
-          {!editing && hasGcode && (
-            <button
-              className="post-expand-btn"
-              data-testid="post-preview-edit"
-              onClick={onStartEdit}
-              data-tooltip={ed('post.editTip')}
-            >
-              <FilePen size={13} />{ed('post.edit')}</button>
-          )}
-          {collapsible && (
-            <PanelCollapseToggle
-              panelKey={POST_PREVIEW_PANEL_KEY}
-              testId="post-preview-collapse"
-              collapseTip={words("PostProcessModal.collapse_the_g_code_preview")}
-              expandTip={words("PostProcessModal.expand_the_g_code_preview")}
-            />
-          )}
-        </div>
-      </div>
-
-      {folded && (
-        // Folding removes the room, never the verdict: errors stay visible.
-        <span className="lib-meta" data-testid="post-preview-folded-summary">
-          {diags.filter((d) => d.level === 'error').length}{words("PostProcessModal.error_s")}{' '}
-          {diags.filter((d) => d.level === 'warning').length}{words("PostProcessModal.warning_s")}</span>
-      )}
-
-      {!folded && showFileSelector && (
-        <div className="scope-file-selector">
-          <span className="lbl">{words("PostProcessModal.preview_file")}</span>
-          <ThemedListbox
-            testId="post-preview-file-select"
-            ariaLabel={words("PostProcessModal.preview_file")}
-            value={String(previewFileIndex)}
-            options={separateFiles.map((name, i) => ({
-              value: String(i),
-              label: words("PostProcessModal.previewFileNumber", { index: i + 1, count: separateFiles.length, name }),
-            }))}
-            onChange={(v) => onSelectFile(Number(v))}
-          />
-        </div>
-      )}
-
-      {folded ? null : !hasGcode ? (
-        <div
-          className="gcode post-gcode-empty"
-          data-testid="post-gcode-preview"
-          onContextMenu={openContextMenu}
-        >
-          {!hasSelection
-            ? words("PostProcessModal.no_operations_selected")
-            : enabledOpCount === 0
-            ? words("PostProcessModal.no_enabled_operations_to_post_enable_and")
-            : !result || result.ok === false
-              ? words("PostProcessModal.no_output_see_diagnostics_below")
-              : words("PostProcessModal.no_moves_emitted")}
-        </div>
-      ) : editing ? (
-        <>
-          <div className="gce-post-editor" onContextMenu={openContextMenu}>
-            <GcodeEditor value={shownGcode} onChange={onEditText} marks={marks} testId="post-gcode-editor" />
-          </div>
-        </>
-      ) : (
-        <pre
-          className="gcode"
-          data-testid="post-gcode-preview"
-          onContextMenu={openContextMenu}
-        >
-          {result.gcode}
-        </pre>
-      )}
-
-      {contextAt && (
-        <PostGcodeContextMenu
-          at={contextAt}
-          gcode={shownGcode}
-          onCopyAll={onCopyAll}
-          onOpenFull={hasGcode ? onExpand : undefined}
-          showRecompute={showRecompute}
-          onRecomputeAll={onRecomputeAll}
-          onClose={() => setContextAt(null)}
-        />
-      )}
-
-      {!folded && (<>
-      <div className="preview-head">
-        <span className="ttl">{words("PostProcessModal.diagnostics")}</span>
-        {showRecompute && (
-          <button
-            className="post-recompute-btn"
-            onClick={onRecomputeAll}
-            data-tooltip={words("PostProcessModal.recompute_every_enabled_operation_in_this_setup")}
-          >
-            <RefreshCw size={13} />{words("PostProcessModal.recompute_all")}</button>
-        )}
-      </div>
-      <div className="diag">
-        {editing && marks.length > 0 && (
-          <div className="diag-row diag-warn" data-testid="post-edited-marks-diag">
-            <span className="diag-ico">[!]</span>
-            <span>{words("PostProcessModal.edited_program_marked_lines", { value1: marks.length.toLocaleString() })}</span>
-          </div>
-        )}
-        {!hasSelection ? (
-          <div className="diag-row diag-info" role="status">
-            <span className="diag-ico">[i]</span>
-            <span>{words("PostProcessModal.no_operations_selected")}</span>
-          </div>
-        ) : diags.length === 0 ? (
-          <div className="diag-row diag-ok">
-            <span className="diag-ico">{words("PostProcessModal.ok")}</span>
-            <span>{editing
-              ? words("PostProcessModal.no_diagnostics_generated_program")
-              : words("PostProcessModal.no_diagnostics_program_assembled_cleanly")}</span>
-          </div>
-        ) : (
-          diags.map((d, i) => (
-            <div
-              key={`${d.code}-${i}`}
-              data-code={d.code}
-              className={`diag-row ${
-                d.level === 'error'
-                  ? 'diag-err'
-                  : d.level === 'warning'
-                    ? 'diag-warn'
-                    : 'diag-info'
-              }`}
-            >
-              <span className="diag-ico">
-                {d.level === 'error' ? '[X]' : d.level === 'warning' ? '[!]' : '[i]'}
-              </span>
-              <span>
-                {d.message}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-      </>)}
-    </div>
-  )
-}
-
-function PostGcodeContextMenu({
-  at,
-  gcode,
-  onCopyAll,
-  onOpenFull,
-  showRecompute,
-  onRecomputeAll,
-  onClose,
-}: {
-  at: { x: number; y: number }
-  gcode: string
-  onCopyAll: (gcode: string) => Promise<void>
-  onOpenFull?: () => void
-  showRecompute: boolean
-  onRecomputeAll: () => void
-  onClose: () => void
-}) {
-  const words = useText('setup-stock-tools-machine-post')
-  const menuRef = useRef<HTMLDivElement>(null)
-  const firstActionRef = useRef<HTMLButtonElement>(null)
-  const [copyError, setCopyError] = useState<string | null>(null)
-  const hasGcode = gcode.length > 0
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
-
-  useEffect(() => {
-    const menu = menuRef.current
-    if (menu) {
-      const bounds = menu.getBoundingClientRect()
-      if (bounds.right > window.innerWidth) menu.style.left = `${at.x - bounds.width}px`
-      if (bounds.bottom > window.innerHeight) menu.style.top = `${at.y - bounds.height}px`
-    }
-    firstActionRef.current?.focus()
-  }, [at])
-
-  const copyAll = async () => {
-    setCopyError(null)
-    try {
-      await onCopyAll(gcode)
-      onClose()
-    } catch (error) {
-      setCopyError(error instanceof Error ? error.message : String(error))
-    }
-  }
-
-  return (
-    <>
-      <div
-        className="sketch-context-overlay"
-        onPointerDown={onClose}
-        onContextMenu={(event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          onClose()
-        }}
-      />
-      <div
-        ref={menuRef}
-        className="sketch-context-menu"
-        style={{ left: at.x, top: at.y }}
-        role="menu"
-        aria-label={words("PostProcessModal.g_code_context_menu")}
-        data-testid="post-gcode-context-menu"
-        onContextMenu={(event) => {
-          event.preventDefault()
-          event.stopPropagation()
-        }}
-      >
-        <div className="sketch-context-label">{words("PostProcessModal.g_code_output")}</div>
-        {hasGcode && (
-          <button
-            ref={firstActionRef}
-            className="sketch-context-item"
-            role="menuitem"
-            onClick={() => void copyAll()}
-          >{words("PostProcessModal.copy_all_g_code")}</button>
-        )}
-        {hasGcode && onOpenFull && (
-          <button
-            className="sketch-context-item"
-            role="menuitem"
-            onClick={() => {
-              onOpenFull()
-              onClose()
-            }}
-          >{words("PostProcessModal.open_full_preview")}</button>
-        )}
-        {showRecompute && (
-          <>
-            {hasGcode && <div className="sketch-context-sep" />}
-            <button
-              ref={hasGcode ? undefined : firstActionRef}
-              className="sketch-context-item"
-              role="menuitem"
-              onClick={() => {
-                onRecomputeAll()
-                onClose()
-              }}
-            >{words("PostProcessModal.recompute_all")}</button>
-          </>
-        )}
-        {copyError && (
-          <div className="post-gcode-context-error" role="alert">
-            {copyError}
-          </div>
-        )}
-      </div>
-    </>
-  )
-}
-
-// Full-screen g-code viewer with line numbers + go-to-line (G).
-function GcodeFlyout({
-  gcode,
-  dialect,
-  onCopyAll,
-  showRecompute,
-  onRecomputeAll,
-  onClose,
-}: {
-  gcode: string
-  dialect: string
-  onCopyAll: (gcode: string) => Promise<void>
-  showRecompute: boolean
-  onRecomputeAll: () => void
-  onClose: () => void
-}) {
-  const words = useText('setup-stock-tools-machine-post')
-  const lines = useMemo(() => gcode.replace(/\n$/, '').split('\n'), [gcode])
-  const [gotoValue, setGotoValue] = useState('')
-  const [highlightLine, setHighlightLine] = useState<number | null>(null)
-  const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const lineRefs = useRef<(HTMLDivElement | null)[]>([])
-  const selectAllNumeric = useSelectAllOnClick()
-
-  // Esc closes the flyout.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && contextAt === null) onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [contextAt, onClose])
-
-  const goToLine = () => {
-    const n = parseInt(gotoValue, 10)
-    if (Number.isNaN(n) || n < 1 || n > lines.length) return
-    const el = lineRefs.current[n - 1]
-    if (el) {
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-      setHighlightLine(n)
-    }
-  }
-
-  return (
-    <div
-      className="gcode-flyout-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div className="gcode-flyout" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="gcode-flyout-head">
-          <span className="gcode-flyout-title">{words("PostProcessModal.full_g_code_lines", { value1: dialect, value2: lines.length.toLocaleString() })}</span>
-          <div className="gcode-flyout-goto">
-            <label htmlFor="gcode-goto">{words("PostProcessModal.go_to_line")}</label>
-            <input
-              id="gcode-goto"
-              className="mform-input mform-input-sm mform-input-mono"
-              type="text" inputMode="decimal"
-              onFocus={selectAllNumeric.onFocus}
-              onMouseUp={selectAllNumeric.onMouseUp}
-              min={1}
-              max={lines.length}
-              value={gotoValue}
-              onChange={(e) => setGotoValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') goToLine()
-              }}
-              placeholder={words("PostProcessModal.symbol_5")}
-            />
-            <button className="modal-btn modal-btn-ghost" onClick={goToLine}>{words("PostProcessModal.go")}</button>
-          </div>
-          <button
-            className="modal-close-btn gcode-flyout-close"
-            onClick={onClose}
-            data-tooltip={words("PostProcessModal.close_esc")}
-            aria-label={words("PostProcessModal.close")}
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div
-          className="gcode-flyout-body"
-          ref={scrollRef}
-          data-testid="gcode-flyout-body"
-          onContextMenu={(event) => {
-            if (gcode.length === 0 && !showRecompute) return
-            event.preventDefault()
-            event.stopPropagation()
-            setContextAt({ x: event.clientX, y: event.clientY })
-          }}
-        >
-          {lines.map((ln, i) => (
-            <div
-              key={i}
-              ref={(el) => {
-                lineRefs.current[i] = el
-              }}
-              className={`gcode-line${highlightLine === i + 1 ? ' gcode-line-hl' : ''}`}
-            >
-              <span className="gcode-lineno">{i + 1}</span>
-              <span className="gcode-linetext">{ln === '' ? ' ' : ln}</span>
-            </div>
-          ))}
-        </div>
-        {contextAt && (
-          <PostGcodeContextMenu
-            at={contextAt}
-            gcode={gcode}
-            onCopyAll={onCopyAll}
-            showRecompute={showRecompute}
-            onRecomputeAll={onRecomputeAll}
-            onClose={() => setContextAt(null)}
-          />
-        )}
-      </div>
-    </div>
-  )
-}
-
-function AboutTab({ config }: { config: PostConfig }) {
-  const words = useText('setup-stock-tools-machine-post')
-  const cap = config.capabilities
-  return (
-    <div className="post-about">
-      <div className="mform-section-header">{words("PostProcessModal.about_this_post")}</div>
-      <dl className="post-about-dl">
-        <dt>{words("PostProcessModal.label")}</dt><dd>{config.label}</dd>
-        <dt>{words("PostProcessModal.id")}</dt><dd>{config.id}</dd>
-        <dt>{words("PostProcessModal.built_in")}</dt><dd>{config.builtin ? words("PostProcessModal.yes") : words("PostProcessModal.no")}</dd>
-        <dt>{words("PostProcessModal.arcs")}</dt><dd>{cap.arcs ? words("PostProcessModal.emit_g2_g3_toleranced_arc_collapse") : words("PostProcessModal.linear_only")}</dd>
-        <dt>{words("PostProcessModal.tool_change")}</dt><dd>{cap.toolChange}</dd>
-        <dt>{words("PostProcessModal.comment_style")}</dt><dd>{cap.comment}</dd>
-        <dt>{words("PostProcessModal.dwell_units")}</dt><dd>{cap.dwellUnits}</dd>
-        <dt>{words("PostProcessModal.work_offsets")}</dt>
-        <dd>
-          {cap.workOffsets.g54_59 ? 'G54-G59' : words("PostProcessModal.none_2")}
-          {cap.workOffsets.g10 ? ', G10 L2' : ''}
-        </dd>
-        <dt>{words("PostProcessModal.feed_mode")}</dt><dd>{cap.feedMode}</dd>
-      </dl>
-    </div>
-  )
-}
-
 // ---- WO-2637: tool numbers for this program --------------------------------
 // English here until the catalog grant (src/i18n/locales/en/
 // setup-stock-tools-machine-post.ts) lets these join the text catalog.
-type ToolNumberRow = { tool: Tool; postsAs: number | undefined; sharesWith: string[] }
+export type ToolNumberRow = { tool: Tool; postsAs: number | undefined; sharesWith: string[] }
 
-function ToolNumbersSection({ rows, onSet }: {
-  rows: ToolNumberRow[]
-  onSet: (tool: Tool, n: number | null) => void
-}) {
-  const words = useText('setup-stock-tools-machine-post')
-  const conflicts = rows.some((row) => row.sharesWith.length > 0)
-  return (
-    <div data-testid="post-tool-numbers">
-      <div className="mform-section-header">{words("PostProcessModal.toolNumbersHeader")}</div>
-      {conflicts && (
-        <div className="op-hint" data-testid="post-tool-numbers-conflict" style={{ color: 'var(--text-danger)' }}>
-          {words("PostProcessModal.toolNumbersConflict")}
-        </div>
-      )}
-      {rows.map((row) => (
-        <ToolNumberField key={row.tool.id} row={row} onSet={onSet} />
-      ))}
-    </div>
-  )
-}
-
-function ToolNumberField({ row, onSet }: { row: ToolNumberRow; onSet: (tool: Tool, n: number | null) => void }) {
-  const words = useText('setup-stock-tools-machine-post')
-  const { tool, postsAs, sharesWith } = row
-  const shown = postsAs === undefined ? '' : String(postsAs)
-  const [draft, setDraft] = useState(shown)
-  useEffect(() => { setDraft(shown) }, [shown])
-  const commit = () => {
-    const trimmed = draft.trim()
-    if (trimmed === '') { onSet(tool, null); return }
-    const n = Number(trimmed)
-    if (isPostToolNumber(n)) onSet(tool, n)
-    else setDraft(shown)
-  }
-  const library = tool.toolNumber === undefined
-    ? words("PostProcessModal.toolNumberNoneInLibrary")
-    : words("PostProcessModal.toolNumberInLibrary", { number: String(tool.toolNumber) })
-  return (
-    <div className="mform-row" data-testid={`post-tool-number-row-${tool.id}`}>
-      <span className="mform-label" title={tool.name}>{tool.name}</span>
-      <span className="mform-label" style={{ minWidth: 'auto' }}>{words("PostProcessModal.toolNumberLetter")}</span>
-      <input
-        className="mform-input mform-input-sm mform-input-mono"
-        type="text" inputMode="numeric"
-        aria-label={words("PostProcessModal.toolNumberFieldLabel", { name: tool.name })}
-        data-testid={`post-tool-number-${tool.id}`}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => { if (e.key === 'Enter') commit() }}
-      />
-      <span className="op-hint" style={{ margin: 0 }}>
-        {sharesWith.length > 0
-          ? words("PostProcessModal.toolNumberSharesWith", {
-            number: String(postsAs),
-            names: sharesWith.map((name) => `"${name}"`).join(', '),
-            library,
-          })
-          : words("PostProcessModal.toolNumberPostsAs", { number: String(postsAs), library })}
-      </span>
-    </div>
-  )
-}
-
-function Toggle({
-  checked,
-  onChange,
-  disabled,
-}: {
-  checked: boolean
-  onChange: (v: boolean) => void
-  disabled?: boolean
-}) {
-  return (
-    // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- covers
-    // this control's own track+knob children (PANEL-INTERNAL in the UI-70
-    // census: internal to this switch, not a canvas overlay).
-    <label className={`toggle${disabled ? ' toggle-disabled' : ''}`} data-ui78-sanctioned="">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <span className="track" />
-      <span className="knob" />
-    </label>
-  )
-}
-
-// ============================================================
-// Small helpers
-// ============================================================
-
-function clampInt(raw: string, lo: number, hi: number): number {
-  const n = parseInt(raw, 10)
-  if (Number.isNaN(n)) return lo
-  return Math.max(lo, Math.min(hi, n))
-}
-
-function floatClamp(raw: string, lo: number, hi: number): number {
-  const n = parseFloat(raw)
-  if (Number.isNaN(n)) return lo
-  return Math.max(lo, Math.min(hi, n))
-}
-
-function floatOrUndef(raw: string): number | undefined {
-  if (raw.trim() === '') return undefined
-  const n = parseFloat(raw)
-  return Number.isNaN(n) ? undefined : n
-}
-
-function numOrEmpty(v: unknown): number | string {
-  return typeof v === 'number' ? v : ''
-}
 
 // Split a textarea value into literal lines, dropping a single trailing blank.
-function splitLines(v: string): string[] {
+export function splitLines(v: string): string[] {
   const lines = v.split('\n')
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
   return lines

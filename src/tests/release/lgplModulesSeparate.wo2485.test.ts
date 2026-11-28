@@ -120,7 +120,7 @@ describe('WO-2485 replaceable LGPL production modules (run npm run build first)'
           heights: { clearanceHeight: 30, clearanceHeightMode: 'absolute', retractHeight: 25, feedHeight: 22,
             topHeight: 10, topHeightMode: 'absolute', bottomHeight: 5, bottomHeightMode: 'absolute' },
           passes: { stepdown: 2.5, stepover: 2.4, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
-          linking: { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+          linking: { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, },
           tool: { id: 'flat6', name: '6 mm flat end mill', type: 'flat_end_mill', diameter: 6, fluteLength: 20,
             shankDiameter: 6, overallLength: 60, lengthBelowHolder: 40, numberOfFlutes: 2, material: 'carbide', coating: 'none', notes: '',
             feedsAndSpeeds: { default: { rpm: 10000, feedRate: 1000, plungeRate: 300, depthOfCut: 2.5, stepover: 2.4 } } },

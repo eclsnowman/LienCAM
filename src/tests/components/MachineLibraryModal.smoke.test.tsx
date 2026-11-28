@@ -228,8 +228,8 @@ describe('MachineLibraryModal render smoke', () => {
 
     const saved = useCamStore.getState().machineLibrary.find((m) => m.id === 'wo1698-defined')!
     expect(machineTravel(saved).x).toBe(250)
-    // The flat legacy field is untouched - one record, not two.
-    expect(saved.travel).toEqual({ x: 100, y: 100, z: 50 })
+    // Owner 11-24, P3-19: discard the masked X copy; unstated Y/Z remain standalone.
+    expect(saved.travel).toEqual({ y: 100, z: 50 })
     expect(consumeMachineDefinitionSection('wo1698-defined')).toBeNull()
   })
 })

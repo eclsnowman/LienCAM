@@ -1,3 +1,5 @@
+import { machineControllerDefinition, machineHasNoHomeSwitches } from '../../types'
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -25,6 +27,7 @@ import { adoptMachineDocument, useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 import type { MachineConfig } from '../../types'
 import { createDefaultControllerDefinition, machineRapidRate } from '../../types'
+import { expectInertToggle } from '../helpers/unavailableToggle'
 
 const originalMachine = useCamStore.getState().project.machine
 const originalLibrary = useCamStore.getState().machineLibrary
@@ -40,7 +43,7 @@ function Harness({ initial }: { initial: MachineConfig }) {
     <>
       <GrblSettingsTable machine={machine} onChange={(mut) => setMachine((current) => mut(current))} />
       <output data-testid="stored-settings">{JSON.stringify(machine.grblSettings ?? {})}</output>
-      <output data-testid="axis-settings">{JSON.stringify(machine.controllerDefinition?.axes ?? [])}</output>
+      <output data-testid="axis-settings">{JSON.stringify(machineControllerDefinition(machine)?.axes ?? [])}</output>
     </>
   )
 }
@@ -129,13 +132,13 @@ describe('WO-1115 GRBL setting vocabulary', () => {
       100: '320.000', 101: '', 111: '1500.000', 122: '100.000',
     })
 
-    expect(recorded.controllerDefinition?.axes.find((axis) => axis.axis === 'X')?.stepsPerUnit).toBe(320)
-    expect(recorded.controllerDefinition?.axes.find((axis) => axis.axis === 'Y')?.maxVelocity).toBe(1500)
-    expect(recorded.controllerDefinition?.axes.find((axis) => axis.axis === 'Z')?.acceleration).toBe(100)
+    expect(machineControllerDefinition(recorded)?.axes.find((axis) => axis.axis === 'X')?.stepsPerUnit).toBe(320)
+    expect(machineControllerDefinition(recorded)?.axes.find((axis) => axis.axis === 'Y')?.maxVelocity).toBe(1500)
+    expect(machineControllerDefinition(recorded)?.axes.find((axis) => axis.axis === 'Z')?.acceleration).toBe(100)
     expect(resolveMachineMotion({ machine: recorded, connectionKind: null }).axes.y.maxVelocityMmMin)
       .toBe(1500)
     expect(machineAxisAccelerations(recorded)?.z).toBe(100)
-    expect(recorded.controllerDefinition?.axes.find((axis) => axis.axis === 'Y')?.stepsPerUnit)
+    expect(machineControllerDefinition(recorded)?.axes.find((axis) => axis.axis === 'Y')?.stepsPerUnit)
       .toBe(machine.controllerDefinition.axes.find((axis) => axis.axis === 'Y')?.stepsPerUnit)
     expect(machine.controllerDefinition.axes.find((axis) => axis.axis === 'Z')?.acceleration).not.toBe(100)
   })
@@ -150,11 +153,13 @@ describe('WO-1115 GRBL setting vocabulary', () => {
       130: '750', 131: '500', 132: '120',
     })
 
-    expect(recorded.travel).toEqual({ x: 750, y: 500, z: 120 })
+    expect(machineTravel(recorded)).toEqual({ x: 750, y: 500, z: 120 })
+    expect(recorded.travel).toBeUndefined()
     expect(recorded.maxSpindleRpm).toBe(18000)
     expect(recorded.minSpindleRpm).toBe(6000)
-    expect(recorded.noHomingSwitches).toBe(false)
-    expect(recorded.controllerDefinition?.axes.map((axis) => ({
+    expect(machineHasNoHomeSwitches(recorded)).toBe(false)
+    expect(recorded.noHomingSwitches).toBeUndefined()
+    expect(machineControllerDefinition(recorded)?.axes.map((axis) => ({
       axis: axis.axis,
       softLimitMin: axis.softLimitMin,
       softLimitMax: axis.softLimitMax,
@@ -166,7 +171,7 @@ describe('WO-1115 GRBL setting vocabulary', () => {
       { axis: 'Y', softLimitMin: -500, softLimitMax: 0, directionInverted: false, limitsInverted: true, homeInverted: true },
       { axis: 'Z', softLimitMin: -120, softLimitMax: 0, directionInverted: true, limitsInverted: true, homeInverted: true },
     ])
-    expect(recorded.controllerDefinition?.homing.perAxis).toMatchObject({
+    expect(machineControllerDefinition(recorded)?.homing.perAxis).toMatchObject({
       X: { direction: 'positive', slowSpeed: 125.5, fastSpeed: 900, backOff: 3.25 },
       Y: { direction: 'negative', slowSpeed: 125.5, fastSpeed: 900, backOff: 3.25 },
       Z: { direction: 'positive', slowSpeed: 125.5, fastSpeed: 900, backOff: 3.25 },
@@ -213,26 +218,29 @@ describe('WO-1115 GRBL setting vocabulary', () => {
       },
     }
 
-    expect(adoptMachineDocument(conflicting)).toBe(conflicting)
+    // Owner 11-24, P3-19: discard definition/flat mirrors of the GRBL-owned rows.
+    expect(adoptMachineDocument(conflicting)).not.toBe(conflicting)
     act(() => {
       useCamStore.setState({ machineLibrary: [derived] })
       useCamStore.getState().updateMachineInLibrary(machine.id, conflicting)
     })
     const adopted = useCamStore.getState().machineLibrary[0]
 
-    expect(adopted.travel.x).toBe(999)
+    expect(machineTravel(adopted).x).toBe(750)
+    expect(adopted.travel).toBeUndefined()
     expect(adopted.maxSpindleRpm).toBe(24000)
-    expect(adopted.noHomingSwitches).toBe(true)
-    expect(adopted.controllerDefinition?.axes[0]).toMatchObject({
-      softLimitMin: -999,
+    expect(machineHasNoHomeSwitches(adopted)).toBe(false)
+    expect(adopted.noHomingSwitches).toBeUndefined()
+    expect(machineControllerDefinition(adopted)?.axes[0]).toMatchObject({
+      softLimitMin: -750,
       softLimitMax: 0,
-      dirPin: { negate: false },
+      dirPin: { negate: true },
       homePin: { negate: false },
       limitMinusPin: { negate: false },
       limitPlusPin: { negate: false },
     })
-    expect(adopted.controllerDefinition?.homing.perAxis.Z?.direction).toBe('positive')
-    expect(adopted.grblSettings).toEqual(machine.grblSettings)
+    expect(machineControllerDefinition(adopted)?.homing.perAxis.Z?.direction).toBe('negative')
+    expect(adopted.grblSettings).toEqual(Object.fromEntries(Object.entries(machine.grblSettings ?? {}).filter(([id]) => !['30', '31'].includes(id))))
   })
 })
 
@@ -313,7 +321,7 @@ describe('WO-1115 Definition table', () => {
     fireEvent.click(screen.getByTestId('machine-def-panel-save'))
     await waitFor(() => expect(useCamStore.getState().machineLibrary[0].grblSettings)
       .toEqual({ 110: '6000' }))
-    expect(useCamStore.getState().machineLibrary[0].controllerDefinition?.axes
+    expect(machineControllerDefinition(useCamStore.getState().machineLibrary[0])?.axes
       .find((axis) => axis.axis === 'X')?.maxVelocity).toBe(6000)
   })
 
@@ -378,8 +386,8 @@ describe('WO-1115 Definition table', () => {
     expect(screen.getByTestId('machine-def-grbl-homing-direction-X').textContent).toBe('negative')
     expect(screen.getByTestId('machine-def-grbl-homing-direction-Y').textContent).toBe('positive')
     expect(screen.getByTestId('machine-def-grbl-homing-direction-Z').textContent).toBe('negative')
-    expect(screen.queryByLabelText('X soft limit minimum')).toBeNull()
-    expect(screen.queryByLabelText('X soft limit maximum')).toBeNull()
+    expect(screen.queryByLabelText('X travel minimum')).toBeNull()
+    expect(screen.queryByLabelText('X travel maximum')).toBeNull()
     expect(screen.queryByLabelText('X homing direction')).toBeNull()
     expect(screen.queryByLabelText('X homing fast speed')).toBeNull()
     expect(screen.queryByLabelText('X homing slow speed')).toBeNull()
@@ -393,9 +401,10 @@ describe('WO-1115 Definition table', () => {
     fireEvent.click(screen.getByTestId('machine-def-panel-axis-pins-more-Y'))
     expect(screen.queryByLabelText('Y homing value')).toBeNull()
     expect(screen.getByLabelText('Y homing auto zero')).toBeTruthy()
-    expect(screen.getByTestId('machine-def-panel-homing-define-X')).toBeTruthy()
-    expect(screen.getByTestId('machine-def-panel-unset-soft-limits').textContent)
-      .toContain('Read $130-$132 from GRBL for X/Y/Z')
+    // Owner 11-24, P3-19: the raw GRBL rows already state X homing.
+    expect(screen.queryByTestId('machine-def-panel-homing-define-X')).toBeNull()
+    // Owner 11-24, P3-19: the stored raw travel rows already state the bounds.
+    expect(screen.queryByTestId('machine-def-panel-unset-soft-limits')).toBeNull()
   })
 
   it('keeps fourth-axis travel and homing editable when GRBL owns X/Y/Z', () => {
@@ -418,12 +427,12 @@ describe('WO-1115 Definition table', () => {
     render(<MachineDefinitionPanel connectionKind="serial" />)
     fireEvent.click(screen.getByTestId('machine-def-tab-machine'))
 
-    expect(screen.queryByLabelText('X soft limit minimum')).toBeNull()
+    expect(screen.queryByLabelText('X travel minimum')).toBeNull()
     expect(screen.queryByLabelText('X homing direction')).toBeNull()
     expect(screen.getByTestId('machine-def-grbl-travel-X').textContent).toBe('750')
 
-    const softMin = screen.getByLabelText('A soft limit minimum') as HTMLInputElement
-    const softMax = screen.getByLabelText('A soft limit maximum') as HTMLInputElement
+    const softMin = screen.getByLabelText('A travel minimum') as HTMLInputElement
+    const softMax = screen.getByLabelText('A travel maximum') as HTMLInputElement
     const direction = screen.getByLabelText('A homing direction') as HTMLSelectElement
     const fast = screen.getByLabelText('A homing fast speed') as HTMLInputElement
     // WO-1690: slow approach and back off are behind A's own "Pins and more" drawer.
@@ -440,7 +449,7 @@ describe('WO-1115 Definition table', () => {
     fireEvent.change(slow, { target: { value: '80' } })
     fireEvent.change(backOff, { target: { value: '2.5' } })
 
-    expect((screen.getByLabelText('A soft limit minimum') as HTMLInputElement).value).toBe('-360')
+    expect((screen.getByLabelText('A travel minimum') as HTMLInputElement).value).toBe('-360')
     expect((screen.getByLabelText('A homing direction') as HTMLSelectElement).value).toBe('positive')
     expect((screen.getByLabelText('A homing fast speed') as HTMLInputElement).value).toBe('700')
   })
@@ -477,8 +486,11 @@ describe('WO-1115 Definition table', () => {
     const xLimitMinus = screen.getByLabelText('X limit- negate') as HTMLInputElement
     const xLimitPlus = screen.getByLabelText('X limit+ negate') as HTMLInputElement
     expect(xDirection.checked).toBe(true)
-    expect([xDirection, xHome, xLimitMinus, xLimitPlus]
-      .every((input) => input.disabled)).toBe(true)
+    // #552 (Architect ruling 11-05, option b): GRBL-owned polarity is an unavailable kit Toggle,
+    // not natively disabled; it stays inert to click, Space and Enter, and names the $3/$5 box
+    for (const input of [xDirection, xHome, xLimitMinus, xLimitPlus]) {
+      expect(expectInertToggle(input, () => useCamStore.getState().project.machine)).not.toBe('')
+    }
     expect(xHome.checked).toBe(true)
     expect((screen.getByLabelText('X dir port') as HTMLInputElement).disabled).toBe(false)
     expect((screen.getByLabelText('X dir pin') as HTMLInputElement).disabled).toBe(false)
@@ -486,12 +498,12 @@ describe('WO-1115 Definition table', () => {
     fireEvent.click(screen.getByTestId('machine-def-panel-axis-pins-more-Y'))
     const yDirection = screen.getByLabelText('Y dir negate') as HTMLInputElement
     expect(yDirection.checked).toBe(false)
-    expect(yDirection.disabled).toBe(true)
+    expectInertToggle(yDirection, () => useCamStore.getState().project.machine)
 
     fireEvent.click(screen.getByTestId('machine-def-panel-axis-pins-more-A'))
     const fourthAxisPolarities = ['dir', 'home', 'limit-', 'limit+']
       .map((label) => screen.getByLabelText(`A ${label} negate`) as HTMLInputElement)
-    expect(fourthAxisPolarities.every((input) => !input.disabled)).toBe(true)
+    expect(fourthAxisPolarities.every((input) => !input.disabled && input.getAttribute('aria-disabled') !== 'true')).toBe(true)
     fireEvent.click(fourthAxisPolarities[0])
     expect((screen.getByLabelText('A dir negate') as HTMLInputElement).checked).toBe(true)
   })

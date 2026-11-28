@@ -3,11 +3,16 @@ export interface CaptureServerOptions {
   repoRoot?: string
   host?: string
   timeoutMs?: number
+  /** Load the app once and wait out Vite's first-load dependency reload before `run` (default true; a path warms that page). */
+  warm?: boolean | string
+  /** Watch source changes and enable HMR (default true); static regressions can disable both. */
+  watch?: boolean
 }
 
 export interface CaptureServerContext {
   baseUrl: string
   server: import('node:child_process').ChildProcess
+  output: () => string
 }
 
 export function withViteCaptureServer<T>(

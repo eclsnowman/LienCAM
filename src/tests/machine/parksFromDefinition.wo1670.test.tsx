@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1670 - PARKS AND SAFE Z COME FROM THE MACHINE DEFINITION, NEVER RETYPED.
@@ -57,11 +58,11 @@ const {
 } = await import('../../lib/machine/machineSession')
 
 const ROOT = process.cwd()
-const PRO = readFileSync(join(ROOT, 'docs/machine/profiles/LienCNCV2.pro'), 'utf8')
-const MACRO_DIR = join(ROOT, 'src/tests/evidence/WO-1670/macros')
-const MACROS = readdirSync(MACRO_DIR).map((name) => ({
+const PRO = readFileSync(fixturePath(join(ROOT, 'docs/machine/profiles/LienCNCV2.pro')), 'utf8')
+const MACRO_DIR = join(ROOT, 'src/tests/fixtures/WO-1670/macros')
+const MACROS = readdirSync(fixturePath(MACRO_DIR)).map((name) => ({
   name: `Macro_LienCNCV2/${name}`,
-  text: readFileSync(join(MACRO_DIR, name), 'utf8'),
+  text: readFileSync(fixturePath(join(MACRO_DIR, name)), 'utf8'),
 }))
 
 function positionMacro(id: string, label: string, x: number, y: number, z: number, mCode: number | null): MachineMacro {
@@ -134,7 +135,7 @@ describe('import: Operator\'s .pro with his macro folder beside it', () => {
   })
 
   it('a second profile, which states no safe Z and brings no macros: no parks, no safe Z invented', () => {
-    const other = readFileSync(join(ROOT, 'src/tests/evidence/WO-915/scratch-profile.pro'), 'utf8')
+    const other = readFileSync(fixturePath(join(ROOT, 'src/tests/fixtures/WO-915/scratch-profile.pro')), 'utf8')
     expect(other).not.toMatch(/SafeZ=/)
     const preview = previewLocalUccncProfile(null, 'scratch-profile.pro', other, [])
     expect(preview.parkMacros ?? []).toEqual([])

@@ -80,7 +80,7 @@ describe('ExtrudeDialog (WO INT-4A)', () => {
     expect(dag.getNode('F1')?.payload.distance).toBe(10)
   })
 
-  it('WO INT-4A-R1.1: binding a driving expression sets payload.expression and consumes the referenced parameter', () => {
+  it('WO INT-4A-R1.1: binding a driving expression sets payload.expressions and consumes the referenced parameter', () => {
     const { dag, history } = setupWithSketch()
     dag.insertNode({ id: 'param:base', kind: 'parameter', payload: { name: 'base', expression: '5', value: 5 } })
     dag.insertNode({ id: 'F1', kind: 'feature', consumes: ['SK1'], payload: { opType: 'extrude', sketchId: 'SK1', distance: 10, name: 'Extrude F1' } })
@@ -91,7 +91,7 @@ describe('ExtrudeDialog (WO INT-4A)', () => {
     fireEvent.click(screen.getByTestId('dialog-shell-apply'))
 
     const node = dag.getNode('F1')
-    expect(node?.payload.expression).toBe('base*7')
+    expect(node?.payload.expressions).toEqual({ distance: 'base*7' }) // B-04: one expressions map (ADR-0040)
     expect(node?.consumes.slice().sort()).toEqual(['SK1', 'param:base'])
   })
 
@@ -105,7 +105,7 @@ describe('ExtrudeDialog (WO INT-4A)', () => {
     fireEvent.change(expressionInput, { target: { value: '1 + ' } })
     fireEvent.click(screen.getByTestId('dialog-shell-apply'))
 
-    expect(dag.getNode('F1')?.payload.expression).toBeUndefined()
+    expect(dag.getNode('F1')?.payload.expressions).toBeUndefined() // B-04: one expressions map (ADR-0040)
     expect(dag.getNode('F1')?.payload.distance).toBe(10)
     expect(screen.getByTestId('extrude-distance-expression-error')).toBeTruthy()
   })

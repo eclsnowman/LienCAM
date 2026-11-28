@@ -49,10 +49,20 @@ import type { SketchDocumentPort, SketchNoticeSeverity } from '../../../lib/sket
 import type {
   Sketch, SketchConstraint, SketchEntity, Vec2,
 } from '../../../lib/sketch/sketcher'
+import type { SketchTextEntity, TextPathAlign } from '../../../lib/sketch/types'
+import { isDegenerateText } from '../../../lib/sketch/text'
+import { DEFAULT_FONT_FAMILY } from '../../../lib/sketch/textOutline'
+import { operatorText } from '../../../i18n/locales/en/console-and-operator-messages'
+// B-03: the Text tool's options (height, angle, font, mirror, spacing) are set on the sketch card,
+// which is the one sketch environment's card and keeps them on the CAM store. Placement reads them
+// there, exactly like CAM's placeSketchTextEntity.
+import { useCamStore } from '../../../store'
 import type { ToolCommit } from '../../../lib/sketch/tools/toolMachine'
 import { toggleConstructionFlags } from '../../../lib/sketch/tools/toolMachine'
 import type { SketchDocTransform } from '../../../lib/sketch/tools/trimTool'
 import { deleteFromSketch } from '../../../lib/sketch/deleteSelection'
+import { carryEntityLayers, lockedLayerTouched } from '../../../lib/sketch/layers'
+import { applySketchParamConsumes } from './sketchParameters'
 import {
   beginBlockEdit as beginBlockEditPure, finishBlockEdit as finishBlockEditPure,
 } from '../../../lib/sketch/blocks'
@@ -90,6 +100,9 @@ class SketchStepCommand implements Command {
   private readonly before: Record<string, unknown>
   private after: Record<string, unknown>
   private alreadyApplied = true
+  /** B-04 slice 2: consumes before/after, only when a named dimension changed them. */
+  private consumesBefore: readonly string[] | undefined
+  private consumesAfter: readonly string[] | undefined
 
   constructor(id: string, before: Record<string, unknown>, after: Record<string, unknown>) {
     this.id = id
@@ -102,6 +115,11 @@ class SketchStepCommand implements Command {
     this.after = after
   }
 
+  recordConsumes(before: readonly string[], after: readonly string[]): void {
+    this.consumesBefore ??= before // the first `before` of the gesture wins
+    this.consumesAfter = after
+  }
+
   do(dag: FeatureDag): void {
     if (this.alreadyApplied) {
       // The very first execute(): the gesture's write is already in the dag. Re-writing it here
@@ -110,10 +128,12 @@ class SketchStepCommand implements Command {
       this.alreadyApplied = false
       return
     }
+    if (this.consumesAfter !== undefined) dag.setConsumes(this.id, [...this.consumesAfter])
     dag.setPayload(this.id, this.after)
   }
 
   undo(dag: FeatureDag): void {
+    if (this.consumesBefore !== undefined) dag.setConsumes(this.id, [...this.consumesBefore])
     dag.setPayload(this.id, this.before)
     // A subsequent redo() must APPLY, not skip.
     this.alreadyApplied = false
@@ -166,6 +186,11 @@ export function settleWorkbenchDimensionPlacement(dimId: string, accept: boolean
   }
 }
 
+// B-03: an open text edit does not outlive its session (cancel / unmount end it without a commit).
+sketchSessionStore.subscribe(() => {
+  if (textEdit !== null && !sketchSessionStore.getState().active) textEdit = null
+})
+
 // Closing the editor, including leaving the session, keeps the measurement.
 // No document write here: the payload already contains that accepted value.
 sketchSessionStore.subscribe(() => {
@@ -174,10 +199,48 @@ sketchSessionStore.subscribe(() => {
   }
 })
 
+/** B-03: the open text edit. `before` is the payload the edit started on (for a fresh placement,
+ *  the payload WITHOUT the new text), so commit records one undo step from there. `original` is the
+ *  pre-edit entity Esc restores (null for a fresh placement). */
+let textEdit: {
+  id: string
+  nodeId: string
+  isNew: boolean
+  before: Record<string, unknown>
+  original: SketchTextEntity | null
+} | null = null
+
+/** A live text-edit write: lands in the document and the view, records no undo step (commit
+ *  records the one step for the whole edit). */
+function writeTextLive(next: Sketch): void {
+  if (dimensionPlacement) settleWorkbenchDimensionPlacement(dimensionPlacement.dimId, true)
+  openStep = null
+  commitSketch(next)
+}
+
+/** Patch the text under edit (the typed string, an anchor-pill change). */
+export function patchWorkbenchTextEdit(patch: Partial<SketchTextEntity>): void {
+  const st = sketchSessionStore.getState()
+  const id = st.textEditId
+  if (id === null || st.sketch === null) return
+  writeTextLive({
+    ...st.sketch,
+    entities: st.sketch.entities.map((e) => (e.id === id && e.kind === 'text' ? { ...e, ...patch } : e)),
+  })
+}
+
+/** Repaint the sketch layer after a view-only change (edit tint, caret) -- the layer only re-reads
+ *  view state when the page's onDocumentChanged hands it a fresh one. */
+export function repaintTextEdit(): void {
+  const { sketchNodeId } = sketchSessionStore.getState()
+  if (sketchNodeId !== null) deps()?.onDocumentChanged(sketchNodeId)
+}
+
 /** Test seam ONLY: the module-level step latch must not leak between tests. */
 export function __resetSketchDocumentPort(): void {
   openStep = null
   dimensionPlacement = null
+  textEdit = null
   dragPlan = null
 }
 
@@ -211,8 +274,24 @@ function commitSketch(next: Sketch, opts?: { clearSelection?: boolean }): void {
 
   const prior = d.dag.getNode(sketchNodeId)?.payload
   if (prior === undefined) return
-  const sessionNext = injectWorkbenchOrigin(next, frame)
+  // WO-3357 in the part editor: what a tool or paste adds lands on the current layer, an entity keeps
+  // the layer it is on, and an edit that changes a LOCKED layer is refused with its reason (the CAM
+  // store's guardingSketchLayerEdits rule, here for the one sketch environment). The origin anchors
+  // are the workbench's own and belong to no layer.
+  const live = sketchSessionStore.getState().sketch
+  const liveDoc = live === null ? null : stripWorkbenchOrigin(live)
+  const doc = stripWorkbenchOrigin(next)
+  const layered = Array.isArray(doc.layers) && doc.layers.length > 0 && liveDoc !== null ? carryEntityLayers(liveDoc, doc) : doc
+  if (liveDoc !== null && Array.isArray(layered.layers)) {
+    const locked = lockedLayerTouched(liveDoc, layered)
+    if (locked !== null) {
+      d.notice(workbenchText('workbenchSketchDocumentPort.layerIsLocked', { name: locked.name }), 'warning')
+      return
+    }
+  }
+  const sessionNext = injectWorkbenchOrigin(layered, frame)
   const nextPayload: Record<string, unknown> = { ...prior, sketch: stripWorkbenchOrigin(sessionNext) }
+  const consumesMoved = applySketchParamConsumes(d.dag, sketchNodeId, sessionNext) // B-04 slice 2
   d.dag.setPayload(sketchNodeId, nextPayload)
 
   sketchSessionStore.setState({
@@ -225,6 +304,7 @@ function commitSketch(next: Sketch, opts?: { clearSelection?: boolean }): void {
       dimensionPlacement.after = nextPayload
     } else if (openStep.cmd === null) {
       openStep.cmd = new SketchStepCommand(sketchNodeId, openStep.before, nextPayload)
+      if (consumesMoved) openStep.cmd.recordConsumes(consumesMoved.before, consumesMoved.after)
       d.history.execute(openStep.cmd) // first do() is a no-op; the write above already landed
       // WO SKC-15C-R1 (B2): tell the page a package undo step just entered `history`, so its parallel
       // touched-id stack stays in lockstep. Fired EXACTLY here -- the ONE place per gesture where a
@@ -234,6 +314,7 @@ function commitSketch(next: Sketch, opts?: { clearSelection?: boolean }): void {
       d.onHistoryStep(sketchNodeId)
     } else {
       openStep.cmd.extend(nextPayload)
+      if (consumesMoved) openStep.cmd.recordConsumes(consumesMoved.before, consumesMoved.after)
     }
   }
 
@@ -245,6 +326,12 @@ function commitSketch(next: Sketch, opts?: { clearSelection?: boolean }): void {
  * non-gesture commit. Opening a new step FINALIZES the previous one implicitly -- its command is
  * already in history with its final `after`, so there is nothing to flush.
  */
+/** One undo step that writes `next` (a layer edit from the sketch's Layers list). */
+export function commitWorkbenchSketchEdit(next: Sketch): void {
+  openStepNow()
+  commitSketch(next)
+}
+
 function openStepNow(): void {
   if (dimensionPlacement) settleWorkbenchDimensionPlacement(dimensionPlacement.dimId, true)
   const { sketchNodeId } = sketchSessionStore.getState()
@@ -690,31 +777,123 @@ export const workbenchSketchDocumentPort: SketchDocumentPort = {
 
   // ==== (a)/(b) Live text edit: a document cursor, not tool state ================================
   //
-  // ALL EIGHT ARE NAMED INERT. The workbench toolbar arms no sketch-text tool, and the package calls
-  // every member below ONLY from that tool's own paths (`placeText`/`bindTextPath` from the text
-  // tool's click handler; `editText` from a double-click that first checks `pointHitsTextEntity`;
-  // the commit/cancel pair from a live edit that `getTextEditId()` must have opened). With the
-  // getters answering null, none of the commands is reachable -- so these are contracts, not crash
-  // paths, and `sketchSessionStore.textEditId` stays null by construction.
+  // B-03: the part editor's Text tool. A click places an EMPTY text entity and opens the live
+  // in-canvas edit; `SketchTextInput` mounts on `textEditId` and takes the keyboard, so letters type
+  // into the text and never reach the shortcut map. Same semantics as CAM's placeSketchTextEntity /
+  // commitSketchTextEdit / cancelSketchTextEdit (src/store/index.ts):
+  //   * Enter or click-away commits. An empty fresh placement is removed, with a notice.
+  //   * Esc on a fresh placement with typed text commits it (typed work is never thrown away);
+  //     Esc on an untyped placement removes it; Esc on an existing text reverts it.
+  //   * Place + type is ONE undo step; an edit that changes nothing costs no undo step.
+  // Live keystrokes write the document through `commitSketch` with no step open (see writeTextLive);
+  // the one undo step is recorded at commit, from the payload the edit started on.
   //
-  // They fill together, when the workbench grows a text tool: the getters read `textEditId` /
-  // `pickPathForTextId` off the session store, and the commands mutate `payload.sketch` through
-  // `commitSketch` exactly like every other commit above. Nothing else changes.
+  // Attach-to-path PICKING stays NAMED INERT: the part editor's card has no "Attach to path" button,
+  // so nothing ever arms a pick. Text placed ON a curve still binds at placement (placeText's onPath).
 
   // 19
   getTextEditId: (): string | null => sketchSessionStore.getState().textEditId,
   // 20
   getPickPathForTextId: (): string | null => null,
-  // 21
-  editText: (): void => {},
-  // 22
-  commitTextEdit: (): void => {},
-  // 23
-  cancelTextEdit: (): void => {},
+  // 21. Double-click a placed text: open its live edit, caret at the end.
+  editText: (entityId: string): void => {
+    const st = sketchSessionStore.getState()
+    const ent = st.sketch?.entities.find((e) => e.id === entityId)
+    const before = currentPayload()
+    if (ent === undefined || ent.kind !== 'text' || before === null || st.sketchNodeId === null) return
+    if (st.textEditId !== null && st.textEditId !== entityId) workbenchSketchDocumentPort.commitTextEdit()
+    textEdit = { id: entityId, nodeId: st.sketchNodeId, isNew: false, before, original: ent }
+    sketchSessionStore.setState({ textEditId: entityId, textCaretIndex: ent.text.length })
+    repaintTextEdit()
+  },
+  // 22. Enter / click-away.
+  commitTextEdit: (): void => {
+    const te = textEdit
+    const st = sketchSessionStore.getState()
+    textEdit = null
+    if (st.textEditId === null) return
+    sketchSessionStore.setState({ textEditId: null, textCaretIndex: null })
+    if (te === null || st.sketch === null || st.sketchNodeId !== te.nodeId) { repaintTextEdit(); return }
+    const ent = st.sketch.entities.find((e) => e.id === te.id)
+    if (te.isNew && (ent === undefined || ent.kind !== 'text' || isDegenerateText(ent.text, ent.height))) {
+      // A fresh placement left empty: remove it. Nothing was recorded, so no undo step either.
+      writeTextLive({ ...st.sketch, entities: st.sketch.entities.filter((e) => e.id !== te.id) })
+      deps()?.notice(operatorText('index603'), 'info')
+      return
+    }
+    if (!te.isNew && JSON.stringify(ent) === JSON.stringify(te.original)) { repaintTextEdit(); return }
+    // ONE undo step from where the edit started to where it ended.
+    if (dimensionPlacement) settleWorkbenchDimensionPlacement(dimensionPlacement.dimId, true)
+    openStep = { nodeId: te.nodeId, before: te.before, cmd: null }
+    commitSketch(st.sketch)
+    openStep = null
+  },
+  // 23. Esc.
+  cancelTextEdit: (): void => {
+    const te = textEdit
+    const st = sketchSessionStore.getState()
+    if (st.textEditId === null) return
+    if (te === null || st.sketch === null || st.sketchNodeId !== te.nodeId) {
+      textEdit = null
+      sketchSessionStore.setState({ textEditId: null, textCaretIndex: null })
+      repaintTextEdit()
+      return
+    }
+    const ent = st.sketch.entities.find((e) => e.id === te.id)
+    if (te.isNew) {
+      if (ent !== undefined && ent.kind === 'text' && !isDegenerateText(ent.text, ent.height)) {
+        workbenchSketchDocumentPort.commitTextEdit() // typed work is kept
+        return
+      }
+      textEdit = null
+      sketchSessionStore.setState({ textEditId: null, textCaretIndex: null })
+      writeTextLive({ ...st.sketch, entities: st.sketch.entities.filter((e) => e.id !== te.id) })
+      deps()?.notice(operatorText('index603'), 'info')
+      return
+    }
+    textEdit = null
+    sketchSessionStore.setState({ textEditId: null, textCaretIndex: null })
+    const orig = te.original
+    writeTextLive(orig === null ? st.sketch
+      : { ...st.sketch, entities: st.sketch.entities.map((e) => (e.id === orig.id ? orig : e)) })
+  },
   // 24
   cancelPickTextPath: (): void => {},
-  // 25
-  placeText: (): void => {},
+  // 25. A Text-tool click: an EMPTY text at `at` (on `onPath` when the click was near a curve), its
+  //     live edit open with the caret at 0. The tool card's options seed it.
+  placeText: (
+    at: Vec2, onPath: SketchEntity | null, pathOffsetMm: number, pathAlign: TextPathAlign,
+    construction: boolean,
+  ): void => {
+    const st = sketchSessionStore.getState()
+    const before = currentPayload()
+    if (st.sketch === null || st.sketchNodeId === null || before === null) return
+    if (st.textEditId !== null) workbenchSketchDocumentPort.commitTextEdit()
+    const live = sketchSessionStore.getState().sketch
+    const beforeNow = currentPayload()
+    if (live === null || beforeNow === null) return
+    const c = useCamStore.getState()
+    const id = crypto.randomUUID()
+    const entity: SketchTextEntity = {
+      id,
+      kind: 'text',
+      construction,
+      at: { x: at.x, y: at.y },
+      text: '',
+      height: c.sketchTextHeight,
+      rotation: (c.sketchTextRotationDeg * Math.PI) / 180,
+      fontStyle: c.sketchTextStyle,
+      fontFamily: c.sketchTextStyle === 'outline' && c.sketchTextFontFamily !== DEFAULT_FONT_FAMILY
+        ? c.sketchTextFontFamily : undefined,
+      ...(c.sketchTextMirrored ? { mirrored: true } : {}),
+      ...(c.sketchTextLetterSpacing ? { letterSpacingMm: c.sketchTextLetterSpacing } : {}),
+      ...(onPath ? { pathId: onPath.id, pathOffsetMm, pathFlip: false, pathAlign } : {}),
+    }
+    textEdit = { id, nodeId: st.sketchNodeId, isNew: true, before: beforeNow, original: null }
+    // the edit id goes first, so the very first paint already shows the text as being edited
+    sketchSessionStore.setState({ textEditId: id, textCaretIndex: 0, selectedIds: [] })
+    writeTextLive({ ...live, entities: [...live.entities, entity] })
+  },
   // 26
   bindTextPath: (): void => {},
 

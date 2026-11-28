@@ -27,8 +27,12 @@
 }
 
 .pbn-screen .pbn-col-right {
-  /* Jog and the action cluster never scroll out of reach on short displays. */
-  overflow: hidden;
+  /* M9 (the 1024 x 600 census): Jog and the action cluster together are taller than a 600 px
+     window, and a hidden overflow cut Start probing, Pause and Stop off with no way to reach them.
+     The rail is a real scroller as Main's are (WO-068): it scrolls only when its cards do not fit,
+     so on every taller window nothing moves. */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .pbn-screen .pbn-col-right > .pbn-disclosure-open {
@@ -539,3 +543,74 @@
 .pbn-mesh-range {
   color: var(--text-primary);
 }
+
+/* Owner 2026-11-10: recover padding and gaps on the machine's short window.
+   Picture, step buttons, action sizes and type keep their approved sizing. */
+@media (max-width: 1599px) and (max-height: 700px) {
+  [data-ui2] .pbn-screen .pbn-col-right { gap: 3px; }
+  [data-ui2] .pbn-screen .pbn-col-right .panel-header {
+    height: auto; min-height: 28px; padding-block: 0;
+  }
+  [data-ui2] .pbn-screen .control-jog-body { padding-block: 4px; gap: 4px; }
+  [data-ui2] .pbn-screen .control-jog-pad { max-width: 132px; }
+  /* Keep the label text clear of the centre readout at the compact pad size. */
+  [data-ui2] .pbn-screen :is(.wedge-w, .wedge-e) > .control-jog-label { background: var(--panel); }
+  [data-ui2] .pbn-screen .wedge-w > .control-jog-label { left: 15%; }
+  [data-ui2] .pbn-screen .wedge-e > .control-jog-label { left: 85%; }
+  /* Main's existing compact jog spacing, with the same step chips and type. */
+  [data-ui2] .pbn-screen :is(.ui2-jog-homes, .ui2-jog-moves) button {
+    min-height: 26px; padding-block: 2px;
+  }
+  [data-ui2] .pbn-screen .ui2-jog-feed .control-jog-feed { height: 26px; }
+  [data-ui2] .pbn-screen .pbn-disclosure .disclosure-section { margin-block: 0; }
+  [data-ui2] .pbn-screen .pbn-disclosure .disclosure-header { padding-block: 1px; }
+  [data-ui2] .pbn-screen .pbn-controls { padding: 4px; gap: 4px; }
+  [data-ui2] .pbn-screen .pbn-controls-row { gap: 4px; }
+}
+
+/* WO-3397 (C4), readability first (owner 11-04: "Control page needs special consideration for
+   readability since it is likely to be at the machine"). The picture, its step buttons and its text
+   sizes are untouched (PROBING-SCREEN-V2); routine and setup sizes stay at the WO-2270 13.5 px.
+   1. Start probing and Pause at 16 px, the top of the Control type tier (W5 census), up from the
+      12 px the New UI's modal-button font (control.css) had shrunk them to (this file asked for 18).
+   2. Routine names and the setup numbers use the primary text colour, as the setup selects already
+      do; secondary grey stays for the setup labels only. */
+[data-ui2] .ui2-control .pbn-controls .pbn-start.modal-btn {
+  font-size: 16px;
+  line-height: 1;
+}
+
+[data-ui2] .ui2-control .pbn-controls .pbn-start.modal-btn-primary {
+  font-weight: 700;
+}
+
+[data-ui2] .ui2-control .pbn-controls .pbn-start.modal-btn-ghost {
+  font-weight: 600;
+}
+
+[data-ui2] .ui2-control .pbn-routines .pbn-routine,
+[data-ui2] .ui2-control .pbn-setup-row input {
+  color: var(--text-primary);
+}
+
+[data-ui2] .ui2-control .pbn-routines .pbn-routine.control-chip-active {
+  color: var(--role-identity-light);
+}
+
+/* C4 per language (Owner 11-10: "others need their own sizing by language").
+   Spanish and French routine names run longer than the 3-across tile
+   ("Saliente rectangular" needs ~127 px of 103): they take two lines at 12 px
+   inside the same 30 px tile instead of being cut off. English and German
+   (which fit) are unchanged. */
+html:lang(es) [data-ui2] .ui2-control .pbn-routines .pbn-routine.control-probe-routine-tile,
+html:lang(fr) [data-ui2] .ui2-control .pbn-routines .pbn-routine.control-probe-routine-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 13px;
+  white-space: normal;
+}
+
+/* French "VOUS" is a letter wider than "YOU" in the narrow step chip. */
+html:lang(fr) [data-ui2] .pbn-chip-you { font-size: 11px; }

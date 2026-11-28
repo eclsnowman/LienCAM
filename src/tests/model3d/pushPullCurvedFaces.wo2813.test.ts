@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2813: real STEP import, viewport pick, typed Push/Pull, Apply,
 // kernel measurements, tree Edit and Undo. Hand cylinder/frustum oracles.
@@ -49,8 +50,8 @@ const { SolidsWorkbenchPage } = await import('../../components/model3d')
 const { createLocalGeomService } = await import('../../geom')
 const { useCamStore } = await import('../../store')
 
-const OUT = resolve(process.cwd(), 'src/tests/evidence/WO-2813')
-const PART = resolve(process.cwd(), 'src/tests/evidence/WO-2757/stepped_holes.step')
+const OUT = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2813')
+const PART = resolve(process.cwd(), 'src/tests/fixtures/WO-2757/stepped_holes.step')
 type V3 = { x: number; y: number; z: number }
 let restoreCanvas2d: (() => void) | null = null
 beforeEach(() => {
@@ -68,7 +69,7 @@ function hooks(): SolidsWorkbenchHooks {
 const canvas = () => screen.getByTestId('solids-workbench-canvas')
 
 function bytesOf(path: string): ArrayBuffer {
-  const b = readFileSync(path)
+  const b = readFileSync(fixturePath(path))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 
@@ -315,7 +316,11 @@ describe('WO-2813 impossible offsets keep the source body', () => {
       const o=await pushPullStep(s,face,delta,null)
       expect(o.verdict,o.message).toBe('REFUSES')
       expect(o.detail.stage).toBe('preview')
-      expect(o.message).toMatch(reason)
+      expect(o.message).toContain('Push/Pull could not keep the body closed at this distance. Try a smaller distance or choose another face.')
+      const refusal = await hooks().client.editFeature({ featureId: 'refusal-detail', body: hooks().getBodyHandle('IMP1')!, featureKey: face.id, kind: 'faceOffset', delta })
+      expect(refusal.ok).toBe(false)
+      expect(refusal.body).toBeUndefined()
+      expect(refusal.diagnostics[0].params?.detail).toMatch(reason)
       expect(hooks().dag.featureOrder()).toEqual(before)
       expect(await volumeOf('IMP1')).toBeCloseTo(s.volume,5)
     },180000)

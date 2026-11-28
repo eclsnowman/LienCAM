@@ -27,6 +27,7 @@
 
 import type { ImportedGeometry } from '../../types'
 import type { Sketch } from './types'
+import { sketchHoldingLayer } from './layers'
 
 export interface SketchEntryCandidate {
   /** Owning geometry id — REQUIRED to disambiguate the open. DXF layer ids
@@ -76,7 +77,7 @@ export function listSketchEntryCandidates(
         containerName: geo.name,
         loopCount: (geo.loops ?? []).filter((lp) => lp.layerId === layer.id).length,
         hasStoredSketch:
-          geo.sketches?.some((sk) => sk.layerId === layer.id) ?? false,
+          sketchHoldingLayer(geo.sketches, layer.id) !== undefined,
         disabledReason: null,
       })
     }

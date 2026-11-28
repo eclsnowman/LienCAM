@@ -1,3 +1,6 @@
+import { machineSafeZ, UCCNC_SAFE_Z_KEY } from '../../types'
+import { cloneGrblSettings } from './grbl/settings'
+import { machineControllerDefinition } from '../../types'
 /**
  * ONE LIST OF EVERY SETTING THE MACHINE'S CONTROLLER SURFACE OFFERS (WO-1685).
  *
@@ -259,7 +262,7 @@ function liencamRows(
   indexed: readonly SettingsIndexRow[],
 ): SettingsIndexRow[] {
   const seen = new Set(indexed.map((row) => `${row.controller}:${row.key.toLowerCase()}`))
-  const entries = (machine.controllerDefinition?.settings ?? [])
+  const entries = (machineControllerDefinition(machine)?.settings ?? [])
     .filter((entry) => entry.controller === machine.controller
       && entry.key.startsWith(LIENCAM_KEY_PREFIX)
       && !seen.has(`${entry.controller}:${entry.key.toLowerCase()}`))
@@ -291,9 +294,10 @@ export function buildSettingsIndex(
 ): SettingsIndexRow[] {
   const rows: SettingsIndexRow[] = []
   if (machine.controller === 'uccnc') {
-    rows.push(...uccncRows(machine.controllerDefinition?.settings, machineKind(machine), machine.controllerDefinition))
+    rows.push(...uccncRows(machineControllerDefinition(machine)?.settings, machineKind(machine), machineControllerDefinition(machine)).map(row => row.key === UCCNC_SAFE_Z_KEY
+      ? { ...row, value: machineSafeZ(machine)?.z.toString() ?? null } : row))
   } else if (isGrblMachine(machine)) {
-    rows.push(...grblRows(machine.grblSettings))
+    rows.push(...grblRows(cloneGrblSettings(machine)))
   }
   rows.push(...liencamRows(machine, rows))
   return rows

@@ -13,7 +13,8 @@
 // and program panel:
 //
 //   - the operator's Stop mid-program reads "Stopped by the operator at line N
-//     (move M of T)", never "failed" or "resolve"; the progress stays at M;
+//     (move M of T)", never "failed" or "resolve"; the progress row starts
+//     over once the file is staged again (sweep 11-18 O-b);
 //   - the same file is staged again from its first line (selectWcs, loadMoves
 //     of part 1 - no startJob), and CYCLE START is enabled and runs it from
 //     the top;
@@ -332,7 +333,7 @@ afterEach(async () => {
 })
 
 describe('WO-1663: the operator\'s own Stop mid-program', () => {
-  it('reads as stopped at its line, keeps the progress, and CYCLE START runs it again from the top', async () => {
+  it('reads as stopped at its line, restarts the row, and CYCLE START runs it again from the top', async () => {
     render(<><ControlTransportBar /><ProgramPanel /></>)
     const { firstPartIds } = await loadAndRunTo(5)
     // Five moves finished, the sixth running. The file's first move is on
@@ -364,8 +365,9 @@ describe('WO-1663: the operator\'s own Stop mid-program', () => {
     expect(loadedMoveIds(mark)).toEqual([firstPartIds])
     expect(useMachineControl.getState().job).toMatchObject({ phase: 'ready', name: FILE_NAME })
 
-    // The progress is where it stopped until CYCLE START.
-    expect(progressText()).toContain(`5/${MOVE_COUNT} (24%)`)
+    // Sweep 11-18 O-b: the file is staged again from its first line, so the
+    // row starts over; the stop sentence above keeps where it stopped.
+    expect(progressText()).toContain(`0/${MOVE_COUNT} moves · 0% time`)
     expect(currentOperatorTransport()).toMatchObject({ action: 'start', cycleStartEnabled: true })
     expect(cycleStartButton().disabled).toBe(false)
 
@@ -406,8 +408,50 @@ describe('WO-1663: the operator\'s own Stop mid-program', () => {
     expect(nextActionText()).toContain('Stopped by the operator at line 4 (move 2 of 4).')
     expect(nextActionText()).not.toMatch(/fail|resolve/i)
     expect(wireSince(stopMark)).toEqual(['stopJob', 'selectWcs', 'loadMoves'])
-    expect(progressText()).toContain('2/4')
+    expect(progressText()).toContain('0/4')
     expect(cycleStartButton().disabled).toBe(false)
+  })
+})
+
+describe('Sweep 11-18 O-b / O-c: the stop and the progress row agree', () => {
+  // A command-only section (an M0 with nothing moving after it) is staged as a
+  // zero-second fence the listing does not show (WO-2556 / WO-2580): the row
+  // counts the file's moves without it, and so must the stop sentence.
+  const fenced = ['G21 G90 G54', 'G0 Z10', 'G1 X1 F1000', 'G1 X2', 'G1 X3', 'M0', 'M30', ''].join('\n')
+
+  async function stopMidRun(): Promise<number> {
+    render(<><ControlTransportBar /><ProgramPanel /></>)
+    const mark = socket().sent.length
+    expect(loadGcodeTextToolpathProgram('fenced.nc', fenced, { publishListing: true }).ok).toBe(true)
+    await advance(10)
+    const ids = loadedMoveIds(mark)[0]
+    await act(async () => { expect(await executeOperatorCycleStart()).toBe(true) })
+    emit({ t: 'jobEvent', v: { event: 'started', fault: null } } as BridgeMessage)
+    emit({ t: 'status', v: { ...idleBridgeStatus(), state: 'run', executingMoveId: ids[2] } } as BridgeMessage)
+    await advance(150)
+    const staged = useMachineControl.getState().job.totalLines
+    act(() => { executeOperatorStopReset() })
+    emit({ t: 'jobEvent', v: { event: 'stopped', fault: null } } as BridgeMessage)
+    emit({ t: 'status', v: idleBridgeStatus() } as BridgeMessage)
+    await advance(300)
+    return staged
+  }
+
+  it('O-c: the stop sentence counts the same moves as the row', async () => {
+    const staged = await stopMidRun()
+    const listed = useMachineControl.getState().stagedProgram?.unlistedStepIds?.length ?? 0
+    // The fixture really has an unlisted step - else this test proves nothing.
+    expect(listed).toBeGreaterThan(0)
+    expect(nextActionText()).toContain(`(move 2 of ${staged - listed})`)
+    expect(consoleText()).not.toContain(`of ${staged})`)
+  })
+
+  it('O-b: once the file is staged again from its first line, the row starts over', async () => {
+    await stopMidRun()
+    expect(consoleText()).toContain('is staged again from its first line')
+    expect(progressText()).toMatch(/^0\/\d+ moves · 0% time/)
+    // The stop sentence still says where it stopped.
+    expect(nextActionText()).toContain('(move 2 of ')
   })
 })
 

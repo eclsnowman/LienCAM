@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { WORKBENCH_INJECTED_ENTITY_IDS } from '../../components/model3d/workbench/workbenchOriginAnchor'
 import { SKETCH_Z } from '../../lib/sketch/sketcher/sketchLayer'
@@ -53,7 +54,7 @@ async function mount() {
 }
 async function insert(name = 'trace.png') {
   fireEvent.click(screen.getByTestId('reference-image-insert'))
-  fireEvent.change(screen.getByTestId('reference-image-input'), { target: { files: [new File([readFileSync(`src/tests/evidence/WO-2302/${name.endsWith('.jpg') ? 'phone-4032x3024.jpg' : 'trace-400x200.png'}`)], name, { type: name.endsWith('.jpg') ? 'image/jpeg' : 'image/png' })] } })
+  fireEvent.change(screen.getByTestId('reference-image-input'), { target: { files: [new File([readFileSync(fixturePath(`src/tests/fixtures/WO-2302/${name.endsWith('.jpg') ? 'phone-4032x3024.jpg' : 'trace-400x200.png'}`))], name, { type: name.endsWith('.jpg') ? 'image/jpeg' : 'image/png' })] } })
   await waitFor(() => expect(screen.getByTestId('feature-row-reference-image:1').textContent).toContain(name))
   await waitFor(() => expect(hooks().scheduler.statusOf('reference-image:1')).toBe('ok'))
 }

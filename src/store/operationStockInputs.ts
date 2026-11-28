@@ -6,6 +6,7 @@
 // world mm (scene space, Z up) - the frame the worker writes moves in and the
 // legacy Smart Height "MachineMm" evidence fields actually carry. Setup WCS
 // origin/axes are NOT applied here: they only relabel moves for the post.
+import { stockVolume } from '../kernel/world/stock'
 import { frameRef, type FrameRef } from '../lib/geometry/coordinateFrames'
 import {
   OperationStockAuthority, stockCutSteps, stockMoveMatchesJson, type PreparedMoveWitness, type OperationStockInputs, type StockOperationInput, type StockRemoval,
@@ -13,6 +14,7 @@ import {
 import type { StockCut } from '../lib/cam/stockState'
 import { offPageStockBackend, prepareStockCutsOffPage, captureStockOffPage, prepareMoveWitnessOffPage } from './toolpathPostprocess'
 import { stockCutterOf } from './toolReachInputs'
+import { registerSealedMoveList } from '../kernel/camCommands'
 import { operationGenerationIsCurrent, operationDependsOnPredecessors } from '../lib/cam/generationFingerprint'
 import { validatePersistedSmartHeightState } from '../lib/cam/smartHeights/authority'
 import { operationReferencedGeometryIds } from './opModelOriginGuard'
@@ -32,8 +34,45 @@ type ObservedMoves = { epoch: string; project: Project; tools: readonly Tool[]; 
 let reconciliationScan: ObservedMoves | undefined
 let stockCallbackSerial = 0
 let moveRevision = 0
+// DRAFT (WO-3126 question): a moves list proved equal to its witness is then
+// frozen, list and moves alike. A frozen list cannot be edited in place (the
+// write throws), so its witness stays exact without re-reading every move on
+// every store write; only a new list (a new result, or an edit that replaces
+// the list) is read again.
+const sealedWitnesses = new WeakMap<readonly ToolpathMove[], MoveWitness>()
+// Only plain data can be sealed: a function (a toJSON) can change its output
+// without a write, and a typed array cannot be frozen. Such a list keeps the
+// exact re-read on every write. A sub-object shared by several moves is fine;
+// only a cycle is refused.
+function sealable(value: unknown, path = new Set<object>(), checked = new Set<object>()): boolean {
+  if (typeof value === 'function') return false
+  if (value === null || typeof value !== 'object') return true
+  if (ArrayBuffer.isView(value) || path.has(value)) return false
+  if (checked.has(value)) return true
+  path.add(value)
+  for (const key of Object.keys(value)) {
+    const field = Object.getOwnPropertyDescriptor(value, key)
+    if (!field || field.get || field.set || !sealable(field.value, path, checked)) return false // a getter can change unwritten
+  }
+  path.delete(value)
+  checked.add(value)
+  return true
+}
+function sealDeep(value: unknown, done = new Set<object>()): void {
+  if (value === null || typeof value !== 'object' || done.has(value)) return
+  done.add(value)
+  Object.freeze(value)
+  for (const key of Object.keys(value)) sealDeep((value as Record<string, unknown>)[key], done)
+}
+function sealMoves(moves: readonly ToolpathMove[], witness: MoveWitness): void {
+  if (!sealable(moves)) return
+  sealDeep(moves)
+  sealedWitnesses.set(moves, witness)
+}
 function moveWitness(moves: readonly ToolpathMove[] | undefined, owner?: string): MoveWitness | undefined {
   if (!moves) { if (owner) operationMoveWitnesses.delete(owner); return undefined }
+  const sealed = sealedWitnesses.get(moves)
+  if (sealed) { if (owner) operationMoveWitnesses.set(owner, sealed); return sealed }
   const scoped = reconciliationScan?.moves.get(moves)
   if (scoped) { if (owner) operationMoveWitnesses.set(owner, scoped); return scoped }
   const primed = moveWitnesses.get(moves)
@@ -66,16 +105,98 @@ function moveWitness(moves: readonly ToolpathMove[] | undefined, owner?: string)
   }
   moveWitnesses.set(moves, witness!)
   if (owner) operationMoveWitnesses.set(owner, witness!)
+  sealMoves(moves, witness!)
   return witness
 }
 function moveOwner(epoch: string, setupId: string, opId: string): string {
   return JSON.stringify([epoch, setupId, opId])
 }
 
+/** A list whose every move holds only finite numbers, strings and booleans (no undefined, no
+ * nested object, no getter, plain prototype) is its own exact JSON snapshot once frozen. */
+function plainScalarMove(move: unknown): boolean {
+  if (move === null || typeof move !== 'object' || Object.getPrototypeOf(move) !== Object.prototype) return false
+  for (const key of Object.keys(move)) {
+    const field = Object.getOwnPropertyDescriptor(move, key)
+    if (!field || field.get || field.set) return false
+    const value = field.value
+    if (typeof value === 'number') { if (!Number.isFinite(value)) return false }
+    else if (typeof value !== 'string' && typeof value !== 'boolean') return false
+  }
+  return true
+}
+const SEAL_CHUNK = 50_000
+const yieldToPage = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+/** The keys of each frozen move, read when asked: a frozen plain move's own keys are its JSON keys. */
+function frozenFieldKeys(moves: readonly ToolpathMove[]): readonly (readonly string[])[] {
+  return new Proxy([] as (readonly string[])[], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return moves.length
+      if (prop === Symbol.iterator) return function* () { for (const move of moves) yield Object.keys(move) }
+      if (typeof prop === 'string' && /^(0|[1-9]\d*)$/.test(prop)) {
+        const move = moves[Number(prop)]
+        return move === undefined ? undefined : Object.keys(move)
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+}
+function frozenFieldCounts(moves: readonly ToolpathMove[]): readonly number[] {
+  return new Proxy([] as number[], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return moves.length
+      if (prop === Symbol.iterator) return function* () { for (const move of moves) yield Object.keys(move).length }
+      if (typeof prop === 'string' && /^(0|[1-9]\d*)$/.test(prop)) {
+        const move = moves[Number(prop)]
+        return move === undefined ? undefined : Object.keys(move).length
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+}
+/** Speed S5 A1: seal a new result on the page in short slices. Every move and the list are
+ * frozen (a later write throws), so the list is its own witness and the store carries it by
+ * reference. Returns false (nothing frozen) when a move is not plain scalar data. */
+async function sealGeneratedMoves(moves: readonly ToolpathMove[], signal?: AbortSignal): Promise<boolean> {
+  if (sealedWitnesses.has(moves)) return true
+  if (!Array.isArray(moves) || Object.isFrozen(moves) || Object.getPrototypeOf(moves) !== Array.prototype) return false
+  for (let start = 0; start < moves.length; start += SEAL_CHUNK) {
+    const end = Math.min(moves.length, start + SEAL_CHUNK)
+    for (let i = start; i < end; i++) if (!(i in moves) || !plainScalarMove(moves[i])) return false
+    if (end < moves.length) await yieldToPage()
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  }
+  for (let start = 0; start < moves.length; start += SEAL_CHUNK) {
+    const end = Math.min(moves.length, start + SEAL_CHUNK)
+    for (let i = start; i < end; i++) Object.freeze(moves[i])
+    if (end < moves.length) await yieldToPage()
+  }
+  // Re-check once frozen (frozen moves cannot change again): a move edited between the slices
+  // above is still caught here, and the list is then left to the exact observer.
+  for (let start = 0; start < moves.length; start += SEAL_CHUNK) {
+    const end = Math.min(moves.length, start + SEAL_CHUNK)
+    for (let i = start; i < end; i++) if (!Object.isFrozen(moves[i]) || !plainScalarMove(moves[i])) return false
+    if (end < moves.length) await yieldToPage()
+  }
+  Object.freeze(moves)
+  const witness: MoveWitness = { revision: ++moveRevision, moves, fieldCounts: frozenFieldCounts(moves), fieldKeys: frozenFieldKeys(moves) }
+  moveWitnesses.set(moves, witness)
+  sealedWitnesses.set(moves, witness)
+  registerSealedMoveList(moves)
+  return true
+}
+
 /** Prime only an unpublished result. Verify every supplied field against the
  * worker-owned copy before adoption; a concurrent raw edit falls back to the
- * normal exact observer, never an identity-only certificate. */
+ * normal exact observer, never an identity-only certificate. Plain scalar
+ * results are sealed on the page instead (Speed S5 A1): frozen, they cannot be
+ * edited at all, so no off-page copy is needed. */
 export async function primeOperationStockMoves(moves: readonly ToolpathMove[], signal?: AbortSignal): Promise<void> {
+  if (await sealGeneratedMoves(moves, signal)) {
+    await new Promise<void>(resolve => setTimeout(resolve, 16))
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    return
+  }
   const prepared = await prepareMoveWitnessOffPage(moves, signal)
   let matches = prepared.moves.length === moves.length
   for (let i = 0; matches && i < moves.length; i++) {
@@ -102,7 +223,7 @@ const LIFECYCLE_FIELDS = new Set([
   'name', 'folderId', 'status', 'modelReferenceNote', 'outdatedReason', 'resolvedHeights',
   'resolvedHeightPlan', 'generationFingerprint', 'toolpathMoves', 'computeTimeMs',
   'estimatedCutTimeMs', 'estimatedCutTimeMsError', 'errorMessage', 'progress', 'progressPhase',
-  'diagnostics', 'reachShortfall', 'contourTabPreview', 'dependsOnPredecessors',
+  'diagnostics', 'reachShortfall', 'cornerLoad', 'chamferTipOffset', 'tipIntoStock', 'contourTabPreview', 'dependsOnPredecessors',
 ])
 let serialCounter = 0
 let environmentSerial = 0
@@ -388,12 +509,16 @@ export function buildOperationStockInputs(ctx: OperationStockContext,
 ): OperationStockInputs {
   const frame = operationStockWorldFrame(ctx.epoch)
   const b = ctx.stockBounds
+  const volume = ctx.setup ? stockVolume(ctx.project, { ...ctx.setup, wcs: { ...ctx.setup.wcs, stockId: ctx.stockId } }) : undefined
   const operations: StockOperationInput[] = (ctx.setup?.operations ?? []).map(op => {
     const tool = ctx.toolLibrary.find(candidate => candidate.id === op.toolId)
     const inputRevision = `${opSerial(ctx.epoch, op)}`
     const toolRev = toolRevision(tool)
-    return { id: op.id, enabled: op.enabled !== false, stockId: ctx.stockIdOf(op), inputRevision,
-      toolRevision: toolRev, removal: op.enabled === false ? { status: 'missing' } : removalOf(ctx, op, frame, inputRevision, toolRev, tool, cutsOf) }
+    // C-01 (workflow review): a failed operation cuts nothing, so the material after it is the
+    // material before it, as for a disabled one; it no longer fails every operation after it.
+    const cuts = op.enabled !== false && op.status !== 'error'
+    return { id: op.id, enabled: cuts, stockId: ctx.stockIdOf(op), inputRevision,
+      toolRevision: toolRev, removal: !cuts ? { status: 'missing' } : removalOf(ctx, op, frame, inputRevision, toolRev, tool, cutsOf) }
   })
   operations.push({ id: STOCK_END_OPERATION_ID, enabled: false, stockId: ctx.stockId,
     inputRevision: 'end', toolRevision: 'end', removal: { status: 'missing' } })
@@ -405,7 +530,8 @@ export function buildOperationStockInputs(ctx: OperationStockContext,
     frame,
     initial: {
       // Missing stock bounds leave the identity empty: the authority refuses it.
-      revision: b ? JSON.stringify([b.min, b.max]) : '',
+      volume,
+      revision: b ? JSON.stringify(volume ? [b.min, b.max, volume] : [b.min, b.max]) : '',
       bounds: b ? { minX: b.min.x, minY: b.min.y, minZ: b.min.z, maxX: b.max.x, maxY: b.max.y, maxZ: b.max.z }
         : { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 },
       resolutionMm: OPERATION_STOCK_CELL_MM,

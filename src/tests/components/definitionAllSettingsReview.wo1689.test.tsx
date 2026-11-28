@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 //
 // WO-1689 REVIEW (safety path) - proving test.
@@ -84,7 +85,7 @@ describe('WO-1689 review - clearing a GRBL box does not leave a half-typed value
 
     backspaceToEmpty(screen.getByLabelText('$130') as HTMLInputElement)
 
-    expect(latest!.travel.x).toBe(400)
+    expect(machineTravel(latest!).x).toBe(400)
   })
 })
 
@@ -102,7 +103,8 @@ describe('WO-1689 fix - a GRBL box records the whole value once, on blur or Ente
     expect(latest!.maxSpindleRpm).toBe(24000)
 
     act(() => { fireEvent.blur(box) })
-    expect(latest!.grblSettings?.[30]).toBe('18000')
+    // Owner 11-24 / ADR-0040: the spindle bound owns $30; no stored raw mirror.
+    expect(latest!.grblSettings?.[30]).toBeUndefined()
     expect(latest!.maxSpindleRpm).toBe(18000)
   })
 
@@ -112,9 +114,9 @@ describe('WO-1689 fix - a GRBL box records the whole value once, on blur or Ente
     const box = screen.getByLabelText('$130') as HTMLInputElement
 
     act(() => { fireEvent.change(box, { target: { value: '650' } }) })
-    expect(latest!.travel.x).toBe(400)
+    expect(machineTravel(latest!).x).toBe(400)
     act(() => { fireEvent.keyDown(box, { key: 'Enter' }) })
-    expect(latest!.travel.x).toBe(650)
+    expect(machineTravel(latest!).x).toBe(650)
     expect(box.value).toBe('650')
   })
 })

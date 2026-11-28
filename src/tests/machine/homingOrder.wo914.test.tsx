@@ -110,7 +110,7 @@ function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry)
     if (statSync(full).isDirectory()) {
-      if (entry === 'node_modules' || entry === 'evidence') continue
+      if (entry === 'node_modules' || entry === 'evidence' || entry === 'fixtures') continue
       walk(full, out)
     } else if (/\.tsx?$/.test(entry)) {
       out.push(full.replace(/\\/g, '/'))

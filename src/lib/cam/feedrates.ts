@@ -1,3 +1,4 @@
+import { motionRoleClass } from '../heights/moveRoles'
 import type { Tool, FeedrateOverride, MoveRole, ToolpathMove } from '../../types'
 
 export interface ResolvedFeedrates {
@@ -33,7 +34,7 @@ export function resolveMoveFeedrate(
 ): number | undefined {
   if (typeof move.feed === 'number') return move.feed
   if (move.role === undefined) return undefined
-  const key = DEFERRED_FEED_BY_ROLE[move.role]
+  const key = DEFERRED_FEED_BY_ROLE[motionRoleClass(move.role, move.motionRole)]
   return key === undefined ? undefined : feeds[key]
 }
 

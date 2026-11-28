@@ -16,6 +16,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { writeFileSync } from 'node:fs'
 import { useCamStore } from '../../store'
+import {recordEntryCount} from '../helpers/entryFallbackCounts'
 import { offsetLoop, ensureClipperReady } from '../../lib/cam/face2d/clipperOffset'
 import { ensureCCW, pointInPolygon } from '../../lib/cam/geometry'
 import { toWork } from '../../lib/program/coords'
@@ -83,26 +84,26 @@ function grown(loop: ScenarioLoop, d: number, shift: Pt2): Pt2[] {
 }
 
 describe('WO-2876: Pocket 2D finds an entry around a round island in a plain square', () => {
-  // The dialog's default stepover (3 mm, a full-width slot for this tool: each
-  // ring is reached by its existing retract-and-plunge link) and a usual 40 %,
-  // where every ring is reached at depth and the helix is the only way down.
+  // The dialog's default stepover (3 mm, a full-width slot for this tool)
+  // and a usual 40 %. L1/L2 chooses each cleared ring return independently;
+  // the fresh entry still uses the selected helix.
   afterEach(() => { vi.restoreAllMocks() })
 
   // At 1 mm the first ring clear of the island leaves only 0.28 mm of room
   // (audit, astra 10-16); the next ring out fits the requested helix, so the
   // Helix the operator chose is kept rather than degraded to a plunge.
   it.each([
-    { stepover: undefined, ringLinksPlunge: true },
-    { stepover: 1.2, ringLinksPlunge: false },
-    { stepover: 1, ringLinksPlunge: undefined },
-  ])('the 40 mm square with a 12 mm circle computes, its entry clear of the island and inside the pocket (stepover $stepover)', async ({ stepover, ringLinksPlunge }) => {
+    { stepover: undefined },
+    { stepover: 1.2 },
+    { stepover: 1 },
+  ])('the 40 mm square with a 12 mm circle computes, its entry clear of the island and inside the pocket (stepover $stepover)', async ({ stepover }) => {
     const square = rectLoop('square', 0, 0, 40, 40)
     const island = circleLoop('island', 20, 20, 6, 96)
     const warn = vi.spyOn(console, 'warn')
     const { status, errorMessage, moves } = await computeWithIsland(square, island, stepover)
     // Evidence capture (src/tests/evidence/WO-2876/render.mjs): WO2876_DUMP=before|after.
     if (process.env.WO2876_DUMP) {
-      writeFileSync(`src/tests/evidence/WO-2876/${process.env.WO2876_DUMP}-stepover-${stepover ?? 'default'}.json`,
+      writeFileSync(`.test-scratch/src/tests/evidence/WO-2876/${process.env.WO2876_DUMP}-stepover-${stepover ?? 'default'}.json`,
         JSON.stringify({ status, errorMessage, toolD: TOOL_D, square: square.points, island: island.points,
           moves: moves.map(m => [m.type === 'rapid' ? 'R' : (m.role ?? 'cut'), +m.x.toFixed(3), +m.y.toFixed(3), +m.z.toFixed(3)]) }))
     }
@@ -120,7 +121,8 @@ describe('WO-2876: Pocket 2D finds an entry around a round island in a plain squ
     expect(entry.length, 'entry moves').toBeGreaterThan(0)
     // ~11 mm of room: the default helix fits, nothing degrades to a plunge.
     expect(entry.some(m => m.role === 'helix'), 'a helix entry').toBe(true)
-    if (ringLinksPlunge === false) expect(entry.filter(m => m.role === 'plunge'), 'plunges').toEqual([])
+    // L1/L2: cleared ring returns may keep a short original plunge suffix.
+    // The chosen fresh helix and its island/wall clearance are checked below.
     expect(warn.mock.calls.flat().filter(a => String(a).includes('helix_degraded_to_plunge')),
       'helix degraded to a plunge').toEqual([])
     const helix = entry.filter(m => m.role === 'helix')
@@ -159,38 +161,37 @@ describe('WO-2876: Pocket 2D finds an entry around a round island in a plain squ
 
   // A ring of material too narrow for any helix: a Ø24 circle round a Ø17
   // island leaves a 0.5 mm tool-centre corridor, so no ring offers more than
-  // 0.25 mm of room. Rule 11 (the operator 10-14, "doing it never means doing something
-  // else"): the Helix the operator chose cannot run, so the operation says so in
-  // one line and moves nothing - it never plunges instead (astra audit 10-16 8:09).
-  // The same pocket with Plunge chosen cuts, its plunges clear of island and wall.
+  // 0.25 mm of room. Spec E2 (Owner 11-13, replacing the WO-2876 refusal): "Use
+  // the best entry that fits there and say so in one line". The Helix the
+  // operator chose cannot fit, so the pocket plunges at an island-clear point
+  // inside the pocket and says so once in the console.
   it.each([
     { name: 'no room at all (0.2 mm)', islandR: 8.5, stepover: 0.3 },
     // 0.32 mm of room fits a 0.17 mm helix by the 0.15 mm margin, below
     // helixFits' 0.2 mm: every safeHelixR consumer would plunge it unannounced.
     { name: 'room under the smallest real helix (0.32 mm)', islandR: 8.35, stepover: 0.33 },
-  ])('a Helix with no room for any helix refuses in one line and moves nothing - $name', async ({ islandR, stepover }) => {
+  ])('a Helix with no room uses an island-clear ramp and says so - $name', async ({ islandR, stepover }) => {
     const outer = circleLoop('outer', 20, 20, 12, 96)
     const island = circleLoop('island', 20, 20, islandR, 96)
-    const warn = vi.spyOn(console, 'warn')
+    useCamStore.setState({ consoleEvents: [] } as never)
     const { status, errorMessage, moves } = await computeWithIsland(outer, island, stepover)
-    expect(status, 'the Helix refuses').toBe('error')
-    expect(errorMessage ?? '').toMatch(/no room for the Helix entry around the island .* Nothing was cut; a Plunge entry fits\.$/)
-    expect(errorMessage ?? '', 'one line').not.toContain('\n')
-    expect(moves, 'no substitute motion').toEqual([])
-    expect(warn.mock.calls.flat().filter(a => String(a).includes('helix_degraded_to_plunge')),
-      'no degradation to a plunge').toEqual([])
-
-    const plunge = await computeWithIsland(outer, island, stepover, 'plunge')
-    expect(plunge.status, plunge.errorMessage).toBe('ready')
-    const feeds = plunge.moves.filter(m => m.type === 'feed')
+    expect(status, errorMessage).toBe('ready')
+    const feeds = moves.filter(m => m.type === 'feed')
     const shift = { x: Math.min(...feeds.map(m => m.x)) - R - 8, y: Math.min(...feeds.map(m => m.y)) - R - 8 }
     const islandKeepOut = grown(island, R - 0.01, shift)
     const pocketEnvelope = grown(outer, -R + 0.01, shift)
-    expect(plunge.moves.some(m => m.role === 'helix'), 'no helix on a Plunge entry').toBe(false)
+    expect(moves.some(m => m.role === 'helix'), 'no helix where none fits').toBe(false)
     const plunges = feeds.filter(m => m.role === 'plunge')
-    expect(plunges.length).toBeGreaterThan(0)
+    // Owner 2026-11-13: automatic entries never plunge into fresh material.
+    recordEntryCount(`pocket-island-${islandR}`,moves,6-useCamStore.getState().project.setups[0].wcs.origin.z)
+    expect(feeds.some(m=>m.role==='ramp')).toBe(true)
     expect(plunges.filter(m => pointInPolygon(m, islandKeepOut)), 'plunges in the island keep-out').toEqual([])
     expect(plunges.filter(m => !pointInPolygon(m, pocketEnvelope)), 'plunges outside the pocket').toEqual([])
+    // TOOLPATH-SPEC E-NOTICE (Owner 2026-11-14): every entry switch is said in the one shared
+    // kernel/notices/entryReport wording, which replaced the old "using a ramp along the pocket path".
+    const lines = useCamStore.getState().consoleEvents.map(e => String(e.message)).filter(l => l.includes('Helix chosen; used Ramp'))
+    expect(lines, 'said once').toHaveLength(1)
+    expect(lines[0]).toMatch(/Helix chosen; used Ramp at X-?\d+\.\d Y-?\d+\.\d - no room for a \d+\.\d mm helix\.$/)
   }, 60_000)
 
   it('a square with no room around its island still refuses in plain words (ADR 0003)', async () => {

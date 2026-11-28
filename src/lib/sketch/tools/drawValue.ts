@@ -6,7 +6,10 @@
 //   line          -> LENGTH (along the current cursor direction from the
 //                    chain's previous point)
 //   circle-center -> RADIUS (from the center)
-//   arc-center    -> RADIUS (from the center; PURE-ONLY commit, see below)
+//   arc-center    -> RADIUS while placing the start (G5), then the SWEEP
+//                    ANGLE (degrees) while placing the end (commitDrawAngle)
+//   arc-3pt       -> chord LENGTH while placing the end (G5), then the
+//                    RADIUS of the arc through the cursor
 //
 // Typing a value + Enter commits the entity at EXACTLY that scalar AND
 // creates a DRIVING dimension locking it. This module is the SINGLE source
@@ -22,8 +25,12 @@
 // radius override is built here -- arcClick derives its radius from the
 // start click and cannot honor a typed radius.
 //
+// In-view handles B5 adds: polygon -> RADIUS (reference circle), slot ->
+// LENGTH (cap A to B, advances the chain) then WIDTH (commits), and the
+// offset tool's armed DISTANCE (a store scalar, like fillet).
+//
 // Tools/states WITHOUT a single committable scalar return null: circle-3pt,
-// arc-3pt, arc-tangent, rect, polygon, slot, point, the smart-dim / MODIFY
+// arc-tangent, rect, point, the smart-dim / MODIFY
 // pick tools, and any chain that has not anchored yet.
 
 import type { Vec2, SketchEntity, SketchArcEntity, SketchDimension } from '../types'
@@ -33,15 +40,20 @@ import {
 import { circleClick } from './circleTools'
 import { rectCorners, buildRectCommit } from './rectTools'
 import { planDimension } from './dimTool'
+import { ellipseClick, ellipseFromClicks } from './ellipseTools'
+import { buildPolygonCommit, buildSlotCommit, type PolygonMode } from './polygonSlotTools'
+import { arcThrough3Points } from './arcTools'
+import { gearParamsAt, normalizeGearParams, DEFAULT_GEAR_PARAMS, type GearParams } from './gearTool'
 
 const TWO_PI = Math.PI * 2
 
 // ---- Live scalar (what the floating box shows) ----------------------------
 
 export interface DrawValueScalar {
-  /** 'length' for the line tool, 'radius' for circle/arc. */
-  kind: 'length' | 'radius'
-  /** Live measured value (mm) at the current cursor. */
+  /** 'length' for the line tool, 'radius' for circle/arc, 'angle' for an
+   *  arc's sweep (G5: commit it with commitDrawAngle, not commitDrawValue). */
+  kind: 'length' | 'radius' | 'angle'
+  /** Live measured value at the current cursor: mm, or DEGREES for 'angle'. */
   value: number
   /** The point the scalar is measured FROM (line prev point / circle
    *  center). Only the measurement origin -- the box positions itself near
@@ -60,6 +72,15 @@ export interface DrawValueContext {
   /** Current equal-distance chamfer setback (mm), surfaced through the
    *  same near-cursor input and live-update path as fillet radius. */
   chamferSetback?: number
+  /** In-view handles B5: the sketch offset tool's distance (mm), surfaced
+   *  like the fillet radius while the tool is armed. */
+  offsetDistance?: number
+  /** In-view handles B5: the polygon tool's side count and mode (toolbox
+   *  scalars), so a typed radius bakes the polygon the rubber band shows. */
+  polygonSides?: number
+  polygonMode?: PolygonMode
+  /** G7: the gear tool's settings, so the box shows the module the click would bake. */
+  gearParams?: GearParams
 }
 
 /**
@@ -76,11 +97,10 @@ export interface DrawValueContext {
  * geometry; the overlay Apply still commits the batch. anchor = cursor since
  * there is no single measurement origin.
  *
- * arc-center is intentionally NOT surfaced here: its radius is fixed by the
- * start click and does not track the cursor at the commit step, so a live
- * radius box there would be static and misleading (see the fork in the
- * build report). The arc radius commit still exists in commitDrawValue for
- * completeness + headless test coverage.
+ * arc-center (G5): the radius is fixed by the start click, so the end step
+ * shows the live SWEEP (degrees, CCW from the start, as the click commits)
+ * and commits through commitDrawAngle. The older radius override in
+ * commitDrawValue stays for its headless coverage; the box never reaches it.
  */
 export function drawValueScalar(
   state: ToolState, cursor: Vec2, ctx: DrawValueContext = {},
@@ -97,16 +117,55 @@ export function drawValueScalar(
     if (setback === undefined || !Number.isFinite(setback) || !(setback > 0)) return null
     return { kind: 'length', value: setback, anchor: cursor }
   }
+  if (state.tool === 'offset') {
+    const d = ctx.offsetDistance
+    if (d === undefined || !Number.isFinite(d) || !(d > 0)) return null
+    return { kind: 'length', value: d, anchor: cursor }
+  }
   const chain = state.chain
   if (!chain) return null
   if (state.tool === 'line' && chain.kind === 'line') {
     return { kind: 'length', value: dist(chain.prev, cursor), anchor: chain.prev }
+  }
+  // In-view handles B5: polygon radius from its center (the reference
+  // circle's radius: a vertex inscribed, a side's middle circumscribed);
+  // slot length from cap A, then its width across the axis.
+  if (state.tool === 'polygon' && chain.kind === 'polygon') {
+    return { kind: 'radius', value: dist(chain.center, cursor), anchor: chain.center }
+  }
+  if (state.tool === 'slot' && chain.kind === 'slot') {
+    if (chain.b === null) return { kind: 'length', value: dist(chain.a, cursor), anchor: chain.a }
+    return { kind: 'length', value: 2 * distToAxis(chain.a, chain.b, cursor), anchor: cursor }
   }
   if (
     state.tool === 'circle-center' &&
     chain.kind === 'circle' && chain.mode === 'center'
   ) {
     return { kind: 'radius', value: dist(chain.p1, cursor), anchor: chain.p1 }
+  }
+  // G7: the gear's MODULE while sizing it (the value its second click bakes, B-17)
+  if (state.tool === 'gear' && chain.kind === 'gear') {
+    if (dist(chain.center, cursor) < 1e-6) return null
+    return { kind: 'length', value: gearParamsAt(chain.center, cursor, ctx.gearParams ?? DEFAULT_GEAR_PARAMS).module, anchor: chain.center }
+  }
+  // G5: arc values while drawing.
+  if (state.tool === 'arc-center' && chain.kind === 'arc' && chain.mode === 'center') {
+    if (!chain.start) return { kind: 'radius', value: dist(chain.center, cursor), anchor: chain.center }
+    const sweep = arcCenterSweep(chain.center, chain.start, cursor)
+    if (sweep <= 0) return null
+    return { kind: 'angle', value: sweep * 180 / Math.PI, anchor: chain.center }
+  }
+  if (state.tool === 'arc-3pt' && chain.kind === 'arc' && chain.mode === '3pt') {
+    if (!chain.end) return { kind: 'length', value: dist(chain.start, cursor), anchor: chain.start }
+    const arc = arcThrough3Points(chain.start, chain.end, cursor, 0)
+    if (!arc) return null
+    return { kind: 'radius', value: arc.radius, anchor: arc.center }
+  }
+  // In-view handles B11: the ellipse's major radius while rubber-banding the
+  // major axis, then its minor radius (the same numbers liveDims labels show).
+  if (state.tool === 'ellipse' && chain.kind === 'ellipse') {
+    if (!chain.major) return { kind: 'radius', value: dist(chain.center, cursor), anchor: chain.center }
+    return { kind: 'radius', value: ellipseFromClicks(chain.center, chain.major, cursor).minorRadius, anchor: chain.center }
   }
   return null
 }
@@ -134,10 +193,63 @@ export function commitDrawValue(
   value: number,
   newId: () => string,
   construction = false,
+  ctx: DrawValueContext = {},
 ): DrawValueResult | null {
   if (!Number.isFinite(value) || value <= 0) return null
   const chain = state.chain
   if (!chain) return null
+
+  // ---- POLYGON (In-view handles B5): radius along the cursor direction ----
+  if (state.tool === 'polygon' && chain.kind === 'polygon') {
+    const dir = unit(chain.center, cursor) ?? { x: 1, y: 0 }
+    const rim: Vec2 = { x: chain.center.x + dir.x * value, y: chain.center.y + dir.y * value }
+    const sides = Math.max(3, Math.round(ctx.polygonSides ?? 6))
+    const commit = buildPolygonCommit(chain.center, rim, sides, construction, newId, ctx.polygonMode ?? 'inscribed')
+    // the construction reference circle carries the size: dimension it
+    const circle = commit.entities[commit.entities.length - 1]
+    const dim: SketchDimension = {
+      kind: 'radius', entityId: circle.id, id: newId(), driving: true,
+      value, labelAnchor: { x: chain.center.x, y: chain.center.y + value },
+    }
+    return { commit: { ...commit, dimensions: [dim] }, nextChain: null }
+  }
+
+  // ---- SLOT (In-view handles B5): length places cap B; width commits ------
+  if (state.tool === 'slot' && chain.kind === 'slot') {
+    if (chain.b === null) {
+      const dir = unit(chain.a, cursor)
+      if (!dir) return null
+      const b: Vec2 = { x: chain.a.x + dir.x * value, y: chain.a.y + dir.y * value }
+      // no geometry yet: the chain moves on to the width step, as a click on B does
+      return { commit: { entities: [], constraints: [], dimensions: [] }, nextChain: { kind: 'slot', a: chain.a, b } }
+    }
+    const commit = buildSlotCommit(chain.a, chain.b, value / 2, construction, newId)
+    const [top, bottom] = commit.entities
+    const out = planDimension(commit.entities, [top.id, bottom.id], commit.constraints)
+    const dims: SketchDimension[] = []
+    if (out.ok && out.plan.kind === 'distancePL' && bottom.kind === 'line') {
+      const mid = { x: (bottom.start.x + bottom.end.x) / 2, y: (bottom.start.y + bottom.end.y) / 2 }
+      dims.push({ ...out.plan, id: newId(), driving: true, value, labelAnchor: mid } as SketchDimension)
+    }
+    return { commit: { ...commit, dimensions: dims }, nextChain: null }
+  }
+
+  // ---- ELLIPSE (In-view handles B11): major radius, then minor radius ------
+  // The major step only places the axis end (no geometry, as its click); the
+  // minor step commits the ellipse. Ellipses are solver-inert: no dimension.
+  if (state.tool === 'ellipse' && chain.kind === 'ellipse') {
+    if (!chain.major) {
+      const dir = unit(chain.center, cursor) ?? { x: 1, y: 0 }
+      const major: Vec2 = { x: chain.center.x + dir.x * value, y: chain.center.y + dir.y * value }
+      return { commit: { entities: [], constraints: [], dimensions: [] }, nextChain: { kind: 'ellipse', center: chain.center, major } }
+    }
+    const axis = unit(chain.center, chain.major)
+    if (!axis) return null
+    const minorPoint: Vec2 = { x: chain.center.x - axis.y * value, y: chain.center.y + axis.x * value }
+    const r = ellipseClick(chain, minorPoint, 0, construction, newId)
+    if (!r.commit || r.commit.entities.length === 0) return null
+    return { commit: { ...r.commit, dimensions: [] }, nextChain: null }
+  }
 
   // ---- LINE: length along the current cursor direction --------------------
   if (state.tool === 'line' && chain.kind === 'line') {
@@ -194,6 +306,35 @@ export function commitDrawValue(
     }
   }
 
+  // ---- ARC (center mode, G5): the typed radius places the start point -----
+  if (state.tool === 'arc-center' && chain.kind === 'arc' && chain.mode === 'center' && !chain.start) {
+    const dir = unit(chain.center, cursor) ?? { x: 1, y: 0 }
+    const start: Vec2 = { x: chain.center.x + dir.x * value, y: chain.center.y + dir.y * value }
+    return { commit: { entities: [], constraints: [], dimensions: [] }, nextChain: { ...chain, start } }
+  }
+
+  // ---- ARC (3-point, G5): chord length places the end; radius commits ------
+  if (state.tool === 'arc-3pt' && chain.kind === 'arc' && chain.mode === '3pt') {
+    if (!chain.end) {
+      const dir = unit(chain.start, cursor)
+      if (!dir) return null
+      const end: Vec2 = { x: chain.start.x + dir.x * value, y: chain.start.y + dir.y * value }
+      return { commit: { entities: [], constraints: [], dimensions: [] }, nextChain: { ...chain, end } }
+    }
+    const arc = arcAtRadius(chain.start, chain.end, cursor, value)
+    if (!arc) return null
+    const a: SketchArcEntity = {
+      id: newId(), kind: 'arc', construction,
+      center: { x: arc.center.x, y: arc.center.y },
+      radius: arc.radius, startAngle: arc.startAngle, endAngle: arc.endAngle,
+    }
+    const dim: SketchDimension = {
+      kind: 'radius', entityId: a.id, id: newId(), driving: true,
+      value, labelAnchor: { x: arc.center.x, y: arc.center.y + value },
+    }
+    return { commit: { entities: [a], constraints: [], dimensions: [dim] }, nextChain: null }
+  }
+
   // ---- ARC (center mode, radius override) -- PURE-ONLY (see header) -------
   if (
     state.tool === 'arc-center' &&
@@ -218,7 +359,90 @@ export function commitDrawValue(
   return null
 }
 
+/**
+ * G5: commit the center-point arc at EXACTLY `degrees` of CCW sweep from its
+ * start point (the angle the box shows), plus a DRIVING included-angle
+ * dimension (the same angle3 shape Smart Dimension makes for an arc picked
+ * twice). Null outside the arc-center end step or for a sweep that is not in
+ * (0, 360) degrees.
+ */
+export function commitDrawAngle(
+  state: ToolState, degrees: number, newId: () => string, construction = false,
+): DrawValueResult | null {
+  if (!Number.isFinite(degrees) || degrees <= 0 || degrees >= 360) return null
+  const chain = state.chain
+  if (state.tool !== 'arc-center' || !chain || chain.kind !== 'arc' || chain.mode !== 'center' || !chain.start) return null
+  const radius = dist(chain.center, chain.start)
+  if (radius < 1e-9) return null
+  const startAngle = Math.atan2(chain.start.y - chain.center.y, chain.start.x - chain.center.x)
+  const sweep = degrees * Math.PI / 180
+  const arc: SketchArcEntity = {
+    id: newId(), kind: 'arc', construction,
+    center: { x: chain.center.x, y: chain.center.y },
+    radius, startAngle, endAngle: startAngle + sweep,
+  }
+  const mid = startAngle + sweep / 2
+  const dim: SketchDimension = {
+    kind: 'angle3', id: newId(), driving: true, value: sweep, ccw: true,
+    vertex: { entityId: arc.id, site: 'center' },
+    a: { entityId: arc.id, site: 'start' },
+    b: { entityId: arc.id, site: 'end' },
+    labelAnchor: { x: chain.center.x + Math.cos(mid) * radius * 0.6, y: chain.center.y + Math.sin(mid) * radius * 0.6 },
+  }
+  return { commit: { entities: [arc], constraints: [], dimensions: [dim] }, nextChain: null }
+}
+
+/**
+ * G7: the point the gear tool's second click must land on to bake EXACTLY
+ * `module` (its pitch radius, module x teeth / 2, along the cursor direction
+ * so the gear keeps the rotation the preview shows). The gear itself is a
+ * lifted block built by the click path, so the caller clicks this point.
+ * Null outside the gear's sizing step or for a module that is not positive.
+ */
+export function gearRimForModule(
+  state: ToolState, cursor: Vec2, module: number, params: GearParams = DEFAULT_GEAR_PARAMS,
+): Vec2 | null {
+  const chain = state.chain
+  if (state.tool !== 'gear' || !chain || chain.kind !== 'gear') return null
+  if (!Number.isFinite(module) || module <= 0) return null
+  const teeth = normalizeGearParams(params).teeth
+  const r = module * teeth / 2
+  const dir = unit(chain.center, cursor) ?? { x: 1, y: 0 }
+  return { x: chain.center.x + dir.x * r, y: chain.center.y + dir.y * r }
+}
+
 // ---- Helpers ---------------------------------------------------------------
+
+/** CCW sweep (radians, [0, 2pi)) from the start ray to the cursor ray, the
+ *  same reading arcClick commits. */
+function arcCenterSweep(center: Vec2, start: Vec2, cursor: Vec2): number {
+  if (dist(center, cursor) < 1e-9) return 0
+  const a0 = Math.atan2(start.y - center.y, start.x - center.x)
+  const a1 = Math.atan2(cursor.y - center.y, cursor.x - center.x)
+  return norm(a1 - a0)
+}
+
+/** The arc from s to e at radius r, bulging to the cursor's side of the chord
+ *  and keeping the cursor arc's minor/major choice. Null when r is shorter
+ *  than half the chord or the cursor sits on the chord line. */
+function arcAtRadius(s: Vec2, e: Vec2, cursor: Vec2, r: number) {
+  const c = dist(s, e)
+  if (c < 1e-9 || r < c / 2 - 1e-9) return null
+  const u = { x: (e.x - s.x) / c, y: (e.y - s.y) / c }
+  const n = { x: -u.y, y: u.x }
+  const m = { x: (s.x + e.x) / 2, y: (s.y + e.y) / 2 }
+  const side = Math.sign((cursor.x - m.x) * n.x + (cursor.y - m.y) * n.y)
+  if (side === 0) return null
+  const now = arcThrough3Points(s, e, cursor, 0)
+  if (!now) return null
+  const major = ((now.center.x - m.x) * n.x + (now.center.y - m.y) * n.y) * side > 0
+  const h = Math.sqrt(Math.max(0, r * r - (c / 2) * (c / 2)))
+  const centerSide = major ? side : -side
+  const center = { x: m.x + n.x * h * centerSide, y: m.y + n.y * h * centerSide }
+  const bulge = { x: center.x + n.x * r * side, y: center.y + n.y * r * side }
+  return arcThrough3Points(s, e, bulge, 0)
+}
+
 
 function dist(a: Vec2, b: Vec2): number {
   return Math.hypot(a.x - b.x, a.y - b.y)
@@ -230,6 +454,13 @@ function unit(from: Vec2, to: Vec2): Vec2 | null {
   const len = Math.hypot(dx, dy)
   if (len < 1e-9) return null
   return { x: dx / len, y: dy / len }
+}
+
+/** Perpendicular distance from p to the infinite line through a-b. */
+function distToAxis(a: Vec2, b: Vec2, p: Vec2): number {
+  const len = Math.hypot(b.x - a.x, b.y - a.y)
+  if (len < 1e-12) return dist(a, p)
+  return Math.abs(((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / len)
 }
 
 function norm(a: number): number {

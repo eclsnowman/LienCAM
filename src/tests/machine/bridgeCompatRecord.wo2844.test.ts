@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 // WO-2844 (ADR-0058 D2/D3): boards/compat.json - proven and cannot-run rows only.
 // Two layers, both through the production C#:
@@ -14,14 +15,14 @@ import process from 'node:process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const BRIDGE = path.resolve('pendant/uccnc-bridge')
-const SIM = path.resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const SIM = path.resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 const PROFILE = path.resolve('docs/machine/profiles/LienCNCV2.pro')
 const COMPAT = path.join(BRIDGE, 'boards', 'compat.json')
 const csc = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const canRun = process.platform === 'win32' && existsSync(csc)
 const SOURCES = ['Bridge.cs', 'Machine.cs', 'Json.cs', 'Vfd.cs'].map((f) => path.join(BRIDGE, f))
   .concat(['SimUC100.cs', 'SimUC100Api.cs'].map((f) => path.join(SIM, f)))
-const shipped = JSON.parse(readFileSync(COMPAT, 'utf8'))
+const shipped = JSON.parse(readFileSync(fixturePath(COMPAT), 'utf8'))
 
 const HARNESS = `
 using System; using System.Collections.Generic; using System.IO;
@@ -121,7 +122,7 @@ async function runBridge(dir: string, port: number, sessions: number): Promise<R
   let exited: number | null = null
   child.on('exit', (code) => { exited = code ?? -1 })
   const logFile = path.join(dir, 'liencam-bridge.log')
-  const log = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '')
+  const log = () => (existsSync(logFile) ? readFileSync(fixturePath(logFile), 'utf8') : '')
   for (let i = 0; i < 120 && exited === null && !/listening on ws/.test(log()); i++) await sleep(250)
   const run: Run = { exited: null, listening: /listening on ws/.test(log()), sessions: [], log: '' }
   try {
@@ -162,7 +163,7 @@ beforeAll(async () => {
   // on behaviour, not only on a compile error.
   try {
     compile(harness, 'LienCAM.CompatHarness', [harnessCs])
-    selfSha = createHash('sha256').update(readFileSync(harness)).digest('hex')
+    selfSha = createHash('sha256').update(readFileSync(fixturePath(harness))).digest('hex')
     const r = spawnSync(harness, [COMPAT, fixture, broken, harness], { encoding: 'utf8' })
     if (r.status !== 0) throw new Error(`harness: ${r.stdout}\n${r.stderr}`)
     for (const line of r.stdout.trim().split(/\r?\n/)) {
@@ -173,7 +174,7 @@ beforeAll(async () => {
     console.log(String(error).slice(0, 2000))
   }
   compile(path.join(root, 'bridge-sim.exe'), 'LienCAM.Bridge')
-  untested = await runBridge(kit('shipped', readFileSync(COMPAT, 'utf8')), 18444, 2)
+  untested = await runBridge(kit('shipped', readFileSync(fixturePath(COMPAT), 'utf8')), 18444, 2)
   refused = await runBridge(kit('cannot-run', JSON.stringify({
     format: 'liencam-compat', schemaVersion: 1,
     rows: [{ status: 'cannot-run', deviceType: 19, missingCall: 'ProbeStart', evidence: 'test fixture' }],
@@ -196,7 +197,7 @@ describe('WO-2844 shipped compatibility record', () => {
     expect(shipped.rows[0].evidence).toContain('fw 1005 / hw 1 / dll 2190')
   })
   it('is left out of the pin-table loader and read before Open, after the board gate', () => {
-    const source = readFileSync(path.join(BRIDGE, 'Machine.cs'), 'utf8')
+    const source = readFileSync(fixturePath(path.join(BRIDGE, 'Machine.cs')), 'utf8')
     expect(source).toMatch(/GetFileName\(file\), CompatRecord\.FileName, StringComparison\.OrdinalIgnoreCase\)\) continue;/)
     const open = source.slice(source.indexOf('public bool Open(int board, string profilePath)'))
     expect(open.indexOf('CheckBoardType(board)')).toBeLessThan(open.indexOf('CheckCompatBeforeOpen()'))

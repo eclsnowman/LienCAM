@@ -384,7 +384,7 @@ describe('WO-2706: the fast contact check gives the oracle hits exactly', () => 
     }
     lines.push(`second pass (the stock-removal toggle), new: ${(performance.now() - t3).toFixed(0)} ms`)
     if (!withOracle) return
-    const dir = path.join(root, 'src/tests/evidence/WO-2706')
+    const dir = path.join(root, '.test-scratch/src/tests/evidence/WO-2706')
     mkdirSync(dir, { recursive: true })
     writeFileSync(path.join(dir, 'knob-timing.txt'), lines.join('\n') + '\n')
   }, 600_000)

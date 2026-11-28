@@ -75,7 +75,7 @@ const READ_CONCURRENCY = 128
 
 // `evidence/` holds captured transcripts and rendered proof, not product code,
 // and a slice churns it constantly. `node_modules` is never ours.
-const SKIPPED_DIRECTORIES = new Set(['evidence', 'node_modules'])
+const SKIPPED_DIRECTORIES = new Set(['evidence', 'fixtures', 'node_modules'])
 
 export const collectSourceFiles = (dir: string = SRC_ROOT, out: string[] = []): string[] => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

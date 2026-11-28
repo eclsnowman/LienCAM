@@ -23,6 +23,10 @@ const BODY_ROW = {
     display: { positions: [], normals: [], indices: [], edgePositions: [], edgeOffsets: [], bbox: { min: [0, 0, 0], max: [1, 1, 1] } } },
 } as unknown as ImportedGeometry
 
+// WO-3368 (8a628386f2): a component and its CSS can share a stem on Windows.
+// Keep TS/TSX module ambiguity detection, but retain the distinct CSS extension.
+const collisionKey = (file: string) => file.toLowerCase().replace(/\.tsx?$/, '')
+
 function selected(): string | null { return useCamStore.getState().viewer.selectedGeometryId ?? null }
 
 beforeEach(() => {
@@ -67,11 +71,17 @@ describe('WO-3285 audit fixes', () => {
   })
 
   it('F2: the real window hosts open the Guided setup', async () => {
-    render(<WindowHosts aboutOpen={false} onAbout={() => {}} onAboutClose={() => {}} />)
+    render(<WindowHosts />)
     expect(screen.queryByTestId('guided-setup-settings')).toBeNull()
     act(() => { useGuidedSetup.getState().show() })
     expect(await screen.findByTestId('guided-setup-settings')).toBeTruthy()
   }, 120_000)
+
+  it('F3 oracle: distinguishes stylesheets while catching case and TS/TSX module collisions', () => {
+    expect(collisionKey('NavigationMapping.tsx')).not.toBe(collisionKey('navigationMapping.css'))
+    expect(collisionKey('Ribbon.tsx')).toBe(collisionKey('ribbon.ts'))
+    expect(collisionKey('Shell.css')).toBe(collisionKey('shell.css'))
+  })
 
   it('F3: no two files in src/ui2 differ only by letter case', () => {
     const seen = new Map<string, string>()
@@ -79,7 +89,7 @@ describe('WO-3285 audit fixes', () => {
     const walk = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name)
-        const key = full.toLowerCase().replace(/\.(tsx?|css)$/, '')
+        const key = collisionKey(full)
         const twin = seen.get(key)
         if (twin !== undefined) clashes.push(`${twin} and ${full}`)
         seen.set(key, full)

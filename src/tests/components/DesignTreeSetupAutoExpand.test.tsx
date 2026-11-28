@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
-//
-// CVU-1 (CRASH-VERIFY-UAT 2026-07-26, coordination/reports/CRASH-VERIFY-UAT.
-// report.md): on loading a project the design tree's Setup node started
-// COLLAPSED, hiding every operation until the user manually expanded it -- a
-// user following "load a project -> click a toolpath" had nothing to click
-// (coordination/evidence/CRASH-VERIFY-UAT/probe-setup-view.png). This is a
-// React-render SMOKE/pin test (render-gate rule): the fix lives in a mount
-// effect in DesignTree.tsx, invisible to tsc/pure-logic tests.
-//
-// jsdom's built-in localStorage is broken under vitest's node launch flags,
-// and the uiPrefs Zustand store uses persist() which writes on every set().
-// Install a minimal in-memory Storage shim BEFORE importing the store (same
-// scaffolding as DesignTreeAutoStock.smoke.test.tsx).
+// The New UI Operations tree starts open; mounting preserves existing frame choices.
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -26,7 +14,8 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, act } from '@testing-library/react'
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { OperationsSection: DesignTree } = await import('../../ui2/toolpath/OperationsSection')
+const { browserFrame, isOpen } = await import('../../ui2/browser/frameState')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 
@@ -37,6 +26,8 @@ beforeEach(() => {
     useCamStore.getState().newProject()
     // Fresh uiPrefs each test so persisted expand state doesn't leak across runs.
     useUiPrefs.setState({ expandedSetupIds: [] })
+    browserFrame.reset()
+    useCamStore.setState(s => ({ workspace: 'cam', viewer: { ...s.viewer, mode: 'toolpath' } }))
   })
 })
 
@@ -81,28 +72,28 @@ describe('DesignTree CVU-1: active setup auto-expands on project load', () => {
     // A user following "load -> click a toolpath" must see the op row already --
     // no click on the setup header required.
     expect(screen.getByText('Contour')).not.toBeNull()
-    expect(document.querySelector('.tree-op')).not.toBeNull()
+    expect(screen.getByTestId('ui2-op-op-1')).not.toBeNull()
   })
 
-  it('is additive: does not clear a DIFFERENT setup id the user already had expanded', () => {
+  it('keeps an unrelated setup collapse choice', () => {
     act(() => {
       addSetupWithOneOp('setup-1', 'op-1')
-      useUiPrefs.getState().setExpandedSetupIds(['some-other-setup-id'])
+      browserFrame.toggle('ops-setup-some-other-setup-id')
     })
     render(<DesignTree />)
     expect(screen.getByText('Contour')).not.toBeNull()
-    const ids = useUiPrefs.getState().expandedSetupIds
-    expect(ids).toContain('setup-1')
-    expect(ids).toContain('some-other-setup-id')
+    expect(isOpen(browserFrame.get(), 'ops-setup-setup-1')).toBe(true)
+    expect(isOpen(browserFrame.get(), 'ops-setup-some-other-setup-id')).toBe(false)
   })
 
-  it('does not re-add an id already present (idempotent, no needless persist churn)', () => {
+  it('mounting an already open setup does not rewrite the frame preferences', () => {
     act(() => {
       addSetupWithOneOp('setup-1', 'op-1')
-      useUiPrefs.getState().setExpandedSetupIds(['setup-1'])
+      browserFrame.open('ops-setup-setup-1')
     })
+    const before = browserFrame.get()
     render(<DesignTree />)
-    const ids = useUiPrefs.getState().expandedSetupIds
-    expect(ids.filter((id) => id === 'setup-1').length).toBe(1)
+    expect(browserFrame.get()).toBe(before)
+    expect(screen.getByTestId('ui2-op-op-1')).not.toBeNull()
   })
 })

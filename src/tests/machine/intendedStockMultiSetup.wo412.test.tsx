@@ -6,7 +6,7 @@
 // setup 1 still reads CURRENT. WO-414's collapsed/expanded structure is untouched.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -26,6 +26,8 @@ const harness = vi.hoisted(() => ({
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -105,18 +107,15 @@ function ack(line: number, phase: 'streaming' | 'complete' = 'streaming') {
   })
 }
 
-const summary = () => screen.getByTestId('program-preview-intended-stock-summary').textContent ?? ''
-/** WO-414 batch 2: the facts are a popover opened by clicking the line. */
-const openDetails = () => fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
-const badge = () => screen.getByTestId('program-preview-intended-stock-badge').textContent
-const state = () => screen.getByTestId('program-preview-intended-stock').getAttribute('data-context-state')
+// Owner 2026-11-09 / ADR-0040 / #684: New UI has one intended-stock Show toggle.
+// The Classic facts/badge/popover is retired; assert the real preview scene instead.
 function lastBox() {
   const vp = harness.instances[harness.instances.length - 1]
   const calls = vp.setIntendedStock.mock.calls
   return calls.length ? calls[calls.length - 1][0] : undefined
 }
 
-describe('WO-412: the intended-stock card follows the active setup and shows its own verdict', () => {
+describe('WO-412: the intended-stock scene follows the active setup and its verdict', () => {
   beforeEach(() => {
     harness.instances.length = 0
     act(() => { useMachineControl.getState().setProgram('', '', [], null) })
@@ -126,39 +125,31 @@ describe('WO-412: the intended-stock card follows the active setup and shows its
     act(() => { useMachineControl.getState().setProgram('', '', [], null) })
   })
 
-  it('armed: the lead setup; the acknowledged line crossing into setup 2 switches the card (name, WCS, stock size, block)', async () => {
+  it('armed: the lead setup; the acknowledged line crossing into setup 2 switches the frozen stock block', async () => {
     const { bounds } = loadTwoSetups()
     render(<ProgramPreview />)
     await act(async () => {})
-    openDetails()
-    expect(summary()).toMatch(/Intended stock - CURRENT - Top \(G54\)/)
-    expect(screen.getByTestId('program-preview-intended-stock-setup').textContent).toBe('Top')
-    expect(screen.getByTestId('program-preview-intended-stock-wcs').textContent).toBe('G54')
-    expect(screen.getByTestId('program-preview-intended-stock-size').textContent).toBe('X 100.00  Y 20.00  Z 100.00 mm')
+    expect(lastBox()).toMatchObject({ max: { x: 100 }, stale: false })
     expect(lastBox()).toMatchObject({ max: { x: 100 }, stale: false })
 
     ack(bounds[0].firstExecutableLine)
     await act(async () => {})
-    expect(summary()).toMatch(/Top \(G54\)/)
+    expect(lastBox()).toMatchObject({ max: { x: 100 } })
 
     ack(bounds[1].firstExecutableLine)
     await act(async () => {})
-    expect(summary()).toMatch(/Intended stock - CURRENT - Bottom \(G55\)/)
-    expect(screen.getByTestId('program-preview-intended-stock-setup').textContent).toBe('Bottom')
-    expect(screen.getByTestId('program-preview-intended-stock-wcs').textContent).toBe('G55')
-    expect(screen.getByTestId('program-preview-intended-stock-size').textContent).toBe('X 80.00  Y 20.00  Z 100.00 mm')
+    expect(lastBox()).toMatchObject({ max: { x: 80 }, stale: false })
     expect(lastBox()).toMatchObject({ max: { x: 80 }, stale: false })
 
     ack(bounds[1].lastExecutableLine, 'complete')
     await act(async () => {})
-    expect(summary()).toMatch(/Bottom \(G55\)/)
+    expect(lastBox()).toMatchObject({ max: { x: 80 } })
   })
 
   it('a stale setup 2 reads STALE while setup 1 still reads CURRENT - one stale setup does not hide the other', async () => {
     const { bounds } = loadTwoSetups()
     render(<ProgramPreview />)
     await act(async () => {})
-    openDetails()
     act(() => {
       useCamStore.setState((st) => ({
         project: { ...st.project, setups: st.project.setups.map((s) => (s.id === 's2' ? { ...s, notes: 'edited after post' } : s)) },
@@ -166,22 +157,20 @@ describe('WO-412: the intended-stock card follows the active setup and shows its
     })
     await act(async () => {})
     // Armed at the top: setup 1 is the active one and it is current.
-    expect(summary()).toMatch(/Intended stock - CURRENT - Top \(G54\)/)
-    expect(state()).toBe('current')
+    expect(lastBox()).toMatchObject({ max: { x: 100 }, stale: false })
+    expect(lastBox()?.stale).toBe(false)
     expect(lastBox()).toMatchObject({ stale: false })
 
     ack(bounds[1].firstExecutableLine)
     await act(async () => {})
-    expect(summary()).toMatch(/Intended stock - STALE - Bottom \(G55\)/)
-    expect(state()).toBe('project-changed')
-    expect(badge()).toBe('STALE')
-    expect(screen.getByTestId('program-preview-intended-stock-note').textContent).toMatch(/Setup changed since this program was posted/)
+    expect(lastBox()).toMatchObject({ max: { x: 80 }, stale: true })
+    expect(lastBox()?.stale).toBe(true)
     expect(lastBox()).toMatchObject({ max: { x: 80 }, stale: true })
 
     // Back in setup 1 (a re-arm from the top): CURRENT again.
     ack(bounds[0].firstExecutableLine)
     await act(async () => {})
-    expect(summary()).toMatch(/CURRENT - Top \(G54\)/)
-    expect(state()).toBe('current')
+    expect(lastBox()).toMatchObject({ max: { x: 100 }, stale: false })
+    expect(lastBox()?.stale).toBe(false)
   })
 })

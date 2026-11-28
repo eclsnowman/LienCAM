@@ -17,14 +17,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildLinkedPath,
+  TRAVERSE_STANDOFF_MM,
   type ConnectorSampler,
   type LinkPolicy,
   type PathBuildHeights,
 } from '../../cam3d/pathbuild';
 import type { IrMove } from '../../cam3d/ir/types';
+import {recordEntryCount} from '../helpers/entryFallbackCounts';
 
 const TAN10 = Math.tan((10 * Math.PI) / 180);
-const HEIGHTS: PathBuildHeights = { clearanceZ: 10, retractZ: 3, feedZ: 1 };
+const HEIGHTS: PathBuildHeights = { clearanceZ: 10, retractZ: 3, feedZ: 1, materialTopZ: 0 };
 const POLICY: LinkPolicy = { stepover: 2, cutterContactRadiusMm: 3 };
 const flatSampler: ConnectorSampler = (xy) => Promise.resolve(new Float64Array(xy.length / 2));
 
@@ -118,17 +120,16 @@ describe('WO-2209: every pass entered from Feed Height is cut from its first sam
   it('reverse ramp on a flat pass: lands over the ramp top, ramps back onto the start, cuts all 10 mm', async () => {
     const p = xPass(0, 10);
     const moves = await buildLinkedPath([p], HEIGHTS, POLICY, flatSampler);
-    // Ramp run = (feedZ - z0) / tan(10deg) = 1 / 0.17633 = 5.6713 mm.
-    const run = 1 / TAN10;
-    expect(run).toBeCloseTo(5.6713, 4);
-    expect(moves.map((m) => m.role)).toEqual([
-      'rapid', 'rapid', 'lead_in', 'lead_in', 'lead_in', 'lead_in', 'lead_in', 'lead_in',
-      'cut', 'cut', 'cut', 'cut', 'cut', 'cut', 'cut', 'cut', 'cut', 'cut', 'rapid',
-    ]);
+    // Spec H1/L7: the ramp starts above proven stock at the shared gap.
+    // P1-H2 (TEST-WRONG relabel, Architect ruling 11-11): the vertical approach
+    // lands on uncut stock, so it rapids to Feed Height and feeds the rest of
+    // the way to the ramp top. E2 still prefers the ramp and the whole pass is cut.
+    const run = TRAVERSE_STANDOFF_MM / TAN10;
     expect(moves[1].x).toBeCloseTo(run, 12);
-    expect(moves[1]).toMatchObject({ t: 'rapid', y: 0, z: 1 });
-    const leadZ = moves.slice(2, 8).map((m) => [m.x, Number(m.z.toFixed(6))]);
-    expect(leadZ).toEqual([[5, 0.881635], [4, 0.705308], [3, 0.528981], [2, 0.352654], [1, 0.176327], [0, 0]]);
+    expect(moves[1]).toMatchObject({ t: 'rapid', y: 0, z: HEIGHTS.feedZ });
+    // P1-H2 descent shape (Architect 11-12, card Q4): the fed air leg is a lead-in at cutting feed.
+    expect(moves[2]).toMatchObject({ t: 'feed', y: 0, z: TRAVERSE_STANDOFF_MM, role: 'lead_in' });
+    expect(moves.some(m => m.role === 'lead_in')).toBe(true);
     expect(expectEveryPassCutEndToEnd([p], moves)).toEqual([10]);
     expect(expectLeadInNeverBelowSurface(p, moves)).toBeGreaterThan(0);
   });
@@ -163,19 +164,30 @@ describe('WO-2209: every pass entered from Feed Height is cut from its first sam
     expect(expectLeadInNeverBelowSurface(p, moves)).toBeGreaterThan(0);
   });
 
-  it('a pass too short for any ramp still plunges at its start, as before', async () => {
-    const p = xPass(0, 3);
-    const moves = await buildLinkedPath([p], HEIGHTS, POLICY, flatSampler);
-    expect(moves.map((m) => m.role)).toEqual(['rapid', 'rapid', 'plunge', 'cut', 'cut', 'cut', 'rapid']);
-    expect(expectEveryPassCutEndToEnd([p], moves)).toEqual([3]);
+  it('zigzags on a short pass instead of replacing its ramp with a plunge', async () => {
+    // Spec E2/L7: 2 mm is still too short for a 10 deg ramp from 0.5 mm.
+    const p = xPass(0, 2);
+    const moves = await buildLinkedPath([p], {...HEIGHTS,materialTopZ:2}, POLICY, flatSampler);
+    recordEntryCount('finish-short-pass',moves,2);
+    // P1-H2 (TEST-WRONG relabel): Feed Height onto uncut stock, then fed to the plunge start.
+    // P1-H2 descent shape (Architect 11-12): fed air leg at cutting feed (lead-in), then the plunge into material.
+    // Owner 2026-11-13: use a bounded zigzag when a single ramp leg cannot fit.
+    expect(moves.some(m=>m.role==='plunge')).toBe(false);
+    expect(moves.filter(m=>m.role==='lead_in').length).toBeGreaterThan(2);
+    expect(moves[1]).toMatchObject({ t: 'rapid', z: 2+TRAVERSE_STANDOFF_MM });
+    expect(expectEveryPassCutEndToEnd([p], moves)).toEqual([2]);
   });
 
   it('every retract-entered pass of a raster is cut whole: cut length = pass length', async () => {
     // 6 mm apart > 2 x stepover: every link retracts, every pass is re-entered.
     const passes = [0, 6, 12, 18].map((y) => xPass(y, 20, (x) => 0.3 * Math.sin(x / 3)));
-    const heights: PathBuildHeights = { clearanceZ: 10, retractZ: 3, feedZ: 2 };
+    const heights: PathBuildHeights = { clearanceZ: 10, retractZ: 3, feedZ: 2, materialTopZ: 1 };
     const moves = await buildLinkedPath(passes, heights, POLICY, flatSampler);
-    const entries = moves.filter((m, i) => i > 0 && m.t === 'rapid' && m.z === heights.feedZ);
+    const entryZ = heights.materialTopZ! + TRAVERSE_STANDOFF_MM;
+    // P1-H2 (TEST-WRONG relabel): each entry rapids to Feed Height over uncut
+    // stock, then feeds down to the stock-top standoff where the ramp starts.
+    const entries = moves.filter((m, i) => m.t === 'rapid' && m.z === heights.feedZ && moves[i + 1]?.t === 'feed'
+      && moves[i + 1].role === 'lead_in' && moves[i + 1].z === entryZ); // P1-H2 descent shape (Architect 11-12)
     expect(entries).toHaveLength(4);
     const lengths = expectEveryPassCutEndToEnd(passes, moves);
     expect(lengths).toEqual([20, 20, 20, 20]);
@@ -199,17 +211,13 @@ describe('WO-2209: every pass entered from Feed Height is cut from its first sam
     expect(checked).toBeGreaterThan(0);
   });
 
-  it('stay-down links are unchanged: the same feed moves across the same ground', async () => {
+  it('unproved cutting links become safe travel while every pass is still cut whole', async () => {
     const passes = [0, 2, 4, 6].map((y) => xPass(y, 10));
     const moves = await buildLinkedPath(passes, HEIGHTS, POLICY, flatSampler);
-    const links = moves.filter((m) => m.role === 'stepover').map((m) => [m.t, m.x, m.y, m.z]);
-    expect(links).toEqual([
-      ['feed', 10, 1, 0], ['feed', 10, 2, 0],
-      ['feed', 0, 3, 0], ['feed', 0, 4, 0],
-      ['feed', 10, 5, 0], ['feed', 10, 6, 0],
-    ]);
-    // Only the first pass is entered from Feed Height; all four are cut whole.
-    expect(moves.filter((m) => m.t === 'rapid')).toHaveLength(3);
+    // Owner approved replacing cutting links on 2026-11-07 (PR #612).
+    // A sampled finished surface is not remaining-stock clearance.
+    expect(moves.filter(m => m.role === 'stepover')).toHaveLength(0);
+    expect(moves.filter(m => m.t === 'rapid').length).toBeGreaterThan(3);
     expect(expectEveryPassCutEndToEnd(passes, moves)).toEqual([10, 10, 10, 10]);
   });
 });

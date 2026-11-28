@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
 const MACHINE_SOURCE = join(BRIDGE_DIR, 'Machine.cs')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
@@ -18,7 +19,7 @@ function replaceRequired(source: string, from: string, to: string): string {
 }
 
 function instrumentFakeBoard(): string {
-  let source = readFileSync(FAKE_BOARD_SOURCE, 'utf8').replace(/\r\n/g, '\n')
+  let source = readFileSync(fixturePath(FAKE_BOARD_SOURCE), 'utf8').replace(/\r\n/g, '\n')
   source = replaceRequired(source, '    public static int AxisSettingWrites;\n', `    public static int AxisSettingWrites;
     public static readonly Dictionary<int, int> AxisSettingRc = new Dictionary<int, int>();
     public static readonly Dictionary<int, double> CompAccelHeld = new Dictionary<int, double>();

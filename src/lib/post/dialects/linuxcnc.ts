@@ -27,9 +27,12 @@ export const LINUXCNC_CONFIG: PostConfig = {
   builtin: true,
   capabilities: {
     arcs: true, // arcs enabled: feed runs collapse to G2/G3 with I/J offsets
+    planeArcs: true,
     arcFullCircle: false, // collapse splits at 180deg; never a 360deg arc
     arcCenterMode: 'ijk',
+    cannedTapping: true,
     cannedCycles: true, // capable, but unused while emission is linear
+    toolLengthRegisters: true,
     toolChange: 'm6', // LinuxCNC has native M6
     // extended:true declares G59.1-.3 capability; emission deferred (DEF-1).
     workOffsets: { g54_59: true, extended: true, g10: true },

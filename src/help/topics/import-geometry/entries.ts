@@ -55,7 +55,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'section-at-z',
     title: 'Slicing a solid at a height',
     category: 'import-geometry',
-    summary: 'An imported solid can be cut at any height to give exact 2D loops, from the design tree or from the operation editor.',
+    summary: "An imported solid can be cut at any height to give exact 2D loops, from the Browser or from the operation editor.",
     keywords:
       'section slice z height cross-section exact solid step scrub set in viewport live preview loops layer section 1 z range model coords stale modeled body refresh rotated',
     contextKeys: ['interaction:brep-section'],

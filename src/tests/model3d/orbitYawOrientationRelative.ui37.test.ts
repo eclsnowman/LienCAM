@@ -71,7 +71,7 @@ describe('UI-37 view-relative (trackball) orbit -- all axes relative, no over-th
   it("over the top (Operator's reported pose), a horizontal sweep rotates about the CURRENT up -- up is preserved, not swung", () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const free = installFreeOrbit(controls, camera, canvas)
 
     // Operator's exact over-the-top debug-scene pose (up.z < 0 = upside-down).
@@ -95,7 +95,7 @@ describe('UI-37 view-relative (trackball) orbit -- all axes relative, no over-th
   it('upright, a horizontal sweep also rotates about the current up (up preserved) -- consistent from every pose', () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const free = installFreeOrbit(controls, camera, canvas)
 
     const { upSeeded, upEnd, posSeeded, posEnd } = horizontalSweep(canvas, camera)
@@ -108,7 +108,7 @@ describe('UI-37 view-relative (trackball) orbit -- all axes relative, no over-th
   it('a pure vertical drag tilts the up (pitch about the current right axis) -- the axis that carries you over the top', () => {
     const { controls, camera, canvas } = makeControls()
     const nav = createNavPresetController(controls, canvas)
-    nav.apply('liencnc-default', false, false)
+    nav.apply('left-orbit', false, false)
     const free = installFreeOrbit(controls, camera, canvas)
 
     canvas.dispatchEvent(pointerEvent('pointerdown', { clientX: 400, clientY: 300, button: 0 }))

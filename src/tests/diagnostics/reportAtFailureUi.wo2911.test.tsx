@@ -50,7 +50,7 @@ const OP = {
   id: 'op-1', name: 'Bracket pocket', type: 'pocket_2d', enabled: true, status: 'ready', toolId: 'tool-1',
   geometrySelections: [], params: {}, heights: {},
   passes: { stepdown: 1.5, stepover: 3, stockToLeave: 0.2, finishPasses: 1, springPasses: 0 },
-  linking: { entryType: 'ramp_helical', rampAngle: 2, rampLength: 0, leadInRadius: 1, leadOutRadius: 1, retractType: 'minimum', transitionType: 'safe_height' },
+  linking: { entryType: 'ramp_helical', rampAngle: 2, rampLength: 0, leadInRadius: 1, leadOutRadius: 1, },
 } as unknown as Operation
 const TOOL = { id: 'tool-1', name: '60mm', type: 'flat_endmill', diameter: 60, fluteLength: 20, numberOfFlutes: 3 } as unknown as Tool
 const REFUSAL = '"Bracket pocket": region 1 of 1 stopped early because there was nothing left to cut; the 0 pass(es) planned before that are kept.'

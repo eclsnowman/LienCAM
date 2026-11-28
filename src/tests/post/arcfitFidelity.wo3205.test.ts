@@ -161,3 +161,26 @@ describe('WO-3205 F2: arc fidelity is measured against the source path', () => {
     expect(fidelity(source, out)).toBeLessThanOrEqual(PARAMS.arcTolerance + 1e-9)
   })
 })
+
+// D11 (P1 readback): a nearly flat 3D run (z within the tolerance) used to be
+// flattened to its last z while XY still spent the whole budget, so the two
+// errors stacked past arcTolerance (knob scallop posted 0.057 mm on a 0.05 fit).
+describe('D11: z wobble and XY fit share one 3D budget', () => {
+  it('keeps every replaced point within arcTolerance in 3D', () => {
+    const moves: ToolpathMove[] = [
+      { type: 'rapid', x: 0, y: 0, z: -5 },
+      { type: 'feed', x: 5, y: 0.045, z: -5.04, feed: 800, role: 'cut' },
+      { type: 'feed', x: 10, y: 0, z: -5, feed: 800, role: 'cut' },
+    ]
+    // Lines only (the 3-point circle is too large), so the path is its vertices.
+    const out = collapsePolyline(moves, { ...PARAMS, maxArcRadius: 100 })
+    expect(out.every((m) => m.type !== 'arc_cw' && m.type !== 'arc_ccw')).toBe(true)
+    const path = [moves[0], ...out]
+    const near = (p: ToolpathMove) => Math.min(...path.slice(1).map((b, k) => {
+      const a = path[k], d = [b.x - a.x, b.y - a.y, b.z - a.z], l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2
+      const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * d[0] + (p.y - a.y) * d[1] + (p.z - a.z) * d[2]) / l2)) : 0
+      return Math.hypot(p.x - a.x - t * d[0], p.y - a.y - t * d[1], p.z - a.z - t * d[2])
+    }))
+    for (const p of moves) expect(near(p)).toBeLessThanOrEqual(PARAMS.arcTolerance + 1e-9)
+  })
+})

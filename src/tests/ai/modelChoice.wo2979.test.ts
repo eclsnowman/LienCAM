@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -19,13 +20,13 @@ import {
 import { createFakeHarness, fakeOffer } from './fakeHarness'
 
 // The WO-2956 design's contract scenarios, loaded unchanged, so the design and the product cannot drift.
-const SCENARIOS_FILE = fileURLToPath(new URL('../evidence/WO-2956/scenarios.json', import.meta.url))
+const SCENARIOS_FILE = fileURLToPath(new URL('../fixtures/WO-2956/scenarios.json', import.meta.url))
 const SOURCE_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
 interface ScenarioStep { event: AiModelEvent; expect?: Record<string, unknown> }
 interface Scenario { id: string; title: string; steps: ScenarioStep[] }
 
-const { scenarios } = JSON.parse(readFileSync(SCENARIOS_FILE, 'utf8')) as { scenarios: Scenario[] }
+const { scenarios } = JSON.parse(readFileSync(fixturePath(SCENARIOS_FILE), 'utf8')) as { scenarios: Scenario[] }
 
 /** The observable fields scenarios.json names, read from the product state. */
 function view(s: AiModelChoiceState): Record<string, unknown> {
@@ -289,7 +290,7 @@ describe('WO-2979 remembered pick on this computer', () => {
 })
 
 describe('WO-2979 boundaries', () => {
-  const read = (path: string) => readFileSync(`${SOURCE_ROOT}${path}`, 'utf8')
+  const read = (path: string) => readFileSync(fixturePath(`${SOURCE_ROOT}${path}`), 'utf8')
   const imports = (source: string) => ts.createSourceFile('probe.ts', source, ts.ScriptTarget.Latest, true).statements
     .flatMap((node) => (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
       && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) ? [node.moduleSpecifier.text] : [])

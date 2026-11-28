@@ -8,7 +8,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
-import { ConfirmModal } from '../../components/modals/ConfirmModal'
+import { ConfirmModal } from '../../ui2/confirm/ConfirmModal'
 import { useCamStore } from '../../store'
 
 afterEach(() => {
@@ -30,6 +30,51 @@ function openDeleteConfirm(): { settled: { value: boolean | null } } {
 const flush = () => act(async () => { await Promise.resolve() })
 
 describe('BUG-485 ConfirmModal Enter follows the focused control', () => {
+  it('uses kit controls for the three choices, preserving order, initial focus and the alternate result', async () => {
+    render(<ConfirmModal />)
+    let result: string | null = null
+    act(() => {
+      void useCamStore.getState().requestConfirmChoice({ title: 'Save changes?', body: 'Unsaved work',
+        confirmLabel: 'Save', cancelLabel: 'Cancel', altLabel: 'Discard' }).then(v => { result = v })
+    })
+    const panel = screen.getByTestId('confirm-dialog')
+    expect(panel.getAttribute('data-kit')).toBe('Confirm')
+    expect(panel.querySelector('[class*="modal-"]')).toBeNull()
+    const choices = [...panel.querySelectorAll('[data-kit="Button"]')]
+    expect(choices.map(b => b.textContent)).toEqual(['Discard', 'Cancel', 'Save'])
+    expect(document.activeElement).toBe(choices[2])
+    const alt = screen.getByTestId('confirm-dialog-alt')
+    alt.focus()
+    fireEvent.keyDown(alt, { key: 'Enter' })
+    await flush()
+    expect(result).toBeNull()
+    fireEvent.click(alt)
+    await flush()
+    expect(result).toBe('alt')
+  })
+
+  it('keeps inner clicks open, cancels from the backdrop and returns focus for repeated requests', async () => {
+    render(<ConfirmModal />)
+    const opener = document.createElement('button')
+    document.body.append(opener)
+    try {
+      for (let n = 0; n < 2; n++) {
+        opener.focus()
+        let promise!: Promise<boolean>
+        act(() => { promise = useCamStore.getState().requestConfirm({ title: 'Remove?', tone: 'danger' }) })
+        const panel = screen.getByTestId('confirm-dialog')
+        expect(panel.getAttribute('data-danger')).toBe('true')
+        expect(screen.getByTestId('confirm-dialog-confirm').getAttribute('data-emphasis')).toBe('danger')
+        expect(screen.queryByTestId('confirm-dialog-body')).toBeNull()
+        fireEvent.mouseDown(panel)
+        expect(useCamStore.getState().confirmDialog).not.toBeNull()
+        fireEvent.mouseDown(screen.getByTestId('confirm-dialog-backdrop'))
+        await expect(promise).resolves.toBe(false)
+        expect(document.activeElement).toBe(opener)
+      }
+    } finally { opener.remove() }
+  })
+
   it('Enter on a focused Cancel never approves; its activation cancels', async () => {
     const { settled } = openDeleteConfirm()
     const cancel = screen.getByTestId('confirm-dialog-cancel')
@@ -46,7 +91,8 @@ describe('BUG-485 ConfirmModal Enter follows the focused control', () => {
 
   it('Enter on the close icon does not approve', async () => {
     const { settled } = openDeleteConfirm()
-    const close = screen.getByLabelText('Cancel', { selector: 'button.modal-close-btn' })
+    // Owner 2026-11-10: confirm now uses the New UI kit's close button.
+    const close = screen.getByLabelText('Cancel', { selector: 'button.kit-card-close' })
     fireEvent.keyDown(close, { key: 'Enter' })
     await flush()
     expect(settled.value).toBe(null)

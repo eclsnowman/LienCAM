@@ -81,7 +81,9 @@ function rect(minX: number, minY: number, maxX: number, maxY: number): Ring {
 const kernel = new BvhKernel();
 
 function cutMoves(ir: ToolpathIR): IrMove[] {
-  return ir.moves.filter(m => m.role === 'cut');
+  // Spec T5/F3: one-way passes can enter at the edge; include BOTH ends of
+  // each cutting segment, rather than assuming a cut-role vertex at each edge.
+  return ir.moves.flatMap((m, i) => m.role === 'cut' && i > 0 ? [ir.moves[i - 1], m] : []);
 }
 
 async function redrop(mesh: MeshHandle, cutter: CutterHandle, pts: readonly { x: number; y: number }[], zSeed: number): Promise<Float64Array> {
@@ -146,7 +148,9 @@ describe('WO-1271 strategy: the tool centre is clipped, the overrun lets the cut
     expect(Math.max(...xs)).toBeCloseTo(SIZE + OVERRUN, 6);
     // At that end the footprint keeps a 0.01 mm sliver of part under it, so
     // the tip is on the surface at the edge (z(0.01)), not R*slope above it.
-    const atEnd = cuts.filter(m => Math.abs(m.x + OVERRUN) < 1e-9);
+    // Corner overruns outside Y have no surface contact and hold their last
+    // safe height. The exact sloped-edge contact applies along the slab edge.
+    const atEnd = cuts.filter(m => Math.abs(m.x + OVERRUN) < 1e-9 && m.y >= 0 && m.y <= SIZE);
     expect(atEnd.length).toBeGreaterThan(0);
     for (const m of atEnd) expect(m.z).toBeCloseTo(Z0 + SLOPE * STOCK_EDGE_OVERRUN_TANGENT_MARGIN_MM, 3);
 
@@ -170,18 +174,20 @@ describe('WO-1271 strategy: the tool centre is clipped, the overrun lets the cut
     expect(ys[0]).toBeCloseTo(-2, 9);
     expect(ys[ys.length - 1]).toBeCloseTo(SIZE + 2, 9);
 
-    // Every interior sample of the legacy pass survives BIT-FOR-BIT, and every
-    // added sample lies outside the containment region.
-    const key = (m: IrMove) => `${m.x}|${m.y}|${m.z}`;
-    const withOverrun = new Set(cuts.map(key));
-    for (const m of cutMoves(legacy)) expect(withOverrun.has(key(m)), `legacy cut ${key(m)} missing`).toBe(true);
-    // (Any legacy role: the legacy FIRST pass begins with a plunge onto its
-    // first sample, which the overrun run reaches as a plain cut.)
-    const legacyKeys = new Set(legacy.moves.map(key));
+    // The overrun does not move the interior: every legacy cut point lies on
+    // the overrun's cut path, and every overrun cut point inside the
+    // containment lies on the legacy path. (WO-1: passes are thinned to half
+    // the 0.05 tolerance, so "on" is within that, not bit-for-bit.)
+    const segs = (path: ToolpathIR) => path.moves.flatMap((m, k) => k > 0 && m.role === 'cut' ? [[path.moves[k - 1], m] as const] : []);
+    const near = (p: IrMove, path: ToolpathIR) => segs(path).some(([a, b]) => {
+      const d = [b.x - a.x, b.y - a.y, b.z - a.z], l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+      const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * d[0] + (p.y - a.y) * d[1] + (p.z - a.z) * d[2]) / l2)) : 0;
+      return Math.hypot(p.x - a.x - t * d[0], p.y - a.y - t * d[1], p.z - a.z - t * d[2]) <= 0.025 + 1e-9;
+    });
+    for (const m of cutMoves(legacy)) expect(near(m, ir), `legacy cut ${m.x}|${m.y}|${m.z} missing`).toBe(true);
     for (const m of cuts) {
-      if (legacyKeys.has(key(m))) continue;
       const outside = m.x < -1e-9 || m.x > SIZE + 1e-9 || m.y < -1e-9 || m.y > SIZE + 1e-9;
-      expect(outside, `added sample ${key(m)} is inside the containment`).toBe(true);
+      if (!outside) expect(near(m, legacy), `sample ${m.x}|${m.y}|${m.z} inside the containment moved`).toBe(true);
     }
     expect(ir.meta.params?.overrunRingCount).toBe(1);
     expect(ir.meta.params?.overrunPassesDropped).toBe(0);
@@ -265,8 +271,7 @@ const BASE_PARAMS: Parallel3dParams = { stepover: 2, angleDeg: 0, tolerance: 0.1
 
 function cutExtent(moves: readonly ToolpathMove[]): { minX: number; maxX: number; minY: number; maxY: number } {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const m of moves) {
-    if (m.role !== 'cut') continue;
+  for (const m of moves.flatMap((m, i) => m.role === 'cut' && i > 0 ? [moves[i - 1], m] : [])) {
     minX = Math.min(minX, m.x); maxX = Math.max(maxX, m.x);
     minY = Math.min(minY, m.y); maxY = Math.max(maxY, m.y);
   }
@@ -411,7 +416,7 @@ describe('WO-1271 walls: a finish pass with the overrun ON never cuts into a wal
     const { moves } = await computeParallel3dMoves({
       partMesh: stepped, tool: FLAT_TOOL, params: PARAMS, resolvedHeights: STEP_HEIGHTS, client: makeClient(),
     });
-    const cuts = moves.filter(m => m.role === 'cut');
+    const cuts = moves.flatMap((m, i) => m.role === 'cut' && i > 0 ? [moves[i - 1], m] : []);
     expect(cuts.length).toBeGreaterThan(0);
     const e = cutExtent(moves);
     expect(e.minX).toBeCloseTo(-OVERRUN, 6);

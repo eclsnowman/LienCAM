@@ -62,7 +62,7 @@ function armDim(entities: SketchEntity[], operandIds: string[], forceMode: 'alig
   act(() => {
     useCamStore.setState({
       activeSketch: {
-        id: 's1', layerId: 'L1', entities,
+        id: 's1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities,
         constraints: [], dimensions: [],
         solveStatus: { dof: 0, conflicting: [], redundant: [] },
       },
@@ -136,7 +136,7 @@ describe('SketchDimensionOverlay: cursor MODE readout', () => {
     act(() => {
       useCamStore.setState({
         activeSketch: {
-          id: 's1', layerId: 'L1', entities: [pa, pb],
+          id: 's1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities: [pa, pb],
           constraints: [], dimensions: [],
           solveStatus: { dof: 0, conflicting: [], redundant: [] },
         },

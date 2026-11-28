@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // WO-1136: one machine cell has two deliberate jobs. Its own placeholder and
-// native title must name the job selected by the value the operator sees.
+// tooltip (data-tooltip, the one hover hint) must name the job selected by the value the operator sees.
 
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -12,6 +12,8 @@ vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../l
   // CNCViewport has private members, so a jsdom stub cannot be structurally
   // assignable to its constructor type. The export key remains checked here.
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -86,7 +88,7 @@ it('names the live set-or-move job in the cell and records one datum set', async
   const dashed = machineDro('x')
   expect(dashed.value).toBe('---')
   expect(dashed.placeholder).toBe('Typing sets X position.')
-  expect(dashed.title).toBe('Typing sets X position.')
+  expect(dashed.dataset.tooltip).toBe('Typing sets X position.')
   expect(dashed.dataset.tooltip).toBe('Typing sets X position.')
 
   // WO-2712: datum entry and the later move sit inside the sample's
@@ -97,22 +99,21 @@ it('names the live set-or-move job in the cell and records one datum set', async
   const numbered = machineDro('x')
   expect(numbered.value).toBe('-123.46')
   expect(numbered.placeholder).toBe('Typing moves X to this coordinate.')
-  expect(numbered.title).toBe('Typing moves X to this coordinate.')
+  expect(numbered.dataset.tooltip).toBe('Typing moves X to this coordinate.')
   expect(numbered.dataset.tooltip).toBe('Typing moves X to this coordinate.')
   expect(useMachineControl.getState().consoleLines.filter((line) =>
     line.text === 'Set X machine position to -123.46 mm.',
   )).toHaveLength(1)
 
-  // NumCell keys its input by the shown coordinate. A normal move therefore
-  // replaces the input without changing the live MOVE intent; the replacement
-  // must retain both operator-facing affordances.
+  // Owner 2026-11-17: the persistent DRO cell retains its live MOVE intent
+  // and reads the latest confirmation preference when the edit is committed.
   useUiPrefs.setState({ machineGotoSkipConfirm: true })
   commit(numbered, '-130.000')
   await act(async () => { await vi.advanceTimersByTimeAsync(300) })
 
   const moved = machineDro('x')
   expect(moved.value).toBe('-130.00')
-  expect(moved.title).toBe('Typing moves X to this coordinate.')
+  expect(moved.dataset.tooltip).toBe('Typing moves X to this coordinate.')
   expect(moved.dataset.tooltip).toBe('Typing moves X to this coordinate.')
 
   // Console recording belongs to the datum commit, not the render path.
@@ -120,4 +121,21 @@ it('names the live set-or-move job in the cell and records one datum set', async
   expect(useMachineControl.getState().consoleLines.filter((line) =>
     line.text === 'Set X machine position to -123.46 mm.',
   )).toHaveLength(1)
+})
+
+// wo2319 flake (11-06): the cell's hover was set on the input by an effect that looked it up by
+// test id across the whole document, so a remount or a second Control page could leave a cell
+// without it. The hover is now the cell's own prop, drawn on every mount of every cell.
+it('every machine cell carries its hover after a remount and beside a second Control page', async () => {
+  const first = render(<ControlPage />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1400) })
+  const second = render(<ControlPage />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  const tips = () => (['x', 'y', 'z'] as const).flatMap((axis) =>
+    screen.getAllByTestId(`control-dro-machine-${axis}`).map((cell) => `${axis}:${cell.dataset.tooltip ?? 'none'}`))
+  expect(tips()).toEqual(['x', 'x', 'y', 'y', 'z', 'z'].map((axis) => `${axis}:Typing sets ${axis.toUpperCase()} position.`))
+  first.unmount()
+  second.rerender(<ControlPage key="remounted" />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  expect(tips()).toEqual(['x', 'y', 'z'].map((axis) => `${axis}:Typing sets ${axis.toUpperCase()} position.`))
 })

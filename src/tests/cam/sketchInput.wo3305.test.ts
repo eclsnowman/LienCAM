@@ -50,7 +50,7 @@ function rectLines(prefix: string, x0: number, y0: number, x1: number, y1: numbe
 /** A 60 x 30 plate outline with a 20 x 10 window, drawn on the sketch plane. */
 function plateSketch(width = 60): Sketch {
   return {
-    id: 'sk1', layerId: 'sk1-layer',
+    id: 'sk1', layers: [{ id: 'sk1-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'sk1-layer',
     entities: [...rectLines('o', -width / 2, -15, width / 2, 15), ...rectLines('w', -10, -5, 10, 5)],
     constraints: [], dimensions: [], solveStatus: null,
   } as unknown as Sketch
@@ -98,7 +98,7 @@ function mill(): Tool {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function contourOp(geometryId: string, loopIds: string[]): Operation {
@@ -262,7 +262,7 @@ const strip = (moves: ToolpathMove[]) => moves.map((m) => ({ ...m }))
 /** A circle, an open arc and a 30 x 20 frame: arcs that bulge one way only, in both loop kinds. */
 function arcSketch(): Sketch {
   return {
-    id: 'sk1', layerId: 'sk1-layer',
+    id: 'sk1', layers: [{ id: 'sk1-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'sk1-layer',
     entities: [
       { id: 'c', kind: 'circle', construction: false, center: { x: 10, y: 5 }, radius: 8 },
       { id: 'a', kind: 'arc', construction: false, center: { x: -12, y: -6 }, radius: 6, startAngle: 0.3, endAngle: 2.2 },

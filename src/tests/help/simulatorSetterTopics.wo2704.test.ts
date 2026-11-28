@@ -17,11 +17,12 @@ describe('WO-2704 simulator and setter Help', () => {
   })
   it('distinguishes Control practice from stock simulation and documents landed drilling', () => {
     const text = prose('control-simulator')
-    for (const phrase of ['Choose Simulate followed by your machine name', 'click Connect', 'moves no physical machine', 'Press CLEAR', 'Simulated part', 'Place under probe', 'Reset', 'G81, G82 and G83', 'G98/G99', 'Simulate tab is a separate']) expect(text).toContain(phrase)
+    for (const phrase of ['Choose Simulate followed by your machine name', 'click Connect', 'moves no physical machine', 'Press CLEAR', 'Simulated part', 'Place under probe', 'Reset', 'G81, G82 and G83', 'G98/G99', 'Play action in Toolpath is a separate']) expect(text).toContain(phrase)
   })
-  it('documents reference measurement, unassigned contacts, and the actual virtual setter height', () => {
+  // Owner 2026-11-21: unnamed measurements and attach-after are removed.
+  it('documents selection before measurement, reference measurement, and the actual virtual setter height', () => {
     const text = prose('control-tool-setter')
-    for (const phrase of ['Definition > Probing', 'Measure Tn', 'available measurement', 'reference tool', 'Apply length', 'does not supply', 'Retry measure', 'below the stated setter Z']) expect(text).toContain(phrase)
+    for (const phrase of ['Definition > Probing', 'Measure Tn', 'Select a tool before measuring it', 'reference tool', 'Apply length', 'does not supply', 'Retry measure', 'below the stated setter Z']) expect(text).toContain(phrase)
     const simulator = prose('control-simulator')
     expect(simulator).toContain('machine with no stated setter has none')
     expect(simulator).toContain('measured reference-tool contact')

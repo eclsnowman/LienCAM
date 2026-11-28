@@ -238,7 +238,9 @@ describe('INT-17C Stage C1 step 7: the v11 fixture migrates to CURRENT -- every 
     // setup default-height intent and each operation's height source. 16 -> 17
     // claims persisted Adaptive Clearing authored semantics. 17 -> 18 repairs
     // persisted open-contour entry intent; this fixture has no such operation.
-    expect(loaded.schemaVersion).toBe(19)
+    // WO-3357 (4f2b9327a9): v20 changes sketch storage; this fixture has
+    // no sketch document, and all per-property preservation checks still apply.
+    expect(loaded.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION)
 
     // -- the new Model Item registry (v12 migration steps 1-2) --
     expect(loaded.modelItems).toHaveLength(1)

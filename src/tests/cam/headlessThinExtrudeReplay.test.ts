@@ -33,7 +33,7 @@ const BODY = 'F1'
 const SKETCH = 'sketch3d:S1'
 
 const sketchOf = (entities: SketchEntity[]): Sketch =>
-  ({ id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }) as Sketch
+  ({ id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }) as Sketch
 
 function rectangle(w: number, h: number): SketchEntity[] {
   return [

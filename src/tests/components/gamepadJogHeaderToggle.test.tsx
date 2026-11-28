@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// The JOG panel header carries one icon toggle for the gamepad step (same
-// switch Settings uses), and Settings > Gamepad confirms an Apply.
+// The JOG panel header carries one icon toggle for the gamepad (the session
+// switch) and, beside it, a gear that opens the Set up gamepad window
+// (WO-3260); Settings > Gamepad opens the same window and Apply saves.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
@@ -18,7 +19,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 const { JogPanel } = await import('../../components/machine/JogPanel')
-const { GamepadJogSettings } = await import('../../components/machine/GamepadJogSettings')
+const { GamepadJogSettings } = await import('../support/newUiSurfaces')
 const pads = await import('../../lib/machine/gamepadJogInput')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 
@@ -41,11 +42,11 @@ describe('JOG header gamepad toggle', () => {
     const btn = screen.getByTestId('control-jog-gamepad-toggle') as HTMLButtonElement
     expect(btn.disabled).toBe(false)
     expect(btn.getAttribute('aria-pressed')).toBe('false')
-    expect(btn.getAttribute('data-tooltip')).toBe('Gamepad step off')
+    expect(btn.getAttribute('data-tooltip')).toBe('Gamepad jog off')
     fireEvent.click(btn)
     expect(pads.useGamepadJogSession.getState().enabled).toBe(true)
     expect(screen.getByTestId('control-jog-gamepad-toggle').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('control-jog-gamepad-toggle').getAttribute('data-tooltip')).toBe('Gamepad step on')
+    expect(screen.getByTestId('control-jog-gamepad-toggle').getAttribute('data-tooltip')).toBe('Gamepad jog on')
     fireEvent.click(screen.getByTestId('control-jog-gamepad-toggle'))
     expect(pads.useGamepadJogSession.getState().enabled).toBe(false)
   })
@@ -55,24 +56,46 @@ describe('JOG header gamepad toggle', () => {
     const view = render(<JogPanel />)
     const btn = screen.getByTestId('control-jog-gamepad-toggle') as HTMLButtonElement
     expect(btn.disabled).toBe(true)
-    expect(btn.getAttribute('data-tooltip')).toBe('Gamepad step: no deadman mapped')
+    expect(btn.getAttribute('data-tooltip')).toBe('Gamepad: no deadman mapped')
     fireEvent.click(btn)
     expect(pads.useGamepadJogSession.getState().enabled).toBe(false)
     view.unmount()
     useUiPrefs.setState({ gamepadJog: { schemaVersion: 99 } as never })
     render(<JogPanel />)
-    expect(screen.getByTestId('control-jog-gamepad-toggle').getAttribute('data-tooltip')).toBe('Gamepad step: settings unreadable')
+    expect(screen.getByTestId('control-jog-gamepad-toggle').getAttribute('data-tooltip')).toBe('Gamepad: settings unreadable')
+  })
+})
+
+describe('JOG header gamepad gear (WO-3260)', () => {
+  it('sits beside the toggle in the same header and opens the Set up gamepad window; Cancel closes it unsaved', () => {
+    useUiPrefs.setState({ gamepadJog: null })
+    render(<JogPanel />)
+    const toggle = screen.getByTestId('control-jog-gamepad-toggle')
+    const gear = screen.getByTestId('control-jog-gamepad-gear')
+    expect(gear.parentElement).toBe(toggle.parentElement)
+    expect(toggle.nextElementSibling).toBe(gear)
+    expect(gear.getAttribute('aria-label')).toBe('Set up gamepad')
+    expect(screen.queryByTestId('gamepad-setup-window')).toBeNull()
+    fireEvent.click(gear)
+    expect(screen.getByTestId('gamepad-setup-window')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('gamepad-setup-cancel'))
+    expect(screen.queryByTestId('gamepad-setup-window')).toBeNull()
+    expect(useUiPrefs.getState().gamepadJog).toBeNull()
   })
 })
 
 describe('Settings > Gamepad Apply', () => {
-  it('confirms a saved mapping', () => {
+  it('saves the Xbox defaults from the window and the row says what is mapped', () => {
     useUiPrefs.setState({ gamepadJog: null })
     render(<GamepadJogSettings provider={() => []} pollMs={20} />)
-    expect(screen.queryByTestId('gamepad-jog-applied')).toBeNull()
-    fireEvent.click(screen.getByTestId('gamepad-jog-apply'))
-    expect(screen.getByTestId('gamepad-jog-applied').textContent).toBe('Gamepad mapping applied.')
-    fireEvent.click(screen.getByTestId('gamepad-jog-reset'))
-    expect(screen.queryByTestId('gamepad-jog-applied')).toBeNull()
+    expect(screen.getByTestId('settings-gamepad-summary').textContent).toBe('Not set up yet.')
+    fireEvent.click(screen.getByTestId('settings-gamepad-setup'))
+    fireEvent.click(screen.getByTestId('gamepad-setup-apply'))
+    expect(screen.queryByTestId('gamepad-setup-window')).toBeNull()
+    expect(pads.readGamepadJogPrefs(useUiPrefs.getState().gamepadJog)).toEqual({
+      status: 'ok',
+      prefs: pads.standardGamepadJogPrefs(null),
+    })
+    expect(screen.getByTestId('settings-gamepad-summary').textContent).toMatch(/^Step 6 of 6 and Continuous 6 of 6 directions mapped/)
   })
 })

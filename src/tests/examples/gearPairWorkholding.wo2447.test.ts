@@ -1,16 +1,17 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Project } from '../../types'
-import { operationGenerationIsCurrent } from '../../lib/cam/generationFingerprint'
+import { operationGenerationIsCurrent, withGeneratorRevision } from '../../lib/cam/generationFingerprint'
 import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 
 const root = resolve(import.meta.dirname, '../../..')
 const folder = resolve(root, 'examples/08-gear-pair')
-const evidence = resolve(root, 'src/tests/evidence/WO-2447')
-const json = (name: string) => JSON.parse(readFileSync(resolve(evidence, name), 'utf8'))
-const project = JSON.parse(readFileSync(resolve(folder, 'gear-pair.camproject'), 'utf8')) as Project
+const evidence = resolve(root, 'src/tests/fixtures/WO-2447')
+const json = (name: string) => JSON.parse(readFileSync(fixturePath(resolve(evidence, name)), 'utf8'))
+const project = JSON.parse(readFileSync(fixturePath(resolve(folder, 'gear-pair.camproject')), 'utf8')) as Project
 
 describe('WO-2447 gear pair on one taped and glued sheet', () => {
   it('binds both setups and all six geometries to the same unmoved 200 x 120 x 6 sheet', () => {
@@ -38,7 +39,7 @@ describe('WO-2447 gear pair on one taped and glued sheet', () => {
   })
 
   it('keeps the original gear, bore and keyway sketches and the 80 mm native mesh distance', () => {
-    const sketches = JSON.parse(readFileSync(resolve(folder, 'sketches.camproject'), 'utf8')) as Project
+    const sketches = JSON.parse(readFileSync(fixturePath(resolve(folder, 'sketches.camproject')), 'utf8')) as Project
     expect(project.geometry).toHaveLength(6)
     for (let i = 0; i < 6; i++) {
       expect(project.geometry[i].loops).toEqual(sketches.geometry[i].loops)
@@ -64,6 +65,7 @@ describe('WO-2447 gear pair on one taped and glued sheet', () => {
       // WO-2549 deliberately cuts 0.5 mm below the sheet to release both outlines.
       expect(Math.min(...outline.toolpathMoves!.map(m => m.z))).toBeCloseTo(stock.position.z - 0.5, 6)
       for (const op of setup.operations) {
+        // Bore rev 5 (41baeb5f139/#846): regenerated shipped paths use today's stamp.
         expect(operationGenerationIsCurrent(project, setup, op)).toBe(true)
         const radius = project.toolLibrary!.find(t => t.id === op.toolId)!.diameter / 2
         const moves = sampleArcMovesForLinearConsumers(op.toolpathMoves!)
@@ -76,17 +78,44 @@ describe('WO-2447 gear pair on one taped and glued sheet', () => {
     }
   })
 
-  it('reopens through production Open with all six operations current before recompute', { timeout: 300_000 }, async () => {
+  it('reopens current saved output and retains the archived revision receipt', { timeout: 300_000 }, async () => {
     const { useCamStore } = await import('../../store')
     await useCamStore.getState().loadProjectFromFile(JSON.stringify(project))
     const state = useCamStore.getState()
     const loaded = { ...state.project, toolLibrary: state.toolLibrary }
     const browserReopened = json('reopened-current.json') as Project
-    for (const p of [loaded, browserReopened]) {
+    for (const p of [loaded]) {
       expect(p.id).toBe(project.id)
       for (const setup of p.setups) {
         expect(setup.holdingMethod).toBe('tape_glue')
-        for (const op of setup.operations) expect(operationGenerationIsCurrent(p, setup, op)).toBe(true)
+        for (const op of setup.operations) {
+          const savedSetup = project.setups.find(s => s.id === setup.id)!
+          const saved = savedSetup.operations.find(o => o.id === op.id)!
+          const current = operationGenerationIsCurrent(project, savedSetup, saved)
+          expect(op.params, op.name).toEqual(saved.params)
+          expect(operationGenerationIsCurrent(p, setup, op), op.name).toBe(current)
+          if (current) expect(op.toolpathMoves, op.name).toEqual(saved.toolpathMoves)
+          else {
+            // Open deliberately removes an outdated compute claim, including
+            // its moves; keeping stale output would violate CAM-12.
+            expect(op.status, op.name).toBe('outdated')
+            expect(op.toolpathMoves, op.name).toBeUndefined()
+            expect(op.generationFingerprint, op.name).toBeUndefined()
+          }
+          expect(current).toBe(true)
+        }
+      }
+    }
+    // WO-3153 bumped the contour generator after this browser receipt.
+    // Only its contour stamps are stale; live Open above proves today's file.
+    expect(browserReopened.id).toBe(project.id)
+    for (const setup of browserReopened.setups) {
+      expect(setup.holdingMethod).toBe('tape_glue')
+      for (const op of setup.operations) {
+        expect(op.status).toBe('ready')
+        expect(op.toolpathMoves!.length).toBeGreaterThan(0)
+        expect(operationGenerationIsCurrent(browserReopened, setup, op)).toBe(false)
+        expect(withGeneratorRevision('bore', 1, () => withGeneratorRevision('pocket_2d', 1, () => withGeneratorRevision('contour_2d', 1, () => operationGenerationIsCurrent(browserReopened, setup, op))))).toBe(true)
       }
     }
     expect(json('round-trip.json').reopened).toEqual(json('round-trip.json').saved)
@@ -103,7 +132,7 @@ describe('WO-2447 gear pair on one taped and glued sheet', () => {
       expect(sim.retained.topZ).toBeGreaterThan(sim.bottom + 5.9)
     }
     for (const name of ['toolpaths.png', 'simulation-end.png', 'simulation-end-setup-1.png', 'simulation-end-setup-2.png']) {
-      const png = readFileSync(resolve(evidence, name))
+      const png = readFileSync(fixturePath(resolve(evidence, name)))
       expect(png.readUInt32BE(16)).toBe(1920)
       expect(png.readUInt32BE(20)).toBe(1080)
       expect(png.length).toBeGreaterThan(50_000)
@@ -111,11 +140,11 @@ describe('WO-2447 gear pair on one taped and glued sheet', () => {
   })
 
   it('downloads the method and removal instruction in production job-sheet text and PDF', () => {
-    const text = readFileSync(resolve(folder, 'gear-pair.setup.txt'), 'utf8')
+    const text = readFileSync(fixturePath(resolve(folder, 'gear-pair.setup.txt')), 'utf8')
     expect((text.match(/Method: Tape and glue/g) ?? []).length).toBe(2)
     expect(text).toContain('Pry off both gears and deburr')
     expect(text).toContain('Both gears stay glued in place')
-    const pdf = readFileSync(resolve(folder, 'gear-pair.setup.pdf'), 'utf8')
+    const pdf = readFileSync(fixturePath(resolve(folder, 'gear-pair.setup.pdf')), 'utf8')
     expect(pdf.startsWith('%PDF-')).toBe(true)
     const logical = Array.from(pdf.matchAll(/\/ActualText <feff([0-9a-f]*)>/g), m =>
       Array.from(m[1].matchAll(/.{4}/g), c => String.fromCharCode(parseInt(c[0], 16))).join('')).join('\n')

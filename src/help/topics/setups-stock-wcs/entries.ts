@@ -48,14 +48,14 @@ export const entries: HelpIndexEntry[] = [
     category: 'setups-stock-wcs',
     summary: 'A project can carry any number of named stocks: auto stocks that size themselves around their member parts, and fixed stocks you size and place yourself.',
     keywords:
-      'stock auto fixed named block size offset margin derive wrap fixture move gizmo add lock unlock padlock rename remove',
+      'stock from part auto fixed named block size offset margin derive wrap fixture move gizmo add lock unlock padlock rename remove',
     contextKeys: ['mode:setup'],
   },
   {
     id: 'stock-membership',
     title: 'Which stock owns a part',
     category: 'setups-stock-wcs',
-    summary: 'Every part row in the design tree shows the stock that owns it, and a dropdown on the row reassigns or excludes it.',
+    summary: 'A setup owns stock. A part instance in that setup shows which stock it uses and can move to another stock.',
     keywords:
       'stock membership assign part owner none exclude dropdown lock model body as stock workholding import which stock join',
     contextKeys: ['workspace:cam'],
@@ -66,7 +66,7 @@ export const entries: HelpIndexEntry[] = [
     category: 'setups-stock-wcs',
     summary: 'Import your vise, jaws or clamps as a part and turn on Workholding: the body is drawn as a fixture, is never stock or a cut, toolpaths keep clear of it, and Seat in vise places parts against it.',
     keywords:
-      'workholding vise vice clamp jaw fixture import model seat in vise mate contact collision clearance never stock never cut',
+      'workholding starter vises low-profile mini modular single-station screw vise vice clamp jaw fixture import model seat in vise mate contact collision clearance never stock never cut',
     contextKeys: ['panel:properties:geometry', 'workspace:cam'],
   },
   {

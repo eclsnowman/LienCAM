@@ -3,7 +3,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { assert, waitUntil } from '../lib/harness.mjs'
 import { answerMachineChoice, openProjectFile, revisitModel } from '../lib/app.mjs'
-import { bringAllReady, expandSetups, operationStatuses } from './cam-steps.mjs'
+import { bringAllReady, expandSetups, markPartials, operationStatuses } from './cam-steps.mjs'
 import { postToFile } from './post-steps.mjs'
 
 const LINE_BREAK = /\r?\n/
@@ -28,18 +28,12 @@ function lcxTrailer(bytes) {
 }
 
 async function projectFacts(page) {
-  await page.getByTestId('mode-tab-toolpath').click()
-  // WO-2271: the legend counts the move types of the toolpaths SHOWN, which is
-  // only the selected operation when one is selected (and the selection rides
-  // the saved file). Read it on the same view every time: clicking the setup
-  // header selects the setup and clears the operation selection (it also
-  // toggles the row, so expand again after). The chevron, not the name: a
-  // click on the name can start a rename.
-  const chevron = page.locator('.tree-setup-header .tree-chevron').first()
-  if (await chevron.isVisible().catch(() => false)) await chevron.click()
   await expandSetups(page)
-  const operations = await operationStatuses(page)
-  const setupRow = (await page.locator('.tree-setup-header').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+  // a warn row is read from its card, as Generate does (a Ready result that left path uncut is ready)
+  const operations = await markPartials(page, await operationStatuses(page))
+  // The bed and setup rows above the operations ("Setup A G54" ...), as one line.
+  const setupRow = (await page.getByTestId('ui2-operations').locator('[data-kit="BrowserRow"]:not([data-testid^="ui2-op-"])')
+    .evaluateAll((rows) => rows.map((row) => row.querySelector('.kit-browserrow-name')?.textContent.trim() ?? '').join(' | ')).catch(() => ''))
   const legend = (await page.getByTestId('tp-legend-chip-badge').innerText().catch(() => '')).trim()
   return { operations, setupRow, legend }
 }
@@ -53,7 +47,7 @@ export async function saveCloseReopen(ctx) {
   const postedBefore = await postToFile(journey, filesDir, 'before-save-')
 
   const saved = await journey.answerNextSaveDialog(filesDir, '')
-  await page.getByRole('button', { name: 'Save project' }).click()
+  await page.getByTestId('ui2-save').click()
   const projectFile = await saved()
   await waitUntil(() => existsSync(projectFile) && statSync(projectFile).size > 0, { what: `${projectFile} to be written` })
   journey.log(`PROJECT saved ${projectFile} (${statSync(projectFile).size} bytes)`)
@@ -76,11 +70,11 @@ export async function saveCloseReopen(ctx) {
   const reopened = await projectFacts(page)
   journey.log(`PROJECT reopened ${JSON.stringify(reopened)}`)
   const stale = reopened.operations.filter((o) => o.state !== 'ready')
-  if (stale.length) journey.note(`After reopening, ${stale.length} operation(s) were not ready (${stale.map((o) => `${o.name}: ${o.state}`).join(', ')}); pressed REGEN ALL.`)
+  if (stale.length) journey.note(`After reopening, ${stale.length} operation(s) were not ready (${stale.map((o) => `${o.name}: ${o.state}`).join(', ')}); pressed Generate all.`)
   const regenerated = await bringAllReady(journey, before.operations.length)
   const unsupported = regenerated.filter((o) => o.state === 'unsupported')
   if (unsupported.length) {
-    journey.note(`After reopening, REGEN ALL left ${unsupported.map((o) => `${o.name} "unsupported" (${o.message})`).join('; ')}; opened the Model workspace, pressed Finish, and brought the operations ready again.`)
+    journey.note(`After reopening, Generate all left ${unsupported.map((o) => `${o.name} "unsupported" (${o.message})`).join('; ')}; opened the Design tab on the part, and brought the operations ready again.`)
     await revisitModel(journey)
     await bringAllReady(journey, before.operations.length)
   }

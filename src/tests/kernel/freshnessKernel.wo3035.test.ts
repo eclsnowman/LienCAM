@@ -19,9 +19,9 @@ import {
 } from '../../kernel/session/freshness'
 
 // The G-15 scenario in machine mm: proven stock top 13, operator Clearance
-// 0.5 above it, part (Material Start) 10, finish depth 1.5.
+// 0.25 above it, below the shared 0.5 mm gap (spec L7), part top 10.
 const STOCK_TOP = 13
-const PLANES = { clearance: 13.5, retract: 13.5, feed: 13.25, top: 10, bottom: 8.5 }
+const PLANES = { clearance: 13.25, retract: 13.25, feed: 13.25, top: 10, bottom: 8.5 }
 const ANCHORED = { traverseAnchored: true }
 
 const flat: ConnectorSampler = async xy => new Float64Array(xy.length / 2).fill(PLANES.top)
@@ -91,7 +91,7 @@ describe('WO-3035 kernel freshness rule', () => {
     expect(rapidTop).toBeCloseTo(STOCK_TOP + TRAVERSE_STANDOFF_MM, 9)
     expect(rapidTop).toBeGreaterThan(PLANES.clearance)
     const inputs = finishInputs()
-    expect(inputs.traverse).toEqual({ machineMm: 14, owner: 'proven_material_top', proofIds: ['stock-1'] })
+    expect(inputs.traverse).toEqual({ machineMm: 13.5, owner: 'proven_material_top', proofIds: ['stock-1'] })
 
     const saved = reload({ record: generationRecord(inputs), moves })
     expect(freshnessVerdict(saved.record, saved.moves, finishInputs(), ANCHORED)).toEqual({ current: true })

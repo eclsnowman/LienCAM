@@ -71,7 +71,7 @@ const arc = (id: string, [cx, cy]: number[], radius: number, startAngle: number,
 const circle = (id: string, [cx, cy]: number[], radius: number): SketchEntity =>
   ({ id, kind: 'circle', construction: false, center: { x: cx, y: cy }, radius }) as SketchEntity
 const sketchOf = (id: string, entities: SketchEntity[]): Sketch =>
-  ({ id, layerId: 'L1', constraints: [], dimensions: [], solveStatus: null, entities }) as unknown as Sketch
+  ({ id, layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', constraints: [], dimensions: [], solveStatus: null, entities }) as unknown as Sketch
 
 /** Quarter arc R 20 on XY: starts at the origin heading +X, ends at (20, 20). */
 const QUARTER: SketchEntity[] = [arc('pa0', [0, 20], 20, -Math.PI / 2, 0)]

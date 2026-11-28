@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "shots": {
+    "main-control-main-1680x979": {
+      "commit": "27705901ffc02af661dbb81b7d9188a620135ea0",
+      "workingTreeDirty": false,
+      "workingTreeScope": [
+        "src"
+      ],
+      "sourceExcludes": [
+        "src/tests"
+      ],
+      "sourceHash": "b749eb6fc7293eafaa072768922c152819ae5885bad7bb980965bef857e68137",
+      "sourceHashAlgorithm": "sha256-path-and-content-v1",
+      "sourceFileCount": 2910,
+      "screenshotBytes": 348534,
+      "screenshotSha256": "ca9697d3414d1adf0f22b0d5a6a8b5a56f53cc65da0dc662c84b9408372a3bac"
+    },
+    "main-control-machine-1680x979": {
+      "commit": "27705901ffc02af661dbb81b7d9188a620135ea0",
+      "workingTreeDirty": false,
+      "workingTreeScope": [
+        "src"
+      ],
+      "sourceExcludes": [
+        "src/tests"
+      ],
+      "sourceHash": "b749eb6fc7293eafaa072768922c152819ae5885bad7bb980965bef857e68137",
+      "sourceHashAlgorithm": "sha256-path-and-content-v1",
+      "sourceFileCount": 2910,
+      "screenshotBytes": 132431,
+      "screenshotSha256": "65f22efa9aa81eff52e863de5db6758830a3c3e39a076d0f9fb680cc7455d753"
+    },
+    "main-control-main-3840x2160": {
+      "commit": "27705901ffc02af661dbb81b7d9188a620135ea0",
+      "workingTreeDirty": false,
+      "workingTreeScope": [
+        "src"
+      ],
+      "sourceExcludes": [
+        "src/tests"
+      ],
+      "sourceHash": "b749eb6fc7293eafaa072768922c152819ae5885bad7bb980965bef857e68137",
+      "sourceHashAlgorithm": "sha256-path-and-content-v1",
+      "sourceFileCount": 2910,
+      "screenshotBytes": 1292804,
+      "screenshotSha256": "56ce54c7146e4b16d7d8f8860955a23346edd5899e7c025571b62c46e3139db5"
+    },
+    "main-control-machine-3840x2160": {
+      "commit": "27705901ffc02af661dbb81b7d9188a620135ea0",
+      "workingTreeDirty": false,
+      "workingTreeScope": [
+        "src"
+      ],
+      "sourceExcludes": [
+        "src/tests"
+      ],
+      "sourceHash": "b749eb6fc7293eafaa072768922c152819ae5885bad7bb980965bef857e68137",
+      "sourceHashAlgorithm": "sha256-path-and-content-v1",
+      "sourceFileCount": 2910,
+      "screenshotBytes": 238446,
+      "screenshotSha256": "f68547678fd5af6b733e309d0bff3c0b1e18a18e2738cff65a5bb54411feaedf"
+    }
+  }
+}

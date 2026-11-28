@@ -12,7 +12,6 @@ import { describe, expect, it } from 'vitest'
 import { topics as settingsTopics } from '../../help/topics/settings'
 import { topics as machineTopics } from '../../help/topics/machine'
 import type { HelpTopic } from '../../help/types'
-import shellEnglish from '../../i18n/locales/en/app-shell-settings-menus'
 
 function topicText(topic: HelpTopic): string {
   const parts: string[] = [topic.title, topic.summary, topic.keywords]
@@ -80,11 +79,10 @@ describe('WO-1508 help content matches current controls and controller paths', (
 describe('WO-2129 help sweep: Settings sections and retired controls', () => {
   it('settings-tour names every section header the Settings window renders', async () => {
     const { readFileSync } = await import('node:fs')
-    const source = readFileSync('src/components/modals/SettingsModal.tsx', 'utf8')
-    // WO-2320 moved these exact headers into the English catalog. Resolve the
-    // source's keys so the help still has to name the actual displayed words.
-    const headers = [...source.matchAll(/className="mform-section-header">(?:([^<{]+)|\{shellText\('SettingsModal\.([^']+)'\)\})</g)]
-      .map((m) => m[1]?.trim() ?? shellEnglish.SettingsModal[m[2] as keyof typeof shellEnglish.SettingsModal])
+    const source = readFileSync('src/ui2/settings/pages.tsx', 'utf8')
+    const ids = source.split('export const SETTINGS_PAGES = [')[1]?.split(']')[0].match(/'([^']+)'/g)?.map(id => id.slice(1, -1)) ?? []
+    const words = (await import('../../i18n/locales/en/ui2-settings-home.wo3304')).default
+    const headers = ids.map(id => words[`page_${id}` as keyof typeof words])
     expect(headers.length, `section-header harvest collapsed: ${headers.join(', ')}`).toBeGreaterThanOrEqual(10)
     const tour = topicText(findTopic(settingsTopics, 'settings-tour')).toLowerCase()
     for (const header of headers) {

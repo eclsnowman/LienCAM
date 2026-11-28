@@ -1,3 +1,5 @@
+import { withOutputSettingProjection } from './outputSettingProjection'
+import { machineSafeZ, UCCNC_SAFE_Z_KEY } from '../../types'
 /**
  * WRITE A UCCNC `.pro` OUT OF A MACHINE DEFINITION - AND MEASURE WHAT IS
  * MISSING WHILE DOING IT (WO-1038, ADR-0044 requirements 4 and 5).
@@ -611,6 +613,7 @@ export function exportUccncProfile(
   definition: ControllerDefinition | null | undefined,
   options: ProfileExportOptions = {},
 ): ProfileExportResult {
+  if (definition) definition = withOutputSettingProjection(definition)
   const emitted: string[] = []
   const absent: ProfileAbsence[] = []
   const lines: string[] = []
@@ -637,6 +640,15 @@ export function exportUccncProfile(
         lines.push(iniLine(bareKey(field), profileName))
         emitted.push(field.key)
         continue
+      }
+
+      if (field.key === UCCNC_SAFE_Z_KEY) {
+        const safeZ = machineSafeZ({ controller: 'uccnc', controllerDefinition: definition ?? undefined })
+        if (safeZ) {
+          lines.push(iniLine(bareKey(field), String(safeZ.z)))
+          emitted.push(field.key)
+          continue
+        }
       }
 
       if (!definition || !definitionStatesKey(definition, 'uccnc', field.key)) {

@@ -20,8 +20,28 @@ export const SCALE = {
   icon: { ribbon: 32, small: 16, row: 18, header: 20, strip: 20 },
 } as const
 
+/** The space a text control keeps between its label and its edge, each side, px. A control's side
+ *  padding comes only from these (src/tests/ui2-layout/textPadding.sweep.test.ts holds it on screen,
+ *  src/tests/ui2/kitPaddingLint.test.ts in the stylesheets): control = buttons and segments,
+ *  chip = pills, small buttons and compact segments, tile = the ribbon's icon-over-caption buttons. */
+export const PAD = { control: 12, chip: 6, tile: 4 } as const
+
 /** Control widths the kit parts need that SCALE does not name (WO-3289, requested by W1-C), px. */
 export const WIDGET = { anchoredField: 72, menu: 160, tooltip: 260, showCard: 168, viewCube: 56 } as const
+
+/** WO-3395 (Design C2, recon section D "The Control touch tier"): Control's own sizes, larger than
+ *  the CAM scale so a machine-side screen reads at arm's length and takes a finger. Text: body,
+ *  labels, module titles; the DRO work position (wide windows get the larger one); hit targets
+ *  (a compact touch window the larger one); the jog step chips. E-STOP, the transport tiles, the
+ *  jog pad and the Z boxes keep their own sizes. px. */
+export const CONTROL_TIER = {
+  type: { body: 14, label: 13, title: 15, dro: 28, droWide: 40, droMachine: 16 },
+  height: { target: 40, targetCompact: 44, stepChip: 32, targetDesk: 30, headDesk: 24 },
+} as const
+// Owner ruling 2026-11-18 (card C1, design rules section 5): Control must fit the owner's screens
+// (1680 x 979 and up) with no scroll bar. A desk window (not the compact touch-panel class) draws its
+// targets at targetDesk and its side-card header buttons at headDesk; touch panels keep target and
+// targetCompact. Below the supported fit, users set the interface scale to 80 to 90 %.
 
 // ---------------------------------------------------------------- themes
 // Roles, not colours. Every theme fills every role; a role missing from a theme is a bug
@@ -40,6 +60,16 @@ export interface ThemeTokens {
   readonly app: string; readonly panel: string; readonly head: string
   readonly view: string; readonly viewGrid: string; readonly viewGrid2: string
   readonly ctl: string; readonly ctlBd: string; readonly ctlHover: string
+  // Owner 2026-11-11, Button look round 2: Raised in dark/amber, Filled in light.
+  // These roles belong only to Control's six action families; other kit buttons keep ctl/ctlBd.
+  readonly controlButtonRest: string; readonly controlButtonBorder: string
+  readonly controlButtonHover: string; readonly controlButtonHoverBorder: string; readonly controlButtonHoverInk: string
+  readonly controlButtonSelected: string; readonly controlButtonSelectedInk: string
+  readonly controlButtonHighlight: string; readonly controlButtonShadow: string
+  readonly controlButtonWeight: string; readonly controlButtonDepth: string; readonly controlButtonFaceFilter: string
+  // Owner 2026-11-18: the colour a user picks for a macro or button when making it (green, amber, red,
+  // cyan). User labels, not status: they are never the stop red and never mean ok / warn / error.
+  readonly macroGreen: string; readonly macroAmber: string; readonly macroRed: string; readonly macroCyan: string
   readonly b1: string; readonly b2: string; readonly b3: string
   readonly tx: string; readonly tx2: string; readonly tx3: string
   readonly shadow: string
@@ -57,6 +87,13 @@ const DARK: ThemeTokens = {
   name: 'Default (dark)',
   app: '#13161b', panel: '#1e2229', head: '#252a32', view: '#2b3038', viewGrid: '#343a44', viewGrid2: '#3c434e',
   ctl: '#16191e', ctlBd: '#636c7c', ctlHover: '#2a3039',
+  controlButtonRest: '#2b313a', controlButtonBorder: '#8390a2',
+  controlButtonHover: '#596b82', controlButtonHoverBorder: 'var(--acc-ink)', controlButtonHoverInk: '#ffffff',
+  controlButtonSelected: 'var(--acc-soft)', controlButtonSelectedInk: 'var(--acc-ink)',
+  controlButtonHighlight: '#a1a9b5', controlButtonShadow: '#00000066', controlButtonWeight: '600',
+  controlButtonDepth: 'inset 0 1px 0 var(--control-button-highlight), 0 2px 2px var(--control-button-shadow)',
+  controlButtonFaceFilter: 'drop-shadow(0 -1px 0 var(--control-button-highlight)) drop-shadow(0 2px 1px var(--control-button-shadow))',
+  macroGreen: '#4cbf6e', macroAmber: '#e0a63a', macroRed: '#e86a5f', macroCyan: '#3cc2dc',
   b1: '#3a414c', b2: '#30363f', b3: '#292e36',
   tx: '#e2e6eb', tx2: '#a1a9b5', tx3: '#8a93a0',
   shadow: '0 6px 18px rgba(0,0,0,.38)',
@@ -72,6 +109,9 @@ const AMBER: ThemeTokens = {
   name: 'Amber (dark)',
   app: '#15130f', panel: '#211e19', head: '#2a2620', view: '#2e2b26', viewGrid: '#38342d', viewGrid2: '#423d35',
   ctl: '#17150f', ctlBd: '#736a5b', ctlHover: '#2f2a23',
+  controlButtonRest: '#302a22', controlButtonBorder: '#998b74', controlButtonHover: '#79633e',
+  controlButtonHighlight: '#b2a998',
+  macroAmber: '#f2a33c',
   b1: '#433d33', b2: '#38332b', b3: '#2e2a24',
   tx: '#ece6dc', tx2: '#b2a998', tx3: '#988f80',
   acc: '#e3b24e', accSoft: '#3d3119', accInk: '#f2cf8e', onAcc: '#1a1306',
@@ -86,6 +126,12 @@ const LIGHT: ThemeTokens = {
   name: 'Light',
   app: '#dfe4ea', panel: '#f8f9fb', head: '#eef1f4', view: '#e3e8ee', viewGrid: '#d5dce4', viewGrid2: '#c8d0da',
   ctl: '#ffffff', ctlBd: '#86909e', ctlHover: '#eef2f6',
+  controlButtonRest: '#d8e2ef', controlButtonBorder: '#697b91',
+  controlButtonHover: '#ffffff', controlButtonHoverBorder: '#154b88', controlButtonHoverInk: 'var(--tx)',
+  controlButtonSelected: '#b8d0ec', controlButtonSelectedInk: '#164b85',
+  controlButtonHighlight: '#ffffff', controlButtonShadow: '#14203033', controlButtonWeight: '700',
+  controlButtonDepth: 'none', controlButtonFaceFilter: 'none',
+  macroGreen: '#23793f', macroAmber: '#8a5c06', macroRed: '#b3362c', macroCyan: '#0e6e86',
   b1: '#c6ced8', b2: '#d6dce3', b3: '#e5e9ee',
   tx: '#1b222c', tx2: '#536070', tx3: '#66717e',
   shadow: '0 4px 14px rgba(20,30,45,.13)',
@@ -107,14 +153,17 @@ export function isUi2ThemeId(value: unknown): value is Ui2ThemeId {
 
 // The one safety token: E-STOP and the ALARM state wear this red in every theme, and no theme
 // may restyle it (spec 2.4). Status err stays themable; stop does not. A fill or an edge, never text.
-export const STOP = { stop: '#e5484d', onStop: '#13161b' } as const
+// Owner ruling 2026-11-18 (card C2): "Use #d7191c everywhere": the one stop red on desktop Control
+// (E-STOP, Stop/Reset edge, the E-STOP/ALARM state chip) and the phone pendant (pendant/app/app.css
+// mirrors it as --stop; tools/ui-token-lint.mjs holds both). White text on it (5.2:1).
+export const STOP = { stop: '#d7191c', onStop: '#ffffff' } as const
 
 // The tool body in Simulate and in Control's preview (spec 9): the app's own collision-review
 // colours (src/theme/viewportColors.ts). Flutes green = may cut; shank, collet, holder and spindle
 // red = must never touch. Drawn see-through. Fixed across themes, viewport only.
 export const TOOL_BODY = { flutes: '#33cc44', noncut: '#cc3333', alpha: 0.55 } as const
 
-// Viewport colours fixed across themes and never used by chrome (docs/ui-ux/COLOR-ROLES.md).
+// Viewport colours fixed across themes and never used by chrome (docs/archive/ui-ux/COLOR-ROLES.md).
 export const VIEWPORT_FIXED = {
   vpCut: '#00e5ff', vpRapid: '#ff4444', vpPlunge: '#ff44ff',
   axisX: '#e5605a', axisY: '#4cbf6e', axisZ: '#4c8fe0',
@@ -132,14 +181,14 @@ export interface MoveRole {
 export const MOVES: readonly MoveRole[] = [
   { id: 'cut', label: 'Cut', dark: '#00e5ff', light: '#044e5c' },
   { id: 'rapid', label: 'Rapid', dark: '#ff4444', light: '#c6281c', dashed: true },
-  { id: 'fast', label: 'Fast traverse', dark: '#5ea0ff', light: '#1a5b9c' },
+  { id: 'fast', label: 'Fast traverse', dark: '#695cff', light: '#2d28bd' },
   { id: 'ramp', label: 'Helix and ramp', dark: '#ff8c00', light: '#c96a00' },
   { id: 'plunge', label: 'Plunge', dark: '#ff44ff', light: '#81158a' },
   { id: 'retract', label: 'Retract', dark: '#c6ff00', light: '#4d7a00' },
   { id: 'finish', label: 'Finish', dark: '#ff85a8', light: '#8e1d4e' },
-  { id: 'stepover', label: 'Stepover', dark: '#44ff88', light: '#16693a' },
-  { id: 'wall', label: 'Wall follow', dark: '#00d0a0', light: '#00865c' },
-  { id: 'lead', label: 'Lead in and out', dark: '#a78bfa', light: '#49339f' },
+  { id: 'stepover', label: 'Stepover', dark: '#44ff88', light: '#196637' },
+  { id: 'wall', label: 'Wall follow', dark: '#61e236', light: '#2c8217' },
+  { id: 'lead', label: 'Lead in and out', dark: '#b870ff', light: '#7f40c4' },
 ]
 
 // Window size classes (spec 5.1). Sizes are logical px AFTER interface scale, so a 4K screen at
@@ -171,6 +220,27 @@ export function sizeClassFor(width: number, height: number): SizeClass {
   return { width: w, short: height < LAYOUT.shortBelow }
 }
 
+// Auto interface scale (spec 5.1, WO-3385): a window whose PHYSICAL width (CSS width x pixel ratio)
+// is this wide or more, at a pixel ratio this low or lower, draws at this scale, so a 4K screen at
+// 100 % system scale lays out as the 2560 x 1333 Wide target. A 4K screen already scaled by the
+// system (Windows at 150 %, pixel ratio 1.5) stays at 1: the system has made it large enough.
+export const AUTO_SCALE = { minPhysicalWidth: 3200, maxPixelRatio: 1.1, scale: 1.5 } as const
+
+/** The interface scale Auto resolves to for a window of this CSS width and pixel ratio. */
+export function autoScaleFor(cssWidth: number, pixelRatio: number): number {
+  const w = Number.isFinite(cssWidth) ? Math.max(0, cssWidth) : 0
+  const r = Number.isFinite(pixelRatio) ? Math.max(0, pixelRatio) : 1
+  return w * r >= AUTO_SCALE.minPhysicalWidth && r <= AUTO_SCALE.maxPixelRatio ? AUTO_SCALE.scale : 1
+}
+
+// Nearness on wide screens (spec 4 and 5.2, WO-3385): row content in a window or a home has a capped
+// width, so what belongs to a label stays beside it however wide the window is. A field row is at
+// most `field` px; a list row's name stops at `nameEm` em so its details and actions follow it; a
+// home's list of rows stops at `list` px and the rest of the width stays empty at the right. A number
+// field in a property row is at most `number` px, so its unit sits by the value, not at the far end of
+// a wide field (part editor audit B5).
+export const ROW_CAP = { field: 640, nameEm: 24, list: 960, number: 144 } as const
+
 // ---------------------------------------------------------------- CSS custom properties
 /** The CSS selector of the New UI root; every emitted property lives under it. */
 export const UI2_ROOT_SELECTOR = '[data-ui2]'
@@ -187,6 +257,11 @@ export function roleVar(role: Exclude<keyof ThemeTokens, 'name'>): string {
   return '--' + kebab(role)
 }
 
+/** WO-3392 (Architect 11-04, M1 wins): the one caption look, true uppercase and tracked. Every
+ *  caption takes its case and tracking from --cap-case and --cap-track; the W5 gate counts any other
+ *  uppercase. A token (not a kit-local variable), so the kit actions sheet may use it (WO-3280). */
+export const CAPTION = { case: 'uppercase', track: '.06em' } as const
+
 function themeVars(t: ThemeTokens): string {
   return (Object.keys(t) as (keyof ThemeTokens)[])
     .filter((k): k is Exclude<keyof ThemeTokens, 'name'> => k !== 'name')
@@ -202,8 +277,10 @@ export function tokenCss(root: string = UI2_ROOT_SELECTOR): string {
   const fixed = [
     `--f-micro:${s.type.micro}px`, `--f-cap:${s.type.caption}px`, `--f-sec:${s.type.section}px`, `--f-body:${s.type.body}px`,
     `--f-val:${s.type.value}px`, `--f-title:${s.type.title}px`, `--f-display:${s.type.display}px`,
+    `--cap-case:${CAPTION.case}`, `--cap-track:${CAPTION.track}`,
     `--r-sm:${s.radius.sm}px`, `--r-md:${s.radius.md}px`, `--r-lg:${s.radius.lg}px`,
     ...s.space.map((v, i) => `--sp${i + 1}:${v}px`),
+    `--pad-ctl:${PAD.control}px`, `--pad-chip:${PAD.chip}px`, `--pad-tile:${PAD.tile}px`,
     `--h-app:${s.height.appBar}px`, `--h-tab:${s.height.tabRow}px`, `--h-band:${s.height.groupBand}px`, `--h-cap:${s.height.groupCaption}px`,
     `--h-big:${s.height.bigButton}px`, `--h-small:${s.height.smallButton}px`, `--h-ctl:${s.height.control}px`, `--h-row:${s.height.row}px`,
     `--h-head:${s.height.cardHeader}px`, `--h-foot:${s.height.cardFooter}px`, `--h-strip:${s.height.strip}px`, `--h-nav:${s.height.navBar}px`,
@@ -216,7 +293,15 @@ export function tokenCss(root: string = UI2_ROOT_SELECTOR): string {
     `--h-band-short:${LAYOUT.short.groupBand}px`, `--h-strip-short:${LAYOUT.short.strip}px`, `--min-hit:${LAYOUT.rules.minHit}px`,
     `--w-anchored:${WIDGET.anchoredField}px`, `--w-menu:${WIDGET.menu}px`, `--w-tooltip:${WIDGET.tooltip}px`,
     `--w-showcard:${WIDGET.showCard}px`, `--w-cube:${WIDGET.viewCube}px`,
+    `--fc-body:${CONTROL_TIER.type.body}px`, `--fc-label:${CONTROL_TIER.type.label}px`, `--fc-title:${CONTROL_TIER.type.title}px`,
+    `--fc-dro:${CONTROL_TIER.type.dro}px`, `--fc-dro-wide:${CONTROL_TIER.type.droWide}px`, `--fc-dro-machine:${CONTROL_TIER.type.droMachine}px`,
+    `--hc-target:${CONTROL_TIER.height.target}px`, `--hc-target-compact:${CONTROL_TIER.height.targetCompact}px`, `--hc-step:${CONTROL_TIER.height.stepChip}px`,
+    `--hc-target-desk:${CONTROL_TIER.height.targetDesk}px`, `--hc-head-desk:${CONTROL_TIER.height.headDesk}px`,
+    `--w-field-row:${ROW_CAP.field}px`, `--kit-row-name-max:${ROW_CAP.nameEm}em`, `--w-list-row:${ROW_CAP.list}px`, `--w-number-field:${ROW_CAP.number}px`,
+    // Font-derived single-line boxes contain ascenders/descenders at every type size.
+    `--lh-single:normal`,
     `--sans:'DM Sans',system-ui,sans-serif`, `--mono:'JetBrains Mono',ui-monospace,monospace`,
+    `--mono-dro:'LienCAM DRO','JetBrains Mono',ui-monospace,monospace`,
     `--vp-cut:${VIEWPORT_FIXED.vpCut}`, `--vp-rapid:${VIEWPORT_FIXED.vpRapid}`, `--vp-plunge:${VIEWPORT_FIXED.vpPlunge}`,
     `--axis-x:${VIEWPORT_FIXED.axisX}`, `--axis-y:${VIEWPORT_FIXED.axisY}`, `--axis-z:${VIEWPORT_FIXED.axisZ}`,
     `--stop:${STOP.stop}`, `--on-stop:${STOP.onStop}`,

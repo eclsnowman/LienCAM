@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import * as THREE from 'three'
 import { SolidsWorkbenchPage, type SolidsWorkbenchHooks } from '../../components/model3d'
@@ -18,6 +17,7 @@ import {
   NODE_ID_BY_BASE_PLANE,
 } from '../../components/model3d/workbench/basePlanes'
 import type { BasePlaneKind } from '../../sketch3d'
+import { readWorkbenchSplitSource } from './workbenchSplitSource'
 
 let restoreCanvas2d: (() => void) | null = null
 let priorLocalStorage: PropertyDescriptor | undefined
@@ -122,7 +122,8 @@ function rayForPlane(kind: BasePlaneKind) {
 }
 
 const PLANE_CASES = (Object.entries(NODE_ID_BY_BASE_PLANE) as Array<[BasePlaneKind, string]>)
-const PAGE_SOURCE = readFileSync('src/components/model3d/SolidsWorkbenchPage.tsx', 'utf8')
+// WO-3300: the page's code now lives in the files it was split into
+const PAGE_SOURCE = readWorkbenchSplitSource()
 
 describe('SKC-29 visual base-plane pick integration', () => {
   it('the one cancellation path explicitly clears both hover identity and readout state', () => {
@@ -298,10 +299,19 @@ describe('SKC-29 visual base-plane pick integration', () => {
     const { runtime } = await boot()
     armVisualPick()
     runtime.rayOverride = rayForPlane('xz')
+    // After Escape the stale click reaches idle picking. Its synthetic ray must
+    // face the camera's forward direction, just like a real screenToRay result.
+    const { origin, direction } = runtime.rayOverride
+    runtime.camera.position.set(origin.x, origin.y, origin.z)
+    runtime.camera.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(direction.x, direction.y, direction.z),
+    )
+    runtime.camera.updateMatrixWorld(true)
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByTestId('workbench-sketch-plane-dialog')).toBeNull()
     expect(screen.queryByTestId('solids-workbench-plane-pick-hint')).toBeNull()
-    fireEvent.click(canvas())
+    await act(async () => { fireEvent.click(canvas()) })
     expect(hooks().dag.nodeIds().filter((id) => id.startsWith('sketch3d:'))).toEqual([])
   })
 

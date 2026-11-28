@@ -11,16 +11,18 @@ const controlText = textFor('control-screens-not-probing')
 // spindle and macro gear buttons and draws these SAME rows - one editor, two
 // doors, one store - so nothing an operator overrode is lost or copied.
 //
-// Storage is unchanged: overrides stay per MACHINE in `machineActionsStore`
-// (keyed by machine id), committed on blur exactly as the modal always did.
+// P3-19: overrides live once on the machine record, committed on blur.
+// machineActionsStore supplies the shared writer and unowned legacy fallback.
 // They are LienCAM's own record, acted on here (the buttons send them) and
 // never written to the controller - `data-drives-this-app`.
 
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
-import { useMachineActions } from '../../../store/machineActionsStore'
+import { Plus } from '../controlIcons'
+import { useCamStore } from '../../../store'
+import { machineActionRecord, useMachineActions } from '../../../store/machineActionsStore'
 import {
   BUILTIN_ACTION_LABELS,
+  machineActionOverride,
   builtinDefaultLines,
   validateActionLines,
   type BuiltinActionId,
@@ -30,26 +32,17 @@ import type { ControllerType, MachineConfig } from '../../../types'
 import { MacroEditor } from '../MacroEditor'
 import { SectionHead } from './DefinitionFields'
 
-const BUILTIN_IDS = Object.keys(BUILTIN_ACTION_LABELS) as BuiltinActionId[]
+export const BUILTIN_IDS = Object.keys(BUILTIN_ACTION_LABELS) as BuiltinActionId[]
 
-function BuiltinRow({
-  machineId,
-  controller,
-  action,
-  testIdPrefix,
-  labelSize,
-}: {
-  machineId: string
-  controller: ControllerType | null
-  action: BuiltinActionId
-  testIdPrefix: string
-  labelSize?: string
-}) {
-  useText('control-screens-not-probing')
+/** One built-in command's editing state: the text in its box, its error, whether it overrides the
+ *  controller default, and the commit / reset writes. Shared by this Definition row and the New
+ *  UI's kit row (WO-3390), so the two doors keep one store and one set of rules. */
+export function useBuiltinCommand(machineId: string, controller: ControllerType | null, action: BuiltinActionId) {
   const config = useMachineActions((s) => s.byMachine[machineId])
   const setOverride = useMachineActions((s) => s.setOverride)
   const clearOverride = useMachineActions((s) => s.clearOverride)
-  const override = config?.overrides[action]
+  const machine = useCamStore(s => machineActionRecord(s, machineId))
+  const override = machineActionOverride(machine, config)?.[action]
   const defaults = controller ? builtinDefaultLines(controller, action) : null
   const effective = override ?? defaults ?? []
   const effectiveText = effective.join('\n')
@@ -79,11 +72,41 @@ function BuiltinRow({
     if (defaults && v.lines.join('\n') === defaults.join('\n')) clearOverride(machineId, action)
     else setOverride(machineId, action, v.lines)
   }
+  const reset = () => {
+    clearOverride(machineId, action)
+    setText(defaults?.join('\n') ?? '')
+    setError(null)
+  }
+  return {
+    text, error, overridden: override !== undefined,
+    setText,
+    focus: () => setEditing(true),
+    blur: () => { setEditing(false); commit() },
+    reset,
+  }
+}
+
+function BuiltinRow({
+  machineId,
+  controller,
+  action,
+  testIdPrefix,
+  labelSize,
+}: {
+  machineId: string
+  controller: ControllerType | null
+  action: BuiltinActionId
+  testIdPrefix: string
+  labelSize?: string
+}) {
+  const t = useText('control-screens-not-probing')
+  const label = t(`BuiltinCommandsSection.${action}`)
+  const { text, error, overridden: override, setText, focus, blur, reset } = useBuiltinCommand(machineId, controller, action)
 
   return (
     <div className="control-actions-row">
       <span className="control-actions-label" style={labelSize ? { fontSize: labelSize } : undefined}>
-        {BUILTIN_ACTION_LABELS[action]}
+        {label}
       </span>
       <div className="control-actions-code-wrap">
         <textarea
@@ -91,13 +114,10 @@ function BuiltinRow({
           rows={Math.max(1, text.split('\n').length)}
           value={text}
           data-testid={`${testIdPrefix}-${action}`}
-          aria-label={controlText('BuiltinCommandsSection.text001', { value1: String(BUILTIN_ACTION_LABELS[action]) })}
+          aria-label={controlText('BuiltinCommandsSection.text001', { value1: label })}
           onChange={(e) => setText(e.target.value)}
-          onFocus={() => setEditing(true)}
-          onBlur={() => {
-            setEditing(false)
-            commit()
-          }}
+          onFocus={focus}
+          onBlur={blur}
         />
         {error && <div className="control-error-text">{error}</div>}
       </div>
@@ -106,11 +126,7 @@ function BuiltinRow({
           <button
             className="control-chip-btn"
             data-testid={`${testIdPrefix}-${action}-reset`}
-            onClick={() => {
-              clearOverride(machineId, action)
-              setText(defaults?.join('\n') ?? '')
-              setError(null)
-            }}
+            onClick={reset}
             data-tooltip={controller ? controlText('BuiltinCommandsSection.text002', { value1: String(controllerDisplayName(controller)) }) : controlText('BuiltinCommandsSection.text003')}
           >{controlText('BuiltinCommandsSection.text004')}</button>
         ) : (
@@ -156,8 +172,12 @@ export function BuiltinCommandRows({
 /** Definition > Built-in commands. Mounted in the Controller area (a defined
  *  machine) and on the setup page of a machine with no controller definition
  *  yet - the Actions tab reached these whatever the machine's state. */
-export function BuiltinCommandsSection({ machine }: { machine: MachineConfig }) {
+export function BuiltinCommandsSection({ machine, compactSummary = false }: { machine: MachineConfig; compactSummary?: boolean }) {
   useText('control-screens-not-probing')
+  const t = useText('ui2-machine-areas.wo3390')
+  const legacy = useMachineActions(s => s.byMachine[machine.id])
+  const commandRecord = useCamStore(s => machineActionRecord(s, machine.id))
+  const custom = BUILTIN_IDS.filter(id => machineActionOverride(commandRecord ?? machine, legacy)?.[id] !== undefined).length
   const resolution = resolveDeclaredController(machine)
   const controller = resolution.ok ? resolution.controller : null
   // The Actions modal's own "Add / edit macros" door, kept with the rows it
@@ -168,7 +188,7 @@ export function BuiltinCommandsSection({ machine }: { machine: MachineConfig }) 
     <div data-testid="machine-def-builtin-commands" data-drives-this-app="" style={{ marginTop: 12 }}>
       <SectionHead
         title={controlText('BuiltinCommandsSection.text007')}
-        summary={`What each stock spindle and coolant button sends${controller ? ` (${controllerDisplayName(controller)})` : ''}.`}
+        summary={compactSummary ? t('commandCounts', { defaults: BUILTIN_IDS.length - custom, overrides: custom }) : `What each stock spindle and coolant button sends${controller ? ` (${controllerDisplayName(controller)})` : ''}.`}
         testId="machine-def-builtin-commands-head"
       />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

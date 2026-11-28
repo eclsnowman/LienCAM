@@ -5,8 +5,9 @@
 // `params.geometryId` + `loopIds` exactly as it reads an imported DXF layer or a CAM sketch:
 // the dispatch has no second route and no existing operation's moves change.
 //
-// The layer's id carries the link back to the sketch (`sketch-input:<model item>:<node>`), so a
-// saved project keeps it and the sync can find the source again. Loops are in the model's own
+// The layer's id carries the link back to the sketch (`sketch-input:<model item>:<node>:<layer>`,
+// WO-3357: a sketch holds many layers), so a saved project keeps it and the sync can find the
+// source again. Loops are in the model's own
 // frame (`frame: 'geometry_local'`, the B-rep derived layer convention) on a projection plane at
 // the sketch's height; the part's position and rotation are the model item's placement, so the
 // dispatch applies the same transform it applies to every other 2D part.
@@ -53,22 +54,29 @@ const LEVEL_TOLERANCE = 1e-6
 
 const LAYER_PREFIX = 'sketch-input:'
 
-export function sketchInputLayerId(modelItemId: string, nodeId: string): string {
-  return `${LAYER_PREFIX}${modelItemId}:${nodeId}`
+/** WO-3357: `sketch-input:<model item>:<node>:<sketch layer>`. Each part is URI-encoded, so an id
+ *  that itself holds a colon cannot shift the split (the old first-colon parser read
+ *  `a:b:c` as item `a`, node `b:c`). */
+export function sketchInputLayerId(modelItemId: string, nodeId: string, sketchLayerId: string): string {
+  return `${LAYER_PREFIX}${[modelItemId, nodeId, sketchLayerId].map(encodeURIComponent).join(':')}`
 }
 
 /** The link a sketch-input layer carries, or null for any other layer. */
-export function parseSketchInputLayerId(layerId: string): { modelItemId: string; nodeId: string } | null {
+export function parseSketchInputLayerId(layerId: string): { modelItemId: string; nodeId: string; sketchLayerId: string } | null {
   if (!layerId.startsWith(LAYER_PREFIX)) return null
-  const rest = layerId.slice(LAYER_PREFIX.length)
-  const split = rest.indexOf(':')
-  if (split <= 0 || split === rest.length - 1) return null
-  return { modelItemId: rest.slice(0, split), nodeId: rest.slice(split + 1) }
+  const parts = layerId.slice(LAYER_PREFIX.length).split(':')
+  if (parts.length !== 3 || parts.some((p) => p.length === 0)) return null
+  try {
+    const [modelItemId, nodeId, sketchLayerId] = parts.map(decodeURIComponent)
+    return { modelItemId, nodeId, sketchLayerId }
+  } catch {
+    return null
+  }
 }
 
 /** The sketch-input layer of a geometry row, when the row is a linked sketch part. */
 export function sketchInputLink(geo: Pick<ImportedGeometry, 'format' | 'layers2d'>): {
-  layer: Layer2D; modelItemId: string; nodeId: string
+  layer: Layer2D; modelItemId: string; nodeId: string; sketchLayerId: string
 } | null {
   if (geo.format !== 'sketch') return null
   for (const layer of geo.layers2d ?? []) {
@@ -98,7 +106,9 @@ function isPlane(v: unknown): v is SketchInputPlane {
 
 function isSketch(v: unknown): v is Sketch {
   const o = v as Sketch | undefined
+  // WO-3357: a sketch holds `layers`; a document without them is the old shape (ADR-0040: not read).
   return !!o && typeof o.id === 'string' && Array.isArray(o.entities) && Array.isArray(o.constraints)
+    && Array.isArray(o.layers) && o.layers.length > 0
 }
 
 function planeOfNode(dag: SketchInputDag, planeNodeId: unknown): SketchInputPlane | undefined {
@@ -170,7 +180,7 @@ export function sketchInputReach(source: ModelSketchSource, pose: SketchInputPos
   const n = rotate(pose.rotation, source.plane.normal)
   const len = Math.hypot(n.x, n.y, n.z)
   if (len > 0 && Math.abs(Math.abs(n.z / len) - 1) <= LEVEL_TOLERANCE) return { ok: true }
-  const baked = loops ?? bakeSketch({ ...source.sketch, layerId: 'reach' }, { newId: counterIds() }).loops
+  const baked = loops ?? bakeSketch(source.sketch, { newId: counterIds(), layerId: 'reach' }).loops
   let lo = Infinity, hi = -Infinity
   for (const loop of baked) {
     for (const p of loop.points) {
@@ -281,8 +291,11 @@ const SKETCH_INPUT_COLOR = '#ffd740'
  *  node (`<node>#<n>` in bake order), so a re-bake of an unchanged shape keeps the ids an
  *  operation picked; a refused (tilted) plane returns the refusal. */
 export function bakeSketchInput(source: ModelSketchSource, pose: SketchInputPose): SketchInputBake | SketchInputRefusal {
-  const layerId = sketchInputLayerId(source.modelItemId, source.nodeId)
-  const baked = bakeSketch({ ...source.sketch, layerId }, { newId: counterIds(`${source.nodeId}#`) })
+  // WO-3357: the id names the sketch's first layer. A model sketch has one layer until the
+  // multi-layer link (lane C) gives each sketch layer its own 2D layer; the bake still takes the
+  // whole sketch, exactly as before.
+  const layerId = sketchInputLayerId(source.modelItemId, source.nodeId, source.sketch.layers[0].id)
+  const baked = bakeSketch(source.sketch, { newId: counterIds(`${source.nodeId}#`), layerId })
   const reach = sketchInputReach(source, pose, baked.loops)
   if (!reach.ok) return reach
   const frame = frameOf(source.plane, pose)
@@ -378,7 +391,7 @@ const bakedShape = (l: Loop2D) => JSON.stringify([l.closed, l.points, l.segments
 /** The sketch entity ids each baked loop is made of, in bake order. An entity belongs to a loop
  *  when baking the sketch without it changes that loop (or makes it vanish). */
 export function sketchLoopEntityIds(sketch: Sketch): string[][] {
-  const bake = (s: Sketch) => bakeSketch({ ...s, layerId: 'identity' }, { newId: counterIds('identity#') }).loops
+  const bake = (s: Sketch) => bakeSketch(s, { newId: counterIds('identity#'), layerId: 'identity' }).loops
   const loops = bake(sketch)
   const owners: string[][] = loops.map(() => [])
   const shapes = loops.map(bakedShape)

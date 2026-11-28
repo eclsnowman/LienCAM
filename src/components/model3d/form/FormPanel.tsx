@@ -5,11 +5,10 @@
 // palette's settings sit in foldable groups named after the rail groups whose
 // tools they set (Start from, Edit form, Topology, Openings, Symmetry, Display).
 
-import { useText, textFor } from '../../../i18n'
-const workbenchText = textFor('sketch-and-model-workbench')
-import { Children, useMemo, type ReactNode } from 'react'
+import { useText } from '../../../i18n'
+import { Children, useContext, useMemo, type ReactNode } from 'react'
 import { catalogChildren } from '../catalogChildren'
-import { ChevronDown, ChevronRight, Spline } from 'lucide-react'
+import { ChevronDown, ChevronRight, Spline } from '../../modals/modalIcons'
 import { DockedPanel } from '../workbench/DockedPanel'
 import { useToolPaletteLayout, type ToolPaletteLayout } from '../../common/useToolPaletteLayout'
 import { NumericInput } from '../../ui/NumericInput'
@@ -17,32 +16,18 @@ import { circularCount } from '../../../form/symmetry'
 import { useFormStore, type FlattenOnto, type RotationPick } from '../../../form/formStore'
 import { selectionPoints } from '../../../form/topology'
 import { MAX_SKIN_LEVEL, skinLevels } from '../../../form/formOverlay'
-import type { StarterKind } from '../../../form/starters'
 import type { FormSession } from './useFormSession'
+import { InModeCardContext } from '../runtime/modeSlot'
+import { FormCard } from './FormCard'
+import { MAX_SEGMENTS, SEGMENT_FIELDS, hasOpening, plural } from './formFields'
 import './form.css'
 
-/** Which segment counts each starter reads, and what they are called. */
-const SEGMENT_FIELDS: Record<StarterKind, Array<{ axis: 'x' | 'y' | 'z'; label: string; min: number }>> = {
-  box: [{ axis: 'x', label: 'X', min: 1 }, { axis: 'y', label: 'Y', min: 1 }, { axis: 'z', label: 'Z', min: 1 }],
-  cylinder: [{ axis: 'x', get label() { return workbenchText('FormPanel.around') }, min: 3 }, { axis: 'z', get label() { return workbenchText('FormPanel.along') }, min: 1 }],
-  sphere: [{ axis: 'x', get label() { return workbenchText('FormPanel.perSide') }, min: 1 }],
-  torus: [{ axis: 'x', get label() { return workbenchText('FormPanel.around') }, min: 3 }, { axis: 'z', get label() { return workbenchText('FormPanel.tube') }, min: 3 }],
-  plane: [{ axis: 'x', label: 'X', min: 1 }, { axis: 'y', label: 'Y', min: 1 }],
-}
-const MAX_SEGMENTS = 32
-
-function plural(n: number, word: 'point' | 'edge' | 'face' | 'creased edge' | 'weighted edge'): string {
-  const keys = {
-    point: ['FormPanel.pointCount', 'FormPanel.pointsCount'],
-    edge: ['FormPanel.edgeCount', 'FormPanel.edgesCount'],
-    face: ['FormPanel.faceCount', 'FormPanel.facesCount'],
-    'creased edge': ['FormPanel.creasedEdgeCount', 'FormPanel.creasedEdgesCount'],
-    'weighted edge': ['FormPanel.weightedEdgeCount', 'FormPanel.weightedEdgesCount'],
-  } as const
-  return workbenchText(keys[word][n === 1 ? 0 : 1], { n })
-}
-
 export function FormPanel({ session }: { session: FormSession }) {
+  // Order A: in the New UI's Properties card the settings are one kit card (sections, one control a row)
+  return useContext(InModeCardContext) ? <FormCard session={session} /> : <FormDockedPanel session={session} />
+}
+
+function FormDockedPanel({ session }: { session: FormSession }) {
   const workbenchText = useText('sketch-and-model-workbench')
   const thickness = useFormStore((s) => s.thickness)
   const softRadius = useFormStore((s) => s.softRadius)
@@ -121,7 +106,7 @@ export function FormPanel({ session }: { session: FormSession }) {
             {lineHead.endsWith('.') ? ' ' : '. '}
             <span data-testid="form-select-hint">{workbenchText('FormPanel.boxSelectionHint')}</span>
           </div>
-          {notice && <div className="form-notice" data-testid="form-notice" title={notice}>{notice}</div>}
+          {notice && <div className="form-notice" data-testid="form-notice" data-tooltip={notice}>{notice}</div>}
         </div>
         <div className="form-actions">
           <button type="button" className="modal-btn modal-btn-ghost" data-testid="form-cancel" onClick={session.cancel}>{workbenchText('FormPanel.cancel')}</button>
@@ -280,7 +265,7 @@ export function FormPanel({ session }: { session: FormSession }) {
                 className="form-text"
                 data-testid="form-flatten-onto"
                 aria-label={workbenchText('FormPanel.flattenOnto')}
-                title={workbenchText('FormPanel.thePlaneFlattenPutsTheSelectedPointsOnTheir')}
+                data-tooltip={workbenchText('FormPanel.thePlaneFlattenPutsTheSelectedPointsOnTheir')}
                 value={flattenOnto === 'mirror' && (symmetry === null || circularCount(symmetry) !== null) ? 'fit' : flattenOnto}
                 onChange={(e) => useFormStore.getState().setFlattenOnto(e.target.value as FlattenOnto)}
                 style={{ width: '5.6rem' }}
@@ -349,7 +334,7 @@ export function FormPanel({ session }: { session: FormSession }) {
               className="form-range"
               data-testid="form-loop-slider"
               aria-label={workbenchText('FormPanel.loopPositionSlider')}
-              title={workbenchText('FormPanel.whereInsertLoopCutsEachEdgeRightAfterInsert')}
+              data-tooltip={workbenchText('FormPanel.whereInsertLoopCutsEachEdgeRightAfterInsert')}
               min={0.01}
               max={0.99}
               step={0.01}
@@ -537,15 +522,4 @@ function PaletteGroup({ id, title, layout, children }: { id: string; title: stri
       {!folded && children}
     </div>
   )
-}
-
-function hasOpening(cage: { faces: number[][] }): boolean {
-  const uses = new Map<string, number>()
-  for (const f of cage.faces) for (let i = 0; i < f.length; i++) {
-    const a = f[i], b = f[(i + 1) % f.length]
-    const k = a < b ? `${a}:${b}` : `${b}:${a}`
-    uses.set(k, (uses.get(k) ?? 0) + 1)
-  }
-  for (const n of uses.values()) if (n === 1) return true
-  return false
 }

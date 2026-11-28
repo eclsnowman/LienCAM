@@ -236,6 +236,10 @@ describe('ProgramPanel fit-trace card + button', () => {
       homed: true,
       fitTrace: null,
       toolChange: null,
+      // Geometry-route Load retains a staged program (WO-2687); New Project
+      // is a CAM action, so make this no-program Control fixture explicit.
+      programText: null,
+      stagedProgram: null,
     })
     // WO-328 (47b49e15/d9557456): a session starts E-STOP-latched, and
     // ControlTransportBar's CYCLE START button stays disabled on that alone
@@ -247,8 +251,8 @@ describe('ProgramPanel fit-trace card + button', () => {
 
   it('button is disabled without a program, and the confirm card shows bounds + commands', () => {
     render(<><ControlTransportBar /><ProgramPanel /></>)
-    const btn = screen.getByTestId('control-fittrace') as HTMLButtonElement
-    expect(btn.disabled).toBe(true) // no program loaded
+    // New UI has no program-action bar until a program is loaded.
+    expect(screen.queryByTestId('control-fittrace')).toBeNull()
 
     act(() =>
       useMachineControl.getState().setFitTrace({

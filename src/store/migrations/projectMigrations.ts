@@ -8,7 +8,7 @@
 // migrateProjectToHierarchy), so file-load and persist-rehydrate share ONE path.
 // Behavior at v1 is byte-identical to today's inline load handling.
 
-import type { Project, SceneStock, ToolpathMove } from '../../types'
+import type { Project, SceneStock, ToolpathMove, Setup } from '../../types'
 import { estimateRuntimeMsOrError } from '../../lib/cam/runtime'
 import { resolveFeedrates } from '../../lib/cam/feedrates'
 import { machineCutTimeMotion } from '../../lib/simulation/machineCutTimeMotion'
@@ -17,13 +17,39 @@ import { resolveChamferCorner } from '../../lib/sketch/tools/theoreticalCorner'
 import { normalizeToolCutHand } from '../../lib/tool/cutHand'
 import { defaultHeightIntent, legacyHeightIntentForOperation } from '../../lib/cam/heightIntent'
 import { CREATE_NEST_TEST_DEFAULTS } from '../../lib/cam/nesting/createNestDefaults'
+import { adoptOrphanExplicitStocks } from '../dispatchSeam'
 import {
   type Migration,
   runMigrationChain,
 } from './schemaMigration'
 
 /** The schema version this build of the app produces and supports up to. */
-export const CURRENT_PROJECT_SCHEMA_VERSION = 19
+export const CURRENT_PROJECT_SCHEMA_VERSION = 20
+
+/** WO-3357: a project saved before one sketch held many layers. ADR-0040: no
+ *  migration - the file is refused with a plain reason naming its sketch parts. */
+export class OldSketchShapeError extends Error {
+  readonly partNames: string[]
+  constructor(partNames: string[]) {
+    super(
+      `This project was saved before sketches held layers, so its sketches (${partNames.join(', ')}) cannot be opened by this version. ` +
+      'Import the drawings again in a new project.',
+    )
+    this.name = 'OldSketchShapeError'
+    this.partNames = partNames
+  }
+}
+
+/** v19 -> v20 (WO-3357): no migration (ADR-0040). A file whose parts store a
+ *  sketch without `layers` (the old one-sketch-one-layer shape) is refused;
+ *  any other file opens unchanged. */
+export function refuseOldSketchShape(p: any): any {
+  const geometry: any[] = Array.isArray(p?.geometry) ? p.geometry : []
+  const old = geometry.filter((g: any) =>
+    Array.isArray(g?.sketches) && g.sketches.some((sk: any) => !Array.isArray(sk?.layers)))
+  if (old.length > 0) throw new OldSketchShapeError(old.map((g: any) => String(g?.name ?? g?.id ?? '?')))
+  return p
+}
 
 /** True when project-owned CAM state proves that a Model Item had authored
  * content, even if its modeling archive/checkpoint is now missing. A model
@@ -1000,6 +1026,12 @@ export const projectMigrations: Migration<any>[] = [
       'reserve durable Smart Height V2 authority without synthesizing legacy operation heights',
     up: migrateSmartHeightAuthority,
   },
+  {
+    to: 20,
+    description:
+      'one sketch holds many layers (WO-3357) -- no migration (ADR-0040): a file with an old one-layer sketch document is refused with a plain reason',
+    up: refuseOldSketchShape,
+  },
 ]
 
 /** Read a project document's schema version. A document with no numeric
@@ -1052,6 +1084,26 @@ export function migrateProjectData(raw: unknown): Project {
   // steps above — a malformed nests[] entry can arrive at ANY schema version
   // (hand-edited file, non-modal writer), so this is not gated to a version
   // crossing either.
-  const normalized = normalizeNestRecords(modelItemManifestsRegistered)
-  return normalized as Project
+  const nestsNormalized = normalizeNestRecords(modelItemManifestsRegistered)
+  // Sim Truth #1: same unconditional-load-boundary precedent. An explicit stock
+  // with no fixed-stock box is cut by Generate but invisible to the viewport and
+  // Simulate; give it its twin (dispatchSeam.adoptOrphanExplicitStocks).
+  const normalized = adoptOrphanExplicitStocks(nestsNormalized)
+  // ADR-0040: discard retired inputs on every file/browser load, including
+  // documents already stamped with the current schema version.
+  return {
+    ...normalized,
+    // A malformed setup (null, or operations not a list) passes through
+    // untouched: the load reconcile quarantines it with a visible notice.
+    setups: normalized.setups?.map((setup: Setup) => !setup || !Array.isArray(setup.operations) ? setup : ({
+      ...setup,
+      operations: setup.operations.map(op => {
+        if (op.type !== 'adaptive_clearing_2d') return op
+        const params = { ...op.params } as Record<string, unknown>
+        delete params.targetEngagement
+        delete params.maxEngagement
+        return { ...op, params }
+      }),
+    })),
+  } as Project
 }

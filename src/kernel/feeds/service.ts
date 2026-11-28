@@ -12,7 +12,7 @@
 // `reports`, one line each - it adds no refusal (rule 11).
 
 import type { FeedrateOverride, FeedsAndSpeeds, MachineConfig, Tool } from '../../types'
-import { MOVE_ROLES, ROLE_FEED_TABLE, type LinkRole, type RoleRate } from '../linking/roles'
+import { motionRoleClass, MOVE_ROLES, ROLE_FEED_TABLE, type LinkRole, type RoleRate } from '../linking/roles'
 import type { CuttingDataSelection, FeedRuleset, RateProvenance, RigidityClass, RoleFeed } from './contracts'
 import { PARITY_FEED_POLICY, type FeedPolicy } from './policy'
 import { PARITY_RULESET } from './ruleData'
@@ -67,12 +67,12 @@ export interface FeedSpeedService {
  *  fast_traverse and finish) takes its role row's rate; anything else stays feed-less
  *  so the machine boundary can refuse it as today. */
 export function feedForMove(
-  move: { feed?: number; role?: string },
+  move: { feed?: number; role?: string; motionRole?: 'cut' | 'finish' },
   result: Pick<FeedSpeedResult, 'rates' | 'roles'>,
 ): number | undefined {
   if (typeof move.feed === 'number') return move.feed
   if (move.role === undefined || !Object.prototype.hasOwnProperty.call(ROLE_FEED_TABLE, move.role)) return undefined
-  const role = move.role as LinkRole
+  const role = motionRoleClass(move.role, move.motionRole) as LinkRole
   const rate = result.roles[role].rate
   return ROLE_FEED_TABLE[role].deferred && rate !== null ? result.rates[rate] : undefined
 }

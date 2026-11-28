@@ -94,7 +94,7 @@ function sampleMachineSketch(storedValueDeg: number, reverseB: boolean | undefin
     ...(reverseB !== undefined ? { reverseB } : {}),
   }
   return {
-    id: 'sk', layerId: 'layer',
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities: [l1, l2],
     constraints: [
       { id: 'f1s', kind: 'fix', point: { entityId: 'l1', site: 'start' } },
@@ -124,7 +124,7 @@ function twoLineSketch(
     id: 'ang', kind: 'angle', driving: true, value: storedValue, a: 'l1', b: 'l2', reverseB,
   }
   return {
-    id: 'sk', layerId: 'layer', entities: [l1, l2],
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [l1, l2],
     constraints: [
       { id: 'f1s', kind: 'fix', point: { entityId: 'l1', site: 'start' } },
       { id: 'f1e', kind: 'fix', point: { entityId: 'l1', site: 'end' } },

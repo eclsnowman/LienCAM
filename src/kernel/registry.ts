@@ -1,3 +1,9 @@
+import { boreLoopSelection } from './boreSelection'
+import { setGenerationVariant } from '../lib/cam/generationVariant'
+import { ADAPTIVE_3D_MODE_KEY } from './ops/adaptive/mode'
+setGenerationVariant('adaptive_3d', ADAPTIVE_3D_MODE_KEY)
+export { boreLoopSelection, isCircularBoreLoop } from './boreSelection'
+export { fitCircle, type CircleFit } from './circleFit'
 import { describeOperation } from './operationDefinition'
 // ---------------------------------------------------------------------------
 // WO-1819 stage 1 — ONE operation manifest, keyed by OperationType.
@@ -124,6 +130,7 @@ export interface OperationRequestContext {
   readonly chamferBottomResolved: boolean
   readonly engraveBottomResolved: boolean
   /** Adaptive clearing: the project machine rate used by runtime/post execution. */
+  readonly spindleRpm?: number
   readonly machineRapidRate?: number
   /** Adaptive clearing: authored XY placement per source loop. */
   readonly loopOrigins?: Record<string, { x: number; y: number }>
@@ -172,6 +179,7 @@ const contourRequest = (ctx: OperationRequestContext): Extract<WorkerRequestMsg,
     type: 'COMPUTE_CONTOUR',
     payload: {
       ...ctx.basePayload,
+      machineRapidRate: ctx.machineRapidRate,
       params: contour.params,
       ...(contour.loopBottoms ? { loopBottoms: contour.loopBottoms } : {}),
       ...(contour.stockBottomZ !== undefined ? { stockBottomZ: contour.stockBottomZ } : {}),
@@ -206,6 +214,7 @@ const OPERATION_ROUTES = {
         payload: {
           ...ctx.basePayload,
           params: ctx.op.params as unknown as PocketParams,
+          machineRapidRate: ctx.machineRapidRate,
           heights: { ...ctx.opHeights, topHeight: ctx.resolvedTopPlane, bottomHeight: ctx.resolvedBottomPlane },
         },
       }),
@@ -225,7 +234,9 @@ const OPERATION_ROUTES = {
         return {
           type: 'COMPUTE_DRILL',
           payload: {
+            ...(ctx.spindleRpm !== undefined ? { spindleRpm: ctx.spindleRpm } : {}),
             ...ctx.basePayload,
+            machineRapidRate: ctx.machineRapidRate,
             params,
             ...(ctx.featureBottoms ? { holeBottoms: ctx.featureBottoms } : {}),
           },
@@ -239,15 +250,21 @@ const OPERATION_ROUTES = {
       lane: 'toolpath-worker',
       requestType: 'COMPUTE_BORE',
       derivesTabPreview: false,
-      buildRequest: (ctx) => ({
-        type: 'COMPUTE_BORE',
-        payload: {
-          ...ctx.basePayload,
-          params: ctx.op.params as unknown as BoreParams,
-          heights: { ...ctx.opHeights, topHeight: ctx.resolvedTopPlane, bottomHeight: ctx.resolvedBottomPlane },
-          ...(ctx.featureBottoms ? { boreBottoms: ctx.featureBottoms } : {}),
-        },
-      }),
+      buildRequest: (ctx) => {
+        const params = ctx.op.params as unknown as BoreParams
+        const { circles } = boreLoopSelection(ctx.basePayload.loops, params.loopIds)
+        return {
+          type: 'COMPUTE_BORE',
+          payload: {
+            ...ctx.basePayload,
+            loops: circles,
+            machineRapidRate: ctx.machineRapidRate,
+            params: { ...params, loopIds: circles.map(loop => loop.id) },
+            heights: { ...ctx.opHeights, topHeight: ctx.resolvedTopPlane, bottomHeight: ctx.resolvedBottomPlane },
+            ...(ctx.featureBottoms ? { boreBottoms: ctx.featureBottoms } : {}),
+          },
+        }
+      },
     },
   },
 
@@ -265,6 +282,7 @@ const OPERATION_ROUTES = {
             topHeight: ctx.resolvedTopPlane,
             ...(ctx.chamferBottomResolved ? { bottomHeight: ctx.resolvedBottomPlane } : {}),
           },
+          machineRapidRate: ctx.machineRapidRate,
           params: ctx.chamferWorkerParams ?? (ctx.op.params as unknown as ChamferParams),
         },
       }),
@@ -292,6 +310,7 @@ const OPERATION_ROUTES = {
             heights: { ...ctx.opHeights, topHeight: ctx.resolvedTopPlane, bottomHeight: ctx.resolvedBottomPlane },
             passes: { ...ctx.op.passes, floorStockToLeave: 0 },
             params: { ...faceParams, floorStockToLeave: 0 },
+            machineRapidRate: ctx.machineRapidRate,
             // The gate the face builder reads: no regionHoles field at all means
             // a plain face, so a non-rest face must NOT carry an empty array.
             ...(ctx.face?.regionHoles ? { regionHoles: ctx.face.regionHoles } : {}),
@@ -319,6 +338,7 @@ const OPERATION_ROUTES = {
             topHeight: ctx.resolvedTopPlane,
             ...(ctx.engraveBottomResolved ? { bottomHeight: ctx.resolvedBottomPlane } : {}),
           },
+          machineRapidRate: ctx.machineRapidRate,
           params: ctx.engraveWorkerParams ?? (ctx.op.params as unknown as EngraveParams),
         },
       }),
@@ -337,6 +357,7 @@ const OPERATION_ROUTES = {
         type: 'COMPUTE_VCARVE',
         payload: {
           ...ctx.basePayload,
+          machineRapidRate: ctx.machineRapidRate,
           params: ctx.op.params as unknown as VCarveParams,
           heights: { ...ctx.opHeights, topHeight: ctx.resolvedTopPlane, bottomHeight: ctx.resolvedBottomPlane },
         },
@@ -377,6 +398,7 @@ const OPERATION_ROUTES = {
         type: 'COMPUTE_THREAD_MILL',
         payload: {
           ...ctx.basePayload,
+          machineRapidRate: ctx.machineRapidRate,
           params: ctx.threadMillWorkerParams ?? (ctx.op.params as unknown as ThreadMillParams),
           heights: { ...ctx.opHeights, topHeight: ctx.resolvedTopPlane, bottomHeight: ctx.resolvedBottomPlane },
         },
@@ -395,6 +417,7 @@ const OPERATION_ROUTES = {
         type: 'COMPUTE_PATTERN',
         payload: {
           ...ctx.basePayload,
+          machineRapidRate: ctx.machineRapidRate,
           params: ctx.op.params as unknown as PatternParams,
           heights: { ...ctx.opHeights, topHeight: ctx.resolvedTopPlane, bottomHeight: ctx.resolvedBottomPlane },
           ...(ctx.pattern?.spindleRpm !== undefined ? { spindleRpm: ctx.pattern.spindleRpm } : {}),
@@ -472,3 +495,45 @@ export const OPERATION_REGISTRY = Object.fromEntries(
 ) as { readonly [K in OperationType]: (typeof OPERATION_ROUTES)[K] & ReturnType<typeof describeOperation> }
 export const OPERATION_MANIFEST = OPERATION_REGISTRY
 export const operationTypes = Object.freeze(Object.keys(OPERATION_REGISTRY) as OperationType[])
+
+// PR #612: raster linking crosses the existing manifest/registry engine boundary.
+export { buildLinkedPath, TRAVERSE_STANDOFF_MM, underRemovingReplay, ENTRY_SIDE_ENGAGEMENT } from './linking/finishLinker3d'
+export type { PathBuildHeights, LinkPolicy, ConnectorSampler } from './linking/finishLinker3d'
+export { linkFinishPasses } from './linking/finishPasses'
+export { planNonCuttingLink, emittedLinkTimeMs, smoothReturnPath, type RasterLinkContext } from './linking/nonCuttingLink'
+// P1-71: Pencil's sequential engagement read and the finish fit's arc join cross this boundary,
+// like every other linking port a strategy uses (linkingUnits.wo3026).
+export { AREA_READ_SPREAD, resample, sequentialEngagement } from './linking/cuttingTransition'
+export { joinCoCentricArcs } from './linking/arcJoin'
+// A3D-STEERING: seam acceptance shares the published physical lift census.
+export { liftCensus } from './linking/liftTags'
+export { ADAPTIVE_MOTION_SWITCHES } from './ops/adaptive/policy'
+export {
+  installLinkRuntime, linkRuntime, motionRoleClass, STOCK_CUTTING_BY_ROLE, isStockCuttingRole,
+  MOVE_MOTION_BY_ROLE, moveMotionForRole, effectiveMoveMotion, effectiveMoveRole,
+} from './linking/runtime'
+export type { LinkMotionFacts, MoveMotion, FinishedPartMesh, StockBox } from './linking/runtime'
+// Shared CAM profile orchestration consumes the pure sampler through this boundary.
+export { profileArcPoints } from './entry/leads'
+
+export { linkWaterlinePasses, linkWaterlinePassesBridged } from './linking/waterlineLinker'
+export type { WaterlineLinkPolicy } from './linking/waterlineLinker'
+export { remainingAfterProgram, linkFinishProgram } from './linking/linkProgram'
+// Order 9: decorative engines use the same registry boundary as raster/Pocket.
+export { linkEngraveMoves } from './linking/engraveLinker'
+export type { EngraveLinkInput } from './linking/engraveLinker'
+// Hole families retain cuts/cycles; travel uses the common proof/choice contract.
+export { linkHoleMoves } from './linking/holeLinker'
+// Pocket keeps cutting geometry in the engine; the registry owns travel proof.
+export { linkPocketMoves } from './linking/pocketLinker'
+// Face supplies candidates through the same engine composition boundary.
+export { linkFaceMoves } from './linking/faceLinker'
+// Profiles share the same sequential proof/choice implementation.
+export { linkFaceMoves as linkProfileMoves } from './linking/faceLinker'
+
+// Spec ST6 / S1: one shared proof for crossing an open-air stretch at depth, workholding included.
+export { planOpenAirCrossing, openAirRapidProved } from './linking/openAirCrossing'
+export type { OpenAirCrossing, OpenAirCrossingInput, OpenAirCrossingStep } from './linking/openAirCrossing'
+export type { LinkWorkholdingProof } from './linking/workholdingProof'
+
+export { linkAdaptiveProgram } from './linking/adaptiveLinker'

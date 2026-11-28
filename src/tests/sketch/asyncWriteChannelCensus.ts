@@ -1242,6 +1242,17 @@ export const CHANNEL_NAMED_EXCLUSIONS: readonly ChannelNamedExclusion[] = [
       'behind two independent gates this census already treats as authoritative, not a channel of ' +
       'its own.',
   },
+  {
+    id: 'refusedSessionNotice',
+    file: 'src/store/index.ts',
+    name: 'refusedSessionNotice',
+    reason:
+      'Boot-time hand-off between persistMigrate and persistMerge (#2439, saved-data check): ' +
+      'set once when the persisted browser project is refused (an old-shape sketch, ADR-0040), ' +
+      'read and cleared once by the hydrate that follows to put one console warning with Save a ' +
+      'copy. It holds only a message string and a kept flag, never a sketch document or a request, ' +
+      'and no deferred path writes it after boot, so a restore has nothing in it to neutralize.',
+  },
 ] as const
 
 // ---------------------------------------------------------------------------

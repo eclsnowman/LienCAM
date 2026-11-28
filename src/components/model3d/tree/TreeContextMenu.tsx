@@ -1,3 +1,5 @@
+import { Button } from '../../kit'
+import { createPortal } from 'react-dom'
 // WO UI-12 (BK-70/72/73): native right-click/keyboard context menu for a
 // feature-tree row, plus the delete confirmation dialog it (and the Delete
 // key) opens. Split out of FeatureTree.tsx as its own module per the WO's
@@ -324,38 +326,24 @@ export interface DeleteConfirmDialogProps {
 export function DeleteConfirmDialog({ targetName, consumerNames, onCancel, onConfirm }: DeleteConfirmDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const hasConsumers = consumerNames.length > 0
-  return (
+  const dialog = (
     <>
       <div data-testid="tree-delete-confirm-backdrop" style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'var(--overlay-scrim-1)' }} />
-      <div
+      <div data-kit="Surface"
         data-testid="tree-delete-confirm"
         role="alertdialog"
         aria-modal="true"
-        style={{
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          zIndex: 201,
-          minWidth: 320,
-          maxWidth: 420,
-          background: 'var(--surface-2, #10151b)',
-          border: '1px solid var(--border-subtle)',
-          borderRadius: 'var(--radius-md)',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-          padding: 16,
-          fontFamily: 'var(--font-ui)',
-          color: 'var(--text-primary)',
-        }}
+        style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 201 }}
+        aria-labelledby="tree-delete-confirm-title"
       >
-        <div data-testid="tree-delete-confirm-title" style={{ fontWeight: 600, marginBottom: 8 }}>
+        <div id="tree-delete-confirm-title" data-testid="tree-delete-confirm-title" style={{ fontWeight: 600, marginBottom: 'var(--sp4)' }}>
           {hasConsumers ? workbenchText('TreeContextMenu.deleteAndDependentFeatureS', { targetName: String(targetName), length: String(consumerNames.length) }) : workbenchText('TreeContextMenu.delete2', { targetName: String(targetName) })}
         </div>
         {hasConsumers && (
           <div style={{ marginBottom: 12 }}>
-            <div style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 4 }}>
+            <div style={{ color: 'var(--tx2)', fontSize: 'var(--f-cap)', marginBottom: 'var(--sp3)' }}>
               {workbenchText('TreeContextMenu.theseFeaturesConsumeItAndWillBeRemovedToo')}</div>
-            <ul data-testid="tree-delete-confirm-consumers" style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>
+            <ul data-testid="tree-delete-confirm-consumers" style={{ margin: 0, paddingLeft: 'var(--sp6)', fontSize: 'var(--f-cap)' }}>
               {consumerNames.map((name, i) => (
                 <li key={i} data-testid={`tree-delete-confirm-consumer-${i}`}>
                   {name}
@@ -365,13 +353,17 @@ export function DeleteConfirmDialog({ targetName, consumerNames, onCancel, onCon
           </div>
         )}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-          <button type="button" data-testid="tree-delete-confirm-cancel" className="modal-btn modal-btn-ghost" onClick={onCancel}>
-            {workbenchText('TreeContextMenu.cancel')}</button>
-          <button type="button" data-testid="tree-delete-confirm-confirm" className="modal-btn modal-btn-primary" onClick={onConfirm}>
+          <Button native type="button" data-testid="tree-delete-confirm-cancel" emphasis="ghost" onClick={onCancel}>
+            {workbenchText('TreeContextMenu.cancel')}</Button>
+          <Button native type="button" data-testid="tree-delete-confirm-confirm" emphasis="primary" onClick={onConfirm}>
             {hasConsumers ? workbenchText('TreeContextMenu.deleteWithDependents') : workbenchText('TreeContextMenu.delete3')}
-          </button>
+          </Button>
         </div>
       </div>
     </>
   )
+  // A tool's fields may live in a hidden host while its New UI card stands in.
+  // Confirmations belong above that host, in the same token scope as the kit.
+  const host = document.querySelector('[data-ui2]')
+  return host === null ? dialog : createPortal(dialog, host)
 }

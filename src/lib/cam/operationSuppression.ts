@@ -1,6 +1,20 @@
 import type { ImportedGeometry, NestRecord, Operation } from '../../types'
-import { estimateNestCutTimeMs } from './nesting/nestRuntime'
-import type { CutTimeMotion } from './runtime'
+import { collectToolpathSections, estimateNestCutTimeMs, partGridKey, type PartGridContext } from './nesting/nestRuntime'
+import { estimateRuntimeMsOrError, type CutTimeMotion } from './runtime'
+import { resolveFeedrates } from './feedrates'
+import { machineCutTimeMotion } from '../simulation/machineCutTimeMotion'
+
+/** A grid's executable time, including copy travel. Undefined for an ordinary
+ * source op so existing per-source estimates remain unchanged. */
+export function partGridCutTimeMs(op: Operation, grid: PartGridContext, rapidRate = grid.project.machine.rapidRate, motion?: CutTimeMotion | null): number | undefined {
+  if (partGridKey(grid.project, grid.setup) === '[]') return undefined
+  const section = collectToolpathSections([op], grid.project.geometry, grid.project.nests, grid)[0]
+  if (!section?.instanceExpanded) return undefined
+  const tool = grid.project.toolLibrary.find(t => t.id === op.toolId)
+  const feeds = tool ? resolveFeedrates(tool, op.feedrateOverride, rapidRate) : undefined
+  return estimateRuntimeMsOrError(section.moves, rapidRate, feeds?.fastTraverseRate,
+    feeds?.finishRate, motion ?? machineCutTimeMotion(grid.project.machine)).ms
+}
 
 /** Suppression wins even when the suppressed operation remains selected. */
 export function selectEnabledOperations(
@@ -18,6 +32,7 @@ export function selectEnabledOperations(
  *  so every pre-existing call site (and the standalone-only setup case) is
  *  byte-identical to before this context existed. */
 export interface SetupCutTimeContext {
+  partGrid?: PartGridContext
   geometry?: ReadonlyArray<Pick<ImportedGeometry, 'id' | 'ownerNestId'>>
   nests?: ReadonlyArray<NestRecord>
   rapidRate?: number
@@ -46,15 +61,15 @@ export function setupEnabledCutTimeMs(
   context?: SetupCutTimeContext,
 ): number {
   const { geometry, nests, rapidRate, motion } = context ?? {}
-  if (!geometry || !nests || nests.length === 0) {
+  if ((!geometry || !nests || nests.length === 0) && !context?.partGrid) {
     return operations.reduce(
       (sum, op) => sum + (op.enabled && op.status === 'ready' ? (op.estimatedCutTimeMs ?? 0) : 0),
       0,
     )
   }
 
-  const geoById = new Map(geometry.map((g) => [g.id, g]))
-  const nestById = new Map(nests.map((n) => [n.id, n]))
+  const geoById = new Map((geometry ?? []).map((g) => [g.id, g]))
+  const nestById = new Map((nests ?? []).map((n) => [n.id, n]))
   const countedNestIds = new Set<string>()
   let total = 0
 
@@ -71,6 +86,14 @@ export function setupEnabledCutTimeMs(
     const geo = geometryId ? geoById.get(geometryId) : undefined
     const nestId = geo?.ownerNestId
     if (nestId === undefined) {
+      const grid = context?.partGrid
+      if (grid) {
+        const gridMs = partGridCutTimeMs(op, grid, rapidRate, motion)
+        if (gridMs !== undefined) {
+          total += gridMs
+          continue
+        }
+      }
       total += op.estimatedCutTimeMs ?? 0
       continue
     }

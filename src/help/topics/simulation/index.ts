@@ -6,11 +6,11 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'simulation-playback',
     title: 'Playing back a toolpath',
     category: 'simulation',
-    summary: 'The Simulate tab plays the computed toolpath against a clock, with transport buttons, a draggable timeline, speed presets, and live position and move readouts.',
+    summary: "The Play action in Toolpath plays the computed toolpath against a clock, with transport buttons, a draggable timeline, speed presets, and live position and move readouts.",
     sections: [
       {
         kind: 'paragraph',
-        text: 'What plays depends on the selection: with an operation selected in the design tree, playback covers just that operation, and every enabled operation before it is already carved into the starting stock, so you see the material state it actually begins from. With no operation selected, all enabled operations in the active setup play in order, with rapid links between them and the 3D tool (and its holder) swapping at each tool change. Suppressed operations are skipped. If nothing is generated yet, the panel says so and names the operation to compute.',
+        text: "What plays depends on the selection: with an operation selected in the Browser, playback covers just that operation, and every enabled operation before it is already carved into the starting stock, so you see the material state it actually begins from. With no operation selected, all enabled operations in the active setup play in order, with rapid links between them and the 3D tool (and its holder) swapping at each tool change. Suppressed operations are skipped. If nothing is generated yet, the panel says so and names the operation to compute.",
       },
       {
         kind: 'steps',
@@ -34,8 +34,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'playback-bar',
         file: 'playback-bar.webp',
-        alt: 'The Simulate tab partway through playing a setup, with the speed flyout open',
-        captureNotes: 'Simulate tab playing a setup of three generated operations at 100x, zoomed onto the partly carved stock: timeline partway through, Speed chip flyout open showing the 0.1x-100x presets, the WCS position readout and the move-role badge on the right, and Simulate Stock Removal on with the resolution dropdown and the Cut Stock / Compare / Target buttons below.',
+        alt: "The Play action in Toolpath partway through playing a setup, with the speed flyout open",
+        captureNotes: "Play action in Toolpath playing a setup of three generated operations at 100x, zoomed onto the partly carved stock: timeline partway through, Speed chip flyout open showing the 0.1x-100x presets, the WCS position readout and the move-role badge on the right, and Simulate Stock Removal on with the resolution dropdown and the Cut Stock / Compare / Target buttons below.",
         status: 'done',
       },
     ],
@@ -48,12 +48,12 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'stock-simulation',
     title: 'Stock simulation',
     category: 'simulation',
-    summary: 'The Simulate tab plays generated toolpaths and, with Simulate Stock Removal on, carves them out of the setup\'s stock.',
+    summary: "The Play action in Toolpath plays generated toolpaths and, with Simulate Stock Removal on, carves them out of the setup's stock.",
     sections: [
       {
         kind: 'steps',
         steps: [
-          'Generate the operations you want to inspect, then open the Simulate tab.',
+          "Generate the operations you want to inspect, then open the Play action in Toolpath.",
           'Tick Simulate Stock Removal and use the playback controls to step through the toolpath. The dropdown beside it sets the cell size of the simulated stock: 1.000 mm (fast), 0.500 mm (normal), 0.250 mm (fine), or 0.100 mm (very fine).',
           'Stock is carved only for operations that have a generated toolpath in a setup with stock. The simulation engine is chosen in Settings.',
         ],
@@ -63,13 +63,25 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         text: 'For planar stepdown operations, the path overlay shows the complete current Z layer instead of letting uncut stock hide its far side. As playback begins the next descent, the previous layer disappears and the complete upcoming layer takes its place. Operations without stable Z layers keep their normal full-path view, and Hide Toolpath applies to either presentation.',
       },
       { kind: 'image', slot: 'carved-stock' },
+      {
+        kind: 'paragraph',
+        text: 'The simulated stock is shaded so it reads like machined metal: floors the cutter has cut are brighter and glossier, cut walls are a little cooler in tone, and stock you have not cut yet (the top and the outer sides) stays matte. This is shading only; it works the same on both simulation engines, and it does not change what is cut, the stock colours or the colour modes.',
+      },
+      { kind: 'image', slot: 'machined-stock' },
     ],
     images: [
       {
         slot: 'carved-stock',
         file: 'carved-stock.webp',
         alt: 'Carved stock at the end of a setup\'s simulation, with the playback bar',
-        captureNotes: 'Simulate tab with the setup played to the end in the Cut Stock view, zoomed onto the stock: the carved pockets and bored holes with the toolpath over them, the playback bar, and Simulate Stock Removal on with the resolution dropdown and the display buttons.',
+        captureNotes: "Play action in Toolpath with the setup played to the end in the Cut Stock view, zoomed onto the stock: the carved pockets and bored holes with the toolpath over them, the playback bar, and Simulate Stock Removal on with the resolution dropdown and the display buttons.",
+        status: 'done',
+      },
+      {
+        slot: 'machined-stock',
+        file: 'machined-stock.webp',
+        alt: 'Full Suite played to the end in the Rendered look: bright glossy cut floors, cooler walls and matte uncut stock',
+        captureNotes: 'Simulate, Rendered look, Full Suite at the end of playback, toolpath lines and tool hidden.',
         status: 'done',
       },
     ],
@@ -142,8 +154,26 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'paragraph',
         text: 'To judge the result against the part, use the display buttons that appear with stock removal enabled: Cut Stock shows only the carved stock, Compare overlays translucent stock on the target part with a Stock opacity slider, and Target hides the carved stock to show the part alone. Hide Toolpath clears the path lines out of the way while comparing; it only affects the Simulate view.',
       },
+      { kind: 'heading', text: 'Operations the deviation check cannot measure', anchor: 'deviation-skipped-cutter' },
+      {
+        kind: 'paragraph',
+        text: 'Final Part Deviation checks flat, ball, bull nose, face, drill, V-bit, chamfer, countersink and tapered cutters, each cut as its own shape, so a V-carve or a chamfer shows in the check instead of reading as uncut stock. It shows a warning icon when an operation\'s cutter has no removal shape in the check (for example a dovetail mill, lollipop cutter, saw, thread mill or tap). Hover the icon: "Not checked: <operation>. Its cutter has no removal shape here, so its cuts are missing from this check." Those cuts are missing from the stock the check compares, so treat leftover stock beside them with care.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'A bull-nose cutter is measured as a bull nose - a flat centre with its corner radius - not as a ball of the full diameter, so it no longer shows false leftover stock beside its pass.',
+      },
+      { kind: 'image', slot: 'skipped-cutter' },
     ],
-    images: [],
+    images: [
+      {
+        slot: 'skipped-cutter',
+        file: 'skipped-cutter.webp',
+        alt: 'The Deviation section of the Simulation card with the warning icon hovered: Not checked, its cutter has no removal shape here',
+        captureNotes: 'Simulate on Full Suite, Deviation warning hovered.',
+        status: 'done',
+      },
+    ],
     keywords: 'accuracy undercut lollipop dovetail slot cutter neck thread mill thread form resolution coarsen memory budget compare target cut stock opacity hide toolpath finish pass rapids workholding vise clamp contact holder shank console',
     contextKeys: ['mode:simulation'],
     relatedTopicIds: ['stock-simulation', 'sim-engines', 'gpu-limits'],

@@ -341,6 +341,17 @@ async function connectBridge(): Promise<void> {
   const pending = connectMachine('bridge')
   await vi.advanceTimersByTimeAsync(300)
   await pending
+  // Owner 2026-11-18 (#1299, the first-tool register): a geometry program asks for its first
+  // tool's length before it is ready. This file is about the spindle speed gate, so both tools
+  // are measured on the setter and T1 is the reference, as the other motion fixtures do.
+  const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+  const { controlMachine } = await import('../../store')
+  const machine = controlMachine(useCamStore.getState())
+  const tools = useMachineToolTable.getState()
+  tools.recordProbedZ(machine.id, 1, 48.26, 1)
+  tools.recordProbedZ(machine.id, 2, 48.26, 1)
+  tools.setReference(machine.id, 1)
+  saveMachineToolRecord(machine)
   act(() => { __resetEstopInterlockForTest() })
   act(() => {
     socket().emit({ t: 'status', v: idleBridgeStatus() } as BridgeMessage)

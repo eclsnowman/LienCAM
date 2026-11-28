@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { controlShowInput } from '../support/controlShow'
 //
 // WO-2140 - after an MDI line or a probe routine the header does not say
 // "A toolpath program has no re-arm control".
@@ -228,6 +229,8 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame() {} renderToolpath() {} setToolMarkerPosition() {}
     dispose() {} setStockVisible() {} setWorkpieceVisible() {} setMachineVisible() {}
     showToolMarker() {} setActiveToolpathSegment() {} fitToolpath() {} setIntendedStock() {}
@@ -306,7 +309,7 @@ async function finishJob(): Promise<void> {
 }
 
 function header(): string {
-  return screen.getByTestId('control-next-action').textContent ?? ''
+  return screen.getByTestId('control-next-action-sentence').textContent ?? ''
 }
 
 /** Type a line into MDI where the tool already stands, and let the board run it. */
@@ -388,7 +391,8 @@ describe('WO-2560 non-program action readouts on the real native controller rout
   })
   it.each([
     { afterMdi: false, progress: 'no program' },
-    { afterMdi: true, progress: '1/1 (100%)' },
+    // Beta rehearsal 2026-11-10 F11: was '1/1 (100%)', the MDI line's progress.
+    { afterMdi: true, progress: 'no program' },
   ])('keeps the main header, context, progress and stock for a file awaiting offsets (after MDI: $afterMdi)', async ({ afterMdi, progress }) => {
     reportsG55 = false
     await bridgeAt(EDGE_START); mount()
@@ -407,8 +411,23 @@ describe('WO-2560 non-program action readouts on the real native controller rout
     expect(screen.getByTestId('control-program-name').textContent).toBe('waiting55.nc')
     expect(screen.getByTestId('control-program-context').textContent).toBe('No setup information')
     expect(screen.getByTestId('control-progress-text').textContent).toBe(progress)
-    expect(screen.getByTestId('program-preview-intended-stock')).toBeTruthy()
+    // No context: New UI Show keeps intended stock unavailable.
+    expect(controlShowInput('intendedStock').getAttribute('aria-disabled')).toBe('true')
     expect(currentOperatorTransport().cycleStartEnabled).toBe(false)
+  })
+  // Beta rehearsal 2026-11-10 (BETA-REHEARSAL-2026-11-10/README.md Batch 2/3), display only.
+  // Beta rehearsal 2026-11-10 F21 (O18): an MDI move typed after a finished
+  // file is not that file's run; the header never re-reads "Cycle complete".
+  it('F21: MDI moves after a finished file never read "Cycle complete"', async () => {
+    await bridgeAt(EDGE_START); mount()
+    act(() => { expect(session.loadGcodeFile('part.nc', 'G21 G90 G54\nG0 X0 Y0 Z10\nG1 X5 F500\nM30\n', null)).toMatchObject({ ok: true }) })
+    await advance(50)
+    await act(async () => { expect(await executeOperatorCycleStart()).toBe(true) })
+    act(() => { executingMoveId = loadedMoves.at(-1)!.id })
+    await finishJob()
+    expect(header()).toMatch(/Cycle complete/i)
+    await mdiInPlace()
+    expect(header()).not.toMatch(/Cycle complete/i)
   })
   it('names the current section at each start and M0 hold, sampling every 50ms', async () => {
     await bridgeAt(EDGE_START); mount()

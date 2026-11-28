@@ -1,4 +1,5 @@
 import type { ToolpathMove } from '../../../types'
+import { assembleR2000Dxf, FIRST_ENTITY_HANDLE, MODEL_SPACE_BLOCK_RECORD } from '../../drawing/dxfR2000'
 
 export type ToolpathExportFormat = 'dxf' | 'svg'
 type Path = { layer: 'RAPID' | 'CUT'; vertices: ToolpathMove[] }
@@ -28,36 +29,35 @@ function paths(moves: readonly ToolpathMove[]): Path[] {
 export function toolpathDxf(moves: readonly ToolpathMove[]): string {
   const lines: string[] = []
   const pair = (code: number, value: string | number) => { lines.push(String(code), String(value)) }
-  let handle = 256
-  const entity = (kind: string, layer: string, subclasses: string[]) => {
-    pair(0, kind); pair(5, (handle++).toString(16).toUpperCase())
+  let handle = FIRST_ENTITY_HANDLE
+  const entity = (kind: string, owner: string, layer: string, subclasses: string[]): string => {
+    const id = (handle++).toString(16).toUpperCase()
+    pair(0, kind); pair(5, id); pair(330, owner)
     pair(100, 'AcDbEntity'); pair(8, layer)
     for (const subclass of subclasses) pair(100, subclass)
+    return id
   }
-  pair(0, 'SECTION'); pair(2, 'HEADER')
-  pair(9, '$ACADVER'); pair(1, 'AC1015')
-  pair(9, '$INSUNITS'); pair(70, 4) // millimetres
-  pair(0, 'ENDSEC')
-  pair(0, 'SECTION'); pair(2, 'TABLES')
-  pair(0, 'TABLE'); pair(2, 'LAYER'); pair(100, 'AcDbSymbolTable'); pair(70, 2)
-  for (const [name, color] of [['CUT', 3], ['RAPID', 1]] as const) {
-    pair(0, 'LAYER'); pair(5, (handle++).toString(16).toUpperCase())
-    pair(100, 'AcDbSymbolTableRecord'); pair(100, 'AcDbLayerTableRecord')
-    pair(2, name); pair(70, 0); pair(62, color); pair(6, 'CONTINUOUS')
-  }
-  pair(0, 'ENDTAB'); pair(0, 'ENDSEC')
-  pair(0, 'SECTION'); pair(2, 'ENTITIES')
   for (const path of paths(moves)) {
-    entity('POLYLINE', path.layer, ['AcDb3dPolyline']); pair(66, 1); pair(70, 8)
+    const polyHandle = entity('POLYLINE', MODEL_SPACE_BLOCK_RECORD, path.layer, ['AcDb3dPolyline'])
+    pair(66, 1); pair(70, 8)
     pair(10, 0); pair(20, 0); pair(30, 0)
     for (const vertex of path.vertices) {
-      entity('VERTEX', path.layer, ['AcDbVertex', 'AcDb3dPolylineVertex']); pair(70, 32)
+      entity('VERTEX', polyHandle, path.layer, ['AcDbVertex', 'AcDb3dPolylineVertex']); pair(70, 32)
       pair(10, vertex.x); pair(20, vertex.y); pair(30, vertex.z)
     }
-    entity('SEQEND', path.layer, [])
+    entity('SEQEND', polyHandle, path.layer, [])
   }
-  pair(0, 'ENDSEC'); pair(0, 'EOF')
-  return lines.join('\n') + '\n'
+  return assembleR2000Dxf({
+    layers: [
+      { name: 'CUT', color: 3 },
+      { name: 'RAPID', color: 1 },
+    ],
+    entities: lines.join('\n'),
+    nextHandle: handle,
+    eol: '\n',
+    insUnits: 4,
+    measurement: true,
+  })
 }
 
 export function toolpathSvg(moves: readonly ToolpathMove[]): string {

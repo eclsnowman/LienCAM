@@ -89,7 +89,7 @@ function pocket(loop: LoopData, tool: Tool, stockToLeave: number, bottom: number
       topHeight: STOCK_TOP, topHeightMode: 'absolute', bottomHeight: bottom, bottomHeightMode: 'absolute' },
     passes: { stepdown: 2.5, stepover: tool.diameter * 0.4, stockToLeave, floorStockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: { entryType: 'ramp_linear', rampAngle: 3, rampLength: 8, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'minimum', transitionType: 'avoid_stock' },
+      },
     tool, loops: [loop], wcsOrigin: { x: 0, y: 0, z: 0 },
   } as unknown as PocketWorkerPayload
   return buildPocketToolpath(payload)
@@ -284,6 +284,7 @@ interface PlannedA5 {
 const planned: PlannedA5[] = []
 
 beforeAll(async () => {
+  if (process.env.LIENCAM_SLOW_TESTS !== '1') return
   const { alpha3Chains, toolById } = await import('../benchmark/registry')
   const { inventoryTools } = await import('../benchmark/alpha3Registry')
   const { chainScene, planChain } = await import('../benchmark/chainRunner')
@@ -308,7 +309,7 @@ function a5Ops(chain: PlannedA5): MaterialOperation[] {
     tool: s.tool, moves: s.planned.moves }))
 }
 
-describe('WO-3032 kernel material queries at parity: A.5 multi-operation rows', () => {
+describe.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('WO-3032 kernel material queries at parity: A.5 multi-operation rows', () => {
   it('M-SAFE-2, M-AIR-1, M-AIR-2 and M-PART-1 from kernel snapshots equal scoreChain\'s collectAlpha3 and carveCoverage', async () => {
     const { collectAlpha3 } = await import('../benchmark/metrics.alpha3')
     const { carveCoverage, UNCUT_TOLERANCE_MM } = await import('../benchmark/metrics')

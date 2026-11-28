@@ -183,7 +183,7 @@ const STEPS: Record<Exclude<SketchToolId, 'select'>, readonly ToolStep[]> = {
   ],
   gear: [
     { id: 'center', prompt: 'Click the gear center', expects: 'point-click', count: 1 },
-    { id: 'rotation', prompt: 'Click to set rotation - size is teeth x module', expects: 'point-click', count: 1 },
+    { id: 'rotation', prompt: 'Click to set the pitch radius and rotation', expects: 'point-click', count: 1 },
   ],
   polygon: [
     { id: 'center', prompt: 'Click the polygon center', expects: 'point-click', count: 1 },

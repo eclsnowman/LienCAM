@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2489: the knob example's Adaptive Rough with its vise imported (WO-2445's
@@ -17,7 +18,7 @@ import { typedMock } from '../support/typedMock'
 
 const ROOT = path.resolve(__dirname, '../../..')
 const KNOB = path.join(ROOT, 'examples/06-knob-handwheel/knob-handwheel.camproject')
-const VISE = path.join(ROOT, 'src/tests/evidence/WO-2489/knob-base-vise.workholding.json')
+const VISE = path.join(ROOT, 'src/tests/fixtures/WO-2489/knob-base-vise.workholding.json')
 
 const stlBytes = new Map<string, ArrayBuffer>()
 const stepBytes = new Map<string, ArrayBuffer>()
@@ -76,7 +77,7 @@ vi.mock('../../cam3d/input/stepTessellatorWorker', async () => {
   const wasmPath = nodePath.resolve(__dirname, '../../lib/cam/geometry/occt/model/vendor/occt-model.wasm')
   let tessellator: import('../../cam3d/input/types').StepTessellator | null = null
   const workerStepTessellator: import('../../cam3d/input/types').StepTessellator = async (bytes, params) => {
-    tessellator ??= makeOcctCoreTessellator(await loadOcctModel({ wasmBinary: readFileSync(wasmPath) }))
+    tessellator ??= makeOcctCoreTessellator(await loadOcctModel({ wasmBinary: readFileSync(fixturePath(wasmPath)) }))
     return tessellator(bytes, params)
   }
   return typedMock<typeof import('../../cam3d/input/stepTessellatorWorker')>({ workerStepTessellator })
@@ -141,13 +142,13 @@ async function roughKnob(withVise: boolean) {
   // controls without it, then import the original two-jaw fixture only for
   // withVise. Otherwise the nominal no-vise control already has a vise and
   // the import adds a second one, invalidating this comparison.
-  const input = JSON.parse(fs.readFileSync(KNOB, 'utf8'))
+  const input = JSON.parse(fs.readFileSync(fixturePath(KNOB), 'utf8'))
   input.geometry = input.geometry.filter((g: { workholding?: boolean }) => g.workholding !== true)
   delete input.workholding
   await useCamStore.getState().loadProjectFromFile(JSON.stringify(input))
   const setup = useCamStore.getState().project.setups[0]
   if (withVise) {
-    const imported = await useCamStore.getState().importWorkholdingFile(fs.readFileSync(VISE, 'utf8'), setup.id)
+    const imported = await useCamStore.getState().importWorkholdingFile(fs.readFileSync(fixturePath(VISE), 'utf8'), setup.id)
     expect(imported?.instanceId).toBeTruthy()
   }
   const op = useCamStore.getState().project.setups[0].operations[0]
@@ -198,7 +199,7 @@ describe('WO-2489 knob Adaptive Rough with the example vise', () => {
           seconds: Math.round((performance.now() - t0) / 1000),
         }
       }
-      fs.writeFileSync(path.join(ROOT, `src/tests/evidence/WO-2489/generate-${label}${only ? `-${only}` : ''}.json`), JSON.stringify(summary, null, 2) + '\n')
+      fs.writeFileSync(path.join(ROOT, `.test-scratch/src/tests/evidence/WO-2489/generate-${label}${only ? `-${only}` : ''}.json`), JSON.stringify(summary, null, 2) + '\n')
       if (only === 'novise') return
       const vise = summary.withVise as { status: string; minZ: number; engagement: { peakFraction: number } }
       expect(vise.status).toBe('ready')

@@ -1,3 +1,5 @@
+import { machineHasNoHomeSwitches } from '../../types'
+import { machineAxisFeedLimits } from '../../types'
 import { catalogChildren } from './probing/catalogText'
 import { jsxTextValue } from '../../i18n/locales/en/probing-screens'
 import { textFor, useText } from '../../i18n'
@@ -22,12 +24,12 @@ import { controlMachine, useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 import { ProbeLamp, useProbeSignals } from './ProbeLamp'
 import { useMachineToolTable } from '../../store/machineToolTableStore'
-import { resolveProbeConfig } from '../../lib/machine/toolTable'
+import { machineProbeOverride, resolveProbeConfig } from '../../lib/machine/toolTable'
 import {
   deriveEnvelopeStatus,
   safeMachinePosition,
 } from '../../lib/machine/machineEnvelope'
-import { resolveMachineMotion } from '../../lib/machine/resolvedMachineMotion'
+import { machinePositionEnvelope, resolveMachineMotion } from '../../lib/machine/resolvedMachineMotion'
 import { toolSetterDefaultsForMachine, toolSetterPlanContext } from '../../lib/machine/machineSession'
 import { machineSafeZValue } from '../../lib/machine/machineActions'
 import { bossCrossOverDefaultZ } from '../../lib/machine/probeRoutineFactory'
@@ -43,7 +45,10 @@ export function ProbeRoutinesTab() {
   const probeSignals = useProbeSignals()
   const machine = useCamStore(controlMachine)
   const machineId = machine?.id ?? 'default'
-  const probeOverride = useMachineToolTable((s) => s.byMachine[machineId]?.probe)
+  // rc1 (S13): every probing route reads the ONE record (Definition > Probing, the Tools tab's
+  // overrides, the active pad) off the Control machine, connected or not - never the tool-table
+  // cache, which can hold a value the record no longer states.
+  const probeOverride = useMemo(() => machineProbeOverride(machine), [machine])
   const probeCfg = useMemo(
     () => resolveProbeConfig(machine?.probing, probeOverride),
     [machine?.probing, probeOverride],
@@ -91,9 +96,10 @@ export function ProbeRoutinesTab() {
         settingsKnown: Object.keys(settings).length > 0
           || Boolean(motionEnvelope.x && motionEnvelope.y && motionEnvelope.z),
         homed,
-        noHomingSwitches: machine?.noHomingSwitches,
+        noHomingSwitches: machineHasNoHomeSwitches(machine),
       }),
-    [connected, settings, homed, machine?.noHomingSwitches, motionEnvelope],
+        // eslint-disable-next-line react-hooks/use-memo, react-hooks/exhaustive-deps -- the home-switch flag is a pure read of machine
+    [connected, settings, homed, machineHasNoHomeSwitches(machine), motionEnvelope],
   )
   const safeMpos = safeMachinePosition(envelopeStatus, mpos)
 
@@ -104,10 +110,10 @@ export function ProbeRoutinesTab() {
   const toolSetter = useMemo(
     () => ({
       defaults: toolSetterDefaultsForMachine(machine, probeCfg),
-      context: { ...toolSetterPlanContext(probeCfg), envelope: motionEnvelope },
+      context: { ...toolSetterPlanContext(probeCfg), envelope: machinePositionEnvelope(resolveMachineMotion({ machine, connectionKind, settings, datumKnown: homed })) },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [machine, probeCfg, toolTable, activeTool, mpos?.z, motionEnvelope],
+    [machine, probeCfg, toolTable, activeTool, mpos?.z, motionEnvelope, connectionKind, settings, homed],
   )
 
   // WO-2052: the Boss centre crosses over at the height the Probing panel's
@@ -163,7 +169,7 @@ export function ProbeRoutinesTab() {
           envelope={motionEnvelope}
           probe={probeCfg}
           tipRadiusMm={tipRadiusMm}
-          axisLimits={machine?.axisLimits ?? null}
+          axisLimits={machineAxisFeedLimits(machine)}
           activeWcs={activeWcs}
           units={units}
           headerExtra={tipRadiusField}

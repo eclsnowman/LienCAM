@@ -1,3 +1,5 @@
+import { revealSetupDetails, setupControl } from '../support/newUiSetup'
+import { viewportSceneStub } from '../support/viewportSceneStub'
 // @vitest-environment jsdom
 import React from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -38,8 +40,8 @@ Object.defineProperty(globalThis, 'localStorage', {
   } satisfies Storage,
 })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
-const { ConfirmModal } = await import('../../components/modals/ConfirmModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
+const { ConfirmModal } = await import('../../ui2/confirm/ConfirmModal')
 const { useCamStore } = await import('../../store')
 
 // -- fixtures -----------------------------------------------------------------
@@ -125,12 +127,12 @@ function installProject(
 
 /** The dialog reads stock bounds from the rendered viewport. */
 function installViewport(stocks: PhysicalStock[]): void {
-  ;(window as unknown as Record<string, unknown>).__cncViewport = {
+  ;(window as unknown as Record<string, unknown>).__cncViewport = viewportSceneStub({
     getStockBounds: (stockId?: string) => {
       const stock = stocks.find((candidate) => candidate.id === stockId) ?? stocks[0]
       return stock ? { min: { ...stock.bounds.min }, max: { ...stock.bounds.max } } : null
     },
-  }
+  })
 }
 
 afterEach(() => {
@@ -154,10 +156,11 @@ describe('WO-3108 production second-side creation', () => {
     const before = JSON.parse(JSON.stringify(useCamStore.getState().project))
     render(React.createElement(SetupModal))
     act(() => useCamStore.getState().openModal('new-setup'))
-    fireEvent.change(screen.getByTestId('setup-second-side-of'), { target: { value: parent.id } })
-    fireEvent.change(screen.getByTestId('setup-second-side-axis'), { target: { value: axis } })
-    expect((screen.getByTestId('stock-work-offset-select') as HTMLSelectElement).value).toBe('55')
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    revealSetupDetails()
+    fireEvent.change(setupControl('setup-second-side-of'), { target: { value: parent.id } })
+    fireEvent.change(setupControl('setup-second-side-axis'), { target: { value: axis } })
+    expect((setupControl('stock-work-offset-select') as HTMLSelectElement).value).toBe('55')
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     const created = useCamStore.getState().project.setups[1]
     const expected = axis === 'x' ? { x: 30, y: 10, z: 32 } : { x: 130, y: -40, z: 32 }
     expect(created.wcs.origin).toEqual(expected)
@@ -180,8 +183,8 @@ describe('WO-3108 production second-side creation', () => {
     installViewport([stock])
     expect(useCamStore.getState().project.setups[1].wcs).toEqual(created.wcs)
     act(() => useCamStore.getState().openEditSetup(created.id))
-    fireEvent.change(screen.getByTestId('stock-work-offset-select'), { target: { value: '58' } })
-    fireEvent.click(screen.getByRole('button', { name: /Save Setup/ }))
+    fireEvent.change(setupControl('stock-work-offset-select'), { target: { value: '58' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     const edited = useCamStore.getState().project.setups[1]
     expect(edited.wcs.fixtureOffset).toBe(58)
     expect(edited.wcs.origin).toEqual(expected)
@@ -207,9 +210,10 @@ describe('WO-3108 production second-side creation', () => {
     const before = structuredClone(useCamStore.getState().project)
     render(React.createElement(SetupModal))
     act(() => useCamStore.getState().openModal('new-setup'))
-    fireEvent.change(screen.getByTestId('setup-second-side-of'), { target: { value: parent.id } })
-    fireEvent.change(screen.getByTestId('setup-second-side-axis'), { target: { value: axis } })
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    revealSetupDetails()
+    fireEvent.change(setupControl('setup-second-side-of'), { target: { value: parent.id } })
+    fireEvent.change(setupControl('setup-second-side-axis'), { target: { value: axis } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     const child = useCamStore.getState().project.setups[1]
     const top = Math.max(...vertices.map(v => v.z))
     expect(child.wcs.origin).toEqual({ x: axis === 'y' ? 130 : 30, y: axis === 'x' ? -40 : -60, z: top })
@@ -270,19 +274,20 @@ describe('WO-3108 production second-side creation', () => {
     installViewport([stock])
     render(<><SetupModal /><ConfirmModal /></>)
     act(() => useCamStore.getState().openModal('new-setup'))
-    fireEvent.change(screen.getByTestId('setup-second-side-of'), { target: { value: parent.id } })
-    fireEvent.change(screen.getByTestId('setup-second-side-axis'), { target: { value: axis } })
+    revealSetupDetails()
+    fireEvent.change(setupControl('setup-second-side-of'), { target: { value: parent.id } })
+    fireEvent.change(setupControl('setup-second-side-axis'), { target: { value: axis } })
     const before = structuredClone(useCamStore.getState().project)
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     expect(screen.getByRole('alertdialog', { name: 'Reuse G54?' })).toBeTruthy()
     expect(useCamStore.getState().project).toEqual(before)
     // Duplicate activation must neither replace the pending consent nor write.
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     await act(async () => fireEvent.keyDown(window, { key: 'Escape' }))
     expect(useCamStore.getState().project).toEqual(before)
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(screen.getByTestId('setup-second-side-of')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    expect(setupControl('setup-second-side-of')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     await act(async () => fireEvent.click(screen.getByTestId('confirm-dialog-confirm')))
     const project = useCamStore.getState().project
     expect(project.setups).toHaveLength(7)
@@ -302,16 +307,19 @@ describe('WO-3108 production second-side creation', () => {
     Object.assign(sibling.wcs, { fixtureOffsetOwner: 'setup' })
     const manual = firstSide('manual', 'block', 56)
     manual.wcs.originBinding = { kind: 'manual' }
+    // P7-25 retains manual stock; this fixture explicitly owns its G56 offset.
+    Object.assign(manual.wcs, { fixtureOffsetOwner: 'setup' })
     installProject([stock], [parent, sibling, manual], false)
     installViewport([stock])
     render(<><SetupModal /><ConfirmModal /></>)
     act(() => useCamStore.getState().openModal('new-setup'))
-    fireEvent.change(screen.getByTestId('setup-second-side-of'), { target: { value: parent.id } })
-    expect((screen.getByTestId('stock-work-offset-select') as HTMLSelectElement).value).toBe('57')
+    revealSetupDetails()
+    fireEvent.change(setupControl('setup-second-side-of'), { target: { value: parent.id } })
+    expect((setupControl('stock-work-offset-select') as HTMLSelectElement).value).toBe('57')
     const late = firstSide('late', 'another', 57)
     act(() => useCamStore.setState(s => ({ project: { ...s.project, setups: [...s.project.setups, late] } })))
-    expect((screen.getByTestId('stock-work-offset-select') as HTMLSelectElement).value).toBe('58')
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    expect((setupControl('stock-work-offset-select') as HTMLSelectElement).value).toBe('58')
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(useCamStore.getState().project.setups.at(-1)?.wcs.fixtureOffset).toBe(58)
   })
@@ -331,8 +339,9 @@ describe('WO-3108 production second-side creation', () => {
     installViewport([stock])
     render(<><SetupModal /><ConfirmModal /></>)
     act(() => useCamStore.getState().openModal('new-setup'))
-    fireEvent.change(screen.getByTestId('setup-second-side-of'), { target: { value: parent.id } })
-    fireEvent.keyDown(screen.getByTestId('setup-modal-panel'), { key: 'Enter' })
+    revealSetupDetails()
+    fireEvent.change(setupControl('setup-second-side-of'), { target: { value: parent.id } })
+    fireEvent.keyDown(screen.getByTestId('setup-form-card'), { key: 'Enter' })
     await waitFor(() => expect(screen.getByRole('alertdialog', { name: 'Reuse G54?' })).toBeTruthy())
     act(() => useCamStore.setState(s => ({ project: { ...s.project,
       setups: s.project.setups.filter(setup => setup.id !== 's55') } })))

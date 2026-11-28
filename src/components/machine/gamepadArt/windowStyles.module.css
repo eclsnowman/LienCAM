@@ -1,0 +1,379 @@
+/* WO-3439: preserve the former inline presentation over the global control rules.
+ * Repeated local selectors keep this independent of global stylesheet load order. */
+.teaching.teaching {
+  color: var(--warning);
+}
+
+.hint.hint {
+  margin: 0;
+}
+
+.rawInput.rawInput {
+  margin: 0 0 0 6px;
+  display: inline;
+  white-space: nowrap;
+}
+
+.mappedInput.mappedInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compactButton.compactButton {
+  padding: 0.1em 0.7em;
+}
+
+.mappingColumn.mappingColumn {
+  display: contents;
+}
+
+.row.row {
+  gap: 8px;
+}
+
+/* The owner 11-20 ("a huge scroll ... essentially unusable"): the Set up gamepad
+ * window fills the work area; the drawing and every teach row share one screen. */
+.setupWindow.setupWindow {
+  width: calc(100vw - 16px);
+  height: calc(100vh - 16px);
+  max-width: none;
+  max-height: none;
+}
+
+.setupBody.setupBody {
+  display: grid;
+  /* P2-3 (owner 11-21, round 2): bigger fonts and a bigger teach list. The
+   * window's type follows its height, anchored on the Control body size:
+   * 14 px floor, 1.8% of the height, 3x ceiling (17.6 px at 1680x979,
+   * 18.9 px at 1680x1050, 38.9 px at 4K DPR 1). The teach column is sized in that
+   * type (em); the drawing takes what is left. */
+  font-size: clamp(var(--fc-body, 14px), 1.8vh, calc(var(--fc-body, 14px) * 3));
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp5, 12px);
+  padding: var(--sp3, 6px) var(--sp5, 12px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.padSide.padSide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.drawingBox.drawingBox {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+
+/* Fallback only: below the sizes the layout is drawn for, the rows scroll,
+ * never the window. */
+.teachSide.teachSide {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 31em;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.teachSection.teachSection {
+  margin: 0.4em 0 0.1em;
+  font-size: 0.8em;
+}
+
+.teachSection.teachSection:first-child {
+  margin-top: 0;
+}
+
+.teachRow.teachRow {
+  display: grid;
+  grid-template-columns: 2.4em minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.4em;
+  min-height: 2em;
+  padding: 0 var(--sp2, 4px);
+  border-radius: 4px;
+}
+
+/* Operator 11-21: one line per row, no wrap. With the Deadman name short, 8em holds the
+ * longest English name ("Jog speed down") and leaves "Right trigger (RT) button 7" room. */
+.teachRowWide.teachRowWide {
+  grid-template-columns: 8em minmax(0, 1fr) auto auto;
+}
+
+/* Every word in a teach row is the list's size: the shared form classes
+ * (label, hint, ghost button) carry their own smaller sizes. */
+.teachRow.teachRow > *,
+.speedRow.speedRow > *,
+.row.row > *,
+.liveRow.liveRow > *,
+.deadZoneRow.deadZoneRow > *,
+.teachRow.teachRow :global(.mform-hint) {
+  font-size: inherit;
+}
+
+.teachRow.teachRow :global(.mform-hint) {
+  font-size: 0.8em;
+}
+
+.teachLabel.teachLabel {
+  min-width: 0;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.speedRow.speedRow {
+  gap: 0.5em;
+  padding: 0 var(--sp2, 4px);
+  min-height: 2em;
+}
+
+.padName.padName {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layoutPick.layoutPick {
+  flex: none;
+  min-width: 11rem;
+}
+
+.clash.clash {
+  margin: 0;
+  color: var(--warning);
+}
+
+.spacer.spacer {
+  flex: 1 1 auto;
+}
+
+.layoutLabel.layoutLabel {
+  min-width: 0;
+}
+
+.wakeBanner.wakeBanner {
+  border: 1px solid var(--border-accent);
+  background: var(--surface-banner);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin: 0 0 10px;
+  color: var(--text-primary);
+}
+
+.liveRow.liveRow {
+  gap: 8px;
+  min-height: 24px;
+}
+
+.deadZoneRow.deadZoneRow {
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.settingsRow.settingsRow {
+  gap: 8px;
+  align-items: center;
+}
+
+.setupIcon.setupIcon {
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+
+.notesList.notesList {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+
+.notesHeading.notesHeading {
+  font-weight: 600;
+  margin-top: 6px;
+}
+
+.progressTrack.progressTrack {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin: 8px 0;
+}
+
+.updateHeader.updateHeader {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 14px 20px;
+}
+
+.updateTitle.updateTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  flex: 1;
+}
+
+.updateClose.updateClose {
+  padding: 0 6px;
+  height: 24px;
+  align-self: center;
+}
+
+.notesTitle.notesTitle {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.updateError.updateError {
+  color: var(--text-danger);
+  margin-top: 6px;
+}
+
+.pattern.pattern {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fill.fill {
+  flex: 1;
+}
+
+.presets.presets {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+/* P2-12 (the owner 11-21: "the text could use some improved contrast", read on a low-contrast shop
+ * monitor): the window's labels and section headings in the main text colour, its hints and raw
+ * inputs one step brighter than the muted grey. A disabled button stays dim, so it still reads as off. */
+.setupWindow.setupWindow :global(.mform-label),
+.setupWindow.setupWindow :global(.mform-section-header) {
+  color: var(--text-primary);
+}
+
+.setupWindow.setupWindow :global(.mform-hint),
+.setupWindow.setupWindow :global(.modal-btn-ghost:not(:disabled)),
+.rawInput.rawInput,
+.hint.hint {
+  color: var(--text-secondary);
+}
+
+.setupWindow.setupWindow :global(.mform-section-header) {
+  border-bottom-color: var(--border-strong);
+}
+
+.fullWidth.fullWidth {
+  width: 100%;
+}
+
+.vectorField.vectorField {
+  flex: 1;
+  min-width: 0;
+}
+
+.members.members {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+/* P2-13: the action buttons sit under the drawing (the teach column is full at 1680x979):
+ * two to a row, each the taught button, Teach and Clear, then what it runs (owner ruling 11-22), in the window's type. */
+.actionsBox.actionsBox {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.actionGrid.actionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 0.8em;
+}
+
+.actionCell.actionCell {
+  display: grid;
+  grid-template-columns: 3.6em 6.5em auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4em;
+  min-height: 2em;
+  padding: 0 var(--sp2, 4px);
+  border-radius: 4px;
+}
+
+.actionCell.actionCell > * {
+  font-size: inherit;
+}
+
+.actionSlotName.actionSlotName {
+  width: auto;
+  min-width: 0;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.actionButtonName.actionButtonName {
+  min-width: 0;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.actionButtonName.actionButtonName :global(.mform-hint) {
+  font-size: 0.85em;
+  font-weight: 400;
+}
+
+.actionPick.actionPick {
+  min-width: 0;
+}
+
+/* The list, closed and open, in the window's type rather than the app's smaller control size. */
+.actionPick.actionPick :global(.themed-listbox-trigger),
+.actionPick.actionPick :global(.themed-listbox-value),
+.actionPick.actionPick :global(.themed-listbox-popup),
+.actionPick.actionPick :global(.themed-listbox-option),
+.actionPick.actionPick :global(.themed-listbox-option-label) {
+  font-size: inherit;
+}
+
+/* Operator 11-21: "the gamepad iconography in the middle and the text could use some
+ * improved contrast" (a low-contrast shop monitor). Inside this window the muted text
+ * reads as secondary, and the drawing's outlines one step brighter. */
+.setupWindow.setupWindow {
+  --text-muted: var(--text-secondary);
+}
+
+.drawingBox.drawingBox {
+  --border-subtle: var(--border-strong);
+  --border-strong: var(--text-secondary);
+  --text-secondary: var(--text-primary);
+}
+
+/* Operator 11-21: Teach / Clear stay readable while they wait for the pad (disabled), still a
+ * step below an enabled button. */
+.compactButton.compactButton:disabled {
+  opacity: 1;
+  color: var(--text-secondary);
+  border-color: var(--border-strong);
+}

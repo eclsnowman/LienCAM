@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HeightParams, Operation, Setup, Tool } from '../../types'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { openSectionWith } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -21,7 +22,7 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
 const { useCamStore } = await import('../../store')
 const {
@@ -149,11 +150,11 @@ afterEach(cleanup)
 describe('WO-2045: Adaptive Floor finish pass in Properties', () => {
   it('edits the same stored field from both screens and invalidates the toolpath', async () => {
     render(<><PropertiesPanel /><NewOperationModal /></>)
+    openSectionWith('opschema-params.floorFinish')
 
-    const propertyRow = screen.getByTestId('props-adaptive-floor-finish')
+    const propertyRow = screen.getByTestId('opschema-params.floorFinish')
     const propertyCheckbox = within(propertyRow).getByRole('checkbox') as HTMLInputElement
-    expect(propertyRow.textContent).toContain('Floor finish pass')
-    expect(propertyRow.textContent).toContain('Off')
+    expect(propertyRow.textContent).toBe('Floor finish')
     expect(propertyCheckbox.checked).toBe(false)
 
     fireEvent.click(propertyCheckbox)
@@ -165,7 +166,7 @@ describe('WO-2045: Adaptive Floor finish pass in Properties', () => {
     expect(operationNow().computeTimeMs).toBeUndefined()
     expect(operationNow().estimatedCutTimeMs).toBeUndefined()
     expect(operationNow().generationFingerprint).toBeUndefined()
-    expect(propertyRow.textContent).toContain('On')
+    expect(propertyCheckbox.checked).toBe(true)
 
     act(() => useCamStore.getState().openEditOperation(SETUP_ID, OP_ID))
     const modal = screen.getByTestId('op-modal-panel')
@@ -184,7 +185,7 @@ describe('WO-2045: Adaptive Floor finish pass in Properties', () => {
       expect(screen.queryByTestId('op-modal-panel')).toBeNull()
       expect(storedFloorFinish()).toBe(false)
       expect(propertyCheckbox.checked).toBe(false)
-      expect(propertyRow.textContent).toContain('Off')
+      expect(propertyCheckbox.checked).toBe(false)
     })
   })
 })

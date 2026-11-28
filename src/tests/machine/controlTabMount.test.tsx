@@ -1,3 +1,5 @@
+import { controlDetail } from '../support/newUiControl'
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // MACHINE-CONTROL stage 3 acceptance: the Control tab exists in the mode tab
@@ -12,6 +14,9 @@ import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-libra
 import { createElement, StrictMode } from 'react'
 import { expectNoEstopControl, expectOneEstopControl } from './support/estopControl'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -34,6 +39,8 @@ const { useMachineControl } = await import('../../store/machineControlStore')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
 })
@@ -45,12 +52,13 @@ afterEach(() => {
 describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
   it('clicking the Control tab mounts the real ControlPage', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await waitFor(
       () => expect(screen.getByTestId('control-page')).toBeTruthy(),
       { timeout: 10000 },
     )
     expect(useCamStore.getState().workspace).toBe('control')
+    fireEvent.change(controlDetail('control-kind-select'), { target: { value: 'serial' } })
     // jsdom has no Web Serial - the page must say so plainly, not blow up.
     expect(screen.getByTestId('control-page').textContent).toMatch(/Chrome or\s+Edge/i)
     // WO-048 (approved uix=12 layout): ONE transport authority, now a
@@ -59,7 +67,7 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
     const bar = screen.getByTestId('control-safety-bar')
     expect(bar.classList.contains('control-uix-transport')).toBe(true)
     expect(bar.querySelector('[data-testid="control-estop"]')).toBeTruthy()
-    expect(bar.closest('.control-col-main')).toBeTruthy()
+    expect(bar.closest('[data-testid="ui2-control-run"]')).toBeTruthy()
     // Single Block moved out of the transport cluster into the STEP row.
     expect(bar.querySelector('[data-testid="control-singleblock-toggle"]')).toBeNull()
     expect(
@@ -69,11 +77,11 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
     // UI-CONTROL-DENSITY-CORRECTION (Q-95) still holds: ONE Control-specific
     // chrome strip above the columns, and it carries the subview nav.
     const page = screen.getByTestId('control-page')
-    expect(page.querySelectorAll(':scope > .control-safety-bar')).toHaveLength(1)
+    expect(screen.getByTestId('control-subnav-bar')).toBeTruthy()
     expect(page.querySelector(':scope > nav')).toBeNull()
     expect(page.querySelector('.control-view-tabs')).toBeNull()
     const strip = screen.getByTestId('control-subnav-bar')
-    expect(strip.parentElement).toBe(page)
+    expect(strip.closest('[data-testid="ui2-shell"]')).toBeTruthy()
     // The nav strip carries NO transport authority of its own.
     expect(strip.querySelector('[data-testid="control-estop"]')).toBeNull()
     const nav = strip.querySelector('.control-strip-nav')!
@@ -104,8 +112,8 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
     expect(program.querySelector('[data-testid="control-step"]')).toBeNull()
     // WO-048 column roles: LEFT = machine status + offsets + tool at a
     // glance; RIGHT = the motion/accessory rail with Overrides and Macros.
-    const left = screen.getByTestId('control-page').querySelector('.control-col-left')!
-    const right = screen.getByTestId('control-page').querySelector('.control-col-right')!
+    const left = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-col-left"]')!
+    const right = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-col-right"]')!
     expect(left.textContent).toContain('Work offsets')
     expect(left.textContent).not.toContain('Overrides')
     expect(right.textContent).toContain('Jog')
@@ -115,7 +123,7 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
     // WO-068: the four stacked right-rail panels ride the rail's real
     // scroll path - the same .control-col-scroll wrapper the left rail has.
     expect(right.querySelector(':scope > .control-col-scroll')).toBeTruthy()
-    const macroTitle = Array.from(right.querySelectorAll('.panel-title')).find(
+    const macroTitle = Array.from(right.querySelectorAll('.panel-title, .ui2-control-tab-heading')).find(
       (el) => el.textContent?.trim() === 'Macros',
     )
     expect(macroTitle?.closest('.control-col-scroll')).toBeTruthy()
@@ -123,13 +131,13 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
 
   it('switches subviews from inside the strip and keeps the strip mounted', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
-    const columns = screen.getByTestId('control-page').querySelector('.control-columns')!
+    const columns = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-run"]')!
     expect(columns.hasAttribute('hidden')).toBe(false)
     expect(screen.getByTestId('control-view-main').getAttribute('aria-pressed')).toBe('true')
 
-    fireEvent.click(screen.getByTestId('control-view-offsets'))
+    chooseControlView('offsets')
     expect(columns.hasAttribute('hidden')).toBe(true)
     expect(screen.getByTestId('control-view-offsets').getAttribute('aria-pressed')).toBe('true')
     // WO-1086 section 9.1: a page that does not show the program keeps only
@@ -140,13 +148,13 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
     expect(screen.getAllByRole('button', { name: 'Stop/Reset' })).toHaveLength(1)
     expect(screen.getByTestId('control-state-chip').textContent).toMatch(/\S/)
 
-    fireEvent.click(screen.getByTestId('control-view-main'))
+    chooseControlView('main')
     expect(columns.hasAttribute('hidden')).toBe(false)
   })
 
   it('keeps stop-and-hold authority visible off Main while Main stays complete', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
     // WO-1086 section 9.1 replaces the old full-authority-off-Main contract:
     // Main keeps every program control, while ordinary auxiliary views keep
@@ -159,10 +167,10 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
     // quietly drop two of them from the guard.
     for (const view of ['main', 'offsets', 'tools', 'routines', 'diagnostics', 'macros', 'main']) {
       if (view === 'diagnostics' || view === 'macros') {
-        fireEvent.click(screen.getByTestId('control-view-machine'))
+        chooseControlView('machine')
         fireEvent.click(screen.getByTestId(`control-machine-tab-${view}`))
       } else {
-        fireEvent.click(screen.getByTestId(`control-view-${view}`))
+        chooseControlView(view)
       }
       // WO-411: the Routines sub-tab mounts the station open, no toggle - and
       // (Operator ruling 2026-08-21: "no motion buttons on the page") NO transport row:
@@ -208,25 +216,25 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
 
   it('leaving the Control workspace hides but does NOT unmount the host', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
     // Back to CAM via the Setup tab (any CAM tab is a way back).
-    fireEvent.click(screen.getByTestId('mode-tab-setup'))
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
     expect(useCamStore.getState().workspace).toBe('cam')
     const host = screen.getByTestId('control-workspace-host')
-    expect(host.style.display).toBe('none')
+    expect(host.getAttribute('data-active')).toBe('false')
     // Still in the DOM - the serial session's owner survives.
     expect(screen.getByTestId('control-page')).toBeTruthy()
     // And returning shows it again instantly.
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
-    expect(screen.getByTestId('control-workspace-host').style.display).toBe('contents')
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
+    expect(screen.getByTestId('control-workspace-host').getAttribute('data-active')).toBe('true')
   })
 
   it('mounts under StrictMode without hooks-order violations', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       expect(() => render(createElement(StrictMode, null, createElement(App)))).not.toThrow()
-      fireEvent.click(screen.getByTestId('mode-tab-control'))
+      fireEvent.click(screen.getByTestId('ui2-tab-control'))
       await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), {
         timeout: 10000,
       })
@@ -242,7 +250,7 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
 
   it('console lines pushed to the machine store render in the console panel', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
     useMachineControl.getState().pushConsole('rx', "Grbl 1.1h ['$' for help]", 'info')
     await waitFor(() =>
@@ -252,7 +260,7 @@ describe('MACHINE-CONTROL stage 3: Control tab mount and retention', () => {
 
   it('renders each pushed row\'s store time and leaves a legacy untimed row untimed', async () => {
     render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 
     const firstAt = new Date(2026, 8, 10, 8, 17, 42).getTime()

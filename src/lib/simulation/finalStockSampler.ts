@@ -13,10 +13,43 @@ import type { ComparisonSurface } from './deviationComparison'
 /** One enabled operation's stored moves and the cutter that cuts them (world mm, Z up). */
 export interface SampledOperation {
   readonly moves: readonly ToolpathMove[]
-  readonly cutter: { readonly kind: 'flat' | 'ball'; readonly diameter: number }
+  readonly cutter: SampledCutter
   /** How far the cutter's flat sits above the moves' tip Z (drill points). */
   readonly liftMm: number
 }
+/** LATER-14: a bull nose is sampled with its own corner radius, not as a ball of
+ * its full diameter (which left up to 2 mm of false excess beside a 6 mm r1 pass). */
+export type SampledCutter =
+  | { readonly kind: 'flat' | 'ball'; readonly diameter: number }
+  | { readonly kind: 'bull'; readonly diameter: number; readonly cornerRadiusMm: number }
+  /** V-bit, chamfer mill, countersink, tapered end mill: a tip flat of tipDiameter
+   * (0 = sharp point) widening in a straight line to the full diameter coneHeight above the tip. */
+  | { readonly kind: 'cone'; readonly diameter: number; readonly tipDiameter: number; readonly coneHeight: number }
+
+/** Height of the cutter's bottom above its tip at radial distance e (e <= radius). */
+function bottomLift(cutter: SampledCutter): ((e2: number) => number) | null {
+  const r = cutter.diameter / 2
+  if (cutter.kind === 'flat') return null
+  if (cutter.kind === 'cone') {
+    // Straight sides: lift = slope * (e - tip radius) past the tip flat; convex
+    // and non-decreasing in e, like the ball and bull.
+    const tip = Math.min(r, Math.max(0, cutter.tipDiameter / 2))
+    if (!(r - tip > 0) || !(cutter.coneHeight > 0)) return null
+    const slope = cutter.coneHeight / (r - tip)
+    return e2 => Math.max(0, Math.sqrt(e2) - tip) * slope
+  }
+  const c = cutter.kind === 'bull' ? Math.min(r, Math.max(0, cutter.cornerRadiusMm)) : r
+  if (!(c > 0)) return null
+  if (c >= r) return e2 => r - Math.sqrt(Math.max(0, r * r - e2))
+  const flat = r - c
+  return e2 => {
+    const e = Math.sqrt(e2)
+    if (e <= flat) return 0
+    const d = e - flat
+    return c - Math.sqrt(Math.max(0, c * c - d * d))
+  }
+}
+
 export interface StockBlock { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
 export interface FinalStockSampleOptions {
   readonly frame: FrameRef<'world'>
@@ -60,7 +93,7 @@ export async function sampleFinalStock(operations: readonly SampledOperation[], 
   let done = 0
 
   const carve = (a: Vec3, b: Vec3, op: SampledOperation) => {
-    const r = op.cutter.diameter / 2, ball = op.cutter.kind === 'ball'
+    const r = op.cutter.diameter / 2, lift = bottomLift(op.cutter)
     const i0 = Math.max(0, Math.ceil((Math.min(a.x, b.x) - r - bounds.minX) / cell - 0.5))
     const i1 = Math.min(nx - 1, Math.floor((Math.max(a.x, b.x) + r - bounds.minX) / cell - 0.5) + 1)
     const j0 = Math.max(0, Math.ceil((Math.min(a.y, b.y) - r - bounds.minY) / cell - 0.5))
@@ -80,15 +113,16 @@ export async function sampleFinalStock(operations: readonly SampledOperation[], 
         if (t0 > t1) continue
       } else if (ww > r2) continue
       let z: number
-      if (!ball) {
+      if (!lift) {
         z = Math.min(a.z + t0 * dz, a.z + t1 * dz)
       } else {
-        // Ball bottom over the point: tip z + r - sqrt(r^2 - d^2). Tip z is
-        // linear and the lift term convex in t, so the minimum is found by
-        // ternary search on the covering interval.
+        // Ball or bull bottom over the point: tip z + lift(d). Tip z is linear,
+        // d is convex in t and lift is convex and non-decreasing in d, so the
+        // sum is convex in t and its minimum is found by ternary search on the
+        // covering interval.
         const f = (t: number) => {
           const ex = wx - t * dx, ey = wy - t * dy
-          return a.z + t * dz + r - Math.sqrt(Math.max(0, r2 - ex * ex - ey * ey))
+          return a.z + t * dz + lift(Math.min(r2, ex * ex + ey * ey))
         }
         if (Math.abs(dz) < 1e-12 && l2 > 1e-18) {
           z = f(Math.min(t1, Math.max(t0, (wx * dx + wy * dy) / l2)))

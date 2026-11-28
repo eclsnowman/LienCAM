@@ -2,14 +2,33 @@
 // held (solid, sunk) only while pressed, latched carries a lamp, choice is a selected segment,
 // transport keeps its status colours. A button whose command cannot run now shows the reason
 // (LIENCAM.md rule 11) and does nothing; it stays focusable so the reason is reachable.
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
 import { assertButtonKind } from './buttonKind'
 import { Icon, LockGlyph } from './icon'
 import type { ButtonProps } from '../types'
 import { resolveMessage } from '../../../notices'
+import { useTooltip } from '../surfaces/tooltip'
 import { useText } from '../../../i18n'
 
-export function Button(props: ButtonProps) {
+/** Native controls keep their own keyboard, focus and disabled semantics when
+ * moving onto the kit. Command buttons continue using the kind contract. */
+type NativeButtonProps = ComponentPropsWithRef<'button'> & {
+  native: true
+  emphasis?: ButtonProps['emphasis']
+}
+
+export function Button(props: NativeButtonProps): ReactElement
+export function Button(props: ButtonProps): ReactElement
+export function Button(props: ButtonProps | NativeButtonProps): ReactElement {
+  if ('native' in props) {
+    const { native, emphasis = 'secondary', className, ...attributes } = props
+    return <button type="button" {...attributes} className={`kit-button${className ? ` ${className}` : ''}`}
+      data-kit="Button" data-kind={native ? 'momentary' : undefined} data-form="text" data-emphasis={emphasis} />
+  }
+  return <CommandButton {...props} />
+}
+
+function CommandButton(props: ButtonProps) {
   assertButtonKind(props)
   const p = props
   const t = useText('ui2-actions.wo3280')
@@ -66,12 +85,17 @@ export function Button(props: ButtonProps) {
   const form = p.form ?? 'text'
   const reason = p.availability !== undefined && !p.availability.ready ? resolveMessage(p.availability.reason, p.availability.params) : null
   const lock = p.availability !== undefined && !p.availability.ready && p.availability.lock === true
+  // every button says what it is (round 5): the hint, else the label, also when the label shows; the
+  // reason, when there is one, keeps its own tip
+  const labelTip = useTooltip(reason === null ? p.hint ?? p.label : '')
+  const tp = labelTip.props
   return (
     <span className="kit-buttonwrap" data-form={form}>
       <button
         type="button"
         className="kit-button"
         data-kit="Button"
+        data-autofocus={p.initialFocus ? '' : undefined}
         data-kind={p.kind}
         data-form={form}
         data-emphasis={p.emphasis ?? 'secondary'}
@@ -80,6 +104,7 @@ export function Button(props: ButtonProps) {
         data-held={held}
         data-unavailable={!ready}
         data-testid={p.testId}
+        data-help-key={p.commandId === undefined ? undefined : `command:${p.commandId}`}
         aria-label={form === 'icon' ? p.label : undefined}
         aria-pressed={p.kind === 'latched' || p.kind === 'choice' || (p.kind === 'transport' && p.active !== undefined) ? on : undefined}
         aria-disabled={!ready}
@@ -89,8 +114,12 @@ export function Button(props: ButtonProps) {
         onPointerUp={pressable ? end : undefined}
         onPointerLeave={pressable ? end : undefined}
         onPointerCancel={pressable ? end : undefined}
-        onBlur={pressable ? end : undefined}
-        onKeyDown={pressable ? keyDown : undefined}
+        onMouseEnter={tp.onMouseEnter}
+        onMouseLeave={tp.onMouseLeave}
+        onMouseDown={tp.onMouseDown}
+        onFocus={tp.onFocus}
+        onBlur={e => { if (pressable) end(); tp.onBlur(e) }}
+        onKeyDown={e => { if (pressable) keyDown(e); tp.onKeyDown(e) }}
         onKeyUp={pressable ? keyUp : undefined}
       >
         {p.kind === 'latched' && <span className="kit-lamp" data-lit={p.on} aria-hidden="true" />}
@@ -98,6 +127,7 @@ export function Button(props: ButtonProps) {
         {form !== 'icon' && <span className="kit-button-label">{p.label}</span>}
         {lock && <LockGlyph label={t('locked')} />}
       </button>
+      {labelTip.tip}
       {reason !== null && <span className="kit-tip" id={tipId} role="tooltip">{reason}</span>}
     </span>
   )

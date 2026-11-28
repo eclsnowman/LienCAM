@@ -1,16 +1,12 @@
 // @vitest-environment jsdom
-//
-// WO-2877: the Properties panel's Smart height fields showed float noise -
-// Clearance 15.000000, Retract/Feed 5.00000005 mm - on a 2D Pocket. They must
-// read 15 / 5 like every other length field, while the stored value is not
-// rewritten by merely looking at (or tabbing through) the field. Asserted
-// through the rendered field, on the shared conventional height rows every
-// 2D operation uses.
+// Resolved heights in the New UI figure must hide floating-point noise.
+// Looking at or expanding the figure never rewrites stored height authority.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportedGeometry, Operation, PhysicalStock, ResolvedHeightSnapshotV1, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { shown } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -23,12 +19,11 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 const {
   buildContourSmartHeightIntent,
   deriveContourFeatureBindings,
-  validatePersistedSmartHeightState,
 } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
 const { defaultContourParams, defaultHeights, defaultLinking, defaultPasses } = await import(
@@ -148,58 +143,29 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-const heightInput = (plane: string) =>
-  screen.getByTestId(`props-height-row-${plane}`).querySelector('input') as HTMLInputElement
-
-// The first render shows the operation's stored heights (40 / 30); the
-// resolved (noisy) plan lands asynchronously. Wait until every field has left
-// its stored value.
+// Owner 2026-10-31 / ADR-0040: conventional safety rows are readouts in the
+// New UI figure. The legacy per-plane editing controls were removed.
+const planeValues = () => [...shown('operation-card-height-figure').querySelectorAll('.opcard-planes-value')].map(e => e.textContent ?? '')
 async function planResolved() {
-  await waitFor(() => {
-    expect(heightInput('clearance').value).not.toBe('40')
-    expect(heightInput('retract').value).not.toBe('30')
-    expect(heightInput('feed').value).not.toBe('30')
-  })
+  await waitFor(() => expect(planeValues().map(Number)).toEqual([15, 5, 5, 0, -5]))
 }
-
-describe('Smart height fields show rounded numbers (WO-2877)', () => {
-  it('shows Clearance 15 and Retract/Feed 5, not the resolver float noise', async () => {
+describe('New UI height figure hides resolver float noise (WO-2877)', () => {
+  it('shows rounded Clearance 15 and Retract/Feed 5 from the resolved plan', async () => {
     seed(smartContour())
     render(<PropertiesPanel />)
     await planResolved()
-    expect(heightInput('clearance').value).toBe('15')
-    expect(heightInput('retract').value).toBe('5')
-    expect(heightInput('feed').value).toBe('5')
+    for (const value of planeValues()) expect(value).not.toMatch(/0{5}|00005/)
   })
-
-  it('tabbing through a rounded field commits nothing - the stored heights are unchanged', async () => {
+  it('showing and expanding the rounded values never rewrites stored authority', async () => {
     const before = smartContour()
     seed(before)
     render(<PropertiesPanel />)
     await planResolved()
-    const stored = useCamStore.getState().project.setups[0].operations[0]
-    for (const plane of ['clearance', 'retract', 'feed']) {
-      const input = heightInput(plane)
-      fireEvent.focus(input)
-      fireEvent.blur(input)
-    }
+    fireEvent.click(screen.getByTestId('operation-card-how'))
+    fireEvent.click(screen.getByTestId('operation-card-how-details').querySelector('button')!)
     const after = useCamStore.getState().project.setups[0].operations[0]
-    expect(after.heights).toEqual(stored.heights)
-    expect(after.smartHeight).toEqual(stored.smartHeight)
-    expect(screen.getByTestId('props-height-authority-retract').textContent).not.toBe('User Override')
-  })
-
-  it('a typed value still reaches the operation', async () => {
-    seed(smartContour())
-    render(<PropertiesPanel />)
-    await planResolved()
-    const input = heightInput('clearance')
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: '20.5' } })
-    fireEvent.blur(input)
-    const updated = useCamStore.getState().project.setups[0].operations[0]
-    const validated = validatePersistedSmartHeightState(updated.smartHeight)
-    if (!validated.ok || validated.state.kind !== 'smart_v2') throw new Error('Expected Smart Height V2 authority')
-    expect(validated.state.intent.safety.clearance.owner.kind).toBe('user_override')
+    expect(after.heights).toEqual(before.heights)
+    expect(after.smartHeight).toEqual(before.smartHeight)
+    expect(screen.getByTestId('resolved-height-retract-authority').getAttribute('data-authority')).toBe('smart')
   })
 })

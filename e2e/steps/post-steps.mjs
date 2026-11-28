@@ -4,7 +4,7 @@ import { assert, escapeRegex, waitUntil } from '../lib/harness.mjs'
 import { revisitModel } from '../lib/app.mjs'
 import { bringAllReady } from './cam-steps.mjs'
 
-// The preview header reads "<dialect> <separator> <n> lines".
+// The preview header reads "G-code GRBL · 2,037 lines": "<dialect> <separator> <n> lines".
 function linesPattern(dialect) {
   return new RegExp(`${escapeRegex(dialect)}\\s*\\S\\s*([\\d,]+) lines`)
 }
@@ -33,24 +33,32 @@ export async function postToFile(journey, dir, prefix) {
   }
 }
 
+/** The New UI's Post window (Toolpath ribbon > Post). */
+const postWindow = (page) => page.getByTestId('post-window')
+
 async function closePostModal(page) {
-  const modal = page.locator('.modal-backdrop').filter({ has: page.getByTestId('post-gcode-preview') })
+  const modal = postWindow(page)
   if (!(await modal.count())) return
-  await modal.locator('.modal-close-btn').first().click().catch(() => page.keyboard.press('Escape'))
+  await modal.getByRole('button', { name: 'Close', exact: true }).last().click().catch(() => page.keyboard.press('Escape'))
   await modal.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
 }
 
+async function openPostWindow(page) {
+  const modal = postWindow(page)
+  if (await modal.count()) return modal
+  await page.getByTestId('ui2-tab-toolpath').click()
+  await page.getByTestId('ui2-ribbon-post').click()
+  await modal.waitFor({ timeout: 30_000 })
+  return modal
+}
+
+const definitionSelect = (modal) => modal.getByTestId('post-definition-select').locator('select')
+
 async function postOnce(journey, dir, prefix, postId) {
   const page = journey.page
-  await page.getByTestId('mode-tab-postprocess').click()
-  const preview = page.getByTestId('post-gcode-preview')
-  await preview.waitFor({ timeout: 30_000 })
-  if (postId) {
-    await page.getByTestId('post-definition-select').click()
-    await page.getByTestId(`post-definition-select-option-${postId}`).click()
-  }
-  const dialect = (await page.getByTestId('post-definition-select').innerText()).trim()
-  const modal = page.locator('.modal-backdrop').filter({ has: preview })
+  const modal = await openPostWindow(page)
+  if (postId) await definitionSelect(modal).selectOption(postId)
+  const dialect = (await definitionSelect(modal).evaluate((e) => e.selectedOptions[0]?.textContent ?? '')).trim()
   let header = ''
   const opened = Date.now()
   const outcome = await waitUntil(async () => {
@@ -61,14 +69,14 @@ async function postOnce(journey, dir, prefix, postId) {
     if (/\[X\]/.test(header) && Date.now() - opened > 5_000) return 'refused'
     return false
   }, { timeout: 120_000, what: `the ${dialect} preview to show G-code` }).catch(() => 'timeout')
+  const diagnostics = (await modal.getByTestId('post-diagnostics').innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
   if (outcome !== 'posted') {
-    const diagnostics = (header.match(/DIAGNOSTICS([\s\S]*?)(Import Post|$)/) ?? ['', ''])[1].replace(/\s+/g, ' ').trim()
-    throw new Error(`Post Process (${dialect}) produced no G-code: ${diagnostics.slice(0, 600)}`)
+    throw new Error(`Post Process (${dialect}) produced no G-code: ${diagnostics.slice(0, 600) || header.replace(/\s+/g, ' ').slice(0, 600)}`)
   }
   const lines = Number(header.match(linesPattern(dialect))[1].replace(/,/g, ''))
-  const diagnostics = (header.match(/DIAGNOSTICS([\s\S]*?)(Import Post|$)/) ?? ['', ''])[1].replace(/\s+/g, ' ').trim()
-  const exportButton = modal.getByRole('button', { name: /Export \./ })
-  await waitUntil(() => exportButton.isEnabled(), { timeout: 30_000, what: 'Export to be available' }).catch(async () => {
+  const exportButton = modal.getByTestId('post-export')
+  await waitUntil(async () => (await exportButton.getAttribute('data-unavailable')) !== 'true' && await exportButton.isEnabled(),
+    { timeout: 30_000, what: 'Export to be available' }).catch(async () => {
     throw new Error(`Export is greyed: ${await exportButton.getAttribute('data-tooltip')}`)
   })
   const saved = await journey.answerNextSaveDialog(dir, prefix)
@@ -78,24 +86,18 @@ async function postOnce(journey, dir, prefix, postId) {
   const bytes = readFileSync(file)
   journey.log(`POST ${dialect}: ${lines} lines, ${bytes.length} bytes -> ${file}${diagnostics ? ` | diagnostics: ${diagnostics.slice(0, 300)}` : ''}`)
   await journey.scene(`post-preview-${dialect.toLowerCase().replace(/\W+/g, '-')}`)
-  await modal.locator('.modal-close-btn').first().click().catch(() => page.keyboard.press('Escape'))
-  await modal.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
+  await closePostModal(page)
   return { dialect, lines, file, bytes, diagnostics }
 }
 
-/** Read the shipped formats from the real Post Process picker. */
+/** Read the shipped formats from the real Post window's picker. */
 async function postOptions(journey) {
   const page = journey.page
-  await page.getByTestId('mode-tab-postprocess').click()
-  const picker = page.getByTestId('post-definition-select')
-  await picker.click()
-  const options = await page.getByRole('listbox', { name: 'Post definition' })
-    .locator('.themed-listbox-group').filter({ hasText: 'Built-in templates' })
-    .getByRole('option').evaluateAll(elements => elements.map(element => ({
-      value: element.getAttribute('data-testid').replace('post-definition-select-option-', ''),
-      label: element.textContent.trim(),
-    })))
-  await picker.press('Escape')
+  const modal = await openPostWindow(page)
+  const options = await definitionSelect(modal).locator('option').evaluateAll((elements) => elements.map((element) => ({
+    value: element.value,
+    label: element.textContent.trim(),
+  })))
   await closePostModal(page)
   assert(options.length > 0, 'Post Process offers no built-in formats')
   return options
@@ -119,8 +121,7 @@ export async function postEveryDialect(ctx) {
       failures.push(`${format.label}: ${error.message.split('\n')[0]}`)
       journey.log(`POST ${format.label} failed: ${error.stack ?? error}`)
       await journey.shot(`step-08-${format.value}-failed`).catch(() => {})
-      const modal = journey.page.locator('.modal-backdrop')
-      if (await modal.count()) await modal.locator('.modal-close-btn').first().click().catch(() => {})
+      await closePostModal(journey.page)
     }
   }
   ctx.data.posts = results

@@ -1,0 +1,96 @@
+<!-- LATER-23: local verdict UI asset; derived from visual-verdict-walkthrough. -->
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2230; --border: #2d3748;
+    --text: #e2e8f0; --text2: #8899aa; --accent: #4a90d9;
+    --ok: #4caf50; --mod: #ff8c00; --no: #e05252;
+  }
+  body { background: var(--bg); color: var(--text); margin: 0;
+         font: 15px/1.5 'Segoe UI', system-ui, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .meta, .sub { color: var(--text2); font-size: 13px; }
+  .toolbar { position: sticky; top: 0; background: var(--bg); padding: 10px 0;
+             border-bottom: 1px solid var(--border); z-index: 10;
+             display: flex; gap: 12px; align-items: center; }
+  .counter { color: var(--text2); font-size: 13px; }
+  button { cursor: pointer; border-radius: 4px; font-size: 13px; }
+  .export-btn { background: #2e6db8; color: #fff; border: none; padding: 8px 16px; }
+  .card { background: var(--panel); border: 1px solid var(--border);
+          border-radius: 8px; padding: 20px 24px; margin: 24px 0; }
+  .card h3 { margin: 0 0 8px; font-size: 17px; }
+  .badge { display: inline-block; font-size: 11px; padding: 2px 8px;
+           border-radius: 999px; border: 1px solid var(--border);
+           color: var(--text2); margin-left: 8px; vertical-align: middle; }
+  .pair { display: flex; gap: 2%; margin: 14px 0; }
+  .half { width: 49%; }
+  .half .label { font-size: 11px; letter-spacing: 0.06em; color: var(--text2); margin-bottom: 4px; }
+  .half img { width: 100%; max-height: 420px; object-fit: contain;
+              background: #000; border: 1px solid var(--border); border-radius: 4px; }
+  .verdict-row { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+  .v-btn { background: var(--panel2); color: var(--text2);
+           border: 1px solid var(--border); padding: 6px 14px; }
+  .v-btn.sel-Approve { background: var(--ok); color: #fff; border-color: var(--ok); }
+  .v-btn.sel-Modify  { background: var(--mod); color: #111; border-color: var(--mod); }
+  .v-btn.sel-Reject  { background: var(--no); color: #fff; border-color: var(--no); }
+  .note { flex: 1; background: var(--panel2); border: 1px solid var(--border);
+          color: var(--text); border-radius: 4px; padding: 6px 10px; font-size: 13px; }
+  details { background: var(--panel); border: 1px solid var(--border);
+            border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  summary { cursor: pointer; color: var(--accent); }
+  textarea#out { width: 100%; height: 160px; background: var(--panel2);
+                 color: var(--text); border: 1px solid var(--border);
+                 font: 12px monospace; margin-top: 10px; display: none; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+  th { background: var(--panel2); }
+</style>
+<script>
+var KEY = 'verdicts-' + document.title.replace(/\W+/g, '-');
+var state = JSON.parse(localStorage.getItem(KEY) || '{}');
+
+function cardOf(el) { while (el && !el.dataset.id) el = el.parentElement; return el; }
+function setV(btn, v) {
+  var card = cardOf(btn), id = card.dataset.id;
+  state[id] = state[id] || {};
+  state[id].v = (state[id].v === v) ? null : v;
+  save(); paint();
+}
+function saveNote(inp) {
+  var id = cardOf(inp).dataset.id;
+  state[id] = state[id] || {};
+  state[id].n = inp.value; save();
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+function paint() {
+  var cards = document.querySelectorAll('.card[data-id]'), done = 0;
+  cards.forEach(function (c) {
+    var s = state[c.dataset.id] || {};
+    c.querySelectorAll('.v-btn').forEach(function (b) {
+      b.className = 'v-btn' + (s.v === b.textContent ? ' sel-' + s.v : '');
+    });
+    var note = c.querySelector('.note');
+    if (note && s.n !== undefined && note.value !== s.n) note.value = s.n;
+    if (s.v) done++;
+  });
+  document.getElementById('counter').textContent = done + ' of ' + cards.length + ' decided';
+}
+function exportVerdicts() {
+  var lines = [document.title + ' verdicts - ' + new Date().toISOString().slice(0, 10)];
+  document.querySelectorAll('.card[data-id]').forEach(function (c) {
+    var s = state[c.dataset.id] || {};
+    var line = c.dataset.id + ': ' + (s.v || 'UNDECIDED');
+    if (s.n) line += ' - ' + s.n;
+    lines.push(line);
+  });
+  var txt = lines.join('\n');
+  var out = document.getElementById('out');
+  out.value = txt; out.style.display = 'block';
+  if (navigator.clipboard) navigator.clipboard.writeText(txt);
+}
+function clearAll() {
+  if (confirm('Clear all verdicts and notes?')) { state = {}; save(); paint(); }
+}
+paint();
+</script>

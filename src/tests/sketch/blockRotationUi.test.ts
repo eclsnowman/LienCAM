@@ -47,7 +47,7 @@ const detId = () => `blk-${++seq}`
 /** A grouped block plus a standalone reference line at `refDeg` degrees. */
 function blockAndRefLine(refDeg: number): { sketch: Sketch; blockId: string } {
   const grouped = groupIntoBlock(
-    { id: 'sk', layerId: 'L', entities: rectEntities(), constraints: rectConstraints(), dimensions: [], solveStatus: null },
+    { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: rectEntities(), constraints: rectConstraints(), dimensions: [], solveStatus: null },
     ['l1', 'l2', 'l3', 'l4'], detId)
   if (!grouped.ok) throw new Error('group refused')
   const a = (refDeg * Math.PI) / 180

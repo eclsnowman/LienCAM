@@ -173,3 +173,80 @@ then `dressup-history`. The other five have no consumer that is worse off today.
   kernel slice (src/tests/geom/, the WO-114 store test, src/tests/form/) passes in full on both kernels.
 - Only the `.wasm` changes: the JS glue is token-for-token identical to the shipped one, and the wrapper is
   the shipped one. Embedded wasm sha256 = 493c61e234ece6e070ff4ed5a83c117e16d7111372f23e1de45b725eef2421ff (24058745 bytes).
+
+## opencamlib-2023.01.11-waterline-perf.patch
+
+- Upstream: https://github.com/aewallin/opencamlib, tag `2023.01.11`, commit
+  `0091710`, the source of the npm package `@opencamlib/opencamlib@2023.1.11`.
+  Modified by LienCAM, 2026-11-18. LGPL, like the rest of OpenCAMLib.
+- Target files: `src/common/kdtree.hpp`, `src/common/kdnode.hpp`,
+  `src/algo/fiberpushcutter.{cpp,hpp}`, `src/algo/fiber.cpp`,
+  `src/algo/adaptivewaterline.{cpp,hpp}`,
+  `src/algo/interval.cpp`, `src/algo/simple_weave.cpp`, `src/algo/waterline.cpp`,
+  `src/cutters/millingcutter.cpp`, `src/cutters/ballcutter.cpp`.
+- What it does: makes the Waterline slicer faster without changing a single
+  output move (Tray `waterline_3d`, 95,701 moves, sha256 `2b28a9b9...` before
+  and after; 169 s to 98 s at 4 workers in the cloud bench).
+  1. The kd-tree stores and returns triangle POINTERS in the same order instead
+     of by-value `std::list<Triangle>` copies (each copy recomputed the normal
+     and bounding box). Fibre searches reuse one buffer.
+  2. A fibre skips the push for a triangle whose every possible contact lies
+     strictly inside ONE interval the fibre already has: any contact puts the
+     cutter axis within the cutter radius of a point of the triangle, so the
+     interval lies inside the triangle's bounding box along the fibre widened by
+     the radius (+0.001 mm for rounding), and `Fiber::addInterval` returns at
+     once for an interval inside an existing one. On the Tray 52% of pushes are
+     skipped; an instrumented build that pushed them anyway found 0 that would
+     have changed a fibre.
+  3. No heap `CCPoint` per interval update, no by-value `Interval` copies in
+     `Fiber::contains/missing`, no by-value `Fiber` copies into the weave, and
+     the weave visits only the y-fibres inside each x-interval (still in their
+     original order).
+  4. (liencam.2) The weave's loops are walked directly instead of through
+     SimpleWeave's graph. SimpleWeave turns right at every crossing of an
+     x-interval and a y-interval and stops at interval ends; the walk does the
+     same on each interval's sorted crossing list, so the loops hold the same
+     points in the same order. The graph (one vertex and eight half-edges per
+     crossing) is never allocated or freed. Loops start in vertex creation
+     order instead of heap-address order; LienCAM rotates and sorts every loop
+     (`canonicalLoop`, `sortLoops`), so no toolpath sees the start. Inputs that
+     could make SimpleWeave's set keys collide (two fibres at one coordinate)
+     still run SimpleWeave. A check build (`-DLIENCAM_WEAVE_VERIFY`) ran both
+     on all 23 Tray levels with flat, ball and bull cutters: 0 differences.
+     `AdaptiveWaterline`'s recursive sampling also takes fibres by reference
+     instead of copying two per call.
+  5. (liencam.3, 2026-11-22, P1-66) Three contact tests are skipped where they
+     can never change the interval: (a) a vertex more than the cutter width
+     (+1e-9 mm) across an axis-aligned fibre (the closest point on the fibre
+     keeps the fibre's cross coordinate exactly, so the XY distance is at
+     least that offset); (b) a shaft contact for an edge wholly below the shaft
+     bottom (the contact must lie on the edge at or above it, 1e-6 mm margin);
+     (c) a ball contact for an edge wholly above the ball centre (the contact
+     must lie on the edge at or below the centre, 1e-6 mm margin). The edge
+     interval update tests its flag before the on-edge check (no side
+     effects). A fourth skip (edges farther than the radius across the fibre)
+     was dropped: the ball test clamps its contact to the edge ends and the
+     stock build accepts some of those. Tray, 23 levels: all loops identical
+     with ball, flat and bull 6 mm cutters; ball 119 -> 84 s serial in Node.
+- Build: `vendor/opencamlib/build.sh WORKDIR` clones the tag, applies this patch,
+  builds with emsdk 3.1.29 (Release, link `-g3`, the shipped package's recipe:
+  the unpatched source rebuilds JS glue byte-identical to the package's
+  `build/ocl.js`) and repacks the npm tarball with the new wasm in both
+  `build/ocl.js` and `browser.js`. The wasm CODE and DATA sections are
+  reproducible; DWARF debug sections carry the build directory path.
+- Node: the package's prebuilt Node addons (`build/Release`) are the published
+  ones, unchanged; only the browser/WebAssembly factories are rebuilt.
+
+## opencascade-js-embind-reference-policy.patch
+
+- Target: `src/generateBindings.py` in the pinned
+  `donalffons/opencascade.js:2.0.0-beta.b5ff984` image (digest in the model
+  kernel's vendored Dockerfile).
+- P5-1: Emscripten 5 requires an explicit pointer policy when the generated
+  reference helper writes a raw pointer (for example BRepMesh Discret's output
+  argument). The patch adds `allow_raw_pointers()` to `val::set`, matching the
+  existing read-side policy. The model build script re-emits only this shared
+  helper from its patched generator; pinned class declarations are retained.
+- This is for `occt-model`, independently of the five `occt-wasm` patches. Its
+  builder includes Embind before OCCT's generated include-all preamble to avoid
+  a leaked OCCT `CONSTRUCTOR` macro colliding with modern Embind.

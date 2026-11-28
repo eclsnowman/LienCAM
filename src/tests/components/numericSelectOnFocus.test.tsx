@@ -27,6 +27,7 @@ import {
   useSelectAllOnClick, attachSelectAllOnClick,
 } from '../../components/ui/selectAllOnClick'
 import { useTypeToSet } from '../../components/ui/useTypeToSet'
+import { drawnInJsdom } from '../helpers/drawnInJsdom'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -55,6 +56,12 @@ const { parkCarrierMachine, saveParkMachineRecord } = await import('../../store/
 const { machineSafeZ, withMachineSafeZ, createDefaultControllerDefinition } = await import('../../types')
 
 afterEach(cleanup)
+
+// f3a9b4882b: useTypeToSet takes a key only for a field the operator can see
+// (getClientRects); jsdom draws nothing, so give it the browser's answer for that question
+let undrawn: () => void = () => {}
+beforeEach(() => { undrawn = drawnInJsdom() })
+afterEach(() => undrawn())
 
 describe('NumericInput select-on-focus (regression)', () => {
   it('renders a text input with inputMode="decimal" (not type="number")', () => {
@@ -215,6 +222,21 @@ describe('useTypeToSet', () => {
 
     expect(input.value).toBe('12.5')
     expect(document.activeElement).not.toBe(input)
+  })
+
+  it('leaves the key alone while its field is not drawn (f3a9b4882b)', () => {
+    const { container } = render(<div hidden><TypeToSetHarness enabled /></div>)
+    const input = container.querySelector('input') as HTMLInputElement
+    const later = vi.fn()
+    window.addEventListener('keydown', later)
+    try {
+      fireEvent.keyDown(window, { key: '7' })
+      expect(input.value).toBe('12.5')
+      expect(document.activeElement).not.toBe(input)
+      expect(later).toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', later)
+    }
   })
 
   it('claims sketch digits before later window shortcut listeners', () => {

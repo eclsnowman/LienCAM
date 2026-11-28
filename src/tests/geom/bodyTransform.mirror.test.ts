@@ -195,8 +195,12 @@ describe('transformBody mirror (real occt-wasm kernel)', () => {
     const dm = r.elementMap!
     expect(dm.generated).toEqual([])
     expect(dm.deleted).toEqual([])
-    expect(Object.keys(dm.modified).sort()).toEqual(srcIds)
+    // P4-22: each result face also carries its live-survivor marker
+    // modified[result]=[result], so restoreBody rebuilds the old -> new names.
+    const resultIds = srcIds.map((id) => `M:PAT:i1:${id}`)
+    expect(Object.keys(dm.modified).sort()).toEqual([...srcIds, ...resultIds].sort())
     for (const id of srcIds) expect(dm.modified[id]).toEqual([`M:PAT:i1:${id}`])
+    for (const id of resultIds) expect(dm.modified[id]).toEqual([id])
     expect(Object.keys(engine.snapshotsFor(r.body!)).sort()).toEqual(srcIds.map((id) => `M:PAT:i1:${id}`).sort())
     // each id lands on the reflected copy of ITS face, not an enumeration slot:
     // a source face at x=0 (xMin) reflects to x=40.

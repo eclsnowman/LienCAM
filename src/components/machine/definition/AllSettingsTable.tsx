@@ -1,4 +1,8 @@
+import { withMachineReferencePosition } from '../../../types'
+import { cloneGrblSettings } from '../../../lib/machine/grbl/settings'
+import { machineControllerDefinition } from '../../../types'
 import { textFor, useText } from '../../../i18n'
+import { Toggle } from '../../kit'
 const controlText = textFor('control-screens-not-probing')
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -32,7 +36,6 @@ import {
   machineReferencePositions,
   machineSafeZ,
   parsePositionMacroBody,
-  positionMacroBody,
   withCoolantCapability,
   withEnabledCoolantCapability,
   withMachineSafeZ,
@@ -101,6 +104,7 @@ import type { MachineDefinitionPanelState } from './useMachineDefinitionPanel'
  */
 
 type AllSettingsTableProps =
+  { focusedValueReferences?: boolean } &
   Pick<MachineDefinitionPanelState, 'draft' | 'source' | 'unsent' | 'editDraft' | 'settingSearch'>
   & Partial<Pick<MachineDefinitionPanelState,
     | 'allSettingsTyped' | 'setAllSettingsTyped' | 'setSection'
@@ -190,7 +194,7 @@ const NAMED_FIELDS = UCCNC_SETTING_FIELDS.filter((f) => f.ownedBy !== null)
  */
 function namedFieldValues(machine: MachineConfig): Map<string, string> {
   const values = new Map<string, string>()
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   if (!def) return values
   const { text } = exportUccncProfile(
     { ...def, settings: [], stated: NAMED_FIELDS.map((f) => ({ controller: 'uccnc' as const, key: f.key })) },
@@ -362,15 +366,15 @@ function spindleLinkFields(machine: MachineConfig): AppField[] {
  *  `controllerDefinition.outputs` entry the Outputs area writes. Role changes
  *  also update the one coolant-capability answer, exactly as that area does. */
 function outputFields(machine: MachineConfig): AppField[] {
-  const outputs = machine.controllerDefinition?.outputs ?? []
+  const outputs = machineControllerDefinition(machine)?.outputs ?? []
   const patch = (index: number, mut: (o: (typeof outputs)[number]) => (typeof outputs)[number]) =>
     (w: Writers) => {
-      w.editDraft((m) => (m.controllerDefinition
+      w.editDraft((m) => (machineControllerDefinition(m)
         ? {
             ...m,
             controllerDefinition: {
-              ...m.controllerDefinition,
-              outputs: (m.controllerDefinition.outputs ?? []).map((o, i) => (i === index ? mut(o) : o)),
+              ...machineControllerDefinition(m)!,
+              outputs: (machineControllerDefinition(m)!.outputs ?? []).map((o, i) => (i === index ? mut(o) : o)),
             },
           }
         : m))
@@ -449,14 +453,14 @@ function outputFields(machine: MachineConfig): AppField[] {
           if (text !== '' && text !== 'flood' && text !== 'mist' && text !== 'vacuum') return false
           const role = text as CoolantChannel | ''
           w.editDraft((m) => {
-            const current = m.controllerDefinition?.outputs ?? []
+            const current = machineControllerDefinition(m)?.outputs ?? []
             const previousRole = current[index]?.role
             const nextOutputs = current.map((o, i) => {
               if (i === index) return { ...o, role: role === '' ? undefined : role }
               return role !== '' && o.role === role ? { ...o, role: undefined } : o
             })
-            let next = m.controllerDefinition
-              ? { ...m, controllerDefinition: { ...m.controllerDefinition, outputs: nextOutputs } }
+            let next = machineControllerDefinition(m)
+              ? { ...m, controllerDefinition: { ...machineControllerDefinition(m)!, outputs: nextOutputs } }
               : m
             const stillListed = (channel: CoolantChannel) => nextOutputs.some((o) => o.role === channel)
             if (role === 'mist' || role === 'flood') next = withEnabledCoolantCapability(next, role)
@@ -503,12 +507,12 @@ function outputFields(machine: MachineConfig): AppField[] {
       value: members.some((o) => !o.disabled) ? 'True' : 'False',
       write: (text, w) => {
         const inUse = text === 'True'
-        w.editDraft((m) => (m.controllerDefinition
+        w.editDraft((m) => (machineControllerDefinition(m)
           ? {
               ...m,
               controllerDefinition: {
-                ...m.controllerDefinition,
-                outputs: (m.controllerDefinition.outputs ?? []).map((o) => (o.sharedSwitch === group
+                ...machineControllerDefinition(m)!,
+                outputs: (machineControllerDefinition(m)!.outputs ?? []).map((o) => (o.sharedSwitch === group
                   ? { ...o, disabled: inUse ? undefined : true }
                   : o)),
               },
@@ -543,27 +547,11 @@ function parkFields(machine: MachineConfig): AppField[] {
           ? controlText('AllSettingsTable.text033', { value1: String(n) })
           : controlText('AllSettingsTable.text034', { value1: String(n) }),
         value: fmt(positions?.[n]?.[axis]),
-        write: fromMacros && positionMacros[n - 1] ? (text, w) => {
+        write: fromMacros && !positionMacros[n - 1] ? undefined : (text, w) => {
           const v = num(text); if (v === null) return false
-          w.editDraft((m) => {
-            const entry = (m.macros ?? [])
-              .map((macro, index) => ({ index, fields: parsePositionMacroBody(macro.body) }))
-              .filter((candidate): candidate is { index: number; fields: NonNullable<typeof candidate.fields> } => candidate.fields !== null)[n - 1]
-            if (!entry) return m
-            return {
-              ...m,
-              macros: (m.macros ?? []).map((macro, index) => index === entry.index
-                ? { ...macro, body: positionMacroBody({ ...entry.fields, [axis]: v }) }
-                : macro),
-            }
-          })
-          return true
-        } : fromMacros ? undefined : (text, w) => {
-          const v = num(text); if (v === null) return false
-          w.editDraft((m) => {
-            const current = machineReferencePositions(m) ?? {}
-            const point = current[n] ?? { x: 0, y: 0, z: 0 }
-            return { ...m, referencePositions: { ...current, [n]: { ...point, [axis]: v } } }
+          w.editDraft(m => {
+            const point = machineReferencePositions(m)?.[n] ?? { x: 0, y: 0, z: 0 }
+            return withMachineReferencePosition(m, n, { ...point, [axis]: v })
           })
           return true
         },
@@ -614,7 +602,7 @@ function safeZAppField(machine: MachineConfig, key: string): AppField {
  * not also grow a second `machine.safeZ` row. */
 function safeZField(machine: MachineConfig): AppField[] {
   if (definitionStatesKeyInSettings(machine, UCCNC_SAFE_Z_KEY)) return []
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   if (def && definitionStatesKey({ settings: def.settings, stated: [] }, machine.controller, LIENCAM_SAFE_Z_KEY)) {
     return []
   }
@@ -688,18 +676,18 @@ function appFields(machine: MachineConfig): AppField[] {
  * like.
  */
 export function buildAllSettingsRows(machine: MachineConfig): AllSettingsRow[] {
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   const named = def ? namedFieldValues(machine) : new Map<string, string>()
   const byKey = new Map(UCCNC_SETTING_FIELDS.map((f) => [f.key, f]))
   const rows: AllSettingsRow[] = []
 
   if (machine.controller === 'uccnc') {
     for (const row of buildSettingsIndex(machine)) {
-      if (row.key === LIENCAM_SAFE_Z_KEY) {
-        const app = safeZAppField(machine, LIENCAM_SAFE_Z_KEY)
+      if (row.key === LIENCAM_SAFE_Z_KEY || row.key === UCCNC_SAFE_Z_KEY) {
+        const app = safeZAppField(machine, row.key)
         rows.push({
           ...row,
-          controller: 'machine',
+          controller: row.key === UCCNC_SAFE_Z_KEY ? 'uccnc' : 'machine',
           group: app.group,
           name: app.name,
           meaning: app.meaning,
@@ -822,7 +810,7 @@ export function buildAllSettingsRows(machine: MachineConfig): AllSettingsRow[] {
  *  is `SettingBox`'s row, whatever the catalogue's `ownedBy` says - the same
  *  rule `SettingSource.ownedElsewhere` answers. */
 function definitionStatesKeyInSettings(machine: MachineConfig, key: string): boolean {
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   return Boolean(def && definitionStatesKey({ settings: def.settings, stated: [] }, 'uccnc', key))
 }
 
@@ -909,7 +897,7 @@ export function writeNamedField(field: ControllerSettingField, text: string, w: 
   if (!parsed.ok || parsed.value.kind === 'tuple') return false
   const scalar = parsed.value.value
   const path = field.ownedBy ?? ''
-  const def = w.draft.controllerDefinition
+  const def = machineControllerDefinition(w.draft)
   if (!def) return false
 
   if (path === 'MachineConfig.name') {
@@ -921,14 +909,14 @@ export function writeNamedField(field: ControllerSettingField, text: string, w: 
     const slot = Number(field.key.replace(/^.*Homesequence/, ''))
     if (!Number.isInteger(slot) || slot < 1) return false
     if (scalar === 'None') {
-      w.editDraft((m) => (m.controllerDefinition
+      w.editDraft((m) => (machineControllerDefinition(m)
         ? {
             ...m,
             controllerDefinition: {
-              ...m.controllerDefinition,
+              ...machineControllerDefinition(m)!,
               homing: {
-                ...m.controllerDefinition.homing,
-                order: m.controllerDefinition.homing.order.filter((_, index) => index !== slot - 1),
+                ...machineControllerDefinition(m)!.homing,
+                order: machineControllerDefinition(m)!.homing.order.filter((_, index) => index !== slot - 1),
               },
             },
           }
@@ -995,7 +983,7 @@ export function writeNamedField(field: ControllerSettingField, text: string, w: 
 function recordStated(field: ControllerSettingField, w: Writers): boolean {
   if (w.draft.controller !== 'uccnc') return true
   w.editDraft((m) => {
-    const d = m.controllerDefinition
+    const d = machineControllerDefinition(m)
     if (!d || definitionStatesKey(d, 'uccnc', field.key)) return m
     return { ...m, controllerDefinition: { ...d, stated: [...(d.stated ?? []), { controller: 'uccnc', key: field.key }] } }
   })
@@ -1021,6 +1009,7 @@ function searchSettingsIndex(rows: readonly AllSettingsRow[], query: string): Al
 }
 
 export function AllSettingsTable({
+  focusedValueReferences = false,
   draft,
   source,
   unsent,
@@ -1064,7 +1053,7 @@ export function AllSettingsTable({
   const grblConnected = connectionPhase === 'connected' && connectionKind === 'serial'
   const grblSettings = grblConnected
     ? reportedGrblSettings
-    : (draft.grblSettings ?? {})
+    : (cloneGrblSettings(draft) ?? {})
 
   // Measured, not assumed. jsdom (every test in this suite) never lays out a
   // real height, so `viewportHeight` stays 0 there and the fallback below
@@ -1155,20 +1144,20 @@ export function AllSettingsTable({
   const writeGrblSetting = (key: string, text: string) => {
     const id = Number(key.slice(1))
     if (!grblConnected) {
-      editDraft((m) => recordGrblSettings(m, { ...(m.grblSettings ?? {}), [id]: text }))
+      editDraft((m) => recordGrblSettings(m, { ...(cloneGrblSettings(m) ?? {}), [id]: text }))
       console.log(controlText('AllSettingsTable.text043', { value1: String(id) }))
       return
     }
     void writeGrblSettingAndReadBack(id, text).then((result) => {
       if (result.ok) {
-        editDraft((m) => recordGrblSettings(m, { ...(m.grblSettings ?? {}), [id]: result.value }))
+        editDraft((m) => recordGrblSettings(m, { ...(cloneGrblSettings(m) ?? {}), [id]: result.value }))
         console.log(controlText('AllSettingsTable.text044', { value1: String(id), value2: String(result.value) }))
       } else {
         console.log(controlText('AllSettingsTable.text045', { value1: String(result.reason) }))
       }
     })
   }
-  const grblRawValue = (key: string): string => draft.grblSettings?.[Number(key.slice(1))] ?? ''
+  const grblRawValue = (key: string): string => cloneGrblSettings(draft)?.[Number(key.slice(1))] ?? ''
   // Same rule as GrblSettingsTable's offline submit: trim, skip when unchanged,
   // otherwise record the whole value once.
   const submitGrblText = (key: string) => {
@@ -1181,7 +1170,7 @@ export function AllSettingsTable({
       return next
     })
     const value = text.trim()
-    if (value === (draft.grblSettings?.[id] ?? '')) return
+    if (value === (cloneGrblSettings(draft)?.[id] ?? '')) return
     writeGrblSetting(key, value)
   }
   const grblIsTrue = (key: string): boolean => {
@@ -1225,23 +1214,34 @@ export function AllSettingsTable({
     if (!ok) setPending((p) => ({ ...p, [id]: text }))
   }
 
+  // Owner 2026-11-09: the New UI index points to the focused editing home.
+  const focusedReference = (row: AllSettingsRow) => focusedValueReferences && (
+    /^(spindle\.|spindleLinkDefinition(?:\.|$)|outputs\.)/.test(row.key)
+    || (draft.spindleLinkDefinition != null && /^Modbus/i.test(row.key))
+    || (row.source === 'uccnc' && /^Spindlesetupsettings\.M[3478](relay|on|off)/.test(row.key)))
+
   const editable = (row: AllSettingsRow): boolean =>
-    row.source === 'named'
+    focusedReference(row) ? false : row.source === 'named'
       ? writers !== null && grblNamedAuthority(row, draft, grblSettings) === null
       : row.app?.vfdPath !== undefined
         ? vfdEdit !== undefined
         : row.app?.write !== undefined
 
   const valueCell = (row: AllSettingsRow) => {
-    if (row.source === 'uccnc') return <SettingBox label="" settingKey={row.key} settings={unsent} />
+    if (focusedReference(row)) return <span style={{ display: 'inline-flex', gap: 6, alignItems: 'baseline' }}>
+      <span data-testid={`machine-def-all-settings-value-${row.controller}-${row.key}`} className="mform-input-mono">{row.value ?? ''}</span>
+      {setSection && <button type="button" className="control-chip-btn"
+        onClick={() => setSection(row.key.startsWith('outputs.') || /^Spindlesetupsettings\.M[3478]/.test(row.key) ? 'outputs' : 'spindle')}
+      >{controlText('AllSettingsTable.text052')}</button>}
+    </span>
+    if (row.source === 'uccnc') return <SettingBox label="" settingKey={row.key} settings={unsent} unitsInside={focusedValueReferences} />
     if (row.source === 'grbl') {
       return row.kind === 'bool' ? (
-        <input
-          type="checkbox"
-          aria-label={row.key}
-          checked={grblIsTrue(row.key)}
-          onChange={(e) => { writeGrblSetting(row.key, e.target.checked ? '1' : '0') }}
-          style={{ margin: 0 }}
+        <Toggle
+          on={grblIsTrue(row.key)}
+          label=""
+          ariaLabel={row.key}
+          onChange={(on) => { writeGrblSetting(row.key, on ? '1' : '0') }}
         />
       ) : (
         <input
@@ -1303,18 +1303,16 @@ export function AllSettingsTable({
       const key = vfdPathKey(path)
       if (kind === 'boolean') {
         return (
-          <input
-            type="checkbox"
-            aria-label={row.key}
-            value={row.value ?? ''}
-            checked={(vfdEdit.pending[key] ?? row.value) === 'True'}
-            disabled={vfdEdit.disabled}
-            aria-disabled={vfdEdit.disabled}
-            onChange={(e) => {
-              if (row.app?.vfdDirection) vfdEdit.onDirectionChange(e.target.checked)
-              else vfdEdit.onCommit(path, e.target.checked ? 'True' : 'False')
+          <Toggle
+            on={(vfdEdit.pending[key] ?? row.value) === 'True'}
+            label=""
+            ariaLabel={row.key}
+            inputValue={row.value ?? ''}
+            availability={vfdEdit.disabled ? { ready: false, reason: 'control-screens-not-probing:SpindleLinkSection.directionLocked' } : undefined}
+            onChange={(on) => {
+              if (row.app?.vfdDirection) vfdEdit.onDirectionChange(on)
+              else vfdEdit.onCommit(path, on ? 'True' : 'False')
             }}
-            style={{ margin: 0 }}
           />
         )
       }
@@ -1361,14 +1359,13 @@ export function AllSettingsTable({
     }
     if (kind === 'boolean') {
       return (
-        <input
-          type="checkbox"
-          aria-label={row.key}
-          value={row.value ?? ''}
-          checked={row.value === 'True'}
-          ref={(el) => { if (el) el.indeterminate = row.value === null }}
-          onChange={(e) => { commitRow(row, e.target.checked ? 'True' : 'False') }}
-          style={{ margin: 0 }}
+        <Toggle
+          on={row.value === 'True'}
+          mixed={row.value === null}
+          label=""
+          ariaLabel={row.key}
+          inputValue={row.value ?? ''}
+          onChange={(on) => { commitRow(row, on ? 'True' : 'False') }}
         />
       )
     }
@@ -1437,17 +1434,14 @@ export function AllSettingsTable({
           <option value="stated">{controlText('AllSettingsTable.text061')}</option>
           <option value="changed">{controlText('AllSettingsTable.text062')}</option>
         </select>
-        <label
-          htmlFor="machine-def-all-settings-used-only"
-          style={{ display: 'inline-flex', gap: 6, alignItems: 'center', whiteSpace: 'nowrap' }}
-        >
-          <input
-            id="machine-def-all-settings-used-only"
-            data-testid="machine-def-all-settings-used-only"
-            type="checkbox"
-            checked={onlyUsed}
-            onChange={(e) => { setOnlyUsed(e.target.checked); setScrollTop(0) }}
-          />{controlText('AllSettingsTable.text063')}</label>
+        <span style={{ display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap' }}>
+          <Toggle
+            on={onlyUsed}
+            label={controlText('AllSettingsTable.text063')}
+            ariaLabel={controlText('AllSettingsTable.text063')}
+            inputId="machine-def-all-settings-used-only" inputTestId="machine-def-all-settings-used-only"
+            onChange={(on) => { setOnlyUsed(on); setScrollTop(0) }}
+          /></span>
         <span
           data-testid="machine-def-all-settings-count"
           role="status"
@@ -1505,7 +1499,7 @@ export function AllSettingsTable({
                       <div style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>{controlText('AllSettingsTable.text071')}</div>
                     )}
                   </td>
-                  <td title={row.key}>{row.name}</td>
+                  <td data-tooltip={row.key}>{row.name}</td>
                   <td>{valueCell(row)}</td>
                   <td>{row.unit === 'none' ? '' : row.unit}</td>
                   <td

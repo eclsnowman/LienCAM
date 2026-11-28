@@ -21,7 +21,10 @@
  * with no displayable computed toolpath contributes nothing to the stream.
  */
 
-import type { ImportedGeometry, NestRecord, Operation, ToolpathMove } from '../../../types/index'
+import type { ImportedGeometry, NestRecord, Operation, Project, Setup, ToolpathMove } from '../../../types/index'
+import { partLinksOf } from '../../project/beds'
+import { linkCopyOffsets } from '../../project/partLinks'
+import { resolveOwningModelItemId } from '../modelOrigin'
 import { estimateRuntimeMsOrError, type CutTimeMotion } from '../runtime'
 import {
   expandNest,
@@ -187,23 +190,63 @@ export interface ToolpathSection {
   opId: string
   toolId: string
   moves: ToolpathMove[]
+  /** The stream includes copy travel; post it verbatim, including drilled holes. */
+  instanceExpanded?: true
+}
+
+export interface PartGridContext {
+  project: Project
+  setup: Setup
+}
+
+/** Grid offsets are in bed XY, after the source part's pose/turn has been generated.
+ * Keep one stored source path and use the nest expander for the translated copies
+ * and their visible, simulated clearance travel (ADR 0024 Amendment 1). */
+function partGridSection(op: Operation, geo: ImportedGeometry | undefined, context: PartGridContext): ToolpathSection | undefined {
+  const { project, setup } = context
+  const links = partLinksOf(project, setup)
+  const sourceId = op.params?.geometryId
+  const itemId = resolveOwningModelItemId(geo) ?? geo?.modelItemId
+  const link = links.find(l => l.partKind === 'geometry' ? l.partId === geo?.id : l.partId === itemId)
+    ?? ((sourceId === '__all__' || sourceId === undefined) && links.length === 1 ? links[0] : undefined)
+  if (!link?.pattern) return undefined
+  const offsets = linkCopyOffsets(link)
+  if (offsets.length <= 1) return undefined
+  const moves = op.toolpathMoves!
+  const { maxZ, minZ } = zSpan(moves)
+  const sourceGeometryId = geo?.id ?? link.partId
+  const expansion = expandNest([{
+    opId: op.id, toolId: op.toolId, sourceGeometryId, localMoves: moves,
+    clearanceZ: maxZ, retractZ: maxZ, feedZ: minZ,
+  }], offsets.map((offset, i) => ({
+    partId: sourceGeometryId, instanceId: `${link.id}-${String(i).padStart(10, '0')}`,
+    x: offset.x, y: offset.y, rotationDeg: 0, depth: 0,
+  })), { x: 0, y: 0 }, 'by-operation')
+  return { opId: op.id, toolId: op.toolId, moves: expansion.moves, instanceExpanded: true }
+}
+
+/** Pattern edits leave the stored source move count unchanged. Both live consumers
+ * include this key so changing a grid rebuilds the preview and simulation. */
+export function partGridKey(project: Project, setup: Setup): string {
+  return JSON.stringify(partLinksOf(project, setup).filter(l => l.pattern).map(l => [l.id, l.partId, l.pattern]))
 }
 
 /** Turn a list of operations into the ordered render sections, collapsing each
  *  nest into its expansion ONCE (ADR 0024 Amendment 1):
- *  - A normal op -> one section with renderMovesForGeo (pass-through for a
- *    non-seed geo; seed-slot offset for an owned seed). Empty ops are dropped.
+ *  - A normal op -> one section, expanded over its setup link's grid when
+ *    context is supplied; otherwise renderMovesForGeo. Empty ops are dropped.
  *  - A nest seed op (its geometry has ownerNestId) -> the nest's full
  *    multi-copy expansion sections (all copies + inter-copy travel, ordered by
  *    machiningOrder), emitted at the position of the nest's FIRST op in the
  *    list; the nest's other ops are skipped (so a nest renders exactly once).
  *
- *  Pure: reads the inputs, mutates nothing. With no nests this returns one
- *  section per non-empty op, byte-identical to the prior per-op behavior. */
+ *  Pure: reads the inputs, mutates nothing. Without a nest or grid, the source
+ *  move array is returned unchanged. */
 export function collectToolpathSections(
   operations: Operation[],
   geometry: ImportedGeometry[],
   nests: NestRecord[] | undefined,
+  context?: PartGridContext,
 ): ToolpathSection[] {
   const geoById = new Map(geometry.map((g) => [g.id, g]))
   const nestById = new Map((nests ?? []).map((n) => [n.id, n]))
@@ -227,7 +270,8 @@ export function collectToolpathSections(
     } else {
       const local = op.toolpathMoves ?? []
       if (local.length === 0) continue
-      sections.push({ opId: op.id, toolId: op.toolId, moves: renderMovesForGeo(local, geo) })
+      const grid = context ? partGridSection(op, geo, context) : undefined
+      sections.push(grid ?? { opId: op.id, toolId: op.toolId, moves: renderMovesForGeo(local, geo) })
     }
   }
   return sections

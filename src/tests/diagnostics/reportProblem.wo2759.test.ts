@@ -34,7 +34,7 @@ const OP = {
   id: 'op-uuid-1', name: 'Customer Bracket Rev C', type: 'pocket_2d', enabled: true, status: 'ready', toolId: 'tool-1',
   geometrySelections: ['face-1'], params: { secretNote: 'C:\\Profiles\\example\\job.dxf', contour: [[1, 2], [3, 4]] },
   heights: {}, passes: { stepdown: 1.5, stepover: 3, stockToLeave: 0.2, finishPasses: 1, springPasses: 0 },
-  linking: { entryType: 'ramp_helical', rampAngle: 2, rampLength: 0, leadInRadius: 1, leadOutRadius: 1, retractType: 'minimum', transitionType: 'safe_height' },
+  linking: { entryType: 'ramp_helical', rampAngle: 2, rampLength: 0, leadInRadius: 1, leadOutRadius: 1, },
 } as unknown as Operation
 const TOOL = {
   id: 'tool-1', name: 'MySecretVendor 6mm', type: 'flat_endmill', diameter: 6, fluteLength: 20, numberOfFlutes: 3,

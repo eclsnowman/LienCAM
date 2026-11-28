@@ -364,10 +364,10 @@ describe('PostProcessModal setup-sheet download control (WO-1842)', () => {
   })
 
   it('renders a setup-sheet download control; clicking it downloads a .txt matching the builder output', async () => {
-    const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+    const { PostProcessModal } = await import('../support/newUiSurfaces')
     render(createElement(PostProcessModal))
-    const { useCamStore } = await import('../../store')
-    act(() => { useCamStore.getState().openModal('post-process') })
+
+    openPostCard()
 
     // Turn off "Include LienCAM context": its LCX1 comment block embeds a
     // real-time generatedAt timestamp, which would make the posted bytes (and
@@ -377,12 +377,10 @@ describe('PostProcessModal setup-sheet download control (WO-1842)', () => {
       .querySelector('input[type="checkbox"]') as HTMLInputElement
     fireEvent.click(contextToggle)
 
-    const sheetBtn = screen.getByTestId('post-download-setup-sheet')
-    expect(sheetBtn.hasAttribute('disabled')).toBe(false)
+    runPostCommand('post.setupSheet')
 
-    fireEvent.click(sheetBtn)
-
-    await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled())
+    // The PDF follows the text download; wait for it before tearing down the document.
+    await waitFor(() => expect(capturedFilenames[1]).toMatch(/\.setup\.pdf$/))
 
     expect(capturedFilenames[0]).toMatch(/\.setup\.txt$/)
     expect(capturedBlobs[0].type).toBe('text/plain')
@@ -402,3 +400,5 @@ describe('PostProcessModal setup-sheet download control (WO-1842)', () => {
     expect(String(capturedBlobs[0].parts[0])).toBe(expectedSheet)
   })
 })
+
+const { openPostCard, runPostCommand } = await import('../support/newUiPost')

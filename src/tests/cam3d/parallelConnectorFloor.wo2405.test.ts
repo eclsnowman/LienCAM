@@ -90,12 +90,14 @@ describe('WO-2405 Parallel finish links stay on the operation floor', () => {
     const lowestCut = moves.filter(m => m.role === 'cut').reduce((z, m) => Math.min(z, m.z), Infinity)
     expect(lowestCut, 'passes clipped exactly at the floor').toBeCloseTo(bottom, 6)
     expect(r.partBottomWcs + r.wcsOriginMachineZ, 'part surface reaches below the floor').toBeLessThan(bottom)
-    expect(moves.filter(m => m.role === 'stepover').length, 'stay-down links present').toBeGreaterThan(0)
+    // Owner approved non-cutting travel instead of cutting stepovers on 2026-11-07 (PR #612).
+    expect(moves.filter(m => m.type === 'rapid').length, 'connections between clipped passes').toBeGreaterThan(2)
+    expect(moves.filter(m => m.role === 'stepover')).toHaveLength(0)
 
     if (process.env.WO2405_EVIDENCE) {
       const { mkdirSync, writeFileSync } = await import('node:fs')
-      mkdirSync('src/tests/evidence/WO-2405', { recursive: true })
-      writeFileSync(`src/tests/evidence/WO-2405/moves-${process.env.WO2405_EVIDENCE}.json`, JSON.stringify({
+      mkdirSync('.test-scratch/src/tests/evidence/WO-2405', { recursive: true })
+      writeFileSync(`.test-scratch/src/tests/evidence/WO-2405/moves-${process.env.WO2405_EVIDENCE}.json`, JSON.stringify({
         label: process.env.WO2405_EVIDENCE, bottom, top, finishDepth: FINISH_DEPTH,
         below: below(moves, bottom),
         moves: moves.map(m => ({ role: m.role, x: m.x, y: m.y, z: m.z })),

@@ -53,6 +53,34 @@ const storeSource = readSource(STORE)
 // WO-2332 added `modelRefCheckRun` (below): one verifyModelReferences run in flight.
 const CURRENT_CHANNEL_NAMED_EXCLUSIONS = [
   ...CHANNEL_NAMED_EXCLUSIONS.filter((e) => e.id !== 'defaultMachine'),
+  // WO-3375 (2d1e7a859c, one progress card with Cancel for every long job) added these three.
+  {
+    id: 'toolpathRunCancels',
+    file: STORE,
+    name: 'toolpathRunCancels',
+    reason:
+      'WO-3375 count of cancelled toolpath runs: a plain number that cancelToolpathRun increments and ' +
+      'the 2.5D/3D compute continuations compare to drop a cancelled run\'s late result. It holds no ' +
+      'sketch payload, timer or writer, and only ever stops a toolpath write; it cannot carry a sketch write.',
+  },
+  {
+    id: 'activeBrepImport',
+    file: STORE,
+    name: 'activeBrepImport',
+    reason:
+      'WO-3375 cancel token of the STEP import in flight: a {cancelled} flag importBrepGeometry checks ' +
+      'between its awaits and cancelBrepImport sets. It only stops the import adding its part (geometry ' +
+      'and the STEP cache); it holds no sketch payload, timer or deferred sketch writer.',
+  },
+  {
+    id: 'RESTORE_POINT_KEYS',
+    file: STORE,
+    name: 'RESTORE_POINT_KEYS',
+    reason:
+      'WO-3375 key list of a Cancel restore point: an `as const` readonly tuple of store field names, ' +
+      'never written after module load. It is data, not a channel; what the restore point does with ' +
+      'the sketch stacks is the sketchHistoryRestoreCensus\'s question, not this one.',
+  },
   {
     id: 'modelRefCheckRun',
     file: STORE,

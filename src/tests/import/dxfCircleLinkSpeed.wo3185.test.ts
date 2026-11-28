@@ -47,8 +47,12 @@ describe('WO-3185 DXF circle links', () => {
   })
 
   it('concentric circles and same-centre circles on another layer each keep their own', () => {
-    const { loops } = importDXF(drawing([circle('A', 5, 5, 3), circle('A', 5, 5, 2), circle('B', 5, 5, 3)]))
-    expect(loops.map(loop => [loop.layerId, diameter(loop)]).sort()).toEqual([['A', 4], ['A', 6], ['B', 6]])
+    const { loops, layers } = importDXF(drawing([circle('A', 5, 5, 3), circle('A', 5, 5, 2), circle('B', 5, 5, 3)]))
+    // WO-3357 (4f2b9327a9): match DXF names through their minted layer IDs.
+    expect(new Set(layers.map(layer => layer.id)).size).toBe(2)
+    for (const layer of layers) expect(layer.id).not.toBe(layer.name)
+    expect(loops.map(loop => [layers.find(layer => layer.id === loop.layerId)!.name, diameter(loop)]).sort())
+      .toEqual([['A', 4], ['A', 6], ['B', 6]])
   })
 
   it('a closed polyline is not given a circle diameter', () => {

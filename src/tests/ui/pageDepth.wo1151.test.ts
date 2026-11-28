@@ -1,11 +1,12 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const root = process.cwd()
-const tokens = readFileSync(path.join(root, 'src/theme/tokens.css'), 'utf8')
-const app = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8')
-const capture = readFileSync(path.join(root, 'src/tests/evidence/WO-1151/capture.mjs'), 'utf8')
+const tokens = readFileSync(fixturePath(path.join(root, 'src/theme/tokens.css')), 'utf8')
+const app = readFileSync(fixturePath(path.join(root, 'src/styles/app.css')), 'utf8')
+const capture = readFileSync(fixturePath(path.join(root, 'src/tests/fixtures/WO-1151/capture.mjs')), 'utf8')
 
 function declaration(source: string, name: string): string | undefined {
   return source.match(new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}\\s*:\\s*([^;]+);`, 'm'))?.[1].trim()

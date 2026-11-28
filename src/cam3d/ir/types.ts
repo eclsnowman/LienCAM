@@ -1,3 +1,5 @@
+import type { RasterLinkContext } from '../../lib/cam/operationManifest';
+import type { LiftReason } from '../../types';
 // cam3d L6: Toolpath Intermediate Representation (IR).
 //
 // One IR, three consumers (preview, simulation, post). Strategies emit this
@@ -13,6 +15,7 @@ export type IrMoveRole =
   | 'ramp'
   | 'lead_in'
   | 'lead_out'
+  | 'link'
   | 'stepover'
   | 'finish';
 
@@ -33,9 +36,28 @@ export type IrMove = {
   j?: number;
   cw?: boolean;
   role?: IrMoveRole;
+  /** WO-3472: preserve the pre-label motion class through fitting and feeds. */
+  motionRole?: 'cut' | 'finish';
+  /** Keep the exact vertices certified/priced by the non-cutting link planner. */
+  preserveLinkGeometry?: true;
+  /** Proved non-cutting wall transition; the intervening flight retains the stock gap. */
+  linkPhase?: 'departure' | 'arrival';
+  /** A side arrival into a pass start already in material: published as a cutting link. */
+  entersMaterial?: true;
+  /** P1-T2: share of the cutting feed the shared load-feed pass allows here (0.5..1); the
+   *  conversion posts min(role feed, cutting feed x share). Above 1 (DRAFT, FD9/FD10): the
+   *  chip-feed raise, posted only on a move at the cutting feed. Absent = no load cap. */
+  loadScale?: number;
+  /** Spec L6: why a rising travel move lifts (tags only; never geometry, not fingerprinted). */
+  liftReason?: LiftReason;
+  liftReasonDetail?: string;
+  /** Spec S1/L6: the stock grid cell (mm) the linker proved this lift's link on (data only). */
+  liftProofCellMm?: number;
 };
 
 export type ToolpathIR = {
+  /** Optional production stock handoff for composite finishing; not cutting geometry. */
+  remainingStock?: RasterLinkContext['remaining'];
   moves: IrMove[];
   meta: {
     strategyId: string;
@@ -108,6 +130,10 @@ function canonMove(m: IrMove): string {
   if (m.j !== undefined) s += ';j=' + canonNum(m.j);
   if (m.cw !== undefined) s += ';cw=' + (m.cw ? '1' : '0');
   if (m.role !== undefined) s += ';role=' + m.role;
+  if (m.motionRole !== undefined) s += ';motionRole=' + m.motionRole;
+  if (m.preserveLinkGeometry) s += ';preserveLinkGeometry=1';
+  if (m.linkPhase) s += ';linkPhase=' + m.linkPhase;
+  if (m.loadScale !== undefined) s += ';loadScale=' + canonNum(m.loadScale);
   return s;
 }
 

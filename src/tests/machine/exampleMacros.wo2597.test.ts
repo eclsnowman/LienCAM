@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -134,7 +135,7 @@ describe('WO-2597 examples through the production MDI route on the desk simulato
       })
 
       expect(sendMdiLine('M300')).toBe(true)
-      const backY = machine.travel.y - 5
+      const backY = machineTravel(machine).y - 5
       await answerAll([-5, 5, backY])
       await vi.advanceTimersByTimeAsync(30000)
       expect(sent.indexOf('G21 G90 G53 G0 Z-5'), consoleText() + JSON.stringify(sent)).toBeLessThan(sent.indexOf(`G21 G90 G53 G0 X5 Y${backY}`))

@@ -34,6 +34,10 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
   pocket: {
     tool: 'Outil',
     clearanceAllowanceMm: 'Dégagement de la queue',
+    minimizeZTravel: 'Réduire les trajets en Z',
+    endCondition: 'Condition de fin',
+    pastStockBottom: 'Sous le dessous du brut',
+    targetEndWcs: 'Fin de coupe (Z du WCS)',
     boundarySource: 'Contour',
     geometry: 'Géométrie',
     direction: 'Sens d’usinage',
@@ -62,6 +66,8 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
     cornerReliefEngagement: 'Engagement max.',
     help: {
       clearanceAllowanceMm: 'Dégagement gardé entre le col, la queue ou le porte-outil et la pièce ou la matière restante',
+      minimizeZTravel: 'Désactivé : les trajets entre coupes remontent à la hauteur de retrait',
+      endCondition: 'Où le vidage s’arrête. Automatique le choisit d’après le contour',
       stepdown: 'Profondeur de coupe axiale par passe',
       stepover: 'Engagement radial entre les passes',
       stockToLeave: 'Matière laissée sur les parois pour une passe de finition',
@@ -76,6 +82,7 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
     },
   },
   choice: {
+    planarEnd: { auto: 'Automatique', geometry_floor: 'Fond du contour', through_stock: 'À travers le brut', explicit_depth: 'Z du WCS' },
     boundary: { geometry: 'Géométrie sélectionnée', stock: 'Brut' },
     direction: { climb: 'En avalant', conventional: 'En opposition' },
     fill: { outside_in: 'De l’extérieur vers l’intérieur', inside_out: 'De l’intérieur vers l’extérieur' },

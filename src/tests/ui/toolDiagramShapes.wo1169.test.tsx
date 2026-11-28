@@ -16,7 +16,7 @@ const memoryStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 type ShapeFixture = Pick<Tool,
@@ -82,8 +82,8 @@ function libraryHash(): string {
 }
 
 function row(label: string): HTMLElement {
-  const match = Array.from(document.querySelectorAll<HTMLElement>('.tool-form-section .mform-row'))
-    .find((candidate) => candidate.querySelector('.mform-label')?.textContent?.trim().startsWith(label))
+  const match = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="tl-tool-card"] .kit-proprow'))
+    .find((candidate) => candidate.querySelector('.kit-proprow-label')?.textContent?.trim().startsWith(label))
   if (!match) throw new Error(`Missing Tool Library row: ${label}`)
   return match
 }
@@ -99,7 +99,12 @@ function setNumeric(label: string, value: number): void {
 }
 
 function selectTab(name: string): void {
-  act(() => { fireEvent.click(screen.getByRole('button', { name })) })
+  const section = screen.getByTestId(`tl-section-${name.toLowerCase()}`)
+  if (section.getAttribute('data-open') === 'false') fireEvent.click(section.querySelector('button')!)
+  if (name === 'Cutter') {
+    const more = screen.getByTestId('tl-section-cutter-more')
+    if (more.getAttribute('data-open') === 'false') fireEvent.click(more.querySelector('button')!)
+  }
 }
 
 function applyFixture(fixture: ShapeFixture): void {
@@ -112,8 +117,8 @@ function applyFixture(fixture: ShapeFixture): void {
   const isProbe = fixture.type === 'probe'
   setNumeric(isProbe ? 'Ball (tip) diameter' : 'Diameter', fixture.diameter)
   setNumeric('Shank diameter', fixture.shankDiameter)
-  setNumeric('Overall length', fixture.overallLength)
-  setNumeric(isProbe ? 'Stylus length (from tip)' : 'Flute length (from tip)', fixture.fluteLength)
+  setNumeric('Overall', fixture.overallLength)
+  setNumeric(isProbe ? 'Stylus length (from tip)' : 'Flute length', fixture.fluteLength)
   setNumeric('Shoulder length (from tip)', fixture.shoulderLength ?? 0)
   setNumeric('Length below holder', fixture.lengthBelowHolder ?? fixture.fluteLength)
 
@@ -151,43 +156,38 @@ describe('WO-1169 Tool Library diagram shape research', () => {
 
     render(<ToolLibraryModal />)
     act(() => { useCamStore.getState().openModal('tool-library') })
-    act(() => { fireEvent.click(screen.getByRole('button', { name: 'New' })) })
+    act(() => { fireEvent.click(screen.getByTestId('tl-new-tool')) })
     const beforeBytes = libraryBytes()
     const beforeHash = libraryHash()
 
     for (const type of toolTypes) {
       for (const dimensions of [realistic[type], extreme[type]]) {
         applyFixture({ type, ...dimensions })
-        const svg = document.querySelector('.tool-diagram-col > svg')
+        const svg = document.querySelector('svg.tl-dw')
         expect(svg, `${type} should render an SVG`).not.toBeNull()
         expect(svg?.getAttribute('viewBox'), `${type} should have a finite diagram viewBox`)
           .toMatch(/^0 0 \d+(?:\.\d+)? \d+(?:\.\d+)?$/)
-        const drawingLeft = Number(svg?.getAttribute('data-drawing-left'))
-        const drawingRight = Number(svg?.getAttribute('data-drawing-right'))
-        const drawingTop = Number(svg?.getAttribute('data-drawing-top'))
-        const drawingBottom = Number(svg?.getAttribute('data-drawing-bottom'))
-        const drawingWidth = drawingRight - drawingLeft
-        const drawingHeight = drawingBottom - drawingTop
-        // WO-1173 preserves WO-1170's two profile scales while allowing the
-        // outer viewBox to grow around feature-attached drafting dimensions.
-        expect(
-          drawingWidth > 200 || drawingHeight > 250,
-          `${type} should reserve either a wide canvas or a tall drawing area`,
-        ).toBe(true)
-        expect(svg?.querySelectorAll('.tool-diagram-silhouette').length, `${type} should mark its silhouette paths for layout measurement`).toBeGreaterThan(0)
-        expect(svg?.querySelector('rect'), `${type} should render its diagram panel`).not.toBeNull()
-        expect(svg?.querySelector('path[d]'), `${type} should render a cutter silhouette`).not.toBeNull()
-        expect(svg?.textContent).toContain(type.replace(/_/g, ' '))
-        const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.tool-form-col .tool-form-section input'))
+        // Owner 2026-10-31 / ADR-0040: inspect the production New UI drawing,
+        // whose profile polygons replace Classic's canvas bounds and path classes.
+        const silhouettes = [...svg!.querySelectorAll('.tl-dw-flute, .tl-dw-shank')]
+        expect(silhouettes.length, `${type} should draw its profile`).toBeGreaterThan(0)
+        for (const shape of silhouettes) {
+          const points = shape.getAttribute('points')!.trim().split(/\s+/).map(p => p.split(',').map(Number))
+          expect(points.length).toBeGreaterThan(2)
+          expect(points.flat().every(Number.isFinite)).toBe(true)
+          expect(Math.max(...points.map(p => p[1]))).toBeGreaterThan(Math.min(...points.map(p => p[1])))
+        }
+        for (const dim of ['cutter', 'shank', 'lf', 'oal']) {
+          expect(screen.getByTestId(`tl-dim-${dim}`).textContent).toBeTruthy()
+        }
+        const inputs = [...screen.getByTestId('tl-section-cutter').querySelectorAll('input')]
         expect(inputs.length, `${type} should expose its cutter fields`).toBeGreaterThanOrEqual(7)
-        // A blank optional field (WO-2154's uncalibrated probe radii) reads
-        // through its placeholder.
-        expect(inputs.every((input) => input.value.trim().length > 0 || input.placeholder.trim().length > 0), `${type} fields should remain readable`).toBe(true)
+        expect(inputs.every(input => input.value === '' || Number.isFinite(Number(input.value)))).toBe(true)
       }
     }
 
     expect(libraryBytes()).toBe(beforeBytes)
     expect(libraryHash()).toBe(beforeHash)
-    expect(screen.getByRole('button', { name: 'Save Changes' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Save tool' })).not.toBeNull()
   })
 })

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3046: STEP import reads the file once.
 // CAM Import geometry gets its part name/colour from the geom reader's
 // names-only read (readStepAttributes), never from a second full importStep,
@@ -28,7 +29,7 @@ const FILES = [
   'test_fixtures/brep/fix_two_solids.step',
 ]
 function bytes(rel: string): ArrayBuffer {
-  const buf = readFileSync(join(ROOT, rel))
+  const buf = readFileSync(fixturePath(join(ROOT, rel)))
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
 }
 
@@ -131,7 +132,7 @@ describe('WO-3046 occt-model heal skip', () => {
   let oc: OcctModelModule
   beforeAll(async () => {
     _resetOcctModelForTest()
-    oc = await loadOcctModel({ wasmBinary: readFileSync(MODEL_WASM) })
+    oc = await loadOcctModel({ wasmBinary: readFileSync(fixturePath(MODEL_WASM)) })
   }, 120_000)
 
   it('a build without the BRepCheck binding heals every shape exactly as before', () => {
@@ -168,7 +169,7 @@ describe('WO-3046 occt-model heal skip', () => {
 
 describe('WO-3046 committed timing evidence (src/tests/evidence/WO-3046/timing.json)', () => {
   it('records a faster attribute read and a faster skipped heal, with identical attributes', () => {
-    const t = JSON.parse(readFileSync(join(ROOT, 'src/tests/evidence/WO-3046/timing.json'), 'utf8'))
+    const t = JSON.parse(readFileSync(fixturePath(join(ROOT, 'src/tests/fixtures/WO-3046/timing.json')), 'utf8'))
     const tray = t.rows.find((r: { file: string }) => r.file === 'Tray.step')
     expect(tray.sameAttributes).toBe(true)
     expect(tray.newMs).toBeLessThan(tray.oldMs)

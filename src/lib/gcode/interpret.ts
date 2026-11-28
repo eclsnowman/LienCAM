@@ -1,3 +1,4 @@
+import type { ToolLengthCommand } from './toolLengthCommand'
 // POSTED G-CODE, INTERPRETED INTO THE PROGRAM THE GEOMETRY ROUTE ALREADY RUNS
 // (WO-1335 - slice 4 of WO-1265, Operator's requirement, 2026-09-11).
 //
@@ -13,7 +14,7 @@
 // THE DIALECT IS WHAT THE UCCNC POSTS EMIT, NOT WHAT OUR POST EMITS
 // (architect re-scope, 2026-09-11T03:23Z). The first round of this order was
 // told "the dialect is LienCAM's own post, exactly" and implemented that
-// faithfully - and the result refused Operator's own Fusion output AND our own
+// faithfully - and the result refused Operator's own CAM output AND our own
 // two-setup posted file, the two files the acceptance names. The vocabulary
 // below is therefore measured from the files his machine is actually given:
 // a tool change is a BOUNDARY, `G91` is CONVERTED, `G43 H` is RESOLVED against
@@ -68,6 +69,8 @@ export interface GcodeInterpretOptions {
   /** Where the machine is, in `sessionWcs` work coordinates, at load. A file
    *  whose first move addresses every axis never consults it. */
   initialPosition: GcodeReaderPoint
+  currentTool?: number | null
+  toolLengthRegister?: boolean
   /** Machine-native units, used only when the file has no G20/G21 word. */
   machineUnits?: 'mm' | 'inch'
   /** Machine coordinates of each work origin, so a frame change can rebase the
@@ -120,6 +123,7 @@ export type GcodeStageEnd =
    *  however it ends. */
   | { kind: 'macro'; line: number; code: number; toolChange?: number }
   /** The last stage: M2/M30 ends the program. */
+  | { kind: 'tool-length'; line: number }
   | { kind: 'end' }
 
 /** THE OUTPUT STATE A FILE HAS COMMANDED: coolant, and (WO-1650) the machine's
@@ -151,6 +155,7 @@ export interface GcodeSpindleIntent {
  *  coordinates of `wcs`; a G53 move carries its machine target on the move so
  *  the bridge can stage that one block without applying the work offset. */
 export interface GcodeStage {
+  toolLength?: ToolLengthCommand
   wcs: GcodeWcs
   /** Source line of the block that opened this stage. */
   firstLine: number
@@ -266,7 +271,7 @@ const GEOMETRY_ROUTE_REFUSALS: readonly GcodeRefusedWord[] = []
 //    against the CONTROLLER'S OWN REPORTED work offset (work = machine -
 //    offset), and the bridge adds exactly that offset back when it stages the
 //    move. The round trip is closed, and refusing it turned Operator's own
-//    Fusion-posted file away at its first line of motion (`G53 G0 Z128.`).
+//    CAM-posted file away at its first line of motion (`G53 G0 Z128.`).
 //  - G81/G82/G83. A canned cycle needs NO new wire vocabulary: the reader
 //    expands it into the plain rapids and plunges this route already stages, so
 //    a drilled hole reaches the board as the moves that drill it.
@@ -274,7 +279,7 @@ const GEOMETRY_ROUTE_REFUSALS: readonly GcodeRefusedWord[] = []
 //    reader tracks the modal state and resolves every block against the
 //    position before it, so what this route stages is absolute BY
 //    CONSTRUCTION - which is exactly what a program executed by move id needs.
-//    Two third-party Fusion files and one of our own died on that refusal for
+//    Two third-party CAM-posted files and one of our own died on that refusal for
 //    no reason at all.
 //  - G43 H / G49. ACCEPTED, AND NEVER A REFUSAL. The H is resolved against the
 //    machine's tool table (WO-1677) and the length is folded into every
@@ -282,16 +287,16 @@ const GEOMETRY_ROUTE_REFUSALS: readonly GcodeRefusedWord[] = []
 //    tip positions UCCNC reaches applying its own table. Three stacked
 //    refusals used to guard a constant zero - no library, no matching tool
 //    number, H naming a tool other than the fitted one - and every one of
-//    them returned zero when it passed. Operator's own Fusion file, which UCCNC
+//    them returned zero when it passed. Operator's own CAM-posted file, which UCCNC
 //    runs, died at line 22 on `G43 H19`, and the sentence we printed asked
-//    him to renumber his Tool Library to match Fusion so we could hand back
+//    him to renumber his Tool Library to match the CAM program so we could hand back
 //    the zero we already had.
-//  - G28 (WO-1337). A HOME BLOCK IS A RETRACT, and every Fusion post opens and
+//  - G28 (WO-1337). A HOME BLOCK IS A RETRACT, and every CAM post opens and
 //    closes with one (`G28 G91 Z0`). On a HOMED machine the reader resolves it
 //    the way it resolves G53 - work = machine - offset - so what this route
 //    stages is plain rapids to numbers the soft-limit and table checks can
 //    see. On an unhomed machine there is no home to go to and it is still
-//    refused, at its own line, saying so. Two third-party Fusion files were
+//    refused, at its own line, saying so. Two third-party CAM-posted files were
 //    turned away at their first and seventh lines for this one word.
 //  - A HELICAL ARC (WO-1337). Operator's own file stops at line 31 on a `G3` whose
 //    Z ramps, and the endpoint Z is a field `ToolpathMove` and the bridge's
@@ -316,6 +321,8 @@ export function interpretGcodeProgram(
     dialect: options.dialect,
     sessionWcs: options.sessionWcs,
     initialPosition: options.initialPosition,
+    currentTool: options.currentTool,
+    toolLengthRegister: options.toolLengthRegister,
     machineUnits: options.machineUnits,
     workOffsets: options.workOffsets,
     // A HOMED MACHINE KNOWS WHERE HOME IS, so `G28` resolves into rapids the
@@ -335,7 +342,7 @@ export function interpretGcodeProgram(
     toolLengthInForceMm: options.toolLengthInForceMm,
     // A user macro is a line this app cannot run. It is REPORTED so the program
     // can hold at it and name it, rather than refused at the door (which turns
-    // away a whole Fusion file for one park-position call) or dropped silently
+    // away a whole CAM-posted file for one park-position call) or dropped silently
     // (which runs past something the operator was meant to do).
     macroMCodes: 'report',
     refuse: GEOMETRY_ROUTE_REFUSALS,
@@ -369,6 +376,8 @@ export function interpretGcodeProgram(
   let stageSpindleOn = false
   let stageSpindle: GcodeSpindleIntent | null = null
   let stageTool: number | null = null
+  let toolLength: ToolLengthCommand | undefined
+  let stageToolLength: ToolLengthCommand | undefined
   let stageCoolant: GcodeCoolantState = { flood: false, mist: false }
   // An M0/M1 with no motion behind it YET. It is not dead until the file ends
   // with no motion after it; until then it is the hold that opens the next
@@ -393,6 +402,7 @@ export function interpretGcodeProgram(
     if (kind === 'pause') nextBoundaryIsPause = true
     else if (kind === 'move' || kind === 'dwell' || kind === 'program-end') nextBoundaryIsPause = false
   }
+  let lengthOnlyLine: number | null = null
   let commandOnly = false
   const currentHasSteps = (): boolean => current.moves.length > 0 || current.dwells.length > 0 || commandOnly
   const openStageForStep = (line: number): void => {
@@ -400,6 +410,7 @@ export function interpretGcodeProgram(
     stageSpindleOn = spindleOn
     stageSpindle = spindleOn ? spindleIntent : null
     stageTool = tool
+    stageToolLength = toolLength
     stageCoolant = coolant
     if (openLine === null) openLine = line
   }
@@ -407,6 +418,7 @@ export function interpretGcodeProgram(
   const closeStage = (ends: GcodeStageEnd): void => {
     stages.push({
       wcs,
+      ...(stageToolLength ? { toolLength: stageToolLength } : {}),
       firstLine: openLine ?? current.lines[0] ?? 1,
       moves: current.moves,
       moveLines: current.lines,
@@ -423,6 +435,7 @@ export function interpretGcodeProgram(
     })
     current = { moves: [], lines: [], dwells: [] }
     commandOnly = false
+    lengthOnlyLine = null
     openLine = null
     pendingHold = null
     pendingMacro = null
@@ -554,8 +567,8 @@ export function interpretGcodeProgram(
         unknownCoolant.flood = unknownCoolant.mist = true
         // A MACRO CALL IS A LINE THIS APP CANNOT RUN, and the architect's
         // re-scope is explicit that ignoring it silently is not safe. It is
-        // also not a reason to turn away a 110,000-line Fusion file at the
-        // door: Fusion's UCCNC post emits exactly one (`M2001`, "Park Position
+        // also not a reason to turn away a 110,000-line CAM-posted file at the
+        // door: a CAM UCCNC post emits exactly one (`M2001`, "Park Position
         // to Screw Down Material"). So the program HOLDS at it, names it by
         // number, and the operator does at the machine what the macro would
         // have done - the same shape as every other hold on this route.
@@ -655,6 +668,12 @@ export function interpretGcodeProgram(
         break
 
       case 'tool-change': {
+        if (lengthOnlyLine !== null && !currentHasSteps()
+          && ((tool !== null && tool !== item.tool) || boundM6Lines.has(item.line))) {
+          openStageForStep(lengthOnlyLine)
+          closeStage({ kind: 'tool-length', line: item.line })
+        }
+        if (options.toolLengthRegister && tool !== null && tool !== item.tool) toolLength = undefined
         if (!tools.includes(item.tool)) tools.push(item.tool)
         const boundM6 = boundM6Lines.has(item.line)
         const sameTool = tool === null || tool === item.tool
@@ -798,6 +817,12 @@ export function interpretGcodeProgram(
         break
 
       case 'tool-length-offset':
+        if (options.toolLengthRegister) {
+          if (currentHasSteps()) closeStage({ kind: 'tool-length', line: item.line })
+          toolLength = item.command
+          stageToolLength = toolLength
+          lengthOnlyLine = item.line
+        }
         if (item.enabled && item.tool !== undefined) {
           toolLengthOffsets.push({ line: item.line, h: item.tool })
         }
@@ -821,7 +846,8 @@ export function interpretGcodeProgram(
     }
   }
 
-  if (currentHasSteps()) {
+  if (currentHasSteps() || lengthOnlyLine !== null) {
+    if (!currentHasSteps()) openStageForStep(lengthOnlyLine!)
     closeStage({ kind: 'end' })
   } else {
     // WO-2556: a final M0/M1 still waits for Cycle Start. An empty final

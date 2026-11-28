@@ -47,7 +47,7 @@ beforeAll(async () => { WRAPPER = await createGcsWrapper() }, 60_000)
 let restoreCanvas2d: (() => void) | null = null
 
 function blankSketch(): Sketch {
-  return { id: 's1', layerId: 'workbench', entities: [], constraints: [], dimensions: [], solveStatus: null }
+  return { id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities: [], constraints: [], dimensions: [], solveStatus: null }
 }
 
 interface Mount {

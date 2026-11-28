@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2015 Jack Qiao
 /* Seeded genetic algorithm for the nesting engine.
  *
  * PORTED from the vendored SVGnest GeneticAlgorithm

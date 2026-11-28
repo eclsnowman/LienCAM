@@ -60,7 +60,7 @@ const TEXT_ON_PATH: SketchEntity = {
 
 function freshSketch(): Sketch {
   return {
-    id: 's', layerId: 'l', entities: [LINE], constraints: [],
+    id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities: [LINE], constraints: [],
     dimensions: [{
       id: 'd1', kind: 'distance', driving: true, value: 10,
       a: { entityId: 'l1', site: 'start' }, b: { entityId: 'l1', site: 'end' },
@@ -557,6 +557,9 @@ describe('WO SKC-14C keystone: the context-menu anchor is PACKAGE state', () => 
     expect(menu).not.toBeNull()
     expect(menu.style.left).toBe('10px')
 
+    // Rule 7 repin (11-02, the selection menu ran ~25 rows off the page): Copy/Paste/Delete/
+    // Toggle construction/Group now sit in the "Edit ›" flyout; open it, then the same item.
+    act(() => { fireEvent.click(menu.querySelector('[data-submenu="edit"] .sketch-context-parent')!) })
     const del = screen.queryByText('Delete (Del)')
     expect(del, 'a selection offers Delete').not.toBeNull()
     act(() => { fireEvent.click(del!) })
@@ -599,6 +602,9 @@ describe('WO SKC-14C keystone: the context-menu anchor is PACKAGE state', () => 
       fireEvent.contextMenu(canvas, { clientX: 30, clientY: 40 })
     })
     expect(container.querySelector('.sketch-context-menu')).not.toBeNull()
+    // Rule 7 repin (11-02): with a selection, Paste sits in the "Edit ›" flyout (see above).
+    const edit = container.querySelector('[data-submenu="edit"] .sketch-context-parent')
+    if (edit) act(() => { fireEvent.click(edit) })
     const paste = screen.getByText('Paste (Ctrl+V)')
     act(() => { fireEvent.click(paste) })
 

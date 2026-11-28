@@ -387,7 +387,10 @@ describe('GEO-21-R1 (BK-63): box-corner chamfer bands — host-plane corner retr
       const notHealed = report.items.filter((i) => !i.healed)
       expect(notHealed.length).toBe(1)
       expect(notHealed[0].featureClass).toBe('pocket')
-      expect(notHealed[0].reason).toMatch(/did not reach a watertight solid/)
+      expect(notHealed[0].reason).toBe('Defeature could not close the body after removing this selection. Try removing one feature at a time or choose another feature.')
+      const detail = JSON.parse(String(res.diagnostics[0].params?.detail))
+      expect(detail.report.items.find((item: { featureKey: string }) => item.featureKey === notHealed[0].featureKey)?.reason)
+        .toMatch(/did not reach a watertight solid/)
 
       // the pre-R1 post-promise kernel failure string must never reach a user.
       for (const i of report.items) expect(i.reason ?? '').not.toMatch(/corner untrim of end face/)

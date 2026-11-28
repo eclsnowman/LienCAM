@@ -62,8 +62,8 @@ const { SolidsWorkbenchPage } = await import('../../components/model3d')
 const { createLocalGeomService } = await import('../../geom')
 const { useCamStore } = await import('../../store')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
-const EVIDENCE = resolve(process.cwd(), 'src/tests/evidence/WO-2794')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
+const EVIDENCE = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2794')
 const DOME_STEP = resolve(process.cwd(), 'test_fixtures/brep/fix_freeform.step')
 const CAPTURE = process.env.WO2794_CAPTURE === '1'
 const PI = Math.PI

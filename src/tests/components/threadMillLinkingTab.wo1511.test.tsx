@@ -71,7 +71,7 @@ function seedThreadOp() {
     passes: { stockToLeave: 0, finishPasses: 0, depthPerPass: 1, stepover: 0.4 },
     // The stray entryType a pre-existing saved op may carry - the tab must not
     // let the operator edit what the builder ignores.
-    linking: { entryType: 'ramp_linear', rampAngle: 5, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+    linking: { entryType: 'ramp_linear', rampAngle: 5, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, },
     params: {
       geometryId: GEO_ID, loopIds: ['loop-b'],
       threadKind: 'internal', externalReference: 'top',
@@ -152,7 +152,7 @@ describe('WO-1511 threadmill2d ignores linking.entryType', () => {
         bottomHeight: -9, bottomHeightMode: 'absolute',
       },
       passes: { stepdown: 5, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
-      linking: { entryType, rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+      linking: { entryType, rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, },
       tool: makeTool(), loops: [holeLoop()], wcsOrigin: { x: 0, y: 0, z: 0 },
     }
   }

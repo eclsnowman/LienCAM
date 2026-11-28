@@ -26,7 +26,7 @@ beforeAll(async () => {
 // Two lines joined at a corner by one coincident constraint (wholly internal).
 function twoLineSketch(): Sketch {
   return {
-    id: 'sk', layerId: 'L',
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
     entities: [
       { id: 'l1', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       { id: 'l2', kind: 'line', construction: false, start: { x: 10, y: 0 }, end: { x: 10, y: 8 } },

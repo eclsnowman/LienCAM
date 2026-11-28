@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { processFeature } from '../../lib/cam/adaptiveClearing2d/engine/processFeature'
-import { difference, ensureEngineClipperReady, netArea, offsetClosed, offsetOpenRound } from '../../lib/cam/adaptiveClearing2d/engine/clipperEngine'
+import { appendCutPass, processFeature, UnsafeReentryError, type AdaptivePass } from '../../lib/cam/adaptiveClearing2d/engine/processFeature'
+import { difference, ensureEngineClipperReady, netArea, offsetClosed, offsetClosedTree, offsetOpenRound } from '../../lib/cam/adaptiveClearing2d/engine/clipperEngine'
 import { buildSideEntrySeed } from '../../cam3d/rough/sideSeed'
 import { loopToRing } from '../../cam3d/rough/convert'
 import { ensureGeom2dReady } from '../../cam3d/geom2d'
@@ -8,6 +8,37 @@ import { ensureGeom2dReady } from '../../cam3d/geom2d'
 beforeAll(async()=>{await Promise.all([ensureEngineClipperReady(),ensureGeom2dReady()])})
 
 describe('3D adaptive wall-band ownership', () => {
+  it('rolls back a provisional entry when its connection to a narrow disconnected strip refuses', () => {
+    const pocket = [{x:0,y:0},{x:5,y:0},{x:5,y:5},{x:0,y:5}]
+    const strip = [{x:20,y:0},{x:25,y:0},{x:25,y:.02},{x:20,y:.02}]
+    const region = [pocket, strip]
+    const tree = offsetClosedTree(region, 0, .001)
+    const passes: AdaptivePass[] = []
+    const connect = () => appendCutPass(passes, [{x:21,y:.01},{x:24,y:.01}], [], [],
+      tree, region, 1, .5, .4, .001, .4,
+      {point:{x:2,y:2},radius:.5,mode:'helix'})
+    expect(connect).toThrow(UnsafeReentryError)
+    expect(passes).toEqual([])
+    // A retry must not find clearance donated by the refused provisional helix.
+    expect(connect).toThrow(UnsafeReentryError)
+    expect(passes).toEqual([])
+  })
+  it('cuts a narrow open stock strip without inventing a closed finish wall', () => {
+    const strip = [{x:0,y:0},{x:2,y:0},{x:2,y:20},{x:0,y:20}]
+    const radius = 3
+    const clearedSeed = buildSideEntrySeed([loopToRing(strip)],radius)
+    const result = processFeature({boundary:strip}, {
+      toolRadius:radius,stepOver:.25,tolerance:.05,helixDiameter:3,
+      wallFinish:true,singleWallPass:true,boundedPathCleanup:true,
+      wallCleanupAsWeGo:true,integralWallFollow:true,landingUncutCap:0,
+      skipOuterBoundaryCleanup:true,clearedSeed,
+    })
+    expect(result.stats.aborted).toBeUndefined()
+    expect(result.passes.some(pass=>pass.type==='cut')).toBe(true)
+    expect(result.passes.some(pass=>pass.type==='finish')).toBe(false)
+    expect(result.entries.map(entry=>entry.mode)).toEqual(['side'])
+    expect(netArea(difference([strip], result.cleared))).toBeLessThan(.1)
+  })
   for (const millingDirection of ['climb','conventional'] as const) {
     it(`clears the square perimeter once in ${millingDirection} direction`, () => {
       const stock=[{x:-5,y:-5},{x:45,y:-5},{x:45,y:45},{x:-5,y:45}]

@@ -1,18 +1,19 @@
 import { liveCatalog } from './catalogText'
+import { PropRow, Select, Toggle } from '../../kit'
+import { vfdFieldChoices, VfdFieldLayout, VfdHeading, VfdTable, VfdTableCell } from './VfdFieldLayout'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { type VfdDefinition } from '../../../lib/machine/vfd'
 import { type VfdLink } from '../../../lib/machine/vfd'
 import { type VfdCommandTable } from '../../../lib/machine/vfd'
-import { SectionHead } from './DefinitionFields'
 import {
   type MachineSpindleDriveDefinition,
   type MachineSpindleLinkDefinition,
 } from '../../../types'
 import { type VfdPortLinkState } from '../../../lib/machine/bridgeTransport'
-import { VFD_REGISTER_ROLES } from '../../../lib/machine/vfd'
+import { vfdMaximumIsCalibration, VFD_REGISTER_ROLES } from '../../../lib/machine/vfd'
 import { type VfdRegisterRole, type VfdOptionalRegisterRole } from '../../../lib/machine/vfd'
 import { VFD_OPTIONAL_REGISTER_ROLES } from '../../../lib/machine/vfd'
 import { type VfdFaultCodeRegister, type VfdFaultRule } from '../../../lib/machine/vfd'
@@ -105,6 +106,8 @@ export function vfdPathKey(path: VfdPath): string {
 }
 
 export interface VfdEditContext {
+  /** New UI stages a whole document until Save; Classic keeps its existing boundary. */
+  replace?: (definition: MachineSpindleLinkDefinition) => Promise<{ stored: boolean }>
   pending: Record<string, string>
   disabled: boolean
   onType: (path: VfdPath, value: string) => void
@@ -122,11 +125,14 @@ export function VfdReadout({ label, value, testId, path, edit, ariaLabel, width 
   ariaLabel?: string
   width?: number
 }) {
+  const rows = useContext(VfdFieldLayout)
+  const cell = useContext(VfdTableCell)
   const key = path ? vfdPathKey(path) : ''
+  const choices = rows ? vfdFieldChoices(key) : undefined
   const typed = path && edit && Object.prototype.hasOwnProperty.call(edit.pending, key)
     ? edit.pending[key]
     : (value ?? '')
-  return (
+  const field = (
     <span
       {...(path && edit ? { 'data-wired': '' } : { 'data-not-sent': '' })}
       data-testid={testId}
@@ -135,10 +141,19 @@ export function VfdReadout({ label, value, testId, path, edit, ariaLabel, width 
         fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)',
       }}
     >
-      {label !== '' && <span style={{ flex: 'none' }}>{label}</span>}
-      {path && edit ? (
+      {(!rows || cell) && label !== '' && <span style={{ flex: 'none' }}>{label}</span>}
+      {path && edit && choices ? (
+        <span data-value-home={`spindleLinkDefinition.${key}`}>
+          <Select ariaLabel={ariaLabel ?? (label || testId)} value={typed}
+            options={choices.map(value => ({ value: String(value), label: String(value) }))}
+            availability={edit.disabled ? { ready: false, reason: 'ui2-machine-areas.wo3390:applyingVfd' } : undefined}
+            onChange={value => edit.onCommit(path, value)} />
+        </span>
+      ) : path && edit ? (
         <input
           className="mform-input mform-input-mono"
+          data-value-home={`spindleLinkDefinition.${key}`}
+          data-vfd-compact={rows && cell && width < 118 ? '' : undefined}
           aria-label={ariaLabel ?? (label || testId)}
           value={typed}
           disabled={edit.disabled}
@@ -157,6 +172,8 @@ export function VfdReadout({ label, value, testId, path, edit, ariaLabel, width 
       )}
     </span>
   )
+  const rowLabel = label || ariaLabel || testId
+  return rows && !cell ? <PropRow label={rowLabel.charAt(0).toUpperCase() + rowLabel.slice(1)}>{field}</PropRow> : field
 }
 
 /** A number the document states, as text - and NOTHING when it does not state
@@ -186,7 +203,7 @@ export function withVfdValue(
   path: VfdPath,
   nextValue: unknown,
 ): VfdDefinition {
-  const copy = JSON.parse(JSON.stringify(definition)) as Record<string | number, unknown>
+  const copy = structuredClone(definition) as unknown as Record<string | number, unknown>
   let parent = copy
   for (const part of path.slice(0, -1)) {
     parent = parent[part] as Record<string | number, unknown>
@@ -387,6 +404,7 @@ function VfdLinkBlock({ machineId, definition, edit }: {
   edit: VfdEditContext
 }) {
   useText('control-screens-not-probing')
+  const fieldRows = useContext(VfdFieldLayout)
   const [draft, setDraft] = useState<VfdTransportDraft | null>(null)
   const [transportTyped, setTransportTyped] = useState<string | null>(null)
   const stored = definition.link.transport
@@ -405,7 +423,8 @@ function VfdLinkBlock({ machineId, definition, edit }: {
   const storeWhenWhole = (next: VfdTransportDraft): void => {
     const link = vfdDraftLink(next)
     if (link === null) return
-    void changeMachineVfdLinkTransport(machineId, definition as MachineSpindleLinkDefinition, link)
+    void (edit.replace ? edit.replace({ ...definition, link } as MachineSpindleLinkDefinition)
+      : changeMachineVfdLinkTransport(machineId, definition as MachineSpindleLinkDefinition, link))
       .then((outcome) => {
         if (outcome.stored) setDraft((current) => (current === next ? null : current))
       })
@@ -462,7 +481,7 @@ function VfdLinkBlock({ machineId, definition, edit }: {
       summary="How the bridge reaches the inverter, and how long it waits"
       testId="machine-def-panel-vfd-serial"
       slug="serial"
-      rows={vfdLinkRows(shownLink)}
+      rows={vfdLinkRows(shownLink).filter(([, , path]) => !fieldRows || path?.[1] !== 'transport')}
       edit={linkEdit}
     />
   )
@@ -486,22 +505,24 @@ function VfdRequiredParameters({ machineId, definition, edit }: {
   edit: VfdEditContext
 }) {
   useText('control-screens-not-probing')
+  const useFieldRows = useContext(VfdFieldLayout)
   const rows = (definition.requiredParameters ?? []) as VfdRequiredParameterRow[]
   const link = definition.link as unknown as Record<string, unknown>
   const store = (next: VfdRequiredParameterRow[], what: string): void => {
+    if (edit.replace) { void edit.replace({ ...definition, requiredParameters: next } as MachineSpindleLinkDefinition); return }
     void setMachineVfdRequiredParameters(
       machineId, definition as MachineSpindleLinkDefinition, next, what,
     )
   }
   return (
     <div data-testid="machine-def-panel-vfd-required" style={{ marginTop: 10 }}>
-      <SectionHead
+      <VfdHeading
         title={controlText('SpindleLinkSection.text021')}
         summary="This link cannot set them and cannot check them - they are yours to enter on the keypad"
         testId="machine-def-panel-vfd-required-head"
       />
       <div style={{ overflowX: 'auto', paddingBottom: 2 }}>
-        <table
+        <VfdTable label={controlText('SpindleLinkSection.text021')}
           className="mform-axis-table"
           data-testid="machine-def-panel-vfd-required-table"
           style={{ width: 'max-content', minWidth: '100%' }}
@@ -540,7 +561,7 @@ function VfdRequiredParameters({ machineId, definition, edit }: {
                             label={FOLLOWED_FIELD_LABEL[field]}
                             value={vfdText(link[field])}
                             testId={`machine-def-vfd-required-${slug}-value-${field}`}
-                            path={['link', field]}
+                            path={useFieldRows ? undefined : ['link', field]}
                             ariaLabel={`${name} ${FOLLOWED_FIELD_LABEL[field]}`}
                             width={followed.length > 1 ? 56 : 90}
                             edit={edit}
@@ -586,7 +607,7 @@ function VfdRequiredParameters({ machineId, definition, edit }: {
               )
             })}
           </tbody>
-        </table>
+        </VfdTable>
       </div>
       <button
         type="button"
@@ -648,7 +669,8 @@ function VfdFaultCodeRegisterSection({ machineId, definition, edit }: {
   // and run-state tables do, and `machineSession` resolves the Control machine
   // in the one place that owns that fallback.
   const store = (next: VfdFaultCodeRegister | undefined, what: string) =>
-    setMachineVfdFaultCodeRegister(machineId, definition as MachineSpindleLinkDefinition, next, what)
+    edit.replace ? edit.replace({ ...definition, registers: { ...definition.registers, faultCode: next } } as MachineSpindleLinkDefinition)
+      : setMachineVfdFaultCodeRegister(machineId, definition as MachineSpindleLinkDefinition, next, what)
 
   const whole = (text: string, low: number, high: number): number | null => {
     const value = Number(text)
@@ -701,13 +723,13 @@ function VfdFaultCodeRegisterSection({ machineId, definition, edit }: {
 
   return (
     <div data-testid="machine-def-panel-vfd-fault-register" style={{ marginTop: 10 }}>
-      <SectionHead
+      <VfdHeading
         title={controlText('SpindleLinkSection.text046')}
         summary="The register this drive reports faults in. Empty: it has none, and the fault is read from the operating-state word"
         testId="machine-def-panel-vfd-fault-register-head"
       />
       <div style={{ overflowX: 'auto', paddingBottom: 2 }}>
-        <table className="mform-axis-table" style={{ width: '100%' }}>
+        <VfdTable label={controlText('SpindleLinkSection.text046')} className="mform-axis-table" style={{ width: '100%' }}>
           <thead><tr><th>{controlText('SpindleLinkSection.text047')}</th><th>{controlText('SpindleLinkSection.text048')}</th><th>{controlText('SpindleLinkSection.text049')}</th><th>{controlText('SpindleLinkSection.text050')}</th></tr></thead>
           <tbody>
             <tr data-testid="machine-def-vfd-fault-register-row">
@@ -820,7 +842,7 @@ function VfdFaultCodeRegisterSection({ machineId, definition, edit }: {
               </td>
             </tr>
           </tbody>
-        </table>
+        </VfdTable>
       </div>
     </div>
   )
@@ -857,9 +879,9 @@ function VfdRunStateValues({ machineId, definition, edit }: {
   useText('control-screens-not-probing')
   const rows = definition.registers.runState.values ?? []
   const [draft, setDraft] = useState<VfdRunStateDraft | null>(null)
-  const store = (next: VfdRunStateValue[], what: string) => setMachineVfdRunStateValues(
-    machineId, definition as MachineSpindleLinkDefinition, next, what,
-  )
+  const store = (next: VfdRunStateValue[], what: string) => edit.replace
+    ? edit.replace({ ...definition, registers: { ...definition.registers, runState: { ...definition.registers.runState, values: next } } } as MachineSpindleLinkDefinition)
+    : setMachineVfdRunStateValues(machineId, definition as MachineSpindleLinkDefinition, next, what)
   const commitDraft = (next: VfdRunStateDraft): void => {
     const value = Number(next.value)
     if (
@@ -877,13 +899,13 @@ function VfdRunStateValues({ machineId, definition, edit }: {
 
   return (
     <div data-testid="machine-def-panel-vfd-run-state-values" style={{ marginTop: 10 }}>
-      <SectionHead
+      <VfdHeading
         title={controlText('SpindleLinkSection.text065')}
         summary="What each value read from the operating-state register means"
         testId="machine-def-panel-vfd-run-state-values-head"
       />
       <div style={{ overflowX: 'auto', paddingBottom: 2 }}>
-        <table className="mform-axis-table" style={{ width: '100%' }}>
+        <VfdTable label={controlText('SpindleLinkSection.text065')} className="mform-axis-table" style={{ width: '100%' }}>
           <thead><tr><th>{controlText('SpindleLinkSection.text066')}</th><th>{controlText('SpindleLinkSection.text067')}</th><th /></tr></thead>
           <tbody>
             {rows.map((entry, index) => (
@@ -1004,7 +1026,7 @@ function VfdRunStateValues({ machineId, definition, edit }: {
               </tr>
             )}
           </tbody>
-        </table>
+        </VfdTable>
       </div>
       <button
         type="button"
@@ -1030,10 +1052,11 @@ export function VfdRows({ title, summary, testId, slug, rows, edit }: {
   rows: VfdRow[]
   edit?: VfdEditContext
 }) {
+  const fieldRows = useContext(VfdFieldLayout)
   return (
-    <div data-testid={testId} style={{ marginTop: 10 }}>
-      <SectionHead title={title} summary={summary} testId={`${testId}-head`} />
-      <div style={{
+    <div data-testid={testId} className={fieldRows ? 'ui2-machine-rows' : undefined} style={fieldRows ? undefined : { marginTop: 10 }}>
+      <VfdHeading title={title} summary={summary} testId={`${testId}-head`} />
+      <div className={fieldRows ? 'ui2-machine-rows' : undefined} style={fieldRows ? undefined : {
         display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
         gap: '5px 16px',
       }}>
@@ -1086,9 +1109,11 @@ export function vfdOperationalSignature(
 ): string {
   return JSON.stringify(Object.fromEntries(
     Object.entries(definition)
-      .filter(([key]) => key !== 'verified'
-        && key !== 'provenance'
+      .filter(([key]) => key !== 'provenance'
         && key !== 'directionInverted'
+        && key !== 'libraryProfileId'
+        && key !== 'libraryProfileName'
+        && key !== 'libraryProfileSignature'
         && key !== 'directionInvertedProvenance'),
   ))
 }
@@ -1140,7 +1165,7 @@ function driveValue(
  * control authority after the existing link operation says it stored. */
 export function SpindleDrivePicker({
   machineId, definition, disabled, storedDrive, legacyKind = 'none',
-  newBoardDrive = newBoardSpindleDrive, onDriveChange, onDriveRefused,
+  newBoardDrive = newBoardSpindleDrive, onDriveChange, onDriveRefused, linkOnly = false,
 }: {
   machineId: string | null
   definition: VfdDefinition | MachineSpindleLinkDefinition | null | undefined
@@ -1150,13 +1175,23 @@ export function SpindleDrivePicker({
   newBoardDrive?: (signal: 'pwm' | 'analog-0-10v') => MachineSpindleDriveDefinition
   onDriveChange?: (drive: MachineSpindleDriveDefinition | undefined) => void
   onDriveRefused?: (drive: MachineSpindleDriveDefinition | undefined) => void
+  /** The New UI VFD link row: same operations, only None and supported inverter templates. */
+  linkOnly?: boolean
 }) {
   useText('control-screens-not-probing')
-  const committedValue = driveValue(definition, storedDrive)
+  const t = useText('ui2-machine-areas.wo3390')
+  const committedValue = linkOnly
+    ? definition ? driveValue(definition, { kind: 'modbus-vfd' }) : DRIVE_MANUAL
+    : driveValue(definition, storedDrive)
   const [pendingValue, setPendingValue] = useState<string | null>(null)
   const changeSequence = useRef(0)
   const changeQueue = useRef<Promise<void>>(Promise.resolve())
   const acceptedDrive = useRef<MachineSpindleDriveDefinition | undefined>(storedDrive)
+  // Drive and VFD link are two views of the same selection. A successful change in the
+  // other picker must also become this picker's rollback value before its next request.
+  useEffect(() => {
+    if (pendingValue === null) acceptedDrive.current = storedDrive
+  }, [pendingValue, storedDrive])
   const value = pendingValue ?? committedValue
   const shownKind = storedDrive === undefined ? legacyKind : storedSpindleDriveKind(storedDrive)
   const legacyLabel = SPINDLE_DRIVE_KIND_LABEL[shownKind]
@@ -1210,7 +1245,7 @@ export function SpindleDrivePicker({
 
   return (
     <label
-      data-testid="machine-def-vfd-drive"
+      data-testid={linkOnly ? undefined : 'machine-def-vfd-drive'}
       style={{
         display: 'contents',
         fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)',
@@ -1219,8 +1254,8 @@ export function SpindleDrivePicker({
       <select
         data-wired=""
         className="mform-select"
-        aria-label={controlText('SpindleLinkSection.text081')}
-        data-testid="machine-def-area-spindle-drive-value"
+        aria-label={linkOnly ? t('vfdLink') : controlText('SpindleLinkSection.text081')}
+        data-testid={linkOnly ? 'machine-def-area-spindle-vfd-link' : 'machine-def-area-spindle-drive-value'}
         value={value}
         disabled={disabled}
         aria-disabled={disabled}
@@ -1230,21 +1265,23 @@ export function SpindleDrivePicker({
           requestDriveChange(next)
         }}
       >
-        {value === DRIVE_LEGACY && (
+        {!linkOnly && value === DRIVE_LEGACY && (
           <option value={DRIVE_LEGACY}>{legacyLabel}</option>
         )}
-        <option value={DRIVE_MANUAL}>{SPINDLE_DRIVE_KIND_LABEL.manual}</option>
-        <option value={DRIVE_BOARD_PWM}>{boardPwmLabel}</option>
-        <option value={DRIVE_BOARD_ANALOG}>{SPINDLE_DRIVE_KIND_LABEL['board-analog']}</option>
-        <option value={DRIVE_RELAY}>{SPINDLE_DRIVE_KIND_LABEL.relay}</option>
+        <option value={DRIVE_MANUAL}>{linkOnly ? t('vfdLinkNone') : SPINDLE_DRIVE_KIND_LABEL.manual}</option>
+        {!linkOnly && <>
+          <option value={DRIVE_BOARD_PWM}>{boardPwmLabel}</option>
+          <option value={DRIVE_BOARD_ANALOG}>{SPINDLE_DRIVE_KIND_LABEL['board-analog']}</option>
+          <option value={DRIVE_RELAY}>{SPINDLE_DRIVE_KIND_LABEL.relay}</option>
+        </>}
         {value === DRIVE_CURRENT && (
           <option value={DRIVE_CURRENT}>
-            {controlText('SpindleLinkSection.text083', { value1: String(vfdText(definition?.name) ?? controlText('SpindleLinkSection.text082')) })}
+            {linkOnly ? definition?.name : controlText('SpindleLinkSection.text083', { value1: String(vfdText(definition?.name) ?? controlText('SpindleLinkSection.text082')) })}
           </option>
         )}
         {VFD_MODEL_TEMPLATES.map((template) => (
           <option key={template.id} value={`vfd:${template.id}`}>
-            {controlText('SpindleLinkSection.text084', { value1: String(template.label) })}
+            {linkOnly ? template.label : controlText('SpindleLinkSection.text084', { value1: String(template.label) })}
           </option>
         ))}
       </select>
@@ -1271,7 +1308,7 @@ export function vfdLinkSummary(definition: VfdDefinition | MachineSpindleLinkDef
 }
 
 export function SpindleLinkSection({
-  link, foreign, stored, storedIsStated, edit, machineId, showDrive = true,
+  link, foreign, stored, storedIsStated, edit, machineId, showDrive = true, fieldRows = false,
 }: {
   link: VfdPortLinkState
   foreign: boolean
@@ -1288,30 +1325,33 @@ export function SpindleLinkSection({
   /** The Drive picker. The Spindle area (WO-1691) carries it; the temporary
    *  Legacy tab keeps the page exactly as it stood (WO-1687) and does not. */
   showDrive?: boolean
+  fieldRows?: boolean
 }) {
   useText('control-screens-not-probing')
+  const areaText = useText('ui2-machine-areas.wo3390')
   const owner = machineId ?? null
   const definition = resolvedSpindleLink({ link, foreign, stored, storedIsStated })
   const applied = definition !== null && definition !== undefined
     && link.machineId !== null && !foreign && link.applied !== null
     && vfdOperationalSignature(link.applied) === vfdOperationalSignature(definition)
   return (
-    <div data-testid="machine-def-panel-vfd-link" style={{ marginBottom: 14 }}>
-      <SectionHead
+    <VfdFieldLayout.Provider value={fieldRows}>
+    <div data-testid="machine-def-panel-vfd-link" className={fieldRows ? 'ui2-machine-vfd-fields ui2-machine-rows' : undefined} style={fieldRows ? undefined : { marginBottom: 14 }}>
+      <VfdHeading
         title={controlText('SpindleLinkSection.text085')}
         summary="This machine's editable inverter definition"
         testId="machine-def-panel-vfd-link-head"
       />
-      <div
+      {!fieldRows && <div
         data-testid="machine-def-panel-vfd-link-boundary"
         style={{ fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)', marginBottom: 8 }}
-      >{controlText('SpindleLinkSection.text086')}</div>
+      >{controlText('SpindleLinkSection.text086')}</div>}
 
       {showDrive && (
         <SpindleDrivePicker machineId={owner} definition={definition} disabled={edit.disabled} />
       )}
 
-      {definition === null || definition === undefined ? (
+      {definition === null || definition === undefined ? (fieldRows ? null : (
         <div
           data-testid="machine-def-panel-vfd-link-absent"
           style={{ fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)' }}
@@ -1321,36 +1361,33 @@ export function SpindleLinkSection({
               + controlText('SpindleLinkSection.text088')
             : controlText('SpindleLinkSection.text089')}
         </div>
-      ) : (
+      )) : (
         <>
-          <div data-testid="machine-def-panel-vfd-apply-state" style={{ display: 'flex', gap: 16 }}>
+          {!fieldRows && <div data-testid="machine-def-panel-vfd-apply-state" style={{ display: 'flex', gap: 16 }}>
             <VfdReadout
               label={controlText('SpindleLinkSection.text090')}
               value={applied ? 'yes' : 'no'}
               testId="machine-def-vfd-applied"
             />
-            <VfdReadout
-              label={controlText('SpindleLinkSection.text091')}
-              value={definition.verified ? 'yes' : 'no'}
-              testId="machine-def-vfd-verified"
-            />
-          </div>
-          <label
+          </div>}
+          <div
             data-testid="machine-def-vfd-direction-inverted"
+            data-wired=""
             style={{
-              display: 'flex', alignItems: 'center', gap: 8, marginTop: 10,
+              display: 'flex', alignItems: 'center', marginTop: 10,
               fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)',
             }}
           >
-            <input
-              data-wired=""
-              type="checkbox"
-              aria-label={controlText('SpindleLinkSection.text092')}
-              checked={'directionInverted' in definition && definition.directionInverted === true}
-              disabled={edit.disabled}
-              aria-disabled={edit.disabled}
-              onChange={(event) => edit.onDirectionChange(event.target.checked)}
-            />{controlText('SpindleLinkSection.text093')}</label>
+            <VfdDirectionRow fieldRows={fieldRows}>
+              <Toggle
+              on={'directionInverted' in definition && definition.directionInverted === true}
+              label={fieldRows ? '' : controlText('SpindleLinkSection.text093')}
+              ariaLabel={controlText('SpindleLinkSection.text092')}
+              availability={edit.disabled ? { ready: false, reason: 'control-screens-not-probing:SpindleLinkSection.directionLocked' } : undefined}
+              onChange={(on) => edit.onDirectionChange(on)}
+            />
+            </VfdDirectionRow>
+          </div>
           <VfdRows
             title={controlText('SpindleLinkSection.text094')}
             summary="Which definition the bridge is running, and where it came from"
@@ -1358,10 +1395,12 @@ export function SpindleLinkSection({
             slug="identity"
             rows={[
               ['name', vfdText(definition.name), ['name']],
-              ['id', vfdText(definition.id), ['id']],
-              ['provenance', vfdText(definition.provenance?.kind)],
-              ['source', vfdText(definition.provenance?.source)],
-              ['schema version', vfdText(definition.schemaVersion)],
+              ...(!fieldRows ? [
+                ['id', vfdText(definition.id), ['id']],
+                ['provenance', vfdText(definition.provenance?.kind)],
+                ['source', vfdText(definition.provenance?.source)],
+                ['schema version', vfdText(definition.schemaVersion)],
+              ] as VfdRow[] : []),
               ['up-to-speed tolerance (rpm)', vfdText(definition.upToSpeedToleranceRpm), ['upToSpeedToleranceRpm']],
             ]}
             edit={edit}
@@ -1382,7 +1421,7 @@ export function SpindleLinkSection({
           />
 
           <div data-testid="machine-def-panel-vfd-registers" style={{ marginTop: 10 }}>
-            <SectionHead
+            <VfdHeading
               title={controlText('SpindleLinkSection.text096')}
               summary={
                 'Where each value lives on the inverter, how many registers it spans '
@@ -1392,7 +1431,7 @@ export function SpindleLinkSection({
               testId="machine-def-panel-vfd-registers-head"
             />
             <div style={{ overflowX: 'auto', paddingBottom: 2 }}>
-              <table
+              <VfdTable label={controlText('SpindleLinkSection.text096')}
                 className="mform-axis-table"
                 data-testid="machine-def-panel-vfd-register-table"
                 style={{ width: 'max-content', minWidth: '100%' }}
@@ -1429,7 +1468,7 @@ export function SpindleLinkSection({
                     )
                   })}
                 </tbody>
-              </table>
+              </VfdTable>
             </div>
           </div>
 
@@ -1471,13 +1510,13 @@ export function SpindleLinkSection({
           )}
 
           <div data-testid="machine-def-panel-vfd-status" style={{ marginTop: 10 }}>
-            <SectionHead
+            <VfdHeading
               title={controlText('SpindleLinkSection.text106')}
               summary="Which words of the status block become which reading"
               testId="machine-def-panel-vfd-status-head"
             />
             <div style={{ overflowX: 'auto', paddingBottom: 2 }}>
-              <table
+              <VfdTable label={controlText('SpindleLinkSection.text106')}
                 className="mform-axis-table"
                 data-testid="machine-def-panel-vfd-status-table"
                 style={{ width: 'max-content', minWidth: '100%' }}
@@ -1523,7 +1562,7 @@ export function SpindleLinkSection({
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </VfdTable>
             </div>
           </div>
 
@@ -1540,7 +1579,11 @@ export function SpindleLinkSection({
                   ? [['fault mask', vfdText(definition.fault.mask), ['fault', 'mask']] as VfdRow]
                   : []),
               ...Object.entries(definition.constants ?? {})
-                .map(([name, value]): VfdRow => [name, vfdText(value), ['constants', name]]),
+                .map(([name, value]): VfdRow => [
+                  fieldRows && name === 'maxRpm' && vfdMaximumIsCalibration(definition) ? areaText('vfdSpeedScaleReference') : name,
+                  vfdText(value),
+                  fieldRows && name === 'maxRpm' && !vfdMaximumIsCalibration(definition) ? undefined : ['constants', name],
+                ]),
             ]}
             edit={edit}
           />
@@ -1549,13 +1592,13 @@ export function SpindleLinkSection({
 
           {vfdText(definition.notes) !== null && (
             <div data-testid="machine-def-panel-vfd-notes" style={{ marginTop: 10 }}>
-              <SectionHead
+              <VfdHeading
                 title={controlText('SpindleLinkSection.text112')}
                 summary="What the definition's author wrote about this inverter"
                 testId="machine-def-panel-vfd-notes-head"
               />
               <VfdReadout
-                label="" value={vfdText(definition.notes)} testId="machine-def-vfd-notes"
+                label={fieldRows ? controlText('SpindleLinkSection.text112') : ''} value={vfdText(definition.notes)} testId="machine-def-vfd-notes"
                 path={['notes']} edit={edit}
               />
             </div>
@@ -1563,5 +1606,10 @@ export function SpindleLinkSection({
         </>
       )}
     </div>
+    </VfdFieldLayout.Provider>
   )
+}
+
+function VfdDirectionRow({ fieldRows, children }: { fieldRows: boolean; children: import('react').ReactNode }) {
+  return fieldRows ? <PropRow label={controlText('SpindleLinkSection.text093')}>{children}</PropRow> : children
 }

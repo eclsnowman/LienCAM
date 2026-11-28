@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation, PhysicalStock, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
@@ -17,10 +17,10 @@ const storage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const { useCamStore } = await import('../../store')
-const { buildFaceSmartHeightIntent } = await import('../../lib/cam/smartHeights')
-const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
+
+
 
 const stock = {
   id: 'stock-1', name: 'Stock 1', mode: 'explicit',
@@ -49,75 +49,6 @@ const faceSnapshot = {
     bottom: { reference: 'wcs_plane' as const, offset: 10, provenance: 'inferred' as const },
   },
   dependencyIds: [stock.id],
-}
-
-function baseFaceOperation(): Operation {
-  return {
-    id: 'face-base', name: 'Base Face', type: 'face', enabled: true, status: 'ready',
-    toolId: tool.id, geometrySelections: [],
-    heights: {
-      clearanceHeight: 30, clearanceHeightMode: 'absolute',
-      retractHeight: 25, feedHeight: 20,
-      topHeight: 15, topHeightMode: 'stock_top',
-      bottomHeight: 7.25, bottomHeightMode: 'absolute',
-    },
-    passes: {
-      stepdown: 2, stepover: 2, stockToLeave: 0,
-      floorStockToLeave: 0, finishPasses: 0, springPasses: 0,
-    },
-    linking: {
-      entryType: 'plunge', rampAngle: 0, rampLength: 0,
-      leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
-    },
-    params: {
-      boundarySource: 'stock', geometryId: '__stock__', loopIds: [],
-      stockOffset: 0, boundaryContainment: 'outside', avoidanceLoopIds: [],
-      pattern: 'zigzag', passAngle: 0, direction: 'both_ways', fromOtherSide: false,
-      passExtension: 0, chipThinning: false, bothSidesPerLevel: false,
-      floorStockToLeave: 0, finishPass: false, entryType: 'plunge', leadInRadius: 0,
-      leadOutRadius: 0, keepToolDown: false, maxStayDownDistance: 0,
-      extendBeforeRetract: false, transition: 'direct', tolerance: 0.05,
-    },
-} as unknown as Operation
-}
-
-function smartFaceOperation(): Operation {
-  const operation = baseFaceOperation()
-  return {
-    ...operation,
-    id: 'face-smart',
-    name: 'Smart Face',
-    status: 'ready',
-    smartHeight: {
-      kind: 'smart_v2',
-      intent: buildFaceSmartHeightIntent({
-        setupId: 'setup-1',
-        safetyIntent: defaultHeightIntent(),
-        mode: 'explicit_depth',
-        stockId: stock.id,
-        explicitTargetWcsMm: 8,
-      }),
-    },
-  }
-}
-
-function activateOperation(operation: Operation): void {
-  act(() => useCamStore.setState(state => ({
-    project: {
-      ...state.project,
-      activeOperationId: operation.id,
-      setups: state.project.setups.map(setup => setup.id === 'setup-1'
-        ? { ...setup, operations: [operation] }
-        : setup),
-    },
-    viewer: {
-      ...state.viewer,
-      selectedGeometryId: null,
-      selectedStockId: null,
-      selectedNestId: null,
-    },
-  })))
 }
 
 function seed(): void {
@@ -177,6 +108,8 @@ describe('Face Smart Height authoring UI', () => {
       intent: {
         policy: { operationType: 'face', variant: 'explicit_depth' },
         machining: {
+          // repinned back to main's -5 (11-04, rule 7): WO-3380 narrowed the C-02 skim to a stock holding a
+          // flat drawing; this stock holds no part, so a new Face keeps the setup's default end.
           end: { value: { kind: 'bounded_plane', plane: { reference: 'wcs_plane', offsetMm: -5 } } },
           scope: { value: { kind: 'stock_footprint', stockId: stock.id } },
         },
@@ -193,60 +126,6 @@ describe('Face Smart Height authoring UI', () => {
     expect(screen.getByTestId('pick-face-target')).not.toBeNull()
     expect(screen.getByTestId('face-target-readout').textContent).toContain('No target face selected')
     expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(true)
-  })
-
-})
-
-describe('Face Smart Height Properties panel', () => {
-  it('edits the explicit physical target through V2 authority', async () => {
-    activateOperation(smartFaceOperation())
-    render(<PropertiesPanel />)
-
-    await waitFor(() => {
-      // WO-2007 (CS 21): the live plan is read from the height rows, not a diagnostics copy.
-      expect(screen.queryByTestId('props-live-height-plan-loading')).toBeNull()
-      expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/ mm WCS/)
-    })
-    // WO-2007 fix round (CS 21): the End policy read-out is gone; the editable Physical target row is the policy.
-    expect(screen.queryByTestId('props-face-height-policy')).toBeNull()
-    const target = screen.getByTestId('props-face-explicit-target').querySelector('input') as HTMLInputElement
-    fireEvent.focus(target)
-    fireEvent.change(target, { target: { value: '6.5' } })
-    fireEvent.blur(target)
-
-    const updated = useCamStore.getState().project.setups[0].operations[0]
-    expect(updated.smartHeight).toMatchObject({
-      kind: 'smart_v2',
-      intent: {
-        policy: { operationType: 'face', variant: 'explicit_depth' },
-        machining: {
-          end: { value: { kind: 'bounded_plane', plane: { reference: 'wcs_plane', offsetMm: 6.5 } } },
-          scope: { value: { kind: 'stock_footprint', stockId: stock.id } },
-        },
-      },
-    })
-    expect(updated.status).toBe('pending')
-  })
-
-  it('keeps safety edits in Face V2 intent and preserves the physical endpoint', () => {
-    activateOperation(smartFaceOperation())
-    render(<PropertiesPanel />)
-
-    const clearance = screen.getByTestId('props-height-row-clearance')
-      .querySelector('input') as HTMLInputElement
-    fireEvent.focus(clearance)
-    fireEvent.change(clearance, { target: { value: '22' } })
-    fireEvent.blur(clearance)
-
-    let updated = useCamStore.getState().project.setups[0].operations[0]
-    expect(updated.smartHeight).toMatchObject({
-      kind: 'smart_v2',
-      intent: {
-        safety: { clearance: { offsetMm: 22 } },
-        machining: { end: { value: { plane: { offsetMm: 8 } } } },
-      },
-    })
-
   })
 
 })

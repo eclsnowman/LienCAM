@@ -14,8 +14,9 @@ const memoryStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
-const { HelpCenterModal } = await import('../../components/modals/HelpCenterModal')
-const { TopToolbar } = await import('../../components/toolbar/TopToolbar')
+const { HelpCenterModal } = await import('../support/newUiSurfaces')
+const { HelpMenu: TopToolbar } = await import('../../ui2/home/HelpMenu')
+const { useHelpOpen, openHelpTopic } = await import('../../help/helpOpen')
 const { BottomConsole } = await import('../../components/panels/BottomConsole')
 const { useCamStore } = await import('../../store')
 
@@ -23,7 +24,8 @@ afterEach(cleanup)
 
 beforeEach(() => {
   act(() => {
-    useCamStore.setState({ activeModal: null, consoleEvents: [], consoleReadThroughId: 0 })
+    useCamStore.setState(s => ({ activeModal: null, workspace: 'cam', viewer: { ...s.viewer, mode: 'setup' }, consoleEvents: [], consoleReadThroughId: 0 }))
+    useHelpOpen.setState({ requested: null, overlay: false })
   })
 })
 
@@ -37,18 +39,19 @@ describe('Help and troubleshooting', () => {
       </>,
     )
 
-    fireEvent.click(screen.getByTestId('toolbar-help'))
+    fireEvent.click(screen.getByTestId('ui2-help-menu'))
+    fireEvent.click(screen.getByTestId('ui2-help-center'))
     await waitFor(() => expect(screen.getByTestId('help-center')).toBeTruthy())
     // HELP-1 S2: opening Help selects the TOP CONTEXT SUGGESTION and pins the
     // suggested group. In a fresh session (workspace:cam + mode:setup) the
     // most specific match is the first-toolpath walkthrough (mode beats
     // workspace in the ranking).
-    expect(screen.getByTestId('help-suggested').textContent).toMatch(/Suggested for what you're doing/)
+    expect(screen.getByTestId('help-suggested-first-toolpath')).toBeTruthy()
     expect(screen.getByTestId('help-topic-content').textContent).toMatch(/Your first toolpath/)
 
     // Search narrows to a small filtered subset (exact counts would break
     // every time the index grows) and clicking a result shows its topic.
-    fireEvent.change(screen.getByTestId('help-search'), { target: { value: 'voxel' } })
+    fireEvent.change(screen.getByTestId('help-search').querySelector('input')!, { target: { value: 'voxel' } })
     const hits = screen.getAllByTestId(/^help-topic-/).filter((el) => el.tagName === 'BUTTON')
     expect(hits.length).toBeGreaterThanOrEqual(1)
     expect(hits.length).toBeLessThan(10)
@@ -56,7 +59,7 @@ describe('Help and troubleshooting', () => {
     expect(screen.getByTestId('help-topic-content').textContent).toMatch(/Stock simulation/)
     expect(screen.getByTestId('help-center').textContent).toMatch(/not an exhaustive manual/i)
 
-    fireEvent.change(screen.getByTestId('help-search'), { target: { value: 'keyboard' } })
+    fireEvent.change(screen.getByTestId('help-search').querySelector('input')!, { target: { value: 'keyboard' } })
     fireEvent.click(screen.getByTestId('help-topic-keyboard-shortcuts'))
     // Topic bodies are code-split per category (HELP-1 S1) - loaded async.
     await waitFor(() => {
@@ -64,7 +67,7 @@ describe('Help and troubleshooting', () => {
     })
     expect(screen.getByTestId('help-topic-content').textContent).toMatch(/Ctrl\+Z/)
 
-    fireEvent.click(screen.getByTestId('help-center-close'))
+    fireEvent.click(screen.getByRole('button', { name: /Close help/i }))
     expect(screen.queryByTestId('help-center')).toBeNull()
 
     fireEvent.click(screen.getByTestId('console-help'))
@@ -72,7 +75,7 @@ describe('Help and troubleshooting', () => {
       expect(screen.getByTestId('help-topic-content').textContent).toMatch(/Where error details live/)
     })
     await waitFor(() => {
-      expect(screen.getByTestId('help-topic-content').textContent).toMatch(/Warning, and Error buttons/i)
+      expect(screen.getByTestId('help-topic-content').textContent).toMatch(/Help > Messages/i)
     })
   })
 
@@ -88,18 +91,17 @@ describe('Help and troubleshooting', () => {
       useCamStore.getState().openModal('help')
     })
     await waitFor(() => expect(screen.getByTestId('help-center')).toBeTruthy())
-    const suggested = screen.getByTestId('help-suggested')
-    const rows = suggested.querySelectorAll('[data-testid^="help-topic-"]')
+    const rows = screen.getAllByTestId(/^help-suggested-/)
     // error:recent outranks the workspace match - error topics pin first.
-    expect(rows[0]?.getAttribute('data-testid')).toBe('help-topic-error-details')
+    expect(rows[0]?.getAttribute('data-testid')).toBe('help-suggested-error-details')
     expect(screen.getByTestId('help-topic-content').textContent).toMatch(/Where error details live/)
   })
 
   it('zooms an enlarged image in bounded wheel steps without scrolling the page and resets on reopen', async () => {
     render(<HelpCenterModal />)
-    act(() => useCamStore.getState().openModal('help'))
+    act(() => openHelpTopic('first-toolpath'))
     const trigger = await screen.findByRole('button', {
-      name: /Enlarge Five small screenshots showing import, setup, operation, toolpath view, and post process/i,
+      name: /Enlarge New UI Setup stock card and Toolpath ribbon/i,
     })
 
     fireEvent.click(trigger)
@@ -119,38 +121,28 @@ describe('Help and troubleshooting', () => {
     expect(screen.getByTestId('help-image-lightbox-image').getAttribute('data-zoom')).toBe('1.00')
   })
 
-  it('enters All topics collapsed, preserves deliberate disclosure choices, and resets them on reopen', async () => {
+  it('lists categories beside suggestions, filters by search, and resets search on reopen', async () => {
     render(<HelpCenterModal />)
     act(() => useCamStore.getState().openModal('help'))
-    await waitFor(() => expect(screen.getByTestId('help-suggested')).toBeTruthy())
-
-    fireEvent.click(screen.getByTestId('help-nav-tab-all'))
-    const categories = screen.getAllByTestId(/^help-cat-/) as HTMLButtonElement[]
-    expect(categories.length).toBeGreaterThan(0)
-    expect(categories.every((category) => category.getAttribute('aria-expanded') === 'false')).toBe(true)
-
-    fireEvent.click(categories[0])
-    expect(categories[0].getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(screen.getByTestId('help-nav-tab-suggested'))
-    fireEvent.click(screen.getByTestId('help-nav-tab-all'))
-    expect(screen.getAllByTestId(/^help-cat-/)[0].getAttribute('aria-expanded')).toBe('true')
-
-    fireEvent.click(screen.getByTestId('help-center-close'))
-    expect(screen.queryByTestId('help-center')).toBeNull()
+    await screen.findByTestId('help-suggested-first-toolpath')
+    expect(screen.getByTestId('help-topic-keyboard-shortcuts')).toBeTruthy()
+    const search = screen.getByTestId('help-search').querySelector('input')!
+    fireEvent.change(search, { target: { value: 'voxel' } })
+    expect(screen.queryByTestId('help-topic-keyboard-shortcuts')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Close help/i }))
     act(() => useCamStore.getState().openModal('help'))
-    await waitFor(() => expect(screen.getByTestId('help-suggested')).toBeTruthy())
-    fireEvent.click(screen.getByTestId('help-nav-tab-all'))
-    expect(screen.getAllByTestId(/^help-cat-/).every((category) => category.getAttribute('aria-expanded') === 'false')).toBe(true)
+    expect(screen.getByTestId('help-search').querySelector('input')!.value).toBe('')
+    expect(screen.getByTestId('help-topic-keyboard-shortcuts')).toBeTruthy()
   })
 
   it('maximizes help images and closes only the lightbox through every dismissal path', async () => {
     render(<HelpCenterModal />)
-    act(() => useCamStore.getState().openModal('help'))
+    act(() => openHelpTopic('first-toolpath'))
 
     const trigger = await screen.findByRole('button', {
-      name: /Enlarge Five small screenshots showing import, setup, operation, toolpath view, and post process/i,
+      name: /Enlarge New UI Setup stock card and Toolpath ribbon/i,
     })
-    const alt = 'Five small screenshots showing import, setup, operation, toolpath view, and post process'
+    const alt = 'New UI Setup stock card and Toolpath ribbon'
 
     // Pointer activation opens the maximized dialog; the obvious X closes it.
     fireEvent.click(trigger)

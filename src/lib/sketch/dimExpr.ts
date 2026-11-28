@@ -25,21 +25,30 @@
 // unfamiliar to which host is asking).
 import { evaluate, type ParamLookup } from '../../doc/params/evaluator'
 import { parseExpression } from '../../doc/params/parser'
+import { normalizeEntryScalar } from '../units/numberEntry'
 import { ParamParseError, type ParamDiag } from '../../doc/params/types'
 import { parseDimToMm, toDisplay, unitLabel, type Units } from '../ui/unitFormat'
 
 /** No sketch-local or project-parameter references exist yet for either sketcher (see module doc)
  *  -- every `ref` node reports "unknown", a typed PARAM_UNKNOWN_REFERENCE diagnostic, never a
  *  crash or a silent fallback value. */
-const NO_REFS: ParamLookup = () => ({ ok: false })
+export const NO_REFS: ParamLookup = () => ({ ok: false })
+
+/** True for text that starts with a name ("w", "width*2", "sqrt(w)"), never for a number. */
+function startsWithName(raw: string): boolean {
+  return /^[A-Za-z_]/.test(raw.trim())
+}
 
 export type CountInputResult =
   | { ok: true; countFloat: number; expression?: string }
   | { ok: false; message: string }
 
 export type DimInputResult =
-  | { ok: true; mm: number; expression?: string }
+  | { ok: true; mm: number; expression?: string; define?: { name: string; source: string } }
   | { ok: false; message: string }
+
+/** B-04 slice 2 (Make a parameter): "d1 = 40" typed in a dimension names a new part parameter. */
+const DEFINE_RE = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S.*)$/
 
 /**
  * Resolve raw count-field text to the dimensionless number it represents.
@@ -49,7 +58,7 @@ export type DimInputResult =
  */
 export function resolveCountInput(raw: string): CountInputResult {
   if (!isEquationInput(raw)) {
-    const v = parseInt(raw, 10)
+    const v = parseInt(normalizeEntryScalar(raw), 10)
     if (!Number.isFinite(v)) return { ok: false, message: 'not a number' }
     return { ok: true, countFloat: v }
   }
@@ -84,14 +93,16 @@ export function resolveCountToInteger(raw: string, min: number): { ok: true; cou
 
 /** Field-inline, plain-language text for a ParamDiag (ADR-0003 "no silent fallbacks": a typed
  *  error the user can read at the input, never a bare exception or a quiet revert). */
-export function formatParamDiag(diag: ParamDiag): string {
+export function formatParamDiag(diag: ParamDiag, namesAllowed = false): string {
   switch (diag.code) {
     case 'PARAM_SYNTAX_ERROR':
       return diag.params.detail || (diag.params.snippet ? `unexpected "${diag.params.snippet}"` : 'syntax error')
     case 'PARAM_UNKNOWN_FUNCTION':
       return `unknown function "${diag.params.snippet ?? diag.params.name ?? '?'}"`
     case 'PARAM_UNKNOWN_REFERENCE':
-      return `"${diag.params.name}" is not a known value (named references aren't supported in sketch equations yet)`
+      return namesAllowed
+        ? `"${diag.params.name}" is not a parameter of this part. Add it under Inspect > Parameters, or type a number.`
+        : `"${diag.params.name}" is not a known value (named references aren't supported in sketch equations yet)`
     case 'PARAM_DIVISION_BY_ZERO':
       return 'division by zero'
     case 'PARAM_MATH_DOMAIN':
@@ -131,7 +142,28 @@ export function isEquationInput(raw: string): boolean {
  * identity, so this is a plain arithmetic result; params/evaluator.ts's trig functions already
  * take/return degrees), matching today's plain-angle path one-for-one.
  */
-export function resolveDimInput(raw: string, isAngle: boolean, units: Units): DimInputResult {
+export function resolveDimInput(raw: string, isAngle: boolean, units: Units, lookup: ParamLookup = NO_REFS): DimInputResult {
+  raw = normalizeEntryScalar(raw)
+  // B-04 slice 2: where the host has part parameters (the Model sketcher), a typed name ("w",
+  // "w*2") is a formula too; the "=" is optional. Without them (CAM), names stay out, as before.
+  if (lookup !== NO_REFS) {
+    const define = DEFINE_RE.exec(raw)
+    if (define !== null) {
+      const [, name, input] = define
+      const normalized = normalizeEntryScalar(input.trim())
+      // Owner 2026-11-13: scalar assignment entry uses this field's units. Saved equations
+      // still use the expression engine's canonical units and keep their existing grammar.
+      const scalar = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)
+      const source = scalar && !isAngle && units === 'inch' ? `${normalized}in` : normalized
+      if (lookup(name).ok) {
+        return { ok: false, message: `"${name}" is already a parameter. Type ${name} to use it, or change it under Inspect > Parameters.` }
+      }
+      const value = resolveDimInput(`=${source.trim()}`, isAngle, units, lookup)
+      if (!value.ok) return value
+      return { ok: true, mm: value.mm, expression: `=${name}`, define: { name, source: source.trim() } }
+    }
+    if (startsWithName(raw)) raw = `=${raw.trim()}`
+  }
   if (isEquationInput(raw)) {
     const trimmed = raw.trim()
     const source = trimmed.slice(1)
@@ -143,8 +175,8 @@ export function resolveDimInput(raw: string, isAngle: boolean, units: Units): Di
       if (err instanceof ParamParseError) return { ok: false, message: formatParamDiag(err.diagnostic) }
       throw err // an unexpected non-ParamParseError is a real bug -- fail loud, don't swallow it here
     }
-    const result = evaluate(parsed.ast, NO_REFS)
-    if (!result.ok) return { ok: false, message: formatParamDiag(result.diag) }
+    const result = evaluate(parsed.ast, lookup)
+    if (!result.ok) return { ok: false, message: formatParamDiag(result.diag, lookup !== NO_REFS) }
     const mm = isAngle ? (result.value * Math.PI) / 180 : result.value
     return { ok: true, mm, expression: trimmed }
   }
@@ -158,9 +190,9 @@ export function resolveDimInput(raw: string, isAngle: boolean, units: Units): Di
  *  field's own OWN display convention (angle: degrees; linear: active display units, matching what
  *  committing would show once re-opened); failure shows the same fail-loud message
  *  `resolveDimInput` would refuse to commit. */
-export function previewDimInput(raw: string, isAngle: boolean, units: Units): { text: string; isError: boolean } | null {
-  if (!isEquationInput(raw)) return null
-  const r = resolveDimInput(raw, isAngle, units)
+export function previewDimInput(raw: string, isAngle: boolean, units: Units, lookup: ParamLookup = NO_REFS): { text: string; isError: boolean } | null {
+  if (!isEquationInput(raw) && !(lookup !== NO_REFS && startsWithName(raw))) return null
+  const r = resolveDimInput(raw, isAngle, units, lookup)
   if (!r.ok) return { text: r.message, isError: true }
   const shown = isAngle ? (r.mm * 180) / Math.PI : toDisplay(r.mm, units)
   const trimmed = +shown.toFixed(4)

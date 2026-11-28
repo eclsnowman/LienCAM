@@ -5,11 +5,13 @@ const ui2Actions: Translation<'ui2-actions.wo3280'> = {
   cancel: 'Abbrechen',
   escKey: 'Esc',
   locked: 'Gesperrt',
-  viewStyle: 'Ansichtsstil',
-  styleShaded: 'Schattiert',
-  styleShadedEdges: 'Schattiert mit Kanten',
-  styleWireframe: 'Drahtmodell',
-  styleHiddenEdges: 'Verdeckte Kanten',
+  viewMenu: 'Ansicht',
+  homeView: "Startansicht",
+  displayStyles: "Darstellungsstile",
+  floorGrid: "Bodenraster",
+  floorGridTip: "Bodenraster ein- oder ausblenden",
+  setHomeView: "Als Startansicht festlegen",
+  faceTip: 'Ansicht {{view}}',
 } as const
 
 export default ui2Actions

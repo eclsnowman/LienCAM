@@ -103,7 +103,6 @@ function storeSetup(): void {
   }
 }
 
-const FIT_T3 = 'Held for a tool change - fit T3, then press CYCLE START.'
 
 /** Two operations, T2 then T3, through the shipped GRBL post (as WO-2691):
  *  the change is written "( change tool to T3 )" and an M0, no T word. */
@@ -211,11 +210,14 @@ describe('WO-2863 Control readouts on the simulator (Sample hobby router, GRBL)'
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await runUntil(() => useMachineControl.getState().machineState === 'hold')
     await advance(300)
-    expect(currentOperatorTransport(), consoleText()).toMatchObject({ action: 'resume', nextAction: FIT_T3 })
-    // At the hold T2 is still in the spindle: the operator has not said otherwise.
+    // The owner 11-26: no tool setter, so T3 owes its Z zero first. The zero takes the kept stop; at
+    // the hold T2 is still in the spindle: the operator has not said otherwise.
+    expect(currentOperatorTransport(), consoleText()).toMatchObject({ action: 'none', cycleStartEnabled: false, nextAction: expect.stringContaining('fit T3') })
     expect(toolPanelReads()).toBe('T2')
+    expect(setWorkOffsetValue('G54', 'Z', -55)).toBe(true)
+    await runUntil(() => currentOperatorTransport().cycleStartEnabled)
 
-    // CYCLE START resumes - the same resume it always was - and T3 is the tool.
+    // One CYCLE START carries on past the change, and T3 is the tool.
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await advance(500)
     expect(useMachineControl.getState().machineState, consoleText()).not.toBe('hold')
@@ -251,3 +253,8 @@ describe('WO-2863 Help "The Control tab" says which routes show a tool-change ca
       + 'the program holds, the status sentence names the tool to fit, and CYCLE START resumes it.')
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

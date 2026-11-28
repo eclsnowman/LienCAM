@@ -72,7 +72,7 @@ function seedDrillOpOnBody(bodyId: string): void {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId: geo!.id, loopIds: [], cycleType: 'simple', peckDepth: 2,

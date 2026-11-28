@@ -151,7 +151,8 @@ describe('WO-3282 shortcut manager', () => {
     })
     bindDeclaredShortcuts(keys, reg, new Set(Object.values(rows)))
     expect(keys.lookup({ key: 'G', shiftKey: true })).toBe('toolpath.generateAll')
-    stored = { version: 1, bindings: { computeAllToolpaths: { key: 'd', shift: true }, 'openModal:new-operation': null } }
+    // WO-3376 repin: the ONE command key map, keyed by command id
+    stored = { version: 1, bindings: { 'toolpath.generateAll': 'Shift+D', 'toolpath.newOperation': null } }
     expect(keys.lookup({ key: 'G', shiftKey: true })).toBeUndefined()
     expect(keys.lookup({ key: 'n' })).toBeUndefined()
     expect(keys.handle({ key: 'D', shiftKey: true })).toBe(true)
@@ -320,7 +321,8 @@ describe('WO-3282 pre-READY audit fixes', () => {
     reg.register(command('sketch.line', 'sketch', { shortcut: 'H', run: line }))
     reg.register(command('toolpath.generateAll', 'toolpath', { run: all }))
     let ws: Workspace = 'sketch'
-    const stored = { version: 1, bindings: { computeAllToolpaths: { key: 'h', shift: false } } }
+    // WO-3376 repin: the stored keys are the ONE command key map, keyed by command id
+    const stored = { version: 1, bindings: { 'toolpath.generateAll': 'H' } }
     const keys = createShortcutManager({
       registry: reg, dialogs: createDialogStack(), context: () => at(ws),
       ...camShortcutSource({ computeAllToolpaths: 'toolpath.generateAll' }, () => stored),
@@ -339,7 +341,7 @@ describe('WO-3282 pre-READY audit fixes', () => {
     reg.register(command('toolpath.newOperation', 'toolpath', { shortcut: 'N', run: add }))
     const keys = createShortcutManager({
       registry: reg, dialogs: createDialogStack(), context: () => at('toolpath'),
-      ...camShortcutSource({ 'openModal:new-operation': 'toolpath.newOperation' }, () => ({ version: 1, bindings: { 'openModal:new-operation': null } })),
+      ...camShortcutSource({ 'openModal:new-operation': 'toolpath.newOperation' }, () => ({ version: 1, bindings: { 'toolpath.newOperation': null } }) /* WO-3376: one map, keyed by command id */),
     })
     bindDeclaredShortcuts(keys, reg)
     expect(keys.handle({ key: 'n' })).toBe(false)

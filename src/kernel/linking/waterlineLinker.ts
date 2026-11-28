@@ -1,46 +1,10 @@
-// WO-3026 (alpha.3 A3-12): the waterline linker, copied from
-// src/cam3d/strategies/waterline/link.ts (read-only, not edited). Changes: this header,
-// the imports (the pass shape is declared here; the traverse standoff comes through the
-// kernel 3D finishing linker, i.e. the standoff table). Parity `link.finish_linker_3d`
-// keeps waterline's own linker and 10 deg ramp; one 3D finishing linker is MD-66.
-//
-// cam3d L4 (waterline): links level passes into one IR move program.
-//
-// Lifting to clearance after every level and hopping between pockets adds
-// unnecessary travel. This linker uses a bounded stay-down distance and a
-// profile ramp with the numbers the operation already has:
-//
-//   STAY DOWN between consecutive passes when the next pass starts within
-//   min(stepdown, cutter radius) of where the last one ended and is at the
-//   same height or lower. The connector is then a short feed at the current
-//   height ('stepover') followed by a descent ALONG THE NEXT PASS at the ramp
-//   angle ('lead_in') -- a profile ramp. A closed pass takes as many
-//   laps as the drop needs (a helical profile ramp). The limit is the same
-//   proof pathbuild.ts uses for its raster links (WO-266 P1): a connector no
-//   longer than min(stepdown, r) cannot walk the cutter further out of the
-//   corridor the previous pass just swept than the pass itself bites.
-//
-//   RETRACT otherwise: straight up to the traverse plane, over, down to the
-//   Feed plane, then the same profile ramp from Feed down to the level.
-//
-// WHY THE DESCENT ALONG A LOWER LOOP CANNOT GOUGE THE PART. The slicer's loop
-// at height z bounds the region the cutter may occupy at z without touching
-// material at or above z (WO-284 section 4: the loop is the outline of
-// everything ABOVE z, the cap of a mushroom included). That free region can
-// only GROW with height -- material above z' > z is a subset of material
-// above z -- so every point of the loop at z is free at every height above
-// z. A vertical or ramped descent onto a lower loop therefore meets nothing
-// of the PART. What it may meet is in-process stock nobody has proved absent;
-// that is exactly what the stay-down bound above and the traverse plane
-// floored on the proven material top (pathbuild's TRAVERSE_STANDOFF_MM)
-// answer, the same way they do for the raster finish.
-//
-// Roles (ir/types.ts): rapid, plunge (degenerate vertical entry on a pass too
-// short to ramp), lead_in (the profile ramp), cut, stepover (stay-down feed).
-// Pure and deterministic: fixed iteration order, no RNG.
-
 import type { IrMove } from './ir';
+import { linkFinishProgram, linkFinishProgramAsync, type FinishBridgeOutcome } from './linkProgram';
+import type { TransitionSurface } from './cuttingTransition';
+import type { CutterSpec, RasterStockState } from './runtime';
+import type { RasterLinkContext } from './nonCuttingLink';
 import { TRAVERSE_STANDOFF_MM, type PathBuildHeights } from './finishLinker3d';
+import { AUTOMATIC_ENTRY_PATHS, entryFallback, reportEntry, zigzagEntry } from '../notices/entryReport';
 
 /** One waterline pass (src/cam3d/strategies/waterline/loops.ts WaterlinePass, structurally). */
 export interface WaterlinePass {
@@ -56,12 +20,25 @@ export interface WaterlinePass {
 }
 
 export interface WaterlineLinkPolicy {
+  cutter?: CutterSpec;
+  linking?: RasterLinkContext;
+  onRemaining?: (stock: RasterStockState) => void;
+  onEntryNotice?: (message:string)=>void;
   /** Level spacing, mm (> 0). */
   stepdown: number;
   /** Cutter radius, mm (> 0): the other half of the stay-down bound. */
   cutterRadiusMm: number;
   /** Profile-ramp descent angle from horizontal, degrees in (0, 90). Default 10. */
   rampAngleDeg?: number;
+  /** The finish floor hop's ridge limit, mm (F1b, finishHop.ts). Default the stepdown. */
+  maxStayDownDeviationZ?: number;
+}
+
+/** The owner 11-18: the shared stay-down transition between passes, tried where the planner would lift. */
+export interface WaterlineBridge {
+  /** Lowest allowed tip Z at each (x, y) pair: drops of the loops' own cutter on the part. */
+  surface: TransitionSurface;
+  onStep?: (outcome: FinishBridgeOutcome) => void;
 }
 
 const DEFAULT_RAMP_ANGLE_DEG = 10;
@@ -133,7 +110,7 @@ function startedAt(pass: WaterlinePass, at: { edge: number; t: number; x: number
  * Build the linked program. Passes arrive ALREADY ORDERED (see index.ts);
  * this function only decides how to get from one to the next.
  */
-export function linkWaterlinePasses(
+function waterlineCandidates(
   passes: readonly WaterlinePass[],
   heights: PathBuildHeights,
   policy: WaterlineLinkPolicy,
@@ -163,9 +140,9 @@ export function linkWaterlinePasses(
   const traverseZ = heights.materialTopZ === undefined
     ? clearanceZ
     : Math.max(clearanceZ, heights.materialTopZ + TRAVERSE_STANDOFF_MM);
-  const stayDownReach = Math.min(policy.stepdown, policy.cutterRadiusMm);
+  const wallCandidateReach = Math.min(policy.stepdown, policy.cutterRadiusMm);
   const rampTan = Math.tan((rampDeg * Math.PI) / 180);
-  const minRampPerimeter = 2 * policy.cutterRadiusMm; // shorter loops plunge
+  const minRampPerimeter = 2 * policy.cutterRadiusMm; // shorter loops zigzag
 
   const moves: IrMove[] = [];
   let px = NaN;
@@ -182,9 +159,9 @@ export function linkWaterlinePasses(
   /**
    * Descend from the current height to `pass.z` and cut the whole pass. A
    * closed pass ramps along itself (lapping when it is smaller than the ramp)
-   * and the cut runs one full loop from the touchdown point back to it; an
-   * open pass, and a closed one smaller than the cutter, plunges at its
-   * first vertex and is cut from there.
+   * and the cut runs one full loop from the touchdown point back to it.
+   * Open and small passes offer a stock-proved air approach or a path zigzag,
+   * then cut the complete pass from its first vertex.
    */
   const rampAndCut = (xy: Float64Array, closed: boolean, z: number): void => {
     const n = xy.length / 2;
@@ -196,28 +173,33 @@ export function linkWaterlinePasses(
       if (closed) push('feed', xy[0], xy[1], z, 'cut');
       return;
     }
-    // A ramp only ever earns its keep on a CLOSED pass, where the lap after
-    // touchdown cuts the stretch the ramp descended over. An OPEN pass has no
-    // lap: its first `drop / tan(ramp)` mm would be descended once and never
-    // cut at the level (audit finding 1). It plunges at its start instead --
-    // gouge-free by the descent invariant above -- and is cut from vertex 0.
-    // A closed pass whose perimeter is under one cutter diameter plunges too.
     const canRamp = closed && per >= minRampPerimeter;
-    if (!canRamp) {
-      push('feed', xy[0], xy[1], z, 'plunge');
+    // Offer the old low approach as a candidate, never as stock clearance.
+    // The shared linker proves its complete shaft against live preceding cuts
+    // and, if occupied, extends the entry along this same validated profile.
+    if (policy.linking?.remaining || policy.linking?.stockBounds) {
+      const arrivalZ = canRamp ? Math.min(pz, z + policy.stepdown) : z;
+      if (arrivalZ < pz) {
+        push('rapid', xy[0], xy[1], arrivalZ, 'rapid');
+        const points = Array.from({length:n}, (_,i) => ({x:xy[2*i],y:xy[2*i+1],z:arrivalZ}));
+        if (closed) points.push(points[0]);
+        AUTOMATIC_ENTRY_PATHS.set(moves.at(-1)!, {points,tanAngle:rampTan});
+        drop = pz - z;
+      }
+    }
+    if (drop <= Z_EPS) {
       for (let i = 1; i < n; i++) push('feed', xy[2 * i], xy[2 * i + 1], z, 'cut');
       if (closed) push('feed', xy[0], xy[1], z, 'cut');
       return;
     }
-    // The ramp descends at most one stepdown along the loop. A retract entry
-    // arrives from the Feed plane, which on a deep level is many stepdowns up;
-    // ramping all of it would lap a small loop dozens of times (audit finding
-    // 3: 23 laps for one entry). The descent to one stepdown above the level
-    // is a straight plunge at the loop's start, on ground the descent
-    // invariant proves free of the part.
-    if (drop > policy.stepdown + Z_EPS) {
-      push('feed', xy[0], xy[1], z + policy.stepdown, 'plunge');
-      drop = policy.stepdown;
+    if (!canRamp) {
+      const path=Array.from({length:n},(_,i)=>({x:xy[2*i],y:xy[2*i+1],z}));
+      const choice=entryFallback({ramp:()=>zigzagEntry(path,pz,rampTan)});
+      if(!choice) {reportEntry(policy.onEntryNotice,{chosen:'Ramp',used:'skip',at:{x:xy[0],y:xy[1]},reason:'the waterline loop is too short to ramp'});return;}
+      for(const p of choice.value)push('feed',p.x,p.y,p.z,'lead_in');
+      for (let i = 1; i < n; i++) push('feed', xy[2 * i], xy[2 * i + 1], z, 'cut');
+      if (closed) push('feed', xy[0], xy[1], z, 'cut');
+      return;
     }
     const rampLen = drop / rampTan;
     // Walk the pass (cyclically when closed) emitting lead_in vertices until
@@ -267,10 +249,11 @@ export function linkWaterlinePasses(
     const sy = xy[1];
     const reach = hasPosition ? Math.hypot(sx - px, sy - py) : Infinity;
     const sameOrLower = hasPosition && pass.z <= pz + Z_EPS;
-    if (hasPosition && sameOrLower && reach <= stayDownReach + Z_EPS) {
-      // Stay down: slide at the current height onto the next pass's start,
-      // then profile-ramp down to its level.
+    if (hasPosition && sameOrLower && reach <= wallCandidateReach + Z_EPS) {
+      // Candidate only: slide onto the next wall, then keep its cutting ramp.
+      // linkFinishProgram proves/prices this chord before any emission.
       push('feed', sx, sy, pz, 'stepover');
+      AUTOMATIC_ENTRY_PATHS.set(moves.at(-1)!,{points:Array.from({length:xy.length/2},(_,k)=>({x:xy[2*k],y:xy[2*k+1],z:pz})),tanAngle:rampTan});
       rampAndCut(xy, pass.closed, pass.z);
       continue;
     }
@@ -278,9 +261,28 @@ export function linkWaterlinePasses(
     if (hasPosition) push('rapid', px, py, traverseZ, 'rapid');
     push('rapid', sx, sy, traverseZ, 'rapid');
     if (feedZ < pass.z - Z_EPS) fail(`feedZ ${feedZ} below pass z ${pass.z}; the entry would gouge`);
-    push('rapid', sx, sy, feedZ, 'rapid');
+    const entryZ=heights.materialTopZ===undefined ? traverseZ : Math.max(feedZ,heights.materialTopZ+TRAVERSE_STANDOFF_MM);
+    push('rapid', sx, sy, entryZ, 'rapid');
     rampAndCut(xy, pass.closed, pass.z);
   }
   push('rapid', px, py, traverseZ, 'rapid');
   return moves;
+}
+
+/** Keep the family's wall/profile candidates; distance never certifies clearance. */
+export function linkWaterlinePasses(
+  passes: readonly WaterlinePass[], heights: PathBuildHeights, policy: WaterlineLinkPolicy,
+): IrMove[] {
+  return linkFinishProgram(waterlineCandidates(passes, heights, policy), heights,
+    policy.cutter ?? { kind: 'ball', diameter: policy.cutterRadiusMm * 2 }, policy.linking, policy.onRemaining,policy.onEntryNotice);
+}
+
+/** linkWaterlinePasses with the shared stay-down transition tried wherever the planner would lift. */
+export function linkWaterlinePassesBridged(
+  passes: readonly WaterlinePass[], heights: PathBuildHeights, policy: WaterlineLinkPolicy, bridge: WaterlineBridge,
+): Promise<IrMove[]> {
+  return linkFinishProgramAsync(waterlineCandidates(passes, heights, policy), heights,
+    policy.cutter ?? { kind: 'ball', diameter: policy.cutterRadiusMm * 2 }, policy.linking, policy.onRemaining, policy.onEntryNotice,
+    { ...bridge, rampAngleDeg: policy.rampAngleDeg ?? DEFAULT_RAMP_ANGLE_DEG,
+      hop: { stepover: policy.stepdown, ...(policy.maxStayDownDeviationZ !== undefined ? { maxStayDownDeviationZ: policy.maxStayDownDeviationZ } : {}) } });
 }

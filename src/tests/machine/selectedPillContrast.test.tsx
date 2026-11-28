@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-102: selected-pill contrast (Operator note 2) — the measured contrast of
@@ -26,9 +27,9 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 
-const appCss = readFileSync('src/styles/app.css', 'utf8')
-const tokensCss = readFileSync('src/theme/tokens.css', 'utf8')
-const captureScript = readFileSync('src/tests/evidence/WO-102/capture.mjs', 'utf8')
+const appCss = readFileSync(fixturePath('src/styles/app.css'), 'utf8')
+const tokensCss = readFileSync(fixturePath('src/theme/tokens.css'), 'utf8')
+const captureScript = readFileSync(fixturePath('src/tests/fixtures/WO-102/capture.mjs'), 'utf8')
 
 // -- CSS rule extraction (full app.css, comments stripped) --
 
@@ -111,7 +112,8 @@ describe('WO-102 note 2: measured contrast of selected pill text against its fil
   })
 
   it('the :disabled selector is in the chip-active rule list (prevents the 3.48:1 muted override)', () => {
-    const body = ruleBody('.control-page .control-chip-active:disabled')
+    // Owner 2026-11-17: disabled appearance uses the deferred paint flag.
+    const body = ruleBody('.control-page .control-chip-active:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])')
     expect(body).toContain('var(--text-active)')
     expect(body).toContain('var(--surface-2)')
     expect(body).toContain('box-shadow')
@@ -178,7 +180,7 @@ describe('WO-102 note 3: single-block explainer lives next to its button', () =>
     // Code-level assertion: the ControlStepRow renders the explainer with
     // this testid immediately after the Step button. The pixel capture in
     // src/tests/evidence/WO-102/ confirms it visually.
-    const tsx = readFileSync('src/components/machine/ControlTransportBar.tsx', 'utf8')
+    const tsx = readFileSync(fixturePath('src/components/machine/ControlTransportBar.tsx'), 'utf8')
     expect(tsx).toContain('data-testid="control-singleblock-explainer"')
     expect(tsx).toContain('control-mode-explainer')
   })
@@ -248,7 +250,7 @@ describe('WO-102 note 2 (binding): the three named pill groups apply control-chi
     // Code-level binding: ControlPage applies control-chip-active to the
     // Auto units chip when machineDisplayUnits === 'default'. Fails if a
     // later change stops applying the selected class to this named pill.
-    const tsx = readFileSync('src/components/machine/ControlPage.tsx', 'utf8')
+    const tsx = readFileSync(fixturePath('src/components/machine/ControlPage.tsx'), 'utf8')
     expect(tsx).toContain('data-testid="control-units-chips"')
     expect(tsx).toContain('data-testid="control-units-auto"')
     expect(tsx).toContain("unitsPref === 'default' ? 'control-chip-active' : ''")

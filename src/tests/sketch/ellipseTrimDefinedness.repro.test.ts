@@ -139,7 +139,7 @@ describe('REPRO: ellipse trim-to-construction vs definedness/dof', () => {
       { id: 'dMin', kind: 'minorRadius', driving: true, value: 5, entityId: 'E' },
     ]
     const before: Sketch = {
-      id: 'sk-repro', layerId: 'layer', entities, constraints, dimensions,
+      id: 'sk-repro', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions,
       solveStatus: null,
     }
 
@@ -251,7 +251,7 @@ describe('REPRO: ellipse trim-to-construction vs definedness/dof', () => {
       { id: 'dMinA', kind: 'minorRadius', driving: true, value: 5, entityId: 'A' },
     ]
     const before: Sketch = {
-      id: 'sk-repro-arc', layerId: 'layer', entities, constraints, dimensions,
+      id: 'sk-repro-arc', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions,
       solveStatus: null,
     }
     const pre = countSolves(before)
@@ -330,7 +330,7 @@ describe('REPRO: ellipse trim-to-construction vs definedness/dof', () => {
     ]
     useCamStore.setState({
       activeSketch: {
-        id: 'sk-store', layerId: 'layer', entities, constraints, dimensions,
+        id: 'sk-store', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions,
         solveStatus: null,
       },
       sketchSolveStatus: null,

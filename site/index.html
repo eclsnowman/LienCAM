@@ -36,9 +36,31 @@
         <li><a data-scene="S07" href="https://github.com/eclsnowman/LienCAM/wiki/Control"><span class="scene">{{scene:S07}}</span><span class="step-name">Control</span></a></li>
       </ol>
     </section>
+    <section class="whats-new" aria-labelledby="new-heading">
+      <h2 id="new-heading">What's new in the beta</h2>
+      <ul>
+        <li><strong>Drive the machine with a gamepad.</strong> Jog with the sticks of an Xbox-style controller: X and Y together on the diagonal, the machine follows the angle you hold, and how far you push sets the speed on a curve, so half a stick is a quarter of the speed and you can creep up on a part. A deadman button stops motion the moment you let go, and spare buttons can run Home, Safe Z, Unlock, Goto XY0 or any macro.</li>
+        <li><strong>Tool changes that can't cut at the wrong height.</strong> On a machine with no tool setter, every tool change stops until you set the new tool's Z zero, and the program will not resume on the old tool's zero.</li>
+        <li><strong>Safer stops.</strong> Held jogs also stop before a soft limit, and you can back off one without re-homing.</li>
+        <li><strong>Cleaner, faster toolpaths.</strong> 2D and 3D operations share one safe-link system with fewer retracts. 3D planning is much faster, and stock simulation updates only what changed, so scrubbing stays smooth.</li>
+        <li><strong>A rebuilt interface and Control screen.</strong> One new layout for Design, Setup, Toolpath, Simulate, Post and Machine, with big boxed readouts, a clear probe and limit status, and macros you can reach from the screen at the machine.</li>
+        <li><strong>Still one program, still yours.</strong> Sketch, model, toolpaths, simulated cut, G-code and machine control in one app on your own computer. No account, no cloud, free and open source.</li>
+      </ul>
+      {{beta-pictures}}
+      <h3>CAM improvements</h3>
+      <ul>
+        <li><strong>Fewer lifts.</strong> Waterline finish on the Knob example now makes 1 lift where it made 21. A NEMA17 motor-plate pocket drops from 15 lifts to 5 and from 613.9 s to 574.3 s. Links stay low or ride surface that is already cut, and never cross standing stock or clamps.</li>
+        <li><strong>Pocket and Face cut the hand you pick.</strong> Pocket now cuts the Climb or Conventional you choose: contact with the right hand went from 0.04% to 99.97%. Face Offset, One way and Spiral went from 0% to 100%.</li>
+        <li><strong>Chamfers that don't gouge.</strong> A chamfer on a modelled part now cuts its whole loop (it cut 0 mm before). A wide V-bit beside a tall boss no longer drives its cone 2.9 mm into the wall, and a chamfer next to a boss keeps off it (1.50 mm in became 1.03 mm clear).</li>
+        <li><strong>Chamfer finds its own tip offset.</strong> Auto sets how far the tip sits from the edge: 0.9 mm for a 6 mm 90° bit on an open edge, and shallower near floors and walls so the cone stays clear. Type a number to override it; a warning icon marks a typed value that would cut into something.</li>
+        <li><strong>Faster 3D, same moves.</strong> Waterline slicing, stock replay and link proving are much faster with identical output, and 3D Adaptive plans in less memory so big jobs fit an 8 GB PC.</li>
+        <li><strong>Smoother Adaptive.</strong> Tangent lead-in and lead-out, round fillets posted as real G2/G3 arcs, entry through a hole you already cleared instead of a plunge, and a second Adaptive skips what an earlier one already cleared.</li>
+        <li><strong>Simulation you can trust.</strong> Stock playback re-draws only what changed, scrubbing stays in sync with the tool and path, and final deviation measures true distance from the part.</li>
+      </ul>
+    </section>
     <section aria-labelledby="status-heading">
       <h2 id="status-heading">What works today</h2>
-      <p class="alpha-note">LienCAM is in alpha. It works, and it has rough edges. Simulate your toolpaths and keep a hand near the E-STOP when running a machine.</p>
+      <p class="alpha-note">LienCAM is a beta. It works, and it still has rough edges. Simulate your toolpaths and keep a hand near the E-STOP when running a machine.</p>
       <table class="status-table">
         <caption>Supported: part of the release journey. Alpha: early, with limited proof. Experimental: still being explored. Hardware limits are stated below.</caption>
         <thead><tr><th scope="col">Capability</th><th scope="col">Status</th></tr></thead>
@@ -60,6 +82,15 @@
           <tr data-status="experimental"><th scope="row">Control on GRBL / grblHAL (Web Serial)</th><td>EXPERIMENTAL - not hardware-verified</td></tr>
           <tr data-status="alpha"><th scope="row">Probing routines, tool setter, guided M6, Z surface map, rotated work offsets, pause-move-resume</th><td>ALPHA</td></tr>
           <tr data-status="alpha"><th scope="row">Phone pendant</th><td>ALPHA - tested on one machine</td></tr>
+        </tbody>
+      </table>
+      <h3>Also in the beta</h3>
+      <table class="also-table">
+        <thead><tr><td>Capability</td><td>Status</td></tr></thead>
+        <tbody>
+          <tr><td>Gamepad jogging (Xbox-style controller): diagonal, angle-following, throw sets speed, deadman, bindable buttons</td><td>ALPHA - tested on one machine</td></tr>
+          <tr><td>Technical drawings: dimensions, balloons, detail views, Letter/A4 sheets, PDF and DXF export</td><td>ALPHA</td></tr>
+          <tr><td>Vise and clamp placement, shop library</td><td>ALPHA</td></tr>
         </tbody>
       </table>
     </section>

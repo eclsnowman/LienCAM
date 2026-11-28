@@ -60,6 +60,7 @@ function openingAfterEachToolLoad(lines: string[]): string[][] {
   return out
 }
 
+// Owner 2026-11-18: first-tool G43 H precedes the unchanged safe approach.
 describe('WO-2023 program starts by lifting Z before it travels', () => {
   it('the first motion is to authored machine safe Z, then XY, then the unchanged first move', () => {
     const { lines } = emitProgram(input([postOp('a', 1, cutAt(10))]), UCCNC_CONFIG)
@@ -68,6 +69,7 @@ describe('WO-2023 program starts by lifting Z before it travels', () => {
       'G54',
       '( a )',
       'T1',
+      'G43 H1',
       'M3 S12000',
       'G53 G0 Z120',
       'G0 X10 Y20',
@@ -103,8 +105,8 @@ describe('WO-2023 program starts by lifting Z before it travels', () => {
     const ops = [postOp('a', 1, cutAt(10)), postOp('b', 2, cutAt(40)), postOp('c', 3, cutAt(70))]
     const { lines } = emitProgram(input(ops), UCCNC_CONFIG)
     const afterM6 = lines.indexOf('T2 M6')
-    expect(lines.slice(afterM6, afterM6 + 6)).toEqual([
-      'T2 M6', 'G54', 'M3 S12000', 'G53 G0 Z120', 'G0 X40 Y20', 'G0 X40 Y20 Z15',
+    expect(lines.slice(afterM6, afterM6 + 7)).toEqual([
+      'T2 M6', 'G43 H2', 'G54', 'M3 S12000', 'G53 G0 Z120', 'G0 X40 Y20', 'G0 X40 Y20 Z15',
     ])
     const openings = openingAfterEachToolLoad(lines)
     expect(openings).toHaveLength(3)
@@ -123,7 +125,8 @@ describe('WO-2023 program starts by lifting Z before it travels', () => {
 
   it('a controller without M6 (GRBL pause) lifts the same way after its change', () => {
     const ops = [postOp('a', 1, cutAt(10)), postOp('b', 2, cutAt(40))]
-    const { lines } = emitProgram(input(ops), GRBL_CONFIG)
+    // The machine's G53 safe Z posts only through its own controller's dialect.
+    const { lines } = emitProgram({ ...input(ops), machine: { ...machine, controller: 'grbl' } }, GRBL_CONFIG)
     for (const opening of openingAfterEachToolLoad(lines)) {
       expect(opening[0]).toBe('G53 G0 Z120')
       expect(opening[1]).toMatch(/^G0 X\d+ Y20$/)
@@ -150,13 +153,14 @@ describe('WO-2023 program starts by lifting Z before it travels', () => {
     const lifts = lines
       .map((l, i) => ({ l, i }))
       .filter(({ l, i }) => l === 'G53 G0 Z120' && /^M3 /.test(lines[i - 1]))
-    expect(lifts.map(({ i }) => i)).toEqual([lines.indexOf('T1') + 2, lines.indexOf('T2 M6') + 3])
+    expect(lifts.map(({ i }) => i)).toEqual([lines.indexOf('T1') + 3, lines.indexOf('T2 M6') + 4])
     const without = lines.filter((_, i) => !lifts.some((x) => x.i === i || x.i + 1 === i))
     expect(without).toEqual([
       'G90 G94 G17 G21 G64', 'G54',
-      '( a )', 'T1', 'M3 S12000',
+      '( a )', 'T1', 'G43 H1', 'M3 S12000',
       'G0 X10 Y20 Z15', 'G1 Z-5 F300', 'X15 Y25 F1200', 'G0 Z15',
-      '( b )', 'M5', 'M9', 'G0 Z15', 'T2 M6', 'G54', 'M3 S12000',
+      // QA 11-27: the tool change goes to the machine top before its stop.
+      '( b )', 'M5', 'M9', 'G0 Z15', 'G53 G0 Z120', 'T2 M6', 'G43 H2', 'G54', 'M3 S12000',
       'G0 X40 Y20 Z15', 'G1 Z-5 F300', 'X45 Y25 F1200', 'G0 Z15',
       'M5', 'G0 Z15', 'M30',
     ])

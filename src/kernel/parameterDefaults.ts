@@ -7,6 +7,7 @@ import type {
 } from '../lib/cam/types'
 import { DEFAULT_CONTOUR_TABS } from '../lib/cam/types'
 import { defaultHeightIntent } from '../lib/cam/heightIntent'
+import { standoffMm } from './linking/standoffs'
 
 export const defaultHeights: HeightParams = {
   clearanceHeight: 15,
@@ -36,11 +37,11 @@ export const defaultLinking: LinkingParams = {
   rampLength: 10,
   leadInRadius: 0,
   leadOutRadius: 0,
-  retractType: 'full',
-  transitionType: 'safe_height',
+  floorHopMm: standoffMm('cleared_floor'),
 }
 
 export const defaultContourParams: ContourParams = {
+  entryPolicy: 'clear_space',
   side: 'outer',
   direction: 'climb',
   geometryId: '',
@@ -91,8 +92,6 @@ export const defaultACParams: ACParams = {
   // Boundary source mirrors pocketing (ADR 0015 §1). Default 'geometry' so existing
   // adaptive ops are unchanged; 'stock' clears the whole stock footprint.
   boundarySource: 'geometry',
-  targetEngagement: 0.4,   // legacy (engine ignores)
-  maxEngagement: 0.6,      // legacy
   stepDistance: 1,         // legacy
   thetaMax: Math.PI / 3,   // legacy
   // Legacy compatibility bit: true preserves historical output, which is physically
@@ -153,7 +152,7 @@ export const defaultVCarveParams: VCarveParams = {
 export const defaultDrillParams: DrillParams = {
   geometryId: '',
   loopIds: [],
-  cycleType: 'simple',
+  cycleType: 'auto',
   peckDepth: 5,
   chipBreakRetract: 1,
   dwell: 0,
@@ -193,6 +192,7 @@ export const defaultThreadMillParams: ThreadMillParams = {
   roughingPasses: 1,
   radialStepover: 1.0,
   springPasses: 0,
+  topOverrun: undefined, // WO-3354: undefined -> auto, max(1 x pitch, 0.5 mm) past the thread top
   leadInOut: 'arc',
   compensation: 'computer',
   heightReference: 'geometry_face',
@@ -204,19 +204,25 @@ export const defaultThreadMillParams: ThreadMillParams = {
 }
 
 export const defaultChamferParams: ChamferParams = {
-  entryPolicy: 'authored',
+  entryPolicy: 'clear_space',
   geometryId: '',
   loopIds: [],
   loopSides: {},
   direction: 'climb',
   chamferWidth: 1,
-  tipOffset: 0,
+  tipOffset: 0.5,
   overlapMm: 1,
   heightReference: 'geometry_face',
   planeOffset: 0,
 }
 
+/** P7 (the owner 11-25): what a NEW Chamfer starts with: it picks its tip offset when it
+ *  generates (0.5 stays the depth its height plan starts from). `defaultChamferParams` itself
+ *  stays a typed 0.5, as every chamfer saved before reads. */
+export const newChamferParams: ChamferParams = { ...defaultChamferParams, tipOffsetAuto: true }
+
 export const DEFAULT_PARALLEL3D_PARAMS: Parallel3dParams = {
+  direction: 'zigzag',
   stepover: 1,
   angleDeg: 0,
   tolerance: 0.05,
@@ -228,7 +234,10 @@ export const DEFAULT_PARALLEL3D_PARAMS: Parallel3dParams = {
 }
 
 export const DEFAULT_STEEP_SHALLOW3D_PARAMS: SteepShallow3dParams = {
-  thresholdDeg: 30,
+  direction: 'zigzag',
+  // The owner 11-18 (card Q-STEEP-AND-SHALLOW-SPLIT-STEEP-FR-1795050222342): "45 degrees" from horizontal, as the
+  // reference software splits; was 30. Parallel's own scallop range and its steep notice follow this default.
+  thresholdDeg: 45,
   stepdown: 1,
   stepover: 1,
   angleDeg: 0,
@@ -252,6 +261,7 @@ export const DEFAULT_SCALLOP3D_PARAMS: Scallop3dParams = {
   finishDepth: undefined,
   direction: 'climb',
   stockEdgeOvershoot: undefined, // undefined -> auto (tool radius)
+  skipRoughFinished: false, // spec ST8: recut by default
 }
 
 export const DEFAULT_PENCIL3D_PARAMS: Pencil3dParams = {
@@ -280,7 +290,8 @@ export const DEFAULT_WATERLINE_PARAMS: WaterlineParams = {
 
 export const DEFAULT_ADAPTIVE3D_PARAMS: Adaptive3dParams = {
   maxStepdown: 3,
-  stepover: 0.4,
+  // Q10 (Owner 11-13): 25% of the tool is the adaptive default, as in 2D; never a cap.
+  stepover: 0.25,
   millingDirection: 'climb',
   intermediateStepdown: false,
   wallLeadInRadius: 0,
@@ -294,7 +305,10 @@ export const DEFAULT_ADAPTIVE3D_PARAMS: Adaptive3dParams = {
   radialStockToLeave: 0,
   axialStockToLeave: 0,
   cellSize: 0, // 0 -> auto (deriveCellSize)
-  useStockBoundary: false,
+  // Roughing scope opens on "Clear all stock - everything that is not the part"
+  // (Operator 2026-10-31, WO-3330). "Clear around part" never cuts the stock outside
+  // the part's own box, which read as a rough that left the outside ring.
+  useStockBoundary: true,
   stockEdgeOvershoot: undefined, // undefined -> auto (tool radius, full-clear only)
 }
 
@@ -332,7 +346,7 @@ export const parameterDefaults = {
   pocket_2d: defaultPocketParams,
   drill: defaultDrillParams,
   bore: defaultBoreParams,
-  chamfer: defaultChamferParams,
+  chamfer: newChamferParams,
   face: defaultFaceParams,
   engrave: defaultEngraveParams,
   vcarve: defaultVCarveParams,

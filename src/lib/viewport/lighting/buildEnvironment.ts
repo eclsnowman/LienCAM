@@ -28,6 +28,36 @@ export interface ViewportEnvironment {
   dispose(): void
 }
 
+/** Part-open speed (11-04, PROTOTYPE): the baked PMREM texels, kept for the page. Every part open
+ *  builds a new WebGL context, and baking the room again there renders the room plus a chain of blur
+ *  passes with freshly compiled shaders -- seconds under software GL, and the compositor's first
+ *  frame waits on it. The bake is the same every time, so the first bake is read back once and later
+ *  contexts get its texels as a plain texture upload. */
+interface BakedRoom { readonly width: number; readonly height: number; readonly type: THREE.TextureDataType; readonly data: Uint16Array | Float32Array }
+let bakedRoom: BakedRoom | null = null
+const BAKE_READBACK_DELAY_MS = 2000
+
+/** True once a bake has been kept: the next install is a plain texture upload, cheap enough to do inline. */
+export function hasBakedViewportEnvironment(): boolean {
+  return bakedRoom !== null
+}
+
+function readBack(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget): BakedRoom | null {
+  const { width, height } = target
+  const type = target.texture.type
+  try {
+    const data = type === THREE.HalfFloatType ? new Uint16Array(width * height * 4) : type === THREE.FloatType ? new Float32Array(width * height * 4) : null
+    if (data === null) return null
+    renderer.readRenderTargetPixels(target, 0, 0, width, height, data)
+    // a driver that cannot read this texel type leaves the buffer untouched (three logs and returns):
+    // all zero would light every later part black, so keep baking instead
+    if (!data.some((v) => v !== 0)) return null
+    return { width, height, type, data }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Bake RoomEnvironment into a PMREM texture and install it as scene.environment.
  *
@@ -47,9 +77,30 @@ export function installViewportEnvironment(
   scene: THREE.Scene,
   intensity: number,
 ): ViewportEnvironment {
+  if (bakedRoom !== null) {
+    const tex = new THREE.DataTexture(bakedRoom.data, bakedRoom.width, bakedRoom.height, THREE.RGBAFormat, bakedRoom.type)
+    tex.mapping = THREE.CubeUVReflectionMapping
+    tex.minFilter = THREE.LinearFilter
+    tex.magFilter = THREE.LinearFilter
+    tex.generateMipmaps = false
+    tex.colorSpace = THREE.LinearSRGBColorSpace
+    tex.flipY = false
+    tex.needsUpdate = true
+    scene.environment = tex
+    scene.environmentIntensity = intensity
+    return {
+      texture: tex,
+      dispose(): void {
+        if (scene.environment === tex) scene.environment = null
+        tex.dispose()
+      },
+    }
+  }
   const t0 = performance.now()
   const pmrem = new THREE.PMREMGenerator(renderer)
   const room = new RoomEnvironment()
+  // The room ceiling is +Y; both viewport hosts and their light rigs are Z-up.
+  room.rotation.x = Math.PI / 2
   // sigma 0.04: a light blur so the IBL is smooth diffuse irradiance rather than
   // sharp reflections of the room geometry on a roughness-0.55/0.8 body.
   // GEO-23-R2 C1: fromScene() returns a WebGLRenderTarget (framebuffer + depth
@@ -57,6 +108,15 @@ export function installViewportEnvironment(
   // free that GPU-side allocation, not only the texture it owns.
   const envTarget = pmrem.fromScene(room, 0.04)
   const envTexture = envTarget.texture
+  // The readback waits for every queued GPU command, so done right here it stalled the main thread
+  // for the whole bake (about 3 s under software GL, with the splash on screen). It runs once the
+  // page has had time to draw its first frames instead; a viewport opened before then bakes again.
+  let disposed = false
+  if ((globalThis as { __envReuse?: boolean }).__envReuse !== false) {
+    setTimeout(() => {
+      if (!disposed && bakedRoom === null) bakedRoom = readBack(renderer, envTarget)
+    }, BAKE_READBACK_DELAY_MS)
+  }
   scene.environment = envTexture
   scene.environmentIntensity = intensity
   // Free the generator's render targets and the room's geometry/materials -- the
@@ -84,6 +144,7 @@ export function installViewportEnvironment(
   return {
     texture: envTexture,
     dispose(): void {
+      disposed = true
       if (scene.environment === envTexture) scene.environment = null
       // GEO-23-R2 C1: dispose the render TARGET, not just its texture -- the
       // target owns the framebuffer/depth renderbuffer three allocated for it

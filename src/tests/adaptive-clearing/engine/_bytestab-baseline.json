@@ -1,47 +1,98 @@
 {
-  "fix0": {
-    "name": "CommaSpiral",
-    "hash": "4cf32417ccc5549f",
-    "passes": 621
-  },
-  "fix1": {
-    "name": "Kidney",
-    "hash": "ecf9dc4133be9867",
-    "passes": 860
-  },
-  "fix2": {
-    "name": "SquareIsland",
-    "hash": "6e30318dd08452c0",
-    "passes": 1125
-  },
-  "fix3": {
-    "name": "Tee",
-    "hash": "0d633234a4c500ae",
-    "passes": 570
-  },
-  "fix4": {
-    "name": "Bar",
-    "hash": "8e6e9f4c310bef95",
-    "passes": 366
-  },
-  "fix5": {
-    "name": "BootL",
-    "hash": "7aafff783ab5f606",
-    "passes": 1129
-  },
-  "fix6": {
-    "name": "Triangle",
-    "hash": "f33be1d0ca0f72c7",
-    "passes": 611
-  },
-  "fix7": {
-    "name": "Barbell",
-    "hash": "51691479507980d4",
-    "passes": 616
-  },
-  "fix8": {
-    "name": "Boomerang",
-    "hash": "edc8df09162587e0",
-    "passes": 809
+  "hosts": {
+    "linux-arm64-node22": {
+      "fix0": {
+        "name": "CommaSpiral",
+        "hash": "7a54cb1f5e53789d",
+        "passes": 609
+      },
+      "fix1": {
+        "name": "Kidney",
+        "hash": "7cfbdc987a245503",
+        "passes": 832
+      },
+      "fix2": {
+        "name": "SquareIsland",
+        "hash": "10595eec41cef262",
+        "passes": 946
+      },
+      "fix3": {
+        "name": "Tee",
+        "hash": "6d25a80bf7bedcca",
+        "passes": 554
+      },
+      "fix4": {
+        "name": "Bar",
+        "hash": "af6c7c3248238e8a",
+        "passes": 373
+      },
+      "fix5": {
+        "name": "BootL",
+        "hash": "21bc4054986312fc",
+        "passes": 1126
+      },
+      "fix6": {
+        "name": "Triangle",
+        "hash": "7037c3c80ffc2b6f",
+        "passes": 606
+      },
+      "fix7": {
+        "name": "Barbell",
+        "hash": "275edbf8830c708f",
+        "passes": 611
+      },
+      "fix8": {
+        "name": "Boomerang",
+        "hash": "24e6065eaad54f44",
+        "passes": 819
+      }
+    },
+    "win32-x64-node25": {
+      "fix0": {
+        "name": "CommaSpiral",
+        "hash": "41a71ad4b6b9be08",
+        "passes": 605
+      },
+      "fix1": {
+        "name": "Kidney",
+        "hash": "b6e73b6ea382c6ce",
+        "passes": 832
+      },
+      "fix2": {
+        "name": "SquareIsland",
+        "hash": "0eee4260653fa5c3",
+        "passes": 946
+      },
+      "fix3": {
+        "name": "Tee",
+        "hash": "7bb6c6c9f8065467",
+        "passes": 554
+      },
+      "fix4": {
+        "name": "Bar",
+        "hash": "af6c7c3248238e8a",
+        "passes": 373
+      },
+      "fix5": {
+        "name": "BootL",
+        "hash": "04cc1984797db0a8",
+        "passes": 1126
+      },
+      "fix6": {
+        "name": "Triangle",
+        "hash": "9a6c3954f5cd05af",
+        "passes": 606
+      },
+      "fix7": {
+        "name": "Barbell",
+        "hash": "9686e63e6ee6c42a",
+        "passes": 619
+      },
+      "fix8": {
+        "name": "Boomerang",
+        "hash": "a4d1c1e2f2e7c7b6",
+        "passes": 819
+      }
+    }
   }
 }

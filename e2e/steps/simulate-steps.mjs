@@ -1,26 +1,27 @@
-// Step 6: simulate the whole setup, stock removal on, to the end of the timeline.
+// Step 6: simulate every operation, stock removal on, to the end of the timeline.
 import { assert, waitUntil } from '../lib/harness.mjs'
 
-/** STEP 6 */
+/** STEP 6 (New UI: Toolpath > Simulate, the playback strip under the view). */
 export async function simulateToEnd(ctx) {
   const { journey } = ctx
   const page = journey.page
-  await page.getByTestId('mode-tab-simulation').click()
-  // The setup row simulates every operation in it.
-  await page.getByTestId('tree-name-setup').first().click()
-  const removal = page.getByLabel('Simulate Stock Removal')
+  await page.getByTestId('ui2-tab-toolpath').click()
+  await page.getByTestId('sim-mode-simulate').click()
+  await page.getByTestId('sim-strip').waitFor({ timeout: 30_000 })
+  const removal = page.getByTestId('sim-ribbon-stock-removal')
   await removal.waitFor({ timeout: 30_000 })
-  if (!(await removal.isChecked())) await removal.check()
-  const speed = page.getByTestId('sim-speed-chip')
-  if (!/100x/.test(await speed.innerText())) {
-    await speed.click()
-    await page.getByText('100x', { exact: true }).click()
-  }
-  const slider = page.getByLabel('Simulation position')
+  if ((await removal.getAttribute('aria-pressed')) !== 'true') await removal.click()
+  // The fastest speed the strip offers (100x when it has it).
+  const speed = page.getByTestId('sim-strip-speed').locator('select')
+  const options = await speed.locator('option').evaluateAll((os) => os.map((o) => ({ value: o.value, label: o.textContent.trim() })))
+  const fastest = options.find((o) => /^100\s*[x×]/i.test(o.label)) ?? options.at(-1)
+  if (fastest) await speed.selectOption(fastest.value)
+  const slider = page.getByTestId('sim-strip-scrubber')
+  await waitUntil(async () => Number(await slider.evaluate((e) => e.max)) > 0, { timeout: 60_000, what: 'the simulation timeline to fill' }).catch(() => {})
   const max = Number(await slider.evaluate((e) => e.max))
   assert(max > 0, `the simulation timeline is empty (max ${max})`)
-  journey.log(`SIMULATE timeline ${(max / 1000).toFixed(1)} s`)
-  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  journey.log(`SIMULATE timeline ${(await page.getByTestId('sim-strip-total').innerText()).trim()} at ${fastest?.label ?? 'default speed'}`)
+  await page.getByTestId('sim-strip-play').click()
   let tookMid = false
   await waitUntil(async () => {
     const value = Number(await slider.evaluate((e) => e.value))
@@ -32,7 +33,7 @@ export async function simulateToEnd(ctx) {
     return value >= max - 1
   }, { timeout: 600_000, interval: 500, what: 'the simulation to reach the end of its timeline' })
   await page.waitForTimeout(1_500)
-  const readout = await page.getByTestId('sim-position-readout').innerText()
-  journey.log(`SIMULATE ended at ${readout}`)
+  journey.log(`SIMULATE ended at ${(await page.getByTestId('sim-strip-time').innerText()).trim()}`)
   ctx.data.simulationSeconds = max / 1000
+  await page.getByTestId('sim-mode-toolpaths').click()
 }

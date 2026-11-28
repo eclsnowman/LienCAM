@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import { persistRegistered } from './persistedKeys'
 import { controlMachine, projectStoreDurability, registerLegacyToolChangeParkIdReader, useCamStore } from './index'
-import type { MachineConfig, MachineMacro } from '../types'
+import { machineReferencePositions, type MachineConfig, type MachineMacro } from '../types'
 import { saveFile } from '../lib/saveFile'
 import {
   EMPTY_ACTION_CONFIG,
@@ -100,11 +100,17 @@ function mutate(
 /** The record this machine id actually names - library entry first, the
  *  project's own machine as the fallback. `null` names no real machine (a
  *  bare test id). Mirrors `machineToolTableStore.machineRecordById`. */
-function machineRecordById(machineId: string): MachineConfig | null {
-  const cam = useCamStore.getState()
+export function machineActionRecord(
+  cam: Pick<ReturnType<typeof useCamStore.getState>, 'machineLibrary' | 'project'>,
+  machineId: string,
+): MachineConfig | null {
   const inLibrary = cam.machineLibrary.find((m) => m.id === machineId)
   if (inLibrary) return inLibrary
   return cam.project.machine.id === machineId ? cam.project.machine : null
+}
+
+function machineRecordById(machineId: string): MachineConfig | null {
+  return machineActionRecord(useCamStore.getState(), machineId)
 }
 
 /**
@@ -130,6 +136,30 @@ function writeActionOverride(
     return
   }
   set((s) => ({ byMachine: mutate(s.byMachine, machineId, (cfg) => ({ ...cfg, overrides })) }))
+}
+
+type PersistedMachineActions = Pick<MachineActionsState, 'byMachine' | 'macroArrangementByMachine'>
+
+/** Owner 11-24 / ADR-0040: the wiring cache is never a second saved fact.
+ * Unknown machines retain their sole legacy values until a record owns them. */
+function storedActionConfig(config: MachineActionConfig, machine: MachineConfig | null): MachineActionConfig {
+  const { safeZMachine: _obsolete, ...stored } = config as MachineActionConfig & { safeZMachine?: unknown }
+  void _obsolete
+  if (machineActionOverride(machine) !== undefined) stored.overrides = {}
+  if (machine && machineReferencePositions(machine) !== undefined) {
+    delete stored.parks
+    delete stored.toolChangeParkId
+  }
+  return stored
+}
+
+function actionCacheForPersistence(state: MachineActionsState): PersistedMachineActions {
+  const hydrated = useCamStore.persist.hasHydrated()
+  return {
+    byMachine: Object.fromEntries(Object.entries(state.byMachine).map(([id, config]) =>
+      [id, storedActionConfig(config, hydrated ? machineRecordById(id) : null)])),
+    macroArrangementByMachine: state.macroArrangementByMachine,
+  }
 }
 
 export const useMachineActions = create<MachineActionsState>()(
@@ -251,7 +281,21 @@ export const useMachineActions = create<MachineActionsState>()(
           })),
         })),
     }),
-    { version: 1 },
+    {
+      version: 2,
+      partialize: actionCacheForPersistence,
+      migrate: value => value as PersistedMachineActions,
+      merge: (persisted, current) => {
+        const incoming = persisted as Partial<PersistedMachineActions> | undefined
+        const hydrated = useCamStore.persist.hasHydrated()
+        const byMachine = Object.fromEntries(Object.entries(incoming?.byMachine ?? current.byMachine).map(([id, config]) => {
+          const machine = hydrated ? machineRecordById(id) : null
+          const stored = storedActionConfig(config, machine)
+          return [id, { ...stored, overrides: machineActionOverride(machine) ?? stored.overrides ?? {} }]
+        }))
+        return { ...current, ...incoming, byMachine }
+      },
+    },
   ),
 )
 
@@ -328,13 +372,10 @@ function syncActionOverridesFromDefinitions(): void {
       // A record stating no override is not yet authoritative - keep whatever
       // the cache already holds (an override set before this machine had a
       // record at all must not be erased the moment it gets one; a mutator
-      // that finds no record falls back to this same cache).
-      if (stated === undefined) {
-        if (current) continue
-        byMachine = byMachine === s.byMachine ? { ...byMachine } : byMachine
-        byMachine[m.id] = { ...EMPTY_ACTION_CONFIG }
-        continue
-      }
+      // that finds no record falls back to this same cache). A machine with no
+      // entry gets none: configFor answers the empty config, and an empty entry
+      // would rewrite the saved file at every start with nothing new (G19).
+      if (stated === undefined) continue
       if (current?.overrides === stated) continue
       if (byMachine === s.byMachine) byMachine = { ...byMachine }
       byMachine[m.id] = { ...(current ?? EMPTY_ACTION_CONFIG), overrides: stated }

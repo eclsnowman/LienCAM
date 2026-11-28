@@ -9,6 +9,7 @@ import {
 } from '../../components/model3d/dialogs/DefeatureDialog'
 import { CommandHistory, FeatureDag } from '../../doc'
 import type { FeatureVerdict } from '../../geom/geom-service'
+// rule 7 (11-05 kit move): the box is the kit Toggle; a pick that cannot change is aria-disabled with its reason, not native disabled.
 
 afterEach(cleanup)
 
@@ -173,8 +174,8 @@ describe('DefeatureDialog preview adoption', () => {
     const apply = screen.getByTestId('dialog-shell-apply') as HTMLButtonElement
     const close = screen.getByTestId('dialog-shell-close') as HTMLButtonElement
     const cancel = screen.getByTestId('dialog-shell-cancel') as HTMLButtonElement
-    expect(filletCheck.disabled).toBe(true)
-    expect(chamferCheck.disabled).toBe(true)
+    expect(filletCheck.getAttribute('aria-disabled') === 'true').toBe(true)
+    expect(chamferCheck.getAttribute('aria-disabled') === 'true').toBe(true)
     expect(apply.disabled).toBe(true)
     expect(close.disabled).toBe(true)
     expect(cancel.disabled).toBe(true)
@@ -221,7 +222,7 @@ describe('DefeatureDialog preview adoption', () => {
 
     await waitFor(() => expect(screen.getByTestId('defeature-apply-error').textContent).toBe(failure))
     expect((screen.getByTestId('dialog-shell-apply') as HTMLButtonElement).disabled).toBe(false)
-    expect((screen.getByTestId(`defeature-check-${FILLET.featureKey}`) as HTMLInputElement).disabled).toBe(false)
+    expect(screen.getByTestId(`defeature-check-${FILLET.featureKey}`).getAttribute('aria-disabled') === 'true').toBe(false)
     expect(dag.getNode('F2')?.payload.featureKeys).toEqual([FILLET.featureKey])
     expect(history.canUndo()).toBe(false)
     expect(onApplied).not.toHaveBeenCalled()

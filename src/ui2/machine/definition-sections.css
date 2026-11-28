@@ -1,0 +1,146 @@
+/* WO-3390: compatibility skin for the shared editors hosted in this window. Their fields keep
+   their own parsing, focus/blur, validation and writers. Only this ancestor maps their old
+   token names and native elements to the kit anatomy; Control and Classic do not inherit it. */
+.ui2-machine-window .ui2-machine-section-page,
+.ui2-machine-window .ui2-machine-network {
+  --font-size-xs: var(--fc-label);
+  --font-size-sm: var(--fc-label);
+  --font-size-md: var(--fc-body);
+  --font-size-lg: var(--fc-title);
+  --font-size-xl: var(--fc-title);
+  --text-primary: var(--tx);
+  --text-secondary: var(--tx2);
+  --text-muted: var(--tx2);
+  --border: var(--b1);
+  --border-subtle: var(--b2);
+  --bg-panel-alt: var(--panel);
+}
+.ui2-machine-window .ui2-machine-hosted {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp4);
+  min-width: 0;
+  max-width: 760px;
+  color: var(--tx);
+  font: var(--fc-body) / 1.4 var(--sans);
+}
+.ui2-machine-window .ui2-machine-hosted > * { min-width: 0; max-width: 100%; }
+.ui2-machine-window .ui2-machine-hosted .kit-section-summary { color: var(--tx2); }
+/* The kit section supplies the setup heading and frame once, including on undefined machines. */
+.ui2-machine-window .ui2-machine-hosted-setup [data-testid='machine-controller-setup'] {
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.ui2-machine-window .ui2-machine-hosted-setup div:has(> [data-testid='machine-controller-setup-title']) { display: none !important; }
+.ui2-machine-window .ui2-machine-hosted-setup [data-testid='machine-controller-setup'][data-highlighted] { outline: 2px solid var(--acc); outline-offset: var(--sp2); }
+/* Shared subheadings take the same caption, summary, divider and spacing as kit sections. */
+.ui2-machine-window .ui2-machine-section-page :is(.machine-def-sectionhead-title, [data-testid='machine-def-reference-positions'] strong, [data-testid='machine-def-operator-stop-park'] strong) {
+  color: var(--tx) !important;
+  font: 600 var(--f-sec) / 1.3 var(--sans) !important;
+  text-transform: var(--cap-case);
+  letter-spacing: var(--cap-track);
+}
+.ui2-machine-window .ui2-machine-section-page div:has(> .machine-def-sectionhead-title) {
+  align-items: baseline !important;
+  flex-wrap: wrap;
+  gap: var(--sp3) !important;
+  border-bottom: 1px solid var(--b2) !important;
+  padding: var(--sp3) 0 !important;
+  margin-bottom: var(--sp3) !important;
+}
+.ui2-machine-window .ui2-machine-section-page div:has(> .machine-def-sectionhead-title) > span:last-child { color: var(--tx2) !important; font-size: var(--fc-label) !important; }
+/* Skin only standalone native fields. Kit wrappers already own their frame, hover/focus
+   treatment and chevron; styling their inner control paints a second frame and arrow. */
+.ui2-machine-window .ui2-machine-section-page :is(input.mform-input, select.mform-input, select.mform-select, textarea.mform-input):not(:where(.kit-field *)),
+.ui2-machine-window .ui2-machine-network :is(input, select):not(:where(.kit-field *)) {
+  box-sizing: border-box;
+  max-width: 100%;
+  height: var(--h-ctl);
+  padding: 0 var(--sp3);
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+  color: var(--tx);
+  font: var(--fc-body) / 1.4 var(--sans);
+}
+.ui2-machine-window .ui2-machine-section-page :is(input, textarea).mform-input-mono { font-family: var(--mono); }
+.ui2-machine-window .ui2-machine-section-page textarea.mform-input { height: auto; padding-block: var(--sp2); resize: vertical; }
+.ui2-machine-window .ui2-machine-section-page :is(input.mform-input, select.mform-input, select.mform-select, textarea.mform-input):not(:where(.kit-field *)):hover { background: var(--ctl-hover); }
+.ui2-machine-window .ui2-machine-section-page :is(input.mform-input, select.mform-input, select.mform-select, textarea.mform-input):not(:where(.kit-field *)):focus-visible {
+  outline: 0;
+  border-color: var(--acc);
+  box-shadow: 0 0 0 2px var(--acc-soft);
+}
+.ui2-machine-window .ui2-machine-section-page :is(input, textarea)::placeholder { color: var(--tx3); }
+/* The only old buttons here belong to shared editors; match Secondary without changing events. */
+.ui2-machine-window .ui2-machine-section-page :is(.control-chip-btn, .modal-btn),
+.ui2-machine-window .ui2-machine-section-page [data-testid='machine-def-reference-edit'],
+.ui2-machine-window .ui2-machine-network button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp3);
+  padding: 0 var(--pad-ctl);
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+  color: var(--tx);
+  font: 500 var(--fc-body) / 1 var(--sans);
+  cursor: pointer;
+}
+.ui2-machine-window .ui2-machine-section-page [data-testid='machine-def-reference-edit'] { min-height: max(var(--h-ctl), var(--machine-hit)); list-style: none; }
+.ui2-machine-window .ui2-machine-section-page [data-testid='machine-def-reference-edit']::-webkit-details-marker { display: none; }
+.ui2-machine-window .ui2-machine-section-page [data-testid='machine-def-reference-edit']:hover { background: var(--ctl-hover); }
+.ui2-machine-window .ui2-machine-section-page [data-testid='machine-def-reference-edit']:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+.ui2-machine-window .ui2-machine-section-page :is(.control-chip-btn, .modal-btn):hover { background: var(--ctl-hover); }
+.ui2-machine-window .ui2-machine-section-page :is(.control-chip-btn, .modal-btn):focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+.ui2-machine-window .ui2-machine-section-page :is(.mform-input, .mform-select, .control-chip-btn, .modal-btn):disabled { opacity: .5; cursor: default; }
+/* Undefined machines still use the shared command editor. Keep default/Reset against its box. */
+.ui2-machine-window .ui2-machine-hosted .control-actions-row {
+  grid-template-columns: 112px minmax(0, max-content) max-content;
+  gap: var(--sp4);
+  max-width: var(--w-field-row);
+}
+.ui2-machine-window .ui2-machine-hosted .control-actions-code-wrap { min-width: 0; }
+/* P5-8 census: one command line plus padding fits the 26 px desk field; rows still grow for multiline commands. */
+.ui2-machine-window .ui2-machine-hosted textarea.control-actions-code { line-height: 1.3; field-sizing: content; width: auto; min-width: 12ch; max-width: 100%; }
+.ui2-machine-window .ui2-machine-hosted .control-actions-default { color: var(--tx2); font-size: var(--fc-body); }
+/* VFD, GRBL, reference points and fault inputs use the kit's plain divided table. */
+.ui2-machine-window .ui2-machine-section-page :is(.mform-axis-table, .machine-def-table) { border-collapse: collapse; font-size: var(--fc-body); }
+.ui2-machine-window .ui2-machine-section-page :is(.mform-axis-table, .machine-def-table) :is(th, td) { padding: var(--sp2) var(--sp3); border-bottom: 1px solid var(--b2); text-align: left; }
+.ui2-machine-window .ui2-machine-section-page :is(.mform-axis-table, .machine-def-table) th { color: var(--tx2); font: 600 var(--fc-label) / 1.4 var(--sans); }
+.ui2-machine-window .ui2-machine-fault-table { width: max-content; max-width: 100%; margin-bottom: var(--sp3); }
+.ui2-machine-window .ui2-machine-stored-number { width: 72px; }
+/* PinNumberBox's inline size belongs to its shared Classic use. The frame owns this width. */
+.ui2-machine-window .ui2-machine-stored-number input.mform-input { flex: 1; width: 100% !important; min-width: 0; height: 100%; min-height: 0; padding: 0; border: 0; background: transparent; text-align: left !important; }
+.ui2-machine-window .ui2-machine-stored-number input:focus { box-shadow: none; }
+/* The computer setup's readouts and edit fields wrap inside a bounded section, never off pane. */
+.ui2-machine-window .ui2-machine-section-page .machine-connection-field { min-width: 0; max-width: 100%; }
+.ui2-machine-window .ui2-machine-section-page .machine-connection-field-label { color: var(--tx2); font-size: var(--fc-label); }
+.ui2-machine-window .ui2-machine-section-page .machine-connection-field-current { color: var(--tx2); font-size: var(--fc-label); white-space: normal; overflow-wrap: anywhere; }
+.ui2-machine-window .ui2-machine-section-page .machine-connection-field-control { min-width: 0; flex-wrap: wrap; gap: var(--sp3); }
+@media (max-width: 800px) {
+  .ui2-machine-window .ui2-machine-hosted .control-actions-row { grid-template-columns: minmax(0, 1fr) max-content; }
+  .ui2-machine-window .ui2-machine-hosted .control-actions-label { grid-column: 1 / -1; }
+}
+.ui2-machine-window .ui2-machine-section-page :is(select.mform-input, select.mform-select):not(:where(.kit-field *)) {
+  appearance: none;
+  padding-right: var(--sp6);
+  background-image: linear-gradient(45deg, transparent 50%, var(--tx2) 50%), linear-gradient(135deg, var(--tx2) 50%, transparent 50%);
+  background-position: right calc(var(--sp4) + 4px) center, right var(--sp4) center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+.ui2-machine-window .ui2-machine-section-page :is(input, select, textarea)[aria-invalid='true'] { border-color: var(--err); }
+.ui2-machine-window .ui2-machine-section-page [data-testid='setup-walkthrough'] { max-width: 1200px; font-size: var(--fc-body); }
+/* The VFD section already has its kit heading. Retain the shared editor's explanatory summary. */
+.ui2-machine-window .ui2-machine-section-page [data-testid='machine-def-panel-vfd-link-head'] { border: 0 !important; padding-top: 0 !important; }
+.ui2-machine-window .ui2-machine-section-page [data-testid='machine-def-panel-vfd-link-head'] > .machine-def-sectionhead-title { display: none; }
+.ui2-machine-window .ui2-machine-network { max-width: 760px; }
+.ui2-machine-window .ui2-machine-network [data-testid='linux-controller-network'] { padding: 0 !important; margin: 0 !important; border: 0 !important; }
+.ui2-machine-window .ui2-machine-network [data-testid='linux-controller-network'] > strong { display: none; }
+.ui2-machine-window .ui2-vfd-actions { display: flex; flex-wrap: wrap; gap: var(--sp3); }
+.ui2-machine-window .ui2-vfd-json { width: 100%; font-family: var(--mono); }

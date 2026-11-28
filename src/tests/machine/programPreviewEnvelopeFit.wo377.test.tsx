@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { controlShowInput } from '../support/controlShow'
 //
 // WO-377: the Control preview warns when the loaded program, after the active
 // work offset, lies partly or wholly outside the declared table - naming the
@@ -16,11 +17,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createDefaultControllerDefinition } from '../../types'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 // WO-1052 FINDING: CNCViewport's private static members are nominally untypeable
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setCameraView = vi.fn()
     fitBoundsPreservingView = vi.fn()
     fitToolpathPreservingView = vi.fn()
@@ -190,13 +196,13 @@ describe('WO-377 Control preview: program vs declared envelope (console only, WO
     const select = screen.getByTestId('program-preview-grid-label') as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'machine' } })
     expect(select.getAttribute('data-grid-frame')).toBe('machine')
-    expect(select.title).toContain('Machine grid - numbers are machine coordinates from machine zero')
-    expect(select.title).toContain('The program does not move when you switch grids.')
+    expect(select.getAttribute('data-tooltip')).toContain('Machine grid - numbers are machine coordinates from machine zero')
+    expect(select.getAttribute('data-tooltip')).toContain('The program does not move when you switch grids.')
     fireEvent.change(select, { target: { value: 'G54' } })
     expect(select.getAttribute('data-grid-frame')).toBe('work')
-    expect(select.title).toContain('Work grid - numbers are G54 work coordinates')
+    expect(select.getAttribute('data-tooltip')).toContain('Work grid - numbers are G54 work coordinates')
     fireEvent.change(select, { target: { value: 'off' } })
-    expect(select.getAttribute('data-grid-frame')).toBe('none')
+    expect(controlShowInput('grid').checked).toBe(false)
     // WO-414 batch 2: no caption under the select - one line, nothing more.
     expect(screen.queryByTestId('program-preview-grid-caption')).toBeNull()
   })
@@ -219,5 +225,32 @@ describe('WO-377 Control preview: program vs declared envelope (console only, WO
     // (operatorTransport.ts:277) - so the store state IS the claim.
     expect(useMachineControl.getState().programFit?.state).toBe('inside')
     expect(useMachineControl.getState().consoleLines).toEqual([])
+  })
+
+  // P4-MACHINE-OBS item 1 (11-14 SimUC100): a file that switches G54 -> G55 was
+  // judged as one box (every move's work Z) shifted by its first G5x, so a file
+  // whose moves all land on the table read PARTLY OUTSIDE. Each move is now
+  // checked in the frame it commands, the same per-frame check the load uses.
+  const TWO_FRAMES = 'G21 G90 G54\nG0 X0 Y0 Z5\nG1 Z-16 F300\nG1 X80 F800\nG0 Z5\n'
+    + 'G55\nG0 X0 Y0 Z100\nG1 Z5 F300\nG1 X80 F800\nG0 Z100\nM30\n'
+
+  it('a file in G54 then G55: each move checked in its own frame - all on the table, no verdict line', () => {
+    setState([-400, -400, -20], TWO_FRAMES)
+    act(() => { useMachineControl.setState({ offsets: { G54: [-400, -400, -20], G55: [-300, -300, -120] } }) })
+    render(<ProgramPreview />)
+    // G54 moves: machine Z -36..-15; G55 moves: machine Z -115..-20. All inside -128.9..0.
+    expect(useMachineControl.getState().programFit?.state).toBe('inside')
+    expect(useMachineControl.getState().consoleLines).toEqual([])
+  })
+
+  it('a file in G54 then G55 whose G55 moves leave the table: named on that axis, in machine numbers', () => {
+    setState([-400, -400, -20], TWO_FRAMES)
+    act(() => { useMachineControl.setState({ offsets: { G54: [-400, -400, -20], G55: [-300, -300, -60] } }) })
+    render(<ProgramPreview />)
+    // G55 moves reach machine Z -55..+40: above the top of Z travel.
+    const text = lastConsoleText() ?? ''
+    expect(text.startsWith('PARTLY OUTSIDE'), text).toBe(true)
+    expect(text).toContain('Z: program -55.00..40.00, table -128.90..0.00')
+    expect(text).not.toContain('X:')
   })
 })

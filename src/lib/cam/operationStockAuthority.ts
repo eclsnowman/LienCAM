@@ -3,6 +3,7 @@
 import { frameRef, sameFrame, pointMm, vectorMm, rigidMap, mapPoint, mapVector, type FrameRef } from '../geometry/coordinateFrames'
 import type { ToolpathMove, Vec3 } from '../../types'
 import { effectiveMoveRole, isStockCuttingRole } from './stockCuttingRoles'
+import type { StockVolume } from '../geometry/stockShape'
 import type { Box3 } from '../../cam3d/stock'
 import {
   applyConservativeStockOperation, createConservativeStockColumns,
@@ -42,7 +43,7 @@ export interface OperationStockInputs {
   readonly setupId: string
   readonly stockId: string
   readonly frame: FrameRef<'world'>
-  readonly initial: { readonly revision: string; readonly bounds: Readonly<Box3>;
+  readonly initial: { readonly volume?: StockVolume; readonly revision: string; readonly bounds: Readonly<Box3>;
     readonly resolutionMm: number; readonly maxColumns: number }
   readonly operations: readonly StockOperationInput[]
 }
@@ -107,7 +108,7 @@ export interface OperationStockBackend {
   apply(stock: ConservativeStockColumns, cuts: readonly StockCut[]): ConservativeStockColumns | Promise<ConservativeStockColumns>
 }
 const defaultBackend: OperationStockBackend = {
-  create: initial => createConservativeStockColumns(initial.bounds, initial.resolutionMm, initial.maxColumns),
+  create: initial => createConservativeStockColumns(initial.bounds, initial.resolutionMm, initial.maxColumns, initial.volume),
   apply: applyConservativeStockOperation,
 }
 

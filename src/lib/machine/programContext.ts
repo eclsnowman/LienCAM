@@ -14,6 +14,7 @@
 import type { ImportedGeometry, MachineConfig, Operation, Project, PhysicalStock, Setup, Tool } from '../../types'
 import type { EmittedOperationSpan, PostConfig, PostInput } from '../post/types'
 import { isSendableGcodeLine, prepareProgram, yieldSetupLoadTask } from '../gcode/text'
+import { coolantMCodes, motionLines } from '../gcode/accessoryWords'
 import type { StreamerPhase } from './controller'
 import { resolveSetupWorkOffset, WorkOffsetResolutionError } from '../post/workOffsets'
 import { buildPostInput } from '../post/buildPostInput'
@@ -68,6 +69,8 @@ export interface ProgramContextOperationDescriptor {
    *  every descriptor of a version-2 (multi-setup) context and REQUIRED there;
    *  absent on a version-1 context (whose single `setup` owns every span). */
   readonly setupId?: string
+  /** Motion ordinals and their original raw lines, for accessory-line edits. */
+  readonly motionSpan?: { readonly start: number; readonly end: number; readonly startLine: number; readonly endLine: number }
 }
 
 /** Compact snapshot of the physical stock the setup was resolved against. */
@@ -172,8 +175,8 @@ export interface ProgramContextV1 {
   readonly notes: string
   readonly operations: ReadonlyArray<ProgramContextOperationDescriptor>
   readonly post: { readonly id: string; readonly label: string }
-  /** Canonical SHA-256 digest of the executable motion (comments/blanks/percent
-   *  excluded), identified as "sha256:<hex>". */
+  /** Versioned motion-only SHA-256 plus the posted machine's accessory codes.
+   *  Unversioned sha256:<hex> remains the legacy executable-line digest. */
   readonly motionDigest: string
   /** SHA-256 digest ("sha256:<hex>") of the complete manufacturing intent that
    *  produced the program, used to detect live-project drift after loading. */
@@ -441,30 +444,75 @@ function copyVec3(value: { x: number; y: number; z: number }): { x: number; y: n
   return { x: value.x, y: value.y, z: value.z }
 }
 
-/** The canonical prepared executable motion the streamer acts on: every
- *  sendable line, comments stripped, blanks and percent markers dropped. */
-function preparedMotion(gcode: string): string {
-  return prepareProgram(gcode).lines.map((line) => line.text).join('\n')
+const MOTION_V2 = /^motion-v2:((?:\d+,)*\d+):sha256:[0-9a-f]{64}$/
+function digestCoolantCodes(digest: string): number[] | null {
+  const match = MOTION_V2.exec(digest)
+  return match ? match[1].split(',').map(Number) : null
 }
 
-/**
- * Canonical SHA-256 digest of executable motion, identified as "sha256:<hex>".
- * Reuses the streamer's own line rules (prepareProgram), so comment-only,
- * blank-line, surrounding-whitespace, and percent-marker changes never change
- * it, while any change to the exact executable lines does.
- */
-// Only two immutable text keys, so repeated store/context validation cannot
-// retain whole prior programs. This caches the pure digest, never validity or
-// readiness, and every context/span assertion still runs on the live values.
+// Two immutable text/config keys; caching never confers context validity.
 const motionDigests = new Map<string, string>()
-function retainMotionDigest(text: string, digest: string): string {
-  motionDigests.delete(text)
-  motionDigests.set(text, digest)
+function retainMotionDigest(key: string, digest: string): string {
+  motionDigests.set(key, digest)
   if (motionDigests.size > 2) motionDigests.delete(motionDigests.keys().next().value!)
   return digest
 }
-export function computeMotionDigest(gcode: string): string {
-  return motionDigests.get(gcode) ?? retainMotionDigest(gcode, `sha256:${sha256Hex(preparedMotion(gcode))}`)
+
+/** New exports omit only spindle/accessory words from the digest. The version
+ * and coolant code list travel with the hash, independent of the loader's
+ * current machine. Passing an old digest selects its unchanged legacy rules. */
+export function computeMotionDigest(gcode: string, machineOrDigest?: MachineConfig | string): string {
+  const legacy = typeof machineOrDigest === 'string' && machineOrDigest.startsWith('sha256:')
+  const codes = typeof machineOrDigest === 'string'
+    ? digestCoolantCodes(machineOrDigest) ?? coolantMCodes() : coolantMCodes(machineOrDigest)
+  const prefix = legacy ? 'sha256:' : `motion-v2:${codes.join(',')}:sha256:`
+  const key = prefix + gcode
+  const cached = motionDigests.get(key)
+  if (cached) return cached
+  const canonical = legacy ? prepareProgram(gcode).lines.map(line => line.text).join('\n')
+    : motionLines(gcode, codes).map(line => line.text.replace(/[ \t]/g, '')).join('\n')
+  return retainMotionDigest(key, prefix + sha256Hex(canonical))
+}
+
+/** Bind raw operation spans to motion ordinals, so deleting whole accessory
+ * lines cannot move a section or its tool name onto another operation. */
+export function withMotionSpans(
+  operations: ReadonlyArray<ProgramContextOperationDescriptor>, gcode: string, digest: string,
+): ProgramContextOperationDescriptor[] {
+  const codes = digestCoolantCodes(digest)
+  if (!codes) return operations.map(operation => ({ ...operation }))
+  const lines = motionLines(gcode, codes)
+  let cursor = 0
+  return operations.map(operation => {
+    while (cursor < lines.length && lines[cursor].sourceLine < operation.startLine) cursor++
+    const start = cursor
+    let end = start
+    while (end + 1 < lines.length && lines[end + 1].sourceLine <= operation.endLine) end++
+    if (start >= lines.length || lines[start].sourceLine > operation.endLine) return { ...operation }
+    cursor = end + 1
+    return { ...operation, motionSpan: {
+      start: start + 1, end: end + 1, startLine: lines[start].sourceLine, endLine: lines[end].sourceLine,
+    } }
+  })
+}
+
+function remapMotionSpans(candidate: Record<string, unknown>, text: string): Record<string, unknown> {
+  if (typeof candidate.motionDigest !== 'string' || !Array.isArray(candidate.operations)) return candidate
+  const codes = digestCoolantCodes(candidate.motionDigest)
+  if (!codes) return candidate
+  const lines = motionLines(text, codes)
+  let priorEnd = 0
+  return { ...candidate, operations: candidate.operations.map((operation: ProgramContextOperationDescriptor) => {
+    const span = operation.motionSpan
+    if (!span) return operation
+    const first = lines[span.start - 1]?.sourceLine
+    const last = lines[span.end - 1]?.sourceLine
+    if (first === undefined || last === undefined) throw new Error('Refusing an invalid motion span.')
+    const startLine = Math.max(priorEnd + 1, Math.min(first, operation.startLine + first - span.startLine))
+    const endLine = Math.max(last, operation.endLine + last - span.endLine)
+    priorEnd = endLine
+    return { ...operation, startLine, endLine, motionSpan: { ...span, startLine: first, endLine: last } }
+  }) }
 }
 
 /** Run the identical canonical preparation before adoption in bounded tasks.
@@ -473,13 +521,14 @@ export function computeMotionDigest(gcode: string): string {
  * crosses a worker boundary, and cancellation cannot publish partial facts. */
 export async function prepareProgramContextAdoption(text: string, signal: AbortSignal): Promise<void> {
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-  if (motionDigests.has(text)) return
+  const prefix = `motion-v2:${coolantMCodes().join(',')}:sha256:`
+  if (motionDigests.has(prefix + text)) return
   const raw = text.split(/\r?\n/)
   const lines: string[] = []
   let sliceStarted = performance.now()
   for (let offset = 0; offset < raw.length; offset += 256) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    for (const line of prepareProgram(raw.slice(offset, offset + 256).join('\n')).lines) lines.push(line.text)
+    for (const line of motionLines(raw.slice(offset, offset + 256).join('\n'), coolantMCodes())) lines.push(line.text.replace(/[ \t]/g, ''))
     if (performance.now() - sliceStarted >= 45 || offset + 256 >= raw.length) {
       await yieldSetupLoadTask()
       sliceStarted = performance.now()
@@ -491,7 +540,7 @@ export async function prepareProgramContextAdoption(text: string, signal: AbortS
     ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('')
     : sha256Hex(canonical)
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-  retainMotionDigest(text, `sha256:${digest}`)
+  retainMotionDigest(prefix + text, prefix + digest)
 }
 
 
@@ -536,6 +585,12 @@ interface ProgramIntentInputs {
   targetParts: ProgramContextTargetPartSnapshot[]
   post: unknown
   operations: IntentOperation[]
+  /** The clamps, vises and fixtures around the part: the authored assemblies
+   *  plus every body marked as workholding, with its pose. A moved or added
+   *  clamp is a different job - the program was checked against the old one.
+   *  Absent when the project holds no clamps at all, so a clamp-free job hashes
+   *  the same bytes it always has. */
+  workholding?: { model: unknown; bodies: ProgramContextTargetPartSnapshot[] }
 }
 
 /** The top-level project fields the intent digest READS, by reference, plus the
@@ -560,11 +615,14 @@ export function programIntentIdentity(project: Project, toolLibrary: Project['to
     toolLibrary,
     // WO-2637: per-program tool numbers change what buildPostInput posts.
     project.postToolNumbers,
+    // Clamps: which bodies are workholding decides the parts a setup posts,
+    // and a moved clamp is hashed into the intent (programIntentInputs).
+    project.workholding,
   ]
 }
 /** The project fields `programIntentIdentity` covers, for the read-set test. */
 export const PROGRAM_INTENT_PROJECT_FIELDS: ReadonlyArray<keyof Project> = [
-  'id', 'name', 'setups', 'stocks', 'machine', 'geometry', 'nests', 'sceneStock', 'toolLibrary', 'postToolNumbers',
+  'id', 'name', 'setups', 'stocks', 'machine', 'geometry', 'nests', 'sceneStock', 'toolLibrary', 'postToolNumbers', 'workholding',
 ]
 
 /** The machine as the POST reads it. The tool table's measured lengths and the
@@ -573,8 +631,10 @@ export const PROGRAM_INTENT_PROJECT_FIELDS: ReadonlyArray<keyof Project> = [
  *  loaded (measuring a tool; WO-1978's load filling the table with the
  *  program's own tools). Hashing them marked a just-loaded LienCAM file
  *  "Setup changed since post" the moment its tools reached the table. */
-function postedMachine(machine: MachineConfig): Omit<MachineConfig, 'toolTable' | 'probeOverrides' | 'probePads' | 'activeProbePadId'> {
-  const { toolTable: _toolTable, probeOverrides: _probeOverrides, probePads: _probePads, activeProbePadId: _activeProbePadId, ...posted } = machine
+function postedMachine(machine: MachineConfig): Omit<MachineConfig, 'toolTable' | 'probeOverrides' | 'probePads' | 'activeProbePadId' | 'geometryToolLength' | 'toolLengthOnM6' | 'toolTableAccurate'> {
+  // Owner 2026-11-17: neither execution field changes the authored program.
+  const { toolTable: _toolTable, probeOverrides: _probeOverrides, probePads: _probePads, activeProbePadId: _activeProbePadId,
+    geometryToolLength: _liveToolLength, toolLengthOnM6: _toolChangePreference, toolTableAccurate: _tableAccurate, ...posted } = machine
   return posted
 }
 
@@ -631,6 +691,29 @@ function programIntentInputs(project: Project, setup: Setup, post: PostConfig, p
     targetParts: targetPartSnapshots(project, resolved.stockId),
     post,
     operations,
+    ...workholdingIntent(project),
+  }
+}
+
+function workholdingIntent(project: Project): Pick<ProgramIntentInputs, 'workholding'> {
+  const model = project.workholding
+  const bodies = project.geometry.filter((geometry) => geometry.workholding === true).map(geometrySnapshot)
+  const noModel = !model || (model.definitions.length === 0 && model.instances.length === 0)
+  if (noModel && bodies.length === 0) return {}
+  return { workholding: { model: model ?? null, bodies } }
+}
+
+function geometrySnapshot(geometry: ImportedGeometry): ProgramContextTargetPartSnapshot {
+  return {
+    id: geometry.id,
+    name: geometry.name,
+    format: geometry.format,
+    bounds: {
+      min: copyVec3(geometry.boundingBox.min),
+      max: copyVec3(geometry.boundingBox.max),
+    },
+    position: copyVec3(geometry.position),
+    rotation: copyVec3(geometry.rotation),
   }
 }
 
@@ -641,17 +724,7 @@ function targetPartSnapshots(
   return project.geometry
     .filter((geometry) =>
       stockId === undefined ? geometry.stockId === undefined : geometry.stockId === stockId)
-    .map((geometry) => ({
-      id: geometry.id,
-      name: geometry.name,
-      format: geometry.format,
-      bounds: {
-        min: copyVec3(geometry.boundingBox.min),
-        max: copyVec3(geometry.boundingBox.max),
-      },
-      position: copyVec3(geometry.position),
-      rotation: copyVec3(geometry.rotation),
-    }))
+    .map(geometrySnapshot)
 }
 
 function authoredStockSnapshot(setup: Setup): ProgramContextStockSnapshot['authored'] {
@@ -790,6 +863,11 @@ function isOperationDescriptor(value: unknown): boolean {
     && (value.tool.cutHand === null || value.tool.cutHand === 'right' || value.tool.cutHand === 'left')
     && typeof value.status === 'string'
     && (value.generationFingerprint === null || typeof value.generationFingerprint === 'string')
+    && (value.motionSpan === undefined || (isRecord(value.motionSpan)
+      && Object.values(value.motionSpan).length === 4
+      && Object.values(value.motionSpan).every(entry => Number.isInteger(entry) && (entry as number) >= 1)
+      && (value.motionSpan.end as number) >= (value.motionSpan.start as number)
+      && (value.motionSpan.endLine as number) >= (value.motionSpan.startLine as number)))
     && Number.isInteger(value.startLine)
     && Number.isInteger(value.endLine)
     && (value.startLine as number) >= 1
@@ -887,7 +965,7 @@ function assertValidProgramContext(value: unknown): asserts value is ProgramCont
     || typeof value.post.id !== 'string'
     || typeof value.post.label !== 'string'
     || typeof value.motionDigest !== 'string'
-    || !SHA256_DIGEST.test(value.motionDigest)
+    || !(SHA256_DIGEST.test(value.motionDigest) || MOTION_V2.test(value.motionDigest))
     || typeof value.projectFingerprint !== 'string'
     || !SHA256_DIGEST.test(value.projectFingerprint)
     || !isFiniteNumber(value.generatedAt)
@@ -973,11 +1051,19 @@ export function mintVerifiedExportContext(candidate: unknown, programText: strin
   if (!isRecord(candidate) || candidate.source !== 'verified-export') {
     throw new Error('Refusing to mint a verified-export context: source must be verified-export.')
   }
-  const frozen = deepFreezeCopy(candidate) as Record<string, unknown>
+  const original = deepFreezeCopy(candidate) as Record<string, unknown>
+  verifiedExportContexts.add(original)
+  try {
+    assertValidProgramContext(original)
+    if (computeMotionDigest(programText, original.motionDigest) !== original.motionDigest) {
+      throw new Error('Refusing a verified-export context whose motion digest does not match the program.')
+    }
+  } finally { verifiedExportContexts.delete(original) }
+  const frozen = deepFreezeCopy(remapMotionSpans(original, programText)) as Record<string, unknown>
   verifiedExportContexts.add(frozen)
   try {
     assertValidProgramContext(frozen)
-    if (computeMotionDigest(programText) !== frozen.motionDigest) {
+    if (computeMotionDigest(programText, frozen.motionDigest as string) !== frozen.motionDigest) {
       throw new Error('Refusing a verified-export context whose motion digest does not match the program.')
     }
   } catch (err) {
@@ -994,7 +1080,7 @@ export function assertProgramContextMatchesProgram(
 ): void {
   if (context === null || context === undefined) return
   assertValidProgramContext(context)
-  if (programText === null || computeMotionDigest(programText) !== context.motionDigest) {
+  if (programText === null || computeMotionDigest(programText, context.motionDigest) !== context.motionDigest) {
     throw new Error('Refusing a program-context snapshot whose motion digest does not match the program.')
   }
   const rawLines = programText.split(/\r?\n/)
@@ -1062,9 +1148,9 @@ export function buildProgramContext(
     stock: stockSnapshot(setup, stock, resolved.fixtureOffset),
     targetParts: targetPartSnapshots(project, resolved.stockId),
     notes: setup.notes,
-    operations,
+    operations: withMotionSpans(operations, gcode, computeMotionDigest(gcode, project.machine)),
     post: { id: post.id, label: post.label },
-    motionDigest: computeMotionDigest(gcode),
+    motionDigest: computeMotionDigest(gcode, project.machine),
     projectFingerprint: programIntentDigest(programIntentInputs(project, setup, post, postInput)),
     generatedAt: Date.now(),
   }
@@ -1199,9 +1285,9 @@ export function buildMultiSetupProgramContext(
     stock: lead.stock,
     targetParts: lead.targetParts,
     notes: lead.notes,
-    operations,
+    operations: withMotionSpans(operations, gcode, computeMotionDigest(gcode, project.machine)),
     post: { id: post.id, label: post.label },
-    motionDigest: computeMotionDigest(gcode),
+    motionDigest: computeMotionDigest(gcode, project.machine),
     projectFingerprint: multiSetupProjectFingerprint(snapshots.map((s) => s.projectFingerprint)),
     generatedAt: Date.now(),
     setups: snapshots,
@@ -1342,7 +1428,7 @@ export function compareProgramContext(
   // that means "verified to match" (the F2 trap: WO-380/381 and any run guard read
   // this value).
   if (context === null) return 'no-context'
-  if ((liveMotionDigest ?? computeMotionDigest(liveProgramText ?? '')) !== context.motionDigest) {
+  if ((liveMotionDigest === context.motionDigest ? liveMotionDigest : computeMotionDigest(liveProgramText ?? '', context.motionDigest)) !== context.motionDigest) {
     return 'program-changed'
   }
   // Project identity first, explicitly (WO-397): a context from another project is
@@ -1409,7 +1495,7 @@ export function compareProgramContextPerSetup(
   if (context === null) return []
   const setups = programContextSetups(context)
   const blanket: ProgramContextComparison | null =
-    (liveMotionDigest ?? computeMotionDigest(liveProgramText ?? '')) !== context.motionDigest
+    (liveMotionDigest === context.motionDigest ? liveMotionDigest : computeMotionDigest(liveProgramText ?? '', context.motionDigest)) !== context.motionDigest
       ? 'program-changed'
       : liveProject.id !== context.project.id
         ? 'project-changed'

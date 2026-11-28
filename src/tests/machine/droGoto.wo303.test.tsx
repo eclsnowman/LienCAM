@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-303: type a number into the readout to go there. Operator's authority note
@@ -31,11 +32,16 @@
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 // WO-1052 FINDING: CNCViewport's private static members are nominally untypeable
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -322,12 +328,26 @@ describe('WO-303 motion (simulator)', () => {
     vi.useRealTimers()
   })
 
-  it('typing a WORK coordinate and confirming issues one rapid to that work coordinate on that axis alone', async () => {
+  it('shows newest applied DRO frames synchronously without remounts and preserves a focused goto draft', async () => {
     await renderControl()
     const before = useMachineControl.getState().wpos!
     const targetX = Number((before.x - 10).toFixed(3))
 
-    commit(dro('work', 'x'), targetX.toFixed(3))
+    const input = dro('work', 'x')
+    // Applied frames must reach the existing DOM node before React is flushed.
+    // Independent position values also catch stale closures in the subscriber.
+    for (const x of [11, 12, 19]) {
+      useMachineControl.setState({ wpos: { ...before, x } })
+      expect(input.value).toBe(x.toFixed(2))
+      expect(dro('work', 'x')).toBe(input)
+    }
+    useMachineControl.setState({ wpos: before })
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: targetX.toFixed(3) } })
+    act(() => useMachineControl.setState({ wpos: { ...before } }))
+    expect(dro('work', 'x')).toBe(input)
+    expect(input.value).toBe(targetX.toFixed(3))
+    fireEvent.blur(input)
     const dialog = screen.getByTestId('control-goto-confirm')
     expect(dialog.textContent).toContain('WORK')
     expect(dialog.textContent).toContain('G0 X')
@@ -565,7 +585,7 @@ describe('WO-303 confirm-card keyboard and focus', () => {
 
   it('opening the card does not steal focus from wherever the operator already was', async () => {
     await renderControl()
-    const mdiInput = screen.getByTestId('control-mdi-input')
+    const mdiInput = controlDetail('control-mdi-input')
     mdiInput.focus()
     expect(document.activeElement).toBe(mdiInput)
 

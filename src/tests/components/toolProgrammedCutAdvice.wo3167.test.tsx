@@ -24,7 +24,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const LIBRARY_ID = 'wo3227-library'
@@ -60,23 +60,23 @@ function seedTool(tool: Tool): void {
 
 function openCuttingData(): void {
   act(() => { useCamStore.getState().openModal('tool-library') })
-  fireEvent.click(screen.getByRole('button', { name: 'Cutting Data' }))
+  fireEvent.click(screen.getByTestId('tl-section-cutting').querySelector('button')!)
   expect(group(), 'Programmed cut group').not.toBeNull()
 }
 
 function group(): HTMLElement | null {
-  return document.querySelector('[data-testid="programmed-cut"]')
+  return document.querySelector('[data-testid="tl-programmed-cut"]')
 }
 
 function result(label: string): string {
   const g = group()
   expect(g, 'Programmed cut group').not.toBeNull()
-  const row = within(g!).getByText(label).closest('.mform-row')
-  return row?.querySelector('span')?.textContent ?? ''
+  const row = within(g!).getByText(label).closest('.kit-proprow')
+  return row?.querySelector('.kit-proprow-value')?.textContent ?? ''
 }
 
 function inputFor(label: string, scope: HTMLElement = document.body): HTMLInputElement {
-  const row = within(scope).getByText(label).closest('.mform-row')
+  const row = within(scope).getAllByText(label).find(el => el.closest('.kit-proprow')?.querySelector('input'))?.closest('.kit-proprow')
   const input = row?.querySelector('input')
   if (!(input instanceof HTMLInputElement)) throw new Error(`${label} input not rendered`)
   return input
@@ -127,7 +127,7 @@ afterEach(() => {
 })
 
 describe('WO-3227 Tool Library programmed cut', () => {
-  it('shows engagement, max and mean chip and removal rate for the preset, with the trust sentence', () => {
+  it('shows engagement, max and mean chip and removal rate for the preset, with the trust sentence in the caption tooltip', () => {
     seedTool(flatTool())
     render(<ToolLibraryModal />)
     openCuttingData()
@@ -137,9 +137,10 @@ describe('WO-3227 Tool Library programmed cut', () => {
     expect(result('Max chip thickness')).toBe('0.0300 mm')
     expect(result('Mean chip thickness')).toBe('0.0155 mm')
     expect(result('Removal rate')).toBe('5 cm³/min')
-    expect(within(group()!).getByText(
-      'This estimates the programmed cut; actual engagement, tool stiffness and holding strength have not been verified.',
-    )).toBeTruthy()
+    // No novels (owner 11-18 17:55Z): the trust sentence is the caption's tooltip, not a line on screen.
+    const trust = 'This estimates the programmed cut; actual engagement, tool stiffness and holding strength have not been verified.'
+    expect(group()!.querySelector('.tl-subhead')?.getAttribute('data-tooltip')).toBe(trust)
+    expect(group()!.textContent).not.toContain(trust)
     // No coefficient source exists: power and torque never appear on screen.
     expect(group()!.textContent).not.toMatch(/power|torque|\bW\b|N·?\*?m/i)
     expect(group()!.textContent).not.toMatch(/the edge may rub/)
@@ -218,7 +219,7 @@ describe('WO-3227 Tool Library programmed cut', () => {
     // Touch an input and put it back so Save is offered; the calculator adds nothing.
     type(inputFor('Stepover (ae)', group()!), '2')
     type(inputFor('Stepover (ae)', group()!), '1')
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save tool' }))
 
     const saved = useCamStore.getState().toolLibrary[0]
     expect(saved).toEqual(original)

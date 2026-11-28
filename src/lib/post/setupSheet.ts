@@ -26,7 +26,7 @@ import { buildPostInput } from './buildPostInput'
 import { resolveSetupWorkOffset } from './workOffsets'
 import { fmtNum, unitScale } from './format'
 import { toWork } from '../program/coords'
-import { DEFAULT_CONTOUR_TABS, type ContourParams } from '../cam/types'
+import { DEFAULT_CONTOUR_TABS, resolveTabShape, type ContourParams } from '../cam/types'
 import { holdingMethodLabel } from '../workholding/holdingMethods'
 import { setupScopeIncludes, workholdingComponentGeometryIds } from '../workholding/resolveWorkholding'
 
@@ -184,7 +184,7 @@ function workholdingLines(
     rows.push(
       `    Tabs, operation ${n} ${quoted(op.name)}: ${howMany}, ` +
       `${dim(width, decimals, units)}${suffix} wide x ${dim(height, decimals, units)}${suffix} high, ` +
-      `${params.tabShape === 'triangular' ? 'triangular' : 'box'}`,
+      `${resolveTabShape(params, width, height)}`,
     )
   }
   // WO-3221: a posted tab removal contour names the tabbed contour it cuts the

@@ -1,7 +1,7 @@
 import { textFor, useText } from '../../i18n'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight } from './sharedIcons'
 
 const shellText = textFor('app-shell-settings-menus')
 

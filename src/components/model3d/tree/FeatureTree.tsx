@@ -49,6 +49,7 @@ import { filteredCountLabel, matchesFeatureFilter, parseFilterQuery, type Featur
 import { DeleteConfirmDialog, TreeContextMenu } from './TreeContextMenu'
 import { MODEL_ROW_ID, modelBodyExportable, openExportWindow } from '../../../lib/exportCenter'
 import type { DagNodeSnapshot } from '../../../doc'
+import { shownFeatureStatus } from '../../../doc/regen/status'
 
 /** Drag payload marker rows use (MarkerRow.onDragStart) -- feature-row drags
  *  (WO UI-8, folder membership) use the node's OWN id as the payload instead,
@@ -290,6 +291,11 @@ function rowIcon(id: string, kind: DagNodeKind): typeof Box {
 /** WO-2868 (sweep H2): with a host `diagnosticText` the row's tooltip is the
  *  host's plain-words reason, never the bare code ("KERNEL_OP_FAILED"). A tree
  *  with no host wording (the CAM lab, unit fixtures) keeps the codes. */
+/** P2-15 (owner 11-22, #1860): a step whose face or edge is gone shows the needs-repair mark. */
+function displayStatus(snap: FeatureStatusSnapshot | undefined): FeatureStatusSnapshot['status'] {
+  return shownFeatureStatus(snap?.status ?? 'dirty', snap?.diagnostics ?? [])
+}
+
 function diagSummary(diags: FeatureStatusSnapshot['diagnostics'], diagnosticText?: (diags: FeatureStatusSnapshot['diagnostics']) => string): string | undefined {
   if (diags.length === 0) return undefined
   if (diagnosticText !== undefined) return diagnosticText(diags)
@@ -986,9 +992,9 @@ export function FeatureTree({ dag, scheduler, selectedId = null, onSelect, onHov
           order.forEach((id, index) => {
           const node = dag.getNode(id)
           if (node === undefined) return
-          const Icon = isReferenceImagePayload(node.payload) ? ImageIcon : rowIcon(id, node.kind) ?? Box
+          const Icon = node.payload.opType === 'bodyCopies' ? Layers : isReferenceImagePayload(node.payload) ? ImageIcon : rowIcon(id, node.kind) ?? Box
           const snap = statuses.get(id)
-          const status = snap?.status ?? 'dirty'
+          const status = displayStatus(snap)
           const isSelected = id === selectedId
           // WO UI-6 (BK-39, mission #1): "root" (this node's own flag) vs
           // "cascade" (inherited from a suppressed upstream node it

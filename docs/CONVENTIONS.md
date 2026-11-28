@@ -869,21 +869,36 @@ file-format version (`CURRENT_PROJECT_SCHEMA_VERSION` — a SEPARATE axis owned 
 the migration framework, ADR-0027; it only changes when the saved `.camproject`
 shape changes).
 
-**Pre-1.0 convention.** The app is in initial development and stays in `0.x.y`
-until its public launch (a leading `0` is the universal "expect change, not yet
-stable" signal). `1.0.0` is the public release milestone.
+**The scheme (owner ask 11-26: "make it something written down so we maintain
+consistency").** Every public release is `MAJOR.MINOR.PATCH` with an optional
+stage: `0.MINOR.0-STAGE.N` before 1.0, plain `MAJOR.MINOR.PATCH` from 1.0 on.
+The agents apply it; the owner never has to pick a number.
 
-**Bump rules** — applied by CC (the user does not manage version numbers):
-- any `feat:` since the last bump -> bump MINOR (`0.1.0 -> 0.2.0`)
-- only `fix:` / `docs:` / `chore:` since the last bump -> bump PATCH (`0.2.0 -> 0.2.1`)
-- leave MAJOR at `0` until the public 1.0 launch
+| Release | Number | Rule |
+| --- | --- | --- |
+| New features, new UI, a long stretch of work | MINOR + 1, N = 1 | `0.37.0-alpha.3.3 -> 0.38.0-beta.1` |
+| Fix-only rebuild of a published release | N + 1 | `0.38.0-beta.1 -> 0.38.0-beta.2` |
+| Next feature release in the same stage | MINOR + 1, N = 1 | `0.38.0-beta.2 -> 0.39.0-beta.1` |
+| Stage moves forward (alpha -> beta -> rc) | new stage, N = 1 | the next release's MINOR rule still applies |
+| Public launch | `1.0.0-rc.N`, then `1.0.0` | after 1.0: MINOR for features, PATCH for fixes, MAJOR when old projects or machine setups stop working |
 
-**When to bump + tag.** At a natural milestone (a feature batch lands and is
-green, or the user says to cut a version): update `package.json`, commit as
-`chore(release): vX.Y.Z`, then annotated-tag that commit `git tag -a vX.Y.Z -m
-"vX.Y.Z"`. The tag is a permanent bookmark to that exact build (the git build
-info in About points back to it). Surface the new number to the user when bumped.
-Do not bump on every commit — only at milestones.
+- Stages only move forward: `alpha`, `beta`, `rc`, then none. Never go back to an
+  earlier stage word.
+- N counts the public builds of that MINOR in that stage and restarts at 1 when
+  MINOR or the stage changes. PATCH stays `0` while a stage word is on.
+- Never add a fourth number (`alpha.3.3` style); a fix-only rebuild is N + 1.
+- The number changes only at a release freeze (public-release skill, phase 2
+  step 2). Between releases `main` keeps the last released number; a build is
+  told apart by the commit shown in About.
+- Tag `v<version>`; release assets and side packages (for example the Wine
+  bridge) carry the same `<version>`.
+- History, for the record: `0.36.0-alpha.1`, `0.36.0-alpha.2`, `0.37.0-alpha.3`,
+  `0.37.0-alpha.3.1` to `.3.3`. The alpha counter ran across MINORs and fix
+  rebuilds took a fourth number; this scheme ends both.
+
+**How to cut it.** At the freeze: update `package.json`, commit as
+`chore(release): vX.Y.Z-STAGE.N`, and the publish step tags that commit
+`v<version>`. Surface the new number to the owner when it is set.
 
 ## Testing discipline
 
@@ -912,16 +927,15 @@ tests with exported inputs (`vitest.public.config.mts`). For a focused
 change, use `npx vitest run --config vitest.public.config.mts <path>`.
 The private gate tools below are not shipped in the public repository.
 
-In the private development repository, a full-repository run used to
-certify a milestone, release, or merge gate goes through `npm run test:gate`
-(`node tools/test-gate.mjs`), never
-raw `npm test` / `npx vitest run`. Vitest's own worker-RPC teardown can
+In the private development repository, landings go through the merge
+batch (`tools/merge-batch.mjs`), which runs the type check and the tests on
+the merged result. The old known-red gate (`tools/test-gate.mjs`) is retired
+(P4-25). To diff two Vitest JSON runs of the same slice, use
+`node tools/lib/test-compare.mjs <before.json> <after.json>` (the
+regression-accounting skill). Vitest's own worker-RPC teardown can
 throw `[vitest-worker]: Timeout calling "onTaskUpdate"` under heavy CPU
-load even when every test passed (root cause is inside
-`node_modules/vitest`, not this codebase; confirmed no fix exists in the
-installed 3.x line - see `vite.config.ts`'s `maxWorkers` comment history,
-BK-22). A raw `vitest run` has no way to tell that apart from a genuine
-failure, so its exit code cannot certify a gate on a loaded machine.
+load even when every test passed, so a raw exit code alone does not prove
+a red run.
 
 `tools/run-suite.mjs` wraps the same Vitest invocation with a fail-closed
 verdict layer (`tools/vitest-flake-classifier.mjs`, BK-153/BK-160): it

@@ -40,7 +40,7 @@ let board: {
   /** The moves of the last load the board took - what it holds. */
   moves: QueuedMove[]
   emit(message: BridgeMessage): void
-  status(state: MachineStatus['state']): void
+  status(state: MachineStatus['state'], feedPercent?: number): void
   finish(): void
 } | null = null
 vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
@@ -56,11 +56,11 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
     pos = { x: 0, y: 0, z: 0 }
     constructor(...args: ConstructorParameters<typeof actual.BridgeTransport>) { super(...args); board = this }
     emit(message: BridgeMessage) { this.fakeEvents?.onMessage(message) }
-    status(state: MachineStatus['state']) {
+    status(state: MachineStatus['state'], feedPercent = 100) {
       this.emit({ t: 'status', v: {
         state, subState: null, machinePos: { ...this.pos },
         workPos: { x: this.pos.x - G54.x, y: this.pos.y - G54.y, z: this.pos.z - G54.z },
-        feedMmMin: 0, spindleRpm: null, overrides: { feed: 100, rapid: null, spindle: 100 },
+        feedMmMin: 0, spindleRpm: null, overrides: { feed: feedPercent, rapid: null, spindle: 100 },
         executingMoveId: 0, buffer: { moves: null, capacitySeconds: null }, inputs: null, homed: null, spindle: null,
       } } as BridgeMessage)
     }
@@ -337,7 +337,7 @@ describe('WO-2669 route A: the UC100 sends each G0 at the machine rapid x Rapid 
     clearPathFidelity()
     useMachineControl.setState({ consoleLines: [] })
     if (process.env.WRITE_EVIDENCE === '1') {
-      const dir = join(process.cwd(), 'src/tests/evidence/WO-2669')
+      const dir = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2669')
       mkdirSync(dir, { recursive: true })
       writeFileSync(join(dir, 'route-a-wire-log.json'), JSON.stringify(wireLog, null, 2) + '\n')
     }
@@ -412,14 +412,28 @@ describe('WO-2669 route A: the UC100 sends each G0 at the machine rapid x Rapid 
     evidence('mid-run change', { partOneRapid: rapidFeeds(partOne), partTwoRapid: rapidFeeds(partTwo), partTwoCut: cutFeeds(partTwo) })
   })
 
-  it('the panel says in one line what Rapid does on this controller', async () => {
+  it('the Rapid label says in its tooltip what Rapid does on this controller (no line under the row)', async () => {
     render(createElement(OverridePanel))
-    expect(screen.getByTestId('control-ovr-rapid-note').textContent)
+    expect(screen.getByTestId('control-ovr-rapid-note').dataset.note)
       .toBe('G0 at 8000 mm/min, from next moves sent')
     act(() => { fireEvent.click(screen.getByTestId('control-ovr-rapid-25')) })
-    expect(screen.getByTestId('control-ovr-rapid-note').textContent)
+    expect(screen.getByTestId('control-ovr-rapid-note').dataset.note)
       .toBe('G0 at 2000 mm/min, from next moves sent')
-    evidence('panel note', { note: screen.getByTestId('control-ovr-rapid-note').textContent })
+    evidence('panel note', { note: screen.getByTestId('control-ovr-rapid-note').dataset.note })
+  })
+
+  // P4-MACHINE-OBS item 2 (11-14 SimUC100): the board's Feed override also
+  // scales the G0s the app sends as feed moves, so the note gives the rate the
+  // machine actually runs: Rapid 50 % and Feed 50 % is 2000, not 4000.
+  it('the Rapid note gives the running G0 rate after the board\'s Feed override too', async () => {
+    render(createElement(OverridePanel))
+    act(() => { board!.status('idle', 50) })
+    act(() => { fireEvent.click(screen.getByTestId('control-ovr-rapid-50')) })
+    expect(screen.getByTestId('control-ovr-rapid-note').dataset.note)
+      .toBe('G0 at 2000 mm/min, from next moves sent')
+    act(() => { board!.status('idle', 100) })
+    expect(screen.getByTestId('control-ovr-rapid-note').dataset.note)
+      .toBe('G0 at 4000 mm/min, from next moves sent')
   })
 
   it('a re-stage the board refuses puts the Rapid % back to what the board holds', async () => {
@@ -435,7 +449,7 @@ describe('WO-2669 route A: the UC100 sends each G0 at the machine rapid x Rapid 
     // ... so it still holds the program at 100 %, and so does the panel.
     expect(useMachineControl.getState().overrides.rapid).toBe(100)
     expect(screen.getByTestId('control-ovr-rapid-100').className).toContain('control-chip-active')
-    expect(screen.getByTestId('control-ovr-rapid-note').textContent).toBe('G0 at 8000 mm/min, from next moves sent')
+    expect(screen.getByTestId('control-ovr-rapid-note').dataset.note).toBe('G0 at 8000 mm/min, from next moves sent')
     act(() => { board!.status('idle') })
     expect(useMachineControl.getState().overrides.rapid).toBe(100)
     expect(consoleText()).toMatch(/Rapid 25%: the board kept the loaded program at 100% - the board is busy/)

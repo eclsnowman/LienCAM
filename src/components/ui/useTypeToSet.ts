@@ -31,6 +31,13 @@ export function useTypeToSet(
 
       const input = inputRef.current
       if (input === null) return
+      // An in-view value box on screen takes typed values (InViewHandles' type-ahead), so the
+      // tool's own field never competes with it. In the New UI the tool's dialog strip is drawn only
+      // while it has something to say (a refused preview), and it toggles as the preview settles:
+      // seeding its field took the first digit and then hid the field ("10" read as 1, then 0).
+      if (document.querySelector('[data-inview-box] input') !== null) return
+      // and only a field the operator can see takes the key
+      if (!input.isConnected || input.getClientRects().length === 0) return
 
       event.preventDefault()
       event.stopImmediatePropagation()

@@ -30,7 +30,7 @@ const LINE: SketchEntity = {
 
 function sketch(entities: SketchEntity[]): Sketch {
   return {
-    id: 'sk', layerId: 'layer', entities,
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities,
     constraints: [], dimensions: [], solveStatus: null,
   }
 }

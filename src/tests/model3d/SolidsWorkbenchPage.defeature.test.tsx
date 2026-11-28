@@ -19,6 +19,7 @@ import { useCamStore } from '../../store'
 import { createFakeGeomClient, type FakeGeomClient } from './fakeGeomClient'
 import { createFakeSceneRuntime, fakeCreateSceneRuntime, type FakeSceneRuntime } from './fakeSceneRuntime'
 import { mintRectangleSketch } from './mintRectangleSketch'
+// rule 7 (11-05 kit move): the box is the kit Toggle; a pick that cannot change is aria-disabled with its reason, not native disabled.
 
 const realAddConsoleEvent = useCamStore.getState().addConsoleEvent
 let workbenchMessages: string[] = []
@@ -223,7 +224,7 @@ describe('SolidsWorkbenchPage defeature (WO UI-6X)', () => {
       const check = screen.getByTestId(`defeature-check-${verdict.featureKey}`) as HTMLInputElement
       const disposition = DEFEATURE_CLASS_DISPOSITIONS[verdict.featureClass]
       expect(row).toBeTruthy()
-      expect(check.disabled).toBe(disposition.kind === 'decline')
+      expect(check.getAttribute('aria-disabled') === 'true').toBe(disposition.kind === 'decline')
       if (disposition.kind === 'decline') {
         expect(row.textContent).toContain(`Declined: ${disposition.reason}`)
       }
@@ -241,7 +242,7 @@ describe('SolidsWorkbenchPage defeature (WO UI-6X)', () => {
     await waitFor(() => expect(screen.getByTestId('defeature-empty').textContent).toMatch(/No removable face groups/))
 
     const refusedCheck = screen.getByTestId(`defeature-check-${REFUSED.featureKey}`) as HTMLInputElement
-    expect(refusedCheck.disabled).toBe(true)
+    expect(refusedCheck.getAttribute('aria-disabled') === 'true').toBe(true)
     expect(screen.getByTestId(`defeature-row-${REFUSED.featureKey}`).getAttribute('data-tooltip')).toBe(REFUSED.refuseReason)
     expect((screen.getByTestId('dialog-shell-apply') as HTMLButtonElement).disabled).toBe(true)
   })
@@ -260,7 +261,7 @@ describe('SolidsWorkbenchPage defeature (WO UI-6X)', () => {
     const row = screen.getByTestId(`defeature-row-${CORNER_REFUSED.featureKey}`)
     const check = screen.getByTestId(`defeature-check-${CORNER_REFUSED.featureKey}`) as HTMLInputElement
     // unpickable, and it SAYS why — both inline and as the row tooltip.
-    expect(check.disabled).toBe(true)
+    expect(check.getAttribute('aria-disabled') === 'true').toBe(true)
     expect(row.getAttribute('data-tooltip')).toBe(CORNER_REFUSED.refuseReason)
     expect(row.textContent).toContain(`Declined: ${CORNER_REFUSED.refuseReason}`)
     // the decline says WHERE and what it means for the user, and names the failing
@@ -270,7 +271,7 @@ describe('SolidsWorkbenchPage defeature (WO UI-6X)', () => {
     expect(row.textContent).toMatch(/hostLineParallelToEndFace/)
     expect(row.textContent).not.toMatch(/untrim|planar-neighbour|webassembly/i)
     // ...and it does NOT strand the dialog: the removable fillet is still pickable.
-    expect((screen.getByTestId(`defeature-check-${FILLET.featureKey}`) as HTMLInputElement).disabled).toBe(false)
+    expect(screen.getByTestId(`defeature-check-${FILLET.featureKey}`).getAttribute('aria-disabled') === 'true').toBe(false)
     expect(screen.queryByTestId('defeature-empty')).toBeNull()
   })
 

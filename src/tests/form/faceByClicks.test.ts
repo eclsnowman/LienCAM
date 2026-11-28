@@ -1,4 +1,4 @@
-// Form: a face by clicks (Fusion Form's Face) - corners clicked on a work plane
+// Form: a face by clicks (a form-modelling face tool) - corners clicked on a work plane
 // or on the form's own points make faces, one at a time.
 
 import { beforeEach, describe, expect, it } from 'vitest'

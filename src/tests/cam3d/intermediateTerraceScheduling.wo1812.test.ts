@@ -370,7 +370,8 @@ describe('WO-1812/WO-1814 adaptive intermediate-terrace scheduling measurements'
   it('records dependency candidates on a mixed pocket, island, draft, and dome', { timeout: 600_000 }, async () => {
     const measured = await generate({
       name: 'mixed-pocket',
-      mesh: draftDomePocket(91, 61),
+      // Scheduling needs the same features, not the dense capture tessellation.
+      mesh: draftDomePocket(41, 31),
       // Keep the retained surface off the sampled-stock frame edge. With an
       // exact 0..90 x 0..60 box, the cutter-contact offset legitimately reaches
       // outside the field and the retained-model gate rejects that synthetic

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-1936: the Model tools edit an STL part's features.
 //
@@ -41,11 +42,11 @@ type MeshEditRecord = import('../../mesh/edit').MeshEditRecord
 type FakeSceneRuntime = ReturnType<typeof createFakeSceneRuntime>
 
 function fixtureBytes(path: string): ArrayBuffer {
-  const bytes = readFileSync(resolve(__dirname, path))
+  const bytes = readFileSync(fixturePath(resolve(__dirname, path)))
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
-const PLATE = '../evidence/WO-1846/acceptance-plate.stl'
-const BLOCK = '../evidence/WO-1848/blended-block.stl'
+const PLATE = '../fixtures/WO-1846/acceptance-plate.stl'
+const BLOCK = '../fixtures/WO-1848/blended-block.stl'
 
 function stlRow(id: string, name: string, over: Partial<ImportedGeometry> = {}): ImportedGeometry {
   return {

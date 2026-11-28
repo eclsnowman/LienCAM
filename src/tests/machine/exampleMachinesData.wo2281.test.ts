@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 import { describe, expect, it } from 'vitest'
 import { EXAMPLE_MACHINES, createExampleMachine } from '../../lib/machine/exampleMachines'
 import { createSampleMachine } from '../../lib/machine/sampleMachine'
@@ -93,10 +94,10 @@ describe('WO-2281 published example data and labelled defaults', () => {
       const first = createExampleMachine(example)
       const second = createExampleMachine(example)
       expect(first.id).not.toBe(second.id)
-      first.travel.x = -1
+      first.travel!.x = -1
       first.axisLimits!.x!.maxRapid = -1
       first.probing!.fastFeed = -1
-      expect(second.travel.x).toBeGreaterThan(0)
+      expect(machineTravel(second).x).toBeGreaterThan(0)
       expect(second.axisLimits!.x!.maxRapid).toBe(5000)
       expect(second.probing).toEqual(sample.probing)
     }

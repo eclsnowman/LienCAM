@@ -1,3 +1,5 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+import { viewportSceneStub } from '../support/viewportSceneStub'
 // @vitest-environment jsdom
 // WO-3021: a Chamfer takes its path, width and depth from a chamfer the part
 // already has.
@@ -81,7 +83,7 @@ scope.Worker = class {
 // The rendered stock box (CNCViewport.getStockBounds), from the store's own bounds.
 // The 3D view's loop pick: the dialog hands it a callback; a test click calls it.
 const viewportPick: { onLoop: ((loopId: string, nowSelected: boolean) => void) | null; picked: string[] } = { onLoop: null, picked: [] }
-scope.__cncViewport = {
+scope.__cncViewport = viewportSceneStub({
   setLoopPickMode: (onLoop: ((loopId: string, nowSelected: boolean) => void) | null) => { viewportPick.onLoop = onLoop },
   setPickedLoops: (ids: string[]) => { viewportPick.picked = [...ids] },
   getStockBounds: (stockId?: string) => {
@@ -94,9 +96,9 @@ scope.__cncViewport = {
       max: { x: Math.max(...boxes.map(b => b.max.x)), y: Math.max(...boxes.map(b => b.max.y)), z: Math.max(...boxes.map(b => b.max.z)) },
     }
   },
-}
+})
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const {
   chamferAngleNote, chamferParamsFromPass, modeledChamferRecordOf, modeledChamfersOnPart, modeledPassDatum,
 } = await import('../../lib/cam/chamferFromModel')
@@ -129,7 +131,7 @@ const plateResult = async () => {
 }
 
 beforeAll(async () => {
-  const text = readFileSync(join(process.cwd(), 'Example Projects/Full Suite.camproject'), 'utf8')
+  const text = readFileSync(fixturePath(join(process.cwd(), 'Example Projects/Full Suite.camproject')), 'utf8')
   await useCamStore.getState().loadProjectFromFile(text)
   fullSuite = useCamStore.getState().project
 }, 600_000)
@@ -233,10 +235,16 @@ describe('WO-3021 Chamfer from model on the Full Suite Plate', () => {
       .toBe('Create also adds 2 more Chamfer operation(s) for the modeled chamfers at other heights or sizes: 0.250 mm deep at top Z 4.000 mm (5 loop(s)); 0.250 mm deep at top Z 1.800 mm (1 loop(s)).')
     // The 90 deg bit is the modeled 90 deg chamfer: no angle line.
     expect(screen.queryByTestId('chamfer-angle-note')).toBeNull()
+    // This comparison uses the example's explicit authored entry. Automatic
+    // free-space entry deliberately depends on a fresh predecessor stock replay;
+    // that separate production contract is exercised by entryExitProduction.
+    fireEvent.click(screen.getByText('Linking'))
+    fireEvent.change(screen.getByLabelText('Chamfer entry and exit'), { target: { value: 'authored' } })
     await waitFor(() => expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(false), { timeout: 60_000 })
     fireEvent.click(screen.getByTestId('op-create'))
     await waitFor(() => expect(setup1().operations.length).toBe(before + 3), { timeout: 60_000 })
     const added = setup1().operations.slice(before)
+    expect(added.every(op => (op.params as { entryPolicy?: string }).entryPolicy === 'authored')).toBe(true)
     const shape = added.map(op => {
       const p = op.params as Record<string, unknown> & { loopIds: string[]; modeledChamfer: { featureIds: string[] } }
       return { type: op.type, loops: [...p.loopIds].sort(), loopSides: p.loopSides, chamferWidth: p.chamferWidth,
@@ -256,16 +264,9 @@ describe('WO-3021 Chamfer from model on the Full Suite Plate', () => {
     await waitFor(() => expect(setup1().operations.slice(before).every(op => op.status !== 'computing' && op.status !== 'pending')).toBe(true), { timeout: 300_000 })
     expect(setup1().operations.slice(before).map(op => [op.status, op.errorMessage])).toEqual([['ready', undefined], ['ready', undefined], ['ready', undefined]])
     for (const op of setup1().operations.slice(before)) expect(op.toolpathMoves?.length ?? 0).toBeGreaterThan(0)
-    // The op summary says where the values came from.
-    cleanup()
-    act(() => useCamStore.setState(state => ({ project: { ...state.project, activeSetupId: setup1().id, activeOperationId: added[2].id } })))
-    render(createElement(PropertiesPanel))
-    expect(screen.getByTestId('props-chamfer-from-model').textContent)
-      .toBe('From the modeled chamfer: 0.250 mm deep, top edge at Z 1.800 mm on the part, 90°')
-    expect(screen.queryByTestId('props-chamfer-angle-note')).toBeNull()
   }, 600_000)
 
-  it('a 60 deg bit on the modeled 90 deg bevel: one line in the dialog and in the op summary, nothing refused', async () => {
+  it('a 60 deg bit on the modeled 90 deg bevel: one line in the full editor, nothing refused', async () => {
     act(() => useCamStore.setState({ project: fullSuite }))
     const vbit60 = { ...useCamStore.getState().toolLibrary.find(t => t.id === 'wo2935-chamfer90')!, id: 'wo3021-vbit60', name: '60deg V-bit (WO-3021)', angleFromAxisDeg: 30 }
     act(() => useCamStore.setState(state => ({ toolLibrary: [...state.toolLibrary, vbit60] })))
@@ -287,10 +288,6 @@ describe('WO-3021 Chamfer from model on the Full Suite Plate', () => {
     const op = setup1().operations.at(-1)!
     expect(op.toolId).toBe(vbit60.id)
     expect((op.params as { chamferWidth: number }).chamferWidth).toBe(0.5)
-    cleanup()
-    act(() => useCamStore.setState(state => ({ project: { ...state.project, activeSetupId: setup1().id, activeOperationId: op.id } })))
-    render(createElement(PropertiesPanel))
-    expect(screen.getByTestId('props-chamfer-angle-note').textContent).toBe(line)
   }, 600_000)
 
   it('Pick on one modeled chamfer fills only that loop', async () => {
@@ -394,7 +391,7 @@ describe('WO-3021 the angle line', () => {
 
 describe('WO-3021 a STEP body: chamfer_unequal_chain (2 mm across, 3.5 mm down)', () => {
   it('gives its depth, width and top height the same way, and the 90 deg bit gets the one angle line', async () => {
-    const buf = readFileSync(join(process.cwd(), 'src/tests/evidence/WO-2766/chamfer_unequal_chain.step'))
+    const buf = readFileSync(fixturePath(join(process.cwd(), 'src/tests/fixtures/WO-2766/chamfer_unequal_chain.step')))
     const stepBytes = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
     const { createLocalGeomService } = await import('../../geom')
     const { projectSTLToLoopsInPlane } = await import('../../lib/geometry/stlProjection')
@@ -448,7 +445,7 @@ describe('WO-3021 a STEP body: chamfer_unequal_chain (2 mm across, 3.5 mm down)'
 
 describe('WO-3021 the lib/cam boundary', () => {
   it('chamferFromModel imports nothing from the store but types (the store hands in its frame resolvers)', () => {
-    const source = readFileSync(join(process.cwd(), 'src/lib/cam/chamferFromModel.ts'), 'utf8')
+    const source = readFileSync(fixturePath(join(process.cwd(), 'src/lib/cam/chamferFromModel.ts')), 'utf8')
     const storeImports = [...source.matchAll(/^import\s+(type\s+)?[^\n]*?from\s+'([^']+)'/gm)]
       .filter(m => /(^|\/)store(\/|$)/.test(m[2]))
     expect(storeImports.length, 'the resolvers come from the store, as types').toBeGreaterThan(0)
@@ -509,7 +506,7 @@ function squarePayload(params: Record<string, unknown>, linking: Record<string, 
       topHeightMode: 'absolute', bottomHeight: 0, bottomHeightMode: 'absolute' },
     passes: { stepdown: 1, stepover: 1, stockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height', ...linking },
+      ...linking },
     tool: { id: 't', name: '90 deg chamfer', type: 'chamfer_mill', diameter: 6, fluteLength: 6, shankDiameter: 6,
       overallLength: 50, numberOfFlutes: 2, material: 'carbide', coating: 'none', notes: '', angleFromAxisDeg: 45,
       feedsAndSpeeds: { default: { rpm: 10_000, feedRate: 700, plungeRate: 200, depthOfCut: 1, stepover: 1 } } },
@@ -634,7 +631,7 @@ describe('WO-3021 fix 2: a freshly modeled body (no loops yet) fills from its mo
       { bodyId: 'fresh-block', version: 1, stableIds: [], display })
     expect(body.loops).toBeUndefined()
     // A new part in a setup with no operations yet, as a freshly modeled one is.
-    act(() => useCamStore.setState({ project: { ...fullSuite, geometry: [...fullSuite.geometry, body],
+    act(() => useCamStore.setState({ project: { ...fullSuite, geometry: [body],
       setups: fullSuite.setups.map((setup, i) => i === 0 ? { ...setup, operations: [] } : setup) } }))
     const before = setup1().operations.length
     render(createElement(NewOperationModal))
@@ -682,7 +679,7 @@ describe('WO-3021 fix 2: a freshly modeled body (no loops yet) fills from its mo
     } as unknown as import('../../types').ModelBodyDisplay
     const body = buildModelBodyGeometry({ bodyId: 'twin-block', name: 'Twin block' },
       { bodyId: 'twin-block', version: 1, stableIds: [], display })
-    act(() => useCamStore.setState({ project: { ...fullSuite, geometry: [...fullSuite.geometry, body],
+    act(() => useCamStore.setState({ project: { ...fullSuite, geometry: [body],
       setups: fullSuite.setups.map((setup, i) => i === 0 ? { ...setup, operations: [] } : setup) } }))
     const before = setup1().operations.length
     render(createElement(NewOperationModal))

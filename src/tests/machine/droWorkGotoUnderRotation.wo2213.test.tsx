@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 //
 // WO-2213: the Position panel's typed WORK goto lands on the typed work
@@ -22,6 +23,8 @@ import { typedMock } from '../support/typedMock'
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -105,7 +108,7 @@ interface Reports {
  * requests leave the machine, in work coordinates.
  */
 function standAt(deg: number, work: XY, reports: Reports, homed = true) {
-  const travel = useCamStore.getState().project.machine.travel
+  const travel = machineTravel(useCamStore.getState().project.machine)
   const machine = machineOf(deg, work)
   const mpos = { x: machine.x, y: machine.y, z: -40 }
   const wpos = { x: work.x, y: work.y, z: 40 }

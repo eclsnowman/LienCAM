@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2803: production Model-screen entry, real STL replay and STEP kernel.
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -47,7 +48,7 @@ const { createLocalGeomService } = await import('../../geom')
 const { createFakeGeomClient } = await import('./fakeGeomClient')
 const { useCamStore } = await import('../../store')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
 const part = (name: string) => resolve(PARTS, name)
 
 type V3 = { x: number; y: number; z: number }
@@ -67,7 +68,7 @@ afterEach(() => {
   cleanup()
   restoreCanvas2d?.()
   restoreCanvas2d = null
-  if (cells.length === 3) writeFileSync(resolve('src/tests/evidence/WO-2803/cells.json'), JSON.stringify(cells, null, 2) + '\n')
+  if (cells.length === 3) writeFileSync(resolve('.test-scratch/src/tests/evidence/WO-2803/cells.json'), JSON.stringify(cells, null, 2) + '\n')
 })
 
 function hooks(): SolidsWorkbenchHooks {
@@ -78,7 +79,7 @@ function hooks(): SolidsWorkbenchHooks {
 const canvas = () => screen.getByTestId('solids-workbench-canvas')
 
 function bytesOf(path: string): ArrayBuffer {
-  const b = readFileSync(path)
+  const b = readFileSync(fixturePath(path))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 

@@ -601,7 +601,7 @@ function finishOperation(input: {
       passes: { stepdown: 2, stepover: 1.5, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
       linking: {
         entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-        leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+        leadOutRadius: 0,
       },
       params: input.params,
     } as unknown as Operation,
@@ -686,11 +686,14 @@ async function pressGenerate(input: {
         computePencil3dMoves: rec.pencil!,
       }));
   }
-  if (rec?.steepShallow) {
+  if (rec?.steepShallow || rec?.scallop) {
+    // F1c (c): a Scallop op reaches the store through the composer with a Scallop shallow half.
+    const composer = (args: Parameters<typeof computeSteepShallow3dMoves>[0]) =>
+      (args.params.shallowStrategy === 'scallop' ? rec.scallop : rec.steepShallow)!(args);
     vi.doMock('../../cam3d/integration/steepShallow3dOperation', async (importOriginal) =>
       typedMock<typeof import('../../cam3d/integration/steepShallow3dOperation')>({
         ...(await importOriginal<typeof import('../../cam3d/integration/steepShallow3dOperation')>()),
-        computeSteepShallow3dMoves: rec.steepShallow!,
+        computeSteepShallow3dMoves: composer as typeof computeSteepShallow3dMoves,
       }));
   }
   vi.doMock('../../lib/stepCache', async (importOriginal) =>

@@ -1,3 +1,5 @@
+import { machineControllerDefinition } from '../../types'
+import { motionRoleClass } from '../../lib/heights/moveRoles'
 import { textFor, useText } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
 import { useMemo } from 'react'
@@ -19,7 +21,8 @@ import {
   type AxisAccelerations,
 } from '../../lib/simulation/achievableFeed'
 
-const FEED_SUMMARY_ROLES = new Set(['cut', 'stepover', 'wall_follow', 'finish'])
+// WO-3472: relabelling a return must preserve its feed-summary contribution.
+const FEED_SUMMARY_ROLES = new Set(['cut', 'link', 'stepover', 'wall_follow', 'finish'])
 
 function validAxisAcceleration(
   axes: readonly AxisDefinition[] | undefined,
@@ -33,7 +36,7 @@ function validAxisAcceleration(
 export function machineAxisAccelerations(
   machine: Pick<MachineConfig, 'controllerDefinition'>,
 ): AxisAccelerations | null {
-  const axes = machine.controllerDefinition?.axes
+  const axes = machineControllerDefinition(machine)?.axes
   const x = validAxisAcceleration(axes, 'X')
   const y = validAxisAcceleration(axes, 'Y')
   const z = validAxisAcceleration(axes, 'Z')
@@ -45,7 +48,7 @@ export function machineStopAtAngleDeg(
   machine: Pick<MachineConfig, 'controller' | 'controllerDefinition'>,
 ): number | undefined {
   const value = controllerSettingNumber(
-    machine.controllerDefinition?.settings,
+    machineControllerDefinition(machine)?.settings,
     machine.controller,
     'Generalsettings.Stopatangle',
   )
@@ -56,8 +59,8 @@ export function machineStopAtAngleDeg(
 
 function commandedFeed(move: ToolpathMove, rates: ResolvedFeedrates, rapidRate: number): number {
   if (move.type === 'rapid' || move.role === 'rapid') return rapidRate
-  if (move.role === 'fast_traverse') return rates.fastTraverseRate
-  if (move.role === 'finish') return rates.finishRate
+  if (motionRoleClass(move.role, move.motionRole) === 'fast_traverse') return rates.fastTraverseRate
+  if (motionRoleClass(move.role, move.motionRole) === 'finish') return rates.finishRate
   return move.feed as number
 }
 
@@ -194,9 +197,10 @@ export function ToolpathFeedEstimateSummary({
   )
 }
 
-export function ToolpathFeedEstimatePanel({ showEmpty = false }: { showEmpty?: boolean }) {
-  useText('cam-operations-new-operation')
-  const units = useCamStore((state) => state.appSettings.displayUnits)
+/** The estimate the panel shows, read from the store; null until the active operation has a
+ *  toolpath and a tool. The New UI's Simulation card draws the same numbers from this, for the
+ *  operation under the playhead when no operation is picked (`fallbackOperationId`). */
+export function useToolpathFeedEstimate(fallbackOperationId?: string) {
   const machine = useCamStore((state) => state.project.machine)
   const setup = useCamStore((state) =>
     state.project.setups.find((candidate) => candidate.id === state.project.activeSetupId),
@@ -206,6 +210,7 @@ export function ToolpathFeedEstimatePanel({ showEmpty = false }: { showEmpty?: b
 
   const model = useMemo(() => {
     const operation = setup?.operations.find((candidate) => candidate.id === activeOperationId)
+      ?? setup?.operations.find((candidate) => candidate.id === fallbackOperationId)
     if (!operation?.toolpathMoves || operation.toolpathMoves.length < 2) return null
     const tool = toolLibrary.find((candidate) => candidate.id === operation.toolId)
     if (!tool) return null
@@ -241,8 +246,14 @@ export function ToolpathFeedEstimatePanel({ showEmpty = false }: { showEmpty?: b
       estimate,
       error,
     }
-  }, [activeOperationId, machine, setup, toolLibrary])
+  }, [activeOperationId, fallbackOperationId, machine, setup, toolLibrary])
+  return model
+}
 
+export function ToolpathFeedEstimatePanel({ showEmpty = false }: { showEmpty?: boolean }) {
+  useText('cam-operations-new-operation')
+  const units = useCamStore((state) => state.appSettings.displayUnits)
+  const model = useToolpathFeedEstimate()
   if (!model) {
     return showEmpty ? (
       <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-sm)' }}>{tx('ToolpathFeedEstimatePanel.Generate_an_operation_to_estimate_real_feed_and_cycle')}</span>

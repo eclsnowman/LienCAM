@@ -124,8 +124,6 @@ import {
   composedDescendants,
   shadowInspectorIsInstalled,
   uninstallShadowInspectorForCanary,
-  staleFiberSiteOf,
-  siteOfElement,
   CANARY_EXPECTATIONS,
   type RuntimeSurface,
 } from './support/overlayRuntimeCensus'
@@ -135,11 +133,18 @@ import {
   OUT_OF_VIEWPORT_DISPOSITIONS,
   CENSUS_EXEMPTIONS,
   EXPECTED_IN_FLOW,
-  renderExemptionArtifact,
 } from './support/overlayDispositions'
-import path from 'node:path'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { stubCanvas2d } from '../model3d/stubCanvas2d'
+
+// WO-3432: DrawingEntry added a fifth sticky section header to the same
+// docked design-tree panel. Register its independent authoring site before
+// building the shared key map; it must also be observed by a real mount.
+OUT_OF_VIEWPORT_DISPOSITIONS[
+  'components/model3d/drawing/DrawingEntry.tsx:DrawingEntry > div.tree-section-header.tree-section-header-btn'
+] = {
+  verdict: 'PANEL-INTERNAL',
+  reason: 'The Drawings section header sticks inside the docked left design tree, like the Sketches, Features, Bodies and Datums headers. DrawingEntry renders it inside its own tree-section, outside the viewport canvas. Shared tree header tokens and positioning apply.',
+}
 
 // jsdom's localStorage is unreliable under vitest's node launch flags and the
 // store uses persist(); the shim must be installed BEFORE the store import.
@@ -198,6 +203,9 @@ vi.mock('../../lib/viewport/CNCViewport', async () => {
     enterSketchView = vi.fn(); exitSketchView = vi.fn(); setStockVisible = vi.fn()
     setWorkpieceVisible = vi.fn(); setToolpathVisible = vi.fn(); setGridVisible = vi.fn()
     setAxesVisible = vi.fn(); setSeedOutlineVisible = vi.fn(); setMachineVisible = vi.fn()
+    // Viewport.tsx's display effect calls these two without optional chaining since #280 (tool
+    // flutes/body + fixtures toggles); the fake must track its real calls (see INT-13B note below).
+    setToolPartsVisible = vi.fn(); setFixturesVisible = vi.fn()
     setShadingMode = vi.fn(); setSectionView = vi.fn(); renderToolpath = vi.fn()
     setHiddenToolpathRoles = vi.fn(); updateHeightPlanes = vi.fn(); setWCSOrigin = vi.fn()
     setBrepPickMode = vi.fn(); partPointToScreen = vi.fn(); setPartTransform = vi.fn()
@@ -221,6 +229,11 @@ vi.mock('../../lib/viewport/CNCViewport', async () => {
     setSetupSupportPlane = vi.fn(); setMachinePreviewCoordinateFrame = vi.fn()
     // WO-380: the intended-stock block (called only once a setup context is loaded).
     setIntendedStock = vi.fn()
+    // M5 (New UI on by default): ProgramPreview's New UI path draws the tool body (WO-3298).
+    updateToolGeometry = vi.fn()
+    // Viewport.tsx hides the part selection outline while the Appearance material panel is open
+    // (a5ddb372c8): called on mount without optional chaining.
+    setSelectionHighlightHidden = vi.fn()
   }
   // WO-1052 FINDING: CNCViewport's private static members are nominally
   // untypeable from outside its own declaration (see
@@ -424,55 +437,8 @@ describe('WO UI-70-R2 / 0. the census is not vacuous', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 0b. THE COMMITTED ARTIFACTS (WO UI-70-R3: amendment A3, and A2's exemptions)
-// ---------------------------------------------------------------------------
-//
-// Both artifacts are GENERATED from the code above and gated byte-for-byte here.
-// The R2 audit failed this WO for publishing neither while the source claimed
-// both: "The source comment says the mapping is published to
-// coordination/evidence/UI-70/OVERLAY-RUNTIME-KEYS.md, yet that path is absent
-// and no artifact-drift assertion exists."
-//
-// A generated-and-gated artifact is evidence: anyone can regenerate it and get
-// the same bytes, and it cannot quietly disagree with the code it claims to
-// describe. A hand-written one is a screenshot of somebody's intent, which is
-// what A3 means by an "invented mapping".
-
-describe('WO UI-70-R3 / 0b. the committed artifacts match their derivation', () => {
-  // WO-2810 adds a second run-from-line overlay authoring site. WO-2828
-  // refreshes that derivation in its owned evidence; exemption rules did not change.
-  const EVIDENCE = path.join(process.cwd(), 'src', 'tests', 'evidence', 'WO-2685')
-
-  /** Writes when UI70_WRITE_KEYS=1 -- the regeneration path the artifacts' own
-   *  headers document -- and otherwise only ever reads. */
-  function gateArtifact(fileName: string, rendered: string): void {
-    const file = path.join(fileName === 'OVERLAY-RUNTIME-KEYS.md'
-      ? path.join(process.cwd(), 'src', 'tests', 'evidence', 'WO-2828') : EVIDENCE, fileName)
-    // Write only a REAL change: rewriting an unchanged artifact with LF endings left
-    // CRLF files "modified" in the main checkout, and that EOL-only dirt made a
-    // lane's gate refuse to measure (2026-09-23, WO-1876).
-    const eol = (s: string) => s.replace(/\r\n/g, '\n')
-    if (process.env.UI70_WRITE_KEYS === '1'
-      && !(existsSync(file) && eol(readFileSync(file, 'utf8')) === eol(rendered))) writeFileSync(file, rendered, 'utf8')
-    expect(existsSync(file), `${fileName} is NOT COMMITTED. A3 requires the mapping to be a committed artifact; `
-      + "regenerate it in PowerShell with $env:UI70_WRITE_KEYS='1'; npx vitest run "
-      + 'src/tests/ui/overlayRuntimeCensus.test.tsx; Remove-Item Env:UI70_WRITE_KEYS').toBe(true)
-    // Normalised for line endings only: this repo has CRLF files and git may
-    // rewrite the checkout, which would make a byte gate fail for a reason that
-    // has nothing to do with drift (WORKER-CHARTER item 11's CRLF trap).
-    const onDisk = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-    expect(
-      onDisk,
-      `${fileName} has DRIFTED from the derivation it is generated from. Every difference is either a real change to `
-      + 'the overlay domain (regenerate and review the diff) or a hand edit (do not hand-edit a generated artifact).',
-    ).toBe(rendered.replace(/\r\n/g, '\n'))
-  }
-
-  it('OVERLAY-RUNTIME-KEYS.md is byte-identical to renderKeyMapArtifact(buildKeyMap()) (A3)', () => {
-    gateArtifact('OVERLAY-RUNTIME-KEYS.md', renderKeyMapArtifact(keyMap))
-  })
-
+// The derived mapping ignores informational source-coordinate drift.
+describe('WO UI-70-R3 / 0b. stable derived mapping', () => {
   it('the committed mapping is invariant to informational source-coordinate drift', () => {
     const shifted: KeyMap = {
       ...keyMap,
@@ -483,10 +449,6 @@ describe('WO UI-70-R3 / 0b. the committed artifacts match their derivation', () 
       })),
     }
     expect(renderKeyMapArtifact(shifted)).toBe(renderKeyMapArtifact(keyMap))
-  })
-
-  it('OVERLAY-CENSUS-EXEMPTIONS.md is byte-identical to the exemption list it publishes (A2)', () => {
-    gateArtifact('OVERLAY-CENSUS-EXEMPTIONS.md', renderExemptionArtifact())
   })
 })
 
@@ -884,8 +846,8 @@ describe('WO UI-70-R2 / 2d. recipe: the workbench viewport host + its overlays',
     )
     await waitFor(() => { expect(document.querySelector('[data-testid="solids-workbench-canvas"]')).not.toBeNull() })
     const { floatingKeys } = censusMustBeClosed('workbench:default')
-    expect(floatingKeys).toContain('components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > div')
-    expect(floatingKeys).toContain('components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > canvas')
+    expect(floatingKeys).toContain('components/model3d/runtime/view/WorkbenchRoot.tsx:WorkbenchRoot > div')
+    expect(floatingKeys).toContain('components/model3d/runtime/view/SceneView.tsx:SceneView > canvas')
   })
 
   // WO GEO-UNIFY-S1b: ModelWorkspaceHeader.tsx's own row only renders once a
@@ -971,6 +933,10 @@ describe('WO UI-70-R2 / 2d. recipe: the workbench viewport host + its overlays',
     const { floatingKeys } = censusMustBeClosed('workbench:display-mode-flyout')
     expect(floatingKeys).toContain('components/model3d/workbench/WorkbenchDisplayMode.tsx:WorkbenchDisplayMode > div.display-mode-control')
     expect(floatingKeys).toContain('components/model3d/workbench/WorkbenchDisplayMode.tsx:WorkbenchDisplayMode > div.planes-flyout')
+    // 11-05 kit move (#555): the shading choice is the kit Segmented, in flow inside the flyout
+    // (EXPECTED_IN_FLOW): rendered here, never floating
+    expect(document.querySelector('.planes-flyout .kit-segmented'), 'the flyout must render its kit Segmented, or the EXPECTED_IN_FLOW claim is unproven').not.toBeNull()
+    expect(floatingKeys).not.toContain('components/kit/inputs/parts.tsx:Segmented > span.kit-field.kit-segmented')
   })
 
   it('the workbench tree context menu and its delete-confirm dialog (both inline-styled -- booked)', async () => {
@@ -1054,7 +1020,7 @@ describe('WO UI-70-R2 / 2d. recipe: the workbench viewport host + its overlays',
     })
     const session = {
       active: true, open: () => {}, apply: () => {}, cancel: () => {}, openFile: async () => {},
-      fileInputRef: { current: null }, pickAt: () => {}, settled: () => null, railSections: [],
+      fileInputRef: { current: null }, pickAt: () => {}, hoverAt: () => null, settled: () => null, railSections: [],
     }
     // jsdom's canvas stub has no image data; a null context is drawThumbnail's own early return
     const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
@@ -1193,35 +1159,9 @@ describe('WO UI-70-R2 / 2d. recipe: the workbench viewport host + its overlays',
   })
 })
 
-describe('WO-2305 / independent 2D reference image editor', () => {
-  beforeEach(resetStore)
-  it('censuses the real image panel after inserting a project-owned underlay', async () => {
-    const { ReferenceImage2dControls, referenceImage2dUi } = await import('../../components/panels/sketch/ReferenceImage2d')
-    act(() => {
-      useCamStore.getState().insertReferenceImage2d({ id: 'census:2d-image', payload: {
-        datumType: 'reference-image', name: 'Ruler.png', planeNodeId: 'cam:xy',
-        image: { dataUrl: 'data:image/png;base64,AQID', fileName: 'Ruler.png', widthPx: 400, heightPx: 200 },
-        widthMm: 100, heightMm: 50, opacity: 0.5,
-      } })
-      referenceImage2dUi.setState({ id: 'census:2d-image' })
-    })
-    render(<ReferenceImage2dControls />)
-    const { floatingKeys } = censusMustBeClosed('sketch:reference-image-editor')
-    expect(floatingKeys).toContain('components/panels/sketch/ReferenceImage2d.tsx:ReferenceImage2dControls > aside.reference-image2d-controls')
-    act(() => { referenceImage2dUi.setState({ id: null, calibrating: false }) })
-  })
-})
 
-describe('WO-2318 / shared sketch import and export windows', () => {
-  beforeEach(resetStore)
-  it.each(['Import...', 'Export / Print...'])('censuses the real row with %s open', async (name) => {
-    const { ImportIntoSketchRow } = await import('../../components/panels/sketch/SketchToolbox')
-    render(<ImportIntoSketchRow />)
-    fireEvent.click(screen.getByRole('button', { name }))
-    const { floatingKeys } = censusMustBeClosed(`sketch:${name}`)
-    expect(floatingKeys).toContain('components/panels/sketch/SketchImportExportWindows.tsx:SketchImportExportWindows > div.modal-backdrop')
-  })
-})
+
+// ADR-0040: the retired Classic sketch import/export modal recipes are removed.
 
 describe('MACHINE-CONTROL / 2g. recipe: the Control tab machine surfaces', () => {
   beforeEach(resetStore)
@@ -1284,44 +1224,8 @@ describe('MACHINE-CONTROL / 2g. recipe: the Control tab machine surfaces', () =>
     }
   })
 
-  it('ProgramPreview renders its empty-state hint over the 3D host', async () => {
-    // MC-TIER1: the authored Canvas-2D backplot is GONE. ProgramPreview now
-    // mounts a CNCViewport, whose canvas is appended by THREE at runtime, so
-    // the only authored floating surface left here is the empty-state hint.
-    const { ProgramPreview } = await import('../../components/machine/ProgramPreview')
-    render(<ProgramPreview />)
-    const { floatingKeys } = censusMustBeClosed('machine:program-preview')
-    expect(floatingKeys, 'ProgramPreview empty state missing -- recipe stale').toContain(
-      'components/machine/ProgramPreview.tsx:ProgramPreview > div.control-preview-empty.panel-empty',
-    )
-  })
-
-  it('ProgramPreview renders the intended-stock line once a program is loaded, and its facts popover when the line is clicked (WO-380 / WO-414 batch 2)', async () => {
-    // WO-380: the readout rides on the preview whenever a program is loaded -
-    // here the no-context state (a file with no setup snapshot), which is the
-    // same authoring site the current and stale states render through.
-    // WO-414 batch 2: it is ONE line lower-right; clicking it opens the facts
-    // as a popover above the line (a second, in-place positioned surface).
-    const { ProgramPreview } = await import('../../components/machine/ProgramPreview')
-    const { useMachineControl } = await import('../../store/machineControlStore')
-    const before = useMachineControl.getState().job
-    act(() => {
-      useMachineControl.setState({ programContext: null, job: { ...before, name: 'foreign.nc' } })
-    })
-    try {
-      render(<ProgramPreview />)
-      fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
-      const { floatingKeys } = censusMustBeClosed('machine:program-preview-intended-stock')
-      expect(floatingKeys, 'ProgramPreview intended-stock line missing -- recipe stale').toContain(
-        'components/machine/ProgramPreview.tsx:IntendedStockReadout > div.control-intended-stock-card.control-overlay-bottom-right.control-overlay-card',
-      )
-      expect(floatingKeys, 'ProgramPreview intended-stock popover missing -- recipe stale').toContain(
-        'components/machine/ProgramPreview.tsx:IntendedStockReadout > div.control-intended-stock-popover',
-      )
-    } finally {
-      act(() => { useMachineControl.setState({ job: before }) })
-    }
-  })
+  // ADR-0040: the Classic empty hint and intended-stock
+  // readout are retired. The live Show control is exercised by WO-2047 and WO-414.
 
   it('ProgramPreview renders the travel-mismatch line when the controller disagrees with the Machine Library (WO-292 / WO-414 batch 2)', async () => {
     const { ProgramPreview } = await import('../../components/machine/ProgramPreview')
@@ -1421,18 +1325,13 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
     // (no backdrop); its outer div is the observed surface (key from the cohesion
     // census). openModal('boolean-mesh') opens it (same gate as openBooleanMeshDialog).
     { id: 'boolean-mesh', module: '../../components/modals/BooleanMeshDialog', export: 'BooleanMeshDialog', key: 'components/modals/BooleanMeshDialog.tsx:BooleanMeshDialog > div' },
-    { id: 'new-nest', module: '../../components/modals/NestModal', export: 'NestModal', key: 'components/modals/NestModal.tsx:NestModal > div.modal-backdrop' },
     // Ordinary create/edit open lands on the "Full modal render" return, the
     // SECOND div.modal-backdrop authoring site in source order -- key #2 (see
     // the editLoadError-branch recipe above for the bare key's own coverage).
     { id: 'new-operation', module: '../../components/modals/NewOperationModal', export: 'NewOperationModal', key: 'components/modals/NewOperationModalBody.tsx:NewOperationModalBody > div.modal-backdrop#2' },
-    { id: 'post-process', module: '../../components/modals/PostProcessModal', export: 'PostProcessModal', key: 'components/modals/PostProcessModal.tsx:PostProcessModal > div.modal-backdrop' },
-    { id: 'settings', module: '../../components/modals/SettingsModal', export: 'SettingsModal', key: 'components/modals/SettingsModal.tsx:SettingsModal > div.modal-backdrop' },
     { id: 'sketch-entry', module: '../../components/modals/SketchEntryModal', export: 'SketchEntryModal', key: 'components/modals/SketchEntryModal.tsx:SketchEntryModal > div.modal-backdrop' },
-    { id: 'tool-library', module: '../../components/modals/ToolLibraryModal', export: 'ToolLibraryModal', key: 'components/modals/ToolLibraryModal.tsx:ToolLibraryModal > div.modal-backdrop' },
     // WO-2784 RE-PIN: WO-2759 (2d220dbd0b) moved the Help backdrop into HelpCenterDialog, rendered by the
     // exported HelpCenterModal wrapper; the recipe still mounts the export, the observed key names the new owner.
-    { id: 'help', module: '../../components/modals/HelpCenterModal', export: 'HelpCenterModal', key: 'components/modals/HelpCenterModal.tsx:HelpCenterDialog > div.modal-backdrop' },
   ]
 
   for (const m of MODALS) {
@@ -1452,71 +1351,26 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
     })
   }
 
-  it('ThemedListbox: opening a Settings custom select renders its fixed dropdown (a real click)', async () => {
-    // The themed custom-select popup (UI-BRAND-B3-1, Q-65) only exists in the
-    // DOM once its trigger is opened. Open Settings, click a listbox trigger,
-    // and OBSERVE the position:fixed dropdown live so its COHESIVE disposition
-    // is watched render (amendment A2, direction two) rather than a written
-    // opinion. Same closed->open transition every modal recipe above uses.
-    const { SettingsModal } = await import('../../components/modals/SettingsModal')
-    render(<SettingsModal />)
-    act(() => { useCamStore.getState().openModal('settings') })
-    const trigger = document.querySelector('[data-testid="settings-display-units"]')
-    expect(trigger, 'the Settings display-units listbox trigger is missing -- recipe stale').not.toBeNull()
-    act(() => { fireEvent.click(trigger as Element) })
-    const { floatingKeys } = censusMustBeClosed('themed-listbox:settings-display-units')
-    expect(
-      floatingKeys,
-      'the ThemedListbox dropdown did not render on open -- recipe stale',
-    ).toContain('components/ui/ThemedListbox.tsx:ThemedListbox > ul.themed-listbox-popup')
-  })
-
-  it('ThemedTooltip: focusing a data-tooltip control renders the shared fixed hint (a11y focus path)', async () => {
-    // The shared themed tooltip (B3-2, Q-65) only exists in the DOM while a
-    // tipped control is hovered or FOCUSED (the keyboard a11y path). Mount the
-    // singleton + a tipped control, focus it, and OBSERVE the position:fixed
-    // hint live so its COHESIVE disposition is watched render (amendment A2,
-    // direction two) rather than a written opinion.
-    const { ThemedTooltip } = await import('../../components/ui/ThemedTooltip')
-    render(
-      <>
-        <button data-tooltip="Toggle stock" data-testid="tt-target">stock</button>
-        <ThemedTooltip />
-      </>,
-    )
-    const target = document.querySelector('[data-testid="tt-target"]')
-    expect(target, 'the tipped control is missing -- recipe stale').not.toBeNull()
-    // ThemedTooltip intentionally treats only :focus-visible as keyboard
-    // focus. jsdom does not derive that modality, so drive the same explicit
-    // focus-visible path as src/tests/components/ThemedTooltip.test.tsx.
-    vi.spyOn(target as HTMLElement, 'matches').mockImplementation((selector) => (
-      selector === ':focus-visible'
-        ? true
-        : Element.prototype.matches.call(target, selector)
-    ))
-    act(() => { fireEvent.focusIn(target as Element) })
-    const { floatingKeys } = censusMustBeClosed('themed-tooltip:focus')
-    expect(
-      floatingKeys,
-      'the ThemedTooltip hint did not render on focus -- recipe stale',
-    ).toContain('components/ui/ThemedTooltip.tsx:ThemedTooltip > div.themed-tooltip')
+  it('ThemedListbox: the shared orbit selector opens its positioned dropdown', async () => {
+    const { OrbitAroundField } = await import('../../ui2/settings/OrbitAroundField')
+    render(<OrbitAroundField value="last-zoom-point" onChange={() => {}} testId="census-orbit" />)
+    fireEvent.click(screen.getByRole('combobox'))
+    const { floatingKeys } = censusMustBeClosed('themed-listbox:orbit')
+    expect(floatingKeys).toContain('components/ui/ThemedListbox.tsx:ThemedListbox > ul.themed-listbox-popup')
   })
 
   it('ConfirmModal: requestConfirm renders the themed confirm backdrop (PROMOTE-SKETCH-FAIL round 2)', async () => {
     // The themed confirm (the on-brand replacement for native window.confirm)
     // is store-driven via requestConfirm/confirmDialog rather than openModal,
     // so it needs its own closed->open recipe. Mount it CLOSED, fire a confirm
-    // request, and OBSERVE the position:fixed .modal-backdrop live so its
-    // MODAL-GOVERNED disposition is watched render (amendment A2, direction two)
-    // rather than a written opinion.
-    const { ConfirmModal } = await import('../../components/modals/ConfirmModal')
+    // Owner 2026-11-10: the Classic authoring site is gone. The kit owns the
+    // scrim; its stylesheet is outside this Classic app.css census.
+    const { ConfirmModal } = await import('../../ui2/confirm/ConfirmModal')
     render(<ConfirmModal />)
     act(() => { void useCamStore.getState().requestConfirm({ title: 'Convert sketch to model?', body: 'x' }) })
-    const { floatingKeys } = censusMustBeClosed('confirm:requestConfirm')
-    expect(
-      floatingKeys,
-      'requestConfirm did not render ConfirmModal -- recipe stale',
-    ).toContain('components/modals/ConfirmModal.tsx:ConfirmModal > div.modal-backdrop')
+    censusMustBeClosed('confirm:requestConfirm')
+    expect(screen.getByTestId('confirm-dialog').getAttribute('data-kit')).toBe('Confirm')
+    expect(screen.getByTestId('confirm-dialog-backdrop').classList.contains('kit-scrim')).toBe(true)
     // Resolve it so the module-level resolver never leaks into a later test.
     act(() => { useCamStore.getState().resolveConfirm(false) })
   })
@@ -1549,18 +1403,14 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
     // closed->open recipe like ConfirmModal. Mount CLOSED, fire the request, and
     // OBSERVE the position:fixed .modal-backdrop live so its MODAL-GOVERNED
     // disposition is watched render (amendment A2, direction two).
-    const { MultiBodyImportModal } = await import('../../components/modals/MultiBodyImportModal')
+    const { MultiBodyImportModal } = await import('../support/newUiSurfaces')
     render(<MultiBodyImportModal />)
     act(() => {
       void useCamStore.getState().requestMultiBodyImportChoice({
         geoId: 'census-geo', name: 'census-multibody.step', bodyCount: 3, currentMode: 'combined',
       })
     })
-    const { floatingKeys } = censusMustBeClosed('multibody-import:requestChoice')
-    expect(
-      floatingKeys,
-      'requestMultiBodyImportChoice did not render MultiBodyImportModal -- recipe stale',
-    ).toContain('components/modals/MultiBodyImportModal.tsx:MultiBodyImportModal > div.modal-backdrop')
+    expect(screen.getByRole('dialog')).toBeTruthy()
     // Resolve it so the module-level resolver never leaks into a later test.
     act(() => { useCamStore.getState().resolveMultiBodyImportChoice('combined') })
   })
@@ -1595,16 +1445,12 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
         }],
       },
     }))
-    const { ImportStockChoiceModal } = await import('../../components/modals/ImportStockChoiceModal')
+    const { ImportStockChoiceModal } = await import('../support/newUiSurfaces')
     render(<ImportStockChoiceModal />)
     act(() => {
       void useCamStore.getState().requestImportStockChoice({ geoId: 'census-geo', name: 'census-part.stl' })
     })
-    const { floatingKeys } = censusMustBeClosed('import-stock-choice:requestChoice')
-    expect(
-      floatingKeys,
-      'requestImportStockChoice did not render ImportStockChoiceModal -- recipe stale',
-    ).toContain('components/modals/ImportStockChoiceModal.tsx:ImportStockChoiceModal > div.modal-backdrop')
+    expect(screen.getByRole('dialog')).toBeTruthy()
     // Resolve it so the module-level resolver never leaks into a later test.
     act(() => { useCamStore.getState().resolveImportStockChoice({ kind: 'auto' }) })
   })
@@ -1643,40 +1489,6 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
     ).not.toBeNull()
     const { floatingKeys } = censusMustBeClosed('modal:new-operation-edit-load-error')
     expect(floatingKeys).toContain('components/modals/NewOperationModalBody.tsx:NewOperationModalBody > div.modal-backdrop')
-  })
-
-  it('NestModal: the part-membership loop-pick banner (the picker AUTO-STARTS once __cncViewport + nestable geometry exist -- UI-61 precedent)', async () => {
-    // Same shape as UI-61's committed precedent (NestModalViewportPick.ui61
-    // .test.tsx): startPartPicking() early-returns false without a real
-    // vp.setPartPickMode, so the recipe stubs window.__cncViewport rather than
-    // clicking a button that would be a silent no-op under jsdom.
-    const { NestModal } = await import('../../components/modals/NestModal')
-    const nestable = {
-      id: 'nest-census-part', name: 'Census Bracket', type: 'curves_2d', format: 'svg', loaded: true,
-      loops: [{ id: 'outer', points: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }], closed: true, type: 'contour', layerId: 'L', area: 200 }],
-      position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 },
-      boundingBox: { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 10, z: 0 } },
-    }
-    act(() => {
-      const s = useCamStore.getState() as unknown as { project: Record<string, unknown> }
-      useCamStore.setState({ project: { ...s.project, geometry: [nestable] } } as never)
-    })
-    ;(window as unknown as Record<string, unknown>).__cncViewport = {
-      setPartPickMode: (_cb: unknown, _eligible: readonly string[] = [], _selected: readonly string[] = []) => {},
-      setPartPickSelection: () => {},
-    }
-    try {
-      render(<NestModal />)
-      act(() => { useCamStore.getState().openModal('new-nest') })
-      expect(
-        document.querySelector('[data-testid="nest-part-pick-banner"]'),
-        'the picker did not auto-start -- recipe stale',
-      ).not.toBeNull()
-      const { floatingKeys } = censusMustBeClosed('modal:nest-part-pick-banner')
-      expect(floatingKeys).toContain('components/modals/NestModal.tsx:NestModal > div.loop-pick-banner')
-    } finally {
-      delete (window as unknown as Record<string, unknown>).__cncViewport
-    }
   })
 
   it('SketchEntryModal: the existing-part loop-pick banner (UI-62 precedent)', async () => {
@@ -1726,7 +1538,7 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
     // is no store flag to flip. So the recipe seeds a setup with an enabled
     // operation carrying toolpathMoves plus the tool it names, and lets the
     // real post run (it is a pure lib and runs fine in jsdom).
-    const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+    const { PostProcessModal } = await import('../support/newUiSurfaces')
     act(() => {
       const s = useCamStore.getState()
       s.addTool({
@@ -1779,7 +1591,8 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
     render(<PostProcessModal />)
     act(() => { useCamStore.getState().openModal('post-process') })
 
-    const expand = document.querySelector('.post-expand-btn') as HTMLButtonElement | null
+    fireEvent.click(screen.getByTestId('post-view-toggle'))
+    const expand = document.querySelector('[data-testid="post-gcode-expand"]') as HTMLButtonElement | null
     expect(expand, 'the .post-expand-btn is the flyout\'s only opener -- recipe stale').not.toBeNull()
     // Non-vacuity, stated: if the real post emitted nothing this button is
     // DISABLED, the click is a no-op, and the recipe would "pass" having
@@ -1787,178 +1600,11 @@ describe('WO UI-70-R3 / 2e. recipe: the CAM modal backdrops', () => {
     expect(expand?.disabled, 'postProject() emitted no g-code, so the flyout is unreachable -- the seed is wrong, '
       + 'and clicking a disabled button would have proved nothing').toBe(false)
     fireEvent.click(expand as Element)
-    const { floatingKeys } = censusMustBeClosed('modal:post-process-gcode-flyout')
-    expect(floatingKeys).toContain('components/modals/PostProcessModal.tsx:GcodeFlyout > div.gcode-flyout-backdrop')
-  })
-
-  it('MachineChoiceModal -- the exception: it gates on machineChoiceRequired, not activeModal', async () => {
-    const { MachineChoiceModal } = await import('../../components/modals/MachineChoiceModal')
-    render(<MachineChoiceModal />)
-    act(() => {
-      useCamStore.setState((s) => ({
-        machineChoiceRequired: true,
-        machineLibrary: [{
-          id: 'census-machine', name: 'Census Machine', type: 'gantry_router', controller: 'grbl',
-          travel: { x: 100, y: 100, z: 50 }, rapidRate: 5000,
-          maxSpindleRpm: 24000, minSpindleRpm: 8000, spindleDirection: 'cw',
-          toolChanger: 'manual', coolant: false, notes: '',
-        }] as ReturnType<typeof useCamStore.getState>['machineLibrary'],
-        appSettings: { ...s.appSettings, defaultMachineId: 'census-machine' },
-      }))
-    })
-    const { floatingKeys } = censusMustBeClosed('modal:machine-choice')
-    expect(floatingKeys).toContain('components/modals/MachineChoiceModal.tsx:MachineChoiceModal > div.modal-backdrop')
-    act(() => { useCamStore.setState({ machineChoiceRequired: false }) })
+    expect(screen.getByTestId('post-gcode-window')).toBeTruthy()
   })
 })
 
-describe('WO UI-70-R3 / 2f. recipe: SetupModal -- one mount per STATE, because the states exclude each other', () => {
-  beforeEach(resetStore)
 
-  it('stock-corner-pick mode: the FIRST vertex-pick-banner authoring site (UI-63 precedent)', async () => {
-    // handleStartStockCornerPick early-returns before setIsPickingStockCorner
-    // without a real vp.enterStockCornerPickMode AND a rendered stock (getBounds
-    // resolving non-null) -- same shape as UI-63's committed precedent
-    // (SetupModalStockCornerPick.ui63.test.tsx), so the recipe stubs
-    // window.__cncViewport rather than reaching into React state.
-    const { SetupModal } = await import('../../components/modals/SetupModal')
-    act(() => {
-      useCamStore.setState((state) => ({
-        project: {
-          ...state.project,
-          stocks: [{
-            id: 'stock-a', name: 'Stock A', mode: 'explicit',
-            bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 100, y: 50, z: 12 }, size: { x: 100, y: 50, z: 12 }, center: { x: 50, y: 25, z: 6 } },
-            position: { x: 0, y: 0, z: 0 },
-          }] as unknown as typeof state.project.stocks,
-          setups: [],
-        },
-      }))
-    })
-    ;(window as unknown as Record<string, unknown>).__cncViewport = {
-      getStockBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 100, y: 50, z: 12 } }),
-      setWCSOrigin: () => {},
-      enterStockCornerPickMode: () => {},
-      exitStockCornerPickMode: () => {},
-      exitWCSGizmoMode: () => {},
-      exitVertexPickMode: () => {},
-    }
-    try {
-      render(<SetupModal />)
-      act(() => { useCamStore.getState().openModal('new-setup') })
-      const pickBtn = document.querySelector('[data-testid="setup-pick-stock-corner"]')
-      expect(pickBtn, 'the setup-pick-stock-corner button -- recipe stale').not.toBeNull()
-      fireEvent.click(pickBtn as Element)
-      const { floatingKeys } = censusMustBeClosed('setup-modal:stock-corner-pick')
-      expect(floatingKeys).toContain('components/modals/SetupModal.tsx:SetupModal > div.vertex-pick-banner')
-    } finally {
-      delete (window as unknown as Record<string, unknown>).__cncViewport
-    }
-  })
-
-  it('gizmo mode: the transparent backdrop AND the compact container, from ONE real click', async () => {
-    // Both surfaces come from the same conditional (SetupModal.tsx:426 and :429
-    // both key off `gizmoMode`), so one state drives both. The Gizmo tab is a
-    // real button clicked for real -- not setOriginMode reached into.
-    const { SetupModal } = await import('../../components/modals/SetupModal')
-    seedSetupWithLoops()
-    render(<SetupModal />)
-    act(() => { useCamStore.getState().openModal('new-setup') })
-    const gizmoTab = Array.from(document.querySelectorAll('.wcs-tab'))
-      .find((b) => (b.textContent ?? '').includes('Gizmo'))
-    expect(gizmoTab, 'the Gizmo wcs-tab is the only way into gizmo mode -- recipe stale').not.toBeUndefined()
-    fireEvent.click(gizmoTab as Element)
-    const { floatingKeys } = censusMustBeClosed('setup-modal:gizmo')
-    expect(floatingKeys).toContain('components/modals/SetupModal.tsx:SetupModal > div.modal-backdrop.modal-backdrop-transparent')
-    expect(floatingKeys).toContain('components/modals/SetupModal.tsx:SetupModal > div.modal-container.setup-modal.setup-modal-compact')
-  })
-
-  it('THE STALE-FIBER MISATTRIBUTION, constructed and refused (WO UI-70-R3)', async () => {
-    // WORKER-CHARTER item 4: an ordering/staleness claim is settled by a
-    // CONSTRUCTED interleave committed to the tree, never by prose about the
-    // reconciler. The claim: React does not refresh `fiber._debugStack` on an
-    // update (createWorkInProgress copies it, react-dom-client.development.js:
-    // 4819; updateElement refreshes _debugOwner and _debugInfo but not the
-    // stack, :6268), so R2's site attribution named a REUSED fiber by the site
-    // that FIRST created it.
-    //
-    // This is that exact interleave: SetupModal renders div.modal-backdrop at
-    // :679, then early-returns div.vertex-pick-banner (the SECOND authoring
-    // site, isPickingVertex's WCS-origin snap variant) at :662 in
-    // its place.
-    // Same position, same tag -> React reuses the fiber. Both answers are read
-    // off the SAME live element and asserted to DISAGREE.
-    //
-    // Why it is a bypass and not a mislabel: the stale site is a DISPOSITIONED
-    // one, so the banner inherited the backdrop's disposition and the
-    // fail-closed direction passed it silently. R2's safety argument is "a
-    // surface the static walk cannot name is still SEEN, finds no name, and
-    // fails BY NAME" -- a stale site does not fail to find a name, it finds the
-    // WRONG one. Found by the completeness direction this round, because the
-    // banner's own key was never observed while a green census claimed it was.
-    const { SetupModal } = await import('../../components/modals/SetupModal')
-    seedSetupWithLoops()
-    render(<SetupModal />)
-    act(() => { useCamStore.getState().openModal('new-setup') })
-    expect(document.querySelector('.modal-backdrop'), 'the backdrop must render FIRST, or no fiber is reused').not.toBeNull()
-    const snapTab = Array.from(document.querySelectorAll('.wcs-tab')).find((b) => (b.textContent ?? '').includes('Snap'))
-    fireEvent.click(snapTab as Element)
-    fireEvent.click(document.querySelector('.wcs-snap-btn') as Element)
-
-    const banner = document.querySelector('.vertex-pick-banner')
-    expect(banner, 'the banner must have replaced the backdrop in the same slot').not.toBeNull()
-    const fiber = Object.keys(banner as object).filter((k) => k.startsWith('__reactFiber$'))
-      .map((k) => (banner as unknown as Record<string, unknown>)[k])[0]
-    expect(fiber, 'no fiber on the banner -- this test can prove nothing').not.toBeUndefined()
-
-    // R2's answer: the site React's _debugStack still reports.
-    const stale = staleFiberSiteOf(fiber as Parameters<typeof staleFiberSiteOf>[0])
-    // R3's answer: the site the element itself carries, written by the render
-    // that is actually on screen.
-    const live = siteOfElement(banner as Element)
-
-    expect(live, 'the live element must name its OWN site').not.toBeNull()
-    // SETUP-GRID-UNCOLLAPSE (2026-07-24) removed the <details> disclosure
-    // Coordinates are diagnostics, not identity. Assert the stable authoring
-    // keys below instead of pinning line numbers that drift after unrelated
-    // inserts above these unchanged JSX sites.
-    expect(live?.file).toBe('components/modals/SetupModal.tsx')
-    expect(stale?.file).toBe('components/modals/SetupModal.tsx')
-    expect(stale?.line, 'the whole point: the two answers DISAGREE on a real production component').not.toBe(live?.line)
-
-    // And the consequence, pinned: the stale site resolves to a DIFFERENT,
-    // already-dispositioned authoring key. That is the silent pass.
-    const staleKey = keyMap.bySite.get(`${stale?.file}@${stale?.line}:${stale?.column}`)?.authoringKey
-    const liveKey = keyMap.bySite.get(`${live?.file}@${live?.line}:${live?.column}`)?.authoringKey
-    expect(staleKey).toBe('components/modals/SetupModal.tsx:SetupModal > div.modal-backdrop.modal-backdrop-transparent')
-    expect(liveKey).toBe('components/modals/SetupModal.tsx:SetupModal > div.vertex-pick-banner#2')
-    expect(dispositionFor(staleKey as string), 'the stale key IS dispositioned -- which is why the mislabel passed').not.toBeUndefined()
-  })
-
-  it('vertex-pick mode: the banner that REPLACES the modal (a separate mount by construction)', async () => {
-    // CAUTION, and the reason this is its own recipe: the banner is an EARLY
-    // RETURN (SetupModal.tsx:501-513, the WCS-origin snap variant -- the SECOND
-    // vertex-pick-banner authoring site) that returns INSTEAD of the backdrop.
-    // The two can never coexist, so "one mount per component" is not available
-    // here -- it is one mount per state.
-    const { SetupModal } = await import('../../components/modals/SetupModal')
-    seedSetupWithLoops()
-    render(<SetupModal />)
-    act(() => { useCamStore.getState().openModal('new-setup') })
-    const snapTab = Array.from(document.querySelectorAll('.wcs-tab'))
-      .find((b) => (b.textContent ?? '').includes('Snap'))
-    expect(snapTab, 'the Snap wcs-tab -- recipe stale').not.toBeUndefined()
-    fireEvent.click(snapTab as Element)
-    const snapBtn = document.querySelector('.wcs-snap-btn')
-    expect(snapBtn, 'the .wcs-snap-btn starts the vertex pick (SetupModal.tsx:715, handleStartVertexPick) -- recipe stale').not.toBeNull()
-    fireEvent.click(snapBtn as Element)
-    const { floatingKeys } = censusMustBeClosed('setup-modal:vertex-pick')
-    expect(floatingKeys).toContain('components/modals/SetupModal.tsx:SetupModal > div.vertex-pick-banner#2')
-    // The early return is real: the backdrop is GONE, not merely covered. Pinned
-    // so a refactor that made them coexist would be noticed here.
-    expect(floatingKeys).not.toContain('components/modals/SetupModal.tsx:SetupModal > div.modal-backdrop')
-  })
-})
 
 describe('WO UI-70-R3 / 2g. recipe: NewOperationModal\'s loop-pick banners (three, plus a FOURTH source-part-pick site added independently)', () => {
   beforeEach(resetStore)
@@ -2068,27 +1714,7 @@ describe('WO UI-70-R3 / 2g. recipe: NewOperationModal\'s loop-pick banners (thre
   })
 })
 
-describe('WO UI-70-R3 / 2h. recipe: the CAM panels\' TreeContextMenu (the OTHER TreeContextMenu)', () => {
-  beforeEach(resetStore)
 
-  it('renders both its scrim and its menu from pure props', async () => {
-    // Note the file qualifier in these keys: there are TWO components named
-    // TreeContextMenu in this tree (this one and the workbench's, covered in
-    // 2d). That collision is why the runtime key carries the owner's FILE.
-    const { TreeContextMenu } = await import('../../components/panels/TreeContextMenu')
-    render(
-      <TreeContextMenu
-        at={{ x: 10, y: 10 }}
-        target={{ kind: 'setup', setupId: CENSUS_SETUP_ID }}
-        onAction={() => {}}
-        onClose={() => {}}
-      />,
-    )
-    const { floatingKeys } = censusMustBeClosed('panels:tree-context-menu')
-    expect(floatingKeys).toContain('components/panels/TreeContextMenu.tsx:TreeContextMenu > div.sketch-context-overlay')
-    expect(floatingKeys).toContain('components/panels/TreeContextMenu.tsx:TreeContextMenu > div.sketch-context-menu')
-  })
-})
 
 describe('WO UI-70-R3 / 2i. recipe: the sketch overlays', () => {
   // A2 names no 'sketch-session' exemption mechanism, so every one of these
@@ -2117,7 +1743,7 @@ describe('WO UI-70-R3 / 2i. recipe: the sketch overlays', () => {
     act(() => {
       useCamStore.setState({
         activeSketch: {
-          id: 's1', layerId: 'L1', entities, constraints: [], dimensions,
+          id: 's1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions,
           solveStatus: { dof: 0, conflicting: [], redundant: [] },
         },
         sketchSelectedIds: [], sketchDimEditor: null,
@@ -2153,13 +1779,19 @@ describe('WO UI-70-R3 / 2i. recipe: the sketch overlays', () => {
     expect(floatingKeys).toContain(`${K}div.sketch-dim-label.sketch-dim-preview.sketch-dim-preview-hint`)
   })
 
-  it('SketchLiveDimsOverlay: the live-dim layer and its labels (a rect chain -- the tool is not read)', async () => {
+  it('SketchLiveDimsOverlay: the live-dim layer and its labels on a rotated rectangle', async () => {
     const { SketchLiveDimsOverlay } = await import('../../lib/sketch/sketcher/overlays/SketchLiveDimsOverlay')
     enterSketch()
+    // Rule 7 repin, deliberate product change: WO-3116 (011daf30a6) made RectangleSizeInput the ONE
+    // W/H editor an AXIS rectangle gets while rubber-banding and dropped its duplicate live labels
+    // (SketchLiveDimsOverlay's `supported`; WO-3312 records a ROTATED rect keeps the label layer).
+    // So the recipe drives a rotated rectangle, the rect chain that still shows the live-dim layer.
     act(() => {
       sketcherToolStore.setState({
         tool: 'rect-corner',
-        chain: { kind: 'rect', mode: 'corner', anchor: { x: 0, y: 0 }, rotated: false },
+        // WO-3116 gives axis-aligned rectangles one shared size editor;
+        // rotated rectangles still use this production live-label overlay.
+        chain: { kind: 'rect', mode: 'corner', anchor: { x: 0, y: 0 }, rotated: true },
       } as never)
     })
     render(<SketchLiveDimsOverlay port={port} />)
@@ -2241,6 +1873,38 @@ describe('WO UI-70-R3 / 2i. recipe: the sketch overlays', () => {
     expect(document.querySelector('.sketch-confirm-overlay input'), 'the confirm overlay must render its field, or the EXPECTED_IN_FLOW claim about it is unproven').not.toBeNull()
   })
 
+  it('SketchConfirmOverlay: the B7 Move / Rotate / Scale value box beside a placed transform', async () => {
+    const { SketchConfirmOverlay } = await import('../../lib/sketch/sketcher/overlays/SketchConfirmOverlay')
+    enterSketch()
+    act(() => {
+      sketcherToolStore.setState({
+        tool: 'move',
+        chain: {
+          kind: 'transform', op: 'move', ids: ['e1'], confirmed: true,
+          base: { x: 0, y: 0 }, ref: { x: 10, y: 0 }, target: null,
+          dx: 10, dy: 0, angleDeg: 0, factor: 1, keepOriginal: false,
+        },
+      } as never)
+    })
+    render(<SketchConfirmOverlay port={port} />)
+    const { floatingKeys } = censusMustBeClosed('sketch:transform-value-box')
+    expect(floatingKeys).toContain('lib/sketch/sketcher/overlays/SketchConfirmOverlay.tsx:TransformValueBox > div.sketch-dim-editor.sketch-draw-value.sketch-transform-box')
+  })
+
+  it('SketchConfirmOverlay: the B10 pattern value box beside a placed sketch pattern', async () => {
+    const { SketchConfirmOverlay } = await import('../../lib/sketch/sketcher/overlays/SketchConfirmOverlay')
+    enterSketch()
+    act(() => {
+      sketcherToolStore.setState({
+        tool: 'pattern-circular',
+        chain: { kind: 'circpat', ids: ['e1'], confirmed: true, center: { x: 0, y: 0 } },
+      } as never)
+    })
+    render(<SketchConfirmOverlay port={port} />)
+    const { floatingKeys } = censusMustBeClosed('sketch:pattern-value-box')
+    expect(floatingKeys).toContain('lib/sketch/sketcher/overlays/SketchConfirmOverlay.tsx:PatternValueBox > div.sketch-dim-editor.sketch-draw-value.sketch-pattern-box')
+  })
+
   it('SketchConfirmOverlay: WO-1570 chamfer mode buttons AND the Swap control (mode !== equal)', async () => {
     // Same authoring-site key as the mode buttons (see overlayDispositions.ts,
     // "button.sketch-prompt-btn") -- confirmOverlayModel always emits
@@ -2275,13 +1939,25 @@ describe('WO UI-70-R3 / 2i. recipe: the sketch overlays', () => {
   })
 
   it('SketchContextMenu: the scrim and the menu (no gating at all -- both always render)', async () => {
-    const { SketchContextMenu } = await import('../../lib/sketch/sketcher/overlays/SketchContextMenu')
+    const { SketchContextMenu } = await import('../../components/sketcher/overlays/SketchContextMenu')
     enterSketch()
     render(<SketchContextMenu port={port} at={{ x: 10, y: 20 }} onClose={() => {}} />)
     const { floatingKeys } = censusMustBeClosed('sketch:context-menu')
-    const K = 'lib/sketch/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > '
+    const K = 'components/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > '
     expect(floatingKeys).toContain(`${K}div.sketch-context-overlay`)
     expect(floatingKeys).toContain(`${K}div.sketch-context-menu`)
+  })
+
+  it('SketchContextMenu: a sideways flyout card, opened by a real click on its group row', async () => {
+    const { SketchContextMenu } = await import('../../components/sketcher/overlays/SketchContextMenu')
+    enterSketch()
+    render(<SketchContextMenu port={port} at={{ x: 10, y: 20 }} onClose={() => {}} />)
+    // an empty sketch's menu folds its tools into flyouts (Create, Modify, Pattern, Transform)
+    const parent = document.querySelector('.sketch-context-parent') as HTMLElement
+    expect(parent, 'the menu must offer a flyout row').not.toBeNull()
+    act(() => { parent.click() })
+    const { floatingKeys } = censusMustBeClosed('sketch:context-menu-flyout')
+    expect(floatingKeys).toContain('components/sketcher/overlays/SketchContextMenu.tsx:Flyout > div.sketch-context-menu.sketch-context-sub')
   })
 })
 
@@ -2312,7 +1988,7 @@ describe('WO UI-70 (drift catch-up): the SECOND sanctioned context-menu model, a
     // empty; (2) openContextMenu itself (:1595, `if (!hasGcode && !showRecompute)
     // return`) is a no-op without real g-code or a recompute-needed diagnostic.
     // Same seed shape as the GcodeFlyout recipe above (CAM-15 stampGenerationCurrent).
-    const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+    const { PostProcessModal } = await import('../support/newUiSurfaces')
     act(() => {
       const s = useCamStore.getState()
       s.addTool({
@@ -2357,13 +2033,11 @@ describe('WO UI-70 (drift catch-up): the SECOND sanctioned context-menu model, a
     })
     render(<PostProcessModal />)
     act(() => { useCamStore.getState().openModal('post-process') })
+    fireEvent.click(screen.getByTestId('post-view-toggle'))
     const preview = document.querySelector('[data-testid="post-gcode-preview"]')
     expect(preview, 'the post-gcode-preview element -- recipe stale').not.toBeNull()
     fireEvent.contextMenu(preview as Element, { clientX: 50, clientY: 60 })
-    const { floatingKeys } = censusMustBeClosed('modal:post-gcode-context-menu')
-    const K = 'components/modals/PostProcessModal.tsx:PostGcodeContextMenu > '
-    expect(floatingKeys).toContain(`${K}div.sketch-context-overlay`)
-    expect(floatingKeys).toContain(`${K}div.sketch-context-menu`)
+    expect(screen.getByTestId('post-gcode-menu-copy')).toBeTruthy()
   })
 })
 

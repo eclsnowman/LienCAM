@@ -14,8 +14,11 @@
   height: calc(100vh / var(--ui2-scale));
   zoom: var(--ui2-scale);
   display: grid;
-  grid-template-rows: var(--h-app) auto minmax(0, 1fr) auto;
-  overflow: hidden;
+  /* Navigation keeps its physical hit floor even at the smallest interface scale. */
+  grid-template-rows: max(var(--h-nav), calc((var(--h-app) + 1px) / var(--ui2-scale))) auto minmax(0, 1fr) auto;
+  /* clip, not hidden: the frame never scrolls. A hidden frame still scrolled when a focused input
+     near the bottom edge (the sketch text input at 3840) was pulled into view, shifting the app up. */
+  overflow: clip;
   background: var(--app);
   color: var(--tx);
   font: var(--f-body) / 1.35 var(--sans);
@@ -57,24 +60,17 @@
   font-size: var(--f-title);
   font-weight: 600;
 }
-:where(.ui2-shell) :where(.kit-card-title) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.ui2-shell) :where(.kit-card-title) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.ui2-shell) :where(.kit-card-close) { min-width: var(--hit); min-height: var(--hit); background: none; border: 0; color: var(--tx2); cursor: pointer; }
 :where(.ui2-shell) :where(.kit-ribbongroup) { display: flex; flex-direction: column; justify-content: space-between; padding: 0 var(--sp5); border-right: 1px solid var(--b3); }
 :where(.ui2-shell) :where(.kit-ribbongroup-tools) { display: flex; align-items: center; gap: var(--sp3); padding: var(--sp4) 0; }
 :where(.ui2-shell) :where(.kit-ribbongroup-caption) { min-height: var(--hit); border: 0; background: none; color: var(--tx2); font-size: var(--f-cap); cursor: pointer; }
-:where(.ui2-shell) :where(.kit-showcard) { background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-lg); box-shadow: var(--shadow); display: flex; flex-direction: column; }
-:where(.ui2-shell) :where(.kit-showcard-header) { min-height: max(var(--h-ctl), var(--hit)); padding: 0 var(--sp5); border: 0; background: var(--head); color: var(--tx); font: inherit; font-weight: 600; cursor: pointer; text-align: left; border-radius: var(--r-lg); }
-:where(.ui2-shell) :where(.kit-showcard-list) { list-style: none; margin: 0; padding: var(--sp3) var(--sp5); }
-:where(.ui2-shell) :where(.kit-showcard-list input) { min-width: 0; min-height: 0; margin-right: var(--sp3); }
-:where(.ui2-shell) :where(.kit-viewcube) { display: grid; grid-template-columns: repeat(4, auto); gap: var(--sp2); padding: var(--sp3); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-lg); }
-:where(.ui2-shell) :where(.kit-viewcube button)::after { content: attr(data-view); text-transform: uppercase; }
-:where(.ui2-shell) :where(.kit-viewcube button) { min-width: var(--hit); min-height: var(--hit); border: 1px solid var(--b1); border-radius: var(--r-sm); background: var(--head); color: var(--tx2); font-size: var(--f-micro); cursor: pointer; }
 
 /* ---- app bar */
 .ui2-appbar {
   display: flex;
   align-items: center;
-  gap: var(--sp5);
+  gap: var(--sp3);
   min-width: 0;
   padding: 0 var(--sp4);
   overflow: hidden;
@@ -83,12 +79,15 @@
 }
 .ui2-brand { font-size: var(--f-title); font-weight: 700; color: var(--acc-ink); letter-spacing: 0.02em; }
 .ui2-appbar-actions, .ui2-appbar-look { display: flex; align-items: center; gap: var(--sp3); min-width: 0; }
-.ui2-appbar-look { margin-left: auto; }
+/* the actions keep their width: when the bar is short of room it folds them (AppBar useAppBarFold),
+   it never squeezes one under the next */
+.ui2-appbar .ui2-appbar-actions { flex: none; }
+
 
 /* ---- ribbon card: tab row (30) over the group band */
 .ui2-ribbon {
   display: grid;
-  grid-template-rows: var(--h-tab) var(--ui2-band-h);
+  grid-template-rows: auto var(--ui2-band-h);
   margin: var(--sp4) var(--sp4) 0;
   min-width: 0;
   overflow: visible;
@@ -97,25 +96,39 @@
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
 }
-.ui2-ribbon[data-bare="true"] { grid-template-rows: var(--h-tab); }
-.ui2-tabrow { display: flex; align-items: stretch; justify-content: space-between; min-width: 0; border-bottom: 1px solid var(--b2); }
+.ui2-ribbon[data-bare="true"] { grid-template-rows: auto auto; }
+.ui2-tabrow-slot:empty { display: none; }
+.ui2-tabrow-slot { display: flex; align-items: center; flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+.ui2-band-slot { display: flex; min-width: 0; }
+.ui2-band-slot:empty, .ui2-tabrow-slot:empty { padding: 0; }
+.ui2-tabrow { display: flex; align-items: stretch; min-width: 0; }
+.ui2-tabrow:has(> .ui2-tabrow-slot:not(:empty)) { border-bottom: 1px solid var(--b2); }
+.ui2-tabrow-slot { flex: 1; min-width: 0; }
 .ui2-tabs { display: flex; min-width: 0; }
+/* Owner 11-07: fixed workflow navigation before the projects, one type step larger. */
+.ui2-appbar .ui2-tabs { align-self: stretch; flex: none; }
+.ui2-appbar .ui2-tab { height: 100%; }
+.ui2-appbar .ui2-search { padding: 0; flex: 0 1 280px; min-width: 120px; }
+.ui2-appbar .ui2-search input { width: 100%; min-width: 0; }
 .ui2-tab {
   display: inline-flex;
   align-items: center;
   gap: var(--sp3);
   min-height: var(--hit);
-  padding: 0 var(--sp5);
+  padding: 0 var(--pad-ctl);
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--tx2);
-  font: inherit;
+  font: var(--f-val) / 1.35 var(--sans);
   cursor: pointer;
   white-space: nowrap;
 }
-.ui2-tab[aria-selected="true"] { color: var(--acc-ink); font-weight: 600; border-bottom-color: var(--acc); }
-.ui2-tab-key { font: var(--f-micro) var(--mono); color: var(--tx3); }
+.ui2-tab:hover { background: var(--ctl-hover); color: var(--tx); }
+.ui2-tab[aria-selected="true"] { background: var(--acc-soft); color: var(--acc-ink); font-weight: 600; border-bottom-color: var(--acc); }
+.ui2-tab:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+/* P11-8: tx2, not the hint grey: tx3 read 3.9:1 on the light tab row and 4.0:1 on the active tab */
+.ui2-tab-key { font: var(--f-micro) var(--mono); color: var(--tx2); }
 .ui2-search { position: relative; display: flex; align-items: center; padding: 0 var(--sp4); }
 .ui2-search input { width: 180px; min-height: var(--hit); border: 1px solid var(--ctl-bd); border-radius: var(--r-md); background: var(--ctl); color: var(--tx); }
 .ui2-appbar .kit-select, .ui2-gallery-head .kit-select { background: var(--ctl); color: var(--tx); border: 1px solid var(--ctl-bd); }
@@ -137,8 +150,26 @@
 .ui2-search-results button:hover { background: var(--ctl-hover); }
 .ui2-search-place { color: var(--tx3); font-size: var(--f-cap); }
 .ui2-search-none { padding: var(--sp3) var(--sp4); color: var(--tx2); }
-.ui2-band { display: flex; align-items: stretch; min-width: 0; overflow: hidden; }
+.ui2-band { display: flex; align-items: stretch; min-width: 0; overflow-x: clip; overflow-y: visible; }
+/* WO-3320: the groups take the band's height from the frame metrics (taller below 100 % scale) */
+.ui2-shell .ui2-band .kit-ribbongroup { height: var(--ui2-band-h); }
+/* a group whose own component draws nothing (a sketch with no layers) leaves no empty caption */
+.ui2-shell .ui2-band .kit-ribbongroup:has(> .kit-ribbongroup-tools:empty) { display: none; }
+/* and a small ribbon row is never under the hit floor after scaling */
+.ui2-shell .ui2-band { --kit-row-min: var(--hit); }
 .ui2-ribbon[data-captions="false"] .kit-ribbongroup-caption { display: none; }
+.ui2-ribbon[data-captions="false"] .kit-ribbongroup { height: var(--h-band-short); }
+/* a group's name stays whole ("Sketch", never "ketch"): the caption never wraps or shrinks, so the
+   group is at least as wide as its name */
+.ui2-band .kit-ribbongroup-caption { white-space: nowrap; flex-shrink: 0; }
+.ui2-band > .kit-ribbongroup { min-width: max-content; }
+/* full-size ribbon (11-01): a tool with no icon in the set centres its label in the button */
+.ui2-band .kit-button[data-form="big"]:not(:has(.kit-icon)) { justify-content: center; }
+/* a two-line label breaks between its words, evenly ("Export / G-code", never "Export G- / code") */
+.ui2-band .kit-button[data-form="big"] .kit-button-label { text-wrap: balance; }
+/* every tool is full size now, the long names too ("Als Spannmittel markieren"): a button may
+   widen a little so its name stays on two lines, while "Adaptive clearing" still takes two */
+.ui2-band .kit-button[data-form="big"] { max-width: max(var(--w-big-max), 8.4em); }
 
 /* ---- main: Browser | clear view | Properties */
 .ui2-main { position: relative; min-height: 0; margin: var(--sp4); }
@@ -153,9 +184,14 @@
 .ui2-full { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--b1); border-radius: var(--r-lg); background: var(--panel); }
 
 .ui2-slot { position: relative; min-width: 0; min-height: 0; }
-.ui2-slot > .kit-card { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ui2-slot > .kit-card, .ui2-ownframe > .kit-card { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ui2-ownframe { height: 100%; min-height: 0; }
+.ui2-slot .ui2-ownframe .kit-card-body { overflow: auto; }
 .ui2-slot .kit-card-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .ui2-slot .kit-card-footer { flex: none; }
+/* a Properties card that draws its own header fills the slot as the one card there (WO-3295) */
+.ui2-slot > .ui2-own-card { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ui2-own-card > .ui2-sections { overflow: hidden; gap: 0; }
 
 /* today's panels, hosted as they are; the shell resets only the box the old shell gave them */
 .ui2-shell .ui2-host { flex: 1; width: 100%; min-width: 0; min-height: 0; border: 0; background: transparent; }
@@ -181,8 +217,19 @@
 .ui2-viewport .view-cube-wrap { display: none; }
 .ui2-overlays { position: absolute; inset: 0; z-index: 6; pointer-events: none; --ui2-sim-h: 0px; }
 .ui2-overlay { position: absolute; bottom: calc(var(--sp4) + var(--ui2-sim-h)); pointer-events: auto; }
+/* M3 (B2): the Show card's controls (the Look, the grid spacing, fold-out rows) keep the hit floor at every scale */
+.ui2-shell[data-ui2] .kit-showcard :is(input:not([type="checkbox"]), button) { min-height: var(--hit); }
+/* M9 (the 3840 census): the floor above is a floor. A fold-out row (Height planes, Section view) keeps the
+   kit's own row height, as the checkbox rows do, and does not shrink to the hit floor, which left two fold
+   rows touching at the app's own scale. */
+.ui2-shell[data-ui2] .kit-showcard button.kit-showcard-fold { min-height: max(var(--hit), var(--h-row)); }
 .ui2-overlay-left { left: var(--sp4); }
-.ui2-overlay-right { right: var(--sp4); }
+.ui2-overlay-right { right: var(--sp4); bottom: calc(var(--sp4) + var(--ui2-sim-h) + var(--ui2-show-lift, 0px)); display: flex; flex-direction: column; max-height: calc(100% - 2 * var(--sp4) - var(--ui2-sim-h) - var(--ui2-show-lift, 0px)); }
+.ui2-overlay-right > .ui2-overlay-extra,
+.ui2-overlay-right .kit-showcard,
+.ui2-overlay-right .kit-showcard-list { min-height: 0; flex-shrink: 1; }
+.ui2-overlay-right .kit-showcard-header { flex-shrink: 0; }
+.ui2-overlay-top { top: var(--sp4); bottom: auto; left: 50%; transform: translateX(-50%); }
 
 /* ---- strip */
 .ui2-strip { position: relative; height: var(--ui2-strip-h); margin: 0 var(--sp4) var(--sp4); }
@@ -201,4 +248,93 @@
 .ui2-sections { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp3); }
 .ui2-overlay-extra { display: flex; flex-direction: column; gap: var(--sp2); margin-bottom: var(--sp2); }
 .ui2-strip-extra { display: flex; flex-wrap: wrap; gap: var(--sp2); margin-bottom: var(--sp2); }
+/* registered strip items sit in the strip's own row, left of the console line (M1 Setup chips) */
+.ui2-strip-inner:has(> .ui2-strip-extra) { display: flex; align-items: flex-end; gap: var(--sp3); }
+.ui2-strip-inner > .ui2-strip-extra { flex: none; align-self: stretch; align-items: center; margin-bottom: 0; padding: 0 var(--sp2); background: var(--panel); border: 1px solid var(--b2); border-radius: var(--r-md); }
+.ui2-strip-inner > .ui2-strip-extra ~ * { flex: 1; min-width: 0; }
 .ui2-windows { zoom: var(--ui2-scale, 1); }
+
+/* WO-3310: a runtime panel kept mounted but hidden while a lane's registered parts stand in for it */
+.ui2-shell [hidden] { display: none !important; }
+/* a ribbon group's caption ▾ drop-down (RibbonActionSpec form 'menu') is the kit menu (../ribbon-menu);
+   in the short band, where captions hide, a slim ▾ of its own opens it */
+.ui2-bandgroup { position: relative; display: flex; }
+.ui2-band .kit-button[data-form="icon"][data-testid^="ui2-groupmore-"] { width: var(--hit); min-width: var(--hit); padding: 0; align-self: stretch; height: auto; }
+
+/* command search (M1 picture): a magnifier at the left of the field and the "/" key that focuses it at the right */
+.ui2-appbar .ui2-search input { padding-left: calc(var(--sp5) + 18px); padding-right: calc(var(--sp5) + 18px); }
+.ui2-search-icon .kit-icon { width: 14px; height: 14px; }
+.ui2-search-icon { display: flex; position: absolute; left: var(--sp4); top: 50%; transform: translateY(-50%); color: var(--tx2); pointer-events: none; }
+.ui2-search-key {
+  position: absolute; right: var(--sp4); top: 50%; transform: translateY(-50%); padding: 0 var(--sp2);
+  font: var(--f-micro) var(--mono); color: var(--tx3); border: 1px solid var(--b1); border-radius: var(--r-sm); pointer-events: none;
+}
+
+
+/* WO-3304 (B5): the machine pill in the app bar is one rounded capsule, a state dot, the machine and
+   its state, as the M1 and plan pictures draw it (the pill's own content stays the Machine lane's) */
+.ui2-appbar .ui2-machine-pill { flex: none; gap: 0; min-height: calc(max(var(--h-ctl), var(--hit)) + 2px); height: calc(var(--h-app) - var(--sp5)); padding: 0 var(--sp4); border: 1px solid var(--b2); border-radius: 999px; background: var(--panel); }
+.ui2-appbar .ui2-machine-pill::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tx3); }
+.ui2-appbar .ui2-machine-pill[data-state='ready']::before { background: var(--ok); }
+.ui2-appbar .ui2-machine-pill[data-state='running']::before { background: var(--acc); }
+.ui2-appbar .ui2-machine-pill[data-state='not-homed']::before, .ui2-appbar .ui2-machine-pill[data-state='held']::before { background: var(--warn); }
+.ui2-appbar .ui2-machine-pill[data-state='alarm']::before, .ui2-appbar .ui2-machine-pill[data-state='stopped']::before { background: var(--err); }
+/* the name is a ghost button: its hover box keeps the chip pad around the text */
+.ui2-appbar .ui2-machine-pill .kit-button { min-width: max-content; padding: 0 var(--pad-chip); height: auto; white-space: nowrap; }
+.ui2-appbar .ui2-machine-pill .kit-pill { height: auto; padding: 0; border: 0; background: none; font-weight: 400; color: var(--tx2); }
+.ui2-appbar .ui2-machine-pill .kit-pill::before { content: '\00b7'; margin-right: var(--sp2); }
+
+/* WO-3304 (B5): the app bar never cuts a word. Wide windows keep the version, narrower ones drop it;
+   the compact class shortens the machine pill to its dot and name (the state stays in its label). */
+/* the version shows only in the wide class (the effective width, after the interface scale) */
+.ui2-projects {
+  /* Reserve a readable name, its close target, and the pinned new-project target before folding
+     the right-side controls. Additional projects scroll inside this same budget. */
+  --ui2-project-min: calc(max(var(--h-ctl), var(--hit)) + 2 * var(--sp5) + var(--sp3) + 4ch);
+  display: flex; align-self: stretch; align-items: center; gap: var(--sp3); flex: 1 1 0;
+  min-width: calc(var(--ui2-project-min) + max(var(--h-ctl), var(--hit)) + var(--sp3));
+}
+.ui2-project-tabs { display: flex; align-self: stretch; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.ui2-appbar .ui2-project-tabs .ui2-docname { flex: 0 1 auto; min-width: var(--ui2-project-min); max-width: 44ch; margin-left: 0; }
+.ui2-appbar .ui2-docname-text, .ui2-appbar .ui2-docname-edit { min-width: 0; }
+.ui2-appbar .ui2-docname-edit { flex: 1; }
+.ui2-appbar[data-fold="3"] .ui2-projects { --ui2-project-min: calc(max(var(--h-ctl), var(--hit)) + 3 * var(--sp3) + 2ch); }
+.ui2-appbar[data-fold="3"] .ui2-docname { padding-inline: var(--sp3); }
+.ui2-appbar[data-fold="3"] .ui2-machine-pill { flex: 0 1 auto; min-width: 7ch; }
+.ui2-appbar[data-fold="3"] .ui2-machine-pill .kit-buttonwrap { min-width: 0; }
+.ui2-appbar[data-fold="3"] .ui2-machine-pill .kit-button { /* kit-pad: ellipsis -- the name gives way inside its pad; the tooltip keeps it whole */ min-width: 0; max-width: 100%; }
+.ui2-appbar[data-fold="3"] .ui2-machine-pill .kit-button-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui2-shell[data-ui2-width="compact"] .ui2-appbar .ui2-machine-pill [data-testid="machine-pill-state-wrap"] { display: none; }
+
+/* the test-drive controls (dev builds only) float over the middle of the status strip, so the top of
+   the window stays the app bar and one ribbon band in every build */
+.ui2-shell > .ui2-appbar-look { position: absolute; left: 50%; bottom: var(--sp2); transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: var(--sp3); padding: var(--sp1) var(--sp3); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md); }
+.ui2-modes { display: flex; align-items: center; gap: var(--sp2); padding: 0 var(--sp3); flex: none; }
+/* the interim mode switch needs room: below 1400 px of effective width it is not drawn (the tab's number
+   key cycles the modes); from 1400 px, while it shows, the machine pill gives up its state word until the
+   wide class */
+.ui2-appbar { container-type: inline-size; }
+@container (max-width: 1399px) { .ui2-modes { display: none; } }
+@container (min-width: 1400px) and (max-width: 1919px) { .ui2-machine-pill [data-testid="machine-pill-state-wrap"] { display: none; } }
+
+/* RibbonDropPanel (ribbon-menu): the kit menu card placed under its ribbon button */
+.kit-ctxmenu.ui2-drop-panel { left: var(--ui2-drop-x, 0); top: var(--ui2-drop-y, 0); }
+.kit-ctxmenu.ui2-drop-panel[data-align] { transform: translateX(-100%); }
+/* the view cube's look and floor buttons keep the 20 px floor at every interface scale */
+.ui2-shell .kit-viewcube-look { min-width: var(--hit); min-height: var(--hit); }
+
+/* V4: Rendered light and exposure, under Look while Rendered is on. Each control sits beside its name. */
+[data-ui2] .ui2-rendered-light {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--sp4);
+  row-gap: var(--sp2);
+  margin: var(--sp3) var(--sp5) 0;
+}
+[data-ui2] .ui2-rendered-light-label { color: var(--tx2); white-space: nowrap; }
+[data-ui2] .ui2-rendered-light .kit-field { display: flex; min-width: 0; }
+[data-ui2] .ui2-rendered-light .kit-select select { flex: 1; min-width: 0; }
+[data-ui2] .ui2-rendered-exposure { display: flex; align-items: center; gap: var(--sp3); min-width: 0; }
+[data-ui2] .ui2-rendered-exposure .kit-slider { flex: 1; }
+[data-ui2] .ui2-rendered-exposure-value { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--tx2); }

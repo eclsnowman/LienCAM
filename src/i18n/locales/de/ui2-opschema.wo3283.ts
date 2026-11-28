@@ -34,6 +34,10 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
   pocket: {
     tool: 'Werkzeug',
     clearanceAllowanceMm: 'Schaftabstand',
+    minimizeZTravel: 'Z-Wege minimieren',
+    endCondition: 'Endbedingung',
+    pastStockBottom: 'Unter Rohteilunterseite',
+    targetEndWcs: 'Zielende (WKS Z)',
     boundarySource: 'Begrenzung',
     geometry: 'Geometrie',
     direction: 'Fräsrichtung',
@@ -62,6 +66,8 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
     cornerReliefEngagement: 'Max. Eingriff',
     help: {
       clearanceAllowanceMm: 'Abstand zwischen Hals, Schaft oder Werkzeugaufnahme und dem Teil oder dem Restmaterial',
+      minimizeZTravel: 'Aus: Wege zwischen Schnitten fahren auf Rückzugshöhe',
+      endCondition: 'Wo das Ausräumen endet. Automatisch wählt es aus der Begrenzung',
       stepdown: 'Axiale Schnitttiefe pro Durchgang',
       stepover: 'Radialer Eingriff zwischen den Durchgängen',
       stockToLeave: 'An den Wänden für einen Schlichtdurchgang stehendes Material',
@@ -76,6 +82,7 @@ const ui2Opschema: Translation<'ui2-opschema.wo3283'> = {
     },
   },
   choice: {
+    planarEnd: { auto: 'Automatisch', geometry_floor: 'Grund der Begrenzung', through_stock: 'Durch das Rohteil', explicit_depth: 'WKS Z' },
     boundary: { geometry: 'Gewählte Geometrie', stock: 'Rohteil' },
     direction: { climb: 'Gleichlauf', conventional: 'Gegenlauf' },
     fill: { outside_in: 'Von außen nach innen', inside_out: 'Von innen nach außen' },

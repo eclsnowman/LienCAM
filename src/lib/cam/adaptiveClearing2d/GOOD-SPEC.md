@@ -22,7 +22,7 @@
 >
 > Provenance tags: [AC-SPEC x] existing contract; [CODE file:line] read in our
 > source; [FREECAD] read in the ancestor's source (freecad-ancestry.md);
-> [REFERENCE] external CAM documentation (fusion-behavior.md); [FORCES] tooling-vendor
+> [REFERENCE] external CAM documentation (reference-behaviour notes); [FORCES] tooling-vendor
 > physics (cutting-forces.md); [SHOP] machinist consensus
 > (machinist-consensus.md); [GT] measured on the nine reference corpus recordings
 > (gt-census.md); [MEASURED] measured on our own engine this week;

@@ -137,7 +137,7 @@ const passes: PassParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 2, rampLength: 5,
-  leadInRadius: 1.5, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 1.5, leadOutRadius: 1,
 }
 
 // Every op needs a valid Smart Height V2 authority to compute at all (commit

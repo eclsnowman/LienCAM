@@ -423,7 +423,8 @@ function parseFile(file: string): ts.SourceFile {
  *  (or fixed to carry `name:`) before being added.
  */
 const KNOWN_UNCLASSIFIABLE_SITES: UnclassifiedSite[] = [
-  { file: 'components/model3d/SolidsWorkbenchPage.tsx', line: 3421, ctor: 'createFeatureCommand', text: 'datumInput' },
+  // (WO-3300: the page's line 3421 is now in the split file below; the proof above is unchanged)
+  { file: 'components/model3d/runtime/tools/usePackageSketch.ts', line: 105, ctor: 'createFeatureCommand', text: 'datumInput' },
   // createFeatureCommand.ts:50 `createFeatureCommand(dag, input)`, inside createDirectEditFeatureCommand
   // -- `input` is that function's own bare DagNodeInput PARAMETER, never a const/destructure the
   // resolver's identifier-lookup can trace (it only walks ts.VariableDeclaration/binding patterns,
@@ -451,7 +452,8 @@ const KNOWN_UNCLASSIFIABLE_SITES: UnclassifiedSite[] = [
   // (real interprocedural dataflow, same shape as the entry.datumInput exemption above). A NEW
   // unresolved site is NOT this one -- it fails the test below and must be proven safe here (or
   // made statically traceable) before being added.
-  { file: 'components/model3d/SolidsWorkbenchPage.tsx', line: 14293, ctor: 'createFeatureCommand', text: 'source.supportInput' },
+  // (WO-3300: the page's line 14293 is now in the split file below; the proof above is unchanged)
+  { file: 'components/model3d/runtime/tools/useOffsetPlaneExtrude.ts', line: 113, ctor: 'createFeatureCommand', text: 'source.supportInput' },
   // lib/agent/model/sketchCreate.ts:199 `createFeatureCommand(dag, plane.datumInput)` (WO-3013, the
   // assistant's sketch-on-face create) -- `plane` is a ResolvedPlane returned by resolvePlane or
   // resolveFace in the same file. resolvePlane never sets datumInput; resolveFace sets it at EXACTLY
@@ -506,7 +508,8 @@ describe('WO CAM-13B-R1: derived AST census of every production FeatureDag node-
     // without reading what changed.
     //
     // Site 1: SolidsWorkbenchPage.tsx (handleImportStepFileChange) -- the interactive workbench
-    //   STEP import (createFeatureCommand -> import node).
+    //   STEP import (createFeatureCommand -> import node). WO-3300: now in the page's split file
+    //   runtime/useDialogsAndModes.ts.
     // Site 2 (GEO-UNIFY Stage 4 / INT-IMPORT-EDIT stage 1): doc/promoteImportedStepModel.ts
     //   (buildImportedStepModelArchive) -- the HEADLESS seed builder for the CAM "Edit as model"
     //   wrap. It mints the SAME create-shape import node (dag.insertNode, kind 'import', payload
@@ -515,7 +518,7 @@ describe('WO CAM-13B-R1: derived AST census of every production FeatureDag node-
     //   raw node id. Verified against the interactive path by importedStepModelArchive.geoUnifyStage4.
     const importHits = allHits.filter((h) => h.kind === 'import')
     expect([...new Set(importHits.map((h) => h.file))].sort()).toEqual([
-      'components/model3d/SolidsWorkbenchPage.tsx',
+      'components/model3d/runtime/useDialogsAndModes.ts',
       'doc/promoteImportedStepModel.ts',
     ])
   })

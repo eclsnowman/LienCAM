@@ -1,3 +1,7 @@
+import type { StockVolume } from '../../lib/geometry/stockShape';
+import { ADAPTIVE_3D_ACTIVE } from '../../kernel/ops/adaptive/mode';
+import { standoffMm } from '../../kernel/linking/standoffs'
+import type { AdaptiveReturnTiming } from '../../lib/cam/adaptiveClearing2d/engine/repositionTime';
 // cam3d integration (L6 bridge): the adaptive_3d rougher operation adapter.
 //
 // Mirrors parallel3dOperation.ts one-to-one for the per-Z-level 3D adaptive
@@ -41,8 +45,8 @@ import { parseStraightPlungeRefusal } from '../rough/entryRefusal';
 import { toolToCutterSpec } from './cutterSpec';
 import type { ResolvedParallel3dHeights } from './parallel3dOperation';
 
-/** Adaptive-only clearance above a proven material top. Shared height policy is out of scope. */
-export const ADAPTIVE_TRAVERSE_STANDOFF_MM = 0.5;
+/** Spec L7: the common positioning gap above a proven complete material top. */
+export const ADAPTIVE_TRAVERSE_STANDOFF_MM = standoffMm('material_top');
 
 /**
  * The outcome of the Stage C-3 safety gate: may this adaptive_3d op use the
@@ -224,6 +228,44 @@ export function resolvePartBoundsEntryFallback(input: {
   return {
     stockBounds: input.stockFieldBounds,
     reachStockEdgeBy: adaptive3dStockEdgeReach(input.toolDiameter, input.stockEdgeOvershoot),
+  }
+}
+
+/** The engine's completion refusal when regions were left with no start point (no helix, ramp or cleared hole). */
+export function noStartPointRefusal(message: string): boolean {
+  const reasons = /machinable adaptive regions produced no toolpath \(([^)]*)\)/.exec(message)?.[1]
+  return reasons !== undefined && /(^|, )no-start-point: \d+/.test(reasons)
+}
+
+/**
+ * FORMBODY-ENTRY: the caller's own field as a side-entry fallback, when it is proved to be
+ * the whole real stock. Outside the whole stock is open air whatever the scope setting says,
+ * so a rough that found no entry inside may come in from there (TOOLPATH-SPEC E2). The proof
+ * is the store's: the stock is asserted real, holds the part, and the field covers the full
+ * selected stock envelope in X and Y. A part-box field inside a larger stock never passes
+ * (the stock around it is not air), nor does a rotated part (no envelope is given for it).
+ */
+export function wholeStockEntryFallback(args: {
+  stockBounds: Box3
+  stockBoundsAreRealStock?: boolean
+  realStockBounds?: Box3
+  partMesh: PartMesh
+  tool: { diameter: number }
+  params: { stockEdgeOvershoot?: number }
+}): PartBoundsEntryFallback | undefined {
+  const real = args.realStockBounds
+  const field = args.stockBounds
+  if (real === undefined || args.stockBoundsAreRealStock !== true || !stockBoxContainsPart(field, args.partMesh)) {
+    return undefined
+  }
+  const eps = 1e-6
+  if (
+    field.minX > real.minX + eps || field.minY > real.minY + eps ||
+    field.maxX < real.maxX - eps || field.maxY < real.maxY - eps
+  ) return undefined
+  return {
+    stockBounds: field,
+    reachStockEdgeBy: adaptive3dStockEdgeReach(args.tool.diameter, args.params.stockEdgeOvershoot),
   }
 }
 
@@ -524,6 +566,8 @@ export function resolveRestStart(input: Omit<Parameters<typeof restStartStockFor
  * (trimToToolReachInPartFrame), the same trim and words as every other strategy.
  */
 export interface ComputeAdaptive3dArgs {
+  /** Serializable target-machine limits and resolved execution feeds (WO-3471). */
+  returnTiming?: AdaptiveReturnTiming;
   /** Already-acquired part mesh (see acquirePartMesh); the store owns byte fetch. */
   partMesh: PartMesh;
   tool: Tool;
@@ -551,6 +595,8 @@ export interface ComputeAdaptive3dArgs {
    * thrown error is surfaced as the operation error message.
    */
   stockBoundsAreRealStock?: boolean;
+  /** Full selected stock envelope, independent of the scoped cutting field. */
+  realStockBounds?: Box3;
   /** Clearance/retract planes in the SAME frame as the part mesh z. */
   resolvedHeights: ResolvedParallel3dHeights;
   /** Job clip rings (geom2d convention: outers CCW, holes CW); undefined -> none. */
@@ -571,7 +617,8 @@ export interface ComputeAdaptive3dArgs {
   /**
    * WO-2922. STORE-DERIVED (resolvePartBoundsEntryFallback): the proven stock field
    * to re-plan on ONLY when this part-bounds plan throws the straight-plunge entry
-   * refusal. A plan that generates never looks at it, so its moves are unchanged.
+   * refusal, or refuses because regions have no start point (FORMBODY-ENTRY). A plan
+   * that generates never looks at it, so its moves are unchanged.
    */
   partBoundsEntryFallback?: PartBoundsEntryFallback;
   /**
@@ -584,6 +631,7 @@ export interface ComputeAdaptive3dArgs {
    * REFUSES a handle that does not match (it does not adapt), so a caller that
    * guesses turns a working job into a failing one.
    */
+  initialStockVolume?: StockVolume;
   startFromStock?: StockHandle;
   client: Cam3dClient;
   signal?: AbortSignal;
@@ -694,6 +742,8 @@ export async function computeAdaptive3dMoves(
     const roughed = await args.client.generateAdaptiveRough(
       {
         partMesh: args.partMesh,
+        returnTiming: args.returnTiming,
+        ...(args.realStockBounds ? { realStockBounds: args.realStockBounds } : {}),
         cutter,
         stockBounds: field.stockBounds,
         cellSize,
@@ -722,6 +772,7 @@ export async function computeAdaptive3dMoves(
         // WO-279: rest machining. Forwarded verbatim; the decision to pass it at
         // all belongs to the caller (restStartStockFor), because only the caller
         // knows which operation ran before this one.
+        initialStockVolume: args.initialStockVolume,
         ...(args.startFromStock !== undefined ? { startFromStock: args.startFromStock } : {}),
       },
       { signal: args.signal, onProgress: args.onProgress, onNotice: (message) => { field.notices.push(message); } },
@@ -741,8 +792,16 @@ export async function computeAdaptive3dMoves(
   try {
     planned = await planOn(field);
   } catch (error: unknown) {
-    const fallback = args.partBoundsEntryFallback;
-    const entryRefused = error instanceof Error && parseStraightPlungeRefusal(error.message) !== undefined;
+    // FORMBODY-ENTRY (TOOLPATH-SPEC E2): a region with no helix, no ramp and no cleared hole
+    // is refused by the engine as "no-start-point", not as a straight plunge. It is the same
+    // missing entry, so it takes the same way in: from the side out of open air.
+    const noStartPoint = ADAPTIVE_3D_ACTIVE && error instanceof Error && noStartPointRefusal(error.message);
+    const wholeStock = noStartPoint && args.partBoundsEntryFallback === undefined
+      ? wholeStockEntryFallback(args)
+      : undefined;
+    const fallback = args.partBoundsEntryFallback ?? wholeStock;
+    const entryRefused = noStartPoint ||
+      (error instanceof Error && parseStraightPlungeRefusal(error.message) !== undefined);
     // WO-2922: only an entry refusal, only on the part-bounds field, and only when
     // the store proved the real stock around this part. Any other error, and any
     // rest rough or job boundary, stands exactly as before.
@@ -757,8 +816,11 @@ export async function computeAdaptive3dMoves(
       reachStockEdgeBy: fallback.reachStockEdgeBy,
       sideEntry: true,
       notices: [
-        `Clear around part found no entry it could cut inside the part's box with this ${args.tool.diameter} mm tool, ` +
-          'so it entered from the side through the stock around the part, as Clear all stock does, and cleared that stock too.',
+        wholeStock !== undefined
+          ? `No helix or ramp fits inside the stock with this ${args.tool.diameter} mm tool, ` +
+            'so it entered from the side, out of the open air beside the stock.'
+          : `Clear around part found no entry it could cut inside the part's box with this ${args.tool.diameter} mm tool, ` +
+            'so it entered from the side through the stock around the part, as Clear all stock does, and cleared that stock too.',
       ],
     };
     try {
@@ -773,8 +835,9 @@ export async function computeAdaptive3dMoves(
   const { ir, carvedStock, carvedStockWarning, diagnostics, carvedStockHandle } = roughed;
   const computeTimeMs = performance.now() - t0;
 
+  // The machine's feed ceiling bounds the chip-feed raise (Architect 11-13 gate).
   const resolvedFeeds = Object.prototype.hasOwnProperty.call(args, 'feedrateOverride')
-    ? resolveFeedrates(args.tool, args.feedrateOverride)
+    ? { ...resolveFeedrates(args.tool, args.feedrateOverride), maxFeedMmMin: args.returnTiming?.feedCeilingMmMin, maxZFeedMmMin: args.returnTiming?.zFeedCeilingMmMin }
     : undefined;
   const moves = irToToolpathMoves(ir, resolvedFeeds);
   if (moves.length === 0) {

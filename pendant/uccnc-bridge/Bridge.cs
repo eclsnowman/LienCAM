@@ -1490,6 +1490,17 @@ namespace LienCAM
             lock (jogDeadmanGate) jogDeadmanDueTicks = 0;
         }
 
+        static bool JogDeadmanHold()
+        {
+            lock (jogDeadmanGate)
+            {
+                // A hold renews a started jog; it cannot arm a refused start.
+                if (jogDeadmanDueTicks == 0) return false;
+                jogDeadmanDueTicks = DateTime.UtcNow.AddMilliseconds(JogDeadmanWindowMs).Ticks;
+                return true;
+            }
+        }
+
         static void JogDeadmanLoop(WsFrames ws, Flag stop)
         {
             while (!stop.Stopped)
@@ -1970,6 +1981,13 @@ namespace LienCAM
                     holdClearFailure = holdEx.Message;
                 }
 
+                Json.Obj segmentMerging = Machine.SegmentMergingUnavailable("Segment merging was not read.");
+                string segmentRefusal;
+                if (!BoardOwner.Run(BoardOwner.Class.Normal, "read segment merging at connect",
+                                    delegate { segmentMerging = machine.ReadSegmentMerging(); },
+                                    2000, out segmentRefusal))
+                    segmentMerging = Machine.SegmentMergingUnavailable(segmentRefusal);
+
                 ws = new WsFrames(net);
 
                 // hello is the FIRST frame, before anything else.
@@ -1995,6 +2013,7 @@ namespace LienCAM
                 // ABSENT means an older bridge that cannot say - which is NOT the
                 // same as "all zero", and must not be read as one.
                 hello.Set("workOffsets", machine.WorkOffsetsJson());
+                hello.Set("segmentMerging", segmentMerging);
                 hello.Set("definitionSource", machine.DefinitionSourceLabel);
                 hello.Set("definitionDrift", DriftJson(machine.Drift));
                 // The definition the board is ACTUALLY holding, after WO-1048
@@ -2180,6 +2199,10 @@ namespace LienCAM
         static Json.Obj Capabilities()
         {
             var caps = new Json.Obj();
+            caps.Set("boundedHeldJog", true);
+            // Operator 11-21: a held jog's speed changes while it runs (jogStart
+            // again, same axis and direction) and one axis stops alone (jogAxisStop).
+            caps.Set("heldJogMix", true);
             caps.Set("geometryQueue", true);       // AddLinearMove/AddCircularMove take OUR ids
             // ADR-0043: THIS BRIDGE REQUIRES AND HONOURS `frame` ON loadMoves.
             //
@@ -2298,6 +2321,22 @@ namespace LienCAM
             msg.Set("t", t);
             msg.Set("v", v);
             ws.SendText(Json.Write(msg));
+        }
+
+        /** DRO release gate: one counter for every board status read, taken on
+         *  the board owner beside readAtMs, so the order is the read order.
+         *  Gaps in what the browser receives are unchanged reads that were not
+         *  sent plus frames a newer read replaced. */
+        static long statusReadSeq;
+
+        static long NextStatusReadSeq() { return Interlocked.Increment(ref statusReadSeq); }
+
+        static void SendStatus(WsFrames ws, string text, double readAtMs, long readSeq)
+        {
+            ws.SendStatus("{\"t\":\"status\",\"readAtMs\":"
+                + readAtMs.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                + ",\"readSeq\":" + readSeq.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + ",\"v\":" + text + "}", readAtMs);
         }
 
         /** Operator-visible messages are durable and live. Readback detail
@@ -2574,6 +2613,8 @@ namespace LienCAM
                     // reader, and a bounded wait here costs a status frame,
                     // never a stop.
                     Json.Obj s = null;
+                    double readAtMs = 0;
+                    long readSeq = 0;
                     string statusRefusal;
                     // WO-1130: the controller-loss hooks fire INSIDE the owner
                     // job, immediately before the read they are about, because
@@ -2594,6 +2635,9 @@ namespace LienCAM
                                                 else machine.InjectDriveFaultBurst(injectDriveFaultPasses < 1 ? 1 : injectDriveFaultPasses);
                                             }
                                             s = machine.Status();
+                                            // Monotonic board-read completion, before owner-queue handoff.
+                                            readAtMs = Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+                                            readSeq = NextStatusReadSeq();
                                         }, 2000, out statusRefusal)
                         || s == null)
                     {
@@ -2649,7 +2693,7 @@ namespace LienCAM
                     if (text != last || gapMs >= StatusResendMs(s, ProbePinConfigured(machine)))
                     {
                         inSend = true;
-                        ws.SendText("{\"t\":\"status\",\"v\":" + text + "}");
+                        SendStatus(ws, text, readAtMs, readSeq);
                         inSend = false;
                         last = text;
                         lastAt = DateTime.UtcNow;
@@ -3204,13 +3248,19 @@ namespace LienCAM
                             SafeFail(w, s, "could not read the controller status: " + ex.Message);
                             return;
                         }
-                        try { Send(w, "status", status); }
+                        double readAtMs = Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+                        long readSeq = NextStatusReadSeq();
+                        try { SendStatus(w, Json.Write(status), readAtMs, readSeq); }
                         catch (Exception ex) { Log("queryStatus read succeeded, but its frame could not be queued: " + ex.Message); }
                         SafeOk(w, s, null, false);
                     });
                     return;
                 case "refreshState": Ok(ws, seq, true, true); return;
                 case "querySettings": Ok(ws, seq, true, true); return;
+                case "readSegmentMerging":
+                    PostCall(ws, seq, BoardOwner.Class.Normal, "readSegmentMerging",
+                             delegate { SafeOk(w, s, machine.ReadSegmentMerging(), true); });
+                    return;
 
                 // ---- WO-1040 / WO-1106: preview a .pro, and ONLY preview it --
                 //
@@ -3371,10 +3421,33 @@ namespace LienCAM
                     string axis = Json.Str(a, "axis");
                     int dir = (int)Json.Num(a, "direction", 0);
                     double feed = Json.Num(a, "feedMmMin", 0);
+                    double travelLimit = Json.Num(a, "travelLimitMm", double.NaN);
+                    // Operator 11-21 (full analog mixing): a speed change for a held
+                    // stick jog. Refused when that axis's held jog has already
+                    // stopped (the travel-edge or soft-limit watch stopped every
+                    // axis), so one axis of a stopped diagonal never restarts alone.
+                    bool follow = Json.Bool(a, "follow", false);
+                    int postedAt = Environment.TickCount;
                     PostCall(ws, seq, BoardOwner.Class.Normal, "jogStart", delegate
                     {
+                        // Operator 11-21 at the machine: the controller missed a
+                        // status read for ~2 s, and four held-jog starts queued
+                        // behind it all ran the moment it answered - after the
+                        // stick had been let go. A start that waited longer than
+                        // the deadman window is stale: the hold it belonged to may
+                        // be over, so it is refused, never run late.
+                        int waited = unchecked(Environment.TickCount - postedAt);
+                        if (waited > JogDeadmanWindowMs)
+                        {
+                            SafeFail(w, s, "Jog " + axis.ToUpper() + " not sent: it waited " + waited
+                                + " ms for the controller, longer than a held jog may wait, so it was dropped rather than run late.");
+                            return;
+                        }
                         string e;
-                        bool ok = machine.JogStart(axis, dir, feed, out e);
+                        bool ok = follow
+                            ? machine.JogFollow(axis, dir, feed, travelLimit, out e)
+                            : machine.JogStart(axis, dir, feed, travelLimit, out e);
+                        if (!ok && follow && e == null) { SafeOk(w, s, false, true); return; }
                         // ARM ONLY ON SUCCESS. Arming a deadman for a jog that
                         // never started would have the bridge "stopping" an axis
                         // nobody moved, which teaches the operator to ignore it.
@@ -3388,8 +3461,7 @@ namespace LienCAM
                 // keepalive that arrives late and stops the machine the operator
                 // is still holding.
                 case "jogHold":
-                    JogDeadmanArm();
-                    Ok(ws, seq, true, true);
+                    Ok(ws, seq, JogDeadmanHold(), true);
                     return;
                 case "jogStop":
                     JogDeadmanDisarm();
@@ -3399,6 +3471,20 @@ namespace LienCAM
                         SafeOk(w, s, null, false);
                     });
                     return;
+
+                // Operator 11-21 (full analog mixing): one axis of a held stick
+                // jog stops, the others run on. A stop, so it jumps the queue.
+                case "jogAxisStop":
+                {
+                    string stopAxis = Json.Str(a, "axis");
+                    PostCall(ws, seq, BoardOwner.Class.StopNow, "jogAxisStop", delegate
+                    {
+                        string e;
+                        bool ok = machine.JogAxisStop(stopAxis, out e);
+                        SafeOk(w, s, ok || Report(w, e), true);
+                    });
+                    return;
+                }
 
                 case "jogCancel":
                     PostCall(ws, seq, BoardOwner.Class.StopNow, "jogCancel", delegate
@@ -4634,7 +4720,7 @@ namespace LienCAM
                     // WO-1351: A G53 LINE IS MACHINE-ABSOLUTE, AND THIS IS WHERE
                     // THAT SURVIVES THE WIRE. `Opt` already returns null for an
                     // axis the source block did not name, so `G53 G0 Z128.` -
-                    // the line every Fusion post opens with - arrives as Z only,
+                    // the line every CAM post opens with - arrives as Z only,
                     // X and Y null. Without this flag `StageMoves` adds the
                     // active work offset to that Z, and an earlier build filled
                     // the unnamed X/Y with invented numbers that tripped the
@@ -4777,10 +4863,9 @@ namespace LienCAM
         // lock(net): the status pusher, the vfd pusher and the owner all just
         // enqueue now.
         //
-        // Bounded, and it drops rather than grows. A dropped frame is a status
-        // push nobody will miss - the next one is 25 ms behind it - and the
-        // alternative is unbounded memory on a browser that has stopped
-        // reading. Drops are counted and announced once.
+        // Status has one replaceable slot, ahead of the existing bounded FIFO.
+        // Replies, console lines and alarms retain their existing FIFO policy.
+        // A write already in the socket cannot be recalled.
         const int MaxOutbox = 512;
         sealed class Outgoing
         {
@@ -4789,6 +4874,8 @@ namespace LienCAM
             public Outgoing(int opcode, byte[] data) { Opcode = opcode; Data = data; }
         }
         readonly Queue<Outgoing> outbox = new Queue<Outgoing>();
+        Outgoing latestStatus;
+        double lastStatusReadAtMs = double.NegativeInfinity;
         readonly object outboxGate = new object();
         readonly AutoResetEvent outboxSignal = new AutoResetEvent(false);
         volatile bool outboxClosed;
@@ -4817,7 +4904,11 @@ namespace LienCAM
             while (true)
             {
                 Outgoing next = null;
-                lock (outboxGate) if (outbox.Count > 0) next = outbox.Dequeue();
+                lock (outboxGate)
+                {
+                    if (latestStatus != null) { next = latestStatus; latestStatus = null; }
+                    else if (outbox.Count > 0) next = outbox.Dequeue();
+                }
                 if (next == null)
                 {
                     if (outboxClosed) return;
@@ -4918,6 +5009,21 @@ namespace LienCAM
          *  the vfd pusher and the board owner - is only ever putting a string
          *  in a queue. */
         public void SendText(string s) { Enqueue(0x1, Encoding.UTF8.GetBytes(s)); }
+
+        public void SendStatus(string s, double readAtMs)
+        {
+            if (outboxClosed) return;
+            var frame = new Outgoing(0x1, Encoding.UTF8.GetBytes(s));
+            lock (outboxGate)
+            {
+                // The pusher and queryStatus can finish serializing out of read order.
+                // Never send an older board read after a newer one, even if sent already.
+                if (readAtMs < lastStatusReadAtMs) return;
+                lastStatusReadAtMs = readAtMs;
+                latestStatus = frame;
+            }
+            outboxSignal.Set();
+        }
 
         void Enqueue(int opcode, byte[] data)
         {

@@ -73,14 +73,23 @@ export function workbenchCubeCameraApi(runtime: SceneRuntime): ViewCubeCameraApi
  *  Measured, not theorised: the B1 hardware census read 3, 3, 4, 4 live contexts
  *  across the round trip, and the surplus tracked Part entries exactly -- one
  *  orphaned probe apiece. jsdom could never have shown this (it has no WebGL to
- *  leak), which is why the WO puts B1 on a real GPU. */
-function webglAvailable(): boolean {
+ *  leak), which is why the WO puts B1 on a real GPU.
+ *
+ *  Part-open speed (11-03): a yes is kept for the page. The probe ran in the cube's first render on
+ *  every part open, and handing the context back blocks until the GPU process has torn it down:
+ *  ~2 s of the editor mount in a software-GL browser, part of the 727 ms mount task on a real GPU.
+ *  A browser that gave a WebGL context once still has WebGL, so later opens skip it. A no is not
+ *  kept: it is cheap to ask again, and a page that lost WebGL may get it back. */
+let webglYes = false
+export function webglAvailable(): boolean {
+  if (webglYes) return true
   try {
     const probe = document.createElement('canvas')
     const gl = probe.getContext('webgl2') ?? probe.getContext('webgl')
     if (gl === null) return false
     // Hand it straight back: we asked a yes/no question, not for a renderer.
     ;(gl as WebGLRenderingContext).getExtension('WEBGL_lose_context')?.loseContext()
+    webglYes = true
     return true
   } catch {
     return false

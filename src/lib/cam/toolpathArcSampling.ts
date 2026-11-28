@@ -62,6 +62,38 @@ function resolvedOptions(options: ArcSamplingOptions = {}): Required<ArcSampling
 }
 
 /**
+ * WO-3343: the point a fraction `u` (0..1) of the way along an arc move that
+ * starts at `start`, on the same curve `sampleArcMovesForLinearConsumers` walks
+ * (angle, radius and Z all linear in `u`; its sampled points are this at
+ * s / segments). Null when that helper would not sample the move as an arc
+ * (not an arc, a non-finite coordinate or centre, or a zero radius).
+ */
+export function pointAlongArcMove(
+  start: { x: number; y: number; z: number },
+  move: ToolpathMove,
+  u: number,
+): { x: number; y: number; z: number } | null {
+  if (
+    !isArcMove(move) ||
+    ![move.cx, move.cy, start.x, start.y, start.z, move.x, move.y, move.z].every(Number.isFinite)
+  ) return null
+  const center = { x: move.cx as number, y: move.cy as number }
+  const r0 = Math.hypot(start.x - center.x, start.y - center.y)
+  const r1 = Math.hypot(move.x - center.x, move.y - center.y)
+  if (!(r0 > EPS && r1 > EPS)) return null
+  const ccw = move.type === 'arc_ccw'
+  const sweep = arcSweepRadians(start, move, center, ccw)
+  const a0 = Math.atan2(start.y - center.y, start.x - center.x)
+  const angle = a0 + (ccw ? 1 : -1) * sweep * u
+  const radius = r0 + (r1 - r0) * u
+  return {
+    x: center.x + radius * Math.cos(angle),
+    y: center.y + radius * Math.sin(angle),
+    z: start.z + (move.z - start.z) * u,
+  }
+}
+
+/**
  * Linearize G2/G3-style ToolpathMove arcs for consumers that only understand
  * point-to-point segments, such as the WebGL toolpath overlay and stock
  * simulation sweep engines.
@@ -130,6 +162,7 @@ export function sampleArcMovesForLinearConsumers(
               z: prev.z + (move.z - prev.z) * t,
               feed: move.feed,
               role: move.role,
+              ...(move.motionRole ? { motionRole: move.motionRole } : {}),
               engagement: move.engagement,
             })
           }

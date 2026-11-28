@@ -7,6 +7,10 @@
 // 1. Production route: planChain (the store's computeOperationToolpath) on the declared fixture
 //    plate; the thread_mill step's moves split per hole at the rapids to clearance.
 // 2. Unit row: buildThreadMillToolpath directly (internal, climb, right-hand, feedZ = topZ + 5).
+// WO-3354 (the owner, 2026-11-01: "the helix should continue some degree past") supersedes the
+// EXACT top: the helix now runs one top overrun (default max(1 x pitch, 0.5 mm)) past it. What
+// WO-3080 removed stays removed: no climb to the feed plane. The unit row pins the exact top
+// with topOverrun 0.
 import { describe, expect, it } from 'vitest'
 import type { Tool, HeightParams, PassParams, LinkingParams, ToolpathMove } from '../../types'
 import type { ThreadMillParams, ThreadMillWorkerPayload, LoopData } from '../../lib/cam/types'
@@ -33,7 +37,7 @@ function passBlocks(moves: ToolpathMove[]): ToolpathMove[][] {
 }
 
 describe('WO-3080 ascending thread mill ends at the hole top', () => {
-  it('example 01 Thread Mill 3: every hole threads -8 -> -0.5 and no helix point is above the hole top', async () => {
+  it('example 01 Thread Mill 3: every hole threads -8 -> -0.5 + the 1 mm overrun, never on to the feed plane', async () => {
     const plate = alpha3Chains().find(c => c.id === 'ex01-fixture-plate-declared')!
     const idx = plate.steps.findIndex(s => s.type === 'thread_mill')
     expect(idx, 'the fixture plate has a thread mill').toBeGreaterThanOrEqual(0)
@@ -43,6 +47,7 @@ describe('WO-3080 ascending thread mill ends at the hole top', () => {
     const blocks = passBlocks(step.moves)
     expect(blocks.length, 'one pass per hole').toBe(12)
     const topZ = -0.5
+    const overrun = 1 // WO-3354: M6x1 -> max(1 x 1 mm, 0.5 mm)
     const report = blocks.map(b => {
       const helix = b.filter(m => m.role === 'helix')
       const zs = helix.map(m => m.z)
@@ -50,24 +55,24 @@ describe('WO-3080 ascending thread mill ends at the hole top', () => {
         first: zs[0],
         max: Math.max(...zs),
         span: Math.max(...zs) - Math.min(...zs),
-        above: zs.filter(z => z > topZ + EPS).length,
+        above: zs.filter(z => z > topZ + overrun + EPS).length,
         leadOutZ: b.filter(m => m.role === 'lead_out').map(m => m.z),
       }
     })
     const above = report.reduce((n, r) => n + r.above, 0)
     console.log(`WO-3080 ex01 Thread Mill 3: blocks ${blocks.length}, max helix Z ${Math.max(...report.map(r => r.max))}, ` +
-      `helix points above the hole top ${above}, cut time ms ${step.cutTimeMs}`)
+      `helix points above the hole top + overrun ${above}, cut time ms ${step.cutTimeMs}`)
     for (const r of report) {
       expect(r.first).toBeCloseTo(-8, 9)
-      expect(r.max).toBeLessThanOrEqual(topZ + EPS)
-      expect(r.span).toBeCloseTo(7.5, 6)
+      expect(r.max).toBeCloseTo(topZ + overrun, 9)
+      expect(r.span).toBeCloseTo(7.5 + overrun, 6)
       expect(r.leadOutZ.length).toBeGreaterThan(0)
-      for (const z of r.leadOutZ) expect(z).toBeCloseTo(topZ, 9)
+      for (const z of r.leadOutZ) expect(z).toBeCloseTo(topZ + overrun, 9)
     }
-    expect(above, 'helix points above the hole top').toBe(0)
+    expect(above, 'helix points above the hole top + overrun').toBe(0)
   }, 600_000)
 
-  it('unit: internal climb right-hand with feedZ = topZ + 5 ends the helix at topZ and leads out there', () => {
+  it('unit: internal climb right-hand with feedZ = topZ + 5 and topOverrun 0 ends the helix at topZ and leads out there', () => {
     const tool = {
       id: 't1', name: 'O6 thread mill', type: 'thread_mill',
       diameter: 6, fluteLength: 30, shankDiameter: 6, overallLength: 60,
@@ -83,14 +88,14 @@ describe('WO-3080 ascending thread mill ends at the hole top', () => {
     const passes: PassParams = { stepdown: 5, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
     const linking: LinkingParams = {
       entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     }
     const points = Array.from({ length: 64 }, (_, i) => ({ x: 4.25 * Math.cos(i / 32 * Math.PI), y: 4.25 * Math.sin(i / 32 * Math.PI) }))
     const loops: LoopData[] = [{ id: 'h1', closed: true, type: 'contour', points }]
     const params: ThreadMillParams = {
       geometryId: 'g1', loopIds: [], threadKind: 'internal', majorDiameter: 10, pitch: 1.5,
       handedness: 'right', cutDirection: 'climb', roughingPasses: 1, springPasses: 0,
-      leadInOut: 'arc', compensation: 'computer',
+      leadInOut: 'arc', compensation: 'computer', topOverrun: 0,
     }
     const payload: ThreadMillWorkerPayload = {
       opId: 'op', setupId: 'su', params, heights, passes, linking, tool, loops, wcsOrigin: { x: 0, y: 0, z: 0 },

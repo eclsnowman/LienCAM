@@ -8,122 +8,6 @@
   "folded": "WO-2144 folded the WO-2129..2135 manifest-entries.json files in (src/tests/evidence/WO-2144/fold.mjs)",
   "images": [
     {
-      "topic": "welcome-overview",
-      "slot": "app-overview",
-      "path": "public/help/welcome-overview/",
-      "subject": "numbered five-region overview of the whole app (Toolpath tab, op selected)",
-      "surroundings": [
-        "top-toolbar",
-        "mode-tab-strip",
-        "machine-chip",
-        "design-tree",
-        "viewport",
-        "viewport-toolbar",
-        "view-cube",
-        "machine-info",
-        "properties-panel",
-        "console",
-        "status-bar",
-        "toolpath-legend",
-        "toolpath-feed-strip"
-      ],
-      "generator": "scripted",
-      "generatorCmd": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 app-overview",
-      "locked": false,
-      "reviewNotes": "WO-2129 2026-09-28: re-shot from the running app on Example Projects/Adaptive Clearing Shapes.camproject (first two operations computed).",
-      "captureRecord": {
-        "topic": "welcome-overview",
-        "slot": "app-overview",
-        "file": "public/help/welcome-overview/app-overview.webp",
-        "status": "captured",
-        "sourceCommit": "de72cf8ebe579f9bcaa3f5e1a956e43e00d4f628",
-        "route": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 app-overview",
-        "capturedAt": "2026-10-03T15:55:56.309Z",
-        "beforeDimensions": [
-          1600,
-          950
-        ],
-        "afterDimensions": [
-          1920,
-          1080
-        ],
-        "sha256": "ee9049c3419d84cc6a3ae0034ac59d8900c0470ee8cf8eea29e73fb05219fc9f",
-        "changedPixels": 333685,
-        "changedFraction": 0.1609206211419753,
-        "meanAbsoluteDifference": 11.176845100308642,
-        "changed": true,
-        "difference": "src/tests/evidence/WO-2491/difference/welcome-overview--app-overview.png",
-        "before": "src/tests/evidence/WO-2491/before/welcome-overview/app-overview.webp",
-        "after": "src/tests/evidence/WO-2491/after/welcome-overview/app-overview.webp",
-        "viewport": [
-          1920,
-          1080
-        ],
-        "deviceScaleFactor": 1,
-        "theme": "route default (dark)",
-        "scale": "route default (100%)",
-        "approval": "reviewed: whole-frame QA, WO-2491",
-        "retained": "new capture"
-      }
-    },
-    {
-      "topic": "ui-tour",
-      "slot": "regions-labeled",
-      "path": "public/help/ui-tour/",
-      "subject": "numbered five-region overview of the whole app (Setup tab, setup selected)",
-      "surroundings": [
-        "top-toolbar",
-        "mode-tab-strip",
-        "machine-chip",
-        "design-tree",
-        "viewport",
-        "viewport-toolbar",
-        "view-cube",
-        "machine-info",
-        "properties-panel",
-        "console",
-        "status-bar"
-      ],
-      "generator": "scripted",
-      "generatorCmd": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 regions-labeled",
-      "locked": false,
-      "reviewNotes": "WO-2129 2026-09-28: re-shot from the running app on Example Projects/Adaptive Clearing Shapes.camproject (first two operations computed).",
-      "captureRecord": {
-        "topic": "ui-tour",
-        "slot": "regions-labeled",
-        "file": "public/help/ui-tour/regions-labeled.webp",
-        "status": "captured",
-        "sourceCommit": "de72cf8ebe579f9bcaa3f5e1a956e43e00d4f628",
-        "route": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 regions-labeled",
-        "capturedAt": "2026-10-03T15:55:46.206Z",
-        "beforeDimensions": [
-          1600,
-          950
-        ],
-        "afterDimensions": [
-          1920,
-          1080
-        ],
-        "sha256": "13b6f445fb72c19bf9bdf19d6476732e5426d1cd5e773cf8c36b706f92514d98",
-        "changedPixels": 244881,
-        "changedFraction": 0.11809461805555556,
-        "meanAbsoluteDifference": 7.250984439300412,
-        "changed": true,
-        "difference": "src/tests/evidence/WO-2491/difference/ui-tour--regions-labeled.png",
-        "before": "src/tests/evidence/WO-2491/before/ui-tour/regions-labeled.webp",
-        "after": "src/tests/evidence/WO-2491/after/ui-tour/regions-labeled.webp",
-        "viewport": [
-          1920,
-          1080
-        ],
-        "deviceScaleFactor": 1,
-        "theme": "route default (dark)",
-        "scale": "route default (100%)",
-        "approval": "reviewed: whole-frame QA, WO-2491",
-        "retained": "new capture"
-      }
-    },
-    {
       "topic": "first-toolpath",
       "slot": "first-toolpath-strip",
       "path": "public/help/first-toolpath/",
@@ -270,108 +154,6 @@
       }
     },
     {
-      "topic": "cam-vs-model-workspace",
-      "slot": "mode-strip",
-      "path": "public/help/cam-vs-model-workspace/",
-      "subject": "the eight header tabs, Setup active",
-      "surroundings": [
-        "mode-tab-strip"
-      ],
-      "generator": "scripted",
-      "generatorCmd": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 mode-strip",
-      "locked": false,
-      "reviewNotes": "WO-2129 2026-09-28: re-shot from the running app on Example Projects/Adaptive Clearing Shapes.camproject (first two operations computed).",
-      "captureRecord": {
-        "topic": "cam-vs-model-workspace",
-        "slot": "mode-strip",
-        "file": "public/help/cam-vs-model-workspace/mode-strip.webp",
-        "status": "captured",
-        "sourceCommit": "de72cf8ebe579f9bcaa3f5e1a956e43e00d4f628",
-        "route": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 mode-strip",
-        "capturedAt": "2026-10-03T15:55:41.893Z",
-        "beforeDimensions": [
-          810,
-          45
-        ],
-        "afterDimensions": [
-          810,
-          45
-        ],
-        "sha256": "941f9d1f3748cbbafec99792cb9d51503d56e7cc87d3b89f856af7d868441ecc",
-        "changedPixels": 2133,
-        "changedFraction": 0.05851851851851852,
-        "meanAbsoluteDifference": 3.373379058070416,
-        "changed": true,
-        "difference": "src/tests/evidence/WO-2491/difference/cam-vs-model-workspace--mode-strip.png",
-        "before": "src/tests/evidence/WO-2491/before/cam-vs-model-workspace/mode-strip.webp",
-        "after": "src/tests/evidence/WO-2491/after/cam-vs-model-workspace/mode-strip.webp",
-        "viewport": [
-          1920,
-          1080
-        ],
-        "deviceScaleFactor": 1,
-        "theme": "route default (dark)",
-        "scale": "route default (100%)",
-        "approval": "reviewed: whole-frame QA, WO-2491",
-        "retained": "new capture"
-      }
-    },
-    {
-      "topic": "viewer-modes",
-      "slot": "four-modes",
-      "path": "public/help/viewer-modes/",
-      "subject": "2x2 of the 3D view in Setup, Sketch, Toolpath, Simulate with view badges",
-      "surroundings": [
-        "viewport",
-        "view-badge",
-        "viewport-toolbar",
-        "view-cube",
-        "machine-info",
-        "toolpath-legend",
-        "toolpath-feed-strip",
-        "sim-transport",
-        "sketch-prompt-bar"
-      ],
-      "generator": "scripted",
-      "generatorCmd": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 four-modes",
-      "locked": false,
-      "reviewNotes": "WO-2129 2026-09-28: re-shot from the running app on Example Projects/Adaptive Clearing Shapes.camproject (first two operations computed).",
-      "captureRecord": {
-        "topic": "viewer-modes",
-        "slot": "four-modes",
-        "file": "public/help/viewer-modes/four-modes.webp",
-        "status": "captured",
-        "sourceCommit": "de72cf8ebe579f9bcaa3f5e1a956e43e00d4f628",
-        "route": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 four-modes",
-        "capturedAt": "2026-10-03T15:56:18.386Z",
-        "beforeDimensions": [
-          1064,
-          864
-        ],
-        "afterDimensions": [
-          1064,
-          864
-        ],
-        "sha256": "4aa820ecac7c4bcd41772fb97bed8f6f64950cc8292d3fc92ff3e218c3c84835",
-        "changedPixels": 39355,
-        "changedFraction": 0.0428099328181565,
-        "meanAbsoluteDifference": 5.155790227884526,
-        "changed": true,
-        "difference": "src/tests/evidence/WO-2491/difference/viewer-modes--four-modes.png",
-        "before": "src/tests/evidence/WO-2491/before/viewer-modes/four-modes.webp",
-        "after": "src/tests/evidence/WO-2491/after/viewer-modes/four-modes.webp",
-        "viewport": [
-          1920,
-          1080
-        ],
-        "deviceScaleFactor": 1,
-        "theme": "route default (dark)",
-        "scale": "route default (100%)",
-        "approval": "reviewed: whole-frame QA, WO-2491",
-        "retained": "new capture"
-      }
-    },
-    {
       "topic": "viewport-navigation",
       "slot": "view-cube",
       "path": "public/help/viewport-navigation/",
@@ -409,149 +191,6 @@
         "difference": "src/tests/evidence/WO-2491/difference/viewport-navigation--view-cube.png",
         "before": "src/tests/evidence/WO-2491/before/viewport-navigation/view-cube.webp",
         "after": "src/tests/evidence/WO-2491/after/viewport-navigation/view-cube.webp",
-        "viewport": [
-          1920,
-          1080
-        ],
-        "deviceScaleFactor": 1,
-        "theme": "route default (dark)",
-        "scale": "route default (100%)",
-        "approval": "reviewed: whole-frame QA, WO-2491",
-        "retained": "new capture"
-      }
-    },
-    {
-      "topic": "design-tree",
-      "slot": "tree-overview",
-      "path": "public/help/design-tree/",
-      "subject": "design tree: header row, filter, Stock/Geometry/Setups, folder, ready and not-computed operations",
-      "surroundings": [
-        "design-tree"
-      ],
-      "generator": "scripted",
-      "generatorCmd": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 tree-overview",
-      "locked": false,
-      "reviewNotes": "WO-2129 2026-09-28: re-shot from the running app on Example Projects/Adaptive Clearing Shapes.camproject (first two operations computed).",
-      "captureRecord": {
-        "topic": "design-tree",
-        "slot": "tree-overview",
-        "file": "public/help/design-tree/tree-overview.webp",
-        "status": "captured",
-        "sourceCommit": "de72cf8ebe579f9bcaa3f5e1a956e43e00d4f628",
-        "route": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 tree-overview",
-        "capturedAt": "2026-10-03T15:56:06.002Z",
-        "beforeDimensions": [
-          280,
-          620
-        ],
-        "afterDimensions": [
-          280,
-          620
-        ],
-        "sha256": "e425b9a373204c8cfff46affe4f10d651e7f9edc783d6f515ed671964a6cc5b4",
-        "changedPixels": 0,
-        "changedFraction": 0,
-        "meanAbsoluteDifference": 0,
-        "changed": false,
-        "difference": "src/tests/evidence/WO-2491/difference/design-tree--tree-overview.png",
-        "before": "src/tests/evidence/WO-2491/before/design-tree/tree-overview.webp",
-        "after": "src/tests/evidence/WO-2491/after/design-tree/tree-overview.webp",
-        "viewport": [
-          1920,
-          1080
-        ],
-        "deviceScaleFactor": 1,
-        "theme": "route default (dark)",
-        "scale": "route default (100%)",
-        "approval": "reviewed: whole-frame QA, WO-2491",
-        "retained": "committed picture (below threshold)"
-      }
-    },
-    {
-      "topic": "properties-panel",
-      "slot": "panel-cascade",
-      "path": "public/help/properties-panel/",
-      "subject": "Properties panel of a computed operation, Regenerate button",
-      "surroundings": [
-        "properties-panel",
-        "viewport"
-      ],
-      "generator": "scripted",
-      "generatorCmd": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 panel-cascade",
-      "locked": false,
-      "reviewNotes": "WO-2129 2026-09-28: re-shot from the running app on Example Projects/Adaptive Clearing Shapes.camproject (first two operations computed).",
-      "captureRecord": {
-        "topic": "properties-panel",
-        "slot": "panel-cascade",
-        "file": "public/help/properties-panel/panel-cascade.webp",
-        "status": "captured",
-        "sourceCommit": "de72cf8ebe579f9bcaa3f5e1a956e43e00d4f628",
-        "route": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 panel-cascade",
-        "capturedAt": "2026-10-03T15:55:57.041Z",
-        "beforeDimensions": [
-          520,
-          950
-        ],
-        "afterDimensions": [
-          520,
-          950
-        ],
-        "sha256": "1b1a0722d7bd3c3bf43bad50e5cd08d69b21befd89ba51d9f420b0ce58077fdf",
-        "changedPixels": 19857,
-        "changedFraction": 0.040196356275303644,
-        "meanAbsoluteDifference": 4.376319838056681,
-        "changed": true,
-        "difference": "src/tests/evidence/WO-2491/difference/properties-panel--panel-cascade.png",
-        "before": "src/tests/evidence/WO-2491/before/properties-panel/panel-cascade.webp",
-        "after": "src/tests/evidence/WO-2491/after/properties-panel/panel-cascade.webp",
-        "viewport": [
-          1920,
-          1080
-        ],
-        "deviceScaleFactor": 1,
-        "theme": "route default (dark)",
-        "scale": "route default (100%)",
-        "approval": "reviewed: whole-frame QA, WO-2491",
-        "retained": "new capture"
-      }
-    },
-    {
-      "topic": "error-details",
-      "slot": "console",
-      "path": "public/help/error-details/",
-      "subject": "expanded console with filter buttons, Troubleshoot, Clear, event rows",
-      "surroundings": [
-        "console",
-        "status-bar"
-      ],
-      "generator": "scripted",
-      "generatorCmd": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 console",
-      "locked": false,
-      "reviewNotes": "WO-2129 2026-09-28: re-shot from the running app on Example Projects/Adaptive Clearing Shapes.camproject (first two operations computed).",
-      "captureRecord": {
-        "topic": "error-details",
-        "slot": "console",
-        "file": "public/help/error-details/console.webp",
-        "status": "captured",
-        "sourceCommit": "de72cf8ebe579f9bcaa3f5e1a956e43e00d4f628",
-        "route": "node tools/capture/help/route.mjs WO-2129 shoot-help.mjs 62492 console",
-        "capturedAt": "2026-10-03T15:56:07.376Z",
-        "beforeDimensions": [
-          1600,
-          277
-        ],
-        "afterDimensions": [
-          1920,
-          277
-        ],
-        "sha256": "9067c90f22c20870786ee595b0ee32b1737ed42055ca6ce7d256acbf5f96b071",
-        "changedPixels": 106119,
-        "changedFraction": 0.1995318140794224,
-        "meanAbsoluteDifference": 9.30750225631769,
-        "changed": true,
-        "difference": "src/tests/evidence/WO-2491/difference/error-details--console.png",
-        "before": "src/tests/evidence/WO-2491/before/error-details/console.webp",
-        "after": "src/tests/evidence/WO-2491/after/error-details/console.webp",
         "viewport": [
           1920,
           1080
@@ -863,7 +502,8 @@
         "modal:new-operation"
       ],
       "generator": "scripted",
-      "generatorCmd": "node src/tests/evidence/WO-3103/capture.mjs",
+      "generatorCmd": "node tools/capture/help/reference-images.mjs heights-tab",
+      "generatorNote": "P4-69: current New UI candidate route; original pixels, surroundings and captureRecord are unchanged. Historical generator: node src/tests/evidence/WO-3103/capture.mjs. See tools/capture/help/reference-images.md for source history and current surface owners.",
       "locked": false,
       "reviewNotes": "Worker inspected current capture. Owner approved the pictures 2026-10-23 (WO-3103 card).",
       "captureRecord": {
@@ -900,7 +540,8 @@
         "properties-panel"
       ],
       "generator": "scripted",
-      "generatorCmd": "node src/tests/evidence/WO-3103/capture.mjs props",
+      "generatorCmd": "node tools/capture/help/reference-images.mjs resolved-heights",
+      "generatorNote": "P4-69: current New UI candidate route; original pixels, surroundings and captureRecord are unchanged. Historical generator: node src/tests/evidence/WO-3103/capture.mjs props. See tools/capture/help/reference-images.md for source history and current surface owners.",
       "locked": false,
       "reviewNotes": "Worker inspected current capture. Owner approved the pictures 2026-10-23 (WO-3103 card).",
       "captureRecord": {
@@ -5085,7 +4726,8 @@
         "display-mode-flyout"
       ],
       "generator": "scripted",
-      "generatorCmd": "node src/tests/evidence/WO-3103/capture.mjs",
+      "generatorCmd": "node tools/capture/help/reference-images.mjs planes-viewport",
+      "generatorNote": "P4-69: current New UI candidate route; original pixels, surroundings and captureRecord are unchanged. Historical generator: node src/tests/evidence/WO-3103/capture.mjs. See tools/capture/help/reference-images.md for source history and current surface owners.",
       "locked": false,
       "reviewNotes": "Worker inspected current capture. Owner approved the pictures 2026-10-23 (WO-3103 card).",
       "captureRecord": {
@@ -6453,7 +6095,8 @@
         "mdi"
       ],
       "generator": "scripted",
-      "generatorCmd": "node src/tests/evidence/WO-2755/capture-outside-corner.mjs --port=5255 --run=<fresh-run-name> --runtime-slot",
+      "generatorCmd": "node tools/capture/help/reference-images.mjs probing-outside-corner",
+      "generatorNote": "P4-69: current New UI candidate route; original pixels, surroundings and captureRecord are unchanged. Historical generator: node src/tests/evidence/WO-2755/capture-outside-corner.mjs --port=5255 --run=<fresh-run-name> --runtime-slot. See tools/capture/help/reference-images.md for source history and current surface owners.",
       "locked": false,
       "reviewNotes": "WO-2755: complete 1920x1080 pixels inspected; Outside corner setup, BEFORE START preview, Picture key, shared expanded Console/MDI and all action buttons readable. No probing cycle/hardware. Lossless PNG-to-WebP conversion has exact decoded RGBA equality.",
       "captureRecord": {
@@ -7466,6 +7109,725 @@
         "captureTimeEvidence": "src/tests/evidence/WO-2616/capture-run-6e7694fc4.json (run window only, not exact screenshot time)",
         "adoptionRecord": "src/tests/evidence/WO-2755/IMAGE-ADOPTION.json",
         "captureKind": "accepted-evidence-reuse"
+      }
+    },
+    {
+      "topic": "ui-tour",
+      "slot": "workspace",
+      "extension": "png",
+      "path": "public/help/ui-tour/",
+      "subject": "The New UI application shell",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "scripted",
+      "generatorCmd": "node tools/capture/help/reference-images.mjs workspace",
+      "generatorNote": "P4-69: current New UI candidate route; original pixels, surroundings and captureRecord are unchanged. Historical generator: node src/tests/evidence/WO-3463/capture.mjs. See tools/capture/help/reference-images.md for source history and current surface owners.",
+      "captureRecord": {
+        "status": "captured",
+        "order": "WO-3463",
+        "captureKind": "existing-published-evidence",
+        "file": "public/help/ui-tour/workspace.png",
+        "candidate": "src/tests/evidence/WO-3463/app-1920.png",
+        "provenance": "src/tests/evidence/WO-3463/capture.json",
+        "sha256": "73dd4e2d07188edb8068dc9e5868baced6776ce711f8c1233bc45d340711d1d9",
+        "sourceCommit": "020f0969e33951680f359fc5d5dcb5bb8f62e25e",
+        "sourceHash": "a593d7c6a80e1b7e20aa038d4d6e51e3a06e193af7f3e5b1c31852020e39a967",
+        "viewport": [
+          1920,
+          1080
+        ],
+        "sourceProvenance": {
+          "commit": "020f0969e33951680f359fc5d5dcb5bb8f62e25e",
+          "workingTreeDirty": false,
+          "workingTreeScope": [
+            "src/App.tsx",
+            "src/components",
+            "src/store/persistedKeys.ts",
+            "src/ui2"
+          ],
+          "sourceExcludes": [
+            "src/tests"
+          ],
+          "sourceHash": "a593d7c6a80e1b7e20aa038d4d6e51e3a06e193af7f3e5b1c31852020e39a967",
+          "sourceHashAlgorithm": "sha256-path-and-content-v1",
+          "sourceFileCount": 950
+        }
+      }
+    },
+    {
+      "topic": "creating-operations",
+      "slot": "recipes-home",
+      "path": "public/help/creating-operations/",
+      "subject": "Machining recipes window from Home",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "creating-operations",
+        "slot": "recipes-home",
+        "file": "public/help/creating-operations/recipes-home.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "37c66df2ad92083113148c48941cfee01a649566397456a520829120f53b10b7",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "creating-operations",
+      "slot": "recipe-apply",
+      "path": "public/help/creating-operations/",
+      "subject": "A recipe applied to a setup",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "creating-operations",
+        "slot": "recipe-apply",
+        "file": "public/help/creating-operations/recipe-apply.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "d0b049a885bb82af4fcbe21c949ba3aa2799a38b44b8a02481e10fc73005f25b",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "creating-operations",
+      "slot": "copy-to-setup",
+      "path": "public/help/creating-operations/",
+      "subject": "Operation menu: Copy to setup / Move to setup",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "creating-operations",
+        "slot": "copy-to-setup",
+        "file": "public/help/creating-operations/copy-to-setup.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "c87c3bf090fd3c5018d1296852280ef1bca5f60f2838d0e531a953be03ef34ba",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "machine-choice",
+      "slot": "add-a-machine",
+      "path": "public/help/machine-choice/",
+      "subject": "Add a machine list from Home",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "machine-choice",
+        "slot": "add-a-machine",
+        "file": "public/help/machine-choice/add-a-machine.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "11094cb7579f8bbd52c59c56ffe6587866d28cfc97fdea7bd1e09c02440b50f6",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "appearance-visibility",
+      "slot": "wood-grain",
+      "path": "public/help/appearance-visibility/",
+      "subject": "Wood grain finish with Grain choice",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "appearance-visibility",
+        "slot": "wood-grain",
+        "file": "public/help/appearance-visibility/wood-grain.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "605e7b75e8c1eb800d1ece287a9066bfe6ad6f10e719b74ceb854dd32a7a2a16",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "appearance-visibility",
+      "slot": "carbon-weave",
+      "path": "public/help/appearance-visibility/",
+      "subject": "Carbon weave finish",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "appearance-visibility",
+        "slot": "carbon-weave",
+        "file": "public/help/appearance-visibility/carbon-weave.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "37f3c6307f51e3f83654ae1f8824ff75ef0fe20ad0b3406e811f0a260f6a11b9",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "appearance-visibility",
+      "slot": "carbon-molded",
+      "path": "public/help/appearance-visibility/",
+      "subject": "Molded gloss finish",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "appearance-visibility",
+        "slot": "carbon-molded",
+        "file": "public/help/appearance-visibility/carbon-molded.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "186b0e36b9f790347610308aa0b9fc3e5bc257887352f31d3211f31cc31b60a8",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "sketch-definition-states",
+      "slot": "free-curves",
+      "path": "public/help/sketch-definition-states/",
+      "subject": "Free curves list from the definition chip",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "sketch-definition-states",
+        "slot": "free-curves",
+        "file": "public/help/sketch-definition-states/free-curves.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "60c87bcaaf3b719f619790bbf2016714ba046b12cc079482cee4a7805f7dafd9",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "sim-accuracy",
+      "slot": "skipped-cutter",
+      "path": "public/help/sim-accuracy/",
+      "subject": "Deviation skipped-cutter warning hovered",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "sim-accuracy",
+        "slot": "skipped-cutter",
+        "file": "public/help/sim-accuracy/skipped-cutter.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "4fea196f66948f112c8ff2195a8a17f321e117210d228cd461a89afcb9644bcc",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "tools-import-export",
+      "slot": "csv-skipped",
+      "path": "public/help/tools-import-export/",
+      "subject": "Tool CSV Match columns with skipped-row warning",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "tools-import-export",
+        "slot": "csv-skipped",
+        "file": "public/help/tools-import-export/csv-skipped.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "1e1561ced065e7ad7f8887250c0bc059b194e1e4bdb21eb017db767c057c950c",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "revolve-sweep-loft",
+      "slot": "loft-empty",
+      "path": "public/help/revolve-sweep-loft/",
+      "subject": "Loft card opened with no sections",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "revolve-sweep-loft",
+        "slot": "loft-empty",
+        "file": "public/help/revolve-sweep-loft/loft-empty.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "74b6a5ad693fe988c1176c122d825494170cf09a3732c6c7d13a05a49d1a3998",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "chamfer-op",
+      "slot": "pick-on-part",
+      "path": "public/help/chamfer-op/",
+      "subject": "Chamfer card with Pick on part on an imported part",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 74a290b309.",
+      "captureRecord": {
+        "topic": "chamfer-op",
+        "slot": "pick-on-part",
+        "file": "public/help/chamfer-op/pick-on-part.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "74a290b309194e1557133fd79132d7ebec0b5bcf",
+        "sha256": "c1e52dd980e189c7493304d08f73c479206ecea288ee7835d56d7163cf320c4d",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "stock-simulation",
+      "slot": "machined-stock",
+      "path": "public/help/stock-simulation/",
+      "subject": "Machined-look simulated stock",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 6442374ea5.",
+      "captureRecord": {
+        "topic": "stock-simulation",
+        "slot": "machined-stock",
+        "file": "public/help/stock-simulation/machined-stock.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "order": "BETA-DOCS-1127",
+        "sourceCommit": "6442374ea59f52b80202110f80b93527fd1bbbf7",
+        "sha256": "9429868cca514490e54323fa5247b0179306c14eb091f93e1ad121cb319d7187",
+        "viewport": [
+          1680,
+          979
+        ]
+      }
+    },
+    {
+      "topic": "appearance-visibility",
+      "slot": "material-menu",
+      "path": "public/help/appearance-visibility/",
+      "subject": "Grouped Material menu open",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Captured by hand from the real app (no forced states) at 1680x979, DPR 1, dark theme.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real New UI capture from main 6442374ea5.",
+      "captureRecord": {
+        "topic": "appearance-visibility",
+        "slot": "material-menu",
+        "file": "public/help/appearance-visibility/material-menu.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "order": "BETA-DOCS-1127",
+        "sourceCommit": "6442374ea59f52b80202110f80b93527fd1bbbf7",
+        "sha256": "346a736d611676e464cdb733778d03b502c47ae5c00c7cfed8a13dbcb52a855b",
+        "viewport": [
+          1680,
+          979
+        ]
+      }
+    },
+    {
+      "topic": "control-jog-zero",
+      "slot": "refused-move",
+      "path": "public/help/control-jog-zero/",
+      "subject": "A typed move that would leave the machine travel",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: picture from the landed PR's evidence.",
+      "captureRecord": {
+        "topic": "control-jog-zero",
+        "slot": "refused-move",
+        "file": "public/help/control-jog-zero/refused-move.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "ea3aff0d9548adb558a8d34c46333068ea52d89c",
+        "sha256": "4bf04ea3e5b65869048f73abfb6faf33e5404c2607bc411ea22f63b996238d54",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "revolve-sweep-loft",
+      "slot": "loft-preview",
+      "path": "public/help/revolve-sweep-loft/",
+      "subject": "The Loft live preview",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: picture from the landed PR's evidence.",
+      "captureRecord": {
+        "topic": "revolve-sweep-loft",
+        "slot": "loft-preview",
+        "file": "public/help/revolve-sweep-loft/loft-preview.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "ea3aff0d9548adb558a8d34c46333068ea52d89c",
+        "sha256": "2564fc29755c7c4551477d0c724c56059dfc1341874c0cd07a56bd97b840eede",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "model-workspace-tour",
+      "slot": "pick-hidden-edges",
+      "path": "public/help/model-workspace-tour/",
+      "subject": "Pick hidden edges",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: picture from the landed PR's evidence.",
+      "captureRecord": {
+        "topic": "model-workspace-tour",
+        "slot": "pick-hidden-edges",
+        "file": "public/help/model-workspace-tour/pick-hidden-edges.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "3130ff40f63910ed69e6562b41a75605a25b9047",
+        "sha256": "b3427169893ee0a3e434b9d0faaf4a3b5831b8b17d6277b98ab9ae20bd6f38f5",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "technical-drawings",
+      "slot": "drawing-scale",
+      "path": "public/help/technical-drawings/",
+      "subject": "Typed drawing scale",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: picture from the landed PR's evidence.",
+      "captureRecord": {
+        "topic": "technical-drawings",
+        "slot": "drawing-scale",
+        "file": "public/help/technical-drawings/drawing-scale.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "3130ff40f63910ed69e6562b41a75605a25b9047",
+        "sha256": "92daebfd5c45969a7e39fd05e97487100833638e53c72c96ef18e2fa86ba9e52",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "contour",
+      "slot": "contour-side-auto",
+      "path": "public/help/contour/",
+      "subject": "Contour Side Auto",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: picture from the landed PR's evidence.",
+      "captureRecord": {
+        "topic": "contour",
+        "slot": "contour-side-auto",
+        "file": "public/help/contour/contour-side-auto.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "3130ff40f63910ed69e6562b41a75605a25b9047",
+        "sha256": "f42a647ad2f419789ee6e83d2b9301c38cebac9ee54a0d1dfe3d132033271ca8",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "chamfer-op",
+      "slot": "chamfer-after-pocket",
+      "path": "public/help/chamfer-op/",
+      "subject": "Chamfer after a Pocket",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: picture from the landed PR's evidence.",
+      "captureRecord": {
+        "topic": "chamfer-op",
+        "slot": "chamfer-after-pocket",
+        "file": "public/help/chamfer-op/chamfer-after-pocket.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "641da677ebd42816dd666adc33f97c5d90128589",
+        "sha256": "5ea2577b59500f596b857d21f3ff4f22a49289624f10f7e5e7324d4222c30a2f",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "chamfer-op",
+      "slot": "chamfer-side",
+      "path": "public/help/chamfer-op/",
+      "subject": "Chamfer card Side row set to Auto",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: real app screen from the beta build (Full Suite bolts mouth bevel).",
+      "captureRecord": {
+        "topic": "chamfer-op",
+        "slot": "chamfer-side",
+        "file": "public/help/chamfer-op/chamfer-side.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "999b7957af2abdd76597f2d95e8583321a48165d",
+        "sha256": "f382c4c2673ed72bddb2a62ebc7f58cdb86379e03d5459374ae94affd5e6103a",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "display-modes",
+      "slot": "wireframe-outline",
+      "path": "public/help/display-modes/",
+      "subject": "Wireframe outline of curved faces",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "real app screen from #2569 evidence (after-wireframe-perspective-turned-low).",
+      "captureRecord": {
+        "topic": "display-modes",
+        "slot": "wireframe-outline",
+        "file": "public/help/display-modes/wireframe-outline.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "61b19a81c2",
+        "sha256": "64be79fe33a03f2153df32cb784034505f6cc4689411c5b1602da340518f7721",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "tools-import-export",
+      "slot": "csv-import-result",
+      "path": "public/help/tools-import-export/",
+      "subject": "Tool CSV import result",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app screen at 1680x979, DPR 1, dark theme, taken by the feature's own PR (no forced states).",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: picture from the landed PR's evidence.",
+      "captureRecord": {
+        "topic": "tools-import-export",
+        "slot": "csv-import-result",
+        "file": "public/help/tools-import-export/csv-import-result.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "641da677ebd42816dd666adc33f97c5d90128589",
+        "sha256": "91fe89d9bafb90993fe981b3f67c86d576ad6038e1f2cd62b24b636cbc452283",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "technical-drawings",
+      "slot": "drawing-callouts",
+      "path": "public/help/technical-drawings/",
+      "subject": "Drawing sheet with hole callouts",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app capture at 1680x979, DPR 1, dark theme, from the browser build of main with the repo's capture harness.",
+      "locked": false,
+      "reviewNotes": "Beta docs sweep 11-27: captured from current main.",
+      "captureRecord": {
+        "topic": "technical-drawings",
+        "slot": "drawing-callouts",
+        "file": "public/help/technical-drawings/drawing-callouts.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "23d1d96b6d8a5075c0e286c0f5ead56ab3667ad9",
+        "sha256": "5c89f4883b6307f4869c1383ff776752b5bf87c1e46b68a5437b6b119ee104cb",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
+      }
+    },
+    {
+      "topic": "technical-drawings",
+      "slot": "balloon-stale",
+      "path": "public/help/technical-drawings/",
+      "subject": "Balloon attached to a hole, hole deleted",
+      "surroundings": [
+        "new-ui-shell"
+      ],
+      "generator": "manual",
+      "generatorCmd": "Real app capture at 1680x979, DPR 1, dark theme, from the browser build of main with the repo's capture harness.",
+      "locked": false,
+      "reviewNotes": "real app screen from #2560 evidence (2-deleted-after-pr).",
+      "captureRecord": {
+        "topic": "technical-drawings",
+        "slot": "balloon-stale",
+        "file": "public/help/technical-drawings/balloon-stale.webp",
+        "status": "captured",
+        "captureKind": "real-app",
+        "sourceCommit": "dcc0db929e",
+        "sha256": "60febca445b46419a28c120dbd9df567873acf1b52ba785ce0a060eb783dd7c4",
+        "viewport": [
+          1680,
+          979
+        ],
+        "order": "BETA-DOCS-1127"
       }
     }
   ],

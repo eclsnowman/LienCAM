@@ -35,12 +35,14 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { ProbeRoutineEditor } = await import('../../components/machine/ProbeRoutineEditor')
-const { HelpCenterModal } = await import('../../components/modals/HelpCenterModal')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { HelpCenterModal } = await import('../support/newUiSurfaces')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { HelpLink } = await import('../../components/ui/HelpLink')
 const { useProbeRoutineStore } = await import('../../store/probeRoutineStore')
 const { useCamStore } = await import('../../store')
 const { useHelpOpen, openHelpTopic, errorCodeAnchor } = await import('../../help/helpOpen')
+const { createCommandRegistry, createShortcutManager, installShortcutListener, dialogStack } = await import('../../commands')
+let removeKeys: (() => void) | undefined
 
 // --- the probe editor fixture (WO-411's) ------------------------------------
 const envelope = deriveMachineEnvelopeFromConvention(
@@ -77,7 +79,7 @@ function mountEditorWithHelp() {
 }
 
 const helpCenter = () => screen.queryByTestId('help-center')
-const topicTitle = () => screen.getByTestId('help-topic-content').querySelector('h2')?.textContent ?? ''
+const topicTitle = () => screen.getByTestId('help-topic-content').querySelector('h3')?.textContent ?? ''
 
 /** Duplicate the factory bore (a USER copy is editable) and type into step 2's expression. */
 function editStepTwo(value: string) {
@@ -97,6 +99,7 @@ function expectEditorUntouched(value: string) {
 }
 
 beforeEach(() => {
+  removeKeys = installShortcutListener(document, createShortcutManager({ registry: createCommandRegistry(), dialogs: dialogStack, context: () => ({ workspace: 'setup' }) }))
   mem.clear()
   act(() => {
     useProbeRoutineStore.setState({ routines: {}, quarantined: {}, hidden: [] })
@@ -105,6 +108,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  removeKeys?.()
   cleanup()
   act(() => { useCamStore.getState().closeModal() })
 })
@@ -133,15 +137,14 @@ describe('WO-413: the probe editor hotlinks and return-to-context', () => {
     expect(topicTitle()).toBe('Probe routines')
     const row = await screen.findByTestId(`help-anchor-${errorCodeAnchor('E_EXPR_UNBOUNDED')}`)
     expect(row.textContent).toMatch(/E_EXPR_UNBOUNDED/)
-    await waitFor(() => expect(row.classList.contains('help-anchor-target')).toBe(true))
+    await waitFor(() => expect(row.classList.contains('ui2-help-anchor')).toBe(true))
     // the top-of-editor problem list carries the same link
     expect(screen.getByTestId('probe-routine-error-help-0')).toBeTruthy()
   })
 
   it.each([
-    ['the X button', () => fireEvent.click(screen.getByTestId('help-center-close'))],
-    ['Escape', () => fireEvent.keyDown(window, { key: 'Escape' })],
-    ['the backdrop', () => fireEvent.mouseDown(screen.getByTestId('help-center-backdrop'))],
+    ['the X button', () => fireEvent.click(screen.getByRole('button', { name: 'Close help' }))],
+    ['Escape', () => fireEvent.keyDown(screen.getByTestId('help-center'), { key: 'Escape' })],
   ])('closing Help with %s returns to the editor with the typed value intact', async (_how, close) => {
     mountEditorWithHelp()
     const typed = 'input.diameter / 2 - probe.tipRadiusMm + 0.25'
@@ -207,7 +210,7 @@ describe('WO-413: Help opened from inside a modal keeps that modal and its edits
         <HelpCenterModal />
       </>,
     )
-    act(() => { useCamStore.getState().openModal('post-process') })
+    openPostCard()
     expect(toggleInput().checked).toBe(true)
     act(() => { fireEvent.click(toggleInput()) })
     expect(toggleInput().checked).toBe(false)
@@ -219,11 +222,10 @@ describe('WO-413: Help opened from inside a modal keeps that modal and its edits
     expect(useCamStore.getState().activeModal).toBe('post-process')
     expect(useHelpOpen.getState().overlay).toBe(true)
     expect(screen.getByTestId('post-include-context-row')).toBeTruthy()
-    expect(screen.getByTestId('help-center-backdrop').getAttribute('data-help-overlay')).toBe('true')
     expect(topicTitle()).toBe('Include LienCAM context')
 
     // Escape closes ONLY Help (the Post Process modal has its own Escape-to-close)
-    act(() => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    act(() => { fireEvent.keyDown(screen.getByTestId('help-center'), { key: 'Escape' }) })
     expect(helpCenter()).toBeNull()
     expect(useCamStore.getState().activeModal).toBe('post-process')
     expect(screen.getByTestId('post-include-context-row')).toBeTruthy()
@@ -232,7 +234,7 @@ describe('WO-413: Help opened from inside a modal keeps that modal and its edits
     // and the X path, for the same modal
     fireEvent.click(screen.getByTestId('post-include-context-help'))
     await waitFor(() => expect(helpCenter()).toBeTruthy())
-    fireEvent.click(screen.getByTestId('help-center-close'))
+    fireEvent.click(screen.getByRole('button', { name: 'Close help' }))
     expect(helpCenter()).toBeNull()
     expect(useCamStore.getState().activeModal).toBe('post-process')
     expect(toggleInput().checked).toBe(false)
@@ -255,12 +257,12 @@ describe('WO-413: the generalized hotlink', () => {
     expect(topicTitle()).toBe('The Probing tab')
     // the topic was not a context suggestion here, so the nav shows the full
     // index with Machine expanded and the topic row active
-    expect(screen.getByTestId('help-topic-probing-tab').className).toMatch(/help-topic-button-active/)
+    expect(screen.getByTestId('help-topic-probing-tab').getAttribute('aria-current')).toBe('page')
 
     fireEvent.click(screen.getByTestId('help-link-program-context-chip'))
     await waitFor(() => expect(topicTitle()).toBe('Setup information on a loaded program'))
     const row = await screen.findByTestId('help-anchor-chip')
-    await waitFor(() => expect(row.classList.contains('help-anchor-target')).toBe(true))
+    await waitFor(() => expect(row.classList.contains('ui2-help-anchor')).toBe(true))
   })
 
   it('openHelpTopic with no modal open is the ordinary Help modal; with one open it is an overlay', () => {
@@ -276,3 +278,5 @@ describe('WO-413: the generalized hotlink', () => {
     expect(useHelpOpen.getState().requested).toMatchObject({ topicId: 'probe-routines', anchor: 'inputs' })
   })
 })
+
+const { openPostCard } = await import('../support/newUiPost')

@@ -20,6 +20,16 @@ vi.mock('../../geom', async (original) => typedMock<typeof import('../../geom')>
   createGeomService: () => transport.create(),
 }))
 
+// Part-open step 2 (caf3f06f31): once a part is open the page boots a spare kernel for the NEXT
+// part through the same transport. These tests count the page's own boot, so the spare is
+// recorded here instead of booted (spareKernel.partOpen covers the spare itself); each test
+// checks the page still asks for it once its boot is done.
+const spare = vi.hoisted(() => ({ prepare: vi.fn() }))
+vi.mock('../../components/model3d/runtime/spareKernel', async (original) => typedMock<typeof import('../../components/model3d/runtime/spareKernel')>({
+  ...await original<typeof import('../../components/model3d/runtime/spareKernel')>(),
+  prepareSpareKernel: spare.prepare,
+}))
+
 const policy = { timeoutMs: 2_000, maxAttempts: 1 } as const
 const solve = async (): Promise<Sketch3dSolveService> => ({ dispose: () => undefined }) as Sketch3dSolveService
 const failureLines = () => vi.mocked(console.error).mock.calls.filter(([message]) =>
@@ -52,6 +62,7 @@ function page(createClient?: () => GeomClient, modelItemId = 'wo2616-replay', ti
 
 beforeEach(() => {
   transport.create.mockReset()
+  spare.prepare.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   window.LienSplash = { ready: () => undefined, setProgress: () => undefined }
 })
@@ -74,6 +85,8 @@ describe('WO-2616 deliberate same-instance boot replay close', () => {
     expect(first.client.init).toHaveBeenCalledTimes(1)
     expect(first.client.terminate).toHaveBeenCalledTimes(1)
     expect(second.terminate).not.toHaveBeenCalled()
+    // the replayed boot that owns the page asks for the next part's spare kernel once
+    await waitFor(() => expect(spare.prepare).toHaveBeenCalledTimes(1))
     expect(failureLines()).toEqual([])
     view.unmount()
     await act(async () => { await Promise.resolve() })

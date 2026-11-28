@@ -26,7 +26,7 @@ const {
   migrateProjectData,
 } = await import('../../store/migrations/projectMigrations')
 const { persistMigrate, useCamStore } = await import('../../store')
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 
 function legacyRightTool(): Tool {
   const tool = makeTool({ id: 'cut-hand-tool', toolNumber: 12 })
@@ -122,35 +122,25 @@ describe('tool cutting hand', () => {
     expect(useCamStore.getState().toolLibrary[0].cutHand).toBe('right')
   })
 
-  it('edits and exports cutting hand through the real tool library UI', () => {
+  it('edits, saves and exports cutting hand through the New UI tool library', () => {
     const tool = { ...legacyRightTool(), libraryId: 'lib-default' }
     act(() => useCamStore.setState({ toolLibrary: [tool] }))
 
-    const captured: Array<{ parts: unknown[]; type: string }> = []
-    class CapturedBlob {
-      constructor(parts: unknown[], options?: { type?: string }) {
-        captured.push({ parts, type: options?.type ?? '' })
-      }
-    }
-    vi.stubGlobal('Blob', CapturedBlob)
-    vi.stubGlobal('URL', {
-      createObjectURL: vi.fn(() => 'blob:tool'),
-      revokeObjectURL: vi.fn(),
-    })
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-
+    const saveFile = vi.fn(async (_filename: string, _contents: string | Uint8Array) => 'tool.tool.json')
+    vi.stubGlobal('liencamHost', { saveFile })
     render(<ToolLibraryModal />)
     act(() => useCamStore.getState().openModal('tool-library'))
-    fireEvent.click(screen.getByRole('button', { name: 'Post' }))
+    fireEvent.click(screen.getByTestId('tl-section-post').querySelector('button')!)
 
-    const hand = screen.getByTestId('tool-cut-hand') as HTMLSelectElement
-    expect(hand.value).toBe('right')
-    fireEvent.change(hand, { target: { value: 'left' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    const hand = screen.getByTestId('tl-f-cutHand')
+    expect(hand.textContent).toContain('Right')
+    fireEvent.change(hand.querySelector('select')!, { target: { value: 'left' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save tool' }))
     expect(useCamStore.getState().toolLibrary[0].cutHand).toBe('left')
+    fireEvent.click(screen.getByRole('button', { name: 'Tool actions' }))
+    fireEvent.click(screen.getByTestId('tl-menu-export-tool'))
+    expect(saveFile).toHaveBeenCalledOnce()
+    expect(JSON.parse(String(saveFile.mock.calls[0][1])).cutHand).toBe('left')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
-    expect(captured[0].type).toBe('application/json')
-    expect(JSON.parse(String(captured[0].parts[0])).cutHand).toBe('left')
   })
 })

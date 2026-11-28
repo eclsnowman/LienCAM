@@ -142,7 +142,7 @@ describe('WO-2414 production operation toolpath export', () => {
     if (process.env.WRITE_EVIDENCE === '1') {
       const { mkdirSync, writeFileSync } = await import('node:fs')
       const state = useCamStore.getState()
-      const directory = 'src/tests/evidence/WO-2414'
+      const directory = '.test-scratch/src/tests/evidence/WO-2414'
       mkdirSync(directory, { recursive: true })
       writeFileSync(`${directory}/pocket-scene.json`, JSON.stringify({ project: state.project, toolLibrary: state.toolLibrary }))
     }

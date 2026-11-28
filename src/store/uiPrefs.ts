@@ -1,5 +1,6 @@
 import { operatorText } from '../i18n/locales/en/console-and-operator-messages'
 import { create } from 'zustand'
+import { autoScaleFor } from '../theme/tokens'
 import { subscribeWithSelector } from 'zustand/middleware'
 import type { SerializedCamera } from '../lib/viewport/cameraPersist'
 import type { AppSettings } from '../types'
@@ -26,21 +27,112 @@ import {
   PERSISTED_USER_DATA_REGISTRY,
   persistRegistered,
 } from './persistedKeys'
-import { isAvailableLanguage, SOURCE_LANGUAGE } from '../i18n/catalogs'
+import { detectSystemLanguage, isAvailableLanguage, SOURCE_LANGUAGE } from '../i18n/catalogs'
 import {
   editCamShortcut,
   restoreAllCamShortcuts,
   type CamShortcutBinding,
   type CamShortcutEdit,
   type CamShortcutId,
-  type CamShortcutOverrides,
+  type CommandShortcutOverrides,
 } from '../lib/shortcuts/camShortcutRegistry'
-import type { GamepadJogPrefs } from '../lib/machine/gamepadJogInput'
+import type { GamepadJogPrefs, GamepadRawInput } from '../lib/machine/gamepadJogInput'
 import {
   BRIDGE_DEFAULT_PORT,
   installVfdPortMemory,
   noteBridgeMachineId,
 } from '../lib/machine/bridgeTransport'
+
+// WO-3412: optional mappings preserve older saved setups without migration.
+export const GAMEPAD_ADJUSTMENTS = ['speedUp', 'speedDown', 'stepUp', 'stepDown'] as const
+export type GamepadAdjustment = typeof GAMEPAD_ADJUSTMENTS[number]
+export type GamepadAdjustmentMappings = Partial<Record<GamepadAdjustment, GamepadRawInput | null>>
+export interface GamepadControlPrefs extends GamepadJogPrefs {
+  adjustments?: GamepadAdjustmentMappings
+  /** P2-13: buttons that run a machine action or a macro, picked from a list. */
+  buttonActions?: GamepadButtonActions
+}
+
+// P2-13 (the owner 11-21: "could we add the ability to run a macro or some of the other buttons... It
+// could be home all or a macro or safe Z etc... they could choose from a drop-down list"): four
+// button slots, each a taught input and the action it runs. Nothing runs unless the Deadman is held.
+export const GAMEPAD_BUTTON_ACTION_SLOTS = ['action1', 'action2', 'action3', 'action4'] as const
+export type GamepadButtonActionSlot = typeof GAMEPAD_BUTTON_ACTION_SLOTS[number]
+export const GAMEPAD_BUILTIN_BUTTON_ACTIONS = [
+  'homeAll', 'homeX', 'homeY', 'homeZ', 'safeZ', 'unlock', 'gotoXY0',
+  'spindleCw', 'spindleCcw', 'spindleOff', 'coolantMist', 'coolantFlood', 'coolantOff',
+] as const
+export type GamepadBuiltinButtonAction = typeof GAMEPAD_BUILTIN_BUTTON_ACTIONS[number]
+/** A built-in action, or `macro:<id>` - one of the machine's own macros or park buttons. */
+export type GamepadButtonActionId = GamepadBuiltinButtonAction | `macro:${string}`
+export interface GamepadButtonAction { input: GamepadRawInput | null; action: GamepadButtonActionId | null }
+export type GamepadButtonActions = Partial<Record<GamepadButtonActionSlot, GamepadButtonAction>>
+
+/** A setup saved before P2-13 starts with View and Menu in the first two slots and no action. */
+export const DEFAULT_GAMEPAD_BUTTON_ACTIONS: GamepadButtonActions = {
+  action1: { input: { kind: 'button', index: 8 }, action: null },
+  action2: { input: { kind: 'button', index: 9 }, action: null },
+}
+
+function validRawInput(input: unknown): input is GamepadRawInput {
+  if (input === null || typeof input !== 'object') return false
+  const i = input as { kind?: unknown; index?: unknown; sign?: unknown }
+  if (!Number.isInteger(i.index) || (i.index as number) < 0) return false
+  return i.kind === 'button' || (i.kind === 'axis' && (i.sign === 1 || i.sign === -1))
+}
+
+export function validButtonActionId(action: unknown): action is GamepadButtonActionId {
+  if (typeof action !== 'string') return false
+  return (GAMEPAD_BUILTIN_BUTTON_ACTIONS as readonly string[]).includes(action)
+    || (action.startsWith('macro:') && action.length > 'macro:'.length)
+}
+
+/** Unknown or malformed button-action data never becomes an action: a bad slot is left empty. */
+export function readGamepadButtonActions(stored: GamepadControlPrefs | null): GamepadButtonActions {
+  const raw = stored?.buttonActions
+  if (raw === undefined) return { ...DEFAULT_GAMEPAD_BUTTON_ACTIONS }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const result: GamepadButtonActions = {}
+  for (const slot of GAMEPAD_BUTTON_ACTION_SLOTS) {
+    const entry = raw[slot] as { input?: unknown; action?: unknown } | undefined
+    if (entry === null || entry === undefined || typeof entry !== 'object') continue
+    const input = validRawInput(entry.input) ? entry.input : null
+    const action = validButtonActionId(entry.action) ? entry.action : null
+    if (input !== null || action !== null) result[slot] = { input, action }
+  }
+  return result
+}
+
+/** The operator's Xbox layout (11-21, taught at the machine): Y jog speed up, A down,
+ *  B step size up, X down. Standard-layout indices: A 0, B 1, X 2, Y 3. */
+export const XBOX_ADJUSTMENT_DEFAULTS: GamepadAdjustmentMappings = {
+  speedUp: { kind: 'button', index: 3 },
+  speedDown: { kind: 'button', index: 0 },
+  stepUp: { kind: 'button', index: 1 },
+  stepDown: { kind: 'button', index: 2 },
+}
+
+
+/** Unknown or malformed adjustment data never becomes an input action. */
+export function readGamepadAdjustments(stored: GamepadControlPrefs | null): GamepadAdjustmentMappings {
+  const raw = stored?.adjustments
+  if (raw === undefined || raw === null || typeof raw !== 'object') return {}
+  const result: GamepadAdjustmentMappings = {}
+  for (const action of GAMEPAD_ADJUSTMENTS) {
+    const input = raw[action]
+    if (input === null || input === undefined) continue
+    if (!Number.isInteger(input.index) || input.index < 0) continue
+    if (input.kind === 'button' || (input.kind === 'axis' && (input.sign === 1 || input.sign === -1))) result[action] = input
+  }
+  return result
+}
+
+/** Shared with the Jog panel. Display choices convert to canonical mm at use. */
+export const JOG_STEP_CHOICES = {
+  mm: [0.01, 0.1, 1, 10, 50, 100],
+  inch: [0.001, 0.01, 0.1, 1, 2, 4],
+} as const
+export const JOG_FEED_INCREMENT = { mm: 100, inch: 5 } as const
 
 // ---------------------------------------------------------------------------
 // UI preferences slice (action-plan Phase 5, P8 + P9)
@@ -127,9 +219,8 @@ export function resolveUiScale(
   devicePixelRatio: number,
 ): number {
   if (preference !== 'auto') return preference
-  const cssWidth = Number.isFinite(viewportCssWidth) ? Math.max(0, viewportCssWidth) : 0
-  const dpr = Number.isFinite(devicePixelRatio) ? Math.max(0, devicePixelRatio) : 1
-  return cssWidth * dpr >= 3200 && dpr <= 1.1 ? 1.5 : 1
+  // WO-3385: the rule's numbers live with the other size tokens (spec 5.1)
+  return autoScaleFor(viewportCssWidth, devicePixelRatio)
 }
 
 // Design-tree SECTION expand/collapse (Stock / Geometry / Setups headers). These
@@ -490,6 +581,9 @@ interface UiPrefsState {
    *  expanded"), so it lives here (UI setup, never in the project/undo).
    *  Default false = collapsed chip (the decluttered at-rest state). */
   tpLegendExpanded: boolean
+  /** User view preference; never written to the project. Older users start enabled. */
+  editInView: boolean
+  setEditInView: (on: boolean) => void
   /** Last viewport camera pose (refresh-persistence). Restored on the Viewport
    *  MOUNT (a real page load/refresh) so the scene returns to the user's last
    *  framing; File>New/Open do not remount the viewport, so they keep their own
@@ -576,6 +670,9 @@ interface UiPrefsState {
   /** WO-2672: On by default per the owner, October 13; preserve explicit Off. */
   programListingColours: boolean
   setProgramListingColours: (enabled: boolean) => void
+  /** WO-3304: the viewport's view cube. On by default; Settings > Appearance > View turns it off. */
+  showViewCube: boolean
+  setShowViewCube: (enabled: boolean) => void
 
   /** WO-1154: Auto, or an explicit interface zoom chosen in Settings. */
   uiScale: UiScalePreference
@@ -602,6 +699,13 @@ interface UiPrefsState {
   mcpServerEnabled: boolean
   setMcpServerEnabled: (on: boolean) => void
 
+  /** WO-3350: add LienCAM's MCP entry to the AI apps installed on this computer
+   *  (Claude Desktop, Claude Code, Codex, Cursor, VS Code). Desktop app only;
+   *  default OFF - nothing outside LienCAM's folders is written until it is on.
+   *  Turning it off removes only LienCAM's untouched entries (installMcpClientsSwitch). */
+  mcpClientRegistration: boolean
+  setMcpClientRegistration: (on: boolean) => void
+
   /** WO-1904: set the DXF drawing-origin preference (a boolean has exactly two
    *  answers - a non-boolean write is a caller bug and writes nothing). */
   setDxfKeepOrigin: (keep: boolean) => void
@@ -614,15 +718,18 @@ interface UiPrefsState {
    *  nothing (same refusal shape as setUiTheme). */
   setLanguage: (language: string) => void
 
-  /** WO-3257: the operator's remaps of the three non-motion CAM shortcuts. A row with no
-   *  entry inherits its default, null is unassigned. What is stored may be hand-edited or
-   *  malformed; read it only through effectiveCamBindings(), which falls back to every
-   *  default without touching this value until the operator deliberately edits a row. */
-  camShortcutOverrides: CamShortcutOverrides | null
-  /** WO-3257: remap, clear (null) or restore ('default') one row. A chord another row already
+  /** WO-3376: the ONE map of the operator's keys, for every command (WO-3257's CAM rows are
+   *  command ids in it). A command with no entry keeps its default, null is unassigned. What is
+   *  stored may be hand-edited or malformed; read it only through readCommandShortcutOverrides()
+   *  (or effectiveCamBindings() for the CAM rows), which fall back to every default without
+   *  touching this value until the operator deliberately edits a key. */
+  commandShortcutOverrides: CommandShortcutOverrides | null
+  /** WO-3257: remap, clear (null) or restore ('default') one CAM row. A chord another row already
    *  uses writes nothing and names that row. */
   setCamShortcutBinding: (id: CamShortcutId, change: CamShortcutBinding | null | 'default') => CamShortcutEdit
-  /** WO-3257: every CAM shortcut row back to its default. */
+  /** WO-3376: store a map the command layer has already checked (editCommandShortcut). */
+  setCommandShortcutOverrides: (next: CommandShortcutOverrides) => void
+  /** Every key back to its default, the CAM rows and every other command. */
   restoreCamShortcutDefaults: () => void
 
   /** WO-3259: the gamepad step-jog mapping, one versioned object (schemaVersion,
@@ -630,9 +737,9 @@ interface UiPrefsState {
    *  a slot index, the session Enable, the arm, a handle or a sample. Kept as
    *  stored; read it only through readGamepadJogPrefs(), which reads an absent
    *  value as unmapped and an unknown version as inactive until edited or reset. */
-  gamepadJog: GamepadJogPrefs | null
+  gamepadJog: GamepadControlPrefs | null
   /** WO-3259: Settings' Apply (the whole object) or Reset (null). */
-  setGamepadJog: (prefs: GamepadJogPrefs | null) => void
+  setGamepadJog: (prefs: GamepadControlPrefs | null) => void
 
   /** Live-set a panel width (clamped to its bounds). */
   setPanelWidth: (side: 'left' | 'right', width: number) => void
@@ -707,6 +814,8 @@ interface UiPrefsState {
 
   /** WO UI-17: flip a workbench genesis row's glyph visibility (default visible). */
   toggleWorkbenchGenesisHidden: (id: string) => void
+  /** Hide a group if any member is visible; otherwise show all members. Same view state as a row eye. */
+  toggleWorkbenchGenesisGroupHidden: (ids: readonly string[]) => void
   /** WO UI-17: read a workbench genesis row's glyph-hidden state (default false). */
   isWorkbenchGenesisHidden: (id: string) => boolean
 
@@ -791,6 +900,14 @@ function migrateUiPrefs(persistedState: unknown, version: number): UiPrefsState 
   return state
 }
 
+/** A camera pose with every number kept to 1e-6 (position, target, up, zoom...). */
+function roundedPose<T>(value: T): T {
+  if (typeof value === 'number') return (Number.isFinite(value) ? Math.round(value * 1e6) / 1e6 : value) as T
+  if (Array.isArray(value)) return value.map(roundedPose) as T
+  if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, roundedPose(v)])) as T
+  return value
+}
+
 export const useUiPrefs = create<UiPrefsState>()(
   // subscribeWithSelector gives non-React consumers (a plain TS class, not a
   // React component) a `subscribe(selector, listener)` overload the plain
@@ -839,6 +956,8 @@ export const useUiPrefs = create<UiPrefsState>()(
       collapsedPartIds: [],
       expandedStockIds: [],
       tpLegendExpanded: false,
+      editInView: true,
+      setEditInView: (on) => set({ editInView: on }),
       savedCamera: null,
       lastNestSettings: null,
       workbenchHiddenGenesisIds: [],
@@ -858,6 +977,7 @@ export const useUiPrefs = create<UiPrefsState>()(
       uiScale: UI_SCALE_DEFAULT,
       uiColorMode: DEFAULT_UI_COLOR_MODE,
       programListingColours: true,
+      showViewCube: true,
       dxfKeepOrigin: false,
       projectOpenDirectly: false,
       setProjectOpenDirectly: (direct) => set({ projectOpenDirectly: direct === true }),
@@ -865,8 +985,10 @@ export const useUiPrefs = create<UiPrefsState>()(
       setDiagnosticHistoryRecording: (on) => set({ diagnosticHistoryRecording: on === true }),
       mcpServerEnabled: false,
       setMcpServerEnabled: (on) => set({ mcpServerEnabled: on === true }),
-      language: SOURCE_LANGUAGE,
-      camShortcutOverrides: null,
+      mcpClientRegistration: false,
+      setMcpClientRegistration: (on) => set({ mcpClientRegistration: on === true }),
+      language: detectSystemLanguage(),
+      commandShortcutOverrides: null,
       gamepadJog: null,
 
       setPanelWidth: (side, width) =>
@@ -951,7 +1073,16 @@ export const useUiPrefs = create<UiPrefsState>()(
       toggleTpLegendExpanded: () =>
         set((s) => ({ tpLegendExpanded: !s.tpLegendExpanded })),
 
-      setSavedCamera: (projectId, camera) => set({ savedCamera: { projectId, camera } }),
+      // the same pose is not saved again: a start restores the pose under a new project id
+      // (regenerated every load), and re-saving it would rewrite the data folder's
+      // preferences at every start with nothing new (G19)
+      // The pose is kept to 1e-6, so the float noise of a restore is the same view.
+      setSavedCamera: (projectId, camera) => set((s) => {
+        const kept = roundedPose(camera)
+        return s.savedCamera !== null && s.savedCamera !== undefined && JSON.stringify(roundedPose(s.savedCamera.camera)) === JSON.stringify(kept)
+          ? s
+          : { savedCamera: { projectId, camera: kept } }
+      }),
 
       // ── Design-tree expand/collapse persistence ──────────────────────────
       setTreeSectionExpanded: (section, expanded) =>
@@ -1025,6 +1156,13 @@ export const useUiPrefs = create<UiPrefsState>()(
             : [...s.workbenchHiddenGenesisIds, id],
         })),
 
+      toggleWorkbenchGenesisGroupHidden: (ids) =>
+        set((s) => ({
+          workbenchHiddenGenesisIds: ids.some(id => !s.workbenchHiddenGenesisIds.includes(id))
+            ? [...new Set([...s.workbenchHiddenGenesisIds, ...ids])]
+            : s.workbenchHiddenGenesisIds.filter(id => !ids.includes(id)),
+        })),
+
       setWorkbenchCameraProjection: (mode) => set({ workbenchCameraProjection: mode }),
 
       isWorkbenchGenesisHidden: (id) => get().workbenchHiddenGenesisIds.includes(id),
@@ -1086,6 +1224,8 @@ export const useUiPrefs = create<UiPrefsState>()(
         set(isUiColorMode(mode) ? { uiColorMode: mode } : {}),
       setProgramListingColours: (enabled) =>
         set(typeof enabled === 'boolean' ? { programListingColours: enabled } : {}),
+      setShowViewCube: (enabled) =>
+        set(typeof enabled === 'boolean' ? { showViewCube: enabled } : {}),
 
       // WO-1122: a boolean has exactly two answers, so there is nothing to
       // validate - anything else arriving here is a caller bug and writing
@@ -1133,11 +1273,12 @@ export const useUiPrefs = create<UiPrefsState>()(
         set(isAvailableLanguage(language) ? { language } : {}),
 
       setCamShortcutBinding: (id, change) => {
-        const edit = editCamShortcut(get().camShortcutOverrides, id, change)
-        if (edit.ok) set({ camShortcutOverrides: edit.overrides })
+        const edit = editCamShortcut(get().commandShortcutOverrides, id, change)
+        if (edit.ok) set({ commandShortcutOverrides: edit.overrides })
         return edit
       },
-      restoreCamShortcutDefaults: () => set({ camShortcutOverrides: restoreAllCamShortcuts() }),
+      setCommandShortcutOverrides: (next) => set({ commandShortcutOverrides: next }),
+      restoreCamShortcutDefaults: () => set({ commandShortcutOverrides: restoreAllCamShortcuts() }),
 
       setGamepadJog: (prefs) =>
         set({ gamepadJog: prefs !== null && typeof prefs === 'object' ? prefs : null }),
@@ -1207,6 +1348,7 @@ export const useUiPrefs = create<UiPrefsState>()(
           expandedStockIds: Array.isArray(p.expandedStockIds) ? p.expandedStockIds : [],
           // Legend chip (P10) defaults to COLLAPSED when absent in old prefs.
           tpLegendExpanded: typeof p.tpLegendExpanded === 'boolean' ? p.tpLegendExpanded : false,
+          editInView: typeof p.editInView === 'boolean' ? p.editInView : true,
           // Pass the saved camera through untouched (validated at restore time by
           // deserializeCamera); absent in old prefs -> null -> default framing.
           savedCamera: (p.savedCamera ?? null) as UiPrefsState['savedCamera'],
@@ -1252,6 +1394,7 @@ export const useUiPrefs = create<UiPrefsState>()(
           uiScale: isUiScalePreference(p.uiScale) ? p.uiScale : UI_SCALE_DEFAULT,
           uiColorMode: isUiColorMode(p.uiColorMode) ? p.uiColorMode : DEFAULT_UI_COLOR_MODE,
           programListingColours: typeof p.programListingColours === 'boolean' ? p.programListingColours : true,
+          showViewCube: typeof p.showViewCube === 'boolean' ? p.showViewCube : true,
           // WO-1904: absent/tampered falls back to the shipped default (false
           // = re-centre), so every pre-WO blob keeps today's DXF behaviour.
           dxfKeepOrigin:
@@ -1261,13 +1404,21 @@ export const useUiPrefs = create<UiPrefsState>()(
           diagnosticHistoryRecording: p.diagnosticHistoryRecording !== false,
           // WO-3010: only a stored true turns the MCP server on; absent or tampered stays off.
           mcpServerEnabled: p.mcpServerEnabled === true,
-          // WO-2319: absent, or a language whose catalog is gone, shows English.
-          language: isAvailableLanguage(p.language) ? p.language : SOURCE_LANGUAGE,
-          // WO-3257: kept as stored, even if malformed, so the operator's blob survives until a
-          // deliberate edit; effectiveCamBindings() reads it and falls back to the defaults.
-          camShortcutOverrides:
-            p.camShortcutOverrides !== null && typeof p.camShortcutOverrides === 'object'
-              ? p.camShortcutOverrides
+          // WO-3350: only a stored true writes into other programs' settings.
+          mcpClientRegistration: p.mcpClientRegistration === true,
+          // WO-2319 / P11-7 (Owner 2026-11-13): first launch follows the system
+          // language when a catalog exists; a saved choice is never overridden;
+          // a stored language whose catalog is gone falls back to English.
+          language: p.language === undefined
+            ? detectSystemLanguage()
+            : isAvailableLanguage(p.language)
+              ? p.language
+              : SOURCE_LANGUAGE,
+          // WO-3257 / WO-3376: kept as stored, even if malformed, so the operator's map survives
+          // until a deliberate edit; readCommandShortcutOverrides() reads it and falls back to the defaults.
+          commandShortcutOverrides:
+            p.commandShortcutOverrides !== null && typeof p.commandShortcutOverrides === 'object'
+              ? p.commandShortcutOverrides
               : null,
           // WO-3259: kept as stored (an unknown version survives for its edit or
           // reset); readGamepadJogPrefs() decides what is usable.
@@ -1405,6 +1556,52 @@ export function installMcpServerSwitch(): void {
 }
 
 installMcpServerSwitch()
+
+/** WO-3350: what main did for each AI app, as it reports it. */
+export interface McpClientResult {
+  id: string
+  name: string
+  status: 'added' | 'refreshed' | 'up to date' | 'removed' | 'skipped' | 'not installed' | 'not supported' | 'failed' | 'nothing to remove'
+  detail: string
+}
+
+export interface McpClientsState {
+  enabled: boolean
+  busy: boolean
+  automated: boolean
+  results: McpClientResult[]
+  error?: string
+}
+
+export interface McpClientsHost {
+  getState: () => Promise<McpClientsState | null>
+  setEnabled: (enabled: boolean) => Promise<McpClientsState | null>
+  onState: (callback: (state: McpClientsState) => void) => () => void
+}
+
+export function mcpClientsHost(): McpClientsHost | undefined {
+  const host = (globalThis as typeof globalThis & { liencamHost?: { mcpClients?: McpClientsHost } }).liencamHost?.mcpClients
+  return host !== undefined && typeof host.setEnabled === 'function' ? host : undefined
+}
+
+let mcpClientsSwitchInstalled = false
+
+/**
+ * WO-3350: hand the saved switch to Electron main at boot (so a moved app gets
+ * its entries refreshed) and on every change. Main writes nothing while it is
+ * off and nothing of LienCAM's is recorded. A plain browser has no
+ * `liencamHost.mcpClients` and nothing happens.
+ */
+export function installMcpClientsSwitch(): void {
+  const host = mcpClientsHost()
+  if (host === undefined || mcpClientsSwitchInstalled) return
+  mcpClientsSwitchInstalled = true
+  const apply = (on: boolean) => { void host.setEnabled(on).catch(() => undefined) }
+  apply(useUiPrefs.getState().mcpClientRegistration)
+  useUiPrefs.subscribe((state) => state.mcpClientRegistration, apply)
+}
+
+installMcpClientsSwitch()
 
 /** Resolve the active machine's bridge port at the connection boundary. Only
  * absence selects the old default; a configured invalid value is an error. */

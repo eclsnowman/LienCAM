@@ -1,5 +1,5 @@
 // WO-3031 (alpha.3 A3-13): reading the entries out of a program. An entry is where the tool
-// goes down into the cut after a rapid: a run of feed moves that descends (a plunge, a ramp
+// goes down into the cut after a rapid or a fed link: a run of feed moves that descends (a plunge, a ramp
 // or a helix), or a rapid that lands at the depth the next feed move cuts at (an open or
 // already-cleared start). Its class is read from the motion alone, so the same reading
 // serves today's programs and the kernel's.
@@ -59,9 +59,13 @@ export function entrySpans(moves: readonly Move[]): EntrySpan[] {
   for (let i = 1; i < moves.length; i++) {
     const prev = moves[i - 1]
     const move = moves[i]
-    if (prev.type !== 'rapid') continue
     if (move.type === 'rapid') continue
-    if (move.z < prev.z - EPS) {
+    // E1-E4: the shared linker may reach the next entry without a rapid.
+    // A contiguous plunge/ramp/helix run is still one entry, including its
+    // at-height first point and any vertical approach before the helix.
+    const startsDescent = DESCENT_ROLES.has(move.role ?? '') && !DESCENT_ROLES.has(prev.role ?? '')
+    if (prev.type !== 'rapid' && !startsDescent) continue
+    if (move.z < prev.z - EPS || (startsDescent && Math.abs(move.z - prev.z) <= EPS)) {
       // A descending feed run starts here: it runs while the moves go down, or carry a
       // descent role at the depth reached (the 3D helix's turn at depth).
       let end = i

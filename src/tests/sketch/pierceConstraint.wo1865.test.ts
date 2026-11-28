@@ -120,7 +120,7 @@ function sketchOf(): Sketch {
   const a: SketchLineEntity = { id: 'a', kind: 'line', construction: false, start: { x: 2, y: 1 }, end: { x: -20, y: -8 } }
   const b: SketchLineEntity = { id: 'b', kind: 'line', construction: false, start: { x: 2, y: 1 }, end: { x: 15, y: -12 } }
   const tie: SketchConstraint = { id: 'tie', kind: 'coincident', a: { entityId: 'b', site: 'start' }, b: { entityId: 'a', site: 'start' } }
-  return { id: 'wo1865', layerId: 'workbench', entities: [a, b], constraints: [tie], dimensions: [], solveStatus: null }
+  return { id: 'wo1865', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities: [a, b], constraints: [tie], dimensions: [], solveStatus: null }
 }
 
 function line(sketch: Sketch, id: string): SketchLineEntity {

@@ -196,6 +196,29 @@ const TOP_FACE_STRIP = {
 
 // ---------------------------------------------------------------------------
 describe('WO-101: the remainder below the last full stepdown is cut', () => {
+  it('a floor pin clears its pocket skin without sweeping the deeper exterior', { timeout: 180000 }, async () => {
+    // Two real floors one millimetre apart: the lower one adds only a skin
+    // level, while the surrounding stock continues down to the global floor.
+    const { ir, carved } = await roughGeometry({ part: { x: 20, y: 20, z: 5 },
+      pocket: { x: 10, y: 10, depth: 1 }, stockTopZ: 6, axialStockToLeave: 0 });
+    const floorCuts = ir.moves.filter((m, i) => i > 0 && m.t === 'feed'
+      && (m.role === 'cut' || m.role === 'finish')
+      && Math.abs(m.z - POCKET_FLOOR_Z) < 1e-6
+      && Math.abs(ir.moves[i - 1].z - m.z) < 1e-6);
+    expect(floorCuts.length).toBeGreaterThan(0);
+    // The pocket is [5,15]^2. Its local floor footprint plus cutter clearance
+    // cannot own the stock border outside the part, whose floor is still Z0.
+    for (const m of floorCuts) {
+      expect(m.x).toBeGreaterThan(3);
+      expect(m.x).toBeLessThan(17);
+      expect(m.y).toBeGreaterThan(3);
+      expect(m.y).toBeLessThan(17);
+    }
+    const floor = worstTopOver(carved, { x0: 7, x1: 13, y0: 7, y1: 13 });
+    expect(floor.count).toBeGreaterThan(0);
+    expect(floor.worst).toBeLessThanOrEqual(POCKET_FLOOR_Z + .01);
+  });
+
   it('reaches the pocket floor with axial stock-to-leave 0', { timeout: 180000 }, async () => {
     const { ir, carved } = await roughIt(0);
     const floor = worstTopOver(carved, POCKET_INTERIOR);
@@ -228,18 +251,17 @@ describe('WO-101: the remainder below the last full stepdown is cut', () => {
   });
 
   it('honours axial stock-to-leave: the pocket floor keeps exactly that skin', { timeout: 180000 }, async () => {
-    const S = 1.0;
-    const { ir, carved } = await roughIt(S);
-    const floor = worstTopOver(carved, POCKET_INTERIOR);
+    const S = 2;
+    const { carved } = await roughGeometry({ part: { x: 20, y: 20, z: 5 },
+      pocket: { x: 10, y: 10, depth: 1 }, stockTopZ: 8, axialStockToLeave: S });
+    const floor = worstTopOver(carved, { x0: 7, x1: 13, y0: 7, y1: 13 });
+    expect(floor.worst).toBeLessThanOrEqual(4 + S + CELL);
+    expect(floor.best).toBeGreaterThanOrEqual(4 + S - CELL);
+    // The local floor pass may overhang its wall, but must retain the higher
+    // face's axial skin too (raw face Z=5, retained face Z=7).
+    const top = worstTopOver(carved, { x0: 2, x1: 4, y0: 6, y1: 14 });
+    expect(top.best).toBeGreaterThanOrEqual(5 + S - CELL);
 
-    console.log(
-      `WO-101 axial S=${S}: floorZ ${ir.meta.params?.floorZ}; pocket interior deepest carved Z ` +
-        `${floor.worst.toFixed(3)} / ${floor.best.toFixed(3)}; target ${POCKET_FLOOR_Z + S}`,
-    );
-
-    // Cut down to floor+S, and NOT past it (no silently deepened pass).
-    expect(floor.worst).toBeLessThanOrEqual(POCKET_FLOOR_Z + S + CELL);
-    expect(floor.best).toBeGreaterThanOrEqual(POCKET_FLOOR_Z + S - CELL);
   });
 });
 

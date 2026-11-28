@@ -74,7 +74,7 @@ function plate(cornerAt = { x: 0, y: 0 }): Sketch {
     { id: 'edge-vertical', kind: 'vertical', line: EDGE },
   ]
   return {
-    id: 'wo1867-plate', layerId: 'layer',
+    id: 'wo1867-plate', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities, constraints, dimensions: [], solveStatus: null,
   }
 }
@@ -440,7 +440,7 @@ async function authorStack(store: Store): Promise<{ layerId: string; placed: Ske
   for (const e of sketch.entities) store.getState().addEntity({ ...e })
   const placed = placeStack(sketch, 'x')
   for (const d of placed) store.getState().addDimension({ ...d })
-  const layerId = store.getState().activeSketch!.layerId
+  const layerId = store.getState().activeSketch!.currentLayerId
   return { layerId, placed }
 }
 
@@ -470,7 +470,7 @@ describe('WO-1867: the stack survives save/reload and undoes one placement at a 
     const reloaded = await freshStore()
     await reloaded.getState().loadProjectFromFile(json)
     const owner = reloaded.getState().project.geometry
-      .find((g) => g.sketches?.some((s) => s.layerId === layerId))
+      .find((g) => g.sketches?.some((s) => s.currentLayerId === layerId))
     expect(owner, 'the saved project carries the sketch').toBeTruthy()
     expect(reloaded.getState().openSketchForLayer(layerId, owner!.id)).toBe(true)
 

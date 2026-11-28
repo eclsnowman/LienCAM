@@ -45,6 +45,8 @@ import { presetCameraPosition, type CreateSceneRuntime } from '../../components/
 import { stubCanvas2d } from './stubCanvas2d'
 import { sketcherMenuStore } from '../../lib/sketch/sketcher/overlays/menuStore'
 import { useUiPrefs } from '../../store/uiPrefs'
+import { useCamStore } from '../../store'
+import { act } from '@testing-library/react'
 import { GENESIS_NODE_IDS, BASE_PLANE_XY_NODE_ID } from '../../doc'
 import { BASE_PLANE_FRAMES } from '../../components/model3d/workbench/basePlanes'
 
@@ -381,6 +383,21 @@ describe('WO UI-17: workbench cohesion layout + session furniture (fake kernel, 
     }
     await finishSketch()
     expect(runtime.getSketchGrid()).toBeNull()
+  }, 60_000)
+
+  it('P2-24: the shared Grid state removes and recreates the sketch grid, and survives Finish', async () => {
+    const runtime = await boot()
+    if (!useCamStore.getState().viewer.showGrid) act(() => useCamStore.getState().toggleViewerFlag('showGrid'))
+    await openSketchOn(runtime, 'xy')
+    expect(runtime.getSketchGrid()).not.toBeNull()
+    act(() => useCamStore.getState().toggleViewerFlag('showGrid'))
+    await waitFor(() => expect(runtime.getSketchGrid()).toBeNull())
+    act(() => useCamStore.getState().toggleViewerFlag('showGrid'))
+    await waitFor(() => expect(runtime.getSketchGrid()).not.toBeNull())
+    act(() => useCamStore.getState().toggleViewerFlag('showGrid'))
+    await finishSketch()
+    expect(useCamStore.getState().viewer.showGrid).toBe(false)
+    act(() => useCamStore.getState().toggleViewerFlag('showGrid'))
   }, 60_000)
 
   it('AC4: planes default-visible, the tree eye toggle hides/shows (state + scene), and the choice persists in uiPrefs across a remount', async () => {

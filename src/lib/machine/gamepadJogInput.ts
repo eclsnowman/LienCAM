@@ -24,12 +24,44 @@
 //                 it stays held the arm stays: our own step moving is not lost
 //                 eligibility (operator ruling 2026-10-30, "unless I let go of the dead
 //                 man it doesn't disable the step").
-//   one axis      two mapped axes at once, or both directions of one, send
+//   one axis      two Step axes at once, or both directions of one, send
 //                 nothing and say once that simultaneous axes are not
 //                 implemented. A direction on an axis the machine does not
 //                 enable sends nothing and says so once.
 //
-// Step mode only. Continuous hold is WO-3260.
+// WO-3260: HOLD. A second mapping set, Continuous, lives beside Step with
+// no mode switch on the pad (the owner, 2026-11-01: "the d-pads and shoulder
+// buttons would be step and the analog sticks could be continuous"). One
+// shared deadman arms both. A fresh Continuous gesture starts ONE held jog
+// (heldJog.startHeldJog) whose axis, sign, feed and configuration revision are
+// fixed at its start and never restarted per read:
+//   release       the direction back to neutral, or the deadman up, stops it.
+//   reversal      another direction, another axis or two at once stops it;
+//                 the next hold needs neutral and a fresh gesture.
+//   revision      a mapping, speed or feed edit, a machine or WCS switch stops
+//                 it before it can affect another jog.
+//   eligibility   losing jog eligibility stops it - except our own hold
+//                 reading as 'jog' or 'run' (the UCCNC bridge reports a jog as
+//                 'run'), which is not lost eligibility.
+//   lease         every usable read renews a GAMEPAD_HOLD_LEASE_MS lease; a
+//                 read further apart than that stops the hold before anything
+//                 else, and the hook's own expiry check (every
+//                 GAMEPAD_HOLD_EXPIRY_CHECK_MS, independent of the reads)
+//                 stops it if the reads cease altogether.
+//
+// Owner ruling 11-20 (the approved 11-01 design: "a stick diagonal = two per-axis
+// JogOnSpeed jogs"): A CONTINUOUS DIAGONAL JOGS TWO AXES. Every mapped
+// direction is read raw; the strongest is the major axis, and another axis
+// joins it only when it is at least GAMEPAD_DIAGONAL_START of the major (10 deg
+// off the axis since 11-21; 25 deg before). Below that it is thumb wobble and the hold stays single-axis
+// on the major axis, so a held straight push never stutters or refuses. A
+// diagonal starts one held jog per axis, each at its share of the push (raw
+// component / length), and they are ONE hold: a release, the deadman up, any
+// stop, a refusal of either start, or one axis arriving at the end of its
+// travel stops them all together. A running hold keeps going inside a wider
+// band (GAMEPAD_DIAGONAL_KEEP / GAMEPAD_DIAGONAL_DROP) so the boundary does
+// not chatter. Step stays one axis at a time (a diagonal STEP is not built):
+// two Step directions at once still send nothing and say so once.
 
 import { create } from 'zustand'
 import { textFor } from '../../i18n'
@@ -38,6 +70,9 @@ export type GamepadJogAxis = 'X' | 'Y' | 'Z'
 export type GamepadJogDirection = 'X+' | 'X-' | 'Y+' | 'Y-' | 'Z+' | 'Z-'
 export const GAMEPAD_JOG_DIRECTIONS: readonly GamepadJogDirection[] = ['X+', 'X-', 'Y+', 'Y-', 'Z+', 'Z-']
 export const GAMEPAD_JOG_AXES: readonly GamepadJogAxis[] = ['X', 'Y', 'Z']
+
+export type GamepadJogSet = 'step' | 'continuous'
+export const GAMEPAD_JOG_SETS: readonly GamepadJogSet[] = ['step', 'continuous']
 
 export const GAMEPAD_JOG_SCHEMA_VERSION = 1
 export const GAMEPAD_DEAD_ZONE_DEFAULT = 0.2
@@ -58,6 +93,62 @@ export const GAMEPAD_CAPTURE_TRAVEL = 0.5
  *  without this the spring-back is an opposite step. Buttons do not bounce
  *  and need no settle (his fastest D-pad re-press was 88 ms). */
 export const GAMEPAD_STICK_SETTLE_MS = 100
+/** Operator 11-21: how long the pad's own released hold may still read as
+ *  moving ('run' on the board, the clamped toward-the-travel-end move) before
+ *  a refused jog counts as lost eligibility again. */
+export const GAMEPAD_OWN_WIND_DOWN_MS = 3000
+/** Operator 11-21: a Continuous push's direction is decided once the stick
+ *  is this far out (0..1 of full travel)... */
+export const GAMEPAD_DECIDE_PUSH = 0.9
+/** ...or this long (ms) after it left the dead zone, for a gentle push. */
+export const GAMEPAD_DECIDE_WAIT_MS = 120
+/** WO-3260: a held jog lives only this long (ms) past the last usable read. */
+export const GAMEPAD_HOLD_LEASE_MS = 100
+/** Operator 11-21: after the pad's own held jog is stopped to follow the
+ *  stick, the next one starts no sooner than this - the controller refuses a
+ *  jog while the last one is still stopping. */
+export const GAMEPAD_RESTART_GAP_MS = 150
+/** A held jog refused this many times in one push is not tried again until
+ *  the stick changes direction or rests. */
+export const GAMEPAD_START_TRIES = 3
+/** WO-3260: how often the hook checks the lease, independent of the reads. */
+export const GAMEPAD_HOLD_EXPIRY_CHECK_MS = 20
+/** Another axis joins a fresh Continuous push as a diagonal when its raw value
+ *  is at least this share of the major axis's. Operator 11-21 at the board:
+ *  "I could only go at a diagonal if I hit it perfectly ... if I'm 80% on X
+ *  and 20% on Y we should be mixing those" - only a push within 10 deg of an
+ *  axis is straight (was 25 deg, 11-20); 80/20 (14 deg) now mixes. */
+export const GAMEPAD_DIAGONAL_START = Math.tan((10 * Math.PI) / 180)
+/** A running single-axis hold ignores another axis below this share (tan 14
+ *  deg): wobble on a straight push never stops it. */
+export const GAMEPAD_DIAGONAL_KEEP = Math.tan((14 * Math.PI) / 180)
+/** A running diagonal keeps both axes while the smaller is at least this
+ *  share of the larger (tan 6 deg). */
+export const GAMEPAD_DIAGONAL_DROP = Math.tan((6 * Math.PI) / 180)
+
+// Operator 11-21, at the board: "full analog vector mixing" - every angle
+// mixes, each axis's speed follows the stick while it is held, and the total
+// is the Continuous feed. Built where the controller can change a running held
+// jog's speed and stop one axis alone (capabilities.heldJogMix, the UCCNC
+// bridge); elsewhere the hold keeps the fixed shares above.
+/** An axis takes part in a mixed push when its raw value is at least this
+ *  share of the push length (sin 3 deg): every angle but stick noise mixes. */
+export const GAMEPAD_MIX_JOIN = Math.sin((3 * Math.PI) / 180)
+/** A running axis leaves the mix below this share (sin 1.5 deg). */
+export const GAMEPAD_MIX_LEAVE = Math.sin((1.5 * Math.PI) / 180)
+/** A running axis's speed is sent again once it differs from what it was last
+ *  sent by this share of the Continuous feed... */
+export const GAMEPAD_MIX_FOLLOW_SHARE = 0.04
+/** ...and no more often than this (ms) per axis. */
+export const GAMEPAD_MIX_FOLLOW_GAP_MS = 80
+/** Owner 11-27 (vector jog, GRBL and the simulator): a held vector jog takes
+ *  the stick's new direction once it has turned this far (deg) from the one
+ *  last given... */
+export const GAMEPAD_VECTOR_FOLLOW_DEG = 2
+/** ...and a turn of more than this (deg) in one read - a flick to the other
+ *  side - is a new push: the hold stops and the new direction starts after
+ *  GAMEPAD_RESTART_GAP_MS, so the queue never runs on the old way. */
+export const GAMEPAD_VECTOR_TURN_STOP_DEG = 90
 
 /** One raw input on the pad: a button, or one half of an axis. */
 export type GamepadRawInput =
@@ -70,11 +161,18 @@ export interface GamepadJogPrefs {
   schemaVersion: typeof GAMEPAD_JOG_SCHEMA_VERSION
   /** Which pad these mappings were captured on (gamepadFingerprint). */
   deviceFingerprint: string | null
+  /** The Step set: one step per fresh gesture. */
   mappings: Record<GamepadJogDirection, GamepadRawInput | null>
+  /** WO-3260: the Continuous set: moves while held. Absent (nothing taught
+   *  yet, or a blob from before WO-3260) is nothing mapped. */
+  continuous?: Record<GamepadJogDirection, GamepadRawInput | null>
   deadman: { kind: 'button'; index: number } | null
   deadZone: number
   inverted: Record<GamepadJogAxis, boolean>
   speedScale: number
+  /** WO-3260: the Continuous set's share of the Jog panel feed, 0 < s <= 1.
+   *  Absent is GAMEPAD_SPEED_SCALE_DEFAULT. */
+  continuousSpeedScale?: number
 }
 
 /** A read of one pad, copied from the browser's Gamepad object. */
@@ -94,12 +192,62 @@ export function emptyGamepadJogPrefs(deviceFingerprint: string | null = null): G
   return {
     schemaVersion: GAMEPAD_JOG_SCHEMA_VERSION,
     deviceFingerprint,
-    mappings: { 'X+': null, 'X-': null, 'Y+': null, 'Y-': null, 'Z+': null, 'Z-': null },
+    mappings: noGamepadMappings(),
     deadman: null,
     deadZone: GAMEPAD_DEAD_ZONE_DEFAULT,
     inverted: { X: false, Y: false, Z: false },
     speedScale: GAMEPAD_SPEED_SCALE_DEFAULT,
   }
+}
+
+/** A mapping set with nothing mapped. */
+export function noGamepadMappings(): Record<GamepadJogDirection, GamepadRawInput | null> {
+  return { 'X+': null, 'X-': null, 'Y+': null, 'Y-': null, 'Z+': null, 'Z-': null }
+}
+
+/** WO-3260: the defaults for a pad in the browser's standard layout (an Xbox
+ *  pad): deadman RT; Step on the D-pad (X, Y) and the bumpers (RB Z+, LB Z-);
+ *  Continuous on the left stick (X, Y) and the right stick up/down (Z). The
+ *  standard layout reads a stick pushed up as negative. */
+export function standardGamepadJogPrefs(deviceFingerprint: string | null = null): GamepadJogPrefs {
+  return {
+    ...emptyGamepadJogPrefs(deviceFingerprint),
+    mappings: {
+      'X+': { kind: 'button', index: 15 },
+      'X-': { kind: 'button', index: 14 },
+      'Y+': { kind: 'button', index: 12 },
+      'Y-': { kind: 'button', index: 13 },
+      'Z+': { kind: 'button', index: 5 },
+      'Z-': { kind: 'button', index: 4 },
+    },
+    continuous: {
+      'X+': { kind: 'axis', index: 0, sign: 1 },
+      'X-': { kind: 'axis', index: 0, sign: -1 },
+      'Y+': { kind: 'axis', index: 1, sign: -1 },
+      'Y-': { kind: 'axis', index: 1, sign: 1 },
+      'Z+': { kind: 'axis', index: 3, sign: -1 },
+      'Z-': { kind: 'axis', index: 3, sign: 1 },
+    },
+    deadman: { kind: 'button', index: 7 },
+    continuousSpeedScale: GAMEPAD_SPEED_SCALE_DEFAULT,
+  }
+}
+
+const NO_MAPPINGS: Readonly<Record<GamepadJogDirection, GamepadRawInput | null>> = Object.freeze(noGamepadMappings())
+
+/** The mapping set a gesture reads from. */
+export function gamepadSetMappings(prefs: GamepadJogPrefs, set: GamepadJogSet): Readonly<Record<GamepadJogDirection, GamepadRawInput | null>> {
+  return set === 'step' ? prefs.mappings : prefs.continuous ?? NO_MAPPINGS
+}
+
+/** The Continuous set's share of the Jog panel feed. */
+export function gamepadContinuousSpeedScale(prefs: GamepadJogPrefs): number {
+  return prefs.continuousSpeedScale ?? GAMEPAD_SPEED_SCALE_DEFAULT
+}
+
+/** Every mapped direction input in both sets. */
+function mappedInputs(prefs: GamepadJogPrefs): (GamepadRawInput | null)[] {
+  return GAMEPAD_JOG_SETS.flatMap((set) => GAMEPAD_JOG_DIRECTIONS.map((d) => gamepadSetMappings(prefs, set)[d]))
 }
 
 // ── Numbers ──────────────────────────────────────────────────────────────
@@ -224,6 +372,20 @@ export function readGamepadJogPrefs(stored: unknown): GamepadJogPrefsRead {
     if (input === undefined) return { status: 'unreadable' }
     prefs.mappings[direction] = input
   }
+  const continuous = s.continuous ?? null
+  if (continuous !== null) {
+    if (typeof continuous !== 'object') return { status: 'unreadable' }
+    prefs.continuous = noGamepadMappings()
+    for (const direction of GAMEPAD_JOG_DIRECTIONS) {
+      const input = rawInput((continuous as Record<string, unknown>)[direction] ?? null)
+      if (input === undefined) return { status: 'unreadable' }
+      prefs.continuous[direction] = input
+    }
+  }
+  if (s.continuousSpeedScale !== undefined) {
+    if (!validSpeedScale(s.continuousSpeedScale)) return { status: 'unreadable' }
+    prefs.continuousSpeedScale = s.continuousSpeedScale
+  }
   const deadman = rawInput(s.deadman ?? null)
   if (deadman === undefined || (deadman !== null && deadman.kind !== 'button')) return { status: 'unreadable' }
   prefs.deadman = deadman
@@ -245,25 +407,41 @@ export function sameRawInput(a: GamepadRawInput | null, b: GamepadRawInput | nul
   return a.kind === 'button' || (b.kind === 'axis' && a.sign === b.sign)
 }
 
+/** A clash names its set only when the Continuous set is in it (WO-3260). */
 export type GamepadMappingClash =
-  | { kind: 'deadman-is-direction'; direction: GamepadJogDirection }
-  | { kind: 'shared'; first: GamepadJogDirection; second: GamepadJogDirection }
+  | { kind: 'deadman-is-direction'; direction: GamepadJogDirection; set?: 'continuous' }
+  | {
+    kind: 'shared'
+    first: GamepadJogDirection
+    second: GamepadJogDirection
+    firstSet?: 'continuous'
+    secondSet?: 'continuous'
+  }
 
 /** The first raw input two roles share, or null. A deadman that is also a
- *  direction would arm and move on one press; two directions on one input
- *  would make every press a conflict. */
+ *  direction would arm and move on one press; two directions on one input -
+ *  in one set or across Step and Continuous - would make every press a
+ *  conflict. */
 export function gamepadMappingClash(prefs: GamepadJogPrefs): GamepadMappingClash | null {
-  for (const direction of GAMEPAD_JOG_DIRECTIONS) {
-    const input = prefs.mappings[direction]
+  const roles = GAMEPAD_JOG_SETS.flatMap((set) =>
+    GAMEPAD_JOG_DIRECTIONS.map((direction) => ({ set, direction, input: gamepadSetMappings(prefs, set)[direction] })))
+  for (const { set, direction, input } of roles) {
     if (prefs.deadman !== null && input !== null && input.kind === 'button' && input.index === prefs.deadman.index) {
-      return { kind: 'deadman-is-direction', direction }
+      return set === 'step' ? { kind: 'deadman-is-direction', direction } : { kind: 'deadman-is-direction', direction, set }
     }
   }
-  for (let i = 0; i < GAMEPAD_JOG_DIRECTIONS.length; i++) {
-    for (let j = i + 1; j < GAMEPAD_JOG_DIRECTIONS.length; j++) {
-      const first = GAMEPAD_JOG_DIRECTIONS[i]
-      const second = GAMEPAD_JOG_DIRECTIONS[j]
-      if (sameRawInput(prefs.mappings[first], prefs.mappings[second])) return { kind: 'shared', first, second }
+  for (let i = 0; i < roles.length; i++) {
+    for (let j = i + 1; j < roles.length; j++) {
+      const first = roles[i]
+      const second = roles[j]
+      if (!sameRawInput(first.input, second.input)) continue
+      return {
+        kind: 'shared',
+        first: first.direction,
+        second: second.direction,
+        ...(first.set === 'continuous' ? { firstSet: 'continuous' as const } : {}),
+        ...(second.set === 'continuous' ? { secondSet: 'continuous' as const } : {}),
+      }
     }
   }
   return null
@@ -290,30 +468,125 @@ export function axisSignal(
   pad: GamepadSnapshot,
   prefs: GamepadJogPrefs,
   axis: GamepadJogAxis,
+  set: GamepadJogSet = 'step',
 ): { value: number; opposed: boolean } {
-  const plus = directionLevel(pad, prefs.mappings[`${axis}+`], prefs.deadZone)
-  const minus = directionLevel(pad, prefs.mappings[`${axis}-`], prefs.deadZone)
+  const mappings = gamepadSetMappings(prefs, set)
+  const plus = directionLevel(pad, mappings[`${axis}+`], prefs.deadZone)
+  const minus = directionLevel(pad, mappings[`${axis}-`], prefs.deadZone)
   const value = plus - minus
   return { value: prefs.inverted[axis] ? -value : value, opposed: plus > 0 && minus > 0 }
 }
 
+/** Owner ruling 11-20: one XYZ axis's signed RAW value in a set - no dead zone, so
+ *  the push's true angle can be read. Buttons are 1 or 0. */
+export function rawAxisSignal(
+  pad: GamepadSnapshot,
+  prefs: GamepadJogPrefs,
+  axis: GamepadJogAxis,
+  set: GamepadJogSet,
+): number {
+  const mappings = gamepadSetMappings(prefs, set)
+  const level = (input: GamepadRawInput | null): number => {
+    if (input === null) return 0
+    if (input.kind === 'button') return pad.buttons[input.index]?.pressed === true ? 1 : 0
+    const raw = pad.axes[input.index]
+    return raw === undefined || !Number.isFinite(raw) ? 0 : Math.max(0, Math.min(1, input.sign * raw))
+  }
+  const value = level(mappings[`${axis}+`]) - level(mappings[`${axis}-`])
+  return prefs.inverted[axis] ? -value : value
+}
+
+/** Owner 11-24 (P3-20): non-linear throw for low-end control. Square the raw
+ *  vector radius, preserving its angle and full feed at full throw. Keep the
+ *  existing centre dead zone; cap square-gate corners before applying the curve. */
+function continuousThrowScale(pad: GamepadSnapshot, prefs: GamepadJogPrefs): number {
+  const radius = Math.min(1, Math.hypot(...GAMEPAD_JOG_AXES.map((axis) => rawAxisSignal(pad, prefs, axis, 'continuous'))))
+  return radius * radius
+}
+
+/** One axis of a Continuous diagonal: its direction and its share of the
+ *  push (0..1; the shares' squares sum to 1). */
+export interface GamepadDiagonalMove { axis: GamepadJogAxis; sign: 1 | -1; share: number }
+
 export type GamepadGesture =
   | { kind: 'neutral' }
-  | { kind: 'direction'; axis: GamepadJogAxis; sign: 1 | -1; q: number }
-  /** Two axes, or both directions of one: not implemented, so no motion. */
+  /** `set` is which mapping set the direction came from (WO-3260). */
+  | { kind: 'direction'; axis: GamepadJogAxis; sign: 1 | -1; q: number; set: GamepadJogSet }
+  /** Owner ruling 11-20: a Continuous push off its axis - two (or three) axes held
+   *  together, each at its share of the push. */
+  | { kind: 'diagonal'; set: 'continuous'; moves: GamepadDiagonalMove[] }
+  /** Two Step directions, both directions of one axis, or a Step and a
+   *  Continuous input at once: no motion. */
   | { kind: 'simultaneous' }
 
-export function readGamepadGesture(pad: GamepadSnapshot, prefs: GamepadJogPrefs): GamepadGesture {
-  const active: { axis: GamepadJogAxis; value: number }[] = []
-  for (const axis of GAMEPAD_JOG_AXES) {
-    const { value, opposed } = axisSignal(pad, prefs, axis)
-    if (opposed) return { kind: 'simultaneous' }
-    if (value !== 0) active.push({ axis, value })
+/** `mix` (capabilities.heldJogMix): a Continuous push mixes at every angle
+ *  (GAMEPAD_MIX_JOIN of the push length), not only beyond 10 deg. */
+export function readGamepadGesture(pad: GamepadSnapshot, prefs: GamepadJogPrefs, mix = false): GamepadGesture {
+  const active: { axis: GamepadJogAxis; value: number; set: GamepadJogSet }[] = []
+  for (const set of GAMEPAD_JOG_SETS) {
+    for (const axis of GAMEPAD_JOG_AXES) {
+      const { value, opposed } = axisSignal(pad, prefs, axis, set)
+      if (opposed) return { kind: 'simultaneous' }
+      if (value !== 0) active.push({ axis, value, set })
+    }
   }
   if (active.length === 0) return { kind: 'neutral' }
-  if (active.length > 1) return { kind: 'simultaneous' }
-  const [{ axis, value }] = active
-  return { kind: 'direction', axis, sign: value > 0 ? 1 : -1, q: value }
+  if (new Set(active.map((a) => a.set)).size > 1) return { kind: 'simultaneous' }
+  const set = active[0].set
+  // The push's axes, read raw: the strongest, and any other at least
+  // GAMEPAD_DIAGONAL_START of it. Weaker ones are wobble, not a second axis.
+  const raw = GAMEPAD_JOG_AXES.map((axis) => ({ axis, value: rawAxisSignal(pad, prefs, axis, set) }))
+  const major = Math.max(...raw.map((r) => Math.abs(r.value)))
+  const floor = mix && set === 'continuous'
+    ? Math.hypot(...raw.map((r) => r.value)) * GAMEPAD_MIX_JOIN
+    : major * GAMEPAD_DIAGONAL_START
+  const carried = raw.filter((r) => r.value !== 0 && Math.abs(r.value) >= floor)
+  if (carried.length <= 1) {
+    const lead = active.reduce((a, b) => (Math.abs(b.value) > Math.abs(a.value) ? b : a))
+    return { kind: 'direction', axis: lead.axis, sign: lead.value > 0 ? 1 : -1, q: lead.value, set }
+  }
+  if (set === 'step') return { kind: 'simultaneous' }
+  const length = Math.hypot(...carried.map((c) => c.value))
+  return {
+    kind: 'diagonal',
+    set: 'continuous',
+    moves: carried.map((c) => ({ axis: c.axis, sign: c.value > 0 ? 1 : -1, share: Math.abs(c.value) / length })),
+  }
+}
+
+/** Owner ruling 11-20: whether a running Continuous hold of `held` still matches the
+ *  pad, inside the wider keep band so the diagonal boundary does not chatter.
+ *  Every held axis must still be pushed the same way, at least one of them
+ *  past the dead zone; no Step input, no opposed pair, no axis joining. */
+export function holdStillMatches(
+  pad: GamepadSnapshot,
+  prefs: GamepadJogPrefs,
+  held: readonly { axis: GamepadJogAxis; sign: 1 | -1 }[],
+): boolean {
+  for (const axis of GAMEPAD_JOG_AXES) {
+    if (axisSignal(pad, prefs, axis, 'step').value !== 0) return false
+    if (axisSignal(pad, prefs, axis, 'continuous').opposed) return false
+  }
+  const raw = (axis: GamepadJogAxis) => rawAxisSignal(pad, prefs, axis, 'continuous')
+  const isHeld = (axis: GamepadJogAxis) => held.some((h) => h.axis === axis)
+  if (held.length === 1) {
+    const [{ axis, sign }] = held
+    const own = axisSignal(pad, prefs, axis, 'continuous').value
+    if (own === 0 || Math.sign(own) !== sign) return false
+    return GAMEPAD_JOG_AXES.every((other) => other === axis
+      || Math.abs(raw(other)) < Math.abs(raw(axis)) * GAMEPAD_DIAGONAL_KEEP)
+  }
+  const values = held.map((h) => raw(h.axis))
+  if (held.some((h, i) => values[i] === 0 || Math.sign(values[i]) !== h.sign)) return false
+  if (!held.some((h) => axisSignal(pad, prefs, h.axis, 'continuous').value !== 0)) return false
+  const big = Math.max(...values.map(Math.abs))
+  if (Math.min(...values.map(Math.abs)) < big * GAMEPAD_DIAGONAL_DROP) return false
+  return GAMEPAD_JOG_AXES.every((other) => isHeld(other) || Math.abs(raw(other)) < big * GAMEPAD_DIAGONAL_START)
+}
+
+/** A held direction as one comparable word: "X+ Y-". */
+function holdDirection(parts: readonly { axis: GamepadJogAxis; sign: 1 | -1 }[]): string {
+  return parts.map((p) => `${p.axis}${p.sign > 0 ? '+' : '-'}`).sort().join(' ')
 }
 
 export function deadmanHeld(pad: GamepadSnapshot, prefs: GamepadJogPrefs): boolean {
@@ -329,7 +602,7 @@ export function unusableSample(
   if (!pad.connected) return 'disconnected'
   if (!Number.isFinite(pad.timestamp)) return 'invalid'
   if (lastTimestamp !== null && pad.timestamp < lastTimestamp) return 'went-back'
-  const inputs = [...GAMEPAD_JOG_DIRECTIONS.map((d) => prefs.mappings[d]), prefs.deadman]
+  const inputs = [...mappedInputs(prefs), prefs.deadman]
   for (const input of inputs) {
     if (input === null) continue
     if (input.kind === 'button') {
@@ -374,6 +647,8 @@ export type GamepadJogPhase =
   | 'armed'
   /** A direction is held and its one step has been asked for. */
   | 'active-step'
+  /** WO-3260: a Continuous direction is held and its held jog runs. */
+  | 'active-hold'
 
 /** Why the adapter is not armed, for the status line. */
 export type GamepadJogHoldReason =
@@ -405,6 +680,20 @@ export interface GamepadJogContext {
   machineState: string
   machineJogStepMm: number
   machineJogFeedMmMin: number
+  /** WO-3260: everything a held jog was started under - the stored mapping,
+   *  the Jog panel feed, the machine and its WCS. A held jog stops when this
+   *  changes. Absent reads as one unchanging revision. */
+  configRevision?: string
+  /** Operator 11-21: the controller changes a running held jog's speed and
+   *  stops one axis alone (capabilities.heldJogMix): the stick mixes at every
+   *  angle and each axis follows it while held. Absent is false. */
+  canMix?: boolean
+  /** Owner 11-27: the controller has no held jog of its own but takes one
+   *  straight jog of several axes (`jogVector`: GRBL, the simulator). A
+   *  Continuous push is ONE held vector jog whose direction and speed follow
+   *  the stick (throw curve, every angle mixes). Ignored when canMix. Absent
+   *  is false. */
+  vectorJog?: boolean
 }
 
 export type GamepadJogAction =
@@ -412,14 +701,55 @@ export type GamepadJogAction =
   /** Cancel the step this adapter owns (sent inside its own gesture). */
   | { type: 'cancel'; gesture: number }
   | { type: 'say'; text: GamepadJogSentence; axis?: GamepadJogAxis; refusal?: string }
+  /** WO-3260: start one held jog (startHeldJog) inside its own gesture. */
+  | { type: 'hold-start'; axis: GamepadJogAxis; sign: 1 | -1; feedMmMin: number; gesture: number }
+  /** WO-3260: release the held jog this adapter started (its handle's stop). */
+  | { type: 'hold-stop'; gesture: number }
+  /** Operator 11-21 (mixing): a new speed for the running held jog `gesture`. */
+  | { type: 'hold-speed'; gesture: number; feedMmMin: number }
+  /** Operator 11-21 (mixing): stop the held jog `gesture`'s axis only. */
+  | { type: 'hold-axis-stop'; gesture: number }
+  /** Owner 11-27: start one held vector jog (startHeldVectorJog): every axis
+   *  the stick carries in one straight line, `direction` signed shares of
+   *  length 1, `feedMmMin` along the line. Released by 'hold-stop'. */
+  | { type: 'vector-start'; gesture: number; direction: GamepadJogVector; feedMmMin: number }
+  /** Owner 11-27: the stick's new direction and speed for vector jog `gesture`. */
+  | { type: 'vector-update'; gesture: number; direction: GamepadJogVector; feedMmMin: number }
+
+/** Owner 11-27: a held vector jog's direction, signed shares of each axis (length 1). */
+export type GamepadJogVector = Partial<Record<GamepadJogAxis, number>>
 
 export type GamepadJogSentence = 'simultaneous' | 'axis-not-enabled' | 'refused'
+
+/** One axis of the held jog: its gesture id, direction, the feed it was last
+ *  sent at and when (mixing follows the stick from these). */
+export interface GamepadHoldPart {
+  id: number
+  axis: GamepadJogAxis
+  sign: 1 | -1
+  feed?: number
+  sentAt?: number
+}
+
+/** The feed one axis of a mixed push runs at: its share of the total. */
+function mixFeed(total: number, share: number): number {
+  return Math.max(1, Math.round(total * share * 10) / 10)
+}
 
 export class GamepadJogMachine {
   phase: GamepadJogPhase = 'session-disabled'
   hold: GamepadJogHoldReason = 'disabled'
   /** The gesture number of a step this adapter sent and still owns. */
   ownedStep: number | null = null
+  /** WO-3260: the held jog this adapter started and has not released. Owner ruling
+   *  11-20: a diagonal is one hold of several parts, one held jog per axis,
+   *  each with its own gesture id; they start, run and stop together. */
+  ownedHold: { parts: GamepadHoldPart[]; revision: string; vector?: { direction: GamepadJogVector; feed: number } } | null = null
+  /** Operator 11-21 (mixing): an axis stopped out of a running hold starts
+   *  again no sooner than this (performance.now), as after a full stop. */
+  private axisRestartAt: Partial<Record<GamepadJogAxis, number>> = {}
+  /** When the last usable read was taken: the held jog's lease. */
+  private lastGoodRead: number | null = null
   private ownedSawMotion = false
   private gestureConsumed = false
   private nextGesture = 1
@@ -428,6 +758,27 @@ export class GamepadJogMachine {
   private lastPadIndex: number | null = null
   /** When a mapped stick was last outside the dead zone (performance.now). */
   private stickOutAt = Number.NEGATIVE_INFINITY
+  /** Operator 11-21: our own held jog was just released and may still be
+   *  stopping. Set when a hold is released; stamped on the next read. */
+  private windDownPending = false
+  /** When the current Continuous push left the dead zone, while its
+   *  direction is not yet decided. */
+  private pushStartAt: number | null = null
+  private windDownAt: number | null = null
+  /** Operator 11-21: no new held jog before this (performance.now). */
+  private restartAt = Number.NEGATIVE_INFINITY
+  /** Set by a refused start; stamped into restartAt on the next read. */
+  private retryPending = false
+  /** Refused starts in this push. */
+  private refusedStarts = 0
+  /** A Continuous direction that ended at its travel end, or was refused
+   *  GAMEPAD_START_TRIES times: not started again until the stick turns or rests. */
+  private blockedDirection: string | null = null
+
+  private clearWindDown(): void {
+    this.windDownPending = false
+    this.windDownAt = null
+  }
 
   /** Drop the arm. A step still owned is cancelled when `cancel` (a release,
    *  leaving, a dead read); a stop or another input already ended it. */
@@ -436,24 +787,232 @@ export class GamepadJogMachine {
       if (cancel) actions.push({ type: 'cancel', gesture: this.ownedStep })
       this.ownedStep = null
     }
+    // A held jog's own timers keep it alive, so it is released whatever ended
+    // it: its handle's stop is the only thing that stops them.
+    this.releaseHold(actions)
     this.phase = next
     this.hold = hold
     this.gestureConsumed = false
   }
 
-  /** Another input is about to move the machine (WO-3258 intent, not ours). */
-  noteExternalIntent(): void {
+  /** Every part of the held jog is released, together. */
+  private releaseHold(actions: GamepadJogAction[]): void {
+    if (this.ownedHold === null) return
+    // A vector hold's parts share one gesture: one release.
+    for (const id of new Set(this.ownedHold.parts.map((p) => p.id))) actions.push({ type: 'hold-stop', gesture: id })
+    this.ownedHold = null
+    this.windDownPending = true
+  }
+
+  /** Another input is about to move the machine (WO-3258 intent, not ours).
+   *  A held jog is released now, before that input sends anything, and the
+   *  pad stays unarmed until everything is let go. */
+  noteExternalIntent(): GamepadJogAction[] {
     this.ownedStep = null
+    const actions: GamepadJogAction[] = []
+    if (this.ownedHold !== null) this.disarm(actions, false, 'waiting-neutral', 'stopped')
+    this.clearWindDown()
+    return actions
   }
 
   /** A stop went out or arrived (Feed Hold, Stop, Reset, E-STOP, another
-   *  input's jog cancel). It already stopped what was moving. */
+   *  input's jog cancel). It already stopped what was moving; a held jog's
+   *  timers are released too, so nothing restarts it. */
   noteStop(kind: string): GamepadJogAction[] {
     this.ownedStep = null
-    if (kind === 'jog-cancel' || kind === 'jog-stop') return []
-    if (this.phase === 'session-disabled') return []
     const actions: GamepadJogAction[] = []
+    if (this.ownedHold !== null) {
+      // A stop arriving while we hold came from elsewhere: a later refusal is real.
+      this.disarm(actions, false, 'waiting-neutral', 'stopped')
+      this.clearWindDown()
+      return actions
+    }
+    // A jog stop or cancel after our release is our own hold ending: the wind-down stays.
+    if (kind === 'jog-cancel' || kind === 'jog-stop') return []
+    this.clearWindDown()
+    if (this.phase === 'session-disabled') return []
     this.disarm(actions, false, 'waiting-neutral', 'stopped')
+    return actions
+  }
+
+  /** WO-3260: the held jog `gesture` was not taken (a native start refused,
+   *  a first burst refused). The controller already said why, once. Its
+   *  handle is released; no fallback, no retry: the next hold needs neutral
+   *  and a fresh gesture. A late answer for a hold already released, or for
+   *  an older one, changes nothing. */
+  noteHoldNotStarted(gesture: number): GamepadJogAction[] {
+    const actions: GamepadJogAction[] = []
+    if (this.ownedHold === null || !this.ownedHold.parts.some((p) => p.id === gesture)) return actions
+    // Owner ruling 11-20: one part of a diagonal refused (a soft limit, a feed over
+    // the axis maximum) stops the other part too.
+    // Operator 11-21: the usual refusal is the controller still stopping the
+    // last jog ("a movement is already in progress"). The stick is still
+    // pushed, so the start is tried again shortly - a few times, not forever.
+    const direction = holdDirection(this.ownedHold.parts)
+    this.releaseHold(actions)
+    this.phase = 'armed'
+    this.gestureConsumed = false
+    this.retryPending = true
+    this.refusedStarts++
+    if (this.refusedStarts >= GAMEPAD_START_TRIES) this.blockedDirection = direction
+    return actions
+  }
+
+  /** Owner ruling 11-20: one axis of a diagonal arrived at the end of its travel.
+   *  Both stop there together; the next motion needs neutral and a fresh
+   *  gesture. A single-axis hold stops at its end as it always did. */
+  noteHoldArrived(gesture: number): GamepadJogAction[] {
+    const actions: GamepadJogAction[] = []
+    // Owner 11-27: a vector hold, one axis or several, stops at the end too:
+    // its sender sends nothing more there, so the stick turning away needs a
+    // fresh hold.
+    if (this.ownedHold === null || (this.ownedHold.parts.length < 2 && this.ownedHold.vector === undefined)
+      || !this.ownedHold.parts.some((p) => p.id === gesture)) return actions
+    // Pushing on into the end does nothing; any other direction still goes.
+    this.blockedDirection = holdDirection(this.ownedHold.parts)
+    this.releaseHold(actions)
+    this.phase = 'armed'
+    this.gestureConsumed = false
+    return actions
+  }
+
+  /** Operator 11-21 (mixing): a speed change for part `gesture` was refused -
+   *  the controller has already stopped that held jog (the travel-edge or
+   *  soft-limit watch stops every axis). Like a diagonal arriving at its end
+   *  (noteHoldArrived): every part is released and pushing on the same way
+   *  does nothing until the stick turns or rests. Never retried: a retry
+   *  restarted the other axis alone (sim 11-22: X stopped at its soft limit,
+   *  the retried X start was "nothing sent", and Y crept on 14.9 mm). */
+  noteHoldStopped(gesture: number): GamepadJogAction[] {
+    const actions: GamepadJogAction[] = []
+    if (this.ownedHold === null || !this.ownedHold.parts.some((p) => p.id === gesture)) return actions
+    this.blockedDirection = holdDirection(this.ownedHold.parts)
+    this.refusedStarts = 0
+    this.releaseHold(actions)
+    this.phase = 'armed'
+    this.gestureConsumed = false
+    return actions
+  }
+
+  /** Operator 11-21 (mixing): stopping one axis of the hold was refused. The
+   *  whole hold is released (the release's own stop ends every axis) and the
+   *  pad waits for everything to be let go. */
+  noteAxisStopFailed(): GamepadJogAction[] {
+    const actions: GamepadJogAction[] = []
+    if (this.ownedHold === null) return actions
+    this.disarm(actions, true, 'waiting-neutral', 'stopped')
+    return actions
+  }
+
+  /** Operator 11-21: "full analog vector mixing" - each axis of the running
+   *  hold follows the stick. An axis the push still carries the same way gets
+   *  its new share of the throw-scaled Continuous feed (Owner 11-22); an axis the push
+   *  left or reversed stops alone; an axis the push now carries joins. A
+   *  reversed axis starts its new direction after GAMEPAD_RESTART_GAP_MS. */
+  private followStick(pad: GamepadSnapshot, prefs: GamepadJogPrefs, ctx: GamepadJogContext, actions: GamepadJogAction[]): void {
+    const hold = this.ownedHold!
+    const raw = GAMEPAD_JOG_AXES.map((axis) => ({ axis, value: rawAxisSignal(pad, prefs, axis, 'continuous') }))
+    const push = Math.hypot(...raw.map((r) => r.value))
+    const heldWay = (axis: GamepadJogAxis) => hold.parts.find((p) => p.axis === axis)?.sign
+    const carried = raw.filter((r) => {
+      if (r.value === 0 || !ctx.enabledAxes.includes(r.axis)) return false
+      const keep = heldWay(r.axis) === Math.sign(r.value)
+      return Math.abs(r.value) >= push * (keep ? GAMEPAD_MIX_LEAVE : GAMEPAD_MIX_JOIN)
+    })
+    const length = Math.hypot(...carried.map((c) => c.value))
+    const total = gamepadStepFeedMmMin(ctx.machineJogFeedMmMin, gamepadContinuousSpeedScale(prefs)) * continuousThrowScale(pad, prefs)
+    const kept: GamepadHoldPart[] = []
+    for (const part of hold.parts) {
+      const target = carried.find((c) => c.axis === part.axis)
+      if (target === undefined || Math.sign(target.value) !== part.sign) {
+        actions.push({ type: 'hold-axis-stop', gesture: part.id })
+        this.axisRestartAt[part.axis] = ctx.now + GAMEPAD_RESTART_GAP_MS
+        continue
+      }
+      kept.push(part)
+      const feed = mixFeed(total, Math.abs(target.value) / length)
+      if (Math.abs(feed - (part.feed ?? 0)) >= total * GAMEPAD_MIX_FOLLOW_SHARE
+        && ctx.now - (part.sentAt ?? Number.NEGATIVE_INFINITY) >= GAMEPAD_MIX_FOLLOW_GAP_MS) {
+        actions.push({ type: 'hold-speed', gesture: part.id, feedMmMin: feed })
+        part.feed = feed
+        part.sentAt = ctx.now
+      }
+    }
+    for (const c of carried) {
+      if (kept.some((p) => p.axis === c.axis)) continue
+      if (ctx.now < (this.axisRestartAt[c.axis] ?? Number.NEGATIVE_INFINITY)) continue
+      const sign: 1 | -1 = c.value > 0 ? 1 : -1
+      const part: GamepadHoldPart = { id: this.nextGesture++, axis: c.axis, sign, feed: mixFeed(total, Math.abs(c.value) / length), sentAt: ctx.now }
+      kept.push(part)
+      actions.push({ type: 'hold-start', axis: c.axis, sign, feedMmMin: part.feed!, gesture: part.id })
+    }
+    hold.parts = kept
+  }
+
+  /** Owner 11-27: the stick's vector now - every enabled axis it carries
+   *  (GAMEPAD_MIX_JOIN of the push to join, GAMEPAD_MIX_LEAVE to stay, as the
+   *  mixed hold reads it), its direction (length 1) and the throw-scaled
+   *  Continuous feed along it. Null when it carries no enabled axis. */
+  private stickVector(
+    pad: GamepadSnapshot,
+    prefs: GamepadJogPrefs,
+    ctx: GamepadJogContext,
+    held: GamepadJogVector | null,
+  ): { direction: GamepadJogVector; feed: number; parts: { axis: GamepadJogAxis; sign: 1 | -1 }[] } | null {
+    const raw = GAMEPAD_JOG_AXES.map((axis) => ({ axis, value: rawAxisSignal(pad, prefs, axis, 'continuous') }))
+    const push = Math.hypot(...raw.map((r) => r.value))
+    const carried = raw.filter((r) => {
+      if (r.value === 0 || !ctx.enabledAxes.includes(r.axis)) return false
+      const keep = held !== null && Math.sign(held[r.axis] ?? 0) === Math.sign(r.value)
+      return Math.abs(r.value) >= push * (keep ? GAMEPAD_MIX_LEAVE : GAMEPAD_MIX_JOIN)
+    })
+    if (carried.length === 0) return null
+    const length = Math.hypot(...carried.map((c) => c.value))
+    const direction: GamepadJogVector = {}
+    for (const c of carried) direction[c.axis] = c.value / length
+    const feed = Math.max(1, Math.round(gamepadStepFeedMmMin(ctx.machineJogFeedMmMin, gamepadContinuousSpeedScale(prefs))
+      * continuousThrowScale(pad, prefs) * 10) / 10)
+    return { direction, feed, parts: carried.map((c) => ({ axis: c.axis, sign: c.value > 0 ? 1 : -1 })) }
+  }
+
+  /** Owner 11-27: the held vector jog follows the stick - a new speed (by
+   *  GAMEPAD_MIX_FOLLOW_SHARE of the Continuous feed) or a new direction (by
+   *  GAMEPAD_VECTOR_FOLLOW_DEG) goes to the running hold, with no stop. A
+   *  flick past GAMEPAD_VECTOR_TURN_STOP_DEG in one read stops it, and the
+   *  new direction starts after the restart gap. */
+  private followVector(pad: GamepadSnapshot, prefs: GamepadJogPrefs, ctx: GamepadJogContext, actions: GamepadJogAction[]): void {
+    const hold = this.ownedHold!
+    const was = hold.vector!
+    const now = this.stickVector(pad, prefs, ctx, was.direction)
+    const cos = now === null ? -1 : GAMEPAD_JOG_AXES.reduce((sum, a) => sum + (now.direction[a] ?? 0) * (was.direction[a] ?? 0), 0)
+    if (now === null || cos < Math.cos((GAMEPAD_VECTOR_TURN_STOP_DEG * Math.PI) / 180) - 1e-9) {
+      this.releaseHold(actions)
+      this.phase = 'armed'
+      this.gestureConsumed = false
+      this.pushStartAt = null
+      this.refusedStarts = 0
+      this.blockedDirection = null
+      this.restartAt = ctx.now + GAMEPAD_RESTART_GAP_MS
+      return
+    }
+    const total = gamepadStepFeedMmMin(ctx.machineJogFeedMmMin, gamepadContinuousSpeedScale(prefs))
+    const turned = cos <= Math.cos((GAMEPAD_VECTOR_FOLLOW_DEG * Math.PI) / 180) + 1e-12
+    const sped = Math.abs(now.feed - was.feed) >= total * GAMEPAD_MIX_FOLLOW_SHARE
+    if (!turned && !sped) return
+    const id = hold.parts[0].id
+    hold.vector = { direction: now.direction, feed: now.feed }
+    hold.parts = now.parts.map((p) => ({ id, axis: p.axis, sign: p.sign, feed: now.feed, sentAt: ctx.now }))
+    actions.push({ type: 'vector-update', gesture: id, direction: { ...now.direction }, feedMmMin: now.feed })
+  }
+
+  /** WO-3260: the lease check, run on its own timer. Reads that stopped
+   *  arriving stop the held jog GAMEPAD_HOLD_LEASE_MS after the last usable
+   *  one, even though no read comes to notice. */
+  expire(now: number): GamepadJogAction[] {
+    const actions: GamepadJogAction[] = []
+    if (this.ownedHold === null || this.lastGoodRead === null) return actions
+    if (now - this.lastGoodRead <= GAMEPAD_HOLD_LEASE_MS) return actions
+    this.disarm(actions, true, 'waiting-neutral', 'stale')
     return actions
   }
 
@@ -481,6 +1040,14 @@ export class GamepadJogMachine {
     const actions: GamepadJogAction[] = []
     const lastRead = this.lastRead
     this.lastRead = ctx.now
+
+    if (this.ownedHold !== null && lastRead !== null && ctx.now - lastRead > GAMEPAD_HOLD_LEASE_MS) {
+      // The reads stopped longer than the lease: the gap is found before this
+      // read renews anything. Whatever is held now must be let go first.
+      this.disarm(actions, true, 'waiting-neutral', 'stale')
+      this.lastTimestamp = null
+      return actions
+    }
 
     if (this.ownedStep !== null) {
       // The UCCNC bridge reports a jog as 'run' (real board, 2026-10-30).
@@ -527,11 +1094,20 @@ export class GamepadJogMachine {
       this.disarm(actions, true, 'waiting-neutral', 'away')
       return actions
     }
+    this.lastGoodRead = ctx.now
+    if (this.ownedHold !== null && (ctx.configRevision ?? '') !== this.ownedHold.revision) {
+      // A mapping, speed or feed edit, another machine or WCS: the held jog
+      // was started under something else. Stop it before it can matter.
+      this.disarm(actions, true, 'waiting-neutral', 'stopped')
+      return actions
+    }
 
     const deadman = deadmanHeld(pad, prefs)
-    const gesture = readGamepadGesture(pad, prefs)
+    // Owner 11-27: the vector route mixes at every angle as the mixed hold does.
+    const vectorJog = ctx.canMix !== true && ctx.vectorJog === true
+    const gesture = readGamepadGesture(pad, prefs, ctx.canMix === true || vectorJog)
     const atRest = gesture.kind === 'neutral'
-    for (const input of Object.values(prefs.mappings)) {
+    for (const input of mappedInputs(prefs)) {
       if (input?.kind === 'axis' && Math.abs(pad.axes[input.index] ?? 0) > prefs.deadZone) this.stickOutAt = ctx.now
     }
 
@@ -549,7 +1125,41 @@ export class GamepadJogMachine {
       this.gestureConsumed = true
       return actions
     }
-    if (!ctx.jogAllowed) {
+    // WO-3260: our own held jog reads as 'jog' (the simulator) or 'run' (the
+    // UCCNC bridge): the gate refusing a second jog then is not lost
+    // eligibility. Anything else that refuses the jog stops the hold below.
+    const ownHoldMoving = this.ownedHold !== null && this.phase === 'active-hold'
+      && (ctx.machineState === 'run' || ctx.machineState === 'jog')
+    // Operator 11-21: a released hold is still stopping (the board reads 'run'
+    // for the clamped move toward the travel end) - that is our own motion,
+    // not another program. The arm is kept and a push now simply waits: it
+    // is not consumed, so it is taken the moment the jog is allowed again.
+    if (this.windDownPending) {
+      this.windDownAt = ctx.now
+      this.windDownPending = false
+    }
+    if (this.retryPending) {
+      this.restartAt = ctx.now + GAMEPAD_RESTART_GAP_MS
+      this.retryPending = false
+    }
+    const ownWindDown = this.windDownAt !== null && this.ownedHold === null
+      && ctx.now - this.windDownAt < GAMEPAD_OWN_WIND_DOWN_MS
+      && (ctx.machineState === 'run' || ctx.machineState === 'jog')
+    if (ctx.jogAllowed || !ownWindDown) this.windDownAt = null
+    if (!ctx.jogAllowed && ownWindDown && (this.phase === 'armed' || this.phase === 'ready')) {
+      this.hold = null
+      if (!deadman) {
+        this.phase = 'ready'
+        this.gestureConsumed = false
+      } else if (this.phase === 'ready' && atRest) {
+        this.phase = 'armed'
+        this.gestureConsumed = false
+      } else if (this.phase === 'armed' && atRest && ctx.now - this.stickOutAt >= GAMEPAD_STICK_SETTLE_MS) {
+        this.gestureConsumed = false
+      }
+      return actions
+    }
+    if (!ctx.jogAllowed && !ownHoldMoving) {
       // Eligibility lost: E-STOP, alarm, homing, a running program, the
       // bridge gone. The machine side already stopped or another input owns
       // the motion, so nothing is sent; the arm drops.
@@ -558,6 +1168,8 @@ export class GamepadJogMachine {
         actions.push({ type: 'say', text: 'refused', refusal: ctx.jogRefusal })
       }
       this.ownedStep = null
+      this.releaseHold(actions)
+      this.clearWindDown()
       this.gestureConsumed = false
       // Anything held now must be let go before the pad arms again.
       this.phase = deadman || !atRest ? 'waiting-neutral' : 'ready'
@@ -585,20 +1197,120 @@ export class GamepadJogMachine {
         }
         return actions
       case 'armed':
-      case 'active-step': {
+      case 'active-step':
+      case 'active-hold': {
         if (!deadman) {
           this.disarm(actions, true, 'ready', null)
           return actions
         }
+        if (this.ownedHold !== null) {
+          if (this.ownedHold.vector !== undefined
+            && (gesture.kind === 'diagonal' || (gesture.kind === 'direction' && gesture.set === 'continuous'))) {
+            // Owner 11-27: the one vector hold follows the stick's direction and speed.
+            this.followVector(pad, prefs, ctx, actions)
+            return actions
+          }
+          if (ctx.canMix === true
+            && (gesture.kind === 'diagonal' || (gesture.kind === 'direction' && gesture.set === 'continuous'))) {
+            // Operator 11-21: every axis follows the stick while it is held.
+            this.followStick(pad, prefs, ctx, actions)
+            return actions
+          }
+          if (ctx.canMix !== true && this.ownedHold.vector === undefined && holdStillMatches(pad, prefs, this.ownedHold.parts)) {
+            // Still held (a diagonal: both axes, inside the keep band): the
+            // held jog goes on. Nothing is restarted.
+            return actions
+          }
+          // Operator 11-21: "If I pull the dead man and I push the stick it
+          // goes ... in the direction ... that I pushed until I stopped
+          // pushing or release the dead man." The stick turned (reversed,
+          // another axis, a diagonal turning straight or the other way): stop
+          // every part, and the new direction starts as soon as the controller
+          // has stopped - no return to centre needed. A Step input or a
+          // released stick stops it as before.
+          this.releaseHold(actions)
+          this.phase = 'armed'
+          this.gestureConsumed = gesture.kind === 'simultaneous'
+          this.pushStartAt = null
+          this.refusedStarts = 0
+          this.blockedDirection = null
+          this.restartAt = ctx.now + GAMEPAD_RESTART_GAP_MS
+          return actions
+        }
         if (atRest) {
           if (ctx.now - this.stickOutAt >= GAMEPAD_STICK_SETTLE_MS) this.gestureConsumed = false
+          this.pushStartAt = null
+          this.refusedStarts = 0
+          this.blockedDirection = null
           this.phase = 'armed'
           return actions
         }
         if (this.gestureConsumed) return actions
+        if (gesture.kind === 'diagonal' || (gesture.kind === 'direction' && gesture.set === 'continuous')) {
+          const direction = holdDirection(gesture.kind === 'diagonal' ? gesture.moves : [gesture])
+          if (this.blockedDirection !== null && direction !== this.blockedDirection) {
+            this.blockedDirection = null
+            this.refusedStarts = 0
+          }
+          if (direction === this.blockedDirection || ctx.now < this.restartAt) return actions
+          // Operator 11-21: a thumb pushing up-right leaves centre almost
+          // straight up, then rolls right; deciding at the first read past
+          // the dead zone started a straight Y hold that the diagonal then
+          // stopped. The direction is read once the stick is well out, or
+          // after a short wait for a deliberately gentle push.
+          const push = Math.hypot(...GAMEPAD_JOG_AXES.map((a) => rawAxisSignal(pad, prefs, a, 'continuous')))
+          if (this.pushStartAt === null) this.pushStartAt = ctx.now
+          if (push < GAMEPAD_DECIDE_PUSH && ctx.now - this.pushStartAt < GAMEPAD_DECIDE_WAIT_MS) return actions
+        }
+        this.pushStartAt = null
         this.gestureConsumed = true
         if (gesture.kind === 'simultaneous') {
           actions.push({ type: 'say', text: 'simultaneous' })
+          return actions
+        }
+        if (gesture.kind === 'diagonal') {
+          const off = gesture.moves.find((m) => !ctx.enabledAxes.includes(m.axis))
+          if (off !== undefined) {
+            actions.push({ type: 'say', text: 'axis-not-enabled', axis: off.axis })
+            return actions
+          }
+        }
+        if (vectorJog && (gesture.kind === 'diagonal' || gesture.set === 'continuous')) {
+          // Owner 11-27 (GRBL, the simulator): ONE held vector jog, its speed on
+          // the throw curve and its direction the stick's, both following it.
+          if (gesture.kind === 'direction' && !ctx.enabledAxes.includes(gesture.axis)) {
+            actions.push({ type: 'say', text: 'axis-not-enabled', axis: gesture.axis })
+            return actions
+          }
+          const start = this.stickVector(pad, prefs, ctx, null)
+          if (start === null) return actions
+          const id = this.nextGesture++
+          this.ownedHold = {
+            parts: start.parts.map((p) => ({ id, axis: p.axis, sign: p.sign, feed: start.feed, sentAt: ctx.now })),
+            revision: ctx.configRevision ?? '',
+            vector: { direction: start.direction, feed: start.feed },
+          }
+          this.phase = 'active-hold'
+          actions.push({ type: 'vector-start', gesture: id, direction: { ...start.direction }, feedMmMin: start.feed })
+          return actions
+        }
+        if (gesture.kind === 'diagonal') {
+          // Owner ruling 11-20: one held jog per axis, each at its share of the push,
+          // Owner 11-24 (P3-20): the vector speed follows the non-linear throw curve.
+          const feed = gamepadStepFeedMmMin(ctx.machineJogFeedMmMin, gamepadContinuousSpeedScale(prefs))
+            * (ctx.canMix === true ? continuousThrowScale(pad, prefs) : 1)
+          const parts: GamepadHoldPart[] = gesture.moves.map((m) => ({
+            id: this.nextGesture++, axis: m.axis, sign: m.sign, feed: mixFeed(feed, m.share), sentAt: ctx.now,
+          }))
+          this.ownedHold = { parts, revision: ctx.configRevision ?? '' }
+          this.phase = 'active-hold'
+          parts.forEach((p) => actions.push({
+            type: 'hold-start',
+            axis: p.axis,
+            sign: p.sign,
+            feedMmMin: p.feed!,
+            gesture: p.id,
+          }))
           return actions
         }
         if (!ctx.enabledAxes.includes(gesture.axis)) {
@@ -606,6 +1318,23 @@ export class GamepadJogMachine {
           return actions
         }
         const id = this.nextGesture++
+        if (gesture.set === 'continuous') {
+          const feed = gamepadStepFeedMmMin(ctx.machineJogFeedMmMin, gamepadContinuousSpeedScale(prefs))
+            * (ctx.canMix === true ? continuousThrowScale(pad, prefs) : 1)
+          this.ownedHold = {
+            parts: [{ id, axis: gesture.axis, sign: gesture.sign, feed, sentAt: ctx.now }],
+            revision: ctx.configRevision ?? '',
+          }
+          this.phase = 'active-hold'
+          actions.push({
+            type: 'hold-start',
+            axis: gesture.axis,
+            sign: gesture.sign,
+            feedMmMin: feed,
+            gesture: id,
+          })
+          return actions
+        }
         this.ownedStep = id
         this.ownedSawMotion = false
         this.phase = 'active-step'
@@ -644,9 +1373,11 @@ export const useGamepadJogSession = create<GamepadJogSessionState>()((set) => ({
 // ── Words ────────────────────────────────────────────────────────────────
 
 const gamepadText = textFor('gamepad-jog.wo3259')
+const holdText = textFor('gamepad-jog-hold.wo3260')
 
-/** The Control status line: "Gamepad step: armed". Says "Gamepad step" in
- *  every pointer mode - the pad only ever steps. */
+/** The Control status line: "Gamepad: armed". The pad steps on its Step set
+ *  and holds on its Continuous set (WO-3260), so the line names neither; a
+ *  running hold says it is moving while held, never a step. */
 export function gamepadJogStatusLine(phase: GamepadJogPhase, hold: GamepadJogHoldReason): string {
   const state = (() => {
     switch (hold) {
@@ -667,7 +1398,8 @@ export function gamepadJogStatusLine(phase: GamepadJogPhase, hold: GamepadJogHol
       case 'ready': return gamepadText('stateReady')
       case 'armed': return gamepadText('stateArmed')
       case 'active-step': return gamepadText('stateActive')
+      case 'active-hold': return holdText('stateHolding')
     }
   })()
-  return gamepadText('status', { state })
+  return holdText('status', { state })
 }

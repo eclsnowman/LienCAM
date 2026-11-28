@@ -13,7 +13,7 @@ beforeEach(() => {
   const live = { ...machine, name: 'Connection snapshot', rapidRate: 1234 }
   useCamStore.setState(s => ({ machineLibrary: [machine], project: { ...s.project, machine },
     control: { ...s.control, sessionMachine: live, appliedMachine: { ...live, rapidRate: 1200 } } }))
-  useMachineToolTable.setState({ byMachine: {}, availableMeasurement: null })
+  useMachineToolTable.setState({ byMachine: {} })
 })
 
 describe('WO-3125 atomic operator tool record', () => {
@@ -102,38 +102,43 @@ describe('WO-3125 lossless eager stock observation', () => {
     expect(replayed, 'unchanged completed moves are value-scanned, never reserialized during tool-record publication').toHaveLength(0)
   })
 
+  // Architect ruling 11-13 (WO-3126, option B): an observed moves list is sealed, so a
+  // same-array raw edit is refused at the write; changes arrive as a new list.
   it.each(['type', 'x', 'y', 'z', 'a', 'b', 'c', 'feed', 'cx', 'cy', 'role', 'engagement', 'dwellMs'] as const)(
-    'eagerly detects same-array same-count raw %s edits and edit-away/back', key => {
+    'refuses same-array raw %s edits; a replaced list reconciles, and so does the edit back', key => {
       const { op, write, domain } = stockFixture()
       const moves = op.toolpathMoves!, move = moves[1]
       const original = { ...move }
       const reconcile = vi.spyOn(domain.authority, 'reconcile')
-      Object.assign(move, { [key]: key === 'type' ? 'arc_cw' : key === 'role' ? 'link' : 41.125 })
+      const edited = { [key]: key === 'type' ? 'arc_cw' : key === 'role' ? 'link' : 41.125 }
+      expect(() => Object.assign(move, edited)).toThrow(TypeError)
       write()
-      expect(op.toolpathMoves).toBe(moves)
+      expect(move).toEqual(original)
+      expect(reconcile, 'a refused edit changes nothing').not.toHaveBeenCalled()
+      op.toolpathMoves = moves.map((m, i) => i === 1 ? { ...m, ...edited } as ToolpathMove : { ...m }); write()
       expect(reconcile).toHaveBeenCalledTimes(1)
-      for (const k of Object.keys(move)) delete (move as unknown as Record<string, unknown>)[k]
-      Object.assign(move, original)
-      write()
-      expect(reconcile, 'edit-away/back must reconcile twice even with the original array').toHaveBeenCalledTimes(2)
+      op.toolpathMoves = moves.map(m => ({ ...m })); write()
+      expect(reconcile, 'edit-away/back must reconcile twice').toHaveBeenCalledTimes(2)
     })
 
   it('checks nested extensions, array order/length and JSON key order without an identity shortcut', () => {
     const { op, write, domain } = stockFixture()
     const moves = op.toolpathMoves!
-    const move = moves[1] as ToolpathMove & { extension?: { values: number[] } }
-    move.extension = { values: [1, 2] }; write()
+    type Ext = ToolpathMove & { extension?: { values: number[] } }
+    const withValues = (values: number[]) => moves.map((m, i) => i === 1 ? { ...m, extension: { values } } as Ext : { ...m })
+    op.toolpathMoves = withValues([1, 2]); write()
     const reconcile = vi.spyOn(domain.authority, 'reconcile')
-    move.extension.values[1] = 3; write()
+    expect(() => { (op.toolpathMoves![1] as Ext).extension!.values[1] = 3 }).toThrow(TypeError) // sealed, nested too
+    op.toolpathMoves = withValues([1, 3]); write()
     expect(reconcile).toHaveBeenCalledTimes(1)
-    move.extension.values[1] = 2; write()
+    op.toolpathMoves = withValues([1, 2]); write()
     expect(reconcile).toHaveBeenCalledTimes(2)
-    op.toolpathMoves = JSON.parse(JSON.stringify(moves)); write()
+    op.toolpathMoves = JSON.parse(JSON.stringify(op.toolpathMoves)); write()
     expect(reconcile, 'equal replacement has exactly the same JSON value').toHaveBeenCalledTimes(2)
-    op.toolpathMoves![1] = Object.fromEntries(Object.entries(op.toolpathMoves![1]).reverse()) as unknown as ToolpathMove
+    op.toolpathMoves = op.toolpathMoves!.map((m, i) => i === 1 ? Object.fromEntries(Object.entries(m).reverse()) as unknown as ToolpathMove : m)
     write(); expect(reconcile).toHaveBeenCalledTimes(3)
-    op.toolpathMoves!.reverse(); write(); expect(reconcile).toHaveBeenCalledTimes(4)
-    op.toolpathMoves!.push({ type: 'rapid', x: 1, y: 2, z: 3 }); write()
+    op.toolpathMoves = [...op.toolpathMoves!].reverse(); write(); expect(reconcile).toHaveBeenCalledTimes(4)
+    op.toolpathMoves = [...op.toolpathMoves!, { type: 'rapid', x: 1, y: 2, z: 3 }]; write()
     expect(reconcile).toHaveBeenCalledTimes(5)
   })
 
@@ -157,24 +162,29 @@ describe('WO-3125 lossless eager stock observation', () => {
       case 'order': setup.operations.reverse(); break
     }
     write()
-    expect(reconcile).toHaveBeenCalledTimes(1)
+    // Spec L3: the usage flag cannot change this family's inherent stock
+    // dependency, so that metadata edit leaves the stock observer unchanged.
+    expect(reconcile).toHaveBeenCalledTimes(kind === 'predecessors' ? 0 : 1)
   })
 
   it('retains native JSON handling for omitted, nonfinite and toJSON extension values', () => {
     const { op, write, domain } = stockFixture()
-    const move = op.toolpathMoves![0] as ToolpathMove & { extension?: unknown }
+    const moves = op.toolpathMoves!
+    const withExtension = (extension: unknown) => moves.map((m, i) => i === 0 ? { ...m, extension } as ToolpathMove : m)
     const reconcile = vi.spyOn(domain.authority, 'reconcile')
-    move.extension = undefined; write()
+    op.toolpathMoves = withExtension(undefined); write()
     expect(reconcile).not.toHaveBeenCalled()
-    move.extension = NaN; write(); expect(reconcile).toHaveBeenCalledTimes(1)
-    move.extension = Infinity; write(); expect(reconcile).toHaveBeenCalledTimes(1)
+    op.toolpathMoves = withExtension(NaN); write(); expect(reconcile).toHaveBeenCalledTimes(1)
+    op.toolpathMoves = withExtension(Infinity); write(); expect(reconcile).toHaveBeenCalledTimes(1)
     let value = 1
-    move.extension = { toJSON: () => ({ value }) }; write()
+    // A list holding a function cannot be sealed: it keeps the exact re-read on every write.
+    op.toolpathMoves = withExtension({ toJSON: () => ({ value }) }); write()
     expect(reconcile).toHaveBeenCalledTimes(2)
     write(); expect(reconcile).toHaveBeenCalledTimes(2)
     value = 2; write(); expect(reconcile).toHaveBeenCalledTimes(3)
     const callable = Object.assign(() => {}, { toJSON: () => ({ value }) })
-    move.extension = callable; write(); expect(reconcile).toHaveBeenCalledTimes(3)
+    op.toolpathMoves = op.toolpathMoves!.map((m, i) => i === 0 ? { ...m, extension: callable } as ToolpathMove : m); write()
+    expect(reconcile).toHaveBeenCalledTimes(3)
     value = 3; write(); expect(reconcile).toHaveBeenCalledTimes(4)
   })
 
@@ -224,9 +234,10 @@ describe('WO-3125 restored Face stock witness', () => {
       stockIdOf: () => setup.wcs.stockId!, resultIsCurrent: candidate => candidate === op })
     expect(inputs().operations[1].removal.status, 'a current saved shared-stock Face retains its restored witness').toBe('ready')
     const reconcile = vi.spyOn(restored.authority, 'reconcile')
-    op.toolpathMoves![1].x += 0.125; write()
+    expect(() => { op.toolpathMoves![1].x += 0.125 }).toThrow(TypeError) // sealed: refused in place
+    op.toolpathMoves = op.toolpathMoves!.map((m, i) => i === 1 ? { ...m, x: m.x + 0.125 } : m); write()
     expect(reconcile).toHaveBeenCalledOnce()
-    expect(inputs().operations[1].removal.status, 'same-count raw predecessor edits invalidate the restored Face').toBe('missing')
+    expect(inputs().operations[1].removal.status, 'a changed predecessor list invalidates the restored Face').toBe('missing')
     // No old domain is reused across the changed epoch.
     expect(restored.authority).not.toBe(domain.authority)
   })

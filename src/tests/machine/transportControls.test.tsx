@@ -75,7 +75,7 @@ describe('WO-1155 transport control parity', () => {
 
     expect((screen.getByTestId('control-cyclestart') as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByTestId('control-step-forward') as HTMLButtonElement).disabled).toBe(false)
-    expect(screen.getByTestId('control-next-action').textContent)
+    expect(screen.getByTestId('control-next-action-sentence').textContent)
       .toBe('Single Block is ON. CYCLE START executes one block.')
   })
 })

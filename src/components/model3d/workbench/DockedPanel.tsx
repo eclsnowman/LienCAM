@@ -4,9 +4,10 @@
 // remembered per viewer. Header, a scrolling body, and a footer that stays put (Cancel / Finish).
 
 import { useText } from '../../../i18n'
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { readPref, writePref } from '../../common/useToolPaletteLayout'
+import { InModeCardContext } from '../runtime/modeSlot'
 import './dockedPanel.css'
 
 export interface DockedPanelProps {
@@ -30,8 +31,11 @@ export function DockedPanel({ id, testId, title, icon, width, onClose, closeLabe
   const key = `liencam.${id}.dock-folded`
   const [folded, setFolded] = useState<boolean>(() => readPref(key) === true)
   const fold = (next: boolean) => { writePref(key, next); setFolded(next) }
+  // B-07: in the New UI's Properties card the palette fills the card; the view keeps its whole size
+  // already, so there is nothing to fold
+  const inCard = useContext(InModeCardContext)
 
-  if (folded) {
+  if (folded && !inCard) {
     return (
       <aside className={`panel-right docked-panel is-folded${className ? ` ${className}` : ''}`} data-testid={testId} data-folded="true" aria-label={title}>
         <button
@@ -51,11 +55,11 @@ export function DockedPanel({ id, testId, title, icon, width, onClose, closeLabe
     )
   }
   return (
-    <aside className={`panel-right docked-panel${className ? ` ${className}` : ''}`} data-testid={testId} data-folded="false" aria-label={title} style={{ width, minWidth: width }}>
+    <aside className={`panel-right docked-panel${className ? ` ${className}` : ''}`} data-testid={testId} data-folded="false" data-in-card={inCard || undefined} aria-label={title} style={inCard ? undefined : { width, minWidth: width }}>
       <div className="panel-header">
         <span className="docked-panel-icon">{icon}</span>
         <span className="panel-title">{title}</span>
-        <button
+        {!inCard && <button
           type="button"
           className="modal-close-btn docked-panel-fold"
           data-testid={`${testId}-fold`}
@@ -65,7 +69,7 @@ export function DockedPanel({ id, testId, title, icon, width, onClose, closeLabe
           onClick={() => fold(true)}
         >
           <ChevronRight size={14} />
-        </button>
+        </button>}
         <button type="button" className="modal-close-btn" aria-label={closeLabel} data-testid={closeTestId} onClick={onClose}>
           <X size={14} />
         </button>

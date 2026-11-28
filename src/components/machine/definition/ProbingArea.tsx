@@ -3,7 +3,7 @@ const probeText = textFor('probing-screens')
 
 import { type MachineConfig } from '../../../types'
 import { type MachineProbeDefaults } from '../../../types'
-import { DEFAULT_MACHINE_PROBE_DEFAULTS } from '../../../lib/machine/toolTable'
+import { DEFAULT_MACHINE_PROBE_DEFAULTS, machineProbeOverride } from '../../../lib/machine/toolTable'
 import { NumericInput, OptionalNumericInput } from '../../ui/NumericInput'
 import { PinField } from './DefinitionFields'
 import { SectionHead } from './DefinitionFields'
@@ -41,6 +41,46 @@ import type { MachineDefinitionPanelState } from './useMachineDefinitionPanel'
  *  nine empty boxes. */
 export function probeDefaults(machine: MachineConfig): MachineProbeDefaults {
   return { ...DEFAULT_MACHINE_PROBE_DEFAULTS, ...(machine.probing ?? {}) }
+}
+
+/** The probe-motion fields a Tools-tab probe override can also state. */
+const OVERRIDABLE_PROBE_FIELDS = [
+  'positioningFeed', 'fastFeed', 'slowFeed', 'retract', 'maxTravel',
+  'surfaceClearance', 'overtravel', 'crossOverLift', 'padThickness',
+] as const
+
+/** rc1 (S13): WHAT THE ROUTINES USE, field by field. The Probing area shows this, never the bare
+ *  `machine.probing` under it: a Tools-tab value (the machine's probe override, or its active pad)
+ *  is the one the routines run (`resolveProbeConfig(machine.probing, machineProbeOverride(machine))`),
+ *  so showing the record beneath it put a number on screen nothing used. */
+export function shownProbeDefaults(machine: MachineConfig): MachineProbeDefaults {
+  const shown = probeDefaults(machine)
+  const override = machineProbeOverride(machine) ?? {}
+  for (const field of OVERRIDABLE_PROBE_FIELDS) {
+    const value = override[field]
+    if (typeof value === 'number') shown[field] = value
+  }
+  return shown
+}
+
+/** rc1 (S13): ONE VALUE PER SETTING. A Probing-area edit writes the record AND every place the
+ *  Tools tab keeps the same setting (a probe override that states the field; the active pad's
+ *  thickness), so the value saved here is the value every routine uses next - never shadowed by an
+ *  older Tools-tab number. Which place states it is kept: a Tools-tab Max travel stays an operator
+ *  statement (WO-1798's search plan reads that), it just holds the new number. */
+export function withProbeSetting(
+  machine: MachineConfig,
+  field: keyof MachineProbeDefaults,
+  value: number,
+): MachineConfig {
+  const next: MachineConfig = { ...machine, probing: { ...probeDefaults(machine), [field]: value } }
+  if (machine.probeOverrides && (field as string) in machine.probeOverrides) {
+    next.probeOverrides = { ...machine.probeOverrides, [field]: value }
+  }
+  if (field === 'padThickness' && machine.activeProbePadId !== undefined) {
+    next.probePads = machine.probePads?.map((pad) => pad.id === machine.activeProbePadId ? { ...pad, thickness: value } : pad)
+  }
+  return next
 }
 
 /** The three touch-cycle speeds plus the retract distance between the search
@@ -127,10 +167,10 @@ type ProbingAreaProps =
 
 export function ProbingArea({ def, draft, editDraft, patchIoPin, pinProblem, polarityBoxFor }: ProbingAreaProps) {
   useText('probing-screens')
-  const defaults = probeDefaults(draft)
+  const defaults = shownProbeDefaults(draft)
 
   const patchFeed = (field: keyof MachineProbeDefaults, value: number) => {
-    editDraft((m) => ({ ...m, probing: { ...probeDefaults(m), [field]: value } }))
+    editDraft((m) => withProbeSetting(m, field, value))
   }
 
   const patchToolSetter = (axis: ToolSetterAxis, value: number | undefined) => {

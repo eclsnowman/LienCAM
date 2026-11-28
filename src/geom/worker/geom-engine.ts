@@ -17,7 +17,11 @@
  * which is the most robust path and sidesteps the worker-fillet bug (gotcha #7).
  */
 import { OcctKernel, TransitionMode } from 'occt-wasm'
+import refusalWords from '../../i18n/locales/en/geometry-refusal.p11-2'
+import { buildUnevenChamfer, matchFaceHistory } from './unevenChamfer'
+import { buildVariableFillet, VariableFilletRefusal } from './variableFillet'
 import { StepImportCache, type StepImportKey } from '../stepImportCache'
+import { auditStepFaces, droppedFacesReason } from '../stepFaceAudit'
 import { parseEdgeToFaceMap, planarEdgeAdjacency } from './planarAdjacency'
 import { registerKernel, OcctWasmAdapter } from 'brepjs'
 import type { BoundingBox, EvolutionData, LabelTag, ShapeHandle, SurfaceKind, XCAFDocument } from 'occt-wasm'
@@ -53,6 +57,12 @@ interface ImportedBlendRequest {
   featureId: string
   body: BodyHandle
   importedFeatureKey: string
+}
+
+/** P5-2: "2 -> 5 mm" for a variable fillet's words. */
+function describeLaw(req: object): string {
+  const r = req as { radius?: unknown; radiusEnd?: unknown }
+  return `${String(r.radius)} -> ${String(r.radiusEnd)} mm`
 }
 
 function isImportedBlendRequest(req: { importedFeatureKey?: unknown }): req is ImportedBlendRequest {
@@ -111,6 +121,7 @@ import {
   chainPoint3d,
   chainRepPoint,
   cross,
+  curveCornerRefusal,
   dot,
   extrudeCapId,
   extrudeSideId,
@@ -120,9 +131,14 @@ import {
   lift,
   loftCapId,
   loftSideId,
+  bezierSubSpan,
+  bezierTurn,
+  legEndU,
+  legGeom2d,
   legPointAt,
   legSpanAt,
   loopClosed,
+  mitreCheckedCorners,
   normalize,
   patternInstanceId,
   patternMergeId,
@@ -138,8 +154,10 @@ import {
   segRep2d,
   sub,
   turnBeforeLeg,
+  turnWithinLeg,
   sweepCapId,
   sweepSideId,
+  type BezierSpan2D,
   type ChainLeg,
   type PlaneBasis,
   type SegGeom2D,
@@ -149,6 +167,7 @@ import type {
   ExtrudeRequest,
   ExtrudeEndTargetIdentity,
   ExtrudeTargetIdentity,
+  ExtrudeWireChain,
   HoleRequest,
   LoftRequest,
   PatternRequest,
@@ -295,6 +314,22 @@ const COUNTERSINK_TOP_RATIO = 1.5
 
 /** Hash upper bound for hashCode() — matches the Stage-0 spikes. */
 const HM = 1 << 30
+
+// P11-2: at 1e9 mm a double's spacing exceeds the 1e-7 mm modelling
+// tolerance. Keep extrude lengths below that loss of precision, rounded down
+// to a decimal limit that can be named to the operator.
+const MAX_EXTRUDE_DISTANCE_MM = 100_000_000
+function extrudeRangeRefusal(start: number, end: number): OpResult | undefined {
+  if (Math.max(Math.abs(start), Math.abs(end), Math.abs(end - start)) <= MAX_EXTRUDE_DISTANCE_MM) return
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return // existing finite-depth validation
+  return {
+    ok: false,
+    diagnostics: [{ code: 'KERNEL_OP_FAILED', severity: 'error', params: {
+      op: 'extrude', refusal: 'extrudeTooLong', limit: MAX_EXTRUDE_DISTANCE_MM,
+      reason: refusalWords.extrudeTooLong.replace('{{limit}}', String(MAX_EXTRUDE_DISTANCE_MM)),
+    } }],
+  }
+}
 /** WO-2766: the normal deviation below which two faces meet at a smooth seam,
  * not a sharp edge - defeature.ts FILLET_BAND_TANGENT_TOL, measured there. */
 const SMOOTH_SEAM_TOL = 1e-6
@@ -320,6 +355,13 @@ interface ShellConstructionPlan {
   retainedHashes: number[]
   own: <T extends ShapeHandle>(h: T) => T
 }
+
+/** WO-3268: a checked spline corner is the true mitre when its two-leg volume
+ *  is the mitre's within this relative bound (corner-control.mjs: true mitres
+ *  differ by at most 4.1e-5, the closest wrong one by 3.1e-4) and no sample of
+ *  CORNER_SAMPLES around it disagrees (the same 16 x 16 x 6 grid). */
+const CORNER_MITRE_REL_VOL = 1e-4
+const CORNER_SAMPLES = { n: 16, nz: 6 } as const
 
 /** OCCT major version behind occt-wasm@3.6.1 (STAGE0_FINDINGS). No runtime
  *  getter is exposed by the package, so this is a documented constant. */
@@ -1810,7 +1852,9 @@ export class GeomEngine {
             diagnostics: [{
               code: 'KERNEL_OP_FAILED',
               severity: 'error',
-              params: { op: req.op, reason: 'boolean result is not valid positive-volume geometry' },
+              params: req.op === 'intersect' && Number.isFinite(volume) && volume <= 1e-12
+                ? { op: req.op, refusal: 'emptyIntersect', reason: refusalWords.emptyIntersect }
+                : { op: req.op, reason: 'boolean result is not valid positive-volume geometry' },
             }],
           }
         }
@@ -2206,7 +2250,13 @@ export class GeomEngine {
         let bestDist = Infinity
         for (let s = 0; s < params.segReps.length; s++) {
           const rp = params.segReps[s].rep
-          const cp = k.projectPointOnFace(f, { x: rp[0], y: rp[1], z: rp[2] })
+          // A revolve segment lying ON the axis sweeps to no face, and its rep
+          // point can be equidistant from a whole face (the centre of a sphere
+          // made by revolving a half-disc about its diameter): the kernel then
+          // has no nearest point and throws. Such a rep names no face, so it is
+          // simply not a candidate; every rep that projects is matched as before.
+          let cp: { x: number; y: number; z: number }
+          try { cp = k.projectPointOnFace(f, { x: rp[0], y: rp[1], z: rp[2] }) } catch { continue }
           const d = Math.hypot(cp.x - rp[0], cp.y - rp[1], cp.z - rp[2])
           if (d < bestDist) { bestDist = d; bestSeg = s }
         }
@@ -2726,15 +2776,27 @@ export class GeomEngine {
   }
 
   async makeExtrude(req: ExtrudeRequest): Promise<OpResult> {
+    // Refuse explicit absurd lengths before profile, Thin or Surface work.
+    if (req.end.kind === 'blind' || req.end.kind === 'symmetric') {
+      const refusal = extrudeRangeRefusal(0, req.end.distance)
+      if (refusal) return refusal
+    }
+    // WO-3239: a surface is decided before Thin or solid, so a sheet request
+    // never falls through to a filled profile.
+    if (req.output === 'surface') return this.#makeSurfaceExtrude(req)
+    if (req.output !== undefined && req.output !== 'solid') {
+      return { ok: false, diagnostics: [{ code: 'KERNEL_OP_FAILED', severity: 'error', params: { op: 'extrude', reason: `extrude output must be solid or surface, got ${String(req.output)}` } }] }
+    }
+    if (req.wires !== undefined) {
+      return { ok: false, diagnostics: [{ code: 'KERNEL_OP_FAILED', severity: 'error', params: { op: 'extrude', reason: 'sketch wires extrude only as a surface; a solid extrude takes closed profile regions' } }] }
+    }
     if (req.thin !== undefined && req.thin !== null) return this.#makeThinExtrude(req, req.thin)
     const k = this.#k()
     const scratch: ShapeHandle[] = []
     let bodyShape: ShapeHandle | null = null
     try {
-      const profiles = 'profiles' in req && req.profiles !== undefined
-        ? req.profiles
-        : [req.profile]
-      if (profiles.length === 0) {
+      const profiles = req.profiles ?? (req.profile !== undefined ? [req.profile] as [ProfileRegion] : undefined)
+      if (profiles === undefined || profiles.length === 0) {
         return { ok: false, diagnostics: [{ code: 'KERNEL_OP_FAILED', severity: 'error', params: { op: 'extrude', reason: 'extrude requires at least one profile region' } }] }
       }
       const primaryProfile = profiles[0]
@@ -2776,6 +2838,8 @@ export class GeomEngine {
       }
 
       const sweepDistance = endDistance - startDistance
+      const rangeRefusal = extrudeRangeRefusal(startDistance, endDistance)
+      if (rangeRefusal) return rangeRefusal
       if (!Number.isFinite(sweepDistance) || Math.abs(sweepDistance) <= 1e-7) {
         return { ok: false, diagnostics: [{ code: 'KERNEL_OP_FAILED', severity: 'error', params: { op: 'extrude', reason: 'resolved end condition has zero or non-finite depth' } }] }
       }
@@ -2864,6 +2928,166 @@ export class GeomEngine {
     }
   }
 
+  // ---- surface extrude (WO-3239) ------------------------------------------
+  //
+  // Every chain is built as a wire with the same edge builder as a profile loop
+  // and swept by the kernel's own prism (k.extrude on a wire gives a sheet:
+  // one face per edge, no caps). Each face is named by the source curve that
+  // generated it (extrudeSideId), matched by geometry as an ordinary extrude's
+  // side walls are; there are no cap ids because there are no caps. NewBody
+  // only, never Thin. The end range comes from the ordinary resolvers: Blind,
+  // Symmetric, Through all, Up to face / plane / vertex. Up to next / part are
+  // decided against a filled section, which a sheet does not have, so they
+  // refuse in one line. Nothing is closed, filled, thickened or healed.
+
+  async #makeSurfaceExtrude(req: ExtrudeRequest): Promise<OpResult> {
+    const k = this.#k()
+    const scratch: ShapeHandle[] = []
+    let bodyShape: ShapeHandle | null = null
+    const refuse = (code: DiagCode, reason: string): OpResult => ({
+      ok: false,
+      diagnostics: [{ code, severity: 'error', params: { op: 'extrude:surface', reason } }],
+    })
+    try {
+      if (req.op !== 'newBody') {
+        return refuse('KERNEL_OP_FAILED', `a surface extrude makes a new body only; ${req.op} is a solid Boolean and a sheet has no volume to ${req.op === 'cut' ? 'remove' : req.op === 'add' ? 'add' : 'intersect'}`)
+      }
+      if (req.thin !== undefined && req.thin !== null) {
+        return refuse('KERNEL_OP_FAILED', 'a surface has no wall thickness; Thin and Surface output cannot both be set')
+      }
+      let source: { sketchId: string; plane: ProfileRegion['plane']; chains: readonly ExtrudeWireChain[] }
+      if (req.wires !== undefined) {
+        source = req.wires
+      } else {
+        const profiles = req.profiles ?? (req.profile !== undefined ? [req.profile] as [ProfileRegion] : undefined)
+        if (profiles === undefined || profiles.length === 0) return refuse('OPEN_PROFILE', 'a surface extrude needs at least one chain')
+        source = {
+          sketchId: profiles[0].sketchId,
+          plane: profiles[0].plane,
+          chains: profiles.flatMap((profile) => profile.loops.map((segments) => ({ segments, closed: true }))),
+        }
+      }
+      if (source.chains.length === 0) return refuse('OPEN_PROFILE', 'a surface extrude needs at least one chain')
+      const basis = planeBasis(source.plane)
+
+      // Every chain is checked joined, and open or closed as it says, before
+      // the kernel is asked for anything.
+      for (const chain of source.chains) {
+        const first = chain.segments[0]?.srcId ?? '(empty chain)'
+        if (chain.segments.length === 0) return refuse('OPEN_PROFILE', 'a surface chain needs at least one curve')
+        let span = 1
+        for (const seg of chain.segments) {
+          for (const v of seg.kind === 'line' ? [seg.a, seg.b] : [seg.c]) span = Math.max(span, Math.abs(v[0]), Math.abs(v[1]))
+          if (seg.kind === 'arc') span = Math.max(span, seg.r)
+        }
+        const joinTol = Math.max(1e-6, span * 1e-9)
+        const segs = chain.segments.map(thinSegFrom)
+        const near = (p: ThinP2, q: ThinP2): boolean => Math.hypot(p[0] - q[0], p[1] - q[1]) <= joinTol
+        for (let i = 0; i + 1 < segs.length; i++) {
+          if (!near(thinAt(segs[i], 1), thinAt(segs[i + 1], 0))) {
+            return refuse('OPEN_PROFILE', `the chain breaks between ${segs[i].srcId} and ${segs[i + 1].srcId} in its travel order`)
+          }
+        }
+        const meets = near(thinAt(segs[segs.length - 1], 1), thinAt(segs[0], 0))
+        if (chain.closed && !meets) return refuse('OPEN_PROFILE', `the boundary of ${first} does not close on itself`)
+        if (!chain.closed && meets) return refuse('OPEN_PROFILE', `the chain of ${first} ends where it starts, so it is a closed boundary, not an open chain`)
+      }
+
+      let startDistance = 0
+      let endDistance = 0
+      let resolvedTargets: ExtrudeEndTargetIdentity[] = []
+      if (req.end.kind === 'blind') {
+        endDistance = req.end.distance
+      } else if (req.end.kind === 'symmetric') {
+        startDistance = -req.end.distance / 2
+        endDistance = req.end.distance / 2
+      } else if (req.end.kind === 'throughAll') {
+        const dir = scale(basis.normal, req.end.direction)
+        const range = this.#throughAllRange(req, basis.origin, dir, req.end.targets, req.end.symmetric === true)
+        if (!range.ok) return refuse(range.code, range.reason)
+        startDistance = req.end.symmetric ? range.start : req.end.direction * range.start
+        endDistance = req.end.symmetric ? range.end : req.end.direction * range.end
+        resolvedTargets = range.identities
+      } else if (req.end.kind === 'toFace' || req.end.kind === 'toVertex') {
+        const dir = scale(basis.normal, req.end.direction)
+        const terminal = req.end.kind === 'toFace'
+          ? this.#selectedFaceTerminal(req, basis.origin, dir, req.end.target, req.end.offset ?? 0)
+          : this.#selectedVertexTerminal(req, basis.origin, dir, req.end.target, req.end.offset ?? 0)
+        if (!terminal.ok) return refuse(terminal.code, terminal.reason)
+        endDistance = req.end.direction * terminal.terminal.distance
+        resolvedTargets = terminal.terminal.targets
+      } else {
+        return refuse('KERNEL_OP_FAILED', `${req.end.kind === 'toPart' ? 'Up to part' : 'Up to next'} stops a filled section on a body, and a surface has no filled section; use Blind, Symmetric, Through all, Up to face or Up to vertex`)
+      }
+      const sweepDistance = endDistance - startDistance
+      const rangeRefusal = extrudeRangeRefusal(startDistance, endDistance)
+      if (rangeRefusal) return rangeRefusal
+      if (!Number.isFinite(sweepDistance) || Math.abs(sweepDistance) <= 1e-7) {
+        return refuse('KERNEL_OP_FAILED', 'resolved end condition has zero or non-finite depth')
+      }
+
+      const extVec = scale(basis.normal, sweepDistance)
+      const start = scale(basis.normal, startDistance)
+      const sheets: ShapeHandle[] = []
+      for (const chain of source.chains) {
+        let wire = this.#buildLoopWireForLoft(chain.segments, basis, scratch)
+        if (startDistance !== 0) {
+          wire = k.translate(wire, start[0], start[1], start[2])
+          scratch.push(wire)
+        }
+        const sheet = k.extrude(wire, extVec[0], extVec[1], extVec[2])
+        scratch.push(sheet)
+        if (!k.isValid(sheet) || k.getSubShapes(sheet, 'solid').length !== 0) {
+          return refuse('INVALID_RESULT', `the surface of ${chain.segments[0].srcId} is not a valid sheet`)
+        }
+        sheets.push(sheet)
+      }
+      let shape = sheets[0]
+      if (sheets.length > 1) {
+        shape = k.makeCompound(sheets)
+        scratch.push(shape)
+      }
+      if (!k.isValid(shape)) return refuse('INVALID_RESULT', 'the extruded surfaces are not a valid shape')
+
+      const repOffset = scale(basis.normal, (startDistance + endDistance) / 2)
+      const segReps = source.chains.flatMap((chain) =>
+        chain.segments.map((seg) => ({ srcId: seg.srcId, rep: add(lift(basis, segRep2d(seg)), repOffset) })))
+      const assign = this.#assignSweptFaceIds(shape, {
+        featureId: req.featureId,
+        sketchId: source.sketchId,
+        mode: 'XTR',
+        segReps,
+        capScore: (c: Vec3T) => dot(c, basis.normal),
+      })
+      // A face no source curve made would be named a cap; a sheet has none.
+      const capIds = new Set([extrudeCapId(req.featureId, source.sketchId, 'start'), extrudeCapId(req.featureId, source.sketchId, 'end')])
+      const stray = assign.generated.find((id) => capIds.has(id.replace(/#\d+$/, '')))
+      if (stray !== undefined) return refuse('INVALID_RESULT', 'the extruded surface has a face no sketch curve generated')
+
+      const handle = this.#mint({ shape: shape as number, faceMap: assign.faceMap, snapshots: assign.snapshots })
+      bodyShape = shape
+      const geometry: Record<StableId, ContractGeometrySnapshot> = {}
+      for (const [id, snap] of assign.snapshots) geometry[id] = toContractGeometry(snap)
+      return {
+        ok: true,
+        body: handle,
+        elementMap: { featureId: req.featureId, modified: {}, generated: assign.generated, deleted: [], geometry },
+        resolvedExtrudeEnd: { kind: req.end.kind, startDistance, endDistance, targets: resolvedTargets },
+        diagnostics: okDiag(),
+      }
+    } catch (e) {
+      return {
+        ok: false,
+        diagnostics: [{ code: 'KERNEL_OP_FAILED', severity: 'error', params: { op: 'extrude:surface', message: (e instanceof Error ? e.message : String(e)).slice(0, 200) } }],
+      }
+    } finally {
+      for (const s of scratch) {
+        if (s === bodyShape) continue
+        try { k.release(s) } catch { /* already released */ }
+      }
+    }
+  }
+
   // ---- thin closed-wall extrude (WO-3233) --------------------------------
   //
   // Each loop of each profile becomes a band between two sharp-corner offsets
@@ -2896,8 +3120,8 @@ export class GeomEngine {
       if (typeof t !== 'number' || !Number.isFinite(t) || !(t > 0)) {
         return refuse('KERNEL_OP_FAILED', `thin wall thickness must be a positive finite length, got ${String(t)}`)
       }
-      const profiles = 'profiles' in req && req.profiles !== undefined ? req.profiles : [req.profile]
-      if (profiles.length === 0) return refuse('KERNEL_OP_FAILED', 'extrude requires at least one profile region')
+      const profiles = req.profiles ?? (req.profile !== undefined ? [req.profile] as [ProfileRegion] : undefined)
+      if (profiles === undefined || profiles.length === 0) return refuse('KERNEL_OP_FAILED', 'extrude requires at least one profile region')
       const primaryProfile = profiles[0]
       const basis = planeBasis(primaryProfile.plane)
 
@@ -2940,6 +3164,8 @@ export class GeomEngine {
       if (!ends.ok) return refuse(ends.code, ends.reason)
       const { ranges } = ends
       for (const range of ranges) {
+        const rangeRefusal = extrudeRangeRefusal(range.start, range.end)
+        if (rangeRefusal) return rangeRefusal
         const sweep = range.end - range.start
         if (!Number.isFinite(sweep) || Math.abs(sweep) <= 1e-7) {
           return refuse('KERNEL_OP_FAILED', 'resolved end condition has zero or non-finite depth')
@@ -3485,7 +3711,7 @@ export class GeomEngine {
     targetHandle: BodyHandle,
     toolShape: ShapeHandle,
     sweepParams: SweepLineageParams,
-  ): { opResult: OpResult; bodyShape: ShapeHandle } {
+  ): { opResult: OpResult; bodyShape: ShapeHandle | null } {
     // Tool's own constructed lineage (used only to relabel the new walls).
     const toolAssign = this.#assignSweptFaceIds(toolShape, sweepParams)
     return this.#applyToolBoolean(featureId, op, targetHandle, toolShape, toolAssign)
@@ -3502,7 +3728,7 @@ export class GeomEngine {
     targetHandle: BodyHandle,
     toolShape: ShapeHandle,
     toolAssign: { faceMap: Map<number, StableId>; snapshots: Map<StableId, GeometrySnapshot>; generated: StableId[] },
-  ): { opResult: OpResult; bodyShape: ShapeHandle } {
+  ): { opResult: OpResult; bodyShape: ShapeHandle | null } {
     const k = this.#k()
     const target = this.#rec(targetHandle)
 
@@ -3535,6 +3761,16 @@ export class GeomEngine {
     try {
       // TEST-ONLY (GEO-3 R1): drive the post-boolean error path.
       this.#sweepFaultAfterBoolean?.()
+
+      if (op === 'intersect' && k.getVolume(evo.result) <= 1e-12) {
+        k.release(evo.result)
+        return {
+          bodyShape: null,
+          opResult: { ok: false, diagnostics: [{ code: 'KERNEL_OP_FAILED', severity: 'error', params: {
+            op, refusal: 'emptyIntersect', reason: refusalWords.emptyIntersect,
+          } }] },
+        }
+      }
 
       const opCode = op === 'cut' ? 'CUT' : op === 'add' ? 'FUS' : 'INT'
       const resultFaces = this.#faceProbes(evo.result)
@@ -3622,6 +3858,15 @@ export class GeomEngine {
     const P = (v: Vec3T): Vec3 => ({ x: v[0], y: v[1], z: v[2] })
     const edges: ShapeHandle[] = []
     for (const seg of path.segments) {
+      if (seg.kind === 'spline') {
+        // WO-3268: each span is the sketch curve's own exact (rational) Bezier.
+        for (const sp of seg.spans) {
+          const edge = this.#bezierSpanEdge({ poles: sp.poles, ...(sp.weights ? { weights: sp.weights } : {}) }, basis)
+          scratch.push(edge)
+          edges.push(edge)
+        }
+        continue
+      }
       let edge: ShapeHandle
       if (seg.kind === 'line') {
         edge = k.makeLineEdge(P(lift(basis, seg.a)), P(lift(basis, seg.b)))
@@ -3640,6 +3885,15 @@ export class GeomEngine {
     return wire
   }
 
+  /** WO-3268: one exact Bezier span (sketch-plane coords) as a kernel B-spline
+   *  edge: clamped single-span knots, the span's own poles and weights. */
+  #bezierSpanEdge(span: BezierSpan2D, basis: PlaneBasis): ShapeHandle {
+    const p = span.poles.length - 1
+    const poles = span.poles.flatMap((q) => lift(basis, [q[0], q[1]]))
+    const weights = span.poles.map((_, i) => span.weights?.[i] ?? 1)
+    return this.#k().makeBSplineEdge(poles, weights, [0, 1], [p + 1, p + 1], p)
+  }
+
   /**
    * Constructed lineage for a pipe (sweep) solid. Each side face is matched to
    * the (profile segment x path segment) pair that generated it — the profile
@@ -3656,7 +3910,7 @@ export class GeomEngine {
       featureId: string
       sketchId: string
       profile: ProfileRegion
-      pathSegs: Array<{ srcId: string; geom: SegGeom2D }>
+      pathSegs: Array<{ srcId: string; idSuffix: string; geom: SegGeom2D }>
       pathBasis: PlaneBasis
       startTan: Vec3T
       endTan: Vec3T
@@ -3673,14 +3927,14 @@ export class GeomEngine {
       const midFrames = params.pathSegs.map((ps) => {
         const mid3d = lift(params.pathBasis, ps.geom.mid)
         const midTan = liftDir(params.pathBasis, ps.geom.tMid)
-        return { pathSrc: ps.srcId, basis: frameFromNormal(mid3d, midTan, params.xHint) }
+        return { pathSrc: ps.srcId, idSuffix: ps.idSuffix, basis: frameFromNormal(mid3d, midTan, params.xHint) }
       })
       const profSegs: Array<{ srcId: string; rep2d: [number, number] }> = []
       for (const loop of params.profile.loops) {
         for (const seg of loop) profSegs.push({ srcId: seg.srcId, rep2d: segRep2d(seg) })
       }
 
-      const sides = new Map<string, { profSrc: string; pathSrc: string; probes: FaceProbe[] }>()
+      const sides = new Map<string, { profSrc: string; pathSrc: string; idSuffix: string; probes: FaceProbe[] }>()
       const caps: FaceProbe[] = []
       faces.forEach((f) => {
         const probe = this.#probeFace(f)
@@ -3692,19 +3946,19 @@ export class GeomEngine {
             return
           }
         }
-        let bestKey: { profSrc: string; pathSrc: string } | null = null
+        let bestKey: { profSrc: string; pathSrc: string; idSuffix: string } | null = null
         let bestDist = Infinity
         for (const pf of midFrames) {
           for (const ps of profSegs) {
             const rp = lift(pf.basis, ps.rep2d)
             const cp = k.projectPointOnFace(f, { x: rp[0], y: rp[1], z: rp[2] })
             const d = Math.hypot(cp.x - rp[0], cp.y - rp[1], cp.z - rp[2])
-            if (d < bestDist) { bestDist = d; bestKey = { profSrc: ps.srcId, pathSrc: pf.pathSrc } }
+            if (d < bestDist) { bestDist = d; bestKey = { profSrc: ps.srcId, pathSrc: pf.pathSrc, idSuffix: pf.idSuffix } }
           }
         }
         if (bestKey && bestDist <= tol) {
-          const key = `${bestKey.profSrc}x${bestKey.pathSrc}`
-          const g = sides.get(key) ?? { profSrc: bestKey.profSrc, pathSrc: bestKey.pathSrc, probes: [] }
+          const key = `${bestKey.profSrc}x${bestKey.pathSrc}${bestKey.idSuffix}`
+          const g = sides.get(key) ?? { profSrc: bestKey.profSrc, pathSrc: bestKey.pathSrc, idSuffix: bestKey.idSuffix, probes: [] }
           g.probes.push(probe)
           sides.set(key, g)
         } else {
@@ -3717,7 +3971,7 @@ export class GeomEngine {
       const generated: StableId[] = []
       for (const g of sides.values()) {
         const sorted = [...g.probes].sort((a, b) => compareSnapshots(a.snapshot, b.snapshot))
-        const base = sweepSideId(params.featureId, g.profSrc, g.pathSrc)
+        const base = sweepSideId(params.featureId, g.profSrc, g.pathSrc) + g.idSuffix
         sorted.forEach((p, j) => {
           const id: StableId = sorted.length === 1 ? base : `${base}#${j}`
           faceMap.set(p.hash, id)
@@ -3766,6 +4020,18 @@ export class GeomEngine {
     const g: [number, number] = [dot(ctx.placement.xDir, leftN), dot(ctx.placement.yDir, leftN)]
     const defect = chainDefect(legs, profileOffsetRange(req.profile.loops[0], g))
     if (defect) return { reason: `${defect} (path ${req.path.sketchId})` }
+    // WO-3268: a corner at a spline is kept only when the kernel's joint there
+    // measures as the true mitre; two-leg volume first, so the corner is named.
+    const checked = mitreCheckedCorners(legs)
+    for (const i of checked) {
+      let why: string | null
+      try {
+        why = this.#cornerVolumeMismatch(req, legs, i, ctx, scratch)
+      } catch {
+        why = 'the kernel could not build it'
+      }
+      if (why) return { reason: `${curveCornerRefusal(legs, i, why)} (path ${req.path.sketchId})` }
+    }
 
     const spine = this.#buildPathWire(req.path, ctx.pathBasis, scratch)
     let solid: ShapeHandle
@@ -3786,6 +4052,15 @@ export class GeomEngine {
     if (!k.isValid(solid) || solids.length !== 1 || !(k.getVolume(solid) > 1e-12)) {
       return { reason: `the right-corner sweep of profile ${req.profile.sketchId} along path ${req.path.sketchId} did not produce one valid solid` }
     }
+    if (checked.length > 0) {
+      let wrong: { i: number; why: string } | null
+      try {
+        wrong = this.#builtCornerMismatch(solid, req, legs, checked, ctx, scratch)
+      } catch {
+        wrong = { i: checked[0], why: 'it could not be compared with the mitre' }
+      }
+      if (wrong) return { reason: `${curveCornerRefusal(legs, wrong.i, wrong.why)} (path ${req.path.sketchId})` }
+    }
     let overlap: string | null
     try {
       overlap = this.#chainSelfOverlap(req, legs, ctx, scratch)
@@ -3796,6 +4071,202 @@ export class GeomEngine {
     const assign = this.#assignChainSweepFaceIds(solid, req, legs, ctx, scratch)
     if ('reason' in assign) return assign
     return { solid, assign }
+  }
+
+  /**
+   * WO-3268: the transported profile frame at parameter u of leg `i`, moved
+   * `back` mm backwards along the leg's tangent there (an extension's start).
+   */
+  #chainFrameAt(legs: ChainLeg[], i: number, u: number, back: number, ctx: { pathBasis: PlaneBasis; placement: PlaneBasis }): PlaneBasis {
+    const N = ctx.pathBasis.normal
+    const leg = legs[i]
+    const turn = turnBeforeLeg(legs, i) + turnWithinLeg(leg, u)
+    const { p, t } = legPointAt(leg, u)
+    const t3 = normalize(add(scale(ctx.pathBasis.xDir, t[0]), scale(ctx.pathBasis.yDir, t[1])))
+    return {
+      origin: sub(lift(ctx.pathBasis, p), scale(t3, back)),
+      xDir: rotateAboutAxis(ctx.placement.xDir, [0, 0, 0], N, turn),
+      yDir: rotateAboutAxis(ctx.placement.yDir, [0, 0, 0], N, turn),
+      normal: t3,
+    }
+  }
+
+  /** WO-3268: one whole leg as a kernel edge (pushed to scratch). */
+  #legEdge(leg: ChainLeg, basis: PlaneBasis, scratch: ShapeHandle[]): ShapeHandle {
+    const k = this.#k()
+    const P = (v: Vec3T): Vec3 => ({ x: v[0], y: v[1], z: v[2] })
+    const at = (u: number): Vec3 => P(lift(basis, legPointAt(leg, u).p))
+    const edge = leg.kind === 'line'
+      ? k.makeLineEdge(at(0), at(leg.length))
+      : leg.kind === 'spline'
+        ? this.#bezierSpanEdge(leg.bez!, basis)
+        : k.makeArcEdge(at(0), at(Math.abs(leg.sweep!) / 2), at(Math.abs(leg.sweep!)))
+    scratch.push(edge)
+    return edge
+  }
+
+  /** WO-3268: how far past a corner the profile can reach along either tangent:
+   *  the profile's largest distance from the path start, R, times
+   *  tan(|turn| / 2), plus R as margin. */
+  #cornerReach(req: SweepRequest, legs: ChainLeg[], i: number, ctx: { placement: PlaneBasis; start3d: Vec3T }): { R: number; e: number } {
+    let R = 0
+    for (const loop of req.profile.loops) {
+      for (const s of loop) {
+        if (s.kind === 'line') R = Math.max(R, len(sub(lift(ctx.placement, s.a), ctx.start3d)), len(sub(lift(ctx.placement, s.b), ctx.start3d)))
+        else R = Math.max(R, len(sub(lift(ctx.placement, s.c), ctx.start3d)) + s.r)
+      }
+    }
+    return { R, e: R * (Math.tan(Math.abs(legs[i].turnOut) / 2) + 1) }
+  }
+
+  /**
+   * WO-3268: the independent tangent-bisector mitre at corner i for one loop:
+   * leg i continued straight along its end tangent and leg i + 1 started
+   * straight along its start tangent, each swept rigidly (no corner) and cut by
+   * the bisector plane of the two tangents. Returns the two kept pieces.
+   */
+  #cornerMitrePieces(
+    loop: ProfileRegion['loops'][number],
+    legs: ChainLeg[],
+    i: number,
+    e: number,
+    ctx: { pathBasis: PlaneBasis; placement: PlaneBasis },
+    scratch: ShapeHandle[],
+  ): { a: ShapeHandle; b: ShapeHandle } {
+    const k = this.#k()
+    const P = (v: Vec3T): Vec3 => ({ x: v[0], y: v[1], z: v[2] })
+    const A = legs[i], B = legs[i + 1]
+    const C = lift(ctx.pathBasis, A.end)
+    const ta = normalize(add(scale(ctx.pathBasis.xDir, A.tEnd[0]), scale(ctx.pathBasis.yDir, A.tEnd[1])))
+    const tb = normalize(add(scale(ctx.pathBasis.xDir, B.tStart[0]), scale(ctx.pathBasis.yDir, B.tStart[1])))
+    const extA = k.makeLineEdge(P(C), P(add(C, scale(ta, e))))
+    const extB = k.makeLineEdge(P(sub(C, scale(tb, e))), P(C))
+    scratch.push(extA, extB)
+    const wireA = k.makeWire([this.#legEdge(A, ctx.pathBasis, scratch), extA])
+    const wireB = k.makeWire([extB, this.#legEdge(B, ctx.pathBasis, scratch)])
+    scratch.push(wireA, wireB)
+    const tubeA = k.sweep(this.#buildLoopWireForLoft(loop, this.#chainFrameAt(legs, i, 0, 0, ctx), scratch), wireA, TransitionMode.Transformed)
+    scratch.push(tubeA)
+    const tubeB = k.sweep(this.#buildLoopWireForLoft(loop, this.#chainFrameAt(legs, i + 1, 0, e, ctx), scratch), wireB, TransitionMode.Transformed)
+    scratch.push(tubeB)
+    const hs = k.halfSpace(P(C), P(normalize(add(ta, tb))))
+    scratch.push(hs)
+    const aInside = k.containsPoint(hs, P(sub(C, ta)))
+    const a = aInside ? k.common(tubeA, hs) : k.cut(tubeA, hs)
+    scratch.push(a)
+    const b = aInside ? k.cut(tubeB, hs) : k.common(tubeB, hs)
+    scratch.push(b)
+    return { a, b }
+  }
+
+  /**
+   * WO-3268: corner i built on its own (legs i and i + 1, right-corner) against
+   * the independent mitre, per profile loop. Null when it is one valid solid
+   * whose volume is the mitre's within CORNER_MITRE_REL_VOL; otherwise how it
+   * differs.
+   */
+  #cornerVolumeMismatch(
+    req: SweepRequest,
+    legs: ChainLeg[],
+    i: number,
+    ctx: { pathBasis: PlaneBasis; placement: PlaneBasis; start3d: Vec3T },
+    scratch: ShapeHandle[],
+  ): string | null {
+    const k = this.#k()
+    const { e } = this.#cornerReach(req, legs, i, ctx)
+    for (const loop of req.profile.loops) {
+      const spine = k.makeWire([this.#legEdge(legs[i], ctx.pathBasis, scratch), this.#legEdge(legs[i + 1], ctx.pathBasis, scratch)])
+      scratch.push(spine)
+      const raw = k.sweep(this.#buildLoopWireForLoft(loop, this.#chainFrameAt(legs, i, 0, 0, ctx), scratch), spine, TransitionMode.RightCorner)
+      scratch.push(raw)
+      const rawSolids = k.getSubShapes(raw, 'solid')
+      scratch.push(...rawSolids)
+      if (!k.isValid(raw) || rawSolids.length !== 1) return 'it is not one valid solid'
+      const { a, b } = this.#cornerMitrePieces(loop, legs, i, e, ctx, scratch)
+      const mitre = k.getVolume(a) + k.getVolume(b)
+      const v = k.getVolume(raw)
+      if (!(mitre > 0) || !(Math.abs(v - mitre) <= CORNER_MITRE_REL_VOL * mitre)) {
+        const pct = mitre > 0 ? Number((((v - mitre) / mitre) * 100).toPrecision(2)) : NaN
+        return Number.isFinite(pct) ? `its volume is ${pct > 0 ? '+' : ''}${pct} % off the mitre's` : 'the mitre could not be measured'
+      }
+    }
+    return null
+  }
+
+  /**
+   * WO-3268: the built solid against the independent mitre around each checked
+   * corner, sampled on a CORNER_SAMPLES grid in a box around the corner (the
+   * corner-control.mjs measure). The mitre is every leg that can reach the box,
+   * each swept rigidly along its own centreline, continued straight past each
+   * of its corners and kept on its own side of that corner's bisector plane;
+   * a sample is in it when it is in such a piece of the outer loop and in no
+   * piece of a hole.
+   */
+  #builtCornerMismatch(
+    solid: ShapeHandle,
+    req: SweepRequest,
+    legs: ChainLeg[],
+    checked: number[],
+    ctx: { pathBasis: PlaneBasis; placement: PlaneBasis; start3d: Vec3T },
+    scratch: ShapeHandle[],
+  ): { i: number; why: string } | null {
+    const k = this.#k()
+    const P = (v: Vec3T): Vec3 => ({ x: v[0], y: v[1], z: v[2] })
+    const N = ctx.pathBasis.normal
+    const t3 = (t: [number, number]): Vec3T => normalize(add(scale(ctx.pathBasis.xDir, t[0]), scale(ctx.pathBasis.yDir, t[1])))
+    const reach = legs.map((_, j) => (j + 1 < legs.length && legs[j].turnOut !== 0 ? this.#cornerReach(req, legs, j, ctx).e : 0))
+    const R = this.#cornerReach(req, legs, 0, ctx).R
+    const built = new Map<number, Array<{ tube: ShapeHandle; keep: (p: Vec3T) => boolean }>>()
+    const pieceOf = (j: number): Array<{ tube: ShapeHandle; keep: (p: Vec3T) => boolean }> => {
+      const have = built.get(j)
+      if (have) return have
+      const leg = legs[j]
+      const eIn = j > 0 ? reach[j - 1] : 0, eOut = reach[j]
+      const S = lift(ctx.pathBasis, leg.start), E = lift(ctx.pathBasis, leg.end)
+      const tS = t3(leg.tStart), tE = t3(leg.tEnd)
+      const edges: ShapeHandle[] = []
+      if (eIn > 0) { const x = k.makeLineEdge(P(sub(S, scale(tS, eIn))), P(S)); scratch.push(x); edges.push(x) }
+      edges.push(this.#legEdge(leg, ctx.pathBasis, scratch))
+      if (eOut > 0) { const x = k.makeLineEdge(P(E), P(add(E, scale(tE, eOut)))); scratch.push(x); edges.push(x) }
+      const wire = k.makeWire(edges)
+      scratch.push(wire)
+      const bIn = eIn > 0 ? normalize(add(t3(legs[j - 1].tEnd), tS)) : null
+      const bOut = eOut > 0 ? normalize(add(tE, t3(legs[j + 1].tStart))) : null
+      const keep = (p: Vec3T): boolean => (!bIn || dot(sub(p, S), bIn) >= 0) && (!bOut || dot(sub(p, E), bOut) <= 0)
+      const out = req.profile.loops.map((loop) => {
+        const tube = k.sweep(this.#buildLoopWireForLoft(loop, this.#chainFrameAt(legs, j, 0, eIn, ctx), scratch), wire, TransitionMode.Transformed)
+        scratch.push(tube)
+        return { tube, keep }
+      })
+      built.set(j, out)
+      return out
+    }
+    for (const i of checked) {
+      const C = lift(ctx.pathBasis, legs[i].end)
+      const H = R * (1 + 1 / Math.cos(Math.abs(legs[i].turnOut) / 2))
+      const boxRadius = Math.hypot(H, H, R)
+      const corner = k.makeVertex(C[0], C[1], C[2])
+      scratch.push(corner)
+      const near = legs.flatMap((leg, j) => {
+        if (j === i || j === i + 1) return [j]
+        const edge = this.#legEdge(leg, ctx.pathBasis, scratch)
+        return k.distanceBetween(edge, corner) <= boxRadius + R + Math.max(reach[j], j > 0 ? reach[j - 1] : 0) ? [j] : []
+      }).map(pieceOf)
+      const inLoop = (p: Vec3T, l: number): boolean => near.some((loops) => loops[l].keep(p) && k.containsPoint(loops[l].tube, P(p)))
+      let disagree = 0
+      const n = CORNER_SAMPLES.n, nz = CORNER_SAMPLES.nz
+      for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) for (let z = 0; z < nz; z++) {
+        const p = add(add(add(C, scale(ctx.pathBasis.xDir, -H + (2 * H * (x + 0.5)) / n)), scale(ctx.pathBasis.yDir, -H + (2 * H * (y + 0.5)) / n)), scale(N, -R + (2 * R * (z + 0.5)) / nz))
+        let inMitre = inLoop(p, 0)
+        for (let l = 1; inMitre && l < req.profile.loops.length; l++) if (inLoop(p, l)) inMitre = false
+        if (k.containsPoint(solid, P(p)) !== inMitre) disagree++
+      }
+      if (disagree > 0) {
+        const cell = (2 * H / n) ** 2 * (2 * R / nz)
+        return { i, why: `about ${Math.round(disagree * cell * 100) / 100} mm3 around it differs from the mitre` }
+      }
+    }
+    return null
   }
 
   /**
@@ -3817,6 +4288,25 @@ export class GeomEngine {
     const P = (v: Vec3T): Vec3 => ({ x: v[0], y: v[1], z: v[2] })
     const pieces: Array<{ srcId: string; leg: number; u0: number; u1: number }> = []
     legs.forEach((leg, i) => {
+      if (leg.kind === 'spline') {
+        // WO-3268: a spline is checked span by span (one leg each), and a span
+        // that turns more than a quarter is cut where its own tangent has
+        // turned each further quarter, so a curling span can meet itself.
+        const cuts = [0]
+        const quarters = Math.ceil(Math.abs(leg.turn!) / (Math.PI / 2) - 1e-9)
+        for (let qn = 1; qn < quarters; qn++) {
+          const target = qn * (Math.PI / 2)
+          let lo = cuts[cuts.length - 1], hi = 1
+          for (let it = 0; it < 50; it++) {
+            const mid = (lo + hi) / 2
+            if (Math.abs(bezierTurn(leg.bez!, mid)) < target) lo = mid; else hi = mid
+          }
+          cuts.push((lo + hi) / 2)
+        }
+        cuts.push(1)
+        for (let j = 0; j + 1 < cuts.length; j++) pieces.push({ srcId: leg.srcId, leg: i, u0: cuts[j], u1: cuts[j + 1] })
+        return
+      }
       const n = leg.kind === 'arc' ? Math.max(1, Math.ceil(Math.abs(leg.sweep!) / (Math.PI / 2) - 1e-9)) : 1
       const span = leg.kind === 'arc' ? Math.abs(leg.sweep!) : leg.length
       for (let j = 0; j < n; j++) pieces.push({ srcId: leg.srcId, leg: i, u0: (span * j) / n, u1: (span * (j + 1)) / n })
@@ -3825,7 +4315,7 @@ export class GeomEngine {
     const at = (leg: ChainLeg, u: number): Vec3T => lift(ctx.pathBasis, legPointAt(leg, u).p)
     const solids = pieces.map((pc) => {
       const leg = legs[pc.leg]
-      const turn = turnBeforeLeg(legs, pc.leg) + (leg.kind === 'arc' ? Math.sign(leg.sweep!) * pc.u0 : 0)
+      const turn = turnBeforeLeg(legs, pc.leg) + turnWithinLeg(leg, pc.u0)
       const { t } = legPointAt(leg, pc.u0)
       const frame: PlaneBasis = {
         origin: at(leg, pc.u0),
@@ -3835,7 +4325,9 @@ export class GeomEngine {
       }
       const edge = leg.kind === 'line'
         ? k.makeLineEdge(P(at(leg, pc.u0)), P(at(leg, pc.u1)))
-        : k.makeArcEdge(P(at(leg, pc.u0)), P(at(leg, (pc.u0 + pc.u1) / 2)), P(at(leg, pc.u1)))
+        : leg.kind === 'spline'
+          ? this.#bezierSpanEdge(bezierSubSpan(leg.bez!, pc.u0, pc.u1), ctx.pathBasis)
+          : k.makeArcEdge(P(at(leg, pc.u0)), P(at(leg, (pc.u0 + pc.u1) / 2)), P(at(leg, pc.u1)))
       scratch.push(edge)
       const spine = k.makeWire([edge])
       scratch.push(spine)
@@ -3847,10 +4339,19 @@ export class GeomEngine {
       for (let j = i + 2; j < pieces.length; j++) {
         const common = k.common(solids[i].s, solids[j].s)
         scratch.push(common)
-        if (k.getVolume(common) > 1e-6 * Math.min(solids[i].v, solids[j].v)) {
+        // WO-3268: a boolean between two freeform pipes can come back empty
+        // although they cross (measured: a looping spline's first and last
+        // spans, common 0 while the solids' distance is 7e-16), so pieces the
+        // common calls apart must also be apart by distance. Two pieces that
+        // are not neighbours touch only where the swept solid meets itself.
+        // Line and arc pieces keep the common-volume rule alone.
+        const freeform = legs[pieces[i].leg].kind === 'spline' || legs[pieces[j].leg].kind === 'spline'
+        const overlapping = k.getVolume(common) > 1e-6 * Math.min(solids[i].v, solids[j].v)
+          || (freeform && k.distanceBetween(solids[i].s, solids[j].s) <= 1e-7)
+        if (overlapping) {
           const a = pieces[i].srcId, b = pieces[j].srcId
           return a === b
-            ? `the profile swept along arc ${a} of path ${req.path.sketchId} runs into itself`
+            ? `the profile swept along ${legs[pieces[i].leg].kind === 'spline' ? 'spline' : 'arc'} ${a} of path ${req.path.sketchId} runs into itself`
             : `the profile swept along path ${req.path.sketchId} runs into itself between segments ${a} and ${b}`
         }
       }
@@ -3890,10 +4391,10 @@ export class GeomEngine {
     const endSpan = legSpanAt(last, qc)
     const capAt = {
       start: { centroid: chainPoint3d(ctx.pathBasis, first, 0, qc, hc), tangent: ctx.startTan },
-      end: { centroid: chainPoint3d(ctx.pathBasis, last, endSpan ? endSpan.u1 : last.length, qc, hc), tangent: ctx.endTan },
+      end: { centroid: chainPoint3d(ctx.pathBasis, last, endSpan ? endSpan.u1 : legEndU(last), qc, hc), tangent: ctx.endTan },
     }
 
-    const reps: Array<{ profSrc: string; pathSrc: string; vertex: ShapeHandle }> = []
+    const reps: Array<{ profSrc: string; pathSrc: string; idSuffix: string; vertex: ShapeHandle }> = []
     for (const loop of req.profile.loops) {
       for (const seg of loop) {
         const [q, h] = toQH(lift(ctx.placement, segRep2d(seg)))
@@ -3902,7 +4403,7 @@ export class GeomEngine {
           if (!p) continue
           const vertex = k.makeVertex(p[0], p[1], p[2])
           scratch.push(vertex)
-          reps.push({ profSrc: seg.srcId, pathSrc: leg.srcId, vertex })
+          reps.push({ profSrc: seg.srcId, pathSrc: leg.srcId, idSuffix: leg.idSuffix, vertex })
         }
       }
     }
@@ -3910,7 +4411,7 @@ export class GeomEngine {
     const faces = k.getSubShapes(resultShape, 'face')
     try {
       const caps: { start: FaceProbe[]; end: FaceProbe[] } = { start: [], end: [] }
-      const sides = new Map<string, { profSrc: string; pathSrc: string; probes: FaceProbe[] }>()
+      const sides = new Map<string, { profSrc: string; pathSrc: string; idSuffix: string; probes: FaceProbe[] }>()
       let unmatched = 0
       for (const f of faces) {
         const probe = this.#probeFace(f)
@@ -3930,8 +4431,8 @@ export class GeomEngine {
           if (d < bestDist) { bestDist = d; best = r }
         }
         if (!best || bestDist > tol) { unmatched++; continue }
-        const key = `${best.profSrc}x${best.pathSrc}`
-        const grp = sides.get(key) ?? { profSrc: best.profSrc, pathSrc: best.pathSrc, probes: [] }
+        const key = `${best.profSrc}x${best.pathSrc}${best.idSuffix}`
+        const grp = sides.get(key) ?? { profSrc: best.profSrc, pathSrc: best.pathSrc, idSuffix: best.idSuffix, probes: [] }
         grp.probes.push(probe)
         sides.set(key, grp)
       }
@@ -3945,7 +4446,7 @@ export class GeomEngine {
       const put = (p: FaceProbe, id: StableId): void => { faceMap.set(p.hash, id); snapshots.set(id, p.snapshot); generated.push(id) }
       for (const grp of sides.values()) {
         const sorted = [...grp.probes].sort((a, b) => compareSnapshots(a.snapshot, b.snapshot))
-        const base = sweepSideId(req.featureId, grp.profSrc, grp.pathSrc)
+        const base = sweepSideId(req.featureId, grp.profSrc, grp.pathSrc) + grp.idSuffix
         sorted.forEach((p, j) => put(p, sorted.length === 1 ? base : `${base}#${j}`))
       }
       put(caps.start[0], sweepCapId(req.featureId, req.profile.sketchId, 'start'))
@@ -3955,6 +4456,33 @@ export class GeomEngine {
     } finally {
       for (const f of faces) {
         try { k.release(f) } catch { /* already released */ }
+      }
+    }
+  }
+
+  /**
+   * WO-3268 read-back of the spine makeSweep builds for `path`: each kernel
+   * edge's curve type, and how far each given model point lies from the wire.
+   * A check seam (spine fidelity is judged against the sketch's own
+   * evaluator); it builds nothing that outlives the call.
+   */
+  inspectSweepSpine(path: SweepRequest['path'], points: Vec3[]): { curveTypes: string[]; distances: number[] } {
+    const k = this.#k()
+    const scratch: ShapeHandle[] = []
+    try {
+      const wire = this.#buildPathWire(path, planeBasis(path.plane), scratch)
+      const edges = k.getSubShapes(wire, 'edge')
+      for (const e of edges) scratch.push(e)
+      const curveTypes = edges.map((e) => String(k.curveType(e)))
+      const distances = points.map((p) => {
+        const v = k.makeVertex(p.x, p.y, p.z)
+        scratch.push(v)
+        return k.distanceBetween(v, wire)
+      })
+      return { curveTypes, distances }
+    } finally {
+      for (const s of scratch) {
+        try { k.release(s) } catch { /* already released */ }
       }
     }
   }
@@ -3976,7 +4504,11 @@ export class GeomEngine {
         return fail(`sweep profile ${req.profile.sketchId} is an open loop -- a swept profile must be a closed region`, 'OPEN_PROFILE')
       }
       const pathBasis = planeBasis(req.path.plane)
-      const pathSegs = req.path.segments.map((s) => ({ srcId: s.srcId, geom: segGeom2d(s) }))
+      // A spline step contributes one piece per exact span (WO-3268); lines and
+      // arcs read exactly as before.
+      const pathSegs = req.path.segments.flatMap((s) => s.kind === 'spline'
+        ? chainLegs([s]).map((leg) => ({ srcId: s.srcId, idSuffix: leg.idSuffix, geom: legGeom2d(leg) }))
+        : [{ srcId: s.srcId, idSuffix: '', geom: segGeom2d(s) }])
       const first = pathSegs[0].geom
       const last = pathSegs[pathSegs.length - 1].geom
       const start3d = lift(pathBasis, first.start)
@@ -4289,9 +4821,9 @@ export class GeomEngine {
     const k = this.#k()
     const target = this.#rec(req.body)
     const scratch: ShapeHandle[] = []
-    const fail = (reason: string): OpResult => ({
+    const fail = (reason: string, refusal?: 'holeCutsNothing'): OpResult => ({
       ok: false,
-      diagnostics: [{ code: 'HOLE_FAILED', severity: 'error', params: { face: req.face, reason } }],
+      diagnostics: [{ code: 'HOLE_FAILED', severity: 'error', params: { face: req.face, reason, ...(refusal ? { refusal } : {}) } }],
     })
     if (req.points.length === 0) return fail(`hole feature on face ${req.face} has no points`)
     const st = req.style
@@ -4345,7 +4877,7 @@ export class GeomEngine {
         // against the trimmed boundary and reject 'out' (the silent-no-op class).
         const { u, v } = k.uvFromPoint(faceHandle, { x: p.x, y: p.y, z: p.z })
         if (k.classifyPointOnFace(faceHandle, u, v) === 'out') {
-          return fail(`hole point index ${i} (${p.x}, ${p.y}, ${p.z}) is coplanar with face ${req.face} but lies OUTSIDE its trimmed boundary -- every hole placement must be inside the starting face`)
+          return fail(`hole point index ${i} (${p.x}, ${p.y}, ${p.z}) is coplanar with face ${req.face} but lies OUTSIDE its trimmed boundary -- every hole placement must be inside the starting face`, 'holeCutsNothing')
         }
         if (!planar) {
           starts[i] = [cp.x, cp.y, cp.z]
@@ -4434,7 +4966,7 @@ export class GeomEngine {
         for (let i = 0; i < req.points.length; i++) {
           if (!cutPoints.has(i)) {
             try { k.release(evo.result) } catch { /* already released */ }
-            return fail(`hole point index ${i} (${req.points[i].x}, ${req.points[i].y}, ${req.points[i].z}) on face ${req.face} removed no material -- the placement produced no hole`)
+            return fail(`hole point index ${i} (${req.points[i].x}, ${req.points[i].y}, ${req.points[i].z}) on face ${req.face} removed no material -- the placement produced no hole`, 'holeCutsNothing')
           }
         }
         // Relabel the created hole faces by the nearest hole POINT index (the
@@ -4825,7 +5357,26 @@ export class GeomEngine {
       }
       generated.sort()
 
-      const handle = this.#mint({ shape: moved as number, faceMap, snapshots })
+      // A replacement moves the same material: carry old face names, including
+      // healed losers, into the transform namespace (WO-3406 ruling). COPY
+      // deliberately has fresh identities and inherits no source aliases.
+      const aliases = new Map<StableId, StableId>()
+      if (req.identity === 'replace') {
+        for (const [sourceId, outputs] of Object.entries(modified)) aliases.set(sourceId, outputs[0])
+        for (const loser of source.aliases?.keys() ?? []) {
+          const root = resolveFaceIdVia(source.aliases, loser)
+          const movedRoot = modified[root]?.[0]
+          if (movedRoot) aliases.set(loser, movedRoot)
+        }
+        // P4-22: fold EVERY old name, plain renames included, not only the
+        // inherited (healed) ones. Each moved face gets its live-survivor
+        // marker modified[new]=[new], so restoreBody rebuilds the same alias
+        // map the live body holds and an old face id gives the same resolve()
+        // answer before and after a save (aliasLineageMatrix's invariant).
+        // Edit previews restore a moved owner from this very delta.
+        foldAliasLineageIntoDelta({ aliases, isLive: id => snapshots.has(id), modified })
+      }
+      const handle = this.#mint({ shape: moved as number, faceMap, snapshots, aliases })
       moved = undefined
       const geometry: Record<StableId, ContractGeometrySnapshot> = {}
       for (const [id, snap] of snapshots) geometry[id] = toContractGeometry(snap)
@@ -5105,6 +5656,9 @@ export class GeomEngine {
     opCode: 'FIL' | 'CHM',
     failCode: 'FILLET_RADIUS_TOO_LARGE' | 'CHAMFER_FAILED',
     invoke: (shape: ShapeHandle, edges: ShapeHandle[], inputHashes: number[], value: number) => EvolutionData,
+    /** P5-2: false = a failure names no largest value (a variable fillet has
+     *  two radii; no single smaller one is the answer). */
+    fitSearch = true,
   ): Promise<OpResult> {
     if (isImportedBlendRequest(req)) {
       const changed = this.#editImportedBlend(this.#rec(req.body), req, opCode === 'FIL' ? 'fillet' : 'chamfer', param)
@@ -5208,7 +5762,7 @@ export class GeomEngine {
         const fitKey = `${opCode}|${shapeFingerprint(target.snapshots)}|${[...requestedEdges].sort().join(',')}`
         const known = this.#dressUpFitCache.get(fitKey)
         // Same shape, same edges: an answer below this request still holds.
-        const largest = known !== undefined && known < param
+        const largest = !fitSearch ? undefined : known !== undefined && known < param
           ? known
           : this.#largestFittingDressUp(target.shape as ShapeHandle, edgeHandles, inputHashes, param, invoke)
         if (largest !== undefined) {
@@ -5234,7 +5788,13 @@ export class GeomEngine {
       let evo: EvolutionData
       try {
         evo = invoke(target.shape as ShapeHandle, edgeHandles, inputHashes, param)
-      } catch {
+      } catch (e) {
+        if (e instanceof VariableFilletRefusal) {
+          return { ok: false, diagnostics: [{ code: failCode, severity: 'error', params: { edges: req.edges.join(', '), cause: e.cause, reason: e.message } }] }
+        }
+        if (!fitSearch) {
+          return tooLarge(`a ${describeLaw(req)} variable fillet does not fit on the picked edge${req.edges.length === 1 ? '' : 's'} - try smaller radii`)
+        }
         return tooLarge(`${opCode === 'FIL' ? 'fillet radius' : 'chamfer distance'} ${param} is too large for edge ${req.edges.join(', ')} -- it cannot be constructed without self-intersecting the adjacent faces`)
       }
       let minted = false
@@ -5246,7 +5806,12 @@ export class GeomEngine {
         }
         const resultFaces = this.#faceProbes(evo.result)
         const assign = assignCutFaceIds(req.featureId, target.faceMap, decodeEvolution(evo.modified), resultFaces, target.aliases, opCode)
-        this.#relabelDressUpBandFaces(assign, evo.result, candidates, opCode, req.featureId)
+        // P2-17: an uneven chamfer's band is not symmetric about its edge, so a
+        // neighbouring edge's end point can sit as near it as the picked edge's
+        // own; only the picked edges name its bands.
+        const uneven = 'kind' in req && (req.kind === 'two-distance' || req.kind === 'distance-angle')
+        const pickedHandles = new Set(edgeHandles)
+        this.#relabelDressUpBandFaces(assign, evo.result, uneven ? candidates.filter((c) => pickedHandles.has(c.handle)) : candidates, opCode, req.featureId)
         const handle = this.#mint({ shape: evo.result as number, faceMap: assign.faceMap, snapshots: assign.snapshots , aliases: target.aliases })
         minted = true
         const geometry = this.#sweepBooleanGeometry(assign, target)
@@ -5342,6 +5907,7 @@ export class GeomEngine {
         }],
       }
     }
+    if (req.radiusEnd !== undefined) return this.#applyVariableFillet(req, req.radiusEnd)
     return this.#applyEdgeDressUp(
       req,
       req.radius,
@@ -5349,6 +5915,31 @@ export class GeomEngine {
       'FIL',
       'FILLET_RADIUS_TOO_LARGE',
       (shape, edges, inputHashes, radius) => this.#k().filletWithHistory(shape, edges, radius, inputHashes, HM),
+    )
+  }
+
+  /** P5-2: the linear-law fillet (worker/variableFillet.ts). Never falls back
+   *  to the constant radius: a law it cannot build is refused, body unchanged. */
+  async #applyVariableFillet(req: FilletRequest, radiusEnd: number): Promise<OpResult> {
+    const refuse = (cause: string, reason: string): OpResult => ({
+      ok: false,
+      diagnostics: [{ code: 'FILLET_RADIUS_TOO_LARGE', severity: 'error', params: { edges: req.edges.join(', '), cause, reason } }],
+    })
+    const r0 = req.radius
+    const r1 = radiusEnd
+    if (!Number.isFinite(r0) || !Number.isFinite(r1)) return refuse('law-radius-not-finite', 'a variable fillet needs a number for both radii')
+    if (r0 < 0 || r1 < 0) return refuse('law-radius-negative', 'a fillet radius cannot be below zero')
+    if (r0 === 0 && r1 === 0) return refuse('law-radii-zero', 'a variable fillet needs at least one radius above zero')
+    if (isImportedBlendRequest(req as FilletRequest & { importedFeatureKey?: unknown })) return refuse('law-on-imported-blend', 'an imported rounded edge keeps one radius; a variable radius needs a sharp edge')
+    const flip = req.flip === true
+    return this.#applyEdgeDressUp(
+      req,
+      r0,
+      'radius',
+      'FIL',
+      'FILLET_RADIUS_TOO_LARGE',
+      (shape, edges, inputHashes) => buildVariableFillet(this.#k(), shape, edges, r0, r1, flip, inputHashes, HM),
+      false,
     )
   }
 
@@ -5378,7 +5969,19 @@ export class GeomEngine {
       'distance',
       'CHM',
       'CHAMFER_FAILED',
-      (shape, edges, inputHashes, distance) => this.#k().chamferWithHistory(shape, edges, distance, inputHashes, HM),
+      (shape, edges, inputHashes, distance) => {
+        const kind = req.kind
+        if (kind !== 'two-distance' && kind !== 'distance-angle') {
+          return this.#k().chamferWithHistory(shape, edges, distance, inputHashes, HM)
+        }
+        // P2-17: uneven chamfer. `distance` scales both setbacks together so the
+        // too-large search still answers in the first distance.
+        const k = this.#k()
+        const result = buildUnevenChamfer(k, shape, edges, {
+          kind, distance: req.distance, distance2: req.distance2, angleDeg: req.angleDeg, flip: req.flip,
+        }, req.distance > 0 ? distance / req.distance : 1, HM)
+        return { result, modified: matchFaceHistory(k, shape, result, HM), generated: [], deleted: [] }
+      },
     )
   }
 
@@ -5940,6 +6543,51 @@ export class GeomEngine {
    * one valid solid; duplicate kernel edge handles are collapsed by hash.
    * Recovered sharp edges are recorded before Draft and matched within its
    * actual displacement budget. An ambiguous or lost edge leaves the source. */
+  /** 11-03: the ids of the faces joined to `startHash` through smooth seams
+   *  (the tangent chain the kernel's draft carries the picked face along), the
+   *  picked face itself left out. Sharp edges stop the walk. */
+  #draftTangentChain(shape: ShapeHandle, startHash: number, faceMap: Map<number, StableId>): StableId[] {
+    const k = this.#k()
+    const recs = gatherFaces(k, shape)
+    try {
+      const byHash = new Map(recs.map((f) => [f.hash, f]))
+      const seen = new Set<number>([startHash])
+      const pending = [startHash]
+      while (pending.length > 0) {
+        const f = byHash.get(pending.pop()!)
+        if (f === undefined) continue
+        for (const h of f.neighbours) {
+          const n = byHash.get(h)
+          if (n === undefined || seen.has(h)) continue
+          const dev = measureFaceTangency(k, f, n)
+          if (dev === null || dev > SMOOTH_SEAM_TOL) continue
+          seen.add(h)
+          pending.push(h)
+        }
+      }
+      seen.delete(startHash)
+      return [...seen].flatMap((h) => { const id = faceMap.get(h); return id === undefined ? [] : [id] }).sort()
+    } finally { releaseFaceRecs(k, recs) }
+  }
+
+  /** 11-03: the chamfer faces (ids a chamfer generated) that the face at
+   *  `startHash`, or a face on its tangent chain, meets; empty when none. */
+  #draftWallChamferFaces(shape: ShapeHandle, startHash: number, faceMap: Map<number, StableId>): StableId[] {
+    const wall = new Set<StableId>(this.#draftTangentChain(shape, startHash, faceMap))
+    const start = faceMap.get(startHash)
+    if (start !== undefined) wall.add(start)
+    const recs = gatherFaces(this.#k(), shape)
+    try {
+      const found = new Set<StableId>()
+      for (const f of recs) {
+        const id = faceMap.get(f.hash)
+        if (id === undefined || !wall.has(id)) continue
+        for (const h of f.neighbours) { const n = faceMap.get(h); if (n !== undefined && n.includes(':CHM:')) found.add(n) }
+      }
+      return [...found].sort()
+    } finally { releaseFaceRecs(this.#k(), recs) }
+  }
+
   #draftThroughFillets(shape: ShapeHandle, wall: ShapeHandle, angleRad: number, direction: { x: number; y: number; z: number }): { shape: ShapeHandle; restoredHashes: Set<number> } | null {
     const k = this.#k()
     const scratch: ShapeHandle[] = []
@@ -6413,8 +7061,12 @@ export class GeomEngine {
       currentSnapshots = rb.snapshots
     }
 
+    // 11-03: a face the draft of an earlier pick already carried along its
+    // tangent chain is drafted; drafting it again would double its angle.
+    const draftedAlong = new Set<StableId>()
     for (const faceId of req.faces) {
       if (failDiag) break
+      if (draftedAlong.has(faceId)) continue
       // UI-57-R1 blocker 2: shared resolver over the CURRENT (possibly
       // rebuilt-by-a-prior-iteration) faceMap, with this body's aliases folded
       // in — a merged-away id resolves to its winner instead of refusing.
@@ -6441,8 +7093,18 @@ export class GeomEngine {
           const fillets = chamfer === null ? this.#draftThroughFillets(currentShape, faceHandle, angleRad, draftPullDir) : null
           const rebuilt = chamfer ?? fillets?.shape
           if (rebuilt === undefined) {
+            // 11-03 (rule 11): a tangent wall under a chamfered top edge is a
+            // draft the kernel cannot build yet; say what blocks it and what
+            // the operator can do now, not a bare "could not construct".
+            // `cause` and `chamferFaces` let the feature replay draft the wall
+            // before that chamfer and rebuild it (the replay's own fallback).
+            const chamferFaces = this.#draftWallChamferFaces(currentShape, hash, currentFaceMap)
+            const underChamfer = chamferFaces.length > 0
             failDiag = { code: 'DRAFT_FAILED', severity: 'error', params: { face: faceId, angleDeg: req.angleDeg,
-              reason: kernelThrew ? `draft angle ${req.angleDeg} deg could not be applied to face ${faceId} -- the kernel could not construct a valid draft` : `draft angle ${req.angleDeg} deg produced an invalid result on face ${faceId}` } }
+              ...(underChamfer ? { cause: 'chamfered-edge', chamferFaces: chamferFaces.join('\n') } : {}),
+              reason: underChamfer
+                ? `Draft of ${req.angleDeg}° is not possible yet on a wall with a chamfered edge: draft before the chamfer, or use a smaller angle.`
+                : kernelThrew ? `draft angle ${req.angleDeg} deg could not be applied to face ${faceId} -- the kernel could not construct a valid draft` : `draft angle ${req.angleDeg} deg produced an invalid result on face ${faceId}` } }
             break
           }
           next = rebuilt
@@ -6468,7 +7130,33 @@ export class GeomEngine {
         const maxDistToNeutral = Math.max(Math.abs(lo), Math.abs(hi))
         const motionBudget = Math.tan(angleRad) * maxDistToNeutral
         const curvedIds = restoredFilletHashes ? [...currentFaceMap].filter(([hash]) => restoredFilletHashes!.has(hash)).map(([,id]) => id).sort() : []
-        const rebind = rebindDraftFaces(ids.filter((id) => !curvedIds.includes(id)), currentSnapshots, probes, { editedId: faceId, angleRad, motionBudget })
+        // 11-03: the kernel's draft carries on along every face tangent to the
+        // picked one (a wall of planes joined by corner rounds tilts as one: its
+        // planes turn by the angle and its cylinders come back as cones). Those
+        // faces are drafted too, so they are bound as drafted faces below, never
+        // by the strict "untouched" signature (which lost every one of them).
+        const chainIds = restoredFilletHashes ? [] : this.#draftTangentChain(currentShape, hash, currentFaceMap)
+        const rebind = rebindDraftFaces(ids.filter((id) => !curvedIds.includes(id) && !chainIds.includes(id)), currentSnapshots, probes, { editedId: faceId, angleRad, motionBudget })
+        if (chainIds.length > 0) {
+          const remaining = new Set(probes.filter((p) => !rebind.faceMap.has(p.hash)))
+          const cosAngle = Math.cos(angleRad)
+          const normalTol = Math.min(0.01, Math.max(1e-6, (1 - cosAngle) * 0.5))
+          for (const id of chainIds) {
+            const old = currentSnapshots.get(id)
+            if (old === undefined) { rebind.unresolved.push(id); continue }
+            const near = [...remaining].filter((p) => p.snapshot.type === old.type || (old.type === 'cylinder' && p.snapshot.type === 'cone'))
+              .filter((p) => {
+                if (old.type !== 'plane') return true
+                const d = dot(normalize(old.normal as Vec3T), normalize(p.snapshot.normal as Vec3T))
+                return Math.abs(d - cosAngle) <= normalTol
+              })
+              .map((p) => ({ p, d: len(sub(p.snapshot.centroid as Vec3T, old.centroid as Vec3T)) })).sort((a, b) => a.d - b.d)
+            if (!near[0] || near[0].d > Math.abs(motionBudget) + 1e-3 || (near[1] && Math.abs(near[1].d - near[0].d) < 1e-7)) {
+              rebind.unresolved.push(id); continue
+            }
+            rebind.faceMap.set(near[0].p.hash, id); rebind.snapshots.set(id, near[0].p.snapshot); remaining.delete(near[0].p)
+          }
+        }
         // Re-filleting may turn a torus into a rolling-ball spline or tilt a
         // corner cylinder's axis. Host planes still use the strict draft
         // signature. Curved members pair one-to-one only within the movement
@@ -6483,7 +7171,7 @@ export class GeomEngine {
           }
           rebind.faceMap.set(near[0].p.hash,id); rebind.snapshots.set(id,near[0].p.snapshot); remaining.delete(near[0].p)
         }
-        if (restoredFilletHashes && rebind.unresolved.length === 0) {
+        if ((restoredFilletHashes || chainIds.length > 0) && rebind.unresolved.length === 0) {
           // Centroids alone cannot prove persistent blend identity. Require
           // the complete source face adjacency graph after the one-to-one
           // geometric bind, rooted in the strictly rebound host planes.
@@ -6518,6 +7206,7 @@ export class GeomEngine {
         ownsCurrentShape = true
         currentFaceMap = rebind.faceMap
         currentSnapshots = rebind.snapshots
+        for (const id of chainIds) draftedAlong.add(id)
       } finally {
         for (const f of faces) {
           try { k.release(f) } catch { /* already released */ }
@@ -6926,8 +7615,17 @@ export class GeomEngine {
    * flagged in the report). Signed volume delta reported per item + total.
    */
   async defeatureBatch(req: DefeatureRequest): Promise<DefeatureResult> {
+    const result = await this.#withRepairedEditInput(req.body, rec => this.#defeatureBatchDiagnostic(req, rec))
+    const detail = JSON.stringify({ diagnostics: result.diagnostics, report: result.report })
+    const worded = this.#directEditWords(result, 'defeature', detail)
+    if (!worded.report) return worded
+    return { ...worded, report: { ...worded.report, items: worded.report.items.map(item =>
+      item.healed ? item : { ...item, reason: this.#directEditReason('defeature', item.reason ?? '') },
+    ) } }
+  }
+
+  async #defeatureBatchDiagnostic(req: DefeatureRequest, rec: BodyRecord): Promise<DefeatureResult> {
     const k = this.#k()
-    const rec = this.#rec(req.body)
     const original = rec.shape as ShapeHandle
 
     // 1) recognize + select the accepted feature set (deterministic order).
@@ -7141,7 +7839,121 @@ export class GeomEngine {
    * FaceEditRequest signature is untouched — the V1 semantics ride behind it.
    */
   async editFeature(req: EngineFaceEditRequest): Promise<OpResult> {
-    const rec = this.#rec(req.body) // validate the handle exists (throws on unknown body)
+    const result = ['faceOffset', 'holeDiameter', 'holeMove'].includes(req.kind)
+      ? await this.#withRepairedEditInput(req.body, rec => this.#editFeatureDiagnostic(req, rec))
+      : await this.#editFeatureDiagnostic(req, this.#rec(req.body))
+    return ['faceOffset', 'holeDiameter', 'holeMove'].includes(req.kind)
+      ? this.#directEditWords(result, req.kind)
+      : result
+  }
+
+  /** WO-3458: repair invalid imported input once at the common edit boundary.
+   * Valid input returns the original record, with no copy, sewing or relabeling.
+   * Repair never relaxes the edit's watertight/finite-volume checks. In particular,
+   * a zero-area invalid sliver is omitted only while reconstructing a valid solid;
+   * finite faces must repair individually, and volume must be preserved. */
+  async #withRepairedEditInput<T extends OpResult>(body: BodyHandle, edit: (rec: BodyRecord) => Promise<T>): Promise<T> {
+    const k = this.#k()
+    const rec = this.#rec(body)
+    const original = rec.shape as ShapeHandle
+    if (k.isValid(original)) return edit(rec)
+    const scratch: ShapeHandle[] = []
+    // A failed repair does not prove that the requested edit cannot work.
+    // Preserve the pre-repair route, including its own checks and diagnostics.
+    const fallback = (): Promise<T> => {
+      console.info('Input repair did not succeed; trying the edit on the original body.')
+      editing = true
+      return edit(rec)
+    }
+    let repaired: ShapeHandle
+    let editing = false
+    try {
+      const copy = k.copy(original)
+      scratch.push(copy)
+      const faces = k.getSubShapes(copy, 'face')
+      scratch.push(...faces)
+      const kept: ShapeHandle[] = []
+      for (const face of faces) {
+        if (k.isValid(face)) { kept.push(face); continue }
+        const area = k.getSurfaceArea(face)
+        if (!Number.isFinite(area) || area < 0) return await fallback()
+        if (area <= 1e-9) continue
+        // Bounded input-only repair: the measured STEP tolerances reach 0.0091 mm.
+        // The ordinary feature-removal sewing tolerance remains unchanged.
+        const fixed = k.healFace(face, 0.01)
+        scratch.push(fixed)
+        if (!k.isValid(fixed)) return await fallback()
+        kept.push(fixed)
+      }
+      repaired = k.sewAndSolidify(kept, 0.01)
+      scratch.push(repaired)
+      const volume = k.getVolume(repaired)
+      const before = k.getVolume(original)
+      if (!k.isValid(repaired) || !k.isSolid(repaired) || !Number.isFinite(volume) || !Number.isFinite(before) ||
+          !(volume > 1e-9) || Math.abs(volume - before) > Math.max(1e-6, Math.abs(before) * 1e-6)) return await fallback()
+      const assigned = this.#assignHealedIds(rec, repaired, 'inputRepair')
+      const working: BodyRecord = { ...rec, shape: repaired as number, faceMap: assigned.faceMap, snapshots: assigned.snapshots }
+      console.info('The imported body was repaired before the edit.')
+      editing = true
+      const result = await edit(working)
+      // Compose repair + edit against the original input. Temporary repair IDs
+      // must never escape as deleted faces the application has never seen.
+      if (result.ok && result.body && result.elementMap) {
+        const final = this.#rec(result.body)
+        const lineage = this.#assignHealedIds(rec, final.shape as ShapeHandle, result.elementMap.featureId)
+        final.faceMap = lineage.faceMap
+        final.snapshots = lineage.snapshots
+        result.elementMap = { featureId: result.elementMap.featureId, modified: lineage.modified,
+          generated: lineage.generated, deleted: lineage.deleted, geometry: lineage.geometry }
+      }
+      return result
+    } catch (error) {
+      if (editing) throw error
+      return await fallback()
+    } finally {
+      for (const shape of scratch) { try { k.release(shape) } catch { /* already released */ } }
+    }
+  }
+
+  /** Keep developer measurements in the console params, including partial heals.
+   * Preview, Apply and history replay all use these public engine boundaries;
+   * pocket depth, relief and imported blend sizing retain their own wording. */
+  #directEditWords<T extends OpResult>(result: T, operation: string, detail?: string): T {
+    return { ...result, diagnostics: result.diagnostics.map(diag => {
+      if (diag.severity === 'info') return detail === undefined ? diag : { ...diag, params: { ...diag.params, detail } }
+      const raw = String(diag.params?.reason ?? '')
+      return { ...diag, params: { ...diag.params, detail: detail ?? raw, reason: this.#directEditReason(operation, raw) } }
+    }) }
+  }
+
+  #directEditReason(operation: string, raw: string): string {
+    if (raw.startsWith('The imported body has damaged faces')) return raw
+    if (/not found|does not resolve|no .*resolve|no features matched/.test(raw)) {
+      return 'The selection is no longer on this body. Pick the face or feature again.'
+    }
+    if (/delta must be a finite|zero offset/.test(raw)) return 'Enter a number other than zero for the distance.'
+    if (operation === 'defeature') {
+      if (/sharing a corner|one feature at a time|both rebuild|overlapping/.test(raw)) {
+        return 'These features cannot be healed together. Try removing one feature at a time.'
+      }
+      return 'Defeature could not close the body after removing this selection. Try removing one feature at a time or choose another feature.'
+    }
+    if (operation === 'holeMove') {
+      if (/perpendicular|nonzero XYZ/.test(raw)) return 'Move the hole along its supporting face. Enter a nonzero distance along that face.'
+      if (/breaks through|overlaps|cutting into/.test(raw)) return 'The moved hole would meet a wall or another feature. Try a shorter move or another position.'
+      return 'Move Hole could not close the body at this position. Try a shorter move or another position.'
+    }
+    if (operation === 'holeDiameter') {
+      if (/not a hole/.test(raw)) return 'This selection is not a hole. Pick the wall of the hole to resize.'
+      if (/not positive|too negative/.test(raw)) return 'The hole would have no opening. Enter a diameter greater than zero.'
+      if (/meets\/exceeds|consume the spotface/.test(raw)) return 'The pilot hole would consume the counterbore. Use a smaller pilot diameter or a larger counterbore.'
+      return 'Resize Hole could not rebuild this hole at that size. Try a smaller change or choose another hole.'
+    }
+    if (/supports PLANAR/.test(raw)) return 'Push/Pull cannot move this curved face. Choose a flat face or use Resize Hole for a hole wall.'
+    return 'Push/Pull could not keep the body closed at this distance. Try a smaller distance or choose another face.'
+  }
+
+  async #editFeatureDiagnostic(req: EngineFaceEditRequest, rec: BodyRecord): Promise<OpResult> {
     if (!Number.isFinite(req.delta)) {
       return this.#editRefusal(`editFeature(${req.kind}): delta must be a finite number (got ${req.delta})`, req.featureKey, 'error')
     }
@@ -10166,7 +10978,7 @@ export class GeomEngine {
     const key: StepImportKey = {
       importId, options: 'xcaf-first/plain-fallback/default-units-tolerance',
       placement: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
-      kernelVersion: `${OCCT_VERSION}/occt-wasm-3.6.1-geo9-iges-history-stack`,
+      kernelVersion: `${OCCT_VERSION}/occt-wasm-3.6.1-geo9-iges-history-linear`,
       engineVersion: 'step-import-order-lineage-v1',
     }
     const cached = this.#stepImportCacheEnabled ? this.#stepImportCache.get(bytes, key) : undefined
@@ -10224,6 +11036,10 @@ export class GeomEngine {
         try { k.release(src.shape) } catch { /* already released */ }
       }
     }
+    // P11-5: the reader skips a face it cannot build without a word. Name
+    // each face the file's shells list that no body kept.
+    const dropped = droppedFacesReason(auditStepFaces(new TextDecoder().decode(bytes)), faceCounter)
+    if (dropped !== undefined) diagnostics.push({ code: 'OK', severity: 'warning', params: { reason: dropped } })
     diagnostics.push(...okDiag())
     if (this.#stepImportCacheEnabled && bodies.length > 0) {
       const retained: CachedStepImport = { bodies: [], diagnostics: structuredClone(diagnostics) }
@@ -10406,6 +11222,16 @@ export class GeomEngine {
     const k = this.#k()
     if (handles.length === 0) throw new Error('exportStep: no bodies given')
     const shapes = handles.map((h) => this.#rec(h).shape as ShapeHandle)
+    // P11-5: a solid whose volume is zero or negative (flat, collapsed or
+    // inside out) writes a STEP another program reads as a broken part.
+    // Refuse it by name instead of writing it. A sheet body (no solid at all,
+    // e.g. a surface extrude) has no volume by design and still exports.
+    const empty = shapes.filter((s) => this.#isClosedSolid(s) && !(k.getVolume(s) > 1e-9))
+    if (empty.length > 0) {
+      throw new Error(handles.length === 1
+        ? 'STEP export refused: the solid has no volume (it is flat, collapsed or inside out), so another program would read a broken part. Rebuild the body, then export again.'
+        : `STEP export refused: ${empty.length} of ${handles.length} solids have no volume (flat, collapsed or inside out), so another program would read broken parts. Rebuild or hide them, then export again.`)
+    }
     const shape = shapes.length === 1 ? shapes[0] : k.makeCompound(shapes)
     const step = k.exportStep(shape)
     return new TextEncoder().encode(step).buffer

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -88,8 +89,8 @@ describe('WO-932 soft-limit recovery', () => {
   })
 
   it('pins the latched Unlock to the controller reopen (the real board, 2026-10-30)', () => {
-    const source = readFileSync('pendant/uccnc-bridge/Machine.cs', 'utf8')
-    const bridgeSource = readFileSync('pendant/uccnc-bridge/Bridge.cs', 'utf8')
+    const source = readFileSync(fixturePath('pendant/uccnc-bridge/Machine.cs'), 'utf8')
+    const bridgeSource = readFileSync(fixturePath('pendant/uccnc-bridge/Bridge.cs'), 'utf8')
     expect(bridgeSource).toMatch(
       /case "unlock":\s+PostCall\(ws, seq, BoardOwner\.Class\.Long, "unlock"/,
     )
@@ -140,7 +141,7 @@ const CSC = path.join(
 const HAVE_CSC = existsSync(CSC)
 
 const BRIDGE = 'pendant/uccnc-bridge'
-const FAKE = 'src/tests/evidence/WO-1326'
+const FAKE = 'src/tests/fixtures/WO-1326'
 
 interface HarnessRun {
   code: number
@@ -265,7 +266,7 @@ describe.skipIf(!HAVE_CSC)('WO-1332 a move clamped to zero at the limit', () => 
 describe('WO-1332 the recorded main column', () => {
   it('is a defect the same harness measured on main', () => {
     const before = readFileSync(
-      'src/tests/evidence/WO-1332/before-unmodified-machine.txt',
+      fixturePath('src/tests/fixtures/WO-1332/before-unmodified-machine.txt'),
       'utf8',
     )
     const failed = checks(before, 'zerolength/')

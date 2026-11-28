@@ -27,14 +27,16 @@ The first lines of the posted file for this example (UCCNC dialect, `examples/01
 
 ```
 G90 G94 G17 G21 G64
+( No machine safe Z for this controller; using work clearance for start/restart )
 ( Setup 1 )
 G54
 ( Face 1 )
 T2
+G43 H2
 M3 S10000
 G0 Z15
-G0 X-6 Y-2.999 Z15
-Z5
+G0 X-6 Y0.174 Z15
+Z1
 G1 Z-0.5 F150
 ```
 

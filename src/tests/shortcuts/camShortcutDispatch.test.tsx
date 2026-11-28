@@ -40,7 +40,7 @@ let unsubscribeMachine: (() => void) | null = null
 
 beforeEach(() => {
   Object.values(calls).forEach((spy) => spy.mockClear())
-  useUiPrefs.setState({ camShortcutOverrides: null })
+  useUiPrefs.setState({ commandShortcutOverrides: null })
   useCamStore.getState().newProject()
   useCamStore.setState((s) => ({
     workspace: 'cam',
@@ -61,7 +61,7 @@ afterEach(() => {
   unsubscribeMachine?.()
   cleanup()
   document.body.innerHTML = ''
-  useUiPrefs.setState({ camShortcutOverrides: null })
+  useUiPrefs.setState({ commandShortcutOverrides: null })
   useCamStore.setState({ workspace: 'cam', activeModal: null })
 })
 
@@ -149,7 +149,7 @@ describe('CAM shortcuts through useGlobalShortcuts, remapped', () => {
   })
 
   it('a stored blob that is malformed leaves every default working', () => {
-    useUiPrefs.setState({ camShortcutOverrides: { version: 1, bindings: { computeOperationToolpath: { key: 'g', shift: true } } } })
+    useUiPrefs.setState({ commandShortcutOverrides: { version: 1, bindings: { 'toolpath.generate': 'Shift+G' } /* WO-3376: one map, keyed by command id */ } })
     press('g')
     expect(calls.computeOne).toHaveBeenCalledTimes(1)
   })

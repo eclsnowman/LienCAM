@@ -69,6 +69,56 @@ function nearestOf(points: readonly Vec2[], cursor: Vec2): Vec2 {
   return best
 }
 
+/** The two lines of a parallel line-to-line distance (stored as distancePL
+ *  whose point is the start of a line parallel to the target), or null for a
+ *  point-to-line distance. */
+function parallelLinePair(
+  entities: readonly SketchEntity[],
+  plan: Extract<PlannedDimension, { kind: 'distancePL' }>,
+): { a: { start: Vec2; end: Vec2 }; b: { start: Vec2; end: Vec2 } } | null {
+  const owner = entityFor(entities, plan.point.entityId)
+  const target = entityFor(entities, plan.line)
+  if (owner?.kind !== 'line' || target?.kind !== 'line' || owner.id === target.id) return null
+  // planDimension stores two picked line BODIES as (first line's 'start',
+  // second line). The injected world axes keep their existing construction.
+  if (plan.point.site !== 'start') return null
+  const isAxis = (id: string) => id === SKETCH_AXIS_X_ENTITY_ID || id === SKETCH_AXIS_Y_ENTITY_ID
+  if (isAxis(owner.id) || isAxis(target.id)) return null
+  if (!linesParallel(owner, target)) return null
+  return { a: owner, b: target }
+}
+
+/** Whether `plan` is a distance between two parallel line bodies (not the world axes, not a
+ *  point to a line). Its first drop is not clamped and its preview badge sits on the label
+ *  anchor, where the stored label lands (workflow review B-01/B-02). */
+export function isParallelLinesPlan(entities: readonly SketchEntity[], plan: PlannedDimension): boolean {
+  return plan.kind === 'distancePL' && parallelLinePair(entities, plan) !== null
+}
+
+/** Nearest point to `cursor` on the band spanned by two parallel segments
+ *  (the convex trapezoid of their four endpoints); the cursor itself when it
+ *  is inside. Continuous everywhere, so a clamp measured from it never jumps. */
+function nearestOnParallelBand(
+  cursor: Vec2, a: { start: Vec2; end: Vec2 }, b: { start: Vec2; end: Vec2 },
+): Vec2 {
+  const len = dist(a.start, a.end)
+  if (len <= 1e-12) return nearestOnSegment(cursor, b.start, b.end)
+  const u = { x: (a.end.x - a.start.x) / len, y: (a.end.y - a.start.y) / len }
+  const along = (p: Vec2) => p.x * u.x + p.y * u.y
+  const [a0, a1] = along(a.start) <= along(a.end) ? [a.start, a.end] : [a.end, a.start]
+  const [b0, b1] = along(b.start) <= along(b.end) ? [b.start, b.end] : [b.end, b.start]
+  const quad = [a0, a1, b1, b0]
+  let pos = false, neg = false
+  for (let i = 0; i < 4; i++) {
+    const p = quad[i], q = quad[(i + 1) % 4]
+    const c = (q.x - p.x) * (cursor.y - p.y) - (q.y - p.y) * (cursor.x - p.x)
+    if (c > 1e-12) pos = true
+    else if (c < -1e-12) neg = true
+  }
+  if (!(pos && neg)) return { x: cursor.x, y: cursor.y }
+  return nearestOf(quad.map((p, i) => nearestOnSegment(cursor, p, quad[(i + 1) % 4])), cursor)
+}
+
 function nearestOnSegment(cursor: Vec2, a: Vec2, b: Vec2): Vec2 {
   const dx = b.x - a.x
   const dy = b.y - a.y
@@ -104,6 +154,18 @@ function initialPlacementReference(
   if (plan.kind === 'distancePL') {
     const point = resolvePoint(entities, plan.point)
     const line = entityFor(entities, plan.line)
+    const band = parallelLinePair(entities, plan)
+    if (band) {
+      // Two parallel lines: the measured feature is the whole BAND between
+      // them, not the first line's start point. Measuring the drop from the
+      // band keeps the clamp symmetric -- pulling past either end of the
+      // lines behaves the same -- and continuous as the cursor moves.
+      return {
+        point: nearestOnParallelBand(cursor, band.a, band.b),
+        span: Math.max(dist(band.a.start, band.a.end), dist(band.b.start, band.b.end),
+          dist(perpFootOnLine(band.a.start, band.b), band.a.start)),
+      }
+    }
     if (point && line?.kind === 'line') {
       const foot = nearestOnSegment(point, line.start, line.end)
       return {
@@ -212,6 +274,9 @@ export function clampInitialDimPlacementAnchor(
   // label on its own line and destroy the stack, so the ordinate anchor passes
   // through as given.
   if (plan.kind === 'ordinate') return { x: cursor.x, y: cursor.y }
+  // Workflow review B-01: between two parallel lines the bar follows the cursor wherever it is
+  // pulled, on either side, so the first drop is not clamped.
+  if (isParallelLinesPlan(entities, plan)) return { x: cursor.x, y: cursor.y }
   const reference = initialPlacementReference(entities, plan, cursor)
   const offset = dist(reference.point, cursor)
   const limit = initialDimPlacementOffsetLimit(reference.span)
@@ -610,6 +675,38 @@ export function placeLinearDim(
   return out
 }
 
+/**
+ * Line-to-line distance between two PARALLEL segments. The bar sits where the
+ * anchor is, straight across the band between the two (infinite) lines. Each
+ * witness line starts at the point of ITS OWN segment nearest the bar, so the
+ * construction is the same whichever end of the lines the label is pulled
+ * past: inside the lines' span the witness lines have zero length, and past an
+ * end they grow continuously from that end. The overshoot is capped at the
+ * witness length so nothing pops in as the label crosses a line end.
+ * Same output layout as placeLinearDim: [witnessA, witnessB, bar, arrowA, arrowB].
+ */
+export function placeParallelLinesDim(
+  a: { start: Vec2; end: Vec2 }, b: { start: Vec2; end: Vec2 }, anchor: Vec2, tick: number,
+): Vec2[][] {
+  const barA = perpFootOnLine(anchor, a)
+  const barB = perpFootOnLine(anchor, b)
+  const footA = nearestOnSegment(barA, a.start, a.end)
+  const footB = nearestOnSegment(barB, b.start, b.end)
+  const witness = (foot: Vec2, bar: Vec2): Vec2[] => {
+    const len = dist(foot, bar)
+    if (len <= 1e-12) return seg(foot.x, foot.y, bar.x, bar.y)
+    const os = Math.min(WITNESS_OVERSHOOT_MULT * tick, len) / len
+    return seg(foot.x, foot.y, bar.x + (bar.x - foot.x) * os, bar.y + (bar.y - foot.y) * os)
+  }
+  const out: Vec2[][] = [witness(footA, barA), witness(footB, barB), seg(barA.x, barA.y, barB.x, barB.y)]
+  const len = dist(barA, barB) || 1
+  const dir = { x: (barB.x - barA.x) / len, y: (barB.y - barA.y) / len }
+  const alen = ARROW_LEN_MULT * tick
+  out.push(arrowHead(barA, { x: -dir.x, y: -dir.y }, alen))
+  out.push(arrowHead(barB, dir, alen))
+  return out
+}
+
 /** Radial-leader attachment for a circle/arc dimension. `arcPt` is where the
  *  ray center -> anchor pierces the arc; `radialDir` is the unit outward
  *  radial along that ray; `leaderDir` is the unit direction from arcPt TOWARD
@@ -743,7 +840,10 @@ export function dimGuides(
         (pointOwner.id === SKETCH_AXIS_X_ENTITY_ID ||
           pointOwner.id === SKETCH_AXIS_Y_ENTITY_ID) &&
         linesParallel(pointOwner, l)
-      if (pointOwnerIsAxis && pointOwner.kind === 'line') {
+      const band = parallelLinePair(entities, plan)
+      if (band) {
+        for (const s of placeParallelLinesDim(band.a, band.b, anchor, tick)) out.push(s)
+      } else if (pointOwnerIsAxis && pointOwner.kind === 'line') {
         // Compatibility for dimensions saved before axis operands were
         // normalized in planDimension. Their solver point may be the axis's
         // +/-100,000 mm endpoint. A line-to-line distance has no meaningful

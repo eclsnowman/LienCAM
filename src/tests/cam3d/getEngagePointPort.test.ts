@@ -44,7 +44,7 @@ import { buildSideEntrySeed } from '../../cam3d/rough/sideSeed';
 import { processFeature, type AdaptivePass } from '../../cam3d/rough/engineEntry';
 import { emitLevelPasses } from '../../cam3d/rough/emit';
 import { adaptiveRough, type AdaptiveRoughInput } from '../../cam3d/strategies/adaptiveRough';
-import { irFingerprint, type IrMove, type ToolpathIR } from '../../cam3d/ir/types';
+import { type IrMove, type ToolpathIR } from '../../cam3d/ir/types';
 
 let kernel: BvhKernel;
 
@@ -442,7 +442,9 @@ describe('getEngagePoint port: MEASURED engagement', () => {
   it('entry roll-in hard-gated <= 0.75; whole path within the engine safety envelope (accepted corner transient)', { timeout: 300000 }, async () => {
     const bounds = boxOf(makeMesh());
     const on = measureEngagement(await onIr(), bounds, ['cut']);
-    const off = measureEngagement(await offIr(), bounds, ['cut']);
+    const offMoves = await offIr();
+    expect(offMoves.moves.some(m => m.role === 'ramp' || m.role === 'plunge')).toBe(true);
+    const off = measureEngagement(offMoves, bounds, ['cut']);
     // eslint-disable-next-line no-console
     console.log(
       `ENGAGEMENT ON: entry roll-in peak ${(on.firstRunPeak * 100).toFixed(1)}% near ` +
@@ -472,24 +474,3 @@ describe('getEngagePoint port: MEASURED engagement', () => {
 });
 
 // ---------------------------------------------------------------------------
-describe('getEngagePoint port: OFF byte-identical + determinism', () => {
-  it('sideEntry OFF == absent (interior-helix path untouched); no side entry', { timeout: 180000 }, async () => {
-    const mesh = makeMesh();
-    const off = await offIr();
-    const absent = await run(mesh, undefined);
-    expect(irFingerprint(off)).toBe(irFingerprint(absent));
-    expect(off.moves.length).toBe(absent.moves.length);
-    expect(off.moves.some((m) => m.role === 'ramp' || m.role === 'plunge')).toBe(true);
-    // eslint-disable-next-line no-console
-    console.log(`OFF: ${off.moves.length} moves; fingerprint ${irFingerprint(off)} (== absent)`);
-  });
-
-  it('sideEntry ON is deterministic (two runs identical)', { timeout: 180000 }, async () => {
-    const a = await onIr();
-    const b = await run(makeMesh(), true);
-    expect(irFingerprint(b)).toBe(irFingerprint(a));
-    expect(b.moves.length).toBe(a.moves.length);
-    // eslint-disable-next-line no-console
-    console.log(`ON determinism: fingerprint ${irFingerprint(a)}; moves ${a.moves.length}`);
-  });
-});

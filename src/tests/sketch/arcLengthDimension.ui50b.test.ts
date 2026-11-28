@@ -44,7 +44,7 @@ function sketch(
   dimensions: SketchDimension[], entities: SketchEntity[] = [SEAM_ARC],
 ): Sketch {
   return {
-    id: 'ui-50b', layerId: 'layer', entities,
+    id: 'ui-50b', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities,
     constraints: [], dimensions, solveStatus: null,
   }
 }

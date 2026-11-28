@@ -23,7 +23,7 @@ const memoryStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { serializeHolderForFusion } = await import('../../lib/fusionImporter')
 
@@ -90,7 +90,8 @@ function exportSelectedTool(): string {
   const captured = stubDownload()
   render(createElement(ToolLibraryModal))
   act(() => useCamStore.getState().openModal('tool-library'))
-  fireEvent.click(screen.getByRole('button', { name: /^Export$/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Tool actions' }))
+  fireEvent.click(screen.getByTestId('tl-menu-export-tool'))
   cleanup()
   return String(captured[0].parts[0])
 }
@@ -98,11 +99,11 @@ function exportSelectedTool(): string {
 async function importFile(text: string, name = 'Reimport.json') {
   render(createElement(ToolLibraryModal))
   act(() => useCamStore.getState().openModal('tool-library'))
-  const input = document.querySelector('input[type="file"][accept=".json,.tools"]') as HTMLInputElement
+  const input = screen.getByTestId('tl-import-input') as HTMLInputElement
   const file = new File([text], name, { type: 'application/json' })
   Object.defineProperty(input, 'files', { value: [file], configurable: true })
   fireEvent.change(input)
-  await screen.findByTestId('tool-import-feedback', {}, { timeout: 2000 })
+  await screen.findByTestId('tl-feedback', {}, { timeout: 2000 })
 }
 
 describe('internal-format import rehydrates an embedded holder (WO-1442)', () => {
@@ -133,13 +134,13 @@ describe('internal-format import rehydrates an embedded holder (WO-1442)', () =>
 
     // The holder selector for the reimported tool shows the SAME holder, not "None".
     fireEvent.click(screen.getByText('Test Endmill'))
-    fireEvent.click(screen.getByRole('button', { name: 'General' }))
-    const select = screen.getByTestId('tool-holder-select') as HTMLSelectElement
+    fireEvent.click(screen.getByTestId('tl-section-general-more').querySelector('button')!)
+    const select = screen.getByTestId('tl-f-holder').querySelector('select')! as HTMLSelectElement
     expect(select.value).toBe(holder.id)
     expect(select.selectedOptions[0].textContent).toBe(holder.name)
 
     // The Holders list is non-empty with matching segment dimensions.
-    fireEvent.click(screen.getByTestId('tool-view-holders'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Holders' }))
     expect(screen.queryByText('No holders — add one.')).toBeNull()
     expect(screen.getByText(holder.name)).toBeTruthy()
   })

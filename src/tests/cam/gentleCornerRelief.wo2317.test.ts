@@ -71,7 +71,7 @@ const heights: HeightParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as LinkingParams
 
 function tool(): Tool {
@@ -201,6 +201,19 @@ const NOTCH_CORNERS = [
  *  main path's exit move travels here instead of lifting in place, at Retract (WO-3083
  *  rule 2). */
 const RELIEF_APPROACH: Vec2 = { x: 65, y: 13 }
+
+/** Travel is optimized independently; original cuts and entry start poses stay exact. */
+function assertOriginalCutsThenRelief(base: ToolpathMove[], moves: ToolpathMove[]): number {
+  const records = (path: ToolpathMove[]) => path.flatMap((move, i) => i > 0 && move.type !== 'rapid'
+    ? [{ from: { x: path[i-1].x, y: path[i-1].y, z: path[i-1].z }, move }] : [])
+  const original = records(base), actual = records(moves)
+  expect(actual.slice(0, original.length)).toEqual(original)
+  const first = actual[original.length]
+  expect(first.from).toEqual({ ...RELIEF_APPROACH, z: heights.feedHeight })
+  expect(first.move).toMatchObject({ type: 'feed', role: 'plunge', ...RELIEF_APPROACH })
+  return moves.indexOf(first.move)
+}
+
 const NOTCH_POLY: Vec2[] = [
   { x: 0, y: 0 }, { x: 80, y: 0 }, { x: 80, y: 50 }, { x: 68, y: 50 }, { x: 68, y: 10 },
   { x: 60, y: 10 }, { x: 60, y: 50 }, { x: 0, y: 50 },
@@ -417,17 +430,8 @@ describe('WO-2317: Gentle corner through the production compute', () => {
     for (const style of ['dogbone', 't_bone', 'longest_edge'] as const) {
       it(`${style} gentle: corners cut to the corner point, nothing else changes, engagement <= the cap`, async () => {
         const moves = await compute(notchGeo, op({ style, gentle: true }))
-        // Main path untouched but for its EXIT move, which is pinned move for move: instead
-        // of lifting in place to Clearance (25) the tool travels to the relief's approach
-        // point at Retract (17), because WO-3083 rule 2 crosses into a corner relief of the
-        // same operation at Retract. Type, role and every other field still compare equal.
-        expect(plain[plain.length - 1]).toMatchObject({ type: 'rapid', z: heights.clearanceHeight })
-        expect(moves.slice(0, plain.length - 1)).toEqual(plain.slice(0, -1))
-        expect(moves[plain.length - 1]).toEqual({
-          ...plain[plain.length - 1],
-          x: RELIEF_APPROACH.x, y: RELIEF_APPROACH.y, z: heights.retractHeight,
-        })
-        const extra = moves.slice(plain.length)
+        const reliefStart = assertOriginalCutsThenRelief(plain, moves)
+        const extra = moves.slice(reliefStart)
         expect(cutLevels(extra)).toEqual(levels)
         const bottom = levels[levels.length - 1]
         expect(Math.min(...extra.map(m => m.z))).toBe(bottom)
@@ -436,7 +440,7 @@ describe('WO-2317: Gentle corner through the production compute', () => {
         const kept = (p: Vec2) => pointInPoly(p, NOTCH_POLY) && distToPolyEdges(p, NOTCH_POLY) > CELL
         expect(keptMaterialCut(sim, kept, NOTCH_CORNERS.map(k => k.c), LOBE_REACH)).toBe(0)
         for (const z of levels) {
-          const e = engagementAt(moves, plain.length, z, NOTCH_CORNERS[0].c)
+          const e = engagementAt(moves, reliefStart, z, NOTCH_CORNERS[0].c)
           expect(e.length, `${style} z ${z}`).toBeGreaterThan(20)
           expect(peak(e), `${style} z ${z}`).toBeLessThanOrEqual(DEFAULT_CAP)
         }
@@ -453,15 +457,8 @@ describe('WO-2317: Gentle corner through the production compute', () => {
       for (const direction of ['climb', 'conventional'] as const) {
         const base = await compute(notchGeo, op({ direction }))
         const moves = await compute(notchGeo, op({ style: 'dogbone', gentle: true, engagement: 0.6, direction }))
-        // As above: the main path but for its exit move, pinned to the relief's approach
-        // point at Retract while every other field of that move stays equal.
-        expect(base[base.length - 1]).toMatchObject({ type: 'rapid', z: heights.clearanceHeight })
-        expect(moves.slice(0, base.length - 1)).toEqual(base.slice(0, -1))
-        expect(moves[base.length - 1]).toEqual({
-          ...base[base.length - 1],
-          x: RELIEF_APPROACH.x, y: RELIEF_APPROACH.y, z: heights.retractHeight,
-        })
-        const e = engagementAt(moves, base.length, levels[levels.length - 1], NOTCH_CORNERS[1].c)
+        const reliefStart = assertOriginalCutsThenRelief(base, moves)
+        const e = engagementAt(moves, reliefStart, levels[levels.length - 1], NOTCH_CORNERS[1].c)
         expect(peak(e), direction).toBeLessThanOrEqual(0.6)
         expect(peak(e), direction).toBeGreaterThan(0.3)
       }
@@ -488,8 +485,14 @@ describe('WO-2317: Gentle corner through the production compute', () => {
     for (const style of ['dogbone', 't_bone'] as const) {
       it(`${style} gentle: every corner cut at full depth, engagement <= the cap at the island corner`, async () => {
         const moves = await compute(pocketGeo, pocketOp({ style, gentle: true }))
-        expect(moves.slice(0, plain.length)).toEqual(plain)
-        expect(cutLevels(moves.slice(plain.length))).toEqual(levels)
+        // Owner 2026-11-24, LATER-23 / 7153615810: the standalone final
+        // departure is not an internal transfer into relief. Pin every original
+        // cut and preceding link, excluding only that departure and its lifts.
+        const prefixEnd = plain.findLastIndex(m => m.type !== 'rapid' && m.role !== 'lead_out') + 1
+        expect(moves.slice(0, prefixEnd)).toEqual(plain.slice(0, prefixEnd))
+        expect(moves[prefixEnd]).toMatchObject({ type: 'rapid', x: plain[prefixEnd - 1].x, y: plain[prefixEnd - 1].y })
+        expect(moves[prefixEnd].z).toBeGreaterThanOrEqual(TOP + 1)
+        expect(cutLevels(moves.slice(prefixEnd))).toEqual(levels)
         const sim = simulate(moves, area.x0, area.y0, area.w, area.h)
         const bottom = levels[levels.length - 1]
         for (const k of POCKET_CORNERS) expect(heightAt(sim, cornerPoint(k)), `${style} ${JSON.stringify(k.c)}`).toBe(bottom)
@@ -503,7 +506,7 @@ describe('WO-2317: Gentle corner through the production compute', () => {
         expect(keptMaterialCut(sim, kept, POCKET_CORNERS.map(k => k.c), LOBE_REACH)).toBe(0)
         for (const z of levels) {
           for (const corner of [{ x: 38, y: 30 }, { x: 10, y: 10 }]) {
-            const e = engagementAt(moves, plain.length, z, corner)
+            const e = engagementAt(moves, prefixEnd, z, corner)
             expect(e.length, `${style} z ${z}`).toBeGreaterThan(20)
             expect(peak(e), `${style} z ${z} ${JSON.stringify(corner)}`).toBeLessThanOrEqual(DEFAULT_CAP)
           }
@@ -535,7 +538,12 @@ describe('WO-2317: Gentle corner where the 1.15 r lobe does not fit, and at shar
     const geo = geometry([{ id: 'pocket', layerId: 'L1', closed: true, type: 'contour', area: 1, points: poly } as LoopData])
     const plain = await compute(geo, pocketOp({}))
     const moves = await compute(geo, pocketOp({ style: 'dogbone', gentle: true }))
-    expect(moves.slice(0, plain.length)).toEqual(plain)
+    // The standalone final lifts become a proved transfer into relief.
+    // Pin every original cut and preceding link, excluding only those lifts.
+    const prefixEnd = plain.findLastIndex(m => m.type !== 'rapid') + 1
+    expect(moves.slice(0, prefixEnd)).toEqual(plain.slice(0, prefixEnd))
+    expect(moves[prefixEnd]).toMatchObject({ type: 'rapid', x: plain[prefixEnd - 1].x, y: plain[prefixEnd - 1].y })
+    expect(moves[prefixEnd].z).toBeGreaterThanOrEqual(TOP + 1)
     expect(moves.length).toBeGreaterThan(plain.length)
     const levels = cutLevels(plain)
     const bottom = levels[levels.length - 1]
@@ -545,7 +553,7 @@ describe('WO-2317: Gentle corner where the 1.15 r lobe does not fit, and at shar
     for (const k of corners) expect(heightAt(sim, cornerPoint(k)), JSON.stringify(k.c)).toBe(bottom)
     const kept = (p: Vec2) => !pointInPoly(p, poly) && distToPolyEdges(p, poly) > CELL
     expect(keptMaterialCut(sim, kept, corners.map(k => k.c), reach)).toBe(0)
-    const e = engagementAt(moves, plain.length, bottom, measured)
+    const e = engagementAt(moves, prefixEnd, bottom, measured)
     expect(e.length).toBeGreaterThan(20)
     expect(peak(e)).toBeLessThanOrEqual(DEFAULT_CAP)
   }

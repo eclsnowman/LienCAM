@@ -121,7 +121,7 @@ function rectangleChamfer(cornerIndex = 2): RectChamferFixture {
   const heightDimId = 'fixture-height'
   const sketch: Sketch = {
     id: `rect-corner-${cornerIndex}`,
-    layerId: 'fixture-layer',
+    layers: [{ id: 'fixture-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'fixture-layer',
     entities: commit.entities,
     constraints: [
       ...commit.constraints,
@@ -255,7 +255,7 @@ function dualHostAnchorChamfer(orientation: TieOrientation = 'forward'): DualAnc
   }
   const base: Sketch = {
     id: `dual-${orientation}`,
-    layerId: 'fixture-layer',
+    layers: [{ id: 'fixture-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'fixture-layer',
     entities: [hostA, hostB, anchor],
     constraints: [
       { id: 'dual-fix-a-start', kind: 'fix', point: ref(hostA.id, 'start') },
@@ -375,7 +375,7 @@ function realArcChamfer(site: 'start' | 'end'): ArcChamferFixture {
   }
   const base: Sketch = {
     id: `arc-${site}-fixture`,
-    layerId: 'fixture-layer',
+    layers: [{ id: 'fixture-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'fixture-layer',
     entities: [hostA, hostB, originalArc],
     constraints: [
       {
@@ -501,7 +501,7 @@ describe('SKC-41A-R1 retarget canonicalization and arc materialization', () => {
       start: { x: 10, y: 0 }, end: { x: 10, y: 10 },
     }
     const base: Sketch = {
-      id: 'distinct-anchors', layerId: 'fixture-layer',
+      id: 'distinct-anchors', layers: [{ id: 'fixture-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'fixture-layer',
       entities: [
         hostA,
         hostB,
@@ -693,7 +693,7 @@ describe('SKC-41A real PlaneGCS chamfer integrity matrix', () => {
       end: { x: 5, y: 5 * Math.sqrt(3) },
     }
     const base: Sketch = {
-      id: 'non90', layerId: 'fixture-layer',
+      id: 'non90', layers: [{ id: 'fixture-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'fixture-layer',
       entities: [hostA, hostB],
       constraints: [{
         id: 'non90-corner', kind: 'coincident',
@@ -857,7 +857,7 @@ function rectangleChamferSourceWithRealRelation(real: SketchLineEntity): RectCha
     a: ref(real.id, 'start'), b: ref(sideIds[corner.b], 'start'),
   }
   const base: Sketch = {
-    id: 'real-relation', layerId: 'fixture-layer',
+    id: 'real-relation', layers: [{ id: 'fixture-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'fixture-layer',
     entities: [...commit.entities, real],
     constraints: [...commit.constraints, realTie],
     dimensions: [], solveStatus: null,

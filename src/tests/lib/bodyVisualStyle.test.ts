@@ -206,5 +206,13 @@ describe('shared modeled-body visual contract', () => {
       CAM_ACCENT_LIGHTS.map((light) => light.intensity),
     )
     expect(rig.accents.every((light) => light.parent === null)).toBe(true)
+    // Owner 2026-11-15: top faces read clearly brighter than any wall, with
+    // the actual shared world rig, independent of part location or camera.
+    const response = (normal: THREE.Vector3) => rig.accents.reduce((sum, light) =>
+      sum + Math.max(0, normal.dot(light.position.clone().normalize())) * light.intensity, 0)
+    const top = response(new THREE.Vector3(0, 0, 1))
+    const brightestWall = Math.max(...[new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0)].map(response))
+    expect(top).toBeGreaterThan(brightestWall * 2)
   })
 })

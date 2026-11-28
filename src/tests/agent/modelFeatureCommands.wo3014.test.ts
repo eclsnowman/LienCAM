@@ -434,6 +434,9 @@ describe('WO-3014 feature commands T5 the dialogs\' words', () => {
     expect(flat).toMatchObject({ ok: false, code: 'refused', message: worldZ })
     // The dialog shows the same sentence as its blocked-reason line.
     render(createElement(RevolveDialog, { dag: s.dag, history: s.history, mode: 'create', sketchOptions: [{ id: 'SKF', label: 'Flat' }], onApplied: noop, onClose: noop }))
+    // B-08 repin: the dialog now starts on an axis the flat profile can turn about; on world Z, the
+    // axis the command uses, it refuses in the same words
+    choose('revolve-axis', 'world:z')
     expect(screen.getByTestId('revolve-apply-blocked-reason').textContent).toBe(worldZ)
     cleanup()
     expect(await run('model.revolve', { sketchId: 'SK2' })).toMatchObject({ ok: false, code: 'refused', message: workbenchText('regionSelector.thisSketchNoLongerHasAClosedProfile') })

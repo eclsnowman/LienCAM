@@ -13,15 +13,18 @@ import { LAYOUT, THEMES } from '../../theme/tokens'
 import { useCamStore } from '../../store'
 import { frameMetrics } from '../../ui2/shell/layout'
 import { Ui2Shell } from '../../ui2/shell'
+import * as machineModule from '../../ui2/machine/registration'
+import * as homeModule from '../../ui2/home/registration'
+import { WorkspaceRegistryProvider, createDefaultRegistry } from '../../ui2/registry'
+
+/** The shell as WO-3285 drew it: the shell's own table, no lane's registration (a lane that registers takes over its own slots). */
+const renderBareShell = () => render(<WorkspaceRegistryProvider registry={createDefaultRegistry({ modules: { 'home/registration': homeModule, 'machine/registration': machineModule } })}><Ui2Shell /></WorkspaceRegistryProvider>)
 
 vi.mock('../../ui2/shell/hosts', async () => {
   const { createElement: h } = await import('react')
   const { typedMock } = await import('../support/typedMock')
   const stand = (id: string) => () => h('div', { 'data-testid': id })
   return typedMock<typeof import('../../ui2/shell/hosts')>({
-    BrowserHost: stand('host-browser'),
-    PropertiesHost: stand('host-properties'),
-    ConsoleHost: stand('host-console'),
     MachineStatusHost: () => h('span', { 'data-testid': 'host-machine-status' }),
     ViewportHost: ({ suspended }: { suspended: boolean; resetKey: string }) => h('div', { 'data-testid': 'host-viewport', 'data-suspended': suspended }),
     ModelWorkspaceHost: stand('host-model'),
@@ -36,10 +39,12 @@ function pickerSelect(testId: string): HTMLSelectElement {
   return within(screen.getByTestId(testId)).getByRole('combobox') as HTMLSelectElement
 }
 
-const TAB_ORDER = ['setup', 'sketch', 'model', 'toolpath', 'simulate', 'control']
+const TAB_ORDER = ['setup', 'design', 'toolpath', 'control']
 
 beforeEach(() => {
   localStorage.clear()
+  // M3 B5: the New UI opens its start page once on a first launch; these tests start past it
+  localStorage.setItem('liencam.ui2.homeAtStart', '0')
   window.history.replaceState(null, '', '/?newui=1')
   useCamStore.setState({ workspace: 'cam', activeModal: null, viewer: { ...useCamStore.getState().viewer, mode: 'setup' } })
 })
@@ -72,25 +77,45 @@ describe('WO-3285 frame metrics (spec 5.1)', () => {
 })
 
 describe('WO-3285 shell frame', () => {
+  // Owner 2026-11-08: both modes of Toolpath use Setup/Design's shared shell.
+  it.each(['setup', 'toolpath', 'simulation'] as const)('floats the shared panels in %s', mode => {
+    useCamStore.setState({ viewer: { ...useCamStore.getState().viewer, mode } })
+    renderBareShell()
+    const view = screen.getByTestId('ui2-view')
+    expect(view.parentElement?.dataset.floating).toBe('true')
+    for (const side of ['browser', 'properties']) {
+      const slot = screen.getByTestId(`ui2-card-${side}`)
+      expect(slot.parentElement).toBe(view.parentElement)
+      if (slot.dataset.railed === 'true') expect(screen.getByTestId(`ui2-card-${side}-rail`)).toBeTruthy()
+      else {
+        expect(screen.getByTestId(`ui2-card-${side}-edge`)).toBeTruthy()
+        expect(screen.getByTestId(`ui2-card-${side}-fold`)).toBeTruthy()
+      }
+    }
+  })
+
   it('draws the five parts of spec 5 around today\'s panels', () => {
-    render(<Ui2Shell />)
+    renderBareShell()
     expect(screen.getByTestId('ui2-appbar')).toBeTruthy()
     expect(screen.getByTestId('ui2-ribbon')).toBeTruthy()
     const browser = screen.getByTestId('ui2-card-browser')
     const props = screen.getByTestId('ui2-card-properties')
-    expect(within(browser).getByTestId('host-browser')).toBeTruthy()
-    expect(within(props).getByTestId('host-properties')).toBeTruthy()
+    expect(within(browser).queryByTestId('host-browser')).toBeNull() // No Classic fallback in an unregistered slot.
+    expect(within(props).queryByTestId('host-properties')).toBeNull()
     expect(within(screen.getByTestId('ui2-view')).getByTestId('host-viewport')).toBeTruthy()
-    expect(within(screen.getByTestId('ui2-strip')).getByTestId('host-console')).toBeTruthy()
+    // the console pill is the console (a strip item), so the classic bottom console steps aside
+    expect(within(screen.getByTestId('ui2-strip')).getByTestId('ui2-console-pill')).toBeTruthy()
+    expect(screen.queryByTestId('host-console')).toBeNull()
     expect(screen.getByTestId('host-windows')).toBeTruthy()
-    expect(screen.getByTestId('host-machine-status')).toBeTruthy()
+    // the machine pill (a registered status item) is the machine slot; the hosted chip is its fallback
+    expect(screen.getByTestId('machine-pill')).toBeTruthy()
   })
 
-  it('lists the workspace tabs flat, in the shipped order, each with its number key', () => {
+  it('lists the four workspace tabs flat, Setup first, each with its number key', () => {
     render(<Ui2Shell />)
     const tabs = within(screen.getByRole('tablist')).getAllByRole('tab')
     expect(tabs.map(t => t.getAttribute('data-testid'))).toEqual(TAB_ORDER.map(id => `ui2-tab-${id}`))
-    expect(tabs.map(t => t.getAttribute('data-key'))).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(tabs.map(t => t.getAttribute('data-key'))).toEqual(['1', '2', '3', '4'])
     expect(screen.getByTestId('ui2-tab-setup').getAttribute('aria-selected')).toBe('true')
   })
 
@@ -100,8 +125,8 @@ describe('WO-3285 shell frame', () => {
     fireEvent.click(screen.getByTestId('ui2-tab-toolpath'))
     expect(state().viewer.mode).toBe('toolpath')
     expect(screen.getByTestId('ui2-tab-toolpath').getAttribute('aria-selected')).toBe('true')
-    fireEvent.click(screen.getByTestId('ui2-tab-simulate'))
-    expect(state().viewer.mode).toBe('simulation')
+    // M3 B7: Simulate is Toolpath's Play mode, entered from the Toolpath strip, so no mode switch
+    expect(screen.queryByTestId('ui2-mode-simulate')).toBeNull()
     fireEvent.click(screen.getByTestId('ui2-tab-control'))
     expect(state().workspace).toBe('control')
     expect(screen.getByTestId('host-control')).toBeTruthy()
@@ -110,33 +135,35 @@ describe('WO-3285 shell frame', () => {
     fireEvent.click(screen.getByTestId('ui2-tab-setup'))
     expect(state().workspace).toBe('cam')
     expect(state().viewer.mode).toBe('setup')
-    // the Model tab offers New model first, exactly like the shipped tab
-    fireEvent.click(screen.getByTestId('ui2-tab-model'))
-    expect(state().activeModal).toBe('new-model')
+    // the Design tab opens on Sketch with no chooser window (M3 B6: the view shows the start prompt)
+    fireEvent.click(screen.getByTestId('ui2-tab-design'))
+    expect(state().viewer.mode).toBe('sketch')
+    expect(state().activeModal).toBeNull()
+    // M3-D2: Design is one workspace: no Sketch / Model switch, and no New Model dialog
+    expect(screen.queryByTestId('ui2-mode-model')).toBeNull()
+    expect(screen.queryByTestId('ui2-mode-sketch')).toBeNull()
     expect(state().workspace).toBe('cam')
-    // the Sketch tab is the selection-aware entry
-    const enter = vi.fn()
-    useCamStore.setState({ enterSketchWorkspace: enter })
-    fireEvent.click(screen.getByTestId('ui2-tab-sketch'))
-    expect(enter).toHaveBeenCalledOnce()
   })
 
-  it('number keys 1 to 6 pick a workspace, never while typing or with a window open', () => {
+  it('number keys 1 to 4 pick a tab, never while typing or with a window open', () => {
     render(<Ui2Shell />)
-    fireEvent.keyDown(document.body, { key: '4' })
+    fireEvent.keyDown(document.body, { key: '3' })
+    expect(useCamStore.getState().viewer.mode).toBe('toolpath')
+    // M3 B7: pressed again it stays on Toolpath (Play mode is not a turn of the key)
+    fireEvent.keyDown(document.body, { key: '3' })
     expect(useCamStore.getState().viewer.mode).toBe('toolpath')
     const field = document.createElement('input')
     document.body.appendChild(field)
-    fireEvent.keyDown(field, { key: '5' })
+    fireEvent.keyDown(field, { key: '1' })
     expect(useCamStore.getState().viewer.mode).toBe('toolpath')
     field.remove()
     act(() => useCamStore.setState({ activeModal: 'settings' }))
-    fireEvent.keyDown(document.body, { key: '5' })
+    fireEvent.keyDown(document.body, { key: '1' })
     expect(useCamStore.getState().viewer.mode).toBe('toolpath')
   })
 
   it('shows each workspace\'s own ribbon group with the real actions', () => {
-    render(<Ui2Shell />)
+    renderBareShell()
     fireEvent.click(screen.getByTestId('ui2-ribbon-new-setup'))
     expect(useCamStore.getState().activeModal).toBe('new-setup')
     act(() => useCamStore.setState({ activeModal: null }))
@@ -179,6 +206,7 @@ describe('WO-3285 shell frame', () => {
 
 describe('WO-3285 themes and scale', () => {
   it('switches theme live and keeps it for the next load', () => {
+    window.history.replaceState(null, '', '/?newui=1&dev=1')
     const { unmount } = render(<Ui2Shell />)
     const root = screen.getByTestId('ui2-shell')
     expect(root.hasAttribute('data-ui2')).toBe(true)
@@ -204,6 +232,7 @@ describe('WO-3285 themes and scale', () => {
   })
 
   it('scales every size together from 75 % to 150 % and Auto', () => {
+    window.history.replaceState(null, '', '/?newui=1&dev=1')
     render(<Ui2Shell />)
     const root = screen.getByTestId('ui2-shell')
     const select = pickerSelect('ui2-scale-select')
@@ -227,15 +256,5 @@ describe('WO-3285 kit gallery route', () => {
     // the gallery wears the same theme switch, so every theme can be looked at
     fireEvent.change(pickerSelect('ui2-theme-select'), { target: { value: 'light' } })
     expect(screen.getByTestId('ui2-shell').getAttribute('data-ui2-theme')).toBe('light')
-  })
-})
-
-describe('WO-3285 leaving the New UI', () => {
-  it('the Classic UI button turns the switch off for the next load', async () => {
-    const { NEW_UI_STORAGE_KEY } = await import('../../ui2/newUiSwitch')
-    localStorage.setItem(NEW_UI_STORAGE_KEY, '1')
-    render(<Ui2Shell />)
-    fireEvent.click(screen.getByTestId('ui2-classic-ui'))
-    expect(localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('0')
   })
 })

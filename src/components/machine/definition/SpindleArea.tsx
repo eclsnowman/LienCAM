@@ -1,3 +1,4 @@
+import { machineControllerDefinition } from '../../../types'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
@@ -116,7 +117,7 @@ export function SpindleArea({
     hasVfdLink, controller: draft.controller, catalogued: unsent.catalogued, relayEnabled, pwmMode,
   })
   const storedDrive = storedMachineSpindleDrive(draft)
-  const spindleOutputs = (draft.controllerDefinition?.outputs ?? [])
+  const spindleOutputs = (machineControllerDefinition(draft)?.outputs ?? [])
     .filter((output) => output.onCode === 'M3' || output.onCode === 'M4')
 
   return (

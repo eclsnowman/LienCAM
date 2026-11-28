@@ -305,6 +305,9 @@ function listFor(hits: Hit[]): string {
 // message, never to raise the pin (COHESION-STANDARD s13.2).
 const PINNED: Record<string, number> = {
   'components/machine/JogPanel.tsx': 1,
+  // The T2 spec-rule reason (#1011): a quality-report line for the corpus and spec table, which no
+  // screen shows (no component reads SpecRuleResult); the census matches its `reason:` key.
+  'lib/analysis/toolpathQuality.ts': 1,
   'lib/machine/probeRoutines.ts': 3,
   'mesh/edit/operations/boundaryCap.ts': 1,
   // WO-2324 maintenance: recovered baseline visibility, not new messages.

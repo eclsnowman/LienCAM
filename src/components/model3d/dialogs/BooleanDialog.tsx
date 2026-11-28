@@ -1,3 +1,5 @@
+import { useCommittedDialogSettings } from './committedSettings'
+import { Button } from '../../kit'
 import { readableInternalIds } from '../../../lib/operatorLabels'
 // WO INT-4A: boolean-combine dialog -- target + tool body features + a
 // union/subtract/intersect op, inserted as a new 'feature' DAG node
@@ -28,7 +30,9 @@ import { readableInternalIds } from '../../../lib/operatorLabels'
 
 import { useText, textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { FeaturePayloadPreviewIntent, FeaturePayloadPreviewState } from '../runtime/tools/useFeaturePayloadPreview'
+import { WarnSign } from '../../kit/inputs/WarnSign'
 import type { CommandHistory, FeatureDag } from '../../../doc'
 import type { BooleanBodyParameters } from '../../../mesh/edit'
 import { NumericInput } from '../../ui/NumericInput'
@@ -94,6 +98,9 @@ interface BooleanDialogCommonProps {
   activeBodyPickRole?: BooleanBodyPickRole | null
   onRequestBodyPick?: RequestBooleanBodyPick
   onSelectionChange?(selection: BooleanBodySelection): void
+  /** P10-3: the live preview of a body boolean. The page shows the real result before Apply. */
+  previewState?: FeaturePayloadPreviewState
+  onPreviewIntent?: (intent: FeaturePayloadPreviewIntent | null) => void
   onApplied(featureId: string): void
   onClose(): void
 }
@@ -122,11 +129,14 @@ export function BooleanDialog({
   activeBodyPickRole = null,
   onRequestBodyPick,
   onSelectionChange,
+  previewState,
+  onPreviewIntent,
   onApplied,
   onClose,
 }: BooleanDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const editing = mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'boolean', editing)
   const existing = editing ? dag.getNode(featureId) : undefined
   // WO-1961: an STL target is offered when creating only (an STL edit is its
   // journal's entry, never a Boolean node to edit later).
@@ -137,24 +147,22 @@ export function BooleanDialog({
   const [toolFeatureId, setToolFeatureId] = useState<string>(
     editing && typeof existing?.payload.toolFeatureId === 'string' ? existing.payload.toolFeatureId : bodyOptions[1]?.id ?? bodyOptions[0]?.id ?? '',
   )
-  const [boolOp, setBoolOp] = useState<BooleanOp>(
-    editing && (existing?.payload.boolOp === 'fuse' || existing?.payload.boolOp === 'cut' || existing?.payload.boolOp === 'intersect')
+  const [boolOp, setBoolOp] = useState<BooleanOp>(initial('boolOp', editing && (existing?.payload.boolOp === 'fuse' || existing?.payload.boolOp === 'cut' || existing?.payload.boolOp === 'intersect')
       ? existing.payload.boolOp
-      : 'cut',
-  )
+      : 'cut'))
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const viewportPickStartedRef = useRef(false)
   // WO-1961: the tool shape for an STL target, seeded where Setup's control
   // seeded it - centred on the part's top face, a cylinder through the part.
   // WO-2823: 'box', 'cylinder', or the id of the modelled body that is the tool
-  const [meshTool, setMeshTool] = useState<string>('box')
+  const [meshTool, setMeshTool] = useState<string>(initial('meshTool', 'box'))
   const toolShape: 'box' | 'cylinder' = meshTool === 'cylinder' ? 'cylinder' : 'box'
   const meshToolBodyId = meshTool !== 'box' && meshTool !== 'cylinder' ? meshTool : null
   const [toolCenter, setToolCenter] = useState<[number, number, number]>(() => mesh?.seedCenter ?? [0, 0, 0])
-  const [toolSize, setToolSize] = useState<[number, number, number]>([10, 10, 10])
-  const [toolDiameter, setToolDiameter] = useState<number>(10)
-  const [toolLength, setToolLength] = useState<number>(() => mesh?.seedLengthMm ?? 10)
-  const [toolAxis, setToolAxis] = useState<ShapeAxis>('z')
+  const [toolSize, setToolSize] = useState<[number, number, number]>(initial('toolSize', [10, 10, 10]))
+  const [toolDiameter, setToolDiameter] = useState<number>(initial('toolDiameter', 10))
+  const [toolLength, setToolLength] = useState<number>(() => initial('toolLength', mesh?.seedLengthMm ?? 10))
+  const [toolAxis, setToolAxis] = useState<ShapeAxis>(initial('toolAxis', 'z'))
   const [meshApplying, setMeshApplying] = useState(false)
 
   const targetIsMesh = mesh !== undefined && targetFeatureId === mesh.id
@@ -288,8 +296,30 @@ export function BooleanDialog({
       setApplyError(refusal)
       return
     }
+    remember({ boolOp, meshTool: meshToolBodyId === null ? meshTool : 'box', toolSize, toolDiameter, toolLength, toolAxis })
     onClose()
   }
+
+  // P10-3: two bodies only; a part from an open STL previews through its own tool-shape session.
+  const bodyPreviewIntent = useMemo<FeaturePayloadPreviewIntent | null>(() => {
+    if (invalid || shapeTool || targetIsMesh || meshPair) return null
+    const payload = {
+      ...(editing ? Object.fromEntries(Object.entries(dag.getNode(featureId)?.payload ?? {})) : {}),
+      opType: 'boolean', targetFeatureId, toolFeatureId, boolOp,
+      ...(editing ? {} : { name: workbenchText('BooleanDialog.boolean', { id: 'preview' }) }),
+    }
+    return {
+      mode: editing ? 'edit' : 'create',
+      ...(editing ? { featureId } : { hideFeatureIds: [targetFeatureId, toolFeatureId] }),
+      payload,
+      consumes: [targetFeatureId, toolFeatureId],
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the values the payload is made of
+  }, [invalid, shapeTool, targetIsMesh, meshPair, editing, featureId, targetFeatureId, toolFeatureId, boolOp])
+  useEffect(() => {
+    onPreviewIntent?.(bodyPreviewIntent)
+  }, [onPreviewIntent, bodyPreviewIntent])
+  useEffect(() => () => onPreviewIntent?.(null), [onPreviewIntent])
 
   const handleApply = (): void => {
     if (invalid) return
@@ -314,6 +344,7 @@ export function BooleanDialog({
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ boolOp, meshTool: meshToolBodyId === null ? meshTool : 'box', toolSize, toolDiameter, toolLength, toolAxis })
       onApplied(featureId)
       onClose()
       return
@@ -327,6 +358,7 @@ export function BooleanDialog({
       setApplyError(err instanceof Error ? err.message : String(err))
       return
     }
+    remember({ boolOp, meshTool: meshToolBodyId === null ? meshTool : 'box', toolSize, toolDiameter, toolLength, toolAxis })
     onApplied(id)
     onClose()
   }
@@ -389,9 +421,9 @@ export function BooleanDialog({
                     ? workbenchText('BooleanDialog.toolSetTheShapeBelow')
                     : workbenchText('BooleanDialog.viewportPickReady')}
             </div>
-            <button
+            <Button native
               type="button"
-              className="modal-btn modal-btn-primary"
+              emphasis="ghost"
               data-testid="boolean-pick-sequence"
               onClick={requestViewportSequence}
             >
@@ -400,7 +432,7 @@ export function BooleanDialog({
                 : activeBodyPickRole === 'tool'
                   ? workbenchText('BooleanDialog.restartTargetToolPick')
                   : workbenchText('BooleanDialog.restartViewportPick')}
-            </button>
+            </Button>
             <div
               data-testid="boolean-pick-status"
               style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}
@@ -553,6 +585,9 @@ export function BooleanDialog({
           <div data-testid="boolean-selection-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
             {readableInternalIds(selectionError)}
           </div>
+        )}
+        {previewState?.status === 'refused' && bodyPreviewIntent !== null && (
+          <WarnSign text={previewState.message} testId="boolean-preview-warning" tone="error" />
         )}
         {applyError !== undefined && (
           <div data-testid="boolean-apply-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>

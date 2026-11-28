@@ -31,7 +31,9 @@ const { useCamStore } = await import('../../store')
 const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
 const { useMachineActions } = await import('../../store/machineActionsStore')
 const { useMachineControl } = await import('../../store/machineControlStore')
-const { useMachineToolTable } = await import('../../store/machineToolTableStore')
+// rc1 (S13): probing routes read the machine record, so a Tools-tab value reaches them the way
+// the Tools tab writes it - the cache edit, then saveMachineToolRecord onto the record.
+const { saveMachineToolRecord, useMachineToolTable } = await import('../../store/machineToolTableStore')
 const { positionMacroBody } = await import('../../types')
 const {
   __resetEstopInterlockForTest,
@@ -44,6 +46,7 @@ const {
   loadMachineProgram,
   pressEstop,
   setWorkOffsetValue,
+  setSimulatedPart,
 } = await import('../../lib/machine/machineSession')
 
 const MACHINE_ID = 'wo1996-simulator'
@@ -122,7 +125,7 @@ async function runToMissedMeasure(route: Route): Promise<void> {
   if (route === 'text') loadMachineProgram('m6-miss.nc', PROGRAM)
   else expect(loadGcodeTextToolpathProgram('m6-miss.nc', PROGRAM).ok).toBe(true)
   expect(useMachineControl.getState().programReadiness.ready).toBe(true)
-  act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, SHORT_SEARCH) })
+  act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, SHORT_SEARCH); saveMachineToolRecord({ id: MACHINE_ID } as import('../../types').MachineConfig) })
 
   expect(getMachineController().startJob()).toBe(true)
   await advance(4000)
@@ -135,7 +138,7 @@ async function runToMissedMeasure(route: Route): Promise<void> {
 
 function writeEvidence(name: string, evidence: unknown): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const directory = join(process.cwd(), 'src/tests/evidence/WO-1996')
+  const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1996')
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, name), `${JSON.stringify(evidence, null, 2)}\n`)
 }
@@ -151,6 +154,7 @@ describe('WO-1996 a missed tool measure keeps the program', () => {
     const connected = connectMachine('simulator', 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     getMachineController().home()
@@ -194,7 +198,7 @@ describe('WO-1996 a missed tool measure keeps the program', () => {
       expect(consoleText()).toContain('T2 was not measured; the program stays at the M6 on line 5')
 
       // Retry: same tool, same setter - now with a search that reaches it.
-      act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, FULL_SEARCH) })
+      act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, FULL_SEARCH); saveMachineToolRecord({ id: MACHINE_ID } as import('../../types').MachineConfig) })
       fireEvent.click(screen.getByTestId('control-tc-retry'))
       await advance(20000)
 

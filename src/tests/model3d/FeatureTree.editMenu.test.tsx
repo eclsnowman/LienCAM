@@ -14,8 +14,20 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { FeatureTree, type FeatureTreeEditControls, type FeatureTreeEditEntry } from '../../components/model3d/tree'
 import { FeatureDag } from '../../doc'
+import { DeleteConfirmDialog } from '../../components/model3d/tree/TreeContextMenu'
 
 afterEach(cleanup)
+
+it('the dependency confirmation escapes a hidden New UI tool host', () => {
+  const cancel = vi.fn()
+  const { rerender } = render(<div data-ui2="" />)
+  rerender(<div data-ui2=""><div hidden><DeleteConfirmDialog targetName="Body copies" consumerNames={['Copy 3']} onCancel={cancel} onConfirm={vi.fn()} /></div></div>)
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog.closest('[hidden]')).toBeNull()
+  expect(dialog.getAttribute('data-kit')).toBe('Surface')
+  fireEvent.click(screen.getByTestId('tree-delete-confirm-cancel'))
+  expect(cancel).toHaveBeenCalledTimes(1)
+})
 
 function chainDag(): FeatureDag {
   const dag = new FeatureDag()

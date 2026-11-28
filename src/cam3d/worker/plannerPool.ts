@@ -1,7 +1,7 @@
-// cam3d worker: a small pool of 2D planner workers for the adaptive rougher
-// (WO-2096). The rougher's Z levels plan independently, and the 2D planner is
-// most of an adaptive 3D operation's time; the pool runs those plans side by
-// side. Each worker runs one request at a time; requests queue in order.
+// cam3d worker: the bounded geometry worker pool (WO-2096). Adaptive's 2D
+// plans and Waterline's independent slices share these same slots. Each worker
+// runs one request at a time; requests queue in order. Waterline classification
+// and linking still consume slice results in their original level order.
 //
 // A cancelled request leaves the queue, or -- if a worker is already planning
 // it -- that worker is terminated and a fresh one is spawned on demand: the
@@ -10,14 +10,24 @@
 
 import type { AdaptiveLevelPlanRequest, AdaptivePlannerPool } from '../rough/adaptivePlanCache';
 import type { FeatureResult } from '../rough/engineEntry';
+import type { LinkProofJob, LinkProofResult } from '../rough/levelLinkProof';
+import type { FeedScaleJob } from './loadFeed3d';
+import type { IrMove } from '../ir/types';
+import type { Ring } from '../geom2d';
+import type { WaterlineSliceJob, WaterlineSlicePool } from '../kernel/pooledWaterline';
 
-export interface PlannerWorkerRequest {
-  request: AdaptiveLevelPlanRequest;
-}
+export type PlannerWorkerRequest =
+  | { kind?: 'adaptive'; request: AdaptiveLevelPlanRequest }
+  | { kind: 'waterline'; job: WaterlineSliceJob; request?: never }
+  | { kind: 'link-proof'; job: LinkProofJob; request?: never }
+  | { kind: 'feed-scale'; job: FeedScaleJob; request?: never };
 
 export type PlannerWorkerResponse =
-  | { ok: true; result: FeatureResult }
-  | { ok: false; error: string };
+  | { ok: true; kind?: 'adaptive'; result: FeatureResult }
+  | { ok: true; kind: 'waterline'; loops: Ring[] }
+  | { ok: true; kind: 'link-proof'; proof: LinkProofResult }
+  | { ok: true; kind: 'feed-scale'; moves: IrMove[] }
+  | { ok: false; error: string; name?: string };
 
 /** The slice of a Worker the pool uses (fakes in tests). */
 export interface PlannerWorkerLike {
@@ -28,10 +38,15 @@ export interface PlannerWorkerLike {
 }
 
 interface Task {
-  readonly request: AdaptiveLevelPlanRequest;
-  readonly resolve: (result: FeatureResult) => void;
+  readonly message: PlannerWorkerRequest;
+  readonly signal: AbortSignal | undefined;
+  readonly resolve: (response: Extract<PlannerWorkerResponse, { ok: true }>) => void;
   readonly reject: (error: Error) => void;
   worker?: PlannerWorkerLike;
+  /** Evidence (pack v4 step A): when the task was queued, started, and whether it started on a fresh worker. */
+  readonly queuedAt: number;
+  startedAt?: number;
+  fresh?: boolean;
 }
 
 function abortError(): Error {
@@ -40,13 +55,17 @@ function abortError(): Error {
   return error;
 }
 
-export class WorkerPlannerPool implements AdaptivePlannerPool {
+export class WorkerPlannerPool implements AdaptivePlannerPool, WaterlineSlicePool {
   private readonly spawn: () => PlannerWorkerLike;
   private readonly size: number;
   private readonly idle: PlannerWorkerLike[] = [];
   private readonly queue: Task[] = [];
   private readonly running = new Set<Task>();
   private live = 0;
+  private readonly bornAt = performance.now();
+  private planSeq = 0;
+  private readonly workerIds = new WeakMap<PlannerWorkerLike, number>();
+  private spawned = 0;
 
   constructor(spawn: () => PlannerWorkerLike, size: number) {
     if (!Number.isInteger(size) || size < 1) {
@@ -61,10 +80,34 @@ export class WorkerPlannerPool implements AdaptivePlannerPool {
     return this.live;
   }
 
-  plan(request: AdaptiveLevelPlanRequest, signal?: AbortSignal): Promise<FeatureResult> {
+  async plan(request: AdaptiveLevelPlanRequest, signal?: AbortSignal): Promise<FeatureResult> {
+    const response = await this.enqueue({ request }, signal);
+    if (response.kind === 'waterline' || response.kind === 'link-proof' || response.kind === 'feed-scale') throw new Error('planner pool: unexpected response');
+    return response.result;
+  }
+
+  async scaleFeeds(job: FeedScaleJob, signal?: AbortSignal): Promise<IrMove[]> {
+    const response = await this.enqueue({ kind: 'feed-scale', job }, signal);
+    if (response.kind !== 'feed-scale') throw new Error('planner pool: unexpected response');
+    return response.moves;
+  }
+
+  async proveLinks(job: LinkProofJob, signal?: AbortSignal): Promise<LinkProofResult> {
+    const response = await this.enqueue({ kind: 'link-proof', job }, signal);
+    if (response.kind !== 'link-proof') throw new Error('planner pool: unexpected response');
+    return response.proof;
+  }
+
+  async slice(job: WaterlineSliceJob, signal?: AbortSignal): Promise<Ring[]> {
+    const response = await this.enqueue({ kind: 'waterline', job }, signal);
+    if (response.kind !== 'waterline') throw new Error('planner pool: unexpected adaptive response');
+    return response.loops;
+  }
+
+  private enqueue(message: PlannerWorkerRequest, signal?: AbortSignal): Promise<Extract<PlannerWorkerResponse, { ok: true }>> {
     if (signal?.aborted) return Promise.reject(abortError());
-    return new Promise<FeatureResult>((resolve, reject) => {
-      const task: Task = { request, resolve, reject };
+    return new Promise((resolve, reject) => {
+      const task: Task = { message, signal, resolve, reject, queuedAt: performance.now() };
       signal?.addEventListener('abort', () => this.cancel(task), { once: true });
       this.queue.push(task);
       this.pump();
@@ -80,11 +123,23 @@ export class WorkerPlannerPool implements AdaptivePlannerPool {
 
   private pump(): void {
     while (this.queue.length > 0) {
+      // One signal can cancel a whole batch. An earlier task's abort handler
+      // can pump before the later handlers run; never launch those cancelled
+      // queued jobs just to terminate them again.
+      if (this.queue[0].signal?.aborted) {
+        this.queue.shift()!.reject(abortError());
+        continue;
+      }
       let worker = this.idle.pop();
       if (worker === undefined) {
         if (this.live >= this.size) return;
-        worker = this.spawn();
+        try { worker = this.spawn(); this.workerIds.set(worker, this.spawned++); }
+        catch (error) {
+          this.queue.shift()!.reject(Object.assign(new Error(`planner worker unavailable: ${String(error)}`), { name: 'PlannerWorkerUnavailable' }));
+          continue;
+        }
         this.live++;
+        this.queue[0].fresh = true;
       }
       this.run(worker, this.queue.shift()!);
     }
@@ -92,26 +147,53 @@ export class WorkerPlannerPool implements AdaptivePlannerPool {
 
   private run(worker: PlannerWorkerLike, task: Task): void {
     task.worker = worker;
+    task.startedAt = performance.now();
     this.running.add(task);
     worker.onmessage = (event) => {
       task.worker = undefined;
       this.running.delete(task);
       worker.onmessage = null;
       worker.onerror = null;
-      this.idle.push(worker);
       const response = event.data;
-      if (response.ok) task.resolve(response.result);
-      else task.reject(new Error(`planner worker: ${response.error}`));
+      // Per-level proofs/feed replays can leave >1 GB of heap and backing storage
+      // in one worker. Release it before the next level instead of retaining all
+      // completed replay heaps through Generate (P4-4, 8 GB host budget).
+      // A native abort also poisons its module; later jobs need a fresh worker.
+      if (task.message.kind === 'link-proof' || task.message.kind === 'feed-scale'
+        || (!response.ok && response.name === 'OclModulePoisoned')) this.retire(worker);
+      else this.idle.push(worker);
+      if (task.message.kind === undefined || task.message.kind === 'adaptive') this.markPlan(task, worker, response.ok);
+      if (response.ok) task.resolve(response);
+      else task.reject(Object.assign(new Error(`planner worker: ${response.error}`), { name: response.name ?? 'Error' }));
       this.pump();
     };
     worker.onerror = () => {
       task.worker = undefined;
       this.running.delete(task);
       this.retire(worker);
-      task.reject(new Error('planner worker failed'));
+      task.reject(Object.assign(new Error('planner worker failed'), { name: 'PlannerWorkerUnavailable' }));
       this.pump();
     };
-    worker.postMessage({ request: task.request });
+    try { worker.postMessage(task.message); }
+    catch (error) {
+      task.worker = undefined;
+      this.running.delete(task);
+      this.retire(worker);
+      task.reject(Object.assign(new Error(`planner worker unavailable: ${String(error)}`), { name: 'PlannerWorkerUnavailable' }));
+      this.pump();
+    }
+  }
+
+  /** Evidence line per pooled 2D plan: size, queue wait, run time on the worker (includes message transfer). */
+  private markPlan(task: Task, worker: PlannerWorkerLike, ok: boolean): void {
+    const request = task.message.request;
+    if (request === undefined) return;
+    const now = performance.now(), started = task.startedAt ?? now;
+    const points = request.feature.boundary.length + (request.feature.holes ?? []).reduce((sum, hole) => sum + hole.length, 0);
+    console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'pool-plan', seq: this.planSeq++, ok, points,
+      worker: this.workerIds.get(worker) ?? -1, fresh: task.fresh === true,
+      queuedAt: Math.round(task.queuedAt - this.bornAt), startAt: Math.round(started - this.bornAt), endAt: Math.round(now - this.bornAt),
+      waitMs: Math.round(started - task.queuedAt), runMs: Math.round(now - started) }));
   }
 
   private cancel(task: Task): void {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 const appCss = readFileSync('src/styles/app.css', 'utf8')
 const programPanel = readFileSync('src/components/machine/ProgramPanel.tsx', 'utf8')
+const programListing = readFileSync('src/components/machine/ProgramListing.tsx', 'utf8')
 
 function ruleBody(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -34,7 +35,8 @@ describe('WO-118 program-list left gutter', () => {
   })
 
   it('preserves the right-side Run from here reserve byte-for-byte', () => {
-    expect(programPanel).toContain(
+    // Row extraction keeps this style on the shared listing component.
+    expect(programListing).toContain(
       "style={{ marginLeft: 'auto', padding: '0 6px', fontSize: 11 }}",
     )
   })

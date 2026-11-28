@@ -133,7 +133,12 @@ export function programRunEstimateFromPrepared(prepared: PreparedProgramRunEstim
 
 /** Adapt the file reader's geometry; WO-2148 remains the only time planner. */
 export function prepareTextProgramRunEstimate(text: string, machine: MachineConfig, options: GcodeReaderOptions): PreparedProgramRunEstimate | null {
-  const read = readGcodeProgram(text, options)
+  // WO-3355: a safe-Z start (G53 G0 Z..) needs the active frame's offset to
+  // read. An estimate drives nothing, so a frame not known yet stands at zero
+  // (known offsets win), as machineSession's framesAFileAwaits reads it.
+  const workOffsets: NonNullable<GcodeReaderOptions['workOffsets']> = { ...options.workOffsets }
+  for (const wcs of ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'] as const) workOffsets[wcs] ??= { x: 0, y: 0, z: 0 }
+  const read = readGcodeProgram(text, { ...options, workOffsets })
   if (!read.ok) return null
   const moves: ToolpathMove[] = [{ type: 'rapid', ...options.initialPosition }, ...read.program.moves]
   const cursors = [0, ...read.program.moveLines]

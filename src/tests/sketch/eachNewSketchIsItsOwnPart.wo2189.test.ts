@@ -71,7 +71,7 @@ const ownerOf = (layerId: string): ImportedGeometry | undefined =>
 /** Sketch tab -> new sketch -> draw a rectangle -> finish. Returns the layer id. */
 function drawNewSketch(p: string, x0: number, y0: number, x1: number, y1: number): string {
   useCamStore.getState().startNewSketch()
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   addRect(p, x0, y0, x1, y1)
   useCamStore.getState().finishSketch()
   return layerId
@@ -121,13 +121,13 @@ describe('WO-2189: each new sketch is its own part', () => {
 
   it('the no-document Sketch-mode entry also makes a new part per sketch', () => {
     useCamStore.getState().setViewerMode('sketch')
-    const l1 = useCamStore.getState().activeSketch!.layerId
+    const l1 = useCamStore.getState().activeSketch!.currentLayerId
     expect(useCamStore.getState().activeSketch!.ownerGeometryId).toBe(ownerOf(l1)!.id)
     addRect('a', 0, 0, 10, 10)
     useCamStore.getState().finishSketch()
 
     useCamStore.getState().setViewerMode('sketch')
-    const l2 = useCamStore.getState().activeSketch!.layerId
+    const l2 = useCamStore.getState().activeSketch!.currentLayerId
     addRect('b', 0, 0, 5, 5)
     useCamStore.getState().finishSketch()
 

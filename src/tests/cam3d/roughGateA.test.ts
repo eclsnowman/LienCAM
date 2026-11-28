@@ -21,6 +21,7 @@
 // a systematic offset: the fixtures are exact and the checks are quantified.
 
 import { describe, it, expect, beforeAll } from 'vitest';
+import { ADAPTIVE_3D_ACTIVE } from '../../kernel/ops/adaptive/mode';
 
 import {
   ZDexelField,
@@ -321,7 +322,7 @@ describe('Gate A.2: engagement under cap (engagementPocket, 3mm flat)', () => {
 
 // ---------------------------------------------------------------------------
 describe('Gate A.3: removed volume within analytic window (hemisphereOnSlab)', () => {
-  it('removed volume in [no-overcut upper, terraced lower]', { timeout: 120000 }, async () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('removed volume in [no-overcut upper, terraced lower]', { timeout: 120000 }, async () => {
     // WO-408: R 20 -> 12 on a 40 x 40 slab (was 100 x 100). The window is closed-
     // form in R and the slab, so the question is unchanged; the annulus the
     // rougher clears per level is ~7x smaller (105 s -> ~15 s).
@@ -446,10 +447,9 @@ describe('Gate A.5: CPU budget (coarse rough)', () => {
       // eslint-disable-next-line no-console
       console.log(`A.5 perf: coarse rough CPU ${cpuMs.toFixed(0)} ms (budget ${budgetMs} ms); moves ${ir.moves.length}`);
       expect(ir.moves.length).toBeGreaterThan(0);
-      // A coarse prismatic field predictably aliases its vertical walls with
-      // the fine tolerance probe. Start at the conservative cell-diagonal
-      // probe instead of paying for a doomed plan plus recursive retry.
-      expect(ir.meta.params?.retainedWallProbeDiameter).toBeCloseTo(CELL * Math.SQRT2);
+      // Owner 2026-11-19: switch off retains main's probe; the opt-in avoids the discarded plan.
+      expect(ir.meta.params?.retainedWallProbeDiameter).toBeCloseTo(
+        CELL * Math.SQRT2 + (ADAPTIVE_3D_ACTIVE ? 2 * input.tolerance : 0));
       expect(maxAttempt).toBe(1);
       expect(cpuMs).toBeLessThan(budgetMs);
     } finally {
@@ -681,7 +681,7 @@ describe('Gate A.8: radial stock-to-leave leaves a wall skin end-to-end (carved 
 
 // ---------------------------------------------------------------------------
 describe('Gate A.9: axial stock-to-leave raises the floor + fixes level count (hemisphereOnSlab)', () => {
-  it('floorZ = slabTop + S, levelCount = planLevels, carved floor at ~12 not 10', { timeout: 120000 }, async () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('floorZ = slabTop + S, levelCount = planLevels, carved floor at ~12 not 10', { timeout: 120000 }, async () => {
     // WO-408: R 20 -> 12 on a 40 x 40 slab (was 100 x 100, two full roughs of
     // it: 180 s timeout every run). Floor raise and level count are closed-form
     // in the slab top, S and the stepdown; the footprint carries no part of it.

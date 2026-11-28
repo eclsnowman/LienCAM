@@ -1,0 +1,91 @@
+{
+  "source": "9cc17e39c6711588361e3fda4057428109ceed3c",
+  "software": true,
+  "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "toggleOn": {
+    "frames": 0,
+    "active": true
+  },
+  "fullSuiteOrbit": {
+    "frames": 12,
+    "meanMs": 44.7666666675359,
+    "p50Ms": 44.600000001490116,
+    "p95Ms": 46.899999998509884,
+    "shadowUpdates": 0
+  },
+  "toggleOff": {
+    "frames": 0,
+    "active": false
+  },
+  "defaultRoundTrip": {
+    "bytes": 2836480,
+    "sha256": "15cdaf2bbcc3878ec2e89554249a4ae8a37c09574cdd97705df97d669345952b",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "trayRefinement": {
+    "samples": 0,
+    "wallMs": 0.10000000149011612,
+    "software": true
+  },
+  "trayOrbit": {
+    "frames": 12,
+    "meanMs": 581.1166666665425,
+    "p50Ms": 568.7000000029802,
+    "p95Ms": 645.5,
+    "shadowUpdates": 0
+  },
+  "finishChanges": {
+    "times": [
+      {
+        "finish": "smooth",
+        "ms": 1224.6000000014901
+      },
+      {
+        "finish": "machined",
+        "ms": 615.2000000029802
+      },
+      {
+        "finish": "brushed",
+        "ms": 583.5
+      },
+      {
+        "finish": "fine",
+        "ms": 621
+      },
+      {
+        "finish": "coarse",
+        "ms": 625.8999999985099
+      },
+      {
+        "finish": "cast",
+        "ms": 589.1000000014901
+      },
+      {
+        "finish": "anodized",
+        "ms": 617.3000000044703
+      },
+      {
+        "finish": "painted",
+        "ms": 670.2999999970198
+      }
+    ],
+    "programs": 12,
+    "programsBefore": 12
+  },
+  "softwarePlainMetal": {
+    "frames": 12,
+    "meanMs": 626.8583333343267,
+    "p50Ms": 628.2000000029802,
+    "p95Ms": 711.5,
+    "shadowUpdates": 0
+  },
+  "softwareBrushedMetal": {
+    "frames": 12,
+    "meanMs": 586.6333333334575,
+    "p50Ms": 567.1000000014901,
+    "p95Ms": 676.3000000044703,
+    "shadowUpdates": 0
+  },
+  "errors": []
+}

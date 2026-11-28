@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { drawnInJsdom } from '../helpers/drawnInJsdom'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { SolidsWorkbenchPage, type SolidsWorkbenchHooks } from '../../components/model3d'
@@ -11,6 +12,11 @@ import { createFakeSceneRuntime, fakeCreateSceneRuntime, type FakeSceneRuntime }
 import { mintRectangleSketch } from './mintRectangleSketch'
 
 afterEach(cleanup)
+// f3a9b4882b: useTypeToSet takes a key only for a field the operator can see
+// (getClientRects); jsdom draws nothing, so give it the browser's answer for that question
+let undrawn: () => void = () => {}
+beforeEach(() => { undrawn = drawnInJsdom() })
+afterEach(() => undrawn())
 
 // WO-2858: the hover readout names the body, never the edge key. The hovered
 // key is the owner edge the pick highlight paints (a picked edge stays 'selected').

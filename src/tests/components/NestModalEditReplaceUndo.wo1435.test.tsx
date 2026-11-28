@@ -33,8 +33,9 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { NestModal } = await import('../../components/modals/NestModal')
+const { NestModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
+const { workspaceRegistry } = await import('../../ui2/registry')
 
 function ownedSeed(id: string, ownerNestId: string): ImportedGeometry {
   return {
@@ -78,15 +79,14 @@ function existingNest(id: string, seedId: string): NestRecord {
 }
 
 function qtyInputFor(id: string): HTMLInputElement {
-  const row = screen.getByTestId(`nest-part-check-${id}`).closest('.nest-part-row') as HTMLElement
-  return row.querySelector('.nest-part-qty') as HTMLInputElement
+  return screen.getByTestId(`nest-part-qty-${id}`).querySelector('input') as HTMLInputElement
 }
 
 function setQty(id: string, value: number) {
   const input = qtyInputFor(id)
   fireEvent.focus(input)
   fireEvent.change(input, { target: { value: String(value) } })
-  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+  fireEvent.blur(input)
 }
 
 afterEach(() => {
@@ -96,6 +96,8 @@ afterEach(() => {
 
 beforeEach(() => {
   act(() => {
+    // The production Nest host stays mounted; this isolated rig must release its previous mode.
+    workspaceRegistry.exitMode('setup')
     useCamStore.getState().newProject()
     useCamStore.getState().closeModal()
     useCamStore.getState().setNestEditTarget(null)
@@ -120,7 +122,7 @@ describe('WO-1435: Accepting a nest edit is one undo step', () => {
     })
     render(<NestModal />)
     act(() => { useCamStore.getState().openModal('new-nest') })
-    expect(screen.getByText('Edit Nest')).not.toBeNull()
+    expect(screen.getByTestId('nest-card')).toBeTruthy()
 
     // Entering edit hides the original (untracked -- must not create an undo
     // step by itself) so the sheet-origin preview doesn't show two nests.
@@ -150,13 +152,14 @@ describe('WO-1435: Accepting a nest edit is one undo step', () => {
     })
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+      fireEvent.click(screen.getByTestId('nest-accept'))
     })
 
     // Accept: exactly the provisional survives; the original + its owned seed
     // are gone; no second history entry was pushed for this removal.
     let st = useCamStore.getState()
-    expect(st.project.nests!.map((n) => n.id)).toEqual([provisionalId])
+    // Owner 2026-11-08: accepted edits keep the original nest identity.
+    expect(st.project.nests!.map((n) => n.id)).toEqual(['nest-a'])
     expect(st.project.geometry.some((g) => g.id === 'seed-1')).toBe(false)
     expect(st.projectHistory).toHaveLength(1)
     expect(useCamStore.getState().activeModal).toBeNull()
@@ -175,7 +178,8 @@ describe('WO-1435: Accepting a nest edit is one undo step', () => {
     // Redo re-applies the full accepted replacement in one step.
     act(() => { useCamStore.getState().redo() })
     st = useCamStore.getState()
-    expect(st.project.nests!.map((n) => n.id)).toEqual([provisionalId])
+    // Owner 2026-11-08: accepted edits keep the original nest identity.
+    expect(st.project.nests!.map((n) => n.id)).toEqual(['nest-a'])
     expect(st.project.geometry.some((g) => g.id === 'seed-1')).toBe(false)
   })
 
@@ -236,11 +240,11 @@ describe('WO-1435: Accepting a nest edit is one undo step', () => {
     })
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+      fireEvent.click(screen.getByTestId('nest-accept'))
     })
 
     let st = useCamStore.getState()
-    expect(st.project.nests!.map((n) => n.id)).toEqual([secondProvisionalId])
+    expect(st.project.nests!.map((n) => n.id)).toEqual(['nest-a'])
     expect(st.projectHistory).toHaveLength(1)
 
     // ONE Undo must restore the exact pre-edit state -- the original visible
@@ -259,7 +263,7 @@ describe('WO-1435: Accepting a nest edit is one undo step', () => {
     // from the Re-calculate) in one step.
     act(() => { useCamStore.getState().redo() })
     st = useCamStore.getState()
-    expect(st.project.nests!.map((n) => n.id)).toEqual([secondProvisionalId])
+    expect(st.project.nests!.map((n) => n.id)).toEqual(['nest-a'])
     expect(st.project.geometry.some((g) => g.id === 'seed-1')).toBe(false)
   })
 

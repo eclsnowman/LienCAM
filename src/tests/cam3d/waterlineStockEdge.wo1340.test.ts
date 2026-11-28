@@ -120,7 +120,7 @@ describe('WO-1340 waterline stock-edge finish', () => {
       interpretation: 'The hard containment leaves one tool radius. Auto overrun leaves only the 0.01 mm tangency margin.',
     };
     const here = dirname(fileURLToPath(import.meta.url));
-    const output = resolve(here, '../evidence/WO-1340/measured.json');
+    const output = resolve(here, '../../../.test-scratch/src/tests/evidence/WO-1340/measured.json');
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, `${JSON.stringify(evidence, null, 2)}\n`);
   });

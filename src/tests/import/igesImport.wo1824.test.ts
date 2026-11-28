@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1824: .igs/.iges opens like a STEP, on the same OCCT kernel.
@@ -20,9 +21,9 @@ import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { typedMock } from '../support/typedMock'
 
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../evidence/WO-1824/fixtures')
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../fixtures/WO-1824/fixtures')
 const readFixture = (name: string): ArrayBuffer => {
-  const b = readFileSync(join(FIXTURES, name))
+  const b = readFileSync(fixturePath(join(FIXTURES, name)))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 
@@ -86,9 +87,11 @@ describe('WO-1824 IGES import on the same kernel as STEP', () => {
     ).then(() => new Error('expected a refusal, got a result'), (e: unknown) => e as Error)
 
     // Names the kernel's own reason. Never a remedy that hands our problem back
-    // to the operator (LIENCAM.md rule 11).
+    // to the operator (LIENCAM.md rule 11). Repinned (Architect's rule 11 review of
+    // review A-09, #400): a file that stops partway through says where a whole copy
+    // comes from, "re-export it from the program that made it", and nothing more.
     expect(err.message).toMatch(/iges/i)
-    expect(err.message).not.toMatch(/re-?export|re-?post|re-?save|try again|another format/i)
+    expect(err.message.replace('re-export it from the program that made it', '')).not.toMatch(/re-?export|re-?post|re-?save|try again|another format/i)
   }, 60_000)
 
   it('describeIgesContent names wireframe as wireframe, never as a solid', () => {

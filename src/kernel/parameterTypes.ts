@@ -75,6 +75,16 @@ export interface Parallel3dParams {
    * wall the cutter must not cross, so that region stays inset.
    */
   stockEdgeOvershoot?: number;
+  /**
+   * WO-3254. How the finish covers the region: 'parallel' (the raster,
+   * angleDeg) or 'spiral' (one continuous inward surface spiral, stepover =
+   * projected XY spacing). Missing = 'parallel', so every operation saved
+   * before WO-3254 reads, computes and posts exactly as it did. The reader
+   * carries the key only for 'spiral'; a raster op never gains it.
+   */
+  pathPattern?: 'parallel' | 'spiral';
+  /** Spec T5: alternate complete raster rows by default; 'climb' selects One way. */
+  direction?: 'climb' | 'conventional' | 'zigzag';
 }
 
 export interface WaterlineParams {
@@ -100,6 +110,8 @@ export interface WaterlineParams {
 }
 
 export interface SteepShallow3dParams {
+  /** Direction of the shallow raster half; steep waterlines retain climb. */
+  direction?: Parallel3dParams['direction'];
   /** Angle from horizontal dividing steep waterlines from shallow raster passes. */
   thresholdDeg: number;
   stepdown: number;
@@ -109,6 +121,14 @@ export interface SteepShallow3dParams {
   stockToLeave: number;
   useStockBoundary: boolean;
   finishDepth?: number;
+  /**
+   * F1c (Fable ruling 11-19, (c)): what finishes the shallow half. 'parallel' (absent) is the raster;
+   * 'scallop' is constant-scallop rings at `scallopHeight` over every surface they reach (main's Scallop,
+   * run first); the Waterline half then cuts only the wall they leave standing (board #25).
+   */
+  shallowStrategy?: 'parallel' | 'scallop';
+  /** F1c (c): the shallow Scallop half's cusp height (mm); read only when shallowStrategy is 'scallop'. */
+  scallopHeight?: number;
 }
 
 export interface Scallop3dParams {
@@ -129,6 +149,12 @@ export interface Scallop3dParams {
    * a boundary the caller has not vouched for as a stock outline.
    */
   stockEdgeOvershoot?: number;
+  /**
+   * Spec ST8 (owner 2026-11-18). Off, the default: Scallop recuts everything, including flats an
+   * earlier rough already cut to size. On: areas an earlier rough finished to this operation's
+   * tolerance are skipped, and only where the rough left stock is cut.
+   */
+  skipRoughFinished?: boolean;
 }
 
 export interface Pencil3dParams {

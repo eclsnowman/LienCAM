@@ -10,9 +10,18 @@
 // it is ordinary pocketing the software can do. So the pocket is cut, and it
 // stops at the vise top (WCS -12) instead of going 0.5 mm into it; the console
 // names the vise.
+//
+// SH-9 closed (P1-24, 11-21). WO-1618's depth bands (workholdingDepthBands) take
+// the vise footprint out only at the depths that reach it, so main already cuts
+// the pocket; what kept case 90 red was the hand number. A tool tip AT the vise
+// top touches the vise (spec S1: no move touches workholding), so the cut stops
+// the operation's Shank clearance above it - the same 0.25 mm default the reach
+// trim and SH-12's Thread Mill stop use - plus the 0.001 mm floor margin, and the
+// console says how much depth was left uncut there.
 
 import { describe, expect, it } from 'vitest'
 import { useCamStore } from '../../store'
+import { DEFAULT_CLEARANCE_ALLOWANCE_MM } from '../../lib/cam/holderClearanceGate'
 import {
   circleLoop, installRealToolpathWorker, isCutting, movesEnteringBox, rectLoop, runHeightScenario,
   type HeightScenario,
@@ -22,6 +31,9 @@ installRealToolpathWorker()
 
 const RAISE = 50
 const TOL = 0.01
+const VISE_TOP_WCS = -12
+/** workholdingIsland.ts FLOOR_MARGIN_MM: the added floor sits this far above the allowance. */
+const FLOOR_MARGIN_MM = 0.001
 
 const scenario: HeightScenario = {
   part: {
@@ -54,11 +66,17 @@ describe('WO-1606 Smart Heights: through Pocket 2D with the vise under the pocke
     expect(consoleLines.some(line => /Vise/.test(line)), 'a console line names the vise').toBe(true)
   }, 60_000)
 
-  it.fails('case 90: the pocket is cut down to the vise top (WCS -12), not removed [SH-9]', async () => {
-    const { reading } = await (runOnce ??= run())
+  it('case 90: the pocket is cut down to the vise top plus the Shank clearance, not removed and never into the vise [SH-9]', async () => {
+    const { reading, consoleLines } = await (runOnce ??= run())
     const cutting = reading.moves.filter(m => isCutting(m, 'pocket_2d'))
     expect(cutting.length, 'cutting moves').toBeGreaterThan(0)
-    expect(Math.abs(reading.deepestCutZ - -12), `deepest cut ${reading.deepestCutZ}`).toBeLessThanOrEqual(TOL)
+    const floor = VISE_TOP_WCS + DEFAULT_CLEARANCE_ALLOWANCE_MM + FLOOR_MARGIN_MM
+    expect(Math.abs(reading.deepestCutZ - floor), `deepest cut ${reading.deepestCutZ}, floor ${floor}`)
+      .toBeLessThanOrEqual(TOL)
+    expect(reading.deepestCutZ, 'never below the vise top').toBeGreaterThan(VISE_TOP_WCS)
     expect(movesEnteringBox(reading.moves, reading.workholdingWcs!, 3).length, 'moves entering the vise').toBe(0)
+    // Rule 11: the operator is told what was left, in numbers.
+    expect(consoleLines.some(line => /cut stops 0\.25 mm above its top, so the last 0\.75 mm/.test(line)),
+      `console: ${JSON.stringify(consoleLines)}`).toBe(true)
   }, 60_000)
 })

@@ -37,7 +37,7 @@ export function buildProgramParts(program: MachineProgram, cap: number): Program
       return {
         ok: true,
         capacity,
-        parts: [{ frame: program.frame, units: program.units, steps: moves, index: program.index }],
+        parts: [{ ...program, steps: moves }],
       }
     }
     return { ok: false, capacity, reason: describeOverCapRefusal(capacity) }
@@ -50,7 +50,7 @@ export function buildProgramParts(program: MachineProgram, cap: number): Program
       const entry = program.index[step.id]
       if (entry !== undefined) index[step.id] = entry
     }
-    return { frame: program.frame, units: program.units, steps, index }
+    return { ...program, steps, index }
   })
   return { ok: true, capacity, parts }
 }

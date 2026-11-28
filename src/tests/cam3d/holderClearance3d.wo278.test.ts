@@ -179,7 +179,7 @@ describe('WO-278 / WO-1678 a 3D job whose holder would hit the block', () => {
       expect(stops[0]).toMatch(new RegExp(
         `^${label}: cut stopped at X [\\d.-]+ Y [\\d.-]+ Z [\\d.-]+ - the holder would come within 0\\.25 mm of the stock\\. ` +
         '[\\d.]+ mm of cutting path was left uncut, .*; reached Z [\\d.]+ of Z [\\d.]+ asked; ' +
-        'a tool with a longer reach cuts the rest\\.$',
+        'a tool with a longer reach cuts the rest \\(6 mm flat end mill is [\\d.]+ mm short of the depth; choose a tool that reaches it\\)\\.$',
       ));
     });
 
@@ -297,7 +297,7 @@ describe('WO-278 evidence', () => {
       '',
     ].join('\n');
 
-    const dir = evidenceOutDir(join(process.cwd(), 'src', 'tests', 'evidence', 'WO-278'));
+    const dir = evidenceOutDir(join(process.cwd(), '.test-scratch', 'src', 'tests', 'evidence', 'WO-278'));
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'holder-crash-message-3d.txt'), capture, 'utf8');
 

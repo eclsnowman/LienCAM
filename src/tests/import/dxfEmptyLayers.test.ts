@@ -29,7 +29,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect, beforeAll } from 'vitest'
-import { importDXF } from '../../lib/import/dxfImporter'
+import { importDXF as importDXFMinted } from '../../lib/import/dxfImporter'
+// WO-3357: importDXF now mints layer ids (never the DXF name). This file's subject is not the id,
+// so its imports keep the name as the id - the oracle below is unchanged.
+const importDXF = (text: string, options: Parameters<typeof importDXFMinted>[1] = {}) =>
+  importDXFMinted(text, { newLayerId: (name) => name, ...options })
 import type { Import2DResult } from '../../lib/import/svgImporter'
 
 const here = dirname(fileURLToPath(import.meta.url))

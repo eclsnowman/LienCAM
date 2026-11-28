@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Project, Setup } from '../../types'
 import { makeMachine, makeOp, makeStock, makeTool, makeWcs, stampGenerationCurrent } from '../post/helpers'
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 function seedPostOperation(): void {
@@ -28,19 +28,20 @@ afterEach(() => {
 })
 
 describe('WO-1152 Post Process split layout controls', () => {
-  it('uses native radios for export units and updates the output code', () => {
+  // Rule 7 repin (11-05 kit move): export units are the kit Segmented (one choice, spec 6.5): radio-role
+  // segments that say their state in aria-checked, no longer native radio inputs.
+  it('uses a radio choice for export units and updates the output code', () => {
     render(<PostProcessModal />)
-    fireEvent.click(screen.getByTestId('disclosure-output-format'))
+    fireEvent.click(screen.getByTestId('disclosure-output-format').querySelector('button')!)
 
-    const metric = screen.getByRole('radio', { name: 'mm' }) as HTMLInputElement
-    const imperial = screen.getByRole('radio', { name: 'in' }) as HTMLInputElement
-    expect(metric.checked).toBe(true)
-    expect(imperial.checked).toBe(false)
+    const metric = screen.getByTestId('post-export-units-mm')
+    const imperial = screen.getByTestId('post-export-units-inch')
+    expect(metric.getAttribute('aria-checked')).toBe('true')
+    expect(imperial.getAttribute('aria-checked')).toBe('false')
 
     fireEvent.click(imperial)
-    expect(metric.checked).toBe(false)
-    expect(imperial.checked).toBe(true)
-    expect(screen.getByText((_, element) => element?.classList.contains('badge-config') === true
-      && element.textContent?.replace(/\s+/g, ' ').trim() === 'G20 (in)')).toBeTruthy()
+    expect(metric.getAttribute('aria-checked')).toBe('false')
+    expect(imperial.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText('G20')).toBeTruthy()
   })
 })

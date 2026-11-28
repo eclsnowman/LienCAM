@@ -98,10 +98,13 @@ describe('WO-2865 H8: Revolve says why Apply is off and starts at a full turn', 
   it('a grey Apply shows one line saying what is wrong and what to do, beside the button', () => {
     const { dag, history } = sketchOnPlane({ x: 0, y: 0, z: 1 })
     render(createElement(RevolveDialog, props(dag, history)))
+    // B-08 repin: an XY profile now starts on World Y (it can turn about it); the refusal is pinned
+    // by choosing World Z, the axis it lies flat across. The words name the axes it can take now.
+    fireEvent.change(screen.getByTestId('revolve-axis'), { target: { value: 'world:z' } })
     expect((screen.getByTestId('dialog-shell-apply') as HTMLButtonElement).disabled).toBe(true)
     const reason = screen.getByTestId('revolve-apply-blocked-reason').textContent ?? ''
     expect(reason).toMatch(/^Apply is off: this profile lies flat across the revolve axis \(world Z\), so turning it makes no solid\./)
-    expect(reason).toMatch(/Draw the profile on a sketch plane the axis runs along \(XZ or YZ for world Z\), or pick an axis that lies in this sketch's plane \(Construct > Axis\)\./)
+    expect(reason).toMatch(/Pick an axis that lies in the sketch's plane: a world axis, a sketch line or a construction axis\./)
   })
 })
 

@@ -1,10 +1,18 @@
+import type { StockVolume } from '../../lib/geometry/stockShape';
+import type { PredecessorStockReplay } from '../rough/replayStock';
+import { adaptive3dSetting, ADAPTIVE_3D_ACTIVE } from '../../kernel/ops/adaptive/mode';
+import { motionRoleClass } from '../../lib/heights/moveRoles';
+import { SIDE_ENTRY_ENGAGEMENT_CAP, SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM } from '../../kernel/ops/adaptive/policy';
+export { SIDE_ENTRY_ENGAGEMENT_CAP } from '../../kernel/ops/adaptive/policy';
+import { DroppedAdaptiveRegions, adaptiveDropReason } from '../rough/droppedRegions';
+import { snapshotReturnStock, type AdaptiveReturnTiming } from '../../lib/cam/adaptiveClearing2d/engine/repositionTime';
 // cam3d L4: AdaptiveRoughStrategy -- per-Z-level 3D adaptive rougher.
 //
 // Recipe (stage A2), built on the stage-A1 region core (src/cam3d/rough):
 //   1. Build a full-box stock ZDexelField and, aligned to its grid, a part
 //      top-surface heightfield (buildPartHeightField).
 //   2. Plan even top-down Z levels (planLevels) from the stock top to a floor.
-//   3. Discover each stock-aware Z-level on a private top-down replay, decompose
+//   3. Discover bulk planes and exposed floor skins on a private replay, decompose
 //      it into bounded components, and run the READ-ONLY 2D adaptive engine.
 //   4. Link adjacent components by positive-area XY overlap and emit one
 //      independent branch through depth before relocating to a sibling branch.
@@ -29,7 +37,7 @@
 // DETERMINISM (D-006): exact overlap dependencies, stable nearest tie-breaks,
 // processFeature, and emit are deterministic; no RNG/time.
 
-import type { CutterSpec, GeometryKernel, MeshHandle } from '../kernel/types';
+import type { CutterSpec, GeometryKernel, MeshHandle, PartMesh } from '../kernel/types';
 import type {
   AdaptiveRoughDiagnostics,
   AdaptiveRoughRegionBounds,
@@ -38,8 +46,9 @@ import type {
 import { area, boolean, ensureGeom2dReady, offset, type Ring } from '../geom2d';
 import { ZDexelField, remainingAbove, type Box3, type GridFrame } from '../stock';
 import type { ToolpathIR, IrMove } from '../ir/types';
+import { LOAD_FEED_FLOOR, LOAD_FEED_TIP_RUN_MM } from '../worker/loadFeed3d';
 import type { AdaptiveMillingDirection } from '../../lib/cam/types';
-import type { Cam3dProgressCallback, Cam3dProgressTiming } from '../progress';
+import { createProgressHeartbeat, type Cam3dProgressCallback, type Cam3dProgressTiming } from '../progress';
 import {
   buildPartHeightField,
   frameOf,
@@ -48,25 +57,33 @@ import {
   cutRegionAt,
   decomposeToComponents,
   measurePathEngagement,
+  slotCrossSectionMm2,
   type RegionComponent,
 } from '../rough';
+import { planFloorLevels, floorRegionAt } from '../rough/floorLevels';
+import { measurePathLoad, isBulkLoadStep } from '../rough/pathEngagement';
+import { LOAD_STEP_MM } from '../../kernel/proof/loadSteps';
+import { PART_CONTACT_RADIAL_SLACK_MM, PART_SAFETY_DEPTH_MM } from '../../kernel/proof/partSafetyPolicy';
 import { featureFromComponent } from '../rough/feature';
 import { planWithProgress } from '../rough/plannerProgress';
 import { buildSideEntrySeed } from '../rough/sideSeed';
 import {
   ExactAdaptiveLevelPlanCache,
-  exactAdaptiveRequestKey,
   type AdaptiveLevelPlanRequest,
   type AdaptivePlannerPool,
 } from '../rough/adaptivePlanCache';
+import { ADAPTIVE_MOTION_SWITCHES } from '../../lib/cam/operationManifest';
+import { reprovePublishedReturns } from '../rough/publishedReturns';
 import { emitLevelPasses, type EmitContext } from '../rough/emit';
+import { entriesWithoutHelixRoom } from '../rough/entryRegions';
 import { modelPartSection, partSectionNeedsModelLocation, pointInRing } from '../rough/cutRegion';
 import {
   directionForClockwisePlanner,
   type SpindleRotation,
 } from '../rough/millingDirection';
 import { smoothAdaptiveIr } from '../rough/smoothPath';
-import { planWallCleanup, simplifyClosedRing } from '../rough/wallCleanup';
+import { levelJobsAtOnce, levelBounds, limitedRunner, packPath, runLinkProofJob, prepareLinkProofPrefix, snapshotField, type LinkProofJob, type LinkProofResult } from '../rough/levelLinkProof';
+import { planWallCleanup, simplifyClosedRings } from '../rough/wallCleanup';
 import { orderAdaptiveComponents } from '../rough/orderComponents';
 import {
   scheduleAdaptiveDepthBranches,
@@ -82,6 +99,7 @@ import {
 import { replayMovesIntoStock, type ToolTipPosition } from '../rough/replayStock';
 import {
   enforceTraverseSafety,
+  linkProofMoveCuts,
   mergeWorstIntrusion,
   type WorstIntrusion,
 } from '../rough/traverseSafety';
@@ -117,9 +135,19 @@ declare module '../../types' {
   }
 }
 
+/** Observation of final production motion on its exact initial stock grid. */
+let publishedStockObserver: ((stock: ZDexelField, cutter: CutterSpec, moves: IrMove[]) => void) | null = null;
+export function setPublishedStockObserver(observer: typeof publishedStockObserver): void {
+  publishedStockObserver = observer;
+}
+
 export interface AdaptiveRoughInput {
+  /** Serializable target-machine limits and resolved execution feeds (WO-3471). */
+  returnTiming?: AdaptiveReturnTiming;
   /** Mesh handle previously uploaded to the SAME kernel. */
   mesh: MeshHandle;
+  /** Closed finished solid; exempt only from the radial side annulus. */
+  partMesh?: PartMesh;
   /** Cutter: flat or ball (removeSweep/engagementAt support these only). */
   cutter: CutterSpec;
   /** Stock box to build the ZDexelField from. */
@@ -162,6 +190,8 @@ export interface AdaptiveRoughInput {
   radialStockToLeave?: number;
   /** Axial finish stock left on the floor, mm (raises the computed floor). */
   axialStockToLeave?: number;
+  /** Keep the reference-tool rest operation on its existing depth recipe. */
+  localFloorLayers?: boolean;
   heights: { clearanceZ: number; retractZ: number; feedZ: number };
   /** Highest material this operation can meet, proven by resolved real stock. */
   materialTopZ: number;
@@ -179,6 +209,8 @@ export interface AdaptiveRoughInput {
    * material. Inference here was the second safety hole this WO had to close.
    */
   stockBoundsAreRealStock?: boolean;
+  /** Full selected stock envelope, independent of the scoped cutting field. */
+  realStockBounds?: Box3;
   /** Optional floor override; default computed from the part heightfield. */
   floorZ?: number;
   /** Optional clip region for the whole job (geom2d convention). */
@@ -199,7 +231,10 @@ export interface AdaptiveRoughInput {
    * caller's field exactly as it found it) and is REFUSED unless it provably
    * describes the same situation as this request -- see retainedStockMismatches.
    */
+  initialStockVolume?: StockVolume;
   startFromStock?: ZDexelField;
+  /** Exact accepted predecessor cuts for the publication proof, separate from the planning grid. */
+  predecessorReplay?: PredecessorStockReplay;
   /** Store-derived outside-in entry for a proven full-stock clearing region. */
   sideEntry?: boolean;
 }
@@ -217,6 +252,12 @@ function padFrameBeyondStock(frame: GridFrame, margin: number): GridFrame {
   };
 }
 
+// Pack v4 R2 (Architect 11-19 #1412), opt-in: after each level's bulk, the hot stretches of that level's contact
+// contours are peeled at the level height in one connected pass, before the cleanup ring.
+const PEEL_LEVEL = adaptive3dSetting('PEEL') === 'level';
+// Pack v4 R3 (Fable LOAD-SPIKE-DESIGN 11-18): wall cleanup peels a tall corner column in stepdown slices first.
+// R2 replaces R3: with the level peel on, the rings at the end are not peeled again (X part: an R3 slice entry read 17.4).
+const PEEL_CORNERS = adaptive3dSetting('PEEL') === 'corner';
 /**
  * WO-2169: take the load-search wobble out of the long straight passes a full-clear
  * rough runs along the stock edge. The planner steers every step to hold its load
@@ -236,15 +277,18 @@ function padFrameBeyondStock(frame: GridFrame, margin: number): GridFrame {
  * gives up after STRAIGHTEN_MISSES misses in a row.
  */
 const STRAIGHTEN_MISSES = 24;
+/** WO-2169: the straightening share; the remainder bounds tangent fillets at chord endpoints. */
+const STRAIGHTEN_SHARE = 0.9;
 
 function straightenPassWobble(
   moves: readonly IrMove[],
   band: number,
   keep: ReadonlySet<IrMove>,
   minChord: number,
+  chords?: Set<IrMove>,
 ): IrMove[] {
   const straightenable = (move: IrMove, prev: IrMove): boolean =>
-    move.t === 'feed' && move.role === 'cut' && !keep.has(move)
+    move.t === 'feed' && motionRoleClass(move.role, move.motionRole) === 'cut' && !keep.has(move)
     && Math.abs(move.z - prev.z) <= 1e-9 && move.f === prev.f;
   const out: IrMove[] = [];
   let i = 0;
@@ -277,6 +321,7 @@ function straightenPassWobble(
         if (above && below && len >= minChord) best = b;
       }
       const next = best > 0 ? best : a + 1;
+      if (best > 0) chords?.add(moves[next]);
       out.push(moves[next]);
       a = next;
     }
@@ -397,7 +442,10 @@ function enterWallLapAtDepth(
   else if (g < end && inRegion(from, mid) && inRegion(mid, to)) entry = [from, mid, to];
   else return passes;
   const out = passes.slice(0, li - 1);
-  for (let k = 1; k < entry.length; k++) out.push({ type: 'link', points: [entry[k - 1], entry[k]], jumpType: 1 });
+  // This is the wall lap's engaged entry advance, not its return. Preserve
+  // the original live-stock peck gate; the separate trailing air loopback
+  // below remains non-cutting and never inherits this provenance.
+  for (let k = 1; k < entry.length; k++) out.push({ type: 'link', points: [entry[k - 1], entry[k]], jumpType: 1, cuttingAdvance: true });
   const closed = Math.hypot(pts[0].x - pts[end].x, pts[0].y - pts[end].y) <= tolerance;
   if (closed && g < end && inAir(pts[g], mid) && inRegion(pts[g], mid)) {
     // Back to S through the same air: M, the nearest leading-air point M reaches, then
@@ -439,9 +487,63 @@ function boundedWallContactFrame(
   };
 }
 
+const LEVELS_INDEPENDENT = adaptive3dSetting('LEVELS') === 'independent';
+// Pack v4 (parallel planning, opt-in VITE_ADAPTIVE_3D_LEVELS=predicted): a level's request reads the stock above it
+// only to price and prove its own returns. That stock is predicted up front (every upper level lowers the part of its
+// region the cutter can reach, less a margin, to its own depth), so every level's request exists before any level is
+// planned and all of them go to the planner workers at once. The prediction is the request, on every route, so the
+// result does not depend on timing or on how many workers there are. Emit, the level replay and every published-path
+// proof still read the real carved stock.
+const LEVELS_PREDICTED = adaptive3dSetting('LEVELS') === 'predicted';
+// Pack v4 (opt-in VITE_ADAPTIVE_3D_LINK_PROOF=levels): the published path's link proof one depth level at a time, on
+// the planner workers where there are any (levelLinkProof.ts). Same split and same result with or without workers.
+const LINK_PROOF_BY_LEVEL = adaptive3dSetting('LINK_PROOF') === 'levels';
+// Pack v4 reorder, step 1 (TAIL=one-proof, the graded default stack since 11-19, kernel/ops/adaptive/mode.ts): the
+// published path gets ONE travel proof, the full-envelope link proof, which plans and proves every link and descent
+// again on the final geometry. The WO-407 traverse re-proof that ran just before it (same moves, same stock, a weaker
+// proof) is skipped. The retained-model gate stays. Locked by publishedTravelProof.later30.test.ts: a fitted path
+// that leaves stock under its rapids ships none of them through it, and does without this proof.
+const ONE_PUBLISHED_PROOF = adaptive3dSetting('TAIL') === 'one-proof';
+/**
+ * Append one list to another without spreading it into a call. `target.push(...items)` passes every item as an
+ * argument, and a level of the tray at 25% stepover has more moves than a browser worker's stack can take
+ * ("Maximum call stack size exceeded" after planning; the 40% path stayed under the limit).
+ */
+function appendAll<T>(target: T[], items: readonly T[]): void {
+  for (let k = 0; k < items.length; k++) target.push(items[k]);
+}
+/** Lower every column whose centre lies inside the rings (even-odd) to z. */
+function lowerColumnsInside(field: ZDexelField, rings: readonly Ring[], z: number): void {
+  const xs: number[] = [];
+  for (let j = 0; j < field.ny; j++) {
+    const y = field.centerY(j);
+    xs.length = 0;
+    for (const ring of rings) {
+      const n = ring.length / 2;
+      for (let k = 0; k < n; k++) {
+        const k1 = (k + 1) % n, x0 = ring[2 * k], y0 = ring[2 * k + 1], x1 = ring[2 * k1], y1 = ring[2 * k1 + 1];
+        if ((y0 <= y) !== (y1 <= y)) xs.push(x0 + (y - y0) * (x1 - x0) / (y1 - y0));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[k] - field.originX) / field.cell - 0.5));
+      const i1 = Math.min(field.nx - 1, Math.floor((xs[k + 1] - field.originX) / field.cell - 0.5));
+      for (let i = i0; i <= i1; i++) {
+        const c = j * field.nx + i;
+        if (field.top[c] > z) field.top[c] = Math.max(z, field.bottom[c]);
+      }
+    }
+  }
+}
+const SPECULATE_LARGE = adaptive3dSetting('SPECULATE') === '1';
+
 class RetainedModelCollisionError extends Error {
-  constructor(message: string) {
+  planningProbeDiameter?: number;
+  readonly witness: readonly IrMove[];
+  constructor(message: string, witness: readonly IrMove[] = []) {
     super(`adaptiveRough: ${message}`);
+    this.witness = witness;
     this.name = 'RetainedModelCollisionError';
   }
 }
@@ -461,8 +563,17 @@ async function assertMovesClearRetainedModel(
   maxRetainedZ: number,
   tolerance: number,
   signal?: AbortSignal,
+  onTick?: () => void,
+  retainedSkin?: { radialMm: number; axialMm: number; stockTopZ: number },
 ): Promise<void> {
   if (moves.length === 0) return;
+  // The nominal-part proof remains independent. This second envelope protects
+  // the requested skin through fitting as well as through dense planning.
+  const protectedCutter: CutterSpec = retainedSkin
+    ? { ...cutter, diameter: cutter.diameter + 2 * (retainedSkin.radialMm - PART_CONTACT_RADIAL_SLACK_MM) } : cutter;
+  const retainedHeight = (height: number): number => retainedSkin && height > zSeed
+    ? Math.min(height + retainedSkin.axialMm, retainedSkin.stockTopZ) : height;
+  if (retainedSkin) maxRetainedZ = retainedHeight(maxRetainedZ);
   // Neighboring samples are at most `maxChord` apart in 3D. The union of the
   // cutter discs at those samples covers the true swept capsule except for a
   // sliver along its sides whose depth is the chord's sagitta on the cutter
@@ -480,10 +591,10 @@ async function assertMovesClearRetainedModel(
     0.005,
     Math.min(0.05, tolerance, cutter.diameter / 128),
   );
-  const sampleGapPad = (maxChord * maxChord) / (8 * (cutter.diameter / 2));
+  const sampleGapPad = (maxChord * maxChord) / (8 * (protectedCutter.diameter / 2));
   const validationCutter: CutterSpec = {
-    ...cutter,
-    diameter: cutter.diameter + 2 * sampleGapPad,
+    ...protectedCutter,
+    diameter: protectedCutter.diameter + 2 * sampleGapPad,
   };
   const cutterHandle = kernel.makeCutter(validationCutter);
   try {
@@ -491,13 +602,15 @@ async function assertMovesClearRetainedModel(
     let sampleXy: number[] = [];
     let sampleZ: number[] = [];
     let sourceMove: number[] = [];
-    const numericalSlack = 1e-4;
+    // Keep the strict nominal collision proof. Only the added skin query uses
+    // the existing T3 reader's unchanged radial-contact/depth contract.
+    const numericalSlack = retainedSkin ? PART_SAFETY_DEPTH_MM : 1e-4;
 
     // Endpoint preflight is intentionally separate from the denser continuous
     // sweep. It catches the common sampled-boundary failure quickly enough to
     // trigger a conservative replan without first walking the entire path.
     const endpointXy = Float64Array.from(moves.flatMap((move) => [move.x, move.y]));
-    const physicalCutterHandle = kernel.makeCutter(cutter);
+    const physicalCutterHandle = kernel.makeCutter(protectedCutter);
     let endpointSafeZ: Float64Array;
     try {
       endpointSafeZ = await kernel.dropPoints(
@@ -510,6 +623,21 @@ async function assertMovesClearRetainedModel(
     } finally {
       kernel.releaseCutter(physicalCutterHandle);
     }
+    endpointSafeZ = endpointSafeZ.map(retainedHeight);
+    {
+      // Evidence for the bench: how many endpoints the gate refuses and by how much, before it throws on the first.
+      let refused = 0, deepest = 0, firstIndex = -1;
+      const depths: number[] = [];
+      for (let moveIndex = 0; moveIndex < moves.length; moveIndex++) {
+        const move = moves[moveIndex];
+        if (move.z + numericalSlack >= maxRetainedZ) continue;
+        const short = endpointSafeZ[moveIndex] - move.z;
+        if (short > numericalSlack) { refused++; depths.push(short); if (short > deepest) deepest = short; if (firstIndex < 0) firstIndex = moveIndex; }
+      }
+      depths.sort((x, y) => x - y);
+      console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'gate-census', moves: moves.length, refusedEndpoints: refused, firstIndex,
+        deepestMm: deepest, medianMm: depths[depths.length >> 1] ?? 0, over005: depths.filter(d => d > 0.05).length, over05: depths.filter(d => d > 0.5).length }));
+    }
     for (let moveIndex = 0; moveIndex < moves.length; moveIndex++) {
       const move = moves[moveIndex];
       if (move.z + numericalSlack >= maxRetainedZ) continue;
@@ -518,6 +646,7 @@ async function assertMovesClearRetainedModel(
           `retained-model collision on move ${moveIndex}: commanded tool tip `
           + `(${move.x.toFixed(4)}, ${move.y.toFixed(4)}, ${move.z.toFixed(4)}) `
           + `requires Z >= ${endpointSafeZ[moveIndex].toFixed(4)} for the conservative cutter envelope`,
+          moves.slice(Math.max(0, moveIndex - 1), moveIndex + 1),
         );
       }
     }
@@ -532,13 +661,14 @@ async function assertMovesClearRetainedModel(
         signal !== undefined ? { signal } : undefined,
       );
       for (let index = 0; index < sampleZ.length; index++) {
-        if (sampleZ[index] + numericalSlack < safeTipZ[index]) {
+        if (sampleZ[index] + numericalSlack < retainedHeight(safeTipZ[index])) {
           const x = sampleXy[index * 2];
           const y = sampleXy[index * 2 + 1];
           throw new RetainedModelCollisionError(
             `retained-model collision refused on move ${sourceMove[index]}: commanded tool tip `
             + `(${x.toFixed(4)}, ${y.toFixed(4)}, ${sampleZ[index].toFixed(4)}) `
-            + `requires Z >= ${safeTipZ[index].toFixed(4)} for the conservative cutter envelope`,
+            + `requires Z >= ${retainedHeight(safeTipZ[index]).toFixed(4)} for the conservative cutter envelope`,
+            moves.slice(Math.max(0, sourceMove[index] - 1), sourceMove[index] + 1),
           );
         }
       }
@@ -560,6 +690,7 @@ async function assertMovesClearRetainedModel(
     pushSample(moves[0].x, moves[0].y, moves[0].z, 0);
     for (let moveIndex = 1; moveIndex < moves.length; moveIndex++) {
       throwIfAborted(signal);
+      onTick?.();
       const start = moves[moveIndex - 1];
       const end = moves[moveIndex];
       let planarLength = Math.hypot(end.x - start.x, end.y - start.y);
@@ -737,26 +868,69 @@ function formatReasonCounts(counts: Record<string, number>): string {
     .join(', ');
 }
 
-// A side-entry operation is allowed to proceed without an interior helix/plunge seed,
-// but it is never allowed to turn that freedom into a sustained full-width slot. The
-// emitted-path replay below is the authority; a failed interior-entry search is not.
-//
-// EXPORTED (WO-1217): this number is the strategy's PROMISE about sustained radial
-// engagement, and anything that measures or reports engagement against "the cap" must
-// read it from here rather than restate it. A second literal elsewhere would keep
-// scoring against the old bound the day this one moves, and a report that classified an
-// engagement regression as green would be worse than no report.
-// NAME IS HISTORICAL: since WO-1252 this cap governs BOTH entry modes - an
-// interior-entry path is measured and refused against exactly this number. The
-// rename is a separate clerical sweep because the symbol is exported and read by
-// src/tests/benchmark/registry.ts and two benchmark tests.
-export const SIDE_ENTRY_ENGAGEMENT_CAP = 0.75;
-// Likewise historical: since WO-1252 this transient allowance separates a report
+// Historical name: since WO-1252 this transient allowance separates a report
 // from a refusal in BOTH entry modes. It bounds a DIFFERENT quantity in each -
 // the whole-path over-cap sum for side entry (main's landed condition, untouched),
 // one unbroken over-cap stretch for interior entry - and the refusal rows below
-// say why.
-const SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM = 2;
+// say why. The value lives in kernel/ops/adaptive/policy.ts, shared with the acceptance ruler.
+
+/** The planner's offset erased the region: nothing to cut, or narrower than the tool plus stock. */
+function cutterErased(reason: string | undefined): boolean {
+  const r = reason?.trim();
+  return r === 'no-cut-region' || r === 'region-narrower-than-tool';
+}
+
+/** The path turns back out of a sharp inside tip: at least this turn, degrees (as the load pass). */
+const TIP_TURN_DEG = 90;
+
+/** XY direction of an IR move where it starts (`at: 0`) or ends (`at: 1`), from the point before it. */
+function irDirection(prev: IrMove, m: IrMove, at: 0 | 1): { x: number; y: number } | null {
+  if (m.t === 'arc' && m.i !== undefined && m.j !== undefined) {
+    const cx = prev.x + m.i, cy = prev.y + m.j;
+    const px = at === 0 ? prev.x : m.x, py = at === 0 ? prev.y : m.y;
+    const rx = px - cx, ry = py - cy, l = Math.hypot(rx, ry);
+    if (l < 1e-12) return null;
+    return m.cw === true ? { x: ry / l, y: -rx / l } : { x: -ry / l, y: rx / l };
+  }
+  const dx = m.x - prev.x, dy = m.y - prev.y, l = Math.hypot(dx, dy);
+  return l < 1e-12 ? null : { x: dx / l, y: dy / l };
+}
+
+/**
+ * Owner 11-13 (sharp inside tips): a cutter riding into a corner sharper than it can turn in is
+ * buried over the last millimetre whatever the path shape, and the ruling is to slow the feed to
+ * fit over the last LOAD_FEED_TIP_RUN_MM into it (the shared load pass does). Such a ride is
+ * then not a sustained over-engagement, so the over-cap length the gate counts leaves it out.
+ * Over-cap window starts are grouped into stretches of consecutive moves at one Z; a stretch
+ * is a tip when it is at most LOAD_FEED_TIP_RUN_MM long and the cut turns back by
+ * TIP_TURN_DEG or more within the gate window after it, without leaving the cut. Returns the
+ * length (mm) of over-cap path that is such tips.
+ */
+function overCapTipLengthMm(moves: readonly IrMove[], hits: ReadonlyArray<{ moveIndex: number; lengthMm: number; z: number }>, windowMm: number): number {
+  const cutting = (k: number) => k > 0 && k < moves.length && moves[k].t !== 'rapid'
+    && !['rapid', 'link', 'plunge', 'ramp', 'lead_in', 'lead_out'].includes(String(moves[k].role));
+  const cos = Math.cos(TIP_TURN_DEG * Math.PI / 180) + 1e-9;
+  const turnsBack = (last: number): boolean => {
+    let path = 0;
+    for (let k = last; cutting(k) && cutting(k + 1) && path <= windowMm + 1e-9; k++) {
+      path += Math.hypot(moves[k].x - moves[k - 1].x, moves[k].y - moves[k - 1].y);
+      const u = irDirection(moves[k - 1], moves[k], 1), v = irDirection(moves[k], moves[k + 1], 0);
+      if (u && v && u.x * v.x + u.y * v.y <= cos) return true;
+    }
+    return false;
+  };
+  let exempt = 0;
+  for (let a = 0; a < hits.length;) {
+    let b = a, len = hits[a].lengthMm;
+    while (b + 1 < hits.length && Math.abs(hits[b + 1].z - hits[a].z) < 1e-6
+      && hits[b + 1].moveIndex - hits[b].moveIndex <= 1 && hits[b + 1].moveIndex >= hits[b].moveIndex) {
+      b++; len += hits[b].lengthMm;
+    }
+    if (len <= LOAD_FEED_TIP_RUN_MM + 1e-9 && turnsBack(hits[b].moveIndex)) exempt += len;
+    a = b + 1;
+  }
+  return exempt;
+}
 
 /**
  * Refuse a clean completion when most genuinely machinable regions produced no
@@ -830,6 +1004,8 @@ interface AdaptiveRoughOpts {
   onCarvedStock?: (stock: ZDexelField) => void;
   /** Structured skipped/partial-region diagnostics for the operation UI. */
   onDiagnostics?: (diagnostics: OperationDiagnostics) => void;
+  /** Opt-in Proof load replay for diagnostics; never changes the emitted path. */
+  diagnostics?: { sharedStepLoad?: boolean };
   /** WO-1540: plain-language notices for the app console (what was left out or exceeded). */
   onNotice?: (message: string) => void;
   /**
@@ -843,6 +1019,9 @@ interface AdaptiveRoughOpts {
 }
 
 interface InternalAdaptiveRoughOpts extends AdaptiveRoughOpts {
+  /** Bounded refinement of a level that failed live-stock engagement.
+   * The authored stepover remains the maximum; no validation cap changes. */
+  engagementRefinement?: { attempts: number; stepovers: ReadonlyMap<number, number> };
   retainedSafetyProbeDiameter?: number;
   progressRuntime?: AdaptiveProgressRuntime;
   progressAttempt?: number;
@@ -880,6 +1059,10 @@ export async function adaptiveRough(
   // restarting at zero. Named phases and measured timings travel separately so
   // the UI can say what is running and which completed phase cost the most.
   const progressAttempt = internalOpts?.progressAttempt ?? 0;
+  const attemptStartedAt = performance.now();
+  // Evidence line per stage of the serial tail after planning (the bench and tests read these).
+  const tailMark = (stage: string): void => console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'tail', stage,
+    attempt: progressAttempt + 1, attemptMs: performance.now() - attemptStartedAt }));
   const progressRuntime = internalOpts?.progressRuntime ?? {
     startedAt: performance.now(),
     phase: '',
@@ -887,6 +1070,7 @@ export async function adaptiveRough(
     lastFraction: 0,
     phaseTimes: new Map<string, number>(),
   };
+  let lastReport: [number, string, number, string?] | undefined;
   const reportProgress = (
     localFraction: number,
     phase: string,
@@ -894,6 +1078,7 @@ export async function adaptiveRough(
     step?: string,
   ): void => {
     if (!opts?.onProgress) return;
+    lastReport = [localFraction, phase, phaseFraction, step];
     const now = performance.now();
     let completedPhase: Cam3dProgressTiming | undefined;
     if (progressRuntime.phase !== phase) {
@@ -929,6 +1114,9 @@ export async function adaptiveRough(
         : {}),
     });
   };
+  const progressHeartbeat = createProgressHeartbeat(() => {
+    if (lastReport !== undefined) reportProgress(...lastReport);
+  });
   reportProgress(0.005, 'Initializing geometry', 0);
 
   const { cutter, stockBounds, cellSize, maxStepdown, stepover, tolerance, helixDiameter } = input;
@@ -943,6 +1131,10 @@ export async function adaptiveRough(
   if (!(cellSize > 0) || !Number.isFinite(cellSize)) fail(`invalid cellSize ${cellSize}`);
   if (!(maxStepdown > 0) || !Number.isFinite(maxStepdown)) fail(`invalid maxStepdown ${maxStepdown}`);
   if (!(stepover > 0) || !(stepover <= 1)) fail(`stepover must be in (0, 1], got ${stepover}`);
+  // Q10 (Owner 11-13: "25% is the default, never a cap"). The engagement gate below
+  // holds a path to what the operator asked for: a stepover above the 75% gate
+  // raises the gate to it, so any authored engagement up to a full slot is allowed.
+  const engagementCap = Math.max(SIDE_ENTRY_ENGAGEMENT_CAP, stepover);
   if (!(tolerance > 0) || !Number.isFinite(tolerance)) fail(`invalid tolerance ${tolerance}`);
   if (!(helixDiameter > 0) || !Number.isFinite(helixDiameter)) fail(`invalid helixDiameter ${helixDiameter}`);
   if (!Number.isFinite(helixAngleDeg) || helixAngleDeg < 0.5 || helixAngleDeg > 30) {
@@ -1010,7 +1202,7 @@ export async function adaptiveRough(
   const stock =
     input.startFromStock !== undefined
       ? startingStockFromRetained(input.startFromStock, stockBounds, cellSize)
-      : ZDexelField.fromBox(stockBounds, cellSize);
+      : ZDexelField.fromStock(stockBounds, cellSize, input.initialStockVolume);
   const frame = frameOf(stock);
   // Bulk topology and physical emitted stock are deliberately separate. Wall
   // cleanup must be visible to entry/link decisions and the final simulation,
@@ -1019,6 +1211,11 @@ export async function adaptiveRough(
   const displayStock = stock.clone();
   const initialDisplayStock = displayStock.clone();
   const stockTopZ = stockBounds.maxZ;
+  const real=input.realStockBounds;
+  const returnProofBounds=real&&(real.minX<stockBounds.minX||real.minY<stockBounds.minY
+    ||real.maxX>stockBounds.maxX||real.maxY>stockBounds.maxY)
+    ?{minX:stockBounds.minX,minY:stockBounds.minY,maxX:stockBounds.maxX,maxY:stockBounds.maxY,materialTopZ:real.maxZ}:undefined;
+
 
   // --- (c) part heightfield aligned to the stock grid --------------------
   reportProgress(0.02, 'Sampling model surface', 0);
@@ -1130,9 +1327,19 @@ export async function adaptiveRough(
     axialStockToLeave,
     minFlatArea: Math.PI * toolRadius * toolRadius,
   });
-  const fullLevels = planLevels(stockTopZ, floorZ, maxStepdown, criticalDepths);
+  const localFloorLayers = ADAPTIVE_3D_ACTIVE && input.localFloorLayers !== false;
+  const depthPlan = localFloorLayers
+    ? planFloorLevels(stockTopZ, floorZ, maxStepdown, criticalDepths)
+    : planLevels(stockTopZ, floorZ, maxStepdown, criticalDepths).map(z => ({ z, floorOnly: false }));
+  const levels = depthPlan.map(level => level.z);
+  const physicalLevels = [...levels].sort((a, b) => b - a);
+  const fullLevels = depthPlan.filter(level => !level.floorOnly).map(level => level.z);
+  // Only full-area planes anchor intermediate wall terraces. A local floor
+  // skim does not establish a cleared plane over the rest of the stock.
   const intermediateIntervals = input.intermediateStepdown === true
-    ? terraceIntervals(stockTopZ, fullLevels)
+    ? terraceIntervals(stockTopZ, fullLevels).map(interval => ({ ...interval,
+      lowerLevelIndex: levels.indexOf(interval.lowerZ),
+    }))
     : [];
   const intermediateLevels = new Map(
     intermediateIntervals.map(interval => [interval.z, interval.upperZ]),
@@ -1140,15 +1347,49 @@ export async function adaptiveRough(
   const intermediateByLowerLevel = new Map(
     intermediateIntervals.map(interval => [interval.lowerLevelIndex, interval]),
   );
-  const levels = fullLevels;
+  const floorFaces = new Map<number, Ring[]>();
+  const floorRegions = new Map<number, Ring[]>();
+  const floorClearance = 2 * toolRadius + radialStockToLeave + tolerance + part.cell * Math.SQRT2 / 2;
+  const floorRegion = (li: number): Ring[] | undefined => {
+    if (!depthPlan[li].floorOnly) return undefined;
+    let region = floorRegions.get(li);
+    if (region === undefined) {
+      const zi = physicalLevels.indexOf(levels[li]);
+      const faces = floorRegionAt(part, levels[li], zi ? physicalLevels[zi - 1] : stockTopZ,
+        axialStockToLeave, 0);
+      floorFaces.set(li, faces);
+      // processFeature insets its input by R. Preserve another R of actual
+      // cutter-centre clearance beyond the model floor after that inset.
+      region = faces.length ? offset(faces, floorClearance, { joinType: 'round' }) : [];
+      // A local stock edge may open into cleared space inside the field. It
+      // grants no additional overshoot beyond the original global envelope.
+      const envelope: Ring[] = [new Float64Array([
+        stockBounds.minX, stockBounds.minY, stockBounds.maxX, stockBounds.minY,
+        stockBounds.maxX, stockBounds.maxY, stockBounds.minX, stockBounds.maxY,
+      ])];
+      region = boolean(region, reachStockEdgeBy > 0
+        ? offset(envelope, reachStockEdgeBy, { joinType: 'round' }) : envelope, 'intersect');
+      floorRegions.set(li, region);
+    }
+    return region;
+  };
 
   // A negative retained-section ring is the outer wall of a pocket: material
   // lies outside it, so the cutter cannot continuously ride around that wall.
   // Keep the dedicated wall emitter for that topology. Positive retained rings
   // are islands/bosses the cutter can circle, where one adaptive owner removes
   // the duplicate wall lap that fixed the dome and stepped-boss paths.
+  // A sloped wall also carries axial skin. Selecting it only when the depth
+  // plan contains a local floor let bulk taper sections remove that skin.
+  const bulkBossSkin = !levels.some(z =>
+    remainingAbove(part, z).some(ring => area(ring) < 0));
+  const addedBulkAxialSkin = bulkBossSkin && axialStockToLeave > 0
+    && !(localFloorLayers && depthPlan.some(level => level.floorOnly));
+  // Pocket outer walls keep their established two-owner geometry contract.
+  const cutAxialStock = (bulkBossSkin || (localFloorLayers && depthPlan.some(level => level.floorOnly)))
+    ? axialStockToLeave : 0;
   const hasPocketOuterWall = levels.some((z) =>
-    remainingAbove(part, z).some((ring) => area(ring) < 0));
+    remainingAbove(part, z - cutAxialStock).some((ring) => area(ring) < 0));
   const singleWallPass = wantsSingleWallPass && !hasPocketOuterWall;
 
   // Stock decides what remains; this immutable model field decides where the
@@ -1157,10 +1398,25 @@ export async function adaptiveRough(
   // probe. A pocket keeps the established cell-diagonal field: its outer wall
   // already has a dedicated cutter-contact pass and making the adaptive region
   // independently finer changes that proven two-owner contract.
+  // Pack v4 (Owner 11-17): plan with the correct probe the first time. A pocket-wall part used to
+  // start at the cell diagonal alone; the safety gate then refused the plan and the WHOLE operation
+  // was planned again at the cell diagonal plus two tolerances, the probe that passes (tray: 18,607 of
+  // 308,999 endpoints refused on the first plan, every Generate; the discarded plan cost as much as the
+  // kept one). Starting there publishes the same path those parts already got, without the discarded
+  // plan. The gate itself is unchanged and still re-plans when it refuses.
+  const retainedBaseFrame = hasPocketOuterWall
+    ? frame
+    : boundedWallContactFrame(frame, Math.max(tolerance, cutter.diameter / 192));
+  // Retained-stock roughing must first try the cell-diagonal probe: the extra
+  // two-tolerance margin can squeeze a reachable leftover's helix out of the
+  // planning region and silently leave full-depth stock. The published-motion
+  // collision gate still refines this probe if that particular path needs it.
   const retainedSafetyProbeDiameter = internalOpts?.retainedSafetyProbeDiameter
-    ?? (hasPocketOuterWall || proactivePrismaticSafety
-      ? frame.cell * Math.SQRT2
-      : Math.max(tolerance * 2, 1e-4));
+    ?? (hasPocketOuterWall
+      ? frame.cell * Math.SQRT2 + (ADAPTIVE_3D_ACTIVE && input.startFromStock === undefined ? 2 * tolerance : 0)
+      : proactivePrismaticSafety
+        ? frame.cell * Math.SQRT2
+        : Math.max(tolerance * 2, 1e-4));
   // WO-2145: with the reach envelope the cutter centre goes past the stock edge,
   // so the model field must see past it too. Sampled only over the stock, a part
   // that touches the stock edge (a part in its own box stock always does) had its
@@ -1169,9 +1425,7 @@ export async function adaptiveRough(
   // retained-model gate rightly refused. A few cells of margin outside the stock
   // let the section close around the part where it really is.
   const retainedGeometryFrame = padFrameBeyondStock(
-    hasPocketOuterWall
-      ? frame
-      : boundedWallContactFrame(frame, Math.max(tolerance, cutter.diameter / 192)),
+    retainedBaseFrame,
     reachStockEdgeBy > 0 ? retainedSafetyProbeDiameter : 0,
   );
   reportProgress(0.10, 'Building retained-model safety field', 0);
@@ -1189,6 +1443,15 @@ export async function adaptiveRough(
     ),
   });
   throwIfAborted(signal);
+
+  // Geometry retains the requested axial skin even where a local cutter
+  // overhangs a higher face. Keep the raw model field for independent proofs.
+  const retainedCutPart = cutAxialStock > 0 ? retainedSafetyPart.clone() : retainedSafetyPart;
+  if (cutAxialStock > 0) {
+    for (let c = 0; c < retainedCutPart.top.length; c++) {
+      if (retainedCutPart.top[c] > retainedCutPart.bottom[c]) retainedCutPart.top[c] += cutAxialStock;
+    }
+  }
 
   // Direct cutter-contact field for the immutable wall cleanup. It is not fed
   // to the adaptive planner (so it cannot multiply pass complexity); it only
@@ -1254,9 +1517,45 @@ export async function adaptiveRough(
     liftFallbackHelix: true,
   };
 
+  const returnContextForDepth = (z: number, field: ZDexelField): Partial<ProcessParams> => {
+    // Pack v4 experiment (opt-in, VITE_ADAPTIVE_3D_LEVELS=independent, meant with TRANSIT=final): no stock snapshot in the
+    // planner request. The snapshot only serves the planner's own stay-down pricing and arrival proofs, which the final
+    // linker redoes; without it a level's request depends on nothing an upper level carves, so levels can plan in parallel.
+    if (LEVELS_INDEPENDENT) return {};
+    if(!input.returnTiming)return {returnStockProof:{
+      rough3d:{z,toolRadius,cutter,stockProven,materialTopZ:input.materialTopZ,stock:snapshotReturnStock(field),returnProofBounds},
+      ctx:{heights:{clearanceZ,retractZ,feedZ,topZ:input.materialTopZ,bottomZ:z},helixAngleDeg,millingDirection},
+    }}
+    return { repositionTime: {
+          rapidRate: input.returnTiming.rapidRate,
+          motion: input.returnTiming.motion,
+          maxVelocityMmMin: input.returnTiming.maxVelocityMmMin,
+          rough3d: { z, toolRadius, cutter, stockProven, materialTopZ:input.materialTopZ, stock:snapshotReturnStock(field),returnProofBounds },
+          ctx: {
+            heights: { clearanceZ, retractZ, feedZ, topZ: input.materialTopZ, bottomZ: z },
+            floorHopMm: input.returnTiming.floorHopMm,
+            feeds: input.returnTiming.feeds,
+            stepdown: maxStepdown, helixAngleDeg, millingDirection,
+          },
+    } }
+  };
+
   // --- (g) per-level clear + rest ----------------------------------------
   const moves: IrMove[] = [];
+  const narrowEntries = new Set<AdaptivePass>();
+  const droppedRegions = new DroppedAdaptiveRegions();
+  let emittingComponents: RegionComponent[] = [];
   const emitCtx: EmitContext = {
+    linkMotion: input.returnTiming ? {
+      ...input.returnTiming, feedRate: input.returnTiming.feeds.feedRate,
+      plungeRate: input.returnTiming.feeds.plungeRate,
+    } : undefined,
+    floorHopMm: input.returnTiming?.floorHopMm,
+    returnProofBounds,
+    entriesWithoutHelixRoom: narrowEntries,
+    onUnenterableEntry: (_entry, z) => {
+      for (const component of emittingComponents) droppedRegions.add(component, z, adaptiveDropReason('no-helix-fit'));
+    },
     cursor: { x: NaN, y: NaN, z: clearanceZ },
     helixAngleDeg,
     toolRadius,
@@ -1294,6 +1593,11 @@ export async function adaptiveRough(
   let terraceRemovedVolumeMm3 = 0;
   let terraceChangedAreaMm2 = 0;
   const wallCleanupMoves = new Set<IrMove>();
+  const seamTimeBudget = { savedMs: 0 };
+  const steeringFits = new Map<string, number>();
+  let previousCleanupPrefix: ReturnType<typeof prepareLinkProofPrefix>;
+  const cleanupPrefixFits = new WeakMap<IrMove, { length: number; last: IrMove; moves: IrMove[]; precedingFixed: boolean; hadChords: boolean }>();
+  let cleanupProofSnapshots: { initial: ReturnType<typeof snapshotField>; retained: ReturnType<typeof snapshotField> } | undefined;
   let worstTraverse: WorstIntrusion = { worstIntrusionMm: Number.NEGATIVE_INFINITY };
   const roughDiagnostics: AdaptiveRoughDiagnostics = {
     effectiveCellSize: stock.effectiveCellSize,
@@ -1310,12 +1614,30 @@ export async function adaptiveRough(
   };
   const levelPlanCache = new ExactAdaptiveLevelPlanCache(
     internalOpts?.disableExactPlanCache !== true,
+    true, // Operation-owned request snapshots are immutable after construction.
   );
 
   interface PlannedDepthComponent extends AdaptiveDepthComponentPlan {
     readonly stockSection?: Ring[];
     readonly cleanupRings: Ring[];
+    /** R2: the part's contact contours at this level, any profile; their hot stretches are peeled with the level. */
+    readonly peelRings: Ring[];
   }
+
+  const recordPlannerDrop = (component: RegionComponent, z: number, result: FeatureResult): void => {
+    const reason = result.stats.aborted?.trim();
+    if (cutterErased(reason)) return;
+    if (reason || result.passes.length === 0) {
+      droppedRegions.add(component, z, adaptiveDropReason(reason || 'zero-passes'));
+    } else if (result.residual.length > 0) {
+      // Disconnected leftovers can be declined before abort accounting. Only
+      // report material that still holds the cutter in XY, not sub-tool slivers.
+      const residual = result.residual.map(loop => Float64Array.from(loop.flatMap(p => [p.x, p.y])));
+      if (offset(residual, -(toolRadius + tolerance / 2), { joinType: 'round' }).length > 0) {
+        droppedRegions.add(component, z, adaptiveDropReason('residual'));
+      }
+    }
+  };
 
   const componentRings = (component: RegionComponent): Ring[] =>
     [component.boundary, ...component.holes];
@@ -1356,7 +1678,7 @@ export async function adaptiveRough(
   ): Promise<Ring[] | undefined> => {
     let located: Ring[];
     try {
-      located = await modelPartSection(kernel, input.mesh, wallContactPart!, wallContactProbe, z,
+      located = await modelPartSection(kernel, input.mesh, wallContactPart!, wallContactProbe, z - cutAxialStock,
         Math.max(tolerance * 0.05, 1e-4), signal);
     } catch (error) {
       throwIfAborted(signal);
@@ -1373,16 +1695,16 @@ export async function adaptiveRough(
     const signs = (rings: readonly Ring[]): string =>
       rings.map(ring => (area(ring) > 0 ? '+' : '-')).sort().join('');
     if (located.length !== traced.length || signs(located) !== signs(traced)) return undefined;
-    return located.map(ring => simplifyClosedRing(ring, Math.max(tolerance * 0.1, 1e-4)));
+    return simplifyClosedRings(located, Math.max(tolerance * 0.1, 1e-4));
   };
   const contactContoursAt = async (z: number, verticalOnly: boolean): Promise<Ring[]> => {
     // The adaptive planner now owns this band at its final offset. A second
     // independent model-contact lap would duplicate that cutting responsibility.
     if (!wallContactPart) return [];
     if (input.boundary !== undefined && input.boundary.length > 0) return [];
-    let contours = remainingAbove(wallContactPart, z);
+    let contours = remainingAbove(wallContactPart, z - cutAxialStock);
     if (verticalOnly) {
-      const aboveContours = remainingAbove(wallContactPart, z + wallContactFrame.cell * 2);
+      const aboveContours = remainingAbove(wallContactPart, z - cutAxialStock + wallContactFrame.cell * 2);
       const contactArea = contours.reduce((sum, ring) => sum + Math.abs(area(ring)), 0);
       const aboveArea = aboveContours.reduce((sum, ring) => sum + Math.abs(area(ring)), 0);
       const verticalProfile = contours.length === aboveContours.length
@@ -1410,6 +1732,7 @@ export async function adaptiveRough(
       }
       return false;
     };
+    const frameContours = contours.filter(touchesFrameEdge);
     const kept = contours.filter((ring) => !touchesFrameEdge(ring));
     if (kept.length !== contours.length) {
       // eslint-disable-next-line no-console
@@ -1427,17 +1750,22 @@ export async function adaptiveRough(
       }
     }
     if (radialStockToLeave > 0) {
-      contours = offset(contours, radialStockToLeave, { joinType: 'round' });
+      // Retain enclosing frame rings while offsetting: a hole alone is interpreted as an outer,
+      // which grows the pocket instead of preserving its radial allowance. Never emit the frame.
+      contours = ADAPTIVE_3D_ACTIVE
+        ? offset([...frameContours, ...contours], radialStockToLeave, { joinType: 'round' })
+          .filter((ring) => !touchesFrameEdge(ring))
+        : offset(contours, radialStockToLeave, { joinType: 'round' });
     }
     return contours;
   };
   const wallContoursAt = (z: number): Promise<Ring[]> => contactContoursAt(z, true);
   const terraceContoursAt = async (z: number): Promise<Ring[]> => {
     if (input.boundary !== undefined && input.boundary.length > 0) return [];
-    const exactPartSection = !hasPocketOuterWall && partSectionNeedsModelLocation(retainedSafetyPart, z)
+    const exactPartSection = !hasPocketOuterWall && partSectionNeedsModelLocation(retainedSafetyPart, z - cutAxialStock)
       ? await modelPartSection(kernel, input.mesh, retainedSafetyPart,
-        { kind: 'flat', diameter: retainedSafetyProbeDiameter }, z, tolerance * 0.05, signal)
-      : remainingAbove(retainedSafetyPart, z);
+        { kind: 'flat', diameter: retainedSafetyProbeDiameter }, z - cutAxialStock, tolerance * 0.05, signal)
+      : remainingAbove(retainedCutPart, z);
     if (exactPartSection.length === 0) return [];
     return offset(exactPartSection, toolRadius + radialStockToLeave, { joinType: 'round' });
   };
@@ -1448,6 +1776,7 @@ export async function adaptiveRough(
   const planningStock = stock.clone();
   const planningEmitCtx: EmitContext = {
     ...emitCtx,
+    onUnenterableEntry: undefined,
     cursor: { ...emitCtx.cursor },
     stock: planningStock,
   };
@@ -1463,9 +1792,9 @@ export async function adaptiveRough(
     let section = levelPartSections.get(li);
     if (section === undefined) {
       const z = levels[li];
-      section = !hasPocketOuterWall && partSectionNeedsModelLocation(retainedSafetyPart, z)
+      section = !hasPocketOuterWall && partSectionNeedsModelLocation(retainedSafetyPart, z - cutAxialStock)
         ? modelPartSection(kernel, input.mesh, retainedSafetyPart,
-          { kind: 'flat', diameter: retainedSafetyProbeDiameter }, z, tolerance * 0.05, signal)
+          { kind: 'flat', diameter: retainedSafetyProbeDiameter }, z - cutAxialStock, tolerance * 0.05, signal)
         : Promise.resolve(undefined);
       levelPartSections.set(li, section);
     }
@@ -1481,11 +1810,25 @@ export async function adaptiveRough(
   } | undefined> => {
     const z = levels[li];
     const exactPartSection = await levelPartSection(li);
-    let region = await cutRegionAt(field, retainedSafetyPart, z, {
+    const localFloor = floorRegion(li);
+    let region = await cutRegionAt(field, retainedCutPart, z, {
       radialStockToLeave,
-      reachStockEdgeBy,
+      // A local stock edge is already-cleared space, not a model wall. Let
+      // the centre stand R beyond it after the engine removes its own R.
+      reachStockEdgeBy: localFloor === undefined ? reachStockEdgeBy : 2 * toolRadius,
       partSection: exactPartSection,
     });
+    if (localFloor !== undefined) {
+      // Clearance must surround removable stock, not retained model columns.
+      // A floor already at Z contributes no material and cannot mint a pass.
+      const standing = await cutRegionAt(field, retainedCutPart, z, {
+        radialStockToLeave, partSection: exactPartSection,
+      });
+      const material = boolean(standing, floorFaces.get(li)!, 'intersect');
+      if (material.length === 0) return undefined;
+      region = boolean(region, localFloor, 'intersect');
+      region = boolean(region, offset(material, floorClearance, { joinType: 'round' }), 'intersect');
+    }
     if (region.length === 0) return undefined;
     if (input.boundary !== undefined && input.boundary.length > 0) {
       region = boolean(region, input.boundary, 'intersect');
@@ -1505,7 +1848,7 @@ export async function adaptiveRough(
       if (stockSec.length) {
         stockSecForEmit = stockSec;
         // WO-2145: the part is never air, even where it stands past the stock edge.
-        const partSec = exactPartSection ?? remainingAbove(retainedSafetyPart, z);
+        const partSec = exactPartSection ?? remainingAbove(retainedCutPart, z);
         clearedSeed = buildSideEntrySeed(stockSec, toolRadius, radialStockToLeave > 0 && partSec.length > 0
           ? offset(partSec, radialStockToLeave, { joinType: 'round' })
           : partSec);
@@ -1547,10 +1890,14 @@ export async function adaptiveRough(
       }
       return false;
     };
+    // One snapshot of the stock above serves every component of the level.
+    const returnContext = returnContextForDepth(z, field);
     const plannerRequests: AdaptiveLevelPlanRequest[] = comps.map((comp) => ({
       feature: featureFromComponent(comp),
       params: {
         ...procParams,
+        stepOver: internalOpts?.engagementRefinement?.stepovers.get(z) ?? procParams.stepOver,
+        ...returnContext,
         // The 3D rougher's emitter descends only through a shaft the LIVE
         // carved stock proves clear (zero tolerance), so a planner allowance
         // for a partly uncut landing can never be honoured here: the planner
@@ -1576,17 +1923,12 @@ export async function adaptiveRough(
     return { comps, plannerRequests, stockSecForEmit };
   };
 
-  // WO-2096: with a planner pool, start every level's plan at once. Each
-  // level's requests are read here from the replay field before any level is
-  // carved into it; the loop below still derives its own requests from the
-  // carved field and takes a pooled plan only for a request whose exact key
-  // matches, so a level whose region the carving changed is planned in-line as
-  // before. Carving one level leaves every lower level's section as it was, so
-  // in practice every level's plan runs in parallel.
-  // A host without the observation transport uses the in-line callback route.
-  const plannerPool = opts?.onProgress && typeof BroadcastChannel !== 'function'
+  // Speculate across levels, including a private stock-prediction replay for
+  // stock-dependent return pricing. The exact cache remains the authority:
+  // every consumed request is reconstructed from the real planning replay.
+  const plannerPool = levels.length === 1 || (opts?.onProgress && typeof BroadcastChannel !== 'function')
     ? undefined : opts?.plannerPool;
-  const speculativePlans = new Map<string, Promise<FeatureResult>>();
+  const pooledPlans = new Map<string, Promise<FeatureResult>>();
   const plannerCoverage = new Map<string, number>();
   const levelCoverage = new Map<number, number>();
   let activePlanner: { key: string; report: (fraction: number) => void } | undefined;
@@ -1609,37 +1951,139 @@ export async function adaptiveRough(
     reportProgress(0.28 + 0.50 * fraction, 'Planning adaptive toolpath', fraction,
       `Z level ${planningLevelIndex + 1}/${levels.length} - ${Math.round(coverage * 100)}% cleared; parallel planners working`);
   };
-  const speculation = plannerPool !== undefined && levels.length > 1
-    ? new AbortController()
-    : undefined;
+  const planningBatch = plannerPool !== undefined ? new AbortController() : undefined;
+  const cancelPlans = () => planningBatch?.abort();
+  signal?.addEventListener('abort', cancelPlans, { once: true });
+  const enqueuePooledPlan = (request: AdaptiveLevelPlanRequest, key: string): void => {
+    if (plannerPool === undefined || planningBatch === undefined || pooledPlans.has(key)) return;
+    const cached = levelPlanCache.cachedComponent(key);
+    if (cached !== undefined) {
+      pooledPlans.set(key, Promise.resolve(cached));
+      return;
+    }
+    const plan = opts?.onProgress
+      ? planWithProgress(plannerPool, request, planningBatch.signal, fraction => {
+          plannerCoverage.set(key, Math.max(plannerCoverage.get(key) ?? 0, fraction));
+          reportParallelActivity();
+        })
+      : plannerPool.plan(request, planningBatch.signal);
+    plan.catch(() => undefined); // cancellation/failure of an unused guess is not an operation error
+    pooledPlans.set(key, plan);
+  };
+  // A tray-sized all-depth seed queue duplicates full-stock snapshots and their
+  // exact keys before consuming a single level. Chromium exhausted its renderer
+  // heap on that route (S4 profile). Large stocks dispatch only the current
+  // level's required components; small stock predictions keep their old behavior.
+  // VITE_ADAPTIVE_3D_SPECULATE=1 (evidence): predict lower levels on large stocks too, now that the keys are compressed,
+  // to measure whether it survives in memory and how often a predicted plan matches what the level really asks for.
+  const speculateAcrossDepths = SPECULATE_LARGE || stock.nx * stock.ny * levels.length <= 1_000_000;
+  let predictedMatches = 0, predictedMisses = 0;
+  console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'pool', speculateAcrossDepths, columns: stock.nx * stock.ny, levels: levels.length }));
+  const seedLevels = new Map<number, Awaited<ReturnType<typeof levelRequestsFrom>>>();
+  const predictedLevels = new Map<number, Awaited<ReturnType<typeof levelRequestsFrom>>>();
   try {
-  if (plannerPool !== undefined && speculation !== undefined) {
+  if (LEVELS_PREDICTED) {
+    const started = performance.now();
+    const predicted = planningStock.clone();
+    // What a level is sure to have removed: its region opened by the cutter (so no corner the cutter cannot reach
+    // counts), held back from every wall by a grid cell and the tolerance. Less cleared than reality, never more.
+    const margin = predicted.cell * Math.SQRT2 + 2 * tolerance;
+    const queued: Array<{ request: AdaptiveLevelPlanRequest; size: number }> = [];
+    for (let li = 0; li < levels.length; li++) {
+      throwIfAborted(signal);
+      const level = await levelRequestsFrom(predicted, li);
+      predictedLevels.set(li, level);
+      if (level === undefined) continue;
+      for (const request of level.plannerRequests) {
+        queued.push({ request, size: request.feature.boundary.length + (request.feature.holes ?? []).reduce((sum, hole) => sum + hole.length, 0) });
+      }
+      const regions = level.comps.flatMap(componentRings);
+      const inset = regions.length > 0 ? offset(regions, -(toolRadius + margin), { joinType: 'round' }) : [];
+      // A narrow region can erode completely. It predicts no removal; the real level still plans it.
+      const reached = inset.length > 0 ? offset(inset, toolRadius, { joinType: 'round' }) : [];
+      if (reached.length > 0) lowerColumnsInside(predicted, reached, levels[li]);
+    }
+    // Longest first: the wall time of the planning stage is then close to the longest single request.
+    queued.sort((a, b) => b.size - a.size);
+    if (plannerPool !== undefined && planningBatch !== undefined) reportParallelActivity();
+    for (const { request } of queued) enqueuePooledPlan(request, levelPlanCache.requestKey(request));
+    // Evidence mark: when the last pooled plan came back (against 'plans-in', when the level loop had consumed them).
+    void Promise.allSettled([...pooledPlans.values()]).then(() => console.log('ADAPTIVE_STAGE ' + JSON.stringify({
+      event: 'tail', stage: 'pool-drained', attemptMs: performance.now() - attemptStartedAt })));
+    console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'predicted-levels', requests: queued.length,
+      pooled: plannerPool !== undefined && planningBatch !== undefined, ms: Math.round(performance.now() - started) }));
+  }
+  if (!LEVELS_PREDICTED && speculateAcrossDepths && levelPlanCache.uniquePlans === 0 && plannerPool !== undefined && planningBatch !== undefined && levels.length > 1
+      && (input.returnTiming === undefined || levels.length > 2)) {
     reportParallelActivity(); // the actual launch, before the first pass observation
-    // A cancelled operation stops its pooled plans with it.
-    signal?.addEventListener('abort', () => speculation.abort(), { once: true });
     for (let li = 0; li < levels.length; li++) {
       throwIfAborted(signal);
       const level = await levelRequestsFrom(planningStock, li);
+      seedLevels.set(li, level);
       for (const request of level?.plannerRequests ?? []) {
-        const key = exactAdaptiveRequestKey(request);
+        const key = levelPlanCache.requestKey(request);
         if (li === 0) planningLevelKeys.push(key);
-        if (speculativePlans.has(key)) continue;
-        const plan = opts?.onProgress
-          ? planWithProgress(plannerPool, request, speculation.signal, fraction => {
-              plannerCoverage.set(key, Math.max(plannerCoverage.get(key) ?? 0, fraction));
-              reportParallelActivity();
-            })
-          : plannerPool.plan(request, speculation.signal);
-        plan.catch(() => undefined); // an unused plan's cancel is not an error
-        speculativePlans.set(key, plan);
+        enqueuePooledPlan(request, key);
       }
+    }
+  }
+  // Pricing can depend on the stock above this level. Use the provisional
+  // passes only to PREDICT that stock on a separate replay, then prefetch plans
+  // priced against those snapshots. No provisional move or stock is published.
+  // The real top-down loop below still constructs every request from its own
+  // stock and accepts a prefetched result only under the complete exact key.
+  // A wrong prediction therefore costs work; it cannot change a path.
+  if (plannerPool !== undefined && planningBatch !== undefined
+      && input.returnTiming !== undefined && seedLevels.size > 0) {
+    const predictedStock = stock.clone();
+    const predictedEntries = new Set<AdaptivePass>();
+    const predictedCtx: EmitContext = {
+      ...planningEmitCtx, stock: predictedStock,
+      entriesWithoutHelixRoom: predictedEntries,
+      cursor: { ...planningEmitCtx.cursor },
+    };
+    let predictedTip: ToolTipPosition | null = null;
+    try {
+      for (let li = 0; li < levels.length; li++) {
+        throwIfAborted(signal);
+        const predictedLevel = await levelRequestsFrom(predictedStock, li);
+        for (const request of predictedLevel?.plannerRequests ?? []) {
+          const key = levelPlanCache.requestKey(request);
+          enqueuePooledPlan(request, key);
+        }
+        const seed = seedLevels.get(li);
+        if (!seed) continue;
+        const results = await Promise.all(seed.plannerRequests.map(request =>
+          pooledPlans.get(levelPlanCache.requestKey(request))!));
+        const components = results.flatMap((result, ci) => {
+          for (const entry of entriesWithoutHelixRoom(result)) predictedEntries.add(entry);
+          if (result.passes.length === 0 || cutterErased(result.stats.aborted)) return [];
+          return [{ originalIndex: ci, passes: reachStockEdgeBy > 0 && seed.stockSecForEmit !== undefined
+            ? enterWallLapAtDepth(result.passes, result.cutRegion, seed.stockSecForEmit, toolRadius, tolerance)
+            : result.passes }];
+        });
+        if (components.length === 0) continue;
+        const ordered = orderAdaptiveComponents(components, predictedCtx.cursor);
+        const passes = ordered.flatMap(component => component.passes);
+        const emitted = emitLevelPasses(passes, levels[li], heights, predictedCtx, seed.stockSecForEmit);
+        const safe = enforceTraverseSafety(emitted, {
+          stock: predictedStock, cutter, clearanceZ,
+          materialTopZ: input.materialTopZ, stockProven, initialTip: predictedTip,
+        });
+        predictedTip = safe.lastTip;
+      }
+    } catch (error) {
+      throwIfAborted(signal);
+      // Unavailable workers or an unusable provisional path only disable the
+      // prediction. Live requests below retain the normal serial fallback.
+      console.warn(`[adaptive-planner-pool] stock prediction unavailable: ${String(error)}`);
     }
   }
   const planRequest = async (
     { feature, params }: AdaptiveLevelPlanRequest,
     requestKey: string,
   ): Promise<FeatureResult> => {
-    const pooled = speculativePlans.get(requestKey);
+    const pooled = pooledPlans.get(requestKey);
     if (pooled !== undefined) {
       try {
         return await pooled;
@@ -1658,7 +2102,7 @@ export async function adaptiveRough(
     if (li > 0) planningLevelKeys = [];
     const z = levels[li];
 
-    const level = await levelRequestsFrom(planningStock, li);
+    const level = LEVELS_PREDICTED ? predictedLevels.get(li) : await levelRequestsFrom(planningStock, li);
     if (level === undefined) {
       const levelFraction = (li + 1) / levels.length;
       reportProgress(0.28 + 0.50 * levelFraction, 'Planning adaptive toolpath', levelFraction,
@@ -1666,6 +2110,17 @@ export async function adaptiveRough(
       continue;
     }
     const { comps, plannerRequests, stockSecForEmit } = level;
+    if (plannerPool !== undefined && planningBatch !== undefined) {
+      planningLevelKeys = plannerRequests.map(levelPlanCache.requestKey);
+      // All components read this same pre-level field, so these requests are
+      // independent even when the following level depends on their removal.
+      // Never take a plan priced against a different stock snapshot.
+      for (let ci = 0; ci < plannerRequests.length; ci++) {
+        const key = planningLevelKeys[ci];
+        if (pooledPlans.has(key)) predictedMatches++; else predictedMisses++;
+        enqueuePooledPlan(plannerRequests[ci], key);
+      }
+    }
     const plannedLevel = await levelPlanCache.getOrPlanEach(plannerRequests, async (request, key) => {
       const componentIndex = plannerRequests.indexOf(request);
       let coverage = 0;
@@ -1696,6 +2151,7 @@ export async function adaptiveRough(
     for (let ci = 0; ci < comps.length; ci++) {
       const comp = comps[ci];
       const res = plannedLevel.results[ci];
+      for (const entry of entriesWithoutHelixRoom(res)) narrowEntries.add(entry);
       const passCount = res.passes.length;
       const abortedReason = res.stats.aborted?.trim();
 
@@ -1704,11 +2160,13 @@ export async function adaptiveRough(
       // component, it was a sub-tool-width candidate, not a planned region that
       // the strategy skipped. Counting these corner/sliver remnants produced
       // WO-097's misleading 3/47 and 8/48 summaries.
-      if (abortedReason === 'no-cut-region') {
+      if (cutterErased(abortedReason)) {
         roughDiagnostics.cutterErasedRegions =
           (roughDiagnostics.cutterErasedRegions ?? 0) + 1;
         continue;
       }
+
+      recordPlannerDrop(comp, z, res);
 
       roughDiagnostics.plannedRegions++;
       if (passCount > 0) {
@@ -1719,10 +2177,12 @@ export async function adaptiveRough(
             ? enterWallLapAtDepth(res.passes, res.cutRegion, stockSecForEmit, toolRadius, tolerance)
             : res.passes,
           levelIndex: li,
+          floorOnly: depthPlan[li].floorOnly,
           z,
           component: comp,
           stockSection: stockSecForEmit,
           cleanupRings: [],
+          peelRings: [],
         });
         if (abortedReason) {
           roughDiagnostics.partialRegions++;
@@ -1761,7 +2221,7 @@ export async function adaptiveRough(
 
     const orderedPlanning = orderAdaptiveComponents(componentPlans, planningEmitCtx.cursor);
     const planningPasses: AdaptivePass[] = [];
-    for (const plan of orderedPlanning) planningPasses.push(...plan.passes);
+    for (const plan of orderedPlanning) appendAll(planningPasses, plan.passes);
     const planningMoves = emitLevelPasses(
       planningPasses,
       z,
@@ -1770,6 +2230,7 @@ export async function adaptiveRough(
       stockSecForEmit,
     );
     const planningSafe = enforceTraverseSafety(planningMoves, {
+      proofPurpose:'planning',
       stock: planningStock,
       cutter,
       clearanceZ,
@@ -1785,18 +2246,18 @@ export async function adaptiveRough(
     const terraceInterval = intermediateByLowerLevel.get(li);
     if (terraceInterval !== undefined) {
       const terracePartSection = !hasPocketOuterWall
-        && partSectionNeedsModelLocation(retainedSafetyPart, terraceInterval.z)
+        && partSectionNeedsModelLocation(retainedSafetyPart, terraceInterval.z - cutAxialStock)
         ? await modelPartSection(
             kernel,
             input.mesh,
             retainedSafetyPart,
             { kind: 'flat', diameter: retainedSafetyProbeDiameter },
-            terraceInterval.z,
+            terraceInterval.z - cutAxialStock,
             tolerance * 0.05,
             signal,
           )
         : undefined;
-      let terraceRegion = await cutRegionAt(planningStock, retainedSafetyPart, terraceInterval.z, {
+      let terraceRegion = await cutRegionAt(planningStock, retainedCutPart, terraceInterval.z, {
         radialStockToLeave,
         reachStockEdgeBy,
         ...(terracePartSection !== undefined ? { partSection: terracePartSection } : {}),
@@ -1815,7 +2276,15 @@ export async function adaptiveRough(
       }
     }
 
-    for (const contour of await wallContoursAt(z)) {
+    const cleanupContours = depthPlan[li].floorOnly
+      ? await contactContoursAt(z, false) : await wallContoursAt(z);
+    for (const contour of cleanupContours) {
+      if (depthPlan[li].floorOnly) {
+        // Each local component clips this immutable contour to its own floor.
+        // No whole-pocket wall lap is reintroduced by a floor pin.
+        for (const plan of componentPlans) plan.cleanupRings.push(contour);
+        continue;
+      }
       let owner = 0;
       let bestDistance = Infinity;
       for (let pi = 0; pi < componentPlans.length; pi++) {
@@ -1827,6 +2296,20 @@ export async function adaptiveRough(
       }
       componentPlans[owner].cleanupRings.push(contour);
     }
+    if (PEEL_LEVEL && !depthPlan[li].floorOnly) {
+      for (const contour of await contactContoursAt(z, false)) {
+        let owner = 0;
+        let bestDistance = Infinity;
+        for (let pi = 0; pi < componentPlans.length; pi++) {
+          const distance = ringDistanceSquared(contour, componentPlans[pi].component);
+          if (distance < bestDistance) {
+            owner = pi;
+            bestDistance = distance;
+          }
+        }
+        componentPlans[owner].peelRings.push(contour);
+      }
+    }
     plannedComponents.push(...componentPlans);
 
     const levelFraction = (li + 1) / levels.length;
@@ -1834,10 +2317,11 @@ export async function adaptiveRough(
       `Z level ${li + 1}/${levels.length}${plannedLevel.reused ? ' - reused XY plan' : ''}`);
   }
 
-  // Speculative plans the loop did not take stop here, not with the operation.
+  // Outstanding plans stop here, before scheduling and emission.
   } finally {
     activePlanner = undefined;
-    speculation?.abort();
+    planningBatch?.abort();
+    signal?.removeEventListener('abort', cancelPlans);
   }
   const scheduledEvents = input.intermediateStepdown === true
     ? scheduleAdaptiveDepthBranchesWithTerraces(plannedComponents, plannedTerraces, emitCtx.cursor)
@@ -1857,6 +2341,8 @@ export async function adaptiveRough(
     roughDiagnostics.terraceCandidates = plannedTerraces.length;
   }
   const phaseBlocks: Array<{ kind: 'bulk' | 'terrace'; start: number; end: number }> = [];
+  // Evidence marks (pack v4): where the time before 'planned' goes - waiting for plans, publishing them, fitting.
+  console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'tail', stage: 'plans-in', attemptMs: performance.now() - attemptStartedAt }));
 
   for (let si = 0; si < scheduledEvents.length; si++) {
     throwIfAborted(signal);
@@ -1865,18 +2351,18 @@ export async function adaptiveRough(
       const { candidate } = event;
       if (event.conservativeFallback) terraceConservativeFallbacks++;
       const exactPartSection = !hasPocketOuterWall
-        && partSectionNeedsModelLocation(retainedSafetyPart, candidate.z)
+        && partSectionNeedsModelLocation(retainedSafetyPart, candidate.z - cutAxialStock)
         ? await modelPartSection(
             kernel,
             input.mesh,
             retainedSafetyPart,
             { kind: 'flat', diameter: retainedSafetyProbeDiameter },
-            candidate.z,
+            candidate.z - cutAxialStock,
             tolerance * 0.05,
             signal,
           )
         : undefined;
-      let liveRegion = await cutRegionAt(displayStock, retainedSafetyPart, candidate.z, {
+      let liveRegion = await cutRegionAt(displayStock, retainedCutPart, candidate.z, {
         radialStockToLeave,
         reachStockEdgeBy,
         ...(exactPartSection !== undefined ? { partSection: exactPartSection } : {}),
@@ -1916,9 +2402,16 @@ export async function adaptiveRough(
             wallLeadOutRadius,
             Math.max(0.005, Math.min(0.05, tolerance)),
             {
+              onDrop: reason => droppedRegions.add(candidate.component, candidate.z, adaptiveDropReason(reason)),
               stockBounds: { ...stockBounds, maxZ: candidate.upperZ },
               cellSize,
-              capFraction: SIDE_ENTRY_ENGAGEMENT_CAP,
+              capFraction: engagementCap,
+              // T2 (D3 P06): a straight wall lead wider than the normal cut at the feed floor becomes an arc.
+              leadWidthCapMm: (stepover * cutter.diameter) / LOAD_FEED_FLOOR,
+              seamLoadLimitMm2: stepover * slotCrossSectionMm2(cutter, maxStepdown),
+              seamMotion: emitCtx.linkMotion ? { rapidRate: emitCtx.linkMotion.rapidRate,
+                feedRate: emitCtx.linkMotion.feedRate * LOAD_FEED_FLOOR } : undefined,
+              ...(PEEL_CORNERS ? { peelStepMm: maxStepdown, peelLimitMm2: engagementCap * slotCrossSectionMm2(cutter, maxStepdown) } : {}),
             },
           );
           terraceMoves = terrace.moves;
@@ -1933,15 +2426,19 @@ export async function adaptiveRough(
         const terracePlans = decomposeToComponents(liveRegion).flatMap((component, originalIndex) => {
           const result = processFeature(featureFromComponent(component), {
             ...procParams,
+            ...returnContextForDepth(candidate.z,displayStock),
             landingUncutCap: 0,
           }, fraction => {
             reportProgress(progressRuntime.lastFraction, 'Clearing intermediate terrace', fraction,
               `Z ${candidate.z.toFixed(3)} - component ${originalIndex + 1}, ${Math.round(fraction * 100)}% cleared`);
           });
+          for (const entry of entriesWithoutHelixRoom(result)) narrowEntries.add(entry);
+          recordPlannerDrop(component, candidate.z, result);
           return result.passes.length > 0
             ? [{ originalIndex, passes: result.passes, component }]
             : [];
         });
+        emittingComponents = terracePlans.map(plan => plan.component);
         const ordered = orderAdaptiveComponents(terracePlans, emitCtx.cursor);
         const tempCtx: EmitContext = { ...emitCtx, cursor: { ...emitCtx.cursor } };
         terraceMoves = emitLevelPasses(
@@ -1950,15 +2447,20 @@ export async function adaptiveRough(
           heights,
           tempCtx,
         ).map(move => (
-          move.z === candidate.z && (move.role === 'cut' || move.role === 'stepover')
-            ? { ...move, role: 'finish' as const }
+          move.z === candidate.z && (['cut', 'stepover'].includes(motionRoleClass(move.role, move.motionRole) ?? ''))
+            ? (move.role === 'link' ? { ...move, motionRole: 'finish' as const } : { ...move, role: 'finish' as const })
             : move
         ));
       }
 
       const removal = measureTerraceRemoval(displayStock, cutter, terraceMoves, lastTip);
-      if (!terraceRemovalIsProductive(removal, tolerance, candidate.upperZ - candidate.z)) {
+      const productive = terraceRemovalIsProductive(removal, tolerance, candidate.upperZ - candidate.z);
+      // Evidence (pack v4 step E): every terrace candidate, its band and what it removes.
+      console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'terrace', z: candidate.z, upperZ: candidate.upperZ, moves: terraceMoves.length,
+        removedMm3: +removal.removedVolumeMm3.toFixed(1), crossMm2: +removal.freshCrossSectionMm2.toFixed(3), travelMm: +removal.finishTravelMm.toFixed(1), productive }));
+      if (!productive) {
         terraceSkipped++;
+        if (liveRegion.length > 0) droppedRegions.add(candidate.component, candidate.z, adaptiveDropReason('terrace-unproductive'));
         continue;
       }
       const blockStart = moves.length;
@@ -1981,7 +2483,7 @@ export async function adaptiveRough(
       traverseLiftedForHeadroom += terraceSafe.report.liftedForHeadroom;
       minLowTravelGapMm = Math.min(minLowTravelGapMm, terraceSafe.report.minLowTravelGapMm);
       worstTraverse = mergeWorstIntrusion(worstTraverse, terraceSafe.report);
-      moves.push(...terraceSafe.moves);
+      appendAll(moves, terraceSafe.moves);
       phaseBlocks.push({ kind: 'terrace', start: blockStart, end: moves.length });
       terraceEmitted++;
       terraceRemovedVolumeMm3 += removal.removedVolumeMm3;
@@ -1995,6 +2497,7 @@ export async function adaptiveRough(
 
     const plan = event.plan;
     const blockStart = moves.length;
+    emittingComponents = [plan.component];
     const componentMoves = emitLevelPasses(
       [...plan.passes],
       plan.z,
@@ -2024,9 +2527,112 @@ export async function adaptiveRough(
     traverseLiftedForHeadroom += safe.report.liftedForHeadroom;
     minLowTravelGapMm = Math.min(minLowTravelGapMm, safe.report.minLowTravelGapMm);
     worstTraverse = mergeWorstIntrusion(worstTraverse, safe.report);
-    moves.push(...safe.moves);
+    appendAll(moves, safe.moves);
 
+    let peelMoved = false;
+    if (plan.peelRings.length > 0) {
+      // R2: clear each tall corner at this level's height, before the ring and the levels below meet it.
+      const levelPeel = planWallCleanup(
+        plan.peelRings,
+        displayStock,
+        cutter,
+        plan.z,
+        lastTip,
+        frame.cell * Math.SQRT2 + tolerance,
+        millingDirection,
+        0,
+        0,
+        Math.max(0.005, Math.min(0.05, tolerance)),
+        {
+          stockBounds,
+          cellSize,
+          capFraction: engagementCap,
+          onDrop: reason => droppedRegions.add(plan.component, plan.z, adaptiveDropReason(reason)),
+          peelStepMm: maxStepdown,
+          peelLimitMm2: engagementCap * slotCrossSectionMm2(cutter, maxStepdown),
+          peelOnly: true,
+          leadWidthCapMm: (stepover * cutter.diameter) / LOAD_FEED_FLOOR,
+          seamLoadLimitMm2: stepover * slotCrossSectionMm2(cutter, maxStepdown),
+        },
+      );
+      const peelSafe = enforceTraverseSafety(levelPeel.moves, {
+        stock: displayStock,
+        cutter,
+        clearanceZ,
+        materialTopZ: input.materialTopZ,
+        stockProven,
+        initialTip: lastTip,
+      });
+      lastTip = peelSafe.lastTip;
+      if (lastTip) Object.assign(emitCtx.cursor, lastTip);
+      traverseChecked += peelSafe.report.checked;
+      traverseRerouted += peelSafe.report.rerouted;
+      traverseReroutedHitMaterial += peelSafe.report.reroutedHitMaterial;
+      traverseReroutedUnprovable += peelSafe.report.reroutedUnprovable;
+      traverseDescentsChecked += peelSafe.report.descentsChecked;
+      traverseDescentsFedDown += peelSafe.report.descentsFedDown;
+      traverseLiftedForHeadroom += peelSafe.report.liftedForHeadroom;
+      minLowTravelGapMm = Math.min(minLowTravelGapMm, peelSafe.report.minLowTravelGapMm);
+      worstTraverse = mergeWorstIntrusion(worstTraverse, peelSafe.report);
+      for (const move of peelSafe.moves) wallCleanupMoves.add(move);
+      appendAll(moves, peelSafe.moves);
+      peelMoved = peelSafe.moves.length > 0;
+    }
     if (plan.cleanupRings.length > 0) {
+      // Board #28: after a level peel the cutter stands at the peel's end, often across the pocket from where the bulk
+      // ended. The ring's seam is where it also leaves, so it is picked beside the next cut's entry instead.
+      const nextEvent = scheduledEvents[si + 1];
+      const firstPass = nextEvent?.kind === 'bulk' ? nextEvent.plan.passes[0] : undefined;
+      const nextEntry = firstPass === undefined ? undefined
+        : firstPass.type === 'entry' ? firstPass.point
+        : firstPass.points[0];
+      // Replay the fixed prefix as cut history; only plan the proposed suffix.
+      // A small heading shortlist in wallCleanup bounds the number of suffix proofs.
+      const publicationPreviews = new Map<string, IrMove[]>();
+      let proveSuffix: ReturnType<typeof prepareLinkProofPrefix>;
+      let prepared = false;
+      let prefix: { moves: IrMove[]; packed: ReturnType<typeof packPath> } | undefined;
+      const previewCleanup = (path: IrMove[], following?: IrMove[]): IrMove[] => {
+        const localStock = displayStock.clone();
+        const proofInput = { cutter, clearanceZ, materialTopZ: input.materialTopZ, stockProven, onTick: progressHeartbeat };
+        const current = enforceTraverseSafety(path, { ...proofInput, stock: localStock, initialTip: lastTip });
+        let tail = following;
+        const next = scheduledEvents[si + 1];
+        if (!tail && next?.kind === 'bulk') {
+          const entry = emitLevelPasses(next.plan.passes.slice(0, 2), next.plan.z, heights,
+            { ...emitCtx, stock: localStock.clone(), cursor: { ...(current.lastTip ?? emitCtx.cursor) },
+              pricing: true, onUnenterableEntry: undefined }, next.plan.stockSection);
+          const first = entry.findIndex(linkProofMoveCuts);
+          tail = first >= 0 ? entry.slice(0, first + 1) : [];
+        }
+        const after = tail?.length ? enforceTraverseSafety(tail, { ...proofInput, stock: localStock,
+          initialTip: current.lastTip }).moves : [];
+        const fitted = smoothAdaptiveIr([...current.moves, ...after], tolerance).moves;
+        if (!next && !following && fitted.length) {
+          const end = fitted.at(-1)!;
+          fitted.push({ ...end, z: clearanceZ, t: 'rapid', role: 'rapid' });
+        }
+        const key = JSON.stringify(fitted);
+        const cached = publicationPreviews.get(key);
+        if (cached) return cached;
+        if (!prefix) { const fittedPrefix = fitCleanupPrefix(moves); prefix = { moves: fittedPrefix, packed: packPath(fittedPrefix) }; }
+        cleanupProofSnapshots ??= { initial: snapshotField(initialDisplayStock), retained: snapshotField(retainedSafetyPart) };
+        const { initial, retained } = cleanupProofSnapshots;
+        const machine = emitCtx.linkMotion ?? { rapidRate: 1000, feedRate: 1000, plungeRate: 300 };
+        const job = initial && retained ? { moves: fitted, prefix: prefix.packed,
+          stock: initial, retainedPart: retained, cutter, clearanceZ, materialTopZ: input.materialTopZ,
+          stockProven, initialTip: null, motion: machine, finishedPart: input.partMesh,
+          predecessorReplay: input.predecessorReplay, stockBounds: input.realStockBounds ?? stockBounds } : undefined;
+        if (job && !prepared) { proveSuffix = prepareLinkProofPrefix(job, { onTick: progressHeartbeat }, previousCleanupPrefix); previousCleanupPrefix = proveSuffix; prepared = true; }
+        const proved = job ? (proveSuffix?.(fitted) ?? runLinkProofJob(job, { onTick: progressHeartbeat })).moves
+          : enforceTraverseSafety([...prefix.moves, ...fitted], { ...proofInput, stock: initialDisplayStock.clone(),
+            initialTip: null, sharedLinking: { adaptive3d: true, motion: machine, finishedPart: input.partMesh,
+              retainedPart: retainedSafetyPart, predecessorReplay: input.predecessorReplay, stockBounds: input.realStockBounds ?? stockBounds } }).moves;
+        const published = initial && retained ? prefix.moves.concat(proved) : proved;
+        if (publicationPreviews.size === 4) publicationPreviews.delete(publicationPreviews.keys().next().value!);
+        publicationPreviews.set(key, published);
+        return published;
+      };
       const cleanup = planWallCleanup(
         plan.cleanupRings,
         displayStock,
@@ -2047,7 +2653,30 @@ export async function adaptiveRough(
         {
           stockBounds,
           cellSize,
-          capFraction: SIDE_ENTRY_ENGAGEMENT_CAP,
+          capFraction: engagementCap,
+          onDrop: reason => droppedRegions.add(plan.component, plan.z, adaptiveDropReason(reason)),
+          ...(depthPlan[plan.levelIndex].floorOnly ? {
+            // Wall cleanup already uses cutter centres; only the 2D engine
+            // needs the extra R that compensates its internal inset.
+            localRegion: boolean(componentRings(plan.component), offset(floorFaces.get(plan.levelIndex)!,
+              floorClearance - toolRadius, { joinType: 'round' }), 'intersect'),
+          } : {}),
+          // T2 (D3 P06): a straight wall lead wider than the normal cut at the feed floor becomes an arc.
+          leadWidthCapMm: depthPlan[plan.levelIndex].floorOnly
+            ? Math.min((stepover * cutter.diameter) / LOAD_FEED_FLOOR,
+              engagementCap * slotCrossSectionMm2(cutter, maxStepdown) / Math.max(maxStepdown, stockTopZ - plan.z))
+            : (stepover * cutter.diameter) / LOAD_FEED_FLOOR,
+          // Seam reach: a nearer seam whose straight lead meets no more than the normal cut wins over the lowest rim.
+          seamLoadLimitMm2: stepover * slotCrossSectionMm2(cutter, maxStepdown),
+          toleranceMm: tolerance,
+          returnTiming: input.returnTiming,
+          seamTimeBudget, steeringFits,
+          ...(stockProven && input.intermediateStepdown !== true ? { previewCleanup } : {}),
+          seamMotion: emitCtx.linkMotion ? { rapidRate: emitCtx.linkMotion.rapidRate,
+            feedRate: emitCtx.linkMotion.feedRate * LOAD_FEED_FLOOR } : undefined,
+          ...(PEEL_CORNERS && !depthPlan[plan.levelIndex].floorOnly ? { peelStepMm: maxStepdown, peelLimitMm2: engagementCap * slotCrossSectionMm2(cutter, maxStepdown) } : {}),
+          ...(nextEntry ? { orderToward: { x: nextEntry.x, y: nextEntry.y } } : {}),
+          ...(peelMoved && nextEntry !== undefined ? { exitToward: { x: nextEntry.x, y: nextEntry.y } } : {}),
         },
       );
       const cleanupSafe = enforceTraverseSafety(cleanup.moves, {
@@ -2070,7 +2699,7 @@ export async function adaptiveRough(
       minLowTravelGapMm = Math.min(minLowTravelGapMm, cleanupSafe.report.minLowTravelGapMm);
       worstTraverse = mergeWorstIntrusion(worstTraverse, cleanupSafe.report);
       for (const move of cleanupSafe.moves) wallCleanupMoves.add(move);
-      moves.push(...cleanupSafe.moves);
+      appendAll(moves, cleanupSafe.moves);
       wallCleanupContours += cleanup.contourCount;
       for (const overload of cleanup.rimOverloads) {
         wallRimOverloadMm += overload.lengthMm;
@@ -2081,10 +2710,6 @@ export async function adaptiveRough(
           + `z=${overload.z.toFixed(3)} near (${overload.x.toFixed(2)}, ${overload.y.toFixed(2)}) `
           + `would sustain ${(overload.peakFraction * 100).toFixed(0)}% of a full slot -- left `
           + `standing for a finishing pass with a tool that fits (WO-1253)`,
-        );
-        opts?.onNotice?.(
-          'part of a wall contour was left standing because riding it would overload the tool; ' +
-          'finish it with a tool that fits.',
         );
       }
     }
@@ -2121,15 +2746,47 @@ export async function adaptiveRough(
   // Plan/replay against the dense conservative polyline, then compress once.
   // The exact retained-model gate below validates every resulting arc/chord;
   // a fit that bows toward the part is rejected, never published.
+  console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'tail', stage: 'published', attemptMs: performance.now() - attemptStartedAt, dense: moves.length }));
   reportProgress(0.80, 'Smoothing toolpath', 0);
   // WO-2169: a full-clear rough straightens its edge-riding passes first (see
-  // straightenPassWobble) within 3/4 of the tolerance, so with the fit's 1/4 the
-  // published path stays inside the authored tolerance. The result goes through the
-  // same fit and the same retained-model gate; the raw planner path stays the fallback.
-  const smoothForPublish = (block: IrMove[]) => {
-    if (!(reachStockEdgeBy > 0)) return smoothAdaptiveIr(block, tolerance);
-    const fitted = smoothAdaptiveIr(straightenPassWobble(block, tolerance * 0.75, wallCleanupMoves, cutter.diameter), tolerance);
-    return { ...fitted, removedPoints: block.length - fitted.moves.length };
+  // straightenPassWobble) within STRAIGHTEN_SHARE of the tolerance. Each chord is
+  // passed to the fit as a fixed line (the curves either side join it on its
+  // heading), so a chord is never bent again and every point stays inside the
+  // authored tolerance: the band on a chord, the fit's own share elsewhere. The band
+  // no longer shrinks with the fit share (FIT=half left 1/2 and let a 0.05-0.1 mm
+  // edge wobble through as S-bends of r 100-1000 mm arcs). The result goes through
+  // the same retained-model gate; the raw planner path stays the fallback.
+  // The fitter splits at rapids. Cache only completed immutable runs, preserving
+  // the same fit boundaries as the final publication pass.
+  function fitCleanupPrefix(block: IrMove[]): IrMove[] {
+    const out: IrMove[] = [];
+    let start = 0;
+    // Once a chord changes the replayed prefix, later blocks retain their dense
+    // departure heading for return reproof. Cache reuse includes this state.
+    let precedingFixed = false;
+    for (let end = 1; end <= block.length; end++) {
+      if (end < block.length && !(block[end].t === 'rapid' && block[end - 1].t !== 'rapid')) continue;
+      const first = block[start], last = block[end - 1];
+      const cached = cleanupPrefixFits.get(first);
+      const fitted: { moves: IrMove[]; hadChords: boolean } = cached?.length === end - start && cached.last === last && cached.precedingFixed === precedingFixed ? cached
+        : smoothForPublish(block.slice(start, end), false, precedingFixed);
+      cleanupPrefixFits.set(first, { length: end - start, last, moves: fitted.moves, precedingFixed, hadChords: fitted.hadChords });
+      precedingFixed ||= fitted.hadChords;
+      appendAll(out, fitted.moves);
+      start = end;
+    }
+    return out;
+  }
+  function smoothForPublish(block: IrMove[], capture = true, precedingFixed = false) {
+    // Evidence hook (pack v4): the dense block exactly as the fit receives it, for off-line fit comparisons.
+    const fitCapture = capture ? (globalThis as { __adaptiveFitCapture?: (capture: unknown) => void }).__adaptiveFitCapture : undefined;
+    if (!(reachStockEdgeBy > 0)) { fitCapture?.({ moves: block, tolerance, straightened: false }); return { ...smoothAdaptiveIr(block, tolerance), hadChords: false }; }
+    const chords = new Set<IrMove>();
+    const straightened = straightenPassWobble(block, tolerance * STRAIGHTEN_SHARE, wallCleanupMoves, cutter.diameter, chords);
+    fitCapture?.({ moves: straightened, raw: block.length, tolerance, straightened: true });
+    const hadChords = chords.size > 0;
+    const fitted = smoothAdaptiveIr(straightened, tolerance, undefined, chords, tolerance * (1 - STRAIGHTEN_SHARE), precedingFixed || hadChords);
+    return { ...fitted, removedPoints: block.length - fitted.moves.length, hadChords };
   };
   // Smooth each bulk phase independently and keep measured terrace phases raw.
   // No fit may bridge a bulk/terrace boundary or two bulk components separated
@@ -2142,11 +2799,11 @@ export async function adaptiveRough(
         for (const block of phaseBlocks) {
           const blockMoves = moves.slice(block.start, block.end);
           if (block.kind === 'terrace') {
-            phaseMoves.push(...blockMoves);
+            appendAll(phaseMoves, blockMoves);
             continue;
           }
           const bulk = smoothForPublish(blockMoves);
-          phaseMoves.push(...bulk.moves);
+          appendAll(phaseMoves, bulk.moves);
           removedPoints += bulk.removedPoints;
           arcCount += bulk.arcCount;
         }
@@ -2156,13 +2813,16 @@ export async function adaptiveRough(
           arcCount,
         };
       })()
-    : smoothForPublish(moves);
+    : (() => {
+        const fitted = fitCleanupPrefix(moves);
+        return { moves: fitted, removedPoints: moves.length - fitted.length, arcCount: fitted.filter(m => m.t === 'arc').length };
+      })();
   let publishMoves = smoothed.moves;
   let smoothingSafetyFallback = false;
   let wallCleanupSafetyFallback = false;
   let stockReplayMoves: readonly IrMove[] | undefined;
   const validateMoves = async (candidate: readonly IrMove[]): Promise<void> => {
-    await assertMovesClearRetainedModel(
+    try { await assertMovesClearRetainedModel(
       kernel,
       input.mesh,
       cutter,
@@ -2172,9 +2832,28 @@ export async function adaptiveRough(
         ?? part.top.reduce((highest, z) => Math.max(highest, z), Number.NEGATIVE_INFINITY),
       tolerance,
       signal,
+      progressHeartbeat,
     );
+      // Local floors and pocket outer walls keep their existing validation
+      // contract. Prove the new bulk-boss envelope independently
+      // through every publication boundary on the route changed here.
+      if (addedBulkAxialSkin) await assertMovesClearRetainedModel(
+        kernel, input.mesh, cutter, candidate,
+        Math.min(stockBounds.minZ, floorZ) - cutter.diameter - 1,
+        part.coverageMaxTopZ
+          ?? part.top.reduce((highest, z) => Math.max(highest, z), Number.NEGATIVE_INFINITY),
+        tolerance, signal, progressHeartbeat,
+        { radialMm: radialStockToLeave, axialMm: axialStockToLeave, stockTopZ },
+      );
+    } catch (error) {
+      if (error instanceof RetainedModelCollisionError) error.planningProbeDiameter = retainedSafetyProbeDiameter;
+      throw error;
+    }
   };
 
+  console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'planned', attempt: progressAttempt + 1,
+    probeMm: retainedSafetyProbeDiameter, attemptMs: performance.now() - attemptStartedAt, moves: publishMoves.length,
+    predictedMatches, predictedMisses }));
   reportProgress(0.84, 'Validating retained-model clearance', 0);
   try {
     await validateMoves(publishMoves);
@@ -2257,6 +2936,9 @@ export async function adaptiveRough(
       // Preserve the witness that required more model margin, rather than
       // presenting the second plan as if the first boundary had been proved.
       console.warn(`[adaptive-model-refine] ${validationError.message}`);
+      // Evidence line for the bench (how often the safety gate re-plans, and what each plan costs).
+      console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'safety-retry', attempt: progressAttempt + 1,
+        probeMm: retainedSafetyProbeDiameter, attemptMs: performance.now() - attemptStartedAt, witnessMoves: validationError.witness.length }));
       const fullProbe = retainedGeometryFrame.cell * Math.SQRT2 + 2 * tolerance;
       const nextProbe = retainedSafetyProbeDiameter < fullProbe - 1e-9
         ? fullProbe
@@ -2275,6 +2957,8 @@ export async function adaptiveRough(
     if (validationError !== undefined) throw validationError;
   }
 
+  console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'validated', attempt: progressAttempt + 1,
+    probeMm: retainedSafetyProbeDiameter, attemptMs: performance.now() - attemptStartedAt }));
   // Final retract: leave the tool at the clearance plane, as every 2D op and
   // every 3D finish (pathbuild, waterline) already does. Without it the path
   // ends at its last cut and the post stops the spindle (tool change, program
@@ -2291,7 +2975,8 @@ export async function adaptiveRough(
   // WO-407: the traverse-safety verdict travels with the path that is
   // PUBLISHED. enforceTraverseSafety proved every low link and descent on the
   // dense planner polyline; smoothAdaptiveIr then fits lines/arcs up to
-  // tolerance/4 off that polyline, so a shaft proven clear over the polyline's
+  // tolerance/2 off that polyline (FIT=half, the graded default; tolerance/4
+  // only without it), so a shaft proven clear over the polyline's
   // cut can sit over a sub-tolerance sliver the fitted path leaves standing
   // (proofChannel.wo200: the descent at (27.009, 48.133) 16.05 -> 12.05 read
   // 3.95 mm once the arc replay was honest). Run the same guard once more over
@@ -2300,9 +2985,14 @@ export async function adaptiveRough(
   // descent is fed down from where the field stops vouching, everything else
   // is byte-identical. Whatever it changed is proven against the retained
   // model again before it can ship.
-  if (publishMoves.length > 0) {
+  if (publishMoves.length > 0 && !ONE_PUBLISHED_PROOF) {
     reportProgress(0.95, 'Re-proving traverses on the published path', 0);
+    // Evidence hook (tests only): the exact inputs of this re-proof, to time and rebuild it offline.
+    (globalThis as { __adaptiveReproofCapture?: (capture: unknown) => void }).__adaptiveReproofCapture?.({
+      moves: publishMoves, stock: initialDisplayStock, cutter, clearanceZ, materialTopZ: input.materialTopZ, stockProven });
+    tailMark('reproof-published:start');
     const republished = enforceTraverseSafety(publishMoves, {
+      onTick: progressHeartbeat,
       stock: initialDisplayStock.clone(),
       cutter,
       clearanceZ,
@@ -2350,17 +3040,100 @@ export async function adaptiveRough(
     }
   }
 
+  if (ADAPTIVE_MOTION_SWITCHES.keepDownLinksSmooth && emitCtx.linkMotion && publishMoves.length > 0) {
+    // All producers, including cleanup and level changes, share one final
+    // connection contract. Contacting cuts and the original entry tail are retained.
+    tailMark('reprove-returns:start');
+    publishMoves = reprovePublishedReturns({ onTick: progressHeartbeat, moves: publishMoves, stock: initialDisplayStock,
+      cutter, machine: emitCtx.linkMotion, clearanceZ, coverage: returnProofBounds });
+    tailMark('final-return-proof:start');
+    const finalReturnProof = enforceTraverseSafety(publishMoves, { onTick: progressHeartbeat, stock: initialDisplayStock.clone(),
+      cutter, clearanceZ, materialTopZ: input.materialTopZ, stockProven, initialTip: null });
+    traverseRerouted += finalReturnProof.report.rerouted;
+    traverseReroutedHitMaterial += finalReturnProof.report.reroutedHitMaterial;
+    traverseReroutedUnprovable += finalReturnProof.report.reroutedUnprovable;
+    traverseDescentsFedDown += finalReturnProof.report.descentsFedDown;
+    traverseLiftedForHeadroom += finalReturnProof.report.liftedForHeadroom;
+    minLowTravelGapMm = Math.min(minLowTravelGapMm, finalReturnProof.report.minLowTravelGapMm);
+    worstTraverse = mergeWorstIntrusion(worstTraverse, finalReturnProof.report);
+    publishMoves = finalReturnProof.moves;
+    await validateMoves(publishMoves);
+    smoothed = { ...smoothed, moves: publishMoves };
+  }
+
+  // Owner 11-04 / 11-07 / C10a: the published cutter, feed Links AND rapids
+  // share one full-envelope proof. Keep the retained-model gate on every rewrite.
+  if(publishMoves.length>0) {
+    tailMark('third-proof:start');
+    (globalThis as { __adaptiveThirdProofCapture?: (capture: unknown) => void }).__adaptiveThirdProofCapture?.({
+      moves: publishMoves, stock: initialDisplayStock, cutter, clearanceZ, materialTopZ: input.materialTopZ, stockProven,
+      motion: emitCtx.linkMotion ?? { rapidRate: 1000, feedRate: 1000, plungeRate: 300 }, finishedPart: input.partMesh,
+      retainedPart: retainedSafetyPart, predecessorReplay: input.predecessorReplay, stockBounds: input.realStockBounds ?? stockBounds });
+    const linkMotion=emitCtx.linkMotion??{rapidRate:1000,feedRate:1000,plungeRate:300};
+    const linkStockBounds=input.realStockBounds??stockBounds;
+    const retainedSnapshot=LINK_PROOF_BY_LEVEL?snapshotField(retainedSafetyPart):undefined;
+    const proofs:LinkProofResult[]=[];
+    if(LINK_PROOF_BY_LEVEL&&retainedSnapshot!==undefined&&snapshotField(initialDisplayStock)!==undefined) {
+      const bounds=levelBounds(publishMoves);
+      const startStock=snapshotField(initialDisplayStock)!;
+      const pending:Promise<LinkProofResult>[]=[];
+      const atMost=limitedRunner(levelJobsAtOnce(publishMoves.length));
+      let done=0;
+      reportProgress(0.955,'Proving links on the published path',0);
+      for(let k=0;k+1<bounds.length;k++) {
+        throwIfAborted(signal);
+        const job:LinkProofJob={moves:publishMoves.slice(bounds[k],bounds[k+1]),...(bounds[k]>0?{prefix:packPath(publishMoves,bounds[k])}:{}),stock:startStock,retainedPart:retainedSnapshot,cutter,clearanceZ,
+          materialTopZ:input.materialTopZ,stockProven,initialTip:null,motion:linkMotion,
+          ...(input.partMesh?{finishedPart:{positions:input.partMesh.positions,indices:input.partMesh.indices}}:{}),
+          predecessorReplay:input.predecessorReplay,stockBounds:linkStockBounds};
+        const settle=(result:LinkProofResult)=>{reportProgress(0.955,'Proving links on the published path',++done/(bounds.length-1));return result;};
+        const inline=()=>runLinkProofJob(job,{onTick:progressHeartbeat,
+          onProgress:fraction=>reportProgress(0.955,'Proving links on the published path',(done+fraction)/(bounds.length-1))});
+        const prove=plannerPool?.proveLinks?.bind(plannerPool);
+        pending.push(prove!==undefined
+          ? atMost(()=>prove(job,signal)).catch(error=>{throwIfAborted(signal);console.warn(`[adaptive-planner-pool] proving a level in-line instead: ${String(error)}`);return inline();}).then(settle)
+          : Promise.resolve(settle(inline())));
+      }
+      proofs.push(...await Promise.all(pending));
+      console.log('ADAPTIVE_STAGE '+JSON.stringify({event:'link-proof-levels',levels:bounds.length-1,pooled:plannerPool?.proveLinks!==undefined}));
+    } else {
+      const whole=enforceTraverseSafety(publishMoves,{onTick:progressHeartbeat,stock:initialDisplayStock.clone(),cutter,
+        clearanceZ,materialTopZ:input.materialTopZ,stockProven,initialTip:null,
+        // The longest stage after planning (tray: 80 s on one core): report as it walks, so the stall
+        // watchdog sees a live worker and a real stall still shows.
+        onProgress:fraction=>reportProgress(0.955,'Proving links on the published path',fraction),
+        sharedLinking:{adaptive3d:true,motion:linkMotion,finishedPart:input.partMesh,retainedPart:retainedSafetyPart,predecessorReplay:input.predecessorReplay,stockBounds:linkStockBounds}});
+      proofs.push({moves:whole.moves,report:whole.report});
+    }
+    publishMoves=proofs.length===1?proofs[0].moves:proofs.flatMap(proof=>proof.moves);
+    for(const proof of proofs) {
+      traverseRerouted+=proof.report.rerouted;
+      traverseReroutedHitMaterial+=proof.report.reroutedHitMaterial;
+      traverseReroutedUnprovable+=proof.report.reroutedUnprovable;
+      traverseDescentsFedDown+=proof.report.descentsFedDown;
+      traverseLiftedForHeadroom+=proof.report.liftedForHeadroom;
+      minLowTravelGapMm=Math.min(minLowTravelGapMm,proof.report.minLowTravelGapMm);
+      worstTraverse=mergeWorstIntrusion(worstTraverse,proof.report);
+    }
+    await validateMoves(publishMoves);
+    smoothed={...smoothed,moves:publishMoves};
+  }
+
   if (publishMoves.length > 0) {
+    tailMark('entry-engagement:start');
     reportProgress(0.96, 'Checking entry engagement', 0);
     const overCapRuns: Array<{ role: string; z: number; x0: number; y0: number; x1: number; y1: number; len: number; max: number }> = [];
-    // Replay the final path in its real order. Explicit full-level slab depths
-    // keep interleaved midpoint Z values from changing bulk denominators; those
+    const overCapHits: Array<{ moveIndex: number; lengthMm: number; z: number }> = [];
+    // Replay the final path in its real order. Only full bulk planes establish
+    // axial slab depths; local floor and midpoint Z values cannot thin them. The
     // terrace moves were measured against live stock before acceptance and are
     // replayed here without being counted a second time.
     const fullLevelSlabDepths = new Map<number, number>();
-    for (let index = 0; index < fullLevels.length; index++) {
-      const above = index === 0 ? stockTopZ : fullLevels[index - 1];
-      fullLevelSlabDepths.set(fullLevels[index], above - fullLevels[index]);
+    const bulkPlanes = new Set(fullLevels);
+    let above = stockTopZ;
+    for (const z of physicalLevels) {
+      fullLevelSlabDepths.set(z, above - z);
+      if (bulkPlanes.has(z)) above = z;
     }
     const engagement = measurePathEngagement(
       publishMoves,
@@ -2370,10 +3143,19 @@ export async function adaptiveRough(
       // WO-1233: measure what is actually published after smoothing/safety
       // repair, for either entry mode.
       {
-        capFraction: SIDE_ENTRY_ENGAGEMENT_CAP,
-        ...(input.intermediateStepdown === true
+        sampling: 'spatial',
+        capFraction: engagementCap,
+        ...(input.intermediateStepdown === true || depthPlan.some(level => level.floorOnly)
           ? { slabDepthsByZ: fullLevelSlabDepths }
           : {}),
+        // WO-3333: a wall-cleanup contour skimming a rim the upper levels left
+        // standing is charged against the rim's own height, not the 1.5 mm slab
+        // under it. The Tray's default rough refused on exactly that: a 0.5 mm rim
+        // 17.5 mm tall (8% of the cutter) read 96-133% of a slot. A full-width
+        // column still reads a full slot; a move with nothing above its slab reads
+        // what it always did. Only this gate measures this way -- the planner
+        // guards keep their numbers, so no emitted path moves.
+        layeredColumns: true,
         // WO-1252. The replay's default starting field is an UNCUT BOX, and for a
         // rest job that is a fiction: the operation runs on what the previous
         // rough left, so charging it for material already gone reads 101% of a
@@ -2402,6 +3184,7 @@ export async function adaptiveRough(
         // refuse, and a refusal that names a peak and no locations is one the
         // user cannot act on.
         onOverCap: (h) => {
+          overCapHits.push({ moveIndex: h.moveIndex, lengthMm: h.lengthMm, z: h.z });
           const last = overCapRuns[overCapRuns.length - 1];
           if (last && last.role === h.role && Math.abs(last.z - h.z) < 1e-6
             && Math.hypot(last.x1 - h.x, last.y1 - h.y) <= 3) {
@@ -2415,7 +3198,7 @@ export async function adaptiveRough(
     // WO-1252, the engagement contract, as TWO refusal rows plus a report row.
     // They are read in this order and each states its own precondition; there is
     // no single condition doing two jobs.
-    if (engagement.peakFraction > SIDE_ENTRY_ENGAGEMENT_CAP) {
+    if (engagement.peakFraction > engagementCap) {
       const entryMode = input.sideEntry ? 'side-entry' : 'interior-entry';
       const lengthDigits = input.sideEntry ? 0 : 1;
       const message =
@@ -2423,7 +3206,7 @@ export async function adaptiveRough(
         `${(engagement.peakFraction * 100).toFixed(1)}% of a full slot; ` +
         `${engagement.overCapLengthMm.toFixed(lengthDigits)}mm of ` +
         `${engagement.cuttingLengthMm.toFixed(lengthDigits)}mm cutting path over the ` +
-        `${(SIDE_ENTRY_ENGAGEMENT_CAP * 100).toFixed(0)}% cap` +
+        `${(engagementCap * 100).toFixed(0)}% cap` +
         (engagement.peakAt
           ? ` (worst near X${engagement.peakAt.x.toFixed(1)} Y${engagement.peakAt.y.toFixed(1)} Z${engagement.peakAt.z.toFixed(1)})`
           : '');
@@ -2440,7 +3223,9 @@ export async function adaptiveRough(
       // WHOLE-PATH SUM (overCapLengthMm), not the longest run. This row has been
       // landed since WO-131 and is not this order's to move; loosening it to the
       // run would silently let through side-entry jobs that refuse today.
-      if (input.sideEntry && engagement.overCapLengthMm > SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM) {
+      // Sharp inside tips are fed to fit (Owner 11-13), not a sustained over-engagement.
+      const tipMm = overCapTipLengthMm(publishMoves, overCapHits, SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM);
+      if (input.sideEntry && engagement.overCapLengthMm - tipMm > SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM) {
         warnOverCapRuns();
         fail(message);
       }
@@ -2463,6 +3248,24 @@ export async function adaptiveRough(
       // TRANSIENT allowance bounds how long ONE exceedance lasts). The cap (0.75)
       // and the allowance (2 mm) are untouched; only the quantity moved.
       if (!input.sideEntry && engagement.longestOverCapRunMm > SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM) {
+        // Re-seamed returns no longer shave the stock before the next cut.
+        // If that exposes an over-loaded cutting entry, refine only its depth
+        // level under the same physical replay and unchanged 75% / 2 mm gate.
+        // Never reintroduce the contacting return or relax the engagement cap.
+        const attempts=internalOpts?.engagementRefinement?.attempts ?? 0;
+        if (attempts<2) {
+          const stepovers=new Map(internalOpts?.engagementRefinement?.stepovers);
+          const depths=overCapRuns.filter(run=>run.len>SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM).map(run=>run.z);
+          if(!depths.length && engagement.peakAt)depths.push(engagement.peakAt.z);
+          for(const depth of depths) stepovers.set(depth,(stepovers.get(depth)??procParams.stepOver)/2);
+          if(depths.length) {
+            const retryOpts: InternalAdaptiveRoughOpts={
+              ...internalOpts,engagementRefinement:{attempts:attempts+1,stepovers},
+              progressRuntime,progressAttempt:progressAttempt+1,
+            };
+            return adaptiveRough(kernel,input,retryOpts);
+          }
+        }
         warnOverCapRuns();
         fail(message);
       }
@@ -2481,6 +3284,34 @@ export async function adaptiveRough(
     }
   }
 
+  // P1-8 / Owner 2026-11-19: read the published path under Proof's shared
+  // short step. Report overloads; planning and the existing gate stay as on main.
+  // This replay owns its stock and cannot change the emitted moves. Normal
+  // Generate skips it; evidence callers explicitly request this diagnostic.
+  if (opts?.diagnostics?.sharedStepLoad === true && publishMoves.length > 0) {
+    try {
+      const limitMm2 = engagementCap * slotCrossSectionMm2(cutter, maxStepdown);
+      let ordinal = 0, bulkSteps = 0;
+      const overloads: string[] = [];
+      const load = measurePathLoad(publishMoves, stockBounds, cellSize, cutter, {
+        startingStock: initialDisplayStock,
+        onStep: step => {
+          ordinal++;
+          if (!isBulkLoadStep(step, publishMoves)) return;
+          bulkSteps++;
+          if (step.areaMm2 > limitMm2) overloads.push(
+            `#${ordinal} moves ${step.start.move}-${step.end.move} +${(step.areaMm2 - limitMm2).toFixed(6)} mm2`);
+        },
+      });
+      console.warn(`[adaptive-load] ${overloads.length}/${bulkSteps} bulk steps above ${limitMm2.toFixed(6)} mm2; `
+        + `${LOAD_STEP_MM} mm steps, stock cell ${load.cellMm} mm; `
+        + (overloads.length ? overloads.join('; ') + '; ' : '') + 'path published');
+    } catch (error) {
+      // A measurement failure cannot add a Generate refusal (Owner 2026-11-19).
+      console.warn(`[adaptive-load] shared-step replay unavailable: ${error instanceof Error ? error.message : String(error)}; path published`);
+    }
+  }
+
   opts?.onDiagnostics?.({ adaptiveRough: roughDiagnostics });
 
   // Chunk C3: the fully-carved stock field is otherwise discarded on return.
@@ -2495,6 +3326,15 @@ export async function adaptiveRough(
     publishedStock = initialDisplayStock.clone();
     replayMovesIntoStock(publishedStock, cutter, stockReplayMoves ?? publishMoves, null);
   }
+  if (wallCleanupSafetyFallback) {
+    for (const plan of scheduledComponents) {
+      if (plan.cleanupRings.length > 0 || plan.peelRings.length > 0) {
+        droppedRegions.add(plan.component, plan.z, adaptiveDropReason('wall-safety'));
+      }
+    }
+  }
+  droppedRegions.report(publishedStock, opts?.onNotice ?? console.warn);
+  tailMark('finalize-stock:start');
   reportProgress(0.98, 'Finalizing carved stock', 0);
   opts?.onCarvedStock?.(publishedStock);
   if (opts?.onProgress) {
@@ -2519,6 +3359,7 @@ export async function adaptiveRough(
     });
   }
 
+  publishedStockObserver?.(initialDisplayStock.clone(), cutter, publishMoves);
   return {
     moves: publishMoves,
     meta: {

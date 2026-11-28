@@ -54,11 +54,19 @@ const { SolidsWorkbenchPage } = await import('../../components/model3d')
 const { createLocalGeomService } = await import('../../geom')
 const { useCamStore } = await import('../../store')
 
-const EVIDENCE = resolve(process.cwd(),'src/tests/evidence/WO-2804')
+const EVIDENCE = resolve(process.cwd(),'.test-scratch/src/tests/evidence/WO-2804')
 mkdirSync(EVIDENCE,{recursive:true})
 const cells: Record<string,unknown> = {}
-const statusOf = (id:string) => screen.queryByTestId(id)?.getAttribute('data-status')
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
+// STEP uses the New UI's anchored XYZ entry; STL still uses the axis dialog.
+// Resolve only within this file so shared runners keep their own UI contract.
+function moveControlId(id: string): string {
+  if (!id.startsWith('move-hole-') || !screen.queryByTestId('move-hole-anchor-entry')) return id
+  const suffix = id.slice('move-hole-'.length)
+  return suffix === 'entry' ? 'move-hole-anchor-entry'
+    : `move-hole-anchor-entry-${suffix === 'x' ? 'input' : suffix}`
+}
+const statusOf = (id:string) => screen.queryByTestId(moveControlId(id))?.getAttribute('data-status')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
 const part = (name: string) => resolve(PARTS, name)
 
 type V3 = { x: number; y: number; z: number }
@@ -86,7 +94,7 @@ function hooks(): SolidsWorkbenchHooks {
   return value
 }
 const canvas = () => screen.getByTestId('solids-workbench-canvas')
-const text = (testId: string) => screen.queryByTestId(testId)?.textContent ?? ''
+const text = (testId: string) => screen.queryByTestId(moveControlId(testId))?.textContent ?? ''
 
 function bytesOf(path: string): ArrayBuffer {
   const b = readFileSync(path)
@@ -272,7 +280,9 @@ function captureSection(cell:string,before:MeshBuffers,after:MeshBuffers,delta=1
 }
 function record(cell:string,detail:unknown){cells[cell]={verdict:'WORKS',detail};writeFileSync(resolve(EVIDENCE,'cells.json'),JSON.stringify(cells,null,2)+'\n')}
 async function typeMove(x:number,y=0,z=0){
-  for(const [axis,value] of [['x',x],['y',y],['z',z]] as const) fireEvent.change(screen.getByTestId(`move-hole-${axis}`),{target:{value:String(value)}})
+  const anchored = screen.queryByTestId('move-hole-anchor-entry-input')
+  if (anchored) fireEvent.change(anchored, { target: { value: [x,y,z].join(',') } })
+  else for(const [axis,value] of [['x',x],['y',y],['z',z]] as const) fireEvent.change(screen.getByTestId(`move-hole-${axis}`),{target:{value:String(value)}})
   await waitFor(()=>expect(['ready','refused']).toContain(statusOf('move-hole-status')),{timeout:30000})
 }
 async function pickStep(s:StepSession,id:string,x:number){
@@ -281,7 +291,7 @@ async function pickStep(s:StepSession,id:string,x:number){
   await waitFor(()=>expect(text('solids-workbench-resizehole-hint')).not.toMatch(/recognizing/i))
   const f=findFace(await facesOf(id),'hole wall',f=>f.type==='cylinder'&&Math.abs(f.centroid.x-x)<.1)
   aimAtFace(s.runtime,f);click()
-  await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+  await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
 }
 function aimStl(s:StlSession,x:number){
   s.runtime.rayOverride={origin:{x,y:20,z:7},direction:{x:0,y:1,z:0}}
@@ -545,12 +555,12 @@ describe('WO-2804 Move Hole',()=>{
     for(const [n,x] of [55,35,15].entries()) {
       fireEvent.click(screen.getByTestId('workbench-move-hole'))
       s.runtime.rayOverride={origin:{x:x+offset[0],y:20+offset[1],z:7+offset[2]},direction:{x:0,y:1,z:0}};click()
-      await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+      await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
       await typeMove(10)
       expect(statusOf('move-hole-status'),'valid offset hole move; numerical debris is not another original solid').toBe('ready')
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
+      fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
       await waitFor(()=>expect(journalOf(s.id)).toHaveLength(n+1))
-      await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+      await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
     }
     assertSections(shiftMesh(stlMesh(s),offset.map(v=>-v)),[25,45,65])
     const resumed=resolveEditedStlMesh(s.bytes,JSON.parse(JSON.stringify(journalOf(s.id))))
@@ -582,13 +592,13 @@ describe('WO-2804 Move Hole',()=>{
     try {
       fireEvent.click(screen.getByTestId('workbench-move-hole'))
       s.runtime.rayOverride={origin:{x:55+offset[0],y:20+offset[1],z:7+offset[2]},direction:{x:0,y:1,z:0}};click()
-      await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+      await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
       await typeMove(10)
       expect(statusOf('move-hole-status'),'sub-tolerance numerical shell must not invent wall/overlap refusal').toBe('ready')
       expect(injected).toBeGreaterThan(0)
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
+      fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
       await waitFor(()=>expect(journalOf(s.id)).toHaveLength(1))
-      await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+      await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
       assertSections(shiftMesh(stlMesh(s),offset.map(v=>-v)),[15,35,65])
       record('round5-injected-sliver',{offset,injected,kind:'post-Boolean fault injection',volumeThresholdMm3:1e-4,meaningfulShells:1})
     } finally {spy.mockRestore()}
@@ -645,8 +655,8 @@ describe('WO-2804 Move Hole',()=>{
         await pickStep(s,'IMP1',25);await typeMove(delta)
         expect(statusOf('move-hole-status'),`${profile.name}: whole stack can move`).toBe('ready')
         const before=hooks().dag.featureOrder()
-        fireEvent.click(screen.getByTestId('move-hole-apply'))
-        await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+        fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+        await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
         const id=hooks().dag.featureOrder().find(f=>!before.includes(f))!
         expect(Math.abs(await volumeOf(id)-s.volume)).toBeLessThan(s.volume*1e-6)
         const mesh=await stepMesh(id)
@@ -662,7 +672,7 @@ describe('WO-2804 Move Hole',()=>{
         captureSection(`${route}-stack-${profile.name.replaceAll(' ','-')}`,route==='STEP'?await stepMesh('IMP1'):resolveEditedStlMesh(fixture.stl,undefined).mesh,mesh,delta)
         await pickStep(s,id,target);await typeMove(1)
         expect(statusOf('move-hole-status'),`${profile.name}: fresh moved-hole pick`).toBe('ready')
-        fireEvent.click(screen.getByTestId('move-hole-cancel'))
+        fireEvent.click(screen.getByTestId(moveControlId('move-hole-cancel')))
         record(`HM-1-stack-${profile.name}`,{volumeBefore:s.volume,volumeAfter:await volumeOf(id),handVolume:fixture.volume,sections,profile:profile.bands,freshPick:true})
       } else {
         const s=await openStl(fixture.stl)
@@ -693,13 +703,13 @@ describe('WO-2804 Move Hole',()=>{
         stackSections(stlMesh(s),profile,25)
         const aim=(x:number)=>{s.runtime.rayOverride={origin:{x,y:20,z:(profile.bands[0][0]+profile.bands[0][1])/2},direction:{x:0,y:1,z:0}};click()}
         fireEvent.click(screen.getByTestId('workbench-move-hole'));aim(25)
-        await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+        await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
         await typeMove(delta)
         expect(statusOf('move-hole-status'),`${profile.name}: whole stack can move`).toBe('ready')
         const redraw=s.runtime.addedObjects.length
-        fireEvent.click(screen.getByTestId('move-hole-apply'))
+        fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
         await waitFor(()=>expect(journalOf(s.id)).toHaveLength(1))
-        await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+        await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
         await waitFor(()=>expect(s.runtime.addedObjects.length).toBeGreaterThan(redraw))
         const mesh=stlMesh(s)
         expect(Math.abs(measureMesh(mesh).volume-s.volume)).toBeLessThan(s.volume*1e-6)
@@ -711,9 +721,9 @@ describe('WO-2804 Move Hole',()=>{
         expect(resumed.stopped).toBeUndefined()
         stackSections(resumed.mesh,profile,target)
         fireEvent.click(screen.getByTestId('workbench-move-hole'));aim(target)
-        await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+        await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
         await typeMove(1);expect(statusOf('move-hole-status')).toBe('ready')
-        fireEvent.click(screen.getByTestId('move-hole-cancel'))
+        fireEvent.click(screen.getByTestId(moveControlId('move-hole-cancel')))
         expect(journalOf(s.id)).toHaveLength(1)
         record(`SHM-1-stack-${profile.name}`,{volumeBefore:s.volume,volumeAfter:measureMesh(mesh).volume,sections,profile:profile.bands,identity,freshPick:true,serializedReplay:true})
       }
@@ -763,7 +773,9 @@ describe('WO-2804 Move Hole',()=>{
     const hole = recognized.find(f=>f.featureClass==='counterboreStack')!
     const missing=await hooks().client.editFeature({featureId:'MOVE-MISSING',body:hooks().getBodyHandle('IMP1')!,featureKey:'missing-hole',kind:'holeMove',delta:0,translation:[10,0,0]})
     expect(missing.ok).toBe(false)
-    expect(missing.diagnostics.map(d=>String(d.params?.reason)).join(' ')).toMatch(/Move Hole: feature missing-hole not found/)
+    expect(missing.body).toBeUndefined()
+    expect(missing.diagnostics[0].params?.reason).toBe('The selection is no longer on this body. Pick the face or feature again.')
+    expect(missing.diagnostics.map(d=>String(d.params?.detail)).join(' ')).toMatch(/Move Hole: feature missing-hole not found/)
 
     expect(hole).toBeDefined()
     expect(hole.params.openings).toBe(2)
@@ -774,35 +786,36 @@ describe('WO-2804 Move Hole',()=>{
         featureKey:hole.featureKey,kind:'holeMove',delta:0,translation:translation as [number,number,number]})
       expect(refused.ok).toBe(false)
       expect(refused.body).toBeUndefined()
-      expect(refused.diagnostics[0].params?.reason).toMatch(/finite|nonzero|same face/)
+      expect(refused.diagnostics[0].params?.detail).toMatch(/finite|nonzero|same face/)
+      expect(refused.diagnostics[0].params?.reason).toMatch(/^Move Hole|^Move the hole/)
     }
     expect(hooks().dag.featureOrder()).toEqual(originalOrder)
     await pickStep(s,'IMP1',25);await typeMove(10)
     expect(statusOf('move-hole-status'),'recognized two-cone exact void can move without reconstructing cones').toBe('ready')
     // Cancel a valid preview, then use a fresh pick; no row may be published.
-    fireEvent.click(screen.getByTestId('move-hole-cancel'))
+    fireEvent.click(screen.getByTestId(moveControlId('move-hole-cancel')))
     expect(hooks().dag.featureOrder()).toEqual(originalOrder)
     await pickStep(s,'IMP1',25);await typeMove(10)
     expect(statusOf('move-hole-status')).toBe('ready')
     const before = hooks().dag.featureOrder()
-    fireEvent.click(screen.getByTestId('move-hole-apply'))
-    await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+    fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+    await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
     const id = hooks().dag.featureOrder().find(f=>!before.includes(f))!
     const sections = await verify(id,35)
     fireEvent.contextMenu(screen.getByTestId(`feature-row-${id}`))
     fireEvent.click(screen.getByTestId('tree-context-menu-edit'))
-    await waitFor(()=>expect(screen.getByTestId('move-hole-x')).toBeTruthy())
+    await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-x'))).toBeTruthy())
     await typeMove(9);expect(statusOf('move-hole-status')).toBe('ready')
-    fireEvent.click(screen.getByTestId('move-hole-apply'))
-    await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+    fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+    await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
     await verify(id,34)
     fireEvent.click(screen.getByTestId('workbench-undo'));await waitFor(async()=>{await verify(id,35)})
     fireEvent.click(screen.getByTestId('workbench-redo'));await waitFor(async()=>{await verify(id,34)})
     await pickStep(s,id,34);await typeMove(1)
     expect(statusOf('move-hole-status')).toBe('ready')
     const previous = hooks().dag.featureOrder()
-    fireEvent.click(screen.getByTestId('move-hole-apply'))
-    await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+    fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+    await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
     const repeated = hooks().dag.featureOrder().find(f=>!previous.includes(f))!
     await verify(repeated,35)
     record('HM-1-two-cones',{handVolume,volumeBefore:s.volume,volumeAfter:await volumeOf(repeated),
@@ -816,8 +829,8 @@ describe('WO-2804 Move Hole',()=>{
       const before=hooks().dag.featureOrder()
       await pickStep(s,id,x);await typeMove(delta)
       expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('ready')
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
-      await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+      fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+      await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
       id=hooks().dag.featureOrder().find(f=>!before.includes(f))!
       expect(hooks().scheduler.statusOf(id)).toBe('ok')
       expect(Math.abs(await volumeOf(id)-beforeVolume)).toBeLessThan(beforeVolume*.001)
@@ -849,12 +862,12 @@ describe('WO-2804 Move Hole',()=>{
     const move=async(x:number,delta:number)=>{
       const count=journalOf(s.id)?.length??0
       fireEvent.click(screen.getByTestId('workbench-move-hole'));aimStl(s,x)
-      await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+      await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
       await typeMove(delta);expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('ready')
       const objectsBefore=s.runtime.addedObjects.length
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
+      fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
       await waitFor(()=>expect(journalOf(s.id)).toHaveLength(count+1))
-      await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+      await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
       // A committed journal redraws asynchronously; wait for its presentation
       // before clicking the next tool, just as openStl waits for its body row.
       await waitFor(()=>expect(screen.getByTestId(`body-row-stl-body:${s.id}`)).toBeTruthy())
@@ -893,8 +906,8 @@ describe('WO-2804 Move Hole',()=>{
       const before=hooks().dag.featureOrder()
       await pickStep(s,id,x);await typeMove(10)
       expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('ready')
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
-      await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+      fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+      await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
       id=hooks().dag.featureOrder().find(f=>!before.includes(f))!
       expect(id).toBeDefined();expect(hooks().scheduler.statusOf(id)).toBe('ok')
       expect(Math.abs(await volumeOf(id)-s.volume)).toBeLessThan(s.volume*.001)
@@ -903,10 +916,10 @@ describe('WO-2804 Move Hole',()=>{
     // Tree Edit resolves against the pre-feature owner even though the hole moved.
     fireEvent.contextMenu(screen.getByTestId(`feature-row-${id}`))
     fireEvent.click(screen.getByTestId('tree-context-menu-edit'))
-    await waitFor(()=>expect(screen.getByTestId('move-hole-x')).toBeTruthy())
-    expect((screen.getByTestId('move-hole-x') as HTMLInputElement).value).toBe('10')
-    await typeMove(9);fireEvent.click(screen.getByTestId('move-hole-apply'))
-    await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+    await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-x'))).toBeTruthy())
+    expect((screen.getByTestId(moveControlId('move-hole-x')) as HTMLInputElement).value.split(',')[0]).toBe('10')
+    await typeMove(9);fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+    await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
     expect(hooks().dag.featureOrder().filter(f=>f===id)).toHaveLength(1)
     assertSections(await stepMesh(id),[24,45,65])
     fireEvent.click(screen.getByTestId('workbench-undo'))
@@ -920,7 +933,7 @@ describe('WO-2804 Move Hole',()=>{
     for(const d of [[14,0,0],[-20,0,0],[0,0,1]]){
       await typeMove(...d as [number,number,number])
       expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('refused')
-      expect(text('move-hole-status')).toMatch(/wall|overlap|same face/)
+      expect(text('move-hole-status')).toMatch(d[2] === 0 ? /wall|overlap/ : /Move the hole along its supporting face\. Enter a nonzero distance along that face\./)
       expect(hooks().dag.featureOrder()).toEqual(before)
     }
   },120000)
@@ -929,20 +942,20 @@ describe('WO-2804 Move Hole',()=>{
     for(const x of [55,35,15]){
       const count=journalOf(s.id)?.length??0
       fireEvent.click(screen.getByTestId('workbench-move-hole'));aimStl(s,x)
-      await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+      await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
       await typeMove(10);expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('ready')
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
+      fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
       await waitFor(()=>expect(journalOf(s.id)).toHaveLength(count+1))
-      await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+      await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
       expect(Math.abs(measureMesh(stlMesh(s)).volume-s.volume)).toBeLessThan(s.volume*.001)
     }
     const result=stlMesh(s),sections=assertSections(result,[25,45,65]);captureSection('SHM-1',before,result)
     const recordId=journalOf(s.id)!.at(-1)!.id
     fireEvent.click(screen.getByTestId(`stl-edit-reopen-${recordId}`))
-    await waitFor(()=>expect(screen.getByTestId('move-hole-x')).toBeTruthy())
-    expect((screen.getByTestId('move-hole-x') as HTMLInputElement).value).toBe('10')
-    await typeMove(9);expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('ready');fireEvent.click(screen.getByTestId('move-hole-apply'))
-    await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+    await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-x'))).toBeTruthy())
+    expect((screen.getByTestId(moveControlId('move-hole-x')) as HTMLInputElement).value.split(',')[0]).toBe('10')
+    await typeMove(9);expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('ready');fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
+    await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
     expect(journalOf(s.id)).toHaveLength(3);assertSections(stlMesh(s),[24,45,65])
     fireEvent.click(screen.getByTestId('workbench-undo'));await waitFor(()=>{assertSections(stlMesh(s),[25,45,65])})
     for(let n=0;n<3;n++){fireEvent.click(screen.getByTestId('workbench-undo'));await waitFor(()=>expect(journalOf(s.id)?.length??0).toBe(2-n))}
@@ -972,15 +985,15 @@ describe('WO-2804 Move Hole',()=>{
     }
     const pick=async(x:number)=>{
       fireEvent.click(screen.getByTestId('workbench-move-hole'));aimStl(s,x)
-      await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+      await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
     }
     const apply=async(delta:number,count:number)=>{
       await typeMove(delta)
       expect(statusOf('move-hole-status'),'valid same-face move on an existing two-solid STL').toBe('ready')
       const objects=s.runtime.addedObjects.length
-      fireEvent.click(screen.getByTestId('move-hole-apply'))
+      fireEvent.click(screen.getByTestId(moveControlId('move-hole-apply')))
       await waitFor(()=>expect(journalOf(s.id)).toHaveLength(count))
-      await waitFor(()=>expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+      await waitFor(()=>expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull())
       await waitFor(()=>expect(s.runtime.addedObjects.length).toBeGreaterThan(objects))
     }
     verify(55)
@@ -989,16 +1002,16 @@ describe('WO-2804 Move Hole',()=>{
       await typeMove(...d as [number,number,number])
       expect(statusOf('move-hole-status')).toBe('refused')
       expect(text('move-hole-status')).toMatch(/wall|overlap|same face/)
-      expect(screen.getByTestId('move-hole-apply').hasAttribute('disabled')).toBe(true)
+      expect(screen.getByTestId(moveControlId('move-hole-apply')).hasAttribute('disabled')).toBe(true)
       expect(journalOf(s.id)?.length??0).toBe(0);verify(55)
     }
     // Interrupt a launched preview before its asynchronous completion. The
     // generation guard must prevent a late ready result reopening the tool.
-    fireEvent.change(screen.getByTestId('move-hole-x'),{target:{value:'10'}})
+    fireEvent.change(screen.getByTestId(moveControlId('move-hole-x')),{target:{value:'10'}})
     fireEvent.change(screen.getByTestId('move-hole-z'),{target:{value:'0'}})
-    fireEvent.click(screen.getByTestId('move-hole-cancel'))
+    fireEvent.click(screen.getByTestId(moveControlId('move-hole-cancel')))
     await act(async()=>{await Promise.resolve()})
-    expect(screen.queryByTestId('move-hole-entry')).toBeNull()
+    expect(screen.queryByTestId(moveControlId('move-hole-entry'))).toBeNull()
     expect(journalOf(s.id)?.length??0).toBe(0);verify(55)
     await pick(55);await apply(10,1);verify(65)
     // Replay-stop control: a real wall breakout must preserve the valid prefix,
@@ -1015,8 +1028,8 @@ describe('WO-2804 Move Hole',()=>{
     expect(measureMesh(stopped.mesh).volume).toBe(measureMesh(live).volume)
     const recordId=journalOf(s.id)![0].id
     fireEvent.click(screen.getByTestId(`stl-edit-reopen-${recordId}`))
-    await waitFor(()=>expect(screen.getByTestId('move-hole-x')).toBeTruthy())
-    expect((screen.getByTestId('move-hole-x') as HTMLInputElement).value).toBe('10')
+    await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-x'))).toBeTruthy())
+    expect((screen.getByTestId(moveControlId('move-hole-x')) as HTMLInputElement).value.split(',')[0]).toBe('10')
     await apply(9,1);verify(64)
     fireEvent.click(screen.getByTestId('workbench-undo'));await waitFor(()=>verify(65))
     fireEvent.click(screen.getByTestId('workbench-undo'))
@@ -1039,7 +1052,7 @@ describe('WO-2804 Move Hole',()=>{
   },180000)
   it('STL refuses wall breakout, overlap and an axial delta without recording',async()=>{
     const s=await openStl();fireEvent.click(screen.getByTestId('workbench-move-hole'));aimStl(s,55)
-    await waitFor(()=>expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
+    await waitFor(()=>expect(screen.getByTestId(moveControlId('move-hole-entry'))).toBeTruthy())
     for(const d of [[14,0,0],[-20,0,0],[0,0,1]]){
       await typeMove(...d as [number,number,number]);expect(statusOf('move-hole-status'),text('move-hole-status')).toBe('refused')
       expect(text('move-hole-status')).toMatch(/wall|overlap|same face/);expect(journalOf(s.id)?.length??0).toBe(0)

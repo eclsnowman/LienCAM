@@ -41,7 +41,7 @@ import { planLevels, findCriticalDepths } from '../../cam3d/rough';
 import type { CutterSpec } from '../../cam3d/kernel/types';
 
 const LABEL = process.env.WO134_CAPTURE ?? '';
-const EVIDENCE = resolve(process.cwd(), 'src/tests/evidence/WO-134');
+const EVIDENCE = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-134');
 const SOURCES = ['src/cam3d/rough/criticalDepths.ts', 'src/cam3d/rough/levels.ts'];
 
 // --- the audit's fixture, verbatim -------------------------------------------

@@ -47,6 +47,12 @@ function consoleText(): string {
   return useMachineControl.getState().consoleLines.map((entry) => entry.text).join('\n')
 }
 
+/** The owner 11-20: the console load line is short ("Loaded <name>: <n> moves, T1, T2, G54."). */
+function loadedLines(): string {
+  return useMachineControl.getState().consoleLines.map((entry) => entry.text)
+    .filter((text) => /^Loaded .*: \d+ moves/.test(text)).join('\n')
+}
+
 const PAD_MACRO: MachineMacro = {
   id: PAD.id,
   name: PAD.label,
@@ -265,7 +271,9 @@ describe('WO-1652 tightening: a no-meaning macro counted as a tool change', () =
   it('the macro errors before reaching toolChange(): the guided change for T2 opens, CYCLE START never cuts T2 unmeasured', async () => {
     const macro: MachineMacro = { id: 'm1600-err', name: 'Shoe then change', mCode: 1600, body: 'goTo({ x: "a" })\ntoolChange()' }
     await setUp(macro, true, program(1600))
-    expect(consoleText()).toContain('It runs 2 tools')
+    // The owner 11-20: the console load line is short; the tool count is in the full load text.
+    expect(loadedLines()).toMatch(/^Loaded .*: \d+ moves, T1, T2, /)
+    expect(useMachineControl.getState().programReadiness.reason).toContain('It runs 2 tools')
     await advance(8000)
     expect(consoleText()).toContain('(M1600) has ended without reaching its tool change - the tool change to T2 follows.')
     expect(consoleText()).not.toContain('has finished - press CYCLE START')
@@ -296,3 +304,8 @@ describe('WO-1652 tightening: a no-meaning macro counted as a tool change', () =
     expect(useMachineControl.getState().toolChange ?? null, consoleText()).toBeNull()
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

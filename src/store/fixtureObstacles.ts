@@ -28,13 +28,13 @@ import { operatorText } from '../i18n/locales/en/console-and-operator-messages'
 // marked row keeps the arithmetic below unchanged: a project with no instance
 // gets byte-identical meshes (src/tests/workholding/existingWorkholdingUnchanged.wo2177.test.ts).
 
-import type { ImportedGeometry, ModelItemPlacementRecord, Setup, Vec3, WorkholdingModel, WorkholdingSetupScope } from '../types'
+import type { ImportedGeometry, ModelItemPlacementRecord, Project, Setup, Vec3, WorkholdingModel, WorkholdingSetupScope } from '../types'
 import type { ClearanceMesh } from '../lib/cam/holderClearance'
 import { isModelOriginGeometry } from '../lib/cam/modelOrigin'
 import { resolveModelReferenceFrame } from '../lib/cam/modelReferenceFrame'
 import { worldBakedMesh } from '../lib/cam/booleanMeshModel'
 import { rotationMatrixXYZ } from '../lib/geometry/rotationMatrixXYZ'
-import { cachedWorkholdingShapeReader, type WorkholdingShapeReader } from '../lib/workholding/shapes'
+import { boxMesh, cachedWorkholdingShapeReader, type WorkholdingShapeReader } from '../lib/workholding/shapes'
 import {
   boundingBoxNotice, resolveInstancePlacements, resolvePlacedBody, setupScopeIncludes, workholdingComponentGeometryIds,
   type WorkholdingOmission,
@@ -57,6 +57,10 @@ export interface WorkholdingObstacles {
 export interface WorkholdingAssemblyScope {
   readonly workholding: WorkholdingModel | undefined
   readonly setupId: string | null
+  /** UI M3 (lane A2): with these, table gear follows its bed and each setup's vise opening
+   *  (lib/workholding/scope.ts). Absent = today's answer. */
+  readonly setups?: readonly Setup[]
+  readonly beds?: Project['beds']
   readonly includeAvailability?: boolean
 }
 
@@ -79,7 +83,11 @@ export async function resolveWorkholdingObstacles(
   const cut = new Set(cutGeometryIds)
   const componentRows = workholdingComponentGeometryIds(assemblies?.workholding)
   const instances = assemblies
-    ? resolveInstancePlacements({ geometry: [...geometry], workholding: assemblies.workholding }, assemblies.setupId,
+    ? resolveInstancePlacements({
+        geometry: [...geometry], workholding: assemblies.workholding,
+        ...(assemblies.setups ? { setups: [...assemblies.setups] } : {}),
+        ...(assemblies.beds ? { beds: assemblies.beds } : {}),
+      }, assemblies.setupId,
         { cutGeometryIds: cut, includeAvailability: assemblies.includeAvailability })
     : { placements: [], notices: [] }
   const bodies = geometry.filter((g) => isWorkholdingGeometry(g) && !cut.has(g.id) && !componentRows.has(g.id))
@@ -92,6 +100,7 @@ export async function resolveWorkholdingObstacles(
   const meshes: ClearanceMesh[] = []
   const notices: string[] = [...instances.notices]
   const rows = new Map(geometry.map((g) => [g.id, g]))
+  const keepOutBoxes = new Map<string, { min: Vec3; max: Vec3 }>()
   for (const placement of instances.placements) {
     if (cut.has(placement.geometryId)) continue // a vise body this operation machines (soft jaw), WO-1572
     const body = await resolvePlacedBody(placement, rows.get(placement.geometryId)!, reader)
@@ -103,6 +112,18 @@ export async function resolveWorkholdingObstacles(
     }
     meshes.push(body.mesh)
     if (body.shape === 'bounding-box') notices.push(boundingBoxNotice(placement.name))
+    grow(keepOutBoxes, placement.instanceId, body.mesh.positions)
+  }
+  // UI M3 (lane A2): gear with an extra keep-out also keeps the tool off its box grown by that much.
+  for (const instance of assemblies?.workholding?.instances ?? []) {
+    const pad = instance.keepOutMm
+    const box = keepOutBoxes.get(instance.id)
+    if (!box || !Number.isFinite(pad) || !(pad! > 0)) continue
+    const grown = boxMesh(
+      { x: box.min.x - pad!, y: box.min.y - pad!, z: box.min.z - pad! },
+      { x: box.max.x + pad!, y: box.max.y + pad!, z: box.max.z + pad! },
+    )
+    meshes.push({ positions: Float32Array.from(grown.positions), indices: Uint32Array.from(grown.indices) })
   }
   for (const body of bodies) {
     const exact = await exactWorldMesh(body, placements ?? [], reader)
@@ -120,6 +141,17 @@ export async function resolveWorkholdingObstacles(
     notices.push(boundingBoxNotice(body.name || body.id))
   }
   return { meshes, notices, ...availability() }
+}
+
+/** Widen `boxes[id]` to hold every point of `positions`. */
+function grow(boxes: Map<string, { min: Vec3; max: Vec3 }>, id: string, positions: ArrayLike<number>): void {
+  let box = boxes.get(id)
+  for (let i = 0; i + 2 < positions.length; i += 3) {
+    const x = positions[i], y = positions[i + 1], z = positions[i + 2]
+    if (!box) { box = { min: { x, y, z }, max: { x, y, z } }; boxes.set(id, box); continue }
+    box.min.x = Math.min(box.min.x, x); box.min.y = Math.min(box.min.y, y); box.min.z = Math.min(box.min.z, z)
+    box.max.x = Math.max(box.max.x, x); box.max.y = Math.max(box.max.y, y); box.max.z = Math.max(box.max.z, z)
+  }
 }
 
 /**

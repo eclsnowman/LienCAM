@@ -109,7 +109,7 @@ function operation(geometry: ImportedGeometry): Operation {
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0,
       leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId: geometry.id, loopIds: ['edge-1'], loopSides: { 'edge-1': 'outer' },

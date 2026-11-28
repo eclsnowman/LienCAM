@@ -53,7 +53,7 @@ export function buildPreR1ChamferRig(setback = 3): { entities: SketchEntity[]; c
 export function preR1ChamferSketch(setback = 3) {
   const rig = buildPreR1ChamferRig(setback)
   return {
-    id: 'pre-r1-chamfer-sketch', layerId: 'layer-1',
+    id: 'pre-r1-chamfer-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
     entities: rig.entities,
     constraints: rig.constraints,
     dimensions: [],
@@ -69,7 +69,7 @@ export function preR1ChamferSketch(setback = 3) {
  *  so backfill must NOT mark it. */
 export function incompleteRigSketch() {
   return {
-    id: 'incomplete-rig-sketch', layerId: 'layer-1',
+    id: 'incomplete-rig-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
     entities: [
       { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       { id: 'chamfer', kind: 'line', construction: false, start: { x: 7, y: 0 }, end: { x: 8, y: 5 } },
@@ -97,7 +97,7 @@ export function incompleteRigSketch() {
  *  'no-theoretical-corner' exactly like a rig with no phantom at all. */
 export function singlePinRigSketch() {
   return {
-    id: 'single-pin-rig-sketch', layerId: 'layer-1',
+    id: 'single-pin-rig-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
     entities: [
       { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       { id: 'B', kind: 'line', construction: false, start: { x: 10, y: 0 }, end: { x: 10, y: 10 } },

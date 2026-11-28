@@ -28,23 +28,15 @@ describe('machineSession accessory state integration', () => {
     await vi.advanceTimersByTimeAsync(10)
   }
 
-  // WO-1201: this used to send `M4 S1200` and expect `ccw`, on a simulator that
-  // ignored the machine definition. The seeded machine is `spindleDirection:
-  // 'cw'` (liencncSeed.ts) and the simulator now refuses a direction its machine
-  // cannot do, so `M4` here would be asserting that the simulator accepts a
-  // command the real machine rejects - the opposite of what a simulator is for.
-  // What this case exists to prove is the A-field -> store hand-off, which M3
-  // proves exactly as well. The `ccw` field mapping itself stays pinned one
-  // layer down, on the wire, in grblLines.test.ts.
-  it('forwards simulator A: spindle and coolant fields into reported store state', async () => {
-    await command('M3 S1200')
+  it.each(['cw', 'ccw'] as const)('forwards simulator %s spindle and coolant fields into reported store state', async direction => {
+    await command(`${direction === 'cw' ? 'M3' : 'M4'} S1200`)
     await command('M8')
 
     getMachineController().queryStatus()
     await vi.advanceTimersByTimeAsync(10)
 
     expect(useMachineControl.getState().reportedAccessories).toEqual({
-      spindle: 'cw',
+      spindle: direction,
       flood: true,
       mist: false,
     })

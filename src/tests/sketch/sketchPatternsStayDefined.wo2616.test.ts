@@ -11,11 +11,12 @@ import { trimSwipe } from '../../lib/sketch/tools/trimTool'
 import { constraintRefIds, dimensionRefIds } from '../../lib/sketch/refIds'
 import { buildSketchContextMenu } from '../../lib/sketch/contextMenu'
 import type { Sketch, SketchCircleEntity } from '../../lib/sketch/types'
+import { stampEntityLayers } from '../../lib/sketch/layers'
 
 let next = 0
 const id = () => `wo2616-${next++}`
 function seed(fixed = true): Sketch {
-  return { id: id(), layerId: 'layer', entities: [{ id: 'seed', kind: 'circle', construction: false,
+  return { id: id(), layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [{ id: 'seed', kind: 'circle', construction: false,
     center: { x: 10, y: 3 }, radius: 2 }],
   constraints: fixed ? [{ id: 'fix', kind: 'fix', entityId: 'seed' }] : [], dimensions: [], solveStatus: null }
 }
@@ -514,7 +515,8 @@ describe('WO-2616 review F1 production trimSwipe', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
     try {
       const { useCamStore, camSketchDocumentPort: port } = await import('../../store')
-      const original = await solved(swipePatterns())
+      // WO-3357: the store keeps every entity on a layer; place the fixture in its stored shape.
+      const original = stampEntityLayers(await solved(swipePatterns()))
       useCamStore.setState({ activeSketch: original, sketchHistory: [], projectHistory: [], sketchSelectedIds: [], canUndo: false })
       const trim = trimSwipe(original, sourceSwipe, id)
       expect(trim.transform).not.toBeNull()

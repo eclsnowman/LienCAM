@@ -133,7 +133,7 @@ const PASSES: PassParams = {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as unknown as LinkingParams
 
 const POCKET_PARAMS: PocketParams = {
@@ -308,7 +308,7 @@ describe('WO-276 a real pocket deeper than the stickout', () => {
       '',
     ].join('\n')
 
-    const dir = evidenceOutDir(join(process.cwd(), 'src', 'tests', 'evidence', 'WO-276'))
+    const dir = evidenceOutDir(join(process.cwd(), '.test-scratch', 'src', 'tests', 'evidence', 'WO-276'))
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'holder-crash-message.txt'), capture, 'utf8')
     expect(capture).toContain('Pocket: the holder would hit the stock.')

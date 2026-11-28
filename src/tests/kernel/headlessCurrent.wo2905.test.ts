@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Real current-engine integration, through the same store entry point as Generate.
 // Only worker transport, browser persistence and cached mesh acquisition are replaced;
 // no builder result, geometry planner, height resolver or refusal is mocked.
@@ -10,23 +11,31 @@ import { BvhKernel } from '../../cam3d/kernel/bvhKernel'
 import { Cam3dClient, type WorkerLike } from '../../cam3d/worker/client'
 import { Cam3dDispatcher } from '../../cam3d/worker/dispatcher'
 import type { Cam3dRequest, Cam3dResponse } from '../../cam3d/worker/protocol'
-import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
+import type { ChamferWorkerPayload, WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
 import type { KernelPlan, PlanningInput } from '../../kernel/planning'
 import type { Operation, OperationType, Project } from '../../types'
 import { stampSmartHeightAuthority } from '../helpers/smartHeightAuthorityFixture'
 import { defaultPatternParams } from '../../kernel/parameterDefaults'
 import { buildPatternSmartHeightIntent } from '../../lib/cam/smartHeights'
 import { defaultHeightIntent } from '../../lib/cam/heightIntent'
+import { prepareProfileClearSpace } from '../../lib/cam/holderClearanceGate'
+import { checkClearSpaceCandidateSweep, checkProfileWorkholdingSweep } from '../../lib/cam/holderClearance'
 import { typedMock } from '../support/typedMock'
 import { chainScene } from '../benchmark/chainRunner'
 import { alpha3Chains, CHAINS, rowKey, toolById, type BenchmarkChain } from '../benchmark/registry'
 
-const evidence = 'src/tests/evidence/WO-2905'
-const oldLive = JSON.parse(readFileSync('src/tests/evidence/WO-2904/baseline-current.json', 'utf8')) as {
+const evidence = 'src/tests/fixtures/WO-2905'
+const oldLive = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2904/baseline-current.json'), 'utf8')) as {
   rows: { key: string; opType: OperationType; status?: string; planMs: { value: number } }[]
 }
 const chains = alpha3Chains()
 function fixture(type: OperationType): { chain: BenchmarkChain; step: BenchmarkChain['steps'][number] } {
+  // Keep the example whose differently named solid once became a fixture in
+  // this regression, even if a later benchmark records a faster Chamfer task.
+  if (type === 'chamfer') {
+    const chain = chains.find(chain => chain.id === 'ex04-tool-storage-bar-declared')!
+    return { chain, step: chain.steps.find(step => step.id === 'setup2-step1-chamfer')! }
+  }
   if (type === 'pattern') {
     // WO-3001: no benchmark chain cuts a pattern yet. Run the default pattern
     // (the rose spiral at the WCS origin) in a real engrave task's project.
@@ -132,6 +141,7 @@ it.each(operationTypes)('WO-2905 creates, validates and plans %s through real Ge
   const { chain, step } = fixture(type)
   const input = await inputFor(chain, step)
   // In-process transport uses the real toolpathWorker message entry point.
+  const chamferRequests: ChamferWorkerPayload[] = []
   let deliver: ((message: WorkerResponseMsg) => void) | undefined
   const workerSelf: { postMessage: (message: WorkerResponseMsg) => void;
     onmessage: ((event: { data: WorkerRequestMsg }) => Promise<void>) | null } = {
@@ -139,9 +149,15 @@ it.each(operationTypes)('WO-2905 creates, validates and plans %s through real Ge
   }
   vi.stubGlobal('self', workerSelf)
   vi.stubGlobal('Worker', class {
+    constructor(url: string | URL) {
+      // Only the CAM transport is replaced. Other module workers are
+      // unavailable here and must use their production in-process fallback.
+      if (!String(url).includes('/toolpathWorker.')) throw new Error('Module worker unavailable in this test transport')
+    }
     onmessage: ((event: { data: WorkerResponseMsg }) => void) | null = null
     onerror: ((error: unknown) => void) | null = null
     postMessage(request: WorkerRequestMsg) {
+      if (request.type === 'COMPUTE_CHAMFER') chamferRequests.push(structuredClone(request.payload))
       deliver = message => this.onmessage?.({ data: structuredClone(message) })
       void workerSelf.onmessage!({ data: structuredClone(request) }).catch(error => this.onerror?.(error))
     }
@@ -172,6 +188,34 @@ it.each(operationTypes)('WO-2905 creates, validates and plans %s through real Ge
   const result = await api.plan(input)
   expect(result.moves.length).toBeGreaterThan(0)
   expect(result.moves.every(move => Number.isFinite(move.x) && Number.isFinite(move.y) && Number.isFinite(move.z))).toBe(true)
+  if (type === 'chamfer') {
+    const request = chamferRequests.at(-1)!
+    expect(request.params.entryPolicy).toBe('clear_space')
+    const prepared = prepareProfileClearSpace(request)
+    expect(prepared.input, prepared.reason).toBeDefined()
+    const input = prepared.input!
+    expect(input.workholding!.length).toBeGreaterThan(0)
+    let airMoves = 0
+    for (let i = 0; i < result.moves.length; i++) {
+      const to = result.moves[i], from = result.moves[Math.max(0, i - 1)]
+      // The companion is material, but the stop/clamps remain physical solids
+      // throughout cuts, ramps, leads and travel, including the first position.
+      expect(checkProfileWorkholdingSweep({ ...input, from, to }).status, `fixture move ${i}`).toBe('clear')
+      // Challenge approaches/descent against the original stock. Upward
+      // withdrawal starts inside this operation's already-cut sweep.
+      if ((to.type === 'rapid' || to.role === 'plunge') && to.z <= from.z) {
+        airMoves++
+        expect(checkClearSpaceCandidateSweep({ ...input, from, to }).status, `air move ${i}`).toBe('clear')
+      }
+    }
+    expect(airMoves).toBeGreaterThan(0)
+    if (process.env.CHAMFER_RED_EVIDENCE_DIR) writeFileSync(
+      `${process.env.CHAMFER_RED_EVIDENCE_DIR}/headless-chamfer.json`,
+      JSON.stringify({ source, chain: chain.id, step: step.id, request, result,
+        checkedFixtureMoves: result.moves.length, checkedAirMoves: airMoves },
+        (_key, value) => ArrayBuffer.isView(value) ? Array.from(value as unknown as ArrayLike<number>) : value),
+    )
+  }
   expect(typeof document).toBe('undefined')
   expect(typeof window).toBe('undefined')
 }, 180_000)

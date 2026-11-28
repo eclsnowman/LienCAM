@@ -11,20 +11,22 @@ function tabbables(root: HTMLElement): HTMLElement[] {
 
 /** Joins the dialog stack while open (keyed on open and id only, so a new inline onClose never
  *  re-pushes the dialog above a newer one) and manages focus: in on open, back to the opener on
- *  close or unmount. Returns the Tab-trap key handler for the frame. */
-export function useModal(open: boolean, id: string, onEscape: () => void, frame: RefObject<HTMLElement | null>) {
+ *  close or unmount (`returnTo` when given, else what had focus when it opened). Returns the
+ *  Tab-trap key handler for the frame. */
+export function useModal(open: boolean, id: string, onEscape: () => void, frame: RefObject<HTMLElement | null>, returnTo?: HTMLElement | null) {
   const escape = useRef(onEscape)
   useEffect(() => { escape.current = onEscape })
   useEffect(() => (open ? dialogStack.push(id, () => escape.current()) : undefined), [open, id])
   useEffect(() => {
     const root = frame.current
     if (!open || !root) return undefined
-    const opener = document.activeElement as HTMLElement | null
+    const opener = returnTo ?? document.activeElement as HTMLElement | null
     const inside = tabbables(root)
     const first = root.querySelector<HTMLElement>('[data-autofocus]')
       ?? inside.find(el => !el.hasAttribute('data-kit-close')) ?? inside[0] ?? root
     first.focus()
     return () => { if (opener && opener.isConnected) opener.focus() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once, when it opens
   }, [open, frame])
   return (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Tab' || !frame.current) return

@@ -58,7 +58,7 @@ Do not invent a message vocabulary. **Every message is a mechanical mapping of
 **Pushes** - bridge to browser, unsolicited:
 
 ```json
-{ "t": "status", "v": { ...MachineStatus..., "positionKnowledge": "unknown",
+{ "t": "status", "readAtMs": 123456.75, "readSeq": 4711, "v": { ...MachineStatus..., "positionKnowledge": "unknown",
                             "homingCycle": { "X": null, "Y": null, "Z": null } } }
 { "t": "console", "v": { "dir": "rx", "text": "...", "severity": "info" } }
 { "t": "phase",  "v": { "phase": "connected", "version": "AXBB fw 1000 / dll 2204" } }
@@ -76,6 +76,18 @@ Do not invent a message vocabulary. **Every message is a mechanical mapping of
 - `status` carries `MachineStatus` exactly as declared, including its `null`s.
   **Absent data is `null`, never a substituted number** - the UI says "unknown"
   honestly.
+  Optional `readAtMs` is the monotonic bridge clock in milliseconds when the
+  board read completed on the board owner, before queue handoff. It is not a
+  wall clock and cannot be subtracted from a browser clock without calibration.
+  Optional `readSeq` is a counter of every status read, taken on the board
+  owner beside `readAtMs`, so it rises in read order. Gaps are reads not sent
+  (unchanged and inside the resend interval) plus frames a newer read replaced.
+  The DRO release gate (`src/lib/machine/droTiming.ts`,
+  `tools/dro-timing-report.mjs`) uses both fields; nothing else depends on them.
+  Status is newest-wins: one replaceable bridge outbox slot precedes the
+  existing non-status FIFO. The socket worker likewise keeps one latest status
+  and notifies the renderer, which requests it when handling resumes. Intermediate
+  statuses may be omitted; console, alarm, job and reply messages remain ordered.
 - `positionKnowledge` is exactly `yes | no | unknown`, on both `hello.v` and
   `status.v`. This is a **bridge-computed observation**, not a UC100 field: the
   UC100 API exposes `Stat.Home` only while homing is active and exposes no
@@ -249,6 +261,25 @@ The browser refuses to proceed on a `protocol` it does not know. `capabilities`
 is authoritative - the browser must not assume what the controller can do.
 `readOnly: true` means the bridge will refuse every motion call; the UI must say
 so rather than letting the operator discover it by pressing something.
+
+### `readSegmentMerging` (P3-15): current board lengths, read only
+
+```json
+{ "t": "call", "seq": 12, "m": "readSegmentMerging", "a": {} }
+{ "t": "reply", "seq": 12, "ok": true, "v": { "ok": true, "error": null, "maxLinearUnificationLength": 100, "maxLinearAddLength": 100, "sampledAt": "2026-11-23T19:00:00.0000000Z" } }
+```
+
+The sample comes from `GetTrajParam` on the board owner thread. Lengths are
+in mm. A refused or failed board read returns `v.ok: false`, its reason in
+`error`, and null lengths/timestamp. No profile, cached definition or intended
+value substitutes for readback. This call also works in read-only mode.
+
+Each connection's hello includes a fresh sample with the same shape as
+`hello.v.segmentMerging`. An absent field means an older bridge did not read
+these values. The Machine Controller and All settings pages compare the
+connect sample with the saved seed; they do not update saved settings or
+estimators. The 100/100 shown above illustrates the intended machine state,
+not a fallback value.
 
 ### `previewProfile` (WO-1040/WO-1106): read a .pro, change nothing
 

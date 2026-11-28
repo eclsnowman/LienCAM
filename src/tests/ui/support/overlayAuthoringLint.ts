@@ -561,6 +561,12 @@ export interface SanctionedAuthoring {
 const NO_CLAIMS: SanctionClaims = { setsDisplayNone: false, removesNode: false }
 
 export const SANCTIONED_AUTHORING: readonly SanctionedAuthoring[] = [
+  {
+    key: 'components/kit/inputs/GroupedSelect.tsx:GroupedSelect > createPortal( <div ref={list} id={listId} role="listbox" aria-label={p.ariaLabel} class...',
+    route: 'BODY-PORTAL', authorsOutOfFlow: true, claims: NO_CLAIMS,
+    reason: 'LATER-46: the approved material selector portals its kit listbox into the New UI host to escape clipped cards. useStayInWindow places it; a pick, Escape or outside press closes it.',
+    censusStatus: 'The whole-document census sees the open fixed kit-gselect-list at its own authoring site. The P4-164 regression mounts the real selector and enumerates that transient surface, as for the kit Tooltip and context menus.',
+  },
   // WO-2622: move the exact WO-2470 exceptions into the single shared truth.
   {
     key: 'components/model3d/referenceImage/ReferenceImageCalibration.tsx:ReferenceImageCalibration > createPortal(<> {points.length < 2 && <WorkbenchConfirmBar testId="reference-image-cali...',
@@ -600,6 +606,49 @@ export const SANCTIONED_AUTHORING: readonly SanctionedAuthoring[] = [
     claims: { setsDisplayNone: false, removesNode: false },
     censusStatus: 'Outside the census domain: the function returns a console string and authors no document, element or floating surface.',
   },
+  // Group C final-run reds (11-14): the sites added since the WO-3324 pass, each named alone.
+  {
+    key: 'ui2/toolpath/OperationRowMenu.tsx:OperationRowMenu > createPortal( <div ref={menu} className=\"ui2-op-menu\" role=\"dialog\" aria-label={label} ...',
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "New UI Operations list: an operation row's menu portals one fixed .ui2-op-menu into its [data-ui2] host (document.body when none) so the scrolling list cannot clip it; it is placed from the anchor's rect, follows resize and scroll, and closes on an outside press, Escape or a pick.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Whole-document fixed positioning sees the .ui2-op-menu (role dialog); it is transient row chrome, absent from every recipe resting state, and authored at this one named site.",
+  },
+  {
+    key: 'components/machine/GamepadSetupWindow.tsx:GamepadSetupWindow > createPortal(dialog, host)',
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "The owner 11-20: the Set up gamepad window opens from the Jog panel header, inside the Control column's stacking context, and the 3D view toolbar, view cube and panel headers painted over it. It portals the same .modal-backdrop into the [data-ui2] shell (its theme tokens) so it sits above the whole page; without that host it renders in place, as before.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: 'The same fixed .modal-backdrop + modal-container the window always drew, MODAL-GOVERNED in overlayCohesionCensus at its own key; only its parent changes.',
+  },
+  {
+    key: 'components/kit/surfaces/modalHost.tsx:ModalHost > createPortal(inner, content)',
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "Plan P2-11 (the owner 11-21: \"we still have the assets bleeding through modals\"): a modal scrim opened from inside a panel (Edit macros from the Control column) sat in that panel's stacking context, so the 3D view's buttons, view cube and cards painted over it. Every .modal-backdrop and kit scrim mounts through ModalHost, the ONE modal host: the outermost portals into the New UI shell (its theme and interface scale) above the whole page, wrapped in box-less copies of the panels it was opened from so its look is unchanged; a modal inside another modal stays in place; without a shell it renders in place, as before. No per-modal entries.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: 'The same fixed .modal-backdrop / .kit-scrim each modal always drew, MODAL-GOVERNED in overlayCohesionCensus at its own key; only its parent changes.',
+  },
+  {
+    key: 'components/kit/surfaces/modalHost.tsx:put > into.insertBefore(node, before)',
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Plan P2-11: ModalHost's one placement helper. `into` is the New UI shell (.ui2-shell / [data-ui2], found by closest() from where the window was opened), a box-less display:contents copy of a panel under it that ModalHost itself created, or the window's own parent when there is no shell - never document.body. It moves only ModalHost's own container (the portal target of the sanctioned createPortal above) and those copies, so the window is on the page, at the shell's scale, before the window's own first-mount code runs.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: 'Ordinary in-tree DOM under the shell: the display:contents copies draw no box, and the modal scrim inside is MODAL-GOVERNED in overlayCohesionCensus at its own key.',
+  },
+  {
+    key: 'components/model3d/tree/TreeContextMenu.tsx:DeleteConfirmDialog > createPortal(dialog, host)',
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "Model tree delete confirmation: when the tree's fields sit in a hidden host behind a New UI card, the confirmation portals into the [data-ui2] host so it shows above that host in the kit's token scope; without that host it renders in place, as before.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "The same modal scrim and dialog the in-place DeleteConfirmDialog renders, whole-document positioned and already in the runtime census (overlayRuntimeCensus renders DeleteConfirmDialog); only its parent changes.",
+  },
+  {
+    key: 'kernel/entry/fallback.ts:entryFallback > candidates[kind]?.()',
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "No-auto-plunge entry order (#1073): candidates is a Partial<Record<AutomaticEntryKind, () => T | null>> of entry builders, indexed by the literal AUTOMATIC_ENTRY_ORDER ('helix', 'ramp', 'side', 'void'). The computed call builds toolpath moves, not a DOM receiver.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: 'Outside the census domain: kernel toolpath code that returns moves and authors no document, element or floating surface.',
+  },
   // WO-3324: sanction the sites added since the last census pass (WO-3279 tooltip, WO-3116 sketch doc, WO-3285 gallery).
   {
     key: 'components/kit/surfaces/tooltip.tsx:Tooltip > own[name]?.(e)',
@@ -607,13 +656,6 @@ export const SANCTIONED_AUTHORING: readonly SanctionedAuthoring[] = [
     reason: 'WO-3279: Tooltip forwards the wrapped child own handler for each name in a fixed six-name tuple of React event handlers before running its own. The computed call invokes an event callback, not a DOM-authoring method.',
     claims: { setsDisplayNone: false, removesNode: false },
     censusStatus: 'Outside the census domain: the call authors no document, element or floating surface; the tooltip it helps show is sanctioned and censused at its own portal key.',
-  },
-  {
-    key: 'components/kit/surfaces/tooltip.tsx:useTooltip > createPortal( <span ref={tipRef} id={id} role="tooltip" className="kit-tooltip" data-ki...',
-    route: 'BODY-PORTAL', authorsOutOfFlow: true,
-    reason: 'WO-3279: the kit Tooltip portals one position:fixed span into its [data-ui2] host (document.body when none) so a clipped toolbar cannot cut it off; it exists only while shown, is pointer-events:none, and places itself from its measured box. Moving it is outside this grant.',
-    claims: { setsDisplayNone: false, removesNode: false },
-    censusStatus: 'Whole-document fixed positioning sees the .kit-tooltip span (data-kit Tooltip); it is transient hover chrome, absent from every recipe resting state, and authored at this one named site.',
   },
   {
     key: 'lib/sketch/sketcher/toolController.ts:commitCreationSizeAt > doc.append(res.commit, inferred)',
@@ -682,7 +724,8 @@ export const SANCTIONED_AUTHORING: readonly SanctionedAuthoring[] = [
   // BODY-PORTAL -- the route resolved to a document root.
   // -------------------------------------------------------------------------
   {
-    key: 'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div id=\"pendant-pairing-popover\" ref={popoverRef} className=\"pendant-pop...',
+    // Re-keyed (Group C, 11-14): 1d846bb6e8 put the popover on the kit Surface (data-kit="Surface"); same site, same ruling.
+    key: 'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div data-kit=\"Surface\" id=\"pendant-pairing-popover\" ref={popoverRef} cla...',
     route: 'BODY-PORTAL',
     authorsOutOfFlow: true,
     claims: NO_CLAIMS,
@@ -890,17 +933,40 @@ export const SANCTIONED_AUTHORING: readonly SanctionedAuthoring[] = [
       'Outside the census domain by construction: this call authors no DOM node, so no census has anything to enumerate.',
   },
   {
-    key: 'lib/sketch/sketcher/toolController.ts:importFileIntoSketch > doc.append({ entities: lifted.entities, constraints: lifted.constraints }, [])',
+    key: 'lib/sketch/sketcher/toolController.ts:appendTracedLoops > doc.append({ entities: lifted.entities, constraints: lifted.constraints }, [])',
     route: 'UNRESOLVED',
     authorsOutOfFlow: false,
     claims: NO_CLAIMS,
     reason:
-      'The sketch document port, not the DOM -- see the `end` entry for the full reasoning. This is the import-into-sketch path, appending lifted DXF/SVG loops as sketch entities and constraints to the parametric sketch document. It creates no HTMLElement and reaches no browser Document root.',
+      'The sketch document port, not the DOM -- see the `end` entry for the full reasoning. This is the import-into-sketch path (split out of importFileIntoSketch by review A-11 so a traced picture commits through it too), appending lifted DXF/SVG/traced loops as sketch entities and constraints to the parametric sketch document. It creates no HTMLElement and reaches no browser Document root.',
     censusStatus:
       'Outside the census domain by construction: this call authors no DOM node, so no census has anything to enumerate.',
   },
 
   // ---- UNRESOLVED-TAG: a component this file cannot follow ------------------
+  // RED-MAIN-VIEWPORT RE-PIN: G19 (ADR-0061, #1201) moved main.tsx's App and ErrorBoundary imports
+  // behind the data-folder step, so both now arrive by destructuring `await Promise.all([import(...)])`.
+  // New sites, sanctioned by name as resolution limits (the WO-2784 precedent); the lint is not widened.
+  {
+    key: 'main.tsx:boot > <ErrorBoundary>',
+    route: 'UNRESOLVED',
+    authorsOutOfFlow: false,
+    claims: NO_CLAIMS,
+    reason:
+      '`ErrorBoundary` is destructured from `await Promise.all([...])` in boot(), each entry a dynamic `import(\'./components/ErrorBoundary.tsx\')` of the product component of that name. The resolver proves components from static imports, functions and same-file maps, not from a dynamic-import tuple, so the tag position refuses. Read at source: the binding is the module\'s own React component, imported after the G19 data-folder step so every store hydrates from the folder first.',
+    censusStatus:
+      'IN the census domain: this is the application root rendered into #root in normal flow; every surface it renders is walked by this same visitor in its own file and enumerated by the census by positioning.',
+  },
+  {
+    key: 'main.tsx:boot > <App />',
+    route: 'UNRESOLVED',
+    authorsOutOfFlow: false,
+    claims: NO_CLAIMS,
+    reason:
+      '`App` is destructured from `await Promise.all([...])` in boot(), each entry a dynamic `import(\'./App.tsx\')` of the product component of that name. The resolver proves components from static imports, functions and same-file maps, not from a dynamic-import tuple, so the tag position refuses. Read at source: the binding is the module\'s own React component, imported after the G19 data-folder step so every store hydrates from the folder first.',
+    censusStatus:
+      'IN the census domain: this is the application root rendered into #root in normal flow; every surface it renders is walked by this same visitor in its own file and enumerated by the census by positioning.',
+  },
   {
     key: 'components/model3d/workbench/WorkbenchToolRail.tsx:WorkbenchToolRail/sketchHistoryTools.map(...) > <Icon size={15} />',
     route: 'UNRESOLVED',
@@ -964,6 +1030,221 @@ export const SANCTIONED_AUTHORING: readonly SanctionedAuthoring[] = [
       'The second AM2 site: the slice-plane overlay\'s body, a template with seven interpolations (title, Z value, unit labels, range note). Does not resolve, so it refuses. Read at source: the skeleton is <div>s, an <input>, and two <button>s, and every hole is a formatted number or a label. The receiver is the fresh <div> created two statements above, not a document root -- the overlay itself is sanctioned separately at its append.',
     censusStatus:
       'IN the census domain: this fills the slice-plane overlay, which is position:absolute in the viewport container and is enumerated by the census at its own append site.',
+  },
+  // ui/m2 (New UI lanes M3, WO-3296/3297/3304): sites added since the last sanction pass, each read at its source.
+  {
+    key: "components/kit/actions/ViewCube.tsx:ViewCube > createPortal( <ContextMenu title={t('viewMenu')} items={items} at={menu} onClose={() =>...",
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "M3-B2 view cube right-click menu: portals the shared kit ContextMenu into the New UI root the cube was opened from (menu.host), so a card that clips its overflow cannot cut it off. It exists only while the menu is open and closes on Escape, a pick or an outside press.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Whole-document positioning sees the kit context-menu card while it is open; it is transient chrome absent from every recipe resting state, and its entries are dispositioned at their own authoring key (ContextMenu.tsx Entry).",
+  },
+  {
+    key: "components/kit/surfaces/tooltip.tsx:useTipCore > createPortal( <span ref={tipRef} id={id} role=\"tooltip\" className=\"kit-tooltip\" data-ki...",
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "WO-3279, re-keyed when the hook body moved from useTooltip into useTipCore: the kit Tooltip portals one position:fixed span into its [data-ui2] host (document.body when none) so a clipped toolbar cannot cut it off; it exists only while shown, is pointer-events:none, and places itself from its measured box.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Whole-document fixed positioning sees the .kit-tooltip span (data-kit Tooltip); it is transient hover chrome, absent from every recipe resting state, and authored at this one named site.",
+  },
+  {
+    key: "components/machine/ControlPage.tsx:ControlPage > createPortal(<div className=\"ui2-control ui2-control-machinebar\" data-compact={runSize....",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "M3-B13 New UI Control: the machine bar is portalled into the shell's ribbon slot (machineBarTarget) so it sits in the ribbon row; the classic shell renders the same bar in place. The target is an in-flow shell element, not a second document.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Ordinary in-flow DOM inside the New UI ribbon; the bar is not positioned over a viewport and authors no floating surface.",
+  },
+  // P1-34 (11-21): ten sites added since the last pass, each read at its source and named alone.
+  // Control console and cycle log (live rows written straight into their own ref'd in-flow host so a
+  // job event does not wait on a React commit), the live machine readout's text node, the Program
+  // module's two actions portalled into the Macros card's in-flow row, and one console-text lookup.
+  {
+    key: "components/machine/ControlPage.tsx:sync > host.append(empty)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Control console (ControlConsoleLines): host is ref.current of the component's own `<span style={{display:'contents'}}>`; when no console lines are shown it appends the one empty-state div it created from host.ownerDocument. The lint only cannot prove a ref read is not a document root.",
+    claims: { setsDisplayNone: false, removesNode: true },
+    censusStatus: "Outside the census domain: an in-flow div.panel-empty inside the console panel; nothing is positioned or floated.",
+  },
+  {
+    key: "components/machine/ControlPage.tsx:sync > host.insertBefore(row.node, before)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Control console (ControlConsoleLines): orders the console row divs it built (textContent only, never markup) inside its own ref'd display:contents span. Same receiver as the append beside it.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: in-flow div.control-console-line rows inside the console panel; nothing is positioned or floated.",
+  },
+  {
+    key: "components/machine/ControlPage.tsx:ControlConsoleLines > host.replaceChildren()",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Control console (ControlConsoleLines): the layout effect's cleanup empties its own ref'd span of the rows it wrote, so React's next commit starts clean.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: it only removes the console's own in-flow rows and adds nothing.",
+  },
+  {
+    key: "components/machine/CycleLogPanel.tsx:sync > body.append(empty)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Cycle log: body is bodyRef.current, the panel's own `<div>` body; when there are no cycle events it appends the one empty-state div it created. The lint only cannot prove a ref read is not a document root.",
+    claims: { setsDisplayNone: false, removesNode: true },
+    censusStatus: "Outside the census domain: an in-flow div.panel-empty inside the cycle log panel; nothing is positioned or floated.",
+  },
+  {
+    key: "components/machine/CycleLogPanel.tsx:sync > body.insertBefore(row.node, before)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Cycle log: orders the event row divs it built (textContent only, never markup) newest first inside its own ref'd panel body. Same receiver as the append beside it.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: in-flow div.control-cyclelog-row rows inside the cycle log panel; nothing is positioned or floated.",
+  },
+  {
+    key: "components/machine/CycleLogPanel.tsx:sync > name.append(operation)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Cycle log: name is the row's own name span returned by the local span() helper, created from body.ownerDocument a few lines up; it appends the operation span it just created. The lint cannot read the origin through the helper's return.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: an inline span inside one cycle log row; nothing is positioned or floated.",
+  },
+  {
+    key: "components/machine/CycleLogPanel.tsx:CycleLogPanel > body?.replaceChildren()",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Cycle log: the layout effect's cleanup empties its own ref'd panel body of the rows it wrote.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: it only removes the cycle log's own in-flow rows and adds nothing.",
+  },
+  {
+    key: "components/machine/LiveMachineText.tsx:machineTextNode > host.replaceChildren(text)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Live machine readouts (DRO and status text): host is the readout's own ref'd span; the helper puts one text node in it (reused when already there) so position updates write nodeValue without a React commit. A text node cannot float.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: a single text node inside an in-flow readout span; it authors no element.",
+  },
+  {
+    key: "components/machine/ProgramPanel.tsx:ProgramPanel > createPortal(<>{cloneElement(fitTraceButton, { className: 'control-macro-btn macro-neut...",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "Control layout round 2 (owner 11-18, \"Live in Macros?\"): the Program module portals its Fit trace and Park + clamp buttons into the Macros card's program-actions row (ui2/control/programActionsSlot.ts, set by that card's ref callback). The target is an in-flow card row, not a second document; when the slot is absent the buttons stay in the Program bar.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Ordinary in-flow DOM: two macro-style buttons in the Macros card's row; nothing is positioned over a viewport or floated.",
+  },
+  {
+    key: "lib/machine/machineSession.ts:useCamStore.subscribe(...) > MACHINE_CHOICE_BOUND[obvious.reason](obvious.machine.name)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "Machine choice: MACHINE_CHOICE_BOUND is a module Record<'connected' | 'default' | 'only', (name) => string> of catalog console strings, indexed by obviousMachineChoice()'s reason. The computed call builds message text for pushConsole, not a DOM receiver.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the call returns a console string and authors no document, element or floating surface.",
+  },
+  {
+    key: "components/kit/surfaces/slotFill.tsx:SlotFill > createPortal(children, slot)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "New UI kit SlotFill: the ONE shell-slot host. A screen fills a named in-flow slot of the shell (such as the ribbon card's top row) in place; every new slot portal goes through it, so no per-feature entries.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Ordinary in-flow DOM inside the shell slot it fills; it floats nothing and sits in the slot's own layout place.",
+  },
+  {
+    key: "components/model3d/runtime/ModelSceneRuntime.tsx:useInspectTool > createPortal(<WorkbenchInspectBody w={w} tool={tool} />, slot)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "New UI Design workspace: the model runtime portals the inspect tool's body into its in-flow shell slot, like its sanctioned siblings WorkbenchLeftPanel and WorkbenchStatusLine.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Ordinary in-flow DOM inside a docked New UI panel; the portalled body is the same component the classic workbench renders in place.",
+  },
+  {
+    key: "components/model3d/runtime/ModelSceneRuntime.tsx:ModelSceneRuntimeDocument > createPortal(<WorkbenchLeftPanel w={w} />, browserSlot)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "New UI Design workspace: the model runtime portals its existing panel (browser or status line) into the shell slot the workspace provides. The slot is an in-flow shell element, not a second document; the panel keeps its own DOM.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Ordinary in-flow DOM inside a docked New UI panel; the portalled panel is the same component the classic workbench renders in place.",
+  },
+  {
+    key: "components/model3d/runtime/ModelSceneRuntime.tsx:ModelSceneRuntimeDocument > createPortal(<WorkbenchStatusLine w={w} />, statusSlot)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "New UI Design workspace: the model runtime portals its existing panel (browser or status line) into the shell slot the workspace provides. The slot is an in-flow shell element, not a second document; the panel keeps its own DOM.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Ordinary in-flow DOM inside a docked New UI panel; the portalled panel is the same component the classic workbench renders in place.",
+  },
+  {
+    key: "lib/sketch/import/derive.ts:placeLoops/vp.enterTargetPlaneMode(...) > port.append(geoId, loops.map(l => ({ ...l, layerId })), layer)",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "New UI sketch import: port is the sketch-import port passed into placeLoops, and append(geoId, loops, layer) records projected loops on a new layer in the project model. It is not Element.append; the lint only cannot prove the receiver origin inside this file.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the call mutates the project model and authors no DOM, element or floating surface.",
+  },
+  {
+    key: "store/slices/toolpaths.ts:finish3dCreateAuthority > FINISH_3D_BUILDERS[i.type]({ setupId: i.setupId, geometryIds: i.partId ? [i.partId] : [...",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "3D finish operations: FINISH_3D_BUILDERS is a module-local record of intent builders keyed by the 3D finish operation type (guarded by isFinish3dType). The computed call builds a toolpath intent object, not a DOM receiver.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the call returns a plain intent object and authors no document, element or floating surface.",
+  },
+  {
+    key: "ui2/model/bodyMenu.ts:pickColour > document.body.appendChild(input)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "New UI Design body colour (moved from sections.tsx to bodyMenu.ts, unchanged, 11-02): a hidden native colour input is appended to document.body only to open the system colour picker, then removed on change or cancel (and any leftover one is removed first).",
+    claims: { setsDisplayNone: false, removesNode: true },
+    censusStatus: "The input is hidden and never paints; it is not a floating surface and no recipe mounts it.",
+  },
+  {
+    key: "ui2/model/viewFurniture.tsx:ModelViewToolbar > createPortal(bar, holder)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "New UI Design view toolbar: the bar is portalled into the view's own overlay layer (.ui2-overlays found from a hidden marker), the same lane the other workspaces' view toolbar uses. The target is inside the viewport overlay holder, not a second document.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Ordinary DOM inside the view overlay layer: the toolbar uses the shared .ui2-vtool lane and .ui2-vtool-btn buttons, the same surface every New UI workspace shows over its view.",
+  },
+  {
+    key: "ui2/setup/layerCommands.ts:pick > document.body.appendChild(input)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "New UI Setup layer colour: a fixed, transparent, pointer-events:none native colour input is appended to document.body only to open the system colour picker, then removed on change or blur.",
+    claims: { setsDisplayNone: false, removesNode: true },
+    censusStatus: "The input is invisible (opacity 0, no pointer events) and only lives while the system picker is open; it paints nothing and no recipe mounts it.",
+  },
+  {
+    key: "ui2/shell/cards.tsx:HeaderedCard > <Actions />",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "New UI Browser card: the header registration supplies Title, Actions and Below components (destructured from a registry record), so the tag does not resolve statically. Each renders in-flow inside the docked Browser card header or body.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the Browser card is docked beside the view, not over it; any floating part a registered header renders is sanctioned at its own authoring key.",
+  },
+  {
+    key: "ui2/shell/cards.tsx:HeaderedCard > <Below />",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "New UI Browser card: the header registration supplies Title, Actions and Below components (destructured from a registry record), so the tag does not resolve statically. Each renders in-flow inside the docked Browser card header or body.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the Browser card is docked beside the view, not over it; any floating part a registered header renders is sanctioned at its own authoring key.",
+  },
+  {
+    key: "ui2/shell/cards.tsx:HeaderedCard > <Title />",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "New UI Browser card: the header registration supplies Title, Actions and Below components (destructured from a registry record), so the tag does not resolve statically. Each renders in-flow inside the docked Browser card header or body.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the Browser card is docked beside the view, not over it; any floating part a registered header renders is sanctioned at its own authoring key.",
+  },
+  {
+    key: "ui2/ribbon-menu/menuItems.ts:commandRow > o.before?.()",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "New UI ribbon drop-down row: before is an optional callback on the row's own options record (run just before the registry command, e.g. to close a fold). It is not Element.before; the lint only cannot prove the receiver origin inside this file.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the call runs a caller's callback and authors no DOM, element or floating surface.",
+  },
+  {
+    key: "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropMenu > createPortal( <ContextMenu title={label} untitled items={items} at={{ x: box.left, y: b...",
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "New UI ribbon drop-down: every ribbon group drop-down (Design, Sketch and the folded groups) is the kit ContextMenu, portalled to the New UI root under its button so the ribbon's overflow cannot clip it. It exists only while open and closes on Escape, a pick or an outside press.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Whole-document fixed positioning sees the kit-ctxmenu card while it is open; it is transient ribbon chrome absent from every recipe resting state, dispositioned with the kit ContextMenu surface.",
+  },
+  {
+    key: "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropPanel > createPortal( <div ref={el => { panel.current = el if (el === null) return // As Contex...",
+    route: 'BODY-PORTAL', authorsOutOfFlow: true,
+    reason: "New UI ribbon drop panel: the ONE shared host for every ribbon and row drop-down that holds more than menu rows (sketch Layers, Design part menus, Browser row and Machine window menus), on the kit card. Feature code fills it; no per-feature popup entries.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Whole-document fixed positioning sees the kit-ctxmenu card while it is open; it is transient chrome absent from every recipe resting state, dispositioned with the kit ContextMenu surface like RibbonDropMenu.",
+  },
+  {
+    key: "ui2/sketch-import/ImportCard.tsx:commit > port.append({ entities: result.entities, constraints: result.constraints }, [])",
+    route: 'UNRESOLVED', authorsOutOfFlow: false,
+    reason: "New UI sketch import card: port is the sketcher document port (sketcherDocument()), and append(doc, constraints) records the imported entities in the sketch history. It is not Element.append; the lint only cannot prove the receiver origin inside this file.",
+    claims: { setsDisplayNone: false, removesNode: false },
+    censusStatus: "Outside the census domain: the call mutates the sketch document model and authors no DOM, element or floating surface.",
+  },
+  {
+    key: "ui2/sketch/pickImage.ts:pickReferenceImage > document.body.appendChild(input)",
+    route: 'BODY-PORTAL', authorsOutOfFlow: false,
+    reason: "New UI Sketch > Image and Design Image (one shared picker, moved from sketch/commands.ts): a hidden file input is appended to document.body only to open the system file picker, then removed on change or cancel.",
+    claims: { setsDisplayNone: false, removesNode: true },
+    censusStatus: "The input is hidden and never paints; it is not a floating surface and no recipe mounts it.",
   },
 ]
 

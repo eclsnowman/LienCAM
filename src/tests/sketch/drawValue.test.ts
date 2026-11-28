@@ -236,8 +236,13 @@ describe('drawValueScalar', () => {
     expect(s).toEqual({ kind: 'radius', value: 10, anchor: { x: 0, y: 0 } })
   })
 
-  it('returns null for arc-center (not surfaced as a live box) and unanchored states', () => {
-    expect(drawValueScalar(arcCenterState({ x: 0, y: 0 }, { x: 1, y: 0 }), { x: 0, y: 1 })).toBeNull()
+  // Repinned (G5, edit-in-view audit): arc-center's end step now shows its
+  // live SWEEP in degrees (committed by commitDrawAngle, drawValue.g5.test.ts);
+  // a cursor back on the center still has no sweep and shows nothing.
+  it('arc-center end step shows the sweep (degrees); no sweep and unanchored states show nothing', () => {
+    expect(drawValueScalar(arcCenterState({ x: 0, y: 0 }, { x: 1, y: 0 }), { x: 0, y: 1 }))
+      .toEqual({ kind: 'angle', value: 90, anchor: { x: 0, y: 0 } })
+    expect(drawValueScalar(arcCenterState({ x: 0, y: 0 }, { x: 1, y: 0 }), { x: 0, y: 0 })).toBeNull()
     expect(drawValueScalar({ tool: 'line', chain: null }, { x: 1, y: 1 })).toBeNull()
   })
 

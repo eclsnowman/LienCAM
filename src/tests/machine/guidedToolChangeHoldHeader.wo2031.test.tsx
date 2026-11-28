@@ -32,7 +32,9 @@ const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
 const { ControlStepRow, ControlTransportBar } = await import('../../components/machine/ControlTransportBar')
 const { useMachineActions } = await import('../../store/machineActionsStore')
 const { useMachineControl } = await import('../../store/machineControlStore')
-const { useMachineToolTable } = await import('../../store/machineToolTableStore')
+// rc1 (S13): probing routes read the machine record, so a Tools-tab value reaches them the way
+// the Tools tab writes it - the cache edit, then saveMachineToolRecord onto the record.
+const { saveMachineToolRecord, useMachineToolTable } = await import('../../store/machineToolTableStore')
 const { positionMacroBody } = await import('../../types')
 const { activeMacroRun, runUserMacro } = await import('../../lib/machine/macros/macroRuntime')
 const {
@@ -44,6 +46,7 @@ const {
   loadGcodeTextToolpathProgram,
   setMachineSingleBlock,
   setWorkOffsetValue,
+  setSimulatedPart,
 } = await import('../../lib/machine/machineSession')
 const {
   currentOperatorTransport,
@@ -94,7 +97,7 @@ async function advance(ms: number): Promise<void> {
 }
 
 function header(): string {
-  return screen.getByTestId('control-next-action').textContent ?? ''
+  return screen.getByTestId('control-next-action-sentence').textContent ?? ''
 }
 
 function cycleStart(): HTMLButtonElement {
@@ -104,7 +107,7 @@ function cycleStart(): HTMLButtonElement {
 function readback(): Record<string, unknown> {
   const s = useMachineControl.getState()
   return {
-    header: screen.queryByTestId('control-next-action')?.textContent ?? null,
+    header: screen.queryByTestId('control-next-action-sentence')?.textContent ?? null,
     cycleStartDisabled: (screen.queryByTestId('control-cyclestart') as HTMLButtonElement | null)?.disabled ?? null,
     verdict: currentOperatorTransport(),
     toolChange: s.toolChange,
@@ -118,7 +121,7 @@ function readback(): Record<string, unknown> {
 
 function writeEvidence(name: string, evidence: unknown): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const directory = join(process.cwd(), 'src/tests/evidence/WO-2031')
+  const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2031')
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, name), `${JSON.stringify(evidence, null, 2)}\n`)
 }
@@ -151,11 +154,12 @@ describe('WO-2031 a guided tool change hold points at Continue', () => {
     const connected = connectMachine('simulator', 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     getMachineController().home()
     await vi.advanceTimersByTimeAsync(2000)
-    act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, { maxTravel: 50 }) })
+    act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, { maxTravel: 50 }); saveMachineToolRecord({ id: MACHINE_ID } as import('../../types').MachineConfig) })
   })
 
   afterEach(async () => {
@@ -220,7 +224,7 @@ describe('WO-2031 a guided tool change hold points at Continue', () => {
     const tools = useMachineToolTable.getState()
     tools.recordProbedZ(MACHINE_ID, 1, -42, 1)
     tools.setReference(MACHINE_ID, 1)
-    act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, { maxTravel: 20 }) })
+    act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, { maxTravel: 20 }); saveMachineToolRecord({ id: MACHINE_ID } as import('../../types').MachineConfig) })
     await runToT2Hold()
 
     fireEvent.click(screen.getByTestId('control-tc-continue'))
@@ -234,7 +238,7 @@ describe('WO-2031 a guided tool change hold points at Continue', () => {
     expect(useMachineControl.getState().machineState).toBe('alarm')
     expect(header()).not.toContain('Cycle Start continues')
 
-    act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, { maxTravel: 50 }) })
+    act(() => { useMachineToolTable.getState().setProbeConfig(MACHINE_ID, { maxTravel: 50 }); saveMachineToolRecord({ id: MACHINE_ID } as import('../../types').MachineConfig) })
     fireEvent.click(screen.getByTestId('control-tc-retry'))
     await advance(20000)
     expect(useMachineControl.getState().toolChange?.step).toBe('ready')
@@ -248,16 +252,19 @@ describe('WO-2031 a guided tool change hold points at Continue', () => {
     expect(header()).not.toContain('tool-change card')
   })
 
-  it('control: an M6 with no guided card (no measured reference) keeps "Cycle Start continues" with CYCLE START enabled', async () => {
+  // The owner 11-26 15:24Z (beta safety) and Control QA 11-27: with no guided card and no tool setter,
+  // the hold waits for T2's Z zero - the header says so and CYCLE START is dark until it is set
+  // (it said "Cycle Start continues" while the release refused).
+  it('control: an M6 with no guided card (no measured reference) asks for T2\'s Z zero with CYCLE START dark', async () => {
     await runToT2Hold()
 
     const evidence = readback()
     const state = useMachineControl.getState()
     expect(state.toolChange, JSON.stringify(evidence)).toBeNull()
     expect(state.job.phase).toBe('paused')
-    expect(header()).toBe('Program held at part 1 of 2 - Cycle Start continues')
-    expect(cycleStart().disabled).toBe(false)
-    expect(currentOperatorTransport()).toMatchObject({ action: 'resume', cycleStartEnabled: true })
+    expect(header()).toBe('Held for a tool change - fit T2, set its G54 Z zero, then press CYCLE START.')
+    expect(cycleStart().disabled).toBe(true)
+    expect(currentOperatorTransport()).toMatchObject({ action: 'none', cycleStartEnabled: false })
     writeEvidence('plain-m6-hold-header.json', evidence)
   })
 
@@ -317,7 +324,7 @@ describe('WO-2031 a guided tool change hold points at Continue', () => {
   // boundary's macro. The session refuses the boundary's M6 prelude (a macro is
   // already running), so CYCLE START releases the program, not that macro -
   // and the header must say so.
-  it('an operator macro left waiting at hold() is not the boundary\'s: the plain M6 hold keeps "Cycle Start continues" and CYCLE START runs the program', async () => {
+  it('an operator macro left waiting at hold() is not the boundary\'s: the plain M6 hold asks for T2\'s Z zero, then CYCLE START runs the program', async () => {
     const machine = useCamStore.getState().project.machine
     useCamStore.getState().setProjectMachine({
       ...machine,
@@ -337,9 +344,9 @@ describe('WO-2031 a guided tool change hold points at Continue', () => {
     expect(activeMacroRun()).toMatchObject({ name: 'Wait here', phase: 'held' })
     const rows = state.consoleLines.map((row) => row.text).join('\n')
     expect(rows).not.toContain('prelude ran')
-    expect(header()).toBe('Program held at part 1 of 2 - Cycle Start continues')
-    expect(cycleStart().disabled).toBe(false)
-    expect(currentOperatorTransport()).toMatchObject({ action: 'resume', cycleStartEnabled: true })
+    expect(header()).toBe('Held for a tool change - fit T2, set its G54 Z zero, then press CYCLE START.')
+    expect(cycleStart().disabled).toBe(true)
+    expect(currentOperatorTransport()).toMatchObject({ action: 'none', cycleStartEnabled: false })
 
     // The door the header names: the plain M6 hold wants T2's Z zero, then
     // CYCLE START runs the rest of the program. The operator's macro stays put.
@@ -471,3 +478,8 @@ describe('WO-2031 verdict: every step of a guided M6 hold, plain and Single Bloc
     expect(verdict.cycleStartEnabled).toBe(true)
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

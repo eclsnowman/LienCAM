@@ -35,9 +35,9 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const { useCamStore } = await import('../../store')
-const { buildAdaptive3dSmartIntent } = await import('../../lib/cam/smartHeights')
+
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
 
 const SETUP_ID = 'setup-1'
@@ -425,26 +425,32 @@ describe('NewOperationModal adaptive_3d config smoke', () => {
     await waitFor(() => expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(false))
   })
 
-  it('reveals the Edge overshoot field + caution only when Clear whole stock is ON', () => {
+  it('opens on Clear all stock and shows the Edge overshoot field + caution only while it is chosen', () => {
     seedSolid()
     render(<NewOperationModal />)
     act(() => { useCamStore.getState().openModal('new-operation') })
     fireEvent.click(screen.getByText('Adaptive Rough (3D)'))
     fireEvent.click(screen.getByText('Passes'))
 
-    // OFF by default: the overshoot field + caution are NOT mounted (no hooks-order
-    // break from the conditional block).
-    expect(screen.queryByTestId('op-adaptive3d-overshoot')).toBeNull()
-
-    // Toggle Clear all stock ON via its explicit roughing-scope radio.
+    // WO-3330 (Operator 2026-10-31: "Make Clear all stock the default"): the
+    // roughing scope opens on Clear all stock, so the overshoot field is mounted.
     const clear = screen.getByRole('radio', {
       name: /Clear all stock - everything that is not the part/i,
     }) as HTMLInputElement
-    expect(clear.checked).toBe(false)
-    fireEvent.click(clear)
-    expect(clear.checked).toBe(true)
+    const around = screen.getByRole('radio', { name: /Clear around part/i }) as HTMLInputElement
+    // One checkbox look area 4 (11-05): the scope is the kit Segmented; its options are role=radio buttons, so 'selected' is aria-checked.
+    expect(clear.getAttribute('aria-checked')).toBe('true')
+    expect(around.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByTestId('op-adaptive3d-overshoot')).not.toBeNull()
 
-    // Now the overshoot field + caution render; the input is blank (auto).
+    // Clear around part unmounts the field + caution (no hooks-order break from
+    // the conditional block); Clear all stock brings them back.
+    fireEvent.click(around)
+    expect(screen.queryByTestId('op-adaptive3d-overshoot')).toBeNull()
+    fireEvent.click(clear)
+    expect(clear.getAttribute('aria-checked')).toBe('true')
+
+    // The overshoot field + caution render again; the input is blank (auto).
     expect(screen.getByTestId('op-adaptive3d-overshoot')).not.toBeNull()
     // HELP-QA-7 (4e4ff54e0): the placeholder no longer carries the resolved
     // auto value inline (it clipped to "auto (too"); it is a short "auto" with
@@ -457,295 +463,5 @@ describe('NewOperationModal adaptive_3d config smoke', () => {
     // Choosing Clear around part turns it back OFF and removes them again.
     fireEvent.click(screen.getByRole('radio', { name: /Clear around part/i }))
     expect(screen.queryByTestId('op-adaptive3d-overshoot')).toBeNull()
-  })
-})
-
-// A ready adaptive_3d op so the PropertiesPanel edit block renders.
-function seedAdaptive3dOp(): void {
-  const geo = {
-    id: GEO_ID, name: 'Widget', type: 'mesh', format: 'stl', loaded: true,
-    position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 },
-    boundingBox: { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 20, z: 10 } },
-    loops: [{ id: 'l1', points: [] }],
-  } as unknown as ImportedGeometry
-  const op = {
-    id: 'op-a3d-1', name: '3D Rough 1', type: 'adaptive_3d', toolId: TOOL_ID,
-    enabled: true, status: 'ready', geometrySelections: [GEO_ID],
-    passes: { stepdown: 2, stepover: 3, stockToLeave: 0, finishPasses: 1, springPasses: 0 },
-    linking: {},
-    heights: {
-      clearanceHeight: 10, clearanceHeightMode: 'absolute', retractHeight: 2,
-      feedHeight: 0.5, topHeight: 0, topHeightMode: 'stock_top',
-      bottomHeight: -5, bottomHeightMode: 'absolute',
-    },
-    params: {
-      maxStepdown: 3, stepover: 0.4, tolerance: 0.05, helixDiameter: 3,
-      radialStockToLeave: 0, axialStockToLeave: 0, cellSize: 0, useStockBoundary: false,
-    },
-  } as unknown as Operation
-  const setup = {
-    id: SETUP_ID, name: 'Setup 1', wcs: { origin: { x: 0, y: 0, z: 0 } },
-    operations: [op],
-  } as unknown as Setup
-  act(() => {
-    useCamStore.setState((s) => ({
-      toolLibrary: [flatTool],
-      project: {
-        ...s.project, geometry: [geo], setups: [setup],
-        activeSetupId: SETUP_ID, activeOperationId: 'op-a3d-1',
-      },
-      viewer: { ...s.viewer, selectedGeometryId: null, selectedStockId: null, selectedNestId: null },
-    } as never))
-  })
-}
-
-function seedSmartAdaptive3dOp(): void {
-  seedAdaptive3dOp()
-  act(() => {
-    useCamStore.setState((state) => ({
-      previewOperationSmartHeightPlan: previewExactPlan,
-      project: {
-        ...state.project,
-        setups: state.project.setups.map(setup => ({
-          ...setup,
-          operations: setup.operations.map(operation => operation.id === 'op-a3d-1'
-            ? {
-                ...operation,
-                smartHeight: {
-                  kind: 'smart_v2',
-                  intent: buildAdaptive3dSmartIntent({
-                    setupId: SETUP_ID,
-                    geometryIds: [GEO_ID],
-                    safetyIntent: defaultHeightIntent(),
-                    mode: 'current_material',
-                  }),
-                },
-              }
-            : operation),
-        })),
-      },
-    }))
-  })
-}
-
-describe('PropertiesPanel adaptive_3d edit smoke', () => {
-  it('renders the editable param block for an adaptive_3d op (hooks-order gate)', () => {
-    seedAdaptive3dOp()
-    render(<PropertiesPanel />)
-    expect(screen.getByText('Properties')).not.toBeNull()
-    expect(screen.getByTestId('props-adaptive3d-edit')).not.toBeNull()
-    // The adaptive_3d-specific rows render (not the shared stepdown/stock rows).
-    expect(screen.getByText('Max stepdown')).not.toBeNull()
-    expect(screen.getByText('Stepover (fraction)')).not.toBeNull()
-    expect(screen.getByText('Wall lead-in radius')).not.toBeNull()
-    expect(screen.getByText('Wall lead-out radius')).not.toBeNull()
-    expect(screen.getByText('Loopback fillet')).not.toBeNull()
-    expect(screen.getByText('Integral wall-follow')).not.toBeNull()
-    expect(screen.getByText('Maximum direct wall ride')).not.toBeNull()
-    expect(screen.getByRole('radio', { name: /Clear all stock - everything that is not the part/i })).not.toBeNull()
-  })
-
-  it('requires a V2 material-source choice for an operation without valid authority', () => {
-    seedAdaptive3dOp()
-    render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-adaptive3d-repair-height-note')).not.toBeNull()
-    const source = screen.getByRole('combobox', { name: 'Adaptive material source' }) as HTMLSelectElement
-    expect(source.value).toBe('repair_required')
-    fireEvent.change(source, { target: { value: 'initial_stock' } })
-    const updated = useCamStore.getState().project.setups[0].operations[0]
-    expect(updated.smartHeight).toMatchObject({
-      kind: 'smart_v2', intent: { policy: { variant: 'initial_stock' } },
-    })
-    expect(updated.status).toBe('pending')
-  })
-
-  it('keeps Adaptive V2 safety edits in the authoritative intent', async () => {
-    seedSmartAdaptive3dOp()
-    render(<PropertiesPanel />)
-    await waitFor(() => {
-      // WO-2007 (CS 21): the live plan is read from the height rows, not a diagnostics copy.
-      expect(screen.queryByTestId('props-live-height-plan-loading')).toBeNull()
-      expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/ mm WCS/)
-    })
-    const clearanceRow = screen.getByTestId('props-height-row-clearance')
-    const clearance = clearanceRow.querySelector('input') as HTMLInputElement
-    fireEvent.focus(clearance)
-    fireEvent.change(clearance, { target: { value: '22' } })
-    fireEvent.blur(clearance)
-    const updated = useCamStore.getState().project.setups[0].operations[0]
-    expect(updated.smartHeight).toMatchObject({
-      kind: 'smart_v2',
-      intent: {
-        policy: { variant: 'current_material' },
-        safety: { clearance: { offsetMm: 22 } },
-      },
-    })
-  })
-
-  it('shows a Cancel button only while an adaptive_3d op is computing; clicking it is safe', () => {
-    seedAdaptive3dOp() // seeded status: 'ready'
-    render(<PropertiesPanel />)
-    // Idle op -> no cancel control.
-    expect(screen.queryByTestId('props-adaptive3d-cancel')).toBeNull()
-
-    // Flip the op to 'computing' -> the store subscription re-renders the panel.
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          setups: s.project.setups.map((st) => ({
-            ...st,
-            operations: st.operations.map((o) =>
-              o.id === 'op-a3d-1' ? { ...o, status: 'computing' } : o,
-            ),
-          })),
-        },
-      } as never))
-    })
-    const cancelBtn = screen.getByTestId('props-adaptive3d-cancel')
-    expect(cancelBtn).not.toBeNull()
-
-    // No live compute is registered (no tracked aborter), so the wired action is
-    // a safe no-op — it must not throw when clicked.
-    expect(() => fireEvent.click(cancelBtn)).not.toThrow()
-    expect(typeof useCamStore.getState().cancelAdaptive3dCompute).toBe('function')
-    // Calling the action directly with an unknown opId is also a no-op.
-    expect(() => useCamStore.getState().cancelAdaptive3dCompute('no-such-op')).not.toThrow()
-  })
-
-  it('toggling clip-to-stock writes op.params and marks the op outdated', () => {
-    seedAdaptive3dOp()
-    render(<PropertiesPanel />)
-
-    const block = screen.getByTestId('props-adaptive3d-edit')
-    // Select Clear all stock by its explicit radio label, not by control position.
-    const clip = within(block).getByRole('radio', {
-      name: /Clear all stock - everything that is not the part/i,
-    }) as HTMLInputElement
-    expect(clip.checked).toBe(false)
-    fireEvent.click(clip)
-
-    const op = useCamStore.getState().project.setups[0].operations[0]
-    expect((op.params as { useStockBoundary?: boolean }).useStockBoundary).toBe(true)
-    expect(op.status).toBe('outdated')
-  })
-
-  it('defaults to climb and persists an explicit conventional direction', () => {
-    seedAdaptive3dOp()
-    render(<PropertiesPanel />)
-
-    const direction = screen.getByTestId('props-adaptive3d-milling-direction') as HTMLSelectElement
-    expect(direction.value).toBe('climb')
-    // WO-2007 fix round (CS 21): the fixed 'Entry' read-out is gone - nothing to change there.
-    expect(screen.queryByText('Automatic closed-region entry')).toBeNull()
-    fireEvent.change(direction, { target: { value: 'conventional' } })
-
-    const op = useCamStore.getState().project.setups[0].operations[0]
-    expect((op.params as { millingDirection?: string }).millingDirection).toBe('conventional')
-    expect(op.status).toBe('outdated')
-  })
-
-  it('persists Adaptive 3D wall-transition and loopback controls', () => {
-    seedAdaptive3dOp()
-    render(<PropertiesPanel />)
-
-    const edit = screen.getByTestId('props-adaptive3d-edit')
-    const inputFor = (label: string): HTMLInputElement => {
-      const row = within(edit).getByText(label).closest('.props-group')
-      const input = row?.querySelector('input')
-      if (!(input instanceof HTMLInputElement)) throw new Error(`missing input for ${label}`)
-      return input
-    }
-    const leadIn = inputFor('Wall lead-in radius')
-    const leadOut = inputFor('Wall lead-out radius')
-    const loopback = inputFor('Loopback fillet')
-    const maxWallRide = inputFor('Maximum direct wall ride')
-    const wallFollowRow = within(edit).getByText('Integral wall-follow').closest('.props-group')
-    const wallFollow = wallFollowRow?.querySelector('input')
-    if (!(wallFollow instanceof HTMLInputElement)) throw new Error('missing integral wall-follow input')
-    expect(leadIn.value).toBe('0')
-    expect(leadOut.value).toBe('0')
-    expect(loopback.value).toBe('25')
-    expect(wallFollow.checked).toBe(true)
-    expect(maxWallRide.value).toBe('200')
-
-    fireEvent.change(leadIn, { target: { value: '1.5' } })
-    fireEvent.blur(leadIn)
-    fireEvent.change(leadOut, { target: { value: '2.5' } })
-    fireEvent.blur(leadOut)
-    fireEvent.change(loopback, { target: { value: '40' } })
-    fireEvent.blur(loopback)
-    fireEvent.change(maxWallRide, { target: { value: '300' } })
-    fireEvent.blur(maxWallRide)
-    fireEvent.click(wallFollow)
-
-    const op = useCamStore.getState().project.setups[0].operations[0]
-    expect(op.params).toMatchObject({
-      wallLeadInRadius: 1.5,
-      wallLeadOutRadius: 2.5,
-      loopbackFilletPct: 40,
-      integralWallFollow: false,
-      integralWallFollowLengthFactor: 3,
-    })
-    expect(op.status).toBe('outdated')
-  })
-
-  it('default render (op just created) has useStockBoundary off and NO overshoot field', () => {
-    seedAdaptive3dOp() // seeded params: useStockBoundary false, no stockEdgeOvershoot
-    render(<PropertiesPanel />)
-    // The edit block mounted (no hooks-order break) but the optional field is absent.
-    expect(screen.getByTestId('props-adaptive3d-edit')).not.toBeNull()
-    expect(screen.queryByTestId('props-adaptive3d-overshoot-caution')).toBeNull()
-    expect(screen.queryByText('Edge overshoot')).toBeNull()
-    // HELP-QA-7 (4e4ff54e0) shortened this placeholder to a bare "auto", which
-    // other optional fields also use -- so querying the OLD "auto (tool radius)"
-    // string here would now pass vacuously no matter what rendered. Identify the
-    // field by the tooltip that carries its meaning instead.
-    expect(
-      screen.queryAllByPlaceholderText('auto')
-        .filter((el) => (el.getAttribute('data-tooltip') ?? '').includes('Auto = tool radius')),
-    ).toEqual([])
-  })
-
-  it('reveals Edge overshoot when Clear whole stock is on; edits write a number, clearing writes undefined (auto); each marks outdated', () => {
-    seedAdaptive3dOp()
-    render(<PropertiesPanel />)
-
-    const block = screen.getByTestId('props-adaptive3d-edit')
-    // Select Clear all stock by its explicit radio label, not by control position.
-    const clear = within(block).getByRole('radio', {
-      name: /Clear all stock - everything that is not the part/i,
-    }) as HTMLInputElement
-    expect(clear.checked).toBe(false)
-    fireEvent.click(clear)
-
-    // Field + caution now render.
-    expect(screen.getByTestId('props-adaptive3d-overshoot-caution')).not.toBeNull()
-    // HELP-QA-7 (4e4ff54e0): short "auto" placeholder, meaning in the tooltip.
-    const input = screen.getByPlaceholderText('auto') as HTMLInputElement
-    expect(input.getAttribute('data-tooltip')).toContain('Auto = tool radius')
-    expect(input.value).toBe('') // auto (undefined) shows blank
-
-    const params = () =>
-      useCamStore.getState().project.setups[0].operations[0].params as {
-        useStockBoundary?: boolean; stockEdgeOvershoot?: number
-      }
-    // Toggling on already wrote the boolean + marked outdated.
-    expect(params().useStockBoundary).toBe(true)
-    expect(params().stockEdgeOvershoot).toBeUndefined()
-
-    // Type a finite value and commit (blur) -> writes a number, marks outdated.
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: '1.5' } })
-    fireEvent.blur(input)
-    expect(params().stockEdgeOvershoot).toBe(1.5)
-    expect(useCamStore.getState().project.setups[0].operations[0].status).toBe('outdated')
-
-    // Clear the field back to blank -> writes undefined (AUTO round-trip).
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: '' } })
-    fireEvent.blur(input)
-    expect(params().stockEdgeOvershoot).toBeUndefined()
-    expect(useCamStore.getState().project.setups[0].operations[0].status).toBe('outdated')
   })
 })

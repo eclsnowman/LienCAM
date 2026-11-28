@@ -83,6 +83,18 @@ describe('CAM-13 store: importBrepGeometry applies embedded name/color', () => {
     expect(geo!.color).toBe(BREP_DEFAULT_COLOR)
   })
 
+  it('M3 B1: a CAD default embedded name ("Part 1", "Body1", "Untitled") gives way to the file name', async () => {
+    for (const [embedded, file, expected] of [['Part 1', 'Tray.step', 'Tray'], ['Body1', 'clamp-jaw.step', 'clamp-jaw'], ['Untitled', 'base plate.stp', 'base plate'], ['PART', 'cover.step', 'cover']] as const) {
+      readStepDisplayAttributes.mockResolvedValue({ name: embedded, color: undefined, partCount: 1 })
+      await useCamStore.getState().importBrepGeometry(fakeStepFile(file))
+      expect(newestGeometry(file)!.name).toBe(expected)
+    }
+    // a real name that only starts like a default stays
+    readStepDisplayAttributes.mockResolvedValue({ name: 'Part holder', color: undefined, partCount: 1 })
+    await useCamStore.getState().importBrepGeometry(fakeStepFile('holder.step'))
+    expect(newestGeometry('holder.step')!.name).toBe('Part holder')
+  })
+
   it('a failed attribute read degrades to defaults AND emits a named console warning', async () => {
     readStepDisplayAttributes.mockResolvedValue({ partCount: 0, warning: 'kernel init failed' })
     await useCamStore.getState().importBrepGeometry(fakeStepFile('vendor.step'))

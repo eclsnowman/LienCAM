@@ -51,7 +51,7 @@ function source(params: Partial<ContourParams> = {}, extra: Partial<Operation> =
     heights: { clearanceHeight: 30, retractHeight: 25, feedHeight: 22, topHeight: 0, bottomHeight: -6 },
     smartHeight: { kind: 'smart_v2', intent: { bottom: -6 } },
     passes: { stepdown: 2, stepover: 1.5, stockToLeave: 0.3, floorStockToLeave: 0.1, finishPasses: 1, springPasses: 1 },
-    linking: { entryType: 'ramp_linear', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+    linking: { entryType: 'ramp_linear', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, },
     params: {
       geometryId: 'part', loopIds: [], side: 'outer', direction: 'climb',
       tabs: true, tabWidth: 8, tabHeight: 1.5, tabCount: 4, contourFinishMode: 'final', ...params,
@@ -98,7 +98,7 @@ describe('WO-3221 Create tab removal contour: target identities', () => {
     targets.forEach((target, k) => {
       const expected = walk(loop.path, (k + 0.5) * loop.perimeter / 4)
       expect(Math.hypot(target.center.x - expected.x, target.center.y - expected.y)).toBeLessThan(1e-6)
-      expect(target).toMatchObject({ width: 8, height: 1.5, shape: 'box' })
+      expect(target).toMatchObject({ width: 8, height: 1.5, shape: 'triangular' }) // unset shape is ramped (spec section 7)
     })
   })
 
@@ -238,12 +238,14 @@ describe('WO-3221 the saved binding', () => {
     }
   })
 
-  it('a binding makes the cleanup predecessor-dependent; a contour without one is unchanged', () => {
-    expect(operationDependsOnPredecessors(source())).toBe(false)
+  // Spec L3: ordinary contours and pockets also depend on potential stock
+  // history; the tab-removal binding remains specific to cleanup contours.
+  it('keeps stock dependency with or without a tab-removal binding', () => {
+    expect(operationDependsOnPredecessors(source())).toBe(true)
     expect(operationDependsOnPredecessors(bound())).toBe(true)
     // Only a contour reads the binding key.
     const pocket = { ...source(), type: 'pocket_2d', params: { tabRemovalSource: {} } } as unknown as Operation
-    expect(operationDependsOnPredecessors(pocket)).toBe(false)
+    expect(operationDependsOnPredecessors(pocket)).toBe(true)
     expect(hasTabRemovalBinding(pocket)).toBe(false)
   })
 

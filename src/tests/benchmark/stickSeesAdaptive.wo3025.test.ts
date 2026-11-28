@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3025: the alpha.3 measuring stick sees adaptive (WO-3019 item 9 a-e).
 // Fast checks only: one real 2D plan through the production chain runner, scene and scoring
 // checks, and the committed result of the long re-record (src/tests/evidence/WO-3025/).
@@ -104,10 +105,10 @@ describe('WO-3025 the measuring stick sees adaptive', () => {
   })
 
   it('the committed baseline carries the re-recorded adaptive rows', () => {
-    const baseline = JSON.parse(readFileSync('src/tests/benchmark/baseline.alpha3.json', 'utf8')) as {
+    const baseline = JSON.parse(readFileSync(fixturePath('src/tests/benchmark/baseline.alpha3.json'), 'utf8')) as {
       sourceCommit: string; reason: string; rows: { key: string; opType: string; status?: string; metrics: Record<string, { value: number | null }> }[] }
     expect(baseline.reason).toMatch(/^WO-3025: /)
-    const recorded = JSON.parse(readFileSync('src/tests/evidence/WO-3025/recorded-rows.json', 'utf8')) as {
+    const recorded = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-3025/recorded-rows.json'), 'utf8')) as {
       source: string; rows: { key: string; nonTimingSha256: string }[] }
     expect(baseline.sourceCommit).toBe(recorded.source)
     expect(baseline.rows.map(row => row.key)).toEqual(alpha3Chains().flatMap(c => c.steps.map(step =>

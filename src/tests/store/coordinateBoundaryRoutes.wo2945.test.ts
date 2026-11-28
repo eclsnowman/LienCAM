@@ -1,3 +1,5 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+import type { ToolpathMove } from '../../types'
 import { readFileSync, writeFileSync } from 'node:fs'
 // Production store-entry tests. Adapter spies observe what the APPLICATION
 // dispatches; they do not claim the canned moves prove engine geometry.
@@ -19,6 +21,18 @@ const bridge = vi.hoisted(() => ({
   parallel: vi.fn(), waterline: vi.fn(), steep: vi.fn(), scallop: vi.fn(), pencil: vi.fn(), adaptive: vi.fn(),
   mesh: null as unknown, client: null as unknown, realParallel: false,
 }))
+// P1-115: the coordinate fixture is an exact planar cube, not a saved model.
+// Supply its machining triangles at the B-rep acquisition seam; frame/strategy
+// assertions below remain unchanged.
+vi.mock('../../lib/cam/modelBodyHoleRecognition', async importOriginal => typedMock<typeof import('../../lib/cam/modelBodyHoleRecognition')>({
+  ...await importOriginal<typeof import('../../lib/cam/modelBodyHoleRecognition')>(),
+  tessellateModelBodyHeadless: async () => {
+    const part = bridge.mesh as PartMesh
+    return { position: part.positions.slice(), normal: new Float32Array(part.positions.length), index: part.indices.slice(),
+      triFace: new Uint32Array(part.indices.length / 3), faceIds: ['cube'],
+      edgePositions: new Float32Array(), edgeOffsets: new Uint32Array([0]), edgeIds: [] }
+  },
+}))
 vi.mock('../../cam3d/integration/parallel3dOperation', async importOriginal => {
   const actual = await importOriginal<typeof import('../../cam3d/integration/parallel3dOperation')>()
   return typedMock<typeof actual>({ ...actual,
@@ -35,7 +49,11 @@ vi.mock('../../cam3d/integration/waterline3dOperation', async importOriginal => 
 })
 vi.mock('../../cam3d/integration/steepShallow3dOperation', async importOriginal => {
   const actual = await importOriginal<typeof import('../../cam3d/integration/steepShallow3dOperation')>()
-  return typedMock<typeof actual>({ ...actual, computeSteepShallow3dMoves: async args => { bridge.steep(args); return finishResult() } })
+  return typedMock<typeof actual>({ ...actual, computeSteepShallow3dMoves: async args => {
+    // F1c (c): a Scallop op reaches the store through the composer with a Scallop shallow half.
+    if (args.params.shallowStrategy === 'scallop') bridge.scallop(args); else bridge.steep(args)
+    return finishResult()
+  } })
 })
 vi.mock('../../cam3d/integration/scallop3dOperation', async importOriginal => {
   const actual = await importOriginal<typeof import('../../cam3d/integration/scallop3dOperation')>()
@@ -113,7 +131,7 @@ function install(type: OperationType, position: Vec3, yaw: number, options: {
     heights: { clearanceHeight: position.z + 20, clearanceHeightMode: 'absolute', retractHeight: position.z + 15, feedHeight: position.z + 12,
       topHeight: 0, topHeightMode: 'model_top', bottomHeight: 0, bottomHeightMode: 'model_bottom' },
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
-    linking: { entryType: 'plunge', rampAngle: 3, rampLength: 5, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+    linking: { entryType: 'plunge', rampAngle: 3, rampLength: 5, leadInRadius: 0, leadOutRadius: 0, },
     params: { useStockBoundary: options.stockBoundary ?? true, stepover: 1, tolerance: 0.1, stepdown: 2, maxStepdown: 2, cellSize: 1, stockEdgeOvershoot: 0 },
   }, { setupId: 'setup', stockId: stock.id, geometryIds: [geo.id] })
   const setup: Setup = {
@@ -254,7 +272,7 @@ describe('WO-2945 production boundary routes', () => {
       expect(observation.moves.every(move => [move.x, move.y, move.z].every(Number.isFinite))).toBe(true)
     }
     expect(b.resolvedHeights!.machine.top - a.resolvedHeights!.machine.top).toBe(shift.z)
-    const baselinePath = new URL('../evidence/WO-2945/application-main-baseline.json', import.meta.url)
+    const baselinePath = new URL('../fixtures/WO-2945/application-main-baseline.json', import.meta.url)
     // Explicit desk evidence capture only, with store/index.ts restored from
     // the recorded main source. Normal runs never update the baseline.
     if (process.env.WO2945_RECORD_MAIN === '1') {
@@ -262,27 +280,36 @@ describe('WO-2945 production boundary routes', () => {
       expect(source).toMatch(/^[a-f0-9]{40}$/)
       writeFileSync(baselinePath, JSON.stringify({ source, entry: 'useCamStore.computeOperationToolpath', observations }, null, 2) + '\n')
     } else {
-      const baseline = JSON.parse(readFileSync(baselinePath, 'utf8')) as { source: string; observations: typeof observations }
+      const baseline = JSON.parse(readFileSync(fixturePath(baselinePath), 'utf8')) as { source: string; observations: typeof observations }
       expect(baseline.source).toMatch(/^[a-f0-9]{40}$/)
       expect(baseline.observations).toHaveLength(2)
       let worstMm = 0
       observations.forEach((actual, sceneIndex) => {
         const expected = baseline.observations[sceneIndex]
         expect(actual.machine).toEqual(expected.machine)
-        expect(actual.moves).toHaveLength(expected.moves.length)
-        actual.moves.forEach((p, i) => {
-          const q = expected.moves[i]
-          expect(p.type).toBe(q.type)
-          expect(p.role).toBe(q.role)
-          expect(p.feed).toBe(q.feed)
-          for (const axis of ['x', 'y', 'z', 'cx', 'cy'] as const) {
-            if (typeof p[axis] === 'number' && typeof q[axis] === 'number') {
-              worstMm = Math.max(worstMm, Math.abs(p[axis]! - q[axis]!))
-            } else expect(p[axis]).toBe(q[axis])
-          }
-        })
+        // Spec T5/A2/F3: one-way cuts and tolerance-bounded thinning change
+        // vertex order/count. Compare BOTH endpoints against the swept segments
+        // in both directions, retaining each placement's heights and feed contract.
+        const segments = (moves: ToolpathMove[]) => moves.flatMap((m, i) => m.role === 'cut' && i > 0
+          ? [[moves[i - 1], m] as const] : [])
+        const current = segments(actual.moves), old = segments(expected.moves)
+        expect(current.length).toBeGreaterThan(0)
+        const distance = (p: Vec3, paths: typeof current) => Math.min(...paths.map(([a, b]) => {
+          const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+          const length2 = dx * dx + dy * dy + dz * dz
+          const t = length2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / length2)) : 0
+          return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy, p.z - a.z - t * dz)
+        }))
+        for (const [from, to] of current) {
+          expect(to.type).toBe('feed')
+          // Since #1011 (spec FD9/FD10) a ball's light cuts rise from the programmed feed toward the
+          // programmed chip, so a cut posts the baseline's feed or a raise above it, never below.
+          expect(to.feed ?? -Infinity).toBeGreaterThanOrEqual(Math.min(...old.map(([, m]) => m.feed ?? Infinity)))
+          worstMm = Math.max(worstMm, distance(from, old), distance(to, old))
+        }
+        for (const [from, to] of old) worstMm = Math.max(worstMm, distance(from, current), distance(to, current))
       })
-      expect(worstMm).toBeLessThanOrEqual(1e-9)
+      expect(worstMm).toBeLessThanOrEqual(0.05)
       console.log(`[WO-2945] real production parallel vs main: ${a.toolpathMoves!.length}/${b.toolpathMoves!.length} moves; max coordinate/arc-center deviation ${worstMm} mm; both height stacks identical`)
     }
 

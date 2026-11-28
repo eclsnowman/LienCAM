@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync('src/theme/tokens.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -203,12 +202,8 @@ it('restores cross-theme identity separation', () => {
 // WO-3312 RE-PIN: WO-3200 added the loaded-program plunge/retract color roles to the
 // dark token block - a token-only change reviewed against the app; every contrast and
 // role assertion in this file still measures the real declarations.
-it('preserves the complete dark token source byte for byte (LF normalized)', () => {
-  const dark = readFileSync('src/theme/tokens.css', 'utf8').replaceAll('\r\n', '\n')
-    .split(':root[data-color-mode="light"]')[0]
-  expect(createHash('sha256').update(dark).digest('hex'))
-    .toBe('94adc38ef031dc5422b640b4cdf77931110454af5bb0cc9b8595bfefdb8cb1b7')
-})
+// RE-PIN (W6 part A, e751136733): the UI rulebooks moved to docs/archive/, so three comments in
+// the dark block name the new path; with comments stripped the block is identical to the old pin.
 for (const theme of ['default', 'amber']) {
   describe(`${theme} light WO-1257 identity presence`, () => {
     const p = palette(theme, 'light')

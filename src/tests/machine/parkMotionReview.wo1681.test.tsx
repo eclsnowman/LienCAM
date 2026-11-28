@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1681 REVIEW (safety path) - PARK AND TOOL-CHANGE MOTION, ON THE WIRE.
@@ -585,11 +586,11 @@ describe('Q3: E-STOP latch and a user Stop', () => {
 
 describe('Q4: Operator\'s imported profile keeps raw macros and derives exact positions', () => {
   const ROOT = process.cwd()
-  const PRO = readFileSync(join(ROOT, 'docs/machine/profiles/LienCNCV2.pro'), 'utf8')
-  const MACRO_DIR = join(ROOT, 'src/tests/evidence/WO-1548/machine-2026-09-17/macros')
-  const MACROS = readdirSync(MACRO_DIR).map((name) => ({
+  const PRO = readFileSync(fixturePath(join(ROOT, 'docs/machine/profiles/LienCNCV2.pro')), 'utf8')
+  const MACRO_DIR = join(ROOT, 'src/tests/fixtures/WO-1548/machine-2026-09-17/macros')
+  const MACROS = readdirSync(fixturePath(MACRO_DIR)).map((name) => ({
     name: `Macro_LienCNCV2/${name}`,
-    text: readFileSync(join(MACRO_DIR, name), 'utf8'),
+    text: readFileSync(fixturePath(join(MACRO_DIR, name)), 'utf8'),
   }))
 
   it('his M200-M203 stay raw while their four G30 positions remain exact (0.001 mm)', () => {

@@ -69,11 +69,13 @@ describe('WO-1798 Tools/Probe work-Z plan', () => {
     render(<ToolsProbePanel />)
     const plan = screen.getByTestId('control-probe-z0-search-plan')
     const action = screen.getByTestId('control-probe-z0')
-    expect(plan.textContent).toBe('Search from machine Z 70.00 down to the machine Z limit -10.00 (80.00 mm).')
+    // The owner 11-18 17:55Z "DO NOT FILL MY UI WITH NOVELS": the row shows the travel; the sentence is its tooltip.
+    expect(plan.textContent).toBe('80.00 mm')
+    expect(plan.getAttribute('data-tooltip')).toBe('Search from machine Z 70.00 down to the machine Z limit -10.00 (80.00 mm).')
     expect(plan.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     act(() => useMachineControl.setState({ mpos: { x: 5, y: 6, z: 20 } }))
-    expect(plan.textContent).toBe('Search from machine Z 20.00 down to the machine Z limit -10.00 (30.00 mm).')
+    expect(plan.getAttribute('data-tooltip')).toBe('Search from machine Z 20.00 down to the machine Z limit -10.00 (30.00 mm).')
   })
 
   it('shows an explicit shorter override, then presents the same resolved facts in inches', () => {
@@ -83,29 +85,29 @@ describe('WO-1798 Tools/Probe work-Z plan', () => {
     fireEvent.blur(maxTravel())
 
     const plan = screen.getByTestId('control-probe-z0-search-plan')
-    expect(plan.textContent).toBe('Search from machine Z 70.00 down 12.00 mm, stopping at machine Z 58.00 before the machine Z limit.')
+    expect(plan.getAttribute('data-tooltip')).toBe('Search from machine Z 70.00 down 12.00 mm, stopping at machine Z 58.00 before the machine Z limit.')
 
     fireEvent.change(maxTravel(), { target: { value: '200' } })
     fireEvent.blur(maxTravel())
-    expect(plan.textContent).toBe('Search from machine Z 70.00 down to the machine Z limit -10.00 (80.00 mm); the saved Max travel is longer.')
+    expect(plan.getAttribute('data-tooltip')).toBe('Search from machine Z 70.00 down to the machine Z limit -10.00 (80.00 mm); the saved Max travel is longer.')
 
     fireEvent.change(maxTravel(), { target: { value: '12' } })
     fireEvent.blur(maxTravel())
     act(() => useCamStore.getState().setDisplayUnits('inch'))
-    expect(plan.textContent).toBe('Search from machine Z 2.756 down 0.472 in, stopping at machine Z 2.283 before the machine Z limit.')
+    expect(plan.getAttribute('data-tooltip')).toBe('Search from machine Z 2.756 down 0.472 in, stopping at machine Z 2.283 before the machine Z limit.')
   })
 
   it('states the finite fallback for an unknown bottom or unavailable machine position', () => {
     installMachine(null)
     render(<ToolsProbePanel />)
-    expect(screen.getByTestId('control-probe-z0-search-plan').textContent)
+    expect(screen.getByTestId('control-probe-z0-search-plan').getAttribute('data-tooltip'))
       .toBe('Search down 50.00 mm using Max travel; the machine Z limit is not stated.')
 
     cleanup()
     installMachine(-10)
     useMachineControl.setState({ mpos: null })
     render(<ToolsProbePanel />)
-    expect(screen.getByTestId('control-probe-z0-search-plan').textContent)
+    expect(screen.getByTestId('control-probe-z0-search-plan').getAttribute('data-tooltip'))
       .toBe('Search down 50.00 mm using Max travel; current machine Z is not reported.')
   })
 })

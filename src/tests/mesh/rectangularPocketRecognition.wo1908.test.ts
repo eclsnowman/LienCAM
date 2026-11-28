@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1908: an STL pocket shows its measured floor.
@@ -270,7 +271,7 @@ const heights = {
 const passes = { stepdown: 2, stepover: 2.4, stockToLeave: 0, finishPasses: 0, springPasses: 0 } as unknown as PassParams
 const linking = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as unknown as LinkingParams
 
 /** A 2D pocket bounded by one picked loop, its bottom the PICKED surface -
@@ -330,6 +331,10 @@ async function computePocket(opId: string, geometryId: string, loopId: string) {
   useCamStore.setState((s) => ({
     project: {
       ...s.project,
+      // TEST-WRONG / Owner 2026-11-24 LATER-23: the catalog's plain block
+      // overlaps this independent specimen. Machine the selected specimen;
+      // other physical bodies are companion-part keep-outs, not metadata.
+      geometry: s.project.geometry.filter(g => g.id === geometryId),
       setups: s.project.setups.map((setup) => setup.id === SETUP_ID
         ? { ...setup, operations: [pocketOp(opId, geometryId, loopId)] }
         : setup),
@@ -398,7 +403,7 @@ function writePocketEvidence(before: Operation, after: Operation, listed: string
     `<text x="20" y="${height - 16}" font-size="15" font-family="sans-serif">Store target list (loadMeshFeatureTargets, loop name): ${listed}</text>`,
     '</svg>',
   ].join('\n')
-  writeFileSync('src/tests/evidence/WO-1908/pocket-before-after.svg', svg + '\n')
+  writeFileSync('.test-scratch/src/tests/evidence/WO-1908/pocket-before-after.svg', svg + '\n')
 }
 
 beforeEach(() => {
@@ -486,16 +491,19 @@ describe('WO-1908: recognition proves a rectangular pocket', () => {
   })
 })
 
+// Compare at micrometre resolution: the last float bits move with unrelated maths changes.
+const round6 = (value: unknown) => JSON.parse(JSON.stringify(value, (_k, v) => typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v))
+
 describe('WO-1908: round features read exactly as they did', () => {
   it('the WO-1846 plate gives the same round features, source ids and all, as main', () => {
     // The plate's own bytes, written by WO-1851's copy of WO-1846's builder and
     // kept in this order's evidence; the expected answer was recorded from
     // main's recogniser BEFORE this order changed it.
-    const bytes = readFileSync('src/tests/evidence/WO-1908/acceptance-plate.stl')
+    const bytes = readFileSync(fixturePath('src/tests/fixtures/WO-1908/acceptance-plate.stl'))
     const plate = recognise(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
-    const onMain = JSON.parse(readFileSync('src/tests/evidence/WO-1908/plate-round-features.main.json', 'utf8'))
-    expect(JSON.parse(JSON.stringify(plate.features))).toEqual(onMain.features)
-    expect(JSON.parse(JSON.stringify(plate.refusals))).toEqual(onMain.refusals)
+    const onMain = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-1908/plate-round-features.main.json'), 'utf8'))
+    expect(round6(plate.features)).toEqual(round6(onMain.features))
+    expect(round6(plate.refusals)).toEqual(round6(onMain.refusals))
     expect(plate.pockets).toEqual([])
   })
 })

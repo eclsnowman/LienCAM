@@ -14,6 +14,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -37,7 +40,7 @@ const { useUiPrefs } = await import('../../store/uiPrefs')
 
 async function mountControlTab() {
   render(<App />)
-  fireEvent.click(screen.getByTestId('mode-tab-control'))
+  fireEvent.click(screen.getByTestId('ui2-tab-control'))
   await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 }
 
@@ -50,6 +53,8 @@ function lineRows(): NodeListOf<Element> {
 }
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
   useMachineControl.getState().clearConsole()
@@ -76,8 +81,8 @@ describe('WO-038: console collapse condenses to last line + MDI', () => {
     expect(consolePanel().querySelector('[data-testid="control-mdi-input"]')).toBeTruthy()
     // No panel header collapsed: no "Console" title, no Clear button.
     expect(consolePanel().querySelector('.panel-header')).toBeNull()
-    expect(screen.queryByText('Console')).toBeNull()
-    expect(screen.queryByText('Clear')).toBeNull()
+    expect(consolePanel().querySelector('.ui2-console-title')?.textContent).toBe('Console')
+    expect(consolePanel().querySelector('button[aria-label="Clear"]')).toBeNull()
     // The expand affordance rides inline instead.
     expect(screen.getByLabelText('Expand the console')).toBeTruthy()
   })

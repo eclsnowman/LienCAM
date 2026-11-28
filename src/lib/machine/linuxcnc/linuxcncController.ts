@@ -705,9 +705,9 @@ export class LinuxCncController implements MachineController {
   /** The gateway's wire name is `jogStart` (LINUXCNC-GATEWAY-PROTOCOL.md). It
    *  arms the gateway's own jog deadman: `jogHold` keeps it alive, and when the
    *  holds stop arriving the GATEWAY stops the axis. */
-  async jogStartContinuous(axis: ControlAxis, direction: 1 | -1, feedMmMin: number): Promise<boolean> {
+  async jogStartContinuous(axis: ControlAxis, direction: 1 | -1, feedMmMin: number, travelLimitMm?: number): Promise<boolean> {
     if (!this.connected()) return false
-    const reply = await this.call('jogStart', { axis, direction, feedMmMin })
+    const reply = await this.call('jogStart', { axis, direction, feedMmMin, ...(travelLimitMm !== undefined ? { travelLimitMm } : {}) })
     this.reportFailure('jogStart', reply)
     return reply.ok && reply.outcome === 'accepted' && reply.v === true
   }
@@ -1131,6 +1131,7 @@ export class LinuxCncController implements MachineController {
       ownsSpindle: flag('ownsSpindle'),
       spindleCommands: flag('spindleCommands'),
     }
+    if (flag('boundedHeldJog')) capabilities.boundedHeldJog = true
     // ADR-0054 item 4: more joints than letters (a slaved gantry, XYYZ).
     const letters = hello.coordinates.toUpperCase().split('')
     if (new Set(letters).size !== letters.length) capabilities.nonIdentityJoints = true

@@ -1,0 +1,344 @@
+{
+  "edit-macros-1680x979": {
+    "open": true,
+    "bleeds": [
+      {
+        "el": "control-preview-cube-holder",
+        "x": 394,
+        "y": 748
+      },
+      {
+        "el": "control-preview-cube",
+        "x": 394,
+        "y": 747
+      },
+      {
+        "el": "control-preview-show",
+        "x": 988,
+        "y": 801
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 377,
+        "y": 758
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 411,
+        "y": 737
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 416,
+        "y": 755
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 372,
+        "y": 739
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 394,
+        "y": 722
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 394,
+        "y": 772
+      },
+      {
+        "el": "kit-showcard-header",
+        "x": 988,
+        "y": 801
+      },
+      {
+        "el": "control-load-menu",
+        "x": 364,
+        "y": 119
+      },
+      {
+        "el": "control-setup-notes-button",
+        "x": 432,
+        "y": 119
+      },
+      {
+        "el": "control-runfrom-plan",
+        "x": 987,
+        "y": 119
+      },
+      {
+        "el": "control-preview-view-top",
+        "x": 1047,
+        "y": 124
+      },
+      {
+        "el": "control-preview-view-front",
+        "x": 1047,
+        "y": 156
+      },
+      {
+        "el": "control-preview-view-right",
+        "x": 1047,
+        "y": 189
+      },
+      {
+        "el": "control-preview-view-iso",
+        "x": 1047,
+        "y": 222
+      },
+      {
+        "el": "control-preview-tool-follow",
+        "x": 1047,
+        "y": 262
+      },
+      {
+        "el": "control-preview-remaining-path",
+        "x": 1047,
+        "y": 295
+      },
+      {
+        "el": "control-preview-fit-machine",
+        "x": 1047,
+        "y": 336
+      },
+      {
+        "el": "control-preview-fit-program",
+        "x": 1047,
+        "y": 369
+      }
+    ]
+  },
+  "gamepad-setup-1680x979": {
+    "open": true,
+    "bleeds": []
+  },
+  "edit-macros-1680x1050": {
+    "open": true,
+    "bleeds": [
+      {
+        "el": "control-preview-cube-holder",
+        "x": 394,
+        "y": 819
+      },
+      {
+        "el": "control-preview-cube",
+        "x": 394,
+        "y": 818
+      },
+      {
+        "el": "control-preview-show",
+        "x": 988,
+        "y": 872
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 377,
+        "y": 829
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 411,
+        "y": 808
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 416,
+        "y": 826
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 372,
+        "y": 810
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 394,
+        "y": 793
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 394,
+        "y": 843
+      },
+      {
+        "el": "kit-showcard-header",
+        "x": 988,
+        "y": 872
+      },
+      {
+        "el": "control-load-menu",
+        "x": 364,
+        "y": 119
+      },
+      {
+        "el": "control-setup-notes-button",
+        "x": 432,
+        "y": 119
+      },
+      {
+        "el": "control-runfrom-plan",
+        "x": 987,
+        "y": 119
+      },
+      {
+        "el": "control-preview-view-top",
+        "x": 1047,
+        "y": 124
+      },
+      {
+        "el": "control-preview-view-front",
+        "x": 1047,
+        "y": 156
+      },
+      {
+        "el": "control-preview-view-right",
+        "x": 1047,
+        "y": 189
+      },
+      {
+        "el": "control-preview-view-iso",
+        "x": 1047,
+        "y": 222
+      },
+      {
+        "el": "control-preview-tool-follow",
+        "x": 1047,
+        "y": 262
+      },
+      {
+        "el": "control-preview-remaining-path",
+        "x": 1047,
+        "y": 295
+      },
+      {
+        "el": "control-preview-fit-machine",
+        "x": 1047,
+        "y": 336
+      },
+      {
+        "el": "control-preview-fit-program",
+        "x": 1047,
+        "y": 369
+      }
+    ]
+  },
+  "gamepad-setup-1680x1050": {
+    "open": true,
+    "bleeds": []
+  },
+  "edit-macros-3840x2160": {
+    "open": true,
+    "bleeds": [
+      {
+        "el": "control-preview-cube-holder",
+        "x": 617,
+        "y": 1813
+      },
+      {
+        "el": "control-preview-cube",
+        "x": 617,
+        "y": 1812
+      },
+      {
+        "el": "control-preview-show",
+        "x": 2628,
+        "y": 1895
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 590,
+        "y": 1828
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 643,
+        "y": 1796
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 651,
+        "y": 1825
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 582,
+        "y": 1800
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 617,
+        "y": 1774
+      },
+      {
+        "el": "kit-viewcube-face",
+        "x": 617,
+        "y": 1851
+      },
+      {
+        "el": "kit-showcard-header",
+        "x": 2628,
+        "y": 1895
+      },
+      {
+        "el": "control-load-menu",
+        "x": 570,
+        "y": 178
+      },
+      {
+        "el": "control-setup-notes-button",
+        "x": 670,
+        "y": 178
+      },
+      {
+        "el": "control-runfrom-plan",
+        "x": 2628,
+        "y": 178
+      },
+      {
+        "el": "control-preview-view-top",
+        "x": 2717,
+        "y": 184
+      },
+      {
+        "el": "control-preview-view-front",
+        "x": 2717,
+        "y": 233
+      },
+      {
+        "el": "control-preview-view-right",
+        "x": 2717,
+        "y": 282
+      },
+      {
+        "el": "control-preview-view-iso",
+        "x": 2717,
+        "y": 331
+      },
+      {
+        "el": "control-preview-tool-follow",
+        "x": 2717,
+        "y": 392
+      },
+      {
+        "el": "control-preview-remaining-path",
+        "x": 2717,
+        "y": 441
+      },
+      {
+        "el": "control-preview-fit-machine",
+        "x": 2717,
+        "y": 502
+      },
+      {
+        "el": "control-preview-fit-program",
+        "x": 2717,
+        "y": 551
+      }
+    ]
+  },
+  "gamepad-setup-3840x2160": {
+    "open": true,
+    "bleeds": []
+  }
+}

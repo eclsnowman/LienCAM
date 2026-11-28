@@ -189,13 +189,15 @@ describe('WO-2681 the path check line says what happened', () => {
     const { pathLine, displaced } = await run({ frames: 2, after: 4 }, slow, 6_100_000)
     expect(displaced).toBe(2)
     const report = pathFidelityReport()!
-    expect(report.samples.total).toBe(60_000)
-    expect(report.verdict).toBe('unknown')
+    // fa8d08eb7c removed the 60000-frame cutoff: every frame of the run is counted now.
+    expect(report.samples.total).toBeGreaterThan(60_000)
+    // The whole job is assessed now, so the two-frame jump is judged: clean, said as a short jump.
+    expect(report.verdict).toBe('clean')
     expect(report.spans).toEqual([])
     expect(report.worst!.deviationMm).toBeCloseTo(JUMP_MM, 6)
     expect(pathLine.text).not.toContain('stayed on the commanded path')
     expect(pathLine.text).toMatch(
-      /^Path check: CANNOT ASSESS the whole job - the first 60000 status frames were recorded, and the rest were not\. In those frames the machine was off the commanded path briefly - 1\.00 mm at G54 .* for 2 status frames \(about \d+ ms\), against a 0\.03 mm threshold, over \d+ matched status frames\. None lasted the 3 status frames that count as leaving the path\.$/,
+      /^Path check: the machine was off the commanded path briefly - 1\.00 mm at G54 .* for 2 status frames \(about \d+ ms\), against a 0\.03 mm threshold, over \d+ matched status frames\. None lasted the 3 status frames that count as leaving the path\.$/,
     )
     expect(pathLine.severity).toBe('warn')
   }, 600_000)

@@ -75,7 +75,7 @@ describe('WO-1478: unbindSketchTextPath preserves the visible position', () => {
   function seed(entities: Sketch['entities']): void {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L', entities, constraints: [],
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [],
         dimensions: [], solveStatus: null,
       },
       sketchHistory: [], projectHistory: [], canUndo: false,

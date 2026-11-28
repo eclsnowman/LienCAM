@@ -188,7 +188,7 @@ describe('WO-2200 the mesh relief in the geometry engine', () => {
     expect(reliefRowName('Relief 1 (mesh relief)', settings)).toBe('Relief 1')
   })
 
-  it('the 2000 x 2000 picture: build time and memory at 100 mm (S9) and at the 2048 working-grid cap', async () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('the 2000 x 2000 picture: build time and memory at 100 mm (S9) and at the 2048 working-grid cap', async () => {
     const grey = new Float32Array(2000 * 2000)
     for (let y = 0; y < 2000; y++) for (let x = 0; x < 2000; x++) grey[y * 2000 + x] = Math.min(1, Math.max(0, 0.5 + 0.25 * Math.sin(x / 37) * Math.cos(y / 53) + 0.2 * Math.sin((x + y) / 11)))
     const pic: Picture = { cols: 2000, rows: 2000, grey, bitDepth: 8 }

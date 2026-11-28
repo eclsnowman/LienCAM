@@ -1,3 +1,5 @@
+import { machineTravel } from '../../types'
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-1008 - the product must check the path it actually flew.
 //
 // WHAT IS REAL HERE AND WHAT IS SYNTHESISED, stated up front because the order
@@ -61,7 +63,7 @@ import {
   type PathFidelitySample,
 } from '../../lib/machine/pathFidelity'
 
-const EVIDENCE = 'src/tests/evidence/MOTION-2026-08-25/'
+const EVIDENCE = 'src/tests/fixtures/MOTION-2026-08-25/'
 
 /** Operator's UCCNC profile: `Linearerror=0.03`, `Cornerserror=0.03`. */
 const SAMPLE_MACHINE_TOLERANCE_MM = 0.03
@@ -92,7 +94,7 @@ interface Capture {
 }
 
 const load = (name: string): Capture =>
-  JSON.parse(fs.readFileSync(EVIDENCE + name, 'utf8')) as Capture
+  JSON.parse(fs.readFileSync(fixturePath(EVIDENCE + name), 'utf8')) as Capture
 
 /**
  * REBUILD THE COMMANDED PROGRAM FOR A RECORDED RUN.
@@ -1092,7 +1094,7 @@ describe('WO-1008 fix round - the PRODUCT arms the check, end to end', () => {
       sessionController: 'declared',
       connect: async (context) => {
         const installed = context.install((events) => new Proxy(new SimulatedController(events, {
-          travelMm: context.machine.travel, homeConvention: PATH_MACHINE_HOME_CONVENTION,
+          travelMm: machineTravel(context.machine), homeConvention: PATH_MACHINE_HOME_CONVENTION,
         }), {
           get(target, property) {
             if (property === 'pathToleranceMm') return undefined

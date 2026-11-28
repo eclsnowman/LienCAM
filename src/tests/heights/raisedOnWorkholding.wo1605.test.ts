@@ -154,21 +154,36 @@ async function checkCase(e: Expectation): Promise<void> {
     expect(reading.highestCuttingZ, 'cutting starts above the part top').toBeGreaterThan(e.partTop + TOL)
   }
   // Every rapid at or above the retract; none below the stock top over the stock.
-  // Pocket 2D (WO-1972 stay-down, WO-2067): below the retract only on the way
-  // into an entry, and never through material still standing.
+  // Pocket 2D returns may stay below Retract wherever the full cutter is
+  // proved clear of the finite remaining stock, including a breakthrough.
   const rapids = reading.moves.filter(isRapid)
   expect(rapids.length, 'rapids').toBeGreaterThan(0)
-  if (e.op === 'pocket_2d') {
-    const violations = rapidViolations(reading.moves, { ...reading.stockXY, topZ: reading.stockTopWcs },
+  if (e.op === 'face') {
+    // Face's shared contract may arrive at depth outside stock or in prior cuts.
+    // Challenge the full cutter against remaining material, not a blanket Z floor.
+    const violations=rapidViolations(reading.moves,{...reading.stockXY,topZ:reading.stockTopWcs},TOOL_RADIUS[e.op],e.bottom)
+    expect(violations,'Face rapids vs remaining stock').toEqual([])
+  } else if (e.op === 'pocket_2d') {
+    const violations = rapidViolations(reading.moves, { ...reading.stockXY, topZ: reading.stockTopWcs, bottomZ: reading.stockBottomWcs },
       TOOL_RADIUS[e.op], e.retract)
-    expect(violations, 'pocket rapids vs the material left').toEqual([])
+    expect(violations, `pocket rapids vs the material left: ${violations.join('; ')}`).toEqual([])
   } else {
     // WO-3083 re-pin (one entry rule, owner 2026-10-23): entries rapid down to 1 mm above the
     // material they meet (was the Feed plane / Retract), so the rapid floor is that entry start.
     const entryFloor = Math.min(e.retract, Math.min(e.top, reading.stockTopWcs) + 1)
-    expect(reading.lowestRapidZ, 'lowest rapid Z').toBeGreaterThanOrEqual(entryFloor - TOL)
-    if (Number.isFinite(reading.lowestRapidOverStockZ)) {
-      expect(reading.lowestRapidOverStockZ, 'lowest rapid over the stock').toBeGreaterThanOrEqual(e.top - TOL)
+    // D14 (#925): native G83 rapids back down inside its own hole to the depth
+    // already reached. Those re-approaches are not entries: leave out a rapid
+    // whose XY column an earlier fed move has already cut to or below it.
+    const inOwnHole = (m: ToolpathMove, i: number) => reading.moves.slice(0, i).some(p => !isRapid(p)
+      && Math.abs(p.x - m.x) < 1e-6 && Math.abs(p.y - m.y) < 1e-6 && p.z <= m.z + 1e-6)
+    const entryRapids = reading.moves.filter((m, i) => isRapid(m) && !(e.op === 'drill' && inOwnHole(m, i)))
+    const overStock = (m: ToolpathMove) => m.x > reading.stockXY.minX && m.x < reading.stockXY.maxX
+      && m.y > reading.stockXY.minY && m.y < reading.stockXY.maxY
+    const lowestRapidZ = Math.min(...entryRapids.map(m => m.z))
+    const lowestOverStock = Math.min(...entryRapids.filter(overStock).map(m => m.z))
+    expect(lowestRapidZ, 'lowest rapid Z').toBeGreaterThanOrEqual(entryFloor - TOL)
+    if (Number.isFinite(lowestOverStock)) {
+      expect(lowestOverStock, 'lowest rapid over the stock').toBeGreaterThanOrEqual(e.top - TOL)
     }
   }
   // Nothing below the stock bottom, except a through cut's own breakthrough.
@@ -236,6 +251,12 @@ describe('WO-2067 controls: a Pocket 2D rapid is held to the material left', () 
     expect(rapidViolations(moves, block, 3, 5)).toEqual([])
   })
 
+  it('passes an exterior box-tangent arrival and rejects a positive-volume graze', () => {
+    const path=(x:number)=>[rapid(x,20,5),rapid(x,20,-2),feed(x,20,-3,'plunge'),rapid(x,20,5)]
+    expect(rapidViolations(path(-3),block,3,5)).toEqual([])
+    expect(rapidViolations(path(-2.98),block,3,5).some(v=>v.includes('crosses material'))).toBe(true)
+  })
+
   it('NEGATIVE: a rapid across uncut stock at cut depth fails', () => {
     const moves = [...slot, rapid(20, 30, -3), feed(20, 30, -6, 'plunge'), rapid(20, 30, 5)]
     const violations = rapidViolations(moves, block, 3, 5)
@@ -263,6 +284,16 @@ describe('WO-2067 controls: a Pocket 2D rapid is held to the material left', () 
 
   // WO-2067 audit (attempt 2): the replay used to start at move 1, so the
   // operation's very first move was never checked.
+  it('a breakthrough return sees no fictional stock below a completely cut-through column',()=>{
+    const moves=[...slot,rapid(20,10,-3.2),rapid(12,10,-3.2),rapid(12,10,5)]
+    expect(rapidViolations(moves,{...block,bottomZ:-3},3,5)).toEqual([])
+  })
+
+  it('a below-bottom return still rejects uncleared material above the tool',()=>{
+    const moves=[rapid(30,30,5),rapid(30,30,-3.2),rapid(30,30,5)]
+    expect(rapidViolations(moves,{...block,bottomZ:-3},3,5).some(v=>v.includes('crosses material'))).toBe(true)
+  })
+
   it('NEGATIVE: a first rapid below Retract over untouched stock fails', () => {
     const moves = [rapid(20, 20, -1), feed(20, 20, -3, 'plunge'), rapid(20, 20, 5)]
     const violations = rapidViolations(moves, block, 3, 5)
@@ -270,17 +301,14 @@ describe('WO-2067 controls: a Pocket 2D rapid is held to the material left', () 
     expect(violations[0]).toMatch(/^move 0: rapid at \(20\.00, 20\.00, -1\.000\) crosses material standing at Z 0\.000$/)
   })
 
-  it('NEGATIVE: a first rapid below Retract that leads into no entry fails, even over air', () => {
+  it('a first rapid proved outside stock may rise without an entry', () => {
     const moves = [rapid(60, 60, 1), rapid(60, 60, 15)]
-    expect(rapidViolations(moves, block, 3, 5)).toEqual([
-      'move 0: rapid at Z 1.000 below 5 does not lead into an entry',
-    ])
+    expect(rapidViolations(moves, block, 3, 5)).toEqual([])
   })
 
-  it('NEGATIVE: a rapid below Retract that leads into no entry fails, even over air', () => {
+  it('a below-Retract return through proved air may exit without an entry', () => {
     const moves = [...slot, rapid(20, 10, 1), rapid(60, 60, 1), rapid(60, 60, 5)]
     const violations = rapidViolations(moves, block, 3, 5)
-    expect(violations.length, violations.join('\n')).toBe(2)
-    for (const v of violations) expect(v).toMatch(/does not lead into an entry$/)
+    expect(violations, violations.join('\n')).toEqual([])
   })
 })

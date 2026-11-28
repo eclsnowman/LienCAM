@@ -62,7 +62,7 @@ function readyProject(
     },
     linking: {
       entryType: 'plunge', rampAngle: 2, rampLength: 5, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     params: {},
     // Smart Height V2 is the only authority (2e5678b7): a current operation

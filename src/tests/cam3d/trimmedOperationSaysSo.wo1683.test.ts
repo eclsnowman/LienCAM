@@ -78,7 +78,8 @@ vi.mock('../../cam3d/integration/parallel3dOperation', async (importOriginal) =>
 }))
 
 const { useCamStore } = await import('../../store')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { OperationPropertiesCard: DesignTree } = await import('../../ui2/operation-card')
+const { tokenCss } = await import('../../theme/tokens')
 
 // ── The block, the cavity, the tool (same as WO-1678) ────────────────────────
 
@@ -105,7 +106,7 @@ function mill(stickout: number): Tool {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function bbox(min: Vec3, max: Vec3): BoundingBox {
@@ -246,10 +247,10 @@ describe('WO-1683: a trimmed operation says it did not reach full depth', () => 
     expect(stopLines[0]).toMatch(/[\d.]+ mm of cutting path was left uncut, .*; reached Z [\d.]+ of Z [\d.]+ asked/)
 
     render(createElement(DesignTree))
-    const badge = document.querySelector('.tree-op-reach-shortfall')
+    const badge = document.querySelector('[data-testid="operation-card-state"][data-tone="warn"]')
     expect(badge).not.toBeNull()
-    expect(badge!.getAttribute('data-tooltip')).toContain('Stopped short')
-    expect(badge!.getAttribute('data-tooltip')).toContain(`${op.reachShortfall!.uncutMm.toFixed(1)} mm`)
+    expect(badge!.textContent).toBe('Stopped short')
+    expect(document.querySelector('[data-testid="operation-card-reason"]')!.textContent).toContain(`${op.reachShortfall!.uncutMm.toFixed(1)} mm`)
     captureRow('trimmed')
   })
 
@@ -261,7 +262,7 @@ describe('WO-1683: a trimmed operation says it did not reach full depth', () => 
     expect(linesFor().filter((l) => l.includes('cut stopped at'))).toEqual([])
 
     render(createElement(DesignTree))
-    expect(document.querySelector('.tree-op-reach-shortfall')).toBeNull()
+    expect(document.querySelector('[data-testid="operation-card-state"][data-tone="warn"]')).toBeNull()
     captureRow('not-trimmed')
   })
 
@@ -275,7 +276,7 @@ describe('WO-1683: a trimmed operation says it did not reach full depth', () => 
     expect(cleared.reachShortfall).toBeUndefined()
 
     render(createElement(DesignTree))
-    expect(document.querySelector('.tree-op-reach-shortfall')).toBeNull()
+    expect(document.querySelector('[data-testid="operation-card-state"][data-tone="warn"]')).toBeNull()
   })
 })
 
@@ -283,7 +284,7 @@ describe('WO-1683: a trimmed operation says it did not reach full depth', () => 
 
 afterAll(async () => {
   if (Object.keys(rowHtml).length === 0) return
-  const dir = evidenceOutDir(join(process.cwd(), 'src', 'tests', 'evidence', 'WO-1683'))
+  const dir = evidenceOutDir(join(process.cwd(), '.test-scratch', 'src', 'tests', 'evidence', 'WO-1683'))
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'summary.txt'), [
     `WO-1683 - cavity ${CAVITY.x} x ${CAVITY.y} x ${CAVITY.depth} deep in a ${OUTER.x} x ${OUTER.y} x ${OUTER.z} block.`,
@@ -294,8 +295,9 @@ afterAll(async () => {
   let css = ''
   try {
     css = [
-      readFileSync(join(process.cwd(), 'src', 'theme', 'tokens.css'), 'utf8'),
-      readFileSync(join(process.cwd(), 'src', 'styles', 'app.css'), 'utf8'),
+      tokenCss(),
+      readFileSync('src/components/kit/surfaces/surfaces.css', 'utf8'),
+      readFileSync('src/ui2/operation-card/opcard.css', 'utf8'),
     ].join('\n')
   } catch (err) {
     console.warn('[WO-1683 evidence] could not read app CSS for the row screenshot:', err)
@@ -309,9 +311,9 @@ afterAll(async () => {
         const page = await browser.newPage({ viewport: { width: 420, height: 900 } })
         await page.setContent(
           `<!doctype html><html><head><style>${css}</style></head>` +
-          `<body style="background:var(--bg-secondary,#1a1a1a);margin:0;">${html}</body></html>`,
+          `<body data-ui2 data-ui2-theme="dark" style="background:var(--panel);margin:0;">${html}</body></html>`,
         )
-        const row = page.locator('[data-testid="tree-name-op"]').first()
+        const row = page.locator('[data-testid="operation-card-state"]').first()
         await row.scrollIntoViewIfNeeded().catch(() => {})
         await page.screenshot({ path: join(dir, `tree-row-${label}.png`) })
         await page.close()

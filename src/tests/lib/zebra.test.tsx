@@ -49,13 +49,14 @@ describe('zebra stripes on modeled-body materials', () => {
     expect(compile(a).fragmentShader).toBe(compile(b).fragmentShader)
   })
 
-  it('the vertex-AO patch chains onto it: both land, and the AO cache key stays as pinned', () => {
+  it('the vertex-AO patch chains onto it: both land in the shared studio program', () => {
     const m = createModeledBodyMaterial({ vertexColors: true })
     patchMaterialForAO(m)
     const shader = compile(m)
     expect(shader.fragmentShader).toContain('uniform float uZebra;')
     expect(shader.fragmentShader).toContain('vGeo23Ao')
-    expect(m.customProgramCacheKey()).toBe('geo23-ao')
+    // Owner 2026-11-17 round 3, Visual V1: the composed studio shader needs a distinct program key.
+    expect(m.customProgramCacheKey()).toBe('geo23-ao-studio-v1-body-fill')
   })
 
   it('a material without the stripe code is left alone', () => {

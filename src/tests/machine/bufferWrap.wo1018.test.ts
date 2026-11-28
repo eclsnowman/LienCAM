@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import fs from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
@@ -17,7 +18,7 @@ import type {
   StreamerProgress,
 } from '../../lib/machine/controller'
 
-const RECORDED_RUN = 'src/tests/evidence/CHORD-AB-2026-08-26/B-chord010-r100-run01.json'
+const RECORDED_RUN = 'src/tests/fixtures/CHORD-AB-2026-08-26/B-chord010-r100-run01.json'
 
 interface RecordedRun {
   moves: number
@@ -110,7 +111,7 @@ function legacyProgress(total: number, reported: number | null): StreamerProgres
 
 describe('WO-1018 UCCNC Stat.Puffer wrap reconstruction', () => {
   it('replays the recorded 6284-move run from zero without progress going backwards', async () => {
-    const capture = JSON.parse(fs.readFileSync(RECORDED_RUN, 'utf8')) as RecordedRun
+    const capture = JSON.parse(fs.readFileSync(fixturePath(RECORDED_RUN), 'utf8')) as RecordedRun
     expect(capture.moves).toBe(6284)
     const firstLoaded = capture.points.findIndex((point) => point.b > 0)
     expect(firstLoaded).toBeGreaterThan(0)

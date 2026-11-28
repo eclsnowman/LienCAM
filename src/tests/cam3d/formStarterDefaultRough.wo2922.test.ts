@@ -17,7 +17,13 @@
 // benchmark chain runner (the shipped Form starter bodies, the shipped 6 mm flat
 // recipe, default 3D Rough settings, auto stock 5 mm proud); a wrapper around
 // computeAdaptive3dMoves only records what the store asked for and what was carved.
+//
+// WO-3330 (Operator 2026-10-31: "Make Clear all stock the default"): the default
+// Roughing scope is now Clear all stock. The fallback rows below pin Clear
+// around part explicitly (that is the scope the fallback serves); the default
+// row pins that the starters still generate ready on the new default.
 import { describe, expect, it, vi } from 'vitest'
+import { writeFileSync } from 'node:fs'
 
 import type { Box3 } from '../../cam3d/stock'
 import type { PartMesh } from '../../cam3d/kernel/types'
@@ -35,6 +41,19 @@ interface RecordedCall {
   partBounds: PartMesh['bounds']
 }
 const calls: RecordedCall[] = []
+vi.mock('../../cam3d/strategies/adaptiveRough',async(importOriginal)=>{
+  const actual=await importOriginal<typeof import('../../cam3d/strategies/adaptiveRough')>()
+  return typedMock<typeof import('../../cam3d/strategies/adaptiveRough')>({...actual,adaptiveRough:async(...args)=>{
+    try{return await actual.adaptiveRough(...args)}catch(error){
+      if(process.env.X64_R2_FORM_FAILURE)writeFileSync(process.env.X64_R2_FORM_FAILURE,JSON.stringify({
+        error:error instanceof Error?error.stack:String(error),stepover:args[1].stepover,stockBounds:args[1].stockBounds,
+        witness:error instanceof Error && 'witness' in error ? error.witness : undefined,
+        planningProbeDiameter:error instanceof Error && 'planningProbeDiameter' in error ? error.planningProbeDiameter : undefined,
+      }))
+      throw error
+    }
+  }})
+})
 
 vi.mock('../../cam3d/integration/adaptive3dOperation', async (importOriginal) => {
   const actual = await importOriginal<typeof AdaptiveModule>()
@@ -59,13 +78,16 @@ const { planChain } = await import('../benchmark/chainRunner')
 const { alpha3Chains } = await import('../benchmark/registry')
 const adaptive = await import('../../cam3d/integration/adaptive3dOperation')
 
-async function generateDefault(starter: 'cylinder' | 'torus' | 'sphere') {
+/** `useStockBoundary` undefined = the shipped default settings untouched. */
+async function generateDefault(starter: 'cylinder' | 'torus' | 'sphere', useStockBoundary?: boolean) {
   const chain = alpha3Chains().find((candidate) => candidate.id === `form-${starter}-default`)!
   // The shipped 6 mm flat recipe only: the first-tool step (WO-3025: the -tool2 variant is a real 3 mm row now).
-  const sixMm = { ...chain, steps: chain.steps.filter((step) => !/-tool\d+$/.test(step.id)) }
+  const sixMm = { ...chain, steps: chain.steps.filter((step) => !/-tool\d+$/.test(step.id))
+    .map((step) => useStockBoundary === undefined ? step : { ...step, params: { ...step.params, useStockBoundary } }) }
   expect(sixMm.steps).toHaveLength(1)
   calls.length = 0
   const planned = await planChain(sixMm)
+  if (process.env.X64_R2_FORM_CAPTURE) writeFileSync(process.env.X64_R2_FORM_CAPTURE, JSON.stringify(planned.steps[0]))
   expect(calls).toHaveLength(1)
   return { step: planned.steps[0], call: calls[0] }
 }
@@ -81,14 +103,27 @@ function xyExtent(moves: { x: number; y: number }[]) {
 
 describe('WO-2922 default 3D Rough on the Form starters (production Generate)', () => {
   for (const starter of ['cylinder', 'torus'] as const) {
-    it(`${starter}: generates ready, entering from the side through the stock around the part`, { timeout: 600_000 }, async () => {
+    it(`${starter}: default settings (Clear all stock, WO-3330) generate ready on the stock field with side entry`, { timeout: 600_000 }, async () => {
       const { step, call } = await generateDefault(starter)
+      expect(step.operatorText ?? '').not.toContain('Nothing was generated')
+      expect(step.status).toBe('ready')
+      expect(step.moves.length).toBeGreaterThan(1000)
+      // Clear all stock plans the 5 mm proud stock field directly, so no part-bounds fallback is offered.
+      expect(call.sideEntry).toBe(true)
+      expect(call.fallback).toBeUndefined()
+      const part = call.partBounds
+      expect(call.stockBounds.minX).toBeCloseTo(part.min[0] - 5, 3)
+      expect(call.stockBounds.maxX).toBeCloseTo(part.max[0] + 5, 3)
+    })
+
+    it(`${starter}: Clear around part generates ready on its first viable field`, { timeout: 600_000 }, async () => {
+      const { step, call } = await generateDefault(starter, false)
       // The intended behaviour: the operation is ready, with a path. (Before WO-2922: error, no moves.)
       expect(step.operatorText ?? '').not.toContain('Nothing was generated')
       expect(step.status).toBe('ready')
       expect(step.moves.length).toBeGreaterThan(1000)
 
-      // Default settings: Clear around part, no side entry asked for.
+      // Clear around part: no side entry asked for.
       expect(call.sideEntry).not.toBe(true)
       const part = call.partBounds
       expect(call.stockBounds.minX).toBeCloseTo(part.min[0], 4)
@@ -99,13 +134,17 @@ describe('WO-2922 default 3D Rough on the Form starters (production Generate)', 
       expect(call.fallback!.stockBounds.maxX).toBeCloseTo(part.max[0] + 5, 3)
       expect(call.fallback!.stockBounds.maxZ).toBe(call.stockBounds.maxZ)
       expect(call.fallback!.reachStockEdgeBy).toBe(6)
-      // ...and the part-bounds plan refused, so it carved that field.
-      expect(call.plannedStockBounds).toEqual(call.fallback!.stockBounds)
+      // WO-3471 owner ruling: "IT NEED TO TRAVEL CLEAR". Its return proof
+      // can make the old part-box entry unavailable, so cylinder now uses
+      // WO-2922's already-approved stock-field retry too. Pin the two exact
+      // supported fields, not a geometry-name prediction of which is viable.
+      // The scripted success control below still forbids retrying a ready plan.
+      const field = call.plannedStockBounds!
+      expect([call.stockBounds, call.fallback!.stockBounds]).toContainEqual(field)
 
       // Never outside the stock plus the side-entry reach (world frame: the part sits at the origin in XY).
       const reach = call.fallback!.reachStockEdgeBy
       const extent = xyExtent(step.moves)
-      const field = call.fallback!.stockBounds
       expect(extent.minX).toBeGreaterThanOrEqual(field.minX - reach - 1e-6)
       expect(extent.maxX).toBeLessThanOrEqual(field.maxX + reach + 1e-6)
       expect(extent.minY).toBeGreaterThanOrEqual(field.minY - reach - 1e-6)
@@ -113,9 +152,9 @@ describe('WO-2922 default 3D Rough on the Form starters (production Generate)', 
     })
   }
 
-  it('sphere: still ready, and it never takes the retry (its around-part plan is unchanged)', { timeout: 600_000 }, async () => {
-    const { step, call } = await generateDefault('sphere')
-    expect(step.status).toBe('ready')
+  it('sphere: Clear around part still ready, and it never takes the retry (its around-part plan is unchanged)', { timeout: 600_000 }, async () => {
+    const { step, call } = await generateDefault('sphere', false)
+    expect(step.status, step.operatorText).toBe('ready')
     expect(step.moves.length).toBeGreaterThan(1000)
     // The fallback is offered (same gate) but the first plan generated, so the field carved is the part box.
     expect(call.fallback).toBeDefined()
@@ -177,12 +216,28 @@ describe('WO-2922 adapter retry (computeAdaptive3dMoves, scripted engine replies
   }
   const run = (client: Cam3dClient, extra: Partial<Parameters<typeof adaptive.computeAdaptive3dMoves>[0]> = {}) =>
     adaptive.computeAdaptive3dMoves({
-      partMesh, tool: TOOL, params: { ...adaptive.DEFAULT_ADAPTIVE3D_PARAMS }, stockBounds: partBox,
+      partMesh, tool: TOOL, params: { ...adaptive.DEFAULT_ADAPTIVE3D_PARAMS, useStockBoundary: false }, stockBounds: partBox,
       stockBoundsAreRealStock: true,
       resolvedHeights: { clearanceZ: 48, retractZ: 38, feedZ: 38, topZ: 33, bottomZ: 0 },
       client, ...extra,
     })
   const fallback = { stockBounds: stockField, reachStockEdgeBy: 6 }
+
+  it('a successful part-bounds plan never retries an offered stock field', async () => {
+    const requests: Record<string, unknown>[] = []
+    const reply: Awaited<ReturnType<Cam3dClient['generateAdaptiveRough']>> = {
+      ir: { moves: [{ t: 'feed', x: 0, y: 0, z: 0, f: 1000, role: 'cut' }],
+        meta: { strategyId: 'adaptive_3d', cutterId: 'fixture', params: { floorZ: 0 } } },
+    }
+    const client = { generateAdaptiveRough: async (request: Record<string, unknown>) => {
+      requests.push(request)
+      return reply
+    } } as unknown as Cam3dClient
+    const result = await run(client, { partBoundsEntryFallback: fallback })
+    expect(requests).toHaveLength(1)
+    expect(result.plannedStockBounds).toEqual(partBox)
+    expect(result.moves).toHaveLength(1)
+  })
 
   it('a refused part-bounds entry re-plans once on the stock field with side entry and edge reach', async () => {
     const { client, requests } = scripted([new Error(refusal), new Error(refusal)])

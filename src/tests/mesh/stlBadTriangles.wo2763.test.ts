@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2763: an STL with a few bad triangles opens in the Model screen instead
@@ -49,12 +50,12 @@ const { createFakeGeomClient } = await import('../model3d/fakeGeomClient')
 const { useCamStore } = await import('../../store')
 const { importStl, exportBinaryStl } = await import('../../mesh/stl')
 
-const DOME = resolve(process.cwd(), 'src/tests/evidence/WO-2763/dome_on_plate.stl')
+const DOME = resolve(process.cwd(), 'src/tests/fixtures/WO-2763/dome_on_plate.stl')
 type V3 = { x: number; y: number; z: number }
 const P = (x: number, y: number, z: number): V3 => ({ x, y, z })
 
 function domeBytes(): ArrayBuffer {
-  const b = readFileSync(DOME)
+  const b = readFileSync(fixturePath(DOME))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 

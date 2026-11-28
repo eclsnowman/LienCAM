@@ -11,6 +11,7 @@
 // MISSING_TOOL_ID for callers/tests that want to detect it directly.
 
 import { machineRapidRate } from '../../types'
+import { hasStockCut } from '../cam/stockContact'
 import type { Operation, OperatorStopAction, Project, Setup, Tool } from '../../types'
 import { resolveFeedrates } from '../cam/feedrates'
 import { collectToolpathSections } from '../cam/nesting/nestRuntime'
@@ -203,7 +204,7 @@ export function buildPostInput(project: Project, setup: Setup): PostInput {
   // With no nests this yields one section per non-empty enabled op in op order,
   // so the resulting PostOperation list is byte-identical to the prior behavior.
   const enabled = resolvedSetup.operations.filter((o) => o.enabled)
-  const sections = collectToolpathSections(enabled, project.geometry, project.nests)
+  const sections = collectToolpathSections(enabled, project.geometry, project.nests, { project, setup })
 
   // Whether the section originated from a nest expansion (multiple sections may
   // share one seed opId; an op contributes >1 section only via expansion).
@@ -265,7 +266,7 @@ export function buildPostInput(project: Project, setup: Setup): PostInput {
     const coolant = resolveCoolant(tool, project.machine)
 
     const nestExpanded =
-      nestExpandedOpIds.has(op.id) || (opSectionCount.get(op.id) ?? 0) > 1
+      sec.instanceExpanded === true || nestExpandedOpIds.has(op.id) || (opSectionCount.get(op.id) ?? 0) > 1
     const postOp = downgradeIfOutdated(op)
     operations.push({
       op: postOp,
@@ -286,8 +287,10 @@ export function buildPostInput(project: Project, setup: Setup): PostInput {
   // it has nothing to cut, before the next operation that posts. Only a current
   // ('ready') operation qualifies: any other status keeps its moves so post
   // validation still refuses it by status.
+  // A link only connects cuts, and a fed traverse removes no stock: an operation
+  // whose only fed moves are links or travel still has nothing to cut.
   const opsWithCut = new Set(
-    operations.filter((o) => o.moves.some((m) => m.type !== 'rapid')).map((o) => o.op.id),
+    operations.filter((o) => hasStockCut(o.moves)).map((o) => o.op.id),
   )
   const nothingToCutIds = new Set(
     operations

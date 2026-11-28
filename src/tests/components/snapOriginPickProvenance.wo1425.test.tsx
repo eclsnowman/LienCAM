@@ -23,7 +23,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 function bbox(min: Vec3, max: Vec3): BoundingBox {
@@ -114,7 +114,7 @@ describe('WO-1425 snap-origin pick provenance', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Snap' }))
 
-    expect(document.querySelector('.wcs-snap-picked')).toBeNull()
+    expect(screen.queryByText(/Fixed point on|Picked \(no tracking\)/)).toBeNull()
   })
 
   it('shows Tracking: <name> after a real pick resolves to live geometry', () => {
@@ -132,7 +132,7 @@ describe('WO-1425 snap-origin pick provenance', () => {
     // WO-1427: a plain vertex pick captures no sketch-entity identity, so it is disclosed as a fixed point
     // on its part (follows placement, not later shape edits) - never as live tracking.
     expect(screen.getByText(/Fixed point on Boss A/)).not.toBeNull()
-    expect(document.querySelectorAll('.wcs-snap-picked')).toHaveLength(1)
+    expect(screen.getAllByText(/Fixed point on|Picked \(no tracking\)/)).toHaveLength(1)
   })
 
   it('shows Picked (no tracking) with coordinates after a real pick resolves to no live geometry', () => {
@@ -148,6 +148,6 @@ describe('WO-1425 snap-origin pick provenance', () => {
     })
 
     expect(screen.getByText(/Picked \(no tracking\)/)).not.toBeNull()
-    expect(document.querySelectorAll('.wcs-snap-picked')).toHaveLength(1)
+    expect(screen.getAllByText(/Fixed point on|Picked \(no tracking\)/)).toHaveLength(1)
   })
 })

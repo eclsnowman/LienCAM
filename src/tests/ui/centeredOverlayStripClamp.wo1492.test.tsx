@@ -22,7 +22,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser } from 'playwright'
 // Imported by URL: a bare .mjs import has no declaration file and fails `tsc -b` (TS7016).
-const { SCENARIOS, runScenario, startDevServer } = await import(new URL('../evidence/WO-1492/capture.mjs', import.meta.url).href)
+const { SCENARIOS, runScenario, startDevServer } = await import(new URL('../fixtures/WO-1492/capture.mjs', import.meta.url).href)
 
 type DevServer = Awaited<ReturnType<typeof startDevServer>>
 

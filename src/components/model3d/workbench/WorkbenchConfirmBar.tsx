@@ -1,3 +1,4 @@
+import { Button } from '../../kit'
 // WO UI-18 (D2, Operator's annotated confirm-bar screenshot retained with the order:
 // "why is this all wedged in the corner and overlapping the view cube.
 // change how this blue confirm bar looks and works to avoid this."): ONE
@@ -23,6 +24,8 @@ export interface WorkbenchConfirmBarAction {
   label: string
   /** 'primary' renders the accent Done/Apply action; default is the ghost Cancel styling. */
   variant?: 'primary' | 'ghost'
+  /** What the button does, on hover. */
+  tooltip?: string
   onClick(): void
 }
 
@@ -40,7 +43,7 @@ export interface WorkbenchConfirmBarProps {
 /** Shared compact confirm bar -- all four workbench pick-flows route through this ONE component (D2 acceptance: "no flow keeps a bespoke bar"). */
 export function WorkbenchConfirmBar({ testId, message, refusal = false, children, actions }: WorkbenchConfirmBarProps) {
   return (
-    <div
+    <div data-kit="Surface"
       data-testid={testId}
       role="dialog"
       className={refusal ? 'workbench-confirm-bar workbench-confirm-bar--refusal' : 'workbench-confirm-bar'}
@@ -55,15 +58,16 @@ export function WorkbenchConfirmBar({ testId, message, refusal = false, children
       {children}
       <span className="workbench-confirm-actions">
         {actions.map((a) => (
-          <button
+          <Button native
             key={a.testId}
             type="button"
             data-testid={a.testId}
-            className={a.variant === 'primary' ? 'modal-btn modal-btn-primary' : 'modal-btn modal-btn-ghost'}
+            data-tooltip={a.tooltip}
+            emphasis={a.variant === 'primary' ? 'primary' : 'ghost'}
             onClick={a.onClick}
           >
             {a.label}
-          </button>
+          </Button>
         ))}
       </span>
     </div>

@@ -1,13 +1,13 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as THREE from 'three'
-import { SketchToolbox } from '../../components/panels/sketch/SketchToolbox'
+import { SketchToolbox } from '../support/newUiSurfaces'
 import { ReferenceImage2dScene, referenceImage2dUi } from '../../components/panels/sketch/ReferenceImage2d'
 import { useCamStore } from '../../store'
 import { createFakeSceneRuntime } from '../model3d/fakeSceneRuntime'
-import { dispositionFor } from '../ui/support/overlayKeyMap'
 import { stubCanvas2d } from '../model3d/stubCanvas2d'
 
 let restore: () => void
@@ -24,7 +24,7 @@ beforeEach(() => {
     return image
   } })
 })
-afterEach(() => { cleanup(); restore(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const current = () => useCamStore.getState().project.referenceImages2d![0]
 describe('WO-2305 real 2D Sketch toolbox', () => {
   it('calibrates a selected 50 mm line to 100 mm through the shared tool and moves a locked image by pointer', async () => {
@@ -60,25 +60,25 @@ describe('WO-2305 real 2D Sketch toolbox', () => {
     expect(current().payload).toMatchObject({ widthMm: 200, heightMm: 100, scaleLocked: true })
     container.remove()
   })
-  it('adds a separate underlay, reuses opacity/visibility/lock/pose controls and releases the canvas to drawing', async () => {
+  it('adds a separate underlay through the New UI Image command and edits it in the Sketch card', async () => {
     const runtime = createFakeSceneRuntime()
     const canvas = document.createElement('canvas')
     const container = document.createElement('div'); container.append(canvas); document.body.append(container)
     render(<><SketchToolbox /><ReferenceImage2dScene host={{ runtime, canvas }} active /></>)
-    expect(screen.getByTestId('cam-sketch-import-into-sketch')).toBeTruthy()
+    expect(screen.getByTestId('sketch-image')).toBeTruthy()
     expect(screen.queryByTestId('reference-image-palette')).toBeNull()
     expect(screen.queryByTestId('reference-image-insert')).toBeNull()
-    fireEvent.click(screen.getByTestId('cam-sketch-import-into-sketch'))
-    const importWindow = screen.getByRole('dialog', { name: 'Import into sketch' })
-    expect(within(importWindow).getByTestId('reference-image-insert')).toHaveProperty('textContent', 'Reference image (tracing underlay)')
-    const file = new File([readFileSync('src/tests/evidence/WO-2302/trace-400x200.png')], 'Ruler.png', { type: 'image/png' })
+    const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+    fireEvent.click(screen.getByTestId('sketch-image'))
+    expect(picker).toHaveBeenCalledOnce()
+    const file = new File([readFileSync(fixturePath('src/tests/fixtures/WO-2302/trace-400x200.png'))], 'Ruler.png', { type: 'image/png' })
     Object.defineProperty(file, 'arrayBuffer', { value: async () => new Uint8Array([1, 2, 3]).buffer })
-    fireEvent.change(screen.getByTestId('reference-image-input'), { target: { files: [file] } })
+    fireEvent.change(screen.getByTestId('sketch-insert-image-file'), { target: { files: [file] } })
     await waitFor(() => expect(current().payload.opacity).toBe(0.5))
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByTestId('reference-image-palette').closest('.sketch-toolbox')).toBeNull()
-    expect(getComputedStyle(screen.getByRole('complementary', { name: 'Reference image controls' })).position).toBe('fixed')
-    expect(dispositionFor('components/panels/sketch/ReferenceImage2d.tsx:ReferenceImage2dControls > aside.reference-image2d-controls'), 'the independent image panel needs an adjudicated census entry').toBeDefined()
+    expect(screen.queryByTestId('sketch-insert-image-file')).toBeNull()
+    expect(screen.getByTestId('reference-image-palette').closest('[data-testid="sketch-card-image"]')).toBeTruthy()
+    expect(screen.queryByRole('complementary', { name: 'Reference image controls' })).toBeNull()
     const quads = () => { const objects: THREE.Object3D[] = []; runtime.scene.traverse((o) => { if (o.name === 'reference-image-quad') objects.push(o) }); return objects }
     await waitFor(() => expect(quads()).toHaveLength(1))
     expect((quads()[0] as THREE.Mesh).material).toMatchObject({ opacity: 0.5, depthWrite: false })

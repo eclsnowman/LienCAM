@@ -8,6 +8,7 @@ import {
   applyModeledBodyShadingToMaterial,
   captureMaterialBaseline,
 } from '../../lib/viewport/displayModes'
+import { WORKBENCH_SPLIT_FILES } from './workbenchSplitSource'
 
 const RUNTIME_PATH = join(process.cwd(), 'src', 'components', 'model3d', 'sceneRuntime.ts')
 const WORKBENCH_PATH = join(process.cwd(), 'src', 'components', 'model3d', 'SolidsWorkbenchPage.tsx')
@@ -147,7 +148,8 @@ describe('UI-84-R1 frozen SceneRuntime contract', () => {
     const calls = productCallArguments()
     expect(calls.length).toBeGreaterThan(0)
     expect(calls.filter((call) => call.count !== 2)).toEqual([])
-    expect(calls.some((call) => call.path.endsWith('SolidsWorkbenchPage.tsx'))).toBe(true)
+    // WO-3300: the workbench page's calls now sit in the files it was split into
+    expect(calls.some((call) => WORKBENCH_SPLIT_FILES.includes(call.path.split('\\').join('/')))).toBe(true)
     expect(parse(WORKBENCH_PATH).text.length).toBeGreaterThan(0)
   }, LOAD_TOLERANT_TEST_TIMEOUT_MS)
 })

@@ -1,6 +1,6 @@
 import { textFor, useText } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { dismissContextMenuOnRightDrag } from '../../lib/viewport/navPresetController'
 
 export type ViewportContextTarget =
@@ -112,12 +112,20 @@ export function ViewportContextMenu({ at, target, visibility, onAction, onClose 
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
-  useEffect(() => {
+  // The point is in window pixels; inside the New UI's scaled shell the menu's left and top are in
+  // its own (zoomed) pixels, so both are read in the menu's pixels: the scale is its drawn width over
+  // its own width (1 in the classic UI, where nothing changes).
+  useLayoutEffect(() => {
     const menu = menuRef.current
     if (menu) {
-      const bounds = menu.getBoundingClientRect()
-      if (bounds.right > window.innerWidth) menu.style.left = `${at.x - bounds.width}px`
-      if (bounds.bottom > window.innerHeight) menu.style.top = `${at.y - bounds.height}px`
+      const w = menu.offsetWidth
+      const h = menu.offsetHeight
+      const drawn = menu.getBoundingClientRect().width
+      const scale = w > 0 && drawn > 0 ? drawn / w : 1
+      const x = at.x / scale
+      const y = at.y / scale
+      menu.style.left = `${x + w > window.innerWidth / scale ? x - w : x}px`
+      menu.style.top = `${y + h > window.innerHeight / scale ? y - h : y}px`
     }
     firstActionRef.current?.focus()
   }, [at])

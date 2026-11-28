@@ -1,0 +1,170 @@
+{
+  "source": "167b1541b65b34eaec321a84adaf86c220448b12",
+  "typeScript": {
+    "command": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc -b --force --pretty false",
+    "exitCode": 0,
+    "source": "167b1541b65b34eaec321a84adaf86c220448b12",
+    "rawLog": "%TEMP%/render-mode-round2-tsc-final-167b.log"
+  },
+  "focused": {
+    "relatedFiles": 542,
+    "selectedFiles": 192,
+    "passedFiles": 192,
+    "tests": 1604,
+    "passedTests": 1604,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "rawReport": "%TEMP%/render-mode-round2-focused.json"
+  },
+  "viewportEffectFixRecheck": {
+    "source": "0721eb76f01f0e1bb7e0dcee4278477c6e5962c4",
+    "files": 9,
+    "tests": 102,
+    "passed": 102,
+    "failed": 0,
+    "scope": "Nine files already in the 192-file set, rechecked after the visibility/effect sync fix."
+  },
+  "resolvedCensus": {
+    "fixMainCommit": "35bd550c860",
+    "file": "src/tests/machine/controlMachineSelection.wo1065.test.tsx",
+    "status": "passed",
+    "tests": 53
+  },
+  "finalProductionCheck": {
+    "source": "167b1541b65b34eaec321a84adaf86c220448b12",
+    "software": false,
+    "gpu": "ANGLE (NVIDIA, NVIDIA RTX A4000 (0x000024B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "mainDefaultDiff": {
+      "bytes": 5315520,
+      "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+      "changedBytes": 0,
+      "changedPixels": 0
+    },
+    "toggleOn": {
+      "frames": 0,
+      "active": true
+    },
+    "overlays": {
+      "objects": 135,
+      "unchanged": true
+    },
+    "fullSuiteOrbit": {
+      "frames": 60,
+      "meanMs": 4.973333332687616,
+      "p50Ms": 5,
+      "p95Ms": 6,
+      "shadowUpdates": 0
+    },
+    "toggleOff": {
+      "frames": 0,
+      "active": false
+    },
+    "defaultRoundTrip": {
+      "bytes": 5315520,
+      "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+      "changedBytes": 0,
+      "changedPixels": 0
+    },
+    "toolpathOverlays": {
+      "objects": 143,
+      "unchanged": true
+    },
+    "toolpathRefinementSamples": 32,
+    "groundShadow": {
+      "pixels": 1356,
+      "maxChannelDifference": 23
+    },
+    "trayRefinement": {
+      "samples": 32,
+      "wallMs": 318.90000000596046,
+      "software": false
+    },
+    "refinementInput": {
+      "samplesBefore": 2,
+      "samplesAtNextDraw": 0,
+      "completedFrameMs": 24
+    },
+    "trayOrbit": {
+      "frames": 60,
+      "meanMs": 2.886666666716337,
+      "p50Ms": 2.600000001490116,
+      "p95Ms": 5.5,
+      "shadowUpdates": 0
+    },
+    "finishChanges": {
+      "times": [
+        {
+          "finish": "smooth",
+          "ms": 4.399999998509884
+        },
+        {
+          "finish": "machined",
+          "ms": 3.5999999940395355
+        },
+        {
+          "finish": "brushed",
+          "ms": 3.7000000029802322
+        },
+        {
+          "finish": "fine",
+          "ms": 3.5999999940395355
+        },
+        {
+          "finish": "coarse",
+          "ms": 3.5
+        },
+        {
+          "finish": "cast",
+          "ms": 3.7999999970197678
+        },
+        {
+          "finish": "anodized",
+          "ms": 4.399999998509884
+        },
+        {
+          "finish": "painted",
+          "ms": 4.5
+        }
+      ],
+      "programs": 18,
+      "programsBefore": 18
+    },
+    "errors": []
+  },
+  "negativeControls": {
+    "missingMode": "Expected failure: Rendered mode option is missing from the New UI.",
+    "defaultLeak": {
+      "expectedFailure": true,
+      "changedPixels": 24404,
+      "changedBytes": 72211
+    },
+    "inheritedSurface": {
+      "expectedFailure": true,
+      "expected": "brass",
+      "received": "aluminium",
+      "unmodifiedControlTestsPassed": 8
+    },
+    "mutationIsolation": "Browser response routes / isolated Vitest transform only. Production files were never mutated.",
+    "wireframeWarmup": {
+      "expectedFailure": true,
+      "expectedWireframe": false,
+      "receivedWireframe": true,
+      "unmodifiedControlTestsPassed": 9
+    },
+    "overlayMode": {
+      "expectedFailure": true,
+      "message": "Rendered changed overlay visibility or materials",
+      "source": "0721eb76f01f0e1bb7e0dcee4278477c6e5962c4",
+      "mutationIsolation": "Browser response only; no production source mutation."
+    }
+  },
+  "r6": {
+    "enabled": false,
+    "g1MaximumGapMs": 18.6,
+    "g2MaximumGapMs": 31.9,
+    "g3Accepted": false,
+    "g4ColdTileMs": 34692.5,
+    "g5SteadyTileMaximumMs": 33.8,
+    "evidence": "r6-gates.json"
+  }
+}

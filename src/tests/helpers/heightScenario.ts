@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-1604: the Smart Heights campaign harness (slices WO-1604..1608 share it).
 //
 // A scenario names a part, a stock set-up, where the part sits, one operation
@@ -135,6 +136,9 @@ export interface HeightScenario {
   /** WO-1605: workholding under the part. */
   workholding?: ScenarioWorkholding
   toolDiameter?: number
+  /** SH-12: the generated hole preparation may stop short at workholding, as the
+   *  thread itself then does (its reach notice is what the test reads). */
+  preparationMayStopShort?: boolean
 }
 
 export interface HeightReading {
@@ -165,6 +169,8 @@ export interface HeightReading {
   plan?: ResolvedHeightPlanV2
   /** The two numbers the Heights tab rows show (PropertiesPanel's own reading). */
   heightsRow: { top?: number; bottom?: number; retract?: number; clearance?: number }
+  /** WO-1683: the operation's own "stopped short" fact, shown on the operation (WCS Z). */
+  reachShortfall?: { reachedZ: number; askedZ: number; blocker?: string }
 }
 
 // ─── fixtures the operator would draw ───────────────────────────────────────
@@ -303,6 +309,11 @@ export function installRealToolpathWorker(): void {
     activeShim = null
     OrigWorker = (globalThis as { Worker?: typeof Worker }).Worker
     ;(globalThis as { Worker?: unknown }).Worker = class {
+      constructor(url: string | URL) {
+        // Only the CAM transport is replaced. Other module workers are
+        // unavailable here and must use their production in-process fallback.
+        if (!String(url).includes('/toolpathWorker.')) throw new Error('Module worker unavailable in this test transport')
+      }
       onmessage: ((e: { data: WorkerResponseMsg }) => void) | null = null
       onerror: ((e: unknown) => void) | null = null
       postMessage(data: WorkerRequestMsg): void {
@@ -794,6 +805,17 @@ export async function runHeightScenario(scenario: HeightScenario): Promise<Heigh
   } catch (error) {
     return { ...empty, authoringError: error instanceof Error ? error.message : String(error) }
   }
+  // These height/binding scenarios author a pre-drilled thread hole. Generate
+  // that preparation instead of treating target geometry as removed raw stock.
+  if(scenario.operation==='thread_mill'&&scenario.part.kind==='sketch_2d'){
+    const {preclearThreadStock}=await import('./preclearedThreadStock')
+    const selected=scenario.part.loops.filter(l=>scenario.loopIds.includes(l.id))
+    const cylinders=selected.map(l=>{
+      const b=l.points.reduce((b,p)=>({minX:Math.min(b.minX,p.x),maxX:Math.max(b.maxX,p.x),minY:Math.min(b.minY,p.y),maxY:Math.max(b.maxY,p.y)}),{minX:Infinity,maxX:-Infinity,minY:Infinity,maxY:-Infinity})
+      return {x:(b.minX+b.maxX)/2,y:(b.minY+b.maxY)/2,radius:Math.min(b.maxX-b.minX,b.maxY-b.minY)/2}
+    })
+    await preclearThreadStock({setupId:setup.id,stockId,bounds,kind:'internal',floorZ:bounds.min.z-1,cylinders,mayStopShort:scenario.preparationMayStopShort})
+  }
   await useCamStore.getState().computeOperationToolpath(setup.id, OP_ID)
 
   const computed = useCamStore.getState().project.setups
@@ -804,7 +826,11 @@ export async function runHeightScenario(scenario: HeightScenario): Promise<Heigh
   const moves = worldMoves.map(m => ({ ...m, ...toWork(m, setup.wcs) }))
   const nonRapid = moves.filter(m => !isRapid(m))
   const cutting = moves.filter(m => isCutting(m, scenario.operation))
-  const rapids = moves.filter(isRapid)
+  // D14 (#925): a canned drill cycle rapids back down its own hole to the depth
+  // already reached. A rapid inside a column this operation already fed through
+  // at or below it is in its own cut air, not an entry over material.
+  const entryRapids = moves.filter((m, i) => isRapid(m) && !moves.slice(0, i).some(p => !isRapid(p)
+    && Math.abs(p.x - m.x) < 1e-6 && Math.abs(p.y - m.y) < 1e-6 && p.z <= m.z + 1e-6))
   const overStock = (m: ToolpathMove) =>
     m.x > stockXY.minX && m.x < stockXY.maxX && m.y > stockXY.minY && m.y < stockXY.maxY
   const min = (values: number[]) => values.length ? Math.min(...values) : NaN
@@ -827,8 +853,8 @@ export async function runHeightScenario(scenario: HeightScenario): Promise<Heigh
     deepestCutMachineZ: min(worldMoves.filter(m => !isRapid(m)).map(m => m.z)),
     deepestCutZ: min(nonRapid.map(m => m.z)),
     highestCuttingZ: max(cutting.map(m => m.z)),
-    lowestRapidZ: min(rapids.map(m => m.z)),
-    lowestRapidOverStockZ: min(rapids.filter(overStock).map(m => m.z)),
+    lowestRapidZ: min(entryRapids.map(m => m.z)),
+    lowestRapidOverStockZ: min(entryRapids.filter(overStock).map(m => m.z)),
     plan,
     heightsRow: {
       top: plan?.machining.materialStart.wcsMm,
@@ -836,6 +862,8 @@ export async function runHeightScenario(scenario: HeightScenario): Promise<Heigh
       retract: plan?.safety.retract.wcsMm,
       clearance: plan?.safety.clearance.wcsMm,
     },
+    // The store records the shortfall in the WCS numbers the notice prints.
+    reachShortfall: computed.reachShortfall && { ...computed.reachShortfall },
   }
 }
 
@@ -862,7 +890,6 @@ const TOL = 0.01
  *  Exact to that, not to a grid: an overlap wider than it always fails. */
 const OVERLAP = 0.01
 const BUCKET = 2
-const ENTRY_ROLES = new Set(['helix', 'ramp', 'plunge'])
 
 /** A piece of cut: every point within the tool radius of the segment is cut down to `z`. */
 interface Swept { ax: number; ay: number; bx: number; by: number; z: number }
@@ -877,9 +904,9 @@ function sweptDistance(x: number, y: number, s: Swept): number {
 
 export function rapidViolations(
   moves: readonly ToolpathMove[],
-  stock: { minX: number; maxX: number; minY: number; maxY: number; topZ: number },
+  stock: { minX: number; maxX: number; minY: number; maxY: number; topZ: number; bottomZ?: number },
   toolRadius: number,
-  rapidFloorZ: number,
+  _rapidFloorZ: number,
 ): string[] {
   const r = toolRadius
   const swept: Swept[] = []
@@ -900,12 +927,18 @@ export function rapidViolations(
   // or holds a point beyond it: distance to the cuts is 1-Lipschitz, so a box of
   // diagonal d whose sample point is within reach - d + OVERLAP is covered whole.
   const standingOver = (x: number, y: number, z: number): number | null => {
+    // Empty disc/box intersection needs no cut history. Exact tangency has no
+    // material volume; every positive overlap still goes through the full disc.
+    const dx=Math.max(stock.minX-x,0,x-stock.maxX),dy=Math.max(stock.minY-y,0,y-stock.maxY)
+    if(Math.hypot(dx,dy)>=r)return null
     const seen = new Set<number>()
     const near: Swept[] = []
     eachBucket(x - r, y - r, x + r, y + r, key => {
       for (const n of buckets.get(key) ?? []) if (!seen.has(n)) { seen.add(n); near.push(swept[n]) }
     })
-    const cutBelow = near.filter(s => s.z <= z + TOL)
+    // A sweep through the physical bottom empties the entire column. There
+    // is no infinite slab below raw stock for a breakthrough link to collide with.
+    const cutBelow = near.filter(s => s.z <= z + TOL || s.z <= (stock.bottomZ ?? -Infinity) + 1e-9)
     const reach = (qx: number, qy: number) => {
       let d = Infinity
       for (const s of cutBelow) d = Math.min(d, sweptDistance(qx, qy, s))
@@ -940,21 +973,24 @@ export function rapidViolations(
   for (let k = 0; k < moves.length; k++) {
     const a = moves[Math.max(0, k - 1)]
     const b = moves[k]
-    if (b.type === 'arc_cw' || b.type === 'arc_ccw') {
-      violations.push(`move ${k}: arc moves are not modelled by this check - extend it`)
+    const arc = b.type === 'arc_cw' || b.type === 'arc_ccw'
+    if (arc && (b.cx === undefined || b.cy === undefined || k === 0)) {
+      violations.push(`move ${k}: an arc with no centre or no start cannot be checked`)
       continue
     }
     const rapid = isRapid(b)
-    if (rapid && b.z < rapidFloorZ - TOL) {
-      let n = k
-      while (n < moves.length && isRapid(moves[n])) n++
-      if (n >= moves.length || !ENTRY_ROLES.has(moves[n].role ?? '')) {
-        violations.push(`move ${k}: rapid at Z ${b.z.toFixed(3)} below ${rapidFloorZ} does not lead into an entry`)
-      }
-    }
-    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / STEP))
+    // Owner 11-07: a proved air return can lead into any cutting pass. The
+    // next role is not a stock-clearance oracle; challenge the full cutter below.
+    // An arc (fed, true G2/G3 from the shared link layer) is walked along the arc itself.
+    const radius = arc ? Math.hypot(a.x - b.cx!, a.y - b.cy!) : 0, sign = b.type === 'arc_cw' ? -1 : 1
+    const start = arc ? Math.atan2(a.y - b.cy!, a.x - b.cx!) : 0
+    let sweepAngle = arc ? (Math.atan2(b.y - b.cy!, b.x - b.cx!) - start) * sign : 0
+    while (arc && sweepAngle <= 1e-12) sweepAngle += 2 * Math.PI
+    const length = arc ? Math.hypot(radius * sweepAngle, b.z - a.z) : Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+    const steps = Math.max(1, Math.ceil(length / STEP))
     const at = (s: number) => {
       const t = s / steps
+      if (arc && s < steps) return { x: b.cx! + radius * Math.cos(start + sign * sweepAngle * t), y: b.cy! + radius * Math.sin(start + sign * sweepAngle * t), z: a.z + (b.z - a.z) * t }
       return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }
     }
     if (rapid) {
@@ -1066,7 +1102,7 @@ let solidFileByGeometryId = new Map<string, string>()
 async function readRepoBytes(file: string): Promise<ArrayBuffer> {
   const { readFileSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const buf = readFileSync(join(process.cwd(), file))
+  const buf = readFileSync(fixturePath(join(process.cwd(), file)))
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
 }
 
@@ -1129,11 +1165,9 @@ export async function prepareInProcessCam3dClient(): Promise<void> {
     const { Cam3dDispatcher } = await import('../../cam3d/worker/dispatcher')
     const { Cam3dClient } = await import('../../cam3d/worker/client')
     const { createOclWaterlineSlicer } = await import('../../cam3d/kernel/oclWaterline')
-    const { createRequire } = await import('node:module')
-    const nodeRequire = createRequire(import.meta.url)
-    const slicer = createOclWaterlineSlicer({
-      load: async () => nodeRequire('@opencamlib/opencamlib/lib/emscripten/index.js') as never,
-    })
+    // The production loader: the same patched WASM factory and ownership
+    // adapter the app's workers run (not the package's legacy JS wrapper).
+    const slicer = createOclWaterlineSlicer()
     const fakeWorker = {
       onmessage: null as ((event: MessageEvent) => void) | null,
       onerror: null,

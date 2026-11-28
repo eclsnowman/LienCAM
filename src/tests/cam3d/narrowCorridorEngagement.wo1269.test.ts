@@ -159,13 +159,15 @@ describe('WO-1269: the ruler sees a 9.52 mm cutter in a 10.00 mm corridor', () =
         // of the ruler's own budget. An uncut box has no such edges.
         const fieldFidelity = form === 'rib' ? cell / D : 0;
         const tol = rulerTolerance(replay, LEG) + fieldFidelity;
-        // Each leg is one sweep longer than the window, so the diagnostic hook
-        // fires once per leg with that leg's own fraction when the cap is nil.
+        // P1-101 / C10a: LEG_TRUTH is a whole-leg area average. Select that
+        // window explicitly and retain its first sample; the default spatial
+        // reader also reports later windows, including the depleted corner.
         const legRead: number[] = [];
         const r = measurePathEngagement(ringLap(), RING_BOUNDS, cell, CUTTER, {
           capFraction: 1e-6,
+          windowMm: LEG,
           startingStock: ringStock(cell, form),
-          onOverCap: (h) => { legRead[h.moveIndex - 2] = h.fraction; },
+          onOverCap: (h) => { legRead[h.moveIndex - 2] ??= h.fraction; },
         });
         const capped = measurePathEngagement(ringLap(), RING_BOUNDS, cell, CUTTER, {
           capFraction: SIDE_ENTRY_ENGAGEMENT_CAP,
@@ -182,13 +184,14 @@ describe('WO-1269: the ruler sees a 9.52 mm cutter in a 10.00 mm corridor', () =
         for (let k = 0; k < 4; k++) {
           expect(Math.abs(legRead[k] - LEG_TRUTH[k])).toBeLessThanOrEqual(tol);
         }
-        expect(r.peakFraction).toBeCloseTo(Math.max(...legRead), 9);
-        // The three full-corridor legs (true 99% - 107%) are over the cap at every
-        // cell, as one unbroken run: the load shape the interior-entry refusal row
-        // reads (WO-1252). The closing leg (true 83%) sits inside the one-column
-        // band above the cap and is allowed to fall either side of it - that band
-        // is the ruler's stated blind spot, pinned in the next describe.
-        expect(capped.longestOverCapRunMm).toBeGreaterThanOrEqual(3 * LEG);
+        // A sliding window can also straddle two legs; its peak need not equal
+        // any of the four whole-leg means checked above.
+        // Spatial windows resolve the already-swept overlap at each corner;
+        // whole-leg means cannot establish an unbroken run across those corners.
+        // The middle of each straight leg is still a genuine full-width slot.
+        // Exclude a radius, window and replay column at either end, and retain
+        // a many-times-2mm positive control for the unchanged refusal threshold.
+        expect(capped.longestOverCapRunMm).toBeGreaterThanOrEqual(LEG - 2 * (R + 2 + replay));
       }
     });
   }
@@ -255,6 +258,8 @@ describe('WO-1269: the ruler is accurate to one replay column of the cutter', ()
           const r = measurePathEngagement(moves, BOUNDS, cell, CUTTER, {
             capFraction: SIDE_ENTRY_ENGAGEMENT_CAP,
             startingStock: start,
+            // The analytic truth includes the whole pass's end-disc area.
+            windowMm: PASS,
           });
           const err = r.peakFraction - truth;
           if (err < worstUnder) worstUnder = err;

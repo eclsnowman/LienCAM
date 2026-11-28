@@ -1,0 +1,11 @@
+/* UI M3 lane C1: the Machine window's "On the table" page (the machine kit). Token custom
+   properties only (spec 3); the table and the card reuse the Machine page's look. */
+.ui2-machine-bar > [data-testid='machine-kit-add-choice'] { flex: 0 1 320px; min-width: 160px; }
+.ui2-machine-kit-card .kit-section-body { padding: var(--sp2) var(--sp4) var(--sp4); display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-kit-table { display: block; width: 460px; max-width: 100%; height: 300px; margin: 0 auto; }
+.ui2-kit-bed { fill: var(--ic-top); fill-opacity: .14; stroke: var(--ic-side); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.ui2-kit-gear { fill: var(--ic-front); stroke: var(--ic-line); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.ui2-kit-gear[data-picked] { fill: var(--ic-acc-left); stroke: var(--ic-acc-line); }
+.ui2-kit-dim { fill: var(--acc-ink); font-family: var(--mono); font-size: var(--kit-text); }
+.ui2-kit-slot { stroke: var(--ic-side); stroke-width: 3px; stroke-opacity: .55; vector-effect: non-scaling-stroke; }
+.ui2-kit-holes circle { fill: var(--ic-side); fill-opacity: .6; }

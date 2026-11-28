@@ -62,7 +62,7 @@ function textEnt(over: Partial<SketchTextEntity> = {}): SketchTextEntity {
 
 function sketchOf(entities: SketchEntity[]): Sketch {
   return {
-    id: 'sk', layerId: 'L', entities,
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities,
     constraints: [], dimensions: [], solveStatus: null,
   }
 }

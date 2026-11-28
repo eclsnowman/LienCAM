@@ -99,8 +99,6 @@ function operation(
       rampLength: 10,
       leadInRadius: setting,
       leadOutRadius: setting,
-      retractType: 'partial',
-      transitionType: 'avoid_stock',
     },
     feedrateOverride: {
       enabled: true,

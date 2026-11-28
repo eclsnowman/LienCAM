@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -53,7 +54,7 @@ const DRIVE_FAULT_INPUT = [
 ].join('\n')
 
 function currentHarness(): string {
-  const source = readFileSync('src/tests/evidence/WO-1081/StreamingHarness.cs', 'utf8').replace(/\r\n/g, '\n')
+  const source = readFileSync(fixturePath('src/tests/fixtures/WO-1081/StreamingHarness.cs'), 'utf8').replace(/\r\n/g, '\n')
   if (!source.includes(OLD_FAULT_FIELDS)) throw new Error('WO-1081 harness no longer sets the pre-WO-1729 fault fields')
   return source.replace(OLD_FAULT_FIELDS, DRIVE_FAULT_INPUT)
 }
@@ -104,7 +105,7 @@ function progressStatus(executingMoveId: number | null, bufferMoves: number): Ma
 }
 
 function sampleMachineMoves() {
-  const text = readFileSync('src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc', 'utf8')
+  const text = readFileSync(fixturePath('src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc'), 'utf8')
   const read = interpretGcodeProgram(text, {
     dialect: 'uccnc',
     sessionWcs: 'G54',
@@ -164,7 +165,7 @@ describe.skipIf(!existsSync(CSC))('WO-1081 CurrentID move streaming', () => {
       source('pendant/uccnc-bridge/Machine.cs'),
       source('pendant/uccnc-bridge/Json.cs'),
       source('pendant/uccnc-bridge/Vfd.cs'),
-      source('src/tests/evidence/WO-1326/FakeUC100.cs'),
+      source('src/tests/fixtures/WO-1326/FakeUC100.cs'),
       HARNESS,
     ], { cwd: process.cwd(), encoding: 'utf8' })
     expect(compile.status, `${compile.stdout}\n${compile.stderr}`).toBe(0)

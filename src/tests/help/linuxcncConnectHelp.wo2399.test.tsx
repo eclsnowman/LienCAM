@@ -18,7 +18,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { HelpCenterModal } = await import('../../components/modals/HelpCenterModal')
+const { HelpCenterModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { useHelpOpen, openHelpTopic } = await import('../../help/helpOpen')
 const { helpIndexEntry, loadTopic } = await import('../../help/registry')
@@ -34,7 +34,7 @@ describe('WO-2399: Help topic "Connecting to LinuxCNC"', () => {
     it(`searching "${word}" finds the topic`, async () => {
       render(<HelpCenterModal />)
       act(() => { openHelpTopic('control-connect') })
-      const box = await screen.findByTestId('help-search')
+      const box = (await screen.findByTestId('help-search')).querySelector('input')!
       fireEvent.change(box, { target: { value: word } })
       expect(await screen.findByTestId('help-topic-connect-linuxcnc')).toBeTruthy()
     })

@@ -1,18 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, X } from 'lucide-react'
-import { askBeforeReplacingProject, onCamStoreHydrated, useCamStore } from '../../store'
+import { useEffect,useRef,useState } from 'react'
 import { assetUrl } from '../../lib/assetUrl'
 import { offersStartupExamples } from '../../lib/demoBuild'
-import { createSampleMachine } from '../../lib/machine/sampleMachine'
 import { shouldPromptMachineChoice } from '../../lib/machine/machineChoice'
-import { useDialogFocus } from '../../hooks/useDialogFocus'
-import { useText } from '../../i18n'
-import { MachineChoiceModal } from './MachineChoiceModal'
-import { useGuidedSetup } from './GuidedSetupModal'
-import { useUiPrefs } from '../../store/uiPrefs'
-import { useProjectPicker } from '../../lib/projectOpen/picker'
+import { createSampleMachine } from '../../lib/machine/sampleMachine'
 import { browseProject } from '../../lib/projectOpen/actions'
-import { projectHost, type RecentProject } from '../../lib/projectOpen/host'
+import { projectHost,type RecentProject } from '../../lib/projectOpen/host'
+import { useProjectPicker } from '../../lib/projectOpen/picker'
+import { askBeforeReplacingProject,onCamStoreHydrated,useCamStore } from '../../store'
+import { useUiPrefs } from '../../store/uiPrefs'
+import { FolderOpen } from './modalIcons'
 import './ProjectPicker.css'
 
 // Vite discovers and ships the actual projects, including kit parts added later.
@@ -23,6 +19,7 @@ import './ProjectPicker.css'
 const shippedProjects: Record<string, string> = {
   ...import.meta.glob<string>('/examples/**/*.camproject', { eager: true, query: '?url', import: 'default' }),
   ...import.meta.glob<string>('/public/help/form-walkthrough-*/*.camproject', { eager: true, query: '?url', import: 'default' }),
+  ...import.meta.glob<string>('/public/help/setup-wcs/*.camproject', { eager: true, query: '?url', import: 'default' }),
   ...import.meta.glob<string>('/Example Projects/Full Suite.camproject', { eager: true, query: '?url', import: 'default' }),
 }
 
@@ -46,6 +43,7 @@ export const DEMO_EXAMPLES = Object.entries(shippedProjects).sort(([a], [b]) =>
   const file = path.split('/').pop()!.replace(/\.camproject$/, '').replace(/\s+v\d[\d.]*(\s*\(\d{4}-\d{2}-\d{2}\))?$/i, '')
   const label = path === fullSuitePath ? 'Full Suite' : file.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
   const group = path.startsWith('/examples/') ? 'CNC starter kit'
+    : path.startsWith('/public/help/setup-wcs/') ? 'Setup walkthrough'
     : path.startsWith('/public/') ? 'Form walkthrough' : 'Sketches, imported parts and models in multiple setups'
   // Keep the catalog page-independent; resolve Vite URLs only in the picker.
   const thumbnail = pictures[`../../lib/projectOpen/thumbnails/${path.split('/').pop()!.replace(/\.camproject$/, '')}.png`]
@@ -65,8 +63,11 @@ export function prepareExampleProject(text: string, label: string): string {
   return JSON.stringify(project)
 }
 
-/** The production startup seam, mounted by App and exercised without a mock App shell. */
-export function ProjectStartupFlow() {
+/** The startup gate both shells share: first-visit picker, and the machine choice a project needs.
+ *  Returns what the shell draws: whether the picker is open, at which section, and the hook an
+ *  opened example reports its project id to. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useStartupGate() {
   // The release browser demo and the installed desktop app (WO-2532) offer examples.
   const offer = offersStartupExamples()
   const [hydrated, setHydrated] = useState(false)
@@ -96,22 +97,17 @@ export function ProjectStartupFlow() {
     else if (!needs && required) setRequired(false)
   }, [offer, hydrated, pickerOpen, projectId, exampleProjectId, projectMachineId, machineLibrary, required, setRequired])
 
-  return <>
-    <MachineChoiceModal />
-    {pickerOpen && <DemoExamplePickerModal initialSection={section ?? 'recent'} onExampleOpened={setExampleProjectId} onDismiss={() => useProjectPicker.getState().close()} onOpened={() => {
-      useProjectPicker.getState().close()
-    }} />}
-  </>
+  return { pickerOpen, section, setExampleProjectId }
 }
 
-export function DemoExamplePickerModal({ onDismiss, onOpened, onExampleOpened, initialSection = 'recent' }: {
-  onDismiss: () => void
+/** Everything the project picker knows and does, apart from where it draws it: the old modal and
+ *  the New UI start page both read this, so a project opens the same way from either. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useProjectPickerModel({ onOpened, onExampleOpened, initialSection = 'recent' }: {
   onOpened: (projectId: string) => void
   onExampleOpened?: (projectId: string) => void
   initialSection?: 'recent' | 'examples'
 }) {
-  const t = useText('app-shell-settings-menus')
-  const guidedText = useText('guided-setup.wo3256')
   // WO-2789: this is the existing dismissal, never a project replacement.
   // Offer it as a start choice only while the project has no authored content;
   // loaded models live in modelItems, including the migrated legacy document.
@@ -124,14 +120,10 @@ export function DemoExamplePickerModal({ onDismiss, onOpened, onExampleOpened, i
   const [error, setError] = useState<string | null>(null)
   const [recents, setRecents] = useState<RecentProject[]>([])
   const [recentsLoading, setRecentsLoading] = useState(!!projectHost())
-  const [section, setSection] = useState(initialSection)
   const [examplesChoice, setExamplesChoice] = useState<boolean | null>(null)
   const direct = useUiPrefs((s) => s.projectOpenDirectly)
   const setDirect = useUiPrefs((s) => s.setProjectOpenDirectly)
   const confirmPending = useCamStore((s) => s.confirmDialog !== null)
-  const focusRef = useDialogFocus<HTMLDivElement>()
-  const recentRef = useRef<HTMLElement>(null)
-  const examplesRef = useRef<HTMLElement>(null)
   const desktop = !!projectHost()
   const examplesExpanded = examplesChoice ?? (initialSection === 'examples' || !desktop || (!recentsLoading && recents.length === 0))
   const examples = DEMO_EXAMPLES.map((example) => ({
@@ -146,9 +138,6 @@ export function DemoExamplePickerModal({ onDismiss, onOpened, onExampleOpened, i
       .finally(() => { if (live) setRecentsLoading(false) })
     return () => { live = false }
   }, [])
-  useEffect(() => {
-    if (initialSection === 'examples') examplesRef.current?.scrollIntoView?.({ block: 'start' })
-  }, [initialSection, recentsLoading])
 
   async function runOpen(key: string, action: () => Promise<void>) {
     if (lock.current) return
@@ -195,85 +184,14 @@ export function DemoExamplePickerModal({ onDismiss, onOpened, onExampleOpened, i
       }
     })
   }
-  function jump(next: 'recent' | 'examples') {
-    setSection(next)
-    if (next === 'examples') setExamplesChoice(true)
-    ;(next === 'recent' ? recentRef : examplesRef).current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
-  }
   const busy = loading !== null
-  return <div className="modal-backdrop project-picker-backdrop" data-ui78-sanctioned="" inert={confirmPending || undefined}>
-    <div className="modal-container project-picker" role="dialog" aria-modal="true" aria-labelledby="demo-example-title"
-      ref={focusRef} onKeyDown={(event) => {
-        event.stopPropagation()
-        if (event.key === 'Escape' && !busy) onDismiss()
-      }}>
-      <div className="modal-header">
-        <FolderOpen size={16} className="modal-header-icon" />
-        <span className="modal-title" id="demo-example-title">Open a project</span>
-        <button className="modal-close-btn" aria-label="Close project picker" disabled={busy} onClick={onDismiss}><X size={14} /></button>
-      </div>
-      <div className="project-picker-tools">
-        <div className="project-picker-sections" aria-label="Project sections">
-          {desktop && <button className="modal-btn modal-btn-ghost" aria-pressed={section === 'recent'} onClick={() => jump('recent')}>Recent</button>}
-          <button className="modal-btn modal-btn-ghost" aria-pressed={section === 'examples' || !desktop} onClick={() => jump('examples')}>Examples</button>
-        </div>
-        <button className="modal-btn modal-btn-primary project-picker-browse" disabled={busy} onClick={() => openFile()}><FolderOpen size={18} /> Browse...</button>
-      </div>
-      <div className="modal-body project-picker-body">
-        {desktop && <section ref={recentRef} aria-labelledby="recent-projects-heading">
-          <h2 id="recent-projects-heading">Recent projects</h2>
-          {recentsLoading ? <p>Loading recent projects...</p> : recents.length === 0 ?
-            <p className="project-picker-empty">Your projects will appear here after you open or save them. Browse for a file, or explore an example below.</p> :
-            <div className="project-recent-grid">{recents.map((item) => <div key={item.path} className={`project-recent${item.missing ? ' project-recent-missing' : ''}`}>
-              <button className="project-recent-open" disabled={busy || item.missing} onClick={() => openFile(item.path)} title={item.path}>
-                <ProjectPicture src={item.thumbnail} />
-                <span className="project-card-copy"><strong>{item.name}</strong>
-                  <span className="project-folder">{item.path.replace(/[/\\][^/\\]*$/, '')}</span>
-                  <small>{item.missing ? 'File moved or missing' : `Last opened ${new Date(item.openedAt).toLocaleString()}`}</small>
-                </span>
-              </button>
-              <button className="project-remove" disabled={busy} aria-label={`Remove ${item.name} from list`} onClick={() => {
-                void runOpen(`remove:${item.path}`, async () => {
-                  await projectHost()!.removeRecentProject(item.path)
-                  setRecents(await projectHost()!.recentProjects())
-                })
-              }}>Remove from list</button>
-            </div>)}</div>}
-        </section>}
-        <section ref={examplesRef} aria-labelledby="example-projects-heading">
-          <div className="project-examples-heading">
-            <h2 id="example-projects-heading">Examples</h2>
-            <button className="modal-btn modal-btn-ghost" aria-expanded={examplesExpanded} aria-controls="project-examples-content"
-              onClick={() => setExamplesChoice(!examplesExpanded)}>{examplesExpanded ? 'Hide examples' : 'Show examples'}</button>
-          </div>
-          <div id="project-examples-content" hidden={!examplesExpanded}>
-          <p className="project-picker-note">Real projects to explore, using the sample hobby router. Start with Full Suite for a tour of LienCAM.</p>
-          <div className="project-example-grid">
-            {examples.map((example) => <button key={example.path} className="project-example-card"
-              data-example-url={example.url} disabled={busy} onClick={() => void openExample(example)}>
-              <ProjectPicture src={example.thumbnail} />
-              <span className="project-card-copy"><strong>{example.label}</strong>
-                <small>{loading === example.path ? 'Opening...' : example.group}</small>
-              </span>
-            </button>)}
-          </div>
-          </div>
-        </section>
-      </div>
-      {error && <p role="alert" className="project-picker-error">{error}</p>}
-      <div className="modal-footer project-picker-footer">
-        <label><input type="checkbox" checked={direct} onChange={(event) => setDirect(event.target.checked)} /> Always go straight to the file browser</label>
-        <div className="project-picker-footer-actions">
-          {startChoice && <button className="modal-btn modal-btn-ghost" disabled={busy} data-tooltip={guidedText('openerTooltip')}
-            onClick={() => { onDismiss(); useGuidedSetup.getState().show() }}>{guidedText('openerButton')}</button>}
-          {startChoice && <button className="modal-btn modal-btn-ghost" disabled={busy} onClick={onDismiss}>{t('ProjectPicker.startWithAnEmptyProject')}</button>}
-          <button className="modal-btn modal-btn-ghost" disabled={busy} onClick={onDismiss}>Close</button>
-        </div>
-      </div>
-    </div>
-  </div>
+  return {
+    startChoice, loading, error, recents, recentsLoading, setRecents, desktop, direct, setDirect, confirmPending,
+    examples, examplesChoice, setExamplesChoice, examplesExpanded, runOpen, openExample, openFile, busy,
+  }
 }
-function ProjectPicture({ src }: { src?: string }) {
+// eslint-disable-next-line react-refresh/only-export-components
+export function ProjectPicture({ src, emptyLabel = 'No preview yet' }: { src?: string; emptyLabel?: string }) {
   return src ? <img className="project-picture" src={src} alt="" loading="lazy" /> :
-    <span className="project-picture project-picture-empty"><FolderOpen size={25} /><small>No preview yet</small></span>
+    <span className="project-picture project-picture-empty"><FolderOpen size={25} /><small>{emptyLabel}</small></span>
 }

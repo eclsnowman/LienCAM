@@ -1167,6 +1167,7 @@ class Gateway:
             'ini': self.l.ini_path,
             'coordinates': self.l.coordinates,
             'capabilities': {
+                'boundedHeldJog': True,
                 'geometryQueue': False,
                 'executingMoveId': False,
                 'bufferSeconds': False,
@@ -1653,7 +1654,7 @@ class Gateway:
             lambda: self.l.cmd.jog(self.lc.JOG_INCREMENT, joint_mode, index, vel, dist))
         return ok, ok, err, outcome
 
-    async def call_jogStart(self, axis: str, direction: int, feedMmMin: float):
+    async def call_jogStart(self, axis: str, direction: int, feedMmMin: float, travelLimitMm=None):
         target, why = await self.jog_target(axis)
         if target is None:
             return False, None, why, Outcome.REFUSED
@@ -1662,8 +1663,24 @@ class Gateway:
         # Read with no await before the jog is issued: a stop counted after
         # this point was issued after the jog, and has already stopped it.
         stops = self.motion_stops
-        ok, _v, err, outcome = await self.run_cmd(
-            lambda: self.l.cmd.jog(self.lc.JOG_CONTINUOUS, joint_mode, index, vel))
+        if travelLimitMm is not None:
+            limit = float(travelLimitMm)
+            if axis.upper() not in 'XYZ' or not math.isfinite(limit):
+                return False, None, 'Invalid held-jog travel boundary.', Outcome.REFUSED
+            self.l.stat.poll()
+            at = self.l.mm(self.l.stat.actual_position[AXES.index(axis.upper())])
+            if not math.isfinite(at):
+                return False, None, 'Held-jog start position is not finite.', Outcome.REFUSED
+            distance = (limit - at) * (1 if int(direction) >= 0 else -1)
+            # 5 um: the board's own step is 2.5 um, so a stop 'at' the edge can read just short of it.
+            if distance <= 0.005:
+                return False, None, (f'Jog {axis.upper()} not sent: {axis.upper()} is at its '
+                                     f'travel edge ({limit:g}).'), Outcome.REFUSED
+            issue = lambda: self.l.cmd.jog(self.lc.JOG_INCREMENT, joint_mode, index, vel,
+                                           self.l.machine_units(distance))
+        else:
+            issue = lambda: self.l.cmd.jog(self.lc.JOG_CONTINUOUS, joint_mode, index, vel)
+        ok, _v, err, outcome = await self.run_cmd(issue)
         if outcome != Outcome.REFUSED and self.motion_stops == stops:
             # Armed on every jog that may be running, an UNKNOWN one too: the
             # jog runs only while the client keeps holding it.

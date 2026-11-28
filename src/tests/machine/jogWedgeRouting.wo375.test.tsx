@@ -3,6 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -87,10 +90,9 @@ describe('WO-375 jog wedge hit regions and routing', () => {
     const jog = vi.spyOn(getMachineController(), 'jog').mockImplementation(() => true)
     render(<JogPanel />)
 
+    // Owner 11-17 (Control layout restore): the step size is the alpha.3.3 dropdown, not a row of chips.
     const select = screen.getByTestId('control-jog-step-select') as HTMLSelectElement
-    expect(Array.from(select.options).map((option) => option.value)).toEqual([
-      '0.01', '0.1', '1', '10', '50', '100',
-    ])
+    expect([...select.options].map(o => o.value)).toEqual(['0.01', '0.1', '1', '10', '50', '100'])
 
     for (const value of ['50', '100']) {
       fireEvent.change(select, { target: { value } })
@@ -104,9 +106,7 @@ describe('WO-375 jog wedge hit regions and routing', () => {
     render(<JogPanel />)
 
     const select = screen.getByTestId('control-jog-step-select') as HTMLSelectElement
-    expect(Array.from(select.options).map((option) => option.value)).toEqual([
-      '0.001', '0.01', '0.1', '1', '2', '4',
-    ])
+    expect([...select.options].map(o => o.value)).toEqual(['0.001', '0.01', '0.1', '1', '2', '4'])
   })
 
   it('uses one rounded frame instead of letting wedge draw order own corners', () => {

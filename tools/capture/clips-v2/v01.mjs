@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium } from 'playwright'
 import { mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, statSync } from 'node:fs'
@@ -12,9 +13,9 @@ import { readAppState } from '../../examples/lib/drive.mjs'
 import { realGpuVerdict } from '../lib/real-gpu.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
-const EVIDENCE = path.join(ROOT, 'src/tests/evidence/WO-2571')
+const EVIDENCE = runEvidencePath(path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2571'))
 const OUTPUT = path.join(ROOT, 'docs/media/clips-v2')
-const json = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
+const json = (file, value) => writeFileSync(runEvidencePath(file), JSON.stringify(value, null, 2) + '\n')
 const delay = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
 import { prepare, cpuCheck, ffmpeg, travel, installPointer } from './proof.mjs'
 // Same preparation controls as proof.mjs, with production readbacks instead of
@@ -182,19 +183,19 @@ async function perform(page, sequence) {
   return actions
 }
 export async function runV01({ record = false, inspectProject = false, inspectEnding = false, rehearsal = null, build, evidence, frozenCommit } = {}) {
-  const EVIDENCE = evidence ? path.resolve(ROOT, evidence) : rehearsal?.evidence || path.join(ROOT, 'src/tests/evidence/WO-2571')
+  const EVIDENCE = runEvidencePath(evidence ? path.resolve(ROOT, evidence) : rehearsal?.evidence || path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2571'))
   const OUTPUT = rehearsal?.output || path.join(ROOT, 'docs/media/clips-v2')
   const stripFile = path.join(evidence ? EVIDENCE : OUTPUT, 'V01-strip-1fps.jpg')
-  if (evidence && !EVIDENCE.startsWith(path.join(ROOT, 'src/tests/evidence/WO-2631') + path.sep)) throw new Error('Frozen evidence must stay under WO-2631')
+  if (evidence && !EVIDENCE.startsWith(path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2631') + path.sep)) throw new Error('Frozen evidence must stay under WO-2631')
   if (record && inspectProject) throw new Error('Project inspection is readback only, not a recording')
   if (record && inspectEnding) throw new Error('Ending inspection is diagnostic only, not a recording')
-  mkdirSync(EVIDENCE, { recursive: true }); mkdirSync(OUTPUT, { recursive: true })
-  rmSync(path.join(EVIDENCE, 'failed.png'), { force: true })
+  mkdirSync(runEvidencePath(EVIDENCE), { recursive: true }); mkdirSync(runEvidencePath(OUTPUT), { recursive: true })
+  rmSync(runEvidencePath(path.join(EVIDENCE, 'failed.png')), { force: true })
   if (record) {
     // Clear success receipts before even CPU/preparation checks: a failed rerun
     // must not leave an earlier successful proof appearing to be current.
-    rmSync(path.join(OUTPUT, 'V01.mp4'), { force: true }); rmSync(stripFile, { force: true })
-    for (const name of ['capture.json', 'telemetry.json', 'motion.json', 'prepared.png', 'finished.png']) rmSync(path.join(EVIDENCE, name), { force: true })
+    rmSync(runEvidencePath(path.join(OUTPUT, 'V01.mp4')), { force: true }); rmSync(runEvidencePath(stripFile), { force: true })
+    for (const name of ['capture.json', 'telemetry.json', 'motion.json', 'prepared.png', 'finished.png']) rmSync(runEvidencePath(path.join(EVIDENCE, name)), { force: true })
   }
   const s = validateSequence(JSON.parse(readFileSync(new URL('./v01.json', import.meta.url))))
   const source = captureSourceProvenance({ repoRoot: ROOT })
@@ -255,7 +256,7 @@ export async function runV01({ record = false, inspectProject = false, inspectEn
         console.log('Preparation:', JSON.stringify(prep))
         await installPointer(page)
         await page.mouse.move(1380, 900)
-        await page.screenshot({ path: path.join(EVIDENCE, 'prepared.png') })
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'prepared.png')) })
         if (!record) {
           // Inspection uses the real End button only outside a recorded take.
           // Its screenshots are camera/opacity diagnostics, never clip proof.
@@ -270,17 +271,17 @@ export async function runV01({ record = false, inspectProject = false, inspectEn
             return next
           })
           const actions = await perform(page, inspectEnding ? { durationSeconds: inspectionAt + 1, steps: inspectionSteps } : s)
-          await page.screenshot({ path: path.join(EVIDENCE, 'rehearsed.png') })
+          await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'rehearsed.png')) })
           json(path.join(EVIDENCE, 'rehearsal.json'), { prep, cpu, actions, errors })
           if (inspectEnding) {
             const slider = page.getByTestId('sim-stock-opacity')
             for (const value of [.15, .35, .5, .75, 1]) {
               const file = path.join(EVIDENCE, `ending-opacity-${value}.png`)
-              rmSync(file, { force: true })
+              rmSync(runEvidencePath(file), { force: true })
               await slider.focus(); await slider.press('Home')
               for (let i = 0; i < Math.round((value - .15) / .05); i++) await slider.press('ArrowRight')
               await page.waitForTimeout(500)
-              await page.screenshot({ path: file })
+              await page.screenshot({ path: runEvidencePath(file) })
             }
             const rect = await page.locator('.viewport-canvas').boundingBox()
             await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
@@ -288,16 +289,16 @@ export async function runV01({ record = false, inspectProject = false, inspectEn
             await slider.focus(); await slider.press('Home')
             for (let i = 0; i < 7; i++) await slider.press('ArrowRight')
             await page.waitForTimeout(500)
-            rmSync(path.join(EVIDENCE, 'ending-close-0.5.png'), { force: true })
-            await page.screenshot({ path: path.join(EVIDENCE, 'ending-close-0.5.png') })
+            rmSync(runEvidencePath(path.join(EVIDENCE, 'ending-close-0.5.png')), { force: true })
+            await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'ending-close-0.5.png')) })
           }
           console.log('Rehearsal:', JSON.stringify(actions))
           return
         }
         const captureCpu = await waitForCaptureCpu()
-        const raw = path.join(EVIDENCE, 'raw'); mkdirSync(raw, { recursive: true })
-        for (const name of readdirSync(raw)) if (/^frame-\d+\.jpg$/.test(name) || name === 'frames.txt') rmSync(path.join(raw, name))
-        rmSync(path.join(OUTPUT, 'V01.mp4'), { force: true }); rmSync(stripFile, { force: true })
+        const raw = path.join(EVIDENCE, 'raw'); mkdirSync(runEvidencePath(raw), { recursive: true })
+        for (const name of readdirSync(raw)) if (/^frame-\d+\.jpg$/.test(name) || name === 'frames.txt') rmSync(runEvidencePath(path.join(raw, name)))
+        rmSync(runEvidencePath(path.join(OUTPUT, 'V01.mp4')), { force: true }); rmSync(runEvidencePath(stripFile), { force: true })
         const session = await context.newCDPSession(page), frames = [], writes = [], diskErrors = []
         session.on('Page.screencastFrame', event => {
           // Acknowledge before I/O. Synchronous JPEG writes can stall Chromium's
@@ -328,7 +329,7 @@ export async function runV01({ record = false, inspectProject = false, inspectEn
         await Promise.all(writes)
         if (diskErrors.length) throw new Error('Capture disk writes failed: ' + diskErrors.join('; '))
         const telemetry = await page.evaluate(() => window.__wo2552Samples)
-        await page.screenshot({ path: path.join(EVIDENCE, 'finished.png') })
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'finished.png')) })
         const final = telemetry.at(-1)
         if (Math.abs(final.sim - prep.durationMs) > 1 || final.stockSync !== 'exact' || Math.abs(final.stockMs - prep.durationMs) > 1 || final.playing) throw new Error('Final stock readback is incomplete')
         json(path.join(EVIDENCE, 'telemetry.json'), telemetry)
@@ -338,14 +339,14 @@ export async function runV01({ record = false, inspectProject = false, inspectEn
         // image2's default 25-Hz timebase would quantize a 60-Hz capture back
         // to 40 ms. Give each image a millisecond timebase before fps conversion.
         const concat = frames.map((f, i) => `file '${f.name}'\noption framerate 1000\nduration ${Math.max(0.001, (frames[i + 1]?.timestamp ?? first + s.durationSeconds) - f.timestamp).toFixed(6)}\n`).join('') + `file '${frames.at(-1).name}'\noption framerate 1000\n`
-        writeFileSync(path.join(raw, 'frames.txt'), concat)
+        writeFileSync(runEvidencePath(path.join(raw, 'frames.txt')), concat)
         ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', path.join(raw, 'frames.txt'), '-t', String(s.durationSeconds), '-vf', 'fps=30', '-c:v', 'libx264', '-threads', '2', '-preset', 'fast', '-crf', '17', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-metadata', `comment=${JSON.stringify(source)}`, path.join(OUTPUT, 'V01.mp4')])
         ffmpeg(['-y', '-i', path.join(OUTPUT, 'V01.mp4'), '-vf', `fps=1,scale=480:270,tile=8x${Math.ceil(s.durationSeconds / 8)}`, '-frames:v', '1', stripFile])
         json(path.join(EVIDENCE, 'capture.json'), { source, capturedAt: new Date().toISOString(), projectSha256: createHash('sha256').update(readFileSync(path.join(ROOT, s.project))).digest('hex'), prep, cpu, captureCpu, frames, actions, errors, bytes: statSync(path.join(OUTPUT, 'V01.mp4')).size, sha256: createHash('sha256').update(readFileSync(path.join(OUTPUT, 'V01.mp4'))).digest('hex') })
         // The analyzer cleans raw originals after measurements; --keep-raw preserves them.
         console.log('Captured frames:', frames.length)
       } catch (e) {
-        if (!inspectProject) await page.screenshot({ path: path.join(EVIDENCE, 'failed.png') }).catch(() => {})
+        if (!inspectProject) await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'failed.png')) }).catch(() => {})
         throw e
       } finally { await context.close() }
     })

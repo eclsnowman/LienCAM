@@ -39,7 +39,7 @@ function typeRest(text: string) {
 beforeEach(() => {
   sketcherToolStore.__reset()
   useCamStore.setState(s => ({
-    activeSketch: { id: 'wo3110', layerId: 'layer', entities: [], constraints: [], dimensions: [], solveStatus: null },
+    activeSketch: { id: 'wo3110', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [], constraints: [], dimensions: [], solveStatus: null },
     sketchSelectedIds: [], sketchDimEditor: null, sketchHistory: [],
     viewer: { ...s.viewer, mode: 'sketch' },
     appSettings: { ...s.appSettings, displayUnits: 'mm' },

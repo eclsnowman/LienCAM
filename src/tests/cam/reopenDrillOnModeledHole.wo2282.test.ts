@@ -89,7 +89,7 @@ function plateSketch(): Sketch {
   const line = (id: string, sx: number, sy: number, ex: number, ey: number): SketchEntity =>
     ({ id, kind: 'line', construction: false, start: { x: sx, y: sy }, end: { x: ex, y: ey } })
   return {
-    id: 'S1', layerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
+    id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
     entities: [line('e0', 0, 0, 60, 0), line('e1', 60, 0, 60, 40), line('e2', 60, 40, 0, 40), line('e3', 0, 40, 0, 0)],
   }
 }
@@ -189,7 +189,7 @@ function drillOp(geometryId: string): Operation {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId, loopIds: [], cycleType: 'simple', peckDepth: 2,
@@ -405,7 +405,7 @@ describe('WO-2282: the background rebuild replays chamfer, shell and boolean fea
     const line = (id: string, sx: number, sy: number, ex: number, ey: number): SketchEntity =>
       ({ id, kind: 'line', construction: false, start: { x: sx, y: sy }, end: { x: ex, y: ey } })
     const toolSketch: Sketch = {
-      id: 'S2', layerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
+      id: 'S2', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
       entities: [line('t0', 50, 10, 70, 10), line('t1', 70, 10, 70, 30), line('t2', 70, 30, 50, 30), line('t3', 50, 30, 50, 10)],
     }
     const toolExtrude = {

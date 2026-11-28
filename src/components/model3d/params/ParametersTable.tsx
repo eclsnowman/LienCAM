@@ -18,6 +18,8 @@ import { useState } from 'react'
 import { formatParamDiag, type ParameterTable } from '../../../doc'
 
 export interface ParametersTableProps {
+  /** Draws the "Parameters" heading; off where a card title already says it (the New UI's Inspect card). */
+  heading?: boolean
   paramTable: ParameterTable
   /** Bumped by the parent after any mutation (setExpression/undo/redo/delete)
    *  so this purely-derived-from-paramTable component re-renders -- ParameterTable
@@ -36,10 +38,11 @@ export interface ParametersTableProps {
 }
 
 const rowStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 0', borderBottom: "1px solid var(--border-subtle, #2a3540)" }
-const fieldRowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6 }
+// wraps rather than squeezing the expression field to nothing when the panel is narrow (the New UI's Inspect card)
+const fieldRowStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }
 const inputStyle: React.CSSProperties = {
   flex: 1,
-  minWidth: 0,
+  minWidth: '8em',
   boxSizing: 'border-box',
   background: 'var(--surface-1, #161b20)',
   color: 'var(--text-primary)',
@@ -48,7 +51,7 @@ const inputStyle: React.CSSProperties = {
   padding: '2px 6px',
 }
 
-export function ParametersTable({ paramTable, version, onChanged, onDeleteParameter }: ParametersTableProps) {
+export function ParametersTable({ paramTable, version, onChanged, onDeleteParameter, heading = true }: ParametersTableProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   void version // re-render trigger only -- every read below goes straight through paramTable
   const [newName, setNewName] = useState('')
@@ -102,7 +105,7 @@ export function ParametersTable({ paramTable, version, onChanged, onDeleteParame
 
   return (
     <div data-testid="params-table" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ fontWeight: 600 }}>{workbenchText('ParametersTable.parameters')}</div>
+      {heading && <div className="params-table-title" style={{ fontWeight: 600 }}>{workbenchText('ParametersTable.parameters')}</div>}
       {names.length === 0 ? (
         <div style={{ color: 'var(--text-muted)' }} data-testid="params-table-empty">
           {workbenchText('ParametersTable.noParametersYet')}</div>
@@ -134,6 +137,11 @@ export function ParametersTable({ paramTable, version, onChanged, onDeleteParame
                 <button type="button" data-testid={`param-delete-${name}`} className="modal-btn modal-btn-ghost" onClick={() => handleDelete(name)}>
                   {workbenchText('ParametersTable.delete')}</button>
               </div>
+              {paramTable.usedBy(name) > 0 && (
+                <div data-testid={`param-used-${name}`} className="params-used">
+                  {workbenchText('sketchParameters.usedBy', { count: paramTable.usedBy(name) })}
+                </div>
+              )}
               {status !== 'ok' && diagnostic !== undefined && (
                 <div data-testid={`param-status-${name}`} style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
                   {formatParamDiag(diagnostic as { code: string; params: Record<string, string> })}
@@ -161,11 +169,12 @@ export function ParametersTable({ paramTable, version, onChanged, onDeleteParame
           spreadsheet's always-visible entry row uses), not a separate
           concept from the committed rows above. */}
       <div data-testid="param-row" style={fieldRowStyle}>
-        <input data-testid="param-new-name" type="text" placeholder={workbenchText('ParametersTable.name')} value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, width: 90, flex: 'unset' }} />
+        <input data-testid="param-new-name" type="text" placeholder={workbenchText('ParametersTable.name')} value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, width: 90, minWidth: 0, flex: 'unset' }} />
         <input
           data-testid="param-new-expression"
           type="text"
-          placeholder={workbenchText('ParametersTable.expressionEG2Base5Or10mm')}
+          placeholder={workbenchText('ParametersTable.expressionShort')}
+          aria-label={workbenchText('ParametersTable.expressionEG2Base5Or10mm')}
           value={newExpression}
           onChange={(e) => setNewExpression(e.target.value)}
           style={inputStyle}

@@ -35,7 +35,8 @@ export function SetupReadout({ label, value, testId, absent = controlText('Contr
     // path) from taking the row on its own.
     <div data-testid={testId} style={{ minWidth: 0, maxWidth: 320 }}>
       <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)' }}>{label}</div>
-      <div className="mform-input-mono" style={{ color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>
+      {/* P5-3: mono is for numbers, ports and paths; a sentence or "unset" reads in the interface font */}
+      <div className={/\d/.test(shown) && !/\s/.test(shown) ? 'mform-input-mono' : undefined} style={{ color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>
         {shown}
       </div>
     </div>
@@ -77,7 +78,7 @@ export function SetupField({ label, testId, running, value, children, currentLab
   )
 }
 
-type ControllerSetupSectionProps = Pick<MachineDefinitionPanelState, 'bridgeAction' | 'bridgeCapability' | 'bridgeHello' | 'bridgePort' | 'bridgeProcessState' | 'bridgeTextBlurred' | 'bridgeTextFocused' | 'connectionBusy' | 'connectionKind' | 'connectionPhase' | 'controllerSetupHighlighted' | 'controllerSetupRef' | 'def' | 'detectedInstallRoot' | 'draft' | 'editDraft' | 'handleBridgeAction' | 'legacyBridgeStatusHost' | 'linuxcncHello' | 'linuxcncJoints' | 'linuxcncOwnsSpindle' | 'localLink' | 'noteBridgeSettingChanged' | 'rememberBridgeSetting' | 'rememberPickedPath' | 'serialBaud' | 'setMachineBridgePort' | 'setSkewTyped' | 'setupKind' | 'skewTyped' | 'source' | 'spindleLink' | 'uccnc'>
+type ControllerSetupSectionProps = Pick<MachineDefinitionPanelState, 'bridgeAction' | 'bridgeCapability' | 'bridgeHello' | 'bridgePort' | 'bridgeProcessState' | 'bridgeTextBlurred' | 'bridgeTextFocused' | 'connectionBusy' | 'connectionKind' | 'connectionPhase' | 'controllerSetupHighlighted' | 'controllerSetupRef' | 'def' | 'detectedInstallRoot' | 'draft' | 'editDraft' | 'handleBridgeAction' | 'legacyBridgeStatusHost' | 'linuxcncHello' | 'linuxcncJoints' | 'linuxcncOwnsSpindle' | 'localLink' | 'noteBridgeSettingChanged' | 'rememberBridgeSetting' | 'rememberPickedPath' | 'serialBaud' | 'setMachineBridgePort' | 'setSkewTyped' | 'setupKind' | 'skewTyped' | 'source' | 'spindleLink' | 'uccnc'> & { vfdReferenceOnly?: boolean; unitsInside?: boolean }
 
 /** WO-1988 REVIEW FIX: a plain-English summary of LinuxCNC's own spindle
  *  link, never invented. `vfd` is the BRIDGE protocol's own-Modbus-VFD field
@@ -96,7 +97,7 @@ function describeLinuxcncSpindle(vfd: LinuxcncHello['vfd'], ownsSpindle: boolean
   return undefined
 }
 
-export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeHello, bridgePort, bridgeProcessState, bridgeTextBlurred, bridgeTextFocused, connectionBusy, connectionKind, connectionPhase, controllerSetupHighlighted, controllerSetupRef, def, detectedInstallRoot, draft, editDraft, handleBridgeAction, legacyBridgeStatusHost, linuxcncHello, linuxcncJoints, linuxcncOwnsSpindle, localLink, noteBridgeSettingChanged, rememberBridgeSetting, rememberPickedPath, serialBaud, setMachineBridgePort, setSkewTyped, setupKind, skewTyped, source, spindleLink, uccnc }: ControllerSetupSectionProps) {
+export function ControllerSetupSection({ vfdReferenceOnly = false, unitsInside = false, bridgeAction, bridgeCapability, bridgeHello, bridgePort, bridgeProcessState, bridgeTextBlurred, bridgeTextFocused, connectionBusy, connectionKind, connectionPhase, controllerSetupHighlighted, controllerSetupRef, def, detectedInstallRoot, draft, editDraft, handleBridgeAction, legacyBridgeStatusHost, linuxcncHello, linuxcncJoints, linuxcncOwnsSpindle, localLink, noteBridgeSettingChanged, rememberBridgeSetting, rememberPickedPath, serialBaud, setMachineBridgePort, setSkewTyped, setupKind, skewTyped, source, spindleLink, uccnc }: ControllerSetupSectionProps) {
   useText('control-screens-not-probing')
   const linux = typeof navigator !== 'undefined' && /linux/i.test(navigator.platform)
   const [desktopPorts, setDesktopPorts] = useState<string[]>([])
@@ -108,7 +109,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
     void activeVfdPortLink()?.listPorts()
   }
   useEffect(() => {
-    if (linux) void bridgeProcessStatus().catch(() => null).then(status => {
+    if (linux) void bridgeProcessStatus(undefined, { passive: true }).catch(() => null).then(status => {
       setDesktopPorts((status as { serialPorts?: string[] } | null)?.serialPorts ?? [])
     })
   }, [linux])
@@ -173,27 +174,27 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                 {legacyBridgeStatusHost ? (
                   <SetupReadout
                     label={controlText('ControllerSetupSection.text008')}
-                    value="Started outside the app - the desktop app can restart it."
+                    value={controlText('ControllerSetupSection.startedOutside')}
                     testId="machine-controller-bridge-unhosted"
                   />
                 ) : bridgeProcessState.kind === 'unavailable' ? (
                   <SetupReadout
                     label={controlText('ControllerSetupSection.text009')}
                     value={bridgeCapability === 'hosted'
-                      ? 'The desktop app could not read the bridge process status.'
-                      : 'Install the bridge supervisor once from the LienCAM bridge setup folder.'}
+                      ? controlText('ControllerSetupSection.statusUnreadable')
+                      : controlText('ControllerSetupSection.installSupervisor')}
                     testId="machine-controller-bridge-unhosted"
                   />
                 ) : bridgeProcessState.kind === 'checking' ? (
                   <SetupReadout
                     label={controlText('ControllerSetupSection.text010')}
-                    value="Checking the bridge on this computer..."
+                    value={controlText('ControllerSetupSection.checkingBridge')}
                     testId="machine-controller-bridge-state"
                   />
                 ) : bridgeProcessState.kind === 'building' ? (
                   <SetupReadout
                     label={controlText('ControllerSetupSection.text011')}
-                    value="Building the machine connection for your UCCNC install..."
+                    value={controlText('ControllerSetupSection.buildingConnection')}
                     testId="machine-controller-bridge-state"
                   />
                 ) : bridgeProcessState.kind === 'missing-install' ? (
@@ -207,7 +208,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                       disabled={bridgeAction !== null}
                       onClick={() => { void handleBridgeAction('restart') }}
                     >
-                      {bridgeAction === 'restart' ? 'Building...' : controlText('ControllerSetupSection.text014')}
+                      {bridgeAction === 'restart' ? controlText('ControllerSetupSection.building') : controlText('ControllerSetupSection.text014')}
                     </button>
                   </div>
                 ) : bridgeProcessState.kind === 'build-failed' ? (
@@ -221,7 +222,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                       disabled={bridgeAction !== null}
                       onClick={() => { void handleBridgeAction('restart') }}
                     >
-                      {bridgeAction === 'restart' ? 'Building...' : controlText('ControllerSetupSection.text017')}
+                      {bridgeAction === 'restart' ? controlText('ControllerSetupSection.building') : controlText('ControllerSetupSection.text017')}
                     </button>
                   </div>
                 ) : (
@@ -249,7 +250,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                           className="control-chip-btn"
                           data-testid="machine-controller-restart-bridge"
                           disabled
-                          title={controlText('ControllerSetupSection.text023')}
+                          data-tooltip={controlText('ControllerSetupSection.text023')}
                         >{controlText('ControllerSetupSection.text024')}</button>
                       ) : null
                     ) : bridgeProcessState.kind === 'not-running' ? (
@@ -260,7 +261,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                         disabled={bridgeAction !== null}
                         onClick={() => { void handleBridgeAction('start') }}
                       >
-                        {bridgeAction === 'start' ? 'Starting...' : controlText('ControllerSetupSection.text025')}
+                        {bridgeAction === 'start' ? controlText('ControllerSetupSection.starting') : controlText('ControllerSetupSection.text025')}
                       </button>
                     ) : bridgeProcessState.kind === 'failing' || bridgeCapability === 'hosted' ? (
                       <button
@@ -270,7 +271,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                         disabled={bridgeAction !== null}
                         onClick={() => { void handleBridgeAction('restart') }}
                       >
-                        {bridgeAction === 'restart' ? 'Restarting...' : controlText('ControllerSetupSection.text026')}
+                        {bridgeAction === 'restart' ? controlText('ControllerSetupSection.restarting') : controlText('ControllerSetupSection.text026')}
                       </button>
                     ) : (
                       <button
@@ -278,7 +279,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                         className="control-chip-btn"
                         data-testid="machine-controller-stop-bridge"
                         disabled={bridgeAction !== null || connectionPhase !== 'disconnected'}
-                        title={connectionPhase !== 'disconnected'
+                        data-tooltip={connectionPhase !== 'disconnected'
                           ? controlText('ControllerSetupSection.text027')
                           : controlText('ControllerSetupSection.text028')}
                         onClick={() => { void handleBridgeAction('stop') }}
@@ -406,7 +407,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                 </SetupField>}
                 <SetupReadout label={controlText('ControllerSetupSection.text042')} value={uccnc?.uc100Dll} absent={uccnc ? controlText('ControllerSetupSection.besideBridge') : controlText('ControllerSetupSection.unset')} testId="machine-controller-uccnc-uc100-dll" />
                 <SetupReadout label={controlText('ControllerSetupSection.text043')} value={uccnc?.ftd2xxDll} absent={uccnc ? controlText('ControllerSetupSection.besideBridge') : controlText('ControllerSetupSection.unset')} testId="machine-controller-uccnc-ftd2xx-dll" />
-                {connectionKind !== undefined && <SetupField
+                {connectionKind !== undefined && !vfdReferenceOnly && <SetupField
                   label={controlText('ControllerSetupSection.text044')}
                   running={bridgeHello?.vfd?.name}
                   value={localLink?.vfdDefinition}
@@ -438,7 +439,9 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                   error message stranded in open space halfway across the row
                   ("What the hell happened middle of the page"). The label is
                   now as wide as the control, so the message sits beside it. */}
-              <div style={{ marginTop: 12, display: 'flex', alignItems: 'end', gap: 10, flexWrap: 'wrap' }}>
+              {vfdReferenceOnly ? <SetupReadout label={controlText('ControllerSetupSection.text047')}
+                value={draft.spindleLinkDefinition?.link.transport === 'rtu' ? draft.spindleLinkDefinition.link.port : undefined}
+                absent={controlText('ControllerSetupSection.unset')} testId="machine-controller-vfd-port-reference" /> : <div style={{ marginTop: 12, display: 'flex', alignItems: 'end', gap: 10, flexWrap: 'wrap' }}>
                 <label style={{ minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)' }}>{controlText('ControllerSetupSection.text047')}</span>
                   <select
@@ -480,7 +483,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                      in `title` so it is still one hover away for us. */
                   <span
                     role="status"
-                    title={spindleLink.error}
+                    data-tooltip={spindleLink.error}
                     style={{ color: 'var(--warning)' }}
                   >
                     {/does not know the method/.test(spindleLink.error)
@@ -488,7 +491,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                       : spindleLink.error}
                   </span>
                 )}
-              </div>
+              </div>}
             </div>
           )}
 
@@ -536,6 +539,7 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
                   onTyped={setSkewTyped}
                   onChange={editDraft}
                   standalone
+                  unitsInside={unitsInside}
                 />
               )}
             </div>
@@ -641,6 +645,6 @@ export function ControllerSetupSection({ bridgeAction, bridgeCapability, bridgeH
         {/* WO-2102: a machine with no controller definition still has stock
             spindle / coolant buttons, so Built-in commands shows on its setup
             page too. A defined machine gets it from ControllerArea. */}
-        {!def && <BuiltinCommandsSection machine={draft} />}</>
+        {!def && <BuiltinCommandsSection machine={draft} compactSummary={unitsInside} />}</>
   )
 }

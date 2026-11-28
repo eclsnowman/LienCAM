@@ -30,6 +30,7 @@ export const LCNC_SIM_LOCK_FILE = '/tmp/liencam-sim.lock'
 
 const REMOTE_DIR = '/tmp/liencam-sim-lock'
 const SCRIPT = resolve(__dirname, 'lcnc_sim_lock.py')
+const HEALTH_SCRIPT = resolve(__dirname, '../../../tools/lcnc-sim/smoke.py')
 const localSpark = platform() === 'linux' && hostname().startsWith('spark-')
 const sshArgs = () => ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', process.env.LIENCAM_LCNC_HOST || 'spark']
 
@@ -59,6 +60,11 @@ export async function takeSimulatorTurn(label: string, options: TurnOptions = {}
     readFileSync(SCRIPT, 'utf8').replace(/\r\n/g, '\n'),
   )
   if (upload.status !== 0) throw new Error(`could not put the simulator lock in ${LCNC_SIM_CONTAINER}: ${upload.stderr || upload.error}`)
+  const healthUpload = hostCommand(
+    `docker exec -i ${LCNC_SIM_CONTAINER} sh -c 'cat > ${REMOTE_DIR}/health.py.$$ && mv -f ${REMOTE_DIR}/health.py.$$ ${REMOTE_DIR}/health.py'`,
+    readFileSync(HEALTH_SCRIPT, 'utf8').replace(/\r\n/g, '\n'),
+  )
+  if (healthUpload.status !== 0) throw new Error(`could not put the NML health probe in ${LCNC_SIM_CONTAINER}: ${healthUpload.stderr || healthUpload.error}`)
 
   const command = `docker exec -i ${LCNC_SIM_CONTAINER} python3 -u ${REMOTE_DIR}/lock.py ${lockFile} '${holder}'`
   const child: ChildProcess = localSpark

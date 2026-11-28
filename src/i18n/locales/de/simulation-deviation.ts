@@ -25,6 +25,7 @@ const simulationDeviation: Translation<'simulation-deviation'> = {
   "comparing": "Rohteil wird verglichen...",
   "needStock": "Wähle ein Setup und sein Rohteil, um das Fertigteil zu vergleichen.",
   "domainUnavailable": "Der Bereich des gewählten Setups bzw. Rohteils ist nicht verfügbar.",
+  "skippedCutter": "Nicht geprüft: {{value1}}. Für dieses Werkzeug ist keine Abtragsform bekannt, seine Schnitte fehlen in dieser Prüfung.",
   "waitingHeader": "Das Rohteil wartet auf diese Operationen. Der Vergleich startet von selbst, sobald sie fertig sind:",
   "waitGenerate": "{{value1}}: erzeugen (kein aktueller Werkzeugweg)",
   "waitComputing": "{{value1}}: wird gerade berechnet",

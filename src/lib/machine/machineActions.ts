@@ -11,7 +11,7 @@
 // and line validation. Persistence lives in machineActionsStore; execution
 // in machineSession.runMachineAction.
 
-import { machineParks, machineSafeZ, parsePositionMacroBody, type ControllerType, type MachineConfig } from '../../types'
+import { machineParks, machineReferencePositions, machineSafeZ, parsePositionMacroBody, type ControllerType, type MachineConfig } from '../../types'
 import { SHARED_OFF_CODE, machineOutputWithRole, type OutputMachine } from './machineOutputs'
 
 export type BuiltinActionId =
@@ -100,7 +100,7 @@ export function machineParkList(
   const macroParks = parkMacroPositions(machine)
   if (macroParks.length > 0) return macroParks
   const defined = machineParks(machine)
-  return defined.length > 0 ? defined : (config?.parks ?? [])
+  return machine && machineReferencePositions(machine) !== undefined ? defined : (config?.parks ?? [])
 }
 
 /** THIS MACHINE'S SAFE Z (machine mm): the definition's - a UCCNC profile's
@@ -272,8 +272,9 @@ export function builtinDefaultLines(
  *  sends its controller/output default. */
 export function machineActionOverride(
   machine: { actionOverrides?: Partial<Record<BuiltinActionId, string[]>> } | null | undefined,
+  config?: Pick<MachineActionConfig, 'overrides'>,
 ): Partial<Record<BuiltinActionId, string[]>> | undefined {
-  return machine?.actionOverrides
+  return machine?.actionOverrides ?? config?.overrides
 }
 
 /** Resolve the effective lines for a built-in action: override or default. */
@@ -281,9 +282,9 @@ export function resolveBuiltinLines(
   config: MachineActionConfig | undefined,
   controller: ControllerType,
   action: BuiltinActionId,
-  machine?: OutputMachine | null,
+  machine?: (OutputMachine & Pick<MachineConfig, 'actionOverrides'>) | null,
 ): string[] {
-  const override = config?.overrides[action]
+  const override = machineActionOverride(machine, config)?.[action]
   return override && override.length > 0 ? override : builtinDefaultLines(controller, action, machine)
 }
 

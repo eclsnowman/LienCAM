@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2823: Boolean between an imported STL and a STEP body, and between two
 // STLs, in both target directions, through the production Model screen on the
@@ -63,10 +64,10 @@ const { resetDocumentHolder } = await import('../../doc/documentHolder')
 const { useFormStore } = await import('../../form/formStore')
 const { resolveEditedStlMesh } = await import('../../mesh/edit')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
 const part = (name: string) => resolve(PARTS, name)
 function bytesOf(path: string): ArrayBuffer {
-  const b = readFileSync(path)
+  const b = readFileSync(fixturePath(path))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 
@@ -259,7 +260,7 @@ afterAll(() => {
     const mine = Object.entries(cells).filter(([key]) => key.startsWith(`${pair.cell}-`))
     return [pair.cell, { verdict: mine.length === 6 && mine.every(([, c]) => c.verdict === 'WORKS') ? 'WORKS' : 'WRONG', cells: mine.map(([key]) => key) }]
   }))
-  writeFileSync(resolve(process.cwd(), 'src/tests/evidence/WO-2823/cells.json'), JSON.stringify({
+  writeFileSync(resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2823/cells.json'), JSON.stringify({
     route: 'SolidsWorkbenchPage (Edit as model STL + Model-screen Import) on real createLocalGeomService; WO-2757 fixtures',
     oracle: 'each part a column [0, top(x, y)] from generate_parts.py; I = integral of min(topA, topB) at 0.01 mm; fuse A + B - I, cut A - I, intersect I; tolerance = the STL operands\' own |faceted - exact| volume + 1 mm3',
     wo2819,

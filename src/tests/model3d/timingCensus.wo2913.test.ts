@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Browser census through the real Model page, synchronous solver, Comlink
 // worker, preview adapters and production fullResync. No mocked geometry.
 import { spawn } from 'node:child_process'
@@ -9,16 +10,16 @@ import { describe, expect, it } from 'vitest'
 describe('WO-2913 production Model timing census', () => {
   it('captures three successful runs per workload and phase without changing product behavior', async () => {
     const record = process.env.WO2913_RECORD === '1'
-    const output = record ? (process.env.WO2913_OUTPUT ?? 'src/tests/evidence/WO-2913') : mkdtempSync(join(tmpdir(), 'liencam-wo2913-'))
+    const output = record ? (process.env.WO2913_OUTPUT ?? 'src/tests/fixtures/WO-2913') : mkdtempSync(join(tmpdir(), 'liencam-wo2913-'))
     try {
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(process.execPath, ['src/tests/evidence/WO-2913/census.mjs'], {
+        const child = spawn(process.execPath, ['src/tests/fixtures/WO-2913/census.mjs'], {
           cwd: process.cwd(), stdio: 'inherit', timeout: 480_000, env: { ...process.env, WO2913_OUTPUT: output },
         })
         child.on('error', reject)
         child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Browser census exited ${code}`)))
       })
-      const census = JSON.parse(readFileSync(join(output, 'census.json'), 'utf8'))
+      const census = JSON.parse(readFileSync(fixturePath(join(output, 'census.json')), 'utf8'))
       expect(census.instrumented).toHaveLength(5)
       for (const part of ['tiny', 'medium', 'real']) {
         for (const action of ['sketch-edit-finish', 'model-recalculate', 'preview-6', 'preview-7']) {

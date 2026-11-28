@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 /**
@@ -30,7 +31,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { MachineMacro } from '../../types'
 import { readGcodeProgram, type GcodeReaderOptions } from '../../lib/gcode/reader'
-import { analysePathFidelity, type PathFidelitySample } from '../../lib/machine/pathFidelity'
+import { analysePathFidelity, type PathFidelityReport, type PathFidelitySample } from '../../lib/machine/pathFidelity'
 import type { QueuedMove } from '../../lib/machine/controller'
 
 const mem = new Map<string, string>()
@@ -180,6 +181,21 @@ describe('WO-2215 the path check scores a rotated frame by its origin, and still
     expect(report.worst!.deviationMm).toBeCloseTo(5 * 338 / Math.hypot(338, 324.5), 3)
   })
 
+  it.each([
+    // Sweep 11-18 O-a: one move has no order to check, so a clean single move
+    // without ids is clean (it was CANNOT CONFIRM); see mdiPathCheckOneMove.sweep1118.
+    { offPathMm: 0, verdict: 'clean' },
+    { offPathMm: 5, verdict: 'divergence' },
+  ])('without move ids, $offPathMm mm off the path is $verdict', ({ offPathMm, verdict }) => {
+    const samples = samplesFor(offPathMm).map((s) => ({ ...s, executingMoveId: null }))
+    const report = analyse(samples)
+    expect(report.verdict, report.headline).toBe(verdict)
+    expect(report.attribution).toBe('nearest-on-path')
+    expect(report.samples.missingId).toBe(samples.length)
+    expect(report.worst!.deviationMm).toBeCloseTo(offPathMm * 338 / Math.hypot(338, 324.5), 3)
+    if (offPathMm === 0) expect(report.headline).not.toContain('CANNOT CONFIRM')
+  })
+
   it('frames turned differently across a frame change: cannot assess, never a false red', () => {
     const samples = samplesFor(0).map((s, i) => (i < 40 ? { ...s, workRotationDeg: undefined } : s))
     const report = analysePathFidelity({
@@ -202,15 +218,15 @@ describe('WO-2215 the path check scores a rotated frame by its origin, and still
 
 const CSC = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = resolve('pendant/uccnc-bridge')
-const KIT = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
-// This order's own paths, never the shared rehearsal output or the desk path.
-const OUT = join(tmpdir(), 'liencam-wo2215-kit')
+const KIT = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
+// Each worker owns its kit, including when focused and folder runs overlap.
+const OUT = join(tmpdir(), 'liencam-wo2215-kit', String(process.pid))
 const EXE = join(OUT, 'liencam-bridge-sim.exe')
 const BRIDGE_FILES = ['Bridge.cs', 'Machine.cs', 'Json.cs', 'Vfd.cs'] as const
 const canBuild = process.platform === 'win32' && existsSync(CSC)
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const SIM_BOARD = canBuild
-  ? JSON.parse(readFileSync(join(KIT, 'sim-board.example.json'), 'utf8')) as Record<string, unknown>
+  ? JSON.parse(readFileSync(fixturePath(join(KIT, 'sim-board.example.json')), 'utf8')) as Record<string, unknown>
   : {}
 
 function buildKit(): void {
@@ -260,7 +276,7 @@ interface RouteRun {
   pathCheck: string[]
   /** The session's own report for the route's last run - a clean one-move run
    *  prints nothing (WO-1660), so silence alone proves nothing. */
-  report: { verdict: string; worstMm: number | null; headline: string } | null
+  report: (Pick<PathFidelityReport, 'verdict' | 'headline' | 'reason' | 'attribution' | 'samples'> & { worstMm: number | null }) | null
   console: string[]
 }
 
@@ -274,7 +290,7 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
     rmSync(join(OUT, 'liencam-bridge.definition.json'), { force: true })
     const boardFile = join(OUT, 'sim-board.json')
     writeFileSync(boardFile, `${JSON.stringify(SIM_BOARD, null, 2)}\n`, 'utf8')
-    const log = () => existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
+    const log = () => existsSync(logPath) ? readFileSync(fixturePath(logPath), 'utf8') : ''
     const child = spawn(EXE, ['--board', '-19', '--port', String(port)], { cwd: OUT, stdio: 'ignore', windowsHide: true })
     try {
       const end = Date.now() + 30_000
@@ -289,7 +305,7 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
       const { useUiPrefs } = await import('../../store/uiPrefs')
       const { runUserMacro, activeMacroRun } = await import('../../lib/machine/macros/macroRuntime')
       const session = await import('../../lib/machine/machineSession')
-      const profile = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+      const profile = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
       // No spindle link: the kit bridge would open this dev box's COM port.
       const { spindleLinkDefinition: _link, spindleDrive: _drive, ...machine } = profile
       useCamStore.setState((s) => ({
@@ -326,8 +342,10 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
           && (p.z === undefined || Math.abs(at.z - p.z) < tol)
       }
       const setScale = async (timeScale: number) => {
+        const from = log().length
         writeFileSync(boardFile, `${JSON.stringify({ ...SIM_BOARD, timeScale }, null, 2)}\n`, 'utf8')
-        await wait(1_200)
+        await expect.poll(() => log().slice(from), { timeout: 30_000, interval: 25 })
+          .toContain(`timeScale ${timeScale.toFixed(3)}  probeCycleLingerMs`)
       }
       const mdi = async (text: string, target: Partial<Vec>) => {
         expect(session.sendMdiLine(text), consoleText()).toBe(true)
@@ -338,6 +356,9 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
       const provenance = machine.controllerDefinition.stated
         ?.map((row: { liencamProfileDriftProvenance?: unknown }) => row?.liencamProfileDriftProvenance)
         .find((row: unknown) => row && typeof row === 'object') ?? {}
+      // WO-3088: Connect sends the initial definition asynchronously. Wait for
+      // its matched receipt before the scenario's explicit Apply.
+      expect(await settle(() => useCamStore.getState().control.appliedMachine?.id === machine.id), consoleText()).toBe(true)
       const applied = await session.applyActiveMachineDefinition(provenance)
       expect(applied.ok, JSON.stringify(applied)).toBe(true)
       await setScale(1)
@@ -408,7 +429,8 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
             console: said.map((l) => `${l.dir}/${l.severity}: ${l.text}`),
             report: report === reportBefore || report === null
               ? null
-              : { verdict: report.verdict, worstMm: report.worst?.deviationMm ?? null, headline: report.headline },
+              : { verdict: report.verdict, worstMm: report.worst?.deviationMm ?? null, headline: report.headline,
+                reason: report.reason, attribution: report.attribution, samples: report.samples },
           })
         }
       }
@@ -416,7 +438,7 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
       writeFileSync(join(OUT, `console-${label}.txt`), lines().map((l) => `${l.dir}/${l.severity}: ${l.text}`).join('\n'))
       writeFileSync(join(OUT, `results-${label}.json`), JSON.stringify(results, null, 2))
       if (process.env.WO2215_EVIDENCE) {
-        writeFileSync(resolve('src/tests/evidence/WO-2215', `results-${label}.json`), `${JSON.stringify(results, null, 2)}\n`)
+        writeFileSync(resolve('.test-scratch/src/tests/evidence/WO-2215', `results-${label}.json`), `${JSON.stringify(results, null, 2)}\n`)
       }
 
       const at = (deg: number, route: string): RouteRun => {
@@ -424,7 +446,7 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
         if (!found) throw new Error(`route ${route} at ${deg} deg was not measured`)
         return found
       }
-      // ---- F1: every listed move at BOTH angles: clean, worst 0.000 mm ------
+      // ---- F1: both angles stay on the path; only attributed runs are clean --
       for (const deg of [ANGLE, 0]) {
         for (const { route } of ROUTES) {
           const run = at(deg, route)
@@ -434,28 +456,65 @@ describe('WO-2215 native kit: no false path alarm, true end numbers, at 30 deg; 
           // A 20 mm work move is a few frames: no red is all it has to show.
           if (route === 'mdiWorkY20') continue
           expect(run.report, `${route} at ${deg}: no path report\n${run.console.join('\n')}`).not.toBeNull()
-          expect(run.report!.verdict, `${route} at ${deg}: ${run.report!.headline}`).toBe('clean')
+          const report = run.report!
+          // WO-2777 requires fresh CurrentID provenance even for an unpaced
+          // job. A one-move job reusing the retained id has no order to prove
+          // (see the re-pin below). G28/G30 have
+          // multiple moves and must still produce an attributed clean report.
+          if (route === 'mdiG28' || route === 'mdiG30') {
+            expect(report.attribution, `${route} at ${deg}`).toBe('executing-move')
+          }
+          // Delayed receipt of status frames can invalidate speed measurement.
+          // Require the explicit fault evidence, never an arbitrary unknown.
+          if (report.samples.measurementFault > 0 && report.verdict === 'unknown') {
+            expect(report.reason).toContain('status frame(s) implied motion beyond')
+          } else if (report.attribution === 'executing-move') {
+            expect(report.samples.attributed).toBeGreaterThan(0)
+            expect(report.verdict, `${route} at ${deg}: ${report.headline}`).toBe('clean')
+          } else {
+            // Re-pin: f63d76302 (#1371, sweep 11-18 O-a) - one commanded move
+            // has no order to check, so frames without ids measure it exactly
+            // and a clean single move is clean, not CANNOT CONFIRM. Every route
+            // that reaches here ends on a ONE-line job: G53 G0 X100 Y600, and
+            // the G53 G0 X Y last leg of each goTo macro (Park 1-4, Tool
+            // change). It is a machine-frame move scored against its machine
+            // frames, so the work rotation has no say in it; a real departure
+            // on such a move still goes red (the unit block above).
+            expect(report.attribution).toBe('nearest-on-path')
+            expect(report.samples.missingId).toBeGreaterThan(0)
+            expect(report.samples.outOfRange).toBe(0)
+            expect(report.verdict, `${route} at ${deg}: ${report.headline}`).toBe('clean')
+            expect(report.headline).not.toContain('CANNOT CONFIRM')
+          }
           // "worst 0.000 mm", as the console prints it.
-          expect(run.report!.worstMm!, `${route} at ${deg}`).toBeLessThan(0.0005)
-          // A route that says anything says the clean sentence. WO-2474: the
-          // Control console states mm lengths to 2 decimals.
+          expect(report.worstMm, `${route} at ${deg}`).not.toBeNull()
+          expect(report.worstMm!, `${route} at ${deg}`).toBeLessThan(0.0005)
+          // Earlier macro legs may be attributed even when the last is not.
+          // Every line must either be clean or name this specific evidence gap.
           for (const text of run.pathCheck) {
-            expect(text, `${route} at ${deg}`).toContain('stayed on the commanded path - worst 0.00 mm')
+            if (text.includes('CANNOT CONFIRM')) {
+              expect(text, `${route} at ${deg}`).toContain('no status frame named the move being executed')
+            } else if (text.includes('CANNOT ASSESS')) {
+              expect(text, `${route} at ${deg}`).toContain('reported positions changed faster than this machine can travel')
+            } else {
+              expect(text, `${route} at ${deg}`).toContain('stayed on the commanded path - worst 0.00 mm')
+            }
           }
         }
       }
       // ---- F2: the MDI end row names the true work and machine position ------
       // WO-2474: each length to 2 decimals with its unit.
       expect(at(ANGLE, 'mdiG30').mdi.join('\n'))
-        .toContain('ending at G55 X 454.97 mm Y 112.03 mm Z 68.00 mm (machine X 738.00 mm Y 724.50 mm Z 128.00 mm)')
+        .toContain('ending at machine X 738.00 mm Y 724.50 mm Z 128.00 mm (G55 X 454.97 mm Y 112.03 mm Z 68.00 mm)')
       expect(at(ANGLE, 'mdiWorkY20').mdi.join('\n')).toContain('ending at G55 X 0.00 mm Y 20.00 mm (machine X 390.00 mm Y 417.32 mm)')
       const g53 = machineToWork(ANGLE, 100, 600)
       expect(at(ANGLE, 'mdiG53').mdi.join('\n')).toContain(
-        `ending at G55 X ${g53.x.toFixed(2)} mm Y ${g53.y.toFixed(2)} mm (machine X 100.00 mm Y 600.00 mm)`)
-      // ... and at 0 deg exactly what main has always printed.
-      expect(at(0, 'mdiG30').mdi.join('\n')).toContain('ending at G55 X 338.00 mm Y 324.50 mm Z 68.00 mm (machine X 738.00 mm Y 724.50 mm Z 128.00 mm)')
+        `ending at machine X 100.00 mm Y 600.00 mm (G55 X ${g53.x.toFixed(2)} mm Y ${g53.y.toFixed(2)} mm)`)
+      // ... and at 0 deg the same numbers. Sweep 11-18: a machine-coordinate
+      // move (G30, G53) states the machine position first.
+      expect(at(0, 'mdiG30').mdi.join('\n')).toContain('ending at machine X 738.00 mm Y 724.50 mm Z 128.00 mm (G55 X 338.00 mm Y 324.50 mm Z 68.00 mm)')
       expect(at(0, 'mdiWorkY20').mdi.join('\n')).toContain('ending at G55 Y 20.00 mm (machine Y 420.00 mm)')
-      expect(at(0, 'mdiG53').mdi.join('\n')).toContain('ending at G55 X -300.00 mm Y 200.00 mm (machine X 100.00 mm Y 600.00 mm)')
+      expect(at(0, 'mdiG53').mdi.join('\n')).toContain('ending at machine X 100.00 mm Y 600.00 mm (G55 X -300.00 mm Y 200.00 mm)')
       // The machine went where it always did (the motion is not this order's).
       for (const { route, target } of ROUTES) {
         if (route === 'mdiWorkY20') continue

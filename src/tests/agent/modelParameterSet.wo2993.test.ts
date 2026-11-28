@@ -422,6 +422,10 @@ describe('WO-2993 fix round 1 (astra audit at c8696407)', () => {
     results.push(['model.summary', await modelCommands.run('model.summary')])
     results.push(['model.sketch.create', await modelCommands.run('model.sketch.create', { plane: 'XY', profiles: [{ kind: 'rectangle', corner: { x: 0, y: 0 }, width: 40, height: 20 }] })])
     expect(s.history.size()).toBe(10)
+    // WO-3349: the probe is a listed command, so its report is pinned to its own output
+    // schema like every other. It restores, so it adds no step and changes no value.
+    results.push(['model.check_parameters', await modelCommands.run('model.check_parameters', { set: [{ name: 'w', expression: '5' }] })])
+    expect(s.history.size()).toBe(10)
     const covered = new Set<string>()
     for (const [name, result] of results) {
       const success = ok(result)

@@ -35,7 +35,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 // Small square loop centred on (cx, cy) — drill works off the loop centroid.
@@ -103,6 +103,17 @@ describe('Drill — per-hole bottom depth (holeBottoms)', () => {
     expect(warn.mock.calls[0][0]).toContain('h3')
   })
 
+  it('auto cycle (spec section 7): pecks only a hole deeper than 3 x the drill diameter, 1 x diameter per peck', () => {
+    // 5 mm drill: h1 4 mm and h2 7 mm deep drill straight; h3 20 mm deep pecks 5 mm at a time from
+    // the R plane (Z 1), as the posted G83 runs.
+    const moves = buildDrillToolpath(makePayload(makeDrillParams({ cycleType: 'auto' }), { h1: -4, h2: -7, h3: -20 }))
+    expect(plungeCountAt(moves, 0)).toBe(1)
+    expect(plungeCountAt(moves, 20)).toBe(1)
+    expect(moves.filter(m => m.role === 'plunge' && m.x === 40).map(m => m.z)).toEqual([-4, -9, -14, -19, -20])
+    // A chosen Simple stays Simple however deep the hole.
+    expect(plungeCountAt(buildDrillToolpath(makePayload(makeDrillParams(), { h1: -4, h2: -7, h3: -20 })), 40)).toBe(1)
+  })
+
   it('peck cycle: peck count reflects each hole\'s own depth', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const moves = buildDrillToolpath(
@@ -138,10 +149,10 @@ describe('Drill — per-hole bottom depth (holeBottoms)', () => {
     const plunges = moves.filter(m => m.role === 'plunge' && Math.abs(m.x - 0) < 1e-9)
     expect(plunges[plunges.length - 1].z).toBe(-12)
 
-    // 4 pecks (ceil(12/3)) -> 4 plunge feeds; the re-approach is a rapid since
-    // WO-1886 (the old bug produced 8 plunge-role moves: a re-approach feed after
-    // the short final peck too).
-    expect(plungeCountAt(moves, 0)).toBe(4)
+    // D14 (Architect 11-12): an explicit Peck is native G83 motion, pecks of Q measured
+    // from R (1 mm above the top here), so 13 mm / 3 -> 5 plunge feeds. The re-approach is
+    // a rapid (WO-1886); the old bug produced a re-approach feed after the final peck too.
+    expect(plungeCountAt(moves, 0)).toBe(5)
   })
 
   it('chip-break cycle reaches full depth (guard: emitChipBreak already correct)', () => {
@@ -269,5 +280,18 @@ describe('resolveHoleBottoms — per-hole bottom merge', () => {
     const withUndef = resolveHoleBottoms(SEL, { h1: -4 }, undefined, OP_LEVEL, undefined)
     expect(withUndef).toEqual(legacy)
     expect(legacy).toEqual({ h1: -4, h2: -10, h3: -10 })
+  })
+})
+
+describe('Drill — between-hole hop (spec L2/L6, link ladder)', () => {
+  it('hops to the next hole across its R plane over flat stock, not up at Retract', () => {
+    const payload = { ...makePayload(makeDrillParams(), { h1: -4, h2: -4, h3: -4 }),
+      stockBlock: { min: { x: -10, y: -10, z: -10 }, max: { x: 50, y: 10, z: 0 } } } as DrillWorkerPayload
+    const moves = buildDrillToolpath(payload)
+    const rPlane = moves.find(m => m.type === 'rapid' && m.feed !== undefined)!.z
+    const lastPlunge = moves.findLastIndex(m => m.role === 'plunge' && m.x === 0)
+    const hop = moves.slice(lastPlunge + 1, moves.findIndex(m => m.role === 'plunge' && m.x === 20))
+    expect(rPlane).toBeLessThan(5)
+    expect(Math.max(...hop.map(m => m.z))).toBe(rPlane)
   })
 })

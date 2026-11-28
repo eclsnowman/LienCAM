@@ -1,20 +1,14 @@
-# Adaptive-clearing engine - LGPL-2.1-or-later module
+# Adaptive-clearing engine licence boundary
 
-This folder is licensed differently from the rest of LienCAM.
-
-The adaptive-clearing engine here is derived from FreeCAD's Adaptive2d
-(`src/Mod/CAM/libarea/Adaptive.cpp` and the Path Adaptive Python code),
-Copyright (c) 2018 Kresimir Tusek. Those files are licensed
-**LGPL-2.1-or-later**; the licence text is in [`LICENSE`](LICENSE) in this
-folder. Changes to those files stay under the LGPL.
-
-The rest of LienCAM is Apache-2.0 (see the root `LICENSE` and `NOTICE`, and
-ADR-0056).
+The FreeCAD Adaptive2d port is LGPL-2.1-or-later, Copyright (c) 2018
+Kresimir Tusek. See [LICENSE](LICENSE), root NOTICE and THIRD_PARTY_LICENSES.md.
+The project is Apache-2.0 (ADR-0056); modifications to the port retain LGPL.
+Relocated linking files are classified in ../../../../kernel/linking/adaptive/README.md.
+Both folders ship in the replaceable assets/adaptive2d-engine.js module.
 
 ## LGPL-2.1-or-later files
 
-Every file below starts with `SPDX-License-Identifier: LGPL-2.1-or-later`:
-
+- `boundaryReturn.ts`
 - `clipperEngine.ts`
 - `emit.ts`
 - `engagePoint.ts`
@@ -23,29 +17,46 @@ Every file below starts with `SPDX-License-Identifier: LGPL-2.1-or-later`:
 - `index.ts`
 - `interpolation.ts`
 - `loopbackFillet.ts`
+- `offsetMemo.ts`
 - `processFeature.ts`
+- `rapidCorridor.ts`
 - `steering.ts`
 - `toolGeometry.ts`
 - `wallCleanLoop.ts`
 
-The ported files' headers also still say the project as a whole is
-distributed under GPL-3.0-or-later. That was true under ADR-0032 and is out of date: the
-project is now Apache-2.0 (ADR-0056). The LGPL-2.1-or-later marking of each
-file is unchanged.
-
 ## LienCAM-original files (Apache-2.0)
 
-These three files were written for LienCAM, not ported from Adaptive2d (git
-history checked in WO-2335). They carry no SPDX header and are Apache-2.0 like
-the rest of LienCAM:
+- `allowancePath.ts`
+- `boundedCleanPath.ts`
+- `clearedBitmaps.ts`
+- `cutterRouteCutsWall.ts`
+- `departureLoad.ts`
+- `entryPolicy.ts`
+- `filletArcs.ts`
+- `lazyTopTiles.ts`
+- `operatorNotices.ts`
+- `repositionTime.ts`
+- `stockBitmap.ts`
+- `workholdingIsland.ts`
 
-- `boundedCleanPath.ts` - bounded path simplification against the original
-  points (36c706e37, 2026-09-05)
-- `operatorNotices.ts` - engine notices for the app console (WO-1540)
-- `workholdingIsland.ts` - clears around a workholding clamp (WO-1579, WO-1618)
+## Source-history classification (P4-67)
+
+The six previously unmarked helpers were introduced as project implementations,
+not upstream ports: clearedBitmaps.ts (39e9afc5db), stockBitmap.ts (032bd0176e),
+cutterRouteCutsWall.ts (e835d2dd93), departureLoad.ts (7669c70f0a),
+entryPolicy.ts (dd7ca173b6), repositionTime.ts (b850cece6b). Their additions
+implement bitmap measurements, analytic wall tests, feed metadata, a policy
+adapter and application move timing, respectively. Imports of ported code do
+not replace their original authorship. Existing original classifications are
+retained: boundedCleanPath.ts (36c706e37), operatorNotices.ts (WO-1540),
+workholdingIsland.ts (WO-1579/1618), filletArcs.ts (ff2cf20d2b).
+BoundaryReturn, offsetMemo and rapidCorridor retain their existing LGPL marking.
+allowancePath.ts was introduced in 759a77cacf as an original allowance-offset
+and cleanup helper; it retains its Apache-2.0 SPDX header.
+lazyTopTiles.ts was introduced by P1-130 as an original per-tile cache over
+LienCAM's own stock tiles (cam3d/stock); it carries an Apache-2.0 SPDX header.
 
 ## Adding a file here
 
-A file that ports Adaptive2d code gets the `LGPL-2.1-or-later` SPDX header and
-the upstream copyright line, and is listed above. A file LienCAM writes itself
-gets no header and is listed under LienCAM-original files.
+Record each new file in the appropriate list and add its SPDX header.
+Ports retain their upstream copyright; original helpers use Apache-2.0.

@@ -16,7 +16,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'steps',
         steps: [
           'After a reload, the bottom console says how many need it, for example: "2 operations need regeneration (toolpaths are not saved to browser storage). Use Regen All to recompute."',
-          'Press Shift+G, or click REGEN ALL on the Setups header of the design tree (its tooltip reads "Regenerate all toolpaths (Shift+G)"), to recompute every operation.',
+          "Press Shift+G, or click REGEN ALL on the Setups header of the Browser (its tooltip reads \"Regenerate all toolpaths (Shift+G)\"), to recompute every operation.",
           'To recompute one operation, select its row and press G, or right-click the row and choose Regenerate.',
         ],
       },
@@ -34,7 +34,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'regen-all',
         file: 'regen-all.webp',
-        alt: 'The design tree with outdated operations showing amber clock badges and the REGEN ALL button on the Setups header',
+        alt: "The Browser with outdated operations showing amber clock badges and the REGEN ALL button on the Setups header",
         captureNotes: 'Compute two operations, reload the page (the browser copy keeps no toolpath moves), so those rows show the amber clock badge; crop the Setups section header with its REGEN ALL button and two or three outdated operation rows, plus the console line "N operations need regeneration ...".',
         status: 'needed',
       },
@@ -56,7 +56,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'If only the 3D view shows "This view failed to render", the design tree, the properties panel and the other tabs keep working, and the error message is shown under the heading. Press "Retry this view", or click another tab (Setup, Sketch, Toolpath, Simulate) - changing tabs clears the error and draws the view again.',
+        text: "If only the 3D view shows \"This view failed to render\", the Browser, the Properties card and the other tabs keep working, and the error message is shown under the heading. Press \"Retry this view\", or click another tab (Setup, Sketch, Toolpath, Simulate) - changing tabs clears the error and draws the view again.",
       },
       {
         kind: 'steps',
@@ -111,19 +111,19 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'import-refusals',
     title: 'Why an import or derive was refused',
     category: 'troubleshooting',
-    summary: 'When a file cannot be read or a shape cannot be used, the app names the reason in the design tree, the bottom console, or on the operation.',
+    summary: "When a file cannot be read or a shape cannot be used, the app names the reason in the Browser, the bottom console, or on the operation.",
     sections: [
       {
         kind: 'paragraph',
-        text: 'A refusal shows where the action ran: as a red line at the top of the Geometry section of the design tree (click it to dismiss), in the bottom console, or on the operation that could not be computed.',
+        text: "A refusal shows where the action ran: as a red line at the top of the Geometry section of the Browser (click it to dismiss), in the bottom console, or on the operation that could not be computed.",
       },
       {
         kind: 'paragraph',
-        text: 'Files the app cannot read: a STEP file the reader cannot read shows a red line in the design tree such as "STEP import failed for "part.step" [step-read]: STEP read failed for "part.step": IFSelect status is not RetDone". Other files that fail to import write "Import failed for "<file name>": <reason>" in the bottom console.',
+        text: "Files the app cannot read: a STEP file the reader cannot read shows a red line in the Browser such as \"STEP import failed for \"part.step\" [step-read]: STEP read failed for \"part.step\": IFSelect status is not RetDone\". Other files that fail to import write \"Import failed for \"<file name>\": <reason>\" in the bottom console.",
       },
       {
         kind: 'paragraph',
-        text: 'Edit as model on an STL: right-click an imported STL and choose "Edit as model". A flat-faced mesh becomes an editable solid. A curved mesh (round holes, bosses, fillets) opens on the Model tab as a mesh and stays an STL; the console says so, for example: ""cylinder" is open as a mesh (kept as an STL): 2 feature(s) recognised across 192 facets in 241 ms. Click a feature to select it whole."',
+        text: "Edit as model on an STL: right-click an imported STL and choose \"Edit as model\". A flat-faced mesh becomes an editable solid. A curved mesh (round holes, bosses, fillets) opens on the Design tab as a mesh and stays an STL; the console says so, for example: \"\"cylinder\" is open as a mesh (kept as an STL): 2 feature(s) recognised across 192 facets in 241 ms. Click a feature to select it whole.\"",
       },
       {
         kind: 'paragraph',
@@ -143,8 +143,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'refusal-example',
         file: 'refusal-example.webp',
-        alt: 'A named refusal in the design tree after Edit as model on an STL mesh that is not watertight',
-        captureNotes: 'Import an STL with an open side (for example a box with no lid), right-click it and choose Edit as model, and capture the red "The mesh is not watertight (...)" line at the top of the Geometry section of the design tree with the STL row below it.',
+        alt: "A named refusal in the Browser after Edit as model on an STL mesh that is not watertight",
+        captureNotes: "Import an STL with an open side (for example a box with no lid), right-click it and choose Edit as model, and capture the red \"The mesh is not watertight (...)\" line at the top of the Geometry section of the Browser with the STL row below it.",
         status: 'needed',
       },
     ],
@@ -216,7 +216,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'Operations on a body built on the Model tab react when the model changes: if a face or body they use moved, they turn amber (outdated) with a note on the badge saying what moved; if the geometry is gone, they turn red (degraded) and the badge shows a note, or "Degraded - referenced model geometry is gone; re-select geometry.". A degraded operation keeps showing its last toolpath, and Post Process refuses it with "Operation "<name>" is degraded - its model geometry changed; re-select geometry and recompute before posting."',
+        text: "Operations on a body built on the Design tab react when the model changes: if a face or body they use moved, they turn amber (outdated) with a note on the badge saying what moved; if the geometry is gone, they turn red (degraded) and the badge shows a note, or \"Degraded - referenced model geometry is gone; re-select geometry.\". A degraded operation keeps showing its last toolpath, and Post Process refuses it with \"Operation \"<name>\" is degraded - its model geometry changed; re-select geometry and recompute before posting.\"",
       },
       { kind: 'image', slot: 'orphan-error' },
     ],
@@ -233,5 +233,76 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     contextKeys: ['workspace:cam'],
     relatedTopicIds: ['generation-failures', 'operation-sources', 'outdated-after-open'],
     sinceVersion: '0.36.0',
+  },
+  {
+    id: 'machine-alarms',
+    title: 'Machine alarms',
+    category: 'troubleshooting',
+    summary: 'What each controller alarm means and how to get going again. The Help button lights up when an alarm happens and opens its row here.',
+    sections: [
+      {
+        kind: 'paragraph',
+        text: 'An alarm stops the machine and locks it until you clear it. The ALARM chip in the transport bar and the console say what happened, and a red dot lights on the Help button. In the Help menu, the first row opens this table at the alarm\'s own row.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Some alarms keep the machine position, so Unlock is enough. Others lose it: then press Home All before you run anything, and check the work offset. On GRBL, Unlock is $X and Home All is $H.',
+      },
+      {
+        kind: 'table',
+        columns: ['Code', 'What happened', 'What to do'],
+        rows: [
+          {
+            cells: ['ALARM:1', 'A hard limit switch was hit. The machine position is probably lost.', 'Find what drove the axis into the switch (the program, the work offset or a jog). Press Home All, then check the work offset before you run again.'],
+            anchor: 'alarm-1',
+          },
+          {
+            cells: ['ALARM:2', 'The move would go past the machine travel (soft limit). The position is still good.', 'Press Unlock. Check that the program fits the machine travel from this work offset (Simulate shows it), or move the work offset.'],
+            anchor: 'alarm-2',
+          },
+          {
+            cells: ['ALARM:3', 'The controller was reset while the machine was moving. The position is probably lost.', 'Press Home All, then check the work offset.'],
+            anchor: 'alarm-3',
+          },
+          {
+            cells: ['ALARM:4', 'Probing failed: the probe was not in the state the probe move expects at its start (for example, already touching).', 'Check that the probe is clear and its input reads open. Press Unlock, move clear, then probe again.'],
+            anchor: 'alarm-4',
+          },
+          {
+            cells: ['ALARM:5', 'Probing failed: the probe never touched anything within the distance it was allowed to travel.', 'Press Unlock. Start closer, or allow a longer probe travel, and check that the probe is connected.'],
+            anchor: 'alarm-5',
+          },
+          {
+            cells: ['ALARM:6', 'Homing failed: the controller was reset while homing was running.', 'Press Home All again.'],
+            anchor: 'alarm-6',
+          },
+          {
+            cells: ['ALARM:7', 'Homing failed: the safety door was opened while homing was running.', 'Close the door, then press Home All.'],
+            anchor: 'alarm-7',
+          },
+          {
+            cells: ['ALARM:8', 'Homing failed: the machine could not back off the limit switch.', 'Check the switch and the homing pull-off distance ($27), then press Home All.'],
+            anchor: 'alarm-8',
+          },
+          {
+            cells: ['ALARM:9', 'Homing failed: no limit switch was found within the search distance.', 'Check the switch wiring and the homing travel, then press Home All.'],
+            anchor: 'alarm-9',
+          },
+          {
+            cells: ['ALARM:10', 'Homing failed: the second limit switch of a dual-axis pair never triggered.', 'Check both switches of the pair, then press Home All.'],
+            anchor: 'alarm-10',
+          },
+          {
+            cells: ['No number', 'A controller without alarm numbers (the simulator, or the machine bridge) names the fault in the console instead.', 'Read the console line and make the machine safe. If it says the position is lost, press Home All; otherwise press Unlock.'],
+            anchor: 'alarm-other',
+          },
+        ],
+      },
+    ],
+    keywords: 'alarm alarm:1 alarm:2 alarm:3 alarm:4 alarm:5 alarm:6 alarm:7 alarm:8 alarm:9 alarm:10 hard limit soft limit homing failed probe failed unlock home all $x $h locked position lost red dot',
+    contextKeys: ['workspace:control'],
+    images: [],
+    relatedTopicIds: ['control-connect', 'control-tab-overview'],
+    sinceVersion: '0.37.0',
   },
 ])

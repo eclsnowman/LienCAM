@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
@@ -138,8 +139,8 @@ describe('WO-2935 STL containment', () => {
   })
 
   it('matches the exact Plate boundaries bijectively and classifies all five openings', () => {
-    const project = JSON.parse(gunzipSync(readFileSync('src/tests/evidence/WO-2935/original.camproject.gz')).toString()) as Project
-    const mesh = JSON.parse(readFileSync('src/tests/evidence/WO-2935/world-mesh.json', 'utf8')) as { positions: number[] }
+    const project = JSON.parse(gunzipSync(readFileSync(fixturePath('src/tests/fixtures/WO-2935/original.camproject.gz'))).toString()) as Project
+    const mesh = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2935/world-mesh.json'), 'utf8')) as { positions: number[] }
     const expected = plateBoundaries(project)
     expect(expected).toHaveLength(6)
     assertBoundaries(projectSTLToLoopsInPlane(Float32Array.from(mesh.positions), { ...opts,

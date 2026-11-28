@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2180 - Tool Z: a round gold setter, a plain start sentence, and a
@@ -63,9 +64,9 @@ const SETTINGS = { 23: '0', 27: '1', 130: '100', 131: '100', 132: '50' }
 const START = { x: -50, y: -50, z: -10 }
 const PROGRAM = ['G21 G90 G54', 'G0 X100 Y100 Z5', 'G0 X10 Y20', 'G1 Z-0.2 F100', 'G1 X30 Y20 F400', 'G1 X30 Y40', 'G1 X10 Y40', 'G1 X10 Y20', 'G0 X150 Y150'].join('\n')
 const OTHERS = ['workZero', 'edge', 'outsideCorner', 'insideCorner', 'angle', 'bore', 'boss', 'rectPocket', 'rectBoss', 'zSurface', 'calibrate'] as const
-const PICTURES = join(process.cwd(), 'src/tests/evidence/WO-2180/pictures.main.json')
+const PICTURES = join(process.cwd(), 'src/tests/fixtures/WO-2180/pictures.main.json')
 // WO-2554 changes only the four wall steps of these inside features.
-const INSIDE_PICTURES = join(process.cwd(), 'src/tests/evidence/WO-2554/pictures.seek-only.json')
+const INSIDE_PICTURES = join(process.cwd(), 'src/tests/fixtures/WO-2554/pictures.seek-only.json')
 const AFTER_MS = 20_000
 const STEP_MS = 100
 
@@ -238,7 +239,7 @@ describe('WO-2180/2554 other pictures retain main or the approved seek-only wall
     it(`${routine}: every step's picture and sentence match the recorded sequence`, () => {
       const got = pictures(routine)
       const path = routine === 'bore' || routine === 'rectPocket' ? INSIDE_PICTURES : PICTURES
-      const recorded = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, string[]>) : {}
+      const recorded = existsSync(path) ? (JSON.parse(readFileSync(fixturePath(path), 'utf8')) as Record<string, string[]>) : {}
       if (process.env.WRITE_EVIDENCE === '1') {
         writeFileSync(path, JSON.stringify({ ...recorded, [routine]: got }, null, 1) + '\n')
         return
@@ -247,7 +248,7 @@ describe('WO-2180/2554 other pictures retain main or the approved seek-only wall
       expect(got.length).toBeGreaterThan(1)
       expect(got).toEqual(recorded[routine].map((row, i) => i === 0 ? briefSetupWords(row) : row))
       if (path === INSIDE_PICTURES) {
-        const main = JSON.parse(readFileSync(PICTURES, 'utf8')) as Record<string, string[]>
+        const main = JSON.parse(readFileSync(fixturePath(PICTURES), 'utf8')) as Record<string, string[]>
         // Setup, descent, rise and confirmation remain byte-identical to main.
         for (const i of [0, 1, 2, 7, 8]) expect(got[i]).toBe(i === 0 ? briefSetupWords(main[routine][i]) : main[routine][i])
       }

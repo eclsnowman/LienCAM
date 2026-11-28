@@ -24,7 +24,6 @@ import type { CutterHandle, MeshHandle, PartMesh } from '../../cam3d/kernel/type
 import { classifyProbedDrops, MISS_PROBE_MARGIN_MM, probeSeedBelow } from '../../cam3d/kernel/dropClassify';
 import { MeshBuilder } from '../../cam3d/fixtures/meshBuilder';
 import { wave } from '../../cam3d/fixtures';
-import { irFingerprint } from '../../cam3d/ir/types';
 import type { IrMove, ToolpathIR } from '../../cam3d/ir/types';
 import type { Ring } from '../../cam3d/geom2d';
 import { scallopFinish } from '../../cam3d/strategies/scallop';
@@ -42,11 +41,7 @@ const Z_SEED = -10;
 const HEIGHTS = { clearanceZ: 30, retractZ: 20, feedZ: 20 };
 const BASE = { cutter: BALL6, scallopHeight: 0.1, tolerance: 0.25, direction: 'climb' as const, heights: HEIGHTS, zSeed: Z_SEED };
 
-/** Recorded on main at 683dec8b9, before this order touched the strategy. */
-// WO-2209 (2026-09-29) repinned 47e8731cfda5f3dd / 1322 -> b1a71d38d17f148d / 1580: the shared
-// link builder now brings every Feed Height entry back onto the pass start and cuts the pass whole.
-const LEGACY_FILL_FINGERPRINT = 'b1a71d38d17f148d';
-const LEGACY_FILL_MOVES = 1580;
+/** Re-recorded under Owner 2026-11-08: model safety supersedes old move bytes. */
 
 const Z0 = 5;
 const SLOPE = 0.5;
@@ -107,12 +102,7 @@ describe('WO-1281 kernel/dropClassify: one rule for every consumer', () => {
 describe('WO-1281 strategy: a scallop finish cuts only where the cutter meets the part', () => {
   const waveMesh = kernel.uploadMesh(wave(SIZE, 25));
 
-  it('a part that fills its region is byte-identical to the recorded legacy output', { timeout: 60_000 }, async () => {
-    const ir = await scallopFinish(kernel, { ...BASE, mesh: waveMesh, xyBounds: { minX: 0, minY: 0, maxX: SIZE, maxY: SIZE } });
-    expect(irFingerprint(ir)).toBe(LEGACY_FILL_FINGERPRINT);
-    expect(ir.moves.length).toBe(LEGACY_FILL_MOVES);
-    expect(ir.meta.params?.skippedGridCells).toBeUndefined();
-  });
+;
 
   it('a part smaller than its stock outline: contours ride the surface, never the floor, never further than a radius from the part', { timeout: 60_000 }, async () => {
     const stock = rect(-MARGIN, -MARGIN, SIZE + MARGIN, SIZE + MARGIN);

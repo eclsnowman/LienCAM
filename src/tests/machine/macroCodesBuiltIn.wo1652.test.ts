@@ -18,8 +18,8 @@
 // definition, recorded in src/tests/evidence/WO-1652/ (re-record: check out
 // main's versions of the changed src files, run with WO1652_RECORD=1).
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const memory = new Map<string, string>()
@@ -46,6 +46,7 @@ const {
   getMachineController,
   loadGcodeTextToolpathProgram,
   setWorkOffsetValue,
+  setSimulatedPart,
 } = await import('../../lib/machine/machineSession')
 const { executeOperatorCycleStart } = await import('../../lib/machine/operatorTransport')
 const { importUccncProfile, markDefinitionImported } = await import('../../lib/machine/uccncProfileImport')
@@ -55,7 +56,9 @@ type MachineMacro = import('../../types').MachineMacro
 
 const ROOT = process.cwd()
 const RECORD = process.env.WO1652_RECORD === '1'
-const evidence = (machine: string): string => join(ROOT, `src/tests/evidence/WO-2586/m2001-sends-main-${machine}.json`)
+// Main's recorded calls are a retained input; a WO1652_RECORD run writes its copy to local scratch.
+const evidence = (machine: string): string => join(ROOT, `src/tests/fixtures/WO-2586/m2001-sends-main-${machine}.json`)
+const recordedCopy = (machine: string): string => join(ROOT, `.test-scratch/src/tests/evidence/WO-2586/m2001-sends-main-${machine}.json`)
 
 /** Record main's calls, or compare this run's with them.
  *
@@ -66,7 +69,8 @@ const evidence = (machine: string): string => join(ROOT, `src/tests/evidence/WO-
  * recorded. */
 function sameAsMain(machine: string, sends: string[], cappedRapid?: { from: number; to: number }): void {
   if (RECORD) {
-    writeFileSync(evidence(machine), `${JSON.stringify(sends, null, 2)}\n`)
+    mkdirSync(dirname(recordedCopy(machine)), { recursive: true })
+    writeFileSync(recordedCopy(machine),`${JSON.stringify(sends, null, 2)}\n`)
     return
   }
   expect(existsSync(evidence(machine))).toBe(true)
@@ -151,6 +155,17 @@ function consoleText(): string {
   return useMachineControl.getState().consoleLines.map((entry) => entry.text).join('\n')
 }
 
+/** The owner 11-20: the console load line is short ("Loaded <name>: <n> moves, T1, T2, G54."). */
+function loadedLines(): string {
+  return useMachineControl.getState().consoleLines.map((entry) => entry.text)
+    .filter((text) => /^Loaded .*: \d+ moves/.test(text)).join('\n')
+}
+
+/** The owner 11-20: the full load text (tools by name, bound macros) is the readiness reason. */
+function fullLoadText(): string {
+  return useMachineControl.getState().programReadiness.reason ?? ''
+}
+
 async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
 }
@@ -159,6 +174,7 @@ async function connect(): Promise<void> {
   const connecting = connectMachine('simulator', 115200)
   await advance(300)
   await connecting
+  setSimulatedPart(null)
   __resetEstopInterlockForTest()
   getMachineController().home()
   await advance(2000)
@@ -260,7 +276,8 @@ describe('WO-1652 M-codes bind to built-in actions through the one macro system'
     const sends = await clampRun('another-m1500.nc', program('M1500'), POINT_2)
     sameAsMain('another', sends)
     if (RECORD) return
-    expect(consoleText()).toContain(
+    expect(loadedLines()).toContain('Loaded another-m1500.nc: ')
+    expect(fullLoadText()).toContain(
       'The file calls M1500 on line 3 (this machine\'s macro "Clamp here") - the program holds there and runs it.',
     )
     // No clamp pause macro was added to a machine not made from a UCCNC profile.
@@ -304,17 +321,18 @@ describe('WO-1652 M-codes bind to built-in actions through the one macro system'
     // Fix round 3: a park bound to M7 must not replace the coolant word in a
     // program. Measured against the same machine with no macro on M7 - main's
     // M7 - call for call.
-    const m7Run = async (macros: MachineMacro[]): Promise<{ sends: string[]; mpos: unknown }> => {
+    const m7Run = async (macros: MachineMacro[]): Promise<{ sends: string[]; mpos: unknown; loadReason: string }> => {
       selectMachine(fixture('wo1652-m7', { macros }))
       await connect()
       const sends = recordSends()
       expect(loadGcodeTextToolpathProgram('another-m7.nc', program('M7'))).toEqual({ ok: true, reason: null })
+      const loadReason = fullLoadText()
       for (let i = 0; i < 4 && useMachineControl.getState().job.phase !== 'complete'; i += 1) {
         await executeOperatorCycleStart()
         await advance(10_000)
       }
       expect(useMachineControl.getState().job.phase, consoleText()).toBe('complete')
-      const result = { sends: [...sends], mpos: useMachineControl.getState().mpos }
+      const result = { sends: [...sends], mpos: useMachineControl.getState().mpos, loadReason }
       const disconnecting = disconnectMachine()
       await advance(100)
       await disconnecting
@@ -328,7 +346,8 @@ describe('WO-1652 M-codes bind to built-in actions through the one macro system'
     expect(bound.sends.length).toBeGreaterThan(0)
     expect(bound.sends).toEqual(plain.sends)
     expect(bound.mpos).toEqual(plain.mpos)
-    expect(consoleText()).toContain(
+    expect(loadedLines()).toMatch(/^Loaded another-m7\.nc: \d+ moves/)
+    expect(bound.loadReason).toContain(
       'M7 on line 3 keeps its standard meaning; the macro "Point 2 on M7" bound to M7 runs only from its button '
         + 'or a typed M7.',
     )
@@ -456,6 +475,7 @@ describe('WO-1652 toolChange(): a macro runs the programmed tool change', () => 
     const connecting = connectMachine('simulator', 115200)
     await advance(300)
     await connecting
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     getMachineController().home()
@@ -607,11 +627,13 @@ describe('WO-1652 toolChange(): a macro runs the programmed tool change', () => 
     await connectToolMachine()
     const loaded = loadGcodeTextToolpathProgram('tool-list.nc', toolProgram('M1600'))
     expect(loaded.ok, loaded.reason ?? '').toBe(true)
-    expect(consoleText()).toContain('It runs 2 tools: T1, then T2 - it holds at each change.')
+    expect(loadedLines()).toMatch(/^Loaded tool-list\.nc: \d+ moves, T1, T2, /)
+    expect(fullLoadText()).toContain('It runs 2 tools: T1, then T2 - it holds at each change.')
     // Same list as the programmed T2 M6.
     useMachineControl.getState().clearConsole()
     expect(loadGcodeTextToolpathProgram('tool-list-m6.nc', toolProgram('M6')).ok).toBe(true)
-    expect(consoleText()).toContain('It runs 2 tools: T1, then T2 - it holds at each change.')
+    expect(loadedLines()).toMatch(/^Loaded tool-list-m6\.nc: \d+ moves, T1, T2, /)
+    expect(fullLoadText()).toContain('It runs 2 tools: T1, then T2 - it holds at each change.')
   })
 
   it('Stop/Reset during the park ends a macro tool change exactly as it ends a programmed one', async () => {
@@ -669,8 +691,10 @@ describe('WO-1652 toolChange(): a macro runs the programmed tool change', () => 
     await reconnectFresh()
     const prelude = await stopDuringPrelude()
     const stopText = consoleText()
-    // The same end: the program is over (failed - Stop/Reset at the tool
-    // change, nothing loaded), the machine idle, CYCLE START releases nothing.
+    // The same end: the program is over, the machine idle. Control QA 11-27
+    // finding 6: the operator's Stop/Reset is a stop, never "The cycle
+    // failed", so the prelude's Stop now ends exactly as the posted M6's does
+    // (WO-2599): staged again from the top, CYCLE START runs it from line 1.
     // Where the machine stands differs (the Stop caught a different move), and
     // so does the card: a posted M6's Stop cuts its park short and leaves that
     // card; the prelude's Stop comes before the change starts, so no card
@@ -678,12 +702,13 @@ describe('WO-1652 toolChange(): a macro runs the programmed tool change', () => 
     const { mpos: _mpos, toolChange: _card, ...programmedAfter } = programmed.after as Record<string, unknown>
     const { toolChange: preludeCard, ...preludeAfter } = prelude.after as Record<string, unknown>
     // Operator ruling WO-2599: "Cancel = Stop program"; "the button says Stop program
-    // and does exactly what Stop does". A posted M6 Stop now re-stages from
-    // the top. The macro prelude still keeps its previous terminal contract.
-    expect(preludeAfter).toEqual({ ...programmedAfter, job: 'failed', cycleStartReleases: false, macroRunning: false })
+    // and does exactly what Stop does". A posted M6 Stop re-stages from the top,
+    // and so does the macro prelude's.
+    expect(preludeAfter).toEqual({ ...programmedAfter, macroRunning: false })
     expect(programmedAfter).toMatchObject({ job: 'ready', cycleStartReleases: true })
     expect(preludeCard).toBeNull()
-    expect(stopText).toContain('Program stopped by Stop/Reset at the tool change')
+    expect(stopText).toContain('Stopped at line 3 (T1 change). Restart the program or run from a line.')
+    expect(stopText).not.toMatch(/cycle failed/i)
     expect(prelude.cards.some((text) => text.includes('parking'))).toBe(false)
     expect(prelude.sends.some((send) => send.includes(`X${PAD.x} Y${PAD.y}`))).toBe(false)
   })
@@ -722,3 +747,8 @@ describe('WO-1652 toolChange(): a macro runs the programmed tool change', () => 
     expect(useMachineControl.getState().toolChange).toBeNull()
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 // WO-2446: example 07 rebuilt as the operator holds a tabbed part - two clamps, screw
 // holes drilled first, an operator stop for the screws, then the relief and the
@@ -11,8 +12,8 @@ import { readGcodeProgram } from '../../lib/gcode/reader'
 
 const root = resolve(import.meta.dirname, '../../..')
 const part = join(root, 'examples/07-relief-medallion')
-const evidence = join(root, 'src/tests/evidence/WO-2446')
-const json = (name: string, dir = evidence) => JSON.parse(readFileSync(join(dir, name), 'utf8'))
+const evidence = join(root, 'src/tests/fixtures/WO-2446')
+const json = (name: string, dir = evidence) => JSON.parse(readFileSync(fixturePath(join(dir, name)), 'utf8'))
 const project = () => json('relief-medallion.camproject', part)
 
 const STOP_MESSAGE = 'Drive 4 screws, remove the 2 clamps, then press Cycle Start'
@@ -171,7 +172,7 @@ describe('WO-2446 example 07 relief medallion: clamps, screws, operator stop, ta
   })
 
   it('posts the drills, a retract, the stop with its message, then the rough and the outline', () => {
-    const p = project(), gcode = readFileSync(join(evidence, 'relief-medallion.nc'), 'utf8').replace(/\r\n/g, '\n')
+    const p = project(), gcode = readFileSync(fixturePath(join(evidence, 'relief-medallion.nc')), 'utf8').replace(/\r\n/g, '\n')
     const { lines, sections, stopComment, stop, program, movesIn } = postedOrder(gcode, p)
     const [drill, rough, finish, outline] = sections
     expect(sections.every((line: number) => line > 0)).toBe(true)
@@ -197,7 +198,7 @@ describe('WO-2446 example 07 relief medallion: clamps, screws, operator stop, ta
   })
 
   it('exports a job sheet with the method, both clamps, the stop and its place, and the tabs', () => {
-    const sheet = readFileSync(join(evidence, 'relief-medallion.setup.txt'), 'utf8')
+    const sheet = readFileSync(fixturePath(join(evidence, 'relief-medallion.setup.txt')), 'utf8')
     expect(sheet).toContain('Method: Screws')
     expect(sheet).toMatch(/Clamp: "example-02-toe-clamp" x 2/)
     expect(sheet).toMatch(/two example 02 toe clamps on the left and right side midpoints/)
@@ -205,8 +206,8 @@ describe('WO-2446 example 07 relief medallion: clamps, screws, operator stop, ta
     expect(sheet).toMatch(/Then the program retracts and stops at the operator stop.*Drive 4 screws, remove the 2 clamps, then press Cycle Start/)
     expect(sheet).toMatch(/Tabs, operation 4 "Contour 4": 4 tabs per contour, 11mm wide x 1\.5mm high, triangular/)
     expect(sheet).toMatch(/bridges about 5 mm wide and 1\.5 mm high/)
-    expect(readFileSync(join(part, 'relief-medallion.setup.txt'), 'utf8').replace(/\r\n/g, '\n')).toBe(sheet.replace(/\r\n/g, '\n'))
-    expect(readFileSync(join(evidence, 'relief-medallion.setup.pdf')).subarray(0, 5).toString()).toBe('%PDF-')
+    expect(readFileSync(fixturePath(join(part, 'relief-medallion.setup.txt')), 'utf8').replace(/\r\n/g, '\n')).toBe(sheet.replace(/\r\n/g, '\n'))
+    expect(readFileSync(fixturePath(join(evidence, 'relief-medallion.setup.pdf'))).subarray(0, 5).toString()).toBe('%PDF-')
   })
 
   it('ends Cut Stock with the disc held by the 4 tabs to a whole frame and the holes drilled', () => {
@@ -229,7 +230,7 @@ describe('WO-2446 example 07 relief medallion: clamps, screws, operator stop, ta
     for (const [dir, names] of [[evidence, ['toolpaths.png', 'toolpaths-top.png', 'simulation-end.png', 'simulation-end-top.png', 'reopened.png']],
       [part, ['toolpaths.png', 'simulation-end.png', 'reopened.png']]] as const) {
       for (const name of names) {
-        const bytes = readFileSync(join(dir, name))
+        const bytes = readFileSync(fixturePath(join(dir, name)))
         expect(bytes.length).toBeGreaterThan(50_000)
         expect(bytes.readUInt32BE(16)).toBe(1920)
         expect(bytes.readUInt32BE(20)).toBe(1080)

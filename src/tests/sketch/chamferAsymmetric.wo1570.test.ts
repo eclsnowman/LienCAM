@@ -331,7 +331,7 @@ describe('distance-angle chamfer angle dimension is solver-consistent (WO-1570 a
     const before = r.transform.entities.find(
       (e): e is SketchLineEntity => e.id === 'B' && e.kind === 'line')!
     const sketch: Sketch = {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: r.transform.entities, constraints: r.transform.constraints,
       dimensions: r.transform.dimensions, solveStatus: null,
     }

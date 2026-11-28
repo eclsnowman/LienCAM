@@ -1,3 +1,5 @@
+import { controlDetail } from '../support/newUiControl'
+import { revealControlMachine } from '../support/newUiControl'
 // @vitest-environment jsdom
 
 // WO-2029 (Operator's 8 AM machine session 09-26, finding F1): the desktop app was
@@ -20,10 +22,13 @@ import nodePath from 'node:path'
 import nodeProcess from 'node:process'
 import vm from 'node:vm'
 import { createElement } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BridgeProcessStatus, BridgeRestartResult } from '../../lib/machine/bridgeHost'
 import type { ControllerCapabilities } from '../../lib/machine/controller'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -339,12 +344,13 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
     await launchAppWithControllerOff()
     const spawnsBeforeConnect = world.children.length
     render(createElement(ControlPage))
+    revealControlMachine()
     // The page reads the child it launched as gave-up, not 'unknown'.
     await waitFor(() => expect(useMachineControl.getState().bridgeProcessPresence).toBe('gave-up'))
 
     world.controllerOn = true
     const before = consoleTexts().length
-    await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+    await act(async () => { fireEvent.click(controlDetail('control-connect')) })
 
     await waitFor(() => expect(useMachineControl.getState().connectionPhase).toBe('connected'))
     expect(world.children).toHaveLength(spawnsBeforeConnect + 1)
@@ -362,10 +368,11 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
     await launchAppWithControllerOff()
     const spawnsBeforeConnect = world.children.length
     render(createElement(ControlPage))
+    revealControlMachine()
     await waitFor(() => expect(useMachineControl.getState().bridgeProcessPresence).toBe('gave-up'))
 
     const before = consoleTexts().length
-    await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+    await act(async () => { fireEvent.click(controlDetail('control-connect')) })
 
     await waitFor(() => expect(consoleTexts().length).toBeGreaterThan(before))
     // The press tried: one fresh bridge spawn, which exited with its reason.
@@ -378,12 +385,12 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
     expect(FakeSocket.instances).toHaveLength(0)
     expect(useMachineControl.getState().connectionPhase).toBe('disconnected')
     await waitFor(() => expect(
-      (screen.getByTestId('control-connect') as HTMLButtonElement).disabled,
+      (controlDetail('control-connect') as HTMLButtonElement).disabled,
     ).toBe(false))
 
     // The controller comes on: the very next press starts the bridge and connects.
     world.controllerOn = true
-    await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+    await act(async () => { fireEvent.click(controlDetail('control-connect')) })
     await waitFor(() => expect(useMachineControl.getState().connectionPhase).toBe('connected'))
     expect(consoleTexts().filter((text) => text === 'Restarted the machine connection.')).toHaveLength(1)
   })
@@ -395,8 +402,9 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
     world.controllerOn = true
     world.externalBridge = true
     render(createElement(ControlPage))
+    revealControlMachine()
     const before = consoleTexts().length
-    await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+    await act(async () => { fireEvent.click(controlDetail('control-connect')) })
 
     await waitFor(() => expect(useMachineControl.getState().connectionPhase).toBe('connected'))
     expect(FakeSocket.instances).toHaveLength(1)
@@ -408,18 +416,19 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
     installUnsetDesktopPreload()
     world.controllerOn = true
     render(createElement(ControlPage))
+    revealControlMachine()
     const before = consoleTexts().length
     // The socket attempt keeps its one initial-connect retry; run past it.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+      await act(async () => { fireEvent.click(controlDetail('control-connect')) })
       await act(async () => { await vi.advanceTimersByTimeAsync(BRIDGE_INITIAL_CONNECT_RETRY_MS + 1_000) })
     } finally {
       vi.useRealTimers()
     }
 
     await waitFor(() => expect(
-      (screen.getByTestId('control-connect') as HTMLButtonElement).disabled,
+      (controlDetail('control-connect') as HTMLButtonElement).disabled,
     ).toBe(false))
     expect(FakeSocket.instances.length).toBeGreaterThan(0)
     // The failed socket keeps the transport's own lines; the press's answer is
@@ -451,13 +460,14 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
     try {
       await launchAppWithControllerOff()
       render(createElement(ControlPage))
+    revealControlMachine()
       await waitFor(() => expect(useMachineControl.getState().bridgeProcessPresence).toBe('gave-up'))
       const bottomBefore = useCamStore.getState().consoleEvents.length
 
       // Gave-up child: one press, one click, one restart, one Control line.
       world.controllerOn = true
       const before = consoleTexts().length
-      await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+      await act(async () => { fireEvent.click(controlDetail('control-connect')) })
       await waitFor(() => expect(useMachineControl.getState().connectionPhase).toBe('connected'))
       expect(presses).toBe(1)
       expect(restarts).toBe(1)
@@ -469,11 +479,11 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
       // Running child: one press, one click, no restart, connected.
       await act(async () => { await session.disconnectMachine() })
       await waitFor(() => expect(
-        (screen.getByTestId('control-connect') as HTMLButtonElement).disabled,
+        (controlDetail('control-connect') as HTMLButtonElement).disabled,
       ).toBe(false))
       presses = 0
       restarts = 0
-      await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+      await act(async () => { fireEvent.click(controlDetail('control-connect')) })
       await waitFor(() => expect(useMachineControl.getState().connectionPhase).toBe('connected'))
       expect(presses).toBe(1)
       expect(restarts).toBe(0)
@@ -491,7 +501,8 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
     const machine = useCamStore.getState().project.machine!
     useCamStore.getState().updateMachine({ ...machine, controller: 'linuxcnc' })
     render(createElement(ControlPage))
-    const kinds = screen.getByTestId('control-kind-select') as HTMLSelectElement
+    revealControlMachine()
+    const kinds = controlDetail('control-kind-select') as HTMLSelectElement
     // WO-1987: LinuxCNC's own gateway is its first choice; this press is on
     // its simulator, so the test world needs no LinuxCNC gateway.
     expect(kinds.value).toBe('gateway')
@@ -500,7 +511,7 @@ describe('WO-2029 Connect after the desktop bridge gave up', () => {
 
     world.controllerOn = true
     const before = consoleTexts().length
-    await act(async () => { fireEvent.click(screen.getByTestId('control-connect')) })
+    await act(async () => { fireEvent.click(controlDetail('control-connect')) })
 
     await waitFor(() => expect(useMachineControl.getState().connectionPhase).toBe('connected'))
     expect(useMachineControl.getState().connectionKind).toBe('simulator')

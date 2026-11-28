@@ -1,12 +1,16 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Production-button readback from tools/examples/build-soft-jaws.mjs.
 // Per-setup coverage authorized by the architect's 8:00 AM assignment.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const evidence = path.resolve(__dirname, '../evidence/WO-2442/rebuild')
-const readback = JSON.parse(readFileSync(path.join(evidence, 'readback.json'), 'utf8'))
-const shipped = JSON.parse(readFileSync(path.resolve(__dirname, '../../../examples/03-soft-jaws/soft-jaws.camproject'), 'utf8'))
+const evidence = path.resolve(__dirname, '../fixtures/WO-2442/rebuild')
+const readback = JSON.parse(readFileSync(fixturePath(path.join(evidence, 'readback.json')), 'utf8'))
+const shipped = JSON.parse(readFileSync(fixturePath(path.resolve(__dirname, '../../../examples/03-soft-jaws/soft-jaws.camproject')), 'utf8'))
+// WO-3422 (659f5451567) refreshed the shared receipt with heightmap volume
+// only. Keep the spatial assertions on a fresh production voxel readback.
+const simulations = JSON.parse(readFileSync(fixturePath(path.resolve(__dirname, '../fixtures/WO-3455/soft-jaws/simulations.json')), 'utf8'))
 
 describe('WO-2442 two-setup soft jaws through production buttons', () => {
   it('saves and reopens two 80 x 18 x 16 jaw blanks on the saved vise', () => {
@@ -40,7 +44,10 @@ describe('WO-2442 two-setup soft jaws through production buttons', () => {
       expect(s.operations.map((o: any) => [o.type, o.status])).toEqual([
         ['face', 'ready'], ['pocket_2d', 'ready'], ['drill', 'ready'], ['bore', 'ready'],
       ])
-      expect(shipped.setups[i].operations.map((o: any) => [o.type, o.params]))
+      // The readback was recorded before the 2026-11-17 peck ruling (OP-DRILL): the shipped drill
+      // differs from it by the cycle and the peck depth only (recorded: Simple, 5).
+      expect(shipped.setups[i].operations[2].params).toMatchObject({ cycleType: 'peck', peckDepth: 3 })
+      expect(shipped.setups[i].operations.map((o: any) => [o.type, o.type === 'drill' ? { ...o.params, cycleType: 'simple', peckDepth: 5 } : o.params]))
         .toEqual(s.operations.map((o: any) => [o.type, o.params]))
       const mounting = readback.geometry.find((g: any) => g.name === `mounting-jaw-${i + 1}`)
       expect(mounting.stockId).toBe(readback.reopenedStocks[i].id)
@@ -48,7 +55,7 @@ describe('WO-2442 two-setup soft jaws through production buttons', () => {
       expect(s.operations[2].params.loopIds).toHaveLength(2)
       expect(s.operations[3].params.loopIds).toHaveLength(2)
     })
-    const steps = JSON.parse(readFileSync(path.join(evidence, 'steps.json'), 'utf8'))
+    const steps = JSON.parse(readFileSync(fixturePath(path.join(evidence, 'steps.json')), 'utf8'))
     expect(steps.every((s: any) => s.status === 'passed')).toBe(true)
     expect(steps.some((s: any) => s.label === 'Reopen saved project in a fresh context')).toBe(true)
     expect(readback.errors).toEqual([])
@@ -59,26 +66,27 @@ describe('WO-2442 two-setup soft jaws through production buttons', () => {
       expect(p.setupId).toBe(readback.setups[i].id)
       expect(p.diagnostics).toEqual([])
       expect(p.bytes).toBeGreaterThan(100)
-      expect(readFileSync(path.join(evidence, p.file), 'utf8')).toMatch(new RegExp(`G${54 + i}\\b`))
+      expect(readFileSync(fixturePath(path.join(evidence, p.file)), 'utf8')).toMatch(new RegExp(`G${54 + i}\\b`))
     })
-    const combined = readFileSync(path.join(evidence, 'soft-jaws.nc'), 'utf8')
+    const combined = readFileSync(fixturePath(path.join(evidence, 'soft-jaws.nc')), 'utf8')
     expect(combined).toMatch(/G54\b/)
     expect(combined).toMatch(/G55\b/)
   })
   it('exports job sheets listing both setups, their vise and spacer', () => {
     for (let i = 1; i <= 2; i++) {
-      const sheet = readFileSync(path.join(evidence, `jaw-${i}.setup.txt`), 'utf8')
+      const sheet = readFileSync(fixturePath(path.join(evidence, `jaw-${i}.setup.txt`)), 'utf8')
       expect(sheet).toContain(`Jaw ${i} - G${53 + i}`)
       expect(sheet).toMatch(/vise/i)
       expect(sheet).toMatch(/20 mm spacer/)
     }
-    const combined = readFileSync(path.join(evidence, 'soft-jaws.setup.txt'), 'utf8')
+    const combined = readFileSync(fixturePath(path.join(evidence, 'soft-jaws.setup.txt')), 'utf8')
     expect(combined).toMatch(/Jaw 1 - G54/)
     expect(combined).toMatch(/Jaw 2 - G55/)
   })
   for (let i = 0; i < 2; i++) {
     it(`simulates jaw ${i + 1} to the end in its own stock field with a carved grip`, () => {
-      const sim = readback.simulations[i]
+      const sim = simulations[i]
+      expect(sim.engine).toBe('voxel')
       expect(sim.setupId).toBe(readback.setups[i].id)
       expect([sim.final.x0, sim.final.x1, sim.final.y0, sim.final.y1, sim.final.z0, sim.final.z1])
         .toEqual([0, 80, i * 38, i * 38 + 18, 0, 16])

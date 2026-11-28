@@ -1,3 +1,5 @@
+import { proveEngraveLinks } from '../engraveLinks'
+import { entryChoiceName, entryFallback, reportEntry, zigzagEntry } from '../../../kernel/notices/entryReport'
 // Engrave / Trace 2D toolpath builder.
 //
 // Rides the tool centre along selected curves at a constant depth. Unlike the
@@ -19,7 +21,7 @@ import type { ToolpathMove, EngraveWorkerPayload, LoopData } from '../types'
 import type { Vec2 } from '../../../types'
 import { resolveHeights } from '../heights'
 import { resolveFeedrates } from '../feedrates'
-import { rapidEntry, rapidEntryAt, plungeTo, retractFrom, helixDescent, helixFits } from '../moves'
+import { entryAbove, entryMaterialOf, entryStartZ, materialUnder, rapidEntry, rapidEntryAt, plungeTo, retractFrom, helixDescent, helixFits, type EntryMaterial } from '../moves'
 import { offsetOpenChain, offsetPolygon, sampleArc, signedArea, toolHalfAngleRad } from '../geometry'
 import { directionForTool } from '../../tool/cutHand'
 import { rideSurface, type EngraveSurfaceFollowParams, type SurfaceRidePoint } from './surfaceFollow'
@@ -159,11 +161,13 @@ export function buildEngraveToolpath(
 ): ToolpathMove[] {
   const { params, heights, passes, linking, tool, loops, wcsOrigin } = payload
   const moves: ToolpathMove[] = []
+  const clearedArrivals = new Map<ToolpathMove,{x:number;y:number;z:number}>()
   const plannerDirection = params.direction === 'as_drawn'
     ? 'as_drawn'
     : directionForTool(params.direction, tool)
 
   const { clearanceZ, retractZ, feedZ, topZ, bottomZ } = resolveHeights(heights, wcsOrigin)
+  const material = entryMaterialOf(payload, topZ, feedZ)
   const { feedRate, plungeRate, rampRate, leadInRate, leadOutRate } = resolveFeedrates(tool, payload.feedrateOverride)
 
   // Axial offset shifts the cut plane in Z (negative drives a V-tip into the surface).
@@ -238,9 +242,9 @@ export function buildEngraveToolpath(
       const orbit = planTrochoidalSlot(pts, curve.closed, trochoidal, tool.diameter, orbitSense)
       if (orbit) {
         heldSurfaceZ = emitTrochoidalSlot(moves, orbit, pts[0], {
-          depths, closed: curve.closed, helix: helixEntry, orbitRadius: trochoidal.orbitRadius,
+          depths, closed: curve.closed, helix: helixEntry, ramp: linking.entryType !== 'plunge', notify, orbitRadius: trochoidal.orbitRadius,
           sense: orbitSense, tanAngle, surface, heldSurfaceZ,
-          feedZ, retractZ, clearanceZ, feedRate, plungeRate, rampRate,
+          clearedArrivals, material, toolRadius: tool.diameter/2, feedZ, retractZ, clearanceZ, feedRate, plungeRate, rampRate, leadInRate,
         })
         done++
         onProgress?.(done / total, total > 1 ? `Engrave ${done}/${total}` : undefined)
@@ -270,7 +274,16 @@ export function buildEngraveToolpath(
       ? leadArc(last, unit(last.x - pts[pts.length - 2].x, last.y - pts[pts.length - 2].y), leadOR, tol, 'out')
       : []
     const entryPt = leadInPts.length ? leadInPts[0] : pts[0]
+    const leadOutR = (ring: Vec2[]): Vec2[] => {
+      if (leadOR <= 0 || ring.length < 2) return []
+      const end = ring[0], before = ring[ring.length - 1]
+      return leadArc(end, unit(end.x - before.x, end.y - before.y), leadOR, tol, 'out')
+    }
 
+    // A closed curve that ramps stays down between its levels (spec L1): the next level
+    // ramps on from where the last one closed, round the same loop.
+    let stayRing: Vec2[] | null = null
+    let priorDepthZ: number | undefined
     for (let di = 0; di < depths.length; di++) {
       const depth = depths[di]
 
@@ -283,28 +296,88 @@ export function buildEngraveToolpath(
         ]
         const ride = rideSurface(surface, entryPt, targets, depth, heldSurfaceZ)
         heldSurfaceZ = ride.lastSurfaceZ
-        rapidEntry(moves, [entryPt], feedZ, retractZ, clearanceZ)
-        plungeTo(moves, [entryPt], 0, ride.entryZ, plungeRate)
+        const rampTopZ = Math.max(ride.entryZ, materialUnder(material, entryPt, tool.diameter/2,
+          priorDepthZ !== undefined ? ride.entryZ - depth + priorDepthZ : undefined))
+        const startZ = entryAbove(rampTopZ, undefined, feedZ)
+        const ramp=linking.entryType!=='plunge'
+          ? entryFallback({ramp:()=>zigzagEntry([{...entryPt,z:ride.entryZ},...ride.moves],rampTopZ,tanAngle)}):null
+        if(ramp)reportEntry(notify,{chosen:entryChoiceName(linking.entryType),used:ramp.kind,at:{x:entryPt.x,y:entryPt.y},reason:'an engrave stroke enters along itself'})
+        if(linking.entryType!=='plunge' && !ramp) {
+          reportEntry(notify,{chosen:entryChoiceName(linking.entryType),used:'skip',at:`curve ${curve.id}`,reason:'the stroke is too short to ramp'});continue
+        }
+        rapidEntry(moves, [entryPt], ramp ? startZ : feedZ, retractZ, clearanceZ)
+        if(ramp && priorDepthZ !== undefined)clearedArrivals.set(moves.at(-1)!,
+          {...entryPt,z:ride.entryZ-depth+priorDepthZ})
+        if(ramp)moves.push({type:'feed',...entryPt,z:rampTopZ,feed:leadInRate,role:'lead_in'})
+        if(ramp)for(const p of ramp.value)moves.push({type:'feed',...p,feed:rampRate,role:'ramp'})
+        else plungeTo(moves, [entryPt], 0, ride.entryZ, plungeRate)
         for (const move of ride.moves) moves.push(move)
         retractFrom(moves, retractZ, clearanceZ)
+        priorDepthZ = depth
         continue
       }
 
+      // Spec E2/E3 (P1-ENG): unless the operator chose a plunge, the tool ramps into fresh
+      // material along the stroke itself (the ramp is the lead-in, so no lead arc is added),
+      // after a final approach across the common material gap (P1-PACKV4-RAMPS).
+      // A closed curve ramps forward round itself; an open one ramps back along its start,
+      // ending at the start at depth. A short stroke uses the bounded zigzag;
+      // only an explicitly selected Plunge enters vertically.
+      const loop: Vec2[] = stayRing ?? pts
+      const freshTopZ = stayRing ? priorDepthZ!
+        : Math.max(depth, materialUnder(material, loop[0], tool.diameter/2, priorDepthZ))
+      const startZ = entryAbove(freshTopZ, undefined, feedZ)
+      const drop = freshTopZ - depth
+      const rampLength = drop / tanAngle
+      const strokeFits = drop > 1e-6 && rampLength <= polylineLength(loop, curve.closed) + 1e-9
+      // An open ramp starts partway along the stroke. If material there differs,
+      // use the zigzag at loop[0], whose material plane was actually resolved.
+      const sameEntryTop = !strokeFits || curve.closed || Math.abs(freshTopZ - Math.max(depth,
+        materialUnder(material, pointAlongPolyline(loop,rampLength), tool.diameter/2,
+          priorDepthZ))) < 1e-9
+      const ramp: boolean = linking.entryType !== 'plunge' && strokeFits && sameEntryTop
+      const shortRamp = !ramp && linking.entryType !== 'plunge' && drop > 1e-6
+      const replacement=shortRamp ? entryFallback({ramp:()=>zigzagEntry(loop.map(p=>({...p,z:depth})),freshTopZ,tanAngle)}) : null
+      if(shortRamp && !replacement) {
+        reportEntry(notify,{chosen:entryChoiceName(linking.entryType),used:'skip',at:`curve ${curve.id}`,reason:'the stroke is too short to ramp'})
+        continue
+      }
+      const start = replacement ? loop[0] : ramp ? (curve.closed ? loop[0] : pointAlongPolyline(loop, rampLength)) : entryPt
+
       // Position above the entry point (lift + re-enter between depth passes).
-      rapidEntry(moves, [entryPt], feedZ, retractZ, clearanceZ)
-      plungeTo(moves, [entryPt], 0, depth, plungeRate)
+      if (!(ramp && stayRing)) {
+        if (stayRing) retractFrom(moves, retractZ, clearanceZ)
+        rapidEntry(moves, [start], linking.entryType === 'plunge' ? feedZ : startZ, retractZ, clearanceZ)
+        // The preceding full stroke swept this exact cutter pose at its floor.
+        // Carry that analytic shaft proof; a padded stock grid cannot represent
+        // the sides of a slot exactly one cutter wide (P1-PACKV4-RAMPS).
+        if(linking.entryType !== 'plunge' && priorDepthZ !== undefined)
+          clearedArrivals.set(moves.at(-1)!,{...start,z:priorDepthZ})
+        if(linking.entryType !== 'plunge')moves.push({type:'feed',...start,z:freshTopZ,feed:leadInRate,role:'lead_in'})
+      }
+      stayRing = null
+      if(replacement)for(const p of replacement.value)moves.push({type:'feed',...p,feed:rampRate,role:'ramp'})
+      else if (!ramp) plungeTo(moves, [start], 0, depth, plungeRate)
+      else {
+        rampAlongStroke(moves, loop, curve.closed, freshTopZ, depth, rampLength, rampRate)
+      }
 
       // Lead-in arc into the curve start.
-      for (const p of leadInPts) moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: leadInRate, role: 'lead_in' })
+      if (!ramp && !replacement) for (const p of leadInPts) moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: leadInRate, role: 'lead_in' })
 
-      // Ride the curve.
-      for (const p of pts) moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: feedRate, role: 'cut' })
-      if (curve.closed) moves.push({ type: 'feed', x: pts[0].x, y: pts[0].y, z: depth, feed: feedRate, role: 'cut' })
+      // Ride the curve. A closed ramp ends partway round; the full loop from there, back
+      // to that point, cuts the ramped stretch at depth too.
+      const ring: Vec2[] = ramp && curve.closed ? rotateClosed(loop, moves[moves.length - 1]) : pts
+      for (const p of ring) moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: feedRate, role: 'cut' })
+      if (curve.closed) moves.push({ type: 'feed', x: ring[0].x, y: ring[0].y, z: depth, feed: feedRate, role: 'cut' })
 
       // Lead-out arc away from the curve end.
-      for (const p of leadOutPts) moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: leadOutRate, role: 'lead_out' })
+      const exit = ring === pts ? leadOutPts : leadOutR(ring)
+      for (const p of exit) moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: leadOutRate, role: 'lead_out' })
 
-      retractFrom(moves, retractZ, clearanceZ)
+      if (ramp && curve.closed && exit.length === 0 && di < depths.length - 1) stayRing = ring
+      else retractFrom(moves, retractZ, clearanceZ)
+      priorDepthZ = depth
     }
 
     done++
@@ -312,7 +385,8 @@ export function buildEngraveToolpath(
   }
 
   onProgress?.(1)
-  return moves
+  return proveEngraveLinks('engrave',moves,payload,{materialTopZ:Math.max(topZ,payload.stockBlock?.max.z??topZ,surface?.maxZ??topZ),clearanceZ,retractZ},
+    ['flat_end_mill','ball_end_mill','v_bit','chamfer_mill'].includes(tool.type)?clearedArrivals:undefined)
 }
 
 // -- Trochoidal slot (WO-2299) ------------------------------------------------
@@ -336,10 +410,15 @@ function planTrochoidalSlot(
 }
 
 interface TrochoidalSlotArgs {
+  clearedArrivals: Map<ToolpathMove,{x:number;y:number;z:number}>
+  material: EntryMaterial
+  toolRadius: number
   depths: number[]
   closed: boolean
   /** Descend by a helix on the orbit circle instead of plunging. */
   helix: boolean
+  ramp: boolean
+  notify?: (message: string) => void
   orbitRadius: number
   sense: 1 | -1
   tanAngle: number
@@ -351,6 +430,7 @@ interface TrochoidalSlotArgs {
   feedRate: number
   plungeRate: number
   rampRate: number
+  leadInRate: number
 }
 
 /**
@@ -369,6 +449,7 @@ function emitTrochoidalSlot(moves: ToolpathMove[], orbit: Trochoid, centre: Vec2
   const R = a.orbitRadius
   let held = a.heldSurfaceZ
   let z = a.feedZ
+  let priorDepthZ: number | undefined
   for (let di = 0; di < a.depths.length; di++) {
     const depth = a.depths[di]
     const isLast = di === a.depths.length - 1
@@ -377,22 +458,29 @@ function emitTrochoidalSlot(moves: ToolpathMove[], orbit: Trochoid, centre: Vec2
       const targets: SurfaceRidePoint[] = orbit.points.slice(1).map(p => ({ p, role: 'cut' as const, feed: a.feedRate }))
       const ride = rideSurface(a.surface, start, targets, depth, held)
       held = ride.lastSurfaceZ
-      rapidEntryAt(moves, start, a.feedZ, a.retractZ, a.clearanceZ)
-      moves.push({ type: 'feed', x: start.x, y: start.y, z: ride.entryZ, feed: a.plungeRate, role: 'plunge' })
+      const rampTopZ=Math.max(ride.entryZ,materialUnder(a.material,start,a.toolRadius,
+        priorDepthZ!==undefined?ride.entryZ-depth+priorDepthZ:undefined))
+      const startZ=entryAbove(rampTopZ,undefined,a.feedZ)
+      const ramp=a.ramp?entryFallback({ramp:()=>zigzagEntry([{...start,z:ride.entryZ},...ride.moves],rampTopZ,a.tanAngle)}):null
+      if(a.ramp && !ramp) {reportEntry(a.notify,{chosen:'Ramp',used:'skip',at:{x:start.x,y:start.y},reason:'the trochoidal orbit is too short to ramp'});continue}
+      rapidEntryAt(moves, start, ramp?startZ:a.feedZ, a.retractZ, a.clearanceZ)
+      if(ramp && priorDepthZ!==undefined)a.clearedArrivals.set(moves.at(-1)!,
+        {...start,z:ride.entryZ-depth+priorDepthZ})
+      if(ramp)moves.push({type:'feed',...start,z:rampTopZ,feed:a.leadInRate,role:'lead_in'})
+      if(ramp)for(const p of ramp.value)moves.push({type:'feed',...p,feed:a.rampRate,role:'ramp'})
+      else moves.push({ type: 'feed', x: start.x, y: start.y, z: ride.entryZ, feed: a.plungeRate, role: 'plunge' })
       for (const move of ride.moves) moves.push(move)
       retractFrom(moves, a.retractZ, a.clearanceZ)
+      priorDepthZ = depth
       continue
     }
 
     if (a.helix) {
       if (di === 0 || !a.closed) {
-        rapidEntryAt(moves, start, a.feedZ, a.retractZ, a.clearanceZ)
-        z = a.feedZ
-        if (di > 0) {
-          // Down the bore the level above already cut, to where material starts.
-          z = a.depths[di - 1]
-          moves.push({ type: 'feed', x: start.x, y: start.y, z, feed: a.plungeRate, role: 'plunge' })
-        }
+        z = Math.max(depth,materialUnder(a.material,start,a.toolRadius,priorDepthZ))
+        rapidEntryAt(moves, start, entryAbove(z,undefined,a.feedZ), a.retractZ, a.clearanceZ)
+        if(priorDepthZ!==undefined)a.clearedArrivals.set(moves.at(-1)!,{...start,z:priorDepthZ})
+        moves.push({type:'feed',...start,z,feed:a.leadInRate,role:'lead_in'})
       }
       const drop = z - depth
       if (drop > 1e-9) {
@@ -407,6 +495,15 @@ function emitTrochoidalSlot(moves: ToolpathMove[], orbit: Trochoid, centre: Vec2
         last.x = start.x
         last.y = start.y
       }
+    } else if(a.ramp) {
+      const rampTopZ=Math.max(depth,materialUnder(a.material,start,a.toolRadius,priorDepthZ))
+      const startZ=entryStartZ(a.material,start,a.toolRadius,depth,{ceilingZ:priorDepthZ})
+      const selected=entryFallback({ramp:()=>zigzagEntry(orbit.points.map(p=>({...p,z:depth})),rampTopZ,a.tanAngle)})
+      if(!selected) {reportEntry(a.notify,{chosen:'Ramp',used:'skip',at:{x:start.x,y:start.y},reason:'the trochoidal orbit is too short to ramp'});return held}
+      rapidEntryAt(moves,start,startZ,a.retractZ,a.clearanceZ)
+      if(priorDepthZ!==undefined)a.clearedArrivals.set(moves.at(-1)!,{...start,z:priorDepthZ})
+      moves.push({type:'feed',...start,z:rampTopZ,feed:a.leadInRate,role:'lead_in'})
+      for(const p of selected.value)moves.push({type:'feed',...p,feed:a.rampRate,role:'ramp'})
     } else {
       rapidEntryAt(moves, start, a.feedZ, a.retractZ, a.clearanceZ)
       moves.push({ type: 'feed', x: start.x, y: start.y, z: depth, feed: a.plungeRate, role: 'plunge' })
@@ -417,7 +514,88 @@ function emitTrochoidalSlot(moves: ToolpathMove[], orbit: Trochoid, centre: Vec2
       moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: a.feedRate, role: 'cut' })
     }
     z = depth
+    priorDepthZ = depth
     if (!a.helix || !a.closed || isLast) retractFrom(moves, a.retractZ, a.clearanceZ)
   }
   return held
 }
+
+// -- Ramp entry (spec E2/E3, P1-ENG) -----------------------------------------
+
+function polylineLength(pts: Vec2[], closed: boolean): number {
+  let length = 0
+  for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+  if (closed && pts.length > 1) length += Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y)
+  return length
+}
+
+/** The point `distance` mm along an open polyline from pts[0] (clamped to its end). */
+function pointAlongPolyline(pts: Vec2[], distance: number): Vec2 {
+  let left = distance
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], d = Math.hypot(b.x - a.x, b.y - a.y)
+    if (d >= left) { const t = d > 1e-12 ? left / d : 0; return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) } }
+    left -= d
+  }
+  return pts[pts.length - 1]
+}
+
+/**
+ * One straight-line-in-Z ramp along the stroke, from fromZ to toZ over `length` mm (the
+ * caller has checked the stroke is long enough). A closed curve ramps forward from pts[0];
+ * an open one starts `length` along the stroke and ramps back to pts[0]. Every ramp point is
+ * on the stroke, so the cut that follows passes over it at full depth.
+ */
+function rampAlongStroke(
+  moves: ToolpathMove[], pts: Vec2[], closed: boolean,
+  fromZ: number, toZ: number, length: number, rampRate: number,
+): void {
+  // The path walked by the ramp, as vertices from its start.
+  let path: Vec2[]
+  if (closed) path = [...pts, pts[0]]
+  else {
+    const back: Vec2[] = [pointAlongPolyline(pts, length)]
+    let walked = 0
+    const ahead: Vec2[] = []
+    for (let i = 1; i < pts.length && walked < length; i++) {
+      walked += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+      if (walked < length - 1e-9) ahead.push(pts[i])
+    }
+    path = [...back, ...ahead.reverse(), pts[0]]
+  }
+  let travelled = 0
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], d = Math.hypot(b.x - a.x, b.y - a.y)
+    if (travelled + d >= length - 1e-9) {
+      const t = d > 1e-12 ? (length - travelled) / d : 1
+      moves.push({ type: 'feed', x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: toZ, feed: rampRate, role: 'ramp' })
+      return
+    }
+    travelled += d
+    moves.push({ type: 'feed', x: b.x, y: b.y, z: fromZ - (travelled / length) * (fromZ - toZ), feed: rampRate, role: 'ramp' })
+  }
+  const last = path[path.length - 1]
+  moves.push({ type: 'feed', x: last.x, y: last.y, z: toZ, feed: rampRate, role: 'ramp' })
+}
+
+/** The closed loop re-started at the vertex (or point) where a ramp ended. */
+function rotateClosed(pts: Vec2[], at: { x: number; y: number }): Vec2[] {
+  let best = 0, bestD = Infinity
+  for (let i = 0; i < pts.length; i++) {
+    const d = Math.hypot(pts[i].x - at.x, pts[i].y - at.y)
+    if (d < bestD) { bestD = d; best = i }
+  }
+  if (bestD < 1e-9) return [...pts.slice(best), ...pts.slice(0, best)]
+  // Ended between vertices: start there, go round, and come back to it.
+  let seg = 0, segD = Infinity
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length]
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / l2)) : 0
+    const d = Math.hypot(a.x + t * dx - at.x, a.y + t * dy - at.y)
+    if (d < segD) { segD = d; seg = i }
+  }
+  const p = { x: at.x, y: at.y }
+  return [p, ...pts.slice(seg + 1), ...pts.slice(0, seg + 1)]
+}
+

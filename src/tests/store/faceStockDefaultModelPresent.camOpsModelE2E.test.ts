@@ -90,7 +90,7 @@ function makeFaceStockOp(): Operation {
     passes: { stepdown: 1, stepover: 3, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 2, rampLength: 5,
-      leadInRadius: 1.5, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+      leadInRadius: 1.5, leadOutRadius: 1,
     },
     params,
     smartHeight: smartHeightAuthorityFixture('face', {

@@ -125,7 +125,7 @@ describe('measurePathEngagement: full-slot normalisation follows the cutter prof
     expect(m.peakFraction).toBeGreaterThan(0);
   });
 
-  it('fails loud for cutter kinds the sweep cannot profile', () => {
+  it('fails loud for cutter kinds the slot normalizer cannot profile', () => {
     const bull = { kind: 'bull', diameter: 10, cornerRadius: 1 } as unknown as CutterSpec;
     expect(() => measure(pass(0, 0, PASS_LEN), bull)).toThrow(/not supported/);
     expect(() => slotCrossSectionMm2(bull, DOC)).toThrow(/not supported/);

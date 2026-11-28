@@ -140,7 +140,7 @@ describe('WO-1131 bridge presence model', () => {
 
     const chip = screen.getByTestId('control-state-chip')
     expect(chip.textContent).toBe('Bridge disconnected')
-    expect(chip.title).toContain('Close the bridge window and start it again')
+    expect(chip.getAttribute('data-tooltip') ?? '').toContain('Close the bridge window and start it again')
     expect(screen.queryByTestId('control-bridge-reconnect')).toBeNull()
     expect(useMachineControl.getState().consoleLines).toHaveLength(1)
 
@@ -339,7 +339,7 @@ describe('WO-1131 bridge presence model', () => {
     render(<ControlTransportBar sections="nav" selectedConnectionKind="bridge" />)
     render(<JogPanel selectedConnectionKind="bridge" />)
 
-    expect(screen.getByTestId('control-state-chip').title).not.toMatch(/home/i)
+    expect(screen.getByTestId('control-state-chip').getAttribute('data-tooltip') ?? '').not.toMatch(/home/i)
     fireEvent.pointerDown(screen.getByTestId('control-jog-x-plus'))
     expect(useMachineControl.getState().consoleLines.at(-1)?.text).not.toMatch(/home/i)
 
@@ -349,7 +349,7 @@ describe('WO-1131 bridge presence model', () => {
       connectionDetail: null,
       bridgeProcessPresence: 'stopped',
     }))
-    expect(screen.getByTestId('control-state-chip').title).not.toMatch(/home/i)
+    expect(screen.getByTestId('control-state-chip').getAttribute('data-tooltip') ?? '').not.toMatch(/home/i)
 
     act(() => useMachineControl.getState().setBridgeProcessPresence('running'))
     fireEvent.pointerDown(screen.getByTestId('control-jog-x-plus'))
@@ -418,19 +418,20 @@ describe('WO-1131 motion and profile refusals', () => {
     expect(request).not.toBe('Restart the bridge before this profile drives the machine.')
   })
 
-  it('does not read a local UCCNC profile for a declared GRBL machine', async () => {
+  it('reads a local profile from a GRBL selection into a UCCNC draft (Owner 11-10 F2)', async () => {
     seedMachine('grbl')
     const read = vi.spyOn(FileReader.prototype, 'readAsText')
     render(<MachineLibraryModal />)
     act(() => useCamStore.getState().openModal('machine-config'))
-    const input = await screen.findByTestId('machine-library-import-input')
+    const input = await screen.findByTestId('uccnc-profile-local-input')
 
     fireEvent.change(input, {
       target: { files: [new File(['ProfileName=wrong'], 'wrong.pro', { type: 'text/plain' })] },
     })
 
-    expect(read).not.toHaveBeenCalled()
-    expect(screen.queryByTestId('uccnc-profile-preview')).toBeNull()
+    expect(read).toHaveBeenCalledOnce()
+    await screen.findByTestId('uccnc-profile-local-source')
+    expect(screen.getByTestId('uccnc-profile-preview').getAttribute('data-readable')).toBe('false')
     read.mockRestore()
   })
 })

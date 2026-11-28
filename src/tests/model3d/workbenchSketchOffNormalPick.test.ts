@@ -68,7 +68,7 @@ const SKETCH_NODE_ID = 'sketch3d:s1'
 const RECT = { left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0 } as DOMRect
 
 function blankSketch(): Sketch {
-  return { id: 's1', layerId: 'workbench', entities: [], constraints: [], dimensions: [], solveStatus: null }
+  return { id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench', entities: [], constraints: [], dimensions: [], solveStatus: null }
 }
 
 let restoreCanvas2d: (() => void) | null = null
@@ -820,7 +820,7 @@ describe('SKC-55-R1.2: the two tolerance owners are INDEPENDENTLY position/depth
 
 function fixSketch(): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [{ id: 'p1', kind: 'point', construction: false, at: { x: 5, y: 5 } }],
     constraints: [{ id: 'fix1', kind: 'fix', point: { entityId: 'p1', site: 'self' } }],
     dimensions: [], solveStatus: null,

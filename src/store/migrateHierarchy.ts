@@ -47,6 +47,7 @@ function makeDefaultAutoStock(sceneStock: SceneStock | undefined): AutoStockItem
     autoOffsetXY: sceneStock?.autoOffsetXY ?? 5,
     autoOffsetZTop: sceneStock?.autoOffsetZTop ?? 5,
     autoOffsetZBottom: sceneStock?.autoOffsetZBottom ?? 0,
+    ...(sceneStock?.autoOffsetSides ? { autoOffsetSides: { ...sceneStock.autoOffsetSides } } : {}),
   }
 }
 
@@ -213,6 +214,7 @@ export function migrateProjectToHierarchy(projectIn: Project): Project {
       if (already) return already
       return {
         id: fixed.id,
+        shape: fixed.shape,
         name: fixed.name,
         mode: 'explicit',
         bounds: {

@@ -1,5 +1,6 @@
 import { localizeHelpTopics } from '../catalog'
 import type { HelpTopic } from '../../types'
+import controlScreens from '../../../i18n/locales/en/control-screens-not-probing'
 
 export const topics: HelpTopic[] = localizeHelpTopics([
   {
@@ -17,7 +18,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         steps: [
           'Connect to the machine at the top (see "Connecting to the machine").',
           'Load a program: post the selected setup straight into the sender, or open a G-code file from disk.',
-          'The safety bar is always visible: E-STOP, Feed Hold (decelerate to a controlled stop), CYCLE START (start or resume), and Stop/Reset (end the cycle). CYCLE START, Feed Hold and Stop/Reset fit side by side at the default panel width. Follow the status sentence for the next action; a tool-change card has its own Continue button. That card appears where the program has an M6. A GRBL post has no M6 - it writes the change as a comment and an M0 - so no card appears: the program holds, the status sentence names the tool to fit, and CYCLE START resumes it.',
+          'The safety bar is always visible: E-STOP, Feed Hold (decelerate to a controlled stop), CYCLE START (start or resume), and Stop/Reset (end the cycle). CYCLE START, Feed Hold and Stop/Reset fit side by side at the default panel width. Follow the status sentence for the next action; a tool-change card has its own Continue button. That card appears where the program has an M6. A GRBL post has no M6 - it writes the change as a comment and an M0 - so no card appears: the program holds, the status sentence names the tool to fit, and CYCLE START resumes it. With no tool setter, CYCLE START stays dark at every tool change until you set the Z zero for the new tool.',
         ],
       },
       {
@@ -205,7 +206,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'steps',
         steps: [
           'Jog with the axis cluster: pick a step size, then click the direction buttons. The DRO shows both work and machine coordinates live.',
-          'Home All homes the machine; the individual axis home buttons request that axis when the controller supports it. A controller that only offers a whole-machine homing cycle says so. The Console reports the homing result.',
+          controlScreens.ControlPage.text002 + ' Home All homes the machine; the individual axis home buttons request that axis when the controller supports it. A controller that only offers a whole-machine homing cycle says so. The Console reports the homing result.',
           'Position the tool over your work zero and use the Zero buttons in the Work offsets panel to set X0, Y0, or Z0 for the active work coordinate system.',
           '"Goto XY0" moves the tool over work X0 Y0 without moving Z.',
           'For Z with a touch pad: pick "A plate held against it" beside Probe work Z0, jog the tool over the pad, then run the probe - it probes down and sets work Z0 through the pad thickness. With "The probe touches the part" it sets work Z0 at the contact.',
@@ -225,6 +226,16 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       { kind: 'image', slot: 'jog-zero' },
       { kind: 'image', slot: 'offsets-typed' },
+      { kind: 'heading', text: 'Jogging with a gamepad', anchor: 'gamepad-jog' },
+      {
+        kind: 'paragraph',
+        text: 'A plugged-in gamepad jogs X and Y together with the stick. On GRBL and in the simulator a Continuous push is one held vector jog: the speed follows how far you push the stick (a squared throw curve, so small pushes are slow and fine) and the direction is the stick\'s, so a diagonal is a straight line. Let go of the stick, release the deadman button or press any stop and the jog is cancelled at once. A jog near a soft limit is shortened along its own direction, and the usual E-STOP, kept-stop, paused-program and soft-limit checks apply. Free buttons can be bound to Home, Safe Z, Unlock, Goto XY0 or a macro in the Gamepad setup window.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'When a typed move (MDI) is refused, a warning icon appears beside the MDI box; hover it to read the reason, including in the simulator, which now says why a move past the machine\'s travel was refused. In a program pause the arrow keys jog like the Jog buttons.',
+      },
+      { kind: 'image', slot: 'refused-move' },
     ],
     images: [
       {
@@ -239,6 +250,13 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         file: 'jog-zero.webp',
         alt: 'The jog cluster and work offset zero buttons with the position readout',
         captureNotes: 'Jog panel with step sizes and axis buttons plus the Work offsets panel with Zero buttons, DRO visible in frame.',
+        status: 'done',
+      },
+      {
+        slot: 'refused-move',
+        file: 'refused-move.webp',
+        alt: 'The Console on the Control screen: a typed move past the machine limit is refused with the reason, and the MDI line shows a warning icon',
+        captureNotes: 'Control, Console after typing G53 G0 X5000 on a simulated machine.',
         status: 'done',
       },
     ],
@@ -260,7 +278,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
           'Before cutting, the material-fit trace outlines the job at safe Z so you can confirm the stock and clamps are where the program thinks they are.',
           'Press CYCLE START to run. Feed Hold decelerates to a controlled stop; CYCLE START resumes. The Overrides panel adjusts feed, rapid, and spindle speed live.',
           'To start at a chosen file line, enter its number in From line and press Plan. This also works for a setup posted to UCCNC. Review the tool, resume position, preparation moves and cautions. The plan tells you to press CYCLE START to run from the chosen line, or Cancel to go back. Plan arms the run without moving the machine; line 1 arms it from the top. Cancel restores the whole program.',
-          'Every M0 in a file holds, including one beside or after a tool change or before a macro. CYCLE START releases the M0; an M6 tool-change card is a separate stop. While held at an M0, MDI stays locked until the hold ends or you press Stop/Reset. A GRBL post has no M6: it writes a tool change as a "( change tool to T2 )" comment and an M0. Held there, the status reads "Held for a tool change - fit T2, then press CYCLE START."',
+          'Every M0 in a file holds, including one beside or after a tool change or before a macro. CYCLE START releases the M0; an M6 tool-change card is a separate stop. While held at an M0, MDI stays locked until the hold ends or you press Stop/Reset. A GRBL post has no M6: it writes a tool change as a "( change tool to T2 )" comment and an M0. Held there, the status reads "Held for a tool change - fit T2, then press CYCLE START." With no tool setter it reads "Held for a tool change - fit T2, set its G54 Z zero, then press CYCLE START." and CYCLE START stays dark until that zero is set, at every tool change.',
           'At a program tool-change card, follow the instructions and press Continue. If LienCAM cannot switch the spindle, the same card tells you to start it by hand, including on a run from a line. Stop program ends the program; a manual tool change outside a program still has Cancel.',
           'Stop/Reset at an M0 or a program tool-change hold ends the program. CYCLE START then starts from the top; From line and Plan let you choose another starting line. After a completed run, CYCLE START arms the loaded program from line 1 and runs it again. The Console reports the program finished once per run.',
           'The top-right chip reads amber Held at an M0, during controller Feed Hold, and while waiting at a stationary tool-change card. Feed Hold pressed between program parts is a separate case: that chip indication is not yet updated.',
@@ -361,6 +379,14 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'paragraph',
         text: 'The shipped sample router on the built-in simulator reports its default work zero for that connection, so Load checks the program against declared travel using that zero. A move outside travel is still refused; stored work offsets and other machines keep their own zeros.',
       },
+      {
+        kind: 'paragraph',
+        text: 'On a machine with no tool setter, every tool change that names a different tool stops for the new tool\'s Z zero before the program resumes. While the program is held at such a change the CYCLE START button is dark and the line asks you to set the incoming tool\'s Z zero; CYCLE START works again once you have. This includes a held stop between the parts of a staged program.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Stop/Reset at a tool change on a machine with no setter is a stop, not a failure: the line reads "Stopped at line N (Tn change)", like a stop at an M0 or at the guided change card. On GRBL, Stop and Reset return the feed, rapid and spindle overrides to 100%, and the simulator now does the same.',
+      },
     ],
     images: [
       {
@@ -394,6 +420,12 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         text: 'When a project has no machine, uses the sample placeholder, or references a machine that is not in your library, the prompt lists your available machines. Your Default machine is first and already selected; choose another if needed, then press Use this machine. No machine-change announcement is made before you confirm. A project using a known library machine keeps it without this prompt. On a fresh install with only the sample machine, there is no choice to make and no prompt. Feeds, travel limits and the posting dialect follow the chosen machine.',
       },
       { kind: 'image', slot: 'machine-prompt' },
+      { kind: 'heading', text: 'Adding a machine', anchor: 'add-a-machine' },
+      {
+        kind: 'paragraph',
+        text: 'Home\'s Add a machine, and the + on the Machine page, are one flow: pick Blank machine or one of the common hobby machine presets (with its published sizes and a spindle range). The new machine is added to your library and shown on the Machine page, with no second dialog. A new machine, or a machine with no spindle range when you choose it, gets a default range filled in; a range you have set is never overwritten. Use this machine closes the page.',
+      },
+      { kind: 'image', slot: 'add-a-machine' },
     ],
     images: [
       {
@@ -401,6 +433,13 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         file: 'machine-prompt.webp',
         alt: 'The machine choice prompt shown when opening a project with an unknown machine',
         captureNotes: 'MachineChoiceModal open on project load: the project machine and library options both visible.',
+        status: 'done',
+      },
+      {
+        slot: 'add-a-machine',
+        file: 'add-a-machine.webp',
+        alt: 'The Machine page with the + menu open: Blank machine and the common hobby machine presets',
+        captureNotes: 'Machine page, + menu open (the same flow as Home Add a machine).',
         status: 'done',
       },
     ],
@@ -427,6 +466,9 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'tip',
         text: 'Named machine hardware (an axis you have wired, a spindle you have configured) has its own controls and is never filtered. The Show list and the box only narrow the All settings table; set Show back to Everything and clear the box to see every setting again.',
       },
+      { kind: 'paragraph', text: "On the Spindle page, Drive selects the spindle route, including Modbus RTU or TCP. VFD profile chooses the inverter settings; Manage library opens the profile library in its own window. Register, link and calibration fields are grouped under Advanced." },
+      { kind: 'paragraph', text: "The machine keeps an independent snapshot of its chosen profile. Save stores the draft and sends it to this machine's bridge; Revert discards draft edits. Changes clear commissioning verification. Max RPM above owns the allowed speed limit. A full-scale RPM used by a percent-based VFD conversion is a separate calibration in Advanced. Required keypad parameters are instructions for the inverter keypad; followed values reference the link fields and have no second editor." },
+      { kind: 'paragraph', text: "A machine with no VFD route has no inverter definition. Choose a Modbus route under Drive and then a profile to declare one. A manual or board-driven route removes the VFD link on Save. Cutting Direction is the default used to generate spindle commands; the Advanced direction correction swaps the physical drive's wire commands. Controller baud belongs to the motion-board connection, separate from the VFD serial link. All settings references the spindle and output fields in their editing pages." },
       { kind: 'image', slot: 'uccnc-controller' },
     ],
     images: [
@@ -1140,7 +1182,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     },
     {
       "kind": "tip",
-      "text": "The Control simulator practices the machine sender and probing. The Simulate tab is a separate toolpath and stock preview. Simulator results do not verify physical wiring, clearances or a real tool setter."
+      "text": "The Control simulator practices the machine sender and probing. The Play action in Toolpath is a separate toolpath and stock preview. Simulator results do not verify physical wiring, clearances or a real tool setter."
     },
       { kind: 'image', slot: 'simulated-part-full' },
       { kind: 'image', slot: 'simulated-part' },
@@ -1187,7 +1229,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     {
       "kind": "steps",
       "steps": [
-        "On Control > Tools, use the tool table to select the tool you have loaded. Measure Tn probes the setter and records its fine contact as machine Z for that tool on this machine. Measure tool also works without a numbered tool when a setter is stated: the contact is retained as an available measurement that can be attached to a tool row.",
+        "On Control > Tools, use the tool table to select the tool you have loaded. Measure Tn probes the setter and records its fine contact as machine Z for that tool on this machine. Select a tool before measuring it; Measure stays disabled until a tool is selected. Measurement results go to the console.",
         "Choose a reference tool with Ref and measure it on the same setter. Setting work Z0 on a plate or part does not supply the reference tool's setter reading.",
         "After measuring the current tool, Apply length compares its setter contact with the reference tool's setter contact. The status shows the difference and the controller command applied. A missing reference measurement tells you which tool to measure.",
         "During a guided tool change, follow the card to fit and measure the requested tool, then Continue when the card offers it. Retry measure repeats the measurement without visiting the park again."

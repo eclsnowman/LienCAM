@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 // WO-2709 shared bits for the wiki-gap capture routes: output folder, the
 // per-picture JSON sidecar (source identity + route + viewport + app state),
 // and a CPU gate so a browser only starts when the dev box has room.
@@ -8,8 +9,8 @@ import { captureSourceProvenance } from '../lib/provenance.mjs'
 
 export const ROOT = process.cwd()
 // WIKI_GAPS_EVIDENCE: a later picture run (WO-2848) keeps its candidates in its own evidence.
-export const OUT = path.resolve(ROOT, process.env.WIKI_GAPS_EVIDENCE || 'src/tests/evidence/WO-2709', 'candidates')
-fs.mkdirSync(OUT, { recursive: true })
+export const OUT = runEvidencePath(path.resolve(ROOT, process.env.WIKI_GAPS_EVIDENCE || '.test-scratch/src/tests/evidence/WO-2709', 'candidates'))
+fs.mkdirSync(runEvidencePath(OUT), { recursive: true })
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -32,7 +33,7 @@ export async function waitForCpu(limit = 60, maxWaitMs = 20 * 60_000) {
 
 /** Delete-first: remove a candidate and its JSON before it is re-made. */
 export function clearCandidate(name) {
-  for (const file of [name, name.replace(/\.(png|webp)$/, '.json')]) fs.rmSync(path.join(OUT, file), { force: true })
+  for (const file of [name, name.replace(/\.(png|webp)$/, '.json')]) fs.rmSync(runEvidencePath(path.join(OUT, file)), { force: true })
 }
 
 /** Write the sidecar JSON next to a finished candidate picture. */
@@ -54,7 +55,7 @@ export function writeSidecar(name, { gap, route, viewport, appState, sourcePaths
     appState,
     ...extra,
   }
-  fs.writeFileSync(file.replace(/\.(png|webp)$/, '.json'), JSON.stringify(json, null, 2) + '\n')
+  fs.writeFileSync(runEvidencePath(file.replace(/\.(png|webp)$/, '.json')), JSON.stringify(json, null, 2) + '\n')
   console.log('candidate', name, json.bytes, 'bytes')
   return json
 }

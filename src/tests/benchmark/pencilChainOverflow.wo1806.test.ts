@@ -19,7 +19,7 @@ if (!CHAIN) throw new Error('WO-1806 diagnostic chain is missing from the benchm
 
 type CapturedWorkerError = Error & { workerStack?: string }
 
-const EVIDENCE_DIR = join(process.cwd(), 'src/tests/evidence/WO-1806')
+const EVIDENCE_DIR = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1806')
 
 function writeEvidence(name: string, body: string): void {
   if (process.env.WRITE_EVIDENCE !== '1') return

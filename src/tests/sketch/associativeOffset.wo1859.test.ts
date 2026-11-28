@@ -147,7 +147,7 @@ function plateWithOffset(distance = 2, pinHeight = false): Sketch {
   const commit = offsetApply(locked.chain!, distance, newId)
   if (typeof commit === 'string') throw new Error(commit)
   return {
-    id: 'wo1859-plate', layerId: 'L',
+    id: 'wo1859-plate', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
     entities: [...entities, ...commit.entities],
     constraints: [...constraints, ...commit.constraints],
     dimensions: [
@@ -463,7 +463,7 @@ describe('WO-1859: a source edit the offset cannot follow is never refused', () 
     const commit = offsetApply(locked.chain!, distance, newId)
     if (typeof commit === 'string') throw new Error(commit)
     return {
-      id: 'wo1859-neck', layerId: 'L',
+      id: 'wo1859-neck', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
       entities: [...entities, ...commit.entities],
       constraints: [...constraints, ...commit.constraints],
       dimensions: [], solveStatus: null,

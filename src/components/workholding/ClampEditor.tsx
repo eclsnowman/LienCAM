@@ -29,8 +29,10 @@ import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { Anchor, Check, Copy, MousePointer2, Plus, Trash2 } from 'lucide-react'
 import { useCamStore } from '../../store'
+import { beginCardCreation } from '../../store/cardCreation'
 import type { ImportedGeometry, Units, WorkholdingInstance } from '../../types'
 import { unitLabel } from '../../lib/ui/unitFormat'
+import { units as appUnits } from '../../lib/units'
 import {
   anchorOnBoundary, clampBodyCandidates, clampBoundaries, clampDefinitions, clampEdgeLost, clampInstance,
   resolveClampBoundary, type ClampBoundary, type ClampTargetKind,
@@ -355,13 +357,15 @@ function placeOnEdge(target: ClampBoundary['target'], fraction: number): void {
     selectClamp(found.instance.id)
     return
   }
+  const done = beginCardCreation()
   store.placeClamp({ definitionId: placing.definitionId, target, fraction })
+  done()
 }
 
 // ── A placed clamp (Properties) ─────────────────────────────────────────────
 
 function fmtNumber(n: number, digits: number): string {
-  return parseFloat(n.toFixed(digits)).toString()
+  return appUnits.formatAngle(n, { precision: digits, trim: true, withUnit: false })
 }
 
 export function clampEdgeLabel(project: Parameters<typeof clampEdgeLost>[0], instance: WorkholdingInstance): string {
@@ -455,8 +459,8 @@ export function ClampProperties({ instanceId }: { instanceId: string }) {
                 aria-label={words("ClampEditor.turn")}
                 defaultValue={fmtNumber(p.yawOffsetDeg, 3)}
                 onBlur={(e) => {
-                  const n = parseFloat(e.currentTarget.value)
-                  if (Number.isFinite(n)) store.moveClampOnEdge(instance.id, { yawOffsetDeg: n })
+                  const parsed = appUnits.parseAngle(e.currentTarget.value)
+                  if (parsed.ok) store.moveClampOnEdge(instance.id, { yawOffsetDeg: parsed.value })
                   else e.currentTarget.value = fmtNumber(p.yawOffsetDeg, 3)
                 }}
                 onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}

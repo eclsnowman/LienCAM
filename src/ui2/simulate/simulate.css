@@ -1,0 +1,122 @@
+/* WO-3297: the Simulate screen. Tokens only; sizes in token units. */
+.ui2-sim-card { display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-sim-section { display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-sim-pill { display: flex; align-items: flex-start; gap: var(--sp3); padding: var(--sp3) var(--sp4); font: var(--f-cap)/1.3 var(--sans); color: var(--tx2); }
+.ui2-sim-pill > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ui2-sim-empty { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp5); border: 1px dashed var(--b2); border-radius: var(--r-md); color: var(--tx2); }
+.ui2-sim-empty strong { color: var(--tx); }
+.ui2-sim-warn { color: var(--warn); display: inline-flex; align-self: flex-start; }
+.ui2-sim-hint { margin: 0; color: var(--tx3); font: var(--f-cap)/1.35 var(--sans); }
+.ui2-sim-value { font: var(--f-body)/var(--lh-single) var(--mono); color: var(--tx); overflow-wrap: anywhere; }
+.ui2-sim-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-sim-legend li { display: flex; align-items: center; gap: var(--sp3); font: var(--f-cap)/1.2 var(--sans); }
+.ui2-sim-swatch { width: 14px; height: 10px; border-radius: var(--r-sm); background: var(--ui2-swatch); flex: none; }
+.ui2-sim-amount { margin-left: auto; font-family: var(--mono); color: var(--tx2); }
+.ui2-sim-progress { display: flex; align-items: center; gap: var(--sp3); }
+
+.ui2-playback { flex: 1 1 100%; display: flex; align-items: center; gap: var(--sp4); min-width: 0; min-height: 40px; padding: var(--sp2) var(--sp5); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md); box-shadow: var(--shadow); }
+.ui2-playback-label { font: 600 var(--f-sec)/var(--lh-single) var(--sans); color: var(--tx2); white-space: nowrap; text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-playback-time, .ui2-playback-total { font: var(--f-body)/var(--lh-single) var(--mono); color: var(--tx); white-space: nowrap; }
+.ui2-playback-total { color: var(--tx2); }
+.ui2-playback-bar { position: relative; flex: 1; min-width: 120px; align-self: stretch; display: flex; align-items: center; }
+.ui2-playback-segments { display: flex; gap: var(--sp2); width: 100%; }
+.ui2-playback-seg { flex: var(--seg-w) 1 0; min-width: 14px; display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-playback-seg-name { font: var(--f-cap)/var(--lh-single) var(--sans); color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Simulate controls audit: the unplayed track was the control fill, about 1.1:1 on the strip, so the
+   run's length and its operation breaks were nearly invisible. It is the secondary text colour at
+   low strength now, and the operation under the pointer lifts. */
+.ui2-playback-seg-track { display: block; height: 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--tx2) 30%, transparent); overflow: hidden; }
+.ui2-playback-seg[data-hovered] .ui2-playback-seg-track { background: color-mix(in srgb, var(--tx2) 50%, transparent); }
+.ui2-playback-seg-fill { display: block; height: 100%; width: calc(var(--seg-done) * 100%); background: var(--acc); }
+.ui2-playback-scrubber { position: absolute; inset: 0; width: 100%; margin: 0; background: transparent; appearance: none; cursor: pointer; }
+.ui2-playback-scrubber::-webkit-slider-runnable-track { background: transparent; height: 100%; }
+.ui2-playback-scrubber::-moz-range-track { background: transparent; height: 100%; }
+.ui2-playback-scrubber::-webkit-slider-thumb { appearance: none; width: 3px; height: 100%; border-radius: 1px; background: var(--tx); }
+.ui2-playback-scrubber::-moz-range-thumb { width: 3px; height: 100%; border: 0; border-radius: 1px; background: var(--tx); }
+.ui2-playback-scrubber:disabled { cursor: default; }
+/* LATER-13: the first live gouge's warning icon stands on the bar at its time, over the scrubber */
+.ui2-playback-gouge { position: absolute; top: 50%; left: calc(1.5px + var(--gouge-at, 0) * (100% - 3px)); transform: translate(-50%, -50%); z-index: 1; color: var(--err); }
+.ui2-playback-gouge .kit-button[data-form="icon"] { color: inherit; }
+.ui2-playback-scrubber:disabled::-webkit-slider-thumb { background: transparent; }
+.ui2-playback-scrubber:disabled::-moz-range-thumb { background: transparent; }
+.ui2-sim-value[data-tone='ok'] { color: var(--ok); }
+.ui2-sim-value[data-tone='neutral'] { color: var(--tx2); }
+.ui2-sim-value[data-tone='warn'] { color: var(--warn); }
+
+/* the shipped playback panel and deviation chip keep running (they own the clock and the check)
+   but are drawn by the Simulation card and the strip in the New UI */
+[data-ui2] [data-sim-panel='simulation'], [data-ui2] .deviation-legend { display: none; }
+
+
+/* the Results rows name 'Workholding contact' in full */
+/* M3 B7: the label column is as wide as its words and no wider, so in a narrow card (1024 x 600)
+   each value stays on one line, as M1 draws "03:43 / 14:32" */
+.ui2-sim-card .kit-proprow { --w-label: 0px; --w-label-max: max-content; }
+.ui2-sim-card .kit-proprow .ui2-sim-value { white-space: nowrap; }
+/* Simulate audit: a feed row's value can be a sentence ("Acceleration not set in the machine
+   definition") or a long pair; on one line it ran over its label. These wrap, right-aligned. */
+.ui2-sim-card [data-testid='sim-feed'] .kit-proprow .ui2-sim-value { white-space: normal; text-align: right; line-height: 1.3; }
+/* and, as M1 draws them, the values sit at the card's right edge */
+.ui2-sim-card .kit-proprow-value:has(> .ui2-sim-value) { justify-content: flex-end; }
+
+.ui2-playback .kit-select { flex: none; width: 76px; }
+
+/* M3 B12: fixed-width figures. Every live number is tabular and right-aligned in a cell sized for
+   its longest value, so a sign or a new digit never moves the label or the next value. */
+.ui2-sim-fixed { font-variant-numeric: tabular-nums; text-align: right; display: inline-block; }
+.ui2-sim-fixed-num { min-width: 10ch; }
+.ui2-sim-fixed-move { min-width: 22ch; }
+.ui2-sim-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22ch; font-family: var(--sans); }
+.ui2-playback-time, .ui2-playback-total { font-variant-numeric: tabular-nums; }
+
+/* the strip: to start is the to-end glyph turned round; the carve progress sits before the speed */
+.ui2-playback-carve { display: inline-flex; align-items: center; gap: var(--sp2); font: var(--f-cap)/var(--lh-single) var(--sans); color: var(--tx2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui2-playback-carve progress { width: 64px; height: 4px; }
+/* the playback strip is a card of its own above the console line: the strip slot grows to hold it
+   (one bar now: the operations' names are their segments' tooltips) */
+[data-ui2][data-workspace='simulate'] .ui2-strip { height: calc(var(--ui2-strip-h) + 24px); }
+
+/* the Toolpaths | Simulate switch: two halves of one control */
+.ui2-modeswitch { grid-row: 1 / span 3; display: inline-flex; align-self: center; border: 1px solid var(--b2); border-radius: var(--r-md); }
+/* no overflow clip: each half's tooltip sits outside the switch, and a clip would cut it off
+   (the layout suite reads that as cut-off text); the outer corners are rounded on the halves */
+.ui2-modeswitch .kit-button { border-radius: 0; }
+.ui2-modeswitch > :first-child .kit-button { border-radius: var(--r-md) 0 0 var(--r-md); }
+.ui2-modeswitch > :last-child .kit-button { border-radius: 0 var(--r-md) var(--r-md) 0; }
+/* the view that is on is filled, as the picture draws it, so which one you are in is never a guess */
+.ui2-modeswitch .kit-button[aria-pressed='true'] { --kit-bg: var(--acc); --kit-bd: var(--acc); --kit-fg: var(--on-acc); }
+
+/* the Simulation fold of the Show card: label left, value right, rows as tall as the card's rows */
+.ui2-simshow { display: flex; flex-direction: column; }
+.ui2-simshow-row { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: var(--sp4); min-height: var(--h-row); padding: 0 var(--sp5); }
+.ui2-simshow-label { font-size: var(--f-body); color: var(--tx); white-space: nowrap; }
+.ui2-simshow-value { display: inline-flex; align-items: center; gap: var(--sp2); }
+.ui2-simshow-value .kit-select { width: 152px; }
+.ui2-simshow-value .kit-number { width: 64px; }
+.ui2-simshow-value .kit-slider { width: 88px; }
+.ui2-simshow-num { font: var(--f-body)/var(--lh-single) var(--mono); font-variant-numeric: tabular-nums; min-width: 5ch; text-align: right; color: var(--tx2); }
+.ui2-simshow-sep { color: var(--tx3); }
+.ui2-simshow-hint { padding: 0 var(--sp5) var(--sp2); }
+
+/* the Show card holds the Simulation block, the view rows and the move legend: in a short window
+   its list scrolls inside the view instead of running up past it */
+[data-ui2][data-workspace='simulate'] .ui2-overlay-right .kit-showcard-list { max-height: calc(100vh - 300px); overflow-y: auto; }
+/* Owner 2026-11-09: one body scroll, with no group shrinking or clipping a row
+   above the move legend. The overlay bounds the body; Show stays fixed below it. */
+[data-ui2][data-workspace='simulate'] .ui2-overlay-right .kit-showcard-options { flex: none; overflow: visible; }
+/* M9: reserve the two-line machine badge above Show when the toolbar lifts the card. */
+[data-ui2][data-workspace='simulate'] .ui2-overlay-right {
+  max-height: calc(100% - 2 * var(--sp4) - 2 * var(--h-row) - var(--ui2-sim-h) - var(--ui2-show-lift, 0px));
+}
+
+/* in a narrow window the switch stacks its halves (words kept: finding Simulate is the point), so
+   it takes one small column's width */
+@media (max-width: 1279px) {
+  .ui2-modeswitch { flex-direction: column; align-self: center; }
+  .ui2-modeswitch > :first-child .kit-button { border-radius: var(--r-md) var(--r-md) 0 0; }
+  .ui2-modeswitch > :last-child .kit-button { border-radius: 0 0 var(--r-md) var(--r-md); }
+}
+/* Simulate audit: the workholding contact list under Results, one button per hit with its sentence */
+.ui2-sim-hits { list-style: none; margin: 0 0 var(--sp2); padding: 0; display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-sim-hit { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp1); }
+.ui2-sim-hit .ui2-sim-hint { white-space: normal; }

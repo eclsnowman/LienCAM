@@ -1,0 +1,119 @@
+{
+  "source": "60c7edce197496d937d00055944153919a9cc7cf",
+  "software": false,
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A4000 (0x000024B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "defaultSha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+  "mainDefaultDiff": {
+    "bytes": 5315520,
+    "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "defaultRoundTrip": {
+    "bytes": 5315520,
+    "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "toggleOn": {
+    "frames": 0,
+    "active": true
+  },
+  "renderedLook": {
+    "cardWidth": 302,
+    "buttons": [
+      {
+        "label": "Shaded",
+        "selected": "false",
+        "x": 1049,
+        "y": 386,
+        "width": 50.921875,
+        "height": 22
+      },
+      {
+        "label": "+ Edges",
+        "selected": "false",
+        "x": 1100.921875,
+        "y": 386,
+        "width": 51.40625,
+        "height": 22
+      },
+      {
+        "label": "Wire",
+        "selected": "false",
+        "x": 1153.328125,
+        "y": 386,
+        "width": 50.9375,
+        "height": 22
+      },
+      {
+        "label": "X-ray",
+        "selected": "false",
+        "x": 1205.265625,
+        "y": 386,
+        "width": 50.921875,
+        "height": 22
+      },
+      {
+        "label": "Rendered",
+        "selected": "true",
+        "x": 1257.1875,
+        "y": 386,
+        "width": 63.8125,
+        "height": 22
+      }
+    ],
+    "overflow": false
+  },
+  "toggleOff": {
+    "frames": 0,
+    "active": false
+  },
+  "edgesLook": {
+    "cardWidth": 302,
+    "buttons": [
+      {
+        "label": "Shaded",
+        "selected": "false",
+        "x": 1049,
+        "y": 386,
+        "width": 51.328125,
+        "height": 22
+      },
+      {
+        "label": "+ Edges",
+        "selected": "true",
+        "x": 1101.328125,
+        "y": 386,
+        "width": 52.640625,
+        "height": 22
+      },
+      {
+        "label": "Wire",
+        "selected": "false",
+        "x": 1154.96875,
+        "y": 386,
+        "width": 51.328125,
+        "height": 22
+      },
+      {
+        "label": "X-ray",
+        "selected": "false",
+        "x": 1207.296875,
+        "y": 386,
+        "width": 51.328125,
+        "height": 22
+      },
+      {
+        "label": "Rendered",
+        "selected": "false",
+        "x": 1259.625,
+        "y": 386,
+        "width": 61.375,
+        "height": 22
+      }
+    ],
+    "overflow": false
+  },
+  "errors": []
+}

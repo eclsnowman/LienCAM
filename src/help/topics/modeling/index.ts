@@ -6,23 +6,23 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'model-to-cam',
     title: 'Model-to-CAM flow',
     category: 'modeling',
-    summary: 'Bodies built or edited in the Model tab show up in Setup as parts marked MODEL, ready for stock, setups and operations.',
+    summary: "Bodies built or edited in the Design tab show up in Setup as parts marked MODEL, ready for stock, setups and operations.",
     sections: [
       {
         kind: 'steps',
         steps: [
-          'Build or edit the part in the Model tab. The name at the top of the left panel (Project Model to start with) is the model you are working on.',
+          "Build or edit the part in the Design tab. The name at the top of the left panel (Project Model to start with) is the model you are working on.",
           'Press Finish at the top of the left panel to go back to Setup, or click any other tab. Every body of the model is a row in the Geometry list, marked MODEL.',
           'Build stock, setups and operations on those rows like any other part. When the model changes, its parts in Setup change with it.',
         ],
       },
       {
         kind: 'paragraph',
-        text: 'On a MODEL row, the pen button (Edit model) opens the Model tab on that model, the eye hides it, and the trash button (Delete model) deletes the whole model and every part it makes - it asks first and names them, and Undo brings them back. To remove only one body, delete it in the Model tab. The row\'s right-click menu has Edit model, Rename model..., Delete model, Rename (this row\'s own name) and Hide. Selecting the row shows the model in the Properties panel: its body count, Edit, Rename and Delete buttons, and its Position and Rotation.',
+        text: "On a MODEL row, the pen button (Edit model) opens the Design tab on that model, the eye hides it, and the trash button (Delete model) deletes the whole model and every part it makes - it asks first and names them, and Undo brings them back. To remove only one body, delete it in the Design tab. The row's right-click menu has Edit model, Rename model..., Delete model, Rename (this row's own name) and Hide. Selecting the row shows the model in the Properties card: its body count, Edit, Rename and Delete buttons, and its Position and Rotation.",
       },
       {
         kind: 'paragraph',
-        text: 'At the top of the Model tab\'s left panel, double-click the model\'s name to rename it, use the arrow to switch to another model, and press + for a new model.',
+        text: "At the top of the Design tab's left panel, double-click the model's name to rename it, use the arrow to switch to another model, and press + for a new model.",
       },
       { kind: 'image', slot: 'tree-mirror' },
     ],
@@ -30,8 +30,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'tree-mirror',
         file: 'tree-mirror.webp',
-        alt: 'The Geometry list in Setup with two bodies from the Model tab, each marked MODEL',
-        captureNotes: 'Setup tab, top of the left panel: the Geometry section with two rows made in the Model tab, each marked MODEL, with their Edit model, hide and Delete model buttons.',
+        alt: "The Geometry list in Setup with two bodies from the Design tab, each marked MODEL",
+        captureNotes: "Setup tab, top of the left panel: the Geometry section with two rows made in the Design tab, each marked MODEL, with their Edit model, hide and Delete model buttons.",
         status: 'done',
       },
     ],
@@ -44,7 +44,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'model-workspace-tour',
     title: 'The Model workspace',
     category: 'modeling',
-    summary: 'The Model tab builds and edits solid parts: feature tree, bodies, parameters and inspect tools on the left, the 3D view in the middle, and the modeling tools on the right.',
+    summary: "The Design tab builds and edits solid parts: feature tree, bodies, parameters and inspect tools on the left, the 3D view in the middle, and the modeling tools on the right.",
     sections: [
       {
         kind: 'paragraph',
@@ -64,6 +64,11 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'paragraph',
         text: 'The Construct group makes reference geometry for sketches and features: Offset plane, Midplane and At angle make planes from a plane or flat face; Plane through makes one through three points or two edges, and Tangent plane touches a cylinder where you click; Axis runs through a cylinder or hole, along an edge or through two points; Point marks a vertex, a circle\'s centre, or where an edge meets a plane. Each gets its own row in the tree and follows the model when it changes. "Sketching on a plane or face" has the details of each.',
       },
+      { kind: 'heading', text: 'Body copies', anchor: 'body-copies' },
+      {
+        kind: 'paragraph',
+        text: 'Body copies (in the Create group) makes independent bodies in a straight row from one source body. In its card, choose the Source body, then the Direction (such as +X), the Spacing between copies and the Quantity, which counts the source, so the least is 2. Copies that overlap stay separate bodies; nothing is joined. Under Copies, untick a copy to leave its place in the row empty.',
+      },
       { kind: 'heading', text: 'What the tree shows', anchor: 'tree-rows' },
       {
         kind: 'paragraph',
@@ -82,13 +87,25 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         text: 'When a tool waits for a click in the view, a bar at the bottom of the view says what to click and has a Cancel button. The other tools grey out until you finish or cancel.',
       },
       { kind: 'image', slot: 'workspace-overview' },
+      {
+        kind: 'paragraph',
+        text: 'The Pick hidden edges button on the view controls is off at first. Turn it on and the pointer lights an edge that a face hides, and a click selects it.',
+      },
+      { kind: 'image', slot: 'pick-hidden-edges' },
     ],
     images: [
       {
         slot: 'workspace-overview',
         file: 'workspace-overview.webp',
-        alt: 'The Model tab with the lobed knob example: the tree with its Form row and standard features, the 3D view with the view cube, and the right tool rail',
-        captureNotes: 'Full Model tab with the lobed knob example opened from Help (Open this example): the left panel (model name, Model tree with Lobed knob, Shaft profile, Shaft, Bore, Rim fillet; Bodies, Parameters, Inspect), the 3D view with the view cube bottom-left, and the right rail with its Sketch, Create, Construct, Modify and Document groups. node src/tests/evidence/WO-2252/pictures.mjs',
+        alt: "The Design tab with the lobed knob example: the tree with its Form row and standard features, the 3D view with the view cube, and the right tool rail",
+        captureNotes: "Full Design tab with the lobed knob example opened from Help (Open this example): the left panel (model name, Model tree with Lobed knob, Shaft profile, Shaft, Bore, Rim fillet; Bodies, Parameters, Inspect), the 3D view with the view cube bottom-left, and the right rail with its Sketch, Create, Construct, Modify and Document groups. node src/tests/evidence/WO-2252/pictures.mjs",
+        status: 'done',
+      },
+      {
+        slot: 'pick-hidden-edges',
+        file: 'pick-hidden-edges.webp',
+        alt: 'The Design view with Pick hidden edges on: the pointer lights an edge the top face hides',
+        captureNotes: 'Design, a block with Pick hidden edges on and the pointer over a hidden edge.',
         status: 'done',
       },
     ],
@@ -150,8 +167,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'plane-glyphs',
         file: 'plane-glyphs.webp',
-        alt: 'The Model tab right after New sketch: the planes in the view and the pick bar at the bottom',
-        captureNotes: 'Model tab right after clicking New sketch, with one body, the view orbited to the back-right and zoomed out so the XY, XZ and YZ planes and their labels all show; the bottom pick bar reads "Click a base plane, visible construction plane, or flat face to start the sketch".',
+        alt: "The Design tab right after New sketch: the planes in the view and the pick bar at the bottom",
+        captureNotes: "Design tab right after clicking New sketch, with one body, the view orbited to the back-right and zoomed out so the XY, XZ and YZ planes and their labels all show; the bottom pick bar reads \"Click a base plane, visible construction plane, or flat face to start the sketch\".",
         status: 'done',
       },
     ],
@@ -190,7 +207,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         slot: 'extrude-dialog',
         file: 'extrude-dialog.webp',
         alt: 'The Extrude panel with a sketch picked from the tree and its preview in the view',
-        captureNotes: 'Extrude panel open beside the view with a sketch picked from the design tree ("from the design tree - whole sketch"), End, Direction, Distance, fx and Result visible, "Live preview ready", and the previewed body in the view.',
+        captureNotes: "Extrude panel open beside the view with a sketch picked from the Browser (\"from the Browser - whole sketch\"), End, Direction, Distance, fx and Result visible, \"Live preview ready\", and the previewed body in the view.",
         status: 'done',
       },
     ],
@@ -207,7 +224,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     sections: [
       {
         kind: 'paragraph',
-        text: 'Revolve spins one closed sketch profile around an axis: World Z (through origin) by default, or any axis made with Construct > Axis, chosen in the panel\'s Axis list. Pick the profile the same way as Extrude, then set the Angle from 1 to 360 deg. The Angle has an fx field for a driving expression too. A revolve about an axis follows the axis when the model changes.',
+        text: 'Revolve spins one closed sketch profile around an axis: World Z (through origin) by default, or any axis made with Construct > Axis, chosen in the panel\'s Axis list. The profile may touch the axis, so a half-disc about its straight side makes a sphere or dome and a rectangle with one side on the axis makes a solid cylinder. Pick the profile the same way as Extrude, then set the Angle from 1 to 360 deg. The Angle has an fx field for a driving expression too. A revolve about an axis follows the axis when the model changes.',
       },
       {
         kind: 'paragraph',
@@ -222,6 +239,20 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         text: 'The panel stays open while you pick in the view, so your typed values stay in sight; its Cancel button reads Stop picking until you finish.',
       },
       { kind: 'image', slot: 'three-results' },
+      {
+        kind: 'paragraph',
+        text: 'Loft starts with no sections. Add each section yourself - for example by picking sketches - before Finish; two unrelated sketches are no longer joined into a broken step on their own.',
+      },
+      { kind: 'image', slot: 'loft-empty' },
+      {
+        kind: 'paragraph',
+        text: 'Sweep also starts with no profile: Finish stays off until you pick one.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Loft, Sweep and Boolean show a live preview while their dialog is open: a ghost of the result appears in the view before you press Apply, and it is built from the same settings Apply would use. If the preview cannot be built, the card says why (for example "Preview refused: the profile is unavailable") and Apply is unaffected.',
+      },
+      { kind: 'image', slot: 'loft-preview' },
     ],
     images: [
       {
@@ -230,6 +261,20 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         alt: 'Three bodies made with revolve, sweep, and loft side by side',
         captureNotes: '3-up viewport shot: a revolved profile, a swept profile along an axis, and a loft between two different sketch sections, each labeled.',
         status: 'needed',
+      },
+      {
+        slot: 'loft-empty',
+        file: 'loft-empty.webp',
+        alt: 'The Loft card just opened with no sections',
+        captureNotes: 'Design, Loft card with an empty section list.',
+        status: 'done',
+      },
+      {
+        slot: 'loft-preview',
+        file: 'loft-preview.webp',
+        alt: 'The Loft card with two sections picked and the lofted solid already drawn in the viewport before Finish',
+        captureNotes: 'Design, Loft card with two sketches picked, live preview showing.',
+        status: 'done',
       },
     ],
     keywords: 'revolve sweep loft spin axis angle path length frenet fixed orientation sections spacing ruled blend two sketches stop picking axis datum',
@@ -259,7 +304,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'On an imported STEP part, turn on Fillet and click a fillet that is already on the part: the bar opens with its current radius. Type the new radius and Apply - the recognized fillet or its tangent chain changes. On an STL opened in the Model tab, Fillet changes the radius of a rounded edge the same way, and Chamfer puts a chamfer on the sharp edges you click.',
+        text: "On an imported STEP part, turn on Fillet and click a fillet that is already on the part: the bar opens with its current radius. Type the new radius and Apply - the recognized fillet or its tangent chain changes. On an STL opened in the Design tab, Fillet changes the radius of a rounded edge the same way, and Chamfer puts a chamfer on the sharp edges you click.",
       },
       { kind: 'image', slot: 'fillet-preview' },
       {
@@ -269,6 +314,10 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'paragraph',
         text: 'Chamfer picks real sharp edges. The seam used to draw a cylinder is not a sharp edge and is not offered for Chamfer.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'A variable fillet on several close edges keeps the Start and End radius you asked for along what is left of an edge that a neighbouring round has trimmed. If an edge is trimmed at both ends, it is refused in plain words.',
       },
     ],
     images: [
@@ -494,7 +543,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'tip',
-        text: 'Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes in the Model tab - the Undo and Redo buttons in the Document group do the same.',
+        text: "Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes in the Design tab - the Undo and Redo buttons in the Document group do the same.",
       },
       { kind: 'image', slot: 'tree-badges' },
     ],
@@ -565,13 +614,50 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         text: 'Section cuts the view with a plane: tick Section, choose X, Y or Z, and move the slider to move the cut. Flip shows the other side, "Drag plane" lets you drag the cut in the view, and Clear resets it.',
       },
       { kind: 'image', slot: 'appearance-panel' },
+      { kind: 'heading', text: 'Rendered finishes', anchor: 'rendered-finishes' },
+      {
+        kind: 'paragraph',
+        text: 'In the Rendered view, a part can have a Material and a Finish (both belong to the part, not to one body). Material is a grouped menu of 29 materials under Metals, Plastics, Wood and sheet, Composites and Foam (for example Aluminum 7075, Acrylic, Baltic birch plywood, Red oak, G10 / FR4, Carbon fiber sheet and Tooling foam); the same list is used by the document default material and by the Mass body material in Inspect. Default (shown with the document\'s default material) follows the document. Besides the metal finishes, three look like other materials: Wood grain, Carbon weave and Molded gloss. Wood grain adds a Grain choice - Auto (longest side), Along X, Along Y or Along Z - so the grain runs the way the board would. Finish only changes how the body is drawn; it never changes the part, the stock or a toolpath.',
+      },
+      { kind: 'image', slot: 'wood-grain' },
+      { kind: 'image', slot: 'carbon-weave' },
+      { kind: 'image', slot: 'carbon-molded' },
+      { kind: 'image', slot: 'material-menu' },
     ],
     images: [
       {
         slot: 'appearance-panel',
         file: 'appearance-panel.webp',
-        alt: 'The Model tab with Appearance on in Face mode and one face of the block coloured orange',
-        captureNotes: 'Full Model tab with Bodies and Parameters folded: Appearance on in the Inspect section (Face mode, the orange swatch and Clear for the picked face) and the coloured top face of the block in the view.',
+        alt: "The Design tab with Appearance on in Face mode and one face of the block coloured orange",
+        captureNotes: "Full Design tab with Bodies and Parameters folded: Appearance on in the Inspect section (Face mode, the orange swatch and Clear for the picked face) and the coloured top face of the block in the view.",
+        status: 'done',
+      },
+      {
+        slot: 'wood-grain',
+        file: 'wood-grain.webp',
+        alt: 'The Appearance card with Finish set to Wood grain and its Grain choice, the part drawn with grain in the Rendered view',
+        captureNotes: 'Design, Rendered view, part with Wood grain.',
+        status: 'done',
+      },
+      {
+        slot: 'carbon-weave',
+        file: 'carbon-weave.webp',
+        alt: 'A part with the Carbon weave finish in the Rendered view',
+        captureNotes: 'Design, Rendered view, Carbon weave.',
+        status: 'done',
+      },
+      {
+        slot: 'carbon-molded',
+        file: 'carbon-molded.webp',
+        alt: 'A part with the Molded gloss finish in the Rendered view',
+        captureNotes: 'Design, Rendered view, Molded gloss.',
+        status: 'done',
+      },
+      {
+        slot: 'material-menu',
+        file: 'material-menu.webp',
+        alt: 'The grouped Material menu open in the Appearance card: Metals, Plastics, Wood and sheet, Composites and Foam',
+        captureNotes: 'Design, Rendered view, Appearance card, Material menu opened by a click.',
         status: 'done',
       },
     ],
@@ -596,7 +682,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'Numbers come from the exact part where possible; a number worked out from the displayed mesh is marked (approx). Below the section tools, choose a body in Mass body and a material (Aluminum 6061, Steel 1018 (mild), Stainless Steel 304, Brass (C360), Copper (C110), Titanium (Grade 5), ABS, PLA, Nylon (PA6), or Custom... with your own density in g/cm^3) to read its Mass in grams, Volume in mm^3, and centre of mass (CoM).',
+        text: 'Numbers come from the exact part where possible; a number worked out from the displayed mesh is marked (approx). Below the section tools, choose a body in Mass body and a material from the grouped material menu (the same 29 materials as the Appearance Material list, for example Aluminum 6061, Steel 1018 (mild), Brass (C360), Acrylic or Red oak) to read its Mass in grams, Volume in mm^3, and centre of mass (CoM).',
       },
       { kind: 'image', slot: 'measure-readout' },
     ],
@@ -652,7 +738,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'model-imported-parts',
     title: 'Editing imported STEP and STL parts',
     category: 'modeling',
-    summary: 'An imported STEP or STL part opens in the Model tab as a body you can edit directly - push faces, change fillets and holes, remove features, add holes and chamfers - without redrawing it.',
+    summary: "An imported STEP or STL part opens in the Design tab as a body you can edit directly - push faces, change fillets and holes, remove features, add holes and chamfers - without redrawing it.",
     sections: [
       {
         kind: 'paragraph',
@@ -660,7 +746,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'A STEP part gets here two ways: Import in the Document group brings a STEP file into the model as a body named after the file, or the pen button (Edit as model) on an imported STEP row in Setup opens it in the Model tab. It is then a body like any other: Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole (diameter or depth) and Defeature all work on it, and Fillet also changes the radius of a fillet already on the part.',
+        text: "A STEP part gets here two ways: Import in the Document group brings a STEP file into the model as a body named after the file, or the pen button (Edit as model) on an imported STEP row in Setup opens it in the Design tab. It is then a body like any other: Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole (diameter or depth) and Defeature all work on it, and Fillet also changes the radius of a fillet already on the part.",
       },
       {
         kind: 'paragraph',
@@ -704,11 +790,11 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'model-placement',
     title: 'Moving modeled bodies',
     category: 'modeling',
-    summary: 'A model is placed in Setup with the Position and Rotation fields in the Properties panel - or the move gizmo in the view - and stock and operations follow the moment it moves.',
+    summary: "A model is placed in Setup with the Position and Rotation fields in the Properties card - or the move gizmo in the view - and stock and operations follow the moment it moves.",
     sections: [
       {
         kind: 'paragraph',
-        text: 'Select a MODEL row in Setup\'s Geometry list and the Properties panel shows the model with a Position (mm) group (X, Y, Z) and a Rotation (deg) group. Typing here and dragging the move gizmo in the view are the same edit, and every body of the same model moves together. One finished move is one undo step.',
+        text: "Select a MODEL row in Setup's Geometry list and the Properties card shows the model with a Position (mm) group (X, Y, Z) and a Rotation (deg) group. Typing here and dragging the move gizmo in the view are the same edit, and every body of the same model moves together. One finished move is one undo step.",
       },
       {
         kind: 'paragraph',
@@ -720,8 +806,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'placement-fields',
         file: 'placement-fields.webp',
-        alt: 'Setup with a MODEL row selected: the Properties panel shows Position and Rotation, and the move gizmo sits on the body',
-        captureNotes: 'Full Setup tab with a MODEL row selected: Properties panel with the model (Bodies, Edit, Rename, Delete), Position (mm) X/Y/Z and Rotation (deg), and the bodies with the move gizmo and the auto stock box in the view.',
+        alt: "Setup with a MODEL row selected: the Properties card shows Position and Rotation, and the move gizmo sits on the body",
+        captureNotes: "Full Setup tab with a MODEL row selected: Properties card with the model (Bodies, Edit, Rename, Delete), Position (mm) X/Y/Z and Rotation (deg), and the bodies with the move gizmo and the auto stock box in the view.",
         status: 'done',
       },
     ],
@@ -734,15 +820,15 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'model-relief',
     title: 'Relief (a picture raised or cut into a face)',
     category: 'modeling',
-    summary: 'Relief turns a picture into heights on a flat face of the part - Raise, Emboss or Engrave - with a live 3D preview and a height map, and Apply makes it one row in the design tree.',
+    summary: "Relief turns a picture into heights on a flat face of the part - Raise, Emboss or Engrave - with a live 3D preview and a height map, and Apply makes it one row in the Browser.",
     sections: [
       {
         kind: 'steps',
         steps: [
-          'In the Model tab, click Relief in the Create group of the rail (it needs a body). The rail shows the Relief tools and the Relief palette docks beside it.',
+          "In the Design tab, click Relief in the Create group of the rail (it needs a body). The rail shows the Relief tools and the Relief palette docks beside it.",
           'Click a flat face on the part to lay the picture on (a face you selected before clicking Relief is used straight away).',
           'Open image: a PNG or JPG, 8- or 16-bit. Light is high. Auto adjusts the picture and fits it inside the face, centred, and the part shows the relief live.',
-          'Set the Depth and pick Raise, Emboss or Engrave, then Apply Relief. The relief is one row in the design tree; Edit on it reopens the palette with the picture and every value.',
+          "Set the Depth and pick Raise, Emboss or Engrave, then Finish Relief. The relief is one row in the Browser; Edit on it reopens the palette with the picture and every value.",
         ],
       },
       {
@@ -778,5 +864,91 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     contextKeys: ['interaction:relief', 'workspace:part'],
     relatedTopicIds: ['model-workspace-tour', 'feature-tree-history'],
     sinceVersion: '0.35.0',
+  },
+  {
+    id: 'technical-drawings',
+    title: 'Technical drawings',
+    category: 'modeling',
+    summary: 'A drawing sheet shows a body in front, top, right and iso views, with dimensions, hole callouts, balloons and detail views that follow the part, and exports to PDF or DXF.',
+    sections: [
+      {
+        kind: 'steps',
+        steps: [
+          'In the Design tab, select a body, then in the Drawings section press Create drawing. LienCAM makes a Letter sheet with the front, top, right and iso views of that body (third-angle projection). Open a drawing from the same section to edit it; Delete removes the drawing, never the part.',
+          'In the sheet editor, choose the Sheet size (Letter or A4). The views are drawn from a fine mesh of the part, so curved edges are close but approximate. The status line says whether the views are up to date with the part.',
+          'Pick a Drawing tool: Linear (distance between two parallel flat faces), Angle (between two flat faces), Radius or Diameter (a hole or round face), Hole callout, Detail view or Balloon. Pick the faces in the same view; a side seen as a line works best.',
+          'Fill in the Title block (title, part number, revision, drawn by, shop name). Title and dates follow the part and the drawing; type text to replace one and clear it to follow again.',
+          'Press Export PDF to save the sheet at its real paper size, or Export DXF to save every line, dimension and note as drawing geometry. Export DXF + logo also saves the logo images; keep them in the folder named next to the DXF.',
+        ],
+      },
+      { kind: 'heading', text: 'Dimensions follow the part', anchor: 'drawing-dimensions' },
+      {
+        kind: 'paragraph',
+        text: 'A dimension remembers the faces it measured. After you edit the part it updates to the new size. If a face is gone, split, no longer parallel or no longer round, the dimension keeps its last value and says why in the Drawing details panel (up to date, updating, face gone, changed, needs a pick, cannot measure). Pick a new face for that end to link it again; Accept saves it, Cancel keeps everything as it was. Each dimension can carry a Tolerance (None, General from the table, Plus / minus, Limits or Reference) and its own number of Decimals.',
+      },
+      { kind: 'heading', text: 'Hole callouts', anchor: 'hole-callouts' },
+      {
+        kind: 'paragraph',
+        text: 'Choose Hole callout and pick a hole wall in a view. The callout text is written from the model\'s Hole feature: the size, THRU or the depth, a counterbore or countersink, "4X" for a row of the same holes, and for a tapped hole the thread over its drill (a tapped hole keeps its own thread depth). The callout follows the hole when you edit the model, and reads stale with its last text if the hole is deleted. PDF and DXF carry every callout line.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Detail view magnifies a round area: click the middle, then the edge of the circle, then where it goes. Magnifying changes how big the detail is drawn, never the sizes its dimensions read. Balloon adds numbered balloons; each click adds the next number.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Click a face of the part with the Balloon tool, such as a hole wall or a flat face, and the balloon attaches to that face: its leader follows the face when you edit the model. If the face is deleted, the balloon shows an orange ring and an exclamation mark (hover it to read why), stays where it was, and the PDF and DXF print the same state word a dimension does. A click anywhere else, off the part, makes a balloon fixed to the sheet, as before.',
+      },
+      {
+        kind: 'tip',
+        text: 'General tolerances: only dimensions set to General use the table, and they keep the value they took until you choose to update them.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'After a hole has a callout, a second click on that hole in a view selects its callout instead of adding another one.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Under Sheet, the Scale box sets the drawing scale. Leave it empty for Auto, the largest standard scale that fits, shown for example as Auto (1:5). Type a ratio such as 1:3, 2:1, 1:2.5, 1/3 or 0.5 and all four standard views and the title block SCALE use it. Detail views keep their magnification relative to it and stay where you placed them. The scale is kept when you change between Letter and A4, and it is saved with the drawing. If a view will not fit its quarter of the sheet, an amber sign next to Scale says so on hover.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'New dimension labels and hole callouts are placed clear of each other and of the view name. The exported PDF leaves out the EXPORT NOTES block unless something on the sheet needs your attention.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Small holes are easier to click in a view, and a body\'s name in the Bodies list and in the drawing title follows the body\'s newest feature.',
+      },
+      { kind: 'image', slot: 'drawing-scale' },
+      { kind: 'image', slot: 'drawing-callouts' },
+      { kind: 'image', slot: 'balloon-stale' },
+    ],
+    images: [
+      {
+        slot: 'balloon-stale',
+        file: 'balloon-stale.webp',
+        alt: 'A drawing sheet whose balloon, attached to a hole, shows an orange exclamation mark after the hole was deleted',
+        captureNotes: 'Design, Drawing mode, a Balloon attached to a hole and the hole then deleted (real app capture, 1680x979).',
+        status: 'done',
+      },
+      {
+        slot: 'drawing-scale',
+        file: 'drawing-scale.webp',
+        alt: 'The drawing sheet with 1:3 typed in the Scale box under Sheet; the views and title block use it',
+        captureNotes: 'Design, Drawing mode, Scale box with 1:3 typed.',
+        status: 'done',
+      },
+      {
+        slot: 'drawing-callouts',
+        file: 'drawing-callouts.webp',
+        alt: 'A drawing sheet of a plate with hole callouts written from the model (a tapped hole, a row of four through holes and a counterbore), views and title block',
+        captureNotes: 'Design, Drawing mode, hole callouts placed on a plate (real app capture of current main, 1680x979).',
+        status: 'done',
+      },
+    ],
+    keywords: 'drawing drawings sheet technical print views front top right iso third angle projection dimension linear angle radius diameter hole callout thread balloon detail view title block tolerance general export pdf dxf letter a4 relink stale',
+    contextKeys: ['workspace:part'],
+    relatedTopicIds: ['model-workspace-tour', 'measure-mass', 'shell-draft-hole'],
+    sinceVersion: '0.38.0',
   },
 ])

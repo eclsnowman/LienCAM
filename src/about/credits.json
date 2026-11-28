@@ -45,6 +45,7 @@
       "thanks": "Decades of open solid-modelling work made a real CAD kernel possible in a browser - thank you to Open Cascade and every OCCT contributor.",
       "category": "geometry",
       "files": [
+        "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history-linear.tgz",
         "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history-stack.tgz",
         "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history.tgz",
         "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges.tgz",
@@ -58,12 +59,13 @@
       "link": "https://github.com/andymai/occt-wasm",
       "license": "MIT OR Apache-2.0",
       "copyright": "Copyright (c) Andy Mai and occt-wasm contributors",
-      "ships": "Vendored, locally patched WebAssembly package (vendor/occt-wasm/; the iges-history-stack build is the one installed, the three earlier builds stay in the source tree), loaded by the geometry worker",
+      "ships": "Vendored, locally patched WebAssembly package (vendor/occt-wasm/; the iges-history-linear build is the one installed, the four earlier builds stay in the source tree), loaded by the geometry worker",
       "role": "The WebAssembly build and bindings of OCCT we patch and ship",
       "thanks": "Thank you for a clean, reproducible OCCT-to-WASM build we could extend instead of starting from scratch.",
       "category": "geometry",
       "packages": ["occt-wasm"],
       "files": [
+        "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history-linear.tgz",
         "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history-stack.tgz",
         "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges-history.tgz",
         "vendor/occt-wasm/occt-wasm-3.6.1-geo9-iges.tgz",
@@ -101,7 +103,7 @@
       "link": "https://emscripten.org",
       "license": "MIT OR NCSA",
       "copyright": "Copyright (c) 2010-2014 Emscripten authors (see the AUTHORS file upstream)",
-      "ships": "Its JavaScript runtime support code is compiled into every WebAssembly module we ship (OCCT builds, PlaneGCS, Clipper2, Manifold, OpenCAMLib, ONNX Runtime)",
+      "ships": "Its JavaScript runtime support code is compiled into every WebAssembly module we ship (OCCT builds, PlaneGCS, Clipper2, Manifold, OpenCAMLib)",
       "role": "The compiler that turned C++ kernels into WebAssembly a browser can run",
       "thanks": "Without Emscripten none of these C++ kernels would run in a browser - thank you.",
       "category": "geometry"
@@ -172,7 +174,7 @@
       "link": "https://github.com/FreeCAD/FreeCAD/tree/main/src/Mod/CAM",
       "license": "LGPL-2.1-or-later",
       "copyright": "Copyright (c) 2018 Kresimir Tusek",
-      "ships": "Ported to TypeScript in src/lib/cam/adaptiveClearing2d/engine/ (each file keeps its SPDX header and copyright)",
+      "ships": "TypeScript port in src/lib/cam/adaptiveClearing2d/engine/ and src/kernel/linking/adaptive/; per-file SPDX and upstream notices, one replaceable ES module",
       "role": "The adaptive-clearing engine (constant-engagement roughing), also used by face, 3D roughing and nesting",
       "thanks": "Kresimir Tusek's adaptive clearing is the strategy our users will lean on most - thank you for publishing it openly.",
       "category": "cam",
@@ -184,11 +186,12 @@
       "link": "https://github.com/aewallin/opencamlib",
       "license": "LGPL-2.1-or-later",
       "copyright": "Copyright (c) 2010-2023 Anders Wallin and OpenCAMLib contributors",
-      "ships": "npm dependency (@opencamlib/opencamlib), unmodified, bundled into the 3D CAM worker",
+      "ships": "Vendored npm package (vendor/opencamlib/) whose WebAssembly build we rebuilt from upstream source with a published speed-only patch (patches/opencamlib-2023.01.11-waterline-perf.patch), bundled into the 3D CAM worker",
       "role": "Waterline 3D finishing; its drop-cutter method also guided our own 3D kernel",
       "thanks": "OpenCAMLib taught a generation of open-source CAM how 3D toolpaths work - thank you.",
       "category": "cam",
-      "packages": ["@opencamlib/opencamlib"]
+      "packages": ["@opencamlib/opencamlib"],
+      "files": ["vendor/opencamlib/opencamlib-2023.1.11-liencam.3.tgz"]
     },
     {
       "id": "purecutcnc",
@@ -201,6 +204,66 @@
       "thanks": "A generous, well-documented open project we learned a great deal from - thank you, Frank.",
       "category": "cam",
       "sourceMarkers": ["PureCutCNC"]
+    },
+    {
+      "id": "solidcraft-stl-export",
+      "name": "SolidCraft - multi-body STL export",
+      "link": "https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514",
+      "license": "MIT OR Apache-2.0",
+      "ships": "Adapted source in src/components/model3d/modelStlExport.ts; upstream pin and changes are recorded in its header",
+      "role": "Compose visible model bodies into one STL, rebasing triangle indices",
+      "thanks": "Thank you to the SolidCraft contributors for sharing the multi-body STL export approach.",
+      "category": "geometry",
+      "files": ["src/components/model3d/modelStlExport.ts"],
+      "sourceMarkers": ["v0.23.0 #4773"]
+    },
+    {
+      "id": "solidcraft-check-parameters",
+      "name": "SolidCraft - parameter trial and restore",
+      "link": "https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514/crates/mcp/src/tools.rs",
+      "license": "MIT OR Apache-2.0",
+      "ships": "Adapted method in src/lib/agent/model/checkParameters.ts; upstream pin and changes are recorded in its header",
+      "role": "Checkpoint, apply trial parameter values, measure the model, and restore it",
+      "thanks": "Thank you to the SolidCraft contributors for publishing the parameter trial and restore method.",
+      "category": "geometry",
+      "files": ["src/lib/agent/model/checkParameters.ts"],
+      "sourceMarkers": ["`check_parameters`"]
+    },
+    {
+      "id": "solidcraft-closest-command",
+      "name": "SolidCraft - command recovery hints",
+      "link": "https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514/crates/mcp/src/tools.rs",
+      "license": "MIT OR Apache-2.0",
+      "ships": "Adapted method in src/lib/agent/model/closestCommand.ts; upstream pin and changes are recorded in its header",
+      "role": "Suggest the closest registered model command for an unknown command identifier",
+      "thanks": "Thank you to the SolidCraft contributors for sharing actionable command error recovery.",
+      "category": "geometry",
+      "files": ["src/lib/agent/model/closestCommand.ts"],
+      "sourceMarkers": ["`command_error`"]
+    },
+    {
+      "id": "solidcraft-edit-expectations",
+      "name": "SolidCraft - measured edit expectations",
+      "link": "https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514/crates/mcp/src/tools.rs",
+      "license": "MIT OR Apache-2.0",
+      "ships": "Adapted method in src/lib/agent/model/expect.ts; upstream pin and changes are recorded in its header",
+      "role": "Measure volume, body count and bounding box after an edit against caller expectations",
+      "thanks": "Thank you to the SolidCraft contributors for making measured edit expectations an open reference.",
+      "category": "geometry",
+      "files": ["src/lib/agent/model/expect.ts"],
+      "sourceMarkers": ["the idea of an `expect"]
+    },
+    {
+      "id": "solidcraft-stand-up",
+      "name": "SolidCraft - imported part orientation",
+      "link": "https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514",
+      "license": "MIT OR Apache-2.0",
+      "ships": "Adapted method in src/lib/import/standUpOffer.ts; upstream pin and changes are recorded in its header",
+      "role": "Read exporter orientation and compare downward flat area to offer an upright orientation",
+      "thanks": "Thank you to the SolidCraft contributors for publishing exporter orientation and upright-part methods.",
+      "category": "geometry",
+      "files": ["src/lib/import/standUpOffer.ts"],
+      "sourceMarkers": ["v0.21.0 #5655"]
     },
     {
       "id": "svgnest",
@@ -221,11 +284,11 @@
       "link": "https://github.com/mapbox/delaunator",
       "license": "ISC",
       "copyright": "Copyright (c) 2026, Mapbox",
-      "ships": "Vendored source, src/lib/cam/vcarve2d/vendor/delaunator.js (version 5.1.0)",
+      "ships": "Vendored source, src/kernel/medial/vendor/delaunator.js (version 5.1.0)",
       "role": "Delaunay triangulation under the V-carve medial axis",
       "thanks": "Fast, tiny and correct - thank you.",
       "category": "cam",
-      "files": ["src/lib/cam/vcarve2d/vendor/delaunator.js"]
+      "files": ["src/kernel/medial/vendor/delaunator.js"]
     },
     {
       "id": "robust-predicates",
@@ -233,11 +296,11 @@
       "link": "https://github.com/mourner/robust-predicates",
       "license": "Unlicense",
       "copyright": "Released into the public domain",
-      "ships": "Vendored source, inside src/lib/cam/vcarve2d/vendor/delaunator.js (version 3.0.2)",
+      "ships": "Vendored source, inside src/kernel/medial/vendor/delaunator.js (version 3.0.2)",
       "role": "Exact orientation tests inside Delaunator",
       "thanks": "Thank you, and thank you to Jonathan Shewchuk for the original robust predicates.",
       "category": "cam",
-      "files": ["src/lib/cam/vcarve2d/vendor/delaunator.js"]
+      "files": ["src/kernel/medial/vendor/delaunator.js"]
     },
     {
       "id": "threejs",
@@ -277,6 +340,37 @@
       "category": "platform",
       "packages": ["three-mesh-bvh"],
       "licenseTexts": [{ "title": "three-mesh-bvh - MIT License", "from": "node_modules/three-mesh-bvh/LICENSE" }]
+    },
+    {
+      "id": "three-gpu-pathtracer",
+      "name": "three-gpu-pathtracer (Garrett Johnson)",
+      "link": "https://github.com/gkjohnson/three-gpu-pathtracer",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2021 Garrett Johnson",
+      "ships": "npm dependency, loaded on demand when the experimental traced viewport stage is enabled",
+      "role": "GPU path tracing for the experimental ray-traced viewport stage",
+      "thanks": "Thank you for bringing interactive WebGL path tracing to three.js.",
+      "category": "platform",
+      "packages": ["three-gpu-pathtracer"],
+      "licenseTexts": [{ "title": "three-gpu-pathtracer - MIT License", "from": "node_modules/three-gpu-pathtracer/LICENSE" }]
+    },
+    {
+      "id": "oidn-web",
+      "name": "oidn-web (pissang) and Intel Open Image Denoise weights",
+      "link": "https://github.com/pissang/oidn-web",
+      "license": "MIT; weights Apache-2.0",
+      "copyright": "Copyright (c) 2024 pissang; weights from Intel RenderKit/oidn-weights",
+      "ships": "npm dependency, loaded on demand; weights file public/oidn/rt_hdr_alb_nrm.tza",
+      "role": "Cleans up the noise in the rendered (traced) viewport picture",
+      "thanks": "Thank you for bringing Open Image Denoise to the browser.",
+      "category": "platform",
+      "packages": ["oidn-web"],
+      "files": ["public/oidn/rt_hdr_alb_nrm.tza"],
+      "licenseTexts": [
+        { "title": "oidn-web - MIT License", "from": "node_modules/oidn-web/LICENSE" },
+        { "title": "@petamoriken/float16 (used by oidn-web) - MIT License", "from": "node_modules/@petamoriken/float16/LICENSE" },
+        { "title": "Open Image Denoise weights - Apache License 2.0", "from": "public/oidn/LICENSE-oidn-weights.txt" }
+      ]
     },
     {
       "id": "react",
@@ -347,18 +441,6 @@
       "licenseTexts": [{ "title": "Lucide - ISC License (with the Feather MIT notice)", "from": "node_modules/lucide-react/LICENSE" }]
     },
     {
-      "id": "onnxruntime-web",
-      "name": "ONNX Runtime Web (Microsoft)",
-      "link": "https://github.com/microsoft/onnxruntime",
-      "license": "MIT",
-      "copyright": "Copyright (c) Microsoft Corporation",
-      "ships": "npm dependency; its WebAssembly runtime is loaded lazily in the relief-depth worker. It carries Microsoft's own third-party notices, reproduced in THIRD_PARTY_LICENSES.md",
-      "role": "Runs the depth model for picture-to-relief",
-      "thanks": "Thank you for running real models locally, in the browser.",
-      "category": "platform",
-      "packages": ["onnxruntime-web"]
-    },
-    {
       "id": "i18next",
       "name": "i18next and react-i18next",
       "link": "https://www.i18next.com",
@@ -373,17 +455,6 @@
         { "title": "i18next - MIT License", "from": "node_modules/i18next/LICENSE" },
         { "title": "react-i18next - MIT License", "from": "node_modules/react-i18next/LICENSE" }
       ]
-    },
-    {
-      "id": "depth-anything-v2-small",
-      "name": "Depth Anything V2 Small (Yang et al.)",
-      "link": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small",
-      "license": "Apache-2.0",
-      "copyright": "Lihe Yang, Bingyi Kang, Zilong Huang, Zhen Zhao, Xiaogang Xu, Jiashi Feng and Hengshuang Zhao (the Depth Anything V2 authors)",
-      "ships": "Not in the installer or the web build: downloaded at first use from Hugging Face (the onnx-community ONNX export, pinned by commit) and cached on the user's computer",
-      "role": "Estimates depth from a photo for Relief",
-      "thanks": "Thank you for releasing a small, capable model under an open licence.",
-      "category": "platform"
     },
     {
       "id": "opentype-js",
@@ -418,6 +489,17 @@
       "ships": "Inside Electron, in the desktop installer only; its full notices are LICENSES.chromium.html beside the program",
       "role": "The browser engine inside the desktop app",
       "thanks": "Thank you to the Chromium authors and to every project whose notice fills LICENSES.chromium.html.",
+      "category": "platform"
+    },
+    {
+      "id": "dotnet",
+      "name": ".NET runtime and System.IO.Ports",
+      "link": "https://github.com/dotnet/runtime",
+      "license": "MIT",
+      "copyright": "Copyright (c) .NET Foundation and Contributors",
+      "ships": "Inside the self-contained machine bridge in the macOS and Linux desktop packages (pendant/uccnc-bridge/native/); the web build does not contain it",
+      "role": "The runtime the machine bridge program runs on",
+      "thanks": "Thank you to the .NET team for a runtime we can ship inside a small bridge program on every system.",
       "category": "platform"
     },
     {
@@ -569,7 +651,7 @@
       "link": "https://cncdrive.com",
       "license": "LicenseRef-proprietary",
       "copyright": "Copyright (c) CNCdrive Kft.",
-      "ships": "Not shipped; the bridge is built on the user's own PC against the UCCNC install they already have",
+      "ships": "Not shipped: no CNCdrive file (UC100.dll, FTD2XX.dll, UCCNC) is in any LienCAM package; LienCAM's own bridge talks to the user's UCCNC install or, on macOS and Linux, to the board",
       "role": "The controller family LienCAM was first built and tested on; LienCAM drives it through its published API",
       "thanks": "Thank you for an open, documented API that let us drive real hardware.",
       "category": "machine"
@@ -639,6 +721,22 @@
       "role": "Help writing, reviewing and testing the code",
       "thanks": "Thank you to the AI coding assistants that helped write, review and test LienCAM.",
       "category": "tools"
+    },
+    {
+      "id": "poly-haven",
+      "name": "Poly Haven environment maps",
+      "link": "https://polyhaven.com",
+      "license": "CC0-1.0",
+      "ships": "Four downsampled HDRIs in src/lib/viewport/lighting/hdri/; source URLs and mirror in its README.md",
+      "role": "Studio, shop, sunset and outdoor rendered lighting",
+      "thanks": "Thank you to Poly Haven for sharing these environment maps under CC0.",
+      "category": "geometry",
+      "files": [
+        "src/lib/viewport/lighting/hdri/studio.hdr",
+        "src/lib/viewport/lighting/hdri/shop.hdr",
+        "src/lib/viewport/lighting/hdri/sunset.hdr",
+        "src/lib/viewport/lighting/hdri/outdoor.hdr"
+      ]
     }
   ]
 }

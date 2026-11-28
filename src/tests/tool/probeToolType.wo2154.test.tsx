@@ -19,7 +19,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore, persistPartialize, persistMigrate, persistMerge } = await import('../../store')
 const { importFusionTools } = await import('../../lib/fusionImporter')
 const { buildToolProfile, radiusAtZ } = await import('../../lib/tool/toolProfile')
@@ -37,8 +37,8 @@ const saved: { filename: string; data: string }[] = []
 }
 
 function row(label: string): HTMLElement {
-  const match = Array.from(document.querySelectorAll<HTMLElement>('.tool-form-section .mform-row'))
-    .find((candidate) => candidate.querySelector('.mform-label')?.textContent?.trim() === label)
+  const match = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="tl-tool-card"] .kit-proprow'))
+    .find((candidate) => candidate.querySelector('.kit-proprow-label')?.textContent?.trim() === label)
   if (!match) throw new Error(`Missing Tool Library row: ${label}`)
   return match
 }
@@ -69,7 +69,13 @@ function choose(label: string, value: string): void {
 }
 
 function tab(name: string): void {
-  act(() => { fireEvent.click(screen.getByRole('button', { name })) })
+  const id = `tl-section-${name.toLowerCase()}`
+  const section = screen.getByTestId(id)
+  if (section.getAttribute('data-open') === 'false') fireEvent.click(section.querySelector('button')!)
+  if (name === 'Cutter') {
+    const more = screen.getByTestId('tl-section-cutter-more')
+    if (more.getAttribute('data-open') === 'false') fireEvent.click(more.querySelector('button')!)
+  }
 }
 
 function openLibrary(): void {
@@ -78,8 +84,8 @@ function openLibrary(): void {
 }
 
 function selectListed(name: string): void {
-  const item = Array.from(document.querySelectorAll<HTMLElement>('.tool-list-item'))
-    .find((el) => el.querySelector('.tool-list-name')?.textContent === name)
+  const item = Array.from(document.querySelectorAll<HTMLElement>('.tl-row'))
+    .find((el) => el.querySelector('.tl-row-name')?.textContent === name)
   if (!item) throw new Error(`Tool not listed: ${name}`)
   act(() => { fireEvent.click(item) })
 }
@@ -92,18 +98,18 @@ function probes(): Tool[] {
 // probe 2, calibrated in X only.
 function addProbeThroughLibrary(): void {
   openLibrary()
-  act(() => { fireEvent.click(screen.getByRole('button', { name: 'New' })) })
+  act(() => { fireEvent.click(screen.getByTestId('tl-new-tool')) })
   tab('General')
   act(() => { fireEvent.change(input('Name'), { target: { value: 'TP05C probe' } }) })
   choose('Type', 'probe')
   tab('Cutter')
   typeInto('Ball (tip) diameter', '2')
   typeInto('Shank diameter', '6')
-  typeInto('Overall length', '60')
+  typeInto('Overall', '60')
   choose('Probe input', '2')
   choose('Contact', 'normally_closed')
   typeInto('Calibrated radius X', '0.987')
-  act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })) })
+  act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save tool' })) })
 }
 
 beforeEach(() => {
@@ -139,7 +145,7 @@ describe('WO-2154 Probe tool type in the Tool Library', () => {
     expect(probeEffectiveRadius(probe, 'y')).toBe(1)
 
     // The library lists it under its own Probe group.
-    expect(screen.getByTestId('tool-group-probe').textContent).toContain('Probe')
+    expect(screen.getByTestId('tl-group-probe').textContent).toContain('Probe')
   })
 
   it('reloads the saved probe from the persisted library and shows its fields in the editor', () => {
@@ -166,7 +172,7 @@ describe('WO-2154 Probe tool type in the Tool Library', () => {
     expect(select('Contact').value).toBe('normally_closed')
     expect(Number(input('Calibrated radius X').value)).toBe(0.987)
     expect(input('Calibrated radius Y').value).toBe('')
-    expect(input('Calibrated radius Y').placeholder).toBe('ball 1.000')
+    expect(probeEffectiveRadius(probes()[0], 'y')).toBe(1)
   })
 
   it('a probe shows no flute count: no Flutes field in its editor and no "fl" in its list row', () => {
@@ -174,16 +180,17 @@ describe('WO-2154 Probe tool type in the Tool Library', () => {
     selectListed('TP05C probe')
     tab('Cutter')
     expect(() => row('Flutes')).toThrow('Missing Tool Library row: Flutes')
-    const item = Array.from(document.querySelectorAll<HTMLElement>('.tool-list-item'))
-      .find((el) => el.querySelector('.tool-list-name')?.textContent === 'TP05C probe')
-    const meta = item?.querySelector('.tool-list-meta')?.textContent ?? ''
-    expect(meta).toContain('probe')
+    const item = Array.from(document.querySelectorAll<HTMLElement>('.tl-row'))
+      .find((el) => el.querySelector('.tl-row-name')?.textContent === 'TP05C probe')
+    const meta = item?.querySelector('.tl-row-sub')?.textContent ?? ''
+    expect(screen.getByTestId('tl-group-probe').textContent).toContain('Probe')
     expect(meta).not.toMatch(/\dfl\b/)
   })
 
   it('exports the probe and imports the export with every probe field intact', async () => {
     addProbeThroughLibrary()
-    act(() => { fireEvent.click(screen.getByRole('button', { name: 'Export' })) })
+    fireEvent.click(screen.getByRole('button', { name: 'Tool actions' }))
+    fireEvent.click(screen.getByTestId('tl-menu-export-tool'))
     await act(async () => { await Promise.resolve() })
     expect(saved).toHaveLength(1)
     cleanup()
@@ -191,10 +198,10 @@ describe('WO-2154 Probe tool type in the Tool Library', () => {
     act(() => { useCamStore.setState({ toolLibrary: [] }) })
     openLibrary()
     const file = new File([saved[0].data], 'probes.json', { type: 'application/json' })
-    const fileInput = document.querySelector('input[type="file"][accept=".json,.tools"]') as HTMLInputElement
+    const fileInput = screen.getByTestId('tl-import-input') as HTMLInputElement
     Object.defineProperty(fileInput, 'files', { value: [file], configurable: true })
     fireEvent.change(fileInput)
-    await screen.findByTestId('tool-import-feedback', {}, { timeout: 2000 })
+    await screen.findByTestId('tl-feedback', {}, { timeout: 2000 })
 
     expect(probes()).toHaveLength(1)
     const probe = probes()[0]
@@ -207,9 +214,9 @@ describe('WO-2154 Probe tool type in the Tool Library', () => {
     expect(probe.probeEffectiveRadiusY).toBeUndefined()
   })
 
-  it('imports a Fusion-format probe as a Probe, not as an unrecognized cutter', () => {
+  it('imports a probe from a tool-library file as a Probe, not as an unrecognized cutter', () => {
     const { tools, diagnostics } = importFusionTools({
-      data: [{ type: 'probe', description: 'Fusion probe', unit: 'millimeters', geometry: { DC: 2, SFDM: 6, LCF: 20, OAL: 50 } }],
+      data: [{ type: 'probe', description: 'Imported probe', unit: 'millimeters', geometry: { DC: 2, SFDM: 6, LCF: 20, OAL: 50 } }],
     })
     expect(diagnostics).toEqual([])
     expect(tools).toHaveLength(1)

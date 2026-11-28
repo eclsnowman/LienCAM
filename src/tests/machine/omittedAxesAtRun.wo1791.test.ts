@@ -151,7 +151,9 @@ describe('WO-1791 execution-time omitted-axis position', () => {
     setMachineSingleBlock(true)
 
     expect(await executeOperatorCycleStart()).toBe(true)
-    const trace = await runAndTrace(800)
+    // The sample machine's Z rapid is 3000 mm/min (axisLimits.z.maxRapid), so
+    // the 53 mm rise takes about 1.06 s; 800 ms ended it mid-move at Z 69.
+    const trace = await runAndTrace(1500)
     expect(trace.every((point) => Math.abs(point.x - RUN_MACHINE_POSITION.x) < 1e-6)).toBe(true)
     expect(trace.every((point) => Math.abs(point.y - RUN_MACHINE_POSITION.y) < 1e-6)).toBe(true)
     expect(getMachineController().status().machinePos).toMatchObject({ x: 50, y: 70, z: G54_Z53_MACHINE_Z })

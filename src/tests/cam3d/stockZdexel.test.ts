@@ -10,11 +10,15 @@ import {
   DEFAULT_CELL_BUDGET,
   removeSweep,
   engagementAt,
+  maxTraverseIntrusion,
+  plungeUncutFraction,
   sweepProfile,
   profileHeight,
   type Box3,
   type LinearMove,
 } from '../../cam3d/stock';
+import { TraverseTopTiles } from '../../cam3d/stock/traverseTopTiles';
+import { isTraverseClear } from '../../cam3d/stock/traverseClearance';
 import type { CutterSpec } from '../../cam3d/kernel/types';
 
 const BOX: Box3 = { minX: 0, minY: 0, minZ: 0, maxX: 100, maxY: 60, maxZ: 20 };
@@ -171,10 +175,42 @@ describe('removeSweep basics', () => {
     expect(f.top[c]).toBe(0);
   });
 
+  it('uses the bull flat core and torus for stock removal and clearance', () => {
+    const cutter: CutterSpec = { kind: 'bull', diameter: 6, cornerRadius: 1 };
+    const prof = sweepProfile(cutter);
+    // R=3, r_corner=1: core ends at 2; the 3-4-5 triangle gives
+    // h(2.6)=1-0.8=0.2. The outside rim is 1 above the axial tip.
+    const radii = [0, 2, 2.6, 3];
+    const heights = [0, 0, 0.2, 1];
+    for (let k = 0; k < radii.length; k++) {
+      const r = radii[k], height = heights[k];
+      expect(profileHeight(prof.kind, prof.radius, r, cutter.cornerRadius)).toBeCloseTo(height, 12);
+      const f = ZDexelField.fromColumnTops(
+        { originX: r - 0.05, originY: -0.05, nx: 1, ny: 1, cell: 0.1 }, Float32Array.of(5), 0);
+      const move = { x0: 0, y0: 0, z0: 2, x1: 0, y1: 0, z1: 2 };
+      removeSweep(f, move, cutter);
+      expect(f.top[0]).toBeCloseTo(2 + height, 6);
+      expect(maxTraverseIntrusion(f, move, cutter).intrusionMm).toBeCloseTo(0, 6);
+      expect(isTraverseClear(f, move, cutter, 1e-6)).toBe(true);
+      expect(plungeUncutFraction(f, 0, 0, 2, cutter, 1e-6).fraction).toBe(0);
+      expect(isTraverseClear(f, move, cutter, 1e-6, undefined, new TraverseTopTiles(f))).toBe(true);
+      f.top[0] = 5;
+      removeSweep(f, { ...move, y0: -1, y1: 1 }, cutter);
+      expect(f.top[0]).toBeCloseTo(2 + height, 6);
+    }
+    // Along a rising X ramp, the torus minimum is at
+    // s = 5 - 2 - 0.5/sqrt(1.25), giving z = 4.5 - sqrt(1.25).
+    const rampField = ZDexelField.fromColumnTops(
+      { originX: 4.95, originY: -0.05, nx: 1, ny: 1, cell: 0.1 }, Float32Array.of(10), 0);
+    removeSweep(rampField, { x0: 0, y0: 0, z0: 2, x1: 10, y1: 0, z1: 7 }, cutter, 'analytic');
+    expect(rampField.top[0]).toBeCloseTo(4.5 - Math.sqrt(1.25), 6);
+    expect(profileHeight(prof.kind, prof.radius, 3.01, cutter.cornerRadius)).toBe(Infinity);
+  });
+
   it('fails loud on unsupported cutter kinds and bad moves', () => {
     const f = ZDexelField.fromBox(BOX, 0.5);
     expect(() =>
-      removeSweep(f, PASS, { kind: 'bull', diameter: 10, cornerRadius: 2 }),
+      removeSweep(f, PASS, { kind: 'vbit', diameter: 10, angleFromAxisDeg: 30 }),
     ).toThrow(/not supported/);
     expect(() =>
       removeSweep(f, { ...PASS, x1: Number.NaN }, FLAT10),

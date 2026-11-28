@@ -123,7 +123,7 @@ describe('WO-2482 production LinuxCNC post -> Load -> CYCLE START', () => {
     })
     expect(posted.ok).toBe(true)
     const file = posted.combined!
-    if (process.env.WO2482_EVIDENCE) writeFileSync('src/tests/evidence/WO-2482/posted.ngc', file.gcode)
+    if (process.env.WO2482_EVIDENCE) writeFileSync('.test-scratch/src/tests/evidence/WO-2482/posted.ngc', file.gcode)
     expect(file.programContextEnvelope?.included).toBe(true)
     expect(file.gcode.split('\n').some((line) => line.startsWith('; LCX1') && /G2(?!\d)/.test(line))).toBe(true)
     const imported = importProgramContextFromGcode(file.gcode)
@@ -139,7 +139,7 @@ describe('WO-2482 production LinuxCNC post -> Load -> CYCLE START', () => {
     await vi.advanceTimersByTimeAsync(2000)
     act(() => { loadGcodeFile('wo-2482.ngc', file.gcode, imported.context) })
     const readiness = useMachineControl.getState().programReadiness
-    if (process.env.WO2482_EVIDENCE) writeFileSync(`src/tests/evidence/WO-2482/${process.env.WO2482_EVIDENCE}-readiness.json`,
+    if (process.env.WO2482_EVIDENCE) writeFileSync(`.test-scratch/src/tests/evidence/WO-2482/${process.env.WO2482_EVIDENCE}-readiness.json`,
       JSON.stringify({ readiness, job: useMachineControl.getState().job }, null, 2))
     expect(readiness.ready, readiness.reason).toBe(true)
     expect(readiness.reason).toBe('Program checks passed.')

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from analyze import ROOT, run
 
-OUT = ROOT / 'src/tests/evidence/WO-2572'
+OUT = ROOT / '.test-scratch/src/tests/evidence/WO-2572'
 MEDIA = ROOT / 'docs/media/clips-v2'
 
 

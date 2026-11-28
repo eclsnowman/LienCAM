@@ -188,7 +188,8 @@ describe('WO-3032 material lifecycle: rough, finish, rough', () => {
     const truth = ZDexelField.fromBox(box, 0.2, 1_000_000)
     for (const op of [rough, finish]) {
       const cutter = toolToCutterSpec(op.tool) as Parameters<typeof removeSweep>[2]
-      for (const sweep of toolpathMovesToLinearSweeps(op.moves, truth.cell / 4)) removeSweep(truth, sweep, cutter)
+      // Spec L3 (14e5784b78): arcs chorded within 0.0005 mm, as the store replay does.
+      for (const sweep of toolpathMovesToLinearSweeps(op.moves, Math.min(truth.cell / 4, 0.0005))) removeSweep(truth, sweep, cutter)
     }
     expect(bytes(forRough2).equals(Buffer.from(truth.top.buffer))).toBe(true)
     const today = remainingStockBefore(chain.slice(0, 2).map(op => ({ enabled: op.enabled, status: op.status, toolpathMoves: op.moves, tool: op.tool })),

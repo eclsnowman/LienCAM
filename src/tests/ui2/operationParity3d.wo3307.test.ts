@@ -1,3 +1,5 @@
+import { editOperationField } from '../support/newUiOperation'
+import { OperationPropertiesCard } from '../../ui2/operation-card'
 // @vitest-environment jsdom
 //
 // WO-3307 (UI M2 W2-2b): the 3D operation schemas store what today's editors store. For each 3D
@@ -7,9 +9,10 @@
 // operation, applyEdit for an edit.
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ImportedGeometry, Operation, ResolvedHeightSnapshotV1, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { openSection } from '../support/oneOpenSection'
 
 const mem = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -25,7 +28,6 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
 const { useCamStore } = await import('../../store')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
 const smartHeights = await import('../../lib/cam/smartHeights')
@@ -69,14 +71,6 @@ const CARD: Record<Op3d, string> = {
   scallop_3d: 'Scallop Finish (3D)',
   steep_shallow_3d: 'Steep and Shallow (3D)',
   pencil_3d: 'Pencil Cleanup (3D)',
-}
-const BLOCK: Record<Op3d, string> = {
-  parallel_3d: 'props-parallel3d-edit',
-  waterline_3d: 'props-waterline3d-edit',
-  adaptive_3d: 'props-adaptive3d-edit',
-  scallop_3d: 'props-scallop3d-edit',
-  steep_shallow_3d: 'props-steep-shallow3d-edit',
-  pencil_3d: 'props-pencil3d-edit',
 }
 
 /** A saved operation of each type: non-default values, a Smart Height authority and a height
@@ -171,13 +165,6 @@ describe('WO-3307 a new 3D operation from the schema stores what the New Operati
   }
 })
 
-/** The Properties panel's input or select on the row labelled `label`, inside the type's block. */
-function panelField(type: Op3d, label: string): HTMLInputElement | HTMLSelectElement {
-  const block = screen.getByTestId(BLOCK[type])
-  const row = within(block).getByText(label, { selector: '.props-label' }).closest('.props-group') as HTMLElement
-  return row.querySelector('input, select') as HTMLInputElement | HTMLSelectElement
-}
-
 function typeInto(input: HTMLInputElement | HTMLSelectElement, value: string): void {
   fireEvent.change(input, { target: { value } })
   fireEvent.blur(input)
@@ -212,7 +199,7 @@ const EDITS: readonly EditCase[] = [
   { type: 'parallel_3d', label: 'Finish depth limit', edit: f => typeInto(f, ''), key: 'params.finishDepth', value: null },
   // back to the automatic grid: blank, stored as 0
   { type: 'adaptive_3d', label: 'Auto grid', edit: f => fireEvent.click(f), key: 'params.cellSize', value: null, saved: { cellSize: 0.5 } },
-  { type: 'adaptive_3d', label: 'Clear all stock', control: () => screen.getByTestId('props-adaptive3d-roughing-scope').querySelector('input[value="clear-all-stock"]') as HTMLInputElement, edit: f => fireEvent.click(f), key: 'params.useStockBoundary', value: true },
+  { type: 'adaptive_3d', label: 'Clear all stock', control: () => screen.getByTestId('props-adaptive3d-roughing-scope-clear-all-stock') as HTMLInputElement /* area 4: the kit Segmented's option */, edit: f => fireEvent.click(f), key: 'params.useStockBoundary', value: true },
   // a blank overshoot is the automatic one, stored as absent
   { type: 'adaptive_3d', label: 'Edge overshoot', edit: f => typeInto(f, ''), key: 'params.stockEdgeOvershoot', value: null, saved: { useStockBoundary: true, stockEdgeOvershoot: 1.5 } },
   { type: 'waterline_3d', label: 'Clip to stock', edit: f => fireEvent.click(f), key: 'params.useStockBoundary', value: true },
@@ -223,8 +210,9 @@ describe('WO-3307 an edit through the schema stores what the Properties panel st
     it(`${c.type}: ${c.label} -> ${String(c.value)}`, () => {
       const before = savedOperation(c.type, c.saved)
       seed([before], before.id)
-      render(createElement(PropertiesPanel))
-      c.edit(c.control ? c.control() : panelField(c.type, c.label))
+      render(createElement(OperationPropertiesCard))
+      if (c.type === 'adaptive_3d' && c.key === 'params.useStockBoundary') { openSection('opschema-group-geometry'); fireEvent.click(screen.getByRole('radio', { name: 'Clear all stock' })) }
+      else editOperationField(c.type, c.key, c.value)
       const after = storedOp() as unknown as Record<string, unknown>
 
       const schema = schema3dFor(c.type)

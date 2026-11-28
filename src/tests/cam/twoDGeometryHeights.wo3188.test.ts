@@ -37,7 +37,8 @@ const HOLE = circleLoop('hole', 52, 20, 4)
 const STOCK = { kind: 'auto' as const, offsetXY: 5, offsetZTop: 12, offsetZBottom: 0 }
 const STOCK_TOP = 0
 const STOCK_BOTTOM = -12
-const WIDTH = 1 // the dialog's default chamfer width; its default tip offset is 0
+const WIDTH = 1 // Finished bevel width is unchanged.
+const TIP_OFFSET = 0.5 // #628 deliberately moves contact off the zero-radius tip.
 
 function onTable(op: HeightScenario['operation'], extra: Partial<HeightScenario> = {}): HeightScenario {
   return {
@@ -91,8 +92,8 @@ describe('WO-3188 Chamfer on a DXF outline: the default runs along the top edge'
     expect(reading.status, reading.errorMessage).toBe('ready')
     expect(reading.stockBottomWcs).toBeCloseTo(STOCK_BOTTOM, 6)
     expect(reading.heightsRow.top, 'chamfer Top').toBeCloseTo(STOCK_TOP, 3)
-    expect(reading.heightsRow.bottom, 'chamfer Bottom').toBeCloseTo(STOCK_TOP - WIDTH, 3)
-    expect(reading.deepestCutZ, 'emitted cut Z').toBeCloseTo(STOCK_TOP - WIDTH, 3)
+    expect(reading.heightsRow.bottom, 'chamfer Bottom').toBeCloseTo(STOCK_TOP - WIDTH - TIP_OFFSET, 3)
+    expect(reading.deepestCutZ, 'emitted cut Z').toBeCloseTo(STOCK_TOP - WIDTH - TIP_OFFSET, 3)
   })
 })
 
@@ -104,11 +105,11 @@ describe('WO-3188 Heights choices move the emitted Z by exactly the chosen amoun
     ['stock bottom + 4', 'stock_bottom', 4, STOCK_BOTTOM + 4],
   ]
   for (const [label, datumReference, datumOffsetMm, top] of chamferCases) {
-    it(`Chamfer: ${label} -> Top ${top}, cut at ${top - WIDTH}`, async () => {
+    it(`Chamfer: ${label} -> Top ${top}, cut at ${top - WIDTH - TIP_OFFSET}`, async () => {
       const reading = await runHeightScenario(onTable('chamfer', { datumFormula: { datumReference, datumOffsetMm } }))
       expect(reading.status, reading.errorMessage).toBe('ready')
       expect(reading.heightsRow.top).toBeCloseTo(top, 3)
-      expect(reading.deepestCutZ).toBeCloseTo(top - WIDTH, 3)
+      expect(reading.deepestCutZ).toBeCloseTo(top - WIDTH - TIP_OFFSET, 3)
     })
   }
 
@@ -149,7 +150,12 @@ describe('WO-3188 inventory: the other 2D ops follow the Heights choice too', ()
   // Heights row. Two choices per op - one off the stock top, one off the
   // stock bottom - and the emitted Z must land on each plane and move by
   // exactly the difference between them.
-  const highestFeedZ = (reading: HeightReading) => Math.max(...reading.moves.filter(m => m.type !== 'rapid').map(m => m.z))
+  // H2 (#870): onto uncut stock the approach rapids to Feed and feeds the rest of
+  // the way down to its stock-aware start. That vertical fed leg is approach, not cut.
+  const highestFeedZ = (reading: HeightReading) => Math.max(...reading.moves.filter((m, i) => {
+    const p = reading.moves[i - 1]
+    return m.type !== 'rapid' && !(p?.type === 'rapid' && m.role === 'plunge' && m.z < p.z && p.x === m.x && p.y === m.y)
+  }).map(m => m.z))
 
   // Bottom-row ops: the deepest emitted cut is exactly the chosen Bottom; the
   // Top stays the stock top, so no feed move starts above it.
@@ -193,7 +199,22 @@ describe('WO-3188 inventory: the other 2D ops follow the Heights choice too', ()
         expect(reading.heightsRow.top, `${label} Top row`).toBeCloseTo(top, 3)
         expect(reading.moves.length, `${label} moves`).toBeGreaterThan(0)
         expect(reading.deepestCutZ, `${label} emitted deepest cut Z`).toBeCloseTo(top - depthMm, 3)
-        expect(highestFeedZ(reading), `${label} no feed move above the datum`).toBeLessThanOrEqual(top + 1e-6)
+        // WO-3354 b56113dc11: thread milling intentionally finishes one pitch above
+        // the datum (default pitch 1.5 mm); the authored bottom stays unchanged.
+        if (op === 'thread_mill') {
+          expect(highestFeedZ(reading), `${label} one-pitch top overrun`).toBeCloseTo(top + 1.5, 6)
+          const helix = reading.moves.filter(m => m.role === 'helix')
+          expect(helix.length).toBeGreaterThan(0)
+          expect(Math.max(...helix.map(m => m.z)), `${label} emitted helix top`).toBeCloseTo(top + 1.5, 6)
+        } else {
+          // P1-PACKV4-RAMPS, Owner 2026-11-17: enter at real stock even when
+          // the authored datum is lower. The short final approach and cutting
+          // ramp reach that datum; the machining body must still follow it.
+          const body=reading.moves.filter(m=>m.type!=='rapid'&&
+            !['plunge','helix','ramp','lead_in'].includes(m.role??''))
+          expect(body.length).toBeGreaterThan(0)
+          expect(Math.max(...body.map(m=>m.z)), `${label} machining body under the datum`).toBeLessThanOrEqual(top + 1e-6)
+        }
         deepest.push(reading.deepestCutZ)
       }
       expect(deepest[1] - deepest[0], `${op} emitted Z moved by the choice`).toBeCloseTo(datumChoices[1][2] - datumChoices[0][2], 3)
@@ -253,7 +274,7 @@ describe('WO-3188 Chamfer default follows the material earlier operations left',
     expect(plan?.machining.materialStart.wcsMm, 'the ring sits on the pocket floor').toBeCloseTo(-4, 3)
     const wz = setup.wcs.origin.z
     const cuts = (after.toolpathMoves ?? []).filter((m: ToolpathMove) => m.type !== 'rapid')
-    expect(Math.min(...cuts.map(m => m.z)) - wz, 'cut one width under the floor').toBeCloseTo(-4 - WIDTH, 3)
+    expect(Math.min(...cuts.map(m => m.z)) - wz, 'tip runs one width plus offset under the floor').toBeCloseTo(-4 - WIDTH - TIP_OFFSET, 3)
   })
 })
 
@@ -269,12 +290,12 @@ describe('WO-3188 a chosen Geometry datum stays on the sketch plane', () => {
     operation: 'chamfer', loopIds: ['outline'], ...extra,
   })
 
-  it('Geometry + 0 chosen: Top on the sketch plane, cut one width under it', async () => {
+  it('Geometry + 0 chosen: Top on the sketch plane, tip one width plus offset under it', async () => {
     const reading = await runHeightScenario(raised())
     expect(reading.status, reading.errorMessage).toBe('ready')
     expect(reading.stockTopWcs).toBeCloseTo(0, 6)
     expect(reading.heightsRow.top, 'chamfer Top').toBeCloseTo(-6, 3)
-    expect(reading.deepestCutZ, 'emitted cut Z').toBeCloseTo(-6 - WIDTH, 3)
+    expect(reading.deepestCutZ, 'emitted cut Z').toBeCloseTo(-6 - WIDTH - TIP_OFFSET, 3)
   })
 
   it('Geometry + 0 chosen survives save, reload and regenerate', async () => {
@@ -293,7 +314,7 @@ describe('WO-3188 a chosen Geometry datum stays on the sketch plane', () => {
     const reading = await regenerateChamfer(first)
     expect(reading.status, reading.errorMessage).toBe('ready')
     expect(reading.heightsRow.top, 'chamfer Top after reload').toBeCloseTo(-6, 3)
-    expect(reading.deepestCutZ, 'emitted cut Z after reload').toBeCloseTo(-6 - WIDTH, 3)
+    expect(reading.deepestCutZ, 'emitted cut Z after reload').toBeCloseTo(-6 - WIDTH - TIP_OFFSET, 3)
   })
 
   it('Geometry + 0.1 chosen sits 0.1 above + 0 (no jump between the two)', async () => {
@@ -306,7 +327,7 @@ describe('WO-3188 a chosen Geometry datum stays on the sketch plane', () => {
     const reading = await runDialogDefault(raised())
     expect(reading.status, reading.errorMessage).toBe('ready')
     expect(reading.heightsRow.top).toBeCloseTo(0, 3)
-    expect(reading.deepestCutZ).toBeCloseTo(-WIDTH, 3)
+    expect(reading.deepestCutZ).toBeCloseTo(-WIDTH - TIP_OFFSET, 3)
   })
 })
 
@@ -364,7 +385,7 @@ describe('WO-3188 evidence: side view of the DXF chamfer', () => {
     const holder = { id: 'h', name: 'collet', segments: [{ height: 20, lowerDiameter: 16, upperDiameter: 16 }] }
     const edgeX = reading.stockXY.minX + 5
     writeSideView({
-      dir: 'src/tests/evidence/WO-3188',
+      dir: '.test-scratch/src/tests/evidence/WO-3188',
       name: `${phase}-dxf-chamfer-side-view`,
       title: phase === 'before'
         ? 'BEFORE (branch base) - the DXF chamfer runs on the sketch plane at the stock bottom'

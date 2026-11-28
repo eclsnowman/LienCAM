@@ -9,7 +9,9 @@
 // across a network by accident. That guard, and its tests, do not change
 // shape just because the payload moved from bytes to JSON.
 
-import { createBridgeSocket, type BridgeSocket } from './bridgeWorkerSocket'
+import { createBridgeSocket, type BridgeSocket, type BridgeSocketMessage } from './bridgeWorkerSocket'
+import { droTimingEnabled, endDroStatusDelivery, noteDroStatusDelivery } from './droTiming'
+import type { PositionReadoutListener } from './positionReadout'
 
 import type {
   ControllerCapabilities,
@@ -145,6 +147,10 @@ export interface BridgeMachineStatus extends MachineStatus {
 
 export interface BridgeStatusPush {
   t: 'status'
+  /** Monotonic bridge board-read completion in ms; a different clock from the UI. */
+  readAtMs?: number
+  /** Bridge board-read counter, taken beside readAtMs, in read order. */
+  readSeq?: number
   v: BridgeMachineStatus
 }
 
@@ -316,6 +322,8 @@ export interface BridgeHelloPush {
      *  retained for an older bridge that never performed the comparison. */
     definitionSource?: BridgeDefinitionSource
     definitionDrift?: BridgeDefinitionDriftEntry[]
+    /** P3-15: fresh GetTrajParam sample taken for this socket's connect. */
+    segmentMerging?: import('./segmentMerging').SegmentMergingReadback
   }
 }
 
@@ -693,7 +701,7 @@ export interface VfdPortLinkState {
   declaredRefusal: string | null
   /** The document the bridge most recently confirmed it holds, either in
    * hello or an apply receipt. It is not commissioning evidence from the
-   * inverter; `definition.verified` is the separate hardware fact. */
+   * inverter. */
   applied: VfdDefinition | MachineSpindleLinkDefinition | null
   /**
    * WO-967 round 2: THE MACHINE THIS CONNECTION WAS OPENED FOR - the id
@@ -821,9 +829,6 @@ function vfdDefinitionShapeFaults(raw: Record<string, unknown>): VfdShapeFault[]
   num(raw.schemaVersion, 'schemaVersion', 'the schema version')
   str(raw.id, 'id', 'the id')
   str(raw.name, 'name', 'the name')
-  if (typeof raw.verified !== 'boolean') {
-    bad('verified', 'whether the definition has been verified has to be plainly true or false.')
-  }
   num(raw.upToSpeedToleranceRpm, 'upToSpeedToleranceRpm', 'the up-to-speed tolerance')
   if (raw.notes !== undefined) str(raw.notes, 'notes', "the definition's notes")
 
@@ -976,19 +981,15 @@ function vfdRefusalText(faults: readonly VfdShapeFault[]): string {
  * faith. It passes TWO checks and the document is returned only when it
  * passes both whole: `vfdDefinitionShapeFaults` above, which answers "is every
  * field the kind of thing it says it is", and then the product's OWN
- * `validateVfdDefinition` - the same one the file importer and the safety gate
- * use - which answers "are the values ones this build can work with". A
+ * `validateVfdDefinition` - the same one the file importer uses - which
+ * answers "are the values ones this build can work with". A
  * half-checked definition is worse than none: the panel would render register
  * addresses and scales a person could reasonably act on while this build had
  * already decided it could not read them.
  *
- * The document is returned VERBATIM when it passes, not re-shaped. Unlike
- * `parseVfdDefinition`, which forces `verified: false` and
- * `provenance: imported` because a FILE a user picked cannot claim somebody
- * ran the verification flow, this is the bridge stating what it is running -
- * and the panel's job is to show that, not a version of it this software
- * edited on the way past. (Nothing downstream gates on it either: the spindle
- * gate reads `hello.vfd.verified`, which this does not touch.)
+ * Keep the bridge's settings and provenance. Older executables can still echo
+ * the retired commissioning member; discard it so a receipt cannot restore
+ * the removed field to a machine definition (Owner 2026-11-23).
  *
  * Exported so a test can put a bad document in and watch the refusal come out.
  */
@@ -1014,6 +1015,10 @@ export function readDeclaredVfdDefinition(raw: unknown): {
   const result = validateVfdDefinition(raw as unknown as VfdDefinition)
   if (!result.ok) {
     return { definition: null, refusal: vfdRefusalText(result.errors) }
+  }
+  if ('verified' in raw) {
+    const { verified: _retiredVerification, ...definition } = raw
+    return { definition: definition as unknown as VfdDefinition, refusal: null }
   }
   return { definition: raw as unknown as VfdDefinition, refusal: null }
 }
@@ -1521,6 +1526,12 @@ export type BridgeVfdFrameObserver = (value: BridgeVfdPush['v']) => void
  *  DECLARATION that this satisfies what contract v3 types
  *  `ControllerBackend.transport` as - rather than at each connect call. */
 export class BridgeTransport implements MessageChannel {
+  private readonly positionReadouts = new Set<PositionReadoutListener>()
+
+  subscribePositionReadout(listener: PositionReadoutListener): () => void {
+    this.positionReadouts.add(listener)
+    return () => { this.positionReadouts.delete(listener) }
+  }
   private readonly url: string
   private socket: BridgeSocket | null = null
   private events: BridgeTransportEvents | null = null
@@ -1643,6 +1654,16 @@ export class BridgeTransport implements MessageChannel {
           return
         }
         this.socket = socket
+        socket.subscribePositionReadout?.(event => {
+          if (this.closed || this.socket !== socket || !this.positionReadouts.size) return
+          try {
+            const frame = readBridgeMessage(JSON.parse(event.data))
+            if (frame.t !== 'status') return
+            const readout = { status: frame.v, readSeq: frame.readSeq, readAtMs: frame.readAtMs,
+              receivedAt: event.receivedAt, replaced: event.replaced }
+            for (const listener of this.positionReadouts) listener(readout)
+          } catch { /* A display observer cannot interrupt machine processing. */ }
+        })
         let opened = false
         let attemptFinished = false
         let errorObservedAt: number | null = null
@@ -1697,7 +1718,14 @@ export class BridgeTransport implements MessageChannel {
         } catch {
           // deliberately swallowed - see above
         }
-        this.events?.onMessage(frame)
+        // DRO release gate: one boolean test while diagnostics are off.
+        const timed = frame.t === 'status' && droTimingEnabled()
+        if (timed) {
+          const delivered = event as BridgeSocketMessage
+          noteDroStatusDelivery(frame, delivered.receivedAt, delivered.replaced)
+        }
+        try { this.events?.onMessage(frame) }
+        finally { if (timed) endDroStatusDelivery() }
         // Operator notices observe the same checked frame after the
         // controller has consumed it. A notice can never delay or replace the
         // machine-state update that makes the stop visible everywhere else.

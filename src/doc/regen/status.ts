@@ -63,6 +63,13 @@ export type FeatureStatus = 'ok' | 'dirty' | 'running' | 'failed' | 'degraded' |
 /** A node whose status has never been set is treated as needing a first build. */
 export const DEFAULT_STATUS: FeatureStatus = 'dirty'
 
+/** P2-15 (owner 11-22, #1860): what the Design history shows for a step. A step whose regen failed
+ *  ONLY because a face or edge it was defined on is gone (an earlier step removed it) needs repair,
+ *  not an error: it reads 'degraded', the needs-repair mark, and Reattach re-picks it. */
+export function shownFeatureStatus(status: FeatureStatus, diagnostics: readonly { code: string }[]): FeatureStatus {
+  return status === 'failed' && diagnostics.length > 0 && diagnostics.every((d) => d.code === 'REFERENCE_UNRESOLVED') ? 'degraded' : status
+}
+
 /**
  * DOC-local structured diagnostic for scheduler-originated conditions.
  * geom-service.ts's DiagCode is frozen and cannot grow a scheduler-specific

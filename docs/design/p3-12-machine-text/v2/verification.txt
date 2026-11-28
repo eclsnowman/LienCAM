@@ -1,0 +1,40 @@
+P3-12 / PR #2108 fix round
+
+Measure first, input 089a1afc987afd0f2d7a1204529937e93c26ae52:
+machineText: FAIL on four 1680x979 Main tightening findings; target text did not clip.
+controlNoScroll.ownerScreens (unchanged): FAIL on widest 1680x979 tightening level 1.
+Public evidence scan: eight personal-rule hits reproduced, then removed.
+
+Merged origin/main 27705901ffc02af661dbb81b7d9188a620135ea0, including #1985.
+Final product implementation 06cd5d53cfd4d08d32bdb4bea568b3256daf4e28.
+Final product source SHA256 608add87245c4c1f5abf7bf90c3e5b8fe72f3364b4ee78ccd5db108130961e3e.
+Same final test SHA256 on both sides: 2e0252da4f513d33967a387239b0bb8e2dd51f9ca1c2507e381461a2ba560978.
+Unchanged no-scroll oracle SHA256: 388f9402ecb0f6c2a37f98150521ae1cae80a1cbc852c43e208f41c6ea41a129.
+
+Final commands (PowerShell):
+$env:MACHINE_TEXT_CAPTURE_PHASE = 'final'
+node node_modules/vitest/vitest.mjs run src/tests/ui2-layout/machineText.p3-12.test.ts src/tests/ui2-layout/controlNoScroll.ownerScreens.test.ts src/tests/ui2-layout/allSettingsFill.test.ts src/tests/ui-standards/uiTokenLint.test.ts src/tests/ui-standards/uiReferences.test.ts src/tests/ui2/controlReadability.audit.test.ts src/tests/ui2/controlPairs.hold448.test.ts src/tests/ui2/controlLayers.wo3298.test.tsx src/tests/machine/spindleHeaderOneLine.wo2836.test.tsx
+Result: 9 files, 50 tests PASS.
+
+node node_modules/vitest/vitest.mjs run <direct importers, seven CSS checks, initial 11 fallback files, gamepad lifecycle listed in focused-files.json>
+Result: 49 files, 574 tests PASS. This includes both affected gamepad files (57 tests).
+
+Related discovery: vitest list --filesOnly with normal Vite config and test.related set to all six changed product files.
+Related graph: 2697 files; >150 fallback: 335 CAM/CAM3D/kernel/post/benchmark/heights files plus direct importers.
+node node_modules/vitest/vitest.mjs run <remaining selected fallback files>
+Result: 321 files, 3025 tests PASS; existing skips retained: 3 files, 32 tests; 0 existing TODO tests. All 324 tail files processed; the other 11 fallback files passed in the focused batch.
+Exact selected paths: focused-files.json. No full folder/suite run.
+
+Reproduce the same selected files in PowerShell:
+$proof = Get-Content 'docs/design/p3-12-machine-text/v2/focused-files.json' -Raw | ConvertFrom-Json
+$testFiles = @($proof.directImporters) + @($proof.cssChecks) + @($proof.relatedFallback) + @($proof.additionalGamepadCoverage) + @($proof.browserRegression)
+$testFiles = @($testFiles | Sort-Object -Unique)
+node node_modules/vitest/vitest.mjs run @testFiles
+
+node --max-old-space-size=8192 node_modules/typescript/bin/tsc -b --force
+Result: exit 0, no diagnostics, on the final implementation head.
+
+Release scanPersonalText over every non-PNG evidence file: 0 hits.
+READY personalHits over all added exported lines against origin/main: 0 hits.
+Eight committed PNG sizes and SHA256 values verified against capture manifests.
+Windows helper baseline made and removed only through review-tree.mjs; source stayed clean.

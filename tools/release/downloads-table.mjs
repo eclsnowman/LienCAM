@@ -34,12 +34,14 @@ function describe(asset) {
 export function downloadsTable(releases) {
   const rows = releases.assets.map(asset => `| \`${asset.name}\` | ${describe(asset)} |`)
   // Files the release also attaches that releases.json does not list (the native
-  // bridge archives, built-not-run on both CPUs) get their rows here.
+  // bridge archives, built-not-run on every CPU) get their rows here.
   for (const arch of ['x64', 'arm64']) {
     rows.push(`| \`liencam-bridge-linux-${arch}.tar.gz\` | Native AXBB-E machine-control bridge for Linux ${cpu[arch]}, standalone. Unsigned and untested. |`)
   }
+  rows.push('| `liencam-bridge-osx-arm64.tar.gz` | Native AXBB-E machine-control bridge for macOS on Apple Silicon, standalone. Unsigned and untested. |')
   rows.push('| `SHA256SUMS.txt` | Checksums for the installers, packages and `gateway.py` above. |')
-  rows.push('| `native-bridge-SHA256SUMS.txt` | Checksums for the two `liencam-bridge-*` archives. |')
+  rows.push('| `native-bridge-SHA256SUMS.txt` | Checksums for the two Linux `liencam-bridge-*` archives. |')
+  rows.push('| `native-macos-bridge-SHA256SUMS.txt` | Checksum for the macOS `liencam-bridge-osx-arm64.tar.gz` archive. |')
   rows.push('| `releases.json` | The list of downloads above, with sizes and checksums, for the website. |')
   return ['| File | What it is |', '|---|---|', ...rows].join('\n') + '\n'
 }

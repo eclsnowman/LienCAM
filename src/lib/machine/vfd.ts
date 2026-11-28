@@ -93,7 +93,7 @@ export function vfdModelTemplate(templateId: string): VfdModelTemplate | null {
 }
 
 /** A complete, independent copy of a template, owned by `machineId`'s
- *  definition. Not verified: nobody has run this link against this machine's
+ *  definition. Nobody has run this link against this machine's
  *  inverter yet. */
 export function vfdLinkFromTemplate(
   templateId: string,
@@ -108,7 +108,6 @@ export function vfdLinkFromTemplate(
     requiredParameters: copy.requiredParameters.map((row): VfdRequiredParameterRow => (
       follows[row.parameter] === undefined ? row : { ...row, follows: follows[row.parameter] }
     )),
-    verified: false,
     provenance: {
       kind: 'edited-here',
       source: `LienCAM machine ${machineId} - declared from the ${template.label} template`,

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
   generationFingerprint,
+  withGeneratorRevision,
   projectOperationFingerprint,
 } from '../../lib/cam/generationFingerprint'
 import { defaultHeightIntent } from '../../lib/cam/heightIntent'
@@ -85,8 +86,6 @@ function makeOperation(
       rampLength: 5,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'direct',
     },
     params: { depth: id.length },
     toolpathMoves: MOVES,
@@ -266,7 +265,9 @@ describe('WO-1208 operation dependency freshness', () => {
     expect(operationById('op-dependent').status).toBe('outdated')
   })
 
-  it('marks an operation stale when predecessor dependency is toggled on or off', () => {
+  // Spec L3: a last-generation usage flag cannot opt a stock consumer out of
+  // stock history. Changing only that flag does not change these Face inputs.
+  it('keeps inherent stock dependency when the recorded usage flag is toggled', () => {
     installProject(readyProject(false))
     const enableDependency: Partial<DependencyOperation> = {
       dependsOnPredecessors: true,
@@ -274,7 +275,7 @@ describe('WO-1208 operation dependency freshness', () => {
     useCamStore.getState().updateOperation(
       SETUP_ID, 'op-dependent', enableDependency,
     )
-    expect(operationById('op-dependent').status).toBe('outdated')
+    expect(operationById('op-dependent').status).toBe('ready')
 
     installProject(readyProject(true))
     const disableDependency: Partial<DependencyOperation> = {
@@ -283,7 +284,7 @@ describe('WO-1208 operation dependency freshness', () => {
     useCamStore.getState().updateOperation(
       SETUP_ID, 'op-dependent', disableDependency,
     )
-    expect(operationById('op-dependent').status).toBe('outdated')
+    expect(operationById('op-dependent').status).toBe('ready')
   })
 
   it('marks a downstream dependent stale when an earlier dependency declaration changes', () => {
@@ -322,14 +323,10 @@ describe('WO-1208 operation dependency freshness', () => {
     expect(operationById('op-dependent').status).toBe('outdated')
   })
 
-  it('does not change any status or fingerprint when reordered operations have no dependency', () => {
+  // Spec L3 supersedes the old assumption that a false usage flag meant that
+  // Face could never use earlier stock. All three predecessor lists change.
+  it('outdates reordered stock consumers even without recorded predecessor use', () => {
     installProject(readyProject(false))
-    const before = Object.fromEntries(
-      useCamStore.getState().project.setups[0].operations.map((operation) => [
-        operation.id,
-        { status: operation.status, fingerprint: operation.generationFingerprint },
-      ]),
-    )
 
     useCamStore.getState().reorderOperations(SETUP_ID, 0, 2)
 
@@ -339,8 +336,8 @@ describe('WO-1208 operation dependency freshness', () => {
         { status: operation.status, fingerprint: operation.generationFingerprint },
       ]),
     )
-    expect(after).toEqual(before)
-    expect(Object.values(after).every((value) => value.status === 'ready')).toBe(true)
+    expect(Object.values(after).every((value) => value.status === 'outdated'
+      && value.fingerprint === undefined)).toBe(true)
   })
 
   it('keeps the legacy fingerprint bytes when no predecessor term is supplied', () => {
@@ -348,9 +345,10 @@ describe('WO-1208 operation dependency freshness', () => {
     const setup = project.setups[0]
     const operation = setup.operations[0]
 
-    const legacyFingerprint = projectOperationFingerprint(
+    // The historical byte pin isolates predecessor encoding from planner revisions.
+    const legacyFingerprint = withGeneratorRevision(operation.type, 1, () => projectOperationFingerprint(
       project, setup, operation, SNAPSHOT, TOOL, resolveTool,
-    )
+    ))
     // WO-1883 repin: contract v3 hashes geometry without presentation fields
     // (names, colours), so these bytes changed; the pin still guards that no
     // predecessor term leaks into a non-dependent operation's fingerprint.
@@ -359,9 +357,11 @@ describe('WO-1208 operation dependency freshness', () => {
     // predecessor change leaves a non-dependent operation's bytes unchanged.
     // WO-2976 repin: WO-2904 bumped CAM_GENERATION_CONTRACT_VERSION 3 -> 4 and
     // the version is hashed, so every stamp's bytes changed once.
-    expect(legacyFingerprint).toBe('camgen-v4-dc8b52aa5d9dd526')
+    // Rule 5 repin: #877 removed inert linking settings from the hashed inputs
+    // (merged with #873 at c29f358d10); every stamp's bytes changed once.
+    expect(legacyFingerprint).toBe('camgen-v4-b18eedacac89e748')
     expect(legacyFingerprint).toBe(
-      generationFingerprint({
+      withGeneratorRevision(operation.type, 1, () => generationFingerprint({
         operation,
         setup,
         tool: TOOL,
@@ -370,7 +370,7 @@ describe('WO-1208 operation dependency freshness', () => {
         stocks: project.stocks ?? [],
         sceneStock: project.sceneStock,
         machine: project.machine,
-      }),
+      })),
     )
   })
 

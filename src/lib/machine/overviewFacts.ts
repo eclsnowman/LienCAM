@@ -1,3 +1,4 @@
+import { machineControllerDefinition } from '../../types'
 // WO-1688 - the definition page's Overview tab, one fact list per card.
 // v2/SLICES.md T5 (Q2): "five cards from the record. Pure read: each card's
 // lines come from one overviewFacts(machine) function so the walkthrough's
@@ -25,6 +26,7 @@ import {
   describeSkew,
   isPinAssigned,
   machineSkew,
+  machineTravel,
   unsentSettingValue,
   validateControllerDefinition,
 } from '../../types'
@@ -53,8 +55,8 @@ function pinText(pin: PinRef): string {
  *  containers in the same order, so this agrees with what the Legacy tab
  *  already shows for the same key. */
 function settingText(machine: MachineConfig, key: string): string | null {
-  const typed = machine.controllerDefinition
-    ? controllerSettingValue(machine.controllerDefinition.settings, machine.controller, key)
+  const typed = machineControllerDefinition(machine)
+    ? controllerSettingValue(machineControllerDefinition(machine)!.settings, machine.controller, key)
     : null
   if (typed) return typed.kind === 'tuple' ? null : String(typed.value)
   return unsentSettingValue(machine.unsentSettings, machine.controller, key)
@@ -64,8 +66,8 @@ function settingText(machine: MachineConfig, key: string): string | null {
  *  holds a real `boolean`, while the text carrier holds the controller's own
  *  spelling ("True"/"False" for UCCNC) verbatim. */
 function settingIsTrue(machine: MachineConfig, key: string): boolean {
-  const typed = machine.controllerDefinition
-    ? controllerSettingValue(machine.controllerDefinition.settings, machine.controller, key)
+  const typed = machineControllerDefinition(machine)
+    ? controllerSettingValue(machineControllerDefinition(machine)!.settings, machine.controller, key)
     : null
   if (typed?.kind === 'boolean') return typed.value
   return (unsentSettingValue(machine.unsentSettings, machine.controller, key) ?? '').toLowerCase() === 'true'
@@ -79,7 +81,7 @@ function homeEnd(direction: 'positive' | 'negative'): 'max' | 'min' {
  *  machine, not Z's own direction. Z's search direction is a safety
  *  convention (see `DEFAULT_HOMING_ORDER`), not part of "which corner". */
 function homeCornerLine(machine: MachineConfig): string {
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   // The order homing will actually send - `resolveHomingOrder` is the one
   // place that falls back to the default when the record names none.
   const order = resolveHomingOrder(def)
@@ -108,7 +110,7 @@ function softLimitGap(machine: MachineConfig, axis: AxisName): string {
 /** Soft limits per axis, exactly as the session enforces them: an axis is
  *  "enforced" only when `resolveMachineMotion` would mark it 'bounded'. */
 function softLimitsLine(machine: MachineConfig): string {
-  const axes = (machine.controllerDefinition?.axes ?? [])
+  const axes = (machineControllerDefinition(machine)?.axes ?? [])
     .filter((a) => a.enabled && SESSION_BOUNDED_AXES.includes(a.axis))
     .map((a) => a.axis)
   const enforced = axes.filter((axis) => axisSoftLimitState(machine, axis) === 'bounded')
@@ -126,7 +128,7 @@ function softLimitsLine(machine: MachineConfig): string {
 }
 
 function machineLines(machine: MachineConfig): string[] {
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   const enabled = def?.axes.filter((a) => a.enabled) ?? []
   const lines: string[] = []
 
@@ -138,7 +140,8 @@ function machineLines(machine: MachineConfig): string[] {
     + (slaveNotes.length > 0 ? ` (${slaveNotes.join(', ')})` : ''),
   )
 
-  lines.push(`Travel: X ${machine.travel.x} x Y ${machine.travel.y} x Z ${machine.travel.z} mm`)
+  const travel = machineTravel(machine)
+  lines.push(`Travel: X ${travel.x} x Y ${travel.y} x Z ${travel.z} mm`)
   lines.push(homeCornerLine(machine))
 
   if (enabled.length > 0) {
@@ -159,7 +162,7 @@ function spindleDriveLine(machine: MachineConfig): string {
   const modbusEnabled = settingIsTrue(machine, 'Modbus_connection_0.Enabled')
   const drivenByModbus = machine.spindleLinkDefinition != null || modbusEnabled
   if (drivenByModbus) return 'Drive: VFD over Modbus'
-  const outputs = machine.controllerDefinition?.outputs ?? []
+  const outputs = machineControllerDefinition(machine)?.outputs ?? []
   if (outputs.some((o) => o.besideWord)) return "Drive: a relay beside the controller's own spindle word"
   return "Drive: the controller's own spindle output"
 }
@@ -191,7 +194,7 @@ function spindleLines(machine: MachineConfig): string[] {
 }
 
 function outputLines(machine: MachineConfig): string[] {
-  const outputs = machine.controllerDefinition?.outputs ?? []
+  const outputs = machineControllerDefinition(machine)?.outputs ?? []
   if (outputs.length === 0) return ['Outputs: none defined']
   return outputs.map((o) => (
     `${o.name}: ${o.onCode}${isPinAssigned(o.pin) ? ` - port ${o.pin.port} pin ${o.pin.pin}` : ' - not wired'}`
@@ -200,16 +203,28 @@ function outputLines(machine: MachineConfig): string[] {
   ))
 }
 
+/** The tool setter's line. A setter with its own input (io.probe2) names that pin. With no second
+ *  input, a setter whose location is stated shares the probe input (it trips on contact with the
+ *  tool, as the probe pad does), so it names that pin rather than reading as not wired. */
+function toolSetterText(machine: MachineConfig): string {
+  const def = machineControllerDefinition(machine)
+  if (!def) return 'not wired'
+  if (isPinAssigned(def.io.probe2)) return pinText(def.io.probe2)
+  const setter = machine.probing?.toolSetter
+  const located = setter !== undefined && Object.values(setter).some(v => typeof v === 'number')
+  return located && isPinAssigned(def.io.probe) ? `on the probe input (${pinText(def.io.probe)})` : 'not wired'
+}
+
 function probingLines(machine: MachineConfig): string[] {
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   return [
     `Probe input: ${def ? pinText(def.io.probe) : 'not wired'}`,
-    `Tool setter: ${def ? pinText(def.io.probe2) : 'not wired'}`,
+    `Tool setter: ${toolSetterText(machine)}`,
   ]
 }
 
 function controllerLines(machine: MachineConfig): string[] {
-  const def = machine.controllerDefinition
+  const def = machineControllerDefinition(machine)
   const problems = def ? validateControllerDefinition(def) : []
   return [
     `Controller: ${machine.controller.toUpperCase()}`,

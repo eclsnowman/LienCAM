@@ -1,0 +1,70 @@
+{
+  "main": "b66a347fac00197e7f6b65e40f963e3b45b96f71",
+  "branch": "0b15a480ddab13c38494df0de378ff0818633434",
+  "production": [
+    {
+      "file": "src/components/machine/ProbingPanel.tsx",
+      "workspaces": [
+        "control"
+      ]
+    },
+    {
+      "file": "src/components/machine/ProgramPanel.tsx",
+      "workspaces": [
+        "control"
+      ]
+    },
+    {
+      "file": "src/components/machine/ToolsProbePanel.tsx",
+      "workspaces": [
+        "control"
+      ]
+    }
+  ],
+  "tests": [
+    "src/tests/machine/angleConfirmRotates.wo2188.test.tsx",
+    "src/tests/machine/cancelToolChangeSaysSo.wo2565.test.tsx",
+    "src/tests/machine/guidedToolChange.test.tsx",
+    "src/tests/machine/measureToolNoT.wo1672.test.tsx",
+    "src/tests/machine/measureToolResume.wo3198.test.tsx",
+    "src/tests/machine/probeContactReporting.wo1799.test.tsx",
+    "src/tests/machine/probeLampEveryProbingScreen.wo2553.test.tsx",
+    "src/tests/machine/probeMeasurementWorkflow.wo1799.test.tsx",
+    "src/tests/machine/runFromSnapNotice.test.tsx",
+    "src/tests/machine/workZeroIsNotAToolLength.wo1995.test.tsx",
+    "src/tests/machine/z0ToolZShowNumber.wo2123.test.tsx"
+  ],
+  "workspaces": [
+    "control"
+  ],
+  "screens": [
+    "control-main",
+    "control-offsets",
+    "control-tools",
+    "control-probing",
+    "control-routines",
+    "control-machine"
+  ],
+  "initialMergedMain": "a863e2133ae7793072aae05114fdc8b5b0ab75b8",
+  "finalMergedMain": "e44f7cc047e3e015a434f7f3b3942f967497d41f",
+  "finalMergeCommit": "664750354003f3e47471324e9bf4dbb906ae5ef9",
+  "mainSourceTree": "db15031c64b033cd1213881c86facc30f2077ca0",
+  "machineVerification": {
+    "main": {
+      "verifiedScreens": 6,
+      "projectMachine": "LienCNC V2",
+      "controlMachine": "LienCNC V2",
+      "dpr": 1,
+      "width": 1680,
+      "height": 979
+    },
+    "branch": {
+      "verifiedScreens": 6,
+      "projectMachine": "LienCNC V2",
+      "controlMachine": "LienCNC V2",
+      "dpr": 1,
+      "width": 1680,
+      "height": 979
+    }
+  }
+}

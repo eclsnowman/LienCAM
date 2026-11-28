@@ -1,10 +1,10 @@
 import type { Tool, ToolpathMove, Vec3 } from '../../types'
 import { readGcodeProgram, type GcodeReaderOptions } from '../../lib/gcode/reader'
 import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
-import { effectiveMoveRole, isStockCuttingRole } from '../../lib/cam/stockCuttingRoles'
+import { effectiveMoveRole, isStockCuttingRole, motionRoleClass } from '../../lib/cam/stockCuttingRoles'
 import type { StockStateCutter } from '../../lib/cam/stockState'
 import { maxTraverseIntrusion, removeSweep, type ZDexelField } from '../../cam3d/stock'
-import { replaySagittaFor, toolpathMovesToLinearSweeps } from '../../cam3d/rough/replayStock'
+import { forEachLinearSweep, replaySagittaFor, toolpathMovesToLinearSweeps } from '../../cam3d/rough/replayStock'
 import { TRAVERSE_INTRUSION_TOLERANCE_MM } from '../../cam3d/rough/traverseSafety'
 import { stockCutterOf } from '../../store/toolReachInputs'
 
@@ -42,6 +42,10 @@ export function stockCheckCutters(tool: Tool): Pick<StockTraverseInput, 'removal
 }
 
 export interface ToolpathPostCheckInput {
+  /** Independent family selection, including old cutting-role connectors.
+   * A selected move is challenged BEFORE any removal and cannot clear its own
+   * witness. Genuine cutting stepovers remain cuts unless selected here. */
+  isLink?: (move: ToolpathMove, index: number, moves: readonly ToolpathMove[]) => boolean
   /** Moves and stock must already be in the SAME frame (normally world/mm). */
   moves: readonly ToolpathMove[]
   bottomZ: number
@@ -136,6 +140,7 @@ function geometryIssues(moves: readonly ToolpathMove[], bottomZ: number, toleran
  * a strict subset of the pose it holds (traverseSafety.ts header). The first
  * move has no known start (the post's framing owns the approach). */
 function stockTraverseIssues(moves: readonly ToolpathMove[], stock: StockTraverseInput, tolerance: number,
+  isLink: ToolpathPostCheckInput['isLink'],
   add: (check: ToolpathPostIssue['check'], message: string, moveIndex?: number) => void): void {
   const limit = stock.intrusionToleranceMm ?? TRAVERSE_INTRUSION_TOLERANCE_MM
   const sagitta = replaySagittaFor(stock.field)
@@ -148,7 +153,8 @@ function stockTraverseIssues(moves: readonly ToolpathMove[], stock: StockTravers
   }
   for (let i = 1; i < moves.length; i++) {
     const prev = moves[i - 1], m = moves[i]
-    if (isStockCuttingRole(effectiveMoveRole(m))) {
+    if (m.type !== 'rapid' && m.role !== 'rapid' && m.role !== 'link' && !isLink?.(m, i, moves)
+      && isStockCuttingRole(effectiveMoveRole(m))) {
       if (!stock.removal) continue
       const { cutter, liftMm } = stock.removal
       for (const sweep of toolpathMovesToLinearSweeps([prev, m], sagitta)) {
@@ -157,8 +163,16 @@ function stockTraverseIssues(moves: readonly ToolpathMove[], stock: StockTravers
       continue
     }
     if (Math.hypot(m.x - prev.x, m.y - prev.y) <= tolerance && m.z >= prev.z) continue // vertical lift
-    const hit = maxTraverseIntrusion(stock.field,
-      { x0: prev.x, y0: prev.y, z0: prev.z + lift, x1: m.x, y1: m.y, z1: m.z + lift }, query)
+    // Query the actual arc chords too; a clear endpoint chord cannot certify an arc.
+    const hits: ReturnType<typeof maxTraverseIntrusion>[] = []
+    const arc = m.type === 'arc_cw' || m.type === 'arc_ccw'
+    // forEachLinearSweep is geometry-only. The cutting replay adapter above
+    // deliberately skips rapids/links and must not be used for this question.
+    forEachLinearSweep(prev, { t: arc ? 'arc' : 'feed', x: m.x, y: m.y, z: m.z,
+      ...(arc ? { i: m.cx! - prev.x, j: m.cy! - prev.y, cw: m.type === 'arc_cw' } : {}),
+    }, sagitta, sweep => hits.push(maxTraverseIntrusion(stock.field,
+      { ...sweep, z0: sweep.z0 + lift, z1: sweep.z1 + lift }, query)))
+    const hit = hits.reduce((a, b) => a.intrusionMm >= b.intrusionMm ? a : b)
     if (hit.intrusionMm > limit) {
       // Witness only: how far the tool's edge reaches past the field's last clear radius.
       let clear = 0, touching = query.diameter / 2
@@ -193,7 +207,7 @@ export function toolpathPostCheck(input: ToolpathPostCheckInput): ToolpathPostIs
   if (issues.length) return issues
   geometryIssues(moves, bottomZ, tolerance, arcTolerance, add)
   // The stock replay cannot read nonfinite motion or a broken arc; that is already the finding.
-  if (!issues.some(i => i.check === 'finite' || i.check === 'arc')) stockTraverseIssues(moves, stock, tolerance, add)
+  if (!issues.some(i => i.check === 'finite' || i.check === 'arc')) stockTraverseIssues(moves, stock, tolerance, input.isLink, add)
   if (!posted || moves.length === 0 || issues.some(i => i.check === 'finite' || i.check === 'arc')) return issues
   const postTolerance = posted.toleranceMm ?? 0.06 // default 0.05 arc-fit + rounding/sampling
   if (!Number.isFinite(postTolerance) || postTolerance <= 0) {
@@ -208,13 +222,19 @@ export function toolpathPostCheck(input: ToolpathPostCheckInput): ToolpathPostIs
   const expected = moves.map(posted.sourceToWork)
   let actual = read.program.moves.filter((_, i) => !posted.lineRange
     || (read.program.moveLines[i] >= posted.lineRange.startLine && read.program.moveLines[i] <= posted.lineRange.endLine))
-  // WO-2870 (buildPostInput.ts): a ready operation whose every move is a rapid
-  // has nothing left to cut and posts NO motion. Only that exact pairing passes.
-  if (actual.length === 0 && moves.every(m => m.type === 'rapid')) return issues
+  // WO-2870 (buildPostInput.ts): a ready operation with no stock-cutting move
+  // (only rapids and links) has nothing left to cut and posts NO motion. Only
+  // that exact pairing passes; the rule mirrors buildPostInput's opsWithCut.
+  if (actual.length === 0 && !moves.some(m => m.type !== 'rapid' && m.role !== 'link'
+    && isStockCuttingRole(motionRoleClass(effectiveMoveRole(m), m.motionRole)))) return issues
   // The post owns approach/exit framing outside the CAM path. Only discard
   // leading/trailing RAPIDS, and only up to matching source endpoints. Never
   // trim feeds or select a convenient interior subpath after a failed match.
   while (actual.length && distance(actual[0], expected[0]) > postTolerance && actual[0].type === 'rapid') actual = actual.slice(1)
+  // The approach framing may arrive on the source start in two rapids (Z, then
+  // XYZ at the same point): keep only the last rapid that lands there.
+  while (actual.length > 1 && actual[0].type === 'rapid' && actual[1].type === 'rapid'
+    && distance(actual[1], expected[0]) <= postTolerance) actual = actual.slice(1)
   while (actual.length && distance(actual.at(-1)!, expected.at(-1)!) > postTolerance && actual.at(-1)!.type === 'rapid') actual = actual.slice(0, -1)
   if (actual.length === 0 || expected.length === 0
     || distance(actual[0], expected[0]) > postTolerance

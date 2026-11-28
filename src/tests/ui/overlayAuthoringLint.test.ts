@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 //
 // WO UI-70-R5 -- the AUTHORING LINT gate, rebuilt for FAIL-CLOSED semantics.
@@ -329,6 +330,7 @@ describe('WO UI-70-R5 / 2. the current tree passes -- every route it uses is san
     // Form, reference-image, modal and hidden-print routes. No pattern grants.
     const grants = SANCTIONED_AUTHORING.filter((s) => s.route !== 'UNRESOLVED')
     expect(grants.map((s) => s.key).sort()).toEqual([
+      'components/kit/inputs/GroupedSelect.tsx:GroupedSelect > createPortal( <div ref={list} id={listId} role="listbox" aria-label={p.ariaLabel} class...',
       'components/model3d/referenceImage/ReferenceImageCalibration.tsx:ReferenceImageCalibration > createPortal(<> {points.length < 2 && <WorkbenchConfirmBar testId="reference-image-cali...',
       // WO-2784 RE-PIN: WO-2322 (686f74ad2f, landed a43dc7cf90) moved the corner-handles aria-label into the workbench text catalog; same portal site, key re-texted only.
       "components/model3d/referenceImage/ReferenceImagePlacement.tsx:ReferenceImagePlacement > createPortal(<div aria-label={workbenchText('ReferenceImagePlacement.referenceImageCorn...",
@@ -338,9 +340,31 @@ describe('WO UI-70-R5 / 2. the current tree passes -- every route it uses is san
       'lib/sketch/printDrawing.ts:printSketchDocument > frame.contentDocument',
       'lib/sketch/printDrawing.ts:printSketchDocument > frame.contentWindow',
       'components/model3d/form/formInteraction.ts:dragBoxTo > document.body.appendChild(shape)',
-      'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div id=\"pendant-pairing-popover\" ref={popoverRef} className=\"pendant-pop...',
-      // WO-3279 (WO-3324): kit Tooltip transient fixed portal.
-      'components/kit/surfaces/tooltip.tsx:useTooltip > createPortal( <span ref={tipRef} id={id} role="tooltip" className="kit-tooltip" data-ki...',
+      // Group C (11-14): the pendant popover re-keyed onto the kit Surface; two New UI portals sanctioned by name.
+      'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div data-kit=\"Surface\" id=\"pendant-pairing-popover\" ref={popoverRef} cla...',
+      'ui2/toolpath/OperationRowMenu.tsx:OperationRowMenu > createPortal( <div ref={menu} className=\"ui2-op-menu\" role=\"dialog\" aria-label={label} ...',
+      'components/model3d/tree/TreeContextMenu.tsx:DeleteConfirmDialog > createPortal(dialog, host)',
+      // The owner 11-20: the Set up gamepad window portals onto the New UI shell so the Control page cannot paint over it.
+      'components/machine/GamepadSetupWindow.tsx:GamepadSetupWindow > createPortal(dialog, host)',
+      // WO-3279 (WO-3324): kit Tooltip transient fixed portal, re-keyed to useTipCore on ui/m2.
+      // ui/m2 New UI lanes: each site read at its source and sanctioned by name.
+      "components/kit/actions/ViewCube.tsx:ViewCube > createPortal( <ContextMenu title={t('viewMenu')} items={items} at={menu} onClose={() =>...",
+      'components/kit/surfaces/modalHost.tsx:ModalHost > createPortal(inner, content)', // P2-11
+      "components/kit/surfaces/tooltip.tsx:useTipCore > createPortal( <span ref={tipRef} id={id} role=\"tooltip\" className=\"kit-tooltip\" data-ki...",
+      "components/machine/ControlPage.tsx:ControlPage > createPortal(<div className=\"ui2-control ui2-control-machinebar\" data-compact={runSize....",
+      // P1-34 (11-21): the Program module's Fit trace and Park + clamp portalled into the Macros card's in-flow row.
+      "components/machine/ProgramPanel.tsx:ProgramPanel > createPortal(<>{cloneElement(fitTraceButton, { className: 'control-macro-btn macro-neut...",
+      // WO-3391 (W3-4): the Post card's portal moved to the kit SlotFill (the one shell-slot host), so its own entry is gone.
+      "components/model3d/runtime/ModelSceneRuntime.tsx:ModelSceneRuntimeDocument > createPortal(<WorkbenchLeftPanel w={w} />, browserSlot)",
+      "components/kit/surfaces/slotFill.tsx:SlotFill > createPortal(children, slot)",
+      "components/model3d/runtime/ModelSceneRuntime.tsx:useInspectTool > createPortal(<WorkbenchInspectBody w={w} tool={tool} />, slot)",
+      "components/model3d/runtime/ModelSceneRuntime.tsx:ModelSceneRuntimeDocument > createPortal(<WorkbenchStatusLine w={w} />, statusSlot)",
+      "ui2/model/bodyMenu.ts:pickColour > document.body.appendChild(input)",
+      "ui2/model/viewFurniture.tsx:ModelViewToolbar > createPortal(bar, holder)",
+      "ui2/setup/layerCommands.ts:pick > document.body.appendChild(input)",
+      "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropMenu > createPortal( <ContextMenu title={label} untitled items={items} at={{ x: box.left, y: b...",
+      "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropPanel > createPortal( <div ref={el => { panel.current = el if (el === null) return // As Contex...",
+      "ui2/sketch/pickImage.ts:pickReferenceImage > document.body.appendChild(input)",
       'components/machine/MacroAskDialog.tsx:mountMacroAskDialog > document.body.appendChild(host)',
     ].sort())
   })
@@ -351,7 +375,7 @@ describe('WO UI-70-R5 / 2. the current tree passes -- every route it uses is san
 // ---------------------------------------------------------------------------
 
 describe('WO UI-70-R5 / 2b. the sanctions artifact matches its derivation', () => {
-  const ARTIFACT = path.join(process.cwd(), 'src', 'tests', 'evidence', 'UI-70', 'OVERLAY-AUTHORING-SANCTIONS.md')
+  const ARTIFACT = path.join(process.cwd(), 'src', 'tests', 'fixtures', 'UI-70', 'OVERLAY-AUTHORING-SANCTIONS.md')
 
   it('OVERLAY-AUTHORING-SANCTIONS.md is byte-identical to renderSanctionsArtifact(SANCTIONED_AUTHORING)', () => {
     const rendered = renderSanctionsArtifact()
@@ -365,7 +389,7 @@ describe('WO UI-70-R5 / 2b. the sanctions artifact matches its derivation', () =
     // rewrite the checkout, so a byte gate failing for that reason would be
     // noise rather than drift (WORKER-CHARTER item 11's CRLF trap).
     expect(
-      readFileSync(ARTIFACT, 'utf8').replace(/\r\n/g, '\n'),
+      readFileSync(fixturePath(ARTIFACT), 'utf8').replace(/\r\n/g, '\n'),
       'OVERLAY-AUTHORING-SANCTIONS.md has DRIFTED from the derivation it is generated from.',
     ).toBe(rendered.replace(/\r\n/g, '\n'))
   })
@@ -451,6 +475,7 @@ describe('WO UI-70-R5 / 3. the sanctioned list cannot go stale, understate, or l
     const outOfFlow = SANCTIONED_AUTHORING.filter((s) => s.authorsOutOfFlow).map((s) => s.key).sort()
     // Each added surface has its exact sanction and census recipe above.
     expect(outOfFlow).toEqual([
+      'components/kit/inputs/GroupedSelect.tsx:GroupedSelect > createPortal( <div ref={list} id={listId} role="listbox" aria-label={p.ariaLabel} class...',
       'components/model3d/referenceImage/ReferenceImageCalibration.tsx:ReferenceImageCalibration > createPortal(<> {points.length < 2 && <WorkbenchConfirmBar testId="reference-image-cali...',
       // WO-2784 RE-PIN: WO-2322 (686f74ad2f, landed a43dc7cf90) moved the corner-handles aria-label into the workbench text catalog; same portal site, key re-texted only.
       "components/model3d/referenceImage/ReferenceImagePlacement.tsx:ReferenceImagePlacement > createPortal(<div aria-label={workbenchText('ReferenceImagePlacement.referenceImageCorn...",
@@ -458,9 +483,20 @@ describe('WO UI-70-R5 / 3. the sanctioned list cannot go stale, understate, or l
       'lib/sketch/printDrawing.ts:printSketchDocument > document.body.appendChild(frame)',
       "lib/sketch/printDrawing.ts:printSketchDocument > document.createElement('iframe')",
       'components/model3d/form/formInteraction.ts:dragBoxTo > document.body.appendChild(shape)',
-      'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div id=\"pendant-pairing-popover\" ref={popoverRef} className=\"pendant-pop...',
-      // WO-3279 (WO-3324): kit Tooltip transient fixed portal.
-      'components/kit/surfaces/tooltip.tsx:useTooltip > createPortal( <span ref={tipRef} id={id} role="tooltip" className="kit-tooltip" data-ki...',
+      // Group C (11-14): the pendant popover re-keyed onto the kit Surface; two New UI portals sanctioned by name.
+      'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div data-kit=\"Surface\" id=\"pendant-pairing-popover\" ref={popoverRef} cla...',
+      'ui2/toolpath/OperationRowMenu.tsx:OperationRowMenu > createPortal( <div ref={menu} className=\"ui2-op-menu\" role=\"dialog\" aria-label={label} ...',
+      'components/model3d/tree/TreeContextMenu.tsx:DeleteConfirmDialog > createPortal(dialog, host)',
+      // The owner 11-20: the Set up gamepad window portals onto the New UI shell so the Control page cannot paint over it.
+      'components/machine/GamepadSetupWindow.tsx:GamepadSetupWindow > createPortal(dialog, host)',
+      // WO-3279 (WO-3324): kit Tooltip transient fixed portal, re-keyed to useTipCore on ui/m2.
+      // ui/m2 New UI lanes: each site read at its source and sanctioned by name.
+      "components/kit/actions/ViewCube.tsx:ViewCube > createPortal( <ContextMenu title={t('viewMenu')} items={items} at={menu} onClose={() =>...",
+      'components/kit/surfaces/modalHost.tsx:ModalHost > createPortal(inner, content)', // P2-11
+      "components/kit/surfaces/tooltip.tsx:useTipCore > createPortal( <span ref={tipRef} id={id} role=\"tooltip\" className=\"kit-tooltip\" data-ki...",
+      "ui2/setup/layerCommands.ts:pick > document.body.appendChild(input)",
+      "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropMenu > createPortal( <ContextMenu title={label} untitled items={items} at={{ x: box.left, y: b...",
+      "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropPanel > createPortal( <div ref={el => { panel.current = el if (el === null) return // As Contex...",
       'components/machine/MacroAskDialog.tsx:mountMacroAskDialog > document.body.appendChild(host)',
       'cam3d/dev/devPage.ts:mountCam3dDevPage > root.appendChild(page)',
       'lib/sketch/sketcher/sketchInteraction.ts:updateMarquee > this.host.container.appendChild(this.marqueeDiv)',

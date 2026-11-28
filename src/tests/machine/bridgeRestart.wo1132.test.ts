@@ -155,6 +155,7 @@ function loadMain({
     }
     constructor(_options: unknown) { windows.push(this) }
     once = vi.fn()
+    on = vi.fn() // P7-1: native close subscriptions use BrowserWindow's event API.
     show = vi.fn()
     loadURL = vi.fn(async () => {})
     static getAllWindows = () => windows
@@ -523,7 +524,7 @@ describe('WO-1132 Definition page control', () => {
 
     const button = await screen.findByTestId('machine-controller-restart-bridge') as HTMLButtonElement
     await waitFor(() => expect(button.disabled).toBe(true))
-    expect(button.title).toContain('not configured')
+    expect(button.getAttribute('data-tooltip')).toContain('not configured')
     expect(screen.getByTestId('machine-controller-bridge-state').textContent).toContain(
       'liencam-bridge.exe is missing or not configured on this computer.',
     )

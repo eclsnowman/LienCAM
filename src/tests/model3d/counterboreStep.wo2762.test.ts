@@ -69,7 +69,7 @@ const { createLocalGeomService } = await import('../../geom')
 const { createFakeGeomClient } = await import('./fakeGeomClient')
 const { useCamStore } = await import('../../store')
 
-const PART = (name: string) => resolve(process.cwd(), 'src/tests/evidence/WO-2757', name)
+const PART = (name: string) => resolve(process.cwd(), 'src/tests/fixtures/WO-2757', name)
 const PI = Math.PI
 
 type V3 = { x: number; y: number; z: number }

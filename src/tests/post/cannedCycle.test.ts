@@ -34,7 +34,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function holeLoop(id: string, cx: number, cy = 0): LoopData {
@@ -121,6 +121,17 @@ describe('reconstructDrillCycles', () => {
     expect(res.program.dwellSec).toBeUndefined()
     // Each hole still reaches its own bottom (min plunge Z), regardless of pecks.
     expect(res.program.holes.map(h => h.bottomZ)).toEqual([-10, -10, -10])
+  })
+
+  it('(2b) auto -> G81 when no hole is deep, G83 with the toolpath\'s 1 x diameter peck when all are, expanded (no error) for a mix', () => {
+    const params = makeDrillParams({ cycleType: 'auto' })
+    const shallow = reconstructDrillCycles(makeOp(params), buildDrillToolpath(makePayload(params)))
+    expect(shallow.ok && shallow.program.gWord).toBe('G81')
+    const deep = reconstructDrillCycles(makeOp(params), buildDrillToolpath(makePayload(params, { h1: -20, h2: -20, h3: -20 })))
+    expect(deep.ok && deep.program.gWord).toBe('G83')
+    expect(deep.ok && deep.program.peckQ).toBe(5)
+    const mixed = reconstructDrillCycles(makeOp(params), buildDrillToolpath(makePayload(params, { h1: -4, h2: -7, h3: -20 })))
+    expect(mixed.ok ? null : mixed.code).toBe('DRILL_AUTO_EXPANDED')
   })
 
   it('(3) dwell -> G82 with dwellSec = params.dwell (seconds)', () => {

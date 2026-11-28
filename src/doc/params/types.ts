@@ -112,6 +112,9 @@ export type ParamDiagCode =
   | 'PARAM_CYCLE'
   | 'PARAM_UNKNOWN_FUNCTION'
   | 'PARAM_MATH_DOMAIN'
+  /** B-04 slice 2 (EDIT-TIME): the new value makes a sketch that uses the parameter impossible.
+   *  `params.reason` is the operator's sentence ("w = 5 makes Sketch 2 impossible: ..."). */
+  | 'PARAM_SKETCH_IMPOSSIBLE'
 
 export interface ParamDiag {
   code: ParamDiagCode

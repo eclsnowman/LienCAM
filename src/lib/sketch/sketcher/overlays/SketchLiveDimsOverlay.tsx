@@ -3,6 +3,7 @@ import { useSketcherTool } from '../useSketcherTool'
 import { sketcherToolStore } from '../toolStore'
 import { liveDrawLabels, liveDimSlots, type LiveDimLabel } from '../../tools/liveDims'
 import type { SketcherOverlaySurface, SketcherOverlaysPort } from './port'
+import { posedSurface } from './port'
 
 // Live draw-dimension labels: while a rectangle / ellipse
 // tool is rubber-banding, small DISPLAY-ONLY numeric labels sit just OUTSIDE
@@ -71,7 +72,7 @@ export function SketchLiveDimsOverlay({ port }: Props) {
     let raf = 0
     const tick = () => {
       raf = requestAnimationFrame(tick)
-      const vp = port.getSurface()
+      const vp = posedSurface(port)
       const root = rootRef.current
       if (!vp || !root) return
       const cursor = vp.getLastSketchCursor()
@@ -107,7 +108,7 @@ export function SketchLiveDimsOverlay({ port }: Props) {
     <div className="sketch-dim-layer sketch-live-dim-layer" ref={rootRef}>
       {liveDimSlots(kind).map((slot) => {
         const label = initial.find((l) => l.key === slot)
-        const vp = port.getSurface()
+        const vp = posedSurface(port)
         const s = label && vp ? labelScreenPos(vp, label) : null
         return (
           <div

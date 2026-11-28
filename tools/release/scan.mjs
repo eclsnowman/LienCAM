@@ -15,7 +15,11 @@ import {
 const MAX_FILE_BYTES = 50 * 1024 * 1024
 const MANIFEST_PATH = fileURLToPath(new URL('./manifest.json', import.meta.url))
 
-const COMMERCIAL_PATTERN = /\b(?:Mastercam|MeshCAM|Onshape|SolidWorks|Vectric|Aspire|Carveco|Esprit|Easel|PathPilot|Tormach|Estlcam|ArtCAM|PowerMill|HSMWorks|Autodesk|Fusion\s+360|Mach3|Mach4|Masso|Centroid\s+(?:Acorn|CNC12)|CNC12|Carbide\s+Create)\b/gi
+const COMMERCIAL_PATTERN = /\b(?:Mastercam|MeshCAM|Onshape|SolidWorks|Vectric|Aspire|Carveco|Esprit|Easel|PathPilot|Tormach|Estlcam|ArtCAM|PowerMill|HSMWorks|Autodesk|Fusion\s+360|Mach3|Mach4|Masso|Centroid\s+(?:Acorn|CNC12)|CNC12|Carbide\s+Create|Carbide\s+Motion|Universal\s+G-code\s+Sender|SheetCAM|CamBam|Cut2D|BobCAD|SolidCAM|CAMWorks|GibbsCAM|hyperMILL|FeatureCAM|Edgecam|Alphacam|LightBurn|Shapr3D|CATIA|SketchUp|Siemens\s+NX)\b/gi
+// Capitalised product words that are also ordinary words or lowercase ids (a `fusion` preset id, `vcarve` operation ids,
+// "high-speed machining"), so only the spelling the product uses matches. Fusion and HSM are Autodesk's.
+const COMMERCIAL_CASED_PATTERN = /\b(?:Fusion|HSM|VCarve|Inventor|Creo|Rhino|UGS)\b/g
+
 const COMMERCIAL_RULES = new Map([
   ['mastercam', 'mastercam'], ['meshcam', 'meshcam'], ['onshape', 'onshape'],
   ['solidworks', 'solidworks'], ['vectric', 'vectric'], ['aspire', 'aspire'],
@@ -25,7 +29,12 @@ const COMMERCIAL_RULES = new Map([
   ['autodesk', 'autodesk'], ['fusion 360', 'fusion-360'], ['mach3', 'mach3'],
   ['mach4', 'mach4'], ['masso', 'masso'], ['centroid acorn', 'centroid-acorn'],
   ['centroid cnc12', 'centroid-cnc12'], ['cnc12', 'centroid-cnc12'],
-  ['carbide create', 'carbide-create'],
+  ['carbide create', 'carbide-create'], ['carbide motion', 'carbide-motion'],
+  ['universal g-code sender', 'ugs'], ['ugs', 'ugs'], ['sheetcam', 'sheetcam'], ['cambam', 'cambam'], ['cut2d', 'cut2d'],
+  ['bobcad', 'bobcad'], ['solidcam', 'solidcam'], ['camworks', 'camworks'], ['gibbscam', 'gibbscam'], ['hypermill', 'hypermill'],
+  ['featurecam', 'featurecam'], ['edgecam', 'edgecam'], ['alphacam', 'alphacam'], ['lightburn', 'lightburn'], ['shapr3d', 'shapr3d'],
+  ['catia', 'catia'], ['sketchup', 'sketchup'], ['siemens nx', 'siemens-nx'], ['fusion', 'fusion-360'], ['hsm', 'autodesk'],
+  ['vcarve', 'vectric'], ['inventor', 'autodesk'], ['creo', 'creo'], ['rhino', 'rhino'],
 ])
 
 const PERSONAL_RULES = [
@@ -109,7 +118,20 @@ export function scanPersonalText(file, text, scanAllowlist = manifestFromDisk().
       }
     }
   }
-  return hits
+  // The landing scan (runner landingPersonalNameHits) calls this directly: honour the manifest's
+  // per-path rule exceptions here too, the way scanDirectory does (WO-3422 CHANGELOG links refused).
+  return hits.filter(hit => !matchesException(hit, scanAllowlist.ruleExceptions ?? []))
+}
+
+// Shared by the private release-notes draft; keep its naming check aligned with export.
+export function commercialNames(text) {
+  const general = [...text.matchAll(new RegExp(COMMERCIAL_PATTERN))]
+  // The short cased spelling may already be part of a complete product name.
+  // Count each occurrence once while retaining separate occurrences in the text.
+  const cased = [...text.matchAll(new RegExp(COMMERCIAL_CASED_PATTERN))]
+    .filter(match => !general.some(full => match.index >= full.index && match.index + match[0].length <= full.index + full[0].length))
+  return [...general, ...cased]
+    .map(match => match[0].replace(/\s+/g, ' '))
 }
 
 function scanText(hits, file, text, scanAllowlist) {
@@ -117,9 +139,7 @@ function scanText(hits, file, text, scanAllowlist) {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
     const lineNumber = index + 1
-    COMMERCIAL_PATTERN.lastIndex = 0
-    for (const match of line.matchAll(COMMERCIAL_PATTERN)) {
-      const name = match[0].replace(/\s+/g, ' ')
+    for (const name of commercialNames(line)) {
       const ruleName = COMMERCIAL_RULES.get(name.toLowerCase())
       hits.push({ file, line: lineNumber, rule: `commercial:${ruleName}`, detail: `forbidden ${name}` })
     }
@@ -134,6 +154,13 @@ function scanText(hits, file, text, scanAllowlist) {
       hits.push({ file, line: lineNumber, rule: 'secret:token', detail: 'credential token pattern' })
     }
   }
+}
+
+// P0-369: the landing check runs the same commercial, personal and secret rules on a PR's added lines.
+export function scanReleaseText(file, text, scanAllowlist = manifestFromDisk().scan) {
+  const hits = []
+  scanText(hits, file, text, scanAllowlist)
+  return hits.filter(hit => !matchesException(hit, scanAllowlist.ruleExceptions ?? []))
 }
 
 function sampleContainsNull(path, size) {

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3031 (alpha.3 A3-13): the kernel entry and leads service at parity with today's entries.
 //
 // Oracle: today's engine, untouched. Shadows on today's entry code record every call the
@@ -33,7 +34,7 @@ interface RoughCall {
 const rec = vi.hoisted(() => ({
   linking: {
     entryType: 'ramp_linear', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0,
-    retractType: 'full', transitionType: 'safe_height',
+
   } as LinkingParams,
   builders: [] as BuilderCall[],
   ramps: [] as RampCall[],
@@ -49,6 +50,8 @@ vi.mock('../../components/modals/newOperationModalDefaults', async (importOrigin
   typedMock<typeof import('../../components/modals/newOperationModalDefaults')>({
     ...(await importOriginal<typeof import('../../components/modals/newOperationModalDefaults')>()),
     defaultLinking: rec.linking,
+    defaultChamferParams: { ...(await importOriginal<typeof import('../../components/modals/newOperationModalDefaults')>()).defaultChamferParams, entryPolicy: 'authored' },
+    defaultContourParams: { ...(await importOriginal<typeof import('../../components/modals/newOperationModalDefaults')>()).defaultContourParams, entryPolicy: 'authored' },
   }))
 vi.mock('../../lib/cam/moves', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/cam/moves')>()
@@ -205,6 +208,7 @@ interface Program {
   entryType: kernel.EntryType
   moves: ReadonlyArray<ToolpathMove>
   status: string
+  stockTopZ: number
   feedRate?: number
 }
 const programs: Program[] = []
@@ -222,6 +226,7 @@ async function production(): Promise<void> {
       for (const call of rec.arcs.slice(arcsBefore)) call.family = scenario.operation
       programs.push({
         label: `${label} ${entryType}`, family: scenario.operation, entryType, moves: reading.moves, feedRate: FALLBACK_FEED,
+        stockTopZ: reading.stockTopWcs,
         status: `${reading.status} ${reading.errorMessage ?? reading.authoringError ?? ''}`.trim(),
       })
     }
@@ -237,6 +242,7 @@ async function production(): Promise<void> {
   readings.forEach((reading, index) => programs.push({
     label: `closed box raised: adaptive 3D #${index + 1}`, family: 'adaptive_3d', entryType: defaultLinking.entryType,
     moves: reading.moves, status: `${reading.status}${reading.errorMessage ? ` (${reading.errorMessage})` : ''}`,
+    stockTopZ: reading.stockTopWcs,
   }))
 }
 
@@ -282,7 +288,8 @@ function replayRough(call: RoughCall): { found: number; equal: number; unmatched
     const centre = call.centres.find(c => {
       if (c.radius < floor) return false
       const r = kernel.helixOrbitRadius(c.radius)
-      return start.x === c.x + r && start.y === c.y
+      // P1-E3d (spec E3): the helix start bearing turns so its floor turn ends where the cut starts.
+      return Math.abs(Math.hypot(start.x - c.x, start.y - c.y) - r) < 1e-9
     })
     // A ramp descent from a rapid that no helix centre explains is not a helix (or is a miss).
     const pts = moves.slice(i, Math.min(moves.length, i + 6))
@@ -298,16 +305,23 @@ function replayRough(call: RoughCall): { found: number; equal: number; unmatched
       sampling: { kind: 'turns', segmentsPerTurn: kernel.ENTRY_GATES.helix_segments_per_turn_3d.value, cleanupTurn: true, maxPoints: kernel.ENTRY_GATES.helix_max_points.value },
       role: 'ramp', direction: dir,
     })
-    const today = moves.slice(i + 1, i + 1 + rebuilt.length).map(m => ({ type: 'feed', x: m.x, y: m.y, z: m.z, role: m.role }))
-    if (json(today) === json(rebuilt)) equal++
+    // Rotate the bearing-0 rebuild onto the start bearing production chose.
+    const turn = Math.atan2(start.y - centre.y, start.x - centre.x), cos = Math.cos(turn), sin = Math.sin(turn)
+    const today = moves.slice(i + 1, i + 1 + rebuilt.length)
+    const same = today.length === rebuilt.length && today.every((m, k) => {
+      const b = rebuilt[k], dx = b.x - centre.x, dy = b.y - centre.y
+      return m.t === 'feed' && m.role === b.role && Math.abs(m.z - b.z) < 1e-9
+        && Math.abs(m.x - (centre.x + dx * cos - dy * sin)) < 1e-9 && Math.abs(m.y - (centre.y + dx * sin + dy * cos)) < 1e-9
+    })
+    if (same) equal++
     else unmatched.push(`level z=${call.z} move ${i} differs`)
   }
   return { found, equal, unmatched }
 }
 
-const EVIDENCE = resolvePath('src/tests/evidence/WO-3031/parity.json')
+const EVIDENCE = resolvePath('src/tests/fixtures/WO-3031/parity.json')
 const sourceConst = (path: string, name: string): number => {
-  const source = readFileSync(resolvePath(path), 'utf8')
+  const source = readFileSync(fixturePath(resolvePath(path)), 'utf8')
   const match = new RegExp(`const ${name}\\s*=\\s*([0-9.]+)`).exec(source)
   if (match) return Number(match[1])
   // WO-3018: an engine constant may now read the adaptive policy record (`= AP.group.key`);
@@ -330,9 +344,12 @@ describe('WO-3031 kernel entry at parity with today\'s entries', () => {
     ] as const) expect(families.has(family), family).toBe(true)
     for (const program of programs) expect(program.moves.length, `${program.label}: ${program.status}`).toBeGreaterThan(0)
     expect(rec.builders.some(c => c.name === 'helixDescent')).toBe(true)
-    expect(rec.builders.some(c => c.name === 'rampTo')).toBe(true)
-    // rampDescent is reached through rampTo on these rows (Pocket's inside-out default helixes);
-    // any direct production call is replayed below, and the units file compares it on a grid.
+    // Rule 7 (bisect, first parent): rampTo had its last production caller on these rows in Chamfer;
+    // #1261 (426f7ac36, spec sweep 2D-B: chamfer ramp at the set angle) and #1267 before it (Contour,
+    // aa880ab08f) moved both onto their own landing-aware loop ramps. rampTo is now reached only as their
+    // fallback for a ramp longer than 50 loops, which no row here makes, so it has no call to replay;
+    // entryUnits.wo3031 still compares the kernel's rampTo with today's on a grid.
+    // Any recorded shared ramp call is replayed below; units cover it on a grid.
     expect(rec.fits.length).toBeGreaterThan(0)
     // WO-3168 (35bb15a31d, found by bisect): Thread Mill's cutting helices ride Bore's
     // native helical arcs, so today's thread helix builder has no production caller left.
@@ -394,6 +411,7 @@ describe('WO-3031 kernel entry at parity with today\'s entries', () => {
     const leadKinds: Record<string, Record<string, number>> = {}
     const leadMisses: string[] = []
     let fullFeedPlunges = 0
+    const fullFeedWitnesses: unknown[] = []
     for (const program of programs) {
       for (const span of kernel.entrySpans(program.moves)) {
         const cell = ((observed[program.family] ??= {})[program.entryType] ??= {})
@@ -405,7 +423,12 @@ describe('WO-3031 kernel entry at parity with today\'s entries', () => {
         // Feed Height above the stock is fed at the cutting feed with role rapid - drill2d.ts:180,
         // the WO-3026 parity exception - and is not a plunge.)
         const plungeMoves = program.moves.slice(span.start, span.end).filter(m => m.role === 'plunge')
-        if (program.feedRate !== undefined && plungeMoves.some(m => m.feed === program.feedRate)) fullFeedPlunges++
+        // Spec H2, #870: the fed approach above the raw stock is air, even
+        // when tagged plunge. The slow-plunge requirement applies IN material.
+        if (program.feedRate !== undefined && plungeMoves.some(m => m.feed === program.feedRate && m.z < program.stockTopZ - 1e-9)) {
+          fullFeedPlunges++
+          fullFeedWitnesses.push({ label: program.label, moves: plungeMoves })
+        }
       }
       // Lead runs: maximal runs of lead_in / lead_out moves.
       for (let i = 1; i < program.moves.length; i++) {
@@ -421,8 +444,29 @@ describe('WO-3031 kernel entry at parity with today\'s entries', () => {
         if (!kernel.PARITY_ENTRY_TABLE[program.family].leads.includes(kind)) leadMisses.push(`${program.label} lead@${i} ${kind} not in the row`)
         // Thread Mill's tangent semicircles are compared on their recorded calls (arcLead) above.
         if (kind !== 'helix' && !(kind === 'arc' && program.family === 'thread_mill')) {
-          const rebuilt = kernel.rebuildLeadRun(from, run)
-          if (!rebuilt || json(rebuilt) !== json(run)) leadMisses.push(`${program.label} lead@${i} ${kind} not rebuilt`)
+          // P1-T2 (Architect 11-12): the load-feed pass may split a straight lead piece where its
+          // feed drops (50 to 100%, never above the row). Fold those splits back, at the row feed,
+          // then the library must rebuild the lead's geometry exactly at its row feed, and every
+          // posted piece stays within T2.
+          const folded: ToolpathMove[] = []
+          for (const m of run) {
+            const p = folded.at(-1), q = folded.length > 1 ? folded.at(-2)! : from
+            const { feed: _a, ...mRest } = m, { feed: _b, ...pRest } = p ?? m
+            const ux = p ? p.x - q.x : 0, uy = p ? p.y - q.y : 0, uz = p ? p.z - q.z : 0
+            const vx = p ? m.x - p.x : 0, vy = p ? m.y - p.y : 0, vz = p ? m.z - p.z : 0
+            const cross = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+            if (p && m.type === 'feed' && p.type === 'feed' && m.feed !== p.feed
+              && json({ ...mRest, x: 0, y: 0, z: 0 }) === json({ ...pRest, x: 0, y: 0, z: 0 })
+              && ux * vx + uy * vy + uz * vz > 0 && cross <= 1e-9 * Math.max(1, Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz)))
+              folded[folded.length - 1] = { ...m, feed: Math.max(p.feed ?? 0, m.feed ?? 0) }
+            else folded.push({ ...m })
+          }
+          const top = Math.max(...run.map(m => m.feed ?? 0))
+          const rebuilt = kernel.rebuildLeadRun(from, folded.map(m => ({ ...m, feed: m.feed === undefined ? undefined : top })))
+          const feedless = (moves: readonly ToolpathMove[]) => json(moves.map(({ feed: _feed, ...rest }) => rest))
+          const withinT2 = run.every(m => m.feed === undefined ? rebuilt?.every(r => r.feed === undefined) : m.feed <= top && m.feed >= 0.5 * top)
+          if (!rebuilt || feedless(rebuilt) !== feedless(folded) || !withinT2 || rebuilt.some(r => r.feed !== undefined && r.feed !== top))
+            leadMisses.push(`${program.label} lead@${i} ${kind} not rebuilt`)
         }
         i = end - 1
       }
@@ -443,7 +487,7 @@ describe('WO-3031 kernel entry at parity with today\'s entries', () => {
     expect(outside.slice(0, 20)).toEqual([])
     expect(leadMisses.slice(0, 20)).toEqual([])
     // M-ENTRY-1 on these rows: no plunge is fed at the cutting feed today.
-    expect(fullFeedPlunges).toBe(0)
+    expect(fullFeedPlunges, JSON.stringify(fullFeedWitnesses)).toBe(0)
     for (const family of ['pocket_2d', 'adaptive_clearing_2d', 'contour_2d', 'bore', 'thread_mill', 'adaptive_3d'] as const) {
       expect(Object.keys(observed[family] ?? {}).length, family).toBeGreaterThan(0)
     }
@@ -467,8 +511,8 @@ describe('WO-3031 kernel entry at parity with today\'s entries', () => {
     expect(kernel.HELIX_FI_STEP).toBe(todayThread.HELIX_FI_STEP)
     expect(kernel.HELIX_ARC_MIN_CHORD_MM).toBe(todayThread.HELIX_ARC_MIN_CHORD_MM)
     // The 3D rough's straight-descent rule: at most one uncut column, or a share within 5 %.
-    expect(/const allowed = read\.uncutColumns <= 1 \|\| read\.fraction <= plungeAllowance;/.test(readFileSync(resolvePath('src/cam3d/rough/emit.ts'), 'utf8'))).toBe(true)
-    expect(/assertStraightDescentIsClear/.test(readFileSync(resolvePath('src/cam3d/rough/emit.ts'), 'utf8'))).toBe(true)
+    expect(/const allowed = read\.uncutColumns <= 1 \|\| read\.fraction <= plungeAllowance;/.test(readFileSync(fixturePath(resolvePath('src/cam3d/rough/emit.ts')), 'utf8'))).toBe(true)
+    expect(/assertStraightDescentIsClear/.test(readFileSync(fixturePath(resolvePath('src/cam3d/rough/emit.ts')), 'utf8'))).toBe(true)
     // Conventions: today's stored defaults.
     expect(c.linking_entry_type.value).toBe(defaultLinking.entryType)
     expect(c.ramp_angle_2d.value).toBe(defaultLinking.rampAngle)

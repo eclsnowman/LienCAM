@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +21,7 @@ import { describe, expect, it } from 'vitest'
 // against main's Bridge.cs as the negative control.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
@@ -70,7 +71,13 @@ public static class Wo1990CadenceHarness {
         if ((head[0] & 0x0f) != 1) continue;
         string text = Encoding.UTF8.GetString(data);
         if (!text.StartsWith("{\\"t\\":\\"status\\"")) continue;
-        lock (gate) frames.Add(new KeyValuePair<long, string>(clock.ElapsedMilliseconds, text));
+        // Optional readAtMs changes on every read; cadence compares board facts.
+        object parsed; Json.TryParse(text, out parsed);
+        // Json.TryParse returns objects as Dictionary<string, object>; Json.Obj
+        // is the writer's type only (Json.cs object model).
+        string facts = Json.Write(((Dictionary<string, object>)parsed)["v"]);
+        lock (gate) frames.Add(new KeyValuePair<long, string>(clock.ElapsedMilliseconds,
+          "{\\"t\\":\\"status\\",\\"v\\":" + facts + "}"));
       }
     } catch { }
   }
@@ -219,7 +226,7 @@ function runHarness(): Map<string, string> {
     'Enable1=True', 'ActiveLow1=True', 'Description1=drive alarm', 'Port1=3', 'Pin1=13',
     '',
   ].join('\r\n'))
-  writeFileSync(fake, patchFake(readFileSync(FAKE_BOARD_SOURCE, 'utf8')))
+  writeFileSync(fake, patchFake(readFileSync(fixturePath(FAKE_BOARD_SOURCE), 'utf8')))
   writeFileSync(source, HARNESS)
   try {
     try {

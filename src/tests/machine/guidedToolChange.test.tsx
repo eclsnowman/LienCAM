@@ -1,3 +1,4 @@
+// Owner 2026-11-10 8:55 PM CT: say install; omit tightening instructions.
 // @vitest-environment jsdom
 //
 // MACHINE-CONTROL stage 12: the guided M6 tool change, end to end against the
@@ -243,13 +244,13 @@ describe('ProgramPanel tool-change card', () => {
         mode: 'toolChange',
         tool: 2,
         resumeLine: 5,
-        message: 'Insert T2 and snug it.',
+        message: 'Install T2.',
         warnings: [],
       }),
     )
     const card = screen.getByTestId('control-toolchange-card')
     expect(card.textContent).toContain('T2')
-    expect(screen.getByTestId('control-tc-message').textContent).toContain('Insert T2')
+    expect(screen.getByTestId('control-tc-message').textContent).toContain('Install T2')
     expect(screen.getByTestId('control-tc-continue')).toBeTruthy()
     act(() =>
       useMachineControl.getState().setToolChange({
@@ -261,7 +262,9 @@ describe('ProgramPanel tool-change card', () => {
         warnings: ['The spindle will START.'],
       }),
     )
-    expect(screen.getByTestId('control-toolchange-card').textContent).toContain('spindle will START')
+    // Owner 2026-11-21: informational ready cards leave the screen.
+    expect(screen.queryByTestId('control-toolchange-card')).toBeNull()
+    expect(useMachineControl.getState().consoleLines.map(l => l.text)).toContain('The spindle will START.')
     expect(screen.queryByTestId('control-tc-continue')).toBeNull()
   })
 })

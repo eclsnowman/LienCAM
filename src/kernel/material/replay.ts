@@ -6,7 +6,7 @@
 //     1 000 000 columns; PARITY_REPLAY);
 //   - each operation's persisted moves walked as linear sweeps (today's
 //     toolpathMovesToLinearSweeps: every move advances the cursor, only
-//     stock-cutting roles sweep, arcs walked along the arc at sagitta cell / 4);
+//     stock-cutting roles sweep, arcs walked along the arc at sagitta min(cell / 4, 0.0005 mm));
 //   - swept with the replay cutter today's stockCutterOf picks per tool type
 //     (PARITY_REPLAY_CUTTER: a bull nose replays as a ball, a drill as a flat
 //     lifted by its point length, anything else is not replayed);
@@ -27,6 +27,8 @@ export const PARITY_REPLAY = Object.freeze({
   budget: 1_000_000,
   /** Arcs are walked as chords whose sagitta stays within cell x this. */
   sagittaCells: 0.25,
+  /** Spec L3 (14e5784b78): never above 0.0005 mm, so a chord never erases a wall sliver an arc leaves. */
+  maxSagittaMm: 0.0005,
   source: Object.freeze(['src/store/toolReachInputs.ts:169', 'src/store/toolReachInputs.ts:170', 'src/store/toolReachInputs.ts:278']),
 })
 
@@ -172,7 +174,7 @@ export function replayOperationInto(field: DexelField, operation: MaterialOperat
   const cutter = replayCutterFor(operation, policy)!
   let sweeps: LinearMove[]
   try {
-    sweeps = cuttingSweeps(operation.moves!, field.cell * PARITY_REPLAY.sagittaCells)
+    sweeps = cuttingSweeps(operation.moves!, Math.min(field.cell * PARITY_REPLAY.sagittaCells, PARITY_REPLAY.maxSagittaMm))
   } catch (err) {
     return { replayed: false, note: `${operation.id}: result could not be read (${err instanceof Error ? err.message : String(err)}): treated as not cut` }
   }

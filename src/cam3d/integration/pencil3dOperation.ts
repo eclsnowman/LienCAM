@@ -1,3 +1,5 @@
+import { forwardEntryNotices } from '../../kernel/notices/entryReport';
+import type { RasterLinkContext } from '../../lib/cam/operationManifest';
 import type { Pencil3dParams } from '../../kernel/parameterTypes';
 export type { Pencil3dParams } from '../../kernel/parameterTypes';
 export { DEFAULT_PENCIL3D_PARAMS } from '../../kernel/parameterDefaults';
@@ -17,6 +19,7 @@ import {
 } from './parallel3dOperation';
 
 export interface ComputePencil3dArgs {
+  linking?: RasterLinkContext;
   partMesh: PartMesh; tool: Tool;
   feedrateOverride?: FeedrateOverride; params: Pencil3dParams;
   resolvedHeights: ResolvedParallel3dHeights; boundary?: readonly Ring[];
@@ -51,12 +54,13 @@ export async function computePencil3dMoves(args: ComputePencil3dArgs): Promise<{
     partMesh: args.partMesh, cutter, tolerance: args.params.tolerance,
     stockToLeave: args.params.stockToLeave,
     ...(args.params.finishDepth !== undefined ? { minFinishZ: args.resolvedHeights.topZ - args.params.finishDepth } : {}),
-    direction: args.params.direction, heights, zSeed,
+    direction: args.params.direction, linking: args.linking, heights, zSeed,
     ...(boundary !== undefined ? { boundary } : { xyBounds: {
       minX: args.partMesh.bounds.min[0], minY: args.partMesh.bounds.min[1],
       maxX: args.partMesh.bounds.max[0], maxY: args.partMesh.bounds.max[1],
     } }),
   }, { signal: args.signal, onProgress: args.onProgress });
+  forwardEntryNotices(ir.meta.params, message => { notices.push(message); });
   const computeTimeMs = performance.now() - started;
   const feeds = Object.prototype.hasOwnProperty.call(args, 'feedrateOverride')
     ? resolveFeedrates(args.tool, args.feedrateOverride) : undefined;

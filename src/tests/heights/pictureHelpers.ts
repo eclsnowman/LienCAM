@@ -15,7 +15,7 @@ import {
 import type { PathKind, PathPoint, ToolPlacement } from '../helpers/sideViewEvidence'
 import type { Tool, ToolHolder, ToolpathMove, Vec3 } from '../../types'
 
-export const DIR = 'src/tests/evidence/WO-1608'
+export const DIR = '.test-scratch/src/tests/evidence/WO-1608'
 export const RAISE = 50
 export const TOL = 0.01
 

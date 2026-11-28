@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2265: a bore started roughly in the middle with a nominal size probes
 // whatever the Clearance setting says (Operator 2026-09-30 at the machine, finding
 // C-1: Bore 12.5 mm, tip radius 1.5, Clearance 5 refused with "The bore is too
@@ -25,6 +26,7 @@ import {
 } from '../../lib/machine/probeRoutineExpand'
 import { FACTORY_BORE_CENTRE } from '../../lib/machine/probeRoutineFactory'
 import { resolveProbeConfig } from '../../lib/machine/toolTable'
+import { withRoundFaceLabels } from '../support/roundFaceLabels'
 
 const envelope = deriveMachineEnvelopeFromConvention(
   {
@@ -164,7 +166,7 @@ describe('WO-2265: the one refusal left - the tip does not fit', () => {
 
 // --- byte-identical for bores main already probes ---------------------------------
 
-const MAIN_FILE = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-2554', 'plans.repin.json')
+const MAIN_FILE = join(process.cwd(), 'src', 'tests', 'fixtures', 'WO-2554', 'plans.repin.json')
 
 function mainCases(): Record<string, unknown> {
   const plans: Record<string, unknown> = {}
@@ -194,7 +196,7 @@ describe('WO-2554: seek-only repin (outside plans separately match main)', () =>
     const mine = mainCases()
     if (process.env.WO2265_WRITE_MAIN === '1') writeFileSync(MAIN_FILE, `${JSON.stringify(mine, null, 2)}\n`)
     expect(existsSync(MAIN_FILE)).toBe(true)
-    const main = JSON.parse(readFileSync(MAIN_FILE, 'utf8')) as Record<string, unknown>
+    const main = withRoundFaceLabels(JSON.parse(readFileSync(fixturePath(MAIN_FILE), 'utf8')) as Record<string, unknown>)
     expect(Object.keys(main).sort()).toEqual(Object.keys(mine).sort())
     for (const name of Object.keys(main)) expect(mine[name], name).toEqual(main[name])
   })

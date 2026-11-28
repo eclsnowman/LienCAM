@@ -22,6 +22,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -37,8 +39,8 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', () => typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
-  SolidsWorkbenchPage: () => <div data-testid="solids-workbench-status">Ready</div>,
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', () => typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
+  ModelSceneRuntime: () => <div data-testid="solids-workbench-status">Ready</div>,
 }))
 
 const { default: App } = await import('../../App')
@@ -87,13 +89,13 @@ describe('NAV-BODY-ROW path 3: CAM-tab click carries a selected body over', () =
   it('a body selected in the Model workspace -> Setup tab carries its CAM row id + switches workspace', () => {
     act(() => {
       useCamStore.setState((s) => ({
-        project: { ...s.project, geometry: [modelGeo('gA1', 'leaf-1', 'Bracket')] },
+        project: { ...s.project, geometry: [modelGeo('gA1', 'leaf-1', 'Bracket'), modelGeo('pre-existing', 'other', 'Other')] },
       }))
       useModelSelectionBridge.getState().setModelSelection('leaf-1', undefined)
     })
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('mode-tab-setup'))
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
 
     expect(st().workspace).toBe('cam')
     expect(st().viewer.selectedGeometryId).toBe('gA1')
@@ -102,14 +104,14 @@ describe('NAV-BODY-ROW path 3: CAM-tab click carries a selected body over', () =
   it('no body selected -> tab click still switches workspace, leaves selectedGeometryId untouched', () => {
     act(() => {
       useCamStore.setState((s) => ({
-        project: { ...s.project, geometry: [modelGeo('gA1', 'leaf-1', 'Bracket')] },
+        project: { ...s.project, geometry: [modelGeo('gA1', 'leaf-1', 'Bracket'), modelGeo('pre-existing', 'other', 'Other')] },
         viewer: { ...s.viewer, selectedGeometryId: 'pre-existing' },
       }))
       // Bridge left at its beforeEach default: no selection.
     })
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('mode-tab-toolpath'))
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
 
     expect(st().workspace).toBe('cam')
     expect(st().viewer.selectedGeometryId).toBe('pre-existing')
@@ -118,13 +120,14 @@ describe('NAV-BODY-ROW path 3: CAM-tab click carries a selected body over', () =
   it('a selected body with NO CAM row yet (unsynced) -> never dead-ends, leaves existing selection alone', () => {
     act(() => {
       useCamStore.setState((s) => ({
+        project: { ...s.project, geometry: [modelGeo('pre-existing', 'other', 'Other')] },
         viewer: { ...s.viewer, selectedGeometryId: 'pre-existing' },
       }))
       useModelSelectionBridge.getState().setModelSelection('never-synced-leaf', undefined)
     })
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('mode-tab-simulation'))
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
 
     expect(st().workspace).toBe('cam')
     expect(st().viewer.selectedGeometryId).toBe('pre-existing')
@@ -145,7 +148,7 @@ describe('NAV-BODY-ROW path 3: CAM-tab click carries a selected body over', () =
     })
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('mode-tab-setup'))
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
 
     expect(st().viewer.selectedGeometryId).toBe('gB1')
   })
@@ -153,7 +156,7 @@ describe('NAV-BODY-ROW path 3: CAM-tab click carries a selected body over', () =
   it('clicking a CAM tab while ALREADY in the CAM workspace never consults the Model-workspace bridge', () => {
     act(() => {
       useCamStore.setState((s) => ({
-        project: { ...s.project, geometry: [modelGeo('gA1', 'leaf-1', 'Bracket')] },
+        project: { ...s.project, geometry: [modelGeo('gA1', 'leaf-1', 'Bracket'), modelGeo('pre-existing', 'other', 'Other')] },
         workspace: 'cam',
         viewer: { ...s.viewer, selectedGeometryId: 'pre-existing' },
       }))
@@ -164,7 +167,7 @@ describe('NAV-BODY-ROW path 3: CAM-tab click carries a selected body over', () =
     })
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('mode-tab-toolpath'))
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
 
     expect(st().viewer.selectedGeometryId).toBe('pre-existing')
   })

@@ -39,6 +39,7 @@
 
 import { textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
+import { drivenConsumes } from './drivenConsumes'
 import { DagCycleError, type Command, type DagNodeSnapshot, type FeatureDag, type FeatureRef } from '../../../doc'
 
 export class EditFeaturePayloadCommand implements Command {
@@ -74,10 +75,12 @@ export class EditFeaturePayloadCommand implements Command {
     // order-neutral, exactly like a delete-undo.
     const index = dag.featureOrder().indexOf(this.id)
     this.prior = dag.removeNode(this.id)
+    const consumes = this.nextConsumes ?? this.prior.consumes
     dag.restoreNode({
       ...this.prior,
       payload: this.nextPayload,
-      consumes: this.nextConsumes ?? this.prior.consumes,
+      // B-04: the parameters the payload's formulas name, whichever dialog edited it
+      consumes: this.prior.kind === 'feature' ? drivenConsumes(consumes, this.nextPayload) : consumes,
       refs: this.nextRefs ?? this.prior.refs,
     }, index)
   }

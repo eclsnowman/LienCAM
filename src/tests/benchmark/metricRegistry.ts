@@ -25,7 +25,7 @@
  * Which way is good.
  * - `lower`  : fewer moves, less air, less time, fewer flips, less uncut stock.
  * - `higher` : more material actually machined; more KEEP-DOWN rides, because
- *              Operator names avoiding repositions as our advantage over Fusion
+ *              Operator names avoiding repositions as our advantage over a reference CAM
  *              (2026-09-05) and a smoothness fix that buys itself by lifting more
  *              often has failed.
  * - `neutral`: informative but not directional on its own -- printed as `changed`.
@@ -94,7 +94,7 @@ export const METRIC_SPECS: Record<string, MetricSpec> = {
   flips: { direction: 'lower', band: { pct: 0.05, abs: 2 } },
   flipRatePct: { direction: 'lower', band: { pct: 0.05, abs: 0.5 } },
   // Per Z, which is how WO-1214 quotes the reference band (0.2-4.7% across
-  // Fusion's cutting levels). Worst and best bound our own band; the level count
+  // the reference's cutting levels). Worst and best bound our own band; the level count
   // is structural, so any change in it is worth reading.
   worstZFlipRatePct: { direction: 'lower', band: { pct: 0.05, abs: 0.5 } },
   bestZFlipRatePct: { direction: 'lower', band: { pct: 0.05, abs: 0.5 } },

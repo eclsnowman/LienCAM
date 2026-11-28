@@ -1,6 +1,7 @@
+import { ADAPTIVE_3D_ACTIVE } from '../../../../kernel/ops/adaptive/mode'
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Ported from FreeCAD's Adaptive2d (src/Mod/CAM/libarea/Adaptive.cpp and Path Adaptive Python), Copyright (c) 2018 Kresimir Tusek.
-// This file remains under LGPL-2.1-or-later; the LienCAM project as a whole is distributed under GPL-3.0-or-later (see /LICENSE).
+// This file remains under LGPL-2.1-or-later; the rest of LienCAM is Apache-2.0 (see /NOTICE).
 // The core adaptive-clearing pass loop for ONE feature (an outer boundary plus its
 // holes). Port of FreeCAD ProcessFeature.Execute, in mm (no SCALE_FACTOR).
 //
@@ -31,18 +32,29 @@ import {
   type Pt, type Loop, type Loops, type PolyNode,
   offsetClosed, offsetClosedTree, union, intersection, difference, totalArea, netArea, capsulePath, diskPath, loopArea, offsetOpenRound, capsuleSweep,
 } from './clipperEngine'
-import { createToolGeometry, type ToolGeometry } from './toolGeometry'
+import { ClearedBitmaps, type ClearedBitmapStats } from './clearedBitmaps'
+import { biteAbove, createToolGeometry, type ToolGeometry } from './toolGeometry'
+import { boundaryBatch, BoundaryPolicy } from '../../../native/boundaryQuery'
+import { uncutBounds } from '../../geometry/clipper/clearedIndex'
 import { createStepper, type StepperOptions } from './steering'
 import { boundedCleanPath } from './boundedCleanPath'
+import { allowanceWallContour, preserveAllowanceChords } from './allowancePath'
 import { createEngagementWalker, boundaryArcsBetween } from './engagementPoint'
 import { getEngagePoint } from './engagePoint'
-import { buildWallFollowExit, buildWallFollowEntry, buildWallFollowThrough, type WallFollowRide } from './wallCleanLoop'
-import { buildAcceptedLoopback } from './loopbackFillet'
-import { operatorNotice } from './operatorNotices'
+// Fable order 11-15: the wall rides, the loop-back and the choice of link live in the shared
+// linker's Adaptive toolbox. This planner calls them at the moment a pass ends.
+import { buildTangentLandingLead as buildSharedTangentLandingLead } from '../../../../kernel/linking/adaptive/arc'
+import { splitProvedLandingRoute, stayDownLinkWins, buildAcceptedLoopback, buildWallFollowExit, buildWallFollowEntry, buildWallFollowThrough, planLoopbackJoin, type WallFollowRide } from '../../../../kernel/linking/adaptive'
+import { operatorNotice, withOperatorNotices } from './operatorNotices'
+import { entryFallback } from '../../../../kernel/notices/entryReport'
+import { cutterRouteCutsWall } from './cutterRouteCutsWall'
 import {
   normalize, sumv, magnitude, sub, rotate, centroid, closestPointOnPaths, closestOnSegment, segmentPathsIntersection, cleanPath, closePath, polyBBoxOf,
 } from './geom'
-import { estimatePassesMs, estimateRepositionMs, estimateWallGapMs, repositionLevelCount, ridePasses, type RepositionTimeModel } from './repositionTime'
+import type { EntryChoice } from '../../../../types'
+import { CLEAR_AIR_STAYED_LEADS, DEPARTURE_FEED_FLOOR_FRACTION, DEPARTURE_LEAD_LOADS, DEPARTURE_POINT_LOAD, PINNED_FILLET_LEADS } from './departureLoad'
+import { planBoundaryReturn, returnSideGapMm, splitReturnGap, makeReturnGapProof, smoothReturnPath } from './boundaryReturn'
+import { prepareReturnLandingProof, preparePlanarTravelProof, prepareRepositionStock, estimateFeatureMs, estimatePassesMs, estimateRepositionMs, estimateWallGapMs, liftWindowMs, relativeLiftMs, repositionLevelCount, ridePasses, type RepositionTimeModel, type ReturnStockProofModel, type RepositionRide } from './repositionTime'
 
 // PROTO wall-clean instrumentation (render-only): counts how many inter-pass transitions
 // fired the wall-clean ride vs the total transitions seen, so a dump can report the
@@ -101,6 +113,7 @@ const wallCoverStats = {
   gapOrderOrderedPlanLen: 0, gapOrderNearestPlanLen: 0,
   gapOrderShorterPlan: 'none' as GapOrderChoice,
   gapOrderChoice: 'none' as GapOrderChoice,
+  gapOrderCandidates: 0,
   skippedShort: 0, skippedEmpty: 0, refusedApproach: 0, refusedOverload: 0, refusedDirection: 0,
 }
 
@@ -218,7 +231,7 @@ export interface FragmentationCensus {
   passEnds: PassEndRecord[]
   reseeds: ReseedRecord[]
   /** Every entry the run planted, in order (the initial one first). */
-  entries: { pass: number; x: number; y: number; mode: 'helix' | 'plunge' | 'side'; radius: number }[]
+  entries: { pass: number; x: number; y: number; mode: 'helix' | 'plunge' | 'side' | 'ramp'; radius: number }[]
 }
 const fragCensus: FragmentationCensus = { enabled: false, passEnds: [], reseeds: [], entries: [] }
 /** Turn the WO-439 diagnosis recorder on/off. OFF by default; diagnostic tests only. */
@@ -296,12 +309,24 @@ export function restoreFeatureStats(snapshot: FeatureStatsSnapshot): void {
  *  plunging blindly. */
 // 'side' = opt-in outside-in lateral entry over a pre-cleared exterior (clearedSeed).
 // clearPoint is the fully-clear descent centre; point is the bounded grazing engage centre.
-export interface AdaptiveEntry { point: Pt; clearPoint?: Pt; radius: number; mode: 'helix' | 'plunge' | 'side' }
+export interface AdaptiveEntry { point: Pt; clearPoint?: Pt; rampPath?: Pt[]; radius: number; mode: 'helix' | 'plunge' | 'side' | 'ramp' }
+
+/** Spec E2 (11-11): the entry used and each better entry rejected, recorded against the
+ *  AdaptiveEntry and the 'entry' pass made from it -- never inside them, so the pass-stream
+ *  fingerprint is unchanged (the WO-1069 rule). emit puts it on the entry's first move. */
+export const ENTRY_CHOICE = new WeakMap<object, EntryChoice>()
+function copyEntryChoice(from: object, to: object): void {
+  const choice = ENTRY_CHOICE.get(from)
+  if (choice) ENTRY_CHOICE.set(to, choice)
+}
 
 export type AdaptivePass =
   | { type: 'cut'; points: Pt[] }
   | { type: 'lead'; points: Pt[] }
-  // 1 = keep down (cleared), 2 = lift; boundarySpan = recovered wall-follow span (inert, Phase A).
+  // 1 = keep down (cleared), 2 = lift. Explicit cuttingAdvance marks a
+  // producer-owned bounded engagement advance, never an implicitly contacting
+  // return; the emitter retains its existing bite/load limits.
+  // boundarySpan = recovered wall-follow span (inert, Phase A).
   // helixDescent (jumpType 2 only): the landing disk is mostly UNCUT (early-job raw walker
   // landing), so emit must descend via a helix ramp at `center` (radius `radius`, the same
   // construction as an entry) instead of a straight full-width plunge, then lead at depth to
@@ -330,11 +355,12 @@ export type AdaptivePass =
   // standing in air, the strictest proof in the gate. The descent shaft therefore contains no
   // stock at all, so emit descends it as a RAPID and engages with the following `lead` pass at
   // leadInRate -- the exact motion a side entry already emits (emit.ts emitEntry, mode 'side':
-  // rapid over the clear point, rapid down through air, feed in at leadInRate). Set ONLY by
-  // planGatedLanding's clear-air rung; a link without it keeps today's plunge-at-plungeRate
-  // descent unchanged, because its shaft was proven only to the looser landingUncutCap.
-  | { type: 'link'; points: [Pt, Pt]; jumpType: 1 | 2; boundarySpan?: Pt[]; helixDescent?: { center: Pt; radius: number }; fallbackHelix?: { center: Pt; radius: number }; liftReason?: string; microLift?: { z: number; empty?: true }; clearAirLanding?: true }
-  | { type: 'wallfollow'; points: Pt[] } // integral wall-follow: rides the shared wall at depth in place of a lift (replaces a jumpType-2 link)
+  // rapid over the clear point, rapid down through air, feed in at leadInRate). Set by
+  // planGatedLanding's clear-air rung, or on any plain descent whose disk passes the same
+  // bound against the area this level already cut (rc1: an existing void). A link without it
+  // was proven only to the looser landingUncutCap; emission needs a helix or ramp for it.
+  | { type: 'link'; points: [Pt, Pt]; jumpType: 1 | 2; cuttingAdvance?: true; boundarySpan?: Pt[]; boundarySpanTarget?: Pt; helixDescent?: { center: Pt; radius: number }; fallbackHelix?: { center: Pt; radius: number }; liftReason?: string; microLift?: { z: number; empty?: true }; clearAirLanding?: true }
+  | { type: 'wallfollow'; points: Pt[]; connectionReturn?: true; fallbackHelix?: {center:Pt;radius:number;leadProven?:true} } // integral wall-follow: rides the shared wall at depth in place of a lift (replaces a jumpType-2 link)
   // A loopback pass has TWO producers, and they answer to different quality rules: the
   // wall-clean FILLET chain built in appendCutPass (must join its neighbouring wall rides
   // tangentially) and WO-438's ROUTED KEEP-DOWN traverse (rung (b)(2)'s through-cleared chord,
@@ -344,8 +370,8 @@ export type AdaptivePass =
   // shapes are emitted identically (fast_traverse at depth over proven-clear stock), so putting
   // it in the pass object would move the pass-stream fingerprint of every fixture that has a
   // routed ride WITHOUT moving one coordinate (WO-1069 audit, attempt 1: fix6 Triangle).
-  | { type: 'loopback'; points: Pt[] } // wall-clean loopback (fillet -> fast-traverse -> fillet) over CLEARED stock; emitted as fast_traverse moves at depth
-  | { type: 'entry'; point: Pt; clearPoint?: Pt; radius: number; mode: 'helix' | 'plunge' | 'side' }
+  | { type: 'loopback'; points: Pt[]; referenceReturn?: true; departurePointCount?: number; wallCleanupFallback?: Pt[]; fallbackHelix?: {center:Pt;radius:number;leadProven?:true} } // wall-clean loopback (fillet -> fast-traverse -> fillet) over CLEARED stock; emitted as fast_traverse moves at depth
+  | ({ type: 'entry' } & AdaptiveEntry)
   | { type: 'finish'; points: Pt[] } // dedicated wall-finishing contour (wallFinish feature): stops stockToLeave off the wall (WO-450; 0 radial stock only under wallFinishToNet); depth-gated in emit by wallFinishMode
 
 /** WO-1069: which emitted `loopback` passes came from WO-438's ROUTED KEEP-DOWN producer
@@ -355,6 +381,14 @@ export type AdaptivePass =
  *  `appendCutPass` (which is handed the shared `passes` array, not the result) and must not
  *  extend that function's already-enormous parameter list or keep any pass alive. */
 const ROUTED_LOOPBACKS = new WeakSet<object>()
+const ROUTED_LANDING_LEADS = new WeakSet<object>()
+
+/** Preserve the producer independently of the generic lead/loopback IR roles. */
+function routedLandingLead(points: Pt[]): AdaptivePass {
+  const pass: AdaptivePass = { type: 'lead', points }
+  ROUTED_LANDING_LEADS.add(pass)
+  return pass
+}
 
 /** WO-449: THE GATED CONNECTION INTO ONE WALL-FINISH LAP.
  *
@@ -447,6 +481,26 @@ export type AcceptedGraphRouteObserver = (route: {
 }) => void
 
 export interface ProcessParams {
+  /** Set only by the 3D bridge; 2D keeps its established boundary proof. */
+  adaptive3d?: boolean
+  /** Pack v4 M4: how step load is measured. 'bitmap' counts cells of the cleared-stock bitmap;
+   *  missing or 'polygon' is the established Clipper measure (the fallback until bitmap passes every gate). */
+  loadMethod?: 'polygon' | 'bitmap'
+  /** Pack v4 experiment: leave transit (stay-down or lift) between passes to the caller's final linker. */
+  transitByFinalLinker?: boolean
+  /** With transitByFinalLinker: only transits longer than this many tool diameters go to the final linker; the
+   *  planner keeps searching the shorter ones (default 0: all of them go). */
+  transitMinDiameters?: number
+  /** With transitByFinalLinker: only transits planned over a cleared region of more than this many vertices go to the
+   *  final linker; the planner keeps its own stay-down search on smaller ones (default 0: all go). A work count, never
+   *  time, so the path is the same on any machine (I5). */
+  transitMinClearedVertices?: number
+  /** Pack v4 KNOB PASS ORDER (experiment, default off): when the walker's next start lies across the PART from
+   *  where the pass ended (so the transit would lift over it), the engage walk is repeated from the pass end and
+   *  that start is taken instead when it is reached without crossing standing stock. Every other start keeps the
+   *  walker's own pick. */
+  nextStartReach?: boolean
+  operatorPlunge?: boolean
   /** 3D model boundaries require cleanup bounded against the original samples.
    * Omitted keeps the established 2D pass stream and corner transitions. */
   boundedPathCleanup?: boolean
@@ -482,6 +536,10 @@ export interface ProcessParams {
    *  down only where the whole tool disk stands inside one of them; anywhere else it enters
    *  with the default helix. Absent: no cleared hole is known. */
   clearedHoles?: Loops
+  /** P1-44 (WO-3251): what earlier operations of the setup cleared to this feature's deepest level,
+   *  feature frame. The walk starts with it cleared, so no pass is planned through it; entries,
+   *  walls and the region are unchanged (the cleared-hole entry still reads clearedHoles). */
+  restCleared?: Loops
   /** WO-3054 fix 1: the operator's minimum helix radius (emit's minHelixRadius). A helix entry
    *  is planned at least this wide, so emit never turns it into a plunge. Absent: no floor
    *  above the descent floor. */
@@ -532,6 +590,11 @@ export interface ProcessParams {
    *  and takes the fastest; a tie stays down. Absent: the ladder's first proven rung wins,
    *  byte-identical to the stream before it existed. */
   repositionTime?: RepositionTimeModel
+  /** Same live-stock entry proof for callers with no machine timing facts. */
+  returnStockProof?: ReturnStockProofModel
+  /** Execution context for gap-order ranking in legacy direct-feature diagnostics.
+   * Production uses repositionTime for both connection routing and gap ranking. */
+  gapOrderTime?: RepositionTimeModel
 }
 
 export interface FeatureResult {
@@ -577,11 +640,15 @@ export interface FeatureResult {
    *  has read its 177-180deg backtracks as non-tangent fillets since 136306bf (WO-1061
    *  attribution: the WO-439..447 batch). */
   routedLoopbackPassIndices?: number[]
+  /** WO-1138 gated landing leads, excluding WO-466 stop-short chord tails. */
+  routedLandingLeadPassIndices?: number[]
   cleared: Loops
   cutRegion: Loops
   residual: Loops // uncut material left inside the target region (targetRegion - cleared)
   stats: {
     passes: number; points: number; cacheHits: number; cacheMisses: number; aborted?: string
+    /** Rule 11: the widths behind 'region-narrower-than-tool', so the notice names the cause in mm. */
+    narrow?: { regionWidthMm: number; toolDiameterMm: number; stockMm: number; needMm: number }
     // honest gap measures (NOT % coverage, which hides thin seams):
     residualArea: number          // mm^2 of uncut stock remaining
     /** WO-443: residualArea split by RESPONSIBILITY, so nothing hides. `Walker` is what
@@ -658,6 +725,67 @@ function reseamClosedTravel(points: Pt[], from: Pt | null): Pt[] {
   return [...ring.slice(best), ...ring.slice(0, best), { x: ring[best].x, y: ring[best].y }]
 }
 
+/** P4-28: a closed lap re-seamed onto a CORNER vertex starts and ends its lead on that corner,
+ *  so the lead-in wraps it (a 0.03 mm radius arc turning 132 deg on AC1) and the lap's last
+ *  stretch turns the corner straight into the lead-out. Move the seam `room` along the lap's
+ *  first edge, onto straight wall: every original vertex and segment stays, the corner is
+ *  ridden once in the middle of the lap, and the travel sense is unchanged. A seam on a smooth
+ *  vertex (a sampled curve) is left alone, as is any lap whose first edge is too short to give
+ *  the lead straight wall on both sides of the seam. */
+function seamOffCorner(points: Pt[], room: number): Pt[] {
+  if (points.length < 4 || !(room > 0)) return points
+  const first = points[0], last = points[points.length - 1]
+  if (Math.hypot(last.x - first.x, last.y - first.y) > 1e-9) return points
+  const ring = points.slice(0, -1)
+  const prev = ring[ring.length - 1], next = ring[1]
+  const inLen = Math.hypot(first.x - prev.x, first.y - prev.y), outLen = Math.hypot(next.x - first.x, next.y - first.y)
+  if (inLen <= 1e-9 || outLen <= 1e-9) return points
+  const cos = ((first.x - prev.x) * (next.x - first.x) + (first.y - prev.y) * (next.y - first.y)) / (inLen * outLen)
+  if (cos > Math.cos(SEAM_CORNER_DEG * Math.PI / 180)) return points
+  const advance = Math.min(room, outLen / 2)
+  if (advance < SEAM_MIN_STRAIGHT_MM) return points
+  const f = advance / outLen
+  const seam = { x: first.x + (next.x - first.x) * f, y: first.y + (next.y - first.y) * f }
+  return [seam, ...ring.slice(1), first, { ...seam }]
+}
+/** A lap vertex turning this much or more is a corner a seam may not sit on. */
+const SEAM_CORNER_DEG = 30
+/** Straight wall a moved seam keeps on each side: the 0.3 mm corner window plus margin. */
+const SEAM_MIN_STRAIGHT_MM = 0.35
+
+/** P4-28: when a trimmed ride (`trimmed`, a sub-polyline of `ride`) ends -- or, `atStart`,
+ *  begins -- less than CORNER_STUB_MM past a corner vertex, the ride cut at that vertex;
+ *  otherwise null. The wall left unridden at the vertex is under 0.05 mm long. */
+function cutAtCornerStub(ride: Pt[], trimmed: Pt[], atStart: boolean): Pt[] | null {
+  const t = atStart ? trimmed.slice().reverse() : trimmed
+  if (t.length < 3) return null
+  const p = t[t.length - 3], v = t[t.length - 2], q = t[t.length - 1]
+  const a = sub(v, p), b = sub(q, v), la = magnitude(a), lb = magnitude(b)
+  if (!(lb > 1e-9 && lb < CORNER_STUB_MM && la > 4 * CORNER_STUB_MM
+    && (a.x * b.x + a.y * b.y) / (la * lb) < Math.cos(SEAM_CORNER_DEG * Math.PI / 180))) return null
+  const k = ride.findIndex(r => Math.hypot(r.x - v.x, r.y - v.y) <= 1e-7)
+  if (k < 0) return null
+  const cut = atStart ? ride.slice(k) : ride.slice(0, k + 1)
+  return cut.length >= 2 ? cut : null
+}
+const CORNER_STUB_MM = 0.05
+
+/** A ride whose last point closes back on its first. */
+function closedRide(points: Pt[]): boolean {
+  const a = points[0], b = points[points.length - 1]
+  return points.length >= 4 && Math.hypot(a.x - b.x, a.y - b.y) <= 1e-9
+}
+/** Path length from a ride's start to its first corner vertex (Infinity when it has none). */
+function straightBeforeCorner(points: Pt[]): number {
+  let run = 0
+  for (let i = 1; i + 1 < points.length; i++) {
+    const a = sub(points[i], points[i - 1]), b = sub(points[i + 1], points[i]), la = magnitude(a), lb = magnitude(b)
+    run += la
+    if (la > 1e-9 && lb > 1e-9 && (a.x * b.x + a.y * b.y) / (la * lb) < Math.cos(SEAM_CORNER_DEG * Math.PI / 180)) return run
+  }
+  return Infinity
+}
+
 interface WallCleanupDirectionFallback { rejected: boolean }
 
 /** True when a wall-clean ride presents the requested physical material side.
@@ -686,8 +814,9 @@ function wallRideMatchesDirection(
  * by its endpoints' arc coordinates forced a retract for every one of them on Operator's
  * modelled slab and on the taper boss. */
 function wallRouteKeepsDirection(points: Pt[], loops: Loops, direction: AdaptiveMillingDirection, near: number): boolean {
+  const projections = projectOnLoopsBatch(points, loops)
   for (let i = 1; i < points.length; i++) {
-    const a = projectOnLoops(points[i - 1], loops), b = projectOnLoops(points[i], loops)
+    const a = projections[i - 1], b = projections[i]
     if (a.loop < 0 || a.loop !== b.loop || a.dist > near || b.dist > near) continue
     const loop = loops[a.loop], table = cachedLoopArcTable(loop)
     if (!(table.per > 0)) continue
@@ -856,9 +985,10 @@ function isOutsideCutRegion(toolPos: Pt, tree: PolyNode[]): boolean {
 // Local point-in-polygon (ray cast) to avoid a wasm round-trip per query; returns
 // -1 outside / 0 on (approx) / +1 inside, matching pyclipper's convention closely enough
 // for the region test (exact on-boundary is rare and handled by includeBoundary callers).
+const PIP_BAND_MIN_SEGMENTS = 64
 function pip2(pt: Pt, loop: Loop): -1 | 0 | 1 {
   let inside = false
-  const bands = loop.length >= SEG_GRID_MIN_SEGMENTS ? yBandsOf(loop) : null
+  const bands = loop.length >= PIP_BAND_MIN_SEGMENTS ? yBandsOf(loop) : null
   if (bands) {
     // WO-3024: only edges that straddle pt.y can flip the parity, and each band lists every
     // edge whose y-range meets it; the parity is the full scan's (order does not matter).
@@ -903,6 +1033,22 @@ function yBandsOf(loop: Loop): YBands {
   return bands
 }
 
+// Pack v4 M4: the bitmap twins of this feature's cleared sets. One feature runs at a time per
+// worker (the engine is synchronous), so the active set is module state like the stats above.
+let active3d = false
+let activeBitmaps: ClearedBitmaps | null = null
+let activeProofBitmaps: ClearedBitmaps | null = null
+const PROOF_CELL_MM = 0.0125
+let transitByFinalLinker = false
+let transitMinMm = 0
+let transitMinClearedVertices = 0
+/** Which link and landing proofs read the bitmap under the bitmap method. Each is switched on only after it is
+ *  graded against its polygon form (lifts and lift travel must not rise); tests flip them to compare. */
+export const bitmapProofs = { standingStock: false }
+let lastBitmapLoadStats: ClearedBitmapStats | null = null
+/** Counters of the last bitmap-load feature (evidence only). */
+export function bitmapLoadStats(): ClearedBitmapStats | null { return lastBitmapLoadStats }
+
 export function processFeature(
   feat: Feature,
   params: ProcessParams,
@@ -911,6 +1057,25 @@ export function processFeature(
   // callers/tests are unaffected. Progress-only: emits NO geometry (bytestab invariant).
   onPassProgress?: (frac: number) => void,
   onAcceptedGraphRoute?: AcceptedGraphRouteObserver,
+): FeatureResult {
+  // D21: the tool geometry's wasm-held clip sets are freed here, when the feature is done,
+  // never by garbage-collection timing.
+  const tools: ToolGeometry[] = []
+  active3d = ADAPTIVE_3D_ACTIVE && params.adaptive3d === true
+  try {
+    const result = processFeatureWith(feat, params, onPassProgress, onAcceptedGraphRoute, tools)
+    if (activeBitmaps) lastBitmapLoadStats = { ...activeBitmaps.stats }
+    return result
+  }
+  finally { active3d = false; activeBitmaps = null; activeProofBitmaps = null; for (const tool of tools) tool.release() }
+}
+
+function processFeatureWith(
+  feat: Feature,
+  params: ProcessParams,
+  onPassProgress: ((frac: number) => void) | undefined,
+  onAcceptedGraphRoute: AcceptedGraphRouteObserver | undefined,
+  tools: ToolGeometry[],
 ): FeatureResult {
   if (!params.repositionTime?.trial) processFeatureRequestRecorder?.({ feature: feat, params })
   const { toolRadius, stepOver, tolerance } = params
@@ -941,6 +1106,7 @@ export function processFeature(
   wallCoverStats.orderedGapConnectionLen = 0; wallCoverStats.filledGapConnectionLen = 0
   wallCoverStats.gapOrderOrderedPlanLen = 0; wallCoverStats.gapOrderNearestPlanLen = 0
   wallCoverStats.gapOrderShorterPlan = 'none'; wallCoverStats.gapOrderChoice = 'none'
+  wallCoverStats.gapOrderCandidates = 0
   wallCoverStats.skippedShort = 0; wallCoverStats.skippedEmpty = 0
   wallCoverStats.refusedApproach = 0; wallCoverStats.refusedOverload = 0; wallCoverStats.refusedDirection = 0
   droppedSliverStats.largestEntryRadius = null; droppedSliverStats.regions.length = 0
@@ -965,11 +1131,34 @@ export function processFeature(
   const SKIM_ON_WALL_EPS = Math.min(arcTol, finishStock / 2)
   const toolDia = toolRadius * 2
   const stepOverDistance = toolDia * stepOver
-  const tool = createToolGeometry(toolRadius, stepOver, arcTol)
+  transitByFinalLinker = params.transitByFinalLinker === true
+  transitMinMm = Math.max(0, params.transitMinDiameters ?? 0) * 2 * toolRadius
+  transitMinClearedVertices = Math.max(0, params.transitMinClearedVertices ?? 0)
+  if (params.loadMethod === 'bitmap') {
+    // Everything the cutter can reach: the feature and any exterior seed, plus a cutter and a margin.
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const loop of [feat.boundary, ...(params.clearedSeed ?? [])]) for (const p of loop) {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y)
+    }
+    const pad = 2 * toolRadius + 2
+    const twinBounds = { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad }
+    activeBitmaps = new ClearedBitmaps(twinBounds)
+    // The corridor proof needs a finer grid than the load measure: the strips it must see are thinner than a
+    // 0.05 mm cell (measured on a tray level: 356 real strips of 0.09-0.15 mm2 missed at 0.05 mm, seen at 0.0125 mm).
+    activeProofBitmaps = bitmapProofs.standingStock ? new ClearedBitmaps(twinBounds, PROOF_CELL_MM) : null
+  }
+  const tool = createToolGeometry(toolRadius, stepOver, arcTol, activeBitmaps ?? undefined)
+  tools.push(tool)
   const optimal = tool.optimalCutAreaPerDist
 
   // Machinable region: feature offset inward by toolRadius + finish stock.
   const featLoops: Loops = [ensureCCW(feat.boundary), ...(feat.holes ?? []).map(ensureCW)]
+  const cleanWallPath = (path: Pt[]): Pt[] => {
+    const cleaned = (params.boundedPathCleanup ? boundedCleanPath : cleanPath)(path, tolerance * AP.sampling.pathCleanTolerances)
+    return stockToLeave > 0 && params.wallFinishToNet !== true
+      ? preserveAllowanceChords(path, cleaned, featLoops, toolRadius + stockToLeave,
+        tolerance * AP.sampling.pathCleanTolerances) : cleaned
+  }
   // WO-1178 (WO-431) AN EXTERIOR SEED DECLARES THE BOUNDARY IT ABUTS OPEN. A clearedSeed is
   // the air around the stock, already cleared, and the feature's outer boundary is then the
   // stock's own edge -- not a wall that owes finish stock. The tool-centre region used to be
@@ -1054,7 +1243,15 @@ export function processFeature(
     startPoint: null, entries: [], passes: [], cleared: [], cutRegion, residual: [],
     stats: { ...emptyStats, aborted: 'no-cut-region' },
   }
-  if (cutRegion.length === 0) return empty
+  // Rule 11: a region with material in it that the tool centre cannot reach is not "nothing
+  // left to cut"; it is narrower than the tool plus the stock to leave, and says so.
+  if (cutRegion.length === 0) {
+    if (targetRegion.length === 0) return empty
+    // The widest circle the region holds, against the tool plus the stock to leave each side.
+    const regionWidthMm = 2 * maxInscribedRadius(regionLoops, toolRadius + finishStock, 0.01)
+    const narrow = { regionWidthMm, toolDiameterMm: 2 * toolRadius, stockMm: stockToLeave, needMm: 2 * (toolRadius + finishStock) }
+    return { ...empty, stats: { ...emptyStats, aborted: 'region-narrower-than-tool', narrow } }
+  }
 
   // ---- WO-443 NESTED CLEANUP / WO-445 CREDITED BAND / WO-447 COMPLETED COVERAGE ----
   // ACTIVE ONLY when params.wallFinish is true. With it false every expression below is
@@ -1134,7 +1331,9 @@ export function processFeature(
   // explicit opt-out and reproduces the old geometry term for term.
   const wallFinishNearDepth = params.wallFinishToNet === true ? 0 : stockToLeave
   const wallFinishContour: Loops = params.wallFinish
-    ? offsetClosed(featLoops, -(toolRadius + wallFinishNearDepth), arcTol)
+    ? wallFinishNearDepth > 0
+      ? allowanceWallContour(featLoops, toolRadius + wallFinishNearDepth, arcTol)
+      : offsetClosed(featLoops, -toolRadius, arcTol)
     : []
   // skipOuterBoundaryCleanup applies to the roughing wall layer for the same reason it
   // applies to the cleanup contour it shares an offset with: on a stock-outline component the
@@ -1289,7 +1488,13 @@ export function processFeature(
     // `cleared` is exactly the disk that helix opens. Only when nothing fits is
     // the entry left as the (loud) plunge it always was.
     const rescued = planHelixDescent(fallback.pt, cutRegion, cutTree, entryRadius, toolRadius)
-    if (!rescued) return fallback
+    if (!rescued) {
+      // The capacity estimate stops with a finite bracket, and the rescue's
+      // halving ladder can step past the exact minimum. Ask for that radius
+      // explicitly before promising a sub-floor plunge into standing stock.
+      return findStartPointIn(searchLoops, cutTree, MIN_DESCENT_HELIX_RADIUS,
+        toolRadius + MIN_DESCENT_HELIX_RADIUS, toolRadius, arcTol) ?? fallback
+    }
     const seedRadius = rescued.radius + toolRadius
     return { pt: rescued.center, seedDisk: diskPath(rescued.center, seedRadius, arcTol), seedRadius }
   }
@@ -1301,14 +1506,34 @@ export function processFeature(
   // plunge setting an interior entry goes straight down only where the whole tool disk stands
   // inside a hole an earlier operation already cleared to this feature's deepest level
   // (params.clearedHoles), and the walk starts from the largest disk that hole holds round the
-  // entry. Anywhere else it enters with the default helix and the operator is told once. Helix
-  // settings and side (roll-in) entries never come here.
+  // entry. Anywhere else it enters with the default helix and the operator is told once.
+  // P1-ADP3 (spec E2 order: side from air, cleared hole, helix/ramp, plunge): a helix setting
+  // also goes straight down a cleared hole when one holds the whole tool; it helixes only where
+  // none does. Side (roll-in) entries still win over both.
   const plungeAsked = helixRadius < MIN_DESCENT_HELIX_RADIUS
+  const operatorPlunge = params.operatorPlunge ?? params.helixDiameter === 0
   const defaultHelixRadius = Math.max((AP.defaults.helixDiameterPctOfTool / 100) * toolRadius, operatorHelixFloor)
-  const holeCentres: Loops = plungeAsked && params.clearedHoles && params.clearedHoles.length > 0
+  const holeCentres: Loops = params.clearedHoles && params.clearedHoles.length > 0
     ? offsetClosed(params.clearedHoles, -toolRadius, arcTol)
     : []
-  type Seed = { pt: Pt; seedDisk: Loops; seedRadius: number; hole?: true }
+  type Seed = { pt: Pt; seedDisk: Loops; seedRadius: number; hole?: true; rampPath?: Pt[] }
+  const findRampEntry = (searchLoops: Loops): Seed | null => {
+    const seed=findStartPointIn(searchLoops,cutTree,arcTol,undefined,toolRadius,arcTol)
+    if(!seed)return null
+    // Search straight paths along the region's own edges, never across an island.
+    // A whole-tool-diameter leg avoids turning a nearly fitting hole into a wobble.
+    for(const ring of searchLoops) for(let i=0;i<ring.length;i++) {
+      const a=ring[i],b=ring[(i+1)%ring.length],l=Math.hypot(b.x-a.x,b.y-a.y)
+      if(l<2*toolRadius)continue
+      const direction={x:(b.x-a.x)/l,y:(b.y-a.y)/l}
+      const end={x:seed.pt.x+direction.x*2*toolRadius,y:seed.pt.y+direction.y*2*toolRadius}
+      if(isOutsideCutRegion(end,cutTree) || centrePathExitsCutRegion(seed.pt,end,cutTree,toolRadius)
+        || cutterRouteCutsWall([seed.pt,end],regionLoops,toolRadius+finishStock))continue
+      const path=[seed.pt,end]
+      return {pt:seed.pt,seedRadius:toolRadius,seedDisk:expandCleared([],path,toolRadius,arcTol),rampPath:path}
+    }
+    return null
+  }
   const findHoleEntry = (searchLoops: Loops): Seed | null => {
     if (holeCentres.length === 0) return null
     const room = intersection(searchLoops, holeCentres)
@@ -1318,9 +1543,14 @@ export function processFeature(
   }
   let helixNoted = false
   const findSeed = (searchLoops: Loops): Seed | null => {
-    if (!plungeAsked) return findEntry(searchLoops)
     const hole = findHoleEntry(searchLoops)
     if (hole) return hole
+    if (!plungeAsked) {
+      return entryFallback<Seed>({helix:()=> {
+        const e=findEntry(searchLoops)
+        return e && e.seedRadius-toolRadius>=MIN_DESCENT_HELIX_RADIUS ? e : null
+      },ramp:()=>findRampEntry(searchLoops),void:()=>findHoleEntry(searchLoops)})?.value??null
+    }
     const helixed = findEntry(searchLoops, defaultHelixRadius)
     if (helixed && !helixNoted) {
       helixNoted = true
@@ -1329,7 +1559,7 @@ export function processFeature(
         ? 'Entry helix is smaller than the smallest helix in a closed pocket with no cleared hole - entered with the default helix.'
         : 'Plunge entry into a closed pocket with no cleared hole - entered with a helix.')
     }
-    return helixed
+    return helixed && (operatorPlunge || helixed.seedRadius-toolRadius>=MIN_DESCENT_HELIX_RADIUS) ? helixed : findRampEntry(searchLoops)
   }
 
   // WO-1178: with an exterior seed the region holds the seed's air; the interior fallback entry
@@ -1355,6 +1585,8 @@ export function processFeature(
   // a NAMED ADR-0003 fallback, logged, never a silent no-op. Skipped entirely when
   // clearedSeed is absent (then the path below is byte-identical to the interior default).
   let sideStart: { pt: Pt; clearPoint: Pt; dir: Pt } | null = null
+  // Spec E2: why no roll-in from open air was used (read when an interior entry is recorded).
+  let sideWhy = 'no open air beside this region to roll in from'
   if (params.clearedSeed && params.clearedSeed.length > 0) {
     sideStart = getEngagePoint(
       params.clearedSeed,
@@ -1367,11 +1599,14 @@ export function processFeature(
       arcTol,
       millingDirection,
       engageInsideRegion,
+      clearPoint => !landingDiskUncutOver(clearPoint, params.clearedSeed!, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX),
     )
     if (sideStart && !engageInsideRegion(sideStart.pt)) {
       console.warn(`[side-entry] roll-in at (${sideStart.pt.x.toFixed(2)}, ${sideStart.pt.y.toFixed(2)}) stands outside the tool-centre region (its poke would pass the finish skin) -- falling back to interior helix entry (ADR-0003, WO-1178)`)
       sideStart = null
+      sideWhy = 'the roll-in from open air would pass the finish skin'
     } else if (!sideStart) {
+      sideWhy = 'no bounded roll-in from the open air was found'
       console.warn('[side-entry] getEngagePoint found no bounded roll-in over clearedSeed -- falling back to interior helix entry (ADR-0003)')
     }
   }
@@ -1382,10 +1617,16 @@ export function processFeature(
   // landings may open stock with a helix too.
   if (plungeAsked && !sideStart && start && !start.hole) helixRadius = defaultHelixRadius
 
-  if (!start && !sideStart) return { ...empty, stats: { ...empty.stats, aborted: 'no-start-point' } }
+  if (!start && !sideStart) {
+    return { ...empty, stats: { ...empty.stats, aborted: 'no-start-point' } }
+  }
 
   // start! safe: non-null whenever sideStart is null (guarded by the return above)
+  // Interior seed credit requires emitHelixRamp's complete at-floor clearing
+  // turn, not just its descending helix (Owner 2026-11-08 C10a). Both emitters
+  // must earn this XY disc before any engagement-limited cut or landing uses it.
   let cleared: Loops = sideStart ? params.clearedSeed! : start!.seedDisk
+  if (!sideStart && params.restCleared && params.restCleared.length > 0) cleared = union(cleared, params.restCleared)
   const startPoint: Pt = sideStart ? sideStart.pt : start!.pt
 
   // Every region's entry (initial + each re-seed) is recorded so Phase 5 ramps it in
@@ -1393,14 +1634,32 @@ export function processFeature(
   const entries: AdaptiveEntry[] = []
   // 'helix' only when emit will actually make one (>= MIN_DESCENT_HELIX_RADIUS,
   // the single floor shared with emit); anything smaller is honestly a plunge.
-  const makeEntry = (e: { pt: Pt; seedRadius: number; hole?: true }): AdaptiveEntry => {
+  const makeEntryMode = (e: Seed): AdaptiveEntry => {
+    if(e.rampPath)return {point:e.pt,radius:0,mode:'ramp',rampPath:e.rampPath}
     // WO-3054: into a cleared hole the operator's plunge goes straight down.
     if (e.hole) return { point: e.pt, radius: 0, mode: 'plunge' }
     const radius = Math.max(e.seedRadius - toolRadius, 0)
     return { point: e.pt, radius, mode: radius >= MIN_DESCENT_HELIX_RADIUS ? 'helix' : 'plunge' }
   }
+  const makeEntry = (e: Seed, sideReason = sideWhy): AdaptiveEntry => {
+    const made = makeEntryMode(e)
+    const rejected: EntryChoice['rejected'] = [{ kind: 'side-air', reason: sideReason }]
+    if (e.hole) {
+      ENTRY_CHOICE.set(made, { used: 'cleared-hole', rejected })
+      return made
+    }
+    rejected.push({ kind: 'cleared-hole', reason: holeCentres.length > 0
+      ? 'no cleared hole here holds the whole tool' : 'no earlier operation cleared a hole here' })
+    if (made.mode === 'plunge') {
+      rejected.push({ kind: 'helix', reason: `the largest helix that fits here (${made.radius.toFixed(2)} mm) is below the ${MIN_DESCENT_HELIX_RADIUS} mm minimum` })
+      rejected.push({ kind: 'ramp', reason: 'Adaptive 2D has no ramp entry' })
+    }
+    ENTRY_CHOICE.set(made, { used: made.mode === 'ramp' ? 'ramp' : made.mode === 'plunge' ? 'plunge' : 'helix', rejected })
+    return made
+  }
+  const sideEntry = (e: AdaptiveEntry): AdaptiveEntry => { ENTRY_CHOICE.set(e, { used: 'side-air', rejected: [] }); return e }
   let pendingEntry: AdaptiveEntry | null = sideStart
-    ? { point: sideStart.pt, clearPoint: sideStart.clearPoint, radius: 0, mode: 'side' }
+    ? sideEntry({ point: sideStart.pt, clearPoint: sideStart.clearPoint, radius: 0, mode: 'side' })
     : makeEntry(start!)
   // WO-1178 (WO-430 item 4a) NO CREDIT WITHOUT MOTION. A re-seed folds its seed disk into
   // `cleared` so the opening pass can be steered inside the disk the helix will open -- but
@@ -1454,9 +1713,11 @@ export function processFeature(
   // make a region of. The stage on each record says which of the two declined it.
   const droppedSliverRegions: DroppedComponent[] = [...prevented.dropped]
   type ReseedEntry =
-    | { mode: 'interior'; pt: Pt; seedDisk: Loops; seedRadius: number; hole?: true }
+    | ({ mode: 'interior' } & Seed)
     | { mode: 'side'; pt: Pt; clearPoint: Pt; dir: Pt; frontier: Loops }
+  let reseedSideWhy = sideWhy
   const reseed = (): ReseedEntry | null => {
+    reseedSideWhy = sideStart ? 'no bounded roll-in from cleared air reaches this leftover' : 'no open air beside this region to roll in from'
     const remaining = difference(cutRegion, cleared)
     // NET material quantity (signed sum; holes subtract). The remaining region of a
     // large pocket is the outer loop plus the HOLES the cleared spirals punch in it;
@@ -1504,11 +1765,13 @@ export function processFeature(
         arcTol,
         millingDirection,
         engageInsideRegion,
+        clearPoint => !landingDiskUncutOver(clearPoint, cleared, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX),
       )
-      if (side && engageInsideRegion(side.pt) && landingDiskUncutFraction(side.clearPoint, cleared, toolRadius, arcTol) <= SIDE_RESEED_CLEAR_UNCUT_MAX) {
+      if (side && engageInsideRegion(side.pt) && !landingDiskUncutOver(side.clearPoint, cleared, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX)) {
         return { mode: 'side', ...side, frontier: remaining }
       }
       if (side) {
+        reseedSideWhy = 'the roll-in from cleared air is not proved clear at its descent point'
         console.warn(`[side-entry] reseed roll-in at (${side.pt.x.toFixed(2)}, ${side.pt.y.toFixed(2)}) is not proven clear at its descent point -- interior entry instead (ADR-0003)`)
       }
     }
@@ -1527,7 +1790,7 @@ export function processFeature(
         toolRadius,
         arcTol,
       )
-      if (!minimumLegalEntry) {
+      if (!minimumLegalEntry && !entry.rampPath) {
         // WO-1178 (WO-430 "machined wins where the material is tool-enterable"): a leftover
         // that holds no legal helix is not yet unenterable -- it may be enterable from the
         // SIDE, rolling in from the cleared stock beside it with the same bounded engage the
@@ -1536,8 +1799,9 @@ export function processFeature(
         // two ring fronts meet, 0.86 mm2 and 1.8 mm thick on SquareIsland, beyond the engage
         // walker's reach from any wall -- was written off as unenterable and left standing while
         // the diagnostics read clean. Roll in first; only what no roll-in reaches is dropped.
-        const sideNibble = getEngagePoint(cleared, tool, toolRadius, optimal, tolerance, stepOver, remaining, arcTol, millingDirection, engageInsideRegion)
-        if (sideNibble && engageInsideRegion(sideNibble.pt) && landingDiskUncutFraction(sideNibble.clearPoint, cleared, toolRadius, arcTol) <= SIDE_RESEED_CLEAR_UNCUT_MAX) {
+        const sideNibble = getEngagePoint(cleared, tool, toolRadius, optimal, tolerance, stepOver, remaining, arcTol, millingDirection, engageInsideRegion,
+          clearPoint => !landingDiskUncutOver(clearPoint, cleared, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX))
+        if (sideNibble && engageInsideRegion(sideNibble.pt) && !landingDiskUncutOver(sideNibble.clearPoint, cleared, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX)) {
           console.warn(`[reseed] leftover at (${entry.pt.x.toFixed(2)}, ${entry.pt.y.toFixed(2)}) holds no legal helix -- rolling in from the cleared side at (${sideNibble.pt.x.toFixed(2)}, ${sideNibble.pt.y.toFixed(2)}) instead of leaving it standing (WO-1178)`)
           return { mode: 'side', ...sideNibble, frontier: remaining }
         }
@@ -1569,8 +1833,9 @@ export function processFeature(
     // (getEngagePoint: tool centre in cleared air, the first bite sized to the
     // load). This is the nibble the stepper already knows how to carry; it was
     // only ever offered to outside-in regions.
-    const rollIn = getEngagePoint(cleared, tool, toolRadius, optimal, tolerance, stepOver, remaining, arcTol, millingDirection, engageInsideRegion)
-    if (rollIn && engageInsideRegion(rollIn.pt) && landingDiskUncutFraction(rollIn.clearPoint, cleared, toolRadius, arcTol) <= SIDE_RESEED_CLEAR_UNCUT_MAX) {
+    const rollIn = getEngagePoint(cleared, tool, toolRadius, optimal, tolerance, stepOver, remaining, arcTol, millingDirection, engageInsideRegion,
+      clearPoint => !landingDiskUncutOver(clearPoint, cleared, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX))
+    if (rollIn && engageInsideRegion(rollIn.pt) && !landingDiskUncutOver(rollIn.clearPoint, cleared, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX)) {
       return { mode: 'side', ...rollIn, frontier: remaining }
     }
     reseedStop = 'no-entry'
@@ -1630,7 +1895,33 @@ export function processFeature(
     return { all, thick: thick.length ? Math.abs(netArea(thick)) : 0 }
   }
 
+  // Pack v4 KNOB PASS ORDER: does the straight reach from `a` to `b` drive the cutter through standing material? Sampled
+  // every half radius between the two ends (the ends themselves stand on the frontier and bite by design); one
+  // sample biting more than a fresh pass may take (`limit`, the walker's band ceiling) says yes. `partOnly` counts
+  // only material no roughing pass removes (outside targetRegion: the part and its finish stock), so the stock a
+  // later pass will clear anyway does not count as an obstacle.
+  const crossesStandingStock = (a: Pt, b: Pt, clearedNow: Loops, limit: number, partOnly: boolean): boolean => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y)
+    const step = toolRadius / 2
+    for (let d = toolRadius; d < len - toolRadius; d += step) {
+      const t = d / len
+      const c = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+      const all = tool.diskBite(c, clearedNow)
+      if (all <= limit) continue
+      if (!partOnly || all - tool.diskBiteIn(c, clearedNow, targetRegion) > limit) return true
+    }
+    return false
+  }
+
   const passes: AdaptivePass[] = []
+  // Previously cleared holes are production stock evidence too. A plunge
+  // entry can start in one and connect through more than its own cutter disk;
+  // omitting that known air made the physical ledger reject every first cut.
+  const exteriorSeed = params.clearedSeed ?? []
+  const physicalSeed = params.clearedHoles?.length
+    ? (exteriorSeed.length ? union(exteriorSeed, params.clearedHoles) : params.clearedHoles)
+    : exteriorSeed
+  physicalPrefixes.set(passes, { seed: physicalSeed, cleared: physicalSeed, count: 0 })
   const finishClearedRegions: ('inside' | 'outside')[] = []
   const finishPassOffsets: ('wall')[] = []
   // WO-449: one gated connection per finish pass, parallel to the arrays above.
@@ -1648,7 +1939,9 @@ export function processFeature(
   // bookkeeping (creditWallRide over the stream so far), for the main pass loop only: the
   // gap-fill and the cleanup contour run after the gaps are fixed. Rides a later pass would
   // also have covered are not foreseen.
-  const gapFillCanRun = !!params.wallFinish && !!params.wallCleanupAsWeGo && !singleWallPass && wallBandContour.length > 0
+  // Single-wall ownership suppresses the separate finish lap, not gap filling.
+  // Price the wall that a return leaves for later before choosing that return.
+  const gapFillCanRun = !!params.wallFinish && !!params.wallCleanupAsWeGo && wallBandContour.length > 0
   const coverTables = gapFillCanRun && params.repositionTime ? cutRegion.map(buildLoopArcTable) : []
   const coverFillable = wallBandContour.map(loop => cutRegion.indexOf(loop)).filter(li => li >= 0)
   const coverSoFar: [number, number][][] = cutRegion.map(() => [])
@@ -1658,7 +1951,12 @@ export function processFeature(
     if (wallCleanupDirectionFallback.rejected) return 0
     for (; coverScanned < passes.length; coverScanned++) {
       const pass = passes[coverScanned]
-      if (pass.type === 'wallfollow' && pass.points.length >= 2) creditWallRide(coverSoFar, pass.points, cutRegion, coverTables, coverTol, arcTol)
+      if ((pass.type === 'wallfollow' || (singleWallPass && pass.type === 'cut')) && pass.points.length >= 2) {
+        // The single-wall route still fills uncovered wall after roughing. Its
+        // wall-reaching cuts own coverage too, exactly as the final gap scan.
+        const proofTol = pass.type === 'cut' ? Math.min(coverTol, tolerance * AP.sampling.pathCleanTolerances + arcTol) : coverTol
+        creditWallRide(coverSoFar, pass.points, cutRegion, coverTables, proofTol, arcTol)
+      }
     }
     const before = coverSoFar.map(spans => spans.slice())
     for (const ride of extra) if (ride.length >= 2) creditWallRide(before, ride, cutRegion, coverTables, coverTol, arcTol)
@@ -1734,10 +2032,9 @@ export function processFeature(
   const wallTangentAt = (p: Pt, heading: Pt): Pt | null => {
     let bestD2 = Infinity
     let dir: Pt | null = null
-    for (const { lp: loop, g } of nearestEdgeCandidates(p, cutRegion)) {
+    for (const { lp: loop, g, distSq } of nearestEdgeCandidates(p, cutRegion)) {
       const a = loop[g]
       const b = loop[(g + 1) % loop.length]
-      const { distSq } = closestOnSegment(a, b, p)
       if (distSq >= bestD2) continue
       const L = Math.hypot(b.x - a.x, b.y - a.y)
       if (L <= 1e-9) continue
@@ -1779,12 +2076,11 @@ export function processFeature(
   const nearestWallSegment = (p: Pt): { dir: Pt; foot: Pt; dist: number; t: number; segLen: number } | null => {
     let best: { dir: Pt; foot: Pt; dist: number; t: number; segLen: number } | null = null
     // WO-3024: only the edges that could be nearest, in the full scan's order (same answer).
-    for (const { lp: loop, g } of nearestEdgeCandidates(p, cutRegion)) {
+    for (const { lp: loop, g, clp, distSq } of nearestEdgeCandidates(p, cutRegion)) {
       const a = loop[g]
       const b = loop[(g + 1) % loop.length]
       const L = Math.hypot(b.x - a.x, b.y - a.y)
       if (L <= 1e-9) continue
-      const { clp, distSq } = closestOnSegment(a, b, p)
       if (best && distSq >= best.dist * best.dist) continue
       const dir = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }
       const t = ((clp.x - a.x) * dir.x + (clp.y - a.y) * dir.y) / L
@@ -1969,7 +2265,9 @@ export function processFeature(
     const passToolPath: Pt[] = [toolPos]
     // WO-3067: the stock each raw step was measured against, so a cleanup chord that
     // replaces steps can be held to the same load (proveCleanedChords). References only.
-    const passStock: Loops[] = [cleared]
+    // Under the bitmap load method the per-step stock is kept as its bitmap twin, not as polygons (see ClearedBitmaps.token).
+    const stockOfStep = (set: Loops): Loops => activeBitmaps ? activeBitmaps.token(set) : set
+    const passStock: Loops[] = [stockOfStep(cleared)]
     let toClearPath: Pt[] = [toolPos]
     let cumulativeCuttingArea = 0
     let deflectionAngle = Math.PI
@@ -1992,6 +2290,8 @@ export function processFeature(
     // being extended.
     let departHeadCount = 0
     let departHeadOpen = false
+    // P1-69: this pass starts on an island wall with more than the landing cap of its tool disk uncut.
+    let islandHeavyStart = false
     let departRadius = WALL_FILLET_R
     // WO-1178: this pass's start was refused by the landing gate and the pass was skipped.
     let skippedStart = false
@@ -2019,6 +2319,20 @@ export function processFeature(
         departAnchor = toolPos
         // A pass that carries an entry opens with its helix, not with a wall ride's tail.
         departHeadOpen = !pendingEntry
+        // P1-69 (study P1-74): the walker can plant a start on an island wall while stock round the
+        // island's corner is still uncut (H-pocket: 7 to 10% of the tool disk; every good-spec part's
+        // heavy starts sit on the outside wall at 2.6% or less). Its departure head then swings round
+        // the corner through that stock. Only such starts get the tighter ladder below.
+        islandHeavyStart = false
+        if (departHeadOpen && landingDiskUncutFraction(toolPos, cleared, toolRadius, arcTol) > AP.caps.landingUncutCap) {
+          let nearest = -1
+          let nearestDist = Infinity
+          cutRegion.forEach((loop, li) => {
+            const d = distToLoops(toolPos, [loop])
+            if (d < nearestDist) { nearestDist = d; nearest = li }
+          })
+          islandHeavyStart = nearest >= 0 && netArea([cutRegion[nearest]]) < 0
+        }
       }
       endDistToBoundary = distToBoundary // WO-439 census: value at the point the pass stops on
       const distToEngagePoint = magnitude(sub(toolPos, engagePoint))
@@ -2082,29 +2396,47 @@ export function processFeature(
           if (Math.abs(turn) > step / departRadius) {
             // The radius ladder: the current radius first, then tighter ones; a radius once
             // tightened stays tightened for the rest of this departure.
-            const cap = departHeadOpen ? AP.caps.rideCapStepovers * stepOverDistance : optimal
-            for (const radius of WALL_FILLET_LADDER) {
-              if (radius > departRadius) continue
-              const maxTurn = step / radius
-              if (Math.abs(turn) <= maxTurn) { departRadius = radius; break } // the stepper's own step is within this radius
-              const dir = rotate(lastDir, Math.sign(turn) * maxTurn)
-              const pos = { x: toolPos.x + dir.x * step, y: toolPos.y + dir.y * step }
-              if (isOutsideCutRegion(pos, cutTree)) continue
-              const lm = tool.cutArea(toolPos, pos, cleared)
-              if (lm.area > 0 && lm.areaPerDist <= cap) {
-                newToolPos = pos; newToolDir = dir; area = lm.area; areaPerDist = lm.areaPerDist
-                deflectionAngle = Math.sign(turn) * maxTurn
-                // WO-3042 cause C: the stepper's momentum learns the turn taken (from the heading it was
-                // handed), not the one it asked for. A mid-pass clamped step is an ordinary cut step of
-                // the pass, so it is left to the pass's path cleanup like any other: pinned, every
-                // +-step/R kink of a wall ride survived into the toolpath as a flip. The departure head
-                // off a planted wall start stays pinned (appendCutPass counts it as the lead).
-                if (smoothSteering) stepper.recordTakenDeflection(Math.atan2(toolDir.x * dir.y - toolDir.y * dir.x, toolDir.x * dir.x + toolDir.y * dir.y), lm.areaPerDist)
-                if (!smoothSteering || departHeadOpen) filletPoints.add(pos)
-                departRadius = radius
-                limited = true
-                break
+            const cusp = departHeadOpen ? AP.caps.rideCapStepovers * stepOverDistance : optimal
+            type DepartStep = { radius: number; maxTurn: number; dir: Pt; pos: Pt; lm: { area: number; areaPerDist: number } }
+            // 'own': the stepper's own step is within the current radius.
+            const walkLadder = (cap: number): DepartStep | 'own' | null => {
+              for (const radius of WALL_FILLET_LADDER) {
+                if (radius > departRadius) continue
+                const maxTurn = step / radius
+                if (Math.abs(turn) <= maxTurn) { departRadius = radius; return 'own' }
+                const dir = rotate(lastDir, Math.sign(turn) * maxTurn)
+                const pos = { x: toolPos.x + dir.x * step, y: toolPos.y + dir.y * step }
+                if (isOutsideCutRegion(pos, cutTree)) continue
+                const lm = tool.cutArea(toolPos, pos, cleared)
+                if (lm.area > 0 && lm.areaPerDist <= cap) return { radius, maxTurn, dir, pos, lm }
               }
+              return null
+            }
+            let chosen = walkLadder(cusp)
+            // P1-69: off an island start planted in uncut stock, a step the cusp cap allows but that
+            // cuts more than islandStartDepartOptimalMultiple x the cut's load is retried down a
+            // tighter ladder; if none fits, the cusp-cap step stands as before.
+            const islandCap = AP.caps.islandStartDepartOptimalMultiple * optimal
+            if (departHeadOpen && islandHeavyStart && chosen && chosen !== 'own' && chosen.lm.areaPerDist > islandCap) {
+              const radiusBefore = departRadius
+              const tighter = walkLadder(Math.min(cusp, islandCap))
+              if (tighter && tighter !== 'own') chosen = tighter
+              else departRadius = radiusBefore
+            }
+            if (chosen && chosen !== 'own') {
+              const { radius, maxTurn, dir, pos, lm } = chosen
+              newToolPos = pos; newToolDir = dir; area = lm.area; areaPerDist = lm.areaPerDist
+              deflectionAngle = Math.sign(turn) * maxTurn
+              // WO-3042 cause C: the stepper's momentum learns the turn taken (from the heading it was
+              // handed), not the one it asked for. A mid-pass clamped step is an ordinary cut step of
+              // the pass, so it is left to the pass's path cleanup like any other: pinned, every
+              // +-step/R kink of a wall ride survived into the toolpath as a flip. The departure head
+              // off a planted wall start stays pinned (appendCutPass counts it as the lead).
+              if (smoothSteering) stepper.recordTakenDeflection(Math.atan2(toolDir.x * dir.y - toolDir.y * dir.x, toolDir.x * dir.x + toolDir.y * dir.y), lm.areaPerDist)
+              if (!smoothSteering || departHeadOpen) filletPoints.add(pos)
+              if (departHeadOpen) DEPARTURE_POINT_LOAD.set(pos, lm.areaPerDist / optimal)
+              departRadius = radius
+              limited = true
             }
           }
           if (departHeadOpen) {
@@ -2124,7 +2456,7 @@ export function processFeature(
             cumulativeCuttingArea += fillet.areas[k]
             toClearPath.push(p)
             passToolPath.push(p)
-            passStock.push(cleared)
+            passStock.push(stockOfStep(cleared))
             filletPoints.add(p)
             toolPos = p
             gyro.push(fillet.dirs[k]); gyro.shift()
@@ -2192,7 +2524,7 @@ export function processFeature(
             // ahead, and one more radius is the most a rim needs to reach the tapered target.
             const ahead = { x: toolPos.x + toolDir.x * toolRadius, y: toolPos.y + toolDir.y * toolRadius }
             const productive = ms.areaPerDist >= minCut
-            const stockAhead = productive || tool.diskBiteIn(ahead, cleared, walkerRegion) > walkerMinBite
+            const stockAhead = productive || biteAbove(tool.diskBiteInProbe(ahead, cleared, walkerRegion), walkerMinBite)
             const withinBudget = productive || lowLoadRideLen <= toolDia
             // The slide is a CUTTING move inside a cut pass, so its ceiling is the designed load
             // (`optimal`, GOOD-SPEC section 2: under is only time, over is forbidden) -- not the
@@ -2249,7 +2581,7 @@ export function processFeature(
         passTravelDistance += stepDistance
         cumulativeCuttingArea += area
         passToolPath.push(newToolPos)
-        passStock.push(stepStock)
+        passStock.push(stockOfStep(stepStock))
         toolPos = newToolPos
         gyro.push(newToolDir); gyro.shift()
         // WO-1178 ride-on accounting (see the skim above): a productive step clears the
@@ -2357,9 +2689,12 @@ export function processFeature(
       // start, measured from rest) stays exact, as OFF's cleanPathKeeping always keeps it.
       // Merged into the next step it lengthens the engage bite inside the sustained
       // engagement window that opens on it (H-pocket: peak 0.755552 over OFF 0.755418).
-      const simplified = (params.boundedPathCleanup || smoothSteering)
+      const candidate = (params.boundedPathCleanup || smoothSteering)
         ? boundedCleanPath(passToolPath, tolerance * AP.sampling.pathCleanTolerances, smoothSteering && passToolPath.length > 2 ? new Set([...filletPoints, passToolPath[1]]) : filletPoints)
         : cleanPathKeeping(passToolPath, tolerance * AP.sampling.pathCleanTolerances, filletPoints)
+      const simplified = stockToLeave > 0
+        ? preserveAllowanceChords(passToolPath, candidate, featLoops, toolRadius + stockToLeave,
+          tolerance * AP.sampling.pathCleanTolerances, new Set(candidate)) : candidate
       // WO-3067: the stepper proved each raw step's load; a chord that replaces steps is
       // proved the same way before it is credited or emitted, never by a looser limit.
       const cleaned = smoothSteering ? proveCleanedChords(passToolPath, passStock, simplified, tool) : simplified
@@ -2373,7 +2708,7 @@ export function processFeature(
       const departHead = Math.min(departHeadCount, Math.max(0, cleaned.length - 2))
       const firstEmittedPass = passes.length
       try {
-        cleared = appendCutPass(passes, cleaned, cleared, clearedAtPassStart, cutTree, cutRegion, toolRadius, helixRadius, stepOverDistance, arcTol, optimal, pendingEntry, pendingBoundarySpan, !!params.integralWallFollow, integralWallFollowLengthFactor, !!params.wallCleanupAsWeGo && !singleWallPass, params.loopbackFilletPct ?? 25, millingDirection, landingUncutCap, wallCleanupDirectionFallback, !!params.liftFallbackHelix, 'cut', null, departHead, exteriorAirAt, singleWallPass ? wallBandContour : null, false, mainRepositionTime, onAcceptedGraphRoute)
+        cleared = appendCutPass(passes, cleaned, cleared, clearedAtPassStart, cutTree, cutRegion, toolRadius, helixRadius, stepOverDistance, arcTol, optimal, pendingEntry, pendingBoundarySpan, !!params.integralWallFollow, integralWallFollowLengthFactor, !!params.wallCleanupAsWeGo && !singleWallPass, params.loopbackFilletPct ?? 25, millingDirection, landingUncutCap, wallCleanupDirectionFallback, !!params.liftFallbackHelix, 'cut', null, departHead, exteriorAirAt, singleWallPass ? wallBandContour : null, false, mainRepositionTime, onAcceptedGraphRoute, engageMoveDistance, params.returnStockProof)
       } catch (err) {
         if (!(err instanceof UnsafeReentryError)) throw err
         // WO-1178 (attempt 3): AN UNREACHABLE START IS SKIPPED, NOT FATAL. The gate refused every
@@ -2488,10 +2823,30 @@ export function processFeature(
       // exactly as it was when such a pass was dropped a step later.
       advanced = walker.moveForwardToCutThreshold(cleared, moveDistance, minPassBite, maxBite)
       if (advanced) boundarySpan = walker.spanFrom(spanStart)
+      // Pack v4 KNOB PASS ORDER: the walker plants the next start FORWARD of the last one, wherever the pass
+      // ended. A long pass (the bitmap load lets the outer rings run on round the whole region) can end across the
+      // PART from that start, and the transit then flies over it (knob: 3 hub crossings, 40-52 mm, to z 22.9).
+      // Stock a later pass clears does not trigger this (on the tray that raised rapid and the load peak).
+      // Only then, the walk is repeated from the boundary point nearest the pass end; its start is taken when the
+      // tool reaches it without crossing stock. Otherwise the walker's own start stands, untouched.
+      if (advanced && params.nextStartReach && !skippedStart && crossesStandingStock(toolPos, walker.getCurrentPoint().pt, cleared, maxBite, true)) {
+        const walkerPick = walker.saveState()
+        walker.moveToClosestPoint(toolPos)
+        const nearStart = walker.getLocation()
+        const reached = walker.moveForwardToCutThreshold(cleared, moveDistance, minPassBite, maxBite)
+        if (reached && !crossesStandingStock(toolPos, walker.getCurrentPoint().pt, cleared, maxBite, false)) {
+          boundarySpan = walker.spanFrom(nearStart)
+          walker.restoreOdometer(walkerPick)
+        } else {
+          walker.restoreState(walkerPick)
+        }
+      }
       // WO-410 exhaustion: a full boundary lap with no pass progressing means every
       // remaining in-band bite is a crumb the stepper cannot start on. Stop offering
       // them; fall through to reseed (roll-in / interior entry / honest termination).
-      if (advanced && !passProgressed
+      // P1-93: offer the first fresh bite after progress before calling a full lap fruitless.
+      // Otherwise a lone remaining lobe is abandoned and entered again by lift and helix.
+      if (advanced && !passProgressed && bitesSinceProgress > 0
         && walker.getOdometer() - lastProgressOdometer > walker.totalBoundaryLength() + moveDistance) {
         advanced = false
         walkerGaveUp = 'fruitless-lap' // WO-439 census: bites existed, none started a pass
@@ -2538,12 +2893,12 @@ export function processFeature(
       lastProgressOdometer = 0 // WO-410: fresh region, fresh lap accounting
       bitesSinceProgress = 0 // WO-439 census only
       if (rs.mode === 'side') {
-        pendingEntry = {
+        pendingEntry = sideEntry({
           point: rs.pt,
           clearPoint: rs.clearPoint,
           radius: 0,
           mode: 'side',
-        }
+        })
         toolPos = rs.pt
         toolDir = rs.dir
         // WO-443: same walker responsibility on the reseed reconstruction as on the first
@@ -2552,7 +2907,7 @@ export function processFeature(
       } else {
         pendingSeed = { disk: rs.seedDisk, before: cleared }
         cleared = union(cleared, rs.seedDisk)
-        pendingEntry = makeEntry(rs) // helix/plunge entry for this fresh region
+        pendingEntry = makeEntry(rs, reseedSideWhy) // helix/plunge entry for this fresh region
         const opening = seedStart(rs.pt, rs.seedRadius, cleared)
         toolPos = opening.pos
         toolDir = opening.dir
@@ -2597,7 +2952,7 @@ export function processFeature(
     // loops (the actual retained part walls) remain mandatory.
     if (params.skipOuterBoundaryCleanup && loopArea(loop) > 0) return settle()
     const contour = orientClosedTravel(
-      (params.boundedPathCleanup ? boundedCleanPath : cleanPath)(closePath(loop), tolerance * AP.sampling.pathCleanTolerances),
+      cleanWallPath(closePath(loop)),
       forwardTravel,
     )
     // A finishing contour that removes nothing is not emitted (2026-08-20, Operator's
@@ -2657,7 +3012,7 @@ export function processFeature(
     const seamedContour = reseamClosedTravel(contour, seamSource)
     const enterContour = (seamed: Pt[]): UnsafeReentryError | null => {
       try {
-        cleared = appendCutPass(passes, seamed, cleared, cleared, cutTree, cutRegion, toolRadius, helixRadius, stepOverDistance, arcTol, optimal, cleanupEntry, null, !!params.integralWallFollow, integralWallFollowLengthFactor, false, params.loopbackFilletPct ?? 25, millingDirection, landingUncutCap, undefined, !!params.liftFallbackHelix, 'cut', null, 0, exteriorAirAt, singleWallPass ? wallBandContour : null, true, params.repositionTime ?? null, onAcceptedGraphRoute)
+        cleared = appendCutPass(passes, seamed, cleared, cleared, cutTree, cutRegion, toolRadius, helixRadius, stepOverDistance, arcTol, optimal, cleanupEntry, null, !!params.integralWallFollow, integralWallFollowLengthFactor, false, params.loopbackFilletPct ?? 25, millingDirection, landingUncutCap, undefined, !!params.liftFallbackHelix, 'cut', null, 0, exteriorAirAt, singleWallPass ? wallBandContour : null, true, params.repositionTime ?? null, onAcceptedGraphRoute, engageMoveDistance, params.returnStockProof)
         return null
       } catch (err) {
         if (!(err instanceof UnsafeReentryError)) throw err
@@ -2683,7 +3038,7 @@ export function processFeature(
       const seams = ring
         .map((v, index) => ({ v, index, d2: (v.x - seamSource.x) ** 2 + (v.y - seamSource.y) ** 2 }))
         .sort((a, b) => a.d2 - b.d2 || a.index - b.index)
-        .filter(({ v }) => landingDiskUncutFraction(v, cleared, toolRadius, arcTol) <= landingUncutCap)
+        .filter(({ v }) => !landingDiskUncutOver(v, cleared, toolRadius, arcTol, landingUncutCap))
         .slice(0, 8)
       for (const { v, index } of seams) {
         const rotated = [...ring.slice(index), ...ring.slice(0, index), { x: v.x, y: v.y }]
@@ -2716,9 +3071,59 @@ export function processFeature(
     return settle()
   }
   if (!params.wallCleanupAsWeGo || wallCleanupDirectionFallback.rejected) {
-    for (let li = 0; li < cutRegion.length; li++) emitCleanupContour(cutRegion[li], li)
+    // WO-2: the trailing contours run nearest-next from where the tool stands, not in loop
+    // index order, which zigzagged across the part once per level. Each closed contour is
+    // re-seamed to the tool (WO-453), so its start and end are its vertex nearest the tool.
+    // Gates and folds are unchanged; a tie keeps the lower loop index.
+    const pending = cutRegion.map((_, li) => li)
+    while (pending.length > 0) {
+      emitProgress() // one cleanup contour placed
+      const prior = lastCut(passes)
+      const at = prior ? prior.points[prior.points.length - 1] : null
+      let pick = 0
+      if (at) {
+        let best = Infinity
+        for (let k = 0; k < pending.length; k++) {
+          let d2 = Infinity
+          for (const v of cutRegion[pending[k]]) d2 = Math.min(d2, (v.x - at.x) ** 2 + (v.y - at.y) ** 2)
+          if (d2 < best) { best = d2; pick = k }
+        }
+      }
+      const li = pending.splice(pick, 1)[0]
+      emitCleanupContour(cutRegion[li], li)
+    }
   }
 
+  // WO-3452: compare the actual continuations, including gated finish approaches.
+  // Roughing is computed once. Trials start at the same physical belief and never
+  // publish notices, graph routes or connection traces; only the winning replay does.
+  const finishPrefix = {
+    passes: passes.length, entries: entries.length, cleared, pendingEntry, aborted,
+    regions: finishClearedRegions.length, offsets: finishPassOffsets.length,
+    approaches: finishApproaches.length, fit: finishFitRegion,
+    stats: snapshotFeatureStats(),
+    physical: { ...physicalPrefixes.get(passes)! },
+  }
+  const resetFinish = (): void => {
+    passes.length = finishPrefix.passes
+    physicalPrefixes.set(passes, { ...finishPrefix.physical })
+    entries.length = finishPrefix.entries
+    cleared = finishPrefix.cleared
+    pendingEntry = finishPrefix.pendingEntry
+    aborted = finishPrefix.aborted
+    finishClearedRegions.length = finishPrefix.regions
+    finishPassOffsets.length = finishPrefix.offsets
+    finishApproaches.length = finishPrefix.approaches
+    finishFitRegion = finishPrefix.fit
+    restoreFeatureStats(finishPrefix.stats)
+  }
+  const finishFeature = (order: GapOrderChoice | null, trial: boolean, onChoice?: (choice: RepositionChoiceTrace) => void): FeatureResult => {
+    const planarFinish = params.repositionTime?.planarStockProof
+    if (planarFinish) cleared = physicalPrefix(passes, toolRadius, arcTol)
+    const finishTime = params.repositionTime
+      ? { ...params.repositionTime, ...(trial ? { trial: true as const, onChoice: onChoice ?? (() => {}) } : {}) }
+      : null
+    const finishGraphObserver = trial ? undefined : onAcceptedGraphRoute
   // Dedicated wall-finishing contour (wallFinish feature, default OFF). The FINISH contour =
   // the COMBINED featLoops offset inward by one tool radius PLUS the radial stock the
   // operation asked to leave (WO-450: toolRadius + wallFinishNearDepth, vs roughing's
@@ -2731,7 +3136,10 @@ export function processFeature(
   // the island as ONE path -- the Q5 blend, with no special-casing. Each resulting loop is
   // appended as a 'finish' pass AFTER all roughing/cleanup passes. The offset winding
   // remains canonical for geometry decisions; only the emitted travel order is oriented.
-  if (params.wallFinish) {
+  // An exterior seed can make a stock strip narrower than the cutter fully
+  // reachable. Its closed inset has no wall contour; the bulk walker owns all
+  // its material. Closed pockets still require the requested finish contour.
+  if (params.wallFinish && (!seedAbutsFeature || wallFinishContour.length > 0)) {
     // WO-443/WO-445: the SAME contours the credited band was computed from, hoisted above
     // the pass loop. One contour per step, one band, no drift.
     const wallContour = wallFinishContour
@@ -2808,6 +3216,7 @@ export function processFeature(
       // skipOuterBoundaryCleanup withdraws both together.
       const fillable = new Set<number>()
       for (const loop of wallBandContour) {
+        emitProgress()
         const li = cutRegion.indexOf(loop)
         if (li >= 0) fillable.add(li)
       }
@@ -2821,8 +3230,11 @@ export function processFeature(
         gap: { start: number; len: number }
         ride: Pt[]
         guardQualified: boolean
+        /** The ride runs in the loop's canonical sense (its start is the span's start). */
+        canonicalSense: boolean
       }[] = []
       for (let li = 0; li < cutRegion.length; li++) {
+        emitProgress() // real work after the last pass (one wall loop): keeps the stall watchdog honest
         if (!fillable.has(li)) continue
         const lp = cutRegion[li]
         if (lp.length < 3) continue
@@ -2849,7 +3261,8 @@ export function processFeature(
             if (!aborted) aborted = 'wall-coverage-direction'
             continue
           }
-          gapCandidates.push({ li, gap, ride, guardQualified: false })
+          gapCandidates.push({ li, gap, ride, guardQualified: false,
+            canonicalSense: Math.hypot(ride[0].x - canonical[0].x, ride[0].y - canonical[0].y) <= 1e-9 })
         }
       }
       // Keep references in historical loop/arc order for the measurement-only counter. The
@@ -2859,8 +3272,8 @@ export function processFeature(
       // The first approach starts where appendCutPass historically starts it: the last CUT.
       // After an accepted gap ride the tool physically sits at that ride's end; pass the full
       // ride forward as WO-447 requires because a 'wallfollow' pass is invisible to lastCut.
-      const gapSource = lastCut(passes)
-      let toolPosition = gapSource?.points[gapSource.points.length - 1] ?? null
+      const gapSource = planarFinish ? [...passes].reverse().find(p => 'points' in p && p.points.length >= 2) : lastCut(passes)
+      let toolPosition = gapSource && 'points' in gapSource ? gapSource.points[gapSource.points.length - 1] : null
 
       // ---- WO-460/WO-1215: NEAREST-FIRST MUST NEVER LOSE TO THE ORDER IT REPLACED ----
       //
@@ -2970,7 +3383,7 @@ export function processFeature(
         }
         const firstFinishLoop = wallContour[0]
         if (!at || !firstFinishLoop || firstFinishLoop.length < 3) return false
-        const oriented = orientClosedTravel((params.boundedPathCleanup ? boundedCleanPath : cleanPath)(closePath(firstFinishLoop), tolerance * AP.sampling.pathCleanTolerances), forwardTravel)
+        const oriented = orientClosedTravel(cleanWallPath(closePath(firstFinishLoop)), forwardTravel)
         const target = reseamClosedTravel(oriented, at)[0]
         const wallTree = offsetClosedTree(featLoops, -toolRadius, arcTol)
         const cheapTierCap = AP.caps.rideCapStepovers * stepOverDistance
@@ -2990,6 +3403,7 @@ export function processFeature(
         })
         return 'travel' in stopShort
       }
+      wallCoverStats.gapOrderCandidates = gapCandidates.length
       if (gapCandidates.length > 1) {
         const nearestPlan = nearestFirstPlan(toolPosition, gapCandidates)
         wallCoverStats.gapOrderOrderedPlanLen = betweenRideTravel(historicalGapCandidates)
@@ -3000,7 +3414,9 @@ export function processFeature(
         wallCoverStats.gapOrderShorterPlan = wallCoverStats.gapOrderOrderedPlanLen < wallCoverStats.gapOrderNearestPlanLen
           ? 'historical'
           : 'nearest-first'
-        if (wallCoverStats.gapOrderShorterPlan === 'historical') {
+        // Explicit full-program trials already chose the order. This local
+        // heuristic's two stock proofs would be overwritten just below.
+        if (wallCoverStats.gapOrderShorterPlan === 'historical' && !order && !gapOrderOverride) {
           const historicalKeepsDown = canKeepDownToFirstFinish(historicalGapCandidates, toolPosition)
           const nearestKeepsDown = canKeepDownToFirstFinish(nearestPlan, toolPosition)
           wallCoverStats.gapOrderChoice = historicalKeepsDown && !nearestKeepsDown
@@ -3010,11 +3426,12 @@ export function processFeature(
           wallCoverStats.gapOrderChoice = 'nearest-first'
         }
       }
+      if (order && gapCandidates.length > 1) wallCoverStats.gapOrderChoice = order
       if (gapOrderOverride) wallCoverStats.gapOrderChoice = gapOrderOverride
       // `gapCandidates` is still in historical loop/arc order, so index 0 IS that order.
       const emitHistoricalOrder = wallCoverStats.gapOrderChoice === 'historical'
 
-      let priorWallRide: Pt[] | null = null
+      let priorWallRide: Pt[] | null = planarFinish && gapSource && 'points' in gapSource ? gapSource.points : null
       while (gapCandidates.length > 0) {
         let nearest = 0
         if (!emitHistoricalOrder) {
@@ -3072,10 +3489,32 @@ export function processFeature(
         // nearest-first ordering read exactly the rides they read before. An OPEN span (every
         // occurrence on the nine-fixture corpus, both directions, wallFinish on and off) is
         // returned untouched: rotating one would drop the head of the only ride that takes it.
-        const seamedRide = reseamClosedTravel(ride, toolPosition)
+        // P4-28: a span that starts or ends just beside a corner (AC1: 0.28 mm before one, or
+        // 0.14 mm after one) puts its lead's landing, or its departure, on that corner, and the
+        // lead's own turn adds to the corner's 90 deg. Ride on over the already-cut wall either
+        // side instead, to SEAM_MIN_STRAIGHT_MM of straight wall: that wall is outside the gap,
+        // so the ride re-traces it at no load. Not at a start the tool already stands on (the
+        // ride before ended there: riding back would reverse onto it), nor at an end another
+        // gap still to ride starts from.
+        const extendedRide = ((): Pt[] => {
+          const lp = cutRegion[li], table = arcTables[li]
+          if (closedRide(ride)) return ride
+          let back = Math.max(0, SEAM_MIN_STRAIGHT_MM - straightBeforeCorner(ride))
+          let ahead = Math.max(0, SEAM_MIN_STRAIGHT_MM - straightBeforeCorner(ride.slice().reverse()))
+          if (back > 0 && toolPosition && Math.hypot(toolPosition.x - ride[0].x, toolPosition.y - ride[0].y) < toolRadius) back = 0
+          const end = ride[ride.length - 1]
+          if (ahead > 0 && gapCandidates.some(c => [c.ride[0], c.ride[c.ride.length - 1]]
+            .some(q => Math.hypot(q.x - end.x, q.y - end.y) < ahead + toolRadius))) ahead = 0
+          if (!(back + ahead > 1e-6) || gap.len + back + ahead >= table.per) return ride
+          const before = candidate.canonicalSense ? back : ahead, after = candidate.canonicalSense ? ahead : back
+          const longer = orientClosedTravel(
+            spanPolyline(lp, table, (gap.start - before + table.per) % table.per, gap.len + before + after), forwardTravel)
+          return longer.length >= 2 && wallPointsMatchDirection(longer, [lp], millingDirection) ? longer : ride
+        })()
+        const seamedRide = reseamClosedTravel(extendedRide, toolPosition)
         let afterRide: Loops
         try {
-          afterRide = appendCutPass(passes, seamedRide, cleared, cleared, cutTree, cutRegion, toolRadius, helixRadius, stepOverDistance, arcTol, optimal, gapEntry, null, !!params.integralWallFollow, integralWallFollowLengthFactor, false, params.loopbackFilletPct ?? 25, millingDirection, landingUncutCap, undefined, !!params.liftFallbackHelix, 'wallfollow', priorWallRide, 0, exteriorAirAt, singleWallPass ? wallBandContour : null, false, params.repositionTime ?? null, onAcceptedGraphRoute)
+          afterRide = appendCutPass(passes, seamedRide, cleared, cleared, cutTree, cutRegion, toolRadius, helixRadius, stepOverDistance, arcTol, optimal, gapEntry, null, !!params.integralWallFollow, integralWallFollowLengthFactor, false, params.loopbackFilletPct ?? 25, millingDirection, landingUncutCap, undefined, !!params.liftFallbackHelix, 'wallfollow', priorWallRide, 0, exteriorAirAt, singleWallPass ? wallBandContour : null, false, finishTime, finishGraphObserver, engageMoveDistance, params.returnStockProof)
         } catch (err) {
           if (!(err instanceof UnsafeReentryError)) throw err
           // REFUSED GAPS STAY LOUD (WO-447 method 4): this span cannot be reached safely,
@@ -3219,6 +3658,10 @@ export function processFeature(
       }
       const gate: LandingGateContext = {
         passes,
+        forwardArrival: params.repositionTime?.ctx.returnSideGapMm !== undefined,
+        ...(finishTime?.planarStockProof ? {
+          landingIsClear: prepareReturnLandingProof(finishTime, passes, cutRegion),
+        } : {}),
         clearedBeforePass: finishCleared,
         cutRegion: wallContour,
         cutTree: wallTree,
@@ -3233,7 +3676,7 @@ export function processFeature(
         // A CLOSED lap has no skippable head: re-seaming it forward would drop that stretch
         // of wall from the only pass that finishes it.
         allowReseam: false,
-        onAcceptedGraphRoute,
+        onAcceptedGraphRoute: finishGraphObserver,
       }
       let plan: ReturnType<typeof planGatedLanding>
       try {
@@ -3282,7 +3725,7 @@ export function processFeature(
       if (singleWallPass) continue
       if (loop.length < 3) continue
       const orientedContour = orientClosedTravel(
-        (params.boundedPathCleanup ? boundedCleanPath : cleanPath)(closePath(loop), tolerance * AP.sampling.pathCleanTolerances),
+        cleanWallPath(closePath(loop)),
         forwardTravel,
       )
       if (orientedContour.length < 3) continue
@@ -3291,9 +3734,11 @@ export function processFeature(
           type: 'entry',
           point: pendingEntry.point,
           ...(pendingEntry.clearPoint ? { clearPoint: pendingEntry.clearPoint } : {}),
+          ...(pendingEntry.rampPath ? { rampPath: pendingEntry.rampPath } : {}),
           radius: pendingEntry.radius,
           mode: pendingEntry.mode,
         })
+        copyEntryChoice(pendingEntry, passes[passes.length - 1])
         entries.push(pendingEntry)
         pendingEntry = null
         // The entry physically opens its own disk before anything else runs; the connection
@@ -3313,7 +3758,51 @@ export function processFeature(
       // of a flight to whatever vertex clipper happened to leave at loop[0]. Whichever rung
       // then answers, it answers over a shorter corridor. The lap itself is unchanged: same
       // vertices, same order, same travel sense, same skin removed (reseamClosedTravel).
-      const contour = reseamClosedTravel(orientedContour, source)
+      let contour = reseamClosedTravel(orientedContour, source)
+      // Restore the approved forward wall join when the nearest finish vertex
+      // is behind the last cleanup ride. Insert a seam only on the corresponding
+      // nearest edge of the SAME closed lap; every original segment remains.
+      const prior = passes.at(-1)
+      const closed = orientedContour.length >= 4 && Math.hypot(
+        orientedContour[0].x - orientedContour.at(-1)!.x, orientedContour[0].y - orientedContour.at(-1)!.y,
+      ) <= 1e-9
+      // P4-28: also when the vertex sits SIDEWAYS of the tool's heading (more than 45 deg off
+      // it) and after a cut as well as a ride: the fed stop-short chord onto that vertex was a
+      // 0.05 mm stub at 88 deg to both the cut and the lap (Kidney). The seam then goes forward
+      // on the nearest edge, as for a vertex behind.
+      if (source && closed && (prior?.type === 'wallfollow' || prior?.type === 'cut') && prior.points.length >= 2) {
+        const heading = normalize(sub(source, prior.points[prior.points.length - 2]))
+        const toVertex = normalize(sub(contour[0], source))
+        if (heading.x * toVertex.x + heading.y * toVertex.y < (prior.type === 'cut' ? Math.SQRT1_2 : 0)) {
+          const ring = orientedContour.slice(0, -1)
+          const at = projectOnLoops(source, [ring])
+          const want = Math.max(toolRadius * (params.loopbackFilletPct ?? 25) / 100, arcTol * 4)
+          // P4-28: on a sampled curve the foot's edge can end a few hundredths short of the
+          // vertex; the seam then walks on past SMOOTH vertices (under SEAM_CORNER_DEG) to its
+          // full advance. A corner vertex still caps it at half the edge before that corner.
+          let seg = at.seg, from = at.foot, left = want, seam: Pt | null = null, forward = { x: 1, y: 0 }
+          for (let step = 0; step < ring.length && !seam; step++) {
+            const a = ring[seg], b = ring[(seg + 1) % ring.length], c = ring[(seg + 2) % ring.length]
+            forward = normalize(sub(b, a))
+            const room = Math.hypot(b.x - from.x, b.y - from.y)
+            const onward = normalize(sub(c, b))
+            const smooth = step < 8 && forward.x * onward.x + forward.y * onward.y > Math.cos(SEAM_CORNER_DEG * Math.PI / 180)
+            if (left <= room && (smooth || left <= room / 2)) seam = { x: from.x + forward.x * left, y: from.y + forward.y * left }
+            else if (!smooth) { const d = Math.min(left, room / 2); seam = { x: from.x + forward.x * d, y: from.y + forward.y * d } }
+            else { left -= room; from = b; seg = (seg + 1) % ring.length }
+          }
+          const delta = seam ? sub(seam, source) : { x: 0, y: 0 }, distance = magnitude(delta)
+          const joinCos = Math.cos(20 * Math.PI / 180)
+          if (seam && distance > 1e-9 && distance <= toolRadius
+            && (heading.x * delta.x + heading.y * delta.y) / distance > joinCos
+            && (forward.x * delta.x + forward.y * delta.y) / distance > joinCos) {
+            contour = dedupConsecutive([seam, ...ring.slice(seg + 1), ...ring.slice(0, seg + 1), seam])
+          }
+        }
+      }
+      // P4-28: a seam still on one of the lap's own vertices (the forward join above did not
+      // move it) moves off a corner onto straight wall.
+      if (orientedContour.includes(contour[0])) contour = seamOffCorner(contour, toolRadius)
       const approach = source ? planFinishApproach(source, contour) : null
       if (source && !approach) {
         if (!aborted) aborted = 'unsafe-re-entry'
@@ -3411,7 +3900,9 @@ export function processFeature(
 
   const cs = tool.cacheStats()
   const routedLoopbackPassIndices: number[] = []
+  const routedLandingLeadPassIndices: number[] = []
   for (let index = 0; index < passes.length; index++) if (ROUTED_LOOPBACKS.has(passes[index])) routedLoopbackPassIndices.push(index)
+  for (let index = 0; index < passes.length; index++) if (ROUTED_LANDING_LEADS.has(passes[index])) routedLandingLeadPassIndices.push(index)
   return {
     startPoint,
     entries,
@@ -3420,12 +3911,72 @@ export function processFeature(
     finishPassOffsets,
     finishApproaches,
     routedLoopbackPassIndices,
+    routedLandingLeadPassIndices,
     ...(finishFitRegion ? { finishFitRegion } : {}),
     cleared,
     cutRegion,
     residual,
     stats: { passes: passes.filter(p => p.type === 'cut').length, points: totalPoints, cacheHits: cs.hits, cacheMisses: cs.misses, aborted, residualArea, residualWalkerArea, residualFinishBandArea, residualMaxInscribedR },
   }
+  }
+  const model = params.gapOrderTime ?? params.repositionTime
+  if (!params.wallFinish || !model || gapOrderOverride) return finishFeature(null, false)
+  // A trial proves the complete continuation. Production has no diagnostic
+  // observers, so retain that proved result instead of running the winning
+  // geometry a second time. Observer-driven probes keep the original replay.
+  const reuseTrial = !onAcceptedGraphRoute && !keepDownLiftTrace && !repositionChoiceTrace
+    && !repositionChoiceForce && (!params.repositionTime?.onChoice || params.repositionTime.ctx.returnSideGapMm !== undefined) && !params.repositionTime?.force
+  const price = (order: GapOrderChoice) => {
+    resetFinish()
+    const notices: string[] = []
+    const decisions: RepositionChoiceTrace[] = []
+    const warnings: unknown[][] = []
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => { if (reuseTrial) warnings.push(args) }
+    try {
+      return withOperatorNotices(reuseTrial ? message => notices.push(message) : undefined, () => {
+        const result = finishFeature(order, true, choice => decisions.push(choice))
+        const compared = wallCoverStats.gapOrderCandidates > 1
+        return {
+          ms: compared ? estimateFeatureMs(result, model) : 0,
+          completion: JSON.stringify([result.stats.aborted, result.entries.length,
+            wallCoverStats.filled, Math.round(wallCoverStats.filledLen * 1e9) / 1e9, wallCoverStats.refusedApproach,
+            wallCoverStats.refusedOverload, result.finishApproaches?.length]),
+          retracts: result.passes.filter(p => p.type === 'link' && p.jumpType === 2 && !p.microLift).length
+            + (result.finishApproaches ?? []).filter(a => a && a.tier !== 'stopshort').length,
+          compared, notices, warnings, decisions, counters: snapshotFeatureStats(),
+          // resetFinish truncates these working arrays before another trial.
+          result: { ...result, passes: result.passes.slice(), entries: result.entries.slice(),
+            finishClearedRegions: result.finishClearedRegions?.slice(),
+            finishPassOffsets: result.finishPassOffsets?.slice(),
+            finishApproaches: result.finishApproaches?.slice() },
+        }
+      })
+    } finally { console.warn = warn }
+  }
+  let order: GapOrderChoice = 'nearest-first'
+  let winner: ReturnType<typeof price>
+  try {
+    const nearest = price(order)
+    winner = nearest
+    if (nearest.compared) {
+      const historical = price('historical')
+      if (historical.completion === nearest.completion
+        && (historical.ms < nearest.ms - 1e-6
+          || (Math.abs(historical.ms - nearest.ms) <= 1e-6 && historical.retracts < nearest.retracts))) {
+        order = 'historical'
+        winner = historical
+      }
+    }
+  } finally { resetFinish() }
+  if (reuseTrial) {
+    restoreFeatureStats(winner.counters)
+    for (const choice of winner.decisions) params.repositionTime?.onChoice?.(choice)
+    for (const message of winner.notices) operatorNotice(message)
+    for (const args of winner.warnings) console.warn(...args)
+    return winner.result
+  }
+  return finishFeature(order, false)
 }
 
 /** WO-1103: how far the relocated seed's saturated disk overlaps the end wall, in stepovers.
@@ -3738,7 +4289,7 @@ function dropUnenterableCutRegionComponents(
     const legal = findStartPointIn(
       loops, cutTree, MIN_DESCENT_HELIX_RADIUS, toolRadius + MIN_DESCENT_HELIX_RADIUS, toolRadius, arcTol,
     )
-    if (legal) continue
+    if (legal || loops.some(loop=>loop.some((p,i)=>Math.hypot(p.x-loop[(i+1)%loop.length].x,p.y-loop[(i+1)%loop.length].y)>=2*toolRadius))) continue
     const capacity = findStartPointIn(loops, cutTree, Math.max(tolerance * AP.sampling.seedSearchTolerances, arcTol), undefined, toolRadius, arcTol)
     dropped.push({
       loops,
@@ -3755,15 +4306,65 @@ function dropUnenterableCutRegionComponents(
 
 /** Radius of the largest disk that fits anywhere in `region`, found by decremental
  *  inward offsetting. Half the worst gap width: ~arcTol when a pocket is truly clean,
- *  but jumps to ~half-a-tool when a real uncut seam/cusp remains. */
+ *  but jumps to ~half-a-tool when a real uncut seam/cusp remains.
+ *  WO-3339 (WO-3336 E1): the answer is the last non-empty d of the grid step, 2 step, ...
+ *  (built by the same `d += step` accumulation the linear scan used), and a deeper inward
+ *  offset is a subset of a shallower one, so emptiness is monotone along the grid: a
+ *  galloping search (probe 0, 1, 3, 7 ... until one is empty, then bisect the bracket)
+ *  finds the same d with O(log n) offsets instead of O(n). A region the scan left after
+ *  a step or two costs the same couple of offsets. */
+/** WO-4: `maxInscribedRadius(region, maxR, step) > t`, decided by the same probes in the same
+ *  order, stopping as soon as the answer can no longer change. The search only ever raises `lo`
+ *  and lowers `hi`, and returns grid[lo - 1]; so once lo passes the first grid value above `t`
+ *  the answer is yes, and once hi falls to it the answer is no. Same answer, fewer offsets. */
+function inscribesAbove(region: Loops, maxR: number, step: number, t: number): boolean {
+  if (t < 0) return true
+  if (region.length === 0) return false
+  const grid: number[] = []
+  for (let d = step; d <= maxR; d += step) grid.push(d)
+  let k = 0
+  while (k < grid.length && !(grid[k] > t)) k++
+  const need = k + 1 // the answer is yes exactly when the final lo reaches this
+  if (need > grid.length) return false
+  const empty = (i: number): boolean => offsetClosed(region, -grid[i]).length === 0
+  let lo = 0, hi = grid.length, probe = 0, width = 1
+  while (probe < grid.length) {
+    if (empty(probe)) { hi = probe; break }
+    lo = probe + 1
+    if (lo >= need) return true
+    probe += width
+    width *= 2
+  }
+  if (hi < need) return false
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (empty(mid)) hi = mid
+    else lo = mid + 1
+    if (lo >= need) return true
+    if (hi < need) return false
+  }
+  return lo >= need
+}
+
 function maxInscribedRadius(region: Loops, maxR: number, step: number): number {
   if (region.length === 0) return 0
-  let best = 0
-  for (let d = step; d <= maxR; d += step) {
-    if (offsetClosed(region, -d).length === 0) break
-    best = d
+  const grid: number[] = []
+  for (let d = step; d <= maxR; d += step) grid.push(d)
+  const empty = (i: number): boolean => offsetClosed(region, -grid[i]).length === 0
+  // invariant: grid[lo - 1] non-empty (or lo = 0); grid[hi] empty (or hi = grid.length)
+  let lo = 0, hi = grid.length, probe = 0, width = 1
+  while (probe < grid.length) {
+    if (empty(probe)) { hi = probe; break }
+    lo = probe + 1
+    probe += width
+    width *= 2
   }
-  return best
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (empty(mid)) hi = mid
+    else lo = mid + 1
+  }
+  return lo === 0 ? 0 : grid[lo - 1]
 }
 
 /** B8 ENGAGEMENT GATE for a candidate stay-down connection ride (integral wall-follow).
@@ -4359,6 +4960,24 @@ function landingDiskUncutFraction(p: Pt, cleared: Loops, toolRadius: number, arc
   return totalArea(difference(disk, cleared)) / diskArea
 }
 
+/** WO-3339: `landingDiskUncutFraction(p, cleared, ...) > cap`, the verdict every gate asks
+ *  for, decided without the whole-cleared Boolean whenever the cleared-area index can prove
+ *  which side of `cap` Clipper's fraction falls (src/lib/cam/geometry/clipper/clearedIndex.ts:
+ *  an interval that contains Clipper's area, or a proof that Clipper returns nothing). Only a
+ *  cap inside the interval asks Clipper - so the verdict is always the one Clipper gives. */
+function landingDiskUncutOver(p: Pt, cleared: Loops, toolRadius: number, arcTol: number, cap: number): boolean {
+  const disk = diskPath(p, toolRadius, arcTol)
+  const diskArea = totalArea(disk)
+  if (diskArea <= 0) return 0 > cap
+  const b = uncutBounds(disk, cleared, toolRadius / 2)
+  if (b) {
+    if (b.exactZero) return 0 > cap
+    if (b.lo / diskArea > cap) return true
+    if (b.hi / diskArea <= cap) return false
+  }
+  return totalArea(difference(disk, cleared)) / diskArea > cap
+}
+
 /** WO-1091: the nearest tool-CENTRE positions whose whole cutter disk stands in already
  *  cleared air, taken from `cleared` ITSELF rather than from the discrete points prior
  *  motion happened to leave behind. The locus of such centres is `cleared` eroded by the
@@ -4414,62 +5033,9 @@ function nearestClearAirCentres(
  * tangent. Long/looping arcs are rejected so the caller can try another clear
  * landing or fall back to a helix only when no lateral route is legal.
  */
-function buildTangentLandingLead(
-  start: Pt,
-  end: Pt,
-  next: Pt,
-  maxChord: number,
-): Pt[] | null {
-  const dx = start.x - end.x
-  const dy = start.y - end.y
-  const distance = Math.hypot(dx, dy)
-  if (distance <= 1e-9) return [start, end]
-
-  const tx0 = next.x - end.x
-  const ty0 = next.y - end.y
-  const tangentLength = Math.hypot(tx0, ty0)
-  if (tangentLength <= 1e-9) return null
-  const tx = tx0 / tangentLength
-  const ty = ty0 / tangentLength
-  const nx = -ty
-  const ny = tx
-  const normalProjection = dx * nx + dy * ny
-
-  // A collinear approach is already tangent and needs no curvature.
-  if (Math.abs(normalProjection) <= 1e-9) {
-    const approachDot = ((end.x - start.x) * tx + (end.y - start.y) * ty) / distance
-    return approachDot >= 0.999 ? [start, end] : null
-  }
-
-  const signedRadius = (distance * distance) / (2 * normalProjection)
-  const radius = Math.abs(signedRadius)
-  if (!Number.isFinite(radius) || radius <= 1e-6) return null
-  const center = {
-    x: end.x + signedRadius * nx,
-    y: end.y + signedRadius * ny,
-  }
-  const startAngle = Math.atan2(start.y - center.y, start.x - center.x)
-  let endAngle = Math.atan2(end.y - center.y, end.x - center.x)
-  if (signedRadius > 0) {
-    while (endAngle <= startAngle) endAngle += 2 * Math.PI
-  } else {
-    while (endAngle >= startAngle) endAngle -= 2 * Math.PI
-  }
-  const sweep = endAngle - startAngle
-  if (Math.abs(sweep) > Math.PI + 1e-6) return null
-  const segments = Math.ceil((radius * Math.abs(sweep)) / Math.max(maxChord, AP.sampling.chordFloorMm))
-  if (segments < 1 || segments > AP.sampling.maxArcSegments) return null
-
-  const points: Pt[] = [start]
-  for (let index = 1; index < segments; index++) {
-    const angle = startAngle + sweep * index / segments
-    points.push({
-      x: center.x + radius * Math.cos(angle),
-      y: center.y + radius * Math.sin(angle),
-    })
-  }
-  points.push(end)
-  return points
+function buildTangentLandingLead(start: Pt, end: Pt, next: Pt, maxChord: number, forwardOnly = false): Pt[] | null {
+  return buildSharedTangentLandingLead(start, end, next, maxChord,
+    AP.sampling.chordFloorMm, AP.sampling.maxArcSegments, forwardOnly)
 }
 
 /**
@@ -4497,19 +5063,23 @@ function buildTangentLandingCurve(
     y: end.y - ty * handleLength,
   }
   const estimate = Math.hypot(control.x - start.x, control.y - start.y) + handleLength
-  const segments = Math.ceil(estimate / Math.max(maxChord, AP.sampling.chordFloorMm))
-  if (segments < 2 || segments > AP.sampling.maxArcSegments) return null
-  const points: Pt[] = [start]
-  for (let index = 1; index < segments; index++) {
-    const t = index / segments
-    const u = 1 - t
-    points.push({
-      x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
-      y: u * u * start.y + 2 * u * t * control.y + t * t * end.y,
-    })
+  let segments=Math.max(2,Math.ceil(estimate/Math.max(maxChord,AP.sampling.chordFloorMm)))
+  while(segments<=AP.sampling.maxArcSegments) {
+    const points: Pt[]=[start]
+    for(let index=1;index<segments;index++) {
+      const t=index/segments,u=1-t
+      points.push({x:u*u*start.x+2*u*t*control.x+t*t*end.x,
+        y:u*u*start.y+2*u*t*control.y+t*t*end.y})
+    }
+    points.push(end)
+    const edges=points.slice(1).map((p,i)=>({x:p.x-points[i].x,y:p.y-points[i].y}))
+    const angular=edges.every((v,i)=>i===0||Math.abs(Math.atan2(
+      edges[i-1].x*v.y-edges[i-1].y*v.x,edges[i-1].x*v.x+edges[i-1].y*v.y))<=Math.PI/18)
+    if(angular && edges.every(v=>Math.hypot(v.x,v.y)<=Math.max(maxChord,AP.sampling.chordFloorMm)+1e-9))return points
+    if(segments===AP.sampling.maxArcSegments)break
+    segments=Math.min(segments*2,AP.sampling.maxArcSegments)
   }
-  points.push(end)
-  return points
+  return null
 }
 
 interface CornerFilletLead {
@@ -4563,7 +5133,7 @@ function buildCornerFilletLead(
   }
   const sweep = endAngle - startAngle
   if (Math.abs(sweep) > Math.PI + 1e-6) return null
-  const segments = Math.ceil(radius * Math.abs(sweep) / Math.max(maxChord, AP.sampling.chordFloorMm))
+  const segments = Math.max(Math.ceil(radius * Math.abs(sweep) / Math.max(maxChord, AP.sampling.chordFloorMm)),Math.ceil(Math.abs(sweep)/(Math.PI/18)))
   if (segments < 1 || segments > AP.sampling.maxArcSegments) return null
   const points: Pt[] = [clearPoint]
   if (Math.hypot(a.x - clearPoint.x, a.y - clearPoint.y) > 1e-9) points.push(a)
@@ -4727,9 +5297,10 @@ function addCoveredSpan(spans: [number, number][], a: number, b: number, per: nu
  *  `cutRegion` and record, per loop, the arc spans it genuinely rode. The gap-fill reads the
  *  whole stream through it; the reposition time model reads a candidate through it. */
 function creditWallRide(covered: [number, number][][], pts: Pt[], cutRegion: Loops, arcTables: LoopArcTable[], proofTol: number, arcTol: number): void {
-  let prev = projectOnLoops(pts[0], cutRegion)
+  const projections = projectOnLoopsBatch(pts, cutRegion)
+  let prev = projections[0]
   for (let i = 1; i < pts.length; i++) {
-    const cur = projectOnLoops(pts[i], cutRegion)
+    const cur = projections[i]
     const li = prev.loop
     // Same loop, both ends genuinely ON the wall, loop has length: otherwise the step
     // is not evidence that this stretch was ridden and the span stays UNCOVERED --
@@ -4863,7 +5434,10 @@ function expandCleared(cleared: Loops, path: Pt[], toolRadius: number, arcTol: n
   // the dominant non-steering cost; see perf notes.)
   const corridor = offsetOpenRound(travelled, toolRadius, arcTol)
   if (corridor.length === 0) return cleared
-  return union(cleared, corridor)
+  const expanded = union(cleared, corridor)
+  activeBitmaps?.expanded(cleared, travelled, toolRadius, expanded)
+  activeProofBitmaps?.expanded(cleared, travelled, toolRadius, expanded)
+  return expanded
 }
 
 /** Append a cut pass, prefixed by a link move whose jumpType records whether the jump
@@ -4918,6 +5492,15 @@ export interface LandingGateContext {
    *  that lift is actually emitted. */
   warn?: (message: string) => void
   onAcceptedGraphRoute?: AcceptedGraphRouteObserver
+  /** Single-owner 3D walls use the existing strict retained-region proof. */
+  strictRegion?: true
+  /** 2D arrival must begin in the direction of the following wall cut. */
+  forwardArrival?: boolean
+  /** Optional production-field proof, in addition to every existing polygon/lead gate. */
+  landingIsClear?: (point: Pt) => boolean
+  /** Full-cutter proof against the emitted prefix, before the landing lead. */
+  travelIsClear?: (from: Pt, to: Pt) => boolean
+  landingCellMarginMm?: number
 }
 
 interface ClearedLandingApproach {
@@ -4927,7 +5510,7 @@ interface ClearedLandingApproach {
   travel: Pt[]
   /** Fed tail from the first material contact to the requested landing. */
   lead: Pt[]
-  family: 'backtrack' | 'detour' | 'via-cleared'
+  family: 'boundary' | 'backtrack' | 'detour' | 'via-cleared'
 }
 
 function splitDepartureToClearStock(
@@ -5014,7 +5597,40 @@ function splitClearedLandingApproach(
   return null
 }
 
-export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt, nextCutPoint: Pt): {
+/** The lift-landing gate. A plain descent (no helix, no keep-down approach) whose
+ *  whole cutter disk proves to the side entry's own bound against the area this
+ *  level has already cut is a descent into an existing void: it is marked
+ *  `clearAirLanding`, so emission descends through air and never treats it as
+ *  a plunge into material (no-auto-plunge fallback order: existing void). */
+export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt, nextCutPoint: Pt): ReturnType<typeof planGatedLandingRungs> {
+  const plan = planGatedLandingRungs(g, source, landing, nextCutPoint)
+  if (plan.helix || plan.clearAirLanding || plan.keepDownApproach) return plan
+  const voidLanding = (candidate: typeof plan) => (g.landingIsClear?.(candidate.landing) ?? true)
+    && !landingDiskUncutOver(candidate.landing, g.clearedBeforePass, g.toolRadius, g.arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX)
+  if (voidLanding(plan)) return { ...plan, clearAirLanding: true }
+  // The shaft was proved only to the looser landing cap: a sliver of standing
+  // stock that only a chosen Plunge may enter. Ask the same rungs for a void
+  // shaft first (proven-clear shaft + lead, clear air beside it, keep-down);
+  // only if none exists does the plain plan go on to ramp-or-skip.
+  if (g.landingUncutCap <= SIDE_RESEED_CLEAR_UNCUT_MAX) return plan
+  // The strict pass's own lines are reported only when its plan is the one used.
+  const lines: string[] = []
+  let strict: typeof plan
+  try {
+    strict = planGatedLandingRungs({ ...g, landingUncutCap: SIDE_RESEED_CLEAR_UNCUT_MAX, warn: line => { lines.push(line) } }, source, landing, nextCutPoint)
+  } catch (error) {
+    if (error instanceof UnsafeReentryError) return plan
+    throw error
+  }
+  const used = strict.clearAirLanding || strict.keepDownApproach ? strict
+    : !strict.helix && voidLanding(strict) ? { ...strict, clearAirLanding: true as const } : null
+  if (!used) return plan
+  const warn = g.warn ?? ((message: string): void => console.warn(message))
+  for (const line of lines) warn(line)
+  return used
+}
+
+function planGatedLandingRungs(g: LandingGateContext, source: Pt, landing: Pt, nextCutPoint: Pt): {
   landing: Pt
   helix?: { center: Pt; radius: number }
   lead?: Pt[]
@@ -5032,14 +5648,37 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
     passes, clearedBeforePass, cutRegion, cutTree, toolRadius, helixRadius, stepOverDistance,
     arcTol, landingUncutCap, millingDirection, points, boundarySpan, allowReseam,
   } = g
+  const liveClear=(point:Pt):boolean=>g.landingIsClear?.(point)??true
   const warn = g.warn ?? ((message: string): void => console.warn(message))
-  const frac = landingDiskUncutFraction(landing, clearedBeforePass, toolRadius, arcTol)
-  if (frac <= landingUncutCap) return { landing }
+  if (liveClear(landing) && !landingDiskUncutOver(landing, clearedBeforePass, toolRadius, arcTol, landingUncutCap)) return { landing }
+  // the rejected landing's fraction, for the messages below only (exact, measured once)
+  let fracMeasured: number | null = null
+  const fracOf = (): number => (fracMeasured ??= landingDiskUncutFraction(landing, clearedBeforePass, toolRadius, arcTol))
 
   // First choice: descend through a cutter-diameter shaft that prior
   // motion has proven clear, then arc into the next cut horizontally.
   // This avoids a redundant helix through air beside known-clear stock.
   const leadCap = AP.caps.rideCapStepovers * stepOverDistance
+  const peakCap = AP.caps.slotCeilingDiameters * 2 * toolRadius
+  const leadOverloads = (lead: Pt[]): boolean => !!rideOverloadsUncut(lead, clearedBeforePass, toolRadius, leadCap, arcTol)
+    || !!(g.forwardArrival && contourOverCap(lead, clearedBeforePass, toolRadius, peakCap, arcTol, true).maxStep > peakCap)
+
+  // A tangent lead is a continuation from the current tool position before
+  // it is a reason to lift to an unrelated shaft. Split that same geometry
+  // into physically proved air travel and a bounded cutting tail.
+  if (g.forwardArrival && g.travelIsClear && allowReseam) {
+    for (const radius of [toolRadius * 0.5, stepOverDistance, stepOverDistance * 0.5, stepOverDistance * 0.25]) {
+      const fillet = buildCornerFilletLead(source, landing, nextCutPoint, radius, arcTol * 4)
+      if (!fillet || fillet.points.slice(1).some((point, i) =>
+        centrePathExitsCutRegion(fillet.points[i], point, cutTree, toolRadius))) continue
+      const approach = splitProvedLandingRoute(fillet.points, g.travelIsClear)
+      if (!approach || leadOverloads(approach.lead)) continue
+      const required = offsetOpenRound([landing, fillet.cutStart], toolRadius, arcTol)
+      const swept = offsetOpenRound(approach.lead, toolRadius, arcTol)
+      if (inscribesAbove(difference(required, union(clearedBeforePass, swept)), toolRadius, Math.max(arcTol, 0.01), arcTol)) continue
+      return { landing: fillet.cutStart, keepDownApproach: { ...approach, family: 'via-cleared' }, cutStartIndex: 1 }
+    }
+  }
   const tangentArcStarts: Pt[] = []
 
   // Prefer compact, conventional tangent leads immediately behind the next cut. A clear
@@ -5083,12 +5722,23 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
   // than on it. Search previously emitted cutter-centre motion as constructive evidence:
   // every accepted point was already swept by the cutter before this pass. Rank by
   // distance so the resulting lateral reposition stays short and deterministic.
-  const priorMotion: Array<{ point: Pt; distance2: number; order: number }> = []
-  let order = 0
+  // Pack v4: only the nearest PRIOR_SHAFTS points are ever tried. They are kept in order as the points are met
+  // (nearest first, the earlier point first on a tie: the order a full sort gave), instead of listing and
+  // sorting every point of the level for every lift (a twelfth of the heaviest tray level).
+  const PRIOR_SHAFTS = 96
+  const nearDistance2: number[] = []
+  const nearPoint: Pt[] = []
   const addPriorPoint = (point: Pt): void => {
     const dx = point.x - landing.x
     const dy = point.y - landing.y
-    priorMotion.push({ point, distance2: dx * dx + dy * dy, order: order++ })
+    const distance2 = dx * dx + dy * dy
+    const count = nearDistance2.length
+    if (count === PRIOR_SHAFTS && !(distance2 < nearDistance2[count - 1])) return
+    let lo = 0, hi = count
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (nearDistance2[mid] <= distance2) lo = mid + 1; else hi = mid }
+    nearDistance2.splice(lo, 0, distance2)
+    nearPoint.splice(lo, 0, point)
+    if (nearDistance2.length > PRIOR_SHAFTS) { nearDistance2.pop(); nearPoint.pop() }
   }
   for (const pass of passes) {
     if (pass.type === 'cut' || pass.type === 'lead' || pass.type === 'wallfollow' || pass.type === 'loopback' || pass.type === 'finish') {
@@ -5097,12 +5747,21 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       addPriorPoint(pass.clearPoint ?? pass.point)
     }
   }
-  priorMotion.sort((a, b) => a.distance2 - b.distance2 || a.order - b.order)
-  const provenShaftCandidates = [source, ...priorMotion.slice(0, 96).map((prior) => prior.point)]
+  const provenShaftCandidates = [source, ...nearPoint]
+  // One verdict per candidate point: the rungs below ask the same shaft question of the same points again.
+  const shaftVerdicts = new Map<Pt, boolean>()
+  const shaftIsClear = (point: Pt): boolean => {
+    let clear = shaftVerdicts.get(point)
+    if (clear === undefined) {
+      clear = liveClear(point) && !landingDiskUncutOver(point, clearedBeforePass, toolRadius, arcTol, landingUncutCap)
+      shaftVerdicts.set(point, clear)
+    }
+    return clear
+  }
 
   for (const candidate of provenShaftCandidates) {
-    if (landingDiskUncutFraction(candidate, clearedBeforePass, toolRadius, arcTol) > landingUncutCap) continue
-    const lead = buildTangentLandingLead(candidate, landing, nextCutPoint, arcTol * 4)
+    if (!shaftIsClear(candidate)) continue
+    const lead = buildTangentLandingLead(candidate, landing, nextCutPoint, arcTol * 4, g.forwardArrival)
     if (!lead) continue
     let exitsRegion = false
     for (let index = 1; index < lead.length; index++) {
@@ -5112,10 +5771,10 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       }
     }
     if (exitsRegion) continue
-    if (rideOverloadsUncut(lead, clearedBeforePass, toolRadius, leadCap, arcTol)) continue
+    if (leadOverloads(lead)) continue
     warn(
       `[lift-landing] landing disk at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) is `
-      + `${(frac * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- `
+      + `${(fracOf() * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- `
       + `descending at proven-cleared (${candidate.x.toFixed(2)}, ${candidate.y.toFixed(2)}) then using a `
       + `${polylineLength(lead).toFixed(2)}mm tangent XY lead`,
     )
@@ -5129,7 +5788,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
   const clearSearchStep = Math.max(arcTol * 4, stepOverDistance * 0.25)
   const clearSearchLimit = Math.max(toolRadius * 4, stepOverDistance * 4)
   for (const arcStart of tangentArcStarts) {
-    const arc = buildTangentLandingLead(arcStart, landing, nextCutPoint, arcTol * 4)
+    const arc = buildTangentLandingLead(arcStart, landing, nextCutPoint, arcTol * 4, g.forwardArrival)
     if (!arc || arc.length < 2) continue
     const firstDx = arc[1].x - arc[0].x
     const firstDy = arc[1].y - arc[0].y
@@ -5143,7 +5802,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       const along = offsetDx * ux + offsetDy * uy
       const across = Math.abs(offsetDx * uy - offsetDy * ux)
       if (along >= -clearSearchStep || -along > clearSearchLimit || across > clearSearchStep) continue
-      if (landingDiskUncutFraction(clearPoint, clearedBeforePass, toolRadius, arcTol) > landingUncutCap) continue
+      if (!shaftIsClear(clearPoint)) continue
       const lead = [clearPoint, ...arc]
       let exitsRegion = false
       for (let index = 1; index < lead.length; index++) {
@@ -5153,10 +5812,10 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
         }
       }
       if (exitsRegion) continue
-      if (rideOverloadsUncut(lead, clearedBeforePass, toolRadius, leadCap, arcTol)) continue
+      if (leadOverloads(lead)) continue
       warn(
         `[lift-landing] landing disk at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) is `
-        + `${(frac * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- `
+        + `${(fracOf() * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- `
         + `descending at proven-cleared (${clearPoint.x.toFixed(2)}, ${clearPoint.y.toFixed(2)}) then using a `
         + `${polylineLength(lead).toFixed(2)}mm tangent line-arc XY lead`,
       )
@@ -5170,7 +5829,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
   // quadratic lead to bend around the retained boundary. This is still horizontal-only
   // motion and is accepted only after the same full path and engagement proofs.
   for (const candidate of provenShaftCandidates) {
-    if (landingDiskUncutFraction(candidate, clearedBeforePass, toolRadius, arcTol) > landingUncutCap) continue
+    if (!shaftIsClear(candidate)) continue
     const distance = Math.hypot(landing.x - candidate.x, landing.y - candidate.y)
     const handles = [
       Math.max(arcTol * 4, distance * 0.2),
@@ -5190,10 +5849,10 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
         }
       }
       if (exitsRegion) continue
-      if (rideOverloadsUncut(lead, clearedBeforePass, toolRadius, leadCap, arcTol)) continue
+      if (leadOverloads(lead)) continue
       warn(
         `[lift-landing] landing disk at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) is `
-        + `${(frac * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- `
+        + `${(fracOf() * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- `
         + `descending at proven-cleared (${candidate.x.toFixed(2)}, ${candidate.y.toFixed(2)}) then using a `
         + `${polylineLength(lead).toFixed(2)}mm tangent curved XY lead`,
       )
@@ -5205,7 +5864,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
   // segment, and join both with a true tangent circular fillet. Unlike a circle forced
   // through the clear shaft, this lets the shaft sit anywhere along the incoming tangent.
   for (const candidate of provenShaftCandidates) {
-    if (landingDiskUncutFraction(candidate, clearedBeforePass, toolRadius, arcTol) > landingUncutCap) continue
+    if (!shaftIsClear(candidate)) continue
     for (const radius of [toolRadius * 0.5, stepOverDistance, stepOverDistance * 0.5, stepOverDistance * 0.25]) {
       const fillet = buildCornerFilletLead(candidate, landing, nextCutPoint, radius, arcTol * 4)
       if (!fillet) continue
@@ -5217,15 +5876,15 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
         }
       }
       if (exitsRegion) continue
-      if (rideOverloadsUncut(fillet.points, clearedBeforePass, toolRadius, leadCap, arcTol)) continue
+      if (leadOverloads(fillet.points)) continue
       const skipped = offsetOpenRound([landing, fillet.cutStart], toolRadius, arcTol)
       const leadSweep = offsetOpenRound(fillet.points, toolRadius, arcTol)
       const available = leadSweep.length > 0 ? union(clearedBeforePass, leadSweep) : clearedBeforePass
       const missing = difference(skipped, available)
-      if (maxInscribedRadius(missing, toolRadius, Math.max(arcTol, 0.01)) > arcTol) continue
+      if (inscribesAbove(missing, toolRadius, Math.max(arcTol, 0.01), arcTol)) continue
       warn(
         `[lift-landing] landing disk at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) is `
-        + `${(frac * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- descending at `
+        + `${(fracOf() * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- descending at `
         + `proven-cleared (${candidate.x.toFixed(2)}, ${candidate.y.toFixed(2)}) then using a `
         + `${polylineLength(fillet.points).toFixed(2)}mm tangent line-and-fillet XY lead`,
       )
@@ -5241,7 +5900,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
     for (let index = 1; index < lead.length; index++) {
       if (centrePathExitsCutRegion(lead[index - 1], lead[index], cutTree, toolRadius)) return false
     }
-    return !rideOverloadsUncut(lead, clearedBeforePass, toolRadius, leadCap, arcTol)
+    return !leadOverloads(lead)
   }
   const leadCoversSkippedPrefix = (lead: Pt[], cutStartIndex: number): boolean => {
     const prefix = points.slice(0, cutStartIndex + 1)
@@ -5267,10 +5926,10 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       .sort((a, b) => a.distance2 - b.distance2 || a.candidateOrder - b.candidateOrder)
       .slice(0, 16)
     for (const { candidate } of rankedClearCandidates) {
-      if (landingDiskUncutFraction(candidate, clearedBeforePass, toolRadius, arcTol) > landingUncutCap) continue
+      if (!shaftIsClear(candidate)) continue
       const distance = Math.hypot(target.x - candidate.x, target.y - candidate.y)
       const leads: Pt[][] = []
-      const circular = buildTangentLandingLead(candidate, target, next, arcTol * 4)
+      const circular = buildTangentLandingLead(candidate, target, next, arcTol * 4, g.forwardArrival)
       if (circular) leads.push(circular)
       for (const handleFactor of [0.2, 0.35, 0.5, 0.75, 1]) {
         const curve = buildTangentLandingCurve(
@@ -5305,7 +5964,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
     && wallPointsMatchDirection(boundarySpan, cutRegion, millingDirection)) {
     for (let startIndex = 0; startIndex < boundarySpan.length - 1; startIndex++) {
       const candidate = boundarySpan[startIndex]
-      if (landingDiskUncutFraction(candidate, clearedBeforePass, toolRadius, arcTol) > landingUncutCap) continue
+      if (!shaftIsClear(candidate)) continue
       const lead = boundarySpan.slice(startIndex)
       let exitsRegion = false
       for (let index = 1; index < lead.length; index++) {
@@ -5314,7 +5973,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
           break
         }
       }
-      if (exitsRegion || rideOverloadsUncut(lead, clearedBeforePass, toolRadius, leadCap, arcTol)) continue
+      if (exitsRegion || leadOverloads(lead)) continue
       warn(
         `[lift-landing] fixed seam at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) cannot accept a legal `
         + `generic tangent lead -- descending at proven-cleared (${candidate.x.toFixed(2)}, `
@@ -5375,13 +6034,13 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
   // helix warn below can say which bound kept the helix.
   let routedLeadsRefused = 0
   let routedRefusal = ''
-  const clearAirCentres = nearestClearAirCentres(landing, clearedBeforePass, toolRadius, arcTol, 24)
+  const clearAirCentres = nearestClearAirCentres(landing, clearedBeforePass, toolRadius+(g.landingCellMarginMm??0), arcTol, 24)
   for (const candidate of clearAirCentres) {
-    if (landingDiskUncutFraction(candidate, clearedBeforePass, toolRadius, arcTol) > SIDE_RESEED_CLEAR_UNCUT_MAX) continue
+    if (!liveClear(candidate) || landingDiskUncutOver(candidate, clearedBeforePass, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX)) continue
     airCandidates++
     const distance = Math.hypot(landing.x - candidate.x, landing.y - candidate.y)
     const leads: Pt[][] = []
-    const circular = buildTangentLandingLead(candidate, landing, nextCutPoint, arcTol * 4)
+    const circular = buildTangentLandingLead(candidate, landing, nextCutPoint, arcTol * 4, g.forwardArrival)
     if (circular) leads.push(circular)
     for (const handleFactor of [0.2, 0.35, 0.5, 0.75, 1, 1.5, 2, 3]) {
       const curve = buildTangentLandingCurve(
@@ -5406,7 +6065,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       if (load.overLen > 0) { leadsOverloaded++; continue }
       warn(
         `[lift-landing] landing disk at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) is `
-        + `${(frac * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- landing in the CLEARED AIR `
+        + `${(fracOf() * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% -- landing in the CLEARED AIR `
         + `beside it at (${candidate.x.toFixed(2)}, ${candidate.y.toFixed(2)}) (whole cutter proven clear) and leading `
         + `in over a ${polylineLength(lead).toFixed(2)}mm lead peaking at ${load.peak.toFixed(2)}mm2/mm <= `
         + `${sideLandingCap.toFixed(2)} cap, instead of drilling a helix (WO-1091)`,
@@ -5447,21 +6106,30 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
     const priorCut = lastCut(passes)
     const priorMotion: Pt[] = []
     for (const pass of passes) {
-      if (pass.type === 'cut') priorMotion.push(...pass.points)
+      if (pass.type === 'cut') { for (const point of pass.points) priorMotion.push(point) }
       else if (pass.type === 'entry') priorMotion.push(pass.clearPoint ?? pass.point)
     }
     const wallTol = Math.max(arcTol * AP.sampling.wallTolArcTols, toolRadius * AP.sampling.wallTolToolRadii)
     const graph = buildClearedTrackGraph(passes, toolRadius, stepOverDistance, cutTree, wallTol)
+    // P1-69: every stay-down route (departure, traverse, lead) is held inside the cut region,
+    // with no wall allowance. With the old wallTol (0.15 mm at R 3) a fed departure that retraced
+    // a round island's ride as one chord cut 0.065 mm into the island (WO-3226 islands oracle).
+    // Strict wall flow already used this check; it is now the only one.
+    const strictRegionHit = (route: Pt[]): Pt | null => {
+      const segment=routeEscapingSegment(route,cutTree,Math.min(toolRadius,0.1),1e-4)
+      return segment<0?null:route[segment]
+    }
+    const regionClear=(route: Pt[]): boolean => !strictRegionHit(route)
     const budget = KEEP_TOOL_DOWN_DIST_RATIO * direct
 
     // Prefer an explicit two-stage construction: a zero-uncut traverse to a whole-cutter-clear
     // point, followed by a bounded fed route from that point to the seam. This is the wall-follow
     // shape the tangent-only rung cannot express in a tight corner.
     for (const clearPoint of clearAirCentres) {
-      if (landingDiskUncutFraction(clearPoint, clearedBeforePass, toolRadius, arcTol) > SIDE_RESEED_CLEAR_UNCUT_MAX) continue
+      if (!liveClear(clearPoint) || landingDiskUncutOver(clearPoint, clearedBeforePass, toolRadius, arcTol, SIDE_RESEED_CLEAR_UNCUT_MAX)) continue
       let departureAndTravel: Pick<ClearedLandingApproach, 'departure' | 'travel'> | null = null
       const directTravel = [source, clearPoint]
-      if (routeEscapingSegment(directTravel, cutTree, toolRadius, wallTol) < 0
+      if (regionClear(directTravel)
         && contourOverCap(directTravel, clearedBeforePass, toolRadius, sideLandingCap, arcTol).overLen <= 0) {
         departureAndTravel = splitDepartureToClearStock(
           directTravel, clearedBeforePass, toolRadius, arcTol, 'via-cleared',
@@ -5469,7 +6137,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       } else {
         const routedTravel = planKeepDownRoute(
           source, clearPoint, priorCut?.points ?? null, priorMotion, graph, clearedBeforePass,
-          cutTree, toolRadius, stepOverDistance, arcTol, sideLandingCap, budget, null, g.onAcceptedGraphRoute,
+          cutTree, toolRadius, stepOverDistance, arcTol, sideLandingCap, budget, null, g.onAcceptedGraphRoute,strictRegionHit,
         )
         if (routedTravel) {
           departureAndTravel = splitDepartureToClearStock(
@@ -5491,7 +6159,7 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       // bound that kept the helix (the trigger's own requirement) instead of reading
       // "0 exceeded the engage cap" when the configured engagement was what refused it.
       let directRefused = false
-      if (routeEscapingSegment(directLead, cutTree, toolRadius, wallTol) < 0) {
+      if (regionClear(directLead)) {
         if (underRoutedCap(directLead)) lead = directLead
         else directRefused = true
       }
@@ -5499,13 +6167,14 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       if (!lead) {
         const routedLead = planKeepDownRoute(
           clearPoint, landing, null, priorMotion, graph, clearedBeforePass, cutTree, toolRadius,
-          stepOverDistance, arcTol, routedLandingCap, remainingBudget, null, g.onAcceptedGraphRoute,
+          stepOverDistance, arcTol, routedLandingCap, remainingBudget, null, g.onAcceptedGraphRoute,strictRegionHit,
         )
         if (routedLead) { lead = routedLead.points; family = routedLead.family }
       }
       if (!lead) { if (directRefused) routedLeadsRefused++; continue }
       const load = underRoutedCap(lead)
       if (!load) { routedLeadsRefused++; continue }
+      if([departure??[],travel,lead].some(path=>strictRegionHit(path)))continue
       const approach = { ...(departure ? { departure } : {}), travel, lead, family } satisfies ClearedLandingApproach
       warn(
         `[lift-landing] no legal tangent lead reaches (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) after `
@@ -5534,18 +6203,178 @@ export function planGatedLanding(g: LandingGateContext, source: Pt, landing: Pt,
       : `${airCandidates} whole-cutter-clear point(s) DO stand beside it, but every lead out of them failed: `
         + `${leadsGouged} left cutRegion (would gouge the finish wall) and ${leadsOverloaded} exceeded the `
         + `${sideLandingCap.toFixed(2)}mm engage cap${routedRefusal ? `; ${routedRefusal}` : ''}`
-    warn(`[lift-landing] landing disk at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) is ${(frac * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% and no verified clear-shaft tangent lead fits -- ${airVerdict} -- descending via HELIX at (${hd.center.x.toFixed(2)}, ${hd.center.y.toFixed(2)}) r=${hd.radius.toFixed(2)}mm`)
+    warn(`[lift-landing] landing disk at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}) is ${(fracOf() * 100).toFixed(1)}% uncut > cap ${(landingUncutCap * 100).toFixed(0)}% and no verified clear-shaft tangent lead fits -- ${airVerdict} -- descending via HELIX at (${hd.center.x.toFixed(2)}, ${hd.center.y.toFixed(2)}) r=${hd.radius.toFixed(2)}mm`)
     return { landing, helix: hd }
   }
   throw new UnsafeReentryError(
     `[lift-landing] unsafe re-entry refused at (${landing.x.toFixed(2)}, ${landing.y.toFixed(2)}): `
-    + `${(frac * 100).toFixed(1)}% of the landing disk is uncut, no proven-cleared bounded `
+    + `${(fracOf() * 100).toFixed(1)}% of the landing disk is uncut, no proven-cleared bounded `
     + 'lead exists, and no helix fits (ADR-0003)',
   )
 }
 
-function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, clearedBeforePass: Loops, cutTree: PolyNode[], cutRegion: Loops, toolRadius: number, helixRadius: number, stepOverDistance: number, arcTol: number, optimal: number, entry: AdaptiveEntry | null, boundarySpan: Pt[] | null = null, integralWallFollow = false, integralWallFollowLengthFactor = 2, wallCleanupAsWeGo = false, loopbackFilletPct = 25, millingDirection: AdaptiveMillingDirection = 'climb', landingUncutCap = LANDING_UNCUT_CAP, directionFallback?: WallCleanupDirectionFallback, liftFallbackHelix = false, passType: 'cut' | 'wallfollow' = 'cut', prevMotion: Pt[] | null = null, departHead = 0, exteriorAirDepthAt: ((p: Pt) => number) | null = null, strictWallLoops: Loops | null = null, ringEntry = false, repositionTime: RepositionTimeModel | null = null, onAcceptedGraphRoute?: AcceptedGraphRouteObserver): Loops {
+/** P4-16: a wall ride that stops a fraction of a millimetre short of a corner, turns off into a
+ *  tiny cut, and is followed (after a short loop back) by a second ride that picks the SAME wall
+ *  line up again just ahead of where the first stopped, reverses the tool twice inside a few tenths
+ *  of a millimetre (AC1: ride north to 0.33 mm short of the corner, a 0.07 mm cut that ends on the
+ *  corner's other wall, a 0.1 mm loop back south-east, a 0.05 mm lead curling north, the second ride
+ *  0.07 mm north into the corner and then west back over the cut's end). When the second ride starts
+ *  on the first ride's own line, straight ahead, the first ride simply carries on: one ride A -> B.
+ *  Only when the passes skipped are short (together under a tool radius), every point they visit
+ *  lies within a quarter tool radius of the merged ride (its swept band covers theirs bar that
+ *  margin, which earlier passes cut), and the merged stretch is held to the same ride cap against
+ *  the stock standing before the skipped passes ran. */
+/** P4-31: the skipped detour a short-detour merge may replace, in tool radii of path (Bar's
+ *  corner nibble and its return: 1.004 radii). The covered check (every skipped point within a
+ *  quarter radius of the merged ride) and both load checks still bound it. */
+const SHORT_DETOUR_RADII = 1.25
+/** P4-31: how far up the corner's bisector the merged ride crosses to, as a share of the nibble's
+ *  distance from the corner. Triangle's tip, measured: 1.0 splits the bite into two over-limit
+ *  spikes (3.23, 3.31 mm), 1.1-1.25 keeps one (2.52, 2.62 mm), 1.35 and up add sharp turns. */
+const CORNER_BISECTOR_REACH = 1.2
+
+function mergeShortDetourRides(passes: AdaptivePass[], from: number, toolRadius: number, stepOverDistance: number, arcTol: number): void {
+  const len = (pts: Pt[]): number => { let l = 0; for (let k = 1; k < pts.length; k++) l += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y); return l }
+  const segDist = (p: Pt, a: Pt, b: Pt): number => {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
+  }
+  const polyDist = (p: Pt, pts: Pt[]): number => { let d = Infinity; for (let k = 1; k < pts.length; k++) d = Math.min(d, segDist(p, pts[k - 1], pts[k])); return d }
+  for (let b = Math.max(1, from); b < passes.length; b++) {
+    const B = passes[b]
+    if (B.type !== 'wallfollow' || B.connectionReturn || B.points.length < 2) continue
+    let a = b - 1, skipped = 0
+    while (a >= 0 && b - a <= 6 && (passes[a].type === 'lead' || passes[a].type === 'cut' || passes[a].type === 'loopback')) { skipped += len((passes[a] as { points: Pt[] }).points); a-- }
+    if (a < 0 || a === b - 1 || b - a > 6 || skipped > SHORT_DETOUR_RADII * toolRadius) continue
+    const A = passes[a]
+    if (A.type !== 'wallfollow' || A.connectionReturn || A.points.length < 2) continue
+    const P = A.points[A.points.length - 1], Q = A.points[A.points.length - 2], F = B.points[0]
+    const ul = Math.hypot(P.x - Q.x, P.y - Q.y); if (!(ul > 1e-6)) continue
+    const u = { x: (P.x - Q.x) / ul, y: (P.y - Q.y) / ul }
+    const ahead = (F.x - P.x) * u.x + (F.y - P.y) * u.y, side = Math.abs((F.x - P.x) * u.y - (F.y - P.y) * u.x)
+    const bl = Math.hypot(B.points[1].x - F.x, B.points[1].y - F.y)
+    if (!(ahead > 1e-6 && ahead <= toolRadius && side <= 1e-4 && bl > 1e-9)) continue
+    if (((B.points[1].x - F.x) * u.x + (B.points[1].y - F.y) * u.y) / bl < 1 - 1e-6) continue
+    const tail = [P, ...B.points]
+    let covered = true
+    for (let k = a + 1; k < b && covered; k++) for (const q of (passes[k] as { points: Pt[] }).points) if (polyDist(q, tail) > 0.25 * toolRadius) { covered = false; break }
+    if (!covered) continue
+    // The stock standing before the skipped passes ran, conservatively: what the stream has cut so
+    // far, with every skipped pass's whole swept band put back as standing (some of it earlier
+    // passes cut too, so this can only read a heavier load), bar the first ride's own band.
+    let skippedBand: Loops = []
+    for (let k = a + 1; k < b; k++) skippedBand = union(skippedBand, offsetOpenRound((passes[k] as { points: Pt[] }).points, toolRadius, arcTol))
+    const before = union(difference(physicalPrefix(passes, toolRadius, arcTol), skippedBand), offsetOpenRound(A.points, toolRadius, arcTol))
+    if (rideOverloadsUncut(tail, before, toolRadius, AP.caps.rideCapStepovers * stepOverDistance, arcTol)) continue
+    // The ride cap is a sustained (2 mm window) measure; a corner is a short punch it dilutes. The
+    // merged stretch must also bite no harder, step for step, than the motion it replaces did, to
+    // within the 2% the quality comparison itself reads as the same peak load (METRICS maxLoadRatio).
+    const peakBite = (path: Pt[]): number => {
+      let c = before, peak = 0
+      for (let k = 1; k < path.length; k++) {
+        const l = Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y), n = Math.max(1, Math.ceil(l / 0.1))
+        for (let j = 0; j < n; j++) {
+          const p0 = { x: path[k - 1].x + (path[k].x - path[k - 1].x) * j / n, y: path[k - 1].y + (path[k].y - path[k - 1].y) * j / n }
+          const p1 = { x: path[k - 1].x + (path[k].x - path[k - 1].x) * (j + 1) / n, y: path[k - 1].y + (path[k].y - path[k - 1].y) * (j + 1) / n }
+          if (l / n < 1e-6) continue
+          peak = Math.max(peak, totalArea(difference(capsulePath(p0, p1, toolRadius, arcTol), c)) / (l / n))
+          c = expandCleared(c, [p0, p1], toolRadius, arcTol)
+        }
+      }
+      return peak
+    }
+    const replaced: Pt[] = [P]
+    for (let k = a + 1; k <= b; k++) replaced.push(...(passes[k] as { points: Pt[] }).points)
+    const was = peakBite(dedupConsecutive(replaced)) * 1.02 + 1e-3
+    let merged: AdaptivePass
+    if (peakBite(tail) <= was) {
+      merged = { type: 'wallfollow', points: dedupConsecutive([...A.points, ...B.points]), ...(B.fallbackHelix ? { fallbackHelix: B.fallbackHelix } : {}) }
+    } else {
+      // P4-31: riding straight on along the first wall into the corner the skipped nibble took
+      // first buries the cutter there (Triangle's 31 deg tip: +5% bite, already at the feed floor).
+      // Cut across to the corner's bisector instead, then into the corner along it, and leave with
+      // the second ride: the nibble's stock goes in two lighter bites, inside one ride.
+      const toCorner = straightBeforeCorner(B.points)
+      let at = 1, run = 0
+      while (at < B.points.length - 1 && run + Math.hypot(B.points[at].x - B.points[at - 1].x, B.points[at].y - B.points[at - 1].y) < toCorner - 1e-9) {
+        run += Math.hypot(B.points[at].x - B.points[at - 1].x, B.points[at].y - B.points[at - 1].y); at++
+      }
+      if (!Number.isFinite(toCorner) || at >= B.points.length - 1) continue
+      const nibble: Pt[] = []
+      for (let k = a + 1; k < b; k++) if (passes[k].type === 'cut') nibble.push(...(passes[k] as { points: Pt[] }).points)
+      if (nibble.length < 2) continue
+      // The nibble ends on the wall the second ride leaves the corner along, `back` short of the
+      // corner (Triangle: 0.16 mm); the bisector point sits CORNER_BISECTOR_REACH of that from it.
+      const C = B.points[at], D = B.points[at + 1], N = nibble[nibble.length - 1]
+      const dl = Math.hypot(D.x - C.x, D.y - C.y); if (!(dl > 1e-6)) continue
+      const w = { x: (D.x - C.x) / dl, y: (D.y - C.y) / dl }
+      const back = (N.x - C.x) * w.x + (N.y - C.y) * w.y, off = Math.abs((N.x - C.x) * w.y - (N.y - C.y) * w.x)
+      if (!(off <= 1e-3 && back >= 0 && back <= toolRadius && back < dl)) continue
+      // Along the bisector, not down the leaving wall: the turn out of the corner stays under a
+      // reversal (Triangle: 164 deg, where the leaving wall reads 180).
+      const E = B.points[at - 1], il = Math.hypot(C.x - E.x, C.y - E.y); if (!(il > 1e-6)) continue
+      const bis = { x: w.x - (C.x - E.x) / il, y: w.y - (C.y - E.y) / il }, bl2 = Math.hypot(bis.x, bis.y)
+      if (!(bl2 > 1e-6)) continue
+      const M = { x: C.x + bis.x / bl2 * back * CORNER_BISECTOR_REACH, y: C.y + bis.y / bl2 * back * CORNER_BISECTOR_REACH }
+      const around = dedupConsecutive([P, M, ...B.points.slice(at)])
+      let near = true
+      for (let k = a + 1; k < b && near; k++) for (const q of (passes[k] as { points: Pt[] }).points) if (polyDist(q, around) > 0.25 * toolRadius) { near = false; break }
+      if (!near || rideOverloadsUncut(around, before, toolRadius, AP.caps.rideCapStepovers * stepOverDistance, arcTol)) continue
+      if (peakBite(around) > was) continue
+      merged = { type: 'wallfollow', points: dedupConsecutive([...A.points, ...around.slice(1)]), ...(B.fallbackHelix ? { fallbackHelix: B.fallbackHelix } : {}) }
+    }
+    passes.splice(a, b - a + 1, merged)
+    b = a
+  }
+}
+
+interface PhysicalPrefix { seed: Loops; cleared: Loops; count: number; last?: AdaptivePass }
+const physicalPrefixes = new WeakMap<AdaptivePass[], PhysicalPrefix>()
+
+/** Return certification reads accepted emitted motion, not the walker's belief.
+ * The latter omits cleanup/leads and can retain a re-seamed cut's skipped head.
+ * Advance lazily, once per accepted prefix; finish trials restore the snapshot. */
+function physicalPrefix(passes: AdaptivePass[], toolRadius: number, arcTol: number): Loops {
+  let state = physicalPrefixes.get(passes)
+  if (!state) {
+    state = { seed: [], cleared: [], count: 0 }
+    physicalPrefixes.set(passes, state)
+  }
+  if (state.count > passes.length || passes[state.count - 1] !== state.last) {
+    state.cleared = state.seed; state.count = 0; state.last = undefined
+  }
+  for (const pass of passes.slice(state.count)) {
+    if (pass.type === 'entry') {
+      // A helix opens its full disk. Side-entry air is supplied by the seed;
+      // do not invent a full circular sweep for its non-circular roll-in.
+      if(pass.mode==='side' && pass.clearPoint)state.cleared=expandCleared(state.cleared,[pass.clearPoint,pass.point],toolRadius,arcTol)
+      else if(pass.mode!=='side') {
+        const radius=pass.mode==='helix' && pass.radius>=MIN_DESCENT_HELIX_RADIUS
+          ? Math.max(pass.radius-AP.helix.edgeBackoffMm,pass.radius*AP.helix.minRadiusFraction) : 0
+        state.cleared=union(state.cleared,diskPath(pass.point,toolRadius+radius,arcTol))
+      }
+    } else if(pass.type==='link' && pass.jumpType===2 && pass.helixDescent) {
+      const h=pass.helixDescent,radius=Math.max(h.radius-AP.helix.edgeBackoffMm,h.radius*AP.helix.minRadiusFraction)
+      state.cleared=union(state.cleared,diskPath(h.center,toolRadius+radius,arcTol))
+      state.cleared=union(state.cleared,diskPath(pass.points[1],toolRadius,arcTol))
+    } else if(pass.type!=='loopback' && !(pass.type==='wallfollow'&&pass.connectionReturn)
+      && !(pass.type==='link'&&!pass.cuttingAdvance)) {
+      state.cleared = expandCleared(state.cleared, pass.points, toolRadius, arcTol)
+    }
+  }
+  state.count = passes.length; state.last = passes.at(-1)
+  return state.cleared
+}
+
+export function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, clearedBeforePass: Loops, cutTree: PolyNode[], cutRegion: Loops, toolRadius: number, helixRadius: number, stepOverDistance: number, arcTol: number, optimal: number, entry: AdaptiveEntry | null, boundarySpan: Pt[] | null = null, integralWallFollow = false, integralWallFollowLengthFactor = 2, wallCleanupAsWeGo = false, loopbackFilletPct = 25, millingDirection: AdaptiveMillingDirection = 'climb', landingUncutCap = LANDING_UNCUT_CAP, directionFallback?: WallCleanupDirectionFallback, liftFallbackHelix = false, passType: 'cut' | 'wallfollow' = 'cut', prevMotion: Pt[] | null = null, departHead = 0, exteriorAirDepthAt: ((p: Pt) => number) | null = null, strictWallLoops: Loops | null = null, ringEntry = false, repositionTime: RepositionTimeModel | null = null, onAcceptedGraphRoute?: AcceptedGraphRouteObserver, engageAdvanceLimit = 0, returnStockProof?: ReturnStockProofModel): Loops {
   if (points.length < 1) return cleared
+  const assemblyStart=passes.length
+  const physicalState=physicalPrefixes.get(passes)
+  const physicalBefore=physicalState ? {...physicalState} : undefined
+  try {
+  let prefix: Loops | undefined
+  const beforeConnection = (): Loops => prefix ??= physicalPrefix(passes, toolRadius, arcTol)
   // WO-1235: the 3D single-owner contract names the loops whose wall DIRECTION it protects:
   // the islands and bosses of the wall band it finishes. That contract only engages when the
   // retained model has no pocket outer wall, so every model wall is a HOLE of the region and
@@ -5557,9 +6386,29 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
   // WO-400: a jumpType-2 link the gate accepted as a straight descent still gets a helix that
   // FITS at its landing, for an emitter that can prove the shaft against live carved stock.
   // Attached only on request so the default pass stream stays byte-identical.
+  const preflightFallbackHelix = (landing: Pt): {center:Pt;radius:number;leadProven?:true} | null => {
+    const hd = planHelixDescent(landing, cutRegion, cutTree, helixRadius, toolRadius)
+    if (!hd || repositionTime?.ctx.returnSideGapMm === undefined) return hd
+    // Use the actual backoff radius and sampled floor turn the emitter writes.
+    // The fan's landing may lie outside that bored disk, so its bottom lead
+    // needs the same region and sustained-load proof as every bounded lead.
+    const r = Math.max(hd.radius - AP.helix.edgeBackoffMm, hd.radius * AP.helix.minRadiusFraction)
+    const count = 2 * AP.helix.angularStepDivisor
+    const sign = materialSideFor(millingDirection) === 'right' ? 1 : -1
+    const floorTurn = Array.from({ length: count + 1 }, (_, i) => {
+      const angle = -Math.PI / AP.helix.angularStepDivisor + sign * 2 * Math.PI * i / count
+      return { x: hd.center.x + r * Math.cos(angle), y: hd.center.y + r * Math.sin(angle) }
+    })
+    const lead = [floorTurn[0], landing]
+    const tol = Math.max(arcTol * AP.sampling.wallTolArcTols, toolRadius * AP.sampling.wallTolToolRadii)
+    const available = expandCleared(beforeConnection(), floorTurn, toolRadius, arcTol)
+    if (routeEscapingSegment(lead, cutTree, toolRadius, tol) >= 0
+      || rideOverloadsUncut(lead, available, toolRadius, AP.caps.rideCapStepovers * stepOverDistance, arcTol)) return null
+    return { ...hd, leadProven: true }
+  }
   const attachFallbackHelix = (link: Extract<AdaptivePass, { type: 'link' }>): void => {
-    if (!liftFallbackHelix || link.jumpType !== 2 || link.helixDescent) return
-    const hd = planHelixDescent(link.points[1], cutRegion, cutTree, helixRadius, toolRadius)
+    if (!liftFallbackHelix || link.cuttingAdvance || link.helixDescent) return
+    const hd = preflightFallbackHelix(link.points[1])
     if (hd) link.fallbackHelix = hd
   }
   // WO-437 tier 2: a jumpType-2 link's direct corridor (its own two points, straight line --
@@ -5681,9 +6530,11 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       type: 'entry',
       point: staleEntry.point,
       ...(staleEntry.clearPoint ? { clearPoint: staleEntry.clearPoint } : {}),
+      ...(staleEntry.rampPath ? { rampPath: staleEntry.rampPath } : {}),
       radius: staleEntry.radius,
       mode: staleEntry.mode,
     })
+    copyEntryChoice(staleEntry, passes[passes.length - 1])
     entryEmitted = true
   }
   // WO-447: `prevMotion`, when supplied, IS the prior motion -- the wall ride the tool just
@@ -5696,6 +6547,8 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     ? { type: 'cut' as const, points: prevMotion }
     : lastCut(passes)
   let cutStartIndex = 0
+  // P4-16: set where a plain kept-down ride is pushed; run once its following wall ride is known.
+  let arrivalTurnFix: (() => void) | null = null
   // The passes this call ends with: the cut, from `startIndex` (a re-seamed landing skips the
   // samples before it and starts at the end of its lead, `startPoint`). WO-1178 root cause 1,
   // DEPARTURE: the walker's curvature-limited first steps off a planted wall start are the
@@ -5714,7 +6567,9 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       ? [startPoint ?? points[startIndex], ...points.slice(startIndex)]
       : points
     if (passType === 'cut' && departHead > 0 && startIndex === 0 && !entry && points.length > departHead + 1) {
-      out.push({ type: 'lead', points: points.slice(0, departHead + 1) })
+      const lead: AdaptivePass = { type: 'lead', points: points.slice(0, departHead + 1) }
+      DEPARTURE_LEAD_LOADS.set(lead, lead.points.map(p => DEPARTURE_POINT_LOAD.get(p) ?? 0))
+      out.push(lead)
       emittedPoints = points.slice(departHead)
     }
     if (passType === 'wallfollow') out.push({ type: 'wallfollow', points: emittedPoints })
@@ -5747,10 +6602,28 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     // WO-449: the gate itself now lives at module scope (planGatedLanding) so the
     // wall-finish connection descends the SAME ladder with the SAME caps. This closure is
     // the identical call it always was -- context assembled from exactly what it captured.
+    let liveLandingProof: ((point:Pt)=>boolean) | undefined
+    let liveLandingTravel: ReturnType<typeof preparePlanarTravelProof>
+    const landingModel=repositionTime??returnStockProof
     const landingGate: LandingGateContext = {
-      passes, clearedBeforePass, cutRegion, cutTree, toolRadius, helixRadius, stepOverDistance,
-      arcTol, landingUncutCap, millingDirection, points, boundarySpan, allowReseam: true, onAcceptedGraphRoute,
+      ...(landingModel?.rough3d?.stockProven || repositionTime?.planarStockProof ?{
+        ...(landingModel?.rough3d?.stockProven ? { landingCellMarginMm:landingModel.rough3d.stock.cell*Math.SQRT1_2 } : {}),
+        landingIsClear:(point:Pt)=>(liveLandingProof??=prepareReturnLandingProof(landingModel!,passes,cutRegion,exitRide?{type:'wallfollow',points:exitRide.points}:undefined))?.(point)??false,
+      }:{}),
+      forwardArrival: repositionTime?.ctx.returnSideGapMm !== undefined,
+      ...(repositionTime?.planarStockProof ? { travelIsClear: (from: Pt, to: Pt) =>
+        (liveLandingTravel ??= preparePlanarTravelProof(repositionTime, passes, cutRegion,
+          exitRide ? { type: 'wallfollow', points: exitRide.points } : undefined))?.(from, to) ?? false } : {}),
+      passes, clearedBeforePass:beforeConnection(), cutRegion, cutTree, toolRadius, helixRadius, stepOverDistance,
+      arcTol, landingUncutCap:repositionTime?.rough3d?0:landingUncutCap,
+      millingDirection, points, boundarySpan, allowReseam: true, onAcceptedGraphRoute,
+      ...(strictWallFlow?{strictRegion:true as const}:{}),
     }
+    let liveReturnProof: ((point: Pt) => boolean) | undefined
+    const returnArrivalIsClear = (point: Pt): boolean => repositionTime?.planarStockProof
+      ? (liveReturnProof ??= prepareReturnLandingProof(repositionTime, passes, cutRegion,
+        exitRide ? { type: 'wallfollow', points: exitRide.points } : undefined, false))?.(point) ?? false
+      : landingGate.landingIsClear?.(point) !== false
     const gateLiftLanding = (source: Pt, landing: Pt, nextCutPoint: Pt) =>
       planGatedLanding(landingGate, source, landing, nextCutPoint)
 
@@ -5910,8 +6783,8 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       let liftEntryRide = entryRide
       let liftConnEnd = connEnd
       if (cleanupFired && entryRide) {
-        const frac = landingDiskUncutFraction(entryRide.far, clearedBeforePass, toolRadius, arcTol)
-        if (frac > landingUncutCap) {
+        if (landingDiskUncutOver(entryRide.far, clearedBeforePass, toolRadius, arcTol, landingUncutCap)) {
+          const frac = landingDiskUncutFraction(entryRide.far, clearedBeforePass, toolRadius, arcTol)
           const origLen = polylineLength(entryRide.points)
           let resolved: WallFollowRide | null = null
           let L = origLen
@@ -5920,7 +6793,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
             if (L < MIN_LANDING_RIDE_LEN) break
             const shrunk = buildWallFollowEntry(points, cutRegion, toolRadius, L, loopbackFilletPct)
             if (!shrunk) break
-            if (landingDiskUncutFraction(shrunk.far, clearedBeforePass, toolRadius, arcTol) <= landingUncutCap) {
+            if (!landingDiskUncutOver(shrunk.far, clearedBeforePass, toolRadius, arcTol, landingUncutCap)) {
               resolved = shrunk
               break
             }
@@ -5941,7 +6814,8 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       const gatePasses = exitRide ? [...passes, { type: 'wallfollow' as const, points: exitRide.points }] : passes
       const source = cleanupFired ? connStart : lastPoint
       const plan = cleanupFired
-        ? planGatedLanding({ ...landingGate, passes: gatePasses, warn }, connStart, liftConnEnd, liftEntryRide?.points[1] ?? points[1] ?? liftConnEnd)
+        ? planGatedLanding({ ...landingGate, passes: gatePasses,
+          clearedBeforePass:exitRide?expandCleared(beforeConnection(),exitRide.points,toolRadius,arcTol):beforeConnection(),warn }, connStart, liftConnEnd, liftEntryRide?.points[1] ?? points[1] ?? liftConnEnd)
         : planGatedLanding({ ...landingGate, warn }, lastPoint, nextPoint, points[1] ?? nextPoint)
       const out: AdaptivePass[] = []
       const routed: AdaptivePass[] = []
@@ -5952,10 +6826,24 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         const travelPass: AdaptivePass = { type: 'loopback', points: approach.travel }
         routed.push(travelPass)
         out.push(travelPass)
-        out.push({ type: 'lead', points: approach.lead })
+        out.push(routedLandingLead(approach.lead))
+      } else if (plan.clearAirLanding && !plan.helix && plan.lead
+        && Math.hypot(plan.landing.x - source.x, plan.landing.y - source.y) <= arcTol) {
+        // P4-41: the clear-air rung picked the tool's own position as the landing. The tool
+        // is already at depth in that proven-clear disk (whole cutter in air, the side entry's
+        // own bound), so rising 2 mm and coming straight back down moves nothing: drop the
+        // zero-travel hop and feed the same proven lead from here, at leadInRate.
+        warn(`[lift-landing] clear-air landing at (${plan.landing.x.toFixed(2)}, ${plan.landing.y.toFixed(2)}) is where the tool already stands -- STAYED DOWN and fed the ${polylineLength(plan.lead).toFixed(2)}mm lead instead of a zero-travel lift (P4-41)`)
+        const stayedLead: AdaptivePass = { type: 'lead', points: plan.lead }
+        // Fed at leadInRate like the lead after a clear-air link (emit.ts leadFeedRate); a
+        // WeakSet so the pass stream's bytes are unchanged.
+        CLEAR_AIR_STAYED_LEADS.add(stayedLead)
+        out.push(stayedLead)
       } else {
         link = { type: 'link', points: [source, plan.landing], jumpType: 2 }
-        if (!cleanupFired && boundarySpan) link.boundarySpan = boundarySpan // Phase A: inert, does not affect emit
+        if (!cleanupFired && boundarySpan) { link.boundarySpan = boundarySpan
+          if((plan.cutStartIndex??0)>0)link.boundarySpanTarget=nextPoint
+        } // Phase A: inert, does not affect emit
         if (plan.helix) link.helixDescent = plan.helix
         if (plan.clearAirLanding) link.clearAirLanding = true
         attachFallbackHelix(link)
@@ -5993,7 +6881,9 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       const landed = [...lift.passes, ...emittedCutPasses(lift.cutStartIndex,
         lift.cutStartIndex > 0 ? (lastLeadEnd(lift.passes) ?? lastLeadEnd(passes)) : undefined)]
       const stayed: AdaptivePass[] = [...(entryRide ? [{ type: 'wallfollow' as const, points: entryRide.points }] : []), ...emittedCutPasses(0, undefined)]
-      return estimatePassesMs(landed, connStart, model) - estimatePassesMs(stayed, connEnd, model) + liftCoverMs(model)
+      return relativeLiftMs(estimatePassesMs(landed, connStart, model), estimatePassesMs(stayed, connEnd, model),
+        () => estimatePassesMs(lift.passes, connStart, model) - (entryRide ? estimateRepositionMs({ kind: 'wallfollow', points: entryRide.points }, model) : 0))
+        + liftCoverMs(model)
     }
     // WO-2787 round 7: the gap-fill time of wall that is newly covered when `rides` follow the
     // exit ride, against the entry ride alone (what every kept-down ride ends with). A ride is
@@ -6006,7 +6896,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       const kept = liftAssembly().entryRide
       return estimateWallGapMs(entryCoverMm(model) - (kept ? coverMm(model, [kept.points]) : 0), model)
     }
-    const rideCoverMs = (model: RepositionTimeModel, ride: { points: Pt[]; kind: 'wallfollow' | 'loopback'; feedFrom?: number }): number => {
+    const rideCoverMs = (model: RepositionTimeModel, ride: RepositionRide): number => {
       if (!model.wallGapMm) return 0
       const walls = ridePasses(ride).filter(pass => pass.type === 'wallfollow').map(pass => pass.points)
       if (walls.length === 0) return 0
@@ -6061,7 +6951,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     const ringEntryRubs = ringEntry && tolFreeExit && !gougesFinish && (() => {
       const sweep = offsetOpenRound([connStart, connEnd], toolRadius, arcTol)
       return sweep.length > 0
-        && maxInscribedRadius(difference(sweep, clearedBeforePass), toolRadius, Math.max(arcTol, 0.01)) > arcTol
+        && inscribesAbove(difference(sweep, clearedBeforePass), toolRadius, Math.max(arcTol, 0.01), arcTol)
     })()
     // WO-1235: a reversed wall direction only matters where the cutter's edge meets material.
     // A hop across a convex corner, or a chord through cleared stock beside a wall the pass
@@ -6072,7 +6962,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     const sweepTouchesUncut = (route: Pt[]): boolean => {
       const sweep = offsetOpenRound(route, toolRadius, arcTol)
       if (sweep.length === 0) return false
-      return maxInscribedRadius(difference(sweep, cleared), toolRadius, Math.max(arcTol, 0.01)) > arcTol
+      return inscribesAbove(difference(sweep, cleared), toolRadius, Math.max(arcTol, 0.01), arcTol)
     }
     // ...but only for a hop long enough to BE a route. A sub-tolerance corner
     // step removes nothing either way, so the sweep test always clears it and a
@@ -6086,7 +6976,112 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     const reverseWall = strictWallFlow
       && !wallRouteKeepsDirection([connStart, connEnd], wallLoops, millingDirection, toolRadius * 0.1)
       && (!flowRouteIsRideable([connStart, connEnd]) || sweepTouchesUncut([connStart, connEnd]))
-    const jumpType: 1 | 2 = (plowsUncut || gougesFinish || reverseWall || ringEntryRubs) ? 2 : 1
+    // WO-3471: a return is travel, even when emitted at feed. The half-radius
+    // core and sustained-load caps cannot prove its full cutter disk clear.
+    // Use the state BEFORE the upcoming pass, including only the exit ride
+    // which physically runs before this connection.
+    let returnStock: Loops | undefined
+    const returnCleared = (): Loops => returnStock ??= exitRide
+      ? expandCleared(beforeConnection(), exitRide.points, toolRadius, arcTol) : beforeConnection()
+    // Legacy untimed requests carry no floor-hop setting or machine context.
+    // They retain fed planner geometry; the emitter still proves the side gap
+    // before any rapid promotion and retracts when that proof fails.
+    const sideGap = repositionTime ? returnSideGapMm(repositionTime.ctx) : 0
+    // P4-16: a kept-down return that arrives at the start of a wall ride pinned against
+    // standing stock comes in beside the ride and turns back onto it (91-162 deg; the ride
+    // runs back the way the return came). A tangent arrival must come round from beyond the
+    // ride start, where the stock stands, so it is CUT: one arc tangent to the ride at its
+    // start, reached by a straight tangent from a vertex of the return's own route. The arc
+    // is fed like a departure lead (P1-T4a: load per step, refused past the feed floor's
+    // reach) and every proof the pinned fillets pass applies: the whole chain inside the cut
+    // region, the new straight clear of standing stock with its side gap, the arc's load
+    // under the ride cap. Lateral at depth only: no plunge, no ramp.
+    const arrivalTurnLead = (route: Pt[], entry: Pt[], cleared: Loops): { travel: Pt[]; arrival: Pt[]; loads: number[] } | null => {
+      const n = route.length
+      if (n < 2 || entry.length < 2) return null
+      const unit = (v: Pt): Pt | null => { const l = Math.hypot(v.x, v.y); return l > 1e-9 ? { x: v.x / l, y: v.y / l } : null }
+      const F = entry[0], dF = unit(sub(entry[1], F)), inc = unit(sub(route[n - 1], route[n - 2]))
+      if (!dF || !inc || inc.x * dF.x + inc.y * dF.y >= 0 || Math.hypot(route[n - 1].x - F.x, route[n - 1].y - F.y) > 1e-6) return null
+      const cap = AP.caps.rideCapStepovers * stepOverDistance
+      const loadsOf = (path: Pt[]): number[] | null => {
+        const loads = [0]
+        let c = cleared
+        for (let k = 1; k < path.length; k++) {
+          const step = Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y)
+          const bite = step > 1e-9 ? totalArea(difference(capsulePath(path[k - 1], path[k], toolRadius, arcTol), c)) / step : 0
+          const ratio = optimal > 0 ? bite / optimal : 0
+          if (ratio > 1 / DEPARTURE_FEED_FLOOR_FRACTION) return null
+          loads.push(ratio)
+          c = expandCleared(c, [path[k - 1], path[k]], toolRadius, arcTol)
+        }
+        return loads
+      }
+      for (const frac of [1, 0.75, 0.5, 0.35, 0.25]) {
+        const r = frac * toolRadius
+        for (const s of [1, -1]) {
+          const C = { x: F.x - s * r * dF.y, y: F.y + s * r * dF.x }
+          for (let k = n - 2; k >= 0; k--) {
+            const P = route[k], d = Math.hypot(P.x - C.x, P.y - C.y)
+            if (!(d > r * 1.05)) continue
+            const phi = Math.atan2(P.y - C.y, P.x - C.x), alpha = Math.acos(r / d)
+            for (const theta of [phi + alpha, phi - alpha]) {
+              const T = { x: C.x + r * Math.cos(theta), y: C.y + r * Math.sin(theta) }
+              const dir = { x: -s * Math.sin(theta), y: s * Math.cos(theta) }
+              if ((T.x - P.x) * dir.x + (T.y - P.y) * dir.y <= 0) continue
+              const a0 = theta
+              let sweep = (Math.atan2(F.y - C.y, F.x - C.x) - a0) * s
+              while (sweep < 0) sweep += 2 * Math.PI
+              while (sweep >= 2 * Math.PI) sweep -= 2 * Math.PI
+              if (!(sweep > 1e-3 && sweep < 1.75 * Math.PI)) continue
+              const half = Math.acos(Math.max(-1, Math.min(1, 1 - Math.min(arcTol, r) / r)))
+              const steps = Math.max(2, Math.ceil(sweep / Math.max(2 * half, 1e-3)))
+              const arc: Pt[] = [T]
+              for (let j = 1; j < steps; j++) { const t = a0 + s * sweep * j / steps; arc.push({ x: C.x + r * Math.cos(t), y: C.y + r * Math.sin(t) }) }
+              arc.push(F)
+              const travel = dedupConsecutive([...route.slice(0, k + 1), T])
+              if (firstEscapingPoint([...travel, ...arc.slice(1), ...entry.slice(1)], cutTree, wallTol)) continue
+              if (rideMeetsStandingStock([P, T], cleared, toolRadius, arcTol)) continue
+              if (sideGap > 0 && !splitReturnGap([P, T], sideGap, makeReturnGapProof(cleared, toolRadius, sideGap, arcTol, active3d))) continue
+              if (!rideMeetsStandingStock(arc, cleared, toolRadius, arcTol)) {
+                // Nothing to cut: the arc is a plain non-cutting turn, held to the side gap.
+                if (sideGap > 0 && !splitReturnGap(arc, sideGap, makeReturnGapProof(cleared, toolRadius, sideGap, arcTol, active3d))) continue
+                return { travel: dedupConsecutive([...travel, ...arc.slice(1)]), arrival: [], loads: [] }
+              }
+              if (rideOverloadsUncut(arc, cleared, toolRadius, cap, arcTol)) continue
+              const loads = loadsOf(arc)
+              if (!loads) continue
+              return { travel, arrival: arc, loads }
+            }
+          }
+        }
+      }
+      return null
+    }
+    let gapProof: ReturnType<typeof makeReturnGapProof> | undefined
+    const provesGap = sideGap > 0
+      ? (route: Pt[]) => (gapProof ??= makeReturnGapProof(returnCleared(),toolRadius,sideGap,arcTol,active3d))(route)
+      : () => true
+    const hasGap = (route: Pt[]): boolean => sideGap === 0 || splitReturnGap(route,sideGap,provesGap) !== null
+    const returnMeetsStock = (route: Pt[]): boolean => rideMeetsStandingStock(route, returnCleared(), toolRadius, arcTol) !== null
+    const baseNeedsLift = plowsUncut || gougesFinish || reverseWall || ringEntryRubs
+    // A no-rates 3D caller still owns a live-stock arrival proof. Reject an
+    // uncertifiable return before accepting it into the prefix, so the same
+    // bounded landing/entry ladder can choose a legal shaft. Preserve the
+    // producer's existing short cutting-entry advance, never a long transfer.
+    const boundedEntryAdvance=!exitRide&&!entryRide&&Math.hypot(lastPoint.x-nextPoint.x,lastPoint.y-nextPoint.y)<=engageAdvanceLimit
+    const needsProvedArrival=(returnStockProof || (repositionTime?.planarStockProof && !exitRide && !entryRide))&&(!entry||staleEntry)&&!boundedEntryAdvance&&!returnArrivalIsClear(connEnd)
+    // Pack v4 (bitmap method only; the polygon path is unchanged): a hop inside the engage-advance length is a
+    // cutting advance, not a return. Meeting stock is what it is for, so the standing-stock corridor proof
+    // does not make it a lift; it is held, like every keep-down link, to the 75%-of-slot cap below and
+    // lifts only if it would exceed that. Without this a 0.3 mm corner hop became a lift.
+    const advanceMayMeetStock = activeBitmaps !== null && boundedEntryAdvance
+    // Transit left to the final linker applies to real transits only: a connection of up to two stepovers keeps the
+    // planner's own short rules (cut straight through at feed when the load allows), which the final linker cannot
+    // make, because cutting is not a link. Without this the tray kept 251 lifts over hops of about 1.8 mm.
+    const transitApplies = transitByFinalLinker && !entry && !boundedEntryAdvance
+      && Math.hypot(connEnd.x - connStart.x, connEnd.y - connStart.y) > Math.max(2 * stepOverDistance, transitMinMm)
+      && (transitMinClearedVertices === 0 || cleared.reduce((n, loop) => n + loop.length, 0) > transitMinClearedVertices)
+    let jumpType: 1 | 2 = (transitApplies || baseNeedsLift || needsProvedArrival || (!advanceMayMeetStock && returnMeetsStock([connStart, connEnd])) || !hasGap([connStart, connEnd])) ? 2 : 1
 
     const liftRecoveryParts: string[] = []
 
@@ -6109,7 +7104,18 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     // below (the wall-follow rescue ladder, the lift-landing gate, the liftReason link).
     const chordLen = Math.hypot(connEnd.x - connStart.x, connEnd.y - connStart.y)
     let cutThroughEmitted = false
-    if (jumpType === 2 && !entry && !reverseWall && chordLen <= 2 * stepOverDistance) {
+    // Pack v4 experiment (opt-in, ProcessParams.transitByFinalLinker): a transit between passes that is longer
+    // than an engage advance is emitted as a plain lift with its gated landing and no stay-down search here.
+    // In 3D the shared linker re-plans every non-cutting span against the fine stock field afterwards and makes
+    // the stay-down links itself, so the search here is done twice (79% of planning on the heaviest tray level).
+    let transitLeftToFinalLinker = false
+    if (transitApplies) {
+      pushLiftAssembly('transit-left-to-the-final-linker')
+      transitLeftToFinalLinker = true
+    }
+    // A return rejected only by the full-sweep proof must not become a new
+    // cutting shortcut. Preserve the existing cut-through population.
+    if (!transitLeftToFinalLinker && jumpType === 2 && baseNeedsLift && !entry && !reverseWall && chordLen <= 2 * stepOverDistance) {
       if (gougesFinish) {
         liftRecoveryParts.push('cutthrough-gouge')
         console.warn(`[cutthrough] rejected (gouge): chord ${chordLen.toFixed(2)}mm from (${connStart.x.toFixed(2)}, ${connStart.y.toFixed(2)}) to (${connEnd.x.toFixed(2)}, ${connEnd.y.toFixed(2)}) -- tool centre would leave cutRegion -- lifting instead`)
@@ -6143,8 +7149,64 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         }
       }
     }
+    // Architect ruling 11-18 (BootL corner step). A short connection that lifts ONLY for want of the link side
+    // gap (L3: a link keeps 1 mm from standing stock) is not a link when the stock it comes near is the stock
+    // the next pass cuts anyway. Cut it at feed, role cut, folded into the cleared belief, graded for load like
+    // any cut. Between two cusp rides the step reverses the exit ride (about 130 degrees on BootL), so it turns
+    // on the engine's own wall-clean loopback (buildAcceptedLoopback, WO-1069): fillet, straight, fillet, each
+    // tangent, the rides trimmed to the contacts. No loopback, no step. Held to these gates, else the hop stays:
+    //   - nothing else made it a lift (no plow, gouge, reversed wall, landing proof, standing stock on the chord),
+    //     and it is a real move (over a tenth of the tool radius, as flowRouteIsRideable), up to two stepovers;
+    //   - the chain stays in the cut region and both trimmed rides keep the milling direction's material side;
+    //   - every bit of stock the chain's full disk removes lies inside the sweep of the next pass (and its entry
+    //     ride), so it takes nothing that pass would not take a moment later;
+    //   - its engagement stays at or under the pass's own load (the optimal width), never the over-cut ceiling;
+    //   - with no cusp rides, the straight step turns no more than 90 degrees off either cut;
+    //   - and it is the last resort: it runs only where every stay-down rung below has failed and the
+    //     connection is about to lift, so no stay-down link is ever replaced by a cut.
+    const tryCornerStep = (): boolean => {
+      if (transitLeftToFinalLinker || jumpType !== 2 || baseNeedsLift || needsProvedArrival || entry || sideGap <= 0
+        || chordLen <= toolRadius * 0.1 || chordLen > 2 * stepOverDistance || hasGap([connStart, connEnd]) || returnMeetsStock([connStart, connEnd])) return false
+      const escapes = (pts: Pt[]): boolean => !!firstEscapingPoint(pts, cutTree, wallTol)
+      let exitPts: Pt[] | null = null, entryPts: Pt[] | null = null, step: Pt[] | null = null
+      let refusal = 'corner-step-no-loopback'
+      if (exitRide && entryRide) {
+        const lb = buildAcceptedLoopback(exitRide.points, entryRide.points, toolRadius, arcTol, loopbackFilletPct, escapes)
+        if (lb && wallPointsPresentMaterialSide(lb.exit, cutRegion, millingDirection)
+          && wallPointsPresentMaterialSide(lb.entry, cutRegion, millingDirection)) {
+          const chain = [...lb.loopback.fillet1, ...lb.loopback.traverse.slice(1), ...lb.loopback.fillet2.slice(1)]
+          if (!escapes([...lb.exit, ...chain, ...lb.entry])) { exitPts = lb.exit; entryPts = lb.entry; step = chain }
+        }
+      } else if (!exitRide && !entryRide && prevCut && points.length > 1) {
+        const pc = prevCut.points
+        const dir = (a: Pt, b: Pt): Pt => { const l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return { x: (b.x - a.x) / l, y: (b.y - a.y) / l } }
+        const s = dir(connStart, connEnd)
+        const before = pc.length > 1 ? dir(pc[pc.length - 2], pc[pc.length - 1]) : s
+        const after = dir(points[0], points[1])
+        if (before.x * s.x + before.y * s.y >= 0 && s.x * after.x + s.y * after.y >= 0) step = [connStart, connEnd]
+        else refusal = 'corner-step-turn'
+      }
+      if (step) {
+        const before = exitPts ? expandCleared(beforeConnection(), exitPts, toolRadius, arcTol) : beforeConnection()
+        const bite = difference(offsetOpenRound(step, toolRadius, arcTol), before)
+        const nextSweep = offsetOpenRound(entryPts ? [...entryPts, ...points] : points, toolRadius, arcTol)
+        const outside = bite.length === 0 ? [] : difference(bite, nextSweep)
+        const staysInNextPass = !inscribesAbove(outside, toolRadius, Math.max(arcTol, 0.01), arcTol)
+        const overload = staysInNextPass ? rideOverloadsUncut(step, before, toolRadius, optimal, arcTol) : null
+        if (staysInNextPass && !overload) {
+          if (exitPts) passes.push({ type: 'wallfollow', points: exitPts })
+          passes.push({ type: 'cut', points: step })
+          cleared = expandCleared(cleared, step, toolRadius, arcTol)
+          if (entryPts) passes.push({ type: 'wallfollow', points: entryPts })
+          return true
+        }
+        refusal = staysInNextPass ? 'corner-step-overload' : 'corner-step-outside-next-pass'
+      }
+      liftRecoveryParts.push(refusal)
+      return false
+    }
 
-    if (!cutThroughEmitted) {
+    if (!cutThroughEmitted && !transitLeftToFinalLinker) {
     // WO-435 T1 attribution. liftBaseReason names the ORIGINAL cause (why a kept-down
     // connection is unsafe); liftRecoveryParts accumulates, as they are tried, which
     // cheaper recovery tiers (a failed tier-0 cut-through attempt, pushed above, then
@@ -6167,8 +7229,44 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     // travelling and starts FEEDING -- the stop-short split. Absent on every other rung, and
     // every assembly branch below pushes the ride through pushConnectionRide, so an absent
     // value is byte-identical to the pre-WO-466 stream.
-    let connectionRide: { points: Pt[]; kind: 'wallfollow' | 'loopback'; feedFrom?: number } | null = null
-    if (integralWallFollow && jumpType === 2 && !entry) {
+    let connectionRide: RepositionRide | null = null
+    const clearLandingConnection: { value: {passes: AdaptivePass[]; cutStartIndex: number} | null } = {value:null}
+    // The full-disk proof can veto a formerly accepted chord without making
+    // wall cutting necessary. Restore that return through clear air first,
+    // independently of the optional cutting-wall recovery / cleanup flags.
+    if (!repositionTime && jumpType === 2 && !entry) {
+      // The flight's existing partly-uncut landing allowance is not permission
+      // for a non-cutting return. Find a completely clear shaft and retain the
+      // SAME bounded cutting lead into the pass instead.
+      let landing: ReturnType<typeof planGatedLanding> | null = null
+      try {
+        landing=planGatedLanding({...landingGate,passes:exitRide?[...passes,{type:'wallfollow',points:exitRide.points}]:passes,
+          clearedBeforePass:exitRide?expandCleared(beforeConnection(),exitRide.points,toolRadius,arcTol):beforeConnection(),landingUncutCap:0,warn:()=>{}},connStart,nextPoint,points[1]??nextPoint)
+      } catch(error) {
+        if (!(error instanceof Error) || !error.message.startsWith('[lift-landing] unsafe re-entry refused')) throw error
+      }
+      if (landing && !landing.helix && !landing.keepDownApproach) {
+        const route=planKeepDownRoute(connStart,landing.landing,prevCut!.points,
+          collectPriorMotion(),buildTrackGraph(),returnCleared(),cutTree,
+          toolRadius,stepOverDistance,arcTol,traverseKeepDownCap(stepOverDistance,optimal,arcTol),
+          KEEP_TOOL_DOWN_DIST_RATIO*Math.hypot(connEnd.x-connStart.x,connEnd.y-connStart.y),
+          exteriorAirDepthAt,onAcceptedGraphRoute,
+          path=>rideMeetsStandingStock(path,returnCleared(),toolRadius,arcTol),sideGap)
+        if (route) {
+          const travel: AdaptivePass[] = integralWallFollow
+            ? [{type:'loopback',points:route.points}]
+            : route.points.slice(1).map((point,i)=>({type:'link',points:[route.points[i],point],jumpType:1}))
+          const lastTravel=travel.at(-1)
+          if(boundarySpan && lastTravel?.type==='link') {
+            lastTravel.boundarySpan=boundarySpan
+            if((landing.cutStartIndex??0)>0)lastTravel.boundarySpanTarget=nextPoint
+          }
+          clearLandingConnection.value={passes:[...travel,...(landing.lead?[{type:'lead' as const,points:landing.lead}]:[])],cutStartIndex:landing.cutStartIndex??0}
+          connectionRide={kind:'loopback',points:route.points}
+        }
+      }
+    }
+    if (integralWallFollow && (jumpType === 2 || repositionTime) && !entry && (!connectionRide || repositionTime)) {
       const chord = Math.hypot(connEnd.x - connStart.x, connEnd.y - connStart.y)
       const cap = AP.caps.rideCapStepovers * stepOverDistance
       // Both boundary arcs between the endpoints, SHORTER-FIRST. arcs[0] is the DIRECT ride
@@ -6213,15 +7311,40 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       // proofs are the expensive part -- and is recorded with its time as slower. Without the
       // model the first proven rung wins, byte-identical to the ladder before it.
       const timeModel = repositionTime
+      if (timeModel) prepareRepositionStock(timeModel, passes, exitRide ? {type:'wallfollow',points:exitRide.points} : undefined, cutRegion)
       const liftMs = timeModel ? liftPriceMs(timeModel) : Infinity
+      // Selector 11-14: the ONE "about the same as the lift" bound every rung is held to (spec L1:
+      // within 10% stays down). liftMs is relative, so it can be below zero; 10% of its size keeps
+      // the window on the ride's side, never tighter than the lift itself.
+      const liftBoundMs = liftWindowMs(liftMs)
+      const beatsChoice = (ms: number): boolean => stayDownLinkWins(ms,rideMs,liftBoundMs)
       // The diagnostic hook outranks the whole-program check's own trials, so a test that
       // forces a rung gets the program the product would emit around that rung.
       const forced = timeModel ? (repositionChoiceForce?.(connStart, connEnd) ?? timeModel.force?.(connStart, connEnd) ?? null) : null
       let rideMs = Infinity
       const choice: { rung: string; commit: (() => void) | null } = { rung: 'lift', commit: null }
       const weighed: RepositionChoiceTrace['candidates'] = []
-      type Ride = { points: Pt[]; kind: 'wallfollow' | 'loopback'; feedFrom?: number }
-      const rideTime = (ride: Ride): number => timeModel ? estimateRepositionMs(ride, timeModel) - rideCoverMs(timeModel, ride) : 0
+      type Ride = RepositionRide
+      // A nominally empty wall skim may contain a cell-edge skin in the
+      // final replay. Price it as cutting unless the complete cell envelope
+      // proves travel; otherwise emission restores a fed tail after selection.
+      let wallReturnProof: ReturnType<typeof preparePlanarTravelProof>
+      const asReturn = (ride: Ride): Ride => timeModel?.planarStockProof
+        && ride.kind === 'wallfollow' && !ride.connectionReturn && ride.feedFrom === undefined
+        && !returnMeetsStock(ride.points) && hasGap(ride.points)
+        && returnArrivalIsClear(ride.points[ride.points.length-1])
+        // Reject a standing endpoint before scanning a potentially long corridor.
+        && ride.points.every(point =>
+          (wallReturnProof ??= preparePlanarTravelProof(timeModel, passes, cutRegion,
+            exitRide ? { type: 'wallfollow', points: exitRide.points } : undefined, true))?.(point, point))
+        && ride.points.slice(1).every((point, i) =>
+          (wallReturnProof ??= preparePlanarTravelProof(timeModel, passes, cutRegion,
+            exitRide ? { type: 'wallfollow', points: exitRide.points } : undefined, true))?.(ride.points[i], point))
+        ? { ...ride, kind: 'loopback', wallCleanupFallback: ride.points } : ride
+      const rideTime = (ride: Ride): number => {
+        const actual=asReturn(ride)
+        return timeModel ? estimateRepositionMs(actual,timeModel)-rideCoverMs(timeModel,actual) : 0
+      }
       // Still looking: the first-rung ladder stops at its first ride; the timed one weighs on.
       const open = (): boolean => timeModel !== null || !connectionRide
       const note = (rung: string, ride: Ride, ms: number, outcome: 'feasible' | 'refused' | 'slower', reason?: string): void => {
@@ -6231,16 +7354,69 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         }
       }
       const at = (p: Pt): string => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)})`
+      const recoveryArrivalIsClear=(ride:Ride):boolean=>{
+        if((!returnStockProof && !timeModel?.planarStockProof)||!landingGate.landingIsClear)return true
+        if (!returnStockProof && exitRide && entryRide) return true
+        const travel=ridePasses(ride).filter(pass=>pass.type==='loopback'||(pass.type==='wallfollow'&&pass.connectionReturn))
+        // take() also turns a zero-removal untimed wall ride into a return.
+        if(!timeModel&&ride.kind==='wallfollow'&&!returnMeetsStock(ride.points)&&hasGap(ride.points)) {
+          return landingGate.landingIsClear(ride.points[ride.points.length-1])
+        }
+        return travel.every(pass=>'points' in pass&&returnArrivalIsClear(pass.points[pass.points.length-1]))
+      }
+      let liveTravelProof: ReturnType<typeof preparePlanarTravelProof>
       const canWin = (rung: string, ride: Ride, ms: number): boolean => {
+        ride=asReturn(ride)
+        if (timeModel?.planarStockProof) {
+          const travel=ridePasses(ride).filter(pass => pass.type === 'loopback' || (pass.type === 'wallfollow' && pass.connectionReturn))
+          if (travel.length) {
+            liveTravelProof ??= preparePlanarTravelProof(timeModel,passes,cutRegion,exitRide ? {type:'wallfollow',points:exitRide.points} : undefined)
+            if (travel.some(pass => 'points' in pass && pass.points.slice(1).some((p,i) => !liveTravelProof?.(pass.points[i],p)))) {
+              note(rung,ride,ms,'refused','physical full-cutter travel proof refused the nominal clear route')
+              return false
+            }
+          }
+        }
+        if(!recoveryArrivalIsClear(ride)) {
+          note(rung,ride,ms,'refused','return arrival lacks live-stock cell-envelope proof')
+          return false
+        }
+        // WO-3471 exempts clear return travel from cutting direction, not the
+        // stop-short candidate's fed tail. Apply the original wall-flow rule
+        // to that tail before choosing it, so a legal lower rung can still win.
+        if (strictWallFlow && ridePasses(ride).some(pass => pass.type === 'lead'
+          && !wallRouteKeepsDirection(pass.points, wallLoops, millingDirection, toolRadius * 0.1)
+          && (!flowRouteIsRideable(pass.points) || sweepTouchesUncut(pass.points)))) {
+          note(rung, ride, ms, 'refused', 'fed landing reverses wall cutting direction')
+          return false
+        }
+        // Check travel before ranking it, so a rejected shortcut cannot retire
+        // another proven stay-down candidate that beats the lift.
+        // Same-wall wall-arc/around/detour are established CUTTING cleanup,
+        // held to their existing cap and direction gates below. They are not
+        // returns. The mixed wall-chain retains its transfer proof explicitly.
+        if (ridePasses(ride).some(pass => (pass.type === 'loopback' || (pass.type === 'wallfollow' && pass.connectionReturn)) && (returnMeetsStock(pass.points) || !hasGap(pass.points)))) {
+          note(rung, ride, ms, 'refused', 'return lacks full-width stock clearance or the side gap (WO-3471)')
+          return false
+        }
         if (!timeModel) return !connectionRide
         if (forced !== null) return rung === forced && !connectionRide
-        if (ms <= liftMs && ms < rideMs) return true
-        note(rung, ride, ms, 'slower')
+        // WO-3471: within 10% of estimated flight time, prefer staying down.
+        // Candidate prices are estimates; avoiding another Z return improves repeatability.
+        if (beatsChoice(ms)) return true
+        note(rung, ride, ms, Number.isFinite(ms) ? 'slower' : 'refused', Number.isFinite(ms) ? undefined : 'no entry fits this ride (no-auto-plunge)')
         liftRecoveryParts.push(`${rung}-slower(${(ms / 1000).toFixed(2)}s)`)
         return false
       }
       // Returns the ride so each call site assigns connectionRide where the compiler sees it.
       const take = (rung: string, ride: Ride, ms: number, commit: () => void): Ride => {
+        // A wall-shaped route over already removed stock is still a return.
+        // Untimed legacy plans must not invent cutting cleanup merely because
+        // their straight chord failed the new full-disk proof.
+        if (!timeModel && ride.kind === 'wallfollow' && !returnMeetsStock(ride.points) && hasGap(ride.points)) {
+          ride = { ...ride, kind: 'loopback' }
+        }
+        ride=asReturn(ride)
         note(rung, ride, ms, 'feasible')
         if (!timeModel) { commit(); return ride }
         rideMs = ms
@@ -6251,9 +7427,21 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
 
       // WO-3037 (switch, default OFF): smooth keep-down links that never ride through standing stock.
       const smoothLinks = ADAPTIVE_MOTION_SWITCHES.keepDownLinksSmooth
-      const standingAt = (route: Pt[]): Pt | null => smoothLinks ? rideMeetsStandingStock(route, clearedBeforePass, toolRadius, arcTol) : null
+      const standingAt = (route: Pt[]): Pt | null => rideMeetsStandingStock(route, returnCleared(), toolRadius, arcTol)
 
-      const directOverload = primary ? rideOverloadsUncut(primary, clearedBeforePass, toolRadius, cap, arcTol) : null
+      // The proofs are the expensive part, so a candidate that cannot beat the current choice is
+      // not proven (above). The primary arc's overload proof decides two things: whether that arc
+      // can be taken, and whether the other arcs are tried. When the time model already says
+      // neither the primary nor any other arc can beat the current choice, the proof cannot
+      // change the outcome, so it is skipped and the primary is weighed as a slower ride
+      // (D3 11-13: 35 s of 126 s knob planner CPU). Every taken ride is the one it was.
+      const cannotBeat = (points: Pt[]): boolean => {
+        if (!timeModel || forced !== null) return false
+        const ms = rideTime({ points, kind: 'wallfollow' })
+        return !beatsChoice(ms)
+      }
+      const proofCannotMatter = !!primary && cannotBeat(primary) && arcs.slice(1).every(cannotBeat)
+      const directOverload = primary && !proofCannotMatter ? rideOverloadsUncut(primary, clearedBeforePass, toolRadius, cap, arcTol) : null
       if (primary && !directOverload) {
         const ride: Ride = { points: primary, kind: 'wallfollow' }
         const ms = rideTime(ride)
@@ -6419,7 +7607,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
             if (hop) break search
           }
         }
-        if (hop && !timeModel) {
+        if (hop && !timeModel && recoveryArrivalIsClear({kind:'loopback',points:hop})) {
           heldHop = hop
         } else if (hop) {
           const ride: Ride = { points: hop, kind: 'loopback' }
@@ -6450,7 +7638,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       // not searched.
       if (open()) {
         const budget = timeModel
-          ? Math.min(liftMs, rideMs) / 60000 / Math.max(repositionLevelCount(timeModel), 1) * timeModel.ctx.feeds.fastTraverseRate
+          ? Math.max(0, Math.min(liftBoundMs, rideMs)) / 60000 / Math.max(repositionLevelCount(timeModel), 1) * (timeModel.rough3d ? timeModel.rapidRate : timeModel.ctx.feeds.fastTraverseRate)
           : KEEP_TOOL_DOWN_DIST_RATIO * chord
         // T5, THE TRAVERSE BOUND. A routed ride is emitted as a LOOPBACK: rapid travel at
         // depth, not a cutting move, so it may not shave -- the 1.5x-stepover cap the
@@ -6471,11 +7659,11 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         // anywhere is not sitting on its own terminus; it is crossing stock, and it lifts.
         // Measured on the corpus this is 4-7x tighter than the cutting-role cap.
         const traverseCap = traverseKeepDownCap(stepOverDistance, optimal, arcTol)
-        const routed = (!timeModel || budget > chord)
+        const routed = !timeModel?.rough3d && (!timeModel || budget > chord + 1e-6) && choice.rung !== 'chord'
           ? planKeepDownRoute(
-            connStart, connEnd, prevCut!.points, collectPriorMotion(), buildTrackGraph(), clearedBeforePass, cutTree,
+            connStart, connEnd, prevCut!.points, collectPriorMotion(), buildTrackGraph(), returnCleared(), cutTree,
             toolRadius, stepOverDistance, arcTol, traverseCap, budget, exteriorAirDepthAt, onAcceptedGraphRoute,
-            smoothLinks ? standingAt : null,
+            standingAt, sideGap,
           )
           : null
         if (routed && smoothLinks) {
@@ -6523,7 +7711,9 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         } else {
           liftRecoveryParts.push('route-detour>budget')
           note('routed', { points: [], kind: 'loopback' }, 0, 'refused', timeModel && budget <= chord
-            ? `not searched: no route is shorter than the ${chord.toFixed(1)}mm direct move, and ${budget.toFixed(1)}mm is all the time allows`
+            ? liftMs <= 0
+              ? `not searched: the lift and its cut finish ${(-liftMs / 1000).toFixed(2)}s sooner than staying down before any travel, so no route at depth can win`
+              : `not searched: no route is shorter than the ${chord.toFixed(1)}mm direct move, and ${budget.toFixed(1)}mm is all the time allows`
             : `no backtrack, detour or cleared-track route within ${budget.toFixed(1)}mm stays under the ${traverseCap.toFixed(3)}mm traverse cap`)
         }
       }
@@ -6542,7 +7732,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       const stopShortFloorMs = timeModel
         ? Math.max(repositionLevelCount(timeModel), 1) * chord / Math.max(timeModel.ctx.feeds.fastTraverseRate, timeModel.ctx.feeds.feedRate) * 60000
         : 0
-      if (open() && (!timeModel || (stopShortFloorMs <= liftMs && stopShortFloorMs < rideMs))) {
+      if (open() && (!timeModel || beatsChoice(stopShortFloorMs))) {
         // The SAME two bars this site already holds its other rungs to: rung (b)(4)'s T5
         // traverse cap for a move at traverse speed, and the tier-0 cut-through cap for a
         // move at feed. Neither is loosened for the split.
@@ -6610,7 +7800,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       // slower than a 32 mm lift at most feeds, so there the lift wins).
       if (open() && arcs.length === 0) {
         const chain = wallChainInDirection(connStart, connEnd, wallLoops, millingDirection, wallTol)
-        const ride: Ride | null = chain ? { points: chain, kind: 'wallfollow' } : null
+        const ride: Ride | null = chain ? { points: chain, kind: 'wallfollow', connectionReturn: true } : null
         const ms = ride ? rideTime(ride) : Infinity
         if (chain && ride && canWin('wall-chain', ride, ms)) {
           if (routeEscapingSegment(chain, cutTree, toolRadius, wallTol) < 0
@@ -6630,6 +7820,41 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
             liftRecoveryParts.push('wallchain-escapes')
             note('wall-chain', ride, ms, 'refused', 'leaves the machinable region or the stock')
           }
+        }
+      }
+
+      // 3D returns are routed by the shared live-stock contract in the emitter.
+      // Pricing uses that SAME route; an uncleared arrival is infeasible and
+      // leaves the original bounded cutting-entry continuation available.
+
+      // A cutting endpoint may not admit a full-width rapid. The flight already owns
+      // a proved clear landing and a gated fed lead; offer the SAME continuation with
+      // a boundary return replacing only its flight, rather than conceding the lift.
+      if (!connectionRide && timeModel?.rough3d) {
+        const flight = liftAssembly()
+        const link = flight.link
+        if (link && !link.helixDescent) {
+          const landing = link.points[1]
+          const budget = Math.max(0,liftBoundMs)/60000*timeModel.rapidRate
+          const route = planKeepDownRoute(connStart,landing,prevCut!.points,collectPriorMotion(),buildTrackGraph(),
+            returnCleared(),cutTree,toolRadius,stepOverDistance,arcTol,
+            traverseKeepDownCap(stepOverDistance,optimal,arcTol),budget,exteriorAirDepthAt,onAcceptedGraphRoute,standingAt,sideGap)
+          if (route) {
+            const ride: Ride = {kind:'loopback',points:route.points}
+            const continuation: AdaptivePass[] = [{type:'loopback',points:route.points},...flight.passes.filter(pass=>pass!==link)]
+            const landed = [...continuation,...emittedCutPasses(flight.cutStartIndex,
+              flight.cutStartIndex>0 ? (lastLeadEnd(continuation) ?? lastLeadEnd(passes)) : undefined)]
+            const stayed: AdaptivePass[] = [...(entryRide ? [{type:'wallfollow' as const,points:entryRide.points}] : []),...emittedCutPasses(0,undefined)]
+            const ms = relativeLiftMs(estimatePassesMs(landed,connStart,timeModel),estimatePassesMs(stayed,connEnd,timeModel),
+              () => estimatePassesMs(continuation,connStart,timeModel) - (entryRide ? estimateRepositionMs({kind:'wallfollow',points:entryRide.points},timeModel) : 0))
+              + liftCoverMs(timeModel)
+            if (canWin('routed-clear-landing',ride,ms)) {
+              connectionRide = take('routed-clear-landing',ride,ms,()=>{
+                clearLandingConnection.value={passes:continuation,cutStartIndex:flight.cutStartIndex}
+                b8GateStats.routedDetour++
+              })
+            }
+          } else note('routed-clear-landing',{kind:'loopback',points:[]},0,'refused','no proved route to the flight landing within the time bound')
         }
       }
 
@@ -6667,15 +7892,20 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     // whichever jumpType-2 link it pushes below, now that it is known no tier (wall-follow
     // arc, alternate arc, through-cleared chord) recovered the connection. Untouched when
     // jumpType === 1 (no lift) or when connectionRide recovered it (no lift after all).
-    if (strictWallFlow && connectionRide
+    // WO-3471: a proved non-cutting return can cross cleared space in either
+    // direction (AC-SPEC R3). Wall cutting flow applies only to cutting rides.
+    if (strictWallFlow && connectionRide && connectionRide.kind !== 'loopback'
       && ((!wallRouteKeepsDirection(connectionRide.points, wallLoops, millingDirection, toolRadius * 0.1)
         && (!flowRouteIsRideable(connectionRide.points) || sweepTouchesUncut(connectionRide.points)))
         || routeEscapingSegment(connectionRide.points, cutTree, Math.min(toolRadius, 0.1), 1e-4) >= 0)) {
       connectionRide = null
       liftRecoveryParts.push('3d-wall-flow')
     }
-    if (jumpType === 2 && !connectionRide) {
-      liftReason = liftRecoveryParts.length > 0 ? `${liftBaseReason}+${liftRecoveryParts.join('+')}` : liftBaseReason
+    if (repositionTime && integralWallFollow && !entry && !connectionRide) jumpType = 2
+    // The BootL corner step (ruling above) is tried only now, once every stay-down rung has failed.
+    const cornerStepEmitted = ADAPTIVE_3D_ACTIVE && !!returnStockProof?.rough3d && jumpType === 2 && !connectionRide && !clearLandingConnection.value && tryCornerStep()
+    if (jumpType === 2 && !connectionRide && !cornerStepEmitted) {
+      liftReason = liftRecoveryParts.length > 0 ? `${liftBaseReason ?? 'timed-return'}+${liftRecoveryParts.join('+')}` : liftBaseReason
       if (!repositionTime?.trial) keepDownLiftTrace?.({ passIndex: passes.length, connStart, connEnd, liftReason: liftReason!, clearedBeforePass, cutRegion })
     }
 
@@ -6698,7 +7928,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
     // site keeps its returned `cleared` untouched for exactly the same reason (WO-449).
     // WO-2787 round 6: the split is ridePasses (repositionTime.ts), the same passes the time
     // model prices the ride as.
-    const pushConnectionRide = (ride: { points: Pt[]; kind: 'wallfollow' | 'loopback'; feedFrom?: number }): void => {
+    const pushConnectionRide = (ride: RepositionRide): void => {
       for (const ridePass of ridePasses(ride)) {
         if (ridePass.type === 'loopback') ROUTED_LOOPBACKS.add(ridePass)
         passes.push(ridePass)
@@ -6709,11 +7939,20 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       const travelPass: AdaptivePass = { type: 'loopback', points: approach.travel }
       ROUTED_LOOPBACKS.add(travelPass)
       passes.push(travelPass)
-      passes.push({ type: 'lead', points: approach.lead })
+      passes.push(routedLandingLead(approach.lead))
     }
 
     // ── Assemble, merging contiguous wall rides and DEDUPing the shared wall ─────────────
-    if (exitRide || entryRide) {
+    if (cornerStepEmitted) {
+      // The corner step and its trimmed cusp rides are already in the stream (tryCornerStep).
+    } else if (clearLandingConnection.value) {
+      if (exitRide) passes.push({type:'wallfollow',points:exitRide.points})
+      for (const pass of clearLandingConnection.value.passes) {
+        if (pass.type==='loopback') ROUTED_LOOPBACKS.add(pass)
+        passes.push(pass)
+      }
+      cutStartIndex=clearLandingConnection.value.cutStartIndex
+    } else if (exitRide || entryRide) {
       // CLEANUP fired. Three sub-cases for the connection between E and F:
       if (connectionRide) {
         // (i) retract-elimination kept the connection DOWN as a wall ride. The exit cusp, the
@@ -6730,9 +7969,201 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
           assertInsideCutRegion(deduped, cutTree, wallTol, 'merged wall-follow')
           passes.push({ type: 'wallfollow', points: deduped })
         } else {
-          if (exitRide) passes.push({ type: 'wallfollow', points: exitRide.points })
-          pushConnectionRide(connectionRide)
-          if (entryRide) passes.push({ type: 'wallfollow', points: entryRide.points })
+          // G21 (owner 11-14): a straight at-depth return between the two cusp rides is the same
+          // join the wall-clean loopback solves -- fillets whose contacts slide back along the
+          // exit ride and forward along the entry ride, so each arc ENDS tangent at its contact
+          // (buildAcceptedLoopback: WO-1069 acceptance). Without it the return met both walls
+          // square. Kept only under the same proofs as the loopback below; otherwise unchanged.
+          // Fable order 11-15: KEPT, measured. Where main's return ladder hands back a straight
+          // chord, this is what rebuilds the release's loop-back (the same toolbox fillets, at
+          // planning time). Without it AC1 keeps 630 link moves of the release's 8016 and its
+          // returns meet both walls square.
+          type PinnedChain = { exit: Pt[]; departure?: Pt[]; departureLoads?: number[]; travel: Pt[]; arrival?: Pt[]; arrivalLoads?: number[]; entry: Pt[] }
+          const pinnedChain = (built: { exit: Pt[]; entry: Pt[]; loopback: { fillet1: Pt[]; traverse: Pt[]; fillet2: Pt[] } }, cleared: Loops, travelOnly = false): PinnedChain | null => {
+            const { fillet1, traverse, fillet2 } = built.loopback
+            if (fillet1.length < 2 || fillet2.length < 2 || traverse.length < 2) return null
+            if (firstEscapingPoint([...built.exit, ...fillet1, ...traverse.slice(1), ...fillet2.slice(1), ...built.entry], cutTree, wallTol)) return null
+            if (rideMeetsStandingStock(traverse, cleared, toolRadius, arcTol)) return null
+            if (sideGap > 0 && !splitReturnGap(traverse, sideGap, makeReturnGapProof(cleared, toolRadius, sideGap, arcTol, active3d))) return null
+            const cap = AP.caps.rideCapStepovers * stepOverDistance
+            const departs = !!rideMeetsStandingStock(fillet1, cleared, toolRadius, arcTol)
+            if (departs && rideOverloadsUncut(fillet1, cleared, toolRadius, cap, arcTol)) return null
+            // The arrival fillet cuts what the departure and the traverse left.
+            const beforeArrival = departs ? expandCleared(cleared, fillet1, toolRadius, arcTol) : cleared
+            const arrives = !!rideMeetsStandingStock(fillet2, beforeArrival, toolRadius, arcTol)
+            if (arrives && rideOverloadsUncut(fillet2, beforeArrival, toolRadius, cap, arcTol)) return null
+            if (!departs && !arrives) {
+              // P4-14: the full-ride chain may need no cut at all -- its fillets, tangent at the
+              // raw ride ends, stay clear of standing stock. Then it is the plain WO-1069 chain
+              // (non-cutting, side gap over the whole of it, as the accepted loopback above).
+              if (!travelOnly) return null
+              const all = dedupConsecutive([...fillet1, ...traverse.slice(1), ...fillet2.slice(1)])
+              if (sideGap > 0 && !splitReturnGap(all, sideGap, makeReturnGapProof(cleared, toolRadius, sideGap, arcTol, active3d))) return null
+              return { exit: built.exit, travel: all, entry: built.entry }
+            }
+            // Load per step, as a multiple of the normal cut's (P1-T4a, departureLoad.ts): the feed
+            // drops in proportion where a step takes more, so engagement x feed never exceeds a
+            // normal cut's; past the feed floor's reach the lead is refused.
+            const stepLoads = (path: Pt[], before: Loops): number[] | null => {
+              const loads = [0]
+              let cleared = before
+              for (let k = 1; k < path.length; k++) {
+                const step = Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y)
+                const bite = step > 1e-9 ? totalArea(difference(capsulePath(path[k - 1], path[k], toolRadius, arcTol), cleared)) / step : 0
+                const ratio = optimal > 0 ? bite / optimal : 0
+                if (ratio > 1 / DEPARTURE_FEED_FLOOR_FRACTION) return null
+                loads.push(ratio)
+                cleared = expandCleared(cleared, [path[k - 1], path[k]], toolRadius, arcTol)
+              }
+              return loads
+            }
+            const departureLoads = departs ? stepLoads(fillet1, cleared) : []
+            const arrivalLoads = arrives ? stepLoads(fillet2, beforeArrival) : []
+            if (!departureLoads || !arrivalLoads) return null
+            const travel = [...(departs ? [fillet1[fillet1.length - 1]] : fillet1), ...traverse.slice(1), ...(arrives ? [] : fillet2.slice(1))]
+            return { exit: built.exit, ...(departs ? { departure: fillet1, departureLoads } : {}), travel: dedupConsecutive(travel), ...(arrives ? { arrival: fillet2, arrivalLoads } : {}), entry: built.entry }
+          }
+          // P4-14: a fillet that is CUT need not round the corner short of the ride's end. The
+          // WO-1069 fit slides each contact back along its ride (it rounds the corner between the
+          // ride and the chord), so the stretch of wall between the contact and the ride's raw
+          // end is ridden by nobody: a sub-cell cusp stays on the wall there (Triangle, under
+          // 0.01 mm) and a later stay-down along that wall is refused for it (a 2 mm retract).
+          // A cut fillet instead starts (departure) or ends (arrival) ON the raw ride end, tangent
+          // to the ride, with the same radius and turn; the traverse becomes the common tangent of
+          // the two fillet circles, so every joint stays tangent. Kept only under every proof the
+          // trimmed chain passes; otherwise the trimmed chain is used as before.
+          const fullRideChain = (built: NonNullable<ReturnType<typeof buildAcceptedLoopback>>, trimmed: PinnedChain): PinnedChain | null => {
+            const exitRaw = exitRide!.points, entryRaw = entryRide!.points
+            if (exitRaw.length < 2 || entryRaw.length < 2) return null
+            const circleOf = (pts: Pt[]): { c: Pt; r: number; s: number } | null => {
+              if (pts.length < 3) return null
+              const a = pts[0], m = pts[Math.floor(pts.length / 2)], b = pts[pts.length - 1]
+              const d = 2 * (a.x * (m.y - b.y) + m.x * (b.y - a.y) + b.x * (a.y - m.y))
+              if (Math.abs(d) < 1e-12) return null
+              const a2 = a.x * a.x + a.y * a.y, m2 = m.x * m.x + m.y * m.y, b2 = b.x * b.x + b.y * b.y
+              const c = { x: (a2 * (m.y - b.y) + m2 * (b.y - a.y) + b2 * (a.y - m.y)) / d, y: (a2 * (b.x - m.x) + m2 * (a.x - b.x) + b2 * (m.x - a.x)) / d }
+              const turn = (m.x - a.x) * (b.y - m.y) - (m.y - a.y) * (b.x - m.x)
+              return { c, r: Math.hypot(a.x - c.x, a.y - c.y), s: turn > 0 ? 1 : -1 }
+            }
+            const { fillet1, fillet2 } = built.loopback
+            const k1 = circleOf(fillet1), k2 = circleOf(fillet2)
+            if (!k1 || !k2) return null
+            const unitOf = (v: Pt): Pt | null => { const n = Math.hypot(v.x, v.y); return n > 1e-9 ? { x: v.x / n, y: v.y / n } : null }
+            const left = (u: Pt): Pt => ({ x: -u.y, y: u.x })
+            const E = exitRaw[exitRaw.length - 1], F = entryRaw[0]
+            const dE = unitOf(sub(E, exitRaw[exitRaw.length - 2])), dF = unitOf(sub(entryRaw[1], F))
+            if (!dE || !dF) return null
+            const moveDeparture = !!trimmed.departure, moveArrival = !!trimmed.arrival
+            const C1 = moveDeparture ? { x: E.x + k1.s * k1.r * left(dE).x, y: E.y + k1.s * k1.r * left(dE).y } : k1.c
+            const C2 = moveArrival ? { x: F.x + k2.s * k2.r * left(dF).x, y: F.y + k2.s * k2.r * left(dF).y } : k2.c
+            // Common tangent: leaving circle 1 turning s1, arriving on circle 2 turning s2. With
+            // D = C2 - C1 and k = s2 r2 - s1 r1, D = lambda u + k left(u).
+            const D = sub(C2, C1), dd = Math.hypot(D.x, D.y), kk = k2.s * k2.r - k1.s * k1.r
+            if (!(dd * dd - kk * kk > 1e-12)) return null
+            const lambda = Math.sqrt(dd * dd - kk * kk)
+            const u = { x: (lambda * D.x + kk * D.y) / (dd * dd), y: (lambda * D.y - kk * D.x) / (dd * dd) }
+            const T1 = { x: C1.x - k1.s * k1.r * left(u).x, y: C1.y - k1.s * k1.r * left(u).y }
+            const T2 = { x: C2.x - k2.s * k2.r * left(u).x, y: C2.y - k2.s * k2.r * left(u).y }
+            const arc = (c: Pt, r: number, turn: number, from: Pt, to: Pt): Pt[] | null => {
+              const a0 = Math.atan2(from.y - c.y, from.x - c.x)
+              let sweep = (Math.atan2(to.y - c.y, to.x - c.x) - a0) * turn
+              while (sweep < 0) sweep += 2 * Math.PI
+              while (sweep >= 2 * Math.PI) sweep -= 2 * Math.PI
+              if (!(sweep > 1e-6 && sweep < Math.PI)) return null
+              const half = Math.acos(Math.max(-1, Math.min(1, 1 - Math.min(arcTol, r) / r)))
+              const n = Math.max(2, Math.ceil(sweep / Math.max(2 * half, 1e-3)))
+              const out: Pt[] = [from]
+              for (let k = 1; k < n; k++) { const t = a0 + turn * sweep * k / n; out.push({ x: c.x + r * Math.cos(t), y: c.y + r * Math.sin(t) }) }
+              out.push(to)
+              return out
+            }
+            const f1 = arc(C1, k1.r, k1.s, moveDeparture ? E : fillet1[0], T1)
+            const f2 = arc(C2, k2.r, k2.s, T2, moveArrival ? F : fillet2[fillet2.length - 1])
+            if (!f1 || !f2 || Math.hypot(T2.x - T1.x, T2.y - T1.y) < 1e-6) return null
+            const exit = moveDeparture ? exitRaw : built.exit, entry = moveArrival ? entryRaw : built.entry
+            return pinnedChain({ exit, entry, loopback: { fillet1: f1, traverse: [T1, T2], fillet2: f2 } },
+              moveDeparture ? expandCleared(beforeConnection(), exit, toolRadius, arcTol) : filletCleared!, true)
+          }
+          const pinnedFilletLeads = (built: NonNullable<ReturnType<typeof buildAcceptedLoopback>>, cleared: Loops): PinnedChain | null => {
+            const trimmed = pinnedChain(built, cleared)
+            return trimmed && (fullRideChain(built, trimmed) ?? trimmed)
+          }
+          const chordReturn = connectionRide.kind === 'loopback' && connectionRide.feedFrom === undefined
+            && connectionRide.points.length === 2 && exitRide && entryRide
+          const buildChordLoopback = (exitPts: Pt[], entryPts: Pt[]) => buildAcceptedLoopback(exitPts, entryPts, toolRadius, arcTol,
+            loopbackFilletPct, pts => !!firstEscapingPoint(pts, cutTree, wallTol))
+          let lb = chordReturn ? buildChordLoopback(exitRide!.points, entryRide!.points) : null
+          // P4-28: the fillet's trim can leave the exit ride a few hundredths past a corner
+          // vertex (AC1: 0.009 mm past a 49 deg one), so the fillet leaves on the stub's heading
+          // and keeps turning the way the corner just did. Rebuild it from the rides cut back at
+          // that corner: the fillet then leaves the long edge and rounds the corner itself.
+          if (lb) {
+            const exitCut = cutAtCornerStub(exitRide!.points, lb.exit, false)
+            const entryCut = cutAtCornerStub(entryRide!.points, lb.entry, true)
+            if (exitCut || entryCut) {
+              const rebuilt = buildChordLoopback(exitCut ?? exitRide!.points, entryCut ?? entryRide!.points)
+              if (rebuilt && !cutAtCornerStub(exitCut ?? exitRide!.points, rebuilt.exit, false)
+                && !cutAtCornerStub(entryCut ?? entryRide!.points, rebuilt.entry, true)) lb = rebuilt
+            }
+          }
+          const loopbackPts = lb ? [...lb.loopback.fillet1, ...lb.loopback.traverse.slice(1), ...lb.loopback.fillet2.slice(1)] : []
+          const filletCleared = lb ? expandCleared(beforeConnection(), lb.exit, toolRadius, arcTol) : null
+          const filletOk = !!lb && !rideMeetsStandingStock(loopbackPts, filletCleared!, toolRadius, arcTol)
+            && !(sideGap > 0 && !splitReturnGap(loopbackPts, sideGap, makeReturnGapProof(filletCleared!, toolRadius, sideGap,arcTol,active3d)))
+            && !firstEscapingPoint([...lb.exit, ...loopbackPts, ...lb.entry], cutTree, wallTol)
+          if (lb && filletOk) {
+            passes.push({ type: 'wallfollow', points: lb.exit })
+            // A wall-clean fillet chain, not a routed return: the loopback-fillet guard audits it.
+            passes.push({ type: 'loopback', points: loopbackPts,
+              ...(repositionTime?.ctx.returnSideGapMm !== undefined
+                && !rideOverloadsUncut(loopbackPts.slice(0, lb.loopback.fillet1.length), filletCleared!, toolRadius, AP.caps.rideCapStepovers * stepOverDistance, arcTol)
+                ? { departurePointCount: lb.loopback.fillet1.length } : {}) })
+            passes.push({ type: 'wallfollow', points: lb.entry })
+          } else {
+            // P4-2 (G21, the owner 11-14 "never a square hit"): the fillets were refused only
+            // because one of them meets standing stock -- the ride it joins starts or ends
+            // pinned against uncut material, so no non-cutting arc fits there and the straight
+            // return hits the wall at an acute turn. Cut that fillet instead, as a lead at the
+            // cutting feed, when its load stays within the ride cap every wall ride already
+            // obeys and the whole chain stays inside the cut region. The traverse between the
+            // fillets must still be clear of standing stock and keep the side gap.
+            const pinned = lb && chordReturn ? pinnedFilletLeads(lb, filletCleared!) : null
+            if (pinned) {
+              passes.push({ type: 'wallfollow', points: pinned.exit })
+              if (pinned.departure) {
+                const lead: AdaptivePass = { type: 'lead', points: pinned.departure }
+                DEPARTURE_LEAD_LOADS.set(lead, pinned.departureLoads!)
+                PINNED_FILLET_LEADS.add(lead)
+                passes.push(lead)
+              }
+              passes.push({ type: 'loopback', points: pinned.travel })
+              if (pinned.arrival) {
+                const lead: AdaptivePass = { type: 'lead', points: pinned.arrival }
+                DEPARTURE_LEAD_LOADS.set(lead, pinned.arrivalLoads!)
+                PINNED_FILLET_LEADS.add(lead)
+                passes.push(lead)
+              }
+              passes.push({ type: 'wallfollow', points: pinned.entry })
+            } else {
+              if (exitRide) passes.push({ type: 'wallfollow', points: exitRide.points })
+              const turn = entryRide && connectionRide.kind === 'loopback' && connectionRide.feedFrom === undefined
+                ? arrivalTurnLead(connectionRide.points, entryRide.points,
+                  exitRide ? expandCleared(beforeConnection(), exitRide.points, toolRadius, arcTol) : beforeConnection())
+                : null
+              if (turn) {
+                const travelPass: AdaptivePass = { type: 'loopback', points: turn.travel }
+                ROUTED_LOOPBACKS.add(travelPass)
+                passes.push(travelPass)
+                if (turn.arrival.length > 1) {
+                  const lead: AdaptivePass = { type: 'lead', points: turn.arrival }
+                  DEPARTURE_LEAD_LOADS.set(lead, turn.loads)
+                  PINNED_FILLET_LEADS.add(lead)
+                  passes.push(lead)
+                }
+              } else pushConnectionRide(connectionRide)
+              if (entryRide) passes.push({ type: 'wallfollow', points: entryRide.points })
+            }
+          }
         }
       } else if (jumpType === 1) {
         // (ii) retract-elimination KEPT DOWN as a plain reposition (fast-traverse over cleared:
@@ -6741,14 +8172,18 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         //      the on-wall ride peels smoothly off and back onto the wall. The keep-down DECISION
         //      was already made above by retract-elimination; this only shapes the join. Falls
         //      back to a plain link between the far ends if the fillet build degenerates.
-        // WO-1069: buildAcceptedLoopback is buildLoopback plus the contact-stays-on-the-ride
-        // acceptance check -- a fit whose contact has slid off a ride's far end comes back with
-        // that ride trimmed into a BACKWARD stub, which the direction gate below then rejects,
-        // dropping the whole transition onto the kinked straight-link fallback.
-        const builtLoopback = (exitRide && entryRide)
-          ? buildAcceptedLoopback(exitRide.points, entryRide.points, toolRadius, arcTol, loopbackFilletPct,
-              pts => pts.some(p => pointEscapesCutRegion(p, cutTree, wallTol)))
-          : null
+        // THE LINK IS DECIDED HERE, ONCE, WHILE PLANNING (Fable order 11-15): the shared linker's
+        // toolbox (kernel/linking/adaptive planLoopbackJoin) builds and accepts the loop-back
+        // from this pass end's own facts -- the two rides, the cut region, the milling direction.
+        // WO-1069: its acceptance is buildLoopback plus the contact-stays-on-the-ride check -- a
+        // fit whose contact has slid off a ride's far end comes back with that ride trimmed into
+        // a BACKWARD stub, which the direction gate below then rejects, dropping the whole
+        // transition onto the kinked straight-link fallback.
+        const loopbackJoin = planLoopbackJoin(exitRide ? exitRide.points : null, entryRide ? entryRide.points : null, {
+          toolRadius, arcTol, loopbackFilletPct,
+          pathEscapes: pts => !!firstEscapingPoint(pts, cutTree, wallTol),
+          rideKeepsDirection: ride => wallPointsPresentMaterialSide(ride, cutRegion, millingDirection),
+        })
         // MILLING-DIRECTION GATE ON THE TRIMMED RIDES. These two rides are what the loopback
         // actually emits as wall-follow passes, so they are held to a material-side test like
         // every other wall ride in this file. One rule, one gate: `wallPointsPresentMaterialSide`.
@@ -6770,12 +8205,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         //   Kidney/Barbell corners) and the climb fixture's wrong-side rides are rejected.
         //   Wired to THIS call site only; the other three callers ride the cutRegion loop
         //   vertex-by-vertex, where the probe's precondition holds (gate-scope-census.txt).
-        const lb = builtLoopback
-          && (wallPointsPresentMaterialSide(builtLoopback.exit, cutRegion, millingDirection)
-              && wallPointsPresentMaterialSide(builtLoopback.entry, cutRegion, millingDirection))
-          ? builtLoopback
-          : null
-        if (builtLoopback && !lb) {
+        if (loopbackJoin.kind === 'none' && loopbackJoin.reason === 'direction-would-invert') {
           if (directionFallback && !directionFallback.rejected) {
             console.warn(
               `[wall-clean] ${millingDirection} loopback trim rejected: material side would invert `
@@ -6863,6 +8293,8 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
             const where = `near (${connStart.x.toFixed(2)}, ${connStart.y.toFixed(2)})`
             const bareCorridor = capsulePath(lastPoint, nextPoint, toolRadius * 0.5, arcTol)
             const barePlows = totalArea(difference(bareCorridor, clearedBeforePass)) > 1e-6
+              || rideMeetsStandingStock([lastPoint, nextPoint], beforeConnection(), toolRadius, arcTol) !== null
+              || (sideGap > 0 && !splitReturnGap([lastPoint,nextPoint],sideGap,makeReturnGapProof(beforeConnection(),toolRadius,sideGap,arcTol,active3d)))
             const bareGouges = centrePathExitsCutRegion(lastPoint, nextPoint, cutTree, toolRadius)
             if (!barePlows && !bareGouges) {
               console.warn(`[wall-clean] ${reason} ${where} -- dropping the cusp rides, keeping down on the plain link between the cut ends (WO-1069)`)
@@ -6877,7 +8309,7 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
             const rideLinkOverload = rideLinkGouges
               ? null
               : rideOverloadsUncut([connStart, connEnd], clearedBeforePass, toolRadius, AP.caps.rideCapStepovers * stepOverDistance, arcTol)
-            if (!bareGouges && !rideLinkGouges && !rideLinkOverload) {
+            if (!bareGouges && !rideLinkGouges && !rideLinkOverload && !returnMeetsStock([connStart, connEnd]) && hasGap([connStart,connEnd])) {
               console.warn(`[wall-clean] ${reason} ${where} -- ride-free link unproven (${unproven}); keeping the wall rides and the E->F link, which proves clear of gouge and under the 1.5x stepover cap against clearedBeforePass (WO-1090)`)
               emitRideAndLinkShape()
               return
@@ -6908,12 +8340,41 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
           }
           emitRideAndLinkShape()
         }
+        // The fillet chain the toolbox built (kept apart from its verdict: WO-3471's stock rule
+        // below is asked before the region-escape refusal, as it always was).
+        const lb = loopbackJoin.kind === 'loopback' ? loopbackJoin
+          : loopbackJoin.reason === 'escapes-region' ? loopbackJoin.chain : null
         if (lb) {
-          const loopbackPts = [...lb.loopback.fillet1, ...lb.loopback.traverse.slice(1), ...lb.loopback.fillet2.slice(1)]
-          const allPts = [...lb.exit, ...loopbackPts, ...lb.entry]
-          if (!allPts.some(p => pointEscapesCutRegion(p, cutTree, wallTol))) {
+          const loopbackPts = lb.loopback
+          const filletCleared = expandCleared(beforeConnection(), lb.exit, toolRadius, arcTol)
+          if (rideMeetsStandingStock(loopbackPts, filletCleared, toolRadius, arcTol)
+            || (sideGap > 0 && !splitReturnGap(loopbackPts,sideGap,makeReturnGapProof(filletCleared,toolRadius,sideGap,arcTol,active3d)))) {
+            // A tangent fit can clip a rest-stock corner. Search beside that
+            // stock before conceding the flight; the original return remains
+            // forbidden and the exit/entry keep their original cutting gates.
+            const routed = !repositionTime ? planKeepDownRoute(connStart, connEnd, prevCut!.points,
+              collectPriorMotion(), buildTrackGraph(), returnCleared(), cutTree,
+              toolRadius, stepOverDistance, arcTol,
+              traverseKeepDownCap(stepOverDistance, optimal, arcTol),
+              KEEP_TOOL_DOWN_DIST_RATIO * Math.hypot(connEnd.x-connStart.x, connEnd.y-connStart.y),
+              exteriorAirDepthAt, onAcceptedGraphRoute,
+              route => rideMeetsStandingStock(route, returnCleared(), toolRadius, arcTol), sideGap) : null
+            if (exitRide) passes.push({ type: 'wallfollow', points: exitRide.points })
+            if (routed) {
+              // This stock-proved replacement is a routed return, not the
+              // rejected tangent fillet. Preserve the same provenance as the
+              // other routed producers without changing any emitted point.
+              const routedPass: AdaptivePass = { type: 'loopback', points: routed.points }
+              ROUTED_LOOPBACKS.add(routedPass)
+              passes.push(routedPass)
+              if (entryRide) passes.push({ type: 'wallfollow', points: entryRide.points })
+            } else pushLiftAssembly('return-fillet-meets-stock')
+          } else if (loopbackJoin.kind === 'loopback') {
             passes.push({ type: 'wallfollow', points: lb.exit })
-            passes.push({ type: 'loopback', points: loopbackPts })
+            passes.push({ type: 'loopback', points: loopbackPts,
+              ...(repositionTime?.ctx.returnSideGapMm !== undefined && loopbackJoin.kind === 'loopback'
+                && !rideOverloadsUncut(loopbackPts.slice(0, loopbackJoin.departurePointCount), filletCleared, toolRadius, AP.caps.rideCapStepovers * stepOverDistance, arcTol)
+                ? { departurePointCount: loopbackJoin.departurePointCount } : {}) })
             passes.push({ type: 'wallfollow', points: lb.entry })
           } else {
             // Fillet chain escapes the cut region. Fail-loud: the warn names the rejection so
@@ -6923,9 +8384,9 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
         } else {
           // No acceptable fillet chain. With both rides present this is the ADR-0003 tripwire
           // path: buildAcceptedLoopback already warned with the failure reason.
-          emitStraightFallback(builtLoopback
+          emitStraightFallback(loopbackJoin.kind === 'none' && loopbackJoin.built
             ? 'loopback rejected: milling direction would invert'
-            : 'loopback build failed (see wallCleanLoop/loopbackFillet warning)')
+            : 'loopback build failed (see the kernel/linking/adaptive loopback warning)')
         }
       } else {
         // (iii) retract-elimination LIFTED (genuine cross-loop / over-a-hole / long gap). Keep
@@ -6941,7 +8402,26 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       }
     } else if (connectionRide) {
       // CLEANUP off (or not wall-reaching): retract-elimination rode the wall to stay down.
+      const turnCleared = connectionRide.kind === 'loopback' && connectionRide.feedFrom === undefined ? physicalPrefix(passes, toolRadius, arcTol) : null
       pushConnectionRide(connectionRide)
+      const turnAt = passes.length - 1
+      // P4-16: a plain kept-down ride (cleanup off) whose next pass is a wall ride it turns back onto.
+      if (turnCleared) arrivalTurnFix = () => {
+        const turnPass = passes[turnAt], turnRide = passes[turnAt + 1]
+        if (turnPass?.type !== 'loopback' || turnRide?.type !== 'wallfollow') return
+        const turn = arrivalTurnLead(turnPass.points, turnRide.points, turnCleared)
+        if (!turn) return
+        const travelPass: AdaptivePass = { type: 'loopback', points: turn.travel, ...(turnPass.fallbackHelix ? { fallbackHelix: turnPass.fallbackHelix } : {}) }
+        ROUTED_LOOPBACKS.add(travelPass)
+        const replaced: AdaptivePass[] = [travelPass]
+        if (turn.arrival.length > 1) {
+          const lead: AdaptivePass = { type: 'lead', points: turn.arrival }
+          DEPARTURE_LEAD_LOADS.set(lead, turn.loads)
+          PINNED_FILLET_LEADS.add(lead)
+          replaced.push(lead)
+        }
+        passes.splice(turnAt, 1, ...replaced)
+      }
     } else {
       // CLEANUP off and no wall ride: the plain base link (keep-down or lift). A lift's
       // landing is gated like every other (a re-seed link -- entry present -- is exempt:
@@ -6989,8 +8469,19 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
           pushLiftAssembly(liftReason ?? 'unattributed-plain-link')
         } else {
           cutStartIndex = 0
-          const link: AdaptivePass = { type: 'link', points: [lastPoint, nextPoint], jumpType: effectiveJumpType }
+          // This producer joins the next cutting lane at its engage seam.
+          // Corrections within the existing engage-step length are entry
+          // advances, retaining the WO-410 75% gate above and WO-409 live
+          // pecking. Long transfers remain non-cutting returns.
+          const entryAdvance=Math.hypot(lastPoint.x-nextPoint.x,lastPoint.y-nextPoint.y)<=engageAdvanceLimit
+          const link: AdaptivePass = { type: 'link', points: [lastPoint, nextPoint], jumpType: effectiveJumpType,
+            ...(entryAdvance?{cuttingAdvance:true}:{}),
+          }
           if (boundarySpan) link.boundarySpan = boundarySpan // Phase A: inert, does not affect emit
+          // A polygon-clear landing can disagree with the live voxel field.
+          // Carry the same fitting-entry escape hatch as a planned lift; the
+          // return itself still has no cutting permission.
+          if(!link.cuttingAdvance)attachFallbackHelix(link)
           passes.push(link)
         }
       }
@@ -7003,12 +8494,31 @@ function appendCutPass(passes: AdaptivePass[], points: Pt[], cleared: Loops, cle
       type: 'entry',
       point: entry.point,
       ...(entry.clearPoint ? { clearPoint: entry.clearPoint } : {}),
+      ...(entry.rampPath ? { rampPath: entry.rampPath } : {}),
       radius: entry.radius,
       mode: entry.mode,
     })
+    copyEntryChoice(entry, passes[passes.length - 1])
+  }
+  if(liftFallbackHelix)for(let i=assemblyStart;i<passes.length;i++) {
+    const pass=passes[i]
+    if(pass.type!=='loopback'&&!(pass.type==='wallfollow'&&pass.connectionReturn))continue
+    const end=pass.points.at(-1)
+    if(end){const hd=preflightFallbackHelix(end);if(hd)pass.fallbackHelix=hd}
   }
   passes.push(...emittedCutPasses(cutStartIndex, cutStartIndex > 0 ? lastLeadEnd(passes) : undefined))
+  arrivalTurnFix?.()
+  mergeShortDetourRides(passes, assemblyStart, toolRadius, stepOverDistance, arcTol)
   return cleared
+  } catch (error) {
+    // A stale entry is provisionally appended before its connection is
+    // qualified. A refused connection must leave neither an orphaned helix
+    // nor clearance credited to motion that will never execute.
+    passes.length=assemblyStart
+    if(physicalBefore)physicalPrefixes.set(passes,physicalBefore)
+    else physicalPrefixes.delete(passes)
+    throw error
+  }
 }
 
 /** Drop consecutive duplicate points (within eps) so a merged wall-follow does not ride the
@@ -7028,10 +8538,9 @@ function dedupConsecutive(pts: Pt[], eps = 1e-7): Pt[] {
  *  cutRegion. A ride is built as a true sub-polyline of a cutRegion loop so this can only trip
  *  on a genuine geometry/logic defect -- surface it loudly rather than ship bad motion. */
 function assertInsideCutRegion(pts: Pt[], cutTree: PolyNode[], tol: number, label: string): void {
-  for (const p of pts) {
-    if (pointEscapesCutRegion(p, cutTree, tol)) {
-      throw new Error(`[wall-clean] ${label}: point (${p.x.toFixed(3)}, ${p.y.toFixed(3)}) escaped cutRegion (ADR-0003)`)
-    }
+  const p = firstEscapingPoint(pts, cutTree, tol)
+  if (p) {
+    throw new Error(`[wall-clean] ${label}: point (${p.x.toFixed(3)}, ${p.y.toFixed(3)}) escaped cutRegion (ADR-0003)`)
   }
 }
 
@@ -7039,29 +8548,21 @@ function assertInsideCutRegion(pts: Pt[], cutTree: PolyNode[], tol: number, labe
  *  ON the cutRegion boundary, where a ray-cast can read "outside" by a hair of float error, so
  *  a bare isOutsideCutRegion would false-positive; we only flag a genuine escape -- outside AND
  *  farther than `tol` from the nearest cutRegion edge. Used by the ADR-0003 fail-loud assert. */
-function pointEscapesCutRegion(p: Pt, cutTree: PolyNode[], tol: number): boolean {
-  if (!isOutsideCutRegion(p, cutTree)) return false
-  return distToTree(p, cutTree) > tol
+function firstEscapingPoint(points: Pt[], cutTree: PolyNode[], tol: number): Pt | undefined {
+  const outside = points.filter(p => isOutsideCutRegion(p, cutTree))
+  if (!outside.length) return undefined
+  const batch = boundaryBatch(treeBoundaryLoops(cutTree), outside, BoundaryPolicy.HypotProjection)
+  return outside.find((_, i) => batch.values[4 * i] > tol)
 }
-
-/** Min distance from p to any contour edge in the cut tree (roots + their island children). */
-function distToTree(p: Pt, cutTree: PolyNode[]): number {
-  let best = Infinity
-  // WO-3024: the same per-edge distance, over only the edges the grid cannot rule out.
-  const measure = (loop: Loop) => {
-    visitNearEdges(p, loop, () => best * best, i => {
-      const a = loop[i], b = loop[(i + 1) % loop.length]
-      const abx = b.x - a.x, aby = b.y - a.y
-      const L2 = abx * abx + aby * aby
-      let t = L2 > 1e-12 ? ((p.x - a.x) * abx + (p.y - a.y) * aby) / L2 : 0
-      t = Math.max(0, Math.min(1, t))
-      const dx = p.x - (a.x + abx * t), dy = p.y - (a.y + aby * t)
-      const d = Math.hypot(dx, dy)
-      if (d < best) best = d
-    })
+const treeBoundaries = new WeakMap<PolyNode[], Loops>()
+function treeBoundaryLoops(tree: PolyNode[]): Loops {
+  let loops = treeBoundaries.get(tree)
+  if (!loops) {
+    // Match the original root + immediate-child policy; do not broaden topology here.
+    loops = tree.flatMap(node => [node.contour, ...node.children.map(child => child.contour)])
+    treeBoundaries.set(tree, loops)
   }
-  for (const node of cutTree) { measure(node.contour); for (const h of node.children) measure(h.contour) }
-  return best
+  return loops
 }
 
 /** True if the tool-centre travel from a->b leaves the machinable cut-region anywhere in
@@ -7081,7 +8582,7 @@ function centrePathExitsCutRegion(a: Pt, b: Pt, cutTree: PolyNode[], toolRadius:
 
 /** WO-438: index of the first segment of `route` whose tool-CENTRE travel leaves the
  *  machinable cut-region, or -1 when none does. Uses the SAME wall tolerance the engine's
- *  other at-depth rides are held to (`pointEscapesCutRegion`, as the wall-clean loopback and
+ *  other at-depth rides are held to (`firstEscapingPoint`, as the wall-clean loopback and
  *  the merged wall-follow assertion use it) rather than the tolerance-free sample test the
  *  straight-chord gouge check uses: a routed ride starts and ends ON the cut frontier, where a
  *  tolerance-free in/out test reads floating-point boundary contact as an escape. It is the
@@ -7093,10 +8594,12 @@ function routeEscapingSegment(route: Pt[], cutTree: PolyNode[], toolRadius: numb
     const d = Math.hypot(b.x - a.x, b.y - a.y)
     if (d < 1e-9) continue
     const n = Math.max(2, Math.ceil(d / (toolRadius * 0.5)))
+    const samples: Pt[] = []
     for (let k = 1; k < n; k++) {
       const t = k / n
-      if (pointEscapesCutRegion({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, cutTree, tol)) return i
+      samples.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
     }
+    if (firstEscapingPoint(samples, cutTree, tol)) return i
   }
   return -1
 }
@@ -7416,12 +8919,14 @@ function wallChainInDirection(a: Pt, b: Pt, loops: Loops, direction: AdaptiveMil
   const la = loops[pa.loop], lb = loops[pb.loop]
   // Closest approach between the two loops: each loop's vertices projected onto the other.
   let gap = { d: Infinity, from: a, to: b }
-  for (const v of la) {
-    const q = projectOnLoops(v, [lb]).foot, d = Math.hypot(q.x - v.x, q.y - v.y)
+  const onB = projectOnLoopsBatch(la, [lb])
+  for (let i = 0; i < la.length; i++) {
+    const v = la[i], q = onB[i].foot, d = Math.hypot(q.x - v.x, q.y - v.y)
     if (d < gap.d) gap = { d, from: v, to: q }
   }
-  for (const v of lb) {
-    const p = projectOnLoops(v, [la]).foot, d = Math.hypot(v.x - p.x, v.y - p.y)
+  const onA = projectOnLoopsBatch(lb, [la])
+  for (let i = 0; i < lb.length; i++) {
+    const v = lb[i], p = onA[i].foot, d = Math.hypot(v.x - p.x, v.y - p.y)
     if (d < gap.d) gap = { d, from: p, to: v }
   }
   const leg = (from: Pt, to: Pt, loop: Loop): Pt[] | null => {
@@ -7435,24 +8940,27 @@ function wallChainInDirection(a: Pt, b: Pt, loops: Loops, direction: AdaptiveMil
   return out && into ? dedupConsecutive([...out, ...into]) : null
 }
 
-/** WO-3037 (switch keepDownLinksSmooth, default OFF): where a kept-down TRAVEL ride meets
+/** WO-3037/WO-3471: where a kept-down TRAVEL ride meets
  *  stock the pre-move belief still holds standing -- null when it meets none. The traverse cap
  *  (traverseKeepDownCap) is an AVERAGE over a 2 mm window, so a ride that slides along an uncut
  *  wall rim narrower than the cap passes it the whole way: on the 2D H-pocket a routed ride ran
  *  21 mm down the x = 76.98 wall at fast-traverse rate through the rim the next pass was about to
  *  cut (src/tests/evidence/WO-3037/). This test is zero-width instead: any piece of the ride's
  *  full-radius sweep that the belief has not cleared and that is wider than the faceting artifact
- *  (inscribed radius > arcTol, sweepTouchesUncut's own rule) is standing stock. The one place a
- *  ride may meet stock is the tool's own disk where it ends: that is the bite the next pass takes
- *  from that point, which every keep-down link hands over by construction. */
+ *  (inscribed radius > arcTol, sweepTouchesUncut's own rule) is standing stock. The
+ *  endpoint is checked too: crediting the next pass's opening disk here would
+ *  let the return cut stock before that pass executes (WO-3471). */
 function rideMeetsStandingStock(route: Pt[], clearedBeforePass: Loops, toolRadius: number, arcTol: number): Pt | null {
   if (route.length < 2) return null
+  // Pack v4 M5 (bitmap method; opt out with bitmapProofs.standingStock = false to compare): the same
+  // question asked of the cleared-stock bitmap, a blob at least two cells across inside the corridor.
+  if (activeProofBitmaps) return activeProofBitmaps.of(clearedBeforePass).firstMaterialBlock(route, toolRadius)
   const sweep = offsetOpenRound(route, toolRadius, arcTol)
   if (sweep.length === 0) return null
-  const uncut = difference(difference(sweep, clearedBeforePass), diskPath(route[route.length - 1], toolRadius + arcTol, arcTol))
+  const uncut = difference(sweep, clearedBeforePass)
   if (uncut.length === 0) return null
   const step = Math.max(arcTol, 0.01)
-  if (maxInscribedRadius(uncut, toolRadius, step) <= arcTol) return null
+  if (!inscribesAbove(uncut, toolRadius, step, arcTol)) return null
   const core = offsetClosed(uncut, -arcTol)
   return centroid(core.length > 0 ? core[0] : uncut[0])
 }
@@ -7559,13 +9067,15 @@ export function planKeepDownRoute(
   airDepth: ((p: Pt) => number) | null = null,
   onAcceptedGraphRoute?: AcceptedGraphRouteObserver,
   standing: ((route: Pt[]) => Pt | null) | null = null,
-): { points: Pt[]; length: number; family: 'backtrack' | 'detour' | 'via-cleared' } | null {
+  sideGap = 0,
+): { points: Pt[]; length: number; family: 'boundary' | 'backtrack' | 'detour' | 'via-cleared' } | null {
+  const provesGap = sideGap > 0 ? makeReturnGapProof(clearedBeforePass,toolRadius,sideGap,arcTol,active3d) : () => true
   const direct = Math.hypot(b.x - a.x, b.y - a.y)
   if (direct <= 1e-9 || !Number.isFinite(maxLength) || maxLength <= 0) return null
   const ux = (b.x - a.x) / direct, uy = (b.y - a.y) / direct
   const nx = -uy, ny = ux
 
-  type RouteFamily = 'backtrack' | 'detour' | 'via-cleared'
+  type RouteFamily = 'boundary' | 'backtrack' | 'detour' | 'via-cleared'
   const candidates: { points: Pt[]; length: number; family: RouteFamily }[] = []
   const offer = (waypoints: Pt[], family: RouteFamily): void => {
     const route = dedupConsecutive([a, ...waypoints, b], Math.max(arcTol, 1e-6))
@@ -7667,14 +9177,16 @@ export function planKeepDownRoute(
     }
     return hit
   }
+  let fallback: { points: Pt[]; length: number; family: RouteFamily } | null = null
   let fullChecks = 0
   for (const cand of candidates) {
     if (routeEscapingSegment(cand.points, cutTree, toolRadius, wallTol) >= 0) continue
     if (airExcursion(cand.points)) continue
-    if (fullChecks++ >= 16) break // bounded like the ancestor's point/time budget
+    if (fullChecks++ >= 16) break // retain the bounded heuristic search
     if (rideOverloadsUncut(cand.points, clearedBeforePass, toolRadius, cap, arcTol)) continue
-    if (standing?.(cand.points)) continue // WO-3037 (switch ON only; null otherwise)
-    return cand
+    if (standing?.(cand.points) || (sideGap > 0 && !splitReturnGap(cand.points,sideGap,provesGap))) continue // WO-3037 (switch ON only; null otherwise)
+    fallback = cand
+    break
   }
 
   // Family 4 -- THE CLEARED-TRACK GRAPH: route through the region the cutter has actually
@@ -7689,7 +9201,7 @@ export function planKeepDownRoute(
   // full-width material proof as every other tier-1 rung, and to the same detour budget.
   // GRAPH REACHABILITY IS ALSO THE SAME-CONNECTED-REGION TEST: no path means the two points
   // are not joined through swept stock, which is exactly when a tier-3 flight is honest.
-  if (trackGraph && trackGraph.nodes.length > 1) {
+  if (!fallback && trackGraph && trackGraph.nodes.length > 1) {
     const g = trackGraph
     const hop = Math.max(toolRadius, stepOverDistance) * 2
     const sources = g.near(a, hop)
@@ -7721,14 +9233,15 @@ export function planKeepDownRoute(
         const trip = escaping >= 0 || air ? null : rideOverloadsUncut(route, clearedBeforePass, toolRadius, cap, arcTol)
         // WO-3037 (switch ON only): a track ride through standing stock bans its leg like an overload.
         const standingHit = escaping >= 0 || air || trip || !standing ? null : standing(route)
-        if (escaping < 0 && !air && !trip && !standingHit) {
+        if (escaping < 0 && !air && !trip && !standingHit && (sideGap <= 0 || splitReturnGap(route,sideGap,provesGap))) {
           // WO-2937: observe only after ALL original physical proofs. Deep-copy
           // only when enabled, so even an untyped observer cannot alter motion.
           onAcceptedGraphRoute?.(Object.freeze({
             points: Object.freeze(route.map(p => Object.freeze({ x: p.x, y: p.y }))),
             length, maxLength,
           }))
-          return { points: route, length, family: 'via-cleared' }
+          fallback = { points: route, length, family: 'via-cleared' }
+          break
         }
         // Where the ride failed, in coordinates. `route` is the EXPANDED motion, so its index
         // no longer maps to a graph edge -- locate the failure geometrically instead and ban
@@ -7739,7 +9252,7 @@ export function planKeepDownRoute(
             ? standingHit
             : air
             ? air.at
-            : { x: (route[escaping - 1].x + route[escaping].x) / 2, y: (route[escaping - 1].y + route[escaping].y) / 2 }
+            : escaping < 0 ? route[Math.floor(route.length/2)] : { x: (route[escaping - 1].x + route[escaping].x) / 2, y: (route[escaping - 1].y + route[escaping].y) / 2 }
         const distToSeg = (p: Pt, q: Pt): number => {
           const lx = q.x - p.x, ly = q.y - p.y
           const l2 = lx * lx + ly * ly
@@ -7774,168 +9287,57 @@ export function planKeepDownRoute(
     }
   }
 
-  return null
+  // A proven existing route is an upper bound, not a reason to omit boundary
+  // search. Its bound prevents visibility work over parts of the field which
+  // cannot improve the current route. The independent boundary proof is never
+  // charged to the heuristic candidate-count budget.
+  const provesPhysicalReturn = (route: Pt[]): boolean =>
+    routeEscapingSegment(route, cutTree, toolRadius, wallTol) < 0
+    && !airExcursion(route)
+    && !(standing ? standing(route) : rideMeetsStandingStock(route, clearedBeforePass, toolRadius, arcTol))
+  const provesReturn = (route: Pt[]): boolean => provesPhysicalReturn(route)
+    && (sideGap <= 0 || !!splitReturnGap(route,sideGap,provesGap))
+  const boundary = planBoundaryReturn(a, b, clearedBeforePass,
+    cutTree.flatMap(function flatten(node): Loops { return [node.contour, ...node.children.flatMap(flatten)] }),
+    toolRadius, arcTol, Math.min(maxLength, fallback?.length ?? Infinity), provesReturn, sideGap, active3d)
+  const chosen = boundary && (!fallback || boundary.length < fallback.length) ? { ...boundary, family: 'boundary' as const } : fallback
+  if(!chosen) return null
+  // The shortest proved candidate can come from the track graph or detour ladder,
+  // not only the visibility search. Apply the same fillets to that winning route.
+  const gapProof=makeReturnGapProof(clearedBeforePass,toolRadius,sideGap,arcTol,active3d)
+  const split=sideGap>0?splitReturnGap(chosen.points,sideGap,gapProof):null
+  const prefixLength=split?polylineLength(split.prefix):0
+  const suffixStart=chosen.length-(split?polylineLength(split.suffix):0)
+  const positions=[0]
+  for(let i=1;i<chosen.points.length;i++)positions.push(positions[i-1]+polylineLength(chosen.points.slice(i-1,i+1)))
+  const rounded=smoothReturnPath(chosen.points,arcTol,(route,corner)=>gapProof(route)
+    // A cutting-frontier connector is necessarily outside the rapid's full-gap
+    // corridor. Round its fed turn under the physical proof, then let the emitter
+    // split and independently prove the rapid interior on the resulting geometry.
+    || ((sideGap===0 || positions[corner]<=prefixLength || positions[corner]>=suffixStart) && provesPhysicalReturn(route)))
+  return provesReturn(rounded) ? {...chosen,points:rounded,length:polylineLength(rounded)} : chosen
 }
 
 // ── PROTO wall-clean helpers ────────────────────────────────────────────────────
 
 interface LoopProj { dist: number; foot: Pt; loop: number; seg: number }
-/** Project `p` onto the nearest edge of any cutRegion loop, returning the foot, the loop
- *  index it lies on, and the segment index within that loop. Mirrors nearestOnLoops in
- *  wallCleanLoop.ts so the SAME-LOOP gate here agrees with the builder's own projection. */
-function projectOnLoops(p: Pt, loops: Loops): LoopProj {
-  let best: LoopProj = { dist: Infinity, foot: p, loop: -1, seg: -1 }
-  for (let li = 0; li < loops.length; li++) {
-    const lp = loops[li]
-    const grid = lp.length >= SEG_GRID_MIN_SEGMENTS ? segGridOf(lp) : null
-    if (grid && p.x >= grid.minX && p.x <= grid.maxX && p.y >= grid.minY && p.y <= grid.maxY) {
-      best = projectOnLoopGrid(p, lp, li, grid, best)
-      continue
-    }
-    for (let i = 0; i < lp.length; i++) {
-      const proj = projectOnSegment(p, lp, i)
-      if (proj.d < best.dist) best = { dist: proj.d, foot: proj.foot, loop: li, seg: i }
-    }
-  }
-  return best
+/** Native projection preserves hypot, the <=1e-12 cutoff, and lowest-edge ties. */
+function projectOnLoopsBatch(points: Pt[], loops: Loops): LoopProj[] {
+  const { values, ids } = boundaryBatch(loops, points, BoundaryPolicy.HypotProjection)
+  return points.map((_, i) => ({ dist: values[4 * i], foot: { x: values[4 * i + 1], y: values[4 * i + 2] },
+    loop: ids[2 * i] === 0xffffffff ? -1 : ids[2 * i], seg: ids[2 * i + 1] === 0xffffffff ? -1 : ids[2 * i + 1] }))
+}
+function projectOnLoops(p: Pt, loops: Loops): LoopProj { return projectOnLoopsBatch([p], loops)[0] }
+function distToLoops(p: Pt, loops: Loops): number { return boundaryBatch(loops, [p]).values[0] }
+/** Epsilon-tied non-point candidates, including their complete projection witness.
+ * Closing edge comes first, then ascending edge order, loop by loop.
+ */
+function nearestEdgeCandidates(p: Pt, loops: Loops): { lp: Loop; g: number; clp: Pt; distSq: number }[] {
+  const { candidateIds: ids, candidateValues: values } = boundaryBatch(loops, [p], BoundaryPolicy.ExactSquared, true)
+  return Array.from({ length: ids.length / 2 }, (_, i) => ({ lp: loops[ids[2 * i]], g: ids[2 * i + 1],
+    clp: { x: values[3 * i], y: values[3 * i + 1] }, distSq: values[3 * i + 2] }))
 }
 
-/** One edge's projection, the arithmetic projectOnLoops has always used. */
-function projectOnSegment(p: Pt, lp: Loop, i: number): { d: number; foot: Pt } {
-  const a = lp[i], b = lp[(i + 1) % lp.length]
-  const abx = b.x - a.x, aby = b.y - a.y
-  const L2 = abx * abx + aby * aby
-  let t = L2 > 1e-12 ? ((p.x - a.x) * abx + (p.y - a.y) * aby) / L2 : 0
-  t = Math.max(0, Math.min(1, t))
-  const foot = { x: a.x + abx * t, y: a.y + aby * t }
-  return { d: Math.hypot(p.x - foot.x, p.y - foot.y), foot }
-}
-
-// WO-3024: a uniform grid over one loop's edges, so projectOnLoops visits only the edges near
-// the query instead of every vertex of every loop (30 s self time on the Form cylinder). The
-// answer is the linear scan's to the bit: every edge that could be nearest is measured with the
-// same arithmetic, and ties go to the lowest edge index, which is what the scan's strict `<`
-// keeps. Loops are never mutated after they are built; the length check is a guard.
-const SEG_GRID_MIN_SEGMENTS = 64
-interface SegGrid { len: number; minX: number; minY: number; maxX: number; maxY: number; cell: number; nx: number; ny: number; cells: number[][] }
-const segGrids = new WeakMap<Loop, SegGrid>()
-function segGridOf(lp: Loop): SegGrid {
-  const cached = segGrids.get(lp)
-  if (cached && cached.len === lp.length) return cached
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-  for (const q of lp) {
-    if (q.x < minX) minX = q.x
-    if (q.x > maxX) maxX = q.x
-    if (q.y < minY) minY = q.y
-    if (q.y > maxY) maxY = q.y
-  }
-  const span = Math.max(maxX - minX, maxY - minY, 1e-6)
-  const cell = Math.max(span / Math.ceil(Math.sqrt(lp.length)), 1e-6)
-  const nx = Math.max(1, Math.ceil((maxX - minX) / cell) + 1)
-  const ny = Math.max(1, Math.ceil((maxY - minY) / cell) + 1)
-  const cells: number[][] = Array.from({ length: nx * ny }, () => [])
-  const cx = (x: number): number => Math.min(nx - 1, Math.max(0, Math.floor((x - minX) / cell)))
-  const cy = (y: number): number => Math.min(ny - 1, Math.max(0, Math.floor((y - minY) / cell)))
-  for (let i = 0; i < lp.length; i++) {
-    const a = lp[i], b = lp[(i + 1) % lp.length]
-    const x0 = cx(Math.min(a.x, b.x)), x1 = cx(Math.max(a.x, b.x))
-    const y0 = cy(Math.min(a.y, b.y)), y1 = cy(Math.max(a.y, b.y))
-    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) cells[gy * nx + gx].push(i)
-  }
-  const grid = { len: lp.length, minX, minY, maxX, maxY, cell, nx, ny, cells }
-  segGrids.set(lp, grid)
-  return grid
-}
-/** Rings of cells outward from the query's cell: every edge in ring k lies at least (k - 1)
- *  cells away, so once that bound passes the best distance found, no farther edge can win. */
-function projectOnLoopGrid(p: Pt, lp: Loop, li: number, grid: SegGrid, best: LoopProj): LoopProj {
-  const { nx, ny, cell, cells } = grid
-  const px = Math.min(nx - 1, Math.max(0, Math.floor((p.x - grid.minX) / cell)))
-  const py = Math.min(ny - 1, Math.max(0, Math.floor((p.y - grid.minY) / cell)))
-  let localD = Infinity, localSeg = -1, localFoot: Pt = p
-  const visit = (gx: number, gy: number): void => {
-    for (const i of cells[gy * nx + gx]) {
-      const proj = projectOnSegment(p, lp, i)
-      if (proj.d < localD || (proj.d === localD && i < localSeg)) { localD = proj.d; localSeg = i; localFoot = proj.foot }
-    }
-  }
-  const maxRing = Math.max(nx, ny)
-  for (let k = 0; k <= maxRing; k++) {
-    if ((k - 1) * cell > Math.min(localD, best.dist) + 1e-9) break
-    for (let gx = px - k; gx <= px + k; gx++) {
-      if (gx < 0 || gx >= nx) continue
-      if (py - k >= 0) visit(gx, py - k)
-      if (k > 0 && py + k < ny) visit(gx, py + k)
-    }
-    for (let gy = py - k + 1; gy <= py + k - 1; gy++) {
-      if (gy < 0 || gy >= ny) continue
-      if (px - k >= 0) visit(px - k, gy)
-      if (k > 0 && px + k < nx) visit(px + k, gy)
-    }
-  }
-  return localSeg >= 0 && localD < best.dist ? { dist: localD, foot: localFoot, loop: li, seg: localSeg } : best
-}
-
-/** WO-3024: closestOnSegment's squared distance from `p` to edge g (lp[g] -> lp[g + 1]), the
- *  arithmetic of every `loop[i - 1] -> loop[i]` scan below (i = g + 1). */
-function edgeDistSq(p: Pt, lp: Loop, g: number): number {
-  return closestOnSegment(lp[g], lp[(g + 1) % lp.length], p).distSq
-}
-const edgeIsPoint = (lp: Loop, g: number): boolean => {
-  const a = lp[g], b = lp[(g + 1) % lp.length]
-  return Math.hypot(b.x - a.x, b.y - a.y) <= 1e-9
-}
-/** Visit the edges of `lp` near `p`, ring by ring, until no farther edge can be within
- *  `limitSq()` (re-read after every ring, so a shrinking best tightens the search). */
-function visitNearEdges(p: Pt, lp: Loop, limitSq: () => number, visit: (g: number) => void): void {
-  const grid = lp.length >= SEG_GRID_MIN_SEGMENTS ? segGridOf(lp) : null
-  if (!grid || p.x < grid.minX || p.x > grid.maxX || p.y < grid.minY || p.y > grid.maxY) {
-    for (let g = 0; g < lp.length; g++) visit(g)
-    return
-  }
-  const { nx, ny, cell, cells } = grid
-  const px = Math.min(nx - 1, Math.max(0, Math.floor((p.x - grid.minX) / cell)))
-  const py = Math.min(ny - 1, Math.max(0, Math.floor((p.y - grid.minY) / cell)))
-  const cellAt = (gx: number, gy: number): void => { for (const g of cells[gy * nx + gx]) visit(g) }
-  const maxRing = Math.max(nx, ny)
-  for (let k = 0; k <= maxRing; k++) {
-    const reach = (k - 1) * cell
-    if (k > 1 && reach * reach > limitSq() * (1 + 1e-9) + 1e-12) break
-    for (let gx = px - k; gx <= px + k; gx++) {
-      if (gx < 0 || gx >= nx) continue
-      if (py - k >= 0) cellAt(gx, py - k)
-      if (k > 0 && py + k < ny) cellAt(gx, py + k)
-    }
-    for (let gy = py - k + 1; gy <= py + k - 1; gy++) {
-      if (gy < 0 || gy >= ny) continue
-      if (px - k >= 0) cellAt(px - k, gy)
-      if (k > 0 && px + k < nx) cellAt(px + k, gy)
-    }
-  }
-}
-/** closestPointOnPaths(loops, p).dist, to the bit: the same per-edge arithmetic, a minimum
- *  over the edges the grid cannot rule out. */
-function distToLoops(p: Pt, loops: Loops): number {
-  let minSq = Infinity
-  for (const lp of loops) visitNearEdges(p, lp, () => minSq, g => { const d = edgeDistSq(p, lp, g); if (d < minSq) minSq = d })
-  return Math.sqrt(minSq)
-}
-/** The edges a `loop[i - 1] -> loop[i]` scan for the nearest non-degenerate edge to `p` could
- *  pick, in that scan's own order (loop by loop, i ascending, so edge g sorts as g + 1, the
- *  closing edge first). Callers run their unchanged scan body over this list. */
-function nearestEdgeCandidates(p: Pt, loops: Loops): { lp: Loop; g: number }[] {
-  let minSq = Infinity
-  for (const lp of loops) visitNearEdges(p, lp, () => minSq, g => { if (edgeIsPoint(lp, g)) return; const d = edgeDistSq(p, lp, g); if (d < minSq) minSq = d })
-  const limit = minSq * (1 + 1e-9) + 1e-12
-  const out: { lp: Loop; g: number }[] = []
-  for (const lp of loops) {
-    const found = new Set<number>()
-    visitNearEdges(p, lp, () => limit, g => { if (!edgeIsPoint(lp, g) && edgeDistSq(p, lp, g) <= limit) found.add(g) })
-    const n = lp.length
-    for (const g of [...found].sort((u, v) => (u + 1) % n - (v + 1) % n)) out.push({ lp, g })
-  }
-  return out
-}
 
 /** WO-3067: hold a simplified pass to the stepper's own load proof. `cleaned` is a
  *  subsequence of `raw` (same point objects); `stock[i]` is the stock raw step i-1 -> i was

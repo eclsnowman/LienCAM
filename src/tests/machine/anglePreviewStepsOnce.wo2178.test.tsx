@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2178 - Angle's Preview steps goes through each step once (Operator, 09-29:
@@ -55,10 +56,10 @@ const SETTINGS = { 23: '0', 27: '1', 130: '100', 131: '100', 132: '50' }
 const START = { x: -50, y: -50, z: -10 }
 const PROGRAM = ['G21 G90 G54', 'G0 X100 Y100 Z5', 'G0 X10 Y20', 'G1 Z-0.2 F100', 'G1 X30 Y20 F400', 'G1 X30 Y40', 'G1 X10 Y40', 'G1 X10 Y20', 'G0 X150 Y150'].join('\n')
 const OTHERS = ['workZero', 'edge', 'outsideCorner', 'insideCorner', 'bore', 'boss', 'rectPocket', 'rectBoss', 'zSurface', 'toolZ'] as const
-const TRACE = join(process.cwd(), 'src/tests/evidence/WO-2178/preview-trace.main.json')
+const TRACE = join(process.cwd(), 'src/tests/fixtures/WO-2178/preview-trace.main.json')
 // WO-2554 changes only Bore / Rect pocket wall steps. Keep every other
 // routine on its original main baseline; retain full inside preview traces.
-const INSIDE_TRACE = join(process.cwd(), 'src/tests/evidence/WO-2554/preview-trace.seek-only.json')
+const INSIDE_TRACE = join(process.cwd(), 'src/tests/fixtures/WO-2554/preview-trace.seek-only.json')
 const AFTER_MS = 20_000
 const STEP_MS = 100
 
@@ -165,7 +166,7 @@ describe('WO-2178 Angle: Preview steps goes through each step once', () => {
   }, 60_000)
 
   it('the play-through itself is main\'s, frame for frame, up to where it stops', async () => {
-    const recorded = existsSync(TRACE) ? (JSON.parse(readFileSync(TRACE, 'utf8')) as Record<string, string[]>) : {}
+    const recorded = existsSync(TRACE) ? (JSON.parse(readFileSync(fixturePath(TRACE), 'utf8')) as Record<string, string[]>) : {}
     const frames = (await tracePreview('angle')).map(key)
     if (process.env.WRITE_EVIDENCE === '1') {
       writeFileSync(TRACE, JSON.stringify({ ...recorded, angle: frames }, null, 1) + '\n')
@@ -184,7 +185,7 @@ describe('WO-2178/2554 other previews retain main or the approved seek-only sequ
     it(`${routine}: the play-through and 20 s after it match the recorded trace`, async () => {
       const frames = (await tracePreview(routine)).map(key)
       const path = routine === 'bore' || routine === 'rectPocket' ? INSIDE_TRACE : TRACE
-      const recorded = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, string[]>) : {}
+      const recorded = existsSync(path) ? (JSON.parse(readFileSync(fixturePath(path), 'utf8')) as Record<string, string[]>) : {}
       if (process.env.WRITE_EVIDENCE === '1') {
         writeFileSync(path, JSON.stringify({ ...recorded, [routine]: frames }, null, 1) + '\n')
         return

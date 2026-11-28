@@ -14,8 +14,9 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 
 import { makeStock, makeWcs } from '../post/helpers'
-const { DesignTree } = await import('../../components/panels/DesignTree')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+import { shown } from '../support/oneOpenSection'
+const { OperationsSection: DesignTree } = await import('../../ui2/toolpath/OperationsSection')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 beforeEach(() => act(() => {
   useCamStore.getState().newProject()
@@ -27,16 +28,17 @@ describe('WO-2703 setup activation after stock selection', () => {
     act(() => {
       if (kind === 'fixed') useCamStore.getState().addFixedStock({ id: 'stock-2703', name: 'Selected block', width: 50, height: 40, depth: 20, position: { x: 0, y: 0, z: 0 } })
       else useCamStore.getState().addAutoStock({ id: 'stock-2703', name: 'Selected auto', autoOffsetXY: 2, autoOffsetZTop: 2, autoOffsetZBottom: 0 })
+      const setup = useCamStore.getState().project.setups.find(s => s.id === 'setup-2703')!
+      useCamStore.getState().updateSetup(setup.id, { wcs: { ...setup.wcs, stockId: 'stock-2703' } })
+      useCamStore.getState().setViewerMode('toolpath')
     })
     render(<><DesignTree /><PropertiesPanel /></>)
-    if (kind === 'fixed') fireEvent.click(screen.getByTestId('fixed-stock-gizmo-btn'))
-    else fireEvent.click(screen.getByText('Selected auto'))
+    fireEvent.click(screen.getByTestId('ui2-setup-stock-setup-2703'))
     expect(useCamStore.getState().viewer.selectedStockId).toBe('stock-2703')
-    expect(screen.queryByTestId('setup-name-input')).toBeNull()
-    fireEvent.click(screen.getByText('Setup target'))
-    expect((screen.getByTestId('setup-name-input') as HTMLInputElement).value).toBe('Setup target')
-    expect(screen.getByText('Holding method')).toBeTruthy()
-    expect(screen.getByText('WCS')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('ui2-setup-setup-2703'))
+    expect(shown('setup-card-name').querySelector('input')!.value).toBe('Setup target')
+    expect(screen.getByTestId('setup-card-holding')).toBeTruthy()
+    expect(screen.getByTestId('setup-card-origin')).toBeTruthy()
     expect(useCamStore.getState().viewer.selectedStockId).toBeNull()
   })
 })

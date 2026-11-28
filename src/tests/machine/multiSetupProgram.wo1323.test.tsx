@@ -376,6 +376,15 @@ async function connect(kind: 'simulator' | 'bridge'): Promise<void> {
   const pending = connectMachine(kind)
   await vi.advanceTimersByTimeAsync(300)
   await pending
+  // Owner 2026-11-18: these motion fixtures use known first-tool lengths.
+  const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+  const { controlMachine } = await import('../../store')
+  const machine = controlMachine(useCamStore.getState())
+  const tools = useMachineToolTable.getState()
+  tools.recordProbedZ(machine.id, 1, 48.26, 1)
+  tools.recordProbedZ(machine.id, 2, 48.26, 1)
+  tools.setReference(machine.id, 1)
+  saveMachineToolRecord(machine)
   act(() => { __resetEstopInterlockForTest() })
   if (kind === 'bridge') {
     act(() => {

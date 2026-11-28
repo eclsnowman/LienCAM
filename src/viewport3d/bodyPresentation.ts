@@ -3,6 +3,7 @@ import type { WebGLProgramParametersWithUniforms } from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
+import { detachBodySilhouette } from './bodySilhouette'
 
 export const BODY_EDGE_NDC_DEPTH_BIAS = 2e-5
 
@@ -214,6 +215,7 @@ export function disposeBodyEdgeOverlay(
   edgeLines: BodyEdgeOverlay,
   options: { disposeGeometry?: boolean; disposeMaterial?: boolean } = {},
 ): void {
+  detachBodySilhouette(edgeLines)
   const ownsGeometry = edgeLines.userData.ownsBodyEdgeGeometry === true
   if (options.disposeGeometry ?? ownsGeometry) edgeLines.geometry.dispose()
   if (options.disposeMaterial ?? false) {

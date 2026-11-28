@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-916: a .pro is optional input to LienCAM's editable machine record.
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
 import type { MachineConfig } from '../../types'
+import { machineTravel } from '../../types'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -29,14 +31,15 @@ const {
   importUccncProfile,
   previewLocalUccncProfile,
   unimportedUccncProfileFields,
+  withImportedUccncToolSetter,
 } = await import('../../lib/machine/uccncProfileImport')
 
 const PROFILE = readFileSync(
-  resolve(process.cwd(), 'docs/machine/profiles/LienCNCV2.pro'),
+  fixturePath(resolve(process.cwd(), 'docs/machine/profiles/LienCNCV2.pro')),
   'utf8',
 )
 const OPEN_LOG = readFileSync(
-  resolve(process.cwd(), 'src/tests/evidence/MACHINE-NEXT-BUILD/demo-startup-and-jobs.log'),
+  fixturePath(resolve(process.cwd(), 'src/tests/fixtures/MACHINE-NEXT-BUILD/demo-startup-and-jobs.log')),
   'utf8',
 )
 
@@ -195,7 +198,9 @@ describe('WO-916 local file workflow', () => {
 
     await waitFor(() => {
       const saved = state().machineLibrary.find((entry) => entry.id === 'wo916')
-      expect(saved?.travel).toEqual({ x: 738, y: 724.5, z: 129.2 })
+      // Owner 11-24 / ADR-0040: selected travel is no longer mirrored flat.
+      expect(saved && machineTravel(saved)).toEqual({ x: 738, y: 724.5, z: 129.2 })
+      expect(saved?.rapidRate).toBe(8000)
       expect(saved?.controllerDefinition?.axes.find((axis) => axis.axis === 'X')?.stepPin)
         .toEqual({ port: 1, pin: 15, negate: false })
     })
@@ -237,11 +242,11 @@ describe('WO-916 local file workflow', () => {
     fireEvent.click(screen.getByTestId('uccnc-profile-confirm'))
 
     await waitFor(() => {
-      expect(state().machineLibrary[0].travel).toEqual({ x: 738, y: 724.5, z: 129.2 })
+      expect(machineTravel(state().machineLibrary[0])).toEqual({ x: 738, y: 724.5, z: 129.2 })
       expect(screen.queryByTestId('uccnc-profile-preview')).toBeNull()
     })
     await act(async () => { releaseBridge() })
-    expect(state().machineLibrary[0].travel).toEqual({ x: 738, y: 724.5, z: 129.2 })
+    expect(machineTravel(state().machineLibrary[0])).toEqual({ x: 738, y: 724.5, z: 129.2 })
     expect(screen.queryByTestId('uccnc-profile-preview')).toBeNull()
   })
 
@@ -300,7 +305,7 @@ describe('WO-916 local file workflow', () => {
     expect(state().machineLibrary[0].controllerDefinition).toBeUndefined()
   })
 
-  it('reports why a local profile cannot be previewed without a selected machine', () => {
+  it('creates a UCCNC draft to preview a profile without a selection (Owner 11-10 F2)', async () => {
     act(() => {
       useCamStore.setState({ machineLibrary: [], consoleEvents: [] })
       state().openModal('machine-config')
@@ -310,12 +315,12 @@ describe('WO-916 local file workflow', () => {
       target: { files: [new File([PROFILE], 'orphan.pro', { type: 'text/plain' })] },
     })
 
-    expect(state().consoleEvents.at(-1)).toMatchObject({
-      severity: 'warning',
-      source: 'machine',
-      message: 'Cannot preview "orphan.pro" without a machine. Select or create a machine first; nothing was imported.',
-    })
-    expect(screen.queryByTestId('uccnc-profile-preview')).toBeNull()
+    await screen.findByTestId('uccnc-profile-local-source')
+    expect(state().machineLibrary).toHaveLength(1)
+    expect(state().machineLibrary[0].controller).toBe('uccnc')
+    expect(state().machineLibrary[0].controllerDefinition).toBeUndefined()
+    expect(state().consoleEvents).toEqual([])
+    expect(screen.getByTestId('uccnc-profile-preview').getAttribute('data-readable')).toBe('true')
   })
 
   it('reports an unreadable local file and leaves the record untouched', async () => {
@@ -327,5 +332,24 @@ describe('WO-916 local file workflow', () => {
     expect(screen.getByTestId('uccnc-profile-unreadable').textContent)
       .toContain('Nothing was changed.')
     expect(state().machineLibrary[0].controllerDefinition).toBeUndefined()
+  })
+})
+
+
+describe('F17 profile rapid import', () => {
+  it('imports the stated XYZ velocity ceiling, previews it, and preserves rapid when absent', () => {
+    const result = importUccncProfile(PROFILE)
+    const saved = withImportedUccncToolSetter({ ...machine(), controllerDefinition: result.definition! }, null)
+    expect(saved.rapidRate).toBe(8000)
+    const preview = previewLocalUccncProfile(machine(), 'machine.pro', PROFILE)
+    expect(preview.changes.find((row) => row.key === 'machine.rapidRate')).toMatchObject({
+      before: '5000', after: '8000', changed: true,
+    })
+    for (const velocity of ['', 'Velocity=invalid', 'Velocity=0', 'Velocity=-10']) {
+      const text = PROFILE.replace(/^Velocity=.*$/gm, velocity)
+      const missing = importUccncProfile(text)
+      const unchanged = withImportedUccncToolSetter({ ...machine(), rapidRate: 4321, controllerDefinition: missing.definition! }, null)
+      expect(unchanged.rapidRate).toBe(4321)
+    }
   })
 })

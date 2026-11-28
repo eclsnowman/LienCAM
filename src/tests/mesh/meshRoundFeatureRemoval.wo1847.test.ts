@@ -20,6 +20,7 @@
 // comparison is like for like.
 
 import { describe, expect, it } from 'vitest'
+import { samplePath } from '../benchmark/metrics'
 import { analyzeMesh, measureMesh } from '../../mesh/analysis'
 import { exportBinaryStl, importStl } from '../../mesh/stl'
 import {
@@ -580,9 +581,9 @@ describe('WO-1847: the toolpath stops plunging into the hole that was filled', (
     return result.moves
   }
 
-  /** Moves whose tool centre is inside a bore's footprint. */
+  /** Spec A2/S1: sample whole segments, including a simplified cut across a filled hole. */
   const inside = (moves: ToolpathMove[], centre: [number, number], radius: number) =>
-    moves.filter((m) => Math.hypot(m.x - centre[0], m.y - centre[1]) <= radius)
+    samplePath(moves, 0.25).filter(m => Math.hypot(m.x - centre[0], m.y - centre[1]) <= radius)
 
   it('BEFORE the edit the cutter goes below the plate top inside the bore', async () => {
     const moves = inside(await movesOver(bytes, [], [HX, HY]), [HX, HY], HOLE_RADIUS)
@@ -596,7 +597,7 @@ describe('WO-1847: the toolpath stops plunging into the hole that was filled', (
     for (const move of moves) {
       expect(
         move.z,
-        `a ${move.type}/${move.role ?? '-'} move sits at z=${move.z.toFixed(3)} inside the filled hole`,
+        `a path sample sits at z=${move.z.toFixed(3)} inside the filled hole`,
       ).toBeGreaterThanOrEqual(THICK - 0.05)
     }
   }, 120_000)

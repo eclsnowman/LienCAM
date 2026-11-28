@@ -1,5 +1,6 @@
 import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, SRGBColorSpace, type Object3D } from 'three'
 import type { DeviationKind, DeviationResult } from '../simulation/deviationComparison'
+import { COLOUR_SAFE_DEVIATION, colourSafeOn } from '../../theme/colourSafe'
 
 /** WO-3096 colour round (owner 2026-10-23 12:52 PM: "highly contrasting vibrant
  * colors"): fully saturated hues far from the light-blue simulated stock
@@ -7,12 +8,18 @@ import type { DeviationKind, DeviationResult } from '../simulation/deviationComp
 export const DEVIATION_COLORS: Readonly<Record<DeviationKind, string>> = Object.freeze({
   gouge: '#ff1a4b', residual: '#ff7a00', match: '#00e000', 'possible-residual': '#f2e600', unknown: '#9e9e9e',
 })
+/** WO-3374: the deviation colours in use now: the colour-blind safe set while that palette is
+ *  on, otherwise DEVIATION_COLORS. */
+export function deviationColors(colourSafe: boolean = colourSafeOn()): Readonly<Record<DeviationKind, string>> {
+  return colourSafe ? COLOUR_SAFE_DEVIATION : DEVIATION_COLORS
+}
 /** Isolated mesh; no stock/trail material or visibility changes. WO-3096: the
  * colours lie on the uppermost of the final stock and the intended surface.
  * Drawn at the intended surface alone, every excess cell sat under the
  * simulated stock and the operator saw plain blue stock. */
 export function createDeviationOverlay(result: DeviationResult, opacity: number, scaleMm: number) {
   const positions: number[] = [], colors: number[] = [], hsl = { h: 0, s: 0, l: 0 }
+  const palette = deviationColors()
   // On whichever surface is uppermost: excess on the remaining stock, a gouge
   // on the part surface where material is missing (the part would hide it
   // drawn at the cut). Half a cell above that: the simulator's own heightmap
@@ -41,7 +48,7 @@ export function createDeviationOverlay(result: DeviationResult, opacity: number,
     if (!Number.isFinite(z)) continue
     const join = 2 * Math.min(cell.width, cell.height)
     const at = (x: number, y: number) => (corners.get(key(x, y)) ?? []).reduce((top, h) => Math.abs(h - z) <= join ? Math.max(top, h) : top, z)
-    const color = new Color(DEVIATION_COLORS[cell.kind])
+    const color = new Color(palette[cell.kind])
     // WO-3096: within tolerance reads solid green; excess and gouge pale toward
     // white as they shrink, so the colour scale shows how far off a cell is -
     // at most a third of the way in display (sRGB) lightness, hue and

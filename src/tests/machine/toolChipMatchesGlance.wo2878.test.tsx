@@ -10,7 +10,7 @@
 // This test drives ONE machine state through a run and reads BOTH renderings
 // off the rendered Control screen at each step.
 
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   ConnectionPhase,
@@ -23,6 +23,9 @@ import type {
 } from '../../lib/machine/controller'
 import type { GrblParserState } from '../../lib/machine/types'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const reportedHomed: MachineStatus['homed'] = null
 
@@ -176,6 +179,7 @@ describe.each([
 
   it('shows the same tool on the chip and the glance at every step of a run from line 1', () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     if (expanded) expect(screen.getByTestId('control-tool-glance-current')).toBeTruthy()
     else expect(screen.queryByTestId('control-tool-glance-current')).toBeNull()
 
@@ -208,6 +212,7 @@ describe.each([
   it('agrees with no program loaded: both follow the controller report', () => {
     act(() => useMachineControl.setState((s) => ({ activeTool: 3, job: { ...s.job, toolChanges: [], ackedSourceLine: 0 } })))
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     expect(chipTool()).toBe('3')
     expect(glanceTool()).toBe('3')
 
@@ -220,6 +225,7 @@ describe.each([
   // stream's last T must not mask a NEWER controller report after it.
   it('after the program completes, a newer controller report (MDI T3 M6) wins on all three', () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(1, 'streaming')
     step(99, 'streaming')
     expectAllShow('5')
@@ -240,6 +246,7 @@ describe.each([
   it('a report naming the same tool as the store still counts as newer once the run is over', () => {
     act(() => useMachineControl.setState({ activeTool: 3 }))
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(1, 'streaming')
     expectAllShow('2')
     step(99, 'complete')
@@ -255,6 +262,7 @@ describe.each([
   it('a direct receipt repeating the stored tool after completion wins on all three (setActiveTool(3))', () => {
     act(() => useMachineControl.setState({ activeTool: 3 }))
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(1, 'streaming')
     expectAllShow('2')
     step(1, 'complete')
@@ -267,6 +275,7 @@ describe.each([
 
   it('a guided change reaching its fitted step after completion wins on all three', () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(99, 'streaming')
     step(99, 'complete')
     expectAllShow('5')
@@ -282,6 +291,7 @@ describe.each([
 
   it('a second run of the program speaks over a receipt taken between runs', () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(99, 'streaming')
     step(99, 'complete')
     act(() => useMachineControl.getState().setActiveTool(3))
@@ -298,6 +308,7 @@ describe.each([
 
   it('a report during a run does not override the stream while running or held', () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(1, 'streaming')
     reportTool(0)
     expectAllShow('2')
@@ -311,6 +322,7 @@ describe.each([
   // knowledge; the finished program's last T keeps speaking.
   it('a parser report with no tool fact after completion leaves the program tool on all three', () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(1, 'streaming')
     step(1, 'complete')
     expectAllShow('2')
@@ -325,6 +337,7 @@ describe.each([
 
   it('after a reconnect the controller value shows on all three', () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     step(99, 'streaming')
     step(99, 'complete')
     expectAllShow('5')
@@ -387,6 +400,7 @@ describe.each([
   it('reports the program T2 after completion, and a units refresh keeps T2 on both readouts', async () => {
     act(() => { sim.refreshState() })
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     expectAllShow('0') // GRBL boots at T0
     await runAuditProgram()
     expectAllShow('2')
@@ -399,6 +413,7 @@ describe.each([
 
   it('a typed T5 on the simulator reads T5 on both readouts', async () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     await runAuditProgram()
     expectAllShow('2')
     act(() => { expect(sim.sendCommand('T5')).toBe(true); sim.refreshState() })
@@ -414,6 +429,7 @@ describe.each([
   it('a rejected typed line (T5 G1 X1, no feed set) leaves T0 on both readouts after a units refresh', async () => {
     act(() => { sim.refreshState() })
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     expectAllShow('0')
     act(() => { expect(sim.sendCommand('T5 G1 X1')).toBe(false) })
     act(() => { expect(sim.sendCommand('G20')).toBe(true); sim.refreshState() })
@@ -429,6 +445,7 @@ describe.each([
     ['T5 G43.1', 'G43.1 with no Z word'],
   ])('every refused typed line keeps the program tool: %s (%s)', async (line) => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     await runAuditProgram()
     expectAllShow('2')
     act(() => { expect(sim.sendCommand(line)).toBe(false); sim.refreshState() })
@@ -437,6 +454,7 @@ describe.each([
 
   it('an accepted typed line carrying a T word reports that tool (T6 G4 P0.01)', async () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     await runAuditProgram()
     act(() => { expect(sim.sendCommand('T6 G4 P0.01')).toBe(true); sim.refreshState() })
     expectAllShow('6')
@@ -446,6 +464,7 @@ describe.each([
   it.each([['G21 (T9)'], ['G21 ; T7']])('a T word inside a comment selects no tool: %s', async (line) => {
     act(() => { sim.refreshState() })
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     expectAllShow('0')
     act(() => { expect(sim.sendCommand(line)).toBe(true) })
     act(() => { expect(sim.sendCommand('G20')).toBe(true); sim.refreshState() })
@@ -455,6 +474,7 @@ describe.each([
 
   it('a soft reset returns the simulator to T0, as GRBL gc_init does', async () => {
     render(<ControlPage />)
+    if ((screen.queryByTestId('control-tool-glance-current') !== null) !== expanded) fireEvent.click(screen.getByTestId('control-tool-toggle'))
     await runAuditProgram()
     act(() => { sim.reset(); sim.refreshState() })
     expectAllShow('0')

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2404 - a body with a relief comes out of tessellation closed.
 //
 // Found by WO-2379 (release kit part 07, the relief medallion): a 60 mm disc
@@ -22,7 +23,7 @@ import { isReliefFeaturePayload, pictureOf, reliefKernelFields, type ReliefFeatu
 import { sanitizeTriangleMesh } from '../../cam3d/input/sanitize'
 import { COARSE_TESS_QUALITY, DISPLAY_TESS_QUALITY } from '../../viewport3d/tessQuality'
 
-const PROJECT = path.resolve(__dirname, '../evidence/WO-2404/relief-only.camproject')
+const PROJECT = path.resolve(__dirname, '../fixtures/WO-2404/relief-only.camproject')
 
 let engine: GeomEngine
 beforeAll(async () => {
@@ -40,7 +41,7 @@ interface SavedRelief { blank: ArrayBuffer; payload: ReliefFeaturePayload; faceK
 
 async function savedRelief(): Promise<SavedRelief> {
   const { unzipSync, strFromU8 } = await import('fflate')
-  const project = JSON.parse(fs.readFileSync(PROJECT, 'utf8'))
+  const project = JSON.parse(fs.readFileSync(fixturePath(PROJECT), 'utf8'))
   const doc = JSON.parse(strFromU8(unzipSync(Buffer.from(project.document, 'base64'))['document.json']))
   const imp = doc.dag.nodes.find((n: { kind: string }) => n.kind === 'import')
   const rel = doc.dag.nodes.find((n: { payload?: { opType?: string } }) => n.payload?.opType === 'relief')

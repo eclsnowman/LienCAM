@@ -787,6 +787,19 @@ describe('Offset Plane shared preview session (WO-030)', () => {
     expect(hooks().history.size()).toBe(historySizeBefore)
   })
 
+  // Review B-24: "OK with 0 mm creates 'Offset Plane RP1 applied at +0 mm', lying on top of XY".
+  // A new offset plane starts 10 mm off its source; 0 is still a value the operator may type.
+  it('create: a new offset plane starts 10 mm off its source', async () => {
+    const runtime = await boot()
+    fireEvent.click(screen.getByTestId('workbench-offset-plane'))
+    expect((screen.getByTestId('offset-plane-distance') as HTMLInputElement).value).toBe('10')
+    await waitFor(() => {
+      const ghosts = liveGhostGlyphs(runtime)
+      expect(ghosts).toHaveLength(1)
+      for (const z of glyphCornerZs(ghosts[0])) expect(z).toBeCloseTo(10, 6)
+    })
+  })
+
   it('create: live ghost tracks the typed offset without appending history; Apply commits one undo step', async () => {
     const runtime = await boot()
     fireEvent.click(screen.getByTestId('workbench-offset-plane'))

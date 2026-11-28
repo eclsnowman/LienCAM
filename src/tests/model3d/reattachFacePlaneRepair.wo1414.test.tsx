@@ -152,6 +152,14 @@ async function buildScenario(): Promise<Scenario> {
   return { runtime, datumId, sketchId, ownerId: 'F2', priorRefs, priorConsumes, priorFrame, priorSketchPayload }
 }
 
+/** A real click: its own press, then the click, at one point. The sketch's Project press above has
+ *  no click in jsdom, and since 11-10 the canvas tells a click from a drag by its press. */
+function clickCanvas(): void {
+  const canvas = screen.getByTestId('solids-workbench-canvas')
+  fireEvent.pointerDown(canvas, { clientX: 0, clientY: 0, button: 0 })
+  fireEvent.click(canvas, { clientX: 0, clientY: 0 })
+}
+
 // WO-1967: solveStatus.fullyDefinedEntities is a SET of ids; the WO-1864 relink solve emits the
 // three workbench anchors last instead of first. Order carries no meaning, so compare sorted.
 function orderFreeSolveStatus(payload: unknown): unknown {
@@ -168,7 +176,7 @@ describe('SolidsWorkbenchPage: Reattach face validates before mutating (WO-1414,
     // A point just inside the hole's void at its axis, aimed at the wall -- the front (air-facing)
     // side of a concave face must be approached from inside the void, never from outside the solid.
     s.runtime().rayOverride = { origin: { x: 20, y: 5, z: 17.5 }, direction: { x: 1, y: 0, z: 0 } }
-    fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
+    clickCanvas()
 
     await waitFor(() => expect(warnings().some((m) => /not planar/i.test(m))).toBe(true))
     expect(hooks().dag.getNode(s.datumId)!.refs).toEqual(s.priorRefs)
@@ -184,7 +192,7 @@ describe('SolidsWorkbenchPage: Reattach face validates before mutating (WO-1414,
     const topPoint = hooks().getBodyTopPoint('F3')
     if (topPoint === undefined) throw new Error('F3 has no top point')
     s.runtime().rayOverride = { origin: { x: topPoint.x, y: topPoint.y, z: topPoint.z + 100 }, direction: { x: 0, y: 0, z: -1 } }
-    fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
+    clickCanvas()
 
     await waitFor(() => expect(warnings().some((m) => /depends on this plane|loop/i.test(m))).toBe(true))
     expect(hooks().dag.getNode(s.datumId)!.refs).toEqual(s.priorRefs)
@@ -200,7 +208,7 @@ describe('SolidsWorkbenchPage: Reattach face validates before mutating (WO-1414,
     // the SAME body the datum already (still) consumes, so this exercises repoint+reprojection without
     // any cycle risk.
     s.runtime().rayOverride = { origin: { x: -90, y: 10, z: 10 }, direction: { x: 1, y: 0, z: 0 } }
-    fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
+    clickCanvas()
 
     await waitFor(() => expect(screen.queryByTestId('solids-workbench-pick-hint')).toBeNull())
     await waitFor(() => expect(within(screen.getByTestId(`feature-row-${s.datumId}`)).getByTestId('feature-status-badge').dataset.status).toBe('ok'))

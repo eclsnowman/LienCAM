@@ -1,12 +1,13 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 // @ts-expect-error external recorder has no TS declaration
 import { validateSequence } from '../../../tools/capture/clips-v2/v02.mjs'
 
-const evidence = 'src/tests/evidence/WO-2572/'
-const read = (name: string) => JSON.parse(readFileSync(evidence + name, 'utf8'))
-const sequence = () => JSON.parse(readFileSync('tools/capture/clips-v2/v02.json', 'utf8'))
+const evidence = 'src/tests/fixtures/WO-2572/'
+const read = (name: string) => JSON.parse(readFileSync(fixturePath(evidence + name), 'utf8'))
+const sequence = () => JSON.parse(readFileSync(fixturePath('tools/capture/clips-v2/v02.json'), 'utf8'))
 
 describe('WO-2572 delivered complete multi-tool fixture plate', () => {
   it('allows one Play, timed camera input, Compare and fade with a final hold; refuses seeking', () => {
@@ -48,7 +49,7 @@ describe('WO-2572 delivered complete multi-tool fixture plate', () => {
     const capture = read('capture.json'), edit = read('pacing.json'), samples = read('telemetry.json')
     expect(capture.edit).toEqual(edit)
     expect(edit.sourceSha256).toBe(read('capture-source.json').sha256)
-    expect(edit.plan).toEqual(JSON.parse(readFileSync('tools/capture/clips-v2/v02-pacing.json', 'utf8')))
+    expect(edit.plan).toEqual(JSON.parse(readFileSync(fixturePath('tools/capture/clips-v2/v02-pacing.json'), 'utf8')))
     const transitions = samples.filter((s: { playing: boolean; tool: { type: string } }, i: number) =>
       s.playing && (i === 0 || !samples[i - 1].playing || samples[i - 1].tool.type !== s.tool.type))
     expect(transitions).toHaveLength(5)
@@ -137,15 +138,15 @@ describe('WO-2572 delivered complete multi-tool fixture plate', () => {
     expect(samples.length).toBeGreaterThan(2000)
     expect(samples.every((s: { wcsGizmo: boolean; stockGizmo: boolean; overlayText: string; presentationOverlays: number }) =>
       !s.wcsGizmo && !s.stockGizmo && s.overlayText === '' && s.presentationOverlays === 2)).toBe(true)
-    const recorder = readFileSync('tools/capture/clips-v2/v02.mjs', 'utf8')
+    const recorder = readFileSync(fixturePath('tools/capture/clips-v2/v02.mjs'), 'utf8')
     expect(recorder).not.toMatch(/Page\.startScreencast|Page\.screencastFrame|recordVideo/)
     expect(recorder).not.toMatch(/\.fill\(|\.setState\(|caption|titleCard|optical.flow|\.currentTime\s*=/)
-    expect(readFileSync('docs/media/clips-v2/review.html', 'utf8')).toContain('src="V02.mp4"')
+    expect(readFileSync(fixturePath('docs/media/clips-v2/review.html'), 'utf8')).toContain('src="V02.mp4"')
   })
 
   it('retains every full-resolution frame in both five-second dumps and whole-frame stills', () => {
-    for (const dir of ['busiest-5s', 'last-5s']) expect(readdirSync(evidence + dir).filter(x => x.endsWith('.jpg'))).toHaveLength(150)
-    for (const name of ['cutting.jpg', 'finished-decoded.jpg']) expect(readFileSync(evidence + name).length).toBeGreaterThan(50000)
+    for (const dir of ['busiest-5s', 'last-5s']) expect(readdirSync(fixturePath(evidence + dir)).filter(x => x.endsWith('.jpg'))).toHaveLength(150)
+    for (const name of ['cutting.jpg', 'finished-decoded.jpg']) expect(readFileSync(fixturePath(evidence + name)).length).toBeGreaterThan(50000)
     expect(read('motion.json').last5sDumpFrames).toBe(150)
     expect(read('motion.json').fullRateDumpFrames).toBe(150)
   })

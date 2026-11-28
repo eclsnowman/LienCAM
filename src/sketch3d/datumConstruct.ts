@@ -13,6 +13,11 @@
 // edge (or a round edge's centre line) meets a plane. The plane is a datum plane the node consumes
 // (World XY and every construction plane) or a flat face it references.
 //
+// LATER-6 (the owner's 11-22 tryout: more ways to define a plane): two more picked planes. Through a
+// point, parallel to a plane (a vertex, and a flat face or any datum plane the node consumes, World
+// XY by default) and normal to an edge at a point (an edge, or a round edge's centre line, and a
+// vertex; with no vertex, where the edge was clicked, held at that share of the edge's length).
+//
 // Rule 11: every pick makes what it can. A round edge picked where an edge is wanted gives its
 // centre line (as the Axis tool does); a flat face picked for a tangent plane gives the face's own
 // plane; a curved face that is not a cylinder gives the plane square to it where it was clicked,
@@ -121,17 +126,21 @@ export function lineMeetsPlane(line: Pick<AxisLine, 'origin' | 'dir'>, plane: Pi
 
 // ------------------------------------------------------------------ picked planes
 
-export type PickedPlaneKind = 'three-points' | 'two-edges' | 'tangent'
+export type PickedPlaneKind = 'three-points' | 'two-edges' | 'tangent' | 'point-parallel' | 'edge-normal'
+
+export const PICKED_PLANE_KINDS: readonly PickedPlaneKind[] = ['three-points', 'two-edges', 'tangent', 'point-parallel', 'edge-normal']
 
 export interface PickedPlaneDefinition extends Record<string, unknown> {
   kind: PickedPlaneKind
   flipNormal: boolean
   /** two edges: how each picked edge became a line (fixed at the pick) */
   lineKinds?: [ConstructLineKind, ConstructLineKind]
+  /** normal to an edge: how the picked edge became a line (fixed at the pick) */
+  lineKind?: ConstructLineKind
 }
 
 export function isPickedPlaneKind(kind: unknown): kind is PickedPlaneKind {
-  return kind === 'three-points' || kind === 'two-edges' || kind === 'tangent'
+  return PICKED_PLANE_KINDS.includes(kind as PickedPlaneKind)
 }
 
 /** What a picked plane continues from on the next rebuild (all unflipped). */
@@ -141,6 +150,10 @@ export type PickedPlaneState =
   /** `point` touches the face; `radial` is the plane's unflipped normal; `axis` the face's axis
    *  (the plane's X); `centre` the axis point square to `point` (point = centre + radius * radial). */
   | { kind: 'tangent'; point: Vec3; radial: Vec3; axis: Vec3; centre: Vec3 }
+  /** through `point`, parallel to the plane whose (unflipped) normal and X it holds */
+  | { kind: 'point-parallel'; point: Vec3; normal: Vec3; xDir: Vec3 }
+  /** square to `line` (its direction is the unflipped normal), through `point` */
+  | { kind: 'edge-normal'; line: AxisLine; point: Vec3 }
 
 export function isPickedPlaneState(state: unknown): state is PickedPlaneState {
   if (state === null || typeof state !== 'object') return false
@@ -148,11 +161,14 @@ export function isPickedPlaneState(state: unknown): state is PickedPlaneState {
   if (s.kind === 'three-points') return Array.isArray(s.points) && s.points.length === 3 && s.points.every(finiteVec)
   if (s.kind === 'two-edges') return Array.isArray(s.lines) && s.lines.length === 2 && s.lines.every(isFiniteAxisLine)
   if (s.kind === 'tangent') return finiteVec(s.point) && finiteVec(s.radial) && finiteVec(s.axis) && finiteVec(s.centre)
+  if (s.kind === 'point-parallel') return finiteVec(s.point) && finiteVec(s.normal) && finiteVec(s.xDir)
+  if (s.kind === 'edge-normal') return isFiniteAxisLine(s.line) && finiteVec(s.point)
   return false
 }
 
 export function isPickedPlaneDefinition(d: Record<string, unknown>): d is PickedPlaneDefinition {
   if (!isPickedPlaneKind(d.kind) || typeof d.flipNormal !== 'boolean') return false
+  if (d.kind === 'edge-normal') return d.lineKind === 'edge' || d.lineKind === 'cylinder'
   if (d.kind !== 'two-edges') return true
   const kinds = d.lineKinds
   return Array.isArray(kinds) && kinds.length === 2 && kinds.every((k) => k === 'edge' || k === 'cylinder')
@@ -191,14 +207,47 @@ export function pickedPlaneFrame(state: PickedPlaneState, flipNormal: boolean): 
     const origin = vSub(mid, vScale(normal, vDot(vSub(mid, ca), normal)))
     return { ok: true, frame: flip({ origin, normal, xDir: da }) }
   }
+  if (state.kind === 'point-parallel') {
+    if (!(vLength(state.normal) > MIN_LENGTH)) return { ok: false, reason: 'the plane to run parallel to has no direction' }
+    const normal = vUnit(state.normal)
+    return { ok: true, frame: flip({ origin: state.point, normal, xDir: squareTo(state.xDir, normal) }) }
+  }
+  if (state.kind === 'edge-normal') {
+    if (!(vLength(state.line.dir) > MIN_LENGTH)) return { ok: false, reason: 'the edge has no direction' }
+    const normal = vUnit(state.line.dir)
+    return { ok: true, frame: flip({ origin: state.point, normal, xDir: squareTo({ x: 1, y: 0, z: 0 }, normal) }) }
+  }
   return { ok: true, frame: flip({ origin: state.point, normal: vUnit(state.radial), xDir: vUnit(state.axis) }) }
+}
+
+/** `v` made square to unit `normal` (a plane's X): along World X, else World Y, where `v` is too
+ *  close to the normal. */
+function squareTo(v: Vec3, normal: Vec3): Vec3 {
+  const a = across(v, normal)
+  if (vLength(a) > PARALLEL_MIN) return vUnit(a)
+  const b = across(Math.abs(normal.x) < 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 }, normal)
+  return vUnit(b)
+}
+
+/** Where `prior.point` sat along `prior.line`, as a share of its length, carried onto `line`. */
+function slideAlong(prior: { line: AxisLine; point: Vec3 }, line: AxisLine): Vec3 {
+  const dir = vUnit(prior.line.dir)
+  const along = vDot(vSub(prior.point, prior.line.origin), dir)
+  const share = prior.line.length > MIN_LENGTH ? along / prior.line.length : 0
+  return vAdd(line.origin, vScale(vUnit(line.dir), share * line.length))
 }
 
 /**
  * The pick state the faces make now, continuing from `prior` (the last good state, or the seed the
  * pick made). Faces pin what they can; the prior supplies the rest, moved the least distance.
  */
-export function computePickedPlane(definition: PickedPlaneDefinition, faces: readonly ConstructFace[], prior: PickedPlaneState): PickedPlaneResult {
+export function computePickedPlane(
+  definition: PickedPlaneDefinition,
+  faces: readonly ConstructFace[],
+  prior: PickedPlaneState,
+  /** through a point, parallel to a plane: the datum plane the node consumes (none when a flat face was picked) */
+  plane?: Pick<PlaneFrame, 'normal'> & Partial<Pick<PlaneFrame, 'xDir'>>,
+): PickedPlaneResult {
   const of = (role: ConstructRefRole) => faces.filter((face) => face.role === role).map((face) => face.geometry)
   const flatsOf = (role: ConstructRefRole) => of(role).flatMap((g) => planeOf(g) ?? [])
   let state: PickedPlaneState
@@ -214,6 +263,22 @@ export function computePickedPlane(definition: PickedPlaneDefinition, faces: rea
     if (!a.ok) return a
     if (!b.ok) return b
     state = { kind: 'two-edges', lines: [a.line, b.line] }
+  } else if (definition.kind === 'point-parallel') {
+    if (prior.kind !== 'point-parallel') return { ok: false, reason: 'the point was never picked' }
+    const point = nearestPointOnPlanes(prior.point, flatsOf('pointA'))
+    const flat = flatsOf('planeFace')[0]
+    const along = plane !== undefined && finiteVec(plane.normal) && vLength(plane.normal) > MIN_LENGTH ? vUnit(plane.normal) : flat?.normal
+    const normal = along === undefined ? prior.normal : alignTo(along, prior.normal)
+    const xDir = plane?.xDir !== undefined && finiteVec(plane.xDir) ? plane.xDir : prior.xDir
+    state = { kind: 'point-parallel', point, normal, xDir }
+  } else if (definition.kind === 'edge-normal') {
+    if (prior.kind !== 'edge-normal') return { ok: false, reason: 'the edge was never picked' }
+    const made = lineFrom(definition.lineKind ?? 'edge', of('lineA'), prior.line)
+    if (!made.ok) return made
+    const line = { ...made.line, dir: alignTo(vUnit(made.line.dir), prior.line.dir) }
+    const pointFlats = flatsOf('pointA')
+    const point = of('pointA').length > 0 ? nearestPointOnPlanes(prior.point, pointFlats) : slideAlong(prior, line)
+    state = { kind: 'edge-normal', line, point }
   } else {
     if (prior.kind !== 'tangent') return { ok: false, reason: 'the face was never picked' }
     state = tangentState(of('tangentFace')[0], prior)
@@ -289,6 +354,7 @@ export function buildPickedPlaneDatumNodeInput(opts: {
     kind: opts.definition.kind,
     flipNormal: opts.definition.flipNormal,
     ...(opts.definition.lineKinds === undefined ? {} : { lineKinds: [...opts.definition.lineKinds] as [ConstructLineKind, ConstructLineKind] }),
+    ...(opts.definition.lineKind === undefined ? {} : { lineKind: opts.definition.lineKind }),
   }
   return {
     nodeId,
@@ -456,7 +522,7 @@ async function resolveFaces(
 export async function runPickedPlane(
   dag: FeatureDag,
   map: ElementMap,
-  node: { id: string; refs: readonly FeatureRef[]; payload: Record<string, unknown> & { definition: PickedPlaneDefinition } },
+  node: { id: string; refs: readonly FeatureRef[]; consumes?: readonly string[]; payload: Record<string, unknown> & { definition: PickedPlaneDefinition } },
   lookup?: AxisFaceGeometryLookup,
 ): Promise<{ ok: boolean; diagnostics: Diag[] }> {
   const prior = node.payload.lastGoodPick
@@ -464,7 +530,16 @@ export async function runPickedPlane(
   const resolved = await resolveFaces(node.id, node.refs, map, lookup)
   if (resolved.kind === 'lost') return { ok: true, diagnostics: [] }
   if (resolved.kind === 'failed') return resolved.result
-  const made = computePickedPlane(node.payload.definition, resolved.faces, prior)
+  // through a point, parallel to a datum plane: that plane as it was just rebuilt
+  let plane: PlaneFrame | undefined
+  if (node.payload.definition.kind === 'point-parallel') {
+    const consumed = consumedPlaneFrame(dag, node.consumes ?? [])
+    if (consumed !== undefined) {
+      if (consumed.frame === undefined) return failure(node.id, `plane '${consumed.id}' has no resolved frame`)
+      plane = consumed.frame
+    }
+  }
+  const made = computePickedPlane(node.payload.definition, resolved.faces, prior, plane)
   if (!made.ok) return failure(node.id, `plane refused: ${made.reason}`)
   dag.setPayload(node.id, { ...node.payload, lastGoodPick: made.state, lastGoodFrame: made.frame })
   return { ok: true, diagnostics: resolved.diagnostics }

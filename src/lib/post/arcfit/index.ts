@@ -1,6 +1,7 @@
 import type { ToolpathMove, Vec2 } from '../../../types'
+import { motionRoleClass } from '../../heights/moveRoles'
 import { fitCircleEndpointLocked, sweepAngle } from './circleFit'
-import { douglasPeuckerIndexed, orderedSegmentDeviation } from './simplify'
+import { BoundedPolyline, packPolyline, PolylinePolicy } from '../../native/boundedPolyline'
 
 /**
  * Tuning parameters for {@link collapsePolyline} (R3 sections 3.4 / 3.5).
@@ -21,16 +22,19 @@ export interface CollapseParams {
  *
  * Per R3 3.4 a collapsible run is consecutive plain feed cuts: type 'feed',
  * not a helix (helix is XY+Z and is never flattened into an XY arc), with a
- * matching feed and role to its run-mates. Rapids and pre-existing arcs are
+ * matching feed and role class to its run-mates. Rapids and pre-existing arcs are
  * always boundaries.
  */
 function isCollapsibleFeed(m: ToolpathMove): boolean {
-  return m.type === 'feed' && m.role !== 'helix'
+  return m.type === 'feed' && m.role !== 'helix' && !m.preserveLinkGeometry
 }
 
-/** Do two feed moves belong to the same run (equal feed AND equal role)? */
+/** Do two feed moves belong to the same run (equal feed AND equal role class)? */
 function sameRun(a: ToolpathMove, b: ToolpathMove): boolean {
-  return a.feed === b.feed && a.role === b.role
+  // WO-3472: Link relabels non-cutting Stepover returns without changing posted
+  // motion. Preserve their former fitting runs; all other role boundaries stay.
+  const roleClass = (m: ToolpathMove) => motionRoleClass(m.role, m.motionRole)
+  return a.feed === b.feed && roleClass(a) === roleClass(b)
 }
 
 /**
@@ -97,6 +101,76 @@ function arcPathDeviation(sub: Vec2[], cx: number, cy: number, r: number, dir: '
   return worst
 }
 
+/** Longer z-varying runs are posted as they are (the helical walk is quadratic in run length). */
+const HELICAL_RUN_MAX_MOVES = 4000
+
+/** Worst 3D distance of points a+1..b-1 from the segment a->b. */
+function segmentDeviation3d(p: readonly { x: number; y: number; z: number }[], a: number, b: number): number {
+  const ax = p[a].x, ay = p[a].y, az = p[a].z
+  const dx = p[b].x - ax, dy = p[b].y - ay, dz = p[b].z - az
+  const len2 = dx * dx + dy * dy + dz * dz
+  let worst = 0
+  for (let k = a + 1; k < b; k++) {
+    const px = p[k].x - ax, py = p[k].y - ay, pz = p[k].z - az
+    const t = len2 > 0 ? Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / len2)) : 0
+    worst = Math.max(worst, Math.hypot(px - t * dx, py - t * dy, pz - t * dz))
+  }
+  return worst
+}
+
+/** Worst |z - helix z| over sub[1..n-2], the helix's Z running linearly in the
+ * sweep from sub[0].z to sub[n-1].z. Each point's place on the sweep is its own
+ * angle, clamped into the sweep and never behind the previous point's. */
+function helixZDeviation(sub: readonly { x: number; y: number; z: number }[], cx: number, cy: number, dir: 'cw' | 'ccw', sweep: number): number {
+  const z0 = sub[0].z, z1 = sub[sub.length - 1].z
+  let progress = 0, worst = 0
+  for (let k = 1; k < sub.length - 1; k++) {
+    let phi = sweepAngle(sub[0], sub[k], cx, cy, dir)
+    if (phi > sweep) phi = phi - sweep < 2 * Math.PI - phi ? sweep : 0
+    progress = Math.max(progress, phi)
+    worst = Math.max(worst, Math.abs(sub[k].z - (z0 + (z1 - z0) * (sweep > 0 ? progress / sweep : 0))))
+  }
+  return worst
+}
+
+/** One z-varying feed run as 3D lines and helical arcs (WO-1 step 5). Same
+ * acceptance as the flat walk, measured against every original point: an arc's
+ * XY path deviation plus its Z deviation from the helix stays within
+ * arcTolerance; a line's 3D deviation does. Endpoints are original points with
+ * their own Z. */
+function collapseHelicalRun(anchor: ToolpathMove, runMoves: ToolpathMove[], params: CollapseParams,
+  meta: Pick<ToolpathMove, 'feed' | 'role' | 'motionRole'>): ToolpathMove[] {
+  const { arcTolerance, minArcRadius, maxArcRadius, minSweepDeg } = params
+  const minSweepRad = (minSweepDeg * Math.PI) / 180
+  const pts = [anchor, ...runMoves].map(m => ({ x: m.x, y: m.y, z: m.z }))
+  const out: ToolpathMove[] = []
+  let s = 0
+  while (s < pts.length - 1) {
+    let jLine = s + 1
+    for (let j = s + 2; j < pts.length && segmentDeviation3d(pts, s, j) <= arcTolerance; j++) jLine = j
+    let jArc = -1, arcCx = 0, arcCy = 0
+    let arcType: 'arc_cw' | 'arc_ccw' = 'arc_ccw'
+    for (let j = s + 2; j < pts.length; j++) {
+      const sub = pts.slice(s, j + 1)
+      const fit = fitCircleEndpointLocked(sub)
+      if (!fit || fit.r < minArcRadius || fit.r > maxArcRadius) break
+      const dir: 'cw' | 'ccw' = windingSign(sub, fit.cx, fit.cy) >= 0 ? 'ccw' : 'cw'
+      const sweep = sweepAngle(sub[0], sub[sub.length - 1], fit.cx, fit.cy, dir)
+      if (sweep > Math.PI + 1e-9) break
+      if (arcPathDeviation(sub, fit.cx, fit.cy, fit.r, dir, sweep) + helixZDeviation(sub, fit.cx, fit.cy, dir, sweep) > arcTolerance) break
+      if (sweep < minSweepRad) continue
+      jArc = j; arcCx = fit.cx; arcCy = fit.cy; arcType = dir === 'ccw' ? 'arc_ccw' : 'arc_cw'
+    }
+    const end = jArc > jLine ? jArc : jLine
+    // A line that replaces nothing keeps the original move (all its fields).
+    if (end === s + 1 && jArc <= jLine) out.push({ ...runMoves[s] })
+    else if (jArc > jLine) out.push({ type: arcType, x: pts[end].x, y: pts[end].y, z: pts[end].z, cx: arcCx, cy: arcCy, ...meta })
+    else out.push({ type: 'feed', x: pts[end].x, y: pts[end].y, z: pts[end].z, ...meta })
+    s = end
+  }
+  return out
+}
+
 /**
  * Collapse contiguous straight-feed runs of a toolpath into the minimal set of
  * line and circular-arc moves within a chordal tolerance (R3 sections 3.4 /3.5).
@@ -105,16 +179,19 @@ function arcPathDeviation(sub: Vec2[], cx: number, cy: number, r: number, dir: '
  *
  * Walk strategy:
  *  1. Group consecutive collapsible feed moves (type 'feed', non-helix role,
- *     matching feed + role) into runs. Every other move (rapid, existing arc,
- *     helix, or a feed whose feed/role differs) is a BOUNDARY: emitted as-is,
+ *     matching feed + role class) into runs. Every other move (rapid, existing arc,
+ *     helix, or a feed whose feed/role class differs) is a BOUNDARY: emitted as-is,
  *     and its endpoint anchors the next run.
  *  2. A run of K moves spans K+1 points: [anchor, ...run endpoints]. The anchor
  *     is the endpoint of the last emitted move. A run with no predecessor (run
  *     at index 0) has no anchor point carried in the move stream, so its first
  *     move is emitted as-is and becomes the anchor; the run begins after it.
- *  3. Z-plane guard: arcs are XY-only in v1. If z varies across the run by more
- *     than arcTolerance the run is emitted unchanged (declared policy per ADR
- *     0003 -- no silent geometry change).
+ *  3. Z-plane guard: if z varies across the run by more than arcTolerance the
+ *     run is emitted unchanged, except an entry ramp (role 'ramp'), which goes
+ *     to collapseHelicalRun (WO-1 step 5): helical arcs and 3D lines, each
+ *     within arcTolerance of every original point it replaces.
+ *     A run inside the guard keeps each endpoint's own z; its XY fit gets
+ *     sqrt(tol^2 - zSpread^2) so XY and Z together stay within arcTolerance (D11).
  *  4. Runs spanning fewer than 3 points are emitted unchanged.
  *  5. Otherwise a DP pre-pass at 0.5*arcTolerance selects CANDIDATE breakpoint
  *     indices into the original points, then a greedy expanding-window walk
@@ -200,119 +277,150 @@ export function collapsePolyline(moves: ToolpathMove[], params: CollapseParams):
       for (const rm of runMoves) out.push({ ...rm })
     }
 
-    if (zVaries || pts.length < 3) {
+    if (pts.length < 3) {
       emitOriginal()
       i = runEnd + 1
       continue
     }
-
-    // The z plane is effectively constant across the run (within tolerance);
-    // every collapsed move ends on the run's final z.
-    const planeZ = runMoves[runMoves.length - 1].z
-
-    // DP pre-pass at half the tolerance selects CANDIDATE breakpoint indices
-    // into the ORIGINAL points. The simplified subset is only a breakpoint
-    // selector; acceptance below is always measured against original points.
-    const keptIdx = douglasPeuckerIndexed(pts, 0.5 * arcTolerance)
-
-    if (keptIdx.length < 3) {
-      // Nothing left to fit beyond a single straight chord; DP collapsed the
-      // whole run to its endpoints. Validate that the chord from the first to
-      // the last original point still covers every original point within
-      // tolerance (DP at 0.5*tol guarantees this), then emit one line.
-      out.push({
-        type: 'feed',
-        x: pts[keptIdx[keptIdx.length - 1]].x,
-        y: pts[keptIdx[keptIdx.length - 1]].y,
-        z: planeZ,
-        feed,
-        role,
-      })
+    if (zVaries && role !== 'ramp') {
+      // 3D finishing passes stay lines (WO-1 plan); only entry ramps go helical.
+      emitOriginal()
+      i = runEnd + 1
+      continue
+    }
+    if (zVaries) {
+      // WO-1 step 5: an entry ramp along a round loop is a helix. Fit helical
+      // arcs (XY arc, Z linear in its sweep) and 3D lines; anything else stays.
+      const meta = { feed, role, ...(moves[runStart].motionRole ? { motionRole: moves[runStart].motionRole } : {}) }
+      if (runMoves.length > HELICAL_RUN_MAX_MOVES) emitOriginal()
+      else out.push(...collapseHelicalRun(anchor, runMoves, params, meta))
       i = runEnd + 1
       continue
     }
 
-    // Greedy expanding-window collapse. s and j are POSITIONS in keptIdx; the
-    // primitive endpoints are original points pts[keptIdx[s]]..pts[keptIdx[j]],
-    // and acceptance is measured over the ORIGINAL span between those indices.
-    let s = 0
-    const sn = keptIdx.length
-    while (s < sn - 1) {
-      // Longest line from s: chord deviation over EVERY original point spanned.
-      let jLine = s + 1
-      for (let j = s + 2; j < sn; j++) {
-        if (orderedSegmentDeviation(pts, keptIdx[s], keptIdx[j]).dist <= arcTolerance) {
-          jLine = j
-        } else {
-          break
-        }
-      }
+    // D11: the z plane is only nearly constant. Each collapsed move ends on its
+    // own original point's z, so every replaced point's z error is at most the
+    // run's z spread; the XY fit gets what is left of the budget, keeping the
+    // 3D error within arcTolerance. A flat run (spread 0) keeps the whole budget.
+    const zs = [anchor.z, ...runMoves.map((rm) => rm.z)]
+    const zSpread = Math.max(...zs) - Math.min(...zs)
+    if (zSpread >= arcTolerance) {
+      emitOriginal()
+      i = runEnd + 1
+      continue
+    }
+    const xyTolerance = Math.sqrt(arcTolerance * arcTolerance - zSpread * zSpread)
 
-      // Longest arc from s: fit and validate over the ORIGINAL span.
-      let jArc = -1
-      let arcCx = 0
-      let arcCy = 0
-      let arcType: 'arc_cw' | 'arc_ccw' = 'arc_ccw'
-      for (let j = s + 2; j < sn; j++) {
-        // Original points spanned by candidate endpoints keptIdx[s..j]. The
-        // centre is LOCKED onto the perpendicular bisector of the span's own
-        // start/end (WO-1384): an unconstrained algebraic fit can pass every
-        // point's individual radial-deviation check while the emitted start
-        // and end radii still disagree with EACH OTHER by up to ~2x the
-        // tolerance budget once the controller recomputes them from X/Y/I/J.
-        // A centre on the bisector makes start radius == end radius exactly,
-        // by construction, so that failure mode cannot occur.
-        const sub = pts.slice(keptIdx[s], keptIdx[j] + 1)
-        const fit = fitCircleEndpointLocked(sub)
-        if (!fit) break
-        if (fit.r < minArcRadius || fit.r > maxArcRadius) break
-        const sign = windingSign(sub, fit.cx, fit.cy)
-        const dir: 'cw' | 'ccw' = sign >= 0 ? 'ccw' : 'cw'
-        const sweep = sweepAngle(pts[keptIdx[s]], pts[keptIdx[j]], fit.cx, fit.cy, dir)
-        if (sweep > Math.PI + 1e-9) break // full-circle guard: cap at 180deg
-        // Vertices lying on the circle is NOT enough: any 3 points define a
-        // perfect circle, so a sharp corner of long straight edges would pass
-        // a radial check and collapse into a hugely bulging arc. The arc must
-        // track the straight PATH between consecutive points, in order, and a
-        // vertex's own radial error counts on top of its chords' bulge (WO-3205).
-        if (arcPathDeviation(sub, fit.cx, fit.cy, fit.r, dir, sweep) > arcTolerance) break
-        if (sweep < minSweepRad) {
-          // Too small to be worth an arc yet; keep growing in case a larger
-          // window crosses the threshold while staying valid.
-          continue
-        }
-        jArc = j
-        arcCx = fit.cx
-        arcCy = fit.cy
-        arcType = dir === 'ccw' ? 'arc_ccw' : 'arc_cw'
-      }
+    // DP pre-pass at half the tolerance selects CANDIDATE breakpoint indices
+    // into the ORIGINAL points. The simplified subset is only a breakpoint
+    // selector; acceptance below is always measured against original points.
+    const owner = BoundedPolyline.create(packPolyline(pts))
+    try {
+      const keptIdx = owner.select(Uint32Array.of(0, pts.length), Float64Array.of(0.5 * xyTolerance),
+        Uint32Array.of(PolylinePolicy.Ordered)).indices
 
-      if (jArc > jLine) {
-        out.push({
-          type: arcType,
-          x: pts[keptIdx[jArc]].x,
-          y: pts[keptIdx[jArc]].y,
-          z: planeZ,
-          cx: arcCx,
-          cy: arcCy,
-          feed,
-          role,
-        })
-        s = jArc
-      } else {
+      if (keptIdx.length < 3) {
+        // Nothing left to fit beyond a single straight chord; DP collapsed the
+        // whole run to its endpoints. Validate that the chord from the first to
+        // the last original point still covers every original point within
+        // tolerance (DP at 0.5*tol guarantees this), then emit one line.
         out.push({
           type: 'feed',
-          x: pts[keptIdx[jLine]].x,
-          y: pts[keptIdx[jLine]].y,
-          z: planeZ,
+          x: pts[keptIdx[keptIdx.length - 1]].x,
+          y: pts[keptIdx[keptIdx.length - 1]].y,
+          z: zs[keptIdx[keptIdx.length - 1]],
           feed,
           role,
+            ...(moves[runStart].motionRole ? { motionRole: moves[runStart].motionRole } : {}),
         })
-        s = jLine
+        i = runEnd + 1
+        continue
       }
-    }
 
-    i = runEnd + 1
+      // Greedy expanding-window collapse. s and j are POSITIONS in keptIdx; the
+      // primitive endpoints are original points pts[keptIdx[s]]..pts[keptIdx[j]],
+      // and acceptance is measured over the ORIGINAL span between those indices.
+      let s = 0
+      const sn = keptIdx.length
+      while (s < sn - 1) {
+        // Longest line from s: chord deviation over EVERY original point spanned.
+        let jLine = s + 1
+        for (let j = s + 2; j < sn; j++) {
+          if (owner.orderedDeviation(keptIdx[s], keptIdx[j]).dist <= xyTolerance) {
+            jLine = j
+          } else {
+            break
+          }
+        }
+
+        // Longest arc from s: fit and validate over the ORIGINAL span.
+        let jArc = -1
+        let arcCx = 0
+        let arcCy = 0
+        let arcType: 'arc_cw' | 'arc_ccw' = 'arc_ccw'
+        for (let j = s + 2; j < sn; j++) {
+          // Original points spanned by candidate endpoints keptIdx[s..j]. The
+          // centre is LOCKED onto the perpendicular bisector of the span's own
+          // start/end (WO-1384): an unconstrained algebraic fit can pass every
+          // point's individual radial-deviation check while the emitted start
+          // and end radii still disagree with EACH OTHER by up to ~2x the
+          // tolerance budget once the controller recomputes them from X/Y/I/J.
+          // A centre on the bisector makes start radius == end radius exactly,
+          // by construction, so that failure mode cannot occur.
+          const sub = pts.slice(keptIdx[s], keptIdx[j] + 1)
+          const fit = fitCircleEndpointLocked(sub)
+          if (!fit) break
+          if (fit.r < minArcRadius || fit.r > maxArcRadius) break
+          const sign = windingSign(sub, fit.cx, fit.cy)
+          const dir: 'cw' | 'ccw' = sign >= 0 ? 'ccw' : 'cw'
+          const sweep = sweepAngle(pts[keptIdx[s]], pts[keptIdx[j]], fit.cx, fit.cy, dir)
+          if (sweep > Math.PI + 1e-9) break // full-circle guard: cap at 180deg
+          // Vertices lying on the circle is NOT enough: any 3 points define a
+          // perfect circle, so a sharp corner of long straight edges would pass
+          // a radial check and collapse into a hugely bulging arc. The arc must
+          // track the straight PATH between consecutive points, in order, and a
+          // vertex's own radial error counts on top of its chords' bulge (WO-3205).
+          if (arcPathDeviation(sub, fit.cx, fit.cy, fit.r, dir, sweep) > xyTolerance) break
+          if (sweep < minSweepRad) {
+            // Too small to be worth an arc yet; keep growing in case a larger
+            // window crosses the threshold while staying valid.
+            continue
+          }
+          jArc = j
+          arcCx = fit.cx
+          arcCy = fit.cy
+          arcType = dir === 'ccw' ? 'arc_ccw' : 'arc_cw'
+        }
+
+        if (jArc > jLine) {
+          out.push({
+            type: arcType,
+            x: pts[keptIdx[jArc]].x,
+            y: pts[keptIdx[jArc]].y,
+            z: zs[keptIdx[jArc]],
+            cx: arcCx,
+            cy: arcCy,
+            feed,
+            role,
+            ...(moves[runStart].motionRole ? { motionRole: moves[runStart].motionRole } : {}),
+          })
+          s = jArc
+        } else {
+          out.push({
+            type: 'feed',
+            x: pts[keptIdx[jLine]].x,
+            y: pts[keptIdx[jLine]].y,
+            z: zs[keptIdx[jLine]],
+            feed,
+            role,
+            ...(moves[runStart].motionRole ? { motionRole: moves[runStart].motionRole } : {}),
+          })
+          s = jLine
+        }
+      }
+
+      i = runEnd + 1
+    } finally { owner.dispose() }
   }
 
   return out

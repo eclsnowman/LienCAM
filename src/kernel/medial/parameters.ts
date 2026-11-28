@@ -1,13 +1,14 @@
 // WO-3038 (alpha.3 A3-07): every parameter and filter threshold today's V-carve medial axis
-// uses, at its current value, each citing the line it comes from. The service reads its
+// uses, at its current value, citing its historical baseline source line. The service reads its
 // numbers from this one table; the parity test proves the table reproduces today's axis.
-// Line numbers are those of the read-only originals at the WO-3038 starter (c4deecb5).
+// Source citations refer to origin/main 394d042e19, before consolidation.
+// Independent default-value and complete legacy-path tests preserve that contract.
 
 export interface MedialParameter {
   readonly value: number
   /** What the number decides. */
   readonly meaning: string
-  /** Today's source, file:line. */
+  /** Historical baseline source, file:line (origin/main 394d042e19). */
   readonly source: string
 }
 
@@ -32,11 +33,11 @@ export const MEDIAL_PARAMETERS = Object.freeze({
   simplifyPerSpacing: row(0.25, 'chain simplification tolerance (position and radius), in sample spacings; zero disables', 'src/lib/cam/vcarve2d/medialAxis.ts:445'),
   dedupeEps: row(1e-9, 'consecutive chain nodes closer than this (per axis, mm) are one node; the smaller radius is kept', 'src/lib/cam/vcarve2d/medialAxis.ts:346'),
   // The V-carve consumer's spacing law (index.ts sampleSpacing and the floor-ring core).
-  carveSpacingMin: row(0.05, 'smallest carve sample spacing (mm)', 'src/lib/cam/vcarve2d/index.ts:685'),
-  carveSpacingMax: row(0.5, 'largest carve sample spacing from the tolerance (mm)', 'src/lib/cam/vcarve2d/index.ts:685'),
-  carveSpacingPerTolerance: row(8, 'carve sample spacing in arc tolerances', 'src/lib/cam/vcarve2d/index.ts:685'),
-  sampleBudget: row(60_000, 'perimeter / this is the spacing floor that keeps a long outline inside the sample budget', 'src/lib/cam/vcarve2d/index.ts:686,733'),
-  floorCoreSpacingPerStepover: row(0.25, 'floor-ring core axis spacing in stepovers, clamped to [0.05, 0.5] mm', 'src/lib/cam/vcarve2d/index.ts:733'),
+  carveSpacingMin: row(0.05, 'smallest carve sample spacing (mm)', 'src/lib/cam/vcarve2d/index.ts:720'),
+  carveSpacingMax: row(0.5, 'largest carve sample spacing from the tolerance (mm)', 'src/lib/cam/vcarve2d/index.ts:720'),
+  carveSpacingPerTolerance: row(8, 'carve sample spacing in arc tolerances', 'src/lib/cam/vcarve2d/index.ts:720'),
+  sampleBudget: row(60_000, 'perimeter / this is the spacing floor that keeps a long outline inside the sample budget', 'src/lib/cam/vcarve2d/index.ts:721,768'),
+  floorCoreSpacingPerStepover: row(0.25, 'floor-ring core axis spacing in stepovers, clamped to [0.05, 0.5] mm', 'src/lib/cam/vcarve2d/index.ts:768'),
 })
 
 export type MedialParameterName = keyof typeof MEDIAL_PARAMETERS

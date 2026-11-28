@@ -57,16 +57,9 @@ const VIEW_H = 306 // 17 rows visible; half = 153
 const TOTAL = 200
 const PROGRAM = Array.from({ length: TOTAL }, (_, i) => `G1 X${i + 1}`).join('\n')
 
-// ProgramPanel renders a FOLLOW_WINDOW=160 slice starting 40 lines behind the
-// cursor. These expectations replicate that windowing on purpose: if the
-// window math changes, the centered positions here must be re-derived.
-const WINDOW = 160
-const BACK = 40
+// Full-file coordinates are stable as the virtual window moves.
 function expectedTop(cursor: number): number {
-  const windowStart = Math.max(0, cursor - BACK)
-  const rows = Math.min(WINDOW, TOTAL - windowStart)
-  const rowTop = (cursor - windowStart - 1) * ROW_H
-  return centeredScrollTop(rowTop, ROW_H, VIEW_H, rows * ROW_H)
+  return centeredScrollTop((cursor - 1) * ROW_H, ROW_H, VIEW_H, TOTAL * ROW_H)
 }
 
 // --- jsdom geometry ---------------------------------------------------------
@@ -87,7 +80,7 @@ function mock(proto: object, prop: string, desc: PropertyDescriptor) {
 }
 
 function rowIndex(el: Element): number {
-  return el.parentElement ? Array.prototype.indexOf.call(el.parentElement.children, el) : 0
+  return Number(el.getAttribute('data-testid')?.replace('control-gcode-line-', '')) - 1
 }
 
 function rect(top: number, height: number): DOMRect {
@@ -139,7 +132,7 @@ beforeAll(() => {
   })
   mock(Element.prototype, 'scrollHeight', {
     get(this: Element) {
-      return this.classList.contains('control-gcode-list') ? this.children.length * ROW_H : 0
+      return this.classList.contains('control-gcode-list') ? TOTAL * ROW_H : 0
     },
   })
   mock(Element.prototype, 'scrollTop', {
@@ -163,6 +156,9 @@ function setJob(patch: Partial<ReturnType<typeof useMachineControl.getState>['jo
   act(() => {
     useMachineControl.setState((s) => ({ job: { ...s.job, ...patch } }))
   })
+  // Owner 2026-11-17: following yields one frame so status/DRO delivery never
+  // forces listing layout inside the run-state commit. Keep the geometry pins.
+  act(() => { vi.advanceTimersToNextFrame() })
 }
 
 /** Advance the simulated run: machine running, cursor at `line`. */
@@ -195,6 +191,7 @@ function hlCenter(): number {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
   now = 100_000
   act(() => {
     useMachineControl.setState((s) => ({
@@ -217,7 +214,7 @@ beforeEach(() => {
   })
 })
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.useRealTimers() })
 
 describe('WO-037 pure math: centeredScrollTop', () => {
   it('puts the row center at the viewport center', () => {
@@ -265,23 +262,23 @@ describe('WO-037 component: the active line stays centered while running', () =>
     streamTo(30)
     expect(list().scrollTop).toBe(expectedTop(30))
     expect(list().scrollTop + VIEW_H / 2).toBe(hlCenter()) // row center == view center
-    // Window sliding (cursor past BACK): steady-state centered position.
+    // Virtual window sliding: full-file positions stay stable.
     streamTo(100)
     expect(list().scrollTop).toBe(expectedTop(100))
-    expect(list().scrollTop).toBe(558)
+    expect(list().scrollTop).toBe(1638)
     expect(list().scrollTop + VIEW_H / 2).toBe(hlCenter())
     streamTo(101)
-    expect(list().scrollTop).toBe(558) // steady state holds line-over-line
-    // Near the end: short window -> clamp to max scroll.
+    expect(list().scrollTop).toBe(expectedTop(101))
+    // Near the end: clamp against the full file's scroll range.
     streamTo(195)
     expect(list().scrollTop).toBe(expectedTop(195))
-    expect(list().scrollTop).toBe(504)
+    expect(list().scrollTop).toBe(3294)
   })
 
   it('an operator scroll wins, then centering resumes after the idle window', () => {
     render(<ProgramPanel />)
     streamTo(100)
-    expect(list().scrollTop).toBe(558)
+    expect(list().scrollTop).toBe(expectedTop(100))
     // Operator scrolls away mid-run.
     list().scrollTop = 120
     fireEvent.scroll(list())
@@ -292,18 +289,18 @@ describe('WO-037 component: the active line stays centered while running', () =>
     // Idle window passed: centering resumes on the next ack.
     now += FOLLOW_RESUME_MS
     streamTo(102)
-    expect(list().scrollTop).toBe(558)
+    expect(list().scrollTop).toBe(expectedTop(102))
   })
 
   it('the programmatic scroll echo does not count as an operator scroll', () => {
     render(<ProgramPanel />)
     streamTo(100)
-    expect(list().scrollTop).toBe(558)
+    expect(list().scrollTop).toBe(expectedTop(100))
     // The browser echoes our own assignment as a scroll event.
     fireEvent.scroll(list())
     // Still following: the very next ack may move the viewport (end clamp).
     streamTo(195)
-    expect(list().scrollTop).toBe(504)
+    expect(list().scrollTop).toBe(expectedTop(195))
   })
 
   it('centers despite a NONZERO offset between the list and the rows\' offset parent (WO-040 finding 1)', () => {
@@ -319,7 +316,7 @@ describe('WO-037 component: the active line stays centered while running', () =>
     expect(list().scrollTop + VIEW_H / 2).toBe(hlCenter())
     // Steady state too (window sliding), still exact.
     streamTo(100)
-    expect(list().scrollTop).toBe(558)
+    expect(list().scrollTop).toBe(expectedTop(100))
     expect(list().scrollTop + VIEW_H / 2).toBe(hlCenter())
   })
 
@@ -335,17 +332,17 @@ describe('WO-037 component: the active line stays centered while running', () =>
     // relative and misses by exactly the border - pin the failure mode.
     const borderBoxRowTop = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
     expect(centeredScrollTop(borderBoxRowTop, ROW_H, el.clientHeight, el.scrollHeight)).toBe(
-      558 + LIST_BORDER,
+      expectedTop(100) + LIST_BORDER,
     )
     // The component must land the exact client-area position anyway.
-    expect(el.scrollTop).toBe(558)
+    expect(el.scrollTop).toBe(expectedTop(100))
     expect(el.scrollTop + VIEW_H / 2).toBe(hlCenter())
   })
 
   it('a scroll during feed hold arms the idle window - resume does not snap-recenter (WO-040 finding 3)', () => {
     render(<ProgramPanel />)
     streamTo(100)
-    expect(list().scrollTop).toBe(558)
+    expect(list().scrollTop).toBe(expectedTop(100))
     // Feed hold: the operator browses away while paused.
     setJob({ phase: 'paused' })
     list().scrollTop = 120
@@ -357,7 +354,7 @@ describe('WO-037 component: the active line stays centered while running', () =>
     // Once the idle window passes, centering resumes on the next ack.
     now += FOLLOW_RESUME_MS
     streamTo(102)
-    expect(list().scrollTop).toBe(558)
+    expect(list().scrollTop).toBe(expectedTop(102))
   })
 
   it('a new run resets an operator override immediately', () => {

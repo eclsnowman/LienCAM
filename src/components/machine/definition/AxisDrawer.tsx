@@ -1,8 +1,9 @@
 import { catalogChildren } from './catalogText'
+import { Toggle } from '../../kit'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { X } from 'lucide-react'
+import { X } from '../controlIcons'
 import {
   AXIS_CURRENT_HI_LOW_PROFILE_FIELDS,
   AxisProfileReadouts,
@@ -13,7 +14,7 @@ import { PinField } from './DefinitionFields'
 import { DefNumber } from './DefinitionFields'
 import type { SettingSource } from './DefinitionFields'
 import { NumericInput } from '../../ui/NumericInput'
-import { Plus } from 'lucide-react'
+import { Plus } from '../controlIcons'
 import type {
   AxisDefinition, AxisHomingDefinition, AxisName, ControllerType, PinRef,
 } from '../../../types'
@@ -174,20 +175,18 @@ export function AxisDrawer({
               </label>
             </>
           )}
-          <label
+          <span
             data-wired=""
             data-tooltip={controlText('AxisDrawer.text018', { value1: String(axis) })}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--font-size-sm)' }}
           >
-            <input
-              type="checkbox"
-              aria-label={controlText('AxisDrawer.text019', { value1: String(axis) })}
-              checked={h.autoZero}
-              onChange={(e) => patchHoming(axis, { autoZero: e.target.checked })}
-              style={{ margin: 0 }}
+            <Toggle
+              on={h.autoZero}
+              label={controlText('AxisDrawer.text020')}
+              ariaLabel={controlText('AxisDrawer.text019', { value1: String(axis) })}
+              onChange={(on) => patchHoming(axis, { autoZero: on })}
             />
-            <span>{controlText('AxisDrawer.text020')}</span>
-          </label>
+          </span>
         </div>
       ) : (
         <div
@@ -206,20 +205,18 @@ export function AxisDrawer({
       )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 16px' }}>
-        <label
+        <span
           data-wired=""
           data-tooltip={controlText('AxisDrawer.text025', { value1: String(axis) })}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--font-size-sm)' }}
         >
-          <input
-            type="checkbox"
-            aria-label={controlText('AxisDrawer.text026', { value1: String(axis) })}
-            checked={a.backlash.enabled}
-            onChange={(e) => patchAxis(axis, { backlash: { ...a.backlash, enabled: e.target.checked } })}
-            style={{ margin: 0 }}
+          <Toggle
+            on={a.backlash.enabled}
+            label={controlText('AxisDrawer.text027')}
+            ariaLabel={controlText('AxisDrawer.text026', { value1: String(axis) })}
+            onChange={(on) => patchAxis(axis, { backlash: { ...a.backlash, enabled: on } })}
           />
-          <span>{controlText('AxisDrawer.text027')}</span>
-        </label>
+        </span>
         <DefNumber
           label={controlText('AxisDrawer.text028')} name={`${axis} backlash distance`} width={72}
           value={a.backlash.distance} min={0} step={0.01}

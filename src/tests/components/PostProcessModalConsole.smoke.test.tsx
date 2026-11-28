@@ -33,7 +33,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -73,7 +73,9 @@ describe('PostProcessModal console writer (POST lane)', () => {
     render(<PostProcessModal />)
     act(() => { useCamStore.getState().openModal('post-process') })
 
-    const exportBtn = screen.getByRole('button', { name: /Export \.nc/i })
+    // The shipped default is separate files; this case pins one combined download/event.
+    fireEvent.click(screen.getByTestId('post-output-combined'))
+    const exportBtn = screen.getByTestId('post-export')
     expect(exportBtn.hasAttribute('disabled')).toBe(false) // sanity: the real generate path is reachable
 
     fireEvent.click(exportBtn)
@@ -83,7 +85,7 @@ describe('PostProcessModal console writer (POST lane)', () => {
     // with the click - wait for it rather than asserting immediately.
     await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled())
 
-    const events = useCamStore.getState().consoleEvents.filter((e) => e.source === 'post')
+    const events = useCamStore.getState().consoleEvents.filter((e) => e.source === 'post' && e.severity === 'success')
     expect(events).toHaveLength(1)
     expect(events[0].severity).toBe('success')
     expect(events[0].message).toContain('TestProject')

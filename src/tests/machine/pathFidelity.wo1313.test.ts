@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -9,7 +10,7 @@ import { pathFidelityEvidenceJson } from '../../lib/machine/machineSession'
 import type { QueuedMove } from '../../lib/machine/controller'
 
 const ROOT = process.cwd()
-const EVIDENCE = join(ROOT, 'src', 'tests', 'evidence', 'WO-1313')
+const EVIDENCE = join(ROOT, 'src', 'tests', 'fixtures', 'WO-1313')
 // The program run 4 executed: Setup 2 of MACHINE-SESSION-TWO-SETUP/two-setup.camproject
 // as built at 30e61edc35 (WO-1921). That fixture is rebuilt through the product
 // when the CAM changes (WO-3056), so the replay keeps the captured run's own
@@ -27,7 +28,7 @@ type StatusFrame = {
 }
 
 function setup2Moves(): QueuedMove[] {
-  const project = JSON.parse(readFileSync(PROJECT, 'utf8')) as {
+  const project = JSON.parse(readFileSync(fixturePath(PROJECT), 'utf8')) as {
     machine: { rapidRate: number }
     setups: Array<{
       name: string
@@ -54,7 +55,7 @@ function setup2Moves(): QueuedMove[] {
 function capturedRun4(): PathFidelitySample[] {
   const rows: StatusFrame[] = []
   for (const line of readFileSync(
-    join(EVIDENCE, 'capture-2026-09-10-run4', 'ws-frames.ndjson'),
+    fixturePath(join(EVIDENCE, 'capture-2026-09-10-run4', 'ws-frames.ndjson')),
     'utf8',
   ).split('\n')) {
     if (!line) continue

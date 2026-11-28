@@ -56,7 +56,7 @@ function arcPointAt(arc: SketchArcEntity, angle: number): Vec2 {
 
 function sketchOf(entities: Sketch['entities'], constraints: Sketch['constraints']): Sketch {
   return {
-    id: 'sk', layerId: LAYER, entities, constraints, dimensions: [],
+    id: 'sk', layers: [{ id: LAYER, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: LAYER, entities, constraints, dimensions: [],
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
 }

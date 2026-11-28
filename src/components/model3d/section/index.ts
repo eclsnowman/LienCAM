@@ -1,4 +1,5 @@
 export { SectionControls, type SectionControlsProps } from './SectionControls'
+export { SectionCardControls } from './SectionCardControls'
 export {
   useSectionState,
   SECTION_AXES,

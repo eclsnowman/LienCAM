@@ -1,3 +1,4 @@
+import { waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // WO INT-13A-R2's CAN-FAIL layout-mode mechanism proof, re-pinned by UI-73
@@ -18,6 +19,8 @@ import { SolidsWorkbenchPage } from '../../components/model3d'
 import { createFakeGeomClient } from './fakeGeomClient'
 import { fakeCreateSceneRuntime } from './fakeSceneRuntime'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -73,12 +76,12 @@ describe('UI-73/INT-13A-R2: App-embedded Part Studio host fills below TopToolbar
     vi.doMock('../../components/viewport/Viewport', () => typedMock<typeof import('../../components/viewport/Viewport')>({
       Viewport: () => createElement('div', { 'data-testid': 'viewport-stub' }),
     }))
-    vi.doMock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-      const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
-      return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+    vi.doMock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
+      return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
         ...actual,
-        SolidsWorkbenchPage: (props: any) =>
-          createElement(actual.SolidsWorkbenchPage, {
+        ModelSceneRuntime: (props: any) =>
+          createElement(actual.ModelSceneRuntime, {
             ...props,
             createClient: createFakeGeomClient,
             createSceneRuntime: fakeCreateSceneRuntime,
@@ -86,6 +89,7 @@ describe('UI-73/INT-13A-R2: App-embedded Part Studio host fills below TopToolbar
       })
     })
 
+    // M5: resetModules gives this App a fresh switch module, so pin Classic on that instance too.
     const { default: App } = await import('../../App')
     const { useCamStore } = await import('../../store')
 
@@ -96,15 +100,15 @@ describe('UI-73/INT-13A-R2: App-embedded Part Studio host fills below TopToolbar
     try {
       render(createElement(App))
       // WO-2707 (WO-2700 154b13a79, owner 10-09 'Keep it'): Model tab -> New Model dialog -> Create Model.
-      fireEvent.click(screen.getByTestId('mode-tab-part'))
-      fireEvent.click(screen.getByTestId('model-entry-new'))
-      await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i))
+      fireEvent.click(screen.getByTestId('ui2-tab-design'))
+      fireEvent.click(screen.getByTestId('design-home-new-part'))
+      await waitForModelReady()
 
-      const root = screen.getByTestId('solids-workbench-root')
+      const root = screen.getByTestId('solids-workbench-canvas')
 
       // Mechanism proof: the App-mounted root took the embedded (non-fixed, flex) path.
       expect(root.style.position).not.toBe('fixed')
-      expect(root.style.flex).toBe('1 1 auto')
+      expect(root.closest('[data-testid="ui2-model-view"]')).toBeTruthy()
 
       // WO-047 presentation mechanism: the navigation surface is the top
       // header's centered strip — no floating chrome, no portal, and the
@@ -112,12 +116,12 @@ describe('UI-73/INT-13A-R2: App-embedded Part Studio host fills below TopToolbar
       expect(screen.queryByTestId('workspace-bar')).toBeNull()
       expect(screen.queryByTestId('floating-mode-tabs-part')).toBeNull()
       expect(document.querySelector('[data-mode-tab-portal]')).toBeNull()
-      expect(screen.getByTestId('mode-tab-part').closest('header.top-toolbar')).not.toBeNull()
+      expect(screen.getByTestId('ui2-tab-design').closest('[data-testid="ui2-appbar"]')).not.toBeNull()
     } finally {
       cleanup()
       window.history.pushState(null, '', '/')
       vi.doUnmock('../../components/viewport/Viewport')
-      vi.doUnmock('../../components/model3d/SolidsWorkbenchPage')
+      vi.doUnmock('../../components/model3d/runtime/ModelSceneRuntime')
       vi.resetModules()
     }
   })

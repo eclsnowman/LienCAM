@@ -67,7 +67,7 @@ afterEach(() => {
 function persistedSketch(entities: SketchEntity[] = []): Sketch {
   return {
     id: 'origin-test',
-    layerId: 'workbench',
+    layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities,
     constraints: [],
     dimensions: [],

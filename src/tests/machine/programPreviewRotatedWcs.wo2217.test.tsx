@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { controlShowInput } from '../support/controlShow'
 
 // WO-2217: the Control preview draws a program run in a rotated work offset
 // where the machine runs it. Operator ruling 2026-09-29: "It depends upon which viewpoint
@@ -53,11 +54,15 @@ vi.mock('../../lib/viewport/CNCViewport', async (importOriginal) => {
       const vp = Object.create(real.CNCViewport.prototype) as Record<string, unknown>
       const frameSpy = vi.fn(real.CNCViewport.prototype.setMachinePreviewCoordinateFrame)
       Object.assign(vp, {
+        // Stub only the new layer/tool seams; keep real coordinate-frame code.
+        setToolpathVisible: vi.fn(),
+        updateToolGeometry: vi.fn(),
         programFrameGroup: new three.Group(),
         gridGroup: new three.Group(),
         machineTravelBorderGroup: new three.Group(),
         wcsGroup: new three.Group(),
         gridSpacing: 25,
+        toolpathRoleLines: new Map(),
         machineTravelX: 800,
         machineTravelY: 600,
         machinePreviewFrame: null,
@@ -221,6 +226,10 @@ function setMachineState(overrides: Record<string, unknown> = {}) {
 }
 
 function chooseGrid(value: string) {
+  // Grid visibility lives in the layer row; Show lists move roles.
+  if (!screen.queryByLabelText('Preview coordinate grid')) {
+    fireEvent.click(controlShowInput('grid'))
+  }
   fireEvent.change(screen.getByLabelText('Preview coordinate grid'), { target: { value } })
 }
 
@@ -260,7 +269,8 @@ describe('WO-2217 Control preview draws a rotated program where the machine runs
 
     // The live cutter rides the same frame: the DRO's work X20 Y20 (rehearsal
     // step 5) is drawn at machine X407.3205 Y427.3205.
-    act(() => { frames.shift()?.(0) })
+    // A browser frame runs every registered callback, including New UI view furniture.
+    act(() => { frames.splice(0).forEach(frame => frame(0)) })
     expect(vp.setToolMarkerPosition).toHaveBeenLastCalledWith(20, 20, 20)
     const cutter = new THREE.Vector3(20, 20, 20).applyMatrix4(vp.programFrameGroup.matrixWorld)
     expect(cutter.x).toBeCloseTo(407.3205, 3)

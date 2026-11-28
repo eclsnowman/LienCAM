@@ -50,7 +50,8 @@
 }
 
 .relief-unit,
-.relief-hint {
+.relief-hint,
+.relief-check .kit-toggle-text {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
@@ -238,3 +239,13 @@
 .relief-slider-compact {
   min-width: 3rem;
 }
+
+/* Order A: the New UI's Relief card (ReliefCard). Kit sections and rows; the picture, the histogram
+   and the map at the card's width; the status lines as quiet notes. */
+.relief-card-picture { display: flex; align-items: center; gap: var(--sp4); padding: var(--sp2) 0; }
+.relief-card-picture-meta { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp2); min-width: 0; }
+.relief-card-wide { display: block; width: 100%; max-width: 100%; height: auto; }
+.relief-card-status { display: flex; flex-direction: column; gap: var(--sp1); padding: var(--sp3) var(--sp4); }
+.relief-card-note { margin: 0; color: var(--tx2); font: var(--f-cap)/1.35 var(--sans); overflow-wrap: anywhere; }
+/* the label column holds the label and its help glyph without cutting either (as the Form card) */
+.ui2-model-card .relief-card .kit-proprow { grid-template-columns: calc(var(--w-label-max) + var(--min-hit)) minmax(0, 1fr); }

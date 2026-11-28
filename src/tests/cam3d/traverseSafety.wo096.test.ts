@@ -8,6 +8,7 @@
 // names a millimetre rather than a fixture mood.
 
 import { describe, it, expect } from 'vitest';
+import { isTraverseClear } from '../../cam3d/stock/traverseClearance';
 
 import { ZDexelField, removeSweep, maxTraverseIntrusion, type Box3 } from '../../cam3d/stock';
 import {
@@ -325,3 +326,18 @@ describe('WO-096 enforceTraverseSafety: keep down when proven, lift when not', (
     expect(res.report.reroutedHitMaterial).toBe(1);
   });
 });
+
+
+describe('boolean traverse proof',()=>{
+  it.each(['flat','ball'] as const)('keeps %s clear and blocked decisions for horizontal and descending travel',kind=>{
+    const field=block(), cutter={kind,diameter:4}
+    const original=field.top.slice()
+    for(const z of [4,10.5,20]) for(const endZ of [z,4]) {
+      const move={x0:5,y0:20,z0:z,x1:35,y1:20,z1:endZ}
+      expect(isTraverseClear(field,move,cutter,0.001)).toBe(Math.min(z,endZ)>10)
+    }
+    expect(field.top).toEqual(original)
+    clearCorridor(field,4)
+    expect(isTraverseClear(field,{x0:5,y0:20,z0:4,x1:35,y1:20,z1:4},cutter,0.001)).toBe(true)
+  })
+})

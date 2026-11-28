@@ -6,32 +6,22 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'welcome-overview',
     title: 'What LienCAM is',
     category: 'getting-started',
-    summary: 'A CAM and CAD app that turns drawings and models into G-code and saves self-contained project files.',
+    summary: "A CAM and CAD app that turns drawings and models into G-code and saves self-contained project files.",
     sections: [
-      {
-        kind: 'paragraph',
-        text: 'LienCAM turns 2D drawings and 3D models into G-code for a CNC router or mill. It runs in your web browser. Projects are ordinary .camproject files you save to and open from your own computer.',
-      },
-      {
-        kind: 'paragraph',
-        text: 'The tabs across the top of the window take you through the job in order: Tool Library, Setup, Sketch, Model, Toolpath, Simulate, Post Process, and Control. Setup, Sketch, Toolpath, and Simulate are views of the CAM workspace, where you bring in parts, set up stock, create operations, and check the toolpaths. Model opens the Model workspace, a solid modeler for building 3D parts. Post Process writes the G-code, and Control runs it on your machine.',
-      },
-      {
-        kind: 'paragraph',
-        text: 'The CAM screen has five regions: the header along the top, the design tree on the left, the 3D view in the middle, the properties panel on the right, and the console and status bar along the bottom. See "The five screen regions" for a tour, and "Your first toolpath" for the shortest path to cutting a part.',
-      },
-      { kind: 'image', slot: 'app-overview' },
-    ],
-    images: [
-      {
-        slot: 'app-overview',
-        file: 'app-overview.webp',
-        alt: 'The full application window with a part loaded and a toolpath visible',
-        captureNotes:
-          'Full app window in the CAM workspace, Toolpath tab active, with parts in the design tree, one setup with computed operations, and all five regions visible (header, design tree, 3D view, properties panel, console and status bar). Numbered labels 1-5 mark the regions.',
-        status: 'done',
-      },
-    ],
+  {
+    "kind": "paragraph",
+    "text": "LienCAM turns 2D drawings and 3D models into G-code for a CNC router or mill. It runs in your web browser. Projects are ordinary .camproject files you save to and open from your own computer."
+  },
+  {
+    "kind": "paragraph",
+    "text": "The four workspace tabs are Setup, Design, Toolpath and Control. Setup arranges parts, stock and work origins. Design holds sketching and solid modeling. Toolpath creates operations, generates paths, simulates them and posts G-code. Control runs the program on the machine."
+  },
+  {
+    "kind": "paragraph",
+    "text": "Each workspace has its own ribbon, Browser card, 3D view and Properties cards. Home opens projects and shared libraries. The console pill in the bottom strip opens Messages; its tooltip shows the current job status. See The five screen regions for the interface tour."
+  }
+],
+    images: [],
     keywords:
       'welcome overview introduction what is browser cam cad workspace start beginner about tabs tool library setup sketch model toolpath simulate post process control',
     contextKeys: ['workspace:cam'],
@@ -47,16 +37,16 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Import a part: in the design tree on the left, click the + (Import geometry) button on the Geometry section header and pick a DXF, SVG, STL, OBJ, or STEP file.',
-          'Add a setup: click the + button on the Setups section header ("Add setup"). In the New Setup window, choose the stock and place the work origin, then click Create Setup. The setup decides where your machine\'s zero point sits on the stock.',
-          'Create an operation: click the + button on the setup row ("Add operation (N)"), or press N. Pick an operation type, a tool, and the geometry to cut, then click Create Operation. The toolpath is computed as soon as the operation is created.',
-          'Check the result: click the Toolpath tab in the header to see the cutting moves. If you change something later, press G to regenerate the selected operation, Shift+G to regenerate all of them, or click REGEN ALL on the Setups section header.',
-          'Post the G-code: click the Post Process tab in the header, review the output, and save the file for your machine.',
+          'In Setup, click Import part in the ribbon and pick a DXF, SVG, STL, OBJ, STEP or IGES file. The part gets auto stock and a setup.',
+          'Click Stock to choose Auto or Fixed and set margins or size. From part opens a new setup with stock sized around a part you pick. Click Work origin to choose the work offset and zero point in the Properties card, then click OK.',
+          'Open Toolpath and click an operation in the ribbon, such as Face, Pocket, Contour or Drill. In Properties, pick a tool under Tool and a source under Geometry. Set Heights, then click Create. The toolpath is generated at once.',
+          'Check the path in the view. Click Simulate to play it. After an edit, click Generate for the selected operation or Generate all for the whole job.',
+          'In Toolpath, click Post in the Output group. Review the G-code and use Export G-code to save the file for your machine.',
         ],
       },
       {
         kind: 'tip',
-        text: 'Watch the left end of the status bar at the bottom of the window: it reads "Computing..." while toolpaths are being calculated, "Compute pending" when an operation needs regenerating, a count such as "1 operation failed" when one could not be generated, and "Ready" when there is nothing to do.',
+        text: 'Read the state on each operation in the Operations tree and its Properties card. A failed operation shows a reason in the card. Fix the cause, then click Generate.',
       },
       { kind: 'image', slot: 'first-toolpath-strip' },
     ],
@@ -64,9 +54,9 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'first-toolpath-strip',
         file: 'first-toolpath-strip.webp',
-        alt: 'Five small screenshots showing import, setup, operation, toolpath view, and post process',
+        alt: 'New UI Setup stock card and Toolpath ribbon',
         captureNotes:
-          'A horizontal 5-panel strip, one panel per step, numbered 1-5: (1) the Geometry section header with its buttons, (2) the New Setup window, (3) the new operation window with its Create Operation button, (4) the Toolpath view showing a computed path, (5) the Post Process window with G-code output.',
+          'New UI at 1920x1080 dark: Setup stock choices and the Toolpath ribbon, reached through real clicks.',
         status: 'done',
       },
     ],
@@ -195,6 +185,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         steps: [
           'CAM: N opens a new operation on the active setup; G regenerates the selected operation; Shift+G regenerates all; Delete or Backspace deletes the selected part, operation, or setup after you confirm; F2 renames the selected tree row.',
           'Setup: while dragging a selected part by a plane or center handle, hold Shift to lock the move to the axis you are moving along most. The single-axis arrow handles always move along their own axis.',
+          'F4 repeats the last tool in Setup or Design with its current settings. Each workspace remembers its own tool. Change the key in Settings > Keyboard shortcuts. Machine commands are never repeated.',
           'Sketch drawing tools: L line, R rectangle, C circle, A arc, S spline, G text, D dimension. Sketch editing tools: T trim, K split, E extend, O offset, M mirror, F fillet, H chamfer, V move, W rotate, X scale; 1, 2, and 3 make linear, circular, and along-a-path patterns. I shows or hides the Measure readout and Q switches construction on or off. Tab turns a rectangle into an angled rectangle while drawing it. Enter finishes the current chain; Escape cancels or returns to Select; Delete removes the selected sketch items.',
           'Everywhere: Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes in the active workspace. Single-key shortcuts do nothing while a text field, dropdown, or window has the keyboard.',
         ],
@@ -211,36 +202,22 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'ui-tour',
     title: 'The five screen regions',
     category: 'getting-started',
-    summary: 'The header, design tree, 3D view, properties panel, and console with status bar each have one job.',
+    summary: "The workspace tabs and ribbon, Browser, view, Properties cards and console strip each have one job.",
     sections: [
-      {
-        kind: 'paragraph',
-        text: 'The CAM screen is divided into five regions. The left and right panels can be resized by dragging their inner edges.',
-      },
-      {
-        kind: 'steps',
-        steps: [
-          'Header (top): New, Open, and Save on the left; the tabs in the middle (Tool Library, Setup, Sketch, Model, Toolpath, Simulate, Post Process, Control); Undo, Redo, Settings, Help, About, and the machine status (Offline, Not homed, Ready, Running, or Alarm) on the right. In a narrow window the buttons show only their icons - hover over one to see its name.',
-          'Design tree (left panel): everything in the project, in three sections - Stock, Geometry, and Setups. The buttons on each section header add new items, and right-clicking a row opens its menu.',
-          '3D view (center): your parts, stock, and toolpaths. The badge in its top-left corner names the current view, the machine name in its top-right corner opens the Machine Library, the buttons at its top show or hide things, and the view cube sits in its bottom-left corner.',
-          'Properties panel (right panel): the details of whatever is selected - a part, stock, setup, or operation - with most values editable in place.',
-          'Console and status bar (bottom): the console line shows the latest event and opens into the full list of events, warnings, and errors; the status bar below it shows the project state (Ready, Computing..., Compute pending), the display units, and how many parts are loaded.',
-        ],
-      },
-      { kind: 'image', slot: 'regions-labeled' },
-    ],
-    images: [
-      {
-        slot: 'regions-labeled',
-        file: 'regions-labeled.webp',
-        alt: 'The application window with the five screen regions numbered',
-        captureNotes:
-          'Full app window in the CAM workspace, Setup tab active, with a project loaded. Numbered labels mark each region: 1 header, 2 design tree, 3 3D view, 4 properties panel, 5 console and status bar - the same numbering as the steps.',
-        status: 'done',
-      },
-    ],
+  {
+    "kind": "steps",
+    "steps": [
+      "The app bar holds Home, Save, Undo, Redo and the Setup, Design, Toolpath and Control tabs. Settings and Help are at the right. The ribbon below changes with the active workspace.",
+      "The Browser card on the left lists the objects for this workspace. Select a row to show its Properties; right-click it for the commands that apply to it.",
+      "The central view shows the parts, sketches, toolpaths or machine program. Its view controls change with the workspace.",
+      "Properties cards on the right edit the selected object or the operation in progress. A folded card or rail button opens it again.",
+      "The bottom strip holds workspace status and the console pill. Click the pill, or Help > Messages, for events, warnings and errors."
+    ]
+  }
+, { kind: "image", slot: "workspace" }],
+    images: [{"slot":"workspace","file":"workspace.png","alt":"Setup in the current four-workspace interface at 1920 pixels","captureNotes":"WO-3463: production App at 1920x1080 with the obsolete off key and query present; capture.mjs records source provenance.","status":"done"}],
     keywords:
-      'ui tour layout screen regions panels header toolbar tabs design tree viewport 3d view properties console status bar machine status interface where',
+      "ui tour layout screen regions panels header toolbar tabs Browser viewport 3d view properties console status bar machine status interface where",
     contextKeys: ['workspace:cam'],
     relatedTopicIds: ['welcome-overview', 'first-toolpath', 'error-details', 'keyboard-shortcuts'],
     sinceVersion: '0.36.0',

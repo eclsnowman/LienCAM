@@ -66,7 +66,7 @@ beforeEach(() => {
 // WO-2189: every new sketch is its own part - find it through its layer's owner.
 const sketchPart = (layerId: string) =>
   useCamStore.getState().project.geometry.find((g) => g.layers2d?.some((l) => l.id === layerId))
-const activeLayerId = () => useCamStore.getState().activeSketch!.layerId
+const activeLayerId = () => useCamStore.getState().activeSketch!.currentLayerId
 
 describe('sketch-mode entry with no document', () => {
   it('setViewerMode(sketch) auto-creates a blank sketch', () => {
@@ -98,7 +98,7 @@ describe('sketch-mode entry with no document', () => {
     expect(layer.sourceType).toBe('sketch')
     expect(layer.visible).toBe(true)
     // The document is born owning that layer — no placeholder ids.
-    expect(useCamStore.getState().activeSketch!.layerId).toBe(layer.id)
+    expect(useCamStore.getState().activeSketch!.currentLayerId).toBe(layer.id)
   })
 
   it('layer naming picks the first free "Sketch N" number', () => {
@@ -133,7 +133,7 @@ describe('sketch-mode entry with no document', () => {
 
   it('leaving sketch mode with a NON-empty document bakes and closes it', () => {
     useCamStore.getState().setViewerMode('sketch')
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     sketcherTools.armTool('point')
     sketcherTools.click({ x: 5, y: 7 }, 0.5, null, false)
     useCamStore.getState().setViewerMode('setup')
@@ -144,7 +144,7 @@ describe('sketch-mode entry with no document', () => {
     expect(after.activeSketch).toBeNull()
     const geo = sketchPart(layerId)!
     expect(geo.layers2d).toHaveLength(1)
-    expect(geo.sketches?.some((sk) => sk.layerId === layerId)).toBe(true)
+    expect(geo.sketches?.some((sk) => sk.currentLayerId === layerId)).toBe(true)
     expect(after.sketchNotice).toMatch(/no bakeable geometry/)
   })
 
@@ -159,9 +159,9 @@ describe('sketch-mode entry with no document', () => {
     expect(sketcherToolStore.getState().tool).toBe('line') // armed tool survives the auto-create
     expect(sketcherToolStore.getState().chain?.kind).toBe('line')
     // The click-fallback creates a real layer as well.
-    const part = sketchPart(mid.activeSketch!.layerId)!
+    const part = sketchPart(mid.activeSketch!.currentLayerId)!
     expect(part.format).toBe('sketch')
-    expect(part.layers2d!.map((l) => l.id)).toEqual([mid.activeSketch!.layerId])
+    expect(part.layers2d!.map((l) => l.id)).toEqual([mid.activeSketch!.currentLayerId])
     expect(mid.activeSketch!.ownerGeometryId).toBe(part.id)
     // Second click commits the first segment.
     sketcherTools.click({ x: 40, y: 0 }, 0.5, null, false)

@@ -1,3 +1,5 @@
+import { revealControlMachine } from '../support/newUiControl'
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-414 batch 3 - Operator's verdicts (2026-08-21) on the Control walkthrough:
@@ -25,6 +27,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setCameraView = vi.fn()
     fitBoundsPreservingView = vi.fn()
     fitToolpathPreservingView = vi.fn()
@@ -60,6 +64,9 @@ const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { makeStock, makeWcs } = await import('../post/helpers')
 import type { Setup } from '../../types'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 /** Two empty setups - enough for the Load menu to list them. */
 function seedSetups() {
@@ -125,7 +132,7 @@ describe('WO-414 batch 3 / R6: one Load menu on a one-row program bar', () => {
 
     fireEvent.click(screen.getByTestId('control-load-menu'))
     expect(screen.getByTestId('control-load-menu-panel')).toBeTruthy()
-    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.keyDown(screen.getByTestId('control-load-menu'), { key: 'Escape' }) // from the Load button's own menu host, no document listener
     expect(screen.queryByTestId('control-load-menu-panel')).toBeNull()
   })
 
@@ -160,7 +167,7 @@ describe('WO-414 batch 3 / R13 + R14 + R9: the program bar talks through the con
     await waitFor(() => expect(screen.getByTestId('control-load-error')).toBeTruthy())
     const line = screen.getByTestId('control-load-error')
     expect(line.className).toContain('control-load-error-line')
-    expect(line.getAttribute('title')).toBe(line.textContent)
+    expect(line.getAttribute('data-tooltip')).toBe(line.textContent)
     const errors = consoleLines().filter((l) => l.severity === 'error' && /Run from line 99999 refused/.test(l.text))
     expect(errors).toHaveLength(1)
     expect(errors[0].text).toContain(line.textContent!)
@@ -230,7 +237,7 @@ describe('WO-414 batch 3 / R32 + R36 + R30: the rail panels talk through the con
     expect(screen.queryByTestId('control-softlimit-hint')).toBeNull()
     // The Machine panel says nothing - no line, no tooltip (Operator: "don't put
     // any text there at all"); the only place the words exist is the console.
-    const machinePanel = screen.getByTestId('control-kind-select').closest('section')!
+    const machinePanel = controlDetail('control-kind-select').closest('section')!
     expect(machinePanel.textContent).not.toMatch(/Soft limits/)
     expect(machinePanel.innerHTML).not.toMatch(/Soft limits|\$20/)
     let lines = consoleLines().filter((l) => /Soft limits/.test(l.text))
@@ -266,10 +273,11 @@ describe('WO-414 batch 3 / R32 + R36 + R30: the rail panels talk through the con
     act(() => {
       useMachineControl.getState().setConnection('disconnected', 'The controller stopped answering.')
     })
+    revealControlMachine()
     const line = document.querySelector('.control-connect-detail-line')!
     expect(line).toBeTruthy()
     expect(line.textContent).toBe('The controller stopped answering.')
-    expect(line.getAttribute('title')).toBe('The controller stopped answering.')
+    expect(line.getAttribute('data-tooltip')).toBe('The controller stopped answering.')
     const lines = consoleLines().filter((l) => l.text === 'The controller stopped answering.')
     expect(lines).toHaveLength(1)
     // A re-render with the same detail never writes it twice.

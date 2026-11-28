@@ -45,6 +45,20 @@ describe('Adaptive 3D helix angle', () => {
     expect(ramps(20).at(-1)?.z).toBe(-2);
   });
 
+  it('ends the helix floor turn on the bearing of the first cut (spec E3, tangent entry)', () => {
+    const firstCut = { x: 0, y: -0.9 };
+    const moves = emitLevelPasses(
+      [HELIX_ENTRY, { type: 'cut', points: [firstCut, { x: 2, y: -0.9 }] } as AdaptivePass],
+      -2,
+      { clearanceZ: 12, retractZ: 4, feedZ: 4 },
+      { cursor: { x: Number.NaN, y: Number.NaN, z: 12 } },
+    );
+    const last = moves.filter((move) => move.role === 'ramp').at(-1)!;
+    // On the cut's bearing, so the feed to the cut is a short radial step, not a chord across the disk.
+    expect(Math.atan2(last.y, last.x)).toBeCloseTo(Math.atan2(firstCut.y, firstCut.x), 9);
+    expect(Math.hypot(last.x - firstCut.x, last.y - firstCut.y)).toBeLessThan(0.1);
+  });
+
   it('stops the entry rapid at Feed Height before helix motion begins', () => {
     const moves = emitAt();
     expect(moves[0]).toMatchObject({ t: 'rapid', z: 12, role: 'rapid' });

@@ -52,9 +52,28 @@
   font-variant-numeric: tabular-nums;
 }
 [data-ui2] .kit-number input { text-align: left; }
-[data-ui2] .kit-text input::placeholder { color: var(--tx3); font-style: italic; }
+[data-ui2] .kit-text input::placeholder,
+[data-ui2] .kit-number input::placeholder { color: var(--tx3); font-style: italic; }
 [data-ui2] .kit-unit {
   flex: 0 0 auto;
+  color: var(--tx3);
+  font: var(--f-cap) / 1 var(--mono);
+}
+/* B-04: a value driven by a formula: fx, the formula, then what it works out to */
+[data-ui2] .kit-fx::before { content: 'fx'; }
+[data-ui2] .kit-fx {
+  flex: 0 0 auto;
+  color: var(--acc);
+  font: italic var(--f-cap) / 1 var(--mono);
+}
+[data-ui2] .kit-number[data-formula] input { flex: 0 1 auto; field-sizing: content; min-width: 2ch; }
+[data-ui2] .kit-number[data-formula] .kit-unit { margin-left: auto; }
+[data-ui2] .kit-formula-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--tx3);
   font: var(--f-cap) / 1 var(--mono);
 }
@@ -90,8 +109,14 @@
   border-radius: var(--r-md);
 }
 [data-ui2] .kit-segment {
-  min-width: var(--min-hit);
-  padding: 0 var(--sp5);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp3);
+  /* as the button: pad tokens only, never narrower than its label (a stretched row grows to fit) */
+  min-width: max-content;
+  padding: 0 var(--pad-ctl);
+  white-space: nowrap;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -150,6 +175,19 @@
   border-right: 2px solid var(--on-acc);
   border-bottom: 2px solid var(--on-acc);
   transform: rotate(45deg);
+}
+/* a Toggle whose row names it elsewhere (label="") is just the box: no empty text, no gap */
+[data-ui2] .kit-toggle-text:empty { display: none; }
+/* some but not all: the box fills and shows a dash */
+[data-ui2] .kit-toggle input:indeterminate + .kit-box { background: var(--acc); border-color: var(--acc); }
+[data-ui2] .kit-toggle input:indeterminate + .kit-box::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 5px;
+  width: 8px;
+  height: 2px;
+  background: var(--on-acc);
 }
 [data-ui2] .kit-toggle input:focus-visible + .kit-box {
   border-color: var(--acc);
@@ -222,7 +260,9 @@
   left: 0;
   top: calc(100% + var(--sp2));
   box-sizing: border-box;
-  max-width: calc(var(--w-props) - var(--sp6));
+  max-width: min(var(--tip-max, 100vw), calc(var(--w-props) - var(--sp6)));
+  /* warning.tsx slides it back inside the card/viewport (--tip-dx) or above the field (--tip-flip) */
+  transform: translateX(var(--tip-dx, 0px));
   width: max-content;
   padding: var(--sp3) var(--sp4);
   background: var(--head);
@@ -233,7 +273,18 @@
   font: var(--f-cap) / 1.3 var(--sans);
   pointer-events: none;
 }
-[data-ui2] .kit-error { border-color: var(--err); }
+[data-ui2] .kit-error { border-color: var(--err); opacity: 0; visibility: hidden; }
+/* P11-14: an error's words show on hover and while the field is selected; the field shows the red
+   outline and its error sign the rest of the time */
+[data-ui2] .kit-field:hover > .kit-error,
+[data-ui2] .kit-field:focus-within > .kit-error { opacity: 1; visibility: visible; }
+[data-ui2] .kit-warning-mark[data-tone='error'] { color: var(--err); }
+/* B-04: a formula refusal is a whole sentence; in a property row it starts under the label so it
+   has the row's width and is never cut at the card's edge */
+[data-ui2] .kit-proprow:not([data-stacked]) .kit-proprow-value > .kit-number > .kit-error[data-formula] {
+  left: calc(-1 * (var(--w-label) + var(--sp4)));
+  max-width: calc(var(--w-props) - var(--sp6) * 2);
+}
 [data-ui2] .kit-reason { opacity: 0; }
 [data-ui2] .kit-field:hover > .kit-reason,
 [data-ui2] .kit-field:focus-within > .kit-reason { opacity: 1; }
@@ -245,3 +296,54 @@
 
 /* room under an example that shows a popover (gallery) */
 [data-ui2] .kit-example-pad { padding-bottom: var(--sp7); }
+
+/* ---- P11-10: a field warning is an outline plus a sign after the value; its words show on hover
+   and while the field is selected (warning.tsx) */
+[data-ui2] .kit-field[data-warning] { border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+[data-ui2] .kit-field[data-warning]:focus-within { border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn), 0 0 0 2px var(--acc-soft); }
+[data-ui2] .kit-warning-mark { flex: 0 0 auto; display: inline-flex; color: var(--warn); }
+[data-ui2] .kit-warning-mark > .kit-icon { width: 1.2em; height: 1.2em; }
+[data-ui2] .kit-warning-tip {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  top: calc(100% + var(--sp2));
+  box-sizing: border-box;
+  max-width: min(var(--tip-max, 100vw), calc(var(--w-props) - var(--sp6)));
+  /* warning.tsx slides it back inside the card/viewport (--tip-dx) or above the field (--tip-flip) */
+  transform: translateX(var(--tip-dx, 0px));
+  width: max-content;
+  padding: var(--sp3) var(--sp4);
+  background: var(--head);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+  color: var(--tx);
+  font: var(--f-cap) / 1.3 var(--sans);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+[data-ui2] .kit-warning-tip[data-tip-flip] { top: auto; bottom: calc(100% + var(--sp2)); }
+[data-ui2] .kit-field:hover > .kit-warning-tip,
+[data-ui2] .kit-field:focus-within > .kit-warning-tip { opacity: 1; visibility: visible; }
+
+/* ---- P11-10: a number row's label drags its value (scrub.ts) */
+[data-ui2] .kit-proprow[data-scrub] > .kit-proprow-label { cursor: ew-resize; user-select: none; touch-action: none; }
+[data-ui2] .kit-proprow[data-scrub] > .kit-proprow-label .kit-fieldhelp { cursor: pointer; }
+html[data-kit-scrubbing], html[data-kit-scrubbing] * { cursor: ew-resize !important; user-select: none !important; }
+
+/* ---- LATER-46: GroupedSelect, the Select with a grouped list drawn by the app */
+[data-ui2] .kit-gselect > button {
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 var(--sp6) 0 0; margin: 0; border: 0; outline: 0;
+  background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+[data-ui2] .kit-gselect-list {
+  position: fixed; z-index: 50; box-sizing: border-box; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md);
+  box-shadow: var(--shadow); color: var(--tx); font: 400 var(--f-body) / 1.2 var(--sans); width: max-content; max-height: 320px;
+}
+/* the scrolling is inside the framed box: a shadow on a scroller is painted for all of its content */
+[data-ui2] .kit-gselect-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--sp2); border-radius: var(--r-md); }
+[data-ui2] .kit-gselect-caption { padding: var(--sp3) var(--sp4) var(--sp1); font-weight: 700; color: var(--tx2); }
+[data-ui2] .kit-gselect-group + .kit-gselect-group { margin-top: var(--sp2); padding-top: var(--sp1); border-top: 1px solid var(--b3); }

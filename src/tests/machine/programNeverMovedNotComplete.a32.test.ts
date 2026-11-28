@@ -12,7 +12,7 @@ import path from 'node:path'
 // the real sources.
 const CSC = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = 'pendant/uccnc-bridge'
-const FAKE = 'src/tests/evidence/WO-1326'
+const FAKE = 'src/tests/fixtures/WO-1326'
 
 function runSection(section: string): string {
   const root = mkdtempSync(path.join(tmpdir(), 'liencam-a32nomove-'))

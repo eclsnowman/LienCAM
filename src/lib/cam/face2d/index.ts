@@ -30,6 +30,10 @@
 // means the user cannot set them, but a hand-edited project must never silently
 // produce a wrong toolpath.
 
+import { enforceOperationTravel } from '../minimumTravelZ'
+import { proveFaceLinks } from './linkContract'
+import { smoothTurn, teardropTurn, type SmoothTurn } from './smoothTurn'
+import { DEFAULT_AXIS_ACCELERATION_MM_S2 } from '../../../types'
 import { ensureCCW, offsetPolygon, largestLoop, polyBBox, centroid, pointInPolygon } from '../geometry'
 import { offsetLoop } from './clipperOffset'
 import { planInwardSpiral, buildRegionTree, type RegionNode, distanceToLoop, BOUNDARY_TOL_MM,
@@ -45,14 +49,20 @@ import { difference as clipperDifference, loopArea as clipperLoopArea,
   ensureEngineClipperReady, engineClipperReady } from '../adaptiveClearing2d/engine/clipperEngine'
 import { resolveHeights } from '../heights'
 import { entryMaterialOf, entryStartOver, hopsAtRetract } from '../moves'
+import { honourFaceEntries, faceStartEntersFromSide, type FaceEntryContext } from './entry'
+import type { StockState } from '../stockState'
 import { resolveFeedrates } from '../feedrates'
 import { assertToolFluteReach } from '../toolFluteReach'
-import { directionForTool } from '../../tool/cutHand'
+import { resolveDirection } from '../../../kernel/direction/service'
 import type { ToolpathMove, FaceWorkerPayload, FaceParams } from '../types'
 
 type Pt = { x: number; y: number }
 
 const MAX_PASSES = 100_000   // runaway guard (degenerate stepover / huge region)
+/** Spec P2 (owner 11-13 card 8): a raw stock edge is known to about a millimetre. The outermost
+ *  row keeps running at least this far past the modelled edge, and leaves this much of its
+ *  stepover free for stock that stands proud of it. */
+const RAW_EDGE_ALLOWANCE_MM = 1
 
 // ── Fail-loud guards for deferred capabilities (ADR 0003 / ADR 0015) ───────────
 function assertSupported(params: FaceParams): void {
@@ -186,14 +196,17 @@ export function restRegionFrom(boundary: Pt[][], removed: Pt[][]): RestRegion {
 export function buildFaceToolpath(
   payload: FaceWorkerPayload,
   onProgress?: (fraction: number, phase?: string) => void,
+  notify?: (message: string) => void,
 ): ToolpathMove[] {
   const { params, heights, passes, tool, loops, regionHoles, wcsOrigin, feedrateOverride } = payload
   assertSupported(params)
-  const plannerDirection = params.direction === 'both_ways'
-    ? 'both_ways'
-    : directionForTool(params.direction, tool)
+  const direction = resolveDirection({ family: 'face', preference: params.direction, cutHand: tool.cutHand,
+    role: params.pattern === 'offset' ? 'face-offset' : params.pattern === 'spiral' ? 'face-spiral'
+      : params.pattern === 'one_way' ? 'face-one-way' : params.pattern === 'zigzag' ? 'face-zigzag' : 'face-linear' })
+  const plannerDirection = direction.planner
 
   const moves: ToolpathMove[] = []
+  const nonCuttingTurns = new WeakSet<ToolpathMove>()
   const toolRadius = tool.diameter / 2
 
   const { feedRate, plungeRate } = resolveFeedrates(tool, feedrateOverride)
@@ -318,6 +331,10 @@ export function buildFaceToolpath(
   const bb = polyBBox(rPolys.flat())
   const stepover = Math.max(0.1, passes.stepover)
   const passExt  = Math.max(0, params.passExtension ?? 0)
+  // Rows: the pass extension is the overrun of 'outside' containment (ADR 0015 s2). 'center'
+  // stops the tool centre at the edge and 'inside' keeps the whole tool inside the region
+  // (FaceBoundaryContainment), so a row of neither runs past its own limit by the extension.
+  const rowExt = containmentSign > 0 ? passExt : 0
   // WO-3083: every entry plunges from ENTRY_CLEARANCE_MM above the highest material over the
   // faced region (was the Feed plane, Top + 5). One height for the operation: the entries sit
   // in the overrun, and the square read covers the region, its overrun and the tool.
@@ -368,6 +385,13 @@ export function buildFaceToolpath(
   const floorStock = Math.max(0, passes.floorStockToLeave ?? params.floorStockToLeave ?? 0)
   const roughBottomZ = floorStock > 0 ? bottomZ + floorStock : bottomZ
   const depths = buildDepths(topZ, roughBottomZ, passes.stepdown)
+  const entryContext = {
+    notify,
+    entryType: payload.linking.entryType === 'plunge' ? 'plunge' : 'ramp_linear', rampAngleDeg: payload.linking.rampAngle,
+    rampRate: resolveFeedrates(tool, feedrateOverride).rampRate, toolRadius, topZ, boundary, fillLoops, holes: holeLoops, depths,
+    stockBlock: payload.stockBlock, remainingStock: (payload as { remainingStock?: StockState }).remainingStock,
+    containment: params.boundaryContainment } satisfies FaceEntryContext
+  const startEntersFromSide = faceStartEntersFromSide(entryContext)
   if (floorStock > 0) depths.push(bottomZ)
   if (depths.length === 0) return moves
 
@@ -375,9 +399,6 @@ export function buildFaceToolpath(
     params.pattern === 'zigzag' ? true :
     params.pattern === 'one_way' ? false :
     plannerDirection === 'both_ways'      // 'linear' follows the cut direction
-  // One-way pass travel: climb → +X', conventional → −X' (documented v1 mapping;
-  // keeps the cutter's engaged side consistent across passes).
-  const oneWayPlusX = plannerDirection !== 'conventional'
   const smooth = params.transition === 'smooth' && bothWays
 
   // Ring patterns (offset/spiral) leave UNCUT material at convex inner corners
@@ -403,6 +424,20 @@ export function buildFaceToolpath(
           Math.PI * toolRadius * toolRadius * 0.05))
     : []
 
+  // A bounded Face inside a larger stock intentionally advances through that
+  // stock. Only exterior overrun turns are air-link proposals; inner/rest-wall
+  // advances retain their original cutting records.
+  const block = payload.stockBlock
+  const turnBoundaryR = (block ? [[{ x: block.min.x, y: block.min.y }, { x: block.max.x, y: block.min.y },
+    { x: block.max.x, y: block.max.y }, { x: block.min.x, y: block.max.y }]] : outerSources).map(loop => loop.map(rot))
+
+  // Item (c): the tightest turn the machine holds at the cutting feed (v squared over a). An
+  // open-air Smooth turn tighter than this widens into a teardrop that fits inside the overrun
+  // (its depth is at most 2.75 radii).
+  const axes = payload.machineMotion?.axisAccelerations
+  const turnAcceleration = Math.min(axes?.x ?? DEFAULT_AXIS_ACCELERATION_MM_S2, axes?.y ?? DEFAULT_AXIS_ACCELERATION_MM_S2)
+  const teardropRadius = turnAcceleration > 0 ? Math.min((feedRate / 60) ** 2 / turnAcceleration, rowExt / 2.75) : 0
+
   for (let di = 0; di < depths.length; di++) {
     const depth = depths[di]
     const isFinal = di === depths.length - 1
@@ -412,11 +447,11 @@ export function buildFaceToolpath(
 
     if (params.pattern === 'offset') {
       // Contour-parallel: per clipper-clean root region, concentric rings stepping
-      // inward (the offset tree handles concave splits). oneWayPlusX = climb (CCW);
+      // inward (the offset tree handles concave splits); DI3 supplies winding;
       // theta orients the start.
       for (const root of ringRoots)
         cutLevelOffset(moves, root, depth, ringStep, toolRadius,
-          feedZ, retractZ, clearanceZ, feedRate, plungeRate, oneWayPlusX, theta)
+          feedZ, retractZ, clearanceZ, feedRate, plungeRate, direction.winding === 'ccw', theta)
     } else if (params.pattern === 'spiral') {
       // Decorative finish: one stay-down, outside-to-centre chain.  Unlike
       // Offset, it has no between-ring retract or rapid and never substitutes
@@ -424,7 +459,7 @@ export function buildFaceToolpath(
       for (const root of ringRoots)
         cutLevelSpiral(moves, root, depth, ringStep, toolRadius,
           feedZ, clearanceZ, feedRate, plungeRate,
-          directionForTool(params.direction === 'both_ways' ? 'climb' : params.direction, tool) === 'climb', theta, params.tolerance,
+          direction.winding === 'ccw', theta, params.tolerance,
           // Stock offset and radial allowance move the faced region itself;
           // neither cancels the cutter inset relative to that region's edge.
           containmentSign * toolRadius + passExt < 0)
@@ -433,18 +468,41 @@ export function buildFaceToolpath(
       // diameter (2·R). Cap at 1.9·R for a coverage margin — "missing stock is
       // not an option". Only ever tightens the user's stepover.
       const scanStep = Math.min(lineStep, 1.9 * toolRadius)
-      const gaps = Math.max(1, Math.ceil(range / scanStep))
+      // Spec ST4, P5: with outward containment the fill is the faced region grown by a full
+      // tool radius, so a row on either extreme has its cutter edge ON the region's edge and
+      // takes nothing from the modelled stock (fixture plate: 2 of 24 rows, 274 mm).
+      // Steady load (Q1 rank 2) with P2: that row is also the one that takes a raw edge up to
+      // 1 mm proud, so it cannot simply go: the next row in would then cut its spacing PLUS
+      // that millimetre. The outermost rows are instead moved inward until each takes one
+      // row spacing less the raw-edge allowance from the modelled stock (at most one full
+      // spacing from stock 1 mm proud), and the rows between are spread evenly as before.
+      // Kept as it was where the stepover is too fine for that, the cutter too small to still
+      // run the allowance past the edge, or the face works round earlier pockets (their split
+      // rows are ordered and linked around the outermost rows; WO-1820).
+      // Nor may any row take more than it did with the edge rows in place: that spacing
+      // (range over its whole number of gaps, at or under the stepover) is the ceiling for
+      // the inward rows' take and for the spacing of the rows between.
+      const evenSpacing = range / Math.max(1, Math.ceil(range / scanStep))
+      const edgeTake = evenSpacing - RAW_EDGE_ALLOWANCE_MM
+      const inset = containmentSign === 1 && holeLoops.length === 0 && edgeTake >= RAW_EDGE_ALLOWANCE_MM &&
+        2 * toolRadius - edgeTake >= RAW_EDGE_ALLOWANCE_MM && range - 2 * edgeTake > scanStep
+        ? edgeTake : 0
+      const gaps = Math.max(1, Math.ceil((range - 2 * inset) / (inset > 0 ? evenSpacing : scanStep) - 1e-9))
       // The scanlines are spaced EVENLY across the range, so the real spacing is
-      // range/gaps (<= scanStep). The redundancy rule is only sound against the
+      // (range - 2 inset)/gaps (<= scanStep). The redundancy rule is only sound against the
       // spacing the passes actually get, never the requested ceiling.
-      const rHoles = holesForSpacing(range / gaps)
-      cutLevel(moves, rPolys, rHoles, rotBack, bb, range, gaps, passExt, stayDownEnvR, rHoles, depth,
+      const rHoles = holesForSpacing((range - 2 * inset) / gaps)
+      const reverseRows = (params.bothSidesPerLevel ? di % 2 === 1 : false) !== !!params.fromOtherSide
+      const oneWayPlusX = resolveDirection({ family: 'face', preference: params.direction, cutHand: tool.cutHand,
+        role: 'face-one-way', material: { source: 'fill-order', sideOfDrawn: reverseRows ? 'right' : 'left' } }).travelPlusX!
+      cutLevel(moves, rPolys, rHoles, rotBack, startEntersFromSide, bb, range, gaps, inset, rowExt, stayDownEnvR, rHoles, depth,
         feedZ, retractZ, clearanceZ, feedRate, plungeRate,
-        bothWays, oneWayPlusX, smooth,
+        bothWays, oneWayPlusX, smooth, turnBoundaryR, toolRadius, nonCuttingTurns,
         // bothSidesPerLevel alternates the start side each Z level
         params.bothSidesPerLevel ? (di % 2 === 1) : false,
         !!params.fromOtherSide,
-        params.keepToolDown ?? true, params.maxStayDownDistance ?? Infinity)
+        params.keepToolDown ?? true, params.maxStayDownDistance ?? Infinity, teardropRadius,
+        containmentSign <= 0, containmentSign < 0)
     }
 
     // Progress checkpoint: one Z level cleared (coarse — per depth pass).
@@ -458,22 +516,27 @@ export function buildFaceToolpath(
 
   // WO-3083 rule 2: the hop to each new Z level (and between offset/spiral roots) crosses at
   // Retract, lifting straight up first; it rode Clearance, from depth in one climbing rapid.
-  return hopsAtRetract(moves, retractZ, clearanceZ)
+  // Resolve the existing unchecked Feed-height entries once, before linking.
+  // The worker/post retain these original cuts after contract-proved travel.
+  const entered = honourFaceEntries(moves, entryContext)
+  const authored = enforceOperationTravel(hopsAtRetract(entered, retractZ, clearanceZ), payload.heights, wcsOrigin.z)
+  return proveFaceLinks(authored, payload, { topZ, retractZ, clearanceZ }, nonCuttingTurns)
 }
 
 // ── Cut one Z level: all parallel passes ───────────────────────────────────────
 function cutLevel(
   moves: ToolpathMove[],
   rPolys: Pt[][], rHoles: Pt[][], rotBack: (p: Pt) => Pt,
+  startEntersFromSide: (at: Pt, toward: Pt, depth: number) => boolean,
   bb: { minX: number; minY: number; maxX: number; maxY: number },
-  range: number, gaps: number, passExt: number,
+  range: number, gaps: number, inset: number, passExt: number,
   stayDownEnvR: Pt[][], stayDownHolesR: Pt[][],
   depth: number,
   feedZ: number, retractZ: number, clearanceZ: number,
   feedRate: number, plungeRate: number,
-  bothWays: boolean, oneWayPlusX: boolean, smooth: boolean,
+  bothWays: boolean, oneWayPlusX: boolean, smooth: boolean, turnBoundaryR: Pt[][], toolRadius: number, nonCuttingTurns: WeakSet<ToolpathMove>,
   flipLevel: boolean, fromOtherSide: boolean,
-  keepToolDown: boolean, maxStayDown: number,
+  keepToolDown: boolean, maxStayDown: number, teardropRadius = 0, followEdge = false, edgeLap = false,
 ): void {
   // Build the ordered list of passes. Each carries its world [start, end] segment
   // AND its endpoints in the rotated (scan) frame: xsR/xeR are the pass start/end x
@@ -496,7 +559,7 @@ function cutLevel(
   const eps = Math.min(range * 1e-4, 1e-3)
   const yOrder: number[] = []
   for (let i = 0; i <= gaps; i++) {
-    const y = bb.minY + (i * range) / gaps
+    const y = bb.minY + inset + (i * (range - 2 * inset)) / gaps
     yOrder.push(Math.min(bb.maxY - eps, Math.max(bb.minY + eps, y)))
   }
   if (flipLevel !== fromOtherSide) yOrder.reverse()
@@ -695,6 +758,46 @@ function cutLevel(
   }
   if (passes.length === 0) return
 
+  // P1 D10 (Architect 11-13, TOOLPATH-SPEC E2; Owner: "drop to the height along the
+  // side and then enter with the side of the tool"). When the level's first pass
+  // starts where no side entry reaches it, start instead at a row end that opens
+  // onto air, cut back toward the near edge of the region, and step at depth over
+  // the rows just cut to the first row not yet cut - only when that step is the
+  // proved stay-down link. Otherwise nothing changes (the start ramps, as before).
+  // One unsplit region only: a split region's run order is already a search.
+  const pass = (s: FillSpan, goPlusX: boolean): Pass => {
+    const aR: Pt = { x: goPlusX ? s.lo : s.hi, y: s.yLine }
+    const bR: Pt = { x: goPlusX ? s.hi : s.lo, y: s.yLine }
+    return { a: rotBack(aR), b: rotBack(bR), yLine: s.yLine, xsR: aR.x, xeR: bR.x, island: s.island }
+  }
+  if (runs.length === 1 && bothWays && keepToolDown && !startEntersFromSide(passes[0].a, passes[0].b, depth)) {
+    const spans = runs[0].spans
+    let best: { order: Pass[]; gap: number } | undefined
+    for (let k = 0; k < spans.length; k++) {
+      for (const firstHalfDown of [true, false]) {
+        const head = firstHalfDown ? spans.slice(0, k + 1).reverse() : spans.slice(k)
+        const tail = firstHalfDown ? spans.slice(k + 1) : spans.slice(0, k).reverse()
+        for (const plusX of [true, false]) {
+          const order = head.map((s, i) => pass(s, i % 2 === 0 ? plusX : !plusX))
+          let gap = 0
+          if (tail.length > 0) {
+            const exit = order[order.length - 1]
+            const near = (goPlusX: boolean) => Math.hypot((goPlusX ? tail[0].lo : tail[0].hi) - exit.xeR, tail[0].yLine - exit.yLine)
+            const tailPlusX = near(true) <= near(false)
+            const rest = tail.map((s, i) => pass(s, i % 2 === 0 ? tailPlusX : !tailPlusX))
+            gap = Math.hypot(rest[0].xsR - exit.xeR, rest[0].yLine - exit.yLine)
+            if (gap > maxStayDown || rest[0].island !== exit.island ||
+              !segmentInsideRot(stayDownEnvR, stayDownHolesR, exit.xeR, exit.yLine, rest[0].xsR, rest[0].yLine)) continue
+            order.push(...rest)
+          }
+          if (best && gap >= best.gap) continue
+          if (startEntersFromSide(order[0].a, order[0].b, depth)) best = { order, gap }
+        }
+      }
+    }
+    if (best) passes.splice(0, passes.length, ...best.order)
+  }
+
   // Entry: rapid above the first pass start, descend, plunge to depth (the start
   // sits in the overrun region — outside the part — so the plunge is in air).
   const first = passes[0]
@@ -702,6 +805,40 @@ function cutLevel(
   moves.push({ type: 'rapid', x: first.a.x, y: first.a.y, z: feedZ,      role: 'rapid' })
   moves.push({ type: 'feed',  x: first.a.x, y: first.a.y, z: depth, feed: plungeRate, role: 'plunge' })
 
+  // Where the pass being cut actually starts in the scan frame (a Smooth turn shortens it).
+  let passStartR = first.xsR
+  const smoothTurnBetween = (prev: Pass, prevStartR: number, next: Pass, teardrop: number, maxTeardropPull: number): SmoothTurn | null => {
+    const a = { x: prev.xeR, y: prev.yLine }, b = { x: next.xsR, y: next.yLine }
+    const h0 = { x: Math.sign(prev.xeR - prev.xsR), y: 0 }, h1 = { x: Math.sign(next.xeR - next.xsR), y: 0 }
+    if (h0.x === 0 || h1.x === 0) return null
+    const maxPullA = Math.abs(prev.xeR - prevStartR) / 2, maxPullB = Math.abs(next.xeR - next.xsR) / 2
+    return (teardrop > 0 ? teardropTurn(a, h0, b, h1, teardrop, Math.min(maxPullA, maxPullB, maxTeardropPull)) : null)
+      ?? smoothTurn(edgeWalk(a, b) ?? [a, b], h0, h1, Math.min(maxPullA, range / gaps / 2), Math.min(maxPullB, range / gaps / 2))
+  }
+  // Where the tool may not overrun the region ('center' and 'inside' containment), two pass
+  // ends on the region's own edge are joined along that edge, not across its corner, so the
+  // material in the corner is faced and the wall is followed. The shorter way round.
+  /** The edge of `loop` that `p` lies on, or -1. */
+  const edgeOf = (loop: Pt[], p: Pt) => loop.findIndex((v, i) => { const w = loop[(i + 1) % loop.length], length = Math.hypot(w.x - v.x, w.y - v.y)
+    if (length < 1e-9) return false
+    const t = ((p.x - v.x) * (w.x - v.x) + (p.y - v.y) * (w.y - v.y)) / (length * length)
+    return t >= -1e-6 && t <= 1 + 1e-6 && Math.abs((p.x - v.x) * (w.y - v.y) - (p.y - v.y) * (w.x - v.x)) / length < 1e-4 })
+  const edgeWalk = (a: Pt, b: Pt): Pt[] | null => {
+    if (!followEdge) return null
+    for (const loop of rPolys) {
+      const ia = edgeOf(loop, a), ib = edgeOf(loop, b)
+      if (ia < 0 || ib < 0) continue
+      if (ia === ib) return null
+      const n = loop.length, forward: Pt[] = [a], backward: Pt[] = [a]
+      for (let i = ia; i !== ib; i = (i + 1) % n) forward.push(loop[(i + 1) % n])
+      for (let i = ia; i !== ib; i = (i - 1 + n) % n) backward.push(loop[i])
+      forward.push(b); backward.push(b)
+      const lengthOf = (path: Pt[]) => path.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - path[i - 1].x, p.y - path[i - 1].y) : 0, 0)
+      const walk = lengthOf(forward) <= lengthOf(backward) ? forward : backward
+      return lengthOf(walk) <= maxStayDown ? walk : null
+    }
+    return null
+  }
   for (let i = 0; i < passes.length; i++) {
     const p = passes[i]
     if (i > 0) {
@@ -720,15 +857,88 @@ function cutLevel(
       // continuous cut, however the envelopes overlap in the gap between them.
       const canStayDown = prev.island === p.island
         && segmentInsideRot(stayDownEnvR, stayDownHolesR, prev.xeR, prev.yLine, p.xsR, p.yLine)
-      linkPasses(moves, prev.b, p.a, depth, feedZ, retractZ, feedRate,
-        bothWays, smooth, keepToolDown, maxStayDown, canStayDown)
+      const overrunTurn = !turnBoundaryR.some(poly => [ { x: prev.xeR, y: prev.yLine }, { x: p.xsR, y: p.yLine } ]
+        .some(point => pointInPolygon(point, poly) || distanceToLoop(point, poly) < toolRadius - BOUNDARY_TOL_MM))
+      // Item (c), the owner 11-17: Smooth joins the two passes with arcs at every turn that stays
+      // down. Both passes are shortened onto the arcs' tangent points (never by more than
+      // half of either pass), so the turn stays on the ground the Straight link covers.
+      const turn = smooth && keepToolDown && canStayDown
+        && Math.hypot(p.xsR - prev.xeR, p.yLine - prev.yLine) <= maxStayDown
+        ? smoothTurnBetween(prev, passStartR, p, overrunTurn ? teardropRadius : 0, passExt) : null
+      if (turn) {
+        const cut = moves[moves.length - 1], start = rotBack(turn.start)
+        moves[moves.length - 1] = { ...cut, x: start.x, y: start.y }
+        for (const piece of turn.pieces) {
+          const q = rotBack(piece), centre = piece.arc && rotBack({ x: piece.arc.cx, y: piece.arc.cy })
+          moves.push(centre
+            ? { type: piece.arc!.ccw ? 'arc_ccw' : 'arc_cw', x: q.x, y: q.y, z: depth, cx: centre.x, cy: centre.y, feed: feedRate, role: 'stepover' }
+            : { type: 'feed', x: q.x, y: q.y, z: depth, feed: feedRate, role: 'stepover' })
+          if (overrunTurn) nonCuttingTurns.add(moves[moves.length - 1])
+        }
+        passStartR = turn.pieces[turn.pieces.length - 1].x
+      } else {
+        const walk = bothWays && keepToolDown && canStayDown
+          ? edgeWalk({ x: prev.xeR, y: prev.yLine }, { x: p.xsR, y: p.yLine }) : null
+        if (walk) for (const corner of walk.slice(1)) {
+          const q = rotBack(corner)
+          moves.push({ type: 'feed', x: q.x, y: q.y, z: depth, feed: feedRate, role: 'stepover' })
+          if (overrunTurn) nonCuttingTurns.add(moves[moves.length - 1])
+        } else linkPasses(moves, prev.b, p.a, depth, feedZ, retractZ, feedRate,
+          bothWays, keepToolDown, maxStayDown, canStayDown, overrunTurn, nonCuttingTurns)
+        passStartR = p.xsR
+      }
     }
     // Cut the pass.
     moves.push({ type: 'feed', x: p.b.x, y: p.b.y, z: depth, feed: feedRate, role: 'cut' })
   }
 
+  // 'inside' containment: rows alone leave a scallop against every wall they do not run
+  // along (the cutter is round and may not cross the wall), and a triangle wherever a row
+  // ends on a slanted edge. One lap along the region's own edge faces all of it, from the
+  // end of the last pass and back to it. With Smooth its corners are small arcs.
+  let lapEnd: Pt | undefined
+  if (edgeLap && rPolys.length === 1 && stayDownHolesR.length === 0) {
+    const loop = rPolys[0], lastPass = passes[passes.length - 1], from = { x: lastPass.xeR, y: lastPass.yLine }
+    const edge = edgeOf(loop, from)
+    if (edge >= 0) {
+      const path: Pt[] = [from]
+      for (let k = 1; k <= loop.length; k++) path.push(loop[(edge + k) % loop.length])
+      path.push(from)
+      const lap = path.filter((q, k) => k === 0 || Math.hypot(q.x - path[k - 1].x, q.y - path[k - 1].y) > 1e-6)
+      // The last pass already cut its own line: the lap stops where it meets that pass again.
+      const onPass = (q: Pt) => Math.abs(q.y - lastPass.yLine) < 0.01
+      const lo = Math.min(lastPass.xsR, lastPass.xeR), hi = Math.max(lastPass.xsR, lastPass.xeR)
+      while (lap.length > 2 && onPass(lap[lap.length - 1]) && onPass(lap[lap.length - 2])) {
+        const back = lap[lap.length - 2], stop = Math.min(hi, Math.max(lo, back.x))
+        if (Math.abs(stop - back.x) < 1e-6) { lap.pop(); continue }
+        lap[lap.length - 1] = { x: stop, y: lastPass.yLine }
+        break
+      }
+      const heading = { x: Math.sign(lastPass.xeR - lastPass.xsR), y: 0 }
+      const final = lap[lap.length - 1], before = lap[lap.length - 2], length = Math.hypot(final.x - before.x, final.y - before.y)
+      const cornerPull = Math.min(0.5, toolRadius / 4)
+      const rounded = smooth && heading.x !== 0 && lap.length > 2
+        ? smoothTurn(lap, heading, { x: (final.x - before.x) / length, y: (final.y - before.y) / length },
+          Math.min(Math.abs(lastPass.xeR - passStartR) / 2, cornerPull), cornerPull, cornerPull) : null
+      if (rounded) {
+        const cut = moves[moves.length - 1], start = rotBack(rounded.start)
+        moves[moves.length - 1] = { ...cut, x: start.x, y: start.y }
+        for (const piece of rounded.pieces) {
+          const q = rotBack(piece), centre = piece.arc && rotBack({ x: piece.arc.cx, y: piece.arc.cy })
+          moves.push(centre
+            ? { type: piece.arc!.ccw ? 'arc_ccw' : 'arc_cw', x: q.x, y: q.y, z: depth, cx: centre.x, cy: centre.y, feed: feedRate, role: 'stepover' }
+            : { type: 'feed', x: q.x, y: q.y, z: depth, feed: feedRate, role: 'cut' })
+        }
+        lapEnd = rotBack(rounded.pieces[rounded.pieces.length - 1])
+      } else {
+        for (const corner of lap.slice(1)) { const q = rotBack(corner); moves.push({ type: 'feed', x: q.x, y: q.y, z: depth, feed: feedRate, role: 'cut' }) }
+        lapEnd = rotBack(final)
+      }
+    }
+  }
+
   // Retract at the end of the level.
-  const end = passes[passes.length - 1].b
+  const end = lapEnd ?? passes[passes.length - 1].b
   moves.push({ type: 'rapid', x: end.x, y: end.y, z: retractZ, role: 'rapid' })
 }
 
@@ -736,24 +946,17 @@ function cutLevel(
 function linkPasses(
   moves: ToolpathMove[], fromPt: Pt, toPt: Pt,
   depth: number, feedZ: number, retractZ: number, feedRate: number,
-  bothWays: boolean, smooth: boolean,
-  keepToolDown: boolean, maxStayDown: number, canStayDown: boolean,
+  bothWays: boolean,
+  keepToolDown: boolean, maxStayDown: number, canStayDown: boolean, overrunTurn: boolean, nonCuttingTurns: WeakSet<ToolpathMove>,
 ): void {
   const gap = Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y)
 
   if (bothWays && keepToolDown && canStayDown && gap <= maxStayDown) {
-    // Boustrophedon turn at the overrun end — stay down.
-    if (smooth) {
-      // 180° arc turn (radius = gap/2). The pass ends are in the overrun region
-      // (clear of the part), so the rounded turn loads the tool gradually.
-      // Arc direction: CCW when advancing to +Y in the world frame; we pick by the
-      // sign of the cross product of the incoming heading and the link vector.
-      const cx = (fromPt.x + toPt.x) / 2
-      const cy = (fromPt.y + toPt.y) / 2
-      moves.push({ type: 'arc_cw', x: toPt.x, y: toPt.y, z: depth, cx, cy, feed: feedRate, role: 'stepover' })
-    } else {
-      moves.push({ type: 'feed', x: toPt.x, y: toPt.y, z: depth, feed: feedRate, role: 'stepover' })
-    }
+    // Boustrophedon turn at the overrun end - stay down. A Smooth turn is built by the
+    // caller (smoothTurnBetween); only two collinear pass ends, which have no corner to
+    // round, arrive here with Smooth on.
+    moves.push({ type: 'feed', x: toPt.x, y: toPt.y, z: depth, feed: feedRate, role: 'stepover' })
+    if (overrunTurn) nonCuttingTurns.add(moves[moves.length - 1])
     return
   }
 
@@ -773,10 +976,10 @@ function cutLevelSpiral(
   moves: ToolpathMove[], region: Pt[], depth: number, stepover: number,
   toolRadius: number,
   feedZ: number, clearanceZ: number, feedRate: number, plungeRate: number,
-  climb: boolean, startAngle: number, tolerance: number, coverInsetBoundary: boolean,
+  ccw: boolean, startAngle: number, tolerance: number, coverInsetBoundary: boolean,
 ): void {
   const path = planInwardSpiral(region, stepover, toolRadius, tolerance, startAngle,
-    climb ? 'climb' : 'conventional', coverInsetBoundary)
+    ccw ? 'climb' : 'conventional', coverInsetBoundary)
   const start = path[0]
   // Plan/validate the entire level before emitting its entry. A failed topology
   // never exposes a partially executable substitute path.
@@ -804,11 +1007,12 @@ function cutLevelOffset(
   toolRadius: number,
   feedZ: number, retractZ: number, clearanceZ: number,
   feedRate: number, plungeRate: number,
-  climb: boolean, startAngle: number,
+  ccw: boolean, startAngle: number,
 ): void {
   const minArea = Math.PI * toolRadius * toolRadius * 0.05
-  const root = buildRegionTree(region, stepover, minArea, { n: 5000 })
-  emitOffsetNode(moves, root, depth, feedRate, plungeRate, climb, startAngle,
+  // P1-60: shrunk ring corners snap to the corner they are, so every inner ring comes out square.
+  const root = buildRegionTree(region, stepover, minArea, { n: 5000 }, { squareShrunkCorners: true })
+  emitOffsetNode(moves, root, depth, feedRate, plungeRate, ccw, startAngle,
     true, null, feedZ, retractZ, clearanceZ)
   // Lift after the last sub-region.
   const last = moves[moves.length - 1]
@@ -819,14 +1023,14 @@ function cutLevelOffset(
 // point. `prevPt` is where the tool currently is (null for the root).
 function emitOffsetNode(
   moves: ToolpathMove[], node: RegionNode, depth: number,
-  feedRate: number, plungeRate: number, climb: boolean, startAngle: number,
+  feedRate: number, plungeRate: number, ccw: boolean, startAngle: number,
   isRoot: boolean, prevPt: Pt | null,
   feedZ: number, retractZ: number, clearanceZ: number,
 ): Pt {
   let lastPt: Pt = prevPt ?? node.rings[0][0]
   for (let ri = 0; ri < node.rings.length; ri++) {
     let ring = ensureCCW(node.rings[ri]) as Pt[]
-    if (!climb) ring = [...ring].reverse() as Pt[]   // climb → CCW; conventional → CW
+    if (!ccw) ring = [...ring].reverse() as Pt[]   // traversal resolved from remaining stock
     const startIdx = (isRoot && ri === 0)
       ? nearestAngleIdx(ring, centroid(ring), startAngle)   // root entry oriented by Pass-angle
       : nearestIdx(ring, lastPt)
@@ -863,7 +1067,7 @@ function emitOffsetNode(
     lastPt = c
   } else {
     for (const child of node.children)
-      lastPt = emitOffsetNode(moves, child, depth, feedRate, plungeRate, climb, startAngle,
+      lastPt = emitOffsetNode(moves, child, depth, feedRate, plungeRate, ccw, startAngle,
         false, lastPt, feedZ, retractZ, clearanceZ)
   }
   return lastPt

@@ -1,14 +1,21 @@
 import { useText } from '../../../i18n'
-import type { ReactNode } from 'react'
-import { Image } from 'lucide-react'
+import { Toggle } from '../../kit'
+import { useContext, type ReactNode } from 'react'
+import { InModeCardContext } from '../runtime/modeSlot'
+import { ReferenceImageCard } from './ReferenceImageCard'
+import { Image } from '../../modals/modalIcons'
 import type { ReferenceImagePayload } from '../../../referenceImage/referenceImage'
 import { DockedPanel } from '../workbench/DockedPanel'
 import { SliderRow } from '../relief/ReliefPanel'
 import { NumericInput } from '../../ui/NumericInput'
 import { fmtDim, parseDimToMm, unitLabel, type Units } from '../../../lib/ui/unitFormat'
 
-export function ReferenceImagePanel({ payload, units, embedded, visibility, onPlace, onOpacity, onRename, onCalibrate, onToggleLock, onClose }: { payload: ReferenceImagePayload; units: Units; embedded?: boolean; visibility?: ReactNode; onPlace(patch: Partial<ReferenceImagePayload>): void; onOpacity(value: number): void; onRename(name: string): void; onCalibrate(): void; onToggleLock(): void; onClose(): void }) {
+export function ReferenceImagePanel({ payload, units, embedded, visibility, onPlace, onOpacity, onRename, onCalibrate, onToggleLock, onClose, onMove }: { payload: ReferenceImagePayload; units: Units; embedded?: boolean; visibility?: ReactNode; onMove?(): void; onPlace(patch: Partial<ReferenceImagePayload>): void; onOpacity(value: number): void; onRename(name: string): void; onCalibrate(): void; onToggleLock(): void; onClose(): void }) {
   const workbenchText = useText('sketch-and-model-workbench')
+  // the New UI's Properties card: one kit card, as Form and Relief draw there
+  const inCard = useContext(InModeCardContext)
+  if (inCard && !embedded) return <ReferenceImageCard payload={payload} onPlace={onPlace} onOpacity={onOpacity} onRename={onRename}
+    onCalibrate={onCalibrate} onToggleLock={onToggleLock} onClose={onClose} onMove={onMove} />
   const fields = <>
     {visibility}
     <div className="relief-row">
@@ -35,14 +42,14 @@ export function ReferenceImagePanel({ payload, units, embedded, visibility, onPl
       <NumericInput ariaLabel={workbenchText('ReferenceImagePanel.angle')} value={payload.angleDeg ?? 0} onChange={(angleDeg) => onPlace({ angleDeg })} />
       <span>{workbenchText('ReferenceImagePanel.deg')}</span>
     </div>
-    <label className="relief-row"><input type="checkbox" data-testid="reference-image-flip-horizontal"
-      checked={payload.flipHorizontal === true} onChange={() => onPlace({ flipHorizontal: !payload.flipHorizontal })} />{workbenchText('ReferenceImagePanel.flipHorizontal')}</label>
-    <label className="relief-row"><input type="checkbox" data-testid="reference-image-flip-vertical"
-      checked={payload.flipVertical === true} onChange={() => onPlace({ flipVertical: !payload.flipVertical })} />{workbenchText('ReferenceImagePanel.flipVertical')}</label>
+    <div className="relief-row"><Toggle inputTestId="reference-image-flip-horizontal" ariaLabel={workbenchText('ReferenceImagePanel.flipHorizontal')} label={workbenchText('ReferenceImagePanel.flipHorizontal')}
+      on={payload.flipHorizontal === true} onChange={() => onPlace({ flipHorizontal: !payload.flipHorizontal })} /></div>
+    <div className="relief-row"><Toggle inputTestId="reference-image-flip-vertical" ariaLabel={workbenchText('ReferenceImagePanel.flipVertical')} label={workbenchText('ReferenceImagePanel.flipVertical')}
+      on={payload.flipVertical === true} onChange={() => onPlace({ flipVertical: !payload.flipVertical })} /></div>
     {!payload.scaleLocked && <button type="button" className="modal-btn modal-btn-ghost" data-testid="reference-image-calibrate" onClick={onCalibrate}>{workbenchText('ReferenceImagePanel.calibrate')}</button>}
-    <label className="relief-row">
-      <input type="checkbox" data-testid="reference-image-lock-scale" checked={payload.scaleLocked === true} onChange={onToggleLock} />
-      {workbenchText('ReferenceImagePanel.lockScale')}</label>
+    <div className="relief-row">
+      <Toggle inputTestId="reference-image-lock-scale" ariaLabel={workbenchText('ReferenceImagePanel.lockScale')} label={workbenchText('ReferenceImagePanel.lockScale')}
+        on={payload.scaleLocked === true} onChange={() => onToggleLock()} /></div>
   </>
   if (embedded) return <section className="reference-image2d-panel" data-testid="reference-image-palette" aria-label={workbenchText('ReferenceImagePanel.referenceImage', { name: String(payload.name) })}>
     <div className="sketch-section-heading">{workbenchText('ReferenceImagePanel.referenceImage', { name: String((payload.name) ?? '') })}</div>

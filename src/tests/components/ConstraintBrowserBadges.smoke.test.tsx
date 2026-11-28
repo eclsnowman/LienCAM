@@ -33,7 +33,7 @@ function d1xd2Sketch(): Sketch {
     driving: false, value: 3.5, d2: 4.25,
   }
   return {
-    id: 'badge-test-sketch', layerId: 'layer-1',
+    id: 'badge-test-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
     entities: [{
       id: 'chamfer-line', kind: 'line', construction: false,
       start: { x: 0, y: 0 }, end: { x: 3.5, y: 4.25 },

@@ -189,7 +189,7 @@ describe('UI-62 sketch entry viewport part picking', () => {
     const state = useCamStore.getState()
     expect(state.activeModal).toBeNull()
     expect(state.viewer.mode).toBe('sketch')
-    expect(state.activeSketch?.layerId).toBe('single-layer')
+    expect(state.activeSketch?.currentLayerId).toBe('single-layer')
     expect(state.viewer.selectedGeometryId).toBe(SINGLE_PART_ID)
     expect(setSelectedPart).toHaveBeenCalledWith(SINGLE_PART_ID)
   })
@@ -207,7 +207,7 @@ describe('UI-62 sketch entry viewport part picking', () => {
     expect(screen.getByText('Outer Profile')).not.toBeNull()
     fireEvent.click(screen.getByText('Hole Pattern'))
 
-    expect(useCamStore.getState().activeSketch?.layerId).toBe('multi-layer-b')
+    expect(useCamStore.getState().activeSketch?.currentLayerId).toBe('multi-layer-b')
     expect(useCamStore.getState().viewer.mode).toBe('sketch')
   })
 
@@ -246,7 +246,7 @@ describe('UI-62 sketch entry viewport part picking', () => {
     expect(screen.getByTestId('sketch-entry-part-pick-banner')).not.toBeNull()
     expect(pickedPart).not.toBeNull()
     act(() => { pickedPart?.(SINGLE_PART_ID) })
-    expect(useCamStore.getState().activeSketch?.layerId).toBe('single-layer')
+    expect(useCamStore.getState().activeSketch?.currentLayerId).toBe('single-layer')
   })
 
   it('posts a hover console line naming the candidate part', () => {

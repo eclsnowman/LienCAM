@@ -164,7 +164,7 @@ describe('over-defined conflict resolution (real solver)', () => {
       { id: 'h-b', kind: 'horizontal', line: 'l1' },
     ]
     const sk: Sketch = {
-      id: 'sk', layerId: 'layer', entities: [l1],
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [l1],
       constraints, dimensions: [], solveStatus: null,
     }
     useCamStore.getState().setActiveSketch(sk)

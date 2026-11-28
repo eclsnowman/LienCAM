@@ -1,0 +1,6 @@
+.starter-vises { min-width: 310px; padding: 6px; }
+.starter-vises > .kit-menuitem { gap: 12px; padding: 4px 10px; }
+.starter-vises > button:disabled { opacity: 0.6; cursor: wait; }
+.starter-vises img { object-fit: contain; border-radius: 3px; }
+.starter-vises > .starter-vises-help { display: flex; justify-content: flex-end; padding-top: 10px; }
+.starter-vises > p { padding: 0 10px; max-width: 310px; }

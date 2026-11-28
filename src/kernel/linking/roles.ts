@@ -1,6 +1,6 @@
-// WO-3026 (alpha.3 A3-12): the one move-role vocabulary (12 roles, both lanes) with
-// one feed row per role, and the 3D lane's 8 IR roles mapped onto it as today
-// (parity policy `link.roles`; emitting all 12 directly in 3D is the MD-62 card).
+// WO-3026 (alpha.3 A3-12): the shared move-role vocabulary with one feed row
+// per role, and the 3D lane's IR roles mapped onto it as today. WO-3472 adds
+// non-cutting Link; emitting every role directly in 3D is the MD-62 card.
 //
 // The rows record today's behaviour, measured on production runs (the parity test):
 // the rate each role is fed at, whether the move carries its own feed (2.5D) or
@@ -8,7 +8,7 @@
 // rate today. Those exceptions are kept, not fixed - fixing them is MD-62.
 
 import type { MoveRole } from '../../types'
-import { MOVE_MOTION_BY_ROLE, STOCK_CUTTING_BY_ROLE, type MoveMotion } from '../../lib/cam/stockCuttingRoles'
+import { MOVE_MOTION_BY_ROLE, STOCK_CUTTING_BY_ROLE, motionRoleClass, type MoveMotion } from './moveRoles'
 import type { IrMoveRole } from './ir'
 
 /** The resolved rates a role can be fed at (today's ResolvedFeedrates keys). */
@@ -21,9 +21,9 @@ export type RoleRate =
   | 'fastTraverseRate'
   | 'finishRate'
 
-/** The 12 roles, in the order src/types MoveRole declares them. */
+/** The 14 roles, in the order src/types MoveRole declares them (WO-3472). */
 export const MOVE_ROLES = [
-  'rapid', 'cut', 'helix', 'ramp', 'plunge', 'stepover', 'fast_traverse',
+  'rapid', 'cut', 'helix', 'ramp', 'plunge', 'link', 'stepover', 'fast_traverse',
   'lead_in', 'lead_out', 'retract', 'loop_back', 'wall_follow', 'finish',
 ] as const satisfies readonly MoveRole[]
 
@@ -81,6 +81,7 @@ export const ROLE_FEED_TABLE: Readonly<Record<LinkRole, RoleFeedRow>> = Object.f
   ]),
   plunge: row('plunge', 'plungeRate'),
   retract: row('retract', 'leadOutRate'), // preview-only; no CAM producer
+  link: row('link', 'feedRate'),
   stepover: row('stepover', 'feedRate'),
   fast_traverse: row('fast_traverse', 'fastTraverseRate', true),
   lead_in: row('lead_in', 'leadInRate'),
@@ -109,6 +110,7 @@ export const IR_ROLE_TO_LINK_ROLE: Readonly<Record<IrMoveRole, LinkRole>> = Obje
   ramp: 'ramp',
   lead_in: 'lead_in',
   lead_out: 'lead_out',
+  link: 'link',
   stepover: 'stepover',
   finish: 'finish',
 })
@@ -120,6 +122,7 @@ export const IR_ROLE_TO_RATE: Readonly<Record<Exclude<IrMoveRole, 'rapid'>, Role
   ramp: 'rampRate',
   lead_in: 'leadInRate',
   lead_out: 'leadOutRate',
+  link: 'feedRate',
   stepover: 'feedRate',
   finish: 'finishRate',
 })
@@ -132,12 +135,15 @@ export const DEFERRED_ROLES: readonly LinkRole[] = Object.freeze(
 /** The feed a 2.5D move ends up with at the output boundary: its own feed wins; a
  *  feed-less deferred role takes its row's rate; anything else stays feed-less. */
 export function resolveRoleFeed(
-  move: { feed?: number; role?: string },
+  move: { feed?: number; role?: string; motionRole?: 'cut' | 'finish' },
   rates: Readonly<Record<RoleRate, number>>,
 ): number | undefined {
   if (typeof move.feed === 'number') return move.feed
   if (move.role === undefined) return undefined
   if (!Object.prototype.hasOwnProperty.call(ROLE_FEED_TABLE, move.role)) return undefined
-  const entry = ROLE_FEED_TABLE[move.role as LinkRole]
+  const entry = ROLE_FEED_TABLE[motionRoleClass(move.role, move.motionRole) as LinkRole]
   return entry.deferred && entry.rate !== null ? rates[entry.rate] : undefined
 }
+
+// The feeds service consumes the role authority through its existing allowed table.
+export { motionRoleClass } from './moveRoles'

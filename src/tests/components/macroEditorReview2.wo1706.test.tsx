@@ -25,6 +25,7 @@ const { useCamStore } = await import('../../store')
 const { useMachineActions } = await import('../../store/machineActionsStore')
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { MacroPanel } = await import('../../components/machine/MacroPanel')
+const { SpindlePanel } = await import('../../components/machine/SpindlePanel')
 const { MachineActionsModal } = await import('../../components/machine/MachineActionsModal')
 const { useControlJogKeys, dialogOpen } = await import('../../hooks/useControlJogKeys')
 const {
@@ -61,6 +62,7 @@ function ControlSurface() {
   const [actionsOpen, setActionsOpen] = useState(false)
   return (
     <>
+      <SpindlePanel onOpenActions={() => setActionsOpen(true)} />
       <MacroPanel onOpenActions={() => setActionsOpen(true)} rpm={10000} />
       <MachineActionsModal open={actionsOpen} onClose={() => setActionsOpen(false)} />
     </>
@@ -121,7 +123,9 @@ describe('WO-1706 review 2: dialogs stop keyboard jog, closed dialogs do not', (
     const jog = vi.spyOn(getMachineController(), 'jog')
     render(<ControlSurface />)
 
-    fireEvent.click(screen.getByRole('button', { name: /machine actions/i }))
+    // UI-DESIGN-RULES 6.1 (owner 11-18): in the New UI the machine actions door is the Spindle
+    // heading button (sliders icon inside), no longer a separate "Configure machine actions" icon.
+    fireEvent.click(screen.getByTestId('control-spindle-gear'))
     expect(dialogOpen()).toBe(true)
     fireEvent.keyDown(document.body, { key: 'ArrowUp' })
     expect(jog).not.toHaveBeenCalled()

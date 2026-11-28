@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -31,10 +32,10 @@ interface FooterEvidence {
 }
 
 const before = JSON.parse(
-  readFileSync('src/tests/evidence/WO-1112/measurements.before.json', 'utf8'),
+  readFileSync(fixturePath('src/tests/fixtures/WO-1112/measurements.before.json'), 'utf8'),
 ) as FooterEvidence
 const after = JSON.parse(
-  readFileSync('src/tests/evidence/WO-1112/measurements.json', 'utf8'),
+  readFileSync(fixturePath('src/tests/fixtures/WO-1112/measurements.json'), 'utf8'),
 ) as FooterEvidence
 
 const viewportTags = (evidence: FooterEvidence) => evidence.captures.map(

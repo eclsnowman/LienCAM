@@ -1,8 +1,8 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { featureDisplayName, geometryDisplayName, pickedFaceDisplayName, readableInternalIds } from '../../lib/operatorLabels'
 
@@ -30,33 +30,39 @@ interface Evidence {
 }
 let evidence: Evidence
 beforeAll(async () => {
-  const out = process.env.WO2858_EVIDENCE === '1' ? 'src/tests/evidence/WO-2858' : mkdtempSync(join(tmpdir(), 'wo2858-'))
-  await promisify(execFile)(process.execPath, ['src/tests/evidence/WO-2858/capture.mjs'], { timeout: 240000, env: { ...process.env, WO2858_OUT: out } })
-  evidence = JSON.parse(readFileSync(`${out}/${process.env.WO2858_PHASE ?? 'round2-after'}.json`, 'utf8'))
+  const scratch = resolve('.test-scratch/wo2858')
+  mkdirSync(scratch, { recursive: true })
+  const out = process.env.WO2858_EVIDENCE === '1' ? 'src/tests/fixtures/WO-2858' : mkdtempSync(join(scratch, 'capture-'))
+  await promisify(execFile)(process.execPath, ['src/tests/fixtures/WO-2858/capture.mjs'], { timeout: 240000, env: { ...process.env, WO2858_OUT: out } })
+  evidence = JSON.parse(readFileSync(fixturePath(`${out}/${process.env.WO2858_PHASE ?? 'round2-after'}.json`), 'utf8'))
 }, 250000)
 
 describe('WO-2858 production naming surfaces', () => {
-  it('names both same-feature models in the geometry tree and every source picker', () => {
-    for (const text of [evidence.tree, ...Object.values(evidence.sources).map(options => options.join('\n'))]) {
+  // Owner 2026-10-28 F6 / WO-3463: Setup lists parts; source pickers qualify each body.
+  it('names both parts in Setup and qualifies the bodies in available source pickers', () => {
+    expect(evidence.tree).toContain('Bracket A')
+    expect(evidence.tree).toContain('Knob B')
+    expect(Object.keys(evidence.sources).length).toBeGreaterThan(0)
+    for (const text of Object.values(evidence.sources).map(options => options.join('\n'))) {
       expect(text).toContain('Bracket A - Extrude F1')
       expect(text).toContain('Knob B - Extrude F1')
     }
   })
-  it('finds each CAM geometry row by its displayed name and preserves raw-name matching', () => {
-    for (const label of ['Bracket A - Extrude F1', 'Knob B - Extrude F1']) {
+  it('finds each Setup part by its displayed name and shows both with the search clear', () => {
+    for (const label of ['Bracket A', 'Knob B']) {
       expect(evidence.treeFilters[label]).toHaveLength(1)
       expect(evidence.treeFilters[label][0]).toContain(label)
     }
-    expect(evidence.treeFilters['Extrude F1']).toHaveLength(2)
+    expect(evidence.treeFilters['']).toHaveLength(2)
   })
   it('refreshes the CAM filter after model-only renames with the query unchanged', () => {
     expect(evidence.renameGeometryUnchanged).toBe(true)
     expect(evidence.renamedAwayRows).toEqual([])
     expect(evidence.renamedRows).toHaveLength(1)
-    expect(evidence.renamedRows[0]).toContain('Renamed bracket - Extrude F1')
+    expect(evidence.renamedRows[0]).toContain('Renamed bracket')
     expect(evidence.restoredAwayRows).toEqual([])
     expect(evidence.restoredRows).toHaveLength(1)
-    expect(evidence.restoredRows[0]).toContain('Bracket A - Extrude F1')
+    expect(evidence.restoredRows[0]).toContain('Bracket A')
   })
   it('finds the Model tree sketch by its displayed name', () => {
     expect(evidence.modelFilteredRows).toHaveLength(1)

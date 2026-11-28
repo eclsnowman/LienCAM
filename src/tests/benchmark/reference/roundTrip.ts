@@ -64,8 +64,21 @@ export function postedGeometryView(plan: PlannedStep, tool: Tool, dialectId: str
   const origin = plan.sourceWcsOrigin ?? { x: 0, y: 0, z: 0 }
   const scale = 10 ** config.format.xyzDecimals
   const written = (m: ToolpathMove) => [m.x - origin.x, m.y - origin.y, m.z - origin.z].map(v => Math.round(v * scale)).join(',')
+  // Architect 11-12 (P1-T2): count on the coordinates the file holds. Each X/Y/Z (and arc
+  // centre) is rounded to the dialect's decimals, so a point a straight line passes through
+  // (a feed change) reads the same tiny turn here as in the re-import.
+  const snap = (v: number, o: number) => Math.round((v - o) * scale) / scale + o
+  // The file holds an arc centre as I/J from the arc's start, each rounded on its own: the centre
+  // a controller reads is the written start plus the written offset, not the rounded centre.
+  const rounded = walked.map((m, k) => {
+    const r: ToolpathMove = { ...m, x: snap(m.x, origin.x), y: snap(m.y, origin.y), z: snap(m.z, origin.z) }
+    const from = walked[k - 1]
+    if (m.cx !== undefined) r.cx = from ? snap(from.x, origin.x) + Math.round((m.cx - from.x) * scale) / scale : snap(m.cx, origin.x)
+    if (m.cy !== undefined) r.cy = from ? snap(from.y, origin.y) + Math.round((m.cy - from.y) * scale) / scale : snap(m.cy, origin.y)
+    return r
+  })
   let last = ''
-  return programView(walked, feeds).filter(move => {
+  return programView(rounded, feeds).filter(move => {
     const at = written(move)
     const keep = at !== last || move.type === 'arc_cw' || move.type === 'arc_ccw'
     last = at

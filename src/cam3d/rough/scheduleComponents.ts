@@ -7,6 +7,8 @@ import {
 
 export interface AdaptiveDepthComponentPlan extends AdaptiveComponentPlan {
   readonly levelIndex: number;
+  /** A local floor skim cannot stand in for a full upper clearing plane. */
+  readonly floorOnly?: boolean;
   readonly z: number;
   readonly component: RegionComponent;
 }
@@ -25,6 +27,33 @@ export function componentsOverlap(
     'intersect',
   );
   return intersection.length > 0 && netArea(intersection) > 1e-8;
+}
+
+// Look through local floor planes to the preceding bulk plane. Otherwise a
+// skim in one pocket could sever another pocket's upper-stock dependency.
+function depthDependencies<T extends AdaptiveDepthComponentPlan>(
+  byLevel: ReadonlyMap<number, T[]>, levels: readonly number[], add: (parent: T, child: T) => void,
+): void {
+  for (let li = 1; li < levels.length; li++) {
+    for (const child of byLevel.get(levels[li])!) {
+      for (let ui = li - 1; ui >= 0; ui--) {
+        const upper = byLevel.get(levels[ui])!;
+        const overlapping = upper.filter(parent => componentsOverlap(parent.component, child.component));
+        const local = upper.every(parent => parent.floorOnly);
+        // A local skin owns no stock in an unrelated pocket. Look through it
+        // to the full plane that actually established the child's depth.
+        if (local) {
+          for (const parent of overlapping) add(parent, child);
+          continue;
+        }
+        // A closed floor does not overlap the lower bulk that exposes open
+        // shelves. Its real parent is the preceding full plane above the face.
+        if (child.floorOnly && upper[0].z < child.z && overlapping.length === 0) continue;
+        for (const parent of overlapping.length > 0 ? overlapping : upper) add(parent, child);
+        break;
+      }
+    }
+  }
 }
 
 export interface AdaptiveTerraceCandidate {
@@ -89,16 +118,9 @@ export function scheduleAdaptiveDepthBranchesWithTerraces<T extends AdaptiveDept
     children.get(parent)!.add(child);
   };
 
-  for (let li = 1; li < levels.length; li++) {
-    const upper = byLevel.get(levels[li - 1])!;
-    const lower = byLevel.get(levels[li])!;
-    for (const child of lower) {
-      const overlapping = upper.filter(parent => componentsOverlap(parent.component, child.component));
-      for (const parent of overlapping.length > 0 ? overlapping : upper) {
-        addEdge(bulkNodes.get(parent)!, bulkNodes.get(child)!);
-      }
-    }
-  }
+  depthDependencies(byLevel, levels, (parent, child) => {
+    addEdge(bulkNodes.get(parent)!, bulkNodes.get(child)!);
+  });
 
   for (const candidate of terraces) {
     const lowerPlans = byLevel.get(candidate.lowerLevelIndex) ?? [];
@@ -210,19 +232,10 @@ export function scheduleAdaptiveDepthBranches<T extends AdaptiveDepthComponentPl
     children.set(plan, new Set());
   }
 
-  for (let li = 1; li < levels.length; li++) {
-    const upper = byLevel.get(levels[li - 1])!;
-    const lower = byLevel.get(levels[li])!;
-    for (const child of lower) {
-      const overlapping = upper.filter(parent =>
-        componentsOverlap(parent.component, child.component));
-      const requiredParents = overlapping.length > 0 ? overlapping : upper;
-      for (const parent of requiredParents) {
-        parents.get(child)!.add(parent);
-        children.get(parent)!.add(child);
-      }
-    }
-  }
+  depthDependencies(byLevel, levels, (parent, child) => {
+    parents.get(child)!.add(parent);
+    children.get(parent)!.add(child);
+  });
 
   const done = new Set<T>();
   const ordered: T[] = [];

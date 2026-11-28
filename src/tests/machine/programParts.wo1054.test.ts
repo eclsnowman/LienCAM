@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 
 import { createElement } from 'react'
@@ -8,6 +9,9 @@ import { buildProgramParts } from '../../lib/program/programParts'
 import type { MachineConfig, Project, Setup, ToolpathMove } from '../../types'
 import { makeMachine, makeOp, makeStock, makeWcs } from '../post/helpers'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 // ControlPage owns the MDI gate under test. Its program preview owns a WebGL
 // canvas that is unrelated to this behavior and unavailable in jsdom.
@@ -233,8 +237,10 @@ describe('WO-1054 session executes one operator program as controller-sized part
     expect(stoppedAtConfirmedIdle).toBe(true)
     expect(load).toHaveBeenCalledTimes(1)
     expect(useMachineControl.getState().programReadiness.reason).toContain('Stop/Reset')
+    // Control QA 11-27 finding 6: the operator's Stop/Reset ends the job as a
+    // stop ('empty', nothing armed), never as a failed cycle.
     expect(useMachineControl.getState().job).toMatchObject({
-      phase: 'failed',
+      phase: 'empty',
       totalLines: 6_284,
       ackedLines: 4_000,
     })
@@ -397,7 +403,7 @@ describe('WO-1054 session executes one operator program as controller-sized part
     expect(jog).not.toHaveBeenCalled()
 
     render(createElement(ControlPage))
-    const mdiInput = screen.getByTestId('control-mdi-input') as HTMLInputElement
+    const mdiInput = controlDetail('control-mdi-input') as HTMLInputElement
     expect(mdiInput.disabled).toBe(true)
     expect(mdiInput.placeholder).toBe('A program is running - MDI is locked out.')
     expect(sendMdiLine('G0 X1')).toBe(false)

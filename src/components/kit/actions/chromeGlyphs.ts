@@ -1,0 +1,186 @@
+// WO-3304: the small monochrome chrome glyphs of the M1 pictures (app bar, windows, console): drawn on
+// a 16 grid with a 1.5 stroke in the current colour. The command-icon family (WO-3286) stays the
+// source of every other id; `Icon` falls back to these only for an id the family does not have.
+export const CHROME_GLYPHS: Readonly<Record<string, string>> = {
+  home: '<path d="M2.5 7.5L8 3l5.5 4.5V13h-4V9.5h-3V13h-4z"/>',
+  // the File menu: an open folder, the sign other software uses for Open / File
+  folder: '<path d="M2 4.5V12.5h12V6H7.5L6.2 4.5z"/>',
+  // the File and Help menus (WO-3304): the signs other software uses
+  'file-new': '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M8 7.5v4M6 9.5h4"/>',
+  'file-import': '<path d="M2.5 9.5v3.5h11V9.5"/><path d="M8 2.5v7M5.5 7.2L8 9.7l2.5-2.5"/>',
+  'file-export': '<path d="M2.5 9.5v3.5h11V9.5"/><path d="M8 9.7v-7M5.5 5L8 2.5 10.5 5"/>',
+  'file-recent': '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/>',
+  info: '<circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6"/><circle cx="8" cy="5.2" r=".4"/>',
+  save: '<path d="M3 3h8l2 2v8H3z"/><path d="M5.5 3v3h5V3M5.5 13V9.5h5V13"/>',
+  undo: '<path d="M5.5 4L2.5 7l3 3"/><path d="M2.5 7h7a3.5 3.5 0 010 7H7"/>',
+  redo: '<path d="M10.5 4l3 3-3 3"/><path d="M13.5 7h-7a3.5 3.5 0 000 7H9"/>',
+  // a gear: eight teeth round a hub, the sign other software uses for Settings
+  settings: '<path d="M12.7 6.6L14.3 6.7L14.3 9.3L12.7 9.4L12.3 10.3L13.3 11.5L11.5 13.3L10.3 12.3L9.4 12.7L9.3 14.3L6.7 14.3L6.6 12.7L5.7 12.3L4.5 13.3L2.7 11.5L3.7 10.3L3.3 9.4L1.7 9.3L1.7 6.7L3.3 6.6L3.7 5.7L2.7 4.5L4.5 2.7L5.7 3.7L6.6 3.3L6.7 1.7L9.3 1.7L9.4 3.3L10.3 3.7L11.5 2.7L13.3 4.5L12.3 5.7z"/><circle cx="8" cy="8" r="2"/>',
+  help: '<circle cx="8" cy="8" r="6"/><path d="M6.2 6.3a1.9 1.9 0 113 1.5c-.8.5-1.2.9-1.2 1.7"/><circle cx="8" cy="11.6" r=".4"/>',
+  warning: '<path d="M8 2L15 14H1zM8 6v4"/><circle cx="8" cy="12" r=".4"/>',
+  library: '<path d="M3 2.5v11M6 2.5v11M9 3l3.5 10"/>',
+  close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+  // M3 (B10): Hide / Show (an eye) and Show only this (an eye with one solid square) in right-click menus
+  eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+  'eye-solo': '<path d="M1.5 7S3.8 3 7.5 3s6 4 6 4"/><circle cx="7.5" cy="7.2" r="1.7"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx=".6" fill="currentColor"/>',
+  plus: '<path d="M8 3.5v9M3.5 8h9"/>',
+  // P11-9: New Operation (operation.create) named this id and no set drew it: a menu row showed the
+  // placeholder square. A sheet with a plus, the File menu's New sign.
+  'op-new': '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M8 7.5v4M6 9.5h4"/>',
+  search: '<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/>',
+  right: '<path d="M6 4l4 4-4 4"/>',
+  // Design redo step 5: the timeline's step buttons (start, back one, forward one, end), the media-player signs
+  'step-first': '<path d="M4 3.5v9M12 3.5L6.5 8l5.5 4.5z"/>',
+  'step-prev': '<path d="M11 3.5L5 8l6 4.5z"/>',
+  'step-next': '<path d="M5 3.5L11 8l-6 4.5z"/>',
+  'pause-bars': '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  'step-last': '<path d="M12 3.5v9M4 3.5L9.5 8 4 12.5z"/>',
+  left: '<path d="M10 4l-4 4 4 4"/>',
+  // P7-20: Align part (Setup > Stock, fixed): the stock dashed, the part solid against one side (top view)
+  'align-left': '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1" stroke-dasharray="2 1.6"/><rect x="1.75" y="5.5" width="5" height="5" rx=".5" fill="currentColor"/>',
+  'align-right': '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1" stroke-dasharray="2 1.6"/><rect x="9.25" y="5.5" width="5" height="5" rx=".5" fill="currentColor"/>',
+  'align-front': '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1" stroke-dasharray="2 1.6"/><rect x="5.5" y="9.25" width="5" height="5" rx=".5" fill="currentColor"/>',
+  'align-back': '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1" stroke-dasharray="2 1.6"/><rect x="5.5" y="1.75" width="5" height="5" rx=".5" fill="currentColor"/>',
+  'align-centre': '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1" stroke-dasharray="2 1.6"/><rect x="5.5" y="5.5" width="5" height="5" rx=".5" fill="currentColor"/>',
+  down: '<path d="M4 6l4 4 4-4"/>',
+  warn: '<path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.3" r=".4"/>',
+  // M3 File/Help menus
+  machine: '<path d="M2 13.5h12M3 13.5V3h10v10.5M3 6h10M7.5 6v3.5M6.5 9.5h2"/>',
+  keyboard: '<rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/><path d="M4 7h1M7.5 7h1M11 7h1M5 10h6"/>',
+  messages: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.8" cy="4" r=".5"/><circle cx="2.8" cy="8" r=".5"/><circle cx="2.8" cy="12" r=".5"/>',
+  tour: '<circle cx="8" cy="8" r="6"/><path d="M6.6 5.4v5.2l4.1-2.6z"/>',
+  assistant: '<path d="M7.5 2l1.3 3.7 3.7 1.3-3.7 1.3L7.5 12 6.2 8.3 2.5 7l3.7-1.3zM12.5 10.5l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5z"/>',
+  storage: '<ellipse cx="8" cy="3.8" rx="5" ry="1.8"/><path d="M3 3.8v8.4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V3.8M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8"/>',
+  tool: '<path d="M6.5 1.5h3v4h-3zM7 5.5v7l1 2 1-2v-7M7 8l2-1M7 10.5l2-1"/>',
+  // ribbon drop-downs (10-31): the pin that puts a tool on the ribbon, Reset pins, and the menu
+  // rows that had no icon
+  pin: '<path d="M5.5 2.5h5M6.8 2.5v4L4.5 9.5h7L9.2 6.5v-4M8 9.5v4"/>',
+  reset: '<path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.3v3h3"/>',
+  delete: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5"/>',
+  reference: '<path d="M5 3.5Q3 8 5 12.5M11 3.5Q13 8 11 12.5M6.5 8h3"/>',
+  glyphs: '<path d="M3 13h10M8 13V4"/><circle cx="11.5" cy="5" r="1.5"/>',
+  project: '<path d="M5 2.5h6v3.5H5zM2 12.5h12"/><path d="M8 6.5v5" stroke-dasharray="1.5 1.5"/>',
+  'pattern-linear': '<path d="M1.5 6.5h3.3v3.3H1.5zM6.35 6.5h3.3v3.3h-3.3zM11.2 6.5h3.3v3.3h-3.3z"/>',
+  'pattern-circular': '<circle cx="8" cy="3" r="1.3"/><circle cx="12.3" cy="5.5" r="1.3"/><circle cx="12.3" cy="10.5" r="1.3"/><circle cx="8" cy="13" r="1.3"/><circle cx="3.7" cy="10.5" r="1.3"/><circle cx="3.7" cy="5.5" r="1.3"/>',
+  'pattern-path': '<path d="M3 12C6 12 6 4.2 13 4.2" stroke-dasharray="1.4 2"/><circle cx="3" cy="12" r="1.3"/><circle cx="7.4" cy="7.6" r="1.3"/><circle cx="12.6" cy="4.2" r="1.3"/>',
+  // WO-3383 (spec 8.0): the New UI's row actions, card header buttons and view tools, which drew a stock
+  // icon set before; one monochrome line set for all chrome
+  'eye-off': '<path d="M1.5 8S4 3.5 8 3.5c1.2 0 2.3.4 3.2 1M14.5 8s-2.5 4.5-6.5 4.5c-1.2 0-2.3-.4-3.2-1"/><path d="M2.5 13.5l11-11"/>',
+  lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+  'lock-open': '<rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/>',
+  more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
+  edit: '<path d="M10.5 2.5l3 3-8 8H2.5v-3z"/><path d="M9 4l3 3"/>',
+  camera: '<path d="M2 5h3l1.2-1.8h3.6L11 5h3v8H2z"/><circle cx="8" cy="9" r="2.3"/>',
+  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 5.5v-3h-8v8h3"/>',
+  // P10-13: the pick-hidden-edges filter, a box with its rear edges dashed
+  'edge-hidden': '<path d="M2.5 5.5h8v8h-8zM2.5 5.5l3-3h8v8l-3 3M10.5 5.5l3-3"/><path d="M5.5 2.5v8M5.5 10.5h8" stroke-dasharray="1.2 1.3"/>',
+  cube: '<path d="M8 1.8l5.5 3v6.4L8 14.2l-5.5-3V4.8z"/><path d="M2.5 4.8L8 7.8l5.5-3M8 7.8v6.4"/>',
+  fit: '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>',
+  // the view cube's floor-grid toggle (icon audit): a 3 x 3 grid
+  grid: '<path d="M2.5 2.5h11v11h-11zM6.2 2.5v11M9.8 2.5v11M2.5 6.2h11M2.5 9.8h11"/>',
+  // icon audit: the Post card's download, expand and send
+  download: '<path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13.5h10"/>',
+  expand: '<path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/>',
+  send: '<path d="M2.5 7.6L13.5 2.5 8.4 13.5 7.2 8.8z"/><path d="M7.2 8.8l6.3-6.3"/>',
+  // a card's drag handle (icon audit 2): two columns of three dots
+  grip: '<path d="M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01" stroke-width="2.2"/>',
+  // the sketch menu's Paste (icon audit 2): a clipboard
+  paste: '<path d="M5.5 3H3.5v11h9V3h-2"/><path d="M6 2h4v2.5H6z"/>',
+  // Architect 11-04 (#448): each of spindle CW / CCW and coolant mist / flood has its own picture
+  'spindle-cw': '<circle cx="8" cy="9" r="1.3"/><path d="M3.2 8.2A4.9 4.9 0 0 1 12.6 7"/><path d="M13.3 4.2l-.7 2.8-2.8-.8"/><path d="M8 14v-2.4"/>',
+  'spindle-ccw': '<circle cx="8" cy="9" r="1.3"/><path d="M12.8 8.2A4.9 4.9 0 0 0 3.4 7"/><path d="M2.7 4.2l.7 2.8 2.8-.8"/><path d="M8 14v-2.4"/>',
+  mist: '<path d="M8 2c-1.5 2-2.2 3.3-2.2 4.3a2.2 2.2 0 0 0 4.4 0C10.2 5.3 9.5 4 8 2z"/><path d="M3 11h.01M6 12h.01M10 12h.01M13 11h.01M4.5 14h.01M8 14.5h.01M11.5 14h.01" stroke-width="2"/>',
+  flood: '<path d="M8 1.5c-1.6 2.2-2.4 3.6-2.4 4.7a2.4 2.4 0 0 0 4.8 0c0-1.1-.8-2.5-2.4-4.7z"/><path d="M1.8 11.2c1 .8 2.1.8 3.1 0s2.1-.8 3.1 0 2.1.8 3.1 0 2.1-.8 3.1 0M1.8 14c1 .8 2.1.8 3.1 0s2.1-.8 3.1 0 2.1.8 3.1 0 2.1-.8 3.1 0"/>',
+  'view-iso': '<path d="M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11"/><path d="M8 4.8l3 1.7v3.2L8 11.4 5 9.7V6.5z"/><path d="M5 6.5l3 1.6 3-1.6M8 8.1v3.3"/>',
+  route: '<circle cx="3.5" cy="12.5" r="1.5"/><circle cx="12.5" cy="3.5" r="1.5"/><path d="M5 12.5h5.5a2.25 2.25 0 0 0 0-4.5h-5a2.25 2.25 0 0 1 0-4.5H11"/>',
+  locate: '<circle cx="8" cy="8" r="4"/><circle cx="8" cy="8" r="1"/><path d="M8 1.5v2.5M8 12v2.5M1.5 8H4M12 8h2.5"/>',
+  'file-code': '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/><path d="M7 8.5L5.8 10 7 11.5M9 8.5l1.2 1.5L9 11.5"/>',
+  'collapse-all': '<path d="M5 2.5L8 5.5l3-3M5 13.5l3-3 3 3"/>',
+  'expand-all': '<path d="M5 5.5L8 2.5l3 3M5 10.5l3 3 3-3"/>',
+  'list-tree': '<path d="M2.5 3h11M6 8h7.5M6 13h7.5M3.5 3v10M3.5 8H6M3.5 13H6"/>',
+  'panel-left-close': '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10.5 6L8.5 8l2 2"/>',
+  'panel-right-close': '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M10 2.5v11M5.5 6l2 2-2 2"/>',
+  sliders: '<path d="M2.5 4.5h4M9.5 4.5h4M2.5 11.5h7M12.5 11.5h1"/><circle cx="8" cy="4.5" r="1.5"/><circle cx="11" cy="11.5" r="1.5"/>',
+  swap: '<path d="M2.5 5.5h10M10 3l2.5 2.5L10 8M13.5 10.5h-10M6 8l-2.5 2.5L6 13"/>',
+  unlink: '<path d="M6.5 4.5l1-1a2.8 2.8 0 0 1 4 4l-1 1M9.5 11.5l-1 1a2.8 2.8 0 0 1-4-4l1-1"/><path d="M2.5 2.5l2 2M11.5 11.5l2 2"/>',
+  'to-floor': '<path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 13.5h11"/>',
+  magnet: '<path d="M3.5 2.5v5.5a4.5 4.5 0 0 0 9 0V2.5h-3V8a1.5 1.5 0 0 1-3 0V2.5z"/><path d="M3.5 5h3M9.5 5h3"/>',
+  drag: '<path d="M8 1.5v13M1.5 8h13M6 3.5l2-2 2 2M6 12.5l2 2 2-2M3.5 6l-2 2 2 2M12.5 6l2 2-2 2"/>',
+  'face-down': '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 10h12"/>',
+  turn: '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.3v3h-3"/><circle cx="8" cy="8" r=".6"/>',
+  'scan-plane': '<path d="M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11M3.5 8h9"/>',
+  // WO-3395 (C2): the Control glyphs, drawn on the same 16 grid and 1.5 stroke, in place of the stock
+  // icons the Control panels used (src/components/machine/controlIcons.tsx maps them)
+  up: '<path d="M4 10l4-4 4 4"/>',
+  'arrow-up': '<path d="M8 13.5v-11M4 6.5l4-4 4 4"/>',
+  'arrow-down': '<path d="M8 2.5v11M4 9.5l4 4 4-4"/>',
+  'to-top': '<path d="M3 2.5h10M8 14V5.5M4.5 9L8 5.5 11.5 9"/>',
+  'to-bottom': '<path d="M3 13.5h10M8 2v8.5M4.5 7L8 10.5 11.5 7"/>',
+  check: '<path d="M3 8.5l3.2 3.2L13 4.5"/>',
+  crosshair: '<circle cx="8" cy="8" r="5.5"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/>',
+  plug: '<path d="M6 2v3M10 2v3M4 5h8v2.5a4 4 0 0 1-8 0zM8 11.5V14"/>',
+  'plug-zap': '<path d="M6 2v3M10 2v3M4 5h8v2.5a4 4 0 0 1-8 0zM8 11.5V14"/><path d="M8.6 6.2L7.2 8.3h1.6L7.4 10.4"/>',
+  'circle-check': '<circle cx="8" cy="8" r="6"/><path d="M5.3 8.2l1.8 1.8 3.6-3.7"/>',
+  'circle-play': '<circle cx="8" cy="8" r="6"/><path d="M6.8 5.6v4.8L10.6 8z"/>',
+  'circle-pause': '<circle cx="8" cy="8" r="6"/><path d="M6.6 5.8v4.4M9.4 5.8v4.4"/>',
+  'circle-stop': '<circle cx="8" cy="8" r="6"/><rect x="5.9" y="5.9" width="4.2" height="4.2" rx=".4"/>',
+  'circle-off': '<circle cx="8" cy="8" r="6"/><path d="M3.8 3.8l8.4 8.4"/>',
+  'octagon-x': '<path d="M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5z"/><path d="M6 6l4 4M10 6l-4 4"/>',
+  hourglass: '<path d="M4 2h8M4 14h8M5 2v2.5L8 8l3-3.5V2M5 14v-2.5L8 8l3 3.5V14"/>',
+  'skip-back': '<path d="M4 3.5v9M12 3.5L6.5 8l5.5 4.5z"/>',
+  'skip-forward': '<path d="M12 3.5v9M4 3.5L9.5 8 4 12.5z"/>',
+  gamepad: '<path d="M4.5 4.5h7a3 3 0 0 1 3 3.2l-.4 3.3a1.6 1.6 0 0 1-2.8.8L10 10H6l-1.3 1.8a1.6 1.6 0 0 1-2.8-.8l-.4-3.3a3 3 0 0 1 3-3.2z"/><path d="M5 6.8v2M4 7.8h2"/><circle cx="10.5" cy="7.3" r=".4"/><circle cx="11.8" cy="8.6" r=".4"/>',
+  cpu: '<rect x="4" y="4" width="8" height="8" rx="1"/><rect x="6.3" y="6.3" width="3.4" height="3.4"/><path d="M6.3 2v2M9.7 2v2M6.3 12v2M9.7 12v2M2 6.3h2M2 9.7h2M12 6.3h2M12 9.7h2"/>',
+  ask: '<path d="M8 2.5a5.5 5.5 0 0 0-4.8 8.2L2.5 13.5l2.9-.7A5.5 5.5 0 1 0 8 2.5z"/><path d="M6.6 6.5a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.8.6-.8 1.2"/><circle cx="8" cy="10.8" r=".4"/>',
+  park: '<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M6.5 11.5V5h2.3a2 2 0 0 1 0 4H6.5"/>',
+  'edit-box': '<path d="M7 3H3.5v9.5H13V9"/><path d="M11.5 2l2.5 2.5-5.5 5.5H6v-2.5z"/>',
+  mountain: '<path d="M1.5 13l4.5-8 3 5 1.5-2.5 4 5.5z"/>',
+  upload: '<path d="M2.5 10v3.5h11V10"/><path d="M8 10V2.5M5 5.5l3-3 3 3"/>',
+  link: '<path d="M6.5 9.5l3-3"/><path d="M7.5 4.5l1-1a2.8 2.8 0 0 1 4 4l-1 1M8.5 11.5l-1 1a2.8 2.8 0 0 1-4-4l1-1"/>',
+  refresh: '<path d="M13 8a5 5 0 0 1-8.6 3.5M3 8a5 5 0 0 1 8.6-3.5"/><path d="M11.8 2v2.7H9.1M4.2 14v-2.7h2.7"/>',
+  phone: '<rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7.2 12.3h1.6"/>',
+  'file-search': '<path d="M9 2H4v12h3.5M9 2l3 3v2.5M9 2v3h3"/><circle cx="10.5" cy="10.5" r="2"/><path d="M12 12l1.8 1.8"/>',
+  'file-open': '<path d="M9 2H4v12h8V5zM9 2v3h3"/><path d="M8 12V7.5M6 9.5l2-2 2 2"/>',
+  scan: '<path d="M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11"/>',
+  notes: '<path d="M3.5 2h7v12h-7z"/><path d="M2.5 5h2M2.5 8h2M2.5 11h2"/><path d="M12.5 5.5l1.5 1.5-4 4H8.5V9.5z"/>',
+  drops: '<path d="M5.5 2.5S3 5.6 3 7.3a2.5 2.5 0 0 0 5 0C8 5.6 5.5 2.5 5.5 2.5zM11 7s-2 2.4-2 3.8a2 2 0 0 0 4 0C13 9.4 11 7 11 7z"/>',
+  fan: '<circle cx="8" cy="8" r="1.3"/><path d="M8 6.7C7 4.5 7.8 2.3 9.8 2.6c1.6.3 1.4 2.6-1.8 4.1zM9.3 8.3c2.4-.3 4.2 1.2 3.4 3-.7 1.5-2.9.6-3.4-3zM6.8 8.6c-1.3 2-3.6 2.4-4.3.5-.5-1.5 1.6-2.5 4.3-.5z"/>',
+  star: '<path d="M8 2l1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z"/>',
+  // Icon audit item 4 (11-04): the dialogs' signs (modals/modalIcons.tsx), the shapes other software uses
+  ban: '<circle cx="8" cy="8" r="5.8"/><path d="M3.9 3.9l8.2 8.2"/>',
+  'box-select': '<path d="M2.5 5V2.5H5M7 2.5h2M11 2.5h2.5V5M13.5 7v2M13.5 11v2.5H11M9 13.5H7M5 13.5H2.5V11M2.5 9V7"/>',
+  boxes: '<rect x="2" y="8.5" width="5" height="5" rx=".5"/><rect x="9" y="8.5" width="5" height="5" rx=".5"/><rect x="5.5" y="2.5" width="5" height="5" rx=".5"/>',
+  bug: '<rect x="5" y="5" width="6" height="8.5" rx="3"/><path d="M8 7.5v6M5 8.5H2.5M11 8.5h2.5M5 11.5H3M11 11.5h2M6.2 5.2L5 3.2M9.8 5.2L11 3.2"/>',
+  circle: '<circle cx="8" cy="8" r="5.5"/>',
+  'circle-dot': '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/>',
+  combine: '<rect x="2.5" y="2.5" width="7" height="7" rx="1"/><rect x="6.5" y="6.5" width="7" height="7" rx="1"/>',
+  external: '<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5"/><path d="M11.5 9.5v4h-9v-9h4"/>',
+  gauge: '<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="M8 11.5l2.5-3.5"/>',
+  hand: '<path d="M5 8.5V4a1 1 0 0 1 2 0v3.5V3a1 1 0 0 1 2 0v4.5V4a1 1 0 0 1 2 0v5c0 2.8-1.7 4.5-4 4.5-1.6 0-2.6-.8-3.5-2.2L2.3 8.6a1 1 0 0 1 1.6-1.1z"/>',
+  image: '<rect x="2" y="3" width="12" height="10" rx="1"/><circle cx="5.5" cy="6.5" r="1.2"/><path d="M2.5 12l4-4 3 3 2-2 2.5 2.5"/>',
+  layers: '<path d="M8 2.5l5.5 3L8 8.5l-5.5-3z"/><path d="M2.5 8.5L8 11.5l5.5-3M2.5 11L8 14l5.5-3"/>',
+  'list-checks': '<path d="M2.5 4l1.2 1.2L6 3M2.5 10l1.2 1.2L6 9"/><path d="M8.5 4.2h5M8.5 10.2h5"/>',
+  loader: '<path d="M8 2a6 6 0 1 0 6 6"/>',
+  'map-pin': '<path d="M8 14s-4.5-4.2-4.5-7.5a4.5 4.5 0 0 1 9 0C12.5 9.8 8 14 8 14z"/><circle cx="8" cy="6.5" r="1.5"/>',
+  pointer: '<path d="M3.5 2.5l9 3.8-3.8 1.4-1.4 3.8z"/>',
+  'move-3d': '<path d="M8 8V2.5M8 8l5 2.8M8 8l-5 2.8"/><path d="M6.6 3.9L8 2.5l1.4 1.4M11.1 11.6l1.9-.8-.3-2M4.9 11.6L3 10.8l.3-2"/>',
+  'pen-tool': '<path d="M8 2.5l4.5 6-2 4.5h-5l-2-4.5z"/><path d="M8 2.5v5"/><circle cx="8" cy="8.5" r="1"/>',
+  ruler: '<path d="M2 10.5L10.5 2 14 5.5 5.5 14z"/><path d="M5 7.5l1.5 1.5M7 5.5l1 1M9 3.5l1.5 1.5M3 9.5l1 1"/>',
+  scissors: '<circle cx="4.5" cy="4.5" r="2"/><circle cx="4.5" cy="11.5" r="2"/><path d="M6.2 5.5L13.5 12M6.2 10.5L13.5 4"/>',
+  spline: '<path d="M2.5 12.5C5 12.5 5 3.5 8 3.5s3 9 5.5 9"/>',
+  square: '<rect x="3" y="3" width="10" height="10" rx="1"/>',
+  target: '<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="3"/><circle cx="8" cy="8" r=".6"/>',
+  tornado: '<path d="M2 3h12M3.5 6h9M5 9h6M6.5 12h3"/>',
+  'triangle-right': '<path d="M3 13V3l10 10z"/>',
+  waves: '<path d="M1.5 6c1.6-1.5 3-1.5 4.3 0s2.7 1.5 4.3 0 3-1.5 4.4 0M1.5 10.5c1.6-1.5 3-1.5 4.3 0s2.7 1.5 4.3 0 3-1.5 4.4 0"/>',
+  waypoints: '<circle cx="3.5" cy="8" r="1.5"/><circle cx="8" cy="3.5" r="1.5"/><circle cx="12.5" cy="8" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M4.6 6.9l2.3-2.3M9.1 4.6l2.3 2.3M11.4 9.1l-2.3 2.3"/>',
+}
+
+// React compares dangerouslySetInnerHTML by object identity, not text: a fresh { __html } each render
+// rewrites the svg on every commit. One frozen object per glyph id, built once from the table above.
+const NO_MARKUP = Object.freeze({ __html: '' })
+const CHROME_MARKUP: Readonly<Record<string, { readonly __html: string }>> =
+  Object.fromEntries(Object.entries(CHROME_GLYPHS).map(([id, html]) => [id, Object.freeze({ __html: html })]))
+export function chromeGlyphMarkup(id: string): { readonly __html: string } {
+  return Object.hasOwn(CHROME_MARKUP, id) ? CHROME_MARKUP[id] : NO_MARKUP
+}

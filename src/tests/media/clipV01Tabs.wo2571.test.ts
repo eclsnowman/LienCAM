@@ -1,10 +1,11 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 // @ts-expect-error external recorder has no TS declaration
 import { validateSequence } from '../../../tools/capture/clips-v2/v01.mjs'
 
-const evidence = 'src/tests/evidence/WO-2571/'
-const read = (name: string) => JSON.parse(readFileSync(evidence + name, 'utf8'))
+const evidence = 'src/tests/fixtures/WO-2571/'
+const read = (name: string) => JSON.parse(readFileSync(fixturePath(evidence + name), 'utf8'))
 
 describe('WO-2571 recorded tab reveal', () => {
   it('uses regenerated application moves that reach below the tab tops', () => {
@@ -21,7 +22,7 @@ describe('WO-2571 recorded tab reveal', () => {
   })
 
   it('requires the finished orbit, Compare, fade, and a five-second hold', () => {
-    const sequence = JSON.parse(readFileSync('tools/capture/clips-v2/v01.json', 'utf8'))
+    const sequence = JSON.parse(readFileSync(fixturePath('tools/capture/clips-v2/v01.json'), 'utf8'))
     expect(validateSequence(sequence).steps.slice(-2).map((s: { action: string }) => s.action)).toEqual(['compare', 'opacity'])
     for (const steps of [sequence.steps.slice(0, -2), [...sequence.steps.slice(0, -2), sequence.steps.at(-1), sequence.steps.at(-2)]]) {
       expect(() => validateSequence({ ...sequence, steps })).toThrow()
@@ -53,10 +54,10 @@ describe('WO-2571 recorded tab reveal', () => {
     const samples = read('telemetry.json')
     expect(samples.length).toBeGreaterThan(2000)
     expect(samples.every((s: { wcsGizmo: boolean; stockGizmo: boolean; originMarkerVisible: boolean }) => s.wcsGizmo === false && s.stockGizmo === false && s.originMarkerVisible === true)).toBe(true)
-    expect(readdirSync(evidence + 'last-5s').filter(x => x.endsWith('.jpg'))).toHaveLength(150)
+    expect(readdirSync(fixturePath(evidence + 'last-5s')).filter(x => x.endsWith('.jpg'))).toHaveLength(150)
     expect(read('motion.json').last5sDumpFrames).toBe(150)
-    expect(readFileSync(evidence + 'last-5s.mp4').length).toBeGreaterThan(10000)
-    for (const name of ['cutting.jpg', 'finished-decoded.jpg']) expect(readFileSync(evidence + name).length).toBeGreaterThan(50000)
+    expect(readFileSync(fixturePath(evidence + 'last-5s.mp4')).length).toBeGreaterThan(10000)
+    for (const name of ['cutting.jpg', 'finished-decoded.jpg']) expect(readFileSync(fixturePath(evidence + name)).length).toBeGreaterThan(50000)
   })
 
   it('holds a steep finished-stock view so the channel walls do not hide the tab bridges', () => {

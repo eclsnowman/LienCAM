@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2015 Jack Qiao
 /* Orbiting-method No-Fit Polygon (NFP) - the geometry workhorse for nesting.
  *
  * PORTED from the vendored SVGnest geometry core

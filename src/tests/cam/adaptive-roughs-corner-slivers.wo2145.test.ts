@@ -53,7 +53,7 @@ const TOOL_D = 6
 /** 'pad': a rounded rectangle (vertical corner radius 6) - its long walls lie ON the box.
  *  'oval': an oval knob - it touches its box at four points only. Both carry the 3 mm top round. */
 type Shape = 'pad' | 'oval'
-/** 'around part' is the New Operation default (useStockBoundary off); 'all stock' turns it on. */
+/** 'around part' sets useStockBoundary off; 'all stock' (the New Operation default since WO-3330) turns it on. */
 type Mode = 'around part' | 'all stock'
 let currentShape: Shape = 'pad'
 
@@ -135,7 +135,7 @@ function runRough(shape: Shape, mode: Mode): Promise<SolidOperationReading> {
     // The default stock: exactly the part's box.
     stock: { kind: 'auto', offsetXY: 0, offsetZTop: 0, offsetZBottom: 0 },
     operations: [{ kind: 'adaptive_3d', source: 'current_material', toolDiameter: TOOL_D,
-      ...(mode === 'all stock' ? { params: { useStockBoundary: true } } : {}) }],
+      params: { useStockBoundary: mode === 'all stock' } }],
   }).then((readings) => readings[0])
 }
 
@@ -238,7 +238,7 @@ describe('WO-2145: Adaptive roughs a rounded part whose stock is exactly its box
 // --- evidence: plan view of the rough over the part and its box stock ---------
 
 function writePlanPicture(shape: Shape, mode: Mode, moves: readonly ToolpathMove[]): void {
-  const dir = resolve(process.cwd(), 'src/tests/evidence/WO-2145')
+  const dir = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2145')
   mkdirSync(dir, { recursive: true })
   const png = resolve(dir, `rough-plan-${shape}-${mode.replace(' ', '-')}.png`)
   // DELETE FIRST: a stale artifact must never be mistaken for a fresh shot.

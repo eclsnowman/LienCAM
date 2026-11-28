@@ -175,7 +175,6 @@ vi.mock('../../store/machineControlStore', async (importOriginal) => {
   })
 })
 
-const cw = () => screen.getByTestId('control-spindle-cw')
 /** Every refusal the panel reported, in order. The console is append-only, so
  *  tests that used to assert "the sentence is gone" now assert "no NEW refusal
  *  was reported" - which is the property that actually mattered. */
@@ -197,16 +196,17 @@ beforeEach(() => {
   estopNeedsReset.mockReturnValue(false)
 })
 
-describe('WO-474: a refused press does not pretend it worked', () => {
+describe.each(['cw', 'ccw'] as const)('WO-474: a refused %s press does not pretend it worked', direction => {
+  const start = () => screen.getByTestId(`control-spindle-${direction}`)
   it('does NOT latch the button when the command was refused', () => {
     commandSpindle.mockReturnValue({ ok: false, route: 'calls', reason: ESTOP_BLOCKS_MOTION })
     estopNeedsReset.mockReturnValue(true)
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
+    fireEvent.click(start())
 
     // The whole defect, as one assertion.
-    expect(isLatched(cw())).toBe(false)
+    expect(isLatched(start())).toBe(false)
   })
 
   // WO-474 item 1 changed what this test PROVES, and it is a better property.
@@ -219,7 +219,7 @@ describe('WO-474: a refused press does not pretend it worked', () => {
     estopNeedsReset.mockReturnValue(false)
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
+    fireEvent.click(start())
 
     expect(refusals()).toHaveLength(1)
     // WO-1789: the sentence names the software latch and CLEAR, not the
@@ -234,7 +234,7 @@ describe('WO-474: a refused press does not pretend it worked', () => {
     estopNeedsReset.mockReturnValue(true)
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
+    fireEvent.click(start())
 
     expect(refusals()).toHaveLength(1)
     expect(refusals()[0]).not.toMatch(/E-STOP/i)
@@ -244,9 +244,9 @@ describe('WO-474: a refused press does not pretend it worked', () => {
     commandSpindle.mockReturnValue({ ok: true, route: 'calls' })
     render(<SpindlePanel onOpenActions={() => {}} />)
 
-    fireEvent.click(cw())
+    fireEvent.click(start())
 
-    expect(isLatched(cw())).toBe(true)
+    expect(isLatched(start())).toBe(true)
     expect(refusals()).toEqual([])
   })
 
@@ -304,14 +304,14 @@ describe('WO-474: a refused press does not pretend it worked', () => {
     commandSpindle.mockReturnValue({ ok: false, route: 'calls', reason: ESTOP_BLOCKS_MOTION })
     estopNeedsReset.mockReturnValue(true)
     render(<SpindlePanel onOpenActions={() => {}} />)
-    fireEvent.click(cw())
+    fireEvent.click(start())
     expect(refusals()).toHaveLength(1)
 
     commandSpindle.mockReturnValue({ ok: true, route: 'calls' })
     estopNeedsReset.mockReturnValue(false)
-    fireEvent.click(cw())
+    fireEvent.click(start())
 
     expect(refusals()).toHaveLength(1) // still just the first one
-    expect(isLatched(cw())).toBe(true)
+    expect(isLatched(start())).toBe(true)
   })
 })

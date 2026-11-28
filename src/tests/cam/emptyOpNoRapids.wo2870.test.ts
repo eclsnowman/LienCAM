@@ -35,12 +35,20 @@ const contour: ToolpathMove[] = [
   move({ type: 'rapid', x: 60, y: 50, z: 10, role: 'rapid' }),
 ]
 
-interface Build { pocketStatus?: Operation['status']; stopBeforePocket?: boolean; pocketLast?: boolean }
+// #890 (701508cf81): the cleared journey Pocket came back as a rapid to clearance
+// and one fed link there (this fixture's Clearance is Z10) - a link connects cuts,
+// so it is still nothing to cut.
+const linkOnlyPocket: ToolpathMove[] = [
+  move({ type: 'rapid', x: 27.731, y: 35, z: 10, role: 'rapid' }),
+  move({ type: 'feed', x: 21.95, y: 31.063, z: 10, feed: 5000, role: 'link' }),
+]
+
+interface Build { pocketStatus?: Operation['status']; stopBeforePocket?: boolean; pocketLast?: boolean; pocketMoves?: ToolpathMove[] }
 
 function build(opts: Build = {}) {
   const operations: Operation[] = [
     makeOp({ id: 'face', name: 'Face 1', type: 'face', toolId: 't1', toolpathMoves: face }),
-    makeOp({ id: 'pocket', name: 'Pocket 3', type: 'pocket_2d', toolId: 't2', toolpathMoves: emptyPocket }),
+    makeOp({ id: 'pocket', name: 'Pocket 3', type: 'pocket_2d', toolId: 't2', toolpathMoves: opts.pocketMoves ?? emptyPocket }),
     makeOp({ id: 'contour', name: 'Contour 4', type: 'contour_2d', toolId: 't1', toolpathMoves: contour }),
   ]
   if (opts.pocketLast) operations.push(operations.splice(1, 1)[0])
@@ -90,6 +98,15 @@ describe('WO-2870 an operation with nothing left to cut posts no motion', () => 
       expect(out.slice(at).some(l => /X60/.test(l))).toBe(true)
     })
   }
+
+  it('a Pocket after the Face that cleared it, holding only a fed link, posts only its line', () => {
+    const result = post(UCCNC_CONFIG, { pocketMoves: linkOnlyPocket })
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+    const out = lines(result.combined!.gcode)
+    expect(out.filter(sayNothing)).toHaveLength(1)
+    expect(out.some(l => /X27\.731|X21\.95|F5000/.test(l))).toBe(false)
+    expect(out.some(l => /\bT2\b/.test(l))).toBe(false)
+  })
 
   it('the program context still builds (the line belongs to no operation span)', () => {
     const result = post(UCCNC_CONFIG, {}, { programContext: true })

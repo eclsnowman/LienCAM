@@ -44,7 +44,7 @@ const words = {
   stateArmed: 'armed',
   stateActive: 'stepping',
   stateAway: 'paused - Control is not in use',
-  stateStale: 'paused - the gamepad stopped reporting',
+  stateStale: 'stopped - page paused between gamepad reads; let go of every button',
   stateInvalid: 'paused - the gamepad reported a bad reading',
   stateNotEligible: 'jog is not available now',
   stateStopped: 'stopped - let go of every button',

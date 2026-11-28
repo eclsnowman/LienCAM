@@ -1,19 +1,11 @@
-// WO-3026 (alpha.3 A3-12): the 3D finishing linker (Parallel, Scallop, Pencil), copied
-// from src/cam3d/pathbuild/index.ts (read-only, not edited). Changes from the original:
-// this header, the imports, the traverse standoff read from the kernel standoff table
-// (row finish_3d_traverse, today's 1 mm), and corridorEscapeMm exported as the corridor
-// keep-down proof (parity `link.keepdown_proof`). Everything below the imports is today's
-// text; the original header follows for the record.
-//
 // cam3d L5: path builder -- links pre-sampled surface passes into one IR
 // move program (rapids, plunges, ramp lead-ins, cuts, stay-down links).
 //
-// Layering: this module is PURE -- no kernel, no clipper, no three imports.
+// Uses production stock sweeps and the shared link contract; no store or UI imports.
 // Cut geometry arrives fully sampled (dense polylines already ON the drop
 // surface) and is NEVER resampled here; the only surface queries the builder
-// needs (stay-down connector feasibility + link z values) go through an
-// injected async sampler callback, so unit tests drive it with synthetic
-// surfaces and the strategy layer wires it to GeometryKernel.dropPoints.
+// no longer treats the finished surface as remaining-stock clearance. The
+// sampler parameter is retained for existing callers; links query stock instead.
 //
 // Determinism (D-006): fixed iteration order, no RNG, no time dependence.
 // Identical passes + heights + policy + a deterministic sampler give a
@@ -30,10 +22,20 @@
 //                         the degenerate-entry flag)
 //   lead  -> 'lead_in'    ramp descent along the pass line onto its start
 //   cut   -> 'cut'        on-surface pass geometry
-//   link  -> 'stepover'   stay-down cross-link between adjacent passes
+//   link  -> 'link' or rapid, proved against stock BEFORE the move
 
 import type { IrMove } from './ir';
+import { createCutReplay, underRemovingReplay } from './cutReplay';
+export { underRemovingReplay } from './cutReplay';
+import { linkRuntime, type CutterSpec } from './runtime';
+import { planNonCuttingLink, type RasterLinkContext } from './nonCuttingLink';
+import { feedRapidsNearStock, finishFloorHop } from './finishHop';
+import { createDetachedLinks } from './detachedLink';
+export { ENTRY_SIDE_ENGAGEMENT } from './detachedLink';
 import { standoffMm } from './standoffs';
+import { plannerLiftReason, stampLiftProofCell, tagIrLifts } from './liftTags';
+import { enterPass } from './passEntry';
+import { AREA_READ_SPREAD, covers, cuttingTransition, ENGAGEMENT_STEP_MM, engagementWalk, passTangent, readLocalStock, resample, sequentialEngagement, type CuttingTransitionRefusal } from './cuttingTransition';
 
 /**
  * Z vocabulary per the repo convention (ADR-0002 local-alias rule: drop
@@ -74,13 +76,11 @@ export type PathBuildHeights = {
  * material - never level with it", because his own project resolved clearance
  * to EXACTLY the stock top (z=15.000) and that is not a clearance plane.
  *
- * DECIDE AND LOG (LIENCAM rule 3): 1 mm is the standoff chosen here. It is the
- * smallest gap that still reads as air on a machine whose stock top is itself
- * only known to setup accuracy; it is not tuned to any fixture. Operator can
- * reverse it -- nothing else in the builder depends on the value, only on it
- * being > 0.
+ * Spec L7/H1: positioning above a proven complete material envelope uses
+ * the same positive gap as Adaptive 3D. Lateral flights against remaining
+ * stock retain the separate standing-stock gap, never Feed Height (L5).
  */
-export const TRAVERSE_STANDOFF_MM = standoffMm('finish_3d_traverse');
+export const TRAVERSE_STANDOFF_MM = standoffMm('material_top');
 
 /**
  * Samples the drop surface at arbitrary (x, y) pairs (x0,y0,x1,y1,...),
@@ -92,23 +92,12 @@ export const TRAVERSE_STANDOFF_MM = standoffMm('finish_3d_traverse');
 export type ConnectorSampler = (xy: Float64Array) => Promise<Float64Array>;
 
 export type LinkPolicy = {
+  cutter?: CutterSpec;
+  linking?: RasterLinkContext;
   /** Pass spacing (mm); the stay-down rule keys off it. */
   stepover: number;
-  /**
-   * Contact radius of the cutter driving these passes (mm, = diameter / 2).
-   * REQUIRED, and deliberately not defaulted: it is the only in-engine PROOF
-   * that a stay-down link crosses cleared territory (WO-127 fix round, finding
-   * 2). Cutting a pass sweeps the tool body through a corridor of this radius
-   * about the pass, so a connector that stays inside that corridor runs over
-   * ground the tool itself just cut; one that leaves it runs over ground
-   * NOTHING has touched, where in-process stock may still stand full height.
-   * The proof is on the WHOLE CUTTER, not its centreline -- see P1 and
-   * `corridorEscapeMm` for what "stays inside" is actually measured as.
-   *
-   * A default here would be a guess about the machine, which is the exact
-   * failure mode this WO exists to close, so the type forces every caller to
-   * state it.
-   */
+  /** Legacy geometry-only callers state the radius. Production also supplies
+   * the actual cutter and remaining stock below; a radius is never clearance. */
   cutterContactRadiusMm: number;
   /**
    * Ramp lead-in descent angle from horizontal, degrees, in (0, 90).
@@ -116,25 +105,38 @@ export type LinkPolicy = {
    */
   rampAngleDeg?: number;
   /**
-   * Stay-down gate: max |sampled surface z - straight chord z| along the
-   * connector (mm). A larger deviation means a ridge or valley between the
-   * passes -- retract over it instead of feeding across. Default = stepover.
+   * Finish stay-down limit (owner 11-18 seed, wired by F1b): how far the surface between two
+   * passes may rise above the higher of the pass end and the next pass start (mm) for the finish
+   * floor hop to ride over it. A higher ridge is a real climb: the planner's route takes it.
+   * Default = stepover.
    */
   maxStayDownDeviationZ?: number;
-  /** Connector surface sampling step (mm). Default = stepover / 2. */
+  /** Legacy sampling hint, retained for callers; stock proof owns link clearance. */
   connectorSampleStep?: number;
   /** Alternate pass direction (odd-index passes reversed). Default true. */
   zigzag?: boolean;
+  /** Spec E-NOTICE: where a skipped entry is reported (the operation's notices). */
+  onEntryNotice?: (message: string) => void;
+  /** The owner 11-18: each ring step tried as a stay-down cutting transition, bridged or refused by name. */
+  onRingStep?: (outcome: RingStepOutcome) => void;
 };
 
+/** One closed-ring step: bridged at cutting feed (worst bite, mm, and its limit) or refused by name. */
+export type RingStepOutcome =
+  | { bridged: true; pass: number; worstEngagementMm: number; limitMm: number; lengthMm: number }
+  | { bridged: false; pass: number; refusal: CuttingTransitionRefusal | 'not-adjacent' | 'slower' }
+  /** The owner 11-18 seed: the finish floor hop rode over the gap instead (rise above the higher end, mm). */
+  | { bridged: false; hopped: true; kind: 'ride' | 'hop'; pass: number; riseMm: number };
+
 const DEFAULT_RAMP_ANGLE_DEG = 10;
+
 const Z_EPS = 1e-9;
 
 function fail(msg: string): never {
   throw new Error(`pathbuild: ${msg}`);
 }
 
-function validateInputs(
+export function validateInputs(
   passes: readonly Float64Array[],
   heights: PathBuildHeights,
   policy: LinkPolicy,
@@ -183,82 +185,6 @@ function validateInputs(
   if (!(step > 0) || !Number.isFinite(step)) fail(`invalid connectorSampleStep ${step}`);
 }
 
-/** xy distance from (px, py) to the segment (ax, ay)-(bx, by). */
-function pointSegmentDistance(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-): number {
-  const vx = bx - ax;
-  const vy = by - ay;
-  const lenSq = vx * vx + vy * vy;
-  let t = 0;
-  if (lenSq > 0) {
-    t = ((px - ax) * vx + (py - ay) * vy) / lenSq;
-    if (t < 0) t = 0;
-    else if (t > 1) t = 1;
-  }
-  const dx = px - (ax + vx * t);
-  const dy = py - (ay + vy * t);
-  return Math.sqrt(dx * dx + dy * dy);
-}
-
-/**
- * How far the WHOLE CUTTER walks out of the corridor the previous pass swept,
- * in mm -- the quantity WO-266 exists to measure, and the one the WO-260
- * reproduction prints as "unproved intrusion".
- *
- * The previous pass swept a corridor of radius r about its centreline, so the
- * ground it PROVED clear reaches r sideways. A connector point c carries the
- * cutter's far edge out to `dist(c, previousPass) + r`. Subtract the proven
- * reach and the excess is exactly `dist(c, previousPass)`: the escape is the
- * connector's own distance from the swept centreline, and the cutter radius
- * cancels. That is why LENGTH is the wrong question and DIRECTION is the right
- * one -- a connector running ALONG the corridor escapes by 0 however long it
- * is, while one running ACROSS it escapes by its full length.
- *
- * Returns an upper bound, computed without sampling: `dist(P(t), segment)` is
- * convex in t, so over the connector the distance to ONE segment peaks at an
- * end. Taking the cheapest segment gives `min_j max_t g_j(t)`, which is >=
- * `max_t min_j g_j(t)`. Erring high can only refuse a link, never accept one.
- * It is EXACT whenever a single segment is nearest at both ends, which is every
- * link between straight passes -- the whole raster regime.
- *
- * The slack costs nothing where it matters. A connector lying ALONG a densely
- * sampled pass is truly contained (escape 0) but scores at most `len / 2` here,
- * because the segment straddling its midpoint sits within `len / 2` of both
- * ends. Connectors are already gated at `len <= 2 * stepover`, so that bound is
- * at most `stepover` -- inside the allowance P1 grants. An along-corridor link
- * is therefore never refused by the approximation, only by the outer gate.
- */
-export function corridorEscapeMm(
-  previousPass: Float64Array,
-  ex: number,
-  ey: number,
-  sx: number,
-  sy: number,
-): number {
-  let escape = Infinity;
-  const n = previousPass.length / 3;
-  for (let i = 1; i < n; i++) {
-    const ax = previousPass[(i - 1) * 3];
-    const ay = previousPass[(i - 1) * 3 + 1];
-    const bx = previousPass[i * 3];
-    const by = previousPass[i * 3 + 1];
-    const atStart = pointSegmentDistance(ex, ey, ax, ay, bx, by);
-    const atEnd = pointSegmentDistance(sx, sy, ax, ay, bx, by);
-    const worst = atStart > atEnd ? atStart : atEnd;
-    if (worst < escape) {
-      escape = worst;
-      if (escape <= Z_EPS) break; // fully contained; nothing can beat it
-    }
-  }
-  return escape;
-}
-
 /** Reversed copy of an xyz-triple polyline (never mutates the input). */
 function reversedPass(p: Float64Array): Float64Array {
   const n = p.length / 3;
@@ -273,45 +199,20 @@ function reversedPass(p: Float64Array): Float64Array {
 }
 
 /**
- * Build a linked IR move program from ordered, pre-sampled surface passes.
+ * Keep sampled cutting passes unchanged. Between them, emit the actual retract
+ * entry as a trial, then ask the shared stock/time contract for a non-cutting
+ * alternative. Trial motion never changes remaining stock. Only the accepted
+ * cutting entry and pass are replayed, in emission order.
  *
- * Link policy: between consecutive passes the builder stays down and feeds
- * along the SAMPLED SURFACE (role 'stepover') only when ALL THREE hold --
- *   1. the connector is SHORT: xy length <= 2 * stepover;
- *   2. the sampled surface stays within maxStayDownDeviationZ of the straight
- *      endpoint-to-endpoint chord (no ridge or valley between the passes); and
- *   3. the territory is PROVEN CLEARED -- see the proof rules P1/P2 on
- *      tryStayDown (WO-127).
- * Otherwise it retracts to the TRAVERSE PLANE (or, on a proven material top,
- * only to that top + standoff -- WO-2210), rapids over, descends to the entry height
- * and ramp-leads into the next pass.
- *
- * Traverse plane (WO-127): `max(clearanceZ, materialTopZ + standoff)` when the
- * caller proved a material top, else the authored clearanceZ. Lateral rapids
- * run at that plane; the only downward rapid stops at feedZ, or at
- * min(feedZ, materialTopZ + standoff) when a top is proven (WO-2210).
- *
- * Stay-down links are NOT lifted wholesale -- that is the overcorrection Operator
- * ruled out twice in WO-096. They are gated instead: a link the engine can
- * prove crosses cleared ground is kept exactly as it was (a FEED move at
- * cutting feedrate on the cutter-location surface), and only an UNPROVABLE one
- * is routed over the traverse plane by the ordinary retract path. At the
- * stepovers finishing actually uses, a raster connector crosses the swept
- * corridor by exactly one stepover and proof P1 holds for it, so the feature is
- * untouched; what P1 now refuses is the connector that walks the cutter FURTHER
- * out than the operation's own bite (WO-266).
- *
- * Lead-in (WO-2209): descends from the entry height at rampAngleDeg along the pass
- * polyline and ENDS on the pass's first sample (role 'lead_in'), so every
- * pass is cut from its first sample to its last -- see enterViaRetract. If
- * the pass is too short for any ramp, the entry degenerates to a vertical
- * plunge (flagged by role 'plunge' on the surface-touching feed move).
+ * No stock query means no low-link permission. The existing authored safe
+ * plane owns that fallback; cutting entry begins there when material is unknown.
+ * Intentional cutting re-entry remains lead_in/plunge, never link/rapid.
  */
 export async function buildLinkedPath(
   passes: readonly Float64Array[],
   heights: PathBuildHeights,
   policy: LinkPolicy,
-  sampleSurface: ConnectorSampler,
+  _sampleSurface: ConnectorSampler,
 ): Promise<IrMove[]> {
   validateInputs(passes, heights, policy);
   const { clearanceZ, feedZ } = heights;
@@ -322,13 +223,6 @@ export async function buildLinkedPath(
     heights.materialTopZ === undefined
       ? clearanceZ
       : Math.max(clearanceZ, heights.materialTopZ + TRAVERSE_STANDOFF_MM);
-  const stepover = policy.stepover;
-  const cutterR = policy.cutterContactRadiusMm;
-  /**
-   * The furthest a stay-down link may walk the cutter out of proven-cleared
-   * ground (mm). See proof P1 on tryStayDown for why it is these two terms.
-   */
-  const maxUnprovenBiteMm = Math.min(stepover, cutterR);
   const materialTopZ = heights.materialTopZ;
   /**
    * WO-2210: the low re-entry plane -- the proven material top plus the
@@ -337,31 +231,28 @@ export async function buildLinkedPath(
    */
   const lowLinkZ = materialTopZ === undefined ? undefined : materialTopZ + TRAVERSE_STANDOFF_MM;
   const rampTan = Math.tan(((policy.rampAngleDeg ?? DEFAULT_RAMP_ANGLE_DEG) * Math.PI) / 180);
-  const maxDev = policy.maxStayDownDeviationZ ?? stepover;
-  const sampleStep = policy.connectorSampleStep ?? stepover / 2;
   const zigzag = policy.zigzag ?? true;
-  /**
-   * WO-2405: the lowest z any pass cuts. A stay-down link never feeds below it.
-   * A strategy with a finish-depth floor clips its passes AT that floor
-   * (`clipParallelPassesAtMinZ`), so where the surface lies below the floor the
-   * pass points sit exactly on it -- but the link between two clipped pieces is
-   * sampled on the raw surface and used to dip under it (WO-2378: Z 4.985 vs a
-   * resolved bottom of 5.114), which the saved-toolpath height check rightly
-   * calls outdated and Post will not write. Every pass point is at or above the
-   * operation's floor, so this is too.
-   *
-   * DECIDE AND LOG (LIENCAM rule 3, WO-2405): CLAMP, not retract. A link point
-   * raised to this z is above the drop surface there (the clamp only raises),
-   * so it touches nothing; the stay-down / retract decision is still made on
-   * the raw surface exactly as before, so no link that stayed down now retracts
-   * and none that retracted now stays down. Without a floor the clamp rarely
-   * acts: on the wave gate fixture it raised three overrun-band link points by
-   * 0.0026 mm and left every other move, and every pencil/scallop pin, as it was.
-   */
-  let linkFloorZ = Infinity;
-  for (const p of passes) {
-    for (let k = 2; k < p.length; k += 3) if (p[k] < linkFloorZ) linkFloorZ = p[k];
-  }
+  const maxDeviationZ = policy.maxStayDownDeviationZ ?? policy.stepover;
+  const context = policy.linking;
+  const stock = context ? linkRuntime().stock(context,policy.cutter) : undefined;
+  const cutter = policy.cutter;
+  const replayStock = stock && cutter && (cutter.kind==='flat'||cutter.kind==='ball'||cutter.kind==='bull') ? stock : undefined;
+  // P1 D8 (S1): a column stores ONE top for its whole cell. A cut whose edge
+  // passes between column centres lowers a centre it reaches while stock just
+  // beyond the cutter, inside the same cell, still stands, and a later rapid
+  // descent proved on that column lands in it (Full Suite scallop, 0.066 mm).
+  // This proof-only replay therefore under-removes on a coarse field: the
+  // cutter shrinks by the cell's half-diagonal about the same centre (a ball
+  // keeps its centre, so its tip rises by the same amount). Every stored top
+  // then stays at or above the real stock anywhere in its cell.
+  const proofReplay = replayStock && cutter ? underRemovingReplay(cutter, replayStock.cell) : undefined;
+  const replay=replayStock && proofReplay ? createCutReplay(move=>linkRuntime().remove(replayStock,
+    proofReplay.lift ? {...move,z0:move.z0+proofReplay.lift,z1:move.z1+proofReplay.lift} : move,proofReplay.cutter),context?.proofResolutionMm===0.05) : undefined;
+  let recording = true;
+  const detached = stock && cutter && (cutter.kind==='flat'||cutter.kind==='ball') && context?.motion && context.minimumTravelZ===undefined
+    ? createDetachedLinks({stock,cutter,machine:context.motion,margin:stock.cell>0.05 ? stock.cell*Math.SQRT1_2 : 0,
+      materialTopZ:heights.materialTopZ,allowLocalRoof:false})
+    : undefined;
 
   const oriented: Float64Array[] = new Array<Float64Array>(passes.length);
   for (let i = 0; i < passes.length; i++) {
@@ -374,9 +265,21 @@ export async function buildLinkedPath(
   let px = NaN;
   let py = NaN;
   let pz = NaN;
-  const push = (t: 'rapid' | 'feed', x: number, y: number, z: number, role: IrMove['role']): void => {
+  const push = (t: 'rapid' | 'feed' | 'arc', x: number, y: number, z: number, role: IrMove['role'], detail?: IrMove): void => {
     if (px === x && py === y && pz === z) return; // zero-length: skip
-    moves.push({ t, x, y, z, role });
+    // Spec E2: an arrival whose pass start the cutter, padded by the column half-diagonal,
+    // finds in material (a rim between column centres) is the pass's side entry from open
+    // air at depth: published as a cutting link, never as travel.
+    if (detail?.linkPhase === 'arrival' && !detail.entersMaterial && stock && cutter && Number.isFinite(px)) {
+      const pad = { ...cutter, diameter: cutter.diameter + 2 * stock.cell * Math.SQRT1_2 };
+      if (linkRuntime().intrusion(stock, { x0: x, y0: y, z0: z, x1: x, y1: y, z1: z }, pad).intrusionMm > 1e-3) detail = { ...detail, entersMaterial: true };
+    }
+    if (recording && replayStock && cutter && Number.isFinite(px) && role && (linkRuntime().isCutting(role) || detail?.entersMaterial)) {
+      replay!.cut({x0:px,y0:py,z0:pz,x1:x,y1:y,z1:z});
+    }
+    moves.push({ t, x, y, z, role, ...(t==='arc'?{i:detail!.i,j:detail!.j,cw:!!detail!.cw}:{}), ...(detail?.f!==undefined?{f:detail.f}:{}),
+      ...(detail?.linkPhase?{linkPhase:detail.linkPhase}:{}),...(detail?.preserveLinkGeometry?{preserveLinkGeometry:true}: {}),
+      ...(detail?.entersMaterial?{entersMaterial:true}:{}) });
     px = x;
     py = y;
     pz = z;
@@ -389,308 +292,338 @@ export async function buildLinkedPath(
     }
   };
 
+  /** The cutting entry onto a pass and the whole pass (passEntry.ts, shared with the candidate program). */
+  const enterViaRetract = (pass: Float64Array): void => enterPass(
+    { feedZ, materialTopZ, traverseZ, lowLinkZ, rampTan, stock, cutter, context, onEntryNotice: policy.onEntryNotice },
+    pass, Number.isFinite(pz) ? { x: px, y: py, z: pz } : undefined, (t, x, y, z, role) => push(t, x, y, z, role));
+
   /**
-   * Retract entry: lift, rapid over, rapid to the entry height (Feed Height, or
-   * lower on a proven material top -- WO-2210 below), lead in, then cut
-   * the WHOLE pass from its first sample to its last (WO-2209).
-   *
-   * WO-2206 measured the defect this closes: the ramp used to start over the
-   * pass start and descend FORWARD along the pass, and the samples under it
-   * were replaced by ramp vertices riding above the surface -- cutting began
-   * only after touchdown. On the portrait relief 53.5 % of the pass length was
-   * never cut, and after a rough that stretch kept the rough's stock-to-leave.
-   *
-   * Every lead-in below now ENDS on pass sample 0, at its surface z, before the
-   * first cut move, so `emitCuts(pass, 1)` always cuts the whole pass:
-   *   - reverse ramp (normal case): the rapid descent lands over the pass at
-   *     the arc length where the ramp line from the start reaches the entry height,
-   *     and the ramp descends BACK along the pass onto the start;
-   *   - ramp and return (pass shorter than the reverse ramp, but the forward
-   *     ramp line still meets a rising surface): the old forward ramp, then
-   *     feed back along the pass surface to the start;
-   *   - vertical plunge at the start (neither fits), exactly as before.
-   * DECIDE AND LOG (LIENCAM rule 3, WO-2209): the reverse ramp is chosen over
-   * ramp-and-return everywhere it fits because it rides the stretch once, not
-   * three times; the fallback exists so no pass that used to ramp now plunges.
-   *
-   * Gouge and bite: every lead-in vertex sits on the pass's own xy polyline at
-   * a z no lower than the pass sample there, and the top point sits at Feed
-   * Height (>= every pass z). Lead-in z and the pass chord are both linear per
-   * segment, so a segment at or above the surface at both ends is at or above
-   * it throughout -- the same rule the passes obey. Running on the pass's own
-   * line at or above its surface, the lead-in meets only material the pass
-   * itself is about to cut: it takes no bite the operation does not already
-   * take, which is the argument the forward ramp always rested on.
-   *
-   * Low re-entry (WO-2210). WO-2206 measured 219 s of a 483 s portrait finish
-   * in these entries: each link climbed to the traverse plane and each ramp
-   * started at Feed Height, 5 mm above a stock top the builder had already
-   * PROVEN. When `materialTopZ` is proven, a link between passes lifts only to
-   * `lowLinkZ` (that top + TRAVERSE_STANDOFF_MM), and the entry rapid stops at
-   * `entryZ = min(feedZ, lowLinkZ)`; the ramp above starts there instead of at
-   * Feed Height. Nothing of the stock stands above the proven top, so the
-   * lateral leg and the rapid descent meet only air, with the standoff under
-   * them -- the same proof the traverse plane itself rests on. The plane is
-   * never raised (lowLinkZ <= traverseZ) and never under the proof. It is used
-   * only where it stands at or above both the previous pass end and every sample
-   * of the pass being entered, so the lift is a lift and the ramp's top point is
-   * above the whole pass, which is all the gouge argument above needs. Otherwise,
-   * and whenever no top is proven, the entry is exactly the traverse-plane one.
-   * An authored Feed Height already below `lowLinkZ` is kept: this only lowers.
-   * The first approach and the final retract stay on the traverse plane.
-   * Workholding is not this module's to see: the tool-reach seam every 3D path
-   * leaves through raises any non-cutting move over it (WO-1577).
+   * The owner 11-18 (ring-to-ring 3D leads): between closed rings the step is the shared stay-down
+   * cutting transition, a tangent lead-out of one ring and lead-in to the next at cutting feed,
+   * with Z blended in 3D and its bite held to the ring's own. The next ring is rotated to start
+   * where the curve joins it, so every one of its samples is still cut. Any refusal falls back
+   * to the planner below and is reported by name.
    */
-  const enterViaRetract = (pass: Float64Array): void => {
-    const x0 = pass[0];
-    const y0 = pass[1];
-    const z0 = pass[2];
-    if (feedZ < z0 - Z_EPS) {
-      fail(`feedZ ${feedZ} below pass entry z ${z0}; the entry would gouge`);
+  const same = (a: {x:number;y:number;z:number}, b: {x:number;y:number;z:number}): boolean => a.x === b.x && a.y === b.y && a.z === b.z;
+  const closed = (p: Float64Array): boolean => p.length >= 12 && p[0] === p[p.length - 3] && p[1] === p[p.length - 2] && p[2] === p[p.length - 1];
+  const bridgeable = !!replayStock && !!cutter && !!context?.motion && context.minimumTravelZ === undefined;
+  // The bite each ring was read to take where the step into it joined it (its start and end).
+  const ringBites = new Map<number, number>();
+  const AREA_FEED_HEADROOM = 0.1;
+  // And the most each removed per mm there (the acceptance oracle's 1 mm load).
+  const ringAreas = new Map<number, number>();
+  const ringStep = async (i: number, pass: Float64Array): Promise<Float64Array | undefined> => {
+    const runtime = linkRuntime(), n = pass.length / 3, prev = oriented[i - 1];
+    // Only straight off the end of the previous pass (a skipped entry leaves the tool elsewhere).
+    if (px !== prev[prev.length - 3] || py !== prev[prev.length - 2] || pz !== prev[prev.length - 1]) return undefined;
+    let near = 0, best = Infinity;
+    for (let j = 0; j < n - 1; j++) {
+      const d = Math.hypot(pass[j * 3] - px, pass[j * 3 + 1] - py);
+      if (d < best) { best = d; near = j; }
     }
-    let passTopZ = -Infinity;
-    for (let k = 2; k < pass.length; k += 3) if (pass[k] > passTopZ) passTopZ = pass[k];
-    const low =
-      lowLinkZ !== undefined && lowLinkZ >= passTopZ - Z_EPS && (!Number.isFinite(pz) || lowLinkZ >= pz - Z_EPS);
-    const liftZ = low ? (lowLinkZ as number) : traverseZ;
-    const entryZ = low ? Math.min(feedZ, lowLinkZ as number) : feedZ;
-    /**
-     * Straight up, over, and down to the entry height at (x, y): over `liftZ`
-     * from the previous pass, over the traverse plane on the first approach.
-     */
-    const descendAt = (x: number, y: number): void => {
-      if (Number.isFinite(pz)) {
-        push('rapid', px, py, liftZ, 'rapid');
-        push('rapid', x, y, liftZ, 'rapid');
-      } else {
-        push('rapid', x, y, traverseZ, 'rapid');
+    // A ring step joins neighbouring rings: no farther than two stepovers plus a cell.
+    if (best > 2 * policy.stepover + replayStock!.cell) { policy.onRingStep?.({bridged:false,pass:i,refusal:'not-adjacent'}); return undefined; }
+    const from = {x:px,y:py,z:pz,heading:passTangent(prev,true)};
+    const reach = Math.max(2 * policy.stepover, cutter!.diameter / 2);
+    let refusal: CuttingTransitionRefusal = 'no-tangent-curve';
+    const factors = [1, 1.5, 2.25, 3.5, 5, 7];
+    // The ring from a cutter radius before its nearest sample (removed, not counted when its bite
+    // is read) on downstream; `ringFrom(run)` stops `run` mm past that start.
+    let back = near + n - 1, behind = 0;
+    while (behind < cutter!.diameter / 2 && back > near + 1) {
+      const a = (back - 1) % (n - 1), b = back % (n - 1);
+      behind += Math.hypot(pass[b * 3] - pass[a * 3], pass[b * 3 + 1] - pass[a * 3 + 1]);
+      back--;
+    }
+    const ringFrom = (run: number): Array<{x:number;y:number;z:number}> => {
+      const out: Array<{x:number;y:number;z:number}> = [];
+      for (let j = back, walked = 0; j <= back + n - 2 && walked < run; j++) {
+        const a = j % (n - 1);
+        if (out.length) walked += Math.hypot(pass[a * 3] - out[out.length - 1].x, pass[a * 3 + 1] - out[out.length - 1].y);
+        out.push({x:pass[a*3],y:pass[a*3+1],z:pass[a*3+2]});
       }
-      push('rapid', x, y, entryZ, 'rapid');
+      return out;
     };
-    if (entryZ <= z0 + Z_EPS) {
-      // Entry height already at (or within eps of) the surface: nothing to ramp.
-      descendAt(x0, y0);
-      emitCuts(pass, 1);
-      return;
-    }
-
-    const n = pass.length / 3;
-    // Cumulative xy arc length to each vertex, for the ramp lines.
-    const cum = new Float64Array(n);
-    for (let j = 1; j < n; j++) {
-      const dx = pass[j * 3] - pass[(j - 1) * 3];
-      const dy = pass[j * 3 + 1] - pass[(j - 1) * 3 + 1];
-      cum[j] = cum[j - 1] + Math.sqrt(dx * dx + dy * dy);
-    }
-
-    // Reverse ramp: rampZ(d) = z0 + tan(angle) * d reaches the entry height at
-    // d = rampRun. Its top point T lies on the pass at that arc length.
-    const rampRun = (entryZ - z0) / rampTan;
-    if (cum[n - 1] >= rampRun - Z_EPS) {
-      let k = 1;
-      while (k < n - 1 && cum[k] < rampRun) k++;
-      const segLen = cum[k] - cum[k - 1];
-      const t = segLen > 0 ? Math.min(1, (rampRun - cum[k - 1]) / segLen) : 1;
-      const tx = pass[(k - 1) * 3] + (pass[k * 3] - pass[(k - 1) * 3]) * t;
-      const ty = pass[(k - 1) * 3 + 1] + (pass[k * 3 + 1] - pass[(k - 1) * 3 + 1]) * t;
-      descendAt(tx, ty);
-      // Back down the pass: on the ramp line, or ON the surface wherever the
-      // surface stands above it, ending exactly on sample 0.
-      for (let j = k - 1; j >= 1; j--) {
-        const surfaceZ = pass[j * 3 + 2];
-        push('feed', pass[j * 3], pass[j * 3 + 1], Math.max(z0 + rampTan * cum[j], surfaceZ), 'lead_in');
+    // One corridor read of the stock along the longest stretch any try reads, and one walk of the
+    // ring's bite along it: each try reads the bite of its own prefix, each step walked once.
+    const longest = resample(ringFrom(behind + 2 * factors[factors.length - 1] * reach + cutter!.diameter));
+    const longWarmup = Math.min(longest.length - 2, Math.round(behind / ENGAGEMENT_STEP_MM));
+    const longLocal = readLocalStock(replayStock!, cutter!, longest, true);
+    const walk = longLocal && engagementWalk(replayStock!, cutter!, longest, longWarmup, longLocal);
+    // Without it (too wide to copy at once), each try reads its own stretch.
+    let local: ReturnType<typeof readLocalStock>;
+    for (const factor of factors) {
+      // Downstream on the next ring by `factor * reach` of arc length from its nearest sample.
+      let k = near, run = 0;
+      while (run < factor * reach && k < near + n - 2) {
+        const a = k % (n - 1), b = (k + 1) % (n - 1);
+        run += Math.hypot(pass[b * 3] - pass[a * 3], pass[b * 3 + 1] - pass[a * 3 + 1]);
+        k++;
       }
-      push('feed', x0, y0, z0, 'lead_in');
-      emitCuts(pass, 1);
-      return;
-    }
-
-    // Forward ramp: touchdown = first vertex where rampZ(d) = entryZ - tan * d
-    // has reached the surface.
-    let touch = -1;
-    for (let j = 1; j < n; j++) {
-      if (entryZ - rampTan * cum[j] <= pass[j * 3 + 2] + Z_EPS) {
-        touch = j;
-        break;
+      const at = k % (n - 1), after = (at + 1) % (n - 1);
+      // The next ring's own bite, read as the ring takes it, from behind its nearest sample to
+      // past where the curve joins it.
+      const even = resample(ringFrom(behind + 2 * factor * reach + cutter!.diameter)), warmup = Math.min(even.length - 2, Math.round(behind / ENGAGEMENT_STEP_MM));
+      // `even` is `longest` up to its own last point: read as that prefix of the one walk, then
+      // the last step to its end when that is not a point of `longest`.
+      const e = even.length - 1, tail = longest[e] && same(longest[e], even[e]) ? undefined : even[e];
+      const prefix = tail ? e - 1 : e;
+      let ringBite: { worstMm: number; worstAreaMm2: number } | undefined;
+      if (walk && warmup === longWarmup && prefix >= 1 && same(longest[prefix], even[prefix])) ringBite = walk(prefix, tail);
+      else {
+        if (!local || !covers(local, even, cutter!)) local = readLocalStock(replayStock!, cutter!, even, true);
+        ringBite = sequentialEngagement(replayStock!, cutter!, even, warmup, local);
       }
+      if (!ringBite) { refusal = 'too-long'; continue; }
+      // Held to the finishing cuts it joins: the larger of the next ring's bite here and the bite
+      // the ring it leaves was read to take where it started and now ends.
+      ringBites.set(i, Math.max(ringBites.get(i) ?? 0, ringBite.worstMm));
+      ringAreas.set(i, Math.max(ringAreas.get(i) ?? 0, ringBite.worstAreaMm2));
+      let limit = Math.max(ringBite.worstMm, ringBites.get(i - 1) ?? 0);
+      limit += runtime.intrusionToleranceMm;
+      // No more material per mm than either ring takes there: the bridge crosses the band between
+      // them, so the same depth can be a wider cut than a ring's.
+      // The grid reads one cut a little differently at different headings (AREA_READ_SPREAD).
+      const areaLimit = Math.max(ringBite.worstAreaMm2, ringAreas.get(i - 1) ?? 0) * (1 + AREA_READ_SPREAD);
+      // Up to the acceptance oracle's own 10% load allowance (I3) over that, at a feed slowed in
+      // proportion: no more material per minute than the rings.
+      const result = await cuttingTransition({
+        from, to:{x:pass[at*3],y:pass[at*3+1],z:pass[at*3+2],heading:{x:pass[after*3]-pass[at*3],y:pass[after*3+1]-pass[at*3+1]}},
+        cutter:cutter!, stock:replayStock!, surface:_sampleSurface, cutFeed:context!.motion!.feedRate,
+        rampAngleDeg:policy.rampAngleDeg ?? DEFAULT_RAMP_ANGLE_DEG, engagementLimitMm:limit, areaLimitMm2:areaLimit, areaFeedHeadroom:AREA_FEED_HEADROOM,
+      });
+      if (!result.ok) { refusal = result.refusal; continue; }
+      for (const move of result.moves) push(move.t === 'arc' ? 'arc' : 'feed', move.x, move.y, move.z, move.role, move);
+      policy.onRingStep?.({bridged:true,pass:i,worstEngagementMm:result.worstEngagementMm,limitMm:limit,lengthMm:result.lengthMm});
+      // The ring from the join round to the join: samples at..n-2, then 0..at (sample n-1 is sample 0).
+      const rotated = new Float64Array(pass.length);
+      for (let j = 0; j < n; j++) rotated.set(pass.subarray(((at + j) % (n - 1)) * 3, ((at + j) % (n - 1)) * 3 + 3), j * 3);
+      return rotated;
     }
-    descendAt(x0, y0);
-    if (touch < 0) {
-      // Pass shorter than the ramp needs: degenerate vertical plunge to the
-      // entry point (flagged by the 'plunge' role), then cut the whole pass.
-      push('feed', x0, y0, z0, 'plunge');
-      emitCuts(pass, 1);
-      return;
-    }
-    // Ramp vertices strictly before touchdown ride the ramp line (above the
-    // surface there -- the loop above did not fire); touchdown lands ON the
-    // pass sample. Then feed back along the surface to sample 0 so the cut
-    // starts at the pass start.
-    for (let j = 1; j < touch; j++) {
-      push('feed', pass[j * 3], pass[j * 3 + 1], entryZ - rampTan * cum[j], 'lead_in');
-    }
-    for (let j = touch; j >= 0; j--) {
-      push('feed', pass[j * 3], pass[j * 3 + 1], pass[j * 3 + 2], 'lead_in');
-    }
-    emitCuts(pass, 1);
+    policy.onRingStep?.({bridged:false,pass:i,refusal});
+    return undefined;
   };
 
   /**
-   * Try a stay-down link from the current position (= previous pass end) to
-   * the start of `pass`. Emits the link moves and returns true on success;
-   * emits nothing and returns false when the policy says retract -- and a
-   * retract routes over `traverseZ`, which is floored on proven material.
-   *
-   * CLEARED-TERRITORY PROOF (WO-127 fix round, finding 2). Operator's rule binds
-   * low LINKS as well as rapids: "A low link is legal only where the engine
-   * KNOWS the territory is cleared", and "the check is against IN-PROCESS
-   * STOCK, not against the part". Being a feed move is not that proof --
-   * feeding into full-height uncleared stock at finishing feedrate is a
-   * machining-load failure even though it cannot gouge the part. This builder
-   * has exactly two things it can actually PROVE, and a link needs one of them:
-   *
-   *   (P1) THE CUTTER'S OWN SWEPT CORRIDOR, MEASURED ON THE WHOLE CUTTER
-   *        (WO-266). Cutting the previous pass drove the tool body through a
-   *        corridor of radius `cutterContactRadiusMm` about it. The test used
-   *        to be `len <= cutterContactRadiusMm`, which proves only that the
-   *        connector's CENTRELINE stays inside that corridor -- and the tool is
-   *        not its centreline. `corridorEscapeMm` measures the real quantity:
-   *        how far the cutter's far edge reaches past the ground the previous
-   *        pass proved clear. It is 0 along the corridor and `len` across it,
-   *        so DIRECTION now decides, which is the defect this proof closes:
-   *        a 3 mm-radius cutter on a 2.5 mm perpendicular link used to pass
-   *        (2.5 <= 3) while cutting 2.5 mm into ground nothing proved empty.
-   *
-   *        A zero escape is FULL containment and needs no further argument.
-   *        A nonzero escape is allowed only up to `min(stepover, r)`:
-   *          - `stepover`, because that escape is the depth of cut the link
-   *            takes into unproven ground, and the operation is already taking
-   *            exactly that bite on every pass. A link may not cut deeper than
-   *            the pass it is linking to. (What it cuts is also ground the very
-   *            next pass is about to sweep, so it removes nothing extra.)
-   *          - `r`, because at an escape of r the cutter's CENTRE reaches the
-   *            edge of the proven corridor: the move is a full slot, and no
-   *            appeal to the operation's own stepover excuses that. This is the
-   *            term that keeps a coarse stepover with a small cutter out.
-   *        Both terms are the operation's own numbers, not a tuned constant.
-   *
-   *        DECIDE AND LOG (LIENCAM rule 3, WO-266). Pure containment -- escape
-   *        must be 0 -- is the stricter reading, and it is not shipped: with
-   *        the stepover perpendicular to the passes, EVERY raster link escapes
-   *        by exactly the stepover, so containment refuses all of them. It was
-   *        measured on real parts at 4 configurations and cost 130 of the 130
-   *        stay-down links, converting each into a retract; on the unproven
-   *        stock-top path those retracts are lateral rapids at the authored
-   *        clearance. That is the wholesale lift of Stay Down Operator ruled out
-   *        twice in WO-096, so the bound above is what ships. Reversing this
-   *        decision is one line: set `maxUnprovenBiteMm` to 0.
-   *
-   *   (P2) ABOVE ALL PROVEN MATERIAL. If a proven `materialTopZ` exists and the
-   *        WHOLE connector -- both endpoints and every sampled interior point --
-   *        rides at or above it, the tool (which occupies only z >= its tip)
-   *        meets nothing at all. This is what keeps stay-down alive when
-   *        surfacing a slab whose top face IS the stock top, even at a stepover
-   *        coarser than the cutter radius.
-   *
-   * With neither proof the link is UNPROVABLE and must retract over the
-   * clearance plane. Note P1 needs no stock model and no store wiring: the
-   * cutter physically swept that corridor whether or not anyone told us where
-   * the stock top is, so the common finishing case (a connector that is one
-   * stepover across and otherwise runs along the corridor) keeps every link it
-   * had. Stay Down stays a feature.
+   * The same shared stay-down transition between OPEN passes (raster rows), tried only where the
+   * planner below would lift: a tangent lead-out of the pass just cut and lead-in to the start of
+   * the next, at cutting feed, held to the next pass's own bite over its first stretch. The next
+   * pass is then cut whole from its start. Refused by name, and the planner's route stands.
    */
-  const tryStayDown = async (
-    pass: Float64Array,
-    previousPass: Float64Array,
-  ): Promise<boolean> => {
-    const sx = pass[0];
-    const sy = pass[1];
-    const sz = pass[2];
-    // Snapshot the connector origin: push() advances px/py/pz while the
-    // commit loop below emits, so interpolation must use the frozen start.
-    const ex = px;
-    const ey = py;
-    const ez = pz;
-    const dx = sx - ex;
-    const dy = sy - ey;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len > 2 * stepover + Z_EPS) return false; // long connector: retract
-    if (len === 0) {
-      // Shared endpoint: continue directly (a z jump at identical xy would
-      // be a vertical move against the surface -- only allow exact match).
-      // Zero lateral travel crosses no territory at all, so P1 holds trivially.
-      return pz === sz;
+  const openStep = async (i: number, pass: Float64Array, planned: readonly IrMove[]): Promise<boolean> => {
+    const prev = oriented[i - 1], n = pass.length / 3;
+    if (!prev || n < 2) return false;
+    if (px !== prev[prev.length - 3] || py !== prev[prev.length - 2] || pz !== prev[prev.length - 1]) return false;
+    if (Math.hypot(pass[0] - px, pass[1] - py) > 2 * policy.stepover + replayStock!.cell) {
+      policy.onRingStep?.({bridged:false,pass:i,refusal:'not-adjacent'});
+      return false;
     }
-    // P1 (WO-266): how far does the WHOLE CUTTER walk out of the corridor the
-    // previous pass swept, and is that bite one this operation already takes?
-    // `escapeMm` is 0 for a connector running along the corridor and equals its
-    // length for one running across it -- the direction blindness WO-266 exists
-    // to close. When P1 holds no z floor applies (-Infinity); when it does not,
-    // P2 is the only proof left, so the whole connector must ride at or above
-    // the proven material top.
-    const escapeMm = corridorEscapeMm(previousPass, ex, ey, sx, sy);
-    const insideSweptCorridor = escapeMm <= maxUnprovenBiteMm + Z_EPS;
-    let provenFloorZ = -Infinity;
-    if (!insideSweptCorridor) {
-      // Reject before sampling when P2 cannot apply at all (no proven material
-      // top, or an endpoint already below it) -- an unprovable link costs no
-      // surface queries, exactly like a too-long one.
-      if (materialTopZ === undefined) return false;
-      provenFloorZ = materialTopZ;
-      if (ez < provenFloorZ - Z_EPS || sz < provenFloorZ - Z_EPS) return false;
+    const from = {x:px,y:py,z:pz,heading:passTangent(prev,true)};
+    const to = {x:pass[0],y:pass[1],z:pass[2],heading:passTangent(pass,false)};
+    const transition = (limit: number, areaLimit?: number) => cuttingTransition({from,to,cutter:cutter!,stock:replayStock!,surface:_sampleSurface,
+      cutFeed:context!.motion!.feedRate,rampAngleDeg:policy.rampAngleDeg ?? DEFAULT_RAMP_ANGLE_DEG,engagementLimitMm:limit,
+      ...(areaLimit === undefined ? {} : {areaLimitMm2:areaLimit})});
+    // The curve's own proofs first (part, ramp); the pass's bite is read only for a curve that passes.
+    const free = await transition(Infinity);
+    if (!free.ok) { policy.onRingStep?.({bridged:false,pass:i,refusal:free.refusal}); return false; }
+    const stretch: Array<{x:number;y:number;z:number}> = [{x:pass[0],y:pass[1],z:pass[2]}];
+    for (let j = 1, run = 0; j < n && run < 2 * cutter!.diameter; j++) {
+      run += Math.hypot(pass[j * 3] - pass[j * 3 - 3], pass[j * 3 + 1] - pass[j * 3 - 2]);
+      stretch.push({x:pass[j*3],y:pass[j*3+1],z:pass[j*3+2]});
     }
-    const nSeg = Math.max(1, Math.ceil(len / sampleStep - Z_EPS));
-    let zs: Float64Array | null = null;
-    if (nSeg > 1) {
-      const xy = new Float64Array((nSeg - 1) * 2);
-      for (let i = 1; i < nSeg; i++) {
-        const t = i / nSeg;
-        xy[(i - 1) * 2] = ex + dx * t;
-        xy[(i - 1) * 2 + 1] = ey + dy * t;
-      }
-      zs = await sampleSurface(xy);
-      if (zs.length !== nSeg - 1) {
-        fail(`connector sampler returned ${zs.length} z values for ${nSeg - 1} points`);
-      }
-      for (let i = 1; i < nSeg; i++) {
-        const z = zs[i - 1];
-        if (!Number.isFinite(z)) fail(`connector sampler returned non-finite z ${z}`);
-        if (z > clearanceZ + Z_EPS) {
-          fail(`connector surface z=${z} above clearanceZ=${clearanceZ}`);
-        }
-        const chord = ez + (sz - ez) * (i / nSeg);
-        if (Math.abs(z - chord) > maxDev) return false; // ridge/valley: retract
-        // P2 (the connector left the swept corridor): every interior point must
-        // also ride at or above the proven material top, or the territory is
-        // unproven and the link retracts. No-op under P1 (floor -Infinity).
-        if (z < provenFloorZ - Z_EPS) return false;
-      }
+    const bite = stretch.length > 1 ? sequentialEngagement(replayStock!, cutter!, resample(stretch), 0) : undefined;
+    if (!bite) { policy.onRingStep?.({bridged:false,pass:i,refusal:'too-long'}); return false; }
+    // Held to the pass's own bite and its load per mm (the ring step's rule).
+    const limit = bite.worstMm + linkRuntime().intrusionToleranceMm;
+    const areaLimit = bite.worstAreaMm2 * (1 + AREA_READ_SPREAD);
+    const result = free.worstEngagementMm <= limit && free.worstAreaMm2 <= areaLimit ? free : await transition(limit, areaLimit);
+    if (!result.ok) { policy.onRingStep?.({bridged:false,pass:i,refusal:result.refusal}); return false; }
+    // Architect 11-18 (a removed lift is a win only if nothing else gets worse): never slower than the planner's route.
+    const here = {x:px,y:py,z:pz};
+    if (linkRuntime().price(here, result.moves, context!.motion!) > linkRuntime().price(here, planned, context!.motion!)) {
+      policy.onRingStep?.({bridged:false,pass:i,refusal:'slower'}); return false;
     }
-    // Commit: feed along the sampled surface (each interior move endpoint is
-    // exactly the drop z at its xy, raised to `linkFloorZ` where the surface
-    // lies below every pass -- WO-2405), ending on the next pass's first sample.
-    if (zs !== null) {
-      for (let i = 1; i < nSeg; i++) {
-        push('feed', ex + dx * (i / nSeg), ey + dy * (i / nSeg), Math.max(zs[i - 1], linkFloorZ), 'stepover');
-      }
-    }
-    push('feed', sx, sy, sz, 'stepover');
+    for (const move of result.moves) push(move.t === 'arc' ? 'arc' : 'feed', move.x, move.y, move.z, move.role, move);
+    policy.onRingStep?.({bridged:true,pass:i,worstEngagementMm:result.worstEngagementMm,limitMm:limit,lengthMm:result.lengthMm});
     return true;
+  };
+
+  /** The owner 11-18 (F1b): where the tangent bridge is refused, the shared finish transition
+   *  (finishHop.ts) between neighbouring passes: the surface ride, or the microhop where real stock
+   *  blocks it; never slower than the planner's route. */
+  const hopStep = async (i: number, pass: Float64Array, planned: readonly IrMove[]): Promise<false | 'pass' | 'ramp'> => {
+    const prev = oriented[i - 1];
+    if (!prev || !stock || !cutter || !context?.motion) return false;
+    if (px !== prev[prev.length - 3] || py !== prev[prev.length - 2] || pz !== prev[prev.length - 1]) return false;
+    // The planner's ramp into a pass that starts in standing stock: from its first lead-in on, fed.
+    const rampAt = planned.findIndex(m => m.role === 'lead_in');
+    const entry = rampAt > 0 && planned.slice(rampAt).every(m => m.t !== 'rapid')
+      ? {start:{x:planned[rampAt - 1].x,y:planned[rampAt - 1].y,z:planned[rampAt - 1].z}, ramp:planned.slice(rampAt)} : undefined;
+    replay?.flush();
+    const from = {x:px,y:py,z:pz};
+    // The next pass's first stretch, two cutter diameters (the open step's read): the ride's load limit.
+    const nextStretch: Array<{x:number;y:number;z:number}> = [{x:pass[0],y:pass[1],z:pass[2]}];
+    for (let j = 1, run = 0, n = pass.length / 3; j < n && run < 2 * cutter.diameter; j++) {
+      run += Math.hypot(pass[j * 3] - pass[j * 3 - 3], pass[j * 3 + 1] - pass[j * 3 - 2]);
+      nextStretch.push({x:pass[j*3],y:pass[j*3+1],z:pass[j*3+2]});
+    }
+    const leavingAreaMm2 = ringAreas.get(i - 1);
+    const hop = await finishFloorHop({from, to:{x:pass[0],y:pass[1],z:pass[2]},
+      ...(pass.length >= 6 ? {next:{x:pass[3],y:pass[4],z:pass[5]}} : {}), nextStretch,
+      ...(leavingAreaMm2 === undefined ? {} : {leavingAreaMm2}),
+      cutter, stock, part:context.finishRidePart ?? context.finishedPart, motion:context.motion, stepover:policy.stepover, maxDeviationZ, planned,
+      ...(entry ? {entry} : {})}, _sampleSurface);
+    if (!hop.ok) return false;
+    for (const move of [...hop.moves, ...(hop.ramp ?? [])]) push('feed', move.x, move.y, move.z, move.role, move);
+    policy.onRingStep?.({bridged:false,hopped:true,kind:hop.kind,pass:i,riseMm:hop.riseMm});
+    return hop.ramp ? 'ramp' : 'pass';
+  };
+
+  // A ring entered without a ring step has no bite read where it ends; the step out of it would
+  // be held to the next ring's alone. Read it before it is cut: its last stretch, as the cut takes
+  // it, after its own start (which it cut first and closes onto).
+  const closingBite = (i: number, pass: Float64Array): void => {
+    if (!bridgeable || !closed(pass) || ringBites.has(i) || i + 1 >= oriented.length) return;
+    const n = pass.length / 3, at = (j: number) => ({x:pass[j*3],y:pass[j*3+1],z:pass[j*3+2]});
+    const reach = Math.max(2 * policy.stepover, cutter!.diameter / 2), want = cutter!.diameter / 2 + 2 * reach + cutter!.diameter;
+    const last: Array<{x:number;y:number;z:number}> = [at(n - 1)];
+    for (let j = n - 2, run = 0; j >= 0 && run < want; j--) { const p = at(j); run += Math.hypot(p.x - last[0].x, p.y - last[0].y); last.unshift(p); }
+    const first: Array<{x:number;y:number;z:number}> = [at(0)];
+    for (let j = 1, run = 0; j < n && run < cutter!.diameter; j++) { const p = at(j); run += Math.hypot(p.x - first[first.length - 1].x, p.y - first[first.length - 1].y); first.push(p); }
+    const path = resample(last), pre = resample(first);
+    const local = readLocalStock(replayStock!, cutter!, [...path, ...pre], true);
+    const walk = local && engagementWalk(replayStock!, cutter!, path, Math.min(path.length - 2, Math.round(cutter!.diameter / 2 / ENGAGEMENT_STEP_MM)), local, pre);
+    if (walk) { const bite = walk(path.length - 1); ringBites.set(i, bite.worstMm); ringAreas.set(i, bite.worstAreaMm2); }
+  };
+
+  // An open pass's own load per mm where it ends, read before it is cut: the step out of it may take
+  // what the pass itself takes there (finishHop's leaving read; Feature Tour slot-side row ends, where
+  // the next row's start alone held a 1 mm side step along the wall up).
+  const leavingBite = (i: number, pass: Float64Array): void => {
+    if (!bridgeable || closed(pass) || ringAreas.has(i) || i + 1 >= oriented.length) return;
+    const n = pass.length / 3, at = (j: number) => ({x:pass[j*3],y:pass[j*3+1],z:pass[j*3+2]});
+    const last: Array<{x:number;y:number;z:number}> = [at(n - 1)];
+    for (let j = n - 2, run = 0; j >= 0 && run < 2 * cutter!.diameter; j--) { const p = at(j); run += Math.hypot(p.x - last[0].x, p.y - last[0].y); last.unshift(p); }
+    const path = resample(last);
+    replay?.flush();
+    const bite = sequentialEngagement(replayStock!, cutter!, path, Math.min(path.length - 2, Math.round(cutter!.diameter / 2 / ENGAGEMENT_STEP_MM)));
+    if (bite) ringAreas.set(i, bite.worstAreaMm2);
   };
 
   for (let i = 0; i < oriented.length; i++) {
     const pass = oriented[i];
-    if (i === 0) {
+    if (!Number.isFinite(pz)) {
+      closingBite(i, pass);
+      leavingBite(i, pass);
       enterViaRetract(pass);
       continue;
     }
-    if (await tryStayDown(pass, oriented[i - 1])) {
-      emitCuts(pass, 1); // link already ended on pass sample 0
-    } else {
-      enterViaRetract(pass);
+    if(px===pass[0] && py===pass[1] && pz===pass[2]) {
+      leavingBite(i, pass);
+      emitCuts(pass,1);
+      continue;
     }
+    if (bridgeable && closed(pass) && i > 0) {
+      const rotated = await ringStep(i, pass);
+      if (rotated) { oriented[i] = rotated; emitCuts(rotated, 1); continue; }
+    }
+    closingBite(i, pass);
+    leavingBite(i, pass);
+    const from = {x:px,y:py,z:pz};
+    const start = moves.length;
+    // Emit the real entry alternative first. Trial motion cannot remove stock
+    // or borrow clearance from the next pass while the common planner decides.
+    replay?.flush();
+    recording = false;
+    enterViaRetract(pass);
+    recording = true;
+    const baseline = moves.splice(start);
+    px=from.x; py=from.y; pz=from.z;
+    if(baseline.length===0)continue;
+    const travelCount = baseline.findIndex(m=>m.t!=='rapid');
+    const entryEnd = baseline.findIndex(m=>m.role==='cut');
+    const retractTravelCount = travelCount<0 ? baseline.length : travelCount;
+    const entry = baseline.slice(0,entryEnd<0 ? baseline.length : entryEnd);
+    const route = planNonCuttingLink({
+      operatorPlunge:context?.operatorPlunge,
+      proveLandingEnvelope:true,
+      from,to:{x:pass[0],y:pass[1],z:pass[2]},
+      cutter:cutter ?? {kind:'ball',diameter:policy.cutterContactRadiusMm*2},
+      stock,materialTopZ,retractZ:heights.retractZ,clearanceZ:traverseZ,retract:entry,retractTravelCount,
+      minimumTravelZ:context?.minimumTravelZ,
+      minimumArrivalZ:context?.minimumTravelZ===undefined ? undefined : feedZ,
+      // Geometry-only callers have no machine facts and cannot rank a low link.
+      // Their only alternative is the existing authored safe-plane entry.
+      machine:context?.motion ?? {rapidRate:1,feedRate:1,plungeRate:1},
+    });
+    let steppedOff=false;
+    let chosen:readonly IrMove[]=[...route.moves,...baseline.slice(route.resumeEntryAt,entryEnd<0 ? baseline.length : entryEnd)];
+    // WO-2: a pass that ends against a wall cannot keep the side gap, so its
+    // link climbs over the wall. Price the proved step-off alternatives
+    // (detachedLink.ts) that feed back onto the pass start, and keep the fastest.
+    // Any climb counts, fed or rapid: the planner's one-link-hop skim is fed,
+    // and a flat step-off can still beat it (zigzag row ends). Against a fed
+    // skim only a step-off no higher than the skim may win.
+    const top=Math.max(from.z,pass[2]),peak=(r:readonly IrMove[])=>Math.max(-Infinity,...r.map(m=>m.z))
+    const rapidClimb=context?.motion!==undefined&&chosen.some(m=>m.t==='rapid'&&m.z>top+linkRuntime().floorHop(context.motion)+1e-6)
+    if(detached && entryEnd>=0 && context?.motion && (rapidClimb||chosen.some(m=>m.z>top+1e-6))) {
+      let best=linkRuntime().price(from,chosen,context.motion);
+      const ceiling=rapidClimb?Infinity:peak(chosen)+1e-6
+      for(const option of detached.detachedLinks(from,{x:pass[0],y:pass[1],z:pass[2]},traverseZ,zigzag)) {
+        if(peak(option)>ceiling) continue;
+        const time=linkRuntime().price(from,option,context.motion);
+        // L1: similar-time alternatives stay low. A tiny isolated price gain
+        // cannot replace a proved level step-off with another floor hop.
+        const higher=peak(option)>peak(chosen)+1e-6,lower=peak(option)<peak(chosen)-1e-6
+        if((time<best&&(!higher||time*1.1<best))||(lower&&time<=best*1.1)) {
+          best=time;chosen=option;steppedOff=true;
+        }
+      }
+    }
+    // The planner would lift between two open passes: try the shared stay-down transition first.
+    if(bridgeable && entryEnd>=0 && !closed(pass) && route.kind!=='stay-down' && peak(chosen)>top+1e-6) {
+      replay?.flush();
+      if(await openStep(i,pass,chosen)) { emitCuts(pass,1); continue; }
+    }
+    // Not bridged: the finish floor hop between neighbouring passes, before any climb.
+    const hopped = bridgeable && entryEnd>=0 && route.kind!=='stay-down' && peak(chosen)>top+1e-6 ? await hopStep(i,pass,chosen) : false;
+    if(hopped==='pass') { emitCuts(pass,1); continue; }
+    // Onto the planner's ramp: the pass follows as the planner had it.
+    if(hopped==='ramp') { for(const move of baseline.slice(entryEnd)) push(move.t==='rapid'?'rapid':'feed',move.x,move.y,move.z,move.role,move); continue; }
+    const linkAt=moves.length;
+    // Architect 11-18 (benchmark full, STEP twin move 1272): a rapid that passes over standing
+    // stock closer than the floor hop is not a proved clearance. It is fed (finishHop.ts).
+    const linked=stock&&cutter&&context?.motion&&Number.isFinite(px)?feedRapidsNearStock({x:px,y:py,z:pz},chosen,cutter,stock,context.motion):chosen;
+    // Spec S1 / L7 (Architect ruling 2026-11-18 on PR #1301): the planner lands on the pass
+    // start or on the deepest vertex of the entry that is in air, and feeds the last of the
+    // way down as a link. That vertex may sit at the stock within the proof's tolerance
+    // (tray Pencil after a rough: the fed link ended 0.053 mm in the stock, limit 0.05). The
+    // last cleared-floor standoff of that descent belongs to the entry it lands on. Same
+    // motion and feed; only the part that still keeps the standoff stays a link.
+    const tailAt=route.moves.length-1,tail=linked[tailAt],over=tailAt>0?linked[tailAt-1]:from;
+    const fedTail=!steppedOff&&tail!==undefined&&tail.t==='feed'&&tail.role==='link'&&!tail.linkPhase&&over.x===tail.x&&over.y===tail.y&&over.z>tail.z;
+    for(const [k,move] of linked.entries()) {
+      if(fedTail&&k===tailAt) {
+        const standoff=standoffMm('cleared_floor');
+        if(over.z-move.z>standoff+Z_EPS) push('feed',move.x,move.y,move.z+standoff,'link',move);
+        // The descent keeps the link's own feed (a plunge into material, never the cutting feed).
+        // Geometry-only callers have no machine facts: their placeholder rate is not a feed, and
+        // the entry takes the operation's, like any other entry ramp move.
+        push('feed',move.x,move.y,move.z,'lead_in',{...move,role:'lead_in',f:context?.motion?move.f:undefined});
+        continue;
+      }
+      push(move.t==='rapid'?'rapid':'feed',move.x,move.y,move.z,move.role,move);
+    }
+    const [liftReason,liftDetail]=steppedOff
+      ? ['no-proved-stay-down','the pass ends against a wall; a proved step-off beat climbing over it'] as const
+      : plannerLiftReason(route);
+    tagIrLifts(moves,linkAt,liftReason,liftDetail);
+    if(entryEnd>=0) for(const move of baseline.slice(entryEnd)) push(move.t==='rapid'?'rapid':'feed',move.x,move.y,move.z,move.role,move);
   }
+  replay?.flush();
   // Final retract: leave the tool at a safe traverse level.
+  const finalAt = moves.length;
   push('rapid', px, py, traverseZ, 'rapid');
-  return moves;
+  tagIrLifts(moves, finalAt, 'end-of-op', 'final lift');
+  return stampLiftProofCell(moves, stock?.cell);
 }

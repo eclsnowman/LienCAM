@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium } from 'playwright'
 import { spawnSync } from 'node:child_process'
@@ -12,9 +13,9 @@ import { ffmpegPath } from '../lib/clip-runner.mjs'
 import os from 'node:os'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
-const EVIDENCE = path.join(ROOT, 'src/tests/evidence/WO-2551')
+const EVIDENCE = runEvidencePath(path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2551'))
 const OUTPUT = path.join(ROOT, 'docs/media/clips-v2')
-const json = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
+const json = (file, value) => writeFileSync(runEvidencePath(file), JSON.stringify(value, null, 2) + '\n')
 const delay = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
 export function validateSequence(s) {
   if (s.version !== 1 || s.viewport?.width !== 1920 || s.viewport?.height !== 1080 ||
@@ -175,8 +176,8 @@ async function perform(page, sequence) {
 }
 // Shared compositor capture for proof and ordered walkthroughs. Ack precedes disk I/O.
 export async function startCompositorCapture(context, page, raw) {
-  mkdirSync(raw, { recursive: true })
-  for (const name of readdirSync(raw)) if (/^frame-\d+\.jpg$/.test(name) || name === 'frames.txt') rmSync(path.join(raw, name))
+  mkdirSync(runEvidencePath(raw), { recursive: true })
+  for (const name of readdirSync(raw)) if (/^frame-\d+\.jpg$/.test(name) || name === 'frames.txt') rmSync(runEvidencePath(path.join(raw, name)))
   const session = await context.newCDPSession(page), frames = [], writes = [], diskErrors = []
   session.on('Page.screencastFrame', event => {
     // Acknowledge before I/O. Synchronous JPEG writes can stall Chromium's
@@ -198,17 +199,17 @@ export function encodeCompositorCapture(raw, frames, durationSeconds, output) {
   if (!frames.length) throw new Error('Compositor returned no frames')
   const first = frames[0].timestamp
   const concat = frames.map((f, i) => `file '${f.name}'\noption framerate 1000\nduration ${Math.max(0.001, (frames[i + 1]?.timestamp ?? first + durationSeconds) - f.timestamp).toFixed(6)}\n`).join('') + `file '${frames.at(-1).name}'\noption framerate 1000\n`
-  writeFileSync(path.join(raw, 'frames.txt'), concat)
+  writeFileSync(runEvidencePath(path.join(raw, 'frames.txt')), concat)
   ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', path.join(raw, 'frames.txt'), '-t', String(durationSeconds), '-vf', 'fps=30', '-c:v', 'libx264', '-threads', '2', '-preset', 'fast', '-crf', '17', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output])
 }
 export async function runProof({ record = false } = {}) {
-  mkdirSync(EVIDENCE, { recursive: true }); mkdirSync(OUTPUT, { recursive: true })
-  rmSync(path.join(EVIDENCE, 'failed.png'), { force: true })
+  mkdirSync(runEvidencePath(EVIDENCE), { recursive: true }); mkdirSync(runEvidencePath(OUTPUT), { recursive: true })
+  rmSync(runEvidencePath(path.join(EVIDENCE, 'failed.png')), { force: true })
   if (record) {
     // Clear success receipts before even CPU/preparation checks: a failed rerun
     // must not leave an earlier successful proof appearing to be current.
-    for (const name of ['proof.mp4', 'strip-1fps.jpg']) rmSync(path.join(OUTPUT, name), { force: true })
-    for (const name of ['capture.json', 'telemetry.json', 'motion.json']) rmSync(path.join(EVIDENCE, name), { force: true })
+    for (const name of ['proof.mp4', 'strip-1fps.jpg']) rmSync(runEvidencePath(path.join(OUTPUT, name)), { force: true })
+    for (const name of ['capture.json', 'telemetry.json', 'motion.json']) rmSync(runEvidencePath(path.join(EVIDENCE, name)), { force: true })
   }
   const s = validateSequence(JSON.parse(readFileSync(new URL('./proof.json', import.meta.url))))
   const source = captureSourceProvenance({ repoRoot: ROOT })
@@ -225,18 +226,18 @@ export async function runProof({ record = false } = {}) {
         console.log('Preparation:', JSON.stringify(prep))
         await installPointer(page)
         await page.mouse.move(1380, 900)
-        await page.screenshot({ path: path.join(EVIDENCE, 'prepared.png') })
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'prepared.png')) })
         if (!record) {
           const actions = await perform(page, s)
-          await page.screenshot({ path: path.join(EVIDENCE, 'rehearsed.png') })
+          await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'rehearsed.png')) })
           json(path.join(EVIDENCE, 'rehearsal.json'), { prep, cpu, actions, errors })
           console.log('Rehearsal:', JSON.stringify(actions))
           return
         }
         const captureCpu = await cpuCheck()
-        const raw = path.join(EVIDENCE, 'raw'); mkdirSync(raw, { recursive: true })
-        for (const name of readdirSync(raw)) if (/^frame-\d+\.jpg$/.test(name) || name === 'frames.txt') rmSync(path.join(raw, name))
-        for (const name of ['proof.mp4', 'strip-1fps.jpg']) rmSync(path.join(OUTPUT, name), { force: true })
+        const raw = path.join(EVIDENCE, 'raw'); mkdirSync(runEvidencePath(raw), { recursive: true })
+        for (const name of readdirSync(raw)) if (/^frame-\d+\.jpg$/.test(name) || name === 'frames.txt') rmSync(runEvidencePath(path.join(raw, name)))
+        for (const name of ['proof.mp4', 'strip-1fps.jpg']) rmSync(runEvidencePath(path.join(OUTPUT, name)), { force: true })
         const capture = await startCompositorCapture(context, page, raw), frames = capture.frames
         await page.evaluate(() => {
           window.__wo2551Samples = []
@@ -259,7 +260,7 @@ export async function runProof({ record = false } = {}) {
         // The analyzer cleans raw originals after measurements; --keep-raw preserves them.
         console.log('Captured frames:', frames.length)
       } catch (e) {
-        await page.screenshot({ path: path.join(EVIDENCE, 'failed.png') }).catch(() => {})
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'failed.png')) }).catch(() => {})
         throw e
       } finally { await context.close() }
     })

@@ -22,7 +22,6 @@ describe('SKC-43 committed mutation preimages', () => {
       'M1-redo-no-op',
       'M2-keep-redo-after-edit',
       'M3-drop-sketch-restore',
-      'M4-drop-default-prevented-guard',
       'M5-construction-button-no-op',
       'M6-static-workbench-finish-title',
       'M7-fork-workbench-glyph-toggle',

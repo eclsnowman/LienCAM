@@ -47,7 +47,7 @@ function makeHeights(bottom = BOTTOM_Z): HeightParams {
 const passes: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const LOOPS: LoopData[] = [{
@@ -180,8 +180,9 @@ describe('WO-1926 peck cycle shrinks toward a minimum', () => {
 
 describe('WO-1926 negative control: no shrink fields -> byte-identical legacy output', () => {
   it('constant pecks: exact legacy plunge-Z sequence, and explicit undefined keys change nothing', () => {
+    // D14 (Architect 11-12): constant pecks are native G83 motion, Q measured from R (+1 here).
     const legacy = build(makeParams({ cycleType: 'peck', peckDepth: 5 }))
-    expect(plungeZs(legacy)).toEqual([-5, -10, -15, -20])
+    expect(plungeZs(legacy)).toEqual([-4, -9, -14, -19, -20])
 
     const explicit = build(makeParams({
       cycleType: 'peck', peckDepth: 5, peckDecrement: undefined, minPeckDepth: undefined,
@@ -190,7 +191,7 @@ describe('WO-1926 negative control: no shrink fields -> byte-identical legacy ou
   })
 
   it('peckDecrement 0 is treated as unset; a bare minPeckDepth is inert without a decrement', () => {
-    const expected = [-5, -10, -15, -20]
+    const expected = [-4, -9, -14, -19, -20] // native G83 from R (D14)
     expect(plungeZs(build(makeParams({ peckDepth: 5, peckDecrement: 0, minPeckDepth: 2 })))).toEqual(expected)
     expect(plungeZs(build(makeParams({ peckDepth: 5, minPeckDepth: 2 })))).toEqual(expected)
     expect(plungeZs(build(makeParams({ peckDepth: 5, peckDecrement: -1, minPeckDepth: 2 })))).toEqual(expected)

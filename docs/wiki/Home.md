@@ -1,6 +1,6 @@
 # LienCAM
 
-LienCAM is a free, open-source CAD/CAM program for designing parts and running your CNC. It runs locally with no account or cloud, and is in alpha.
+LienCAM is a free, open-source CAD/CAM program for designing parts and running your CNC. It runs locally with no account or cloud, and is in beta.
 
 ## Start here
 

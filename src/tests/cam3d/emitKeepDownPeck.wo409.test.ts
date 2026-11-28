@@ -3,7 +3,7 @@
 // more than half a slot it is taken as pecked bites (advance <= 0.75 mm, retreat through
 // the groove just cut, advance to the next bite, the last running on to the link end), so
 // every 2 mm window of the published path holds at most one bite of fresh material. A link
-// the live stock shows clear is emitted exactly as before (one feed, role 'stepover').
+// the live stock shows clear retains its motion (WO-3472: non-cutting feeds are Link).
 import { describe, expect, it } from 'vitest'
 
 import type { AdaptivePass } from '../../cam3d/rough/engineEntry'
@@ -23,6 +23,8 @@ function ctxWith(stock: ZDexelField): EmitContext {
     stock,
     cutter: CUTTER,
     stockProven: true,
+    // Explicit at-depth control; contacting geometry still needs cutting authority.
+    floorHopMm: 0,
     millingDirection: 'climb',
   }
 }
@@ -42,12 +44,21 @@ const stepovers = (moves: ReturnType<typeof emitLevelPasses>) => moves.filter((m
 describe('WO-409 keep-down links are pecked where the live stock says they would plough', () => {
   it('a link through standing stock becomes bites with retreats, on the same line', () => {
     const stock = ZDexelField.fromBox(BOUNDS, 0.5) // full block: the link's crescent is all material
-    const moves = emitLevelPasses(PASSES, Z, HEIGHTS, ctxWith(stock))
+    expect(() => emitLevelPasses(PASSES, Z, HEIGHTS, ctxWith(stock))).toThrow(/no stock-clear arrival/)
+    // A return never acquires permission to remove stock. Exercise the same
+    // historical peck sequence only as an explicitly authorized cutting advance.
+    const advancing = PASSES.map(p => p.type === 'link' ? { ...p, cuttingAdvance: true as const } : p)
+    const moves = emitLevelPasses(advancing, Z, HEIGHTS, ctxWith(stock))
     const so = stepovers(moves)
-    // 2 mm link, 0.75 mm bites: bite 1 (0.75), back to A, bite 2 (1.5), back to A, then A -> B.
-    expect(so.length).toBe(5)
-    expect(so.map((m) => Number(m.x.toFixed(3)))).toEqual([22.75, 22, 23.5, 22, 24])
-    for (const m of so) {
+    // WO-3472: three cutting bites remain Stepover; the two retreats to A
+    // retrace the groove just cut and are Link. Preserve the full motion pin.
+    expect(so.length).toBe(3)
+    expect(so.map((m) => Number(m.x.toFixed(3)))).toEqual([22.75, 23.5, 24])
+    const connection = moves.filter(m => m.role === 'stepover' || m.role === 'link')
+    expect(connection.map(m => [Number(m.x.toFixed(3)), m.role])).toEqual([
+      [22.75, 'stepover'], [22, 'link'], [23.5, 'stepover'], [22, 'link'], [24, 'stepover'],
+    ])
+    for (const m of connection) {
       expect(m.t).toBe('feed')
       expect(m.z).toBe(Z)
       expect(m.y).toBe(30)
@@ -62,9 +73,10 @@ describe('WO-409 keep-down links are pecked where the live stock says they would
     const stock = ZDexelField.fromBox(BOUNDS, 0.5)
     // Clear the corridor the link runs through, down to Z, before emitting.
     removeSweep(stock, { x0: 10, y0: 30, z0: Z, x1: 35, y1: 30, z1: Z }, CUTTER)
-    const moves = emitLevelPasses(PASSES, Z, HEIGHTS, ctxWith(stock))
-    const so = stepovers(moves)
-    expect(so.length).toBe(1)
-    expect(so[0].x).toBe(B.x)
+    // Pin the explicit at-depth control; default raised returns have separate coverage.
+    const moves = emitLevelPasses(PASSES, Z, HEIGHTS, { ...ctxWith(stock), floorHopMm: 0 })
+    const connection = moves.filter(m => m.role === 'stepover' || m.role === 'link')
+    expect(connection).toHaveLength(1)
+    expect(connection[0]).toMatchObject({ t: 'feed', role: 'link', x: B.x, y: B.y, z: Z })
   })
 })

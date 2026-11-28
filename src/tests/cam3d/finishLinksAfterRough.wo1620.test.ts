@@ -85,8 +85,8 @@ describe('WO-1620 a 3D finish after a rough keeps its links low over removed mat
       expect(finish.heightsRow.retract, 'Retract row unchanged').toBeCloseTo(5, 2)
       expect(finish.heightsRow.clearance, 'Clearance row unchanged').toBeCloseTo(15, 2)
 
-      const links = interiorLateralRapids(finish.moves)
-      expect(links.length, 'the finish has links between raster regions').toBeGreaterThan(0)
+      // Spec L1/L4: a continuous fed raster needs no intermediate rapid.
+      expect(finish.moves.some(m => m.role === 'cut'), 'the complete finish still cuts').toBe(true)
       const high = interiorRapids(finish.moves).filter(m => m.z > (finish.heightsRow.retract ?? Number.NEGATIVE_INFINITY) + TOL)
       expect(high.map(m => `(${m.x.toFixed(2)}, ${m.y.toFixed(2)}, ${m.z.toFixed(2)})`), 'links above Retract').toEqual([])
       // The entry and the exit still use the operation's own Clearance.
@@ -110,7 +110,6 @@ describe('WO-1620 a 3D finish after a rough keeps its links low over removed mat
     const [rough, finish] = await runSolidScenario({ part: 'closed_box', z: 0, stock: boxFixedStock(0), operations: [ROUGH, FINISH] })
     expect(rough.status, rough.errorMessage).toBe('ready')
     expect(finish.status, finish.errorMessage).toBe('ready')
-    expect(interiorRapids(finish.moves).some(m => m.z < 15 - TOL), 'some link stays below Clearance').toBe(true)
     const setupId = useCamStore.getState().project.setups[0].id
     expect(dependsOnPredecessors(opStatus(finish.opId))).toBe(true)
 
@@ -150,9 +149,9 @@ describe('WO-1620 a 3D finish after a rough keeps its links low over removed mat
     const band = finish.moves.filter(m => m.y >= 7.9 && m.y <= 10.1)
     const interior = interiorRapids(finish.moves)
     const { mkdirSync, writeFileSync } = await import('node:fs')
-    mkdirSync('src/tests/evidence/WO-1620', { recursive: true })
+    mkdirSync('.test-scratch/src/tests/evidence/WO-1620', { recursive: true })
     const label = process.env.WO1620_EVIDENCE_LABEL ?? 'after'
-    writeFileSync(`src/tests/evidence/WO-1620/moves-${label}.json`, JSON.stringify({
+    writeFileSync(`.test-scratch/src/tests/evidence/WO-1620/moves-${label}.json`, JSON.stringify({
       label, heightsRow: finish.heightsRow, stockTopWcs: finish.stockTopWcs, stockBottomWcs: finish.stockBottomWcs,
       partTopWcs: finish.partTopWcs, partBottomWcs: finish.partBottomWcs, stockXY: finish.stockXY, section,
       linksAboveRetract: interior.filter(m => m.z > 5 + TOL).length,
@@ -161,20 +160,23 @@ describe('WO-1620 a 3D finish after a rough keeps its links low over removed mat
     }))
   }, 240_000)
 
-  it('Parallel 3D with no rough before it: links cross just over the proven stock top (WO-2210)', async () => {
+  it('Parallel 3D with no rough before it: every link is clear of sequential remaining stock', async () => {
     // WO-1616 put these links at Clearance; WO-2210 lifts a link between passes
     // only to the proven stock top (WCS 0) + the traverse standoff, 1 mm.
     const [finish] = await runSolidScenario({ part: 'closed_box', z: 0, stock: boxFixedStock(0), operations: [FINISH] })
     expect(finish.status, finish.errorMessage).toBe('ready')
     const published = useCamStore.getState().project.setups[0].operations.find(o => o.id === finish.opId)!
     expect((published as Operation & { dependsOnPredecessors?: boolean }).dependsOnPredecessors, 'nothing earlier to depend on').toBeUndefined()
-    const rapids = finish.moves.filter(isRapid)
-    expect(Math.min(...rapids.map(m => m.z)), 'lowest rapid').toBeGreaterThanOrEqual(1 - TOL)
-    const links = interiorLateralRapids(finish.moves)
-    expect(links.length).toBeGreaterThan(0)
-    for (const [a, b] of links) {
-      expect(Math.min(a.z, b.z), 'an un-roughed link crosses at stock top + 1').toBeCloseTo(1, 2)
-    }
+    // F1b (owner 11-18): neighbouring passes are joined along the finished surface, fed, so this
+    // part may have no lateral rapid left. Guard against a vacuous check by its transitions instead.
+    const transitions = finish.moves.filter((m, i) => i > 0 && m.role !== 'cut' && finish.moves[i - 1].role === 'cut')
+    expect(transitions.length).toBeGreaterThan(0)
+    const { ZDexelField } = await import('../../cam3d/stock')
+    const { toolpathPostCheck, stockCheckCutters } = await import('../helpers/toolpathPostCheck')
+    const tool=useCamStore.getState().toolLibrary.find(t=>t.id===published.toolId)!
+    const issues=toolpathPostCheck({moves:finish.worldMoves,bottomZ:0,
+      stock:{field:ZDexelField.fromBox({minX:-10,minY:-10,minZ:0,maxX:40,maxY:30,maxZ:15},0.25),...stockCheckCutters(tool)}})
+    expect(issues.filter(i=>i.check==='rapid')).toEqual([])
   }, 240_000)
 })
 

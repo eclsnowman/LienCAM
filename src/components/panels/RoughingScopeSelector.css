@@ -1,0 +1,6 @@
+/* 11-05 one checkbox look: the roughing scope is the kit Segmented, stacked (each choice a full row) */
+.roughing-scope { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.roughing-scope > legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
+[data-ui2] .roughing-scope .kit-segmented { height: auto; }
+[data-ui2] .roughing-scope .kit-segments { display: flex; flex-direction: column; }
+[data-ui2] .roughing-scope .kit-segment { min-height: var(--h-ctl); text-align: start; }

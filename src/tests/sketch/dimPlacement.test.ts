@@ -350,7 +350,7 @@ describe('resolveDimPlacement: distancePL movable offset bar', () => {
     const userLine = line('left-side', -50, 25, -50, -25)
     const sketch = injectSketchAnchors({
       id: 'axis-distance-repro',
-      layerId: 'plane:xy',
+      layers: [{ id: 'plane:xy', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'plane:xy',
       entities: [userLine],
       constraints: [],
       dimensions: [],

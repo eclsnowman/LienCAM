@@ -29,7 +29,7 @@ afterEach(() => {
 })
 
 const blankSketch: Sketch = {
-  id: 's', layerId: 'l', entities: [], constraints: [], dimensions: [],
+  id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities: [], constraints: [], dimensions: [],
   solveStatus: null,
 }
 

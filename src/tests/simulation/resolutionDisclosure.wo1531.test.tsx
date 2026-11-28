@@ -27,7 +27,10 @@ const { SimulationPanel } = await import('../../components/simulation/Simulation
 const { useCamStore } = await import('../../store')
 const { makeOp, makeTool, makeWcs } = await import('../post/helpers')
 
-function makeMockVp(opts: { supportsVoxel: boolean; nx: number; ny: number; cellSize: number; stockTop: number; stockBot: number }) {
+// grantCell: the heightmap gets the cell it asked for, like a real viewport whose stock fits
+// the cell budget (a fixed cellSize larger than the request reads as coarsening since the
+// stock-sim plan Phase 1 names heightmap coarsening too).
+function makeMockVp(opts: { supportsVoxel: boolean; nx: number; ny: number; cellSize: number; stockTop: number; stockBot: number; grantCell?: boolean }) {
   return {
     setToolMarkerPosition: vi.fn(),
     showToolMarker: vi.fn(),
@@ -36,8 +39,8 @@ function makeMockVp(opts: { supportsVoxel: boolean; nx: number; ny: number; cell
     disposeVoxelSim: vi.fn(),
     setStockSimVisible: vi.fn(),
     setStockSimOpacity: vi.fn(),
-    initStockSim: vi.fn(() => ({
-      x0: 0, y0: 0, nx: opts.nx, ny: opts.ny, cellSize: opts.cellSize,
+    initStockSim: vi.fn((cell: number) => ({
+      x0: 0, y0: 0, nx: opts.nx, ny: opts.ny, cellSize: opts.grantCell ? cell : opts.cellSize,
       stockTop: opts.stockTop, stockBot: opts.stockBot,
     })),
     updateStockSimHeights: vi.fn(),
@@ -136,7 +139,7 @@ describe('WO-1531: the simulation panel discloses the effective resolution and e
   })
 
   it('names the heightmap engine as active on the console when the voxel engine is unavailable, once, and renders no badge', () => {
-    const mockVp = makeMockVp({ supportsVoxel: false, ...SMALL_BOUNDS })
+    const mockVp = makeMockVp({ supportsVoxel: false, ...SMALL_BOUNDS, grantCell: true })
     Object.defineProperty(window, '__cncViewport', { configurable: true, value: mockVp })
     seedSetup(1, 'auto')
 

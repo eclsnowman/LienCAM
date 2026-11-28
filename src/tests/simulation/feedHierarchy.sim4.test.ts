@@ -138,9 +138,12 @@ async function generateFixtureMoves(feedrateOverride?: FeedrateOverride) {
       },
       linking: {
         entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-        leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+        leadOutRadius: 0,
       },
-      params: { cellSize: 1 },
+      // Clear around part, the scope this fixture was written under (WO-3330, bb23807a1e8, made
+      // Clear all stock the default). Its recentred STL at position 0 sits at -50..50 against a
+      // 0..100 stock, so Clear all stock rightly refuses it; the feeds are what this test reads.
+      params: { cellSize: 1, useStockBoundary: false },
       ...(feedrateOverride !== undefined ? { feedrateOverride } : {}),
     }
     // Every op needs a valid Smart Height V2 authority to compute at all

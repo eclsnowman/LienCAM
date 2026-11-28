@@ -1,0 +1,105 @@
+/* M3-B4: the card slots beside the view (cards.tsx PanelSlot). Each slot sizes its own column
+   (--ui2-panel-col: the dragged width docked, the rail folded), so the grid takes the slots'
+   widths. Colours and sizes come from the theme tokens only. */
+.ui2-cam:has(> .ui2-panelslot) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: max(var(--sp4), var(--hit));
+}
+.ui2-cam > .ui2-slot.ui2-panelslot { width: var(--ui2-panel-col); }
+.ui2-panelslot[data-resizing] { user-select: none; }
+
+/* Owner 11-07: the full-height edge only resizes; the small fold tab sits below the header.
+   Both controls belong entirely to the gutter, never the card.
+   Reserve the gutter even while hidden so hovering cannot shift or clip content. */
+.ui2-panel-edge {
+  position: absolute; top: 0; bottom: 0; z-index: 5;
+  width: max(var(--sp4), var(--hit)); cursor: col-resize; touch-action: none;
+}
+.ui2-panelslot[data-side="browser"] > :is(.ui2-panel-edge, .ui2-panel-fold) { left: 100%; }
+.ui2-panelslot[data-side="properties"] > :is(.ui2-panel-edge, .ui2-panel-fold) { right: 100%; }
+.ui2-panel-edge:hover, .ui2-panel-edge:focus-visible, .ui2-panelslot[data-resizing] > .ui2-panel-edge { background: var(--ctl-hover); border-radius: var(--r-sm); outline: none; }
+.ui2-panel-fold {
+  position: absolute; top: calc(var(--h-head) + var(--sp1)); z-index: 6;
+  display: grid; place-items: center; box-sizing: border-box;
+  width: var(--hit); height: var(--hit); min-width: 0; min-height: 0; padding: 0;
+  border: 1px solid var(--b1); border-radius: var(--r-sm); background: var(--panel); color: var(--tx2); cursor: pointer;
+  opacity: .45; transition: opacity 120ms;
+}
+.ui2-panel-edge:hover + .ui2-panel-fold, .ui2-panel-edge:focus-visible + .ui2-panel-fold,
+.ui2-panelslot[data-resizing] > .ui2-panel-fold,
+.ui2-panel-fold:hover, .ui2-panel-fold:focus-visible { opacity: 1; background: var(--ctl-hover); color: var(--tx); }
+.ui2-panel-fold:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: -2px; }
+
+/* folded: the column is the M1 small-window rail (a narrow card: the chevron in a header-high
+   head, then an icon per row with the selected one tinted and barred as in the tree); the card
+   opens over the view at its own width */
+.ui2-panel-rail {
+  display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md);
+  cursor: pointer;
+}
+.ui2-panel-rail-head { flex: none; display: grid; place-items: center; min-height: var(--h-head); border-bottom: 1px solid var(--b2); }
+.ui2-cam > .ui2-panelslot .ui2-rail-button {
+  width: max(var(--hit), 32px); min-height: max(var(--hit), 32px); border: 0; background: transparent; color: var(--tx);
+}
+.ui2-cam > .ui2-panelslot .ui2-rail-button:hover, .ui2-cam > .ui2-panelslot .ui2-rail-button:focus-visible { background: var(--ctl-hover); color: var(--tx); }
+.ui2-panel-rail-items { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: var(--sp3) 0; gap: var(--sp1); scrollbar-width: none; }
+.ui2-panel-rail-item {
+  display: grid; place-items: center; flex: none; width: 100%; min-height: max(var(--hit), 26px); padding: 0;
+  border: 0; border-left: 2px solid transparent; background: transparent; color: var(--tx2); cursor: pointer;
+}
+.ui2-panel-rail-item .kit-icon { width: var(--ic-size-row); height: var(--ic-size-row); }
+.ui2-panel-rail-item:hover, .ui2-panel-rail-item:focus-visible { background: var(--ctl-hover); outline: none; }
+.ui2-panel-rail-item[aria-current="true"] { background: var(--acc-soft); border-left-color: var(--acc); color: var(--acc-ink); }
+.ui2-cam > .ui2-panelslot[data-railed="true"] > :not(.ui2-panel-rail, .ui2-panel-edge) {
+  display: none; position: absolute; z-index: 20; top: 0; height: 100%;
+  width: var(--ui2-panel-w); box-shadow: var(--shadow);
+}
+/* the card opens beside the rail, never over it, so the chevron stays in reach to keep it open */
+.ui2-cam > .ui2-panelslot[data-railed="true"][data-side="browser"] > :not(.ui2-panel-rail) { left: 100%; right: auto; }
+.ui2-cam > .ui2-panelslot[data-railed="true"][data-side="properties"] > :not(.ui2-panel-rail) { left: auto; right: 100%; }
+.ui2-cam > .ui2-panelslot[data-railed="true"][data-open="true"] > :not(.ui2-panel-rail) { display: flex; flex-direction: column; }
+
+/* Owner approved after-*.png, 2026-11-07 11:13 AM Central ("Build it").
+   Only the cards float. The former centre column anchors view furniture and
+   camera framing; the actual scene fills the work area behind both cards. */
+.ui2-cam[data-floating="true"] { --ui2-browser-inset: 0px; --ui2-properties-inset: 0px; position: relative; grid-template-rows: minmax(0, 1fr); }
+.ui2-cam[data-floating="true"] > .ui2-view {
+  /* Owner 11-07 ("make the panels be their own boundary, not add another artificial one"): the scene runs
+     edge to edge under the ribbon and above the bottom bar - no frame line, no rounded corners, no gutter */
+  position: absolute; inset: calc(-1 * var(--sp4)); border: 0; border-radius: 0;
+}
+.ui2-cam[data-floating="true"] > .ui2-panelslot {
+  align-self: start; z-index: 7; display: flex; flex-direction: column;
+  height: auto; max-height: var(--ui2-panel-max-h, 100%);
+}
+.ui2-cam[data-floating="true"] > [data-side="properties"] { grid-column: 3; }
+.ui2-cam[data-floating="true"] > .ui2-panelslot :is(
+  .ui2-own-card, .ui2-ownframe, .ui2-sections, .opcard, .ui2-setup-card, .ui2-model-card
+) {
+  height: auto; flex: 0 1 auto; min-height: 0; max-height: var(--ui2-panel-max-h);
+}
+.ui2-cam[data-floating="true"] > .ui2-panelslot .kit-card {
+  display: flex; flex-direction: column; height: auto; flex: 0 1 auto;
+  min-height: 0; max-height: var(--ui2-panel-max-h);
+  border-radius: var(--r-lg); box-shadow: 0 3px 12px #0005; overflow: hidden;
+}
+.ui2-cam[data-floating="true"] > .ui2-panelslot .kit-card-body {
+  flex: 0 1 auto; min-height: 0; overflow: auto;
+}
+.ui2-cam[data-floating="true"] > .ui2-panelslot :is(.kit-card-header, .kit-card-footer) { flex-shrink: 0; }
+.ui2-cam[data-floating="true"] .ui2-panel-rail { height: auto; max-height: var(--ui2-panel-max-h); }
+.ui2-framing { position: absolute; inset: 0; pointer-events: none; visibility: hidden; }
+.ui2-cam[data-floating="true"] .ui2-framing {
+  left: 0; right: 0;
+}
+/* The toolbar uses the full view. Only the corner controls reserve panel space. */
+.ui2-cam[data-floating="true"] .ui2-overlays {
+  left: 0; right: 0;
+}
+.ui2-cam[data-floating="true"] .ui2-overlay-left { left: calc(var(--sp4) + var(--ui2-browser-overlay-inset, var(--ui2-browser-inset, 0px))); }
+.ui2-cam[data-floating="true"] .ui2-overlay-right { right: calc(var(--sp4) + var(--ui2-properties-overlay-inset, var(--ui2-properties-inset, 0px))); }
+.ui2-cam[data-floating="true"] .viewport-machine-info { right: calc(var(--ui2-properties-inset, 0px) + 10px); }
+/* A folded card stays mounted for its rail items, but never covers the scene
+   until hover or the chevron opens it. Override the intrinsic card display. */
+.ui2-cam[data-floating="true"] > .ui2-panelslot[data-railed="true"][data-open="false"] > :not(.ui2-panel-rail) { display: none; }

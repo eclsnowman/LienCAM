@@ -15,11 +15,18 @@
 
 import type { SketcherOverlaySurface } from '../../lib/sketch/sketcher'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { drawnInJsdom } from '../helpers/drawnInJsdom'
 import { render, cleanup, act, fireEvent } from '@testing-library/react'
 import type { CNCViewport } from '../../lib/viewport/CNCViewport'
 import type {
   SketchWorkerRequestMsg, SketchWorkerResponseMsg,
 } from '../../lib/sketch/solver/protocol'
+
+// f3a9b4882b: useTypeToSet takes a key only for a field the operator can see
+// (getClientRects); jsdom draws nothing, so give it the browser's answer for that question
+let undrawn: () => void = () => {}
+beforeEach(() => { undrawn = drawnInJsdom() })
+afterEach(() => undrawn())
 
 // ---- Harness scaffolding (all BEFORE the store import) ----------------------
 

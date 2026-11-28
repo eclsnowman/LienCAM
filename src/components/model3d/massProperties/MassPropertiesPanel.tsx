@@ -4,7 +4,8 @@
 
 import { useText } from '../../../i18n'
 import { NumericInput } from '../../ui/NumericInput'
-import { BUILTIN_MATERIALS, CUSTOM_MATERIAL_ID } from './materialDensity'
+import { CUSTOM_MATERIAL_ID } from './materialDensity'
+import { MATERIAL_CATEGORIES, materialsInCategory } from '../../../lib/materials/catalogue'
 import type { MassProperties } from './massProperties'
 
 export interface MassPropertiesPanelProps {
@@ -60,10 +61,14 @@ export function MassPropertiesPanel({
                 padding: '2px 6px',
               }}
             >
-              {BUILTIN_MATERIALS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
+              {MATERIAL_CATEGORIES.map((category) => (
+                <optgroup key={category} label={workbenchText(`materialDensity.category.${category}` as 'materialDensity.abs')}>
+                  {materialsInCategory(category).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
               <option value={CUSTOM_MATERIAL_ID}>{workbenchText('MassPropertiesPanel.custom')}</option>
             </select>

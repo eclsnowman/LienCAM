@@ -50,7 +50,7 @@ const HEIGHTS = {
 const PASSES = { stepdown: 3, stepover: 1.5, stockToLeave: 0, finishPasses: 0, springPasses: 0 } as unknown as PassParams
 const LINKING = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as unknown as LinkingParams
 const POCKET_PARAMS: PocketParams = {
   geometryId: 'geo-1', loopIds: [], direction: 'climb', orderStrategy: 'by_depth',

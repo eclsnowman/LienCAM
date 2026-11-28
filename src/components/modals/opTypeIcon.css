@@ -1,0 +1,3 @@
+/* the New Operation dialog's type card icon in the New UI: the ribbon's operation icon at the card's 24 px */
+.op-type-icon { display: inline-flex; width: 24px; height: 24px; flex: none; }
+.op-type-icon > .kit-icon { display: block; width: 100%; height: 100%; }

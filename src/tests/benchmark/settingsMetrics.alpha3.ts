@@ -266,6 +266,7 @@ export function replaySettings(input: SettingsInput, bounds: Box3, stock: ZDexel
   const samples: EngagementSample[] = []
   let incomplete = false
   const result = measurePathEngagement(moves, bounds, stock.cell, cutter, {
+    sampling: 'spatial',
     startingStock: stock, capFraction: Number.MIN_VALUE,
     onOverCap(hit) {
       const feed = input.emitted![hit.moveIndex].feed

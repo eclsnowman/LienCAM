@@ -1,25 +1,33 @@
-# Kernel medial-axis service (WO-3038, alpha.3 A3-07, parity)
+# Shared medial service
 
-One medial-axis service for V-carve and, later, corner work: construction plus declared
-filters, re-hosting today's V-carve medial axis. Nothing in the app calls it yet: V-carve
-still calls `src/lib/cam/vcarve2d/medialAxis.ts`, which stays as it is (this is a copy, not a
-move). MD-112 (dot point plunge) and MD-134 (flat clearing via the entry hierarchy) are OFF;
-`policy.ts` holds the parity values and the card (V23) each alternative waits for.
+V-carve's ordinary and floor-core routes use this single numerical engine and
+one vendored triangulator. The old `medialAxis.ts` entry is a ten-line object
+adapter; its 519-line engine and duplicate 980-line vendor pair are retired.
+Radius trimming and both spacing laws also come from the service. Kernel object
+consumers keep `axis`, `analyse` and `graph`; there are no other live consumers.
 
-| File | What it holds | Today's original (read-only) |
-|---|---|---|
-| `parameters.ts` | every number the axis and V-carve's spacing law use, at today's value, each citing file:line | `medialAxis.ts`, `index.ts` sampleSpacing / floor-ring core |
-| `construct.ts` | region normalisation, boundary sampling, Delaunay of the samples, inscribed-circle centres with radius refinement, every candidate dual edge | `medialAxis.ts` normalizeRegion, sampleRegion, SegmentGrid, circumcircle, the node / edge loops of medialAxis |
-| `filters.ts` | secondary-edge removal, spur pruning (separation peel, length prune), radius trim | `medialAxis.ts` consecutive test, pruneSpurs; `index.ts` splitByRadius |
-| `extract.ts` | chains between junctions / leaves, cycles, corner extension to r = 0, dedupe and simplification | `medialAxis.ts` extractPaths, dedupe, simplify |
-| `policy.ts` | MD-112 and MD-134 at parity, with the card each waits for | - |
-| `service.ts` | `createMedialService()`: `axis` (today's medialAxis), `analyse` (axis + point sites), `graph`, `trimByRadius`, `carveSpacing`, `floorCoreSpacing` | - |
-| `vendor/` | the same vendored Delaunator 5.1.0 + robust-predicates 3.0.2 (ISC + Unlicense) | `src/lib/cam/vcarve2d/vendor/` |
+`service.batch` accepts Float64 XY, Uint32 vertex/ring/region offsets and
+per-region settings. It returns ordered XY-radius paths, offsets and flags.
+Opt-in graph witnesses include all candidate edges/IDs, secondary flags, graph
+vertices, corner/liveness flags and ordered adjacency. See `batch.ts` for units
+and layouts. Packing/decoding perform no rounding or reordering.
 
-Parity proof: `src/tests/kernel/medialParity.wo3038.test.ts` (every call the production V-carve
-routes make, replayed through the kernel; the same programs with the kernel substituted) and
-`medialUnits.wo3038.test.ts` (each filter on a shape with a known skeleton, policies,
-determinism).
+The boundary borrows inputs only for its synchronous call. Every result owns
+fresh buffers; later calls, validation failures and pre-cancellation cannot
+invalidate them. There is no initialization, native memory, persistent handle,
+disposal requirement or asynchronous continuation. Abort is checked before work
+and between regions; this does not improve per-region worker cancellation.
 
-A point site (a component whose axis is one point: a disc, a dot) is data only at parity;
-today's V-carve decides what, if anything, it cuts there.
+Defaults remain at the historical baseline in `parameters.ts`; source citations
+refer to main `394d042e19`. A frozen test-only legacy oracle independently checks
+complete paths, radii and graphs. No second production numerical fallback is
+retained. Robust orientation, insertion/tie decisions, boundary exclusion,
+pruning, corner extension and point-site behavior remain unchanged.
+
+Both parked policy alternatives remain off. A point site is data; V-carve still
+owns tool/depth/recipe choice, flat clearing, links and emitted motion.
+
+The unshipped `native/medial-graph` filtering experiment retains TS triangulation
+and robust orientation. Its small absolute savings do not justify a production
+backend transition on these workloads. See the port result for measurements and
+remaining quality-acceptance limits; no Rust medial transition is claimed.

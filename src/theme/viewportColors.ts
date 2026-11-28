@@ -27,16 +27,16 @@ const FALLBACK: Record<string, string> = {
   // toolpath roles
   '--role-cut': '#00e5ff',
   '--role-rapid': '#ff4444',
-  '--role-fast-traverse': '#5ea0ff',
+  '--role-fast-traverse': '#695cff',
   '--role-helix': '#ff8c00',   // v3: merged with ramp (was #ffd700)
   '--role-ramp': '#ff8c00',
   '--role-plunge': '#ff44ff',
   '--role-retract': '#c6ff00',
   '--role-finish': '#ff85a8',
   '--role-stepover': '#44ff88',
-  '--role-wall-follow': '#00d0a0',
-  '--role-lead-in': '#a78bfa',   // v3: merged with lead-out (was #aa44ff)
-  '--role-lead-out': '#a78bfa',
+  '--role-wall-follow': '#61e236',
+  '--role-lead-in': '#b870ff',   // v3: merged with lead-out (was #aa44ff)
+  '--role-lead-out': '#b870ff',
   '--role-unknown': '#ffffff',
 
   // sketch entity palette
@@ -134,6 +134,9 @@ const FALLBACK: Record<string, string> = {
   // resolves all 4 mode colors through this same bridge (so the badge can
   // never drift from the tokens), and the Simulation entry now points here.
   '--accent-amber': '#e0a94f',
+
+  // the app accent (tokens.css --accent -> --role-identity -> --blue-500): the in-view handle proxy
+  '--accent': '#4a90d9',
 }
 
 // ---- Resolution cache ----------------------------------------------------
@@ -155,7 +158,9 @@ function currentThemeAttr(): string | null {
   if (typeof document === 'undefined' || !document.documentElement) return null
   const theme = document.documentElement.getAttribute('data-theme') ?? ''
   const mode = document.documentElement.getAttribute('data-color-mode') ?? ''
-  return `${theme}|${mode}`
+  // WO-3374: the colour-blind safe palette changes the role hues too.
+  const palette = document.documentElement.getAttribute('data-palette') ?? ''
+  return `${theme}|${mode}|${palette}`
 }
 
 /** Normalize a resolved CSS color to a #rrggbb hex string. getComputedStyle
@@ -240,6 +245,7 @@ export const ROLE_TOKENS: Record<string, string> = {
   plunge: '--role-plunge',
   retract: '--role-retract',
   finish: '--role-finish',
+  link: '--role-fast-traverse', // WO-3472: non-cutting travel palette
   stepover: '--role-stepover',
   wall_follow: '--role-wall-follow',
   lead_in: '--role-lead-in',
@@ -269,3 +275,31 @@ export const roleColors: Record<string, string> = new Proxy(
     },
   },
 ) as Record<string, string>
+
+// ---- Review A-18: drawing colours readable on the view --------------------
+// An imported drawing keeps its file colour, and a black outline on the dark view all but vanished.
+// The hue stays; a colour too close to the canvas is mixed toward the far end (white on a dark
+// canvas, black on a light one) until it reaches MIN_VIEW_CONTRAST.
+// 7 for the colour itself: a 1 px line is antialiased and measures well under its colour on screen,
+// so this keeps the drawn line above 3:1 along its whole run (measured in the A-18 evidence).
+const MIN_VIEW_CONTRAST = 7
+
+function luminance(rgb: readonly [number, number, number]): number {
+  const lin = rgb.map(c => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 })
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+}
+const rgbOf = (n: number): [number, number, number] => [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+
+/** `color` (0xRRGGBB), lifted just enough to read against the canvas `canvas` (0xRRGGBB). */
+export function readableOnCanvas(color: number, canvas: number): number {
+  const bg = luminance(rgbOf(canvas))
+  const rgb = rgbOf(color)
+  if (contrast(luminance(rgb), bg) >= MIN_VIEW_CONTRAST) return color
+  const target = bg < 0.5 ? 255 : 0
+  for (let t = 0.05; t <= 1.0001; t += 0.05) {
+    const mixed = rgb.map(c => Math.round(c + (target - c) * t)) as [number, number, number]
+    if (contrast(luminance(mixed), bg) >= MIN_VIEW_CONTRAST) return (mixed[0] << 16) | (mixed[1] << 8) | mixed[2]
+  }
+  return target === 255 ? 0xffffff : 0x000000
+}

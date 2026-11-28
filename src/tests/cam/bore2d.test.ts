@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { buildBoreToolpath } from '../../lib/cam/bore2d'
+import {recordEntryCount} from '../helpers/entryFallbackCounts'
 import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 import type { BoreParams, BoreWorkerPayload, LoopData } from '../../lib/cam/types'
 import type { HeightParams, LinkingParams, PassParams, Tool, ToolpathMove } from '../../types'
@@ -33,7 +34,7 @@ const passes: PassParams = {
 const linking: LinkingParams = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 0,
   leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function circleLoop(id: string, dia = 12, cx = 0, cy = 0, n = 64): LoopData {
@@ -167,10 +168,10 @@ describe('buildBoreToolpath', () => {
     expect(minZForBore(20)).toBeCloseTo(-4, 6)
   })
 
-  it('honours the authored ramp angle on a small orbit instead of a floored pitch', () => {
+  it('uses the WO-3403 half-diameter pitch floor on a small orbit', () => {
     // Tool center orbit radius 0.1 mm (loop dia 6.2, tool dia 6): above the
-    // 0.05 mm helix threshold but small enough that the retired 0.1 mm pitch
-    // floor used to force it steeper than the authored 3 deg.
+    // 0.05 mm helix threshold. The owner's WO-3403 floor supersedes WO-1379's
+    // angle-only entry: 3 mm per turn for this 6 mm tool, even on this orbit.
     const tool = makeTool(6)
     const moves = buildBoreToolpath(makePayload(
       makeParams(),
@@ -181,7 +182,14 @@ describe('buildBoreToolpath', () => {
     // No entry plunge to the -1 mm target depth (the initial feed-height ->
     // top-of-material plunge at z=0 is unrelated setup, not the bore entry).
     expect(moves.some(m => m.role === 'plunge' && Math.abs(m.z + 1) < 1e-6)).toBe(false)
-    expect(measuredRampAngleDeg(moves, 0, 0, 0.1)).toBeCloseTo(3, 1)
+    const expectedAngle = Math.atan2(tool.diameter / 2, 2 * Math.PI * 0.1) * 180 / Math.PI
+    expect(measuredRampAngleDeg(moves, 0, 0, 0.1)).toBeCloseTo(expectedAngle, 1)
+  })
+
+  it('keeps an authored ramp angle when its pitch exceeds the WO-3403 floor', () => {
+    const payload = makePayload(makeParams(), [circleLoop('b1', 12)])
+    payload.linking = { ...payload.linking, rampAngle: 20 }
+    expect(measuredRampAngleDeg(buildBoreToolpath(payload), 0, 0, 2.9)).toBeCloseTo(20, 1)
   })
 
   it('WRITE_EVIDENCE=1 dumps the before/after entry moves for the WO-1379 picture', async () => {
@@ -211,7 +219,7 @@ describe('buildBoreToolpath', () => {
 
     const { mkdirSync, writeFileSync } = await import('node:fs')
     const { join } = await import('node:path')
-    const directory = join(process.cwd(), 'src/tests/evidence/WO-1379')
+    const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1379')
     mkdirSync(directory, { recursive: true })
     writeFileSync(join(directory, 'entry-moves.json'), `${JSON.stringify({
       radius, rampAngleDeg, depth,
@@ -220,22 +228,33 @@ describe('buildBoreToolpath', () => {
     }, null, 2)}\n`)
   })
 
-  it('falls back to a plunge below the helix threshold and logs the orbit radius', () => {
+  it('skips a bore below the helix threshold unless the operator selects Plunge', () => {
     // Tool center orbit radius 0.04 mm (loop dia 6.08, tool dia 6): below the
     // 0.05 mm threshold, so the tool genuinely has no room to orbit.
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const notices:string[]=[]
     const tool = makeTool(6)
-    const moves = buildBoreToolpath(makePayload(
+    const payload=makePayload(
       makeParams(),
       [circleLoop('b1', 6.08)],
       { tool, heights: makeHeights(-1) },
-    ))
-    expect(moves.some(m => m.role === 'helix')).toBe(false)
-    const plunge = moves.find(m => m.role === 'plunge' && Math.abs(m.z + 1) < 1e-6)
+    )
+    const moves=buildBoreToolpath(payload,undefined,m=>notices.push(m))
+    recordEntryCount('bore-threshold',moves,0)
+    expect(moves).toEqual([])
+    expect(notices.join('\n')).toMatch(/no room for a helix or ramp; choose Plunge entry/)
+    const chosen=buildBoreToolpath({...payload,linking:{...payload.linking,entryType:'plunge'}})
+    const plunge = chosen.find(m => m.role === 'plunge' && Math.abs(m.z + 1) < 1e-6)
     expect(plunge).toBeDefined()
     expect(radiusFrom(plunge as ToolpathMove)).toBeCloseTo(0.04, 6)
-    expect(logSpy).toHaveBeenCalledTimes(1)
-    expect(logSpy.mock.calls[0][0]).toMatch(/0\.040 mm/)
+  })
+
+  it('with no loop picked, bores the round holes and leaves a square one for a Pocket (spec section 7)', () => {
+    const notices: string[] = []
+    const moves = buildBoreToolpath(makePayload(makeParams(), [squareLoop('sq'), circleLoop('b1', 13)]), undefined, m => notices.push(m))
+    expect(moves.some(m => m.type !== 'rapid')).toBe(true)
+    expect(notices.some(n => /not round, so Bore left it for a Pocket/.test(n))).toBe(true)
+    expect(() => buildBoreToolpath(makePayload(makeParams({ loopIds: ['sq', 'b1'] }), [squareLoop('sq'), circleLoop('b1', 13)])))
+      .toThrow(/a hole of another shape is a Pocket/)
   })
 
   it('fails loud on non-round loops, oversized targets, and tools without clearance', () => {

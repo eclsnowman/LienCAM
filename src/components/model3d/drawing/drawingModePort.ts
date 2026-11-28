@@ -3,8 +3,9 @@
 // open sheet editor's session (tools, size, export, undo). Both are published by the components that own
 // the state today; nothing here changes what a drawing computes or exports.
 import { createModePort } from '../form/modePort'
+import { isNewUiOn } from '../../../ui2/newUiSwitch'
 
-export type DrawingToolId = 'linear' | 'angle' | 'radius' | 'diameter' | 'detail' | 'balloon'
+export type DrawingToolId = 'linear' | 'angle' | 'radius' | 'diameter' | 'detail' | 'balloon' | 'callout'
 export type DrawingExportKind = 'pdf' | 'dxf' | 'dxf-logo'
 export type DrawingSheetChoice = 'letter' | 'a4'
 
@@ -53,4 +54,11 @@ export function drawingsSignature(m: DrawingsModel): string {
 
 export function drawingEditorSignature(s: DrawingEditorSession): string {
   return [s.modelItemId, s.drawingId, s.tool ?? '', s.sheetChoice ?? '', s.hasSheet ? 1 : 0, s.hasLogo ? 1 : 0, s.canUndo ? 1 : 0, s.canRedo ? 1 : 0].join('|')
+}
+
+/** While a drawing is open in the New UI, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z are the drawing's (its own
+ *  Undo/Redo, the stack the ribbon's Undo and Redo step): the part editor's key owner lets them pass
+ *  and the shell's one listener takes them (ui2/shell/standardKeys). The classic window is unchanged. */
+export function drawingOwnsHistoryKeys(): boolean {
+  return isNewUiOn() && drawingEditorPort.get() !== null
 }

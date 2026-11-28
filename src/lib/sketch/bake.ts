@@ -35,9 +35,9 @@ import { signedArea } from '../geometry/path2d'
 import { sampleArc } from '../geometry/loopOptimizer'
 import {
   tessellateEllipse, tessellateEllipticalArc, ellipticalArcSweepRaw,
-  ELLIPTICAL_ARC_DEGENERATE_EPS,
+  ELLIPTICAL_ARC_DEGENERATE_EPS, ellipticalArcBezierSpans,
 } from './ellipse'
-import { tessellateSpline, SPLINE_TESS_STEP_MM } from './spline'
+import { splineBezierSpans, tessellateSpline, SPLINE_TESS_STEP_MM } from './spline'
 import { textToWorldPolylines, isDegenerateText } from './text'
 import { outlineTextToWorldContours } from './textOutline'
 import {
@@ -56,6 +56,10 @@ export interface BakeOptions {
   epsilon?: number
   /** Loop id factory (injectable for deterministic tests). */
   newId?: () => string
+  /** WO-3357: the 2D layer id stamped on every baked loop. A sketch holds many
+   *  layers, so the caller names the one it bakes (bakeSketchLayers in
+   *  ./layers bakes each layer on its own); unset = the current layer. */
+  layerId?: string
 }
 
 export interface BakeResult {
@@ -211,7 +215,14 @@ interface Edge {
   entity: CurveEntity
   start: Vec2 // geometric coordinates of the 'start' terminal
   end: Vec2
+  /** WO-3268 (path-curve walk only): the spline or elliptical arc this edge
+   *  stands for. `entity` is then its chord under the curve's own id, which
+   *  is all the walk reads; bake never builds such an edge. */
+  pathCurve?: PathCurveEntity
 }
+
+/** The curves a sweep-path walk chains besides lines and arcs (WO-3268). */
+export type PathCurveEntity = SketchSplineEntity | SketchEllipticalArcEntity
 
 /** One traversal step: an edge walked forward (start->end) or backward. */
 interface Step {
@@ -324,6 +335,7 @@ function extractChains(
   constraints: readonly SketchConstraint[],
   epsilon: number,
   expandEllipticalArcs: boolean = false,
+  pathCurves: boolean = false,
 ): ExtractedChains {
   // 1. Partition entities. Construction and bare points never chain.
   const edges: Edge[] = []
@@ -373,6 +385,15 @@ function extractChains(
     }
     if (e.kind === 'ellipse') {
       if (e.majorRadius > epsilon && e.minorRadius > epsilon) ellipses.push(e)
+      else excludedEntities++
+      continue
+    }
+    if (pathCurves && (e.kind === 'elliptical-arc' || e.kind === 'spline')) {
+      // WO-3268: a sweep path follows the exact curve, so an open spline or a
+      // non-degenerate elliptical arc joins the walk as ONE edge between its
+      // exact end points (the same ones the sweep-path resolver uses).
+      const ends = pathCurveEnds(e)
+      if (ends !== null) pushEdge({ entity: { id: e.id, kind: 'line', construction: false, start: ends[0], end: ends[1] }, start: ends[0], end: ends[1], pathCurve: e }, ['start', 'end'], e.id)
       else excludedEntities++
       continue
     }
@@ -610,19 +631,53 @@ export interface ChainComponent extends EntityChain {
   branched: boolean
 }
 
+/** Review A-11: every chain component of the sketch from ONE extractChains pass, in walk order.
+ *  The same components chainComponentContaining returns one at a time; a caller that wants them
+ *  all (the Browser's Profiles) reads them here instead of re-chaining the whole sketch per
+ *  entity, which on a traced picture (~1600 pieces) blocked the page for over a minute. */
+export function chainComponents(
+  entities: readonly SketchEntity[],
+  constraints: readonly SketchConstraint[],
+  epsilon: number = DEFAULT_EPSILON,
+): ChainComponent[] {
+  return extractChains(entities, constraints, epsilon).chains.map((ch) => ({
+    steps: ch.steps.map((s) => ({ entity: s.edge.entity, forward: s.forward })),
+    closed: ch.closed,
+    branched: ch.branched,
+  }))
+}
+
 /** Same extraction and the same chain as chainContaining, with the branch
  *  flag a caller needs before it may treat the chain as unambiguous. */
 export function chainComponentContaining(
   entities: readonly SketchEntity[],
   constraints: readonly SketchConstraint[],
   entityId: string,
+  epsilon?: number,
+  opts?: { pathCurves?: false },
+): ChainComponent | null
+/** WO-3268 opt-in for sweep paths: open splines and elliptical arcs chain too,
+ *  each as one step between its exact end points. Every other caller (bake,
+ *  offset, pattern) never passes it and walks exactly as before. */
+export function chainComponentContaining(
+  entities: readonly SketchEntity[],
+  constraints: readonly SketchConstraint[],
+  entityId: string,
+  epsilon: number | undefined,
+  opts: { pathCurves: true },
+): PathChainComponent | null
+export function chainComponentContaining(
+  entities: readonly SketchEntity[],
+  constraints: readonly SketchConstraint[],
+  entityId: string,
   epsilon: number = DEFAULT_EPSILON,
-): ChainComponent | null {
-  const { chains } = extractChains(entities, constraints, epsilon)
+  opts: { pathCurves?: boolean } = {},
+): PathChainComponent | null {
+  const { chains } = extractChains(entities, constraints, epsilon, false, opts.pathCurves === true)
   for (const ch of chains) {
     if (ch.steps.some((s) => s.edge.entity.id === entityId)) {
       return {
-        steps: ch.steps.map((s) => ({ entity: s.edge.entity, forward: s.forward })),
+        steps: ch.steps.map((s) => ({ entity: s.edge.pathCurve ?? s.edge.entity, forward: s.forward })),
         closed: ch.closed,
         branched: ch.branched,
       }
@@ -631,12 +686,32 @@ export function chainComponentContaining(
   return null
 }
 
+/** chainComponentContaining's path-curve walk (WO-3268): steps may be splines
+ *  and elliptical arcs as well as lines and arcs. */
+export interface PathChainComponent {
+  steps: Array<{ entity: CurveEntity | PathCurveEntity; forward: boolean }>
+  closed: boolean
+  branched: boolean
+}
+
+/** Exact end points of an open spline or a non-degenerate elliptical arc, or
+ *  null when it has no open extent (closed, degenerate, non-finite). */
+export function pathCurveEnds(e: PathCurveEntity): [Vec2, Vec2] | null {
+  const spans = e.kind === 'spline' ? splineBezierSpans(e.points, e.closed, e.form) : ellipticalArcBezierSpans(e)
+  if (spans.length === 0) return null
+  const a = spans[0].poles[0]
+  const lastPoles = spans[spans.length - 1].poles
+  const b = lastPoles[lastPoles.length - 1]
+  if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) return null
+  return [{ x: a.x, y: a.y }, { x: b.x, y: b.y }]
+}
+
 // ---- Bake ------------------------------------------------------------------
 
 export function bakeSketch(sketch: Sketch, opts: BakeOptions = {}): BakeResult {
   const epsilon = opts.epsilon ?? DEFAULT_EPSILON
   const newId = opts.newId ?? (() => crypto.randomUUID())
-  const layerId = sketch.layerId
+  const layerId = opts.layerId ?? sketch.currentLayerId
 
   // Blocks (SKC-BLOCKS) bake by flattening into their WORLD member geometry +
   // internal constraints, then running the IDENTICAL loop bake loose entities

@@ -20,7 +20,7 @@ import {
   type SweepPathSelector,
 } from '../../geom/sweep-path'
 import { chainContaining } from '../../lib/sketch/bake'
-import type { PathChain, PlaneDef, ProfileSegment, Vec3 } from '../../geom/geom-service'
+import type { PathChain, PathSegment, PlaneDef, ProfileSegment, Vec3 } from '../../geom/geom-service'
 import type { SketchEntity, SketchConstraint } from '../../lib/sketch/types'
 import type { DagNodeSnapshot } from '../../doc/dag'
 
@@ -44,7 +44,7 @@ function planeNode(frame: PlaneDef): Node {
 function packageSketch(id: string, entities: SketchEntity[], planeNodeId: string, constraints: SketchConstraint[] = []): Node {
   return {
     kind: 'sketch',
-    payload: { sketch: { id, layerId: 'L', entities, constraints, dimensions: [] }, planeNodeId },
+    payload: { sketch: { id, layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints, dimensions: [] }, planeNodeId },
   }
 }
 function nativeSketch(id: string, entities: SketchEntity[], planeNodeId: string, status = 'success'): Node {
@@ -75,7 +75,11 @@ function arcPt(cx: number, cy: number, r: number, a: number): [number, number] {
   return [cx + r * Math.cos(a), cy + r * Math.sin(a)]
 }
 /** A segment's start/end points, read only from its own fields. */
-function segEnds(s: ProfileSegment): [[number, number], [number, number]] {
+function segEnds(s: PathSegment): [[number, number], [number, number]] {
+  if (s.kind === 'spline') {
+    const last = s.spans[s.spans.length - 1].poles
+    return [s.spans[0].poles[0], last[last.length - 1]]
+  }
   return s.kind === 'line' ? [s.a, s.b] : [arcPt(s.c[0], s.c[1], s.r, s.a0), arcPt(s.c[0], s.c[1], s.r, s.a1)]
 }
 /** Signed swept angle a PathChain arc gets in the spine wire (geom-engine #buildPathWire rule). */
@@ -293,11 +297,12 @@ describe('WO-3228 sweep path by identity', () => {
       .toEqual(['closed-profile-only', 'S', []])
     expect(code(resolveSweepPathChain(sel('P', ['L1', true]), S(lPath())))).toEqual(['not-a-sketch', 'P', []])
 
-    // Unsupported spline / 3D: the missing capability is named once and nothing resolves.
-    const spl = [line('L', 0, 0, 5, 0), { id: 'sp', kind: 'spline', construction: false, points: [{ x: 5, y: 0 }, { x: 9, y: 3 }], closed: false } as unknown as SketchEntity]
-    const sr = resolveSweepPathChain(sel('S', ['L', true], ['sp', true]), S(spl))
-    expect(code(sr)).toEqual(['unsupported-entity', 'S', ['sp']])
-    if (!sr.ok) expect(sr.diagnostic.message.match(/spline/g)).toHaveLength(1)
+    // Unsupported text / 3D: the missing capability is named once and nothing resolves.
+    // (A spline is a sweep path since WO-3268; text is not a path.)
+    const txt = [line('L', 0, 0, 5, 0), { id: 'tx', kind: 'text', construction: false, text: 'A', position: { x: 5, y: 0 }, height: 5 } as unknown as SketchEntity]
+    const sr = resolveSweepPathChain(sel('S', ['L', true], ['tx', true]), S(txt))
+    expect(code(sr)).toEqual(['unsupported-entity', 'S', ['tx']])
+    if (!sr.ok) expect(sr.diagnostic.message.match(/text/g)).toHaveLength(1)
     const edges3d = resolveSweepPathChain({ kind: 'model-edges', sketchId: '', steps: [] }, S(lPath()))
     expect(code(edges3d)[0]).toBe('unsupported-path-kind')
   })

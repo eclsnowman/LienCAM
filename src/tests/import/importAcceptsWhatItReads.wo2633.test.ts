@@ -1,7 +1,8 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2633: exercise the rendered picker and the existing real IGES reader.
-import { createElement } from 'react'
-import { act, cleanup, render, screen } from '@testing-library/react'
+
+import { act, cleanup } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { typedMock } from '../support/typedMock'
@@ -13,11 +14,11 @@ vi.mock('../../geom', async () => {
   return typedMock<typeof import('../../geom')>({ ...actual, createGeomService: actual.createLocalGeomService })
 })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { pickAndImport } = await import('../../ui2/setup/importFile')
 const { useCamStore } = await import('../../store')
 const { importGeometryFile } = await import('../../lib/import/importGeometryFile')
 const { topics } = await import('../../help/topics/import-geometry')
-const source = readFileSync('src/tests/evidence/WO-1824/fixtures/box-with-hole.solid.igs')
+const source = readFileSync(fixturePath('src/tests/fixtures/WO-1824/fixtures/box-with-hole.solid.igs'))
 
 beforeEach(() => {
   act(() => { useCamStore.getState().newProject() })
@@ -25,8 +26,11 @@ beforeEach(() => {
 afterEach(cleanup)
 
 function picker(): HTMLInputElement {
-  render(createElement(DesignTree))
-  return screen.getByTestId('geo-file-input') as HTMLInputElement
+  let picked: HTMLInputElement | undefined
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) { picked = this })
+  try { pickAndImport('part') } finally { click.mockRestore() }
+  if (!picked) throw new Error('New UI Import did not open its file picker')
+  return picked
 }
 
 describe('WO-2633 import picker offers the IGES formats it reads', () => {

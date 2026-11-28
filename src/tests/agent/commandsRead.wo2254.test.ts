@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 
 import { readFileSync } from 'node:fs'
@@ -135,7 +136,7 @@ describe('WO-2254 read commands on an opened real project', () => {
     expect(() => {
       ;(result as { travel: { x: number } }).travel.x = -1
     }).toThrow(TypeError)
-    expect(useCamStore.getState().project.machine.travel.x).toBe(738)
+    expect(machineTravel(useCamStore.getState().project.machine).x).toBe(738)
     expect(JSON.parse(JSON.stringify(result))).toEqual(result)
   })
 })

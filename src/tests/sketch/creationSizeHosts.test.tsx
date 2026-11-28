@@ -35,7 +35,7 @@ const { FeatureDag, CommandHistory, RegenScheduler, ElementMap } = await import(
 const { BASE_PLANE_FRAMES } = await import('../../components/model3d/workbench/basePlanes')
 let sketcher: Sketcher | null = null
 let root: HTMLDivElement | null = null
-const blank = (): Sketch => ({ id: 'creation-host', layerId: 'creation-layer', entities: [], constraints: [], dimensions: [], solveStatus: null })
+const blank = (): Sketch => ({ id: 'creation-host', layers: [{ id: 'creation-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'creation-layer', entities: [], constraints: [], dimensions: [], solveStatus: null })
 afterEach(() => { act(() => sketcher?.dispose()); sketcher = null; cleanup(); root?.remove(); session.__reset(); __resetSketchDocumentPort() })
 for (const host of ['CAM', 'Part'] as const) describe(`${host} creation dimensions through actual host ports`, () => {
   it.each([
@@ -104,7 +104,7 @@ for (const host of ['CAM', 'Part'] as const) describe(`${host} creation dimensio
       if (other.kind === 'line') expect(Math.hypot(other.end.x - other.start.x, other.end.y - other.start.y)).toBeCloseTo(60, 4)
     }
     if (host === 'CAM') {
-      const layerId = sketch().layerId
+      const layerId = sketch().currentLayerId
       act(() => useCamStore.getState().finishSketch())
       const owner = useCamStore.getState().project.geometry.find(g => g.layers2d?.some(l => l.id === layerId))!
       // Drive actual Save and load, replacing only the external file chooser.

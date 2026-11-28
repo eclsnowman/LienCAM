@@ -21,7 +21,7 @@
 
 DXF and SVG files import as 2D layers of loops you can machine, edit in Sketch, clean up, or turn into a model.
 
-1. In the design tree, click the + button on the Geometry header (its tooltip begins "Import geometry") and choose a .dxf or .svg file. The same button opens STL, OBJ, STEP and IGES files.
+1. In the Browser, click the + button on the Geometry header (its tooltip begins "Import geometry") and choose a .dxf or .svg file. The same button opens STL, OBJ, STEP and IGES files.
 2. The drawing appears as one row in the Geometry list with its layers under it. A DXF keeps the layer names and colors from the file. Layers whose names mark drawing-sheet extras (border, title block, notes, dims, center lines and similar) start hidden - click their eye button to show them. An SVG is split into layers by its own layers, or by color when it has none ("Layer 1", "Layer 2" ...).
 3. The console at the bottom says what was imported. For a DXF it also says what it fixed or left out: gaps it closed, chains it left open, entity types it did not import, and the unit it converted from when the file is not in millimeters.
 4. A DXF lands centered on the origin. To keep the drawing's own origin instead, turn on Keep drawing origin under DXF import in Settings.
@@ -35,7 +35,7 @@ You can also bring a DXF or SVG straight into the sketch you are working in: in 
 
 DXF block inserts import as ordinary geometry in both CAM and Import into sketch. Each placed copy keeps its position, scale, mirror and rotation, including nested inserts and arrays. Entities on layer 0 use the placed block's layer. Paper-space sheet and title-block inserts are left out.
 
-![An imported DXF in the design tree with its three layers, and its loops in the viewport from the top](images/import-dxf-svg/import-result.webp)
+![An imported DXF in the Browser with its three layers, and its loops in the viewport from the top](images/import-dxf-svg/import-result.webp)
 
 See also: [Importing STL and OBJ meshes](Importing-files#import-stl), [Fit arcs and merge lines](Importing-files#geometry-cleanup), [Edited, stale and approx badges](Importing-files#provenance-badges), [What an operation cuts](Toolpaths-2.5D#operation-sources).
 
@@ -84,7 +84,7 @@ Tilted part way, those faces and holes no longer face straight up, so they canno
 
 > **Tip:** LienCAM keeps a copy of the imported file in this browser, so the part comes back after a reload without importing it again. If a file holds more than one body, a dialog asks how they should land - see Multi-body STEP files.
 
-![An imported STEP part shaded in the viewport with its row selected in the design tree](images/import-step/step-part.webp)
+![An imported STEP part shaded in the viewport with its row selected in the Browser](images/import-step/step-part.webp)
 
 See also: [Multi-body STEP files](Importing-files#multi-body-step), [Picking faces and edges on a solid](Importing-files#face-edge-selection), [Slicing a solid at a height](Importing-files#section-at-z), [Editing an import as a model](Importing-files#edit-import-as-model).
 
@@ -104,7 +104,7 @@ When a STEP file holds several separate bodies, a dialog titled "This file has N
 
 ![The multi-body import dialog offering Keep as one item or One item per body](images/multi-body-step/choice-modal.webp)
 
-Those choices belong to the Geometry list in Setup. Import in the Model tab brings each solid into its own model body automatically and reports the count; Cancel during import drops it.
+Those choices belong to the Geometry list in Setup. Import in the Design tab brings each solid into its own model body automatically and reports the count; Cancel during import drops it.
 
 See also: [Importing STEP and IGES solids](Importing-files#import-step), [Editing an import as a model](Importing-files#edit-import-as-model), [Which stock owns a part](Setup-Stock-and-Workholding#stock-membership).
 
@@ -133,14 +133,16 @@ See also: [Importing STEP and IGES solids](Importing-files#import-step), [Slicin
 
 ## Slicing a solid at a height
 
-An imported solid can be cut at any height to give exact 2D loops, from the design tree or from the operation editor.
+An imported solid can be cut at any height to give exact 2D loops, from the Browser or from the operation editor.
 
 A section is an exact cross-section of the solid at one height - not a trace of a mesh - so the loops are as accurate as the file. There are two places to take one.
 
-1. From the design tree: click Slice to 2D loops (the layers icon) on the STEP row. Step 1 - drag the orange handle or type the height; the section outline previews on the part as you go. Click Confirm. Step 2 - choose where the loops land (Stock top, Stock bottom, Floor, or a clicked face). The loops land on a new layer named "Section 1", "Section 2", and so on.
+1. From the Browser: click Slice to 2D loops (the layers icon) on the STEP row. Step 1 - drag the orange handle or type the height; the section outline previews on the part as you go. Click Confirm. Step 2 - choose where the loops land (Stock top, Stock bottom, Floor, or a clicked face). The loops land on a new layer named "Section 1", "Section 2", and so on.
 2. From the operation editor: on the Geometry tab, type a height in the box next to Section at Z and click Section at Z. The hint beside it shows the Z range and says "Exact solid cross-section at this height". Set in viewport lets you drag the height with the same live preview. The loops land on a layer named after the height (for example "Section z=-7") and are selected for the operation.
 
 For a body built in the Model workspace, the operation editor offers the typed Section at Z only, and the hint says the section is mesh-derived. Set in viewport refuses a part rotated off the Z axis and names its X and Y rotation.
+
+On Pocket and Adaptive, Section at Z clears only the openings in the section at that height, the pocket, and never the part's outline around it. If the section has no pocket in it, the card shows a warning and Generate refuses with a plain message.
 
 A section taken from a modeled body shows a "stale" badge after the model changes. When an operation that uses it computes, LienCAM takes the section again at the same height from the current model.
 
@@ -156,7 +158,7 @@ Rebuild an imported layer with true arcs and merged lines, compare before and af
 
 Imported curves often arrive as many short line segments where the original drawing had arcs. The wand button (Fit arcs & merge lines) on an imported 2D layer - DXF, SVG, STL projections, sections and picked-face loops - rebuilds its loops with arcs and merged straight lines. It works on open chains as well as closed loops. Sketch layers are edited in Sketch instead and have no wand button.
 
-1. Click the wand button on the layer row in the design tree.
+1. Click the wand button on the layer row in the Browser.
 2. The Optimization Preview dialog opens with After selected. On STL projection and section layers the viewport draws the proposal with node markers - blue for Before, orange for After.
 3. Click Before or After to switch between the two and compare the node points.
 4. Click Apply to keep the result, or Cancel to keep the layer as it was.
@@ -171,7 +173,7 @@ See also: [Importing DXF and SVG](Importing-files#import-dxf-svg), [Importing ST
 
 Open an imported STEP part or STL in the Model workspace to change it, even though you did not draw it here.
 
-Click Edit as model (the pen button) on an imported STEP or STL row in the design tree, or right-click the row and choose Edit as model. The Model workspace opens on the part, where the Modify tools (Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole, Defeature) work on it.
+Click Edit as model (the pen button) on an imported STEP or STL row in the Browser, or right-click the row and choose Edit as model. The Model workspace opens on the part, where the Modify tools (Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole, Defeature) work on it.
 
 1. A STEP part becomes the base of a new model. The same Geometry row turns into a model row (tagged MODEL) once the model builds, and follows your edits. Its pen button then reads Edit model. A multi-body STEP gives each body its own row.
 2. A flat-sided STL (a plate, block or bracket) is turned into a real solid the same way.
@@ -226,7 +228,7 @@ See also: [Importing STL and OBJ meshes](Importing-files#import-stl), [Model-to-
 
 Small badges and highlights on geometry rows tell you when a part or layer may no longer match where it came from.
 
-The design tree marks geometry that has moved away from its source. Hover a badge to read the full note.
+The Browser marks geometry that has moved away from its source. Hover a badge to read the full note.
 
 1. "edited" (on a DXF or SVG row): a layer was changed in Sketch, so the geometry may no longer match its source file.
 2. "stale" (on a section layer of a modeled body): the model changed after the section was taken. An operation that uses it takes the section again when it computes.
@@ -244,13 +246,13 @@ See also: [Importing DXF and SVG](Importing-files#import-dxf-svg), [Slicing a so
 
 ## Why an import or derive was refused
 
-When a file cannot be read or a shape cannot be used, the app names the reason in the design tree, the bottom console, or on the operation.
+When a file cannot be read or a shape cannot be used, the app names the reason in the Browser, the bottom console, or on the operation.
 
-A refusal shows where the action ran: as a red line at the top of the Geometry section of the design tree (click it to dismiss), in the bottom console, or on the operation that could not be computed.
+A refusal shows where the action ran: as a red line at the top of the Geometry section of the Browser (click it to dismiss), in the bottom console, or on the operation that could not be computed.
 
-Files the app cannot read: a STEP file the reader cannot read shows a red line in the design tree such as "STEP import failed for "part.step" \[step-read\]: STEP read failed for "part.step": IFSelect status is not RetDone". Other files that fail to import write "Import failed for "\<file name\>": \<reason\>" in the bottom console.
+Files the app cannot read: a STEP file the reader cannot read shows a red line in the Browser such as "STEP import failed for "part.step" \[step-read\]: STEP read failed for "part.step": IFSelect status is not RetDone". Other files that fail to import write "Import failed for "\<file name\>": \<reason\>" in the bottom console.
 
-Edit as model on an STL: right-click an imported STL and choose "Edit as model". A flat-faced mesh becomes an editable solid. A curved mesh (round holes, bosses, fillets) opens on the Model tab as a mesh and stays an STL; the console says so, for example: ""cylinder" is open as a mesh (kept as an STL): 2 feature(s) recognised across 192 facets in 241 ms. Click a feature to select it whole."
+Edit as model on an STL: right-click an imported STL and choose "Edit as model". A flat-faced mesh becomes an editable solid. A curved mesh (round holes, bosses, fillets) opens on the Design tab as a mesh and stays an STL; the console says so, for example: ""cylinder" is open as a mesh (kept as an STL): 2 feature(s) recognised across 192 facets in 241 ms. Click a feature to select it whole."
 
 A mesh with holes or loose edges is refused: "The mesh is not watertight (4 open edge(s) across 1 hole(s), 0 non-manifold edge(s)); a solid cannot be built from it. Repair it first." A mesh with zero-area triangles, or one whose surface has no inside and outside, is refused the same way with its own message. A mesh boolean on a shape that is not closed reports "Boolean failed: one of the shapes is not a closed, watertight solid, so the boolean cannot run reliably. Repair or close the mesh first (Mesh tools), then try again." LienCAM has no mesh repair tools you can open yet: repair the mesh in your modelling program and import it again, or keep working with it as an STL.
 

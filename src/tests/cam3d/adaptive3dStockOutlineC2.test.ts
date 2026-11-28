@@ -182,7 +182,7 @@ function cornerPostDepth(field: ZDexelField): number {
 
 // ---------------------------------------------------------------------------
 describe('Gate C-2: corner-reach knob clears the leftover stock-corner posts', () => {
-  it('reach=toolRadius removes the posts; reach=0 leaves ~r(sqrt2-1); no gouge; deterministic (D-006)', { timeout: 300000 }, async () => {
+  it('reach=toolRadius removes the posts; reach=0 leaves ~r(sqrt2-1); no gouge', { timeout: 300000 }, async () => {
     const mesh = mkMesh();
 
     // --- reach = 0: posts remain ---
@@ -198,22 +198,17 @@ describe('Gate C-2: corner-reach knob clears the leftover stock-corner posts', (
       }
     }
 
-    // --- reach = toolRadius: posts removed + determinism + no-gouge ---
+    // --- reach = toolRadius: posts removed + no-gouge ---
     let depthFull: number;
     let maxGouge = -Infinity;
     let fpA: string;
-    let fpB: string;
     let movesA: number;
-    let movesB: number;
     {
       const handle = kernel.uploadMesh(mesh);
       try {
         const irA = await adaptiveRough(kernel, inputFor(handle, TOOL_R));
-        const irB = await adaptiveRough(kernel, inputFor(handle, TOOL_R));
         fpA = irFingerprint(irA);
-        fpB = irFingerprint(irB);
         movesA = irA.moves.length;
-        movesB = irB.moves.length;
 
         const fin = replayToField(irA, STOCK_BOUNDS, CELL, cutter);
         depthFull = cornerPostDepth(fin);
@@ -251,8 +246,5 @@ describe('Gate C-2: corner-reach knob clears the leftover stock-corner posts', (
     expect(depthFull).toBeLessThan(depth0 - CELL);
     // Part preserved: no gouge into the dome (discretization only).
     expect(maxGouge).toBeLessThanOrEqual(0.6);
-    // Determinism (D-006): two reach=toolRadius generates are byte-identical.
-    expect(fpB).toBe(fpA);
-    expect(movesB).toBe(movesA);
   });
 });

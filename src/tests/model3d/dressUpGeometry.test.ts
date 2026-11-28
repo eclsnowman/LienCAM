@@ -79,7 +79,7 @@ describe('dressUpGeometry (WO UI-16 C4): camSketchPointSamples/projectSketchPoin
   it('enumerates point/line/circle/arc candidate points with the expected labels and local coordinates', () => {
     const sketch: Sketch = {
       id: 'S1',
-      layerId: 'L1',
+      layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1',
       entities: [
         { id: 'e1', kind: 'point', construction: false, at: { x: 1, y: 2 } },
         { id: 'e2', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },

@@ -30,6 +30,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable
 
 const { useCamStore } = await import('../../store')
 const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
+const { ControlTransportBar } = await import('../../components/machine/ControlTransportBar')
 const { useMachineActions } = await import('../../store/machineActionsStore')
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { useMachineToolTable } = await import('../../store/machineToolTableStore')
@@ -43,8 +44,18 @@ const {
   getMachineController,
   loadGcodeTextToolpathProgram,
   loadMachineProgram,
+  armProgramFromLine,
+  pathFidelityReport,
   setWorkOffsetValue,
+  setSimulatedPart,
 } = await import('../../lib/machine/machineSession')
+
+/** The owner 11-20: the run-from box keeps its title; what the start does first is said in the console. */
+const lastRx = (prefix: string) => [...useMachineControl.getState().consoleLines].reverse()
+  .find((l) => l.dir === 'rx' && l.text.startsWith(prefix))?.text ?? ''
+const runFromSaid = () => lastRx(`Run from line ${LINE}:`)
+/** The prelude commands, as the console line after "First:" says them. */
+const preludeSaid = () => lastRx('Resume position').split('First:')[1]?.trim() ?? ''
 
 const MACHINE_ID = 'wo2810-simulator'
 const PARK = { id: 'm6-pad', label: 'Fixed tool probe', x: 5, y: 5, z: -2 }
@@ -63,12 +74,12 @@ function configureMachine(route: Route): void {
     controller: route === 'staged' ? 'uccnc' : 'grbl',
     controllerDefinition: undefined,
     unsentSettings: undefined,
-    travel: { x: 100, y: 100, z: 100 },
+    travel: { x: 800, y: 800, z: 200 },
     rapidRate: 60000,
     homeConvention: {
       x: { homesToward: 'min', machineZeroAt: 'min' },
       y: { homesToward: 'min', machineZeroAt: 'min' },
-      z: { homesToward: 'max', homePositionMm: 5 },
+      z: { homesToward: 'max', homePositionMm: 129.1 },
     },
     macros: [{
       id: PARK.id,
@@ -86,7 +97,7 @@ async function advance(ms: number): Promise<void> {
 
 function evidence(name: string, value: unknown): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const directory = join(process.cwd(), 'src/tests/evidence/WO-2810')
+  const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2810')
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, name), `${JSON.stringify(value, null, 2)}\n`)
 }
@@ -108,9 +119,9 @@ function recordLoads() {
 
 /** CYCLE START, then play the operator to the end: Continue on a tool-change
  *  card, CYCLE START on a plain hold. Records each tool change it met. */
-async function runToEnd(): Promise<{ toolChanges: (number | null)[]; phase: string; x: number | undefined }> {
+async function runToEnd(start = true): Promise<{ toolChanges: (number | null)[]; phase: string; x: number | undefined }> {
   const toolChanges: (number | null)[] = []
-  await act(async () => {
+  if (start) await act(async () => {
     expect(await executeOperatorCycleStart(), useMachineControl.getState().consoleLines.map(l => l.text).join('\n')).toBe(true)
   })
   for (let tick = 0; tick < 80; tick++) {
@@ -148,6 +159,7 @@ for (const route of ['text', 'staged'] as Route[]) describe(`WO-2810 run from li
     const connected = connectMachine('simulator', 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     getMachineController().home()
@@ -166,6 +178,10 @@ for (const route of ['text', 'staged'] as Route[]) describe(`WO-2810 run from li
     }
     const tools = useMachineToolTable.getState()
     tools.recordProbedZ(MACHINE_ID, 1, -42, 1)
+    // Owner 2026-11-18: planning starts from measured file tools.
+    tools.recordProbedZ(MACHINE_ID, 2, -42, 1)
+    tools.recordProbedZ(MACHINE_ID, 3, -42, 1)
+    tools.recordProbedZ(MACHINE_ID, 6, -42, 1)
     tools.setReference(MACHINE_ID, 1)
     tools.setProbeConfig(MACHINE_ID, { maxTravel: 50 })
     render(createElement(ProgramPanel))
@@ -190,7 +206,8 @@ for (const route of ['text', 'staged'] as Route[]) describe(`WO-2810 run from li
     await planLine(LINE)
     expect(screen.queryByTestId('control-runfrom-toolask')).toBeNull()
     expect(screen.getByTestId('control-runfrom-planbox')).toBeTruthy()
-    expect(screen.getByTestId('control-runfrom-tool').textContent).toContain('T2')
+    expect(screen.getByTestId('control-runfrom-title').textContent).toBe(`Run from line ${LINE} (T2)`)
+    expect(runFromSaid()).toMatch(/Tool at this line: T2\b/)
     const run = await runToEnd()
     expect(run).toMatchObject({ toolChanges: [], phase: 'complete' })
     expect(run.x).toBeCloseTo(25, 1)
@@ -231,6 +248,142 @@ for (const route of ['text', 'staged'] as Route[]) describe(`WO-2810 run from li
     expect(screen.getByTestId('control-runfrom-toolask-lastknown').textContent).toBe('The tool in the spindle is not known.')
   })
 
+  if (route === 'staged') it('Cycle Start consumes the open question and defaults an empty entry to line 1 instead of an older slice', async () => {
+    // First leave a later operation armed behind the next tool question.
+    useMachineControl.setState({ activeTool: 2 })
+    await planLine(LINE)
+    expect(useMachineControl.getState().armedFromLine).toBe(LINE)
+    await planLine(4)
+    expect(screen.getByTestId('control-runfrom-toolask')).toBeTruthy()
+    fireEvent.change(screen.getByTestId('control-runfrom-input'), { target: { value: '' } })
+    const ctrl = getMachineController() as Required<Pick<ReturnType<typeof getMachineController>, 'loadProgram'>>
+    const loads = vi.spyOn(ctrl, 'loadProgram')
+    render(createElement(ControlTransportBar))
+    await act(async () => { fireEvent.click(screen.getByTestId('control-cyclestart')) })
+    await advance(300)
+    expect(screen.queryByTestId('control-runfrom-toolask')).toBeNull()
+    expect(useMachineControl.getState().armedFromLine).toBeNull()
+    // The controller receives the first operation's X15 cut again.
+    expect(loads.mock.calls.flatMap(([program]) => program.steps)
+      .some(step => step.kind === 'line' && !step.rapid && step.to.x === 15)).toBe(true)
+    const run = await runToEnd(false)
+    expect(run).toMatchObject({ toolChanges: [2], phase: 'complete' })
+    expect(run.x).toBeCloseTo(25, 1)
+    expect(screen.queryByTestId('control-runfrom-toolask')).toBeNull()
+    expect(useMachineControl.getState().consoleLines.map(l => l.text).join('\n'))
+      .not.toContain('answer the open start-from-line question first')
+  })
+
+  if (route === 'staged') {
+    // Two-frame AIR restart: the last G54 point must not become a G55
+    // restart destination. A final newline terminates line 15.
+    const air = [
+      '(two-frame two-tool AIR)', 'G90 G94 G17 G21', 'T1 M6', 'G54',
+      'G0 X0 Y0 Z15', 'G1 Z5 F600', 'G1 X20 Y0 F600', 'G0 Z15', 'T6 M6',
+      'G55', 'G0 X0 Y0 Z15', 'G1 Z5 F600', 'G1 X20 Y0 F600', 'G0 Z15', 'M30',
+    ].join('\n') + '\n'
+    async function loadAir(): Promise<void> {
+      for (const [wcs, x, y, z] of [['G54', 300, 250, 63.8], ['G55', 420, 300, 63.8]] as const) {
+        for (const [axis, mm] of [['X', x], ['Y', y], ['Z', z]] as const) {
+          expect(setWorkOffsetValue(wcs, axis, mm)).toBe(true)
+          await advance(100)
+        }
+      }
+      const loaded = loadGcodeTextToolpathProgram('midstart-air.nc', air, { publishListing: true })
+      expect(loaded.ok, JSON.stringify(loaded)).toBe(true)
+      await advance(500)
+      getMachineController().selectWcs('G55')
+      await advance(500)
+      useMachineControl.setState({ activeTool: 1 })
+    }
+
+    it('selecting the file frame during re-arm does not report a false execution-position change', async () => {
+      await loadAir()
+      const ctrl = getMachineController()
+      const active = ctrl.hasActiveJob.bind(ctrl)
+      // A staged bridge job is active only after Start, unlike the native
+      // simulator's ready queue. Exercise that controller contract here.
+      vi.spyOn(ctrl, 'hasActiveJob').mockImplementation(() => ctrl.jobProgress().phase === 'ready' ? false : active())
+      expect((await armProgramFromLine(1)).ok).toBe(true)
+      useMachineControl.getState().clearConsole()
+      await act(async () => { expect(await executeOperatorCycleStart()).toBe(true) })
+      await advance(100)
+      expect(useMachineControl.getState().consoleLines.map(l => l.text).join('\n')).not.toContain('was read again')
+    })
+
+    it('a closing newline leaves a 15-line listing and restart range of 1-15', async () => {
+      await loadAir()
+      expect(screen.getByTestId('control-runfrom-input').getAttribute('max')).toBe('15')
+      const refused = await armProgramFromLine(16)
+      expect(refused).toMatchObject({ ok: false, reason: 'Line 16 is outside the program (1-15).' })
+    })
+
+    it('a G55-only line 11 start never stages the old G54 point or a G54 hold', async () => {
+      await loadAir()
+      const ctrl = getMachineController()
+      const selections = vi.spyOn(ctrl, 'selectWcs')
+      // S1 from rf1228: type 11, no Plan, CYCLE START.
+      fireEvent.change(screen.getByTestId('control-runfrom-input'), { target: { value: '11' } })
+      const run = await runToEnd()
+      expect(run).toMatchObject({ toolChanges: [], phase: 'complete' })
+      expect(selections.mock.calls.some(([wcs]) => wcs === 'G54')).toBe(false)
+      const said = useMachineControl.getState().consoleLines.map(l => l.text).join('\n')
+      expect(said).not.toContain('Set up for G54')
+      expect(said).not.toContain('File section 1 (G54) started')
+      expect(said).not.toContain('was read again')
+      expect(useMachineControl.getState().mpos).toMatchObject({ x: 440, y: 300, z: 78.8 })
+    })
+
+    it('Plan then Cycle Start keeps the original Section 2 and G55 while its remainder runs', async () => {
+      await loadAir()
+      useMachineControl.setState({ activeTool: 6 })
+      await planLine(11)
+      // Re-plan a remainder, as the explicit routes do after an earlier run.
+      // The retained listing still has the original file's move ids.
+      await planLine(11)
+      await act(async () => { expect(await executeOperatorCycleStart()).toBe(true) })
+      await advance(100)
+      expect(screen.getByTestId('control-program-context').textContent).toContain('File section 2 (G55)')
+      expect((await runToEnd(false)).phase).toBe('complete')
+    })
+
+    it('line 5 start-now selects reconstructed G54 before the lift and names the real G55 section', async () => {
+      await loadAir()
+      useMachineControl.setState({ activeTool: 6 })
+      await planLine(5)
+      expect(screen.getByTestId('control-runfrom-toolask')).toBeTruthy()
+      // S3: CYCLE START answers the open question with start-now.
+      await act(async () => { expect(await executeOperatorCycleStart()).toBe(true) })
+      await advance(10000)
+      const said = useMachineControl.getState().consoleLines.map(l => l.text).join('\n')
+      expect(said).not.toContain('Set up for G54')
+      expect(useMachineControl.getState().toolChange).toBeNull()
+      await runToEnd(false)
+      const finished = useMachineControl.getState().consoleLines.map(l => l.text).join('\n')
+      expect(finished).toContain('running "Section 2 (G55)" in G55')
+    })
+
+    it('the path check assesses a mid-program slice and catches an extra traverse to the old G54 point', async () => {
+      await loadAir()
+      const armed = await armProgramFromLine(11, 'start-now')
+      expect(armed.ok).toBe(true)
+      const run = await runToEnd()
+      expect(run.phase, JSON.stringify({ run, console: useMachineControl.getState().consoleLines.map(l => l.text) })).toBe('complete')
+      expect(pathFidelityReport()?.verdict).toBe('clean')
+      const ctrl = getMachineController() as Required<Pick<ReturnType<typeof getMachineController>, 'loadProgram'>>
+      const load = ctrl.loadProgram.bind(ctrl)
+      vi.spyOn(ctrl, 'loadProgram').mockImplementation(program => {
+        const sent = structuredClone(program)
+        const across = sent.steps.find(step => step.kind === 'line' && step.to.x !== undefined && step.to.y !== undefined)
+        if (across?.kind === 'line') across.to = { x: -100, y: -50, z: 15 }
+        return load(sent)
+      })
+      expect((await armProgramFromLine(11, 'start-now')).ok).toBe(true)
+      expect((await runToEnd()).phase).toBe('complete')
+      expect(pathFidelityReport()?.verdict).toBe('divergence')
+    })
+  }
+
   it('Start now runs from the line: no tool change, no prelude M6', async () => {
     useMachineControl.setState({ activeTool: 1 })
     const loads = recordLoads()
@@ -238,8 +391,9 @@ for (const route of ['text', 'staged'] as Route[]) describe(`WO-2810 run from li
     await act(async () => { fireEvent.click(screen.getByTestId('control-runfrom-toolask-now')) })
     await advance(1000)
     expect(screen.queryByTestId('control-runfrom-toolask')).toBeNull()
-    const prelude = [...document.querySelectorAll('[data-testid="control-runfrom-planbox"] .control-runfrom-prelude .control-runfrom-cmd')].map(el => el.textContent)
-    expect(prelude.some(cmd => /M0?6\b/.test(cmd ?? ''))).toBe(false)
+    const prelude = preludeSaid()
+    expect(prelude).not.toBe('')
+    expect(prelude).not.toMatch(/M0?6\b/)
     expect(useMachineControl.getState().toolChange).toBeNull()
     const run = await runToEnd()
     evidence(`${route}-start-now.json`, { prelude, loads, run, console: useMachineControl.getState().consoleLines.map(l => l.text) })
@@ -267,14 +421,17 @@ for (const route of ['text', 'staged'] as Route[]) describe(`WO-2810 run from li
       expect(useMachineControl.getState().toolChange!.message).toContain(`armed at line ${LINE}`)
     } else {
       // The staged door arms the line behind the program's own M6.
-      const prelude = [...document.querySelectorAll('[data-testid="control-runfrom-planbox"] .control-runfrom-prelude .control-runfrom-cmd')].map(el => el.textContent)
+      const prelude = preludeSaid()
+      expect(screen.getByTestId('control-runfrom-planbox')).toBeTruthy()
       expect(prelude).toContain('T2 M6')
     }
     const run = await runToEnd()
     evidence(`${route}-tool-change-first.json`, { run, toolChanges: [...toolChanges, ...run.toolChanges], console: useMachineControl.getState().consoleLines.map(l => l.text) })
     expect([...toolChanges, ...run.toolChanges]).toEqual([2])
-    expect(run.phase).toBe('complete')
+    expect(run.phase, JSON.stringify({ run, console: useMachineControl.getState().consoleLines.map(l => l.text) })).toBe('complete')
     expect(run.x).toBeCloseTo(25, 1)
+    if (route === 'staged') expect(useMachineControl.getState().consoleLines.map(l => l.text).join('\n'))
+      .toContain('M6 on line 5:')
   })
 
   // Fix round 1 (astra audit, 10-14): Start now leaves T1 fitted, so the
@@ -294,8 +451,13 @@ for (const route of ['text', 'staged'] as Route[]) describe(`WO-2810 run from li
       const run = await runToEnd()
       evidence(`${route}-start-now-later-${m6 === 'M6' ? 'bare' : 'explicit'}-m6.json`, { run, console: useMachineControl.getState().consoleLines.map(l => l.text) })
       expect(run.toolChanges, useMachineControl.getState().consoleLines.map(l => l.text).join('\n')).toEqual([2])
-      expect(run.phase).toBe('complete')
+      expect(run.phase, JSON.stringify({ run, console: useMachineControl.getState().consoleLines.map(l => l.text) })).toBe('complete')
       expect(run.x).toBeCloseTo(30, 1)
     })
   }
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

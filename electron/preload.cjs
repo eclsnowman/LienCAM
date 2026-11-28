@@ -29,11 +29,49 @@ contextBridge.exposeInMainWorld('liencamHost', Object.freeze({
       : ipcRenderer.invoke('liencam:machine-bridge-restart', settings),
   chooseMachinePath: (kind) => ipcRenderer.invoke('liencam:choose-machine-path', kind),
   setJobWakeLock: (active) => ipcRenderer.send('liencam:set-job-wake-lock', active === true),
-  saveFile: (filename, data) => ipcRenderer.invoke('liencam:save-file', filename, data),
+  saveFile: (filename, data, saveId) => typeof saveId === 'string'
+    ? ipcRenderer.invoke('liencam:save-file', filename, data, saveId)
+    : ipcRenderer.invoke('liencam:save-file', filename, data),
+  // P7-4: a long save's bytes written, and its Cancel (the old file stays whole).
+  onSaveProgress: (listener) => {
+    if (typeof listener !== 'function') return () => {}
+    const handler = (_event, progress) => listener(progress)
+    ipcRenderer.on('liencam:save-progress', handler)
+    return () => ipcRenderer.removeListener('liencam:save-progress', handler)
+  },
+  cancelSave: (saveId) => ipcRenderer.invoke('liencam:save-cancel', saveId),
+  onProjectCloseRequested: (listener) => {
+    if (typeof listener !== 'function') return () => {}
+    const handler = () => listener()
+    ipcRenderer.on('liencam:project-close-request', handler)
+    ipcRenderer.send('liencam:project-close-ready', true)
+    return () => {
+      ipcRenderer.removeListener('liencam:project-close-request', handler)
+      ipcRenderer.send('liencam:project-close-ready', false)
+    }
+  },
+  respondToProjectClose: (allow) => ipcRenderer.send('liencam:project-close-response', allow === true),
+  // G19 (ADR-0061): the operator's data folder; every path stays inside it (userDataIpc.cjs).
+  userData: Object.freeze({
+    info: () => ipcRenderer.invoke('liencam:user-data:info'),
+    read: (path) => ipcRenderer.invoke('liencam:user-data:read', path),
+    write: (path, bytes) => ipcRenderer.invoke('liencam:user-data:write', path, bytes),
+    list: () => ipcRenderer.invoke('liencam:user-data:list'),
+    modifiedAt: (path) => ipcRenderer.invoke('liencam:user-data:modified', path),
+    open: () => ipcRenderer.invoke('liencam:user-data:open'),
+    change: () => ipcRenderer.invoke('liencam:user-data:change'),
+  }),
   recentProjects: () => ipcRenderer.invoke('liencam:recent-projects'),
   openProjectFile: (path) => ipcRenderer.invoke('liencam:open-project-file', path),
   rememberProject: (project) => ipcRenderer.invoke('liencam:remember-project', project),
   removeRecentProject: (path) => ipcRenderer.invoke('liencam:remove-recent-project', path),
+  // WO-3371: Save found the project changed on disk and the operator chose Reload.
+  onProjectReload: (listener) => {
+    if (typeof listener !== 'function') return () => {}
+    const handler = (_event, path) => { if (typeof path === 'string') listener(path) }
+    ipcRenderer.on('liencam:project-reload', handler)
+    return () => ipcRenderer.removeListener('liencam:project-reload', handler)
+  },
   openProjectLink: (url) => ipcRenderer.invoke('liencam:open-project-link', url),
   openIssueForm: (url) => ipcRenderer.invoke('liencam:open-issue-form', url),
   // WO-2883: the update route (electron/update/updater.cjs).
@@ -71,6 +109,18 @@ contextBridge.exposeInMainWorld('liencamHost', Object.freeze({
       const listener = (_event, state) => callback(state)
       ipcRenderer.on('liencam:mcp-state-changed', listener)
       return () => ipcRenderer.removeListener('liencam:mcp-state-changed', listener)
+    },
+  }),
+  // WO-3350: LienCAM's entry in the AI apps on this computer (Settings switch) and
+  // what it did per app: { enabled, busy, automated, results: [{ id, name, status, detail }] }.
+  mcpClients: Object.freeze({
+    getState: () => ipcRenderer.invoke('liencam:mcp-clients-state'),
+    setEnabled: (enabled) => ipcRenderer.invoke('liencam:mcp-clients-set-enabled', enabled === true),
+    onState: (callback) => {
+      if (typeof callback !== 'function') return () => {}
+      const listener = (_event, state) => callback(state)
+      ipcRenderer.on('liencam:mcp-clients-changed', listener)
+      return () => ipcRenderer.removeListener('liencam:mcp-clients-changed', listener)
     },
   }),
 }))

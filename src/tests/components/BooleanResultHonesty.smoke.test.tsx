@@ -3,7 +3,7 @@
 // Properties Panel facts (exact vs approximate + op + operands + stats) and the
 // DesignTree approx/exact badge. Render-gate rule: real render, not just logic.
 import { describe, it, expect, afterEach } from 'vitest'
-import { render, cleanup } from '@testing-library/react'
+import { render, cleanup, act, fireEvent, screen } from '@testing-library/react'
 
 const mem = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -18,7 +18,10 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
 })
 
-const { GeometryProperties } = await import('../../components/panels/PropertiesPanel')
+const { PartCard } = await import('../../ui2/setup/cards')
+const { PartsSection } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { useCamStore } = await import('../../store')
 import type { ImportedGeometry } from '../../types'
 
 afterEach(cleanup)
@@ -41,21 +44,31 @@ const plainGeo: ImportedGeometry = {
   position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, loaded: true,
 }
 
-describe('boolean result honesty facts (Properties Panel)', () => {
-  // WO-2007 fix round (CS 21): Result, Boolean op, Source mesh, Model body, Triangles, Volume and Curved
-  // faces are provenance read-outs - gone from Properties. Exact/approx honesty stays on the DesignTree
-  // badge (BooleanBadge.designTree.test.tsx); the result keeps its one editable control, Edit boolean.
-  it.each([false, true])('a boolean result (approximate=%s) shows no provenance rows, only Edit boolean', (approximate) => {
-    const { queryByTestId, queryByText, getByTestId } = render(<GeometryProperties geo={resultGeo(approximate)} />)
-    expect(queryByTestId('geo-boolean-fidelity')).toBeNull()
+// Owner 2026-10-31 / ADR-0040: provenance stays out of the live Part card;
+// Edit boolean is now in the part's New UI context menu.
+function show(geo: ImportedGeometry) {
+  act(() => {
+    useCamStore.getState().newProject()
+    useCamStore.setState(s => ({ project: { ...s.project, geometry: [geo] } }))
+    useCamStore.getState().setSelectedGeometry(geo.id)
+  })
+  render(<><PartCard /><PartsSection /><ContextMenuHost /></>)
+  fireEvent.contextMenu(screen.getByTestId(`browser-row-part:${geo.id}`))
+}
+
+describe('boolean result honesty on the New UI Part card and menu', () => {
+  it.each([false, true])('a boolean result (approximate=%s) exposes Edit boolean without provenance rows', (approximate) => {
+    show(resultGeo(approximate))
     for (const gone of ['Result', 'Boolean op', 'Source mesh', 'Model body', 'Triangles', 'Volume', 'Curved faces', '874.50 mm3']) {
-      expect(queryByText(gone)).toBeNull()
+      expect(screen.queryByText(gone)).toBeNull()
     }
-    expect(getByTestId('pp-edit-boolean')).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: /Edit boolean/ })).toBeTruthy()
   })
 
-  it('a plain imported mesh shows NO boolean facts (never mislabels an import)', () => {
-    const { queryByTestId } = render(<GeometryProperties geo={plainGeo} />)
-    expect(queryByTestId('geo-boolean-fidelity')).toBeNull()
+  it('a plain imported mesh has no boolean provenance or Edit boolean action', () => {
+    show(plainGeo)
+    expect(screen.queryByTestId('geo-boolean-fidelity')).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Edit boolean/ })).toBeNull()
+    expect(screen.getByTestId('part-card')).toBeTruthy()
   })
 })

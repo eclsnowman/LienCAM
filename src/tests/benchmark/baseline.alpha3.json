@@ -327458,7 +327458,7 @@
       }
     },
     {
-      "key": "engagement-pocket/rest-pencil-default/rest-rough-4-flat/starter-metric-2/whole",
+      "key": "engagement-pocket/rest-pencil-default/second-adaptive-4-flat/starter-metric-2/whole",
       "opType": "adaptive_3d",
       "toolId": "starter-metric-2",
       "toolDiameterMm": 6,
@@ -328502,7 +328502,7 @@
       }
     },
     {
-      "key": "engagement-pocket/rest-pencil-default/rest-rough-4-flat-tool2/starter-metric-1/whole",
+      "key": "engagement-pocket/rest-pencil-default/second-adaptive-4-flat-tool2/starter-metric-1/whole",
       "opType": "adaptive_3d",
       "toolId": "starter-metric-1",
       "toolDiameterMm": 3,
@@ -332186,7 +332186,7 @@
       }
     },
     {
-      "key": "engagement-pocket/rest-pencil-declared/rest-rough-4-flat/starter-metric-2/whole",
+      "key": "engagement-pocket/rest-pencil-declared/second-adaptive-4-flat/starter-metric-2/whole",
       "opType": "adaptive_3d",
       "toolId": "starter-metric-2",
       "toolDiameterMm": 6,
@@ -333087,7 +333087,7 @@
       }
     },
     {
-      "key": "engagement-pocket/rest-pencil-declared/rest-rough-4-flat-tool2/starter-metric-1/whole",
+      "key": "engagement-pocket/rest-pencil-declared/second-adaptive-4-flat-tool2/starter-metric-1/whole",
       "opType": "adaptive_3d",
       "toolId": "starter-metric-1",
       "toolDiameterMm": 3,

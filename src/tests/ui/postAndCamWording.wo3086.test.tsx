@@ -12,7 +12,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   removeItem: (key: string) => { mem.delete(key) },
   setItem: (key: string, value: string) => { mem.set(key, String(value)) },
 } })
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
 const { useCamStore } = await import('../../store')
 const { textFor, applyLanguage } = await import('../../i18n')
@@ -37,10 +37,10 @@ describe('WO-3086 truthful Post and CAM wording', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /^All operations/ }))
     // One setup starts fully selected; unticking it leaves an empty scope.
     expect(screen.getByTestId('post-gcode-preview').textContent).toContain('No operations selected')
-    expect(document.querySelector('.diag')?.textContent).toContain('No operations selected')
-    expect(document.querySelector('.diag')?.textContent).not.toContain('assembled cleanly')
-    fireEvent.click(screen.getByRole('button', { name: 'Separate files (one per setup)' }))
-    expect(document.querySelector('.diag')?.textContent).toContain('No operations selected')
+    expect(screen.getByTestId('post-diagnostics')?.textContent).toContain('No operations selected')
+    expect(screen.getByTestId('post-diagnostics')?.textContent).not.toContain('assembled cleanly')
+    fireEvent.click(screen.getByTestId('post-output-separate'))
+    expect(screen.getByTestId('post-diagnostics')?.textContent).toContain('No operations selected')
     fireEvent.click(screen.getByRole('checkbox', { name: /^All operations/ }))
     expect(screen.getByTestId('post-gcode-preview').textContent).toContain('G54')
     expect(screen.getByRole('button', { name: /Export/ }).hasAttribute('disabled')).toBe(false)
@@ -86,7 +86,7 @@ describe('WO-3086 truthful Post and CAM wording', () => {
     render(<PostProcessModal />)
     act(() => useCamStore.getState().openModal('post-process'))
     const notice = document.querySelector('[data-code="TOOL_NUMBER_ASSIGNED"]')!
-    expect(notice.classList.contains('diag-info')).toBe(true)
+    expect(notice.getAttribute('data-level')).toBe('info')
     expect(notice.textContent).toContain('Assigned T1 to "Test Tool" for this program.')
     expect(notice.textContent).not.toMatch(/has no|Give it|Assign a/)
     expect(screen.getByRole('button', { name: /Export/ }).hasAttribute('disabled')).toBe(false)

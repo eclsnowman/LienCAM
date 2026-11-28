@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,7 +22,7 @@ import { describe, expect, it } from 'vitest'
 // file compiles against main's Machine.cs as the negative control.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
@@ -196,7 +197,7 @@ function runHarness(): Map<string, string> {
   const source = join(root, 'Harness.cs')
   const fake = join(root, 'FakeUC100.cs')
   const executable = join(root, 'Harness.exe')
-  let fakeSource = readFileSync(FAKE_BOARD_SOURCE, 'utf8')
+  let fakeSource = readFileSync(fixturePath(FAKE_BOARD_SOURCE), 'utf8')
   for (const [pattern, replacement] of OVERRIDE_ENTRY_POINTS) {
     if (!pattern.test(fakeSource)) throw new Error(`WO-1326 fake board no longer has ${pattern}`)
     fakeSource = fakeSource.replace(pattern, replacement)

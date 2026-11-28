@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   key: (index: number) => [...memory.keys()][index] ?? null,
 } })
 const { useCamStore } = await import('../../store')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const initial = useCamStore.getState()
 let downloads: string[]
 let blobs: Blob[]
@@ -35,7 +35,7 @@ function seed(controller: 'uccnc' | 'grbl' = 'uccnc', id = 'named-project') {
 }
 function open() {
   render(<PostProcessModal />)
-  act(() => useCamStore.getState().openModal('post-process'))
+  openPostCard()
 }
 function field() { return screen.getByRole('textbox', { name: 'File name' }) as HTMLInputElement }
 function typeName(name: string) {
@@ -44,11 +44,11 @@ function typeName(name: string) {
 }
 function separate() {
   fireEvent.click(screen.getByRole('checkbox', { name: /^All operations/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Separate files (one per setup)' }))
+  fireEvent.click(screen.getByTestId('post-output-separate'))
   return screen.getAllByRole('textbox', { name: /^File name -/ }) as HTMLInputElement[]
 }
 async function exportFiles(count = 1) {
-  const button = screen.getByRole('button', { name: /^Export (\.|\d+ files)/ })
+  const button = screen.getByTestId('post-export')
   expect((button as HTMLButtonElement).disabled).toBe(false)
   fireEvent.click(button)
   await waitFor(() => expect(downloads).toHaveLength(count))
@@ -85,7 +85,8 @@ describe('WO-2771 operator names the exported file through Post Process', () => 
     open()
     typeName('Setup2 roughing')
     expect(field().value).toBe('Setup2 roughing.nc')
-    expect(screen.getByRole('button', { name: 'Export .nc' }).getAttribute('data-tooltip')).toBe('Download Setup2 roughing.nc')
+    fireEvent.focus(screen.getByTestId('post-export'))
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Download Setup2 roughing.nc')
     await exportFiles()
     expect(downloads).toEqual(['Setup2 roughing.nc'])
     expect(consoleText()).toContain('Setup2 roughing.nc')
@@ -110,7 +111,7 @@ describe('WO-2771 operator names the exported file through Post Process', () => 
     vi.stubGlobal('liencamHost', { saveFile: hostSave })
     open()
     typeName('bracket')
-    fireEvent.click(screen.getByRole('button', { name: `Export .${ext}` }))
+    fireEvent.click(screen.getByTestId('post-export'))
     await waitFor(() => expect(hostSave).toHaveBeenCalledTimes(1))
     expect(hostSave.mock.calls[0]).toEqual([`bracket.${ext}`, expect.stringContaining('G21')])
     expect(downloads).toEqual([])
@@ -138,8 +139,9 @@ describe('WO-2771 operator names the exported file through Post Process', () => 
     expect(downloads).toEqual([`roughing.${controller === 'grbl' ? 'gcode' : 'nc'}`, 'finish.tap'])
     for (const name of downloads) expect(consoleText()).toContain(name)
     // WO-2862: All operations mirrors its setups; unticking Setup 1 leaves Setup 2 alone.
-    fireEvent.click(document.querySelectorAll('.scope-setup-cb')[0])
-    expect(Array.from(document.querySelectorAll('.scope-setup-cb')).map((cb) => (cb as HTMLInputElement).checked)).toEqual([false, true])
+    // Rule 7 repin (11-05 kit move): the scope box is the kit Toggle, so the class sits on its wrapper and the test reads the checkbox inside.
+    fireEvent.click(document.querySelectorAll('.ui2-post-scope-row input[type="checkbox"]')[0])
+    expect(Array.from(document.querySelectorAll('.ui2-post-scope-row input[type="checkbox"]')).map((cb) => (cb as HTMLInputElement).checked)).toEqual([false, true])
     expect((screen.getByRole('textbox', { name: /^File name -/ }) as HTMLInputElement).value).toBe('finish.tap')
   })
   it.each(['uccnc', 'grbl'] as const)('passes independently typed separate %s files and bytes to the desktop host', async controller => {
@@ -165,13 +167,13 @@ describe('WO-2771 operator names the exported file through Post Process', () => 
     open()
     typeName('setup one')
     act(() => useCamStore.getState().closeModal())
-    act(() => useCamStore.getState().openModal('post-process'))
+    openPostCard()
     expect(field().value).toBe('setup one.nc')
     fireEvent.click(screen.getByRole('checkbox', { name: /^All operations/ }))
     expect(field().value).toBe('Full_Suite.nc')
     typeName('both setups')
     // WO-2862: back to Setup 1 alone by unticking Setup 2 (the master box mirrors its setups).
-    fireEvent.click(document.querySelectorAll('.scope-setup-cb')[1])
+    fireEvent.click(document.querySelectorAll('.ui2-post-scope-row input[type="checkbox"]')[1])
     expect(field().value).toBe('setup one.nc')
     seed('uccnc', 'other-project')
     expect(field().value).toBe('Full_Suite.nc')
@@ -180,3 +182,5 @@ describe('WO-2771 operator names the exported file through Post Process', () => 
     expect(JSON.stringify(useCamStore.getState().project)).not.toContain('setup one.nc')
   })
 })
+
+const { openPostCard } = await import('../support/newUiPost')

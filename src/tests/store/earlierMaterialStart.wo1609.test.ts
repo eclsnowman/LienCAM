@@ -19,6 +19,7 @@ import { useCamStore } from '../../store'
 import { DERIVED_STOCK_ID } from '../../store/migrateHierarchy'
 import { remainingStockBefore } from '../../store/toolReachInputs'
 import { highestMaterialOver } from '../../lib/cam/smartHeights'
+import { effectiveMoveRole, isStockCuttingRole } from '../../lib/heights/moveRoles'
 import type { StockState } from '../../lib/cam/stockState'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
 import { writeSideView, toolBands, type PathPoint } from '../helpers/sideViewEvidence'
@@ -114,7 +115,7 @@ const POCKET_MILL = tool({ id: 'pocket-mill', name: '6 mm end mill' })
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const HEIGHTS: HeightParams = {
@@ -145,7 +146,7 @@ function faceOp(): Operation {
 function pocketParams(type: OperationType): Record<string, unknown> {
   if (type === 'adaptive_clearing_2d') {
     return {
-      geometryId: 'dxf-pocket', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.7,
+      geometryId: 'dxf-pocket', loopIds: [],
       stepDistance: 0.4, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
     }
   }
@@ -278,14 +279,29 @@ async function generate(opId: string): Promise<void> {
   expect(opById(opId).status, opById(opId).errorMessage).toBe('ready')
 }
 
+/** Architect 11-14 (TEST-WRONG, option c): the shared linker arrives at a clear-air landing
+ *  0.05 mm high and feeds the last 0.05 mm down, because its field proof grows the cutter by its
+ *  margin. Measured on this project (3c8c231b2e landings): the bare cutter disk has 0 uncut area
+ *  and first contact comes at +0.005 mm, so that 0.05 mm is an air approach, not a cut level.
+ *  A linker-owned level run that ends in a plunge of at most 0.05 mm is that approach. */
+function linkerApproach(moves: readonly ToolpathMove[], i: number): boolean {
+  if (!moves[i].preserveLinkGeometry) return false
+  let j = i
+  while (j + 1 < moves.length && moves[j + 1].type !== 'rapid' && moves[j + 1].role !== 'plunge' && Math.abs(moves[j + 1].z - moves[i].z) <= 1e-6) j++
+  const next = moves[j + 1]
+  return !!next && next.role === 'plunge' && next.x === moves[j].x && next.y === moves[j].y
+    && moves[i].z - next.z > 1e-6 && moves[i].z - next.z <= 0.05 + 1e-6
+}
+
 /** The Z levels (WCS) the operation cuts at: horizontal feed moves below the plate top. */
 function cutLevels(moves: readonly ToolpathMove[]): number[] {
   const levels = new Set<number>()
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1]
     const b = moves[i]
-    if (b.type === 'rapid') continue
+    if (b.type === 'rapid' || !isStockCuttingRole(effectiveMoveRole(b))) continue
     if (Math.abs(a.z - b.z) > 1e-6 || Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue
+    if (linkerApproach(moves, i)) continue
     const wcsZ = b.z - PLATE_TOP
     if (wcsZ < -1e-6) levels.add(Math.round(wcsZ * 1000) / 1000)
   }
@@ -540,7 +556,7 @@ describe('WO-1609: a small raised boss left by a partial earlier cut (SH-10 prob
 
 // ── Evidence (WRITE_EVIDENCE=1 only): side views with the tool drawn ─────────
 
-const EVIDENCE_DIR = join('src', 'tests', 'evidence', 'WO-1609')
+const EVIDENCE_DIR = join('.test-scratch', 'src', 'tests', 'evidence', 'WO-1609')
 const SECTION_Y = 0
 
 /** The stock height along the section line, equal-height cells merged. */

@@ -1,0 +1,41 @@
+{
+  "paths": [
+    "measurement.md",
+    "verification.md",
+    "red-list.md",
+    "rehearsal.md",
+    "before.png",
+    "after.png",
+    "new-ui-travel-soft.png"
+  ],
+  "results": {
+    "implementation": "8386242bda",
+    "focused": "110 passed, 0 failed, 5 integration cases skipped; 7 unique files",
+    "edgeNegativeControl": "original gateway accepted the X730 request; fixed gateway refuses it and leaves jogHold unarmed",
+    "provenanceRed": "caused here: stale soft-limit fixture; corrected travel bounds; 4 passed",
+    "defaultRequest": "[[\"X\",-1,600]]; continuous jog with no fourth travel-limit argument",
+    "typescript": "PASS: node --max-old-space-size=8192 node_modules/typescript/bin/tsc -b --force; exit 0",
+    "gatewaySyntax": "PASS: Python ast.parse",
+    "incomingReds": "18 classified: 1 caused here and fixed; 17 main-attributed, including 5 provisional source attributions; no main reruns",
+    "windowsBridgeBuild": "PASS: desk-build.ps1 exit 0 (output on PR #1500)",
+    "controllerRehearsals": "MEASURED 11-21 on SimUC100 and the LinuxCNC sim, 4 cases each: see rehearsal.md and rehearsal-*.json",
+    "delivery": "pushed to the PR branch 11-21; independent motion review still owed",
+    "legacyCapture": "new-ui-travel-soft.png moved unchanged; historical 1680x1000, superseded by before.png/after.png",
+    "identities": "implementation: Codex, runtime model unknown; independent motion review not run",
+    "travelEditorFix": "Classic Machine row travel boxes write travel only; test machineDefinitionPanel.wo939 \"P3-2 editing travel\" fails without it"
+  },
+  "captures": {
+    "before.png": {
+      "source": "9cf137bda4ec457e23c7d996358e6cf47e21a8b3",
+      "viewport": "1680x979",
+      "dpr": 1,
+      "sha256": "e17170dd9058c9ad5eab2bced0fba85d8b28e1252a898ed3c57af612ce4e4657"
+    },
+    "after.png": {
+      "source": "8386242bda",
+      "viewport": "1680x979",
+      "dpr": 1,
+      "sha256": "d017b89ed50145fa0f843fc6ef1a8a462b801ba715a6587d2b63f15f27a47f01"
+    }
+  }
+}

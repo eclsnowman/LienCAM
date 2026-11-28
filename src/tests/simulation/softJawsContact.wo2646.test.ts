@@ -43,9 +43,12 @@ const { useCamStore } = await import('../../store')
 const jaw2 = project.setups[1]
 const drill2 = jaw2.operations.find(op => op.name === 'Drill 3')!
 const drillTool = project.toolLibrary.find(t => t.id === drill2.toolId)!
+// Since ff15e554f5 (spec OP-DRILL, #1261) the two 16.5 mm holes peck in 3 mm steps: six plunges
+// per hole, and only the last one reaches the blank bottom (Z 0). The same two contacts, now on
+// those last pecks (moves 18 and 36).
 const REPORTED = [
-  'Drill 3, move 3: cutter contacts workholding at X 20.00 Y 41.00 Z 0.00.',
-  'Drill 3, move 7: cutter contacts workholding at X 60.00 Y 41.00 Z 0.00.',
+  'Drill 3, move 18: cutter contacts workholding at X 20.00 Y 41.00 Z 0.00.',
+  'Drill 3, move 36: cutter contacts workholding at X 60.00 Y 41.00 Z 0.00.',
 ]
 
 function contactLines(op: (typeof jaw2.operations)[number], workholding: Parameters<typeof checkWorkholdingContact>[0]['workholding'], moves = op.toolpathMoves!) {
@@ -67,7 +70,8 @@ describe('WO-2646: soft-jaws drill contact is the vise box, not the vise', () =>
 
   it('the saved Drill 3 plunges to the blank bottom over the gap between the ledges', () => {
     const plunges = drill2.toolpathMoves!.filter(m => m.role === 'plunge').map(m => [Math.round(m.x), Math.round(m.y), m.z])
-    expect(plunges).toEqual([[20, 41, 0], [60, 41, 0]])
+    const pecks = [13.5, 10.5, 7.5, 4.5, 1.5, 0]
+    expect(plunges).toEqual([...pecks.map(z => [20, 41, z]), ...pecks.map(z => [60, 41, z])])
     expect(drillTool.diameter).toBe(3)
   })
 
@@ -93,11 +97,12 @@ describe('WO-2646: soft-jaws drill contact is the vise box, not the vise', () =>
   it('still reports a drill that really reaches the vise base or a ledge (control)', async () => {
     const fresh = await primedProject()
     const exact = workholdingContactShapes(fresh, jaw2.id)
-    const deeper: ToolpathMove[] = drill2.toolpathMoves!.map(m => m.role === 'plunge' ? { ...m, z: -11 } : m)
+    // Each hole's last peck (the one that reaches Z 0) taken on to Z -11.
+    const deeper: ToolpathMove[] = drill2.toolpathMoves!.map(m => m.role === 'plunge' && m.z === 0 ? { ...m, z: -11 } : m)
     // Into the base at Z -10: the plunge and the retract out of it both touch it.
     expect(contactLines(drill2, exact, deeper)).toEqual([
-      'Drill 3, moves 3-4: cutter contacts workholding at X 20.00 Y 41.00 Z -11.00.',
-      'Drill 3, moves 7-8: cutter contacts workholding at X 60.00 Y 41.00 Z -11.00.',
+      'Drill 3, moves 18-19: cutter contacts workholding at X 20.00 Y 41.00 Z -11.00.',
+      'Drill 3, moves 36-37: cutter contacts workholding at X 60.00 Y 41.00 Z -11.00.',
     ])
     // Over the moving jaw's ledge (Y 43..51, top Z 0) a drill to Z 0 touches it.
     const overLedge: ToolpathMove[] = drill2.toolpathMoves!.map(m => ({ ...m, y: 47 }))

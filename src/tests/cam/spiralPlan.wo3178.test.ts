@@ -1,15 +1,20 @@
 // WO-3253 (WO-3178 S1): Face's inward spiral XY planner is one shared pure
-// function, planInwardSpiral, and Face emits exactly what it emitted before.
+// function, planInwardSpiral. MD-71 changes the physical hand (Owner 2026-11-21).
 //
 // Two independent oracles:
 //  1. Byte identity: production buildFaceToolpath and the posted NC are compared
 //     with the pre-extraction face2d source pinned in
 //     src/tests/helpers/WO-3253/face2dPreExtraction.ts, in the same checkout,
-//     over every case of face2d.spiral.wo2954.test.ts plus the new ones here.
+//     over the unchanged spiral/offset cases of face2d.spiral.wo2954.test.ts
+//     plus the new spiral cases here.
 //  2. Geometry: the plan itself is judged by swept-disk unions (clipper) and a
 //     full segment-against-every-edge intersection test written here, never by
 //     a golden array.
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { typedMock } from '../support/typedMock'
+import { setImmediate } from 'node:timers/promises'
+import { writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { buildFaceToolpath } from '../../lib/cam/face2d'
 import { ensureClipperReady, offsetLoop } from '../../lib/cam/face2d/clipperOffset'
 import { ensureEngineClipperReady, offsetOpenRound, offsetClosed, difference, netArea } from '../../lib/cam/adaptiveClearing2d/engine/clipperEngine'
@@ -24,8 +29,16 @@ import { makeMachine, makeOp, makeWcs } from '../post/helpers'
 import type { FaceParams, FaceWorkerPayload, LoopData } from '../../lib/cam/types'
 import type { HeightParams, LinkingParams, PassParams, Tool, ToolpathMove } from '../../types'
 
+// This is the XY extraction parity test. Final travel has its own production
+// stock/time/cut-identity proof in linkContractFace.production.test.ts.
+vi.mock('../../lib/cam/face2d/linkContract', () => typedMock<typeof import('../../lib/cam/face2d/linkContract')>({
+  proveFaceLinks: (moves: ToolpathMove[]) => moves,
+}))
+
 await ensureClipperReady()
 await ensureEngineClipperReady()
+// The geometry matrix is synchronous; service worker result RPCs between cases.
+afterEach(() => setImmediate())
 
 type Pt = { x: number; y: number }
 
@@ -41,7 +54,7 @@ const heights: HeightParams = {
   topHeight: 0, topHeightMode: 'absolute', bottomHeight: -2, bottomHeightMode: 'absolute',
 }
 const passes: PassParams = { stepdown: 5, stepover: 7, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
-const linking: LinkingParams = { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' }
+const linking: LinkingParams = { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, }
 
 function face(over: Partial<FaceParams> = {}): FaceParams {
   return {
@@ -96,9 +109,12 @@ const cases: Case[] = [
   { name: 'rest islands', params: { boundarySource: 'rest' }, loops: [loop([[0, 0], [20, 0], [20, 60], [0, 60]], 'a'),
     loop([[40, 0], [140, 0], [140, 60], [40, 60]], 'b')], regionHoles: [] },
   { name: 'rest with pocket', params: { boundarySource: 'rest' }, regionHoles: [[{ x: 40, y: 20 }, { x: 60, y: 20 }, { x: 60, y: 40 }, { x: 40, y: 40 }]] },
-  // Offset and straight passes share the moved region tree, entry angle and
-  // boundary-distance helpers; their bytes must not move either.
-  ...(['offset', 'linear', 'zigzag', 'one_way'] as const).flatMap(pattern => [
+  // Offset shares the extracted region helpers, so it retains this parity check.
+  // #1267 ST4/P2 (0699e81dcd, 837965f9a6) postdates the frozen reference;
+  // restore #1427's test correction (53cd2a9e18), undone by its cache revert:
+  // linear/zigzag/one-way bytes are no longer its contract. Their current row
+  // behavior is covered by faceNoAirEdgeRows.sweep2da, not obsolete byte pins.
+  ...(['offset'] as const).flatMap(pattern => [
     { name: `${pattern} concave`, loops: [concave], params: { pattern, passAngle: 30 } },
     { name: `${pattern} split conventional`, loops: [split], params: { pattern, direction: 'conventional' } },
     { name: `${pattern} rest with pocket`, params: { pattern, boundarySource: 'rest' },
@@ -117,10 +133,11 @@ function payloadOf(c: Case): FaceWorkerPayload {
 function outcome(build: (p: FaceWorkerPayload) => ToolpathMove[], c: Case): { moves?: ToolpathMove[]; error?: string } {
   try { return { moves: build(payloadOf(c)) } } catch (e) { return { error: (e as Error).message } }
 }
-function posted(moves: ToolpathMove[], c: Case, config: typeof UCCNC_CONFIG): string {
+function posted(moves: ToolpathMove[], c: Case, config: typeof UCCNC_CONFIG, minimizeZTravel = true): string {
   const t = { ...(c.tool ?? tool), toolNumber: 1 }
   const machine = makeMachine()
   const op = makeOp({ id: 'face1', name: 'Face', type: 'face', toolId: t.id, toolpathMoves: moves })
+  op.heights.minimizeZTravel = minimizeZTravel
   const { lines } = emitProgram({ machine, setup: { wcs: makeWcs(), operations: [{
     op, tool: t, feeds: resolveFeedrates(t, op.feedrateOverride, machine.rapidRate),
     spindle: resolveSpindle(op, t, machine), coolant: resolveCoolant(t, machine), moves,
@@ -280,7 +297,8 @@ describe('Shared inward spiral planner (WO-3253)', () => {
       const topologies = new Set(plan.map(p => p.topology))
       expect([...topologies].sort()).toEqual(['attach', 'band', 'entry', 'leaf', 'retrace'])
       for (const [i, p] of plan.entries()) {
-        expect(p.role, `${p.topology} at ${i}`).toBe(p.topology === 'retrace' || p.topology === 'attach' ? 'stepover' : 'cut')
+        // WO-3472: history retraces are Link; attachments still step into material.
+        expect(p.role, `${p.topology} at ${i}`).toBe(p.topology === 'retrace' ? 'link' : p.topology === 'attach' ? 'stepover' : 'cut')
         if (p.topology === 'retrace')
           expect(plan.slice(0, i).some(q => q.x === p.x && q.y === p.y), `retrace ${i} must revisit an earlier sample`).toBe(true)
         if (p.topology === 'attach')
@@ -303,7 +321,9 @@ describe('Shared inward spiral planner (WO-3253)', () => {
     for (const direction of ['climb', 'conventional'] as const) {
       const moves = buildFaceToolpath(payloadOf({ name: 'x', loops: [split], params: { direction } }))
       const region = offsetLoop(split.points, R + 5)[0]
-      const plan: SpiralPlanPoint[] = planInwardSpiral(region, 7, R, 0.01, 0, direction, false)
+      // The pure XY planner's legacy names mean CCW/CW; Face now uses DI3.
+      const traversal = direction === 'climb' ? 'conventional' : 'climb'
+      const plan: SpiralPlanPoint[] = planInwardSpiral(region, 7, R, 0.01, 0, traversal, false)
       const atDepth = moves.filter(m => m.type === 'feed' && m.z === -2)
       expect(atDepth.map(m => [m.x, m.y, m.role === 'plunge' ? 'cut' : m.role]))
         .toEqual(plan.map(p => [p.x, p.y, p.role]))
@@ -311,14 +331,63 @@ describe('Shared inward spiral planner (WO-3253)', () => {
   })
 
   it.each(cases.map(c => [c.name, c] as const))(
-    'leaves Face moves and posted NC byte-identical to the pre-extraction source: %s', (_name, c) => {
-      const before = outcome(buildFaceBefore, c), after = outcome(buildFaceToolpath, c)
-      expect(JSON.stringify(after)).toBe(JSON.stringify(before))
+    'preserves the opposite pre-MD-71 ring traversal before shared travel planning: %s', (_name, c) => {
+      // Owner 2026-11-21 MD-71: the same ring motion now has the correct opposite label.
+      // Keep the complete move/NC oracle, translating only this historical preference.
+      // Contact proof: docs/planning/evidence/P1-25/after/side-check.json (Face 100%).
+      const preference = c.params?.direction ?? 'climb'
+      const legacy = { ...c, params: { ...c.params, direction: preference === 'conventional' ? 'climb' as const : 'conventional' as const } }
+      const before = outcome(buildFaceBefore, legacy), entered = outcome(buildFaceToolpath, c)
+      // P1 D10 (#931, Spec E2): a level start in material now drops at a side spot in
+      // air or cleared stock and feeds in with the side of the tool. That entry is
+      // the only motion change; fold it back onto the pass start so every other
+      // move (and the posted NC) is still compared byte for byte with the reference.
+      const unentered = (moves: ToolpathMove[], reference: readonly ToolpathMove[]) => {
+        const out: ToolpathMove[] = []
+        for (let i = 0; i < moves.length; i++) {
+          const m = moves[i], next = moves[i + 1], ref = reference[out.length]
+          // D12/H1 (#993): a drop through proved air rapids below Feed before its plunge, where the
+          // reference fed the whole drop. Fold that rapid away; the plunge below is compared as usual.
+          if (m.type === 'rapid' && ref?.role === 'plunge' && next?.role === 'plunge' && next.x === m.x && next.y === m.y && m.z > next.z) continue
+          // The reference plunges at the pass start where this run drops beside it.
+          if (m.role === 'plunge' && ref?.role === 'plunge' && next?.type === 'feed' && next.role === 'cut' && next.z === m.z
+            && (m.x !== ref.x || m.y !== ref.y) && next.x === ref.x && next.y === ref.y) {
+            for (let k = out.length - 1; k >= 0 && out[k].type === 'rapid' && out[k].x === m.x && out[k].y === m.y; k--) out[k] = { ...out[k], x: next.x, y: next.y }
+            out.push({ ...m, x: next.x, y: next.y }); i++; continue
+          }
+          out.push(m)
+        }
+        return out
+      }
+      const after = { ...entered, moves: entered.moves && unentered(entered.moves, before.moves ?? []) }
+      // WO-3472 changes only retrace role text; preserve every other move field
+      // and the unmodified posted-NC byte comparison below.
+      const legacyRoles = { ...after, moves: after.moves?.map(m => ({ ...m, role: m.role === 'link' ? 'stepover' : m.role })) }
+      expect(JSON.stringify(legacyRoles)).toBe(JSON.stringify(before))
       // Only the tolerance budget and the Rest-pocket refusals (Spiral, Offset) refuse.
       expect(!!before.error).toBe(['tolerance 0.001', 'rest with pocket', 'offset rest with pocket'].includes(c.name))
       if (before.error) return
       expect(after.moves!.length).toBeGreaterThan(10)
-      for (const config of [UCCNC_CONFIG, GRBL_CONFIG])
-        expect(posted(after.moves!, c, config)).toBe(posted(before.moves!, c, config))
+      for (const [dialect, config] of [['uccnc', UCCNC_CONFIG], ['grbl', GRBL_CONFIG]] as const) {
+        // WO-3472: label changes preserve NC with either travel-floor setting.
+        for (const minimizeZTravel of [true, false]) {
+        const actual = posted(after.moves!, c, config, minimizeZTravel), expected = posted(before.moves!, c, config, minimizeZTravel)
+        // WO-3472: optional main/branch capture for the five affected Face cases.
+        const parityTag = process.env.WO3472_PARITY_TAG
+        if (parityTag && ['split climb', 'split conventional', 'split both_ways', 'notch conventional', 'split finish multi-depth'].includes(c.name)) {
+          const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+          writeFileSync(`.test-scratch/src/tests/evidence/WO-3472/root-spiral-${parityTag}-${c.name.replaceAll(' ', '-')}-${dialect}-${minimizeZTravel}.json`,
+            JSON.stringify({ name: c.name, dialect, minimizeZTravel, moves: after.moves!.length,
+              motionHash: hash(JSON.stringify(after.moves!.map(({ role, motionRole, ...move }) => move))),
+              postedHash: hash(actual), postedBytes: Buffer.byteLength(actual) }, null, 2) + '\n')
+        }
+        if (actual !== expected) {
+          const path = `.test-scratch/src/tests/evidence/WO-3472/post-difference-${c.name.replaceAll(' ', '-')}-${dialect}`
+          writeFileSync(`${path}-before.nc`, expected)
+          writeFileSync(`${path}-after.nc`, actual)
+        }
+        expect(actual).toBe(expected)
+        }
+      }
     })
 })

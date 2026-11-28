@@ -1,3 +1,5 @@
+import { revealControlOffsets } from '../support/newUiControl'
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 
 import { act } from 'react'
@@ -23,6 +25,9 @@ import {
   WORK_OFFSET_WRITE_BUSY,
 } from '../../lib/machine/machineSession'
 import type { MachineController } from '../../lib/machine/controller'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 type OffsetReceipt = {
   ok: boolean
@@ -303,15 +308,15 @@ describe('WO-918 offsets setup workspace', () => {
 
   it('mounts the full workspace in the Offsets tab while Main keeps the quick card', () => {
     render(<ControlPage />)
+    revealControlOffsets()
     expect(screen.queryByTestId('offsets-workspace')).toBeNull()
     expect(screen.getByTestId('control-offsets-table')).toBeTruthy()
 
-    fireEvent.click(screen.getByTestId('control-view-offsets'))
+    chooseControlView('offsets')
 
     expect(screen.getByTestId('offsets-workspace')).toBeTruthy()
-    expect(screen.getByTestId('control-offsets-table').closest('.control-offsets-quick-card'))
-      .toBeTruthy()
-    expect((screen.getByTestId('control-page').querySelector('.control-columns') as HTMLElement)
+    expect(screen.getByTestId('offsets-workspace-row-g54')).toBeTruthy()
+    expect((screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-run"]') as HTMLElement)
       .hidden).toBe(true)
   })
 })

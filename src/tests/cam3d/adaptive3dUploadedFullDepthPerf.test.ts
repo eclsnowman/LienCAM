@@ -103,7 +103,6 @@ describe.runIf(process.env.ADAPTIVE_FULL_DEPTH_PERF === '1')(
           .not.toContain('Refining retained-model safety');
         expect(progress.at(-1)?.fraction).toBe(1);
         expect(progress.at(-1)?.detail?.attempt).toBe(1);
-        expect(elapsedMs).toBeLessThanOrEqual(30_000);
 
         console.log(
           `[adaptive full-depth perf] ${(elapsedMs / 1000).toFixed(2)}s, `

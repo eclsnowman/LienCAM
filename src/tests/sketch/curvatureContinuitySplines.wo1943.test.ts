@@ -24,7 +24,7 @@ const spline = (id: string, points: Vec2[]): SketchSplineEntity =>
   ({ id, kind: 'spline', construction: false, points, closed: false, form: 'control' })
 
 function sketchOf(entities: SketchEntity[], constraints: SketchConstraint[]): Sketch {
-  return { id: 'sk1943', layerId: 'L', entities, constraints, dimensions: [], solveStatus: null }
+  return { id: 'sk1943', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints, dimensions: [], solveStatus: null }
 }
 
 function solve(sk: Sketch) {

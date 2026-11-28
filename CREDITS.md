@@ -25,7 +25,7 @@ Decades of open solid-modelling work made a real CAD kernel possible in a browse
 Thank you for a clean, reproducible OCCT-to-WASM build we could extend instead of starting from scratch.
 
 - In LienCAM: The WebAssembly build and bindings of OCCT we patch and ship
-- How it ships: Vendored, locally patched WebAssembly package (vendor/occt-wasm/; the iges-history-stack build is the one installed, the three earlier builds stay in the source tree), loaded by the geometry worker
+- How it ships: Vendored, locally patched WebAssembly package (vendor/occt-wasm/; the iges-history-linear build is the one installed, the four earlier builds stay in the source tree), loaded by the geometry worker
 - Licence: MIT OR Apache-2.0
 - Link: https://github.com/andymai/occt-wasm
 
@@ -52,7 +52,7 @@ Thank you for pioneering OCCT in the browser; our STEP import stands on it.
 Without Emscripten none of these C++ kernels would run in a browser - thank you.
 
 - In LienCAM: The compiler that turned C++ kernels into WebAssembly a browser can run
-- How it ships: Its JavaScript runtime support code is compiled into every WebAssembly module we ship (OCCT builds, PlaneGCS, Clipper2, Manifold, OpenCAMLib, ONNX Runtime)
+- How it ships: Its JavaScript runtime support code is compiled into every WebAssembly module we ship (OCCT builds, PlaneGCS, Clipper2, Manifold, OpenCAMLib)
 - Licence: MIT OR NCSA
 - Link: https://emscripten.org
 
@@ -101,6 +101,60 @@ Thank you for bringing Clipper2 to the web.
 - Licence: BSL-1.0
 - Link: https://github.com/ErikSom/Clipper2-WASM
 
+### SolidCraft - multi-body STL export
+
+Thank you to the SolidCraft contributors for sharing the multi-body STL export approach.
+
+- In LienCAM: Compose visible model bodies into one STL, rebasing triangle indices
+- How it ships: Adapted source in src/components/model3d/modelStlExport.ts; upstream pin and changes are recorded in its header
+- Licence: MIT OR Apache-2.0
+- Link: https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514
+
+### SolidCraft - parameter trial and restore
+
+Thank you to the SolidCraft contributors for publishing the parameter trial and restore method.
+
+- In LienCAM: Checkpoint, apply trial parameter values, measure the model, and restore it
+- How it ships: Adapted method in src/lib/agent/model/checkParameters.ts; upstream pin and changes are recorded in its header
+- Licence: MIT OR Apache-2.0
+- Link: https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514/crates/mcp/src/tools.rs
+
+### SolidCraft - command recovery hints
+
+Thank you to the SolidCraft contributors for sharing actionable command error recovery.
+
+- In LienCAM: Suggest the closest registered model command for an unknown command identifier
+- How it ships: Adapted method in src/lib/agent/model/closestCommand.ts; upstream pin and changes are recorded in its header
+- Licence: MIT OR Apache-2.0
+- Link: https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514/crates/mcp/src/tools.rs
+
+### SolidCraft - measured edit expectations
+
+Thank you to the SolidCraft contributors for making measured edit expectations an open reference.
+
+- In LienCAM: Measure volume, body count and bounding box after an edit against caller expectations
+- How it ships: Adapted method in src/lib/agent/model/expect.ts; upstream pin and changes are recorded in its header
+- Licence: MIT OR Apache-2.0
+- Link: https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514/crates/mcp/src/tools.rs
+
+### SolidCraft - imported part orientation
+
+Thank you to the SolidCraft contributors for publishing exporter orientation and upright-part methods.
+
+- In LienCAM: Read exporter orientation and compare downward flat area to offer an upright orientation
+- How it ships: Adapted method in src/lib/import/standUpOffer.ts; upstream pin and changes are recorded in its header
+- Licence: MIT OR Apache-2.0
+- Link: https://github.com/tangency-labs/solidcraft/tree/29acaf8642e987f02679ead4c3bde7f57e4cb514
+
+### Poly Haven environment maps
+
+Thank you to Poly Haven for sharing these environment maps under CC0.
+
+- In LienCAM: Studio, shop, sunset and outdoor rendered lighting
+- How it ships: Four downsampled HDRIs in src/lib/viewport/lighting/hdri/; source URLs and mirror in its README.md
+- Licence: CC0-1.0
+- Link: https://polyhaven.com
+
 ## CAM algorithms and code we ported or adapted
 
 Toolpath strategies other people worked out first and published so others could build on them.
@@ -110,7 +164,7 @@ Toolpath strategies other people worked out first and published so others could 
 Kresimir Tusek's adaptive clearing is the strategy our users will lean on most - thank you for publishing it openly.
 
 - In LienCAM: The adaptive-clearing engine (constant-engagement roughing), also used by face, 3D roughing and nesting
-- How it ships: Ported to TypeScript in src/lib/cam/adaptiveClearing2d/engine/ (each file keeps its SPDX header and copyright)
+- How it ships: TypeScript port in src/lib/cam/adaptiveClearing2d/engine/ and src/kernel/linking/adaptive/; per-file SPDX and upstream notices, one replaceable ES module
 - Licence: LGPL-2.1-or-later
 - Link: https://github.com/FreeCAD/FreeCAD/tree/main/src/Mod/CAM
 
@@ -119,7 +173,7 @@ Kresimir Tusek's adaptive clearing is the strategy our users will lean on most -
 OpenCAMLib taught a generation of open-source CAM how 3D toolpaths work - thank you.
 
 - In LienCAM: Waterline 3D finishing; its drop-cutter method also guided our own 3D kernel
-- How it ships: npm dependency (@opencamlib/opencamlib), unmodified, bundled into the 3D CAM worker
+- How it ships: Vendored npm package (vendor/opencamlib/) whose WebAssembly build we rebuilt from upstream source with a published speed-only patch (patches/opencamlib-2023.01.11-waterline-perf.patch), bundled into the 3D CAM worker
 - Licence: LGPL-2.1-or-later
 - Link: https://github.com/aewallin/opencamlib
 
@@ -146,7 +200,7 @@ Thank you for an elegant, open nesting engine that makes sheet layouts possible.
 Fast, tiny and correct - thank you.
 
 - In LienCAM: Delaunay triangulation under the V-carve medial axis
-- How it ships: Vendored source, src/lib/cam/vcarve2d/vendor/delaunator.js (version 5.1.0)
+- How it ships: Vendored source, src/kernel/medial/vendor/delaunator.js (version 5.1.0)
 - Licence: ISC
 - Link: https://github.com/mapbox/delaunator
 
@@ -155,7 +209,7 @@ Fast, tiny and correct - thank you.
 Thank you, and thank you to Jonathan Shewchuk for the original robust predicates.
 
 - In LienCAM: Exact orientation tests inside Delaunator
-- How it ships: Vendored source, inside src/lib/cam/vcarve2d/vendor/delaunator.js (version 3.0.2)
+- How it ships: Vendored source, inside src/kernel/medial/vendor/delaunator.js (version 3.0.2)
 - Licence: Unlicense
 - Link: https://github.com/mourner/robust-predicates
 
@@ -189,6 +243,24 @@ Thank you for making mesh queries fast enough for CAM.
 - How it ships: npm dependency, bundled
 - Licence: MIT
 - Link: https://github.com/gkjohnson/three-mesh-bvh
+
+### three-gpu-pathtracer (Garrett Johnson)
+
+Thank you for bringing interactive WebGL path tracing to three.js.
+
+- In LienCAM: GPU path tracing for the experimental ray-traced viewport stage
+- How it ships: npm dependency, loaded on demand when the experimental traced viewport stage is enabled
+- Licence: MIT
+- Link: https://github.com/gkjohnson/three-gpu-pathtracer
+
+### oidn-web (pissang) and Intel Open Image Denoise weights
+
+Thank you for bringing Open Image Denoise to the browser.
+
+- In LienCAM: Cleans up the noise in the rendered (traced) viewport picture
+- How it ships: npm dependency, loaded on demand; weights file public/oidn/rt_hdr_alb_nrm.tza
+- Licence: MIT; weights Apache-2.0
+- Link: https://github.com/pissang/oidn-web
 
 ### React and React DOM
 
@@ -235,15 +307,6 @@ Thank you for a clean, consistent icon set.
 - Licence: ISC AND MIT
 - Link: https://lucide.dev
 
-### ONNX Runtime Web (Microsoft)
-
-Thank you for running real models locally, in the browser.
-
-- In LienCAM: Runs the depth model for picture-to-relief
-- How it ships: npm dependency; its WebAssembly runtime is loaded lazily in the relief-depth worker. It carries Microsoft's own third-party notices, reproduced in THIRD_PARTY_LICENSES.md
-- Licence: MIT
-- Link: https://github.com/microsoft/onnxruntime
-
 ### i18next and react-i18next
 
 Thank you for the translation library half the web runs on.
@@ -252,15 +315,6 @@ Thank you for the translation library half the web runs on.
 - How it ships: npm dependencies, bundled
 - Licence: MIT
 - Link: https://www.i18next.com
-
-### Depth Anything V2 Small (Yang et al.)
-
-Thank you for releasing a small, capable model under an open licence.
-
-- In LienCAM: Estimates depth from a photo for Relief
-- How it ships: Not in the installer or the web build: downloaded at first use from Hugging Face (the onnx-community ONNX export, pinned by commit) and cached on the user's computer
-- Licence: Apache-2.0
-- Link: https://huggingface.co/depth-anything/Depth-Anything-V2-Small
 
 ### opentype.js
 
@@ -288,6 +342,15 @@ Thank you to the Chromium authors and to every project whose notice fills LICENS
 - How it ships: Inside Electron, in the desktop installer only; its full notices are LICENSES.chromium.html beside the program
 - Licence: BSD-3-Clause
 - Link: https://www.chromium.org
+
+### .NET runtime and System.IO.Ports
+
+Thank you to the .NET team for a runtime we can ship inside a small bridge program on every system.
+
+- In LienCAM: The runtime the machine bridge program runs on
+- How it ships: Inside the self-contained machine bridge in the macOS and Linux desktop packages (pendant/uccnc-bridge/native/); the web build does not contain it
+- Licence: MIT
+- Link: https://github.com/dotnet/runtime
 
 ## Fonts and data
 
@@ -401,7 +464,7 @@ Thank you for carrying GRBL forward to modern hardware.
 Thank you for an open, documented API that let us drive real hardware.
 
 - In LienCAM: The controller family LienCAM was first built and tested on; LienCAM drives it through its published API
-- How it ships: Not shipped; the bridge is built on the user's own PC against the UCCNC install they already have
+- How it ships: Not shipped: no CNCdrive file (UC100.dll, FTD2XX.dll, UCCNC) is in any LienCAM package; LienCAM's own bridge talks to the user's UCCNC install or, on macOS and Linux, to the board
 - Licence: LicenseRef-proprietary
 - Link: https://cncdrive.com
 

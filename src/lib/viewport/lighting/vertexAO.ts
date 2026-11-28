@@ -24,7 +24,8 @@
 import * as THREE from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
 import {
-  AO_ENABLED, AO_RAYS, AO_RADIUS_FACTOR, AO_STRENGTH, AO_MIN, AO_MIN_F32, AO_DIRECT_DIM,
+  AO_ENABLED, AO_RAYS, AO_RADIUS_FACTOR, AO_STRENGTH, AO_MIN, AO_MIN_F32, AO_INDIRECT_FLOOR,
+  MODELED_BODY_STUDIO_ENV_INTENSITY, MODELED_BODY_SIDE_ENV_INTENSITY, MODELED_BODY_TOP_ENV_INTENSITY,
 } from './rigDescriptors.ts'
 
 /** Geometry attribute name carrying the baked per-vertex AO factor in [AO_MIN, 1].
@@ -403,17 +404,10 @@ function surfaceArea(
   return area
 }
 
-/** GLSL constant, so the shader dim of DIRECT diffuse tracks the JS constant. */
-function aoDirectDimGlsl(): string {
-  // Force a decimal point so it is a valid float literal.
-  const v = AO_DIRECT_DIM
-  return Number.isInteger(v) ? `${v}.0` : `${v}`
-}
-
 /**
  * Patch a MeshStandardMaterial (idempotently) so it reads the AO_ATTRIBUTE and
- * multiplies it into indirect diffuse/specular (full AO) plus a fraction of direct
- * diffuse (AO_DIRECT_DIM). Composes with vertexColors, clipping, and shading modes
+ * bounds its contribution to indirect diffuse/specular. Direct light is
+ * never attenuated by this interpolated vertex cue. Composes with vertexColors, clipping, and shading modes
  * -- it only augments the generated program, changing no material property. A
  * distinct customProgramCacheKey keeps AO'd bodies from sharing a program with any
  * non-AO MeshStandard material.
@@ -428,19 +422,32 @@ export function patchMaterialForAO(material: THREE.MeshStandardMaterial): void {
     if (prev) prev.call(material, shader, renderer)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float geo23Ao;\nvarying float vGeo23Ao;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvGeo23Ao = geo23Ao;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n\tvGeo23Ao = mix(${AO_INDIRECT_FLOOR}, 1.0, clamp(geo23Ao, 0.0, 1.0));`)
+    // Shape only IBL, preserving the fixed hemisphere and direct lights.
+    const studioMaps = THREE.ShaderChunk.lights_fragment_maps.replace(
+      /getIBL(?:Irradiance|Radiance|AnisotropyRadiance)\([^;]+?\)/g, '$& * studioFill')
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <lights_fragment_maps>', `
+        float studioFill = 1.0;
+        #ifndef RENDERED_PRIVATE_ENV
+          vec3 studioWorldNormal = inverseTransformDirection(geometryNormal, viewMatrix);
+          float studioTop = smoothstep(0.0, 1.0, max(studioWorldNormal.z, 0.0));
+          studioFill = mix(${(MODELED_BODY_SIDE_ENV_INTENSITY / MODELED_BODY_STUDIO_ENV_INTENSITY).toFixed(8)}, ${(MODELED_BODY_TOP_ENV_INTENSITY / MODELED_BODY_STUDIO_ENV_INTENSITY).toFixed(8)}, studioTop);
+        #endif
+        ${studioMaps}`)
       .replace('#include <common>', '#include <common>\nvarying float vGeo23Ao;')
-      // After three accumulates indirect/direct light and applies any aoMap, dim
-      // the environment/indirect term fully by our AO and a fraction of direct.
+      // Cached AO is geometry data. Bound its display strength here so old
+      // projects receive the same presentation without a new bake.
       // applyBodyAO only patches a material whose geometry already carries the
       // AO_ATTRIBUTE, so `geo23Ao` is always supplied (never the WebGL default 0).
       .replace(
         '#include <aomap_fragment>',
-        `#include <aomap_fragment>\n\treflectedLight.indirectDiffuse *= vGeo23Ao;\n\treflectedLight.indirectSpecular *= vGeo23Ao;\n\treflectedLight.directDiffuse *= mix(1.0, vGeo23Ao, ${aoDirectDimGlsl()});`,
+        `#include <aomap_fragment>
+        reflectedLight.indirectDiffuse *= vGeo23Ao;
+        reflectedLight.indirectSpecular *= vGeo23Ao;`,
       )
   }
-  material.customProgramCacheKey = () => 'geo23-ao'
+  material.customProgramCacheKey = () => 'geo23-ao-studio-v1-body-fill'
   material.needsUpdate = true
 }
 
@@ -534,7 +541,7 @@ function startOffThreadBake(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, pl
     if (mesh.geometry !== geometry || ao.length !== placeholder.count) return
     ;(placeholder.array as Float32Array).set(ao)
     placeholder.needsUpdate = true
-    if (import.meta.env.DEV) {
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
       const win = window as unknown as { __geo23AoBakes?: unknown[] }
       ;(win.__geo23AoBakes ??= []).push({ bakeMs: +(performance.now() - t0).toFixed(2), vertices: ao.length, attributeBytes: ao.length * 4, offThread: true })
     }
@@ -558,9 +565,10 @@ function startOffThreadBake(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, pl
  * AO is disabled (the C3(c) mutation) or the geometry lacks position/normal.
  *
  * WO-3044: a Model-page body (geometry.userData[AO_OFF_THREAD_KEY]) that is skipped
- * (AO_SKIP_KEY, the coarse pass) or large (AO_OFF_THREAD_MIN_VERTICES) gets an all-1
- * attribute at once - the look without AO, and one the patched shader can read - and
- * a large one is baked in a worker that fills that attribute when it lands.
+ * (AO_SKIP_KEY, the coarse pass) or not gets an all-1 attribute at once - the look
+ * without AO, and one the patched shader can read. A large one (AO_OFF_THREAD_MIN_VERTICES)
+ * is baked in a worker and a small one on this thread after the next frame; either fills
+ * that attribute when it lands.
  */
 export function applyBodyAO(mesh: THREE.Mesh, cachedAo?: Float32Array): AoBakeResult {
   const geometry = mesh.geometry as THREE.BufferGeometry
@@ -590,7 +598,7 @@ export function applyBodyAO(mesh: THREE.Mesh, cachedAo?: Float32Array): AoBakeRe
   }
   // GEO-23-R1 cure C4: DEV-only telemetry (the one-time AO bake cost) for the perf
   // probe. Not a production interface; stripped from production builds.
-  if (import.meta.env.DEV) {
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
     const win = window as unknown as { __geo23AoBakes?: unknown[] }
     // Telemetry must not retain the full per-vertex artifact. The caller owns
     // `result.ao` for persistence; the DEV probe needs compact measurements only.
@@ -603,18 +611,62 @@ export function applyBodyAO(mesh: THREE.Mesh, cachedAo?: Float32Array): AoBakeRe
   return result
 }
 
-/** Give an opted-in geometry its all-1 AO attribute and, when it is large and not a
- *  skipped pass, start the worker bake. False = bake it here instead (small body, or
- *  no worker to start). */
+/** Give an opted-in geometry its all-1 AO attribute and, unless it is a skipped pass,
+ *  bake it later: a large body in a worker, a small one on this thread after the next
+ *  frame (part-open step 3: the body shows first, its AO lands one frame later with the
+ *  same values). False = bake it here instead (no worker could start). */
 function deferBake(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, count: number): boolean {
   const skip = geometry.userData[AO_SKIP_KEY] === true
-  if (!skip && count < AO_OFF_THREAD_MIN_VERTICES) return false
   const placeholder = new THREE.BufferAttribute(new Float32Array(count).fill(1), 1)
   geometry.setAttribute(AO_ATTRIBUTE, placeholder)
   if (skip) return true
+  if (count < AO_OFF_THREAD_MIN_VERTICES) { startAfterFrameBake(mesh, geometry, placeholder); return true }
   if (startOffThreadBake(mesh, geometry, placeholder)) return true
   geometry.deleteAttribute(AO_ATTRIBUTE)
   return false
+}
+
+/** Run `task` once the next frame has been drawn (a timer when there are no frames). Returns
+ *  the cancel. */
+function afterNextFrame(task: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let frame: number | undefined
+  if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(() => { frame = undefined; timer = setTimeout(task, 0) })
+  else timer = setTimeout(task, 0)
+  return () => {
+    if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/** Part-open step 3: a small body's bake (too small for a worker to pay off) runs on this
+ *  thread after the frame that first shows the body, and fills `placeholder` the way a
+ *  worker answer does. */
+function startAfterFrameBake(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, placeholder: THREE.BufferAttribute): void {
+  const finish = () => {
+    pendingBakes.delete(mesh)
+    geometry.removeEventListener('dispose', cancel)
+  }
+  const stop = afterNextFrame(() => {
+    finish()
+    if (mesh.geometry !== geometry) return
+    const pos = geometry.getAttribute('position') as THREE.BufferAttribute
+    const nrm = geometry.getAttribute('normal') as THREE.BufferAttribute
+    const index = geometry.getIndex()
+    const t0 = performance.now()
+    const ao = runAoJob({ position: pos.array as Float32Array, normal: nrm.array as Float32Array, index: index ? (index.array as Uint16Array | Uint32Array) : null })
+    if (ao.length !== placeholder.count) return
+    ;(placeholder.array as Float32Array).set(ao)
+    placeholder.needsUpdate = true
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      const win = window as unknown as { __geo23AoBakes?: unknown[] }
+      ;(win.__geo23AoBakes ??= []).push({ bakeMs: +(performance.now() - t0).toFixed(2), vertices: ao.length, attributeBytes: ao.length * 4, afterFrame: true })
+    }
+    aoLandedListeners.forEach((listener) => listener(mesh))
+  })
+  const cancel = () => { stop(); finish() }
+  pendingBakes.set(mesh, cancel)
+  geometry.addEventListener('dispose', cancel)
 }
 
 /** (cell, normal bucket) key -> sample slot. A flat Int32Array while the grid is

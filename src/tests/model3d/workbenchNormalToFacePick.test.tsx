@@ -144,8 +144,8 @@ describe('WO UI-23 (C3): "N" one-shot normal-to-face pick', () => {
 
     fireEvent.keyDown(window, { key: 'n' })
     // x=35,y=35 is outside the 40x20 rectangle's footprint (so the body mesh
-    // cannot occlude it) but inside the XY plane glyph's +-40mm fill quad
-    // (genesisGlyphs.ts's PLANE_HALF_MM) -- the ONLY raycastable object left
+    // cannot occlude it) but inside the XY plane glyph's 0..40mm fill quad
+    // (genesisGlyphs.ts's PLANE_SIZE_MM, positive corner) -- the ONLY raycastable object left
     // under this ray is the plane glyph.
     h.runtime().rayOverride = { origin: { x: 35, y: 35, z: 1000 }, direction: { x: 0, y: 0, z: -1 } }
     fireEvent.click(screen.getByTestId('solids-workbench-canvas'))

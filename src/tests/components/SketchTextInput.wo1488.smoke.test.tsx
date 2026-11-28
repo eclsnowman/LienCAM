@@ -26,7 +26,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox')
+const { SketchToolbox } = await import('../support/newUiSurfaces')
 const { useCamStore, camSketchDocumentPort } = await import('../../store')
 const { createBlankSketch } = await import('../../lib/sketch/blankSketch')
 

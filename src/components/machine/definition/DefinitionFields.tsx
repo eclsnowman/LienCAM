@@ -1,4 +1,5 @@
 import { catalogChildren } from './catalogText'
+import { Toggle } from '../../kit'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
@@ -22,6 +23,7 @@ import { parseUccncSettingValue } from '../../../lib/machine/uccncProfileImport'
 import { axisDriveAppKey } from '../../../lib/machine/uccncProfileImport'
 import { uccncCatalogueRefusal } from '../../../lib/machine/uccncProfileImport'
 import { memo } from 'react'
+import './sectionHead.css'
 
 
 // ---------------------------------------------------------------------------
@@ -181,6 +183,8 @@ export function PinField({ label, name, testId, value, onChange, problem, polari
       data-wired=""
       data-tooltip={problem ?? controlText('DefinitionFields.text001', { value1: String(name) })}
       data-pin-problem={problem === undefined ? undefined : ''}
+      data-negate-elsewhere={negateElsewhere ? '' : undefined}
+      data-negate-unknown={value.negate === null ? '' : undefined}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 4,
         fontSize: 'var(--font-size-sm)',
@@ -196,35 +200,31 @@ export function PinField({ label, name, testId, value, onChange, problem, polari
         value={value.pin} ariaLabel={controlText('DefinitionFields.text003', { value1: String(name) })} invalid={problem !== undefined}
         onChange={(v) => onChange({ ...value, pin: v })}
       />
-      <input
-        type="checkbox"
-        aria-label={controlText('DefinitionFields.text004', { value1: String(name) })}
+      <span
+        style={{ display: 'inline-flex' }}
+        data-tooltip={negateElsewhere ? undefined : value.negate === null
+          ? controlText('DefinitionFields.text008')
+          : controlText('DefinitionFields.text009')}
+      ><Toggle
+        label=""
+        ariaLabel={controlText('DefinitionFields.text004', { value1: String(name) })}
         // A pin nothing is wired to has its polarity in a box of its own, and
-        // that box is what the exported file follows. Disabled rather than
-        // hidden: the polarity belongs to the wire and is shown with it.
-        disabled={negateElsewhere}
-        data-negate-elsewhere={negateElsewhere ? '' : undefined}
-        data-tooltip={negateElsewhere
-          ? controlText('DefinitionFields.text005', { value1: String(polarityBox) })
-            + controlText('DefinitionFields.text006')
-            + controlText('DefinitionFields.text007')
-          : value.negate === null
-            ? controlText('DefinitionFields.text008')
-            : controlText('DefinitionFields.text009')}
-        // An unknown polarity is shown as the checkbox's INDETERMINATE dash,
-        // never as an empty box: an empty box is a confident claim that the
-        // pin is not inverted, and that claim about an e-stop is how someone
-        // gets hurt. `indeterminate` is a DOM property with no React prop, so
-        // it is written on the node itself.
-        ref={(el) => { if (el) el.indeterminate = value.negate === null }}
-        data-negate-unknown={value.negate === null ? '' : undefined}
-        checked={value.negate === true}
+        // that box is what the exported file follows. Unavailable rather than
+        // hidden: the polarity belongs to the wire and is shown with it, and
+        // the reason (which box holds it) is the kit's own hover.
+        availability={negateElsewhere
+          ? { ready: false, reason: 'control-screens-not-probing:DefinitionFields.polarityHeld', params: { value1: String(polarityBox) } }
+          : undefined}
+        // An unknown polarity is shown as the box's MIXED dash, never as an
+        // empty box: an empty box is a confident claim that the pin is not
+        // inverted, and that claim about an e-stop is how someone gets hurt.
+        mixed={value.negate === null}
+        on={value.negate === true}
         // Clicking an unknown RESOLVES it - the browser reports `checked` as
         // true for the first click on an indeterminate box - so a person
         // stating a polarity is the only thing that ever removes the unknown.
-        onChange={(e) => onChange({ ...value, negate: e.target.checked })}
-        style={{ margin: 0 }}
-      />
+        onChange={(on) => onChange({ ...value, negate: on })}
+      /></span>
     </div>
   )
 }
@@ -652,12 +652,14 @@ const invalidStyle = (invalid: boolean, width: number): React.CSSProperties => (
     : { ...SETTING_BOX_STYLE, width }
 )
 
-export function SettingBox({ label, settingKey, settings }: {
+export function SettingBox({ label, settingKey, settings, unitsInside = false }: {
   label: string
   /** NOT named `key`: React consumes a prop called `key` as a list key and it
    *  would never reach this component. */
   settingKey: string
   settings: SettingSource
+  /** The New UI supplies the kit number frame; keep the existing parser and writer. */
+  unitsInside?: boolean
 }) {
   useText('control-screens-not-probing')
   // NOT THIS MACHINE'S VOCABULARY, so there is no box and no readout - see
@@ -710,22 +712,20 @@ export function SettingBox({ label, settingKey, settings }: {
   let control: React.ReactNode
   if (field?.kind === 'boolean') {
     control = (
-      <input
-        type="checkbox"
-        aria-label={settingKey}
+      <span style={{ display: 'inline-flex' }} onFocus={onFocusAbsent}><Toggle
+        label=""
+        ariaLabel={settingKey}
         // Carries the machine's own text as the checkbox's `value` attribute
         // (not read by the browser for anything `checked` decides) so a
         // reader asking this control for its value - as every proCoverage
         // suite already does - keeps seeing the controller's own spelling.
-        value={value ?? ''}
-        checked={stated && isUccncTrue(value)}
+        inputValue={value ?? ''}
+        on={stated && isUccncTrue(value)}
         // A key nobody has stated is UNKNOWN, never a confident "off" - the
         // same rule `PinField`'s negate checkbox already carries (WO-995).
-        ref={(el) => { if (el) el.indeterminate = !stated }}
-        onFocus={onFocusAbsent}
-        onChange={(e) => settings.write(settingKey, e.target.checked ? 'True' : 'False')}
-        style={{ margin: 0 }}
-      />
+        mixed={!stated}
+        onChange={(on) => settings.write(settingKey, on ? 'True' : 'False')}
+      /></span>
     )
   } else if (field?.kind === 'enum') {
     const options = field.options ?? []
@@ -775,7 +775,7 @@ export function SettingBox({ label, settingKey, settings }: {
           // apart from the box's own value (WO-947's rule; the unit's own
           // spelling may contain a digit that is not one).
           <span
-            data-setting-unit=""
+            data-setting-unit="" className={unitsInside ? 'kit-unit' : undefined}
             style={{ fontSize: 'var(--font-size-sm)', color: 'var(--text-muted)' }}
           >
             {field.unit}
@@ -783,6 +783,7 @@ export function SettingBox({ label, settingKey, settings }: {
         )}
       </>
     )
+    if (unitsInside && field.unit !== 'none') control = <span className="kit-field kit-number ui2-machine-stored-number">{control}</span>
   } else if (field?.kind === 'tuple') {
     control = (
       <TupleParts
@@ -898,20 +899,16 @@ function TupleParts({ settingKey, settings, field, value, invalid, width, stated
         }
         if (part.kind === 'boolean') {
           return (
-            <input
-              key={index}
-              type="checkbox"
-              aria-label={partLabel}
-              data-tooltip={part.meaning}
-              value={raw}
-              checked={stated && isUccncTrue(raw)}
+            <span key={index} style={{ display: 'inline-flex' }} data-tooltip={part.meaning} onFocus={onFocusAbsent}><Toggle
+              label=""
+              ariaLabel={partLabel}
+              inputValue={raw}
+              on={stated && isUccncTrue(raw)}
               // Unstated is UNKNOWN, never a confident "off" - same rule as the
               // scalar boolean branch above (WO-995).
-              ref={(el) => { if (el) el.indeterminate = !stated }}
-              onFocus={onFocusAbsent}
-              onChange={(e) => writeAt(index, e.target.checked ? controlText('DefinitionFields.text016') : controlText('DefinitionFields.text017'))}
-              style={{ margin: 0 }}
-            />
+              mixed={!stated}
+              onChange={(on) => writeAt(index, on ? controlText('DefinitionFields.text016') : controlText('DefinitionFields.text017'))}
+            /></span>
           )
         }
         if (part.kind === 'enum') {
@@ -1002,6 +999,7 @@ export const NotSent = memo(SettingBox, (before, after) => (
   && before.settings.unused(before.settingKey) === after.settings.unused(after.settingKey)
   && before.label === after.label
   && before.settingKey === after.settingKey
+  && before.unitsInside === after.unitsInside
   && before.settings.read(before.settingKey) === after.settings.read(after.settingKey)
   && before.settings.invalid(before.settingKey) === after.settings.invalid(after.settingKey)
   && before.settings.textOnly(before.settingKey) === after.settings.textOnly(after.settingKey)
@@ -1182,9 +1180,9 @@ export function SectionHead({ title, summary, testId }: {
         paddingBottom: 3, marginBottom: 6,
       }}
     >
-      <span style={{
+      {/* WO-3396: the caps live in sectionHead.css (Classic), so the New UI's Control can set it in sentence case */}
+      <span className="machine-def-sectionhead-title" style={{
         fontSize: 'var(--font-size-sm)', fontWeight: 600,
-        letterSpacing: '0.04em', textTransform: 'uppercase',
         color: 'var(--text-primary)',
       }}>
         {title}

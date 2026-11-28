@@ -19,22 +19,23 @@
 - [Exporting STEP and STL](#model-stl-export)
 - [Editing imported STEP and STL parts](#model-imported-parts)
 - [Moving modeled bodies](#model-placement)
+- [Technical drawings](#technical-drawings)
 
 <a id="model-to-cam"></a>
 
 ## Model-to-CAM flow
 
-Bodies built or edited in the Model tab show up in Setup as parts marked MODEL, ready for stock, setups and operations.
+Bodies built or edited in the Design tab show up in Setup as parts marked MODEL, ready for stock, setups and operations.
 
-1. Build or edit the part in the Model tab. The name at the top of the left panel (Project Model to start with) is the model you are working on.
+1. Build or edit the part in the Design tab. The name at the top of the left panel (Project Model to start with) is the model you are working on.
 2. Press Finish at the top of the left panel to go back to Setup, or click any other tab. Every body of the model is a row in the Geometry list, marked MODEL.
 3. Build stock, setups and operations on those rows like any other part. When the model changes, its parts in Setup change with it.
 
-On a MODEL row, the pen button (Edit model) opens the Model tab on that model, the eye hides it, and the trash button (Delete model) deletes the whole model and every part it makes - it asks first and names them, and Undo brings them back. To remove only one body, delete it in the Model tab. The row's right-click menu has Edit model, Rename model..., Delete model, Rename (this row's own name) and Hide. Selecting the row shows the model in the Properties panel: its body count, Edit, Rename and Delete buttons, and its Position and Rotation.
+On a MODEL row, the pen button (Edit model) opens the Design tab on that model, the eye hides it, and the trash button (Delete model) deletes the whole model and every part it makes - it asks first and names them, and Undo brings them back. To remove only one body, delete it in the Design tab. The row's right-click menu has Edit model, Rename model..., Delete model, Rename (this row's own name) and Hide. Selecting the row shows the model in the Properties card: its body count, Edit, Rename and Delete buttons, and its Position and Rotation.
 
-At the top of the Model tab's left panel, double-click the model's name to rename it, use the arrow to switch to another model, and press + for a new model.
+At the top of the Design tab's left panel, double-click the model's name to rename it, use the arrow to switch to another model, and press + for a new model.
 
-![The Geometry list in Setup with two bodies from the Model tab, each marked MODEL](images/model-to-cam/tree-mirror.webp)
+![The Geometry list in Setup with two bodies from the Design tab, each marked MODEL](images/model-to-cam/tree-mirror.webp)
 
 See also: [Setup and WCS](Setup-Stock-and-Workholding#setup-wcs), [Moving modeled bodies](Model#model-placement), [Editing an import as a model](Importing-files#edit-import-as-model).
 
@@ -42,7 +43,7 @@ See also: [Setup and WCS](Setup-Stock-and-Workholding#setup-wcs), [Moving modele
 
 ## The Model workspace
 
-The Model tab builds and edits solid parts: feature tree, bodies, parameters and inspect tools on the left, the 3D view in the middle, and the modeling tools on the right.
+The Design tab builds and edits solid parts: feature tree, bodies, parameters and inspect tools on the left, the 3D view in the middle, and the modeling tools on the right.
 
 The left panel starts with the model's name, a switch-model arrow, + (New model) and Finish (back to Setup). Below that are four sections you can fold: Model (the feature tree with its filter bar), Bodies (one row per solid with a show checkbox, a colour swatch and its volume), Parameters (named values), and Inspect (Measure, Appearance, hide and isolate, Section, and mass properties).
 
@@ -60,6 +61,12 @@ Form and Relief open a palette docked beside the rail: a column of the screen, s
 
 The Construct group makes reference geometry for sketches and features: Offset plane, Midplane and At angle make planes from a plane or flat face; Plane through makes one through three points or two edges, and Tangent plane touches a cylinder where you click; Axis runs through a cylinder or hole, along an edge or through two points; Point marks a vertex, a circle's centre, or where an edge meets a plane. Each gets its own row in the tree and follows the model when it changes. "Sketching on a plane or face" has the details of each.
 
+<a id="model-workspace-tour-body-copies"></a>
+
+### Body copies
+
+Body copies (in the Create group) makes independent bodies in a straight row from one source body. In its card, choose the Source body, then the Direction (such as +X), the Spacing between copies and the Quantity, which counts the source, so the least is 2. Copies that overlap stay separate bodies; nothing is joined. Under Copies, untick a copy to leave its place in the row empty.
+
 <a id="model-workspace-tour-tree-rows"></a>
 
 ### What the tree shows
@@ -72,9 +79,13 @@ Along the bottom, the message line shows what the tool in use wants or what it j
 
 > **Tip:** When a tool waits for a click in the view, a bar at the bottom of the view says what to click and has a Cancel button. The other tools grey out until you finish or cancel.
 
-![The Model tab with the lobed knob example: the tree with its Form row and standard features, the 3D view with the view cube, and the right tool rail](images/model-workspace-tour/workspace-overview.webp)
+![The Design tab with the lobed knob example: the tree with its Form row and standard features, the 3D view with the view cube, and the right tool rail](images/model-workspace-tour/workspace-overview.webp)
 
-See also: [Model-to-CAM flow](Model#model-to-cam), [The feature tree](Model#feature-tree-history), [Sketching on a plane or face](Model#model-sketch-plane-face), [Form (smooth organic shapes in the Model tab)](Form#form-workspace), [Relief (a picture raised or cut into a face)](Relief#model-relief).
+The Pick hidden edges button on the view controls is off at first. Turn it on and the pointer lights an edge that a face hides, and a click selects it.
+
+![The Design view with Pick hidden edges on: the pointer lights an edge the top face hides](images/model-workspace-tour/pick-hidden-edges.webp)
+
+See also: [Model-to-CAM flow](Model#model-to-cam), [The feature tree](Model#feature-tree-history), [Sketching on a plane or face](Model#model-sketch-plane-face), [Form (smooth organic shapes in the Design tab)](Form#form-workspace), [Relief (a picture raised or cut into a face)](Relief#model-relief).
 
 <a id="model-sketch-plane-face"></a>
 
@@ -90,7 +101,7 @@ A sketch on a face starts empty - nothing from the face is copied into it. If a 
 
 > **Warning:** A curved face cannot hold a sketch. Clicking one says "That face is not flat - pick a flat face or a base plane." and the pick stays on so you can try again.
 
-![The Model tab right after New sketch: the planes in the view and the pick bar at the bottom](images/model-sketch-plane-face/plane-glyphs.webp)
+![The Design tab right after New sketch: the planes in the view and the pick bar at the bottom](images/model-sketch-plane-face/plane-glyphs.webp)
 
 <a id="model-sketch-plane-face-offset-planes"></a>
 
@@ -135,13 +146,23 @@ See also: [Sketching on a plane or face](Model#model-sketch-plane-face), [Revolv
 
 Three more ways to turn sketches into solids: spin a profile around an axis, run it along a straight path, or blend two sketches into one shape.
 
-Revolve spins one closed sketch profile around an axis: World Z (through origin) by default, or any axis made with Construct \> Axis, chosen in the panel's Axis list. Pick the profile the same way as Extrude, then set the Angle from 1 to 360 deg. The Angle has an fx field for a driving expression too. A revolve about an axis follows the axis when the model changes.
+Revolve spins one closed sketch profile around an axis: World Z (through origin) by default, or any axis made with Construct \> Axis, chosen in the panel's Axis list. The profile may touch the axis, so a half-disc about its straight side makes a sphere or dome and a rectangle with one side on the axis makes a solid cylinder. Pick the profile the same way as Extrude, then set the Angle from 1 to 360 deg. The Angle has an fx field for a driving expression too. A revolve about an axis follows the axis when the model changes.
 
 Sweep runs a closed profile along a straight path set by three fields: Path axis (World X, World Y or World Z), Length in mm, and Orientation (Fixed or Frenet).
 
 Loft blends exactly two sketches. The button turns on once two sketches exist. Press "Pick sections in viewport" and click the first section, then the second - the order matters (the panel shows First and Second). Spacing moves the second section along world Z, and the Ruled box switches between straight and smooth blending. Picking the same sketch twice shows "Sections must be different sketches."
 
 > **Tip:** The panel stays open while you pick in the view, so your typed values stay in sight; its Cancel button reads Stop picking until you finish.
+
+Loft starts with no sections. Add each section yourself - for example by picking sketches - before Finish; two unrelated sketches are no longer joined into a broken step on their own.
+
+![The Loft card just opened with no sections](images/revolve-sweep-loft/loft-empty.webp)
+
+Sweep also starts with no profile: Finish stays off until you pick one.
+
+Loft, Sweep and Boolean show a live preview while their dialog is open: a ghost of the result appears in the view before you press Apply, and it is built from the same settings Apply would use. If the preview cannot be built, the card says why (for example "Preview refused: the profile is unavailable") and Apply is unaffected.
+
+![The Loft card with two sections picked and the lofted solid already drawn in the viewport before Finish](images/revolve-sweep-loft/loft-preview.webp)
 
 See also: [Extrude](Model#extrude), [Sketching on a plane or face](Model#model-sketch-plane-face).
 
@@ -158,13 +179,15 @@ Fillet and Chamfer each open one slim bar at the bottom of the view: click edges
 
 Apply stays greyed out until the preview is ready, so you always see the shape before you commit it. A size that does not fit shows why in the bar and the part stays as it was. One fillet or chamfer works on one body: once the first edge is picked, clicks on other bodies are ignored.
 
-On an imported STEP part, turn on Fillet and click a fillet that is already on the part: the bar opens with its current radius. Type the new radius and Apply - the recognized fillet or its tangent chain changes. On an STL opened in the Model tab, Fillet changes the radius of a rounded edge the same way, and Chamfer puts a chamfer on the sharp edges you click.
+On an imported STEP part, turn on Fillet and click a fillet that is already on the part: the bar opens with its current radius. Type the new radius and Apply - the recognized fillet or its tangent chain changes. On an STL opened in the Design tab, Fillet changes the radius of a rounded edge the same way, and Chamfer puts a chamfer on the sharp edges you click.
 
 ![The slim Fillet bar with two edges selected, the radius typed, and the rounded edges previewed on the body](images/fillet-chamfer-3d/fillet-preview.webp)
 
 On imported STEP and STL parts, a tangent-connected fillet or chamfer chain is one feature. With Fillet or Chamfer active, click an existing blend to change its radius or distance for the whole chain. Defeature removes the recognized chain as a whole; removing a boss takes its foot fillet with it. A size that cannot be built leaves the part unchanged and gives the reason.
 
 Chamfer picks real sharp edges. The seam used to draw a cylinder is not a sharp edge and is not offered for Chamfer.
+
+A variable fillet on several close edges keeps the Start and End radius you asked for along what is left of an edge that a neighbouring round has trimmed. If an edge is trimmed at both ends, it is refused in plain words.
 
 See also: [Shell, draft, hole](Model#shell-draft-hole), [The feature tree](Model#feature-tree-history), [Editing imported STEP and STL parts](Model#model-imported-parts).
 
@@ -271,7 +294,7 @@ Origin and the XY, XZ and YZ planes stay at the top; below them the rows rebuild
 3. Drag rows to reorder; a move that cannot work is refused with the reason (for example, a feature cannot move above something it uses). Drag the Rollback marker, or use its up and down arrows, to rebuild the model only up to that point.
 4. New folder groups rows; drag rows into a folder or use Move to folder in the right-click menu, and drop them on "Root (drop here to ungroup)" to take them out.
 
-> **Tip:** Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes in the Model tab - the Undo and Redo buttons in the Document group do the same.
+> **Tip:** Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes in the Design tab - the Undo and Redo buttons in the Document group do the same.
 
 ![The feature tree with its filter bar, sketch, extrude and parameter rows, and the Rollback marker](images/feature-tree-history/tree-badges.webp)
 
@@ -305,7 +328,21 @@ Appearance in the Inspect section colours things: choose Face or Body, click the
 
 Section cuts the view with a plane: tick Section, choose X, Y or Z, and move the slider to move the cut. Flip shows the other side, "Drag plane" lets you drag the cut in the view, and Clear resets it.
 
-![The Model tab with Appearance on in Face mode and one face of the block coloured orange](images/appearance-visibility/appearance-panel.webp)
+![The Design tab with Appearance on in Face mode and one face of the block coloured orange](images/appearance-visibility/appearance-panel.webp)
+
+<a id="appearance-visibility-rendered-finishes"></a>
+
+### Rendered finishes
+
+In the Rendered view, a part can have a Material and a Finish (both belong to the part, not to one body). Material is a grouped menu of 29 materials under Metals, Plastics, Wood and sheet, Composites and Foam (for example Aluminum 7075, Acrylic, Baltic birch plywood, Red oak, G10 / FR4, Carbon fiber sheet and Tooling foam); the same list is used by the document default material and by the Mass body material in Inspect. Default (shown with the document's default material) follows the document. Besides the metal finishes, three look like other materials: Wood grain, Carbon weave and Molded gloss. Wood grain adds a Grain choice - Auto (longest side), Along X, Along Y or Along Z - so the grain runs the way the board would. Finish only changes how the body is drawn; it never changes the part, the stock or a toolpath.
+
+![The Appearance card with Finish set to Wood grain and its Grain choice, the part drawn with grain in the Rendered view](images/appearance-visibility/wood-grain.webp)
+
+![A part with the Carbon weave finish in the Rendered view](images/appearance-visibility/carbon-weave.webp)
+
+![A part with the Molded gloss finish in the Rendered view](images/appearance-visibility/carbon-molded.webp)
+
+![The grouped Material menu open in the Appearance card: Metals, Plastics, Wood and sheet, Composites and Foam](images/appearance-visibility/material-menu.webp)
 
 See also: [Measure and mass properties](Model#measure-mass), [Exporting STEP and STL](Model#model-stl-export).
 
@@ -319,7 +356,7 @@ The Inspect section measures faces, edges, vertices and bodies - one pick, or th
 2. Single reads one pick: a body gives Volume, a face gives Area (plus Radius and Diameter on a round face), an edge gives Length, a vertex gives its position.
 3. Between two reads a pair: the Distance between any two picks, and the Angle between two flat faces or two straight edges. Clear starts over.
 
-Numbers come from the exact part where possible; a number worked out from the displayed mesh is marked (approx). Below the section tools, choose a body in Mass body and a material (Aluminum 6061, Steel 1018 (mild), Stainless Steel 304, Brass (C360), Copper (C110), Titanium (Grade 5), ABS, PLA, Nylon (PA6), or Custom... with your own density in g/cm^3) to read its Mass in grams, Volume in mm^3, and centre of mass (CoM).
+Numbers come from the exact part where possible; a number worked out from the displayed mesh is marked (approx). Below the section tools, choose a body in Mass body and a material from the grouped material menu (the same 29 materials as the Appearance Material list, for example Aluminum 6061, Steel 1018 (mild), Brass (C360), Acrylic or Red oak) to read its Mass in grams, Volume in mm^3, and centre of mass (CoM).
 
 ![The Inspect section measuring 10 mm between two faces, with the mass of the chosen body below](images/measure-mass/measure-readout.webp)
 
@@ -345,11 +382,11 @@ See also: [Appearance, visibility, isolate, section](Model#appearance-visibility
 
 ## Editing imported STEP and STL parts
 
-An imported STEP or STL part opens in the Model tab as a body you can edit directly - push faces, change fillets and holes, remove features, add holes and chamfers - without redrawing it.
+An imported STEP or STL part opens in the Design tab as a body you can edit directly - push faces, change fillets and holes, remove features, add holes and chamfers - without redrawing it.
 
 Import in the Model rail accepts STEP and STL files. A closed STL imported here becomes a faceted solid for further modeling and STEP export; curved surfaces keep their facets. This lets you combine imported bodies in one model.
 
-A STEP part gets here two ways: Import in the Document group brings a STEP file into the model as a body named after the file, or the pen button (Edit as model) on an imported STEP row in Setup opens it in the Model tab. It is then a body like any other: Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole (diameter or depth) and Defeature all work on it, and Fillet also changes the radius of a fillet already on the part.
+A STEP part gets here two ways: Import in the Document group brings a STEP file into the model as a body named after the file, or the pen button (Edit as model) on an imported STEP row in Setup opens it in the Design tab. It is then a body like any other: Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole (diameter or depth) and Defeature all work on it, and Fillet also changes the radius of a fillet already on the part.
 
 An STL opened with the pen button (Edit as model) on its row in Setup can remain a mesh body and stay an STL; the message line says how many features it recognised ("Click a feature to select it whole"). A click picks a whole feature - a hole, a rounded edge, a flat face - never a single triangle.
 
@@ -377,12 +414,58 @@ See also: [Editing an import as a model](Importing-files#edit-import-as-model), 
 
 ## Moving modeled bodies
 
-A model is placed in Setup with the Position and Rotation fields in the Properties panel - or the move gizmo in the view - and stock and operations follow the moment it moves.
+A model is placed in Setup with the Position and Rotation fields in the Properties card - or the move gizmo in the view - and stock and operations follow the moment it moves.
 
-Select a MODEL row in Setup's Geometry list and the Properties panel shows the model with a Position (mm) group (X, Y, Z) and a Rotation (deg) group. Typing here and dragging the move gizmo in the view are the same edit, and every body of the same model moves together. One finished move is one undo step.
+Select a MODEL row in Setup's Geometry list and the Properties card shows the model with a Position (mm) group (X, Y, Z) and a Rotation (deg) group. Typing here and dragging the move gizmo in the view are the same edit, and every body of the same model moves together. One finished move is one undo step.
 
 When a body moves, auto stock around it resizes at once. Operations that cut the body turn Outdated with the note "The modeled part this operation cuts changed - recompute before posting."; their last toolpath stays on screen until you compute again.
 
-![Setup with a MODEL row selected: the Properties panel shows Position and Rotation, and the move gizmo sits on the body](images/model-placement/placement-fields.webp)
+![Setup with a MODEL row selected: the Properties card shows Position and Rotation, and the move gizmo sits on the body](images/model-placement/placement-fields.webp)
 
 See also: [Model-to-CAM flow](Model#model-to-cam), [Auto and fixed stocks](Setup-Stock-and-Workholding#stocks-auto-fixed), [Setup and WCS](Setup-Stock-and-Workholding#setup-wcs).
+
+<a id="technical-drawings"></a>
+
+## Technical drawings
+
+A drawing sheet shows a body in front, top, right and iso views, with dimensions, hole callouts, balloons and detail views that follow the part, and exports to PDF or DXF.
+
+1. In the Design tab, select a body, then in the Drawings section press Create drawing. LienCAM makes a Letter sheet with the front, top, right and iso views of that body (third-angle projection). Open a drawing from the same section to edit it; Delete removes the drawing, never the part.
+2. In the sheet editor, choose the Sheet size (Letter or A4). The views are drawn from a fine mesh of the part, so curved edges are close but approximate. The status line says whether the views are up to date with the part.
+3. Pick a Drawing tool: Linear (distance between two parallel flat faces), Angle (between two flat faces), Radius or Diameter (a hole or round face), Hole callout, Detail view or Balloon. Pick the faces in the same view; a side seen as a line works best.
+4. Fill in the Title block (title, part number, revision, drawn by, shop name). Title and dates follow the part and the drawing; type text to replace one and clear it to follow again.
+5. Press Export PDF to save the sheet at its real paper size, or Export DXF to save every line, dimension and note as drawing geometry. Export DXF + logo also saves the logo images; keep them in the folder named next to the DXF.
+
+<a id="technical-drawings-drawing-dimensions"></a>
+
+### Dimensions follow the part
+
+A dimension remembers the faces it measured. After you edit the part it updates to the new size. If a face is gone, split, no longer parallel or no longer round, the dimension keeps its last value and says why in the Drawing details panel (up to date, updating, face gone, changed, needs a pick, cannot measure). Pick a new face for that end to link it again; Accept saves it, Cancel keeps everything as it was. Each dimension can carry a Tolerance (None, General from the table, Plus / minus, Limits or Reference) and its own number of Decimals.
+
+<a id="technical-drawings-hole-callouts"></a>
+
+### Hole callouts
+
+Choose Hole callout and pick a hole wall in a view. The callout text is written from the model's Hole feature: the size, THRU or the depth, a counterbore or countersink, "4X" for a row of the same holes, and for a tapped hole the thread over its drill (a tapped hole keeps its own thread depth). The callout follows the hole when you edit the model, and reads stale with its last text if the hole is deleted. PDF and DXF carry every callout line.
+
+Detail view magnifies a round area: click the middle, then the edge of the circle, then where it goes. Magnifying changes how big the detail is drawn, never the sizes its dimensions read. Balloon adds numbered balloons; each click adds the next number.
+
+Click a face of the part with the Balloon tool, such as a hole wall or a flat face, and the balloon attaches to that face: its leader follows the face when you edit the model. If the face is deleted, the balloon shows an orange ring and an exclamation mark (hover it to read why), stays where it was, and the PDF and DXF print the same state word a dimension does. A click anywhere else, off the part, makes a balloon fixed to the sheet, as before.
+
+> **Tip:** General tolerances: only dimensions set to General use the table, and they keep the value they took until you choose to update them.
+
+After a hole has a callout, a second click on that hole in a view selects its callout instead of adding another one.
+
+Under Sheet, the Scale box sets the drawing scale. Leave it empty for Auto, the largest standard scale that fits, shown for example as Auto (1:5). Type a ratio such as 1:3, 2:1, 1:2.5, 1/3 or 0.5 and all four standard views and the title block SCALE use it. Detail views keep their magnification relative to it and stay where you placed them. The scale is kept when you change between Letter and A4, and it is saved with the drawing. If a view will not fit its quarter of the sheet, an amber sign next to Scale says so on hover.
+
+New dimension labels and hole callouts are placed clear of each other and of the view name. The exported PDF leaves out the EXPORT NOTES block unless something on the sheet needs your attention.
+
+Small holes are easier to click in a view, and a body's name in the Bodies list and in the drawing title follows the body's newest feature.
+
+![The drawing sheet with 1:3 typed in the Scale box under Sheet; the views and title block use it](images/technical-drawings/drawing-scale.webp)
+
+![A drawing sheet of a plate with hole callouts written from the model (a tapped hole, a row of four through holes and a counterbore), views and title block](images/technical-drawings/drawing-callouts.webp)
+
+![A drawing sheet whose balloon, attached to a hole, shows an orange exclamation mark after the hole was deleted](images/technical-drawings/balloon-stale.webp)
+
+See also: [The Model workspace](Model#model-workspace-tour), [Measure and mass properties](Model#measure-mass), [Shell, draft, hole](Model#shell-draft-hole).

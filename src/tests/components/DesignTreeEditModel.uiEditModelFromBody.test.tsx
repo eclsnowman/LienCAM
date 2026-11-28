@@ -1,24 +1,9 @@
 // @vitest-environment jsdom
-//
-// React-render SMOKE tests for UI-EDIT-MODEL-FROM-BODY: a model-origin CAM
-// geometry row (imported from a Model workspace item) had no path back to
-// editing its source model — the round trip (openModelItem) was already
-// SHIPPED, this is pure discoverability. Mirrors the P13 layer-edit-sketch
-// precedent (DesignTreeLayerEditSketch.smoke.test.tsx):
-//
-//   (a) Right-clicking a model-origin geometry row opens a menu whose FIRST
-//       item is "Edit model"; clicking it calls openModelItem(modelItemId)
-//       and lands on {workspace: 'part', activeModelItemId}.
-//   (b) A non-model-origin geometry row's menu OMITS "Edit model" entirely.
-//   (c) Double-click semantics on the row are UNCHANGED (still rename) — this
-//       lane is context-menu only.
-//
-// openModelItem is exercised for real (not mocked) so the workspace-switch
-// side effect is asserted directly against store state.
+// Model-origin parts open their owning document through the New UI Browser.
+// Menu, inline Edit part and double-click all reach the one part editor.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
-import { getByTooltip, queryByTooltip } from '../support/tooltipQuery'
+import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react'
 
 // In-memory localStorage shim BEFORE importing the store (zustand persist).
 const mem = new Map<string, string>()
@@ -32,7 +17,8 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 type ImportedGeometry = import('../../types').ImportedGeometry
@@ -102,68 +88,43 @@ function seedNonModelRow() {
   })
 }
 
-describe('UI-EDIT-MODEL-FROM-BODY: context-menu Edit model on a model-origin row', () => {
-  it('right-click opens a menu whose FIRST item is Edit model; clicking it opens the model workspace', () => {
-    seedModelOriginRow()
-    render(<DesignTree />)
+// Owner 2026-10-31 / ADR-0040: Edit part replaces Edit model; double-click opens
+// the one part editor rather than the deleted Classic rename field.
+const show = () => render(<><DesignTree /><ContextMenuHost /></>)
+const row = () => screen.getByTestId('browser-row-part:gA1')
 
-    fireEvent.contextMenu(screen.getByTestId('tree-name-geometry'))
-    const menu = screen.getByTestId('tree-context-menu')
-    const buttons = Array.from(menu.querySelectorAll('button'))
-
-    expect(buttons[0].textContent).toBe('Edit model')
-    expect(buttons[0].getAttribute('data-action')).toBe('geo-edit-model')
-
-    fireEvent.click(buttons[0])
-
+async function opened() {
+  await waitFor(() => {
     expect(st().workspace).toBe('part')
     expect(st().activeModelItemId).toBe('item-a')
   })
+}
 
-  it('double-click on the row still starts rename (double-click semantics unchanged by this lane)', () => {
+describe('model-origin part navigation on the New UI', () => {
+  it('the context menu opens the owning part in Design', async () => {
     seedModelOriginRow()
-    render(<DesignTree />)
-
-    fireEvent.doubleClick(screen.getByTestId('tree-name-geometry'))
-
-    expect(screen.getByTestId('tree-rename-input')).toBeTruthy()
-    expect(st().workspace).not.toBe('part')
+    show()
+    fireEvent.contextMenu(row())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit part' }))
+    await opened()
   })
-})
-
-describe('UI-EDIT-MODEL-FROM-BODY: non-model-origin rows are unaffected', () => {
-  it('a non-model geometry row\'s menu OMITS Edit model entirely', () => {
-    seedNonModelRow()
-    render(<DesignTree />)
-
-    fireEvent.contextMenu(screen.getByTestId('tree-name-geometry'))
-    const menu = screen.getByTestId('tree-context-menu')
-    const buttons = Array.from(menu.querySelectorAll('button'))
-
-    expect(buttons.map((b) => b.textContent)).not.toContain('Edit model')
-    expect(menu.querySelector('[data-action="geo-edit-model"]')).toBeNull()
-    // Rename stays the first item, exactly as before this lane.
-    expect(buttons[0].textContent).toBe('Rename')
-  })
-})
-
-describe('UI-EDIT-MODEL-FROM-BODY: inline row button (Operator ruling addendum)', () => {
-  it('a model-origin row shows an inline "Edit model" icon button that calls openModelItem', () => {
+  it('double-click opens the owning part in Design', async () => {
     seedModelOriginRow()
-    render(<DesignTree />)
-
-    const btn = getByTooltip('Edit model')
-    expect(btn.tagName).toBe('BUTTON')
-    fireEvent.click(btn)
-
-    expect(st().workspace).toBe('part')
-    expect(st().activeModelItemId).toBe('item-a')
+    show()
+    fireEvent.doubleClick(row())
+    await opened()
   })
-
-  it('a non-model geometry row has NO inline "Edit model" button', () => {
+  it('the inline Edit part button opens the same owning part', async () => {
+    seedModelOriginRow()
+    show()
+    fireEvent.click(screen.getByTestId('browser-action-edit-part-part:gA1'))
+    await opened()
+  })
+  it('an empty drawing with no editable layer offers no Edit part', () => {
     seedNonModelRow()
-    render(<DesignTree />)
-
-    expect(queryByTooltip('Edit model')).toBeNull()
+    show()
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:g1'))
+    expect(screen.queryByRole('menuitem', { name: 'Edit part' })).toBeNull()
+    expect(screen.queryByTestId('browser-action-edit-part-part:g1')).toBeNull()
   })
 })

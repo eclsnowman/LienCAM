@@ -103,7 +103,7 @@ const absoluteHeights: HeightParams = {
 const passes: PassParams = { stepdown: 1, stepover: 3, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 2, rampLength: 5,
-  leadInRadius: 1.5, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 1.5, leadOutRadius: 1,
 }
 const tool = {
   id: 'tool-1', name: 'EM6', type: 'flat_end_mill', diameter: 6,
@@ -137,7 +137,7 @@ function makeOp(geometryId: string): Operation {
 function makeAdaptiveOp(geometryId: string): Operation {
   const params = {
     geometryId, loopIds: [], boundarySource: 'geometry',
-    targetEngagement: 0.4, maxEngagement: 0.7, stepDistance: 0.4,
+    stepDistance: 0.4,
     thetaMax: Math.PI / 3, climb: true, rampAngle: 3,
     completionTolerance: 1, helixDiameter: 90, tolerance: 0.05,
     integralWallFollow: true, wallCleanupAsWeGo: false,

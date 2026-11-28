@@ -103,3 +103,45 @@ export function shouldPromptMachineChoice(
 ): boolean {
   return machineNeedsChoice(machine, library) && choosableMachines(library).length > 0
 }
+
+/** The parts of a project that say whether anything has been authored in it yet. */
+export interface AuthoredContentProbe {
+  geometry: readonly unknown[]
+  setups: readonly unknown[]
+  modelItems?: readonly unknown[]
+  referenceImages2d?: readonly unknown[]
+  nests?: readonly unknown[]
+  sceneStock: { fixedStocks: readonly unknown[] }
+}
+
+/** True while a project holds nothing authored: a fresh Untitled project. Same test as the
+ *  start page's "start choice" (DemoExamplePickerModal). */
+export function projectHasNoAuthoredContent(project: AuthoredContentProbe): boolean {
+  return project.geometry.length === 0 && project.setups.length === 0
+    && !project.modelItems?.length && !project.referenceImages2d?.length && !project.nests?.length
+    && project.sceneStock.fixedStocks.length === 0
+}
+
+export type ObviousMachineReason = 'connected' | 'default' | 'only'
+
+/** 11-18 (machine seat, the owner's rule 11 "if the software can do it, it does"): the machine choice
+ *  for an EMPTY project has an obvious answer when Control is connected to a library machine, when
+ *  the operator's default resolves, or when the library holds one real machine. A project with
+ *  authored content is never bound for the operator: its question stays (WO-2690). Null means ask. */
+export function obviousMachineChoice(input: {
+  project: AuthoredContentProbe
+  machineLibrary: MachineConfig[]
+  defaultMachineId?: string | null
+  connectedMachineId?: string | null
+}): { machine: MachineConfig; reason: ObviousMachineReason } | null {
+  if (!projectHasNoAuthoredContent(input.project)) return null
+  const choices = choosableMachines(input.machineLibrary)
+  const connected = input.connectedMachineId ? choices.find((m) => m.id === input.connectedMachineId) : undefined
+  if (connected) return { machine: connected, reason: 'connected' }
+  // connected to a real machine that is not in the library: ask. Connected to the sample
+  // placeholder (Follow CAM on an unbound project) says nothing about the machine: go on.
+  if (input.connectedMachineId && input.connectedMachineId !== GENERIC_MACHINE_ID) return null
+  const preferred = input.defaultMachineId ? choices.find((m) => m.id === input.defaultMachineId) : undefined
+  if (preferred) return { machine: preferred, reason: 'default' }
+  return choices.length === 1 ? { machine: choices[0], reason: 'only' } : null
+}

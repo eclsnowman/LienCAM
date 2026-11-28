@@ -1,5 +1,4 @@
 import { isDemoBuild } from '../demoBuild'
-import { compareVersions } from './releaseCheck'
 
 // WO-2883: the renderer side of the desktop update route
 // (electron/update/updater.cjs, exposed by electron/preload.cjs as
@@ -14,6 +13,8 @@ export type UpdateCheck =
   | {
     status: 'available'; tag: string; version: string; currentVersion: string; kind: UpdateKind
     releaseUrl: string; assetName: string | null; size: number | null; message?: string
+    /** WO-3365 O3: the release notes, plain text (absent from a main process older than WO-3365) */
+    notes?: string
   }
 
 export type UpdateDownload =
@@ -63,7 +64,6 @@ export const UPDATE_RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 let launchCheckClaimed = false
 let recheckTimer: ReturnType<typeof setInterval> | null = null
-let dismissedVersion: string | null = null
 
 /** The offer checks once per renderer launch (StrictMode remounts the shell); true for the first caller. */
 export function claimLaunchUpdateCheck(): boolean {
@@ -77,22 +77,9 @@ export function startUpdateRecheck(check: () => void): void {
   if (recheckTimer === null) recheckTimer = setInterval(check, UPDATE_RECHECK_INTERVAL_MS)
 }
 
-/** "Not now" or "Later": that version is not offered again in this run of the app. */
-export function dismissUpdateVersion(version: string): void {
-  dismissedVersion = version
-}
-
-/** True when the operator already put this version (or a newer one) off in this run. */
-export function isUpdateDismissed(version: string): boolean {
-  if (dismissedVersion === null) return false
-  const order = compareVersions(version, dismissedVersion)
-  return order === null ? version === dismissedVersion : order <= 0
-}
-
-/** Test seam for the launch claim, the re-check and the dismissed version. */
+/** Test seam for the launch claim and the re-check. */
 export function resetDesktopUpdateCheckForTests(): void {
   launchCheckClaimed = false
   if (recheckTimer !== null) clearInterval(recheckTimer)
   recheckTimer = null
-  dismissedVersion = null
 }

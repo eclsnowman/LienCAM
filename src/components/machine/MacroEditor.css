@@ -5,8 +5,10 @@
  * layout, the M-code conflict banner, and the API reference beside the body.
  */
 
+/* Owner 2026-11-10: sized to its content, never past the window. */
 .macro-editor-modal {
-  width: min(720px, 92vw);
+  width: max-content;
+  max-width: 92vw;
   max-height: 86vh;
   display: flex;
   flex-direction: column;

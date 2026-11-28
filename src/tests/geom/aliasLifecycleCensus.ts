@@ -720,6 +720,8 @@ export const NON_PRODUCER_API_DISPOSITIONS: Array<{ method: string; reason: stri
  * its "there is no target body" proof has rotted and it is RED.
  */
 export const GENESIS_ROUTE_DISPOSITIONS: Array<{ route: string; reason: string }> = [
+  // WO-3239: Surface is a new sheet, never a boolean against an input body.
+  { route: 'makeExtrude:output=surface', reason: 'WO-3239: the surface helper mints uncapped sheets from sketch wires. End targets only locate the sheet boundary; their faces and aliases are not inherited. Solid boolean output is driven separately on the healed fixture.' },
   { route: 'makeBox', reason: 'Mints a box from dimensions. No target body parameter exists, so there is no inherited lineage to carry.' },
   { route: 'makeExtrude:op=newBody', reason: 'The newBody branch (geom-engine.ts:1365) mints from #assignSweptFaceIds and returns before the tool-boolean lane; `target` is unread on this route. Its add/cut/intersect siblings DO take a target and are driven on the healed fixture.' },
   { route: 'makeRevolve:op=newBody', reason: 'The newBody branch (geom-engine.ts:1449) mints from #assignSweptFaceIds and returns before #applySweepBoolean. THE R3 GAP: this route being driven is exactly what falsely certified the undriven op=add route when the domain was method names.' },
@@ -994,6 +996,14 @@ export const ALIAS_PRODUCER_CENSUS: ProducerCensusEntry[] = [
  * the emptiest delta in the engine).
  */
 export const PRODUCER_NAMED_EXCEPTIONS: ProducerNamedException[] = [
+  {
+    id: 'X-surface-extrude', file: ENGINE, name: '#makeSurfaceExtrude',
+    reason: 'WO-3239 GENESIS: mints a new sheet from sketch wires, with no inherited body lineage. Any end target only locates a geometric boundary. Its mint has no aliases; the census checks that fact on every run.',
+  },
+  {
+    id: 'X-thin-extrude', file: ENGINE, name: '#makeThinExtrude',
+    reason: 'WO-3233 GENESIS: its own delta and mint occur only on op=newBody. The other routes return the separate #applyToolBoolean result, already censused as P-tool-boolean; this helper never constructs a target-body delta of its own.',
+  },
   {
     id: 'X-box',
     file: ENGINE,

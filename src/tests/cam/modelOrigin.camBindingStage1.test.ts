@@ -144,7 +144,6 @@ describe('CAM-BINDING Stage 1 scope boundary: isModelOpSourceEligible must not l
   const MUST_NOT_IMPORT_ELIGIBLE = [
     'store/stockAssignment.ts',
     'store/migrateHierarchy.ts',
-    'components/panels/DesignTree.tsx',
     'store/dispatchGeo.ts',
   ]
 
@@ -160,7 +159,11 @@ describe('CAM-BINDING Stage 1 scope boundary: isModelOpSourceEligible must not l
   // different filter's relationship to this one), which the import-statement
   // regex below correctly does not match - confirmed no second consumer
   // appeared anywhere, so this is a pure rename, not a scope-boundary leak.
-  it('isModelOpSourceEligible is imported ONLY by the op-source-list seam (NewOperationModalBody.tsx)', () => {
+  // WO-3388 (Architect rule 7 ruling on #463, 2026-11-04): the Operation card is the New UI's
+  // op-source seam, the same pick the window makes, and it reads the eligibility filter through
+  // store/slices/cardModelReferences.ts (its model references are picked only on an eligible source).
+  // That is the second seam; the files that must not import the filter are unchanged.
+  it('isModelOpSourceEligible is imported ONLY by the op-source-list seams (NewOperationModalBody.tsx, the card\'s cardModelReferences.ts)', () => {
     // Matches a real `import { ... isModelOpSourceEligible ... } from '...'`
     // statement, not a doc-comment MENTION of the name (e.g. a file explaining
     // why it deliberately does NOT use it) - a free-text grep would false-
@@ -171,7 +174,7 @@ describe('CAM-BINDING Stage 1 scope boundary: isModelOpSourceEligible must not l
       .map((f) => relative(SRC, f).split(sep).join('/'))
       .sort()
 
-    expect(importers).toEqual(['components/modals/NewOperationModalBody.tsx'])
+    expect(importers).toEqual(['components/modals/NewOperationModalBody.tsx', 'store/slices/cardModelReferences.ts'])
     for (const forbidden of MUST_NOT_IMPORT_ELIGIBLE) {
       expect(importers).not.toContain(forbidden)
     }

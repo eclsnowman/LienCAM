@@ -139,7 +139,7 @@ function operation(type: 'drill' | 'bore', geometry: ImportedGeometry): Operatio
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0,
       leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: type === 'drill' ? {
       geometryId: geometry.id, loopIds: [loopId], cycleType: 'simple',

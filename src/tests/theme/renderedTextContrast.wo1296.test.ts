@@ -3,12 +3,12 @@ import { chromium, type Page } from 'playwright'
 import { describe, expect, it } from 'vitest'
 
 import { withViteCaptureServer } from '../../../tools/capture/lib/provenance.mjs'
-import { dismissMachineModal } from '../../../tools/capture/shoot.mjs'
+import { dismissMachineModal, closeHomeWindow } from '../../../tools/capture/lib/harness.mjs'
 
 const REPO_ROOT = path.resolve('.')
 const PROJECT = path.join(
   REPO_ROOT,
-  'src/tests/evidence/MACHINE-SESSION-TWO-SETUP/two-setup.camproject',
+  'src/tests/fixtures/MACHINE-SESSION-TWO-SETUP/two-setup.camproject',
 )
 const VIEWPORT = { width: 1600, height: 950 }
 
@@ -27,19 +27,15 @@ type Surface = 'Control' | 'Setup' | 'Toolpath'
 
 async function arrangeSurface(page: Page, surface: Surface): Promise<void> {
   if (surface === 'Control') {
-    await page.getByTestId('mode-tab-control').click()
+    await page.getByTestId('ui2-tab-control').click()
     await page.getByTestId('control-page').waitFor({ state: 'visible', timeout: 30_000 })
-    await page.locator('.control-dro-row > .control-dro-axis').first().waitFor({ state: 'visible' })
+    await page.locator('.control-dro-row .control-dro-axis').first().waitFor({ state: 'visible' })
     return
   }
 
-  await page.getByTestId(`mode-tab-${surface.toLowerCase()}`).click()
-  await page.waitForFunction(
-    mode => Reflect.get(window, '__camStore')?.getState().viewer.mode === mode,
-    surface.toLowerCase(),
-  )
-  await page.locator('.tree-geo-drag-handle').first().waitFor({ state: 'visible' })
-  await page.locator('.tree-op-drag-handle').first().waitFor({ state: 'visible' })
+  await page.getByTestId(`ui2-tab-${surface.toLowerCase()}`).click()
+  await page.locator('[data-kit="BrowserRow"]').first().waitFor({ state: 'visible' })
+
 }
 
 async function measureSurface(
@@ -55,6 +51,7 @@ async function measureSurface(
     const prefs = Reflect.get(window, '__camUiPrefs').getState()
     prefs.setUiTheme(theme)
     prefs.setUiColorMode(mode)
+    document.querySelectorAll('[data-ui2]').forEach(root => root.setAttribute('data-ui2-theme', mode === 'light' ? 'light' : theme === 'default' ? 'dark' : 'amber'))
   }, { mode, theme })
   await page.waitForFunction(
     ({ mode, theme }) => document.documentElement.dataset.colorMode === (mode === 'dark' ? undefined : mode)
@@ -117,7 +114,7 @@ async function measureSurface(
       `rgb(${color.slice(0, 3).map(Math.round).join(', ')})`
     const roots = surface === 'Control'
       ? [...document.querySelectorAll<HTMLElement>('[data-testid="control-page"]')]
-      : [...document.querySelectorAll<HTMLElement>('.panel-left, .panel-right')]
+      : [...document.querySelectorAll<HTMLElement>('.ui2-slot-browser, .ui2-slot-properties')]
     if (roots.length === 0) throw new Error(`${surface} product panel roots did not render`)
 
     const elements = [...new Set(roots.flatMap(root => [...root.querySelectorAll<HTMLElement>('*')]))]
@@ -158,7 +155,7 @@ async function measureSurface(
           : element.tagName.toLowerCase()
       return [{
         background: cssColor(back),
-        className: element.className,
+        className: element.getAttribute('class') ?? '',
         exempt,
         foreground: cssColor(foreground),
         label: `${surface}: ${text}`,
@@ -175,14 +172,8 @@ function assertProductWitnesses(surface: Surface, measurements: Measurement[]): 
     run.className.split(' ').includes(className) && (text === undefined || run.label.endsWith(`: ${text}`)),
   )
   if (surface !== 'Control') {
-    expect(has('tree-geo-drag-handle'), `${surface} geometry drag handle`).toBe(true)
-    expect(has('tree-op-drag-handle'), `${surface} operation drag handle`).toBe(true)
-    expect(has('tree-layer-count'), `${surface} layer count`).toBe(true)
-    expect(has('tree-setup-cuttime'), `${surface} setup cut time`).toBe(true)
-    expect(
-      measurements.some(run => run.selector.startsWith('[data-testid="props-height-authority-')),
-      `${surface} rendered PropertiesPanel authority`,
-    ).toBe(true)
+    expect(has('kit-browserrow-name'), `${surface} New UI browser names`).toBe(true)
+    expect(has('kit-proprow-label'), `${surface} New UI property labels`).toBe(true)
     return
   }
 
@@ -207,7 +198,11 @@ describe('WO-1296 rendered product panel text contrast', () => {
         await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 })
         await page.waitForSelector('canvas', { state: 'attached', timeout: 60_000 })
         await dismissMachineModal(page)
-        await page.setInputFiles('input[type="file"][accept=".camproject"]', PROJECT)
+        await closeHomeWindow(page)
+        await page.getByTestId('ui2-home').click()
+        const chooser = page.waitForEvent('filechooser')
+        await page.getByTestId('ui2-home-open').click()
+        await (await chooser).setFiles(PROJECT)
         await page.waitForFunction(
           () => Reflect.get(window, '__camStore')?.getState().project.setups.length === 2,
           null,
@@ -249,7 +244,7 @@ describe('WO-1296 rendered product panel text contrast', () => {
                   `${run.label} (${run.selector}): ${run.foreground} on ${run.background} = `
                     + `${run.ratio.toFixed(2)}:1, needs ${run.required}:1`,
                 ),
-                `${theme} ${mode} ${surface}`,
+                `${theme} ${mode} ${surface}: ${JSON.stringify(failures)}`,
               ).toEqual([])
             }
           }
@@ -262,8 +257,8 @@ describe('WO-1296 rendered product panel text contrast', () => {
           'a descendant text run inherits the disabled control exemption',
         ).toBe(true)
         expect(
-          defaultLightSetup.find(run => run.className.includes('tree-geo-drag-handle'))?.exempt,
-          'the unnamed reorder affordance is not decorative',
+          defaultLightSetup.find(run => run.className.includes('kit-browserrow-name'))?.exempt,
+          'a New UI part name is readable content',
         ).toBeNull()
         expect(pageErrors).toEqual([])
       } finally {

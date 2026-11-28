@@ -31,6 +31,19 @@ function findDotnet(): string | null {
   return candidates.find((c): c is string => !!c && fs.existsSync(c)) ?? null
 }
 const dotnet = findDotnet()
+// The probe and the wrapper project both target net10.0. A runtime alone
+// provides dotnet.exe but cannot compile this proof.
+const sdkList = dotnet
+  ? execFileSync(dotnet, ['--list-sdks'], { encoding: 'utf8', timeout: 30_000 }).trim()
+  : ''
+const sdkSkipReason = !dotnet
+  ? 'needs .NET SDK 10: dotnet not found'
+  : !sdkList
+    ? 'needs .NET SDK 10: dotnet --list-sdks is empty'
+    : !/^10\.\d+\.\d+\s+\[/m.test(sdkList)
+      ? 'needs .NET SDK 10: dotnet --list-sdks has no 10.x SDK'
+      : null
+if (sdkSkipReason) console.warn(sdkSkipReason)
 
 const probeSource = String.raw`
 using System;
@@ -79,7 +92,7 @@ describe('WO-3277 native UC100 soft-limit readback', () => {
     expect(wrapper).toMatch(/public static int GetSoftLimit\(ref bool \w+\)/)
   })
 
-  it.skipIf(!dotnet)('reads back the soft-limit enable SetSoftLimit stored, on and off', () => {
+  it.skipIf(sdkSkipReason !== null)('reads back the soft-limit enable SetSoftLimit stored, on and off', () => {
     const root = fs.mkdtempSync(path.join(tmpdir(), 'liencam-wo3277-'))
     roots.push(root)
     const sources = path.join(repo, 'pendant/uc100net/src/Uc100Net').split(path.sep).join('/')

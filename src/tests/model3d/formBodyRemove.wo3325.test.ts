@@ -178,7 +178,7 @@ describe('WO-3325 save and reopen: the background replay rebuilds the cut Form b
     const entities = RECT.map(([x, y], i) => ({
       id: `r${i}`, kind: 'line', construction: false, start: { x, y }, end: { x: RECT[(i + 1) % 4][0], y: RECT[(i + 1) % 4][1] },
     })) as SketchEntity[]
-    const sketch = { id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null } as unknown as Sketch
+    const sketch = { id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null } as unknown as Sketch
     const dag = newSeededModelDag()
     dag.insertNode({ id: 'FRM1', kind: 'feature', consumes: [], refs: [], payload: { ...FORM } as unknown as Record<string, unknown> })
     dag.insertNode({ id: 'sketch3d:S1', kind: 'sketch', consumes: [BASE_PLANE_XY_NODE_ID], refs: [], payload: { sketch, planeNodeId: BASE_PLANE_XY_NODE_ID } })

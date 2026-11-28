@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../../tools/lib/evidence-paths.mjs'
 // REGRESSION GUARD: loopback fillet geometry (circle-fit measurement based, never bare counts).
 //
 // Guards the 2026-06-10 loopback fillet fixes (wallCleanLoop.ts):
@@ -30,12 +31,13 @@
 //
 // Also regenerates the post-fix review renders for fix5 (gray toolpath, green good fillet,
 // orange suspect>90deg, red defect; expect NO red):
-//   review-images/loopback-fillet-fixed-fix5.png         (pct25)
-//   review-images/loopback-fillet-fixed-pct100-fix5.png  (pct100)
+//   src/tests/evidence/WO-3431/loopback-fillet-fixed-fix5.png         (pct25)
+//   src/tests/evidence/WO-3431/loopback-fillet-fixed-pct100-fix5.png  (pct100)
 
 import { describe, it, expect, beforeAll } from 'vitest'
 import * as fs from 'fs'
 import * as zlib from 'zlib'
+import { createHash } from 'node:crypto'
 import { ensureEngineClipperReady, type Loop, type Pt } from '../../../lib/cam/adaptiveClearing2d/engine/clipperEngine'
 import { processFeature, type FeatureResult } from '../../../lib/cam/adaptiveClearing2d/engine/processFeature'
 
@@ -153,7 +155,7 @@ function measureLoopback(prev: Pt[] | null, pts0: Pt[], next: Pt[] | null): Loop
 
 // ---------- fixture loading (same pattern as _visual-dump.test.ts) ----------
 function loadFixture(fix: number): { boundary: Loop; holes: Loop[]; helixDiameter: number; name: string } {
-  const d = JSON.parse(fs.readFileSync(`test_fixtures/adaptive-clearing/spirals/_cmp/_gt/gt_fix${fix}.json`, 'utf8'))
+  const d = JSON.parse(fs.readFileSync(fixturePath(`test_fixtures/adaptive-clearing/spirals/_cmp/_gt/gt_fix${fix}.json`), 'utf8'))
   return {
     boundary: (d.boundary as number[][]).map(([x, y]) => ({ x, y })),
     holes: (d.islands ?? []).map((isl: number[][]) => isl.map(([x, y]: number[]) => ({ x, y }))),
@@ -355,20 +357,48 @@ describe('loopback fillet regression guard (circle-fit, defect fixtures)', () =>
   // planned from the changed geometry, so the routed keep-down class moves by a few: fix1
   // Kidney 26 -> 27, fix5 BootL 0 -> 1 at both percentages, fix7 Barbell 49 -> 44. (a)/(b)/(c)
   // hold on all four. Census: src/tests/evidence/WO-1178/census.md.
+  // WO-3067 21035f9c1c enabled the approved smoother. Its preserved
+  // final-on/slice16.json measures 23 / 1 / 35 / 1 on ARM64. The WO-3431
+  // x64 audit and loopback-before-attempt3.json measure 23 / 1 / 40 / 1.
+  // Keep exact per-architecture pins: accepting either count on one host would
+  // hide a newly exempted fillet. All geometry checks remain identical.
+  // Owner 11-07: a Link never cuts stock; stay down if faster or within 10%.
+  // Stock-proved returns/restored wall rides change the routed population.
+  // The 11-08 ARM single pass measures 98/16/88/18 (the final two BootL
+  // pct100 routes now carry their missing routed provenance). These exact
+  // counts keep the exemption bounded; all real fillet geometry caps remain.
+  // 2026-11-13 x64 measured (Linux x64 Node 22, main 470cd7fd8): the old x64 pins were never
+  // re-measured after WO-3471 (6ce762f94, red from there by first-parent bisect). x64 now
+  // matches the 11-08 arm64 counts except Barbell 88 -> 90, from 85a38326c (WO-4 step 1,
+  // simplified stay-down keep-out: more Barbell returns stay down, as in goodspec-tripwires).
+  // arm64 is not re-measured here.
+  // 2026-11-14 (G21, the owner "over bent"): a straight return between two cusp rides now takes the
+  // wall-clean fillet loopback, so the stock-proved returns around it shift. Measured per host:
+  // x64 (cloud, Linux x64 Node 22) Kidney 98 -> 99, Barbell 90 -> 85; arm64 (Spark) Kidney
+  // 98 -> 99, Barbell 88 -> 86. Every fillet chain still passes (a)-(d) here (0 bad joints,
+  // 0 reversals, 0 uncertified, 0 missing links on all four cases).
+  const routedByArch: Record<string, readonly number[]> = {
+    arm64: [99, 16, 86, 18],
+    x64: [99, 16, 85, 18],
+  }
+  const routed = routedByArch[process.arch]
   const CASES: { fix: number; pct: number; routed: number; render?: string }[] = [
-    { fix: 1, pct: 25, routed: 27 },
-    { fix: 5, pct: 25, routed: 1, render: 'review-images/loopback-fillet-fixed-fix5.png' },
-    { fix: 7, pct: 25, routed: 44 },
-    { fix: 5, pct: 100, routed: 1, render: 'review-images/loopback-fillet-fixed-pct100-fix5.png' },
+    { fix: 1, pct: 25, routed: routed?.[0] },
+    { fix: 5, pct: 25, routed: routed?.[1], render: 'src/tests/fixtures/WO-3431/loopback-fillet-fixed-fix5.png' },
+    { fix: 7, pct: 25, routed: routed?.[2] },
+    { fix: 5, pct: 100, routed: routed?.[3], render: 'src/tests/fixtures/WO-3431/loopback-fillet-fixed-pct100-fix5.png' },
   ]
 
   it('emits only tangent, forward, <=185deg-per-arc loopbacks on the defect fixtures', () => {
-    fs.mkdirSync('review-images', { recursive: true })
+    expect(routed, `Unmeasured routed census for ${process.arch}`).toBeDefined()
+    // Keep automatic diagnostic captures inside this order's owned evidence directory.
+    fs.mkdirSync('.test-scratch/src/tests/evidence/WO-3431', { recursive: true })
     const routedMismatches: string[] = []
     for (const c of CASES) {
       const { res, boundary, holes, name } = run(c.fix, c.pct)
       const label = `fix${c.fix} ${name} pct${c.pct}`
       const rep = auditCase(res, label)
+      console.log(`${label}: passesSHA256=${createHash('sha256').update(JSON.stringify(res.passes)).digest('hex')}`)
       if (c.render) renderCase(boundary, holes, res, rep, c.render)
        
       console.log(`${label}: loopbacks=${rep.loopbacks} routed=${rep.routed} badJoints=${rep.badJoints.length} reversals=${rep.reversals.length} uncertified=${rep.uncertified.length} missingLinks=${rep.missingLinks.length}`)

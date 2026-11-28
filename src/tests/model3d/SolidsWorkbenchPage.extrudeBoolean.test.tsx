@@ -216,6 +216,8 @@ describe('SolidsWorkbenchPage extrude boolean wiring (WO UI-51A)', () => {
     // Body C (F3): a second plain new-body extrude on the same sketch --
     // now F2 and F3 are both live (2 live bodies), so the toolbar re-enables.
     fireEvent.click(screen.getByTestId('workbench-extrude'))
+    // The dialog remembers the last committed Result (Remove), so pick New body explicitly.
+    fireEvent.change(screen.getByTestId('extrude-boolmode-select'), { target: { value: 'newBody' } })
     commitField('extrude-distance', '6')
     fireEvent.click(screen.getByTestId('dialog-shell-apply'))
     await waitFor(() => expect(hooks().getBodyHandle('F3')).not.toBeUndefined())

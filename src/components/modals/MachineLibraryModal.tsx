@@ -1,10 +1,19 @@
+import { machineHasNoHomeSwitches } from '../../types'
+import { withMachineNoHomeSwitches } from '../../types'
+import { withMachineHomeEnd } from '../../types'
+import { withMachineAxisFeedLimit } from '../../types'
+import { withMachineTravelEdited } from '../../lib/machine/axisSoftLimitEdit'
+import { machineControllerDefinition } from '../../types'
+import { machineAxisFeedLimits, withoutMachineSettingCopies } from '../../types'
 import { textFor, useText } from '../../i18n'
 const words = textFor('setup-stock-tools-machine-post')
 import { machineDefinitionText, machineLibraryText } from '../../lib/machine/machineDefinitionExport'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { X, Plus, Trash2, Upload, Download, Check, Cpu, Star } from 'lucide-react'
+import { X, Plus, Trash2, Upload, Download, Check, Cpu, Star } from './modalIcons'
 import { controlMachine, useCamStore } from '../../store'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
+import { createBlankMachine } from '../../lib/machine/blankMachine'
+import { takeNewMachineDraft } from '../../ui2/machine/libraryRoute'
 import type {
   AxisName,
   ControllerDefinition,
@@ -93,6 +102,8 @@ import { saveFile } from '../../lib/saveFile'
 import { ResizableSplit } from '../common/ResizableSplit'
 import { PanelCollapseToggle, usePanelCollapsed } from '../common/CollapsiblePanel'
 import { EXAMPLE_MACHINES, createExampleMachine } from '../../lib/machine/exampleMachines'
+import { Toggle } from '../kit/inputs'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 /** A copied `.pro` has raw UCCNC wiring but no controller session and no
  * board. Keep that report out of the bridge renderer so it cannot invent
@@ -421,40 +432,7 @@ export function homeConventionEditableHere(
 export function spindleRangeEditableHere(
   machine: Pick<MachineConfig, 'controllerDefinition'> | null | undefined,
 ): boolean {
-  return !machine?.controllerDefinition
-}
-
-/** One axis's home end, stated - the inverse of `machineHomeConvention`'s own
- *  read mapping (types/index.ts), so a homesToward/machineZeroAt pair typed
- *  in the Machine Library modal round-trips through `homing.perAxis` exactly
- *  the way the Machine area's own homing edit (`patchHoming` +
- *  `withAxisHomingStated`) would leave it: 0 when zero sits at the home
- *  switch, the far end's signed coordinate otherwise. A machine whose
- *  definition carries no homing block for this axis is left untouched - same
- *  guard `patchHoming` uses (`defineHoming` is the only door that creates
- *  one). */
-function withStatedAxisHomeEnd(
-  definition: ControllerDefinition,
-  controller: ControllerType,
-  axis: AxisName,
-  homesToward: 'min' | 'max',
-  machineZeroAt: 'min' | 'max',
-  travelMm: number,
-): ControllerDefinition {
-  const current = definition.homing.perAxis[axis]
-  if (!current) return definition
-  const direction: 'positive' | 'negative' = homesToward === 'max' ? 'positive' : 'negative'
-  const homingValue = controllerZeroIsHomeSwitch(controller) || machineZeroAt === homesToward
-    ? 0
-    : (homesToward === 'max' ? travelMm : -travelMm)
-  const next: ControllerDefinition = {
-    ...definition,
-    homing: {
-      ...definition.homing,
-      perAxis: { ...definition.homing.perAxis, [axis]: { ...current, direction, homingValue } },
-    },
-  }
-  return withAxisHomingStated(next, controller, axis, ['direction', 'homingValue'])
+  return !machineControllerDefinition(machine)
 }
 
 /** One axis's soft limits and home DIRECTION, stated from the CAM lens's own
@@ -508,12 +486,12 @@ function seedAxisFromCamLens(
  * (not owned here) unchanged both ways.
  */
 function seedDefinitionFromCamLens(machine: MachineConfig): MachineConfig {
-  if (machine.controllerDefinition) return machine
+  if (machineControllerDefinition(machine)) return machine
   let definition = createDefaultControllerDefinition()
-  if (machine.noHomingSwitches) return { ...machine, controllerDefinition: definition }
+  if (machineHasNoHomeSwitches(machine)) return { ...machine, controllerDefinition: definition }
   for (const [key, axisName] of [['x', 'X'], ['y', 'Y'], ['z', 'Z']] as const) {
     const convention = editableHomeConvention(machine, key)
-    const range = signedAxisRange(key, convention, machine.travel[key])
+    const range = signedAxisRange(key, convention, machineTravel(machine)[key])
     if (!range) continue
     definition = seedAxisFromCamLens(machine, definition, axisName, range, convention.homesToward)
   }
@@ -553,26 +531,7 @@ function isSafeMachineEnterTarget(
 }
 
 function blankMachine(): MachineConfig {
-  return {
-    id: crypto.randomUUID(),
-    name: words("MachineLibraryModal.new_machine"),
-    type: 'gantry_router',
-    kind: 'router',
-    controller: 'grbl',
-    travel: { x: 800, y: 600, z: 100 },
-    homeConvention: {
-      x: { ...DEFAULT_HOME_CONVENTION.x },
-      y: { ...DEFAULT_HOME_CONVENTION.y },
-      z: { ...DEFAULT_HOME_CONVENTION.z },
-    },
-    probing: { ...DEFAULT_MACHINE_PROBE_DEFAULTS },
-    rapidRate: 5000,
-    spindleDirection: 'cw',
-    toolChanger: 'manual',
-    coolant: false,
-    axisLimits: { ...DEFAULT_AXIS_LIMITS },
-    notes: '',
-  }
+  return createBlankMachine(words("MachineLibraryModal.new_machine"))
 }
 
 /**
@@ -597,7 +556,7 @@ function MachineLibraryWalkthroughHost({ machineId, onExit }: { machineId: strin
   // no-op, and a real `.pro` import or board read in Step 1 still replaces
   // it wholesale exactly as before.
   useEffect(() => {
-    if (!panel.draft.controllerDefinition) {
+    if (!machineControllerDefinition(panel.draft)) {
       panel.editDraft(seedDefinitionFromCamLens)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -641,6 +600,7 @@ export function MachineLibraryModal() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft,      setDraft]      = useState<MachineConfig | null>(null)
+  const newDraftIdRef = useRef<string | null>(null)
   const [isDirty,    setIsDirty]    = useState(false)
   const [saved,      setSaved]      = useState(false)
   const [examplesOpen, setExamplesOpen] = useState(false)
@@ -1008,7 +968,11 @@ export function MachineLibraryModal() {
 
   // Select first machine (or current project machine) when modal opens
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) { newDraftIdRef.current = null; return }
+    if (takeNewMachineDraft()) {
+      handleNew()
+      return
+    }
     const initial = machineLibrary.find(m => m.id === currentProjectMachine.id) ?? machineLibrary[0]
     if (initial) {
       setSelectedId(initial.id)
@@ -1028,6 +992,7 @@ export function MachineLibraryModal() {
 
   const handleSelect = (m: MachineConfig) => {
     if (isDirty && draft) commitDraft()
+    newDraftIdRef.current = null
     setWalkthroughMachineId(null)
     setSelectedId(m.id)
     setDraft({ ...m })
@@ -1041,6 +1006,7 @@ export function MachineLibraryModal() {
     if (isDirty && draft) commitDraft()
     const m = blankMachine()
     addMachineToLibrary(m)
+    newDraftIdRef.current = m.id
     setSelectedId(m.id)
     setDraft({ ...m })
     travelEditedAxesRef.current = new Set()
@@ -1111,7 +1077,7 @@ export function MachineLibraryModal() {
   // a real Save, exactly like the un-seeded path.
   const handleSetUpMachineControl = () => {
     if (!draft) return
-    if (draft.controllerDefinition) {
+    if (machineControllerDefinition(draft)) {
       if (isDirty) commitDraft()
       openMachineDefinitionArea(draft.id, 'machine')
       return
@@ -1121,7 +1087,7 @@ export function MachineLibraryModal() {
   }
 
   const patch = (updates: Partial<MachineConfig>) => {
-    setDraft(d => d ? { ...d, ...updates } : d)
+    setDraft(d => d ? withoutMachineSettingCopies({ ...d, ...updates }) : d)
     markEdited()
   }
 
@@ -1148,15 +1114,10 @@ export function MachineLibraryModal() {
     travelEditedAxesRef.current.add(axis)
     setDraft(d => {
       if (!d) return d
-      if (!d.controllerDefinition) return { ...d, travel: { ...d.travel, [axis]: v } }
+      if (!machineControllerDefinition(d)) return withMachineTravelEdited(d, axis, 0, v)
       const range = signedAxisRange(axis, editableHomeConvention(d, axis), v)
       if (!range) return d
-      return {
-        ...d,
-        controllerDefinition: withAxisTravelEdited(
-          d, axis.toUpperCase() as AxisName, range.min, range.max,
-        ),
-      }
+      return withMachineTravelEdited(d, axis, range.min, range.max)
     })
     markEdited()
   }
@@ -1178,22 +1139,7 @@ export function MachineLibraryModal() {
       const next = controllerZeroIsHomeSwitch(d.controller)
         ? { homesToward: selected.homesToward, machineZeroAt: selected.homesToward }
         : selected
-      if (d.controllerDefinition) {
-        return {
-          ...d,
-          controllerDefinition: withStatedAxisHomeEnd(
-            d.controllerDefinition, d.controller, axis.toUpperCase() as AxisName,
-            next.homesToward, next.machineZeroAt, machineTravel(d)[axis],
-          ),
-        }
-      }
-      const convention = {
-        x: editableHomeConvention(d, 'x'), y: editableHomeConvention(d, 'y'), z: editableHomeConvention(d, 'z'),
-      }
-      return {
-        ...d,
-        homeConvention: { ...convention, [axis]: next },
-      }
+      return withMachineHomeEnd(d, axis, next.homesToward, next.machineZeroAt!, machineTravel(d)[axis])
     })
     markEdited()
   }
@@ -1207,21 +1153,7 @@ export function MachineLibraryModal() {
    *  definition: `axisLimits.maxRapid` is the only storage, exactly as
    *  always. */
   const patchAxisLimit = (axis: 'x' | 'y' | 'z', field: 'maxCutting' | 'maxRapid', v: number) => {
-    setDraft(d => {
-      if (!d) return d
-      if (field === 'maxRapid' && d.controllerDefinition) {
-        const AXIS = axis.toUpperCase() as AxisName
-        return {
-          ...d,
-          controllerDefinition: {
-            ...d.controllerDefinition,
-            axes: d.controllerDefinition.axes.map((a) => a.axis === AXIS ? { ...a, maxVelocity: v } : a),
-          },
-        }
-      }
-      const prev = d.axisLimits ?? { ...DEFAULT_AXIS_LIMITS }
-      return { ...d, axisLimits: { ...prev, [axis]: { ...prev[axis], [field]: v } } }
-    })
+    setDraft(d => d ? withMachineAxisFeedLimit(d, axis, field, v) : d)
     markEdited()
   }
 
@@ -1357,9 +1289,6 @@ export function MachineLibraryModal() {
   // LinuxCNC machine has no `.pro` to export in the first place.
   const surface = controllerSurface(draft)
   const canExportPro = surface.uccncProfile
-  // With no selection, retain the import path so it can explain that a machine
-  // must be selected. A declared non-UCCNC machine still receives JSON only.
-  const canImportPro = surface.uccncProfile || !draft
 
   // WO-1038: THE EXPORT IS A RULER. What it leaves out is the reading, so the
   // count of unstated keys goes to the console every time rather than being
@@ -1378,7 +1307,7 @@ export function MachineLibraryModal() {
     // is a complete current machine record, so the option is ALWAYS named:
     // undefined means the machine currently states no board, including after a
     // saved clear has crossed JSON persistence and lost its optional key.
-    const written = exportUccncProfile(draft.controllerDefinition, {
+    const written = exportUccncProfile(machineControllerDefinition(draft), {
       profileName: draft.name,
       controllerBoard: draft.controllerBoard,
     })
@@ -1401,7 +1330,9 @@ export function MachineLibraryModal() {
         const imported: MachineConfig[] = []
         list.forEach(m => {
           if (m.name) {
-            const machine = { ...m, id: crypto.randomUUID() }
+            // G19: a file taken from the data folder carries its write stamp; not machine data
+            const { writtenAt: _stamp, ...fields } = m as MachineConfig & { writtenAt?: unknown }
+            const machine = { ...fields, id: crypto.randomUUID() }
             addMachineToLibrary(machine)
             imported.push(machine)
           }
@@ -1430,9 +1361,23 @@ export function MachineLibraryModal() {
    * controller. The parsed definition object shown here is the object Confirm
    * stores, so preview and import cannot diverge. */
   const handleLocalProfile = (file: File | undefined, macroFiles: readonly File[] = []) => {
-    if (!surface.uccncProfile) return
-    const target = draft
-    if (!file || !target) return
+    if (!file) return
+    // A profile names its controller. Preserve an existing non-UCCNC record.
+    const target = draft?.controller === 'uccnc'
+      ? draft
+      : { ...(draft && newDraftIdRef.current === draft.id ? draft : blankMachine()), controller: 'uccnc' as const }
+    if (target !== draft) {
+      const fillsNewDraft = target.id === draft?.id
+      if (!fillsNewDraft) {
+        if (isDirty && draft) commitDraft()
+        addMachineToLibrary(target)
+      }
+      setSelectedId(target.id)
+      setDraft(target)
+      setIsDirty(fillsNewDraft)
+      travelEditedAxesRef.current = new Set()
+      setWalkthroughMachineId(null)
+    }
 
     const ticket = ++profileCallRef.current
     profileInFlightRef.current = null
@@ -1489,13 +1434,6 @@ export function MachineLibraryModal() {
     // files (M200.txt ...); their bodies stay verbatim while recognized park
     // coordinates also fill the machine's existing G30 position store.
     const pro = files.find((candidate) => candidate.name.toLowerCase().endsWith('.pro'))
-    if (pro && !draft) {
-      e.target.value = ''
-      const message = words("MachineLibraryModal.cannot_preview_without_a_machine_select_or", { value1: pro.name })
-      setPreviewError(message)
-      addConsoleEvent({ severity: 'warning', source: 'machine', message })
-      return
-    }
     if (pro) {
       e.target.value = ''
       handleLocalProfile(pro, files.filter((candidate) => candidate.name.toLowerCase().endsWith('.txt')))
@@ -1576,7 +1514,7 @@ export function MachineLibraryModal() {
       // it does not already have. Without it there is no honest "on the board
       // now" column, and a pin whose wiring is identical while its board pin
       // moves - the case that reached a real machine - is invisible.
-      reply = await controller.previewProfile(path, target.controllerDefinition ?? null)
+      reply = await controller.previewProfile(path, machineControllerDefinition(target) ?? null)
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err)
     }
@@ -1741,7 +1679,7 @@ export function MachineLibraryModal() {
       let fresh = null
       let failure: string | null = null
       try {
-        fresh = await controller.previewProfile(staged.path, draft.controllerDefinition ?? null)
+        fresh = await controller.previewProfile(staged.path, machineControllerDefinition(draft) ?? null)
       } catch (err) {
         failure = err instanceof Error ? err.message : String(err)
       }
@@ -1812,7 +1750,7 @@ export function MachineLibraryModal() {
     const next: MachineConfig = withImportedUccncToolSetter({
       ...confirmedDraft,
       controllerDefinition: definition,
-      travel: staged.preview.travel ?? confirmedDraft.travel,
+      travel: staged.preview.travel ?? machineTravel(confirmedDraft),
       unsentSettings: staged.preview.unsent,
       // WO-1743: every profile macro stays verbatim, ahead of the machine's
       // own macros in M-code order. Recognized park coordinates are a separate
@@ -2038,8 +1976,13 @@ export function MachineLibraryModal() {
       schedule('save')
     }
 
+    const onEscape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onKey(event)
+    }
+    window.addEventListener('keydown', onEscape, true)
     window.addEventListener('keydown', onKey)
     return () => {
+      window.removeEventListener('keydown', onEscape, true)
       window.removeEventListener('keydown', onKey)
       cancelPendingAction()
     }
@@ -2059,7 +2002,7 @@ export function MachineLibraryModal() {
     ? `${dim(travel.x)} / ${dim(travel.y)} / ${dim(travel.z)}`
     : ''
   const homeSummary = draft
-    ? draft.noHomingSwitches
+    ? machineHasNoHomeSwitches(draft)
       ? words("MachineLibraryModal.no_homing_switches")
       : (['x', 'y', 'z'] as const).map(axis => {
           const c = editableHomeConvention(draft, axis)
@@ -2072,7 +2015,7 @@ export function MachineLibraryModal() {
     ? `${draft.maxSpindleRpm ?? words('MachineLibraryModal.notSet')} / ${draft.minSpindleRpm ?? words('MachineLibraryModal.notSet')} / ${draft.spindleDirection === 'ccw' ? 'CCW (M4)' : 'CW (M3)'}`
     : ''
   const feedsSummary = draft
-    ? words("MachineLibraryModal.feedsSummary", { feed: feed(machineRapidRate(draft)?.mmMin ?? draft.rapidRate), changer: TOOL_CHANGERS.find(t => t.value === draft.toolChanger)?.label ?? draft.toolChanger, coolant: draft.coolant ? words("MachineLibraryModal.coolantSummary") : '' })
+    ? words("MachineLibraryModal.feedsSummary", { feed: feed(machineRapidRate(draft)?.mmMin ?? draft.rapidRate), changer: TOOL_CHANGERS.find(t => t.value === draft.toolChanger)?.label ?? draft.toolChanger, coolant: reconciledMachineCoolant(draft) ? words("MachineLibraryModal.coolantSummary") : '' })
     : ''
   const probeDefaults = draft ? editableProbeDefaults(draft) : DEFAULT_MACHINE_PROBE_DEFAULTS
   const probingSummary = draft
@@ -2092,14 +2035,14 @@ export function MachineLibraryModal() {
     : ''
   // X cutting / X rapid / Z cutting - the three numbers that differ in the
   // defaults; the expanded table carries the full per-axis matrix.
-  const draftLimits = draft?.axisLimits ?? DEFAULT_AXIS_LIMITS
+  const draftLimits = draft ? machineAxisFeedLimits(draft) : DEFAULT_AXIS_LIMITS
   // WO-1705 fix round 3: X's Max Rapid summary reads the same value the
   // expanded table shows - the definition's own X axis speed once one is
   // stated, `axisLimits.maxRapid` otherwise (never the stale flat copy).
-  const xDefinitionAxis = draft?.controllerDefinition?.axes.find((a) => a.axis === 'X')
+  const xDefinitionAxis = machineControllerDefinition(draft)?.axes.find((a) => a.axis === 'X')
   const xMaxRapid = xDefinitionAxis ? xDefinitionAxis.maxVelocity : draftLimits.x.maxRapid
   const axisSummary = draft
-    ? `${feed(draftLimits.x.maxCutting)} / ${feed(xMaxRapid)} / ${feed(draftLimits.z.maxCutting)}`
+    ? `${feed(draftLimits.x.maxCutting ?? DEFAULT_AXIS_LIMITS.x.maxCutting!)} / ${feed(xMaxRapid ?? DEFAULT_AXIS_LIMITS.x.maxRapid!)} / ${feed(draftLimits.z.maxCutting ?? DEFAULT_AXIS_LIMITS.z.maxCutting!)}`
     : ''
   const notesSummary = (draft?.notes ?? '').trim().split('\n')[0]
 
@@ -2148,6 +2091,7 @@ export function MachineLibraryModal() {
   return (
     // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- MODAL-
     // GOVERNED scrim in the UI-70 census.
+    <ModalHost>
     <div
       className="modal-backdrop"
       data-ui78-sanctioned=""
@@ -2156,6 +2100,8 @@ export function MachineLibraryModal() {
       <div
         className={`modal-container machine-modal${profilePreviewOpen ? ' machine-modal-profile-view' : ''}`}
         data-testid="machine-modal-panel"
+        role="dialog"
+        aria-label={words("MachineLibraryModal.machine_library")}
         ref={dialogFocusRef}
       >
         {profilePreviewOpen && profilePreview !== null && (
@@ -2180,7 +2126,7 @@ export function MachineLibraryModal() {
         <div className="modal-header">
           <Cpu size={14} className="modal-header-icon" />
           <span className="modal-title">{words("MachineLibraryModal.machine_library")}</span>
-          <button className="modal-close-btn" onClick={handleDismiss}>
+          <button className="modal-close-btn" onClick={handleDismiss} aria-label={words("PostProcessModal.close")}>
             <X size={14} />
           </button>
         </div>
@@ -2209,7 +2155,7 @@ export function MachineLibraryModal() {
             </span>
             {!listCollapsed && (<>
             <div className="machine-list">
-              {machineLibrary.map((m) => (
+              {machineLibrary.map(record => selectedId === record.id && draft ? draft : record).map((m) => (
                 <div
                   key={m.id}
                   className={`machine-list-item${selectedId === m.id ? ' machine-list-item-active' : ''}`}
@@ -2279,7 +2225,7 @@ export function MachineLibraryModal() {
                 className="machine-list-btn"
                 data-testid="machine-library-import"
                 onClick={() => importRef.current?.click()}
-                data-tooltip={canImportPro ? words('MachineLibraryModal.importJsonOrPro') : words("MachineLibraryModal.import_json")}
+                data-tooltip={words('MachineLibraryModal.importJsonOrPro')}
               >
                 <Upload size={11} />{words("MachineLibraryModal.import")}</button>
               <button className="machine-list-btn" onClick={handleExportAll} data-tooltip={words("MachineLibraryModal.export_all")}>
@@ -2289,11 +2235,9 @@ export function MachineLibraryModal() {
             <input
               ref={importRef}
               type="file"
-              multiple={canImportPro}
-              accept={canImportPro ? '.json,.pro' : '.json'}
-              data-testid={canImportPro
-                ? 'uccnc-profile-local-input'
-                : 'machine-library-import-input'}
+              multiple
+              accept=".json,.pro"
+              data-testid="uccnc-profile-local-input"
               style={{ display: 'none' }}
               onChange={handleMachineFile}
             />
@@ -2360,12 +2304,12 @@ export function MachineLibraryModal() {
                     type="button"
                     className="machine-list-btn"
                     data-testid="machine-library-run-walkthrough"
-                    data-tooltip={draft.controllerDefinition
+                    data-tooltip={machineControllerDefinition(draft)
                       ? words("MachineLibraryModal.open_this_machine_in_control_machine_machine")
                       : words("MachineLibraryModal.answer_seven_short_questions_instead_imports_a")}
                     onClick={handleSetUpMachineControl}
                   >
-                    {draft.controllerDefinition ? words("MachineLibraryModal.set_up_machine_control") : words("MachineLibraryModal.set_up_machine_control_walkthrough")}
+                    {machineControllerDefinition(draft) ? words("MachineLibraryModal.set_up_machine_control") : words("MachineLibraryModal.set_up_machine_control_walkthrough")}
                   </button>
                 </div>
 
@@ -2444,14 +2388,8 @@ export function MachineLibraryModal() {
                 >
                 <div className="mform-row">
                   <label className="mform-label">{words("MachineLibraryModal.homing_switches")}</label>
-                  <label className="mform-toggle">
-                    <input
-                      type="checkbox"
-                      checked={!draft.noHomingSwitches}
-                      onChange={(e) => patch({ noHomingSwitches: !e.target.checked })}
-                    />
-                    <span className="mform-toggle-track" />
-                  </label>
+                  <Toggle ariaLabel={words("MachineLibraryModal.homing_switches")} label="" on={!machineHasNoHomeSwitches(draft)}
+                    onChange={(on) => { setDraft(d => d ? withMachineNoHomeSwitches(d, !on) : d); markEdited() }} />
                 </div>
                 {/* WO-1705 fix round 3 (Operator, binding overrule of WO-1701's
                     disabled+link shape, 16:12Z homing note superseded by the
@@ -2482,7 +2420,7 @@ export function MachineLibraryModal() {
                       // WO-377: the SIGNED result of switch end + zero end +
                       // travel, live with every change - the fact the three
                       // selectors used to leave in the operator's head.
-                      const range = draft.noHomingSwitches
+                      const range = machineHasNoHomeSwitches(draft)
                         ? null
                         : signedAxisRange(axis, convention, travel![axis])
                       return (
@@ -2495,7 +2433,7 @@ export function MachineLibraryModal() {
                               className="mform-select"
                               aria-label={words("MachineLibraryModal.home_switch_location_2", { value1: axis.toUpperCase() })}
                               value={convention.homesToward}
-                              disabled={draft.noHomingSwitches}
+                              disabled={machineHasNoHomeSwitches(draft)}
                               onChange={(e) => patchHomeConvention(axis, 'homesToward', e.target.value as 'min' | 'max')}
                             >
                               <option value="min">{words("MachineLibraryModal.minimum_end")}</option>
@@ -2507,7 +2445,7 @@ export function MachineLibraryModal() {
                               className="mform-select"
                               aria-label={words("MachineLibraryModal.machine_zero_location_2", { value1: axis.toUpperCase() })}
                               value={convention.machineZeroAt}
-                              disabled={draft.noHomingSwitches}
+                              disabled={machineHasNoHomeSwitches(draft)}
                               onChange={(e) => patchHomeConvention(axis, 'machineZeroAt', e.target.value as 'min' | 'max')}
                             >
                               <option value="min">{words("MachineLibraryModal.minimum_end")}</option>
@@ -2531,7 +2469,7 @@ export function MachineLibraryModal() {
                     and is SAVED AS TYPED - the sentence explains the
                     negative-coordinate result instead of rewriting it. */}
                 <ul className="machine-envelope-sentences" data-testid="machine-envelope-sentences">
-                  {draft.noHomingSwitches ? (
+                  {machineHasNoHomeSwitches(draft) ? (
                     <li data-testid="machine-envelope-sentence-none">{words("MachineLibraryModal.no_homing_switches_this_machine_has_no")}</li>
                   ) : (
                     (['x', 'y', 'z'] as const).map(axis => {
@@ -2641,11 +2579,7 @@ export function MachineLibraryModal() {
                     answered for and not a machine without coolant. */}
                 <div className="mform-row" data-testid="machine-form-coolant">
                   <label className="mform-label">{words("MachineLibraryModal.coolant")}</label>
-                  <label className="mform-toggle">
-                    <input type="checkbox" checked={draft.coolant}
-                      onChange={(e) => patchCoolant(e.target.checked)} />
-                    <span className="mform-toggle-track" />
-                  </label>
+                  <Toggle ariaLabel={words("MachineLibraryModal.coolant")} label="" on={reconciledMachineCoolant(draft)} onChange={patchCoolant} />
                   {/* `mform-hint`, not `mform-value`: this is a sentence, and
                       `mform-value` is a mono field for a number. Styles live in
                       `app.css`, which this order does not own - so it reuses one.
@@ -2779,8 +2713,8 @@ export function MachineLibraryModal() {
                   </thead>
                   <tbody>
                     {(['x', 'y', 'z'] as const).map(ax => {
-                      const limits = (draft.axisLimits ?? DEFAULT_AXIS_LIMITS)[ax]
-                      const definitionAxis = draft.controllerDefinition?.axes
+                      const limits = machineAxisFeedLimits(draft)[ax]
+                      const definitionAxis = machineControllerDefinition(draft)?.axes
                         .find((a) => a.axis === ax.toUpperCase())
                       const maxRapid = definitionAxis ? definitionAxis.maxVelocity : limits.maxRapid
                       return (
@@ -2792,7 +2726,7 @@ export function MachineLibraryModal() {
                             <NumericInput
                               min={1} step={100}
                               className="mform-input mform-input-mono mform-axis-input"
-                              value={limits.maxCutting}
+                              value={limits.maxCutting ?? DEFAULT_AXIS_LIMITS[ax].maxCutting!}
                               units={displayUnits} kind="feed"
                               onChange={(v) => patchAxisLimit(ax, 'maxCutting', Math.round(v))}
                             />
@@ -2801,7 +2735,7 @@ export function MachineLibraryModal() {
                             <NumericInput
                               min={1} step={500}
                               className="mform-input mform-input-mono mform-axis-input"
-                              value={maxRapid}
+                              value={maxRapid ?? DEFAULT_AXIS_LIMITS[ax].maxRapid!}
                               units={displayUnits} kind="feed"
                               onChange={(v) => patchAxisLimit(ax, 'maxRapid', Math.round(v))}
                             />
@@ -3026,7 +2960,7 @@ export function MachineLibraryModal() {
                 className={`modal-btn ${isProjectMachine ? 'modal-btn-ghost' : 'modal-btn-primary'}`}
                 onClick={handleUseForProject}
               >
-                {isProjectMachine ? words("MachineLibraryModal.active_machine") : words("MachineLibraryModal.use_for_this_project")}
+                {isProjectMachine ? words("MachineLibraryModal.active_machine") : words("MachineChoiceModal.use_this_machine")}
               </button>
             )}
           </div>
@@ -3034,5 +2968,6 @@ export function MachineLibraryModal() {
         </div>
       </div>
     </div>
+    </ModalHost>
   )
 }

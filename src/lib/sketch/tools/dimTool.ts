@@ -1526,7 +1526,7 @@ export function dimToolClick(
     if (detection.detected) {
       if (!detection.ok) {
         return { chain, dimension: null,
-          notice: `Smart dimension: fillet theoretical corner unresolved (${detection.reason})` }
+          notice: `Dimension: fillet theoretical corner unresolved (${detection.reason})` }
       }
       explicitOp = {
         entityId: detection.corner.phantomRef.entityId,
@@ -1542,7 +1542,7 @@ export function dimToolClick(
     return {
       chain,
       dimension: null,
-      notice: 'Smart dimension: more than one center is under the cursor - zoom in or separate the geometry',
+      notice: 'Dimension: more than one center is under the cursor - zoom in or separate the geometry',
     }
   }
   const centerOp = centerPick.kind === 'hit' ? centerPick.operand : null
@@ -1621,7 +1621,7 @@ export function dimToolClick(
         entities.find((e) => e.id === hitId)?.kind === 'arc'
       if (!bothFoci && !otherSite && !arcTwice) {
         return { chain, dimension: null,
-          notice: 'Smart dimension: that entity is already picked' }
+          notice: 'Dimension: that entity is already picked' }
       }
     }
     const candidate: DimOperandRef[] = [...ops, centerOp ?? hitId]
@@ -1636,7 +1636,7 @@ export function dimToolClick(
         : { kind: 'dim', operandIds: candidate }
       return { chain: next, dimension: null, notice: null }
     }
-    return { chain, dimension: null, notice: `Smart dimension: ${out.reason}` }
+    return { chain, dimension: null, notice: `Dimension: ${out.reason}` }
   }
 
   // Empty space: placement (or an idle click when nothing is selected yet).
@@ -1650,12 +1650,12 @@ export function dimToolClick(
   const nearId = pickDimOperand(entities, world, tol * PLACEMENT_MARGIN_SCALE)
   if (nearId && !ops.some((o) => opEntityId(o) === nearId)) {
     return { chain, dimension: null,
-      notice: 'Smart dimension: pick the second entity, or click in open space to place' }
+      notice: 'Dimension: pick the second entity, or click in open space to place' }
   }
 
   const out = planDimension(entities, ops, constraints)
   if (!out.ok) {
-    return { chain, dimension: null, notice: `Smart dimension: ${out.reason}` }
+    return { chain, dimension: null, notice: `Dimension: ${out.reason}` }
   }
   // The placement resolver picks the orientation (aligned / horizontal /
   // vertical) from the drag vector -- unless Tab forced one -- and is the

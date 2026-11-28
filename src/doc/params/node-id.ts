@@ -15,3 +15,8 @@ export function paramNodeId(name: string): string {
 export function paramNameFromNodeId(id: string): string | undefined {
   return id.startsWith(PREFIX) ? id.slice(PREFIX.length) : undefined
 }
+
+/** True when `id` is a parameter node id. */
+export function isParamNodeId(id: string): boolean {
+  return id.startsWith(PREFIX)
+}

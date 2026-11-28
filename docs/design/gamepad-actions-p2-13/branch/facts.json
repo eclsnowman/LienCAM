@@ -1,0 +1,35 @@
+{
+  "1680x979": {
+    "teachColumnScrolls": false,
+    "actionCellsCut": [],
+    "actionText": [
+      "Slot 1ViewTeachClearHome all",
+      "Slot 2MenuTeachClearSafe Z",
+      "Slot 3Left stick pressTeachClearDust boot up",
+      "Slot 4Not taughtTeachClearNo action"
+    ],
+    "pageScroll": false
+  },
+  "1680x1050": {
+    "teachColumnScrolls": false,
+    "actionCellsCut": [],
+    "actionText": [
+      "Slot 1ViewTeachClearHome all",
+      "Slot 2MenuTeachClearSafe Z",
+      "Slot 3Left stick pressTeachClearDust boot up",
+      "Slot 4Not taughtTeachClearNo action"
+    ],
+    "pageScroll": false
+  },
+  "3840x2160": {
+    "teachColumnScrolls": false,
+    "actionCellsCut": [],
+    "actionText": [
+      "Slot 1ViewTeachClearHome all",
+      "Slot 2MenuTeachClearSafe Z",
+      "Slot 3Left stick pressTeachClearDust boot up",
+      "Slot 4Not taughtTeachClearNo action"
+    ],
+    "pageScroll": false
+  }
+}

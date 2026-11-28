@@ -1,26 +1,17 @@
 // @vitest-environment jsdom
-//
-// WO-1515 / BUG-422: the operation modal's Threshold field already carries
-// min={0} max={90} (NewOperationModalBody.tsx), but PropertiesPanel's
-// quick-edit row for the same field had no max, so Properties accepted and
-// saved thresholdDeg: 100. On read, readSteepShallow3dParams silently
-// substituted the DEFAULT (30 deg) for any threshold above 90 -- a different
-// strategy split, with no error and no visible change to the saved value
-// Properties kept displaying.
-//
-// Architect decision (2026-09-14): clamp, never refuse. Both editors clamp a
-// typed value into [0, 90] on commit and show the clamped value; compute
-// uses exactly the saved value and never substitutes an unrelated default
-// for an out-of-range (but numeric) threshold.
+// WO-1515 / BUG-422: the New UI Operation card clamps Threshold to [0, 90].
+// The reader uses that same bound instead of silently choosing a default.
+// Owner 2026-10-31 / ADR-0040: retire the deleted Classic quick-edit selectors.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createElement } from 'react'
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
+import { render, cleanup, act, fireEvent } from '@testing-library/react'
 import type { ImportedGeometry, Operation, Setup, Tool } from '../../types'
 import {
   DEFAULT_STEEP_SHALLOW3D_PARAMS,
   readSteepShallow3dParams,
 } from '../../cam3d/integration/steepShallow3dOperation'
+import { shown } from '../support/oneOpenSection'
 
 // jsdom's localStorage is unreliable under vitest's node launch flags and the
 // Zustand store uses persist(); install an in-memory shim BEFORE importing
@@ -36,7 +27,8 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+// Owner 2026-10-31: mount the shipped Operation card, replacing Classic quick-edit.
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 
 const SETUP_ID = 'setup-1'
@@ -86,8 +78,7 @@ function seedSteepShallow3dOp(thresholdDeg = 30): void {
 }
 
 function thresholdInput(): HTMLInputElement {
-  const label = screen.getByText('Threshold')
-  const input = label.parentElement?.querySelector('input')
+  const input = shown('opschema-params.thresholdDeg').querySelector('input')
   if (!input) throw new Error('no input found for Threshold row')
   return input as HTMLInputElement
 }
@@ -105,7 +96,7 @@ beforeEach(() => {
   act(() => { useCamStore.getState().newProject() })
 })
 
-describe('PropertiesPanel Steep/Shallow Threshold bound (WO-1515)', () => {
+describe('New UI Steep/Shallow Threshold bound (WO-1515)', () => {
   it('will not save or display a value above 90 degrees (matches the modal field)', () => {
     seedSteepShallow3dOp()
     render(createElement(PropertiesPanel))
@@ -141,7 +132,7 @@ describe('readSteepShallow3dParams threshold handling (WO-1515 / BUG-422)', () =
   it('never silently substitutes the default for an out-of-range numeric threshold', () => {
     // The audit-named defect: a persisted 100 (e.g. from an old file, or a
     // value entered before this fix) must resolve to a value that is
-    // VISIBLY the value actually used -- not the unrelated 30 deg default.
+    // VISIBLY the value actually used -- not the unrelated 45 deg default (owner 11-18; was 30).
     expect(readSteepShallow3dParams({ thresholdDeg: 100 }).thresholdDeg).toBe(90)
     expect(readSteepShallow3dParams({ thresholdDeg: 100 }).thresholdDeg)
       .not.toBe(DEFAULT_STEEP_SHALLOW3D_PARAMS.thresholdDeg)

@@ -162,7 +162,8 @@ export function project_summary() {
         })),
         sketches: (geometry.sketches ?? []).map((sketch) => ({
           id: sketch.id,
-          layerId: sketch.layerId,
+          layers: sketch.layers.map((l) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked })),
+          currentLayerId: sketch.currentLayerId,
           ownerGeometryId: sketch.ownerGeometryId ?? geometry.id,
           solveStatus: sketch.solveStatus,
         })),
@@ -244,7 +245,7 @@ export function feature_details(input: FeatureDetailsInput): AgentFeatureDetails
     const sketch = geometry.sketches?.find((candidate) => candidate.id === id)
     if (sketch) {
       return jsonCopy({
-        kind: 'sketch', id, name: layerName(geometry, sketch.layerId),
+        kind: 'sketch', id, name: layerName(geometry, sketch.currentLayerId),
         payload: { geometryId: geometry.id, geometryName: geometry.name, ...sketch },
       })
     }
@@ -321,6 +322,7 @@ export const MODEL_COMMAND_ALLOW_LIST = Object.freeze([
   'model.hole',
   'model.summary',
   'model.sketch.create',
+  'model.check_parameters',
 ] as const)
 
 export type ModelCommandName = (typeof MODEL_COMMAND_ALLOW_LIST)[number]
@@ -340,9 +342,12 @@ export const modelCommands = Object.freeze({
   run(id: string, args?: unknown, options: RunOptions = {}): Promise<ModelCommandResult> {
     return runModelCommand(modelRegistry, id, args, activeModelItem(options))
   },
-  /** The commands the agent can run, as plain data. */
+  /** The commands the agent can run, as plain data: exactly what run() and describe()
+   *  reach, the runner's own probe included (WO-3349: check_parameters is registered by
+   *  createModelRegistry from RUNNER_SPECS, so it has to be listed or tools/list cannot
+   *  offer it). */
   list(): ReadonlyArray<{ id: string; effect: 'read' | 'edit' }> {
-    return deepFreeze(MODEL_SPECS.map((spec) => ({ id: spec.id, effect: spec.effect })))
+    return deepFreeze([...modelRegistry.values()].map((spec) => ({ id: spec.id, effect: spec.effect })))
   },
   /** One command's id, effect and the exact input/output schemas that run. */
   describe(id: string) {

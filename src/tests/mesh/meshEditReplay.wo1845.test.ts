@@ -348,7 +348,7 @@ describe('WO-1845 R6: a duplicated row carries the journal with the bytes', () =
     // there is no browser here, so give it the same "no viewport" shape a
     // headless run of the real app has.
     vi.stubGlobal('window', {})
-    const { duplicateGeometryRow } = await import('../../components/panels/PropertiesPanel')
+    const { duplicatePart: duplicateGeometryRow } = await import('../../store/slices/setup')
     try {
       await duplicateGeometryRow(row())
     } finally {

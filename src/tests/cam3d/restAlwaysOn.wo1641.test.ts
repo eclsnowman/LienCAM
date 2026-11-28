@@ -55,6 +55,8 @@ import {
 } from '../../components/modals/newOperationModalDefaults'
 import { setupProvenStockId, smartHeightStockBounds, useCamStore } from '../../store'
 import type { Operation, Tool, ToolHolder, ToolpathMove } from '../../types'
+import { effectiveRapidRate } from '../../types'
+import { standoffMm } from '../../kernel/linking/standoffs'
 import { toolBands, writeSideView, type PathPoint } from '../helpers/sideViewEvidence'
 
 installRealToolpathWorker()
@@ -111,7 +113,8 @@ const toolOf = (op: Operation) => useCamStore.getState().toolLibrary.find(t => t
  * surface over every column cell it overlaps): cutting feed spent in air. Measured here,
  * independently of the product's own conversion (which uses a coarser square).
  */
-function airFeedMm(moves: readonly ToolpathMove[], radius: number, field: ReturnType<typeof stockAfter>, marginMm: number): number {
+function airFeedMm(moves: readonly ToolpathMove[], radius: number, field: ReturnType<typeof stockAfter>, marginMm: number,
+  entryStandoff: { moves: number; mm: number } = { moves: 0, mm: 0 }): number {
   const res = field.resolutionMm
   const clearAt = (x: number, y: number, z: number): boolean => {
     const i0 = Math.max(0, Math.floor((x - radius - field.bounds.minX) / res))
@@ -135,6 +138,9 @@ function airFeedMm(moves: readonly ToolpathMove[], radius: number, field: Return
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1], b = moves[i]
     if (isRapid(b) || b.type !== 'feed') continue
+    // Spec F1/A2, #864/#865: a proved G1 link at machine travel speed is
+    // travel too. Count cutting-feed air, not a change in G0/G1 spelling.
+    if (b.role === 'link' && b.feed !== undefined && b.feed >= effectiveRapidRate(useCamStore.getState().project.machine)) continue
     const length = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
     const samples = Math.max(1, Math.ceil(length / 0.25))
     let clear = true
@@ -142,7 +148,17 @@ function airFeedMm(moves: readonly ToolpathMove[], radius: number, field: Return
       const t = k / samples
       clear = clearAt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
     }
-    if (clear) air += length
+    if (!clear || length <= 1e-9) continue
+    // Architect ruling 2026-11-18 on PR #1301 (safety over air feed, spec S1/L7): the
+    // void entry's fed descent stops one cleared-floor standoff above what the rough
+    // left, and the cutting ramp starts there. It used to stop within 0.05 mm of the
+    // stock, which on the tray Pencil after a rough put a fed link 0.053 mm into the
+    // stock. Only that move is set apart: a straight-down link that follows a rapid
+    // and ends no more than the standoff above stock (plus the 0.05 mm search step and
+    // one stock cell, because the landing proof takes whole cells).
+    const entryDescent = b.role === 'link' && isRapid(a) && a.x === b.x && a.y === b.y && b.z < a.z &&
+      !clearAt(b.x, b.y, b.z - standoffMm('cleared_floor') - 0.05 - res)
+    if (entryDescent) { entryStandoff.moves++; entryStandoff.mm += length } else air += length
   }
   return air
 }
@@ -179,7 +195,8 @@ describe('WO-1641: a 3D finish after a rough plans from what the rough left - no
       const roughTool = toolOf(opById(rough.opId))
       const afterRough = stockAfter([{ moves: rough.worldMoves, tool: roughTool }])
       const margin = afterRough.resolutionMm
-      const withRough = airFeedMm(finish.worldMoves, radius, afterRough, margin)
+      const entryStandoff = { moves: 0, mm: 0 }
+      const withRough = airFeedMm(finish.worldMoves, radius, afterRough, margin, entryStandoff)
 
       // Disable the rough and regenerate the finish (the automatic stamp is WO-1656).
       const setupId = setupOf().id
@@ -201,6 +218,10 @@ describe('WO-1641: a 3D finish after a rough plans from what the rough left - no
         `fed ${feedLength(finish.worldMoves).toFixed(0)} with the rough vs ${feedLength(disabledMoves).toFixed(0)} mm without`)
       expect(control, 'control: the reading detects air').toBeGreaterThan(50)
       expect(withRough, 'feed through air the rough removed').toBe(0)
+      // At most one first approach may stop one standoff above stock. Main's shared linker
+      // may prove a rapid approach instead; a permitted air-feed move is never required.
+      expect(entryStandoff.moves, 'fed entry descents that stop one standoff above the stock').toBeLessThanOrEqual(1)
+      expect(entryStandoff.mm).toBeLessThan(9)
       // The rough changed the plan (links low, air fed at rapid) ...
       expect(finish.worldMoves.map(m => [m.type, m.z])).not.toEqual(disabledMoves.map(m => [m.type, m.z]))
       // Rough disabled: exactly the plan a finish with nothing before it makes.
@@ -332,7 +353,7 @@ describe('WO-1641 pictures', () => {
     const SECTION_Y = 10
     const holder: ToolHolder = { id: 'h', name: 'ER20', segments: [{ height: 40, lowerDiameter: 20, upperDiameter: 20 }] }
     const bands = toolBands(finishTool, holder)
-    const dir = 'src/tests/evidence/WO-1641'
+    const dir = '.test-scratch/src/tests/evidence/WO-1641'
     const on = rowPath(finish.worldMoves, SECTION_Y)
     const off = rowPath(disabledMoves, SECTION_Y)
     /** The highest rapid strictly between the first and last cut: the links. */

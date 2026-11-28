@@ -1,0 +1,51 @@
+/* WO-3294: Browser frame and rows. Colours and sizes come from the theme tokens only. */
+.ui2-browser-frame { display: flex; flex-direction: column; gap: var(--sp3); padding: var(--sp3); }
+.ui2-browser-frame-row { display: flex; align-items: center; gap: var(--sp2); flex-wrap: wrap; }
+.ui2-browser-empty { margin: 0; padding: var(--sp3); color: var(--tx3); }
+.ui2-browser-editor { padding: 0 var(--sp3); }
+.ui2-rowbutton {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--min-hit); min-height: var(--min-hit); padding: 0; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: inherit; cursor: pointer;
+}
+.ui2-rowbutton:hover, .ui2-rowbutton:focus-visible { background: var(--ctl-hover); }
+.ui2-rowmenu { position: relative; display: inline-flex; }
+.kit-ctxmenu.ui2-rowmenu-list { min-width: var(--w-menu, 160px); padding: var(--sp2); }
+.ui2-rowmenu-item { text-align: start; padding: var(--sp2) var(--sp3); border: 0; background: transparent; color: inherit; cursor: pointer; border-radius: var(--r-sm); }
+/* WO-3384: hover, focus and danger are the kit menu row's (.kit-menuitem) */
+.ui2-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ui2-section:empty { display: none; }
+.ui2-browser-dropzone { min-width: 0; }
+/* spec 5.1 rule 4: at a small interface scale every control of the Browser and the cards keeps the 20 px floor after scaling */
+.ui2-shell[data-ui2] :is(.ui2-card-body, .ui2-browser-frame, .ui2-browser-node) :is(input:not([type="checkbox"]), select, button, textarea) { min-height: var(--hit); }
+.ui2-shell[data-ui2] .ui2-rowbutton { min-width: var(--hit); min-height: var(--hit); }
+.ui2-browser-icons { display: inline-flex; align-items: center; gap: var(--sp2); color: var(--tx2); }
+.ui2-shell[data-ui2] .ui2-browser-icons .ui2-rowbutton { min-width: var(--hit); min-height: var(--hit); }
+.ui2-browser-bare { min-width: 0; }
+/* the row's open/close chevron is a target too: the 20 px floor in both directions after scaling */
+.ui2-shell[data-ui2] .ui2-browser-node button.kit-browserrow-chevron { min-width: var(--hit); min-height: var(--hit); }
+/* M3-B4: the Setup tree's rows run the card's full width, as in the plan picture (plan-bed.png): the
+   selected row's tint and accent bar meet the card edge and the top level's chevron sits just inside
+   it, where the plan has it, not behind the card body's inset. The body drops its side inset for the
+   Setup Browser only; the search frame, filter and notes keep theirs, and other workspaces are as
+   they were. */
+.ui2-shell[data-workspace="setup"] [data-ui2-card="browser"] > .kit-card > .kit-card-body { padding-inline: 0; }
+.ui2-shell[data-workspace="setup"] [data-ui2-card="browser"] :is(.ui2-browser-frame, .ui2-browser-empty, .ui2-browser-editor) { margin-inline: var(--sp5); }
+.ui2-shell[data-workspace="setup"] [data-ui2-card="browser"] .ui2-browser-node .kit-browserrow {
+  padding-left: calc(var(--sp1) / 2 + var(--kit-depth, 0) * var(--sp6));
+}
+/* M3-B10: the same part, wherever it is used. Selecting a part, or a link to it in any setup, outlines
+   every row of that part in violet (the plan's design-tree picture): the lead-in move colour token,
+   which is violet in every theme. */
+.ui2-browser-node > [data-shared-part] > .kit-browserrow {
+  box-shadow: inset 0 0 0 1px var(--mv-lead); background: color-mix(in srgb, var(--mv-lead) 12%, transparent); border-radius: var(--r-sm);
+}
+/* M3-B10: a hidden row keeps its closed eye in view; its other hover actions still wait for a hover */
+.ui2-browser-node > [data-eye-off] .kit-browserrow-actions { display: inline-flex; }
+.ui2-browser-node > [data-eye-off] .kit-browserrow:not(:hover, :focus-within) .kit-browserrow-actions > :not([data-eye-off-button]) { display: none; }
+.ui2-browser-sectionwrap { display: contents; }
+
+/* Owner 11-07: selection alone does not reveal the eye. Hidden eyes keep a real slot after meta. */
+.ui2-browser-node > :not([data-eye-off]) > .kit-browserrow:not(:hover):not(:focus-within) .kit-browserrow-actions { display: none; }
+.ui2-shell .kit-browserrow-actions { flex: none; }
+.ui2-rowbutton[data-eye-off-button] { color: var(--tx3); }

@@ -145,7 +145,7 @@ vi.mock('../../lib/machine/webSerialTransport', async importOriginal => {
 
 const { useCamStore } = await import('../../store')
 const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
-const { useMachineActions } = await import('../../store/machineActionsStore')
+const { useMachineActions, saveParkMachineRecord } = await import('../../store/machineActionsStore')
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { useMachineToolTable } = await import('../../store/machineToolTableStore')
 const { executeOperatorCycleStart } = await import('../../lib/machine/operatorTransport')
@@ -160,6 +160,7 @@ const {
   loadGcodeTextToolpathProgram,
   loadMachineProgram,
   setWorkOffsetValue,
+  setSimulatedPart,
   armRunFromLine,
 } = await import('../../lib/machine/machineSession')
 
@@ -202,7 +203,7 @@ async function advance(ms: number): Promise<void> {
 
 function writeEvidence(name: string, evidence: unknown): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const directory = join(process.cwd(), 'src/tests/evidence/WO-2586')
+  const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2586')
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, name), `${JSON.stringify(evidence, null, 2)}\n`)
 }
@@ -267,6 +268,7 @@ for (const backend of ['simulator', 'bridge'] as const) for (const route of (bac
     const connected = connectMachine(backend, 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     if (backend === 'bridge') {
@@ -325,6 +327,9 @@ for (const backend of ['simulator', 'bridge'] as const) for (const route of (bac
 
   if (route === 'text') it('same-line M0 also stops separately without a guided tool change', async () => {
     useCamStore.getState().setProjectMachine({ ...useCamStore.getState().project.machine, macros: [] })
+    // The stops are this test's subject; the Z zero a tool change owes with no setter is pinned in
+    // everyToolChangeNeedsZZero.test.ts, so the table is marked accurate here.
+    saveParkMachineRecord({ ...useCamStore.getState().project.machine, toolTableAccurate: true })
     const text = 'G21 G90 G54\nT1\nG0 X10 Y0 Z-1\nT2 M6 M0\nG0 X35\nM30'
     render(createElement(ProgramPanel))
     loadMachineProgram('manual.nc', text)
@@ -426,6 +431,7 @@ describe('WO-2586 real GRBL text controller over a fake byte bridge', () => {
     const connected = connectMachine('serial', 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     __resetEstopInterlockForTest()
     getMachineController().home()
     await advance(300)
@@ -439,6 +445,9 @@ describe('WO-2586 real GRBL text controller over a fake byte bridge', () => {
     vi.useRealTimers()
   })
   it('M6 then same-line M0 require two Cycle Starts with zero motion frames while stopped', async () => {
+    // The stops are this test's subject; the Z zero a tool change owes with no setter is pinned in
+    // everyToolChangeNeedsZZero.test.ts, so the table is marked accurate here.
+    saveParkMachineRecord({ ...useCamStore.getState().project.machine, toolTableAccurate: true })
     const text = 'G21 G90 G54\nT1\nG0 X10 Y0 Z-1\nT2 M6 M0\nG0 X35\nM30'
     render(createElement(ProgramPanel))
     loadMachineProgram('grbl-same-line.nc', text)
@@ -462,3 +471,8 @@ describe('WO-2586 real GRBL text controller over a fake byte bridge', () => {
     writeEvidence('grbl-same-line.json', { text, sent: serial!.sent, received: serial!.received, console: useMachineControl.getState().consoleLines })
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

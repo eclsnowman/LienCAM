@@ -36,8 +36,7 @@ class HoldingWorker {
 }
 vi.stubGlobal('Worker', HoldingWorker)
 
-const { SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox')
-const { WorkbenchToolRail } = await import('../../components/model3d/workbench/WorkbenchToolRail')
+const { SketchStrip: SketchToolbox } = await import('../../ui2/sketch/strip')
 const { sketchSessionStore } = await import('../../components/model3d/workbench/sketchSessionStore')
 const {
   workbenchSketchDocumentPort,
@@ -50,8 +49,8 @@ const { createBlankSketch } = await import('../../lib/sketch/blankSketch')
 function workbenchSketch(solveStatus: Sketch['solveStatus']): Sketch {
   return {
     id: 'wo-201-workbench',
-    layerId: 'workbench',
-    entities: [],
+    layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
+    entities: [{ id: 'model-point', kind: 'point', construction: false, at: { x: 1, y: 2 } }],
     constraints: [],
     dimensions: [],
     solveStatus,
@@ -61,7 +60,7 @@ function workbenchSketch(solveStatus: Sketch['solveStatus']): Sketch {
 function persistedDefinedCamSketch(): Sketch {
   return {
     id: 'wo-204-cam',
-    layerId: 'wo-204-layer',
+    layers: [{ id: 'wo-204-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'wo-204-layer',
     entities: [
       { id: 'wo-204-user-point', kind: 'point', construction: false, at: { x: 4, y: 7 } },
     ],
@@ -75,7 +74,7 @@ function directVerdictCamSketch(): Sketch {
   const success = { dof: 0, conflicting: [], redundant: [] }
   return {
     id: 'wo-204-direct-verdict',
-    layerId: 'wo-204-layer',
+    layers: [{ id: 'wo-204-layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'wo-204-layer',
     entities: [
       {
         id: 'wo-204-line',
@@ -127,14 +126,8 @@ function bindWorkbenchSolver(
 }
 
 function renderWorkbenchRail(): void {
-  render(
-    <WorkbenchToolRail
-      sketchActive
-      modelingSections={[]}
-      sketchHistoryTools={[]}
-      onFinishSketch={() => {}}
-    />,
-  )
+  act(() => useCamStore.setState({ workspace: 'part' }))
+  render(<SketchToolbox />)
 }
 
 beforeEach(() => {
@@ -143,6 +136,8 @@ beforeEach(() => {
   __resetSketchDocumentPort()
   act(() => {
     useCamStore.setState({
+      workspace: 'cam',
+      viewer: { ...useCamStore.getState().viewer, mode: 'sketch' },
       activeSketch: createBlankSketch('wo-201-cam', () => 'blank'),
       sketchSolveStatus: null,
       sketchSelectedIds: [],
@@ -195,21 +190,21 @@ describe('WO-201 CAM definition chip', () => {
       useCamStore.setState({ activeSketch: persisted, sketchSolveStatus: persisted.solveStatus })
     })
     render(<SketchToolbox />)
-    expect(screen.getByTestId('cam-sketch-dof-chip').textContent).toContain('Fully defined')
+    expect(screen.getByTestId('sketch-definition').textContent).toContain('Fully defined')
     const dispatchesBefore = heldWorkerRequests.length
 
     act(dispatch)
 
     const pending = useCamStore.getState()
-    const chip = screen.getByTestId('cam-sketch-dof-chip')
+    const chip = screen.getByTestId('sketch-definition')
     expect(heldWorkerRequests).toHaveLength(dispatchesBefore + 1)
     expect(pending.sketchSolveStatus).toBeNull()
     expect(pending.activeSketch?.solveStatus).toBeNull()
-    expect(chip.className).not.toContain('sketch-def-chip-defined')
+    expect(chip.getAttribute('data-tone')).not.toBe('ok')
     expect(chip.textContent).toContain('Not solved')
 
     await new Promise((resolve) => setTimeout(resolve, 40))
-    expect(chip.className).not.toContain('sketch-def-chip-defined')
+    expect(chip.getAttribute('data-tone')).not.toBe('ok')
     expect(screen.queryByText('Fully defined')).toBeNull()
   })
 
@@ -219,20 +214,20 @@ describe('WO-201 CAM definition chip', () => {
       useCamStore.setState({ activeSketch: persisted, sketchSolveStatus: persisted.solveStatus })
     })
     render(<SketchToolbox />)
-    expect(screen.getByTestId('cam-sketch-dof-chip').textContent).toContain('Fully defined')
+    expect(screen.getByTestId('sketch-definition').textContent).toContain('Fully defined')
 
     act(() => useCamStore.getState().setActiveSketch(persisted))
 
     const pending = useCamStore.getState()
-    const chip = screen.getByTestId('cam-sketch-dof-chip')
+    const chip = screen.getByTestId('sketch-definition')
     expect(heldWorkerRequests).toHaveLength(1)
     expect(pending.sketchSolveStatus).toBeNull()
     expect(pending.activeSketch?.solveStatus).toBeNull()
-    expect(chip.className).not.toContain('sketch-def-chip-defined')
+    expect(chip.getAttribute('data-tone')).not.toBe('ok')
     expect(chip.textContent).toContain('Not solved')
 
     await new Promise((resolve) => setTimeout(resolve, 40))
-    expect(chip.className).not.toContain('sketch-def-chip-defined')
+    expect(chip.getAttribute('data-tone')).not.toBe('ok')
     expect(screen.queryByText('Fully defined')).toBeNull()
   })
 
@@ -287,14 +282,14 @@ describe('WO-201 CAM definition chip', () => {
 
     const reopened = useCamStore.getState()
     const stored = reopened.project.geometry[0].sketches?.[0]
-    const chip = screen.getByTestId('cam-sketch-dof-chip')
+    const chip = screen.getByTestId('sketch-definition')
     expect(opened).toBe(true)
     expect(heldWorkerRequests).toHaveLength(dispatchesBefore)
     expect(reopened.sketchSolveStatus).toBeNull()
     expect(reopened.activeSketch?.solveStatus).toBeNull()
     expect(stored?.solveStatus).toBeNull()
-    expect(chip.className).not.toContain('sketch-def-chip-defined')
-    expect(chip.textContent).toContain('Not solved')
+    expect(chip.getAttribute('data-tone')).not.toBe('ok')
+    expect(chip.textContent).toBe('Empty')
     expect(screen.queryByText('Fully defined')).toBeNull()
   })
 
@@ -312,17 +307,17 @@ describe('WO-201 CAM definition chip', () => {
       }))
     })
     render(<SketchToolbox />)
-    expect(screen.getByTestId('cam-sketch-dof-chip').textContent).toContain('Fully defined')
+    expect(screen.getByTestId('sketch-definition').textContent).toContain('Fully defined')
 
     act(() => useCamStore.getState().deleteSketchItems(['wo-204-user-point']))
 
     const empty = useCamStore.getState()
-    const chip = screen.getByTestId('cam-sketch-dof-chip')
+    const chip = screen.getByTestId('sketch-definition')
     expect(empty.activeSketch?.entities.some((entity) => !entity.construction)).toBe(false)
     expect(empty.sketchSolveStatus).toBeNull()
     expect(empty.activeSketch?.solveStatus).toBeNull()
     expect(heldWorkerRequests).toHaveLength(dispatchesAfterOpen)
-    expect(chip.className).not.toContain('sketch-def-chip-defined')
+    expect(chip.getAttribute('data-tone')).not.toBe('ok')
 
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(screen.queryByText('Fully defined')).toBeNull()
@@ -332,21 +327,22 @@ describe('WO-201 CAM definition chip', () => {
     expect(createBlankSketch('L', () => 'id').solveStatus).toBeNull()
 
     render(<SketchToolbox />)
-    const chip = screen.getByTestId('cam-sketch-dof-chip')
-    expect(chip.textContent).toContain('Not solved')
-    expect(chip.className).not.toContain('sketch-def-chip-defined')
+    const chip = screen.getByTestId('sketch-definition')
+    expect(chip.textContent).toBe('Empty')
+    expect(chip.getAttribute('data-tone')).not.toBe('ok')
     expect(screen.queryByText('Fully defined')).toBeNull()
 
     // Model a worker/module promise that never settles: neither host state
     // changes during the wait, so the rendered claim must remain neutral.
     await new Promise((resolve) => setTimeout(resolve, 40))
-    expect(chip.textContent).toContain('Not solved')
+    expect(chip.textContent).toBe('Empty')
     expect(screen.queryByText('Fully defined')).toBeNull()
   })
 
   it('notifies the mounted host through failed, recovered-defined, and under-defined verdicts', () => {
+    act(() => useCamStore.setState({ activeSketch: { ...persistedDefinedCamSketch(), solveStatus: null } }))
     render(<SketchToolbox />)
-    const chip = () => screen.getByTestId('cam-sketch-dof-chip')
+    const chip = () => screen.getByTestId('sketch-definition')
 
     act(() => {
       useCamStore.setState({
@@ -360,19 +356,19 @@ describe('WO-201 CAM definition chip', () => {
       })
     })
     expect(chip().textContent).toContain('Solve failed')
-    expect(chip().className).not.toContain('sketch-def-chip-defined')
+    expect(chip().getAttribute('data-tone')).not.toBe('ok')
 
     act(() => {
       useCamStore.setState({ sketchSolveStatus: { dof: 0, conflicting: [], redundant: [] } })
     })
     expect(chip().textContent).toContain('Fully defined')
-    expect(chip().className).toContain('sketch-def-chip-defined')
+    expect(chip().getAttribute('data-tone')).toBe('ok')
 
     act(() => {
       useCamStore.setState({ sketchSolveStatus: { dof: 3, conflicting: [], redundant: [] } })
     })
-    expect(chip().textContent).toContain('3 DoF')
-    expect(chip().className).not.toContain('sketch-def-chip-defined')
+    expect(chip().textContent).toContain('3 degrees of freedom')
+    expect(chip().getAttribute('data-tone')).not.toBe('ok')
   })
 })
 
@@ -388,13 +384,13 @@ describe('WO-201 workbench definition chip', () => {
     )
     renderWorkbenchRail()
 
-    const chip = () => screen.getByTestId('workbench-sketch-dof-chip')
+    const chip = () => screen.getByTestId('sketch-definition')
     expect(chip().textContent).toContain('Solver not ready')
-    expect(chip().className).not.toContain('sketch-def-chip-defined')
+    expect(chip().getAttribute('data-tone')).not.toBe('ok')
 
     availability = 'unavailable'
     await waitFor(() => expect(chip().textContent).toContain('Solver unavailable'))
-    expect(chip().className).not.toContain('sketch-def-chip-defined')
+    expect(chip().getAttribute('data-tone')).not.toBe('ok')
     expect(screen.queryByText('Fully defined')).toBeNull()
   })
 
@@ -409,7 +405,7 @@ describe('WO-201 workbench definition chip', () => {
     )
     renderWorkbenchRail()
 
-    const chip = () => screen.getByTestId('workbench-sketch-dof-chip')
+    const chip = () => screen.getByTestId('sketch-definition')
     expect(chip().textContent).toContain('Solver not ready')
 
     wrapper = {} as GcsWrapper
@@ -429,8 +425,8 @@ describe('WO-201 workbench definition chip', () => {
         sketch: workbenchSketch({ dof: 4, conflicting: [], redundant: [] }),
       })
     })
-    expect(chip().textContent).toContain('4 DoF')
-    expect(chip().className).not.toContain('sketch-def-chip-defined')
+    expect(chip().textContent).toContain('4 degrees of freedom')
+    expect(chip().getAttribute('data-tone')).not.toBe('ok')
   })
 
   it('replaces stale success with a rendered failure when an actual solve call crashes', () => {
@@ -461,7 +457,7 @@ describe('WO-201 workbench definition chip', () => {
       workbenchSketch(null),
     )
     renderWorkbenchRail()
-    expect(screen.getByTestId('workbench-sketch-dof-chip').textContent).toContain('Not solved')
+    expect(screen.getByTestId('sketch-definition').textContent).toContain('Not solved')
 
     const current = sketchSessionStore.getState().sketch!
     act(() => {
@@ -472,9 +468,9 @@ describe('WO-201 workbench definition chip', () => {
       })
     })
 
-    const chip = screen.getByTestId('workbench-sketch-dof-chip')
+    const chip = screen.getByTestId('sketch-definition')
     expect(chip.textContent).toContain('Solve failed')
-    expect(chip.className).toContain('sketch-def-chip-failed')
+    expect(chip.getAttribute('data-tone')).toBe('err')
     expect(chip.textContent).not.toContain('Fully defined')
   })
 })

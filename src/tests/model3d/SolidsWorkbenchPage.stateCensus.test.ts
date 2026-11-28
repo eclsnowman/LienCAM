@@ -7,11 +7,9 @@
 // Reads the real source file with node:fs rather than importing the component, so this test needs
 // neither jsdom nor a kernel -- it is a pure text-census check, fast and dependency-free.
 
-import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { STATE_CENSUS } from '../../components/model3d/debugSceneCensus'
-
-const SOURCE_PATH = new URL('../../components/model3d/SolidsWorkbenchPage.tsx', import.meta.url)
+import { readWorkbenchSplitSource } from './workbenchSplitSource'
 
 function extractHookNames(source: string): { useState: string[]; useRef: string[] } {
   const useState: string[] = []
@@ -28,7 +26,8 @@ function extractHookNames(source: string): { useState: string[]; useRef: string[
 }
 
 describe('WO UI-24-R2: SolidsWorkbenchPage state census completeness', () => {
-  const source = readFileSync(SOURCE_PATH, 'utf8')
+  // WO-3300: the page's code now lives in the files it was split into
+  const source = readWorkbenchSplitSource()
   const { useState, useRef } = extractHookNames(source)
 
   it('sanity: the source parse actually found hooks (a zero count means the regex/path broke, not that the component has none)', () => {

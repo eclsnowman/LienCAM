@@ -25,6 +25,8 @@ Object.defineProperty(globalThis, 'localStorage', {
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -167,6 +169,11 @@ beforeEach(async () => {
   }
   setup.operations.forEach((op, index) => stampGenerationCurrent(project, setup, op, opTools[index]))
   useCamStore.setState({ project, toolLibrary: tools, modelRefsVerifiedSinceLoad: true })
+  // Owner 2026-11-17: unrelated restart tests use measured H registers.
+  const table = useMachineToolTable.getState()
+  table.recordProbedZ(project.machine.id, 2, 12, 1)
+  table.recordProbedZ(project.machine.id, 1, 12, 1)
+  table.setReference(project.machine.id, 2)
   const connecting = connectMachine('bridge')
   await vi.advanceTimersByTimeAsync(300)
   await connecting
@@ -251,8 +258,8 @@ describe('WO-2608 restart finishes like a run from the top', () => {
       expect(useMachineControl.getState().job.phase).toBe('ready')
       expect(useMachineControl.getState().machineState).toBe('run')
     }
-    expect(screen.getByTestId('control-next-action').textContent).toMatch(/Program is running/)
-    expect(screen.getByTestId('control-next-action').textContent).not.toMatch(/checks passed|begins the program/)
+    expect(screen.getByTestId('control-next-action-sentence').textContent).toMatch(/Program is running/)
+    expect(screen.getByTestId('control-next-action-sentence').textContent).not.toMatch(/checks passed|begins the program/)
     expect(screen.getByTestId('control-cyclestart').hasAttribute('disabled')).toBe(true)
   })
 
@@ -272,7 +279,7 @@ describe('WO-2608 restart finishes like a run from the top', () => {
     expect(useMachineControl.getState().executingMoveId).toBeGreaterThan(0)
     expect(useMachineControl.getState().job.phase).toBe('ready')
     expect(screen.getByTestId('control-cyclestart').getAttribute('data-tooltip')).toBe('Machine must be idle.')
-    expect(screen.getByTestId('control-next-action').textContent).toBe('Wait for the machine to become idle.')
+    expect(screen.getByTestId('control-next-action-sentence').textContent).toBe('Wait for the machine to become idle.')
     expect(screen.getByTestId('control-cyclestart').hasAttribute('disabled')).toBe(true)
   })
 
@@ -293,11 +300,17 @@ describe('WO-2608 restart finishes like a run from the top', () => {
     if (useMachineControl.getState().toolChange === null) {
       await act(async () => { expect(await executeOperatorCycleStart()).toBe(true); await vi.advanceTimersByTimeAsync(2000) })
     }
+    // QA 11-27: the post lifts to the machine's safe top before the M6, so the
+    // park to the change position starts higher and takes longer.
+    for (let i = 0; i < 20 && useMachineControl.getState().toolChange?.step === 'parking'; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    }
     expect(useMachineControl.getState().toolChange, useMachineControl.getState().consoleLines.map(row => row.text).join('\n')).toMatchObject({ step: 'awaiting-swap', tool: 1 })
     await act(async () => { fireEvent.click(screen.getByTestId('control-tc-cancel')); await vi.advanceTimersByTimeAsync(1000) })
     expect(useMachineControl.getState().job.phase).toBe('ready')
-    expect(screen.getByTestId('control-progress-text').textContent).toMatch(/^0\/\d+ \(0%\)/)
-    expect(screen.getByTestId('control-progress-fill').style.width).toBe('0%')
+    expect(screen.getByTestId('control-progress-text').textContent).toMatch(/^0\/\d+ moves · 0% time/)
+    // Owner 2026-11-17 (P4): progress changes its transform without relayout.
+    expect(screen.getByTestId('control-progress-fill').style.transform).toBe('scaleX(0)')
     const line = stagedProgramContext()!.text.split(/\r?\n/).findIndex(raw => /^X30(?:\.0+)?(?:\s|$)/.test(raw)) + 1
     expect(line).toBeGreaterThan(1)
     await act(async () => {
@@ -311,6 +324,9 @@ describe('WO-2608 restart finishes like a run from the top', () => {
       await act(async () => { expect(await executeOperatorCycleStart()).toBe(true); await vi.advanceTimersByTimeAsync(2000) })
     }
     expect(frames.slice(mark).some(frame => frame.m === 'startJob')).toBe(true)
+    for (let i = 0; i < 20 && useMachineControl.getState().toolChange?.step === 'parking'; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    }
     expect(getMachineController().status().workPos?.x).toBe(30)
     expect(useMachineControl.getState().toolChange).toMatchObject({ step: 'awaiting-swap', tool: 1 })
   })
@@ -331,7 +347,7 @@ describe('WO-2608 restart finishes like a run from the top', () => {
     expect(await executeOperatorCycleStart()).toBe(true)
     await vi.advanceTimersByTimeAsync(2000)
     expect(useMachineControl.getState().toolChange).toMatchObject({ step: 'awaiting-swap', tool: 1 })
-    expect(useMachineControl.getState().toolChange!.message).toMatch(/Start the spindle.*RPM/)
+    expect(useMachineControl.getState().toolChange!.message).toMatch(/Start spindle:.*RPM/)
     const measured = continueGuidedToolChange({ positioningFeed: 1000, fastFeed: 400, slowFeed: 50,
       retract: 2, maxTravel: 30, surfaceClearance: 5, overtravel: 5, crossOverLift: 10, padThickness: 10 },
       z => { table.recordProbedZ(machine.id, 1, z, 2); return { ok: applyToolLengthOffset(z - 12) } })
@@ -374,7 +390,12 @@ describe('WO-2608 restart finishes like a run from the top', () => {
     render(<><ProgramPanel /><ControlTransportBar /></>)
     expect(screen.getByTestId('control-runfrom-input')).toBeTruthy()
     // WO-2686 (the operator, 10-08): the end sentence names CYCLE START, which runs it from line 1.
-    expect(screen.getByTestId('control-next-action').textContent).toContain('CYCLE START runs the program from line 1.')
-    expect(screen.getByTestId('control-next-action').textContent).not.toContain('load the toolpath again')
+    expect(screen.getByTestId('control-next-action-sentence').textContent).toContain('CYCLE START runs the program from line 1.')
+    expect(screen.getByTestId('control-next-action-sentence').textContent).not.toContain('load the toolpath again')
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

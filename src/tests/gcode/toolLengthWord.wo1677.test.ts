@@ -68,3 +68,21 @@ describe('WO-1677: the tool table length is folded into the Z a G43 H governs', 
     expect(zs(read)).toEqual([10, 55.2])
   })
 })
+
+// Owner 2026-11-17: the geometry route owns a register; file Z stays in WCS.
+it('register mode orders T, M6, all TLO forms and same-block targets; G53 bypasses the register for one block', () => {
+  const read = program([
+    'G21 G90', 'T3 M6', 'T5', 'G43', 'G0 Z10',
+    'G43 H0 G0 Z11', 'G43.1 Z5', 'G0 Z12',
+    'G44 H3 G0 Z13', 'G53 G0 X20', 'G53 G0 Z8', 'G0 X0',
+    'G49', 'G0 Z14', 'M30',
+  ].join('\n'), { toolLengthRegister: true })
+  expect(zs(read)).toEqual([10, 11, 12, 13, 13, 51.2, 51.2, 14])
+  expect(read.moves[4].machineAbsolute).toEqual({ x: 20 })
+  expect(read.moves[5].machineAbsolute).toEqual({ z: 8 })
+  expect(read.moves[6].machineAbsolute).toBeUndefined()
+  expect(read.items.filter((item) => item.kind === 'tool-length-offset').map((item) => item.command)).toEqual([
+    { mode: 'table', tool: 3, sign: 1 }, { mode: 'cancel' },
+    { mode: 'direct', valueMm: 5 }, { mode: 'table', tool: 3, sign: -1 }, { mode: 'cancel' },
+  ])
+})

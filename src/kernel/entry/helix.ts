@@ -61,6 +61,8 @@ export interface HelixSpec {
   sampling: HelixSampling
   /** Feed every helix move carries (absent: no feed word, as the 3D IR). */
   feed?: number
+  /** 'arcs' only: feed of the first (positioning) move. Default `feed`. */
+  entryFeed?: number
   /** Default 'helix'. */
   role?: MoveRole
   /** Angle of the first point (radians). Default 0 = +X of the centre. */
@@ -225,7 +227,7 @@ function arcHelix(moves: ToolpathMove[], h: HelixSpec): Vec2 {
     return { x: cx + radius * Math.cos(ang), y: cy + radius * Math.sin(ang) }
   }
   const start = at(0)
-  moves.push({ type: 'feed', x: start.x, y: start.y, z: startZ, feed, role })
+  moves.push({ type: 'feed', x: start.x, y: start.y, z: startZ, feed: h.entryFeed ?? feed, role })
   const segments = Math.max(1, Math.ceil(totalAngleAbs / Math.PI - 1e-9))
   let prev = start
   for (let k = 1; k <= segments; k++) {
@@ -324,6 +326,8 @@ export interface ThreadHelixSpec {
   topZ: number
   dir: 1 | -1
   feed: number
+  /** helixArcs only: feed of the first (positioning) move. Default `feed`. */
+  entryFeed?: number
   startAngle?: number
   role?: 'helix'
   descend?: boolean
@@ -356,7 +360,7 @@ export function helixArcs(spec: ThreadHelixSpec): ToolpathMove[] {
   if (spec.pitch <= 0) throw new Error('generateHelixArcs: pitch must be > 0')
   if (spec.topZ <= spec.bottomZ) throw new Error('generateHelixArcs: topZ must be > bottomZ')
   const moves: ToolpathMove[] = []
-  buildHelix(moves, threadSpec(spec, { kind: 'arcs' }))
+  buildHelix(moves, { ...threadSpec(spec, { kind: 'arcs' }), entryFeed: spec.entryFeed })
   return moves
 }
 

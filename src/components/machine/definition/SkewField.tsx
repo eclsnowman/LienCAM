@@ -146,7 +146,7 @@ export const SKEW_NOT_APPLIED =
  * looks at Motion, and a half-typed measurement vanishing on a tab click is
  * exactly the silently-swallowed keystroke this field exists not to do.
  */
-export function SkewField({ machine, typed, onTyped, onChange, standalone = false }: {
+export function SkewField({ machine, typed, onTyped, onChange, standalone = false, unitsInside = false }: {
   machine: MachineConfig
   /** What is in the box as typed. `null` means "nobody has typed here since
    *  the panel opened on this machine", and then the box shows THE RECORD - so
@@ -159,6 +159,8 @@ export function SkewField({ machine, typed, onTyped, onChange, standalone = fals
    *  slaved-axis row to sit on: one with a definition that declares no gantry
    *  pairing, one with no controller definition at all. */
   standalone?: boolean
+  /** New UI: reuse the kit number frame without replacing this field's typed-text writer. */
+  unitsInside?: boolean
 }) {
   useText('control-screens-not-probing')
   const stored = machineSkew(machine)
@@ -197,6 +199,7 @@ export function SkewField({ machine, typed, onTyped, onChange, standalone = fals
           }}
         >
           {standalone && <span style={{ flex: 'none' }}>{controlText('SkewField.text006')}</span>}
+          <span className={unitsInside ? 'kit-field kit-number ui2-machine-stored-number' : undefined}>
           <input
             className="mform-input mform-input-mono"
             type="text"
@@ -208,7 +211,9 @@ export function SkewField({ machine, typed, onTyped, onChange, standalone = fals
             onChange={(e) => write(e.target.value)}
             style={{ flex: 'none', width: 78 }}
           />
-          <span style={{ flex: 'none' }}>{controlText('SkewField.text009')}</span>
+          {unitsInside && <span className="kit-unit">{controlText('SkewField.text009')}</span>}
+          </span>
+          {!unitsInside && <span style={{ flex: 'none' }}>{controlText('SkewField.text009')}</span>}
         </label>
 
         {/* THE STATUS OF THE RECORD, IN WORDS, always rendered - and note that

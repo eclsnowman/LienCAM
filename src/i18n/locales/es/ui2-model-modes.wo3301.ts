@@ -11,6 +11,8 @@ const ui2ModelModes: Translation<'ui2-model-modes.wo3301'> = {
   exitDrawing: 'Salir de Dibujo',
   groupFinish: 'Terminar',
   groupHistory: 'Historial',
+  groupShape: 'Forma',
+  groupBuild: 'Construir',
   groupDimension: 'Cotas',
   groupAnnotate: 'Anotar',
   groupSheet: 'Hoja',

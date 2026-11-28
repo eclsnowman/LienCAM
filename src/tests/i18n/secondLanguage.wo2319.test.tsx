@@ -33,12 +33,12 @@ vi.mock('../../i18n/catalogs', async (importOriginal) => {
     loadCatalog: async (language: string) => {
       if (language !== 'de') return real.loadCatalog(language)
       germanLoads()
-      return { language: { section: 'Sprache' } }
+      return { language: { label: 'Sprache' } }
     },
   })
 })
 
-const { SettingsModal } = await import('../../components/modals/SettingsModal')
+const { SettingsModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs, UI_PREFS_STORAGE_KEY } = await import('../../store/uiPrefs')
 const { i18n, applyLanguage } = await import('../../i18n')
@@ -51,17 +51,17 @@ describe('WO-2319: a second catalog adds a choice with no further code', () => {
     render(<SettingsModal />)
     act(() => { useCamStore.getState().openModal('settings') })
 
-    act(() => { fireEvent.click(screen.getByTestId('settings-language')) })
-    const options = within(screen.getByRole('listbox')).getAllByRole('option')
+    act(() => { fireEvent.click(screen.getByTestId('settings2-language')) })
+    const options = within(screen.getByTestId('settings2-language')).getAllByRole('option')
     expect(options.map((option) => option.textContent)).toEqual(['English', 'Deutsch'])
 
-    act(() => { fireEvent.click(screen.getByTestId('settings-language-option-de')) })
+    act(() => { fireEvent.change(screen.getByTestId('settings2-language').querySelector('select')!, { target: { value: 'de' } }) })
     await waitFor(() => {
-      expect(screen.getByTestId('settings-language-header').textContent).toBe('Sprache')
+      expect(screen.getByTestId('settings2-language').querySelector('select')?.getAttribute('aria-label')).toBe('Sprache')
     })
     expect(germanLoads).toHaveBeenCalledTimes(1)
     // The German file has no 'label' - English shows instead of a blank.
-    expect(screen.getByText('Interface language')).not.toBeNull()
+    expect(screen.getByText('Display units')).not.toBeNull()
     expect(document.documentElement.lang).toBe('de')
     expect((JSON.parse(memStorage.getItem(UI_PREFS_STORAGE_KEY)!) as { state: { language: string } }).state.language).toBe('de')
 
@@ -78,7 +78,7 @@ describe('WO-2319: a second catalog adds a choice with no further code', () => {
       useUiPrefs.getState().setLanguage('en')
       await applyLanguage('en')
     })
-    expect(screen.getByTestId('settings-language-header').textContent).toBe('Language')
+    expect(screen.getByTestId('settings2-language').querySelector('select')?.getAttribute('aria-label')).toBe('Interface language')
     expect(document.documentElement.lang).toBe('en')
   })
 })

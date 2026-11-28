@@ -379,7 +379,7 @@ describe('Loop-consumer census (SKC-47-R2) — derived mechanically from source'
 // is retained below as a SECOND fixture, now asserted to bake to ONE CLOSED loop and driven into two
 // real builders to prove the SKC-48 chaining actually produces cuttable geometry.
 function sketch(entities: SketchEntity[]): Sketch {
-  return { id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 const line = (id: string, ax: number, ay: number, bx: number, by: number): SketchEntity => ({
   id, kind: 'line', construction: false, start: { x: ax, y: ay }, end: { x: bx, y: by },
@@ -435,7 +435,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function contourPayload(loops: LoopData[]): ContourWorkerPayload {
@@ -536,7 +536,7 @@ function acPayload(loops: LoopData[]): ACWorkerPayload {
   return {
     opId: 'op1', setupId: 's1',
     params: {
-      geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+      geometryId: 'g1', loopIds: [],
       stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
       helixDiameter: 90, tolerance: 0.02,
     } as ACParams,
@@ -580,8 +580,12 @@ describe('Loop-consumer census — refusal rows drive their builder with the par
     p.params.loopIds = [arcLoop.id]
     expect(() => buildThreadMillToolpath(p)).toThrow(TABLE.COMPUTE_THREAD_MILL.refusalPattern!)
   })
-  it('Chamfer throws the named refusal', () => {
-    expect(() => buildChamferToolpath(chamferPayload(PARTIAL_ELLIPSE_LOOPS))).toThrow(TABLE.COMPUTE_CHAMFER.refusalPattern!)
+  // Re-pin (owner 11-27, 7d44a138d4): a Chamfer with nothing picked cuts every closed loop, and
+  // open paths only when there is no closed loop, so the open-only fixture is now cut, not refused.
+  // The named refusal stays for a payload with no loop at all.
+  it('Chamfer throws the named refusal when there is no loop, and cuts the open paths when there is no closed one', () => {
+    expect(() => buildChamferToolpath(chamferPayload([]))).toThrow(TABLE.COMPUTE_CHAMFER.refusalPattern!)
+    expect(buildChamferToolpath(chamferPayload(PARTIAL_ELLIPSE_LOOPS)).length).toBeGreaterThan(0)
   })
   it('Face throws the named refusal (builder-boundary defense-in-depth)', () => {
     expect(() => buildFaceToolpath(facePayload(PARTIAL_ELLIPSE_LOOPS))).toThrow(TABLE.COMPUTE_FACE.refusalPattern!)

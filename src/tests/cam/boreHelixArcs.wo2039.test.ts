@@ -173,7 +173,7 @@ describe('WO-2039 part 1: generateHelixArcs is the chord helix, as arcs', () => 
 
 /** Operator's machine session 09-26, final-export.nc lines 10686-49474 (pin ed347e510). */
 const BEFORE = { lines: 38_796, g1: 38_744, arcs: 24, boardSeconds: 82 }
-const EVIDENCE_DIR = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-2039')
+const EVIDENCE_DIR = join(process.cwd(), '.test-scratch', 'src', 'tests', 'evidence', 'WO-2039')
 
 interface BoreRun {
   moves: ToolpathMove[]
@@ -256,11 +256,16 @@ describe('WO-2039 part 2: Full Suite Test / Setup 1 / Bore 3 through Generate + 
     })
     if (!read.ok) throw new Error(`the posted file was refused: ${read.refusal.message}`)
     const moves = read.program.moves
-    // The helix reads back as arcs that step Z, not as chords.
-    expect(moves.filter((m, i) => isArc(m) && i > 0 && m.z !== moves[i - 1].z).length).toBeGreaterThan(1000)
-    // Held 100 mm below the work Z so the whole bore sits inside the simulated travel.
+    // WO-3403 (c70b1e057d): the owner approved "Min 1 mm per turn + single finish
+    // descent" on 11-03. Bore 3 now has exactly 32 Z-stepping arcs; the old
+    // >1000 pin described the superseded slow helix, not the arc contract.
+    expect(moves.filter((m, i) => isArc(m) && i > 0 && m.z !== moves[i - 1].z).length).toBe(32)
+    expect(motionCounts(run.span).g1).toBe(0)
+    // WO-3123 (219165a483f): the authored approach is G53 Z-5. Model the
+    // max-zero Z travel that command uses, with the cut 100 mm below zero.
+    // A min-zero Z fixture incorrectly refused the approved approach itself.
     const wcs = {
-      id: 'g54', label: 'G54', fixtureOffset: 54, origin: { x: 0, y: 0, z: -100 },
+      id: 'g54', label: 'G54', fixtureOffset: 54, origin: { x: 0, y: 0, z: 100 },
       xAxis: { x: 1, y: 0, z: 0 }, yAxis: { x: 0, y: 1, z: 0 }, zAxis: { x: 0, y: 0, z: 1 },
     } as WCS
     const built = buildStraightLineProgram(moves, wcs, 5000, { opId: 'wo2039', setupId: 'setup-1' })
@@ -270,16 +275,19 @@ describe('WO-2039 part 2: Full Suite Test / Setup 1 / Bore 3 through Generate + 
 
     vi.useFakeTimers()
     const noop = () => {}
-    const events = new Proxy({}, { get: () => noop }) as unknown as ControllerEvents
+    const alarms: unknown[][] = []
+    const events = new Proxy({}, { get: (_, key) => key === 'onAlarm'
+      ? (...args: unknown[]) => { alarms.push(args) } : noop }) as unknown as ControllerEvents
     const HOME = { homesToward: 'min' as const, machineZeroAt: 'min' as const }
+    const Z_HOME = { homesToward: 'max' as const, machineZeroAt: 'max' as const }
     const controller = new SimulatedController(events, {
-      travelMm: { x: 738, y: 724.5, z: 128.9 }, homeConvention: { x: HOME, y: HOME, z: HOME },
+      travelMm: { x: 738, y: 724.5, z: 128.9 }, homeConvention: { x: HOME, y: HOME, z: Z_HOME },
     })
     try {
       await controller.connect({ kind: 'none' })
       await vi.advanceTimersByTimeAsync(2000)
       expect(controller.loadProgram(built.program)).toEqual({ ok: true, reason: null })
-      expect(controller.startJob()).toBe(true)
+      expect(controller.startJob(), JSON.stringify({ alarms, status: controller.status() })).toBe(true)
       let simMs = 0
       while (controller.programProgress().lastCompletedId !== lastId && simMs < 600_000) {
         await vi.advanceTimersByTimeAsync(500)
@@ -290,7 +298,7 @@ describe('WO-2039 part 2: Full Suite Test / Setup 1 / Bore 3 through Generate + 
       const pos = controller.status().machinePos!
       expect(pos.x).toBeCloseTo(end.x, 3)
       expect(pos.y).toBeCloseTo(end.y, 3)
-      expect(pos.z).toBeCloseTo(end.z + 100, 3)
+      expect(pos.z).toBeCloseTo(end.z - 100, 3)
       simSummary = { steps: steps.length, arcSteps: steps.filter(st => st.kind === 'arc').length, simulatedSeconds: simMs / 1000 }
       console.info('[WO-2039] simulated board', JSON.stringify(simSummary))
     } finally {

@@ -3,7 +3,7 @@
 // WO-2025: the guided tool change says what it does. Driven on the simulator
 // through the production ProgramPanel (the WO-2017 staged-M6 harness):
 //   1. the M6 hold console no longer tells the operator to set the work Z zero;
-//   2. the card names the setter;
+//   2. the card explains measuring here when this fixture has no setter;
 //   3. after Continue one console line gives the measured length and the offset.
 // (The path check across the guided excursion is WO-2033's.)
 
@@ -124,12 +124,14 @@ describe('WO-2025: the guided tool change says what it does', () => {
     // so the hold still hands it to the operator (review FAIL, opus-critic).
     const hold = holdLine()
     expect(hold).toContain('This app has no link to the spindle, so it cannot stop it - switch it off at the machine.')
-    expect(hold).toContain('Z work zero is not changed')
+    expect(hold).toContain('its tool length register takes the measured difference')
     expect(hold).not.toMatch(/then set the .* Z work zero/)
 
     const card = useMachineControl.getState().toolChange
     expect(card?.step).toBe('awaiting-swap')
-    expect(card?.message).toContain('tool setter')
+    // Owner 2026-11-10, card #763: show the setter note only without a setter.
+    expect(card?.message).toContain('Continue measures here (no setter) and resumes.')
+    expect(card?.message).not.toContain('tool setter')
     expect(card?.message).not.toContain('right where the machine is parked')
 
     fireEvent.click(screen.getByTestId('control-tc-continue'))
@@ -138,7 +140,7 @@ describe('WO-2025: the guided tool change says what it does', () => {
 
     const lines = consoleText()
     expect(lines.some((l) => /then set the .* Z work zero/.test(l))).toBe(false)
-    expect(lines.some((l) => l.includes('Z work zero is not changed'))).toBe(true)
+    expect(lines.some((l) => l.includes('its tool length register takes the measured difference'))).toBe(true)
     const measured = lines.filter((l) => /^T2 measured: contact at machine Z .* Tool length offset .* mm applied\.$/.test(l))
     expect(measured).toHaveLength(1)
   })
@@ -164,7 +166,7 @@ describe('WO-2025: the guided tool change says what it does', () => {
 
     expect(consoleText().some((l) => l.includes('Macro "Dust shoe off" (M6) has ended'))).toBe(true)
     expect(holdLine()).toContain('switch it off at the machine')
-    expect(holdLine()).toContain('Z work zero is not changed')
+    expect(holdLine()).toContain('its tool length register takes the measured difference')
     expect(useMachineControl.getState().toolChange?.step).toBe('awaiting-swap')
     fireEvent.click(screen.getByTestId('control-tc-continue'))
     for (let t = 0; t <= 20000 && useMachineControl.getState().job.phase !== 'complete'; t += 10) await advance(10)
@@ -172,7 +174,7 @@ describe('WO-2025: the guided tool change says what it does', () => {
 
     const lines = consoleText()
     expect(lines.some((l) => /then set the .* Z work zero/.test(l))).toBe(false)
-    expect(lines.some((l) => l.includes('Z work zero is not changed'))).toBe(true)
+    expect(lines.some((l) => l.includes('its tool length register takes the measured difference'))).toBe(true)
     expect(lines.filter((l) => /^T2 measured: contact at machine Z .* Tool length offset .* mm applied\.$/.test(l))).toHaveLength(1)
   })
 
@@ -219,7 +221,7 @@ describe('WO-2025: the guided tool change says what it does', () => {
       await advance(4000)
       const hold = holdLine()
       expect(hold).toContain('the tool has retracted clear and the spindle is stopped.')
-      expect(hold).toContain('Z work zero is not changed')
+      expect(hold).toContain('its tool length register takes the measured difference')
       expect(hold).not.toMatch(/then set the .* Z work zero/)
       expect(hold).not.toContain('cannot stop it')
       expect(spindleOff).toHaveBeenCalled()
@@ -243,7 +245,7 @@ describe('WO-2025: describeToolChangeHold keeps every spindle clause when the ch
     expect(manual).toContain(switchOff)
     expect(guided).toContain(switchOff)
     expect(guided).toContain('at 18000 RPM CW')
-    expect(guided).toContain('G54 Z work zero is not changed; the new tool is measured at the setter.')
+    expect(guided).toContain('The new tool is measured at the setter; its tool length register takes the measured difference.')
     expect(guided).not.toMatch(/then set the .* Z work zero/)
     expect(manual).toMatch(/then set the G54 Z work zero/)
     // Continue measures and resumes in one press: no promised step in between.
@@ -258,7 +260,7 @@ describe('WO-2025: describeToolChangeHold keeps every spindle clause when the ch
     expect(describeToolChangeHold(hold, true, spindle).startsWith(stopped)).toBe(true)
     const guided = describeToolChangeHold(hold, true, spindle, true)
     expect(guided.startsWith(stopped)).toBe(true)
-    expect(guided).toContain('Take T1 out and fit T2 - the G54 Z work zero is not changed')
+    expect(guided).toContain('Take T1 out and fit T2. The new tool is measured at the setter')
     expect(guided).not.toMatch(/then set the .* Z work zero/)
   })
 })

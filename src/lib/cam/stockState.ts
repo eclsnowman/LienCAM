@@ -1,3 +1,4 @@
+import { stockShapeTops, type StockVolume } from '../geometry/stockShape'
 import type { CutterSpec } from '../../cam3d/kernel/types'
 import {
   DEFAULT_CELL_BUDGET,
@@ -282,7 +283,7 @@ function frozenColumns(state: ConservativeStockColumns): ConservativeStockColumn
 }
 
 export function createConservativeStockColumns(
-  bounds: Readonly<Box3>, resolutionMm: number, maxColumns = DEFAULT_CELL_BUDGET,
+  bounds: Readonly<Box3>, resolutionMm: number, maxColumns = DEFAULT_CELL_BUDGET, volume?: StockVolume,
 ): ConservativeStockColumns {
   assertBox(bounds, 'ConservativeStock.bounds')
   // Reuse budget policy, NEVER its Float32 material samples (which can round
@@ -303,7 +304,9 @@ export function createConservativeStockColumns(
     ? [`Cell budget (${maxColumns}) forced coarsening to ${grid.cell} mm.`] : []
   return frozenColumns({ representation: 'full-cell-upper-envelope-v1', bounds,
     resolutionMm: grid.cell, requestedResolutionMm: resolutionMm, nx, ny, warnings,
-    roundingAllowanceMm: allowance, topZ: Array(nx * ny).fill(bounds.maxZ) })
+    roundingAllowanceMm: allowance, topZ: volume
+      ? [...stockShapeTops(volume, { x0: bounds.minX, y0: bounds.minY, nx, ny, cell: grid.cell })]
+      : Array(nx * ny).fill(bounds.maxZ) })
 }
 
 function requireConservativeCut(cut: StockCut): void {

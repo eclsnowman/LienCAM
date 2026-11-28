@@ -8,13 +8,16 @@ vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache'
 }))
 const picture = 'data:image/png;base64,aGVsbG8='
 vi.mock('../../lib/projectOpen/thumbnail', () => typedMock<typeof import('../../lib/projectOpen/thumbnail')>({ captureProjectThumbnail: vi.fn(async () => 'data:image/png;base64,aGVsbG8=') }))
-const { DemoExamplePickerModal, DEMO_EXAMPLES, ProjectStartupFlow } = await import('../../components/modals/DemoExamplePickerModal')
-const { TopToolbar } = await import('../../components/toolbar/TopToolbar')
-const { ConfirmModal } = await import('../../components/modals/ConfirmModal')
-const { SettingsModal } = await import('../../components/modals/SettingsModal')
-const { HelpCenterModal } = await import('../../components/modals/HelpCenterModal')
+const { DemoExamplePickerModal, DEMO_EXAMPLES, ProjectStartupFlow } = await import('../support/newUiSurfaces')
+const { TopToolbar } = await import('../support/newUiSurfaces')
+const { ConfirmModal } = await import('../../ui2/confirm/ConfirmModal')
+
+const { HelpCenterModal } = await import('../support/newUiSurfaces')
 const { useCamStore, liveProjectSaveState } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
+const { observeProjectOpen } = await import('../support/observeProjectOpen')
+const { setHomeExamples, setHomeAtStart } = await import('../../ui2/home/homeModel')
+const stopObserving: Array<() => void> = []
 const { useProjectPicker } = await import('../../lib/projectOpen/picker')
 const { openProjectText } = await import('../../lib/projectOpen/actions')
 const { projectThumbnail } = await import('../../lib/projectOpen/host')
@@ -38,11 +41,14 @@ beforeEach(async () => {
   useCamStore.setState({ activeModal: null, machineChoiceRequired: false })
   useUiPrefs.getState().setProjectOpenDirectly(false)
   useProjectPicker.getState().close()
+  setHomeExamples(true)
+  setHomeAtStart(false)
   host = makeHost()
   vi.stubGlobal('liencamHost', host)
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, text: async () => replacement })))
 })
 afterEach(() => {
+  for (const stop of stopObserving.splice(0)) stop()
   cleanup()
   useCamStore.getState().resolveConfirm(false)
   useProjectPicker.getState().close()
@@ -50,9 +56,19 @@ afterEach(() => {
 })
 function picker() {
   const opened = vi.fn()
+  stopObserving.push(observeProjectOpen(opened))
   render(<><DemoExamplePickerModal onDismiss={() => {}} onOpened={opened} /><ConfirmModal /></>)
   return opened
 }
+// Re-pinned 11-05 (rule 7): the recent card's path moved from title to the themed data-tooltip
+// (c4a1e4ecb2, titleTooltip debt paid to 0); the card is found by that tooltip now.
+function recentCard(path: string): HTMLElement {
+  const name = path.endsWith('/missing.camproject') ? 'Missing' : 'Plate'
+  const el = [...document.querySelectorAll<HTMLElement>('.ui2-start-job')].find(row => row.querySelector('.ui2-start-title')?.textContent === name)?.querySelector<HTMLElement>('.ui2-start-card')
+  if (!el) throw new Error(`no recent card for ${path}`)
+  return el
+}
+const findRecentCard = (path: string) => waitFor(() => recentCard(path))
 async function choose(choice: 'cancel' | 'alt' | 'confirm') {
   await screen.findByTestId('confirm-dialog')
   fireEvent.click(screen.getByTestId(`confirm-dialog-${choice}`))
@@ -61,11 +77,12 @@ it('lists cached desktop pictures, folder and missing-file removal without readi
   picker()
   await screen.findByText('Plate')
   expect(host.openProjectFile).not.toHaveBeenCalled()
-  expect(screen.getAllByText('C:/parts', { selector: '.project-folder' })[0]).toBeTruthy()
-  expect(screen.getByTitle('C:/parts/missing.camproject').hasAttribute('disabled')).toBe(true)
+  fireEvent.focus(recentCard('C:/parts/plate.camproject'))
+  expect((await screen.findByRole('tooltip')).textContent).toContain('C:/parts/plate.camproject')
+  expect(recentCard('C:/parts/missing.camproject').hasAttribute('disabled')).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Remove Missing from list' }))
   await waitFor(() => expect(host.removeRecentProject).toHaveBeenCalledWith('C:/parts/missing.camproject'))
-  expect(document.querySelector('.project-recent img')?.getAttribute('src')).toBe(picture)
+  expect(document.querySelector('.ui2-start-job img')?.getAttribute('src')).toBe(picture)
 })
 it('web exposes Examples and Browse without path recents; Full Suite is first', () => {
   vi.stubGlobal('liencamHost', undefined)
@@ -73,50 +90,48 @@ it('web exposes Examples and Browse without path recents; Full Suite is first', 
   expect(screen.queryByText('Recent projects')).toBeNull()
   expect(screen.getByRole('button', { name: 'Browse...' })).toBeTruthy()
   expect(DEMO_EXAMPLES[0].label).toBe('Full Suite')
-  expect(document.querySelector('.project-example-card')?.textContent).toContain('Full Suite')
+  expect(document.querySelector('[data-testid="ui2-start-examples"] .ui2-start-card')?.textContent).toContain('Full Suite')
 })
-it('returning users see recents first and can reveal and collapse examples', async () => {
+it('returning users can hide and reveal examples with the persisted New UI choice', async () => {
   picker()
   await screen.findByText('Plate')
-  expect(screen.queryByRole('button', { name: /Full Suite/ })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Show examples' }).getAttribute('aria-expanded')).toBe('false')
-  expect(screen.getByRole('button', { name: 'Browse...' }).classList.contains('project-picker-browse')).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: 'Examples' }))
+  const show = screen.getByTestId('ui2-start-show-examples').querySelector('input')!
+  expect(show.checked).toBe(true)
   expect(screen.getByRole('button', { name: /Full Suite/ })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Hide examples' }))
+  fireEvent.click(show)
+  expect(show.checked).toBe(false)
   expect(screen.queryByRole('button', { name: /Full Suite/ })).toBeNull()
+  fireEvent.click(show)
+  expect(show.checked).toBe(true)
+  expect(screen.getByRole('button', { name: /Full Suite/ })).toBeTruthy()
 })
 it('first-time desktop visitors keep examples visible after recents load', async () => {
   host.recentProjects.mockResolvedValueOnce([])
   picker()
   expect(await screen.findByRole('button', { name: /Full Suite/ })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Hide examples' }).getAttribute('aria-expanded')).toBe('true')
+  expect((screen.getByTestId('ui2-start-show-examples').querySelector('input') as HTMLInputElement).checked).toBe(true)
 })
 it('the explicit Help Examples route stays expanded for returning users', async () => {
   render(<DemoExamplePickerModal initialSection="examples" onDismiss={() => {}} onOpened={() => {}} />)
   await screen.findByText('Plate')
   expect(screen.getByRole('button', { name: /Full Suite/ })).toBeTruthy()
 })
-it('toolbar opens the shared window; the preference bypasses it and Settings turns it off', async () => {
-  render(<><TopToolbar /><ProjectStartupFlow /><SettingsModal /></>)
-  fireEvent.click(screen.getByRole('button', { name: 'Open project' }))
-  await screen.findByRole('dialog', { name: 'Open a project' })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Always go straight to the file browser' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Close project picker' }))
+it('File Open reaches the desktop browser and Home reaches the shared start window', async () => {
   host.openProjectFile.mockResolvedValueOnce(null as never)
-  fireEvent.click(screen.getByRole('button', { name: 'Open project' }))
+  render(<><TopToolbar /><ProjectStartupFlow /></>)
+  fireEvent.click(screen.getByTestId('ui2-home'))
+  fireEvent.click(screen.getByTestId('ui2-home-open'))
   await waitFor(() => expect(host.openProjectFile).toHaveBeenCalledOnce())
   expect(useProjectPicker.getState().section).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Application settings' }))
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Always go straight to the file browser' }))
-  expect(useUiPrefs.getState().projectOpenDirectly).toBe(false)
+  fireEvent.click(screen.getByTestId('ui2-home-page'))
+  await screen.findByRole('dialog', { name: 'Home' })
 })
 it('both Help entry points open the shared picker on Examples even when bypass is enabled', () => {
   useUiPrefs.getState().setProjectOpenDirectly(true)
   useCamStore.getState().openModal('help')
   render(<HelpCenterModal />)
   const buttons = screen.getAllByRole('button', { name: 'Open an example project' })
-  expect(buttons).toHaveLength(2)
+  expect(buttons).toHaveLength(1)
   fireEvent.click(buttons[0])
   expect(useProjectPicker.getState().section).toBe('examples')
   expect(useCamStore.getState().activeModal).toBeNull()
@@ -134,8 +149,7 @@ describe.each(['recent', 'browse', 'example'])('%s preserves the real unsaved-wo
   async function start() {
     act(() => useCamStore.getState().updateProjectMeta({ name: 'Unsaved work' }))
     const opened = picker()
-    if (route === 'example') fireEvent.click(screen.getByRole('button', { name: 'Examples' }))
-    if (route === 'recent') fireEvent.click(await screen.findByTitle('C:/parts/plate.camproject'))
+    if (route === 'recent') fireEvent.click(await findRecentCard('C:/parts/plate.camproject'))
     else fireEvent.click(screen.getByRole('button', { name: route === 'browse' ? 'Browse...' : /Fixture Plate/ }))
     return opened
   }
@@ -187,7 +201,7 @@ describe.each(['recent', 'browse'])('%s reopens the current disk path after the 
     })
     act(() => useCamStore.getState().updateProjectMeta({ name: 'Same-path unsaved edit' }))
     const opened = picker()
-    if (route === 'recent') fireEvent.click(await screen.findByTitle(path))
+    if (route === 'recent') fireEvent.click(await findRecentCard(path))
     else fireEvent.click(screen.getByRole('button', { name: 'Browse...' }))
     await screen.findByTestId('confirm-dialog')
     return { opened, disk: () => JSON.parse(disk) }

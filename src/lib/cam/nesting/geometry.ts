@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2015 Jack Qiao
 /* Low-level 2D geometry helpers for the orbiting-method NFP.
  *
  * PORTED from the vendored SVGnest geometry core

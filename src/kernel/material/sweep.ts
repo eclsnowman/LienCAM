@@ -44,6 +44,10 @@ export function envelopeFn(shape: SweepShape): (z: number, d2: number) => number
 }
 
 function assertMoveFinite(move: LinearMove): void {
+  // Same verdict and message, no entries list per move in the common case.
+  let finite = true
+  for (const label in move) if (!Number.isFinite((move as unknown as Record<string, unknown>)[label])) { finite = false; break }
+  if (finite) return
   for (const [label, v] of Object.entries(move)) {
     if (!Number.isFinite(v)) throw new Error(`sweepMove: move.${label} must be finite, got ${v}.`)
   }

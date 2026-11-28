@@ -1,0 +1,65 @@
+{
+  "source": "c36350e6219114a7db7408946d27fbd958cd04d5",
+  "software": false,
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A4000 (0x000024B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "mainDefaultDiff": {
+    "bytes": 5315520,
+    "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "defaultRoundTrip": {
+    "bytes": 5315520,
+    "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "modelReady": true,
+  "appearance": {
+    "id": "3e5129d4-ce3e-44a2-8fcd-855130d9dd3f",
+    "name": "Plate",
+    "material": "copper",
+    "finish": {
+      "finish": "brushed",
+      "size": 1,
+      "strength": 1,
+      "angle": 45
+    }
+  },
+  "materialIgnoredByDefault": {
+    "bytes": 5315520,
+    "sha256": "ea81affd84180ddb2fb723e2340d8513e06526fcdfa295b040e99e6edfa24ead",
+    "changedBytes": 0,
+    "changedPixels": 0
+  },
+  "renderedParts": [
+    {
+      "id": "3e5129d4-ce3e-44a2-8fcd-855130d9dd3f",
+      "material": "copper",
+      "finish": "brushed",
+      "color": "c58263"
+    },
+    {
+      "id": "93b377ef-1d68-4d61-9c7b-df50eab0af3f",
+      "material": "aluminium",
+      "finish": "machined",
+      "color": "b9bdc4"
+    },
+    {
+      "id": "modelbody:F1",
+      "material": "aluminium",
+      "finish": "machined",
+      "color": "b9bdc4"
+    },
+    {
+      "id": "b62dbe88-35d6-4e5c-a84f-eb89eabc66ae",
+      "material": "aluminium",
+      "finish": "machined",
+      "color": "b9bdc4"
+    }
+  ],
+  "recoveredDevDiagnostics": [
+    "SolidsWorkbenchPage: 3D geometry engine initialization failed (attempt 1 of 3); phase=starting; progress=0%; elapsed=896ms Error: The geometry client was closed.\n    at abandonableGeomClient (http://127.0.0.1:5299/src/components/model3d/runtime/geometryBoot.ts:68:21)\n    at makeClient (http://127.0.0.1:5299/src/components/model3d/runtime/useSceneMount.ts:73:25)\n    at http://127.0.0.1:5299/src/components/model3d/runtime/useSceneMount.ts:76:16\n    at Object.react_stack_bottom_frame (http://127.0.0.1:5299/.vite-cache/deps/react-dom_client.js?v=71337591:12938:13)\n    at runWithFiberInDEV (http://127.0.0.1:5299/.vite-cache/deps/react-dom_client.js?v=71337591:851:66)\n    at commitHookEffectListMount (http://127.0.0.1:5299/.vite-cache/deps/react-dom_client.js?v=71337591:6653:153)\n    at commitHookPassiveMountEffects (http://127.0.0.1:5299/.vite-cache/deps/react-dom_client.js?v=71337591:6688:55)\n    at reconnectPassiveEffects (http://127.0.0.1:5299/.vite-cache/deps/react-dom_client.js?v=71337591:7737:6)\n    at doubleInvokeEffectsOnFiber (http://127.0.0.1:5299/.vite-cache/deps/react-dom_client.js?v=71337591:8960:125)\n    at runWithFiberInDEV (http://127.0.0.1:5299/.vite-cache/deps/react-dom_client.js?v=71337591:851:66)"
+  ],
+  "errors": []
+}

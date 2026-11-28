@@ -98,7 +98,7 @@ const RECT = ['l1', 'l2', 'l3', 'l4']
 
 function sketchOf(d: ReturnType<typeof rectDoc>): Sketch {
   return {
-    id: 'sk', layerId: 'layer', entities: d.entities, constraints: d.constraints,
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: d.entities, constraints: d.constraints,
     dimensions: d.dimensions, solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
 }

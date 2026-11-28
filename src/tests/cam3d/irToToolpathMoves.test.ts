@@ -137,4 +137,16 @@ describe('irToToolpathMoves', () => {
       irToToolpathMoves(ir([{ t: 'feed', x: 0, y: 0, z: 0 }, { t: 'arc', x: 1, y: 1, z: 0 }])),
     ).toThrow(/missing its i\/j/);
   });
+  it('a chip-feed raise stays under the XY feed ceiling and keeps a steep move under the Z ceiling', () => {
+    const rates = { feedRate: 1000, plungeRate: 300, rampRate: 500, leadInRate: 1000, leadOutRate: 1000, finishRate: 1000, maxFeedMmMin: 3000, maxZFeedMmMin: 1000 };
+    const out = irToToolpathMoves(ir([
+      { t: 'feed', x: 0, y: 0, z: 0, role: 'cut' },
+      { t: 'feed', x: 10, y: 0, z: 0, role: 'cut', loadScale: 3 },
+      { t: 'feed', x: 11, y: 0, z: -1, role: 'cut', loadScale: 3 },
+    ]), rates);
+    expect(out[1].feed).toBe(3000);
+    // 45 degrees: Z speed = feed / sqrt(2) <= 1000.
+    expect(out[2].feed! / Math.SQRT2).toBeLessThanOrEqual(1000);
+    expect(out[2].feed).toBeGreaterThan(1000);
+  });
 });

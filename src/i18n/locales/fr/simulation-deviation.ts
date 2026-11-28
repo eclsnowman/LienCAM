@@ -25,6 +25,7 @@ const simulationDeviation: Translation<'simulation-deviation'> = {
   "comparing": "Comparaison du brut final...",
   "needStock": "Sélectionnez une configuration et son brut pour comparer la pièce finale.",
   "domainUnavailable": "Le domaine de la configuration ou du brut sélectionné n'est pas disponible.",
+  "skippedCutter": "Non vérifié : {{value1}}. Son outil n'a pas de forme d'enlèvement ici, ses passes manquent dans cette vérification.",
   "waitingHeader": "Le brut final attend ces opérations. La comparaison se lance toute seule dès qu'elles sont prêtes :",
   "waitGenerate": "{{value1}} : à générer (aucun parcours d'outil actuel)",
   "waitComputing": "{{value1}} : calcul en cours",

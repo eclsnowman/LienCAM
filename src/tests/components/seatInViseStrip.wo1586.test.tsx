@@ -22,7 +22,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, act, fireEvent, within } from '@testing-library/react'
+import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 import { createFakeSceneRuntime } from '../model3d/fakeSceneRuntime'
 import type { ImportedGeometry, Vec3 } from '../../types'
@@ -40,7 +40,7 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: vi.fn(async () => {}),
 }))
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { Ribbon } = await import('../../ui2/shell/RibbonBand')
 const { SeatInViseStrip, useSeatInViseUi } = await import('../../components/viewport/SeatInViseStrip')
 const { useCamStore } = await import('../../store')
 
@@ -103,11 +103,10 @@ beforeEach(() => {
 describe('WO-1586: Seat in vise is reachable from the Properties Workholding row', () => {
   it('offers a Seat in vise button only when the body is marked workholding, and clicking it opens the strip preselected to that body', () => {
     act(() => { useCamStore.getState().setSelectedGeometry('vise') })
-    render(<PropertiesPanel />)
-    const row = screen.getByTestId('geo-workholding-toggle-row')
-    expect(within(row).getByTestId('geo-seat-in-vise-btn')).toBeTruthy()
-
-    fireEvent.click(within(row).getByTestId('geo-seat-in-vise-btn'))
+    render(<Ribbon active="setup" captions />)
+    const seat = screen.getByTestId('ui2-ribbon-workholding.seat')
+    expect(seat.getAttribute('aria-disabled')).not.toBe('true')
+    fireEvent.click(seat)
     expect(useSeatInViseUi.getState().open).toBe(true)
     expect(useSeatInViseUi.getState().workholdingId).toBe('vise')
   })
@@ -117,8 +116,8 @@ describe('WO-1586: Seat in vise is reachable from the Properties Workholding row
       useCamStore.getState().setGeometryWorkholding('vise', false)
       useCamStore.getState().setSelectedGeometry('vise')
     })
-    render(<PropertiesPanel />)
-    expect(screen.queryByTestId('geo-seat-in-vise-btn')).toBeNull()
+    render(<Ribbon active="setup" captions />)
+    expect(screen.getByTestId('ui2-ribbon-workholding.seat').getAttribute('aria-disabled')).toBe('true')
   })
 })
 
@@ -222,6 +221,8 @@ describe("WO-1586: the workspace strip seats through the app's own components + 
 // other component in the tree, including SeatInViseStrip, mounts real.
 vi.mock('../../lib/viewport/CNCViewport', async () => {
   class CNCViewport {
+    // Viewport.tsx hides the part selection outline while the Appearance panel is open (called on mount).
+    setSelectionHighlightHidden = vi.fn()
     referenceImageHost = vi.fn(() => ({ runtime: createFakeSceneRuntime(), canvas: document.createElement('canvas') }))
     setSketchOverlayHost = vi.fn(); setSketchMenuPort = vi.fn(); setSketchUndoSink = vi.fn()
     setSketchDocumentPort = vi.fn(); applyNavPreset = vi.fn(); setCameraChangeHandler = vi.fn()
@@ -230,6 +231,7 @@ vi.mock('../../lib/viewport/CNCViewport', async () => {
     enterSketchView = vi.fn(); exitSketchView = vi.fn(); setStockVisible = vi.fn()
     setWorkpieceVisible = vi.fn(); setToolpathVisible = vi.fn(); setGridVisible = vi.fn()
     setAxesVisible = vi.fn(); setSeedOutlineVisible = vi.fn(); setMachineVisible = vi.fn()
+    setToolPartsVisible = vi.fn(); setFixturesVisible = vi.fn()
     setShadingMode = vi.fn(); setSectionView = vi.fn(); renderToolpath = vi.fn()
     setHiddenToolpathRoles = vi.fn(); updateHeightPlanes = vi.fn(); setWCSOrigin = vi.fn()
     setBrepPickMode = vi.fn(); partPointToScreen = vi.fn(); setPartTransform = vi.fn()

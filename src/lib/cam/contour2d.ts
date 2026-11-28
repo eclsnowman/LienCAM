@@ -19,6 +19,7 @@
 //     into the finish path at final depth via a lofted spiral (no retract/re-entry).
 //   overlapMm: finishing loops extend this many mm past their start to prevent witness marks.
 
+import { proveProfileLinks } from './profileLinking'
 import {
   offsetOpenChain,
   offsetPolygon,
@@ -29,6 +30,7 @@ import {
 import { offsetLoop } from './face2d/clipperOffset'
 import { createGeometryService, faceAdapter } from '../../kernel/geometry'
 import { resolveHeights } from './heights'
+import { entryFallback, reportEntry, zigzagEntry } from '../../kernel/notices/entryReport'
 import { resolveFeedrates } from './feedrates'
 import { assertToolFluteReach, operatorLoopRef, operatorLoopTarget, type OperatorLoop } from './toolFluteReach'
 import { directionForTool } from '../tool/cutHand'
@@ -39,6 +41,7 @@ import {
   type ContourParams,
   type ContourWorkerPayload,
   type LoopData,
+  resolveTabShape,
 } from './types'
 import type { ToolCutHand, Vec2 } from '../../types'
 import {
@@ -68,9 +71,11 @@ import {
   TROCHOIDAL_ALLOWANCE_FRACTION,
   type Trochoid,
 } from './trochoidal2d'
-import type { ToolReachInputs } from './holderClearanceGate'
-import { applyRestAir2d } from './restAir2d'
+import { prepareProfileClearSpace, linkWorkholdingProof, type ToolReachInputs } from './holderClearanceGate'
+import { finalProfileDeparture, planProfilePass, proveProfileWorkholding } from './profileEntry'
+import { applyRestAir2d, applyRestAirSpans2d } from './restAir2d'
 import { appendCornerRelief, type CornerReliefGroup } from './cornerRelief2d'
+import { contourLoopSide } from './contourSide'
 
 const OPEN_EPS = 1e-8
 const OPEN_OUTSIDE_EPS = 1e-4
@@ -231,6 +236,7 @@ function buildOpenPathPlan(
   stockBounds: OpenStockBounds,
   toolRadius: number,
   context: string,
+  automatic = false,
 ): OpenPathPlan {
   const offset = pruneSelfIntersections(offsetOpenChain(sourcePath, offsetDistance))
   const usable = cleanOpenChain(offset, `${context} offset`)
@@ -239,8 +245,8 @@ function buildOpenPathPlan(
   const endOut = unitDirection(path[path.length - 2], path[path.length - 1], `${context} exit`)
   return {
     path,
-    entry: tangentPointOutsideStock(path[0], startOut, stockBounds, toolRadius, `${context} entry`),
-    exit: tangentPointOutsideStock(
+    entry: automatic ? path[0] : tangentPointOutsideStock(path[0], startOut, stockBounds, toolRadius, `${context} entry`),
+    exit: automatic ? path[path.length - 1] : tangentPointOutsideStock(
       path[path.length - 1], endOut, stockBounds, toolRadius, `${context} exit`,
     ),
   }
@@ -257,7 +263,9 @@ function emitOpenPass(
   plungeRate: number,
   leadInRate: number,
   leadOutRate: number,
+  automatic?: (path: Vec2[], depth: number) => ToolpathMove[],
 ): void {
+  if (automatic) { moves.push(...automatic(plan.path, depth)); return }
   rapidEntryAt(moves, plan.entry, feedZ, retractZ, clearanceZ)
   moves.push({
     type: 'feed', x: plan.entry.x, y: plan.entry.y, z: depth,
@@ -285,12 +293,15 @@ function emitOpenPass(
 function buildOpenContourToolpath(
   payload: ContourWorkerPayload,
   onProgress?: (fraction: number, phase?: string) => void,
+  notify?: (message: string) => void,
+  deferLinksToWorker = false,
 ): ToolpathMove[] {
   const {
     params, heights, passes, tool, loops, wcsOrigin, loopBottoms,
   } = payload
   const plannerDirection = directionForTool(params.direction, tool)
-  if (payload.linking.entryType !== 'plunge') {
+  const freeSpace = params.entryPolicy === 'clear_space' && payload.linking.entryType !== 'ramp_linear'
+  if (!freeSpace && payload.linking.entryType !== 'plunge') {
     throw new Error(
       `Open contour: entry type "${payload.linking.entryType}" is not supported. ` +
       'Choose Plunge in the Linking tab and recompute.',
@@ -367,6 +378,20 @@ function buildOpenContourToolpath(
     resolvedLoopBottoms.set(loop.id, loopRawBottom)
   }
 
+  const prepared = params.entryPolicy === 'clear_space' ? prepareProfileClearSpace(payload) : undefined
+  if (params.entryPolicy === 'clear_space' && payload.entryEvidence &&
+      (!payload.entryEvidence.workholding.complete || payload.entryEvidence.workholding.omissions.length > 0)) {
+    throw new Error('Contour entry/exit: workholding evidence is incomplete; no unproved ramp or arc was published.')
+  }
+  const automatic = freeSpace ? (path: Vec2[], depth: number) => {
+    const result = prepared?.input && planProfilePass({ leadInOutSizeMm: payload.linking.leadInOutSizeMm, path, closed: false, isOuter: true,
+      normalSign: materialSideFor(plannerDirection) === 'right' ? -1 : 1,
+      zCut: depth, feedZ: Math.max(feedPlaneZ, depth), retractZ, clearanceZ, feedRate, plungeRate, leadInRate, leadOutRate, overlapMm: 0,
+      input: prepared.input, previous: moves.at(-1), loopId: 'open-contour', loopIndex: 0, notify })
+    if (!result) throw new Error('Open contour: no complete free-space entry and exit could be proved.')
+    return result
+  } : undefined
+
   const sideSign = openSide === 'right' ? 1 : -1
   // Walking the chain in its drawn order with the cutter on its right leaves
   // the chain (the part) on the cutter's left, and vice versa.
@@ -395,7 +420,7 @@ function buildOpenContourToolpath(
           reverseTravel,
           stockBounds,
           toolRadius,
-          `${chain} rough path`,
+          `${chain} rough path`, freeSpace,
         )
       : null
     const finishPlan = doFinish
@@ -405,7 +430,7 @@ function buildOpenContourToolpath(
           reverseTravel,
           stockBounds,
           toolRadius,
-          `${chain} finish path`,
+          `${chain} finish path`, freeSpace,
         )
       : null
 
@@ -413,7 +438,7 @@ function buildOpenContourToolpath(
       for (const depth of roughDepths) {
         emitOpenPass(
           moves, roughPlan, depth, feedZ, retractZ, clearanceZ,
-          feedRate, plungeRate, leadInRate, leadOutRate,
+          feedRate, plungeRate, leadInRate, leadOutRate, automatic,
         )
       }
     }
@@ -422,14 +447,14 @@ function buildOpenContourToolpath(
         for (let repeat = 0; repeat < passes.finishPasses; repeat++) {
           emitOpenPass(
             moves, finishPlan, depth, feedZ, retractZ, clearanceZ,
-            feedRate, plungeRate, leadInRate, leadOutRate,
+            feedRate, plungeRate, leadInRate, leadOutRate, automatic,
           )
         }
         if (depth === finalDepth) {
           for (let repeat = 0; repeat < passes.springPasses; repeat++) {
             emitOpenPass(
               moves, finishPlan, depth, feedZ, retractZ, clearanceZ,
-              feedRate, plungeRate, leadInRate, leadOutRate,
+              feedRate, plungeRate, leadInRate, leadOutRate, automatic,
             )
           }
         }
@@ -444,10 +469,13 @@ function buildOpenContourToolpath(
   }
   // WO-1888: see the closed-contour return. Same call, same stock source.
   // WO-3083 rule 2: hops between the contours of this operation cross at Retract.
-  return applyRestAir2d(
-    'Open contour', hopsAtRetract(moves, retractZ, clearanceZ), tool, (payload as ToolReachInputs).remainingStock, retractZ,
-    undefined, resolveFloorHopMm(payload.linking),
+  const original = applyRestAir2d(
+    'Open contour', (freeSpace ? moves : hopsAtRetract(moves, retractZ, clearanceZ)), tool, (payload as ToolReachInputs).remainingStock, retractZ,
+    notify, resolveFloorHopMm(payload.linking),
   )
+  const result = deferLinksToWorker ? original : contourRestAirSpans(proveProfileLinks(original, payload, {topZ,retractZ,clearanceZ}), payload, notify)
+  if (prepared?.input) proveProfileWorkholding(result, prepared.input)
+  return result
 }
 
 /**
@@ -469,14 +497,22 @@ export function contourLoopIdsForSave(
   return hasSupersedingBoundary ? [] : loopIds
 }
 
+/** A loop's width across X (its diameter for a round hole), for a notice that names an unnamed loop. */
+function loopWidthLabel(points: readonly { x: number }[]): string {
+  let min = Infinity, max = -Infinity
+  for (const p of points) { min = Math.min(min, p.x); max = Math.max(max, p.x) }
+  return String(Number((max - min).toFixed(2)))
+}
+
 export function buildContourToolpath(
   payload: ContourWorkerPayload,
   onProgress?: (fraction: number, phase?: string) => void,
   /** Operator console channel (WO-1540), when the caller has one. */
   notify?: (message: string) => void,
+  deferLinksToWorker = false,
 ): ToolpathMove[] {
   if ((payload.params.pathType ?? 'closed') === 'open') {
-    return buildOpenContourToolpath(payload, onProgress)
+    return buildOpenContourToolpath(payload, onProgress, notify, deferLinksToWorker)
   }
   const {
     params, heights, passes, linking, tool, loops, wcsOrigin, loopBottoms, stockBottomZ,
@@ -485,7 +521,7 @@ export function buildContourToolpath(
   const moves: ToolpathMove[] = []
 
   const toolRadius = tool.diameter / 2
-  const { feedRate, plungeRate, rampRate, leadInRate } = resolveFeedrates(
+  const { feedRate, plungeRate, rampRate, leadInRate, leadOutRate } = resolveFeedrates(
     tool, payload.feedrateOverride,
   )
 
@@ -509,9 +545,10 @@ export function buildContourToolpath(
   const sharedBottomZ = rawBottomZ
   const sharedDepths  = buildDepths(topZ, sharedBottomZ, passes.stepdown)
 
-  const isOuter     = params.side === 'outer'
-  // Offsets come back CCW (ensureCCW below); reverse when the rule wants CW.
-  const needsReverse = loopWindingFor(plannerDirection, isOuter) === 'cw'
+  // P4-143: each loop's own side. Outside and Inside hold for every loop; Auto cuts the outline
+  // Outside and each hole Inside (a typed hole, or a circle a hole scan proved).
+  const readings = payload.loopReadings
+  const loopIsOuter = (loop: LoopData) => contourLoopSide(params.side, loop, readings) === 'outer'
 
   // ADR 0003: fail loud on an orphaned selection (loop ids are regenerated on
   // every geometry re-derive) instead of silently emitting nothing.
@@ -529,6 +566,24 @@ export function buildContourToolpath(
       )
     }
     throw new Error('Contour: no closed loop found to cut. Select a closed contour in the Geometry tab.')
+  }
+  // P4-143 (rule 11): Outside or Inside on loops whose own sides differ (an outline with its holes or
+  // pocket walls) cuts the others into the part. It is the person's choice, so it is cut, and said.
+  if (readings && params.side !== 'auto') {
+    const chosen = params.side === 'inner' ? 'inner' : 'outer'
+    const sidesHere = new Set(targetLoops.map(l => readings[l.id]?.side).filter(Boolean))
+    const against = sidesHere.size > 1 ? targetLoops.filter(l => readings[l.id] && readings[l.id].side !== chosen) : []
+    if (against.length > 0) {
+      notify?.(`Contour: ${chosen === 'outer' ? 'Outside' : 'Inside'} cuts into the part at ` +
+        `${against.map(l => operatorLoopRef(l)).join(', ')}. Side Auto cuts each loop on its own side.`)
+    }
+  }
+  // P4-143 (rule 11): Auto cuts a hole on a solid Inside to the end of cut when the part shows no floor
+  // under it (a pocket opening whose floor was not picked); the person checks it goes through.
+  const unsure = params.side === 'auto' && readings ? targetLoops.filter(l => readings[l.id]?.unsure) : []
+  if (unsure.length > 0) {
+    notify?.(`Contour: cut Inside to the end of cut at ${unsure.map(l => operatorLoopRef(l)).join(', ')}; ` +
+      'no floor under it is known. Check it goes through the part, or pick its floor.')
   }
   // Legacy single-bottom guard: only governs the shared-bottom path. With
   // per-loop loopBottoms, an individual zero-depth loop (a boss top picked at
@@ -550,7 +605,10 @@ export function buildContourToolpath(
   const resolvedLoopBottoms = new Map<string, number>()
   for (const loop of targetLoops) {
     const loopBottom = loopBottoms?.[loop.id]
-    const loopRawBottom = loopBottom != null ? loopBottom + wcsOrigin.z : rawBottomZ
+    // P4-143: Side Auto stops a pocket's wall and islands at its floor (never below the end of cut)
+    const autoFloor = params.side === 'auto' ? readings?.[loop.id]?.floorWcs : undefined
+    const loopRawBottom = loopBottom != null ? loopBottom + wcsOrigin.z
+      : autoFloor != null ? Math.max(rawBottomZ, autoFloor + wcsOrigin.z) : rawBottomZ
     // Roughing-only paths stop at the intentional floor allowance; a finish
     // path reaches the nominal bottom. Validate the deepest emitted cut, not a
     // deeper plane which this operation will never command.
@@ -573,14 +631,26 @@ export function buildContourToolpath(
     opDoFinish,
   )
 
-  const isRamp    = linking.entryType === 'ramp_linear'
+  const isRamp    = linking.entryType !== 'plunge'
   const rampAngle = Math.max(0.5, Math.min(linking.rampAngle ?? 3, 30))
   const tanAngle  = Math.tan(rampAngle * Math.PI / 180)
-  const overlapMm = Math.max(0, passes.overlapMm ?? 0)
+  const freeSpace = params.entryPolicy === 'clear_space' && payload.linking.entryType !== 'ramp_linear'
+  // Automatic arc passes blend their new seam; authored and ramp passes keep
+  // their existing overlap (including the legacy zero when none was requested).
+  const overlapMm = Math.max(0, passes.overlapMm ?? (freeSpace ? Math.max(1, tool.diameter * 0.1) : 0))
+  if (params.entryPolicy === 'clear_space' && isRamp) notify?.('Contour: profile ramp kept as the Z lead-in; no sideways lead added.')
+  const prepared = params.entryPolicy === 'clear_space' ? prepareProfileClearSpace(payload) : undefined
+  if (params.entryPolicy === 'clear_space' && payload.entryEvidence &&
+      (!payload.entryEvidence.workholding.complete || payload.entryEvidence.workholding.omissions.length > 0)) {
+    throw new Error('Contour entry/exit: workholding evidence is incomplete; no unproved ramp or arc was published.')
+  }
 
   // WO-2289: Roughing style Trochoidal replaces only how the rough pass is traced
   // at a level. A loop it cannot fit is roughed with Offset and the console says so.
   const trochoidalRequested = params.roughingStyle === 'trochoidal' && opHasRoughing
+  // Spec E2: an entry fallback repeats per depth; the operator hears it once.
+  const entrySaid = new Set<string>()
+  const sayEntryOnce = (line: string) => { if (!entrySaid.has(line)) { entrySaid.add(line); notify?.(line) } }
   const sayOffsetFallback = (loop: OperatorLoop) => {
     const line = `Contour: ${operatorLoopRef(loop)} was roughed with Offset - the trochoidal channel does not fit it. ` +
       'Narrow the Channel width to rough it in orbits.'
@@ -592,6 +662,8 @@ export function buildContourToolpath(
   // whole main path. An outside contour clears outside the part, an inside one inside.
   const reliefGroups: CornerReliefGroup[] = []
 
+  // Beta QA 11-27 (rule 11): loops the cutter does not fit are not cut, and the operator is told.
+  const tooSmall: { ref: string; outer: boolean }[] = []
   let completedLoops = 0
   for (const loop of targetLoops) {
     // Progress checkpoint: count at the top so skipped (degenerate) loops still
@@ -599,6 +671,9 @@ export function buildContourToolpath(
     completedLoops++
     onProgress?.(completedLoops / targetLoops.length,
       targetLoops.length > 1 ? `Contour ${completedLoops}/${targetLoops.length}` : undefined)
+    const isOuter = loopIsOuter(loop)
+    // Offsets come back CCW (ensureCCW below); reverse when the rule wants CW.
+    const needsReverse = loopWindingFor(plannerDirection, isOuter) === 'cw'
 
     // Per-loop bottom-of-cut: a loop with its own loopBottoms entry descends to
     // ITS level (multiple picked boss tops each cut to their own height); every
@@ -676,7 +751,12 @@ export function buildContourToolpath(
         `the offset produced ${finishLoops.length} regions.`,
       )
     }
-    if (finishLoops.length === 0 && roughLoops.length === 0) continue   // degenerate
+    if (finishLoops.length === 0 && roughLoops.length === 0) {
+      // Beta QA 11-27 (rule 11): a loop the cutter does not fit is not cut; say so, never a silent nothing
+      // (an Inside Contour on a Ø6 hole with a 6 mm cutter).
+      tooSmall.push({ ref: operatorLoopRef(loop, `a ${loopWidthLabel(loop.points)} mm loop`), outer: isOuter })
+      continue
+    }
 
     const finishPoly = finishLoops.length === 1 ? finishLoops[0] : undefined
     const finishPath = finishPoly ? applyDir(finishPoly) : null
@@ -696,6 +776,103 @@ export function buildContourToolpath(
         )
       : null
 
+    if (freeSpace) {
+      // Every offset region and every axial level uses the same policy. Keep
+      // tabs in arc-distance coordinates when moving the start away from a corner.
+      // Ramp stagger (owner 11-18): one record per region, so each level's fallback ramp enters
+      // past where the last level's ramp ended instead of on top of it.
+      const staggers = new Map<Vec2[], RampStagger>()
+      const emitProfile = (path: Vec2[], depth: number, tabs: ContourTabPlan | null, trace?: ToolpathMove[], fallback?: () => void) => {
+        const actualPath = trace ?? tabs?.path ?? path
+        const cutting = trace ? (_path: Vec2[], edge: number, anchor: Vec2) => {
+          const next = (edge + 1) % trace.length
+          if (trace[edge].z !== depth || trace[next].z !== depth) return undefined
+          const result: ToolpathMove[] = []
+          for (let n = 1; n <= trace.length; n++) result.push({ ...trace[(edge + n) % trace.length] })
+          result.push({ type: 'feed', role: 'cut', ...anchor, z: depth, feed: feedRate })
+          let left = overlapMm, previous = { ...anchor, z: depth }
+          for (let n = 1; left > 1e-9 && n <= trace.length; n++) {
+            const q = trace[(edge + n) % trace.length], length = Math.hypot(q.x - previous.x, q.y - previous.y)
+            if (length > left) {
+              const t = left / length
+              result.push({ ...q, x: previous.x + (q.x - previous.x) * t, y: previous.y + (q.y - previous.y) * t,
+                z: previous.z + (q.z - previous.z) * t })
+              left = 0
+            } else { result.push({ ...q }); left -= length }
+            previous = q
+          }
+          return result.at(-1)!.z === depth ? result : undefined
+        } : tabs ? (_path: Vec2[], edge: number) => {
+          const start = (tabs.cumulative[edge] + tabs.cumulative[edge + 1]) / 2
+          if (tabZAt(tabs, depth, start) > depth + 1e-9) return undefined
+          const result: ToolpathMove[] = []
+          cutLoopWithTabs(result, tabs, start, depth, feedRate, plungeRate, overlapMm)
+          if (result.at(-1)!.z > depth + 1e-9) return undefined
+          return result
+        } : undefined
+        const planned = prepared?.input ? planProfilePass({ leadInOutSizeMm: payload.linking.leadInOutSizeMm, path: actualPath, isOuter,
+          zCut: depth, feedZ: Math.max(feedPlaneZ, depth), retractZ, clearanceZ,
+          feedRate, plungeRate, leadInRate, leadOutRate, overlapMm, input: prepared.input, previous: moves.at(-1),
+          loopId: loop.id, loopIndex: completedLoops - 1, cutting, notify }) : undefined
+        if (planned) { moves.push(...planned); return }
+        // A caller's own fallback says its own line (spec E2).
+        if (fallback) { fallback(); return }
+        notify?.(`Contour ${loop.id}: no free-space approach could be proved; using profile ramp entry.`)
+        // Interior stock with no proved landing keeps the existing ramp.
+        if (tabs) {
+          rapidEntry(moves, actualPath, feedZ, retractZ, clearanceZ)
+          const cursor = clampedRampDescent(moves, tabs, 0, feedZ, depth, tanAngle, rampRate, feedRate, plungeRate)
+          cutLoopWithTabs(moves, tabs, cursor, depth, feedRate, plungeRate, overlapMm)
+        } else {
+          const stagger = actualPath === path
+            ? staggers.get(path) ?? staggers.set(path, newRampStagger(tool.diameter)).get(path)!
+            : newRampStagger(tool.diameter)
+          const entry = staggeredEntry(actualPath, stagger)
+          rapidEntryAt(moves, entry.at, feedZ, retractZ, clearanceZ)
+          const cursor = rampAlongProfile(moves, actualPath, entry.aheadIdx, feedZ, depth, tanAngle, rampRate, feedRate, stagger)
+          cutLapFromHere(moves, actualPath, cursor, depth, feedRate, overlapMm)
+        }
+        retractFrom(moves, retractZ, clearanceZ)
+      }
+      for (const region of roughLoops) {
+        const path = applyDir(region)
+        const rough = tabPlan ? roughTabPlan(tabPlan, path, stockToLeave) : null
+        const trochoid = trochoidalRequested
+          ? planTrochoidalRough(rawPts, isOuter, applyDir, tool.diameter, stockToLeave, params, plannerDirection, path, tabPlan)
+          : null
+        if (trochoidalRequested && !trochoid) sayOffsetFallback(loop)
+        for (const depth of roughDepths) {
+          if (trochoid) {
+            const generated: ToolpathMove[] = []
+            emitTrochoidalRough(generated, trochoid, { depths: [depth], isRamp: false, stayDown: false,
+              tabTopZ: tabPlan?.tabTopZ ?? null, feedZ: depth, retractZ, clearanceZ, feedRate, plungeRate, rampRate, tanAngle })
+            const trace: ToolpathMove[] = [{ type: 'feed', role: 'cut', ...trochoid.orbit.points[0], z: depth, feed: feedRate },
+              ...generated.filter(m => m.role === 'cut' || m.role === 'ramp')]
+            if (trace.length > 1 && Math.hypot(trace.at(-1)!.x - trace[0].x, trace.at(-1)!.y - trace[0].y) < 1e-9 && trace.at(-1)!.z === trace[0].z) trace.pop()
+            emitProfile(path, depth, null, trace, () => {
+              // Spec E2 (Owner 11-13: "Use the best entry that fits there and say
+              // so in one line"): with no room for a helix in the channel the
+              // trochoid enters by a plunge at its orbit start, at plunge rate.
+              sayEntryOnce(helixFits(trochoid.orbitRadius)
+                ? `Contour ${loop.id}: no free-space approach could be proved; using a helix entry in the trochoidal channel.`
+                : `Contour ${loop.id}: the trochoidal channel is too narrow for a helix; trying a path ramp.`)
+              emitTrochoidalRough(moves, trochoid, { depths: [depth], isRamp: true, stayDown: false,
+                tabTopZ: tabPlan?.tabTopZ ?? null, feedZ, retractZ, clearanceZ, feedRate, plungeRate, rampRate, tanAngle,
+                region: `Contour ${loop.id}`, notify: sayEntryOnce })
+            })
+          } else emitProfile(path, rough?.wholeLoop ? Math.max(depth, tabPlan!.tabTopZ) : depth, rough?.plan ?? null)
+        }
+      }
+      if (doFinish) for (const region of finishLoops) {
+        const path = applyDir(region)
+        for (const depth of finishDepths) {
+          const repeats = passes.finishPasses + (depth === finalDepth ? passes.springPasses : 0)
+          for (let repeat = 0; repeat < repeats; repeat++) emitProfile(path, depth, tabPlan)
+        }
+      }
+      continue
+    }
+
     if (!tabPlan && (roughLoops.length > 1 || finishLoops.length > 1)) {
       if (trochoidalRequested) sayOffsetFallback(loop)
       emitMultiRegion({
@@ -705,7 +882,7 @@ export function buildContourToolpath(
         depths: roughDepths, finishDepths, finalDepth,
         feedZ, retractZ, clearanceZ,
         feedRate, plungeRate, rampRate, leadInRate,
-        tanAngle, overlapMm,
+        tanAngle, overlapMm, toolDiameter: tool.diameter,
         finishPasses: passes.finishPasses,
         springPasses: passes.springPasses,
       })
@@ -760,12 +937,13 @@ export function buildContourToolpath(
         roughEndIdx = 0
       } else if (isRamp) {
         rapidEntry(moves, roughPath, feedZ, retractZ, clearanceZ)
+        const stagger = newRampStagger(tool.diameter)
         let curZ   = feedZ
         let curIdx = 0
         for (const depth of roughDepths) {
-          curIdx = rampTo(moves, roughPath, curIdx, curZ, depth, tanAngle, rampRate)
+          curIdx = rampAlongProfile(moves, roughPath, curIdx, curZ, depth, tanAngle, rampRate, feedRate, stagger)
           curZ   = depth
-          curIdx = cutLoop(moves, roughPath, curIdx, depth, feedRate)
+          curIdx = cutLoop(moves, roughPath, feedOnToVertex(moves, roughPath, curIdx, depth, feedRate), depth, feedRate)
         }
         roughEndIdx = curIdx
         if (!doFinish || tabPlan) retractFrom(moves, retractZ, clearanceZ)
@@ -867,17 +1045,18 @@ export function buildContourToolpath(
       } else if (isRamp && !hasRoughing) {
         // Continuous ramp descent — no roughing
         rapidEntry(moves, finishPath, feedZ, retractZ, clearanceZ)
+        const stagger = newRampStagger(tool.diameter)
         let curZ   = feedZ
         let curIdx = 0
         for (const depth of finishDepths) {
-          curIdx = rampTo(moves, finishPath, curIdx, curZ, depth, tanAngle, rampRate)
+          curIdx = rampAlongProfile(moves, finishPath, curIdx, curZ, depth, tanAngle, rampRate, feedRate, stagger)
           curZ   = depth
           for (let fp = 0; fp < passes.finishPasses; fp++) {
-            curIdx = cutLoopWithOverlap(moves, finishPath, curIdx, depth, feedRate, overlapMm)
+            curIdx = cutLapFromHere(moves, finishPath, curIdx, depth, feedRate, overlapMm)
           }
         }
         for (let sp = 0; sp < passes.springPasses; sp++) {
-          curIdx = cutLoopWithOverlap(moves, finishPath, curIdx, finalDepth, feedRate, overlapMm)
+          curIdx = cutLapFromHere(moves, finishPath, curIdx, finalDepth, feedRate, overlapMm)
         }
         retractFrom(moves, retractZ, clearanceZ)
 
@@ -937,6 +1116,15 @@ export function buildContourToolpath(
     }
   }
 
+  for (const outer of [true, false]) {
+    const refs = tooSmall.filter(t => t.outer === outer).map(t => t.ref)
+    if (refs.length === 0 || !notify) continue
+    const counts = new Map<string, number>()
+    for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1)
+    const which = [...counts].map(([ref, n]) => (n > 1 ? `${ref} × ${n}` : ref)).join(', ')
+    notify(`Contour: not cut, too small for the Ø${Number(tool.diameter.toFixed(3))} mm cutter ${outer ? 'outside' : 'inside'}: ${which}.`)
+  }
+
   // WO-1888: last, on the finished path, so every depth pass, roughing bridge
   // and finish pass is planned exactly as it always was and only the ones the
   // earlier operations already emptied are dropped. Nothing happens without a
@@ -946,10 +1134,17 @@ export function buildContourToolpath(
 
   // WO-3083 rule 2: hops between loops, depths, tabbed re-entries and corner reliefs of this
   // operation cross at Retract (they rode Clearance); first entry and final exit keep it.
-  return applyRestAir2d(
-    'Contour', hopsAtRetract(moves, retractZ, clearanceZ), tool, (payload as ToolReachInputs).remainingStock, retractZ,
-    undefined, resolveFloorHopMm(payload.linking),
+  const original = applyRestAir2d(
+    'Contour', (freeSpace ? moves : hopsAtRetract(moves, retractZ, clearanceZ)), tool, (payload as ToolReachInputs).remainingStock, retractZ,
+    notify, resolveFloorHopMm(payload.linking),
   )
+  const departed = prepared?.input && freeSpace ? finalProfileDeparture(original, prepared.input, leadOutRate, false, undefined, payload.tolerance) : original
+  const result = deferLinksToWorker ? departed : contourRestAirSpans(proveProfileLinks(departed, payload, {topZ,retractZ,clearanceZ}), payload, notify)
+  if (params.entryPolicy === 'clear_space' && payload.workholding?.length && !prepared?.input) {
+    throw new Error(`Contour entry/exit: ${prepared?.reason} No unproved workholding route was published.`)
+  }
+  if (prepared?.input) proveProfileWorkholding(result, prepared.input)
+  return result
 }
 
 // -- Trochoidal roughing (WO-2289) ---------------------------------------------
@@ -1046,6 +1241,8 @@ function planTrochoidalRough(
 }
 
 interface TrochoidalEmitArgs {
+  region?: string
+  notify?: (message: string) => void
   depths: number[]
   isRamp: boolean
   /** Stay at the last depth (the finish bridge follows) instead of retracting. */
@@ -1095,6 +1292,12 @@ function emitTrochoidalRough(moves: ToolpathMove[], plan: TrochoidalRoughPlan, a
         last.x = start.x
         last.y = start.y
       }
+    } else if (a.isRamp) {
+      const selected=entryFallback({ramp:()=>zigzagEntry(orbit.points.map(p=>({...p,z:Math.max(depth,a.tabTopZ??depth)})),
+        a.feedZ,a.tanAngle)})
+      if (!selected) { reportEntry(a.notify,{chosen:'Ramp',used:'skip',at:a.region??{x:start.x,y:start.y},reason:'the trochoidal orbit is too short to ramp'}); return }
+      rapidEntryAt(moves,start,a.feedZ,a.retractZ,a.clearanceZ)
+      for(const p of selected.value) moves.push({type:'feed',...p,feed:a.rampRate,role:'ramp'})
     } else {
       rapidEntryAt(moves, start, a.feedZ, a.retractZ, a.clearanceZ)
       moves.push({ type: 'feed', x: start.x, y: start.y, z: depth, feed: a.plungeRate, role: 'plunge' })
@@ -1163,7 +1366,7 @@ function resolveContourTabs(
   const width = params.tabWidth ?? DEFAULT_CONTOUR_TABS.width
   const height = params.tabHeight ?? DEFAULT_CONTOUR_TABS.height
   const count = params.tabCount ?? DEFAULT_CONTOUR_TABS.count
-  const shape = params.tabShape ?? 'box'
+  const shape = resolveTabShape(params, width, height)
 
   if (!Number.isFinite(width) || width <= 0) {
     throw new Error('Contour tabs: tab width must be a finite value greater than 0 mm.')
@@ -1885,7 +2088,7 @@ function rampWithTabs(
  */
 export function computeContourTabPreviewLoop(
   loopPts: Vec2[],
-  side: 'outer' | 'inner',
+  side: 'outer' | 'inner',   // this loop's own side (contourLoopSide)
   direction: 'climb' | 'conventional',
   toolDiameter: number,
   toolCutHand: ToolCutHand = 'right',
@@ -2070,6 +2273,8 @@ interface MultiRegionArgs {
   leadInRate: number
   tanAngle: number
   overlapMm: number
+  /** Ramp stagger distance (owner 11-18): one tool diameter. */
+  toolDiameter: number
   finishPasses: number
   springPasses: number
 }
@@ -2093,7 +2298,7 @@ function emitMultiRegion(a: MultiRegionArgs): void {
     depths, finishDepths, finalDepth,
     feedZ, retractZ, clearanceZ,
     feedRate, plungeRate, rampRate, leadInRate,
-    tanAngle, overlapMm, finishPasses, springPasses,
+    tanAngle, overlapMm, toolDiameter, finishPasses, springPasses,
   } = a
 
   // ── ALL roughing regions first ──────────────────────────────────────────
@@ -2102,12 +2307,13 @@ function emitMultiRegion(a: MultiRegionArgs): void {
       const roughPath = applyDir(loop)
       if (isRamp) {
         rapidEntry(moves, roughPath, feedZ, retractZ, clearanceZ)
+        const stagger = newRampStagger(toolDiameter)
         let curZ   = feedZ
         let curIdx = 0
         for (const depth of depths) {
-          curIdx = rampTo(moves, roughPath, curIdx, curZ, depth, tanAngle, rampRate)
+          curIdx = rampAlongProfile(moves, roughPath, curIdx, curZ, depth, tanAngle, rampRate, feedRate, stagger)
           curZ   = depth
-          curIdx = cutLoop(moves, roughPath, curIdx, depth, feedRate)
+          curIdx = cutLoop(moves, roughPath, feedOnToVertex(moves, roughPath, curIdx, depth, feedRate), depth, feedRate)
         }
       } else {
         for (const depth of depths) {
@@ -2260,6 +2466,215 @@ function advancePathIndex(path: Vec2[], startIdx: number, dist: number): number 
     if (idx === startIdx) break
   }
   return idx
+}
+
+/**
+ * D6 (Architect 11-12): after the links are proved, stretches of a Contour pass that the
+ * earlier operations of the setup already emptied are crossed at rapid (restAir2d rule 3).
+ * Last, so no link planner re-routes them into lifts. A clear-space entry policy keeps its
+ * proved leads and workholding route untouched.
+ */
+export function contourRestAirSpans(
+  moves: ToolpathMove[], payload: ContourWorkerPayload, notify?: (message: string) => void,
+): ToolpathMove[] {
+  if (payload.params.entryPolicy === 'clear_space') return moves
+  const operation = (payload.params.pathType ?? 'closed') === 'open' ? 'Open contour' : 'Contour'
+  const reach = payload as ToolReachInputs
+  // Spec S1: the crossing is proved against the setup's modelled workholding with the same
+  // whole-assembly check the profile links use.
+  const workholding = reach.remainingStock ? linkWorkholdingProof({ ...payload, operation, moves,
+    plungeRate: resolveFeedrates(payload.tool, payload.feedrateOverride).plungeRate }) : undefined
+  return applyRestAirSpans2d(operation, moves, { tool: payload.tool, remaining: reach.remainingStock, workholding }, notify)
+}
+
+// ── Ramp at the set angle, from where the tool is (spec H3, EN2) ───────────────
+
+/** How close to a vertex a ramp or overlap may end and still land on it, mm. It is the length
+ *  under which the spec counts a feed move as a tiny segment (F4), so a landing never makes one. */
+const PROFILE_LANDING_SNAP_MM = 0.1
+
+/**
+ * Ramp stagger (owner 2026-11-18, wo3104 card): "ensuring you overlap your ramps so they do not
+ * always stack directly on top of each other. It needs to travel past the end of the old ramp to
+ * ensure depth has cleared from the previous ramp before ramping again." Each level's ramp starts
+ * at least `minMm` (one tool diameter, so the new ramp's cutter never sits where the old one
+ * landed) past where the previous level's ramp ended, along the path in the cutting direction.
+ * One record per profile; `lastEnd` is a path position (mm from path[0] along the path).
+ */
+interface RampStagger { minMm: number; lastEnd?: number }
+
+function newRampStagger(toolDiameter: number): RampStagger {
+  return { minMm: Math.max(0, toolDiameter) }
+}
+
+/** Distance along the closed path from path[0] to each vertex, and the perimeter. */
+function profileStations(path: Vec2[]): { at: number[]; perimeter: number } {
+  const at: number[] = [0]
+  for (let i = 1; i < path.length; i++) at.push(at[i - 1] + ptDist(path[i - 1], path[i]))
+  return { at, perimeter: at[path.length - 1] + ptDist(path[path.length - 1], path[0]) }
+}
+
+/** Path position of `p`, which lies on the edge that ends at path[aheadIdx] (or on that vertex). */
+function profilePosition(path: Vec2[], stations: number[], p: Vec2, aheadIdx: number): number {
+  const prev = (aheadIdx - 1 + path.length) % path.length
+  return stations[prev] + ptDist(path[prev], p)
+}
+
+/** Where a fallback entry that comes down from Retract starts its ramp: path[0] for the first
+ *  level, then the staggered point past the previous level's ramp. */
+function staggeredEntry(path: Vec2[], stagger: RampStagger): { at: Vec2; aheadIdx: number } {
+  if (stagger.lastEnd === undefined) return { at: path[0], aheadIdx: 0 }
+  const { at: stations, perimeter } = profileStations(path)
+  let target = (stagger.lastEnd + Math.min(stagger.minMm, perimeter / 2)) % perimeter
+  const n = path.length
+  for (let i = 0; i < n; i++) {
+    const end = i + 1 < n ? stations[i + 1] : perimeter
+    if (target > end + 1e-9) continue
+    // A start a sliver short of a vertex starts on it (F4: no tiny segment).
+    if (end - target < PROFILE_LANDING_SNAP_MM) return { at: path[(i + 1) % n], aheadIdx: (i + 2) % n }
+    if (target - stations[i] < PROFILE_LANDING_SNAP_MM) target = stations[i] + PROFILE_LANDING_SNAP_MM
+    const t = (target - stations[i]) / (end - stations[i])
+    const a = path[i], b = path[(i + 1) % n]
+    return { at: { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }, aheadIdx: (i + 1) % n }
+  }
+  return { at: path[0], aheadIdx: 0 }
+}
+
+/**
+ * Descend from fromZ to toZ at the operator's ramp angle along the closed profile, starting
+ * where the tool is: on the edge that ends at path[aheadIdx], or on that vertex. The ramp ends
+ * where its own length ends, inside an edge when need be. (The shared rampTo steps vertex to
+ * vertex, so on a long straight edge a 3 degree ramp was stretched to the far corner and the
+ * whole edge ran at the ramp feed: 86 to 121 mm per level on the fixture plate where 9.5 mm is
+ * the set angle.) The ramp may run along a curve or round a corner (owner 11-18: "do not get
+ * overly worked up about ramping along a curve"). After the first level it starts past the
+ * previous level's ramp (`stagger`). Returns the vertex ahead of, or under, the landing.
+ */
+function rampAlongProfile(
+  moves: ToolpathMove[], path: Vec2[], aheadIdx: number,
+  fromZ: number, toZ: number, tanAngle: number, rampRate: number, advanceRate: number,
+  stagger: RampStagger,
+): number {
+  const n = path.length
+  const drop = fromZ - toZ
+  if (drop <= 1e-6) return aheadIdx
+  const { at: stations, perimeter } = profileStations(path)
+  const length = drop / tanAngle
+  // A profile too short to carry the ramp keeps the shared builder's own answer (zigzag, E2).
+  if (length > 50 * perimeter) return rampTo(moves, path, aheadIdx, fromZ, toZ, tanAngle, rampRate)
+
+  const last = moves[moves.length - 1]
+  let at: Vec2 = last ? { x: last.x, y: last.y } : path[aheadIdx]
+  let idx = aheadIdx
+  if (stagger.lastEnd !== undefined) {
+    // Past the old ramp by the stagger, or as far as the profile allows without the new ramp
+    // wrapping round onto the old one. Feed on at the present height, over the track the last
+    // lap already cut at that height.
+    const want = Math.min(stagger.minMm, Math.max(0, perimeter - 2 * length))
+    let past = ((profilePosition(path, stations, at, idx) - stagger.lastEnd) % perimeter + perimeter) % perimeter
+    if (perimeter - past < 1e-6) past = 0
+    let left = want - past
+    if (left > 1e-6) {
+      left = Math.max(left, PROFILE_LANDING_SNAP_MM)
+      for (let step = 0; step <= n && left > 1e-9; step++) {
+        const to = path[idx]
+        const seg = ptDist(at, to)
+        if (seg > left + PROFILE_LANDING_SNAP_MM) {
+          const t = left / seg
+          at = { x: at.x + t * (to.x - at.x), y: at.y + t * (to.y - at.y) }
+          moves.push({ type: 'feed', x: at.x, y: at.y, z: fromZ, feed: advanceRate, role: 'cut' })
+          break
+        }
+        if (seg > 1e-9) moves.push({ type: 'feed', x: to.x, y: to.y, z: fromZ, feed: advanceRate, role: 'cut' })
+        at = to
+        idx = (idx + 1) % n
+        left -= seg
+        // Ending a sliver past this vertex would leave a tiny segment: carry on to the snap length.
+        if (left > 1e-9 && left < PROFILE_LANDING_SNAP_MM) left = PROFILE_LANDING_SNAP_MM
+      }
+    }
+  }
+  let landedAhead = idx
+  rampDescent(moves, (length, visit) => {
+    let traveled = 0
+    for (let step = 0; step <= n * 51 && traveled < length - 1e-9; step++) {
+      const to = path[idx]
+      const seg = ptDist(at, to)
+      if (seg <= 1e-9) { at = to; idx = (idx + 1) % n; continue }
+      if (traveled + seg > length + PROFILE_LANDING_SNAP_MM) {
+        const t = (length - traveled) / seg
+        at = { x: at.x + t * (to.x - at.x), y: at.y + t * (to.y - at.y) }
+        visit(at, length)
+        landedAhead = idx
+        return
+      }
+      traveled += seg
+      at = to
+      // A ramp that would end a sliver past this vertex ends on it (F4: no tiny segment).
+      const short = length - traveled
+      if (short > 1e-9 && short < PROFILE_LANDING_SNAP_MM) {
+        visit(to, length)
+        landedAhead = idx
+        return
+      }
+      visit(to, traveled)
+      landedAhead = idx
+      idx = (idx + 1) % n
+    }
+  }, fromZ, toZ, length, rampRate)
+  stagger.lastEnd = profilePosition(path, stations, at, landedAhead) % perimeter
+  return landedAhead
+}
+
+/**
+ * One full lap at `depth` from where the tool is (on the edge that ends at path[aheadIdx], or
+ * on that vertex), closing on the point it started from, then `overlapMm` on past it to blend
+ * the seam. The lap covers the ramp behind the tool, so nothing is cut twice but the ramp's
+ * own wedge. Returns the vertex ahead of, or under, the end point.
+ */
+function cutLapFromHere(
+  moves: ToolpathMove[], path: Vec2[], aheadIdx: number, depth: number,
+  feedRate: number, overlapMm: number,
+): number {
+  const n = path.length
+  const last = moves[moves.length - 1]
+  const start: Vec2 = last ? { x: last.x, y: last.y } : path[aheadIdx]
+  let at = start
+  const feedTo = (p: Vec2) => {
+    if (ptDist(at, p) <= 1e-9) return
+    moves.push({ type: 'feed', x: p.x, y: p.y, z: depth, feed: feedRate, role: 'cut' })
+    at = p
+  }
+  for (let step = 0; step < n; step++) feedTo(path[(aheadIdx + step) % n])
+  feedTo(start)
+
+  let idx = aheadIdx
+  let left = overlapMm
+  for (let step = 0; step < n && left > 1e-9; step++) {
+    const to = path[idx]
+    const seg = ptDist(at, to)
+    if (seg > left + PROFILE_LANDING_SNAP_MM) {
+      const t = left / seg
+      feedTo({ x: at.x + t * (to.x - at.x), y: at.y + t * (to.y - at.y) })
+      return idx
+    }
+    feedTo(to)
+    left -= seg
+    idx = (idx + 1) % n
+  }
+  return idx
+}
+
+/** Feed on along the edge to path[aheadIdx] at `depth`, for callers that continue from a vertex. */
+function feedOnToVertex(
+  moves: ToolpathMove[], path: Vec2[], aheadIdx: number, depth: number, feedRate: number,
+): number {
+  const last = moves[moves.length - 1]
+  const to = path[aheadIdx]
+  if (last && ptDist({ x: last.x, y: last.y }, to) > 1e-9) {
+    moves.push({ type: 'feed', x: to.x, y: to.y, z: depth, feed: feedRate, role: 'cut' })
+  }
+  return aheadIdx
 }
 
 function ptDist(a: Vec2, b: Vec2): number {

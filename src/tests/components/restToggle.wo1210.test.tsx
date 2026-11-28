@@ -67,7 +67,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { buildParallel3dSmartIntent } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
@@ -141,7 +141,7 @@ function operation(overrides: Partial<Operation> = {}): Operation {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', leadInRadius: 0, leadOutRadius: 0, rampAngle: 2,
-      rampLength: 5, retractType: 'full', transitionType: 'safe_height',
+      rampLength: 5,
     },
     params: { ...DEFAULT_PARALLEL3D_PARAMS },
     toolpathMoves: [{ type: 'feed', x: 1, y: 0, z: 0, role: 'cut' }],

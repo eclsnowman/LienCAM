@@ -357,7 +357,11 @@ function applyProject(over: Partial<Project> = {}): void {
 
 let originalProject: Project
 
+const { useMachineToolTable } = await import('../../store/machineToolTableStore')
+
 beforeEach(() => {
+  useMachineToolTable.setState({ byMachine: {} })
+  useMachineControl.setState({ activeTool: null })
   vi.useFakeTimers()
   build.override = null
   bridgeCapabilities = OLD_BRIDGE_CAPABILITIES
@@ -645,7 +649,7 @@ describe('WO-1031: every refusal sends NOTHING to the controller', () => {
   const ENGINE_PASSES: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
   const ENGINE_LINKING: LinkingParams = {
     entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-    retractType: 'full', transitionType: 'safe_height',
+
   }
   function circleLoop(cx: number, cy: number, r: number): LoopData {
     const points = []
@@ -677,7 +681,7 @@ describe('WO-1031: every refusal sends NOTHING to the controller', () => {
     expectLoads('wo1285-bore', buildBoreToolpath(payload), loadMoves, true)
   })
 
-  it('WO-1285: a FACE with smooth transitions, built by face2d, loads with native arcs', async () => {
+  it('WO-1285: a FACE loads every stock-proved smooth-transition record without adding chords', async () => {
     await ensureClipperReady()
     const { loadMoves } = afterAGoodLoad()
     const payload: FaceWorkerPayload = {
@@ -692,26 +696,27 @@ describe('WO-1031: every refusal sends NOTHING to the controller', () => {
         keepToolDown: true, maxStayDownDistance: Infinity, extendBeforeRetract: false,
         transition: 'smooth', tolerance: 0.01,
       },
-      heights: ENGINE_HEIGHTS, passes: { ...ENGINE_PASSES, stepover: 4 }, linking: ENGINE_LINKING,
+      // Rule 7 verdict 11-18, the test was stale: 229dcff84c (rc1 safety) gives a Face with no
+      // physical stock record no floor stay-down, so the authored-only payload this test used
+      // now hops at every turn and emits no arc. The record the title names is stock-proved:
+      // a physical stock block, and unchecked Minimize Z, where the floor turn stays down.
+      heights: { ...ENGINE_HEIGHTS, minimizeZTravel: false }, passes: { ...ENGINE_PASSES, stepover: 4 }, linking: ENGINE_LINKING,
       tool: ENGINE_TOOL, loops: [rectLoop(100, 100, 60, 30)], wcsOrigin: { x: 0, y: 0, z: 0 },
+      stockBlock: { min: { x: 100, y: 100, z: -10 }, max: { x: 160, y: 130, z: 0 } },
     }
+    // abb329ffed: a stay-down floor turn keeps the face family's own arcs,
+    // so the face emits arcs too, and each must stage natively.
     expectLoads('wo1285-face', buildFaceToolpath(payload), loadMoves, true)
   })
 
-  // MEASURED, not assumed, two facts about the 2D adaptive engine on a closed
-  // rectangular pocket (40 x 30, O6, 1 mm lead radii, wall finish on and off):
-  //   1. it emits NO arc today. The WO-449 gated connection supersedes the
-  //      configured lead-in arc and the lead-out resolves to nothing on a lap
-  //      that closes on itself (engine-index.test.ts pins the same stream; the
-  //      only adaptive test that sees an arc mocks the feature result to get one).
-  //   2. WO-1286 resolves its feed-less fast_traverse and finish roles at this
-  //      machine boundary, from the operation/tool/machine feed table. The
-  //      engine still invents no numeric feed.
+  // Closed rectangular pocket (40 x 30, O6, 1 mm lead radii, wall finish on
+  // and off). Every controller-bound fed move must resolve a positive feed;
+  // the common linker is free to choose a lift instead of a fast_traverse.
   function adaptivePayload(wallFinish: boolean): ACWorkerPayload {
     return {
       opId: 'op1', setupId: 's1',
       params: {
-        geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+        geometryId: 'g1', loopIds: [],
         stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
         helixDiameter: 5, tolerance: 0.02, wallFinish,
       } as ACParams,
@@ -722,7 +727,7 @@ describe('WO-1031: every refusal sends NOTHING to the controller', () => {
   }
 
   for (const wallFinish of [false, true]) {
-    it(`WO-1286: a 2D ADAPTIVE${wallFinish ? ' with a wall finish' : ''} loads after machine-side role feed resolution and emits no arc`, async () => {
+    it(`WO-1286: a 2D ADAPTIVE${wallFinish ? ' with a wall finish' : ''} loads the current priced moves with native link and lead arcs`, async () => {
       await ensureEngineClipperReady()
       const adaptiveSetup = setup()
       adaptiveSetup.operations = [makeOp({
@@ -735,9 +740,18 @@ describe('WO-1031: every refusal sends NOTHING to the controller', () => {
       const { loadMoves } = afterAGoodLoad()
       const moves = await buildAdaptiveClearingToolpath(adaptivePayload(wallFinish))
       expect(moves.length).toBeGreaterThan(100)
-      expect(moves.some((m) => m.role === 'fast_traverse' && m.feed === undefined)).toBe(true)
+      // The shared linker can lift instead of emitting a fast_traverse here.
+      // Feed-less role inputs are covered by feedRoleResolution.wo1286; all
+      // controller-bound motion below must still resolve a positive feed.
       expect(moves.some((m) => m.role === 'finish')).toBe(wallFinish)
-      expect(moves.some((m) => m.type === 'arc_cw' || m.type === 'arc_ccw'), 'no lead arc resolves on a closed lap').toBe(false)
+      // P0-180 / rule 7: TEST-WRONG. TOOLPATH-SPEC E3 requires tangent entries
+      // and exits; emitGatedFinish preserves a fitting configured lead-out arc.
+      // Links and finish leads can therefore be arcs, while these rough/finish
+      // contours remain lines. Check their native staging as well as their roles.
+      const arcs = moves.filter((m) => m.type === 'arc_cw' || m.type === 'arc_ccw')
+      expect(arcs.every((m) => m.role === 'link' || m.role === 'lead_in' || m.role === 'lead_out'),
+        'arcs belong to tangent links or entry/exit leads').toBe(true)
+      expect(arcs.some((m) => m.role === 'lead_out')).toBe(wallFinish)
       const result = loadGeometryProgram('wo1285-adaptive', moves, TRACE)
       expect(result.ok, result.reason ?? 'refused without a reason').toBe(true)
       expect(loadMoves).toHaveBeenCalled()
@@ -746,8 +760,17 @@ describe('WO-1031: every refusal sends NOTHING to the controller', () => {
         (move): move is Extract<QueuedMove, { kind: 'line' | 'arc' }> =>
           move.kind === 'line' || move.kind === 'arc',
       )
-      expect(staged).toHaveLength(moves.length)
+      // Since the no-auto-plunge entries (e7f1030491) this program is over the
+      // simulator's per-load cap, so it is staged in parts at safe rapids
+      // (WO-1054): the whole program is counted, the first part is loaded.
+      expect(useMachineControl.getState().job.totalLines).toBe(moves.length)
+      expect(staged.length).toBeLessThanOrEqual(moves.length)
+      expect(staged.map((move) => move.id)).toEqual(staged.map((_, i) => staged[0].id + i))
       expect(stagedMotion).toHaveLength(staged.length)
+      const stagedSource = moves.slice(staged[0].id - 1, staged[0].id - 1 + staged.length)
+      expect(stagedMotion.filter((move) => move.kind === 'arc')).toHaveLength(
+        stagedSource.filter((move) => move.type === 'arc_cw' || move.type === 'arc_ccw').length,
+      )
       expect(stagedMotion.every((move) => move.feedMmMin > 0)).toBe(true)
       expect(stagedMotion.filter((move) => move.feedMmMin === machine().rapidRate).length)
         .toBeGreaterThan(0)
@@ -938,12 +961,22 @@ describe('WO-1031: the program reaches the bridge as one staging frame', () => {
     const socket = bridgeSockets[bridgeSockets.length - 1]
     expect(session.controllerCapabilities()?.machineProgram).toBe(true)
 
+    const { useMachineToolTable } = await import('../../store/machineToolTableStore')
+    const id = useCamStore.getState().project.machine.id
+    const tools = useMachineToolTable.getState()
+    tools.recordProbedZ(id, 1, 48.26, 1)
+    tools.setReference(id, 1)
+    tools.recordProbedZ(id, 2, 51.26, 2)
+    useMachineControl.getState().setActiveTool(6)
+    expect(session.applyToolLengthOffset(5)).toBe(true)
+    useMachineControl.getState().setActiveTool(2)
     expect(loadTheStraightLine()).toEqual({ ok: true, reason: null })
     await Promise.resolve()
     await Promise.resolve()
     expect(socket.loadMovesFrames()).toHaveLength(1)
     expect(socket.loadMovesFrames()[0].moves).toHaveLength(4)
     expect(socket.loadMovesFrames()[0].frame).toBe('work')
+    expect(socket.loadMovesFrames()[0].moves[1]).toMatchObject({ to: { z: 2 } })
 
     // The controller's staged queue is ITS to manage: a second load overwrites
     // the first (`Machine.LoadMoves`), so the app sends one frame and no

@@ -3,10 +3,12 @@
 import type { Translation } from '../../index'
 const words: Translation<'app-shell-settings-menus'> = {
   App: {
+  "partial": "Résultats partiels - une partie du parcours reste à usiner",
+
     opening: 'Ouverture - {{message}}', units: 'Unités : {{value}}',
     noGeometryLoaded: 'Aucune géométrie chargée',
     computingToolpaths: 'Calcul des parcours... {{completed}} / {{total}}',
-    loadingModel: 'Chargement du modèle...', loadingControl: 'Chargement de la commande...',
+    loadingModel: 'Chargement de la pièce...', loadingControl: 'Chargement de la commande...',
     computing: 'Calcul...', modelChanged: 'Modèle modifié', computePending: 'Calcul en attente',
     modelSourcePending: 'Source du modèle en attente', ready: 'Prêt',
     failedStatus_one: '{{count}} opération en échec', failedStatus_other: '{{count}} opérations en échec',
@@ -36,6 +38,7 @@ const words: Translation<'app-shell-settings-menus'> = {
     unknownBrowserFileReadError: 'erreur inconnue de lecture de fichier par le navigateur',
     new: 'Nouveau', newProject: 'Nouveau projet', saveChangesTitle: 'Enregistrer les modifications de « {{name}} » ?',
     saveChangesBody: 'Nouveau ferme ce projet. Tout ce qui n’a pas été enregistré dans un fichier sera perdu.',
+    closeChangesBody: 'Fermer la fenêtre perdra tout ce qui n’a pas été enregistré dans un fichier.',
     saveChangesSave: 'Enregistrer', saveChangesDiscard: 'Abandonner', saveChangesCancel: 'Annuler',
     open: 'Ouvrir', openProject: 'Ouvrir un projet', save: 'Enregistrer', saveProject: 'Enregistrer le projet',
     export: 'Exporter', undo: 'Annuler', undoCtrlZ: 'Annuler (Ctrl+Z)', redo: 'Rétablir',
@@ -61,6 +64,12 @@ const words: Translation<'app-shell-settings-menus'> = {
     aiAssistantMcp: 'Assistant IA (MCP)',
     allowMcpClients: 'Autoriser les clients MCP',
     mcpClientsHint: 'Permet à un assistant IA sur cet ordinateur (par exemple Claude Desktop) de lire et de modifier le modèle ouvert sur la page Modèle. Modélisation uniquement : aucune commande de FAO ni de machine. Chaque modification est une étape d’annulation.',
+    mcpClientsTitle: 'Rendre LienCAM disponible pour les applications d’IA sur cet ordinateur',
+    mcpClientsDetail: 'Ajoute une entrée « liencam » dans Claude Desktop, Claude Code, Codex, Cursor et VS Code là où ils sont installés, et tient son chemin à jour. Les entrées que vous avez modifiées ne sont jamais touchées. Désactiver ceci ne supprime que les entrées de LienCAM restées intactes.',
+    mcpClientsServerOn: 'Les applications n’atteignent LienCAM que si Autoriser les clients MCP est activé.',
+    mcpClientsServerOff: 'Les applications n’atteignent LienCAM que si Autoriser les clients MCP est activé (il est désactivé pour l’instant).',
+    mcpClientsWorking: 'En cours...',
+    mcpClientsCouldNotFinish: 'Impossible de terminer : {{error}}',
     notStated: '{{axis}} non indiqué', notConfiguredInThisMachineDefinition: 'Non configuré dans cette définition machine',
     homingOrderBackOff: 'Ordre de référencement / dégagement du contact', backOff: '{{value}} ; dégagement du contact {{homingBackOff}}',
     probingRoutines: 'Cycles de palpage', machineProbingDefaultsConfigured: 'Valeurs de palpage machine configurées',

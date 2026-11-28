@@ -4,6 +4,9 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const harness = vi.hoisted(() => ({
   instances: [] as Array<{
@@ -14,6 +17,8 @@ const harness = vi.hoisted(() => ({
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     renderToolpath = vi.fn()
     setSimulationToolpathPreview = vi.fn()
     setCameraView = vi.fn()
@@ -109,7 +114,7 @@ describe('WO-2049 remaining-path Control viewport', () => {
   it('is off by default, remembered, and filters only while running or paused', () => {
     render(<ProgramPreview />)
     const viewport = harness.instances[0]
-    const toggle = screen.getByTestId('program-preview-remaining-path')
+    const toggle = screen.getByTestId('control-preview-remaining-path')
 
     expect(toggle.textContent).toBe('ALL')
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
@@ -117,7 +122,7 @@ describe('WO-2049 remaining-path Control viewport', () => {
 
     fireEvent.click(toggle)
     expect(toggle.textContent).toBe('REM')
-    expect(toggle.getAttribute('data-path-view')).toBe('remaining')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
     expect(useUiPrefs.getState().collapsedPropsGroups[REMAINING_PATH_PREF_KEY]).toBe(true)
     // The choice is armed while idle, but browsing still shows the full path.
     expect(viewport.setSimulationToolpathPreview).toHaveBeenLastCalledWith(null)
@@ -157,7 +162,7 @@ describe('WO-2049 remaining-path Control viewport', () => {
     const viewport = harness.instances[0]
     expect(viewport.renderToolpath).toHaveBeenLastCalledWith([], true)
 
-    fireEvent.click(screen.getByTestId('program-preview-remaining-path'))
+    fireEvent.click(screen.getByTestId('control-preview-remaining-path'))
     const restored = viewport.renderToolpath.mock.calls.at(-1)?.[0]
     expect(restored).toHaveLength(buildProgramPath(PROGRAM).moves.length)
     expect(viewport.setSimulationToolpathPreview).toHaveBeenLastCalledWith(null)

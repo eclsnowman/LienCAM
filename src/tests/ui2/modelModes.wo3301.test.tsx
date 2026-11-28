@@ -72,7 +72,10 @@ describe('WO-3301 registration', () => {
     for (const m of modes) {
       expect(m.workspace).toBe('model')
       expect(m.labelKey).toBe(`ui2-model-modes.wo3301:mode${m.id[0].toUpperCase()}${m.id.slice(1)}`)
-      expect(m.exitLabelKey).toBe(`ui2-model-modes.wo3301:exit${m.id[0].toUpperCase()}${m.id.slice(1)}`)
+      // repinned (audit C2): Form's Exit is Finish Form, with Cancel beside it, as Sketch's is
+      // repinned (#458 review, as Form): Relief's way out drops the relief, so it reads Cancel after Finish Relief
+      const exit = { form: 'sketch-and-model-workbench:FormPanel.finishForm', relief: 'sketch-and-model-workbench:SketchChrome.cancel' } as Record<string, string>
+      expect(m.exitLabelKey).toBe(exit[m.id] ?? `ui2-model-modes.wo3301:exit${m.id[0].toUpperCase()}${m.id.slice(1)}`)
       expect(typeof m.onExit).toBe('function')
     }
   })
@@ -94,9 +97,14 @@ describe('WO-3301 registration', () => {
     const groups = registration.ribbonGroups ?? []
     for (const mode of MODE_IDS) {
       const mine = groups.filter(g => g.mode === mode)
-      expect(mine.map(g => g.id)).toEqual(GROUPS_BY_MODE[mode].map(g => `${mode}-${g.id}`).concat(mode === 'drawing' ? [] : [`${mode}-finish`]))
+      // repinned (C2 ruling, spec 6.2): a mode's Finish is no group of its own; it is the first button of
+      // the mode's one Exit group, so the mode's own groups are its tool groups only
+      expect(mine.map(g => g.id)).toEqual(GROUPS_BY_MODE[mode].map(g => `${mode}-${g.id}`))
       expect(mine.length).toBeGreaterThan(0)
     }
+    const finish = Object.fromEntries((registration.modes ?? []).map(m => [m.id, (m.finishActions ?? []).map(a => a.commandId)]))
+    // Form's Finish is its Exit itself (audit C2, Cancel beside it); Relief's Apply comes before its Cancel
+    expect(finish).toEqual({ form: [], relief: ['model.relief.apply'], drawing: [] })
     const drawing = groups.filter(g => g.mode === 'drawing').map(g => g.captionKey)
     for (const word of ['groupDimension', 'groupAnnotate', 'groupSheet', 'groupExport']) expect(drawing).toContain(`ui2-model-modes.wo3301:${word}`)
   })
@@ -179,15 +187,23 @@ describe('WO-3301 Form and Relief through the ribbon', () => {
     expect(command('model.relief.raise').availability(CTX)).toEqual({ ready: true })
   })
 
-  it('Exit cancels an active session and does nothing when it is already closed', () => {
+  // repinned (audit C2): Form's Exit is Finish Form, so it finishes; its Cancel (the mode's exitAction) cancels.
+  // Neither does anything once the session is closed.
+  it('Exit finishes an active Form session, Cancel cancels it, and neither acts when it is already closed', () => {
     const exit = (id: string) => registration.modes?.find(m => m.id === id)?.onExit?.()
     const form = formSession(railOf('form', []))
     formModePort.update(form, 'f')
     exit('form')
+    expect(form.finish).toHaveBeenCalledTimes(1)
+    expect(form.cancel).not.toHaveBeenCalled()
+    expect(registration.modes?.find(m => m.id === 'form')?.exitActions?.map(a => a.commandId)).toEqual(['model.form.cancel'])
+    void command('model.form.cancel').run(CTX)
     expect(form.cancel).toHaveBeenCalledTimes(1)
     const closed = formSession(railOf('form', []), { active: false })
     formModePort.update(closed, 'g')
     exit('form')
+    void command('model.form.cancel').run(CTX)
+    expect(closed.finish).not.toHaveBeenCalled()
     expect(closed.cancel).not.toHaveBeenCalled()
   })
 })

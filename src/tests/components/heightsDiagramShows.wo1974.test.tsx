@@ -78,7 +78,7 @@ function operation(type: 'pocket_2d' | 'adaptive_clearing_2d'): Operation {
     },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: type === 'pocket_2d'
       ? { ...defaultPocketParams, boundarySource: 'stock', geometryId: '', loopIds: [] }

@@ -1,26 +1,18 @@
 // @vitest-environment jsdom
-//
-// WO-414 (Operator 2026-08-21, marked-up Control screenshot). Batch 1 folded the
-// three viewport overlay cards and made the transport's two grey sentences
-// one status line (WO-2276: only mode changes echo to the console). Batch 2 applied Operator's verdicts on the
-// cards: Grid = ONE dropdown (Off, Machine, G54..G59 - "No more than that");
-// Intended stock = ONE line lower-right with a show/hide eye, the facts a
-// popover above it; the Table card REMOVED - its off-table verdict became one
-// amber sentence under the Control strip, then (WO-414, Operator on Chat: "The
-// partially outside banner steals vertical pixels. Don't do that. Use
-// console for messages.") that sentence was removed too - it is a console
-// line only now; INSIDE / homed say nothing here.
+// Retained Control preview and transport behavior on the New UI.
+// Owner 2026-11-09: Intended stock belongs in Show; the old chip and help are removed.
 
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 const harness = vi.hoisted(() => ({ instances: [] as Array<{ setIntendedStock: ReturnType<typeof vi.fn> }> }))
 
 // WO-1052 FINDING: CNCViewport's private static members are nominally untypeable
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     static MOVE_PICK_TOLERANCE_PX = 8
     static LOOP_HIGHLIGHT_RENDER_ORDER = 95
     static BREP_EDGE_PICK_TOLERANCE_PX = 10
@@ -118,7 +110,7 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('WO-414 batch 2: Grid = one dropdown, Intended stock = one line lower-right, Table card gone', () => {
+describe('Control preview: Grid dropdown, Intended stock in Show, Table card gone', () => {
   it('Grid: ONE select with exactly Off / Machine / G54..G59; no chevron, no card body, no caption; the choice persists', () => {
     setPreviewState([-400, -400, -20])
     render(<ProgramPreview />)
@@ -128,7 +120,7 @@ describe('WO-414 batch 2: Grid = one dropdown, Intended stock = one line lower-r
     expect(screen.queryByTestId('program-preview-grid-summary')).toBeNull()
     expect(screen.queryByTestId('program-preview-grid-caption')).toBeNull()
     // The whole control is the select: nothing else inside the card.
-    expect(screen.getByTestId('program-preview-grid-control').children).toHaveLength(1)
+    expect(screen.getByTestId('control-layer-row').contains(select)).toBe(true)
     fireEvent.change(select, { target: { value: 'G57' } })
     expect(select.value).toBe('G57')
     expect(localStorage.getItem(PROGRAM_PREVIEW_GRID_STORAGE_KEY)).toBe('G57')
@@ -167,39 +159,27 @@ describe('WO-414 batch 2: Grid = one dropdown, Intended stock = one line lower-r
     expect(lines[0].severity).toBe('error')
   })
 
-  it('Intended stock: one line lower-right (badge, setup, help link, eye); clicking the line opens the facts as a popover above it; Escape closes', () => {
+  it('Intended stock: Show keeps the row unavailable without context and explains why', () => {
     setPreviewState([-400, -400, -20])
     render(<ProgramPreview />)
-    const card = screen.getByTestId('program-preview-intended-stock')
-    expect(card.className).toContain('control-overlay-bottom-right')
-    expect(card.className).not.toContain('control-overlay-top-left')
-    expect(card.getAttribute('data-expanded')).toBe('false')
-    expect(screen.getByTestId('program-preview-intended-stock-summary').textContent).toBe('Intended stock - NONE')
-    expect(screen.getByTestId('program-preview-intended-stock-badge').textContent).toBe('NONE')
-    expect(screen.getByTestId('program-preview-intended-stock-help')).toBeTruthy()
-    expect(screen.getByTestId('program-preview-intended-stock-visible')).toBeTruthy()
-    expect(screen.queryByTestId('program-preview-intended-stock-toggle')).toBeNull()
-    expect(screen.queryByTestId('program-preview-intended-stock-body')).toBeNull()
-
-    fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
-    expect(card.getAttribute('data-expanded')).toBe('true')
-    const body = screen.getByTestId('program-preview-intended-stock-body')
-    expect(body.className).toContain('control-intended-stock-popover')
-    expect(screen.getByTestId('program-preview-intended-stock-note').textContent).toContain('No intended stock information')
-    // The popover is transient: nothing written to the persisted record.
-    expect(useUiPrefs.getState().collapsedPropsGroups).toEqual({})
-
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(card.getAttribute('data-expanded')).toBe('false')
-    expect(screen.queryByTestId('program-preview-intended-stock-body')).toBeNull()
-    // The line toggles too.
-    fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
-    expect(card.getAttribute('data-expanded')).toBe('true')
-    fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
-    expect(card.getAttribute('data-expanded')).toBe('false')
+    expect(screen.queryByTestId('program-preview-intended-stock')).toBeNull()
+    expect(screen.queryByTestId('program-preview-intended-stock-help')).toBeNull()
+    const show = screen.getByTestId('control-preview-show')
+    fireEvent.click(within(show).getByRole('button', { name: /^Show/ }))
+    const toggle = within(show).getByRole('checkbox', { name: 'Intended stock' }) as HTMLInputElement
+    expect(toggle.getAttribute('aria-disabled')).toBe('true')
+    expect(toggle.checked).toBe(false)
+    const reason = toggle.closest('[data-unavailable]')?.querySelector('[role="tooltip"]')
+    expect(reason?.textContent).toBe('The loaded program has no intended stock.')
+    expect(toggle.getAttribute('aria-describedby')).toBe(reason?.id)
+    fireEvent.click(toggle)
+    expect(toggle.checked).toBe(false)
+    expect(useUiPrefs.getState().collapsedPropsGroups[INTENDED_STOCK_HIDDEN_KEY]).toBeUndefined()
+    fireEvent.keyDown(toggle, { key: 'Escape' })
+    expect(show.getAttribute('data-open')).toBe('false')
   })
 
-  it('Intended stock: the eye hides / shows the box in the scene, default shown, remembered in the shared persisted record', async () => {
+  it('Intended stock: the Show checkbox hides / shows the box in the scene, default shown, remembered in the shared persisted record', async () => {
     // A real setup context so a box exists to draw.
     useMachineControl.setState({
       programContext: {
@@ -216,22 +196,22 @@ describe('WO-414 batch 2: Grid = one dropdown, Intended stock = one line lower-r
     const vp = harness.instances[0]
     const last = () => vp.setIntendedStock.mock.calls.at(-1)?.[0]
     expect(last()).toMatchObject({ min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } })
-    const eye = screen.getByTestId('program-preview-intended-stock-visible')
-    expect(eye.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('program-preview-intended-stock').getAttribute('data-stock-visible')).toBe('true')
+    const show = screen.getByTestId('control-preview-show')
+    fireEvent.click(within(show).getByRole('button', { name: /^Show/ }))
+    const eye = within(show).getByRole('checkbox', { name: 'Intended stock' }) as HTMLInputElement
+    expect(eye.checked).toBe(true)
+    expect(eye.getAttribute('aria-disabled')).toBeNull()
 
     fireEvent.click(eye)
     await act(async () => {})
     expect(last()).toBeNull()
-    expect(eye.getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByTestId('program-preview-intended-stock').getAttribute('data-stock-visible')).toBe('false')
+    expect(eye.checked).toBe(false)
     expect(useUiPrefs.getState().collapsedPropsGroups[INTENDED_STOCK_HIDDEN_KEY]).toBe(true)
-    // The line itself still says what the stock is.
-    expect(screen.getByTestId('program-preview-intended-stock-summary').textContent).toContain('Top (G54)')
 
     fireEvent.click(eye)
     await act(async () => {})
     expect(last()).toMatchObject({ max: { x: 10, y: 10, z: 10 } })
+    expect(eye.checked).toBe(true)
     expect(useUiPrefs.getState().collapsedPropsGroups[INTENDED_STOCK_HIDDEN_KEY]).toBe(false)
   })
 })
@@ -265,12 +245,17 @@ describe('WO-414 / WO-2276: one status line under the transport; console reports
     render(<ControlStepRow />)
     const line = screen.getByTestId('control-singleblock-explainer')
     expect(line.getAttribute('data-status-kind')).toBe('single-block')
-    expect(line.textContent).toContain('CYCLE START runs it all')
+    // The owner 11-18 17:55Z ("DO NOT FILL MY UI WITH NOVELS"): the Single Block mode is the toggle's lit
+    // state and tooltip; the line shows no words for it, and keeps the sentence on hover.
+    expect(line.textContent).toBe('')
+    expect(line.getAttribute('data-tooltip')).toContain('CYCLE START runs it all')
+    expect(screen.getByTestId('control-singleblock-toggle').getAttribute('data-tooltip')).toBe(SINGLE_BLOCK_STATUS.off)
     expect(screen.getAllByRole('status')).toHaveLength(1)
     expect(useMachineControl.getState().consoleLines).toEqual([])
 
     act(() => { useMachineControl.setState({ singleBlock: true }) })
-    expect(screen.getByTestId('control-singleblock-mode').textContent).toBe(SINGLE_BLOCK_STATUS.on)
+    expect(screen.queryByTestId('control-singleblock-mode')).toBeNull()
+    expect(screen.getByTestId('control-singleblock-toggle').getAttribute('data-tooltip')).toBe(SINGLE_BLOCK_STATUS.on)
     const lines = useMachineControl.getState().consoleLines
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatchObject({ text: SINGLE_BLOCK_STATUS.on, severity: 'info' })

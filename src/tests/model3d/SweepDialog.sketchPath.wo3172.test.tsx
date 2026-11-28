@@ -12,6 +12,7 @@ import { CommandHistory, FeatureDag } from '../../doc'
 import { NODE_ID_BY_BASE_PLANE, seedGenesisNodes } from '../../components/model3d/workbench/basePlanes'
 import type { ProfilePickRequest } from '../../components/model3d/workbench/profileRegionPicker'
 import type { Sketch } from '../../lib/sketch/types'
+// rule 7 (11-05 kit move): this choice is the kit Segmented now; a segment reads aria-checked, not .checked.
 
 afterEach(cleanup)
 
@@ -20,7 +21,7 @@ const PATH = 'sketch3d:PATH'
 const XY = NODE_ID_BY_BASE_PLANE.xy
 
 function packageSketch(entities: Sketch['entities']): Sketch {
-  return { id: 'S', layerId: 'plane:xy', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'S', layers: [{ id: 'plane:xy', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'plane:xy', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 
 /** A closed profile sketch, an open L path sketch (l1 then l2) and one legacy axis sweep F1. */
@@ -68,7 +69,7 @@ describe('WO-3230 Sweep dialog: Axis / Sketch path', () => {
 
     const sketchMode = screen.queryByTestId('sweep-path-mode-sketch') as HTMLInputElement | null
     expect(sketchMode, 'the dialog offers an explicit Sketch path mode').not.toBeNull()
-    expect((screen.getByTestId('sweep-path-mode-axis') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('sweep-path-mode-axis').getAttribute('aria-checked') === 'true').toBe(true)
     fireEvent.click(sketchMode!)
     // An edit never re-chooses the operator's orientation behind their back.
     expect((screen.getByTestId('sweep-orientation-select') as HTMLSelectElement).value).toBe('fixed')
@@ -93,7 +94,7 @@ describe('WO-3230 Sweep dialog: Axis / Sketch path', () => {
 
     // Back to Axis: the dormant axis/length come back unchanged and the path producer is released.
     render(<SweepDialog dag={dag} history={history} sketchOptions={options} mode="edit" featureId="F1" onApplied={() => {}} onClose={() => {}} />)
-    expect((screen.getByTestId('sweep-path-mode-sketch') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('sweep-path-mode-sketch').getAttribute('aria-checked') === 'true').toBe(true)
     fireEvent.click(screen.getByTestId('sweep-path-mode-axis'))
     expect((screen.getByTestId('sweep-path-axis-select') as HTMLSelectElement).value).toBe('x')
     expect((screen.getByTestId('sweep-length').querySelector('input') as HTMLInputElement).value).toBe('42')
@@ -107,14 +108,15 @@ describe('WO-3230 Sweep dialog: Axis / Sketch path', () => {
     expect(history.size()).toBe(2)
     cleanup()
 
-    // A new sweep: Sketch path takes Follow path for the untouched orientation; back on Axis it is Fixed again.
+    // Owner 2026-11-13 / P7-17: a new dialog retains the last committed settings.
+    // The Follow path orientation just committed above survives path-mode switches too.
     render(<SweepDialog dag={dag} history={history} sketchOptions={options} onApplied={() => {}} onClose={() => {}} />)
     const orientationNow = () => (screen.getByTestId('sweep-orientation-select') as HTMLSelectElement).value
-    expect(orientationNow()).toBe('fixed')
+    expect(orientationNow()).toBe('frenet')
     fireEvent.click(screen.getByTestId('sweep-path-mode-sketch'))
     expect(orientationNow()).toBe('frenet')
     fireEvent.click(screen.getByTestId('sweep-path-mode-axis'))
-    expect(orientationNow()).toBe('fixed')
+    expect(orientationNow()).toBe('frenet')
   })
 
   it('cancel escape tool switch and late picker completion leave DAG and history unchanged', () => {

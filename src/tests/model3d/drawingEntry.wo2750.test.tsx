@@ -89,7 +89,7 @@ describe('WO-2994 drawing entry in the Model workspace', () => {
     showDrawings()
     const create = screen.getByTestId('drawing-create') as HTMLButtonElement
     expect(create.disabled).toBe(true)
-    expect(create.title).toBe('Select a body to make a drawing of it')
+    expect(create.getAttribute('data-tooltip')).toBe('Select a body to make a drawing of it')
     expect(screen.getByTestId('workbench-section-drawings').textContent).toContain('No drawings yet')
   }, 120_000)
 

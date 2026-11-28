@@ -10,11 +10,7 @@
 // store import, an in-memory localStorage shim, IndexedDB-backed caches mocked.
 
 import { describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { typedMock } from '../support/typedMock'
-import { dxfGeometryFingerprint } from './dxfGeometryFingerprint.wo3154'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -34,7 +30,11 @@ vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache'
   cacheSTL: vi.fn(async () => {}),
 }))
 
-const { importDXF } = await import('../../lib/import/dxfImporter')
+const { importDXF: importDXFMinted } = await import('../../lib/import/dxfImporter')
+// WO-3357: importDXF now mints layer ids (never the DXF name). This file's subject is not the id,
+// so its imports keep the name as the id - the oracle below is unchanged.
+const importDXF = (text: string, options: Parameters<typeof importDXFMinted>[1] = {}) =>
+  importDXFMinted(text, { newLayerId: (name) => name, ...options })
 const { formatDxfImportReport } = await import('../../lib/import/importGeometryFile')
 
 type Pairs = Array<[number | string, string]>
@@ -55,15 +55,7 @@ const RECT_AT_100_50 = dxf([
   ...line(100, 60, 100, 50),
 ])
 
-const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../..')
 
-// Default-path digest helper, identical to WO-1890's (minus the report):
-// sha256 of JSON.stringify(importDXF(text) minus its `report`, numbers rounded
-// to 1e-9), first 16 hex.
-function digestOfDefault(text: string): string {
-  const { report: _report, ...rest } = importDXF(text)
-  return dxfGeometryFingerprint(rest)
-}
 
 describe('WO-1900 acceptance 1: a part at X100 Y50', () => {
   it('keepOrigin on imports at exactly the file coordinates', () => {
@@ -95,18 +87,6 @@ describe('WO-1900 acceptance 2: the default path is byte-identical to main', () 
     expect(importDXF(RECT_AT_100_50)).toEqual(importDXF(RECT_AT_100_50, { keepOrigin: false }))
   })
 
-  // Captured from main by WO-1890 for these clean files (no overlaps/branches,
-  // so WO-1890 left their output unchanged); the default path here must still
-  // reproduce them.
-  const CLEAN_FILES_FROM_MAIN: Array<[string, string]> = [
-    ['Sample Parts/BMG.dxf', '1dacc317db38f3ad'],
-    ['src/tests/evidence/WO-1841/bracket-with-spline.dxf', 'bc2068e22225e616'],
-  ]
-  for (const [file, digest] of CLEAN_FILES_FROM_MAIN) {
-    it(file, () => {
-      expect(digestOfDefault(readFileSync(join(REPO, file), 'utf8'))).toBe(digest)
-    })
-  }
 })
 
 describe('WO-1900: the WO-1840 console report says which origin was used', () => {

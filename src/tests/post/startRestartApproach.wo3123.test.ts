@@ -21,8 +21,11 @@ function operation(id: string, number = 1): PostOperation {
 function input(operations = [operation('a')]): PostInput {
   return { machine, setup: { wcs: makeWcs(), operations } }
 }
+// A machine's G53 safe Z is posted only through its own controller's dialect.
+const onController = (input: PostInput, config: PostConfig): PostInput =>
+  config.builtin ? { ...input, machine: { ...input.machine, controller: config.id as PostInput['machine']['controller'] } } : input
 function lines(input: PostInput, config: PostConfig) {
-  const result = postProgram(input, config)
+  const result = postProgram(onController(input, config), config)
   expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
   return result.gcode.trim().split('\n')
 }
@@ -42,7 +45,10 @@ describe('WO-3123 production post starts and restarts at authored safe height', 
       const posted = lines(source, config)
       for (const name of ['a', 'b', 'c']) {
         const at = posted.findIndex(l => l === `( ${name} )` || l === `; ${name}`)
-        const first = posted.findIndex((l, i) => i > at && l === 'G53 G0 Z120')
+        // QA 11-27: a tool change also goes to the machine top BEFORE its stop, so the
+        // approach is the last machine-top move before this operation's first cut.
+        const cut = posted.findIndex((l, i) => i > at && l === 'G1 Z1 F300')
+        const first = posted.slice(0, cut).lastIndexOf('G53 G0 Z120')
         expect(first).toBeGreaterThan(at)
         expectApproach(posted.slice(first))
       }

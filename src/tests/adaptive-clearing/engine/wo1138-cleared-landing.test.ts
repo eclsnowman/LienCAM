@@ -21,9 +21,19 @@ function helixRings(moves: ToolpathMove[]): Ring[] {
   let samples: ToolpathMove[] = []
   const finish = (): void => {
     if (samples.length === 0) return
+    // C10a / P1-ADP2D: pitch changes the partial-turn sample count, not the
+    // accepted seed's position. Fit its circle instead of averaging samples.
+    const a = samples[0]
+    const distance2 = (p: Ring): number => (p.x - a.x) ** 2 + (p.y - a.y) ** 2
+    const b = samples.reduce((b, p) => distance2(p) > distance2(b) ? p : b, a)
+    const cross = (p: Ring): number => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+    const c = samples.reduce((c, p) => Math.abs(cross(p)) > Math.abs(cross(c)) ? p : c, a)
+    const bx = b.x - a.x, by = b.y - a.y, cx = c.x - a.x, cy = c.y - a.y
+    const d = 2 * (bx * cy - by * cx)
+    if (d === 0) throw new Error('Helix samples do not define a circle')
     rings.push({
-      x: samples.reduce((sum, move) => sum + move.x, 0) / samples.length,
-      y: samples.reduce((sum, move) => sum + move.y, 0) / samples.length,
+      x: a.x + (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d,
+      y: a.y + (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d,
     })
     samples = []
   }
@@ -78,11 +88,7 @@ describe('WO-1138: tight-corner landing routes through cleared stock', () => {
     const rings = helixRings(moves)
     expect(rings, 'only WO-1103\'s accepted end-biased channel seed remains').toHaveLength(1)
     expect(rings[0].x).toBeCloseTo(132.68, 1)
-    // WO-1896: the helix now winds the other way (climb keeps material right), which moves
-    // the sample-average of its partial turn; the seed centre is unchanged.
-    // WO-3083 re-pin: the helix now starts 1 mm above the material (it began AT it after a fed
-    // plunge), so its partial turn is longer and the sample-average moves again (-20.23 ->
-    // -20.29); the seed centre is still unchanged.
+    // The seed centre is independent of winding, entry height and pitch.
     expect(rings[0].y).toBeCloseTo(-20.29, 1)
   }, 240_000)
 })

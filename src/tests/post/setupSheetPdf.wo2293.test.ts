@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
@@ -13,7 +14,7 @@ import type { Project, Setup } from '../../types'
 
 export function fixture(fullSuite = false) {
   if (fullSuite) {
-    const project = JSON.parse(gunzipSync(readFileSync('src/tests/evidence/WO-2293/generated-project.json.gz')).toString('utf8')) as Project
+    const project = JSON.parse(gunzipSync(readFileSync(fixturePath('src/tests/fixtures/WO-2293/generated-project.json.gz'))).toString('utf8')) as Project
     const setup = project.setups[0]
     for (const op of setup.operations) stampGenerationCurrent(project, setup, op, project.toolLibrary.find(t => t.id === op.toolId)!)
     const posted = postProject(project, [setup], UCCNC_CONFIG, { mode: 'combined', pauseBetweenSetups: false, baseName: 'part', ext: 'nc' })

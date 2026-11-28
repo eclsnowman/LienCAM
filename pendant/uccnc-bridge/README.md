@@ -423,6 +423,24 @@ Recorded here because both sides of `BRIDGE-PROTOCOL.md` need to know.
 
 ## Segment unification: the board's 100/100 is the intended setting (WO-1320)
 
+P3-15 adds `readSegmentMerging` (empty arguments), a read-only `GetTrajParam`
+on the board owner thread. Its reply contains `ok`, `error`,
+`maxLinearUnificationLength`, `maxLinearAddLength` (mm), and `sampledAt`.
+A failed read returns null values and no timestamp. Each socket's `hello`
+also carries a fresh `segmentMerging` sample, shown beside the saved seed on
+the New UI Machine Controller and All settings pages. Older bridges say
+"Board not read". No saved settings or estimator inputs change.
+
+The machine seat can save the live reply (with the app disconnected) using:
+
+```powershell
+node tools/machine/read-segment-merging.mjs 8325 docs/machine/profiles/LienCNCV2.segment-merging.json
+node tools/machine/write-settings-review.mjs
+```
+
+The settings review uses only real-board samples and names their time and
+bridge version. A demo reply is never reported as a real-board check.
+
 the operator's `LienCNCV2.pro` declares `maxLinearUnificationLength = 2` and
 `maxLinearAddLength = 1`. His AXBB-E holds **100 / 100**, and so does the demo
 board - it is the board's own default. **The bridge sends neither value, on

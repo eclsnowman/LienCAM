@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2090: the Model screen's Shell and Draft work on an STL body.
 //
@@ -43,11 +44,11 @@ type ImportedGeometry = import('../../types').ImportedGeometry
 type MeshEditRecord = import('../../mesh/edit').MeshEditRecord
 type FakeSceneRuntime = ReturnType<typeof createFakeSceneRuntime>
 
-const PLATE = '../evidence/WO-2090/export-fix-plate-holes.stl'
+const PLATE = '../fixtures/WO-2090/export-fix-plate-holes.stl'
 const NAME = 'export-fix-plate-holes'
 
 function fixtureBytes(path: string): ArrayBuffer {
-  const bytes = readFileSync(resolve(__dirname, path))
+  const bytes = readFileSync(fixturePath(resolve(__dirname, path)))
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 function stlRow(id: string, name: string): ImportedGeometry {

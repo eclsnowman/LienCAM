@@ -9,7 +9,7 @@ The sources are [lettering.svg](../blob/main/examples/05-name-sign/lettering.svg
 ## Open the job or import outlines
 
 1. Click **Open** and select the saved project to inspect the exact setup and ready operations. Its G54 origin is at the stock's top corner. <!-- help:projects-save-open -->
-2. To rebuild from SVG, use **Import geometry** for lettering.svg and profile.svg, add the stock and setup, and assign both parts to that stock. Keep the completed project as your reference. <!-- help:first-toolpath -->
+2. To rebuild from SVG, in **Setup** click **Part** in the Import ribbon group for lettering.svg and profile.svg. Import creates auto stock and a setup; use **Stock** to size it and keep both parts assigned to that stock. Keep the completed project as your reference. <!-- help:first-toolpath -->
 3. For your own lettering, enter Sketch and use **Text** with an outline font. Finish the sketch to make cutting geometry. Use closed outlines for this V-carve; the shipped SVG already contains outlines and needs no installed font. <!-- help:sketch-text -->
 
 ![W6-1: Name-sign lettering outlines open in Sketch](images/walkthroughs/W6-1.png)
@@ -18,7 +18,7 @@ See [Sketch text](Sketch#sketch-text) for fonts and placement.
 
 ## Carve, then cut the outside
 
-4. Click **Add operation (N)** on the setup, choose V-Carve, pick the lettering as its geometry and the 6 mm 60 deg V-bit on Tool, and press **Create Operation**. Its 60 deg included angle is 30 deg from the axis on each side. <!-- help:first-toolpath -->
+4. Select the setup, open **Toolpath** and click V-carve in the ribbon. Pick the lettering as its geometry and the 6 mm 60 deg V-bit on Tool, and press **Create**. Its 60 deg included angle is 30 deg from the axis on each side. <!-- help:first-toolpath -->
 5. In Passes, set **Carve depth** to Flat depth, 1 mm. Under Flat areas choose Clear with this bit with Floor stepover 0.3 mm. Set Start depth 0 mm, Allowance 0 mm, Stepdown 0.5 mm and Tolerance 0.01 mm. These are the saved V-carve 1 settings. <!-- help:vcarve -->
 6. Add a contour on the profile using the 3 mm end mill. Choose **Side** Outside, a 0.5 mm stepdown, and retain four tabs, 6 mm wide and 1.5 mm high. The saved Contour 2 goes 6.2 mm below the stock top; allow for the 0.2 mm breakthrough in your workholding. <!-- help:contour -->
 
@@ -35,7 +35,7 @@ bit's shape still makes the depth vary in narrower strokes.
 
 ![W6-3: Name-sign stock removal during carving](images/walkthroughs/W6-3.png)
 
-8. Click **Post Process**, choose GRBL, mm and Separate files (one per setup), and export only Setup 1 with both operations enabled. Review the tool change between the V-bit and end mill and use the handling required by your controller. <!-- help:post-basics -->
+8. In Toolpath, click **Post**, choose GRBL, mm and Per setup, and export only Setup 1 with both operations enabled. Review the tool change between the V-bit and end mill and use the handling required by your controller. <!-- help:post-basics -->
 
 ![W6-4: Name-sign GRBL separate-setup program preview](images/walkthroughs/W6-4.png)
 

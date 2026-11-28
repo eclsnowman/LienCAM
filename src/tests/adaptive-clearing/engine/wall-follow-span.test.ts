@@ -53,15 +53,32 @@ describe('engage-walker recovers a wall-follow span (Phase A, inert)', () => {
       const span = link.boundarySpan!
       expect(span.length).toBeGreaterThanOrEqual(2)
 
-      // The span END is the link END point: both are the walker's CURRENT point (the next
-      // pass's start), so they must coincide exactly. This is the load-bearing endpoint --
+      // The span END is the walker's CURRENT point (the next pass's start).
+      // WO-3471: "we should not be cutting on the loopback". Its full-width
+      // return proof can require a WO-1091 clear-air landing plus fed lead,
+      // so the lift ends beside the walker point and the LEAD reaches it.
+      // Measure that actual endpoint, without changing the endpoint tolerance.
+      // This is the load-bearing endpoint --
       // it proves the recovered span terminates precisely where the next pass begins.
       // (The span START is the walker's boundary location where the forward walk BEGAN; it
       // does NOT equal the link START, which is the previous cut's interior last toolpath
       // point. The link records the cut-to-cut jump; the span records the boundary walk.
       // The "rides the boundary" check below validates the span start instead.)
       const last = span[span.length - 1]
-      const linkEnd = link.points[1]
+      const next = res.passes[res.passes.indexOf(link) + 1]
+      const landingLead = next?.type === 'lead' ? next.points : undefined
+      if (landingLead) {
+        expect(Math.hypot(landingLead[0].x - link.points[1].x, landingLead[0].y - link.points[1].y)).toBeLessThan(tol)
+      }
+      // A re-seam preserves the original walker-target provenance independently
+      // of the later cut seam. Every endpoint tolerance remains unchanged.
+      const linkEnd = link.boundarySpanTarget ?? landingLead?.at(-1) ?? link.points[1]
+      if(landingLead) {
+        const cut=res.passes[res.passes.indexOf(link)+2]
+        expect(cut?.type).toBe('cut')
+        if(cut?.type==='cut')expect(Math.hypot(landingLead.at(-1)!.x-cut.points[0].x,
+          landingLead.at(-1)!.y-cut.points[0].y)).toBeLessThan(tol)
+      }
       expect(Math.hypot(last.x - linkEnd.x, last.y - linkEnd.y)).toBeLessThan(tol)
 
       // Every span point -- including the first -- rides the cutRegion boundary (it is, by

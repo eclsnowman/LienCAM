@@ -1,3 +1,5 @@
+import { forwardEntryNotices } from '../../kernel/notices/entryReport';
+import type { RasterLinkContext } from '../../lib/cam/operationManifest';
 // cam3d integration (L6 bridge): the parallel_3d operation adapter.
 //
 // This module OWNS the cam3d-side orchestration of a parallel (raster) 3D
@@ -34,6 +36,55 @@ import type { MeshEditRecord } from '../../mesh/edit';
 import type { Cam3dFaceScope, FeedrateOverride, ToolpathMove, Tool } from '../../types';
 import { resolveFeedrates } from '../../lib/cam/feedrates';
 import { toolToCutterSpec } from './cutterSpec';
+import { DEFAULT_STEEP_SHALLOW3D_PARAMS } from '../../kernel/parameterDefaults';
+import { outlineFromAbove } from '../../lib/geometry/outlineFromAbove';
+
+/**
+ * F18 (Architect 11-12, spec T4): a raster holds its scallop only on slopes up
+ * to the steep/shallow split. Returns the plan-view box of cut samples whose
+ * path climbs more steeply than that, along a pass or across to the
+ * neighbouring pass, or undefined when there are none.
+ */
+export function parallelSteepRegion(
+  moves: readonly ToolpathMove[],
+  angleDeg: number,
+  stepover: number,
+  limitDeg: number,
+): { minX: number; minY: number; maxX: number; maxY: number; samples: number } | undefined {
+  const a = (angleDeg * Math.PI) / 180;
+  const ux = Math.cos(a), uy = Math.sin(a);
+  const steep = Math.tan((limitDeg * Math.PI) / 180);
+  const rows = new Map<number, Array<{ t: number; z: number; x: number; y: number }>>();
+  const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, samples: 0 };
+  const mark = (p: { x: number; y: number }) => {
+    box.minX = Math.min(box.minX, p.x); box.minY = Math.min(box.minY, p.y);
+    box.maxX = Math.max(box.maxX, p.x); box.maxY = Math.max(box.maxY, p.y); box.samples++;
+  };
+  for (let i = 1; i < moves.length; i++) {
+    const p = moves[i - 1], q = moves[i];
+    if (q.role !== 'cut' || q.type === 'rapid') continue;
+    const run = Math.hypot(q.x - p.x, q.y - p.y);
+    if (run > 1e-9 && Math.abs(q.z - p.z) > steep * run) mark(q);
+    const v = Math.round((-q.x * uy + q.y * ux) / (stepover / 4));
+    const row = rows.get(v) ?? [];
+    row.push({ t: q.x * ux + q.y * uy, z: q.z, x: q.x, y: q.y });
+    rows.set(v, row);
+  }
+  const keys = [...rows.keys()].sort((p, q) => p - q);
+  for (const row of rows.values()) row.sort((p, q) => p.t - q.t);
+  for (let k = 1; k < keys.length; k++) {
+    const dv = ((keys[k] - keys[k - 1]) * stepover) / 4;
+    if (dv > 1.5 * stepover) continue;
+    const below = rows.get(keys[k - 1])!;
+    for (const p of rows.get(keys[k])!) {
+      let lo = 0, hi = below.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (below[mid].t <= p.t) lo = mid; else hi = mid; }
+      const n = Math.abs(below[lo].t - p.t) <= Math.abs(below[hi].t - p.t) ? below[lo] : below[hi];
+      if (Math.abs(n.t - p.t) <= stepover && Math.abs(n.z - p.z) > steep * dv) mark(p);
+    }
+  }
+  return box.samples > 0 ? box : undefined;
+}
 
 // ---------------------------------------------------------------------------
 // WO-1271: the stock-edge overrun.
@@ -479,6 +530,10 @@ export interface ResolvedParallel3dHeights {
  * (trimToToolReachInPartFrame), the same trim and words as every other strategy.
  */
 export interface ComputeParallel3dArgs {
+  /** Preserve the composing operation's backend policy. */
+  contactFamily?: 'steep_shallow_3d';
+  linking?: RasterLinkContext;
+  linkingReady?: Promise<RasterLinkContext|undefined>;
   /** Already-acquired part mesh (see acquirePartMesh); the store owns byte fetch. */
   partMesh: PartMesh;
   tool: Tool;
@@ -507,9 +562,48 @@ export interface ComputeParallel3dArgs {
    * empty = the whole part, byte-identical to the pre-WO-1223 output.
    */
   faceScope?: readonly number[];
+  /**
+   * Spec F2: where the previous enabled operation in this setup left the tool
+   * (part frame). The raster starts at its nearer end. Absent = scanline order.
+   */
+  startNearXY?: { x: number; y: number };
   client: Cam3dClient;
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
+  /** BETA-PLAN S8a: the operation id. Its Generate after a feed-only edit reuses the worker's kept
+   *  raster passes and redoes only the links and feeds (identical to a cold Generate). */
+  pathStageSlot?: string;
+}
+
+/**
+ * F1a: the part's outline from above, outer loops only, counter-clockwise (the
+ * strategy's ring convention). A through-hole is NOT in the shadow, so a miss
+ * inside one of these rings is a hole through the part.
+ */
+export function partOutlineRings(mesh: PartMesh): Ring[] {
+  const outline = outlineFromAbove(mesh.positions, mesh.indices ?? null);
+  const rings: Ring[] = [];
+  for (const loop of outline.loops) {
+    if (loop.type !== 'contour' || loop.points.length < 3) continue;
+    const ring = new Float64Array(loop.points.length * 2);
+    let twiceArea = 0;
+    for (let i = 0; i < loop.points.length; i++) {
+      const a = loop.points[i];
+      const b = loop.points[(i + 1) % loop.points.length];
+      ring[2 * i] = a.x;
+      ring[2 * i + 1] = a.y;
+      twiceArea += a.x * b.y - b.x * a.y;
+    }
+    if (twiceArea < 0) {
+      const flipped = new Float64Array(ring.length);
+      for (let i = 0; i < loop.points.length; i++) {
+        flipped[2 * i] = ring[2 * (loop.points.length - 1 - i)];
+        flipped[2 * i + 1] = ring[2 * (loop.points.length - 1 - i) + 1];
+      }
+      rings.push(flipped);
+    } else rings.push(ring);
+  }
+  return rings;
 }
 
 /** xy-bounds fallback (used when no stock boundary is given), from the mesh AABB. */
@@ -528,6 +622,35 @@ function xyBoundsFromMesh(mesh: PartMesh): {
 }
 
 /**
+ * WO-3254: the separate cutting runs in a finished move list -- maximal
+ * sequences of `cut` moves; any other move (a link, a lift, a lead-in) ends
+ * one. A surface spiral that is one continuous run counts 1. The store reads
+ * this on the FINAL path, after the reach trim and the prior-stock link pass,
+ * so the operator is told when either split the spiral rather than having
+ * continuity claimed for a path that no longer has it.
+ */
+export function countCuttingRuns(moves: readonly ToolpathMove[]): number {
+  let runs = 0;
+  let inRun = false;
+  for (const m of moves) {
+    const cutting = m.role === 'cut';
+    if (cutting && !inRun) runs++;
+    inRun = cutting;
+  }
+  return runs;
+}
+
+/** WO-3254: the operator's words when a spiral is not one continuous run. */
+export function surfaceSpiralRunsNotice(runs: number, stage: 'plan' | 'final'): string | undefined {
+  if (runs <= 1) return undefined;
+  return stage === 'plan'
+    ? `Surface spiral: the cutter leaves the part surface inside the region, so the spiral is cut as ${runs} ` +
+        'separate runs, not one continuous run.'
+    : `Surface spiral: the tool-reach trim or the earlier operations split the final spiral into ${runs} ` +
+        'separate cutting runs; it is not one continuous run.';
+}
+
+/**
  * Compute the parallel_3d toolpath moves through the cam3d worker.
  *
  * zSeed policy: the kernel's drop FLOOR must sit AT or BELOW the lowest surface
@@ -543,10 +666,23 @@ export async function computeParallel3dMoves(
   computeTimeMs: number;
   /** WO-1540: what this generation substituted or left out, in plain words, for the app console. */
   notices?: string[];
+  /** WO-3254: the cutting runs the surface spiral planned (absent for the raster). */
+  surfaceSpiralRuns?: number;
 }> {
   const cutter: CutterSpec = toolToCutterSpec(args.tool);
   const notices: string[] = [];
   const onNotice = (message: string) => { notices.push(message); };
+  // WO-3254: one optional pattern on the same operation. Missing = the raster,
+  // and every raster input below is built exactly as before.
+  const spiral = args.params.pathPattern === 'spiral';
+  if (spiral && args.faceScope !== undefined && args.faceScope.length > 0 && args.partMesh.faceIds === undefined) {
+    // The raster machines the whole part and says so; a spiral does not
+    // substitute a different region for the faces that were chosen (rule 11).
+    throw new Error(
+      `Surface spiral: this ${args.partMesh.source.toUpperCase()} part carries no face ids, so the chosen ` +
+        'faces cannot be found on it. Nothing was generated.',
+    );
+  }
 
   const stockTopZ = args.resolvedHeights.stockTopZ;
   if (stockTopZ === undefined) {
@@ -585,7 +721,9 @@ export async function computeParallel3dMoves(
   // caller's stock footprint or nothing (part bounds).
   const overrun = await resolveStockEdgeOverrun({
     cutterRadius: cutterRadius(cutter),
-    stockEdgeOvershoot: args.params.stockEdgeOvershoot,
+    // WO-3254: a spiral keeps the tool centre on the boundary unless the
+    // operator set an overrun (strict boundary is the spiral's AUTO).
+    stockEdgeOvershoot: spiral && args.params.stockEdgeOvershoot === undefined ? 0 : args.params.stockEdgeOvershoot,
     faceScope: args.faceScope,
     boundary,
     boundaryKind: args.boundaryKind,
@@ -600,9 +738,12 @@ export async function computeParallel3dMoves(
     );
   }
 
+  const drape = !spiral && args.contactFamily === undefined && args.params.finishDepth !== undefined &&
+    !(args.faceScope !== undefined && args.faceScope.length > 0);
   const t0 = performance.now();
   const ir = await args.client.generateParallelFinish(
     {
+      ...(args.contactFamily ? { contactFamily: args.contactFamily } : {}),
       partMesh: args.partMesh,
       cutter,
       stepover: args.params.stepover,
@@ -615,21 +756,81 @@ export async function computeParallel3dMoves(
       ...(args.params.finishDepth !== undefined
         ? { minFinishZ: args.resolvedHeights.topZ - args.params.finishDepth }
         : {}),
+      // F1a (Fable's knob-finish brief, WHY C1): inside the region, a place with
+      // nothing under the cutter is the finish floor, so a row drapes down a
+      // wall, along the floor and up the next wall instead of ending on the wall.
+      // Not for a face scope (its promise is no cut outside the chosen faces),
+      // not for the spiral (its own run rule), and not for Steep and Shallow's
+      // shallow raster (that composer owns its own region split). Only with a
+      // finish depth: that is the floor the operator named. Without one the
+      // only floor is the op bottom, which on a part inside its stock is the
+      // stock bottom, and a drape there would plough the whole margin (the
+      // WO-1279 refusal); those rows keep the WO-1279 split.
+      ...(drape
+        ? {
+          missFloorZ: Math.max(args.resolvedHeights.topZ - args.params.finishDepth!, args.resolvedHeights.bottomZ),
+          // Islands and voids: a miss inside the part's outline is a hole, never floor.
+          partOutline: partOutlineRings(args.partMesh),
+        }
+        : {}),
+      linking: args.linking,
       heights,
       zSeed,
       ...(boundary !== undefined
         ? { boundary }
         : { xyBounds: xyBoundsFromMesh(args.partMesh) }),
       ...(overrun.rings !== undefined ? { overrunBoundary: overrun.rings } : {}),
+      ...(spiral ? { pathPattern: 'spiral' as const } : {}),
+      ...(!spiral && args.startNearXY !== undefined ? { startNearXY: args.startNearXY } : {}),
+      ...(!spiral && args.params.direction === 'conventional' ? { direction: 'conventional' as const } : {}),
+      // Spec T5: an absent saved choice follows the zigzag default (ADR-0040).
+      ...(!spiral && (args.params.direction ?? 'zigzag') === 'zigzag' ? { zigzag: true as const } : {}),
+      ...(!spiral && args.pathStageSlot !== undefined ? { pathStageSlot: args.pathStageSlot } : {}),
     },
-    { signal: args.signal, onProgress: args.onProgress },
+    { signal: args.signal, onProgress: args.onProgress,linkingReady:args.linkingReady },
   );
   const computeTimeMs = performance.now() - t0;
+  forwardEntryNotices(ir.meta.params, onNotice);
+  let surfaceSpiralRuns: number | undefined;
+  if (spiral) {
+    const planned = ir.meta.params ?? {};
+    const pitch = planned.pitch;
+    if (typeof pitch === 'number' && pitch < args.params.stepover) {
+      onNotice(
+        `Surface spiral: the stepover ${args.params.stepover} mm is more than half the tool radius, so the laps ` +
+          `were planned ${pitch} mm apart.`,
+      );
+    }
+    surfaceSpiralRuns = typeof planned.runCount === 'number' ? planned.runCount : undefined;
+    const areas = typeof planned.areaCount === 'number' ? planned.areaCount : 1;
+    const islands = typeof planned.islandCount === 'number' ? planned.islandCount : 0;
+    const skipped = typeof planned.skippedAreaCount === 'number' ? planned.skippedAreaCount : 0;
+    if (areas > 1) onNotice(`Surface spiral: ${areas} separate areas, cut as ${areas} spirals.`);
+    if (islands > 0) onNotice(`Surface spiral: ${islands} islands, cut as ${surfaceSpiralRuns} separate offset-ring runs.`);
+    if (skipped > 0) onNotice(`Surface spiral: ${skipped} areas or rings too small for the tool were skipped.`);
+    const split = areas > 1 || islands > 0 || surfaceSpiralRuns === undefined
+      ? undefined : surfaceSpiralRunsNotice(surfaceSpiralRuns, 'plan');
+    if (split !== undefined) onNotice(split);
+  }
 
   const resolvedFeeds = Object.prototype.hasOwnProperty.call(args, 'feedrateOverride')
     ? resolveFeedrates(args.tool, args.feedrateOverride)
     : undefined;
   const moves = irToToolpathMoves(ir, resolvedFeeds);
+  // F18 (Architect 11-12): ONE console line naming the region a steep finish owns.
+  // Parallel itself only; Steep and Shallow already splits its raster by slope.
+  if (!spiral && args.contactFamily === undefined && !(args.params.maxSlopeDeg !== undefined && args.params.maxSlopeDeg > 0)) {
+    const limit = DEFAULT_STEEP_SHALLOW3D_PARAMS.thresholdDeg;
+    const region = parallelSteepRegion(moves, args.params.angleDeg ?? 0, args.params.stepover, limit);
+    if (region !== undefined) {
+      const f = (v: number) => v.toFixed(1);
+      onNotice(
+        `Parallel: surfaces steeper than ${limit}° between X ${f(region.minX)} and ${f(region.maxX)}, ` +
+          `Y ${f(region.minY)} and ${f(region.maxY)} keep a wider stepover than set; ` +
+          'finish them with Steep and Shallow or Waterline.',
+      );
+    }
+  }
   if (moves.length === 0) {
     // ADR-0003: an empty result is a loud failure, never a silently-empty op.
     throw new Error(
@@ -642,6 +843,7 @@ export async function computeParallel3dMoves(
     moves,
     computeTimeMs,
     ...(notices.length > 0 ? { notices } : {}),
+    ...(surfaceSpiralRuns !== undefined ? { surfaceSpiralRuns } : {}),
   };
 }
 

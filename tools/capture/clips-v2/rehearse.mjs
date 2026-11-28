@@ -1,3 +1,5 @@
+import { fixturePath, runEvidencePath } from '../../lib/evidence-paths.mjs'
+import { ownedScratchPath } from '../../lib/owned-scratch.mjs'
 // WO-2653: disposable takes, shipping UI input, readback-only app inspection.
 // node tools/capture/clips-v2/v02.mjs [absolute scratch directory outside repo]
 import { chromium } from 'playwright'
@@ -11,8 +13,8 @@ import { captureSourceProvenance, withViteCaptureServer } from '../lib/provenanc
 import { installPointer, travel } from './proof.mjs'
 
 export const ROOT = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)))
-export const EVIDENCE = path.join(ROOT, 'src/tests/evidence/WO-2653')
-const json = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
+export const EVIDENCE = runEvidencePath(path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2653'))
+const json = (file, value) => writeFileSync(runEvidencePath(file), JSON.stringify(value, null, 2) + '\n')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const assert = (ok, message) => { if (!ok) throw new Error(message) }
 export async function sampleCpu() {
@@ -27,29 +29,29 @@ export async function sampleCpu() {
   return { values, average, cores: os.cpus().length, loadAverage: os.loadavg() }
 }
 export function scratchFolder(requested) {
-  const base = requested ? path.resolve(requested) : os.tmpdir()
+  const base = ownedScratchPath(requested || path.join(ROOT, '.test-scratch', 'clips'), ROOT)
   let ancestor = base
   while (!existsSync(ancestor)) ancestor = path.dirname(ancestor)
   const actual = path.resolve(realpathSync(ancestor), path.relative(ancestor, base))
   const repo = realpathSync(ROOT)
-  assert(actual !== repo && !actual.startsWith(repo + path.sep), 'Disposable outputs must be outside the repository')
-  mkdirSync(actual, { recursive: true })
+  assert(actual !== repo, 'Disposable output cannot be the repository root')
+  mkdirSync(runEvidencePath(actual), { recursive: true })
   // A private child prevents collisions or deletion of a caller's old samples.
   return mkdtempSync(path.join(actual, 'wo2653-'))
 }
 // The frame list goes through a file: a long take's JSON overflows a Windows command line.
 function stripFrames(scratch, out, frames) {
   const list = path.join(scratch, 'strip-frames.json')
-  writeFileSync(list, JSON.stringify(frames))
+  writeFileSync(runEvidencePath(list), JSON.stringify(frames))
   execFileSync('python3', [fileURLToPath(new URL('./strip.py', import.meta.url)), scratch, path.join(out, 'strip-1fps.jpg'), '@' + list], { maxBuffer: 1024 * 1024 })
-  rmSync(list, { force: true })
+  rmSync(runEvidencePath(list), { force: true })
 }
 // Only scratch files created by this sampler are deleted. Never delete a caller's directory.
 export async function sampleFrames(page, scratch, out) {
   const frames = [], started = Date.now(); let busy = false, pending = Promise.resolve()
   const snap = async () => {
     const name = `sample-${String(frames.length).padStart(5, '0')}.jpg`
-    await page.screenshot({ path: path.join(scratch, name), type: 'jpeg', quality: 65 })
+    await page.screenshot({ path: runEvidencePath(path.join(scratch, name)), type: 'jpeg', quality: 65 })
     frames.push({ file: name, seconds: (Date.now() - started) / 1000 })
   }
   await snap()
@@ -61,21 +63,21 @@ export async function sampleFrames(page, scratch, out) {
     clearInterval(timer); await pending; await snap().catch(() => {})
     json(path.join(out, 'frames.json'), { sampleRateRequested: 1, frames })
     stripFrames(scratch, out, frames)
-    for (const frame of frames) rmSync(path.join(scratch, frame.file), { force: true })
+    for (const frame of frames) rmSync(runEvidencePath(path.join(scratch, frame.file)), { force: true })
   }
 }
 // Decode the disposable continuous recording, keeping exactly one real frame
 // per second. Periodic live screenshots alone can miss seconds under load.
 export function videoStrip(file, scratch, out) {
   const prefix = 'decoded-'
-  for (const name of readdirSync(scratch).filter(name => /^decoded-\d+\.jpg$/.test(name))) rmSync(path.join(scratch, name), { force: true })
+  for (const name of readdirSync(fixturePath(scratch)).filter(name => /^decoded-\d+\.jpg$/.test(name))) rmSync(runEvidencePath(path.join(scratch, name)), { force: true })
   execFileSync(process.env.FFMPEG_BIN || process.env.FFMPEG || 'ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-filter_threads', '2', '-threads', '2', '-i', file, '-vf', 'fps=1,scale=240:135', '-q:v', '6', path.join(scratch, prefix + '%06d.jpg')], { maxBuffer: 8 * 1024 * 1024 })
-  const names = readdirSync(scratch).filter(name => /^decoded-\d+\.jpg$/.test(name)).sort()
+  const names = readdirSync(fixturePath(scratch)).filter(name => /^decoded-\d+\.jpg$/.test(name)).sort()
   assert(names.length > 0, 'Disposable video decoded no 1-fps frames')
   const frames = names.map((name, i) => ({ file: name, seconds: i }))
   stripFrames(scratch, out, frames)
   json(path.join(out, 'frames.json'), { sampleRate: 1, capture: 'Decoded continuous Playwright recording, fps=1, no time scaling', frameCount: frames.length })
-  for (const name of names) rmSync(path.join(scratch, name), { force: true })
+  for (const name of names) rmSync(runEvidencePath(path.join(scratch, name)), { force: true })
   return { frameCount: frames.length, sampleRate: 1 }
 }
 class AppFailure extends Error {}
@@ -96,17 +98,17 @@ async function withPreviewServer(dist, run) {
 }
 export async function runClip(id, requestedScratch) {
   const script = path.join(ROOT, `tools/capture/clips-v2/${id.toLowerCase()}.json`)
-  const sequence = JSON.parse(readFileSync(script, 'utf8'))
+  const sequence = JSON.parse(readFileSync(fixturePath(script), 'utf8'))
   assert(sequence.id === id && sequence.version === 1 && sequence.steps.length, 'Invalid rehearsal sequence')
   const dist = process.env.CLIP_PREVIEW_DIST ? path.resolve(process.env.CLIP_PREVIEW_DIST) : null, receipt = process.env.CLIP_RECEIPT
   assert(!receipt || /^[a-z0-9-]+$/.test(receipt), 'CLIP_RECEIPT must be a plain folder name')
   const scratch = scratchFolder(requestedScratch), out = receipt ? path.join(EVIDENCE, id, receipt) : path.join(EVIDENCE, id)
-  mkdirSync(out, { recursive: true })
-  rmSync(path.join(out, 'strip-1fps.jpg'), { force: true })
+  mkdirSync(runEvidencePath(out), { recursive: true })
+  rmSync(runEvidencePath(path.join(out, 'strip-1fps.jpg')), { force: true })
   const source = captureSourceProvenance({ repoRoot: ROOT })
   assert(!source.workingTreeDirty, 'Commit production source before rehearsal')
-  const result = { id, source, scriptSha256: createHash('sha256').update(readFileSync(script)).digest('hex'), helperSha256: createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex'), startedAt: new Date().toISOString(), steps: [], completedScriptActions: [], pageErrors: [], consoleErrors: [], consoleErrorLocations: [], networkFailures: [], warnings: [], status: 'running', scratch, capture: 'Playwright disposable 1080p video; real wall-time 1-fps JPEG samples; software rendering permitted by WO-2653',
-    server: dist ? { kind: 'vite preview of built bundle', dist, indexSha256: createHash('sha256').update(readFileSync(path.join(dist, 'index.html'))).digest('hex'), build: existsSync(path.join(dist, 'wo2653-build.json')) ? JSON.parse(readFileSync(path.join(dist, 'wo2653-build.json'), 'utf8')) : null } : { kind: 'vite dev server' } }
+  const result = { id, source, scriptSha256: createHash('sha256').update(readFileSync(fixturePath(script))).digest('hex'), helperSha256: createHash('sha256').update(readFileSync(fixturePath(fileURLToPath(import.meta.url)))).digest('hex'), startedAt: new Date().toISOString(), steps: [], completedScriptActions: [], pageErrors: [], consoleErrors: [], consoleErrorLocations: [], networkFailures: [], warnings: [], status: 'running', scratch, capture: 'Playwright disposable 1080p video; real wall-time 1-fps JPEG samples; software rendering permitted by WO-2653',
+    server: dist ? { kind: 'vite preview of built bundle', dist, indexSha256: createHash('sha256').update(readFileSync(fixturePath(path.join(dist, 'index.html')))).digest('hex'), build: existsSync(path.join(dist, 'wo2653-build.json')) ? JSON.parse(readFileSync(fixturePath(path.join(dist, 'wo2653-build.json')), 'utf8')) : null } : { kind: 'vite dev server' } }
   const save = () => json(path.join(out, 'run.json'), result)
   const epoch = Date.now(); let browser, context, finishFrames, video
   try {
@@ -155,7 +157,7 @@ export async function runClip(id, requestedScratch) {
       // "Edit model" button on its design-tree row.
       const editModel = async () => step('Edit model from its design-tree row', () => click(page.locator('[data-testid^="model-edit-btn-"]').first()), async () => (await tid('mode-tab-part').getAttribute('class')).includes('mode-tab-active'))
       const open = async () => {
-        const kit = JSON.parse(readFileSync(path.join(ROOT, sequence.project), 'utf8'))
+        const kit = JSON.parse(readFileSync(fixturePath(path.join(ROOT, sequence.project)), 'utf8'))
         await step('Open shipped project through file picker', async () => {
           const chooser = page.waitForEvent('filechooser'); await click(button('Open project')); await (await chooser).setFiles(path.join(ROOT, sequence.project))
           // WO-2704: when the current project may hold unsaved work (an earlier
@@ -475,10 +477,10 @@ export async function runClip(id, requestedScratch) {
             const keep = scratchFolder(process.env.CLIP_KEEP_DIR)
             execFileSync(process.env.FFMPEG_BIN || process.env.FFMPEG || 'ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', file, '-c:v', 'libx264', '-crf', '18', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(keep, `${id}.mp4`)], { maxBuffer: 8 * 1024 * 1024 })
             result.keptTake = path.join(keep, `${id}.mp4`)
-            writeFileSync(path.join(keep, `${id}.run.json`), JSON.stringify(result, null, 2))
+            writeFileSync(runEvidencePath(path.join(keep, `${id}.run.json`)), JSON.stringify(result, null, 2))
           } catch (e) { result.keepError = e.message }
         }
-        rmSync(file, { force: true })
+        rmSync(runEvidencePath(file), { force: true })
       }
     }
     if (result.status === 'PASS' && (result.pageErrors.length || result.consoleErrors.length)) {

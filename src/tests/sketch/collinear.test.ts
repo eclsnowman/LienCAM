@@ -23,7 +23,7 @@ function line(id: string, x1: number, y1: number, x2: number, y2: number): Sketc
 
 function sketch(entities: SketchEntity[], constraints: SketchConstraint[]): Sketch {
   return {
-    id: 'sk', layerId: 'layer', entities, constraints, dimensions: [],
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions: [],
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
 }

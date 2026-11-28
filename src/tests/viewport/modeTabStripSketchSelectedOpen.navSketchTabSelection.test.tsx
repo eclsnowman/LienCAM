@@ -17,15 +17,14 @@
 // ModeTabStrip + real store wiring is exercised end to end.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+
+
 
 // The Design Tree panel ALSO renders every geometry row's name, so a bare
 // screen.getByText('bracket.dxf') is ambiguous once both the tree and the
 // chooser are mounted — scope chooser-list assertions to its own modal.
-const chooserModal = () =>
-  within(document.querySelector('.sketch-entry-modal') as HTMLElement)
-
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -41,14 +40,15 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', () => typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
-  SolidsWorkbenchPage: () => <div data-testid="solids-workbench-status">Ready</div>,
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', () => typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
+  ModelSceneRuntime: () => <div data-testid="solids-workbench-status">Ready</div>,
 }))
 
 const { default: App } = await import('../../App')
 const { useCamStore } = await import('../../store')
 type ImportedGeometry = import('../../types').ImportedGeometry
 
+const { closeOpenPart } = await import('../../ui2/model/openPart')
 const st = () => useCamStore.getState()
 
 const BBOX = {
@@ -66,6 +66,7 @@ function dxfGeo(id: string, name: string, layers2d: ImportedGeometry['layers2d']
 }
 
 beforeEach(() => {
+  closeOpenPart()
   window.history.pushState(null, '', '/')
   act(() => {
     st().newProject()
@@ -78,104 +79,38 @@ afterEach(() => {
   window.history.pushState(null, '', '/')
 })
 
-describe('NAV-SKETCH-TAB-SELECTION: Sketch tab opens the SELECTED part\'s own sketch', () => {
-  it('a selected part with exactly ONE sketch-editable layer -> Sketch tab opens it directly', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          geometry: [dxfGeo('gA', 'bracket.dxf', [
-            { id: 'L1', name: '0', color: '#fff', visible: true },
-          ])],
-        },
-      }))
-      st().setSelectedGeometry('gA')
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-sketch'))
-
-    expect(st().viewer.mode).toBe('sketch')
-    expect(st().activeSketch).not.toBeNull()
-    expect(st().activeSketch!.layerId).toBe('L1')
-    // No chooser needed — unambiguous.
+// Owner 2026-10-28 F6 / WO-3463: one part editor replaces the Classic layer chooser.
+async function enter() { render(<App />); await act(async () => { fireEvent.click(screen.getByTestId('ui2-tab-design')) }) }
+function seed(selected: string | null, layers: ImportedGeometry['layers2d']) {
+  act(() => { useCamStore.setState(s => ({ project: { ...s.project, geometry: [dxfGeo('gA', 'bracket.dxf', layers)] },
+    viewer: { ...s.viewer, selectedGeometryId: selected } })) })
+}
+describe('New UI Design selected drawing entry', () => {
+  it('a selected single layer drawing opens its own part without a chooser', async () => {
+    seed('gA', [{ id: 'L1', name: 'outline', color: '#fff', visible: true }]); await enter()
+    expect(st().workspace).toBe('part')
+    expect(st().project.geometry[0].id).toBe('gA')
+    expect(st().project.geometry[0].partItemId).toBe(st().activeModelItemId)
+    expect(st().project.geometry[0].layers2d!.map(l => l.id)).toEqual(['L1'])
     expect(screen.queryByTestId('sketch-entry-pick-existing')).toBeNull()
   })
-
-  it('a selected part with 2+ sketch-editable layers -> chooser opens PRE-FILTERED to it', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          geometry: [
-            dxfGeo('gA', 'bracket.dxf', [
-              { id: 'L1', name: 'outline', color: '#fff', visible: true },
-              { id: 'L2', name: 'holes', color: '#fff', visible: true },
-            ]),
-            dxfGeo('gB', 'gusset.dxf', [
-              { id: 'L3', name: '0', color: '#fff', visible: true },
-            ]),
-          ],
-        },
-      }))
-      st().setSelectedGeometry('gA')
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-sketch'))
-
-    // Chooser is open, but no document was guessed.
-    expect(st().activeSketch).toBeNull()
-    expect(screen.getByTestId('sketch-entry-pick-existing')).toBeTruthy()
-    // Pre-filtered: only bracket.dxf's own group/layers are listed, not gusset.dxf's.
-    const modal = chooserModal()
-    expect(modal.getByText('bracket.dxf')).toBeTruthy()
-    expect(modal.queryByText('gusset.dxf')).toBeNull()
-    expect(modal.getByText('outline')).toBeTruthy()
-    expect(modal.getByText('holes')).toBeTruthy()
+  it('a selected multilayer drawing opens one part preserving all its layers', async () => {
+    seed('gA', [{ id: 'L1', name: 'outline', color: '#fff', visible: true }, { id: 'L2', name: 'holes', color: '#fff', visible: true }]); await enter()
+    expect(st().workspace).toBe('part')
+    expect(st().project.modelItems).toHaveLength(1)
+    expect(st().project.geometry[0].layers2d!.map(l => l.id)).toEqual(['L1', 'L2'])
+    expect(screen.queryByTestId('sketch-entry-pick-existing')).toBeNull()
   })
-
-  it('no selection -> Sketch tab keeps today\'s behavior (unfiltered chooser)', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          geometry: [dxfGeo('gA', 'bracket.dxf', [
-            { id: 'L1', name: '0', color: '#fff', visible: true },
-          ])],
-        },
-      }))
-      st().setSelectedGeometry(null)
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-sketch'))
-
-    expect(st().activeSketch).toBeNull()
-    expect(screen.getByTestId('sketch-entry-pick-existing')).toBeTruthy()
-    // Unfiltered: bracket.dxf is listed (there is only one part, but the
-    // list is the WHOLE-project one, not narrowed by a Stage 5 pre-filter).
-    expect(chooserModal().getByText('bracket.dxf')).toBeTruthy()
+  it('no selection shows Design home without guessing or creating a part', async () => {
+    seed(null, [{ id: 'L1', name: 'outline', color: '#fff', visible: true }]); await enter()
+    expect(st().activeModelItemId).toBeNull()
+    expect(st().project.modelItems ?? []).toEqual([])
+    expect(screen.getByTestId('design-home')).toBeTruthy()
   })
-
-  it('a selected NON-sketchable row (zero sketch-editable layers) -> Sketch tab keeps today\'s behavior', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          geometry: [dxfGeo('locked1', 'frozen.dxf', [
-            { id: 'L1', name: '0', color: '#fff', visible: true, locked: true },
-          ])],
-        },
-      }))
-      st().setSelectedGeometry('locked1')
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-sketch'))
-
-    // Falls through exactly like "no selection" — the generic chooser.
-    expect(st().activeSketch).toBeNull()
-    expect(screen.getByTestId('sketch-entry-pick-existing')).toBeTruthy()
+  it('a selected drawing keeps a locked layer locked in the part editor', async () => {
+    seed('gA', [{ id: 'L1', name: 'locked outline', color: '#fff', visible: true, locked: true }]); await enter()
+    expect(st().workspace).toBe('part')
+    expect(st().project.geometry[0].layers2d![0].locked).toBe(true)
+    expect(st().project.geometry[0].id).toBe('gA')
   })
 })

@@ -1,11 +1,17 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // Hand-written DXFs, exercised through both real product import routes.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
+import { arch, platform } from 'node:os'
 import { typedMock } from '../support/typedMock'
-import { importDXF } from '../../lib/import/dxfImporter'
+import { importDXF as importDXFMinted } from '../../lib/import/dxfImporter'
+// WO-3357: importDXF now mints layer ids (never the DXF name). This file's subject is not the id,
+// so its imports keep the name as the id - the oracle below is unchanged.
+const importDXF = (text: string, options: Parameters<typeof importDXFMinted>[1] = {}) =>
+  importDXFMinted(text, { newLayerId: (name) => name, ...options })
 import { signedArea } from '../../lib/geometry/path2d'
 import type { Vec2, ImportedGeometry } from '../../types'
 import type { SketchDocumentPort } from '../../lib/sketch/sketcher/ports'
@@ -31,7 +37,7 @@ const { bindSketcherDocument, sketcherTools } = await import('../../lib/sketch/s
 const { createBlankSketch } = await import('../../lib/sketch/blankSketch')
 
 function fixture(name: string) {
-  return readFileSync(resolve('src/tests/import/fixtures/wo2288', `${name}.dxf`), 'utf8').replace(/\r\n/g, '\n')
+  return readFileSync(fixturePath(resolve('src/tests/import/fixtures/wo2288', `${name}.dxf`)), 'utf8').replace(/\r\n/g, '\n')
 }
 function bbox(points: Vec2[]) {
   return [Math.min(...points.map(p => p.x)), Math.min(...points.map(p => p.y)),
@@ -183,16 +189,38 @@ describe('WO-2288 block placement in Y-up drawing coordinates', () => {
 it('WO-2288 leaves existing production fixture geometry byte-identical to main', () => {
   const paths = [
     'Sample Parts/Leadscrew_Stepper_Mount.DXF',
-    'src/tests/evidence/WO-1841/bracket-with-spline.dxf',
-    'src/tests/evidence/WO-1860/fixture.dxf',
-    'src/tests/evidence/WO-1904/fixture-100-50.dxf',
-    'src/tests/evidence/WO-2130/fixtures/Leadscrew_Stepper_Mount.dxf',
+    'src/tests/fixtures/WO-1841/bracket-with-spline.dxf',
+    'src/tests/fixtures/WO-1860/fixture.dxf',
+    'src/tests/fixtures/WO-1904/fixture-100-50.dxf',
+    'src/tests/fixtures/WO-2130/fixtures/Leadscrew_Stepper_Mount.dxf',
   ]
   const hashes = Object.fromEntries(paths.map(path => {
-    const result = importDXF(readFileSync(resolve(path), 'utf8'))
-    return [path, createHash('sha256').update(JSON.stringify(result)).digest('hex')]
+    const result = importDXF(readFileSync(fixturePath(resolve(path)), 'utf8'))
+    // WO-3135 (e5d474ab65) deliberately adds analytic circle metadata; every
+    // other byte still matches WO-2288. Check that added fact separately.
+    const circleDiameters: Record<string, Array<number | null>> = {
+      'Sample Parts/Leadscrew_Stepper_Mount.DXF': [null, 5.05, 3.2, 3.2, 3.2, 3.2, 5.05, 9, 23],
+      'src/tests/fixtures/WO-1841/bracket-with-spline.dxf': [null, null, null],
+      'src/tests/fixtures/WO-1860/fixture.dxf': [null, 16],
+      'src/tests/fixtures/WO-1904/fixture-100-50.dxf': [null],
+      'src/tests/fixtures/WO-2130/fixtures/Leadscrew_Stepper_Mount.dxf': [null, 5.05, 3.2, 3.2, 3.2, 3.2, 5.05, 9, 23],
+    }
+    expect(result.loops).toHaveLength(circleDiameters[path].length)
+    const loops = result.loops.map((loop, index) => {
+      const { importedCircleDiameter, ...geometry } = loop as typeof loop & { importedCircleDiameter?: number }
+      const expected = circleDiameters[path][index]
+      if (expected === null) expect(importedCircleDiameter).toBeUndefined()
+      else expect(importedCircleDiameter).toBeCloseTo(expected, 10)
+      return geometry
+    })
+    return [path, createHash('sha256').update(JSON.stringify({ ...result, loops })).digest('hex')]
   }))
-  const baseline = resolve('src/tests/evidence/WO-2288/main-fixture-hashes.json')
+  // WO-3418: the unmodified WO-2288 importer at 4507497ee0 already differs
+  // from the x64 byte pin on arm64. These exact pins were measured on that
+  // original source, never regenerated from today's importer; no rounding.
+  const baseline = resolve(platform() === 'linux' && arch() === 'arm64'
+    ? 'src/tests/fixtures/WO-3418/dxf-arm64-original-hashes.json'
+    : 'src/tests/fixtures/WO-2288/main-fixture-hashes.json')
   if (process.env.WO2288_RECORD_BASELINE === '1') writeFileSync(baseline, JSON.stringify(hashes, null, 2) + '\n')
-  expect(hashes).toEqual(JSON.parse(readFileSync(baseline, 'utf8')))
+  expect(hashes).toEqual(JSON.parse(readFileSync(fixturePath(baseline), 'utf8')))
 })

@@ -40,7 +40,7 @@ export const SKETCH_TOOL_LABELS: Record<SketchToolId, string> = {
   gear: 'Gear',
   slot: 'Slot',
   'slot-arc': 'Arc Slot',
-  'smart-dimension': 'Smart Dimension',
+  'smart-dimension': 'Dimension',
   trim: 'Trim',
   split: 'Split',
   extend: 'Extend',

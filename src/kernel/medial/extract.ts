@@ -1,5 +1,5 @@
 // WO-3038 (alpha.3 A3-07): reading the filtered graph as chains, re-hosted from today's V-carve
-// axis (src/lib/cam/vcarve2d/medialAxis.ts, read-only). A leaf on a corner branch is extended
+// axis (src/lib/cam/vcarve2d/medialAxis.ts, now a thin adapter). A leaf on a corner branch is extended
 // to the corner itself with r = 0, so a V-bit rises to the surface exactly at the tip.
 
 import { MEDIAL_PARAMETERS as P } from './parameters'

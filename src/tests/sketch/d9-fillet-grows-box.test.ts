@@ -44,7 +44,7 @@ function realRect(): { sk: Sketch; ids: string[] } {
   const ids = commit.entities.slice(0, 4).map((e) => e.id)
   expect(ids).toEqual(lineIds) // sanity: first four are the (non-construction) sides
   const sk: Sketch = {
-    id: 'sk', layerId: 'layer',
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities: commit.entities,
     constraints: [
       ...commit.constraints,

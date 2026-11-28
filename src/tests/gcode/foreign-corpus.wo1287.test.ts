@@ -10,7 +10,7 @@ const FIXTURE_DIR = join(__dirname, '../fixtures/foreign-gcode')
 
 const CASES = {
   'fusion-liencnc-v2-sample.nc': {
-    source: 'Fusion 360 output posted by Operator for LienCNC V2',
+    source: 'CAM output posted by Operator for LienCNC V2',
     load: 'refused',
     cycleStart: false,
     // WO-1644: G43 H draws as the zero shift every route reads it as, so the
@@ -18,14 +18,14 @@ const CASES = {
     previewRefusal: null,
   },
   'fusion360-issue395-xy.nc': {
-    source: 'Fusion 360, user-posted output from GRBL issue 395; not Operator',
+    source: 'CAM, user-posted output from GRBL issue 395; not Operator',
     load: 'refused',
     cycleStart: false,
     previewRefusal: 'G28',
     previewRefusalLine: 7,
   },
   'fusion360-drilling-excerpt.nc': {
-    source: 'Fusion 360, user-posted drilling excerpt; not Operator',
+    source: 'CAM, user-posted drilling excerpt; not Operator',
     load: 'refused',
     cycleStart: false,
     previewRefusal: 'G28',
@@ -95,7 +95,7 @@ describe('WO-1287 foreign G-code corpus', () => {
         expect(preview.workBounds).toBeNull()
       }
 
-      if (!load.ok) expect(load.reason).toMatch(/Line \d+: (?:G18|G43|G53|G81|M2)/)
+      if (!load.ok) expect(load.reason).toMatch(/Line \d+: (?:G18|G43|G53|G81|M2|a coordinate word appeared with no active motion mode)/)
       if (load.ok) {
         await vi.advanceTimersByTimeAsync(5000)
         expect(controller.jobProgress().phase).toBe(expected.cycleStart ? 'complete' : 'ready')

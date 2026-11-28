@@ -18,6 +18,11 @@
   --gap: clamp(8px, 1.2vh, 14px);
   --radius: 12px;
 
+  /* the one stop red (owner ruling C2, 2026-11-18): the same value as STOP in src/theme/tokens.ts,
+     held equal by tools/ui-token-lint.mjs. RESET, the ALARM pill and spindle STOP wear it. */
+  --stop: #d7191c;
+  --on-stop: #ffffff;
+
   --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 }
 
@@ -140,7 +145,7 @@ button { font-family: inherit; border: none; background: none; color: inherit; c
 .st-run { background: rgba(74, 144, 217, 0.18); color: var(--blue-300); border: 1px solid var(--blue-500); }
 .st-jog { background: rgba(255, 140, 0, 0.15); color: var(--orange-500); border: 1px solid var(--orange-500); }
 .st-hold { background: rgba(255, 140, 0, 0.2); color: var(--orange-500); border: 1px solid var(--orange-500); }
-.st-alarm { background: rgba(224, 82, 82, 0.2); color: var(--red-500); border: 1px solid var(--red-500); }
+.st-alarm { background: var(--stop); color: var(--on-stop); border: 1px solid var(--stop); }
 
 .hdr-safety { display: flex; gap: 8px; flex: 1 1 100%; }
 
@@ -160,7 +165,7 @@ button { font-family: inherit; border: none; background: none; color: inherit; c
 }
 
 .btn-hold { background: var(--orange-500); color: #fff; }
-.btn-reset { background: var(--red-500); color: #fff; }
+.btn-reset { background: var(--stop); color: var(--on-stop); }
 .btn-hold:active, .btn-reset:active { transform: scale(0.96); }
 
 /* ---------- tabs ---------- */
@@ -255,16 +260,16 @@ details[open] > summary.card-title::after { content: '\2212'; }
   background: var(--slate-925);
   border: 1px solid var(--slate-700);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 6px 6px;
   min-width: 0;
 }
 
 .dro-tag { font-family: var(--font-mono); font-weight: 800; font-size: var(--fs-tiny); color: var(--blue-300); }
-.dro-num { font-family: var(--font-mono); font-weight: 800; font-size: var(--fs-dro); color: var(--cyan-400); letter-spacing: 0.5px; }
+.dro-num { font-family: var(--font-mono); font-weight: 800; font-size: var(--fs-dro); color: var(--cyan-400); white-space: nowrap; }
 
 .dro-main { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; }
 
-.dro-sub { font-family: var(--font-mono); font-weight: 700; font-size: var(--fs-tiny); color: var(--slate-400); }
+.dro-sub { font-family: var(--font-mono); font-weight: 700; font-size: var(--fs-tiny); color: var(--slate-400); white-space: nowrap; }
 
 .dro-opts { display: flex; flex-direction: column; gap: 4px; }
 
@@ -578,7 +583,7 @@ details[open] > summary.card-title::after { content: '\2212'; }
   font-weight: 800;
 }
 
-.sp-stop { background: rgba(224, 82, 82, 0.15); border-color: var(--red-500); color: var(--red-500); }
+.sp-stop { background: color-mix(in srgb, var(--stop) 18%, transparent); border-color: var(--stop); color: var(--slate-100); }
 
 .ovr-block { display: flex; flex-direction: column; gap: 6px; }
 .ovr-head { display: flex; justify-content: space-between; font-size: var(--fs-label); color: var(--slate-400); }

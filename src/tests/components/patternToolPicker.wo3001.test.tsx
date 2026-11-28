@@ -7,7 +7,7 @@
 // isMillingTool, which drops the V-bit (toolMeta group 'engraving').
 // The rig below is quickToolPicker.wo1375.test.tsx's seedOp, unchanged.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, act } from '@testing-library/react'
 import type { ImportedGeometry, Operation, Setup, Tool, ToolType } from '../../types'
 
 const mem = new Map<string, string>()
@@ -21,7 +21,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 
 class MockWorker {
@@ -131,7 +131,7 @@ function seedOp(opType: Operation['type'], toolId: string, tools: ReturnType<typ
 }
 
 function openQuickPicker(): void {
-  fireEvent.click(screen.getByTestId('quickedit-change-tool'))
+  expect(screen.getByTestId('operation-card-tool-select').querySelector('select')).toBeTruthy()
 }
 
 describe('WO-3001 pattern quick tool picker', () => {
@@ -145,8 +145,8 @@ describe('WO-3001 pattern quick tool picker', () => {
     ])
     render(<PropertiesPanel />)
     openQuickPicker()
-    for (const id of [FLAT_ID, BALL_ID, BULL_ID]) expect(screen.getByTestId(`quickedit-tool-${id}`)).not.toBeNull()
-    expect(screen.queryByTestId(`quickedit-tool-${VBIT_ID}`), 'the V-bit is missing from the pattern quick picker').not.toBeNull()
-    expect(screen.queryByTestId(`quickedit-tool-${COUNTERSINK_ID}`), 'the countersink is missing from the pattern quick picker').not.toBeNull()
+    for (const id of [FLAT_ID, BALL_ID, BULL_ID]) expect(screen.getByRole('option', { name: new RegExp(useCamStore.getState().toolLibrary.find(t => t.id === id)!.name) })).not.toBeNull()
+    expect(screen.getByRole('option', { name: /V-bit 60/ }), 'the V-bit is missing from the pattern quick picker').not.toBeNull()
+    expect(screen.getByRole('option', { name: /Countersink 90/ }), 'the countersink is missing from the pattern quick picker').not.toBeNull()
   })
 })

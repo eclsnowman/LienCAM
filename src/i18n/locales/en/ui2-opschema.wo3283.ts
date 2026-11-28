@@ -33,6 +33,10 @@ const ui2Opschema = {
   pocket: {
     tool: 'Tool',
     clearanceAllowanceMm: 'Shank clearance',
+    minimizeZTravel: 'Minimize Z travel',
+    endCondition: 'End condition',
+    pastStockBottom: 'Past stock bottom',
+    targetEndWcs: 'Target end (WCS Z)',
     boundarySource: 'Boundary',
     geometry: 'Geometry',
     direction: 'Milling direction',
@@ -61,6 +65,8 @@ const ui2Opschema = {
     cornerReliefEngagement: 'Max engagement',
     help: {
       clearanceAllowanceMm: 'Clearance kept between the neck, shank or holder and the part or remaining stock',
+      minimizeZTravel: 'Off: moves between cuts rise to Retract',
+      endCondition: 'Where the clearing stops. Automatic picks it from the boundary',
       stepdown: 'Axial depth of cut per pass',
       stepover: 'Radial engagement between passes',
       stockToLeave: 'Material left on the walls for a finishing pass',
@@ -75,6 +81,7 @@ const ui2Opschema = {
     },
   },
   choice: {
+    planarEnd: { auto: 'Automatic', geometry_floor: 'Boundary floor', through_stock: 'Through stock', explicit_depth: 'WCS Z' },
     boundary: { geometry: 'Selected geometry', stock: 'Stock' },
     direction: { climb: 'Climb', conventional: 'Conventional' },
     fill: { outside_in: 'Outside in', inside_out: 'Inside out' },

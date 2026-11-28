@@ -1,9 +1,10 @@
-import type { ImportedGeometry, ModelItemPlacementRecord, Vec3 } from '../../types'
+import type { ImportedGeometry, ModelBodyDisplay, ModelItemPlacementRecord, Vec3 } from '../../types'
 import type { PartMesh } from '../kernel/types'
 import { sanitizeTriangleMesh } from '../input/sanitize'
 import { isModelOriginGeometry, resolveOwningModelItemId } from '../../lib/cam/modelOrigin'
 import { resolveModelReferenceFrame } from '../../lib/cam/modelReferenceFrame'
 import { turnWorldPointForSecondSide, type SecondSideTurn } from '../../lib/cam/flipSetup'
+import type { DocumentConfiguration } from '../../doc/configuration'
 
 export class Adaptive3dPartSourceError extends Error {
   constructor(message: string) {
@@ -38,8 +39,13 @@ function recenterStlForDisplay(mesh: PartMesh): PartMesh {
   }
 }
 
-function modeledPartMesh(geo: ImportedGeometry, operationLabel: string): PartMesh {
-  const display = geo.modelBody?.display
+type ModelMeshArrays = Pick<ModelBodyDisplay, 'positions' | 'indices' | 'triFace'>
+
+function modeledPartMesh(
+  geo: ImportedGeometry,
+  operationLabel: string,
+  display: ModelMeshArrays | undefined = geo.modelBody?.display,
+): PartMesh {
   if (!display || display.positions.length === 0 || display.indices.length === 0) {
     throw new Adaptive3dPartSourceError(
       `Modeled solid "${geo.name}" has no tessellated geometry. Open the Model workspace ` +
@@ -53,21 +59,15 @@ function modeledPartMesh(geo: ImportedGeometry, operationLabel: string): PartMes
     )
   }
 
-  const positions = Float32Array.from(display.positions)
-  const indices = Uint32Array.from(display.indices)
-  const faceIds = display.triFace?.length === indices.length / 3
-    ? Uint32Array.from(display.triFace)
-    : undefined
-  let clean: ReturnType<typeof sanitizeTriangleMesh>
-  try {
-    clean = sanitizeTriangleMesh(positions, indices, faceIds)
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err)
+  const sanitized = sanitizedDisplay(display)
+  if (!sanitized.ok) {
+    const reason = sanitized.reason
     throw new Adaptive3dPartSourceError(
       `Modeled solid "${geo.name}" has invalid tessellation (${reason}). ` +
         `Re-sync the body before computing ${operationLabel}.`,
     )
   }
+  const clean = sanitized.clean
   if (clean.droppedDegenerateTriangles > 0) {
     console.warn(
       `[${operationLabel}] Modeled solid "${geo.name}": dropped ` +
@@ -86,13 +86,98 @@ function modeledPartMesh(geo: ImportedGeometry, operationLabel: string): PartMes
     )
   }
 
+  // Fresh arrays per call: callers may transfer them to a worker, which would
+  // detach the cached copy.
   return {
-    positions: clean.positions,
-    indices: clean.indices,
-    bounds: clean.bounds,
-    ...(clean.faceIds ? { faceIds: clean.faceIds } : {}),
+    positions: clean.positions.slice(),
+    indices: clean.indices.slice(),
+    bounds: { min: [...clean.bounds.min] as [number, number, number], max: [...clean.bounds.max] as [number, number, number] },
+    ...(clean.faceIds ? { faceIds: clean.faceIds.slice() } : {}),
     source: 'model',
   }
+}
+
+type SanitizedDisplay =
+  | { readonly ok: true; readonly clean: ReturnType<typeof sanitizeTriangleMesh> }
+  | { readonly ok: false; readonly reason: string }
+
+// P1-FREEZE: the height-plan preview re-reads the part on every project change,
+// and sanitizing a modeled body (edge map over every triangle) took ~200 ms on
+// the main thread each time. The sanitized mesh is cached per display payload.
+// As WO-3126 requires, identity only selects the entry: the arrays it was built
+// from are kept and compared element by element on every use, so an in-place
+// edit is prepared again. Comparing is far cheaper than sanitizing.
+interface SanitizedDisplayEntry {
+  readonly positions: readonly number[]
+  readonly indices: readonly number[]
+  readonly triFace: readonly number[] | undefined
+  readonly result: SanitizedDisplay
+}
+const sanitizedDisplays = new WeakMap<ModelMeshArrays, SanitizedDisplayEntry>()
+
+function sameNumbers(live: readonly number[] | undefined, copy: readonly number[] | undefined): boolean {
+  if (live === undefined || copy === undefined) return live === copy
+  if (live.length !== copy.length) return false
+  for (let index = 0; index < live.length; index++) if (!Object.is(live[index], copy[index])) return false
+  return true
+}
+
+function sanitizedDisplay(display: ModelMeshArrays): SanitizedDisplay {
+  const cached = sanitizedDisplays.get(display)
+  if (cached && sameNumbers(display.positions, cached.positions) && sameNumbers(display.indices, cached.indices)
+    && sameNumbers(display.triFace, cached.triFace)) return cached.result
+  const positions = Float32Array.from(display.positions)
+  const indices = Uint32Array.from(display.indices)
+  const faceIds = display.triFace?.length === indices.length / 3
+    ? Uint32Array.from(display.triFace)
+    : undefined
+  let result: SanitizedDisplay
+  try {
+    result = { ok: true, clean: sanitizeTriangleMesh(positions, indices, faceIds) }
+  } catch (err) {
+    result = { ok: false, reason: err instanceof Error ? err.message : String(err) }
+  }
+  sanitizedDisplays.set(display, {
+    positions: [...display.positions], indices: [...display.indices],
+    triFace: display.triFace ? [...display.triFace] : undefined, result,
+  })
+  return result
+}
+
+/** P1-97 / spec P3, P12: convex display chords can cut inside the actual
+ * model. Finishing acquires the B-rep at the same tolerance/4 policy as STEP,
+ * before the existing source adapter applies placement and second-side pose.
+ * The saved display and the operation's tolerance are never changed. */
+export async function acquireModeledPartMesh(
+  geo: ImportedGeometry,
+  camTolerance: number,
+  operationLabel: string,
+  configuration?: DocumentConfiguration,
+): Promise<PartMesh> {
+  const deflection = camTolerance / 4
+  if (!Number.isFinite(deflection) || deflection <= 0) {
+    throw new Adaptive3dPartSourceError(`${operationLabel} needs a positive finite machining tolerance.`)
+  }
+  const bodyId = geo.modelBody?.ref.bodyId
+  const itemId = resolveOwningModelItemId(geo)
+  if (!bodyId || !itemId) {
+    throw new Adaptive3dPartSourceError(`Modeled solid "${geo.name}" has no body identity for ${operationLabel}.`)
+  }
+  const { tessellateModelBodyHeadless } = await import('../../lib/cam/modelBodyHoleRecognition')
+  const tess = await tessellateModelBodyHeadless(bodyId, itemId, { deflection, angularDeflection: 0.35 }, configuration)
+  // Face scopes use the saved display's face numbers. Join by stable identity
+  // so a different tessellation order cannot silently target another face.
+  const faceNumbers = new Map(geo.modelBody?.display?.faceIds?.map((id, index) => [id, index]))
+  let nextFace = faceNumbers.size
+  const faceMap = tess.faceIds.map(id => {
+    let face = faceNumbers.get(id)
+    if (face === undefined) { face = nextFace++; faceNumbers.set(id, face) }
+    return face
+  })
+  return modeledPartMesh(geo, operationLabel, {
+    positions: Array.from(tess.position), indices: Array.from(tess.index),
+    triFace: Array.from(tess.triFace, face => faceMap[face]),
+  })
 }
 
 /**
@@ -135,7 +220,7 @@ export function resolveAdaptive3dPartSource(
     // missing both display and placement should tell the user to regenerate
     // the missing geometry first, not obscure that root defect behind the
     // secondary placement refusal.
-    const partMesh = modeledPartMesh(geo, operationLabel)
+    const partMesh = importedMesh ?? modeledPartMesh(geo, operationLabel)
     const itemId = resolveOwningModelItemId(geo)!
     let frame: { position: Vec3; rotation: Vec3 }
     try {

@@ -5,12 +5,16 @@
 // visual language instead of that older demo surface's hardcoded hex.
 
 import { useText } from '../../../i18n'
+import { Toggle } from '../../kit'
 import { SECTION_AXES, type SectionController } from './useSectionState'
 
 export interface SectionControlsProps {
   controller: SectionController
   canDrag?: boolean
 }
+
+/** Rule 11: Flip has nothing to flip until the section is on. */
+const SECTION_OFF = { ready: false, reason: 'sketch-and-model-workbench:SectionControls.turnOnFirst' } as const
 
 export function SectionControls({ controller, canDrag = true }: SectionControlsProps) {
   const workbenchText = useText('sketch-and-model-workbench')
@@ -32,14 +36,8 @@ export function SectionControls({ controller, canDrag = true }: SectionControlsP
         flexWrap: 'wrap',
       }}
     >
-      <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          data-testid="section-enabled"
-          checked={state.enabled}
-          onChange={(ev) => setEnabled(ev.target.checked)}
-        />
-        {workbenchText('SectionControls.section')}</label>
+      <Toggle inputTestId="section-enabled" ariaLabel={workbenchText('SectionControls.section')} label={workbenchText('SectionControls.section')}
+        on={state.enabled} onChange={setEnabled} />
       {SECTION_AXES.map((axis) => (
         <button
           key={axis}
@@ -61,15 +59,8 @@ export function SectionControls({ controller, canDrag = true }: SectionControlsP
           {axis}
         </button>
       ))}
-      <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          data-testid="section-flip"
-          checked={state.flip}
-          disabled={!state.enabled}
-          onChange={(ev) => setFlip(ev.target.checked)}
-        />
-        {workbenchText('SectionControls.flip')}</label>
+      <Toggle inputTestId="section-flip" ariaLabel={workbenchText('SectionControls.flip')} label={workbenchText('SectionControls.flip')}
+        on={state.flip} availability={state.enabled ? undefined : SECTION_OFF} onChange={setFlip} />
       <input
         type="range"
         data-testid="section-slider"

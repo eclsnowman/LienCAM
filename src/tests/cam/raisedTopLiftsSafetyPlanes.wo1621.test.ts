@@ -65,19 +65,12 @@ describe('WO-1621: a raised Top lifts the Setup-owned safety planes', () => {
           3, 7)
         expect(violations, 'pocket rapids vs the material left').toEqual([])
       } else {
-        // WO-3083: Face enters at material + 1, so each pass's entry rapid descends from
-        // Clearance to 1 mm above the surface it is about to cut and then plunges; every other
-        // rapid stays at or above the Feed plane and nothing enters the material.
-        const rapids = reading.moves.map((m, i) => [m, i] as const).filter(([m]) => isRapid(m))
-        const belowFeed = rapids.filter(([m]) => m.z < 7 - TOL)
-        expect(belowFeed.length, 'one entry rapid per pass').toBeGreaterThan(0)
-        for (const [m, i] of belowFeed) {
-          const next = reading.moves[i + 1]
-          expect(next?.type, 'the entry rapid is followed by its plunge').toBe('feed')
-          expect(next.z, 'the plunge starts at the entry rapid').toBeLessThanOrEqual(m.z + TOL)
-        }
-        expect(reading.lowestRapidZ, 'the entry rapid stops at material + 1').toBeGreaterThanOrEqual(1 - TOL)
-        expect(rapids.every(([m]) => m.z >= 1 - TOL), 'no rapid below material + 1').toBe(true)
+        // The shared Face contract may arrive below Feed at an already clear
+        // cutter pose. Challenge the full cutter against sequential stock,
+        // rather than treating an absolute Z floor as stock proof.
+        const floor = Math.min(...reading.moves.filter(m => isCutting(m, op)).map(m => m.z))
+        expect(rapidViolations(reading.moves, { ...reading.stockXY, topZ: reading.stockTopWcs },
+          3, floor), 'Face rapids vs the material left').toEqual([])
       }
       // The row and the moves never disagree: the path's highest point is the row's Clearance.
       expect(Math.max(...reading.moves.map(m => m.z)), 'clearance = row')

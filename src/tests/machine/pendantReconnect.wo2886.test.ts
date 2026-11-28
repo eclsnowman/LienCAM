@@ -19,7 +19,7 @@ import { useMachineControl } from '../../store/machineControlStore'
 const ROOT = resolve(import.meta.dirname, '../../..')
 // WO2886_CAPTURE=1 writes the journey receipt and phone screenshots;
 // WO2886_CAPTURE_DIR redirects them (the before-fix run goes to before/).
-const EVIDENCE = resolve(ROOT, process.env.WO2886_CAPTURE_DIR ?? 'src/tests/evidence/WO-2886')
+const EVIDENCE = resolve(ROOT, process.env.WO2886_CAPTURE_DIR ?? '.test-scratch/src/tests/evidence/WO-2886')
 const CAPTURE = process.env.WO2886_CAPTURE === '1'
 const TOKEN = 'wo2886_reconnect_token_0001'
 

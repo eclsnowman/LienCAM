@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Ported from FreeCAD's Adaptive2d (src/Mod/CAM/libarea/Adaptive.cpp and Path Adaptive Python), Copyright (c) 2018 Kresimir Tusek.
-// This file remains under LGPL-2.1-or-later; the LienCAM project as a whole is distributed under GPL-3.0-or-later (see /LICENSE).
+// This file remains under LGPL-2.1-or-later; the rest of LienCAM is Apache-2.0 (see /NOTICE).
 // 2D vector and polyline helpers for the adaptive-clearing engine.
 // Direct port of FreeCAD's GeomUtils.py (kept self-contained so the engine matches
 // the reference semantics exactly -- e.g. getIntersectionPointLWP's segment clamp and
 // cleanPath's collinear-merge are relied on by processFeature's boundary handling).
 
+import { boundaryBatch, segmentProjection } from '../../../native/boundaryQuery'
 import type { Pt } from './clipperEngine'
 
 export const sub = (a: Pt, b: Pt): Pt => ({ x: a.x - b.x, y: a.y - b.y })
@@ -60,33 +61,14 @@ export function centroid(loop: Pt[]): Pt {
 /** Closest point on segment p1-p2 to pt, and squared distance. FreeCAD
  *  pointToLineSegmentDistanceSquared (clamped to the segment when clamp=true). */
 export function closestOnSegment(p1: Pt, p2: Pt, pt: Pt, clamp = true): { clp: Pt; distSq: number } {
-  const lx = p2.x - p1.x, ly = p2.y - p1.y
-  const lsq = lx * lx + ly * ly
-  if (lsq === 0) {
-    const dx = pt.x - p1.x, dy = pt.y - p1.y
-    return { clp: p1, distSq: dx * dx + dy * dy }
-  }
-  let t = ((pt.x - p1.x) * lx + (pt.y - p1.y) * ly) / lsq
-  if (clamp) t = t < 0 ? 0 : t > 1 ? 1 : t
-  const clp = { x: p1.x + t * lx, y: p1.y + t * ly }
-  const dx = pt.x - clp.x, dy = pt.y - clp.y
-  return { clp, distSq: dx * dx + dy * dy }
+  return segmentProjection(p1, p2, pt, clamp)
 }
 
 /** Closest point across a set of closed loops, with its distance. FreeCAD
  *  getClosestPointOnPaths (note: iterates segments path[i-1]..path[i], so closed). */
 export function closestPointOnPaths(paths: Pt[][], pt: Pt): { clp: Pt; dist: number } {
-  let minDistSq = Infinity
-  let best: Pt = pt
-  for (const path of paths) {
-    for (let i = 0; i < path.length; i++) {
-      const a = path[(i - 1 + path.length) % path.length]
-      const b = path[i]
-      const { clp, distSq } = closestOnSegment(a, b, pt)
-      if (distSq < minDistSq) { minDistSq = distSq; best = clp }
-    }
-  }
-  return { clp: best, dist: Math.sqrt(minDistSq) }
+  const batch = boundaryBatch(paths, [pt])
+  return { clp: batch.ids[0] === 0xffffffff ? pt : { x: batch.values[1], y: batch.values[2] }, dist: batch.values[0] }
 }
 
 /** First intersection of line segment l with any segment of `paths`, or null.

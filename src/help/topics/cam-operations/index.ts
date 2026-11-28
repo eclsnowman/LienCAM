@@ -12,9 +12,9 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Look at the status icon on the operation row in the design tree: a green tick is ready, an amber clock needs recomputing, a red circle failed, and a red triangle means the model geometry it cut is gone. Hover the icon for the reason.',
-          'Select the operation. The Summary group in the Properties panel shows its Status and, when it failed, the Error message. An outdated operation also gives its reason on the amber badge hover and in Summary Status, such as its tool changed or an earlier named operation changed after it was computed. Regenerate to update. The same error message is written to the console at the bottom of the screen.',
-          'Fix what the message names, then click Regenerate in the Properties panel, click the play button on the row (Compute toolpath), or press G.',
+          "Look at the status icon on the operation row in the Browser: a green tick is ready, an amber clock needs recomputing, a red circle failed, and a red triangle means the model geometry it cut is gone. Hover the icon for the reason.",
+          "Select the operation. The Summary group in the Properties card shows its Status and, when it failed, the Error message. An outdated operation also gives its reason on the amber badge hover and in Summary Status, such as its tool changed or an earlier named operation changed after it was computed. Regenerate to update. The same error message is written to the console at the bottom of the screen.",
+          "Fix what the message names, then click Regenerate in the Properties card, click the play button on the row (Compute toolpath), or press G.",
           'A red triangle does not clear by regenerating. Open the operation with Edit operation and pick its geometry again.',
         ],
       },
@@ -24,7 +24,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'When the tool cannot reach the full depth, the operation still makes its toolpath and says so: the row shows an amber arrow, and the Properties panel shows a Reach row marked Stopped short with the depth it reached and how much path was left uncut.',
+        text: "When the tool cannot reach the full depth, the operation still makes its toolpath and says so: the row shows an amber arrow, and the Properties card shows a Reach row marked Stopped short with the depth it reached and how much path was left uncut.",
       },
       { kind: 'image', slot: 'status-badges' },
     ],
@@ -60,7 +60,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'Press G to recompute the selected operation. Press Shift+G, or click REGEN ALL at the top of the design tree, to recompute every operation that is not suppressed.',
+        text: "Press G to recompute the selected operation. Press Shift+G, or click REGEN ALL at the top of the Browser, to recompute every operation that is not suppressed.",
       },
       {
         kind: 'paragraph',
@@ -72,10 +72,23 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'For a macro at a particular place in the program, choose Run macro under Machine actions. Pick a shown macro with a program-callable M-code from the active machine, then create the operation. Its Properties panel lets you change the Macro and Name. Drag its tree row to the required place, or switch the row off to omit it. Posting writes the selected M-code once at that place; Control runs the macro when it reaches that line. Choosing M6 also performs the tool change.',
+        text: "For a macro at a particular place in the program, choose Run macro under Machine actions. Pick a shown macro with a program-callable M-code from the active machine, then create the operation. Its Properties card lets you change the Macro and Name. Drag its tree row to the required place, or switch the row off to omit it. Posting writes the selected M-code once at that place; Control runs the macro when it reaches that line. Choosing M6 also performs the tool change.",
       },
       { kind: 'image', slot: 'run-macro-properties' },
       { kind: 'image', slot: 'wizard' },
+      { kind: 'heading', text: 'Copy or move operations to another setup', anchor: 'copy-move-operations' },
+      {
+        kind: 'paragraph',
+        text: 'Right-click an operation in the Project tree, choose Copy to setup or Move to setup, and pick the setup (each is listed with its work offset). Copy leaves the original where it is; Move takes it out of the first setup. The operation goes into the destination setup as it is and uses that setup\'s work offset; the operation does not change it. Duplicate on an operation makes another copy in the same setup. To copy a whole setup, right-click the setup, choose Duplicate, and pick Keep <offset> to share its work offset or Next free offset to give the copy the next unused one.',
+      },
+      { kind: 'heading', text: 'Machining recipes', anchor: 'machining-recipes' },
+      {
+        kind: 'paragraph',
+        text: 'A machining recipe saves the operations of one setup - each operation\'s tool, heights, passes, linking, feeds and machining choices, but not the geometry you picked - so you can apply it to another part. Open Home, choose Machining recipes, name the recipe and press "Save as a recipe" (with a setup open it reads "Save <setup> as a recipe"). To use one, open a job with a setup and press Apply on the recipe: its operations are added to that setup and the window says "Pick the geometry for each". Each recipe tool is matched in your tool library by id, then by the same cutter (thread form, neck and cut hand included); a tool your library does not have is added to it, and an operation whose saved heights cannot be read is left out and named. Recipes are kept on this computer and are included in the backup.',
+      },
+      { kind: 'image', slot: 'recipes-home' },
+      { kind: 'image', slot: 'recipe-apply' },
+      { kind: 'image', slot: 'copy-to-setup' },
     ],
     images: [
       {
@@ -90,6 +103,27 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         file: 'wizard.webp',
         alt: 'The New Operation dialog on the Type & Name tab with the operation type cards',
         captureNotes: 'New Operation dialog open on the Type & Name tab, the full grid of 16 type cards visible, 2D Pocket selected, tab strip along the top in frame.',
+        status: 'done',
+      },
+      {
+        slot: 'recipes-home',
+        file: 'recipes-home.webp',
+        alt: 'The Machining recipes window opened from Home, with a saved recipe listed and its Apply button',
+        captureNotes: 'Home with the Machining recipes window open and one saved recipe.',
+        status: 'done',
+      },
+      {
+        slot: 'recipe-apply',
+        file: 'recipe-apply.webp',
+        alt: 'A recipe applied to a setup: its operations added to the Project tree with the note to pick the geometry for each',
+        captureNotes: 'Toolpath screen right after pressing Apply on a recipe.',
+        status: 'done',
+      },
+      {
+        slot: 'copy-to-setup',
+        file: 'copy-to-setup.webp',
+        alt: 'The right-click menu on an operation with Copy to setup and Move to setup',
+        captureNotes: 'Operation right-click menu with Copy to setup / Move to setup.',
         status: 'done',
       },
     ],
@@ -169,6 +203,14 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
+        text: 'Side has a third choice, Auto. A new Contour on a whole part cuts the outer edge Outside, holes and pocket walls Inside, and islands Outside, each from the part. Outside and Inside still apply to every loop. The Heights line and Target end show where Auto stops, for example -13 at a pocket floor, and a Contour on a pocket floor inside the part starts on Inside.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'After the last wall pass, the tool turns away from the wall in a flat quarter circle, at most a quarter of the tool diameter across its radius, onto ground it has already cleared, and only then lifts. It does not lift straight off the wall. Where LienCAM cannot prove the turn stays clear, the pass ends and lifts as before.',
+      },
+      {
+        kind: 'paragraph',
         text: 'Passes > Advanced has Spring passes, Contour overlap and, for a closed contour, Corner relief. On the Heights tab, click the Top Height or Bottom Height row open to reach Target End, which sets where the cut stops; a flat drawn profile cuts down to the stock bottom. Passes that would only cut air that earlier operations already removed are left out.',
       },
       {
@@ -195,9 +237,14 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'tip',
-        text: 'Tabs can be placed by hand. After the toolpath is computed, select the operation and click Edit tab locations in the Properties panel: click the contour to add a tab, drag a tab to slide it, double-click a tab to remove it, then click Done placing tabs or press Esc. Reset to even spacing puts them back.',
+        text: "Tabs can be placed by hand. After the toolpath is computed, select the operation and click Edit tab locations in the Properties card: click the contour to add a tab, drag a tab to slide it, double-click a tab to remove it, then click Done placing tabs or press Esc. Reset to even spacing puts them back.",
       },
       { kind: 'image', slot: 'toolpath' },
+      {
+        kind: 'paragraph',
+        text: 'After Find holes, a new Contour starts each found hole on Inside, so it does not cut a ring outside every hole; picking the part\'s top face still profiles the part\'s outer outline, which starts on Outside.',
+      },
+      { kind: 'image', slot: 'contour-side-auto' },
     ],
     images: [
       {
@@ -205,6 +252,13 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         file: 'toolpath.webp',
         alt: 'A contour toolpath around a part, with ramp entries and rapid moves shown in the legend colours',
         captureNotes: 'Toolpath view of a closed 2D Contour: the profile passes at each depth, ramp entry visible, the toolpath legend in frame.',
+        status: 'done',
+      },
+      {
+        slot: 'contour-side-auto',
+        file: 'contour-side-auto.webp',
+        alt: 'The Contour card with Side set to Auto on a whole part, with Target end shown in the view',
+        captureNotes: 'Toolpath, Contour on a whole part with Side Auto.',
         status: 'done',
       },
     ],
@@ -228,6 +282,10 @@ export const topics: HelpTopic[] = localizeHelpTopics([
           'Under Advanced, choose the Fill strategy (Outside-in or Inside-out), Ring overlap, Stepover lead-in (Direct or Arc), Rounded ring corners, Multiple pocket order (By region or By depth), Corner relief, and the wall finish with its Finish passes and Spring passes.',
           'On the Linking tab, choose the entry. With Inside-out it is Helix or Plunge; with Outside-in it is Profile Ramp or Plunge. Set the Helix diameter (% of tool diameter), the Ramp angle, and Helix start above material - how far above the remaining material the helix starts.',
         ],
+      },
+      {
+        kind: 'paragraph',
+        text: 'After the last wall pass, the tool turns away from the wall in a flat quarter circle, at most a quarter of the tool diameter across its radius, onto ground it has already cleared, and only then lifts. It does not lift straight off the wall. Where LienCAM cannot prove the turn stays clear, the pass ends and lifts as before.',
       },
       {
         kind: 'paragraph',
@@ -297,7 +355,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'Posts that support canned cycles get G81, G82 and G83 blocks. Chip break, and pecks that shrink, are written out as plain moves. In the Properties panel, Peck decrement makes each peck shorter than the one before, down to Min peck depth.',
+        text: "Posts that support canned cycles get G81, G82 and G83 blocks. Chip break, and pecks that shrink, are written out as plain moves. In the Properties card, Peck decrement makes each peck shorter than the one before, down to Min peck depth.",
       },
       { kind: 'image', slot: 'hole-table' },
     ],
@@ -401,7 +459,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'steps',
         steps: [
           'Choose a tool with a tip angle (a V-bit or chamfer mill). If the tool has no angle, the operation refuses and asks you to set it in the Tool Library.',
-          'On the Geometry tab, pick the closed loops, or on a modeled body click Pick edges and pick a closed loop of edges. Set each loop to Outside or Inside (holes start as Inside), and choose the Milling direction.',
+          'On the Geometry tab, pick the closed loops, or on a modeled body click Pick edges and pick a closed loop of edges. The Side row reads Auto: a hole is chamfered from inside and an outline from outside, and an open path takes the side the drawing puts the part on. Choose Outside or Inside to flip it (an open path says Left or Right). Then choose the Milling direction.',
           'On the Passes tab, set the Chamfer width: the depth of the chamfer below the reference plane. Tip offset takes the tool deeper so it cuts higher up the flute, and moves the path out so the bevel stays the same size.',
           'The line under the fields shows the tool angle, the depth and the total Z drop.',
           'On the Heights tab, click the Top Height or Bottom Height row open: Reference plane sets where the depth is measured from. On the Linking tab, Chamfer entry and exit starts at Authored Linking entry, which keeps your Plunge or Ramp (linear) choice.',
@@ -412,6 +470,25 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         text: 'Choose Clear-space approach and exit to descend away from the edge, feed into the cut, and lead out before retracting. The authored heights stay in use. The strategy checks the tool, shank, available holder and resolved fixtures against a conservative retained-material envelope from loaded stock and represented earlier cuts. Unrepresented removals still count as material. If it cannot prove the complete path, it reports an unsupported result instead of substituting an on-edge Plunge. Read the Console notices for what was checked: without a holder, holder clearance is not established, and the approach before the first programmed position is not established. You can also change Chamfer entry and exit in Properties.',
       },
       { kind: 'image', slot: 'result' },
+      {
+        kind: 'paragraph',
+        text: 'A hole that Find holes has proved is chamfered from inside, like a hole picked by hand, not as an outside profile. The tip warning lists only holes that are still uncut (not holes a Drill has already drilled). On a part you imported (for example a STEP file) the Chamfer card offers Pick on part, as Pocket and Contour do. On a part with no sketches the card first says "No sketch or DXF outlines in this setup yet. Use Pick on part below." Click a face: its outline and hole edges become the Chamfer\'s loops at that face\'s own height. Unlike a Pocket, the face does not set the bottom of the cut, and the loop list stays so you can leave a hole or the outline out.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Leave Tip offset empty and it reads Auto: LienCAM picks a value when the operation generates, deep enough that the V-bit cuts at speed, and backs it off so the tip stays clear of a wall, a lower floor, the part, the workholding or the stock beside the edge ("Kept to <value> so the bit stays clear of ..."). Type a value to override it. If your value brings the bit too close to something, the cut stops short there and the card names what it would hit and the largest offset that cuts the whole edge. A warning icon also shows when the tip would cut full depth into uncut material.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'A Chamfer picks its own side from the part, and you can always change it. Leave Side on Auto and a hole is chamfered from inside, an outline from outside, and a modeled chamfer on its own side. When the picked loops take different sides, the row says plain Auto. A Chamfer with nothing picked cuts every closed loop. The cut side shows in the view, so you can see which way the bevel goes before you generate.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'A Chamfer that runs after a Pocket also cuts the small corner leftovers the Pocket cutter could not reach, and it still stops at the walls.',
+      },
+      { kind: 'image', slot: 'pick-on-part' },
+      { kind: 'image', slot: 'chamfer-side' },
+      { kind: 'image', slot: 'chamfer-after-pocket' },
     ],
     images: [
       {
@@ -419,6 +496,27 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         file: 'result.webp',
         alt: 'The 2D Chamfer Passes tab with Chamfer width, Tip offset and the angle, depth and total Z drop line',
         captureNotes: 'Passes tab of a 2D Chamfer with a 90 deg V-bit: Chamfer width, Tip offset, and the line under them showing the included angle, the depth and the total Z drop.',
+        status: 'done',
+      },
+      {
+        slot: 'pick-on-part',
+        file: 'pick-on-part.webp',
+        alt: 'The Chamfer card on an imported part with Pick on part',
+        captureNotes: 'Toolpath, Chamfer card on an imported part.',
+        status: 'done',
+      },
+      {
+        slot: 'chamfer-side',
+        file: 'chamfer-side.webp',
+        alt: 'The Chamfer card with the Side row set to Auto (Inside) on a plate with four bolt holes',
+        captureNotes: 'Toolpath, Chamfer card with Geometry open, Side row showing Auto (Inside).',
+        status: 'done',
+      },
+      {
+        slot: 'chamfer-after-pocket',
+        file: 'chamfer-after-pocket.webp',
+        alt: 'Simulate, seen from above: a Chamfer after two Pockets has cut the corner leftovers and stops at the walls',
+        captureNotes: 'Simulate, Chamfer 1 after Pocket 1 and Pocket 2, top view.',
         status: 'done',
       },
     ],
@@ -602,6 +700,10 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         text: 'A pocket follows fixed rings. Adaptive clearing steers the path instead, so the width of cut stays near the Optimal load in corners and slots too.',
       },
       {
+        kind: 'paragraph',
+        text: 'Going into a sharp inside corner the cutter would take about twice its normal chip at full feed, so Adaptive slows the feed for the last couple of millimetres into the corner and speeds back up after it. Only the feed changes: the path is the same, and cutting time goes up by 0 to 3 percent.',
+      },
+      {
         kind: 'steps',
         steps: [
           'On the Geometry tab, set Boundary source: Selected geometry (pick the loops, or on a modeled body click Pick edges) or Stock. Choose the Milling direction; a new adaptive starts on Conventional.',
@@ -648,6 +750,10 @@ export const topics: HelpTopic[] = localizeHelpTopics([
           'Wall cleanup as we go (integrated finishing) rides the wall out of each pass and back into the next, cleaning the wall every pass. Loopback fillet (% of tool radius) sets how tight the turn-arounds are.',
           'Final wall cleanup contours the walls and islands at the end. Wall finish depth chooses At final depth (leaves stock to leave standing), At each stepdown (leaves stock to leave standing), or Finish pass at final depth (cuts to size). Wall finish lead-in radius and lead-out radius add arcs on and off the wall.',
         ],
+      },
+      {
+        kind: 'paragraph',
+        text: 'A move between cuts that runs along a wall the tool has already finished no longer lifts 2 mm over the stock. It steps 1 mm off the wall and stays at cutting depth, so a part like the Full Suite example needs fewer retracts (Adaptive 1 went from 19 to 13).',
       },
       { kind: 'image', slot: 'links' },
     ],
@@ -835,6 +941,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       'selection:operation:scallop_3d:finish-depth',
       'selection:operation:scallop_3d:direction',
       'selection:operation:scallop_3d:stock-edge-overshoot',
+      'selection:operation:scallop_3d:skip-rough-finished',
     ],
     relatedTopicIds: ['parallel-3d', 'waterline-3d', 'adaptive-3d'],
     sinceVersion: '0.36.0',
@@ -911,7 +1018,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'Fast traverse - the speed for repositioning moves inside areas already cut - is never faster than the machine rapid rate. In the Properties panel, the Tool + Feeds card has a "change" button to swap the tool, and its Feed and Plunge fields set an override for that operation.',
+        text: "Fast traverse - the speed for repositioning moves inside areas already cut - is never faster than the machine rapid rate. In the Properties card, the Tool + Feeds card has a \"change\" button to swap the tool, and its Feed and Plunge fields set an override for that operation.",
       },
       {
         kind: 'tip',
@@ -937,7 +1044,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'operation-folders',
     title: 'Operation folders and suppression',
     category: 'cam-operations',
-    summary: 'Group operations into folders in the design tree, and suppress the ones you want skipped by regeneration, simulation and posting.',
+    summary: "Group operations into folders in the Browser, and suppress the ones you want skipped by regeneration, simulation and posting.",
     sections: [
       {
         kind: 'steps',
@@ -977,9 +1084,9 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Select a ready operation and read Cut time in the Summary group of the Properties panel.',
-          'The setup row in the design tree shows the total for its ready operations that are switched on; suppressed operations are left out.',
-          'For a nest, select the nest: Est. cut time in the Properties panel covers every copy, including the travel between copies.',
+          "Select a ready operation and read Cut time in the Summary group of the Properties card.",
+          "The setup row in the Browser shows the total for its ready operations that are switched on; suppressed operations are left out.",
+          "For a nest, select the nest: Est. cut time in the Properties card covers every copy, including the travel between copies.",
         ],
       },
       {
@@ -996,8 +1103,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'estimate',
         file: 'estimate.webp',
-        alt: 'The Properties panel showing the cut time for a ready operation',
-        captureNotes: 'Properties panel crop with a ready operation selected, the Cut time row visible in the Summary group.',
+        alt: "The Properties card showing the cut time for a ready operation",
+        captureNotes: "Properties card crop with a ready operation selected, the Cut time row visible in the Summary group.",
         status: 'done',
       },
     ],

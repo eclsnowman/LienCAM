@@ -25,18 +25,15 @@ export function setupOwnsFixtureOffset(wcs: WCS): boolean {
 }
 
 /**
- * Unified WCS -> stock binding reader. Once originBinding exists it is the
- * authority. A part-feature binding may explicitly name the stock the setup
- * machines while its origin continues to follow the feature. Older feature
- * bindings without that field and manual bindings remain unbound even if a
- * stale legacy WCS.stockId remains. Legacy stockId is read only for
- * pre-hierarchy WCS records.
+ * The stock the setup machines, independently of origin tracking. An explicit
+ * stock in the origin binding remains authoritative; typed origins and feature
+ * bindings without a stock use the setup's saved stock choice.
  */
 export function wcsBoundStockId(wcs: WCS): string | undefined {
   if (wcs.originBinding !== undefined) {
     return wcs.originBinding.kind === 'stock_corner' || wcs.originBinding.kind === 'part_feature'
-      ? wcs.originBinding.stockId
-      : undefined
+      ? wcs.originBinding.stockId ?? wcs.stockId
+      : wcs.stockId
   }
   return wcs.stockId
 }

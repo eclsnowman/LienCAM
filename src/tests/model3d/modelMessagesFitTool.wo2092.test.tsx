@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2092: the Model screen's messages fit the tool in use.
 //
@@ -85,21 +86,22 @@ async function bodyWithDefeatureOpen(): Promise<void> {
 
   fireEvent.click(screen.getByTestId('workbench-defeature'))
   await waitFor(() => expect(screen.getByTestId('defeature-picker')).toBeTruthy())
-  await waitFor(() => expect(strip()).toMatch(/Pick faces to delete/))
+  // New UI default, M5: the operator label is now "Delete faces".
+  await waitFor(() => expect(strip()).toMatch(/^Delete faces: click the faces on /))
 }
 
 describe('WO-2092 (1): the console strip shows the tool in use', () => {
   for (const [tool, said] of [
     ['fillet', /^Fillet: select edges/],
     ['shell', /^Shell: select faces/],
-    ['draft', /^Draft: click a neutral face/],
+    ['draft', /^Draft: click the neutral face/], // New UI default, M5: definite neutral-face wording.
   ] as const) {
     it(`Defeature -> ${tool}: Defeature's text leaves the strip and ${tool}'s line replaces it`, async () => {
       await bodyWithDefeatureOpen()
 
       fireEvent.click(screen.getByTestId(`workbench-${tool}`))
       await waitFor(() => expect(strip()).toMatch(said))
-      expect(strip()).not.toMatch(/Pick faces to delete|Defeature/)
+      expect(strip()).not.toMatch(/Delete faces|Defeature/)
       // Info, not a warning or an error: nothing red, nothing refused.
       const latest = useCamStore.getState().consoleEvents.at(-1)
       expect(latest?.severity).toBe('info')
@@ -111,10 +113,10 @@ describe('WO-2092 (1): the console strip shows the tool in use', () => {
 // (2) Resize hole with an STL open.
 
 function fixtureBytes(path: string): ArrayBuffer {
-  const bytes = readFileSync(resolve(__dirname, path))
+  const bytes = readFileSync(fixturePath(resolve(__dirname, path)))
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
-const PLATE = '../evidence/WO-1846/acceptance-plate.stl'
+const PLATE = '../fixtures/WO-1846/acceptance-plate.stl'
 
 function stlRow(id: string, name: string): ImportedGeometry {
   return {

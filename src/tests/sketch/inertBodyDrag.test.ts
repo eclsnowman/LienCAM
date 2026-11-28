@@ -61,7 +61,7 @@ describe('inert-body drag pins the entity anchor (ellipse / elliptical-arc / spl
   function seed(entities: Sketch['entities']): void {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L', entities, constraints: [],
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [],
         dimensions: [], solveStatus: null,
       },
       sketchSolveStatus: null,
@@ -163,7 +163,7 @@ describe('inert-body drag pins the entity anchor (ellipse / elliptical-arc / spl
   it('a grounded (fix) inert entity refuses the drag', () => {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L', entities: [SPLINE], constraints: [
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [SPLINE], constraints: [
           { id: 'f1', kind: 'fix', entityId: 'sp' },
         ],
         dimensions: [], solveStatus: null,

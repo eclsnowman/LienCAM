@@ -66,7 +66,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 type P = { x: number; y: number; z: number }
 const START: P = { x: -50, y: -50, z: -10 }
 const TOUCHING = 'Bore probe: the probe was already touching at G54 X 0 before the move to probing depth, so that move was not sent. No further probe or move was sent.'
-const STOPPED = 'Bore probe: stopped by Stop during Probe xNegative (the search). No further probe or move was sent.'
+const STOPPED = 'Bore probe: stopped by Stop during Probe left wall (the search). No further probe or move was sent.'
 
 const runState = () => screen.queryByTestId('probing-run-state')?.textContent ?? null
 const runLine = () => screen.queryByTestId('probing-run-line')

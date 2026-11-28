@@ -181,6 +181,8 @@ interface ProgramPreviewGridControlProps {
   value: ProgramPreviewGridSelection
   onChange: (value: ProgramPreviewGridSelection) => void
   resolution: ProgramPreviewGridResolution
+  /** WO-3298: the select alone, for the New UI's layer row (no overlay card around it). */
+  bare?: boolean
 }
 
 /** WO-414 batch 2 (Operator ruling 2026-08-21: "simplify grid. I should just be one
@@ -194,33 +196,38 @@ export function ProgramPreviewGridControl({
   value,
   onChange,
   resolution,
+  bare = false,
 }: ProgramPreviewGridControlProps) {
   useText('control-screens-not-probing')
   const tip = gridFrameCaption(value)
+  const select = (
+    <select
+      className="mform-input control-preview-grid-select"
+      aria-label={controlText('ProgramPreviewGridControl.text009')}
+      data-testid="program-preview-grid-label"
+      data-grid-frame={value === 'off' ? 'none' : value === 'machine' ? 'machine' : 'work'}
+      data-tooltip={tip}
+      value={value}
+      onChange={(event) => {
+        const next = event.target.value
+        if (isProgramPreviewGridSelection(next)) onChange(next)
+      }}
+    >
+      <option value="off">{controlText('ProgramPreviewGridControl.text010')}</option>
+      <option value="machine">{value === 'machine' ? resolution.label : controlText('ProgramPreviewGridControl.text011')}</option>
+      {PROGRAM_PREVIEW_WCS_IDS.map((wcs) => (
+        <option key={wcs} value={wcs}>{value === wcs ? resolution.label : wcs}</option>
+      ))}
+    </select>
+  )
+  if (bare) return select
   return (
     <div
       className="control-overlay-card control-overlay-grid-card"
       data-testid="program-preview-grid-control"
       data-grid-selection={value}
     >
-      <select
-        className="mform-input control-preview-grid-select"
-        aria-label={controlText('ProgramPreviewGridControl.text009')}
-        data-testid="program-preview-grid-label"
-        data-grid-frame={value === 'off' ? 'none' : value === 'machine' ? 'machine' : 'work'}
-        title={tip}
-        value={value}
-        onChange={(event) => {
-          const next = event.target.value
-          if (isProgramPreviewGridSelection(next)) onChange(next)
-        }}
-      >
-        <option value="off">{controlText('ProgramPreviewGridControl.text010')}</option>
-        <option value="machine">{value === 'machine' ? resolution.label : controlText('ProgramPreviewGridControl.text011')}</option>
-        {PROGRAM_PREVIEW_WCS_IDS.map((wcs) => (
-          <option key={wcs} value={wcs}>{value === wcs ? resolution.label : wcs}</option>
-        ))}
-      </select>
+      {select}
     </div>
   )
 }

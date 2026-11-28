@@ -1,3 +1,4 @@
+import { useCommittedDialogSettings } from './committedSettings'
 // WO UI-13A: loft dialog -- GEO-5's makeLoft wired into the 3D modeling workspace UI.
 // Exactly two closed-sketch sections (the LoftRequest contract's own minimum,
 // "sections<2 -> LOFT_FAILED"), picked in viewport order. The original name
@@ -19,7 +20,10 @@
 // Apply rewrites the SAME node through EditFeaturePayloadCommand.
 
 import { useText } from '../../../i18n'
-import { useEffect, useRef, useState } from 'react'
+import { Toggle } from '../../kit'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { FeaturePayloadPreviewIntent, FeaturePayloadPreviewState } from '../runtime/tools/useFeaturePayloadPreview'
+import { WarnSign } from '../../kit/inputs/WarnSign'
 import { NumericInput } from '../../ui/NumericInput'
 import type { CommandHistory, FeatureDag } from '../../../doc'
 import { DialogShell } from './DialogShell'
@@ -58,6 +62,9 @@ export interface LoftDialogProps {
   treeSketchPick?: { sketchId: string; nonce: number }
   onTreePickConsumed?: (nonce: number) => void
   onStartProfilePick?: StartProfilePick
+  /** P10-3: the live preview. The page shows the real result of this payload before Apply. */
+  previewState?: FeaturePayloadPreviewState
+  onPreviewIntent?: (intent: FeaturePayloadPreviewIntent | null) => void
   onApplied(featureId: string): void
   onClose(): void
 }
@@ -86,14 +93,18 @@ function isUpstreamProducer(dag: FeatureDag, featureId: string | undefined, prod
   return true
 }
 
-export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featureId, treeSketchPick, onTreePickConsumed, onStartProfilePick, onApplied, onClose }: LoftDialogProps) {
+export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featureId, treeSketchPick, onTreePickConsumed, onStartProfilePick, previewState, onPreviewIntent, onApplied, onClose }: LoftDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const editing = mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'loft', editing)
   const existing = editing && featureId !== undefined ? (dag.getNode(featureId)?.payload as Record<string, unknown> | undefined) : undefined
   const existingSectionIds = existing?.sectionIds as string[] | undefined
   const sections = sketchOptions.filter((option) => !editing || isUpstreamProducer(dag, featureId, option.id))
-  const [section1, setSection1] = useState<string>(existingSectionIds?.[0] ?? sections[0]?.id ?? '')
-  const [section2, setSection2] = useState<string>(existingSectionIds?.[1] ?? sections[1]?.id ?? sections[0]?.id ?? '')
+  // A new loft starts with no sections: the first two sketches in the tree are rarely the two
+  // closed profiles the person means (a path and a hole sketch made a broken "Loft F1" step), so
+  // the person picks them in the viewport or from the tree and Finish stays off until they do.
+  const [section1, setSection1] = useState<string>(existingSectionIds?.[0] ?? '')
+  const [section2, setSection2] = useState<string>(existingSectionIds?.[1] ?? '')
   const existingSectionProfileSelectors = existing?.sectionProfileSelectors as Array<ProfileSelector | undefined> | undefined
   const [section1Selector, setSection1Selector] = useState<ProfileSelector | undefined>(existingSectionProfileSelectors?.[0])
   const [section2Selector, setSection2Selector] = useState<ProfileSelector | undefined>(existingSectionProfileSelectors?.[1])
@@ -101,8 +112,8 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
   const [isPickingProfiles, setIsPickingProfiles] = useState(false)
   const profilePickSessionRef = useRef<ProfilePickSession | undefined>(undefined)
   const handledTreeSketchPickNonceRef = useRef(0)
-  const [spacing, setSpacing] = useState<number>((existing?.spacing as number | undefined) ?? 12)
-  const [ruled, setRuled] = useState<boolean>((existing?.ruled as boolean | undefined) ?? true)
+  const [spacing, setSpacing] = useState<number>(initial('spacing', (existing?.spacing as number | undefined) ?? 12))
+  const [ruled, setRuled] = useState<boolean>(initial('ruled', (existing?.ruled as boolean | undefined) ?? true))
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const treeSketchPickAvailable = treeSketchPick !== undefined && sections.some((option) => option.id === treeSketchPick.sketchId)
 
@@ -177,6 +188,26 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
   const section2Available = sections.some((option) => option.id === section2)
   const invalid = !section1Available || !section2Available || section1 === section2 || spacing <= 0
 
+  // Serialized once so the memo below is keyed by the selectors' content, not their identity.
+  const section1SelectorKey = JSON.stringify(section1Selector)
+  const section2SelectorKey = JSON.stringify(section2Selector)
+  const previewIntent = useMemo<FeaturePayloadPreviewIntent | null>(() => {
+    if (invalid) return null
+    const selectors = section1Selector !== undefined || section2Selector !== undefined
+      ? { sectionProfileSelectors: [section1Selector, section2Selector] } : {}
+    const payload = {
+      ...(editing ? dag.getNode(featureId ?? '')?.payload ?? {} : {}),
+      opType: 'loft', sectionIds: [section1, section2], ...selectors, spacing, ruled,
+      ...(editing ? {} : { name: workbenchText('LoftDialog.loft', { id: 'preview' }) }),
+    }
+    return { mode: editing ? 'edit' : 'create', ...(editing ? { featureId } : {}), payload, consumes: [section1, section2] }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the values the payload is made of
+  }, [invalid, editing, featureId, section1, section2, section1SelectorKey, section2SelectorKey, spacing, ruled])
+  useEffect(() => {
+    onPreviewIntent?.(isPickingProfiles ? null : previewIntent)
+  }, [onPreviewIntent, previewIntent, isPickingProfiles])
+  useEffect(() => () => onPreviewIntent?.(null), [onPreviewIntent])
+
   const handleApply = (): void => {
     if (invalid) return
     setApplyError(undefined)
@@ -197,6 +228,7 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ spacing, ruled })
       onApplied(featureId)
       onClose()
       return
@@ -216,6 +248,7 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
       setApplyError(err instanceof Error ? err.message : String(err))
       return
     }
+    remember({ spacing, ruled })
     onApplied(id)
     onClose()
   }
@@ -267,6 +300,7 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
               }}
               style={{ flex: 1 }}
             >
+              {section1 === '' && <option value="">{workbenchText('LoftDialog.none')}</option>}
               {!section1Available && section1 !== '' && <option value={section1}>{workbenchText('LoftDialog.unavailable')}{section1}{workbenchText('LoftDialog.value')}</option>}
               {sections.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -287,6 +321,7 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
               }}
               style={{ flex: 1 }}
             >
+              {section2 === '' && <option value="">{workbenchText('LoftDialog.none')}</option>}
               {!section2Available && section2 !== '' && <option value={section2}>{workbenchText('LoftDialog.unavailable')}{section2}{workbenchText('LoftDialog.value')}</option>}
               {sections.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -296,7 +331,7 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
             </select>
           </label>
         </details>
-        {(!section1Available || !section2Available) && (
+        {((section1 !== '' && !section1Available) || (section2 !== '' && !section2Available)) && (
           <div data-testid="loft-sections-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
             {workbenchText('LoftDialog.selectTwoAvailableUpstreamSketchSections')}</div>
         )}
@@ -307,12 +342,15 @@ export function LoftDialog({ dag, history, sketchOptions, mode = 'create', featu
           </span>
           <span style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>{workbenchText('LoftDialog.mm')}</span>
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 90, color: 'var(--text-muted)' }}>{workbenchText('LoftDialog.ruled')}</span>
-          <input data-testid="loft-ruled-checkbox" type="checkbox" checked={ruled} onChange={(e) => setRuled(e.target.checked)} />
-        </label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <label htmlFor="loft-ruled-checkbox" style={{ width: 90, color: 'var(--text-muted)' }}>{workbenchText('LoftDialog.ruled')}</label>
+          <Toggle label="" ariaLabel={workbenchText('LoftDialog.ruled')} inputTestId="loft-ruled-checkbox" inputId="loft-ruled-checkbox" on={ruled} onChange={setRuled} />
+        </div>
         {section1 === section2 && section1 !== '' && (
           <div style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>{workbenchText('LoftDialog.sectionsMustBeDifferentSketches')}</div>
+        )}
+        {previewState?.status === 'refused' && (
+          <WarnSign text={previewState.message} testId="loft-preview-warning" tone="error" />
         )}
         {applyError !== undefined && (
           <div data-testid="loft-apply-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>

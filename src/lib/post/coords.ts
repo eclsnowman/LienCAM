@@ -14,7 +14,7 @@
 
 import type { WCS } from '../../types'
 import type { PostConfig } from './types'
-import { dimWord } from './format'
+import { dimWord, word } from './format'
 
 export { toWork, toWorld } from '../program/coords'
 
@@ -35,7 +35,7 @@ export function g10Line(wcs: WCS, config: PostConfig): string {
   return [
     'G10',
     'L2',
-    `P${p}`,
+    word('P', p, 0),
     dimWord('X', wcs.origin.x, d, u),
     dimWord('Y', wcs.origin.y, d, u),
     dimWord('Z', wcs.origin.z, d, u),

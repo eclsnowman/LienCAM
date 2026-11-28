@@ -1,24 +1,5 @@
 // @vitest-environment jsdom
-//
-// WO-1590 (mating S0): the design tree shows a padlock on a locked row and
-// offers a one-click Lock/Unlock toggle, driving the real setGeometryLocked /
-// setFixedStockLocked store actions - same render/interaction shape as
-// WO-1573's workholdingTreeAndProperties test.
-//
-// jsdom's built-in localStorage is broken under vitest's node launch flags,
-// and the Zustand store uses persist() which writes on every set(). Install a
-// minimal in-memory Storage shim BEFORE importing the store (same
-// scaffolding as workholdingTreeAndProperties.wo1573.test.tsx).
-const mem = new Map<string, string>()
-const memStorage: Storage = {
-  get length() { return mem.size },
-  clear: () => mem.clear(),
-  getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
-  key: (i: number) => Array.from(mem.keys())[i] ?? null,
-  removeItem: (k: string) => { mem.delete(k) },
-  setItem: (k: string, v: string) => { mem.set(k, String(v)) },
-}
-Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
+// New UI part menu locks and Setup stock controls use the production lock actions.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
@@ -36,7 +17,11 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: vi.fn(async () => {}),
 }))
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+await import('../../ui2/registry')
+const { PartsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { SetupObjectCard } = await import('../../ui2/setup/objectCards')
+const { makeWcs, makeStock } = await import('../post/helpers')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 
@@ -66,98 +51,45 @@ function meshGeo(over: Partial<ImportedGeometry> = {}): ImportedGeometry {
   } as ImportedGeometry
 }
 
-describe('WO-1590: design tree padlock on a geometry row', () => {
-  it('an unlocked row offers "Lock in place"; clicking it locks the body and swaps to "Unlock"', () => {
-    const geo = meshGeo({ id: 'vise-1', name: 'Kurt vise' })
-    act(() => { useCamStore.getState().addGeometry(geo) })
-    render(<DesignTree />)
-
-    const btn = screen.getByTestId(`lock-geo-btn-${geo.id}`)
-    expect(btn.getAttribute('aria-label')).toBe('Lock in place')
-
-    fireEvent.click(btn)
-
-    expect(useCamStore.getState().project.geometry.find((g) => g.id === geo.id)?.locked).toBe(true)
-    expect(screen.getByTestId(`lock-geo-btn-${geo.id}`).getAttribute('aria-label')).toBe('Unlock')
-  })
-
-  it('clicking an already-locked row unlocks it', () => {
-    const geo = meshGeo({ id: 'vise-2', name: 'Toggle vise' })
-    act(() => { useCamStore.getState().addGeometry(geo) })
-    act(() => { useCamStore.getState().setGeometryLocked(geo.id, true) })
-    render(<DesignTree />)
-
-    expect(screen.getByTestId(`lock-geo-btn-${geo.id}`).getAttribute('aria-label')).toBe('Unlock')
-    fireEvent.click(screen.getByTestId(`lock-geo-btn-${geo.id}`))
-    expect(useCamStore.getState().project.geometry.find((g) => g.id === geo.id)?.locked).toBeFalsy()
+describe('New UI geometry lock menu', () => {
+  it.each([false, true])('toggles the geometry lock (initially locked: %s)', locked => {
+    const geo = meshGeo({ id: 'part', name: 'Shop vise', locked })
+    act(() => useCamStore.getState().addGeometry(geo))
+    render(<><DesignTree /><ContextMenuHost /></>)
+    fireEvent.click(screen.getByTestId('browser-menu-part:part'))
+    fireEvent.click(screen.getByRole('menuitem', { name: locked ? 'Unlock' : 'Lock in place' }))
+    expect(useCamStore.getState().project.geometry.find(g => g.id === geo.id)?.locked === true).toBe(!locked)
   })
 })
 
-describe('WO-1590: design tree padlock on a fixed-stock row', () => {
-  it('locks and unlocks a fixed stock block through the row button', () => {
-    act(() => {
-      useCamStore.getState().updateSceneStock({ mode: 'fixed' })
-      useCamStore.getState().addFixedStock({
-        id: 'stock-1', name: 'Vise block', width: 100, height: 60, depth: 40,
-        position: { x: 0, y: 0, z: 0 },
-      })
-    })
-    render(<DesignTree />)
-
-    const btn = screen.getByTestId('fixed-stock-lock-btn')
-    expect(btn.getAttribute('aria-label')).toBe('Lock in place')
-
-    fireEvent.click(btn)
-    expect(
-      (useCamStore.getState().project.sceneStock.fixedStocks ?? []).find((fs) => fs.id === 'stock-1')?.locked,
-    ).toBe(true)
-    expect(screen.getByTestId('fixed-stock-lock-btn').getAttribute('aria-label')).toBe('Unlock')
-
-    fireEvent.click(screen.getByTestId('fixed-stock-lock-btn'))
-    expect(
-      (useCamStore.getState().project.sceneStock.fixedStocks ?? []).find((fs) => fs.id === 'stock-1')?.locked,
-    ).toBeFalsy()
+function seedStock(locked = false) {
+  act(() => {
+    useCamStore.getState().addFixedStock({ id: 'stock', name: 'Block', width: 100, height: 60, depth: 40, position: { x: 0, y: 0, z: 0 }, locked })
+    useCamStore.setState(s => ({ project: { ...s.project, activeSetupId: 'setup', setups: [{ id: 'setup', name: 'Setup', notes: '', stock: makeStock(), operations: [], wcs: { ...makeWcs(), stockId: 'stock' } }] } }))
   })
+}
 
-  // WO-1590 audit: handleUpdateFixedStock (DesignTree.tsx) rebuilt the viewport
-  // by merging the caller's raw `updates` onto the stock, undoing the store's
-  // own refusal — the box moved on screen and stayed there while the store
-  // correctly held position. Drive the REAL typed Pos X field on a locked row
-  // and assert the viewport rebuild it triggers carries the UNCHANGED position.
-  it('a locked stock row rebuilds the viewport at its held position, not the refused typed edit', () => {
-    const rebuildStock = vi.fn()
-    ;(window as unknown as Record<string, unknown>).__cncViewport = { rebuildStock }
+it('locks and unlocks stock through the Setup stock control', () => {
+  seedStock()
+  render(<SetupObjectCard />)
+  fireEvent.click(screen.getByTestId('setup-stock-lock').querySelector('input')!)
+  expect(useCamStore.getState().project.sceneStock.fixedStocks![0].locked).toBe(true)
+  expect(screen.getByTestId('setup-stock-move').getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(screen.getByTestId('setup-stock-lock').querySelector('input')!)
+  expect(useCamStore.getState().project.sceneStock.fixedStocks![0].locked).toBeFalsy()
+})
 
-    act(() => {
-      useCamStore.getState().updateSceneStock({ mode: 'fixed' })
-      useCamStore.getState().addFixedStock({
-        id: 'stock-2', name: 'Locked block', width: 100, height: 60, depth: 40,
-        position: { x: 0, y: 0, z: 0 },
-      })
-      useCamStore.getState().setFixedStockLocked('stock-2', true)
-    })
-    render(<DesignTree />)
-
-    // Expand the stock row to reveal its typed Pos X/Y/Z fields.
-    fireEvent.click(screen.getByText('Locked block'))
-    const posXRow = Array.from(document.querySelectorAll('.stock-field-row'))
-      .find((el) => el.querySelector('.stock-field-label')?.textContent === 'Pos X')!
-    const posXInput = posXRow.querySelector('input')!
-
-    act(() => {
-      fireEvent.focus(posXInput)
-      fireEvent.change(posXInput, { target: { value: '55' } })
-      fireEvent.blur(posXInput)
-    })
-
-    expect(
-      (useCamStore.getState().project.sceneStock.fixedStocks ?? []).find((fs) => fs.id === 'stock-2')?.position,
-    ).toEqual({ x: 0, y: 0, z: 0 })
-    expect(rebuildStock).toHaveBeenCalled()
-    const lastCall = rebuildStock.mock.calls[rebuildStock.mock.calls.length - 1][0]
-    const rebuiltStock = (lastCall.fixedStocks ?? []).find((fs: { id: string }) => fs.id === 'stock-2')
-    expect(rebuiltStock.position).toEqual({ x: 0, y: 0, z: 0 })
-
-    delete (window as unknown as Record<string, unknown>).__cncViewport
-  })
+it('a locked stock position is read-only and cannot rebuild the view at a refused position', () => {
+  seedStock(true)
+  const rebuildStock = vi.fn()
+  ;(window as unknown as Record<string, unknown>).__cncViewport = { rebuildStock } as never
+  render(<SetupObjectCard />)
+  const input = screen.getByTestId('setup-stock-position-x').querySelector('input')!
+  expect(input.readOnly).toBe(true)
+  rebuildStock.mockClear()
+  fireEvent.focus(input)
+  fireEvent.change(input, { target: { value: '55' } })
+  fireEvent.blur(input)
+  expect(useCamStore.getState().project.sceneStock.fixedStocks![0].position).toEqual({ x: 0, y: 0, z: 0 })
+  expect(rebuildStock).not.toHaveBeenCalled()
 })

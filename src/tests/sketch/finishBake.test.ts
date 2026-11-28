@@ -59,7 +59,7 @@ function line(id: string, x0: number, y0: number, x1: number, y1: number): Sketc
 function drawRectangleSketch(): string {
   const s = useCamStore.getState()
   s.setViewerMode('sketch')
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   useCamStore.getState().addEntity(line('b', 0, 0, 10, 0))
   useCamStore.getState().addEntity(line('r', 10, 0, 10, 10))
   useCamStore.getState().addEntity(line('t', 10, 10, 0, 10))
@@ -84,7 +84,7 @@ describe('finishSketch', () => {
     expect(loops[0].type).toBe('contour')
     expect(loops[0].area).toBeCloseTo(100, 6)
     // Document stored alongside the layer for re-edit (PLAN D5).
-    const stored = geo.sketches?.find((sk) => sk.layerId === layerId)
+    const stored = geo.sketches?.find((sk) => sk.currentLayerId === layerId)
     expect(stored).toBeDefined()
     expect(stored!.entities).toHaveLength(4)
     // Status feedback names the layer and the loop counts.
@@ -95,7 +95,7 @@ describe('finishSketch', () => {
 
   it('finishing an EMPTY sketch discards the auto-created layer (no junk)', () => {
     useCamStore.getState().setViewerMode('sketch')
-    const partId = sketchPart(useCamStore.getState().activeSketch!.layerId)!.id
+    const partId = sketchPart(useCamStore.getState().activeSketch!.currentLayerId)!.id
     expect(partById(partId)).toBeDefined()
     useCamStore.getState().finishSketch()
     const st = useCamStore.getState()
@@ -133,7 +133,7 @@ describe('bake on mode switch (top tabs)', () => {
     const loops = (geo.loops ?? []).filter((l) => l.layerId === layerId)
     expect(loops).toHaveLength(1)
     expect(loops[0].type).toBe('contour')
-    expect(geo.sketches?.some((sk) => sk.layerId === layerId)).toBe(true)
+    expect(geo.sketches?.some((sk) => sk.currentLayerId === layerId)).toBe(true)
     expect(st.sketchNotice).toContain('Sketch baked to layer')
   })
 
@@ -145,7 +145,7 @@ describe('bake on mode switch (top tabs)', () => {
 
     // Re-activate the STORED document (manual re-open; the UI entry path
     // lands in commit 4), add a second disjoint rectangle, finish again.
-    const stored = sketchPart(layerId)!.sketches!.find((sk) => sk.layerId === layerId)!
+    const stored = sketchPart(layerId)!.sketches!.find((sk) => sk.currentLayerId === layerId)!
     useCamStore.getState().setActiveSketch(stored)
     useCamStore.getState().setViewerMode('sketch')
     useCamStore.getState().addEntity(line('b2', 20, 0, 30, 0))

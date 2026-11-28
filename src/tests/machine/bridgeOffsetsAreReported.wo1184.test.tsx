@@ -29,6 +29,7 @@ function target(workOffsets: { current: Record<WcsId, MachineVec3>; profile: Rec
   }))
   return {
     controller: {
+      capabilities: { gcodeText: false },
       bridgeHello: () => (workOffsets ? { workOffsets } : {}),
       setWorkOffset,
       refreshState: vi.fn(() => true),

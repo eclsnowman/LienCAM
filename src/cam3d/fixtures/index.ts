@@ -870,10 +870,11 @@ const FB_POCKET_X_TOP = FB_POCKET_X + (FB_BASE_Z - FB_POCKET_FLOOR_Z) * DD_TAN; 
 // pocket, both bores and the dome; its top sits well inside the block's own
 // z envelope (the dome's apex already reaches FEATURE_BLOCK.z).
 const FB_BOSS = { x0: 51, x1: 59, y0: 15, y1: 25, topZ: 25 } as const;
-// The production STEP importer deterministically tessellates these radius-7
-// analytic circles as 56 segments and the cap as 14 latitude rings at its
-// committed 0.025 mm / 0.35 rad deflection. Matching that analytic sampling
-// keeps the mesh and STEP benchmark twins comparable at CAM resolution.
+// 56 aligned segments and 14 latitude rings for the cap. Measured 11-13: the
+// STEP importer (0.025 mm / 0.35 rad deflection) gives 14 rings too, but 54
+// segments per ring, alternate rings turned half a segment, and 53 on the deck
+// rim. The twins differ by under 0.02 mm; Architect 11-13 keeps that on purpose
+// as a robustness check: such a difference must not change the retract count.
 const FB_CIRCLE_SEGMENTS = 56;
 const FB_DOME_RINGS = 14;
 

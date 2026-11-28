@@ -38,12 +38,22 @@
 // barrel index.ts) imports it -- so `basePlanes -> ../../../doc` (the barrel)
 // never closes a cycle back to here. The store imports it by its direct path.
 
-import { BASE_PLANE_XY_NODE_ID } from './genesis'
+import { BASE_PLANE_XY_NODE_ID, BASE_PLANE_XZ_NODE_ID, BASE_PLANE_YZ_NODE_ID } from './genesis'
 import { newSeededModelDag, finalizeSeedArchive } from './seedModelArchive'
 import { BASE_PLANE_FRAMES } from '../components/model3d/workbench/basePlanes'
 import { extractSketchProfile } from '../components/model3d/workbench/sketchProfile'
 import { sketch3dNodeId } from '../sketch3d'
 import type { Sketch } from '../lib/sketch/types'
+import { workbenchText } from '../components/model3d/runtime/workbenchBasics'
+
+/** The base plane a promoted sketch lies on (Design parts D1: "New part" asks for it first). */
+export type PromotedSketchPlane = 'xy' | 'xz' | 'yz'
+
+const PLANE_NODE_IDS: Readonly<Record<PromotedSketchPlane, string>> = {
+  xy: BASE_PLANE_XY_NODE_ID,
+  xz: BASE_PLANE_XZ_NODE_ID,
+  yz: BASE_PLANE_YZ_NODE_ID,
+}
 
 export interface PromotedSketchSeed {
   /** The document archive bytes to stash against the new Model Item id. */
@@ -65,7 +75,7 @@ export interface PromotedSketchSeed {
  * returned bytes with `loadDocumentArchive` and assert the sketch node + its
  * profile).
  */
-export async function buildPromotedSketchModelArchive(sketch: Sketch): Promise<PromotedSketchSeed> {
+export async function buildPromotedSketchModelArchive(sketch: Sketch, plane: PromotedSketchPlane = 'xy'): Promise<PromotedSketchSeed> {
   // Every workbench document is born with Origin + XY/XZ/YZ (SKC-15); the base
   // sketch must consume a REAL datum node, so the shared helper seeds genesis
   // before we insert it (newSeededModelDag == new FeatureDag + seedGenesisNodes).
@@ -76,14 +86,16 @@ export async function buildPromotedSketchModelArchive(sketch: Sketch): Promise<P
 
   const payload: Record<string, unknown> = {
     sketch,
-    planeNodeId: BASE_PLANE_XY_NODE_ID,
+    planeNodeId: PLANE_NODE_IDS[plane],
     externalRefs: [],
     dimensionDiagnostics: [],
+    // the step's name, as a sketch made in the part editor gets it ("Sketch on XY")
+    name: workbenchText('SolidsWorkbenchPage.sketchOn', { value1: plane.toUpperCase() }),
   }
 
   let hadProfile = false
   let profileRefusal: string | undefined
-  const result = await extractSketchProfile(sketch, BASE_PLANE_FRAMES.xy, rawId)
+  const result = await extractSketchProfile(sketch, BASE_PLANE_FRAMES[plane], rawId)
   if (result.ok) {
     payload.profile = result.profile
     payload.regions = result.regions
@@ -95,7 +107,7 @@ export async function buildPromotedSketchModelArchive(sketch: Sketch): Promise<P
   dag.insertNode({
     id: nodeId,
     kind: 'sketch',
-    consumes: [BASE_PLANE_XY_NODE_ID],
+    consumes: [PLANE_NODE_IDS[plane]],
     refs: [],
     payload,
   })

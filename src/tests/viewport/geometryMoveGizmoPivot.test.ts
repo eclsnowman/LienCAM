@@ -233,7 +233,7 @@ describe('2D move gizmo bounds-center proxy', () => {
   // position -- instead of the rectangle's center at x=20.
   it('anchors on a real off-origin sketch through Finish and asymmetric re-edit', () => {
     useCamStore.getState().startNewSketch()
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     const ownerId = useCamStore.getState().activeSketch!.ownerGeometryId
     addRectangle('first', 10, 4, 30, 14)
     useCamStore.getState().finishSketch()

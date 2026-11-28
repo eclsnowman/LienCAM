@@ -234,6 +234,45 @@ export function pointAtFraction(b: ClampBoundary, fraction: number): BoundaryPoi
   return { x: p.x, y: p.y, tangent: { x: 1, y: 0 }, normal: { x: 0, y: -1 } }
 }
 
+/** Where a loop fraction falls on the loop's own edges: the edge (segment from points[index] to the
+ *  next point, zero-length ones skipped), the fraction where that edge starts and how much of the loop
+ *  it spans, and how far along it the fraction is, 0..1. The same walk as pointAtFraction, so a corner
+ *  reads as the end of the edge before it. */
+export interface EdgeSpot {
+  readonly index: number
+  readonly startFraction: number
+  readonly spanFraction: number
+  readonly along: number
+}
+
+export function edgeSpotAtFraction(b: ClampBoundary, fraction: number): EdgeSpot {
+  let s = wrapFraction(fraction) * b.length
+  let walked = 0
+  const n = b.points.length
+  let last: { index: number; len: number; start: number } | null = null
+  for (let i = 0; i < n; i++) {
+    const p = b.points[i]
+    const q = b.points[(i + 1) % n]
+    const len = Math.hypot(q.x - p.x, q.y - p.y)
+    if (len <= 0) continue
+    last = { index: i, len, start: walked }
+    if (s <= len) return { index: i, startFraction: walked / b.length, spanFraction: len / b.length, along: s / len }
+    s -= len
+    walked += len
+  }
+  if (!last) return { index: 0, startFraction: 0, spanFraction: 1, along: 0 }
+  return { index: last.index, startFraction: last.start / b.length, spanFraction: last.len / b.length, along: 1 }
+}
+
+/** The loop fraction `along` (0..1, clamped) of the way along the edge that `fraction` is on: moving
+ *  a clamp along its own edge without leaving it. */
+export function fractionAlongEdge(b: ClampBoundary, fraction: number, along: number): number {
+  const spot = edgeSpotAtFraction(b, fraction)
+  const t = Number.isFinite(along) ? Math.min(1, Math.max(0, along)) : spot.along
+  // the end of the last edge is the loop's start: stop just short of it so the clamp stays on its edge
+  return Math.min(spot.startFraction + t * spot.spanFraction, 1 - 1e-12)
+}
+
 /** The nearest point of the loop to `at` (world XY): its fraction and distance. */
 export function nearestFraction(b: ClampBoundary, at: { x: number; y: number }): { fraction: number; distance: number } {
   let best = { fraction: 0, distance: Infinity }
@@ -420,7 +459,7 @@ export function reanchor(
   const { placement, worldPose } = anchorOnBoundary(
     b, patch.fraction ?? p.fraction, patch.normalOffsetMm ?? p.normalOffsetMm, patch.yawOffsetDeg ?? p.yawOffsetDeg,
   )
-  return { ...instance, placement, worldPose }
+  return { ...instance, placement: p.follow === false ? { ...placement, follow: false } : placement, worldPose }
 }
 
 function samePose(a: WorkholdingPose | undefined, b: WorkholdingPose | undefined): boolean {
@@ -453,6 +492,8 @@ export function followBoundaryClamps(project: ClampProject): WorkholdingModel | 
   if (!model?.instances.some((i) => i.placement?.kind === 'boundary')) return model
   let changed = false
   const instances = model.instances.map((instance) => {
+    // UI M3 (lane A2): a clamp set to Stay keeps its pose when its edge changes.
+    if (instance.placement?.kind === 'boundary' && instance.placement.follow === false) return instance
     const next = reanchor(project, instance, {})
     if (!next || (samePose(next.worldPose, instance.worldPose) && samePose(
       (next.placement as BoundaryPlacement).lastResolvedWorldPose,

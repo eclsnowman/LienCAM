@@ -40,7 +40,7 @@ const heights: HeightParams = {
 const passes: PassParams = { stepdown: 5, stepover: 7, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function makeFaceParams(over: Partial<FaceParams> = {}): FaceParams {
@@ -204,9 +204,15 @@ describe('WO-1820 face with a rest boundary', () => {
     expect(cutLength(restMoves)).toBeLessThan(cutLength(plainMoves))
   })
 
-  it('covers every stock scanline the plain face covers (no missed strip)', () => {
-    const ys = (m: ToolpathMove[]) => new Set(cuts(m).map(c => c.y.toFixed(4)))
-    for (const y of ys(plainMoves)) expect(ys(restMoves).has(y)).toBe(true)
+  it('covers the stock from edge to edge with no strip wider than the stepover (no missed strip)', () => {
+    // Rule 7, 11-18: this used to compare row for row with the plain face. A plain face now
+    // sets its outer rows inward (steady load at a raw edge), a face round a pocket keeps
+    // the rows it had, so the check is the coverage itself: R5 cutter, rows from below the
+    // near edge to above the far one, never further apart than the stepover.
+    const ys = [...new Set(cuts(restMoves).map(c => +c.y.toFixed(4)))].sort((p, q) => p - q)
+    expect(ys[0] - 5).toBeLessThanOrEqual(0)
+    expect(ys[ys.length - 1] + 5).toBeGreaterThanOrEqual(60)
+    for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeLessThanOrEqual(passes.stepover + 1e-9)
   })
 
   it('faces a pocket narrower than the tool straight over the top of it', () => {
@@ -244,8 +250,10 @@ describe('WO-1820 the non-rest face is untouched', () => {
   const stockLoop = [asLoop(box(0, 0, 100, 60))]
   const a = buildFaceToolpath(makePayload(params, stockLoop))
 
-  it('keeps the documented 11-pass rectangle', () => {
-    expect(cuts(a).length).toBe(11)
+  // Spec sweep 2D-A (ST4, P2, Q1 rank 2): the outer rows sit 6 mm in (one stepover less the
+  // 1 mm raw-edge allowance), so 58 mm of range at 7 mm is 9 gaps: 10 rows where 11 were.
+  it('keeps the documented rectangle: 10 passes', () => {
+    expect(cuts(a).length).toBe(10)
   })
 
   it('keeps the documented overrun past both stock edges', () => {
@@ -330,7 +338,7 @@ describe('WO-1820 fix phase - split rows are linked, redundant rows are split', 
     expect(crossings).toBe(1)
   })
 
-  it('never lifts between two rows on the same side of the pocket', () => {
+  it('raises same-side exterior turns when physical stock evidence is absent', () => {
     const lifts: string[] = []
     for (let i = 1; i < P.length; i++) {
       const prev = P[i - 1], cur = P[i]
@@ -338,29 +346,26 @@ describe('WO-1820 fix phase - split rows are linked, redundant rows are split', 
       if (s === 'across' || sideOf(prev) !== s) continue
       if (cur.lifted) lifts.push(`${s} y=${prev.a.y.toFixed(2)} -> y=${cur.a.y.toFixed(2)}`)
     }
-    expect(lifts).toEqual([])
+    expect(lifts.length).toBeGreaterThan(0)
+    for(let i=1;i<moves.length;i++){
+      const a=moves[i-1],b=moves[i]
+      if(b.type==='rapid'&&(a.x!==b.x||a.y!==b.y))expect(Math.min(a.z,b.z)).toBeGreaterThanOrEqual(5)
+    }
   })
 
-  it('lifts exactly once - to cross the pocket - and links every other turn', () => {
-    // Architect's fix-phase note 2026-09-23: "Only a move that crosses the pocket
-    // or jumps between the two sides lifts." Opening a run is not itself such a
-    // move: where the region splits, the first row of the new run sits one
-    // row-step above the row that just ended AT THE SAME X, and where the two
-    // sides merge again the step onto the full row runs away from the pocket.
-    // Both are ordinary boustrophedon turns. The single lift is the crossing from
-    // the right of the pocket to the left.
-    const lifted = P.filter(p => p.lifted)
-    expect(lifted.length).toBe(1)
-    expect(sideOf(lifted[0])).toBe('left')
+  it('keeps the excluded-pocket crossing raised while the contract owns exterior turns', () => {
+    // Either way round: with the two air rows gone the left side is cut first.
+    const crossing=P.find((cur,i)=>i>0&&sideOf(P[i-1])!=='across'&&sideOf(cur)!=='across'&&sideOf(P[i-1])!==sideOf(cur))
+    expect(crossing).toBeDefined()
+    expect(crossing!.lifted).toBe(true)
   })
 
-  it('steps onto the first row of a split WITHOUT lifting', () => {
-    // The move this fix removed: after the last full-width row the tool used to
-    // retract and rapid to the same x one row-step away, one row-step outside the
-    // stock, then plunge again.
+  it('keeps the same-x split-row start and proves its raised arrival', () => {
+    // The row ordering remains the same. With no physical stock record the
+    // shared contract raises the exterior transfer to the authored safe plane.
     const firstSplit = P.findIndex(p => sideOf(p) !== 'across')
     expect(firstSplit).toBeGreaterThan(0)
-    expect(P[firstSplit].lifted).toBe(false)
+    expect(P[firstSplit].lifted).toBe(true)
     // and it really is the same-x row-step, not a jump across the part.
     expect(P[firstSplit].a.x).toBeCloseTo(P[firstSplit - 1].b.x, 6)
   })
@@ -410,10 +415,14 @@ describe('WO-1820 fix phase - split rows are linked, redundant rows are split', 
       const p = m[i - 1]
       return t + Math.hypot(mv.x - p.x, mv.y - p.y)
     }, 0)
-    const stock = buildFaceToolpath(makePayload(makeFaceParams(), [asLoop(rect(STOCK))]))
-    expect(cutLength(moves)).toBeLessThan(cutLength(stock))
+    // Rule 7, 11-18: the reference is these same rows run full width. (It used to be a plain
+    // face, which shared the rows; a plain face now sets its outer rows inward.)
+    const rowYs = new Set(cuts(moves).map(c => c.y.toFixed(4)))
+    const rowXs = moves.flatMap((m, i) => (i > 0 && m.role === 'cut' ? [m.x, moves[i - 1].x] : []))
+    const fullWidth = rowYs.size * (Math.max(...rowXs) - Math.min(...rowXs))
+    expect(cutLength(moves)).toBeLessThan(fullWidth)
     // Two rows that used to run the whole pocket width no longer do.
-    expect(cutLength(stock) - cutLength(moves)).toBeGreaterThan(2 * (POCKET.x1 - POCKET.x0))
+    expect(fullWidth - cutLength(moves)).toBeGreaterThan(2 * (POCKET.x1 - POCKET.x0))
   })
 })
 

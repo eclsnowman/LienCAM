@@ -84,7 +84,8 @@ describe('WO-1702: .pro export is content-identical before and after', () => {
     const definition = importUccncProfile(PRO).definition!
     const before = exportUccncProfile(definition, { profileName: 'LienCNCV2' }).text
 
-    const machine = { controllerDefinition: definition } as MachineConfig
+    // Owner 11-24: the writer uses the declared controller's setting vocabulary.
+    const machine = { controller: 'uccnc', controllerDefinition: definition } as MachineConfig
     machineSafeZ(machine)
     machineSafeZValue(machine)
     machineSafeZValue(machine, STALE_CONFIG)
@@ -95,7 +96,8 @@ describe('WO-1702: .pro export is content-identical before and after', () => {
 
   it('setting Safe Z back to the value the profile already states re-exports identically', () => {
     const definition = importUccncProfile(PRO).definition!
-    const machine = { controllerDefinition: definition } as MachineConfig
+    // Owner 11-24: the writer uses the declared controller's setting vocabulary.
+    const machine = { controller: 'uccnc', controllerDefinition: definition } as MachineConfig
     const before = exportUccncProfile(machine.controllerDefinition, { profileName: 'LienCNCV2' }).text
 
     const roundTripped = withMachineSafeZ(machine, machineSafeZ(machine)!.z)

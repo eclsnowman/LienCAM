@@ -315,7 +315,21 @@ export function validateSketchForProfile(sketch: Sketch | null): SketchProfileRe
   const live = expandBlocksForGeometry(sketch.entities, [], sketch.blockDefs).entities.filter((e) => !e.construction)
 
   const unsupported = live.filter((e) => e.kind !== 'point' && !PROFILE_KINDS.has(e.kind))
+  const profileEntities = live.filter((e) => PROFILE_KINDS.has(e.kind))
   if (unsupported.length > 0) {
+    // WO-3268: a sketch whose only such geometry is open splines, and whose
+    // other curves enclose nothing, is a sweep PATH: it is refused exactly as
+    // the same sketch without the splines would be (nothing enclosed), which
+    // both sketch executors already read as "an open path, not a problem".
+    // Anything that encloses a region keeps today's refusal unchanged.
+    const openSplinesOnly = unsupported.every((e) => e.kind === 'spline' && !e.closed)
+    if (openSplinesOnly && profileEntities.length === 0) {
+      return refuse('no-geometry', workbenchText('sketchProfile.thisSketchHasNoClosedProfileYetDrawOne'))
+    }
+    if (openSplinesOnly && profileEntities.every((e) => entityFinite(e) && !entityDegenerate(e))
+        && arrangementFaceLoops(adaptEntities(profileEntities).adapted).length === 0) {
+      return refuse('open-loop', workbenchText('sketchProfile.thisSketchProfileIsNotClosedCloseTheLoop'), [])
+    }
     const kinds = [...new Set(unsupported.map((e) => e.kind))].join(', ')
     return refuse(
       'unsupported-entity',
@@ -325,7 +339,6 @@ export function validateSketchForProfile(sketch: Sketch | null): SketchProfileRe
     )
   }
 
-  const profileEntities = live.filter((e) => PROFILE_KINDS.has(e.kind))
   if (profileEntities.length === 0) {
     return refuse('no-geometry', workbenchText('sketchProfile.thisSketchHasNoClosedProfileYetDrawOne'))
   }

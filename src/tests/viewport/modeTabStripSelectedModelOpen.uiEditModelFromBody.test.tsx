@@ -22,6 +22,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -37,14 +39,15 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', () => typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
-  SolidsWorkbenchPage: () => <div data-testid="solids-workbench-status">Ready</div>,
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', () => typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
+  ModelSceneRuntime: () => <div data-testid="solids-workbench-status">Ready</div>,
 }))
 
 const { default: App } = await import('../../App')
 const { useCamStore } = await import('../../store')
 type ImportedGeometry = import('../../types').ImportedGeometry
 
+const { closeOpenPart } = await import('../../ui2/model/openPart')
 const st = () => useCamStore.getState()
 
 function modelGeo(id: string, modelItemId: string, name: string): ImportedGeometry {
@@ -68,6 +71,7 @@ function modelGeo(id: string, modelItemId: string, name: string): ImportedGeomet
 }
 
 beforeEach(() => {
+  closeOpenPart()
   window.history.pushState(null, '', '/')
   act(() => {
     st().newProject()
@@ -80,115 +84,45 @@ afterEach(() => {
   window.history.pushState(null, '', '/')
 })
 
-describe('UI-EDIT-MODEL-FROM-BODY: Edit Model opens the SELECTED model body\'s own item; the plain tab offers New Model', () => {
-  it('a selected model-origin row (real modelItemId) -> its Edit Model opens THAT item', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          geometry: [modelGeo('gA1', 'item-a', 'Bracket'), modelGeo('gB1', 'item-b', 'Gusset')],
-          modelItems: [
-            { id: 'item-a', name: 'Item A', documentState: 'empty' },
-            { id: 'item-b', name: 'Item B', documentState: 'empty' },
-          ],
-        },
-      }))
-      // item-b was the last-edited item (simulates a prior editing session).
-      st().openModelItem('item-b')
-      st().finishModelItem()
-      st().setSelectedGeometry('gA1')
-    })
-    render(<App />)
-
-    // The plain tab does not act on the selection: New Model dialog only.
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
-    expect(st().activeModelItemId).toBe('item-b')
-    fireEvent.click(screen.getByText('Cancel'))
-
-    fireEvent.click(screen.getByTestId('model-edit-btn-item-a'))
-
+// Owner 2026-10-28 F6 / WO-3463: Design opens the selected editable part (11-03 ruling).
+async function showDesign() { render(<App />); await act(async () => { fireEvent.click(screen.getByTestId('ui2-tab-design')) }) }
+function items() { return [
+  { id: 'item-a', name: 'Item A', documentState: 'empty' as const },
+  { id: 'item-b', name: 'Item B', documentState: 'empty' as const },
+] }
+describe('New UI Design selected model entry', () => {
+  it('opens the selected body own item rather than the previously edited item', async () => {
+    act(() => { useCamStore.setState(s => ({ project: { ...s.project,
+      geometry: [modelGeo('gA1', 'item-a', 'Bracket'), modelGeo('gB1', 'item-b', 'Gusset')], modelItems: items(),
+    }, viewer: { ...s.viewer, selectedGeometryId: 'gA1' }, activeModelItemId: 'item-b' })) })
+    await showDesign()
     expect(st().workspace).toBe('part')
-    // Opens the SELECTED body's item (item-a), not the last-edited one (item-b).
     expect(st().activeModelItemId).toBe('item-a')
   })
-
-  it('no selection -> Model tab offers New Model and keeps the last-edited item', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          geometry: [modelGeo('gA1', 'item-a', 'Bracket')],
-          modelItems: [{ id: 'item-a', name: 'Item A', documentState: 'empty' }],
-        },
-      }))
-      st().openModelItem('item-a')
-      st().finishModelItem()
-      st().setSelectedGeometry(null)
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
-    // Unchanged: activeModelItemId stays whatever it already was (item-a, the
-    // last-edited item) — the dialog alone does not touch it.
-    expect(st().activeModelItemId).toBe('item-a')
+  it('no selection shows Design home without creating or guessing an item', async () => {
+    act(() => { useCamStore.setState(s => ({ project: { ...s.project, modelItems: items() } })) })
+    await showDesign()
+    expect(st().activeModal).toBeNull()
+    expect(st().activeModelItemId).toBeNull()
+    expect(st().project.modelItems).toHaveLength(2)
+    expect(screen.getByTestId('design-home')).toBeTruthy()
   })
-
-  it('a selected NON-model row -> Model tab offers New Model (selection ignored)', () => {
-    act(() => {
-      useCamStore.getState().addGeometry({
-        id: 'g1', name: 'PartOne', filename: 'p.dxf', type: 'curves_2d', format: 'dxf',
-        boundingBox: {
-          min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 0 },
-          size: { x: 10, y: 10, z: 0 }, center: { x: 5, y: 5, z: 0 },
-        },
-        position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, loaded: true,
-      })
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          modelItems: [{ id: 'item-a', name: 'Item A', documentState: 'empty' }],
-        },
-      }))
-      st().openModelItem('item-a')
-      st().finishModelItem()
-      st().setSelectedGeometry('g1')
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
-    expect(st().activeModelItemId).toBe('item-a')
+  it('an uneditable row does not open a different model item', async () => {
+    act(() => { useCamStore.setState(s => ({ project: { ...s.project,
+      geometry: [{ ...modelGeo('g1', 'missing', 'Drawing'), format: 'dxf', modelItemId: undefined }], modelItems: items(),
+    }, viewer: { ...s.viewer, selectedGeometryId: 'g1' } })) })
+    await showDesign()
+    expect(st().activeModal).toBeNull()
+    expect(st().activeModelItemId).toBeNull()
     expect(st().viewer.selectedGeometryId).toBe('g1')
   })
-
-  it('a selected model-origin row with a STALE modelItemId (no matching record) -> Model tab offers New Model', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          geometry: [modelGeo('gA1', 'ghost-item', 'Bracket')],
-          modelItems: [{ id: 'item-a', name: 'Item A', documentState: 'empty' }],
-        },
-      }))
-      st().openModelItem('item-a')
-      st().finishModelItem()
-      st().setSelectedGeometry('gA1')
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
-    // ghost-item resolves to no record; the tab ignores the selection anyway.
-    expect(st().activeModelItemId).toBe('item-a')
+  it('a stale model item reference never opens an unrelated item', async () => {
+    act(() => { useCamStore.setState(s => ({ project: { ...s.project,
+      geometry: [modelGeo('gA1', 'ghost-item', 'Bracket')], modelItems: items(),
+    }, viewer: { ...s.viewer, selectedGeometryId: 'gA1' } })) })
+    await showDesign()
+    expect(st().activeModal).toBeNull()
+    expect(st().activeModelItemId).toBeNull()
     expect(st().viewer.selectedGeometryId).toBe('gA1')
   })
 })

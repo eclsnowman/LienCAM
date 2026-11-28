@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1554: a FIRST connect must not say "Machine datum remains revoked after
@@ -43,10 +44,10 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
   const { join } = await import('node:path')
   const framesPath = join(
     process.cwd(),
-    'src', 'tests', 'evidence', 'SESSION-2026-09-14', 'machine-2026-09-14',
+    'src', 'tests', 'fixtures', 'SESSION-2026-09-14', 'machine-2026-09-14',
     'session.ws-frames.ndjson',
   )
-  const frames = readFileSync(framesPath, 'utf8').split('\n').filter(Boolean).map((line) => {
+  const frames = readFileSync(fixturePath(framesPath), 'utf8').split('\n').filter(Boolean).map((line) => {
     const outer = JSON.parse(line) as { dir?: string; payload?: string }
     return { dir: outer.dir, message: outer.payload ? JSON.parse(outer.payload) as BridgeMessage : null }
   })
@@ -110,10 +111,10 @@ function revokedLines(): string[] {
 function recordedFirstStatus(): MachineStatus {
   const framesPath = join(
     process.cwd(),
-    'src', 'tests', 'evidence', 'SESSION-2026-09-14', 'machine-2026-09-14',
+    'src', 'tests', 'fixtures', 'SESSION-2026-09-14', 'machine-2026-09-14',
     'session.ws-frames.ndjson',
   )
-  for (const line of readFileSync(framesPath, 'utf8').split('\n')) {
+  for (const line of readFileSync(fixturePath(framesPath), 'utf8').split('\n')) {
     if (!line) continue
     const outer = JSON.parse(line) as { dir?: string; payload?: string }
     if (outer.dir !== 'rx' || !outer.payload) continue

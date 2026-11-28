@@ -1,3 +1,5 @@
+import { forwardEntryNotices } from '../../kernel/notices/entryReport';
+import type { RasterLinkContext } from '../../lib/cam/operationManifest';
 import type { Scallop3dParams } from '../../kernel/parameterTypes';
 export type { Scallop3dParams } from '../../kernel/parameterTypes';
 export { DEFAULT_SCALLOP3D_PARAMS } from '../../kernel/parameterDefaults';
@@ -18,10 +20,13 @@ import {
 } from './parallel3dOperation';
 
 export interface ComputeScallop3dArgs {
+  linking?: RasterLinkContext;
   partMesh: PartMesh;
   tool: Tool;
   feedrateOverride?: FeedrateOverride;
   params: Scallop3dParams;
+  /** Enable only when a composed wall-rest half owns the omitted collar. */
+  wallRestTransition?: boolean;
   resolvedHeights: ResolvedParallel3dHeights;
   boundary?: readonly Ring[];
   /**
@@ -39,6 +44,9 @@ export interface ComputeScallop3dArgs {
   client: Cam3dClient;
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
+  /** BETA-PLAN S8a: the operation id. Its Generate after a feed-only edit reuses the worker's kept
+   *  path stage and redoes only the links and feeds (identical to a cold Generate). */
+  pathStageSlot?: string;
 }
 
 function xyBoundsFromMesh(mesh: PartMesh): {
@@ -53,6 +61,8 @@ function xyBoundsFromMesh(mesh: PartMesh): {
 export async function computeScallop3dMoves(args: ComputeScallop3dArgs): Promise<{
   moves: ToolpathMove[];
   computeTimeMs: number;
+  /** The rings replaced an unresolved contact collar with a supported transition. */
+  supportedTransition?: boolean;
   /** WO-1540: what this generation substituted or left out, in plain words, for the app console. */
   notices?: string[];
 }> {
@@ -127,9 +137,11 @@ export async function computeScallop3dMoves(args: ComputeScallop3dArgs): Promise
   const boundary = overrun.rings ?? containment;
   const started = performance.now();
   const ir = await args.client.generateScallopFinish({
+    linking: args.linking,
     partMesh: args.partMesh,
     cutter,
     scallopHeight: args.params.scallopHeight,
+    ...(args.wallRestTransition ? { wallRestTransition: true } : {}),
     tolerance: args.params.tolerance,
     surfaceStockToLeave: args.params.stockToLeave,
     ...(args.params.finishDepth !== undefined
@@ -139,7 +151,9 @@ export async function computeScallop3dMoves(args: ComputeScallop3dArgs): Promise
     heights,
     zSeed,
     ...(boundary !== undefined ? { boundary } : { xyBounds: xyBoundsFromMesh(args.partMesh) }),
+    ...(args.pathStageSlot !== undefined ? { pathStageSlot: args.pathStageSlot } : {}),
   }, { signal: args.signal, onProgress: args.onProgress, onNotice });
+  forwardEntryNotices(ir.meta.params, onNotice);
   const computeTimeMs = performance.now() - started;
   const resolvedFeeds = Object.prototype.hasOwnProperty.call(args, 'feedrateOverride')
     ? resolveFeedrates(args.tool, args.feedrateOverride) : undefined;
@@ -148,6 +162,8 @@ export async function computeScallop3dMoves(args: ComputeScallop3dArgs): Promise
   return {
     moves,
     computeTimeMs,
+    ...(Array.isArray(ir.meta.params?.transitionSeedZ) && ir.meta.params.transitionSeedZ.length
+      ? { supportedTransition: true } : {}),
     ...(notices.length > 0 ? { notices } : {}),
   };
 }

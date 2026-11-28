@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3036 -- the measuring stick sees link spikes and reads arcs as arcs.
 //
 // operator, 2026-10-21 16:52 UTC, on the form-torus picture: "Yes those toolpaths
@@ -178,7 +179,7 @@ describe('WO-3036 flip rate reads arcs as arcs', () => {
 })
 
 describe('WO-3036 the committed record', () => {
-  const record = (): StickRecord => JSON.parse(readFileSync('src/tests/evidence/WO-3036/stick-record.json', 'utf8')) as StickRecord
+  const record = (): StickRecord => JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-3036/stick-record.json'), 'utf8')) as StickRecord
   type StickRecord = {
     torus: { key: string; linkSpikeRides: number; linkSpikeFeedMm: number; linkSpikeHopMm: number; linkSpikeFeedSharePct: number }
     rows: { key: string; before: { flipRatePct: number }; after: { flipRatePct: number } }[]

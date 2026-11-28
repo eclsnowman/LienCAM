@@ -30,7 +30,7 @@ type Pt = { x: number; y: number }
 
 // ── D-shape fixture builders (curve-general: ellipse OR circle via a===b) ──────
 function sketch(entities: SketchEntity[]): Sketch {
-  return { id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 const lineEntity = (id: string, ax: number, ay: number, bx: number, by: number): SketchEntity => ({
   id, kind: 'line', construction: false, start: { x: ax, y: ay }, end: { x: bx, y: by },
@@ -121,7 +121,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 function contourPayload(loops: LoopData[], toolDiameterMm: number): ContourWorkerPayload {
   return {

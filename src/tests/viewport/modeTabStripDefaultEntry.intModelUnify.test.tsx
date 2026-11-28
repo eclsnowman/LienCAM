@@ -1,3 +1,4 @@
+import { editModelPart } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // INT-MODEL-UNIFY: real click-through proof (real App, real ModeTabStrip,
@@ -14,6 +15,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -29,16 +32,18 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', () => typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
-  SolidsWorkbenchPage: () => <div data-testid="solids-workbench-status">Ready</div>,
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', () => typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
+  ModelSceneRuntime: () => <div data-testid="solids-workbench-status">Ready</div>,
 }))
 
 const { default: App } = await import('../../App')
 const { useCamStore } = await import('../../store')
 
+const { closeOpenPart } = await import('../../ui2/model/openPart')
 const st = () => useCamStore.getState()
 
 beforeEach(() => {
+  closeOpenPart()
   window.history.pushState(null, '', '/')
   act(() => {
     st().newProject()
@@ -51,139 +56,61 @@ afterEach(() => {
   window.history.pushState(null, '', '/')
 })
 
-// WO-2707 repin (WO-2700 154b13a79, owner 10-09 'Keep it'): the plain Model tab
-// no longer resolves through enterModelWorkspace. It opens the New Model dialog;
-// the operator's Create Model makes the item and enters; an existing item is
-// reopened by Edit Model on its setup-tree row. The INT-MODEL-UNIFY facts kept:
-// what the operator models is always a REAL, visible Model Item, and the
-// no-choice reply leaves workspace and active item untouched.
-describe('INT-MODEL-UNIFY: plain Model tab click on a truly fresh project', () => {
-  it('Create Model makes a REAL, visible Model Item instead of an invisible default', () => {
-    render(<App />)
+// Owner 2026-10-28 F6 / WO-3463: port item identity and no-implicit-creation facts to Design home.
+function home() {
+  render(<App />)
+  const start = screen.queryByTestId('ui2-start-window')
+  if (start) fireEvent.click(start.querySelector('[aria-label="Close"]')!)
+  fireEvent.click(screen.getByTestId('ui2-tab-design'))
+}
+function seed() {
+  act(() => { useCamStore.setState(s => ({ project: { ...s.project, modelItems: [
+    { id: 'item-a', name: 'Item A', documentState: 'empty' },
+    { id: 'item-b', name: 'Item B', documentState: 'empty' },
+  ] } })) })
+}
+describe('New UI Design entry preserves model item identity', () => {
+  it('New part makes a real visible item; entering Design alone creates none', () => {
+    home()
+    expect(st().activeModal).toBeNull()
     expect(st().project.modelItems ?? []).toEqual([])
-
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    // The dialog alone changes nothing.
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
-    expect(st().project.modelItems ?? []).toEqual([])
-
-    fireEvent.click(screen.getByTestId('model-entry-new'))
-
+    fireEvent.click(screen.getByTestId('design-home-new-part'))
     expect(st().workspace).toBe('part')
     expect(st().project.modelItems).toHaveLength(1)
-    const created = st().project.modelItems![0]
-    expect(st().activeModelItemId).toBe(created.id)
-    expect(created).toMatchObject({ documentState: 'empty' })
-    expect(created.name).toBeTruthy()
-    // The Finish/editing UI now shows for this entry (INT-MODEL-UNIFY: it
-    // used to be suppressed for the legacy/default flow). GEO-UNIFY-S1b moved
-    // that UI from an App.tsx-level floating banner INTO SolidsWorkbenchPage's
-    // own panel (ModelWorkspaceHeader.tsx) -- this file mocks SolidsWorkbenchPage
-    // out entirely (see the module mock above) for speed, so it can no longer
-    // observe that DOM directly; `activeModelItemId`/`project.modelItems`
-    // above already prove the same fact at the store level, and the real-page
-    // UI-level proof lives in newModelItem.int17cC1Step6.test.tsx (real
-    // SolidsWorkbenchPage via the fake geom client) and
-    // solidsWorkbenchPage.modelWorkspaceHeader.geoUnifyS1b.test.tsx.
+    expect(st().project.modelItems![0]).toMatchObject({ id: st().activeModelItemId, documentState: 'empty' })
+    expect(st().project.modelItems![0].name).toBeTruthy()
   })
-
-  it('after Finish, a second plain click offers New Model again; Edit Model resumes the SAME item (still just one)', () => {
-    render(<App />)
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    fireEvent.click(screen.getByTestId('model-entry-new'))
-    const created = st().activeModelItemId!
-    act(() => { st().finishModelItem() })
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    expect(st().activeModal).toBe('new-model')
-    fireEvent.click(screen.getByText('Cancel'))
-    expect(st().project.modelItems).toHaveLength(1)
-
-    fireEvent.click(screen.getByTestId(`model-placeholder-edit-btn-${created}`))
-
+  it('Edit part after leaving Design reopens the same item', async () => {
+    home()
+    fireEvent.click(screen.getByTestId('design-home-new-part'))
+    const id = st().activeModelItemId
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
+    await editModelPart(id!)
+    expect(st().activeModelItemId).toBe(id)
     expect(st().workspace).toBe('part')
-    expect(st().activeModelItemId).toBe(created)
     expect(st().project.modelItems).toHaveLength(1)
-    expect(st().project.modelItems).toMatchObject([
-      { id: created, documentState: 'empty' },
-    ])
   })
-})
-
-describe('INT-MODEL-UNIFY: plain Model tab click with 2+ Model Items and no active one', () => {
-  it('opens the New Model dialog instead of silently reopening either item; Edit Model opens the chosen one', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          modelItems: [
-            { id: 'item-a', name: 'Item A', documentState: 'empty' },
-            { id: 'item-b', name: 'Item B', documentState: 'empty' },
-          ],
-        },
-      }))
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
+  it('with two items Design offers both and opens the chosen item', async () => {
+    seed(); home()
+    expect(st().activeModal).toBeNull()
     expect(st().activeModelItemId).toBeNull()
-    // Owner ruling 10-09: the plain tab's dialog offers creation AND lists the existing items, like the Sketch window.
-    expect(screen.getByTestId('model-entry-row-item-a')).toBeTruthy()
-    expect(screen.getByTestId('model-entry-row-item-b')).toBeTruthy()
-    fireEvent.click(screen.getByText('Cancel'))
-
-    fireEvent.click(screen.getByTestId('model-placeholder-edit-btn-item-b'))
-    expect(st().activeModal).toBeNull()
-    expect(st().workspace).toBe('part')
+    expect(screen.getByTestId(/design-home-part-.*-item-a$/)).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByTestId(/design-home-part-.*-item-b$/)) })
     expect(st().activeModelItemId).toBe('item-b')
-  })
-
-  it('the dialog\'s Create Model action creates and opens a fresh THIRD item', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          modelItems: [
-            { id: 'item-a', name: 'Item A', documentState: 'empty' },
-            { id: 'item-b', name: 'Item B', documentState: 'empty' },
-          ],
-        },
-      }))
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    fireEvent.click(screen.getByTestId('model-entry-new'))
-
-    expect(st().activeModal).toBeNull()
     expect(st().workspace).toBe('part')
+  })
+  it('New part creates and opens a fresh third item', () => {
+    seed(); home()
+    fireEvent.click(screen.getByTestId('design-home-new-part'))
     expect(st().project.modelItems).toHaveLength(3)
     expect(st().activeModelItemId).toBe(st().project.modelItems![2].id)
-  })
-
-  it('Cancel leaves workspace and activeModelItemId untouched (the no-choice reply)', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          modelItems: [
-            { id: 'item-a', name: 'Item A', documentState: 'empty' },
-            { id: 'item-b', name: 'Item B', documentState: 'empty' },
-          ],
-        },
-      }))
-    })
-    render(<App />)
-
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    expect(st().activeModal).toBe('new-model')
-    fireEvent.click(screen.getByText('Cancel'))
-
     expect(st().activeModal).toBeNull()
+  })
+  it('leaving Design home without a choice changes no item', () => {
+    seed(); home()
+    fireEvent.click(screen.getByTestId('ui2-tab-setup'))
     expect(st().workspace).toBe('cam')
     expect(st().activeModelItemId).toBeNull()
+    expect(st().project.modelItems!.map(m => m.id)).toEqual(['item-a', 'item-b'])
   })
 })

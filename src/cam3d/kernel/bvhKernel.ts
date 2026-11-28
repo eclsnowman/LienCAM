@@ -43,6 +43,8 @@ import { DisposalRegistry } from './registry';
 import { dropTriangleBallCore, dropTriangleFlatCore } from './dropCutter';
 import { dropTriangleBullCore } from './dropCutterBull';
 import { coneSlopeK, dropTriangleConeCore } from './dropCutterCone';
+import { dropContactBatch, releaseDropContactMesh, dropContactWasmEnabled } from './dropContactWasm';
+import { DROP_POINTS_PARALLEL_MIN, dropContactPoints, dropContactRows, releaseDropContactRows } from './dropContactRows';
 
 /** Uniform xy grid over the mesh footprint; see the header for the design. */
 type CellIndex = {
@@ -260,6 +262,14 @@ function buildCellIndex(
 
 export class BvhKernel implements GeometryKernel {
   readonly name = 'bvh';
+  private contactFamily?: string;
+
+  /** Request-local view: shared handle registries, independent backend policy. */
+  forOperation(family: string): GeometryKernel {
+    const scoped = Object.create(this) as BvhKernel;
+    scoped.contactFamily = family;
+    return scoped;
+  }
 
   private readonly meshes = new DisposalRegistry<MeshRecord>();
   private readonly cutters = new DisposalRegistry<CutterRecord>();
@@ -325,6 +335,8 @@ export class BvhKernel implements GeometryKernel {
     const id = this.meshes.register(
       record,
       (r) => {
+        releaseDropContactRows(r);
+        releaseDropContactMesh(r);
         // BufferGeometry.dispose only matters for GPU buffers, but calling
         // it keeps the lifecycle uniform if a renderer ever sees this
         // geometry; the typed arrays are freed by GC once unreferenced.
@@ -396,6 +408,13 @@ export class BvhKernel implements GeometryKernel {
     throwIfAborted(signal); // pre-aborted: reject before any work
 
     const total = g.nx * g.ny;
+    const wasm = await dropContactWasmEnabled(cutter, this.contactFamily);
+    throwIfAborted(signal);
+    if (wasm && (this.contactFamily === 'pencil_3d' || this.contactFamily === 'scallop_3d')) {
+      const parallel = await dropContactRows(mesh, cutter, g, opts, this.contactFamily);
+      throwIfAborted(signal);
+      if (parallel !== null) return parallel;
+    }
     const out = new Float64Array(total);
     const query = makeDropQuery(mesh, cutter);
     // A zero-radius flat profile is a vertical point probe. It is internal to
@@ -409,6 +428,22 @@ export class BvhKernel implements GeometryKernel {
     let iy = 0;
     while (iy < g.ny) {
       const rowEnd = Math.min(g.ny, iy + rowsPerChunk);
+      if (wasm) {
+        const start = iy * g.nx;
+        const count = (rowEnd - iy) * g.nx;
+        const xy = new Float64Array(count * 2);
+        for (let row = iy; row < rowEnd; row++) {
+          for (let ix = 0; ix < g.nx; ix++) {
+            const j = (row - iy) * g.nx + ix;
+            xy[2 * j] = g.x0 + ix * g.dx;
+            xy[2 * j + 1] = g.y0 + row * g.dy;
+          }
+        }
+        const batch = dropContactBatch(mesh, cutter, xy, g.zSeed, surfaceZ !== undefined);
+        out.set(batch.subarray(0, count), start);
+        surfaceZ?.set(batch.subarray(count), start);
+        iy = rowEnd;
+      }
       for (; iy < rowEnd; iy++) {
         const y = g.y0 + iy * g.dy;
         let idx = iy * g.nx;
@@ -448,6 +483,25 @@ export class BvhKernel implements GeometryKernel {
 
     const n = xy.length / 2;
     const out = new Float64Array(n);
+    const wasm = await dropContactWasmEnabled(cutter, this.contactFamily);
+    throwIfAborted(signal);
+    if (wasm && (this.contactFamily === 'pencil_3d' || this.contactFamily === 'scallop_3d') && n >= DROP_POINTS_PARALLEL_MIN) {
+      const parallel = await dropContactPoints(mesh, cutter, xy, zSeed, signal, this.contactFamily);
+      throwIfAborted(signal);
+      if (parallel !== null) return parallel;
+    }
+    if (wasm) {
+      for (let start = 0; start < n; start += CHUNK_POINTS) {
+        const end = Math.min(n, start + CHUNK_POINTS);
+        out.set(dropContactBatch(mesh, cutter, xy.subarray(2 * start, 2 * end), zSeed, false), start);
+        if (end < n) {
+          throwIfAborted(signal);
+          await yieldMacrotask();
+          throwIfAborted(signal);
+        }
+      }
+      return out;
+    }
     const query = makeDropQuery(mesh, cutter);
     for (let i = 0; i < n; i++) {
       out[i] = query(xy[2 * i], xy[2 * i + 1], zSeed);

@@ -118,7 +118,7 @@ function operation(
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0,
       leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId: geometry.id, loopIds: [loopId], geometrySource: 'cylinder',

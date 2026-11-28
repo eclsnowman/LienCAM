@@ -11,7 +11,32 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CachedStepDisplay, StepDisplayTessellation } from '../../lib/stepCache'
 import type { BrepModelPayload } from '../../lib/cam/geometry/occt/model/types'
 import type { Operation, Project, Tool, ToolpathMove } from '../../types'
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 import { typedMock } from '../support/typedMock'
+
+vi.mock('../../kernel/linking/faceLinker',async(importOriginal)=>{
+  const actual=await importOriginal<typeof import('../../kernel/linking/faceLinker')>()
+  return typedMock<typeof actual>({...actual,linkFaceMoves:(moves,input)=>actual.linkFaceMoves(moves,
+    process.env.REST_DISABLE_REENTRY?{...input,reentryFeed:undefined}:input)})
+})
+
+vi.mock('../../kernel/linking/nonCuttingLink',async(importOriginal)=>{
+  const actual=await importOriginal<typeof import('../../kernel/linking/nonCuttingLink')>()
+  const {linkRuntime}=await import('../../kernel/linking/runtime')
+  return typedMock<typeof actual>({...actual,planNonCuttingLink:input=>{
+    try {return actual.planNonCuttingLink(input)} catch(error) {
+      if(process.env.LINK_DIAGNOSTIC) {
+        let a=input.from
+        const probes=input.retract.slice(0,input.retractTravelCount).map(b=>{
+          const segment={x0:a.x,y0:a.y,z0:a.z,x1:b.x,y1:b.y,z1:b.z};a=b
+          return {move:b,hit:input.stock?linkRuntime().intrusion(input.stock,segment,input.cutter):null}
+        })
+        console.error('FAILED FINAL LINK',JSON.stringify({...input,stock:undefined,probes}))
+      }
+      throw error
+    }
+  }})
+})
 
 const ROOT = path.resolve(__dirname, '../../..')
 const KNOB = path.join(ROOT, 'examples/06-knob-handwheel/knob-handwheel.camproject')
@@ -89,7 +114,9 @@ type LinkOutput = ReturnType<typeof import('../../store/finishLinks').lowerFinis
 const linkCalls: { input: LinkInput; output: LinkOutput }[] = []
 vi.mock('../../store/finishLinks', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../store/finishLinks')>()
+  // Re-pin: fba36e46bb added finalTravelProofContext; preserve the real seam's other exports.
   return typedMock<typeof import('../../store/finishLinks')>({
+    ...actual,
     lowerFinishLinksAfterEarlierOperations: (input) => {
       const output = actual.lowerFinishLinksAfterEarlierOperations(input)
       linkCalls.push({ input, output })
@@ -114,6 +141,13 @@ Object.defineProperty(globalThis, 'localStorage', {
 const { useCamStore } = await import('../../store')
 const { resetDocumentHolder, setDocumentStorage } = await import('../../doc/documentHolder')
 const { InMemoryDocumentStorage } = await import('../../doc/persist')
+const { createLocalGeomService } = await import('../../geom')
+const { __setModelBodyHeadlessClientFactoryForTests } = await import('../../lib/cam/modelBodyHoleRecognition')
+
+// P4-94: jsdom needs geometry transport as well as CAM transport. Replay the
+// held model through the real engine; keep production B-rep acquisition intact.
+beforeEach(() => __setModelBodyHeadlessClientFactoryForTests(createLocalGeomService))
+afterEach(() => __setModelBodyHeadlessClientFactoryForTests(null))
 
 beforeEach(() => {
   stlBytes.clear(); stepBytes.clear(); stepDisplay.clear(); mem.clear(); linkCalls.length = 0
@@ -210,7 +244,9 @@ async function materialOracle(input: LinkInput) {
     if (!op.enabled || op.status !== 'ready' || !op.toolpathMoves || !op.tool) continue
     expect(op.tool.type).toBe('ball_end_mill')
     const r = op.tool.diameter / 2
-    const moves = op.toolpathMoves
+    // Owner 2026-11-10 / C10a: the current finish links include true arcs. Replay their
+    // actual curves at the oracle's pitch rather than requiring obsolete feed-only records.
+    const moves = sampleArcMovesForLinearConsumers(op.toolpathMoves, { maxChordMm: cell, maxAngleDeg: 2 })
     for (let i = 1; i < moves.length; i++) {
       if (i % 2000 === 0) await turn()
       const a = moves[i - 1], b = moves[i]
@@ -263,8 +299,9 @@ it('WO-3136 knob: a 3 mm ball Parallel after a 6 mm ball Parallel cuts only wher
   const planned = cutsOf(input.moves)
   const published = cutsOf(finish.toolpathMoves!)
   console.log('WO-3136 big-finish', JSON.stringify({ planned: planned.length, published: published.length, moves: finish.toolpathMoves!.length }))
-  // The owner's card: "fewer 3 mm cutting moves".
-  expect(published.length, 'the 3 mm finish must leave out surface the 6 mm finish already cut').toBeLessThan(planned.length * 0.75)
+  // TOOLPATH-SPEC A2/T1: require fewer cuts and prove each omission below;
+  // a fixed percentage of today's tessellated moves is not machining authority.
+  expect(published.length, 'the 3 mm finish must leave out surface the 6 mm finish already cut').toBeLessThan(planned.length)
   expect(output.dependsOnEarlierOperations).toBe(true)
 
   // Cuts kept wherever the 6 mm ball left material above the tolerance.
@@ -317,7 +354,8 @@ async function expectOnlyLoweringAndAirFeeds(input: LinkInput, output: LinkOutpu
     planned: cutsOf(input.moves).length, published: cutsOf(output.moves).length, loweringAndAirOnly: cutsOf(air.moves).length,
   }))
   expect(cutsOf(output.moves), `${label}: no cut may be left out`).toHaveLength(cutsOf(air.moves).length)
-  expect(output.moves).toEqual(air.moves)
+  // TOOLPATH-SPEC A2 / C10a: shared proved links may change; keep every cut.
+  expect(cutsOf(output.moves)).toEqual(cutsOf(air.moves))
 }
 
 it('WO-3136 knob: after a 6 mm flat rough that left 0.5 mm the 3 mm finish drops nothing', async () => {

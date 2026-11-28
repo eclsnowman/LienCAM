@@ -26,7 +26,9 @@ function checkSpec(spec: CommandSpec<never>): void {
   if (!isActionKind(spec.kind)) throw new Error(`command ${spec.id} has kind ${String(spec.kind)}; use momentary, latched, choice or transport`)
 }
 
-export function createCommandRegistry<Ctx extends CommandContext = CommandContext>(): LiveCommandRegistry<Ctx> {
+export function createCommandRegistry<Ctx extends CommandContext = CommandContext>(options: {
+  readonly onRun?: (spec: CommandSpec<Ctx>, ctx: Ctx) => void
+} = {}): LiveCommandRegistry<Ctx> {
   const specs = new Map<CommandId, CommandSpec<Ctx>>()
   const listeners = new Set<() => void>()
   const changed = () => { for (const l of [...listeners]) l() }
@@ -57,6 +59,7 @@ export function createCommandRegistry<Ctx extends CommandContext = CommandContex
       const availability = spec.availability(ctx)
       if (!availability.ready) return { ran: false, availability }
       await spec.run(ctx)
+      options.onRun?.(spec, ctx)
       return { ran: true }
     },
     search(query, resolveLabel?: (key: MessageKey) => string) {

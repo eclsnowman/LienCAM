@@ -45,7 +45,7 @@ const heights: HeightParams = {
 function linking(entryType: 'plunge' | 'ramp_linear'): LinkingParams {
   return {
     entryType, rampAngle: 10, rampLength: 10, leadInRadius: 0, leadOutRadius: 0,
-    retractType: 'full', transitionType: 'safe_height',
+
   }
 }
 

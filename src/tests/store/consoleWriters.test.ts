@@ -124,7 +124,7 @@ function makeOp(): Operation {
     id: 'op-1', name: 'Op', type: 'contour_2d', enabled: true, status: 'pending',
     toolId: 'tool-1', geometrySelections: [],
     heights, passes: { stepdown: 2, stepover: 1.6, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
-    linking: { entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' },
+    linking: { entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0, },
     params,
     smartHeight: smartHeightAuthorityFixture('contour_2d', {
       setupId: 'setup-1', heights, params, geometryIds: ['geo-1'],

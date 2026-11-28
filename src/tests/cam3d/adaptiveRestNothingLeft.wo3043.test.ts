@@ -113,7 +113,7 @@ describe('WO-3043 adaptive rest pass with nothing left to cut', () => {
       'stepped-boss/top-declared/rough-6-flat-tool2/starter-metric-1/whole',
       'boss-taper-step/top-default/rough-6-flat-tool2/starter-metric-1/whole',
       'boss-taper-step/top-declared/rough-6-flat-tool2/starter-metric-1/whole',
-      'engagement-pocket/rest-pencil-declared/rest-rough-4-flat/starter-metric-2/whole',
+      'engagement-pocket/rest-pencil-declared/second-adaptive-4-flat/starter-metric-2/whole',
     ];
     for (const key of keys) {
       const row = baseline.rows.find(candidate => candidate.key === key);

@@ -130,7 +130,10 @@ describe('WO-1253: the engagement ruler resolves the cutter', () => {
       }
       // Centre at y = 32 -> the disc spans y in [30, 34]; only [30, 32] is standing.
       const moves: IrMove[] = [
-        { t: 'rapid', role: 'rapid', x: 50, y: 32, z: Z },
+        // P1-101 / C10a: open the initial disk physically before measuring
+        // the steady half-width strip with the unchanged default window.
+        { t: 'rapid', role: 'rapid', x: 50, y: 32, z: bounds.maxZ },
+        { t: 'feed', role: 'plunge', x: 50, y: 32, z: Z },
         { t: 'feed', role: 'cut', x: 150, y: 32, z: Z },
       ];
       return { moves, start };

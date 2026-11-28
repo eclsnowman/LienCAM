@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -12,7 +13,7 @@ import { WorkbenchToolRail } from '../../components/model3d/workbench/WorkbenchT
 
 interface Section { id: string; title: string; tools: string[] }
 // Captured through useFormSession on the unchanged source, with both history buttons present.
-const before = JSON.parse(readFileSync(path.resolve(__dirname, '../evidence/WO-2504/before.json'), 'utf8')) as { sections: Section[]; topics: unknown[] }
+const before = JSON.parse(readFileSync(fixturePath(path.resolve(__dirname, '../fixtures/WO-2504/before.json')), 'utf8')) as { sections: Section[]; topics: unknown[] }
 
 function FormWorkbench() {
   const dag = new FeatureDag()
@@ -58,9 +59,9 @@ it('keeps the hidden tool out of Form Help after the WO-2626 wording corrections
   // WO-2626 corrected starter fields, display fields and Model-tab wording.
   // WO-2508 / WO-2755 intentionally added Rotate help and its verified picture.
   // Retain an exact Help snapshot and both independent Pull assertions.
-  const golden = path.resolve(__dirname, '../evidence/WO-2805/form-help.after.json')
+  const golden = path.resolve(__dirname, '../fixtures/WO-2805/form-help.after.json')
   if (process.env.WO2805_RECORD === '1') writeFileSync(golden, JSON.stringify(topics, null, 2) + '\n')
-  expect(topics).toEqual(JSON.parse(readFileSync(golden, 'utf8')))
+  expect(topics).toEqual(JSON.parse(readFileSync(fixturePath(golden), 'utf8')))
   expect(JSON.stringify(topics)).not.toContain('Pull to body')
   expect(JSON.stringify(topics)).toContain('Pull moves the cage so the smooth skin passes through the selected points where they are now.')
 })

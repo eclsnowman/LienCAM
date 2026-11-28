@@ -17,7 +17,7 @@ import { textFor, useText } from '../../i18n'
 // remember "expanded".
 
 import type { ReactNode } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown, ChevronUp } from '../machine/controlIcons'
 import { useUiPrefs } from '../../store/uiPrefs'
 import './panels.css'
 

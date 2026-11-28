@@ -92,6 +92,8 @@ export interface ReliefSession {
   fileInputRef: { current: HTMLInputElement | null }
   /** a canvas click while relief mode is open: pick the face under it */
   pickAt(clientX: number, clientY: number): void
+  /** Pick preview: the face a click here would pick (pickAt's own resolver), or null. */
+  hoverAt(clientX: number, clientY: number): { ownerId: string; faceId: string } | null
   settled(): ReliefSettled | null
   railSections: RailSection[]
 }
@@ -339,6 +341,12 @@ export function useReliefSession(deps: ReliefSessionDeps): ReliefSession {
     void lookUpFace(hit.ownerId, hit.faceId)
   }, [lookUpFace])
 
+  const hoverAt = useCallback((clientX: number, clientY: number) => {
+    const st = useReliefStore.getState()
+    if (!st.active || st.featureId !== null) return null
+    return depsRef.current.faceAt(clientX, clientY)
+  }, [])
+
   const apply = useCallback(() => {
     void (async () => {
       const st = useReliefStore.getState()
@@ -431,7 +439,7 @@ export function useReliefSession(deps: ReliefSessionDeps): ReliefSession {
 
   const settled = useCallback(() => settledRef.current, [])
 
-  const session: ReliefSession = { active, open, apply, cancel: leave, openFile, fileInputRef, pickAt, settled, railSections }
+  const session: ReliefSession = { active, open, apply, cancel: leave, openFile, fileInputRef, pickAt, hoverAt, settled, railSections }
   // WO-3301: the New UI ribbon reaches this session through the port; the page's own rail still reads the return value
   const [owner] = useState(() => ({}))
   useEffect(() => { reliefModePort.update(session, railSignature(active, railSections), owner) })

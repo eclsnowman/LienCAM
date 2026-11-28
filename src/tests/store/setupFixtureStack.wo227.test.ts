@@ -39,7 +39,7 @@ function operation(): Operation {
     passes: { stepdown: 1, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 2, rampLength: 5,
-      leadInRadius: 1, leadOutRadius: 1, retractType: 'full', transitionType: 'safe_height',
+      leadInRadius: 1, leadOutRadius: 1,
     },
     params: { geometryId: 'part-1' },
     toolpathMoves: [

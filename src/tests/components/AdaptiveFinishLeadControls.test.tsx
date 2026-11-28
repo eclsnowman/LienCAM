@@ -96,7 +96,7 @@ const PASSES = { stepdown: 2, stepover: 1, finishPasses: 1, stockToLeave: 0 }
 const LINKING_WITH_LEADS = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 10,
   leadInRadius: 2, leadOutRadius: 3,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 // Seed an empty setup + flat tool so a fresh Adaptive op can be created with

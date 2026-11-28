@@ -40,7 +40,7 @@ function makeHeights(): HeightParams {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function makePasses(over: Partial<PassParams> = {}): PassParams {

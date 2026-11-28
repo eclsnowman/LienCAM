@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 // WO-3256: the clean-profile journey end to end through the real App - picker,
 // guide, each editor and back, with live counts - and the shared-project reopen.
 vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../../components/viewport/Viewport')>({
@@ -41,14 +43,14 @@ afterEach(() => {
 describe('WO-3256 Guided setup journeys', () => {
   it('clean profile: units, machine library, then a saved tool returns with its real count', async () => {
     render(<App />)
-    await screen.findByRole('dialog', { name: 'Open a project' })
+    await screen.findByRole('dialog', { name: 'Home' })
     fireEvent.click(screen.getByRole('button', { name: 'Guided setup' }))
     let dialog = within(await screen.findByRole('dialog', { name: 'Guided setup' }))
     expect(dialog.getByText('Tools in your library: 0')).toBeTruthy()
 
     // Units: the existing Settings, a real change, back to the guide with the new fact.
     fireEvent.click(dialog.getByRole('button', { name: 'Open Settings' }))
-    expect(await screen.findByTestId('settings-modal-panel')).toBeTruthy()
+    expect(await screen.findByTestId('settings2-window')).toBeTruthy()
     act(() => useCamStore.getState().setDisplayUnits('inch'))
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     dialog = within(await screen.findByRole('dialog', { name: 'Guided setup' }))
@@ -78,7 +80,7 @@ describe('WO-3256 Guided setup journeys', () => {
     render(<App />); act(() => useProjectPicker.getState().close())
     for (let i = 0; i < 2; i++) {
       act(() => useCamStore.getState().openModal('settings'))
-      fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+      fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
       const dialog = within(await screen.findByRole('dialog', { name: 'Guided setup' }))
       expect(dialog.getByText('Tools in your library: 2')).toBeTruthy()
       fireEvent.click(dialog.getByRole('button', { name: 'Skip setup' }))
@@ -91,7 +93,7 @@ describe('WO-3256 Guided setup journeys', () => {
     act(() => useCamStore.setState({ project: { ...initial.project, machine }, machineLibrary: [machine] }))
     render(<App />); act(() => useProjectPicker.getState().close())
     act(() => useCamStore.getState().openModal('settings'))
-    fireEvent.click(await within(await screen.findByTestId('settings-modal-panel')).findByRole('button', { name: 'Guided setup' }))
+    fireEvent.click(await within(await screen.findByTestId('settings2-window')).findByRole('button', { name: 'Guided setup' }))
     expect(await screen.findByText('Project machine: Shop router')).toBeTruthy()
   })
 })

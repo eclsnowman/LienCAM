@@ -57,7 +57,7 @@ const MILL: Tool = {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 /** Heights in the setup's WCS frame: top at the stock top, bottom at the stock bottom (cut-through). */
@@ -190,7 +190,8 @@ function tabPlateaus(moves: readonly ToolpathMove[]): number[] {
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1], b = moves[i]
     if (b.type !== 'feed' || a.type === 'rapid') continue
-    if (b.z > a.z + 1e-6 && Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9) zs.add(Number(b.z.toFixed(6)))
+    // Tabs ramp up by default since P1-OPS (#876), so a tab top is where a cutting feed climbs to.
+    if (b.z > a.z + 1e-6 && b.role !== 'retract' && b.role !== 'link') zs.add(Number(b.z.toFixed(6)))
   }
   return [...zs].sort((x, y) => x - y)
 }

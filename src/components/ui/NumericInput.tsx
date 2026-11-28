@@ -8,6 +8,7 @@ import {
 } from '../../lib/ui/unitFormat'
 import { useSelectAllOnClick } from './selectAllOnClick'
 import { useCamStore } from '../../store'
+import { commitEntryParameter, normalizeEntryScalar, splitNumberEntry } from '../../lib/units/numberEntry'
 
 const shellText = textFor('app-shell-settings-menus')
 
@@ -145,7 +146,7 @@ function clampNotice(
   min?: number, units?: Units, decimals?: number, kind: NumericKind = 'dim',
 ): { which: 'min' | 'max'; typed: number } | undefined {
   if (!result.committed) return undefined
-  const parsed = parseFloat(draft)
+  const parsed = parseFloat(normalizeEntryScalar(splitNumberEntry(draft).text))
   const u = units ?? 'mm'
   const canonical = kind === 'feed' ? parseFeedToMmMin(parsed, u) : fromDisplay(parsed, u)
   if (canonical === result.value) return undefined
@@ -231,6 +232,7 @@ export function NumericInput({
   // Read at commit (see readVisibleLabel) only when the clamp notice has no
   // caller-given name to use instead.
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const pendingEntry = useRef(false)
   // Select-all-on-click contract (extracted to the SHARED helper so bespoke
   // inputs can't fork the pattern again): select-all on focus + a one-shot
   // re-select on the first mouseUp (the click otherwise collapses the
@@ -243,7 +245,8 @@ export function NumericInput({
     if (!focused.current) setLocalStr(formatNumUnit(value, units, decimals, kind))
   }, [value, units, decimals, kind])
 
-  const commit = () => {
+  const commit = async () => {
+    if (pendingEntry.current) return
     focused.current = false
     if (cancelledRef.current) {
       // Escape cancelled this session: the DOM/closure's `localStr` may still
@@ -255,6 +258,20 @@ export function NumericInput({
     // (mm for 'dim', mm/min for 'feed'). min/max stay canonical and the clamp
     // happens AFTER conversion (ADR-0022).
     const result = resolveNumericDraft(localStr, value, min, max, units, kind)
+    const { parameter } = splitNumberEntry(localStr)
+    if (result.committed && parameter !== undefined) {
+      pendingEntry.current = true
+      let refusal: string | null
+      try {
+        const raw = resolveNumericDraft(localStr, value ?? 0, undefined, undefined, units, kind)
+        refusal = await commitEntryParameter({ ok: true, value: raw.value, parameter })
+      } catch (error) { refusal = String(error) }
+      finally { pendingEntry.current = false }
+      if (refusal !== null) {
+        addConsoleEvent({ severity: 'error', source: 'input', message: refusal })
+        return
+      }
+    }
     // Only fire onChange when the resolved value actually differs (at display
     // precision) from what the field showed on focus -- an untouched field
     // (tabbed through, clicked away from) must not push a phantom history step.
@@ -373,6 +390,7 @@ export function OptionalNumericInput({
   // commit() that Enter's synchronous blur triggers, so one edit logs once.
   const clampLoggedRef = useRef(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const pendingEntry = useRef(false)
   const selectAll = useSelectAllOnClick()
   const addConsoleEvent = useCamStore((s) => s.addConsoleEvent)
 
@@ -381,7 +399,8 @@ export function OptionalNumericInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, units, decimals, kind])
 
-  const commit = () => {
+  const commit = async () => {
+    if (pendingEntry.current) return
     focused.current = false
     if (cancelledRef.current) {
       cancelledRef.current = false
@@ -395,6 +414,20 @@ export function OptionalNumericInput({
     }
     // Otherwise reuse the shared draft resolver (clamps negatives via `min`).
     const result = resolveNumericDraft(localStr, value ?? 0, min, max, units, kind)
+    const { parameter } = splitNumberEntry(localStr)
+    if (result.committed && parameter !== undefined) {
+      pendingEntry.current = true
+      let refusal: string | null
+      try {
+        const raw = resolveNumericDraft(localStr, value ?? 0, undefined, undefined, units, kind)
+        refusal = await commitEntryParameter({ ok: true, value: raw.value, parameter })
+      } catch (error) { refusal = String(error) }
+      finally { pendingEntry.current = false }
+      if (refusal !== null) {
+        addConsoleEvent({ severity: 'error', source: 'input', message: refusal })
+        return
+      }
+    }
     if (result.committed) {
       // Only fire onChange when the resolved value actually differs (at
       // display precision) from what the field showed on focus -- an
@@ -470,8 +503,8 @@ export function resolveNumericDraft(
   draft: string, current: number, min?: number, max?: number,
   units?: Units, kind: NumericKind = 'dim',
 ): { value: number; committed: boolean } {
-  const parsed = parseFloat(draft)
-  if (!isNaN(parsed)) {
+  const parsed = parseFloat(normalizeEntryScalar(splitNumberEntry(draft).text))
+  if (Number.isFinite(parsed)) {
     // When unit-aware, the draft is in DISPLAY units: convert to the canonical
     // value BEFORE clamping (min/max are canonical - mm for 'dim', mm/min for
     // 'feed'). Without `units` (or 'mm') both conversions are identity, so

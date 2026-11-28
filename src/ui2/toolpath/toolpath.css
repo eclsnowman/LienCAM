@@ -1,0 +1,100 @@
+/* WO-3296: Operations section and move key. Colours come from the theme tokens. */
+.ui2-operations { display: flex; flex-direction: column; min-width: 0; }
+.ui2-operations .kit-browserrow[aria-selected='true']:not(:hover):not(:focus-within) .kit-browserrow-actions:not(:has(> .ui2-row-icon[data-glyph='suppress'][data-off='true'])) { display: none; }
+/* Suppressed operations/folders keep their grey circle-slash without hover or focus. */
+.ui2-operations .kit-browserrow-actions:has(> .ui2-row-icon[data-glyph='suppress'][data-off='true']) { display: inline-flex; }
+.ui2-operations .kit-browserrow:not(:hover):not(:focus-within) .kit-browserrow-actions:has(> .ui2-row-icon[data-glyph='suppress'][data-off='true']) > :not([data-glyph='suppress'][data-off='true']) { display: none; }
+.ui2-operations .ui2-row-icon[data-glyph='suppress'][data-off='true'] { color: var(--tx3); }
+/* Row: icon, name, tool meta and status, then the hover icons at the right; the meta
+   gives way before the name does (spec 5.1: a name is never cut at rest). Where it gives way it ends
+   in an ellipsis, so a squeezed meta reads "T19 Ø…" rather than a clipped "T19 Ø" or a lone "|"
+   (layout sweep 11-04, F1) */
+.ui2-operations .kit-browserrow { position: relative; }
+.ui2-operations .kit-browserrow-name { flex: 0 1 auto; }
+.ui2-operations .kit-browserrow-meta { order: 1; margin-left: auto; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ui2-operations .kit-browserrow-actions { order: 3; align-items: center; }
+.ui2-operations .kit-browserrow-status { order: 2; }
+/* the hover icon buttons: kit icon form (the 20 px floor holds), the glyph drawn in currentColor */
+.ui2-row-icon { display: inline-flex; color: var(--tx2); }
+.ui2-row-icon .kit-button { min-width: var(--min-hit); min-height: var(--min-hit); width: var(--min-hit); height: var(--min-hit); color: inherit; }
+.ui2-row-icon:not([data-glyph='suppress']) .kit-button::before { content: ''; width: 14px; height: 14px; margin: auto; background: currentColor; -webkit-mask: var(--ui2-glyph) center / contain no-repeat; mask: var(--ui2-glyph) center / contain no-repeat; }
+.ui2-row-icon[data-off='true'] { color: var(--tx3); }
+.ui2-row-icon[data-glyph='eye'] { --ui2-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 3C4.4 3 1.7 5.6 1 8c.7 2.4 3.4 5 7 5s6.3-2.6 7-5c-.7-2.4-3.4-5-7-5zm0 8.2A3.2 3.2 0 1 1 8 4.8a3.2 3.2 0 0 1 0 6.4zM8 6.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z'/%3E%3C/svg%3E"); }
+.ui2-row-icon[data-glyph='eye'][data-off='true'] { --ui2-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.3 1.2 1.2 2.3l2.2 2.2C2.2 5.5 1.4 6.7 1 8c.7 2.4 3.4 5 7 5 1.3 0 2.4-.3 3.4-.8l2.3 2.3 1.1-1.1zM8 11.2A3.2 3.2 0 0 1 4.9 7.1l1.3 1.3A1.6 1.6 0 0 0 7.6 9.8l1.3 1.3c-.3.1-.6.1-.9.1zM8 3c3.6 0 6.3 2.6 7 5-.3 1-1 2.1-1.9 3l-2.3-2.3A3.2 3.2 0 0 0 7.3 4.9L5.6 3.4C6.4 3.1 7.2 3 8 3z'/%3E%3C/svg%3E"); }
+.ui2-row-icon[data-glyph='more'] { --ui2-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='3' cy='8' r='1.5'/%3E%3Ccircle cx='8' cy='8' r='1.5'/%3E%3Ccircle cx='13' cy='8' r='1.5'/%3E%3C/svg%3E"); }
+.ui2-row-icon[data-glyph='add'] { --ui2-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M7 2h2v5h5v2H9v5H7V9H2V7h5z'/%3E%3C/svg%3E"); }
+.ui2-row-icon[data-glyph='folder'] { --ui2-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 3h5l1.5 1.5H15V13H1zm1.5 3v5.5h11V6z'/%3E%3C/svg%3E"); }
+.ui2-empty { margin: var(--sp3); color: var(--tx3); }
+/* M3 B7: a setup's "no operations" hint starts where its operation rows would (kit row indent) */
+.ui2-empty-row { margin: var(--sp2) var(--sp4) var(--sp2) calc(var(--sp4) + var(--kit-depth, 0) * var(--sp4)); }
+/* the hint's folder depth arrives as data-depth (OperationsSection caps it at 8) */
+.ui2-empty-row[data-depth='1'] { --kit-depth: 1; }
+.ui2-empty-row[data-depth='2'] { --kit-depth: 2; }
+.ui2-empty-row[data-depth='3'] { --kit-depth: 3; }
+.ui2-empty-row[data-depth='4'] { --kit-depth: 4; }
+.ui2-empty-row[data-depth='5'] { --kit-depth: 5; }
+.ui2-empty-row[data-depth='6'] { --kit-depth: 6; }
+.ui2-empty-row[data-depth='7'] { --kit-depth: 7; }
+.ui2-empty-row[data-depth='8'] { --kit-depth: 8; }
+/* with the bed level the tree is one level deeper: each level steps half as far, so an operation's
+   name keeps the room it had under a top-level setup (M1 4-toolpath) */
+.ui2-operations .kit-browserrow { padding-left: calc(var(--sp4) + var(--kit-depth, 0) * var(--sp4)); }
+.ui2-op-rename { display: flex; gap: var(--sp2); align-items: center; padding: var(--sp2) var(--sp3); }
+.ui2-op-menu { position: fixed; z-index: 40; box-sizing: border-box; width: max-content; overflow: auto; box-shadow: var(--shadow); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-md); padding: var(--sp2); }
+.ui2-op-why { padding: 0; border: 0; background: transparent; color: var(--tx2); text-decoration: underline dotted; cursor: pointer; font: inherit; font-size: var(--f-cap); }
+.ui2-op-why[aria-expanded='true'] { color: var(--tx); }
+/* M3 B7 (audit A1): the reason "Why?" opens, under the row, in the row menu's frame */
+.ui2-op-why-text { width: min(320px, calc(var(--ui2-browser-w, 260px) - var(--sp7))); white-space: normal; overflow-wrap: anywhere; color: var(--tx); font-size: var(--f-cap); line-height: 1.4; cursor: text; user-select: text; }
+/* the strip: setup name, operation chips, generated count and time */
+.ui2-opstrip { display: flex; align-items: center; gap: var(--sp4); min-width: 0; height: 100%; }
+.ui2-opstrip-setup { flex: none; color: var(--tx2); font-size: var(--f-cap); font-weight: 600; text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-opstrip-sum { flex: none; margin-left: auto; color: var(--tx2); font-size: var(--f-cap); }
+.ui2-opstrip-sum::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: var(--sp2); border-radius: 50%; background: var(--warn); }
+.ui2-opstrip-sum[data-all='true']::before { background: var(--ok); }
+/* the M1 Toolpath picture: the view carries the new view bar, cube and Show card only; the hosted
+   viewport's own toolbar, display flyout, legend chip, machine chip and feed panel stay out of it
+   (the Show card holds the move colours, the strip the run time, the Properties card the feeds) */
+.ui2-shell[data-workspace='toolpath'] .ui2-viewport :is(.viewport-toolbar, .display-mode-control, .tp-legend-wrap, .viewport-machine-info, .viewport-axis-legend, [data-testid='toolpath-feed-estimate-panel']) { display: none; }
+/* M3 B7: the job timeline (option A): it reads like the Play strip (5-simulate): times in mono,
+   one bar per operation as long as its run time, its name above it where it fits */
+.ui2-timeline-time, .ui2-timeline-total { flex: none; font: var(--f-body)/var(--lh-single) var(--mono); color: var(--tx); white-space: nowrap; }
+.ui2-timeline-total { color: var(--tx2); }
+.ui2-timeline-bars { flex: 1; min-width: 120px; display: flex; gap: var(--sp2); align-self: stretch; align-items: center; touch-action: none; }
+.ui2-timeline-bar { position: relative; flex: var(--seg-w) 1 0; min-width: 14px; min-height: var(--min-hit); display: flex; flex-direction: column; justify-content: center; gap: var(--sp2); padding: 0; border: 0; background: transparent; color: var(--tx2); cursor: pointer; }
+.ui2-timeline-name { display: block; overflow: hidden; white-space: nowrap; text-align: left; font: var(--f-cap)/1 var(--sans); color: inherit; }
+.ui2-timeline-name[data-hidden='true'] { visibility: hidden; }
+.ui2-timeline-more { position: absolute; right: 0; top: 0; font: var(--f-cap)/1 var(--sans); color: var(--tx2); white-space: nowrap; pointer-events: none; }
+.ui2-timeline-track { display: block; height: 6px; border-radius: var(--r-sm); background: var(--ctl); }
+.ui2-timeline-bar[data-state='ready'] .ui2-timeline-track { background: var(--acc); }
+.ui2-timeline-bar[data-muted='true'] .ui2-timeline-track { opacity: .4; }
+.ui2-timeline-bar[aria-pressed='true'] { color: var(--tx); }
+.ui2-timeline-bar[aria-pressed='true'] .ui2-timeline-name { text-decoration: underline; }
+.ui2-timeline-bar[aria-pressed='true'] .ui2-timeline-track { outline: 2px solid var(--tx); outline-offset: 1px; }
+.ui2-timeline-bar:focus-visible { outline: 2px solid var(--acc-soft); outline-offset: 2px; }
+.ui2-timeline .ui2-opstrip-sum { margin-left: 0; padding: var(--sp1) var(--sp3); border: 1px solid var(--b1); border-radius: 999px; }
+.ui2-timeline .kit-button { flex: none; }
+/* M3 B7 round 4: the timeline while toolpaths generate (bars fill, a failed one is red), and the
+   run's summary after */
+.ui2-timeline-track { position: relative; overflow: hidden; }
+.ui2-timeline-bar[data-state='error'] .ui2-timeline-track { background: var(--err); }
+.ui2-timeline-bar[data-state='error'] { color: var(--err); }
+.ui2-timeline-fill { position: absolute; left: 0; top: 0; bottom: 0; width: var(--fill, 0%); background: var(--acc); }
+.ui2-timeline-run, .ui2-timeline-error, .ui2-timeline-summary { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: var(--sp3); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--f-cap); color: var(--tx); }
+.ui2-timeline-run-op { overflow: hidden; text-overflow: ellipsis; }
+.ui2-timeline-error { display: block; color: var(--err); }
+.ui2-timeline-summary { display: block; color: var(--tx2); }
+.ui2-timeline-summary[data-errors='true'] { color: var(--err); }
+.ui2-timeline-spin { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--b1); border-top-color: var(--acc); animation: ui2-timeline-spin 0.9s linear infinite; }
+@keyframes ui2-timeline-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ui2-timeline-spin { animation: none; } }
+/* the timeline takes the strip's width; the console line keeps what is left */
+.ui2-strip-inner > .ui2-strip-extra:has(> .ui2-timeline) { flex: 1 1 auto; min-width: 0; }
+.ui2-strip-inner > .ui2-strip-extra:has(> .ui2-timeline) ~ * { flex: 0 1 auto; max-width: 30%; }
+.ui2-timeline { flex: 1; min-width: 0; }
+/* the dev build's look controls (theme, scale, Classic UI) float over the strip's middle; in
+   Toolpath and Play the strip is the job timeline, so they float at the top of the view instead */
+.ui2-shell:where([data-workspace="toolpath"], [data-workspace="simulate"]):has(.ui2-timeline, .ui2-playback) > .ui2-appbar-look { bottom: auto; top: calc(var(--h-app) + var(--ui2-band-h) + var(--sp7) + var(--sp4)); }
+.ui2-timeline-queued { overflow: hidden; text-overflow: ellipsis; color: var(--warn); }
+.ui2-timeline-error, .ui2-timeline-summary { max-width: 40%; }
+
+.ui2-timeline .ui2-opstrip-sum[data-partial='true'] { color: var(--warn); border-color: var(--warn); }

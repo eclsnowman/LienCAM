@@ -80,7 +80,7 @@ describe('ellipse bake -> Loop2D', () => {
   const layerId = 'L'
   function sketchOf(entities: SketchEntity[]): Sketch {
     return {
-      id: 'sk', layerId, entities, constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities, constraints: [], dimensions: [],
       solveStatus: { dof: 0, conflicting: [], redundant: [] },
     }
   }
@@ -138,7 +138,7 @@ describe('ellipse solver mapping (SOLVER-INERT)', () => {
     center: { x: 1, y: 2 }, majorRadius: 10, minorRadius: 5, rotation: 0.3,
   }
   const sketch: Sketch = {
-    id: 'sk', layerId: 'L', entities: [ellipse], constraints: [], dimensions: [],
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [ellipse], constraints: [], dimensions: [],
     solveStatus: null,
   }
 
@@ -173,7 +173,7 @@ describe('ellipse major/minor radius dims (inert direct-edit)', () => {
     center: { x: 1, y: 2 }, majorRadius: 10, minorRadius: 5, rotation: 0.3,
   }
   const mk = (dims: SketchDimension[]): Sketch => ({
-    id: 'sk', layerId: 'L', entities: [structuredClone(base)],
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [structuredClone(base)],
     constraints: [], dimensions: dims, solveStatus: null,
   })
 
@@ -247,7 +247,7 @@ describe('ellipse focus-to-focus dim (inert direct-edit)', () => {
     center: { x: 0, y: 0 }, majorRadius: major, minorRadius: minor, rotation: rot,
   })
   const mk = (ellipse: SketchEllipseEntity, dims: SketchDimension[]): Sketch => ({
-    id: 'sk', layerId: 'L', entities: [structuredClone(ellipse)],
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [structuredClone(ellipse)],
     constraints: [], dimensions: dims, solveStatus: null,
   })
   const close = (a: number, b: number) => Math.abs(a - b) < 1e-9

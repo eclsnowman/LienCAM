@@ -10,7 +10,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'nesting-overview',
     title: 'Nesting basics',
     category: 'nesting',
-    summary: 'A nest packs copies of your 2D parts onto a sheet and lives in the design tree as a single node that owns its own seed copies of each part.',
+    summary: "A nest packs copies of your 2D parts onto a sheet and lives in the Browser as a single node that owns its own seed copies of each part.",
     keywords:
       'nest nesting sheet pack layout seed copy owned violet outline sprout badge tree node utilization sources',
     contextKeys: ['workspace:cam', 'panel:properties:nest'],

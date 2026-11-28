@@ -31,7 +31,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Anchor, Minimize2, MousePointer2, Trash2 } from 'lucide-react'
 import { useCamStore } from '../../store'
 import type { ImportedGeometry, Units, Vec3 } from '../../types'
-import { fmtDim, fromDisplay, unitLabel } from '../../lib/ui/unitFormat'
+import { unitLabel } from '../../lib/ui/unitFormat'
+import { units as appUnits } from '../../lib/units'
+import { unitPrefsFrom } from '../../lib/units/format/appPrefs'
+import { useUiPrefs } from '../../store/uiPrefs'
 import {
   defaultViseSlideAxis, viseOpening, workholdingComponentGeometryIds,
   type ViseJawAxis, type ViseMembership, type ViseSlide,
@@ -52,7 +55,9 @@ const getVp = (): VpHandle | null =>
   ((window as unknown as Record<string, unknown>).__cncViewport as VpHandle) ?? null
 
 function fmtLength(valueMm: number, units: Units): string {
-  return parseFloat(fmtDim(valueMm, units, units === 'inch' ? 4 : 3)).toString()
+  return appUnits.formatLength(valueMm, {
+    prefs: unitPrefsFrom(units, useUiPrefs.getState().language), withUnit: false, trim: true,
+  })
 }
 
 /** A length typed in the display unit. `onCommit` receives mm and may return
@@ -66,16 +71,17 @@ export function LengthField({
   testId: string
   ariaLabel: string
 }) {
+  const language = useUiPrefs(s => s.language)
   const [draft, setDraft] = useState(() => fmtLength(valueMm, units))
   const focused = useRef(false)
   useEffect(() => {
     if (!focused.current) setDraft(fmtLength(valueMm, units))
-  }, [valueMm, units])
+  }, [valueMm, units, language])
   const commit = (text: string) => {
-    const n = parseFloat(text)
-    if (!Number.isFinite(n)) { setDraft(fmtLength(valueMm, units)); return }
-    const used = onCommit(fromDisplay(n, units))
-    setDraft(fmtLength(typeof used === 'number' ? used : fromDisplay(n, units), units))
+    const parsed = appUnits.parseLength(text, { prefs: unitPrefsFrom(units, language) })
+    if (!parsed.ok) { setDraft(fmtLength(valueMm, units)); return }
+    const used = onCommit(parsed.value)
+    setDraft(fmtLength(typeof used === 'number' ? used : parsed.value, units))
   }
   return (
     <input
@@ -422,11 +428,11 @@ export function ViseProperties({ membership }: { membership: ViseMembership }) {
             className="props-number-input"
             data-testid="vise-turn-input"
             aria-label={words("ViseEditor.vise_turn_about_z")}
-            defaultValue={parseFloat(instance.worldPose.rotation.z.toFixed(3)).toString()}
+            defaultValue={appUnits.formatAngle(instance.worldPose.rotation.z, { precision: 3, trim: true, withUnit: false })}
             onBlur={(e) => {
-              const n = parseFloat(e.currentTarget.value)
-              if (Number.isFinite(n)) moveVise(instance.id, {}, n)
-              else e.currentTarget.value = parseFloat(instance.worldPose.rotation.z.toFixed(3)).toString()
+              const parsed = appUnits.parseAngle(e.currentTarget.value)
+              if (parsed.ok) moveVise(instance.id, {}, parsed.value)
+              else e.currentTarget.value = appUnits.formatAngle(instance.worldPose.rotation.z, { precision: 3, trim: true, withUnit: false })
             }}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
           />

@@ -116,7 +116,7 @@ describe('solveFailed marker on FAILED solve statuses (ADR 0003)', () => {
     const base = rigidLine()
     // Previous GOOD solve: fully defined, exact per-entity list present.
     const goodSketch: Sketch = {
-      id: 'sk-good', layerId: 'layer', ...base, solveStatus: null,
+      id: 'sk-good', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', ...base, solveStatus: null,
     }
     const good = solveSketchOnWrapper(wrapper, goodSketch)
     expect(good.ok).toBe(true)
@@ -153,7 +153,7 @@ describe('solveFailed marker on FAILED solve statuses (ADR 0003)', () => {
     // already fully defined at length 40; a SECOND driving dimension
     // demands a contradicting 10.
     const sketch: Sketch = {
-      id: 'sk-conflict', layerId: 'layer',
+      id: 'sk-conflict', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: base.entities,
       constraints: base.constraints,
       dimensions: [...base.dimensions,
@@ -174,7 +174,7 @@ describe('solveFailed marker on FAILED solve statuses (ADR 0003)', () => {
     const base = rigidLine('S')
     useCamStore.setState({
       activeSketch: {
-        id: 'sk-store-fail', layerId: 'layer', ...base, solveStatus: null,
+        id: 'sk-store-fail', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', ...base, solveStatus: null,
       },
       sketchSolveStatus: null,
       sketchSelectedIds: [],
@@ -223,7 +223,7 @@ describe('solveFailed marker on FAILED solve statuses (ADR 0003)', () => {
     const base = rigidLine('W')
     useCamStore.setState({
       activeSketch: {
-        id: 'sk-worker-crash', layerId: 'layer', ...base, solveStatus: null,
+        id: 'sk-worker-crash', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', ...base, solveStatus: null,
       },
       sketchSolveStatus: null,
       sketchSelectedIds: [],
@@ -276,7 +276,7 @@ describe('solveFailed marker on FAILED solve statuses (ADR 0003)', () => {
     const base = rigidLine('X')
     useCamStore.setState({
       activeSketch: {
-        id: 'sk-onerror', layerId: 'layer', ...base, solveStatus: null,
+        id: 'sk-onerror', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', ...base, solveStatus: null,
       },
       sketchSolveStatus: null,
       sketchSelectedIds: [],

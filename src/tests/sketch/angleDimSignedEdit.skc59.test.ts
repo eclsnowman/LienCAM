@@ -185,7 +185,7 @@ describe('SKC-59-R1 C1/C3: CAM store.commitDimensionValue signs a far-sector edi
       id: 'ang', kind: 'angle', driving: true, value: rad(-143), a: SKETCH_AXIS_X_ENTITY_ID, b: 'l2',
       reverseB: true, labelAnchor: { x: 3, y: 4 },
     })
-    return useCamStore.getState().activeSketch!.layerId
+    return useCamStore.getState().activeSketch!.currentLayerId
   }
 
   it("typed 120 (positive) on Operator's -143/reverseB=true dim stores -120, rotates the line to +60 at full length (no mirror flip)", async () => {
@@ -194,7 +194,7 @@ describe('SKC-59-R1 C1/C3: CAM store.commitDimensionValue signs a far-sector edi
     // THE REAL ACCEPT PATH: the overlay passes the POSITIVE typed magnitude.
     useCamStore.getState().commitDimensionValue('ang', rad(120))
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && Math.abs((sketch.dimensions.find((d) => d.id === 'ang')?.value ?? 0) - rad(-120)) < 1e-9)
     const sk = useCamStore.getState().activeSketch!
     const ang = sk.dimensions.find((d) => d.id === 'ang')!
@@ -223,11 +223,11 @@ describe('SKC-59-R1 C1/C3: CAM store.commitDimensionValue signs a far-sector edi
       id: 'ang', kind: 'angle', driving: true, value: rad(35), a: SKETCH_AXIS_X_ENTITY_ID, b: 'l2',
       labelAnchor: { x: 3, y: 2 },
     })
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     const dispatchesBefore = solveDispatches.length
     useCamStore.getState().commitDimensionValue('ang', rad(120))
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && Math.abs((sketch.dimensions.find((d) => d.id === 'ang')?.value ?? 0) - rad(120)) < 1e-9)
     const sk = useCamStore.getState().activeSketch!
     const ang = sk.dimensions.find((d) => d.id === 'ang')!

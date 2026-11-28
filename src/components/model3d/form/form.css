@@ -101,3 +101,14 @@
 .form-group-header:hover {
   color: var(--text-primary);
 }
+
+/* Order A: the New UI's Form card (FormCard). Kit sections and rows; the cage and selection lines
+   under them as quiet notes. */
+.form-card-status { display: flex; flex-direction: column; gap: var(--sp1); padding: var(--sp3) var(--sp4); }
+.form-card-note { margin: 0; color: var(--tx2); font: var(--f-cap)/1.35 var(--sans); }
+.form-card .kit-section-body > .form-card-note { padding: 0 var(--sp4); }
+/* the label column holds the label and its help glyph without cutting either (the kit's widest
+   label column plus one hit target) */
+.ui2-model-card .form-card .kit-proprow { grid-template-columns: calc(var(--w-label-max) + var(--min-hit)) minmax(0, 1fr); }
+/* the selection line and its "?" (how to select) on one row */
+.form-card-selection { display: flex; align-items: center; gap: var(--sp1); }

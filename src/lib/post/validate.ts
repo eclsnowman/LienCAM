@@ -5,12 +5,116 @@
 // postProgram aggregates these and short-circuits on any 'error'.
 
 import { operatorText } from '../../i18n/locales/en/console-and-operator-messages'
-import type { MachineConfig, Operation, ToolpathMove, WCS } from '../../types'
+import { machineTravel, type MachineConfig, type Operation, type ToolpathMove, type WCS } from '../../types'
 import { LEGACY_MODEL_ITEM_ID } from '../../doc/documentHolder'
-import type { PostDiagnostic, PostOperation } from './types'
+import type { EmittedOperationSpan, PostDiagnostic, PostOperation } from './types'
+import { NonFinitePostNumber, word } from './format'
 import { requestedSpindleRpm } from './resolve'
+import { arcAxes } from './arcGeometry'
+import { resolveMoveFeedrate } from '../cam/feedrates'
+
 
 const EPS = 1e-6
+
+/** Authored framing/macros bypass numeric builders. Check their literal words
+ * at the final output boundary too, ignoring comments and operator messages. */
+export function validatePostedNumbers(
+  lines: string[], operations: PostOperation[], spans: EmittedOperationSpan[],
+): PostDiagnostic[] {
+  for (let i = 0; i < lines.length; i++) {
+    const code = lines[i].replace(/\([^)]*\)/g, '').split(';')[0]
+    const bad = /([a-z])\s*([+-]?(?:NaN|Infinity))/i.exec(code)
+    if (!bad) continue
+    try {
+      word(bad[1], Number(bad[2]), 3)
+    } catch (error) {
+      if (!(error instanceof NonFinitePostNumber)) throw error
+      const span = spans.find(s => s.startLine <= i + 1 && s.endLine >= i + 1)
+      const op = operations.find(p => p.op.id === span?.opId)?.op ?? operations[0]?.op
+      return [{ level: 'error', code: 'POST_NON_FINITE_NUMBER', opId: op?.id,
+        message: `Cannot post operation "${op?.name ?? 'Program'}" near output line ${i + 1}: ${bad[1]} value ${bad[2]} is not a finite number. No G-code was produced.` }]
+    }
+  }
+  return []
+}
+
+/**
+ * P11-1: the posted feed and spindle words, read where the controller reads
+ * them (the final lines, framing and macros included). A feed of zero or
+ * below, a cutting move before any feed is set, or a negative spindle speed
+ * is a program no controller can run: refuse it by operation instead of
+ * writing F0, F-1 or S-1. Valid output never carries one, so it is unchanged.
+ */
+export function validatePostedFeedAndSpindle(
+  lines: string[], operations: PostOperation[], spans: EmittedOperationSpan[],
+): PostDiagnostic[] {
+  const opAt = (i: number) => {
+    const span = spans.find(s => s.startLine <= i + 1 && s.endLine >= i + 1)
+    return operations.find(p => p.op.id === span?.opId)?.op ?? operations[0]?.op
+  }
+  // A cut with no F word at all is asked about only when an operation's own
+  // resolved feeds hold a zero, negative or missing rate: that is the bad
+  // input which drops the F word (the emitter writes none for it).
+  const badRate = operations.some(({ feeds }) => [feeds.feedRate, feeds.plungeRate, feeds.rampRate, feeds.leadInRate, feeds.leadOutRate]
+    .some(rate => typeof rate === 'number' && !(Number.isFinite(rate) && rate > 0)))
+  let feedSet = false
+  let feedMotion = false
+  for (let i = 0; i < lines.length; i++) {
+    const code = executableWords(lines[i])
+    if (code.trim() === '') continue
+    const feed = /(?<![A-Z])F\s*([+-]?\d*\.?\d+(?:E[+-]?\d+)?)/.exec(code)
+    if (feed) {
+      if (!(Number(feed[1]) > 0)) {
+        const op = opAt(i)
+        return [{ level: 'error', code: 'POST_FEED_NOT_POSITIVE', opId: op?.id,
+          message: operatorText('postFeedNotPositive', { operation: op?.name ?? 'Program', value: feed[1], line: i + 1 }) }]
+      }
+      feedSet = true
+    }
+    const spindle = /(?<![A-Z])S\s*(-\d*\.?\d+(?:E[+-]?\d+)?)/.exec(code)
+    if (spindle) {
+      const op = opAt(i)
+      return [{ level: 'error', code: 'POST_SPINDLE_NEGATIVE', opId: op?.id,
+        message: operatorText('postSpindleNegative', { operation: op?.name ?? 'Program', value: spindle[1] }) }]
+    }
+    for (const g of code.matchAll(/(?<![A-Z])G\s*0*(\d+)(?:\.\d+)?/g)) {
+      const n = Number(g[1])
+      if (n === 0) feedMotion = false
+      else if (n >= 1 && n <= 3) feedMotion = true
+      else if (n === 80) feedMotion = false
+    }
+    if (badRate && feedMotion && !feedSet && /(?<![A-Z])[XYZ]\s*[+-]?\d*\.?\d/.test(code)) {
+      const op = opAt(i)
+      return [{ level: 'error', code: 'POST_FEED_NOT_POSITIVE', opId: op?.id,
+        message: operatorText('postFeedNotPositive', { operation: op?.name ?? 'Program', value: '(none)', line: i + 1 }) }]
+    }
+  }
+  // A later move whose own feed is unusable writes no F word and silently runs
+  // at the previous move's feed (a -1 plunge rate plunged at F200). When an
+  // operation's rates hold a bad value, every feed move of it must resolve a
+  // feed above zero itself: its own, or the one its role defers to.
+  if (badRate) {
+    for (const { op, feeds, moves } of operations) {
+      const bad = moves.find(m => m.type !== 'rapid' && !(Number(resolveMoveFeedrate(m, feeds)) > 0))
+      if (bad) {
+        return [{ level: 'error', code: 'POST_FEED_NOT_POSITIVE', opId: op.id,
+          message: operatorText('postFeedMissing', { operation: op.name, role: (bad.role ?? 'cutting').replace(/_/g, ' ') }) }]
+      }
+    }
+  }
+  return []
+}
+
+/**
+ * The words a controller executes on this line, upper-cased: comments, LinuxCNC
+ * named parameters (#<f0>), numbered parameters (#5) and bracketed expressions
+ * ([#<f0> * 2]) are dropped, so a parameter called f0 is never read as F0.
+ */
+function executableWords(line: string): string {
+  return line.replace(/\([^)]*\)/g, '').split(';')[0]
+    .replace(/\[[^\]]*\]/g, ' ').replace(/#<[^>]*>/g, ' ').replace(/#\d+/g, ' ')
+    .toUpperCase()
+}
 
 /** Every used tool must have a defined numeric toolNumber, unique across the
  *  program. Missing -> error TOOL_NUMBER_MISSING. Duplicate -> TOOL_NUMBER_DUPLICATE,
@@ -39,6 +143,18 @@ export function validateToolNumbers(ops: PostOperation[]): PostDiagnostic[] {
         level: 'error',
         code: 'TOOL_NUMBER_MISSING',
         message: `Tool "${tool.name}" (used by operation "${op.name}") has no tool number. Assign a tool number in the tool library.`,
+        opId: op.id,
+      })
+      continue
+    }
+    // P11-1: T-1 or T2.5 is no tool a controller can change to (2.5 posted
+    // as T3, silently another tool). 0 stays: some controls read it as
+    // "no tool", and the library allows it.
+    if (Number.isFinite(n) && (!Number.isInteger(n) || n < 0)) {
+      diags.push({
+        level: 'error',
+        code: 'TOOL_NUMBER_INVALID',
+        message: operatorText('postToolNumberInvalid', { tool: tool.name, operation: op.name, value: n }),
         opId: op.id,
       })
       continue
@@ -376,8 +492,8 @@ const ARC_RADIUS_SLOP_MM = 0.01
  * well-formed arc's extremes are its two endpoints (already folded by the
  * caller) plus whichever cardinals its sweep actually crosses.
  *
- * Z is skipped deliberately: an arc move ramps Z linearly from `prev.z` to
- * `move.z`, so its Z range is exactly its two endpoints. Anything that is not an
+ * The third axis ramps linearly, so its range is exactly its two endpoints.
+ * Anything that is not an
  * arc at all (a straight move, a missing/non-finite centre, a zero radius) folds
  * nothing here and is measured by its endpoints as before — the check never gets
  * LESS careful than it was.
@@ -385,18 +501,19 @@ const ARC_RADIUS_SLOP_MM = 0.01
 function foldArcSweptExtremes(
   prev: ToolpathMove,
   move: ToolpathMove,
-  fold: (key: 'x' | 'y', value: number) => void,
+  fold: (key: 'x' | 'y' | 'z', value: number) => void,
 ): void {
   if (move.type !== 'arc_cw' && move.type !== 'arc_ccw') return
-  const cx = move.cx
-  const cy = move.cy
+  const { u, v, cu, cv } = arcAxes(move)
+  const cx = move[cu]
+  const cy = move[cv]
   if (!Number.isFinite(cx) || !Number.isFinite(cy)) return
-  if (!Number.isFinite(prev.x) || !Number.isFinite(prev.y)) return
-  if (!Number.isFinite(move.x) || !Number.isFinite(move.y)) return
+  const start = { x: prev[u], y: prev[v] }, end = { x: move[u], y: move[v] }
+  if (![start.x, start.y, end.x, end.y].every(Number.isFinite)) return
 
   const center = { x: cx as number, y: cy as number }
-  const r0 = Math.hypot(prev.x - center.x, prev.y - center.y)
-  const r1 = Math.hypot(move.x - center.x, move.y - center.y)
+  const r0 = Math.hypot(start.x - center.x, start.y - center.y)
+  const r1 = Math.hypot(end.x - center.x, end.y - center.y)
   if (!(r0 > ARC_EPS) || !(r1 > ARC_EPS)) return
   // The larger of the two: no point on the swept path is ever further from the
   // centre than this, whatever the move turns out to be.
@@ -409,16 +526,16 @@ function foldArcSweptExtremes(
     // for ANY path between these radii: the box of the larger circle. That can
     // only over-report, and over-reporting is the safe side of a check whose
     // whole purpose is to never let an overrun pass as a fit.
-    fold('x', center.x - radius); fold('x', center.x + radius)
-    fold('y', center.y - radius); fold('y', center.y + radius)
+    fold(u, center.x - radius); fold(u, center.x + radius)
+    fold(v, center.y - radius); fold(v, center.y + radius)
     return
   }
 
   const ccw = move.type === 'arc_ccw'
-  const sweep = arcSweepRadians(prev, move, center, ccw)
+  const sweep = arcSweepRadians(start, end, center, ccw)
   if (!(sweep > ARC_EPS)) return
 
-  const a0 = Math.atan2(prev.y - center.y, prev.x - center.x)
+  const a0 = Math.atan2(start.y - center.y, start.x - center.x)
   const sign = ccw ? 1 : -1
 
   for (const { angle, ux, uy } of CARDINALS) {
@@ -426,8 +543,8 @@ function foldArcSweptExtremes(
     // sweep means the tool turns away before reaching it — it is not on the path.
     const along = normalizeSweep(sign * (angle - a0))
     if (along > sweep + ARC_EPS) continue
-    fold('x', center.x + radius * ux)
-    fold('y', center.y + radius * uy)
+    fold(u, center.x + radius * ux)
+    fold(v, center.y + radius * uy)
   }
 }
 
@@ -489,9 +606,10 @@ export function validateProgramFitsMachine(
   const machineName = machine.name?.trim() ? `"${machine.name.trim()}"` : 'this machine'
   const diags: PostDiagnostic[] = []
   const unrecorded: string[] = []
+  const spans = machineTravel(machine)
 
   for (const { key, label } of TRAVEL_AXES) {
-    const travel = machine.travel?.[key]
+    const travel = spans[key]
     // A travel of 0 or a missing/non-finite number is NOT a zero-size machine,
     // it is a machine nobody typed a travel into. Say so; never call it a fit.
     if (typeof travel !== 'number' || !Number.isFinite(travel) || travel <= 0) {

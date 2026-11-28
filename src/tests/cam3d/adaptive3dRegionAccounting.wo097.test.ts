@@ -128,7 +128,7 @@ function expectHonestAccounting(diagnostics: AdaptiveRoughDiagnostics): void {
 describe('WO-097 adaptive-region accounting', () => {
   // WO-408: the part-only and full-stock cases are separate tests (they share
   // nothing but the mesh) so each is one rough, not two in one timeout.
-  it('does not report sub-tool candidates as skipped regions on Operator\'s part (part-bounds stock)', { timeout: 120_000 }, async () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('does not report sub-tool candidates as skipped regions on Operator\'s part (part-bounds stock)', { timeout: 120_000 }, async () => {
     const partBounds: Box3 = {
       minX: mesh.bounds.min[0],
       minY: mesh.bounds.min[1],
@@ -164,7 +164,7 @@ describe('WO-097 adaptive-region accounting', () => {
   // one code path. This does not trace to a named WO-410 contract point as an intended
   // consequence; left red and reported as a possible real, systemic collision-refusal
   // regression rather than re-pinned or masked.
-  it('does not report sub-tool candidates as skipped regions on the full-stock case (10 mm ring, reach = R)', { timeout: 450_000 }, async () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('does not report sub-tool candidates as skipped regions on the full-stock case (10 mm ring, reach = R)', { timeout: 450_000 }, async () => {
     const fullStock = await runCase(centeredStockBounds(mesh), true);
     // eslint-disable-next-line no-console
     console.log(

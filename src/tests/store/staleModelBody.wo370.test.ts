@@ -29,6 +29,8 @@ let addModelBodyCalls: AddModelBodyCall[] = []
 
 vi.mock('../../lib/viewport/CNCViewport', () => {
   const METHODS = [
+    // Viewport.tsx hides the part selection outline while the Appearance panel is open (a5ddb372c8): called on mount.
+    'setSelectionHighlightHidden',
     'add2DGeometry', 'addSTL', 'applyNavPreset', 'clearCarvedStock',
     'clearPartLoopsOnFacePlane', 'clearScene', 'dispose', 'enterSketchView',
     'exitSketchView', 'markCameraUserPositioned', 'partPointToScreen',
@@ -36,7 +38,7 @@ vi.mock('../../lib/viewport/CNCViewport', () => {
     'restoreSelectedPartAfterSceneRestore', 'resumeRender', 'saveCameraState',
     'setAxesVisible', 'setBrepPickMode', 'setCameraChangeHandler',
     'setGridSpacing', 'setGridVisible', 'setHiddenToolpathRoles',
-    'setMachineTravel', 'setMachineVisible', 'setMoveSelectCallback',
+    'setMachineTravel', 'setMachineVisible', 'setToolPartsVisible', 'setFixturesVisible', 'setMoveSelectCallback',
     'setPartLoopsOnFacePlane', 'setPartProjectedLoops', 'setPartTransform',
     'setSectionView', 'setSeedOutlineVisible', 'setSelectedPart',
     'setSetupSupportPlane', 'setShadingMode', 'setSketchDocumentPort', 'setSketchEditingLayer',

@@ -52,12 +52,12 @@ export function EngraveVcarveFieldHelp({ operation, children }: { operation: str
     visit(i18n.getResourceBundle('en', 'cam-operations-new-operation'), i18n.getResourceBundle(i18n.resolvedLanguage ?? 'en', 'cam-operations-new-operation'))
     const originals = new Map<HTMLElement, Array<[string, string | null]>>()
     const remember = (element: HTMLElement) => {
-      if (!originals.has(element)) originals.set(element, ['title', 'data-tooltip', 'data-field-help', 'aria-description'].map(name => [name, element.getAttribute(name)]))
+      if (!originals.has(element)) originals.set(element, ['data-tooltip', 'data-field-help', 'aria-description'].map(name => [name, element.getAttribute(name)]))
     }
     const annotate = () => {
       for (const [plane, id] of Object.entries({ clearance: 'clearance', retract: 'retract', feed: 'feedHeight', top: 'top', bottom: 'bottom' } as const)) {
         const row = root.current!.querySelector<HTMLElement>(`[data-testid="standard-height-${plane}"]`)
-        if (row) { remember(row); row.setAttribute('data-field-help', id); row.setAttribute('title', t(id)); row.setAttribute('data-tooltip', t(id)) }
+        if (row) { remember(row); row.setAttribute('data-field-help', id); row.setAttribute('data-tooltip', t(id)) }
       }
       for (const element of root.current!.querySelectorAll<HTMLElement>('input, select, textarea, .op-toggle-btn, .op-pick-btn, .op-tool-row, [data-testid="quickedit-change-tool"]')) {
         const row = element.closest<HTMLElement>('.op-field-row, .props-group, .qe-field, .props-quickedit-feed, label')
@@ -91,9 +91,8 @@ export function EngraveVcarveFieldHelp({ operation, children }: { operation: str
         const text = t(id)
         element.setAttribute('data-field-help', id)
         element.setAttribute('data-tooltip', text)
-        element.setAttribute('title', text)
         element.setAttribute('aria-description', text)
-        if (row) { remember(row); row.setAttribute('title', text); row.setAttribute('data-tooltip', text) }
+        if (row) { remember(row); row.setAttribute('data-tooltip', text) }
       }
     }
     annotate()

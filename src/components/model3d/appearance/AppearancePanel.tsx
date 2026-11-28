@@ -8,8 +8,10 @@ import { useText } from '../../../i18n'
 import { catalogChildren } from '../catalogChildren'
 import type { RGB } from './appearanceStore'
 import type { AppearanceSessionState } from './useAppearanceSession'
+import { PartAppearanceFields } from '../../../ui2/model/PartAppearanceFields'
 
 export interface AppearancePanelProps {
+  partId?: string | null
   state: AppearanceSessionState
   onFilterModeChange(mode: 'face' | 'body'): void
   onColorChange(color: RGB): void
@@ -27,7 +29,7 @@ function fromHex(hex: string): RGB {
   return [((n >> 16) & 0xff) / 255, ((n >> 8) & 0xff) / 255, (n & 0xff) / 255]
 }
 
-export function AppearancePanel({ state, onFilterModeChange, onColorChange, onClear }: AppearancePanelProps) {
+export function AppearancePanel({ partId, state, onFilterModeChange, onColorChange, onClear }: AppearancePanelProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   return (
     <div
@@ -43,6 +45,7 @@ export function AppearancePanel({ state, onFilterModeChange, onColorChange, onCl
         minWidth: 220,
       }}
     >
+      {partId && <PartAppearanceFields partId={partId} />}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
         <button
           type="button"

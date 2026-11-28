@@ -1,3 +1,4 @@
+import { machineControllerDefinition } from '../../../../types'
 import { liveCatalog } from '../catalogText'
 import { textFor, useText } from '../../../../i18n'
 const controlText = textFor('control-screens-not-probing')
@@ -105,7 +106,7 @@ export function SetupWalkthrough(props: SetupWalkthroughProps) {
   }
 
   const ensureDefinition = () => {
-    if (draft.controllerDefinition) return
+    if (machineControllerDefinition(draft)) return
     editDraft((m) => ({ ...m, controllerDefinition: createDefaultControllerDefinition(AXIS_NAMES) }))
   }
 
@@ -148,7 +149,7 @@ export function SetupWalkthrough(props: SetupWalkthroughProps) {
               def={def}
               draft={draft}
               patchAxis={props.patchAxis}
-              patchAxisSoftLimit={props.patchAxisSoftLimit}
+              patchAxisTravel={props.patchAxisTravel}
               toggleAxisEnabled={props.toggleAxisEnabled}
             />
           )}

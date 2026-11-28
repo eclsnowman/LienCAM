@@ -45,7 +45,7 @@ POST-MERGE ROADMAP (FEATURE-HITLIST Part 2):
     angle and halved it everywhere -- but real data is the FROM-AXIS half-angle, so
     it over-pointed every tool. Canonical is now Tool.angleFromAxisDeg (half-angle,
     no /2 in any consumer); included vs per-side conversion happens at the UI +
-    Fusion-import edges; schema v1->v2 migration. See docs/tool_angle_conventions.md.
+    tool-library import edges; schema v1->v2 migration. See docs/tool_angle_conventions.md.
  2. Thread-mill OPERATION [NEEDS-VISUAL; visualization blocker now resolved by voxel sim;
     helix-interp op not built] -- highest-value next feature. <-- NEXT.
  3. Open-contour 2D op [NEEDS-VISUAL; commit 706e256] -- Operator's "close out 2D ops".
@@ -179,7 +179,7 @@ RESOLVED (was "LATENT BUG", recorded docs/planning/POST-MERGE-WORKPLAN.md, commi
 the tool-angle convention is settled by ADR-0029 + docs/tool_angle_conventions.md.
 The field is now Tool.angleFromAxisDeg (the half-angle from the tool axis); NO
 consumer halves it (toolHalfAngleRad only deg->rad converts). Included vs per-side
-is converted only at the Tool-Library UI and the Fusion-import edges. The earlier
+is converted only at the Tool-Library UI and the tool-library import edges. The earlier
 "tipAngle is the FULL included angle" framing (v0.4.2) was wrong for real data.
 
 ## *** feat/viewport-display-modes, HEAD 706e256 (2026-06-21). NOT merged. Gate green. (taper fix; base of feat/voxel-sim) ***

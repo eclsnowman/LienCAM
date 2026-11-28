@@ -101,6 +101,7 @@ function post(exportUnits: Units, displayUnits: Units): string {
 // the regression anchor for test 6 (work-mm/export-mm byte-identity). If the
 // fixture or the mm emission ever changes, this string must be re-captured from
 // a real run -- do NOT hand-edit it.
+// Owner 2026-11-18: include the required first-tool H register in the byte pin.
 const FROZEN_MM_BASELINE = [
   'G90 G94 G17 G21 G64',
   // WO-3123: absent authored safe Z retains clearance fallback and names it.
@@ -108,6 +109,7 @@ const FROZEN_MM_BASELINE = [
   'G54',
   '( Units matrix )',
   'T1',
+  'G43 H1',
   'M3 S12000',
   'M8',
   'G0 Z12.7', // WO-2023: Z lifts alone before the first XY travel

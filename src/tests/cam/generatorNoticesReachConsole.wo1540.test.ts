@@ -192,7 +192,7 @@ function boreOp(entryType: LinkingParams['entryType']): Operation {
   const passes: PassParams = { stepdown: 5, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
   const linking: LinkingParams = {
     entryType, rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-    retractType: 'full', transitionType: 'safe_height',
+
   }
   const params = { geometryId: 'geo-1', loopIds: ['bore-1'], direction: 'climb', sortStrategy: 'none', targetDiameter: 12 }
   return {
@@ -206,10 +206,10 @@ function adaptiveOp(stepover: number): Operation {
   const passes: PassParams = { stepdown: 5, stepover, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
   const linking: LinkingParams = {
     entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-    retractType: 'full', transitionType: 'safe_height',
+
   }
   const params = {
-    geometryId: 'geo-1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.7,
+    geometryId: 'geo-1', loopIds: [],
     stepDistance: 0.4, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
   }
   return {
@@ -246,7 +246,8 @@ describe('WO-1540: generator notices reach the app console', () => {
     vi.spyOn(console, 'info').mockImplementation(() => {})
   })
 
-  it('a Bore with a helical entry on an orbit too small to helix: one warning naming the operation and the plunge; moves unchanged', async () => {
+  // Owner 11-13 (no auto-plunge, binding): the hole is skipped and the line says to choose Plunge.
+  it('a Bore with a helical entry on an orbit too small to helix: one warning naming the operation and the Plunge choice; moves unchanged', async () => {
     install(geometry([circleLoop('bore-1', 12, 30, 30)]), boreOp('ramp_helical'), 11.92)
 
     await generate('op-bore')
@@ -257,7 +258,7 @@ describe('WO-1540: generator notices reach the app console', () => {
     expect(lines[0].severity).toBe('warning')
     expect(lines[0].entityRef).toEqual({ kind: 'op', id: 'op-bore' })
     expect(lines[0].message).toContain('"Tight bore"')
-    expect(lines[0].message).toMatch(/straight plunge/)
+    expect(lines[0].message).toMatch(/choose Plunge entry/)
 
     // The moves are the builder's own, exactly as a builder that says nothing produces them.
     const request = dispatched.find(r => r.type === 'COMPUTE_BORE')!
@@ -302,7 +303,10 @@ describe('WO-1540: generator notices reach the app console', () => {
     const before = toolpathLines().length
     await generate('op-ac')
     expect(toolpathLines()).toHaveLength(before)
-  }, 60_000)
+  // Two real adaptive generations took 39 s in the focused main control and
+  // exceeded 60 s during the concurrent CAM folder run. Keep every notice and
+  // deduplication assertion; allow the existing concurrent workload.
+  }, 120_000)
 })
 
 // ── 3D parallel finish: the stock-edge overrun notice ───────────────────────────────────
@@ -338,7 +342,7 @@ function parallelOp(): Operation {
     passes: { stepdown: 2, stepover: 1.6, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     params: {},
     smartHeight: smartHeightAuthorityFixture('parallel_3d', { geometryIds: ['geo-3d'] }),
@@ -398,14 +402,16 @@ describe('WO-1540: a 3D parallel finish whose stock-edge overrun was withheld sa
       partMesh: WAVE_MESH, tool: FLAT6, params, resolvedHeights: WAVE_HEIGHTS,
       client: inProcessCam3dClient(), boundary,
     })
-    expect(unvouched.notices).toHaveLength(1)
-    expect(unvouched.notices![0]).toMatch(/stock-edge overrun was not applied/)
+    // F18: the wave's 60 degree flanks also earn Parallel's steep-region line; this test counts overrun notices.
+    const overrunNotices = (n?: string[]) => (n ?? []).filter((m) => /stock-edge overrun/.test(m))
+    expect(overrunNotices(unvouched.notices)).toHaveLength(1)
+    expect(overrunNotices(unvouched.notices)[0]).toMatch(/stock-edge overrun was not applied/)
 
     const vouched = await computeParallel3dMoves({
       partMesh: WAVE_MESH, tool: FLAT6, params, resolvedHeights: WAVE_HEIGHTS,
       client: inProcessCam3dClient(), boundary, boundaryKind: 'stock',
     })
-    expect(vouched.notices).toBeUndefined()
+    expect(overrunNotices(vouched.notices)).toHaveLength(0)
 
     // The store's real parallel_3d path, handed that adapter result.
     const terminalMove: ToolpathMove = { type: 'feed', x: 1, y: 1, z: -1, feed: 300, role: 'cut' }
@@ -417,7 +423,7 @@ describe('WO-1540: a 3D parallel finish whose stock-edge overrun was withheld sa
       source: 'stl',
     } satisfies PartMesh)
     integration.computeParallel3dMoves = async () => ({
-      moves: [terminalMove], computeTimeMs: 1, notices: unvouched.notices,
+      moves: [terminalMove], computeTimeMs: 1, notices: overrunNotices(unvouched.notices),
     })
     install3d(parallelOp())
 

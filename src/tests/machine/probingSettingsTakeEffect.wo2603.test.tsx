@@ -172,7 +172,12 @@ beforeEach(() => {
   useCamStore.setState((state) => ({
     project: { ...state.project, machine: { ...state.project.machine, controller: 'uccnc', noHomingSwitches: false,
       homeConvention: { x: { homesToward: 'min', machineZeroAt: 'min' }, y: { homesToward: 'min', machineZeroAt: 'min' }, z: { homesToward: 'max', machineZeroAt: 'min' } },
-      probing: PROBE_CONFIG, probeOverrides: undefined, controllerDefinition: createDefaultControllerDefinition(['X', 'Y', 'Z']) } },
+      probing: PROBE_CONFIG, probeOverrides: undefined, // Owner 11-24: this native probing fixture states real home switches.
+      controllerDefinition: (() => {
+        const definition = createDefaultControllerDefinition(['X', 'Y', 'Z'])
+        definition.axes.forEach((axis, i) => { axis.homePin = { port: 1, pin: i + 1, negate: false } })
+        return definition
+      })() } },
   }))
   const machine = useCamStore.getState().project.machine
   useCamStore.setState({ machineLibrary: [machine] })
@@ -235,6 +240,9 @@ describe('WO-2603 saved probing defaults become live', () => {
 
   it('resets removed defaults and preserves operator overrides', () => {
     const start = useCamStore.getState().project.machine
+    // rc1 (S13): the operator's override is ON THE RECORD (as the Tools tab saves it), and the
+    // connected snapshot carries the record's probe settings - one value, never a session copy.
+    useCamStore.getState().updateMachineInLibrary(start.id, { probeOverrides: { fastFeed: 612 } })
     useCamStore.getState().setControlSessionMachine({ ...start, probeOverrides: { fastFeed: 612 } })
     useCamStore.getState().updateMachineInLibrary(start.id, { probing: { ...PROBE_CONFIG, fastFeed: 333, overtravel: 8 } })
     expect(effectiveConfig()).toMatchObject({ fastFeed: 612, overtravel: 8 })
@@ -344,7 +352,7 @@ describe('WO-2603 saved probing defaults become live', () => {
       expect(useCamStore.getState().control.sessionGeneration).toBe(generation)
       rows.push({ overtravel, target, stoppedAt: { ...position }, calls: [...calls], message })
     }
-    writeFileSync('src/tests/evidence/WO-2603/rect-boss-wire.json', JSON.stringify({
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2603/rect-boss-wire.json', JSON.stringify({
       kind: 'Production React buttons -> real UccncController -> fake bridge; not live kit evidence',
       source: Object.fromEntries(['src/store/index.ts', 'src/lib/machine/machineSession.ts'].map((path) =>
         [path, execFileSync('git', ['hash-object', path], { encoding: 'utf8' }).trim()])),

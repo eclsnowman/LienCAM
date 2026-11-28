@@ -178,6 +178,16 @@ function buildDisc(tool: Tool): ToolProfile {
   return { vertices, cuttingMaxZ: L, fluteTopZ: L }
 }
 
+/** The cylindrical neck length of a thread mill above its teeth (which end at
+ * `teethTopZ`): the entered shoulder length, else (unset or 0) up to the flute
+ * length - the tool's stated reach, so the shank never starts higher than the
+ * old flute-only model put it. 0 = no neck length can be read, and the shank
+ * starts at the teeth (the conservative shape). */
+export function threadNeckLength(tool: Pick<Tool, 'shoulderLength' | 'fluteLength'>, teethTopZ: number): number {
+  if (tool.shoulderLength != null && Number.isFinite(tool.shoulderLength) && tool.shoulderLength > 0) return tool.shoulderLength
+  return Number.isFinite(tool.fluteLength) ? Math.max(0, tool.fluteLength - teethTopZ) : 0
+}
+
 function buildThread(tool: Tool): ToolProfile {
   // Thread mill: a stack of N V-form teeth along the cutting length, then an
   // optional relieved neck up to the shank. crestR is the cutting OD; the teeth
@@ -213,9 +223,14 @@ function buildThread(tool: Tool): ToolProfile {
   // Tail above the teeth: relieved neck (if set) then a CONE up to the shank
   // (instead of a sharp radial step). The shoulderLength stays the cylindrical
   // neck length; the transition cone is ADDED above it.
-  if (tool.neckDiameter != null && tool.shoulderLength) {
+  // A neck entered without a shoulder length (unset or 0) is not dropped: it
+  // runs from the teeth up to the flute length (threadNeckLength). Dropping it
+  // modelled a full shank one pitch above the tooth, which no single-point
+  // thread mill has (P1 re-measure 11-18: 19 false shank hits on the bench).
+  const neckLength = threadNeckLength(tool, Lc)
+  if (tool.neckDiameter != null && neckLength > 0) {
     const Rn = tool.neckDiameter / 2
-    const Lsh = tool.shoulderLength
+    const Lsh = neckLength
     // Transition cone z-rise. angleFromAxis in (0, 90]; 90 = sharp radial step.
     let angleFromAxis = tool.neckTransitionAngleDeg ?? 30
     if (!(angleFromAxis > 0)) angleFromAxis = 30
@@ -904,4 +919,24 @@ export function maxImmersionDepth(topZAbs: number, moves: { type: string; z: num
   for (const m of moves) if (m.type !== 'rapid' && m.z < deepest) deepest = m.z
   if (!Number.isFinite(deepest)) return 0
   return Math.max(0, topZAbs - deepest)
+}
+
+/**
+ * Where the tool body starts again above the gap that undercutBodyTopAtRadius
+ * ends at, at radius d (relative to the tip): the bottom of the next body
+ * interval up the same radius. Infinity when the body never resumes (a neck
+ * narrower than d all the way up) or never stopped. A top-surface simulator
+ * clips a column taller than this to it: the metal in the notch stays, the
+ * metal the resumed body (a shank, the next tooth) sweeps through is cut.
+ */
+export function undercutBodyResumeAtRadius(s: UndercutSolid, d: number): number {
+  const j = undercutBand(s, d)
+  if (j < 0) return Infinity
+  const start = s.bandStart[j]
+  const n = s.bandStart[j + 1] - start
+  if (n === 0) return Infinity
+  const zAt = (i: number) => s.crossZ[start + i] + s.crossK[start + i] * (d - s.crossR[start + i])
+  let e = 1
+  while (e + 1 < n && zAt(e + 1) - zAt(e) <= UNDERCUT_EPS) e += 2
+  return e + 1 < n ? zAt(e + 1) : Infinity
 }

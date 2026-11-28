@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-3088: bridge texts and Connect behaviour - the alpha.3.1 findings 8, 9,
 // 16, 18 and 19, each through the production code it was seen in. Finding 15
@@ -19,6 +20,7 @@ import { typedMock } from '../support/typedMock'
 // applyMachineDefinition. Everything above it is the production session.
 const bridgeFixture = vi.hoisted(() => ({
   source: 'none' as BridgeDefinitionSource,
+  earlyConnectedPhase: false,
   events: null as BridgeTransportEvents | null,
   sent: [] as BridgeCallMessage[],
 }))
@@ -34,6 +36,9 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
           perAxisHoming: true, ownsSpindle: false, spindleCommands: false },
         definitionSource: bridgeFixture.source, definitionDrift: [],
       } })
+      if (bridgeFixture.earlyConnectedPhase) {
+        events.onMessage({ t: 'phase', v: { phase: 'connected', version: 'fixture' } })
+      }
     }
     send(message: BridgeCallMessage): void {
       bridgeFixture.sent.push(message)
@@ -46,8 +51,8 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
   return typedMock<typeof import('../../lib/machine/bridgeTransport')>({ ...actual, BridgeTransport: SessionTransport })
 })
 
-const machineSource = readFileSync('pendant/uccnc-bridge/Machine.cs', 'utf8').replace(/\r\n/g, '\n')
-const bridgeSource = readFileSync('pendant/uccnc-bridge/Bridge.cs', 'utf8').replace(/\r\n/g, '\n')
+const machineSource = readFileSync(fixturePath('pendant/uccnc-bridge/Machine.cs'), 'utf8').replace(/\r\n/g, '\n')
+const bridgeSource = readFileSync(fixturePath('pendant/uccnc-bridge/Bridge.cs'), 'utf8').replace(/\r\n/g, '\n')
 
 function region(source: string, name: string): string {
   const begin = source.indexOf(`// BEGIN ${name}`)
@@ -63,16 +68,16 @@ function dotnetCompiler(): { dotnet: string; csc: string; refs: string[]; runtim
   const roots = [process.env.DOTNET_ROOT, path.join(homedir(), '.dotnet'), '/usr/share/dotnet', '/usr/lib/dotnet']
   for (const root of roots) {
     if (!root || !existsSync(path.join(root, 'dotnet'))) continue
-    const newest = (dir: string) => existsSync(dir) ? readdirSync(dir).sort().reverse()[0] ?? null : null
+    const newest = (dir: string) => existsSync(dir) ? readdirSync(fixturePath(dir)).sort().reverse()[0] ?? null : null
     const sdk = newest(path.join(root, 'sdk'))
     const pack = newest(path.join(root, 'packs', 'Microsoft.NETCore.App.Ref'))
     const runtime = newest(path.join(root, 'shared', 'Microsoft.NETCore.App'))
     if (!sdk || !pack || !runtime) continue
     const csc = path.join(root, 'sdk', sdk, 'Roslyn', 'bincore', 'csc.dll')
     const refDir = path.join(root, 'packs', 'Microsoft.NETCore.App.Ref', pack, 'ref')
-    const tfm = existsSync(refDir) ? readdirSync(refDir)[0] : undefined
+    const tfm = existsSync(refDir) ? readdirSync(fixturePath(refDir))[0] : undefined
     if (!existsSync(csc) || !tfm) continue
-    const refs = readdirSync(path.join(refDir, tfm)).filter((f) => f.endsWith('.dll')).map((f) => path.join(refDir, tfm, f))
+    const refs = readdirSync(fixturePath(path.join(refDir, tfm))).filter((f) => f.endsWith('.dll')).map((f) => path.join(refDir, tfm, f))
     return { dotnet: path.join(root, 'dotnet'), csc, refs, runtime }
   }
   return null
@@ -253,6 +258,10 @@ function mainHarness(options: { platform: 'linux' | 'win32'; settings?: object |
       if (id === 'node:path') return posix
       if (id === 'node:fs') return disk
       if (id === 'node:fs/promises') return asyncDisk
+      if (id === './userDataFs.cjs') {
+        const data = electronMainRequire(id)
+        return { ...data, writeFileAtomic: (file: string, bytes: string | Uint8Array) => data.writeFileAtomic(hostPath(file), bytes) }
+      }
       if (id === 'electron') return { app, ipcMain, protocol: { registerSchemesAsPrivileged: vi.fn() } }
       if (id === 'node:net') return { createConnection: () => {
         // The started bridge answers on its port at once.
@@ -266,10 +275,10 @@ function mainHarness(options: { platform: 'linux' | 'win32'; settings?: object |
       }
       return electronMainRequire(id)
     } })
-  vm.runInContext(fs.readFileSync(path.resolve('electron/main.cjs'), 'utf8'), context)
+  vm.runInContext(fs.readFileSync(fixturePath(path.resolve('electron/main.cjs')), 'utf8'), context)
   vm.runInContext('machineBridgeLaunchSettings = readMachineBridgeLaunchSettings()', context)
   return { api: module.exports, spawned, touched, warnings, hostRoot, settingsExists: () => disk.existsSync(settingsFile),
-    savedSettings: () => disk.readFileSync(settingsFile, 'utf8'),
+    savedSettings: () => disk.readFileSync(fixturePath(settingsFile), 'utf8'),
     // The handler main.cjs registered for a channel, as the renderer's send reaches it.
     ipcOn: (channel: string) => ipcMain.on.mock.calls.find((call) => call[0] === channel)?.[1] as (event: object, settings: unknown) => void,
     // Pending launch-settings writes.
@@ -374,7 +383,7 @@ describe('WO-3088 item 16: Connect sends the definition a fresh bridge does not 
     const { useCamStore } = await import('../../store')
     const { useMachineControl } = await import('../../store/machineControlStore')
     const { importUccncProfile } = await import('../../lib/machine/uccncProfileImport')
-    const definition = importUccncProfile(readFileSync('docs/machine/profiles/LienCNCV2.pro', 'utf8')).definition
+    const definition = importUccncProfile(readFileSync(fixturePath('docs/machine/profiles/LienCNCV2.pro'), 'utf8')).definition
     if (!definition) throw new Error('the LienCNC V2 profile did not import')
     useCamStore.getState().newProject()
     useCamStore.setState((state) => ({ project: { ...state.project, machine: { ...state.project.machine, controller: 'uccnc',
@@ -407,6 +416,19 @@ describe('WO-3088 item 16: Connect sends the definition a fresh bridge does not 
     expect(lines).toContain("Machine configured from the .pro, once - the first start under this bridge; Connect is sending this machine's definition to make this computer the source.")
   })
 
+  it('a connected frame before the hello continuation still applies the fresh bridge definition', async () => {
+    bridgeFixture.earlyConnectedPhase = true
+    try {
+      const { lines, applies } = await connectWith('profile', true)
+      expect(applies).toHaveLength(1)
+      expect(lines).not.toContain('This older bridge did not say what configured the machine at start-up.')
+    } finally {
+      bridgeFixture.earlyConnectedPhase = false
+      const session = await import('../../lib/machine/machineSession')
+      await session.disconnectMachine()
+    }
+  })
+
   it('a bridge already configured from this computer is not sent anything; with no definition nothing is sent', async () => {
     const cached = await connectWith('cache-baseline', true)
     expect(cached.applies).toHaveLength(0)
@@ -428,17 +450,17 @@ describe('WO-3088 item 16: Connect sends the definition a fresh bridge does not 
 // wrote (Machine.Open -> ApplyCachedDefinition -> ReconcileCacheWithProfile),
 // against the fake board WO-1326 compiles in place of CNCdrive's wrapper.
 const BRIDGE_SOURCES = ['Bridge.cs', 'Machine.cs', 'Json.cs', 'Vfd.cs'].map((f) => path.join('pendant/uccnc-bridge', f))
-const FAKE_BOARD = 'src/tests/evidence/WO-1326/FakeUC100.cs'
+const FAKE_BOARD = 'src/tests/fixtures/WO-1326/FakeUC100.cs'
 
 /** System.IO.Ports for the .NET SDK compile (the native build's NuGet package);
  *  .NET Framework's csc.exe has it in System.dll. */
 function serialPortsAssembly(): string | null {
   const root = path.join(process.env.NUGET_PACKAGES ?? path.join(homedir(), '.nuget', 'packages'), 'system.io.ports')
   if (!existsSync(root)) return null
-  for (const version of readdirSync(root).sort().reverse()) {
+  for (const version of readdirSync(fixturePath(root)).sort().reverse()) {
     const lib = path.join(root, version, 'lib')
     if (!existsSync(lib)) continue
-    const tfm = readdirSync(lib).filter((t) => /^net\d+\.\d+$/.test(t)).sort((a, b) => parseFloat(b.slice(3)) - parseFloat(a.slice(3)))[0]
+    const tfm = readdirSync(fixturePath(lib)).filter((t) => /^net\d+\.\d+$/.test(t)).sort((a, b) => parseFloat(b.slice(3)) - parseFloat(a.slice(3)))[0]
     const dll = tfm && path.join(lib, tfm, 'System.IO.Ports.dll')
     if (dll && existsSync(dll)) return dll
   }
@@ -457,7 +479,7 @@ function runBridgeHarness(source: string, files: Record<string, string>): string
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text)
     // UC100 made partial, so the harness can add the calls the fake predates.
     const fakeBoard = path.join(root, 'FakeUC100.cs')
-    writeFileSync(fakeBoard, readFileSync(FAKE_BOARD, 'utf8').replace(/public class UC100(\r?\n)/, 'public partial class UC100$1'))
+    writeFileSync(fakeBoard, readFileSync(fixturePath(FAKE_BOARD), 'utf8').replace(/public class UC100(\r?\n)/, 'public partial class UC100$1'))
     const inputs = [...BRIDGE_SOURCES.map((f) => path.resolve(f)), fakeBoard]
     const run = (command: string, args: string[]) => {
       try {
@@ -475,7 +497,7 @@ function runBridgeHarness(source: string, files: Record<string, string>): string
     const dll = path.join(root, 'Harness.dll')
     run(dotnet.dotnet, [dotnet.csc, '-nologo', '-unsafe', '-main:LienCAM.Harness', `-out:${dll}`,
       ...dotnet.refs.map((r) => `-r:${r}`), `-r:${serialPorts}`, ...inputs, file])
-    writeFileSync(path.join(root, 'System.IO.Ports.dll'), readFileSync(serialPorts as string))
+    writeFileSync(path.join(root, 'System.IO.Ports.dll'), readFileSync(fixturePath(serialPorts as string)))
     writeFileSync(path.join(root, 'Harness.runtimeconfig.json'), JSON.stringify({ runtimeOptions: {
       tfm: 'net10.0', framework: { name: 'Microsoft.NETCore.App', version: dotnet.runtime } } }))
     return run(dotnet.dotnet, [dll]).trim().split(/\r?\n/)
@@ -577,7 +599,7 @@ describe('WO-3088 item 16: Connect\'s send keeps the operator\'s saved edits acr
     const { useCamStore } = await import('../../store')
     const { useMachineControl } = await import('../../store/machineControlStore')
     const { importUccncProfile } = await import('../../lib/machine/uccncProfileImport')
-    const imported = importUccncProfile(readFileSync('docs/machine/profiles/LienCNCV2.pro', 'utf8')).definition
+    const imported = importUccncProfile(readFileSync(fixturePath('docs/machine/profiles/LienCNCV2.pro'), 'utf8')).definition
     if (!imported) throw new Error('the LienCNC V2 profile did not import')
     const importedX = imported.axes.find((axis) => axis.axis === 'X')
     if (!importedX) throw new Error('the LienCNC V2 profile has no X axis')
@@ -685,7 +707,7 @@ describe('WO-3088 item 18: spindle link field saves on Enter and says what happe
     useCamStore.setState({ consoleEvents: [] })
     const machineId = useCamStore.getState().project.machine.id
     const definition = { ...HUANYANG_GT, link: { ...HUANYANG_GT.link, port: '/dev/ttyUSB0' },
-      verified: false, provenance: { kind: 'edited-here', source: 'WO-3088 test' } }
+      provenance: { kind: 'edited-here', source: 'WO-3088 test' } }
     const outcome = await session.applyMachineSpindleLinkDefinition(machineId,
       definition as unknown as Parameters<typeof session.applyMachineSpindleLinkDefinition>[1])
     expect(outcome).toMatchObject({ ok: true, stored: true, sent: false })

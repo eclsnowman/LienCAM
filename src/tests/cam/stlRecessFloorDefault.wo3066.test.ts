@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 
 // WO-3066 (owner 2026-10-22, Mission Control card "Pocket on a shallow STL
@@ -68,13 +69,13 @@ const TOOLS = [
   { id: 'rf-6', name: 'RF 6mm Flat', diameter: 6 },
 ]
 const OLD_PLATE = 'src/tests/fixtures/plate-old-18mm-bore.stl'
-const NEMA17 = 'src/tests/evidence/WO-2935/attempt3/Plate-NEMA17.stl'
+const NEMA17 = 'src/tests/fixtures/WO-2935/attempt3/Plate-NEMA17.stl'
 /** The NEMA17 plate is 4 mm thick; its boss relief floor is 2.2 mm below the top. */
 const PLATE_TOP = 4
 const RELIEF_FLOOR = 1.8
 
 function bytesOf(file: string): ArrayBuffer {
-  const bytes = readFileSync(file)
+  const bytes = readFileSync(fixturePath(file))
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 

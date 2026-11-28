@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { dimensionFormula, isNamedDimension } from '../sketchParameters'
 import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
@@ -15,6 +16,7 @@ import type {
   PointRef,
   Vec2,
   SolveStatus,
+  SketchLayer as SketchLayerRecord,
 } from '../types'
 import {
   tessellateEllipse as ellipsePolyline,
@@ -73,12 +75,15 @@ import {
 //   oblique view does not show a detached duplicate around the model boundary;
 // - sketch curves draw without depth testing at ACTIVE_SKETCH_RENDER_ORDER, so
 //   coplanar geometry remains legible over the support face;
-// - transient tool/snap overlays still paint later at renderOrder >= 998.
+// - transient tool/snap overlays still paint later at group renderOrder >= 1001.
 
 // WO SKC-55: exported so the host's pointer-to-plane raycast (clientToPlaneWorld) can intersect
 // the SAME lifted plane the layer renders on -- the draw/pick parallax mismatch this WO fixes.
 export const SKETCH_Z = 0.02
-export const ACTIVE_SKETCH_RENDER_ORDER = 30
+// Owner 2026-11-10: approved plain 1.5 px ladder, with full opacity and faded guides.
+export const SKETCH_STROKE_WIDTH_PX = 1.5
+export const SKETCH_GUIDE_OPACITY = 0.08
+export const ACTIVE_SKETCH_RENDER_ORDER = 1000
 
 // View-state passed alongside the document. Selection lives in the sketch
 // slice; hover is viewport-local, high-frequency, and set via setHover()
@@ -86,6 +91,10 @@ export const ACTIVE_SKETCH_RENDER_ORDER = 30
 export interface SketchViewState {
   selectedIds: ReadonlySet<string>
   glyphsVisible: boolean
+  /** ONE-PART-EDITOR (11-02): with `glyphsVisible` off, still draw the constraint badges of the
+   *  selected and hovered items (and every conflict), so a constrained sketch is not buried in
+   *  badges yet a constraint is one hover away. Absent/false: glyphs off draws none, as before. */
+  glyphsFocus?: boolean
   /** Optional host-owned, session-only origin anchor. When present, the point
    *  keeps normal analytic click/hover picking but is excluded from marquee
    *  collection and receives the dedicated origin marker treatment below.
@@ -129,6 +138,9 @@ export interface SketchViewState {
    *  clicks stay on the block's own (now loose, editable) members. Undefined/
    *  empty leaves rendering and picking completely unchanged. */
   blockEditGhostIds?: ReadonlySet<string>
+  /** Display only: where two line or arc ends meet, the coincident is drawn as one plain dot on
+   *  the corner instead of a badge (other coincidences keep theirs). Off by default; a host turns it on. */
+  plainEndJoins?: boolean
 }
 
 const EMPTY_VIEW: SketchViewState = {
@@ -416,6 +428,15 @@ export function referencedEntityIds(c: SketchConstraint | SketchDimension): stri
   return [...new Set(ids)]
 }
 
+
+/** WO-3357 line looks, as [dash, gap] in screen px; 'solid' draws no dashes. */
+const LINE_LOOK_DASH_PX: Record<SketchLayerRecord['lineLook'], readonly [number, number] | null> = {
+  solid: null,
+  dashed: [8, 5],
+  dotted: [1.5, 4],
+  center: [16, 4],
+}
+
 // ---- Geometry resolution ----------------------------------------------------
 
 /** Resolve a constraint point site to current sketch-plane coordinates. */
@@ -532,6 +553,18 @@ export const BADGE_TEXT: Record<SketchConstraint['kind'], string> = {
 }
 
 /** World anchor points where a constraint's badge(s) should appear. */
+/** Every id a constraint names (its entities, and the entities behind its point refs). */
+export function constraintNames(c: SketchConstraint): string[] {
+  const out: string[] = []
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') out.push(v)
+    else if (Array.isArray(v)) v.forEach(walk)
+    else if (v !== null && typeof v === 'object') Object.entries(v).forEach(([k, x]) => { if (k !== 'id' && k !== 'kind') walk(x) })
+  }
+  walk(c)
+  return out
+}
+
 export function constraintBadgeAnchors(sketch: Sketch, c: SketchConstraint): Vec2[] {
   const ent = (id: string) => sketch.entities.find((e) => e.id === id)
   const anchorOf = (id: string): Vec2[] => {
@@ -815,7 +848,10 @@ export function dimensionDisplay(
   const text = d.kind === 'd1xd2'
     ? formatChamferSetbackValue(d.value, d.d2, d.driving, units)
     : formatDimensionValue(d.kind, d.value, d.driving, units)
-  return { anchor, text }
+  // B-04 slice 2: a dimension that names a part parameter reads "w = 23.58" (its formula, then the
+  // value it gives). A number or plain arithmetic keeps today's label.
+  const formula = isNamedDimension(d) ? dimensionFormula(d) : undefined
+  return { anchor, text: formula === undefined ? text : `${formula} = ${text}` }
 }
 
 function lineIntersection(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): Vec2 | null {
@@ -1118,11 +1154,51 @@ function segmentsIntersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
 // Badge size on screen (pixels). Sprites are rescaled every frame from
 // worldPerPixel so they stay this size at any zoom.
 export const BADGE_PX = 18
+/** On-screen size of a plain end-join dot (SketchViewState.plainEndJoins). */
+export const JOIN_DOT_PX = 7
 
 // Texture/material cache shared across rebuilds — keyed by text + color.
 // The badge alphabet is tiny, so this never grows past a few dozen entries
 // and is intentionally never disposed.
 const badgeMaterialCache = new Map<string, THREE.SpriteMaterial>()
+
+/** Is `ref` the start or end of a line or arc (a path's end)? */
+function isLineEnd(sketch: Sketch, ref: PointRef): boolean {
+  if (ref.site !== 'start' && ref.site !== 'end') return false
+  return sketch.entities.some(e => e.id === ref.entityId && (e.kind === 'line' || e.kind === 'arc'))
+}
+
+/** A coincident joining two path ends, line or arc (the corner of a drawn outline). */
+export function isLineEndJoin(sketch: Sketch, c: SketchConstraint): boolean {
+  return c.kind === 'coincident' && isLineEnd(sketch, c.a) && isLineEnd(sketch, c.b)
+}
+
+/** A plain filled dot, for an end join drawn without its badge. */
+export function joinDotMaterial(colorHex: number): THREE.SpriteMaterial {
+  const key = `__join_dot__|${colorHex}`
+  const cached = badgeMaterialCache.get(key)
+  if (cached) return cached
+  const px = 32
+  const canvas = document.createElement('canvas')
+  canvas.width = px
+  canvas.height = px
+  const ctx = canvas.getContext('2d')
+  // no 2D canvas (jsdom): a plain colour sprite, still one per corner
+  if (!ctx) {
+    const plain = new THREE.SpriteMaterial({ color: colorHex, depthTest: false, toneMapped: false })
+    badgeMaterialCache.set(key, plain)
+    return plain
+  }
+  ctx.beginPath()
+  ctx.arc(px / 2, px / 2, px / 2 - 2, 0, Math.PI * 2)
+  ctx.fillStyle = `#${colorHex.toString(16).padStart(6, '0')}`
+  ctx.fill()
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false, transparent: true })
+  badgeMaterialCache.set(key, mat)
+  return mat
+}
 
 export function badgeMaterial(text: string, colorHex: number): THREE.SpriteMaterial {
   const key = `${text}|${colorHex}`
@@ -1285,6 +1361,8 @@ export class SketchLayer {
   private lastWorldPerPixel = 1
 
   private badgeSprites: THREE.Sprite[] = []
+  /** Plain end-join dots (view.plainEndJoins): drawn only, never picked. */
+  private joinDots: { sprite: THREE.Sprite; world: THREE.Vector3 }[] = []
   private badgeRecords: BadgeRecord[] = []
   private readonly pointWorldPerPixel?: (at: Vec2, localZ?: number) => number
   private readonly projectToScreen?: (at: Vec2, localZ?: number) => Vec2 | null
@@ -1436,6 +1514,7 @@ export class SketchLayer {
       this.lastWorldPerPixel = worldPerPixel
       const scale = 1 / Math.max(worldPerPixel, 1e-9)
       for (const m of this.dashedMats) m.scale = scale
+      for (const m of this.hoverUnderlayMats) if (m.dashed) m.dashScale = scale
     }
 
     // The origin scale can stay constant while an oblique perspective camera
@@ -1445,6 +1524,10 @@ export class SketchLayer {
       const record = this.badgeRecords[i]
       const s = BADGE_PX * this.worldPerPixelAt(record.world)
       this.badgeSprites[i].scale.set(s, s, 1)
+    }
+    for (const dot of this.joinDots) {
+      const s = JOIN_DOT_PX * this.worldPerPixelAt(dot.world)
+      dot.sprite.scale.set(s, s, 1)
     }
     for (const record of this.dimensionRecords) {
       const nextWpp = this.worldPerPixelAt(record.anchor)
@@ -1889,13 +1972,25 @@ export class SketchLayer {
     // by which paint path drew them) -- only PAINT is specialized, matching the origin's own
     // "paint alone is specialized" contract.
     const axisLines: Array<SketchEntity & { kind: 'line' }> = []
+    this.strokeLook = null
 
     for (const e of this.sketch.entities) {
       if (e.kind === 'line' && this.view.axisEntityIds?.has(e.id)) {
         axisLines.push(e)
         continue
       }
-      const color = this.resolveColor(e)
+      // WO-3357 layers in the one sketch environment: a hidden layer's lines are not drawn, and a
+      // line in its plain state takes its layer's colour, line look and weight (a sketch with one
+      // layer keeps the definition colours). Selection, hover and conflicts still win.
+      // (the host's own anchors carry no layer and always draw)
+      const layer = e.layerId === undefined ? null : this.layerOfEntity(e)
+      if (layer !== null && layer.visible === false) continue
+      let color = this.resolveColor(e)
+      const plain = layer !== null && (this.sketch?.layers?.length ?? 0) > 1 && !this.view.selectedIds.has(e.id)
+        && e.id !== this.view.editingId && !this.conflictEntityIds.has(e.id) && e.provenance !== 'projected'
+        && !this.view.blockEditGhostIds?.has(e.id)
+      if (plain && layer !== null) color = new THREE.Color(layer.color).getHex()
+      this.strokeLook = layer === null ? null : { look: layer.lineLook, weight: layer.lineWeight ?? 1 }
       const center = centerPointForEntity(e)
       const centerSelectionId = centerSelectionIdForEntity(e)
       if (center && centerSelectionId) {
@@ -1962,7 +2057,7 @@ export class SketchLayer {
             splineHandles.push(...splineControlMarkers(e.points, true))
             splinePolygons.push(...splineHandleLegs(e.points, e.closed, e.form))
           } else {
-            splineHandles.push(...splineControlMarkers(e.points, this.view.glyphsVisible))
+            splineHandles.push(...splineControlMarkers(e.points, this.view.glyphsVisible || this.view.glyphsFocus === true))
           }
           break
         case 'text': {
@@ -2208,6 +2303,7 @@ export class SketchLayer {
     // endpoint markers, no length label, reads as a reference line rather than drawn geometry --
     // while the underlying entity is a concrete finite length (sketchAnchors.ts), so paint extent
     // and pick extent are the SAME two points by construction.
+    this.strokeLook = null
     for (const axis of axisLines) {
       const geo = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(axis.start.x, axis.start.y, 0),
@@ -2345,35 +2441,67 @@ export class SketchLayer {
       this.group.add(cloud)
     }
 
-    if (this.view.glyphsVisible) this.buildBadges()
+    if (this.view.glyphsVisible) this.buildBadges(false)
+    else if (this.view.glyphsFocus === true) this.buildBadges(true)
     this.buildDimensionGraphics()
   }
 
   // ---- Constraint glyph badges ---------------------------------------------
 
-  private buildBadges() {
+  private buildBadges(focus: boolean) {
     const sk = this.sketch!
     const conflicting = new Set(sk.solveStatus?.conflicting ?? [])
+    // focus: only the badges of what is selected or hovered (a constraint, or an entity it names)
+    const near = new Set(this.view.selectedIds)
+    if (this.hoverId !== null) near.add(this.hoverId)
+    // a picked end or centre point is an encoded selection id ending in its owner's id
+    for (const id of [...near]) {
+      const at = id.lastIndexOf(':')
+      if (at >= 0) { try { near.add(decodeURIComponent(id.slice(at + 1))) } catch { /* not encoded */ } }
+    }
+    const shown = (c: SketchConstraint) => !focus || conflicting.has(c.id) || near.has(c.id) || constraintNames(c).some(id => near.has(id))
 
     // Cluster badges sharing an anchor (e.g. coincident + fix on the same
     // corner) so they lay out in a row instead of stacking.
     interface Pending { constraintId: string; text: string; color: number }
     const clusters = new Map<string, { world: Vec2; items: Pending[] }>()
+    // plainEndJoins: one dot per corner where two line ends meet (the first join's colour)
+    const dots = new Map<string, { world: Vec2; color: number }>()
 
     for (const c of sk.constraints) {
       if (c.id === this.view.originAnchorFixId) continue
       if (this.view.axisFixIds?.has(c.id)) continue
+      if (!shown(c)) continue
       const text = BADGE_TEXT[c.kind]
       let color: number = asNumber('--sketch-badge')
       if (conflicting.has(c.id)) color = SKETCH_COLORS.conflict
       if (this.hoverId === c.id) color = hoverColor(color)
       if (this.view.selectedIds.has(c.id)) color = SKETCH_COLORS.selected
+      if (this.view.plainEndJoins === true && isLineEndJoin(sk, c) && !conflicting.has(c.id) && !this.view.selectedIds.has(c.id)) {
+        for (const anchor of constraintBadgeAnchors(sk, c)) {
+          const key = `${Math.round(anchor.x * 10)},${Math.round(anchor.y * 10)}`
+          if (!dots.has(key)) dots.set(key, { world: anchor, color })
+        }
+        continue
+      }
       for (const anchor of constraintBadgeAnchors(sk, c)) {
         const key = `${Math.round(anchor.x * 10)},${Math.round(anchor.y * 10)}`
         const cluster = clusters.get(key) ?? { world: anchor, items: [] }
         cluster.items.push({ constraintId: c.id, text, color })
         clusters.set(key, cluster)
       }
+    }
+
+    for (const { world, color } of dots.values()) {
+      const sprite = new THREE.Sprite(joinDotMaterial(color))
+      const at = new THREE.Vector3(world.x, world.y, 0)
+      sprite.position.copy(at)
+      const s = JOIN_DOT_PX * this.worldPerPixelAt(world)
+      sprite.scale.set(s, s, 1)
+      sprite.renderOrder = 10
+      sprite.name = '__join_dot__'
+      this.group.add(sprite)
+      this.joinDots.push({ sprite, world: at })
     }
 
     for (const { world, items } of clusters.values()) {
@@ -2607,6 +2735,7 @@ export class SketchLayer {
       transparent: opacity < 1,
       opacity,
       depthTest: false,
+      depthWrite: false,
       toneMapped: false,
     })
     mat.resolution.copy(this.resolution)
@@ -2628,31 +2757,44 @@ export class SketchLayer {
     color: number,
     construction: boolean
   ) {
-    const geo = new THREE.BufferGeometry().setFromPoints(pts)
-    let line: THREE.Line
-    if (construction) {
-      const mat = new THREE.LineDashedMaterial({
-        color: dimColor(color),
-        dashSize: 6,
-        gapSize: 4,
-        scale: 1 / Math.max(this.lastWorldPerPixel, 1e-9),
-        toneMapped: false,
-        depthTest: false,
-        depthWrite: false,
-      })
-      line = new THREE.Line(geo, mat)
-      line.computeLineDistances()
-      this.dashedMats.push(mat)
-    } else {
-      const mat = new THREE.LineBasicMaterial({
-        color,
-        toneMapped: false,
-        depthTest: false,
-        depthWrite: false,
-      })
-      line = new THREE.Line(geo, mat)
-    }
+    const stroke = this.strokeLook
+    const look = construction ? 'dashed' : stroke?.look ?? 'solid'
+    // Explicit layer weights remain available; the normal entity stroke is the approved 1.5 px.
+    const width = !construction && stroke && stroke.weight > 1 ? stroke.weight : SKETCH_STROKE_WIDTH_PX
+    this.addWeightedPolyline(entityId, pts, construction ? dimColor(color) : color, look, width, construction ? [6, 4] : undefined)
+  }
+
+  /** The stroke look of the entity being drawn (set per entity in rebuild; null = plain). */
+  private strokeLook: { look: SketchLayerRecord['lineLook']; weight: number } | null = null
+
+  /** The layer an entity is on, or null for a sketch without layers. */
+  private layerOfEntity(e: SketchEntity): SketchLayerRecord | null {
+    const layers = this.sketch?.layers
+    if (!Array.isArray(layers) || layers.length === 0) return null
+    const id = e.layerId ?? this.sketch?.currentLayerId
+    return layers.find((l) => l.id === id) ?? null
+  }
+
+  /** A heavier stroke (screen px), solid or with the layer's dashes. */
+  private addWeightedPolyline(entityId: string, pts: THREE.Vector3[], color: number, look: SketchLayerRecord['lineLook'], weightPx: number, dashOverride?: readonly [number, number]) {
+    const src = weightPx === SKETCH_STROKE_WIDTH_PX ? pts : pts.length >= 3 ? pts : densifyPolyline(pts, 8)
+    const positions: number[] = []
+    for (const p of src) positions.push(p.x, p.y, p.z)
+    const geo = new LineGeometry()
+    geo.setPositions(positions)
+    const dash = dashOverride ?? LINE_LOOK_DASH_PX[look]
+    const wpp = Math.max(this.lastWorldPerPixel, 1e-9)
+    const mat = new LineMaterial({
+      color, linewidth: weightPx, worldUnits: false, depthTest: false, depthWrite: false, toneMapped: false,
+      transparent: true, opacity: 1,
+      dashed: dash !== null, dashSize: dash ? dash[0] : 1, gapSize: dash ? dash[1] : 1, dashScale: 1 / wpp,
+    })
+    mat.resolution.copy(this.resolution)
+    const line = new Line2(geo, mat)
+    line.computeLineDistances()
+    line.frustumCulled = false
     line.name = entityId
+    this.hoverUnderlayMats.push(mat)
     this.group.add(line)
   }
 
@@ -2742,6 +2884,7 @@ export class SketchLayer {
     this.dashedMats = []
     this.hoverUnderlayMats = []
     this.badgeSprites = []
+    this.joinDots = []
     this.badgeRecords = []
     this.dimensionRecords = []
   }

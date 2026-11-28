@@ -24,6 +24,8 @@ import { geometryWorldBounds, isWorkholdingGeometry, resolveOwningStock } from '
 import { DERIVED_STOCK_ID } from './migrateHierarchy'
 import { isModelOriginGeometry, type ModelOriginCandidate } from '../lib/cam/modelOrigin'
 import type { ModelItemPlacementRegistryEntry } from '../lib/cam/modelItemPlacement'
+import { validatePersistedSmartHeightState } from '../lib/cam/smartHeights/authority'
+import { padXyBySides } from '../kernel/world/autoMargins'
 
 /** Mirrors dispatchGeo.ts's own NO_PLACEMENTS constant - a shared empty list so
  *  a caller with no Placement context yet gets the byte-identical pre-Stage-3
@@ -94,14 +96,39 @@ export function derivedStockMembers(
   stock: PhysicalStock,
   geometry: ReadonlyArray<ImportedGeometry>,
   allStocks?: ReadonlyArray<PhysicalStock>,
+  // C-22: the parts the project's setups link (linkedPartIds). Given, the catch-all folds in
+  // only a model row some setup links: a part modelled in Design that no setup holds yet leaves
+  // the stock (and every setup's work origin and depths) as they were. Absent = fold every one.
+  linked?: ReadonlySet<string>,
 ): ImportedGeometry[] {
   // WO-1572: workholding is never a stock member, whatever its stockId says.
   return geometry.filter(
     (geo) =>
       !isWorkholdingGeometry(geo) &&
       (geo.stockId === stock.id ||
-        (allStocks !== undefined && effectiveStockIdForCompute(geo, [], allStocks) === stock.id)),
+        (allStocks !== undefined && effectiveStockIdForCompute(geo, [], allStocks) === stock.id
+          && isLinkedRow(geo, linked))),
   )
+}
+
+/** C-22: the part ids the setups link (a geometry row's id or a model item's id), or undefined
+ *  when every part counts: no setups yet, or a setup that lists no parts (it holds them all). A
+ *  turned-over setup reads its first side's list. */
+export function linkedPartIds(setups: ReadonlyArray<Pick<Setup, 'partLinks' | 'flipOf'>> | undefined): ReadonlySet<string> | undefined {
+  if (setups === undefined || setups.length === 0) return undefined
+  const ids = new Set<string>()
+  for (const setup of setups) {
+    if (Array.isArray(setup.partLinks)) { for (const link of setup.partLinks) ids.add(link.partId); continue }
+    if (setup.flipOf !== undefined) continue
+    return undefined
+  }
+  return ids
+}
+
+function isLinkedRow(geo: ImportedGeometry, linked: ReadonlySet<string> | undefined): boolean {
+  if (linked === undefined || linked.has(geo.id)) return true
+  return (geo.modelItemId !== undefined && linked.has(geo.modelItemId))
+    || (geo.partItemId !== undefined && linked.has(geo.partItemId))
 }
 
 /**
@@ -119,7 +146,7 @@ export function derivedStockMembers(
 export function deriveStockBounds(
   stock: PhysicalStock,
   geometry: ReadonlyArray<ImportedGeometry>,
-  sceneStock: Pick<SceneStock, 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom'>,
+  sceneStock: Pick<SceneStock, 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom' | 'autoOffsetSides'>,
   placementRecords: readonly ModelItemPlacementRegistryEntry[] = NO_PLACEMENTS,
   // AUTOSTOCK-MODEL-FAIL fix: the full stocks list, passed ONLY by the callers
   // that produce the RENDERED / WCS-anchoring bounds (rederiveDerivedStockBounds,
@@ -139,11 +166,13 @@ export function deriveStockBounds(
   // GEO-UNIFY's model rows opened. Omitting allStocks = byte-identical prior
   // behavior (the dispatch/compute per-stock path stays strict, fail-loud).
   allStocks?: ReadonlyArray<PhysicalStock>,
+  // C-22: see derivedStockMembers.
+  linked?: ReadonlySet<string>,
 ): BoundingBox | null {
   if (stock.mode === 'explicit') return stock.bounds
 
   let box: { min: Vec3; max: Vec3 } | null = null
-  for (const geo of derivedStockMembers(stock, geometry, allStocks)) {
+  for (const geo of derivedStockMembers(stock, geometry, allStocks, linked)) {
     const b = geometryWorldBounds(geo, placementRecords)
     if (!b) continue
     if (!box) {
@@ -159,11 +188,12 @@ export function deriveStockBounds(
   }
   if (!box) return null
 
-  const off = sceneStock.autoOffsetXY
-  const min: Vec3 = { x: box.min.x - off, y: box.min.y - off, z: box.min.z - (sceneStock.autoOffsetZBottom ?? 0) }
+  // P7-20: each side its own margin (absent = autoOffsetXY on every side, the prior box exactly)
+  const xy = padXyBySides(box, sceneStock)
+  const min: Vec3 = { x: xy.minX, y: xy.minY, z: box.min.z - (sceneStock.autoOffsetZBottom ?? 0) }
   const max: Vec3 = {
-    x: box.max.x + off,
-    y: box.max.y + off,
+    x: xy.maxX,
+    y: xy.maxY,
     z: box.max.z + sceneStock.autoOffsetZTop,
   }
   return boundingBoxFrom(min, max)
@@ -444,6 +474,14 @@ function opGeometryId(op: Operation): string | undefined {
   return (op.params as { geometryId?: string } | undefined)?.geometryId
 }
 
+export const TRANSFER_GEOMETRY_MISSING_PREFIX = 'Missing geometry in '
+
+export function operationStockFootprintId(op: Pick<Operation, 'smartHeight'>): string | undefined {
+  const validated = validatePersistedSmartHeightState(op.smartHeight)
+  const scope = validated.ok ? validated.state.intent.machining.scope.value : undefined
+  return scope?.kind === 'stock_footprint' ? scope.stockId : undefined
+}
+
 /**
  * Resolve the single stock id one operation cuts on, or undefined when it is
  * UNRESOLVABLE (no geometry selection, missing/unassigned geometry, dangling
@@ -465,11 +503,19 @@ function resolveOpStockId(
   stocks: ReadonlyArray<PhysicalStock>,
   nests: ReadonlyArray<NestRecord>,
 ): string | undefined {
-  const geometryId = opGeometryId(op)
-  if (geometryId === undefined) return undefined
-
   const existing = (id: string | undefined): boolean =>
     id !== undefined && stocks.some((s) => s.id === id)
+
+  if (op.geometryBindingSetupId !== undefined) {
+    // Retained missing picks are not claims on their former stock. The operation
+    // itself reports the missing reference and cannot publish a toolpath.
+    if (op.status === 'error' && op.errorMessage?.startsWith(TRANSFER_GEOMETRY_MISSING_PREFIX)) return undefined
+    const footprint = operationStockFootprintId(op)
+    if (footprint !== undefined) return existing(footprint) ? footprint : undefined
+  }
+
+  const geometryId = opGeometryId(op)
+  if (geometryId === undefined) return undefined
 
   if (geometryId === '__all__') {
     // resolveOwningStock throws on a span/unassigned '__all__' — that is the

@@ -59,14 +59,14 @@ function mirrorDoc(withMirror = true): FeatureDag {
 }
 
 describe('WO-3244 Body Transform persistence', () => {
-  it('the modeling schema is 9', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(9)
+  it('the modeling schema is 9 or later (10 since WO-3239, 11 since WO-3247)', () => {
+    expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(9)
   })
 
-  it('round-trips the payload byte-for-byte at schema 9 with no migration applied', () => {
+  it('round-trips the payload byte-for-byte at the current schema with no migration applied', () => {
     const dag = mirrorDoc()
     const loaded = loadDocumentArchive(createDocumentArchive({ dag, elementMapDeltas: [] }))
-    expect(loaded.manifest.schemaVersion).toBe(9)
+    expect(loaded.manifest.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     expect(loaded.migrationsApplied).toEqual([])
     const node = loaded.dag.getNode('F2')!
     expect(node.payload).toEqual({
@@ -77,7 +77,7 @@ describe('WO-3244 Body Transform persistence', () => {
     expect(parseBodyTransformPayload(node.payload)).toEqual(node.payload)
   })
 
-  it('opens a schema 8 file unchanged, restamped to 9 by the identity step', () => {
+  it('opens a schema 8 file unchanged, restamped to the current schema by the identity steps', () => {
     const dag = mirrorDoc(false)
     const current = createDocumentArchive({ dag, elementMapDeltas: [] })
     let v8Document = ''
@@ -86,7 +86,7 @@ describe('WO-3244 Body Transform persistence', () => {
       v8Document = stableStringify(document)
     })
     const loaded = loadDocumentArchive(v8)
-    expect(loaded.manifest.schemaVersion).toBe(9)
+    expect(loaded.manifest.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     // the identity stamp step, like v7 -> v8, records no applied migration
     expect(loaded.migrationsApplied).toEqual([])
     expect(stableStringify(JSON.parse(loaded.dag.serialize()))).toBe(stableStringify((JSON.parse(v8Document) as { dag: unknown }).dag))
@@ -94,7 +94,7 @@ describe('WO-3244 Body Transform persistence', () => {
 
   it('refuses a file from a newer loader rather than showing part of its history', () => {
     const newer = rewriteArchive(createDocumentArchive({ dag: mirrorDoc(), elementMapDeltas: [] }), (manifest) => {
-      manifest.schemaVersion = 10
+      manifest.schemaVersion = CURRENT_SCHEMA_VERSION + 1
     })
     expect(() => loadDocumentArchive(newer)).toThrow(FutureSchemaVersionError)
   })
@@ -109,7 +109,9 @@ describe('WO-3244 Body Transform persistence', () => {
     ['no source', { sourceBodyId: '' }],
     ['no plane', { transform: { kind: 'mirror' } }],
     ['unknown transform', { transform: { kind: 'scale', planeNodeId: 'datum:YZ' } }],
-    ['copy result (not in this slice)', { result: 'copy' }],
+    // WO-3245 made 'copy' (New body) a valid result - repinned below; any
+    // other result is still malformed.
+    ['unknown result', { result: 'clone' }],
   ])('a malformed payload (%s) names its feature and calls no kernel', async (_label, patch) => {
     const payload = { ...mirrorReplacePayload({ sourceBodyId: 'B1', planeNodeId: 'datum:YZ', name: 'Mirror F2' }), ...patch }
     expect(parseBodyTransformPayload(payload)).toBeUndefined()
@@ -135,6 +137,18 @@ describe('WO-3244 Body Transform persistence', () => {
       refusalText: bodyTransformRefusalText,
     })
     expect(transformBody).toHaveBeenCalledWith({ featureId: 'F2', body: 7, transform: { kind: 'mirror', plane }, identity: 'replace' })
+  })
+
+  it('WO-3245: a New body (result copy) is a valid payload and replays with copy identity', async () => {
+    const payload = { ...mirrorReplacePayload({ sourceBodyId: 'B1', planeNodeId: 'datum:YZ', name: 'Mirror F2' }), result: 'copy' }
+    expect(parseBodyTransformPayload(payload)).toMatchObject({ sourceBodyId: 'B1', result: 'copy' })
+    const plane: PlaneDef = { origin: { x: 20, y: 0, z: 0 }, normal: { x: 1, y: 0, z: 0 }, xDir: { x: 0, y: 1, z: 0 } }
+    const transformBody = vi.fn(async () => ({ ok: true, diagnostics: [] }))
+    await replayBodyTransform(
+      { id: 'F2', kind: 'feature', consumes: ['B1', 'datum:YZ'], refs: [], payload, degraded: false, diagnostics: [], lastGoodBoundTo: {} } as never,
+      { client: { transformBody }, lookupLiveBody: (id) => (id === 'B1' ? 7 as BodyHandle : undefined), resolvePlane: (id) => (id === 'datum:YZ' ? plane : undefined), refusalText: bodyTransformRefusalText },
+    )
+    expect(transformBody).toHaveBeenCalledWith({ featureId: 'F2', body: 7, transform: { kind: 'mirror', plane }, identity: 'copy' })
   })
 
   it('a consumed source refuses by name', async () => {

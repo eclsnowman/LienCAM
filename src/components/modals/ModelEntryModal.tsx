@@ -15,11 +15,12 @@
 
 import { useText } from '../../i18n'
 import { useEffect, useRef } from 'react'
-import { X, Box, Plus } from 'lucide-react'
+import { X, Box, Plus } from './modalIcons'
 import { useCamStore } from '../../store'
 import type { ImportedGeometry, ModelItemRecord } from '../../types'
 import { isWrappableGeometryRow } from '../../lib/cam/modelOrigin'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 // Module-level stable reference -- `s.project.modelItems ?? []` INSIDE a
 // zustand selector mints a NEW array every call when modelItems is
@@ -87,6 +88,7 @@ export function ModelEntryModal() {
   return (
     // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- MODAL-
     // GOVERNED scrim in the UI-70 census.
+    <ModalHost>
     <div className="modal-backdrop" data-ui78-sanctioned="" ref={backdropRef} onMouseDown={closeModal}>
       <div
         className="modal-container model-entry-modal"
@@ -153,5 +155,6 @@ export function ModelEntryModal() {
         </div>
       </div>
     </div>
+    </ModalHost>
   )
 }

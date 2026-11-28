@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2090: the Model screen's Shell and Draft on an STL body.
 //
 // The app's own STL export of test_fixtures/brep/fix_plate_holes.step (a
@@ -29,7 +30,7 @@ import { recognizeMeshFeatures } from '../../mesh/recognition'
 import { weldMesh } from '../../mesh/recognition/topology'
 import type { MeshBuffers } from '../../mesh/types'
 
-const fixtureBytes = readFileSync(new URL('../evidence/WO-2090/export-fix-plate-holes.stl', import.meta.url))
+const fixtureBytes = readFileSync(fixturePath(new URL('../fixtures/WO-2090/export-fix-plate-holes.stl', import.meta.url)))
 const NAME = 'export-fix-plate-holes.stl'
 const W = 100
 const H = 60

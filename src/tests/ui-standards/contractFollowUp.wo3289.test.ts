@@ -16,7 +16,7 @@ import { tokenCss, WIDGET } from '../../theme/tokens'
 import { typedMock } from '../support/typedMock'
 
 const connect = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/units/format/appPrefs', () => typedMock<typeof import('../../lib/units/format/appPrefs')>({ connectAppUnitPrefs: connect }))
+vi.mock('../../lib/units/format/appPrefs', async () => typedMock<typeof import('../../lib/units/format/appPrefs')>({ ...(await vi.importActual<typeof import('../../lib/units/format/appPrefs')>('../../lib/units/format/appPrefs')), connectAppUnitPrefs: connect }))
 const { Ui2Root } = await import('../../ui2/Ui2Root')
 
 afterEach(cleanup)

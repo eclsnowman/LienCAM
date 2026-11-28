@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { validFacts } from './authoringFacts.wo2914'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
@@ -8,7 +9,7 @@ import type { OperationAuthoringFacts, AuthoringText, SetupAuthoringFacts } from
 import type { OperationType } from '../../types'
 
 const text: AuthoringText = (key, args) => key + (args ? JSON.stringify(args) : '')
-const oracle = runInNewContext(JSON.parse(readFileSync('src/tests/evidence/WO-2914/dialog-oracle.json', 'utf8')).oracle) as
+const oracle = runInNewContext(JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2914/dialog-oracle.json'), 'utf8')).oracle) as
   (facts: OperationAuthoringFacts, text: AuthoringText) => { canCreate: boolean; message?: string }
 
 const operationTypes = Object.keys(OPERATION_REGISTRY) as OperationType[]

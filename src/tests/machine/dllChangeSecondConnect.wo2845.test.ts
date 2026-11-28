@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 // WO-2845 (ADR-0058 D4): a changed UC100.dll waits for a second Connect press.
 // Owner 2026-10-15: "We have no control over what software version a user has
@@ -25,7 +26,7 @@ import { pathToFileURL } from 'node:url'
 import { bridgeNotStartedSentence, restartBridge, startBridge } from '../../lib/machine/bridgeHost'
 
 const BRIDGE = path.resolve('pendant/uccnc-bridge')
-const SIM = path.resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const SIM = path.resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 const PROFILE = path.resolve('docs/machine/profiles/LienCNCV2.pro')
 const csc = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const canRun = process.platform === 'win32' && existsSync(csc)
@@ -57,7 +58,7 @@ function install(name: string, fileVersion: string): string {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
+const sha256 = (file: string) => createHash('sha256').update(readFileSync(fixturePath(file))).digest('hex')
 
 /** One hosted bridge start (electron/main.cjs sets LIENCAM_BRIDGE_HOST_CONSOLE=1). */
 async function start(label: string, port: number, args: string[]): Promise<Run> {
@@ -76,14 +77,14 @@ async function start(label: string, port: number, args: string[]): Promise<Run> 
   let exited = false
   child.on('exit', (code) => { exitCode = code; exited = true })
   const logFile = path.join(kitDir, 'liencam-bridge.log')
-  const log = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '')
+  const log = () => (existsSync(logFile) ? readFileSync(fixturePath(logFile), 'utf8') : '')
   for (let i = 0; i < 160 && !exited && !/listening on ws/.test(log()); i++) await sleep(125)
   const listening = /listening on ws/.test(log())
   if (!exited) child.kill()
   for (let i = 0; i < 40 && !exited; i++) await sleep(50)
   if (pending) stdout.push(pending)
   const pinsFile = path.join(kitDir, PINS)
-  const run: Run = { exitCode: listening ? null : exitCode, listening, stdout, log: log(), pins: existsSync(pinsFile) ? readFileSync(pinsFile, 'utf8') : null }
+  const run: Run = { exitCode: listening ? null : exitCode, listening, stdout, log: log(), pins: existsSync(pinsFile) ? readFileSync(fixturePath(pinsFile), 'utf8') : null }
   runs[label] = run
   return run
 }
@@ -227,10 +228,10 @@ describe.skipIf(!canRun)('WO-2845 browser route: the supervisor carries the seco
     expect(await startBridge(PORT, toA, { operatorPress: true })).toMatchObject({ ok: false, reason: 'exited', lastExit: { code: 12 } })
     // The automatic start when Control opens never accepts.
     expect(await startBridge(PORT, toA)).toMatchObject({ ok: false, reason: 'exited', lastExit: { code: 12 } })
-    expect(board({ pins: readFileSync(path.join(kitDir, PINS), 'utf8') } as Run)).toMatchObject({ dllSha256: shaB, pendingDllSha256: shaA })
+    expect(board({ pins: readFileSync(fixturePath(path.join(kitDir, PINS)), 'utf8') } as Run)).toMatchObject({ dllSha256: shaB, pendingDllSha256: shaA })
     // The second press opens A, which becomes the record.
     expect(await restartBridge(PORT, toA, { operatorPress: true })).toMatchObject({ ok: true, port: PORT })
-    expect(board({ pins: readFileSync(path.join(kitDir, PINS), 'utf8') } as Run)).toMatchObject({ dllSha256: shaA, pendingDllSha256: null })
+    expect(board({ pins: readFileSync(fixturePath(path.join(kitDir, PINS)), 'utf8') } as Run)).toMatchObject({ dllSha256: shaA, pendingDllSha256: null })
   }, 60_000)
 
   it("the browser hears why: exit 12 carries the bridge's own line, not a bare exit code", async () => {
@@ -251,7 +252,7 @@ describe.skipIf(!canRun)('WO-2845 browser route: the supervisor carries the seco
   // options are the ones its restartBridge call passes as written; the route
   // after that is the real one. Runs after the row above: B waits, pending.
   it('the status-row Reconnect after the line is the second press: Reconnect opens B', async () => {
-    const source = readFileSync(path.resolve('src/components/machine/ControlTransportBar.tsx'), 'utf8')
+    const source = readFileSync(fixturePath(path.resolve('src/components/machine/ControlTransportBar.tsx')), 'utf8')
     const call = source.match(/await restartBridge\(port, bridgeLaunchSettings(?:, (\{[^}]*\}))?\)/)
     expect(call, 'the Reconnect call in ControlTransportBar.tsx').not.toBeNull()
     const reconnectOptions = call![1] ? (new Function(`return (${call![1]})`)() as { operatorPress?: boolean }) : {}
@@ -262,7 +263,7 @@ describe.skipIf(!canRun)('WO-2845 browser route: the supervisor carries the seco
     expect(await startBridge(PORT, toB, { operatorPress: true })).toMatchObject({ ok: false, reason: 'exited', lastExit: { code: 12 } })
     // Reconnect opens B.
     expect(await restartBridge(PORT, toB, reconnectOptions)).toMatchObject({ ok: true, port: PORT })
-    expect(board({ pins: readFileSync(path.join(kitDir, PINS), 'utf8') } as Run)).toMatchObject({ dllSha256: shaB, pendingDllSha256: null })
+    expect(board({ pins: readFileSync(fixturePath(path.join(kitDir, PINS)), 'utf8') } as Run)).toMatchObject({ dllSha256: shaB, pendingDllSha256: null })
   }, 60_000)
 })
 
@@ -330,7 +331,7 @@ function loadMain(options: { env?: Record<string, string | undefined>; userData?
   const moduleValue = { exports: {} as MainApi }
   // main.cjs's own relative requires (./agentChannel.cjs) resolve beside it.
   const realRequire = createRequire(path.resolve('electron/main.cjs'))
-  vm.runInNewContext(readFileSync(path.resolve('electron/main.cjs'), 'utf8'), {
+  vm.runInNewContext(readFileSync(fixturePath(path.resolve('electron/main.cjs')), 'utf8'), {
     AbortSignal, Buffer, Date, Promise, Response, URL,
     __dirname: path.resolve('electron'),
     clearTimeout, console, exports: moduleValue.exports, fetch,

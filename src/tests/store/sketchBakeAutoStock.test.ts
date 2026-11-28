@@ -143,7 +143,7 @@ function addRect(idPrefix: string, x0: number, y0: number, x1: number, y1: numbe
 describe('P0: auto stock re-wraps sketch-origin geometry', () => {
   it('CREATE: finishing a new sketch re-derives the auto stock bounds from the baked loops', () => {
     useCamStore.getState().setViewerMode('sketch')
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     addRect('r1', 0, 0, 10, 10)
     useCamStore.getState().finishSketch()
 
@@ -168,14 +168,14 @@ describe('P0: auto stock re-wraps sketch-origin geometry', () => {
   it('EDIT: re-opening the sketch and re-baking bigger geometry re-wraps the stock', () => {
     // Create pass: 10x10 rect.
     useCamStore.getState().setViewerMode('sketch')
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     addRect('r1', 0, 0, 10, 10)
     useCamStore.getState().finishSketch()
     const before = derivedBounds()
     expect(before.max.x).toBeCloseTo(10 + OFF_XY, 9)
 
     // Edit pass: re-open the STORED document, add a second, farther rectangle.
-    const stored = sketchPart(layerId)!.sketches!.find((sk) => sk.layerId === layerId)!
+    const stored = sketchPart(layerId)!.sketches!.find((sk) => sk.currentLayerId === layerId)!
     useCamStore.getState().setActiveSketch(stored)
     useCamStore.getState().setViewerMode('sketch')
     addRect('r2', 20, 0, 50, 30)
@@ -195,13 +195,13 @@ describe('P0: auto stock re-wraps sketch-origin geometry', () => {
   it('EDIT (shrink): re-baking smaller geometry shrinks the stock (no stale large box)', () => {
     // Create pass: big 50x30 rect.
     useCamStore.getState().setViewerMode('sketch')
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     addRect('big', 0, 0, 50, 30)
     useCamStore.getState().finishSketch()
     expect(derivedBounds().max.x).toBeCloseTo(50 + OFF_XY, 9)
 
     // Edit pass: delete the big rect, draw a small 10x10 instead.
-    const stored = sketchPart(layerId)!.sketches!.find((sk) => sk.layerId === layerId)!
+    const stored = sketchPart(layerId)!.sketches!.find((sk) => sk.currentLayerId === layerId)!
     useCamStore.getState().setActiveSketch(stored)
     useCamStore.getState().setViewerMode('sketch')
     for (const suffix of ['b', 'r', 't', 'l']) {

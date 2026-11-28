@@ -1,5 +1,5 @@
 // WO-3038 (alpha.3 A3-07): the medial-axis filters, generalised from today's V-carve pruning
-// (src/lib/cam/vcarve2d/medialAxis.ts, read-only) into declared rules. Thresholds come from
+// (src/lib/cam/vcarve2d/medialAxis.ts, now a thin adapter) into declared rules. Thresholds come from
 // parameters.ts at today's values.
 //
 // 1. Secondary-edge removal: a Delaunay edge joining CONSECUTIVE samples on one contour is a

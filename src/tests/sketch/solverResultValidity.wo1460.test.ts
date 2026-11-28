@@ -95,7 +95,7 @@ function ref(entityId: string, site: PointRef['site']): PointRef {
 function mk(
   entities: SketchEntity[], constraints: SketchConstraint[], dimensions: SketchDimension[] = [],
 ): Sketch {
-  return { id: 'sk', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
 }
 function lineOf(entities: SketchEntity[], id: string) {
   const e = entities.find((x) => x.id === id)

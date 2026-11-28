@@ -245,22 +245,6 @@
       "why": "Escape closes the CAM tree context menu, CAPTURE phase deliberately (it must run before the tree key handlers underneath). Mounted only while the menu is open, which requires a CAM-host right-click."
     },
     {
-      "file": "src/components/sketch3dlab/Sketch3dLabPage.tsx",
-      "line": 240,
-      "event": "keydown",
-      "phase": "bubble",
-      "handler": "onKeyDown",
-      "anchor": "declaration",
-      "chords": {
-        "atoms": [
-          "key|eq|escape"
-        ]
-      },
-      "ordinal": 0,
-      "disposition": "both/global",
-      "why": "Escape on the STANDALONE ?sketch3dlab=1 route. Out of the workspace routing contract by construction, not by scoping: App.tsx:58 early-returns this page INSTEAD of CamApp, so neither workspace, neither history owner, and no other listener in this census exists on that route. Recorded as both/global because the closed disposition set has no \"standalone route\" value and global-to-its-route is the truthful reading; the census asserts it so a future edit that mounts this page inside the workspace axis has to revisit it."
-    },
-    {
       "file": "src/components/toolbar/TopToolbar.tsx",
       "line": 86,
       "event": "keydown",
@@ -348,7 +332,7 @@
       "why": "P2. G / Shift+G (regenerate op, generate all), N (new operation), Delete/Backspace (delete the selected CAM tree item). INT-13C scopes the whole hook to workspace === \"cam\". Every action it fires is a CAM project mutation, so none of them has any meaning in the Model workspace -- and N was a REAL, live collision with the workbench N-pick (SolidsWorkbenchPage.tsx#2, same bare key, both bubble, both unconditional): pressing N in the Model workspace armed the N-pick AND opened CAM's New Operation modal on top of it. G collided the same way with the sketcher's text tool (SKETCH_TOOL_SHORTCUTS.g) whenever a workbench sketch was open, because this hook's sketch guard reads CAM's viewer.mode and cannot see a Part-workspace sketch."
     },
     {
-      "file": "src/lib/sketch/sketcher/overlays/SketchContextMenu.tsx",
+      "file": "src/components/sketcher/overlays/SketchContextMenu.tsx",
       "line": 50,
       "event": "keydown",
       "phase": "capture",

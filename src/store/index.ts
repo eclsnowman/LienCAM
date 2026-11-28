@@ -1,18 +1,40 @@
-import { enforceOperationTravel } from '../lib/cam/minimumTravelZ'
+import { invertRigidMat4, multiplyMat4, poseToMat4, transformDirection, transformPoint } from '../lib/workholding/pose'
+import { authoredMachiningProject, setupPlanningToWorld, setupNeedsMachiningFrame, setupMovesFromPlanning, stateInSetupMachiningFrame } from '../lib/cam/setupMachiningFrame'
+import { stockVolume } from '../kernel/world/stock'
+import { stockVolumeInFrame } from '../lib/geometry/stockShape'
+import { machineControllerDefinition } from '../types'
+import { withoutMachineSettingCopies } from '../types'
+import { bindRestoreStore } from '../lib/machine/restoreStoreBinding'
+import { operationInputRefusal } from '../lib/cam/operationInputRefusal'
+import { sectionLoopsForClearing } from '../lib/cam/sectionClearing'
+import { boreLoopSelection, boreLoopOmission } from '../lib/cam/boreSelection'
+import { PERSIST_STORE_VERSION } from './persistVersion'
+import { allBedWorkspaces, allBedModelItems, mapBedWorkspaces, projectOnBed } from '../lib/project/bedWorkspace'
+import { persistedBedWorkspace } from './persistenceRegistry'
+import { bedSwitchPatch, bedDiagnosticsSwitchPatch, bedDiagnosticPatch, emptyBedDiagnostics, type BedDiagnostics, type BedDiagnosticsCache } from './bedWorkspace'
+import { activeBedOf } from '../lib/project/bedMachines'
+import { resolveFloorHopMm } from '../lib/cam/moves'
+import { enforceOperationTravel, minimumTravelZInFrame } from '../lib/cam/minimumTravelZ'
+/** Raster families that link on the stock box when no earlier operation exists. */
+const RAW_BOX_LINK_FAMILIES = new Set(['waterline_3d','steep_shallow_3d','parallel_3d','scallop_3d','pencil_3d'])
 import { frameRef, worldRingsToDisplayLocalMm, type FrameRef } from '../lib/geometry/coordinateFrames'
+import { aggregateEntryNotices } from '../kernel/notices/entryReport'
 import { prepareCamCommands } from '../kernel/camCommands'
 import type { CamCommand, CamCommandResult, CamAuthoringCheck, CamCommandServices } from '../kernel/camCommands'
 import { textFor } from '../i18n'
 import { installOperatorTextLookup } from '../i18n/locales/en/console-and-operator-messages'
 const operatorText = textFor('console-and-operator-messages')
 const tabRemovalText = textFor('tab-removal.wo3221')
+const stockBoundaryText = textFor('stock-boundary.wo3332')
+const surfaceTargetText = textFor('engrave-surface-target.wo3252')
 installOperatorTextLookup(operatorText)
 import type { ReferenceImage2d } from '../referenceImage/referenceImage'
 import { create } from 'zustand'
 import { createJSONStorage, type PersistStorage } from 'zustand/middleware'
+import { deferredSaveStorage } from './deferredSave'
 import type {
   Project, Tool, ToolLibrary, ToolHolder, Setup, Operation, OperationFolder, MachineAction, MachineActionKind, MachineConfig,
-  ImportedGeometry, GeometryFolder, ModelItemRecord, ModelItemPlacementRecord, ViewerState, ShadingMode, PanelId, SceneStock, Vec3, Layer2D, Loop2D, FixedStockItem, AutoStockItem, Workspace, WCS,
+  ImportedGeometry, GeometryFolder, ModelItemRecord, ModelItemPlacementRecord, PartSketchPlane, ViewerState, ShadingMode, PanelId, SceneStock, Vec3, Layer2D, Loop2D, FixedStockItem, AutoStockItem, Workspace, WCS,
   ProjectionPlane, BrepSelection, HoleFeature, CylinderFeature, DetectedFeatureSourceIdentity, PhysicalStock, BoundingBox, AppSettings, NavPresetId, Units,
   NestRecord, BrepTessellationQuality, SimulationEngine, HeightParams, ToolpathMove, SelectedMove,
   ModelBody, ModelBodyDisplay, OriginBinding, FeatureRef, ResolvedHeightSnapshotV1, HeightIntentV1,
@@ -24,6 +46,10 @@ import {
   reconcileCoolantCapability,
   convertParksToMacros,
   machineRapidRate,
+  effectiveRapidRate,
+  machineVelocityCaps,
+  machineFeedCeiling,
+  machineZFeedCeiling,
 } from '../types'
 import type { FeatureVerdict } from '../geom/geom-service'
 import type { GeometrySnapshot } from '../geom'
@@ -37,7 +63,7 @@ import {
 import { modelBodyGeometryFingerprint } from '../lib/cam/modelBodyFingerprint'
 import {
   isModelOriginGeometry, modelOriginRefusal, MODEL_BODY_BINDING_CAPABILITIES,
-  resolveOwningModelItemId, isWrappableGeometryRow,
+  resolveOwningModelItemId, isWrappableGeometryRow, isStlBackedMeshFormat, isProfilePhysicalGeometry,
 } from '../lib/cam/modelOrigin'
 import {
   deriveModelBodyProfile, deriveModelBodySection, deriveModelBodyFace, deriveModelBodyDrillTargets,
@@ -55,6 +81,7 @@ import {
 import {
   cacheModelBodyDisplay, removeCachedModelBodyDisplay, pruneModelBodyDisplayCache,
 } from '../lib/modelBodyDisplayCache'
+import type { EarlierPocketCut } from '../lib/cam/earlierCutRegions'
 import type { ContourParams, ContourTabLocations, PocketParams, DrillParams, BoreParams, ChamferParams, FaceParams, FaceBoundarySource, EngraveParams, VCarveParams, ACParams, ACWorkerPayload, ThreadMillParams, WorkerResponseMsg, WorkerRequestMsg, LoopData, NestWorkerPayload } from '../lib/cam/types'
 import type { NestPart, NestStyle, Spacing, SolverMode, NestResult } from '../lib/cam/nesting/types'
 import { groupLoopsByTopLevelOuter, nestPartGeometryFromLoops } from '../lib/cam/nesting/partGroups'
@@ -73,6 +100,7 @@ import {
 import { createEngineRouter, createEngineSelector, kernelPlanners } from '../kernel/planning'
 import type { FacePilotEnvelope } from '../kernel/planners/face'
 import { stockBottomWcsZ } from '../kernel/world'
+import { autoOffsetsOf, autoSideMargins } from '../kernel/world/autoMargins'
 import type { KeepOutLevel, Obstacle, ObstacleOmission } from '../kernel/workholding/contracts'
 import { suggestTabFractions, type TabSourceRing } from '../lib/viewport/tabPlacement'
 import { pointInPolygon } from '../lib/cam/geometry'
@@ -102,6 +130,9 @@ import {
   buildContourSmartHeightEvidenceContext,
   buildPlanarRoughSmartHeightEvidenceContext,
   compileBrepPlanarRoughTarget,
+  compileStockOutlineTarget,
+  stockClearRunIslandsHeld,
+  stockClearRuns,
   ensureOperationSmartHeightAuthority,
   PLANAR_ROUGH_UNIFORM_MATERIAL_REPRESENTATION,
   resolveAdaptive3dSmartHeights,
@@ -141,12 +172,15 @@ import {
   type SmartHeightEvidenceNode,
   type StableFeatureReference,
   type PlanarRoughCompiledKeepOutLoop,
+  type PlanarRoughTargetCompilationEvidence,
   type ResolvedPlanarRoughSmartHeights,
   type ResolvedHeightPlanV2,
 } from '../lib/cam/smartHeights'
 import { uiReferenceForIntentReference } from '../lib/cam/heightReference'
 import { reresolveModelReferences as reresolveModelRefs, referenceStableIds, type BodyResolution } from '../lib/cam/modelReferenceResolution'
 import { computeContourTabPreviewLoop } from '../lib/cam/contour2d'
+import { contourLoopSide } from '../lib/cam/contourSide'
+import { contourLoopReadings } from '../lib/project/contourSideDefault'
 import {
   hasTabRemovalBinding, planContourTabRemoval, reviewContourTabRemoval, tabRemovalComputeRefusal,
   type ContourTabRemovalComputeRefusal, type ContourTabRemovalRefusal,
@@ -178,7 +212,13 @@ import {
 import { migrateProjectData, CURRENT_PROJECT_SCHEMA_VERSION, migrateToolLibraryAngles, migrateToolLibraryCutHands, DEFAULT_TOOL_LIBRARY_ID, MIGRATION_DEFAULT_TOOL_LIBRARY, MIGRATION_LEGACY_MODEL_ITEM_NAME, hasModelItemAuthoredEvidence } from './migrations/projectMigrations'
 import { APP_VERSION } from '../version'
 import { UnknownSchemaVersionError } from './migrations/schemaMigration'
-import { assignGeometryToStocks, deriveStockBounds, derivedStockMembers, resolveStockMembershipState, effectiveStockIdForCompute, findDerivedStock, stockWorldBounds, setupStockConsistency } from './stockAssignment'
+import { stockRemovalMoveLines } from './stockRemovalNotice'
+import { OldSketchShapeError, refuseOldSketchShape } from './migrations/projectMigrations'
+import { partLinksOf } from '../lib/project/beds'
+import { planOperationTransfer, planSetupDuplicate, transferredGeometryError } from '../lib/project/setupTransfer'
+import { opsAwaitingMoves, recallToolpathMoves, rememberToolpathMoves, withRecalledMoves } from './toolpathMovesCache'
+import { holdMovesOffPage, type EstimateArgs, type HeldMoves } from './toolpathMovesHold'
+import { assignGeometryToStocks, deriveStockBounds, derivedStockMembers, linkedPartIds, resolveStockMembershipState, effectiveStockIdForCompute, findDerivedStock, stockWorldBounds, setupStockConsistency } from './stockAssignment'
 import {
   isFixtureOffset,
   wcsBoundStockId,
@@ -192,7 +232,7 @@ import { validateToolGeometry } from '../lib/tool/toolValidation'
 import { mergeIncomingHolders, resolveIncomingHolder } from '../lib/tool/holderIdentity'
 import { reuseProjectLibraries } from '../lib/tools/projectLibraryIdentity'
 import { postToolNumbersOf } from '../lib/post/toolNumbers'
-import type { Sketch, SketchEntity, SketchConstraint, SketchDimension, SketchTextEntity, TextPathAlign, SolveStatus, Vec2, PointRef } from '../lib/sketch/types'
+import type { Sketch, SketchEntity, SketchLayer, SketchConstraint, SketchDimension, SketchTextEntity, TextPathAlign, SolveStatus, Vec2, PointRef } from '../lib/sketch/types'
 import {
   demoteExtraEllipseShapeDims, demoteExtraEllipseShapeDimsInCommit, ellipseShapeEditRefusal,
   ellipseShapeToggleRefusal, type DragRequest,
@@ -210,7 +250,7 @@ import type { SketchDocumentPort } from '../lib/sketch/sketcher/ports'
 import { useUiPrefs } from './uiPrefs'
 import { createSampleMachine } from '../lib/machine/sampleMachine'
 import { shouldPromptMachineChoice } from '../lib/machine/machineChoice'
-import { withDerivedOutputs, withRelaySettingsFromOutputs } from '../lib/machine/uccncProfileImport'
+import { withDerivedOutputs } from '../lib/machine/uccncProfileImport'
 import type { JogAxis } from '../lib/machine/controller'
 // WO SKC-14B: the tool-machine imports (toolClick / escapeTool / endChain / toolOverlay / findSnap
 // / inferenceConstraints / orthoLock / the fillet-chamfer-offset-pattern-spline-trim appliers)
@@ -219,7 +259,10 @@ import type { JogAxis } from '../lib/machine/controller'
 // overlay. What remains is the document sink at the bottom of the file.
 import { toggleConstructionFlags } from '../lib/sketch/tools/toolMachine'
 import { createBlankSketch } from '../lib/sketch/blankSketch'
-import { bakeSketch } from '../lib/sketch/bake'
+import {
+  bakeSketchLayers, bakedLoops, carryEntityLayers, lockedLayerTouched, makeSketchLayer, remapSketchLayerIds,
+  removeLayerFromSketch, removeOtherSketchLayers, sketchHasLayer, sketchHoldingLayer, sketchLayerAs2D, stampEntityLayers,
+} from '../lib/sketch/layers'
 import { sketchTabNeedsChooser, resolveSketchTabSelection, resolvePromoteTabSelection } from '../lib/sketch/entryChooser'
 import { isDegenerateText } from '../lib/sketch/text'
 // WO SKC-49 (Operator Q-35): CAM's own injection seam for the shared origin+axis anchors -- see
@@ -249,6 +292,7 @@ import {
   type ArcLengthLUT,
 } from '../lib/sketch/textOnPath'
 import { liftLoops } from '../lib/sketch/lift'
+import { fitFirstOpenLift } from '../lib/sketch/import/firstOpenFit'
 import { constraintRefIds, dimensionRefIds } from '../lib/sketch/refIds'
 import { projectCandidates } from '../lib/sketch/projectUse'
 import {
@@ -272,11 +316,16 @@ import { cacheStep, removeCachedStep, loadCachedStep } from '../lib/stepCache'
 import { persistReferenceImages, referenceImageStateStorage } from '../lib/referenceImageCache'
 import * as stepDisplayCache from '../lib/stepCache'
 import { loadCachedSTL, cacheSTL, removeCachedSTL } from '../lib/stlCache'
-import { sampleEngraveSurface, type EngraveSurfaceMesh, type EngraveSurfaceSampling } from '../lib/cam/engrave2d/surfaceField'
+import {
+  engraveCheckContact, sampleEngraveSurface,
+  type EngraveSurfaceMesh, type EngraveSurfaceSampling,
+} from '../lib/cam/engrave2d/surfaceField'
+import { isEngraveSurfaceSolid } from '../lib/cam/smartHeights/engrave'
 import { surfaceFollowOffPartMoves } from '../lib/cam/engrave2d/surfaceFollow'
 // cam3d integration bridge (L6): parallel_3d 3D-finish compute path.
 import {
   computeParallel3dMoves, acquirePartMesh, readParallel3dParams, readFaceScope,
+  countCuttingRuns, surfaceSpiralRunsNotice,
   type Parallel3dParams, type ResolvedParallel3dHeights,
 } from '../cam3d/integration/parallel3dOperation'
 // cam3d integration bridge (L6): waterline_3d constant-Z finish compute path (WO-1176).
@@ -285,10 +334,10 @@ import {
   type WaterlineParams,
 } from '../cam3d/integration/waterline3dOperation'
 import {
-  computeSteepShallow3dMoves, readSteepShallow3dParams,
+  computeSteepShallow3dMoves, readSteepShallow3dParams, scallopAsSteepShallowParams,
 } from '../cam3d/integration/steepShallow3dOperation'
 import {
-  computeScallop3dMoves, readScallop3dParams,
+  readScallop3dParams,
 } from '../cam3d/integration/scallop3dOperation'
 import {
   computePencil3dMoves, readPencil3dParams,
@@ -300,7 +349,7 @@ import {
   adaptive3dStockEdgeReach, resolvePartBoundsEntryFallback,
   type Adaptive3dParams, type RetainedRoughField,
 } from '../cam3d/integration/adaptive3dOperation'
-import { partSourceAsSetupHoldsIt, resolveAdaptive3dPartSource } from '../cam3d/integration/adaptive3dPartSource'
+import { acquireModeledPartMesh, partSourceAsSetupHoldsIt, resolveAdaptive3dPartSource } from '../cam3d/integration/adaptive3dPartSource'
 import { secondSideTurn, type SecondSideTurn } from '../lib/cam/flipSetup'
 import {
   partWorldTransform, partWorldTransformAsSetupHoldsIt, storedRotationAfterGesture, type PartWorldTransform,
@@ -323,6 +372,7 @@ import {
 import * as modelClientState from '../lib/cam/geometry/occt/model/modelClient'
 import { deflectionForQuality, DEFAULT_BREP_QUALITY } from '../lib/cam/geometry/occt/model/quality'
 import type { BrepModelPayload, DerivedLoop } from '../lib/cam/geometry/occt/model/types'
+import { importedPartName } from '../lib/import/partName'
 import {
   transformLoopPoints, deckRoughOffset, isWorldBakedLayer,
   findTiltedGeometryLocalSource,
@@ -341,6 +391,7 @@ import {
   isWorkholdingGeometry,
 } from './dispatchGeo'
 import { guardOperationModelOrigin, operationReferencedGeometryIds } from './opModelOriginGuard'
+import { configurationRowRefusal, documentConfigurationOf } from './configurationRows'
 import { computeBBox2D } from '../lib/geometry/path2d'
 import { assignStableLoopIds } from '../lib/geometry/loopId'
 import {
@@ -358,7 +409,7 @@ import {
 // mounted at save time -- see documentHolder.ts's own header for the full
 // reasoning (this is the P2 seam).
 import {
-  clearLoadedDocument, collectDocumentArchive, markDocumentClean, markDocumentDirty, modelDocumentEditCount,
+  clearLoadedDocument, collectDocumentArchive, getAutosaveController, markDocumentClean, markDocumentDirty, modelDocumentEditCount,
   documentCheckpointStorageKey, flushDocumentCheckpoint, hydrateDocumentCheckpoint,
   hasLiveDocument, removeDocumentCheckpoint, storeDocumentCheckpointBytes,
   readDocumentAutosaveRecovery, replaceLoadedDocumentArchives, resetDocumentHolder,
@@ -394,6 +445,7 @@ import type { FlatFaceRecognition, RecognizedFlatFace } from '../mesh/recognitio
 // static, honestly-labeled geometry row (Operator Q-70 A + Q-72 A).
 import { meshOperand, brepOperand } from '../mesh/crossDomainBoolean'
 import type { MeshBooleanOperation, MeshBuffers } from '../mesh/types'
+import { chamferTipOffsetTarget } from '../lib/cam/chamferTipOffset'
 import { getCrossDomainBooleanRunner, disposeBrowserMeshClient } from '../mesh/browserMeshClient'
 import {
   classifyModelBodyFidelity,
@@ -408,8 +460,12 @@ import {
   type BooleanMeshOutcome,
 } from '../lib/cam/booleanMeshModel'
 import { resolveModelReferenceFrame, modelReferenceFrameFingerprint } from '../lib/cam/modelReferenceFrame'
-import { remainingStockBefore, resolveToolReachInputs, stockCutterOf } from './toolReachInputs'
+import { primeRemainingStockBefore, remainingStockBefore, resolveToolReachInputs, stockCutterOf } from './toolReachInputs'
+import { chamferLoopType, holeFeatureLoopIds } from '../lib/project/holeFeatureLoops'
+import { setupStock } from '../lib/workholding/stockSeat'
 import { type OperationReachShortfall } from '../lib/cam/holderClearanceGate'
+import type { OperationCornerLoad } from '../types'
+import { reachShortfallInWcs } from '../lib/cam/reachShortfallFrame'
 import {
   outdateOperationsForWorkholding, resolveWorkholdingObstacles, withWorkholdingModel, workholdingInPartFrame,
 } from './fixtureObstacles'
@@ -431,19 +487,35 @@ import {
   runSerializedCam3dCompute,
   runToolpathBatchQueue,
 } from './toolpathBatchScheduler'
-import { trimToToolReachOffPage, lowerFinishLinksOffPage } from './toolpathPostprocess'
+import { trimToToolReachOffPage, lowerFinishLinksOffPage, prepareToolReachSessionOffPage, replayEarlierResultOffPage } from './toolpathPostprocess'
+import { finalTravelProofContext } from './finishLinks'
+import { raiseBallFinishFeedsToChip } from '../lib/cam/ballChipFeed'
+import { beginGeneratePhases, endGeneratePhases, markGeneratePhase, markGeneratePhaseSplit } from '../lib/perf/generatePhases'
+import { prewarmFreshWorker, takeFreshWorker } from '../lib/workers/freshWorker'
 import { createInactivityWatchdog } from './computeWatchdog'
 import { collectOperationFolderTreeIds } from '../lib/tree/operationFolders'
 import { createUserSpaceStateStorage, installUserSpaceUnloadJournal } from './userSpaceStorage'
 import { persistRegistered, subscribePersistedLoadFailures } from './persistedKeys'
 import { saveFile } from '../lib/saveFile'
+import { keepRefusedSessionProject } from './refusedSessionProject'
 import { captureProjectThumbnail } from '../lib/projectOpen/thumbnail'
+import { projectPreviews, rememberProjectPreview } from '../lib/projectOpen/previews'
 import { rememberProject } from '../lib/projectOpen/host'
+import { isFlatDrawing } from '../lib/project/flatDrillHoles'
 
 // The live CNCViewport instance, when one is mounted (Viewport.tsx publishes
 // it on window). Store actions that must drive the scene directly (the same
 // pattern TopToolbar's File>New and the DesignTree stock handlers use) reach
 // it through this handle; absent (tests / no viewport yet) they no-op.
+/** WO-2857 F7: a result that lands after its inputs changed must not outdate an
+ *  operation that already holds a result current for the live project. A
+ *  partial post's restore() puts the operation back while a compute dispatched
+ *  under the staged program is still in flight; that late result is the stale
+ *  one, not the restored path. */
+function liveResultIsCurrent(state: { project: Project; toolLibrary: Tool[] }, setup: Setup, op: Operation): boolean {
+  return operationGenerationIsCurrent({ ...state.project, toolLibrary: state.toolLibrary }, setup, op)
+}
+
 function getViewportHandle(): ReloadableViewport | null {
   if (typeof window === 'undefined') return null
   return ((window as unknown as Record<string, unknown>)
@@ -478,6 +550,15 @@ function withoutProgressSnapshots<T>(storage: PersistStorage<T> | undefined): Pe
     return storage.setItem(name, value)
   } }
 }
+// WO-3: every 2D toolpath request takes a never-used worker; one is loaded
+// while the page is idle so the first Generate does not wait for start-up.
+const TOOLPATH_2D_WORKER = 'toolpath-2d'
+const startToolpath2dWorker = () => new Worker(
+  new URL('../lib/cam/toolpathWorker.ts', import.meta.url),
+  { type: 'module' },
+)
+// Speed plan S8: two spares, so a back-to-back Generate takes one that finished loading.
+prewarmFreshWorker(TOOLPATH_2D_WORKER, startToolpath2dWorker, 2)
 const CAM3D_PREPROCESS_STALL_TIMEOUT_MS = 600_000
 const CAM3D_COMPUTE_STALL_TIMEOUT_MS = 180_000
 
@@ -569,7 +650,8 @@ function outdateOpsReferencingGeo(
  *  row has none. Undefined (never an empty array) so every consumer's
  *  no-journal branch is the one that runs for an unedited part. */
 function stlEditJournal(geo: ImportedGeometry | undefined): MeshEditRecord[] | undefined {
-  if (!geo || geo.format !== 'stl') return undefined
+  // review A-13: an OBJ's edits are journaled and replayed as an STL's are (its bytes are STL)
+  if (!geo || !isStlBackedMeshFormat(geo.format)) return undefined
   const edits = geo.meshEdits
   return edits && edits.length > 0 ? edits : undefined
 }
@@ -586,6 +668,36 @@ function partMeshSource(
 ): { format: 'stl' | 'step'; bytes: ArrayBuffer; meshEdits?: MeshEditRecord[] } {
   const edits = stlEditJournal(geo)
   return edits ? { format, bytes, meshEdits: edits } : { format, bytes }
+}
+
+/** P1-115 / spec P3, P12: modeled Parallel, Scallop, Pencil, Waterline and
+ * Steep-and-Shallow machine the configured B-rep through the shared
+ * tolerance/4 acquisition, preserving face identity. */
+async function acquireConfiguredModeledFinishMesh(
+  state: CamStore,
+  geo: ImportedGeometry,
+  tolerance: number,
+  operationLabel: string,
+): Promise<PartMesh> {
+  const modelItemId = resolveOwningModelItemId(geo)
+  const configuration = geo.configurationId === undefined ? undefined
+    : state.project.parts?.find(part => part.id === modelItemId)
+      ?.configurations.find(candidate => candidate.id === geo.configurationId)
+  if (geo.configurationId !== undefined && !configuration) {
+    throw new Error(`${operationLabel}: modeled solid "${geo.name}" has no configuration "${geo.configurationId}".`)
+  }
+  // QA 11-27 finding 3: after a reload or a session recovery the project comes
+  // back from local storage, but the model document is still only on disk (its
+  // durable checkpoint); nothing in this page load has read it unless the Model
+  // tab was opened. Read it back here, as the bore and hole readers do (WO-365),
+  // so 3D Finish and Waterline do not report "no 3D model" for a model on screen.
+  if (modelItemId) {
+    await ensureDocumentArchiveHydrated(
+      state.project.id, modelItemId, state.project.modelItems?.find(m => m.id === modelItemId),
+    )
+  }
+  return acquireModeledPartMesh(geo, tolerance, operationLabel,
+    configuration ? documentConfigurationOf(configuration) : undefined)
 }
 
 /** WO-1895: the row's local BoundingBox after a mesh edit, following the mesh.
@@ -638,7 +750,7 @@ async function refreshEditedStlBounds(
       const geometry = s.project.geometry.map((g) => (g.id === geoId ? { ...g, boundingBox } : g))
       const withStocks = assignStocks(geometry, s.project.stocks)
       const stocks = rederiveDerivedStockBounds(
-        s.project.stocks, withStocks, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+        s.project.stocks, withStocks, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
       )
       return { project: { ...s.project, geometry: withStocks, stocks } }
     })
@@ -656,7 +768,7 @@ async function refreshEditedStlBounds(
  *  - is outside WO-1845's owned paths and is called out in its result.) */
 async function redrawEditedStl(geoId: string): Promise<void> {
   const row = useCamStore.getState().project.geometry.find((g) => g.id === geoId)
-  if (!row || row.format !== 'stl') return
+  if (!row || !isStlBackedMeshFormat(row.format)) return
   const vp = typeof window === 'undefined' ? undefined : (window as unknown as {
     __cncViewport?: {
       addSTL?: (
@@ -1081,7 +1193,7 @@ function projectAfterGeometryMove(
   // mapped over with their OWN members (guardrail b). Explicit stocks are
   // untouched. Run AFTER assignStocks so membership is final.
   const stocks = rederiveDerivedStockBounds(
-    project.stocks, geometry, project.sceneStock, project.modelItemPlacements ?? [],
+    project.stocks, geometry, project.sceneStock, project.modelItemPlacements ?? [], project.setups,
   )
 
   return { geometry, stocks, setups }
@@ -1198,7 +1310,7 @@ function flatFacePlaneLabel(face: RecognizedFlatFace): string {
  * chain and has no use for a hole centre; a drill cannot cut a chain at all
  * and is exactly what a proved hole is for.
  *  - 'any'           no operation filter (raw geometry, e.g. the layer panel)
- *  - 'holes'         a drill or a bore aims at a proved bore
+ *  - 'holes'         Drill, Bore and Thread mill aim at proved holes (Owner 2026-11-08 C12)
  *  - 'pocket-floors' a pocket is cut down to a proved flat floor
  *  - 'none'          recognised features have no meaning for this family */
 export type MeshFeatureTargetAdmission = 'any' | 'holes' | 'pocket-floors' | 'none'
@@ -1207,7 +1319,7 @@ export function meshFeatureTargetAdmission(
   operationType?: Operation['type'],
 ): MeshFeatureTargetAdmission {
   if (operationType === undefined) return 'any'
-  if (operationType === 'drill' || operationType === 'bore') return 'holes'
+  if (operationType === 'drill' || operationType === 'bore' || operationType === 'thread_mill') return 'holes'
   if (operationType === 'pocket_2d') return 'pocket-floors'
   return 'none'
 }
@@ -1544,7 +1656,7 @@ const stlVisitHostGeometry = new Map<string, string>()
 // not a visit host or its STL row is gone from `project`.
 function resumeStlVisit(project: Project, hostId: string): string | null {
   const geoId = stlVisitHostGeometry.get(hostId)
-  if (geoId === undefined || !project.geometry.some((g) => g.id === geoId && g.format === 'stl')) return null
+  if (geoId === undefined || !project.geometry.some((g) => g.id === geoId && isStlBackedMeshFormat(g.format))) return null
   stlVisitClaimedModelItem = { projectId: project.id, itemId: hostId }
   return geoId
 }
@@ -1573,6 +1685,7 @@ function releaseStlVisitScratchItem(
     project: {
       ...st.project,
       modelItems: (st.project.modelItems ?? []).filter((m) => m.id !== item.id),
+      ...(st.project.parts !== undefined ? { parts: st.project.parts.filter((p) => p.id !== item.id) } : {}),
     },
     activeModelItemId: st.activeModelItemId === item.id ? null : st.activeModelItemId,
   }))
@@ -1677,6 +1790,25 @@ function outdateReadyOps(setup: Setup): Setup {
       toolpathMoves: op.status === 'ready' ? undefined : op.toolpathMoves,
     })),
   }
+}
+
+// P7-20 (review 11-26): a stock whose box changed outdates the ready paths of every setup that cuts
+// it, even when the setup's work origin did not move (a Right-only margin edit with a front-left
+// zero changes the starting material, not the origin). Unchanged boxes leave operations as they are.
+function outdateSetupsOnStockBoxChange(
+  setups: Setup[],
+  prevStocks: readonly PhysicalStock[] | undefined,
+  nextStocks: readonly PhysicalStock[] | undefined,
+): Setup[] {
+  if (!prevStocks || !nextStocks || prevStocks === nextStocks) return setups
+  return setups.map((setup) => {
+    const id = setup.wcs.stockId ?? boundWcsStockId(setup.wcs)
+    if (!id) return setup
+    const prev = prevStocks.find((st) => st.id === id)
+    const next = nextStocks.find((st) => st.id === id)
+    if (!prev || !next || sameBoxWithin(prev.bounds, next.bounds, 0.0001)) return setup
+    return outdateReadyOps(setup)
+  })
 }
 
 function boundWcsStockId(wcs: WCS): string | undefined {
@@ -1808,9 +1940,7 @@ function applyAutoStockToSetups(
       // stock's per-item offsets (matching rederiveDerivedStockBounds), so the
       // re-derived corner equals the rendered/stored derived-stock corner.
       const item = autoStocks.find(a => a.id === stock.id)
-      const offsets = item
-        ? { autoOffsetXY: item.autoOffsetXY, autoOffsetZTop: item.autoOffsetZTop, autoOffsetZBottom: item.autoOffsetZBottom ?? 0 }
-        : { autoOffsetXY: sceneStock.autoOffsetXY, autoOffsetZTop: sceneStock.autoOffsetZTop, autoOffsetZBottom: sceneStock.autoOffsetZBottom ?? 0 }
+      const offsets = autoOffsetsOf(item ?? sceneStock)
       // AUTOSTOCK-MODEL-FAIL: deliberately NOT folding unassigned model rows here.
       // This applier RE-DERIVES a corner-pinned WCS's origin.z from the box. The
       // CAM-DRILL-FIX2/FIX3 machinery (effectiveWcsOriginZ /
@@ -1828,6 +1958,19 @@ function applyAutoStockToSetups(
     if (!box) return setup
     return outdateOps(setup, cornerOriginFromBox(box, cornerRow, cornerCol, cornerFace))
   })
+}
+
+/** C-22: the project after a setup's part list changed. The catch-all auto stock wraps only the
+ *  model parts a setup links, so linking or unlinking one re-sizes it, and a setup whose stock
+ *  moved gets its work origin moved and its operations marked out of date. */
+export function projectWithLinkedStocks(project: Project): Project {
+  const placements = project.modelItemPlacements ?? []
+  const stocks = rederiveDerivedStockBounds(project.stocks, project.geometry, project.sceneStock, placements, project.setups)
+  if (stocks === project.stocks) return project
+  const setups = applyAutoStockToResizedSetups(project.setups,
+    { geometry: project.geometry, stocks: project.stocks, placements },
+    { geometry: project.geometry, stocks, placements }, project.sceneStock)
+  return { ...project, stocks, setups }
 }
 
 // WO-1386 / WO-2271: ids of the stocks whose stored bounds differ between two
@@ -2243,6 +2386,30 @@ export function resolveSetupBoreOriginPick(
   }
 }
 
+/** WO-3360: the tapped-hole thread choices the Model workbench's Hole dialog
+ *  offers. The table and its pure lookups belong to the CAM engine; a screen
+ *  takes them through this seam rather than importing lib/cam itself (UI
+ *  standard 10, the same seam screens already use for CAM derives and
+ *  defaults). Data only - nothing here reaches engine state. */
+export {
+  DEFAULT_DRILL_POINT_DEG,
+  TAPPED_HOLE_THREADS,
+  findTappedThread,
+  holeThreadProblem,
+} from '../lib/cam/threadPresets'
+export type { HoleThread, HoleThreadProblem, TappedThreadSeries } from '../lib/cam/threadPresets'
+
+/** WO-3275 debt pay-down (11-04): whether a reach trim stopped an operation short of its depth.
+ *  The rule belongs to the CAM engine; the operation's notice takes it through this seam rather
+ *  than importing lib/cam itself (UI standard 10, as WO-3360's thread table). Pure, no state. */
+export { isDepthShort } from '../lib/cam/reachShortfallFrame'
+// WO-3252 (sync): the Engrave surface-target filter, for the operation card and Properties
+export { isEngraveSurfaceSolid }
+
+/** WO-3275 debt pay-down (11-04): whether a geometry row is mesh-backed (STL/OBJ/3MF-style), the
+ *  engine's format rule, for the Model workbench's STL tools; same seam, same reason. Pure. */
+export { isStlBackedMeshFormat }
+
 /** WO-1942: the loop id a Thread Mill's picked model cylinder lands on. One
  *  prefix for hole and boss alike, so a picked face keeps its loop id and the
  *  Smart Height feature binding (not the id) says which kind it is. */
@@ -2409,17 +2576,18 @@ function rederiveDerivedStockBounds(
   geometry: ReadonlyArray<ImportedGeometry>,
   sceneStock: SceneStock,
   placementRecords: readonly ModelItemPlacementRecord[] = [],
+  // C-22: the setups, so the catch-all folds in only the model parts a setup links
+  setups?: ReadonlyArray<Setup>,
 ): PhysicalStock[] | undefined {
   if (!stocks || stocks.length === 0) return stocks
+  const linked = linkedPartIds(setups)
   const autoStocks = sceneStock.autoStocks ?? []
   let changed = false
   const next = stocks.map((stock) => {
     if (stock.mode !== 'derived') return stock // explicit stays authoritative
     // Bug E: prefer this derived stock's per-item offsets; global fallback only.
     const item = autoStocks.find((a) => a.id === stock.id)
-    const offsets = item
-      ? { autoOffsetXY: item.autoOffsetXY, autoOffsetZTop: item.autoOffsetZTop, autoOffsetZBottom: item.autoOffsetZBottom ?? 0 }
-      : { autoOffsetXY: sceneStock.autoOffsetXY, autoOffsetZTop: sceneStock.autoOffsetZTop, autoOffsetZBottom: sceneStock.autoOffsetZBottom ?? 0 }
+    const offsets = autoOffsetsOf(item ?? sceneStock)
     // CAM-BINDING Stage 3: threading placementRecords through here (and every
     // call site below) is what lets a modeled body legitimately become a
     // derived stock's member (deliberate, locked assignment via
@@ -2428,7 +2596,7 @@ function rederiveDerivedStockBounds(
     // AUTOSTOCK-MODEL-FAIL: pass the full `stocks` list so the CATCH-ALL derived
     // stock folds in unassigned (auto-catch-all) model-origin rows - the fix that
     // makes a freshly-extruded model part actually size + render the auto stock.
-    const bounds = deriveStockBounds(stock, geometry, offsets, placementRecords, stocks)
+    const bounds = deriveStockBounds(stock, geometry, offsets, placementRecords, stocks, linked)
     if (!bounds) {
       // Bug C: no members left -> collapse to a zero-volume box so the viewport
       // (which skips zero-volume) draws nothing. Anchor at the stock's current
@@ -2491,7 +2659,7 @@ function deepCopySeedGeometry(
     loops: source.loops
       ? assignStableLoopIds(source.loops.map((l) => ({ ...l, layerId: remap(l.layerId) })), newId)
       : undefined,
-    sketches: source.sketches?.map((sk) => ({ ...sk, layerId: remap(sk.layerId) })),
+    sketches: source.sketches?.map((sk) => remapSketchLayerIds(sk, remap)),
   }
 }
 
@@ -2522,7 +2690,7 @@ function applyGeometryRemoval(
   // bounds eagerly (per-stock from own members). If the last member is gone,
   // deriveStockBounds returns null and prior bounds are kept (no zero-out).
   const stocks = rederiveDerivedStockBounds(
-    s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+    s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
   )
   const project = {
     ...s.project,
@@ -2674,8 +2842,11 @@ function syncAutoStocksToPhysical(
   autoStocks: AutoStockItem[],
   geometry: ReadonlyArray<ImportedGeometry>,
   placementRecords: readonly ModelItemPlacementRecord[] = [],
+  // C-22: see rederiveDerivedStockBounds
+  setups?: ReadonlyArray<Setup>,
 ): PhysicalStock[] | undefined {
   if (!existing) return undefined
+  const linked = linkedPartIds(setups)
   const autoIds = new Set(autoStocks.map((a) => a.id))
   // Build / refresh one derived PhysicalStock per AutoStockItem. Reuse the
   // existing PhysicalStock (its position) when present; re-derive bounds from
@@ -2700,9 +2871,10 @@ function syncAutoStocksToPhysical(
     const bounds = deriveStockBounds(
       { ...base, mode: 'derived' },
       geometry,
-      { autoOffsetXY: auto.autoOffsetXY, autoOffsetZTop: auto.autoOffsetZTop, autoOffsetZBottom: auto.autoOffsetZBottom ?? 0 },
+      autoOffsetsOf(auto),
       placementRecords,
       existing,
+      linked,
     )
     return {
       ...base,
@@ -2764,6 +2936,16 @@ function adaptiveAllLoopsOfModelBody(profileLoops: Loop2D[]): Loop2D[] {
   return openings.map(loop => ({ ...loop, type: 'contour' as const }))
 }
 
+/** G5 11-14 (stand-in ruling): a Contour with no loops picked on a modelled part cuts the loops
+ *  that match its side - Outside the part's outer boundaries, Inside its holes. One side for every
+ *  loop of the profile put an Outside cut around each hole into the part itself (the journey's
+ *  Contour: 1951 mm trimmed as unfit). A profile with no loop of that kind keeps every loop. */
+function contourAllLoopsOfModelBody(profileLoops: Loop2D[], side: string | undefined): Loop2D[] {
+  if (side !== 'outer' && side !== 'inner') return profileLoops
+  const matching = profileLoops.filter(loop => (loop.type === 'hole') === (side === 'inner'))
+  return matching.length > 0 ? matching : profileLoops
+}
+
 // ── WO-1820: the Facing 'rest' boundary ────────────────────────────────
 //
 // v1 answers ONE question: what did the EARLIER POCKETS in this setup already
@@ -2818,6 +3000,48 @@ function pocketFootprintLoops(
   return out
 }
 
+/**
+ * LATER-78: the part model of a 2D job, for a Chamfer's reach trim - the region each
+ * earlier Pocket of the setup clears, with the floor it clears it to, in world frame.
+ * Stock the trim finds over such a floor (a Pocket's corner leftovers) is waste the
+ * program set out to remove, not a wall the part keeps. A Pocket counts only when its
+ * cut is the one replayed into the remaining stock and it reached that floor (the lowest
+ * of its own fed moves): enabled, generated, nothing left uncut by its own reach trim,
+ * no wall or floor stock left, its
+ * loops picked from drawn geometry (not the stock footprint, which carries keep-outs of
+ * its own). Anything else adds nothing, and its stock stays a wall: the safe side.
+ */
+function earlierPocketCutRegions(
+  state: CamStore,
+  preceding: readonly Operation[],
+): EarlierPocketCut[] {
+  const regions: EarlierPocketCut[] = []
+  for (const candidate of preceding) {
+    if (candidate.type !== 'pocket_2d' || !candidate.enabled || candidate.status !== 'ready') continue
+    if (!candidate.toolpathMoves?.length || candidate.reachShortfall) continue
+    if (!stockCutterOf(state.toolLibrary.find(tool => tool.id === candidate.toolId))) continue
+    const params = candidate.params as { boundarySource?: string; geometryId?: string; loopIds?: string[]; floorStockToLeave?: number }
+    if (params.boundarySource === 'stock' || !params.geometryId) continue
+    if ((candidate.passes?.stockToLeave ?? 0) > 0 || (candidate.passes?.floorStockToLeave ?? 0) > 0 || (params.floorStockToLeave ?? 0) > 0) continue
+    // The floor it reached: the lowest Z of its own fed moves (world frame, as stored).
+    let floorZ = Number.POSITIVE_INFINITY
+    for (const move of candidate.toolpathMoves) if (move.type !== 'rapid' && move.z < floorZ) floorZ = move.z
+    if (!Number.isFinite(floorZ)) continue
+    const loops: LoopData[] = []
+    for (const geometry of resolveOpGeometrySources(state.project.geometry, params.geometryId, 'pocket_2d')) {
+      if (geometry.ownerNestId !== undefined) { loops.length = 0; break }
+      const worldBakedLayerIds = new Set((geometry.layers2d ?? []).filter(isWorldBakedLayer).map(l => l.id))
+      for (const loop of geometry.loops ?? []) {
+        if (!loop.closed) continue
+        loops.push({ ...loop, points: worldLoopPointsFor(geometry, loop, worldBakedLayerIds) })
+      }
+    }
+    if (loops.length === 0) continue
+    regions.push({ loops, loopIds: [...(params.loopIds ?? [])], floorZ })
+  }
+  return regions
+}
+
 /** What the earlier pockets removed from under `faceOp`, plus the plain-words
  *  account of which ones counted and which did not. */
 interface EarlierPocketRemoval {
@@ -2863,21 +3087,6 @@ function earlierPocketRemoval(
     removal.counted.push(candidate.name)
   }
   return removal
-}
-
-// Read the rendered stock's world-space AABB from the viewport. This is the
-// single source of truth for the stock footprint AND top Z, and it works for
-// BOTH fixed and auto stock — auto-stock geometry is computed in the viewport
-// (CNCViewport.rebuildStock) from the parts bounding box, which the store does
-// not otherwise have. Browser-only (computeOperationToolpath is itself
-// browser-only — it spawns a Worker via import.meta.url). Minimal inline type to
-// avoid a store→component dependency on VpHandle.
-function getStockBoundsFromViewport(stockId?: string): { min: Vec3; max: Vec3 } | null {
-  if (typeof window === 'undefined') return null
-  const vp = (window as unknown as {
-    __cncViewport?: { getStockBounds?: (id?: string) => { min: Vec3; max: Vec3 } | null }
-  }).__cncViewport
-  return vp?.getStockBounds?.(stockId) ?? null
 }
 
 function validStockXyBounds(
@@ -2957,10 +3166,10 @@ function resolveCrashGuardStockBounds(
  * getStockBounds(id) falls back to the whole stock-group AABB when the id is
  * absent or stale.
  *
- * `originBinding` is authoritative through wcsBoundStockId: a manual or
- * part-feature origin is deliberately not stock-bound even when a stale legacy
- * stockId remains. The selected solid's effective owner must match that binding
- * before either a PhysicalStock or legacy fixed stock can be declared real.
+ * P7-25 keeps saved stock independent of origin tracking. An explicit binding
+ * stock wins; a legacy feature binding first recovers its feature's stock,
+ * then falls back to the saved setup stock. The selected solid's effective
+ * owner must match before any stock bounds can be declared real.
  *
  * WO-305: `operationStockId` passes `stocks` to effectiveStockIdForCompute so
  * this equality check uses the SAME resolver deriveStockBounds' membership
@@ -2976,7 +3185,6 @@ function resolveProvenCam3dStockBounds(
   project: Project,
 ): { min: Vec3; max: Vec3 } | null {
   const stocks = project.stocks ?? []
-  const explicitBoundStockId = wcsBoundStockId(setup.wcs)
   // Feature-origin setups created before WO-392 did not persist their stock
   // association. Recover it from the feature's owning geometry using the SAME
   // resolver as the operation. This is not a guess: the equality gate below
@@ -2990,7 +3198,9 @@ function resolveProvenCam3dStockBounds(
   const inferredFeatureStockId = featureGeometry
     ? effectiveStockIdForCompute(featureGeometry, project.nests ?? [], stocks)
     : undefined
-  const boundStockId = explicitBoundStockId ?? inferredFeatureStockId
+  const boundStockId = featureBinding
+    ? featureBinding.stockId ?? inferredFeatureStockId ?? wcsBoundStockId(setup.wcs)
+    : wcsBoundStockId(setup.wcs)
   const operationStockId = effectiveStockIdForCompute(geometry, project.nests ?? [], stocks)
   if (
     boundStockId === undefined ||
@@ -3016,6 +3226,7 @@ function resolveProvenCam3dStockBounds(
       namedOffsets ?? project.sceneStock,
       project.modelItemPlacements ?? [],
       stocks,
+      linkedPartIds(project.setups),
     )
     if (derived && validStockBounds(derived)) {
       return { min: derived.min, max: derived.max }
@@ -3190,7 +3401,7 @@ function projectWithPartPlacedAt(project: Project, geo: ImportedGeometry, pose: 
   return {
     ...project,
     modelItemPlacements: placements,
-    stocks: rederiveDerivedStockBounds(project.stocks, project.geometry, project.sceneStock, placements),
+    stocks: rederiveDerivedStockBounds(project.stocks, project.geometry, project.sceneStock, placements, project.setups),
   }
 }
 
@@ -3241,12 +3452,9 @@ export function partBasePlacement(project: Project, geo: ImportedGeometry): Part
 
 /**
  * Resolve the active stock AABB for open-contour stock-edge linking. The
- * viewport API falls back to its whole stock-group AABB when an id is absent or
- * not rendered, so it is trusted only after proving the scene has one
- * unambiguous first-class stock. Multi-stock hierarchy scenes resolve the exact
- * active PhysicalStock instead and fail loud on a missing/stale setup binding.
- * The legacy no-PhysicalStock fallback remains unchanged; compute ownership
- * guards reject ambiguous legacy projects before this resolver is reached.
+ * project's PhysicalStock is authoritative regardless of renderer readiness.
+ * Legacy projects derive their bounds from saved scene data as well. A viewport
+ * can still be restoring an earlier project and must never supply CAM stock.
  */
 function resolveOpenContourStockBounds(
   setup: Setup,
@@ -3258,10 +3466,6 @@ function resolveOpenContourStockBounds(
       ? stocks.find(stock => stock.id === setup.wcs.stockId)
       : stocks.length === 1 ? stocks[0] : undefined
     if (!active) return null
-    if (stocks.length === 1) {
-      const rendered = getStockBoundsFromViewport(active.id)
-      if (validStockXyBounds(rendered)) return rendered
-    }
     if (active.mode === 'explicit') {
       const explicit = stockWorldBounds(active)
       return validStockXyBounds(explicit) ? explicit : null
@@ -3273,6 +3477,7 @@ function resolveOpenContourStockBounds(
       namedOffsets ?? project.sceneStock,
       project.modelItemPlacements ?? [],
       stocks,
+      linkedPartIds(project.setups),
     )
     if (derived && validStockXyBounds(derived)) {
       return { min: derived.min, max: derived.max }
@@ -3281,8 +3486,6 @@ function resolveOpenContourStockBounds(
     return validStockXyBounds(stored) ? stored : null
   }
 
-  const rendered = getStockBoundsFromViewport(setup.wcs.stockId ?? undefined)
-  if (validStockXyBounds(rendered)) return rendered
   const legacy = computeSceneStockBounds(
     project.geometry,
     project.sceneStock,
@@ -3327,6 +3530,13 @@ const cam3dComputeRuntime = cam3dComputeRuntimeGlobal.__liencamCam3dComputeRunti
 }
 const parallel3dAborters = cam3dComputeRuntime.parallelAborters
 const waterline3dAborters = cam3dComputeRuntime.waterlineAborters ??= new Map<string, AbortController>()
+// WO-3375: the 2.5D toolpath workers that Cancel on the progress card can stop, by operation,
+// and a count of cancelled runs: a Generate all that was waiting, or its follow-up passes, never
+// start again after the run they belong to was cancelled.
+const toolpath2dCancels = new Map<string, () => void>()
+let toolpathRunCancels = 0
+/** WO-3375: the STEP import still reading, which Cancel on the progress card can stop. */
+let activeBrepImport: { cancelled: boolean } | null = null
 
 // Flatten a rectangular stock-footprint LoopData into a geom2d OUTER Ring (CCW).
 // synthesizeStockFootprintLoop/stockBoundsToLoop emit CCW rectangles already;
@@ -3587,6 +3797,22 @@ function earlierMaterialInPartFrame(input: {
   }
 }
 
+/**
+ * Spec F2: the XY (part frame) where the previous ENABLED operation in the
+ * setup left the tool, or undefined when there is none or it has no result.
+ * Only read while earlier stock is replayed (earlier.remaining), which marks
+ * the operation as depending on its predecessors, so the generation
+ * fingerprint already re-generates it when that operation changes or moves.
+ */
+function previousToolXY(
+  earlier: ReturnType<typeof earlierMaterialInPartFrame>,
+): { x: number; y: number } | undefined {
+  if (earlier.remaining === undefined) return undefined
+  const previous = earlier.preceding?.filter(candidate => candidate.enabled).at(-1)
+  const last = previous?.status === 'ready' ? previous.toolpathMoves?.at(-1) : undefined
+  return last && Number.isFinite(last.x) && Number.isFinite(last.y) ? { x: last.x, y: last.y } : undefined
+}
+
 function worldMovesToLocalFrame(
   moves: readonly ToolpathMove[],
   position: Vec3,
@@ -3663,9 +3889,8 @@ async function computeParallel3dToolpath(
   const format: 'stl' | 'step' | null =
     geo.format === 'step' ? 'step' : geo.format === 'stl' ? 'stl' : null
   // WO-1954: a LienCAM modeled body computes when this family's modeled-body
-  // capability is a supported 'solid' binding (Parallel 3D today). Its display
-  // tessellation + Model Item placement come through the same adapter Adaptive
-  // 3D uses (resolveAdaptive3dPartSource), never a copy of it.
+  // capability is a supported 'solid' binding. Its tolerance-driven B-rep
+  // mesh + Model Item placement come through the shared source adapter.
   const modelCapability = MODEL_BODY_BINDING_CAPABILITIES[op.type]
   const modeledSolid = !format && isModelOriginGeometry(geo) &&
     modelCapability.computeSupported && modelCapability.mode === 'solid'
@@ -3699,6 +3924,7 @@ async function computeParallel3dToolpath(
   })
 
   const aborter = new AbortController()
+  const reachPreparationAborter = new AbortController()
   parallel3dAborters.set(opId, aborter)
   let watchdogPhase: 'mesh' | 'cam3d' = 'mesh'
   const watchdog = createInactivityWatchdog({
@@ -3717,6 +3943,8 @@ async function computeParallel3dToolpath(
     format ? operatorText('index53') : operatorText('index54'),
     CAM3D_PREPROCESS_STALL_TIMEOUT_MS,
   )
+  // Speed S5 A2: the moves held by a worker for the estimate and the IndexedDB write.
+  let heldMoves: HeldMoves | null = null
   try {
     const bytes = format
       ? await Promise.race([
@@ -3766,10 +3994,16 @@ async function computeParallel3dToolpath(
         watchdog.failure,
       ])
     }
+    if (modeledSolid) {
+      importedMesh = await Promise.race([
+        acquireConfiguredModeledFinishMesh(state, geo, params.tolerance, operationLabel),
+        watchdog.failure,
+      ])
+    }
     if (computeGeneration !== cam3dComputeRuntime.generation) return
-    // Match the viewport's display frame: STL is recentred (hidden addSTL
-    // offset), STEP is left as-is (addBrepModel does not recentre), and a
-    // modeled body is its display tessellation placed by its Model Item.
+    // Match the viewport's frame: STL is recentred, STEP is left as-is,
+    // and a modeled body is placed by its Model Item. Each finish machines its
+    // tolerance-driven B-rep tessellation in that same frame.
     const { partMesh, position: partPosition, rotation: partRotation } =
       cam3dPartAsSetupHoldsIt(
         resolveAdaptive3dPartSource(
@@ -3815,7 +4049,7 @@ async function computeParallel3dToolpath(
     // WO-1576: the setup's workholding, in this operation's display-local frame.
     const workholding = await resolveWorkholdingObstacles(
       state.project.geometry, state.project.modelItemPlacements, [geo.id], undefined,
-      { workholding: state.project.workholding, setupId: setup.id },
+      { workholding: state.project.workholding, setupId: setup.id, setups: state.project.setups, beds: state.project.beds },
     )
     const localWorkholding = workholdingInPartFrame(workholding.meshes, partPosition, partRotation.z)
     const heightResolution = resolveParallel3dSmartRuntime({
@@ -3862,8 +4096,41 @@ async function computeParallel3dToolpath(
     // WO-1641: the operator chose this strategy and it stays this strategy.
     // Rest is applied to it afterwards, as a methodology (see `linked` below),
     // never as a substitute operation type.
+    const earlier = earlierMaterialInPartFrame({
+      state, setup, op, position: partPosition, rotZDeg: partRotation.z, stockBounds: crashStockBounds, operationLabel,
+    })
+    const rasterFeeds = resolveFeedrates(tool, op.feedrateOverride, effectiveRapidRate(state.project.machine))
+    const rasterLinking = {
+      proofResolutionMm: op.type === 'waterline_3d' || op.type === 'steep_shallow_3d' ? 0.05 : undefined,
+      // Waterline/composite replay their own cleared stock at proof resolution.
+      // Preserve explicit Minimize Z Travel off and other families' floors.
+      // WO-2 (Architect 11-11): with no earlier operation the stock box IS the
+      // in-process stock, so parallel, scallop and pencil link and enter on it.
+      minimumTravelZ: minimumTravelZInFrame(op.heights,setup.wcs.origin.z,partPosition.z,resolvedHeights.retractZ)
+        ?? (earlier.remaining === undefined && !RAW_BOX_LINK_FAMILIES.has(op.type) ? resolvedHeights.retractZ : undefined),
+      remaining: earlier.remaining,
+      stockBounds: crashStockBounds,
+      motion: {
+        rapidRate: effectiveRapidRate(state.project.machine),
+        feeds: rasterFeeds,
+        feedRate: rasterFeeds.feedRate,
+        plungeRate: rasterFeeds.plungeRate,
+        floorHopMm: op.linking.floorHopMm,
+        motion: machineCutTimeMotion(state.project.machine),
+        maxVelocityMmMin: machineVelocityCaps(state.project.machine),
+      },
+    }
+    // The shared raster planner owns entry proof and already respects the
+    // authored travel/entry heights. The legacy guard must not invent a rapid
+    // to an unproved Feed Height after that decision. Its XY floor remains.
+    const finishTravel = (path: ToolpathMove[]) =>
+      enforceOperationTravel(path,op.heights,setup.wcs.origin.z,partPosition.z,resolvedHeights,op.type)
+    // WO-3: every raster finish prepares its holder-check geometry while the
+    // strategy runs; the reach trim reuses it only when it matches exactly.
+    const reachPreparation = prepareToolReachSessionOffPage({part:partMesh,partToleranceMm:params.tolerance,workholding:localWorkholding},AbortSignal.any([aborter.signal,reachPreparationAborter.signal]))
     const finishPromise = isSteepShallow
       ? computeSteepShallow3dMoves({
+          linking: rasterLinking,
           partMesh,
           tool,
           feedrateOverride: op.feedrateOverride,
@@ -3879,7 +4146,11 @@ async function computeParallel3dToolpath(
           params: { ...steepShallowParams!, finishDepth: heightResolution.strategyParams.finishDepth },
         })
       : isScallop
-        ? computeScallop3dMoves({
+        // F1c (Fable ruling 11-19, (c)): Scallop rings on the shallow surface, Waterline on the sides.
+        ? computeSteepShallow3dMoves({
+            // BETA-PLAN S8a: a feeds-only Generate reuses the kept Scallop rings
+            pathStageSlot: op.id,
+            linking: rasterLinking,
             partMesh,
             tool,
             feedrateOverride: op.feedrateOverride,
@@ -3889,16 +4160,22 @@ async function computeParallel3dToolpath(
             client: getCam3dClient(),
             signal: aborter.signal,
             onProgress: emitProgress,
-            params: { ...scallopParams!, finishDepth: heightResolution.strategyParams.finishDepth },
+            params: scallopAsSteepShallowParams(
+              { ...scallopParams!, finishDepth: heightResolution.strategyParams.finishDepth },
+              tool.diameter / 2),
           })
         : isPencil
           ? computePencil3dMoves({
-              partMesh, tool,
+              linking: rasterLinking,
+            partMesh, tool,
               feedrateOverride: op.feedrateOverride, resolvedHeights, boundary, faceScope,
               client: getCam3dClient(), signal: aborter.signal, onProgress: emitProgress,
               params: { ...pencilParams!, finishDepth: heightResolution.strategyParams.finishDepth },
             })
         : computeParallel3dMoves({
+          // BETA-PLAN S8a: a feeds-only Generate reuses the worker's kept raster passes
+          pathStageSlot: op.id,
+          linking: rasterLinking,
           partMesh,
           tool,
           feedrateOverride: op.feedrateOverride,
@@ -3911,33 +4188,46 @@ async function computeParallel3dToolpath(
           signal: aborter.signal,
           onProgress: emitProgress,
           params: heightResolution.strategyParams,
+          // Spec F2: start near where the previous enabled operation left the tool.
+          startNearXY: previousToolXY(earlier),
         })
+    markGeneratePhase(opId, 'prepare')
     const finished = await Promise.race([
       finishPromise,
       watchdog.failure,
     ])
+    markGeneratePhase(opId, 'strategy and links')
     const { computeTimeMs } = finished
     if (computeGeneration !== cam3dComputeRuntime.generation) return
     // WO-1678: the one tool-reach seam, straight after the strategy - the part,
     // what the earlier operations left, and the workholding.
-    const earlier = earlierMaterialInPartFrame({
-      state, setup, op, position: partPosition, rotZDeg: partRotation.z, stockBounds: crashStockBounds, operationLabel,
-    })
-    const reach = await trimToToolReachOffPage({
-      operation: operationLabel, moves: enforceOperationTravel(finished.moves, op.heights, setup.wcs.origin.z, partPosition.z, resolvedHeights), tool, holder: crashHolder, stockBounds: crashStockBounds,
+    const finishReachContext = {
+      operation: operationLabel, tool, holder: crashHolder, stockBounds: crashStockBounds,
+      dropEmptyVisits: isSteepShallow,
       plungeRate: resolveFeedrates(tool, op.feedrateOverride).plungeRate,
+      linking: op.linking,
       part: partMesh, partToleranceMm: params.tolerance, params: op.params, workholding: localWorkholding,
       remainingStock: earlier.remaining, noEarlierOperations: earlier.noEarlierOperations,
       wcsLabel: setup.wcs.label,
-    }, aborter.signal)
+    }
+    const reach = await trimToToolReachOffPage({...finishReachContext,moves:finishTravel(finished.moves)},aborter.signal,reachPreparation)
+    // Speed S5 slice: reading the reach reply (a large toolpath) is one page task; the link,
+    // feed and world-placement passes after it start a frame later, after what waited on the page.
+    await new Promise<void>(resolve => setTimeout(resolve, 16))
+    markGeneratePhase(opId, 'holder check')
     if (computeGeneration !== cam3dComputeRuntime.generation) return
     // WO-1620: links stay low over what earlier operations removed (rest machining plans its own).
     const linked = await lowerFinishLinksOffPage({
       op, tool, moves: reach.moves, remaining: earlier.remaining, preceding: earlier.preceding,
-      clearanceZ: resolvedHeights.clearanceZ, workholding: localWorkholding, operationLabel,
+      clearanceZ: resolvedHeights.clearanceZ, workholding: localWorkholding, operationLabel, reachTrimmed: reach.trimmed, opLinkedAgainst: rasterLinking.remaining,
+      travelProof:{context:finalTravelProofContext(rasterLinking,partMesh),retractZ:resolvedHeights.retractZ,reach:finishReachContext},
     }, aborter.signal)
+    markGeneratePhase(opId, 'earlier-stock links')
     if (computeGeneration !== cam3dComputeRuntime.generation) return
-    const moves = linked.moves
+    // Spec FD9/FD10 (DRAFT): a ball's light cuts on what earlier operations left rub; their feed
+    // rises toward the programmed chip.
+    const moves = raiseBallFinishFeedsToChip({ moves: linked.moves, tool, op, remaining: earlier.remaining, stockBounds: crashStockBounds ?? undefined, preceding: earlier.preceding, maxFeedMmMin: machineFeedCeiling(state.project.machine), maxZFeedMmMin: machineZFeedCeiling(state.project.machine) }).moves
+    markGeneratePhase(opId, 'chip feeds')
     // The trim, links or feeds that rely on what earlier operations removed go
     // stale when those operations change.
     const dependsOnRestStock = earlier.remaining !== undefined || linked.dependsOnEarlierOperations
@@ -3950,14 +4240,36 @@ async function computeParallel3dToolpath(
       ...workholding.notices,
       ...((finished as { notices?: readonly string[] }).notices ?? []),
       ...reach.notices,
+      ...(linked.notices ?? []),
     ]
+    // WO-3254: continuity is checked on the FINAL path. The reach trim and the
+    // prior-stock link pass may split a surface spiral; say so, never claim it.
+    const spiralRuns = (finished as { surfaceSpiralRuns?: number }).surfaceSpiralRuns
+    if (spiralRuns !== undefined && countCuttingRuns(moves) > spiralRuns) {
+      notices.push(surfaceSpiralRunsNotice(countCuttingRuns(moves), 'final')!)
+    }
     for (const limit of reach.uncheckedLimits) console.warn(operatorText('index61', { value1: String(limit) }))
 
     // Place the display-local moves into world space (group transform) so the
     // preview polyline and the exported g-code sit on the displayed part.
     const worldMoves = worldPlaceParallel3dMoves(
-      enforceOperationTravel(moves, op.heights, setup.wcs.origin.z, partPosition.z, resolvedHeights),
+      finishTravel(moves),
       partPosition, partRotation.z)
+    // Speed S5 A1: seal the result (frozen, its own witness) before the store takes it by reference.
+    await primeOperationStockMoves(worldMoves, aborter.signal)
+    if (computeGeneration !== cam3dComputeRuntime.generation) return
+    // Speed S5 A2: the runtime estimate (and, on publish, the IndexedDB write) runs off the page
+    // on a sliced copy; the same code on the same moves. A machine edited meanwhile is estimated here.
+    const estimateArgs = (machine: Project['machine']): EstimateArgs => {
+      const rapidRate = effectiveRapidRate(machine)
+      const resolved = resolveFeedrates(tool, op.feedrateOverride, rapidRate)
+      return { rapidRate, fastTraverseRate: resolved.fastTraverseRate ?? rapidRate, finishRate: resolved.finishRate ?? rapidRate,
+        motion: machineCutTimeMotion(machine), caps: machineVelocityCaps(machine) }
+    }
+    const estimatedMachine = get().project.machine
+    heldMoves = await holdMovesOffPage(worldMoves, aborter.signal)
+    const offPageCutTime = heldMoves ? await heldMoves.estimate(estimateArgs(estimatedMachine)) : undefined
+    if (computeGeneration !== cam3dComputeRuntime.generation) return
 
     const proj = get().project
     const currentSetup = proj.setups.find((candidate) => candidate.id === setupId)
@@ -3975,7 +4287,7 @@ async function computeParallel3dToolpath(
           proj, currentSetup, withRestStockDependency(currentOp, dependsOnRestStock), resolvedHeightSnapshot, currentTool,
           (toolId) => currentToolLibrary.find((candidate) => candidate.id === toolId),
         )) {
-      if (currentSetup && currentOp) {
+      if (currentSetup && currentOp && !liveResultIsCurrent(get(), currentSetup, currentOp)) {
         get().updateOperation(setupId, opId, {
           status: 'outdated',
           toolpathMoves: undefined,
@@ -3987,15 +4299,10 @@ async function computeParallel3dToolpath(
       }
       return
     }
-    const rapidRate = proj.machine.rapidRate
-    const resolved = resolveFeedrates(tool, op.feedrateOverride, rapidRate)
-    const cutTime = estimateRuntimeMsOrError(
-      worldMoves,
-      rapidRate,
-      resolved.fastTraverseRate ?? rapidRate,
-      resolved.finishRate ?? rapidRate,
-      machineCutTimeMotion(proj.machine),
-    )
+    const cutTime = offPageCutTime && proj.machine === estimatedMachine ? offPageCutTime : (() => {
+      const args = estimateArgs(proj.machine)
+      return estimateRuntimeMsOrError(worldMoves, args.rapidRate, args.fastTraverseRate, args.finishRate, args.motion, args.caps)
+    })()
     get().updateOperation(setupId, opId, {
       status: 'ready',
       toolpathMoves: worldMoves,
@@ -4006,7 +4313,8 @@ async function computeParallel3dToolpath(
       resolvedHeightPlan: heightResolution.heightPlan,
       generationFingerprint: publishedFingerprint,
       ...({ dependsOnPredecessors: dependsOnRestStock || undefined } as Partial<Operation>),
-      reachShortfall: reach.shortfall,
+      // C-08: the trim ran in the part frame; said in the operation's WCS, the frame its Heights are typed in
+      reachShortfall: reach.shortfall && reachShortfallInWcs(reach.shortfall, setup.wcs.origin.z - partPosition.z),
       progress: undefined,
       progressPhase: undefined,
     })
@@ -4033,6 +4341,8 @@ async function computeParallel3dToolpath(
       })
     }
   } finally {
+    heldMoves?.release()
+    reachPreparationAborter.abort()
     watchdog.stop()
     parallel3dAborters.delete(opId)
     onDone?.()
@@ -4316,6 +4626,7 @@ async function computeWaterline3dToolpath(
   })
 
   const aborter = new AbortController()
+  const reachPreparationAborter = new AbortController()
   waterline3dAborters.set(opId, aborter)
   let watchdogPhase: 'mesh' | 'cam3d' = 'mesh'
   const watchdog = createInactivityWatchdog({
@@ -4355,9 +4666,15 @@ async function computeWaterline3dToolpath(
         watchdog.failure,
       ])
     }
+    if (modeledSolid) {
+      importedMesh = await Promise.race([
+        acquireConfiguredModeledFinishMesh(state, geo, params.tolerance, operatorText('index85')),
+        watchdog.failure,
+      ])
+    }
     if (computeGeneration !== cam3dComputeRuntime.generation) return
-    // STL is recentred, STEP is left as-is, and a modeled body is its display
-    // tessellation placed by its Model Item - one adapter for all three.
+    // STL is recentred, STEP is left as-is, and a modeled B-rep machining
+    // mesh is placed by its Model Item - one adapter for all three.
     const { partMesh, position: partPosition, rotation: partRotation } =
       cam3dPartAsSetupHoldsIt(
         resolveAdaptive3dPartSource(
@@ -4394,7 +4711,7 @@ async function computeWaterline3dToolpath(
     // WO-1576: the setup's workholding, in this operation's display-local frame.
     const workholding = await resolveWorkholdingObstacles(
       state.project.geometry, state.project.modelItemPlacements, [geo.id], undefined,
-      { workholding: state.project.workholding, setupId: setup.id },
+      { workholding: state.project.workholding, setupId: setup.id, setups: state.project.setups, beds: state.project.beds },
     )
     const localWorkholding = workholdingInPartFrame(workholding.meshes, partPosition, partRotation.z)
     const heightResolution = resolveWaterline3dSmartRuntime({
@@ -4428,8 +4745,35 @@ async function computeWaterline3dToolpath(
 
     watchdogPhase = 'cam3d'
     watchdog.pulse(operatorText('index89'))
+    const earlier = earlierMaterialInPartFrame({
+      state, setup, op, position: partPosition, rotZDeg: partRotation.z, stockBounds: crashStockBounds,
+      operationLabel: operatorText('index90'),
+    })
+    const rasterFeeds = resolveFeedrates(tool, op.feedrateOverride, effectiveRapidRate(state.project.machine))
+    const rasterLinking = {
+      proofResolutionMm: op.type === 'waterline_3d' || op.type === 'steep_shallow_3d' ? 0.05 : undefined,
+      // Waterline/composite replay their own cleared stock at proof resolution.
+      // Preserve explicit Minimize Z Travel off and other families' floors.
+      // WO-2 (Architect 11-11): with no earlier operation the stock box IS the
+      // in-process stock, so parallel, scallop and pencil link and enter on it.
+      minimumTravelZ: minimumTravelZInFrame(op.heights,setup.wcs.origin.z,partPosition.z,resolvedHeights.retractZ)
+        ?? (earlier.remaining === undefined && !RAW_BOX_LINK_FAMILIES.has(op.type) ? resolvedHeights.retractZ : undefined),
+      remaining: earlier.remaining,
+      stockBounds: crashStockBounds,
+      motion: {
+        rapidRate: effectiveRapidRate(state.project.machine),
+        feeds: rasterFeeds,
+        feedRate: rasterFeeds.feedRate,
+        plungeRate: rasterFeeds.plungeRate,
+        floorHopMm: op.linking.floorHopMm,
+        motion: machineCutTimeMotion(state.project.machine),
+        maxVelocityMmMin: machineVelocityCaps(state.project.machine),
+      },
+    }
+    const reachPreparation = prepareToolReachSessionOffPage({part:partMesh,partToleranceMm:heightResolution.strategyParams.tolerance,workholding:localWorkholding},AbortSignal.any([aborter.signal,reachPreparationAborter.signal]))
     const waterline = await Promise.race([
       computeWaterline3dMoves({
+        linking: rasterLinking,
         partMesh,
         tool,
         feedrateOverride: op.feedrateOverride,
@@ -4446,26 +4790,28 @@ async function computeWaterline3dToolpath(
     if (computeGeneration !== cam3dComputeRuntime.generation) return
     const { computeTimeMs } = waterline
     // WO-1678: the one tool-reach seam, straight after the strategy.
-    const earlier = earlierMaterialInPartFrame({
-      state, setup, op, position: partPosition, rotZDeg: partRotation.z, stockBounds: crashStockBounds,
-      operationLabel: operatorText('index90'),
-    })
-    const reach = await trimToToolReachOffPage({
-      operation: operatorText('index91'), moves: enforceOperationTravel(waterline.moves, op.heights, setup.wcs.origin.z, partPosition.z, resolvedHeights), tool, holder: crashHolder, stockBounds: crashStockBounds,
+    const finishReachContext = {
+      operation: operatorText('index91'), tool, holder: crashHolder, stockBounds: crashStockBounds,
+      dropEmptyVisits: true,
       plungeRate: resolveFeedrates(tool, op.feedrateOverride).plungeRate,
+      linking: op.linking,
       part: partMesh, partToleranceMm: heightResolution.strategyParams.tolerance, params: op.params,
       workholding: localWorkholding,
       remainingStock: earlier.remaining, noEarlierOperations: earlier.noEarlierOperations,
       wcsLabel: setup.wcs.label,
-    }, aborter.signal)
+    }
+    const reach = await trimToToolReachOffPage({...finishReachContext,
+      moves:enforceOperationTravel(waterline.moves,op.heights,setup.wcs.origin.z,partPosition.z,resolvedHeights,op.type)},aborter.signal,reachPreparation)
     if (computeGeneration !== cam3dComputeRuntime.generation) return
     // WO-1620: links stay low over what earlier operations removed.
     const linked = await lowerFinishLinksOffPage({
       op, tool, moves: reach.moves, remaining: earlier.remaining, preceding: earlier.preceding,
-      clearanceZ: resolvedHeights.clearanceZ, workholding: localWorkholding, operationLabel: operatorText('index92'),
+      clearanceZ: resolvedHeights.clearanceZ, workholding: localWorkholding, operationLabel: operatorText('index92'), reachTrimmed: reach.trimmed, opLinkedAgainst: rasterLinking.remaining,
+      travelProof:{context:finalTravelProofContext(rasterLinking,partMesh),retractZ:resolvedHeights.retractZ,reach:finishReachContext},
     }, aborter.signal)
     if (computeGeneration !== cam3dComputeRuntime.generation) return
-    const moves = linked.moves
+    // Spec FD9/FD10 (DRAFT): the same ball chip-feed pass as the other finishes.
+    const moves = raiseBallFinishFeedsToChip({ moves: linked.moves, tool, op, remaining: earlier.remaining, stockBounds: crashStockBounds ?? undefined, preceding: earlier.preceding, maxFeedMmMin: machineFeedCeiling(state.project.machine), maxZFeedMmMin: machineZFeedCeiling(state.project.machine) }).moves
     // The trim, links or feeds that rely on what earlier operations removed go
     // stale when those operations change.
     const dependsOnRestStock = earlier.remaining !== undefined || linked.dependsOnEarlierOperations
@@ -4473,7 +4819,7 @@ async function computeWaterline3dToolpath(
       state.project, setup, withRestStockDependency(op, dependsOnRestStock), resolvedHeightSnapshot, tool,
       (toolId) => state.toolLibrary.find((candidate) => candidate.id === toolId),
     )
-    const notices = [...workholding.notices, ...(waterline.notices ?? []), ...reach.notices]
+    const notices = [...workholding.notices, ...(waterline.notices ?? []), ...reach.notices, ...(linked.notices ?? [])]
     for (const limit of reach.uncheckedLimits) console.warn(operatorText('index93', { value1: String(limit) }))
 
     const worldMoves = worldPlaceParallel3dMoves(
@@ -4496,7 +4842,7 @@ async function computeWaterline3dToolpath(
           proj, currentSetup, withRestStockDependency(currentOp, dependsOnRestStock), resolvedHeightSnapshot, currentTool,
           (toolId) => currentToolLibrary.find((candidate) => candidate.id === toolId),
         )) {
-      if (currentSetup && currentOp) {
+      if (currentSetup && currentOp && !liveResultIsCurrent(get(), currentSetup, currentOp)) {
         get().updateOperation(setupId, opId, {
           status: 'outdated',
           toolpathMoves: undefined,
@@ -4508,7 +4854,7 @@ async function computeWaterline3dToolpath(
       }
       return
     }
-    const rapidRate = proj.machine.rapidRate
+    const rapidRate = effectiveRapidRate(proj.machine)
     const resolved = resolveFeedrates(tool, op.feedrateOverride, rapidRate)
     const cutTime = estimateRuntimeMsOrError(
       worldMoves,
@@ -4516,6 +4862,7 @@ async function computeWaterline3dToolpath(
       resolved.fastTraverseRate ?? rapidRate,
       resolved.finishRate ?? rapidRate,
       machineCutTimeMotion(proj.machine),
+      machineVelocityCaps(proj.machine),
     )
     get().updateOperation(setupId, opId, {
       status: 'ready',
@@ -4527,7 +4874,8 @@ async function computeWaterline3dToolpath(
       resolvedHeightPlan: heightResolution.heightPlan,
       generationFingerprint: publishedFingerprint,
       ...({ dependsOnPredecessors: dependsOnRestStock || undefined } as Partial<Operation>),
-      reachShortfall: reach.shortfall,
+      // C-08: the trim ran in the part frame; said in the operation's WCS, the frame its Heights are typed in
+      reachShortfall: reach.shortfall && reachShortfallInWcs(reach.shortfall, setup.wcs.origin.z - partPosition.z),
       progress: undefined,
       progressPhase: undefined,
     })
@@ -4560,6 +4908,7 @@ async function computeWaterline3dToolpath(
       })
     }
   } finally {
+    reachPreparationAborter.abort()
     watchdog.stop()
     waterline3dAborters.delete(opId)
     onDone?.()
@@ -5252,6 +5601,7 @@ function earlierMaterialStartFor(input: {
     const preceding = earlier.map(candidate => ({
       enabled: candidate.enabled,
       status: candidate.status,
+      operationType: candidate.type,
       toolpathMoves: candidate.toolpathMoves,
       tool: state.toolLibrary.find(libraryTool => libraryTool.id === candidate.toolId),
     }))
@@ -5303,6 +5653,40 @@ function earlierMaterialStartFor(input: {
   }
 }
 
+// The families whose Smart Top can follow the material earlier operations left (earlierMaterialStartFor).
+const EARLIER_MATERIAL_FAMILIES = new Set<Operation['type']>([
+  'pocket_2d', 'adaptive_clearing_2d', 'contour_2d', 'drill', 'bore', 'thread_mill', 'chamfer', 'engrave', 'vcarve',
+])
+
+/** Replay the earlier operations' results into the remaining-stock field in a
+ * worker before the plan reads them, so a re-plan after an earlier operation
+ * changed does not stall the page. The plan's own replay then finds them
+ * cached; anything not primed is replayed there exactly as before. */
+function primeEarlierMaterialOffPage(state: CamStore, setup: Setup, op: Operation): Promise<void> | undefined {
+  // Undefined when there is nothing to replay, so the dispatch stays synchronous.
+  if (!EARLIER_MATERIAL_FAMILIES.has(op.type)) return undefined
+  try {
+    const operationIndex = setup.operations.findIndex(candidate => candidate.id === op.id)
+    if (operationIndex <= 0) return undefined
+    const stockId = setupProvenStockId(setup, state.project)
+    const stockBounds = stockId ? smartHeightStockBounds(state.project, stockId) : null
+    if (!stockBounds) return undefined
+    const preceding = setup.operations.slice(0, operationIndex).map(candidate => ({
+      enabled: candidate.enabled,
+      status: candidate.status,
+      operationType: candidate.type,
+      toolpathMoves: candidate.toolpathMoves,
+      tool: state.toolLibrary.find(libraryTool => libraryTool.id === candidate.toolId),
+    }))
+    return primeRemainingStockBefore(
+      preceding, { min: { ...stockBounds.min }, max: { ...stockBounds.max } }, replayEarlierResultOffPage,
+    )?.catch(() => undefined)
+  } catch {
+    // Best effort: the plan replays on the page as before.
+    return undefined
+  }
+}
+
 /** Resolve with the earlier-material evidence; when that start cannot resolve
  * (the earlier cut already reaches this operation's end), resolve as before. */
 function resolveWithEarlierMaterial<T>(
@@ -5343,16 +5727,17 @@ interface FaceSmartRuntimeResolution {
 }
 
 export function setupProvenStockId(setup: Setup, project: Project): string | undefined {
-  const bound = wcsBoundStockId(setup.wcs)
-  if (bound) return bound
   const binding = setup.wcs.originBinding
   if (binding?.kind === 'part_feature') {
+    if (binding.stockId) return binding.stockId
     const source = project.geometry.find(candidate => candidate.id === binding.geoId)
     const viaFeature = source
       ? effectiveStockIdForCompute(source, project.nests ?? [], project.stocks ?? [])
       : undefined
     if (viaFeature) return viaFeature
   }
+  const bound = wcsBoundStockId(setup.wcs)
+  if (bound) return bound
   // Whatever kind of origin binding the setup has - including 'manual' (a
   // vertex pick that resolved to no trackable geometry) - the setup's own
   // operations may still name exactly one stock between them (their
@@ -5383,6 +5768,7 @@ export function smartHeightStockBounds(
     namedOffsets ?? project.sceneStock,
     project.modelItemPlacements ?? [],
     stocks,
+    linkedPartIds(project.setups),
   )
   if (derived && validStockBounds(derived)) return { min: derived.min, max: derived.max }
   const stored = stockWorldBounds(stock)
@@ -5406,7 +5792,7 @@ export function smartHeightModelTop(
   let top: number | undefined
   const geometryIds: string[] = []
   const tops: number[] = []
-  for (const geometry of derivedStockMembers(stock, project.geometry, stocks)) {
+  for (const geometry of derivedStockMembers(stock, project.geometry, stocks, linkedPartIds(project.setups))) {
     const bounds = geometryWorldBounds(geometry, placements)
     if (!bounds || !(bounds.max.z - bounds.min.z > 1e-6) || !Number.isFinite(bounds.max.z)) continue
     geometryIds.push(geometry.id)
@@ -5419,6 +5805,23 @@ export function smartHeightModelTop(
     geometryIds,
     fingerprint: smartHeightEvidenceFingerprint({ stockId, geometryIds, tops }),
   }
+}
+
+/** WO-3380 (workflow review C-02): how far below the stock top a Face with no model to stop at cuts. */
+export const FACE_SKIM_MM = 0.5
+
+/** WO-3380 (C-02): where a new Face ends (WCS mm) when its stock holds a flat drawing (DXF, SVG,
+ *  sketch) and no model top: the stock top less FACE_SKIM_MM. The setup's default end it took
+ *  before faced a flat import's whole 5 mm blank away. Undefined over a model (the Face ends at
+ *  the model top, WO-2694), over a stock holding no part, or with no provable stock. */
+export function faceSkimEndWcs(project: Project, setup: Setup): number | undefined {
+  const stockId = setupProvenStockId(setup, project)
+  const stocks = project.stocks ?? []
+  const stock = stockId ? stocks.find(candidate => candidate.id === stockId) : undefined
+  if (!stock || smartHeightModelTop(project, stock.id)) return undefined
+  if (!derivedStockMembers(stock, project.geometry, stocks).some(isFlatDrawing)) return undefined
+  const bounds = smartHeightStockBounds(project, stock.id)
+  return bounds ? bounds.max.z - setup.wcs.origin.z - FACE_SKIM_MM : undefined
 }
 
 // Stock domains follow the existing project compute lifetime, including same-ID
@@ -5860,7 +6263,177 @@ interface PlanarRoughSmartRuntimeResolution {
   usesSmartHeightV2: boolean
   smart?: ResolvedPlanarRoughSmartHeights
   keepOutLoops: PlanarRoughCompiledKeepOutLoop[]
+  /** WO-3332: the Stock boundary's own region (stock less the part), used in
+   *  place of the stock rectangle when the part has no single proven floor. */
+  regionLoops?: LoopData[]
+  /** WO-3332 fix round 1: the same clear as depth runs, each on the region the
+   *  part leaves at and above its floor (machine Z). Absent: one run over the
+   *  operation's own heights on `regionLoops`. */
+  stockOutlineRuns?: StockOutlineRuns
   earlierMaterial?: EarlierMaterialStart
+}
+
+/** WO-3332: one depth run of a Stock-boundary clear, machine Z. */
+interface StockOutlineRun {
+  topMachineMm: number
+  /** The run's floor: a flat face of the part or the Bottom of cut. */
+  bottomMachineMm: number
+  loops: LoopData[]
+}
+
+interface StockOutlineRuns {
+  runs: StockOutlineRun[]
+  /** The operation's Bottom of cut, machine Z. */
+  floorMachineMm: number
+}
+
+type StockOutlineRunRequest = { type: string; payload: { opId: string; heights: HeightParams } }
+
+/** WO-3332 fix round 1: the toolpath worker for a Stock-boundary clear cut in
+ *  depth runs. It looks like one worker to the compute route: each run is posted
+ *  to its own toolpath worker in turn - the same request with the run's region
+ *  and its top and bottom - and the runs' moves are published as one result.
+ *  A run the clearing engine finds nothing to cut in (a pocket narrower than the
+ *  cutter) is said in the console, not a failure, while other runs cut. */
+function createStockOutlineRunWorker(
+  outline: StockOutlineRuns, wcsOriginZ: number, spawn: () => Worker,
+): Worker {
+  const { runs, floorMachineMm } = outline
+  let current: Worker | undefined
+  let stopped = false
+  const facade = {
+    onmessage: null as ((event: MessageEvent<WorkerResponseMsg>) => void) | null,
+    onerror: null as ((event: ErrorEvent) => void) | null,
+    terminate() {
+      stopped = true
+      current?.terminate()
+      current = undefined
+    },
+    postMessage(request: StockOutlineRunRequest) {
+      void runAll(request)
+    },
+  }
+  const deliver = (data: unknown) => facade.onmessage?.({ data } as MessageEvent<WorkerResponseMsg>)
+  const runAll = async (request: StockOutlineRunRequest) => {
+    // The kernel-route comparison is for a single request; the runs post the plain one.
+    const { adaptivePilot: _adaptivePilot, facePilot: _facePilot, ...plain } =
+      request as StockOutlineRunRequest & { adaptivePilot?: unknown; facePilot?: unknown }
+    // The request's bottom is the Bottom of cut plus whatever floor stock the
+    // height plan left there (none when the floor-finish pass takes it); every
+    // run's floor carries the same allowance. No run starts above the request's top.
+    const floorAllowance = plain.payload.heights.bottomHeight - (floorMachineMm - wcsOriginZ)
+    const moves: ToolpathMove[] = []
+    const notices: string[] = []
+    let computeTimeMs = 0
+    let shortfall: OperationReachShortfall | undefined
+    let cornerLoad: OperationCornerLoad | undefined
+    let nothingToCut: string | undefined
+    for (let index = 0; index < runs.length; index += 1) {
+      if (stopped) return
+      const run = runs[index]
+      const outcome = await new Promise<{ message: WorkerResponseMsg } | { error: ErrorEvent }>(resolve => {
+        const worker = spawn()
+        current = worker
+        worker.onmessage = (event: MessageEvent<WorkerResponseMsg>) => {
+          const message = event.data
+          if (message.type === 'TOOLPATH_PROGRESS') {
+            deliver({ ...message, progress: (index + message.progress) / runs.length })
+            return
+          }
+          resolve({ message })
+        }
+        worker.onerror = (error: ErrorEvent) => resolve({ error })
+        worker.postMessage({
+          ...plain,
+          payload: {
+            ...plain.payload,
+            loops: run.loops.map(loop => ({ ...loop, points: loop.points.map(point => ({ ...point })) })),
+            heights: {
+              ...plain.payload.heights,
+              topHeight: Math.min(plain.payload.heights.topHeight, run.topMachineMm - wcsOriginZ),
+              bottomHeight: run.bottomMachineMm - wcsOriginZ + floorAllowance,
+            },
+          },
+        })
+      })
+      current?.terminate()
+      current = undefined
+      if (stopped) return
+      if ('error' in outcome) {
+        facade.onerror?.(outcome.error)
+        return
+      }
+      const message = outcome.message
+      if (message.type === 'TOOLPATH_ERROR') {
+        if (/^Adaptive Clearing cut nothing because /.test(message.message)) {
+          nothingToCut ??= message.message
+          notices.push(message.message)
+          continue
+        }
+        deliver(message)
+        return
+      }
+      if (message.type !== 'TOOLPATH_COMPLETE') {
+        deliver(message)
+        return
+      }
+      const complete = message as typeof message & { notices?: readonly string[]; reachShortfall?: OperationReachShortfall; cornerLoad?: OperationCornerLoad }
+      if (complete.cornerLoad) cornerLoad = { maxRatio: Math.max(cornerLoad?.maxRatio ?? 0, complete.cornerLoad.maxRatio),
+        maxWidthRatio: Math.max(cornerLoad?.maxWidthRatio ?? 0, complete.cornerLoad.maxWidthRatio ?? 0) }
+      for (let move = 0; move < complete.moves.length; move += 1) moves.push(complete.moves[move])
+      computeTimeMs += complete.computeTimeMs
+      for (const notice of complete.notices ?? []) if (!notices.includes(notice)) notices.push(notice)
+      if (complete.reachShortfall) {
+        shortfall = shortfall
+          ? {
+              reachedZ: Math.min(shortfall.reachedZ, complete.reachShortfall.reachedZ),
+              askedZ: Math.min(shortfall.askedZ, complete.reachShortfall.askedZ),
+              uncutMm: shortfall.uncutMm + complete.reachShortfall.uncutMm,
+              // the first stop's blocker names the remedy, as the console line does
+              ...((shortfall.blocker ?? complete.reachShortfall.blocker) ? { blocker: shortfall.blocker ?? complete.reachShortfall.blocker } : {}),
+            }
+          : complete.reachShortfall
+      }
+    }
+    if (stopped) return
+    if (moves.length === 0 && nothingToCut) {
+      deliver({ type: 'TOOLPATH_ERROR', opId: request.payload.opId, message: nothingToCut })
+      return
+    }
+    deliver({
+      type: 'TOOLPATH_COMPLETE',
+      opId: request.payload.opId,
+      moves,
+      computeTimeMs,
+      ...(notices.length > 0 ? { notices } : {}),
+      ...(shortfall ? { reachShortfall: shortfall } : {}),
+      ...(cornerLoad ? { cornerLoad } : {}),
+    })
+  }
+  return facade as unknown as Worker
+}
+
+/** WO-3332: a Z for an operator message, in mm without trailing zeros. */
+function stockBoundaryZ(value: number): string {
+  return String(Math.round(value * 1000) / 1000)
+}
+
+/** WO-3332: a world mesh's box (machine mm); minZ is Infinity for an empty mesh. */
+function stockOutlineMeshBounds(mesh: { positions: ArrayLike<number> }) {
+  const bounds = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }
+  for (let index = 0; index + 2 < mesh.positions.length; index += 3) {
+    const x = mesh.positions[index]
+    const y = mesh.positions[index + 1]
+    const z = mesh.positions[index + 2]
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+    bounds.minX = Math.min(bounds.minX, x)
+    bounds.maxX = Math.max(bounds.maxX, x)
+    bounds.minY = Math.min(bounds.minY, y)
+    bounds.maxY = Math.max(bounds.maxY, y)
+    bounds.minZ = Math.min(bounds.minZ, z)
+    bounds.maxZ = Math.max(bounds.maxZ, z)
+  }
+  return bounds
 }
 
 function planarRoughOperationType(op: Operation): 'pocket_2d' | 'adaptive_clearing_2d' {
@@ -6025,7 +6598,11 @@ async function resolvePlanarRoughSmartRuntime(input: {
     boundsMachineMm,
     fingerprint: stockFingerprint,
   }
+  const blankVolume = stockVolume(state.project, { ...setup, wcs: { ...setup.wcs, stockId } })
   let compilation: ReturnType<typeof compileBrepPlanarRoughTarget> | undefined
+  let outlineCompilation: PlanarRoughTargetCompilationEvidence | undefined
+  let regionLoops: LoopData[] | undefined
+  let stockOutlineRuns: StockOutlineRuns | undefined
   if (variant === 'stock_rough') {
     const targetGeometries = state.project.geometry
       .filter(geometry => geometry.type !== 'curves_2d')
@@ -6037,46 +6614,179 @@ async function resolvePlanarRoughSmartRuntime(input: {
         state.project.stocks ?? [],
       ) === stockId)
       .sort((left, right) => left.id.localeCompare(right.id))
+    // WO-3332: every refusal on this route is two short lines - what is wrong,
+    // then what to do (catalogue stock-boundary.wo3332).
     if (targetGeometries.length === 0) {
-      throw new Error(operatorText('index154', { value1: String(stockId) }))
+      throw new Error(stockBoundaryText('noPart', { stock: stock.name || stockId }))
     }
-    const unsupported = targetGeometries.find(geometry =>
-      geometry.type !== 'brep' || geometry.format !== 'step')
-    if (unsupported) {
-      throw new Error(
-        operatorText('index155', { value1: String(unsupported.name), value2: String(unsupported.type), value3: String(unsupported.format) }),
-      )
+    const authoredBottomWcs = (op.params as { stockBottomOfCutWcsMm?: unknown }).stockBottomOfCutWcsMm
+    const operatorBottomWcs = typeof authoredBottomWcs === 'number' && Number.isFinite(authoredBottomWcs)
+      ? authoredBottomWcs
+      : undefined
+
+    // A STEP part with one proven common floor below the stock top keeps the
+    // proven-floor route exactly as before: clear to that floor, its higher
+    // faces standing as islands. An operator Bottom of cut, an STL, a part with
+    // no single floor (a pocket in its top) or a floor at the stock top (a plain
+    // block) takes the outline route below instead of being refused.
+    if (operatorBottomWcs === undefined &&
+        targetGeometries.every(geometry => geometry.type === 'brep' && geometry.format === 'step')) {
+      try {
+        const factTargets: Array<{
+          geometry: ImportedGeometry
+          facts: Awaited<ReturnType<typeof derivePrismaticRoughTarget>>
+        }> = []
+        for (const geometry of targetGeometries) {
+          const facts = await derivePrismaticRoughTarget(geometry.id)
+          factTargets.push({ geometry, facts })
+        }
+        const material = {
+          ...stockArtifact,
+          representation: PLANAR_ROUGH_UNIFORM_MATERIAL_REPRESENTATION,
+          defaultTopMachineMm: stockBounds.max.z,
+          regionTops: [],
+        }
+        const proven = compileBrepPlanarRoughTarget({
+          stock: stockArtifact,
+          material,
+          targets: factTargets,
+        })
+        if (proven.ok && proven.evidence.floorMachineMm < stockBounds.max.z - 1e-6) compilation = proven
+      } catch {
+        // No analytic facts for this body: the outline route needs none.
+      }
     }
 
-    const factTargets = []
-    for (const geometry of targetGeometries) {
-      const facts = await derivePrismaticRoughTarget(geometry.id)
-      factTargets.push({ geometry, facts })
-    }
-    const material = {
-      ...stockArtifact,
-      representation: PLANAR_ROUGH_UNIFORM_MATERIAL_REPRESENTATION,
-      defaultTopMachineMm: stockBounds.max.z,
-      regionTops: [],
-    }
-    compilation = compileBrepPlanarRoughTarget({
-      stock: stockArtifact,
-      material,
-      targets: factTargets,
-    })
-    if (!compilation.ok) {
-      throw new Error(
-        operatorText('index156', { value1: String(compilation.refusal.code), value2: String(compilation.refusal.message) }),
+    if (compilation?.ok && !blankVolume) {
+      geometryIds = compilation.evidence.targetGeometryIds
+      targets = compilation.targets.map(target => ({
+        geometryId: target.geometryId,
+        artifactId: target.artifactId,
+        boundsMachineMm: target.boundsMachineMm,
+        fingerprint: target.fingerprint,
+        representation: target.representation,
+      }))
+    } else {
+      // Keep the analytic floor, but intersect shaped blanks with their real
+      // material through the outline route rather than the compiler's box.
+      const provenFloor = compilation?.ok ? compilation.evidence.floorMachineMm : undefined
+      compilation = undefined
+      // WO-3332 outline route: clear everything in the stock that is not the
+      // part, down to the Bottom of cut. Each part's shape is put in the world
+      // by the one seam that places a body the way the viewport draws it (a
+      // body whose shape cannot be read stands in as its bounding box - larger
+      // than the part, so never cut into).
+      const partMeshes: Array<{ geometry: ImportedGeometry; mesh: { positions: ArrayLike<number>; indices: ArrayLike<number> } }> = []
+      for (const geometry of targetGeometries) {
+        const placed = await resolveWorkholdingObstacles(
+          [{ ...geometry, workholding: true }],
+          state.project.modelItemPlacements ?? [],
+        )
+        if (placed.meshes[0]) partMeshes.push({ geometry, mesh: placed.meshes[0] })
+      }
+      const partBounds = partMeshes
+        .map(entry => ({ ...entry, bounds: stockOutlineMeshBounds(entry.mesh) }))
+        .filter(entry => Number.isFinite(entry.bounds.minZ))
+      const unread = targetGeometries.find(geometry =>
+        !partBounds.some(entry => entry.geometry.id === geometry.id))
+      if (unread) {
+        throw new Error(stockBoundaryText('other', {
+          reason: `the shape of '${unread.name}' could not be read.`,
+        }))
+      }
+      // Smart: the lowest part base, never below the stock bottom.
+      const smartBottom = Math.max(
+        Math.min(...partBounds.map(entry => entry.bounds.minZ)),
+        stockBounds.min.z,
       )
+      const bottomMachine = operatorBottomWcs === undefined
+        ? provenFloor ?? smartBottom
+        : operatorBottomWcs + setup.wcs.origin.z
+      const wcsZ = (machine: number) => stockBoundaryZ(machine - setup.wcs.origin.z)
+      if (bottomMachine < stockBounds.min.z - 1e-6) {
+        throw new Error(stockBoundaryText('bottomBelowStock', {
+          z: wcsZ(bottomMachine), bottom: wcsZ(stockBounds.min.z),
+        }))
+      }
+      if (bottomMachine >= stockBounds.max.z - 1e-6) {
+        throw new Error(stockBoundaryText('bottomAtTop', {
+          z: wcsZ(bottomMachine), top: wcsZ(stockBounds.max.z),
+        }))
+      }
+      const floorStock = op.passes.floorStockToLeave ??
+        (op.params as { floorStockToLeave?: number }).floorStockToLeave ?? 0
+      if (bottomMachine + Math.max(0, floorStock) >= stockBounds.max.z - 1e-6) {
+        throw new Error(stockBoundaryText('floorStockAtTop', { top: wcsZ(stockBounds.max.z) }))
+      }
+      // The cutter centre may reach the stock edge (outside it is air), so a
+      // ring of stock narrower than the cutter - the usual 5 mm derived-stock
+      // margin under a 6 mm end mill - is still cleared.
+      // Fix round 1: everything in the stock that is not the part is cleared -
+      // the top skin over the part, an open pocket in it, the ring around it -
+      // in depth runs split at the part's flat faces. The island of each run is
+      // the part at and above that run's floor.
+      const toolDiameter = state.toolLibrary.find(candidate => candidate.id === op.toolId)?.diameter
+      const cleared = stockClearRuns({
+        volume: blankVolume,
+        stepdownMm: op.passes.stepdown,
+        stock: { minX: stockBounds.min.x, minY: stockBounds.min.y, maxX: stockBounds.max.x, maxY: stockBounds.max.y },
+        meshes: partBounds.map(entry => entry.mesh),
+        topZ: stockBounds.max.z,
+        bottomZ: bottomMachine,
+        floorStockMm: Math.max(0, floorStock),
+        outsideMarginMm: typeof toolDiameter === 'number' && toolDiameter > 0 ? toolDiameter / 2 + 0.1 : 0,
+      })
+      if (cleared.freeAreaMm2 <= 1e-6 || cleared.runs.length === 0) {
+        throw new Error(stockBoundaryText('partFillsStock'))
+      }
+      // The clearing engines give an island to the outer holding its centre; a
+      // part whose centre falls outside a concave piece around it would be cut.
+      if (!cleared.runs.every(stockClearRunIslandsHeld)) {
+        throw new Error(stockBoundaryText('other', {
+          reason: 'the part is shaped so a clear around it could cut into it.',
+        }))
+      }
+      const outline = compileStockOutlineTarget({
+        stock: stockArtifact,
+        materialArtifactId: stockArtifact.artifactId,
+        targets: partBounds.map(entry => ({
+          geometryId: entry.geometry.id,
+          fingerprint: smartHeightEvidenceFingerprint({
+            geometryId: entry.geometry.id,
+            filename: entry.geometry.filename,
+            position: entry.geometry.position,
+            rotation: entry.geometry.rotation,
+            meshEdits: entry.geometry.meshEdits,
+            bounds: entry.bounds,
+          }),
+          boundsMachineMm: entry.bounds,
+        })),
+        floorMachineMm: bottomMachine,
+        floorSource: operatorBottomWcs !== undefined ? 'operator' : provenFloor !== undefined ? 'proven_floor' : 'part_base',
+        runs: cleared.runs,
+      })
+      outlineCompilation = outline.evidence
+      geometryIds = outline.evidence.targetGeometryIds
+      targets = outline.targets.map(target => ({ ...target }))
+      let loopNumber = 0
+      const runs = cleared.runs.map(run => ({
+        topMachineMm: run.topZ,
+        bottomMachineMm: run.bottomZ,
+        loops: run.loops.map(loop => ({
+          id: `stock-outline:${loopNumber++}`,
+          closed: true,
+          type: loop.kind === 'outer' ? 'contour' as const : 'hole' as const,
+          points: loop.points.map(point => ({ ...point })),
+        })),
+      }))
+      // One run over the operation's own top and bottom is the single request
+      // it always was; anything else is cut run by run.
+      const single = runs.length === 1 &&
+        Math.abs(runs[0].topMachineMm - stockBounds.max.z) <= 1e-9 &&
+        Math.abs(runs[0].bottomMachineMm - bottomMachine) <= 1e-9
+      regionLoops = runs.flatMap(run => run.loops)
+      if (!single) stockOutlineRuns = { runs, floorMachineMm: bottomMachine }
     }
-    geometryIds = compilation.evidence.targetGeometryIds
-    targets = compilation.targets.map(target => ({
-      geometryId: target.geometryId,
-      artifactId: target.artifactId,
-      boundsMachineMm: target.boundsMachineMm,
-      fingerprint: target.fingerprint,
-      representation: target.representation,
-    }))
   }
 
   const floorStockToLeaveMm = op.passes.floorStockToLeave ??
@@ -6104,7 +6814,7 @@ async function resolvePlanarRoughSmartRuntime(input: {
       smartHeight: op.smartHeight,
     }),
   }
-  const targetCompilation = compilation?.ok ? compilation.evidence : undefined
+  const targetCompilation = compilation?.ok ? compilation.evidence : outlineCompilation
   // Stock roughing compiles its target against the material artifact it names,
   // so only the boundary-geometry variants take the earlier-material start.
   const earlierMaterial = variant === 'stock_rough'
@@ -6150,6 +6860,8 @@ async function resolvePlanarRoughSmartRuntime(input: {
     usesSmartHeightV2: true,
     smart: resolved.result,
     keepOutLoops: compilation?.ok ? compilation.keepOutLoops : [],
+    ...(regionLoops ? { regionLoops } : {}),
+    ...(stockOutlineRuns ? { stockOutlineRuns } : {}),
     earlierMaterial: resolved.earlier,
   }
 }
@@ -6200,6 +6912,32 @@ function sameStableFeature(
     left.stableId === right.stableId &&
     left.sourceVersion === right.sourceVersion &&
     left.sourceFingerprint === right.sourceFingerprint
+}
+
+/** C-01 (workflow review): a picked feature is the same feature when its identity matches and
+ * its content fingerprint (owner, layer, loop id, loop points and the layer's plane, hole or
+ * cylinder facts) is unchanged. The source's loop revision (loopsVersion) is left out: it counts
+ * every layer landed on the part, so Find holes for a Drill bumped it and made every Contour,
+ * Drill and Bore already picked on that part read as stale. A change to the picked loop itself
+ * still changes its fingerprint. */
+function samePickedFeature(
+  left: StableFeatureReference,
+  right: StableFeatureReference,
+): boolean {
+  return left.modelItemId === right.modelItemId &&
+    left.bodyId === right.bodyId &&
+    left.featureKind === right.featureKind &&
+    left.stableId === right.stableId &&
+    left.sourceFingerprint === right.sourceFingerprint
+}
+
+/** The authored scope's reference for a picked feature found again (samePickedFeature), so the
+ * evidence names the feature exactly as the operation was authored; the binding's own otherwise. */
+function authoredFeature(
+  scope: readonly StableFeatureReference[],
+  found: StableFeatureReference,
+): StableFeatureReference {
+  return scope.find(feature => samePickedFeature(found, feature)) ?? found
 }
 
 /** Carry authored planes/overrides across a proven one-to-one wall binding.
@@ -6280,7 +7018,7 @@ function resolveContourSmartRuntime(input: {
     }
     if (derived.bindings.length !== scope.features.length ||
         derived.bindings.some(binding => !scope.features.some(feature =>
-          sameStableFeature(binding.feature, feature)))) {
+          samePickedFeature(binding.feature, feature)))) {
       throw new Error(
         operatorText('index165'),
       )
@@ -6302,7 +7040,8 @@ function resolveContourSmartRuntime(input: {
         : value
       return {
         loopId: binding.loopId,
-        feature: binding.feature,
+        // C-01: the authored identity the same picked feature carries (see samePickedFeature)
+        feature: authoredFeature(scope.features, binding.feature),
         topMachineMm: frames(binding.topMm),
         floorMachineMm: frames(binding.floorMm),
         fingerprint: smartHeightEvidenceFingerprint({
@@ -6513,7 +7252,7 @@ function resolveDrillBoreSmartRuntime(input: {
     }
     if (derived.bindings.length !== scope.features.length ||
         derived.bindings.some(binding => !scope.features.some(feature =>
-          sameStableFeature(binding.feature, feature)))) {
+          samePickedFeature(binding.feature, feature)))) {
       throw new Error(
         operatorText('index191', { value1: String(op.type === 'drill' ? operatorText('index192') : operatorText('index193')) }),
       )
@@ -6537,7 +7276,8 @@ function resolveDrillBoreSmartRuntime(input: {
         : value
       return {
         loopId: binding.loopId,
-        feature: { ...binding.feature },
+        // C-01: the authored identity the same picked feature carries (see samePickedFeature)
+        feature: { ...authoredFeature(scope.features, binding.feature) },
         topMachineMm: toMachine(binding.topMm),
         floorMachineMm: toMachine(binding.floorMm),
         through: binding.through,
@@ -6988,6 +7728,16 @@ interface ChamferSmartRuntimeResolution {
   earlierMaterial?: EarlierMaterialStart
 }
 
+/** P7: the Chamfer's persisted intent with its formula's tip offset at the Auto target for this tool. */
+function chamferIntentAtAutoTip<I extends { machining: { end: { value: unknown } } }>(intent: I, tool: Tool): I {
+  const end = intent.machining.end.value as { kind?: string; formula?: { kind?: string; chamferWidthMm?: number; tipOffsetMm?: number } }
+  if (end.kind !== 'geometry_tool_formula' || end.formula?.kind !== 'chamfer_edge') return intent
+  const target = chamferTipOffsetTarget(tool, end.formula.chamferWidthMm ?? 0)
+  if (target === null) return intent
+  return { ...intent, machining: { ...intent.machining, end: { ...intent.machining.end,
+    value: { ...end, formula: { ...end.formula, tipOffsetMm: target } } } } }
+}
+
 /** Resolve one Chamfer datum/formula against current selected-edge topology.
  * The edge identities and semantic datum are independent proof inputs: moving
  * a valid datum re-resolves it, while replacing an authored edge refuses. */
@@ -7007,7 +7757,11 @@ function resolveChamferSmartRuntime(input: {
   if (!validated.ok) {
     throw new Error(operatorText('index226', { value1: String(validated.message) }))
   }
-  const intent = validated.state.intent
+  // P7: an Auto tip offset resolves its heights at the deepest it may cut (the speed target), so the
+  // Bottom shown and the saved height snapshot hold every path the worker can pick (it only goes shallower).
+  const intent = (op.params as unknown as ChamferParams).tipOffsetAuto === true
+    ? chamferIntentAtAutoTip(validated.state.intent, tool)
+    : validated.state.intent
   if (intent.policy.operationType !== 'chamfer') {
     throw new Error(operatorText('index227', { value1: String(intent.policy.operationType) }))
   }
@@ -7399,8 +8153,22 @@ async function deriveModelOriginGeoSources(args: {
         }],
       }]
       // Force selection to the live stamped set for this compute
-      // (op.params.loopIds may still name the wizard-landed ids).
-      drillLoopIds = stamped.map((l) => l.id)
+      // (op.params.loopIds may still name the wizard-landed ids) -
+      // but only the holes the operator picked (G5 11-14: a Drill on the
+      // Ø6 hole of a part that also has a Ø20 one took both, and its
+      // Smart Height read "feature identity is stale"). A picked hole is
+      // found again by its model feature identity, else by its centre and
+      // size; when none of the picks is found, every live hole is taken
+      // as before (the reference's CAM-1 check reports what moved).
+      const picked = (liveRefGeo.layers2d ?? []).flatMap((layer) => layer.holes ?? [])
+        .filter((hole) => hole.loopId !== undefined && opLoopIds.includes(hole.loopId))
+      const samePlace = (a: number, b: number) => Math.abs(a - b) <= 1e-3
+      const isPicked = (hole: (typeof derived.holes)[number]) => picked.some((p) =>
+        p.sourceIdentity?.stableId && hole.sourceIdentity?.stableId
+          ? p.sourceIdentity.stableId === hole.sourceIdentity.stableId
+          : samePlace(p.center[0], hole.center[0]) && samePlace(p.center[1], hole.center[1]) && samePlace(p.diameter, hole.diameter))
+      const kept = stamped.filter((_, j) => isPicked(derived.holes[j]))
+      drillLoopIds = (kept.length > 0 ? kept : stamped).map((l) => l.id)
     } else if ((refGeo.loops ?? []).length > 0 && (persistedSelected.length > 0 || opLoopIds.length === 0)) {
       // Wizard-landed Detect holes snapshot (geometry_local /
       // world-baked circles + layer.holes). Builder filters by
@@ -7512,8 +8280,11 @@ async function deriveModelOriginGeoSources(args: {
             cylinders: targets.map(t => t.cylinder) }],
         }], targets.map(t => t.loop.id), 'bore')
         if (!fresh.ok) throw new ModelBodyDeriveError(fresh.refusals.map(r => r.message).join(' '))
+        // The saved identity names its model item as the authoring evidence did (the part's own
+        // model item, else import:<row id>, drillBoreFeatureEvidence), not as the kernel's owner
+        // ('legacy' for a part with none): the fresh binding derives it the same way.
         boreOp = rebindBoreFeatureIntent(op, selections.map((binding, i) => ({
-          before: { modelItemId, bodyId: binding.bodyId ?? boreTargetRef.bodyId, featureKind: 'detected_bore',
+          before: { modelItemId: fresh.bindings[i].feature.modelItemId, bodyId: binding.bodyId ?? boreTargetRef.bodyId, featureKind: 'detected_bore',
             stableId: binding.sourceKey, sourceVersion: 1, sourceFingerprint: binding.sourceFingerprint },
           after: fresh.bindings[i].feature,
         })))
@@ -7602,6 +8373,11 @@ async function deriveModelOriginGeoSources(args: {
       : op.type === 'adaptive_clearing_2d' && opLoopIds.length === 0
       ? adaptiveAllLoopsOfModelBody(
           deriveModelBodyProfile(refGeo, state.project.modelItemPlacements ?? []).loops,
+        )
+      : op.type === 'contour_2d' && opLoopIds.length === 0
+      ? contourAllLoopsOfModelBody(
+          deriveModelBodyProfile(refGeo, state.project.modelItemPlacements ?? []).loops,
+          (op.params as { side?: string }).side,
         )
       // Fall through to the ordinary 2.5D resolution chain below,
       // fed from this ephemeral, world-space-baked stand-in instead
@@ -7708,10 +8484,14 @@ function currentEngravePathScope(
     (loop.closed && params.includeClosed) || (!loop.closed && params.includeOpen),
   ))
   const eligibleIds = new Set(eligible.map(loop => loop.id))
+  const knownIds = new Set(geoSources.flatMap(geometry => (geometry.loops ?? []).map(loop => loop.id)))
+  // P1 D10 (H3): Open paths / Closed paths filter the picked paths, as their
+  // labels say. A picked path the filter leaves out is dropped; only a path
+  // that no longer exists, or a filter that leaves nothing, refuses.
   const loopIds = params.loopIds.length > 0
-    ? [...params.loopIds]
+    ? params.loopIds.filter(id => eligibleIds.has(id) || !knownIds.has(id))
     : eligible.map(loop => loop.id)
-  const missing = loopIds.filter(id => !eligibleIds.has(id))
+  const missing = loopIds.length === 0 ? [...params.loopIds] : loopIds.filter(id => !eligibleIds.has(id))
   if (missing.length > 0) {
     throw new Error(
       operatorText('index237', { value1: String(missing.map(id => `'${id}'`).join(', ')) }),
@@ -7741,44 +8521,68 @@ function isSurfaceFollowingEngrave(op: Operation): boolean {
 /** Every solid in the project, as triangles in the moves' world frame: modelled
  *  bodies through their Model Item placement (the frame toolReachInputs bakes
  *  the part in), imported STL/STEP parts through the same pose the 3D
- *  operations place them with. Workholding is not a surface to engrave. */
+ *  operations place them with. Workholding is not a surface to engrave.
+ *  WO-3252: with a chosen target, `meshes` is that one solid and `checks`
+ *  every other one; a target that is gone, not a solid or unreadable is an
+ *  error, never a fall back to the whole scene. */
 async function engraveSurfaceMeshes(
   state: CamStore,
   toleranceMm: number,
-): Promise<{ meshes: EngraveSurfaceMesh[]; unread: string[] }> {
+  targetId?: string,
+): Promise<{ meshes: EngraveSurfaceMesh[]; unread: string[]; checks?: EngraveSurfaceMesh[] }> {
+  const placements = state.project.modelItemPlacements ?? []
+  if (targetId !== undefined) {
+    const target = state.project.geometry.find(geo => geo.id === targetId)
+    if (!target) throw new Error(surfaceTargetText('targetMissing', { id: targetId }))
+    if (!isEngraveSurfaceSolid(target)) throw new Error(surfaceTargetText('targetNotSolid', { name: target.name }))
+    const targetMesh = await engraveSolidMesh(target, placements, toleranceMm)
+    if (!targetMesh) throw new Error(surfaceTargetText('targetUnread', { name: target.name }))
+    const checks: EngraveSurfaceMesh[] = []
+    const unread: string[] = []
+    for (const geo of state.project.geometry) {
+      if (geo.id === targetId || !isEngraveSurfaceSolid(geo)) continue
+      const mesh = await engraveSolidMesh(geo, placements, toleranceMm)
+      if (mesh) checks.push(mesh)
+      else unread.push(geo.name)
+    }
+    return { meshes: [targetMesh], unread, checks }
+  }
   const meshes: EngraveSurfaceMesh[] = []
   const unread: string[] = []
-  const placements = state.project.modelItemPlacements ?? []
   for (const geo of state.project.geometry) {
-    if (isWorkholdingGeometry(geo)) continue
-    try {
-      if (isModelOriginGeometry(geo)) {
-        const display = geo.modelBody?.display
-        if (!display || display.positions.length < 9 || display.indices.length < 3) {
-          unread.push(geo.name)
-          continue
-        }
-        const frame = resolveModelReferenceFrame(
-          placements, resolveOwningModelItemId(geo) ?? LEGACY_MODEL_ITEM_ID, geo.modelBody?.ref.bodyId,
-        )
-        meshes.push(worldBakedMesh(display.positions, display.indices, frame))
-      } else if (geo.format === 'stl' || geo.format === 'step') {
-        const bytes = geo.format === 'stl' ? await loadCachedSTL(geo.id) : await loadCachedStep(geo.id)
-        if (!bytes) {
-          unread.push(geo.name)
-          continue
-        }
-        const acquired = await acquirePartMesh(partMeshSource(geo, geo.format, bytes), toleranceMm)
-        const placed = resolveAdaptive3dPartSource(geo, placements, acquired, operatorText('index238'))
-        meshes.push(worldBakedMesh(placed.partMesh.positions, placed.partMesh.indices, {
-          position: placed.position, rotation: placed.rotation,
-        }))
-      }
-    } catch {
-      unread.push(geo.name)
-    }
+    if (!isEngraveSurfaceSolid(geo)) continue
+    const mesh = await engraveSolidMesh(geo, placements, toleranceMm)
+    if (mesh) meshes.push(mesh)
+    else unread.push(geo.name)
   }
   return { meshes, unread }
+}
+
+/** One solid's triangles in the moves' world frame; undefined when it cannot be read. */
+export async function engraveSolidMesh(
+  geo: ImportedGeometry,
+  placements: readonly ModelItemPlacementRecord[],
+  toleranceMm: number,
+): Promise<EngraveSurfaceMesh | undefined> {
+  try {
+    if (isModelOriginGeometry(geo)) {
+      const display = geo.modelBody?.display
+      if (!display || display.positions.length < 9 || display.indices.length < 3) return undefined
+      const frame = resolveModelReferenceFrame(
+        placements, resolveOwningModelItemId(geo) ?? LEGACY_MODEL_ITEM_ID, geo.modelBody?.ref.bodyId,
+      )
+      return worldBakedMesh(display.positions, display.indices, frame)
+    }
+    const bytes = geo.format === 'stl' ? await loadCachedSTL(geo.id) : await loadCachedStep(geo.id)
+    if (!bytes) return undefined
+    const acquired = await acquirePartMesh(partMeshSource(geo, geo.format as 'stl' | 'step', bytes), toleranceMm)
+    const placed = resolveAdaptive3dPartSource(geo, [...placements], acquired, operatorText('index238'))
+    return worldBakedMesh(placed.partMesh.positions, placed.partMesh.indices, {
+      position: placed.position, rotation: placed.rotation,
+    })
+  } catch {
+    return undefined
+  }
 }
 
 /** Sample the part surface under the op's selected paths. The region is the
@@ -7816,15 +8620,18 @@ async function sampleEngraveSurfaceForOp(input: {
   const grow = (params.side !== 'center' ? Math.abs(params.sideOffset || 0) : 0) +
     2 * Math.max(op.linking?.leadInRadius || 0, op.linking?.leadOutRadius || 0) + 1
   const tolerance = params.tolerance && params.tolerance > 0 ? params.tolerance : 0.01
-  const { meshes, unread } = await engraveSurfaceMeshes(state, tolerance)
+  const { meshes, unread, checks } = await engraveSurfaceMeshes(state, tolerance, params.surfaceTargetGeometryId)
   try {
-    return await sampleEngraveSurface({
+    const sampling = await sampleEngraveSurface({
       meshes,
       region: { minX: minX - grow, minY: minY - grow, maxX: maxX + grow, maxY: maxY + grow },
       toleranceMm: tolerance,
       depthMm: engraveFormulaDepthMm(end.formula, tool),
       axialOffsetMm: end.formula.axialOffsetMm,
+      ...(checks ? { checkMeshes: checks } : {}),
     })
+    // WO-3252: a check solid that could not be read is not checked - said, not hidden.
+    return checks && unread.length > 0 ? { ...sampling, checkUnread: unread } : sampling
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
     const unreadNote = unread.length > 0
@@ -8432,7 +9239,7 @@ async function computeAdaptive3dToolpath(
     // still matches the field it retained. A REST rough (one that starts from that
     // retained field) keeps clearing around the part: the rough already opened the
     // outside, and full-clear over a carved field linked through a pocket's island
-    // (WO-2145 audit, engagement-pocket rest-rough-4-flat).
+    // (WO-2145 audit, engagement-pocket second-adaptive-4-flat).
     const partBoundsStock = resolveAdaptive3dStockBounds(partMesh, partPosition.z, worldStock)
     const client = getCam3dClient()
     const opIndex = setup.operations.findIndex((candidate) => candidate.id === opId)
@@ -8608,7 +9415,7 @@ async function computeAdaptive3dToolpath(
     // WO-1576: the setup's workholding, in the reconciled part pose the moves live in.
     const workholding = await resolveWorkholdingObstacles(
       state.project.geometry, state.project.modelItemPlacements, [geo.id], undefined,
-      { workholding: state.project.workholding, setupId: setup.id },
+      { workholding: state.project.workholding, setupId: setup.id, setups: state.project.setups, beds: state.project.beds },
     )
     const localWorkholding = workholdingInPartFrame(workholding.meshes, partPosition, partRotation.z)
     const {
@@ -8692,14 +9499,27 @@ async function computeAdaptive3dToolpath(
 
     watchdogPhase = 'cam3d'
     watchdog.pulse(operatorText('index286'))
+    const initialStockId = worldStock ? effectiveStockIdForCompute(geo, state.project.nests ?? [], state.project.stocks ?? []) : undefined
+    const initialStockVolume = initialStockId ? stockVolume(state.project, { ...setup, wcs: { ...setup.wcs, stockId: initialStockId } }) : undefined
     const adaptive3dRequest: Parameters<typeof computeAdaptive3dMoves>[0] = {
       partMesh,
+      initialStockVolume: stockVolumeInFrame(initialStockVolume, partPosition, partRotation.z),
       tool,
       spindleRotation: resolveSpindle(op, tool, state.project.machine).dir,
       feedrateOverride: op.feedrateOverride,
+      returnTiming: {
+        floorHopMm: resolveFloorHopMm(op.linking),
+        rapidRate: effectiveRapidRate(state.project.machine),
+        feeds: resolveFeedrates(tool, op.feedrateOverride, effectiveRapidRate(state.project.machine)),
+        motion: machineCutTimeMotion(state.project.machine),
+        maxVelocityMmMin: machineVelocityCaps(state.project.machine),
+        feedCeilingMmMin: machineFeedCeiling(state.project.machine),
+        zFeedCeilingMmMin: machineZFeedCeiling(state.project.machine),
+      },
       params: planParams,
       stockBounds,
       ...(stockBoundsAreRealStock ? { stockBoundsAreRealStock: true } : {}),
+      ...(crashStockBounds ? { realStockBounds: crashStockBounds } : {}),
       resolvedHeights,
       boundary,
       ...(reachStockEdgeBy !== undefined ? { reachStockEdgeBy } : {}),
@@ -8752,6 +9572,7 @@ async function computeAdaptive3dToolpath(
     const reach = await trimToToolReachOffPage({
       operation: operatorText('index287'), moves: enforceOperationTravel(strategyMoves, op.heights, setup.wcs.origin.z, partPosition.z, resolvedHeights), tool, holder: resolveCrashGuardHolder(state, tool),
       plungeRate: resolveFeedrates(tool, op.feedrateOverride).plungeRate,
+      linking: op.linking,
       stockBounds: crashStockBounds, part: partMesh, partToleranceMm: planParams.tolerance, params: op.params,
       workholding: localWorkholding,
       remainingStock: earlier.remaining, noEarlierOperations: earlier.noEarlierOperations,
@@ -8789,7 +9610,7 @@ async function computeAdaptive3dToolpath(
           proj, currentSetup, withRestStockDependency(currentOp, dependsOnRestStock), resolvedHeightSnapshot, currentTool,
           (toolId) => currentToolLibrary.find((candidate) => candidate.id === toolId),
         )) {
-      if (currentSetup && currentOp) {
+      if (currentSetup && currentOp && !liveResultIsCurrent(get(), currentSetup, currentOp)) {
         get().updateOperation(setupId, opId, {
           status: 'outdated',
           toolpathMoves: undefined,
@@ -8801,7 +9622,7 @@ async function computeAdaptive3dToolpath(
       }
       return
     }
-    const rapidRate = proj.machine.rapidRate
+    const rapidRate = effectiveRapidRate(proj.machine)
     const resolved = resolveFeedrates(tool, op.feedrateOverride, rapidRate)
     const cutTime = estimateRuntimeMsOrError(
       worldMoves,
@@ -8809,6 +9630,7 @@ async function computeAdaptive3dToolpath(
       resolved.fastTraverseRate ?? rapidRate,
       resolved.finishRate ?? rapidRate,
       machineCutTimeMotion(proj.machine),
+      machineVelocityCaps(proj.machine),
     )
     get().updateOperation(setupId, opId, {
       status: 'ready',
@@ -8826,7 +9648,8 @@ async function computeAdaptive3dToolpath(
         proj, currentSetup, withRestStockDependency(currentOp, dependsOnRestStock), actualHeightSnapshot, currentTool,
         (toolId) => currentToolLibrary.find((candidate) => candidate.id === toolId),
       ),
-      reachShortfall: reach.shortfall,
+      // C-08: the trim ran in the part frame; said in the operation's WCS, the frame its Heights are typed in
+      reachShortfall: reach.shortfall && reachShortfallInWcs(reach.shortfall, setup.wcs.origin.z - partPosition.z),
       progress: undefined,
       progressPhase: undefined,
       diagnostics,
@@ -8909,6 +9732,9 @@ async function computeAdaptive3dToolpath(
     onDone?.()
   }
 }
+
+/** Scene ownership shared by startup restore and asynchronous CAM work. */
+export function getProjectSceneGeneration(): number { return cam3dComputeRuntime.generation }
 
 /**
  * Stop work owned by the outgoing project and invalidate every late async
@@ -9022,6 +9848,8 @@ function markDrillTargetOpsOutdated(
         status: 'outdated' as const,
         modelReferenceNote:
           operatorText('index292'),
+        // W5: the part it cuts changed (the New UI says "Part changed: regenerate").
+        outdatedReason: { kind: 'parts' } as const,
       }
     })
     return setupChanged ? { ...setup, operations } : setup
@@ -9102,6 +9930,8 @@ function markModelBodyBoundOpsOutdated(
         status: 'outdated' as const,
         modelReferenceNote:
           operatorText('index293'),
+        // W5: the part it cuts changed (the New UI says "Part changed: regenerate").
+        outdatedReason: { kind: 'parts' } as const,
       }
     })
     return setupChanged ? { ...setup, operations } : setup
@@ -9478,7 +10308,11 @@ export function commitSketchGeometry(
   }
   const patch = commit(state.activeSketch, state)
   if (patch === null) return true // gated dispatch (see @param commit)
-  useCamStore.setState(patch)
+  // WO-3357: a solver result carries the entities as they were posted, which
+  // may predate the layer stamp; every stored entity keeps its layer.
+  useCamStore.setState(patch.activeSketch
+    ? { ...patch, activeSketch: carryEntityLayers(state.activeSketch, patch.activeSketch) }
+    : patch)
   return true
 }
 
@@ -9831,6 +10665,40 @@ function recordingOutdatedReasons<S>(set: S): S {
   }, replace)) as unknown as S
 }
 
+/** WO-3357: every write of the live sketch the store's actions make passes
+ *  here. Entities a tool or paste added without a layer land on the current
+ *  layer, and an edit that changes an entity on a LOCKED layer is refused with
+ *  its reason - checked per edit, not only when the sketch opens. The rest of
+ *  the same write (history, selection) still applies. The solver's own
+ *  deferred writes (commitSketchGeometry) are consequences of an edit already
+ *  checked here and do not pass through. */
+function guardingSketchLayerEdits<S>(set: S): S {
+  const inner = set as unknown as CamStoreSetter
+  return ((partial: Parameters<CamStoreSetter>[0], replace?: boolean) => {
+    let refused: string | null = null
+    inner((state: CamStore) => {
+      const next = typeof partial === 'function' ? partial(state) : partial
+      if (!next || !('activeSketch' in next) || !next.activeSketch) return next
+      const stamped = stampEntityLayers(next.activeSketch)
+      const before = state.activeSketch
+      if (before && before.id === stamped.id) {
+        const locked = lockedLayerTouched(before, stamped)
+        if (locked) {
+          refused = locked.name
+          const { activeSketch: _refused, ...rest } = next
+          void _refused
+          return rest
+        }
+      }
+      return stamped === next.activeSketch ? next : { ...next, activeSketch: stamped }
+    }, replace)
+    if (refused !== null) {
+      showSketchNotice(inner as Parameters<typeof showSketchNotice>[0],
+        `Layer "${refused}" is locked - unlock it to change what is on it.`, 'warning')
+    }
+  }) as unknown as S
+}
+
 /** WO-2663: the plain words for why an operation is outdated (English catalog). */
 export function outdatedReasonText(reason: OperationOutdatedReason): string {
   switch (reason.kind) {
@@ -9845,6 +10713,7 @@ export function outdatedReasonText(reason: OperationOutdatedReason): string {
     case 'stock': return operatorText('outdatedReasonStock')
     case 'origin': return operatorText('outdatedReasonOrigin')
     case 'parts': return operatorText('outdatedReasonParts')
+    case 'configuration': return operatorText('outdatedReasonConfiguration', { part: reason.partName, from: reason.from, to: reason.to })
     case 'workholding': return operatorText('outdatedReasonWorkholding')
     case 'machine': return operatorText('outdatedReasonMachine')
     case 'nest': return operatorText('outdatedReasonNest')
@@ -9854,6 +10723,7 @@ export function outdatedReasonText(reason: OperationOutdatedReason): string {
     case 'no-toolpath': return operatorText('outdatedReasonNoToolpath')
     case 'opened': return operatorText('outdatedReasonOpened')
     case 'inputs': return operatorText('outdatedReasonInputs')
+    case 'part-joined': return operatorText('outdatedReasonPartJoined', { part: reason.partName, stock: reason.stockName })
     default: {
       const _exhaustive: never = reason
       void _exhaustive
@@ -10365,12 +11235,17 @@ function restoreSketchFromHistorySeam(
   if (sourceProjectStack.length === 0) return
   const restoredProject = sourceProjectStack[sourceProjectStack.length - 1]
   // WO-3169: history carries authored inputs, never ownership of a worker.
-  // An unrelated edit may have captured a Bore mid-compute, and Redo stores
-  // the departing live project too. Heal BOTH directions at their common seam;
-  // keep the original snapshot identity for paired tool/sketch finish marks.
-  const resumedProject = restoredProject.setups.some(st => st.operations.some(op => op.type === 'bore' && op.status === 'computing'))
+  // An unrelated edit may have captured an operation mid-compute, and Redo
+  // stores the departing live project too. Heal BOTH directions at their
+  // common seam, for every family by one rule: restored as computing with no
+  // compute of it running means stale (out of date, no moves, no fingerprint),
+  // so the normal regenerate picks it up. A live compute is left to finish; its
+  // own fingerprint check refuses a result for inputs the restore replaced.
+  // Keep the original snapshot identity for paired tool/sketch finish marks.
+  const orphaned = (op: Operation) => op.status === 'computing' && !toolpathComputesInFlightByOp.has(op.id)
+  const resumedProject = restoredProject.setups.some(st => st.operations.some(orphaned))
     ? { ...restoredProject, setups: restoredProject.setups.map(st => ({ ...st,
-      operations: st.operations.map(op => op.type === 'bore' && op.status === 'computing' ? {
+      operations: st.operations.map(op => orphaned(op) ? {
         ...op, status: 'outdated' as const, toolpathMoves: undefined,
         generationFingerprint: undefined, resolvedHeights: undefined, resolvedHeightPlan: undefined,
         progress: undefined, progressPhase: undefined, outdatedReason: { kind: 'history' } as const,
@@ -10496,8 +11371,18 @@ function restoreSketchFromHistorySeam(
 
   if (restoredWorkspace !== 'part') dropStlVisitLines(set, get)
   const departingProject = get().project
+  // The sketch selection drops what this step takes out of the sketch (a line,
+  // constraint or dimension the restored sketch no longer has); the rest stays.
+  const sketchItemIds = (sk: Sketch | null) => new Set([...(sk?.entities ?? []), ...(sk?.constraints ?? []),
+    ...(sk?.dimensions ?? [])].map((item) => item.id))
+  const departingSketchIds = sketchItemIds(current.activeSketch)
+  const restoredSketchIds = sketchItemIds(restoredSketch)
+  const removedBySketchStep = (id: string) => departingSketchIds.has(id) && !restoredSketchIds.has(id)
+  const keptSketchSelection = restoredSketch !== null && current.sketchSelectedIds.some(removedBySketchStep)
+    ? { sketchSelectedIds: current.sketchSelectedIds.filter((id) => !removedBySketchStep(id)) } : {}
   set((s) => isUndo
     ? {
+        ...keptSketchSelection,
         project: resumedProject,
         activeSketch: restoredSketch,
         projectHistory: s.projectHistory.slice(0, -1),
@@ -10513,6 +11398,7 @@ function restoreSketchFromHistorySeam(
         viewportRefreshTrigger: s.viewportRefreshTrigger + (projectChanged ? 1 : 0),
       }
     : {
+        ...keptSketchSelection,
         project: resumedProject,
         activeSketch: restoredSketch,
         projectHistory: [...s.projectHistory.slice(-HISTORY_KEEP), s.project],
@@ -10635,7 +11521,7 @@ export function reapDeferredGeometryPurges(state: {
   if (deferredGeometryPurges.size > 0) {
     const reachable = new Set<string>()
     for (const snapshot of [state.project, ...state.projectHistory, ...state.projectFuture]) {
-      for (const geo of snapshot.geometry) reachable.add(geo.id)
+      for (const w of allBedWorkspaces(snapshot)) for (const geo of w.geometry) reachable.add(geo.id)
     }
     for (const [id, purge] of deferredGeometryPurges) {
       if (reachable.has(id)) continue
@@ -10653,7 +11539,7 @@ export function reapDeferredGeometryPurges(state: {
   if (deferredDocumentCheckpointPurges.size > 0) {
     const reachableItems = new Set<string>()
     for (const snapshot of [state.project, ...state.projectHistory, ...state.projectFuture]) {
-      for (const item of snapshot.modelItems ?? []) reachableItems.add(item.id)
+      for (const item of allBedModelItems(snapshot)) reachableItems.add(item.id)
     }
     for (const [id, purge] of deferredDocumentCheckpointPurges) {
       if (reachableItems.has(id)) continue
@@ -10970,10 +11856,11 @@ function pushTransientFooterNotice(
   msg: string,
   severity: ConsoleEventSeverity,
   source: string,
+  regenerationOpIds?: string[],
 ): void {
   if (sketchNoticeTimer !== null) clearTimeout(sketchNoticeTimer)
   set({ sketchNotice: msg })
-  pushConsoleEvent(set, { severity, source, message: msg })
+  pushConsoleEvent(set, { severity, source, message: msg, regenerationOpIds })
   sketchNoticeTimer = setTimeout(() => {
     sketchNoticeTimer = null
     set({ sketchNotice: null })
@@ -11117,9 +12004,11 @@ export const PROJECTION_TOLERANCE_FALLBACK = 0.02
 
 const defaultAppSettings: AppSettings = {
   projectionToleranceDefault: PROJECTION_TOLERANCE_FALLBACK,
-  // Default 3D-view navigation = today's behavior (Three.js OrbitControls
-  // default: left-orbit / right-pan / middle+wheel-zoom), no inversion.
+  // Default 3D-view navigation (WO-3368): left selects, right-drag orbits,
+  // middle-drag pans, wheel zooms; no inversion.
   navPreset: 'liencnc-default',
+  orbitAround: 'last-zoom-point',
+  orbitCoasting: false,
   invertZoom: false,
   invertPan: false,
   // Default to today's behavior: work in mm, export mm (byte-identical path).
@@ -11187,6 +12076,9 @@ const defaultViewerState: ViewerState = {
   showSeedOutline: true,
   showMeasurements: false,
   showHeightPlanes: false,
+  showToolFlutes: true,
+  showToolBody: true,
+  showFixtures: true,
   showRoughingPreview: false,
   shadingMode: 'shaded-edges',
   sectionEnabled: false,
@@ -11231,7 +12123,13 @@ export interface CreateNestParams {
    *  seed model (ADR 0025 §2): ownership is now carried by the deep-copied seed's
    *  `ownerNestId` and consumption by the `consumeSourceIds` arg, not a source
    *  flag. Kept on the shape only so buildNestSources output still type-checks. */
-  sources: { geometryId: string; quantity: number; locked?: boolean; ownedByNest?: boolean }[]
+  sources: {
+    geometryId: string; quantity: number; locked?: boolean; ownedByNest?: boolean
+    /** Design parts D5 (New UI): the outline a 3D part nests by (its shadow from above, in the
+     *  pose it is nested in). Given, it stands in for the row's own loops, the whole outline is
+     *  one part, and the nest's copy of the row carries it. Absent = the row's own closed loops. */
+    outline?: Loop2D[]
+  }[]
   sheet: { width: number; height: number }
   style: NestStyle
   spacing: Spacing
@@ -11256,6 +12154,13 @@ export interface CreateNestParams {
 export const CONSOLE_EVENT_CAP = 200
 export type ConsoleEventSeverity = 'info' | 'success' | 'warning' | 'error'
 export type ConsoleEventEntityRef = { kind: 'op' | 'geometry' | 'setup'; id: string }
+/** WO-3348: a one-click button on a console line. Plain data (no closure) so
+ *  the line still clones into a diagnostics record; BottomConsole maps the
+ *  kind to what the click does. 'stand-up' = the import stand-up offer. */
+export type ConsoleEventAction =
+  | { kind: 'stand-up'; label: string; geometryId: string }
+  /** Save the refused older-version session project kept on this computer as a file. */
+  | { kind: 'save-kept-project'; label: string }
 export type ConsoleEvent = {
   id: number
   at: number
@@ -11263,6 +12168,9 @@ export type ConsoleEvent = {
   source: string
   message: string
   entityRef?: ConsoleEventEntityRef
+  action?: ConsoleEventAction
+  /** Load notice lifetime in the status pill; its console history is retained. */
+  regenerationOpIds?: string[]
 }
 
 /** Shared append helper: derives the next id from the current last entry (no
@@ -11273,13 +12181,37 @@ export type ConsoleEvent = {
  *  so they don't need to round-trip through get().addConsoleEvent(). */
 function pushConsoleEvent(
   set: (partial: Partial<CamStore> | ((st: CamStore) => Partial<CamStore>)) => void,
-  evt: { severity: ConsoleEventSeverity; source: string; message: string; entityRef?: ConsoleEventEntityRef },
+  evt: Omit<ConsoleEvent, 'id' | 'at'> & { bedId?: string; projectId?: string },
 ): void {
   set((s) => {
-    const lastId = s.consoleEvents.length > 0 ? s.consoleEvents[s.consoleEvents.length - 1].id : 0
+    if (evt.projectId && evt.projectId !== s.project.id) return {}
+    // Hint lifetimes name event ids across beds; never reuse an inactive bed's id.
+    const logs = s.bedDiagnostics && s.bedDiagnostics.projectId === s.project.id
+      ? Object.values(s.bedDiagnostics.beds).map(b => b.consoleEvents) : []
+    const lastId = Math.max(0, s.bedDiagnostics?.lastEventId ?? 0, ...[s.consoleEvents, ...logs].map(events => events.at(-1)?.id ?? 0))
+    // Deferred geometry/generation results can arrive after navigation. Their
+    // entity still belongs to the originating workspace, even while inactive.
+    const ref = evt.entityRef
+    const owns = (workspace: Pick<Project, 'setups' | 'geometry'>) => ref && (
+      ref.kind === 'geometry' ? workspace.geometry.some(g => g.id === ref.id)
+        : ref.kind === 'setup' ? workspace.setups.some(setup => setup.id === ref.id)
+          : workspace.setups.some(setup => setup.operations.some(op => op.id === ref.id)))
+    const owner = evt.bedId && evt.bedId !== activeBedOf(s.project).id
+      ? s.project.beds?.find(b => b.id === evt.bedId)
+      : ref && !owns(s.project) ? s.project.beds?.find(b => b.workspace && owns(b.workspace)) : undefined
+    if (evt.bedId && evt.bedId !== activeBedOf(s.project).id && !owner) return {}
+    if (owner) {
+      const beds = s.bedDiagnostics && s.bedDiagnostics.projectId === s.project.id ? s.bedDiagnostics.beds : {}
+      const before = beds[owner.id] ?? emptyBedDiagnostics()
+      const next = [...before.consoleEvents, { ...evt, id: lastId + 1, at: Date.now() }]
+      return { bedDiagnostics: { projectId: s.project.id, lastEventId: lastId + 1, beds: { ...beds, [owner.id]: {
+        ...before, consoleEvents: next.slice(-CONSOLE_EVENT_CAP),
+      } } } }
+    }
     const next = [...s.consoleEvents, { ...evt, id: lastId + 1, at: Date.now() }]
     return {
       consoleEvents: next.length > CONSOLE_EVENT_CAP ? next.slice(next.length - CONSOLE_EVENT_CAP) : next,
+      ...(s.bedDiagnostics ? { bedDiagnostics: { ...s.bedDiagnostics, lastEventId: lastId + 1 } } : {}),
     }
   })
 }
@@ -11307,7 +12239,8 @@ function writeGeneratorNotices(
 ): void {
   if (!notices || notices.length === 0) return
   const counts = new Map<string, number>()
-  for (const notice of notices) counts.set(notice, (counts.get(notice) ?? 0) + 1)
+  // Spec E-NOTICE: every entry switch of this operation folds into one line.
+  for (const notice of aggregateEntryNotices(notices)) counts.set(notice, (counts.get(notice) ?? 0) + 1)
   const standing = new Set(
     get().consoleEvents
       .filter((event) => event.source === 'toolpath' && event.entityRef?.kind === 'op' && event.entityRef.id === op.id)
@@ -11381,7 +12314,8 @@ export function adoptMachineDocument(m: MachineConfig): MachineConfig {
   // this machine) rides along so that designation survives as the macro's
   // own `usedForToolChange` flag - the one place this conversion runs.
   const folded = convertParksToMacros(m, legacyToolChangeParkIdReader?.(m.id) ?? null)
-  const adopted = reconcileCoolantCapability(folded)
+  const single = withoutMachineSettingCopies(folded)
+  const adopted = reconcileCoolantCapability(single)
   // A DOCUMENT WITH NOTHING TO MIGRATE COMES BACK AS ITSELF, not as a copy.
   // The reconcile passes the capability container through by reference when it
   // changes nothing, so this comparison is exact rather than a guess - and it
@@ -11390,22 +12324,12 @@ export function adoptMachineDocument(m: MachineConfig): MachineConfig {
   // every entry would make "the same machine" false everywhere for a record it
   // did not touch. Adoption must be invisible to the records it has no
   // business changing.
-  const reconciled = adopted.coolantCapability === folded.coolantCapability && adopted.coolant === folded.coolant
-    ? folded
+  const reconciled = adopted.coolantCapability === single.coolantCapability && adopted.coolant === single.coolant
+    ? single
     : adopted
-  // WO-1703: THE OUTPUTS LIST IS THE RELAY EDITOR, AND THIS IS THE ONE DOOR
-  // EVERY SAVED RECORD PASSES (ADR-0049). A relay word's pin re-pinned on the
-  // Outputs list is restated into `Spindlesetupsettings.*` here, after the
-  // reconcile (which may move a code), so the saved record's settings and its
-  // list can never disagree - and the Export .pro, Apply and the M8 resolver
-  // all read the same pin with no copy of this rule of their own. An
-  // untouched record comes back as itself (`withRelaySettingsFromOutputs`
-  // compares before it writes); an absent list is left for the load doors.
-  const definition = reconciled.controllerDefinition
-  // UCCNC relay keys belong only on a UCCNC machine: a GRBL (or other) outputs
-  // list may name M7/M8/M3/M4 too, and must not grow UCCNC settings (re-audit).
-  const synced = definition && reconciled.controller === 'uccnc' ? withRelaySettingsFromOutputs(definition) : definition
-  const relayed = synced === definition ? reconciled : { ...reconciled, controllerDefinition: synced }
+  // P3-19: relay settings are a computed controller view. Never put the
+  // output-list projection back into the stored definition.
+  const relayed = reconciled
   // WO-1700 (ADR-0049; Operator 2026-09-19 "Fast speed may be different than max
   // speed"): the typed rapidRate is the everyday rapid and the definition's
   // slowest X/Y/Z max velocity is its CEILING. Here - the door every saved
@@ -11430,8 +12354,9 @@ export function adoptMachineDocument(m: MachineConfig): MachineConfig {
  * adoption, so the reconcile sees the list.
  */
 function withSavedDefinitionOutputs(m: MachineConfig): MachineConfig {
-  const definition = withDerivedOutputs(m.controllerDefinition)
-  return definition === m.controllerDefinition ? m : { ...m, controllerDefinition: definition }
+  const current = machineControllerDefinition(m)
+  const definition = withDerivedOutputs(current)
+  return definition === current ? m : { ...m, controllerDefinition: definition }
 }
 
 /** Say ONE line when adoption moved a code, and nothing at all when it did not.
@@ -11475,6 +12400,25 @@ function resetToolpathBatchCompletionTracking(): void {
 type ToolpathBatchScope = ReadonlySet<string> | 'all'
 const toolpathBatchScopes = new Map<string, ToolpathBatchScope>()
 
+/** M3 B7 (audit P5): how computeAllToolpaths picks its operations. */
+export interface ComputeAllToolpathsOptions {
+  /** Only the operations that are not up to date (Generate all in the New UI). */
+  readonly staleOnly?: boolean
+  /** With staleOnly: a failed operation is tried again (default true). */
+  readonly retryFailed?: boolean
+  /** With staleOnly: how many more batches may follow for operations a batch
+   *  left out of date (default STALE_ONLY_FOLLOW_UP_PASSES). */
+  readonly passesLeft?: number
+}
+const STALE_ONLY_FOLLOW_UP_PASSES = 2
+
+/** Not up to date: not ready, or ready on inputs that have since changed
+ *  (the check Post makes, buildPostInput / stageOperationsForEmission). */
+function operationNeedsGenerating(project: Project, setup: Setup, op: Operation, retryFailed: boolean): boolean {
+  if (op.status === 'error' || op.status === 'unsupported') return retryFailed
+  return op.status !== 'ready' || !operationGenerationIsCurrent(project, setup, op)
+}
+
 /** Resolves once the given batch is no longer the running one. */
 function toolpathBatchCleared(batchId: string): Promise<void> {
   return new Promise((resolve) => {
@@ -11511,6 +12455,8 @@ function trackToolpathCompute(opId: string, compute: Promise<void>): Promise<voi
     if (current?.size === 0) toolpathComputesInFlightByOp.delete(opId)
   }
   compute.then(settle, settle)
+  const phasesEnd = () => endGeneratePhases(opId)
+  compute.then(phasesEnd, phasesEnd)
   return compute
 }
 
@@ -11579,7 +12525,7 @@ function markBatchOpDone(
     toolpathBatchScopes.delete(batchId)
     pushConsoleEvent(set, {
       severity: 'success',
-      source: 'batch',
+      source: 'batch', bedId: batch.bedId,
       message: operatorText('index307', { value1: String(batch.total), value2: String(batch.total === 1 ? '' : operatorText('index308')) }),
     })
   }
@@ -11634,6 +12580,21 @@ export interface ControlMachineSelection {
  * A live connection pins identity and receipt-owned definition fields. Same-id
  * saves refresh app-owned probing defaults; controller fields become live only
  * through `appliedMachine`, written from a matched controller receipt. */
+/** rc1 (S13): the app-owned fields a same-machine save carries into a live session's snapshots -
+ *  presentation, and the one probe record (definition probing, the Tools tab's overrides, the
+ *  pads). Controller, travel and spindle fields still wait for a receipt or a reconnect. */
+function probeRecordOf(machine: MachineConfig): Pick<MachineConfig, 'name' | 'notes' | 'probing' | 'probeOverrides' | 'probePads' | 'activeProbePadId' | 'toolLengthOnM6'> {
+  return {
+    name: machine.name,
+    notes: machine.notes,
+    probing: machine.probing,
+    probeOverrides: machine.probeOverrides,
+    probePads: machine.probePads,
+    activeProbePadId: machine.activeProbePadId,
+    toolLengthOnM6: machine.toolLengthOnM6,
+  }
+}
+
 export function controlMachine(state: {
   control: ControlMachineSelection
   machineLibrary: MachineConfig[]
@@ -11747,7 +12708,23 @@ export interface EmissionRecomputeEntry {
 
 /** WO-2643: CarriedUserData - catalogued user data (recipe templates,
  *  cutting data, fixtures) held verbatim so a restore survives the next save. */
-interface CamStore extends CarriedUserData {
+/** WO-3375: what a cancelled long job puts back: the project and every undo/redo stack, by
+ *  reference (the store writes are immutable, so holding them costs nothing). */
+export const RESTORE_POINT_KEYS = [
+  'project', 'projectHistory', 'projectFuture', 'sketchHistory', 'sketchFuture',
+  'toolSlicesHistory', 'toolSlicesFuture', 'canUndo', 'canRedo',
+] as const
+export type ProjectRestorePoint = Pick<CamStore, (typeof RESTORE_POINT_KEYS)[number]>
+export function captureRestorePoint(state: Pick<CamStore, (typeof RESTORE_POINT_KEYS)[number]>): ProjectRestorePoint {
+  return {
+    project: state.project, projectHistory: state.projectHistory, projectFuture: state.projectFuture,
+    sketchHistory: state.sketchHistory, sketchFuture: state.sketchFuture,
+    toolSlicesHistory: state.toolSlicesHistory, toolSlicesFuture: state.toolSlicesFuture,
+    canUndo: state.canUndo, canRedo: state.canRedo,
+  }
+}
+
+export interface CamStore extends CarriedUserData {
   // Project
   project: Project
   /** Transient File > Open feedback. Intentionally excluded from persistence. */
@@ -11782,6 +12759,8 @@ interface CamStore extends CarriedUserData {
   setShowSplash: (b: boolean) => void
   setDefaultStockThickness: (mm: number) => void
   setDefaultStockPadding: (mm: number) => void
+  setOrbitAround: (mode: AppSettings['orbitAround']) => void
+  setOrbitCoasting: (on: boolean) => void
   setNavPreset: (id: NavPresetId) => void
   setInvertZoom: (b: boolean) => void
   setInvertPan: (b: boolean) => void
@@ -11815,6 +12794,9 @@ interface CamStore extends CarriedUserData {
    * controller instance. These axes remain revoked across reload/reconnect
    * until this app observes a later completed homing cycle. */
   machineDatumRevokedAxes: Record<string, JogAxis[]>
+  /** 11-14: machines the operator removed from the library. The startup restore
+   *  (restoreJobMachines.ts) never puts these back; adding one again takes it off. */
+  removedMachineIds: string[]
   revokeMachineDatum: (machineId: string, axes: readonly JogAxis[] | null) => void
   clearMachineDatumRevocation: (machineId: string, axes: readonly JogAxis[] | null) => void
   /** Axes this write does not name are KEPT: a receipt establishes only the
@@ -11844,7 +12826,7 @@ interface CamStore extends CarriedUserData {
    * hardware-bound facts still wait for their receipt/reconnect paths. */
   updateControlSessionToolRecord: (
     machineId: string,
-    updates: Pick<MachineConfig, 'toolTable' | 'probeOverrides' | 'probePads' | 'activeProbePadId'>,
+    updates: Pick<MachineConfig, 'toolTable' | 'probeOverrides' | 'probePads' | 'activeProbePadId' | 'geometryToolLength'>,
   ) => void
   /** WO-3125: publish all copies of an operator-owned tool record together. */
   persistMachineToolRecord: CamStore['updateControlSessionToolRecord']
@@ -12239,7 +13221,10 @@ interface CamStore extends CarriedUserData {
   updateFixedStock: (
     id: string,
     updates: Partial<FixedStockItem>,
-    options?: { rideFixture?: boolean },
+    // P7-20: `alignPart` slides the stock round its parts (Align part): the parts, a bound nest
+    // and the fixture stay (like rideFixture false) but a stock_corner work origin re-zeros
+    // on the moved corner, so the program follows the part's new place in the stock.
+    options?: { rideFixture?: boolean; alignPart?: boolean },
   ) => void
   moveFixedStockLive: (id: string, position: Vec3) => void
   /** WO-1590 (mating S0): lock (true) or unlock (false) a fixed stock in
@@ -12391,8 +13376,11 @@ interface CamStore extends CarriedUserData {
    *  (removes layer + loops + sketch, drops an emptied sketch part);
    *  ambers dependent ops (NEVER a silent rebind); then opens the Model
    *  workspace on the new item. ONE undo step restores everything. Async only
-   *  because the seed builder awaits the pure profile extractor. */
-  promoteSketchLayerToModel: (layerId: string, geoId?: string) => Promise<{
+   *  because the seed builder awaits the pure profile extractor.
+   *  Design parts (D1): `opts.intoItemId` promotes into an EXISTING 2D part (a model item with no
+   *  document yet) so the part keeps its id when it gains a body; `opts.plane` puts the sketch on
+   *  the base plane the part was started on. */
+  promoteSketchLayerToModel: (layerId: string, geoId?: string, opts?: { intoItemId?: string; plane?: PartSketchPlane }) => Promise<{
     ok: boolean
     itemId?: string
     reason?: string
@@ -12721,6 +13709,9 @@ interface CamStore extends CarriedUserData {
   ) => void
   removeSetup: (id: string) => void
   setActiveSetup: (id: string | null) => void
+  /** Select an operation of a setup in one write (setActiveSetup, setActiveOperation, then clear
+   *  the selected geometry). */
+  selectSetupOperation: (setupId: string, opId: string) => void
   reorderSetups: (fromIdx: number, toIdx: number) => void
 
   // Operations
@@ -12836,6 +13827,8 @@ interface CamStore extends CarriedUserData {
     setupId: string,
     includedOpIds: readonly string[] | undefined,
     prepareFreshness?: (project: Project, setup: Setup) => Promise<ReadonlyMap<string, boolean> | undefined>,
+    /** Announces the recorded cause before computing, including attempts that fail. */
+    onRegenerating?: (entry: EmissionRecomputeEntry, message: string) => void,
   ) => Promise<{ recomputed: EmissionRecomputeEntry[]; restore: () => void }>
   /** WO-3153: what stageOperationsForEmission's first pass does before Post,
    *  for Simulate. Each listed enabled operation marked 'outdated' (File Open
@@ -12854,6 +13847,14 @@ interface CamStore extends CarriedUserData {
   cancelAdaptive3dCompute: (opId: string) => void
   /** Cancel an in-flight waterline_3d compute (WO-1176); same contract as the two above. */
   cancelWaterline3dCompute: (opId: string) => void
+  /** WO-3375: Cancel on the progress card for a toolpath run (an operation's Generate, Generate
+   *  all, a new operation's first compute). Stops what is queued and what is computing, waits for
+   *  the computes to stop, then puts the project and its undo history back exactly as `before`
+   *  holds them (taken just before the run's first write). */
+  cancelToolpathRun: (before: ProjectRestorePoint) => Promise<void>
+  /** WO-3375: Cancel on the progress card for a STEP import still reading: nothing lands in the
+   *  project and its cached bytes are dropped. No-op once the part has landed. */
+  cancelBrepImport: () => void
   /** Smart stock-rough depth: infer the part DECK (boss base Z) so a
    *  stock-boundary rough clears from the stock top DOWN to the deck instead
    *  of a dumb fixed gap. Returns a NEGATIVE planeOffset (deck - stockTop), or
@@ -12861,18 +13862,21 @@ interface CamStore extends CarriedUserData {
   computeStockRoughDepthOffset: (setupId: string) => Promise<number | null>
   /** Regenerate every enabled operation as one staged batch. `setupIds`
    *  limits it to those setups (Post Process "Recompute all", WO-2661);
-   *  omitted = every setup. */
-  computeAllToolpaths: (setupIds?: readonly string[]) => Promise<void>
+   *  omitted = every setup. M3 B7 (audit P5): `staleOnly` (the New UI's
+   *  Generate all) generates only the operations that are not up to date,
+   *  then the ones its results left out of date. */
+  computeAllToolpaths: (setupIds?: readonly string[], options?: ComputeAllToolpathsOptions) => Promise<void>
   /** Batch compute progress for "Generate All": completed vs total ops in the
    *  current fan-out, or null when no batch is running. Single-op compute does
    *  not start a batch. Not persisted. */
-  toolpathBatch: { id: string; total: number; completed: number } | null
+  toolpathBatch: { id: string; total: number; completed: number; bedId?: string } | null
 
   // ── Console event log (WO UI-11A batch A: typed session log feeding
   //    BottomConsole). Append-only, session-only (never persisted — absent
   //    from persistPartialize), capped ring buffer (CONSOLE_EVENT_CAP).
   //    'debug' severity is intentionally NOT part of the taxonomy (audit
   //    :226) — dev-only diagnostics never reach this log. ─────────────────
+  bedDiagnostics: BedDiagnosticsCache
   consoleEvents: ConsoleEvent[]
   /** Highest event id the user has seen (set by markConsoleRead, called when
    *  BottomConsole expands). unread-error count = errors with id greater
@@ -12887,6 +13891,10 @@ interface CamStore extends CarriedUserData {
     source: string
     message: string
     entityRef?: ConsoleEventEntityRef
+    action?: ConsoleEventAction
+    /** Capture these before deferred work so its eventual notice stays on its bed. */
+    bedId?: string
+    projectId?: string
   }) => void
   clearConsoleEvents: () => void
   /** Mark all current events as read (BottomConsole calls this on expand). */
@@ -13085,9 +14093,12 @@ interface CamStore extends CarriedUserData {
 
   // Viewer state (not persisted)
   viewer: ViewerState
-  setViewerMode: (mode: ViewerState['mode']) => void
+  /** M3-B6: `opts.blankSketch: false` enters Sketch with no document open (the New UI's Design
+   *  entry: nothing is made until the operator starts a sketch). Every other caller keeps the
+   *  blank sketch the drawing tools need. */
+  setViewerMode: (mode: ViewerState['mode'], opts?: { blankSketch?: boolean }) => void
   toggleViewerFlag: (flag: keyof Pick<ViewerState,
-    'showStock'|'showWorkpiece'|'showToolpath'|'showMachine'|'showGrid'|'showAxes'|'showSeedOutline'|'showMeasurements'|'showHeightPlanes'|'showRoughingPreview'>) => void
+    'showStock'|'showWorkpiece'|'showToolpath'|'showMachine'|'showGrid'|'showAxes'|'showSeedOutline'|'showMeasurements'|'showHeightPlanes'|'showRoughingPreview'|'showToolFlutes'|'showToolBody'|'showFixtures'>) => void
   setSelectedFaces: (ids: string[]) => void
   setSelectedEdges: (ids: string[]) => void
   /** Replace the typed B-rep face/edge selection set (ADR 0018 D3). */
@@ -13338,6 +14349,8 @@ interface CamStore extends CarriedUserData {
 
   // Operation actions
   duplicateOperation: (setupId: string, opId: string) => void
+  transferOperations: (setupId: string, operationIds: readonly string[], targetSetupId: string, mode: 'copy' | 'move') => void
+  duplicateSetup: (setupId: string, offset: 'same' | 'next') => void
 }
 
 // Default feeds-and-speeds backfill for tools whose persisted blob predates the
@@ -13428,7 +14441,7 @@ export function buildProjectFileSnapshot(
   // library) so the .camproject is portable AND lean: a recipient who
   // opens it imports just these tools into their library, not your whole
   // collection. (ADR-0007 self-contained-file intent, minimal footprint.)
-  const usedTools = gatherUsedTools(project, toolLibrary)
+  const usedTools = gatherUsedTools({ setups: allBedWorkspaces(project).flatMap(w => w.setups) }, toolLibrary)
   // `document`/`modelItemDocuments` are FILE fields, never live store
   // state: the holder is the single authority on the current model(s).
   // Drop any copy that rode in on the project object before the spread
@@ -13444,6 +14457,7 @@ export function buildProjectFileSnapshot(
   return {
     ...projectWithoutDocument,
     schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
+    beds: project.beds?.map(b => b.workspace ? { ...b, workspace: persistedBedWorkspace(b.workspace, 'file') } : b),
     toolLibrary: usedTools,
     // Embed the library defs + holders the used tools reference (at minimum
     // the default library) so the file is self-contained AND lean, mirroring
@@ -13793,11 +14807,34 @@ export function reconcileLoadedOpLifecycle(
 // fields on the persisted project AND lifts a v1 in-project tool library up to
 // the ROOT `toolLibrary` slice (v2), emptying project.toolLibrary so it is not a
 // stale duplicate.
-export const PERSIST_STORE_VERSION = 6
+export { PERSIST_STORE_VERSION }
+
+/** WO-3357: the plain reason a persisted browser project cannot load (it holds
+ *  old-shape sketch documents), or null. Said once on the console. */
+function persistedProjectRefusal(project: unknown): string | null {
+  try {
+    refuseOldSketchShape(project)
+    return null
+  } catch (e) {
+    if (!(e instanceof OldSketchShapeError)) throw e
+    console.warn(e.message)
+    // Never let the upgrade throw the old work away: keep its saved JSON and
+    // say so on the visible console at the hydrate below, with Save a copy.
+    refusedSessionNotice = keepRefusedSessionProject(project)
+      ? { message: operatorText('refusedSessionKept', { reason: e.message }), kept: true }
+      : { message: e.message, kept: false }
+    return e.message
+  }
+}
+/** Set when a persisted session project was refused; persistMerge says it once. */
+let refusedSessionNotice: { message: string; kept: boolean } | null = null
 
 export const persistMigrate = (persistedState: unknown, _version: number): unknown => {
   const ps = persistedState as Partial<Pick<CamStore, 'project' | 'machineLibrary' | 'toolLibrary'>> | undefined
   if (!ps?.project) return persistedState
+  // WO-3357: a browser session saved before sketches held layers cannot load
+  // (ADR-0040). Never throw here (ErrorBoundary); start from a fresh project.
+  if (persistedProjectRefusal(ps.project)) return { ...ps, project: undefined }
   const migrated = migrateProjectData(ps.project)
   const { binaries: _legacyPersistedBinaries, ...migratedWithoutFileBinaries } = migrated
   void _legacyPersistedBinaries
@@ -13826,7 +14863,7 @@ export const persistMigrate = (persistedState: unknown, _version: number): unkno
 }
 
 export const persistPartialize = (s: CamStore) => {
-  persistReferenceImages(s.project.id, s.project.referenceImages2d ?? [])
+  persistReferenceImages(s.project.id, allBedWorkspaces(s.project).flatMap(w => w.referenceImages2d ?? []))
   // WO-1818: the holder-owned fields (document, modelItemDocuments) go through
   // the ONE strip both Project-document persistence legs share - see
   // persistenceRegistry.ts's PROJECT_FIELD_TREATMENT. binaries is
@@ -13834,13 +14871,16 @@ export const persistPartialize = (s: CamStore) => {
   // comment in the registry).
   const projectWithoutFileArchives = omitProjectFields(s.project, PROJECT_HOLDER_OWNED_RAW_STRIP_FIELDS)
   delete projectWithoutFileArchives.binaries
+  // Adapter-only drawing records can omit machine data; persistence must not invent it.
+  if (s.project.machine) projectWithoutFileArchives.machine = withoutMachineSettingCopies(s.project.machine)
   return {
-  machineLibrary: s.machineLibrary,
+  machineLibrary: s.machineLibrary.map(withoutMachineSettingCopies),
   // A live connection is runtime state. Only the operator's durable selection
   // survives reload; a browser refresh must never resurrect a session pin.
   control: { activeMachineId: s.control.activeMachineId },
   machineWorkOffsets: s.machineWorkOffsets,
   machineDatumRevokedAxes: s.machineDatumRevokedAxes,
+  removedMachineIds: s.removedMachineIds,
   toolLibrary: s.toolLibrary,
   toolLibraries: s.toolLibraries,
   holders: s.holders,
@@ -13857,6 +14897,7 @@ export const persistPartialize = (s: CamStore) => {
   // heavy toolpath moves from each operation.
   project: {
     ...projectWithoutFileArchives,
+    beds: s.project.beds?.map(b => b.workspace ? { ...b, workspace: persistedBedWorkspace(b.workspace, 'localstorage') } : b),
     toolLibrary: [],
     toolLibraries: [],
     holders: [],
@@ -14116,7 +15157,7 @@ function describeReplacedProjectMachine(name: string): string {
 }
 
 export const persistMerge = (persistedState: unknown, currentState: CamStore): CamStore => {
-  const ps = persistedState as Partial<Pick<CamStore, 'project' | 'machineLibrary' | 'control' | 'machineWorkOffsets' | 'machineDatumRevokedAxes' | 'appSettings' | 'toolLibrary' | 'toolLibraries' | 'holders' | 'importedFonts'>>
+  const ps = persistedState as Partial<Pick<CamStore, 'project' | 'machineLibrary' | 'control' | 'machineWorkOffsets' | 'machineDatumRevokedAxes' | 'removedMachineIds' | 'appSettings' | 'toolLibrary' | 'toolLibraries' | 'holders' | 'importedFonts'>>
   // Restore imported (add-your-own) outline fonts into the live font registry so
   // placed text referencing them re-tessellates with the right face (not the
   // default fallback). The project's own embedded faces are the authority
@@ -14149,7 +15190,7 @@ export const persistMerge = (persistedState: unknown, currentState: CamStore): C
   // v15 shipped, so Zustand skipped persistMigrate and merged undefined
   // document manifests directly. The unconditional, idempotent migration here
   // closes that class of seam for this and every future nested schema bump.
-  const migratedPersistedProjectWithFileBinaries = ps?.project
+  const migratedPersistedProjectWithFileBinaries = ps?.project && !persistedProjectRefusal(ps.project)
     ? migrateProjectData(ps.project)
     : undefined
   const migratedPersistedProject = migratedPersistedProjectWithFileBinaries
@@ -14193,6 +15234,7 @@ export const persistMerge = (persistedState: unknown, currentState: CamStore): C
             severity: 'info',
             source: 'load',
             message: describeLoadDowngrades(downgrades),
+            regenerationOpIds: downgrades.some(d => d.reason === 'malformed-record') ? undefined : downgrades.map(d => d.opId),
           }],
         }
       : { project: reconciled }
@@ -14238,7 +15280,20 @@ export const persistMerge = (persistedState: unknown, currentState: CamStore): C
     ...builtProject.project,
     machine: libraryMachine.machine,
   }
+  const refused = refusedSessionNotice
+  refusedSessionNotice = null
   const hydrateEvents: ConsoleEvent[] = [
+    ...(refused
+      ? [{
+          at: Date.now(),
+          severity: 'warning' as const,
+          source: 'project',
+          message: refused.message,
+          ...(refused.kept
+            ? { action: { kind: 'save-kept-project' as const, label: operatorText('refusedSessionSaveCopy') } }
+            : {}),
+        }]
+      : []),
     ...(builtProject.consoleEvents ?? []),
     ...(libraryMachine.replaced
       ? [{
@@ -14271,6 +15326,9 @@ export const persistMerge = (persistedState: unknown, currentState: CamStore): C
     },
     machineWorkOffsets: ps?.machineWorkOffsets ?? currentState.machineWorkOffsets,
     machineDatumRevokedAxes: ps?.machineDatumRevokedAxes ?? currentState.machineDatumRevokedAxes,
+    removedMachineIds: Array.isArray(ps?.removedMachineIds)
+      ? ps.removedMachineIds.filter((id): id is string => typeof id === 'string')
+      : currentState.removedMachineIds,
     toolLibraries: healedToolLibraries,
     holders: healedHolders,
     // ROOT tool library survives reload, with the feedsAndSpeeds backfill for
@@ -14369,12 +15427,13 @@ function sketchAuthoredContent(sketch: Sketch): string {
  * resolves its owner (recorded owner first, then first geometry carrying the layer id).
  */
 function sketchLayerHasCommittedContent(geometry: ImportedGeometry[], sk: Sketch): boolean {
-  const geo = geometry.find((g) =>
-    g.id === sk.ownerGeometryId && g.layers2d?.some((l) => l.id === sk.layerId))
-    ?? geometry.find((g) => g.layers2d?.some((l) => l.id === sk.layerId))
+  // WO-3357: the recorded owner only (no first-match search); any of the
+  // sketch's layers holding loops, or the stored document holding content.
+  const geo = geometry.find((g) => g.id === sk.ownerGeometryId)
   if (!geo) return false
-  if ((geo.loops ?? []).some((lp) => lp.layerId === sk.layerId)) return true
-  const stored = geo.sketches?.find((x) => x.layerId === sk.layerId)
+  const ids = new Set(sk.layers.map((l) => l.id))
+  if ((geo.loops ?? []).some((lp) => ids.has(lp.layerId))) return true
+  const stored = geo.sketches?.find((x) => x.id === sk.id)
   return stored !== undefined && sketchHasUserContent(stored)
 }
 
@@ -14617,6 +15676,11 @@ function refreshStaleModelSectionLayers(
 
 const userSpaceStateStorage = createUserSpaceStateStorage()
 
+/** G19: every state write still waiting is on disk (the data-folder sync reads it next). */
+export function flushPersistedState(): Promise<void> {
+  return userSpaceStateStorage.flushPendingWrites()
+}
+
 /** WO-1505: a reload right after a store change must not restore the state
  * before it. Installed once by the app entry; returns the disposer. */
 export function installPersistedStateUnloadJournal(
@@ -14633,7 +15697,7 @@ async function assembleProjectFile(get: () => CamStore, set: CamSet) {
     // and validate every authored archive, and force the live item through
     // durable storage, before packaging anything. A missing/corrupt item
     // aborts the whole Save instead of being silently omitted.
-    const modelItemsToSave = [...(get().project.modelItems ?? [])]
+    const modelItemsToSave = allBedModelItems(get().project)
     for (const item of modelItemsToSave) {
       if (!await get().flushModelItemDocument(item.id)) return 'failed'
     }
@@ -14647,7 +15711,7 @@ async function assembleProjectFile(get: () => CamStore, set: CamSet) {
     // so an edit that races the save is not in it and stays unsaved.
     const { project, toolLibrary, toolLibraries, holders } = get()
     const fileSnapshot = buildProjectFileSnapshot(project, toolLibrary, toolLibraries, holders)
-    const thumbnail = await captureProjectThumbnail()
+    const thumbnail = await captureProjectThumbnail() ?? projectPreviews().find(row => row.id === project.id)?.thumbnail
     // Schema v4 (ADR-0027): embed each root STL/STEP part's raw bytes (base64)
     // so the file is self-contained across browsers/machines. Fail loud
     // (ADR-0003): if a part's binary cannot be found, abort the save rather
@@ -14655,7 +15719,7 @@ async function assembleProjectFile(get: () => CamStore, set: CamSet) {
     // -> the `binaries` field is omitted, byte-identical to the pre-v4 form.)
     let binaries
     try {
-      binaries = await collectProjectBinaries(project.geometry)
+      binaries = await collectProjectBinaries(allBedWorkspaces(project).flatMap(w => w.geometry))
     } catch (e) {
       if (e instanceof MissingGeometryBinaryError) {
         pushTransientFooterNotice(
@@ -14700,7 +15764,7 @@ async function assembleProjectFile(get: () => CamStore, set: CamSet) {
           ? undefined
           : arrayBufferToBase64(new Uint8Array(documentBytes).buffer)
       if (documentBytes !== undefined) itemArchives.push(documentBytes)
-      for (const item of project.modelItems ?? []) {
+      for (const item of allBedModelItems(project)) {
         if (item.id === LEGACY_MODEL_ITEM_ID) continue
         const itemBytes = collectDocumentArchive(item.id)
         if (itemBytes === undefined) continue
@@ -14739,6 +15803,64 @@ export async function snapshotCurrentProjectFile(): Promise<string | null> {
   return assembled === 'failed' ? null : JSON.stringify(assembled.snapshot, null, 2)
 }
 
+function activeSetupPatch(s: CamStore, id: string | null): Partial<CamStore> {
+  const bed = id ? s.project.beds?.find(b => b.workspace?.setups.some(x => x.id === id)) : undefined
+  const switched = bed ? projectOnBed(s.project, bed.id) : null
+  const project = { ...(switched ?? s.project), activeSetupId: id, activeOperationId: null }
+  const patch = switched ? bedSwitchPatch(s, project) : { project }
+  return { ...patch, viewer: { ...(patch.viewer ?? s.viewer), setupSelectionDismissed: false } }
+}
+
+// Tri-exclusion (N1a + stock, ADR 0025), extended (PP-UTILITY Stage 3):
+// selecting an operation (id != null) clears any selected nest, stock,
+// layer, AND folder so at most one of
+// {geometry, op, nest, stock, layer, folder} is selected. The original
+// nest/stock clearing is byte-for-byte unchanged (regression-pinned).
+function activeOperationPatch(s: CamStore, id: string | null): Partial<CamStore> {
+  return {
+    project: { ...s.project, activeOperationId: id },
+    ...(id != null
+      ? {
+          viewer: {
+            ...s.viewer,
+            selectedNestId: null,
+            selectedStockId: null,
+            selectedLayerId: null,
+            selectedLayerGeoId: null,
+            selectedFolderId: null,
+            selectedFolderKind: null,
+            selectedFolderSetupId: null,
+            selectedMove: null, // PP-MOVE-PICK: activating an op clears a stale move pick
+          },
+        }
+      : {}),
+  }
+}
+
+// Tri-exclusion (N1a + stock, ADR 0025), extended (PP-UTILITY Stage 3):
+// selecting a geometry clears any selected nest, stock, layer, AND
+// folder so at most one of {geometry, op, nest, stock, layer, folder}
+// is selected. This is an ADDITION on top of the original tri-exclusion
+// — the original nest/stock clearing is byte-for-byte unchanged
+// (regression-pinned). Clearing geometry (id === null) leaves the
+// competing selections untouched.
+function selectedGeometryPatch(s: CamStore, id: string | null): Partial<CamStore> {
+  return {
+    viewer: {
+      ...s.viewer,
+      selectedGeometryId: id,
+      selectedNestId: id != null ? null : s.viewer.selectedNestId,
+      selectedStockId: id != null ? null : s.viewer.selectedStockId,
+      selectedLayerId: id != null ? null : s.viewer.selectedLayerId,
+      selectedLayerGeoId: id != null ? null : s.viewer.selectedLayerGeoId,
+      selectedFolderId: id != null ? null : s.viewer.selectedFolderId,
+      selectedFolderKind: id != null ? null : s.viewer.selectedFolderKind,
+      selectedFolderSetupId: id != null ? null : s.viewer.selectedFolderSetupId,
+      selectedMove: id != null ? null : s.viewer.selectedMove, // PP-MOVE-PICK
+    },
+  }
+}
+
 export const useCamStore = create<CamStore>()(
   persistRegistered('activeProject',
     (rawSet, get) => {
@@ -14746,7 +15868,7 @@ export const useCamStore = create<CamStore>()(
     // operation turned outdated. The store's own outside setState writers that
     // outdate operations (the nest and workholding followers at the bottom of
     // this file) record theirs explicitly.
-    const set = recordingOutdatedReasons(rawSet)
+    const set = guardingSketchLayerEdits(recordingOutdatedReasons(rawSet))
     const applyCamCommands = (commands: readonly CamCommand[], check?: CamAuthoringCheck, joinCurrentAction = false, derivedResult = false): CamCommandResult => {
         const state = get()
         const services: CamCommandServices = {
@@ -14770,7 +15892,13 @@ export const useCamStore = create<CamStore>()(
             project, setupId, previous, toolId => state.toolLibrary.find(tool => tool.id === toolId),
           ),
         }
-        const result = prepareCamCommands(state.project, commands, services, check)
+        // C-22: a new setup saves the parts it holds when it is made, so a part made later (in
+        // Design) joins it only when it is added; a turned-over setup keeps reading its first side's
+        const saved = commands.map(command => command?.kind === 'setup.add' && command.setup
+          && !Array.isArray(command.setup.partLinks) && command.setup.flipOf === undefined
+          ? { ...command, setup: { ...command.setup, partLinks: partLinksOf({ ...state.project, setups: [...state.project.setups, command.setup] }, command.setup) } }
+          : command)
+        const result = prepareCamCommands(state.project, saved, services, check)
         if (!result.ok || result.project === state.project) return result
         // Explicit calls each own one snapshot, even in the same JS turn. Legacy
         // screen wrappers below retain their handler-level coalescing contract.
@@ -14810,6 +15938,7 @@ export const useCamStore = create<CamStore>()(
       },
       machineWorkOffsets: {},
       machineDatumRevokedAxes: {},
+      removedMachineIds: [],
       workspace: 'cam',
       activeModelItemId: null,
       modelStlGeoId: null,
@@ -14821,6 +15950,7 @@ export const useCamStore = create<CamStore>()(
       lastModelReresolveSeq: {},
       modelRefsVerifiedSinceLoad: true, // fresh project: nothing to verify
       modelRefCheckInFlight: false,
+      bedDiagnostics: null,
       consoleEvents: [],
       consoleReadThroughId: 0,
       activeModal: null,
@@ -14925,7 +16055,7 @@ export const useCamStore = create<CamStore>()(
         set({
           project: { ...p, machine },
           ...(replacesProject
-            ? { toolpathBatch: null, importStockChoice: null }
+            ? { toolpathBatch: null, importStockChoice: null, bedDiagnostics: null, ...emptyBedDiagnostics(), sketchNotice: null }
             : {}),
         })
       },
@@ -14953,6 +16083,7 @@ export const useCamStore = create<CamStore>()(
           machineLibrary: get().machineLibrary,
           machineWorkOffsets: get().machineWorkOffsets,
           machineDatumRevokedAxes: get().machineDatumRevokedAxes,
+          removedMachineIds: get().removedMachineIds,
           toolLibrary: get().toolLibrary,
           toolLibraries: get().toolLibraries,
           holders: get().holders,
@@ -15049,8 +16180,9 @@ export const useCamStore = create<CamStore>()(
           sketchEntrySnapshot: null,
           // WO-2860 (G13): the console belongs to the closed project too - its
           // last line stayed on the status strip of the new one.
-          consoleEvents: [],
-          consoleReadThroughId: 0,
+          bedDiagnostics: null,
+          ...emptyBedDiagnostics(),
+          sketchNotice: null,
         })
         // WO-2698: a fresh project has nothing to save until it changes.
         markLiveProjectSaveBaseline(get())
@@ -15096,10 +16228,10 @@ export const useCamStore = create<CamStore>()(
           const wasSketching = get().viewer.mode === 'sketch'
           get().bakeActiveSketch()
           if (wasSketching && get().activeSketch === null) {
-            const owner = get().project.geometry.find((g) =>
-              g.id === draft.ownerGeometryId && g.sketches?.some((x) => x.layerId === draft.layerId))
-              ?? get().project.geometry.find((g) => g.sketches?.some((x) => x.layerId === draft.layerId))
-            if (owner) get().openSketchForLayer(draft.layerId, owner.id)
+            // WO-3357: Finish stored the document on its owner under the same
+            // sketch id; reopen it on the layer that was current.
+            const owner = get().project.geometry.find((g) => g.sketches?.some((x) => x.id === draft.id))
+            if (owner) get().openSketchForLayer(draft.currentLayerId, owner.id)
           }
         }
         return get().packageProjectToFile(bundle)
@@ -15123,6 +16255,7 @@ export const useCamStore = create<CamStore>()(
         // Cancelled in the Save dialog: nothing was written, so nothing is clean.
         if (savedTo === null) return 'cancelled'
         if (!bundle) {
+          rememberProjectPreview(project.id, thumbnail)
           try { await rememberProject(savedTo, project.name, thumbnail) }
           catch { get().addConsoleEvent({ source: 'project', severity: 'warning', message: 'Project saved, but its recent entry could not be saved.' }) }
         }
@@ -15138,7 +16271,7 @@ export const useCamStore = create<CamStore>()(
         // CLOSURE (gap 1): same clean-marking for every non-legacy item this
         // save just captured, so a mounted-but-untouched-since-save item's
         // autosave blob doesn't look like a stale "recover?" candidate later.
-        for (const item of project.modelItems ?? []) {
+        for (const item of allBedModelItems(project)) {
           if (item.id === LEGACY_MODEL_ITEM_ID) continue
           void markDocumentClean(item.id)
         }
@@ -15197,6 +16330,10 @@ export const useCamStore = create<CamStore>()(
               { kind: 'opened' },
             )
           } catch (e) {
+            if (e instanceof OldSketchShapeError) {
+              pushTransientFooterNotice(set, e.message, 'error', 'project')
+              return
+            }
             if (e instanceof UnknownSchemaVersionError) {
               pushTransientFooterNotice(
                 set,
@@ -15237,7 +16374,7 @@ export const useCamStore = create<CamStore>()(
           const validatedOpenedModelArchives = new Map<string, Uint8Array>()
           const validatedOpenedModelDocuments = new Map<string, LoadedDocument>()
           try {
-            for (const item of migrated.modelItems ?? []) {
+            for (const item of allBedModelItems(migrated)) {
               if (item.id === LEGACY_MODEL_ITEM_ID) continue
               const b64 = migrated.modelItemDocuments?.[item.id]
               if (typeof b64 !== 'string') {
@@ -15259,7 +16396,7 @@ export const useCamStore = create<CamStore>()(
               validatedOpenedModelArchives.set(LEGACY_MODEL_ITEM_ID, legacyBytes)
               validatedOpenedModelDocuments.set(LEGACY_MODEL_ITEM_ID, loaded)
             }
-            const legacyItem = migrated.modelItems?.find((item) => item.id === LEGACY_MODEL_ITEM_ID)
+            const legacyItem = allBedModelItems(migrated).find((item) => item.id === LEGACY_MODEL_ITEM_ID)
             if (
               legacyItem?.documentState === 'authored' &&
               typeof migrated.document !== 'string'
@@ -15271,9 +16408,9 @@ export const useCamStore = create<CamStore>()(
             // File archives are portable; their browser-local OPFS key/revision
             // is not. Resolve every legacy/unknown record from the embedded file
             // fields and mint fresh browser checkpoints after the project commits.
-            migrated = {
-              ...migrated,
-              modelItems: (migrated.modelItems ?? []).map((item) => {
+            migrated = mapBedWorkspaces(migrated, w => ({
+              ...w,
+              modelItems: (w.modelItems ?? []).map((item) => {
                 const hasArchive = item.id === LEGACY_MODEL_ITEM_ID
                   ? typeof migrated.document === 'string'
                   : validatedOpenedModelArchives.has(item.id)
@@ -15288,7 +16425,7 @@ export const useCamStore = create<CamStore>()(
                   documentRevision: undefined,
                 }
               }),
-            }
+            }))
           } catch (e) {
             if (e instanceof FutureSchemaVersionError) {
               pushTransientFooterNotice(
@@ -15319,7 +16456,7 @@ export const useCamStore = create<CamStore>()(
           // opened project would show no stock (regression caught by
           // projectOpen.test.ts). Every other membership path already does this.
           const openedStocks = rederiveDerivedStockBounds(
-            migrated.stocks, openedGeometry, migrated.sceneStock, migrated.modelItemPlacements ?? [],
+            migrated.stocks, openedGeometry, migrated.sceneStock, migrated.modelItemPlacements ?? [], migrated.setups,
           )
           // Heal a STALE persisted WCS origin: the load path re-derives stock
           // BOUNDS (above) but, without this, leaves a stale saved wcs.origin.z
@@ -15448,9 +16585,9 @@ export const useCamStore = create<CamStore>()(
             )
             return
           }
-          p = {
-            ...p,
-            modelItems: (p.modelItems ?? []).map((item) => {
+          p = mapBedWorkspaces(p, w => ({
+            ...w,
+            modelItems: (w.modelItems ?? []).map((item) => {
               const revision = checkpointRevisions.get(item.id)
               return revision === undefined
                 ? item
@@ -15461,7 +16598,7 @@ export const useCamStore = create<CamStore>()(
                     documentRevision: revision,
                   }
             }),
-          }
+          }))
           if (!ownsProjectOpen()) return
           if (!setProjectOpenPhase('installing-project')) return
           invalidateProjectComputeWork()
@@ -15523,19 +16660,20 @@ export const useCamStore = create<CamStore>()(
             const installedProject = holderMerge.remap.size === 0 && toolRemap.size === 0 && libraryMerge.libraryRemap.size === 0
               ? p
               : {
-                  ...p,
+                  ...mapBedWorkspaces(p, w => ({ ...w,
                   // WO-2637: a project-specific posted T number follows the
                   // cutter identity too; opening an example must not alter it.
-                  ...(p.postToolNumbers ? {
-                    postToolNumbers: Object.fromEntries(Object.entries(p.postToolNumbers).map(([id, number]) =>
+                  ...(w.postToolNumbers ? {
+                    postToolNumbers: Object.fromEntries(Object.entries(w.postToolNumbers).map(([id, number]) =>
                       [toolRemap.get(id) ?? id, number])),
                   } : {}),
-                  setups: p.setups.map((setup) => ({
+                  setups: w.setups.map((setup) => ({
                     ...setup,
                     operations: setup.operations.map((op) => {
                       const toolId = toolRemap.get(op.toolId)
                       return toolId ? { ...op, toolId } : op
                     }),
+                  })),
                   })),
                   toolLibrary: [...new Map((p.toolLibrary ?? []).map((t) => {
                     const holderId = t.holderId ? holderMerge.remap.get(t.holderId) : undefined
@@ -15572,6 +16710,9 @@ export const useCamStore = create<CamStore>()(
               toolLibrary: [...s.toolLibrary, ...newOnes],
               toolLibraries: [...s.toolLibraries, ...newLibs],
               holders: [...s.holders, ...holderMerge.added],
+              bedDiagnostics: null,
+              ...emptyBedDiagnostics(),
+              sketchNotice: null,
               toolpathBatch: null,
               importStockChoice: null,
               // WO INT-17C Stage C1 step 6: the same ghost-state class
@@ -15621,9 +16762,9 @@ export const useCamStore = create<CamStore>()(
           // and it mirrors SolidsWorkbenchPage's doc-close stepCache flush
           // (WO INT-6A-R1). Fire-and-forget for the same reason the writes are:
           // a cache that cannot be pruned must never block opening a project.
-          pruneModelBodyDisplayCache(p.id, new Set(p.geometry.map((g) => g.id)))
+          pruneModelBodyDisplayCache(p.id, new Set(allBedWorkspaces(p).flatMap(w => w.geometry.map(g => g.id))))
             .catch(() => {})
-          persistModelBodyDisplays(p.id, p.geometry)
+          persistModelBodyDisplays(p.id, allBedWorkspaces(p).flatMap(w => w.geometry))
           const hydrate = fileBinaries
             ? hydrateCachesFromBinaries(fileBinaries)
             : Promise.resolve()
@@ -15683,7 +16824,8 @@ export const useCamStore = create<CamStore>()(
           // or corrupted); those were quarantined out of the project entirely,
           // which describeLoadDowngrades words distinctly from "regeneration".
           if (loadDowngrades.length > 0) {
-            pushTransientFooterNotice(set, describeLoadDowngrades(loadDowngrades), 'warning', 'tool')
+            pushTransientFooterNotice(set, describeLoadDowngrades(loadDowngrades), 'warning', 'tool',
+              loadDowngrades.some(d => d.reason === 'malformed-record') ? undefined : loadDowngrades.map(d => d.opId))
           }
           if (modelBodyBindingRepairCount > 0) {
             pushTransientFooterNotice(
@@ -15741,6 +16883,11 @@ export const useCamStore = create<CamStore>()(
           appSettings: { ...s.appSettings, defaultStockPaddingXYMm: mm },
         })),
 
+      setOrbitAround: (mode) =>
+        set((s) => ({ appSettings: { ...s.appSettings, orbitAround: mode } })),
+      setOrbitCoasting: (on) =>
+        set((s) => ({ appSettings: { ...s.appSettings, orbitCoasting: on } })),
+
       setNavPreset: (id) =>
         set((s) => ({
           appSettings: { ...s.appSettings, navPreset: id },
@@ -15778,7 +16925,13 @@ export const useCamStore = create<CamStore>()(
       // never EXIST here, so no reader downstream has to be told the rule.
       addMachineToLibrary: (machine) => {
         const adopted = adoptMachineDocumentInto(set, machine)
-        set((s) => ({ machineLibrary: [...s.machineLibrary, adopted] }))
+        set((s) => ({
+          machineLibrary: [...s.machineLibrary, adopted],
+          // added again on purpose: no longer a removed machine
+          ...(s.removedMachineIds.includes(adopted.id)
+            ? { removedMachineIds: s.removedMachineIds.filter((r) => r !== adopted.id) }
+            : {}),
+        }))
       },
 
       updateMachineInLibrary: (id, updates) => {
@@ -15797,14 +16950,11 @@ export const useCamStore = create<CamStore>()(
           control: s.control.sessionMachine?.id === id
             ? {
                 ...s.control,
-                sessionMachine: {
-                  ...s.control.sessionMachine,
-                  name: adopted.name,
-                  notes: adopted.notes,
-                  probing: adopted.probing,
-                },
+                // rc1 (S13): and the probe record the Tools tab shares with the Probing area, so
+                // a connected Save is what every probing route runs next (persistMachineToolRecord).
+                sessionMachine: { ...s.control.sessionMachine, ...probeRecordOf(adopted) },
                 appliedMachine: s.control.appliedMachine
-                  ? { ...s.control.appliedMachine, name: adopted.name, notes: adopted.notes, probing: adopted.probing }
+                  ? { ...s.control.appliedMachine, ...probeRecordOf(adopted) }
                   : s.control.appliedMachine,
               }
             : s.control,
@@ -15872,6 +17022,8 @@ export const useCamStore = create<CamStore>()(
       removeMachineFromLibrary: (id) =>
         set((s) => ({
           machineLibrary: s.machineLibrary.filter((m) => m.id !== id),
+          // removed on purpose: the startup restore must not put it back
+          removedMachineIds: [...s.removedMachineIds.filter((r) => r !== id), id],
           control: s.control.activeMachineId === id
             ? { ...s.control, activeMachineId: null }
             : s.control,
@@ -15889,14 +17041,11 @@ export const useCamStore = create<CamStore>()(
           control: s.control.sessionMachine?.id === adopted.id
             ? {
                 ...s.control,
-                sessionMachine: {
-                  ...s.control.sessionMachine,
-                  name: adopted.name,
-                  notes: adopted.notes,
-                  probing: adopted.probing,
-                },
+                // rc1 (S13): and the probe record the Tools tab shares with the Probing area, so
+                // a connected Save is what every probing route runs next (persistMachineToolRecord).
+                sessionMachine: { ...s.control.sessionMachine, ...probeRecordOf(adopted) },
                 appliedMachine: s.control.appliedMachine
-                  ? { ...s.control.appliedMachine, name: adopted.name, notes: adopted.notes, probing: adopted.probing }
+                  ? { ...s.control.appliedMachine, ...probeRecordOf(adopted) }
                   : s.control.appliedMachine,
               }
             : s.control,
@@ -16186,7 +17335,7 @@ export const useCamStore = create<CamStore>()(
           // Phase 4 (Item 3): a new member changes its derived owner's bounds ->
           // re-wrap stored bounds eagerly (per-stock from own members, guardrail b).
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           return {
             project: {
@@ -16887,7 +18036,7 @@ export const useCamStore = create<CamStore>()(
         // meshImport and the STEP import replay paths (same writer).
         const targetScope = input.modelItemId ?? LEGACY_MODEL_ITEM_ID
         if (
-          targetScope !== LEGACY_MODEL_ITEM_ID &&
+          (targetScope !== LEGACY_MODEL_ITEM_ID || get().project.activeBedId !== undefined) &&
           !(get().project.modelItems ?? []).some((m) => m.id === targetScope)
         ) {
           console.warn(
@@ -17106,7 +18255,7 @@ export const useCamStore = create<CamStore>()(
         // reinvented, run here because a model-body regen is the one geometry
         // change that pipeline never used to see.
         const stocks = rederiveDerivedStockBounds(
-          get().project.stocks, geometry, get().project.sceneStock, modelItemPlacements,
+          get().project.stocks, geometry, get().project.sceneStock, modelItemPlacements, get().project.setups,
         )
         // WO-2271: a regen that left a stock's box unchanged leaves its setups'
         // origins where they are (Model Finish with nothing changed must not move G54).
@@ -17118,9 +18267,19 @@ export const useCamStore = create<CamStore>()(
         )
         // CAM-DRILL-ADAPTER: model regen that updated/added/removed a body
         // ambers every drill op bound via role:'drill-targets' on that body.
+        // WO-3334: an ADOPTED body is the wrapped STEP row becoming its item's first
+        // body in place (same id, same shape): reconcile reports it under `added`,
+        // but nothing the operations cut changed, so it is not a touched body.
+        const adoptedRowIds = new Set(result.adopted)
+        const adoptedBodyIds = new Set(
+          result.geometry
+            .filter((g) => adoptedRowIds.has(g.id))
+            .map((g) => g.modelBody?.ref.bodyId)
+            .filter((id): id is string => id !== undefined),
+        )
         const touchedBodyIds = new Set<string>([
           ...reshaped,
-          ...result.added,
+          ...result.added.filter((id) => !adoptedBodyIds.has(id)),
           ...result.removed,
         ])
         setups = markDrillTargetOpsOutdated(setups, touchedBodyIds)
@@ -17173,21 +18332,39 @@ export const useCamStore = create<CamStore>()(
 
       importBrepGeometry: async (file) => {
         const geoId = crypto.randomUUID()
-        set({ brepImportStatus: { fileName: file.name, phase: 'load' }, brepImportError: null })
+        const origin = get().project
+        const bedId = activeBedOf(origin).id
+        const reportImport = (patch: Partial<BedDiagnostics>) => set(st => bedDiagnosticPatch(st, origin.id, bedId, patch))
+        // WO-3375: Cancel on the progress card marks this import; each step below checks it and an
+        // import cancelled before its part lands leaves the project as it was.
+        const run = { cancelled: false }
+        activeBrepImport = run
+        const cancelled = () => {
+          if (!run.cancelled) return false
+          if (activeBrepImport === run) activeBrepImport = null
+          removeCachedStep(geoId).catch(() => {})
+          reportImport({ brepImportStatus: null })
+          return true
+        }
+        reportImport({ brepImportStatus: { fileName: file.name, phase: 'load' }, brepImportError: null })
         try {
           const bytes = await file.arrayBuffer()
+          if (cancelled()) return
           // Cache BEFORE readStep: the worker call transfers (detaches) the buffer.
           // IndexedDB structured-clones the bytes synchronously inside put().
           await cacheStep(geoId, bytes)
+          if (cancelled()) return
           // CAM-13: keep an independent copy for the embedded-attribute read below
           // (readStep TRANSFERS `bytes` to the model worker, detaching it here).
           const attrBytes = bytes.slice(0)
           // Render fidelity from app settings -> BRepMesh deflection (quality.ts).
           const tess = deflectionForQuality(get().appSettings.brepTessellationQuality)
-          const payload = await readStep(geoId, bytes, file.name, (phase) =>
-            set({ brepImportStatus: { fileName: file.name, phase } }),
+          const payload = await readStep(geoId, bytes, file.name, (phase) => {
+            if (!run.cancelled) reportImport({ brepImportStatus: { fileName: file.name, phase } })
+          },
             tess,
           )
+          if (cancelled()) return
           const payloadRecord = setBrepPayload(geoId, payload)
 
           // CAM-13 (Operator Q-33): match the 3D modeling workspace by showing the file's own
@@ -17198,14 +18375,18 @@ export const useCamStore = create<CamStore>()(
           // the filename + default swatch with a named console warning; the
           // geometry import itself is unaffected. See src/lib/import/stepAttributes.ts.
           const display = await readStepDisplayAttributes(attrBytes, geoId, undefined, payload.mesh)
+          if (cancelled()) { removeBrepPayload(geoId); return }
+          // from here the part lands at once: the import can no longer be cancelled
+          if (activeBrepImport === run) activeBrepImport = null
           if (display.warning) {
-            get().addConsoleEvent({
+            pushConsoleEvent(set, { bedId,
               severity: 'warning', source: 'import',
               message: operatorText('index390', { value1: String(file.name), value2: String(display.warning) }),
               entityRef: { kind: 'geometry', id: geoId },
             })
           }
-          const displayName = display.name ?? file.name.replace(/\.[^.]+$/, '')
+          // M3 B1: a CAD default embedded name ("Part 1") gives way to the file name
+          const displayName = importedPartName(display.name, file.name)
           const displayColor = display.color ?? BREP_DEFAULT_COLOR
 
           const [minX, minY, minZ] = payload.bbox.min
@@ -17285,7 +18466,7 @@ export const useCamStore = create<CamStore>()(
             }
           } catch { /* a test/private-mode cache may not expose the optional store */ }
 
-          set({ brepImportStatus: null })
+          reportImport({ brepImportStatus: null })
 
           // IMPORT-MULTIBODY-CHOICE (Operator Q-76): when the file carried 2+ solids,
           // the USER decides how it lands -- keep the whole file as this ONE
@@ -17329,9 +18510,11 @@ export const useCamStore = create<CamStore>()(
             ? ` [${(err as Error & { where: string }).where}]`
             : ''
           const msg = operatorText('index392', { value1: String(file.name), value2: String(where), value3: String(err instanceof Error ? err.message : String(err)) })
+          if (activeBrepImport === run) activeBrepImport = null
+          if (run.cancelled) { cancelled(); return }
           console.error(msg)
           removeCachedStep(geoId).catch(() => {})
-          set({ brepImportStatus: null, brepImportError: msg })
+          reportImport({ brepImportStatus: null, brepImportError: msg })
         }
       },
 
@@ -17360,6 +18543,9 @@ export const useCamStore = create<CamStore>()(
               holes?: HoleFeature[]
               cylinders?: CylinderFeature[]
               sectionSource?: Layer2D['sectionSource']
+              section?: true
+              projectionPlane?: Layer2D['projectionPlane']
+              machiningSetupId?: string
             },
           ) => {
             if (args.isCurrent && !args.isCurrent()) return
@@ -17416,9 +18602,12 @@ export const useCamStore = create<CamStore>()(
                 yAxis: { x: 0, y: 1, z: 0 },
                 normal: { x: 0, y: 0, z: 1 },
               },
+              ...(extra?.projectionPlane ? { projectionPlane: extra.projectionPlane } : {}),
+              ...(extra?.machiningSetupId ? { machiningSetupId: extra.machiningSetupId } : {}),
               ...(linkedHoles ? { holes: linkedHoles } : {}),
               ...(linkedCylinders ? { cylinders: linkedCylinders } : {}),
               ...(extra?.sectionSource ? { sectionSource: extra.sectionSource } : {}),
+              ...(extra?.section ? { section: true as const } : {}),
             }
             // Same landing path as STL projections: bumps loopsVersion, drops the
             // empty 'default' placeholder layer, triggers the viewport loop effect.
@@ -17488,11 +18677,20 @@ export const useCamStore = create<CamStore>()(
                 get().project.id, modelItemId, get().project.modelItems?.find((m) => m.id === modelItemId),
               )
               const verdicts = await recognizeModelBodyHoles(bodyId, modelItemId)
-              const result = deriveModelBodyDrillTargets(
-                sourceGeo!,
-                get().project.modelItemPlacements ?? [],
-                verdicts,
-              )
+              const authored = get().project
+              const setup = authored.setups.find(s => s.id === authored.activeSetupId)
+              const planning = setup ? stateInSetupMachiningFrame(get(), setup.id).project : authored
+              const result = deriveModelBodyDrillTargets(sourceGeo!, planning.modelItemPlacements ?? [], verdicts)
+              // Draw the setup-plane circles back on the unchanged body's local
+              // mesh; their hole evidence stays in the machining frame.
+              const plane = setup && setupNeedsMachiningFrame(setup.wcs) ? (() => {
+                const localPose = resolveModelReferenceFrame(authored.modelItemPlacements ?? [], modelItemId, bodyId)
+                const matrix = multiplyMat4(invertRigidMat4(poseToMat4(localPose)), setupPlanningToWorld(setup.wcs))
+                return { origin: transformPoint(matrix, { x: 0, y: 0, z: result.z }),
+                  xAxis: transformDirection(matrix, { x: 1, y: 0, z: 0 }),
+                  yAxis: transformDirection(matrix, { x: 0, y: 1, z: 0 }),
+                  normal: transformDirection(matrix, { x: 0, y: 0, z: 1 }) }
+              })() : undefined
               // World-space circle loops already Placement-baked by the derive.
               const derived = result.loops.map((l) => ({
                 points: l.points,
@@ -17503,6 +18701,7 @@ export const useCamStore = create<CamStore>()(
               }))
               appendDerivedLayer(operatorText('index399', { value1: String(result.targets.length) }), result.z, derived, {
                 holes: result.holes,
+                ...(plane ? { projectionPlane: plane, machiningSetupId: setup!.id } : {}),
               })
               return
             }
@@ -17595,7 +18794,7 @@ export const useCamStore = create<CamStore>()(
               operatorText('index406', { value1: String(args.z) }),
               r.z,
               r.loops,
-              sectionSource ? { sectionSource } : undefined,
+              { section: true, ...(sectionSource ? { sectionSource } : {}) },
             )
           }
         } catch (err) {
@@ -17903,7 +19102,7 @@ export const useCamStore = create<CamStore>()(
           // since it is the SAME chain, just re-entered from a different
           // trigger).
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, s.project.geometry, s.project.sceneStock, next,
+            s.project.stocks, s.project.geometry, s.project.sceneStock, next, s.project.setups,
           )
           let setups = applyAutoStockToSetups(
             s.project.setups, s.project.geometry, s.project.sceneStock, stocks, next,
@@ -17995,7 +19194,7 @@ export const useCamStore = create<CamStore>()(
           //    final) members — the stock a part LEFT and the one it JOINED both
           //    re-derive (Item 3 helper). Explicit stocks untouched.
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           // 4. Corner-bound WCS origins follow the stock they're pinned to (the
           //    stock a part left just shrank, the one it joined just grew) —
@@ -18028,7 +19227,7 @@ export const useCamStore = create<CamStore>()(
           // 3. Re-wrap derived bounds so the stock this part LEFT shrinks to its
           //    remaining members (same helper setStockMembership uses).
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           return { project: { ...s.project, geometry, stocks } }
         })
@@ -18051,7 +19250,7 @@ export const useCamStore = create<CamStore>()(
           const placements = s.project.modelItemPlacements ?? []
           const geometry = assignStocks(marked, s.project.stocks)
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, geometry, s.project.sceneStock, placements,
+            s.project.stocks, geometry, s.project.sceneStock, placements, s.project.setups,
           )
           // WO-1576: marking or unmarking changes what every operation keeps clear of.
           const setups = outdateOperationsForWorkholding(applyAutoStockToSetups(
@@ -18357,7 +19556,7 @@ export const useCamStore = create<CamStore>()(
           // As addGeometry: the rows sort into stocks (workholding never sizes one).
           const geometry = assignStocks([...s.project.geometry, ...prepared.rows], s.project.stocks)
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           const withRows = {
             ...s.project,
@@ -18410,7 +19609,7 @@ export const useCamStore = create<CamStore>()(
       addMeshEdit: async (geoId, edit) => {
         const row = get().project.geometry.find((g) => g.id === geoId)
         if (!row) throw new Error(operatorText('index416', { value1: String(geoId) }))
-        if (row.format !== 'stl') {
+        if (!isStlBackedMeshFormat(row.format)) {
           throw new Error(operatorText('index417', { value1: String(row.name), value2: String(row.format.toUpperCase()) }))
         }
         let bytes: ArrayBuffer | null
@@ -18439,7 +19638,7 @@ export const useCamStore = create<CamStore>()(
         })
         // The row may have changed while the cache read ran.
         const live = get().project.geometry.find((g) => g.id === geoId)
-        if (!live || live.format !== 'stl') throw new Error(operatorText('index421', { value1: String(geoId) }))
+        if (!live || !isStlBackedMeshFormat(live.format)) throw new Error(operatorText('index421', { value1: String(geoId) }))
         // WO-1895: the edit changes the part's real extent. Re-derive the row's
         // boundingBox from the mesh WITH the new record applied (the journal
         // replayed over the same bytes), in the viewport's local frame, so
@@ -18456,7 +19655,7 @@ export const useCamStore = create<CamStore>()(
           )
           const withStocks = assignStocks(geometry, s.project.stocks)
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, withStocks, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+            s.project.stocks, withStocks, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           return {
             project: {
@@ -18610,7 +19809,11 @@ export const useCamStore = create<CamStore>()(
           // (same scope as the loops filter above) — otherwise the saved project
           // keeps a Sketch whose layerId no longer resolves to any layer.
           // Sketches projected into OTHER layers are untouched.
-          const sketches = geo.sketches?.filter(sk => sk.layerId !== layerId)
+          // WO-3357: a sketch holds many layers - only this layer (and its
+          // entities) leaves the document; a sketch left with no layer goes.
+          const sketches = geo.sketches
+            ?.map((sk) => removeLayerFromSketch(sk, layerId))
+            .filter((sk): sk is Sketch => sk !== null)
 
           // B5 stale-bounds fix: 2D import geometry keeps the invariant
           // "loop bbox center == group origin" (established by centerLoops at
@@ -18816,7 +20019,7 @@ export const useCamStore = create<CamStore>()(
           // bounds from the final stable loops so Auto Stock rewraps immediately.
           const geometry = assignStocks(updatedGeometry, s.project.stocks)
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
           )
 
           // Owned-seed stale flag: if geoId is a nest's owned seed, its loops
@@ -19064,7 +20267,7 @@ export const useCamStore = create<CamStore>()(
       },
 
       setOperationMachiningBoundaryFace: (setupId, opId, faceStableId) => {
-        const state = get()
+        const state = stateInSetupMachiningFrame(get(), setupId)
         const setup = state.project.setups.find((s) => s.id === setupId)
         const op = setup?.operations.find((o) => o.id === opId)
         if (!setup || !op) {
@@ -19365,9 +20568,22 @@ export const useCamStore = create<CamStore>()(
           // mode so a switch INTO fixed re-derives from the bound fixed-stock
           // corner (the auto applier is a no-op in fixed mode), and auto offset
           // edits / a switch INTO auto re-derive from the auto box.
-          const setups = sceneStock.mode === 'fixed'
+          const applied = sceneStock.mode === 'fixed'
             ? applyFixedStocksToSetups(s.project.setups, sceneStock.fixedStocks ?? [])
             : applyAutoStockToSetups(s.project.setups, s.project.geometry, sceneStock, s.project.stocks, s.project.modelItemPlacements ?? [])
+          // P7-20 (review 11-26): a margin edit on the catch-all auto stock (a derived stock with no
+          // named item pads by these scene offsets) changes its box even when no origin moves.
+          const prevOff = autoOffsetsOf(s.project.sceneStock), nextOff = autoOffsetsOf(sceneStock)
+          const marginsChanged = JSON.stringify(autoSideMargins(prevOff)) !== JSON.stringify(autoSideMargins(nextOff)) ||
+            prevOff.autoOffsetZTop !== nextOff.autoOffsetZTop || prevOff.autoOffsetZBottom !== nextOff.autoOffsetZBottom
+          const named = new Set((sceneStock.autoStocks ?? []).map((a) => a.id))
+          const catchAll = new Set((s.project.stocks ?? []).filter((st) => st.mode === 'derived' && !named.has(st.id)).map((st) => st.id))
+          const setups = marginsChanged
+            ? applied.map((setup) => {
+                const id = setup.wcs.stockId ?? boundWcsStockId(setup.wcs)
+                return id && catchAll.has(id) ? outdateReadyOps(setup) : setup
+              })
+            : applied
           return {
             project: { ...s.project, sceneStock, setups },
           }
@@ -19447,12 +20663,13 @@ export const useCamStore = create<CamStore>()(
       updateFixedStock: (id, updates, options) => {
         // WO-1591 (mating S1): a MATE move writes the stock's position and
         // nothing else's - see the interface note above.
-        const rideFixture = options?.rideFixture !== false
+        const alignPart = options?.alignPart === true
+        const rideFixture = options?.rideFixture !== false && !alignPart
         // Read the things that would have ridden BEFORE the write: the same
         // write re-sorts membership by containment, so a stock that moves away
         // from its member has already lost it by the time the line is printed,
         // and the operator would be told nothing stayed behind.
-        const heldBack = rideFixture ? [] : [
+        const heldBack = rideFixture || alignPart ? [] : [
           ...get().project.geometry.filter((g) => g.stockId === id).map((g) => `"${g.name}"`),
           ...(get().project.nests ?? []).filter((n) => n.boundStockId === id).map((n) => operatorText('index441', { value1: String(n.name) })),
           ...get().project.setups
@@ -19553,10 +20770,17 @@ export const useCamStore = create<CamStore>()(
           // would shift the PROGRAM relative to the part - the exact walk-off
           // ASSEMBLY-MATING-REVIEW 4.3 names. applyGeoSnapToSetups still runs: with
           // geometry untouched it is a no-op, and skipping it would be a second rule.
-          let setups = rideFixture
+          let setups = rideFixture || alignPart
             ? applyStockToSetups(s.project.setups, updatedStocks, id)
             : s.project.setups
           setups = applyGeoSnapToSetups(setups, coupled.geometry)
+          // P7-20: Align part moves the blank round parts that stay put, so the starting material
+          // changed for every setup cutting this stock, whatever its origin is pinned to.
+          if (alignPart && updates.position && prevStock && (
+            prevStock.position.x !== updates.position.x || prevStock.position.y !== updates.position.y
+          )) {
+            setups = setups.map((setup) => ((setup.wcs.stockId ?? boundWcsStockId(setup.wcs)) === id ? outdateReadyOps(setup) : setup))
+          }
           return {
             project: {
               ...s.project,
@@ -19580,7 +20804,7 @@ export const useCamStore = create<CamStore>()(
         // WO-1591: a mate move says what moved AND what deliberately did not, so
         // the operator never has to infer it from the picture (rule 11's other
         // half: the software states what it did).
-        if (!rideFixture && updates.position) {
+        if (!rideFixture && !alignPart && updates.position) {
           const post = get().project
           const stock = (post.sceneStock.fixedStocks ?? []).find((fs) => fs.id === id)
           get().addConsoleEvent({
@@ -19720,6 +20944,7 @@ export const useCamStore = create<CamStore>()(
 
       removeFixedStock: (id) => {
         get().pushHistory()
+        const before = get().project
         set((s) => {
           const fixedStocks = (s.project.sceneStock.fixedStocks ?? []).filter((fs) => fs.id !== id)
           // WO-1423: unassign the removed stock's MEMBERS first (clear stockId +
@@ -19773,6 +20998,10 @@ export const useCamStore = create<CamStore>()(
               : {}),
           }
         })
+        // UI M3 (A1): the re-sort above can move parts into another stock; say where.
+        for (const message of stockRemovalMoveLines(before, get().project, id)) {
+          get().addConsoleEvent({ severity: 'info', source: 'stock', message })
+        }
         // Item 4: removing a fixed block changes the scene stock union bounds.
         get().reanchorProjectionLayers()
       },
@@ -19788,7 +21017,7 @@ export const useCamStore = create<CamStore>()(
         set((s) => {
           const autoStocks = [...(s.project.sceneStock.autoStocks ?? []), item]
           const stocks = syncAutoStocksToPhysical(
-            s.project.stocks, autoStocks, s.project.geometry, s.project.modelItemPlacements ?? [],
+            s.project.stocks, autoStocks, s.project.geometry, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           const geometry = assignStocks(s.project.geometry, stocks)
           return {
@@ -19811,17 +21040,17 @@ export const useCamStore = create<CamStore>()(
           )
           // Offset / name edits re-derive bounds (new padding) via the sync.
           const stocks = syncAutoStocksToPhysical(
-            s.project.stocks, autoStocks, s.project.geometry, s.project.modelItemPlacements ?? [],
+            s.project.stocks, autoStocks, s.project.geometry, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           const geometry = assignStocks(s.project.geometry, stocks)
           // A padding/offset edit moves the derived stock's box -> corner-bound
           // WCS origins must follow it (same applyAutoStockToSetups pairing
           // every other stock-changing path uses; its outdateOps call marks
           // dependent ops stale).
-          const setups = applyAutoStockToSetups(
+          const setups = outdateSetupsOnStockBoxChange(applyAutoStockToSetups(
             s.project.setups, geometry, { ...s.project.sceneStock, autoStocks }, stocks,
             s.project.modelItemPlacements ?? [],
-          )
+          ), s.project.stocks, stocks)
           return {
             project: {
               ...s.project,
@@ -19853,7 +21082,7 @@ export const useCamStore = create<CamStore>()(
           // filtered here before the re-sync rebuilds the survivors).
           const pruned = (s.project.stocks ?? []).filter((st) => st.id !== id)
           const stocks = syncAutoStocksToPhysical(
-            s.project.stocks ? pruned : undefined, autoStocks, cleared, s.project.modelItemPlacements ?? [],
+            s.project.stocks ? pruned : undefined, autoStocks, cleared, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           const geometry = assignStocks(cleared, stocks)
           // SETUP-side mirror of the member cleanup above: re-point any setup
@@ -19924,7 +21153,7 @@ export const useCamStore = create<CamStore>()(
             s.project.stocks,
             s.project.sceneStock.autoStocks ?? [],
             geometry,
-            s.project.modelItemPlacements ?? [],
+            s.project.modelItemPlacements ?? [], s.project.setups,
           )
           return { project: { ...s.project, geometry, ...(stocks ? { stocks } : {}) } }
         })
@@ -19962,6 +21191,9 @@ export const useCamStore = create<CamStore>()(
                 }),
               activeSetupId:
                 s.project.activeSetupId === id ? null : s.project.activeSetupId,
+              // ... nor the selected operation the removed setup held.
+              activeOperationId: s.project.setups.find((st) => st.id === id)?.operations
+                .some((op) => op.id === s.project.activeOperationId) ? null : s.project.activeOperationId,
             },
             ...(folderWasSelected
               ? {
@@ -19977,8 +21209,25 @@ export const useCamStore = create<CamStore>()(
         })
       },
 
-      setActiveSetup: (id) =>
-        set((s) => ({ project: { ...s.project, activeSetupId: id, activeOperationId: null } })),
+      setActiveSetup: (id) => set((s) => activeSetupPatch(s, id)),
+
+      selectSetupOperation: (setupId, opId) =>
+        set((s) => {
+          // One write, the same result as setActiveSetup + setActiveOperation +
+          // setSelectedGeometry(null) in turn: every store follower runs once.
+          let state: CamStore = s
+          let patch: Partial<CamStore> = {}
+          for (const step of [
+            (x: CamStore) => activeSetupPatch(x, setupId),
+            (x: CamStore) => activeOperationPatch(x, opId),
+            (x: CamStore) => selectedGeometryPatch(x, null),
+          ]) {
+            const next = step(state)
+            state = { ...state, ...next }
+            patch = { ...patch, ...next }
+          }
+          return patch
+        }),
 
       reorderSetups: (fromIdx, toIdx) => {
         get().pushHistory()
@@ -20031,6 +21280,8 @@ export const useCamStore = create<CamStore>()(
                 ? withMachineActionsKept(st, { ...st, operations: st.operations.filter((op) => op.id !== opId) })
                 : st
             ),
+            // The selection never names a deleted operation (Undo brings it back selected).
+            activeOperationId: s.project.activeOperationId === opId ? null : s.project.activeOperationId,
           }
           return {
             project: reconcileProjectGenerationFreshness(
@@ -20039,6 +21290,7 @@ export const useCamStore = create<CamStore>()(
               s.project,
               (toolId) => s.toolLibrary.find((candidate) => candidate.id === toolId),
             ),
+            ...(s.viewer.highlightedOperationId === opId ? { viewer: { ...s.viewer, highlightedOperationId: null } } : {}),
           }
         })
       },
@@ -20311,30 +21563,7 @@ export const useCamStore = create<CamStore>()(
         })
       },
 
-      setActiveOperation: (id) =>
-        // Tri-exclusion (N1a + stock, ADR 0025), extended (PP-UTILITY Stage 3):
-        // selecting an operation (id != null) clears any selected nest, stock,
-        // layer, AND folder so at most one of
-        // {geometry, op, nest, stock, layer, folder} is selected. The original
-        // nest/stock clearing is byte-for-byte unchanged (regression-pinned).
-        set((s) => ({
-          project: { ...s.project, activeOperationId: id },
-          ...(id != null
-            ? {
-                viewer: {
-                  ...s.viewer,
-                  selectedNestId: null,
-                  selectedStockId: null,
-                  selectedLayerId: null,
-                  selectedLayerGeoId: null,
-                  selectedFolderId: null,
-                  selectedFolderKind: null,
-                  selectedFolderSetupId: null,
-                  selectedMove: null, // PP-MOVE-PICK: activating an op clears a stale move pick
-                },
-              }
-            : {}),
-        })),
+      setActiveOperation: (id) => set((s) => activeOperationPatch(s, id)),
 
       computeStockRoughDepthOffset: async (setupId) => {
         // SMART stock-rough depth. A stock-boundary rough (pocket/adaptive)
@@ -20347,7 +21576,7 @@ export const useCamStore = create<CamStore>()(
         // bottom at the deck. Null (no bosses / no stock) keeps the -5 fallback.
         const setup = get().project.setups.find(s => s.id === setupId)
         if (!setup) return null
-        const bounds = getStockBoundsFromViewport(setup.wcs.stockId ?? undefined)
+        const bounds = resolveOpenContourStockBounds(setup, get().project)
         if (!bounds) return null
         const stockTopWorld = bounds.max.z
         // Lowest boss base across ALL brep parts (most-negative offset). The
@@ -20415,6 +21644,52 @@ export const useCamStore = create<CamStore>()(
         }
       },
 
+      cancelToolpathRun: async (before) => {
+        toolpathRunCancels++
+        // what is queued never dispatches: a batch job checks its batch is still the open one
+        set({ toolpathBatch: null })
+        cancelAllSerializedCam3dComputes()
+        const stopped = new Set<string>()
+        for (const setup of get().project.setups) {
+          for (const op of setup.operations) {
+            if (op.status !== 'computing') continue
+            stopped.add(op.id)
+            toolpath2dCancels.get(op.id)?.()
+            parallel3dAborters.get(op.id)?.abort()
+            adaptive3dAborters.get(op.id)?.abort()
+            waterline3dAborters.get(op.id)?.abort()
+          }
+        }
+        // wait for every compute to stop writing (an aborted 3D compute resets its operation on the way out)
+        while (toolpathComputesInFlight.size > 0) await Promise.allSettled([...toolpathComputesInFlight])
+        // then put the project back as it was: raw, so no write recorder adds to what is restored.
+        // Only while nobody pushed an undo step during the run (the stacks are still the captured
+        // arrays): an operator who edited meanwhile keeps the edit and both undo stacks, which move
+        // in lockstep, and the stopped operations are already reset by their abort (WO-3375 decide-
+        // and-log, 11-03: Cancel never loses an operator's edit)
+        const now = get()
+        const untouched = RESTORE_POINT_KEYS.every(key => key === 'project' || key === 'canUndo' || key === 'canRedo' || now[key] === before[key])
+        if (untouched) { rawSet({ ...before, toolpathBatch: null }); return }
+        // the operations Cancel stopped go back to how they were before the run; the rest of the
+        // project is the operator's (raw: putting an operation back is not an undo step)
+        const prior = new Map(before.project.setups.flatMap(setup => setup.operations.map(op => [op.id, op] as const)))
+        rawSet({
+          toolpathBatch: null,
+          project: { ...now.project, setups: now.project.setups.map(setup => ({
+            ...setup,
+            operations: setup.operations.map(op => (stopped.has(op.id) ? prior.get(op.id) ?? op : op)),
+          })) },
+        })
+      },
+
+      cancelBrepImport: () => {
+        if (!activeBrepImport) return
+        // the reader may still be busy: its answer is dropped when it comes (importBrepGeometry)
+        activeBrepImport.cancelled = true
+        activeBrepImport = null
+        set({ brepImportStatus: null })
+      },
+
       previewAdaptive3dSmartHeights: (setupId, op) => {
         ensureOperationSmartHeightAuthority(op)
         return previewAdaptive3dSmartHeightRuntime(get, setupId, op).then(result => result.snapshot)
@@ -20432,7 +21707,7 @@ export const useCamStore = create<CamStore>()(
 
       previewFaceSmartHeights: (setupId, op) => {
         ensureOperationSmartHeightAuthority(op)
-        const state = get()
+        const state = stateInSetupMachiningFrame(get(), setupId)
         const setup = state.project.setups.find(candidate => candidate.id === setupId)
         if (!setup) throw new Error('Face setup is unavailable.')
         const resolution = resolveFaceSmartRuntime({ state, setup, op })
@@ -20441,75 +21716,76 @@ export const useCamStore = create<CamStore>()(
 
       previewPlanarRoughSmartHeights: (setupId, op) => {
         ensureOperationSmartHeightAuthority(op)
-        return previewPlanarRoughSmartHeightRuntime(get, setupId, op).then(result => result.snapshot)
+        return previewPlanarRoughSmartHeightRuntime(() => stateInSetupMachiningFrame(get(), setupId), setupId, op).then(result => result.snapshot)
       },
 
       previewContourSmartHeights: (setupId, op) => {
         ensureOperationSmartHeightAuthority(op)
-        return previewContourSmartHeightRuntime(get, setupId, op).snapshot
+        return previewContourSmartHeightRuntime(() => stateInSetupMachiningFrame(get(), setupId), setupId, op).snapshot
       },
 
       previewDrillBoreSmartHeights: (setupId, op, geoSourcesOverride) => {
         ensureOperationSmartHeightAuthority(op)
-        return previewDrillBoreSmartHeightRuntime(get, setupId, op, geoSourcesOverride).snapshot
+        return previewDrillBoreSmartHeightRuntime(() => stateInSetupMachiningFrame(get(), setupId), setupId, op, geoSourcesOverride).snapshot
       },
 
       previewThreadMillSmartHeights: (setupId, op, geoSourcesOverride) => {
         ensureOperationSmartHeightAuthority(op)
-        return previewThreadMillSmartHeightRuntime(get, setupId, op, geoSourcesOverride).snapshot
+        return previewThreadMillSmartHeightRuntime(() => stateInSetupMachiningFrame(get(), setupId), setupId, op, geoSourcesOverride).snapshot
       },
 
       previewChamferSmartHeights: (setupId, op, geoSourcesOverride) => {
         ensureOperationSmartHeightAuthority(op)
-        return previewChamferSmartHeightRuntime(get, setupId, op, geoSourcesOverride).snapshot
+        return previewChamferSmartHeightRuntime(() => stateInSetupMachiningFrame(get(), setupId), setupId, op, geoSourcesOverride).snapshot
       },
 
       previewEngraveSmartHeights: (setupId, op, geoSourcesOverride) => {
         ensureOperationSmartHeightAuthority(op)
-        return previewEngraveSmartHeightRuntime(get, setupId, op, geoSourcesOverride).snapshot
+        return previewEngraveSmartHeightRuntime(() => stateInSetupMachiningFrame(get(), setupId), setupId, op, geoSourcesOverride).snapshot
       },
 
       previewOperationSmartHeightPlan: async (setupId, callerOp, callerGeoSources) => {
+        const planningGet = () => stateInSetupMachiningFrame(get(), setupId)
         ensureOperationSmartHeightAuthority(callerOp)
         // WO-3055: a model-body source resolves the way compute resolves it, so
         // the preview never refuses a body compute cuts.
         const modelOrigin = callerGeoSources === undefined && (
           callerOp.type === 'drill' || callerOp.type === 'bore' || callerOp.type === 'thread_mill'
           || callerOp.type === 'chamfer' || callerOp.type === 'engrave' || callerOp.type === 'vcarve')
-          ? await previewModelOriginGeoSources(get, callerOp)
+          ? await previewModelOriginGeoSources(planningGet, callerOp)
           : undefined
         const op = modelOrigin?.op ?? callerOp
         const geoSourcesOverride = callerGeoSources ?? modelOrigin?.geoSources
         switch (op.type) {
           case 'adaptive_3d':
-            return (await previewAdaptive3dSmartHeightRuntime(get, setupId, op)).plan
+            return (await previewAdaptive3dSmartHeightRuntime(planningGet, setupId, op)).plan
           case 'parallel_3d':
           case 'steep_shallow_3d':
           case 'scallop_3d':
           case 'pencil_3d':
-            return (await previewParallel3dSmartHeightRuntime(get, setupId, op)).plan
+            return (await previewParallel3dSmartHeightRuntime(planningGet, setupId, op)).plan
           case 'waterline_3d':
-            return (await previewWaterline3dSmartHeightRuntime(get, setupId, op)).plan
+            return (await previewWaterline3dSmartHeightRuntime(planningGet, setupId, op)).plan
           case 'face':
-            return (await previewFaceSmartHeightRuntime(get, setupId, op)).plan
+            return (await previewFaceSmartHeightRuntime(planningGet, setupId, op)).plan
           case 'pocket_2d':
           case 'adaptive_clearing_2d':
-            return (await previewPlanarRoughSmartHeightRuntime(get, setupId, op)).plan
+            return (await previewPlanarRoughSmartHeightRuntime(planningGet, setupId, op)).plan
           case 'contour_2d':
-            return previewContourSmartHeightRuntime(get, setupId, op).plan
+            return previewContourSmartHeightRuntime(planningGet, setupId, op).plan
           case 'drill':
           case 'bore':
-            return previewDrillBoreSmartHeightRuntime(get, setupId, op, geoSourcesOverride).plan
+            return previewDrillBoreSmartHeightRuntime(planningGet, setupId, op, geoSourcesOverride).plan
           case 'thread_mill':
-            return previewThreadMillSmartHeightRuntime(get, setupId, op, geoSourcesOverride).plan
+            return previewThreadMillSmartHeightRuntime(planningGet, setupId, op, geoSourcesOverride).plan
           case 'chamfer':
-            return previewChamferSmartHeightRuntime(get, setupId, op, geoSourcesOverride).plan
+            return previewChamferSmartHeightRuntime(planningGet, setupId, op, geoSourcesOverride).plan
           case 'engrave':
-            return (await previewEngraveSmartHeightRuntimeAsync(get, setupId, op, geoSourcesOverride)).plan
+            return (await previewEngraveSmartHeightRuntimeAsync(planningGet, setupId, op, geoSourcesOverride)).plan
           case 'vcarve':
-            return previewVCarveSmartHeightRuntime(get, setupId, op, geoSourcesOverride).plan
+            return previewVCarveSmartHeightRuntime(planningGet, setupId, op, geoSourcesOverride).plan
           case 'pattern':
-            return previewPatternSmartHeightRuntime(get, setupId, op).plan
+            return previewPatternSmartHeightRuntime(planningGet, setupId, op).plan
           default:
             throw new Error(operatorText('index450', { value1: String(op.type) }))
         }
@@ -20565,7 +21841,8 @@ export const useCamStore = create<CamStore>()(
         return { ok: true, applied, loopIds, noneLoopIds }
       },
 
-      computeOperationToolpath: (setupId, opId, batchId) => trackToolpathCompute(opId, (async () => {
+      computeOperationToolpath: (setupId, opId, batchId) => trackToolpathCompute(opId, (async (get: () => CamStore) => {
+        beginGeneratePhases(opId)
         // WO-1401: reassigned after a mid-compute stale-section refresh
         // (below) commits fresh geometry to the store, so every read after
         // that point - including the geoSources resolution used by every
@@ -20584,6 +21861,22 @@ export const useCamStore = create<CamStore>()(
         }
 
         if (op.enabled === false || op.status === 'degraded') {
+          completeBatchOperation()
+          return
+        }
+
+        const transferError = transferredGeometryError(state.project, setup, op)
+        if (transferError) {
+          setOperationComputeError(get, setupId, opId, transferError)
+          completeBatchOperation()
+          return
+        }
+
+        const authoredSetup = authoredMachiningProject(state.project).setups.find(s => s.id === setupId)!
+        if (setupNeedsMachiningFrame(authoredSetup.wcs) &&
+            !['face', 'contour_2d', 'pocket_2d', 'drill', 'bore'].includes(op.type)) {
+          setOperationComputeError(get, setupId, opId,
+            operatorText('setupTiltedFamily', { operation: op.name }))
           completeBatchOperation()
           return
         }
@@ -20617,6 +21910,25 @@ export const useCamStore = create<CamStore>()(
             opId,
             operatorText('index452', { value1: String(op.name), value2: String(op.toolId) }),
           )
+          completeBatchOperation()
+          return
+        }
+
+        // P11-1: a number no engine can use (NaN, Infinity, a 1e9 mm length, a
+        // zero tool) is refused by field name here, before any engine runs out
+        // of memory, freezes or reports its own internals.
+        const inputRefusal = operationInputRefusal(op, tool)
+        if (inputRefusal !== undefined) {
+          setOperationComputeError(get, setupId, opId, inputRefusal)
+          completeBatchOperation()
+          return
+        }
+
+        // B-05: an operation on a placed copy cuts the rows of the configuration that copy uses,
+        // current with the part's history; never missing, stale, or another configuration's rows.
+        const configurationRefusal = configurationRowRefusal(state.project, setupId, op)
+        if (configurationRefusal !== undefined) {
+          setOperationComputeError(get, setupId, opId, configurationRefusal)
           completeBatchOperation()
           return
         }
@@ -20868,8 +22180,13 @@ export const useCamStore = create<CamStore>()(
                             ),
                         )
                         if (staleLayerIds.size > 0) {
+                          // P7-14: re-section in the authored frame. A tilted setup's
+                          // planning view carries rotated poses and placements that are
+                          // never written back as the part's real ones.
+                          const authoredProject = authoredMachiningProject(state.project)
                           const refreshedSection = refreshStaleModelSectionLayers(
-                            refGeo, staleLayerIds, state.project.modelItemPlacements ?? [],
+                            authoredProject.geometry.find(g => g.id === refGeo.id) ?? refGeo,
+                            staleLayerIds, authoredProject.modelItemPlacements ?? [],
                           )
                           if (refreshedSection.refreshedLayerNames.length > 0) {
                             // Content-hashed ids: a selected loop that survived the
@@ -20948,8 +22265,12 @@ export const useCamStore = create<CamStore>()(
                           get().project.geometry.find(g => g.id === refGeo.id) !== refGeo) {
                         throw new ModelBodyDeriveError('Bore inputs changed during model replay; regenerate from the current selection.')
                       }
+                      // P7-14: on a tilted setup the replayed discovery loops and pose
+                      // are in the setup frame; keep the stored part as authored (its
+                      // discovery layers stay point-in-time snapshots, as sections do).
+                      const stored = setupNeedsMachiningFrame(authoredSetup.wcs) ? undefined : geometry
                       set(s => ({ project: { ...s.project,
-                        geometry: s.project.geometry.map(g => g.id === geometry.id ? geometry : g),
+                        geometry: stored ? s.project.geometry.map(g => g.id === stored.id ? stored : g) : s.project.geometry,
                         setups: s.project.setups.map(st => st.id !== setupId ? st : { ...st,
                           operations: st.operations.map(o => o.id === opId ? reboundOp : o),
                         }),
@@ -21384,7 +22705,12 @@ export const useCamStore = create<CamStore>()(
         }
 
         const loopOrigins: NonNullable<ACWorkerPayload['loopOrigins']> = {}
-        const loops = geoSources.flatMap(geometry => {
+        // Shop QA 11-27: the loops a Section at Z landed (the part's solid cross-section).
+        const sectionLoopIds = new Set(geoSources.flatMap(geometry => {
+          const sectionLayers = new Set((geometry.layers2d ?? []).filter(l => l.section).map(l => l.id))
+          return (geometry.loops ?? []).filter(l => sectionLayers.has(l.layerId)).map(l => l.id)
+        }))
+        const builtLoops = geoSources.flatMap(geometry => {
           // Loops from world-plane STL projection layers are already in world XY —
           // do not apply the geometry position/rotation transform (that would
           // double-offset them). B-rep derived layers (frame 'geometry_local')
@@ -21405,6 +22731,8 @@ export const useCamStore = create<CamStore>()(
           const authoredOrigin = seedLocal
             ? { x: 0, y: 0 }
             : { x: geometry.position.x, y: geometry.position.y }
+          // Beta QA 11-27: a Chamfer takes a circle a hole scan proved as a hole (cut from inside).
+          const scannedHoles = op.type === 'chamfer' ? holeFeatureLoopIds(geometry) : undefined
           return (geometry.loops ?? []).map(l => {
             const worldBaked = worldBakedLayerIds.has(l.layerId)
             // A world-baked loop does not follow geometry.position, so its planner
@@ -21421,10 +22749,33 @@ export const useCamStore = create<CamStore>()(
                   ? l.points   // owned seed — keep the LOCAL 2D frame (P6)
                   : transformLoopPoints(l.points, geometry),
               closed: l.closed,
-              type:   l.type,
+              type:   scannedHoles ? chamferLoopType(l, scannedHoles) : l.type,
+              // P1-T4a: an adaptive op gets each level STL chain's world Z, so the
+              // engine can tell a hole in the part (its wall runs DOWN to a lower
+              // chain) from a boss or island (kept). Pass-through only.
+              ...(op.type === 'adaptive_clearing_2d' && l.z !== undefined && !seedLocal
+                && Math.abs(geometry.rotation.x) < 1e-9 && Math.abs(geometry.rotation.y) < 1e-9
+                ? { z: geometry.position.z + l.z } : {}),
             }
           })
         })
+        // Shop QA 11-27 (finding 2): Pocket and Adaptive clear INSIDE a boundary. A section's
+        // outline is the part's material at that height, so it is never a region to clear: its
+        // openings (the pocket) are, and material standing in an opening is an island. A section
+        // with no opening picked has nothing to clear, and saying so beats cutting the part.
+        let loops = builtLoops
+        const clearsGeometry = (op.type === 'pocket_2d' || op.type === 'adaptive_clearing_2d') &&
+          (op.params as { boundarySource?: string }).boundarySource !== 'stock'
+        if (clearsGeometry && sectionLoopIds.size > 0) {
+          const pickedIds = (op.params as { loopIds?: string[] }).loopIds ?? []
+          const recast = sectionLoopsForClearing(builtLoops, l => sectionLoopIds.has(l.id), pickedIds)
+          if (recast.picked > 0 && recast.openings === 0) {
+            setOperationComputeError(get, setupId, opId, operatorText('sectionNoOpening', { operation: op.name }))
+            completeBatchOperation()
+            return
+          }
+          loops = recast.loops
+        }
 
         // WO-2634: a STEP part turned off upright had its derives re-derived
         // once, when the rotation was committed (rederiveStepLayersForPose):
@@ -21499,9 +22850,18 @@ export const useCamStore = create<CamStore>()(
             const authoredLoopIds = op.type === 'drill' && modelDrillLoopIdsOverride
               ? modelDrillLoopIdsOverride
               : params.loopIds
-            const selectedLoopIds = authoredLoopIds.length > 0
+            let selectedLoopIds = authoredLoopIds.length > 0
               ? authoredLoopIds
               : geoSources.flatMap(geometry => (geometry.loops ?? []).map(loop => loop.id))
+            if (op.type === 'bore') {
+              const selection = boreLoopSelection(geoSources.flatMap(geometry => geometry.loops ?? []), selectedLoopIds)
+              selectedLoopIds = selection.circles.map(loop => loop.id)
+              for (const loop of selection.omitted) get().addConsoleEvent({
+                severity: 'warning', source: 'toolpath',
+                message: `${op.name}: ${boreLoopOmission(loop, resolvedLoops.filter(candidate => candidate.closed).findIndex(candidate => candidate.id === loop.id))}`,
+              })
+              if (selectedLoopIds.length === 0) throw new Error('Bore: no circular loops selected.')
+            }
             drillBoreSmartRuntime = resolveDrillBoreSmartRuntime({
               state, setup, op, tool, geoSources, selectedLoopIds,
             })
@@ -21697,8 +23057,13 @@ export const useCamStore = create<CamStore>()(
               : undefined
             const bounds = exactStockId
               ? smartHeightStockBounds(state.project, exactStockId)
-              : getStockBoundsFromViewport(setup.wcs.stockId ?? undefined)
-            if (bounds) {
+              : resolveOpenContourStockBounds(setup, state.project)
+            if (planarRoughSmartRuntime?.regionLoops) {
+              // WO-3332: the stock less the part, already in world mm.
+              resolvedLoops = planarRoughSmartRuntime.regionLoops.map(loop => ({
+                ...loop, points: loop.points.map(point => ({ ...point })),
+              }))
+            } else if (bounds) {
               resolvedLoops = [stockBoundsToLoop(bounds)]
               // Capture the stock top/bottom world Z so the height resolution below
               // pins the pocket/adaptive top + bottom planes from the stock AABB
@@ -21956,13 +23321,14 @@ export const useCamStore = create<CamStore>()(
           precedingOperations.map((candidate) => ({
             enabled: candidate.enabled,
             status: candidate.status,
+            operationType: candidate.type,
             toolpathMoves: candidate.toolpathMoves,
             tool: state.toolLibrary.find((libraryTool) => libraryTool.id === candidate.toolId),
           })),
           crashStockBlock,
         )
-        const chamferClearSpace = op.type === 'chamfer' &&
-          (op.params as unknown as ChamferParams).entryPolicy === 'clear_space'
+        const chamferClearSpace = op.type === 'pocket_2d' || ((op.type === 'chamfer' || op.type === 'contour_2d') &&
+          (op.params as unknown as ChamferParams).entryPolicy === 'clear_space')
         // The existing fingerprint covers predecessor inputs, tool, result
         // presence and order (not move bytes), even when replay is unavailable.
         const dependsOnRestStock = faceSmartRuntime?.material !== undefined || restStock !== undefined || (chamferClearSpace && precedingOperations.length > 0)
@@ -21974,10 +23340,62 @@ export const useCamStore = create<CamStore>()(
         // the fingerprint is taken, so a vise moved while its shape loads outdates
         // this result instead of hiding under it. A project without workholding
         // dispatches without waiting on anything.
-        const workholding = state.project.geometry.some(isWorkholdingGeometry) || (state.project.workholding?.instances.length ?? 0) > 0
+        // Profile access must also avoid other physical parts, even when they
+        // are not marked as fixtures. Reuse the established world-mesh/box
+        // resolver without changing any saved geometry classification. Cut
+        // sources remain excluded by that resolver; hidden solids still count.
+        const profileStockId = setupStock(state.project, setup.id)?.id
+        const profileSolid = isProfilePhysicalGeometry
+        // Stock membership alone does not make another part a cutting target.
+        // Legacy 2D + solid examples have a coincident companion representation:
+        // same stock, XY pose/extent and top plane. Display names are not geometry
+        // authority (the storage bar calls its profiles top/bottom). Only that target copy
+        // can be material; every other physical row stays a keep-out.
+        const profileExtent = (g: ImportedGeometry, axis: 'x' | 'y' | 'z') =>
+          g.boundingBox.size?.[axis] ?? g.boundingBox.max[axis] - g.boundingBox.min[axis]
+        const profileCompanion = (g: ImportedGeometry) => !!profileStockId && !g.workholding && g.stockId === profileStockId && geoSources.some(source =>
+          !profileSolid(source) && source.stockId === profileStockId &&
+          (['x', 'y'] as const).every(axis => Math.abs((g.position?.[axis] ?? 0) - (source.position?.[axis] ?? 0)) < 1e-6 &&
+            Math.abs(profileExtent(g, axis) - profileExtent(source, axis)) < 1e-6) &&
+          (['x', 'y', 'z'] as const).every(axis => Math.abs((g.rotation?.[axis] ?? 0) - (source.rotation?.[axis] ?? 0)) < 1e-6) &&
+          Math.abs(g.rotation?.x ?? 0) < 1e-6 && Math.abs(g.rotation?.y ?? 0) < 1e-6 &&
+          Math.abs((g.position?.z ?? 0) + profileExtent(g, 'z') - (source.position?.z ?? 0) - source.boundingBox.max.z) < 1e-6)
+        const profileObstacles = chamferClearSpace && op.type !== 'pocket_2d' ? state.project.geometry.map(g =>
+          profileSolid(g) && !profileCompanion(g) ? { ...g, workholding: true } : g) : state.project.geometry
+        // Keep additional physical solids out of historical Pocket planning and
+        // reach inputs. Only the final certificate resolves their protected-island
+        // relationship; unassociated bodies remain strict certificate keep-outs.
+        const pocketCertificateBodies = op.type === 'pocket_2d' ? await resolveWorkholdingObstacles(
+          state.project.geometry.map(g => ({ ...g, workholding: !isWorkholdingGeometry(g) && profileSolid(g) &&
+            !profileCompanion(g) && !geoSources.some(source => source.id === g.id) })),
+          state.project.modelItemPlacements, geoSources.map(source => source.id), undefined,
+          { workholding: state.project.workholding, setupId: setup.id, setups: state.project.setups,
+            beds: state.project.beds, includeAvailability: true },
+        ) : undefined
+        // Selected STL/STEP sources are not model-origin reach parts. Retain
+        // their complete independent mesh even when contained in loaded stock.
+        const pocketSelectedParts = op.type === 'pocket_2d' ? await resolveWorkholdingObstacles(
+          state.project.geometry.map(g => ({ ...g, workholding: !isModelOriginGeometry(g) && profileSolid(g) &&
+            geoSources.some(source => source.id === g.id) })),
+          state.project.modelItemPlacements, [], undefined,
+          { workholding: undefined, setupId: setup.id, includeAvailability: true },
+        ) : undefined
+        // A sketch may machine the same stock represented by a companion STL.
+        // Keep those stock members as part geometry (only this operation's
+        // exact cutter sweep may touch them), never as uncuttable fixtures.
+        const profileStockParts = chamferClearSpace && profileStockId ? await resolveWorkholdingObstacles(
+          state.project.geometry.map(g => ({ ...g, workholding: profileSolid(g) && profileCompanion(g) })),
+          state.project.modelItemPlacements, [], undefined, { workholding: undefined, setupId: setup.id, includeAvailability: true },
+        ) : undefined
+        const entryPart = profileStockParts?.meshes.length ? resolveToolReachInputs({ params: op.params,
+          geoSources: [], modelItemPlacements: state.project.modelItemPlacements, checkMeshes: profileStockParts.meshes.filter(mesh => !crashStockBlock || Array.from({ length: mesh.positions.length / 3 }, (_, i) => i * 3).some(i =>
+            mesh.positions[i] < crashStockBlock!.min.x || mesh.positions[i] > crashStockBlock!.max.x ||
+            mesh.positions[i + 1] < crashStockBlock!.min.y || mesh.positions[i + 1] > crashStockBlock!.max.y ||
+            mesh.positions[i + 2] < crashStockBlock!.min.z || mesh.positions[i + 2] > crashStockBlock!.max.z)) }).clearancePart : undefined
+        const workholding = profileObstacles.some(isWorkholdingGeometry) || (state.project.workholding?.instances.length ?? 0) > 0
           ? await resolveWorkholdingObstacles(
-              state.project.geometry, state.project.modelItemPlacements, geoSources.map((g) => g.id), undefined,
-              { workholding: state.project.workholding, setupId: setup.id, ...(chamferClearSpace ? { includeAvailability: true } : {}) },
+              profileObstacles, state.project.modelItemPlacements, geoSources.map((g) => g.id), undefined,
+              { workholding: state.project.workholding, setupId: setup.id, setups: state.project.setups, beds: state.project.beds, ...(chamferClearSpace ? { includeAvailability: true } : {}) },
             )
           : { meshes: [], notices: [], ...(chamferClearSpace ? { availability: { complete: true, omissions: [] } } : {}) }
         const dispatchFingerprint = projectOperationFingerprint(
@@ -22024,10 +23442,15 @@ export const useCamStore = create<CamStore>()(
 
         get().updateOperation(setupId, opId, { status: 'computing', errorMessage: undefined, progress: 0, progressPhase: undefined, estimatedCutTimeMs: undefined })
 
-        const worker = new Worker(
-          new URL('../lib/cam/toolpathWorker.ts', import.meta.url),
-          { type: 'module' }
-        )
+        // WO-3332 fix round 1: a Stock-boundary clear in depth runs posts each
+        // run to its own toolpath worker; everything else posts one request.
+        // WO-3: a fresh worker per request, started ahead of the request.
+        const spawnToolpathWorker = () => takeFreshWorker(TOOLPATH_2D_WORKER, startToolpath2dWorker)
+        const stockOutlineRuns = planarRoughSmartRuntime?.stockOutlineRuns
+        markGeneratePhase(opId, 'prepare')
+        const worker = stockOutlineRuns
+          ? createStockOutlineRunWorker(stockOutlineRuns, setup.wcs.origin.z, spawnToolpathWorker)
+          : spawnToolpathWorker()
 
         let resolveWorkerDone!: () => void
         const workerDone = new Promise<void>((resolve) => { resolveWorkerDone = resolve })
@@ -22038,6 +23461,8 @@ export const useCamStore = create<CamStore>()(
         const settleWorker = () => {
           if (workerSettled) return
           workerSettled = true
+          // WO-3375: a settled worker can no longer be cancelled
+          if (toolpath2dCancels.get(opId) === settleWorker) toolpath2dCancels.delete(opId)
           unsubscribeBoreWorker()
           stockSnapshotAborter.abort()
           watchdog.stop()
@@ -22050,6 +23475,9 @@ export const useCamStore = create<CamStore>()(
           timeoutMs: CAM3D_COMPUTE_STALL_TIMEOUT_MS,
           onTimeout: settleWorker,
         })
+        // WO-3375: Cancel on the progress card stops this worker the way a timeout does, but
+        // quietly: the card's cancel then puts the operation back as it was before the run.
+        toolpath2dCancels.set(opId, settleWorker)
         // Attach the rejection handler before arming; timeout follows the same
         // terminal error/batch path as a worker crash, exactly once.
         void watchdog.failure.catch((error: Error) => {
@@ -22093,7 +23521,8 @@ export const useCamStore = create<CamStore>()(
           }
           if (msg.type === 'TOOLPATH_COMPLETE') {
             terminalPreparing = true
-            try { await primeOperationStockMoves(msg.moves, stockSnapshotAborter.signal) }
+            markGeneratePhaseSplit(opId, 'worker start-up and transfer', 'worker compute', msg.computeTimeMs)
+            try { await primeOperationStockMoves(msg.moves, stockSnapshotAborter.signal); markGeneratePhase(opId, 'stock replay') }
             catch (error) {
               if (!workerSettled && computeGeneration === cam3dComputeRuntime.generation &&
                   get().project.id === state.project.id && (!faceRequestToken || faceOwnsRequest())) {
@@ -22124,7 +23553,7 @@ export const useCamStore = create<CamStore>()(
                   resolvedHeightSnapshot, currentTool,
                   (toolId) => currentToolLibrary.find((candidate) => candidate.id === toolId),
                 )) {
-              if (currentSetup && currentOp) {
+              if (currentSetup && currentOp && !liveResultIsCurrent(get(), currentSetup, currentOp)) {
                 get().updateOperation(setupId, opId, {
                   status: 'outdated',
                   toolpathMoves: undefined,
@@ -22137,7 +23566,31 @@ export const useCamStore = create<CamStore>()(
               settleWorker()
               return
             }
-            const rapidRate = proj.machine.rapidRate
+            // WO-3252: a path following one chosen solid that would put the tool
+            // tip into another solid publishes nothing and says where, once.
+            const engraveCheckField = engraveSmartRuntime?.surface?.checkField
+            const engraveBlocked = engraveCheckField
+              ? engraveCheckContact(msg.moves, engraveCheckField, engraveCheckField.toleranceMm)
+              : undefined
+            if (engraveBlocked) {
+              const targetId = (currentOp.params as unknown as EngraveParams).surfaceTargetGeometryId ?? ''
+              get().updateOperation(setupId, opId, {
+                status: 'error',
+                toolpathMoves: undefined,
+                generationFingerprint: undefined,
+                errorMessage: surfaceTargetText('targetBlocked', {
+                  name: proj.geometry.find(geo => geo.id === targetId)?.name ?? targetId,
+                  x: engraveBlocked.x.toFixed(2), y: engraveBlocked.y.toFixed(2),
+                  z: engraveBlocked.z.toFixed(2), solidZ: engraveBlocked.solidZ.toFixed(2),
+                }),
+                progress: undefined,
+                progressPhase: undefined,
+                estimatedCutTimeMs: undefined,
+              })
+              settleWorker()
+              return
+            }
+            const rapidRate = effectiveRapidRate(proj.machine)
             const compOp    = proj.setups.find(s => s.id === setupId)?.operations.find(o => o.id === opId)
             const compTool  = compOp ? get().toolLibrary.find(t => t.id === compOp.toolId) : undefined
             const resolved = compTool
@@ -22146,7 +23599,7 @@ export const useCamStore = create<CamStore>()(
             const fastTraverseRate = resolved?.fastTraverseRate ?? rapidRate
             const finishRate       = resolved?.finishRate ?? rapidRate
             const cutTime = estimateRuntimeMsOrError(
-              msg.moves, rapidRate, fastTraverseRate, finishRate, machineCutTimeMotion(proj.machine),
+              msg.moves, rapidRate, fastTraverseRate, finishRate, machineCutTimeMotion(proj.machine), machineVelocityCaps(proj.machine),
             )
             if (faceSmartRuntime?.material && currentSetup && currentOp) {
               faceMaterialResults.set(opId, { epoch: operationStockEpoch(),
@@ -22158,7 +23611,10 @@ export const useCamStore = create<CamStore>()(
             // other families' publication semantics are outside this order.
             applyCamCommands([{ kind: 'operation.update', setupId, operationId: opId, patch: {
               status: 'ready',
-              toolpathMoves: msg.moves,
+              toolpathMoves: setupMovesFromPlanning(msg.moves, state.project, setupId),
+              ...(op.type === 'contour_2d' || op.type === 'chamfer' ? {
+                linkingNotes: [...new Set(((msg as { notices?: readonly string[] }).notices ?? []).filter(note => note.startsWith('Lead-in/out size ')))],
+              } : {}),
               computeTimeMs: msg.computeTimeMs,
               estimatedCutTimeMs: cutTime.ms,
               estimatedCutTimeMsError: cutTime.error,
@@ -22169,6 +23625,9 @@ export const useCamStore = create<CamStore>()(
               // WO-1683: the reach trim's shortfall fact, straight off the worker
               // response (the same loose cast `notices` already uses below).
               reachShortfall: (msg as { reachShortfall?: OperationReachShortfall }).reachShortfall,
+              cornerLoad: (msg as { cornerLoad?: OperationCornerLoad }).cornerLoad,
+              chamferTipOffset: (msg as { chamferTipOffset?: Operation['chamferTipOffset'] }).chamferTipOffset,
+              tipIntoStock: (msg as { tipIntoStock?: Operation['tipIntoStock'] }).tipIntoStock,
               progress: undefined,
               progressPhase: undefined,
             } }], undefined, true, op.type === 'bore')
@@ -22181,6 +23640,11 @@ export const useCamStore = create<CamStore>()(
               ...(engraveSmartRuntime?.surface &&
                 surfaceFollowOffPartMoves(msg.moves, engraveSmartRuntime.surface.field) > 0
                 ? [operatorText('index517')]
+                : []),
+              ...(engraveSmartRuntime?.surface?.checkUnread
+                ? [surfaceTargetText('checkUnread', {
+                  names: engraveSmartRuntime.surface.checkUnread.map(name => `"${name}"`).join(', '),
+                })]
                 : []),
             ])
             // WO-3018: `both` records the adaptive kernel route's equality beside the
@@ -22233,6 +23697,10 @@ export const useCamStore = create<CamStore>()(
         const crashHolder = resolveCrashGuardHolder(state, tool)
 
         const basePayload = {
+          machineMotion: machineCutTimeMotion(state.project.machine),
+          machineMaxVelocityMmMin: machineVelocityCaps(state.project.machine),
+          machineFeedCeilingMmMin: machineFeedCeiling(state.project.machine),
+          machineZFeedCeilingMmMin: machineZFeedCeiling(state.project.machine),
           opId,
           setupId,
           heights:          opHeights,
@@ -22248,6 +23716,9 @@ export const useCamStore = create<CamStore>()(
           feedrateOverride: op.feedrateOverride,
           tool,
           loops: resolvedLoops,
+          // P4-143: each loop's own side, read from its part (Side Auto cuts on it; Outside or
+          // Inside against it is said)
+          ...(op.type === 'contour_2d' ? { loopReadings: contourLoopReadings(geoSources, setup.wcs.origin.z) } : {}),
           wcsOrigin: setup.wcs.origin,
           ...(crashHolder      ? { holder: crashHolder }         : {}),
           ...(crashStockBlock  ? { stockBlock: crashStockBlock } : {}),
@@ -22265,18 +23736,31 @@ export const useCamStore = create<CamStore>()(
             // carve back to a skim of the top. Other V-carves are unchanged.
             // WO-1941: a Chamfer of a picked model edge chain bevels that very
             // edge - the model holds the sharp corner the chamfer removes - so
-            // the body trimmed the chamfer off where it met the edge. Other
-            // Chamfers are unchanged.
-            geoSources: op.type === 'engrave' ||
-              ((op.type === 'vcarve' || op.type === 'chamfer') && modelEdgeChainRef !== undefined)
+            // the body trimmed the chamfer off where it met the edge.
+            // P1-127: the same holds for every Chamfer of a modeled body (a
+            // Section loop of it, its own modeled chamfer): the body trimmed the
+            // whole loop away. Every Chamfer now keeps off what the edge-chain
+            // one does - the remaining stock, the workholding and the stock.
+            geoSources: op.type === 'engrave' || op.type === 'chamfer' ||
+              (op.type === 'vcarve' && modelEdgeChainRef !== undefined)
               ? []
               : geoSources,
             modelItemPlacements: state.project.modelItemPlacements,
             ...(restStock ? { remainingStock: restStock.stock } : {}),
             ...(noEarlierOperations ? { noEarlierOperations: true } : {}),
             wcsLabel: setup.wcs.label,
+            // WO-3252: an Engrave following one chosen solid keeps the tool
+            // assembly clear of every OTHER solid; the target stays out, as above.
+            ...(engraveSmartRuntime?.surface?.checkMeshes
+              ? { checkMeshes: engraveSmartRuntime.surface.checkMeshes }
+              : {}),
           }),
           ...(workholding.meshes.length > 0 ? { workholding: workholding.meshes } : {}),
+          // LATER-78: a Chamfer tells the earlier Pockets' leftovers from a wall by what they cleared.
+          ...(op.type === 'chamfer' && restStock ? { earlierPockets: earlierPocketCutRegions(state, precedingOperations) } : {}),
+          ...(entryPart ? { entryPart } : {}),
+          ...(pocketCertificateBodies ? { entryKeepOuts: pocketCertificateBodies.meshes } : {}),
+          ...(pocketSelectedParts ? { entryParts: pocketSelectedParts.meshes } : {}),
           ...(chamferClearSpace ? { clearSpacePredecessors: precedingOperations.flatMap(candidate => {
             if (!candidate.enabled || candidate.status !== 'ready' || !candidate.toolpathMoves) return []
             const priorTool = state.toolLibrary.find(t => t.id === candidate.toolId)
@@ -22288,7 +23772,9 @@ export const useCamStore = create<CamStore>()(
             stockSource: restStock ? 'prior-result-envelope' as const
               : crashStockBlock ? 'loaded-stock-envelope' as const : 'unavailable' as const,
             dispatch: { opId, setupId },
-            workholding: workholding.availability ?? { complete: false, omissions: [] },
+            workholding: { complete: (workholding.availability?.complete ?? false) && (profileStockParts?.availability?.complete ?? true) && (pocketCertificateBodies?.availability?.complete ?? true) && (pocketSelectedParts?.availability?.complete ?? true),
+              omissions: [...(workholding.availability?.omissions ?? []), ...(profileStockParts?.availability?.omissions ?? []),
+                ...(pocketCertificateBodies?.availability?.omissions ?? []), ...(pocketSelectedParts?.availability?.omissions ?? [])] },
           } } : {}),
         }
 
@@ -22382,11 +23868,11 @@ export const useCamStore = create<CamStore>()(
         // op.type enumeration either.
         let faceDispatch: FaceDispatchInputs | undefined
         if (faceRestRequested) {
-          // The footprint a 'stock' pocket covered: the rendered AABB when the
-          // viewport can give one (works for auto stock too), else the
-          // project-data rectangle. Null means we cannot say, and such a
+          // The footprint a 'stock' pocket covered comes from the project's
+          // active stock, with a legacy scene rectangle fallback. Null means
+          // we cannot say, and such a
           // pocket simply does not subtract anything.
-          const restStockBounds = getStockBoundsFromViewport(setup.wcs.stockId ?? undefined)
+          const restStockBounds = resolveOpenContourStockBounds(setup, state.project)
           const stockFootprint: Array<{ x: number; y: number }> | null = restStockBounds
             ? [
                 { x: restStockBounds.min.x, y: restStockBounds.min.y },
@@ -22440,7 +23926,9 @@ export const useCamStore = create<CamStore>()(
         watchdog.pulse('Computing toolpath')
         const preparedRequest = computeRoute.buildRequest({
           op,
-          machineRapidRate: state.project.machine.rapidRate,
+          ...(op.type === 'drill' && op.params.cycleType === 'tap'
+            ? { spindleRpm: resolveSpindle(op, tool, state.project.machine).rpm } : {}),
+          machineRapidRate: effectiveRapidRate(state.project.machine),
           basePayload,
           opHeights,
           resolvedTopPlane,
@@ -22488,6 +23976,7 @@ export const useCamStore = create<CamStore>()(
         // Rest-boundary preparation may await WASM after the first currency
         // check. Do not dispatch a payload whose material changed during it.
         if (workerSettled || discardStaleFaceRequest()) { settleWorker(); return }
+        markGeneratePhase(opId, 'build request')
         worker.postMessage(facePilot ? { ...preparedRequest, facePilot }
           : adaptivePilot ? { ...preparedRequest, adaptivePilot } : preparedRequest)
 
@@ -22507,9 +23996,10 @@ export const useCamStore = create<CamStore>()(
                 : closed
               const previewLoops = []
               const suggestionLoops: ContourTabSuggestionSource['loops'] = []
+              const materialSides = contourLoopReadings(geoSources, setup.wcs.origin.z)
               for (const lp of targets) {
                 const preview = computeContourTabPreviewLoop(
-                  lp.points, contourParams.side, contourParams.direction, tool.diameter,
+                  lp.points, contourLoopSide(contourParams.side, lp, materialSides), contourParams.direction, tool.diameter,
                   tool.cutHand,
                 )
                 if (preview) {
@@ -22527,7 +24017,7 @@ export const useCamStore = create<CamStore>()(
               try {
                 const fixtureEvidence = await resolveWorkholdingObstacles(
                   state.project.geometry, state.project.modelItemPlacements, geoSources.map((g) => g.id), undefined,
-                  { workholding: state.project.workholding, setupId: setup.id, includeAvailability: true },
+                  { workholding: state.project.workholding, setupId: setup.id, setups: state.project.setups, beds: state.project.beds, includeAvailability: true },
                 )
                 if (get().project.id === state.project.id) {
                   rememberContourTabSuggestionSource({
@@ -22563,6 +24053,8 @@ export const useCamStore = create<CamStore>()(
         }
         await workerDone
         }
+        const priming = primeEarlierMaterialOffPage(state, setup, op)
+        if (priming) await priming
         if (op.type === 'face') await computeCurrent()
         else await engineRouter.plan({ operation: op, setup, project: state.project, tool }, computeCurrent,
         (plan) => {
@@ -22571,13 +24063,14 @@ export const useCamStore = create<CamStore>()(
           if (!currentSetup || !currentOp) { completeBatchOperation(); return }
           const moves = enforceOperationTravel(plan.moves, op.heights, setup.wcs.origin.z, 0, plan.resolvedHeights ? { clearanceZ: plan.resolvedHeights.machine.clearance, retractZ: plan.resolvedHeights.machine.retract, feedZ: plan.resolvedHeights.machine.feed } : undefined, op.type)
           const cutTime = estimateRuntimeMsOrError(
-            moves, state.project.machine.rapidRate,
-            resolveFeedrates(tool, op.feedrateOverride, state.project.machine.rapidRate).fastTraverseRate,
-            resolveFeedrates(tool, op.feedrateOverride, state.project.machine.rapidRate).finishRate,
+            moves, effectiveRapidRate(state.project.machine),
+            resolveFeedrates(tool, op.feedrateOverride, effectiveRapidRate(state.project.machine)).fastTraverseRate,
+            resolveFeedrates(tool, op.feedrateOverride, effectiveRapidRate(state.project.machine)).finishRate,
             machineCutTimeMotion(state.project.machine),
+            machineVelocityCaps(state.project.machine),
           )
           get().updateOperation(setupId, opId, {
-            status: 'ready', toolpathMoves: moves, computeTimeMs: plan.computeTimeMs,
+            status: 'ready', toolpathMoves: setupMovesFromPlanning(moves, state.project, setupId), computeTimeMs: plan.computeTimeMs,
             resolvedHeights: plan.resolvedHeights, resolvedHeightPlan: plan.resolvedHeightPlan,
             generationFingerprint: projectOperationFingerprint(
               state.project, setup, op, plan.resolvedHeights, tool,
@@ -22594,7 +24087,7 @@ export const useCamStore = create<CamStore>()(
             equal: JSON.stringify(current?.toolpathMoves) === JSON.stringify(plan.moves),
           })
         })
-      })()),
+      })(() => stateInSetupMachiningFrame(get(), setupId))),
 
       regenerateOutdatedForSimulation: async (setupId, opIds) => {
         const regenerated: string[] = []
@@ -22610,8 +24103,15 @@ export const useCamStore = create<CamStore>()(
         return regenerated
       },
 
-      stageOperationsForEmission: async (setupId, includedOpIds, prepareFreshness) => {
+      stageOperationsForEmission: async (setupId, includedOpIds, prepareFreshness, onRegenerating) => {
         const recomputed: EmissionRecomputeEntry[] = []
+        const announce = (op: Operation, reason: string): EmissionRecomputeEntry => {
+          const entry = { opId: op.id, name: op.name, reason }
+          const message = operatorText('emissionRegenerating', { name: op.name, reason: reason.replace(/[.!]$/, '') })
+          pushConsoleEvent(set, { severity: 'info', source: 'post', message, entityRef: { kind: 'op', id: op.id } })
+          onRegenerating?.(entry, message)
+          return entry
+        }
         emissionExcludedOps.delete(setupId)
         const setup0 = get().project.setups.find((s) => s.id === setupId)
         if (!setup0) return { recomputed, restore: () => {} }
@@ -22654,20 +24154,9 @@ export const useCamStore = create<CamStore>()(
           const live = currentOp(op.id)
           if (!live || !isStale(live)) continue
           preparedFreshness = undefined
+          const entry = announce(live, outdatedReasonText(live.outdatedReason ?? { kind: 'inputs' }))
           await get().computeOperationToolpath(setupId, op.id)
-          if (currentOp(op.id)?.status === 'ready') {
-            recomputed.push({
-              opId: op.id,
-              name: op.name,
-              reason: operatorText('index527'),
-            })
-            pushConsoleEvent(set, {
-              severity: 'info',
-              source: 'post',
-              message: operatorText('index528', { value1: String(op.name) }),
-              entityRef: { kind: 'op', id: op.id },
-            })
-          }
+          if (currentOp(op.id)?.status === 'ready') recomputed.push(entry)
         }
 
         // ---- PASS 2: an enabled operation left OUT of this post/run counts
@@ -22714,17 +24203,10 @@ export const useCamStore = create<CamStore>()(
               const before = preShadowOperations.find((o) => o.id === op.id)
               if (before?.status !== 'ready') continue // pass 1 already handled it, or it was never ready
               if (currentOp(op.id)?.status !== 'outdated') continue // the exclusion did not touch it
+              const reason = operatorText('index529', { value1: String(excludedNames), value2: String(excludedIs) })
+              const entry = announce(op, reason)
               await get().computeOperationToolpath(setupId, op.id)
-              if (currentOp(op.id)?.status === 'ready') {
-                const reason = operatorText('index529', { value1: String(excludedNames), value2: String(excludedIs) })
-                recomputed.push({ opId: op.id, name: op.name, reason })
-                pushConsoleEvent(set, {
-                  severity: 'info',
-                  source: 'post',
-                  message: operatorText('index530', { value1: String(op.name), value2: String(reason) }),
-                  entityRef: { kind: 'op', id: op.id },
-                })
-              }
+              if (currentOp(op.id)?.status === 'ready') recomputed.push(entry)
             }
 
             const restore = () => {
@@ -22830,7 +24312,7 @@ export const useCamStore = create<CamStore>()(
         // createSketchLayer lands the new layer on its own new part
         // (WO-1377: record the owner so bake never has to guess it back).
         get().setActiveSketch({
-          ...createBlankSketch(layer.id),
+          ...createBlankSketch(layer.id, undefined, layer.name),
           ownerGeometryId: ownerIdOfLayer(get().project.geometry, layer.id),
         })
         get().setViewerMode('sketch')
@@ -22880,72 +24362,83 @@ export const useCamStore = create<CamStore>()(
           ? operatorText('index534')
           : ''
 
-        // Resolve the owning geometry. WO-1377: when the active sketch knows
-        // which geometry it was opened from, that owner wins outright — never
-        // a first-match-by-layerId search, which silently picked WHICHEVER
-        // geometry happened to be first when two imports share a layer id
-        // (e.g. two SVGs both producing "color-0") and overwrote the wrong
-        // one's loops. The id-only search remains as the fallback for a
-        // Sketch that never recorded an owner (older persisted documents) or
-        // whose owner's copy of this layer is gone (deleted while sketching,
-        // same "re-home" case this block always handled).
-        let geo = get().project.geometry.find((g) =>
-          g.id === sk.ownerGeometryId && g.layers2d?.some((l) => l.id === sk.layerId))
+        // Resolve the owning geometry. WO-1377 / WO-3357: the part the sketch
+        // was opened from, by its recorded id only - there is no first-match
+        // search by layer id (DXF/SVG layer ids used to collide across
+        // re-imports and the search overwrote the wrong part's loops). A
+        // sketch with no owner, or whose owner was deleted while sketching,
+        // lands on a new sketch part ("re-home", same as before).
+        let geo = get().project.geometry.find((g) => g.id === sk.ownerGeometryId)
         if (!geo) {
+          const container = get().createSketchLayer()
           geo = get().project.geometry.find((g) =>
-            g.layers2d?.some((l) => l.id === sk.layerId))
+            g.layers2d?.some((l) => l.id === container.id))!
+          // The container layer createSketchLayer made is replaced by the
+          // sketch's own layers below.
+          const containerId = container.id
+          geo = { ...geo, layers2d: (geo.layers2d ?? []).filter((l) => l.id !== containerId) }
+          const homed = geo
+          set((s) => ({
+            project: {
+              ...s.project,
+              geometry: s.project.geometry.map((g) => (g.id === homed.id ? homed : g)),
+            },
+          }))
         }
-        let layerId = sk.layerId
-        if (!geo) {
-          const layer = get().createSketchLayer()
-          layerId = layer.id
-          geo = get().project.geometry.find((g) =>
-            g.layers2d?.some((l) => l.id === layerId))!
-        }
-        const layerName =
-          geo.layers2d!.find((l) => l.id === layerId)?.name ?? layerId
-        // WO SKC-49: stripped (not sk) so the persisted document -- both write branches below
-        // reference this SAME storedSketch -- never carries the origin/axis anchors. bake.ts's own
-        // construction-entity exclusion (bake.ts:269) already kept them out of the baked LOOPS
-        // regardless; this is what keeps them out of the DOCUMENT (re-editable via re-open/undo).
-        const storedSketch: Sketch = { ...stripped, layerId, solveStatus: status, ownerGeometryId: geo.id }
-        const sourceLayer = geo.layers2d!.find((l) => l.id === layerId)
-        const importOrigin = (
-          geo.format === 'dxf' || geo.format === 'svg'
-        ) && (
-          sourceLayer?.sourceOrigin === 'import'
-          || sourceLayer?.sourceType !== 'sketch'
+        const ownerId = geo.id
+        const sketchName = sk.layers.find((l) => l.id === sk.currentLayerId)?.name
+          ?? sk.layers[0]?.name ?? ''
+        // WO SKC-49: stripped (not sk) so the persisted document never carries
+        // the origin/axis anchors. WO-3357: every entity is stamped with its
+        // layer, so the stored document never relies on a fallback.
+        const storedSketch: Sketch = stampEntityLayers({
+          ...stripped, solveStatus: status, ownerGeometryId: ownerId,
+        })
+        const sketchLayerIds = new Set(storedSketch.layers.map((l) => l.id))
+        const priorLayers = geo.layers2d ?? []
+        // Import provenance per sketch layer (the 2D layer it bakes to).
+        const importOriginOf = (layer: Layer2D | undefined) => (
+          geo!.format === 'dxf' || geo!.format === 'svg'
+        ) && layer !== undefined && (
+          layer.sourceOrigin === 'import'
+          || layer.sourceType !== 'sketch'
         )
-        const importEdited = importOrigin && openedSketchWasEdited(
-          get().sketchEntrySnapshot,
-          storedSketch,
-        )
+        const importEdited = openedSketchWasEdited(get().sketchEntrySnapshot, storedSketch)
 
-        const result = bakeSketch(storedSketch)
+        // WO-3357: Finish bakes ONCE PER SKETCH LAYER. Each visible layer
+        // writes a normal 2D layer with the SAME id as the sketch layer; a
+        // hidden layer writes none (it stays out of Toolpath, owner ruling 2).
+        const bakes = bakeSketchLayers(storedSketch)
+        const bakedEntities = bakes.reduce((n, b) => n + b.result.bakedEntities, 0)
+        const loops = bakedLoops(bakes)
 
-        if (result.bakedEntities === 0 && !clearsExisting) {
+        const storeDocument = (g: ImportedGeometry): ImportedGeometry => ({
+          ...g,
+          sketches: [
+            ...(g.sketches ?? []).filter((x) => x.id !== storedSketch.id),
+            storedSketch,
+          ],
+        })
+
+        if (bakedEntities === 0 && !clearsExisting) {
           // NO silent no-op: nothing bakeable (construction/points only —
           // the all-empty case never reaches here, setViewerMode removes
-          // it). Keep the layer's existing loops, but store the document
+          // it). Keep the layers' existing loops, but store the document
           // so the work remains re-editable.
           get().pushHistory()
           set((s) => ({
             project: {
               ...s.project,
               geometry: s.project.geometry.map((g) =>
-                g.id === geo!.id
-                  ? {
+                g.id === ownerId
+                  ? storeDocument({
                       ...g,
                       layers2d: g.layers2d?.map((l) =>
-                        l.id === layerId
-                          ? markImportedLayerProvenance(l, importOrigin, importEdited)
+                        sketchLayerIds.has(l.id)
+                          ? markImportedLayerProvenance(l, importOriginOf(l), importEdited)
                           : l
                       ),
-                      sketches: [
-                        ...(g.sketches ?? []).filter((x) => x.layerId !== layerId),
-                        storedSketch,
-                      ],
-                    }
+                    })
                   : g
               ),
             },
@@ -22953,57 +24446,58 @@ export const useCamStore = create<CamStore>()(
           rememberSketchFinishStep(get(), historyTopBefore)
           get().setActiveSketch(null)
           notice(
-            operatorText('index535', { value1: String(layerName), value2: String(conflictSuffix) })
+            operatorText('index535', { value1: String(sketchName), value2: String(conflictSuffix) })
           )
           return
         }
 
-        // Replace THIS layer's loops; other layers in the same geometry are
-        // untouched. setGeometryLoops pushes history first and outdates any
-        // operations referencing old or new loop ids. The layer becomes
-        // sketch-driven (sourceType 'sketch'): a lifted import that bakes
-        // is now owned by its parametric document; the original import
+        // Replace THIS sketch's layers' loops in ONE setGeometryLoops call
+        // (one undo step, content ids stamped once); the part's other layers
+        // are untouched. setGeometryLoops pushes history first and outdates
+        // any operations referencing old or new loop ids. Each written layer
+        // becomes sketch-driven (sourceType 'sketch'); the original import
         // state remains reachable through undo history.
-        const otherLoops = (geo.loops ?? []).filter((lp) => lp.layerId !== layerId)
-        const updatedLayers = geo.layers2d!.map((l) =>
-          l.id === layerId
-            ? markImportedLayerProvenance(
-                { ...l, sourceType: 'sketch' as const },
-                importOrigin,
-                importEdited,
-              )
-            : l)
-        get().setGeometryLoops(geo.id, [...otherLoops, ...result.loops], updatedLayers)
-        // Store the document alongside the layer (PLAN D5) AFTER the
+        const otherLoops = (geo.loops ?? []).filter((lp) => !sketchLayerIds.has(lp.layerId))
+        const written = new Map(bakes.map((b) => [b.layer.id, b.layer]))
+        const updatedLayers: Layer2D[] = []
+        for (const l of priorLayers) {
+          if (!sketchLayerIds.has(l.id)) { updatedLayers.push(l); continue }
+          const sketchLayer = written.get(l.id)
+          if (!sketchLayer) continue // hidden: writes no 2D layer
+          updatedLayers.push(markImportedLayerProvenance(
+            { ...sketchLayerAs2D(sketchLayer, l), sourceType: 'sketch' as const, locked: sketchLayer.locked || undefined },
+            importOriginOf(l),
+            importEdited,
+          ))
+          written.delete(l.id)
+        }
+        // Sketch layers the part did not have yet, in sketch order.
+        for (const sketchLayer of written.values()) {
+          updatedLayers.push({
+            ...sketchLayerAs2D(sketchLayer), sourceType: 'sketch' as const, locked: sketchLayer.locked || undefined,
+          })
+        }
+        get().setGeometryLoops(ownerId, [...otherLoops, ...loops], updatedLayers)
+        // Store the document alongside the layers (PLAN D5) AFTER the
         // history snapshot, so undo rewinds loops and document together.
         set((s) => ({
           project: {
             ...s.project,
-            geometry: s.project.geometry.map((g) =>
-              g.id === geo!.id
-                ? {
-                    ...g,
-                    sketches: [
-                      ...(g.sketches ?? []).filter((x) => x.layerId !== layerId),
-                      storedSketch,
-                    ],
-                  }
-                : g
-            ),
+            geometry: s.project.geometry.map((g) => (g.id === ownerId ? storeDocument(g) : g)),
           },
           // Reload the viewport from project state (same path undo uses)
-          // so the baked loops render on their layer immediately.
+          // so the baked loops render on their layers immediately.
           viewportRefreshTrigger: s.viewportRefreshTrigger + 1,
         }))
         rememberSketchFinishStep(get(), historyTopBefore)
         get().setActiveSketch(null)
         if (clearsExisting) {
-          notice(operatorText('index536', { value1: String(layerName), value2: String(conflictSuffix) }))
+          notice(operatorText('index536', { value1: String(sketchName), value2: String(conflictSuffix) }))
           return
         }
-        const closed = result.loops.filter((l) => l.closed).length
+        const closed = loops.filter((l) => l.closed).length
         notice(
-          operatorText('index537', { value1: String(layerName), value2: String(result.loops.length), value3: String(result.loops.length === 1 ? '' : operatorText('index538')), value4: String(closed), value5: String(conflictSuffix) })
+          operatorText('index537', { value1: String(sketchName), value2: String(loops.length), value3: String(loops.length === 1 ? '' : operatorText('index538')), value4: String(closed), value5: String(conflictSuffix) })
         )
       },
 
@@ -23051,13 +24545,11 @@ export const useCamStore = create<CamStore>()(
       openSketchForLayer: (layerId, geoId) => {
         const cur = get()
         const notice = (msg: string) => showSketchNotice(set, msg)
-        // Resolve the OWNING geometry. DXF layer ids ARE the layer NAME
-        // (dxfImporter), so re-importing the same file makes two parts carry
-        // the SAME layerId; SVG ids collide the same way. When geoId is given
-        // (the per-layer Edit-sketch button and the entry chooser both pass
-        // it), resolve within THAT part so the user opens the one they
-        // clicked - not the first import. Without geoId, fall back to
-        // first-match by layerId (only correct when ids are unique).
+        // Resolve the OWNING geometry. When geoId is given (the per-layer
+        // Edit-sketch button and the entry chooser both pass it), resolve
+        // within THAT part so the user opens the one they clicked. Without
+        // geoId, the part holding this layer id (WO-3357: imported DXF layer
+        // ids are minted, not the layer name, so re-imports do not collide).
         const owner = geoId
           ? cur.project.geometry.find((g) => g.id === geoId)
           : cur.project.geometry.find((g) =>
@@ -23067,7 +24559,10 @@ export const useCamStore = create<CamStore>()(
         // Guards — refusals always say why (no silent no-ops):
         // STL-projected layers are READ-ONLY per ADR-0011 (layer-level
         // plane for face projections; whole-geometry check catches Z-slice
-        // projection layers on STL models). Locked layers refuse edits.
+        // projection layers on STL models). Locked layers refuse edits: the
+        // clicked layer refuses to open, and (WO-3357) every edit is checked
+        // too, so a locked layer of a sketch opened from another layer
+        // refuses changes to what is on it.
         if (layer.projectionPlane || owner.format === 'stl') {
           notice(operatorText('index539', { value1: String(layer.name) }))
           return false
@@ -23076,42 +24571,72 @@ export const useCamStore = create<CamStore>()(
           notice(operatorText('index540', { value1: String(layer.name) }))
           return false
         }
-        let stored = owner.sketches?.find((sk) => sk.layerId === layerId)
+        // WO-3357: the SAME document is already open - switch its current
+        // layer; never replace the live document (unsaved edits) with the
+        // stored copy.
+        const live = cur.activeSketch
+        if (live && cur.viewer.mode === 'sketch' && live.ownerGeometryId === owner.id && sketchHasLayer(live, layerId)) {
+          if (live.currentLayerId !== layerId) set({ activeSketch: { ...live, currentLayerId: layerId } })
+          return true
+        }
+        let stored = sketchHoldingLayer(owner.sketches, layerId)
         if (!stored) {
-          // First sketch edit of an imported layer: LIFT its loops into a
-          // fresh parametric document (PLAN 3.1). Finishing bakes back
-          // onto this layer and stores the document, so every subsequent
-          // edit is a parametric re-edit of the stored sketch.
-          const loops = (owner.loops ?? []).filter((lp) => lp.layerId === layerId)
-          const lifted = liftLoops(loops)
-          if (loops.length > 0 && lifted.entities.length === 0) {
-            notice(operatorText('index541', { value1: String(layer.name) }))
-            return false
-          }
-          // SKC-BLOCKS Stage 3: an IMPORTED layer ARRIVES as ONE locked block --
-          // a single fix-anchored rigid object you move as a unit and Explode to
-          // edit -- instead of the sea of under-defined blue lines a loose lift
-          // is. The whole import then enters the solver as ONE fixed point, not
-          // the hundreds of entities a dense DXF lifts to, so the fixed-16MB-heap
-          // OOM (the 340-entity BMG.dxf case) cannot happen. Grouping-on-lift is
-          // NOT an authored edit (see openedSketchWasEdited below). If grouping
-          // cannot apply, wrapLiftedAsBlock refuses BY NAME and we keep the loose
-          // lift with a stated reason (ADR-0003, never a silent fallback).
-          let liftedEntities: SketchEntity[] = lifted.entities
-          let liftedConstraints: SketchConstraint[] = lifted.constraints
-          if (lifted.entities.length > 0) {
-            const wrapped = wrapLiftedAsBlock(lifted.entities, lifted.constraints, { name: layer.name })
-            if (wrapped.ok) {
-              liftedEntities = [wrapped.block]
-              liftedConstraints = [wrapped.fix]
-            } else {
-              notice(operatorText('index542', { value1: String(layer.name), value2: String(wrapped.message) }))
+          // First sketch edit of an imported part: LIFT its layers into ONE
+          // parametric document (PLAN 3.1, WO-3357) - one sketch layer per 2D
+          // layer, SAME id, so Finish bakes each back onto its own 2D layer.
+          // Every editable layer of the part that no stored sketch holds comes
+          // along (a 3-layer DXF is one sketch with 3 layers, never 3
+          // sketches); projected layers are read-only and stay out.
+          const liftable = (owner.layers2d ?? []).filter((l) =>
+            !l.projectionPlane && !sketchHoldingLayer(owner.sketches, l.id))
+          const layers: SketchLayer[] = []
+          const entities: SketchEntity[] = []
+          const constraints: SketchConstraint[] = []
+          for (const l of liftable) {
+            const loops = (owner.loops ?? []).filter((lp) => lp.layerId === l.id)
+            // WO-3399 (review A-01): a DXF's traced polylines fit back into the arcs and circles
+            // they were sampled from, so a hole arrives as one circle Dimension can size. SVG
+            // layers lift as drawn (decide-and-log in the WO).
+            const lifted = owner.format === 'dxf' ? fitFirstOpenLift(liftLoops(loops), l.id, l.name) : liftLoops(loops)
+            if (loops.length > 0 && lifted.entities.length === 0) {
+              notice(operatorText('index541', { value1: String(l.name) }))
+              // The clicked layer cannot lift: nothing to open. Another layer
+              // that cannot lift stays a plain 2D layer outside the sketch.
+              if (l.id === layerId) return false
+              continue
             }
+            // SKC-BLOCKS Stage 3: each IMPORTED layer ARRIVES as ONE locked
+            // block -- a single fix-anchored rigid object you move as a unit
+            // and Explode to edit -- instead of the sea of under-defined blue
+            // lines a loose lift is. The import then enters the solver as one
+            // fixed point per layer, not the hundreds of entities a dense DXF
+            // lifts to, so the fixed-16MB-heap OOM (the 340-entity BMG.dxf
+            // case) cannot happen. Grouping-on-lift is NOT an authored edit
+            // (see openedSketchWasEdited). If grouping cannot apply,
+            // wrapLiftedAsBlock refuses BY NAME and we keep the loose lift
+            // with a stated reason (ADR-0003, never a silent fallback). The
+            // block carries the layer; its members take it (owner ruling 1).
+            let liftedEntities: SketchEntity[] = lifted.entities
+            let liftedConstraints: SketchConstraint[] = lifted.constraints
+            if (lifted.entities.length > 0) {
+              const wrapped = wrapLiftedAsBlock(lifted.entities, lifted.constraints, { name: l.name })
+              if (wrapped.ok) {
+                liftedEntities = [wrapped.block]
+                liftedConstraints = [wrapped.fix]
+              } else {
+                notice(operatorText('index542', { value1: String(l.name), value2: String(wrapped.message) }))
+              }
+            }
+            layers.push(makeSketchLayer(l.id, l.name, { color: l.color, visible: l.visible, locked: l.locked === true }))
+            entities.push(...liftedEntities.map((e) => ({ ...e, layerId: l.id })))
+            constraints.push(...liftedConstraints)
           }
           stored = {
-            ...createBlankSketch(layerId),
-            entities: liftedEntities,
-            constraints: liftedConstraints,
+            ...createBlankSketch(layerId, undefined, layer.name),
+            layers,
+            currentLayerId: layerId,
+            entities,
+            constraints,
             // Never solved: definition state is UNKNOWN until the open-solve
             // (setActiveSketch) returns. Inheriting the blank document's
             // { dof: 0 } here made a fresh lift read "fully defined" —
@@ -23122,13 +24647,13 @@ export const useCamStore = create<CamStore>()(
         // WO-1377: stamp the resolved owner (freshly lifted above, or an
         // existing stored sketch whose owner was never recorded/is stale) —
         // `owner` here is the geoId-first resolution above, never a bare
-        // first-match, so this is authoritative even when another geometry
-        // shares this layer id.
-        stored = { ...stored, ownerGeometryId: owner.id }
+        // first-match. WO-3357: the clicked layer is the current one.
+        stored = { ...stored, ownerGeometryId: owner.id, currentLayerId: layerId }
+        const storedId = stored.id
         // A DIFFERENT document currently active? Route through the normal
         // mode-exit rules first (bake non-empty / discard empty + layer
         // cleanup) so switching documents never drops work silently.
-        if (cur.activeSketch && cur.activeSketch.layerId !== layerId &&
+        if (cur.activeSketch && cur.activeSketch.id !== storedId &&
             cur.viewer.mode === 'sketch') {
           get().setViewerMode(get().lastNonSketchMode)
         }
@@ -23147,16 +24672,17 @@ export const useCamStore = create<CamStore>()(
                 return {
                   ...geometry,
                   sketches: geometry.sketches.map((sketch) =>
-                    sketch.layerId === layerId ? neutralStored : sketch),
+                    sketch.id === storedId ? neutralStored : sketch),
                 }
               }),
             },
           }))
         }
+        const opened = stored
         set((s) => s.sketchEntrySnapshot === null
-          ? { sketchEntrySnapshot: snapshotSketchEntry(s, stored) }
+          ? { sketchEntrySnapshot: snapshotSketchEntry(s, opened) }
           : {})
-        get().setActiveSketch(stored)
+        get().setActiveSketch(opened)
         get().setViewerMode('sketch')
         return true
       },
@@ -23254,7 +24780,7 @@ export const useCamStore = create<CamStore>()(
       // (b) the stashed pending seed keyed by the now-recordless item id is
       // orphaned in the documentHolder — invisible (nothing references the id),
       // reclaimed by disposeModelItem/reset paths; redo re-attaches it.
-      promoteSketchLayerToModel: async (layerId, geoId) => {
+      promoteSketchLayerToModel: async (layerId, geoId, opts) => {
         const cur = get()
         const notice = (msg: string) => showSketchNotice(set, msg, 'error')
         const owner = geoId
@@ -23290,13 +24816,16 @@ export const useCamStore = create<CamStore>()(
         // stored document promote reads below. Promoting now would move stale (or
         // empty) geometry and silently drop the in-progress drawing. Refuse BY
         // NAME so the user finishes first; the sketch stays put.
-        if (cur.activeSketch && cur.activeSketch.layerId === layerId && cur.viewer.mode === 'sketch') {
+        if (cur.activeSketch && sketchHasLayer(cur.activeSketch, layerId) && cur.viewer.mode === 'sketch') {
           notice(operatorText('index549', { value1: String(layer.name) }))
           return { ok: false, reason: 'sketch-open' }
         }
         // 2. Acquire the Sketch document: stored else LIFT (imported DXF/SVG).
         const layerLoops = (owner.loops ?? []).filter((lp) => lp.layerId === layerId)
-        let sketch = owner.sketches?.find((sk) => sk.layerId === layerId)
+        // WO-3357: a stored sketch holds many layers; promote moves THIS layer
+        // only - its own entities, as a one-layer document.
+        const holder = sketchHoldingLayer(owner.sketches, layerId)
+        let sketch: Sketch | undefined = holder && removeOtherSketchLayers(holder, layerId)
         if (!sketch) {
           const lifted = liftLoops(layerLoops)
           if (layerLoops.length > 0 && lifted.entities.length === 0) {
@@ -23321,7 +24850,7 @@ export const useCamStore = create<CamStore>()(
             }
           }
           sketch = {
-            ...createBlankSketch(layerId),
+            ...createBlankSketch(layerId, undefined, layer.name),
             entities: promotedEntities,
             constraints: promotedConstraints,
             // Never solved: definition state is UNKNOWN until the workbench
@@ -23350,11 +24879,14 @@ export const useCamStore = create<CamStore>()(
           .map((op) => op.name)
 
         // 4. Build the seed document HEADLESSLY BEFORE any mutation / history push.
-        const seed = await buildPromotedSketchModelArchive(sketch)
+        const seed = await buildPromotedSketchModelArchive(sketch, opts?.plane)
 
         // 5. ONE undo step.
         get().pushHistory()
-        const newItemId = crypto.randomUUID()
+        const intoItemId = opts?.intoItemId !== undefined && cur.project.modelItems?.some((m) => m.id === opts.intoItemId)
+          ? opts.intoItemId
+          : undefined
+        const newItemId = intoItemId ?? crypto.randomUUID()
         const ownerId = owner.id
         // 6. Mint item + MOVE + amber + placement seed, all in one set().
         set((s) => {
@@ -23366,6 +24898,12 @@ export const useCamStore = create<CamStore>()(
             documentState: 'authored',
             documentStorageKey: documentCheckpointStorageKey(s.project.id, newItemId),
           }
+          // D1: a 2D part gaining its body keeps its record (id, name, plane), now authored.
+          const modelItems = intoItemId === undefined
+            ? [...existing, record]
+            : existing.map((m) => m.id === intoItemId
+              ? { ...m, documentState: 'authored' as const, documentStorageKey: record.documentStorageKey }
+              : m)
           const geometry = s.project.geometry
             .map((g) => {
               if (g.id !== ownerId) return g
@@ -23373,7 +24911,9 @@ export const useCamStore = create<CamStore>()(
                 ...g,
                 layers2d: (g.layers2d ?? []).filter((l) => l.id !== layerId),
                 loops: (g.loops ?? []).filter((lp) => lp.layerId !== layerId),
-                sketches: (g.sketches ?? []).filter((sk) => sk.layerId !== layerId),
+                sketches: (g.sketches ?? [])
+                  .map((sk) => removeLayerFromSketch(sk, layerId))
+                  .filter((sk): sk is Sketch => sk !== null),
               }
             })
             // Drop an emptied sketch part (same cleanup the empty-sketch
@@ -23397,7 +24937,7 @@ export const useCamStore = create<CamStore>()(
               ...s.project,
               geometry,
               setups,
-              modelItems: [...existing, record],
+              modelItems,
               modelItemPlacements,
             },
           }
@@ -23576,7 +25116,8 @@ export const useCamStore = create<CamStore>()(
             if (staleAfterCopy !== null) return abortStale(staleAfterCopy)
             seedBytes = buildImportedStepModelArchive({ fileName: row.filename, cacheKey: newKey, name: row.name })
           }
-        } else if (row.format === 'stl') {
+        } else if (isStlBackedMeshFormat(row.format)) {
+          // review A-13: an OBJ row's cached bytes are the binary STL its import made
           const bytes = await loadCachedSTL(geoId)
           const staleAfterLoad = staleSourceReason()
           if (staleAfterLoad !== null) return abortStale(staleAfterLoad)
@@ -23875,7 +25416,7 @@ export const useCamStore = create<CamStore>()(
 
       openStlInModelScreen: async (geoId) => {
         const row = get().project.geometry.find((g) => g.id === geoId)
-        if (!row || row.format !== 'stl') {
+        if (!row || !isStlBackedMeshFormat(row.format)) {
           const msg = row
             ? operatorText('index565', { value1: String(row.name) })
             : operatorText('index566', { value1: String(geoId) })
@@ -25359,24 +26900,10 @@ export const useCamStore = create<CamStore>()(
       },
 
       recordModelItemDocumentCheckpoint: (id, revision) => {
-        const s = get()
-        const item = s.project.modelItems?.find((m) => m.id === id)
-        if (!item) return
-        set((st) => ({
-          project: {
-            ...st.project,
-            modelItems: (st.project.modelItems ?? []).map((m) =>
-              m.id === id
-                ? {
-                    ...m,
-                    documentState: 'authored',
-                    documentStorageKey: documentCheckpointStorageKey(st.project.id, id),
-                    documentRevision: revision,
-                  }
-                : m,
-            ),
-          },
-        }))
+        set(st => ({ project: mapBedWorkspaces(st.project, w => ({ ...w,
+          modelItems: w.modelItems?.map(m => m.id === id ? { ...m, documentState: 'authored',
+            documentStorageKey: documentCheckpointStorageKey(st.project.id, id), documentRevision: revision } : m),
+        })) }))
       },
 
       markModelItemDocumentDirty: (id) => {
@@ -25427,11 +26954,15 @@ export const useCamStore = create<CamStore>()(
           },
         }))
         markDocumentDirty(id)
+        // B-23: an applied feature is saved now, not a second later: a reload or crash inside
+        // the autosave debounce used to bring the part back without it. Edits that arrive
+        // while this write runs ride the controller's next pass.
+        void getAutosaveController(id)?.flush().catch(() => undefined)
       },
 
       flushModelItemDocument: async (id) => {
         const before = get()
-        const item = before.project.modelItems?.find((m) => m.id === id)
+        const item = allBedModelItems(before.project).find((m) => m.id === id)
         if (!item) return false
         try {
           const held = collectDocumentArchive(id)
@@ -25454,7 +26985,7 @@ export const useCamStore = create<CamStore>()(
             const current = get()
             if (
               current.project.id !== before.project.id ||
-              !(current.project.modelItems ?? []).some((m) => m.id === id)
+              !allBedModelItems(current.project).some((m) => m.id === id)
             ) return false
             stashLoadedDocument(hydrated.bytes, id)
           }
@@ -25464,13 +26995,13 @@ export const useCamStore = create<CamStore>()(
           const current = get()
           if (
             current.project.id !== before.project.id ||
-            !(current.project.modelItems ?? []).some((m) => m.id === id)
+            !allBedModelItems(current.project).some((m) => m.id === id)
           ) return false
           if (checkpoint === undefined) {
             set((st) => ({
-              project: {
-                ...st.project,
-                modelItems: (st.project.modelItems ?? []).map((m) =>
+              project: mapBedWorkspaces(st.project, w => ({
+                ...w,
+                modelItems: (w.modelItems ?? []).map((m) =>
                   m.id === id
                     ? {
                         ...m,
@@ -25480,7 +27011,7 @@ export const useCamStore = create<CamStore>()(
                       }
                     : m,
                 ),
-              },
+              })),
             }))
           } else {
             get().recordModelItemDocumentCheckpoint(id, checkpoint.revision)
@@ -25844,6 +27375,8 @@ export const useCamStore = create<CamStore>()(
             project: {
               ...removed.project,
               modelItems: (s.project.modelItems ?? []).filter((m) => m.id !== id),
+              // the part's record (WO-3356) goes with it
+              ...(s.project.parts !== undefined ? { parts: s.project.parts.filter((p) => p.id !== id) } : {}),
               modelItemPlacements: (s.project.modelItemPlacements ?? []).filter(
                 (p) => p.modelItemId !== id,
               ),
@@ -25874,7 +27407,7 @@ export const useCamStore = create<CamStore>()(
         }
       },
 
-      setViewerMode: (mode) => {
+      setViewerMode: (mode, opts) => {
         const prevMode = get().viewer.mode
         if (prevMode !== 'sketch' && mode === 'sketch' && get().sketchEntrySnapshot === null) {
           set((s) => ({ sketchEntrySnapshot: snapshotSketchEntry(s) }))
@@ -25899,16 +27432,21 @@ export const useCamStore = create<CamStore>()(
           // branch (deleting its layer/document) instead of the bake branch below.
           if (sk && !sketchHasUserContent(sk)) {
             set((s) => {
+              // WO-3357: the sketch's layers that own no loops on its owner
+              // part go; a layer with loops (re-opened sketch) stays, and so
+              // does the stored document while any of its layers does.
+              const ids = new Set(sk.layers.map((l) => l.id))
               const geometry = s.project.geometry
                 .map((g) => {
-                  if (!g.layers2d?.some((l) => l.id === sk.layerId)) return g
-                  const ownsLoops = (g.loops ?? []).some((lp) => lp.layerId === sk.layerId)
-                  if (ownsLoops) return g
+                  if (g.id !== sk.ownerGeometryId) return g
+                  const owned = new Set((g.loops ?? []).map((lp) => lp.layerId).filter((id) => ids.has(id)))
+                  const drop = (id: string) => ids.has(id) && !owned.has(id)
+                  if (!g.layers2d?.some((l) => drop(l.id))) return g
                   return {
                     ...g,
-                    layers2d: g.layers2d.filter((l) => l.id !== sk.layerId),
-                    // A stored document for the removed layer goes with it.
-                    sketches: (g.sketches ?? []).filter((x) => x.layerId !== sk.layerId),
+                    layers2d: g.layers2d.filter((l) => !drop(l.id)),
+                    // A stored document whose layers all went goes with them.
+                    sketches: owned.size > 0 ? g.sketches : (g.sketches ?? []).filter((x) => x.id !== sk.id),
                   }
                 })
                 .filter((g) => !isEmptiedSketchPart(g))
@@ -25937,7 +27475,7 @@ export const useCamStore = create<CamStore>()(
         // DXF/SVG import) it silently fabricated a brand-new, UNRELATED
         // blank sketch instead of lifting that part's own loops. ADR-0003:
         // no silent fallback — refuse loudly instead of guessing.
-        if (mode === 'sketch' && !get().activeSketch) {
+        if (mode === 'sketch' && !get().activeSketch && opts?.blankSketch !== false) {
           const selId = get().viewer.selectedGeometryId
           const selGeo = selId
             ? get().project.geometry.find((g) => g.id === selId)
@@ -25960,7 +27498,7 @@ export const useCamStore = create<CamStore>()(
           // in the GEOMETRY panel immediately.
           const layer = get().createSketchLayer()
           get().setActiveSketch({
-            ...createBlankSketch(layer.id),
+            ...createBlankSketch(layer.id, undefined, layer.name),
             ownerGeometryId: ownerIdOfLayer(get().project.geometry, layer.id),
           })
         }
@@ -26005,28 +27543,7 @@ export const useCamStore = create<CamStore>()(
           return { viewer: { ...s.viewer, brepSelections: next } }
         }),
 
-      setSelectedGeometry: (id) =>
-        // Tri-exclusion (N1a + stock, ADR 0025), extended (PP-UTILITY Stage 3):
-        // selecting a geometry clears any selected nest, stock, layer, AND
-        // folder so at most one of {geometry, op, nest, stock, layer, folder}
-        // is selected. This is an ADDITION on top of the original tri-exclusion
-        // — the original nest/stock clearing is byte-for-byte unchanged
-        // (regression-pinned). Clearing geometry (id === null) leaves the
-        // competing selections untouched.
-        set((s) => ({
-          viewer: {
-            ...s.viewer,
-            selectedGeometryId: id,
-            selectedNestId: id != null ? null : s.viewer.selectedNestId,
-            selectedStockId: id != null ? null : s.viewer.selectedStockId,
-            selectedLayerId: id != null ? null : s.viewer.selectedLayerId,
-            selectedLayerGeoId: id != null ? null : s.viewer.selectedLayerGeoId,
-            selectedFolderId: id != null ? null : s.viewer.selectedFolderId,
-            selectedFolderKind: id != null ? null : s.viewer.selectedFolderKind,
-            selectedFolderSetupId: id != null ? null : s.viewer.selectedFolderSetupId,
-            selectedMove: id != null ? null : s.viewer.selectedMove, // PP-MOVE-PICK
-          },
-        })),
+      setSelectedGeometry: (id) => set((s) => selectedGeometryPatch(s, id)),
 
       // ── Q-92 face-pick body-selection suspension ───────────────────────────
       // Operator: "when you explicitly ask me to select a face it should really
@@ -26439,6 +27956,32 @@ export const useCamStore = create<CamStore>()(
         }
       },
 
+      transferOperations: (setupId, operationIds, targetSetupId, mode) => {
+        const previous = get().project
+        let project = planOperationTransfer(previous, setupId, operationIds, targetSetupId, mode, () => crypto.randomUUID())
+        if (project === previous) return
+        project = { ...project, setups: project.setups.map(setup => {
+          const before = previous.setups.find(s => s.id === setup.id)!
+          return setup === before ? setup : withMachineActionsKept(before, { ...setup, operations: withVcarveClearingOrder(setup.operations) })
+        }) }
+        for (const id of [setupId, targetSetupId]) project = reconcileProjectGenerationFreshness(
+          project, id, previous, toolId => get().toolLibrary.find(tool => tool.id === toolId),
+        )
+        get().pushHistory()
+        set({ project })
+      },
+
+      duplicateSetup: (setupId, offset) => {
+        const previous = get().project
+        const source = previous.setups.find(s => s.id === setupId)
+        if (!source) return
+        const project = planSetupDuplicate(previous, setupId, offset,
+          operatorText('index629', { value1: source.name }), () => crypto.randomUUID())
+        if (project === previous) return
+        get().pushHistory()
+        set({ project })
+      },
+
       duplicateOperation: (setupId, opId) => {
         get().pushHistory()
         set((s) => ({
@@ -26492,19 +28035,21 @@ export const useCamStore = create<CamStore>()(
         }))
       },
 
-      computeAllToolpaths: async (setupIds) => {
+      computeAllToolpaths: async (setupIds, options) => {
         // The request belongs to the project lifetime it was made in. A project
         // replacement - a same-ID file reopen included - advances the compute
         // generation, and a request still waiting then is dropped: it must not
         // start a fresh batch against the replacement document.
         const lifetime = cam3dComputeRuntime.generation
+        // WO-3375: a request made before a run was cancelled belongs to that run
+        const cancels = toolpathRunCancels
         const requested = setupIds ? new Set(setupIds) : null
         // Setups a batch already ran or is running since this request was made.
         const covered = new Set<string>()
         let coveredAll = false
         let outstanding: string[]
         for (;;) {
-          if (cam3dComputeRuntime.generation !== lifetime) return
+          if (cam3dComputeRuntime.generation !== lifetime || toolpathRunCancels !== cancels) return
           // A second request must not replace the active batch while callbacks
           // owned by its token are still in flight. WO-2661: what the active
           // batch covers is coalesced; anything else waits for it, then runs.
@@ -26527,11 +28072,15 @@ export const useCamStore = create<CamStore>()(
         }
         const scope: ToolpathBatchScope = !requested && covered.size === 0 ? 'all' : new Set(outstanding)
         const { project } = get()
+        const staleOnly = options?.staleOnly === true
+        const freshness = { ...project, toolLibrary: get().toolLibrary }
         const jobs = project.setups.filter((setup) => outstanding.includes(setup.id)).flatMap((setup) =>
           setup.operations
             .filter((op) => op.enabled && op.status !== 'degraded')
+            .filter((op) => !staleOnly || operationNeedsGenerating(freshness, setup, op, options?.retryFailed !== false))
             .map((op) => ({ setupId: setup.id, opId: op.id, operationType: op.type })),
         )
+        if (staleOnly && jobs.length === 0) return
 
         const enabledCount = jobs.length
         const batchId = globalThis.crypto?.randomUUID?.()
@@ -26541,7 +28090,7 @@ export const useCamStore = create<CamStore>()(
         // when the last op finishes. No batch when nothing is enabled.
         // Its scope is on record before the batch is visible to any waiter.
         if (enabledCount > 0) toolpathBatchScopes.set(batchId, scope)
-        set({ toolpathBatch: enabledCount > 0 ? { id: batchId, total: enabledCount, completed: 0 } : null })
+        set({ toolpathBatch: enabledCount > 0 ? { id: batchId, total: enabledCount, completed: 0, bedId: activeBedOf(project).id } : null })
         if (enabledCount === 0) return
         initializeToolpathBatchCompletion(batchId)
         // WO UI-11A writer (c): batch start/finish, minimum milestone policy —
@@ -26585,7 +28134,14 @@ export const useCamStore = create<CamStore>()(
             : Promise.all(earlier.map((candidate) => settledJobs.get(candidate)))
               .then(() => operationComputesSettled(earlierOpIds))
               .then(() => runBatchJob(job))
-          const settled = dispatched.then(() => operationComputesSettled([job.opId]))
+          // #1837: once no compute of the operation is left running, its job is
+          // done. Its own terminal normally counted it already (idempotent); this
+          // covers a batch compute that joined one the operator started on its
+          // own (the CAM3D lane hands back the running request, so the batch's
+          // terminal never fires) and left the card stuck at "1 of 2 done".
+          const settled = dispatched
+            .then(() => operationComputesSettled([job.opId]))
+            .then(() => markBatchOpDone(get, set, batchId, job.setupId, job.opId))
           settledJobs.set(job, settled)
           return settled
         }
@@ -26608,6 +28164,22 @@ export const useCamStore = create<CamStore>()(
           }
         }
         await runToolpathBatchQueue(jobs, runJob, TOOLPATH_REGEN_ALL_CONCURRENCY)
+        if (toolpathRunCancels !== cancels) return
+        // M3 B7 (audit P5): an operation built on one this batch changed can
+        // be left out of date by it. Generate those too, at most
+        // STALE_ONLY_FOLLOW_UP_PASSES more times; a failed one is not retried.
+        if (!staleOnly) return
+        const passesLeft = options?.passesLeft ?? STALE_ONLY_FOLLOW_UP_PASSES
+        if (passesLeft <= 0) return
+        await toolpathBatchCleared(batchId)
+        if (cam3dComputeRuntime.generation !== lifetime || toolpathRunCancels !== cancels) return
+        const after = get()
+        const afterFreshness = { ...after.project, toolLibrary: after.toolLibrary }
+        const left = after.project.setups.filter((setup) => outstanding.includes(setup.id)).flatMap((setup) =>
+          setup.operations.filter((op) => op.enabled && op.status !== 'degraded'
+            && operationNeedsGenerating(afterFreshness, setup, op, false)))
+        if (left.length === 0) return
+        await get().computeAllToolpaths(outstanding, { staleOnly: true, retryFailed: false, passesLeft: passesLeft - 1 })
       },
 
       // ── Console event log actions (WO UI-11A) ────────────────────────────
@@ -26652,7 +28224,8 @@ export const useCamStore = create<CamStore>()(
             skippedSourceNames.push(operatorText('index633', { value1: String(src.geometryId) }))
             continue
           }
-          const closed = (origin.loops ?? []).filter((l) => l.closed && l.points.length >= 3)
+          const ownLoops = src.outline ?? origin.loops ?? []
+          const closed = ownLoops.filter((l) => l.closed && l.points.length >= 3)
           if (closed.length === 0) {
             console.warn(operatorText('index634', { value1: String(origin.name) }))
             skippedSourceNames.push(operatorText('index635', { value1: String(origin.name) }))
@@ -26662,7 +28235,9 @@ export const useCamStore = create<CamStore>()(
           // Each top-level closed outline becomes its own owned seed; every closed
           // descendant and open feature contained by that outline stays on that
           // seed, so preview, toolpaths, and explode all apply one shared pose.
-          const groups = groupLoopsByTopLevelOuter(closed, origin.loops ?? closed)
+          const groups = src.outline
+            ? [{ outer: closed[0], loops: closed }]
+            : groupLoopsByTopLevelOuter(closed, origin.loops ?? closed)
           const sourceSeeds: ImportedGeometry[] = []
           for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
             const group = groups[groupIndex]
@@ -26708,8 +28283,11 @@ export const useCamStore = create<CamStore>()(
         // root. Pre-existing workspace originals are NOT in consumeSourceIds and
         // stay put (independent). Never remove an owned seed we just created (those
         // have fresh uuids and are never in consumeSourceIds).
+        // Design parts D5: a part nested by its outline (a 3D part) is never consumed; the setup
+        // links its body where the nest puts it.
+        const outlined = new Set(params.sources.filter((src) => src.outline).map((src) => src.geometryId))
         const consume = new Set(
-          (consumeSourceIds ?? []).filter((cid) => seedByOriginal.has(cid)),
+          (consumeSourceIds ?? []).filter((cid) => seedByOriginal.has(cid) && !outlined.has(cid)),
         )
 
         // Tear down the consumed originals' viewport resources via the same global
@@ -26771,7 +28349,7 @@ export const useCamStore = create<CamStore>()(
           // Owned seeds carry an explicit-NONE locked membership, so assignStocks
           // skips them; re-derive only matters when consume changed the members.
           const stocks = consume.size
-            ? rederiveDerivedStockBounds(s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [])
+            ? rederiveDerivedStockBounds(s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups)
             : s.project.stocks
           const setups = consume.size
             ? applyAutoStockToSetups(s.project.setups, geometry, s.project.sceneStock, stocks, s.project.modelItemPlacements ?? [])
@@ -27218,7 +28796,7 @@ export const useCamStore = create<CamStore>()(
               geometry: geometry0,
               context: 'removeNest',
               refine: (synced) =>
-                rederiveDerivedStockBounds(synced, geometry0, s.project.sceneStock, s.project.modelItemPlacements ?? []),
+                rederiveDerivedStockBounds(synced, geometry0, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups),
               resort: assignStocks,
             })
             // SETUP-side mirror (as removeAutoStock does): re-point any WCS that was
@@ -27257,7 +28835,7 @@ export const useCamStore = create<CamStore>()(
           // Re-derive stock bounds the same way explodeNest does after its absorb,
           // but ONLY when geometry actually changed (no-op otherwise).
           const stocks = removedIds.size
-            ? rederiveDerivedStockBounds(s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [])
+            ? rederiveDerivedStockBounds(s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups)
             : s.project.stocks
           const setups = removedIds.size
             ? applyAutoStockToSetups(s.project.setups, geometry, s.project.sceneStock, stocks, s.project.modelItemPlacements ?? [])
@@ -27471,7 +29049,7 @@ export const useCamStore = create<CamStore>()(
           const kept = s.project.geometry.filter((g) => !absorbedIds.has(g.id))
           const geometry = assignStocks([...kept, ...newGeometries], s.project.stocks, preferredStockIds)
           const stocks = rederiveDerivedStockBounds(
-            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [],
+            s.project.stocks, geometry, s.project.sceneStock, s.project.modelItemPlacements ?? [], s.project.setups,
           )
           return {
             project: {
@@ -27546,14 +29124,18 @@ export const useCamStore = create<CamStore>()(
       // migrate/partialize/merge are extracted to exported named functions so
       // they can be unit-tested headlessly.
       version: PERSIST_STORE_VERSION,
-      storage: withoutProgressSnapshots(createJSONStorage<unknown>(
+      // The save waits for idle time (deferredSave.ts): a keystroke no longer serializes the project.
+      storage: withoutProgressSnapshots(deferredSaveStorage(createJSONStorage<unknown>(
         () => referenceImageStateStorage(userSpaceStateStorage),
-      )),
+      ))),
       // WO-2639: a hydration that threw leaves defaults live; writes stay
       // closed so they never replace the stored project.
       onRehydrateStorage: () => (_state, error) => {
-        if (error === undefined) userSpaceStateStorage.finishInitialHydration()
-        else userSpaceStateStorage.failInitialHydration()
+        if (error === undefined) {
+          userSpaceStateStorage.finishInitialHydration()
+          // C-10: put back the generated moves the browser blob leaves out
+          queueMicrotask(restoreKeptToolpathMoves)
+        } else userSpaceStateStorage.failInitialHydration()
       },
       migrate: persistMigrate,
       partialize: state => {
@@ -27570,6 +29152,45 @@ export const useCamStore = create<CamStore>()(
     }
   )
 )
+
+// History restores and raw project replacements can select another bed too.
+// Explicit navigation already swaps diagnostics in the same write; lifecycle
+// resets deliberately install fresh arrays/cache. Handle the remaining routes
+// before other followers (or mounted views) observe the restored workspace.
+useCamStore.subscribe((state, previous) => {
+  if (state.project === previous.project || state.project.id !== previous.project.id ||
+      state.bedDiagnostics !== previous.bedDiagnostics) return
+  if (!state.bedDiagnostics && state.consoleEvents !== previous.consoleEvents) return
+  const changedBed = activeBedOf(state.project).id !== activeBedOf(previous.project).id
+  if (!changedBed && (state.project.beds === previous.project.beds || !state.bedDiagnostics)) return
+  useCamStore.setState(bedDiagnosticsSwitchPatch(previous, state.project))
+})
+
+// C-10: keep generated moves in IndexedDB as they are made, so a reload or crash recovery brings
+// them back (toolpathMovesCache.ts); the browser blob carries none.
+useCamStore.subscribe((state, previous) => {
+  if (state.project.setups === previous.project.setups && state.project.id === previous.project.id) return
+  void rememberToolpathMoves(state.project)
+})
+
+/** C-10: after hydration, the operations the load census turned outdated for want of moves get
+ *  their kept moves back when the fingerprint still matches; the rest stay outdated. */
+export async function restoreKeptToolpathMoves(): Promise<number> {
+  const before = useCamStore.getState().project
+  if (opsAwaitingMoves(before).length === 0) return 0
+  const moves = await recallToolpathMoves(before)
+  if (moves.size === 0) return 0
+  let restored = 0
+  useCamStore.setState(s => {
+    // only the same project, and only operations still waiting (an edit since wins)
+    if (s.project.id !== before.id) return {}
+    const project = withRecalledMoves(s.project, moves)
+    if (project === s.project) return {}
+    restored = moves.size
+    return { project }
+  })
+  return restored
+}
 
 // Observe every semantic write, including raw setState and history restore.
 // Generated status/progress does not renew the semantic edit serial.
@@ -28027,7 +29648,7 @@ const camSketchDocumentPort: SketchDocumentPort = {
     // (store-API entry, bypassing setActiveSketch's raw setState), and a session created here
     // without injection is Operator's own repro failing silently.
     const blank = {
-      ...injectSketchAnchors(createBlankSketch(layer.id), CAM_SKETCH_ORIGIN_LOCAL),
+      ...injectSketchAnchors(createBlankSketch(layer.id, undefined, layer.name), CAM_SKETCH_ORIGIN_LOCAL),
       ownerGeometryId: ownerIdOfLayer(useCamStore.getState().project.geometry, layer.id),
     }
     useCamStore.setState({ activeSketch: blank, sketchSolveStatus: blank.solveStatus })
@@ -28038,7 +29659,7 @@ const camSketchDocumentPort: SketchDocumentPort = {
   getProjectCandidates: () => {
     const s = useCamStore.getState()
     if (!s.activeSketch) return []
-    return projectCandidates(s.project.geometry, s.activeSketch.layerId)
+    return projectCandidates(s.project.geometry, s.activeSketch.currentLayerId)
   },
   getSelection: () => useCamStore.getState().sketchSelectedIds,
   setSelection: (ids) => useCamStore.getState().setSketchSelection(ids),
@@ -28317,3 +29938,6 @@ export function buildSetupsExport(project: Project, now: Date = new Date()): Rec
 export function exportSetupsText(project: Project, now?: Date): string {
   return JSON.stringify(buildSetupsExport(project, now), null, 2)
 }
+
+// lib/machine may not import this file, so the job-machine restore is handed the store here.
+bindRestoreStore(useCamStore)

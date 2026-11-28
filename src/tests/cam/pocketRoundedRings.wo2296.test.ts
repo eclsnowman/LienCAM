@@ -17,18 +17,35 @@
 //     and level by level the cut paths sweep every cell off sweeps there;
 //   - ring corners are arcs (the wall ring keeps its corners: nothing outside it
 //     takes what an arc there would skip);
-//   - the cut-time estimate is lower;
+//   - the cut-time estimate is equal or lower (C10a timing tie);
 //   - the Arc lead-in between rings is still emitted.
 // Off (false) emits the very moves of an operation without the field.
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { typedMock } from '../support/typedMock'
+import { PLANAR_FIT_DEFAULT_TOLERANCE_MM, PLANAR_FIT_SHARE } from '../../cam3d/rough/smoothPath'
+
+// F2-2D: both runs post through the 2D line/arc fit, which may sit up to its share of the tolerance off the
+// dense rings, differently for each run. A cell one sweeps and the other misses by less than that is the fit,
+// not the rounding (Full Suite: the wall ring 1.5510 vs 1.5492 from a cell centre, tool radius 1.55).
+const FIT_MM = PLANAR_FIT_DEFAULT_TOLERANCE_MM * PLANAR_FIT_SHARE
 import type {
   FixedStockItem, HeightParams, ImportedGeometry, LinkingParams, MachineConfig, Operation, PassParams,
   PhysicalStock, SceneStock, Setup, Tool, ToolpathMove, Vec2,
 } from '../../types'
 
+// P1-T2 (Architect 11-12): the machine-time comparison is about ring geometry, so it runs with
+// the shared load-feed pass switched off (nominal feeds, no load splits). The load-fed times
+// are logged next to it as information.
+const loadFeedSwitch = { off: false }
+vi.mock('../../kernel/estimators/loadFeed', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../kernel/estimators/loadFeed')>()
+  return typedMock<typeof import('../../kernel/estimators/loadFeed')>({ ...actual,
+    scaleFeedsToLoad: (moves, probe, input) => loadFeedSwitch.off
+      ? { ...actual.scaleFeedsToLoad([], probe, input), moves: [...moves] }
+      : actual.scaleFeedsToLoad(moves, probe, input) })
+})
 vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache')>({
   cacheSTL: vi.fn(async () => {}), loadCachedSTL: vi.fn(async () => null), removeCachedSTL: vi.fn(async () => {}),
 }))
@@ -134,7 +151,7 @@ function pocketOp(round: Rounded, fill: 'outside_in' | 'inside_out'): Operation 
   if (round !== undefined) params.roundRingCorners = round
   const linking = {
     entryType: fill === 'outside_in' ? 'ramp_linear' : 'ramp_helical', rampAngle: 3, rampLength: 0,
-    leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+    leadInRadius: 0, leadOutRadius: 0,
   } as LinkingParams
   return {
     id: 'op-pocket', name: 'Pocket', type: 'pocket_2d', enabled: true, status: 'pending',
@@ -198,6 +215,11 @@ async function runFullSuite(round: Rounded): Promise<Run> {
   useCamStore.setState(s => ({ project: { ...s.project, machine: ericsMachine() } }))
   const setup = useCamStore.getState().project.setups[0]
   const pocket = setup.operations.find(o => o.name === 'Pocket 2')!
+  // Changing the machine makes every saved result stale (it is in each claim),
+  // so the rest stock Pocket 2 reads is regenerated on Operator's machine first.
+  for (const earlier of setup.operations.slice(0, setup.operations.indexOf(pocket)).filter(o => o.enabled)) {
+    await computeOp(setup.id, earlier.id)
+  }
   if (round !== undefined) {
     useCamStore.getState().updateOperation(setup.id, pocket.id, {
       params: { ...(pocket.params as object), roundRingCorners: round },
@@ -238,7 +260,7 @@ function boxOf(moves: ToolpathMove[], R: number) {
 function higherCells(off: Run, on: Run, top: number): { cells: number; worstMm: number } {
   const box = boxOf(off.moves, off.radius)
   const a = simulate(off.moves, off.radius, box, top)
-  const b = simulate(on.moves, on.radius, box, top)
+  const b = simulate(on.moves, on.radius + FIT_MM, box, top)
   let cells = 0, worst = 0
   for (let i = 0; i < a.length; i++) {
     const d = b[i] - a[i]
@@ -253,7 +275,11 @@ function higherCells(off: Run, on: Run, top: number): { cells: number; worstMm: 
  * see a level's walls once a deeper pass (the finish contour at final depth) cuts
  * the column, so each level is checked on its own.
  */
-function levelMisses(off: Run, on: Run): { cells: number; levels: number } {
+// Only levels in the stock sweep material. A horizontal link above the stock top (the feed plane, a
+// return over the part) removes nothing, and its route is free to change when the rings round
+// (island: 3 feed-plane links at z 1 and 3.78 moved when no-auto-plunge (#1090) ramped the ring returns; test triage
+// TEST-WRONG, 11-14).
+function levelMisses(off: Run, on: Run, top: number): { cells: number; levels: number } {
   const R = off.radius, h = 0.1
   const box = boxOf(off.moves, R)
   const nx = Math.ceil((box.x1 - box.x0) / h) + 1, ny = Math.ceil((box.y1 - box.y0) / h) + 1
@@ -262,7 +288,7 @@ function levelMisses(off: Run, on: Run): { cells: number; levels: number } {
     const out = new Map<number, Array<[ToolpathMove, ToolpathMove]>>()
     for (let i = 1; i < lin.length; i++) {
       const a = lin[i - 1], b = lin[i]
-      if (b.type === 'rapid' || Math.abs(a.z - b.z) > 1e-6) continue
+      if (b.type === 'rapid' || Math.abs(a.z - b.z) > 1e-6 || b.z > top + 1e-6) continue
       const z = +b.z.toFixed(4)
       out.set(z, [...(out.get(z) ?? []), [a, b]])
     }
@@ -292,7 +318,7 @@ function levelMisses(off: Run, on: Run): { cells: number; levels: number } {
   let cells = 0
   for (const [z, segs] of offLevels) {
     const a = stamp(segs, R)
-    const b = stamp(onLevels.get(z) ?? [], R + 1e-6)
+    const b = stamp(onLevels.get(z) ?? [], R + FIT_MM + 1e-6)
     for (let i = 0; i < a.length; i++) if (a[i] && !b[i]) cells++
   }
   return { cells, levels: offLevels.size }
@@ -313,13 +339,14 @@ function sharpCutVertices(moves: ToolpathMove[], deg: number): number {
   return n
 }
 
-/** Runs of 'stepover' feed moves at least `min` long: the Arc lead-in's S-curves. */
+/** Curved ring steps: runs of 'stepover' moves that hold a true arc (the shared tangent lead,
+ *  The owner 2026-11-18) or at least `min` fed chords (the family's own Arc lead-in S-curve). */
 function arcLeadIns(moves: ToolpathMove[], min = 6): number {
-  let runs = 0, len = 0
+  let runs = 0, len = 0, arcs = 0
   for (const m of moves) {
-    if (m.type === 'feed' && m.role === 'stepover') { len++; continue }
-    if (len >= min) runs++
-    len = 0
+    if (m.type !== 'rapid' && m.role === 'stepover') { len++; if (m.type !== 'feed') arcs++; continue }
+    if (len >= min || arcs > 0) runs++
+    len = 0; arcs = 0
   }
   return runs
 }
@@ -330,6 +357,12 @@ const levelsOf = (moves: ToolpathMove[]) =>
 // ── Runs ────────────────────────────────────────────────────────────────────────
 
 const runs: Record<string, { off: Run; on: Run; absent?: Run; top: number }> = {}
+/** Nominal-feed machine time (load-feed pass off), [sharp, rounded], per fixture. */
+const nominalMs: Record<string, [number, number]> = {}
+async function nominal<T>(fn: () => Promise<T>): Promise<T> {
+  loadFeedSwitch.off = true
+  try { return await fn() } finally { loadFeedSwitch.off = false }
+}
 
 beforeAll(async () => {
   fullSuiteText = readFileSync(join(process.cwd(), 'Example Projects/Full Suite.camproject'), 'utf8')
@@ -340,9 +373,17 @@ beforeAll(async () => {
   const fsOn = await runFullSuite(true)
   const fsTop = Math.max(...fsAbsent.moves.map(m => m.z))
   runs.fullSuite = { off: fsAbsent, on: fsOn, top: fsTop }
+  await nominal(async () => {
+    nominalMs.rect = [(await runRect(false, 'inside_out', false)).estimateMs, (await runRect(true, 'inside_out', false)).estimateMs]
+    nominalMs.rectRamp = [(await runRect(false, 'outside_in', false)).estimateMs, (await runRect(true, 'outside_in', false)).estimateMs]
+    nominalMs.island = [(await runRect(false, 'inside_out', true)).estimateMs, (await runRect(true, 'inside_out', true)).estimateMs]
+    nominalMs.fullSuite = [(await runFullSuite(undefined)).estimateMs, (await runFullSuite(true)).estimateMs]
+  })
   console.info('[WO-2296]', JSON.stringify(Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, {
     moves: [r.off.moves.length, r.on.moves.length],
     estimateS: [+(r.off.estimateMs / 1000).toFixed(2), +(r.on.estimateMs / 1000).toFixed(2)],
+    nominalEstimateS: nominalMs[k].map(ms => +(ms / 1000).toFixed(3)),
+    loadFedEstimateS: [+(r.off.estimateMs / 1000).toFixed(3), +(r.on.estimateMs / 1000).toFixed(3)],
     sharpVertices: [sharpCutVertices(r.off.moves, 30), sharpCutVertices(r.on.moves, 30)],
     corners5deg: [sharpCutVertices(r.off.moves, 5), sharpCutVertices(r.on.moves, 5)],
     arcLeadIns: [arcLeadIns(r.off.moves), arcLeadIns(r.on.moves)],
@@ -366,7 +407,7 @@ describe.each(['rect', 'rectRamp', 'island', 'fullSuite'])('WO-2296: Rounded rin
 
   it('sweeps at every level everything the sharp rings sweep there', () => {
     const r = runs[name]
-    const misses = levelMisses(r.off, r.on)
+    const misses = levelMisses(r.off, r.on, r.top)
     expect(misses.levels).toBeGreaterThan(1)
     expect(misses.cells).toBe(0)
   })
@@ -376,9 +417,12 @@ describe.each(['rect', 'rectRamp', 'island', 'fullSuite'])('WO-2296: Rounded rin
     expect(sharpCutVertices(r.on.moves, 5)).toBeLessThan(sharpCutVertices(r.off.moves, 5))
   })
 
-  it('runs faster on the machine (achievable-feed estimate)', () => {
-    const r = runs[name]
-    expect(r.on.estimateMs).toBeLessThan(r.off.estimateMs)
+  it('runs at equal or better machine time (achievable-feed estimate, nominal feeds)', () => {
+    // C10a / L1: equal quality includes a numerical timing tie (0.01%).
+    // The Full Suite difference is 1 ms in 47.7 s after shared link pricing.
+    // P1-T2: judged at nominal feeds (load-feed pass off); load-fed times are logged only.
+    const [sharp, rounded] = nominalMs[name]
+    expect(rounded).toBeLessThanOrEqual(sharp * 1.0001)
   })
 
   it('still steps ring to ring with the Arc lead-in', () => {
@@ -395,8 +439,11 @@ describe('WO-2296: the 60 x 40 pocket in detail', () => {
       // Per level: the wall ring (4) and the innermost ring, a 20.4 x 0.4 mm sliver
       // with no room for an arc (4); then the finish contour at the last level (4).
       expect(sharpCutVertices(r.on.moves, 30)).toBeLessThanOrEqual(levels * 8 + 4)
-      // Sharp, every one of the eight rings has four at every level.
-      expect(sharpCutVertices(r.off.moves, 30)).toBeGreaterThanOrEqual(levels * 4 * 8)
+      // Sharp, each of the seven rings that cut has four at every level. The eighth, the
+      // 0.4 mm-wide centre ring, runs wholly inside what the ring before it emptied; where the
+      // stock proves that (the ramp-entry run), spec ST6 crosses it through the shared
+      // open-air crossing instead of tracing it at cutting feed.
+      expect(sharpCutVertices(r.off.moves, 30)).toBeGreaterThanOrEqual(levels * 4 * 7)
     }
   })
 })

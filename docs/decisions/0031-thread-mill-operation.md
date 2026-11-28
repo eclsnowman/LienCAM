@@ -682,6 +682,47 @@ and both screens. With a right-hand cutter (M3): internal RH and external LH cut
 climb bottom-up and conventional top-down; internal LH and external RH cut
 climb top-down and conventional bottom-up. A left-hand cutter swaps each.
 
+## Amendment 13 (2026-11-01, WO-3354): the helix runs a top overrun past the thread top
+
+Supersedes Amendment 10's exact-top end for a small, bounded overrun only. Every
+pass, both kinds, both axial directions, runs its helix past the thread top by
+the TOP OVERRUN: a bottom-up pass climbs it above `topZ` before the lead-out (the
+lead-out runs at that height, then the exit is unchanged - rapid up the open
+centre inside a hole, straight up from outside a boss); a top-down pass plunges
+to, leads in at and starts the helix that far above `topZ`. The entry (Amendment
+11) is unchanged; a top-down pass now comes down to 1 mm above the higher of the
+material and its helix start.
+
+- Amount: `ThreadMillParams.topOverrun` (mm). Unset or not a length >= 0 (every op
+  saved before WO-3354, ADR-0040) = automatic max(1 x pitch, 0.5 mm) - one extra
+  turn for most threads (M6x1 -> +1 mm); 0 = Amendment 10's exact top, move for
+  move. `threadTopOverrun` / `threadHelixTopZ` in `threadHelix.ts`.
+- Cap: never above the Feed height and never above Retract (whichever is lower);
+  Amendment 10's climb to the feed plane does not come back.
+- Tool reference: the tool's Z is its TIP for single-point and multi-form thread
+  mills alike. `toolProfile.ts` `buildThread` stacks the teeth from the tip up, the
+  lowest spanning tip .. tip + pitch with its crest at tip + pitch/2. With the tip
+  at the thread top that tooth only just clears the face, so the full profile is
+  out of the material at zero margin; the overrun is margin past that for Z-zero,
+  tool-length and facing error (typically 0.05-0.1 mm on a hobby machine) and a
+  clean break-out of the top flank.
+- Bottom: no pass ever goes below the thread bottom. Blind: the thread bottom is
+  the floor. Through (thread bottom at or below the stock bottom, the only part
+  bottom the builder knows): also no overrun - below it is the spoilboard or the
+  workholding, and the operator who wants the thread to break out below sets the
+  Bottom height there. A bottom overrun, if wanted, is a separate decision.
+- Unchanged: radial schedule, spring passes, lead geometry, feeds, entry heights,
+  the kernel helix/lead builders (`src/kernel/entry/helix.ts`, `leads.ts` - they
+  take the span they are given) and Smart Heights (the overrun is applied in the
+  builder after heights resolve; air past a boss top is not a refusal).
+
+Reason: the owner, 2026-11-01 (example 01 Fixture plate, Thread Mill 3): "Thread
+mill helix stops at the exact top, but I feel the helix should continue some
+degree past to ensure the thread fully forms without a burr and to account for
+any machine error in Z ... safety margins help account for an imperfect world."
+`src/tests/cam/threadMillTopOverrun.wo3354.test.ts` proves it on example 01
+through the production route (12 holes, -8 -> +0.5, 8.5 turns each, was 7.5).
+
 ## References
 
 - ADR 0001 — toolpath/postprocessor separation (output stays full-precision; the
@@ -728,3 +769,4 @@ climb top-down and conventional bottom-up. A left-hand cutter swaps each.
 - `src/tests/cam/threadmill2d.test.ts` — builder emission + fail-loud tests
 - `src/tests/cam/threadMillStartHeight.wo3080.test.ts` — Amendment 10 production-route proof (example 01)
 - `src/tests/cam/threadMillDirection.wo3193.test.ts` — Amendment 12 direction choice: hand oracle for every kind x hand x direction x cutter
+- `src/tests/cam/threadMillTopOverrun.wo3354.test.ts` — Amendment 13 top overrun (example 01, both directions, both kinds, caps, overrun 0 = main)

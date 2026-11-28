@@ -6,9 +6,12 @@
 //
 // The payload is plain JSON - the source body and the mirror plane by node id,
 // never a handle or a plane snapshot: the plane's CURRENT frame is read on
-// every replay, so moving an offset plane moves the reflection. This slice
-// replaces the source body with its reflection (`result: 'replace'`); keeping
-// the source as well is a later order.
+// every replay, so moving an offset plane moves the reflection.
+// `result: 'replace'` (WO-3244) puts the reflection in the source body's
+// place; `result: 'copy'` (WO-3245, "New body") keeps the source and adds the
+// reflection as an independent body whose identity is the Mirror's own node
+// id. What each mode does to the consumed body (replacement, lineage) is
+// answered in ONE place, ./bodyDependencies.ts.
 //
 // Pure module: no React, no i18n. A refusal comes back as a kind the caller
 // words (lib/operatorLabels bodyTransformRefusalText), so both routes say the
@@ -20,16 +23,22 @@ import type { DagNodeSnapshot, FeatureDag, FeatureRef } from '../dag'
 import { BODY_IDENTITY_PAYLOAD_CARRIERS } from '../persist/versioning'
 import { EDGE_DISAMB_MARK, EDGE_JOIN, edgeId, parseStableId, patternInstanceId, vertexId } from '../stable-id'
 
+import { bodyCopyDelta, bodyCopyMemberId, bodyCopyTopologyId, parseBodyCopiesPayload, takePreparedBodyCopy } from './bodyCopies'
+
 export const BODY_TRANSFORM_OP_TYPE = 'bodyTransform'
 
 export interface BodyTransformPayloadV1 {
   opType: 'bodyTransform'
   version: 1
   sourceBodyId: string
-  transform: { kind: 'mirror'; planeNodeId: string }
-  result: 'replace'
+  transform: { kind: 'mirror'; planeNodeId: string } | { kind: 'linearMember'; groupId: string; slot: number; planeNodeId?: never }
+  result: BodyTransformResult
   name: string
 }
+
+/** 'replace': the reflection takes the source's place. 'copy': the source
+ *  stays and the reflection is a new, independent body. */
+export type BodyTransformResult = 'replace' | 'copy'
 
 export type BodyTransformRefusal =
   | { kind: 'malformed'; nodeId: string }
@@ -42,36 +51,46 @@ const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.length 
 /** The payload, or undefined when any required field is missing or wrong. */
 export function parseBodyTransformPayload(payload: Record<string, unknown>): BodyTransformPayloadV1 | undefined {
   if (payload.opType !== BODY_TRANSFORM_OP_TYPE || payload.version !== 1) return undefined
-  if (!nonEmpty(payload.sourceBodyId) || typeof payload.name !== 'string' || payload.result !== 'replace') return undefined
+  if (!nonEmpty(payload.sourceBodyId) || typeof payload.name !== 'string') return undefined
+  if (payload.result !== 'replace' && payload.result !== 'copy') return undefined
   const t = payload.transform
   if (t === null || typeof t !== 'object' || Array.isArray(t)) return undefined
   const transform = t as Record<string, unknown>
+  if (transform.kind === 'linearMember') {
+    if (!nonEmpty(transform.groupId) || !Number.isSafeInteger(transform.slot) || (transform.slot as number) < 1 || payload.result !== 'copy') return undefined
+    return { opType: BODY_TRANSFORM_OP_TYPE, version: 1, sourceBodyId: payload.sourceBodyId, transform: { kind: 'linearMember', groupId: transform.groupId, slot: transform.slot as number }, result: 'copy', name: payload.name }
+  }
   if (transform.kind !== 'mirror' || !nonEmpty(transform.planeNodeId)) return undefined
   return {
     opType: BODY_TRANSFORM_OP_TYPE,
     version: 1,
     sourceBodyId: payload.sourceBodyId,
     transform: { kind: 'mirror', planeNodeId: transform.planeNodeId },
-    result: 'replace',
+    result: payload.result,
     name: payload.name,
   }
 }
 
-/** A new Mirror (replace original) payload. */
-export function mirrorReplacePayload(args: { sourceBodyId: string; planeNodeId: string; name: string }): BodyTransformPayloadV1 {
+/** A new Mirror payload; `result` defaults to 'replace' (replace original). */
+export function mirrorPayload(args: { sourceBodyId: string; planeNodeId: string; name: string; result?: BodyTransformResult }): BodyTransformPayloadV1 {
   return {
     opType: BODY_TRANSFORM_OP_TYPE,
     version: 1,
     sourceBodyId: args.sourceBodyId,
     transform: { kind: 'mirror', planeNodeId: args.planeNodeId },
-    result: 'replace',
+    result: args.result ?? 'replace',
     name: args.name,
   }
 }
 
+/** A new Mirror (replace original) payload. */
+export function mirrorReplacePayload(args: { sourceBodyId: string; planeNodeId: string; name: string }): BodyTransformPayloadV1 {
+  return mirrorPayload({ ...args, result: 'replace' })
+}
+
 /** The node's dependencies: the source body and the plane (once each). */
 export function bodyTransformConsumes(payload: Pick<BodyTransformPayloadV1, 'sourceBodyId' | 'transform'>): string[] {
-  return [...new Set([payload.sourceBodyId, payload.transform.planeNodeId])]
+  return [...new Set([payload.sourceBodyId, payload.transform.kind === 'mirror' ? payload.transform.planeNodeId : payload.transform.groupId])]
 }
 
 /** The first proposed dependency of `featureId` that is `featureId` itself or
@@ -278,6 +297,9 @@ export function carryReferencesThroughMirror(
   const opType = typeof p.opType === 'string' ? p.opType : ''
   const refs = node.refs ?? []
   if (opType === 'fillet' || opType === 'chamfer') {
+    // P5-2: a variable fillet's Start end is the lower end of each edge; a
+    // mirror can swap which end that is, so its law has no exact mirrored form.
+    if (opType === 'fillet' && typeof p.radiusEnd === 'number') refuse('radiusEnd', 'notCarried')
     if (p.importedFeatureKey !== undefined || p.importedFaceId !== undefined) {
       if (moves(p.importedFaceId) || p.importedFaceId === undefined) refuse(String(p.importedFeatureKey ?? p.importedFaceId), 'notCarried')
     } else {
@@ -363,8 +385,9 @@ function ownerChainOf(dag: Pick<FeatureDag, 'getNode'>, node: Pick<DagNodeSnapsh
     const owner = dag.getNode(id)
     if (owner === undefined || owner.kind !== 'feature') break
     const mirror = parseBodyTransformPayload(owner.payload)
+    if (mirror?.transform.kind === 'linearMember') break
     if (mirror !== undefined) {
-      chain.push({ id, planeNodeId: mirror.transform.planeNodeId })
+      chain.push({ id, planeNodeId: mirror.transform.kind === 'mirror' ? mirror.transform.planeNodeId : undefined })
       id = mirror.sourceBodyId
     } else {
       chain.push({ id })
@@ -509,6 +532,7 @@ export class RewireReplacedBodyConsumersCommand implements Command {
 }
 
 export interface BodyTransformReplayDeps {
+  dag?: FeatureDag
   client: { transformBody?(req: TransformBodyRequest): Promise<OpResult> }
   /** The live (not yet consumed) body of a body-producing node. */
   lookupLiveBody(id: string): BodyHandle | undefined
@@ -527,6 +551,20 @@ export async function replayBodyTransform(node: DagNodeSnapshot, deps: BodyTrans
   })
   const payload = parseBodyTransformPayload(node.payload)
   if (payload === undefined) return refuse({ kind: 'malformed', nodeId: node.id })
+  if (payload.transform.kind === 'linearMember') {
+    const { groupId, slot } = payload.transform
+    const group = deps.dag?.getNode(groupId)
+    const p = group && parseBodyCopiesPayload(group.payload)
+    if (!p || node.id !== bodyCopyMemberId(groupId, slot) || slot >= p.count || p.suppressedSlots.includes(slot) || p.sourceBodyId !== payload.sourceBodyId || !node.consumes.includes(groupId) || !node.consumes.includes(p.sourceBodyId)) return refuse({ kind: 'malformed', nodeId: node.id })
+    const staged = deps.dag && takePreparedBodyCopy(deps.dag, groupId, node.id)
+    if (staged) return staged
+    const body = deps.lookupLiveBody(p.sourceBodyId)
+    if (!body) return refuse({ kind: 'sourceNotLive', nodeId: node.id, sourceBodyId: p.sourceBodyId })
+    if (!deps.client.transformBody) return refuse({ kind: 'noTransform', nodeId: node.id })
+    const delta = bodyCopyDelta(p, slot)
+    if (![delta.x, delta.y, delta.z].every(Number.isFinite)) return refuse({ kind: 'malformed', nodeId: node.id })
+    return deps.client.transformBody({ featureId: bodyCopyTopologyId(node.id, p.memberGenerations?.[slot] ?? 0), body, transform: { kind: 'translate', delta }, identity: 'copy' })
+  }
   const planeNodeId = payload.transform.planeNodeId
   if (!node.consumes.includes(payload.sourceBodyId) || !node.consumes.includes(planeNodeId)) {
     return refuse({ kind: 'malformed', nodeId: node.id })
@@ -540,6 +578,8 @@ export async function replayBodyTransform(node: DagNodeSnapshot, deps: BodyTrans
     featureId: node.id,
     body,
     transform: { kind: 'mirror', plane },
-    identity: 'replace',
+    // 'copy' names the faces as generated, never as the source's successors,
+    // so the source keeps every face id it had.
+    identity: payload.result,
   })
 }

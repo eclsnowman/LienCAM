@@ -1,3 +1,4 @@
+import { machineHomeConvention, machineTravel } from '../../types'
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -83,10 +84,12 @@ function machine(overrides: Partial<MachineConfig> = {}): MachineConfig {
 }
 
 function simulatorEnvelopeMismatchMachine(): MachineConfig {
+  // Owner 11-24: GRBL zero belongs to the home switch. A positive declared
+  // range homes at min; its simulator's default negative range still differs.
   const target = machine({
     travel: { x: 738, y: 80, z: 50 },
     homeConvention: {
-      x: { homesToward: 'max', machineZeroAt: 'min' },
+      x: { homesToward: 'min', machineZeroAt: 'min' },
       y: { homesToward: 'min', machineZeroAt: 'min' },
       z: { homesToward: 'min', machineZeroAt: 'min' },
     },
@@ -541,7 +544,7 @@ describe('WO-1075 load gate and acknowledgement', () => {
     const previewFit = fitProgramToEnvelope(
       movesBounds(job(text)),
       { x: 0 },
-      deriveMachineEnvelopeFromConvention(target.homeConvention!, target.travel),
+      deriveMachineEnvelopeFromConvention(machineHomeConvention(target)!, machineTravel(target)),
     )
     act(() => { loadMachineProgram('reported-envelope.nc', text, contextFor(text)) })
 
@@ -627,7 +630,9 @@ describe('WO-1075 load gate and acknowledgement', () => {
 
     const snapshots = Object.fromEntries((['bridge', 'serial'] as const).map((connectionKind) => {
       act(() => {
-        useMachineControl.setState({ connectionKind })
+        // State the contradictory live settings explicitly; the simulator now
+        // derives its defaults from the same saved home direction as the UI.
+        useMachineControl.setState(s => ({ connectionKind, settings: { ...s.settings, 23: '0' } }))
         loadMachineProgram(`${connectionKind}-envelope.nc`, text, contextFor(text))
       })
       return [connectionKind, {

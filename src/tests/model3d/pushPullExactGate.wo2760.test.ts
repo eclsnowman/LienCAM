@@ -53,7 +53,7 @@ const { useCamStore } = await import('../../store')
 
 // The WO-2757 audit parts (generate_parts.py), copied here so this file
 // stands alone; the dome, drafted wall and tapered boss are test_fixtures.
-const part = (name: string) => resolve(process.cwd(), 'src/tests/evidence/WO-2760', name)
+const part = (name: string) => resolve(process.cwd(), 'src/tests/fixtures/WO-2760', name)
 const fixture = (name: string) => resolve(process.cwd(), 'test_fixtures/brep', name)
 
 type V3 = { x: number; y: number; z: number }

@@ -84,16 +84,18 @@ function tableScenario(op: HeightScenario['operation'], loop: { id: string }, ex
 }
 
 // ─── Chamfer (datum: geometry_face -> the sketch plane, WCS -12) ───────────
+// #628 deliberately moved contact 0.5 mm off the zero-radius tip. The tip
+// runs width + 0.5 mm below the datum; the finished bevel keeps its width.
 
 describe('WO-1622 Chamfer: datum plane + depth formula, raised on a vise', () => {
   it('Smart: geometry_face datum, default width 1mm', async () => {
     const reading = await runHeightScenario(raisedScenario('chamfer', OUTLINE, {}))
     expect(reading.status).toBe('ready')
     expect(reading.heightsRow.top).toBeCloseTo(-12, 2)
-    expect(reading.heightsRow.bottom).toBeCloseTo(-13, 2)
+    expect(reading.heightsRow.bottom).toBeCloseTo(-13.5, 2)
     expect(reading.heightsRow.retract).toBeCloseTo(5, 2)
     expect(reading.heightsRow.clearance).toBeCloseTo(15, 2)
-    expect(reading.deepestCutZ).toBeCloseTo(-13, 2)
+    expect(reading.deepestCutZ).toBeCloseTo(-13.5, 2)
     expect(reading.highestCuttingZ).toBeLessThanOrEqual(-12 + EPS)
     expect(movesEnteringBox(reading.moves, reading.workholdingWcs!, 3).length).toBe(0)
   })
@@ -102,8 +104,8 @@ describe('WO-1622 Chamfer: datum plane + depth formula, raised on a vise', () =>
     const reading = await runHeightScenario(raisedScenario('chamfer', OUTLINE, { datumFormula: { depthMm: 3 } }))
     expect(reading.status).toBe('ready')
     expect(reading.heightsRow.top).toBeCloseTo(-12, 2)
-    expect(reading.heightsRow.bottom).toBeCloseTo(-15, 2)
-    expect(reading.deepestCutZ).toBeCloseTo(-15, 2)
+    expect(reading.heightsRow.bottom).toBeCloseTo(-15.5, 2)
+    expect(reading.deepestCutZ).toBeCloseTo(-15.5, 2)
   })
 
   it('Top override: an absolute WCS plane instead of geometry_face', async () => {
@@ -112,7 +114,7 @@ describe('WO-1622 Chamfer: datum plane + depth formula, raised on a vise', () =>
     }))
     expect(reading.status).toBe('ready')
     expect(reading.heightsRow.top).toBeCloseTo(-5, 2)
-    expect(reading.heightsRow.bottom).toBeCloseTo(-6, 2)
+    expect(reading.heightsRow.bottom).toBeCloseTo(-6.5, 2)
     expect(reading.heightsRow.retract).toBeCloseTo(5, 2)
     expect(reading.heightsRow.clearance).toBeCloseTo(15, 2)
   })
@@ -123,7 +125,7 @@ describe('WO-1622 Chamfer: datum plane + depth formula, raised on a vise', () =>
     }))
     expect(reading.status).toBe('ready')
     expect(reading.heightsRow.top).toBeCloseTo(-12, 2)
-    expect(reading.heightsRow.bottom).toBeCloseTo(-13, 2)
+    expect(reading.heightsRow.bottom).toBeCloseTo(-13.5, 2)
     expect(reading.heightsRow.retract).toBeCloseTo(20, 2)
     expect(reading.heightsRow.clearance).toBeCloseTo(30, 2)
   })
@@ -277,15 +279,26 @@ describe('WO-1622 Thread Mill: datum plane + depth formula, on the table', () =>
   // Mill's helix/plunge moves at the workholding without telling the row -
   // the outcome the WO asks to prove never happens ("The Heights row and the
   // moves never disagree").
-  it.fails('SH-12: the Heights row and the moves disagree once the hole sits over the vise', async () => {
-    const reading = await runHeightScenario(raisedScenario('thread_mill', HOLE, { datumFormula: { depthMm: 4 } }))
+  //
+  // SH-12 CLOSED (11-21): the trimmer that stops these moves is the reach/workholding
+  // trim, and since WO-1683 it does tell: the operation carries a "Stopped short"
+  // notice (blocker 'workholding') whose reached/asked numbers are exactly the
+  // moves' deepest cut and the row's Bottom. The row keeps what was asked (COHESION
+  // 13/17: never a refusal, never rewrite the authored number); the notice says what
+  // was cut. So the row, the notice and the moves agree. The hole's preparation
+  // (generated first, as every thread fixture now is) stops at the vise the same way.
+  it('SH-12: over the vise the row keeps the asked Bottom and the op says where the moves stopped', async () => {
+    const reading = await runHeightScenario(raisedScenario('thread_mill', HOLE, {
+      datumFormula: { depthMm: 4 }, preparationMayStopShort: true,
+    }))
     expect(reading.status).toBe('ready')
     expect(reading.heightsRow.top).toBeCloseTo(-12, 2)
     expect(reading.heightsRow.bottom).toBeCloseTo(-16, 2)
     expect(movesEnteringBox(reading.moves, reading.workholdingWcs!, 3).length).toBe(0)
-    // The real teeth of this finding: the row's own Bottom number is what the
-    // moves should reach.
-    expect(reading.deepestCutZ).toBeCloseTo(reading.heightsRow.bottom!, 2)
+    expect(reading.reachShortfall?.blocker).toBe('workholding')
+    expect(reading.reachShortfall!.askedZ).toBeCloseTo(reading.heightsRow.bottom!, 2)
+    expect(reading.reachShortfall!.reachedZ).toBeCloseTo(reading.deepestCutZ, 2)
+    expect(reading.deepestCutZ).toBeGreaterThanOrEqual(reading.workholdingWcs!.max.z)
   })
 })
 

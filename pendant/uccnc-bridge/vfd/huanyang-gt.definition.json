@@ -3,7 +3,6 @@
   "schemaVersion": 1,
   "id": "huanyang-gt",
   "name": "Huanyang GT",
-  "verified": false,
   "provenance": {
     "kind": "factory",
     "source": "transcribed from the operator UCCNC profile [ModbusMaster] and macro M20002; WO-1056 audited all 45 live plugin setting lines on the machine PC 2026-08-27: 30 map directly, 15 are deliberate representation differences, and no operational value differs"

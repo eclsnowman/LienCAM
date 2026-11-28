@@ -14,6 +14,7 @@
 // (the flyout closes on the next click anywhere outside it).
 
 import { useText, textFor } from '../../../i18n'
+import { Segmented, Toggle } from '../../kit'
 const workbenchText = textFor('sketch-and-model-workbench')
 import { useEffect, useRef, useState } from 'react'
 import type { ShadingMode } from '../../../types'
@@ -122,79 +123,44 @@ export function WorkbenchDisplayMode({ mode, onModeChange, projection, onProject
               x
             </button>
           </div>
-          {MODES.map(({ mode: m, label }) => (
-            <label key={m} className="planes-flyout-item">
-              <input
-                type="radio"
-                name={"workbench-shading-mode"}
-                data-testid={`workbench-shading-${m}`}
-                checked={mode === m}
-                onChange={() => onModeChange(m)}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
+          <div className="planes-flyout-item display-mode-shading">
+            <Segmented<ShadingMode> ariaLabel={workbenchText('WorkbenchDisplayMode.displayMode2')} value={mode} onChange={onModeChange}
+              options={MODES.map(({ mode: m, label }) => ({ value: m, label, testId: `workbench-shading-${m}` }))} />
+          </div>
           {projection !== undefined && onProjectionChange !== undefined && (
             <>
               <div className="planes-flyout-divider" />
-              {PROJECTIONS.map(({ mode: p, label }) => (
-                <label key={p} className="planes-flyout-item">
-                  <input
-                    type="radio"
-                    name={"workbench-camera-projection"}
-                    data-testid={`workbench-projection-${p}`}
-                    checked={projection === p}
-                    onChange={() => onProjectionChange(p)}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
+              <div className="planes-flyout-item">
+                <Segmented<CameraProjectionMode> ariaLabel={workbenchText('WorkbenchDisplayMode.projection')} value={projection} onChange={onProjectionChange}
+                  options={PROJECTIONS.map(({ mode: p, label }) => ({ value: p, label, testId: `workbench-projection-${p}` }))} />
+              </div>
             </>
           )}
           {zebra !== undefined && onZebraChange !== undefined && (
             <>
               <div className="planes-flyout-divider" />
-              <label className="planes-flyout-item" data-tooltip={workbenchText('WorkbenchDisplayMode.reflectionStripesOnTheBodiesTheyRunOnUnbroken')}>
-                <input
-                  type="checkbox"
-                  data-testid="workbench-zebra"
-                  checked={zebra}
-                  onChange={(e) => onZebraChange(e.target.checked)}
-                />
-                <span>{workbenchText('WorkbenchDisplayMode.zebraStripes')}</span>
-              </label>
+              <div className="planes-flyout-item" data-tooltip={workbenchText('WorkbenchDisplayMode.reflectionStripesOnTheBodiesTheyRunOnUnbroken')}>
+                <Toggle inputTestId="workbench-zebra" ariaLabel={workbenchText('WorkbenchDisplayMode.zebraStripes')} label={workbenchText('WorkbenchDisplayMode.zebraStripes')}
+                  on={zebra} onChange={onZebraChange} />
+              </div>
             </>
           )}
           {curvature !== undefined && onCurvatureChange !== undefined && (
             <>
               {(zebra === undefined || onZebraChange === undefined) && <div className="planes-flyout-divider" />}
-              <label className="planes-flyout-item" data-tooltip={curvSettings.mode === 'gaussian'
+              <div className="planes-flyout-item" data-tooltip={curvSettings.mode === 'gaussian'
                 ? workbenchText('WorkbenchDisplayMode.coloursTheBodiesByGaussianCurvatureGreenIsFlat', { tightMm: String(curvSettings.tightMm) })
                 : workbenchText('WorkbenchDisplayMode.coloursTheBodiesByHowTightlyTheyCurveBlue', { flatMm: String(curvSettings.flatMm), tightMm: String(curvSettings.tightMm) })}>
-                <input
-                  type="checkbox"
-                  data-testid="workbench-curvature"
-                  checked={curvature}
-                  onChange={(e) => onCurvatureChange(e.target.checked)}
-                />
-                <span>{workbenchText('WorkbenchDisplayMode.curvature')}</span>
-              </label>
+                <Toggle inputTestId="workbench-curvature" ariaLabel={workbenchText('WorkbenchDisplayMode.curvature')} label={workbenchText('WorkbenchDisplayMode.curvature')}
+                  on={curvature} onChange={onCurvatureChange} />
+              </div>
               {curvature && (
                 <div className="planes-flyout-item" data-testid="workbench-curvature-legend" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {(['curvedness', 'gaussian'] as const).map((m) => (
-                      <label key={m} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <input
-                          type="radio"
-                          name={"workbench-curvature-mode"}
-                          data-testid={`workbench-curvature-mode-${m}`}
-                          checked={curvSettings.mode === m}
-                          onChange={() => changeCurvature({ mode: m })}
-                        />
-                        <span>{m === 'curvedness' ? workbenchText('WorkbenchDisplayMode.howTight') : workbenchText('WorkbenchDisplayMode.gaussian')}</span>
-                      </label>
-                    ))}
-                  </div>
+                  <Segmented<'curvedness' | 'gaussian'> ariaLabel={workbenchText('WorkbenchDisplayMode.curvature')} value={curvSettings.mode}
+                    onChange={(m) => changeCurvature({ mode: m })} options={(['curvedness', 'gaussian'] as const).map((m) => ({
+                      value: m, testId: `workbench-curvature-mode-${m}`,
+                      label: m === 'curvedness' ? workbenchText('WorkbenchDisplayMode.howTight') : workbenchText('WorkbenchDisplayMode.gaussian'),
+                    }))} />
                   <div style={{ height: 8, borderRadius: 2, background: `linear-gradient(to right, ${CURVATURE_STOPS.map((c) => `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`).join(', ')})` }} />
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10 }}>
                     {curvSettings.mode === 'gaussian'

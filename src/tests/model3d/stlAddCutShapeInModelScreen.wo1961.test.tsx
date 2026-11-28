@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-1961: "Add or cut a shape" lives in the Model screen.
 //
@@ -39,7 +40,7 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
 
 const { useCamStore } = await import('../../store')
 const { SolidsWorkbenchPage } = await import('../../components/model3d')
-const { GeometryProperties } = await import('../../components/panels/PropertiesPanel')
+const { GeometryProperties } = await import('../support/newUiSurfaces')
 const { createFakeSceneRuntime } = await import('./fakeSceneRuntime')
 const { createFakeGeomClient } = await import('./fakeGeomClient')
 const { waitForLoadedModel3d: waitFor } = await import('./loadTolerantWaitFor')
@@ -49,14 +50,14 @@ type MeshEditRecord = import('../../mesh/edit').MeshEditRecord
 type FakeSceneRuntime = ReturnType<typeof createFakeSceneRuntime>
 
 function fixtureBytes(path: string): ArrayBuffer {
-  const bytes = readFileSync(resolve(__dirname, path))
+  const bytes = readFileSync(fixturePath(resolve(__dirname, path)))
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 // 80 x 80 x 12 plate centred on the origin, top face at Z 12; a through hole
 // at (-20, -20), a counterbore at (20, -20), a countersink at (-20, 20) and a
 // 12 mm boss (to Z 17) at (20, 20). (0, 0) and (0, -20) are plain plate.
-const PLATE = '../evidence/WO-1846/acceptance-plate.stl'
-const EVIDENCE = resolve(__dirname, '../evidence/WO-1961')
+const PLATE = '../fixtures/WO-1846/acceptance-plate.stl'
+const EVIDENCE = resolve(__dirname, '../../../.test-scratch/src/tests/evidence/WO-1961')
 
 function stlRow(id: string, name: string): ImportedGeometry {
   return {
@@ -260,7 +261,7 @@ describe('WO-1961: Setup\'s Properties panel for an STL', () => {
     cache.set('plate', fixtureBytes(PLATE))
     act(() => { useCamStore.setState((s) => ({ project: { ...s.project, geometry: [geo] } })) })
     const { container } = render(<GeometryProperties geo={geo} />)
-    await waitFor(() => expect(screen.getByTestId('geo-bbox-size')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('part-size')).toBeTruthy())
     // Let the panel's cached-STL read settle - on main that read is what put
     // the shape control up.
     await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
@@ -271,9 +272,12 @@ describe('WO-1961: Setup\'s Properties panel for an STL', () => {
 
     expect(screen.queryByText('Add or cut a shape')).toBeNull()
     expect(ids.filter((id) => id.startsWith('pp-shape-edit'))).toEqual([])
-    const main = readFileSync(resolve(EVIDENCE, 'setup-panel-testids-main.txt'), 'utf-8').split(/\r?\n/).filter(Boolean)
-    // Main rendered the shape control here (the negative control's witness).
-    expect(main).toContain('pp-shape-edit-apply')
-    expect(ids).toEqual(main.filter((id) => !id.startsWith('pp-shape-edit')))
+    // Owner 2026-11-04 / ADR-0040: pin the New UI Part card, which replaced the Classic cascade.
+    expect(screen.getByTestId('part-size').textContent).toBe('80 x 80 x 17 mm')
+    expect(ids).toEqual([
+      'part-card', 'part-duplicate', 'part-lock', 'part-name',
+      'part-position-x', 'part-position-y', 'part-position-z', 'part-remove',
+      'part-rotation-x', 'part-rotation-y', 'part-rotation-z', 'part-size',
+    ])
   }, 30_000)
 })

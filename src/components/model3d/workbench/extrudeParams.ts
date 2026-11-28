@@ -28,11 +28,18 @@
 // chain's persisted travel direction; buildExtrudeRequest is told the profile
 // is a chain (`openChain`) and refuses a solid by name - an open chain is never
 // filled, closed or swapped for a region.
+//
+// WO-3239: `output` says what the extrude makes - 'solid' (absent) exactly as
+// before, or 'surface': the chosen open chain, or every loop of the chosen
+// closed regions, swept as WIRES into an exact uncapped sheet. A surface is
+// NewBody only and never Thin; buildExtrudeRequest refuses either by name and
+// sends the kernel the request union's `wires` branch, never a filled profile.
 
 import { textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 const thinText = textFor('thin-extrude.wo3234')
 const thinOpenText = textFor('thin-open-extrude.wo3237')
+const surfaceText = textFor('surface-extrude.wo3239')
 import type {
   BodyHandle,
   ExtrudeEndTargetIdentity,
@@ -47,6 +54,8 @@ import type {
   ResolvedExtrudeTarget,
   ThinExtrudeSide,
   ThinOpenSide,
+  ExtrudeOutput,
+  ExtrudeWireChain,
 } from '../../../geom/geom-service'
 import type { BodyTargetLineageResolution } from '../bodyLineage'
 
@@ -151,6 +160,38 @@ export const THIN_OPEN_WALL_SIDE_LABELS: Record<ThinOpenSide, string> = {
 
 export function isThinOpenWallSide(v: unknown): v is ThinOpenSide {
   return typeof v === 'string' && (THIN_OPEN_WALL_SIDES as readonly string[]).includes(v)
+}
+
+export const EXTRUDE_OUTPUTS = ['solid', 'surface'] as const satisfies readonly ExtrudeOutput[]
+
+export const DEFAULT_EXTRUDE_OUTPUT: ExtrudeOutput = 'solid'
+
+export function isExtrudeOutput(v: unknown): v is ExtrudeOutput {
+  return typeof v === 'string' && (EXTRUDE_OUTPUTS as readonly string[]).includes(v)
+}
+
+/** WO-3239: the payload's output onto the kernel request. Absent or 'solid'
+ *  is the ordinary solid / Thin wall and reads nothing else. 'surface' is a
+ *  new body only (Add / Remove / Intersect refuse by name: a sheet is not a
+ *  solid Boolean tool) and never Thin. Anything else refuses by name. */
+export function resolveExtrudeOutput(payload: ExtrudeParamsInput, op: ExtrudeRequest['op'], rawMode: string): ExtrudeOutputResolution {
+  const output = payload.output === undefined ? DEFAULT_EXTRUDE_OUTPUT : payload.output
+  if (!isExtrudeOutput(output)) return { ok: false, reason: surfaceText('unknownOutput', { output: String(output) }) }
+  if (output === 'solid') return { ok: true, output }
+  if (op !== 'newBody') return { ok: false, reason: surfaceText('newBodyOnly', { mode: rawMode }) }
+  if (payload.wallMode !== undefined && payload.wallMode !== 'solid') return { ok: false, reason: surfaceText('notThin') }
+  return { ok: true, output }
+}
+
+/** WO-3239: the payload's output intent, checked against its Boolean and wall. */
+export type ExtrudeOutputResolution =
+  | { ok: true; output: ExtrudeOutput }
+  | { ok: false; reason: string }
+
+/** WO-3239: Output labels for the dialog. */
+export const EXTRUDE_OUTPUT_LABELS: Record<ExtrudeOutput, string> = {
+  get solid() { return surfaceText('outputSolid') },
+  get surface() { return surfaceText('outputSurface') },
 }
 
 export type ExtrudeWallResolution =
@@ -274,6 +315,8 @@ export interface ExtrudeParamsInput {
   /** WO-3234: read only when wallMode is 'thin'. */
   wallThickness?: unknown
   wallSide?: unknown
+  /** WO-3239: 'solid' | 'surface'; absent = solid. */
+  output?: unknown
 }
 
 export type ExtrudeRequestBuild =
@@ -454,6 +497,11 @@ export function buildExtrudeRequest(args: BuildExtrudeRequestArgs): ExtrudeReque
     return { ok: false, reason: workbenchText('extrudeParams.unknownExtrudeBooleanMode', { value1: String(String(rawMode)) }) }
   }
   const op = extrudeKernelOp(rawMode)
+  // WO-3239: a surface is decided before any Boolean target or wall is read,
+  // so Add / Remove / Intersect on a sheet refuses as what it is, and an open
+  // chain chosen for a surface is not sent to the Thin-only rule.
+  const output = resolveExtrudeOutput(payload, op, rawMode)
+  if (!output.ok) return output
 
   let targetId: string | undefined
   let target: BodyHandle | undefined
@@ -506,7 +554,7 @@ export function buildExtrudeRequest(args: BuildExtrudeRequestArgs): ExtrudeReque
   if (!isExtrudeEndCondition(rawEnd)) {
     return { ok: false, reason: workbenchText('extrudeParams.unknownExtrudeEndCondition', { value1: String(String(rawEnd)) }) }
   }
-  const wall = resolveExtrudeWall(payload, args.openChain === true)
+  const wall: ExtrudeWallResolution = output.output === 'surface' ? { ok: true } : resolveExtrudeWall(payload, args.openChain === true)
   if (!wall.ok) return wall
 
   let end: ExtrudeEnd
@@ -613,15 +661,31 @@ export function buildExtrudeRequest(args: BuildExtrudeRequestArgs): ExtrudeReque
     }
   }
 
-  const req: ExtrudeRequest = {
-    featureId,
-    profiles,
+  const placement = {
     end,
     op,
     ...(target !== undefined ? { target } : {}),
     ...(modelItemId !== undefined ? { modelItemId } : {}),
-    ...(wall.thin !== undefined ? { thin: wall.thin } : {}),
   }
+  // WO-3239: a surface sweeps wires - the open chain as it travels, or every
+  // loop of every chosen region as a closed boundary. Nothing is filled.
+  const req: ExtrudeRequest = output.output === 'surface'
+    ? {
+        featureId,
+        wires: {
+          sketchId: profiles[0].sketchId,
+          plane: profiles[0].plane,
+          chains: profiles.flatMap((profile) => profile.loops.map((segments) => ({ segments, closed: args.openChain !== true }))) as [ExtrudeWireChain, ...ExtrudeWireChain[]],
+        },
+        ...placement,
+        output: 'surface',
+      }
+    : {
+        featureId,
+        profiles,
+        ...placement,
+        ...(wall.thin !== undefined ? { thin: wall.thin } : {}),
+      }
   return op === 'newBody'
     ? { ok: true, req }
     : { ok: true, req, hideTargetId: targetId }

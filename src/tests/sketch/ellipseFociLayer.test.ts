@@ -21,7 +21,7 @@ const ELLIPSE: SketchEntity = {
 
 function sketchWith(entities: SketchEntity[]): Sketch {
   return {
-    id: 'sk', layerId: 'L',
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
     entities, constraints: [], dimensions: [], solveStatus: null,
   }
 }

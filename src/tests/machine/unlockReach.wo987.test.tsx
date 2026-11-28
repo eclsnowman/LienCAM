@@ -75,7 +75,10 @@ describe('WO-987 Unlock reachability', () => {
     const unlock = vi.spyOn(getMachineController(), 'unlock').mockReturnValue(true)
     render(<JogPanel />)
 
-    fireEvent.click(unlockButton())
+    const button = unlockButton()
+    expect(button.disabled).toBe(true)
+    // A native operator click respects the live DOM disabled property.
+    button.click()
 
     expect(unlock).not.toHaveBeenCalled()
   })

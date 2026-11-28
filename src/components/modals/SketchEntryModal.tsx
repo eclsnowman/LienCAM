@@ -17,20 +17,27 @@
 
 import { useText } from '../../i18n'
 import { useEffect, useState } from 'react'
-import { X, PenTool, FilePlus, MousePointer2 } from 'lucide-react'
+import { X, PenTool, FilePlus, MousePointer2 } from './modalIcons'
 import { useCamStore } from '../../store'
 import { listSketchEntryCandidates } from '../../lib/sketch/entryChooser'
 import type { VpHandle } from '../panels/DesignTree'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 const getVp = (): VpHandle | null =>
   ((window as unknown as Record<string, unknown>).__cncViewport as VpHandle) ?? null
+
+/** Every sketch the editor can open, as the chooser lists them; the New UI's Sketch Browser reads
+ *  the same list. */
+export function useSketchEntryCandidates() {
+  const geometry = useCamStore((s) => s.project.geometry)
+  return listSketchEntryCandidates(geometry)
+}
 
 export function SketchEntryModal() {
   const workbenchText = useText('sketch-and-model-workbench')
   const activeModal = useCamStore((s) => s.activeModal)
   const closeModal = useCamStore((s) => s.closeModal)
-  const geometry = useCamStore((s) => s.project.geometry)
   const startNewSketch = useCamStore((s) => s.startNewSketch)
   const openSketchForLayer = useCamStore((s) => s.openSketchForLayer)
   // NAV-SKETCH-TAB-SELECTION (Stage 5): set by enterSketchWorkspace when the
@@ -74,7 +81,7 @@ export function SketchEntryModal() {
     setPickedGeoId(filterGeoId)
   }, [open, filterGeoId])
 
-  const candidates = listSketchEntryCandidates(geometry)
+  const candidates = useSketchEntryCandidates()
   const groups: {
     geoId: string
     containerName: string
@@ -209,6 +216,7 @@ export function SketchEntryModal() {
   return (
     // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- MODAL-
     // GOVERNED scrim in the UI-70 census.
+    <ModalHost>
     <div className="modal-backdrop" data-ui78-sanctioned="" onMouseDown={closeChooser}>
       <div
         className="modal-container sketch-entry-modal"
@@ -297,5 +305,6 @@ export function SketchEntryModal() {
         </div>
       </div>
     </div>
+    </ModalHost>
   )
 }

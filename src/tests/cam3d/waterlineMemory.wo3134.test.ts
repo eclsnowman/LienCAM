@@ -141,6 +141,115 @@ describe('WO-3134 real shipped-native ownership', () => {
   const sampling = waterlineSamplingFor(0.05);
   const ball = { kind: 'ball' as const, diameter: 6 };
 
+  it('indexes Z spans before native upload, keeping shaft contacts and cloned-input invalidation', async () => {
+    const mesh = boxMesh();
+    const positions = [...mesh.positions];
+    const indices = [...mesh.indices];
+    for (let i = 0; i < 128; i++) {
+      const vertex = positions.length / 3;
+      positions.push(8, 8, -2, 12, 8, -2, 10, 12, -2);
+      indices.push(vertex, vertex + 1, vertex + 2);
+    }
+    const part = { ...mesh, positions: new Float32Array(positions), indices: new Uint32Array(indices),
+      bounds: { min: [0, 0, -2] as [number, number, number], max: mesh.bounds.max } };
+    const before = nativeSnapshot();
+    const slicer = createOclWaterlineSlicer({ loadNative: async () => native, retainNativeSurface: true });
+    const start = allocations.Triangle ?? 0;
+    try {
+      const loops = await slicer.slice(part, ball, 8, sampling);
+      // Ten box triangles can contact the cutter at/above its tip; the
+      // index retains two partition anchors and excludes the buried block.
+      expect((allocations.Triangle ?? 0) - start).toBe(12);
+      expect(loops).toHaveLength(1);
+      const clone = structuredClone(part);
+      expect(await slicer.slice(clone, ball, 8, sampling)).toEqual(loops);
+      expect((allocations.Triangle ?? 0) - start).toBe(12);
+      // A horizontal face ABOVE the tip can meet the shaft. It must be
+      // uploaded after an in-place edit, even though it misses the tip plane.
+      for (let v = mesh.positions.length + 2; v < mesh.positions.length + 9; v += 3) clone.positions[v] = 9;
+      await slicer.slice(clone, ball, 8, sampling);
+      expect((allocations.Triangle ?? 0) - start).toBe(25);
+    } finally { await slicer.dispose?.(); }
+    expectReleased(before);
+  }, 60_000);
+
+  it('retains one immutable native surface for equal cloned geometry and releases it explicitly', async () => {
+    const before = nativeSnapshot(),count=allocations.STLSurf ?? 0;
+    const slicer = createOclWaterlineSlicer({ loadNative: async () => native, retainNativeSurface: true });
+    try {
+      const first=await slicer.slice(mesh,ball,8,sampling);
+      await slicer.slice(structuredClone(mesh),ball,7,sampling);
+      const repeated=await slicer.slice(structuredClone(mesh),ball,8,sampling);
+      expect(repeated.map(r=>Array.from(r))).toEqual(first.map(r=>Array.from(r)));
+      expect((allocations.STLSurf ?? 0)-count).toBe(1);
+      expect(live.STLSurf-(before.STLSurf ?? 0)).toBe(1);
+      const changed=structuredClone(mesh);changed.positions[0]+=.125;
+      await slicer.slice(changed,ball,8,sampling);
+      expect((allocations.STLSurf ?? 0)-count).toBe(2);
+      expect(live.STLSurf-(before.STLSurf ?? 0)).toBe(1);
+      changed.positions[0]+=.125;
+      await slicer.slice(changed,ball,8,sampling);
+      expect((allocations.STLSurf ?? 0)-count).toBe(3);
+      // Change an active top face; the bottom face is outside this Z slice.
+      const swap=changed.indices[6];changed.indices[6]=changed.indices[7];changed.indices[7]=swap;
+      await slicer.slice(changed,ball,8,sampling);
+      expect((allocations.STLSurf ?? 0)-count).toBe(4);
+      expect(live.STLSurf-(before.STLSurf ?? 0)).toBe(1);
+    } finally { await slicer.dispose?.(); }
+    expectReleased(before);
+  },60_000);
+
+  it('evicts retained inputs on failed copies and runs, and recovers without native leaks',async()=>{
+    const before=nativeSnapshot();
+    const slicer=createOclWaterlineSlicer({loadNative:async()=>native,retainNativeSurface:true});
+    try {
+      await slicer.slice(mesh,ball,8,sampling);
+      failPointCopy=true;
+      try {await expect(slicer.slice(mesh,ball,8,sampling)).rejects.toThrow('result copy failure');}
+      finally {failPointCopy=false;}
+      expectReleased(before);
+      await slicer.slice(mesh,ball,7,sampling);
+      failTriangleCopy=true;
+      try {
+        const changed=structuredClone(mesh);changed.positions[0]+=.25;
+        await expect(slicer.slice(changed,ball,8,sampling)).rejects.toThrow('triangle copy failure');
+      } finally {failTriangleCopy=false;}
+      expectReleased(before);
+      await slicer.slice(mesh,ball,8,sampling);
+      failRun='WO-3134 recoverable retained-input failure';failOperationDelete=true;
+      try {await expect(slicer.slice(mesh,ball,8,sampling)).rejects.toThrow('recoverable retained-input failure');}
+      finally {failRun=null;failOperationDelete=false;}
+      expectReleased(before);
+      expect(await slicer.slice(mesh,ball,7,sampling)).toHaveLength(1);
+    } finally {await slicer.dispose?.();}
+    expectReleased(before);
+  },60_000);
+
+  it('disposes after a slice started before its asynchronous module load finishes',async()=>{
+    const before=nativeSnapshot();
+    const slicer=createOclWaterlineSlicer({loadNative:async()=>native,retainNativeSurface:true});
+    try {
+      const active=slicer.slice(mesh,ball,8,sampling);
+      const release=slicer.dispose?.();
+      expect(await active).toHaveLength(1);
+      await release;
+      expectReleased(before);
+    } finally {await slicer.dispose?.();}
+    expectReleased(before);
+  },60_000);
+
+  it('drains every tile of an already-started slice before disposing its retained input',async()=>{
+    const before=nativeSnapshot();
+    const slicer=createOclWaterlineSlicer({loadNative:async()=>native,retainNativeSurface:true,maxFootprintRatio:20});
+    try {
+      const active=slicer.slice(mesh,ball,8,sampling),release=slicer.dispose?.();
+      expect((await active).length).toBeGreaterThan(0);
+      await release;
+      expectReleased(before);
+    } finally {await slicer.dispose?.();}
+    expectReleased(before);
+  },60_000);
+
   it('releases independent inputs and result handles and preserves copied loops across jobs and slicers', async () => {
     const before = nativeSnapshot();
     const slicer = createOclWaterlineSlicer({ loadNative: async () => native });
@@ -219,8 +328,8 @@ describe('WO-3134 supported Node runtime', () => {
     // Vite supplies named CJS interop that a direct Node import does not.
     // Execute the same production source with Node's type stripper as well.
     const direct = execFileSync(process.execPath, [
-      '--experimental-strip-types', '--loader', './src/tests/evidence/WO-3134/node-ts-resolve.mjs',
-      'src/tests/evidence/WO-3134/node-runtime-probe.mjs',
+      '--experimental-strip-types', '--loader', './src/tests/fixtures/WO-3134/node-ts-resolve.mjs',
+      'src/tests/fixtures/WO-3134/node-runtime-probe.mjs',
     ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     expect(JSON.parse(direct)).toMatchObject({ dom: false, injectedModule: false, loops: 1, repeatedEqual: true });
   }, 60_000);

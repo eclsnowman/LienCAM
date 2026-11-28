@@ -106,6 +106,9 @@ export class SketchInteraction {
   private pointerDown: { x: number; y: number; hit: SketchPickHit | null } | null = null
   private marqueeDiv: HTMLDivElement | null = null
   private keyHandler: ((e: KeyboardEvent) => void) | null = null
+  /** When the window keys were armed (performance.now()): a keydown that began before then opened
+   *  this session (the New UI's Design key), so it is not also a sketch shortcut. */
+  private keysArmedAt = 0
   /** Live DOM dimension VALUE-LABEL drag (press on a `[data-dim-id]` element in the host's overlay
    *  surface). `moved` latches past the 3px threshold: below it the gesture is a click-select, at
    *  or above it the label repositions (pure display data, never a solve). */
@@ -466,6 +469,7 @@ export class SketchInteraction {
    *  unlisted listener. Idempotent via the null-handler guard in resumeWindowKeys / at call sites. */
   private attachWindowKeys(): void {
     this.keyHandler = this.handleKeyDown
+    this.keysArmedAt = typeof performance === 'undefined' ? 0 : performance.now()
     window.addEventListener('keydown', this.keyHandler)
     // Observe modifier release even in an editor, and click-away modifiers
     // before native blur. These never consume an event or arm a shortcut.
@@ -668,6 +672,7 @@ export class SketchInteraction {
   private clearCreationModifiers = () => sketcherTools.trackCreationModifiers(false)
 
   private handleKeyDown = (e: KeyboardEvent) => {
+    if (e.timeStamp < this.keysArmedAt) return
     this.handleCreationModifiers(e)
     // Escape during a staged size drag cancels the GESTURE, not the
     // selected corner set: restore the pointerdown size through the same
@@ -730,6 +735,16 @@ export class SketchInteraction {
     if (clipboardChord && e.key.toLowerCase() === 'v') {
       e.preventDefault()
       sketcherTools.pasteSelection(this.lastCursor ?? undefined)
+      return
+    }
+    if (clipboardChord && e.key.toLowerCase() === 'd') {
+      e.preventDefault() // the browser's own Ctrl+D is Bookmark this page
+      sketcherTools.duplicateSelection()
+      return
+    }
+    if (clipboardChord && e.key.toLowerCase() === 'a') {
+      e.preventDefault() // never the page's select-all
+      sketcherTools.selectAllEntities()
       return
     }
     const nudgeStep = e.shiftKey ? 1 : 0.1

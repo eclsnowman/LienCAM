@@ -1,4 +1,6 @@
+import { machineControllerDefinition } from '../../../types'
 import { textFor, useText } from '../../../i18n'
+import { Toggle } from '../../kit'
 const controlText = textFor('control-screens-not-probing')
 
 import { OptionalNumericInput } from '../../ui/NumericInput'
@@ -36,6 +38,7 @@ function DefinitionPinField({ label, name, testId, value, onChange }: {
       data-testid={testId}
       data-wired=""
       data-tooltip={controlText('DriveSignalsSection.text001', { value1: String(name) })}
+      data-negate-unknown={value.negate === null ? '' : undefined}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 4,
         fontSize: 'var(--font-size-sm)', color: 'var(--text-secondary)',
@@ -54,18 +57,18 @@ function DefinitionPinField({ label, name, testId, value, onChange }: {
         invalid={false}
         onChange={(pin) => { onChange({ ...value, pin }) }}
       />
-      <input
-        type="checkbox"
-        aria-label={controlText('DriveSignalsSection.text004', { value1: String(name) })}
+      <span
+        style={{ display: 'inline-flex' }}
         data-tooltip={value.negate === null
           ? controlText('DriveSignalsSection.text005')
           : controlText('DriveSignalsSection.text006')}
-        ref={(element) => { if (element) element.indeterminate = value.negate === null }}
-        data-negate-unknown={value.negate === null ? '' : undefined}
-        checked={value.negate === true}
-        onChange={(event) => { onChange({ ...value, negate: event.target.checked }) }}
-        style={{ margin: 0 }}
-      />
+      ><Toggle
+        label=""
+        ariaLabel={controlText('DriveSignalsSection.text004', { value1: String(name) })}
+        mixed={value.negate === null}
+        on={value.negate === true}
+        onChange={(on) => { onChange({ ...value, negate: on }) }}
+      /></span>
     </div>
   )
 }
@@ -78,15 +81,15 @@ function DefinitionPinField({ label, name, testId, value, onChange }: {
  */
 export function DriveFaultInputsSection({ machine, onChange }: DefinitionEditProps) {
   useText('control-screens-not-probing')
-  const inputs = machine.controllerDefinition?.driveFaultInputs ?? []
+  const inputs = machineControllerDefinition(machine)?.driveFaultInputs ?? []
 
   const writeInputs = (next: PinRef[]): void => {
-    onChange((current) => current.controllerDefinition === undefined
+    onChange((current) => machineControllerDefinition(current) === undefined
       ? current
       : {
           ...current,
           controllerDefinition: {
-            ...current.controllerDefinition,
+            ...machineControllerDefinition(current)!,
             driveFaultInputs: next,
           },
         })
@@ -168,12 +171,12 @@ export function DriveFaultInputsSection({ machine, onChange }: DefinitionEditPro
  */
 export function ChargePumpSection({ machine, onChange }: DefinitionEditProps) {
   useText('control-screens-not-probing')
-  const pump = machine.controllerDefinition?.chargePump
+  const pump = machineControllerDefinition(machine)?.chargePump
 
   const writePump = (next: ChargePumpDefinition | undefined): void => {
     onChange((current) => {
-      if (current.controllerDefinition === undefined) return current
-      const controllerDefinition = { ...current.controllerDefinition }
+      if (machineControllerDefinition(current) === undefined) return current
+      const controllerDefinition = { ...machineControllerDefinition(current)! }
       if (next === undefined) delete controllerDefinition.chargePump
       else controllerDefinition.chargePump = next
       return { ...current, controllerDefinition }

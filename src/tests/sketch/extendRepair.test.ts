@@ -39,7 +39,7 @@ function doc(
 
 function asSketch(d: SketchDocTransform): Sketch {
   return {
-    id: 'sk', layerId: 'layer',
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities: d.entities, constraints: d.constraints, dimensions: d.dimensions,
     solveStatus: null,
   }

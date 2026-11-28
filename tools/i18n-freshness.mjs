@@ -292,8 +292,38 @@ export function renderReport(report) {
     ...report.affected.map(row => `${row.language} ${row.state} ${row.key}`)].join('\n') + '\n'
 }
 
+/** P11-7 (Owner 2026-11-13): list every untranslated (missing) key per locale
+ *  with its count. Informational CI guard: lists keys and exits 0. */
+export function missingKeysReport(report) {
+  const missing = Object.fromEntries(report.languages.map(language => [
+    language,
+    sorted(report.rows.filter(row => row.language === language && row.state === 'missing').map(row => row.key)),
+  ]))
+  const counts = Object.fromEntries(report.languages.map(language => [language, missing[language].length]))
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0)
+  return {
+    schemaVersion: 1,
+    policy: 'Untranslated keys per locale (list only; does not fail the build).',
+    languages: [...report.languages],
+    counts,
+    total,
+    missing,
+  }
+}
+
+export function renderMissingKeys(untranslated) {
+  const lines = [untranslated.policy]
+  for (const language of untranslated.languages) {
+    const keys = untranslated.missing[language] || []
+    lines.push(`${language}: ${keys.length} missing key(s)`)
+    for (const key of keys) lines.push(`  ${key}`)
+  }
+  lines.push(`Total untranslated keys: ${untranslated.total} across ${untranslated.languages.length} locale(s)`)
+  return lines.join('\n') + '\n'
+}
+
 async function main(args) {
-  const options = {}, flags = new Set(['--json', '--snapshot', '--bootstrap', '--associate', '--all', '--runtime', '--write-runtime', '--check-runtime'])
+  const options = {}, flags = new Set(['--json', '--snapshot', '--bootstrap', '--associate', '--all', '--runtime', '--write-runtime', '--check-runtime', '--missing'])
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]
     if (flags.has(arg)) options[arg.slice(2)] = true
@@ -304,7 +334,7 @@ async function main(args) {
       else options[arg.slice(2)] = value
     } else throw new Error(`Unknown freshness argument: ${arg}`)
   }
-  const modes = ['snapshot', 'bootstrap', 'associate', 'runtime', 'write-runtime', 'check-runtime'].filter(mode => options[mode])
+  const modes = ['snapshot', 'bootstrap', 'associate', 'runtime', 'write-runtime', 'check-runtime', 'missing'].filter(mode => options[mode])
   if (modes.length > 1) throw new Error(`Choose one of --${modes.join(', --')}`)
   if (options.all && !options.bootstrap) throw new Error('--all selects bootstrap keys; use it with --bootstrap')
   const snapshot = await loadSnapshot(ROOT)
@@ -320,6 +350,10 @@ async function main(args) {
   }
   const previous = options.previous ? readJson(resolve(ROOT, options.previous)) : undefined
   const report = reportFreshness(snapshot, metadata, { previous })
+  if (options.missing) {
+    const missing = missingKeysReport(report)
+    return process.stdout.write(options.json ? JSON.stringify(missing, null, 2) + '\n' : renderMissingKeys(missing))
+  }
   if (options.runtime || options['write-runtime'] || options['check-runtime']) {
     const text = renderRuntime(runtimeFallback(report)), file = resolve(ROOT, RUNTIME_FILE)
     if (options.runtime) return process.stdout.write(text)

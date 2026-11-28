@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 // WO-2847 (ADR-0058 V6): UC100.dll starts a controller firmware update by
@@ -20,11 +21,12 @@ import nodePath from 'node:path'
 import nodeProcess from 'node:process'
 import vm from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { takeNativeRehearsalKit } from '../helpers/nativeRehearsalKitLock'
 import type { BridgeClientMessage, BridgeMessage, BridgeTransportEvents } from '../../lib/machine/bridgeTransport'
 import type { ConsoleEntry, ControllerEvents } from '../../lib/machine/controller'
 
-const machineSource = readFileSync('pendant/uccnc-bridge/Machine.cs', 'utf8').replace(/\r\n/g, '\n')
-const bridgeSource = readFileSync('pendant/uccnc-bridge/Bridge.cs', 'utf8').replace(/\r\n/g, '\n')
+const machineSource = readFileSync(fixturePath('pendant/uccnc-bridge/Machine.cs'), 'utf8').replace(/\r\n/g, '\n')
+const bridgeSource = readFileSync(fixturePath('pendant/uccnc-bridge/Bridge.cs'), 'utf8').replace(/\r\n/g, '\n')
 
 const IN_PROGRESS = '[bridge] CONTROLLER FIRMWARE UPDATE IN PROGRESS'
 const FINISHED = '[bridge] CONTROLLER FIRMWARE UPDATE FINISHED'
@@ -179,7 +181,7 @@ ${openDecisionSource()}
   public bool boardLost = true;
   public int openBoard = 1;
   string openProfilePath = "profile.pro";
-  int notOpenStreak, reopenAttempts, lastReopenTick;
+  int notOpenStreak, reopenAttempts, lastReopenTick, reopenStartedTick;
   bool staleHandleClosed;
   const int ReopenIntervalMs = 0;
   int injectReopenFailures, injectUnconfiguredReopens;
@@ -687,22 +689,30 @@ describe('WO-2847 screen receipts by id, after console acceptance', () => {
     expect(resumed.acks()).toEqual([{ t: 'firmwareUpdateAck', id: eventId }])
   })
 
-  it.skipIf(!existsSync(CSC))('compiled bridge retains an overflowed outcome until the current screen acknowledges its exact id', () => {
-    const executable = nodePath.join(nodeProcess.env.TEMP ?? tmpdir(), 'liencam-bridge-desk', 'liencam-bridge.exe')
-    execFileSync(CSC, ['/nologo', '/unsafe', '/platform:x64', '/target:winexe', `/out:${executable}`,
-      ...['Bridge.cs', 'Machine.cs', 'Json.cs', 'Vfd.cs', 'UC100_wrapper.cs'].map((p) => nodePath.resolve('pendant/uccnc-bridge', p))], { stdio: 'pipe' })
-    const output = execFileSync('powershell.exe', ['-NoProfile', '-File',
-      'src/tests/evidence/WO-2847/round5-ack-repro.ps1', '-Exe', executable], { encoding: 'utf8' })
-    const result = JSON.parse(output.trim().split(/\r?\n/).at(-1)!)
-    expect(result.nextHelloOutcomeLines, output).toBe(1)
-    expect(result).toMatchObject({ wireHasExactId: true, exactBoundaryHeld: 1, dropped: 1,
-      outcomeFramesAvailable: 0, ackPingsAvailable: 0, afterUnknownAck: 1,
-      afterStaleSessionAck: 1, afterAcceptedAck: 0, afterDuplicateAck: 0 })
-    expect(result.recordId).toMatch(/^fw[0-9a-f]{32}-\d+$/)
-    const restarted = execFileSync('powershell.exe', ['-NoProfile', '-File',
-      'src/tests/evidence/WO-2847/round5-ack-repro.ps1', '-Exe', executable], { encoding: 'utf8' })
-    expect(JSON.parse(restarted.trim().split(/\r?\n/).at(-1)!).recordId).not.toBe(result.recordId)
-  }, 60_000)
+  it.skipIf(!existsSync(CSC))('compiled bridge retains an overflowed outcome until the current screen acknowledges its exact id', async () => {
+    // Reflection exercises the real receipt queue with the established native
+    // rehearsal build, never a simulated API in the canonical desk executable.
+    // The rehearsal kit folder is shared with other test files; take turns (helper header).
+    const release = await takeNativeRehearsalKit('WO-2847 round 5')
+    try {
+      const executable = nodePath.join(nodeProcess.env.TEMP ?? tmpdir(), 'liencam-native-rehearsal', 'liencam-bridge-sim.exe')
+      execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        'src/tests/fixtures/NATIVE-PROBE-REHEARSAL/build.ps1'], { stdio: 'pipe', timeout: 120_000 })
+      const output = execFileSync('powershell.exe', ['-NoProfile', '-File',
+        'src/tests/fixtures/WO-2847/round5-ack-repro.ps1', '-Exe', executable], { encoding: 'utf8' })
+      const result = JSON.parse(output.trim().split(/\r?\n/).at(-1)!)
+      expect(result.nextHelloOutcomeLines, output).toBe(1)
+      expect(result).toMatchObject({ wireHasExactId: true, exactBoundaryHeld: 1, dropped: 1,
+        outcomeFramesAvailable: 0, ackPingsAvailable: 0, afterUnknownAck: 1,
+        afterStaleSessionAck: 1, afterAcceptedAck: 0, afterDuplicateAck: 0 })
+      expect(result.recordId).toMatch(/^fw[0-9a-f]{32}-\d+$/)
+      const restarted = execFileSync('powershell.exe', ['-NoProfile', '-File',
+        'src/tests/fixtures/WO-2847/round5-ack-repro.ps1', '-Exe', executable], { encoding: 'utf8' })
+      expect(JSON.parse(restarted.trim().split(/\r?\n/).at(-1)!).recordId).not.toBe(result.recordId)
+    } finally {
+      release()
+    }
+  }, 16 * 60_000)
 })
 
 /** The progress line exactly as Machine.cs says it. */
@@ -739,7 +749,7 @@ describe('WO-2847 the bridge waits out a firmware update the DLL started', () =>
   rawRuns = raw
   // WO2847_WRITE_STDOUT=1 refreshes the journey's input (shoot-console.mjs).
   if (raw !== null && nodeProcess.env.WO2847_WRITE_STDOUT === '1') {
-    writeFileSync('src/tests/evidence/WO-2847/bridge-stdout.json', `${JSON.stringify({
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2847/bridge-stdout.json', `${JSON.stringify({
       source: 'fake board, production Machine.cs/Bridge.cs blocks (failedUpdateMessage.wo2847.test.ts runFakeBoard)',
       runs: bridgeStdout,
     }, null, 2)}\n`)
@@ -775,7 +785,7 @@ describe('WO-2847 the bridge waits out a firmware update the DLL started', () =>
     expect(count(run.lines, IN_PROGRESS)).toBe(1)
     expect(count(run.lines, ENDED)).toBe(1)
     expect(run.lines.find((line) => line.startsWith(ENDED)))
-      .toContain(' - the link to the controller failed (rc 4)')
+      .toMatch(/ - the link to the controller failed\b.*\(rc 4\)/)
     // Fix round 3: an AXBB-E is on Ethernet - the line does not say USB.
     expect(run.lines.join(' ')).not.toContain('USB')
     expect(count(run.lines, '[bridge] Open ')).toBe(0)
@@ -936,7 +946,7 @@ describe('WO-2847 the bridge waits out a firmware update the DLL started', () =>
   // The console journey (shoot-console.mjs) replays these runs from
   // bridge-stdout.json; it must be what the production blocks print today.
   it.skipIf(raw === null)('the console journey fixture is the current production stdout for every run it replays', () => {
-    const fixture = JSON.parse(readFileSync('src/tests/evidence/WO-2847/bridge-stdout.json', 'utf8')).runs as Record<string, string[]>
+    const fixture = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2847/bridge-stdout.json'), 'utf8')).runs as Record<string, string[]>
     for (const name of ['hostedStartupFinished', 'hostedStartupEnded', 'hostedQuietReopen']) {
       expect(fixture[name], name).toEqual(bridgeStdout[name])
     }
@@ -1023,7 +1033,7 @@ function loadMain(hooks: { onSpawn?: (child: FakeChild) => void; refuseSockets?:
   }
   const moduleValue = { exports: {} as MainApi }
   const realRequire = electronMainRequire
-  vm.runInNewContext(readFileSync(nodePath.resolve('electron/main.cjs'), 'utf8'), {
+  vm.runInNewContext(readFileSync(fixturePath(nodePath.resolve('electron/main.cjs')), 'utf8'), {
     AbortSignal, Buffer, Date, Promise, Response, URL,
     __dirname: nodePath.resolve('electron'),
     clearTimeout, console, exports: moduleValue.exports, fetch,
@@ -1166,7 +1176,7 @@ describe('WO-2847 every firmware-update line reaches the Control console once', 
    *  run against the real bridgeHost, delivery and console store. */
   async function controlPageConnect(): Promise<string[]> {
     const ts = await import('typescript')
-    const page = readFileSync('src/components/machine/ControlPage.tsx', 'utf8').replace(/\r\n/g, '\n')
+    const page = readFileSync(fixturePath('src/components/machine/ControlPage.tsx'), 'utf8').replace(/\r\n/g, '\n')
     const begin = page.indexOf('  const onConnect = async () => {')
     const end = page.indexOf('  const onDisconnect = async () => {', begin)
     if (begin < 0 || end < 0) throw new Error('ControlPage onConnect is missing')
@@ -1181,6 +1191,8 @@ describe('WO-2847 every firmware-update line reaches the Control console once', 
       kind: 'bridge',
       baud: 115200,
       setConnectError: (text: string | null) => { if (text !== null) panel.push(text) },
+      // Current Control keeps explanatory notes separately from errors.
+      setConnectNote: () => {},
       setBusy: () => {},
       connectMachine: async () => { throw new Error('no socket in this test') },
       controlText: (key: string) => key,
@@ -1244,7 +1256,7 @@ describe('WO-2847 every firmware-update line reaches the Control console once', 
     let texts = consoleTexts()
     expect(texts).toHaveLength(1)
     expect(texts[0]).toMatch(/^\[bridge\] CONTROLLER FIRMWARE UPDATE ENDED /)
-    expect(texts[0]).toContain(' - the link to the controller failed (rc 4)')
+    expect(texts[0]).toMatch(/ - the link to the controller failed\b.*\(rc 4\)/)
     // The progress line of an update that is over is never said late.
     expect(count(texts, IN_PROGRESS)).toBe(0)
 
@@ -1363,7 +1375,7 @@ describe('WO-2847 every firmware-update line reaches the Control console once', 
     const texts = consoleTexts()
     const outcome = texts.filter((text) => text.includes(ENDED))
     expect(outcome).toHaveLength(1)
-    expect(outcome[0]).toMatch(/^\[bridge\] CONTROLLER FIRMWARE UPDATE ENDED .* - the link to the controller failed \(rc 4\)/)
+    expect(outcome[0]).toMatch(/^\[bridge\] CONTROLLER FIRMWARE UPDATE ENDED .* - the link to the controller failed\b.*\(rc 4\)/)
     const pointer = 'Not connected: Connect did not open the controller - see the firmware update line above.'
     expect(texts.filter((text) => text === pointer)).toHaveLength(1)
     expect(texts.indexOf(outcome[0])).toBeLessThan(texts.indexOf(pointer))
@@ -1392,7 +1404,7 @@ describe('WO-2847 every firmware-update line reaches the Control console once', 
   })
 
   it('the Control page delivers host lines from its status poll and before a Connect press says anything', () => {
-    const page = readFileSync('src/components/machine/ControlPage.tsx', 'utf8').replace(/\r\n/g, '\n')
+    const page = readFileSync(fixturePath('src/components/machine/ControlPage.tsx'), 'utf8').replace(/\r\n/g, '\n')
     expect(page).toMatch(/const publish = \(status: BridgeProcessStatus \| null\) => \{\n\s+if \(!current\) return\n\s+sayBridgeConsoleLines\(status\)/)
     expect(page).toMatch(/prepareHostedBridgeForConnect\(\n\s+useUiPrefs\.getState\(\)\.machineLinks\[machine\.id\],\n\s+sayBridgeConsoleLines,\n\s+\)/)
   })

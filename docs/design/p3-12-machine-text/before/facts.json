@@ -1,0 +1,192 @@
+{
+  "records": [
+    {
+      "width": 1680,
+      "height": 979,
+      "jog": {
+        "status": "Gamepad: gamepad not connected",
+        "readout": "1 mm - 1000",
+        "headerHeight": 29,
+        "statusWidth": 125,
+        "statusTextWidth": 198,
+        "clipped": [
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "Gamepad: gamepad not connected",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000"
+        ]
+      }
+    },
+    {
+      "width": 1680,
+      "height": 979,
+      "table": [
+        {
+          "label": "X homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 30,
+          "clipped": true
+        },
+        {
+          "label": "X slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 26,
+          "clipped": true
+        },
+        {
+          "label": "Y homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 30,
+          "clipped": true
+        },
+        {
+          "label": "Y slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 26,
+          "clipped": true
+        },
+        {
+          "label": "Z homing direction",
+          "text": "At max",
+          "needed": 44.95396423339844,
+          "available": 30,
+          "clipped": true
+        },
+        {
+          "label": "Z slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 26,
+          "clipped": true
+        }
+      ]
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "jog": {
+        "status": "Gamepad: gamepad not connected",
+        "readout": "1 mm - 1000",
+        "headerHeight": 29,
+        "statusWidth": 157,
+        "statusTextWidth": 198,
+        "clipped": [
+          "Gamepad: gamepad not connected",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000",
+          "1000"
+        ]
+      }
+    },
+    {
+      "width": 3840,
+      "height": 2160,
+      "table": [
+        {
+          "label": "X homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 31,
+          "clipped": true
+        },
+        {
+          "label": "X slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 27,
+          "clipped": true
+        },
+        {
+          "label": "Y homing direction",
+          "text": "At min",
+          "needed": 41.78996276855469,
+          "available": 31,
+          "clipped": true
+        },
+        {
+          "label": "Y slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 27,
+          "clipped": true
+        },
+        {
+          "label": "Z homing direction",
+          "text": "At max",
+          "needed": 44.95396423339844,
+          "available": 31,
+          "clipped": true
+        },
+        {
+          "label": "Z slave axis",
+          "text": "None",
+          "needed": 33.96397399902344,
+          "available": 27,
+          "clipped": true
+        }
+      ]
+    }
+  ],
+  "failures": [
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips Gamepad: gamepad not connected",
+    "1680: Jog clips 1000",
+    "1680: Jog clips 1000",
+    "1680: Jog clips 1000",
+    "1680: Jog clips 1000",
+    "1680: Jog clips 1000",
+    "1680: Jog clips 1000",
+    "1680: Jog clips 1000",
+    "1680: Jog clips 1000",
+    "1680: X homing direction clips At min (41.78996276855469 > 30)",
+    "1680: X slave axis clips None (33.96397399902344 > 26)",
+    "1680: Y homing direction clips At min (41.78996276855469 > 30)",
+    "1680: Y slave axis clips None (33.96397399902344 > 26)",
+    "1680: Z homing direction clips At max (44.95396423339844 > 30)",
+    "1680: Z slave axis clips None (33.96397399902344 > 26)",
+    "3840: Jog clips Gamepad: gamepad not connected",
+    "3840: Jog clips 1000",
+    "3840: Jog clips 1000",
+    "3840: Jog clips 1000",
+    "3840: Jog clips 1000",
+    "3840: Jog clips 1000",
+    "3840: Jog clips 1000",
+    "3840: Jog clips 1000",
+    "3840: Jog clips 1000",
+    "3840: X homing direction clips At min (41.78996276855469 > 31)",
+    "3840: X slave axis clips None (33.96397399902344 > 27)",
+    "3840: Y homing direction clips At min (41.78996276855469 > 31)",
+    "3840: Y slave axis clips None (33.96397399902344 > 27)",
+    "3840: Z homing direction clips At max (44.95396423339844 > 31)",
+    "3840: Z slave axis clips None (33.96397399902344 > 27)"
+  ]
+}

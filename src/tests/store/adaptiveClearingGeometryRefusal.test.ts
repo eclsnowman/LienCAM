@@ -37,7 +37,7 @@ import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixt
 // requires. (This file must remain an open-loops refusal proof; the D-shape now closes and is proven
 // cuttable in loop-consumer-census.test.ts / bake.test.ts instead.)
 function sketch(entities: SketchEntity[]): Sketch {
-  return { id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 const ellipticalArc = (id: string, majorRadius: number, minorRadius: number, startParam: number, endParam: number): SketchEntity => ({
   id, kind: 'elliptical-arc', construction: false,
@@ -112,12 +112,12 @@ const heights: HeightParams = {
 const passes: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function makeOp(): Operation {
   const params = {
-    geometryId: 'geo-1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.7,
+    geometryId: 'geo-1', loopIds: [],
     stepDistance: 0.4, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
   }
   return {
@@ -358,7 +358,7 @@ describe('toolpathWorker COMPUTE_ADAPTIVE_CLEARING boundary — real self.onmess
     const payload: ACWorkerPayload = {
       opId: 'op-boundary', setupId: 'setup-1',
       params: {
-        geometryId: 'geo-1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.7,
+        geometryId: 'geo-1', loopIds: [],
         stepDistance: 0.4, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
       },
       heights, passes, linking, tool: makeTool(), loops: PARTIAL_ELLIPSE_LOOPS, wcsOrigin: { x: 0, y: 0, z: 0 },

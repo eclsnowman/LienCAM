@@ -1,0 +1,1359 @@
+{
+  "schema": 1,
+  "tier": "smoke",
+  "generatedAt": "2026-11-21T19:20:31.859Z",
+  "reason": "P1-32 at main 4f0e61cdb, linux-x64 cloud host (pin was 11-17). Finish rows: #1468 (Parallel on the shared finish linker): zigzag turnarounds are arcs instead of 3-point fed staples (links/keepDownRides/linkSpike* 27-30 -> 0, flown -27/-32 mm, cut time -0.7%/-1.1%; moves and cutMoves about x2 from arc pieces; stepped-boss rapid +10.7 mm where a fed first descent became a rapid). Rough rows: same toolpath changes the arm64 pin attributes in 4983ca945 (#1441 #1484 #1487 #1483); engagement fraction re-measured by #1518. Cell list: docs/evidence/P1-32/README.md",
+  "rows": [
+    {
+      "key": "engagement-pocket/top/rough-6-flat/bm-flat-6/whole",
+      "opType": "adaptive_3d",
+      "toolId": "bm-flat-6",
+      "toolDiameterMm": 6,
+      "metrics": {
+        "moves": {
+          "value": 4101,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "cutMoves": {
+          "value": 3663,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flownDistanceMm": {
+          "value": 7910.394193,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutLengthMm": {
+          "value": 5418.37127,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "rapidDistanceMm": {
+          "value": 1334.938942,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "links": {
+          "value": 138,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "liftedLinks": {
+          "value": 64,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "keepDownRides": {
+          "value": 74,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "retracts": {
+          "value": 23,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "rapidRepositions": {
+          "value": 22,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "feedLinkMoves": {
+          "value": 369,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "entryCutMoves": {
+          "value": 506,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "entryCutLengthMm": {
+          "value": 197.580093,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "turns": {
+          "value": 2598,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flips": {
+          "value": 360,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "flipRatePct": {
+          "value": 13.856813,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "worstZFlipRatePct": {
+          "value": 14.549654,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "bestZFlipRatePct": {
+          "value": 12.775842,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "scoredZLevels": {
+          "value": 3,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "maxFlipDeg": {
+          "value": 160.024657,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "p95FlipDeg": {
+          "value": 90,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "distinctCutZValues": {
+          "value": 239,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "linkSharpTurns": {
+          "value": 97,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeRides": {
+          "value": 81,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeFeedMm": {
+          "value": 876.828813,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeHopMm": {
+          "value": 804.559711,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeExtraMm": {
+          "value": 72.269102,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeFeedSharePct": {
+          "value": 13.334876,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "minLinkClearanceMm": {
+          "value": 0.05,
+          "band": {
+            "pct": 0.1,
+            "abs": 0.02
+          }
+        },
+        "uncutAreaMm2": {
+          "value": 2360,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "machinedAreaMm2": {
+          "value": 2143,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "removedVolumeMm3": {
+          "value": 25073.099591,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "peakEngagementFraction": {
+          "value": 0.651458,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "p95EngagementFraction": {
+          "value": 0.404984,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "engagementCapFraction": {
+          "value": 0.75,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "engagementOverCapLengthMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "engagementOverCapPct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "measuredCuttingLengthMm": {
+          "value": 4543.527663,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutTimeMs": {
+          "value": 375520.126956,
+          "band": {
+            "pct": 0.03,
+            "abs": 200
+          }
+        },
+        "levelCount": {
+          "value": 4,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "plannedRegions": {
+          "value": 3,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "machinedRegions": {
+          "value": 3,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "skippedRegions": {
+          "value": 0,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "partialRegions": {
+          "value": 0,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        }
+      },
+      "planMs": {
+        "value": 15705.801451,
+        "band": {
+          "pct": 0.6,
+          "abs": 400
+        }
+      },
+      "asserts": {
+        "maxGougeMm": 0,
+        "minCutMarginMm": 0.3,
+        "stockToLeaveMm": 0.3,
+        "gougeToleranceMm": 0.05,
+        "samplesOverPart": 34371,
+        "cutSamplesOverPart": 25894,
+        "steepInteriorSamplesSkipped": 1729
+      }
+    },
+    {
+      "key": "engagement-pocket/top/finish-3-ball/bm-ball-3/whole",
+      "opType": "parallel_3d",
+      "toolId": "bm-ball-3",
+      "toolDiameterMm": 3,
+      "metrics": {
+        "moves": {
+          "value": 1834,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "cutMoves": {
+          "value": 1829,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flownDistanceMm": {
+          "value": 4049.590275,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutLengthMm": {
+          "value": 4014.457633,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "rapidDistanceMm": {
+          "value": 11.327084,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "links": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "liftedLinks": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "keepDownRides": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "retracts": {
+          "value": 1,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "rapidRepositions": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "feedLinkMoves": {
+          "value": 3,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "entryCutMoves": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "entryCutLengthMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "turns": {
+          "value": 915,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flips": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "flipRatePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "worstZFlipRatePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "bestZFlipRatePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "scoredZLevels": {
+          "value": 1,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "maxFlipDeg": {
+          "value": 0,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "p95FlipDeg": {
+          "value": 0,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "distinctCutZValues": {
+          "value": 42,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "linkSharpTurns": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeRides": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeFeedMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeHopMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeExtraMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeFeedSharePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "minLinkClearanceMm": {
+          "value": 10,
+          "band": {
+            "pct": 0.1,
+            "abs": 0.02
+          }
+        },
+        "uncutAreaMm2": {
+          "value": 1364,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "machinedAreaMm2": {
+          "value": 2198.5,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "removedVolumeMm3": {
+          "value": 1698.204137,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "peakEngagementFraction": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "p95EngagementFraction": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "engagementCapFraction": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "engagementOverCapLengthMm": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "engagementOverCapPct": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "measuredCuttingLengthMm": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutTimeMs": {
+          "value": 403104.474298,
+          "band": {
+            "pct": 0.03,
+            "abs": 200
+          }
+        },
+        "levelCount": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "plannedRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "machinedRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "skippedRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "partialRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        }
+      },
+      "planMs": {
+        "value": 2361.568491,
+        "band": {
+          "pct": 0.6,
+          "abs": 400
+        }
+      },
+      "asserts": {
+        "maxGougeMm": 0.089502,
+        "minCutMarginMm": -0.089502,
+        "stockToLeaveMm": 0,
+        "gougeToleranceMm": 0.3,
+        "samplesOverPart": 11987,
+        "cutSamplesOverPart": 11945,
+        "steepInteriorSamplesSkipped": 4263
+      }
+    },
+    {
+      "key": "stepped-boss/top/rough-6-flat/bm-flat-6/whole",
+      "opType": "adaptive_3d",
+      "toolId": "bm-flat-6",
+      "toolDiameterMm": 6,
+      "metrics": {
+        "moves": {
+          "value": 415,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "cutMoves": {
+          "value": 407,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flownDistanceMm": {
+          "value": 1180.805711,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutLengthMm": {
+          "value": 1121.699177,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "rapidDistanceMm": {
+          "value": 34.4,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "links": {
+          "value": 1,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "liftedLinks": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "keepDownRides": {
+          "value": 1,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "retracts": {
+          "value": 1,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "rapidRepositions": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "feedLinkMoves": {
+          "value": 4,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "entryCutMoves": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "entryCutLengthMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "turns": {
+          "value": 292,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flips": {
+          "value": 22,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "flipRatePct": {
+          "value": 7.534247,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "worstZFlipRatePct": {
+          "value": 11.111111,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "bestZFlipRatePct": {
+          "value": 5.699482,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "scoredZLevels": {
+          "value": 2,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "maxFlipDeg": {
+          "value": 49.022111,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "p95FlipDeg": {
+          "value": 45,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "distinctCutZValues": {
+          "value": 2,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "linkSharpTurns": {
+          "value": 2,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeRides": {
+          "value": 1,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeFeedMm": {
+          "value": 24.706534,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeHopMm": {
+          "value": 18.571185,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeExtraMm": {
+          "value": 6.135349,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeFeedSharePct": {
+          "value": 2.15513,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "minLinkClearanceMm": {
+          "value": 0.3,
+          "band": {
+            "pct": 0.1,
+            "abs": 0.02
+          }
+        },
+        "uncutAreaMm2": {
+          "value": 1415.04,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "machinedAreaMm2": {
+          "value": 1393.28,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "removedVolumeMm3": {
+          "value": 10849.215734,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "peakEngagementFraction": {
+          "value": 0.543727,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "p95EngagementFraction": {
+          "value": 0.494964,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "engagementCapFraction": {
+          "value": 0.75,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "engagementOverCapLengthMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "engagementOverCapPct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "measuredCuttingLengthMm": {
+          "value": 1120.286867,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutTimeMs": {
+          "value": 59296.797878,
+          "band": {
+            "pct": 0.03,
+            "abs": 200
+          }
+        },
+        "levelCount": {
+          "value": 3,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "plannedRegions": {
+          "value": 2,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "machinedRegions": {
+          "value": 2,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "skippedRegions": {
+          "value": 0,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "partialRegions": {
+          "value": 0,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        }
+      },
+      "planMs": {
+        "value": 1078.560972,
+        "band": {
+          "pct": 0.6,
+          "abs": 400
+        }
+      },
+      "asserts": {
+        "maxGougeMm": 0,
+        "minCutMarginMm": 0.3,
+        "stockToLeaveMm": 0.3,
+        "gougeToleranceMm": 0.05,
+        "samplesOverPart": 5135,
+        "cutSamplesOverPart": 5065,
+        "steepInteriorSamplesSkipped": 155
+      }
+    },
+    {
+      "key": "stepped-boss/top/finish-3-ball/bm-ball-3/whole",
+      "opType": "parallel_3d",
+      "toolId": "bm-ball-3",
+      "toolDiameterMm": 3,
+      "metrics": {
+        "moves": {
+          "value": 1536,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "cutMoves": {
+          "value": 1532,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flownDistanceMm": {
+          "value": 1654.048677,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutLengthMm": {
+          "value": 1612.54029,
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "rapidDistanceMm": {
+          "value": 41.508387,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "links": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "liftedLinks": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "keepDownRides": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "retracts": {
+          "value": 1,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "rapidRepositions": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "feedLinkMoves": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "entryCutMoves": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "entryCutLengthMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "turns": {
+          "value": 805,
+          "band": {
+            "pct": 0.02,
+            "abs": 2
+          }
+        },
+        "flips": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 2
+          }
+        },
+        "flipRatePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "worstZFlipRatePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "bestZFlipRatePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "scoredZLevels": {
+          "value": 1,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "maxFlipDeg": {
+          "value": 0,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "p95FlipDeg": {
+          "value": 0,
+          "band": {
+            "pct": 0.1,
+            "abs": 1
+          }
+        },
+        "distinctCutZValues": {
+          "value": 81,
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "linkSharpTurns": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeRides": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "linkSpikeFeedMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeHopMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeExtraMm": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "linkSpikeFeedSharePct": {
+          "value": 0,
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "minLinkClearanceMm": {
+          "value": null,
+          "reason": "no non-cutting sample over the part",
+          "band": {
+            "pct": 0.1,
+            "abs": 0.02
+          }
+        },
+        "uncutAreaMm2": {
+          "value": 217.28,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "machinedAreaMm2": {
+          "value": 1347.52,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "removedVolumeMm3": {
+          "value": 400.544754,
+          "band": {
+            "pct": 0.05,
+            "abs": 1
+          }
+        },
+        "peakEngagementFraction": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "p95EngagementFraction": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.02
+          }
+        },
+        "engagementCapFraction": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "engagementOverCapLengthMm": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.5
+          }
+        },
+        "engagementOverCapPct": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.05,
+            "abs": 0.2
+          }
+        },
+        "measuredCuttingLengthMm": {
+          "value": null,
+          "reason": "parallel_3d declares no engagement cap (BenchmarkStep.engagementCapFraction), and measurePathEngagement replays from the UNCUT stock box with no pre-carved-field entry point, so a later step in a chain cannot be measured against the stock it really cuts.",
+          "band": {
+            "pct": 0.02,
+            "abs": 0.5
+          }
+        },
+        "cutTimeMs": {
+          "value": 163274.76587,
+          "band": {
+            "pct": 0.03,
+            "abs": 200
+          }
+        },
+        "levelCount": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "plannedRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "machinedRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "skippedRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        },
+        "partialRegions": {
+          "value": null,
+          "reason": "the application publishes region diagnostics only for adaptive rough (OperationDiagnostics.adaptiveRough); parallel_3d publishes none, and the harness measures the application rather than modelling it. Area coverage for this row is carried by uncutAreaMm2 / machinedAreaMm2 / removedVolumeMm3, which ARE measured.",
+          "band": {
+            "pct": 0,
+            "abs": 0
+          }
+        }
+      },
+      "planMs": {
+        "value": 2588.542241,
+        "band": {
+          "pct": 0.6,
+          "abs": 400
+        }
+      },
+      "asserts": {
+        "maxGougeMm": 0.044533,
+        "minCutMarginMm": -0.044533,
+        "stockToLeaveMm": 0,
+        "gougeToleranceMm": 0.3,
+        "samplesOverPart": 5319,
+        "cutSamplesOverPart": 5319,
+        "steepInteriorSamplesSkipped": 1300
+      }
+    }
+  ]
+}

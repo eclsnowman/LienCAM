@@ -46,8 +46,8 @@ describe('WO-1894 kernel refusal drift (real occt-wasm kernel)', () => {
     const bytes = await engine.serializeBody(fused.ok ? fused.body! : box.body!)
     const restored = await engine.restoreBody(bytes, fused.elementMap!).catch((e) => e)
 
-    mkdirSync('src/tests/evidence/WO-1894', { recursive: true })
-    writeFileSync('src/tests/evidence/WO-1894/probe-result.json', JSON.stringify({
+    mkdirSync('.test-scratch/src/tests/evidence/WO-1894', { recursive: true })
+    writeFileSync('.test-scratch/src/tests/evidence/WO-1894/probe-result.json', JSON.stringify({
       refusals: refused, codes: [...codes], volBefore, booleanOk: fused.ok, volAfter,
       brepBytesBefore: before.byteLength, brepBytesAfter: bytes.byteLength,
       restoreOk: !(restored instanceof Error),

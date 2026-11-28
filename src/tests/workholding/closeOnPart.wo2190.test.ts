@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
-//
-// WO-2190 (workholding assemblies, slice 4): Close on part through the RENDERED
-// vise screen - make a vise in the Properties panel, pick a part, enter a
-// clearance, click Close on part - and the opening it writes: the part's width
-// across the jaw plus the clearance, within the travel, one undo step, one
-// console line. The lib's mesh projection is checked with an exact shape too.
-//
-// Same in-memory Storage shim as viseScreens.wo2172.test.tsx (the store
-// persists on every set()).
+// The New UI gear card closes its jaws on the chosen part in one undo step.
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -37,7 +29,8 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: vi.fn(async () => {}),
 }))
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
+const { addWorkholdingSetup, seedVise, inputOf, typeField, openingOf } = await import('../support/workholdingUi')
 const { useCamStore } = await import('../../store')
 const { workholdingOfGeometry } = await import('../../lib/workholding/vise')
 
@@ -57,18 +50,13 @@ function box(id: string, name: string, size: Vec3, position: Vec3, workholding: 
 }
 
 function state() { return useCamStore.getState() }
-function opening() { return state().project.workholding?.instances[0]?.jointValuesMm.moving }
+const opening = openingOf
 function lastConsole() { return state().consoleEvents[state().consoleEvents.length - 1] }
-
-function typeInto(input: HTMLElement, text: string) {
-  fireEvent.focus(input)
-  fireEvent.change(input, { target: { value: text } })
-  fireEvent.blur(input)
-}
 
 beforeEach(() => {
   act(() => {
     state().newProject()
+    addWorkholdingSetup()
     state().setDisplayUnits('mm')
     // Fixed body 100 x 20 at the origin, jaw beside it along +Y: the vise opens along +Y.
     state().addGeometry(box('geo-fixed', 'Fixed body', { x: 100, y: 20, z: 40 }, ZERO, true))
@@ -81,25 +69,18 @@ beforeEach(() => {
   delete (window as unknown as { __cncViewport?: unknown }).__cncViewport
 })
 
-/** Make vise (travel 0-60, opening 10) through the Properties panel; returns the vise section. */
+/** The production New UI card for a vise already on the bed. */
 function makeVise(): HTMLElement {
+  seedVise(10)
   render(createElement(PropertiesPanel))
-  fireEvent.click(screen.getByTestId('geo-make-vise-btn'))
-  const form = screen.getByTestId('make-vise-form')
-  expect((within(form).getByTestId('make-vise-axis') as HTMLSelectElement).value).toBe('y')
-  typeInto(within(form).getByTestId('make-vise-name'), 'Bench vise')
-  typeInto(within(form).getByTestId('make-vise-min'), '0')
-  typeInto(within(form).getByTestId('make-vise-max'), '60')
-  typeInto(within(form).getByTestId('make-vise-opening'), '10')
-  fireEvent.click(within(form).getByTestId('make-vise-create'))
   expect(opening()).toBe(10)
-  return screen.getByTestId('vise-props')
+  return screen.getByTestId('gear-card')
 }
 
 async function closeOn(props: HTMLElement, partId: string, clearance: string, before: number) {
-  fireEvent.change(within(props).getByTestId('vise-close-part'), { target: { value: partId } })
-  typeInto(within(props).getByTestId('vise-close-clearance'), clearance)
-  fireEvent.click(within(props).getByTestId('vise-close-on-part'))
+  fireEvent.change(within(props).getByTestId('gear-card-close-part').querySelector('select')!, { target: { value: partId } })
+  typeField('gear-card-close-clearance', clearance)
+  fireEvent.click(within(props).getByTestId('gear-card-close-on-part'))
   await waitFor(() => expect(opening()).not.toBe(before))
 }
 
@@ -107,7 +88,7 @@ describe('WO-2190: Close on part sets the vise opening from the part, in one ste
   it('a 40 mm square part + 0.5 clearance -> opening 40.5; one undo step restores 10; the field shows it', async () => {
     const props = makeVise()
     // Only bodies that are not workholding are offered.
-    const options = Array.from((within(props).getByTestId('vise-close-part') as HTMLSelectElement).options).map((o) => o.value)
+    const options = Array.from((within(props).getByTestId('gear-card-close-part').querySelector('select')! as HTMLSelectElement).options).map((o) => o.value)
     expect(options).toEqual(['geo-part', 'geo-wide'])
     const depth = state().projectHistory.length
     const eventsBefore = state().consoleEvents.length
@@ -115,7 +96,7 @@ describe('WO-2190: Close on part sets the vise opening from the part, in one ste
     await closeOn(props, 'geo-part', '0.5', 10)
     expect(opening()).toBeCloseTo(40.5, 9)
     expect(state().projectHistory.length).toBe(depth + 1) // ONE undo step
-    await waitFor(() => expect((screen.getByTestId('vise-opening-input') as HTMLInputElement).value).toBe('40.5'))
+    await waitFor(() => expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(40.5))
     expect(state().consoleEvents.length).toBe(eventsBefore + 1)
     expect(lastConsole().severity).toBe('info')
     expect(lastConsole().message).toBe(
@@ -125,7 +106,7 @@ describe('WO-2190: Close on part sets the vise opening from the part, in one ste
 
     act(() => { state().undo() })
     expect(opening()).toBe(10)
-    await waitFor(() => expect((screen.getByTestId('vise-opening-input') as HTMLInputElement).value).toBe('10'))
+    await waitFor(() => expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(10))
     act(() => { state().redo() })
     expect(opening()).toBeCloseTo(40.5, 9)
   })

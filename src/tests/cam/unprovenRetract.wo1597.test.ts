@@ -162,7 +162,9 @@ describe('WO-1597 a stretch whose only way out is the column it came down', () =
   ]
 
   it('leaves up the plunge column it was proven down, and leaves nothing uncut for want of a way out', () => {
-    const result = trimToolpathToAssemblyReach({ moves, tool: LOLLIPOP, stock: block, allowanceMm: ALLOWANCE })
+    // Owner 11-13 NO AUTO-PLUNGE: the re-entry plunges into standing stock, so the operator chose Plunge
+    // (without it the trim skips both visits and says so, spec E2).
+    const result = trimToolpathToAssemblyReach({ moves, tool: LOLLIPOP, stock: block, allowanceMm: ALLOWANCE, operatorPlunge: true })
     expect(result.trimmed).toBe(true)
     const plunge = result.moves.findIndex((move) => move.role === 'plunge')
     expect(plunge).toBeGreaterThan(0)

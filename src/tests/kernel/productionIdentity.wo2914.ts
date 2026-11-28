@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { expect } from 'vitest'
@@ -23,10 +24,10 @@ export const expiredProof = (wo: string, rerun: string) =>
 export function expectCurrentProductionIdentity(recordedSource: string): boolean {
   if (sameSource([recordedSource])) return true
   const inheritedSource = '4f9a67a9c7d84cd0dcbab97800d806023dca8fd5'
-  const historical = JSON.parse(readFileSync('src/tests/evidence/WO-2906/stick-after.json', 'utf8'))
-  const baseline = JSON.parse(readFileSync('src/tests/evidence/WO-2905/baseline-parity.json', 'utf8'))
-  const inherited = JSON.parse(readFileSync('src/tests/evidence/WO-2906/paired-current-20261017/branch-capture.json', 'utf8'))
-  const current = JSON.parse(readFileSync('src/tests/evidence/WO-2914/stick-current.json', 'utf8'))
+  const historical = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2906/stick-after.json'), 'utf8'))
+  const baseline = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2905/baseline-parity.json'), 'utf8'))
+  const inherited = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2906/paired-current-20261017/branch-capture.json'), 'utf8'))
+  const current = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2914/stick-current.json'), 'utf8'))
   // The original 2906 capture predates two inherited geometry-cache changes.
   // Its fresh paired capture already proved equal output on this branch base.
   // Preserve that equality chain instead of pretending the old sources match.

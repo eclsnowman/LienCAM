@@ -116,6 +116,7 @@ const camOperations: Translation<'cam-operations-new-operation'> = {
     "Shaded_no_edges": "Schattiert, ohne Kanten",
     "Unshaded_wireframe": "Unschattiert (Drahtmodell)",
     "Translucent": "Durchscheinend",
+    "Rendered": "Gerendert",
     "Grid_spacing": "Rasterabstand",
     "Grid_spacing_tooltip": "Rasterabstand ({{p1}})",
     "Height_planes": "Höhenebenen",
@@ -128,7 +129,13 @@ const camOperations: Translation<'cam-operations-new-operation'> = {
     "Axis": "Achse",
     "Flip_side": "Seite wechseln",
     "Drag_plane": "Ebene ziehen",
-    "Clear": "Löschen"
+    "Clear": "Löschen",
+    "needsHeightPlanes": "Zuerst Höhenebenen einschalten.",
+    "needsSectionView": "Zuerst Schnittansicht einschalten."
+  },
+  "ViewportOverlay": {
+    "Link": "Verbindung (nicht schneidend)",
+    "Dismiss_hint": "Hinweis schließen"
   },
   "ViewportToolbar": {
     "Toggle_stock": "Rohteil ein/aus",

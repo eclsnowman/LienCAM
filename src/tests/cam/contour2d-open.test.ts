@@ -67,8 +67,6 @@ const linking: LinkingParams = {
   rampLength: 0,
   leadInRadius: 0,
   leadOutRadius: 0,
-  retractType: 'full',
-  transitionType: 'safe_height',
 }
 
 function passes(over: Partial<PassParams> = {}): PassParams {

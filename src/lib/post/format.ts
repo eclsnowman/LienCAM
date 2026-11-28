@@ -1,14 +1,33 @@
 // ============================================================
 // Number + word formatting for G-code emission (C-P1a)
 // ============================================================
-// Pure string helpers. No I/O, no throwing. Coordinates and feeds are
+// String helpers. Non-finite values throw an internal error which the emitter
+// converts to a structured refusal before returning any output. Coordinates and feeds are
 // formatted to a fixed number of decimals, then trailing zeros are trimmed
 // (3.500 -> "3.5", 3.000 -> "3") so output stays compact and controller-
 // friendly. The decimal separator is always a period; sign is preserved.
 
-/** Format a number to `decimals` fixed places, then trim trailing zeros and a
- *  bare trailing decimal point. -0 collapses to "0". */
+/** Internal refusal; public posting entry points return a diagnostic. */
+export class NonFinitePostNumber extends Error {
+  readonly value: number
+  address: string
+  constructor(value: number, address = 'number') {
+    super(`Cannot post ${address}: ${String(value)} is not a finite number.`)
+    this.value = value
+    this.address = address
+  }
+  opId?: string
+  operation?: string
+  location?: string
+}
+
+export function requireFinitePostNumber(v: number, address = 'number'): void {
+  if (!Number.isFinite(v)) throw new NonFinitePostNumber(v, address)
+}
+
+/** Format a number to `decimals` places and trim zeros. -0 collapses to "0". */
 export function fmtNum(v: number, decimals: number): string {
+  requireFinitePostNumber(v)
   let s = v.toFixed(Math.max(0, decimals))
   if (s.includes('.')) {
     s = s.replace(/0+$/, '') // drop trailing zeros
@@ -24,7 +43,12 @@ export function fmtNum(v: number, decimals: number): string {
 /** Build an address word: letter + formatted value (e.g. word('X', 3.5, 3) ->
  *  "X3.5"). */
 export function word(letter: string, v: number, decimals: number): string {
-  return `${letter}${fmtNum(v, decimals)}`
+  try {
+    return `${letter}${fmtNum(v, decimals)}`
+  } catch (error) {
+    if (error instanceof NonFinitePostNumber) error.address = letter
+    throw error
+  }
 }
 
 // --- units (ADR-0022 export boundary) ---------------------------------------

@@ -23,6 +23,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { typedMock } from '../support/typedMock'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
 import type { ImportedGeometry, Operation, PhysicalStock, Setup, Tool } from '../../types'
+import { openSectionWith } from '../support/oneOpenSection'
 
 // Save and reopen goes through the store's file open; the model caches have no
 // IndexedDB here (same stand-ins as adaptiveFloorFinishWithStock.wo2051).
@@ -42,7 +43,7 @@ const storage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
 const { useCamStore } = await import('../../store')
 const { UCCNC_CONFIG } = await import('../../lib/post')
 const { postProject } = await import('../../lib/post/postProject')
@@ -405,10 +406,8 @@ describe("WO-2516: the operator's choice wins", () => {
 
     act(() => useCamStore.setState(s => ({ project: { ...s.project, activeOperationId: op.id } })))
     render(createElement(PropertiesPanel))
-    await waitFor(() => expect(screen.getByTestId('props-drill-break-through-default-note').textContent)
-      .toBe('Hole with a floor - Break through off by default: the drill stops at the floor.'))
-    expect((screen.getByTestId('props-drill-bore-breakthrough').querySelector('input') as HTMLInputElement).value)
-      .toBe('0.5')
+    openSectionWith('opschema-params.breakthroughMm')
+    expect(Number((screen.getByTestId('opschema-params.breakthroughMm').querySelector('input') as HTMLInputElement).value)).toBe(0.5)
     expect(useCamStore.getState().project.setups[0].operations.find(o => o.id === op.id)!.params)
       .toMatchObject({ breakthroughMm: 0.5 })
   }, 60_000)

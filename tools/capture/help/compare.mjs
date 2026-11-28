@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs'
 import path from 'node:path'
@@ -23,16 +24,16 @@ const hash = p => createHash('sha256').update(fs.readFileSync(p)).digest('hex')
 const esc = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 
 export async function compareAll() {
-  const root = 'src/tests/evidence/WO-2491'
+  const root = '.test-scratch/src/tests/evidence/WO-2491'
   const run = JSON.parse(fs.readFileSync(`${root}/run.json`, 'utf8'))
   const manifestPath = 'public/help/capture-manifest.json'
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
   const sourceCommit = run.sourceCommit
   const topics = new Map(), results = []
   const selected = new Set(process.argv.slice(2).filter(arg => arg !== '--only'))
-  fs.mkdirSync(`${root}/sheets`, { recursive: true })
-  fs.mkdirSync(`${root}/difference`, { recursive: true })
-  fs.mkdirSync(`${root}/after`, { recursive: true })
+  fs.mkdirSync(runEvidencePath(`${root}/sheets`), { recursive: true })
+  fs.mkdirSync(runEvidencePath(`${root}/difference`), { recursive: true })
+  fs.mkdirSync(runEvidencePath(`${root}/after`), { recursive: true })
   for (const entry of manifest.images) {
     if (process.argv.includes('--only') && !selected.has(entry.topic + '/' + entry.slot)) {
       const record = { ...entry.captureRecord }
@@ -74,15 +75,15 @@ export async function compareAll() {
     if (!recaptured) {
       // A route may delete its output before failing. Keep Help usable and mark
       // the missing capture explicitly; restoration is never counted as a shot.
-      fs.copyFileSync(before, file)
+      fs.copyFileSync(before, runEvidencePath(file))
       const oldTime = new Date(Date.parse(run.startedAt) - 1000)
       fs.utimesSync(file, oldTime, oldTime)
       entry.captureRecord = { ...record, attemptedAt: run.startedAt }
       results.push(record)
       continue
     }
-    fs.mkdirSync(path.dirname(after), { recursive: true })
-    if (fresh) fs.copyFileSync(file, after)
+    fs.mkdirSync(runEvidencePath(path.dirname(after)), { recursive: true })
+    if (fresh) fs.copyFileSync(file, runEvidencePath(after))
     const a = await sharp(before).metadata(), b = await sharp(after).metadata()
     // Contain BOTH complete frames on a common canvas; never extract a crop.
     const width = Math.max(a.width, b.width), height = Math.max(a.height, b.height)
@@ -90,13 +91,13 @@ export async function compareAll() {
     const score = measurePixels(await raster(before), await raster(after))
     Object.assign(record, { beforeDimensions: [a.width, a.height], afterDimensions: [b.width, b.height], sha256: hash(after), changedPixels: score.changedPixels, changedFraction: score.changedFraction, meanAbsoluteDifference: score.meanAbsoluteDifference, changed: a.width !== b.width || a.height !== b.height || score.changedFraction > AREA_THRESHOLD })
     const diff = `${root}/difference/${entry.topic}--${entry.slot}.png`
-    await sharp(score.mask, { raw: { width, height, channels: 3 } }).png().toFile(diff)
+    await sharp(score.mask, { raw: { width, height, channels: 3 } }).png().toFile(runEvidencePath(diff))
     record.difference = diff
     record.before = before
     record.after = after
-    if (record.changed && !fresh) fs.copyFileSync(after, file)
+    if (record.changed && !fresh) fs.copyFileSync(after, runEvidencePath(file))
     if (!record.changed) {
-      fs.copyFileSync(before, file)
+      fs.copyFileSync(before, runEvidencePath(file))
       const oldTime = new Date(Date.parse(run.startedAt) - 1000)
       fs.utimesSync(file, oldTime, oldTime)
     }
@@ -110,7 +111,7 @@ export async function compareAll() {
   manifest.refresh = { workOrder: 'WO-2491', sourceCommit, startedAt: run.startedAt, channelThreshold: CHANNEL_THRESHOLD, areaThreshold: AREA_THRESHOLD, comparison: 'whole frame, both contained on common canvas; dimension changes always reviewed', approval: 'reviewed: whole-frame QA, WO-2491' }
   manifest.generated = run.startedAt.slice(0, 10)
   manifest.commit = sourceCommit
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
+  fs.writeFileSync(runEvidencePath(manifestPath), JSON.stringify(manifest, null, 2) + '\n')
   const order = [...topics.keys()].sort((a, b) => Number(b.startsWith('control-')) - Number(a.startsWith('control-')) || a.localeCompare(b))
   let html = '<!doctype html><meta charset="utf-8"><title>WO-2491 Help picture review</title><style>body{background:#12151b;color:#eee;font:16px Arial;margin:24px}img{width:100%}table{width:100%;table-layout:fixed}td{vertical-align:top}a{color:#8cf}details{margin:20px 0}p{max-width:1000px}</style><h1>WO-2491: Help pictures - verdict pending</h1><p>Control first. Each row shows the entire before and after picture and a magenta difference mask. Click a picture for full resolution. Threshold: max channel delta &gt;24/255 across &gt;0.1% of pixels. Dimension changes always require review. No approval is implied by this report.</p>'
   for (const topic of order) {
@@ -126,14 +127,14 @@ export async function compareAll() {
       for (const [c, p] of [r.before, r.after, r.difference].entries()) cells.push({ input: await sharp(p).resize(cellW, cellH, { fit: 'contain', background: '#101217' }).png().toBuffer(), left: c * cellW, top: top + labelH })
     }
     const sheet = `${root}/sheets/${topic}.png`
-    await sharp({ create: { width: 1440, height: rows.length * (cellH + labelH), channels: 3, background: '#101217' } }).composite(cells).png().toFile(sheet)
+    await sharp({ create: { width: 1440, height: rows.length * (cellH + labelH), channels: 3, background: '#101217' } }).composite(cells).png().toFile(runEvidencePath(sheet))
     html += `<details open><summary>${esc(topic)} (${rows.length} changed)</summary><img src="sheets/${topic}.png"><table><tr><th>Before</th><th>After</th><th>Difference</th></tr>`
     for (const r of rows) html += '<tr>' + [r.before, r.after, r.difference].map(p => `<td><a href="${p.slice(root.length + 1)}"><img src="${p.slice(root.length + 1)}"></a></td>`).join('') + '</tr>'
     html += '</table></details>'
   }
   html += '<h2>Unchanged</h2><p>' + results.filter(r => r.status === 'captured' && !r.changed).map(r => esc(r.topic + '/' + r.slot)).join(', ') + '</p><h2>Routes needing repair</h2><ul>' + results.filter(r => r.status !== 'captured').map(r => `<li>${esc(r.topic + '/' + r.slot)}</li>`).join('') + '</ul>'
-  fs.writeFileSync(`${root}/review.html`, html)
-  fs.writeFileSync(`${root}/scores.json`, JSON.stringify({ ...manifest.refresh, images: results }, null, 2) + '\n')
+  fs.writeFileSync(runEvidencePath(`${root}/review.html`), html)
+  fs.writeFileSync(runEvidencePath(`${root}/scores.json`), JSON.stringify({ ...manifest.refresh, images: results }, null, 2) + '\n')
   console.log(JSON.stringify({ total: results.length, captured: results.filter(r => r.status === 'captured').length, changed: results.filter(r => r.changed).length, unchanged: results.filter(r => r.status === 'captured' && !r.changed).length, failed: results.filter(r => r.status !== 'captured').map(r => r.topic + '/' + r.slot) }, null, 2))
 }
 if (isMain(import.meta.url)) await compareAll()

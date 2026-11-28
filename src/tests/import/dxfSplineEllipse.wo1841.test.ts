@@ -1,5 +1,5 @@
 // WO-1841: dxfImporter parsed only LINE / ARC / CIRCLE / LWPOLYLINE, so every
-// SPLINE, ELLIPSE and legacy POLYLINE in a Fusion / SolidWorks / Inkscape DXF
+// SPLINE, ELLIPSE and legacy POLYLINE in a CAD or vector-editor DXF
 // vanished and a pocket built from that drawing was simply missing its curved
 // boundary. These tests drive the production entry (importDXF) with hand-built
 // DXF text, same code/value convention as dxfUnits.wo1391.test.ts and

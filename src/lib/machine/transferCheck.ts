@@ -4,6 +4,7 @@ import {
   fitProgramToEnvelope,
   turnWorkPoint,
   type Bounds3,
+  type ProgramEnvelopeFit,
 } from './machineEnvelope'
 import { GENERIC_MACHINE_ID, isGrblFamily, resolveDeclaredController } from './machineChoice'
 import {
@@ -199,6 +200,9 @@ export function checkJobAgainstMachine(
   // Pure/unit callers historically pass a controller definition directly.
   // Runtime callers always supply their already-resolved live session model.
   motion: ResolvedMachineMotion = resolveMachineMotion({ machine, connectionKind: 'bridge' }),
+  // P4-MACHINE-OBS: an optional observer of each frame's table fit, for the
+  // Control preview's display. It stages and writes nothing.
+  onEnvelopeFit?: (fit: ProgramEnvelopeFit) => void,
 ): TransferCheckResult {
   const refusals: string[] = []
   const warnings: string[] = []
@@ -485,6 +489,7 @@ export function checkJobAgainstMachine(
       bounds.min[range.key] = range.min
       bounds.max[range.key] = range.max
       const fit = fitProgramToEnvelope(bounds, { [range.key]: 0 }, envelope)
+      if (fit) onEnvelopeFit?.(fit)
       for (const finding of fit?.offending ?? []) {
         const label = finding.axis.toUpperCase()
         refusals.push(
@@ -516,6 +521,7 @@ export function checkJobAgainstMachine(
       combinedAxes[key] = 0
     }
     const fit = fitProgramToEnvelope(combinedMachineBounds, combinedAxes, envelope)
+    if (fit) onEnvelopeFit?.(fit)
     for (const finding of fit?.offending ?? []) {
       const label = finding.axis.toUpperCase()
       refusals.push(

@@ -234,8 +234,6 @@ export function operationSettings(op: Operation, tool: Tool | null, familyIds: r
       entryType: linkEnum(l?.entryType, ['plunge', 'ramp_linear', 'ramp_helical', 'arc']),
       rampAngle: num(l?.rampAngle), rampLength: num(l?.rampLength),
       leadInRadius: num(l?.leadInRadius), leadOutRadius: num(l?.leadOutRadius),
-      retractType: linkEnum(l?.retractType, ['full', 'partial', 'minimum']),
-      transitionType: linkEnum(l?.transitionType, ['safe_height', 'direct', 'avoid_stock']),
     },
     feeds: o?.enabled === true
       ? { source: 'operation override', values: {

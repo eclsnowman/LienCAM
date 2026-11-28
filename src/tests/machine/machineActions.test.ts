@@ -13,6 +13,7 @@ describe('machine action resolution', () => {
   it('serves controller defaults when nothing is overridden', () => {
     expect(resolveBuiltinLines(undefined, 'grbl', 'coolantMist')).toEqual(['M7'])
     expect(resolveBuiltinLines(EMPTY_ACTION_CONFIG, 'grbl', 'spindleCw')).toEqual(['M3 S{rpm}'])
+    expect(resolveBuiltinLines(EMPTY_ACTION_CONFIG, 'grbl', 'spindleCcw')).toEqual(['M4 S{rpm}'])
   })
 
   it('prefers the user override', () => {
@@ -28,12 +29,12 @@ describe('machine action resolution', () => {
     expect(builtinDefaultLines('grbl', 'coolantOff')).toEqual(['M9'])
   })
 
-  it('substitutes {rpm} with a rounded non-negative value', () => {
-    expect(substituteActionLines(['M3 S{rpm}', 'G4 P0.5'], { rpm: 8000.6 })).toEqual([
-      'M3 S8001',
+  it.each(['M3', 'M4'])('substitutes {rpm} for %s with a rounded non-negative value', code => {
+    expect(substituteActionLines([`${code} S{rpm}`, 'G4 P0.5'], { rpm: 8000.6 })).toEqual([
+      `${code} S8001`,
       'G4 P0.5',
     ])
-    expect(substituteActionLines(['M3 S{rpm}'], { rpm: -5 })).toEqual(['M3 S0'])
+    expect(substituteActionLines([`${code} S{rpm}`], { rpm: -5 })).toEqual([`${code} S0`])
   })
 })
 

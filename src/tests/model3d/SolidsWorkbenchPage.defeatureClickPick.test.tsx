@@ -129,11 +129,11 @@ async function openDefeature(): Promise<FakeGeomClient> {
 }
 
 describe('SolidsWorkbenchPage defeature click-pick (Q-68 item 3)', () => {
+  // repinned 11-06 (reviewer 2: the status pill clipped at 1920): the line names the pick in fewer words;
+  // how a recognized group is picked is on the Delete faces card's "?" help
   it('posts the arm console line naming the pick when the dialog opens', async () => {
     await openDefeature()
-    expect(workbenchMessages.some((m) =>
-      m.startsWith('Pick faces to delete on') && m.includes('whole coherent group'),
-    )).toBe(true)
+    expect(workbenchMessages.some((m) => /^Delete faces: click the faces on .+\.$/.test(m))).toBe(true)
   })
 
   it('maps a clicked through-hole face to the whole removable recognized group', () => {

@@ -1,9 +1,12 @@
+import { defineNumberEntry } from './numberEntry'
+import { splitNumberEntry } from '../../../units/numberEntry'
 import { useText } from '../../../../i18n'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSketcherTool } from '../useSketcherTool'
 import { sketcherTools } from '../toolController'
 import { sketcherToolStore } from '../toolStore'
 import { useSelectAllOnClick } from '../../../../components/ui/selectAllOnClick'
+import { Toggle } from '../../../../components/kit/inputs'
 import {
   confirmOverlayModel, type ConfirmOverlayField,
 } from '../../confirmOverlay'
@@ -12,10 +15,17 @@ import {
   type ChamferChainState, type ChamferMode,
 } from '../../tools/chamferTool'
 import type { PathPatternChainState } from '../../tools/patternTools'
+import { transformPlaced } from '../../tools/transformTools'
+import {
+  transformBoxAnchor, transformBoxFields, transformBoxValue,
+  type TransformBoxField, type TransformBoxFieldId,
+} from './transformBox'
 import { toDisplay, unitLabel } from '../../../ui/unitFormat'
 import { formatNumUnit } from '../../../../components/ui/NumericInput'
 import { isEquationInput, previewDimInput, resolveCountToInteger, resolveDimInput } from '../../dimExpr'
 import type { SketcherOverlaysPort } from './port'
+import { posedSurface } from './port'
+import { patternBoxAnchor, patternBoxFields, patternBoxValue, type PatternBoxField, type PatternBoxFieldId } from './patternBox'
 import { Check, X } from 'lucide-react'
 
 // WO-1570: mode/d2/angle/swap live on each staged ChamferCornerPick (see
@@ -64,7 +74,6 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
   const linearCount = useSketcherTool((s) => s.linearPatternCount)
   const circularCount = useSketcherTool((s) => s.circularPatternCount)
   const circularAngleDeg = useSketcherTool((s) => s.circularPatternAngleDeg)
-  const apply = sketcherTools.overlayApply
   const escape = sketcherTools.escape
   const setFilletRadius = sketcherTools.setFilletRadius
   const setChamferSetback = sketcherTools.setChamferSetback
@@ -86,6 +95,10 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
   // intermediate state (select-all-overwrite) without snapping back. A valid
   // parse still drives the live preview immediately (keystroke -> store).
   const [drafts, setDrafts] = useState<Record<string, string>>({})
+  // In-view inputs are refreshed by the frame loop after blur. Retain their
+  // command text separately until the shared Apply boundary has delivered it.
+  const inViewDrafts = useRef<Record<string, { raw: string; value: number | null; input: HTMLInputElement }>>({})
+  useEffect(() => { inViewDrafts.current = {} }, [tool, isSketch, activeSketch?.id])
   // SKC-DRAW-EXPR: live fail-loud feedback for "=..." equations on length/angle
   // draw-time fields (same resolver the placed-dimension editor uses). Null for
   // plain-number text so the pre-existing path stays byte-identical.
@@ -94,7 +107,7 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
   // serves every field (focus arms, the paired mouseUp consumes).
   const selectAll = useSelectAllOnClick()
 
-  if (!isSketch || !activeSketch) return null
+  if (!isSketch || !activeSketch) { inViewDrafts.current = {}; return null }
 
   const model = confirmOverlayModel(
     { tool, chain },
@@ -110,7 +123,7 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
       circularPatternAngleDeg: circularAngleDeg,
     },
   )
-  if (!model) return null
+  if (!model) { inViewDrafts.current = {}; return null }
 
   // WO-1437 (BUG-496): the OK button must refuse exactly like Enter when a
   // visible field carries an unresolved expression error. An erroring draft is
@@ -119,9 +132,40 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
   // field error and disable the button so the refusal is visible up front.
   const hasFieldError = model.fields.some((f) => previews[f.id]?.isError)
 
+  const apply = () => {
+    if (hasFieldError) return false
+    for (const field of model.fields) {
+      const inView = inViewDrafts.current[field.id]
+      if (inView?.value === null) { inView.input.focus(); return false }
+      const raw = inView?.raw ?? drafts[field.id] ?? ''
+      const refusal = defineNumberEntry(port, raw, inView?.value ?? field.value)
+      if (refusal !== null) {
+        setPreviews(p => ({ ...p, [field.id]: { text: refusal, isError: true } }))
+        if (inView) {
+          inView.input.setCustomValidity(refusal)
+          inView.input.focus()
+          inView.input.reportValidity()
+        }
+        return false
+      }
+    }
+    inViewDrafts.current = {}
+    sketcherTools.overlayApply()
+    return true
+  }
+  const cancel = () => { inViewDrafts.current = {}; escape() }
+  const onInViewChange: InViewChange = (id, raw, value, input) => {
+    inViewDrafts.current[id] = { raw, value, input }
+    // The latest edit wins when both presentations edit the same scalar.
+    setDrafts(d => { const n = { ...d }; delete n[id]; return n })
+    setPreviews(p => { const n = { ...p }; delete n[id]; return n })
+  }
+
   const onFieldChange = (field: ConfirmOverlayField, raw: string) => {
+    delete inViewDrafts.current[field.id]
     // Keep the raw draft so empty/partial states ("", "-", "1.") survive.
     setDrafts((d) => ({ ...d, [field.id]: raw }))
+    raw = splitNumberEntry(raw).text
     // SKC-DRAW-EXPR: length/angle draw-time fields reuse the placed-dimension
     // equation resolver (dimExpr.ts); integer counts keep the pre-existing path.
     // SKC-COUNT-EXPR: pattern count fields ALSO accept "=..." arithmetic through
@@ -185,7 +229,7 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
     }
   }
 
-  return (
+  return (<>
     <div className="sketch-confirm-overlay" role="dialog" aria-label={workbenchText('SketchConfirmOverlay.confirm', { title: String(model.title) })}>
       <span className="sketch-confirm-title">{model.title}</span>
       {model.modeOptions && (
@@ -277,6 +321,11 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
                 // ADR-0003: a bad equation never quietly reverts to the old
                 // value on click-away -- keep the error visible and focused.
                 if (previews[f.id]?.isError) { e.target.focus(); return }
+                const refusal = defineNumberEntry(port, e.target.value, f.value)
+                if (refusal !== null) {
+                  setPreviews(p => ({ ...p, [f.id]: { text: refusal, isError: true } }))
+                  e.target.focus(); return
+                }
                 setDrafts((d) => { const n = { ...d }; delete n[f.id]; return n })
               }}
               onKeyDown={(e) => {
@@ -286,7 +335,7 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
                   if (previews[f.id]?.isError) { e.preventDefault(); e.stopPropagation(); return }
                   e.preventDefault(); e.stopPropagation(); apply()
                 }
-                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); escape() }
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel() }
                 if (e.key === 'ArrowUp')   { e.preventDefault(); stepField(1) }
                 if (e.key === 'ArrowDown') { e.preventDefault(); stepField(-1) }
               }}
@@ -304,20 +353,13 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
         )
       })}
       {model.toggles?.map((t) => (
-        <label key={t.id} className="sketch-confirm-field">
-          <input
-            type="checkbox"
-            // The field rule sizes and restyles text inputs (64px, padded, input
-            // background); a checkbox needs its own size and native look back.
-            style={{ width: 14, height: 14, padding: 0, margin: 0, appearance: 'auto' }}
-            checked={t.checked}
-            onChange={(e) => {
-              if (t.id === 'follow-tangent') editPathPatternChain((c) => ({ ...c, followTangent: e.target.checked }))
-              else setKeepOriginal(e.target.checked)
-            }}
-          />
-          <span>{t.label}</span>
-        </label>
+        <span key={t.id} className="sketch-confirm-field">
+          <Toggle ariaLabel={t.label} label={t.label} on={t.checked}
+            onChange={(on) => {
+              if (t.id === 'follow-tangent') editPathPatternChain((c) => ({ ...c, followTangent: on }))
+              else setKeepOriginal(on)
+            }} />
+        </span>
       ))}
       {model.info && <span className="sketch-confirm-info">{model.info}</span>}
       <span className="sketch-confirm-hint">{model.hint}</span>
@@ -333,13 +375,269 @@ export function SketchConfirmOverlay({ port }: { port: SketcherOverlaysPort }) {
         </button>
         <button
           className="sketch-prompt-btn"
-          onClick={escape}
+          onClick={cancel}
           data-tooltip={workbenchText('SketchConfirmOverlay.cancelEscBackOneStep')}
         >
           <X size={12} aria-hidden />
           <span>{workbenchText('SketchConfirmOverlay.cancel')}</span>
         </button>
       </span>
+    </div>
+    {/* In-view handles B7: the same transform values beside the geometry (the bar above stays) */}
+    <TransformValueBox port={port} onChange={onInViewChange} apply={apply} cancel={cancel} />
+    <PatternValueBox port={port} onChange={onInViewChange} apply={apply} cancel={cancel} />
+  </>)
+}
+
+// In-view handles B7: the placed Move / Rotate / Scale values beside the geometry. Once the
+// placement clicks are done, a small box sits next to the thing being changed (Move: the
+// destination of the base point; Rotate: the centre; Scale: the base point) with the same values
+// as the bottom confirm overlay: dX / dY, the angle or the factor. Typing writes the SAME chain
+// values through the same setter, so the ghost follows and both places always agree; Enter
+// applies (one undo step, the overlay's own Apply), Esc goes back one step. The bottom overlay
+// stays as it is (Architect 11-03; removing it is the owner's call).
+//
+// The box is moved every frame from the chain without a React render, and only its fields take
+// clicks, so it never eats a pick on the canvas.
+
+// Short and legible beside the geometry (3 decimals, like the type-a-value box); the chain keeps
+// the full value, so an Enter with nothing typed applies exactly what the placement clicks set.
+function boxText(kind: TransformBoxField['kind'], v: number, units: 'mm' | 'inch'): string {
+  const shown = kind === 'length' ? toDisplay(v, units) : v
+  return String(+shown.toFixed(3))
+}
+
+const LABEL = {
+  dx: 'SketchTransformValueBox.dx', dy: 'SketchTransformValueBox.dy',
+  angle: 'SketchTransformValueBox.angle', factor: 'SketchTransformValueBox.factor',
+} as const
+
+type InViewChange = (id: string, raw: string, value: number | null, input: HTMLInputElement) => void
+interface InViewProps {
+  port: SketcherOverlaysPort
+  onChange: InViewChange
+  apply: () => boolean
+  cancel: () => void
+}
+
+function TransformValueBox({ port, onChange, apply, cancel }: InViewProps) {
+  const text = useText('sketch-and-model-workbench')
+  const isSketch = port.useIsSketchActive()
+  const units = port.useDisplayUnits()
+  const chain = useSketcherTool((s) => s.chain)
+  const placed = isSketch && chain?.kind === 'transform' && transformPlaced(chain)
+  const op = chain?.kind === 'transform' ? chain.op : null
+  const root = useRef<HTMLDivElement>(null)
+  const inputs = useRef<Partial<Record<TransformBoxFieldId, HTMLInputElement | null>>>({})
+  // fields being typed in: the frame loop leaves them alone until Enter, Esc or leaving the box
+  const editing = useRef<Set<TransformBoxFieldId>>(new Set())
+
+  useEffect(() => {
+    if (!placed || op === null) return
+    const fields = transformBoxFields(op)
+    let raf = 0
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const el = root.current
+      const surface = posedSurface(port)
+      const ch = sketcherToolStore.getState().chain
+      if (!el || !surface || ch?.kind !== 'transform') return
+      const at = transformBoxAnchor(ch)
+      if (!at) return
+      const screen = surface.worldToScreen(at.x, at.y, 0)
+      let px = screen.x + 16
+      let py = screen.y + 16
+      const host = el.parentElement
+      if (host && host.clientWidth > 0 && host.clientHeight > 0) {
+        const maxX = host.clientWidth - el.offsetWidth - 4
+        const maxY = host.clientHeight - el.offsetHeight - 4
+        if (maxX > 4) px = Math.min(Math.max(px, 4), maxX)
+        if (maxY > 4) py = Math.min(Math.max(py, 4), maxY)
+      }
+      el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`
+      for (const f of fields) {
+        const input = inputs.current[f.id]
+        if (input && !editing.current.has(f.id)) input.value = boxText(f.kind, ch[f.id], units)
+      }
+    }
+    tick()
+    return () => cancelAnimationFrame(raf)
+  }, [placed, op, port, units])
+
+  if (!placed || op === null) return null
+  const fields = transformBoxFields(op)
+  const unitOf = (f: TransformBoxField) => (f.kind === 'length' ? unitLabel(units) : f.kind === 'angle' ? '°' : null)
+  const release = () => { editing.current.clear() }
+
+  return (
+    <div
+      ref={root}
+      className="sketch-dim-editor sketch-draw-value sketch-transform-box"
+      data-testid="sketch-transform-box"
+      style={{ transform: 'translate(-1000px, -1000px)', pointerEvents: 'none', display: 'flex', gap: 6 }}
+    >
+      {fields.map((f) => (
+        <label key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <span>{text(LABEL[f.labelKey])}</span>
+          <input
+            ref={(el) => { inputs.current[f.id] = el }}
+            className="sketch-dim-input"
+            type="text"
+            inputMode="decimal"
+            data-testid={`sketch-transform-box-${f.id}`}
+            aria-label={text('SketchTransformValueBox.field', { label: text(LABEL[f.labelKey]) })}
+            style={{ pointerEvents: 'auto' }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onFocus={(e) => { editing.current.add(f.id); e.currentTarget.select() }}
+            onChange={(e) => {
+              editing.current.add(f.id)
+              e.currentTarget.setCustomValidity('')
+              const v = transformBoxValue(f.kind, e.currentTarget.value, units)
+              const id = f.id === 'dx' ? 'move-dx' : f.id === 'dy' ? 'move-dy' : f.id === 'angleDeg' ? 'rotate-angle' : 'scale-factor'
+              onChange(id, e.currentTarget.value, v, e.currentTarget)
+              if (v !== null) sketcherTools.setTransformValue(f.id, v)
+            }}
+            onBlur={(e) => {
+              if (e.relatedTarget instanceof Node && root.current?.contains(e.relatedTarget)) return
+              release()
+            }}
+            onKeyDown={(e) => {
+              // the box answers its own keys, so the view's window handler never fires twice
+              e.stopPropagation()
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                const value = transformBoxValue(f.kind, e.currentTarget.value, units)
+                if (value === null) return
+                if (apply()) { release(); e.currentTarget.blur() }
+              } else if (e.key === 'Escape') {
+                e.preventDefault(); release(); e.currentTarget.blur(); cancel()
+              }
+            }}
+          />
+          {unitOf(f) && <span className="sketch-dim-unit">{unitOf(f)}</span>}
+        </label>
+      ))}
+    </div>
+  )
+}
+
+// In-view handles B10: a placed sketch pattern's values beside its ghost copies, as B7 does for
+// Move / Rotate / Scale. A linear pattern's box sits at its last copy (it follows the row as the
+// count changes), a circular pattern's at its centre. Typing writes the SAME store values through
+// the same setters as the bottom overlay (which stays), Enter applies through the overlay's own
+// Apply (one undo step), Esc goes back one step. Moved every frame without a React render; only its
+// fields take clicks.
+const PATTERN_LABEL = { count: 'SketchPatternValueBox.count', step: 'SketchPatternValueBox.step', spacing: 'SketchPatternValueBox.spacing' } as const
+
+function PatternValueBox({ port, onChange, apply, cancel }: InViewProps) {
+  const text = useText('sketch-and-model-workbench')
+  const isSketch = port.useIsSketchActive()
+  const chain = useSketcherTool((s) => s.chain)
+  const units = port.useDisplayUnits()
+  // G8: a path pattern's box too (its count, and its spacing when fixed)
+  const patternChain = chain?.kind === 'linpat' || chain?.kind === 'circpat' || chain?.kind === 'pathpat' ? chain : null
+  const fields = isSketch ? patternBoxFields(patternChain) : null
+  const shape = fields === null ? null : fields.map((f) => f.id).join(',')
+  const root = useRef<HTMLDivElement>(null)
+  const inputs = useRef<Partial<Record<PatternBoxFieldId, HTMLInputElement | null>>>({})
+  const editing = useRef<Set<PatternBoxFieldId>>(new Set())
+
+  useEffect(() => {
+    if (shape === null) return
+    let raf = 0
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const el = root.current
+      const surface = posedSurface(port)
+      const st = sketcherToolStore.getState()
+      const ch = st.chain
+      if (!el || !surface || (ch?.kind !== 'linpat' && ch?.kind !== 'circpat' && ch?.kind !== 'pathpat')) return
+      const at = patternBoxAnchor(ch, st.linearPatternCount)
+      if (!at) return
+      const screen = surface.worldToScreen(at.x, at.y, 0)
+      let px = screen.x + 16
+      let py = screen.y + 16
+      const host = el.parentElement
+      if (host && host.clientWidth > 0 && host.clientHeight > 0) {
+        const maxX = host.clientWidth - el.offsetWidth - 4
+        const maxY = host.clientHeight - el.offsetHeight - 4
+        if (maxX > 4) px = Math.min(Math.max(px, 4), maxX)
+        if (maxY > 4) py = Math.min(Math.max(py, 4), maxY)
+      }
+      el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`
+      const values: Record<PatternBoxFieldId, number> = {
+        count: ch.kind === 'linpat' ? st.linearPatternCount : ch.kind === 'pathpat' ? ch.count : st.circularPatternCount,
+        stepDeg: st.circularPatternAngleDeg,
+        spacing: ch.kind === 'pathpat' ? toDisplay(ch.fixedSpacing, units) : 0,
+      }
+      for (const id of shape.split(',') as PatternBoxFieldId[]) {
+        const input = inputs.current[id]
+        if (input && !editing.current.has(id)) input.value = String(+values[id].toFixed(3))
+      }
+    }
+    tick()
+    return () => cancelAnimationFrame(raf)
+  }, [shape, port, units])
+
+  if (fields === null || patternChain === null) return null
+  const release = () => { editing.current.clear() }
+  const write = (f: PatternBoxField, v: number) => {
+    if (f.id === 'stepDeg') sketcherTools.setCircularPatternAngle(v)
+    else if (f.id === 'spacing') editPathPatternChain((c) => ({ ...c, fixedSpacing: v }))
+    else if (patternChain.kind === 'pathpat') editPathPatternChain((c) => ({ ...c, count: v }))
+    else if (patternChain.kind === 'linpat') sketcherTools.setLinearPatternCount(v)
+    else sketcherTools.setCircularPatternCount(v)
+  }
+
+  return (
+    <div
+      ref={root}
+      className="sketch-dim-editor sketch-draw-value sketch-pattern-box"
+      data-testid="sketch-pattern-box"
+      style={{ transform: 'translate(-1000px, -1000px)', pointerEvents: 'none', display: 'flex', gap: 6 }}
+    >
+      {fields.map((f) => (
+        <label key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <span>{text(PATTERN_LABEL[f.labelKey])}</span>
+          <input
+            ref={(el) => { inputs.current[f.id] = el }}
+            className="sketch-dim-input"
+            type="text"
+            inputMode={f.kind === 'count' ? 'numeric' : 'decimal'}
+            data-testid={`sketch-pattern-box-${f.id}`}
+            aria-label={text('SketchTransformValueBox.field', { label: text(PATTERN_LABEL[f.labelKey]) })}
+            style={{ pointerEvents: 'auto' }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onFocus={(e) => { editing.current.add(f.id); e.currentTarget.select() }}
+            onChange={(e) => {
+              editing.current.add(f.id)
+              e.currentTarget.setCustomValidity('')
+              const v = patternBoxValue(f.kind, e.currentTarget.value, units)
+              const id = f.id === 'count' ? 'pattern-count' : f.id === 'stepDeg' ? 'pattern-angle' : 'pattern-path-spacing'
+              onChange(id, e.currentTarget.value, v, e.currentTarget)
+              if (v !== null) write(f, v)
+            }}
+            onBlur={(e) => {
+              if (e.relatedTarget instanceof Node && root.current?.contains(e.relatedTarget)) return
+              release()
+            }}
+            onKeyDown={(e) => {
+              // the box answers its own keys, so the view's window handler never fires twice
+              e.stopPropagation()
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                const value = patternBoxValue(f.kind, e.currentTarget.value, units)
+                if (value === null) return
+                if (apply()) { release(); e.currentTarget.blur() }
+              } else if (e.key === 'Escape') {
+                e.preventDefault(); release(); e.currentTarget.blur(); cancel()
+              }
+            }}
+          />
+          {f.kind === 'angle' && <span className="sketch-dim-unit">°</span>}
+          {f.kind === 'length' && <span className="sketch-dim-unit">{unitLabel(units)}</span>}
+        </label>
+      ))}
     </div>
   )
 }

@@ -8,12 +8,12 @@
 
 ## Relief (a picture raised or cut into a face)
 
-Relief turns a picture into heights on a flat face of the part - Raise, Emboss or Engrave - with a live 3D preview and a height map, and Apply makes it one row in the design tree.
+Relief turns a picture into heights on a flat face of the part - Raise, Emboss or Engrave - with a live 3D preview and a height map, and Apply makes it one row in the Browser.
 
-1. In the Model tab, click Relief in the Create group of the rail (it needs a body). The rail shows the Relief tools and the Relief palette docks beside it.
+1. In the Design tab, click Relief in the Create group of the rail (it needs a body). The rail shows the Relief tools and the Relief palette docks beside it.
 2. Click a flat face on the part to lay the picture on (a face you selected before clicking Relief is used straight away).
 3. Open image: a PNG or JPG, 8- or 16-bit. Light is high. Auto adjusts the picture and fits it inside the face, centred, and the part shows the relief live.
-4. Set the Depth and pick Raise, Emboss or Engrave, then Apply Relief. The relief is one row in the design tree; Edit on it reopens the palette with the picture and every value.
+4. Set the Depth and pick Raise, Emboss or Engrave, then Finish Relief. The relief is one row in the Browser; Edit on it reopens the palette with the picture and every value.
 
 Relief is not available on an STL mesh body yet. Hover its disabled button for the reason; a flat face on a modelled solid can use Relief.
 

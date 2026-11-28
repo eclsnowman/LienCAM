@@ -6,6 +6,7 @@ import { operatorText } from '../i18n/locales/en/console-and-operator-messages'
 // machineSession.ts; this store holds only render-ready snapshots it emits.
 
 import { create, type StateCreator } from 'zustand'
+import { machinePresentation } from '../lib/machine/machinePresentation'
 import { jobInFlight, streamedToolChange } from '../lib/machine/currentTool'
 // WO-422 (ADR-0041): the connection lifecycle and the progress shape are the
 // CONTRACT's, not GRBL's. WO-423 closes the last one: a failed run carries the
@@ -204,6 +205,10 @@ export interface ToolChangeState {
   message: string
   /** Run-from-line cautions to show at the 'ready' step. */
   warnings: string[]
+  /** P4-MACHINE-TLO-FIRST-TOOL: the tool in the spindle is measured first,
+   *  before the swap - the work Z was set with it and it was never measured.
+   *  While set, the card's Continue measures this tool, not `tool`. */
+  measureFirst?: { tool: number }
 }
 
 /** Material-fit trace flow (Operator's M20002): confirm-card -> trace -> done. */
@@ -391,10 +396,19 @@ function sameValue(a: unknown, b: unknown): boolean {
 function sameValueKept<T>(current: T, next: T): T {
   return sameValue(current, next) ? current : next
 }
+/** A re-read may replace a controller queue with an identical display listing.
+ * Share only that immutable view; the session still binds the current context. */
+export function reuseStagedProgramView(current: StagedProgramView | null, next: StagedProgramView | null): StagedProgramView | null {
+  return sameValueKept(current, next)
+}
+
 const CYCLE_LOG_LIMIT = 50
 const ACCESSORIES_OFF: AccessoryState = { spindle: 'off', flood: false, mist: false }
 
 export interface MachineControlState {
+  /** Each applied frame also carries controller-only facts (for example partial
+   * homing). Notify their selectors even when all stored values compare equal. */
+  statusRevision: number
   connectionPhase: ConnectionPhase
   /** Which local connection path is active. Used only to distinguish the
    *  profile-driven built-in simulator from a real serial controller. */
@@ -529,6 +543,11 @@ export interface MachineControlState {
    *  on a controller that reports none (the UCCNC bridge) - the tool the
    *  operator fitted at a guided change or measured by number (WO-2105). */
   activeTool: number | null
+  /** Architect 11-18: true once the app itself set the tool in the spindle (an
+   *  M6 routine, the tool-change card, M61, a measure). From then a different
+   *  controller-reported T never silently replaces it (machineSession's
+   *  onParserState keeps it and says so once). Cleared with the connection. */
+  toolSetHere: boolean
   /** WO-2878: freshness of the two sources of the current tool, as EVENTS on
    *  one monotonic sequence. toolReportStamp is taken by every action that
    *  reports or sets the tool - even when it repeats the stored number;
@@ -692,6 +711,7 @@ const stampStreamTool = (config: StateCreator<MachineControlState>): StateCreato
     const stamped = ((partial: Partial<MachineControlState> | ((s: MachineControlState) => Partial<MachineControlState>), replace?: boolean) => {
       const prev = get()
       const patch = typeof partial === 'function' ? partial(prev) : partial
+      if (!replace && Object.entries(patch).every(([key, value]) => Object.is(prev[key as keyof MachineControlState], value))) return
       const next = replace ? (patch as MachineControlState) : { ...prev, ...patch }
       const out = streamToolAdvanced(prev, next) ? { ...patch, streamToolStamp: nextToolStamp() } : patch
       ;(set as (p: Partial<MachineControlState>, r?: boolean) => void)(out, replace)
@@ -700,7 +720,8 @@ const stampStreamTool = (config: StateCreator<MachineControlState>): StateCreato
     return config(stamped, get, api)
   }
 
-export const useMachineControl = create<MachineControlState>()(stampStreamTool((set) => ({
+export const useMachineControl = machinePresentation(create<MachineControlState>()(stampStreamTool((set) => ({
+  statusRevision: 0,
   connectionPhase: 'disconnected',
   connectionKind: null,
   simulatedPartRevision: 0,
@@ -743,6 +764,7 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
   activeWcs: DEFAULT_WCS,
   parserModal: null,
   activeTool: null,
+  toolSetHere: false,
   toolReportStamp: 0,
   streamToolStamp: 0,
   offsets: {},
@@ -791,6 +813,7 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
             activeWcs: DEFAULT_WCS,
             parserModal: null,
             activeTool: null,
+            toolSetHere: false,
             toolReportStamp: nextToolStamp(),
             offsets: {},
             tlo: null,
@@ -828,11 +851,12 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
   // second while an axis moves. The values are exactly the frame's.
   applyStatus: (state, subState, mpos, wpos, feed, spindleRpm, overrides, inputs, reportedAccessories) =>
     set((s) => ({
+      statusRevision: s.statusRevision + 1,
       holdsSeen: state === 'hold' && s.machineState !== 'hold' ? s.holdsSeen + 1 : s.holdsSeen,
       machineState: state,
       subState,
-      mpos,
-      wpos,
+      mpos: sameValueKept(s.mpos, mpos),
+      wpos: sameValueKept(s.wpos, wpos),
       feed,
       spindleRpm,
       overrides: sameValueKept(s.overrides, overrides ?? s.overrides),
@@ -844,12 +868,12 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
           })
         : s.overrideAvailability,
       inputs: sameValueKept(s.inputs, inputs),
-      reportedAccessories,
+      reportedAccessories: sameValueKept(s.reportedAccessories, reportedAccessories),
       // Leaving alarm state via $X/$H clears the banner condition.
       alarm: state === 'alarm' ? s.alarm : null,
     })),
 
-  setReportedAccessories: (state) => set({ reportedAccessories: state }),
+  setReportedAccessories: (state) => set(s => ({ reportedAccessories: sameValueKept(s.reportedAccessories, state) })),
 
   setOutputPin: (key, level) =>
     set((s) => {
@@ -883,15 +907,15 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
   applyParserState: (state) =>
     set((s) => ({
       activeWcs: state.wcs ?? s.activeWcs,
-      parserModal: {
+      parserModal: sameValueKept(s.parserModal, {
         units: state.units,
         distanceMode: state.distanceMode,
         motionMode: state.motionMode,
-      },
-      commandedAccessories: {
+      }),
+      commandedAccessories: sameValueKept(s.commandedAccessories, {
         spindle: state.spindle,
         coolant: state.coolant,
-      },
+      }),
       // WO-2878: a report is tool knowledge only when it CARRIES a tool
       // (tool null = this report says nothing about it); a units or MDI
       // refresh must not outrank the program's last T with no tool fact.
@@ -903,7 +927,8 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
       if (entry.label === 'TLO') return { tlo: entry.values[0] ?? null }
       if (entry.label === 'PRB')
         return { probe: { values: entry.values, success: entry.probeSuccess ?? false } }
-      return { offsets: { ...s.offsets, [entry.label]: entry.values } }
+      const values = sameValueKept(s.offsets[entry.label], entry.values)
+      return values === s.offsets[entry.label] ? {} : { offsets: { ...s.offsets, [entry.label]: values } }
     }),
 
   clearProbe: () => set({ probe: null }),
@@ -921,12 +946,14 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
   setToolChange: (toolChange) => set(
     toolChange !== null && toolChange.mode === 'toolChange' && toolChange.tool !== null
       && TOOL_FITTED_STEPS.has(toolChange.step)
-      ? { toolChange, activeTool: toolChange.tool, toolReportStamp: nextToolStamp() }
+      // The measure-first probe runs with the OUTGOING tool still in.
+      && toolChange.measureFirst === undefined
+      ? { toolChange, activeTool: toolChange.tool, toolSetHere: true, toolReportStamp: nextToolStamp() }
       : { toolChange },
   ),
   // WO-2878: a repeat of the stored number still publishes - the receipt
   // itself is the news (Measure T3 after a program that ended on T2 is T3).
-  setActiveTool: (tool) => set({ activeTool: tool, toolReportStamp: nextToolStamp() }),
+  setActiveTool: (tool) => set({ activeTool: tool, toolSetHere: tool !== null, toolReportStamp: nextToolStamp() }),
 
   setFitTrace: (fitTrace) => set({ fitTrace }),
   setSurfaceMesh: (surfaceMesh) => set({ surfaceMesh }),
@@ -1010,12 +1037,12 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
 
   applyJobProgress: (progress) =>
     set((s) => ({
-      stagedJob: stagedCounts(progress),
-      job: {
+      stagedJob: sameValueKept(s.stagedJob, stagedCounts(progress)),
+      job: sameValueKept(s.job, {
         ...s.job,
         phase: progress.phase,
         ...fileNumberedCounts(progress, s.stagedNumbering),
-      },
+      }),
     })),
 
   applyJobEvent: (event, error) =>
@@ -1065,4 +1092,4 @@ export const useMachineControl = create<MachineControlState>()(stampStreamTool((
       fitTrace: event === 'started' ? null : s.fitTrace,
       holdsSeen: event === 'started' ? 0 : s.holdsSeen,
     })),
-})))
+}))))

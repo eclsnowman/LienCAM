@@ -67,7 +67,7 @@ g.Worker = class {
 await ensureClipperReady()
 
 const EVIDENCE = process.env.WO2038_EVIDENCE
-const EVIDENCE_DIR = join(process.cwd(), 'src/tests/evidence/WO-2038')
+const EVIDENCE_DIR = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2038')
 const OP = 'Adaptive Clearing 1'
 
 interface Variant { floorFinish: boolean; floorStock: number }
@@ -216,7 +216,7 @@ describe('WO-2038: engine floor replay with floor stock still cleans the true fl
     const moves = await buildAdaptiveClearingToolpath({
       opId: 'op1', setupId: 's1',
       params: {
-        geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+        geometryId: 'g1', loopIds: [],
         stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
         helixDiameter: 90, tolerance: 0.02, floorFinish: true,
       },
@@ -226,7 +226,7 @@ describe('WO-2038: engine floor replay with floor stock still cleans the true fl
       },
       passes: { stepdown: 2, stepover: 1.2, stockToLeave: 0, finishPasses: 0, springPasses: 0, floorStockToLeave: 0.3 },
       linking: { entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 1, leadOutRadius: 1,
-        retractType: 'full', transitionType: 'safe_height' },
+        },
       tool: {
         id: 't1', name: 'flat', type: 'flat_end_mill', diameter: 6, fluteLength: 20, shankDiameter: 6,
         overallLength: 60, numberOfFlutes: 2, material: 'carbide', coating: 'none', notes: '',

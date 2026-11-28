@@ -1,3 +1,5 @@
+import { isTextEntry } from '../../ui2/shell/undoKeys'
+import { exitEmptyWorkspace } from '../../ui2/view/exitSelection'
 import { textFor, useText } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
 import { ReferenceImage2dScene } from '../panels/sketch/ReferenceImage2d'
@@ -7,14 +9,21 @@ import {
   getAdaptive3dCarvedStock,
   camSketchDocumentPort,
   onCamStoreHydrated,
+  getProjectSceneGeneration,
   activeSetupPartTurn,
   activeSetupTurnedPartPlacements,
-  storedPoseForActiveSetupDrop,
   partBasePlacement,
 } from '../../store'
 import { useUiPrefs } from '../../store/uiPrefs'
 import { partWorldTransformAsSetupHoldsIt } from '../../store/partTransform'
 import { CNCViewport } from './CNCViewport'
+import { selectionHighlightHidden, subscribeSelectionHighlightHold } from '../../lib/viewport/selectionHighlightHold'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
+import { commitPartDrop, drawnPartPose } from '../../ui2/setup/partDrop'
+import { useOperationCreateTarget } from '../../ui2/operation-card/createTarget'
+import { chamferCutSideMarks } from '../../lib/cam/chamferSide'
+import { holeFeatureLoopIds } from '../../lib/project/holeFeatureLoops'
+import type { ChamferParams } from '../../lib/cam/types'
 import { shouldDisplayAdaptiveCarvedStock } from '../../lib/viewport/stockRemovalDisplayAuthority'
 import { serializeCamera, deserializeCamera } from '../../lib/viewport/cameraPersist'
 import type { SketchOffset } from '../../lib/sketch/sketcher/sketchLayer'
@@ -26,7 +35,7 @@ import { restoreGeometryToViewport, restoreNestsToViewport, retessellateBrepPart
 import { buildSceneStockRebuildKey } from './sceneStockRebuildKey'
 import { nestOwnedGeometryIds } from '../../lib/cam/nesting/seedSelectors'
 import { seedPoseKeyForGeo } from '../../lib/cam/nesting/instanceToolpath'
-import { collectToolpathSections } from '../../lib/cam/nesting/nestRuntime'
+import { collectToolpathSections, partGridKey } from '../../lib/cam/nesting/nestRuntime'
 import { selectEnabledOperations } from '../../lib/cam/operationSuppression'
 import { operationHeightPlaneDisplay, operationHeightPlaneNames } from '../../lib/cam/heightIntent'
 import { isModelOriginGeometry } from '../../lib/cam/modelOrigin'
@@ -42,6 +51,7 @@ import { stockWorldBounds } from '../../store/stockAssignment'
 import { evenTabFractions } from '../../lib/viewport/tabPlacement'
 import { ViewportOverlay } from './ViewportOverlay'
 import { ViewportToolbar } from './ViewportToolbar'
+import { publishViewportTools } from './viewportTools'
 import { SeatInViseStrip } from './SeatInViseStrip'
 import {
   instancePoseFromComponentDrag, openingFromJawDrag, workholdingOfGeometry,
@@ -50,6 +60,8 @@ import { applyViseDrawPoses } from '../workholding/viseViewport'
 import { applyClampDrawings, clampInstanceOfDrawId } from '../workholding/clampViewport'
 import { ClampPlacer, selectClamp, useClampUi } from '../workholding/ClampEditor'
 import { clampInstance, nearestFraction, resolveClampBoundary } from '../../lib/workholding/clamps'
+import { gearDrop } from '../../lib/workholding/gearDrop'
+import { mateGearToTable, moveGearCarryingStock, tableFor } from '../../store/slices/workholding'
 import { ViewCube, type ViewCubeCameraApi } from './ViewCube'
 import { CAM_SECTION_MAX, CAM_SECTION_MIN, DisplayModeControl } from './DisplayModeControl'
 import { useSectionPlaneDrag } from '../../hooks/useSectionPlaneDrag'
@@ -63,12 +75,17 @@ import {
 } from './ViewportContextMenu'
 import { DeviationPanel } from '../simulation/DeviationPanel'
 import { attachDeviationOverlay } from '../../lib/viewport/deviationOverlay'
+import { getLiveDeviation, subscribeLiveDeviation } from '../../lib/simulation/liveDeviation'
 import type { DeviationResult } from '../../lib/simulation/deviationComparison'
 import type { Object3D } from 'three'
 import { SimulationPanel } from '../simulation/SimulationPanel'
+import { useRenderedPreferences } from './useRenderedPreferences'
+import { useContactShadingPreferences } from './useContactShadingPreferences'
+import { partRenderedSurface } from '../../lib/viewport/partAppearance'
 import { projectSTLToLoopsInPlane, buildPlaneFrame } from '../../lib/geometry/stlProjection'
 import type { ImportedGeometry, ToolpathMove, ProjectionPlane, Layer2D } from '../../types'
-import type { MoveOwner } from '../../lib/viewport/toolpathSegments'
+import { machineTravel } from '../../types'
+import { TOOLPATH_SEGMENT_SLICE, type MoveOwner } from '../../lib/viewport/toolpathSegments'
 // WO SKC-49 (Operator Q-35): CAM's view-state seam for the injected origin+axis anchors. The DATA
 // (activeSketch.entities/constraints) is injected in src/store/index.ts (setActiveSketch,
 // camSketchDocumentPort.ensureSketch); this is the other half -- the SketchViewState that tells
@@ -99,6 +116,9 @@ export interface ViewportProps {
 // components/workholding/viseViewport.ts (applyViseDrawPoses).
 
 export function Viewport({ suspended = false }: ViewportProps = {}) {
+  const renderedPreferences = useRenderedPreferences()
+  const contactShading = useContactShadingPreferences()
+  const appearanceProject = useCamStore(s => s.project)
   useText('cam-operations-new-operation')
   const containerRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<CNCViewport | null>(null)
@@ -110,9 +130,30 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     // of stock/trail groups. CNCViewport's camera and scene are world-mm.
     const scene = (viewportRef.current as unknown as { scene?: Object3D } | null)?.scene
     if (scene && result) deviationCleanup.current = attachDeviationOverlay(scene, result, opacity, scaleMm)
+    // The overlay goes straight onto the scene, past the viewport's methods: ask for the frame.
+    viewportRef.current?.requestRender?.()
   }, [])
   useEffect(() => () => { deviationCleanup.current?.() }, [])
+  // LATER-13 row B: the heightmap stock takes the live deviation colours while Deviation is on.
+  useEffect(() => {
+    let shown = getLiveDeviation().live
+    viewportRef.current?.setLiveDeviation?.(shown)
+    const unsubscribe = subscribeLiveDeviation(() => {
+      const live = getLiveDeviation().live
+      if (live === shown) return
+      shown = live
+      viewportRef.current?.setLiveDeviation?.(live)
+      viewportRef.current?.requestRender?.()
+    })
+    return unsubscribe
+  }, [])
 
+  useEffect(() => {
+    const follow = () => viewportRef.current?.setSelectionHighlightHidden(selectionHighlightHidden())
+    follow()
+    return subscribeSelectionHighlightHold(follow)
+  }, [])
+  const showViewCube = useUiPrefs(s => s.showViewCube)
   const [referenceHost, setReferenceHost] = useState<ReturnType<CNCViewport['referenceImageHost']> | null>(null)
   const [sectionDragElement, setSectionDragElement] = useState<HTMLElement | null>(null)
 
@@ -163,6 +204,9 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
   // Stable key that changes whenever the displayed toolpath data changes.
   // The actual move array is built inside the render effect to avoid creating
   // a new array reference on every selector call (which would trigger infinite re-renders).
+  // review C-24: while the New UI's operation card is creating an operation, the other operations'
+  // toolpaths are not drawn, so picking its geometry never clicks through another op's zigzag
+  const creatingOperation = useOperationCreateTarget(t => t !== null)
   const toolpathKey = useCamStore(s => {
     const setup = s.project.setups.find(st => st.id === s.project.activeSetupId)
     if (!setup) return ''
@@ -188,7 +232,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
       return `${o.id}:${o.status}:${o.toolpathMoves?.length ?? 0}:${seedPoseKeyForGeo(geo)}${nestFrag}`
     }
     // All-ops mode: key based on every enabled op's move count + seed pose
-    return selectEnabledOperations(setup.operations, s.project.activeOperationId)
+    return partGridKey(s.project, setup) + selectEnabledOperations(setup.operations, s.project.activeOperationId)
       .map(opKey)
       .join('|')
   })
@@ -218,6 +262,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     // is normal and must not be read as a partial write). No default: every
     // caller must state which one it is.
     isBootRestore: boolean,
+    isCurrent: () => boolean = () => true,
   ) => {
     const s = useCamStore.getState()
     await restoreGeometryToViewport(vp, geometry, {
@@ -226,7 +271,8 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
       // INT-17A-R2 C2: scopes the durable model-body display lookup to THIS
       // project, so a reused `modelbody:F1` id cannot restore another project's
       // tessellation.
-    }, s.project?.stocks ?? [], nestOwnedGeometryIds(s.project), s.project?.id, undefined, isBootRestore)
+    }, s.project?.stocks ?? [], nestOwnedGeometryIds(s.project), s.project?.id, isCurrent, isBootRestore)
+    if (!isCurrent()) return
     // Instanced nests (ADR 0024, P3.2) render after their source geometry exists.
     // Same path serves first mount and the undo/refresh rebuild (clearScene drops
     // the prior nest groups; this re-instances them from the restored project).
@@ -275,8 +321,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
       // C1 step 3b) -- it writes the row's OWN ModelItemPlacement instead, so
       // moving a Model Item never touches its geometry row's position/
       // rotation or its feature history/archive (Placement Composition
-      // Contract invariant 3, "one fact, one owner").
-      const geo = useCamStore.getState().project.geometry.find((g) => g.id === id)
+      // Contract invariant 3, "one fact, one owner"). commitPartDrop keeps it.
       // WO-2172: a vise body is placed by its vise. Dragging the moving jaw
       // sets the opening by how far it travelled along its slide axis (kept
       // within travel); dragging the fixed body moves the whole vise. Either
@@ -299,9 +344,11 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
             // The clamp origin sits normalOffset outside the edge; slide by the point it was dropped over.
             store.moveClampOnEdge(found.instance.id, { fraction: nearestFraction(edge, dropped.position).fraction })
           } else {
-            store.updateWorkholdingInstance(found.instance.id, {
-              worldPose: { position: dropped.position, rotation: found.instance.worldPose.rotation },
-            })
+            const pose = { position: dropped.position, rotation: found.instance.worldPose.rotation }
+            // M3 (B10): table gear drawn as a later copy snaps to its mate, as the first copy does
+            const snap = gearDrop(project, found.instance.id, pose, tableFor)
+            if (snap) mateGearToTable(found.instance.id, snap.target, snap.setupId, snap.bedId)
+            else store.updateWorkholdingInstance(found.instance.id, { worldPose: pose })
           }
         }
         const vp = viewportRef.current
@@ -315,24 +362,23 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
           const opening = openingFromJawDrag(project, vise, pos)
           if (opening !== null) store.setWorkholdingJointValue(vise.instance.id, vise.component.id, opening)
         } else {
-          store.updateWorkholdingInstance(vise.instance.id, {
-            worldPose: instancePoseFromComponentDrag(vise.component, { position: pos, rotation: rot }),
-          })
+          const pose = instancePoseFromComponentDrag(vise.component, { position: pos, rotation: rot })
+          // M3 (B10): gear mated to the table lands on the nearest hole, slot or corner of its kind
+          const snap = gearDrop(project, vise.instance.id, pose, tableFor)
+          // Owner 11-14: moving the vise on purpose carries the stock seated in it (mateGearToTable too).
+          if (snap) mateGearToTable(vise.instance.id, snap.target, snap.setupId, snap.bedId)
+          else moveGearCarryingStock(vise.instance.id, () => store.updateWorkholdingInstance(vise.instance.id, { worldPose: pose }))
         }
         const vp = viewportRef.current
         if (vp) applyViseDrawPoses(vp)
         return
       }
-      // WO-3196: a second side draws its part turned; the drop is stored as
-      // the pose that is drawn where it was dropped. A first side: as dropped.
-      const drop = { position: pos, rotation: rot }
-      const stored = geo ? storedPoseForActiveSetupDrop(project, geo, drop) : drop
-      if (geo && isModelOriginGeometry(geo)) {
-        const itemId = geo.modelItemId ?? LEGACY_MODEL_ITEM_ID
-        updateModelItemPlacement(itemId, geo.modelBody?.ref.bodyId, stored.position, stored.rotation)
-        return
+      // WO-3196 (second side) and owner 11-05 (a setup's own part list): see commitPartDrop.
+      // Owner 11-14: a part anchored by its vise is not moved; draw it back where it is.
+      if (!commitPartDrop(id, { position: pos, rotation: rot })) {
+        const back = drawnPartPose(useCamStore.getState().project, id)
+        if (back) viewportRef.current?.setPartTransform(id, back.position, back.rotation)
       }
-      updateGeometryTransform(id, stored.position, stored.rotation)
     },
     [updateGeometryTransform, updateModelItemPlacement]
   )
@@ -558,6 +604,18 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     viewportRef.current?.exitSlicePlaneMode()  // also cleans up if still in step 1
   }, [])
 
+  // M3 (B2): the New UI's view toolbar runs these part tools; the classic toolbar below gets them as props
+  useEffect(() => {
+    publishViewportTools({
+      interactionMode,
+      enterLayOnFace: handleEnterLayOnFace,
+      exitLayOnFace: handleExitLayOnFace,
+      enterProjectPlane: handleEnterProjectPlane,
+      exitProjectPlane: handleExitProjectPlane,
+    })
+  }, [interactionMode, handleEnterLayOnFace, handleExitLayOnFace, handleEnterProjectPlane, handleExitProjectPlane])
+  useEffect(() => () => publishViewportTools(null), [])
+
   // Escape cancels face-selection modes.
   // WO INT-15 (F-2): DISARM this window listener while the CAM host is suspended. `suspended`
   // is App's workspace signal (App.tsx: `<Viewport suspended={workspace !== 'cam'} />`), so a
@@ -568,7 +626,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
   useEffect(() => {
     if (suspended) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented && !isTextEntry(e.target)) {
         if (interactionMode === 'lay-on-face') handleExitLayOnFace()
         else if (interactionMode === 'project-plane') handleExitProjectPlane()
         // PP-MOVE-PICK: Escape clears a picked toolpath move, falling back to the
@@ -588,9 +646,16 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
       handleFaceSelect,
       handlePartTransformChange,
       handlePartSelect,
-      handleStockSelect
+      handleStockSelect,
+      { onEmptyClick: isNewUiOn() ? exitEmptyWorkspace : undefined }
     )
     viewportRef.current = vp
+    vp.setSelectionHighlightHidden(selectionHighlightHidden())
+    // UI M3 (B9): the new UI draws the view only when something changed; the old UI keeps
+    // drawing every frame until it is retired.
+    const drawOnDemand = () => vp.setRenderOnDemand?.(isNewUiOn())
+    drawOnDemand()
+    const stopDrawOnDemand = subscribeNewUi(drawOnDemand)
     // Reference images are an optional scene capability; older/lightweight hosts
     // must still mount the viewport and its ordinary selection/key listeners.
     setReferenceHost(typeof vp.referenceImageHost === 'function' ? vp.referenceImageHost() : null)
@@ -671,7 +736,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     // PROJECT's sceneStock once the parts are in (same end-state as the undo
     // and File>Open reload paths - B2 parity).
     const { project, viewer: v } = useCamStore.getState()
-    vp.setMachineTravel?.(project.machine.travel)
+    vp.setMachineTravel?.(machineTravel(project.machine))
     vp.setGridSpacing?.(v.gridSpacing)
 
     // Refresh-restore camera. Install the debounced persist callback (writes the
@@ -747,14 +812,17 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     let startupRestoreDisposed = false
     const stopStartupRestore = onCamStoreHydrated(() => {
       const hydrated = useCamStore.getState()
-      vp.setMachineTravel?.(hydrated.project.machine.travel)
+      vp.setMachineTravel?.(machineTravel(hydrated.project.machine))
       vp.setGridSpacing?.(hydrated.viewer.gridSpacing)
       if (hydrated.project.geometry.length === 0) return
+      const sceneGeneration = getProjectSceneGeneration()
+      const isCurrent = () => !startupRestoreDisposed && viewportRef.current === vp &&
+        getProjectSceneGeneration() === sceneGeneration && useCamStore.getState().project.id === hydrated.project.id
       // WO-353 audit fix: this IS the boot restore -- the one-time,
       // post-hydration reload this whole effect exists for (see the WO-243
       // comment above).
-      void restoreGeometry(vp, hydrated.project.geometry, true).then(() => {
-        if (startupRestoreDisposed || viewportRef.current !== vp) return
+      void restoreGeometry(vp, hydrated.project.geometry, true, isCurrent).then(() => {
+        if (!isCurrent()) return
         vp.rebuildStock(hydrated.project.sceneStock)
       })
     })
@@ -773,6 +841,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
       stopStartupRestore()
       setCamOverlaySurface(null)
       setSectionDragElement(null)
+      stopDrawOnDemand()
       vp.dispose()
       viewportRef.current = null
     }
@@ -796,18 +865,21 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     const cameraState = vp.saveCameraState()
     vp.clearScene()
     const { project } = useCamStore.getState()
+    let current = true
     const reload = async () => {
       if (project.geometry.length > 0) {
         // WO-353 audit fix: NOT a boot restore -- this effect rebuilds from an
         // in-session undo/redo or sketch-bake trigger (viewportRefreshTrigger),
         // never a fresh load. See restoreGeometry's own comment above for why
         // this must stay false.
-        await restoreGeometry(vp, project.geometry, false)
+        await restoreGeometry(vp, project.geometry, false, () => current)
       }
+      if (!current) return
       vp.rebuildStock(project.sceneStock)
       vp.restoreCameraState(cameraState)
     }
     reload()
+    return () => { current = false }
   }, [viewportRefreshTrigger, restoreGeometry])
 
   // Reactively re-render nest seed slots when an owned seed's CONTENT changes.
@@ -969,11 +1041,9 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     if (!vp) return
     if (viewer.mode === 'sketch') return  // sketch view owns stock/machine/toolpath visibility
     vp.setStockVisible(viewer.showStock)
-    vp.setWorkpieceVisible(
-      viewer.mode === 'simulation'
-        ? viewer.showWorkpiece && viewer.stockSimDisplayMode !== 'stock'
-        : viewer.showWorkpiece,
-    )
+    // Simulate audit: Cut stock shows the carved stock in place of the parts, but keeps the
+    // workholding (the Fixtures toggle still hides it)
+    vp.setWorkpieceVisible(viewer.showWorkpiece, { workholdingOnly: viewer.mode === 'simulation' && viewer.stockSimDisplayMode === 'stock' })
     // Feature A: inside the simulation view the user can hide the toolpath so the
     // busy path stops obscuring the receding stock. simHideToolpath only narrows
     // sim-view visibility — it must NOT change toolpath-mode visibility. Default
@@ -988,9 +1058,36 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     vp.setAxesVisible(viewer.showAxes)
     vp.setSeedOutlineVisible(viewer.showSeedOutline)
     vp.setMachineVisible(viewer.showMachine)
+    vp.setToolPartsVisible(viewer.showToolFlutes, viewer.showToolBody)
+    vp.setFixturesVisible(viewer.showFixtures)
     vp.setShadingMode(viewer.shadingMode)
     vp.setSectionView({ enabled: viewer.sectionEnabled, axis: viewer.sectionAxis, position: viewer.sectionPosition, flip: viewer.sectionFlip })
   }, [viewer])
+
+  // A presentation toggle must not replay visibility/shading setters: those
+  // restore baselines and would erase Toolpath's per-stock ghost opacity.
+  // Match the host lifecycle dependencies so a recreated host keeps this mode.
+  useEffect(() => {
+    viewportRef.current?.setRenderedMode?.(renderedPreferences.enabled)
+  }, [renderedPreferences.enabled, handleFaceSelect, handlePartTransformChange, handlePartSelect, handleStockSelect, restoreGeometry])
+
+  useEffect(() => {
+    viewportRef.current?.setRenderedEnvironment?.(renderedPreferences.environment)
+  }, [renderedPreferences.environment, handleFaceSelect, handlePartTransformChange, handlePartSelect, handleStockSelect, restoreGeometry])
+
+  useEffect(() => {
+    viewportRef.current?.setRenderedExposure?.(renderedPreferences.exposure)
+  }, [renderedPreferences.exposure, handleFaceSelect, handlePartTransformChange, handlePartSelect, handleStockSelect, restoreGeometry])
+
+  useEffect(() => {
+    viewportRef.current?.setContactShading?.(contactShading.enabled)
+  }, [contactShading.enabled, handleFaceSelect, handlePartTransformChange, handlePartSelect, handleStockSelect, restoreGeometry])
+
+  useEffect(() => {
+    for (const [partId, surface] of appearanceProject.geometry.map(g => [g.id, partRenderedSurface(appearanceProject, g.id)] as const)) {
+      viewportRef.current?.setRenderedSurface?.(partId, surface)
+    }
+  }, [appearanceProject, handleFaceSelect, handlePartTransformChange, handlePartSelect, handleStockSelect, restoreGeometry])
 
   // Sync grid spacing
   useEffect(() => {
@@ -999,12 +1096,12 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
 
   // Sync machine travel boundary
   const machineTravelKey = useCamStore(s => {
-    const { x, y, z } = s.project.machine.travel
+    const { x, y, z } = machineTravel(s.project.machine)
     return `${x}|${y}|${z}`
   })
   useEffect(() => {
     const { project } = useCamStore.getState()
-    viewportRef.current?.setMachineTravel?.(project.machine.travel)
+    viewportRef.current?.setMachineTravel?.(machineTravel(project.machine))
   }, [machineTravelKey])
 
   // Sync the 3D-view navigation preset + invert toggles. Re-applies the
@@ -1124,7 +1221,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
 
     const { project } = useCamStore.getState()
     const setup = project.setups.find(st => st.id === project.activeSetupId)
-    if (!setup) { vp.renderToolpath([], true); vp.clearCarvedStock(); return }
+    if (!setup || (creatingOperation && viewer.mode === 'toolpath')) { vp.renderToolpath([], true); vp.clearCarvedStock(); return }
 
     // Build the ordered render sections (P7, ADR 0024 Amendment 1). A normal op
     // -> one section (renderMovesForGeo: pass-through, or seed-slot offset for an
@@ -1154,39 +1251,62 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
     }
     if (!shownCarved) vp.clearCarvedStock()
 
-    const sections = collectToolpathSections(opsToRender, project.geometry, project.nests)
+    const sections = collectToolpathSections(opsToRender, project.geometry, project.nests, { project, setup })
+    // Speed S5 (G7): the same move lists already drawn (a Toolpath/Simulate switch) keep their lines.
+    const drawnKey = sections.filter(sec => sec.moves.length > 0).flatMap(sec => [sec.opId, sec.moves])
+    if (drawnKey.length > 0 && vp.keepToolpathIfSame?.(drawnKey)) {
+      vp.setHiddenToolpathRoles(new Set(viewer.hiddenToolpathRoles))
+      return
+    }
 
     // Concatenate sections in order, inserting a rapid travel move between
     // consecutive sections (the within-nest inter-copy travel is already in the
     // section moves; this links section-to-section, as the prior per-op concat
     // did). Single-op mode yields one section -> no leading rapid (unchanged).
     const moves: ToolpathMove[] = []
-    // PP-MOVE-PICK: owner tag per move, aligned 1:1 to `moves`, so a viewport
-    // click on a drawn segment resolves to (operationId, in-op index). The
-    // synthetic inter-section rapid links below get a null owner (not pickable).
-    const moveOwners: (MoveOwner | null)[] = []
+    // PP-MOVE-PICK: the owner of each move (operationId, in-op index), for a viewport click on a
+    // drawn segment. Speed G7: worked out from the sections' offsets when a pick asks, not one
+    // object per move; the synthetic inter-section rapid links below have none (not pickable).
+    const ownedRuns: { start: number; operationId: string; moveCount: number }[] = []
     for (const sec of sections) {
       if (sec.moves.length === 0) continue
       if (moves.length > 0) {
         const first = sec.moves[0]
         moves.push({ type: 'rapid', x: first.x, y: first.y, z: first.z, role: 'rapid' })
-        moveOwners.push(null) // inter-section travel link: no owning move
       }
+      ownedRuns.push({ start: moves.length, operationId: sec.opId, moveCount: sec.moves.length })
       // Append iteratively, NOT `push(...sec.moves)`: a dense op (full-stock
       // adaptive = 100k+ moves) spreads every move as a call argument and
       // overflows the stack when rendering the toolpath. Same fix as the AC
       // engine emit + the simulation frame accumulator.
-      for (let i = 0; i < sec.moves.length; i++) {
-        moves.push(sec.moves[i])
-        moveOwners.push({ operationId: sec.opId, indexInOp: i, moveCount: sec.moves.length })
+      for (let i = 0; i < sec.moves.length; i++) moves.push(sec.moves[i])
+    }
+    const moveOwnerAt = (rawIdx: number): MoveOwner | null => {
+      let lo = 0, hi = ownedRuns.length - 1, found = -1
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        if (ownedRuns[mid].start <= rawIdx) { found = mid; lo = mid + 1 } else hi = mid - 1
       }
+      const run = found >= 0 ? ownedRuns[found] : undefined
+      if (!run || rawIdx >= run.start + run.moveCount) return null
+      return { operationId: run.operationId, indexInOp: rawIdx - run.start, moveCount: run.moveCount }
     }
 
     if (moves.length === 0) { vp.renderToolpath([], true); return }
 
-    vp.renderToolpath(moves, true, moveOwners)
-    vp.setHiddenToolpathRoles(new Set(viewer.hiddenToolpathRoles))
-  }, [toolpathKey, viewer.mode, viewer.showRoughingPreview]) // eslint-disable-line react-hooks/exhaustive-deps
+    const drawn = () => {
+      vp.markToolpathDrawn?.(drawnKey)
+      vp.setHiddenToolpathRoles(new Set(viewer.hiddenToolpathRoles))
+    }
+    // Speed G7: a large toolpath's lines are built a slice per page task; a newer draw replaces it.
+    if (moves.length > TOOLPATH_SEGMENT_SLICE && vp.renderToolpathSliced) {
+      let cancelled = false
+      void vp.renderToolpathSliced(moves, moveOwnerAt, () => cancelled).then(done => { if (done) drawn() })
+      return () => { cancelled = true }
+    }
+    vp.renderToolpath(moves, true, moveOwnerAt)
+    drawn()
+  }, [toolpathKey, viewer.mode, viewer.showRoughingPreview, creatingOperation]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Visibility-only toggle — just flips Three.js .visible, no geometry rebuild
   useEffect(() => {
@@ -1267,6 +1387,25 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
         }),
     })
   }, [activeOp, viewer.mode])
+
+  // The owner 11-27: the Chamfer's cut side, as a band beside each loop it cuts, for the operation the
+  // card is creating or the explicitly selected one; a flip on the card moves it at once.
+  const createDraft = useOperationCreateTarget(t => (t?.opType === 'chamfer' ? t.draft : null))
+  const chamferGeometry = useCamStore(s => s.project.geometry)
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp?.setCutSideMarkers) return
+    const { project } = useCamStore.getState()
+    const op = (createDraft as { params?: unknown } | null) ?? (activeOp?.type === 'chamfer' && activeOp.id === project.activeOperationId ? activeOp : null)
+    const params = (op?.params ?? null) as ChamferParams | null
+    const geo = params ? chamferGeometry.find(g => g.id === params.geometryId) : undefined
+    if (!params || !geo?.loops?.length || (viewer.mode !== 'toolpath' && viewer.mode !== 'simulation')) {
+      vp.setCutSideMarkers(null)
+      return
+    }
+    vp.setCutSideMarkers(chamferCutSideMarks(params, geo.loops, holeFeatureLoopIds(geo)), Math.max(1.5, (params.chamferWidth ?? 1) * 2))
+    return () => vp.setCutSideMarkers?.(null)
+  }, [activeOp, createDraft, chamferGeometry, viewer.mode])
 
   // Keep the WCS indicator (gold sphere) in sync with the active setup's origin
   useEffect(() => {
@@ -1640,7 +1779,7 @@ export function Viewport({ suspended = false }: ViewportProps = {}) {
           actually returns the WebGL context to the browser and brings the D1.1
           budget from 4 peak to 3 steady. `display:none` would keep the context
           live and blow the budget the B1 gate measures. */}
-      {!suspended && <ViewCube camera={cubeCamera} />}
+      {!suspended && showViewCube && <ViewCube camera={cubeCamera} />}
       <DisplayModeControl />
       <SimulationPanel />
       <DeviationPanel onOverlay={showDeviation} />

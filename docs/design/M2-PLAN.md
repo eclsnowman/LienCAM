@@ -17,7 +17,10 @@ Section 4 says *how fast*: the work is cut into small orders with disjoint
 file ownership and run as parallel waves, one worker thread per order, so
 the schedule is set by the longest order in each wave, not by the sum.
 Phase 1 is a **test-drive build** behind a **New UI** switch so the owner can
-try the workflow early; the current UI stays the default until the flip.
+try the workflow early. **The New UI is the Beta default and Classic is
+frozen** (the owner 2026-11-03, WO-3381): Classic gets no new work and still opens
+and runs, and the old parts the New UI mounts may be restyled or replaced even
+when Classic shares them. The switch default itself flips at the Beta cut.
 Old screens are deleted as their replacements reach parity (ADR-0040: no
 legacy before 1.0).
 
@@ -132,6 +135,8 @@ without anyone remembering it.
     pictures from the same build script.
 16. **Delete on parity.** The order that ships a screen in the new UI deletes
     the old one. No screen exists in two versions longer than one order.
+    Since WO-3381 an old part Classic still uses is restyled or replaced in
+    place for the New UI; Classic, being frozen, takes the new look with it.
 
 New features then follow spec section 13 and inherit every check.
 
@@ -206,7 +211,8 @@ test-drive notes are in; each note goes into the order that owns that screen.
 Each order deletes the old screens it replaces and lowers its ratchet counts.
 
 **Wave 3 (1 order, a few hours).** Flip New UI to the only UI, delete the old
-shell, run the full gate slice.
+shell, run the full gate slice. Until then Classic is frozen (WO-3381): no new
+work, and it no longer holds back a restyle of a part the New UI mounts.
 
 **What sets the pace now.**
 
@@ -219,7 +225,7 @@ shell, run the full gate slice.
 
 ## 5. Phase 1: the test-drive build
 
-Behind Settings > Appearance > **New UI** (off by default). It is a new shell
+Behind Settings > Appearance > **New UI** (off by default until the Beta cut, when it becomes the default; Classic is frozen from WO-3381). It is a new shell
 around today's working panels, so the owner tests the workflow, not finished
 visuals:
 

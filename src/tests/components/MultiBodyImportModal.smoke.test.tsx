@@ -21,7 +21,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { MultiBodyImportModal } = await import('../../components/modals/MultiBodyImportModal')
+const { MultiBodyImportModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(() => {
@@ -33,12 +33,12 @@ afterEach(() => {
 describe('MultiBodyImportModal render smoke', () => {
   it('renders nothing while no choice is pending', () => {
     render(<MultiBodyImportModal />)
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('opens on requestMultiBodyImportChoice with the body count + both options; combined is the pre-selected default', () => {
     render(<MultiBodyImportModal />)
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
 
     act(() => {
       void useCamStore.getState().requestMultiBodyImportChoice({
@@ -46,20 +46,20 @@ describe('MultiBodyImportModal render smoke', () => {
       })
     })
 
-    expect(document.querySelector('.modal-backdrop')).not.toBeNull()
-    expect(document.querySelector('.modal-container')).not.toBeNull()
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+    expect(screen.queryByTestId('import-bodies-dialog')).not.toBeNull()
     // Body count is surfaced (contextual feedback) and the file is named.
-    expect(screen.getByText(/This file has 3 separate bodies/)).not.toBeNull()
+    expect(screen.getByText(/part.step has 3 bodies/)).not.toBeNull()
     expect(screen.getByText(/part\.step/)).not.toBeNull()
     // Both plainly-worded options render; combined carries the (default) marker.
-    expect(screen.getByText(/Keep as one item \(default\)/)).not.toBeNull()
-    expect(screen.getByText(/One item per body/)).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Keep as one part (Default)' })).not.toBeNull()
+    expect(screen.getByText(/One part per body/)).not.toBeNull()
 
     act(() => { useCamStore.getState().resolveMultiBodyImportChoice('combined') })
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('clicking "One item per body" resolves the awaited choice with individual and closes', async () => {
+  it('clicking "One part per body" resolves the awaited choice with individual and closes', async () => {
     render(<MultiBodyImportModal />)
     let resolved: 'combined' | 'individual' | null = null
     act(() => {
@@ -68,11 +68,11 @@ describe('MultiBodyImportModal render smoke', () => {
       }).then((m) => { resolved = m })
     })
 
-    const individual = screen.getByTestId('multibody-choice-individual')
+    const individual = screen.getByTestId('import-bodies-each')
     await act(async () => { fireEvent.click(individual) })
 
     expect(resolved).toBe('individual')
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('re-opened preselected to individual marks that option the default', () => {
@@ -82,8 +82,8 @@ describe('MultiBodyImportModal render smoke', () => {
         geoId: 'g3', name: 'rechoose.step', bodyCount: 4, currentMode: 'individual',
       })
     })
-    // The stored pick is preselected -> "One item per body" carries (default).
-    expect(screen.getByText(/One item per body \(default\)/)).not.toBeNull()
+    // The stored pick is preselected -> "One part per body" carries (default).
+    expect(screen.getByRole('button', { name: 'One part per body (Default)' })).not.toBeNull()
     act(() => { useCamStore.getState().resolveMultiBodyImportChoice('individual') })
   })
 })

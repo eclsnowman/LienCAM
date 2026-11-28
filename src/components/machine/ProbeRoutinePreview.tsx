@@ -145,16 +145,13 @@ export function ProbeRoutinePreview({ state, stale, units, routineName, run = nu
   return (
     <section className="probe-routine-preview" data-testid="probe-routine-preview" data-state={state.kind}>
       <div className="control-probe-zone-head">
-        <strong>{probeText('probeRoutinePreview12')}<HelpLink topic="probe-routines" anchor="check-preview" testId="probe-routine-preview-help" />
+        <strong data-tooltip={state.kind === 'ok'
+          ? probeText('probeRoutinePreview13', { value1: String(routineName) })
+          : probeText('probeRoutinePreview14')}>{probeText('probeRoutinePreview12')}<HelpLink topic="probe-routines" anchor="check-preview" testId="probe-routine-preview-help" />
         </strong>
-        <span>
-          {state.kind === 'ok'
-            ? probeText('probeRoutinePreview13', { value1: String(routineName) })
-            : probeText('probeRoutinePreview14')}
-        </span>
       </div>
       {stale && state.kind !== 'idle' && (
-        <div className="probe-routine-stale" data-testid="probe-routine-preview-stale">{probeText('probeRoutinePreview16')}</div>
+        <div className="probe-routine-stale" data-testid="probe-routine-preview-stale" data-tooltip={probeText('probeRoutinePreview16Tip')}>{probeText('probeRoutinePreview16')}</div>
       )}
       {state.kind === 'idle' && (
         <div className="control-probe-plan" data-testid="probe-routine-preview-idle">{probeText('probeRoutinePreview18')}</div>
@@ -203,12 +200,8 @@ export function ProbeRoutinePreview({ state, stale, units, routineName, run = nu
             className="modal-btn modal-btn-primary"
             data-testid="probe-routine-run"
             disabled
-            title={state.kind === 'ok' ? RUN_WAITS : RUN_NEEDS_CHECK}
-            aria-describedby="probe-routine-run-note"
+            data-tooltip={state.kind === 'ok' ? RUN_WAITS : RUN_NEEDS_CHECK}
           >{probeText('probeRoutinePreview23')}</button>
-          <span id="probe-routine-run-note" className="control-offsets-meta" data-testid="probe-routine-run-note">
-            {state.kind === 'ok' ? RUN_WAITS : RUN_NEEDS_CHECK}
-          </span>
         </div>
       )}
     </section>
@@ -268,7 +261,7 @@ function ExpandedPreview({ expanded, units }: { expanded: ExpandedRoutine; units
           </ul>
         </div>
       )}
-      <div className="probe-routine-hash" data-testid="probe-routine-preview-hash" title={probeText('probeRoutinePreview41')}>{catalogChildren(probeText('probeRoutinePreview43', { value1: '\u0000value1\u0000' }), { value1: expanded.hash.slice(0, 12) })}
+      <div className="probe-routine-hash" data-testid="probe-routine-preview-hash" data-tooltip={probeText('probeRoutinePreview41')}>{catalogChildren(probeText('probeRoutinePreview43', { value1: '\u0000value1\u0000' }), { value1: expanded.hash.slice(0, 12) })}
       </div>
     </div>
   )

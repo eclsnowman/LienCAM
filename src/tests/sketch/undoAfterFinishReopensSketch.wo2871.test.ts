@@ -70,7 +70,7 @@ async function drawRectangle(): Promise<void> {
 describe('WO-2871 Undo right after Finish reopens the sketch', () => {
   it('Finish -> Undo reopens with everything -> Undo removes last line -> Redo x2 re-finishes', async () => {
     st().startNewSketch()
-    const layerId = st().activeSketch!.layerId
+    const layerId = st().activeSketch!.currentLayerId
     await tick()
     await drawRectangle()
     st().finishSketch()
@@ -83,7 +83,7 @@ describe('WO-2871 Undo right after Finish reopens the sketch', () => {
     st().undo()
     await tick()
     expect(st().viewer.mode).toBe('sketch')
-    expect(st().activeSketch?.layerId).toBe(layerId)
+    expect(st().activeSketch?.currentLayerId).toBe(layerId)
     expect(userLineIds()).toEqual(['b', 'r', 't', 'l'])
     expect(st().sketchEntrySnapshot).not.toBeNull()
 
@@ -106,13 +106,13 @@ describe('WO-2871 Undo right after Finish reopens the sketch', () => {
     expect(st().activeSketch).toBeNull()
     expect(st().sketchEntrySnapshot).toBeNull()
     expect(layerLoops(layerId)).toHaveLength(1)
-    expect(partOf(layerId)?.sketches?.find((x) => x.layerId === layerId)?.entities
+    expect(partOf(layerId)?.sketches?.find((x) => x.currentLayerId === layerId)?.entities
       .filter((e) => e.kind === 'line')).toHaveLength(4)
   })
 
   it('a re-opened sketch Finished again: Undo returns to the open edit with the edits', async () => {
     st().startNewSketch()
-    const layerId = st().activeSketch!.layerId
+    const layerId = st().activeSketch!.currentLayerId
     const geoId = st().activeSketch!.ownerGeometryId!
     await tick()
     await drawRectangle()
@@ -143,7 +143,7 @@ describe('WO-2871 Undo right after Finish reopens the sketch', () => {
   // Finished as it was, never an emptied layer or lost work.
   it('Cancel in the reopened sketch returns to the Finished sketch as it was', async () => {
     st().startNewSketch()
-    const layerId = st().activeSketch!.layerId
+    const layerId = st().activeSketch!.currentLayerId
     await tick()
     await drawRectangle()
     st().finishSketch()
@@ -158,7 +158,7 @@ describe('WO-2871 Undo right after Finish reopens the sketch', () => {
     expect(st().activeSketch).toBeNull()
     expect(st().sketchEntrySnapshot).toBeNull()
     expect(layerLoops(layerId)).toHaveLength(1)
-    expect(partOf(layerId)?.sketches?.find((x) => x.layerId === layerId)?.entities
+    expect(partOf(layerId)?.sketches?.find((x) => x.currentLayerId === layerId)?.entities
       .filter((e) => e.kind === 'line').map((e) => e.id)).toEqual(['b', 'r', 't', 'l'])
     // The Undo is still redo-able exactly as before the reopen.
     st().undo()
@@ -175,7 +175,7 @@ describe('WO-2871 Undo right after Finish reopens the sketch', () => {
 describe('WO-2871 Undo after Finish reopens after other sessions opened and cancelled', () => {
   async function drawAndFinish(): Promise<{ layerId: string; geoId: string }> {
     st().startNewSketch()
-    const layerId = st().activeSketch!.layerId
+    const layerId = st().activeSketch!.currentLayerId
     const geoId = st().activeSketch!.ownerGeometryId!
     await tick()
     await drawRectangle()
@@ -189,7 +189,7 @@ describe('WO-2871 Undo after Finish reopens after other sessions opened and canc
     st().undo()
     await tick()
     expect(st().viewer.mode).toBe('sketch')
-    expect(st().activeSketch?.layerId).toBe(layerId)
+    expect(st().activeSketch?.currentLayerId).toBe(layerId)
     expect(userLineIds()).toEqual(['b', 'r', 't', 'l'])
     st().undo()
     await tick()
@@ -267,7 +267,7 @@ describe('WO-2871 fillet/chamfer Apply notices print lengths at display precisio
     const { bindSketcherDocument, sketcherTools, sketcherToolStore } =
       await import('../../lib/sketch/sketcher')
     const sk = {
-      layerId: 'L', entities: [line('a', -20, 0, 0, 0), line('b', 0, 0, 0, 20)],
+      layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [line('a', -20, 0, 0, 0), line('b', 0, 0, 0, 20)],
       dimensions: [], constraints: [],
     } as unknown as import('../../lib/sketch/types').Sketch
     const notices: string[] = []

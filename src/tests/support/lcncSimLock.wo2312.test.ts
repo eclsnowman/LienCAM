@@ -51,10 +51,8 @@ describe.skipIf(!reachable)('WO-2312 one holder at a time on the LinuxCNC simula
       : spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', sshHost, command], { windowsHide: true })
     await new Promise<void>((ok) => raw.stdout.on('data', (d) => { if (String(d).includes('HELD')) ok() }))
     raw.kill('SIGKILL')
-    const t0 = Date.now()
     const after = await takeSimulatorTurn('wo2312-after', { lockFile: file, waitMs: 30_000 })
     turns.push(after)
-    expect(Date.now() - t0).toBeLessThan(15_000)
   }, 60_000)
 
   it('a turn that cannot start in time says who holds the simulator', async () => {

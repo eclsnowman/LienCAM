@@ -75,11 +75,19 @@ const CASES = [
   { kind: '% marker', requested: 9, noticeKind: /% program marker/ },
 ] as const
 
+/** The owner 11-20: no informational text in the UI - the plan's cautions are console lines said
+ *  when the run-from box opens (after its "Run from line N:" line). */
 function planWarningsText(): string {
-  return screen
-    .getAllByTestId('control-runfrom-warning')
-    .map((el) => el.textContent)
-    .join(' ')
+  const lines = useMachineControl.getState().consoleLines
+  let i = lines.length - 1
+  while (i >= 0 && !(lines[i].dir === 'rx' && lines[i].text.startsWith('Run from line '))) i--
+  expect(i).toBeGreaterThanOrEqual(0)
+  return lines.slice(i + 1).filter((l) => l.dir === 'rx').map((l) => l.text).join(' ')
+}
+
+function runFromSaid(line: number): string {
+  return [...useMachineControl.getState().consoleLines].reverse()
+    .find((l) => l.dir === 'rx' && l.text.startsWith(`Run from line ${line}:`))?.text ?? ''
 }
 
 // WO-087: the panel's plan handler is async - routing line 1 to an arm from
@@ -152,9 +160,8 @@ describe('WO-029/WO-033: run-from snap says so AND loads exactly the right lines
       // Visible notice agreement: the plan card names requested vs actual and
       // shows the actual line's CONTENT next to its number.
       expect(screen.getByTestId('control-runfrom-planbox')).toBeTruthy()
-      expect(screen.getByTestId('control-runfrom-target').textContent).toBe(
-        `${ACTUAL_START}: G1 X10 Y0 F800`,
-      )
+      expect(screen.getByTestId('control-runfrom-title').textContent).toBe(`Run from line ${ACTUAL_START}`)
+      expect(runFromSaid(ACTUAL_START)).toMatch(new RegExp(`^Run from line ${ACTUAL_START}: G1 X10 Y0 F800\\.`))
       const warnings = planWarningsText()
       expect(warnings).toMatch(new RegExp(`line ${ACTUAL_START} instead of ${c.requested}`))
       expect(warnings).toMatch(c.noticeKind)
@@ -193,7 +200,7 @@ describe('WO-029/WO-033: run-from snap says so AND loads exactly the right lines
   })
 
   for (const c of CASES) {
-    it(`API: a clamp-pause re-arm on a ${c.kind} line surfaces the notice on its card`, () => {
+    it(`API: a clamp-pause re-arm on a ${c.kind} line reports the notice in the console`, () => {
       render(<ProgramPanel />)
       act(() => {
         useMachineControl.getState().setToolChange({
@@ -212,12 +219,14 @@ describe('WO-029/WO-033: run-from snap says so AND loads exactly the right lines
       })
       expect(rearmed).toBe(true)
 
-      const card = screen.getByTestId('control-toolchange-card')
-      expect(card.textContent).toContain(`armed at line ${ACTUAL_START}`)
-      expect(card.textContent).toMatch(
+      // Owner 2026-11-21: re-arm information goes to the console.
+      expect(screen.queryByTestId('control-toolchange-card')).toBeNull()
+      const said = useMachineControl.getState().consoleLines.map(l => l.text).join('\n')
+      expect(said).toContain(`armed at line ${ACTUAL_START}`)
+      expect(said).toMatch(
         new RegExp(`line ${ACTUAL_START} instead of ${c.requested}`),
       )
-      expect(card.textContent).toMatch(c.noticeKind)
+      expect(said).toMatch(c.noticeKind)
 
       expectExactLoadedJob(purePlan(c.requested))
     })

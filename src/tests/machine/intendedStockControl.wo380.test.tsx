@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { controlShowInput } from '../support/controlShow'
 //
 // WO-380: the stock the loaded setup was planned against, drawn in the Control
 // program preview from the FROZEN snapshot (WO-379) - placement in the program's
@@ -7,7 +8,7 @@
 // moved), the no-context state, and that none of it touches arm/stream authority.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -29,6 +30,8 @@ const harness = vi.hoisted(() => ({
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -49,13 +52,8 @@ vi.mock('../../lib/viewport/CNCViewport', () => ({
 
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { useCamStore } = await import('../../store')
-/** WO-414 batch 2 (Operator): the intended-stock readout is ONE line lower-right;
- *  clicking the line opens the facts as a popover above it. These cases read
- *  the facts, so they click the line after mounting. */
-function openStockDetails() {
-  const line = screen.queryByTestId('program-preview-intended-stock-summary')
-  if (line) fireEvent.click(line)
-}
+// Owner 2026-11-09 / ADR-0040 / #684: intended stock is one Show toggle.
+// Classic facts and badges are retired; geometry, stale tint and authority remain.
 const { ProgramPreview, intendedStockWorkBox } = await import('../../components/machine/ProgramPreview')
 const { buildProgramContext } = await import('../../lib/machine/programContext')
 const { GRBL_CONFIG, postProject } = await import('../../lib/post')
@@ -65,6 +63,9 @@ const { SMART_HEIGHT_INTENT_VERSION, SMART_HEIGHT_POLICY_VERSION } =
   await import('../../lib/cam/smartHeights')
 import type { PhysicalStock, Project, Setup, Tool } from '../../types'
 import type { ProgramContextV1 } from '../../lib/machine/programContext'
+// This file drives the production New UI Control preview.
+
+
 
 // ---------------------------------------------------------------------------
 // Pure geometry: snapshot -> program (work) frame
@@ -275,7 +276,7 @@ function lastIntendedStockCall() {
   return calls.length ? calls[calls.length - 1][0] : undefined
 }
 
-describe('WO-380: the intended stock block + readout in the Control program preview', () => {
+describe('WO-380: the intended stock block and Show toggle in the Control program preview', () => {
   beforeEach(() => {
     harness.instances.length = 0
     act(() => { useMachineControl.getState().setProgram('', '', [], null) })
@@ -285,32 +286,22 @@ describe('WO-380: the intended stock block + readout in the Control program prev
     act(() => { useMachineControl.getState().setProgram('', '', [], null) })
   })
 
-  it('a directly-loaded setup draws its stock in the work frame and names setup/stock/size/material/WCS', async () => {
+  it('a directly-loaded setup draws its stock in the work frame and offers the Show toggle', async () => {
     loadSetupDirectly()
     render(<ProgramPreview />)
     await act(async () => {})
-    openStockDetails()
 
     // The block: WCS zero is at the stock's top corner (30,40,20) and the stock
     // sits at (30,40,0) 100x80x20 -> work-frame X 0..100, Y 0..80, Z -20..0.
     expect(lastIntendedStockCall()).toEqual({ ...EXPECTED_BOX, stale: false })
 
-    const card = screen.getByTestId('program-preview-intended-stock')
-    expect(card.getAttribute('data-context-state')).toBe('current')
-    expect(screen.getByTestId('program-preview-intended-stock-badge').textContent).toBe('CURRENT')
-    expect(screen.getByTestId('program-preview-intended-stock-setup').textContent).toBe('Top face')
-    // Operator ruling 2026-08-21: no material is printed until there is a place to set one (the old 'wood' default leaked here)
-    expect(screen.getByTestId('program-preview-intended-stock-name').textContent).toBe('Billet A')
-    expect(screen.getByTestId('program-preview-intended-stock-size').textContent).toBe('X 100.00  Y 80.00  Z 20.00 mm')
-    expect(screen.getByTestId('program-preview-intended-stock-wcs').textContent).toBe('G55')
-    expect(screen.queryByTestId('program-preview-intended-stock-note')).toBeNull()
+    expect(controlShowInput('intendedStock').checked).toBe(true)
   })
 
-  it('a live project edit makes the context STALE (labelled, tinted) but never moves the block', async () => {
+  it('a live project edit tints the frozen context stale but never moves the block', async () => {
     loadSetupDirectly()
     render(<ProgramPreview />)
     await act(async () => {})
-    openStockDetails()
     const vp = harness.instances[0]
     const callsBefore = vp.setIntendedStock.mock.calls.length
 
@@ -327,88 +318,63 @@ describe('WO-380: the intended stock block + readout in the Control program prev
     })
     await act(async () => {})
 
-    const card = screen.getByTestId('program-preview-intended-stock')
-    expect(card.getAttribute('data-context-state')).toBe('project-changed')
-    expect(screen.getByTestId('program-preview-intended-stock-badge').textContent).toBe('STALE')
-    expect(screen.getByTestId('program-preview-intended-stock-note').textContent).toMatch(/Setup changed since this program was posted/)
     // The block is re-pushed ONLY for the tint; its geometry is the snapshot's.
     expect(vp.setIntendedStock.mock.calls.length).toBe(callsBefore + 1)
     expect(lastIntendedStockCall()).toEqual({ ...EXPECTED_BOX, stale: true })
-    // The readout still names what was POSTED, not the live edit.
-    expect(screen.getByTestId('program-preview-intended-stock-size').textContent).toBe('X 100.00  Y 80.00  Z 20.00 mm')
   })
 
   it('program text that drifts from its snapshot is STALE as program-changed', async () => {
     const { gcode, context } = loadSetupDirectly()
     render(<ProgramPreview />)
     await act(async () => {})
-    openStockDetails()
     // Keep the context but change the executable text (setProgram with the
     // same context would refuse - go through the store field the way a
     // text edit after load would land).
     act(() => { useMachineControl.setState({ programText: gcode + '\nG0 X99 Y99' }) })
     await act(async () => {})
-    expect(useMachineControl.getState().programContext).toBe(useMachineControl.getState().programContext)
-    expect(screen.getByTestId('program-preview-intended-stock').getAttribute('data-context-state')).toBe('program-changed')
-    expect(screen.getByTestId('program-preview-intended-stock-badge').textContent).toBe('STALE')
-    expect(screen.getByTestId('program-preview-intended-stock-note').textContent).toMatch(/Program text changed/)
+    expect(useMachineControl.getState().programContext?.stock.name).toBe(context.stock.name)
     expect(lastIntendedStockCall()).toEqual({ ...EXPECTED_BOX, stale: true })
     expect(context.stock.name).toBe('Billet A')
   })
 
-  it('a file with no context shows the concise no-intended-stock state and pushes no block', async () => {
+  it('a file with no context makes intended stock unavailable and pushes no block', async () => {
     act(() => { useMachineControl.getState().setProgram('foreign.nc', 'G21 G90\nG0 X1 Y1\nM30', [], null) })
     render(<ProgramPreview />)
     await act(async () => {})
-    openStockDetails()
-    const card = screen.getByTestId('program-preview-intended-stock')
-    expect(card.getAttribute('data-context-state')).toBe('no-context')
-    expect(screen.getByTestId('program-preview-intended-stock-badge').textContent).toBe('NONE')
-    expect(screen.getByTestId('program-preview-intended-stock-note').textContent).toMatch(/No intended stock information/)
-    expect(screen.queryByTestId('program-preview-intended-stock-facts')).toBeNull()
-    // Nothing claims a match, and the scene was never told to draw a block.
-    expect(card.textContent).not.toMatch(/CURRENT/)
+    expect(controlShowInput('intendedStock').getAttribute('aria-disabled')).toBe('true')
     expect(harness.instances[0].setIntendedStock).not.toHaveBeenCalled()
     // The preview stays fully usable: the view rail and grid selector are still there.
     expect(screen.getByLabelText('Preview coordinate grid')).toBeTruthy()
-    expect(screen.getByLabelText('Fit program extents')).toBeTruthy()
+    expect(screen.getByTestId('control-preview-fit-program')).toBeTruthy()
   })
 
   it('loading a foreign file after a setup clears the block (no stale retention)', async () => {
     loadSetupDirectly()
     render(<ProgramPreview />)
     await act(async () => {})
-    openStockDetails()
     expect(lastIntendedStockCall()).toEqual({ ...EXPECTED_BOX, stale: false })
     act(() => { useMachineControl.getState().setProgram('foreign.nc', 'G21 G90\nG0 X1 Y1\nM30', [], null) })
     await act(async () => {})
     expect(lastIntendedStockCall()).toBeNull()
-    expect(screen.getByTestId('program-preview-intended-stock').getAttribute('data-context-state')).toBe('no-context')
   })
 
-  it('no program loaded: no readout at all', () => {
+  it('no program loaded: the Show toggle is unavailable', () => {
     render(<ProgramPreview />)
-    expect(screen.queryByTestId('program-preview-intended-stock')).toBeNull()
+    expect(controlShowInput('intendedStock').getAttribute('aria-disabled')).toBe('true')
+    expect(harness.instances[0].setIntendedStock).not.toHaveBeenCalled()
   })
 
-  it('the readout is advisory: no controls, and it touches neither the job nor the program text', async () => {
+  it('the Show toggle only hides the frozen block and preserves job and bytes', async () => {
     const { gcode } = loadSetupDirectly()
     const jobBefore = useMachineControl.getState().job
     render(<ProgramPreview />)
     await act(async () => {})
-    openStockDetails()
-    const card = screen.getByTestId('program-preview-intended-stock')
-    // WO-413: the help link opens the Help Center and nothing else; WO-414
-    // batch 2: the line itself opens the facts popover, the eye shows/hides
-    // the box in the scene, and nothing else. Every other button is still
-    // forbidden.
-    const buttons = within(card).queryAllByRole('button')
-    expect(buttons.map((b) => b.getAttribute('data-help-topic') ?? b.getAttribute('data-testid'))).toEqual([
-      'program-preview-intended-stock-summary',
-      'program-context',
-      'program-preview-intended-stock-visible',
-    ])
-    expect(within(card).queryAllByRole('textbox')).toEqual([])
+    expect(controlShowInput('intendedStock').checked).toBe(true)
+    fireEvent.click(controlShowInput('intendedStock'))
+    expect(lastIntendedStockCall()).toBeNull()
+    expect(controlShowInput('intendedStock').checked).toBe(false)
+    fireEvent.click(controlShowInput('intendedStock'))
+    expect(lastIntendedStockCall()).toEqual({ ...EXPECTED_BOX, stale: false })
     expect(useMachineControl.getState().job).toBe(jobBefore)
     expect(useMachineControl.getState().job.phase).toBe('empty')
     expect(useMachineControl.getState().programText).toBe(gcode)

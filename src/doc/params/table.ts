@@ -78,7 +78,7 @@ import { SetParameterExpressionCommand } from './commands'
 import { asParameterPayload, makeParameterAwareExecutor, paramDiagFromDiag, type ParameterPayload } from './executor'
 import { paramNameFromNodeId, paramNodeId } from './node-id'
 import { parseExpression, type ParsedExpression } from './parser'
-import { ParamParseError, type ParamDiag } from './types'
+import { ParamParseError, type ParamAst, type ParamDiag } from './types'
 
 export type ParameterDiagnostic = ParamDiag | RegenDiagnostic
 
@@ -135,6 +135,11 @@ function invalidNameDiag(name: string): ParamDiag {
   }
 }
 
+/** B-04 slice 2: a check an edit must pass before it applies. Given the parameter and its new
+ *  formula, it answers the operator's refusal sentence, or null to let the edit through. The Model
+ *  page installs the sketch pre-solve here (components/model3d/workbench/sketchParameters.ts). */
+export type ParameterEditGuard = (name: string, ast: ParamAst) => string | null
+
 const NOOP_KERNEL_OP: FeatureOp = async () => ({ ok: true, diagnostics: [] })
 
 export class ParameterTable {
@@ -151,6 +156,7 @@ export class ParameterTable {
   // (WO-2978 G2: every caller of the shared history pushes its entry).
   private readonly touchedPast: TouchedStack
   private readonly touchedFuture: TouchedStack
+  private editGuard: ParameterEditGuard | null = null
 
   constructor(dag: FeatureDag, scheduler: RegenScheduler, kernelOp: FeatureOp = NOOP_KERNEL_OP, shared?: SharedParameterHistory) {
     this.dag = dag
@@ -168,6 +174,11 @@ export class ParameterTable {
    *  with zero 'parameter' nodes (a pre-DOC-4 save) yields an empty table. */
   static fromDag(dag: FeatureDag, scheduler: RegenScheduler, kernelOp?: FeatureOp): ParameterTable {
     return new ParameterTable(dag, scheduler, kernelOp)
+  }
+
+  /** B-04 slice 2: install (or with null, remove) the check every edit must pass. */
+  setEditGuard(guard: ParameterEditGuard | null): void {
+    this.editGuard = guard
   }
 
   // -----------------------------------------------------------------------
@@ -193,6 +204,13 @@ export class ParameterTable {
 
   expressionOf(name: string): string | undefined {
     return this.paramPayload(name)?.expression
+  }
+
+  /** B-04 slice 2: how many steps use this parameter directly (features, sketches and other
+   *  parameters whose formulas name it) -- the "Used by N" count. */
+  usedBy(name: string): number {
+    const id = paramNodeId(name)
+    return this.dag.has(id) ? this.directConsumersOf(id).length : 0
   }
 
   statusOf(name: string): FeatureStatus {
@@ -261,6 +279,11 @@ export class ParameterTable {
         nodeId: id,
         diag: { code: 'PARAM_CYCLE', severity: 'error', params: { name, consumer: id, producer } },
       }
+    }
+
+    const refusal = this.editGuard === null ? null : this.editGuard(name, ast)
+    if (refusal !== null) {
+      return { ok: false, nodeId: id, diag: { code: 'PARAM_SKETCH_IMPOSSIBLE', severity: 'error', params: { name, reason: refusal } } }
     }
 
     const existed = this.dag.has(id)

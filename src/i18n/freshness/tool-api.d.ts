@@ -76,4 +76,15 @@ declare module '*/i18n-freshness.mjs' {
   export function renderRuntime(runtime: RuntimeFallback): string
   export function formatMetadata(metadata: Metadata): string
   export function associate(snapshot: Snapshot, metadata?: Metadata, options?: { language?: string; keys?: string[]; evidence?: string }): Metadata
+  // P11-7: per-locale untranslated (missing) key report for CI visibility.
+  export interface MissingKeysReport {
+    schemaVersion: number
+    policy: string
+    languages: string[]
+    counts: Record<string, number>
+    total: number
+    missing: Record<string, string[]>
+  }
+  export function missingKeysReport(report: FreshnessReport): MissingKeysReport
+  export function renderMissingKeys(untranslated: MissingKeysReport): string
 }

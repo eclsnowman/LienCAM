@@ -47,7 +47,7 @@ describe('WO-1517: compute honors a cleared selection against the NEW boundary',
   const passes: PassParams = { stepdown: 5, stepover: 1.5, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
   const linking: LinkingParams = {
     entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-    retractType: 'full', transitionType: 'safe_height',
+
   }
   // The face/edge-chain boundary's OWN freshly-derived loop - a different id
   // than any loop-selection era id would ever have used.

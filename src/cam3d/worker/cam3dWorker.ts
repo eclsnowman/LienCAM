@@ -8,6 +8,7 @@ import { BvhKernel } from '../kernel/bvhKernel';
 import type { GeometryKernel } from '../kernel/types';
 import type { Cam3dRequest, Cam3dResponse } from './protocol';
 import { WorkerPlannerPool, type PlannerWorkerLike } from './plannerPool';
+import { workerBudget } from './workerBudget';
 
 /**
  * The ONE place the worker picks its kernel implementation. BvhKernel is
@@ -19,13 +20,13 @@ export function createWorkerKernel(): GeometryKernel {
 }
 
 /**
- * WO-2096: the adaptive rougher's parallel Z-level planners. Workers spawn on
- * first use; two cores stay free for the page and this worker. A host that
- * cannot spawn a worker from a worker plans in-line, exactly as before.
+ * WO-2096: shared adaptive planners and waterline slicers. Workers spawn on
+ * first use. The size comes from workerBudget('planner') (see workerBudget.ts).
+ * A host that cannot spawn a worker from a worker plans in-line, exactly as before.
  */
 function createPlannerPool(): WorkerPlannerPool | undefined {
   if (typeof Worker !== 'function') return undefined;
-  const size = Math.min(8, (self.navigator?.hardwareConcurrency ?? 2) - 2);
+  const size = workerBudget('planner', self.navigator?.hardwareConcurrency ?? 2);
   if (size < 2) return undefined;
   return new WorkerPlannerPool(
     () => new Worker(new URL('./plannerWorker.ts', import.meta.url), {
@@ -42,7 +43,7 @@ const dispatcher = new Cam3dDispatcher(
     if (transfer) self.postMessage(msg, { transfer });
     else self.postMessage(msg);
   },
-  plannerPool !== undefined ? { plannerPool } : {},
+  plannerPool !== undefined ? { plannerPool, slicePool: plannerPool } : {},
 );
 
 self.onmessage = (event: MessageEvent<Cam3dRequest>) => {

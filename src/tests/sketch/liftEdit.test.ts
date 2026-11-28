@@ -113,7 +113,7 @@ describe('Edit in Sketch: imported layer lift', () => {
     const st = useCamStore.getState()
     expect(st.viewer.mode).toBe('sketch')
     expect(st.activeSketch).not.toBeNull()
-    expect(st.activeSketch!.layerId).toBe(LAYER_ID)
+    expect(st.activeSketch!.currentLayerId).toBe(LAYER_ID)
     // The imported rectangle arrives as ONE rigid block (the 4 lines are its
     // members), NOT a sea of loose under-defined lines. Only the block is
     // user (non-construction) geometry; WO SKC-49's 3 injected anchors are
@@ -147,7 +147,7 @@ describe('Edit in Sketch: imported layer lift', () => {
     expect(layer().sourceType).toBe('sketch')
     // Document stored on the IMPORTED geometry for parametric re-edit.
     expect(geo().sketches).toHaveLength(1)
-    expect(geo().sketches![0].layerId).toBe(LAYER_ID)
+    expect(geo().sketches![0].currentLayerId).toBe(LAYER_ID)
     // Mode returned, document closed, history captured (undo can restore
     // the original import).
     const st = useCamStore.getState()

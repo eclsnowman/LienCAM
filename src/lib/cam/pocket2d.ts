@@ -18,20 +18,29 @@
 //   6. At final depth, optionally finish both the outer wall and every island wall at
 //      their exact tool-radius offsets with internal-wall winding reversed.
 
-import { signedArea, ensureCCW, centroid, pointInPolygon, largestLoop, minRadiusFrom, minSqDistToLoop, findContainingLoop, distToPolyBoundary } from './geometry'
-import { offsetLoop } from './face2d/clipperOffset'
+import { motionRoleClass } from '../heights/moveRoles'
+import { protectIslandAllowance, provePocketLinks, type PocketHelixEntry } from './pocketLinking'
+import { entryFallback, reportEntry, zigzagEntry } from '../../kernel/notices/entryReport'
+import { signedArea, ensureCCW, centroid, pointInPolygon, largestLoop, minRadiusFrom, minSqDistToLoop, findContainingLoop, distToPolyBoundary, distancesToPolyBoundary } from './geometry'
+import { offsetLoop, offsetLoopsUnited } from './face2d/clipperOffset'
 import { resolveHeights } from './heights'
+import { ZDexelField } from '../../cam3d/stock'
+import { LOAD_FEED_FLOOR } from '../../kernel/estimators/loadFeed'
+import { loadFeedProbeOnField, PROBE_CELL_MM } from './loadFeedProbe'
 import { resolveFeedrates } from './feedrates'
 import { assertPocketEntryAllowed } from './pocketEntryPolicy'
-import { entryStartZ, helixDescent, helixFits, MIN_HELIX_RADIUS_MM, rampDescent, resolveFloorHopMm, usableStock } from './moves'
+import { entryStartZ, entryStartAlong, materialUnder, helixDescent, helixFits, rampDescent, resolveFloorHopMm, usableStock } from './moves'
 import { assertToolFluteReach, operatorLoopRef } from './toolFluteReach'
-import { directionForTool } from '../tool/cutHand'
+import { resolveDirection, type PassRole } from '../../kernel/direction/service'
 import { clearanceAllowanceMmOf, type ToolReachInputs } from './holderClearanceGate'
 import { applyRestAir2d } from './restAir2d'
+import { finalProfileDeparture, profileDepartureReplayRegion, terminalProfileCuts } from './profileEntry'
+import { prepareProfileClearSpace } from './holderClearanceGate'
 import { appendCornerRelief } from './cornerRelief2d'
 import { roundPocketRingCorners } from './pocketRingCorners'
 import { EngagementFeedQuantizer, SweptMaterialIndex, nominalEngagement } from './engagement2d'
 import type { StockState } from './stockState'
+import type { CutRegion, EarlierPocketCut } from './earlierCutRegions'
 import {
   reduceRegionAroundKeepOuts, workholdingDepthBands, workholdingIslandNotice,
   type ReducedRegion,
@@ -365,9 +374,36 @@ function cleanOffsetLoops(raw: Pt2[][], minArea: number, parentArea = Infinity):
 
 function classifyLoops(loops: LoopData[]): { outerBounds: LoopData[]; islandPool: LoopData[] } {
   const byType = loops.some(l => l.type === 'contour' || l.type === 'hole')
-  if (byType && loops.some(l => l.type === 'contour'))
-    return { outerBounds: loops.filter(l => l.type === 'contour'),
-             islandPool:  loops.filter(l => l.type === 'hole') }
+  if (byType && loops.some(l => l.type === 'contour')) {
+    // A loop's type says which way its source wound it, not what it bounds here. On a
+    // drawing a pocket is a 'contour' and its island a 'hole'; on an STL the pocket's
+    // opening in the top face is a 'hole' and an island's top is a 'contour'. When the
+    // picks nest cleanly (each pair one inside the other, or apart), nest them by where
+    // they lie: a loop inside an even number of the other picks (none, two, ...) bounds
+    // a region, one inside an odd number is an island of the loop around it. A drawing
+    // whose holes lie in its contours nests exactly as its types say. Picks that cross
+    // keep their types, so a crossing island is still refused, never silently dropped.
+    const area = (l: LoopData) => Math.abs(signedArea(l.points as Pt2[]))
+    const inside = (a: LoopData, b: LoopData) => (a.points as Pt2[]).filter(p => pointInPolygon(p, b.points as Pt2[])).length
+    // The same outline picked twice (a part's top and bottom chains) counts once.
+    const same = (a: LoopData, b: LoopData) => {
+      const ca = centroid(a.points as Pt2[]), cb = centroid(b.points as Pt2[])
+      return Math.abs(area(a) - area(b)) <= Math.max(1e-6, 1e-6 * area(a)) && Math.hypot(ca.x - cb.x, ca.y - cb.y) <= 1e-4
+    }
+    const within = (a: LoopData, b: LoopData) => !same(a, b) && area(b) > area(a) && inside(a, b) === a.points.length
+    const crossing = loops.some(a => loops.some(b => {
+      if (a === b || same(a, b) || area(b) <= area(a)) return false
+      const n = inside(a, b)
+      return n > 0 && n < a.points.length
+    }))
+    if (crossing) return { outerBounds: loops.filter(l => l.type === 'contour'), islandPool: loops.filter(l => l.type === 'hole') }
+    const depth = (loop: LoopData) => {
+      const around = loops.filter(o => o !== loop && within(loop, o))
+      return around.filter((o, i) => !around.slice(0, i).some(prior => same(prior, o))).length
+    }
+    const inner = new Set(loops.filter(l => depth(l) % 2 === 1))
+    return { outerBounds: loops.filter(l => !inner.has(l)), islandPool: loops.filter(l => inner.has(l)) }
+  }
   if (byType) {
     // Holes picked with no contour: an STL's bores and reliefs load as 'hole'
     // chains, and a bore picked alone is the region to clear. Nest the picks the
@@ -514,6 +550,64 @@ function rampAlongPath(
   return (startT + neededArc / curve.total) % 1
 }
 
+// P1-T2 (Architect 11-12): where the first cut out of a helix bore would be over the T2 bar even
+// at the load pass's 50% floor, the helix ends with one full turn at its floor, as the Adaptive
+// helix does. The descent leaves a ramp wedge in the bottom of the bore, and on a small bore the
+// cut out of it takes that wedge nearly full width (Full Suite Pocket 2: 2.5 to 2.7 mm on a 3 mm
+// tool, stepover 1.1). The turn stays on the helix circle, so it cuts nothing outside the bore.
+// Everywhere else the helix is unchanged. Judged on a box of stock over the level (the pocket's
+// own material from the level top to its floor), replaying the helix, then the first
+// HELIX_EXIT_CHECK_DIAMETERS tool diameters of cutting after it.
+const HELIX_FLOOR_TURN_STEPS = 36
+const HELIX_EXIT_CHECK_DIAMETERS = 2
+/** The T2 bar (1.1 x the normal load) over the pass's 50% floor: widths above this stay over. */
+const HELIX_EXIT_MAX_STEPOVERS = 1.1 / LOAD_FEED_FLOOR
+
+function helixFloorTurnIfExitOverloads(
+  moves: ToolpathMove[], from: number, levelTopZ: number, depth: number,
+  ctr: Pt2, radius: number, toolRadius: number, stepover: number, feed: number,
+): void {
+  type Pt3 = { x: number; y: number; z: number }
+  let end = -1
+  for (let i = from; i < moves.length; i++) if (moves[i].role === 'helix') end = i
+  if (end < 0 || !(stepover > 0) || !(levelTopZ > depth)) return
+  const diameter = 2 * toolRadius
+  const reach = radius + diameter * (HELIX_EXIT_CHECK_DIAMETERS + 1)
+  const field = ZDexelField.fromBox({
+    minX: ctr.x - reach, minY: ctr.y - reach, minZ: depth - 1,
+    maxX: ctr.x + reach, maxY: ctr.y + reach, maxZ: levelTopZ,
+  }, PROBE_CELL_MM)
+  const probe = loadFeedProbeOnField(field, diameter)
+  const step = PROBE_CELL_MM
+  const walk = (a: ToolpathMove, b: ToolpathMove, visit?: (p: Pt3, q: Pt3) => void) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / step))
+    for (let k = 1; k <= n; k++) {
+      const p = { x: a.x + (b.x - a.x) * (k - 1) / n, y: a.y + (b.y - a.y) * (k - 1) / n, z: a.z + (b.z - a.z) * (k - 1) / n }
+      const q = { x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n, z: a.z + (b.z - a.z) * k / n }
+      visit?.(p, q)
+      probe.remove(p, q)
+    }
+  }
+  for (let i = Math.max(1, from); i <= end; i++) if (moves[i].type !== 'rapid') walk(moves[i - 1], moves[i])
+  let widest = 0, walked = 0
+  for (let i = end + 1; i < moves.length && walked < HELIX_EXIT_CHECK_DIAMETERS * diameter; i++) {
+    const a = moves[i - 1], b = moves[i]
+    if (b.type === 'rapid' || Math.abs(b.z - depth) > 1e-6 || Math.abs(a.z - depth) > 1e-6) break
+    walk(a, b, (p, q) => { widest = Math.max(widest, probe.measure(p.x, p.y, p.z, q.x - p.x, q.y - p.y)) })
+    walked += Math.hypot(b.x - a.x, b.y - a.y)
+  }
+  if (widest <= HELIX_EXIT_MAX_STEPOVERS * stepover) return
+  const last = moves[end]
+  const a0 = Math.atan2(last.y - ctr.y, last.x - ctr.x)
+  const turn: ToolpathMove[] = []
+  for (let i = 1; i <= HELIX_FLOOR_TURN_STEPS; i++) {
+    const p = i === HELIX_FLOOR_TURN_STEPS ? { x: last.x, y: last.y }
+      : { x: ctr.x + radius * Math.cos(a0 + 2 * Math.PI * i / HELIX_FLOOR_TURN_STEPS), y: ctr.y + radius * Math.sin(a0 + 2 * Math.PI * i / HELIX_FLOOR_TURN_STEPS) }
+    feedTo(turn, p, last.z, feed, 'helix')
+  }
+  moves.splice(end + 1, 0, ...turn)
+}
+
 // ── Entry dispatcher ───────────────────────────────────────────────────────────
 
 function performEntry(
@@ -521,9 +615,12 @@ function performEntry(
   rampCurve: ArcCurve, helixR: number,
   fromZ: number, toZ: number, tanAngle: number, rampAngle: number,
   plungeRate: number, rampRate: number,
+  entries: WeakMap<ToolpathMove,PocketHelixEntry>,
 ): { endPt: Pt2 } {
   if (entryType === 'ramp_helical' && helixFits(helixR)) {
     rapidTo(moves, { x: ctr.x + helixR, y: ctr.y }, fromZ)
+    entries.set(moves[moves.length-1],{centre:ctr,radius:helixR,
+      tanAngle:Math.tan(rampAngle*Math.PI/180),feed:rampRate})
     return {
       endPt: helixDescent(moves, {
         centre: ctr, radius: helixR, fromZ, toZ,
@@ -531,14 +628,61 @@ function performEntry(
       }),
     }
   }
-  if (entryType === 'ramp_linear' && rampCurve.total > 1e-6) {
+  if (entryType !== 'plunge' && rampCurve.total > 1e-6) {
     const endT = rampAlongPath(moves, rampCurve, 0, fromZ, toZ, tanAngle, rampRate)
     return { endPt: sampleAt(rampCurve, endT) }
   }
-  // Default: plunge at ctr
+  if (entryType !== 'plunge') throw new Error('Pocket entry requires a preflighted helix or ramp')
+  // Explicit operator-selected Plunge.
   rapidTo(moves, ctr, fromZ)
   plungeAt(moves, ctr, toZ, plungeRate)
   return { endPt: ctr }
+}
+
+function emitFallbackRamp(moves: ToolpathMove[], path: Pt2[], fromZ: number, depth: number, ctx: Ctx): EntryResult {
+  fromZ=Math.max(fromZ,entryStartAlong({topZ:ctx.topZ,remaining:ctx.remaining,stockBlock:ctx.stockBlock},[{points:path}],ctx.toolRadius))
+  const ramp = zigzagEntry(path.map(p => ({...p,z:depth})), fromZ, ctx.tanAngle, MAX_MOVES-moves.length-3)
+  if (!ramp) throw new Error('Pocket entry: preflight ramp no longer fits the motion budget')
+  const start = path[0]
+  const last = moves.at(-1)
+  if (last) rapidTo(moves, last, ctx.clearanceZ)
+  rapidTo(moves, start, Math.max(ctx.clearanceZ, fromZ))
+  rapidTo(moves, start, fromZ)
+  for (const p of ramp) moves.push({type:'feed',...p,feed:ctx.rampRate,role:'ramp'})
+  return {endPt:start}
+}
+
+function emitPreparedEntry(moves:ToolpathMove[],fromZ:number,depth:number,ctx:Ctx):EntryResult {
+  const helix=ctx.fallbackHelix
+  const centre=helix?.centre??ctx.fallbackVoid!
+  const radius=helix?.radius??0
+  fromZ=Math.max(fromZ,entryStartZ({topZ:ctx.topZ,remaining:ctx.remaining,stockBlock:ctx.stockBlock},centre,ctx.toolRadius+radius,depth))
+  const previous=moves.at(-1)
+  if(previous)rapidTo(moves,previous,Math.max(ctx.clearanceZ,fromZ))
+  const start={x:centre.x+radius,y:centre.y}
+  rapidTo(moves,start,Math.max(ctx.clearanceZ,fromZ))
+  rapidTo(moves,start,fromZ)
+  if(!helix) {plungeAt(moves,start,depth,ctx.plungeRate);return {endPt:start}}
+  ctx.helixEntries.set(moves.at(-1)!,{centre,radius,tanAngle:Math.tan(ctx.rampAngle*Math.PI/180),feed:ctx.rampRate})
+  return {endPt:helixDescent(moves,{centre,radius,fromZ,toZ:depth,tanAngle:Math.tan(ctx.rampAngle*Math.PI/180),feed:ctx.rampRate})}
+}
+
+/** All candidates are on cutter-offset rings. Split at island crossings rather
+ * than chording across a keep-out when a complete profile cannot descend. */
+function pocketRampPath(generations: Pt2[][][], islands: Pt2[][]): Pt2[] | null {
+  let best: Pt2[] | null = null, bestLength = 0
+  for (const gen of generations) for (const ring of gen) {
+    const closed = [...ring,ring[0]]
+    if (closedPathStaysOutsideKeepOuts(ring,islands)) return closed
+    for (let i=1;i<closed.length;i++) {
+      const a=closed[i-1],b=closed[i]
+      const length=Math.hypot(b.x-a.x,b.y-a.y)
+      if (length>bestLength && closedPathStaysOutsideKeepOuts([a,b],islands)) {
+        best=[a,b];bestLength=length
+      }
+    }
+  }
+  return bestLength>=0.4 ? best : null
 }
 
 // ── Island arc bridge ──────────────────────────────────────────────────────────
@@ -547,10 +691,14 @@ function performEntry(
 // define where the tool centre is allowed to be.  Returns true if a valid route
 // was emitted; false means the gap is too narrow and the caller must retract.
 
+/** A bridge midpoint this close to the ring lies on it (coordinates here are sums of offsets, exact to ~1e-9). */
+const ON_RING_MM = 1e-6
+
 function emitIslandBridge(
   moves: ToolpathMove[], fromPt: Pt2, toPt: Pt2, island: Pt2[],
   depth: number, feedRate: number, useClimb: boolean,
   outerRings: Pt2[][],
+  open?: { ring: Pt2[]; inside: boolean },
 ): boolean {
   const c = buildArcCurve(island)
   if (c.total < 1e-6) return true   // degenerate island — nothing to route around
@@ -560,23 +708,42 @@ function emitIslandBridge(
   const dtCCW  = ((tExit  - tEntry) + 1) % 1
   const dtCW   = ((tEntry - tExit)  + 1) % 1
 
-  // Preferred direction first (climb → CCW, conventional → CW), then the other.
-  const dirs = useClimb
+  // Which way round (D3 / FD12, DI1). A rough ring's bridge goes round the side of
+  // the island its own cut has already opened: inside the ring for inside-out (the
+  // smaller rings are cut), outside it for outside-in. The other side is stock no
+  // ring has reached, and riding the keep-out through it is a full slot. On the
+  // plate pocket every bolt-hole bridge went round the far side, 26.7 mm of slot
+  // at the feed floor per level. With no open side known (finish passes), or both
+  // ways on the same side, the shorter way goes first; equal ways keep the old
+  // preference (climb -> CCW, conventional -> CW).
+  const preferred = useClimb
     ? [{ dt: dtCCW, sign:  1 }, { dt: dtCW, sign: -1 }]
     : [{ dt: dtCW,  sign: -1 }, { dt: dtCCW, sign:  1 }]
+  // A midpoint that lies ON the ring is on neither side of it: point-in-polygon
+  // would answer by rounding accident (boss plate: the ring runs along the
+  // keep-out line, and the accident sent the bridge the long way, a 10.5 mm
+  // full-width cut beside the boss per level). That is "no side known".
+  const onOpenSide = (d: { dt: number; sign: number }): boolean | null => {
+    if (!open) return null
+    const mid = sampleAt(c, ((tEntry + d.sign * d.dt / 2) % 1 + 1) % 1)
+    if (distPointToPath(mid, open.ring, true) <= ON_RING_MM) return null
+    return pointInPolygon(mid, open.ring) === open.inside
+  }
+  const [a, b] = preferred
+  const aOpen = onOpenSide(a), bOpen = onOpenSide(b)
+  const dirs = aOpen !== bOpen && aOpen !== null && bOpen !== null
+    ? (aOpen ? [a, b] : [b, a])
+    : b.dt < a.dt - 1e-9 ? [b, a] : [a, b]
 
   for (const { dt, sign } of dirs) {
-    const nPts = Math.max(8, Math.ceil(dt * c.total / 0.5))
-    const pts: Pt2[] = []
-    let valid = true
-    for (let i = 1; i <= nPts; i++) {
-      const t  = ((tEntry + sign * dt * i / nPts) % 1 + 1) % 1
-      const pt = sampleAt(c, t)
-      pts.push(pt)
-      // The bridge point must lie inside at least one outer cutting ring.
-      // If it doesn't, the gap is narrower than the tool radius — not safe.
-      if (!outerRings.some(r => pointInPolygon(pt, r))) { valid = false; break }
-    }
+    const directed = sign === 1 ? c : buildArcCurve([island[0], ...island.slice(1).reverse()])
+    const startT = sign === 1 ? tEntry : 1 - tEntry
+    const pts = [sampleAt(directed, startT)]
+    // Keep every offset vertex: a chord across a rounded corner can cut inside
+    // the keep-out even when the bridge's sample stations lie on its boundary.
+    walkArcDistance(directed, startT, dt * directed.total, 0.5, point => pts.push(point))
+    const valid = pts.every(pt => outerRings.some(r => pointInPolygon(pt, r))) &&
+      pathStaysOutsideKeepOuts([fromPt, ...pts, toPt], [island], false)
     if (valid) {
       for (const pt of pts)
         feedTo(moves, pt, depth, feedRate, 'cut')
@@ -619,6 +786,8 @@ function cutRingFull(
   feedRate: number, plungeRate: number,
   sampleStep: number, useClimb: boolean,
   overlapMm = 0,
+  /** Rough rings: which side of the ring its own fill order has already cut. */
+  openInside?: boolean,
 ): { lastPt: Pt2; exitTangent: Pt2 } {
   const curve = buildArcCurve(ring)
   const fallback = ring[0] ?? { x: 0, y: 0 }
@@ -636,7 +805,8 @@ function cutRingFull(
       if (islandIdx >= 0) {
         const ok = emitIslandBridge(
           moves, islandEntryPt, pt, islands[islandIdx],
-          depth, feedRate, useClimb, outerRings)
+          depth, feedRate, useClimb, outerRings,
+          openInside === undefined ? undefined : { ring, inside: openInside })
         if (!ok) {
           // Gap too narrow to route around the island while staying inside the pocket.
           // Retract, rapid to the exit point, and plunge back in.
@@ -750,9 +920,18 @@ interface EntryResult {
   exitTangent?: Pt2
 }
 
-function orientRoughRing(ring: Pt2[], useClimb: boolean): Pt2[] {
+function orientPocketRing(
+  ring: Pt2[], useClimb: boolean,
+  role: Extract<PassRole, 'pocket-rough-ring' | 'pocket-outer-wall' | 'pocket-island-wall'>,
+  insideOut = false,
+): Pt2[] {
   const ccw = ensureCCW([...ring]) as Pt2[]
-  return useClimb ? ccw : ([...ccw].reverse() as Pt2[])
+  const direction = resolveDirection({ family: 'pocket', role,
+    preference: useClimb ? 'climb' : 'conventional',
+    fill: insideOut ? 'inside_out' : 'outside_in', loop: { closed: true, winding: 'ccw' } })
+  // Change the traversal while keeping its geometric anchor. Moving the first
+  // vertex would also move Profile Ramp and can introduce extra region lifts.
+  return direction.reverse ? [ccw[0], ...ccw.slice(1).reverse()] : ccw
 }
 
 /**
@@ -764,7 +943,7 @@ function planFirstScheduledRing(
   cutGens: Pt2[][][], useClimb: boolean, islands: Pt2[][],
 ): FirstRingPlan {
   const sourceRing = largestLoop(cutGens[0])
-  const directedRing = orientRoughRing(sourceRing, useClimb)
+  const directedRing = orientPocketRing(sourceRing, useClimb, 'pocket-rough-ring')
   const curve = buildArcCurve(directedRing)
   if (curve.total < 1e-6) {
     throw new Error('Pocket 2D: the first scheduled outer ring is degenerate; entry cannot be planned.')
@@ -829,6 +1008,8 @@ function performOutsideInEntry(
   clearanceZ: number, retractZ: number,
   tanAngle: number, plungeRate: number, rampRate: number, feedRate: number,
   sampleStep: number, overlapMm: number, islands: Pt2[][],
+  /** E2 (spec v3.2): one operator line when the chosen entry cannot fit. */
+  _say?: (message: string) => void,
 ): EntryResult {
   if (entryType === 'plunge') {
     rapidTo(moves, plan.startPt, clearanceZ)
@@ -842,13 +1023,14 @@ function performOutsideInEntry(
   }
 
   // A profile ramp cannot use the ring cutter's retract-and-bridge behavior:
-  // the entire descending motion must remain one continuous profile. Refuse a
-  // ring that crosses an expanded island keep-out instead of hiding a plunge.
+  // the entire descending motion must remain one continuous profile. When the
+  // first scheduled outer ring crosses an expanded island keep-out the ramp
+  // cannot fit, so the next entry that fits is used and said in one line
+  // (spec E2, Owner 11-13: "Use the best entry that fits there and say so in one
+  // line"). The plunge lands on an island-clear point of that ring; with none,
+  // there is no entry at all and the operation refuses (ADR 0003).
   if (!closedPathStaysOutsideKeepOuts(plan.directedRing, islands)) {
-    throw new Error(
-      'Pocket 2D Profile Ramp: the first scheduled outer ring crosses an island ' +
-      'keep-out. Choose Plunge or change the geometry; no silent entry fallback was emitted.',
-    )
+    throw new Error('Pocket entry requires a preflighted island-clear ramp')
   }
 
   const neededArc = Math.max(0, materialSurfaceZ - depth) / Math.max(tanAngle, 0.001)
@@ -984,29 +1166,29 @@ function segmentBoundarySplitTs(a: Pt2, b: Pt2, boundaries: Pt2[][]): number[] {
 function closedPathFitsOuterEnvelope(path: Pt2[], outerEnvelope: Pt2[][]): boolean {
   if (path.length < 2 || outerEnvelope.length === 0) return false
   const tolerance = 1e-7
-  const pointFits = (point: Pt2): boolean =>
-    outerEnvelope.some(loop => distToPolyBoundary(point, loop) <= tolerance)
-
+  const points: Pt2[] = []
   for (let i = 0; i < path.length; i++) {
     const a = path[i]
     const b = path[(i + 1) % path.length]
-    if (!pointFits(a) || !pointFits(b)) return false
+    points.push(a, b)
 
     const splitTs = segmentBoundarySplitTs(a, b, outerEnvelope)
     for (let split = 1; split < splitTs.length; split++) {
       if (splitTs[split] - splitTs[split - 1] <= 1e-10) continue
       const t = (splitTs[split - 1] + splitTs[split]) / 2
       const midpoint = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }
-      if (!pointFits(midpoint)) return false
+      points.push(midpoint)
     }
   }
+  const distances = outerEnvelope.map(loop => distancesToPolyBoundary(points, loop))
+  if (points.some((_, i) => !distances.some(batch => batch[i] <= tolerance))) return false
   return true
 }
 
 function closedPathIsStrictlyInside(path: Pt2[], outer: Pt2[]): boolean {
   if (!closedPathFitsOuterEnvelope(path, [outer])) return false
   const tolerance = 1e-7
-  if (path.some(point => distToPolyBoundary(point, outer) >= -tolerance)) return false
+  if (distancesToPolyBoundary(path, outer).some(distance => distance >= -tolerance)) return false
 
   // Reject crossings and tangencies explicitly. Endpoints can all be inside a
   // concave polygon while the connecting segment leaves through a notch.
@@ -1019,6 +1201,36 @@ function closedPathIsStrictlyInside(path: Pt2[], outer: Pt2[]): boolean {
     }
   }
   return true
+}
+
+/** P1 D11 (LIENCAM rule 11): a selection can carry the same outline twice (a
+ *  part's top and bottom chains projected onto one plane) and an island inside
+ *  another island (a through hole in a counterbore). Neither changes what is
+ *  cut: a repeat bounds the same region and an inner island is already kept
+ *  out by the island around it. Count each once instead of refusing the
+ *  overlap they would otherwise report. */
+function withoutRedundantLoops(
+  classified: { outerBounds: LoopData[]; islandPool: LoopData[] },
+  notify?: (message: string) => void,
+): { outerBounds: LoopData[]; islandPool: LoopData[] } {
+  const tolerance = 1e-4
+  const coincident = (a: LoopData, b: LoopData) => {
+    const pa = a.points as Pt2[], pb = b.points as Pt2[]
+    const areaA = Math.abs(signedArea(pa)), areaB = Math.abs(signedArea(pb))
+    if (Math.abs(areaA - areaB) > Math.max(1e-6, 1e-6 * areaA)) return false
+    return distancesToPolyBoundary(pa, pb).every(d => Math.abs(d) <= tolerance) &&
+      distancesToPolyBoundary(pb, pa).every(d => Math.abs(d) <= tolerance)
+  }
+  const unique = (loops: LoopData[]) => loops.filter((loop, i) => !loops.slice(0, i).some(prior => coincident(prior, loop)))
+  const outerBounds = unique(classified.outerBounds)
+  const islands = unique(classified.islandPool)
+  const ccw = islands.map(l => ensureCCW([...l.points as Pt2[]]) as Pt2[])
+  const islandPool = islands.filter((_, i) => !ccw.some((outer, j) => j !== i && closedPathIsStrictlyInside(ccw[i], outer)))
+  const dropped = classified.outerBounds.length + classified.islandPool.length - outerBounds.length - islandPool.length
+  if (dropped === 0) return classified
+  notify?.(`Pocket: ${dropped} selected loop${dropped === 1 ? '' : 's'} repeated another selected loop or lay inside a ` +
+    `selected island, so ${dropped === 1 ? 'it was' : 'they were'} counted once; the cut is unchanged by ${dropped === 1 ? 'it' : 'them'}.`)
+  return { outerBounds, islandPool }
 }
 
 function assignIslandsToOuterBounds(
@@ -1039,38 +1251,80 @@ function assignIslandsToOuterBounds(
         'silently omit or partially machine the island.'
       )
     }
-    if (containing.length > 1) {
-      throw new Error(
-        `Pocket: selected island ${operatorLoopRef(island, 'loop')} is fully contained by multiple selected ` +
-        'outer pocket boundaries, so its ownership is ambiguous. Select one outer boundary.'
-      )
-    }
-    assignments.get(containing[0])!.push(island)
+    // P1 D11 (LIENCAM rule 11): nested selected boundaries can both contain
+    // one island. Each of those pockets would otherwise cut across it, so the
+    // island stays a keep-out in every boundary that contains it.
+    for (const bound of containing) assignments.get(bound)!.push(island)
   }
   return assignments
 }
 
 /** True when a closed centerline remains outside every other island keep-out. */
 function closedPathStaysOutsideKeepOuts(path: Pt2[], keepOuts: Pt2[][]): boolean {
+  return pathStaysOutsideKeepOuts(path, keepOuts, true)
+}
+
+function pathStaysOutsideKeepOuts(path: Pt2[], keepOuts: Pt2[][], closed: boolean): boolean {
   if (path.length < 2) return false
   if (keepOuts.length === 0) return true
   const tolerance = 1e-7
-  const pointFits = (point: Pt2): boolean =>
-    keepOuts.every(keepOut => distToPolyBoundary(point, keepOut) >= -tolerance)
-
-  for (let i = 0; i < path.length; i++) {
+  const points: Pt2[] = []
+  for (let i = 0; i < (closed ? path.length : path.length - 1); i++) {
     const a = path[i]
     const b = path[(i + 1) % path.length]
-    if (!pointFits(a) || !pointFits(b)) return false
+    points.push(a, b)
     const splitTs = segmentBoundarySplitTs(a, b, keepOuts)
     for (let split = 1; split < splitTs.length; split++) {
       if (splitTs[split] - splitTs[split - 1] <= 1e-10) continue
       const t = (splitTs[split - 1] + splitTs[split]) / 2
       const midpoint = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }
-      if (!pointFits(midpoint)) return false
+      points.push(midpoint)
     }
   }
+  if (keepOuts.some(loop => distancesToPolyBoundary(points, loop).some(distance => !(distance >= -tolerance)))) return false
   return true
+}
+
+/** P1 D11 (LIENCAM rule 11): islands closer together than the tool (plus the
+ *  stock to leave) can pass have overlapping keep-outs. The tool cannot enter
+ *  the gap between them, so it goes around them as one island: their keep-outs
+ *  and finish contours are grown from all of them together. Everything the tool
+ *  can reach is still cut; only the gap it cannot enter is left, and the
+ *  console says so. Islands with room between them are untouched. */
+function mergeCrowdedIslands(
+  groups: IslandContourGroup[], sources: Pt2[][], toolRadius: number, wallStock: number,
+  notify?: (message: string) => void,
+): IslandContourGroup[] {
+  if (groups.length < 2 || !(toolRadius > 0) || !(toolRadius + wallStock > 0)) return groups
+  const parent = groups.map((_, i) => i)
+  const find = (i: number): number => parent[i] === i ? i : (parent[i] = find(parent[i]))
+  for (let i = 0; i < groups.length; i++) {
+    for (let j = i + 1; j < groups.length; j++) {
+      if (find(i) === find(j)) continue
+      const crowded = groups[i].roughPaths.some(path => !closedPathStaysOutsideKeepOuts(path, groups[j].roughPaths)) ||
+        groups[j].roughPaths.some(path => !closedPathStaysOutsideKeepOuts(path, groups[i].roughPaths))
+      if (crowded) parent[find(j)] = find(i)
+    }
+  }
+  const clusters = new Map<number, number[]>()
+  groups.forEach((_, i) => clusters.set(find(i), [...(clusters.get(find(i)) ?? []), i]))
+  if (clusters.size === groups.length) return groups
+  let merged = 0
+  const result = [...clusters.values()].map(members => {
+    if (members.length === 1) return groups[members[0]]
+    merged += members.length
+    const loops = members.map(i => sources[i])
+    // Only the outer boundary of each union: a gap the islands close in on all
+    // sides is one the tool can never reach, so it is kept out, not contoured.
+    const outerOnly = (united: Pt2[][]) => cleanOffsetLoops(united.filter(loop => signedArea(loop) > 0), 0)
+    return {
+      roughPaths: outerOnly(offsetLoopsUnited(loops, toolRadius + wallStock)),
+      finishPaths: outerOnly(offsetLoopsUnited(loops, toolRadius)),
+    }
+  })
+  notify?.(`Pocket: ${merged} islands sit closer together than the tool can pass between, so it cuts around ` +
+    'each such group as one; the material in the gaps between them is left.')
+  return result
 }
 
 function assertIslandContoursFit(
@@ -1188,79 +1442,35 @@ function makeClearedRegion(toolRadius: number): ClearedRegion {
   }
 }
 
-// ── Quintic Bézier stepover blend (G2 at both ends) ──────────────────────────
-// Blends from fromPt (departing along exitTangent) to toPt (arriving along
-// entryTangent). Uses a degree-5 Bézier with the G2 (zero-curvature) endpoint
-// conditions, which means curvature eases from zero rather than jumping in
-// abruptly — the most gradual possible tool-loading transition.
-//
-// G2 construction for a quintic with control points P0…P5:
-//   B''(0) = 0  →  P2 = 2·P1 − P0  (P2 collinear with P0 and P1)
-//   B''(1) = 0  →  P3 = 2·P4 − P5  (P3 collinear with P4 and P5)
-// So we choose P1 = P0 + α·T0, P4 = P5 − α·T1, then derive P2 and P3.
-//
-// α is capped at chord/5 to prevent the mid-control points from overlapping
-// when the tangents are nearly parallel (the worst case geometrically).
-
-function emitBezierLeadin(
-  moves: ToolpathMove[], fromPt: Pt2, toPt: Pt2,
-  exitTangent: Pt2, entryTangent: Pt2,
-  depth: number, feedRate: number,
-  islands: Pt2[][],
-): boolean {
-  const chord = Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y)
-  if (chord < 0.01) return true
-
-  // Antiparallel tangents → quintic would self-cross — fall back to direct feed.
-  const dot = exitTangent.x * entryTangent.x + exitTangent.y * entryTangent.y
-  if (dot < -0.5) return false
-
-  // α = chord/5 keeps P2 and P3 from overlapping for the near-parallel case.
-  const alpha = chord / 5
-  const p0 = fromPt
-  const p1 = { x: fromPt.x +     alpha * exitTangent.x, y: fromPt.y +     alpha * exitTangent.y }
-  const p2 = { x: fromPt.x + 2 * alpha * exitTangent.x, y: fromPt.y + 2 * alpha * exitTangent.y }
-  const p5 = toPt
-  const p4 = { x: toPt.x   -     alpha * entryTangent.x, y: toPt.y   -     alpha * entryTangent.y }
-  const p3 = { x: toPt.x   - 2 * alpha * entryTangent.x, y: toPt.y   - 2 * alpha * entryTangent.y }
-
-  // Sample the full curve FIRST and validate every emitted sample against the
-  // island keep-outs — the Bezier bows away from the straight chord, so a
-  // chord-only check (the caller's pathIsSafe) does not cover it. On violation
-  // emit nothing and return false; the caller falls back to its already
-  // chord-validated straight feed.
-  const nSteps = Math.max(6, Math.ceil(chord / 0.5))
-  const pts: Pt2[] = []
-  for (let i = 1; i <= nSteps; i++) {
-    const t = i / nSteps, u = 1 - t
-    // Quintic Bézier: B(t) = Σ C(5,k) · u^(5-k) · t^k · Pk
-    const b0 =    u*u*u*u*u
-    const b1 =  5*u*u*u*u*t
-    const b2 = 10*u*u*u*t*t
-    const b3 = 10*u*u*t*t*t
-    const b4 =  5*u*t*t*t*t
-    const b5 =    t*t*t*t*t
-    const pt = {
-      x: b0*p0.x + b1*p1.x + b2*p2.x + b3*p3.x + b4*p4.x + b5*p5.x,
-      y: b0*p0.y + b1*p1.y + b2*p2.y + b3*p3.y + b4*p4.y + b5*p5.y,
-    }
-    if (findContainingLoop(pt, islands) >= 0) return false
-    pts.push(pt)
-  }
-  for (const pt of pts)
-    feedTo(moves, pt, depth, feedRate, 'stepover')
-  return true
-}
-
 // ── Step over to the next ring ────────────────────────────────────────────────
-// Arc mode uses a "lane-change" strategy: instead of landing at the geometrically
-// nearest point (a short perpendicular hop), we advance the entry point along the
-// ring by ≈ 2× the radial gap.  The quintic Bézier then spans a longer diagonal,
-// producing the elongated S-curve that eases in and out of the cut gradually.
-//
-// Because cutRingFull always cuts a full revolution from startT, starting at the
-// advanced point still covers the entire ring — the "skipped" section near baseT
-// is cut at the end of the revolution just before the ring closes.
+// Arc mode selects a landing farther along the next ring. The family emits only
+// the boundary-checked straight advance; the shared linker owns the curved bridge
+// and proves it against stock before substituting it. A refused bridge therefore
+// retains the checked chord, never an unchecked curve credited as an intended cut.
+// cutRingFull still cuts a full revolution from the selected landing.
+
+/** Nearest island-clear point of an already cut ring from which a straight feed
+ *  to `startPt` stays over cleared stock and clear of every keep-out. Null when
+ *  there is none, or when `startPt` is itself on that ring (already in air). */
+function sideLandingOnCutRing(
+  startPt: Pt2, cutRing: Pt2[], outerPoly: Pt2[], islands: Pt2[][], cleared: ClearedRegion,
+): Pt2 | null {
+  const curve = buildArcCurve(cutRing)
+  if (curve.total < 1e-6) return null
+  const n = Math.max(32, Math.ceil(curve.total / 0.25))
+  const candidates: { pt: Pt2; d: number }[] = []
+  for (let i = 0; i < n; i++) {
+    const pt = sampleAt(curve, i / n)
+    if (findContainingLoop(pt, islands) >= 0) continue
+    candidates.push({ pt, d: Math.hypot(pt.x - startPt.x, pt.y - startPt.y) })
+  }
+  candidates.sort((p, q) => p.d - q.d)
+  for (const { pt, d } of candidates) {
+    if (d < 0.05) return null
+    if (pathIsSafe(pt, startPt, outerPoly, islands) && cleared.linkStaysInCleared(pt, startPt)) return pt
+  }
+  return null
+}
 
 function stepToRing(
   moves: ToolpathMove[], fromPt: Pt2, curve: ArcCurve,
@@ -1268,6 +1478,9 @@ function stepToRing(
   depth: number, retractZ: number, feedRate: number, plungeRate: number,
   exitTangent?: Pt2, stepoverLeadIn: 'none' | 'arc' = 'none',
   cleared?: ClearedRegion | null,
+  linkOnly = false, linkEntries?: WeakMap<ToolpathMove,number>, cuttingAdvances?: WeakSet<ToolpathMove>,
+  /** The ring cut just before this one, in the same nested region. */
+  lastCutRing?: Pt2[],
 ): { startT: number; startPt: Pt2 } | null {
   const baseT  = nearestT(fromPt, curve)
   const basePt = sampleAt(curve, baseT)
@@ -1317,17 +1530,28 @@ function stepToRing(
   // at-depth entry footprint, so even the first approach must be proven clear.
   const plowsUncut = !!cleared && !cleared.linkStaysInCleared(fromPt, startPt)
   if (plowsUncut || !pathIsSafe(fromPt, startPt, outerPoly, islands)) {
+    // E2: come in from the side, along stock this level already cut, before a
+    // plunge. The tool has stood on every island-clear point of the ring cut just
+    // before this one, so landing there is landing in air; the step across to this
+    // ring is then the same sideways advance every other ring starts with.
+    const landing = !linkOnly && cleared && lastCutRing
+      ? sideLandingOnCutRing(startPt, lastCutRing, outerPoly, islands, cleared) : null
+    if (landing) {
+      retractLinkPlunge(moves, fromPt, landing, retractZ, depth, plungeRate)
+      feedTo(moves, startPt, depth, feedRate, 'stepover')
+      cuttingAdvances?.add(moves[moves.length - 1])
+      return { startT, startPt }
+    }
     retractLinkPlunge(moves, fromPt, startPt, retractZ, depth, plungeRate)
     return { startT, startPt }
   }
 
-  if (stepoverLeadIn === 'arc' && exitTangent) {
-    const entryTangent = tangentAt(curve, startT)
-    const ok = emitBezierLeadin(moves, fromPt, startPt, exitTangent, entryTangent, depth, feedRate, islands)
-    if (!ok) feedTo(moves, startPt, depth, feedRate, 'stepover')
-  } else {
-    feedTo(moves, startPt, depth, feedRate, 'stepover')
-  }
+  const advanceStart=moves.length
+  const role = linkOnly ? 'link' : 'stepover'
+  feedTo(moves, startPt, depth, feedRate, role)
+
+  if(linkOnly)linkEntries?.set(moves[moves.length-1],plungeRate)
+  else for(let i=advanceStart;i<moves.length;i++)cuttingAdvances?.add(moves[i])
 
   return { startT, startPt }
 }
@@ -1347,14 +1571,14 @@ function cutRoughIslandContours(
   depth: number, fromPt: Pt2,
   feedRate: number, plungeRate: number, retractZ: number,
   sampleStep: number, useClimb: boolean,
-  cleared: ClearedRegion,
+  cleared: ClearedRegion, wallLaps?: Set<ToolpathMove>,
 ): { lastPt: Pt2; exitTangent?: Pt2 } {
   let lastPt = fromPt
   let exitTangent: Pt2 | undefined
 
   for (let islandIndex = 0; islandIndex < islands.length; islandIndex++) {
     const ccw = ensureCCW([...islands[islandIndex]]) as Pt2[]
-    const ring = useClimb ? ([...ccw].reverse() as Pt2[]) : ccw
+    const ring = orientPocketRing(ccw, useClimb, 'pocket-island-wall')
     const curve = buildArcCurve(ring)
     if (curve.total < 1e-6) continue
     assertPocketMoveCapacity(moves, 1, 'cutting an island cleanup contour')
@@ -1374,11 +1598,13 @@ function cutRoughIslandContours(
     // The active island is the boundary being cut, not an obstruction. Other
     // islands remain keep-outs throughout the contour.
     const otherIslands = islands.filter((_, index) => index !== islandIndex)
+    const lapStart = moves.length
     const cut = cutRingFull(
       moves, ring, startT, otherIslands, outerRings,
       depth, retractZ, feedRate, plungeRate, sampleStep, useClimb,
     )
     lastPt = cut.lastPt
+    if (moves.length > lapStart && ['cut', 'finish'].includes(moves[moves.length - 1].role ?? '')) wallLaps?.add(moves[moves.length - 1])
     exitTangent = cut.exitTangent
     cleared.addCutPath(ring, true)
     assertPocketMoveCapacity(moves, 0, 'cutting an island cleanup contour')
@@ -1399,9 +1625,14 @@ function cutAllGenerations(
   firstRingPlan?: FirstRingPlan,
   firstRingAlreadyCut = false,
   initialExitTangent?: Pt2,
+  linkEntries?: WeakMap<ToolpathMove,number>, cuttingAdvances?: WeakSet<ToolpathMove>,
+  /** Fill order: an inside-out ring has its inside cut, an outside-in ring its outside. */
+  insideOut?: boolean, wallLaps?: Set<ToolpathMove>,
 ): Pt2 {
   let lastPt = entryPt
   let lastExitTangent: Pt2 | undefined = initialExitTangent
+  let lastCutRing=firstRingAlreadyCut?firstRingPlan?.directedRing:undefined
+  if (firstRingAlreadyCut && !insideOut) wallLaps?.add(moves[moves.length - 1])
   // Cleared stock is seeded only from the proven at-depth entry footprint, so the
   // first ring approach is held to the same material-safety gate as every later link.
 
@@ -1415,7 +1646,7 @@ function cutAllGenerations(
     const directedLoops = genLoops.map(source => {
       const ring = generationIndex === 0 && source === firstRingPlan?.sourceRing
         ? firstRingPlan.directedRing
-        : orientRoughRing(source, useClimb)
+        : orientPocketRing(source, useClimb, 'pocket-rough-ring', insideOut)
       return { source, ring }
     })
     directedLoops.sort((a, b) => {
@@ -1426,6 +1657,8 @@ function cutAllGenerations(
       return minSqDistToLoop(lastPt, a.ring) - minSqDistToLoop(lastPt, b.ring)
     })
 
+    // Distinct loops in one generation are region transfers, never radial cuts.
+    let hasRingInGeneration=generationIndex===0&&firstRingAlreadyCut
     for (const { source, ring } of directedLoops) {
       if (generationIndex === 0 && firstRingAlreadyCut &&
           source === firstRingPlan?.sourceRing) continue
@@ -1437,23 +1670,33 @@ function cutAllGenerations(
         source === firstRingPlan?.sourceRing
       const atPlannedStart = isPlannedFirstRing &&
         Math.hypot(lastPt.x - firstRingPlan.startPt.x, lastPt.y - firstRingPlan.startPt.y) < 1e-6
+      // Successive offset loops are nested or disjoint. A first loop in a
+      // new generation is a radial cut only when it shares the last loop's
+      // nested region; changing lobes remains a non-cutting transfer.
+      const changesRegion=lastCutRing!==undefined&&!pointInPolygon(ring[0],lastCutRing)&&!pointInPolygon(lastCutRing[0],ring)
       const stepped = atPlannedStart
         ? { startT: firstRingPlan.startT, startPt: firstRingPlan.startPt }
         : stepToRing(
             moves, lastPt, curve, outerPoly, islands, depth, retractZ, feedRate, plungeRate,
-            lastExitTangent, stepoverLeadIn, cleared)
+            lastExitTangent, stepoverLeadIn, cleared, hasRingInGeneration||changesRegion, linkEntries, cuttingAdvances,
+            lastCutRing)
       if (!stepped) continue   // ring entirely inside an island keep-out — nothing cuttable
       const { startT, startPt } = stepped
       lastPt = startPt
 
+      const lapStart = moves.length
       const { lastPt: newLastPt, exitTangent } = cutRingFull(
         moves, ring, startT, islands, outerRings,
-        depth, retractZ, feedRate, plungeRate, sampleStep, useClimb, overlapMm)
+        depth, retractZ, feedRate, plungeRate, sampleStep, useClimb, overlapMm, insideOut)
       lastPt = newLastPt
+      if (moves.length > lapStart && generationIndex === (insideOut ? cutGens.length - 1 : 0) &&
+          ['cut', 'finish'].includes(moves[moves.length - 1].role ?? '')) wallLaps?.add(moves[moves.length - 1])
       lastExitTangent = exitTangent
       // Fold this ring's tool sweep into the cleared region so the NEXT link (the
       // next ring or lobe) is validated against what the machine has now removed.
       cleared.addCutPath(ring, true)
+      hasRingInGeneration=true
+      lastCutRing=ring
       assertPocketMoveCapacity(moves, 0, 'cutting a scheduled pocket ring')
     }
   }
@@ -1461,7 +1704,7 @@ function cutAllGenerations(
   const islandCleanup = cutRoughIslandContours(
     moves, islands, outerPoly, outerRings,
     depth, lastPt, feedRate, plungeRate, retractZ,
-    sampleStep, useClimb, cleared,
+    sampleStep, useClimb, cleared, wallLaps,
   )
   lastPt = islandCleanup.lastPt
   lastExitTangent = islandCleanup.exitTangent ?? lastExitTangent
@@ -1492,6 +1735,13 @@ function cutAllGenerations(
   return lastPt
 }
 
+/** True when the rings as cut include the wall ring itself (ring corners rounded onto a new
+ *  path leave the sharp wall ring for the finish lap to cut). */
+function wallRingIsCut(ringPaths: Pt2[][][], generations: Pt2[][][]): boolean {
+  const wallRing = largestLoop(generations[0])
+  return (ringPaths[0] ?? []).includes(wallRing)
+}
+
 // ── Finish-contour pass ────────────────────────────────────────────────────────
 // Uses the same cutRingFull island-avoidance logic as roughing passes.
 // The valid area for bridge points is the finish ring itself — bridges must not
@@ -1503,10 +1753,22 @@ function emitFinishContour(
   useClimb: boolean, outerPoly: Pt2[], islands: Pt2[][],
   finishPasses: number, springPasses: number,
   stayDown: boolean, stayDownLift: number,
-  cleared: ClearedRegion,
+  cleared: ClearedRegion, cuttingAdvances?: WeakSet<ToolpathMove>,
+  /** The roughing rings already cut `fallbackRing` at this depth, on this very path. */
+  wallRingCutToSize = false, say?: (message: string) => void, wallLaps?: Set<ToolpathMove>,
 ): void {
+  // Spec T3 (the finish skin is applied exactly once), ST4: with no stock to leave there is no
+  // skin, and the wall ring the roughing just cut IS the finish path. A lap over it cuts air
+  // (toe clamps: 32 mm of 232 mm per recess; oracle removal 0). Spring passes are the
+  // operator's own setting for a repeat lap and are kept.
+  const noSkin = finishPath === null && wallRingCutToSize
+  if (noSkin && Math.max(0, springPasses) === 0) {
+    say?.('Pocket: finish lap left out. With no stock to leave, the wall is already cut to size.')
+    return
+  }
+  const lapCount = (noSkin ? 0 : Math.max(1, finishPasses)) + Math.max(0, springPasses)
   const path    = finishPath ?? fallbackRing
-  const dirPath = useClimb ? [...path] : [...path].reverse()
+  const dirPath = orientPocketRing(path, useClimb, 'pocket-outer-wall')
   const curve   = buildArcCurve(dirPath)
   if (curve.total < 1e-6) return
 
@@ -1528,7 +1790,7 @@ function emitFinishContour(
     const leadInDT   = Math.min(leadInDist / curve.total, 0.4)  // cap at 40% of loop
 
     // Lift at current position then feed to finish path start at lifted height.
-    feedTo(moves, lastPt, liftZ, feedRate, 'cut')
+    feedTo(moves, lastPt, liftZ, feedRate, 'link')
     feedTo(moves, startPt, liftZ, feedRate, 'cut')
 
     // Ramp down along the path from liftZ to depth — this is the lead-in into the wall.
@@ -1541,11 +1803,13 @@ function emitFinishContour(
 
     // Finish the loop from the end of the ramp onward (at full depth).
     const afterRampT = (startT + leadInDT) % 1
-    const totalPasses = Math.max(1, finishPasses) + Math.max(0, springPasses)
+    const totalPasses = lapCount
     for (let p = 0; p < totalPasses; p++) {
+      const lapStart = moves.length
       cutRingFull(
         moves, dirPath, afterRampT, islands, outerRings,
         depth, retractZ, feedRate, plungeRate, 0.5, useClimb)
+      if (moves.length > lapStart && ['cut', 'finish'].includes(moves[moves.length - 1].role ?? '')) wallLaps?.add(moves[moves.length - 1])
     }
   } else {
     // Normal approach: retract if path crosses an obstruction OR (material safety)
@@ -1557,11 +1821,15 @@ function emitFinishContour(
       feedTo(moves, startPt, depth, feedRate, 'stepover')
     }
 
-    const totalPasses = Math.max(1, finishPasses) + Math.max(0, springPasses)
+    const approach=moves[moves.length-1]
+    if(approach?.role==='stepover')cuttingAdvances?.add(approach)
+    const totalPasses = lapCount
     for (let p = 0; p < totalPasses; p++) {
+      const lapStart = moves.length
       cutRingFull(
         moves, dirPath, startT, islands, outerRings,
         depth, retractZ, feedRate, plungeRate, 0.5, useClimb)
+      if (moves.length > lapStart && ['cut', 'finish'].includes(moves[moves.length - 1].role ?? '')) wallLaps?.add(moves[moves.length - 1])
     }
   }
 }
@@ -1580,11 +1848,11 @@ function emitIslandFinishContours(
   depth: number, retractZ: number, feedRate: number, plungeRate: number,
   useClimb: boolean, outerPoly: Pt2[],
   finishPasses: number, springPasses: number,
-  cleared: ClearedRegion,
+  cleared: ClearedRegion, wallLaps?: Set<ToolpathMove>,
 ): void {
   for (const group of groups) for (const finishPath of group.finishPaths) {
     const ccw = ensureCCW([...finishPath]) as Pt2[]
-    const dirPath = useClimb ? ([...ccw].reverse() as Pt2[]) : ccw
+    const dirPath = orientPocketRing(ccw, useClimb, 'pocket-island-wall')
     const curve = buildArcCurve(dirPath)
     if (curve.total < 1e-6) continue
 
@@ -1595,6 +1863,7 @@ function emitIslandFinishContours(
     const activePaths = new Set(group.roughPaths)
     const otherIslands = roughIslands.filter(island => !activePaths.has(island))
 
+    const finishStart = moves.length
     const lastMove = moves[moves.length - 1]
     const lastPt: Pt2 = {
       x: lastMove?.x ?? dirPath[0].x,
@@ -1614,24 +1883,43 @@ function emitIslandFinishContours(
     }
 
     const totalPasses = Math.max(1, finishPasses) + Math.max(0, springPasses)
+    let completedLap = false
     for (let pass = 0; pass < totalPasses; pass++) {
+      const lapStart = moves.length
       cutRingFull(
         moves, dirPath, startT, otherIslands, outerRings,
         depth, retractZ, feedRate, plungeRate, 0.5, useClimb,
       )
+      if (moves.length > lapStart) completedLap = ['cut', 'finish'].includes(moves[moves.length - 1].role ?? '')
     }
+    // Finish removes the rough wall stock. Carry the existing Finish role
+    // through linking and fitting, including the intentional cutting approach.
+    for (let i = finishStart; i < moves.length; i++) {
+      if (moves[i].role === 'cut' || moves[i].role === 'stepover') moves[i].role = 'finish'
+    }
+    if (completedLap) wallLaps?.add(moves[moves.length - 1])
     cleared.addCutPath(dirPath, true)
   }
 }
 
 interface Ctx {
+  wallLaps: Set<ToolpathMove>
+  fallbackRamp?: Pt2[]
+  fallbackHelix?: {centre:Pt2;radius:number}
+  fallbackVoid?: Pt2
   feedRate: number; plungeRate: number; rampRate: number
+  helixEntries: WeakMap<ToolpathMove,PocketHelixEntry>
+  linkEntries: WeakMap<ToolpathMove,number>
+  cuttingAdvances: WeakSet<ToolpathMove>
   tanAngle: number; rampAngle: number
   useClimb: boolean; insideOut: boolean
   clearanceZ: number; retractZ: number; topZ: number; sampleStep: number
   entryType: string
   overlapMm: number; stepoverLeadIn: 'none' | 'arc'
+  stepover: number
   toolRadius: number   // for the cleared-region swept-band radius (material-safety links)
+  /** Spec E2: an entry fallback is said once per operation. */
+  say?: (message: string) => void
   /** WO-1972: mm above the material still standing where a helix begins. */
   entryClearance: number
   /** Material the earlier operations of the setup left (world frame), if sent. */
@@ -1739,7 +2027,7 @@ function machineRegion(
   finishPath: Pt2[] | null, islands: Pt2[][], finishIslandGroups: IslandContourGroup[],
   entryCtr: Pt2, safeHelixR: number,
   allDepths: number[], params: PocketParams,
-  passes: { finishPasses?: number; springPasses?: number },
+  passes: { finishPasses?: number; springPasses?: number; stockToLeave?: number },
   ctx: Ctx,
   /** WO-2296: the rings as cut (corners rounded); the geometry rings otherwise. */
   ringPaths: Pt2[][][] = generations,
@@ -1757,10 +2045,10 @@ function machineRegion(
   const cleanupCentroid = computeCleanupCentroid(generations, insideOut, outerPts, islands)
 
   const outsideInPlan = insideOut ? undefined : planFirstScheduledRing(cutGens, useClimb, islands)
-  // Preserve the established inside-out entry curve and placement exactly.
+  // Inside-out entry follows the same material-side rule as its scheduled rings.
   const insideFirstRing = insideOut ? largestLoop(cutGens[0]) : null
   const insideDirectedRing = insideFirstRing
-    ? (useClimb ? [...insideFirstRing] : [...insideFirstRing].reverse())
+    ? orientPocketRing(insideFirstRing, useClimb, 'pocket-rough-ring', true)
     : null
   const insideRampCurve = insideDirectedRing ? buildArcCurve(insideDirectedRing) : null
   // WO-1972: a helix entry starts at the material and stays down between levels.
@@ -1776,7 +2064,12 @@ function machineRegion(
     const cleared = makeClearedRegion(ctx.toolRadius)
 
     let entry: EntryResult
-    if (insideOut) {
+    let helixFrom = -1, helixLevelTop = depth
+    if(ctx.fallbackHelix || ctx.fallbackVoid) {
+      entry=emitPreparedEntry(moves,Math.max(retractZ,topZ+1),depth,ctx)
+    } else if (ctx.fallbackRamp) {
+      entry = emitFallbackRamp(moves, ctx.fallbackRamp, Math.max(retractZ, topZ + 1), depth, ctx)
+    } else if (insideOut) {
       const approachPt = entryCtr
       const entryZ = helixEntry
         ? helixStartZ(ctx, entryCtr, safeHelixR, di === 0 ? ctx.entryCeilingZ : allDepths[di - 1], depth)
@@ -1794,9 +2087,11 @@ function machineRegion(
           rapidTo(moves, approachPt, retractZ)
         }
       }
+      helixFrom = moves.length
+      helixLevelTop = di === 0 ? topZ : allDepths[di - 1]
       entry = performEntry(
         moves, entryType, entryCtr, insideRampCurve!, safeHelixR,
-        entryZ, depth, tanAngle, rampAngle, plungeRate, rampRate,
+        entryZ, depth, tanAngle, rampAngle, plungeRate, rampRate, ctx.helixEntries,
       )
     } else {
       // At later depths, lift vertically before traversing to the entry start.
@@ -1809,7 +2104,7 @@ function machineRegion(
         moves, outsideInPlan!, entryType,
         di === 0 ? topZ : allDepths[di - 1], depth,
         clearanceZ, retractZ, tanAngle, plungeRate, rampRate, feedRate,
-        sampleStep, overlapMm, islands,
+        sampleStep, overlapMm, islands, ctx.say,
       )
     }
 
@@ -1821,17 +2116,20 @@ function machineRegion(
     cutAllGenerations(moves, cutGens, islands, outerPts, outerRings,
       depth, entry.endPt, feedRate, plungeRate, retractZ, sampleStep, useClimb,
       overlapMm, stepoverLeadIn, cleanupCentroid, cleared,
-      outsideInPlan, !!entry.preCutRing, entry.exitTangent)
+      outsideInPlan, !!entry.preCutRing, entry.exitTangent, ctx.linkEntries, ctx.cuttingAdvances, ctx.insideOut, ctx.wallLaps)
+    if (helixFrom >= 0) helixFloorTurnIfExitOverloads(moves, helixFrom, helixLevelTop, depth, entryCtr, safeHelixR, ctx.toolRadius, ctx.stepover, rampRate)
 
     if (isFinal && params.finishContour) {
       emitFinishContour(moves, finishPath, largestLoop(generations[0]),
         depth, retractZ, feedRate, plungeRate, useClimb, outerPts, islands,
         passes.finishPasses ?? 1, passes.springPasses ?? 0,
-        params.stayDown ?? false, params.stayDownLift ?? 1.0, cleared)
+        params.stayDown ?? false, params.stayDownLift ?? 1.0, cleared,
+        (passes.stockToLeave??0)>0?ctx.cuttingAdvances:undefined,
+        wallRingIsCut(ringPaths, generations), ctx.say, ctx.wallLaps)
       emitIslandFinishContours(
         moves, finishIslandGroups, islands, outerRings,
         depth, retractZ, feedRate, plungeRate, useClimb, outerPts,
-        passes.finishPasses ?? 1, passes.springPasses ?? 0, cleared,
+        passes.finishPasses ?? 1, passes.springPasses ?? 0, cleared, ctx.wallLaps,
       )
     }
     prevCleared = cleared
@@ -1851,7 +2149,7 @@ function machineRegionAtDepth(
   entryCtr: Pt2, safeHelixR: number,
   depth: number, materialSurfaceZ: number, isFinal: boolean,
   params: PocketParams,
-  passes: { finishPasses?: number; springPasses?: number },
+  passes: { finishPasses?: number; springPasses?: number; stockToLeave?: number },
   ctx: Ctx,
   /** WO-1972: what this operation already cut over the entry (undefined on the
    *  first level of the first band). */
@@ -1874,9 +2172,14 @@ function machineRegionAtDepth(
 
   const outsideInPlan = insideOut ? undefined : planFirstScheduledRing(cutGens, useClimb, islands)
   let entry: EntryResult
-  if (insideOut) {
+  let helixFrom = -1
+  if(ctx.fallbackHelix || ctx.fallbackVoid) {
+    entry=emitPreparedEntry(moves,Math.max(retractZ,materialSurfaceZ+1),depth,ctx)
+  } else if (ctx.fallbackRamp) {
+    entry = emitFallbackRamp(moves, ctx.fallbackRamp, Math.max(retractZ, materialSurfaceZ + 1), depth, ctx)
+  } else if (insideOut) {
     const firstRing = largestLoop(cutGens[0])
-    const dirFirstRing = useClimb ? [...firstRing] : [...firstRing].reverse()
+    const dirFirstRing = orientPocketRing(firstRing, useClimb, 'pocket-rough-ring', true)
     const rampCurve = buildArcCurve(dirFirstRing)
     // WO-1972: a helix entry starts at the material; from a level the tool was
     // left down on, it stays down.
@@ -1898,15 +2201,16 @@ function machineRegionAtDepth(
       rapidTo(moves, entryCtr, clearanceZ)
       if (!helixEntry || retractZ > entryZ) rapidTo(moves, entryCtr, retractZ)
     }
+    helixFrom = moves.length
     entry = performEntry(
       moves, entryType, entryCtr, rampCurve, safeHelixR,
-      entryZ, depth, tanAngle, rampAngle, plungeRate, rampRate,
+      entryZ, depth, tanAngle, rampAngle, plungeRate, rampRate, ctx.helixEntries,
     )
   } else {
     entry = performOutsideInEntry(
       moves, outsideInPlan!, entryType, materialSurfaceZ, depth,
       clearanceZ, retractZ, tanAngle, plungeRate, rampRate, feedRate,
-      sampleStep, overlapMm, islands,
+      sampleStep, overlapMm, islands, ctx.say,
     )
   }
 
@@ -1918,17 +2222,20 @@ function machineRegionAtDepth(
   cutAllGenerations(moves, cutGens, islands, outerPts, outerRings,
     depth, entry.endPt, feedRate, plungeRate, retractZ, sampleStep, useClimb,
     overlapMm, stepoverLeadIn, cleanupCentroid, cleared,
-    outsideInPlan, !!entry.preCutRing, entry.exitTangent)
+    outsideInPlan, !!entry.preCutRing, entry.exitTangent, ctx.linkEntries, ctx.cuttingAdvances, ctx.insideOut, ctx.wallLaps)
+  if (helixFrom >= 0) helixFloorTurnIfExitOverloads(moves, helixFrom, materialSurfaceZ, depth, entryCtr, safeHelixR, ctx.toolRadius, ctx.stepover, rampRate)
 
   if (isFinal && params.finishContour) {
     emitFinishContour(moves, finishPath, largestLoop(generations[0]),
       depth, retractZ, feedRate, plungeRate, useClimb, outerPts, islands,
       passes.finishPasses ?? 1, passes.springPasses ?? 0,
-      params.stayDown ?? false, params.stayDownLift ?? 1.0, cleared)
+      params.stayDown ?? false, params.stayDownLift ?? 1.0, cleared,
+        (passes.stockToLeave??0)>0?ctx.cuttingAdvances:undefined,
+      wallRingIsCut(ringPaths, generations), ctx.say, ctx.wallLaps)
     emitIslandFinishContours(
       moves, finishIslandGroups, islands, outerRings,
       depth, retractZ, feedRate, plungeRate, useClimb, outerPts,
-      passes.finishPasses ?? 1, passes.springPasses ?? 0, cleared,
+      passes.finishPasses ?? 1, passes.springPasses ?? 0, cleared, ctx.wallLaps,
     )
   }
 
@@ -1991,16 +2298,25 @@ function bestIslandClearPoint(
 ): { pt: Pt2; clear: number } | null {
   let bestPt: Pt2 | null = null
   let bestClear = -Infinity
-  for (const c of candidates) {
+  const walls = outerRings.map(ring => distancesToPolyBoundary(candidates, ring))
+  const islands = expandedIslands.map(ring => distancesToPolyBoundary(candidates, ring))
+  for (const [i, c] of candidates.entries()) {
     if (expandedIslands.some(isl => pointInPolygon(c, isl))) continue
-    const wallRing = outerRings.find(r => pointInPolygon(c, r))
-    if (!wallRing) continue
-    const wallClear = -distToPolyBoundary(c, wallRing)   // negative inside → clearance
-    const islClear  = minDistToIslands(c, expandedIslands)
+    const wall = outerRings.findIndex(r => pointInPolygon(c, r))
+    if (wall < 0) continue
+    const wallClear = -walls[wall][i]
+    const islClear = islands.reduce((d, batch) => Math.min(d, batch[i]), Infinity)
     const clear     = Math.min(wallClear, islClear)
     if (clear > bestClear) { bestClear = clear; bestPt = c }
   }
   return bestPt && bestClear > 0 ? { pt: bestPt, clear: bestClear } : null
+}
+
+/** Spec E2: an entry fallback repeats per depth and region; the operator hears it once per message. */
+function onceSaid(notify?: (message: string) => void): ((message: string) => void) | undefined {
+  if (!notify) return undefined
+  const said = new Set<string>()
+  return message => { if (!said.has(message)) { said.add(message); notify(message) } }
 }
 
 /** Spacing of the WO-2876 outward ring scan; stepToRing scans rings at the same 0.25 mm. */
@@ -2014,18 +2330,24 @@ function placeEntry(
   outwardGens: Pt2[][][] = [],
   /** WO-2876: the entry is a Helix, so the outward scan looks for room for it. */
   wantsHelix = false,
+  /** E2 (spec v3.2): one operator line when the Helix cannot fit. */
+  _say?: (message: string) => void,
 ): { entryCtr: Pt2; safeHelixR: number } {
   const margin = toolRadius * 0.1
 
-  // Legacy clamp against the clamp ring (vertex distance) — unchanged. The
-  // clamp ring is the innermost ring for inside-out, the outermost ring for
-  // outside-in.
-  const maxR        = minRadiusFrom(clampRing, naiveCtr) - margin
+  // Legacy clamp against the clamp ring (vertex distance), unchanged: the innermost ring
+  // for inside-out, the outermost ring for outside-in. Review T3/S1 (corpus 11-13): the
+  // orbit must also stay inside the room the pocket walls leave the tool centre, the
+  // distance to the nearest SIDE of the outermost ring holding it. A vertex distance let a
+  // 5.4 mm helix into an 8 mm slot with a 6 mm tool (deep-pocket), a 6.2 mm rib pocket and
+  // a sharp tip, cutting the walls 4 mm deep. A centre in no outer ring has no room.
+  const holder      = outerRings.filter(r => pointInPolygon(naiveCtr, r))
+  const roomR       = holder.length ? Math.min(...holder.map(r => Math.abs(distToPolyBoundary(naiveCtr, r)))) : 0
+  const maxR        = Math.min(minRadiusFrom(clampRing, naiveCtr), roomR) - margin
   const legacyHelixR = maxR > margin ? Math.min(requestedHelixR, maxR) : 0
 
   // Fast path: no islands, or the centre clears every island keep-out by the
-  // helix radius in use (plus margin). Identical to the legacy behaviour, so
-  // simple pockets emit byte-identical toolpaths.
+  // helix radius in use (plus margin).
   if (expandedIslands.length === 0) return { entryCtr: naiveCtr, safeHelixR: legacyHelixR }
   if (!expandedIslands.some(isl => pointInPolygon(naiveCtr, isl)) &&
       minDistToIslands(naiveCtr, expandedIslands) - margin >= legacyHelixR)
@@ -2038,7 +2360,6 @@ function placeEntry(
   for (const loop of candidateGen) candidates.push(...loop)
 
   let best = bestIslandClearPoint(candidates, outerRings, expandedIslands)
-  let outward = false
   if (!best) {
     let roomiest: { pt: Pt2; clear: number } | null = null
     for (const gen of outwardGens) {
@@ -2048,7 +2369,6 @@ function placeEntry(
       if (!roomiest || found.clear > roomiest.clear) roomiest = found
     }
     best ??= roomiest
-    outward = best !== null
   }
 
   if (!best) {
@@ -2061,25 +2381,13 @@ function placeEntry(
   const { pt: bestPt, clear: bestClear } = best
 
   const fitR = Math.min(requestedHelixR, bestClear - margin)
-  // WO-2876 (rule 11): a Helix placed by the outward scan either runs as a
-  // helix or moves nothing. Every consumer of safeHelixR (performEntry,
-  // machineRegion, machineRegionAtDepth, staysDown) turns a radius helixFits
-  // rejects into a plunge, so a fit below it here would be a Plunge the
-  // operator did not choose. Only the outward route refuses: it used to throw,
-  // and the legacy candidates keep their logged degradation unchanged.
-  if (outward && wantsHelix && !(fitR > margin && helixFits(fitR))) {
-    throw new Error(
-      `Pocket 2D: no room for the Helix entry around the island in this pocket - the most ` +
-      `room any ring offers is ${bestClear.toFixed(2)} mm and a helix needs ` +
-      `${(Math.max(margin, MIN_HELIX_RADIUS_MM) + margin).toFixed(2)} mm. Nothing was cut; ` +
-      `a Plunge entry fits.`)
+  // The region preflight tries a validated ramp when no real helix fits.
+  if (wantsHelix && !(fitR > margin && helixFits(fitR))) {
+    return { entryCtr: bestPt, safeHelixR: 0 }
   }
   if (fitR <= margin) {
     // Structured, non-silent degradation (ADR 0003): the plunge point itself is
     // verified island-clear above.
-    console.warn(
-      `pocket2d entry: helix_degraded_to_plunge clearance=${bestClear.toFixed(3)}mm ` +
-      `at island-clear point (${bestPt.x.toFixed(3)}, ${bestPt.y.toFixed(3)})`)
     return { entryCtr: bestPt, safeHelixR: 0 }
   }
   return { entryCtr: bestPt, safeHelixR: fitR }
@@ -2156,12 +2464,62 @@ function applySlotFeed(
   return out
 }
 
+function selectedPocketLoops(loops: LoopData[], ids: string[]): LoopData[] {
+  return loops.filter(loop => loop.closed && (!ids.length || ids.includes(loop.id)))
+}
+
+/** LATER-78: the region a Pocket clears, as its own classifier reads its picks -
+ *  the outer bounds and the islands kept out of them. The Chamfer's reach trim
+ *  reads it as the part model of a 2D job (earlierCutRegions.ts). */
+export function pocketClearedRegion(loops: LoopData[], ids: string[]): { outer: Pt2[][]; islands: Pt2[][] } {
+  const classified = withoutRedundantLoops(classifyLoops(selectedPocketLoops(loops, ids)))
+  return {
+    outer: classified.outerBounds.map(loop => loop.points.map(p => ({ x: p.x, y: p.y }))),
+    islands: classified.islandPool.map(loop => loop.points.map(p => ({ x: p.x, y: p.y }))),
+  }
+}
+
+/** LATER-78: each earlier Pocket's cleared region. A pick its classifier cannot read
+ *  adds nothing, so the stock there stays a wall to the Chamfer: the safe side. */
+export function pocketCutRegions(pockets: readonly EarlierPocketCut[] | undefined): CutRegion[] | undefined {
+  if (!Array.isArray(pockets) || pockets.length === 0) return undefined
+  const regions: CutRegion[] = []
+  for (const pocket of pockets) {
+    if (!pocket || !Array.isArray(pocket.loops) || !Number.isFinite(pocket.floorZ)) continue
+    try {
+      const region = pocketClearedRegion([...pocket.loops], [...(pocket.loopIds ?? [])])
+      if (region.outer.length > 0) regions.push({ ...region, floorZ: pocket.floorZ })
+    } catch {
+      // unreadable pick: nothing added
+    }
+  }
+  return regions.length > 0 ? regions : undefined
+}
+
+/** The worker's fit can keep the authored run when its replacement reduces the island skin. */
+export function pocketFitPreservesAllowance(payload: PocketWorkerPayload) {
+  const loops = selectedPocketLoops(payload.loops, payload.params.loopIds)
+  if (loops.length < 2) return undefined
+  const islands = withoutRedundantLoops(classifyLoops(loops)).islandPool.map(island => island.points)
+  const clearance = protectIslandAllowance(islands, payload.tool.diameter / 2 + Math.max(0, payload.passes.stockToLeave ?? 0))
+  if (!clearance) return undefined
+  const finishClearance = protectIslandAllowance(islands, payload.tool.diameter / 2)!
+  return (from: ToolpathMove, fitted: readonly ToolpathMove[]) => fitted.every((move, index) => {
+    const arc = move.cx !== undefined && move.cy !== undefined
+      ? { cx: move.cx, cy: move.cy, cw: move.type === 'arc_cw' }
+      : undefined
+    const check = motionRoleClass(move.role, move.motionRole) === 'finish' ? finishClearance : clearance
+    return check(fitted[index - 1] ?? from, move, arc)
+  })
+}
+
 // ── Main export ────────────────────────────────────────────────────────────────
 
 export function buildPocketToolpath(
   payload: PocketWorkerPayload,
   onProgress?: (fraction: number, phase?: string) => void,
   notify?: (message: string) => void,
+  deferDeparture?: (finish: (kept: ToolpathMove[]) => ToolpathMove[]) => void,
 ): ToolpathMove[] {
   const { params, heights, passes, linking, tool, loops, wcsOrigin } = payload
   const moves: ToolpathMove[] = []
@@ -2201,7 +2559,7 @@ export function buildPocketToolpath(
   const tanAngle   = Math.tan(rampAngle * Math.PI / 180)
   const helixDiaPct = params.helixDiameter ?? 90
   const insideOut  = (params.fillStrategy ?? 'outside_in') === 'inside_out'
-  const useClimb   = directionForTool(params.direction, tool) !== 'conventional'
+  const useClimb = resolveDirection({ family: 'pocket', preference: params.direction, cutHand: tool.cutHand }).planner !== 'conventional'
 
   // ADR 0003: never silently emit an empty toolpath. A non-empty loop selection
   // that matches NO current loop means the op's saved loop ids were orphaned -
@@ -2210,12 +2568,9 @@ export function buildPocketToolpath(
   // points at ids that no longer exist. Fail loud and tell the user to re-select
   // instead of producing nothing (the silent "ready / 0 moves / nothing renders"
   // bug, Operator 2026-06-13).
-  const closedLoops = loops.filter(l => l.closed)
-  const targetLoops = params.loopIds.length > 0
-    ? closedLoops.filter(l => params.loopIds.includes(l.id))
-    : closedLoops
+  const targetLoops = selectedPocketLoops(loops, params.loopIds)
   if (targetLoops.length === 0) {
-    if (params.loopIds.length > 0 && closedLoops.length > 0) {
+    if (params.loopIds.length > 0 && loops.some(loop => loop.closed)) {
       throw new Error(
         'Pocket: the selected loop(s) no longer exist - the geometry was re-derived ' +
         '(re-import / sketch edit / projection-tolerance change regenerates loop ids). ' +
@@ -2225,7 +2580,9 @@ export function buildPocketToolpath(
     throw new Error('Pocket: no closed loop found to cut. Select a closed contour in the Geometry tab.')
   }
 
-  const classified = classifyLoops(targetLoops)
+  const classified = withoutRedundantLoops(classifyLoops(targetLoops), notify)
+  // This worker-owned association comes from the islands actually protected by this strategy.
+  payload.entryProtectedIslands = classified.islandPool.map(loop => loop.points)
   const bands = pocketDepthBands(classified, payload, topZ, allDepths)
   const allowanceMm = clearanceAllowanceMmOf(payload)
   const overlapMm       = Math.max(0, params.overlapMm ?? 0)
@@ -2234,11 +2591,14 @@ export function buildPocketToolpath(
   const requestedClearance = params.entryClearance
   const entryClearance = requestedClearance !== undefined && Number.isFinite(requestedClearance) &&
     requestedClearance >= 0 ? requestedClearance : 1
-  const ctx: Ctx = { feedRate, plungeRate, rampRate, tanAngle, rampAngle,
+  const helixEntries=new WeakMap<ToolpathMove,PocketHelixEntry>()
+  const linkEntries=new WeakMap<ToolpathMove,number>()
+  const cuttingAdvances=new WeakSet<ToolpathMove>()
+  const ctx: Ctx = { wallLaps: new Set(), helixEntries, linkEntries, cuttingAdvances, feedRate, plungeRate, rampRate, tanAngle, rampAngle,
                       useClimb, insideOut, clearanceZ, retractZ, topZ, sampleStep, entryType,
-                      overlapMm, stepoverLeadIn, toolRadius, entryClearance,
+                      overlapMm, stepoverLeadIn, toolRadius, stepover, entryClearance,
                       remaining: usableStock((payload as ToolReachInputs).remainingStock),
-                      stockBlock: payload.stockBlock }
+                      stockBlock: payload.stockBlock, say: onceSaid(notify) }
 
   let bandTopZ = topZ
   for (let bi = 0; bi < bands.length; bi++) {
@@ -2269,6 +2629,7 @@ export function buildPocketToolpath(
 
     const boundsTotal = outerBounds.length
     let completedBounds = 0
+    const byDepth: { staysDown: boolean; level: (di: number, holdDown: boolean) => void }[] = []
     for (const bound of outerBounds) {
       const outerPts = ensureCCW(bound.points as Pt2[])
 
@@ -2277,14 +2638,14 @@ export function buildPocketToolpath(
       // -(toolRadius + wallStock). Without the wallStock term the tool centre could
       // approach the island to toolRadius and machine away the island's wall stock.
       const myIslands = islandsByOuter.get(bound) ?? []
-      const islandContourGroups: IslandContourGroup[] = myIslands.map(isl => {
-        const source = ensureCCW(isl.points as Pt2[]) as Pt2[]
+      const islandSources = myIslands.map(isl => ensureCCW(isl.points as Pt2[]) as Pt2[])
+      const islandContourGroups: IslandContourGroup[] = mergeCrowdedIslands(islandSources.map(source => {
         const expanded = cleanOffsetLoops(offsetLoop(source, toolRadius + wallStock), 0)
         return {
           roughPaths: expanded,
           finishPaths: cleanOffsetLoops(offsetLoop(source, toolRadius), 0),
         }
-      })
+      }), islandSources, toolRadius, wallStock, notify)
       const expandedIslands = islandContourGroups.flatMap(group => group.roughPaths)
 
       const { generations, finishPath } = generateRings(outerPts, toolRadius, wallStock, stepover)
@@ -2316,9 +2677,14 @@ export function buildPocketToolpath(
         const innerRing = largestLoop(innerGen)
         const placed = placeEntry(centroid(innerRing), innerRing, innerGen,
           generations[0], expandedIslands, requestedHelixR, toolRadius,
-          generations.slice(0, -1).reverse(), entryType === 'ramp_helical')
+          generations.slice(0, -1).reverse(), entryType === 'ramp_helical', ctx.say)
         entryCtr   = placed.entryCtr
         safeHelixR = placed.safeHelixR
+        // Spec E-NOTICE: a reduced helix is a switch too; say it.
+        if (entryType === 'ramp_helical' && helixFits(safeHelixR) && safeHelixR < requestedHelixR - 1e-6) {
+          reportEntry(ctx.say ?? (() => {}), {chosen: 'Helix', used: 'helix', smaller: true, at: {x: entryCtr.x, y: entryCtr.y},
+            reason: `no room for a ${(2*requestedHelixR).toFixed(1)} mm helix; used ${(2*safeHelixR).toFixed(1)} mm`})
+        }
       } else if (entryType === 'ramp_linear' || entryType === 'plunge') {
         // Both allowed outside-in entries are bound to the scheduled outer ring;
         // these legacy centroid/helix values are intentionally unused.
@@ -2332,30 +2698,59 @@ export function buildPocketToolpath(
         throw new Error('Pocket 2D: unreachable outside-in entry strategy after compatibility validation.')
       }
 
+      const regionCtx = {...bandCtx}
+      const profileBlocked = !insideOut && entryType === 'ramp_linear' &&
+        !closedPathStaysOutsideKeepOuts(planFirstScheduledRing(generations,useClimb,expandedIslands).directedRing,expandedIslands)
+      if (entryType !== 'plunge' && ((insideOut && !helixFits(safeHelixR)) || profileBlocked)) {
+        const selected = entryFallback<{path?:Pt2[];helix?:{centre:Pt2;radius:number};voidPoint?:Pt2}>({helix:()=> {
+          if(!profileBlocked)return null
+          const candidate=bestIslandClearPoint(ringSamples(generations.flat(),ENTRY_RING_SCAN_STEP),generations[0],expandedIslands)
+          const radius=candidate ? Math.min(requestedHelixR,candidate.clear-toolRadius*0.1):0
+          return candidate && helixFits(radius) ? {helix:{centre:candidate.pt,radius}}:null
+        },ramp:()=> {
+          const path=pocketRampPath(generations,expandedIslands)
+          return path && zigzagEntry(path.map(p=>({...p,z:bandDepths.at(-1)!})),
+            Math.max(retractZ,bandTopZ+1),ctx.tanAngle) ? {path} : null
+        },void:()=>ctx.remaining && materialUnder({remaining:ctx.remaining,topZ:bandTopZ},entryCtr,toolRadius)<=bandDepths.at(-1)!
+          ? {voidPoint:entryCtr}:null})
+        const chosen = entryType === 'ramp_linear' ? 'Profile ramp' as const : 'Helix' as const
+        const reason = profileBlocked ? 'the profile ramp would cross an island' : `no room for a ${(2*requestedHelixR).toFixed(1)} mm helix`
+        reportEntry(ctx.say ?? (() => {}), {chosen, used: selected ? selected.kind : 'skip', at: {x: entryCtr.x, y: entryCtr.y}, reason})
+        if (!selected) continue
+        regionCtx.fallbackRamp=selected.value.path
+        regionCtx.fallbackHelix=selected.value.helix
+        regionCtx.fallbackVoid=selected.value.voidPoint
+      }
       if (params.orderStrategy === 'by_region') {
         machineRegion(moves, outerPts, generations, finishPath, expandedIslands, islandContourGroups,
-          entryCtr, safeHelixR, bandDepths, params, passes, bandCtx, ringPaths)
+          entryCtr, safeHelixR, bandDepths, params, passes, regionCtx, ringPaths)
         // Progress checkpoint: region machined (coarse — per outer boundary).
         onProgress?.((completedBounds + 1) / boundsTotal,
           boundsTotal > 1 ? `Region ${completedBounds + 1}/${boundsTotal}` : undefined)
       } else {
-        // WO-1972: with a helix entry the tool stays down from one level to the next.
+        // P1 D10 (H3): By depth cuts each level in every region before the next level, as its
+        // label says; the levels run after the region loop below. WO-1972: with a helix entry and
+        // one region the tool stays down from one level to the next.
         const staysDown = insideOut && entryType === 'ramp_helical' && helixFits(safeHelixR)
+        const levelTopZ = bandTopZ
         let heldCleared: ClearedRegion | undefined
-        for (let di = 0; di < bandDepths.length; di++) {
+        byDepth.push({ staysDown, level: (di, holdDown) => {
           const isLast = di === bandDepths.length - 1
-          const holdDown = staysDown && !isLast
           const levelCleared = machineRegionAtDepth(moves, outerPts, generations, finishPath, expandedIslands,
-            islandContourGroups, entryCtr, safeHelixR, bandDepths[di], di === 0 ? bandTopZ : bandDepths[di - 1],
-            isLast, params, passes, bandCtx,
+            islandContourGroups, entryCtr, safeHelixR, bandDepths[di], di === 0 ? levelTopZ : bandDepths[di - 1],
+            isLast, params, passes, regionCtx,
             di === 0 ? bandCtx.entryCeilingZ : bandDepths[di - 1], heldCleared, holdDown, ringPaths)
           heldCleared = holdDown ? levelCleared : undefined
-          // Progress checkpoint: one Z level of this region (coarse — per depth pass).
-          onProgress?.((completedBounds + (di + 1) / bandDepths.length) / boundsTotal,
-            bandDepths.length > 1 ? `Z level ${di + 1}/${bandDepths.length}` : undefined)
-        }
+        } })
       }
       completedBounds++
+    }
+    for (let di = 0; di < bandDepths.length; di++) {
+      const isLast = di === bandDepths.length - 1
+      for (const region of byDepth) region.level(di, byDepth.length === 1 && region.staysDown && !isLast)
+      // Progress checkpoint: one Z level across the regions (coarse — per depth pass).
+      if (byDepth.length > 0) onProgress?.((di + 1) / bandDepths.length,
+        bandDepths.length > 1 ? `Z level ${di + 1}/${bandDepths.length}` : undefined)
     }
     bandTopZ = bandDepths[bandDepths.length - 1]
   }
@@ -2372,12 +2767,16 @@ export function buildPocketToolpath(
 
   // WO-2291: slot feed on the main path (rings, islands, finish). Absent/100% leaves
   // every move untouched.
+  const terminalWall = moves.findLast(m => m.type !== 'rapid')
+  const wallEnding = !!terminalWall && ctx.wallLaps.has(terminalWall)
   const slotScale = resolveSlotFeedScale(params)
   if (slotScale !== null) {
     const fed = applySlotFeed(moves, bands.flatMap(band => band.depths), toolRadius, stepover, slotScale)
     moves.length = 0
     for (const m of fed) moves.push(m)
   }
+
+  const wallWitness = wallEnding ? terminalProfileCuts(moves) : ''
 
   // WO-2287: corner relief, after the whole main path so it reads where the walls were
   // really cut. The pocket boundary is cleared inside, its islands outside. None/absent
@@ -2396,8 +2795,41 @@ export function buildPocketToolpath(
   // finish passes are planned exactly as they always were and only the ones the
   // earlier operations already emptied are dropped. Nothing happens without a
   // remaining stock on the request, so a first operation is byte-identical.
-  return applyRestAir2d(
+  const linked=provePocketLinks(applyRestAir2d(
     'Pocket', moves, tool, (payload as ToolReachInputs).remainingStock, retractZ, notify,
     resolveFloorHopMm(linking),
-  )
+  ), payload, { clearanceZ, retractZ, topZ }, helixEntries, linkEntries, cuttingAdvances, notify, classified.islandPool.map(island => island.points))
+  assertPocketMoveCapacity(linked,0,'linking the completed operation')
+  // Ruling 7153615810: actual lap completion and its whole ordered run must
+  // survive cleanup/linking. A historical matching endpoint grants nothing.
+  if (!wallWitness || terminalProfileCuts(linked) !== wallWitness) return linked
+  const finish = (kept: ToolpathMove[]): ToolpathMove[] => {
+    const predecessors = [...(payload.clearSpacePredecessors ?? []),
+      { tool, cutter: { kind: tool.type === 'ball_end_mill' ? 'ball' as const : 'flat' as const, diameter: tool.diameter }, liftMm: 0, moves: kept }]
+    const region = profileDepartureReplayRegion(kept, payload)
+    const keepsAllowance = pocketFitPreservesAllowance(payload)
+    const search = (input: NonNullable<ReturnType<typeof prepareProfileClearSpace>['input']>) =>
+      finalProfileDeparture(kept, input, resolveFeedrates(tool, payload.feedrateOverride).leadOutRate,
+        true, linking.leadInOutSizeMm, payload.tolerance, keepsAllowance && ((from, departure) =>
+          keepsAllowance(from, [{ ...departure, role: from.role }])))
+    // Fixtures and parts only ever add collisions. Search the stock alone first
+    // (cheap); when nothing clears there, nothing can clear with them, so their
+    // meshes are never enclosed. Otherwise the full obstacle set decides.
+    const stockOnly = prepareProfileClearSpace({ ...payload, clearSpacePredecessors: predecessors,
+      workholding: undefined, entryKeepOuts: undefined, entryPart: undefined, clearancePart: undefined, entryParts: undefined,
+    }, true, region)
+    // Ruling 7153615810 / #2274 split review: keep the existing, guarded
+    // wall lift when departure-only evidence cannot certify an added arc.
+    if (!stockOnly.input) return kept
+    const stockCandidate = search(stockOnly.input)
+    if (stockCandidate === kept) return kept
+    // With no mesh obstacles the stock certificate is already the complete
+    // certificate. Do not reconstruct and certify the identical proposal twice.
+    if (!payload.entryPart && !payload.clearancePart && !payload.entryParts?.length &&
+      !payload.entryKeepOuts?.length && !payload.workholding?.length) return stockCandidate
+    const prepared = prepareProfileClearSpace({ ...payload, clearSpacePredecessors: predecessors }, true, region)
+    return prepared.input ? search(prepared.input) : kept
+  }
+  if (deferDeparture) { deferDeparture(finish); return linked }
+  return finish(linked)
 }

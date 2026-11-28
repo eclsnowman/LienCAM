@@ -1,3 +1,4 @@
+import { revealSetupDetails, setupControl } from '../support/newUiSetup'
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -15,7 +16,7 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 function bbox(min: Vec3, max: Vec3): BoundingBox {
@@ -40,7 +41,7 @@ const viseStock: PhysicalStock = {
 }
 
 function commitNumber(label: string, value: string) {
-  const input = screen.getByLabelText(label) as HTMLInputElement
+  const input = screen.getAllByLabelText(label).find(el => el instanceof HTMLInputElement) as HTMLInputElement
   fireEvent.focus(input)
   fireEvent.change(input, { target: { value } })
   fireEvent.blur(input)
@@ -83,8 +84,9 @@ describe('WO-227 SetupModal fixture stack', () => {
   it('authors and saves a spoilboard + vise + soft-jaw G55 support plane', () => {
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    expect((screen.getByTestId('stock-work-offset-select') as HTMLSelectElement).value).toBe('55')
+    expect((setupControl('stock-work-offset-select') as HTMLSelectElement).value).toBe('55')
     for (let index = 0; index < 3; index++) fireEvent.click(screen.getByTestId('setup-add-fixture-layer'))
 
     const types = [
@@ -101,16 +103,16 @@ describe('WO-227 SetupModal fixture stack', () => {
     commitNumber('Fixture layer 1 height', '19')
     commitNumber('Fixture layer 2 height', '75')
     commitNumber('Fixture layer 3 height', '20')
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'soft_jaw_step' } })
+    fireEvent.change(setupControl('setup-support-plane-mode'), { target: { value: 'soft_jaw_step' } })
     commitNumber('Support plane signed offset', '-2')
 
     const readout = screen.getByTestId('setup-support-plane-readout').textContent ?? ''
-    expect(readout).toContain('Soft-jaw step at Z 112')
-    expect(readout).toContain('G55 Z+100')
+    expect(readout).toMatch(/Soft-jaw step at Z 112(?:\.0+)?/)
+    expect(readout).toMatch(/G55 Z\+100(?:\.0+)?/)
 
     fireEvent.click(screen.getByLabelText('Show fixture layer 2'))
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('Z 112')
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
 
     const saved = useCamStore.getState().project.setups[0]
     expect(saved.wcs.label).toBe('G55')
@@ -132,66 +134,70 @@ describe('WO-227 SetupModal fixture stack', () => {
     }))
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
     commitNumber('Support plane signed offset', '1.5')
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'stock_bottom' } })
+    fireEvent.change(setupControl('setup-support-plane-mode'), { target: { value: 'stock_bottom' } })
 
     // The viewport mock reports scene-wide min Z0; the selected stock's
     // authoritative world bottom is Z7, matching Viewport's resolver path.
-    expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('Stock bottom at Z 8.5')
+    expect(screen.getByTestId('setup-support-plane-readout').textContent).toMatch(/Stock bottom at Z 8\.50*/)
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
   })
 
-  it('shows honest unresolved states, then supports custom and stock-bottom modes', () => {
+  it('shows unresolved fixture layers and retains stock-bottom for manual and snap origins', () => {
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
 
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'vise_bed' } })
+    fireEvent.change(setupControl('setup-support-plane-mode'), { target: { value: 'vise_bed' } })
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toBe('Grid: machine table (plane unavailable).')
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
-    expect((screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled') === 'true')).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: /Create Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     const saved = useCamStore.getState().project.setups[0]
     expect(saved.supportPlane).toEqual({ mode: 'vise_bed', offset: 0 })
     act(() => {
       useCamStore.setState({ editingSetupId: saved.id })
       useCamStore.getState().openModal('edit-setup')
     })
-    expect((screen.getByTestId('setup-support-plane-mode') as HTMLSelectElement).value).toBe('vise_bed')
+    revealSetupDetails()
+    expect((setupControl('setup-support-plane-mode') as HTMLSelectElement).value).toBe('vise_bed')
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toBe('Grid: machine table (plane unavailable).')
-    expect((screen.getByRole('button', { name: /Save Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled') === 'true')).toBe(false)
 
     fireEvent.click(screen.getByTestId('setup-add-fixture-layer'))
     fireEvent.change(screen.getByLabelText('Fixture layer 1 type'), { target: { value: 'vise' } })
     commitNumber('Fixture layer 1 height', '75')
-    expect((screen.getByTestId('setup-support-plane-mode') as HTMLSelectElement).value).toBe('vise_bed')
+    expect((setupControl('setup-support-plane-mode') as HTMLSelectElement).value).toBe('vise_bed')
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('Vise bed at Z 75')
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('G55 Z+63')
 
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'custom' } })
+    fireEvent.change(setupControl('setup-support-plane-mode'), { target: { value: 'custom' } })
     commitNumber('Custom support plane Z', '-6')
     commitNumber('Support plane signed offset', '1.5')
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('Custom plane at Z -4.5')
 
-    fireEvent.change(screen.getByTestId('setup-support-plane-mode'), { target: { value: 'stock_bottom' } })
+    fireEvent.change(setupControl('setup-support-plane-mode'), { target: { value: 'stock_bottom' } })
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('Stock bottom at Z 1.5')
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
 
+    // P7-25: manual and snap origin tracking retain the chosen stock's support plane.
     fireEvent.click(screen.getByRole('button', { name: 'Manual' }))
-    expect(screen.getByTestId('setup-support-plane-readout').textContent).toBe('Grid: machine table (plane unavailable).')
+    expect(screen.getByTestId('setup-support-plane-readout').textContent).toBe('Grid: Stock bottom at Z 1.5 mm | G55 Z-10.5')
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
-    expect((screen.getByRole('button', { name: /Save Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled') === 'true')).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: 'Snap' }))
-    expect(screen.getByTestId('setup-support-plane-readout').textContent).toBe('Grid: machine table (plane unavailable).')
+    expect(screen.getByTestId('setup-support-plane-readout').textContent).toBe('Grid: Stock bottom at Z 1.5 mm | G55 Z-10.5')
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
-    expect((screen.getByRole('button', { name: /Save Setup/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled') === 'true')).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stock Corner' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Corner' }))
     expect(screen.getByTestId('setup-support-plane-readout').textContent).toContain('Stock bottom at Z 1.5')
     expect(screen.queryByTestId('setup-fixture-stack-error')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Save Setup/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     expect(useCamStore.getState().project.setups[0].supportPlane).toEqual({ mode: 'stock_bottom', offset: 1.5 })
   })
 })

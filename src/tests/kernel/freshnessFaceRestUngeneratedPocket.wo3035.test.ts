@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3035 (alpha.3 A3-23, step 2): G-81 characterisation on engine `current`.
 // A Face with boundary source 'rest' (stock minus the earlier pockets, WO-1820)
 // after a pocket that was never generated; then the pocket's loops are edited.
@@ -19,7 +20,7 @@ import { buildFaceSmartHeightIntent, buildPlanarRoughSmartHeightIntent } from '.
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
 import type { ImportedGeometry, Project } from '../../types'
 
-const donor = JSON.parse(readFileSync('src/tests/evidence/WO-2694/journey-1009-scratch.camproject', 'utf8')) as Project
+const donor = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2694/journey-1009-scratch.camproject'), 'utf8')) as Project
 let active: RealWorker | undefined
 let requests: WorkerRequestMsg[] = []
 const evidence: Record<string, unknown> = {}
@@ -46,8 +47,8 @@ beforeAll(async () => {
 afterAll(() => {
   vi.unstubAllGlobals(); vi.unstubAllEnvs()
   if (process.env.WO3035_EVIDENCE !== '1') return
-  mkdirSync('src/tests/evidence/WO-3035', { recursive: true })
-  writeFileSync('src/tests/evidence/WO-3035/face-rest-ungenerated-pocket.json', JSON.stringify({
+  mkdirSync('.test-scratch/src/tests/evidence/WO-3035', { recursive: true })
+  writeFileSync('.test-scratch/src/tests/evidence/WO-3035/face-rest-ungenerated-pocket.json', JSON.stringify({
     source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     command: 'WO3035_EVIDENCE=1 npx vitest run src/tests/kernel/freshnessFaceRestUngeneratedPocket.wo3035.test.ts',
     entry: 'computeOperationToolpath -> real toolpathWorker -> store edit actions',
@@ -173,15 +174,17 @@ describe('WO-3035 G-81: Face rest after a never-generated pocket, pocket loops e
     })
   }, 120_000)
 
-  it('a pocket that cannot generate - the Face is never ready over it, so it cannot go stale', async () => {
+  // C-01 (workflow review, Architect's direction) repin: one failed operation never fails the
+  // operations after it. A pocket that cannot generate cuts nothing, so the Face generates over the
+  // material before it instead of failing with it.
+  it('a pocket that cannot generate - the Face generates over the material before it', async () => {
     install()
     useCamStore.getState().updateOperation(setup().id, POCKET_ID, { toolId: 'no-such-tool' })
     const computed = await computeFaceOverUngeneratedPocket()
     evidence.ungeneratablePocket = computed
     expect(computed.pocketAfter).toEqual({ status: 'error', generated: false })
-    expect(computed.face.faceStatus).toBe('error')
-    expect(computed.face.faceCurrent).toBe(false)
-    expect(computed.face.errorMessage).toContain('\'Pocket\' failed')
-    expect(face().toolpathMoves).toBeUndefined()
+    expect(computed.face.faceStatus, computed.face.errorMessage).toBe('ready')
+    expect(computed.face.faceCurrent).toBe(true)
+    expect(face().toolpathMoves?.length ?? 0).toBeGreaterThan(0)
   }, 120_000)
 })

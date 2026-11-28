@@ -1,0 +1,8 @@
+/* WO-3384: anatomy refinements kept separate from the concurrent wide-screen stylesheet. */
+.kit-proprow-label[data-helped] > .kit-proprow-labeltext { flex: 0 1 auto; }
+.kit-notes-field {
+  box-sizing: border-box;
+  height: var(--kit-notes-height, auto);
+  min-height: calc(3 * 1.4em + 2 * var(--sp3) + 2px);
+  max-height: calc(8 * 1.4em + 2 * var(--sp3) + 2px);
+}

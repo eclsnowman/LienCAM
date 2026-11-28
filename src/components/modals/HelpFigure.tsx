@@ -1,7 +1,7 @@
 import { textFor, useText } from '../../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Maximize2, X } from 'lucide-react'
+import { Maximize2, X } from './modalIcons'
 
 const shellText = textFor('app-shell-settings-menus')
 

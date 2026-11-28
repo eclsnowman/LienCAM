@@ -1,0 +1,978 @@
+{
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/cutTimeMs": {
+    "heldBy": "P1-113",
+    "measured": 307078.444489,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 70f336b859, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/distinctCutZValues": {
+    "heldBy": "LATER-8",
+    "measured": 9,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause b3dba91b94, strict. Windows literal #1813 pair; same generated programs as measured main; quality-1813.json. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/feedLinkMoves": {
+    "heldBy": "P1-113",
+    "measured": 369,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 7e21411aad, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/flipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 10.802139,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/links": {
+    "heldBy": "P1-112",
+    "measured": 108,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/maxFlipDeg": {
+    "heldBy": "P1-113",
+    "measured": 165.596804,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause faf37044a7, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/measuredCuttingLengthMm": {
+    "heldBy": "P1-112",
+    "measured": 4685.872671,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/minLinkClearanceMm": {
+    "heldBy": "P1-112",
+    "measured": 0.3,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause fa874a5d38, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/turns": {
+    "heldBy": "P1-112",
+    "measured": 1942,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json. P1-108 Windows source pair cb45e650d7e9 -> c3d1bd70b54f: neutral representation 1870 -> 1942, EQUAL-OR-BETTER; original physical pin and band retained. See docs/evidence/P1-108/windows-qualification.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/worstZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 20.323326,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/cutLengthMm": {
+    "heldBy": "LATER-9",
+    "measured": 3310.086877,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "P1-114",
+    "measured": 147,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 55a9af19f5, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/keepDownRides": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/links": {
+    "heldBy": "LATER-9",
+    "measured": 5,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/minLinkClearanceMm": {
+    "heldBy": "P1-114",
+    "measured": 0.35329,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 55a9af19f5, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/scoredZLevels": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/turns": {
+    "heldBy": "LATER-9",
+    "measured": 76,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/cutLengthMm": {
+    "heldBy": "P1-112",
+    "measured": 4867.126741,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/cutTimeMs": {
+    "heldBy": "P1-113",
+    "measured": 305426.960132,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 70f336b859, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/distinctCutZValues": {
+    "heldBy": "P1-113",
+    "measured": 9,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause a67fb903d3, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/feedLinkMoves": {
+    "heldBy": "P1-113",
+    "measured": 368,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 7e21411aad, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/flipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 10.335498,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/links": {
+    "heldBy": "P1-112",
+    "measured": 108,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/measuredCuttingLengthMm": {
+    "heldBy": "P1-112",
+    "measured": 4641.938525,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/minLinkClearanceMm": {
+    "heldBy": "P1-112",
+    "measured": 0.3,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause fa874a5d38, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/p95EngagementFraction": {
+    "heldBy": "P1-112",
+    "measured": 0.448865,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/turns": {
+    "heldBy": "P1-113",
+    "measured": 1916,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 7e21411aad, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json. P1-108 Windows source pair cb45e650d7e9 -> c3d1bd70b54f: neutral representation 1848 -> 1916, MIXED; original physical pin and band retained. See docs/evidence/P1-108/windows-qualification.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/worstZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 19.266055,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/cutLengthMm": {
+    "heldBy": "LATER-9",
+    "measured": 3313.38749,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "P1-114",
+    "measured": 170,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 55a9af19f5, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/keepDownRides": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/links": {
+    "heldBy": "LATER-9",
+    "measured": 5,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/minLinkClearanceMm": {
+    "heldBy": "P1-114",
+    "measured": 0.305844,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 55a9af19f5, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/scoredZLevels": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/turns": {
+    "heldBy": "LATER-9",
+    "measured": 76,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/bestZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 13.895487,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/cutLengthMm": {
+    "heldBy": "P1-112",
+    "measured": 5315.643848,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/cutTimeMs": {
+    "heldBy": "P1-113",
+    "measured": 364210.096484,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 70f336b859, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/entryCutMoves": {
+    "heldBy": "P1-113",
+    "measured": 506,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/feedLinkMoves": {
+    "heldBy": "P1-113",
+    "measured": 409,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 7e21411aad, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/flipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 13.968254,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/flips": {
+    "heldBy": "P1-112",
+    "measured": 352,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause d9390d2bd7, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/keepDownRides": {
+    "heldBy": "P1-112",
+    "measured": 86,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/liftedLinks": {
+    "heldBy": "P1-112",
+    "measured": 60,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/links": {
+    "heldBy": "P1-112",
+    "measured": 146,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/measuredCuttingLengthMm": {
+    "heldBy": "P1-112",
+    "measured": 4479.989004,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/minLinkClearanceMm": {
+    "heldBy": "P1-112",
+    "measured": 0.05,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause ab9743b934, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/turns": {
+    "heldBy": "P1-112",
+    "measured": 2520,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/worstZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 14.114833,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/bestZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 32.352941,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/cutLengthMm": {
+    "heldBy": "P1-113",
+    "measured": 1476.41872,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/cutMoves": {
+    "heldBy": "P1-113",
+    "measured": 1903,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/cutTimeMs": {
+    "heldBy": "P1-113",
+    "measured": 132020.133172,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 2100a088ec, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/distinctCutZValues": {
+    "heldBy": "P1-113",
+    "measured": 1162,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/entryCutMoves": {
+    "heldBy": "P1-113",
+    "measured": 1258,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/flipRatePct": {
+    "heldBy": "P1-112",
+    "measured": 33.333333,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/flips": {
+    "heldBy": "P1-113",
+    "measured": 137,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/flownDistanceMm": {
+    "heldBy": "P1-113",
+    "measured": 1800.379275,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/keepDownRides": {
+    "heldBy": "P1-112",
+    "measured": 3,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/liftedLinks": {
+    "heldBy": "P1-113",
+    "measured": 12,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/links": {
+    "heldBy": "P1-112",
+    "measured": 15,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/maxFlipDeg": {
+    "heldBy": "P1-112",
+    "measured": 90,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/measuredCuttingLengthMm": {
+    "heldBy": "P1-112",
+    "measured": 1377.094408,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/minLinkClearanceMm": {
+    "heldBy": "P1-113",
+    "measured": 0.3,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/moves": {
+    "heldBy": "P1-113",
+    "measured": 1954,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/p95FlipDeg": {
+    "heldBy": "P1-112",
+    "measured": 90,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/peakEngagementFraction": {
+    "heldBy": "P1-113",
+    "measured": 0.322392,
+    "reason": "TEST-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/rapidDistanceMm": {
+    "heldBy": "P1-113",
+    "measured": 278.864513,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/rapidRepositions": {
+    "heldBy": "P1-113",
+    "measured": 12,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/removedVolumeMm3": {
+    "heldBy": "P1-113",
+    "measured": 549.899991,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/retracts": {
+    "heldBy": "P1-113",
+    "measured": 13,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/turns": {
+    "heldBy": "P1-112",
+    "measured": 411,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/second-adaptive-4-flat/bm-flat-4/whole/worstZFlipRatePct": {
+    "heldBy": "P1-112",
+    "measured": 32.673267,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/pencil-2-ball/bm-ball-2/whole/cutLengthMm": {
+    "heldBy": "LATER-33",
+    "measured": 754.495654,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 701508cf81, pencil. P4-40 literal x64 Pencil floor / downstream air / gouge readings. The 701508cf81 pair is EQUAL-OR-BETTER, not a count-identity defect; current output no longer fits that child band. Raw sub-0.01 mm estimates and uncertainty do not establish a new machine gouge. Qualification of intervening physical losses remains owed. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/pencil-2-ball/bm-ball-2/whole/distinctCutZValues": {
+    "heldBy": "LATER-33",
+    "measured": 4223,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 8e96b2cecd, pencil. P4-40 literal x64 Pencil floor / downstream air / gouge readings. The 701508cf81 pair is EQUAL-OR-BETTER, not a count-identity defect; current output no longer fits that child band. Raw sub-0.01 mm estimates and uncertainty do not establish a new machine gouge. Qualification of intervening physical losses remains owed. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/pencil-2-ball/bm-ball-2/whole/machinedAreaMm2": {
+    "heldBy": "LATER-33",
+    "measured": 490,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 60f852c9dd, pencil. P4-40 literal x64 Pencil floor / downstream air / gouge readings. The 701508cf81 pair is EQUAL-OR-BETTER, not a count-identity defect; current output no longer fits that child band. Raw sub-0.01 mm estimates and uncertainty do not establish a new machine gouge. Qualification of intervening physical losses remains owed. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/pencil-2-ball/bm-ball-2/whole/removedVolumeMm3": {
+    "heldBy": "LATER-33",
+    "measured": 2046.589891,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause bea14d2105, pencil. P4-40 literal x64 Pencil floor / downstream air / gouge readings. The 701508cf81 pair is EQUAL-OR-BETTER, not a count-identity defect; current output no longer fits that child band. Raw sub-0.01 mm estimates and uncertainty do not establish a new machine gouge. Qualification of intervening physical losses remains owed. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/pencil-2-ball/bm-ball-2/whole/turns": {
+    "heldBy": "LATER-33",
+    "measured": 33,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 8e96b2cecd, pencil. P4-40 literal x64 Pencil floor / downstream air / gouge readings. The 701508cf81 pair is EQUAL-OR-BETTER, not a count-identity defect; current output no longer fits that child band. Raw sub-0.01 mm estimates and uncertainty do not establish a new machine gouge. Qualification of intervening physical losses remains owed. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/bestZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 12.591687,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/cutLengthMm": {
+    "heldBy": "P1-113",
+    "measured": 5466.455868,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/cutTimeMs": {
+    "heldBy": "P1-113",
+    "measured": 380230.134144,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 70f336b859, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/distinctCutZValues": {
+    "heldBy": "P1-113",
+    "measured": 240,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 09c9edf860, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json. P1-108 Windows source pair cb45e650d7e9 -> c3d1bd70b54f: neutral representation 239 -> 240, EQUAL-OR-BETTER; original physical pin and band retained. See docs/evidence/P1-108/windows-qualification.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/entryCutLengthMm": {
+    "heldBy": "LATER-8",
+    "measured": 293.642091,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause b3dba91b94, strict. Windows literal #1813 pair; same generated programs as measured main; quality-1813.json. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/entryCutMoves": {
+    "heldBy": "LATER-8",
+    "measured": 752,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause b3dba91b94, strict. Windows literal #1813 pair; same generated programs as measured main; quality-1813.json. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/feedLinkMoves": {
+    "heldBy": "P1-113",
+    "measured": 331,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 7e21411aad, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/flipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 13.091354,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/flips": {
+    "heldBy": "P1-113",
+    "measured": 321,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/flownDistanceMm": {
+    "heldBy": "P1-113",
+    "measured": 7829.678131,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/keepDownRides": {
+    "heldBy": "P1-112",
+    "measured": 68,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/liftedLinks": {
+    "heldBy": "P1-113",
+    "measured": 58,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 0fd961b682, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/links": {
+    "heldBy": "P1-112",
+    "measured": 126,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/maxFlipDeg": {
+    "heldBy": "P1-112",
+    "measured": 173.310444,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/minLinkClearanceMm": {
+    "heldBy": "P1-112",
+    "measured": 0.05,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause ab9743b934, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/peakEngagementFraction": {
+    "heldBy": "P1-113",
+    "measured": 0.651458,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/removedVolumeMm3": {
+    "heldBy": "P1-113",
+    "measured": 25073.099591,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/retracts": {
+    "heldBy": "P1-112",
+    "measured": 23,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/turns": {
+    "heldBy": "LATER-8",
+    "measured": 2452,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause b3dba91b94, strict. Windows literal #1813 pair; same generated programs as measured main; quality-1813.json. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/worstZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 13.423645,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "P1-114",
+    "measured": 42,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 78fa5a5b43, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/feedLinkMoves": {
+    "heldBy": "P1-114",
+    "measured": 3,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 2100a088ec, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/links": {
+    "heldBy": "LATER-9",
+    "measured": 0,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/scoredZLevels": {
+    "heldBy": "LATER-9",
+    "measured": 1,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/turns": {
+    "heldBy": "LATER-9",
+    "measured": 60,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 186a679d2c, parallel. P4-40 reviewed x64 #1468 literal pairs: needless lifts and sharp returns. Matching x64 scope confirmed by the ANSWER on #2089. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "stepped-boss/top/rough-6-flat/bm-flat-6/whole/bestZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 5.699482,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "stepped-boss/top/rough-6-flat/bm-flat-6/whole/cutTimeMs": {
+    "heldBy": "P1-113",
+    "measured": 59296.797878,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 70f336b859, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "stepped-boss/top/rough-6-flat/bm-flat-6/whole/feedLinkMoves": {
+    "heldBy": "P1-113",
+    "measured": 4,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 7e21411aad, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "stepped-boss/top/rough-6-flat/bm-flat-6/whole/minLinkClearanceMm": {
+    "heldBy": "P1-113",
+    "measured": 0.3,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 09c9edf860, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "stepped-boss/top/rough-6-flat/bm-flat-6/whole/turns": {
+    "heldBy": "P1-113",
+    "measured": 292,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "stepped-boss/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "P1-114",
+    "measured": 81,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 55a9af19f5, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "stepped-boss/top/finish-3-ball/bm-ball-3/whole/flownDistanceMm": {
+    "heldBy": "P1-114",
+    "measured": 1654.048677,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 55a9af19f5, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "boss-taper-step/top/rough-6-flat/bm-flat-6/whole/bestZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 7.795699,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "boss-taper-step/top/rough-6-flat/bm-flat-6/whole/feedLinkMoves": {
+    "heldBy": "P1-113",
+    "measured": 47,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause 7e21411aad, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "boss-taper-step/top/rough-6-flat/bm-flat-6/whole/flipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 8.840304,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "boss-taper-step/top/rough-6-flat/bm-flat-6/whole/links": {
+    "heldBy": "P1-112",
+    "measured": 10,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "boss-taper-step/top/rough-6-flat/bm-flat-6/whole/measuredCuttingLengthMm": {
+    "heldBy": "P1-113",
+    "measured": 4403.860802,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "boss-taper-step/top/rough-6-flat/bm-flat-6/whole/turns": {
+    "heldBy": "P1-112",
+    "measured": 1052,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 6ce762f942, travel. P4-40 literal x64 whole-path stock-contact travel / below-cleared rapids / gap / lift losses; original pins retained. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "boss-taper-step/top/rough-6-flat/bm-flat-6/whole/worstZFlipRatePct": {
+    "heldBy": "P1-113",
+    "measured": 10.059172,
+    "reason": "CODE-WRONG; source 9b43211c6849, cause bea14d2105, cleanup. P4-40 literal x64 whole-path cleanup, steering, load, air and cycle losses; original pins retained. H-pocket time includes LATER-10 peak-guard and LATER-8 routing contributions; neither erases the earlier floor loss. All five cleanup flip comparisons belong here, including the 6ce762f942 symptoms coordinated with P1-112. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "boss-taper-step/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "P1-114",
+    "measured": 198,
+    "reason": "MEASURE-STALE; source 9b43211c6849, cause 55a9af19f5, parallelFloor. P4-40 older x64 Parallel whole-path contact/lift/cycle/sharp-return losses not covered by the later #1468 control. Preserve per-route EQUAL-OR-BETTER grades; current values outside their historical child bands remain unqualified, not relabelled defects. See docs/evidence/P4-83/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  }
+}

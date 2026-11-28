@@ -71,7 +71,7 @@ function canonical(value: unknown): string {
 }
 
 function sketch(id: string, entities: SketchEntity[]): Sketch {
-  return { id, layerId: 'layer', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id, layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 
 // ---- golden fixtures (UNCONSTRAINED 2D sketches) ---------------------------

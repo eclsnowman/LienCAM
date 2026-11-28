@@ -15,7 +15,7 @@ import { groupIntoBlock } from '../../lib/sketch/blocks'
 import type { Sketch, SketchEntity } from '../../lib/sketch/sketcher'
 
 function sketch(entities: SketchEntity[]): Sketch {
-  return { id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 
 const line = (id: string, ax: number, ay: number, bx: number, by: number, construction = false): SketchEntity => ({

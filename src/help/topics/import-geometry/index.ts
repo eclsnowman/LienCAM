@@ -11,7 +11,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'In the design tree, click the + button on the Geometry header (its tooltip begins "Import geometry") and choose a .dxf or .svg file. The same button opens STL, OBJ, STEP and IGES files.',
+          "In the Browser, click the + button on the Geometry header (its tooltip begins \"Import geometry\") and choose a .dxf or .svg file. The same button opens STL, OBJ, STEP and IGES files.",
           'The drawing appears as one row in the Geometry list with its layers under it. A DXF keeps the layer names and colors from the file. Layers whose names mark drawing-sheet extras (border, title block, notes, dims, center lines and similar) start hidden - click their eye button to show them. An SVG is split into layers by its own layers, or by color when it has none ("Layer 1", "Layer 2" ...).',
           'The console at the bottom says what was imported. For a DXF it also says what it fixed or left out: gaps it closed, chains it left open, entity types it did not import, and the unit it converted from when the file is not in millimeters.',
           'A DXF lands centered on the origin. To keep the drawing\'s own origin instead, turn on Keep drawing origin under DXF import in Settings.',
@@ -40,8 +40,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'import-result',
         file: 'import-result.webp',
-        alt: 'An imported DXF in the design tree with its three layers, and its loops in the viewport from the top',
-        captureNotes: 'Import a multi-layer DXF (Leadscrew_Stepper_Mount). Show the design tree Geometry section with the DXF row and its layers (with their buttons and loop counts), the loops in the viewport from the top, and the import line in the console.',
+        alt: "An imported DXF in the Browser with its three layers, and its loops in the viewport from the top",
+        captureNotes: "Import a multi-layer DXF (Leadscrew_Stepper_Mount). Show the Browser Geometry section with the DXF row and its layers (with their buttons and loop counts), the loops in the viewport from the top, and the import line in the console.",
         status: 'done',
       },
     ],
@@ -141,8 +141,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'step-part',
         file: 'step-part.webp',
-        alt: 'An imported STEP part shaded in the viewport with its row selected in the design tree',
-        captureNotes: 'Import a STEP part with pockets and holes, select its row in the design tree, and capture the part in the viewport with the tree row (name, STEP tag and its buttons) visible.',
+        alt: "An imported STEP part shaded in the viewport with its row selected in the Browser",
+        captureNotes: "Import a STEP part with pockets and holes, select its row in the Browser, and capture the part in the viewport with the tree row (name, STEP tag and its buttons) visible.",
         status: 'done',
       },
     ],
@@ -176,7 +176,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       { kind: 'image', slot: 'choice-modal' },
       {
         kind: 'paragraph',
-        text: 'Those choices belong to the Geometry list in Setup. Import in the Model tab brings each solid into its own model body automatically and reports the count; Cancel during import drops it.',
+        text: "Those choices belong to the Geometry list in Setup. Import in the Design tab brings each solid into its own model body automatically and reports the count; Cancel during import drops it.",
       },
     ],
     images: [
@@ -240,7 +240,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'section-at-z',
     title: 'Slicing a solid at a height',
     category: 'import-geometry',
-    summary: 'An imported solid can be cut at any height to give exact 2D loops, from the design tree or from the operation editor.',
+    summary: "An imported solid can be cut at any height to give exact 2D loops, from the Browser or from the operation editor.",
     sections: [
       {
         kind: 'paragraph',
@@ -249,13 +249,17 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'From the design tree: click Slice to 2D loops (the layers icon) on the STEP row. Step 1 - drag the orange handle or type the height; the section outline previews on the part as you go. Click Confirm. Step 2 - choose where the loops land (Stock top, Stock bottom, Floor, or a clicked face). The loops land on a new layer named "Section 1", "Section 2", and so on.',
+          "From the Browser: click Slice to 2D loops (the layers icon) on the STEP row. Step 1 - drag the orange handle or type the height; the section outline previews on the part as you go. Click Confirm. Step 2 - choose where the loops land (Stock top, Stock bottom, Floor, or a clicked face). The loops land on a new layer named \"Section 1\", \"Section 2\", and so on.",
           'From the operation editor: on the Geometry tab, type a height in the box next to Section at Z and click Section at Z. The hint beside it shows the Z range and says "Exact solid cross-section at this height". Set in viewport lets you drag the height with the same live preview. The loops land on a layer named after the height (for example "Section z=-7") and are selected for the operation.',
         ],
       },
       {
         kind: 'paragraph',
         text: 'For a body built in the Model workspace, the operation editor offers the typed Section at Z only, and the hint says the section is mesh-derived. Set in viewport refuses a part rotated off the Z axis and names its X and Y rotation.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'On Pocket and Adaptive, Section at Z clears only the openings in the section at that height, the pocket, and never the part\'s outline around it. If the section has no pocket in it, the card shows a warning and Generate refuses with a plain message.',
       },
       {
         kind: 'paragraph',
@@ -290,7 +294,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Click the wand button on the layer row in the design tree.',
+          "Click the wand button on the layer row in the Browser.",
           'The Optimization Preview dialog opens with After selected. On STL projection and section layers the viewport draws the proposal with node markers - blue for Before, orange for After.',
           'Click Before or After to switch between the two and compare the node points.',
           'Click Apply to keep the result, or Cancel to keep the layer as it was.',
@@ -320,7 +324,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     sections: [
       {
         kind: 'paragraph',
-        text: 'Click Edit as model (the pen button) on an imported STEP or STL row in the design tree, or right-click the row and choose Edit as model. The Model workspace opens on the part, where the Modify tools (Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole, Defeature) work on it.',
+        text: "Click Edit as model (the pen button) on an imported STEP or STL row in the Browser, or right-click the row and choose Edit as model. The Model workspace opens on the part, where the Modify tools (Push/Pull, Fillet, Chamfer, Shell, Draft, Hole, Resize hole, Defeature) work on it.",
       },
       {
         kind: 'steps',
@@ -342,7 +346,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         slot: 'edit-as-model',
         file: 'edit-as-model.webp',
         alt: 'The Edit as model button on a STEP row, and the same part open in the Model workspace',
-        captureNotes: 'Two crops: (1) a STEP row in the design tree with the Edit as model button and its tooltip; (2) the same part open in the Model workspace with the import in the feature tree and the Modify tools.',
+        captureNotes: "Two crops: (1) a STEP row in the Browser with the Edit as model button and its tooltip; (2) the same part open in the Model workspace with the import in the feature tree and the Modify tools.",
         status: 'done',
       },
     ],
@@ -416,7 +420,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         slot: 'boolean-dialog',
         file: 'boolean-dialog.webp',
         alt: 'The Boolean mesh vs model body panel with both parts filled in, and the result row with its approx badge',
-        captureNotes: 'With a model body in the project, click Boolean with model body on an imported STL. Left: the panel with both operands, Operation, the APPROXIMATE line and Run boolean. Right: the design tree after running, with the result row and its approx badge.',
+        captureNotes: "With a model body in the project, click Boolean with model body on an imported STL. Left: the panel with both operands, Operation, the APPROXIMATE line and Run boolean. Right: the Browser after running, with the result row and its approx badge.",
         status: 'done',
       },
     ],
@@ -433,7 +437,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     sections: [
       {
         kind: 'paragraph',
-        text: 'The design tree marks geometry that has moved away from its source. Hover a badge to read the full note.',
+        text: "The Browser marks geometry that has moved away from its source. Hover a badge to read the full note.",
       },
       {
         kind: 'steps',
@@ -456,7 +460,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         slot: 'badge-crops',
         file: 'badge-crops.webp',
         alt: 'Design tree rows showing the edited badge on a DXF and the approx badge on a boolean result',
-        captureNotes: 'Two crops of design tree rows: a DXF row with the "edited" badge after a layer was changed in Sketch, and a boolean result row with its "approx" badge.',
+        captureNotes: "Two crops of Browser rows: a DXF row with the \"edited\" badge after a layer was changed in Sketch, and a boolean result row with its \"approx\" badge.",
         status: 'done',
       },
     ],

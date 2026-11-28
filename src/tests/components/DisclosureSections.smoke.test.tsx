@@ -30,7 +30,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+
 const { MachineLibraryModal } = await import('../../components/modals/MachineLibraryModal')
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
 const { useCamStore } = await import('../../store')
@@ -41,73 +41,8 @@ beforeEach(() => {
   act(() => { useCamStore.getState().closeModal() })
 })
 
-// ── P5: Post Processor modal ─────────────────────────────────────────────────
-
-// The properties form only renders once at least one setup exists.
-function seedOneSetup() {
-  const wcs = {
-    id: 'wcs-1', label: 'G54', fixtureOffset: 54,
-    origin: { x: 0, y: 0, z: 0 },
-    xAxis: { x: 1, y: 0, z: 0 }, yAxis: { x: 0, y: 1, z: 0 }, zAxis: { x: 0, y: 0, z: 1 },
-  }
-  const setup = { id: 'setup-1', name: 'Setup 1', wcs, stock: null, operations: [], notes: '' }
-  act(() => {
-    const s = useCamStore.getState() as unknown as { project: Record<string, unknown> }
-    useCamStore.setState({ project: { ...s.project, setups: [setup] } } as never)
-  })
-}
-
-describe('P5 PostProcessModal disclosure sections', () => {
-  it('renders all four sections collapsed by default with value summaries; fields absent', () => {
-    seedOneSetup()
-    render(<PostProcessModal />)
-    act(() => { useCamStore.getState().openModal('post-process') })
-
-    // All four disclosure toggles render collapsed (aria-expanded=false).
-    for (const id of [
-      'disclosure-output-format', 'disclosure-arcs',
-      'disclosure-work-offsets', 'disclosure-program-framing',
-    ]) {
-      const btn = screen.getByTestId(id)
-      expect(btn.getAttribute('aria-expanded')).toBe('false')
-    }
-    // Collapsed = the section fields are NOT mounted...
-    expect(screen.queryByText('XYZ decimals')).toBeNull()
-    expect(screen.queryByText('Arc tolerance')).toBeNull()
-    expect(screen.queryByText('Write offsets via G10 L2')).toBeNull()
-    expect(screen.queryByText('Preamble')).toBeNull()
-    // ...while at-rest content (post choice, output scope, export) stays.
-    expect(screen.getByText('All operations')).not.toBeNull()
-    expect(screen.getByText('Output scope')).not.toBeNull()
-    // Arcs summary carries live values (defaults: IJK center mode).
-    expect(screen.getByTestId('disclosure-arcs').textContent).toContain('IJK')
-  })
-
-  it('expanding each section mounts its fields without a hooks-order crash', () => {
-    seedOneSetup()
-    render(<PostProcessModal />)
-    act(() => { useCamStore.getState().openModal('post-process') })
-
-    fireEvent.click(screen.getByTestId('disclosure-output-format'))
-    expect(screen.getByText('XYZ decimals')).not.toBeNull()
-
-    fireEvent.click(screen.getByTestId('disclosure-arcs'))
-    expect(screen.getByText('Emit arcs (G2/G3)')).not.toBeNull()
-
-    fireEvent.click(screen.getByTestId('disclosure-work-offsets'))
-    expect(screen.getByText('Write offsets via G10 L2')).not.toBeNull()
-
-    fireEvent.click(screen.getByTestId('disclosure-program-framing'))
-    expect(screen.getByText('Preamble')).not.toBeNull()
-    expect(screen.getByText('Postamble')).not.toBeNull()
-
-    // Collapse one again (expanded->collapsed transition also hook-stable).
-    fireEvent.click(screen.getByTestId('disclosure-output-format'))
-    expect(screen.queryByText('XYZ decimals')).toBeNull()
-
-    act(() => { useCamStore.getState().closeModal() })
-  })
-})
+// Owner 2026-11-04 / ADR-0040: Classic Post disclosure checks retired.
+// New UI fold transitions are guarded by ui2/postCardKit.wo3391.test.tsx.
 
 // ── P7: Machine Library modal ────────────────────────────────────────────────
 

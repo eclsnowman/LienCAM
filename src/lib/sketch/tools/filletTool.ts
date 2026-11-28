@@ -181,6 +181,59 @@ function pickCorner(
   return best?.corner ?? null
 }
 
+// ---- WO-3352: corners across a gap ---------------------------------------------
+//
+// Adapted from SolidCraft v0.29.0 (#8998, the Fillet/Chamfer item; upstream pin
+// 29acaf8642e987f02679ead4c3bde7f57e4cb514, MIT OR Apache-2.0): two LINES whose
+// ends do not meet - imported DXF corners that stop short or overshoot - still
+// make a corner. Their infinite lines are intersected; the fillet/chamfer
+// constructors already trim or extend each leg to that point (trimSide measures
+// from the intersection, not from the drawn ends), so only the PICK changes.
+
+/** The far end of a line from a point: the kept-side hint for a corner there. */
+function farEnd(line: SketchLineEntity, from: Vec2): Vec2 {
+  return dist(line.start, from) >= dist(line.end, from) ? line.start : line.end
+}
+
+/** The corner two lines make across a gap: their infinite-line intersection
+ *  and the far ends as kept-side hints, or null when they are parallel. */
+export function gapLineCorner(
+  a: SketchLineEntity, b: SketchLineEntity,
+): { at: Vec2; hintA: Vec2; hintB: Vec2 } | null {
+  const at = lineLineIntersection(a, b)
+  if (!at) return null
+  return { at, hintA: farEnd(a, at), hintB: farEnd(b, at) }
+}
+
+/** Corner-click fallback when no two ends touch: two LINE ends near the click
+ *  (from different lines, each the end of its line facing the corner) whose
+ *  infinite lines cross within 2 x tol of the click. A shallow pair whose
+ *  lines cross far away is not a corner here; the line-pair clicks still are. */
+export function pickGapLineCorner(
+  entities: readonly SketchEntity[], world: Vec2, tol: number,
+): { a: SketchLineEntity; b: SketchLineEntity; at: Vec2 } | null {
+  const ends: Array<{ line: SketchLineEntity; p: Vec2; other: Vec2 }> = []
+  for (const e of entities) {
+    if (e.kind !== 'line') continue
+    if (dist(e.start, world) <= tol) ends.push({ line: e, p: e.start, other: e.end })
+    if (dist(e.end, world) <= tol) ends.push({ line: e, p: e.end, other: e.start })
+  }
+  let best: { a: SketchLineEntity; b: SketchLineEntity; at: Vec2; d: number } | null = null
+  for (let i = 0; i < ends.length; i++) {
+    for (let j = i + 1; j < ends.length; j++) {
+      const ei = ends[i], ej = ends[j]
+      if (ei.line.id === ej.line.id) continue
+      const at = lineLineIntersection(ei.line, ej.line)
+      if (!at) continue
+      const d = dist(at, world)
+      if (d > 2 * tol) continue
+      if (dist(ei.p, at) > dist(ei.other, at) || dist(ej.p, at) > dist(ej.other, at)) continue
+      if (!best || d < best.d) best = { a: ei.line, b: ej.line, at, d }
+    }
+  }
+  return best ? { a: best.a, b: best.b, at: best.at } : null
+}
+
 // ---- Fillet construction ---------------------------------------------------------
 
 interface TrimSide {
@@ -1127,6 +1180,50 @@ function filletNativePair(
   return { transform: { ...transform, entities: reconciled }, arcId, phantomPointId, radiusDimId }
 }
 
+// WO-3352 (SolidCraft v0.29.0, see the gap-corner note above): upstream
+// refuses a fillet that would use up an arc or round a smooth joint. Both were
+// already refused here, but in words that did not say why.
+
+const SMOOTH_JOINT =
+  'Fillet: these two already meet smoothly (tangent) - there is no corner to round'
+
+/** The shared end where two open hosts meet tangent (a slot's line-to-arc
+ *  joint, two collinear lines), or null when they share no smooth end. */
+function smoothSharedJoint(a: GeneralFilletHost, b: GeneralFilletHost): Vec2 | null {
+  if ((a.kind !== 'line' && a.kind !== 'arc') || (b.kind !== 'line' && b.kind !== 'arc')) return null
+  for (const ea of openHostEndpoints(a)) {
+    for (const eb of openHostEndpoints(b)) {
+      if (dist(ea.p, eb.p) > EPS_TOUCH) continue
+      const ta = hostTangent(a, ea.p), tb = hostTangent(b, eb.p)
+      if (ta && tb && Math.abs(ta.x * tb.y - ta.y * tb.x) <= 1e-6) return ea.p
+    }
+  }
+  return null
+}
+
+/** The arc continued from the picked corner away round its kept side to
+ *  almost a full circle: what the fillet would need if the arc were long. */
+function arcExtendedPastKeptEnd(arc: SketchArcEntity, corner: Vec2, hint: Vec2): SketchArcEntity {
+  const c = norm(Math.atan2(corner.y - arc.center.y, corner.x - arc.center.x) - arc.startAngle)
+  const h = norm(Math.atan2(hint.y - arc.center.y, hint.x - arc.center.x) - arc.startAngle)
+  const span = TWO_PI - 1e-3
+  return h > c
+    ? { ...arc, endAngle: norm(arc.startAngle + span) }
+    : { ...arc, startAngle: norm(arc.endAngle - span) }
+}
+
+/** True when no fit exists on the drawn spans but one would on a longer arc:
+ *  the radius needs more arc than there is. */
+function filletUsesUpArc(
+  a: CircularFilletHost, b: CircularFilletHost, corner: Vec2,
+  hintA: Vec2, hintB: Vec2, radius: number,
+): boolean {
+  const longA = a.kind === 'arc' ? arcExtendedPastKeptEnd(a, corner, hintA) : a
+  const longB = b.kind === 'arc' ? arcExtendedPastKeptEnd(b, corner, hintB) : b
+  if (longA === a && longB === b) return false
+  return solveCircularCandidates(longA, longB, corner, hintA, hintB, radius).length > 0
+}
+
 function filletCircularPair(
   doc: SketchDoc,
   a: CircularFilletHost,
@@ -1141,6 +1238,9 @@ function filletCircularPair(
   if (typeof sharp === 'string') return sharp
   const candidates = solveCircularCandidates(a, b, sharp, hintA, hintB, radius)
   if (candidates.length === 0) {
+    if (filletUsesUpArc(a, b, sharp, hintA, hintB, radius)) {
+      return `Fillet: R${radius} would use up the whole arc - pick a smaller radius`
+    }
     return `Fillet: R${radius} has no fit on the selected curve spans`
   }
   if (candidates.length > 1 &&
@@ -1271,6 +1371,16 @@ export function filletLines(
   if (!isHost(a) || !isHost(b)) {
     return 'Fillet: both picks must be lines, arcs, circles, ellipses, or splines'
   }
+  // WO-3352: a joint that is already smooth is refused in words, unless the
+  // picks name a different, sharp crossing of the same two hosts.
+  const joint = smoothSharedJoint(a, b)
+  if (joint) {
+    const sharp = a.kind === 'line' && b.kind === 'line'
+      ? null : selectSharpIntersection(a, b, hintA, hintB)
+    if (sharp === null || typeof sharp === 'string' || dist(sharp, joint) <= EPS_CORNER) {
+      return SMOOTH_JOINT
+    }
+  }
   if (a.kind === 'line' && b.kind === 'line') {
     return filletLinePair(doc, aId, bId, hintA, hintB, radius, newId, opts)
   }
@@ -1338,6 +1448,14 @@ export function filletSeedFromSelection(
         }
       }
     }
+  }
+  // WO-3352: exactly two selected lines that do not meet are one corner
+  // across their gap. Wider selections keep the shared-corner rule: a whole
+  // outline must not stage every pair of sides whose lines cross somewhere.
+  const lines = hosts.filter((h): h is SketchLineEntity => h.kind === 'line')
+  if (corners.length === 0 && hosts.length === 2 && lines.length === 2) {
+    const gap = gapLineCorner(lines[0], lines[1])
+    if (gap) corners.push({ aId: lines[0].id, bId: lines[1].id, ...gap })
   }
   return corners
 }
@@ -1710,6 +1828,19 @@ export function filletClick(
         aId: corner.a.id, bId: corner.b.id,
         hintA: farOf(corner.a, corner.at), hintB: farOf(corner.b, corner.at),
         at: { x: corner.at.x, y: corner.at.y },
+      })
+      return {
+        chain: { kind: 'fillet', corners: next, pendingLineId: null, pendingClick: null },
+        notice: null,
+      }
+    }
+    // WO-3352: two line ends that stop short of (or overshoot) each other.
+    const gap = pickGapLineCorner(doc.entities, world, tol)
+    if (gap) {
+      const next = toggleCorner(corners, {
+        aId: gap.a.id, bId: gap.b.id,
+        hintA: farEnd(gap.a, gap.at), hintB: farEnd(gap.b, gap.at),
+        at: { x: gap.at.x, y: gap.at.y },
       })
       return {
         chain: { kind: 'fillet', corners: next, pendingLineId: null, pendingClick: null },

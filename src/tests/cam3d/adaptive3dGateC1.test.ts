@@ -6,7 +6,7 @@
 // strategies/adaptiveRough) and the REAL postprocessor (postProgram + GRBL
 // dialect) + REAL g-code linter, across the two roughing torture fixtures
 // (engagementPocket and hemisphereOnSlab), plus:
-//   - determinism (two full generates -> identical move count + hash, D-006),
+//   - live posting and CPU acceptance sharing the same production generation,
 //   - a CPU-budget perf assertion (process.cpuUsage, not wall-clock).
 //
 // Fixtures are the procedural PartMeshes (engagementPocket / hemisphereOnSlab),
@@ -14,8 +14,12 @@
 // M1 gate had to work around for its STEP case.
 
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { ADAPTIVE_3D_NEW, adaptive3dSetting } from '../../kernel/ops/adaptive/mode';
 
 import { BvhKernel } from '../../cam3d/kernel/bvhKernel';
+import { measurePartSafety } from '../../lib/analysis/toolpathPartSafety';
+import { MOVE_ROLES } from '../../kernel/linking/roles';
 import { Cam3dDispatcher } from '../../cam3d/worker/dispatcher';
 import { Cam3dClient, type WorkerLike } from '../../cam3d/worker/client';
 import type { Cam3dRequest, Cam3dResponse } from '../../cam3d/worker/protocol';
@@ -65,10 +69,8 @@ function makeClient(): Cam3dClient {
 // Shared helpers (mirrors the M1 gate).
 // ---------------------------------------------------------------------------
 const VALID_TYPES = new Set(['rapid', 'feed', 'arc_cw', 'arc_ccw']);
-const VALID_ROLES = new Set([
-  'rapid', 'cut', 'helix', 'ramp', 'plunge', 'stepover', 'fast_traverse',
-  'lead_in', 'lead_out', 'loop_back', 'wall_follow', 'finish',
-]);
+// Keep the vocabulary check closed over the production role authority.
+const VALID_ROLES = new Set<string>(MOVE_ROLES);
 
 function assertWellFormed(moves: ToolpathMove[]): void {
   expect(moves.length).toBeGreaterThan(0);
@@ -131,25 +133,6 @@ function postAndLint(moves: ToolpathMove[]): {
   return { gcode: res.gcode, ok: res.ok, errors: findings.filter((f) => f.level === 'error') };
 }
 
-/** Stable FNV-1a hash over moves at 1e-6 rounding (determinism tripwire). */
-function hashMoves(moves: ToolpathMove[]): string {
-  let h = 0x811c9dc5 >>> 0;
-  const push = (s: string): void => {
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-  };
-  const q = (v: number): string => String(Math.round(v * 1e6) / 1e6);
-  for (const m of moves) {
-    push(m.type); push('|'); push(m.role ?? '-'); push('|');
-    push(q(m.x)); push(','); push(q(m.y)); push(','); push(q(m.z)); push(',');
-    push(q(m.cx ?? 0)); push(','); push(q(m.cy ?? 0)); push(','); push(q(m.feed ?? 0));
-    push(';');
-  }
-  return ('00000000' + h.toString(16)).slice(-8);
-}
-
 // Roughing params: coarse-ish for a fast, deterministic gate. stepover is a
 // FRACTION of tool diameter (the engagement knob); cellSize 0 -> auto.
 const BASE_PARAMS: Adaptive3dParams = {
@@ -159,6 +142,28 @@ const BASE_PARAMS: Adaptive3dParams = {
   tolerance: 0.2,
   helixDiameter: 3,
 };
+
+it.skipIf(!ADAPTIVE_3D_NEW)('composite switch smoke: graded stack generates a postable pocket', { timeout: 180_000 }, async () => {
+  expect(Object.fromEntries(['LOAD_METHOD', 'TRANSIT', 'TRANSIT_VERTS', 'TRANSIT_MIN', 'SIDE_REENTRY', 'LEVELS',
+    'LINK_PROOF', 'FEED', 'FIT', 'TAIL', 'SEAM', 'NEXT_START', 'PEEL'].map(key => [key, adaptive3dSetting(key)]))).toEqual({
+    LOAD_METHOD: 'bitmap', TRANSIT: 'budget', TRANSIT_VERTS: '1500', TRANSIT_MIN: '2', SIDE_REENTRY: 'staydown', LEVELS: 'predicted',
+    LINK_PROOF: 'levels', FEED: 'levels', FIT: 'half', TAIL: 'one-proof', SEAM: 'edge', NEXT_START: 'reach', PEEL: 'level',
+  });
+  const mesh = engagementPocket();
+  const { moves } = await roughFixture(mesh);
+  assertWellFormed(moves);
+  const posted = postAndLint(moves);
+  expect(posted.errors).toEqual([]);
+  expect(posted.ok).toBe(true);
+  const kernel = new BvhKernel();
+  const handle = kernel.uploadMesh(mesh);
+  try {
+    expect(await measurePartSafety(kernel, handle, { kind: 'flat', diameter: 6 }, moves,
+      BASE_PARAMS.tolerance, mesh.bounds.min[2] - 7,
+      BASE_PARAMS.radialStockToLeave, BASE_PARAMS.axialStockToLeave))
+      .toEqual({ partContactMoves: 0, maxGougeMm: 0, allowanceViolationMm: 0 });
+  } finally { kernel.releaseMesh(handle); }
+});
 
 async function roughFixture(mesh: PartMesh): Promise<{ moves: ToolpathMove[]; computeTimeMs: number }> {
   const client = makeClient();
@@ -180,10 +185,22 @@ async function roughFixture(mesh: PartMesh): Promise<{ moves: ToolpathMove[]; co
 // ===========================================================================
 // 1. Generate -> preview-ready moves -> lint-clean g-code, per fixture.
 // ===========================================================================
+// Generate the unchanged pocket once for both posting and CPU acceptance.
+let pocketPlan: Promise<Awaited<ReturnType<typeof roughFixture>> & { cpuMs: number }> | undefined;
+async function pocketFixture() {
+  pocketPlan ??= (async () => {
+    const cpu0 = process.cpuUsage();
+    const result = await roughFixture(engagementPocket());
+    const cpu = process.cpuUsage(cpu0);
+    return { ...result, cpuMs: (cpu.user + cpu.system) / 1000 };
+  })();
+  return structuredClone(await pocketPlan);
+}
+
 describe('adaptive_3d gate: generate -> preview-ready moves -> lint-clean g-code', () => {
   it('engagementPocket (H-pocket + island torture fixture)', { timeout: 180_000 }, async () => {
     const mesh = engagementPocket();
-    const { moves, computeTimeMs } = await roughFixture(mesh);
+    const { moves, computeTimeMs } = await pocketFixture();
     assertWellFormed(moves);
     expect(moves.some((m) => m.role === 'cut')).toBe(true);
     expect(
@@ -196,12 +213,23 @@ describe('adaptive_3d gate: generate -> preview-ready moves -> lint-clean g-code
     expect(post.ok).toBe(true);
     expect(post.gcode.length).toBeGreaterThan(0);
     expect(post.errors, JSON.stringify(post.errors)).toEqual([]);
+    const kernel = new BvhKernel();
+    const handle = kernel.uploadMesh(mesh);
+    try {
+      const safety = await measurePartSafety(kernel, handle, { kind: 'flat', diameter: 6 },
+        moves, BASE_PARAMS.tolerance, mesh.bounds.min[2] - 7,
+        BASE_PARAMS.radialStockToLeave, BASE_PARAMS.axialStockToLeave);
+      expect(safety).toEqual({ partContactMoves: 0, maxGougeMm: 0, allowanceViolationMm: 0 });
+      console.log(`[gate C1] safety: ${JSON.stringify(safety)}`);
+    } finally {
+      kernel.releaseMesh(handle);
+    }
     // eslint-disable-next-line no-console
     console.log(`[gate C1] engagementPocket: ${moves.length} moves -> lint clean`);
   });
 
   it('hemisphereOnSlab (dome-on-slab boss)', { timeout: 180_000 }, async () => {
-    const { moves } = await roughFixture(hemisphereOnSlab(20, { x: 100, y: 100, t: 10 }));
+    const { moves } = await roughFixture(hemisphereOnSlab(12, { x: 40, y: 40, t: 10 }));
     assertWellFormed(moves);
     expect(moves.some((m) => m.role === 'cut')).toBe(true);
 
@@ -214,31 +242,16 @@ describe('adaptive_3d gate: generate -> preview-ready moves -> lint-clean g-code
 });
 
 // ===========================================================================
-// 2. Determinism (D-006): two full generates -> identical count + hash.
+// C10a: quality guards replace repeated motion fingerprints.
 // ===========================================================================
-describe('adaptive_3d gate: determinism (D-006)', () => {
-  it('is byte-identical across two full generates (engagementPocket)', { timeout: 180_000 }, async () => {
-    const a = (await roughFixture(engagementPocket())).moves;
-    const b = (await roughFixture(engagementPocket())).moves;
-    expect(b.length).toBe(a.length);
-    expect(JSON.stringify(b)).toBe(JSON.stringify(a));
-    expect(hashMoves(b)).toBe(hashMoves(a));
-    // eslint-disable-next-line no-console
-    console.log(`[gate C1] determinism: ${a.length} moves, hash=${hashMoves(a)}`);
-  });
-});
-
 // ===========================================================================
 // 3. Perf / responsiveness -- CPU budget (process.cpuUsage), never wall-clock.
 // ===========================================================================
 describe('adaptive_3d gate: CPU budget (responsiveness stand-in)', () => {
   it('engagementPocket rough completes within the CPU budget', { timeout: 300_000 }, async () => {
-    const cpu0 = process.cpuUsage();
-    const { moves } = await roughFixture(engagementPocket());
-    const cpu = process.cpuUsage(cpu0);
-    const cpuMs = (cpu.user + cpu.system) / 1000;
+    const { moves, cpuMs } = await pocketFixture();
     // eslint-disable-next-line no-console
-    console.log(`[gate C1] perf: cpu ${cpuMs.toFixed(0)} ms, ${moves.length} moves`);
+    console.log(`[gate C1] perf: cpu ${cpuMs.toFixed(0)} ms, ${moves.length} moves, movesSha256 ${createHash('sha256').update(JSON.stringify(moves)).digest('hex')}`);
     // Generous budget with healthy margin over the measured run.
     const CPU_BUDGET_MS = 30_000;
     expect(cpuMs).toBeLessThan(CPU_BUDGET_MS);

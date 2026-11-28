@@ -1,3 +1,4 @@
+import { newModelPart, leaveModelPart, editModelPart, runModelTool, finishModelTool, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // WO INT-17C Stage C1 closure disclosed (commits ccfc8c2ab, 49d32f84c):
@@ -31,6 +32,8 @@ import { createElement } from 'react'
 import { mintRectangleSketch } from './mintRectangleSketch'
 import { typedMock } from '../support/typedMock'
 
+
+
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -46,14 +49,14 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) =>
-      createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) =>
+      createElement(actual.ModelSceneRuntime, {
         ...props,
         createClient: createFakeGeomClient,
         createSceneRuntime: fakeCreateSceneRuntime,
@@ -75,6 +78,8 @@ let savedCreateObjectURL: typeof URL.createObjectURL
 let savedRevokeObjectURL: typeof URL.revokeObjectURL
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
@@ -93,9 +98,7 @@ afterEach(() => {
 })
 
 async function waitReady() {
-  await waitFor(() =>
-    expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-  { timeout: 10000 })
+  await waitForModelReady()
 }
 
 function commitField(testId: string, raw: string): void {
@@ -113,9 +116,9 @@ async function buildRealContent(): Promise<void> {
   await mintRectangleSketch({ width: '40', height: '20', offset: '10' })
   await waitFor(() => expect(screen.getByTestId('feature-row-SK1')).toBeTruthy())
 
-  fireEvent.click(screen.getByTestId('workbench-extrude'))
-  commitField('extrude-distance', '20')
-  fireEvent.click(screen.getByTestId('dialog-shell-apply'))
+  await runModelTool('extrude')
+  commitField('model-field-distance', '20')
+  finishModelTool()
   await waitFor(() => expect(screen.getByTestId('feature-row-F1')).toBeTruthy())
 }
 
@@ -131,21 +134,21 @@ describe('INT-17C C1 disclosed hazard: Model Item content survives finish-switch
     render(<App />)
 
     // Create item A, build REAL content in it, Finish.
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemAId = useCamStore.getState().activeModelItemId!
     await buildRealContent()
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     await waitFor(() => expect(useCamStore.getState().workspace).toBe('cam'))
 
     // The disclosed hazard's trigger: open a DIFFERENT Model Item. This
     // remounts the embedded host on a new modelItemId, unmounting item A's
     // live document with no page left registered for itemAId.
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemBId = useCamStore.getState().activeModelItemId!
     expect(itemBId).not.toBe(itemAId)
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     await waitFor(() => expect(useCamStore.getState().workspace).toBe('cam'))
 
     // Save the project through the REAL store action -- no UI Save button
@@ -181,7 +184,7 @@ describe('INT-17C C1 disclosed hazard: Model Item content survives finish-switch
     // row's own "Edit model" pencil instead, keyed by the model item id (item
     // B's placeholder ALSO carries an "Edit model" pencil, so title alone is
     // ambiguous here).
-    fireEvent.click(screen.getByTestId(`model-edit-btn-${itemAId}`))
+    await editModelPart(itemAId)
     expect(useCamStore.getState().workspace).toBe('part')
     expect(useCamStore.getState().activeModelItemId).toBe(itemAId)
     await waitReady()

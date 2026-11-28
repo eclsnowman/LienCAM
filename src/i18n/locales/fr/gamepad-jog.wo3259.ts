@@ -45,7 +45,7 @@ const words: Translation<'gamepad-jog.wo3259'> = {
   stateArmed: 'armé',
   stateActive: 'en déplacement',
   stateAway: "en pause - Contrôle n'est pas utilisé",
-  stateStale: 'en pause - la manette ne répond plus',
+  stateStale: 'arrêt - page en pause entre les lectures de la manette ; relâchez tous les boutons',
   stateInvalid: 'en pause - la manette a donné une lecture invalide',
   stateNotEligible: "le jog n'est pas disponible maintenant",
   stateStopped: 'arrêté - relâchez tous les boutons',

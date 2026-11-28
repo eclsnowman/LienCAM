@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,10 +70,10 @@ const session = await import('../../lib/machine/machineSession')
 const { useCamStore } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
 
-const EVIDENCE = resolve(__dirname, '../evidence/WO-1048')
+const EVIDENCE = resolve(__dirname, '../fixtures/WO-1048')
 
 function evidenceHello(file: string): DefinitionHelloFields {
-  const raw = JSON.parse(readFileSync(resolve(EVIDENCE, file), 'utf8')) as Record<string, unknown>
+  const raw = JSON.parse(readFileSync(fixturePath(resolve(EVIDENCE, file)), 'utf8')) as Record<string, unknown>
   const definitionSource = readBridgeDefinitionSource(raw.definitionSource)
   const definitionDrift = readBridgeDefinitionDrift(raw.definitionDrift)
   if (definitionSource === undefined || definitionDrift === undefined) {

@@ -9,7 +9,7 @@
 // are one grid with the spans of both - the same surface, fewer faces. Joins
 // through ordinary points pass (the patch rules put them midway); joins at an
 // extraordinary point (the G1 pass moves the poles beside it) and creases do
-// not, so they stay face boundaries - as in Rhino's packed ToNURBS.
+// not, so they stay face boundaries - as in the packed ToNURBS convention.
 //
 // Packs are rectangles of quads grown from a seed while a whole row or column
 // joins; a pack never wraps round onto itself (a face whose rim meets itself

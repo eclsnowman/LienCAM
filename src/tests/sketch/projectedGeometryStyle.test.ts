@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
+import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import {
   ACTIVE_SKETCH_RENDER_ORDER,
   SKETCH_COLORS,
@@ -28,7 +29,7 @@ const PROJECTED: SketchEntity = {
 function sketch(): Sketch {
   return {
     id: 'visual-semantics',
-    layerId: 'workbench',
+    layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [NATIVE, PROJECTED],
     constraints: [],
     dimensions: [],
@@ -44,14 +45,14 @@ function view(selectedIds: string[] = []): SketchViewState {
   }
 }
 
-function line(layer: SketchLayer, name: string): THREE.Line {
+function line(layer: SketchLayer, name: string): Line2 {
   const found = layer.group.children.find((child) => child.name === name)
-  if (!(found instanceof THREE.Line)) throw new Error(`missing sketch line ${name}`)
+  if (!(found instanceof Line2)) throw new Error(`missing sketch line ${name}`)
   return found
 }
 
-function material(layer: SketchLayer, name: string): THREE.LineBasicMaterial {
-  return line(layer, name).material as THREE.LineBasicMaterial
+function material(layer: SketchLayer, name: string): LineMaterial {
+  return line(layer, name).material as LineMaterial
 }
 
 describe('SketchLayer projected/reference presentation', () => {

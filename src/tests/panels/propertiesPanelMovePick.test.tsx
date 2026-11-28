@@ -27,7 +27,8 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel, resolveMoveFeed } = await import('../../components/panels/PropertiesPanel')
+const { MoveCard: PropertiesPanel } = await import('../../ui2/operation-card/MoveCard')
+const { resolveMoveFeed } = await import('../../components/panels/PropertiesPanel')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -71,45 +72,45 @@ describe('MoveProperties render branch', () => {
     act(() => { useCamStore.getState().setSelectedMove(move()) })
     render(<PropertiesPanel />)
 
-    expect(screen.getByTestId('move-properties')).toBeTruthy()
-    expect(screen.getByTestId('move-properties').textContent).toContain('Move 5 of 20')
-    expect(screen.getByTestId('move-role').textContent).toContain('Cut')
-    expect(screen.getByTestId('move-length').textContent).toMatch(/10/)
+    expect(screen.getByTestId('move-card')).toBeTruthy()
+    expect(screen.getByTestId('move-card').textContent).toContain('Move 5 of 20')
+    expect(screen.getByTestId('move-card-role').textContent).toContain('Cut')
+    expect(screen.getByTestId('move-card-length').textContent).toMatch(/10/)
     // baked feed source, with the value
-    const feedText = screen.getByTestId('move-feed').textContent ?? ''
+    const feedText = screen.getByTestId('move-card-feed').textContent ?? ''
     expect(feedText).toContain('Baked feed')
     expect(feedText).toMatch(/800/)
     // est. duration resolves (10 mm @ 800 mm/min = 0.75 s), not the em-dash
-    expect(screen.getByTestId('move-duration').textContent).not.toBe('--')
+    expect(screen.getByTestId('move-card-duration').textContent).not.toBe('--')
     // owning operation + jump affordance
-    expect(screen.getByTestId('move-properties').textContent).toContain('Finish contour')
-    expect(screen.getByTestId('move-goto-op-btn')).toBeTruthy()
+    expect(screen.getByTestId('move-card').textContent).toContain('Finish contour')
+    expect(screen.getByTestId('move-card-goto')).toBeTruthy()
   })
 
   it('a rapid move shows the machine-traverse source; an arc keeps its arc type', () => {
     act(() => { useCamStore.getState().setSelectedMove(move({ moveType: 'rapid', role: 'rapid', feed: undefined })) })
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('move-role').textContent).toContain('Rapid')
-    expect(screen.getByTestId('move-feed').textContent).toContain('Rapid (machine traverse)')
+    expect(screen.getByTestId('move-card-role').textContent).toContain('Rapid')
+    expect(screen.getByTestId('move-card-feed').textContent).toContain('Rapid (machine traverse)')
     cleanup()
 
     act(() => { useCamStore.getState().setSelectedMove(move({ moveType: 'arc_cw', role: 'cut' })) })
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('move-role').textContent).toContain('arc CW')
+    expect(screen.getByTestId('move-card-role').textContent).toContain('arc CW')
   })
 
   it('"Go to operation" activates the owning op AND clears the move (panel swaps)', () => {
     act(() => { useCamStore.getState().setSelectedMove(move()) })
     const { queryByTestId } = render(<PropertiesPanel />)
-    expect(queryByTestId('move-properties')).toBeTruthy()
+    expect(queryByTestId('move-card')).toBeTruthy()
 
-    act(() => { fireEvent.click(screen.getByTestId('move-goto-op-btn')) })
+    act(() => { fireEvent.click(screen.getByTestId('move-card-goto')) })
 
     expect(useCamStore.getState().project.activeOperationId).toBe('op1')
     expect(useCamStore.getState().viewer.selectedMove).toBeNull()
     // The panel is no longer on MoveProperties (render-gate: no hooks-order crash
     // when the branch changes under it).
-    expect(queryByTestId('move-properties')).toBeNull()
+    expect(queryByTestId('move-card')).toBeNull()
   })
 })
 

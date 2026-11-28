@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { drawnInJsdom } from '../helpers/drawnInJsdom'
 import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { Sketcher, sketcherTools, sketcherToolStore } from '../../lib/sketch/sketcher'
 import { SketchDrawValueInput } from '../../lib/sketch/sketcher/overlays/SketchDrawValueInput'
 import type { SketcherHost } from '../../lib/sketch/sketcher/ports'
@@ -36,7 +38,7 @@ function click(x: number, y: number, end = 'pointerup') {
 beforeEach(() => {
   sketcherToolStore.__reset()
   useCamStore.setState(s => ({
-    activeSketch: { id: 'wo3116', layerId: 'layer', entities: [], constraints: [], dimensions: [], solveStatus: null },
+    activeSketch: { id: 'wo3116', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [], constraints: [], dimensions: [], solveStatus: null },
     sketchSelectedIds: [], sketchDimEditor: null, sketchHistory: [], sketchFuture: [],
     viewer: { ...s.viewer, mode: 'sketch' }, appSettings: { ...s.appSettings, displayUnits: 'mm' },
   }))
@@ -55,6 +57,12 @@ beforeEach(() => {
   }))} />, { container: root.appendChild(document.createElement('div')) })
 })
 afterEach(() => { act(() => sketcher.dispose()); cleanup(); root.remove() })
+
+// f3a9b4882b: useTypeToSet takes a key only for a field the operator can see
+// (getClientRects); jsdom draws nothing, so give it the browser's answer for that question
+let undrawn: () => void = () => {}
+beforeEach(() => { undrawn = drawnInJsdom() })
+afterEach(() => undrawn())
 describe('WO-3116 rectangle creation entry', () => {
   it('captures 50 Tab 30 Enter as one rectangle and one history step', () => {
     anchor(); key('5', canvas)
@@ -171,9 +179,10 @@ describe('shared preview and transient ownership', () => {
   it('repaints the actual rubber band immediately, holds typed W and follows H', () => {
     anchor(); edit('Width', '50')
     const points = () => {
-      const line = overlay.children.find((o): o is THREE.Line => o instanceof THREE.Line && o.geometry.getAttribute('position')?.count === 5)!
-      const positions = line.geometry.getAttribute('position')
-      return Array.from({ length: positions.count }, (_, i) => [positions.getX(i), positions.getY(i)])
+      const line = overlay.getObjectByName('__sketch_tool_preview__') as Line2
+      const starts = line.geometry.getAttribute('instanceStart')
+      const ends = line.geometry.getAttribute('instanceEnd')
+      return [...Array.from({ length: starts.count }, (_, i) => [starts.getX(i), starts.getY(i)]), [ends.getX(ends.count - 1), ends.getY(ends.count - 1)]]
     }
     expect(points().slice(1, 3)).toEqual([[50, 0], [50, 10]])
     move(-20, -30)

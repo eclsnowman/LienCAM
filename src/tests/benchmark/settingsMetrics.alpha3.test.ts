@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Tool, ToolpathMove } from '../../types'
 import { COLLECTOR_KEYS, collectAlpha3 } from './metrics.alpha3'
@@ -30,7 +30,7 @@ const input = (extras: Partial<SettingsInput> = {}): SettingsInput => ({ materia
   rpm: 18000, feed: 1800, aeMm: 1, apMm: 1, toolFamily: 'analytic-tool-family', machineId: 'analytic-machine', ...extras })
 const move = (x: number, y = 0, z = 0, feed = 1000): ToolpathMove => ({ type: 'feed', x, y, z, feed, role: 'cut' })
 const path = 'src/tests/benchmark/baseline.alpha3.json'
-const capture = JSON.parse(readFileSync('src/tests/evidence/WO-2899/baseline-run2.json', 'utf8')) as { source: string; rows: ScorecardRow[] }
+const capture = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2899/baseline-run2.json'), 'utf8')) as { source: string; rows: ScorecardRow[] }
 function scoreCapturedRows(): ScorecardRow[] {
   return capture.rows.map(row => {
     const spec = toolById(row.toolId)
@@ -251,9 +251,17 @@ describe('WO-2900 settings measurements', () => {
   it('keeps the new metric keys under tests', () => {
     // WO-2900's committed branch evidence owns production/GOLD preservation.
     // Runtime tests must also work after landing, with any checkout's main ref.
-    const hits = execFileSync('rg', ['-l', 'M-SET-[1-7]|M-LOAD-6', 'src'], { encoding: 'utf8' }).trim().split('\n')
-    // rg prints native separators (src\tests\... on Windows); compare in POSIX form.
-    expect(hits.every(file => file.trim().split('\\').join('/').startsWith('src/tests/'))).toBe(true)
+    // WO-3447: the Spark gate has Node, but no rg executable. Scan the same
+    // production domain in-process; test/evidence files may contain these keys.
+    const hits = readdirSync(fixturePath('src'), { recursive: true, encoding: 'utf8' })
+      .map(file => `src/${file.replaceAll('\\', '/')}`)
+      .filter(file => !file.startsWith('src/tests/') && statSync(file).isFile())
+      .filter(file => {
+        const bytes = readFileSync(fixturePath(file))
+        return !bytes.includes(0) && /M-SET-[1-7]|M-LOAD-6/.test(bytes.toString('utf8'))
+      })
+    expect(hits, 'settings metric keys must stay under src/tests').toEqual([])
+    expect(readFileSync(fixturePath('src/tests/benchmark/settingsMetrics.alpha3.ts'), 'utf8')).toMatch(/M-SET-[1-7]|M-LOAD-6/)
 
   })
 })

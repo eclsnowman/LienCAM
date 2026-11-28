@@ -1,3 +1,4 @@
+import { machineTravel } from '../../types'
 // WO-347: the simulated controller must report the ACTIVE machine profile's
 // travel at $130/$131/$132, so a simulated connection describes the machine
 // the operator actually selected instead of a hardcoded literal nobody owns
@@ -95,7 +96,7 @@ describe('machineSession.connectMachine seeds the simulator from the active mach
     expect(settings[132]).toBe('128.900')
 
     const envelope = deriveMachineEnvelope(settings)
-    const mismatches = reconcileTravels(envelope, useCamStore.getState().project.machine?.travel)
+    const mismatches = reconcileTravels(envelope, machineTravel(useCamStore.getState().project.machine))
     expect(mismatches).toEqual([])
 
     // Travel seeding is inspected after the startup E-STOP has been cleared.
@@ -125,7 +126,7 @@ describe('machineSession.connectMachine seeds the simulator from the active mach
     }))
 
     const envelope = deriveMachineEnvelope(useMachineControl.getState().settings)
-    const mismatches = reconcileTravels(envelope, useCamStore.getState().project.machine?.travel)
+    const mismatches = reconcileTravels(envelope, machineTravel(useCamStore.getState().project.machine))
     expect(mismatches.map((m) => m.axis).sort()).toEqual(['x', 'y', 'z'])
   })
 
@@ -153,7 +154,7 @@ describe('machineSession.connectMachine seeds the simulator from the active mach
     const envelope = deriveMachineEnvelope(settings)
     expect(envelope).toEqual({ x: null, y: null, z: null })
 
-    const mismatches = reconcileTravels(envelope, useCamStore.getState().project.machine?.travel)
+    const mismatches = reconcileTravels(envelope, machineTravel(useCamStore.getState().project.machine))
     expect(mismatches).toEqual([])
   })
 })

@@ -133,7 +133,7 @@ const SHORT_STICKOUT_MILL = tool({ name: '6 mm end mill, 8 mm stickout', lengthB
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 /** Heights in WCS terms for a work origin at `originZ`, so the cut is at world Z 5 whichever origin is used. */
@@ -366,6 +366,33 @@ describe('WO-1571: the store generate action trims a contour to the tool reach',
     expect(atCentre.map(({ x, y, z, uncut }) => ({ x, y, z, uncut })))
       .toEqual(atCorner.map(({ x, y, z, uncut }) => ({ x, y, z, uncut })))
     expect(theOp().toolpathMoves).toEqual(cornerMoves)
+  })
+
+  it('C-08: the operation carries its shortfall in its own WCS, and a trim that kept the depth is not "Stopped short"', async () => {
+    const { createElement } = await import('react')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const { ReachShortfallNotice, isDepthShort } = await import('../../components/cam/ReachShortfallNotice')
+    install({ geometry: lipT(), op: contourOp(0), tool: SHORT_NECK_LOLLIPOP, stockBottom: CUT_Z, stockTop: 10 })
+    await generate()
+    const atCorner = theOp().reachShortfall!
+    install({ geometry: lipT(), op: contourOp(7.5), tool: SHORT_NECK_LOLLIPOP, stockBottom: CUT_Z, stockTop: 10, origin: { x: 0, y: 0, z: 7.5 } })
+    await generate()
+    const atCentre = theOp().reachShortfall!
+    // the same cut, said in each operation's own frame: its Bottom height is CUT_Z - origin Z
+    // the shank stops the lip-T cut (WO-1759's console line): a longer reach is the remedy (rule 11)
+    expect(atCorner).toEqual({ reachedZ: CUT_Z, askedZ: CUT_Z, uncutMm: atCorner.uncutMm, blocker: 'reach' })
+    expect(atCentre.blocker).toBe('reach')
+    expect(atCentre.askedZ).toBeCloseTo(CUT_Z - 7.5, 9)
+    expect(atCentre.reachedZ).toBeCloseTo(CUT_Z - 7.5, 9)
+    expect(atCentre.askedZ).toBeCloseTo(theOp().heights.bottomHeight, 9)
+    expect(atCentre.uncutMm).toBeGreaterThan(0)
+    expect(atCentre.uncutMm).toBeCloseTo(atCorner.uncutMm, 6)
+    // the full depth was reached: Ready, no "Stopped short" badge, one plain line for the path the trim left out
+    expect(theOp().status).toBe('ready')
+    expect(isDepthShort(atCentre)).toBe(false)
+    const notice = renderToStaticMarkup(createElement(ReachShortfallNotice, { shortfall: atCentre }))
+    expect(notice).not.toContain('Stopped short')
+    expect(notice).toContain(`${atCentre.uncutMm.toFixed(1)} mm of path left uncut where the tool would rub.`)
   })
 
   it('a part placed turned 90 deg and moved: the stop moves with the part', async () => {

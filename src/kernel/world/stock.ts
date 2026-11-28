@@ -8,8 +8,9 @@
 // until a later order switches the app over; worldStock.wo3008.test.ts holds the
 // two equal). This is NOT a second remaining-stock authority: what material is
 // left before an operation stays WO-2953's (src/lib/cam/operationStockAuthority.ts).
-import type { ImportedGeometry, PhysicalStock, SceneStock, StockType, Vec3 } from '../../types'
+import type { ImportedGeometry, PhysicalStock, SceneStock, StockType, StockVolume, Vec3 } from '../../types'
 import type { Aabb, WorldRecord, WorldSetup } from './contracts'
+import { padXyBySides } from './autoMargins'
 import { effectiveYawDeg, isModelRow, partPlacement, placePoint, poseMap } from './placement'
 
 /** A geometry that pokes out of a stock by less than this still counts as inside (mm). */
@@ -166,7 +167,7 @@ export function explicitStockAabb(stock: PhysicalStock): Aabb {
   return { min: { x: p.x, y: p.y, z: p.z }, max: { x: p.x + s.x, y: p.y + s.y, z: p.z + s.z } }
 }
 
-type Offsets = Pick<SceneStock, 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom'>
+type Offsets = Pick<SceneStock, 'autoOffsetXY' | 'autoOffsetZTop' | 'autoOffsetZBottom' | 'autoOffsetSides'>
 
 function union(boxes: Iterable<Aabb>): Aabb | null {
   let box: { min: Vec3; max: Vec3 } | null = null
@@ -179,10 +180,10 @@ function union(boxes: Iterable<Aabb>): Aabb | null {
 }
 
 function padded(box: Aabb, offsets: Offsets): Aabb {
-  const off = offsets.autoOffsetXY
+  const xy = padXyBySides(box, offsets)
   return {
-    min: { x: box.min.x - off, y: box.min.y - off, z: box.min.z - (offsets.autoOffsetZBottom ?? 0) },
-    max: { x: box.max.x + off, y: box.max.y + off, z: box.max.z + offsets.autoOffsetZTop },
+    min: { x: xy.minX, y: xy.minY, z: box.min.z - (offsets.autoOffsetZBottom ?? 0) },
+    max: { x: xy.maxX, y: xy.maxY, z: box.max.z + offsets.autoOffsetZTop },
   }
 }
 
@@ -197,10 +198,10 @@ const positiveVolume = (b: Aabb | null): b is Aabb =>
   b !== null && [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].every(Number.isFinite) &&
   b.max.x > b.min.x && b.max.y > b.min.y && b.max.z > b.min.z
 
-/** Stock kinds (MD-02 / GAP-008). Box is built; the others are reserved and plan from their bounding box. */
+/** Stock kinds (MD-02 / GAP-008). Box, cylinder and captured mesh are built; cast remains reserved. */
 export type StockKind = 'box' | 'mesh' | 'cylinder' | 'cast'
 export const STOCK_KINDS: Readonly<Record<StockKind, { readonly built: boolean }>> = Object.freeze({
-  box: { built: true }, mesh: { built: false }, cylinder: { built: false }, cast: { built: false },
+  box: { built: true }, mesh: { built: true }, cylinder: { built: true }, cast: { built: false },
 })
 /** Rule 11: the software can plan a reserved kind from its box, so it does and says so. */
 export const NON_BOX_STOCK_LINE = 'planned from the bounding box; expect air moves'
@@ -227,7 +228,7 @@ export type StockBoundsResult =
     readonly source: StockBoundsSource
     readonly stockId?: string
     readonly kind: StockKind
-    /** Present only for a reserved (non-box) kind: the one line rule 11 asks for. */
+    /** Present when a legacy kind has no material shape: name the box fallback. */
     readonly line?: string
   }
   | { readonly ok: false; readonly reason: 'no-stock' }
@@ -256,12 +257,15 @@ function legacyAutoAabb(record: WorldRecord): Aabb | null {
  * stock the record can size, which is the box the app falls back to today.
  */
 export function stockBounds(record: WorldRecord, setup: WorldSetup): StockBoundsResult {
-  const kind = stockKind(setup)
+  const binding = setup.wcs.originBinding
+  const stockId = setup.wcs.stockId ?? (binding && 'stockId' in binding ? binding.stockId : undefined)
+  const shape = record.stocks?.find(s => s.id === stockId)?.shape
+    ?? record.sceneStock.fixedStocks?.find(s => s.id === stockId)?.shape
+  const kind = shape?.kind ?? stockKind(setup)
   const done = (bounds: Aabb, source: StockBoundsSource, stockId?: string): StockBoundsResult => ({
     ok: true, bounds, source, kind, ...(stockId !== undefined ? { stockId } : {}),
-    ...(STOCK_KINDS[kind].built ? {} : { line: NON_BOX_STOCK_LINE }),
+    ...((kind === 'box' || shape) ? {} : { line: NON_BOX_STOCK_LINE }),
   })
-  const stockId = setup.wcs.stockId ?? undefined
   const stocks = record.stocks ?? []
   if (stocks.length > 0) {
     const named = stockId !== undefined ? stocks.find(s => s.id === stockId) : undefined
@@ -297,4 +301,15 @@ export function stockFootprint(record: WorldRecord, setup: WorldSetup): Array<{ 
   if (!result.ok) return null
   const { min, max } = result.bounds
   return [{ x: min.x, y: min.y }, { x: max.x, y: min.y }, { x: max.x, y: max.y }, { x: min.x, y: max.y }]
+}
+
+/** Physical stock shape, independent of the mounted viewport. Missing shape is legacy box stock. */
+export function stockVolume(record: WorldRecord, setup: WorldSetup): StockVolume | undefined {
+  const binding = setup.wcs.originBinding
+  const id = setup.wcs.stockId ?? (binding && 'stockId' in binding ? binding.stockId : undefined)
+  const shape = record.stocks?.find(s => s.id === id)?.shape
+    ?? record.sceneStock?.fixedStocks?.find(s => s.id === id)?.shape
+  if (!shape) return undefined
+  const result = stockBounds(record, setup)
+  return result.ok && result.stockId === id ? { shape, min: result.bounds.min, max: result.bounds.max } : undefined
 }

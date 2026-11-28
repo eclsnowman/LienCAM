@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
-//
-// WO-2198 (workholding assemblies, slice 6): reuse a vise through the RENDERED
-// screens - Place another and Export in the vise's Properties, the tree rows
-// of both vises, and the tree's Import taking the exported file into another
-// project. The store behind them is proven in reuse.wo2198.test.ts; this file
-// proves the controls reach it.
-//
-// jsdom's localStorage is broken under vitest's node flags and the store
-// persists on every set(): install an in-memory Storage first (same shim as
-// viseScreens.wo2172.test.tsx).
+// The New UI gear card and Browser place, select, export and import independent vise instances.
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -21,7 +12,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 import type { ImportedGeometry, Vec3 } from '../../types'
 
@@ -38,8 +29,10 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: vi.fn(async () => {}),
 }))
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
+const { SetupsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { addWorkholdingSetup, inputOf, openingOf, cardMenu } = await import('../support/workholdingUi')
+const { browserFrame } = await import('../../ui2/browser/frameState')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { useClampUi } = await import('../../components/workholding/ClampEditor')
@@ -106,6 +99,8 @@ beforeEach(() => {
   })
   act(() => {
     state().newProject()
+    addWorkholdingSetup()
+    browserFrame.reset()
     useUiPrefs.setState({
       treeStockExpanded: true, treeGeometryExpanded: true, treeSetupsExpanded: true,
       collapsedPartIds: [], collapsedFolderIds: [], collapsedNestIds: [],
@@ -134,6 +129,15 @@ function blobText(blob: Blob): Promise<string> {
   })
 }
 
+function importPicker(): HTMLInputElement {
+  let picker: HTMLInputElement | null = null
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function(this: HTMLInputElement) { picker = this })
+  fireEvent.click(screen.getAllByTestId('parts-import')[0])
+  click.mockRestore()
+  expect(picker).not.toBeNull()
+  return picker!
+}
+
 function fileOf(text: string, name: string): File {
   const file = new File([text], name, { type: 'application/json' })
   if (typeof (file as { text?: unknown }).text !== 'function') Object.assign(file, { text: async () => text })
@@ -144,57 +148,58 @@ describe('WO-2198: reuse a vise through the screens', () => {
   it('Place another -> the new vise is selected; its own opening; the tree lists both and selects each', async () => {
     const [first] = instances()
     render(<><PropertiesPanel /><DesignTree /></>)
-    expect((screen.getByTestId('vise-opening-input') as HTMLInputElement).value).toBe(shown(20))
+    expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(Number(shown(20)))
 
     const d0 = state().projectHistory.length
-    fireEvent.click(screen.getByTestId('vise-place-another'))
+    cardMenu('gear-card')
+    fireEvent.click(screen.getByTestId('gear-card-place-another'))
     expect(state().projectHistory.length).toBe(d0 + 1)
     const second = instances()[1]
     expect(second.definitionId).toBe(first.definitionId)
     expect(state().project.workholding!.definitions).toHaveLength(1)
     // The new vise is the one Properties now shows.
     expect(useClampUi.getState().selectedClampId).toBe(second.id)
-    expect((screen.getByTestId('vise-opening-input') as HTMLInputElement).value).toBe(shown(20))
+    expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(Number(shown(20)))
 
-    typeInto(screen.getByTestId('vise-opening-input'), shown(50))
-    expect(instances().map((i) => i.jointValuesMm.moving)).toEqual([20, 50])
+    typeInto(inputOf('gear-card-jaw-setup-a'), shown(50))
+    expect([openingOf(0), openingOf(1)]).toEqual([20, 50])
 
-    // Its own place: X and Turn typed in its panel move it alone, one undo step each.
     const firstPose = structuredClone(instances()[0].worldPose)
     const d1 = state().projectHistory.length
-    typeInto(screen.getByTestId('vise-position-x'), shown(300))
-    typeInto(screen.getByTestId('vise-turn-input'), '90')
-    expect(state().projectHistory.length).toBe(d1 + 2)
-    expect(instances()[1].worldPose.position.x).toBeCloseTo(300, 3)
+    fireEvent.click(within(screen.getByTestId('gear-card-turn')).getByRole('radio', { name: '90°' }))
+    expect(state().projectHistory.length).toBe(d1 + 1)
     expect(instances()[1].worldPose.rotation.z).toBe(90)
     expect(instances()[0].worldPose).toEqual(firstPose)
 
-    // The tree: two vise rows; the first selects its fixed body, the second itself.
-    const rows = screen.getAllByTestId('tree-vise-row')
+    const rows = instances().map(i => screen.getByTestId(`browser-row-table-item:bed-1:${i.id}`))
     expect(rows).toHaveLength(2)
-    expect(screen.getByTestId(`tree-vise-${first.id}`).querySelector('[data-testid="tree-vise-bodies"]')).not.toBeNull()
-    expect(screen.getByTestId(`tree-vise-${second.id}`).querySelector('[data-testid="tree-vise-bodies"]')).toBeNull()
     fireEvent.click(rows[0])
     expect(state().viewer.selectedGeometryId).toBe('geo-fixed')
     expect(useClampUi.getState().selectedClampId).toBeNull()
-    expect((screen.getByTestId('vise-opening-input') as HTMLInputElement).value).toBe(shown(20))
+    expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(Number(shown(20)))
     fireEvent.click(rows[1])
+    expect(rows[0].getAttribute('aria-selected')).toBe('false')
+    expect(rows[1].getAttribute('aria-selected')).toBe('true')
     expect(useClampUi.getState().selectedClampId).toBe(second.id)
-    expect((screen.getByTestId('vise-opening-input') as HTMLInputElement).value).toBe(shown(50))
+    expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(Number(shown(50)))
+    fireEvent.click(rows[0])
+    fireEvent.click(screen.getByTestId(`browser-row-setup-holding:setup-a:${second.id}`))
+    expect(useClampUi.getState().selectedClampId).toBe(second.id)
   })
 
   it('Export -> a file; Import on Geometry in a new project adds it as that project\'s own vise, selected', async () => {
     const [source] = instances()
     const sourceDefinition = state().project.workholding!.definitions[0]
-    const { unmount } = render(<PropertiesPanel />)
-    fireEvent.click(screen.getByTestId('vise-export'))
+    const { unmount } = render(<><PropertiesPanel /><DesignTree /></>)
+    fireEvent.click(screen.getByTestId(`browser-menu-table-item:bed-1:${source.id}`))
+    fireEvent.click(screen.getByTestId('browser-menu-item-export'))
     await waitFor(() => expect(downloads).toEqual(['Bench vise.workholding.json']))
     const text = await blobText(blobs[0])
     unmount()
 
-    act(() => { state().newProject() })
+    act(() => { state().newProject(); addWorkholdingSetup(); browserFrame.reset() })
     render(<><DesignTree /><PropertiesPanel /></>)
-    const input = screen.getByTestId('geo-file-input') as HTMLInputElement
+    const input = importPicker()
     expect(input.accept).toContain('.json')
     await act(async () => {
       fireEvent.change(input, { target: { files: [fileOf(text, 'Bench vise.workholding.json')] } })
@@ -206,9 +211,9 @@ describe('WO-2198: reuse a vise through the screens', () => {
     expect(instances()[0].id).not.toBe(source.id)
     expect(instances()[0].jointValuesMm).toEqual({ moving: 20 })
     // Selected, and shown in the tree and Properties.
-    await waitFor(() => expect(screen.getByTestId('vise-props')).toBeTruthy())
-    expect((screen.getByTestId('vise-opening-input') as HTMLInputElement).value).toBe(shown(20))
-    expect(screen.getAllByTestId('tree-vise-row')).toHaveLength(1)
+    await waitFor(() => expect(screen.getByTestId('gear-card')).toBeTruthy())
+    expect(Number(inputOf('gear-card-jaw-setup-a').value)).toBe(Number(shown(20)))
+    expect(screen.getByTestId(`browser-row-table-item:bed-1:${instances()[0].id}`)).not.toBeNull()
     expect(state().consoleEvents.some((e) => e.message.includes('Imported the vise "Bench vise"'))).toBe(true)
   })
 
@@ -217,7 +222,7 @@ describe('WO-2198: reuse a vise through the screens', () => {
     const before = structuredClone(state().project.workholding)
     const d0 = state().projectHistory.length
     await act(async () => {
-      fireEvent.change(screen.getByTestId('geo-file-input'), { target: { files: [fileOf('{"hello":1}', 'notes.json')] } })
+      fireEvent.change(importPicker(), { target: { files: [fileOf('{"hello":1}', 'notes.json')] } })
     })
     await waitFor(() => expect(state().consoleEvents.some((e) => e.message.includes('"notes.json" could not be read as a vise or clamp.'))).toBe(true))
     expect(state().project.workholding).toEqual(before)

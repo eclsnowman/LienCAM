@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Sketch, SketchEntity } from '../../lib/sketch/types'
@@ -30,7 +28,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 let useCamStore: typeof import('../../store').useCamStore
-let SketchToolbox: typeof import('../../components/panels/sketch/SketchToolbox').SketchToolbox
+let SketchToolbox: typeof import('../support/newUiSurfaces').SketchToolbox
 let WorkbenchToolRail: typeof import('../../components/model3d/workbench/WorkbenchToolRail').WorkbenchToolRail
 let sketchSessionStore: typeof import('../../components/model3d/workbench/sketchSessionStore').sketchSessionStore
 let sketcherToolStore: typeof import('../../lib/sketch/sketcher').sketcherToolStore
@@ -71,7 +69,7 @@ function renderWorkbench(sketch: Sketch) {
 
 beforeAll(async () => {
   ;({ useCamStore } = await import('../../store'))
-  ;({ SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox'))
+  ;({ SketchToolbox } = await import('../support/newUiSurfaces'))
   ;({ WorkbenchToolRail } = await import('../../components/model3d/workbench/WorkbenchToolRail'))
   ;({ sketchSessionStore } = await import('../../components/model3d/workbench/sketchSessionStore'))
   ;({ sketcherToolStore } = await import('../../lib/sketch/sketcher'))
@@ -83,6 +81,8 @@ beforeEach(() => {
   sketcherToolStore.__reset()
   act(() => {
     useCamStore.setState({
+      workspace: 'cam',
+      viewer: { ...useCamStore.getState().viewer, mode: 'sketch' },
       activeSketch: sketchWith(line('selected-line')),
       sketchSelectedIds: ['selected-line'],
       sketchNotice: null,
@@ -104,7 +104,7 @@ afterEach(() => {
 describe('SKC-43 sketch filler parity', () => {
   it('Construction selection action surfaces its entity flip in the notice', () => {
     render(<SketchToolbox />)
-    fireEvent.click(screen.getByRole('button', { name: 'Construction' }))
+    fireEvent.click(screen.getAllByTestId('sketch-construction')[0])
 
     const state = useCamStore.getState()
     expect(state.activeSketch?.entities[0]?.construction).toBe(true)
@@ -122,38 +122,11 @@ describe('SKC-43 sketch filler parity', () => {
       .toBe('Exit sketch mode (empty sketch is discarded)')
   })
 
-  it('both sketchers render the shared glyph-toggle component and hit target', () => {
+  it('the New UI Glyphs menu action toggles the active sketch host', () => {
     render(<SketchToolbox />)
-    const camToggle = screen.getByTestId('cam-sketch-glyph-toggle')
-    const camContract = {
-      marker: camToggle.getAttribute('data-sketch-header-toggle'),
-      className: camToggle.className,
-      title: camToggle.getAttribute('data-tooltip'),
-      text: camToggle.textContent,
-    }
-    cleanup()
-
-    renderWorkbench(sketchWith(line('workbench-line')))
-    const workbenchToggle = screen.getByTestId('workbench-package-glyph-toggle')
-    expect({
-      marker: workbenchToggle.getAttribute('data-sketch-header-toggle'),
-      className: workbenchToggle.className,
-      title: workbenchToggle.getAttribute('data-tooltip'),
-      text: workbenchToggle.textContent,
-    }).toEqual(camContract)
-    expect(camContract.marker).toBe('glyphs')
-
-    const camSource = readFileSync(
-      resolve(process.cwd(), 'src/components/panels/sketch/SketchToolbox.tsx'),
-      'utf8',
-    )
-    const workbenchSource = readFileSync(
-      resolve(process.cwd(), 'src/components/model3d/workbench/WorkbenchToolRail.tsx'),
-      'utf8',
-    )
-    const css = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
-    expect(camSource.match(/<SketchGlyphToggle/g)).toHaveLength(1)
-    expect(workbenchSource.match(/<SketchGlyphToggle/g)).toHaveLength(1)
-    expect(css).toMatch(/\.sketch-header-toggle\s*\{[^}]*min-height:\s*var\(--hit-target-min\)/s)
+    const before = useCamStore.getState().sketchGlyphsVisible
+    fireEvent.click(screen.getByTestId('sketch-group-constrain-caption'))
+    fireEvent.click(screen.getByTestId('sketch-glyphs'))
+    expect(useCamStore.getState().sketchGlyphsVisible).toBe(!before)
   })
 })

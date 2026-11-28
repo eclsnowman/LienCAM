@@ -175,7 +175,7 @@ describe('WO-1456: Finish + Save + immediate reload keeps the imported font (BUG
     store.getState().beginSketchTextEdit('tx')
     await store.getState().importSketchFont(new File([JSON.stringify(face)], 'durable.json'))
     store.getState().commitSketchTextEdit()
-    const layerId = store.getState().activeSketch!.layerId
+    const layerId = store.getState().activeSketch!.currentLayerId
     store.getState().finishSketch()
     const saved = layerLoops(store, layerId)
     expect(saved.length).toBeGreaterThan(0)
@@ -201,7 +201,7 @@ describe('WO-1456: Finish + Save + immediate reload keeps the imported font (BUG
     // Immediate reload of the SAME context: a fresh store over the same files.
     const reloaded = await bootStore(files, gate)
     expect(layerLoops(reloaded, layerId)).toEqual(saved)
-    const owner = reloaded.getState().project.geometry.find((g) => g.sketches?.some((s) => s.layerId === layerId))!
+    const owner = reloaded.getState().project.geometry.find((g) => g.sketches?.some((s) => s.currentLayerId === layerId))!
     expect(reloaded.getState().openSketchForLayer(layerId, owner.id)).toBe(true)
     reloaded.getState().setViewerMode('sketch')
     reloaded.getState().finishSketch()

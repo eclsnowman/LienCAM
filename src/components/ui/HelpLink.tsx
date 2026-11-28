@@ -8,6 +8,8 @@ import { textFor, useText } from '../../i18n'
 
 import type { MouseEvent } from 'react'
 import { CircleHelp } from 'lucide-react'
+import { Glyph } from '../kit/actions/Glyph'
+import { useNewUi } from '../../ui2/newUiSwitch'
 import { helpIndexEntry } from '../../help/registry'
 import { openHelpTopic } from '../../help/helpOpen'
 
@@ -27,6 +29,7 @@ export interface HelpLinkProps {
 
 export function HelpLink({ topic, anchor, label, title, testId }: HelpLinkProps) {
   useText('app-shell-settings-menus')
+  const ui2 = useNewUi()
   const entry = helpIndexEntry(topic)
   const text = title ?? shellText('HelpLink.help', { value: entry?.title ?? topic })
   const onClick = (event: MouseEvent<HTMLButtonElement>) => {
@@ -45,7 +48,7 @@ export function HelpLink({ topic, anchor, label, title, testId }: HelpLinkProps)
       aria-label={text}
       onClick={onClick}
     >
-      <CircleHelp size={12} aria-hidden="true" />
+      {ui2 ? <Glyph id="help" size={label ? 14 : 16} /> : <CircleHelp size={12} aria-hidden="true" />}
       {label && <span>{label}</span>}
     </button>
   )

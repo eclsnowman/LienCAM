@@ -20,20 +20,29 @@ Object.defineProperty(globalThis, 'localStorage', {
   } satisfies Storage,
 })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { PartsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { ProjectName } = await import('../../ui2/home/ProjectName')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { projectRow } = await import('../../ui2/setup/projectRow')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
 beforeEach(() => {
   act(() => {
+    projectRow.reset()
     useCamStore.getState().newProject()
     useCamStore.setState({ activeModal: null })
   })
 })
 
 function renderBoth() {
-  render(<><DesignTree /><PropertiesPanel /></>)
+  render(<><ProjectName /><DesignTree /><PropertiesPanel /><ContextMenuHost /></>)
+}
+
+function openProjectInfo() {
+  fireEvent.contextMenu(screen.getByTestId('ui2-doc-name-text'))
+  fireEvent.click(screen.getByRole('menuitem', { name: /^Project info/ }))
 }
 
 describe('WO-2992 project notes in Properties', () => {
@@ -44,7 +53,7 @@ describe('WO-2992 project notes in Properties', () => {
 
   it('click the project row, type, and project.notes changes', () => {
     renderBoth()
-    fireEvent.click(screen.getByTestId('tree-project-row'))
+    openProjectInfo()
     const box = screen.getByTestId('project-notes') as HTMLTextAreaElement
     expect(box.value).toBe(useCamStore.getState().project.notes ?? '')
     fireEvent.change(box, { target: { value: 'Use the 3/8 clamp\nFace first' } })
@@ -55,13 +64,13 @@ describe('WO-2992 project notes in Properties', () => {
   it('shows the notes a project already carries', () => {
     act(() => { useCamStore.getState().updateProjectMeta({ notes: 'shipped note' }) })
     renderBoth()
-    fireEvent.click(screen.getByTestId('tree-project-row'))
+    openProjectInfo()
     expect((screen.getByTestId('project-notes') as HTMLTextAreaElement).value).toBe('shipped note')
   })
 
   it('another selection takes Properties back (selection rules unchanged)', () => {
     renderBoth()
-    fireEvent.click(screen.getByTestId('tree-project-row'))
+    openProjectInfo()
     expect(screen.getByTestId('project-notes')).toBeTruthy()
     act(() => { useCamStore.getState().setSelectedStock('no-such-stock') })
     expect(screen.queryByTestId('project-notes')).toBeNull()
@@ -80,22 +89,21 @@ describe('WO-2992 project notes in Properties', () => {
       })
     })
     renderBoth()
-    const row = screen.getByTestId('tree-name-geometry')
+    const row = screen.getByTestId('browser-row-part:g1')
     fireEvent.click(row)
     expect(useCamStore.getState().viewer.selectedGeometryId).toBe('g1')
-    const props = () => document.querySelector('.properties-panel')!
-    expect(props().textContent).toContain('Fixture Plate')
-    fireEvent.click(screen.getByTestId('tree-project-row'))
+    expect(screen.getByTestId('part-name').querySelector('input')!.value).toBe('Fixture Plate')
+    openProjectInfo()
     expect(screen.getByTestId('project-notes')).toBeTruthy()
     fireEvent.click(row)
     expect(screen.queryByTestId('project-notes')).toBeNull()
     expect(useCamStore.getState().viewer.selectedGeometryId).toBe('g1')
-    expect(props().textContent).toContain('Fixture Plate')
+    expect(screen.getByTestId('part-name').querySelector('input')!.value).toBe('Fixture Plate')
   })
 
   it('deselecting afterwards does not bring the notes back', () => {
     renderBoth()
-    fireEvent.click(screen.getByTestId('tree-project-row'))
+    openProjectInfo()
     act(() => { useCamStore.getState().setSelectedStock('s1') })
     act(() => { useCamStore.getState().setSelectedStock(null) })
     expect(screen.queryByTestId('project-notes')).toBeNull()
@@ -103,14 +111,14 @@ describe('WO-2992 project notes in Properties', () => {
 
   it('double-clicking the name renames the project and the notes view stays right', () => {
     renderBoth()
-    fireEvent.click(screen.getByTestId('tree-project-row'))
-    fireEvent.doubleClick(screen.getByTestId('tree-name-project'))
-    const input = screen.getByTestId('tree-project-row').querySelector('input') as HTMLInputElement
+    openProjectInfo()
+    fireEvent.doubleClick(screen.getByTestId('ui2-doc-name-text'))
+    const input = screen.getByTestId('ui2-doc-name-edit').querySelector('input') as HTMLInputElement
     expect(input).toBeTruthy()
     fireEvent.change(input, { target: { value: 'Renamed Plate' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(useCamStore.getState().project.name).toBe('Renamed Plate')
-    expect(screen.getByTestId('project-notes-name').textContent).toBe('Renamed Plate')
+    expect((screen.getByTestId('project-name').querySelector('input') as HTMLInputElement).value).toBe('Renamed Plate')
     expect(screen.getByTestId('project-notes')).toBeTruthy()
   })
 })

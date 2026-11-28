@@ -63,6 +63,8 @@ import { typedMock } from '../support/typedMock'
 // `fitVerdictAfterRestore.wo1350.test.tsx`.
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setCameraView = vi.fn()
     fitBoundsPreservingView = vi.fn()
     fitToolpathPreservingView = vi.fn()
@@ -472,6 +474,17 @@ async function connect(): Promise<void> {
   const pending = connectMachine('bridge')
   await vi.advanceTimersByTimeAsync(300)
   await pending
+  // Owner 2026-11-18 (#1299, the first-tool register): a geometry program asks for its first
+  // tool's length before it is ready. This file is about the tool-change boundary, so both tools
+  // are measured on the setter and T1 is the reference, as the other motion fixtures do.
+  const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+  const { controlMachine } = await import('../../store')
+  const machine = controlMachine(useCamStore.getState())
+  const tools = useMachineToolTable.getState()
+  tools.recordProbedZ(machine.id, 1, 48.26, 1)
+  tools.recordProbedZ(machine.id, 2, 48.26, 1)
+  tools.setReference(machine.id, 1)
+  saveMachineToolRecord(machine)
   act(() => { __resetEstopInterlockForTest() })
   act(() => {
     socket().emit({ t: 'status', v: idleBridgeStatus() } as BridgeMessage)
@@ -559,9 +572,15 @@ async function runToTheToolChange(): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(10) })
 }
 
-/** The operator touches the new tool off and types its Z into a frame's Z cell
- *  - G55 unless told otherwise. The fake bridge answers with a receipt. */
-async function operatorSetsZZero(cell = 'control-offset-g55-z', value = '-4.250'): Promise<void> {
+/** Owner 2026-11-22, plan K: Zero Z answers the stop; typing a register does not. */
+async function operatorSetsZZero(cell?: string, value = '-4.250'): Promise<void> {
+  if (cell === undefined) {
+    await act(async () => {
+      expect(zeroWorkAxes(['Z']).ok).toBe(true)
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    return
+  }
   const zCell = screen.getByTestId(cell) as HTMLInputElement
   await act(async () => {
     fireEvent.change(zCell, { target: { value } })
@@ -652,15 +671,10 @@ describe('WO-1330: the boundary is a tool-change sequence', () => {
     const beforeChange = socket().wire().length
 
     // The operator jogs the spindle to where they can reach it, fits the ball
-    // nose, touches it off and types the new Z into G55.
+    // nose, touches it off and presses Zero Z for the incoming frame (plan K).
     act(() => { fireEvent.pointerDown(screen.getByTestId('control-jog-z-plus')) })
     act(() => { fireEvent.pointerUp(screen.getByTestId('control-jog-z-plus')) })
-    const zCell = screen.getByTestId('control-offset-g55-z') as HTMLInputElement
-    await act(async () => {
-      fireEvent.change(zCell, { target: { value: '-4.250' } })
-      fireEvent.blur(zCell)
-      await vi.advanceTimersByTimeAsync(10)
-    })
+    await operatorSetsZZero()
 
     await operatorPressesCycleStart()
     // ARMED FOR THE NEW TOOL'S SPEED, and nothing of setup 2 released yet.
@@ -1051,7 +1065,9 @@ describe('WO-1330: the hold permits jog and the new Z zero, and nothing else', (
         'A tool change is holding the program - homing is locked out. Jog and the new Z zero are what this hold allows.',
       )
       await act(async () => {
-        fireEvent.click(home)
+        // Native disabled buttons reject operator clicks. fireEvent dispatches
+        // past that DOM gate when disabled is a live property rather than JSX.
+        home.click()
         await vi.advanceTimersByTimeAsync(10)
       })
     }
@@ -1122,6 +1138,7 @@ const {
   runSurfaceMeshProbeCycle,
   runZProbeCycle,
   setWorkOffsetValue,
+  zeroWorkAxes,
   workOffsetWriteRefusal,
 } = await import('../../lib/machine/machineSession')
 
@@ -1435,7 +1452,7 @@ describe('WO-1330: CYCLE START waits for every offset receipt the hold accepted'
     const restoredG55 = socket().sent
       .filter((m) => m.m === 'setWorkOffset' && (m.a as { wcs: string }).wcs === 'G55')
       .at(-1)?.a as { z?: number }
-    expect(restoredG55.z).toBe(-4.25)
+    expect(restoredG55.z).toBe(SETUP1_CLEAR_MACHINE_Z)
   })
 
   it('a reopen during the ramp that leaves the incoming frame unconfirmed stops the spindle and gives the hold back', async () => {

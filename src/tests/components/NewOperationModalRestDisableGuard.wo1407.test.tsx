@@ -111,7 +111,7 @@ function precedingOperation(): Operation {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', leadInRadius: 0, leadOutRadius: 0, rampAngle: 2,
-      rampLength: 5, retractType: 'full', transitionType: 'safe_height',
+      rampLength: 5,
     },
     params: {},
     toolpathMoves: [{ type: 'feed', x: 0, y: 0, z: 2, role: 'cut' }],

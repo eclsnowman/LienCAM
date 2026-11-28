@@ -125,25 +125,6 @@ export const RESIDUAL_TEXT: ResidualText[] = [
     ],
   },
   {
-    file: 'src/components/machine/definition/ApplyDefinitionSection.tsx',
-    reason: RESIDUAL,
-    texts: [
-      'Saves first, then writes this definition to the connected controller',
-      'Applying...',
-    ],
-  },
-  {
-    file: 'src/components/machine/definition/AutomationSection.tsx',
-    reason: RESIDUAL,
-    texts: [
-      'Automatic macros, digitizing output, laser engraving and RFH',
-      '48 controller slots; configured actions stay in view',
-      'Axes, output file and numeric format recorded by the plugin',
-      'Workpiece, scan and feed settings',
-      'Controller-recorded spindle and initial-move behavior',
-    ],
-  },
-  {
     file: 'src/components/machine/definition/BuiltinCommandsSection.tsx',
     reason: RESIDUAL,
     texts: [
@@ -213,22 +194,6 @@ export const RESIDUAL_TEXT: ResidualText[] = [
     ],
   },
   {
-    file: 'src/components/machine/definition/ModbusSection.tsx',
-    reason: RESIDUAL,
-    texts: [
-      'UCCNC plugin, serial connection and four function records',
-      'Plugin commands, telemetry selection and speed range',
-      'Shared transport and retry policy for the four function slots',
-    ],
-  },
-  {
-    file: 'src/components/machine/definition/MotionSection.tsx',
-    reason: RESIDUAL,
-    texts: [
-      '{} enabled of {}',
-    ],
-  },
-  {
     file: 'src/components/machine/definition/OutputsSection.tsx',
     reason: RESIDUAL,
     texts: [
@@ -260,41 +225,6 @@ export const RESIDUAL_TEXT: ResidualText[] = [
       'Which words of the status block become which reading',
       'What counts as a fault, and the named numbers the scales may use',
       'What the definition\'s author wrote about this inverter',
-    ],
-  },
-  {
-    file: 'src/components/machine/definition/SpindleSection.tsx',
-    reason: RESIDUAL,
-    texts: [
-      'The Modbus link, then speed command, encoder, pulleys and PID - relays are rows on the Outputs list',
-      'PWM and step/direction settings from this machine\'s profile',
-      'Quadrature input and scale',
-      'Closed-loop spindle tuning',
-    ],
-  },
-  {
-    file: 'src/components/machine/definition/TravelHomingSection.tsx',
-    reason: RESIDUAL,
-    texts: [
-      'Homing policy',
-      'Nothing on this tab for this controller',
-      'Machine-wide requirements and soft-limit policy',
-    ],
-  },
-  {
-    file: 'src/components/machine/definition/WiringSection.tsx',
-    reason: RESIDUAL,
-    texts: [
-      'e-stop {} / probe {}',
-      'e-stop {} / probe {} / probe 2 {}',
-      'Debounce values for machine, home, torch and probe signals',
-      'Outputs, timing signals and the spindle index input',
-      'Arc feedback, torch corrections and anti-dive signals',
-      'Manual pulse generator and analog override channels',
-      '10 outputs that switch in step with controller motion',
-      '6 encoder input pairs and their recorded scale',
-      'External signals that can command or reflect controller actions',
-      '15 fault input rows from this machine\'s profile',
     ],
   },
   {
@@ -368,7 +298,8 @@ export const RESIDUAL_TEXT: ResidualText[] = [
     ],
   },
   {
-    file: 'src/components/model3d/SolidsWorkbenchPage.tsx',
+    // WO-3300: moved with the page's JSX into its split file
+    file: 'src/components/model3d/runtime/view/SceneEntries.tsx',
     reason: RESIDUAL,
     texts: [
       'Diameter',
@@ -638,11 +569,6 @@ export const RESIDUAL_TEXT: ResidualText[] = [
   },
   {
     file: 'src/components/machine/definition/MachineArea.tsx',
-    reason: SCANNER,
-    texts: ['none'],
-  },
-  {
-    file: 'src/components/machine/definition/MotionSection.tsx',
     reason: SCANNER,
     texts: ['none'],
   },

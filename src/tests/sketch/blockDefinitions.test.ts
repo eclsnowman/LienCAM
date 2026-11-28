@@ -40,7 +40,7 @@ function ref(entityId: string, site: PointRef['site']): PointRef {
   return { entityId, site }
 }
 function sketch(entities: SketchEntity[], constraints: SketchConstraint[] = []): Sketch {
-  return { id: 'sk', layerId: 'L', entities, constraints, dimensions: [], solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints, dimensions: [], solveStatus: null }
 }
 // A closed 40x30 rectangle: 4 lines chained by coincident corners (all internal).
 function rectEntities(): SketchLineEntity[] {

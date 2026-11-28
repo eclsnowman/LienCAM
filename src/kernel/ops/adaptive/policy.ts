@@ -13,9 +13,20 @@
 // arguments, bisection and probe budgets, the landing-lead and detour search ladders and
 // candidate budgets (linking, a later services order), and operator-message formatting.
 //
-// Pure data: no imports, no mutable module state (BL-347). The record is frozen deep.
+// Pure data plus the immutable shared linking clearance table (spec L7). No mutable state.
+
+import { standoffMm } from '../../linking/standoffs'
 
 export const ADAPTIVE_POLICY_VERSION = 'adaptive-policy/1'
+
+/** Sustained radial engagement ceiling shared by the 3D planner and its graders.
+ * Historical name: since WO-1252 it governs both side and interior entry.
+ * Keep one value here so proof consumers need no strategy implementation. */
+export const SIDE_ENTRY_ENGAGEMENT_CAP = 0.75
+
+/** How long one over-cap stretch may last (mm of path) before the planner counts it as sustained
+ * (adaptiveRough's refusal rows) and the acceptance ruler's short-window I3 check fails it. */
+export const SIDE_ENTRY_MAX_TRANSIENT_OVER_CAP_MM = 2
 
 /** MD-119's two candidate keep-down cap forms, plus today's per-site parity form. */
 export type TraverseCapForm = 'per-site' | 'S/4 + a' | 'S/4 + 4a'
@@ -130,6 +141,8 @@ export interface AdaptivePolicy {
     engageProtrusionStepovers: number
     engageRejectAreaMultiple: number
     landingUncutCap: number
+    /** P1-69: off an island-wall start planted over landingUncutCap uncut, a departure step is held to this multiple of the cut's optimal load (under the cusp cap). */
+    islandStartDepartOptimalMultiple: number
     sideReseedClearUncutMax: number
     minLandingRideLenMm: number
     liftDistanceMm: number
@@ -272,9 +285,10 @@ export const ADAPTIVE_POLICY: DeepReadonly<AdaptivePolicy> = deepFreeze<Adaptive
     engageProtrusionStepovers: 0.1,
     engageRejectAreaMultiple: 2,
     landingUncutCap: 0.05,
+    islandStartDepartOptimalMultiple: 1.35,
     sideReseedClearUncutMax: 0.005,
     minLandingRideLenMm: 0.5,
-    liftDistanceMm: 2.0,
+    liftDistanceMm: standoffMm('sliver_hover'),
     keepToolDownDistRatio: 3.0,
     integralWallFollowLengthFactor: 2,
     floorHopFallbackBandMm: 0.1,
@@ -382,6 +396,8 @@ export const ADAPTIVE_POLICY_SOURCES: Readonly<Record<string, readonly string[]>
   'caps.integralWallFollowLengthFactor': ['processFeature.ts:587'],
   'caps.keepToolDownDistRatio': ['processFeature.ts:3898'],
   'caps.landingUncutCap': ['processFeature.ts:3878'],
+  // P1-69 (new on 11-22 main, not a WO-3018 starter value): the island-start departure cap.
+  'caps.islandStartDepartOptimalMultiple': ['processFeature.ts:2405'],
   'caps.liftDistanceMm': ['processFeature.ts:3886'],
   'caps.minLandingRideLenMm': ['processFeature.ts:3905'],
   'caps.minPassBiteRatio': ['processFeature.ts:1592'],

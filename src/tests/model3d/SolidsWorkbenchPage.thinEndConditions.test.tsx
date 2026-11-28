@@ -209,7 +209,7 @@ describe('WO-3235 Thin walls end at a target on the Model page', () => {
 
 describe('WO-3235 Thin walls end at a target in the background replay', () => {
   const rectangle = (id: string): Sketch => ({
-    id, layerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
+    id, layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
     entities: [
       { id: `${id}r0`, kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 40, y: 0 } },
       { id: `${id}r1`, kind: 'line', construction: false, start: { x: 40, y: 0 }, end: { x: 40, y: 20 } },

@@ -73,7 +73,7 @@ export function createCamOverlaysPort(
     getDisplayUnits: (): Units => useCamStore.getState().appSettings.displayUnits,
     getTextEditId: (): string | null => useCamStore.getState().sketchTextEditId,
     getSurface,
-    projectDimensionPreview: (point) => {
+    projectDimensionPreview: (point, z = 0) => {
       const surface = getSurface()
       if (!surface) return null
       const state = useCamStore.getState(), sketch = state.activeSketch
@@ -83,11 +83,11 @@ export function createCamOverlaysPort(
       const offset = sketch
         ? resolveSketchEditorPose(state.project.geometry, sketch)
         : undefined
-      if (!offset) return surface.worldToScreen(point.x, point.y)
+      if (!offset) return surface.worldToScreen(point.x, point.y, z)
       const rad = offset.rotationDeg * Math.PI / 180
       const c = Math.cos(rad), s = Math.sin(rad)
       return surface.worldToScreen(offset.x + c * point.x - s * point.y,
-        offset.y + s * point.x + c * point.y)
+        offset.y + s * point.x + c * point.y, z)
     },
 
     // ---- Commands. Each is a document edit that owns its own undo step (or, for the dimension

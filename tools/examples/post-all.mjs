@@ -3,13 +3,15 @@
 // Chromium supplies the real worker, binary caches and stock-bounds viewport.
 import { isMain } from '../lib/is-main.mjs';
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
-import { chromium } from 'playwright'
+import { launchExampleBrowser } from './browser.mjs'
+import { refreshCompanionReceipts, refreshPostReceipts, writeHostPins } from './receipts.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const DIALECTS = ['uccnc', 'grbl', 'grblhal', 'linuxcnc', 'generic']
@@ -47,7 +49,32 @@ export function crossDriveWasmUrl(url, root, installed) {
     ? '/node_modules/' + url.slice(prefix.length) : url
 }
 
-export async function postAll({ check = false, overrides = {}, only } = {}) {
+// Refresh controller words from the production post while retaining the shipped
+// motion. Saved paths and arc fitting can differ from the original export host.
+// Refuse a changed tool sequence rather than splice words into a different job.
+export function refreshToolLengths(previous, generated) {
+  const load = /^T\d+(?: M6)?$/
+  const code = line => line.replace(/\([^)]*\)/g, '').split(';')[0].trim()
+  const fresh = generated.split(/\r?\n/).map(code)
+  const selections = fresh.flatMap((line, i) => load.test(line)
+    ? [{ line, length: /^G43 H\d+$/.test(fresh[i + 1]) ? fresh[i + 1] : undefined }] : [])
+  const eol = previous.includes('\r\n') ? '\r\n' : '\n'
+  const lines = previous.split(/\r?\n/)
+  const oldSelections = lines.map(code).filter(line => load.test(line))
+  assert.deepEqual(oldSelections, selections.map(s => s.line), 'Tool-length refresh requires the same tool sequence')
+  let index = 0
+  const output = []
+  for (let i = 0; i < lines.length; i++) {
+    output.push(lines[i])
+    if (!load.test(code(lines[i]))) continue
+    const selection = selections[index++]
+    if (/^G43 H\d+$/.test(code(lines[i + 1] ?? ''))) i++
+    if (selection.length) output.push(selection.length)
+  }
+  return output.join(eol)
+}
+
+export async function postAll({ check = false, overrides = {}, only, companionsOnly = false, toolLengthOnly = false } = {}) {
   const discovery = discoverExamples()
   // A private ephemeral Vite host avoids the desktop config's controller broker.
   // It serves this worktree's actual source; no dist or copied post engine.
@@ -73,23 +100,31 @@ export async function postAll({ check = false, overrides = {}, only } = {}) {
   try {
     await server.listen()
     const address = server.httpServer.address()
-    browser = await chromium.launch({ headless: true,
-      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+    browser = await launchExampleBrowser()
     for (const example of discovery.examples.filter(e => !only || only.includes(e.folder))) {
+      if (companionsOnly && !['01-fixture-plate', '03-soft-jaws'].includes(example.folder)) continue
       console.log(`Posting ${example.name}`)
       const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
       try {
         const page = await context.newPage()
         // The first navigation waits for Vite's cold dependency scan (fresh cacheDir per run).
         await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: 'domcontentloaded', timeout: 300_000 })
-        await page.getByRole('button', { name: 'New project', exact: true }).waitFor({ timeout: 120_000 })
+        await page.getByTestId('ui2-new-project').waitFor({ timeout: 120_000 })
         const json = readFileSync(overrides[example.folder] ?? path.join(ROOT, example.source), 'utf8')
-        const posted = await page.evaluate(async ({ json, dialects, version, title }) => {
+        const posted = await page.evaluate(async ({ json, dialects, version, title, folder, companionsOnly }) => {
           const { useCamStore } = await import('/src/store/index.ts')
           const post = await import('/src/lib/post/index.ts')
           await useCamStore.getState().loadProjectFromFile(json)
           if (useCamStore.getState().project.id !== JSON.parse(json).id) throw new Error('File Open did not load the example')
           await useCamStore.getState().verifyModelReferences()
+          // Release kits must exercise today's generators even when a saved
+          // operation still has a current input fingerprint and cached moves.
+          if (!companionsOnly) await useCamStore.getState().computeAllToolpaths()
+          for (const setup of useCamStore.getState().project.setups) {
+            for (const op of setup.operations.filter(op => op.enabled)) {
+              if (op.status !== 'ready') throw new Error(`${title}: ${op.name}: ${op.status}: ${op.errorMessage ?? ''}`)
+            }
+          }
           const restores = []
           try {
             for (const setup of useCamStore.getState().project.setups) {
@@ -100,6 +135,21 @@ export async function postAll({ check = false, overrides = {}, only } = {}) {
             const project = { ...state.project, toolLibrary: state.toolLibrary }
             const configs = { uccnc: post.UCCNC_CONFIG, grbl: post.GRBL_CONFIG,
               grblhal: post.GRBLHAL_CONFIG, linuxcnc: post.LINUXCNC_CONFIG, generic: post.GENERIC_CONFIG }
+            if (companionsOnly) {
+              const jobs = folder === '01-fixture-plate'
+                ? ['linuxcnc', 'uccnc', 'grbl', 'grblhal', 'generic'].map(id => ({ id, name: id === 'linuxcnc' ? 'fixture-plate' : id, setups: project.setups }))
+                : [{ id: 'uccnc', name: 'soft-jaws', setups: project.setups },
+                  ...project.setups.map((s, i) => ({ id: 'uccnc', name: `jaw-${i + 1}`, setups: [s] }))]
+              return jobs.map(job => {
+                const result = post.postProject(project, job.setups, configs[job.id], {
+                  mode: 'combined', pauseBetweenSetups: true, baseName: job.name, ext: 'nc',
+                  modelRefsVerifiedSinceLoad: state.modelRefsVerifiedSinceLoad,
+                })
+                if (!result.ok) throw new Error(`${job.name}: ${JSON.stringify(result.diagnostics)}`)
+                return { relativePath: `examples/${folder}/${job.name}.nc`, gcode: result.combined.gcode,
+                  operations: job.setups.reduce((n, s) => n + s.operations.filter(o => o.enabled).length, 0) }
+              })
+            }
             return dialects.map(id => {
               const original = configs[id]
               const header = `LienCAM ${version} - ${title} - ${id}`
@@ -118,11 +168,12 @@ export async function postAll({ check = false, overrides = {}, only } = {}) {
               return { dialect: id, gcode: result.combined.gcode, operations: expected.length }
             })
           } finally { restores.reverse().forEach(restore => restore()) }
-        }, { json, dialects: DIALECTS, version, title: example.name })
+        }, { json, dialects: DIALECTS, version, title: example.name, folder: example.folder, companionsOnly })
         for (const output of posted) {
-          const filename = `${example.stem}-${output.dialect}.nc`
-          const file = path.join(ROOT, 'examples/gcode', filename)
-          const bytes = Buffer.from(output.gcode, 'utf8')
+          const filename = output.relativePath ?? `${example.stem}-${output.dialect}.nc`
+          const file = output.relativePath ? path.join(ROOT, output.relativePath) : path.join(ROOT, 'examples/gcode', filename)
+          const bytes = Buffer.from(toolLengthOnly
+            ? refreshToolLengths(readFileSync(file, 'utf8'), output.gcode) : output.gcode, 'utf8')
           if (check) {
             if (!existsSync(file) || !readFileSync(file).equals(bytes)) differences.push(filename)
           } else {
@@ -136,7 +187,7 @@ export async function postAll({ check = false, overrides = {}, only } = {}) {
     }
     const expected = files.map(f => f.filename).sort()
     const actual = readdirSync(path.join(ROOT, 'examples/gcode')).filter(f => f.endsWith('.nc')).sort()
-    if (!only && JSON.stringify(actual) !== JSON.stringify(expected)) differences.push('examples/gcode/: unexpected or missing files')
+    if (!only && !companionsOnly && JSON.stringify(actual) !== JSON.stringify(expected)) differences.push('examples/gcode/: unexpected or missing files')
     return { ...discovery, version, files, differences }
   } finally {
     await browser?.close(); await server.close()
@@ -147,9 +198,23 @@ export async function postAll({ check = false, overrides = {}, only } = {}) {
 
 if (isMain(import.meta.url)) {
   const result = await postAll({ check: process.argv.includes('--check'),
+    toolLengthOnly: process.argv.includes('--tool-length-only'),
+    companionsOnly: process.argv.includes('--companions-only'),
     overrides: JSON.parse(process.env.LIENCAM_EXAMPLE_OVERRIDES || '{}'),
     only: process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1].split(',') : undefined })
   console.log(`WO2383_RESULT=${JSON.stringify(result)}`)
+  // A writing run re-pins its own receipts (posts, this host's pins, project-file pins; or the companions).
+  // --write-host-pins writes only hosts.<arch> of the post pins (an arm64 host adds its own row this way).
+  if (!process.argv.includes('--check') && !process.argv.includes('--no-receipts')) {
+    const at = process.argv.indexOf('--cause')
+    const commit = execFileSync('git', ['rev-parse', '--short=10', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()
+    const cause = at > 0 ? process.argv[at + 1] : `Example regen on ${commit}`
+    const full = !process.argv.includes('--only')
+    const refreshed = process.argv.includes('--write-host-pins') ? [writeHostPins(result, { full })]
+      : process.argv.includes('--companions-only') ? refreshCompanionReceipts(result, { cause, full })
+      : refreshPostReceipts(result, { cause, full, writeRecomputePins: !process.argv.includes('--tool-length-only') })
+    console.log(`Receipts refreshed: ${refreshed.join(', ')}`)
+  }
   if (result.differences.length) {
     console.error(`Posted examples differ: ${result.differences.join(', ')}`)
     process.exitCode = 1

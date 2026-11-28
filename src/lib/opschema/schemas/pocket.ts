@@ -12,6 +12,7 @@ import type { PocketParams } from '../../cam/types'
 import { defineOpSchema, type ParamChoice, type ParamDecl, type ParamIssue, type ParamValues } from '..'
 import type { MessageKey } from '../../../notices/types'
 import { resolveMessage } from '../../../notices'
+import { planarPlanParamsIn, planarPlanVirtual } from './2d/planarPlan'
 
 const AREA = 'ui2-opschema.wo3283'
 const label = (name: string): MessageKey => `${AREA}:pocket.${name}`
@@ -22,7 +23,7 @@ const choices = (set: string, values: readonly string[]): readonly ParamChoice[]
 /** Stored values the old fields fall back to (the clearance trim's default allowance and the
  *  floor hop's default height; pinned against their CAM constants by the WO-3283 test). */
 const DEFAULT_CLEARANCE_ALLOWANCE_MM = 0.25
-const DEFAULT_FLOOR_HOP_MM = 0.3
+const DEFAULT_FLOOR_HOP_MM = defaultLinking.floorHopMm!
 /** Gentle-corner engagement limits as fractions of the tool diameter (pinned against
  *  gentleEngagementLimits by the WO-3283 test). */
 const GENTLE_ENGAGEMENT_MIN_RATIO = 0.05
@@ -37,8 +38,6 @@ const PANEL_LINKING: LinkingParams = {
   rampLength: 5,
   leadInRadius: 0,
   leadOutRadius: 0,
-  retractType: 'full',
-  transitionType: 'safe_height',
 }
 
 const fill = (v: ParamValues) => v['params.fillStrategy'] as PocketParams['fillStrategy']
@@ -82,6 +81,9 @@ const params: readonly ParamDecl[] = [
   { key: 'params.cornerReliefGentle', type: 'boolean', default: defaultPocketParams.cornerReliefGentle ?? false, labelKey: label('cornerReliefGentle'), group: 'custom:corners', advanced: true, visible: relieved },
   // null follows the tool (a quarter of its diameter), as an absent value does in the old editors
   { key: 'params.cornerReliefEngagement', type: 'number', quantity: 'length', step: 0.1, default: defaultPocketParams.cornerReliefEngagement ?? null, labelKey: label('cornerReliefEngagement'), helpKey: help('cornerReliefEngagement'), group: 'custom:corners', advanced: true, visible: v => relieved(v) && v['params.cornerReliefGentle'] === true },
+  ...planarPlanParamsIn({ label, help, choice: (set, value) => `${AREA}:choice.${set}.${value}` as MessageKey }),
+  // WO-3388: the window's Minimize Z travel, in this file's own word area
+  { key: 'heights.minimizeZTravel', type: 'boolean', default: true, labelKey: label('minimizeZTravel'), helpKey: help('minimizeZTravel'), group: 'heights' },
 ]
 
 /** The stored entry its fill strategy cannot run is the one cross-field problem: the old
@@ -98,6 +100,7 @@ function checkEntry(values: ParamValues): readonly ParamIssue[] {
 }
 
 export const POCKET_SCHEMA = defineOpSchema({ opType: 'pocket_2d', params }, {
+  virtual: planarPlanVirtual,
   absent: {
     'params.boundarySource': 'geometry',
     'params.fillStrategy': 'outside_in',
@@ -170,4 +173,6 @@ export const POCKET_SCHEMA = defineOpSchema({ opType: 'pocket_2d', params }, {
     }
   },
   check: checkEntry,
+  // WO-3295: the picked region and the boundary author the height plan (read-only on a stored Pocket)
+  heightAuthoring: ['params.geometryId', 'params.boundarySource'],
 })

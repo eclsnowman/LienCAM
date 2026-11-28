@@ -39,7 +39,7 @@ const passes: PassParams = {
 const linking: LinkingParams = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 0,
   leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 // Unevenly sampled circle: dense on one arc, sparse on the opposite arc. A
@@ -110,8 +110,23 @@ describe('buildBoreToolpath — WO-1512 circle-fit center', () => {
     expect(arcs.length).toBeGreaterThan(0)
 
     for (const m of arcs) {
-      expect(m.cx).toBeCloseTo(fit.center.x, 3)
-      expect(m.cy).toBeCloseTo(fit.center.y, 3)
+      if (m.role === 'lead_in') {
+        // WO-3398/3403: the finish step-out is a semicircle between
+        // opposite sides of the rough and finish orbits, not a hole orbit.
+        // Pin its geometry too, rather than dropping it from the center check.
+        const previous = moves[moves.indexOf(m) - 1]
+        const finishRadius = r - makeTool().diameter / 2
+        const roughRadius = finishRadius - passes.stockToLeave
+        expect(radiusFrom(previous, fit.center.x, fit.center.y)).toBeCloseTo(roughRadius, 3)
+        expect(radiusFrom(m, fit.center.x, fit.center.y)).toBeCloseTo(finishRadius, 3)
+        expect(m.cx).toBeCloseTo((previous.x + m.x) / 2, 3)
+        expect(m.cy).toBeCloseTo((previous.y + m.y) / 2, 3)
+        expect(Math.hypot(m.x - m.cx!, m.y - m.cy!)).toBeCloseTo((roughRadius + finishRadius) / 2, 3)
+        expect(m.z).toBe(previous.z)
+      } else {
+        expect(m.cx).toBeCloseTo(fit.center.x, 3)
+        expect(m.cy).toBeCloseTo(fit.center.y, 3)
+      }
     }
     // The fit itself must land close to the true analytic center.
     expect(fit.center.x).toBeCloseTo(cx, 3)

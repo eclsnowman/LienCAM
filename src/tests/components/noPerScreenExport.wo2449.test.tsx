@@ -15,10 +15,10 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 } })
 
 const { useCamStore } = await import('../../store')
-const { SettingsModal } = await import('../../components/modals/SettingsModal')
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
-const { SetupModal } = await import('../../components/modals/SetupModal')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { SettingsModal } = await import('../support/newUiSurfaces')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
+const { SetupModal } = await import('../support/newUiSurfaces')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { collectExportGroups } = await import('../../lib/exportCenter')
 const { MacroEditor } = await import('../../components/machine/MacroEditor')
 const { parkCarrierMachine, saveParkMachineRecord } = await import('../../store/machineActionsStore')
@@ -43,7 +43,7 @@ describe('WO-2449 screens carry no export control of their own', () => {
   it('Tool Library has no CSV export button', () => {
     render(createElement(ToolLibraryModal))
     act(() => useCamStore.getState().openModal('tool-library'))
-    expect(screen.getByText('All')).toBeTruthy()
+    expect(screen.getByTestId('tool-library-window')).toBeTruthy()
     noButton(/^csv$/i)
   })
 

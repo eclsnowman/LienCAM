@@ -57,7 +57,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   } satisfies Storage,
 })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 // -- fixtures -----------------------------------------------------------------
@@ -413,7 +413,7 @@ describe('WO-288 setup dialog', () => {
     act(() => { useCamStore.getState().openModal('new-setup') })
 
     // The dialog offers it, by name, and defaults to "not a second side".
-    const parentSelect = screen.getByTestId('setup-second-side-of') as HTMLSelectElement
+    const parentSelect = screen.getByTestId('setup-second-side-of').querySelector('select') as HTMLSelectElement
     expect(parentSelect.value).toBe('')
     expect(screen.getByRole('option', { name: 'Top side' })).not.toBeNull()
     expect(screen.queryByTestId('setup-second-side-axis')).toBeNull()
@@ -421,7 +421,7 @@ describe('WO-288 setup dialog', () => {
     act(() => { fireEvent.change(parentSelect, { target: { value: 'side-1' } }) })
 
     // Naming the first side reveals the axis choice - the app never guesses it.
-    const axisSelect = screen.getByTestId('setup-second-side-axis') as HTMLSelectElement
+    const axisSelect = screen.getByTestId('setup-second-side-axis').querySelector('select') as HTMLSelectElement
     expect(axisSelect.value).toBe('x')
     act(() => { fireEvent.change(axisSelect, { target: { value: 'y' } }) })
 
@@ -430,10 +430,10 @@ describe('WO-288 setup dialog', () => {
     // Operator's order, so what is asserted here is the holding itself - the
     // controls that must not be editable - not the sentence that described it.
     expect(screen.queryByTestId('setup-second-side-summary')).toBeNull()
-    expect((screen.getByTestId('stock-work-offset-select') as HTMLSelectElement).disabled).toBe(true)
-    expect((document.querySelector('select.wcs-stock-select') as HTMLSelectElement).disabled).toBe(true)
+    expect((screen.getByTestId('stock-work-offset-select').querySelector('select') as HTMLSelectElement).getAttribute('aria-disabled')).toBe('true')
+    expect((screen.getByTestId('setup-stock-select').querySelector('select') as HTMLSelectElement).getAttribute('aria-disabled')).toBe('true')
 
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /Create Setup/ })) })
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
 
     const setups = useCamStore.getState().project.setups
     expect(setups).toHaveLength(2)
@@ -459,7 +459,7 @@ describe('WO-288 setup dialog', () => {
     installViewport([stock])
     render(React.createElement(SetupModal))
     act(() => { useCamStore.getState().openModal('new-setup') })
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /Create Setup/ })) })
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
 
     expect(useCamStore.getState().project.setups[1].flipOf).toBeUndefined()
   })
@@ -472,15 +472,15 @@ describe('WO-288 setup dialog', () => {
     act(() => { useCamStore.getState().openModal('new-setup') })
 
     act(() => {
-      fireEvent.change(screen.getByTestId('setup-second-side-of'), {
+      fireEvent.change(screen.getByTestId('setup-second-side-of').querySelector('select')!, {
         target: { value: 'side-loose' },
       })
     })
 
     expect(screen.getByTestId('setup-second-side-refusal').textContent)
       .toContain('does not zero on a stock corner')
-    expect((screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement).disabled)
-      .toBe(true)
+    expect((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).getAttribute('aria-disabled'))
+      .toBe('true')
     // Nothing was written on the way past the refusal.
     expect(useCamStore.getState().project.setups).toHaveLength(1)
   })
@@ -504,13 +504,13 @@ describe('WO-288 setup dialog', () => {
     expect(tab('gizmo').disabled).toBe(false)
 
     act(() => {
-      fireEvent.change(screen.getByTestId('setup-second-side-of'), { target: { value: 'side-1' } })
+      fireEvent.change(screen.getByTestId('setup-second-side-of').querySelector('select')!, { target: { value: 'side-1' } })
     })
 
     // Committed: every way out of stock-corner mode is held with the stock,
     // the corner and the offset, and the dialog says so.
     for (const mode of ['corner', 'snap', 'manual', 'gizmo'] as const) {
-      expect(tab(mode).disabled).toBe(true)
+      expect(tab(mode).getAttribute('aria-disabled')).toBe('true')
     }
     // Click Manual anyway - the exact path that produced the unbound flip.
     act(() => { fireEvent.click(tab('manual')) })
@@ -518,10 +518,10 @@ describe('WO-288 setup dialog', () => {
     // The mode did not move: no hand-typed origin inputs, and the corner
     // picker is still there. (The summary readout it used to assert was
     // stripped dialog-wide by WO-1182.)
-    expect(document.querySelector('.wcs-manual')).toBeNull()
-    expect(document.querySelector('.wcs-corner-picker')).not.toBeNull()
+    expect(screen.queryByTestId('setup-origin-x')).toBeNull()
+    expect(screen.queryByTestId('setup-pick-stock-corner')).not.toBeNull()
 
-    const createButton = screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement
+    const createButton = screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement
     expect(createButton.disabled).toBe(false)
     act(() => { fireEvent.click(createButton) })
 
@@ -548,18 +548,18 @@ describe('WO-288 setup dialog', () => {
 
     // The other way in: type an origin FIRST, then declare the second side.
     act(() => { fireEvent.click(screen.getByTestId('setup-origin-mode-manual')) })
-    expect(document.querySelector('.wcs-manual')).not.toBeNull()
+    expect(screen.queryByTestId('setup-origin-x')).not.toBeNull()
 
     act(() => {
-      fireEvent.change(screen.getByTestId('setup-second-side-of'), { target: { value: 'side-1' } })
+      fireEvent.change(screen.getByTestId('setup-second-side-of').querySelector('select')!, { target: { value: 'side-1' } })
     })
 
     // Naming it moves the form back onto the block rather than leaving a typed
     // origin under a recorded relationship.
-    expect(document.querySelector('.wcs-manual')).toBeNull()
-    expect(screen.getByTestId('setup-origin-mode-manual').getAttribute('disabled')).not.toBeNull()
+    expect(screen.queryByTestId('setup-origin-x')).toBeNull()
+    expect(screen.getByTestId('setup-origin-mode-manual').getAttribute('aria-disabled')).not.toBeNull()
 
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /Create Setup/ })) })
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'OK' })) })
 
     const created = useCamStore.getState().project.setups[1]
     expect(created.flipOf).toEqual({ setupId: 'side-1', axis: 'x' })
@@ -574,7 +574,7 @@ describe('WO-288 setup dialog', () => {
     render(React.createElement(SetupModal))
     act(() => { useCamStore.getState().openEditSetup('side-1') })
 
-    expect(screen.getByText('Edit Setup')).not.toBeNull()
+    expect(screen.getByTestId('setup-form-card')).toBeTruthy()
     expect(screen.queryByTestId('setup-second-side-of')).toBeNull()
   })
 })

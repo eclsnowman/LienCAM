@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1560: the TYPED DRO GOTO was never tested under the E-STOP latch.
@@ -44,6 +45,8 @@ vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../l
   // CNCViewport has private members, so a jsdom stub cannot be structurally
   // assignable to its constructor type. The export key remains checked here.
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -182,13 +185,13 @@ const { useUiPrefs } = await import('../../store/uiPrefs')
 
 const EVIDENCE = join(
   process.cwd(),
-  'src', 'tests', 'evidence', 'SESSION-2026-09-14', 'machine-2026-09-14',
+  'src', 'tests', 'fixtures', 'SESSION-2026-09-14', 'machine-2026-09-14',
   'session-estopfix.ws-frames.ndjson',
 )
 
 function recordedStatusFrames(): MachineStatus[] {
   const frames: MachineStatus[] = []
-  for (const line of readFileSync(EVIDENCE, 'utf8').split('\n')) {
+  for (const line of readFileSync(fixturePath(EVIDENCE), 'utf8').split('\n')) {
     if (!line) continue
     const outer = JSON.parse(line) as { dir?: string; payload?: string }
     if (outer.dir !== 'rx' || !outer.payload) continue

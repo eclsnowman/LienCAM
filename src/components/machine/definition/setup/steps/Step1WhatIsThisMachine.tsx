@@ -1,3 +1,5 @@
+import { machineControllerDefinition } from '../../../../../types'
+import { machineTravel } from '../../../../../types'
 import { textFor, useText } from '../../../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
@@ -25,7 +27,7 @@ export interface Step1Props {
 }
 
 function ensureDefinition(editDraft: Step1Props['editDraft']): void {
-  editDraft((m) => (m.controllerDefinition
+  editDraft((m) => (machineControllerDefinition(m)
     ? m
     : { ...m, controllerDefinition: createDefaultControllerDefinition(AXIS_NAMES) }))
 }
@@ -53,7 +55,7 @@ export function Step1WhatIsThisMachine({ draft, editDraft, onFilled }: Step1Prop
         ...m,
         name: imported.profileName?.trim() || m.name,
         controller: 'uccnc',
-        travel: imported.travel ?? m.travel,
+        travel: imported.travel ?? machineTravel(m),
         controllerDefinition: imported.definition!,
         unsentSettings: imported.unsent,
       }, imported.toolSetter))

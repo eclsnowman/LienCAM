@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -13,11 +14,11 @@ import { cylinderApprox, shuffleTriangles } from './fixtures';
 
 const PLATTE_FIXTURE = 'src/tests/mesh/fixtures/obj_1_Platte C.stl';
 const PROVENANCE = JSON.parse(
-  readFileSync('src/tests/evidence/WO-244/fixture-provenance.json', 'utf8'),
+  readFileSync(fixturePath('src/tests/fixtures/WO-244/fixture-provenance.json'), 'utf8'),
 ) as { stlBytes: number; stlSha256: string };
 
 function loadSampleMachinePlate(): MeshBuffers {
-  return importStl(readFileSync(PLATTE_FIXTURE)).mesh;
+  return importStl(readFileSync(fixturePath(PLATTE_FIXTURE))).mesh;
 }
 
 function isFlatAtZ(chain: MeshEdgeChain, z: number): boolean {
@@ -116,7 +117,7 @@ function reconnectingSharpPrism(): MeshBuffers {
 
 describe('WO-244: imported STL feature edges become stable pickable chains', () => {
   it("uses Operator's exact embedded STL and yields one top outer profile plus five top hole loops", () => {
-    const bytes = readFileSync(PLATTE_FIXTURE);
+    const bytes = readFileSync(fixturePath(PLATTE_FIXTURE));
     expect(bytes.byteLength).toBe(PROVENANCE.stlBytes);
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(PROVENANCE.stlSha256);
 

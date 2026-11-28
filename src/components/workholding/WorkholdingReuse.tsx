@@ -24,6 +24,7 @@ import { WORKHOLDING_FILE_SUFFIX } from '../../lib/workholding/reuse'
 import { applyViseDrawPoses } from './viseViewport'
 import { applyClampDrawings, type ClampDrawTarget } from './clampViewport'
 import { selectClamp } from './ClampEditor'
+import { beginCardCreation } from '../../store/cardCreation'
 
 type VpHandle = ClampDrawTarget & {
   setSTLVisible(id: string, visible: boolean): void
@@ -43,8 +44,10 @@ export function isWorkholdingFileName(name: string): boolean {
 
 /** Place another vise from `instanceId`'s definition and select it. Returns its id. */
 export function placeAnotherVise(instanceId: string): string | null {
+  const done = beginCardCreation()
   const id = useCamStore.getState().placeAnotherWorkholding(instanceId)
   if (id) selectClamp(id)
+  done()
   return id
 }
 
@@ -71,6 +74,7 @@ export async function exportWorkholdingToFile(instanceId: string): Promise<boole
  */
 export async function importWorkholdingFromFile(file: File): Promise<string | null> {
   const text = await file.text()
+  const done = beginCardCreation()
   const result = await useCamStore.getState().importWorkholdingFile(text)
   if (!result) {
     say(words("WorkholdingReuse.could_not_be_read_as_a_vise", { value1: file.name }))
@@ -97,6 +101,7 @@ export async function importWorkholdingFromFile(file: File): Promise<string | nu
   const name = definition?.name ?? words("WorkholdingReuse.workholding")
   if (result.instanceId) {
     selectClamp(result.instanceId)
+    done()
     say(words("WorkholdingReuse.imported_the_vise_from", { value1: name, value2: file.name }))
     return result.instanceId
   }

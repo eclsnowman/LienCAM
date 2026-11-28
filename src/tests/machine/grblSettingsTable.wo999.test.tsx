@@ -21,7 +21,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 const machineSession = await import('../../lib/machine/machineSession')
-const { SettingsModal } = await import('../../components/modals/SettingsModal')
+const { MachineWindow, openMachineDefinition, closeMachineWindow } = await import('../../ui2/machine')
 const { useCamStore } = await import('../../store')
 const { axisSoftLimitStatementKey } = await import('../../lib/machine/resolvedMachineMotion')
 const { useMachineControl } = await import('../../store/machineControlStore')
@@ -36,16 +36,17 @@ function fakeController(overrides: Partial<MachineController> = {}): MachineCont
   } as unknown as MachineController
 }
 
-function openSettings(): void {
-  render(<SettingsModal />)
-  act(() => useCamStore.getState().openModal('settings'))
+function openSettings(page: 'controller' | 'allSettings' = 'controller'): void {
+  render(<MachineWindow />)
+  act(() => openMachineDefinition(page))
+  if (page === 'allSettings') fireEvent.click(screen.getByTestId('machine-capabilities').querySelector('button')!)
 }
-
 function editSetting(key: number, value: string): void {
   const input = screen.getByLabelText(`Edit GRBL setting $${key}`)
   fireEvent.change(input, { target: { value } })
-  fireEvent.click(screen.getByTestId(`settings-grbl-row-${key}`).querySelector('button')!)
+  fireEvent.blur(input)
 }
+const field = (key: number) => screen.getByLabelText(`Edit GRBL setting $${key}`) as HTMLInputElement
 
 beforeEach(() => {
   memory.clear()
@@ -55,10 +56,11 @@ beforeEach(() => {
   useCamStore.setState({
     project: {
       ...originalProject,
-      machine: { ...originalProject.machine, controller: 'grbl' },
+      machine: { ...originalProject.machine, id: 'wo999-grbl', controller: 'grbl', controllerDefinition: createDefaultControllerDefinition() },
     },
   })
   useMachineControl.setState({
+    connectionPhase: 'connected',
     connectionKind: 'serial',
     settings: { 10: '3', 130: '500.000' },
   })
@@ -66,6 +68,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  closeMachineWindow()
   vi.restoreAllMocks()
   useCamStore.getState().closeModal()
   useCamStore.setState({ project: originalProject })
@@ -172,122 +175,52 @@ describe('WO-999 write, then re-read proof', () => {
   })
 })
 
-describe('WO-999 rendered table', () => {
-  it('renders every reported raw value, omits unsent keys, and labels ownership', () => {
+describe('WO-999 rendered New UI Machine window', () => {
+  it('shows reported raw values only for keys the controller sent', () => {
     openSettings()
-
-    expect(screen.getByTestId('settings-grbl-reported-10').textContent).toBe('3')
-    expect(screen.getByTestId('settings-grbl-reported-130').textContent).toBe('500.000')
-    expect(screen.queryByTestId('settings-grbl-row-11')).toBeNull()
-    expect(screen.getAllByText('GRBL controller')).toHaveLength(2)
-
-    const software = screen.getByTestId('settings-software-capabilities-table')
-    expect(software.textContent).toContain('Homing order / back-off')
-    expect(software.textContent).toContain('Probing routines')
-    expect(software.textContent).toContain('Coolant / vacuum M-code relays')
-    expect(software.textContent).toContain('Per-axis soft limits')
-    expect(software.textContent).toContain('Spindle ramps')
-    expect(software.textContent).toContain('LienCAM software')
+    expect(field(10).value).toBe('3')
+    expect(field(130).value).toBe('500.000')
+    expect(screen.queryByTestId('machine-def-grbl-row-11')).toBeNull()
+    expect(screen.getByTestId('machine-def-grbl-settings').textContent).toContain('controller')
   })
-
-  it('never renders definition defaults as machine-stated capability values', () => {
+  it('does not promote definition defaults or another controller vocabulary into stated capabilities', () => {
     const definition = createDefaultControllerDefinition()
-    const machine = {
-      ...originalProject.machine,
-      id: 'wo999-hand-built-grbl',
-      name: 'Hand-built GRBL',
-      controller: 'grbl' as const,
-      controllerDefinition: definition,
+    const mount = (controllerDefinition = definition, grblSettings = {}) => {
+      cleanup()
+      closeMachineWindow()
+      useCamStore.setState({ project: { ...originalProject, machine: { ...originalProject.machine,
+        id: 'wo999-grbl', controller: 'grbl', controllerDefinition, grblSettings } } })
+      openSettings('allSettings')
     }
-    act(() => useCamStore.setState({
-      project: { ...originalProject, machine },
-    }))
-    openSettings()
-
-    const homing = screen.getByText('Homing order / back-off').closest('tr')!
-    const limits = screen.getByText('Per-axis soft limits').closest('tr')!
-    expect(homing.textContent).toContain(
-      'back-off Z not stated, X not stated, Y not stated',
-    )
-    expect(limits.textContent).toContain(
-      'X not stated..not stated, Y not stated..not stated, Z not stated..not stated',
-    )
-    expect(homing.textContent).not.toContain('Z 2')
-    expect(limits.textContent).not.toContain('X 0..0')
-
-    // WO-1642: UCCNC's key names are NOT this GRBL machine's words. Stating
-    // them on a GRBL machine states nothing.
-    const uccncWords = {
-      ...definition,
-      stated: [
-        { controller: 'uccnc' as const, key: 'axessettingscontrolX.Homebackoff' },
-        { controller: 'uccnc' as const, key: 'axessettingscontrolX.Softlimitnegative' },
-        { controller: 'uccnc' as const, key: 'axessettingscontrolX.Softlimitpositive' },
-      ],
-    }
-    act(() => useCamStore.setState({
-      project: {
-        ...originalProject,
-        machine: { ...machine, controllerDefinition: uccncWords },
-      },
-    }))
-    expect(homing.textContent).not.toContain('X 2')
-    expect(limits.textContent).not.toContain('X 0..0')
-
-    // Stated in its own vocabulary - the app's controller-neutral soft-limit
-    // statements for X and GRBL's own $27 pull-off - the values appear.
-    const statedDefinition = {
-      ...definition,
-      stated: [
-        { controller: 'grbl' as const, key: axisSoftLimitStatementKey('X', 'min') },
-        { controller: 'grbl' as const, key: axisSoftLimitStatementKey('X', 'max') },
-      ],
-    }
-    act(() => useCamStore.setState({
-      project: {
-        ...originalProject,
-        machine: { ...machine, controllerDefinition: statedDefinition, grblSettings: { 27: '2' } },
-      },
-    }))
-
-    expect(homing.textContent).toContain('X 2')
-    expect(limits.textContent).toContain('X 0..0')
-    expect(limits.textContent).toContain('Y not stated..not stated')
+    mount()
+    expect(screen.getByTestId('machine-capability-homing').textContent).toContain('Z not stated')
+    expect(screen.getByTestId('machine-capability-softLimits').textContent).toContain('X not stated')
+    expect(screen.getByTestId('machine-capability-softLimits').textContent).not.toContain('X 0..0')
+    const unrelated = { ...definition, stated: [{ controller: 'uccnc' as const, key: 'axessettingscontrolX.Homebackoff' }] }
+    mount(unrelated)
+    expect(screen.getByTestId('machine-capability-homing').textContent).not.toContain('X 2')
+    mount({ ...definition, stated: [{ controller: 'grbl' as const, key: axisSoftLimitStatementKey('X', 'min') }, { controller: 'grbl' as const, key: axisSoftLimitStatementKey('X', 'max') }] }, { 27: '2' })
+    expect(screen.getByTestId('machine-capability-homing').textContent).toContain('X 2')
+    expect(screen.getByTestId('machine-capability-softLimits').textContent).toContain('X 0..0')
+    expect(screen.getByTestId('machine-capability-softLimits').textContent).toContain('Y not stated')
   })
-
-  it('shows the controller readback after an accepted edit', async () => {
-    vi.spyOn(machineSession, 'writeGrblSettingAndReadBack')
-      .mockImplementation(async (key, attempted) => {
-        expect([key, attempted]).toEqual([130, '600.000'])
-        act(() => useMachineControl.getState().applySetting(130, '599.875'))
-        return { ok: true, key, value: '599.875' }
-      })
+  it('shows controller readback after an accepted edit, rather than the attempted value', async () => {
+    vi.spyOn(machineSession, 'writeGrblSettingAndReadBack').mockImplementation(async (key, attempted) => {
+      expect([key, attempted]).toEqual([130, '600.000'])
+      act(() => useMachineControl.getState().applySetting(130, '599.875'))
+      return { ok: true, key, value: '599.875' }
+    })
     openSettings()
-
     editSetting(130, '600.000')
-
-    await waitFor(() => {
-      expect(screen.getByTestId('settings-grbl-reported-130').textContent).toBe('599.875')
-      expect(screen.getByTestId('settings-grbl-status').textContent)
-        .toBe('Controller read back $130=599.875.')
-    })
-    expect((screen.getByLabelText('Edit GRBL setting $130') as HTMLInputElement).value)
-      .toBe('599.875')
+    await waitFor(() => expect(field(130).value).toBe('599.875'))
+    expect(screen.getByTestId('machine-def-grbl-status').textContent).toContain('599.875')
   })
-
-  it('keeps the reported value unchanged and says so after a refusal', async () => {
-    vi.spyOn(machineSession, 'writeGrblSettingAndReadBack')
-      .mockResolvedValue({ ok: false, reason: 'error: Invalid statement' })
+  it('keeps the reported value unchanged and explains a refused edit', async () => {
+    vi.spyOn(machineSession, 'writeGrblSettingAndReadBack').mockResolvedValue({ ok: false, reason: 'error: Invalid statement' })
     openSettings()
-
     editSetting(10, '999')
-
-    await waitFor(() => {
-      expect(screen.getByTestId('settings-grbl-status').textContent)
-        .toBe('Refused: error: Invalid statement')
-    })
-    expect(screen.getByTestId('settings-grbl-reported-10').textContent).toBe('3')
-    expect((screen.getByLabelText('Edit GRBL setting $10') as HTMLInputElement).value).toBe('3')
+    await waitFor(() => expect(screen.getByTestId('machine-def-grbl-status').textContent).toContain('error: Invalid statement'))
+    expect(field(10).value).toBe('3')
     expect(useMachineControl.getState().settings[10]).toBe('3')
   })
 })

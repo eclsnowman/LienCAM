@@ -9,7 +9,7 @@ import type { SketchOffset } from './sketcher/sketchLayer'
  * part's other layers, and Finish bakes the unchanged local entities back to
  * the same place.
  *
- * Replaces the 2026-07-22 rule (src/lib/viewport/sketchEditorOffset.ts) that
+ * Replaces the 2026-07-22 rule (sketchEditorOffset.ts, since deleted) that
  * posed only nest seeds and drew every other owner at the workspace origin.
  * The operator, 2026-10-15, on Full Suite's Leadscrew_Stepper_Mount (placed at
  * x = -79.9): "It moves part of that sketch to the right, not where it
@@ -22,9 +22,10 @@ import type { SketchOffset } from './sketcher/sketchLayer'
  */
 export function resolveSketchEditorPose(
   geometry: readonly ImportedGeometry[],
-  sketch: { layerId: string; ownerGeometryId?: string },
+  sketch: { currentLayerId: string; ownerGeometryId?: string },
 ): SketchOffset | undefined {
-  const holdsLayer = (g: ImportedGeometry) => g.layers2d?.some((l) => l.id === sketch.layerId) ?? false
+  // WO-3357: a sketch holds many layers; its current layer finds the part when no owner is recorded.
+  const holdsLayer = (g: ImportedGeometry) => g.layers2d?.some((l) => l.id === sketch.currentLayerId) ?? false
   const owner = (sketch.ownerGeometryId
     ? geometry.find((g) => g.id === sketch.ownerGeometryId && holdsLayer(g))
     : undefined) ?? geometry.find(holdsLayer)

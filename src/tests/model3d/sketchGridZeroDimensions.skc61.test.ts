@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { buildPlaneGrid } from '../../components/model3d/sceneRuntime'
 import { BASE_PLANE_FRAMES } from '../../components/model3d/workbench/basePlanes'
+import { buildFloorGridGlyph, FLOOR_GRID_LINE_ALPHA, FLOOR_GRID_TOKEN } from '../../components/model3d/workbench/genesisGlyphs'
+import { asNumber } from '../../theme/viewportColors'
 import { sketchSessionStore } from '../../components/model3d/workbench/sketchSessionStore'
 import {
   WORKBENCH_AXIS_X_ENTITY_ID,
@@ -11,6 +13,19 @@ import { createBlankSketch } from '../../lib/sketch/blankSketch'
 
 afterEach(() => {
   sketchSessionStore.__reset()
+})
+
+describe('P2-24 sketch grid matches the floor grid', () => {
+  it('uses the floor grid colour token and its line opacity', () => {
+    const grid = buildPlaneGrid(BASE_PLANE_FRAMES.xy, 10, 200).children[0] as THREE.GridHelper
+    const floorMesh = buildFloorGridGlyph().children[0] as THREE.Mesh
+    const floorColor = (floorMesh.material as THREE.ShaderMaterial).uniforms.uColor.value as THREE.Color
+    const colors = grid.geometry.getAttribute('color')
+    const expected = new THREE.Color(asNumber(FLOOR_GRID_TOKEN))
+    expect(floorColor.getHex()).toBe(expected.getHex())
+    expect(new THREE.Color(colors.getX(0), colors.getY(0), colors.getZ(0)).getHex()).toBe(expected.getHex())
+    expect((grid.material as THREE.LineBasicMaterial).opacity).toBe(FLOOR_GRID_LINE_ALPHA)
+  })
 })
 
 describe('SKC-61 zero-dimension Model sketch grid', () => {
@@ -28,6 +43,12 @@ describe('SKC-61 zero-dimension Model sketch grid', () => {
 
     const group = buildPlaneGrid(BASE_PLANE_FRAMES.xy, 25, 200)
     const grid = group.children[0] as THREE.GridHelper
+    // P2-24 re-pin: the 0.08 package guide opacity left the sketch grid invisible; it now
+    // follows the floor grid (see the P2-24 test below).
+    const material = grid.material as THREE.LineBasicMaterial
+    expect(material.opacity).toBe(FLOOR_GRID_LINE_ALPHA)
+    expect(material.transparent).toBe(true)
+    expect(material.depthWrite).toBe(false)
     const positions = grid.geometry.getAttribute('position')
     const colors = grid.geometry.getAttribute('color')
 

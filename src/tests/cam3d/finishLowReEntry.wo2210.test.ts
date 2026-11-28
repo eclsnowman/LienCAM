@@ -122,23 +122,27 @@ describe('WO-2210 low re-entry on raw stock (buildLinkedPath, proven stock top)'
     const traverseZ = Math.max(HEIGHTS.clearanceZ, STOCK_TOP + TRAVERSE_STANDOFF_MM)
     const descents = rapidDescents(moves, m => m.t === 'rapid')
     // The first approach and one per retract link: 8 entries, every link retracts (P1 fails at stepover 1 > r 0.8).
-    expect(descents).toHaveLength(1)
+    expect(descents).toHaveLength(passes.length)
     for (const m of moves.filter(isRapid)) {
       expect(m.z, 'a rapid below the proven top + standoff').toBeGreaterThanOrEqual(STOCK_TOP + TRAVERSE_STANDOFF_MM - EPS)
       expect(m.z, 'no rapid above the traverse plane').toBeLessThanOrEqual(traverseZ + EPS)
     }
-    // Between passes the tool lifts to the stock top + standoff, not to Clearance.
-    const interior = moves.slice(1, -1).filter(isRapid)
-    expect(interior.length).toBeGreaterThan(0)
-    for (const m of interior) {
-      if (m === descents[0]) continue
-      expect(m.z).toBeCloseTo(STOCK_TOP + TRAVERSE_STANDOFF_MM, 9)
+    // Raw-floor crossings use Smart Retract; only the vertical arrival may
+    // descend to the original entry's stock-top standoff.
+    for(let i=1;i<moves.length-1;i++) {
+      const a=moves[i-1],b=moves[i]
+      if(isRapid(b)&&(a.x!==b.x||a.y!==b.y))expect(Math.min(a.z,b.z)).toBeGreaterThanOrEqual(HEIGHTS.retractZ)
     }
-    // Each entry's first fed move leaves the stock top + standoff, not Feed Height.
+    // Each entry's lead-in leaves the stock top + standoff. P1-H2 (TEST-WRONG
+    // relabel, Architect ruling 11-11): onto this uncut stock the rapid stops at
+    // Feed Height and a vertical feed plunge reaches the standoff first.
     for (let i = 1; i < moves.length; i++) {
       if (moves[i - 1].t === 'rapid' && moves[i].t === 'feed') {
-        expect(moves[i].role).toBe('lead_in')
-        expect(moves[i - 1].z).toBeCloseTo(STOCK_TOP + TRAVERSE_STANDOFF_MM, 9)
+        expect(moves[i - 1].z).toBeCloseTo(HEIGHTS.feedZ, 9)
+        // P1-H2 descent shape (Architect 11-12): the fed air leg is a lead-in at cutting feed.
+        expect(moves[i]).toMatchObject({ role: 'lead_in', x: moves[i - 1].x, y: moves[i - 1].y })
+        expect(moves[i].z).toBeCloseTo(STOCK_TOP + TRAVERSE_STANDOFF_MM, 9)
+        expect(moves[i + 1].role).toBe('lead_in')
       }
     }
     // Every pass cut end to end (WO-2209).
@@ -153,25 +157,22 @@ describe('WO-2210 low re-entry on raw stock (buildLinkedPath, proven stock top)'
     expect(cuts(moves)).toEqual(expected)
   })
 
-  it('the lift is lower and the entry ramp shorter than over the traverse plane from Feed Height', async () => {
+  it('stock proof lowers travel while retaining every cutting pass', async () => {
     const passes = reliefPasses(4)
     const low = await buildLinkedPath(passes, HEIGHTS, POLICY, sampler)
     const plane = await buildLinkedPath(passes, { ...HEIGHTS, materialTopZ: undefined }, POLICY, sampler)
-    /** xy length of the entry ramps. */
-    const fed = (ms: IrMove[]) => ms.reduce((sum, m, i) =>
-      m.role === 'lead_in' && i > 0 ? sum + Math.hypot(m.x - ms[i - 1].x, m.y - ms[i - 1].y) : sum, 0)
-    expect(fed(plane)).toBeGreaterThan(0)
-    expect(fed(low)).toBeLessThan(0.7 * fed(plane))
+    // Unknown stock starts its cutting entry at Clearance; its ramp may no
+    // longer fit. Entry-ramp length is not a clearance or timing oracle.
     expect(Math.max(...low.slice(1, -1).filter(isRapid).map(m => m.z))).toBeLessThan(Math.max(...plane.slice(1, -1).filter(isRapid).map(m => m.z)))
     expect(cuts(low)).toEqual(cuts(plane))
   })
 
-  it('an authored Feed Height below the proven top + standoff is kept (this only lowers)', async () => {
-    const heights: PathBuildHeights = { ...HEIGHTS, feedZ: STOCK_TOP + 0.5, retractZ: STOCK_TOP + 0.5 }
+  it('an authored Feed Height below the proven top + standoff cannot force an unsafe rapid', async () => {
+    const heights: PathBuildHeights = { ...HEIGHTS, feedZ: STOCK_TOP + TRAVERSE_STANDOFF_MM / 2, retractZ: STOCK_TOP + TRAVERSE_STANDOFF_MM / 2 }
     const moves = await buildLinkedPath(reliefPasses(3), heights, POLICY, sampler)
     const entries = moves.filter((m, i) => m.t === 'rapid' && i + 1 < moves.length && moves[i + 1].t === 'feed')
     expect(entries.length).toBe(3)
-    for (const m of entries) expect(m.z).toBe(heights.feedZ)
+    for (const m of entries) expect(m.z).toBeGreaterThanOrEqual(STOCK_TOP + TRAVERSE_STANDOFF_MM)
     for (const m of moves.slice(1, -1).filter(isRapid)) expect(m.z).toBeLessThanOrEqual(STOCK_TOP + TRAVERSE_STANDOFF_MM + EPS)
   })
 })
@@ -180,7 +181,10 @@ describe('WO-2210 low re-entry after a rough (lowerFinishLinksOverRemovedStock, 
   it('every rapid descent ends at or above the remaining material under the cutter + standoff', async () => {
     const remaining = roughedRelief()
     const passes = reliefPasses(8)
-    const built = toToolpath(await buildLinkedPath(passes, HEIGHTS, POLICY, sampler))
+    // Exercise the legacy lowerer with its authored low plane. The migrated
+    // builder's default Smart Retract is deliberately outside that lowerer's remit.
+    const lowPlane=STOCK_TOP+TRAVERSE_STANDOFF_MM
+    const built = toToolpath(await buildLinkedPath(passes, {...HEIGHTS,retractZ:lowPlane,feedZ:lowPlane}, POLICY, sampler))
     const result = lowerFinishLinksOverRemovedStock({ moves: built, tool: BALL, remaining, clearanceZ: HEIGHTS.clearanceZ })
     expect(result.candidates, 'every link between passes is a candidate').toBe(passes.length - 1)
     // Every rapid that ends lower than it started, and every rapid the tool leaves at feed (a landing).
@@ -206,7 +210,9 @@ describe('WO-2210 low re-entry after a rough (lowerFinishLinksOverRemovedStock, 
 
   describe('only the links it was built for, never higher than built', () => {
     const FLAT = { ...BALL, type: 'flat_end_mill', diameter: 6 } as unknown as Tool
-    /** A 40 x 40 x 10 block machined flat to Z 2: the low plane is 11, Clearance 20. */
+    // Spec L7: authored low planes follow the common proven-top gap.
+    const lowPlane = 10 + TRAVERSE_STANDOFF_MM
+    /** A 40 x 40 x 10 block machined flat to Z 2; Clearance 20. */
     const floor = (): StockState => {
       const state = createStockState({ minX: 0, minY: 0, minZ: 0, maxX: 40, maxY: 40, maxZ: 10 }, 0.5)
       return { ...state, topZ: new Float32Array(state.topZ.length).fill(2) }
@@ -237,19 +243,19 @@ describe('WO-2210 low re-entry after a rough (lowerFinishLinksOverRemovedStock, 
     })
 
     it('links on the low plane lower onto the floor + standoff when they are the only kind', () => {
-      const result = lowerFinishLinksOverRemovedStock({ moves: path(11, 11), tool: FLAT, remaining: floor(), clearanceZ: 20 })
+      const result = lowerFinishLinksOverRemovedStock({ moves: path(lowPlane, lowPlane), tool: FLAT, remaining: floor(), clearanceZ: 20 })
       expect(result.candidates).toBe(2)
       const interior = result.moves.slice(1, -1).filter(isRapid)
-      expect(Math.max(...interior.map(m => m.z))).toBeLessThanOrEqual(11 + EPS)
+      expect(Math.max(...interior.map(m => m.z))).toBeLessThanOrEqual(lowPlane + EPS)
       for (const m of rapidDescents(result.moves, isRapid)) expect(m.z).toBeGreaterThanOrEqual(2 + TRAVERSE_STANDOFF_MM - 1e-3)
       expect(interior.some(m => m.z < 4)).toBe(true)
     })
 
     it('with a Clearance link in the same path, a low-plane link stays exactly as built', () => {
-      const moves = path(20, 11)
+      const moves = path(20, lowPlane)
       const result = lowerFinishLinksOverRemovedStock({ moves, tool: FLAT, remaining: floor(), clearanceZ: 20 })
       expect(result.candidates).toBe(1)
-      // The second link (lift to 11, across, plunge) is the builder's, move for move.
+      // The second link (lift to lowPlane, across, plunge) stays as authored.
       expect(result.moves.slice(-5)).toEqual(moves.slice(-5))
       for (const m of result.moves.slice(1, -1).filter(isRapid)) expect(m.z).toBeLessThanOrEqual(20 + EPS)
     })

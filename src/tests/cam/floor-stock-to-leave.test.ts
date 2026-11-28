@@ -47,7 +47,7 @@ function heights(bottom = BOTTOM): HeightParams {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const square = (id: string, s: number): LoopData => ({
@@ -188,7 +188,7 @@ describe('floorStockToLeave — adaptive clearing (engine)', () => {
   const payload = (floorStock?: number, floorFinish?: boolean): ACWorkerPayload => ({
     opId: 'op1', setupId: 's1',
     params: {
-      geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+      geometryId: 'g1', loopIds: [],
       stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
       helixDiameter: 90, tolerance: 0.02,
       ...(floorFinish !== undefined ? { floorFinish } : {}),
@@ -197,7 +197,7 @@ describe('floorStockToLeave — adaptive clearing (engine)', () => {
     passes: { stepdown: 3, stepover: 1.2, stockToLeave: 0, finishPasses: 0, springPasses: 0,
       ...(floorStock !== undefined ? { floorStockToLeave: floorStock } : {}) },
     linking: { entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 1, leadOutRadius: 1,
-      retractType: 'full', transitionType: 'safe_height' },
+      },
     tool: flatTool(6),
     loops: [square('L0', 20)],
     wcsOrigin: { x: 0, y: 0, z: 0 },

@@ -43,7 +43,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function makePocketParams(over: Partial<PocketParams> = {}): PocketParams {
@@ -98,6 +98,18 @@ function engagedPoints(moves: ReturnType<typeof buildPocketToolpath>): Pt2[] {
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 describe('Pocket 2D — inside-out entry on an annular pocket (island keep-out)', () => {
+  it('keeps an inside-out helix inside a narrow pocket by edge clearance', () => {
+    const outer = rectLoop('narrow', 'contour', -4, -9, 4, 9)
+    const payload = makePayload(makePocketParams(), [outer])
+    payload.passes = { ...passes, stockToLeave: 0, stepover: 2.1 }
+    const moves = buildPocketToolpath(payload)
+    const entry = moves.filter(m => m.role === 'helix' && m.z <= 0)
+    expect(entry.length).toBeGreaterThan(0)
+    // Independent rectangular wall truth: full 3 mm cutter, not its centre alone.
+    expect(Math.max(...entry.map(m => Math.abs(m.x) + TOOL_R))).toBeLessThanOrEqual(4 + 1e-6)
+    expect(Math.max(...entry.map(m => Math.abs(m.y) + TOOL_R))).toBeLessThanOrEqual(9 + 1e-6)
+  })
+
   const moves   = buildPocketToolpath(makePayload(makePocketParams(), [OUTER, ISLAND]))
   // passes.stockToLeave is 0.5 — the keep-out must include the island wall stock.
   const keepOut = islandKeepOut(ISLAND, passes.stockToLeave ?? 0)
@@ -256,4 +268,17 @@ describe('Pocket 2D — inside-out control (no island): behaviour unchanged', ()
     expect(Math.min(...radii)).toBeGreaterThan(0.1)
     expect(Math.max(...radii) - Math.min(...radii)).toBeLessThan(1e-6)
   })
+})
+
+describe('Pocket 2D — picks nest by where they lie, not by their type', () => {
+  it('an STL opening (hole) around an island top (contour) cuts like the drawing picks', () => {
+    // On an STL the pocket opening in the top face loads as a 'hole' and the island's
+    // top as a 'contour': the reverse of a drawing. Pocket refused it as an island
+    // outside every boundary; it nests by containment now, as 2D Adaptive does.
+    const stl = buildPocketToolpath(makePayload(makePocketParams(), [
+      { ...OUTER, type: 'hole' }, { ...ISLAND, type: 'contour' },
+    ]))
+    expect(stl).toEqual(moves)
+  })
+  const moves = buildPocketToolpath(makePayload(makePocketParams(), [OUTER, ISLAND]))
 })

@@ -10,7 +10,37 @@
 
 import type { SolverMode, NestStyle, Spacing } from '../../lib/cam/nesting/types'
 import type { CreateNestParams } from '../../store'
+import type { ImportedGeometry, NestRecord } from '../../types'
+import type { PickEntry } from './useNestForm'
+import { groupLoopsByTopLevelOuter } from '../../lib/cam/nesting/partGroups'
 import { CREATE_NEST_TEST_DEFAULTS } from '../../lib/cam/nesting/createNestDefaults'
+
+// The form and picker use the same defaults without a second engine import in the form.
+export { CREATE_NEST_TEST_DEFAULTS }
+
+/** Keep only consumed/missing rows editable as their new owned seed copies after Calculate.
+ *  The grouping is the same helper createNest uses, including disconnected outlines. */
+export function picksAfterNestCalculation(
+  pick: Record<string, PickEntry>, requested: CreateNestParams['sources'],
+  before: readonly ImportedGeometry[], after: readonly ImportedGeometry[],
+  created: NestRecord['sources'],
+): Record<string, PickEntry> {
+  let next: Record<string, PickEntry> | null = null
+  let cursor = 0
+  for (const src of requested) {
+    const original = before.find(g => g.id === src.geometryId)
+    if (!original) continue
+    const loops = (src.outline ?? original.loops ?? []).filter(l => l.closed && l.points.length >= 3)
+    const count = loops.length === 0 ? 0 : src.outline ? 1 : groupLoopsByTopLevelOuter(loops, original.loops ?? loops).length
+    const copies = created.slice(cursor, cursor + count)
+    cursor += count
+    if (after.some(g => g.id === src.geometryId)) continue
+    next ??= { ...pick }
+    delete next[src.geometryId]
+    for (const copy of copies) next[copy.geometryId] = { included: true, quantity: copy.quantity, locked: !!copy.locked }
+  }
+  return next ?? pick
+}
 
 /** One row of the modal's part picker. */
 export interface NestPickerRow {

@@ -1,8 +1,9 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-3153: Full Suite's saved Adaptive Clearing 1 was planned by an older
 // adaptive engine (10 rapids) yet carried the same stamp a fresh compute
-// writes today (2,736 rapids), so Simulate played the old path while Control
+// writes today, so Simulate played the old path while Control
 // posted the new one. Both claims here go through the production entries:
 // File Open (loadProjectFromFile), the mounted SimulationPanel, the store's
 // computeOperationToolpath with the production toolpath worker in-thread, and
@@ -12,7 +13,8 @@ import { createElement } from 'react'
 import * as THREE from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { Operation, ToolpathMove } from '../../types'
+import type { Operation, Project, ToolpathMove } from '../../types'
+import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
 import { CNCViewport } from '../../lib/viewport/CNCViewport'
 
 const memory = new Map<string, string>()
@@ -44,16 +46,43 @@ class InProcessToolpathWorker {
 const { useCamStore } = await import('../../store')
 // A spy lives on in every later state object; each test starts from the real compute.
 const realCompute = useCamStore.getState().computeOperationToolpath
-const { operationGenerationIsCurrent } = await import('../../lib/cam/generationFingerprint')
+const { operationGenerationIsCurrent, projectOperationFingerprint, withGeneratorRevision } = await import('../../lib/cam/generationFingerprint')
+const { migrateProjectData } = await import('../../store/migrations/projectMigrations')
 const { SimulationPanel } = await import('../../components/simulation/SimulationPanel')
 
 // The shipped demo was regenerated after the revision; its selected pre-refresh artifact keeps
 // the older engine's 10-rapid Adaptive Clearing 1 this test opens.
-const FULL_SUITE = readFileSync('src/tests/evidence/WO-2935/attempt6/modeled.camproject', 'utf8')
+// WO-3357 (4f2b9327a9f) deliberately refuses the old sketch shape. This test
+// isolates generator freshness: retain the historical moves, express their
+// sketches in the landed WO-3363 layer shape, and stamp the inputs as revision
+// 1 would. No current-generator claim is attached to an old-generator path.
+const fixture = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2935/attempt6/modeled.camproject'), 'utf8'))
+for (const geometry of fixture.geometry) {
+  for (const sketch of geometry.sketches ?? []) {
+    if (Array.isArray(sketch.layers)) continue
+    const layer = geometry.layers2d?.find((candidate: { id: string }) => candidate.id === sketch.layerId)
+    sketch.layers = [{ id: sketch.layerId, name: layer?.name ?? 'Sketch 1', color: layer?.color ?? '#5c78cc',
+      lineLook: 'solid', visible: true, locked: false }]
+    sketch.currentLayerId = sketch.layerId
+    delete sketch.layerId
+  }
+}
+const fixtureProject = migrateProjectData(fixture) as Project
+for (const setup of fixtureProject.setups) for (const op of setup.operations) {
+  op.generationFingerprint = withGeneratorRevision(op.type, 1, () =>
+    projectOperationFingerprint(fixtureProject, setup, op, op.resolvedHeights!))
+}
+const FULL_SUITE = JSON.stringify(fixtureProject)
 const saved = JSON.parse(FULL_SUITE) as { setups: { id: string; operations: (Operation & { dependsOnPredecessors?: boolean })[] }[] }
 const SETUP_ID = saved.setups[0].id
 const ADAPTIVE = saved.setups[0].operations.find(op => op.name === 'Adaptive Clearing 1')!
 const rapids = (moves: readonly ToolpathMove[] | undefined) => (moves ?? []).filter(move => move.type === 'rapid').length
+// WO-3471 deliberately changes return routing and rapid counts. Freshness
+// means regenerated cutting motion and the current stamp, not a 2,000-rapid floor.
+function expectRenewedMoves(op: Operation) {
+  expect(op.toolpathMoves).not.toEqual(ADAPTIVE.toolpathMoves)
+  expect(op.toolpathMoves?.some(move => move.type === 'feed' && move.role === 'cut')).toBe(true)
+}
 const adaptive = () => useCamStore.getState().project.setups.find(s => s.id === SETUP_ID)!
   .operations.find(op => op.id === ADAPTIVE.id)!
 const current = (op: Operation, setupId = SETUP_ID) => {
@@ -105,18 +134,18 @@ describe('WO-3153: a path an older generator saved is not current', () => {
     }
     // Round 4: Generate All also moved these five paths under an unchanged
     // stamp (drill, contour_2d, adaptive_3d, parallel_3d); they renew too.
-    // Face 1's planner did not change, so it stays current.
+    // Face's shared link migration renews the historical revision-1 path too.
     const later = state.project.setups.filter(s => s.id !== SETUP_ID)
       .flatMap(other => other.operations.map(op => [op.name, current(op, other.id)]))
     expect(Object.fromEntries(later)).toEqual({
-      'Drill 2': false, 'X part - 6mm rough': false, 'Face 1': true,
+      'Drill 2': false, 'X part - 6mm rough': false, 'Face 1': false,
       '3D Rough 1': false, '3D Finish 3': false, 'Contour 2': false,
     })
     await act(async () => { await useCamStore.getState().computeOperationToolpath(SETUP_ID, ADAPTIVE.id) })
     const computed = adaptive()
     expect(computed.status, computed.errorMessage).toBe('ready')
     expect(current(computed)).toBe(true)
-    expect(rapids(computed.toolpathMoves)).toBeGreaterThan(2000)
+    expectRenewedMoves(computed)
     expect(computed.generationFingerprint).not.toBe(ADAPTIVE.generationFingerprint)
   }, 120_000)
 
@@ -155,9 +184,13 @@ describe('WO-3153: a path an older generator saved is not current', () => {
         played.add(source)
       }
     }
-    expect(played.size, 'Simulate plays the saved 10-rapid path').toBeGreaterThan(2000)
-    // In setup order, each once: a predecessor regenerates before what reads it.
-    expect(compute.mock.calls.map(call => call[1])).toEqual(saved.setups[0].operations.map(o => o.id))
+    // Below, the complete regenerated path must equal the production reference,
+    // and every regenerated rapid must be represented in the played windows.
+    // The shared-link migrations also renew the saved Pocket, Bore and Face
+    // revisions. Every operation in this historical setup must renew in order.
+    expect(compute.mock.calls.map(call => call[1])).toEqual(
+      saved.setups[0].operations.map(o => o.id),
+    )
     for (const o of setupOps()) expect(o.status, `${o.name}: ${o.errorMessage}`).toBe('ready')
     const op = adaptive()
     expect(JSON.stringify(op.toolpathMoves)).toBe(reference) // regenerated, never relabelled
@@ -209,8 +242,8 @@ describe('WO-3153: a path an older generator saved is not current', () => {
     expect(op.status, op.errorMessage).toBe('ready')
     expect(current(op)).toBe(true)
     expect(op.feedrateOverride?.feedRate).toBe(321)
-    expect(rapids(op.toolpathMoves)).toBeGreaterThan(2000)
-    expect(screen.getByRole('slider', { name: 'Simulation position' })).toBeTruthy()
+    expectRenewedMoves(op)
+    expect(await screen.findByRole('slider', { name: 'Simulation position' }, { timeout: 5_000 })).toBeTruthy()
   }, 400_000)
 
   it('a regeneration that settles still outdated on the same inputs is not repeated', async () => {
@@ -235,8 +268,23 @@ describe('WO-3153: a path an older generator saved is not current', () => {
   const settle = async () => { for (let i = 0; i < 20; i++) await act(async () => { await Promise.resolve() }) }
   // The auditor's route: leave Simulate, File Open, select Adaptive Clearing 1, Simulate.
   const reopen = async () => { setMode('toolpath'); await openFullSuite(); selectAdaptive() }
-  const succeed = (setupId: string, opId: string) =>
-    useCamStore.getState().updateOperation(setupId, opId, { status: 'ready' })
+  // Spec L3: publication now checks potential stock consumers even if their
+  // last usage flag is false. A lifecycle mock must publish a complete claim,
+  // rather than relabel an outdated operation with no result as ready.
+  const succeed = (setupId: string, opId: string) => {
+    const state = useCamStore.getState()
+    const project = { ...state.project, toolLibrary: state.toolLibrary }
+    const setup = project.setups.find(candidate => candidate.id === setupId)!
+    const operation = setup.operations.find(candidate => candidate.id === opId)!
+    const resolvedHeights = operation.resolvedHeights ?? ADAPTIVE.resolvedHeights!
+    state.updateOperation(setupId, opId, {
+      status: 'ready',
+      toolpathMoves: ADAPTIVE.toolpathMoves,
+      resolvedHeights,
+      resolvedHeightPlan: smartHeightPlanFixture(operation, resolvedHeights),
+      generationFingerprint: projectOperationFingerprint(project, setup, operation, resolvedHeights),
+    })
+  }
 
   it('reopening the older saved project after a successful renewal renews it again', async () => {
     await openFullSuite()
@@ -248,8 +296,8 @@ describe('WO-3153: a path an older generator saved is not current', () => {
     await vi.waitFor(() => expect(compute.mock.calls.length, 'the reopened project is never renewed').toBe(2),
       { timeout: 5_000, interval: 50 })
     await vi.waitFor(() => expect(current(adaptive())).toBe(true), { timeout: 200_000, interval: 100 })
-    expect(rapids(adaptive().toolpathMoves)).toBeGreaterThan(2000)
-    expect(screen.getByRole('slider', { name: 'Simulation position' })).toBeTruthy()
+    expectRenewedMoves(adaptive())
+    expect(await screen.findByRole('slider', { name: 'Simulation position' }, { timeout: 5_000 })).toBeTruthy()
     // Current now: leaving and re-entering Simulate renews nothing.
     setMode('toolpath')
     setMode('simulation')

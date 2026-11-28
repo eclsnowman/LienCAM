@@ -35,6 +35,15 @@ export interface CensusEntry {
 }
 
 export const STATE_CENSUS: Readonly<Record<string, CensusEntry>> = {
+  // P4-77: owners introduced by P2-31 and P1-84, after the page census was cut.
+  ui4RepaintNowRef: { ruling: 'internal', note: 'useUi4Overlays installs the current overlay repaint callback; useBodyPresentation calls it during a drag. The overlay inputs are classified separately; this callback carries no scene value.' },
+  ui4RepaintQueuedRef: { ruling: 'internal', note: 'useBodyPresentation coalesces overlay repaints into one microtask during a preview drag. Scheduling flag only, reset before invoking ui4RepaintNowRef.' },
+  filletPreviewShownRef: { ruling: 'internal', note: 'Mirror of filletPreviewState.status used by previewStatus to avoid publishing redundant drag updates; no independent preview or scene data.' },
+  chamferPreviewShownRef: { ruling: 'internal', note: 'Mirror of chamferPreviewState.status used by previewStatus to avoid publishing redundant drag updates; no independent preview or scene data.' },
+  extrudePreviewShownRef: { ruling: 'internal', note: 'Mirror of extrudePreviewState.status used by previewStatus to avoid publishing redundant drag updates; no independent preview or scene data.' },
+  lastFinishedSketchIdRef: { ruling: 'internal', note: 'usePackageSketch records the last finished sketch id; useHistoryAndTree uses it only to seed the next create dialog when no available sketch is selected. It paints nothing independently of the DAG or dialog.' },
+  // New UI default, M5: datum picking added a current-dialog mirror.
+  dialogNowRef: { ruling: 'internal', note: 'Mirror of dialog for the datum-pick transition setter; no independent scene state.' },
   // ---- captured directly in DebugSceneExport's own fields ---------------------------------------
   displayMode: { ruling: 'captured', note: 'DebugSceneExport.displayMode field.' },
 
@@ -58,6 +67,8 @@ export const STATE_CENSUS: Readonly<Record<string, CensusEntry>> = {
   activeUi4ToolRef: { ruling: 'internal', note: 'ref mirror of activeUi4Tool kept current for an async effect closure -- see activeUi4Tool.' },
   // WO-3324: classify the state added by WO-3244 (Mirror preview), WO-3202 (shared Resize Hole results) and the STL fillet dialog.
   mirrorPreview: { ruling: 'transient', note: "WO-3244: the Mirror dialog's preview body state (idle/ready) - painted as a preview body while the dialog is open, retired on close; never history." },
+  featurePatternPreview: { ruling: 'transient', note: "WO-3247: the Feature Pattern dialog's preview state, painted only while that dialog is open and retired on close; never history, like mirrorPreview." },
+  featurePatternPreviewRef: { ruling: 'internal', note: 'WO-3247: generation counter, disposable preview handle and saved visibility restored when the preview retires; bookkeeping behind featurePatternPreview, no independent presentation.' },
   mirrorPreviewRef: { ruling: 'internal', note: 'WO-3244: generation counter + handle of the Mirror preview body so a newer choice retires the older preview. No scene effect of its own.' },
   resizeHoleResultsRef: { ruling: 'internal', note: 'WO-3202: per-body recognizeFeatures results shared by the Resize Hole pick and hover paths; bookkeeping behind resizeHoleVerdictsTick. No scene effect.' },
   resizeHoleFeatureSelectionRef: { ruling: 'internal', note: 'WO-3202: the feature selection last made by a Resize Hole pick, read back through getResizeHoleFeatureSelection. No scene effect.' },
@@ -95,6 +106,10 @@ export const STATE_CENSUS: Readonly<Record<string, CensusEntry>> = {
   pickHoverInfo: {
     ruling: 'transient',
     note: "Provably gated to the SAME three armed-pick modes (pushPullMode 'arm', dressUpPickMode!=='none', sketchMode 'pick-face' -- handlePickHover's own only three branches) those modes' skipped[] entries already name; cannot be live independent of them.",
+  },
+  pickVertexHover: {
+    ruling: 'transient',
+    note: 'Pick preview: the vertex under the cursor while a datum pick is armed (the snap marker and the ghost point). Cleared whenever a command starts; a hover aid like pickHoverInfo, never saved.',
   },
   // WO-216 extrude end-condition target picks: armed-pick affordance state,
   // same class as pickHoverInfo - live only while a pick is armed, its
@@ -155,6 +170,7 @@ export const STATE_CENSUS: Readonly<Record<string, CensusEntry>> = {
   },
   massBodySelectId: { ruling: 'skip-when-live', note: 'Mass-properties body dropdown selection, always-docked panel -- named in skipped[] whenever non-null.' },
   materialId: { ruling: 'skip-when-live', note: 'Mass-properties material choice, always-docked panel -- named in skipped[] whenever not the BUILTIN_MATERIALS[0] default.' },
+  lastDocMaterialId: { ruling: 'internal', note: 'Design tree (11-01): the document material materialId last followed -- a mirror of project.designSettings.materialId (already in the project), so it carries no user state of its own.' },
   customDensity: { ruling: 'skip-when-live', note: 'Mass-properties custom-density override, always-docked panel -- named in skipped[] whenever not the 2.7 default.' },
   massProps: {
     ruling: 'internal',
@@ -893,4 +909,8 @@ export const STATE_CENSUS: Readonly<Record<string, CensusEntry>> = {
   },
   kernelRestartRef: { ruling: 'internal', note: 'WO-2121: the handle that abandons a never-finishing kernel call and restarts the geometry worker (Cancel). Plumbing, draws nothing.' },
   kernelRestartingRef: { ruling: 'internal', note: 'WO-2121: true while Cancel restarts the geometry worker and rebuilds the model; guards re-entry. Plumbing, draws nothing.' },
+  sketchSessionHandlersRef: { ruling: 'internal', note: 'WO-3300: the latest Finish, Cancel and reference-image handlers of the model-face sketch session, read by the commands published through the sketch session seam. Plumbing, draws nothing.' },
+  basePlaneHintIdRef: { ruling: 'internal', note: 'B-22: the console id of the "pick a plane or a flat face" line, so the pill stops showing it once the pick ends. Console plumbing, draws nothing in the scene.' },
+  clickGesture: { ruling: 'internal', note: '11-10: where the canvas press started and whether it became a drag, so an orbit drag is never read as a pick or an empty click. Plumbing, draws nothing.' },
+  toolInUseEventIdRef: { ruling: 'internal', note: '11-04: the console id of the running tool\'s "in use" line, so the pill stops showing it when the tool ends. Console plumbing, draws nothing in the scene.' },
 }

@@ -6,6 +6,7 @@ import { READY, type Availability, type CommandSpec } from '../../commands/types
 import type { MessageKey } from '../../notices/types'
 import type { RailSection, RailTool } from '../../components/model3d/workbench/WorkbenchToolRail'
 import { formModePort } from '../../components/model3d/form/formModePort'
+import { runModelRuntimeTool } from '../../components/model3d/runtime/modelRuntimeTools'
 import { reliefModePort } from '../../components/model3d/relief/reliefModePort'
 import { useReliefStore } from '../../components/model3d/relief/reliefStore'
 import {
@@ -37,6 +38,9 @@ function railCommand(mode: 'form' | 'relief', group: string, row: ToolRow, port:
     place: 'model',
     group: `${mode}-${group}`,
     kind: row.kind,
+    // LATER-26: the Hole callout is the one drawing tool that arrives with its own icon
+    ...(row.id === 'callout' ? { icon: 'hole-callout' as const } : {}),
+    repeatable: !['history', 'display', 'select'].includes(group),
     availability: () => {
       const session = port.get()
       if (session === null) return LOADING_MODEL
@@ -81,7 +85,10 @@ function drawingCommand(group: string, row: ToolRow): CommandSpec {
     if (row.id === 'size-a4') return e.sheetChoice === 'a4'
     return e.tool === row.id
   }
-  return { id: commandIdOf('drawing', row.id), labelKey: row.labelKey, place: 'model', group: `drawing-${group}`, kind: row.kind, availability: available, run, isOn }
+  return { id: commandIdOf('drawing', row.id), labelKey: row.labelKey, place: 'model', group: `drawing-${group}`, kind: row.kind,
+    // LATER-26: the Hole callout is the one drawing tool that arrives with its own icon
+    ...(row.id === 'callout' ? { icon: 'hole-callout' as const } : {}),
+    repeatable: group === 'dimension' || group === 'annotate' || row.id === 'detail', availability: available, run, isOn }
 }
 
 const wb = (key: string): MessageKey => `sketch-and-model-workbench:${key}` as MessageKey
@@ -100,7 +107,9 @@ function enterCommand(mode: 'form' | 'relief', port: Port<{ active: boolean; ope
     group: 'modes',
     kind: 'choice',
     availability: () => (port.get() === null ? LOADING_MODEL : READY),
-    run: () => { const s = port.get(); if (s !== null && !s.active) s.open() },
+    // B-07: the Model rail's own Form / Relief button first, so entering ends what that button ends (an
+    // open tool dialog, a pending New sketch plane pick whose prompt stayed over the mode)
+    run: () => { const s = port.get(); if (s !== null && !s.active && !runModelRuntimeTool(mode)) s.open() },
     isOn: () => port.get()?.active === true,
   }
 }
@@ -136,6 +145,12 @@ export const MODE_COMMANDS: readonly CommandSpec[] = [
     id: 'model.form.finish', labelKey: wb('FormPanel.finishForm'), place: 'model', group: 'form-finish', kind: 'momentary',
     availability: () => (formModePort.get()?.active === true ? READY : LOADING_MODEL),
     run: () => { formModePort.get()?.finish() },
+  },
+  // C2: Form's one way out is the Exit group, Finish Form then Cancel, as in Sketch.
+  {
+    id: 'model.form.cancel', labelKey: wb('FormPanel.cancel'), icon: 'cancel', place: 'model', group: 'exit', kind: 'momentary',
+    availability: () => (formModePort.get()?.active === true ? READY : LOADING_MODEL),
+    run: () => { const s = formModePort.get(); if (s?.active === true) s.cancel() },
   },
   ...RELIEF_GROUPS.flatMap(g => g.tools.map(t => railCommand('relief', g.id, t, reliefModePort))),
   {

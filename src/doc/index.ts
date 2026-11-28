@@ -14,6 +14,7 @@ export * from './regen'
 export * from './params'
 // WO-2978 (WO-2951 G3): the parameter refusal words, shared by the Parameters table and later commands.
 export { formatParamDiag } from './params/format'
+export * from './configuration'
 // WO-2978 (WO-2951 Order A): the one live modeling session per model item.
 export * from './modelSession'
 export * from './folders'

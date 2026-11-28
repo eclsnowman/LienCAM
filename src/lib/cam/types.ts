@@ -1,3 +1,5 @@
+import type { ContourSide } from './contourSide'
+import type { EngraveLinkFacts } from './engraveLinks'
 import type { HeightParams, PassParams, LinkingParams, Tool, ToolHolder, ToolpathMove, FeedrateOverride } from '../../types'
 import type { NestPart, NestStyle, Spacing, SolverMode, Placement } from './nesting/types'
 import type { PatternMachineLimits } from './pattern2d/types'
@@ -280,14 +282,26 @@ export type CornerReliefStyle = 'none' | 'dogbone' | 't_bone' | 'longest_edge'
 /** One loop's holding-tab locations: center fractions, or 'none' (WO-3220). */
 export type ContourTabLocations = number[] | 'none'
 
+/** P4-143: one loop's reading from its part, for the Contour worker. */
+export interface ContourLoopReading {
+  readonly side: 'outer' | 'inner'
+  /** WCS-relative Z (as loopBottoms) Side Auto stops this loop at: a pocket floor, a blind hole's bottom. */
+  readonly floorWcs?: number
+  /** Side Auto cuts it Inside to the end of cut, and no floor under it is known. */
+  readonly unsure?: true
+}
+
 export interface ContourParams {
+  /** Explicit authored preserves the operator's ramp/plunge choice. */
+  entryPolicy?: 'authored' | 'clear_space'
   /** Closed is the legacy/default contour planner. Open machines only open
    *  chains and uses stock-edge entry/exit linking. */
   pathType?: 'closed' | 'open'
   /** Physical cutter side relative to the source chain's point order.
    *  Absent resolves to right for backward compatibility. */
   openSide?: 'left' | 'right'
-  side: 'outer' | 'inner'
+  /** P4-143: Outside, Inside, or Auto ('auto', Auto: the outline Outside, each hole Inside; contourSide.ts). */
+  side: ContourSide
   direction: 'climb' | 'conventional'
   geometryId: string
   loopIds: string[]   // empty → all closed loops in the geometry
@@ -405,6 +419,15 @@ export const DEFAULT_CONTOUR_TABS = {
   count: 4,
 } as const
 
+/** Spec section 7 ("ramped tabs", owner 10-02): a tab whose shape was never chosen is ramped -
+ *  triangular, 45 deg up and down - unless it is narrower than 2 x its height, where the ramps
+ *  would not reach the tab top; that one stays a box. A chosen shape is kept. */
+export function resolveTabShape(
+  params: Pick<ContourParams, 'tabShape'>, width: number, height: number,
+): 'box' | 'triangular' {
+  return params.tabShape ?? (width >= 2 * height - 1e-9 ? 'triangular' : 'box')
+}
+
 /** The four cutting strategies the Contour "Passes" tab exposes as ONE explicit
  *  dropdown (replacing the entangled enableRoughing + enableFinish checkboxes).
  *  Encoding these as a single mode makes the illegal "no cut at all"
@@ -478,6 +501,9 @@ export interface PocketParams {
   /** Boundary source (mirrors facing). Absent (older projects) === 'geometry',
    *  so existing pockets are byte-identical until the user picks Stock. */
   boundarySource?: PocketBoundarySource
+  /** WO-3332: Bottom of cut for the Stock boundary, WCS Z mm. Absent = Smart
+   *  (the part's base, never below the stock bottom). Ignored for Selected geometry. */
+  stockBottomOfCutWcsMm?: number
   direction: 'climb' | 'conventional'
   orderStrategy: 'by_depth' | 'by_region'
   fillStrategy?: 'outside_in' | 'inside_out'  // concentric ring order; default outside_in
@@ -529,7 +555,8 @@ export interface PocketParams {
 export interface DrillParams {
   geometryId: string
   loopIds: string[]                              // closed loops whose centroids are drill centres
-  cycleType: 'simple' | 'peck' | 'chip_break' | 'dwell'
+  /** 'auto' pecks holes deeper than 3 x the drill diameter and drills shallower ones straight. */
+  cycleType: 'auto' | 'simple' | 'peck' | 'chip_break' | 'dwell' | 'tap'
   peckDepth: number                              // mm — axial increment per peck (peck + chip_break)
   chipBreakRetract: number                       // mm — partial retract for chip-break (G73)
   /** mm — shave this much off each successive peck (peck + chip_break). When a
@@ -573,6 +600,8 @@ export interface DrillParams {
 }
 
 export interface DrillWorkerPayload extends HolderClearanceInputs {
+  /** Machine-bounded spindle speed, shared with the post. */
+  spindleRpm?: number
   opId: string
   setupId: string
   params: DrillParams
@@ -589,6 +618,12 @@ export interface DrillWorkerPayload extends HolderClearanceInputs {
    *  CylinderFeature.bottomZ when params.perHoleDepth is set; loops absent from
    *  the map use the op-level bottom plane. */
   holeBottoms?: { [loopId: string]: number }
+  machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
 }
 
 // ── Bore (INT-17A-R5 C1) ─────────────────────────────────────────────────────
@@ -624,6 +659,12 @@ export interface BoreWorkerPayload extends HolderClearanceInputs {
   wcsOrigin: { x: number; y: number; z: number }
   feedrateOverride?: FeedrateOverride
   boreBottoms?: { [loopId: string]: number }
+  machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
 }
 
 // ── Thread Mill ─────────────────────────────────────────────────────────────────
@@ -650,6 +691,12 @@ export interface ThreadMillParams {
   roughingPasses: number                        // legacy explicit radial pass count (used only when radialStepover is unset)
   radialStepover?: number                        // max radial bite per infeed pass (mm); drives the pass count when set
   springPasses: number                           // extra passes at final radius (>=0, default 0)
+  /** WO-3354: how far (mm) the helix runs past the thread TOP - an ascending pass climbs this
+   *  far above it before the lead-out, a descending pass starts this far above it - so the
+   *  tooth clears the top face whatever the Z-zero error. Unset (or negative) = auto,
+   *  max(1 x pitch, 0.5 mm); 0 = end exactly at the thread top (WO-3080). Never above the
+   *  Feed or Retract height. */
+  topOverrun?: number
   leadInOut: 'arc' | 'none'                       // tangent lead default 'arc'
   compensation: 'computer'                        // v1 = computer comp only ('control' is a follow-up)
   heightReference?: ChamferHeightReference        // reference plane the thread TOP rides (default geometry_face)
@@ -680,6 +727,12 @@ export interface ThreadMillWorkerPayload extends HolderClearanceInputs {
   loops: LoopData[]
   wcsOrigin: { x: number; y: number; z: number }
   feedrateOverride?: FeedrateOverride
+  machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
 }
 
 // ── Worker protocol ───────────────────────────────────────────────────────────
@@ -710,7 +763,7 @@ export type ChamferHeightReference =
 export type CoordinateReference = ChamferHeightReference
 
 export interface ChamferParams {
-  /** Absent retains authored Linking entry. This policy is Chamfer-only. */
+  /** Absent retains saved Linking entry; new operations default to clear_space. */
   entryPolicy?: 'authored' | 'clear_space'
   geometryId: string
   loopIds: string[]
@@ -718,6 +771,12 @@ export interface ChamferParams {
    *  'inner' offsets inward (inside profile / inside of a pocket wall).
    *  Falls back to 'outer' for any loop not in this map. */
   loopSides: Record<string, 'outer' | 'inner'>
+  /** The owner 11-27: the operator's flip for every closed loop of this chamfer; it wins over
+   *  loopSides and the hole/outline default. Absent = Auto (src/lib/cam/chamferSide.ts). */
+  side?: 'outer' | 'inner'
+  /** The owner 11-27: for an open path, the side of the path (in its own point order) the cutter runs
+   *  on, as Contour's openSide; the part is on the other side. Absent = Auto (chamferSide.ts). */
+  openSide?: 'left' | 'right'
   /** WO-3021: a loop listed here is cut only over these arc-length intervals
    *  [start, end] (mm along the loop's own point order from points[0]; end may
    *  pass the loop's length and wrap), each as an open pass. A chamfer modeled
@@ -730,6 +789,10 @@ export interface ChamferParams {
   /** Extra Z depth added beyond chamferWidth (mm). Moves contact point up the flute for better
    *  surface speed. XY path shift = tipOffset × tan(angleFromAxisDeg). */
   tipOffset: number
+  /** P7 (the owner 11-25): true = the Chamfer picks its tip offset when it generates (deep enough
+   *  for cutting speed, kept off floors and walls) and `tipOffset` is only the last typed value.
+   *  Absent (every chamfer saved before) = `tipOffset` as stored. Typing a value clears it. */
+  tipOffsetAuto?: boolean
   overlapMm: number
   /** Which plane the chamfer edge sits on. The store resolves this to a WCS Z
    *  before dispatching to the worker, overriding heights.topHeight. */
@@ -754,13 +817,31 @@ export interface ChamferEntryEvidence {
   }[] }
 }
 
-export interface ChamferWorkerPayload extends HolderClearanceInputs {
+export interface ProfileEntryInputs {
+  clearanceAllowanceMm?: number
+  /** World-frame solids belonging to the active stock, including companion models for sketch cuts. */
+  entryPart?: import('./holderClearance').ClearanceMesh
+  /** Independent selected non-model solids, including contained STL sources. */
+  entryParts?: readonly import('./holderClearance').ClearanceMesh[]
+  /** Additional physical solids for departure proof only; never Pocket planning inputs. */
+  entryKeepOuts?: readonly import('./holderClearance').ClearanceMesh[]
+  /** Worker-owned actual protected islands, classified by the Pocket strategy. */
+  entryProtectedIslands?: readonly (readonly { x: number; y: number }[])[]
   entryEvidence?: ChamferEntryEvidence
   /** Actual predecessor provenance; sampled remainingStock is never whole-cell proof. */
   clearSpacePredecessors?: readonly import('./holderClearance').ClearSpacePredecessor[]
   remainingStock?: import('./stockState').StockState
   clearancePart?: import('./holderClearance').ClearanceMesh
   workholding?: readonly import('./holderClearance').ClearanceMesh[]
+}
+
+export interface ChamferWorkerPayload extends HolderClearanceInputs, ProfileEntryInputs {
+  machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
   opId: string
   setupId: string
   params: ChamferParams
@@ -783,16 +864,15 @@ export interface ACParams {
    *  picks Stock. 'stock' clears the whole stock footprint and auto-islands
    *  standing bosses (resolved in the store dispatch, same as pocket). */
   boundarySource?: PocketBoundarySource
+  /** WO-3332: Bottom of cut for the Stock boundary, WCS Z mm. Absent = Smart
+   *  (the part's base, never below the stock bottom). Ignored for Selected geometry. */
+  stockBottomOfCutWcsMm?: number
   // ── LEGACY bespoke-planner fields ──────────────────────────────────────────
   // Inputs of the RETIRED pre-FreeCAD-port planner. The live engine (engine/)
   // ignores every field in this block except `climb`, which is reused as its
   // travel-handedness control. The others stay typed, at
   // inert modal defaults, only so existing ACParams payloads and saved projects
   // keep their shape. Do not present the remaining members as working knobs.
-  /** LEGACY (ignored by the live engine): ideal angular engagement (radians). */
-  targetEngagement: number
-  /** LEGACY (ignored by the live engine): hard engagement cap (radians). */
-  maxEngagement: number
   /** LEGACY (ignored by the live engine): per-step advance distance (mm). */
   stepDistance: number
   /** LEGACY (ignored by the live engine): max heading change per step (radians). */
@@ -924,6 +1004,11 @@ export interface ACWorkerPayload extends HolderClearanceInputs {
   /** Dispatch-time project machine G0 rate (mm/min), also the execution resolver's
    *  fast-traverse default/ceiling. Optional for historical direct-engine callers. */
   machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
   feedrateOverride?: FeedrateOverride
 }
 
@@ -1022,6 +1107,12 @@ export interface FaceParams {
 }
 
 export interface FaceWorkerPayload extends HolderClearanceInputs {
+  machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
   opId: string
   setupId: string
   params: FaceParams
@@ -1114,6 +1205,14 @@ export interface EngraveParams {
   trochoidalWidth?: number
   /** Trochoidal centre advance per orbit (mm). Absent follows the tool: 0.1 x its diameter. */
   trochoidalAdvance?: number
+
+  // ── Follow the surface target (WO-3252) ──
+  /** The one solid (an ImportedGeometry id) a surface-following Engrave
+   *  measures its depth from. Absent: the top of every solid in the scene, as
+   *  before. Independent of the path geometryId/loopIds. Every other solid
+   *  stays check geometry; an id no longer in the project is an error, never
+   *  a fall back to the scene top. */
+  surfaceTargetGeometryId?: string
 }
 
 /** WO-2299: the Engrave Style choices. */
@@ -1123,7 +1222,7 @@ export const ENGRAVE_STYLE_LABELS: Record<EngraveStyle, string> = {
   trochoidal: 'Trochoidal',
 }
 
-export interface EngraveWorkerPayload extends HolderClearanceInputs {
+export interface EngraveWorkerPayload extends HolderClearanceInputs, EngraveLinkFacts {
   opId: string
   setupId: string
   params: EngraveParams
@@ -1157,7 +1256,7 @@ export interface PatternParams {
   spec: unknown
 }
 
-export interface PatternOperationWorkerPayload extends HolderClearanceInputs {
+export interface PatternOperationWorkerPayload extends HolderClearanceInputs, EngraveLinkFacts {
   opId: string
   setupId: string
   params: PatternParams
@@ -1227,7 +1326,7 @@ export interface VCarveParams {
   referencePlaneGeo?: { geoId: string; faceIndex: number; localZ: number }
 }
 
-export interface VCarveWorkerPayload extends HolderClearanceInputs {
+export interface VCarveWorkerPayload extends HolderClearanceInputs, EngraveLinkFacts {
   opId: string
   setupId: string
   params: VCarveParams
@@ -1284,7 +1383,17 @@ export type WorkerResponseMsg =
   | { type: 'NEST_COMPLETE'; nestId: string; placements: Placement[]; unplaced: { partId: string; count: number }[]; utilization: number; sheetUsed: { width: number; height: number }; computeTimeMs: number }
   | { type: 'NEST_ERROR';    nestId: string; message: string }
 
-export interface ContourWorkerPayload extends HolderClearanceInputs {
+export interface ContourWorkerPayload extends HolderClearanceInputs, ProfileEntryInputs {
+  /** Optional planar tolerance shared by the existing fit and final departure
+   * proof. Absence uses the shared fit default; explicit zero is preserved. */
+  tolerance?: number
+
+  machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
   opId: string
   setupId: string
   params: ContourParams
@@ -1293,6 +1402,9 @@ export interface ContourWorkerPayload extends HolderClearanceInputs {
   linking: LinkingParams
   tool: Tool
   loops: LoopData[]
+  /** P4-143: each loop's reading from its part (contourSide.ts readPartLoops): the side Auto cuts it
+   *  on, the floor Auto stops it at, and whether its depth is unproven. Only the store fills it. */
+  loopReadings?: Record<string, ContourLoopReading>
   wcsOrigin: { x: number; y: number; z: number }
   feedrateOverride?: FeedrateOverride
   /** Stock-bottom Z in the same WCS-relative frame as heights.bottomHeight.
@@ -1313,7 +1425,11 @@ export interface ContourWorkerPayload extends HolderClearanceInputs {
   }
 }
 
-export interface PocketWorkerPayload extends HolderClearanceInputs {
+export interface PocketWorkerPayload extends HolderClearanceInputs, ProfileEntryInputs {
+  /** Optional planar tolerance shared by the existing fit and final departure
+   * proof. Absence uses the shared fit default; explicit zero is preserved. */
+  tolerance?: number
+
   opId: string
   setupId: string
   params: PocketParams
@@ -1323,6 +1439,12 @@ export interface PocketWorkerPayload extends HolderClearanceInputs {
   tool: Tool
   loops: LoopData[]
   wcsOrigin: { x: number; y: number; z: number }
+  machineRapidRate?: number
+  machineMotion?: import('./runtime').CutTimeMotion | null
+  machineMaxVelocityMmMin?: { x?: number; y?: number; z?: number }
+  /** The machine's feed ceiling, mm/min: a chip-feed raise never posts above it. */
+  machineFeedCeilingMmMin?: number
+  machineZFeedCeilingMmMin?: number
   feedrateOverride?: FeedrateOverride
 }
 
@@ -1334,4 +1456,7 @@ export interface LoopData {
   points: Array<{ x: number; y: number }>
   closed: boolean
   type: string
+  /** P1-T4a: world Z of a level STL edge chain (Loop2D.z placed on the part).
+   *  Sent to adaptive clearing only; absent on every other loop. */
+  z?: number
 }

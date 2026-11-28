@@ -7,7 +7,7 @@
 // picker or a hand-built annotation.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { SolidsWorkbenchPage } from '../../components/model3d'
 import { createLocalGeomService } from '../../geom'
 import { createFakeSceneRuntime } from '../model3d/fakeSceneRuntime'
@@ -21,6 +21,7 @@ import { modelToSheet } from '../../lib/drawing/annotations'
 import type { DrawingDimension, DrawingDocument, DrawingView } from '../../lib/drawing/document'
 import type { SolidsWorkbenchHooks } from '../../components/model3d'
 import { stubCanvas2d } from '../model3d/stubCanvas2d'
+import { drawingEditorPort } from '../../components/model3d/drawing/drawingModePort'
 
 let restoreCanvas2d: (() => void) | null = null
 
@@ -109,7 +110,9 @@ describe('WO-3114 Drawing diameter on a Top-view circle', () => {
     const id = await createDrawing()
     const before = drawing(id)
 
-    fireEvent.click(screen.getByTestId('drawing-tool-diameter'))
+    // M5 (New UI is the default): the New UI has no sheet toolbar; its Drawing ribbon picks the tool
+    // through the open editor's session (drawingEditorPort), the route used here.
+    act(() => { drawingEditorPort.get()!.chooseTool('diameter') })
     // The top view looks down the hole axis; x=19 is the visible 8 mm circle wall.
     clickSheet(id, modelToSheet(topView(id), [19, 20, 50]))
 

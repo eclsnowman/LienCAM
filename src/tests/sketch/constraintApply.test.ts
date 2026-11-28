@@ -105,7 +105,7 @@ function makeSketch(
   constraints: SketchConstraint[] = [],
   dimensions: SketchDimension[] = [],
 ): Sketch {
-  return { id: 'sk', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
 }
 
 /** The validity-table playground: 2 lines, 2 circles, an arc, 2 points,

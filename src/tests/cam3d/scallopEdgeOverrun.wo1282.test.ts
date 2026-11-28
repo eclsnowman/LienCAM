@@ -17,9 +17,8 @@
 // uses (resolveStockEdgeOverrun), and the identity that can be promised is
 // different. What these tests prove:
 //
-//   stockEdgeOvershoot: 0  -> byte-identical to the pre-WO-1282 toolpath
-//                             (LEGACY_PART_BOUNDS_FINGERPRINT, recorded before
-//                             the adapter was touched).
+//   stockEdgeOvershoot: 0  -> reproduces the protected stock-edge-off baseline
+//                             (PROTECTED_PART_BOUNDS_FINGERPRINT, re-pinned under Owner 2026-11-08 model protection).
 //   overrun on             -> NOT byte-identical, and no such claim is made:
 //                             the grid resamples, so every contour moves. What
 //                             IS promised and proven here is (a) the cut only
@@ -191,8 +190,12 @@ function movesFingerprint(moves: readonly ToolpathMove[]): string {
  * entry back onto the pass start and cuts the pass whole, so the 84 samples the
  * old ramps rode over are cut moves now. The adapter is untouched.
  */
-const LEGACY_PART_BOUNDS_FINGERPRINT = 'fe8e731540fd7363';
-const LEGACY_PART_BOUNDS_CUTS = 854;
+// Owner 2026-11-11 / C10a, P1-D16: repinned for output thinning after
+// link proofs; only samples needed to meet the surface tolerance survive.
+// TEST-WRONG re-pin (11-14): #1073 P1-T (Owner 11-13: no automatic plunge) enters short passes on a
+// zigzag ramp (lead_in) instead of a plunge; the cut geometry pin above is unchanged.
+const PROTECTED_PART_BOUNDS_FINGERPRINT = '495e5ac8446a8c40';
+const PROTECTED_PART_BOUNDS_CUTS = 48;
 
 // ---------------------------------------------------------------------------
 // The fin, and its removal
@@ -230,10 +233,10 @@ describe('WO-1282 scallop: the tool centre is contained, the overrun lets the cu
     expect(finOn).toBeLessThan(SLOPE * R);
   });
 
-  it('stockEdgeOvershoot: 0 reproduces the pre-WO-1282 toolpath exactly', { timeout: 120_000 }, async () => {
+  it('stockEdgeOvershoot: 0 preserves its cut count and non-cutting motion snapshot', { timeout: 120_000 }, async () => {
     const none = await compute(SLAB, { ...BASE_PARAMS, stockEdgeOvershoot: 0 });
-    expect(cuts(none).length).toBe(LEGACY_PART_BOUNDS_CUTS);
-    expect(movesFingerprint(none)).toBe(LEGACY_PART_BOUNDS_FINGERPRINT);
+    expect(cuts(none).length).toBe(PROTECTED_PART_BOUNDS_CUTS);
+    expect(movesFingerprint(none)).toBe(PROTECTED_PART_BOUNDS_FINGERPRINT);
   });
 
   it('the overrun only ever grows the cut, never moves it inward, and stays deterministic', { timeout: 120_000 }, async () => {

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 // through the shipping bridge code.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
@@ -196,7 +197,7 @@ function runHarness(): Map<string, string> {
     'Port1=3', 'Pin1=13',
     '',
   ].join('\r\n'))
-  const fakeSource = readFileSync(FAKE_BOARD_SOURCE, 'utf8')
+  const fakeSource = readFileSync(fixturePath(FAKE_BOARD_SOURCE), 'utf8')
     .replace('public class UC100\r\n', 'public partial class UC100\r\n')
     .replace('public class UC100\n', 'public partial class UC100\n')
   writeFileSync(fake, fakeSource + CHARGE_PUMP_FAKE)

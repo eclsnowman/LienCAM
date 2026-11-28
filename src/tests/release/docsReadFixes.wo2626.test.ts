@@ -2,7 +2,7 @@
 // (src/tests/evidence/WO-2624/DOCS-READ.md F01-F03) and the commercial-name
 // row (F81), pinned against the source truth each row cites rather than
 // against fixed prose, so a later change to that truth fails here too.
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -18,16 +18,21 @@ describe('WO-2626 stranger-read BLOCKS stay fixed', () => {
   it('F01: the kernel build page does not promise the Dockerfile rebuilds the shipped kernel', () => {
     const page = read('docs/wiki/Geometry-Kernel-Build.md')
     const applied = [...read('Dockerfile').matchAll(/patch -p1[^<\n]*<\s*\/liencam-patches\/(\S+\.patch)/g)].map(m => m[1])
-    const shipped = readdirSync(join(root, 'patches')).filter(name => name.endsWith('.patch'))
+    // P5-1's notice names the current OCCT patch set. The patches folder also
+    // holds historical and unrelated-library patches; its count is not a
+    // measurement of what the shipped kernel requires.
+    const shipped = [...read('NOTICE-GEO9.md').split('The complete patch set is:')[1]
+      .split('## Artifact hashes')[0].matchAll(/`patches\/(\S+\.patch)`/g)].map(m => m[1])
     const pinned = /"occt-wasm":\s*"file:vendor\/occt-wasm\/([^"]+)"/.exec(read('package.json'))![1]
     expect(applied.length).toBeGreaterThan(0)
-    if (applied.length < shipped.length) {
+    expect(shipped.length).toBeGreaterThan(0)
+    if (shipped.some(name => !applied.includes(name))) {
       // The recipe is short of the shipped kernel: the page must say so and name what ships.
       expect(page).not.toMatch(/applies the patches, regenerates/)
       expect(page).toContain('does not yet build the kernel we ship')
-      expect(page).toContain(pinned)
-      for (const name of applied) expect(page).toContain(name)
     }
+    expect(page).toContain(pinned)
+    for (const name of applied) expect(page).toContain(name)
     // How to get the package out of the image.
     expect(page).toContain('npm pack')
     expect(page).toContain('docker cp')

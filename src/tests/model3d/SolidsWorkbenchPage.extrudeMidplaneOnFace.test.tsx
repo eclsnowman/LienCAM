@@ -178,7 +178,11 @@ describe('SolidsWorkbenchPage: empty-profile extrude refuses BY NAME through the
     expect(diagText).toMatch(/no longer has a closed profile/i)
 
     // The named refusal surfaces on the feature row -- never a silent no-op.
-    const badge = screen.getByTestId('feature-row-F1').querySelector('[data-testid="feature-status-badge"]')
-    expect(badge?.getAttribute('data-status')).toBe('failed')
+    // The scheduler state settles before React renders the row; under suite
+    // load (x64 public CI 11-10) a synchronous read raced the render.
+    await waitFor(() => {
+      const badge = screen.getByTestId('feature-row-F1').querySelector('[data-testid="feature-status-badge"]')
+      expect(badge?.getAttribute('data-status')).toBe('failed')
+    }, { timeout: 20_000 })
   }, 40_000)
 })

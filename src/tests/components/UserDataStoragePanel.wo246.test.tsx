@@ -72,7 +72,9 @@ describe('WO-246 User Data summary rows', () => {
     render(<UserDataStoragePanel serviceOptions={options(durable)} />)
 
     const rows = await screen.findAllByTestId(/^user-data-row-/)
-    expect(rows).toHaveLength(15)
+    // 16: b510029535 added the shared-libraries collection (Block library, Project templates)
+    expect(rows).toHaveLength(16)
+    expect(screen.getByTestId('user-data-row-shared-libraries')).toBeTruthy()
     for (const row of rows) {
       expect(within(row).getByRole('button').getAttribute('aria-expanded')).toBe('false')
       expect(row.querySelector('.disclosure-body')).toBeNull()

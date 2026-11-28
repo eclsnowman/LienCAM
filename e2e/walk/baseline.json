@@ -1,0 +1,131 @@
+{
+  "about": "What GOOD means for each check of the nightly functional walk (P4-52, RELEASE-READINESS R2). Intent, not what the app does today. good = a FAIL is a real break; ask = the intent is not settled, the owner is asked once. row = the plan row that owns a known break.",
+  "checks": {
+    "walk/build-plate": {
+      "expect": "good",
+      "intent": "A new project, a 100 x 60 sketch with a 20 mm circle on XY, extruded 15 mm with a 6 x 5 mm hole, gives the right volume (the part the other checks use)."
+    },
+    "sketch-on-face/hover-names-face": {
+      "expect": "good",
+      "intent": "Starting a new sketch and hovering the part's top face names that face (flat, facing up, at its height) before you click."
+    },
+    "sketch-on-face/click-opens-sketch-on-face": {
+      "expect": "good",
+      "intent": "Clicking the face opens a sketch lying on it, with the sketch tools ready."
+    },
+    "sketch-on-face/finish-on-screen": {
+      "expect": "good",
+      "intent": "While a sketch is open its Finish and Cancel are on screen, whatever card was open before.",
+      "row": "P1-83"
+    },
+    "sketch-on-face/extrude-starts-on-new-sketch": {
+      "expect": "good",
+      "intent": "Extrude right after finishing a sketch starts on that sketch, not on an older one.",
+      "row": "P1-84"
+    },
+    "sketch-on-face/one-extrude-window": {
+      "expect": "good",
+      "intent": "Extrude opens one card. No second window covers it or blocks its buttons.",
+      "row": "P1-85"
+    },
+    "sketch-on-face/click-unpicks-held-profile": {
+      "expect": "good",
+      "intent": "During Extrude, clicking a region the profile already holds (the auto-picked sketch too) unpicks it; the preview follows.",
+      "row": "P2-26"
+    },
+    "sketch-on-face/click-picks-face-sketch-profile": {
+      "expect": "good",
+      "intent": "During Extrude, clicking inside a sketch region picks that region as the profile, also when the sketch lies on a part face.",
+      "row": "P1-86"
+    },
+    "sketch-on-face/cut-changes-body": {
+      "expect": "good",
+      "intent": "Extruding the rectangle as a 5 mm cut removes material from the part (about 30 x 20 x 5 mm)."
+    },
+    "selection-highlight/design-hover-edge-lights": {
+      "expect": "good",
+      "intent": "In Design with no tool running, hovering an edge lights that edge. The owner 11-22: in Design hover highlight always works, never intermittently; a click selects what is lit."
+    },
+    "selection-highlight/design-click-edge-names-edge": {
+      "expect": "good",
+      "intent": "In Design with no tool running, clicking an edge selects that edge and the properties card names it."
+    },
+    "selection-highlight/design-hover-face-lights": {
+      "expect": "good",
+      "intent": "In Design with no tool running, hovering a face lights that face. The owner 11-22: in Design hover highlight always works, never intermittently; a click selects what is lit."
+    },
+    "selection-highlight/design-click-face-names-face": {
+      "expect": "good",
+      "intent": "In Design with no tool running, clicking a face selects that face and the properties card names it."
+    },
+    "selection-highlight/body-row-click-lights-body": {
+      "expect": "good",
+      "intent": "Clicking a body in the Bodies list lights the whole body in the view."
+    },
+    "selection-highlight/body-row-click-names-body": {
+      "expect": "good",
+      "intent": "Clicking a body in the Bodies list shows that body on the properties card.",
+      "row": "P1-87"
+    },
+    "selection-highlight/fillet-hover-edge-lights": {
+      "expect": "good",
+      "intent": "In Fillet, hovering an edge lights it."
+    },
+    "selection-highlight/fillet-click-edge-named": {
+      "expect": "good",
+      "intent": "In Fillet, clicking an edge adds it and the card counts it (1 edge selected)."
+    },
+    "selection-highlight/preselected-edge-fills-fillet": {
+      "expect": "good",
+      "intent": "An edge selected in Design before Fillet is opened is already in Fillet's edge list (the owner 11-22: select edges, click Fillet, it pre-fills; Escape or Cancel clears)."
+    },
+    "hover-census/fillet-edge-with-preview": {
+      "expect": "good",
+      "intent": "In Fillet, with one edge picked and its preview showing, hovering another edge lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/chamfer-edge-with-preview": {
+      "expect": "good",
+      "intent": "In Chamfer, with one edge picked and its preview showing, hovering another edge lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/shell-face-with-preview": {
+      "expect": "good",
+      "intent": "In Shell, with a face picked and its preview showing, hovering another face lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/draft-neutral-face": {
+      "expect": "good",
+      "intent": "In Draft, before anything is picked, hovering a face lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/draft-face-after-neutral": {
+      "expect": "good",
+      "intent": "In Draft, with the neutral face picked, hovering a face to draft lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/resize-hole-face": {
+      "expect": "good",
+      "intent": "In Resize hole, hovering a hole lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/push-pull-face": {
+      "expect": "good",
+      "intent": "In Push/pull, hovering a face lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/new-sketch-face": {
+      "expect": "good",
+      "intent": "Starting a new sketch, hovering a face of the part lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/plane-face": {
+      "expect": "good",
+      "intent": "In Plane, hovering a face lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/point-vertex": {
+      "expect": "good",
+      "intent": "In Point, hovering a corner of the part marks that corner before the click. The owner 11-22: hover highlight always works, never intermittently."
+    },
+    "hover-census/measure-edge": {
+      "expect": "good",
+      "intent": "In Measure, hovering an edge lights it before the click. The owner 11-22: hover highlight always works, never intermittently."
+    }
+  },
+  "notYetWalked": [
+    "selection-highlight: a loop or contour in an operation's picker (Toolpath) lights up and is named",
+    "workflows 3 to 10 of RELEASE-READINESS R2"
+  ]
+}

@@ -663,7 +663,7 @@ describe('AM5: the sanction adapter -- regime 1 (JSX disposition) and regime 2 (
   })
 
   it('REGIME 1: a DISPOSITIONED product overlay (TreeContextMenu) passes; an UNDISPOSITIONED JSX impostor is refused', async () => {
-    const { TreeContextMenu } = await import('../../components/panels/TreeContextMenu')
+    const { TreeContextMenu } = await import('../support/newUiSurfaces')
     const refusals = await settleAndDrain(() => {
       render(
         <TreeContextMenu

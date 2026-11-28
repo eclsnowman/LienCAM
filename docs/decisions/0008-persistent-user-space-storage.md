@@ -1,7 +1,7 @@
 # 0008 — Persistent user-space storage
 
 Date: 2026-05-18
-Status: Proposed
+Status: Proposed. Storage layer superseded by ADR-0061 (2026-11-14): user data lives in one folder, and OPFS is a cache.
 
 ## Context
 

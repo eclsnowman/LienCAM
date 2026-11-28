@@ -113,7 +113,7 @@ function assertSolverInertCutPolicy(
 async function solve(t: { entities: SketchEntity[]; constraints: SketchConstraint[]; dimensions: SketchDimension[] }) {
   const gcs = await createGcsWrapper()
   const sketch: Sketch = {
-    id: 'sk', layerId: 'L', entities: t.entities, constraints: t.constraints, dimensions: t.dimensions,
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: t.entities, constraints: t.constraints, dimensions: t.dimensions,
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
   const out = solveSketchOnWrapper(gcs, sketch)

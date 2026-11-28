@@ -30,6 +30,11 @@ import {
   setModelBodyHoleRecognizer,
 } from '../../lib/cam/modelBodyHoleRecognition'
 import { buildThreadMillSmartHeightIntent, deriveThreadMillFeatureBindings } from '../../lib/cam/smartHeights'
+import {preclearThreadStock} from '../helpers/preclearedThreadStock'
+import {buildBoreToolpath} from '../../lib/cam/bore2d'
+import {buildFaceToolpath} from '../../lib/cam/face2d'
+import {buildPocketToolpath} from '../../lib/cam/pocket2d'
+import {ensureClipperReady} from '../../lib/cam/face2d/clipperOffset'
 import { buildThreadMillToolpath } from '../../lib/cam/threadmill2d'
 import { findThreadByBore, findThreadByMajor } from '../../lib/cam/threadPresets'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
@@ -55,7 +60,7 @@ const PLACEMENT: ModelItemPlacementRecord = {
 const HOLE_CENTER_WORLD = { x: HOLE_CENTER_LOCAL.x + 10, y: HOLE_CENTER_LOCAL.y + 5 }
 
 function sketch(id: string, entities: SketchEntity[]): Sketch {
-  return { id, layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id, layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 
 function rectangle(width: number, height: number): SketchEntity[] {
@@ -201,7 +206,7 @@ async function threadMillOp(geo: ImportedGeometry, faceStableId: string, threadD
     },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: params as unknown as Record<string, unknown>,
   } as unknown as Operation
@@ -228,7 +233,7 @@ const sceneStock: SceneStock = {
   fixedWidth: 100, fixedHeight: 80, fixedDepth: 30, fixedStocks: [],
 } as SceneStock
 
-function load(geo: ImportedGeometry, op: Operation): void {
+async function load(geo: ImportedGeometry, op: Operation): Promise<void> {
   useCamStore.setState(state => ({
     toolLibrary: [threadTool, boreTool],
     project: {
@@ -238,6 +243,12 @@ function load(geo: ImportedGeometry, op: Operation): void {
       setups: [setupWith(op)], activeSetupId: 'setup-1',
     } as Project,
   }))
+  if(op.type==='thread_mill'){
+    await ensureClipperReady()
+    const external=(op.params as unknown as ThreadMillParams).threadKind==='external'
+    await preclearThreadStock({setupId:'setup-1',stockId:stock.id,bounds:{min:stock.bounds.min,max:stock.bounds.max},kind:external?'external':'internal',floorZ:external?10:0,partTopZ:external?18:10,cylinders:[external?{x:50,y:25,radius:4}:{...HOLE_CENTER_WORLD,radius:3}]})
+    requests=[]
+  }
 }
 
 // The Worker runs the REAL toolpath builders for the requests it receives.
@@ -247,7 +258,7 @@ let moves: ToolpathMove[] = []
 let originalWorker: typeof Worker | undefined
 
 function currentOp(): Operation {
-  return useCamStore.getState().project.setups[0].operations[0]
+  return useCamStore.getState().project.setups[0].operations.find(o=>!o.id.startsWith('thread-fixture-preparation'))!
 }
 
 async function holeWallFaceId(): Promise<string> {
@@ -294,7 +305,7 @@ function orbit(path: ToolpathMove[]): { cx: number; cy: number; radii: number[];
 /** Record what the store computed, for the WO-1942 capture (render.mjs).
  *  Scratch tree unless WRITE_EVIDENCE=1 (WO-1902). */
 function recordEvidence(name: string, data: unknown): void {
-  const dir = evidenceOutDir('src/tests/evidence/WO-1942')
+  const dir = evidenceOutDir('.test-scratch/src/tests/evidence/WO-1942')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, `${name}.json`), `${JSON.stringify(data, null, 1)}
 `)
@@ -319,6 +330,9 @@ beforeEach(() => {
       requests.push(data)
       const built = data.type === 'COMPUTE_THREAD_MILL'
         ? buildThreadMillToolpath(data.payload as never)
+        : data.type==='COMPUTE_BORE'?buildBoreToolpath(data.payload as never)
+        : data.type==='COMPUTE_POCKET'?buildPocketToolpath(data.payload as never)
+        : data.type==='COMPUTE_FACE'?buildFaceToolpath(data.payload as never)
         : [{ type: 'feed', x: 0, y: 0, z: -1 } as ToolpathMove]
       moves = built
       queueMicrotask(() => this.onmessage?.({
@@ -350,7 +364,7 @@ describe('WO-1942: Thread Mill from a picked modeled-body hole', () => {
     const faceId = await holeWallFaceId()
     const op = await threadMillOp(geo, faceId, 8)
     expect((op.params as unknown as ThreadMillParams).threadKind).toBe('internal')
-    load(geo, op)
+    await load(geo, op)
 
     await useCamStore.getState().computeOperationToolpath('setup-1', op.id)
 
@@ -393,7 +407,7 @@ describe('WO-1942: Thread Mill from a picked modeled-body hole', () => {
     const geo = modelRow(PLATE_BODY)
     const faceId = await holeWallFaceId()
     const op = await threadMillOp(geo, faceId, 8)
-    load(geo, op)
+    await load(geo, op)
     // The model was edited: the bound face now resolves to a plane. Hole
     // recognition still runs through the real headless kernel.
     setModelBodyFaceSnapshotReader(async () => ({
@@ -410,13 +424,27 @@ describe('WO-1942: Thread Mill from a picked modeled-body hole', () => {
 })
 
 describe('WO-1942: Thread Mill from a picked modeled-body boss', () => {
-  // A boss wall face spanning local Z 10..18 (min/max Z is all the boss
-  // derive reads off the mesh; the XY layout is irrelevant to it).
-  const bossDisplay = {
-    positions: [44, 20, 10, 36, 20, 10, 44, 20, 18, 36, 20, 18],
-    normals: [], indices: [0, 1, 2, 1, 2, 3], edgePositions: [], edgeOffsets: [],
-    bbox: { min: [0, 0, 0], max: [60, 40, 18] }, faceIds: ['F1:boss-wall'], triFace: [0, 0],
-  }
+  // TEST-WRONG / Owner 2026-11-24 LATER-23: preparation's departure now
+  // proves the complete assembly. Close the selected 10..18 boss instead of
+  // supplying a two-triangle billboard. Stock below the preparation floor
+  // remains the base; do not introduce a separate base-plate keep-out here.
+  const bossDisplay = (() => {
+    const positions: number[] = [], indices: number[] = [], triFace: number[] = []
+    const sides = 64
+    for (const z of [10,18]) for (let i = 0; i < sides; i++) {
+      const a = 2 * Math.PI * i / sides
+      positions.push(40 + 4 * Math.cos(a),20 + 4 * Math.sin(a),z)
+    }
+    const bottom = positions.length / 3
+    positions.push(40,20,10,40,20,18)
+    for (let a = 0; a < sides; a++) {
+      const b = (a + 1) % sides
+      indices.push(a,b,b+sides,a,b+sides,a+sides,bottom,b,a,bottom+1,a+sides,b+sides)
+      triFace.push(0,0,0,0)
+    }
+    return { positions, normals: [], indices, edgePositions: [], edgeOffsets: [],
+      bbox: { min: [36,16,10], max: [44,24,18] }, faceIds: ['F1:boss-wall'], triFace }
+  })()
   const bossVerdict: FeatureVerdict = {
     featureKey: 'loop:40:20:10', featureClass: 'boss', removable: true, effect: 'remove',
     faceIds: ['F1:boss-wall'], neighbourIds: [],
@@ -433,7 +461,7 @@ describe('WO-1942: Thread Mill from a picked modeled-body boss', () => {
     const geo = modelRow('F1', bossDisplay)
     const op = await threadMillOp(geo, 'F1:boss-wall', 6)
     expect((op.params as unknown as ThreadMillParams).threadKind).toBe('external')
-    load(geo, op)
+    await load(geo, op)
 
     await useCamStore.getState().computeOperationToolpath('setup-1', op.id)
 
@@ -487,7 +515,7 @@ describe('WO-1942: Bore from a picked modeled-body cylinder is unchanged', () =>
       },
       linking: {
         entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0,
-        retractType: 'full', transitionType: 'safe_height',
+
       },
       params,
       smartHeight: smartHeightAuthorityFixture('bore', {
@@ -495,7 +523,7 @@ describe('WO-1942: Bore from a picked modeled-body cylinder is unchanged', () =>
         stockId: stock.id, explicitDepthMm: 5,
       }),
     } as unknown as Operation
-    load(geo, op)
+    await load(geo, op)
 
     await useCamStore.getState().computeOperationToolpath('setup-1', op.id)
 
@@ -533,6 +561,9 @@ describe('WO-1942: the operation wizard binds a Thread Mill to a picked model ho
         setups: [{ ...setupWith({} as Operation), operations: [] }], activeSetupId: 'setup-1',
       } as Project,
     }))
+    await ensureClipperReady()
+    await preclearThreadStock({setupId:'setup-1',stockId:stock.id,bounds:{min:stock.bounds.min,max:stock.bounds.max},kind:'internal',floorZ:0,partTopZ:10,cylinders:[{...HOLE_CENTER_WORLD,radius:3}]})
+    requests=[]
     let pick: PickCallback | null = null
     ;(window as unknown as Record<string, unknown>).__cncViewport = {
       getStockBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 100, y: 80, z: 30 } }),

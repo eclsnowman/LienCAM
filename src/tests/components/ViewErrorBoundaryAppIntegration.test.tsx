@@ -24,6 +24,8 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, cleanup, act, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 // jsdom's localStorage is unreliable under this repo's vitest launch flags and the store
 // uses persist(); install an in-memory shim BEFORE importing the store (every App-mounting
 // test in this repo does this).
@@ -142,7 +144,7 @@ describe('VIEW-ERRORBOUNDARY: real App.tsx wiring', () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     render(<App />)
-    await waitFor(() => expect(screen.getByTestId('cam-workspace-host')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('ui2-view').closest('.ui2-cam')!).toBeTruthy())
 
     // Contained: the view-level fallback shows, named by the real error message (ADR-0003).
     const boundary = await screen.findByTestId('viewport-error-boundary')
@@ -156,8 +158,8 @@ describe('VIEW-ERRORBOUNDARY: real App.tsx wiring', () => {
 
     // The rest of the app shell stays fully alive and shows its normal content -- proving
     // this is a VIEW-scoped failure, not an app-wide one.
-    expect(screen.getByText('Import a file, create a sketch, or start a model')).not.toBeNull()
-    expect(screen.getByText('Select a geometry, setup, or operation to view its properties.')).not.toBeNull()
+    expect(screen.getByTestId('ui2-tab-setup')).toBeTruthy()
+    expect(screen.getByTestId('ui2-properties')).toBeTruthy()
 
     consoleSpy.mockRestore()
   })

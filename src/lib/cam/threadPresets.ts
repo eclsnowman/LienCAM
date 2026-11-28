@@ -1,3 +1,5 @@
+import { ISO_METRIC_PITCHES } from './isoMetricThreads'
+
 // ── Thread-size presets ───────────────────────────────────────────────────────
 //
 // A plain data table of common standard thread sizes used to batch-fill the
@@ -236,4 +238,169 @@ export function findThreadByMajor(diameter: number, tol = 0.4): ThreadPreset | u
  */
 export function findThreadByBore(diameter: number, tol = 0.4): ThreadPreset | undefined {
   return nearestStandard(diameter, tol, 'tapDrill')
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// WO-3344: PIPE threads and the TAPPED-HOLE designation catalogue.
+//
+// The subset and its rules follow SolidCraft's thread catalogue (upstream pin
+// 29acaf8642e987f02679ead4c3bde7f57e4cb514, docs/thread-catalogue.md and
+// docs/hole-presets.md, MIT OR Apache-2.0); the numbers are the standards'
+// own (ISO 261/262 metric, ASME B1.1 unified, ISO 228-1 G, ISO 7-1 Rp):
+//   - unified pitch is exactly 25.4 / TPI;
+//   - pipe labels are NOMINAL bore sizes, not diameters (G 1/4 has a 13.157 mm
+//     major, not 6.35);
+//   - unified pilot drills are the published 75% cut-tap column;
+//   - metric pilot = major - pitch;
+//   - pipe pilots are the usual tap-drill chart values.
+// A pilot is a starting recommendation the operator can override everywhere.
+//
+// Kept SEPARATE from THREAD_STANDARDS so the bore/boss snap helpers above
+// (findThreadByMajor / findThreadByBore) answer exactly what they answered
+// before pipe sizes existed.
+// ──────────────────────────────────────────────────────────────────────────────
+
+export type TappedThreadSeries = 'metric-coarse' | 'metric-fine' | 'UNC' | 'UNF' | 'G' | 'Rp'
+
+export interface TappedThread extends ThreadPreset {
+  series: TappedThreadSeries
+  /** mm; the drill the hole is made with before it is threaded */
+  pilotDiameter: number
+}
+
+/** Pipe-thread entry (55 deg Whitworth form): nominal size, TPI, true major (mm), pilot (mm). */
+const pipe = (series: 'G' | 'Rp', size: string, tpi: number, major: number, pilot: number): TappedThread => ({
+  id: `${series}${size}`,
+  label: `${series} ${size}`,
+  series,
+  majorDiameter: major,
+  pitch: tpiToPitchMm(tpi),
+  tpi,
+  tapDrill: pilot,
+  pilotDiameter: pilot,
+})
+
+/** G (BSPP, ISO 228-1) parallel pipe threads. */
+export const G_PIPE_THREADS: readonly TappedThread[] = [
+  pipe('G', '1/8', 28, 9.728, 8.8),
+  pipe('G', '1/4', 19, 13.157, 11.8),
+  pipe('G', '3/8', 19, 16.662, 15.25),
+  pipe('G', '1/2', 14, 20.955, 19),
+  pipe('G', '3/4', 14, 26.441, 24.5),
+  pipe('G', '1', 11, 33.249, 30.75),
+]
+
+/** Rp (ISO 7-1 parallel internal, mates a taper R) pipe threads: same major and
+ *  pitch as G, the smaller pilot the taper-sealing fit is drilled with. */
+export const RP_PIPE_THREADS: readonly TappedThread[] = [
+  pipe('Rp', '1/8', 28, 9.728, 8.4),
+  pipe('Rp', '1/4', 19, 13.157, 11.2),
+  pipe('Rp', '3/8', 19, 16.662, 14.75),
+  pipe('Rp', '1/2', 14, 20.955, 18.25),
+  pipe('Rp', '3/4', 14, 26.441, 23.75),
+  pipe('Rp', '1', 11, 33.249, 30),
+]
+
+/** Every G and Rp row. */
+export const PIPE_THREAD_STANDARDS: readonly TappedThread[] = [...G_PIPE_THREADS, ...RP_PIPE_THREADS]
+
+/** '0.8', '1.0', '1.25': the pitch the way the ids above spell it. */
+const pitchText = (pitch: number): string => (Number.isInteger(pitch) ? pitch.toFixed(1) : String(pitch))
+
+const tappedMetric = (major: number, pitch: number, series: 'metric-coarse' | 'metric-fine'): TappedThread => ({
+  id: `M${major}x${pitchText(pitch)}`,
+  label: `M${major} x ${pitchText(pitch)}`,
+  series,
+  majorDiameter: major,
+  pitch,
+  tapDrill: major - pitch,
+  pilotDiameter: Math.round((major - pitch) * 1000) / 1000,
+})
+
+/** Unified entry; `pilotInch` is the 75% cut-tap drill from the published chart. */
+const tappedUnified = (size: string, inch: number, tpi: number, series: 'UNC' | 'UNF', pilotInch: number): TappedThread => ({
+  id: `${size}-${tpi}-${series}`,
+  label: `${size}-${tpi} ${series}`,
+  series,
+  majorDiameter: inch * INCH_MM,
+  pitch: tpiToPitchMm(tpi),
+  tpi,
+  tapDrill: pilotInch * INCH_MM,
+  pilotDiameter: pilotInch * INCH_MM,
+})
+
+/** The designations a Model hole can be tapped with, in dialog order. */
+export const TAPPED_HOLE_THREADS: readonly TappedThread[] = [
+  // ISO 261 Table 2, grouped as the dialog's coarse/fine sections.
+  ...ISO_METRIC_PITCHES.filter(([, coarse]) => coarse > 0)
+    .map(([major, coarse]) => tappedMetric(major, coarse, 'metric-coarse')),
+  ...ISO_METRIC_PITCHES.flatMap(([major, , ...fine]) =>
+    fine.map(pitch => tappedMetric(major, pitch, 'metric-fine'))),
+  // ── UNC, pilot = 75% cut-tap drill (number/letter drills as decimal inch) ──
+  tappedUnified('#4', numberedInch(4), 40, 'UNC', 0.089),     // #43
+  tappedUnified('#6', numberedInch(6), 32, 'UNC', 0.1065),    // #36
+  tappedUnified('#8', numberedInch(8), 32, 'UNC', 0.136),     // #29
+  tappedUnified('#10', numberedInch(10), 24, 'UNC', 0.1495),  // #25
+  tappedUnified('#12', numberedInch(12), 24, 'UNC', 0.177),   // #16
+  tappedUnified('1/4', 1 / 4, 20, 'UNC', 0.201),              // #7
+  tappedUnified('5/16', 5 / 16, 18, 'UNC', 0.257),            // F
+  tappedUnified('3/8', 3 / 8, 16, 'UNC', 5 / 16),
+  tappedUnified('7/16', 7 / 16, 14, 'UNC', 0.368),            // U
+  tappedUnified('1/2', 1 / 2, 13, 'UNC', 27 / 64),
+  tappedUnified('5/8', 5 / 8, 11, 'UNC', 17 / 32),
+  tappedUnified('3/4', 3 / 4, 10, 'UNC', 21 / 32),
+  tappedUnified('7/8', 7 / 8, 9, 'UNC', 49 / 64),
+  tappedUnified('1', 1, 8, 'UNC', 7 / 8),
+  // ── UNF ──
+  tappedUnified('#4', numberedInch(4), 48, 'UNF', 0.0935),    // #42
+  tappedUnified('#6', numberedInch(6), 40, 'UNF', 0.113),     // #33
+  tappedUnified('#8', numberedInch(8), 36, 'UNF', 0.136),     // #29
+  tappedUnified('#10', numberedInch(10), 32, 'UNF', 0.159),   // #21
+  tappedUnified('#12', numberedInch(12), 28, 'UNF', 0.182),   // #14
+  tappedUnified('1/4', 1 / 4, 28, 'UNF', 0.213),              // #3
+  tappedUnified('5/16', 5 / 16, 24, 'UNF', 0.272),            // I
+  tappedUnified('3/8', 3 / 8, 24, 'UNF', 0.332),              // Q
+  tappedUnified('7/16', 7 / 16, 20, 'UNF', 25 / 64),
+  tappedUnified('1/2', 1 / 2, 20, 'UNF', 29 / 64),
+  tappedUnified('5/8', 5 / 8, 18, 'UNF', 37 / 64),
+  tappedUnified('3/4', 3 / 4, 16, 'UNF', 11 / 16),
+  tappedUnified('7/8', 7 / 8, 14, 'UNF', 13 / 16),
+  tappedUnified('1', 1, 12, 'UNF', 59 / 64),
+  // ── pipe ──
+  ...G_PIPE_THREADS,
+  ...RP_PIPE_THREADS,
+]
+
+/** Look up a tapped-hole designation by id ('M5x0.8', '1/4-20-UNC', 'G1/4', ...). */
+export function findTappedThread(id: string): TappedThread | undefined {
+  return TAPPED_HOLE_THREADS.find(t => t.id === id)
+}
+
+/** What a tapped Model hole stores beside its (pilot-sized) hole style. The
+ *  solid is the pilot hole; this is metadata, drawn cosmetically, never a helix. */
+export interface HoleThread {
+  /** a TAPPED_HOLE_THREADS id */
+  designation: string
+  /** mm of full thread below the hole's top, independent of the drill depth */
+  tapDepth: number
+  /** included angle of the drill point, degrees (118 for a jobber drill) */
+  drillPointDeg: number
+}
+
+export const DEFAULT_DRILL_POINT_DEG = 118
+
+/** What is wrong with a stored thread, as a code the caller words. */
+export type HoleThreadProblem = 'missing' | 'designation' | 'tapDepth' | 'tapDeeperThanHole' | 'drillPoint'
+
+/** Why a stored thread cannot be used, or undefined. `drillDepth` is the
+ *  blind drill depth (undefined for a through hole): a thread can only be cut
+ *  where the hole is. */
+export function holeThreadProblem(thread: unknown, drillDepth: number | undefined): HoleThreadProblem | undefined {
+  if (typeof thread !== 'object' || thread === null) return 'missing'
+  const t = thread as Partial<HoleThread>
+  if (typeof t.designation !== 'string' || findTappedThread(t.designation) === undefined) return 'designation'
+  if (typeof t.tapDepth !== 'number' || !Number.isFinite(t.tapDepth) || t.tapDepth <= 0) return 'tapDepth'
+  if (drillDepth !== undefined && t.tapDepth > drillDepth + 1e-9) return 'tapDeeperThanHole'
+  if (typeof t.drillPointDeg !== 'number' || !Number.isFinite(t.drillPointDeg) || t.drillPointDeg <= 0 || t.drillPointDeg >= 180) return 'drillPoint'
+  return undefined
 }

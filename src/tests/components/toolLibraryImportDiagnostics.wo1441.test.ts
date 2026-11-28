@@ -27,7 +27,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -46,12 +46,12 @@ function jsonFile(name: string, content: unknown): File {
 async function fireImport(file: File) {
   render(createElement(ToolLibraryModal))
   act(() => { useCamStore.getState().openModal('tool-library') })
-  const input = document.querySelector('input[type="file"][accept=".json,.tools"]') as HTMLInputElement
+  const input = screen.getByTestId('tl-import-input') as HTMLInputElement
   Object.defineProperty(input, 'files', { value: [file], configurable: true })
   fireEvent.change(input)
   // FileReader is genuinely async in jsdom (see ToolLibraryModalImportConsole
   // smoke test's note) — poll for the outcome the import path always renders.
-  await screen.findByTestId('tool-import-feedback', {}, { timeout: 2000 })
+  await screen.findByTestId('tl-feedback', {}, { timeout: 2000 })
 }
 
 const feeds = { default: { rpm: 12000, feedRate: 1000, plungeRate: 300, depthOfCut: 1, stepover: 2, coolant: 'none' as const } }
@@ -95,7 +95,7 @@ describe('internal-format batch import diagnostics (WO-1441 #4)', () => {
     // The generated name is announced in its own console line (WO-1542).
     expect(events.some((e) => /had no name/.test(e.message))).toBe(true)
 
-    expect(screen.getByTestId('tool-import-feedback').textContent).toMatch(/2 flagged/)
+    expect(screen.getByTestId('tl-feedback').textContent).toMatch(/2 flagged/)
   })
 })
 
@@ -122,13 +122,10 @@ describe('manual edit rejection at Save (WO-1441 #6)', () => {
 
     render(createElement(ToolLibraryModal))
     act(() => { useCamStore.getState().openModal('tool-library') })
-    fireEvent.click(screen.getByText('LBH Test Tool'))
-    fireEvent.click(screen.getByText('Cutter'))
+    fireEvent.click(screen.getAllByText('LBH Test Tool')[0])
 
-    const labels = Array.from(document.querySelectorAll('.mform-row .mform-label'))
-      .filter((el) => el.textContent === 'Length below holder')
-    expect(labels).toHaveLength(1)
-    const lbhInput = labels[0].parentElement!.querySelector('input') as HTMLInputElement
+    fireEvent.click(screen.getByTestId('tl-section-cutter-more').querySelector('button')!)
+    const lbhInput = screen.getByTestId('tl-f-lbh').querySelector('input') as HTMLInputElement
 
     act(() => {
       fireEvent.focus(lbhInput)
@@ -138,7 +135,7 @@ describe('manual edit rejection at Save (WO-1441 #6)', () => {
 
     // Save is now offered (the draft is dirty) — click it; the store must
     // refuse the impossible geometry rather than committing it.
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save tool' }))
 
     const stored = useCamStore.getState().toolLibrary.find((t) => t.id === 'lbh-test-tool')
     expect(stored!.lengthBelowHolder).toBeUndefined() // unchanged — never committed
@@ -152,6 +149,6 @@ describe('manual edit rejection at Save (WO-1441 #6)', () => {
     // No new UI notice/banner — the rejection is console-only (rule: console,
     // not UI notices) — and the Save button stays visible since the draft is
     // still dirty (never silently marked saved).
-    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save tool' })).toBeTruthy()
   })
 })

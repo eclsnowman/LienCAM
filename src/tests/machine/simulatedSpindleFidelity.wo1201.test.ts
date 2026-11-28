@@ -19,7 +19,6 @@ import type { MachineConfig, MachineSpindleLinkDefinition } from '../../types'
 const LINK = structuredClone(HUANYANG_GT) as MachineSpindleLinkDefinition
 const MAX_CLAMP = 'M3 S13000 was clamped to 12000 RPM: this machine allows 6000-12000 RPM.'
 const MIN_CLAMP = 'M3 S5000 was clamped to 6000 RPM: this machine allows 6000-12000 RPM.'
-const DIRECTION_REFUSAL = "M4 was refused: this machine's spindle is configured for clockwise rotation only."
 
 function machine(spindleLinkDefinition: MachineSpindleLinkDefinition | null): MachineConfig {
   return {
@@ -57,7 +56,10 @@ async function connectSelectedMachine(spindleLinkDefinition: MachineSpindleLinkD
   return getMachineController()
 }
 
-describe('WO-1201 simulated spindle fidelity through machineSession', () => {
+describe.each(['cw', 'ccw'] as const)('WO-1201 simulated spindle fidelity through machineSession (%s)', direction => {
+  const code = direction === 'cw' ? 'M3' : 'M4'
+  const maxClamp = MAX_CLAMP.replace('M3', code)
+  const minClamp = MIN_CLAMP.replace('M3', code)
   let originalMachine: MachineConfig
   let originalControl: ReturnType<typeof useCamStore.getState>['control']
   let originalConsoleLines: ReturnType<typeof useMachineControl.getState>['consoleLines']
@@ -86,33 +88,31 @@ describe('WO-1201 simulated spindle fidelity through machineSession', () => {
   it('clamps speeds to the selected machine range and names each clamp once in the console', async () => {
     const controller = await connectSelectedMachine(LINK)
 
-    expect(sendMdiLine('M3 S13000')).toBe(true)
-    expect(sendMdiLine('M3 S5000')).toBe(true)
+    expect(sendMdiLine(`${code} S13000`)).toBe(true)
+    expect(sendMdiLine(`${code} S5000`)).toBe(true)
     expect(controller.status().spindleRpm).toBe(0)
 
     const clamps = useMachineControl.getState().consoleLines
-      .filter((line) => line.text === MAX_CLAMP || line.text === MIN_CLAMP)
-    expect(clamps.map((line) => line.text)).toEqual([MAX_CLAMP, MIN_CLAMP])
+      .filter((line) => line.text === maxClamp || line.text === minClamp)
+    expect(clamps.map((line) => line.text)).toEqual([maxClamp, minClamp])
     expect(clamps.every((line) => line.severity === 'warn')).toBe(true)
     await vi.advanceTimersByTimeAsync(500)
     expect(controller.status().spindleRpm).toBe(6000)
   })
 
-  it('refuses the disallowed M4 direction by name on both MDI and program paths', async () => {
+  // Owner 2026-11-10: replace the stale direction-only refusal pin.
+  it('accepts either explicit direction on MDI and program paths with a CW posting default', async () => {
     const controller = await connectSelectedMachine(LINK)
-
-    expect(sendMdiLine('M4 S9000')).toBe(false)
-    expect(useMachineControl.getState().consoleLines.at(-1)?.text).toBe(DIRECTION_REFUSAL)
-    expect(controller.loadJob('G21 G90\nM4 S9000\nM30')).toEqual({
-      ok: false,
-      reason: `Line 2: ${DIRECTION_REFUSAL}`,
-    })
+    expect(sendMdiLine(`${code} S9000`)).toBe(true)
+    expect(controller.loadJob(`G21 G90
+${code} S9000
+M30`)).toMatchObject({ ok: true })
   })
 
   it('ramps up, becomes up-to-speed by the shared VFD tolerance, then ramps down after M5', async () => {
     const controller = await connectSelectedMachine(LINK)
 
-    expect(sendMdiLine('M3 S9000')).toBe(true)
+    expect(sendMdiLine(`${code} S9000`)).toBe(true)
     await vi.advanceTimersByTimeAsync(50)
     const rampingUp = controller.status()
     expect(rampingUp.spindleRpm).toBeGreaterThan(0)
@@ -149,7 +149,7 @@ describe('WO-1201 simulated spindle fidelity through machineSession', () => {
     const controller = await connectSelectedMachine(null)
 
     expect(controller.status().spindle).toBeNull()
-    expect(sendMdiLine('M3 S9000')).toBe(true)
+    expect(sendMdiLine(`${code} S9000`)).toBe(true)
     await vi.advanceTimersByTimeAsync(50)
     expect(controller.status().spindleRpm).toBeGreaterThan(0)
     expect(controller.status().spindleRpm).toBeLessThan(9000)

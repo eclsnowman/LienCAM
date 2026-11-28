@@ -6,12 +6,15 @@
 // input it assembles the section skeleton and returns ok:true. Actual move
 // formatting lands in C-P1.
 
-import { emitCombinedProgram, emitProgram } from './emit'
+import { NonFinitePostNumber } from './format'
+import { emitCombinedProgram, emitProgram, finiteEmission } from './emit'
 import { sequenceNumberLines } from './sequenceNumbers'
 import { vendorOutputLines, vendorPostInput } from './vendorPostImport/output'
 import type { PostConfig, PostDiagnostic, PostInput, PostResult } from './types'
 import {
   detectRotatedWcs,
+  validatePostedNumbers,
+  validatePostedFeedAndSpindle,
   validateOpsCurrent,
   validateOpsReady,
   validateProgramFitsMachine,
@@ -215,6 +218,23 @@ export function syncUserPostControllers(configs: readonly PostConfig[]): UserPos
 }
 
 export function postProgram(input: PostInput, config: PostConfig): PostResult {
+  return finitePostResult([input], () => postProgramUnchecked(input, config))
+}
+
+function finitePostResult(inputs: PostInput[], post: () => PostResult): PostResult {
+  try {
+    return post()
+  } catch (error) {
+    if (!(error instanceof NonFinitePostNumber)) throw error
+    const op = inputs[0]?.setup.operations[0]?.op
+    return { ok: false, gcode: '', diagnostics: [{
+      level: 'error', code: 'POST_NON_FINITE_NUMBER', opId: error.opId ?? op?.id,
+      message: `Cannot post operation "${error.operation ?? op?.name ?? 'Program'}" near ${error.location ?? 'final output'}: ${error.address} value ${String(error.value)} is not a finite number. No G-code was produced.`,
+    }] }
+  }
+}
+
+function postProgramUnchecked(input: PostInput, config: PostConfig): PostResult {
   const { wcs, operations } = input.setup
 
   const diagnostics = [
@@ -233,14 +253,18 @@ export function postProgram(input: PostInput, config: PostConfig): PostResult {
 
   // Validation clean -> emit. The engine appends its own diagnostics (e.g.
   // ARC_MALFORMED); any error among them fails the run loud (ADR-0003).
-  const emitted = emitProgram(vendorPostInput(input, config), config)
+  // Validate the original stream before a vendor conversion can drop a bad arc.
+  const emitted = finiteEmission([input], () => emitProgram(vendorPostInput(input, config), config))
   diagnostics.push(...emitted.diagnostics)
 
   if (diagnostics.some((d) => d.level === 'error')) {
     return { gcode: '', ok: false, diagnostics }
   }
 
-  const outputLines = sequenceNumberLines(vendorOutputLines(emitted.lines, config, [input]), config)
+  const outputLines = sequenceNumberLines(vendorOutputLines(emitted.lines, config, [input], emitted.operationSpans), config)
+  diagnostics.push(...validatePostedNumbers(outputLines, operations, emitted.operationSpans))
+  if (!diagnostics.some(d => d.level === 'error')) diagnostics.push(...validatePostedFeedAndSpindle(outputLines, operations, emitted.operationSpans))
+  if (diagnostics.some(d => d.level === 'error')) return { ok: false, gcode: '', diagnostics }
   const gcode = outputLines.length > 0 ? outputLines.join('\n') + '\n' : ''
 
   return {
@@ -259,6 +283,13 @@ export function postProgram(input: PostInput, config: PostConfig): PostResult {
  * any error diagnostic from any input fails the whole run loud (ADR-0003).
  */
 export function postCombined(
+  inputs: PostInput[], config: PostConfig,
+  opts: { pauseBetweenSetups: boolean; sectionComments?: string[] },
+): PostResult {
+  return finitePostResult(inputs, () => postCombinedUnchecked(inputs, config, opts))
+}
+
+function postCombinedUnchecked(
   inputs: PostInput[],
   config: PostConfig,
   opts: { pauseBetweenSetups: boolean; sectionComments?: string[] },
@@ -289,14 +320,17 @@ export function postCombined(
     return { gcode: '', ok: false, diagnostics }
   }
 
-  const emitted = emitCombinedProgram(inputs.map((input) => vendorPostInput(input, config)), config, opts)
+  const emitted = finiteEmission(inputs, () => emitCombinedProgram(inputs.map((input) => vendorPostInput(input, config)), config, opts))
   diagnostics.push(...emitted.diagnostics)
 
   if (diagnostics.some((d) => d.level === 'error')) {
     return { gcode: '', ok: false, diagnostics }
   }
 
-  const outputLines = sequenceNumberLines(vendorOutputLines(emitted.lines, config, inputs), config)
+  const outputLines = sequenceNumberLines(vendorOutputLines(emitted.lines, config, inputs, emitted.operationSpans), config)
+  diagnostics.push(...validatePostedNumbers(outputLines, inputs.flatMap(i => i.setup.operations), emitted.operationSpans))
+  if (!diagnostics.some(d => d.level === 'error')) diagnostics.push(...validatePostedFeedAndSpindle(outputLines, inputs.flatMap(i => i.setup.operations), emitted.operationSpans))
+  if (diagnostics.some(d => d.level === 'error')) return { ok: false, gcode: '', diagnostics }
   const gcode = outputLines.length > 0 ? outputLines.join('\n') + '\n' : ''
 
   return {

@@ -19,7 +19,7 @@ const memStorage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
 const { AVAILABLE_LANGUAGES, languageName } = await import('../../i18n/catalogs')
-const { SettingsModal } = await import('../../components/modals/SettingsModal')
+const { SettingsModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs, UI_PREFS_STORAGE_KEY } = await import('../../store/uiPrefs')
 
@@ -38,17 +38,17 @@ afterEach(cleanup)
 describe('WO-2319: Settings > Language', () => {
   it('shows the Language section with English chosen', () => {
     openSettings()
-    expect(screen.getByTestId('settings-language-header').textContent).toBe('Language')
+    expect(screen.getByTestId('settings2-language').querySelector('select')?.getAttribute('aria-label')).toBe('Interface language')
     expect(screen.getByText('Interface language')).not.toBeNull()
-    expect(screen.getByTestId('settings-language').textContent).toContain('English')
+    expect(screen.getByTestId('settings2-language').textContent).toContain('English')
   })
 
   it('lists every discovered catalog language, with English first', () => {
     openSettings()
-    act(() => { fireEvent.click(screen.getByTestId('settings-language')) })
-    const options = within(screen.getByRole('listbox')).getAllByRole('option')
+    act(() => { fireEvent.click(screen.getByTestId('settings2-language')) })
+    const options = within(screen.getByTestId('settings2-language')).getAllByRole('option')
     expect(options.map((option) => option.textContent)).toEqual(AVAILABLE_LANGUAGES.map(languageName))
-    expect(screen.getByTestId('settings-language-option-en')).toBe(options[0])
+    expect((options[0] as HTMLOptionElement).value).toBe('en')
   })
 
   it('discloses machine translation only for available translated catalogs', () => {
@@ -58,16 +58,16 @@ describe('WO-2319: Settings > Language', () => {
       es: 'Traducción automática - Correcciones bienvenidas: Ayuda > Informar de un problema.',
       fr: 'Traduction automatique - Corrections bienvenues : Aide > Signaler un problème.',
     }
-    expect(screen.queryByTestId('settings-language-note-en')).toBeNull()
-    for (const [code, note] of Object.entries(notes)) {
-      const node = screen.queryByTestId(`settings-language-note-${code}`)
-      if (AVAILABLE_LANGUAGES.includes(code)) {
-        expect(node?.textContent, code).toBe(`${languageName(code)}: ${note}`)
-        expect(node?.getAttribute('lang'), code).toBe(code)
-      } else {
-        expect(node, `${code} has no catalog yet`).toBeNull()
-      }
+    // Owner 11-09: wording is unchanged; explanations move to field hover help.
+    const help = screen.getByTestId('settings2-language-help')
+    fireEvent.focus(help)
+    const note = screen.getByRole('tooltip').textContent
+    fireEvent.blur(help)
+    for (const [code, text] of Object.entries(notes)) {
+      if (AVAILABLE_LANGUAGES.includes(code)) expect(note, code).toContain(`${languageName(code)}: ${text}`)
+      else expect(note, code).not.toContain(text)
     }
+    expect(screen.queryAllByTestId(/^settings2-language-note-/)).toHaveLength(0)
   })
 
   it('stores the choice in the UI preferences record, and refuses a language with no catalog', () => {
@@ -75,8 +75,8 @@ describe('WO-2319: Settings > Language', () => {
     act(() => { useUiPrefs.getState().setLanguage('xx-unavailable') })
     expect(useUiPrefs.getState().language).toBe('en')
     openSettings()
-    act(() => { fireEvent.click(screen.getByTestId('settings-language')) })
-    act(() => { fireEvent.click(screen.getByTestId('settings-language-option-en')) })
+    act(() => { fireEvent.click(screen.getByTestId('settings2-language')) })
+    act(() => { fireEvent.change(screen.getByTestId('settings2-language').querySelector('select')!, { target: { value: 'en' } }) })
     expect(useUiPrefs.getState().language).toBe('en')
     expect(storedLanguage()).toBe('en')
   })
@@ -93,7 +93,7 @@ describe('WO-2319: Settings > Language', () => {
     await act(async () => { await useUiPrefs.persist.rehydrate() })
     expect(useUiPrefs.getState().language).toBe('en')
     openSettings()
-    expect(screen.getByTestId('settings-language').textContent).toContain('English')
-    expect(screen.getByTestId('settings-language-header').textContent).toBe('Language')
+    expect(screen.getByTestId('settings2-language').textContent).toContain('English')
+    expect(screen.getByTestId('settings2-language').querySelector('select')?.getAttribute('aria-label')).toBe('Interface language')
   })
 })

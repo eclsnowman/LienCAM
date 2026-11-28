@@ -126,12 +126,17 @@ describe('appSettings.projectionToleranceDefault', () => {
     // into THREE.MOUSE constants. Bare-button presets carry NO modifierRules
     // (the faithful modifier-gated presets do — locked in the next test).
     expect(Object.keys(NAV_PRESETS).sort()).toEqual(
-      ['creo', 'fusion', 'inventor', 'liencnc-default', 'onshape', 'orbit-middle', 'solidworks'],
+      ['creo', 'fusion', 'inventor', 'left-orbit', 'liencnc-default', 'onshape', 'orbit-middle', 'solidworks'],
     )
-    // The "LienCAM default" preset = today's OrbitControls default. WO-268
-    // renamed its LABEL only; the `liencnc-default` id above is persisted in
-    // appSettings and is deliberately frozen (renaming it orphans saved prefs).
+    // The "LienCAM default" preset. WO-268 renamed its LABEL only; the
+    // `liencnc-default` id above is persisted in appSettings and is deliberately
+    // frozen (renaming it orphans saved prefs).
+    // WO-3368 (the owner): left click always selects; right-drag orbits, middle pans.
     expect(NAV_PRESETS['liencnc-default'].mouseButtons).toEqual({
+      LEFT: 'none', MIDDLE: 'pan', RIGHT: 'orbit',
+    })
+    // The former default lives on as the 'left-orbit' preset.
+    expect(NAV_PRESETS['left-orbit'].mouseButtons).toEqual({
       LEFT: 'orbit', MIDDLE: 'zoom', RIGHT: 'pan',
     })
     expect(NAV_PRESETS['liencnc-default'].modifierRules).toBeUndefined()

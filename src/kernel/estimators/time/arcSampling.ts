@@ -134,6 +134,7 @@ export function sampleArcMovesForLinearConsumers(
               z: prev.z + (move.z - prev.z) * t,
               feed: move.feed,
               role: move.role,
+              ...(move.motionRole ? { motionRole: move.motionRole } : {}),
               engagement: move.engagement,
             })
           }

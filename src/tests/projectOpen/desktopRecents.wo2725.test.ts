@@ -5,6 +5,9 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { electronMainRequire } from '../support/electronMainRequire'
+const { createProjectGuard, copyPath } = electronMainRequire('./projectGuard.cjs') as { createProjectGuard: unknown; copyPath: unknown }
+const guardModule = { createProjectGuard, projectCopyPath: copyPath }
 // Execute the actual Electron handler block, with disk I/O real and only the
 // Electron window/dialog shell substituted. No controller process is started.
 const main = readFileSync('electron/main.cjs', 'utf8')
@@ -18,8 +21,11 @@ function boot() {
   event = { sender: {} }
   dialog = { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }
   runInNewContext(block, {
+    writeFileAtomic: electronMainRequire('./userDataFs.cjs').writeFileAtomic,
     app: { getPath: () => directory }, path, process, console,
     readFile: promises.readFile, writeFile: promises.writeFile, mkdir: promises.mkdir, rename: promises.rename, statSync: fs.statSync,
+    // WO-3371: the block now also keeps the project guard (open twice / changed on disk).
+    Buffer, existsSync: fs.existsSync, ...guardModule,
     mainWindow: { webContents: event.sender }, dialog,
     ipcMain: { handle: (name: string, handler: (...args: any[]) => Promise<any>) => handlers.set(name, handler) },
   })

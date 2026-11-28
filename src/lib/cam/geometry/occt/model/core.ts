@@ -2,8 +2,7 @@
 // Every function takes the loaded oc module so Node tests can call them without a
 // Worker (see src/tests/brep/model-core.test.ts). Binding quirks are documented in
 // ./vendor/README.md -- notably: no C++ default args (Message_ProgressRange is
-// mandatory), TopTools_IndexedMapOfShape is unusable (use TopExp_Explorer + IsSame
-// dedup), and Poly_PolygonOnTriangulation is NOT bound (edge polylines come from
+// mandatory), and Poly_PolygonOnTriangulation is NOT bound (edge polylines come from
 // BRepAdaptor_Curve + GCPnts_TangentialDeflection instead).
 import type { OcctModelModule } from './loader'
 import type {
@@ -49,30 +48,23 @@ function enumNumeric(e: unknown): number {
 let memfsCounter = 0
 
 /**
- * Unique subshapes of a type in TopExp_Explorer DFS first-encounter order with
- * IsSame dedup -- the SAME order TopExp::MapShapes uses internally. This order IS
- * the ADR 0018 D3 stable subshape identity contract (smoke test GATE B proves
- * determinism across reads). Caller owns the returned wrappers (.delete()).
+ * Unique subshapes in OCCT MapShapes order (ADR 0018 D3). The returned wrappers
+ * own copies and remain valid after the temporary map is deleted.
  */
-function uniqueSubshapes(
+export function uniqueSubshapes(
   oc: OcctModelModule,
   shape: TopoDS_Shape,
   type: TopAbs_ShapeEnum,
 ): TopoDS_Shape[] {
+  const map = new oc.TopTools_IndexedMapOfShape_1()
   const out: TopoDS_Shape[] = []
-  // d.ts quirk: enum members are typed {} while parameters want the enum alias.
-  const ex = new oc.TopExp_Explorer_2(
-    shape,
-    type,
-    oc.TopAbs_ShapeEnum.TopAbs_SHAPE as TopAbs_ShapeEnum,
-  )
-  for (; ex.More(); ex.Next()) {
-    const s = ex.Current()
-    if (out.some((u) => u.IsSame(s))) s.delete()
-    else out.push(s)
+  try {
+    oc.TopExp.MapShapes_1(shape, type, map)
+    for (let i = 1; i <= map.Size(); i++) out.push(map.FindKey(i))
+    return out
+  } finally {
+    map.delete()
   }
-  ex.delete()
-  return out
 }
 
 function freeAll(list: { delete(): void }[]): void {
@@ -207,8 +199,8 @@ export function readStepShape(
 }
 
 /**
- * Stable subshape index (ADR 0018 D3): faces and edges in TopExp_Explorer DFS
- * first-encounter order with IsSame dedup. Array index == subshape id. The
+ * Stable subshape index (ADR 0018 D3): faces and edges in OCCT MapShapes
+ * first-encounter order. Array index == subshape id. The
  * caller owns every returned wrapper (.delete()).
  */
 export function indexSubshapes(

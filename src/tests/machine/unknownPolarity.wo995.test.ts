@@ -227,8 +227,9 @@ describe('WO-995 an unknown polarity is drawn as unknown, never as an unchecked 
 
   it('the unknown says so where a person reads it, not only in the record', () => {
     mount(machineWith(unknown, stated, inverted))
-    expect(reveal('E-stop negate').getAttribute('data-tooltip')).toMatch(/UNKNOWN/)
-    expect(reveal('Probe negate').getAttribute('data-tooltip')).not.toMatch(/UNKNOWN/)
+    // 11-05 repin (#552, Architect ruling): the hover is the kit's, read where it sits (the box's [data-tooltip] holder), same words
+    expect(reveal('E-stop negate').closest('[data-tooltip]')?.getAttribute('data-tooltip')).toMatch(/UNKNOWN/)
+    expect(reveal('Probe negate').closest('[data-tooltip]')?.getAttribute('data-tooltip')).not.toMatch(/UNKNOWN/)
   })
 
   it('a person clicking an unknown RESOLVES it, and it does not come back', () => {

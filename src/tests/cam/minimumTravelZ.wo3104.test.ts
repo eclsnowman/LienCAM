@@ -2,6 +2,7 @@ import { generationFingerprint, type GenerationFingerprintInput } from '../../li
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { evidenceOutDir } from '../helpers/evidenceScratch'
+import { feedBlindMoves } from '../helpers/profileLinkReplay'
 import type { ToolpathMove } from '../../types'
 import { trimToolpathToToolReach } from '../../lib/cam/holderClearanceGate'
 import { readGcodeProgram } from '../../lib/gcode/reader'
@@ -20,9 +21,18 @@ import { alpha3Chains, toolById, type BenchmarkChain } from '../benchmark/regist
 
 const noncut = (m: ToolpathMove) => !isStockCuttingRole(effectiveMoveRole(m))
 function violations(moves: ToolpathMove[], floor: number) {
-  return moves.flatMap((m, i) => i > 0 && noncut(m)
+  // Architect 11-13: a floor stay-down proved clear with the full side gap stays down at 0 lift.
+  return moves.flatMap((m, i) => i > 0 && noncut(m) && !m.floorStayDown
     && Math.hypot(m.x - moves[i - 1].x, m.y - moves[i - 1].y) > 1e-6
     && Math.min(m.z, moves[i - 1].z) < floor - 1e-6 ? [i] : [])
+}
+function rapidReversals(moves: ToolpathMove[]) {
+  return moves.flatMap((m,i)=>{
+    const a=moves[i-1],b=moves[i+1]
+    return a&&b&&m.type==='rapid'&&b.type==='rapid'
+      && a.x===m.x&&m.x===b.x&&a.y===m.y&&m.y===b.y
+      && m.z<Math.min(a.z,b.z)-1e-9 ? [i] : []
+  })
 }
 const move = (x: number, z: number, role: ToolpathMove['role'] = 'rapid'): ToolpathMove =>
   ({ type: role === 'rapid' ? 'rapid' : 'feed', x, y: 0, z, role, ...(role !== 'rapid' ? { feed: 400 } : {}) })
@@ -78,6 +88,31 @@ describe('WO-3104 Retract segment contract', () => {
       expect(enforceMinimumTravelZ(out, 8)).toBe(out)
     })
   }
+  it.each([undefined, 'cut', 'finish'] as const)('a stock-proved Link obeys Retract regardless of its retained motion class (%s)', motionRole => {
+    const link: ToolpathMove = {...move(10,-5,'link'),preserveLinkGeometry:true,
+      ...(motionRole ? {motionRole} : {})}
+    const moves=[move(0,15),move(0,-5,'plunge'),link,move(15,-5,'cut'),move(15,15)]
+    const out=enforceMinimumTravelZ(moves,8)
+    expect(violations(out,8)).toEqual([])
+    expect(out.find(m=>m.role==='link')).toMatchObject({...link,z:8})
+    expect(out.filter(m=>!noncut(m))).toEqual(moves.filter(m=>!noncut(m)))
+    expect(enforceMinimumTravelZ(moves,undefined)).toBe(moves)
+  })
+  it('does not insert Z reversals between consecutive protected return chords',()=>{
+    const protectedMove=(m:ToolpathMove):ToolpathMove=>({...m,preserveLinkGeometry:true,
+      ...(m.role==='link'?{motionRole:'cut' as const}:{})})
+    const moves=[move(0,-5,'cut'),protectedMove(move(0,-4)),
+      protectedMove(move(10,-4,'link')),protectedMove(move(20,-4)),
+      protectedMove(move(30,-4,'link')),protectedMove(move(30,-5)),
+      move(40,-5,'cut'),move(40,15)]
+    const out=enforceMinimumTravelZ(moves,8)
+    expect(violations(out,8)).toEqual([])
+    expect(rapidReversals(out)).toEqual([])
+    expect(out.filter(m=>m.role==='cut')).toEqual(moves.filter(m=>m.role==='cut'))
+    expect(out[out.indexOf(moves[6])-1]).toEqual(moves[5])
+    expect(enforceMinimumTravelZ(out,8)).toBe(out)
+    expect(enforceMinimumTravelZ(moves,undefined)).toBe(moves)
+  })
   for (const mode of ['clearance', 'retract'] as const) {
     it(`native drill ${mode}: unchecked uses Feed R and controller-specific return in a translated WCS`, () => {
       const tool = makeTool({ type: 'drill' })
@@ -155,7 +190,10 @@ it('WO-3104 typed entries: unchecked reaches Feed before feeding, with Clearance
   })
   expect(programs[1].lines).toEqual(programs[0].lines)
   const posted = programs[2].lines.join('\n')
-  expect(posted, 'unchecked rapid must stop at Feed before the first plunge').toMatch(/\n(?:G0 )?Z4\.5\nG1 Z1 F400/)
+  // P1-H2 (TEST-WRONG triage): Feed applies only where an approach lands on uncut rough stock.
+  // The worker knows the stock and splits there (feedHeightRoughStock.p1h2.test.ts); the post
+  // has no stock, so it never invents a Feed stop and never lifts a move to Feed (L5).
+  expect(posted, 'post without stock adds no Feed stop').not.toMatch(/Z4\.5/)
   const read = readGcodeProgram(posted, { dialect: 'uccnc', sessionWcs: 'G54', initialPosition: { x: 0, y: 0, z: 50 },
     machineUnits: 'mm', workOffsets: { G54: { x: 0, y: 0, z: 0 } } })
   expect(read.ok).toBe(true)
@@ -205,18 +243,20 @@ for (const [label, id] of cases) {
     let on: Awaited<ReturnType<typeof planChain>>
     try { on = await planChain(chain) } finally { vi.doUnmock('../../store') }
     const phase = process.env.WO3104_PHASE ?? 'toggle-new'
-    const dir = evidenceOutDir(`src/tests/evidence/WO-3104/${phase}`)
+    const dir = evidenceOutDir(`.test-scratch/src/tests/evidence/WO-3104/${phase}`)
     mkdirSync(dir, { recursive: true })
     const errors: string[] = []
     const evidence: unknown[] = []
     for (let i = 0; i < chain.steps.length; i++) {
       const a = off.steps[i], b = on.steps[i]
+      const raster = chain.steps[i].type === 'parallel_3d' || chain.steps[i].type === 'scallop_3d' || chain.steps[i].type === 'pencil_3d'
       expect(a.status, `${label} Off ${a.stepId}: ${a.operatorText}`).toBe('ready')
       expect(b.status, `${label} On ${b.stepId}: ${b.operatorText}`).toBe('ready')
       const origin = b.sourceWcsOrigin?.z ?? 0
       const snapshot = resolved.get(b.stepId)
       const floor = snapshot?.machine.retract ?? origin + b.heights!.retractHeight
       const bad = violations(b.moves, floor)
+      if(chain.steps[i].type==='adaptive_3d') expect(rapidReversals(b.moves),'unchecked Adaptive has no redundant rapid down-up reversals').toEqual([])
       if (bad.length) errors.push(`${b.stepId}: ${bad.length} travels below Retract`)
       if (label === 'adaptive') writeFileSync(`${dir}/adaptive-diagnostic.json`, JSON.stringify({ off: a.moves, on: b.moves }))
       // Entries, passes, and operation approach/exit stay at their original coordinates.
@@ -230,18 +270,48 @@ for (const [label, id] of cases) {
         const p = moves[j - 1], m = moves[j]
         return p ? [p.x, p.y, m.x, m.y].join(',') : ''
       }
-      const airLinks = new Set(b.moves.flatMap((m, j) => m.role === 'loop_back' ? [xyKey(b.moves, j)] : []))
-      const oldAirStep = (moves: ToolpathMove[], j: number) => moves === a.moves && label === 'vcarve'
-        && moves[j].role === 'stepover' && airLinks.has(xyKey(moves, j))
+      // P1-T2 (Architect 11-12): the load-feed pass splits cuts where their feed changes, and a
+      // rapid restarts its hold, so On and Off may split a cut at different points. Compare with
+      // those splits folded and feeds left out; each On cut feed stays within T2 (50 to 100% of the cutting feed).
+      const af = feedBlindMoves(a.moves) as ToolpathMove[], bf = feedBlindMoves(b.moves) as ToolpathMove[]
+      const airLinks = new Set(bf.flatMap((m, j) => m.role === 'loop_back' ? [xyKey(bf, j)] : []))
+      // 2D-B sweep: with the switch checked a short V-carve link rides over the carved groove
+      // onto its plunge (a stepover, its lift included, whose end the plunge starts from);
+      // unchecked, that route is travel and the shared linker takes it to Retract.
+      const rideStep = (moves: ToolpathMove[], j: number) => {
+        const across = (k: number) => moves[k]?.role === 'stepover' && moves[k - 1]?.z === moves[k].z
+          && moves[k + 1]?.role === 'plunge' && moves[k + 1].x === moves[k].x && moves[k + 1].y === moves[k].y
+        const lift = moves[j - 1] && moves[j].x === moves[j - 1].x && moves[j].y === moves[j - 1].y && moves[j].z > moves[j - 1].z
+        return across(j) || (lift && across(j + 1))
+      }
+      const oldAirStep = (moves: ToolpathMove[], j: number) => moves === af && label === 'vcarve'
+        && moves[j].role === 'stepover' && (airLinks.has(xyKey(moves, j)) || rideStep(moves, j))
+      // P1 D10 (#951): a reach-trim re-entry may drop beside the cut and feed in
+      // sideways. That lead_in is the re-entry itself, like the vertical plunge it
+      // replaces; which re-entries exist depends on the link height (On vs Off).
+      const sideEntry = (moves: ToolpathMove[], j: number) => moves[j].role === 'lead_in'
+        && moves[j - 1]?.role === 'plunge' && moves[j].z === moves[j - 1].z
+      // The owner 9A (Minimize Z part 2): Adaptive's authored program carries no preserveLinkGeometry;
+      // every such move is the shared linker's own route, and its feed-in arrival starts where
+      // the link ends. Unchecked links fly at Retract, so that arrival legitimately differs.
+      const linkerMove = (m: ToolpathMove) => label === 'adaptive' && m.preserveLinkGeometry === true
       const xyCuts = (moves: ToolpathMove[]) => moves.flatMap((m, j) => {
         const prev = moves[j - 1]
-        return prev && !noncut(m) && !oldAirStep(moves, j) && Math.hypot(m.x - prev.x, m.y - prev.y) > 1e-6
+        // The raster contract may skip a proved-air entry prefix when checked,
+        // or retain the original Feed entry when unchecked. Preserve the actual
+        // pass geometry; entry-prefix identity is no longer its safety rule.
+        if (raster && m.role !== 'cut' && m.role !== 'finish') return []
+        return prev && !noncut(m) && !linkerMove(m) && !oldAirStep(moves, j) && !sideEntry(moves, j) && Math.hypot(m.x - prev.x, m.y - prev.y) > 1e-6
           ? [{ from: { x: prev.x, y: prev.y, z: prev.z }, to: m }] : []
       })
-      expect(xyCuts(b.moves)).toEqual(xyCuts(a.moves))
-      expect(b.moves.filter(m => !noncut(m) && m.role !== 'plunge'))
-        .toEqual(a.moves.filter((m, j) => !noncut(m) && m.role !== 'plunge' && !oldAirStep(a.moves, j)))
-      expect(b.moves[0]).toEqual(a.moves[0])
+      expect(xyCuts(bf)).toEqual(xyCuts(af))
+      expect(bf.filter((m, j) => !noncut(m) && !linkerMove(m) && m.role !== 'plunge' && !sideEntry(bf, j) && (!raster || m.role === 'cut' || m.role === 'finish')))
+        .toEqual(af.filter((m, j) => !noncut(m) && !linkerMove(m) && m.role !== 'plunge' && !oldAirStep(af, j) && !sideEntry(af, j) && (!raster || m.role === 'cut' || m.role === 'finish')))
+      { const feeds = (moves: ToolpathMove[]) => moves.flatMap(m => m.role === 'cut' && m.feed !== undefined ? [m.feed] : [])
+        const cutFeed = Math.max(...feeds(a.moves))
+        for (const feed of feeds(b.moves)) { expect(feed).toBeLessThanOrEqual(cutFeed); expect(feed).toBeGreaterThanOrEqual(0.5 * cutFeed) } }
+      if (raster) expect(b.moves[0].z).toBe(a.moves[0].z)
+      else expect(b.moves[0]).toEqual(a.moves[0])
       expect(b.moves.at(-1)).toEqual(a.moves.at(-1))
       if (label === 'vcarve') {
         // Fixed ex05 fixture segment from linkTo's across < topZ/retractZ branch:

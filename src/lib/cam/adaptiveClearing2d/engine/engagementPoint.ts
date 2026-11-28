@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Ported from FreeCAD's Adaptive2d (src/Mod/CAM/libarea/Adaptive.cpp and Path Adaptive Python), Copyright (c) 2018 Kresimir Tusek.
-// This file remains under LGPL-2.1-or-later; the LienCAM project as a whole is distributed under GPL-3.0-or-later (see /LICENSE).
+// This file remains under LGPL-2.1-or-later; the rest of LienCAM is Apache-2.0 (see /NOTICE).
 // The engage-point walker: slides a point ALONG the region boundary to find where
 // uncut material remains, which becomes the start of the next pass. Port of
 // FreeCAD EngagementPoint.py.
@@ -12,7 +12,7 @@
 // the next pass. A full lap with no bite anywhere => the feature is cleared.
 
 import { type Pt, type Loops } from './clipperEngine'
-import type { ToolGeometry } from './toolGeometry'
+import { biteAbove, biteBelow, biteRising, exactBite, type BiteProbe, type ToolGeometry } from './toolGeometry'
 
 export interface EngagementWalker {
   /** Reset to the first boundary segment. */
@@ -40,7 +40,16 @@ export interface EngagementWalker {
    *  point). Returns null if the current location is on a DIFFERENT pathIndex than `start`
    *  (the walk wrapped to another boundary loop), i.e. it is not a single-wall follow. */
   spanFrom(start: WalkerLocation): Pt[] | null
+  /** Pack v4 KNOB PASS ORDER: the walker's whole state (location and odometer), to try another walk and come back. */
+  saveState(): WalkerSnapshot
+  restoreState(snapshot: WalkerSnapshot): void
+  /** Keep the current location but put the odometer back: a trial walk is a search, not a lap. */
+  restoreOdometer(snapshot: WalkerSnapshot): void
 }
+
+/** An opaque copy of the walker's state (see EngagementWalker.saveState). */
+export interface WalkerSnapshot { readonly pathIndex: number; readonly segIndex: number; readonly segPos: number
+  readonly segmentLength: number; readonly pathDistanceTraveled: number; readonly odometer: number }
 
 /** A snapshot of the walker's position on the boundary. */
 export interface WalkerLocation { pathIndex: number; segIndex: number; segPos: number }
@@ -179,8 +188,11 @@ export function createEngagementWalker(
 
   function moveForwardToCutThreshold(cleared: Loops, stepDistance: number, toReachArea: number, maxArea: number): boolean {
     let passes = 0
-    const biteAt = (pt: Pt): number =>
-      biteRegion ? tool.diskBiteIn(pt, cleared, biteRegion) : tool.diskBite(pt, cleared)
+    // WO-3339: each bite is a probe [lo, hi] from the cleared-area index; the comparisons below
+    // ask for the exact number only when a threshold falls inside it, so every verdict is the
+    // one the exact bite gives (toolGeometry biteAbove / biteBelow / biteRising).
+    const biteAt = (pt: Pt): BiteProbe =>
+      biteRegion ? tool.diskBiteInProbe(pt, cleared, biteRegion) : exactBite(tool.diskBite(pt, cleared))
     // WO-1178: the bite at the previous probe. The walker walks in the CUTTING direction, so a
     // bite that is RISING step to step means stock lies ahead of the tool and a pass planted
     // here rides into it; a FALLING bite means the stock is behind the tool -- the disk is
@@ -189,7 +201,7 @@ export function createEngagementWalker(
     // 0.8 mm of nothing, and the corner was left for a hairpin at the end of the lap).
     // Only a rising or flat in-band bite is a start. `null` until the first probe, so the
     // first probe after initialize / moveToClosestPoint is judged exactly as before.
-    let prevBite: number | null = null
+    let prevBite: BiteProbe | null = null
     let prevState: WalkState | null = null
     for (;;) {
       const before = saveState()
@@ -216,8 +228,8 @@ export function createEngagementWalker(
       // 10/10 were fruitless-lap reseeds). Clipped, the probe asks the honest question:
       // is there uncut material here that a pass could actually work on?
       const bite = biteAt(pt)
-      const rising = prevBite === null || bite >= prevBite - 1e-9
-      if (bite > toReachArea && bite < maxArea && rising) return true
+      const prev = prevBite
+      if (biteAbove(bite, toReachArea) && biteBelow(bite, maxArea) && (prev === null || biteRising(bite, prev, 1e-9))) return true
       // WO-1178 BAND JUMP. The band is narrow (its ceiling is one engage bite) and the walker
       // region can begin abruptly -- the credited wall band ends on a hard line one load-depth
       // off the wall -- so a 0.5 mm step can carry the bite from under the band to over it in
@@ -226,7 +238,7 @@ export function createEngagementWalker(
       // was crossed between the two probes, so the start is between them: bisect the last
       // step for it. Both ends stay within the same path (nextPath resets the location), and
       // the odometer keeps the whole step -- the search is not a lap.
-      if (prevBite !== null && prevState !== null && prevBite <= toReachArea && bite >= maxArea
+      if (prevBite !== null && prevState !== null && !biteAbove(prevBite, toReachArea) && !biteBelow(bite, maxArea)
         && before.pathIndex === pathIndex) {
         const after = saveState()
         let lo = 0
@@ -240,8 +252,9 @@ export function createEngagementWalker(
           restoreState(before)
           moveForward(stepDistance * mid)
           const b = biteAt(getCurrentPoint().pt)
-          if (b > toReachArea && b < maxArea) { found = saveState(); hi = mid; continue }
-          if (b <= toReachArea) lo = mid
+          const above = biteAbove(b, toReachArea)
+          if (above && biteBelow(b, maxArea)) { found = saveState(); hi = mid; continue }
+          if (!above) lo = mid
           else hi = mid
         }
         if (found) { restoreState(found); return true }
@@ -299,8 +312,13 @@ export function createEngagementWalker(
     return span
   }
 
+  const snapshot = (): WalkerSnapshot => ({ ...saveState(), odometer })
+  const restoreSnapshot = (s: WalkerSnapshot): void => { restoreState(s); odometer = s.odometer }
+  const restoreOdometer = (s: WalkerSnapshot): void => { odometer = s.odometer }
+
   initialize()
-  return { initialize, getCurrentPoint, moveToClosestPoint, moveForwardToCutThreshold, getLocation, getOdometer, totalBoundaryLength, spanFrom }
+  return { initialize, getCurrentPoint, moveToClosestPoint, moveForwardToCutThreshold, getLocation, getOdometer, totalBoundaryLength, spanFrom,
+    saveState: snapshot, restoreState: restoreSnapshot, restoreOdometer }
 }
 
 // ── Integral wall-follow helper (pure) ──────────────────────────────────────────

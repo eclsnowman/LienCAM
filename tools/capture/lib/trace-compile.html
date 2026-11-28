@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>trace compile probe</title></head>
+<body style="margin:0;background:#000">
+<script type="module">
+  import { runTraceCompileProbe } from './traceCompileProbe.ts'
+  window.__traceCompileProbe = runTraceCompileProbe
+  window.__traceCompileReady = true
+</script>
+</body></html>

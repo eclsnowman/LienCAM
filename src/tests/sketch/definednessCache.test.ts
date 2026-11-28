@@ -64,7 +64,7 @@ function rectSketch(p: string, opts: { dims?: boolean; circle?: boolean } = {}):
   if (opts.circle) {
     entities.push({ id: `${p}circ`, kind: 'circle', construction: false, center: { x: 90, y: 15 }, radius: 8 })
   }
-  return { id: 'sk', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
 }
 
 /** Count how many times gcs.solve() runs during one solveSketchOnWrapper. The

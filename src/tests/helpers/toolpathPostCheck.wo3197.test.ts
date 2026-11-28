@@ -30,6 +30,33 @@ const fixture = (): Omit<ToolpathPostCheckInput, 'moves'> & { moves: ToolpathMov
 })
 
 describe('WO-3197 shared toolpath and post safety oracle', () => {
+  it('checks a non-cutting arc sweep even when its endpoint chord is clear', () => {
+    const stock=stockOf()
+    stock.field.top.set(stock.field.bottom)
+    const i=Math.floor((0-stock.field.originX)/stock.field.cell)
+    const j=Math.floor((5-stock.field.originY)/stock.field.cell)
+    stock.field.top[j*stock.field.nx+i]=0
+    const moves: ToolpathMove[]=[{type:'feed',role:'cut',x:-5,y:0,z:-2,feed:200},
+      {type:'arc_cw',role:'link',x:5,y:0,z:-2,cx:0,cy:0,feed:200}]
+    expect(toolpathPostCheck({moves,bottomZ:-2,stock})).toContainEqual(expect.objectContaining({check:'rapid',moveIndex:1}))
+  })
+  it('challenges an independently selected legacy raster stepover before any removal', () => {
+    const input = fixture()
+    input.posted = undefined
+    input.moves[4].role = 'stepover'
+    input.isLink = m => m.role === 'stepover'
+    expect(toolpathPostCheck(input)).toContainEqual(expect.objectContaining({check:'rapid',moveIndex:4}))
+    // The rejected connection cannot clear a slot for a later operation.
+    const travel: ToolpathMove[] = [input.moves[3], {...input.moves[4],type:'rapid',role:'rapid'}]
+    expect(toolpathPostCheck({moves:travel,bottomZ:-2,stock:input.stock}))
+      .toContainEqual(expect.objectContaining({check:'rapid',moveIndex:1}))
+  })
+  it('challenges a rapid even if a stale producer marked its role as cutting', () => {
+    const input = fixture()
+    input.posted = undefined
+    input.moves[4] = {...input.moves[4],type:'rapid',role:'cut'}
+    expect(toolpathPostCheck(input)).toContainEqual(expect.objectContaining({check:'rapid',moveIndex:4}))
+  })
   it('passes a safe planned approach, cut and vertical retract through the app reader', () => {
     expect(toolpathPostCheck(fixture())).toEqual([])
   })

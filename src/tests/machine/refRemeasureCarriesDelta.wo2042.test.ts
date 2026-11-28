@@ -50,7 +50,7 @@ const DRIFT = 0.029
 /** Each cut sits at its own X so the cut's machine Z can be read back per cut. */
 const CUT_X = [10, 20, 30, 40]
 /** The 09-26 file's shape: T19, M6 T1, M6 T19 - and one more M6 T1 to show T1's
- *  offset survives the Ref's re-measure. `g43` adds the Fusion post's `G43 H<n>`
+ *  offset survives the Ref's re-measure. `g43` adds the CAM post's `G43 H<n>`
  *  after each change, which the native route folds into the staged Z. */
 function program(g43: boolean): string {
   const change = (tool: number) => [`T${tool} M6`, ...(g43 ? [`G43 H${tool}`] : [])]
@@ -213,13 +213,13 @@ async function runProgram(
  *  reports the change the work offset itself got. The native route holds T1's
  *  +0.029 in G54 Z, so the Ref's write takes it back out as it adds the shift:
  *  G54 Z does not move. The text route holds T1's length in G43.1. */
-const refLine = (route: Route) => `T${REF} measured: contact at machine Z -40.00 mm. Tool length offset 0.00 mm applied. `
-  + `T${REF} is the reference tool: its reading changed +0.03 mm from the last measure (machine Z -40.03 mm), `
-  + "the work zero moves with it and every other tool's offset is unchanged. "
-  + (route === 'native'
-    ? 'The G54 Z offset changed +0.00 mm (-9.97 -> -9.97 mm), which includes taking out the 0.03 mm length of '
-      + 'the tool before it - this controller holds tool length in the work offset.'
-    : 'The G54 Z offset changed +0.03 mm (-10.00 -> -9.97 mm).')
+// Owner 2026-11-17: native reference recalibration changes only TLO.
+const refLine = (route: Route) => route === 'native'
+  ? `T${REF} measured: contact at machine Z -40.00 mm. Tool length offset 0.03 mm applied. Work offsets unchanged.`
+  : `T${REF} measured: contact at machine Z -40.00 mm. Tool length offset 0.00 mm applied. `
+    + `T${REF} is the reference tool: its reading changed +0.03 mm from the last measure (machine Z -40.03 mm), `
+    + "the work zero moves with it and every other tool's offset is unchanged. "
+    + 'The G54 Z offset changed +0.03 mm (-10.00 -> -9.97 mm).'
 
 describe.each(['native', 'text'] as const)('WO-2042 (%s route): re-measuring the reference tool at a guided M6 changes where no tool cuts', (route) => {
   it('the Ref reading 0.029 mm different moves the work zero with it; every cut lands at the same depth', async () => {
@@ -245,7 +245,7 @@ describe.each(['native', 'text'] as const)('WO-2042 (%s route): re-measuring the
     expect(cutZ[3] - cutZ[0]).toBeCloseTo(DRIFT, 6)
 
     // The Z work zero moved with the Ref, by the drift, and holds no tool length.
-    expect(useMachineControl.getState().offsets.G54![2] - -10).toBeCloseTo(DRIFT, 6)
+    expect(useMachineControl.getState().offsets.G54![2] - -10).toBeCloseTo(route === 'native' ? 0 : DRIFT, 6)
 
     // One console line for the Ref's re-measure says what changed; T1's do not.
     const lines = consoleText()
@@ -254,8 +254,8 @@ describe.each(['native', 'text'] as const)('WO-2042 (%s route): re-measuring the
     expect(refLines[0]).toBe(refLine(route))
     const t1Lines = lines.filter((l) => l.startsWith('T1 measured: contact'))
     expect(t1Lines).toEqual([
-      'T1 measured: contact at machine Z -40.00 mm. Tool length offset 0.03 mm applied.',
-      'T1 measured: contact at machine Z -40.00 mm. Tool length offset 0.00 mm applied.',
+      'T1 measured: contact at machine Z -40.00 mm. Tool length offset 0.03 mm applied.' + (route === 'native' ? ' Work offsets unchanged.' : ''),
+      `T1 measured: contact at machine Z -40.00 mm. Tool length offset ${route === 'native' ? '0.03' : '0.00'} mm applied.${route === 'native' ? ' Work offsets unchanged.' : ''}`,
     ])
   })
 
@@ -271,13 +271,13 @@ describe.each(['native', 'text'] as const)('WO-2042 (%s route): re-measuring the
     expect(useMachineControl.getState().offsets.G54![2]).toBeCloseTo(-10, 6)
     const refLines = consoleText().filter((l) => l.startsWith(`T${REF} measured: contact`))
     expect(refLines).toHaveLength(1)
-    expect(refLines[0]).toContain('its reading changed +0.00 mm from the last measure')
-    expect(refLines[0]).toContain(route === 'native'
-      ? 'The G54 Z offset changed +0.00 mm (-10.00 -> -10.00 mm).'
-      : 'The work offsets are unchanged.')
+    if (route === 'text') expect(refLines[0]).toContain('its reading changed +0.00 mm from the last measure')
+    expect(refLines[0]).toContain('Work offsets unchanged.')
   })
 
-  it('an offset selected during the hold is not the one moved: the held program frame (G54) is (audit)', async () => {
+  // rc1 F1 (Architect 11-14): the Ref's shift is the tool's, so it reaches every
+  // work offset once - whichever one is selected during the hold.
+  it('an offset selected during the hold moves exactly as the held program frame (G54) does, once (audit, rc1 F1)', async () => {
     const tools = useMachineToolTable.getState()
     tools.recordProbedZ(SIM_ID, REF, -40 - DRIFT, 1)
     tools.setReference(SIM_ID, REF)
@@ -286,14 +286,14 @@ describe.each(['native', 'text'] as const)('WO-2042 (%s route): re-measuring the
       afterRoute: () => { expect(setWorkOffsetValue('G55', 'Z', 5)).toBe(true) },
       onSwap: (tool) => { if (tool === REF) selectWorkOffset('G55') },
     })
-    expect(useMachineControl.getState().offsets.G54![2] - -10).toBeCloseTo(DRIFT, 6)
-    expect(useMachineControl.getState().offsets.G55![2]).toBeCloseTo(5, 6)
+    expect(useMachineControl.getState().offsets.G54![2] - -10).toBeCloseTo(route === 'native' ? 0 : DRIFT, 6)
+    expect(useMachineControl.getState().offsets.G55![2] - 5).toBeCloseTo(route === 'native' ? 0 : DRIFT, 6)
     const tips = cutZ.map((z, i) => z - tipReading[i])
     for (const tip of tips) expect(Math.abs(tip - tips[0])).toBeLessThanOrEqual(0.001)
   })
 })
 
-describe("WO-2042 (native route, the Fusion post's G43 H after each M6)", () => {
+describe("WO-2042 (native route, the CAM post's G43 H after each M6)", () => {
   it("the file's G43 H19 after the re-measure does not take the Ref's difference back out", async () => {
     const tools = useMachineToolTable.getState()
     tools.recordProbedZ(SIM_ID, REF, -40 - DRIFT, 1)
@@ -311,7 +311,7 @@ describe("WO-2042 (native route, the Fusion post's G43 H after each M6)", () => 
 // Audit (WO-2042 attempt 1): the work-zero write is asynchronous - queued is not
 // taken. A receipt that refuses it must not leave the table on the Ref's new
 // reading with the old work zero, and must not let the held program resume.
-describe.each(['native', 'text'] as const)('WO-2042 (%s route): the machine refuses the Ref re-measure\'s work-zero write', (route) => {
+describe.each(['text'] as Route[])('WO-2042 (%s route): the machine refuses the Ref re-measure\'s work-zero write', (route) => {
   it('the program stays held at the M6, the Ref keeps its old reading and no tool cuts anywhere new', async () => {
     const tools = useMachineToolTable.getState()
     tools.recordProbedZ(SIM_ID, REF, -40 - DRIFT, 1)
@@ -450,7 +450,7 @@ function holdRefWrite(route: Route, answer: Answer, delayMs: number) {
   return held
 }
 
-describe.each(['native', 'text'] as const)('WO-2042 (%s route): the controller accepts the Ref re-measure\'s work-zero write late', (route) => {
+describe.each(['text'] as Route[])('WO-2042 (%s route): the controller accepts the Ref re-measure\'s work-zero write late', (route) => {
   it('an accept at 6.5 s resumes the program, and the Ref reading changes only with the work zero', async () => {
     const tools = useMachineToolTable.getState()
     tools.recordProbedZ(SIM_ID, REF, -40 - DRIFT, 1)
@@ -472,15 +472,13 @@ describe.each(['native', 'text'] as const)('WO-2042 (%s route): the controller a
     expect(tipReading).toEqual([-40 - DRIFT, -40, -40, -40])
     const tips = cutZ.map((z, i) => z - tipReading[i])
     for (const tip of tips) expect(Math.abs(tip - tips[0])).toBeLessThanOrEqual(0.001)
-    expect(useMachineControl.getState().offsets.G54![2] - -10).toBeCloseTo(DRIFT, 6)
+    expect(useMachineControl.getState().offsets.G54![2] - -10).toBeCloseTo(route === 'native' ? 0 : DRIFT, 6)
     expect(consoleText().filter((l) => l === refLine(route))).toHaveLength(1)
   })
 })
 
 const HELD_CASES: Array<{ route: Route; answer: Answer; delayMs: number }> = [
-  { route: 'native', answer: 'refuse', delayMs: 6000 },
   { route: 'text', answer: 'refuse', delayMs: 6000 },
-  { route: 'native', answer: 'timeout', delayMs: CALL_TIMEOUT_MS },
 ]
 
 describe.each(HELD_CASES)('WO-2042 ($route route): the controller answers the Ref re-measure\'s work-zero write with $answer after $delayMs ms', ({ route, answer, delayMs }) => {

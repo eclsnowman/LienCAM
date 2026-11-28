@@ -1,9 +1,11 @@
+import { installContextRecovery } from '../../lib/viewport/contextRecovery'
 import { textFor, useText } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
 import { useEffect, useRef, useCallback } from 'react'
 import * as THREE from 'three'
 import { asHex, asNumber } from '../../theme/viewportColors'
 import { observeRendererDpr, rendererDpr } from '../../lib/ui/zoomDpr'
+import { isNewUiOn } from '../../ui2/newUiSwitch'
 
 export type ViewName = 'top' | 'front' | 'right' | 'iso' | 'back' | 'left' | 'bottom'
 
@@ -77,6 +79,8 @@ export function ViewCube({ camera: cameraApi }: ViewCubeProps) {
   const cameraRef  = useRef<THREE.PerspectiveCamera | null>(null)
   const hoveredRef = useRef<number>(-1)
   const animIdRef  = useRef<number>(0)
+  // UI M3 (B9): set when hover, size or theme changed; with the camera pose it decides a redraw.
+  const redrawRef  = useRef(true)
   const labelRefs  = useRef<(HTMLSpanElement | null)[]>(Array(6).fill(null))
 
   // WO INT-13B (D1.3): the mount effect below owns a WebGLRenderer and must run
@@ -116,6 +120,7 @@ export function ViewCube({ camera: cameraApi }: ViewCubeProps) {
       canvasWidth = canvas.clientWidth || CANVAS_SIZE
       canvasHeight = canvas.clientHeight || CANVAS_SIZE
       renderer.setSize(canvasWidth, canvasHeight, false)
+      redrawRef.current = true
     }
     renderer.setPixelRatio(rendererDpr())
     syncRendererSize()
@@ -189,6 +194,7 @@ export function ViewCube({ camera: cameraApi }: ViewCubeProps) {
 
     // Refresh cached WebGL materials without recreating the renderer.
     const refreshColors = () => {
+      redrawRef.current = true
       materials.forEach((m, i) => m.color.setHex(asNumber(i === hoveredRef.current ? '--vp-cube-hover' : '--vp-cube-face')))
       edges.material.color.setHex(asNumber('--vp-cube-edge'))
       axisArrows.forEach((arrow, i) => arrow.setColor(asNumber(['--vp-axis-x', '--vp-axis-y', '--vp-axis-z'][i])))
@@ -203,10 +209,19 @@ export function ViewCube({ camera: cameraApi }: ViewCubeProps) {
     const themeObserver = new MutationObserver(refreshColors)
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-color-mode'] })
 
+    const recovery = installContextRecovery(canvas, () => { redrawRef.current = true })
+    let drawnPose = ''
     const animate = () => {
       animIdRef.current = requestAnimationFrame(animate)
 
+      if (recovery.lost) return
       const mc = cameraApiRef.current.getCamera()
+      // UI M3 (B9): in the new UI the cube draws only when the view turned or the cube changed,
+      // so an idle screen draws no frames. The old UI keeps drawing every frame.
+      const pose = mc ? `${mc.quaternion.x},${mc.quaternion.y},${mc.quaternion.z},${mc.quaternion.w}` : ''
+      if (isNewUiOn() && pose === drawnPose && !redrawRef.current) return
+      drawnPose = pose
+      redrawRef.current = false
       if (mc) {
         const dist = 4.2
         const back = new THREE.Vector3(0, 0, 1).applyQuaternion(mc.quaternion)
@@ -237,6 +252,7 @@ export function ViewCube({ camera: cameraApi }: ViewCubeProps) {
     animate()
 
     return () => {
+      recovery.dispose()
       themeObserver.disconnect()
       cancelAnimationFrame(animIdRef.current)
       resizeObserver?.disconnect()
@@ -312,6 +328,7 @@ export function ViewCube({ camera: cameraApi }: ViewCubeProps) {
       mats[faceIdx].color.setHex(asNumber('--vp-cube-hover'))
     }
     hoveredRef.current = faceIdx
+    redrawRef.current = true
   }, [getHitFace])
 
   const handleMouseLeave = useCallback(() => {
@@ -320,6 +337,7 @@ export function ViewCube({ camera: cameraApi }: ViewCubeProps) {
     const mats = cube.material as THREE.MeshBasicMaterial[]
     mats[hoveredRef.current].color.setHex(asNumber('--vp-cube-face'))
     hoveredRef.current = -1
+    redrawRef.current = true
   }, [])
 
   return (

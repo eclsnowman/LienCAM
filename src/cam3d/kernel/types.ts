@@ -91,6 +91,8 @@ export type CutterHandle = number & { readonly [cutterHandleBrand]: 'CutterHandl
  *   order.
  */
 export interface GeometryKernel {
+  /** Optional request-local backend selection; handles remain shared. */
+  forOperation?(family: string): GeometryKernel;
   /** Upload a part mesh once; returns a handle all later calls reference. */
   uploadMesh(mesh: PartMesh): MeshHandle;
   releaseMesh(h: MeshHandle): void;

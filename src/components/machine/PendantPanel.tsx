@@ -1,10 +1,13 @@
+import { Button } from '../kit'
+import { onEscapeClose } from '../ui/escapeClosers'
+import { Toggle } from '../kit'
 import { catalogChildren } from './definition/catalogText'
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Copy, Link2, Link2Off, RefreshCw, Smartphone, X } from 'lucide-react'
+import { ChevronRight, Copy, Link2, Link2Off, RefreshCw, Smartphone } from './controlIcons'
 import { useMachineControl } from '../../store/machineControlStore'
 import { pendantBridge } from '../../lib/machine/pendantRuntime'
 import { startPendantBroker, stopPendantBroker } from '../../lib/machine/pendantBrokerHost'
@@ -80,7 +83,7 @@ export function PendantPanel() {
     const trigger = triggerRef.current
     if (!trigger) return
     const triggerRect = trigger.getBoundingClientRect()
-    const width = Math.min(360, window.innerWidth - 16)
+    const width = popoverRef.current?.getBoundingClientRect().width ?? 360
     const measuredHeight = popoverRef.current?.getBoundingClientRect().height ?? 520
     const maxHeight = window.innerHeight - 16
     setPopoverPosition({
@@ -102,20 +105,15 @@ export function PendantPanel() {
         setPopoverOpen(false)
       }
     }
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      setPopoverOpen(false)
-      triggerRef.current?.focus()
-    }
     window.addEventListener('resize', positionPopover)
     window.addEventListener('scroll', positionPopover, true)
     document.addEventListener('pointerdown', closeOnOutsidePress)
-    document.addEventListener('keydown', closeOnEscape)
+    const unregister = onEscapeClose(() => { setPopoverOpen(false); triggerRef.current?.focus() })
     return () => {
       window.removeEventListener('resize', positionPopover)
       window.removeEventListener('scroll', positionPopover, true)
       document.removeEventListener('pointerdown', closeOnOutsidePress)
-      document.removeEventListener('keydown', closeOnEscape)
+      unregister()
     }
   }, [popoverOpen, positionPopover])
 
@@ -134,13 +132,20 @@ export function PendantPanel() {
           : ''
     : 'off'
 
+  /** Escape closes the pairing popover from the trigger or from inside it (their own onKeyDown). */
+  const closeOnEscape = (event: { key: string }) => {
+    if (!popoverOpen || event.key !== 'Escape') return
+    setPopoverOpen(false)
+    triggerRef.current?.focus()
+  }
   const popover = popoverOpen && typeof document !== 'undefined'
     ? createPortal(
-      <div
+      <div data-kit="Surface"
         id="pendant-pairing-popover"
         ref={popoverRef}
         className="pendant-popover"
         role="dialog"
+        onKeyDown={closeOnEscape}
         aria-label={controlText('PendantPanel.text002')}
         style={popoverPosition
           ? { left: popoverPosition.left, top: popoverPosition.top }
@@ -149,16 +154,14 @@ export function PendantPanel() {
         <div className="pendant-popover-header">
           <span>{snapshot.enabled ? controlText('PendantPanel.text003') : controlText('PendantPanel.text004')}</span>
           <button
-            className="pendant-popover-close"
+            className="kit-card-close"
             type="button"
             aria-label={controlText('PendantPanel.text005')}
             onClick={() => {
               setPopoverOpen(false)
               triggerRef.current?.focus()
             }}
-          >
-            <X size={14} />
-          </button>
+          />
         </div>
         <div className="pendant-panel-body">
           {!snapshot.enabled ? (
@@ -169,28 +172,28 @@ export function PendantPanel() {
                     <Smartphone size={15} aria-hidden="true" />
                     <span>{controlText('PendantPanel.text006')}</span>
                   </div>
-                  <label className="pendant-confirm-row">
-                    <input
-                      type="checkbox"
-                      checked={warningAccepted}
-                      onChange={(event) => setWarningAccepted(event.currentTarget.checked)}
+                  <div className="pendant-confirm-row">
+                    <Toggle
+                      on={warningAccepted}
+                      label={controlText('PendantPanel.text007')}
+                      ariaLabel={controlText('PendantPanel.text007')}
+                      onChange={setWarningAccepted}
                     />
-                    <span>{controlText('PendantPanel.text007')}</span>
-                  </label>
+                  </div>
                 </>
               )}
               <div className="pendant-actions">
-                <button
-                  className="modal-btn modal-btn-primary"
+                <Button native
+                  emphasis="primary"
                   type="button"
                   data-testid="pendant-enable"
                   disabled={!machineConnected || hostBusy || (connectionKind !== 'simulator' && !warningAccepted)}
                   onClick={() => void enableRemoteControl()}
                 >
                   <Link2 size={13} /> {hostBusy ? 'Starting...' : controlText('PendantPanel.text008')}
-                </button>
-                <button
-                  className="modal-btn modal-btn-ghost pendant-icon-btn"
+                </Button>
+                <Button native
+                  emphasis="ghost" className="pendant-icon-btn"
                   type="button"
                   data-tooltip={controlText('PendantPanel.text009')}
                   aria-label={controlText('PendantPanel.text010')}
@@ -198,7 +201,7 @@ export function PendantPanel() {
                   onClick={rotatePairingCode}
                 >
                   <RefreshCw size={13} />
-                </button>
+                </Button>
               </div>
               {!machineConnected && (
                 <div className="control-connect-detail">{controlText('PendantPanel.text011')}</div>
@@ -233,14 +236,14 @@ export function PendantPanel() {
                   <div className="pendant-pair-label">{controlText('PendantPanel.text015')}</div>
                   <div className="pendant-url-row">
                     <input className="mform-input pendant-url" readOnly value={pairingUrl} aria-label={controlText('PendantPanel.text016')} />
-                    <button
-                      className="modal-btn modal-btn-ghost pendant-copy-btn"
+                    <Button native
+                      emphasis="ghost" className="pendant-copy-btn"
                       type="button"
                       data-testid="pendant-copy-url"
                       onClick={() => void copyPairingUrl()}
                     >
                       <Copy size={13} /> {copied ? controlText('PendantPanel.text017') : controlText('PendantPanel.text018')}
-                    </button>
+                    </Button>
                   </div>
                   <div className="pendant-pair-code">{catalogChildren(controlText('PendantPanel.text019', { value1: '\u0000value1\u0000' }), { value1: snapshot.pairingToken.slice(0, 8) })}</div>
                 </>
@@ -254,15 +257,15 @@ export function PendantPanel() {
               {snapshot.lastActivity && (
                 <div className="pendant-last-activity" role="status">{snapshot.lastActivity}</div>
               )}
-              <button
-                className="modal-btn modal-btn-danger pendant-disable-btn"
+              <Button native
+                emphasis="danger" className="pendant-disable-btn"
                 type="button"
                 data-testid="pendant-disable"
                 disabled={hostBusy}
                 onClick={() => void disableRemoteControl()}
               >
                 <Link2Off size={13} /> {hostBusy ? 'Stopping...' : controlText('PendantPanel.text021')}
-              </button>
+              </Button>
             </>
           )}
           {!snapshot.enabled && snapshot.lastError && (
@@ -270,7 +273,7 @@ export function PendantPanel() {
           )}
         </div>
       </div>,
-      document.body,
+      document.querySelector('[data-ui2]') ?? document.body,
     )
     : null
 
@@ -278,6 +281,7 @@ export function PendantPanel() {
     <>
       <button
         ref={triggerRef}
+        onKeyDown={closeOnEscape}
         className={`pendant-status-button pendant-status-${snapshot.phase}`}
         type="button"
         data-testid="pendant-status-button"

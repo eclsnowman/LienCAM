@@ -26,6 +26,7 @@ describe('WO-2418 post config schema', () => {
     const good = JSON.parse(serializeUserPostConfig(UCCNC_CONFIG))
     const broken = [
       (c: any) => { delete c.capabilities },
+      (c: any) => { c.capabilities.planeArcs = 'yes' },
       (c: any) => { c.format.units = 'furlong' },
       (c: any) => { c.format.xyzDecimals = 12 },
       (c: any) => { c.options.programEndMode = 'sideways' },

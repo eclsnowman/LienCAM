@@ -47,7 +47,8 @@
 // for it, and fails BY NAME as unmapped. A naming blind spot is a RED, never a
 // silent pass. That is the property the two previous rounds did not have.
 import path from 'node:path'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import ts from 'typescript'
 import { positionedClasses, walkRenderTree, type Surface } from './overlayRenderTree'
 import { SURFACE_DISPOSITIONS, OUT_OF_VIEWPORT_DISPOSITIONS, type Disposition } from './overlayDispositions'
 import { SRC_ROOT, OUT_OF_FLOW } from './overlayRuntimeCensus'
@@ -101,7 +102,7 @@ export function buildKeyMap(): KeyMap {
   const positioned = positionedClasses(css, positionValues)
   const walk = walkRenderTree({
     srcRoot: SRC_ROOT,
-    roots: [{ file: 'App.tsx', name: 'default' }],
+    roots: renderRoots(),
     positioned,
     positionValues,
   })
@@ -127,6 +128,65 @@ export function buildKeyMap(): KeyMap {
     byAuthoringKey.set(e.authoringKey, e)
   }
   return { entries, bySite, byAuthoringKey }
+}
+
+/** WO-3463: registrations are real render edges. The old App's direct modal imports
+ * incidentally named these sites; the only shell collects them with import.meta.glob.
+ * Derive Component roots from the registration modules and their UI dependencies,
+ * rather than turning a missing static edge into a missing runtime identity. */
+function renderRoots(): Array<{ file: string; name: string }> {
+  const roots = new Map<string, { file: string; name: string }>()
+  const add = (file: string, name: string) => roots.set(`${file}:${name}`, { file, name })
+  add('App.tsx', 'default')
+  // The independent laboratory route remains a real entry point in main.tsx.
+  add('components/model3d/SolidsWorkbenchPage.tsx', 'SolidsWorkbenchPage')
+  const visited = new Set<string>()
+  const resolve = (file: string, spec: string): string | undefined => {
+    if (!spec.startsWith('.')) return undefined
+    const base = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec))
+    return [base, `${base}.tsx`, `${base}.ts`, `${base}/index.tsx`, `${base}/index.ts`]
+      .find(p => /\.tsx?$/.test(p) && existsSync(path.join(SRC_ROOT, p)))
+  }
+  const visit = (file: string): void => {
+    if (visited.has(file) || !file.startsWith('ui2/')) return
+    visited.add(file)
+    const ast = ts.createSourceFile(file, readFileSync(path.join(SRC_ROOT, file), 'utf8'), ts.ScriptTarget.Latest, true)
+    const imports = new Map<string, { file: string; name: string }>()
+    const locals = new Set<string>()
+    for (const node of ast.statements) {
+      if (ts.isFunctionDeclaration(node) && node.name) locals.add(node.name.text)
+      if (ts.isVariableStatement(node)) for (const d of node.declarationList.declarations) {
+        if (ts.isIdentifier(d.name)) locals.add(d.name.text)
+      }
+      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue
+      const target = resolve(file, node.moduleSpecifier.text)
+      if (!target) continue
+      visit(target)
+      const clause = node.importClause
+      if (clause?.name) imports.set(clause.name.text, { file: target, name: 'default' })
+      if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+        for (const item of clause.namedBindings.elements) imports.set(item.name.text, { file: target, name: item.propertyName?.text ?? item.name.text })
+      }
+    }
+    const walk = (node: ts.Node): void => {
+      if (ts.isPropertyAssignment(node) && node.name.getText(ast) === 'Component' && ts.isIdentifier(node.initializer)) {
+        const name = node.initializer.text
+        const target = imports.get(name)
+        if (target) add(target.file, target.name)
+        else if (locals.has(name)) add(file, name)
+      }
+      ts.forEachChild(node, walk)
+    }
+    walk(ast)
+  }
+  for (const entry of readdirSync(path.join(SRC_ROOT, 'ui2'), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    for (const ext of ['ts', 'tsx']) {
+      const file = `ui2/${entry.name}/registration.${ext}`
+      if (existsSync(path.join(SRC_ROOT, file))) visit(file)
+    }
+  }
+  return [...roots.values()]
 }
 
 /** WO UI-70-R3 -- the committed A3 artifact, rendered from the derivation.

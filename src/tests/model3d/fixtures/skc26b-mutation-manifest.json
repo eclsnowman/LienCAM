@@ -87,14 +87,14 @@
     },
     {
       "id": "M7-restore-fresh-seed",
-      "file": "src/components/model3d/SolidsWorkbenchPage.tsx",
+      "file": "src/components/model3d/runtime/tools/useStlTools.ts",
       "namedTest": "face entry is blank until explicit Project / Use, then the real projected profile extrudes",
       "preimage": "        layerId: `face:${faceId}`, sizeHintMm: radiusMm,",
       "mutation": "        layerId: `face:${faceId}`, seed: faceBoundarySeed(body, faceId, frame, rawSketchId).seed, sizeHintMm: radiusMm,"
     },
     {
       "id": "M8-remove-nonempty-ref-guard",
-      "file": "src/components/model3d/SolidsWorkbenchPage.tsx",
+      "file": "src/components/model3d/runtime/useCanvasClick.ts",
       "namedTest": "undoing the owning feature degrades the datum (badge + Reattach affordance); reattach + regen heals it",
       "preimage": "        const priorRefs = payload.externalRefs ?? []\n        if (priorRefs.length === 0) continue\n        const rawId = sketch3dIdFromNodeId(sid) ?? sketch.id",
       "mutation": "        const priorRefs = payload.externalRefs ?? []\n        const rawId = sketch3dIdFromNodeId(sid) ?? sketch.id"

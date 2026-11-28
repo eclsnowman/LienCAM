@@ -90,14 +90,14 @@ async function authorText(store: Store, font?: File): Promise<string> {
     await store.getState().importSketchFont(font)
     store.getState().commitSketchTextEdit()
   }
-  const layerId = store.getState().activeSketch!.layerId
+  const layerId = store.getState().activeSketch!.currentLayerId
   store.getState().finishSketch()
   expect(store.getState().activeSketch).toBeNull()
   return layerId
 }
 
 function ownerOf(store: Store, layerId: string) {
-  return store.getState().project.geometry.find((g) => g.sketches?.some((s) => s.layerId === layerId))!
+  return store.getState().project.geometry.find((g) => g.sketches?.some((s) => s.currentLayerId === layerId))!
 }
 
 /** The manufacturing geometry on the layer: closed flag + points, id-free. */

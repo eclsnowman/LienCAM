@@ -96,8 +96,6 @@ export function makeOp(overrides: Partial<Operation> = {}): Operation {
       rampLength: 10,
       leadInRadius: 2,
       leadOutRadius: 2,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params: {},
     toolpathMoves: [move()],

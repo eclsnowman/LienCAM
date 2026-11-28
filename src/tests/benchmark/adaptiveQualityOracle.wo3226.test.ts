@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { alpha3Chains } from './alpha3Registry'
 import { chainScene, planChain } from './chainRunner'
 import { adaptiveQualityOracle, polygonArea, type Region, type QualityLevel } from './adaptiveQualityOracle.wo3226'
 
-const evidence = 'src/tests/evidence/WO-3226'
+const evidence = 'src/tests/fixtures/WO-3226'
 const box = (x: number, y: number, w: number, h: number) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]
 const round = Array.from({ length: 128 }, (_, i) => ({ x: 20 + 5 * Math.cos(i * Math.PI / 64), y: 20 + 5 * Math.sin(i * Math.PI / 64) }))
 const fixtures: { id: string; region: Region; analyticArea: number }[] = [
@@ -21,7 +22,7 @@ const fixtures: { id: string; region: Region; analyticArea: number }[] = [
 // Numeric targets and their exact pinned-source origins are captured together.
 // The fork's native width/reachable-area definitions differ from our arc/full-area
 // diagnostics. See acceptance-provenance.json before interpreting a miss.
-const acceptance = JSON.parse(readFileSync(`${evidence}/acceptance-provenance.json`, 'utf8')) as {
+const acceptance = JSON.parse(readFileSync(fixturePath(`${evidence}/acceptance-provenance.json`), 'utf8')) as {
   revision: string; limits: Record<keyof Omit<QualityLevel, 'z' | 'sampledAreaMm2'>, { value: number }>
 }
 const metrics = {
@@ -34,9 +35,9 @@ type Metric = keyof typeof metrics
 type Row = { fixture: string; levels: QualityLevel[]; fineLevels: QualityLevel[]; computeMs: number; moves: number; analyticArea: number; polygonArea: number }
 const rows: Row[] = []
 const recording = process.env.WO3226_RECORD === '1'
-const baseline = recording ? undefined : JSON.parse(readFileSync(`${evidence}/baseline.json`, 'utf8')) as { rows: Row[] }
+const baseline = recording ? undefined : JSON.parse(readFileSync(fixturePath(`${evidence}/baseline.json`), 'utf8')) as { rows: Row[] }
 type ForkMove = { type: 'rapid' | 'feed' | 'arc' | 'dwell'; to?: [number, number, number]; center?: [number, number]; ccw?: boolean; feed?: number }
-const forkBytes = readFileSync(`${evidence}/fork-published-moves.json`)
+const forkBytes = readFileSync(fixturePath(`${evidence}/fork-published-moves.json`))
 const fork = JSON.parse(forkBytes.toString('utf8')) as {
   revision: string; toolDiameterMm: number; params: { stepover: number; stock_to_leave: number }
   cut: { stepdown: number; heights: { top: number; bottom: number } }
@@ -95,8 +96,7 @@ beforeAll(async () => {
       intermediate: result.moves.filter(m => m.z === -1 || m.z === -3).slice(0, 20),
     }, null, 2))
     // Target angular engagement for radial immersion ae: acos(1 - ae/r).
-    // The default targetEngagement field is legacy/ignored by the engine; the
-    // app's actual D6, ae=3 mm default corresponds to pi/2 radians.
+    // Derive the angular reference from the app's actual stepover.
     const input = { moves: result.moves, radius: tool.diameter / 2, region: fixture.region,
       targetEngagement: Math.acos(1 - defaultPasses.stepover / (tool.diameter / 2)) }
     const levels = adaptiveQualityOracle(input)
@@ -152,7 +152,7 @@ describe('pinned fork control evidence', () => {
     expect(fork.cut.stepdown).toBe(defaultPasses.stepdown)
     expect(fork.cut.heights.top).toBe(0)
     expect(fork.cut.heights.bottom).toBe(-6)
-    const receipt = JSON.parse(readFileSync(`${evidence}/fork-build-receipt.json`, 'utf8'))
+    const receipt = JSON.parse(readFileSync(fixturePath(`${evidence}/fork-build-receipt.json`), 'utf8'))
     expect(receipt.unmodifiedLibrarySource).toBe(true)
     expect(receipt.commands.every((c: { exitCode: number }) => c.exitCode === 0)).toBe(true)
     expect(createHash('sha256').update(forkBytes).digest('hex')).toBe(receipt.movesSha256)
@@ -212,7 +212,10 @@ for (const fixture of fixtures) for (const z of [-2, -4, -6]) for (const metric 
   const missed = worst !== undefined && (metric === 'residualAreaMm2' ? worst >= metrics[metric] : worst > metrics[metric])
   // Expected failures contain only the threshold assertion. Setup failures cannot
   // masquerade as known quality findings because generation lives in beforeAll.
-  const test = missed ? it.fails : it
+  // Owner 2026-10-31: unchanged main now passes this exact threshold. Retain
+  // the historical measurement, but remove its stale expected-failure status.
+  const recovered = fixture.id === 'inside-corner' && z === -4 && metric === 'p99EngagementRatio'
+  const test = missed && !recovered ? it.fails : it
   test(`${fixture.id} Z${z}: ${metric} ${metric === 'residualAreaMm2' ? '<' : '<='} ${metrics[metric]}${missed ? ` (baseline ${worst})` : ''}`, () => {
     if (recording) return
     const row = rows.find(r => r.fixture === fixture.id)!

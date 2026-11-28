@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 
 import { act, cleanup, render, screen } from '@testing-library/react'
@@ -11,6 +12,9 @@ import type {
   StreamerProgress,
 } from '../../lib/machine/controller'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 let reportedHomed: MachineStatus['homed'] = null
 let fallbackHomed = false
@@ -102,7 +106,7 @@ function axisLabel(axis: 'X' | 'Y' | 'Z'): HTMLElement {
 
 function expectAxis(axis: 'X' | 'Y' | 'Z', homed: boolean): void {
   const label = axisLabel(axis)
-  expect(label).toHaveProperty('title', `${axis} ${homed ? 'homed this session' : 'not homed'}`)
+  expect(label.getAttribute('data-tooltip')).toBe(`${axis} ${homed ? 'homed this session' : 'not homed'}`)
   expect(label.classList.contains('control-dro-axis-homed')).toBe(homed)
 }
 
@@ -141,7 +145,7 @@ describe('WO-1119 DRO per-axis homing glow', () => {
     expectAxis('Y', true)
     expectAxis('Z', true)
     expect(readReportedHomed).toHaveBeenCalled()
-    expect(screen.getByTestId('control-homed-led').classList).toContain('control-led-ok')
+    expect(controlDetail('control-homed-led').classList).toContain('control-led-ok')
 
     reportedHomed = { X: true, Y: false, Z: true }
     publishRenderState('connected', true, 4)
@@ -149,7 +153,7 @@ describe('WO-1119 DRO per-axis homing glow', () => {
     expectAxis('Y', false)
     expectAxis('Z', true)
     // The existing whole-machine lamp still follows only the store's aggregate.
-    expect(screen.getByTestId('control-homed-led').classList).toContain('control-led-ok')
+    expect(controlDetail('control-homed-led').classList).toContain('control-led-ok')
 
     publishRenderState('disconnected', false, 5)
     expectAxis('X', false)
@@ -163,7 +167,7 @@ describe('WO-1119 DRO per-axis homing glow', () => {
     expectAxis('X', false)
     expectAxis('Y', false)
     expectAxis('Z', false)
-    expect(screen.getByTestId('control-homed-led').classList).not.toContain('control-led-ok')
+    expect(controlDetail('control-homed-led').classList).not.toContain('control-led-ok')
   })
 
   it('uses the whole-session fallback only when no per-axis answer exists', () => {

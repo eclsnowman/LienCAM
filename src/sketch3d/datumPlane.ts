@@ -463,7 +463,7 @@ export function makeDatumPlaneExecutor(dag: FeatureDag, map: ElementMap, lookup?
     // WO-2223: a picked plane (three points, two edges, tangent) re-reads its faces
     if (isOffsetPlaneDatumPayload(payload) && !isParentPlaneDefinition(payload.definition)) {
       const definition = payload.definition
-      return runPickedPlane(dag, map, { id: node.id, refs: node.refs, payload: { ...payload, definition } }, lookup)
+      return runPickedPlane(dag, map, { id: node.id, refs: node.refs, consumes: node.consumes, payload: { ...payload, definition } }, lookup)
     }
     if (isOffsetPlaneDatumPayload(payload) && isParentPlaneDefinition(payload.definition)) {
       const definition = payload.definition

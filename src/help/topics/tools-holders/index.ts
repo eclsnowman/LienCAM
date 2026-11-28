@@ -149,6 +149,16 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'paragraph',
         text: 'Inch-based Fusion tool libraries are converted to millimeters and their dimensions rounded to 0.0001 mm on import. A nonzero value too small to survive rounding is kept. Libraries imported earlier keep their stored values; import the original file again to get the rounded dimensions in a new library. Metric libraries and manual edits keep their values.',
       },
+      {
+        kind: 'paragraph',
+        text: 'Importing a tool CSV first opens a match window: each column of the file is matched to a tool field, and Units in the file is set to mm or inch (LienCAM picks it from the headers where it can recognise them; you can change it). Rows that cannot be used are skipped. Before you press Import, hover the warning icon beside the units: it names the skipped rows with their row number, tool name and reason, up to the first four, then "and N more". If no row has a usable diameter, the warning says so and nothing can be imported. After Import, the line below the buttons says how many tools were imported and into which library, and names any copies skipped or tools of an unknown type.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'The import does not guess a Radius or a Cutting speed column; match those by hand. A tool of a type LienCAM does not know imports as a flat end mill with a warning sign in the list and on its Type row until you pick a type. The result line says how many copies already in the library were skipped.',
+      },
+      { kind: 'image', slot: 'csv-skipped' },
+      { kind: 'image', slot: 'csv-import-result' },
     ],
     images: [
       {
@@ -156,6 +166,20 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         file: 'import-flow.webp',
         alt: 'The tool list scoped to a freshly imported library with the inline import readout',
         captureNotes: 'Tool list right after importing a tool file: library dropdown showing the new library named after the file, the imported tools listed, and the inline "Imported N tools into library ..." readout visible below the action buttons.',
+        status: 'done',
+      },
+      {
+        slot: 'csv-skipped',
+        file: 'csv-skipped.webp',
+        alt: 'The Match columns window for a tool CSV with the skipped-row warning shown on hover',
+        captureNotes: 'Tool library, Match columns window with warning hovered.',
+        status: 'done',
+      },
+      {
+        slot: 'csv-import-result',
+        file: 'csv-import-result.webp',
+        alt: 'The Tool library after a CSV import: the result line names the unknown tool type and a warning sign marks that tool',
+        captureNotes: 'Tool library after importing a tool CSV with one unknown type.',
         status: 'done',
       },
     ],
@@ -176,12 +200,12 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'An operation that was stopped short shows it in three places: an amber arrow icon on its row in the design tree, a Reach row with a "Stopped short" badge in the Summary group of its Properties panel (hover it for the whole message, for example "Stopped short: reached Z 9.25 of Z 0 asked - 4263.4 mm of cutting path left uncut; a tool with a longer reach cuts the rest."), and one console line naming where the first stop happened and what would have touched.',
+        text: "An operation that was stopped short shows it in three places: an amber arrow icon on its row in the Browser, a Reach row with a \"Stopped short\" badge in the Summary group of its Properties card (hover it for the whole message, for example \"Stopped short: reached Z 9.25 of Z 0 asked - 4263.4 mm of cutting path left uncut; a tool with a longer reach cuts the rest.\" - or, when the cutter itself would cut the part beside the cut, \"a cutter that fits beside the part cuts the rest\", and when the workholding is in the way, \"a setup that holds the part clear of this spot cuts the rest\"), and one console line naming where the first stop happened and what would have touched.",
       },
       {
         kind: 'steps',
         steps: [
-          'The Shank clearance field (0.25 mm unless you change it) is in the operation\'s Properties panel, Passes group, on 2D Contour, 2D Pocket, 2D Adaptive Clearing, Drill, Bore, 2D Chamfer, 2D Face, Engrave / Trace, V-Carve and Thread Mill. Other operations use 0.25 mm.',
+          "The Shank clearance field (0.25 mm unless you change it) is in the operation's Properties card, Passes group, on 2D Contour, 2D Pocket, 2D Adaptive Clearing, Drill, Bore, 2D Chamfer, 2D Face, Engrave / Trace, V-Carve and Thread Mill. Other operations use 0.25 mm.",
           'The limits come from the tool: Flute length and Length below holder on the Cutter tab, the neck fields on undercut tools, and the holder assigned on the General tab.',
         ],
       },
@@ -191,8 +215,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'reach-warning',
         file: 'reach-warning.webp',
-        alt: 'An operation stopped short: the Reach row in its Properties panel',
-        captureNotes: 'Properties panel for a generated operation whose tool (short stickout, holder assigned) could not reach full depth: the Summary group with Status ready and the Reach row showing the amber "Stopped short" badge and its message.',
+        alt: "An operation stopped short: the Reach row in its Properties card",
+        captureNotes: "Properties card for a generated operation whose tool (short stickout, holder assigned) could not reach full depth: the Summary group with Status ready and the Reach row showing the amber \"Stopped short\" badge and its message.",
         status: 'done',
       },
     ],

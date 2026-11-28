@@ -23,6 +23,7 @@ import {
 import { makeMachine, makeOp, makeStock, makeTool, makeWcs, stampGenerationCurrent } from '../post/helpers'
 import { axisSoftLimitStatementKey } from '../../lib/machine/resolvedMachineMotion'
 import { typedMock } from '../support/typedMock'
+import { useMachineToolTable } from '../../store/machineToolTableStore'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -89,7 +90,7 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
           workOffsets: { current: OFFSETS, profile: OFFSETS },
           vfd: {
             present: true,
-            verified: bridge.declared?.verified === true,
+            verified: false,
             name: bridge.declared?.name ?? null,
             definition: bridge.declared,
           },
@@ -284,6 +285,12 @@ beforeEach(() => {
     provenance: { kind: 'factory', source: 'WO-1334 fake bridge cache' },
   }
   installCurrentProject()
+  // Owner 2026-11-18: a file's unmeasured first tool is measured before any motion. This
+  // test is about toolpaths staying current, so its tools carry setter readings.
+  const machineId = useCamStore.getState().project.machine.id
+  const tools = useMachineToolTable.getState()
+  for (const tool of [1, 2, 3, 4]) tools.recordProbedZ(machineId, tool, -40, 1)
+  tools.setReference(machineId, 1)
 })
 
 afterEach(async () => {

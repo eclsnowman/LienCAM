@@ -65,7 +65,7 @@ function buildSketch(opts: {
   }))
   return {
     sketch: {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: commit.entities, constraints, dimensions, solveStatus: null,
     },
     sideIds,
@@ -205,7 +205,7 @@ describe('PERF: square + equal-leg dimension edit (0eb3518)', () => {
         dimensions.push({ id: `${tag}_d${m}`, kind: 'distance', driving: true, value: 30,
           a: ref(s0, 'start'), b: ref(s0, 'end') })
       }
-      return { id: 'sk', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+      return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
     }
     const solveMs = (sk: Sketch): { ms: number; out: ReturnType<typeof solveSketchOnWrapper> } => {
       const t0 = performance.now()

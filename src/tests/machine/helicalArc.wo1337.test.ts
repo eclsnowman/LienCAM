@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-1337: THE FIRST HELICAL ARC THIS PRODUCT WILL EVER SEND.
 //
 // `buildMachineProgram.ts` refused a helical arc product-wide, by name, with an
@@ -9,7 +10,7 @@
 //
 // Operator's `fusion-liencnc-v2-operator.nc` is a helical ramp entry: thousands of
 // short `G3` arcs, each with an I/J centre and a Z step of about 0.1 mm. It is
-// the ordinary output of a Fusion UCCNC post and it is what he has asked to run.
+// the ordinary output of a CAM UCCNC post and it is what he has asked to run.
 //
 // WHAT THESE TESTS ARE, AND WHAT THEY ARE NOT. They are Tier 2 desk evidence:
 // the staged wire frame, the swept geometry, the travel check and the
@@ -78,9 +79,9 @@ function arcsOf(result: ReturnType<typeof build>): Arc[] {
 }
 
 /**
- * A Fusion-shaped helical ramp about world (30, 20): `turns` full revolutions,
+ * A CAM-post-shaped helical ramp about world (30, 20): `turns` full revolutions,
  * `perTurn` arcs each, descending `depthMm` in total. Split into quarters
- * because a FULL CIRCLE is still refused - which is what Fusion's post emits
+ * because a FULL CIRCLE is still refused - which is what a CAM post emits
  * anyway.
  */
 function helicalRamp(opts: {
@@ -115,7 +116,7 @@ function helicalRamp(opts: {
 describe('WO-1337 builder: a helical arc stages as ONE arc carrying its endpoint Z', () => {
   it('emits a single arc step whose endpoint Z differs from the start, with the centre through the same transform', () => {
     // A quarter arc counter-clockwise about world (30, 20) from (40, 20) to
-    // (30, 30), ramping Z from -1 to -1.4 - the shape of one Fusion `G3` line.
+    // (30, 30), ramping Z from -1 to -1.4 - the shape of one CAM `G3` line.
     const result = build([
       { type: 'rapid', x: 40, y: 20, z: 5 },
       { type: 'feed', x: 40, y: 20, z: -1, feed: 300 },
@@ -470,7 +471,7 @@ describe('WO-1337 wire: the G28 retract frame the bridge is handed', () => {
   it('is an ordinary rapid to home in work coordinates - no new step, nothing to interpret', async () => {
     const { transport, controller } = await connectedBridge()
 
-    // Read a real Fusion-shaped home block, build it, and put it on the wire.
+    // Read a real CAM-post-shaped home block, build it, and put it on the wire.
     const moves = movesOf([
       'G21 G90 G54',
       'G0 X1 Y1 Z1',
@@ -497,8 +498,8 @@ describe('WO-1337 wire: the G28 retract frame the bridge is handed', () => {
 
     if (process.env.WRITE_EVIDENCE === '1') {
       const { mkdirSync, writeFileSync } = await import('node:fs')
-      mkdirSync('src/tests/evidence/WO-1337', { recursive: true })
-      writeFileSync('src/tests/evidence/WO-1337/wire-g28-retract.json', `${JSON.stringify({
+      mkdirSync('.test-scratch/src/tests/evidence/WO-1337', { recursive: true })
+      writeFileSync('.test-scratch/src/tests/evidence/WO-1337/wire-g28-retract.json', `${JSON.stringify({
         note: 'The loadMoves frame UccncController put on a fake bridge transport for a file whose '
           + 'last block is `G28 G91 Z0`, read by reader.ts on a HOMED machine (machine home '
           + '(-1, -2, -3), G54 at machine (10, 5, 2)) and built by buildStraightLineProgram. '
@@ -529,7 +530,7 @@ describe('WO-1337 wire: the helical arc frame the bridge is handed', () => {
     await connected
 
     // Two turns of a real ramp, built by the product's own builder from the
-    // moves a Fusion post produces - not a hand-written payload.
+    // moves a CAM post produces - not a hand-written payload.
     const built = build(helicalRamp({
       turns: 2, perTurn: 4, radius: 4, zStart: 0, depthMm: 1.6, feed: 400,
     }))
@@ -565,9 +566,9 @@ describe('WO-1337 wire: the helical arc frame the bridge is handed', () => {
 
     if (process.env.WRITE_EVIDENCE === '1') {
       const { mkdirSync, writeFileSync } = await import('node:fs')
-      mkdirSync('src/tests/evidence/WO-1337', { recursive: true })
+      mkdirSync('.test-scratch/src/tests/evidence/WO-1337', { recursive: true })
       writeFileSync(
-        'src/tests/evidence/WO-1337/wire-helical-arc.json',
+        '.test-scratch/src/tests/evidence/WO-1337/wire-helical-arc.json',
         `${JSON.stringify({
           note: 'The loadMoves frame UccncController put on a fake bridge transport for a helical '
             + 'ramp built by buildStraightLineProgram. Captured by '
@@ -588,8 +589,8 @@ describe('WO-1337 wire: the helical arc frame the bridge is handed', () => {
 // The builder's helical refusal was the SECOND one in the way. `reader.ts` had
 // its own, and it is the one Operator's file actually stopped at - line 31, before
 // a single move existed for the builder to judge. The same file also carries
-// the word that stops both third-party Fusion files at their first and seventh
-// lines: `G28`, the home block every Fusion post opens and closes with.
+// the word that stops both third-party CAM-posted files at their first and seventh
+// lines: `G28`, the home block every CAM post opens and closes with.
 //
 // Both are resolved here rather than passed on. What leaves the reader for a
 // helical `G3` is one arc move with the Z it ramps to; what leaves it for a
@@ -656,7 +657,7 @@ describe('WO-1337 reader: a helical G2/G3 reads as ONE arc move that ramps', () 
 
   it('a ramp of many short arcs stays that many arcs - nothing is fused or split', () => {
     // Four quarter-turns of radius 10 about the origin, each dropping 0.1 mm:
-    // the shape of a Fusion helical ramp entry, in miniature.
+    // the shape of a CAM helical ramp entry, in miniature.
     const lines = ['G21 G90 G54', 'G0 X10 Y0 Z5', 'G1 Z1 F200']
     const corners = [[0, 10, -10, 0], [-10, 0, 0, -10], [0, -10, 10, 0], [10, 0, 0, 10]]
     corners.forEach(([x, y, i, j], index) => {
@@ -688,7 +689,7 @@ describe('WO-1337 reader: a helical G2/G3 reads as ONE arc move that ramps', () 
 })
 
 describe('WO-1337 reader: G28 is a machine-frame retract, resolved at load', () => {
-  it("resolves the `G28 G91 Z0` every Fusion post writes into ONE rapid to home Z", () => {
+  it("resolves the `G28 G91 Z0` every CAM post writes into ONE rapid to home Z", () => {
     const moves = movesOf([
       'G21 G90 G54',
       'G0 X1 Y1 Z1',
@@ -789,7 +790,7 @@ const INTERPRET_OPTIONS: GcodeInterpretOptions = {
 }
 
 describe("WO-1337: SampleMachine's fusion-liencnc-v2-sample.nc LOADS", () => {
-  const text = readFileSync('src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc', 'utf8')
+  const text = readFileSync(fixturePath('src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc'), 'utf8')
 
   it('reads the whole file into stages, and the arc it used to stop on is in them', () => {
     const result = interpretGcodeProgram(text, INTERPRET_OPTIONS)
@@ -829,8 +830,8 @@ describe("WO-1337: SampleMachine's fusion-liencnc-v2-sample.nc LOADS", () => {
       (stage) => stage.moves.map((move, index) => ({ move, line: stage.moveLines[index] })),
     )
     const { mkdirSync, writeFileSync } = await import('node:fs')
-    mkdirSync('src/tests/evidence/WO-1337', { recursive: true })
-    writeFileSync('src/tests/evidence/WO-1337/sampleMachine-file-read.json', `${JSON.stringify({
+    mkdirSync('.test-scratch/src/tests/evidence/WO-1337', { recursive: true })
+    writeFileSync('.test-scratch/src/tests/evidence/WO-1337/sampleMachine-file-read.json', `${JSON.stringify({
       note: "What interpretGcodeProgram read from SampleMachine's fusion-liencnc-v2-sample.nc, captured by "
         + 'src/tests/machine/helicalArc.wo1337.test.ts (WRITE_EVIDENCE=1). Every number here is '
         + 'also an assertion in that test. Tier 2 desk evidence: NO HELIX HAS FLOWN ON THE BOARD.',
@@ -849,12 +850,12 @@ describe("WO-1337: SampleMachine's fusion-liencnc-v2-sample.nc LOADS", () => {
   })
 })
 
-describe('WO-1337: the two third-party Fusion files read past their home block', () => {
+describe('WO-1337: the two third-party CAM-posted files read past their home block', () => {
   it.each([
     ['fusion360-issue395-xy.nc', 7],
     ['fusion360-drilling-excerpt.nc', 3],
   ])('%s: line %i is no longer where it stops', (name, homeLine) => {
-    const text = readFileSync(`src/tests/fixtures/foreign-gcode/${name}`, 'utf8')
+    const text = readFileSync(fixturePath(`src/tests/fixtures/foreign-gcode/${name}`), 'utf8')
 
     // WO-1644: WITH NO HOME NAMED it no longer stops at the home block - G28
     // needs no homing and resolves to machine zero.
@@ -863,7 +864,7 @@ describe('WO-1337: the two third-party Fusion files read past their home block',
 
     // HOMED, the home block resolves and WO-1357 removes each later invented
     // refusal: G18 arcs are linearised and UCCNC's reset G0 carries the opening
-    // G43 Z block. Both ordinary Fusion files now load completely.
+    // G43 Z block. Both ordinary CAM-posted files now load completely.
     const homed = interpretGcodeProgram(text, { ...INTERPRET_OPTIONS, machineHome: MACHINE_HOME })
     expect(homed.ok).toBe(true)
     if (!homed.ok) return

@@ -1,8 +1,10 @@
 import { textFor, useText } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, Eye, EyeOff, Settings2, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Eye, EyeOff, X } from '../machine/controlIcons'
+import { MachineSettingsIcon } from '../machine/controlIcons'
 import { useCamStore } from '../../store'
+import { Toggle } from '../kit/inputs'
 import { useUiPrefs } from '../../store/uiPrefs'
 import { roleColors, asHex } from '../../theme/viewportColors'
 import { sketchHasUserContent } from '../../lib/sketch/sketchAnchors'
@@ -26,6 +28,7 @@ const LEGEND_ROLES = [
   { role: 'helix',    get label() { return tx('ViewportOverlay.Helix') },    dashed: false },
   { role: 'ramp',     get label() { return tx('ViewportOverlay.Ramp') },     dashed: false },
   { role: 'plunge',   get label() { return tx('ViewportOverlay.Plunge') },   dashed: false },
+  { role: 'link', get label() { return tx('ViewportOverlay.Link') }, dashed: false },
   { role: 'stepover', get label() { return tx('ViewportOverlay.Stepover') }, dashed: false },
   { role: 'fast_traverse', get label() { return tx('ViewportOverlay.Fast_Traverse') }, dashed: false },
   { role: 'wall_follow', get label() { return tx('ViewportOverlay.Wall_Follow') }, dashed: false },
@@ -91,7 +94,7 @@ export function ViewportOverlay({ interactionMode }: Props) {
       setup.operations,
       project.activeOperationId,
     )
-    const sections = collectToolpathSections(operations, project.geometry, project.nests)
+    const sections = collectToolpathSections(operations, project.geometry, project.nests, { project, setup })
     const present = new Set<string>()
     for (const section of sections) {
       for (const move of section.moves) present.add(moveRole(move))
@@ -146,7 +149,7 @@ export function ViewportOverlay({ interactionMode }: Props) {
           <span className="machine-name" data-tooltip={project.machine.name}>{project.machine.name}</span>
           <span className="machine-type">{project.machine.type.replace(/_/g, ' ')}</span>
         </div>
-        <Settings2 size={12} className="machine-info-icon" />
+        <MachineSettingsIcon size={12} className="machine-info-icon" />
       </div>
 
       {/* Selected face info */}
@@ -208,15 +211,11 @@ export function ViewportOverlay({ interactionMode }: Props) {
             <div className="tp-legend" data-testid="tp-legend-list">
               <div className="tp-legend-title">{tx('ViewportOverlay.Toolpath')}</div>
               {viewer.mode === 'toolpath' && (
-                <label className="tp-legend-item tp-roughing-preview-toggle">
-                  <input
-                    type="checkbox"
-                    data-testid="toggle-roughing-preview"
-                    checked={viewer.showRoughingPreview}
-                    onChange={() => toggleViewerFlag('showRoughingPreview')}
-                  />
-                  <span className="tp-legend-label">{tx('ViewportOverlay.Roughing_stock_preview')}</span>
-                </label>
+                <span className="tp-legend-item tp-roughing-preview-toggle">
+                  <Toggle ariaLabel={tx('ViewportOverlay.Roughing_stock_preview')} label={tx('ViewportOverlay.Roughing_stock_preview')}
+                    inputTestId="toggle-roughing-preview" on={viewer.showRoughingPreview}
+                    onChange={() => toggleViewerFlag('showRoughingPreview')} />
+                </span>
               )}
               {/* Colors read from the shared bridge (roleColors) so legend swatches
                   ALWAYS equal the 3D scene's role lines - no hand-copied hex. */}

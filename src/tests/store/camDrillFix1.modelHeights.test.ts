@@ -106,7 +106,7 @@ const passes: PassParams = {
 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 10,
-  leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 0, leadOutRadius: 0,
 }
 const tool = {
   id: 'tool-1', name: 'D6', type: 'drill', diameter: 6,

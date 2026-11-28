@@ -14,7 +14,8 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
+const { editOperationField, revealOperationDetails } = await import('../support/newUiOperation')
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
 const { useCamStore } = await import('../../store')
 const {
@@ -200,7 +201,8 @@ describe('WO-2754 Chamfer entry policy in the actual editor routes', () => {
     seed([op])
     act(() => useCamStore.setState(s => ({ project: { ...s.project, activeOperationId: op.id, activeSetupId: 'setup-1' } })))
     render(<PropertiesPanel />)
-    fireEvent.change(screen.getByLabelText('Chamfer entry and exit'), { target: { value: 'clear_space' } })
+    revealOperationDetails()
+    editOperationField('chamfer', 'params.entryPolicy', 'clear_space')
     const edited = useCamStore.getState().project.setups[0].operations[0]
     expect(edited.params.entryPolicy).toBe('clear_space')
     expect(edited.heights).toEqual(op.heights)

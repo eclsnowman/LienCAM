@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2182 - THE ANGLE PICTURE SHOWS THE ANGLED FACE.
@@ -79,7 +80,7 @@ const OTHERS = ['workZero', 'edge', 'outsideCorner', 'insideCorner', 'bore', 'bo
 const SIZES = [{ name: '1920x1080', w: 1228, h: 696 }, { name: '1440x900', w: 748, h: 441 }]
 // WO-2592: only the eight Bore/Rect pocket wall pictures at each size changed (approved WO-2554).
 // The other 156 SVG fingerprints remain identical to the historical baseline.
-const BASELINE = join(process.cwd(), 'src/tests/evidence/WO-2592/baselines/WO-2182-others-svg.main.json')
+const BASELINE = join(process.cwd(), 'src/tests/fixtures/WO-2592/baselines/WO-2182-others-svg.main.json')
 
 let box = SIZES[0]
 beforeEach(() => {
@@ -413,7 +414,7 @@ describe('WO-2182 the Angle picture shows the angled face', () => {
     // Recorded from main's code, deliberately (WRITE_EVIDENCE=1), never by default.
     if (process.env.WRITE_EVIDENCE === '1') writeFileSync(BASELINE, `${JSON.stringify(hashes, null, 2)}\n`)
     expect(existsSync(BASELINE), 'the main baseline exists').toBe(true)
-    const main = JSON.parse(readFileSync(BASELINE, 'utf8')) as Record<string, string>
+    const main = JSON.parse(readFileSync(fixturePath(BASELINE), 'utf8')) as Record<string, string>
     expect(Object.keys(hashes).length).toBeGreaterThan(60)
     expect(hashes).toEqual(main)
   })

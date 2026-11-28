@@ -1,0 +1,2212 @@
+/* WO-3298 (UI M2 W2-5a): Control's Run layout in the New UI. Every rule is scoped under the New
+   UI root ([data-ui2]) and Control's own class, so the shipped Control page cannot change.
+   Today's panels keep their markup; inside the New UI they read the theme's tokens (the old
+   custom properties are re-pointed at the New UI roles below), sit in module frames, and the
+   window size changes column widths only (--ui2c-* from ./layout.ts controlMetrics). */
+
+/* UI-DESIGN-RULES 6.1 (owner 11-18): a heading that opens its fuller place is a button with the
+   sliders icon inside, after the words. Its states are the kit button's own tokens, no new colour:
+   rest --ctl-hover fill + --ctl-bd edge (lighter than the black --ctl the owner rejected 17:28Z),
+   hover and focus the kit's selected look (--acc-soft fill, --acc edge, --acc-ink words), pressed
+   the kit's held look (--acc fill, --on-acc words); keyboard focus also keeps the kit ring (--acc-soft). */
+[data-ui2] .ui2-heading-button {
+  flex: 0 0 auto;
+  min-width: 0;
+  margin: 0 0 0 -6px;
+  font: inherit;
+  color: inherit;
+}
+[data-ui2] .ui2-heading-button .kit-button {
+  --kit-bg: var(--ctl-hover);
+  --kit-bd: var(--ctl-bd);
+  --kit-fg: var(--tx);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  min-height: var(--hit, 20px);
+  height: auto;
+  padding: 1px var(--pad-chip);
+  border-radius: var(--r-md);
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+/* the sliders icon: no bigger than the header's chevron, about the words' cap height */
+[data-ui2] .ui2-heading-button .kit-icon {
+  order: 1;
+  width: 0.72em;
+  height: 0.72em;
+  color: var(--tx2);
+}
+[data-ui2] .ui2-heading-button .kit-button:hover,
+[data-ui2] .ui2-heading-button .kit-button:focus-visible {
+  --kit-bg: var(--acc-soft);
+  --kit-bd: var(--acc);
+  --kit-fg: var(--acc-ink);
+}
+[data-ui2] .ui2-heading-button .kit-button:is(:hover, :focus-visible) .kit-icon { color: var(--acc-ink); }
+[data-ui2] .ui2-heading-button .kit-button[data-held="true"] {
+  --kit-bg: var(--acc);
+  --kit-bd: var(--acc);
+  --kit-fg: var(--on-acc);
+}
+[data-ui2] .ui2-heading-button .kit-button[data-held="true"] .kit-icon { color: var(--on-acc); }
+
+/* ---- the theme: today's custom properties read the New UI roles ---- */
+[data-ui2] .ui2-control {
+  --ui2-run-column-gap: 4px;
+  --surface-page: var(--app);
+  /* the viewport colour is the document's own (--vp-canvas, which the theme attributes drive) so Control's
+     view and wells match Setup, Design and Toolpath; the shell's --view is a lighter slate */
+  --surface-canvas: var(--vp-canvas);
+  --surface-1: var(--panel);
+  --surface-2: var(--head);
+  --surface-input: var(--ctl);
+  --surface-hover: var(--ctl-hover);
+  --surface-selected: var(--acc-soft);
+  --bg-panel: var(--panel);
+  --bg-panel-alt: var(--head);
+  --bg-input: var(--ctl);
+  --bg-hover: var(--ctl-hover);
+  --bg-active: var(--acc-soft);
+  --text-primary: var(--tx);
+  --text-secondary: var(--tx2);
+  --text-muted: var(--tx2);
+  --text-disabled: var(--tx3);
+  --text-bright: var(--tx);
+  --text-active: var(--acc-ink);
+  --text-on-accent: var(--on-acc);
+  --text-danger: var(--err);
+  --border: var(--b1);
+  --border-subtle: var(--b2);
+  --border-strong: var(--ctl-bd);
+  --border-light: var(--b3);
+  --border-accent: var(--acc);
+  --accent: var(--acc);
+  --accent-strong: var(--acc);
+  --accent-blue: var(--acc);
+  --accent-cyan: var(--acc-ink);
+  --role-identity: var(--acc);
+  --role-identity-light: var(--acc-ink);
+  --role-identity-deep: var(--acc);
+  --role-primary-fill: var(--acc);
+  --role-selection: var(--acc-soft);
+  --role-focus: var(--acc);
+  --focus-ring: var(--acc-soft);
+  --accent-amber: var(--warn);
+  --amber-400: var(--warn);
+  --accent-orange: var(--warn);
+  --accent-red: var(--err);
+  --accent-green: var(--ok);
+  --green-600: var(--ok);
+  --status-error: var(--err);
+  --status-ready: var(--ok);
+  /* the machine stop red is the one fixed safety colour (spec 2.4), never the theme's err */
+  --red-500: var(--stop);
+  --font-ui: var(--sans);
+  --font-mono: var(--mono);
+  background: var(--app);
+  color: var(--tx);
+  font-family: var(--sans);
+}
+
+/* ---- the machine bar: today's view strip in the place of the ribbon's group band (2.1) ---- */
+[data-ui2] .ui2-control > .control-uix-subnav {
+  min-height: 46px;
+  margin: 0 8px 8px;
+  padding: 0 var(--sp4);
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-lg);
+}
+
+/* ---- the three columns ---- */
+[data-ui2] .ui2-control-run {
+  /* the regular size's widths; the layout sets the size class's (or the dragged) widths inline */
+  --ui2c-left: 284px;
+  --ui2c-right: 284px;
+  --ui2c-gcode: 300px;
+  display: grid;
+  grid-template-columns: var(--ui2c-left) minmax(0, 1fr) var(--ui2c-right);
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 8px 8px;
+}
+[data-ui2] .ui2-control-run[hidden] { display: none; }
+
+[data-ui2] .ui2-control-col {
+  width: auto;
+  min-width: 0;
+}
+[data-ui2] .ui2-control-col-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* a module: the kit card's ground, edge and radius around today's panel (3.1) */
+[data-ui2] .ui2-control-module {
+  flex: 0 0 auto;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+[data-ui2] .ui2-control-module > .panel,
+[data-ui2] .ui2-control-module > section {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+[data-ui2] .ui2-control .panel-header {
+  min-height: 32px;
+  background: var(--head);
+  border-bottom: 1px solid var(--b2);
+}
+/* Owner 11-07 ("This looks out of place in the middle"): a card's header actions (the Machine gear, the
+   offsets Active/All toggle, Spindle and Macros icons) sit together on the right next to the chevron;
+   the title keeps the left and takes the free space between */
+[data-ui2] .ui2-control .panel-header > .panel-title { margin-right: auto; }
+[data-ui2] .ui2-control .panel-title {
+  color: var(--tx2);
+  font-size: var(--f-sec);
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+/* ---- the centre: the Program module (bar, preview, list, progress), Run and the console ---- */
+[data-ui2] .ui2-control-contents { display: contents; }
+[data-ui2] .ui2-control .ui2-control-centre {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  /* the Program card (bar, full-height preview, G-code list with the Run section under it,
+     progress row) and, under it, the console as its own card (2.2, M1 c1); the outer 8 px columns
+     and the row gaps around the two empty rows are the card's padding */
+  grid-template:
+    ". . . ." 0px
+    ". src src ." auto
+    ". err err ." auto
+    ". prev list ." minmax(0, 1fr)
+    ". prev xport ." auto
+    ". prev step ." auto
+    ". trans trans ." auto
+    ". . . ." 0px
+    "cons cons cons cons" auto
+    / 8px minmax(0, 1fr) var(--ui2c-gcode) 8px;
+  column-gap: 0;
+  row-gap: 8px;
+}
+[data-ui2] .ui2-control-program-card {
+  grid-row: 1 / 9;
+  grid-column: 1 / -1;
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-lg);
+  pointer-events: none;
+}
+[data-ui2] .ui2-control-centre .control-gcode-list,
+[data-ui2] .ui2-control-centre .control-uix-transport,
+[data-ui2] .ui2-control-centre .control-uix-steprow { margin-left: 8px; }
+[data-ui2] .ui2-control-centre .control-console-panel {
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-lg);
+}
+/* widths belong to the layout here; the preview and list split is not dragged in the Run layout */
+[data-ui2] .ui2-control .ui2-control-centre .control-program-divider { display: none; }
+[data-ui2] .ui2-control .ui2-control-centre .control-preview-stage {
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+/* ---- the locked Run section: E-STOP wears the fixed stop red, never the theme (3.5) ---- */
+[data-ui2] .ui2-control .control-estop-armed:not(:disabled) {
+  background: var(--stop);
+  border-color: var(--stop);
+  color: var(--on-stop);
+}
+[data-ui2] .ui2-control .control-estop-armed:not(:disabled):hover {
+  background: var(--stop);
+  filter: brightness(1.08);
+}
+[data-ui2] .ui2-control .control-btn-start:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { border-color: var(--ok); }
+[data-ui2] .ui2-control .control-btn-hold:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { border-color: var(--warn); }
+[data-ui2] .ui2-control .control-btn-stop:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { border-color: var(--stop); }
+
+/* ---- hit targets: nothing that acts is under 20 px after scale (spec 5.1 rule 4) ---- */
+/* the floor is checked after scale, so below 100 % it grows in logical px */
+[data-ui2] .ui2-control {
+  --ui2c-hit: max(var(--min-hit), calc(var(--min-hit) / var(--ui2-scale, 1)));
+}
+[data-ui2] .ui2-control button,
+[data-ui2] .ui2-control select,
+[data-ui2] .ui2-control input:not([type="checkbox"]):not([type="radio"]),
+[data-ui2] .ui2-control [role="tab"] {
+  min-height: var(--ui2c-hit);
+}
+[data-ui2] .ui2-control button,
+[data-ui2] .ui2-control [role="tab"] {
+  min-width: var(--ui2c-hit);
+}
+
+/* ---- density (CONTROL-LAYOUT 3.6): the DRO work position in the display size ---- */
+/* The readouts size from their row, not from a fixed number: a value like -123.456 always shows
+   whole with room to spare, in any module width and at any interface scale (the cells are
+   1.55fr / 1fr of the row after the two 26 px buttons and three 4 px gaps). The split is
+   measured, not chosen: at the narrowest row both cells keep 4 px past -123.456 even in the
+   wider fallback faces, so neither type size depends on an installed font. */
+[data-ui2] .ui2-control .control-dro-row { container-type: inline-size; }
+[data-ui2] .ui2-control .control-dro-row .control-dro-work {
+  font-size: min(var(--f-display), calc(11cqw - 8px));
+  font-weight: 500;
+  padding: 0 1px;
+}
+[data-ui2] .ui2-control .control-dro-row .control-dro-machine {
+  font-size: min(13px, calc(6cqw - 5px));
+  padding: 0 1px;
+  letter-spacing: 0;
+}
+[data-ui2] .ui2-control .control-dro-head { white-space: nowrap; }
+/* The persistent numeric cells repaint independently of the Control furniture. */
+[data-ui2] .ui2-control .control-dro-body { will-change: transform; }
+[data-ui2] .ui2-control :is(.control-dro-row, .control-dro-head) {
+  grid-template-columns: 26px minmax(0, 1.55fr) minmax(0, 1fr) 26px;
+  column-gap: 4px;
+}
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-dro-row .control-dro-work { font-size: min(20px, calc(11cqw - 8px)); }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-dro-row .control-dro-machine { font-size: min(12px, calc(6cqw - 5px)); }
+
+/* ---- the right column's tab stack (short and compact windows, 3.8) ---- */
+[data-ui2] .ui2-control-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+[data-ui2] .ui2-control-module[hidden] { display: none; }
+
+/* ---- compact: the G-code list opens over the preview; Run sits under the right column ---- */
+[data-ui2] .ui2-control-run[data-gcode-drawer="true"] .ui2-control-centre {
+  grid-template:
+    ". . . ." 0px
+    ". src gtog ." auto
+    ". err err ." auto
+    ". prev prev ." minmax(0, 1fr)
+    ". trans trans ." auto
+    ". . . ." 0px
+    "cons cons cons cons" auto
+    / 8px minmax(0, 1fr) auto 8px;
+}
+[data-ui2] .ui2-control-run[data-gcode-drawer="true"] .ui2-control-program-card { grid-row: 1 / 7; }
+[data-ui2] .ui2-control-gcode-toggle {
+  grid-area: gtog;
+  align-self: center;
+  margin-left: 6px;
+}
+[data-ui2] .ui2-control-run[data-gcode-drawer="true"] .ui2-control-centre .control-program-main .control-program-listing-area {
+  display: none;
+}
+[data-ui2] .ui2-control-run[data-gcode-open="true"] .ui2-control-centre .control-program-main .control-program-listing-area {
+  display: flex;
+  grid-area: prev;
+  justify-self: end;
+  z-index: 2;
+  width: min(320px, 70%);
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+
+
+/* The confirmation belongs beside the program, outside the preview stage. */
+[data-ui2] .ui2-control .control-program-listing-area {
+  grid-area: list; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  gap: var(--sp2); z-index: 2; pointer-events: auto;
+}
+[data-ui2] .ui2-control .control-program-listing-area > .control-gcode-list {
+  flex: 1; min-height: 0; min-width: 0; margin: 0;
+}
+[data-ui2] .ui2-control .control-program-listing-area > .control-runfrom-plan {
+  flex: 0 0 auto; position: static; min-width: 0; max-width: 100%;
+  margin: 0; padding: var(--sp3); gap: var(--sp2);
+  background: var(--panel); border-color: var(--b1); border-radius: var(--r-lg);
+  font-size: var(--fc-label);
+}
+[data-ui2] .ui2-control .control-program-listing-area .control-runfrom-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2);
+}
+
+/* Tools/Measure uses the same history and MDI as Main and Probing. A long latest
+   line must fit its pane, rather than widen the shell and push Jog off screen. */
+[data-ui2] .ui2-control .ui2-measure-console { flex: 0 0 auto; min-width: 0; contain: inline-size; padding-top: var(--sp4); }
+[data-ui2] .ui2-control .ui2-measure-console .control-console-panel { margin: 0; }
+[data-ui2] .ui2-control-col > .ui2-control-run-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-lg);
+}
+[data-ui2] .ui2-control-col { gap: 8px; }
+
+/* ---- module fits (spec 5.1 rule 3: nothing cut off) ---- */
+[data-ui2] .ui2-control .control-offsets-row.offsets-rotation-row {
+  grid-template-columns: 48px repeat(3, minmax(0, 1fr)) minmax(0, 0.8fr);
+  gap: 2px;
+  padding: 1px 2px;
+}
+[data-ui2] .ui2-control [data-module="offsets"] { container-type: inline-size; }
+[data-ui2] .ui2-control .control-offsets-row input {
+  padding-inline: 1px;
+  font-size: min(var(--f-cap), 3.6cqw);
+  letter-spacing: 0;
+}
+/* the right column's tab stack: the tabs share the width and give way before any word is cut */
+[data-ui2] .ui2-control-stack .kit-segmented { width: 100%; }
+[data-ui2] .ui2-control-stack .kit-segments { display: flex; width: 100%; }
+[data-ui2] .ui2-control-stack .kit-segment {
+  flex: 1 1 0;
+  padding-inline: var(--pad-chip);
+  font-size: min(1em, 4cqw);
+}
+[data-ui2] .ui2-control-stack { container-type: inline-size; }
+[data-ui2] .ui2-control .control-offsets-head .offsets-rotation-head { white-space: normal; line-height: 1.1; text-align: right; }
+/* the Position header keeps its title: the unit and tool chips move to a second row when narrow */
+[data-ui2] .ui2-control [data-module="position"] .panel-header {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  height: auto;
+  padding-block: 4px;
+}
+[data-ui2] .ui2-control [data-module="position"] .panel-title {
+  flex: 1 0 auto;
+}
+/* the machine bar stays one row. The next-step sentence keeps a readable share of it (the machine
+   choice gives way first) and takes two lines before it ends in an ellipsis (its full text is its
+   tooltip), so "The software stop is latched. Press CLEAR to reset it." reads without hovering
+   (WO-2264) */
+[data-ui2] .ui2-control > .control-uix-subnav {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+[data-ui2] .ui2-control > .control-uix-subnav .control-next-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: min(20em, 30%);
+  flex: 1 1 0;
+  white-space: normal;
+}
+[data-ui2] .ui2-control > .control-uix-subnav .control-next-action > svg { flex: none; }
+/* the state chips stay whole on one line */
+[data-ui2] .ui2-control > .control-uix-subnav > :is(.control-state-chip, [class*="chip"]):not(.control-next-action) { white-space: nowrap; flex-shrink: 0; }
+[data-ui2] .ui2-control-machinebar:not([data-compact]) .ui2-control-loaded-setup { flex-shrink: 0; }
+[data-ui2] .ui2-control > .control-uix-subnav .control-next-action-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  line-height: 1.2;
+}
+/* E-STOP never pushes its column wider than its track, whatever face the label is set in (Feed Hold
+   and Stop/Reset keep their one-line labels) */
+[data-ui2] .ui2-control .control-uix-transport .control-btn-estop { min-width: 0; max-width: 100%; white-space: normal; }
+/* the three action buttons keep their one-line labels in three equal tracks of the locked Run
+   section: the type scales with the section before the row outgrows the column (a wider face) */
+[data-ui2] .ui2-control .control-uix-transport .control-btn-start,
+[data-ui2] .ui2-control .control-uix-transport .control-btn-hold,
+[data-ui2] .ui2-control .control-uix-transport .control-btn-stop { min-width: 0; padding-inline: 5px; font-size: min(1em, 4.2cqw); }
+/* the Run section under the right column (compact): three equal buttons, labels may wrap */
+[data-ui2] .ui2-control-col .control-uix-transport button {
+  white-space: normal;
+  min-width: 0;
+}
+/* the machine choice gives way first so the locked state chip is always whole */
+[data-ui2] .ui2-control > .control-uix-subnav [data-testid="control-machine-select"] {
+  flex: 0 1 auto;
+  min-width: 120px;
+}
+[data-ui2] .ui2-control > .control-uix-subnav [data-testid="control-state-chip"] {
+  flex: 0 0 auto;
+}
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-uix-transport button { font-size: var(--f-cap); }
+/* the status line under the step row ends in an ellipsis; its full sentence is its tooltip */
+[data-ui2] .ui2-control .control-transport-status > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The owner 11-21 round 4: the units switch and tool chip sit in the Position title row, so the panel
+   is one row shorter; the Work / Machine labels keep their own row. */
+[data-ui2] .ui2-control [data-module="position"] .control-dro-header-meta {
+  order: 0; flex: 0 1 auto; margin-left: auto; margin-right: 6px; min-width: 0;
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+}
+
+/* M1 preview furniture: chips top left, rail right, cube above bottom-left notes. */
+[data-ui2] .ui2-control .ui2-control-preview-cube {
+  position: absolute;
+  z-index: 4;
+  left: 8px;
+  bottom: 5em;
+}
+/* Owner 2026-10-13, WO-2773: Continue on the operator card is the one door.
+   Every preview action card takes paint and pointer priority over view furniture. */
+[data-ui2] .ui2-control .control-preview-stage > .control-overlay-card {
+  z-index: 7;
+}
+[data-ui2] [data-testid='control-runfrom-toolask'] {
+  width: max-content;
+  max-width: min(60ch, calc(100% - 2 * var(--sp5)));
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+[data-testid='control-runfrom-toolask'] .kit-button { min-width: min-content; height: auto; min-height: var(--h-ctl); white-space: normal; padding-block: var(--sp3); }
+[data-testid='control-runfrom-toolask'] .control-homed-hint { color: var(--tx2); font-size: var(--f-cap); }
+[data-ui2] .ui2-control .control-preview-stage[data-preview-overlay] .ui2-control-preview-cube {
+  display: none;
+}
+/* M1: labels stay visible. Intrinsic widths and the preview's actual height size the rail. */
+[data-ui2] .ui2-control .ui2-control-preview-rail {
+  width: max-content;
+  max-height: calc(100% - 1em);
+  top: .5em;
+  right: .5em;
+  gap: .2em;
+  padding: .25em;
+  font-size: var(--f-cap);
+}
+[data-ui2] .ui2-control .ui2-control-preview-rail .control-preview-view-button {
+  font-size: inherit;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: .35em .45em;
+  line-height: 1.2;
+}
+[data-ui2] .ui2-control .ui2-control-preview-rail [aria-pressed="true"] {
+  color: var(--acc);
+  border-color: var(--acc);
+  background: color-mix(in srgb, var(--acc) 18%, var(--panel));
+}
+[data-ui2] .ui2-control .ui2-control-preview-rail [aria-disabled="true"] { color: var(--tx3); cursor: default; }
+[data-ui2] .ui2-control .ui2-control-layer-row {
+  position: absolute;
+  z-index: 6;
+  top: .5em;
+  left: .5em;
+  max-width: calc(100% - 5em);
+  display: flex;
+  flex-wrap: wrap;
+  /* Owner 11-07: the grid dropdown matches its neighbour chips' height */
+  align-items: stretch;
+  gap: .15em;
+  font-size: var(--f-cap);
+}
+[data-ui2] .ui2-control .ui2-control-layer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .25em;
+  padding: .3em .45em;
+  border: 1px solid var(--b2);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--tx2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-ui2] .ui2-control .ui2-control-layer-chip:has(:checked) {
+  background: color-mix(in srgb, var(--acc) 18%, var(--panel));
+  border-color: var(--acc);
+  color: var(--acc-ink);
+}
+[data-ui2] .ui2-control .ui2-control-layer-chip { position: relative; padding: 0; align-items: stretch; }
+/* M1 c1: a checkmark chip, not a square checkbox inside a second border.
+   Keep the kit's native input and keyboard behavior; only this preview row has this look. */
+[data-ui2] .ui2-control .ui2-control-layer-chip .kit-toggle,
+[data-ui2] .ui2-control .ui2-control-layer-chip .kit-toggle-label {
+  min-height: 0;
+  font: inherit;
+  color: inherit;
+  gap: .25em;
+}
+[data-ui2] .ui2-control .ui2-control-layer-chip .kit-toggle { align-items: stretch; }
+[data-ui2] .ui2-control .ui2-control-layer-chip .kit-toggle-label { padding: .3em .45em; }
+[data-ui2] .ui2-control .ui2-control-layer-chip .kit-box { display: none; }
+[data-ui2] .ui2-control .ui2-control-layer-chip input:checked + .kit-box {
+  display: block;
+  width: .85em;
+  height: .85em;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+[data-ui2] .ui2-control .ui2-control-layer-chip input:checked + .kit-box::after {
+  left: .28em;
+  top: .06em;
+  width: .22em;
+  height: .5em;
+  border-color: currentColor;
+}
+[data-ui2] .ui2-control .ui2-control-layer-chip:has(:focus-visible) { outline: 2px solid var(--acc); outline-offset: 2px; }
+[data-ui2] .ui2-control .ui2-control-grid-frame { min-width: 0; display: flex; }
+[data-ui2] .ui2-control .ui2-control-grid-frame select { box-sizing: border-box; width: auto; max-width: 100%; height: auto; min-height: 0; padding: 0 1.6em 0 .45em; line-height: 1; font-size: inherit; border: 1px solid var(--b2); border-radius: var(--r-sm); box-shadow: none; }
+[data-ui2] .ui2-control .ui2-control-preview-notes {
+  position: absolute;
+  z-index: 5;
+  bottom: 8px;
+  left: 8px;
+  /* Keep the cube above the notes; the rail keeps the right edge. */
+  max-width: calc(100% - 140px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+}
+[data-ui2] .ui2-control .ui2-control-preview-notes > * { pointer-events: auto; max-width: 100%; }
+[data-ui2] .ui2-control .ui2-control-preview-notes > .control-overlay-card,
+[data-ui2] .ui2-control .ui2-control-preview-notes > .control-intended-stock-card {
+  position: static;
+  inset: auto;
+  transform: none;
+  margin: 0;
+}
+
+/* ---- the program bar: Fit trace, Park + clamp and From line at its right end (1.3) ---- */
+[data-ui2] .ui2-control .control-program-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  min-width: 0;
+}
+[data-ui2] .ui2-control .control-program-actions > .modal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* ---- folds: a folded module is its one-line header; the readout gives way first ---- */
+[data-ui2] .ui2-control .ui2-control-module .panel-header .control-version {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The Jog step and feed readout is read at the machine, so it never ends in an ellipsis: when the
+   header is narrow the feed drops to a second line (each part stays whole). */
+/* M9: in every Control view, also Tools and Probing, where the Jog sits in the side column (no module). */
+[data-ui2] .ui2-control .panel-header .control-version.control-jog-readout {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  /* M9: 1.35, the font's own glyph height, so a wrapped feed line never runs into the step line (3840) */
+  line-height: 1.35;
+}
+[data-ui2] .ui2-control .panel-header .control-jog-readout-part {
+  display: inline-block;
+  white-space: nowrap;
+}
+[data-ui2] .ui2-control .control-jog-readout-sep[data-wrapped] { visibility: hidden; } /* keeps its width, so hiding it never unwraps the line */
+
+/* Owner card Q-SHOW-FULL-GAMEPAD-MESSAGE-IN-JOG-1795483756549: concise status,
+   one header line. Reserve the full mode/feed readout in every Control view. */
+[data-ui2] .ui2-control .panel-header:has(> .jog-panel-title) {
+  gap: 1px;
+  padding-inline: 2px;
+}
+[data-ui2] .ui2-control .panel-header > [data-gamepad-phase] {
+  flex: 0 0 max-content !important;
+  min-width: max-content !important;
+  font-size: var(--f-cap);
+}
+[data-ui2] .ui2-control .panel-header .control-version.control-jog-readout {
+  flex: 1 0 max-content;
+  min-width: max-content;
+  margin-left: 4px;
+  font-size: var(--f-cap);
+  white-space: nowrap;
+}
+/* Tools has the same resizable Jog rail as Main. Its own panel must supply the width for
+   the existing narrow-feed rules; otherwise they query the workspace and never activate. */
+[data-ui2] .ui2-control .control-tools-jog .control-panel:has(> .panel-header > .jog-panel-title) {
+  container-type: inline-size;
+}
+
+/* ---- Work offsets: the Active / All choice in the header (M1 c1) ---- */
+[data-ui2] .ui2-control .ui2-offsets-show {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--b2);
+  border-radius: var(--r-sm, 4px);
+}
+[data-ui2] .ui2-control .ui2-offsets-show-btn {
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm, 4px);
+  background: transparent;
+  color: var(--tx2);
+  font-size: var(--f-cap);
+  cursor: pointer;
+}
+[data-ui2] .ui2-control .ui2-offsets-show-btn[aria-pressed="true"] {
+  background: var(--acc-soft);
+  color: var(--acc-ink);
+}
+
+/* ---- the Run section (M1 c1): RUN heading with its lock, Re-arm on the same line, E-STOP, then
+   three tiles (glyph over a two-line caps label), the step row and its status line ---- */
+[data-ui2] .ui2-control .control-uix-transport {
+  grid-template-areas:
+    "head head head"
+    "estop estop estop"
+    "start hold stop";
+  row-gap: 8px;
+}
+[data-ui2] .ui2-control .ui2-run-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ui2c-hit);
+  color: var(--tx2);
+}
+[data-ui2] .ui2-control .ui2-run-title {
+  flex: 1 1 auto;
+  font-size: var(--f-sec);
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+[data-ui2] .ui2-control .ui2-run-head .kit-lock { width: 12px; height: 12px; flex: 0 0 auto; order: 2; }
+/* Re-arm rides on the heading's line, left of the lock */
+[data-ui2] .ui2-control .control-uix-transport .control-rearm-group {
+  grid-area: head;
+  justify-self: end;
+  align-self: center;
+  margin-right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: calc(100% - 64px);
+}
+[data-ui2] .ui2-control .control-uix-transport .control-btn-rearm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--tx2);
+  font-size: var(--f-cap);
+  white-space: nowrap;
+}
+[data-ui2] .ui2-control .control-uix-transport .control-btn-rearm:not(:disabled):hover { color: var(--tx); background: var(--ctl-hover); }
+[data-ui2] .ui2-control .control-uix-transport .control-rearm-refusal {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--f-cap);
+}
+[data-ui2] .ui2-control .control-uix-transport .control-btn-estop {
+  min-height: 52px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  border-radius: var(--r-md);
+}
+[data-ui2] .ui2-control .control-uix-transport .control-btn-start,
+[data-ui2] .ui2-control .control-uix-transport .control-btn-hold,
+[data-ui2] .ui2-control .control-uix-transport .control-btn-stop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 54px;
+  border-radius: var(--r-md);
+  border-width: 1px;
+  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: .03em;
+  line-height: 1.1;
+  white-space: normal;
+  text-align: center;
+}
+[data-ui2] .ui2-control .control-uix-transport .control-btn-start:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); color: var(--ok); }
+[data-ui2] .ui2-control .control-uix-transport .control-btn-hold:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { background: color-mix(in srgb, var(--warn) 14%, var(--panel)); color: var(--warn); }
+[data-ui2] .ui2-control .control-uix-transport .control-btn-stop:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { background: color-mix(in srgb, var(--stop) 14%, var(--panel)); color: var(--on-stop); }
+[data-ui2] .ui2-control .control-uix-transport .control-btn-start:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]),
+[data-ui2] .ui2-control .control-uix-transport .control-btn-hold:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]),
+[data-ui2] .ui2-control .control-uix-transport .control-btn-stop:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { background: var(--panel); }
+[data-ui2] .ui2-control .control-uix-transport .control-btn-start svg,
+[data-ui2] .ui2-control .control-uix-transport .control-btn-hold svg,
+[data-ui2] .ui2-control .control-uix-transport .control-btn-stop svg { width: 16px; height: 16px; flex: 0 0 auto; }
+[data-ui2] .ui2-control .control-uix-steprow { row-gap: 6px; }
+[data-ui2] .ui2-control .control-uix-steprow .control-transport-status { justify-content: center; color: var(--tx2); }
+[data-ui2] .ui2-control .control-uix-steprow .control-transport-status .control-banner-icon { display: none; }
+
+/* ---- the operator's widths: a handle on each column edge (double-click: the window's own) ---- */
+[data-ui2] .ui2-control-run { position: relative; }
+[data-ui2] .ui2-control-centre { position: relative; }
+/* Each handle spans the seam with a 20 px target centred on its 8 px gutter.
+   Owner 11-24: panel content takes precedence wherever that target overhangs. */
+[data-ui2] .ui2-control-width-handle {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 8px;
+  width: 20px;
+  cursor: col-resize;
+  touch-action: none;
+}
+[data-ui2] .ui2-control-width-handle::before {
+  content: '';
+  position: absolute;
+  inset: 0 6px;
+  border-radius: 2px;
+}
+[data-ui2] .ui2-control-width-handle:hover::before { background: color-mix(in srgb, var(--acc) 30%, transparent); }
+[data-ui2] .ui2-control-width-handle:focus-visible::before { background: var(--acc); }
+[data-ui2] .ui2-control-width-handle:focus-visible { outline: none; }
+[data-ui2] .ui2-control-run > .ui2-control-width-handle[data-handle="left"] { left: calc(2px + var(--ui2c-left)); }
+[data-ui2] .ui2-control-run > .ui2-control-width-handle[data-handle="right"] { right: calc(2px + var(--ui2c-right)); }
+[data-ui2] .ui2-control-centre > .ui2-control-width-handle[data-handle="gcode"] {
+  top: 48px;
+  bottom: 48px;
+  right: calc(2px + var(--ui2c-gcode));
+}
+
+/* ---- modules the operator put in the centre sit full width under the console ---- */
+[data-ui2] .ui2-control-centre-extra { grid-column: 1 / -1; min-width: 0; }
+
+/* ---- Arrange: the window floats over the right column; the columns show their frames ---- */
+[data-ui2] .ui2-control-arrange-window {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  right: 8px;
+  width: min(420px, calc(100% - 16px));
+  max-height: 100%;
+  overflow: auto;
+  box-shadow: var(--shadow);
+  border-radius: var(--r-lg);
+}
+
+/* ---- the machine bar: the Layout menu at its right end ---- */
+[data-ui2] .ui2-control > .control-uix-subnav .arrange-menu {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* ---- the progress row under the preview and the list (M1 c1): operation, bar, count, clock ---- */
+[data-ui2] .ui2-control .control-transport {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 4px;
+  border-top: 1px solid var(--b2);
+}
+[data-ui2] .ui2-control .control-transport .control-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+[data-ui2] .ui2-control .control-transport .control-progress-bar {
+  height: 6px;
+  min-width: 60px;
+  background: var(--ctl);
+}
+[data-ui2] .ui2-control .control-transport .control-progress-fill { background: var(--acc); }
+[data-ui2] .ui2-control .control-transport .control-operation-headline { font-weight: 600; color: var(--tx); }
+[data-ui2] .ui2-control .control-transport .control-progress-text { color: var(--tx2); white-space: nowrap; }
+[data-ui2] .ui2-control .control-transport .control-run-clock,
+[data-ui2] .ui2-control .control-transport [data-testid="control-run-clock"] {
+  padding: 2px 8px;
+  border: 1px solid var(--b2);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* ---- Jog (M1 c1): step chips and feed on one row, Home all with the axis homes, Safe Z / Unlock ---- */
+[data-ui2] .ui2-control .ui2-jog-steps {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+[data-ui2] .ui2-control .ui2-jog-steps .control-chip-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: var(--f-cap);
+}
+[data-ui2] .ui2-control .ui2-jog-feed { display: flex; align-items: center; gap: 4px; min-width: 0; }
+[data-ui2] .ui2-control .ui2-jog-feed .control-jog-feed { flex: 1 1 0; min-width: 40px; width: auto; }
+[data-ui2] .ui2-control .ui2-jog-feed .control-field-label { flex: 0 0 auto; white-space: nowrap; font-size: var(--f-cap); }
+[data-ui2] .ui2-control .ui2-jog-homes {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+[data-ui2] .ui2-control .ui2-jog-moves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr);
+  gap: 4px;
+}
+[data-ui2] .ui2-control .ui2-jog-homes button,
+[data-ui2] .ui2-control .ui2-jog-moves button { justify-content: center; min-width: 0; white-space: nowrap; }
+
+/* ---- the console's folded line: its name, the latest line, Clear, the chevron ---- */
+[data-ui2] .ui2-control .ui2-console-title {
+  flex: 0 0 auto;
+  margin-right: 0;
+  color: var(--tx2);
+  font-family: var(--sans);
+  font-size: var(--f-sec);
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+[data-ui2] .ui2-control .ui2-console-clear { flex: 0 0 auto; margin-left: auto; padding: 0 6px; font-size: var(--f-cap); }
+
+/* ---- the machine bar in the shell's ribbon: the band under the tabs, or the tab row (compact) ---- */
+[data-ui2] .ui2-control.ui2-control-machinebar {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+}
+[data-ui2] .ui2-control-machinebar > .control-uix-subnav {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+[data-ui2] .ui2-control-machinebar[data-compact] > .control-uix-subnav {
+  min-height: 0;
+  height: 100%;
+  padding: 0 4px;
+  gap: 6px;
+}
+[data-ui2] .ui2-control-machinebar[data-compact] .control-strip-sep { display: none; }
+[data-ui2] .ui2-control-machinebar[data-compact] [data-testid="control-machine-select"] { min-width: 0; max-width: 120px; }
+/* compact: the layout picker is in the Arrange window; the bar keeps the Arrange button */
+[data-ui2] .ui2-control-machinebar[data-compact] [data-testid="layout-menu-pick"] { display: none; }
+[data-ui2] .ui2-control-machinebar .ui2-control-view-select { flex: 0 0 auto; }
+
+/* ---- the program bar's own actions: in the bar, or behind "more" in a compact window ---- */
+[data-ui2] .ui2-control .ui2-bar-more { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+[data-ui2] .ui2-control .ui2-bar-more-toggle { display: none; }
+[data-ui2] .ui2-control .ui2-bar-more-items { display: inline-flex; align-items: center; gap: 4px; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .ui2-bar-more-toggle { display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .ui2-bar-more-items {
+  display: none;
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  right: 0;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .ui2-bar-more[data-open] .ui2-bar-more-items { display: flex; }
+
+/* ---- short and compact windows: the modules take less height so a column holds them (c6) ---- */
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-jog-pad,
+[data-ui2] .ui2-control-run[data-ui2-short="true"] .control-jog-pad { max-width: 132px; }
+/* the home and move rows take the M1 compact height (26 px, over the 20 px floor) */
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] :is(.ui2-jog-homes, .ui2-jog-moves) button,
+[data-ui2] .ui2-control-run[data-ui2-short="true"] :is(.ui2-jog-homes, .ui2-jog-moves) button { min-height: 26px; padding-block: 2px; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .ui2-jog-feed .control-jog-feed,
+[data-ui2] .ui2-control-run[data-ui2-short="true"] .ui2-jog-feed .control-jog-feed { height: 26px; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] input.control-dro-work,
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] input.control-dro-machine { height: 30px; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-dro-row { row-gap: 0; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-live-row { font-size: var(--f-cap); gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+
+/* ---- the right column's tab stack is one card: its tabs are the card's header (M1 c6) ---- */
+[data-ui2] .ui2-control-stack {
+  gap: 0;
+  background: var(--panel);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+[data-ui2] .ui2-control-stack > .ui2-control-module { border: 0; border-radius: 0; }
+[data-ui2] .ui2-control-stack .kit-segmented { border-bottom: 1px solid var(--b2); background: var(--head); }
+[data-ui2] .ui2-control-stack .kit-segments { gap: 0; padding: 0; border: 0; background: transparent; }
+[data-ui2] .ui2-control-stack .kit-segment {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tx2);
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: var(--cap-case);
+}
+[data-ui2] .ui2-control-stack .kit-segment[aria-checked="true"],
+[data-ui2] .ui2-control-stack .kit-segment[aria-pressed="true"],
+[data-ui2] .ui2-control-stack .kit-segment[aria-selected="true"] { color: var(--acc-ink); border-bottom-color: var(--acc); background: transparent; }
+/* a stacked module is named by its tab: its own title gives way (its header's buttons stay, and
+   Jog keeps its header too: the gamepad line, the step and feed readout and the fold) */
+[data-ui2] .ui2-control-stack .panel-title { display: none; }
+/* in the stack the pad keeps its 132 px minimum (below); the step the header shows is the one the
+   pad would show, so the pad drops its own */
+[data-ui2] .ui2-control-run .ui2-control-stack [data-module="jog"] .panel-header { min-height: 0; height: auto; padding-block: 2px; }
+[data-ui2] .ui2-control-run .ui2-control-stack [data-module="jog"] .control-jog-pad { max-width: 132px; }
+[data-ui2] .ui2-control-run .ui2-control-stack [data-module="jog"] .control-jog-step-readout { display: none; }
+/* The Jog pad never shrinks below a readable, touchable size (Architect, #492, Control
+   readability): every jog button keeps a 44 px touch target, so the XY pad is never under 132 px
+   (three 44 px targets across) and each Z button is at least 44 px tall and wide. */
+[data-ui2] .ui2-control .control-jog-pad { min-width: 132px; flex-shrink: 0; }
+[data-ui2] .ui2-control .control-jog-zcol { min-width: 44px; }
+[data-ui2] .ui2-control .control-jog-zbtn { min-height: 44px; }
+[data-ui2] .ui2-control-run .ui2-control-stack { flex-shrink: 0; }
+/* Jog fit, option B (the owner, 2026-11-04): when the right column is tight (what it holds at full
+   size is taller than the column, measured by columnTight.ts, never a window size) it gives
+   height back without shrinking a control. The Run section drops its title row and its Single
+   Block explainer line (the Single Block toggle still shows the mode); Home All moves up beside
+   the pad, under Z. E-STOP, Cycle Start, Feed hold, Stop/Reset and the step row are unchanged. */
+[data-ui2] .ui2-control-col[data-tight] .ui2-run-head,
+[data-ui2] .ui2-control-col[data-tight] .control-transport-status { display: none; }
+/* Owner 11-17 (Control layout restore): a tight column no longer rearranges Jog; its rows stay rows. */
+/* Tight level 2 ("B - tighten on short screens", the owner 2026-11-04 6:12 PM CT): when level 1 still
+   does not fit, the open Jog header drops its step/feed readout (the step chips and the feed box
+   show the same values) and the Jog body, its header and the column close their padding and gaps
+   to 4 px. No control changes size; E-STOP and the run tiles are untouched. */
+[data-ui2] .ui2-control-col[data-tight="2"] { gap: 4px; }
+[data-ui2] .ui2-control-col[data-tight="2"] [data-module="jog"] .panel-header { padding-block: 0; }
+[data-ui2] .ui2-control-col[data-tight="2"] [data-module="jog"] .control-jog-body { padding-block: 4px; row-gap: 4px; }
+
+/* Fit the actual source cell beside the drawer toggle. Prefer the short drawer label;
+   when the controls still need more room, wrap the group rather than paint into gtog. */
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-program-source { flex-wrap: wrap; min-width: 0; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-program-source .control-program-name,
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-program-source .control-program-context { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-program-actions { margin-left: auto; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-jog-pad { max-width: 118px; }
+[data-ui2] .ui2-control-centre .control-console-panel { margin: 0; }
+[data-ui2] .ui2-control .ui2-jog-moves { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(88px, 1.2fr); }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-jog-pad { max-width: 128px; }
+[data-ui2] .ui2-control-run[data-ui2-width="compact"] .control-jog-step-readout { font-size: 10px; padding: 1px 3px; }
+
+/* ---- narrow windows (machine bar in the tab row): Fit trace and Park + clamp as icon buttons,
+   their names in their tooltips (M1 1280 x 720) ---- */
+[data-ui2] .ui2-control-run[data-bar-in-tabs]:not([data-ui2-width="compact"]) .ui2-bar-more-items > .modal-btn {
+  font-size: 0;
+  gap: 0;
+  padding: 0 6px;
+  justify-content: center;
+}
+[data-ui2] .ui2-control-run[data-bar-in-tabs]:not([data-ui2-width="compact"]) .ui2-bar-more-items > .modal-btn svg { width: 14px; height: 14px; }
+[data-ui2] .ui2-control .ui2-jog-feed .control-jog-feed { min-width: 52px; }
+[data-ui2] .ui2-control .ui2-jog-moves { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(100px, 1.2fr); }
+/* a tile's label may break at its slash rather than be cut (STOP/RESET in a narrow Run section) */
+[data-ui2] .ui2-control .control-uix-transport .control-btn-stop { overflow-wrap: break-word; }
+/* the step row: Single Block, Back and Step share one row (M1 c1). Owner 11-07 ("asymmetry ... bothers
+   me"): three equal columns under Cycle Start / Feed Hold / Stop; the labels scale with the row, like the
+   transport tiles, so Single Block stays whole at 1024 */
+/* Owner 2026-11-08: both Run rows share their tracks and gap, including fractional pixels. */
+[data-ui2] .ui2-control :is(.control-uix-transport, .control-uix-steprow) {
+  container-type: inline-size;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--ui2-run-column-gap);
+}
+[data-ui2] .ui2-control .control-uix-steprow > button { font-size: min(1em, 4.2cqw); }
+[data-ui2] .ui2-control .control-uix-steprow .control-mode-explainer { grid-column: 1 / -1; }
+/* today's narrow-window rule gives the toggle a row of its own; the Run section keeps one row */
+[data-ui2] .ui2-control .control-uix-steprow .control-uix-step-toggle { grid-column: auto; }
+[data-ui2] .ui2-control .control-uix-steprow > button { min-width: 0; padding-inline: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- M3 B13: the jog pad in the kit's look (the same pad, its four wedges and Z buttons, the
+   step readout in the middle): control ground, hairline edges, the accent on hover and press,
+   the sans face. Shapes, hit areas and what each part does are unchanged. ---- */
+[data-ui2] .ui2-control .control-jog-cluster {
+  --jog-rest-fill: var(--ctl);
+  --jog-rest-edge: var(--ctl-bd);
+  --jog-rest-rail: var(--tx3);
+  --jog-rest-label: var(--tx);
+  --jog-hover-fill: var(--ctl-hover);
+  --jog-hover-edge: var(--acc);
+  --jog-hover-rail: var(--acc-ink);
+  --jog-hover-label: var(--tx);
+  --jog-active-fill: var(--acc);
+  --jog-active-edge: var(--acc);
+  --jog-active-rail: var(--on-acc);
+  --jog-active-label: var(--on-acc);
+}
+[data-ui2] .ui2-control .control-jog-pad,
+[data-ui2] .ui2-control .control-jog-frame { border-radius: var(--r-lg); }
+[data-ui2] .ui2-control .control-jog-frame { border-width: 1px; }
+[data-ui2] .ui2-control .control-jog-seam,
+[data-ui2] .ui2-control .control-jog-face { stroke-width: 1; }
+[data-ui2] .ui2-control .control-jog-rails { stroke-width: 2; }
+[data-ui2] .ui2-control .control-jog-wedge,
+[data-ui2] .ui2-control .control-jog-zbtn { font: 600 var(--f-body)/1 var(--sans); }
+[data-ui2] .ui2-control .control-jog-zbtn { border-radius: var(--r-lg); }
+[data-ui2] .ui2-control .control-jog-label {
+  padding: 2px 5px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-shadow: none;
+}
+[data-ui2] .ui2-control .control-jog-step-readout {
+  padding: 2px 6px;
+  border: 1px solid var(--b2);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--tx);
+  font: 600 var(--f-cap)/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- M3 B13: one type face for words, as in the other workspaces. Labels, headings and
+   sentences read in the sans; the mono stays for G-code (the listing, the console that echoes it, typed MDI, G54 / T1 words)
+   and for the columns of numbers that must line up (the DRO and offset values). ---- */
+[data-ui2] .ui2-control :is(
+  .pendant-status-label, .pendant-status-value,
+  .control-dro-work, .control-dro-machine, .control-live-row > span,
+  .control-offsets-head > span,
+  .ui2-console-clear,
+  .control-intended-stock-badge, .control-progress-text
+) {
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- M3 B13: what Connect found when no machine answered (no port picked): a wrapped line ---- */
+[data-ui2] .ui2-control .ui2-control-connect-note {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  color: var(--tx2);
+  font: var(--f-cap)/1.35 var(--sans);
+}
+/* W5: the loaded program's bed and setup ("Bed 1 · Setup A"), after the views; it gives way first */
+[data-ui2] .ui2-control-machinebar .ui2-control-loaded-setup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  color: var(--tx);
+  font-size: var(--f-cap);
+  font-weight: 600;
+  white-space: nowrap;
+}
+[data-ui2] .ui2-control-machinebar .ui2-control-loaded-setup > svg { flex: none; color: var(--tx2); }
+[data-ui2] .ui2-control-machinebar .ui2-control-loaded-setup-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+[data-ui2] .ui2-control-machinebar[data-compact] .ui2-control-loaded-setup { max-width: 140px; }
+
+/* ---- M3 B13 round 3: the stop cluster outside Main (Tools rail, Offsets, Machine). The Run
+   section's size container gave this content-sized strip a width of 0, so the buttons were
+   squeezed into a clipped column. Here it is a grid with its own width: E-STOP over Feed hold and
+   Stop/Reset in the Tools rail (as on Probing), one row above the Offsets and Machine views. ---- */
+[data-ui2] .ui2-control .control-aux-authority .control-uix-transport.control-transport-compact {
+  container-type: normal;
+  display: grid;
+  grid-template-areas: "estop hold stop";
+  grid-template-columns: minmax(140px, 1.4fr) repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: 0 1 520px;
+  width: 520px;
+  max-width: 100%;
+  min-width: 0;
+}
+[data-ui2] .ui2-control .control-tools-jog .control-aux-authority .control-uix-transport.control-transport-compact {
+  grid-template-areas: "estop estop" "hold stop";
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1 1 100%;
+  width: 100%;
+}
+[data-ui2] .ui2-control .control-aux-authority .control-transport-compact :is(.control-btn-estop, .control-btn-hold, .control-btn-stop) {
+  width: auto;
+  min-width: 0;
+  height: auto;
+  font-size: var(--f-body);
+  white-space: nowrap;
+}
+
+/* ---- Control restyle (Architect 11-03, the owner's card): the controls that still wore the old look
+   take the kit's. STYLING ONLY: the same controls in the same places, the same behaviour, commands
+   and wording. The motion and home outline colours (the operator's 08-24 signatures), the state
+   colours of the run buttons and the lamps, and E-STOP's fixed stop red are kept as they are. ---- */
+/* header tools: the kit's ghost icon button (no box until hovered) */
+[data-ui2] .ui2-control .panel-action-btn {
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--r-md);
+  color: var(--tx2);
+}
+[data-ui2] .ui2-control .panel-action-btn:hover:not(:disabled) { background: var(--ctl-hover); color: var(--tx); }
+/* W5 (WO-3392): a Control panel header's icon action in New UI styling (the Jog gamepad gear), the
+   same ghost square the old .panel-action-btn drew here, without the old screens' class. */
+[data-ui2] .ui2-control .ui2-control-header-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--hit-target-min);
+  height: var(--hit-target-min);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--tx2);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+[data-ui2] .ui2-control .ui2-control-header-icon:hover { background: var(--ctl-hover); color: var(--tx); }
+/* plain buttons (Zero all, Open tool table, Fit trace, Park + clamp, Send, Unlock, Add macros): the kit button */
+[data-ui2] .ui2-control .modal-btn:not(.modal-btn-primary) {
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+  color: var(--tx);
+  font: 500 var(--f-body)/1 var(--sans);
+}
+[data-ui2] .ui2-control .modal-btn:not(.modal-btn-primary):hover:not(:disabled) { background: var(--ctl-hover); }
+[data-ui2] .ui2-control .modal-btn-primary { border-radius: var(--r-md); font: 700 var(--f-body)/1 var(--sans); }
+/* move and home buttons: one-pixel kit outlines in their own signature colours, the kit's radius */
+[data-ui2] .ui2-control .control-jog-sidebtn,
+[data-ui2] .ui2-control .control-goto-xy,
+[data-ui2] .ui2-control .control-motion-outline,
+[data-ui2] .ui2-control .control-home-outline:not(.control-state-chip) {
+  border-width: 1px;
+  border-radius: var(--r-md);
+  font: 600 var(--f-body)/1 var(--sans);
+}
+/* chips (units, step sizes, overrides): the kit's choice look -- off is a quiet box, on is the accent */
+[data-ui2] .ui2-control .control-chip-btn {
+  border: 1px solid var(--b1);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+  color: var(--tx2);
+  font-family: var(--sans);
+}
+[data-ui2] .ui2-control .control-chip-btn:hover:not(:disabled) { background: var(--ctl-hover); color: var(--tx); }
+[data-ui2] .ui2-control .control-chip-btn.control-chip-active,
+[data-ui2] .ui2-control .control-chip-btn[aria-pressed='true'] {
+  border-color: var(--acc);
+  background: var(--acc-soft);
+  color: var(--acc-ink);
+  font-weight: 600;
+}
+/* spindle and coolant: kit buttons; the latched one wears the kit's "on" */
+[data-ui2] .ui2-control .control-spindle-btn {
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+  color: var(--tx);
+  font: 600 var(--f-body)/1 var(--sans);
+}
+[data-ui2] .ui2-control .control-spindle-btn:hover:not(:disabled) { background: var(--ctl-hover); }
+[data-ui2] .ui2-control .control-spindle-btn.control-latched { border-color: var(--acc); background: var(--acc-soft); color: var(--acc-ink); }
+/* Back and Step: kit buttons */
+[data-ui2] .ui2-control .control-step-btn {
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-md);
+  background: var(--ctl);
+  font: 500 var(--f-body)/1 var(--sans);
+}
+/* Cycle Start, Feed Hold, Stop/Reset: the kit's radius and face; their state colours are unchanged */
+[data-ui2] .ui2-control .control-btn-start,
+[data-ui2] .ui2-control .control-btn-hold,
+[data-ui2] .ui2-control .control-btn-stop { border-radius: var(--r-md); font-family: var(--sans); }
+/* the controller's lamps (PROBE, X Y Z, DOOR, HOLD, HOME): the kit's caption face and radius; lit colours unchanged */
+[data-ui2] .ui2-control .control-led-row .probe-lamp,
+[data-ui2] .ui2-control .control-led-caption { font: 600 var(--f-cap)/1 var(--sans); letter-spacing: 0.04em; }
+[data-ui2] .ui2-control .control-led-row .probe-lamp { border-radius: var(--r-sm); }
+/* the pendant switch: a kit pill */
+[data-ui2] .ui2-control .pendant-status-button { border-radius: var(--r-md); font-family: var(--sans); }
+
+/* ==== WO-3396 (design C3): the Control task views (Offsets, Tools, Routines, Machine) to spec v1.1 ====
+   Styling, placement inside a module, type and size only: motion, gating and every operator sentence stay.
+   The Probing view is not a C3 view (its picture is locked; C4 restyles around it after the owner's card), so
+   every rule below skips the task view that holds the probing screen.
+   The touch tier sizes are the shared --fc-* tokens (tokens.ts CONTROL_TIER, from C2). */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) { font-size: var(--fc-body); }
+/* the kit checkbox and choice keep the Control tier size here (the kit field's own size is the desk size) */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) :is(.kit-toggle, .kit-segment) { font-size: var(--fc-body); }
+/* module titles: 15 px semibold, sentence case (caps stay on the transport and the state chip only) */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .panel-title {
+  color: var(--tx); font: 600 var(--fc-title)/1.2 var(--sans); letter-spacing: 0; text-transform: none;
+}
+/* table and section heads read as labels: 13 px, --tx2, no caps */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-table-head,
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-actions-label {
+  color: var(--tx2); font: 400 var(--fc-label)/1.2 var(--sans); letter-spacing: 0; text-transform: none;
+}
+/* caps only on the transport labels and the state chip (spec 3.1): every other head and caption in a
+   task view is sentence case */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) :not(.control-aux-authority, .control-aux-authority *, .control-state-chip) { text-transform: none; }
+/* targets: every control at least 40 high (spec 3.1) */
+/* (the jog pad, its step chips and the transport strip keep their own sizes) */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) :is(button, select, input:not([type="checkbox"]):not([type="radio"])):not(section:has(.jog-panel-title) *, .control-aux-authority *) {
+  min-height: 40px; font-size: var(--fc-body);
+}
+
+/* Offsets: a table of capped width, its actions right beside the row's label (never pinned to the far
+   edge of a wide screen, spec 5.2). The cells keep their order in the markup; only the grid places them. */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-row.offsets-rotation-row {
+  grid-template-columns: minmax(180px, 240px) 224px repeat(3, minmax(96px, 128px)) minmax(88px, 112px);
+  width: max-content; max-width: 100%;
+  border-color: var(--b1); border-radius: var(--r-md); background: var(--panel);
+}
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-row > :first-child { order: -2; }
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-row > :last-child { order: -1; }
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-table-head { background: transparent; border-color: transparent; }
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-active {
+  border-color: var(--b1); background: var(--acc-soft); box-shadow: inset 2px 0 0 var(--acc);
+}
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-actions { display: inline-flex; gap: var(--sp2); }
+/* a narrow table (the 1024 touch panel) never clips a column: each fixture takes two lines, its label and
+   actions over its X, Y, Z and rotation, so every control stays on screen (density first, spec 3.1) */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-body { container-type: inline-size; overflow: auto; }
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-table { height: auto; }
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-row { flex: none; }
+@container (max-width: 960px) {
+  [data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-row.offsets-rotation-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr)); width: auto;
+  }
+  [data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-row > :first-child,
+  [data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-offset-workspace-row > :last-child { grid-column: span 2; }
+}
+
+/* Tools: the probe commands keep the green motion outline: it marks a button that moves the machine
+   (Architect ruling on #444), so no C3 rule restyles .control-motion-outline */
+/* the Work Z0 sensing choice: the kit Segmented (spec 6.5), stacked, each segment a Control-tier row */
+[data-ui2] .ui2-control .control-tools-probe-card .control-probe-sensing { display: flex; flex-direction: column; gap: var(--sp2); min-width: 0; }
+[data-ui2] .ui2-control .control-tools-probe-card .control-probe-sensing > span:first-child { color: var(--tx2); font-size: var(--fc-label); }
+[data-ui2] .ui2-control .control-tools-probe-card .control-probe-sensing .kit-segmented { height: auto; min-width: 0; }
+[data-ui2] .ui2-control .control-tools-probe-card .control-probe-sensing .kit-segments { display: flex; flex-direction: column; min-width: 0; }
+[data-ui2] .ui2-control .control-tools-probe-card .control-probe-sensing .kit-segment {
+  min-height: 40px; text-align: start; font-size: inherit;
+}
+
+/* Routines and every task view's pickers: the kit field look on the native select */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) select {
+  appearance: none; padding: 0 calc(var(--pad-ctl) + 16px) 0 var(--pad-ctl);
+  background: var(--ctl) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right var(--pad-ctl) center;
+  border: 1px solid var(--ctl-bd); border-radius: var(--r-md); color: var(--tx);
+}
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) select:hover { background-color: var(--ctl-hover); }
+/* The table's original 72/68 px widths predate the touch-tier font and picker padding. Keep
+   the whole option plus the arrow: "At min" / "At max" and "None" must fit at either scale. */
+[data-ui2] .ui2-control .control-aux-workspace .mform-axis-table select { min-width: max-content; }
+/* Routines: Tip radius sits right after the library buttons, never pinned to the far edge (spec 5.2,
+   seen at 1600 and 3840 in the C3 captures); Classic keeps its margin-left: auto */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .probe-routine-picker-row .control-routines-tip { margin-left: var(--sp4); }
+/* the note beside Run is a sentence, so it reads in the sans label style, not the mono value style */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .probe-routine-run-row .control-offsets-meta {
+  color: var(--tx2); font: 400 var(--fc-label)/1.3 var(--sans);
+}
+
+/* Machine: a command field is as wide as its command, and "default" sits right after it (spec 5.2) */
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-actions-row { grid-template-columns: 160px minmax(0, 480px) max-content; justify-content: start; }
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .control-actions-default { color: var(--tx3); font-size: var(--fc-label); }
+[data-ui2] .ui2-control .control-aux-workspace:not(:has(.pbn-screen)) .machine-def-sectionhead-title { letter-spacing: 0; text-transform: none; font-size: var(--fc-title); }
+
+/* ==== WO-3395 (Design C2): the Control touch tier (recon section D, tokens.ts CONTROL_TIER) ====
+   In a window that is neither compact nor short (a compact or short one, 1024 x 600 and
+   1280 x 720 among them, keeps the M1 sizes so every command and the preview stay in view), the run view reads at arm's length and takes a finger: body 14 px,
+   labels 13 px, module titles 15 px semibold in sentence case, every module target at least
+   40 x 40 px. Only styling and size change. Kept as they are: the DRO (M1 layout and size), the
+   Jog module, E-STOP, Re-arm, the transport tiles and their step row, the work offsets table.
+   The :where() body rule sits at the lowest weight so every module's own rule above still wins. */
+
+/* text: body and labels */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) :where([data-control-body-type]) { font-size: var(--fc-body); }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) :is(.control-field-label, .control-offsets-head, .control-tools-head, .control-tool-glance-label,
+  .control-live-row, .control-transport-status, .control-progress-text, .control-run-clock):not([data-module="jog"] *) {
+  font-size: var(--fc-label);
+  /* Classic pins these labels to 13px; use the kit font metrics at the touch tier size. */
+  line-height: var(--lh-single);
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* a label's own parts (the live row's values, a status's spans) read at the label's size */
+/* Repeated attribute keeps the original label + ancestor-exclusion specificity. */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) [data-control-label-type][data-control-label-type] { font-size: inherit; }
+/* module titles: 15 px semibold, sentence case (Jog keeps its own size, in sentence case too) */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) .ui2-control-module:not([data-module="jog"]) .panel-title,
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) .ui2-run-title,
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) .ui2-console-title {
+  color: var(--tx);
+  font-size: var(--fc-title);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) [data-module="jog"] .panel-title { text-transform: none; letter-spacing: 0; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) .ui2-control-module:not([data-module="jog"], [data-module="offsets"]) .panel-header { min-height: calc(var(--hc-target) + 4px); }
+
+/* targets: 40 x 40 at least, outside Jog; the safety and motion controls keep their own sizes */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) :is(.ui2-control-module:not([data-module="jog"]), .ui2-control-centre)
+  :is(button, select, input:not([type="checkbox"]):not([type="radio"]), [role="tab"]):not(
+  .control-btn-estop, .control-btn-start, .control-btn-hold, .control-btn-stop, .control-chip-btn, .ui2-control-width-handle,
+  .control-btn-rearm, .control-uix-steprow *, .control-dro-row *, [data-module="offsets"] *) {
+  min-height: var(--hc-target);
+}
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) :is(.ui2-control-module:not([data-module="jog"]), .ui2-control-centre)
+  :is(button, [role="tab"]):not(
+  .control-btn-estop, .control-btn-start, .control-btn-hold, .control-btn-stop, .control-chip-btn, .ui2-control-width-handle,
+  .control-btn-rearm, .control-uix-steprow *, .control-dro-row *, [data-module="offsets"] *) {
+  min-width: var(--hc-target);
+}
+/* the modules' commands, fields and choices read at body size too (their old rules set 11 to 12 px).
+   Clickable panel titles retain the title tier above. */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) :is(.ui2-control-module:not([data-module="jog"], [data-module="offsets"]), .ui2-control-centre)
+  :is(button, select, input, .kit-segment, .kit-toggle):not(
+  .panel-title, .ui2-control-tab-heading *, .ui2-control-layer-chip *, .control-btn-estop, .control-btn-start, .control-btn-hold, .control-btn-stop, .control-chip-btn, .control-ovr-step,
+  .control-uix-steprow *, .control-dro-row *) {
+  font-size: var(--fc-body);
+}
+/* the override steps keep their widths (four to a row) and take the target height */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) .control-ovr-step { min-height: var(--hc-target); }
+
+/* WO-3395 (W5 prep miss list): outside compact and short windows the titles and the DRO and offsets
+   captions read in sentence case; a compact or short window keeps the M1 caps (M1 parity) */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) :is(.panel-title, .ui2-run-title, .ui2-console-title, .control-dro-head,
+  .control-offsets-head),
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) .control-dro-head :is(.control-dro-work, .control-dro-machine) { text-transform: none; letter-spacing: 0; }
+/* Architect 11-04 (#448): a chip's glyph keeps the kit icon-to-label gap from its words ("+ Add / edit
+   macros", "+ Define this machine", Revert), the same gap the Offsets buttons have */
+[data-ui2] .control-chip-btn:has(> .kit-stockswap) { column-gap: var(--sp2); }
+
+/* ---- WO-3421 (the owner picked B, 11-04): the run controls wear their intent, the same in every theme,
+   read at machine distance first. E-STOP an obvious red; CLEAR flashes when the machine needs it;
+   Cycle Start green, Feed Hold orange, Stop/Reset dark red. A control that cannot be pressed has
+   no fill and a dashed ring in its own colour, so it still says what it would do. ---- */
+[data-ui2] .ui2-control {
+  --intent-stop: var(--stop);  --on-intent-stop: var(--on-stop);  --intent-stop-edge: #7a0000;
+  --intent-clear: #ffc400; --on-intent-clear: #111111; --intent-clear-off: #111111;
+  --intent-go: #22c55e;    --on-intent-go: #0b0f14;    --intent-go-edge: #15803d;
+  --intent-hold: #f59e0b;  --on-intent-hold: #111111;  --intent-hold-edge: #b45309;
+  --intent-reset: #8b1a1a; --on-intent-reset: #ffffff;
+}
+[data-ui2] .ui2-control .control-btn-estop.control-estop-armed:not(:disabled) {
+  background: var(--intent-stop);
+  border: 3px solid var(--intent-stop-edge);
+  color: var(--on-intent-stop);
+}
+[data-ui2] .ui2-control .control-btn-estop.control-estop-armed:not(:disabled):hover { background: var(--intent-stop); filter: brightness(1.08); }
+/* CLEAR: the thing to press. Solid amber, then dark with an amber ring: 1 Hz, under the 3 a second
+   flash limit. With reduced motion it holds steady amber and a dark inner ring says "press me". */
+@keyframes ui2-intent-clear {
+  0%, 49.9% { background: var(--intent-clear); color: var(--on-intent-clear); }
+  50%, 100% { background: var(--intent-clear-off); color: var(--intent-clear); }
+}
+[data-ui2] .ui2-control .control-btn-estop.control-estop-needs-reset:not(:disabled) {
+  background: var(--intent-clear);
+  border: 4px solid var(--intent-clear);
+  color: var(--on-intent-clear);
+  animation: ui2-intent-clear 1s steps(1, end) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-ui2] .ui2-control .control-btn-estop.control-estop-needs-reset:not(:disabled) {
+    animation: none;
+    box-shadow: inset 0 0 0 3px var(--intent-clear-off);
+  }
+}
+[data-ui2] .ui2-control .control-btn-start.control-btn-start:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { background: var(--intent-go); border-color: var(--intent-go-edge); color: var(--on-intent-go); }
+[data-ui2] .ui2-control .control-btn-hold.control-btn-hold:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { background: var(--intent-hold); border-color: var(--intent-hold-edge); color: var(--on-intent-hold); }
+[data-ui2] .ui2-control .control-btn-stop.control-btn-stop:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { background: var(--intent-reset); border-color: var(--intent-stop); color: var(--on-intent-reset); }
+[data-ui2] .ui2-control :is(.control-btn-start, .control-btn-hold, .control-btn-stop):not(:disabled):hover { filter: brightness(1.08); }
+[data-ui2] .ui2-control .control-btn-start.control-btn-start:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { border: 2px dashed color-mix(in srgb, var(--intent-go) 55%, transparent); }
+[data-ui2] .ui2-control .control-btn-hold.control-btn-hold:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { border: 2px dashed color-mix(in srgb, var(--intent-hold) 55%, transparent); }
+[data-ui2] .ui2-control .control-btn-stop.control-btn-stop:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { border: 2px dashed color-mix(in srgb, var(--intent-stop) 55%, transparent); }
+/* the main Run section: E-STOP leads at 24 px; the three tiles never go under 15 px. They keep one
+   line while every label fits and wrap to two (the row grows) when the panel is too narrow; the
+   choice is measured (runLabelFit.ts sets data-run-labels), never a screen size. */
+[data-ui2] .ui2-control .control-uix-transport[data-run-labels] .control-btn-estop {
+  min-height: 64px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: .06em;
+}
+[data-ui2] .ui2-control .control-uix-transport[data-run-labels] .control-btn-estop svg { width: 24px; height: 24px; }
+[data-ui2] .ui2-control .control-uix-transport[data-run-labels] :is(.control-btn-start, .control-btn-hold, .control-btn-stop) {
+  min-height: 64px;
+  padding: 6px;
+  gap: 4px;
+  border-width: 2px;
+  font-size: clamp(15px, 5cqw, 18px);
+  font-weight: 800;
+  letter-spacing: .04em;
+  line-height: 1.1;
+  overflow-wrap: normal;
+}
+[data-ui2] .ui2-control .control-uix-transport[data-run-labels="one"] :is(.control-btn-start, .control-btn-hold, .control-btn-stop) { white-space: nowrap; }
+[data-ui2] .ui2-control .control-uix-transport[data-run-labels="two"] :is(.control-btn-start, .control-btn-hold, .control-btn-stop) { white-space: normal; }
+[data-ui2] .ui2-control .control-uix-transport[data-run-labels] :is(.control-btn-start, .control-btn-hold, .control-btn-stop) svg { width: 20px; height: 20px; }
+
+/* ---- Control readability at machine distance (11-04 audit) ----
+   The Control page is read from the machine, so state, positions and step sizes read at arm's
+   length with strong contrast. Probing keeps its look; every size still comes from its container. */
+/* the machine state chip: body size, bold, and a filled tint in its state colour so Running /
+   Hold / Alarm show from across the shop */
+[data-ui2] .ui2-control > .control-uix-subnav [data-testid="control-state-chip"] {
+  font-size: var(--fc-body);
+  font-weight: 700;
+  padding: 3px 12px;
+  border-width: 2px;
+}
+[data-ui2] .ui2-control > .control-uix-subnav [data-testid="control-state-chip"]:is(.control-state-run, .control-state-jog) {
+  color: var(--ok); border-color: var(--ok); background: color-mix(in srgb, var(--ok) 18%, transparent);
+}
+[data-ui2] .ui2-control > .control-uix-subnav [data-testid="control-state-chip"]:is(.control-state-hold, .control-state-door) {
+  color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+/* E-STOP and ALARM wear the one stop red (owner ruling C2, 2026-11-18), never the theme's err */
+[data-ui2] .ui2-control > .control-uix-subnav [data-testid="control-state-chip"].control-state-alarm {
+  color: var(--on-stop); border-color: var(--stop); background: var(--stop);
+}
+/* the DRO machine column: larger and in the label colour (it was 13 px muted); the work column
+   stays the display value */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-dro-row .control-dro-machine {
+  font-size: min(var(--fc-dro-machine), calc(7cqw - 5px));
+  color: var(--tx2);
+}
+/* the jog step chips read at label size (they were the caption size) */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .ui2-jog-steps .control-chip-btn {
+  font-size: var(--fc-label);
+  font-weight: 600;
+}
+/* the run status line wraps to two lines instead of cutting its instruction off */
+[data-ui2] .ui2-control-run .control-transport-status > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  text-overflow: clip;
+  line-height: 1.25;
+}
+/* the controller lamps (PROBE, X Y Z, DOOR, HOLD, HOME) read at label size and wrap as their row needs */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-led-row { flex-wrap: wrap; row-gap: 4px; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-led-row .probe-lamp,
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-led-caption,
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-led-row .control-led { font-size: var(--fc-label); padding: 2px 5px; }
+
+/* ---- Control at 1024 (11-04): nothing the operator needs is cut off ----
+   the run row: the operation headline keeps its whole sentence; when the row is too narrow for it
+   and the bar, the bar, count and clock wrap under it (measured by the row, not a breakpoint) */
+[data-ui2] .ui2-control .control-transport .control-progress { flex-wrap: wrap; row-gap: 4px; }
+[data-ui2] .ui2-control .control-transport .control-operation { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+[data-ui2] .ui2-control .control-transport .control-progress-bar { flex: 1 1 60px; }
+
+/* M1 expanded Tool glance: full-width readouts and action, sized by the column. */
+[data-ui2] .ui2-control .control-tool-glance-spindle { flex-basis: 100%; color: var(--tx2); font-size: var(--f-body); }
+[data-ui2] .ui2-control .control-tool-glance-next { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5em; font-size: var(--f-body); }
+[data-ui2] .ui2-control .control-tool-glance-next > :last-child { font-family: var(--mono); }
+[data-ui2] .ui2-control .control-tool-glance-change { width: 100%; margin-left: 0; }
+[data-ui2] .ui2-control [data-override-changed="true"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, var(--panel)); }
+[data-ui2] .ui2-control [data-override-changed="true"] .control-ovr-value-input { color: var(--warn); }
+/* Owner 11-07: use the available readout width, rather than the desk type cap.
+   The axis/zero tracks retain the minimum hit width; the number tracks get the
+   recovered space. Compact keeps the approved short-screen dimensions above. */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) :is(.control-dro-row, .control-dro-head) {
+  grid-template-columns: var(--ui2c-hit) minmax(0, 2.65fr) minmax(0, 1fr) var(--ui2c-hit);
+  column-gap: .125em;
+}
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-dro-row .control-dro-work {
+  font-size: 13.5cqw;
+}
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-dro-row .control-dro-machine {
+  font-size: 5.1cqw;
+}
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-dro-axis {
+  max-width: 100%;
+}
+/* Seven-character offset values plus padding fit each measured numeric track.
+   The row label and heading use the same readable size. */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-offsets-table {
+  font-size: calc(5.8cqw - .4 * var(--fc-label));
+}
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-offsets-row,
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-offsets-row input {
+  font-size: inherit;
+  line-height: var(--lh-single);
+}
+/* Owner 2026-11-11: one compact line per WCS; the table uses the kit row,
+   rather than the touch tier's input height. Other modules keep their sizes. */
+[data-ui2] .ui2-control [data-module="offsets"] .panel-header {
+  height: auto;
+  min-height: var(--h-row);
+  padding-block: 0;
+}
+[data-ui2] .ui2-control [data-module="offsets"] .panel-header button { min-height: var(--hit); }
+[data-ui2] .ui2-control .control-offsets-body {
+  gap: var(--sp2);
+  padding: var(--sp2) var(--sp4);
+}
+/* Owner 2026-11-11 round 2: keep the main WCS buttons in one compact row. */
+[data-ui2] .ui2-control .control-offsets-body .control-wcs-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--sp1);
+}
+[data-ui2] .ui2-control .control-wcs-row .control-wcs-chip {
+  height: var(--h-row);
+  min-height: var(--h-row);
+  min-width: 0;
+  padding: 0 var(--sp1);
+}
+[data-ui2] .ui2-control .control-offsets-row.offsets-rotation-row {
+  min-height: var(--h-row);
+  padding: 0;
+  align-items: center;
+  grid-template-columns: 3.5ch repeat(3, minmax(0, 1fr)) minmax(0, .8fr);
+  column-gap: var(--sp1);
+}
+[data-ui2] .ui2-control .control-offsets-row input {
+  box-sizing: border-box;
+  height: var(--h-row);
+  min-height: 0;
+  padding-block: 0;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+[data-ui2] .ui2-control .control-offsets-row input.ui2-offset-zero:not(:focus) { color: var(--tx3); }
+[data-ui2] .ui2-control .control-offsets-active {
+  box-shadow: inset 2px 0 var(--acc);
+}
+[data-ui2] .ui2-control .control-offsets-label { padding-left: var(--sp1); }
+[data-ui2] .ui2-control .control-offsets-row .control-wcs-chip {
+  min-width: 0;
+  min-height: var(--h-row);
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+}
+/* Architect 11-18: the loaded program's own work offset while another is active - an amber ring,
+   no words (the sentence is the tooltip; Cycle Start says it in the console). */
+[data-ui2] .ui2-control .control-wcs-program-elsewhere {
+  box-shadow: inset 0 0 0 1px var(--warn);
+  border-radius: var(--r-sm);
+  color: var(--warn);
+}
+[data-ui2] .ui2-control .control-offsets-row .control-wcs-chip:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+/* The percent field reserves three digits, the percent sign, padding and border
+   rounding at fractional interface scales.
+   All remaining width goes to the four equally sized step targets. */
+[data-ui2] .ui2-control-run .control-ovr-direct-stepper {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 5.5ch repeat(2, minmax(0, 1fr));
+  font-family: var(--mono);
+  align-items: stretch;
+}
+[data-ui2] .ui2-control-run .control-ovr-value-entry,
+[data-ui2] .ui2-control-run .control-ovr-input-wrap { min-width: 0; }
+/* Owner 11-10 9:39 PM: "100% Should be centered, including the %. It is tight on
+   right, gapped on left." The number plus % is centred as one group: the number
+   is centred half a character left of the middle (1ch more right padding), and
+   the % sits right after it (--ovr-n = the number's character count). */
+[data-ui2] .ui2-control-run .control-ovr-value-input {
+  font-size: inherit;
+  padding-inline: .25ch 1.25ch;
+  text-align: center;
+}
+[data-ui2] .ui2-control-run .control-ovr-percent {
+  right: auto;
+  left: calc(50% + (var(--ovr-n, 3) - 1) * .5ch);
+}
+[data-ui2] .ui2-control-run .control-ovr-step {
+  min-width: 0;
+  padding-inline: .25em;
+}
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"], [data-ui2-short="true"]) .control-ovr-step {
+  min-height: var(--hc-target-compact);
+  font-size: var(--fc-body);
+}
+
+/* A wider fallback face may need two title lines. Keep the heading link and
+   right-side actions in the same header; grow its height from the text. */
+[data-ui2] .ui2-control [data-module="offsets"] .panel-header { height: auto; }
+[data-ui2] .ui2-control [data-module="offsets"] .panel-title {
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The move key is one action from the preview. Permanent camera and layer controls stay put. */
+[data-ui2] .ui2-control .control-preview-wrap > .kit-showcard { position: absolute; right: .5em; bottom: .5em; z-index: 7; }
+[data-ui2] .ui2-control .control-preview-wrap > .kit-showcard .kit-showcard-list { min-width: 230px; }
+
+/* The axis zero chip keeps its fixed hit track; its pad must fit inside that track. */
+[data-ui2] .ui2-control .control-dro-row > .control-chip-btn { padding-inline: var(--sp2); }
+
+/* Readable accent text uses ink; the fill token is for borders and backgrounds. */
+[data-ui2] .ui2-control .control-tool-glance-current { color: var(--acc-ink); }
+
+/* Per language (Owner 11-10: "others need their own sizing by language"; fewer
+   words first). Home, Safe Z and Unlock under the jog pad run longer in
+   Spanish, French and German than the English the row was sized for, and were
+   cut off at 1120x630. They take 12 px and less side padding there. English is
+   unchanged. */
+html:lang(es) [data-ui2] .ui2-control .control-jog-sidebtn,
+html:lang(fr) [data-ui2] .ui2-control .control-jog-sidebtn,
+html:lang(de) [data-ui2] .ui2-control .control-jog-sidebtn {
+  font-size: 12px;
+  padding-inline: 4px;
+  gap: 3px;
+}
+/* the longer home word takes the row when it is the only home button, and the wider first column when the
+   axis homes sit beside it (es/fr/de at 1120 x 630) */
+html:lang(es) [data-ui2] .ui2-control .ui2-jog-homes > button:only-child,
+html:lang(fr) [data-ui2] .ui2-control .ui2-jog-homes > button:only-child,
+html:lang(de) [data-ui2] .ui2-control .ui2-jog-homes > button:only-child { grid-column: 1 / -1; }
+html:lang(es) [data-ui2] .ui2-control .ui2-jog-homes,
+html:lang(fr) [data-ui2] .ui2-control .ui2-jog-homes,
+html:lang(de) [data-ui2] .ui2-control .ui2-jog-homes { grid-template-columns: minmax(0, 1.9fr) repeat(3, minmax(0, 1fr)); }
+html:lang(es) [data-ui2] .ui2-control .ui2-jog-moves .control-jog-sidebtn,
+html:lang(fr) [data-ui2] .ui2-control .ui2-jog-moves .control-jog-sidebtn,
+html:lang(de) [data-ui2] .ui2-control .ui2-jog-moves .control-jog-sidebtn { font-size: 11px; padding-inline: 1px; gap: 2px; }
+html:lang(es) [data-ui2] .ui2-control .ui2-jog-moves,
+html:lang(fr) [data-ui2] .ui2-control .ui2-jog-moves,
+html:lang(de) [data-ui2] .ui2-control .ui2-jog-moves { grid-template-columns: auto auto minmax(98px, 1fr); }
+
+/* The embedded definition has a sized panel, but the shared table defaults to
+   480px. Carry its remaining height through to the table's own scroll viewport. */
+[data-ui2] [data-testid='control-machine-definition'] [data-testid='machine-def-all-settings'] {
+  flex: 1 1 0;
+  min-height: 0;
+}
+[data-ui2] [data-testid='control-machine-definition'] [data-testid='machine-def-all-settings'] > div:first-child {
+  flex-shrink: 0;
+}
+[data-ui2] [data-testid='control-machine-definition'] [data-testid='machine-def-all-settings'] > div:last-child {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+[data-ui2] [data-testid='control-machine-definition'] [data-testid='machine-def-all-settings-viewport'] {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto !important;
+}
+/* The table already names the unit in its Unit column. */
+[data-ui2] [data-testid='machine-def-all-settings-table'] [data-setting-unit] { display: none; }
+
+/* ==== Control layout restore (Owner 11-17, plan first) ====
+   His alpha.3.3 arrangement in the New UI look: every module fits its column at 1680 x 979 with no
+   scroll bar, so nothing has to fold, stack or rearrange to fit. The touch tier's 40 px targets
+   (WO-3395) made both side columns taller than the window; a desk window's targets are 30 px, and
+   the auto 1.5 scale on a 4K screen makes them 45 screen px there. */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) { --hc-target: 30px; }
+/* Jog: Home Z / X / Y, then Home All / Safe Z / Unlock, then Step, Cont, step size and feed - three rows */
+[data-ui2] .ui2-control .ui2-jog-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+[data-ui2] .ui2-control .ui2-jog-row > button { justify-content: center; min-width: 0; white-space: nowrap; min-height: 28px; padding-block: 2px; }
+[data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+[data-ui2] .ui2-control .ui2-jog-config .control-chip-btn { min-height: 28px; padding-inline: 8px; }
+[data-ui2] .ui2-control .ui2-jog-config select { height: 28px; }
+[data-ui2] .ui2-control .ui2-jog-config .control-jog-feed { flex: 1 1 0; min-width: 52px; width: auto; height: 28px; }
+[data-ui2] .ui2-control .ui2-jog-config .control-field-label { flex: 0 0 auto; white-space: nowrap; font-size: var(--f-cap); }
+/* the side cards' headers take one 30 px line (the touch tier made them 44) */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .ui2-control-col .ui2-control-module:not([data-module="position"]) .panel-header { min-height: 30px; padding-block: 0; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .ui2-control-col .panel-header :is(button, .panel-title .kit-button) { min-height: 24px; height: 24px; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .ui2-control-col .panel-body { padding-block: 5px; }
+/* Position: big digits that fit, rows 42 px (was 54) */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-dro-row { min-height: 0; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-dro-row :is(input.control-dro-work, input.control-dro-machine) { height: 38px; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="position"] .panel-header { padding-block: 2px; }
+/* Work offsets: every row and value 22 px a row, the selector row too; units and Probe on one line */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="offsets"] :is(.control-offsets-row, .control-offsets-row input, .control-wcs-row .control-wcs-chip) { height: 22px; min-height: 22px; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="offsets"] .control-offsets-meta { display: flex; flex-wrap: wrap; column-gap: 1em; row-gap: 0; }
+/* Tool: what is in the spindle and its TLO on one line, the TLO right beside the tool (owner 11-18),
+   Next under it while a program is loaded, Used and Open tool table on one row */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-tool-glance { row-gap: 4px; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-tool-glance-spindle { flex-basis: auto; margin-left: 0.5em; color: var(--tx); font-family: var(--mono); }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-tool-glance-used { flex: 0 1 auto; min-width: 0; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-tool-glance-change { width: auto; margin-left: auto; flex: 0 0 auto; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .ui2-control-col .panel-header { --hc-target: 24px; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-tool-glance-change { padding-inline: 8px; font-size: var(--fc-label); }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-tool-glance-used { gap: 4px; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .ui2-control-col .ui2-control-module:not([data-module="position"]) .panel-header { height: auto; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) .control-tool-glance { column-gap: 6px; }
+/* the header status reads on ONE line; the whole sentence is the line's tooltip (data-tooltip on .control-next-action) */
+[data-ui2] .ui2-control > .control-uix-subnav .control-next-action-text {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+  min-width: 0;
+}
+/* contrast (WCAG AA, 4.5:1): the override "%" reads in the accent ink, not the accent fill; the axis
+   home labels keep their axis hue, lightened until they pass on the button */
+[data-ui2] .ui2-control-run .control-ovr-percent { color: var(--acc-ink); }
+[data-ui2] .ui2-control-run [data-override-changed="true"] .control-ovr-percent { color: var(--warn); }
+[data-ui2] .ui2-control .ui2-jog-homes > button[data-home-axis="X"] { color: color-mix(in srgb, var(--axis-x) 50%, var(--tx)) !important; }
+[data-ui2] .ui2-control .ui2-jog-homes > button[data-home-axis="Y"] { color: color-mix(in srgb, var(--axis-y) 45%, var(--tx)) !important; }
+[data-ui2] .ui2-control .ui2-jog-homes > button[data-home-axis="Z"] { color: color-mix(in srgb, var(--axis-z) 55%, var(--tx)) !important; }
+[data-ui2] .ui2-control .control-gcode-list .gcode-line-hl .gcode-lineno { color: var(--tx); }
+
+/* ==== Control layout round 2 (Owner 11-18 markup on the round-1 pictures) ==== */
+/* Position header: the units choice is one joined toggle; the active tool and work offset are read-outs
+   (plain text, no button face), set apart at the right, so they never look like the same kind of button */
+[data-ui2] .ui2-control [data-module="position"] .control-dro-header-meta { display: flex; align-items: center; gap: 0; min-width: 0; }
+[data-ui2] .ui2-control [data-module="position"] .control-units-chips { display: inline-flex; gap: 0; }
+[data-ui2] .ui2-control [data-module="position"] .control-units-chips > .control-chip-btn { border-radius: 0; margin-left: -1px; min-height: 24px; height: 24px; font: 500 var(--fc-label)/1 var(--sans); padding-inline: 10px; }
+[data-ui2] .ui2-control [data-module="position"] .control-units-chips > .control-chip-btn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); margin-left: 0; }
+[data-ui2] .ui2-control [data-module="position"] .control-units-chips > .control-chip-btn:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+[data-ui2] .ui2-control [data-module="position"] :is(.control-tool-chip, .control-wcs-active) {
+  border: 0; background: transparent; box-shadow: none; padding: 0; height: auto;
+  font: 600 var(--fc-label)/1 var(--mono); color: var(--tx); letter-spacing: 0;
+}
+[data-ui2] .ui2-control [data-module="position"] .control-tool-chip { margin-left: auto; }
+[data-ui2] .ui2-control [data-module="position"] .control-wcs-active { margin-left: 12px; color: var(--acc-ink); }
+[data-ui2] .ui2-control [data-module="position"] .control-units-chips + .control-wcs-active { margin-left: auto; }
+/* Machine: the selector names the machine; the controller line under it goes */
+[data-ui2] .ui2-control [data-module="machine"] .control-machine-status-row > .control-version { display: none; }
+/* Fit trace and Park + clamp in the Macros card: a two-up row in the macro button look */
+[data-ui2] .ui2-control .ui2-macro-program-actions:empty { display: none; }
+[data-ui2] .ui2-control .ui2-macro-program-actions { margin-bottom: 6px; }
+[data-ui2] .ui2-control .ui2-macro-program-actions > button { justify-content: center; min-width: 0; white-space: nowrap; min-height: 30px; gap: 6px; }
+/* Overrides: a fixed label column and five equal buttons; every button whole, 30 px tall */
+[data-ui2] .ui2-control-run [data-module="overrides"] .control-ovr-row { display: grid; grid-template-columns: 4.4em minmax(0, 1fr); align-items: center; column-gap: 6px; min-width: 0; }
+[data-ui2] .ui2-control-run [data-module="overrides"] .control-ovr-row > :not(.control-field-label):not(:nth-child(2)) { grid-column: 1 / -1; }
+[data-ui2] .ui2-control-run [data-module="overrides"] .control-ovr-direct-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.45fr) repeat(2, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+[data-ui2] .ui2-control-run [data-module="overrides"] .control-ovr-segments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="overrides"] :is(.control-ovr-step, .control-ovr-segments > button, .control-ovr-value-entry) {
+  min-height: 30px; height: 30px; min-width: 0; padding-inline: 0; font-size: var(--fc-label);
+}
+/* Jog: the pad and the Z column share one height; Z+ and Z- split it evenly, the column about a third
+   of the pad's width. Edges 2 px and arrows 3 px, in the same grey as every other Control button */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="jog"] .control-jog-cluster { display: grid; grid-template-columns: minmax(0, 1fr) 36%; gap: 8px; align-items: stretch; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="jog"] .control-jog-pad { width: 100%; max-width: none; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="jog"] .control-jog-zcol { display: grid; grid-template-rows: 1fr 1fr; gap: 8px; min-width: 0; max-width: none; }
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="jog"] .control-jog-zbtn { min-height: 0; height: auto; width: 100%; }
+[data-ui2] .ui2-control [data-module="jog"] .control-jog-frame { border-width: 2px; }
+[data-ui2] .ui2-control [data-module="jog"] :is(.control-jog-seam, .control-jog-face) { stroke-width: 2; }
+[data-ui2] .ui2-control [data-module="jog"] .control-jog-rails { stroke-width: 3; }
+/* the program line under the toolbar is hidden unless it warns (data-warn: the program no longer matches
+   the project, the check failed, or mesh compensation is on); its words stay in the page for the tooltip */
+[data-ui2] .ui2-control-run .control-program-details:not([data-warn]) { display: none; }
+
+/* ---- DRO readout (owner 11-18): "something that actually feels like a DRO readout" ----
+   He retired the thin face, the round axis circles and a zero that "looks like an O", and picked
+   the boxed look (his pictures 2 and 3). Then: the work numbers "are critically important when
+   positioning ... they should be prominent and stand out"; the machine numbers "can still be
+   substantially smaller". So the WORK digits take every pixel the row allows, in the bundled heavy
+   mono (--mono-dro: JetBrains Mono ExtraBold, dotted zero, tabular), right-aligned so the decimal
+   points line up; the machine column is small and quiet; the axis key (the labelled ZERO button)
+   stays muted so it does not compete. Styling only: the readout's update path is untouched. */
+[data-ui2] .ui2-control .control-dro-body :is(.control-dro-row, .control-dro-head) {
+  /* owner 11-18: work numbers 30 px and machine numbers 14 px side by side; the left column is
+     20 px wider for it (layout.ts CONTROL_WIDTHS.regular) */
+  grid-template-columns: var(--hc-target) minmax(0, 2.1fr) minmax(0, 1fr);
+  column-gap: var(--sp2);
+  align-items: center;
+}
+[data-ui2] .ui2-control .control-dro-body .control-dro-head { align-items: end; }
+[data-ui2] .ui2-control .control-dro-body .control-dro-head :is(.control-dro-work, .control-dro-machine) { text-align: right; padding-inline: 0 var(--sp1); }
+[data-ui2] .ui2-control .control-dro-body .control-dro-row { margin-block: var(--sp2); }
+/* the axis key: square, the letter over ZERO, quiet next to the digits */
+[data-ui2] .ui2-control .control-dro-body .control-dro-row > .control-dro-tile {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-sm);
+  background: var(--head);
+  color: var(--tx2);
+  font-size: var(--fc-body);
+  line-height: 1;
+  opacity: 1;
+}
+[data-ui2] .ui2-control .control-dro-body .control-dro-row > .control-dro-tile:hover:not(:disabled) { background: var(--ctl-hover); border-color: var(--acc); }
+[data-ui2] .ui2-control .control-dro-body .control-dro-tile .control-dro-axis {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  text-shadow: none;
+  font-family: var(--mono-dro);
+  font-weight: 700;
+  font-size: 1.15em;
+  line-height: 1;
+  color: var(--tx2);
+}
+/* homed: the key's edge turns accent and its letter brightens; the digits stay the loudest thing */
+[data-ui2] .ui2-control .control-dro-body .control-dro-tile:has(.control-dro-axis-homed) { border-color: var(--acc); }
+[data-ui2] .ui2-control .control-dro-body .control-dro-tile .control-dro-axis-homed { color: var(--tx); }
+[data-ui2] .ui2-control .control-dro-body .control-dro-zero-label {
+  font-family: var(--sans);
+  font-size: var(--f-micro);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--tx3);
+  opacity: var(--control-zero-label-opacity, 1);
+}
+[data-ui2] .ui2-control .control-dro-body .control-dro-tile:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { --control-zero-label-opacity: .4; }
+[data-ui2] .ui2-control .control-dro-body .control-dro-tile:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { cursor: default; }
+/* the fields: boxed and recessed; digits heavy, right-aligned on the decimal point */
+[data-ui2] .ui2-control .control-dro-body .control-dro-row :is(input.control-dro-work, input.control-dro-machine) {
+  box-sizing: border-box;
+  height: auto;
+  align-self: stretch;
+  padding-inline: 0 var(--sp1);
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-sm);
+  background: var(--app);
+  font-family: var(--mono-dro);
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: 0;
+  text-align: right;
+  line-height: 1;
+}
+/* The type is solved from the row so the readout's fitter (fitText.ts, which reserves -123.456)
+   never has to change it: a new value draws at its final size in the first frame, no jump. */
+/* Work ink (owner 11-18, card: Blue): the accent with a quarter of the text tone, his picture 4's blue. */
+[data-ui2] .ui2-control .control-dro-body .control-dro-row input.control-dro-work { font-weight: 800; color: color-mix(in srgb, var(--acc) 75%, var(--tx)); font-size: min(var(--fc-dro-wide), calc(13.85cqw - 7.1px)); }
+[data-ui2] .ui2-control .control-dro-body .control-dro-row input.control-dro-machine { font-weight: 600; color: var(--tx2); font-size: min(var(--fc-dro-machine), calc(6.6cqw - 4.25px)); }
+/* the Probing tab's left column also holds the routine list and its setup: the readout rows sit
+   closer there so that column keeps its no-scroll fit at 1680 x 979 */
+[data-ui2] .ui2-control .pbn-col-left .control-dro-body .control-dro-row { margin-block: 0; }
+[data-ui2] .ui2-control .pbn-col-left .control-dro-body .control-dro-row :is(input.control-dro-work, input.control-dro-machine) { height: var(--hc-target); align-self: center; }
+/* ---- One Control button family (Owner 11-18: overrides "yuck"; jog "vibrant and pressable" with the
+   old glow or a theme colour; macro colours back; then "make it a little more cohesive").
+   Every Control button has the same face (the control-button rest colour), the same 2 px edge, the same
+   corner (--r-md) and no bevel. Colour is carried ONE way: the edge, a soft tint of the face and a soft
+   outer glow. Neutral buttons (homes, Safe Z, Unlock, spindle, Step/Cont, Fit trace, Park + clamp) use the
+   neutral edge and no glow; the jog pad and Z use the accent; a user macro uses the colour picked when it
+   was made; a selected choice (Step, spindle Off, the rapid step) uses the accent. The #849 hover, press
+   and disabled states stay. Theme roles only; the stop reds are not in this family. */
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control :where(.control-jog-wedge, .control-jog-btn, [data-module="jog"] .control-jog-sidebtn, .ui2-jog-config .control-chip-btn,
+  .control-ovr-step, .control-ovr-seg, .control-spindle-btn, .control-macro-btn, .control-macro-empty) {
+  --cb: var(--control-button-border);
+  --cb-tint: 0%;
+  --cb-ink: var(--tx);
+  --cb-glow: 0 0 0 transparent;
+  --kit-control-bg: color-mix(in srgb, var(--cb) var(--cb-tint), var(--control-button-rest));
+  --kit-control-edge: var(--cb);
+  --kit-control-fg: var(--cb-ink);
+  --kit-control-button-depth: var(--cb-glow);
+  border-width: 2px; border-style: solid; border-radius: var(--r-md);
+}
+/* the colour carriers: accent (jog pad, Z, a selected choice) and the picked macro colour */
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-zbtn),
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control :where(.ui2-jog-config .control-chip-btn, .control-ovr-seg, .control-spindle-btn, .control-macro-btn):is(.control-chip-active, .control-latched, [aria-pressed="true"]) {
+  --cb: var(--acc);
+  --cb-tint: 20%;
+  --cb-ink: var(--acc-ink);
+  --cb-glow: 0 0 8px color-mix(in srgb, var(--acc) 45%, transparent);
+  --kit-control-indicator-depth: none;
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control .control-macro-btn:is(.macro-green, .macro-amber, .macro-red, .macro-cyan) {
+  --cb: var(--macro);
+  --cb-tint: 20%;
+  --cb-ink: color-mix(in srgb, var(--macro) 50%, var(--tx));
+  --cb-glow: 0 0 8px color-mix(in srgb, var(--macro) 45%, transparent);
+}
+[data-ui2] .ui2-control .control-macro-btn.macro-green { --macro: var(--macro-green); }
+[data-ui2] .ui2-control .control-macro-btn.macro-amber { --macro: var(--macro-amber); }
+[data-ui2] .ui2-control .control-macro-btn.macro-red { --macro: var(--macro-red); }
+[data-ui2] .ui2-control .control-macro-btn.macro-cyan { --macro: var(--macro-cyan); }
+/* one hover for the family: the tint deepens and the edge lightens, in the button's own colour */
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control :where(.control-jog-wedge, .control-jog-btn, [data-module="jog"] .control-jog-sidebtn, .ui2-jog-config .control-chip-btn,
+  .control-ovr-step, .control-ovr-seg, .control-spindle-btn, .control-macro-btn, .control-macro-empty):hover:not(:disabled):not(:active) {
+  --kit-control-bg: color-mix(in srgb, var(--cb) calc(var(--cb-tint) + 22%), var(--control-button-rest));
+  --kit-control-edge: color-mix(in srgb, var(--cb) 70%, var(--tx));
+  --kit-control-fg: var(--control-button-hover-ink);
+  --kit-control-state-depth: var(--cb-glow);
+}
+/* disabled keeps the #849 dashed panel face; a coloured button keeps a faint edge of its colour */
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control :where(.control-jog-wedge, .control-jog-btn, .control-macro-btn):is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
+  --kit-control-edge: color-mix(in srgb, var(--cb) 50%, var(--control-button-border));
+  --kit-control-button-depth: none;
+  border-style: dashed;
+}
+
+/* Jog pad: its frame and seams are the same 2 px accent edge with the same glow; the Z faces match */
+[data-ui2] .ui2-control [data-module="jog"] .control-jog-pad .control-jog-frame {
+  border-color: var(--acc); border-radius: var(--r-md);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--acc) 45%, transparent);
+}
+[data-ui2] .ui2-control [data-module="jog"] .control-jog-pad .control-jog-seam { stroke: var(--acc); }
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="jog"] .control-jog-zbtn { border: 0; }
+[data-ui2] .ui2-control [data-module="jog"] .control-jog-zbtn .control-jog-face {
+  rx: 7px; filter: var(--control-jog-face-filter, drop-shadow(0 0 4px color-mix(in srgb, var(--acc) 50%, transparent)));
+}
+[data-ui2] .ui2-control [data-module="jog"] .control-jog-zbtn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { --control-jog-face-filter: none; }
+[data-ui2] .ui2-control [data-module="jog"] .control-jog-pad[data-jog-disabled] .control-jog-frame { box-shadow: none; }
+
+/* Overrides: each row is one joined strip in the same face and 2 px neutral edge; cells are split by
+   hairlines. The value is a read-out in accent ink; the chosen rapid step gets the accent edge and tint
+   (inside the strip, so its edge is drawn inset). */
+[data-ui2] .ui2-control-run [data-module="overrides"] :is(.control-ovr-direct-stepper, .control-ovr-segments) {
+  gap: 0; border: 2px solid var(--control-button-border); border-radius: var(--r-md); overflow: hidden;
+  background: var(--control-button-rest);
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] :where(.control-ovr-step, .control-ovr-seg) {
+  --kit-control-bg: transparent;
+  --kit-control-button-depth: none;
+  border: 0; border-radius: 0; font-family: var(--mono); font-weight: 600;
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] :where(.control-ovr-step, .control-ovr-seg):hover:not(:disabled):not(:active) {
+  --kit-control-bg: color-mix(in srgb, var(--cb) 22%, var(--control-button-rest));
+  --kit-control-state-depth: none;
+}
+/* Owner 11-18 07:07Z: the live % must stand out from the step cells. The live Feed / Spindle value and
+   the chosen Rapid step are one filled accent cell with on-accent ink, in all three rows. */
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] .control-ovr-seg:is(.control-chip-active, [aria-pressed="true"]) {
+  --kit-control-bg: var(--acc);
+  --kit-control-fg: var(--on-acc);
+  --kit-control-button-depth: none;
+  font-weight: 700;
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] .control-ovr-seg:is(.control-chip-active, [aria-pressed="true"]):hover:not(:disabled):not(:active) {
+  --kit-control-bg: var(--acc); --kit-control-fg: var(--on-acc);
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] :is(.control-ovr-direct-stepper, .control-ovr-segments) > * + * {
+  border-left: 1px solid var(--control-button-border);
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] .control-ovr-value-entry { background: var(--acc); }
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] .control-ovr-value-input {
+  background: transparent; border: 0; box-shadow: none; color: var(--on-acc); font-weight: 800;
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] .control-ovr-percent { color: var(--on-acc); }
+/* Unlock is a ghost kit button by markup; in Control it wears the family face like Home All and Safe Z */
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="jog"] .control-jog-sidebtn.modal-btn:not(:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) {
+  background: var(--kit-control-bg); border-color: var(--kit-control-edge); color: var(--kit-control-fg);
+  box-shadow: var(--kit-control-button-depth); font-weight: var(--control-button-weight);
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="jog"] .control-jog-sidebtn.modal-btn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
+  background: var(--panel); border: 2px dashed var(--control-button-border); border-radius: var(--r-md); color: var(--tx2); box-shadow: none;
+}
+
+/* Owner 11-18 13:27Z: the Tool card lists the program's tools and the one in the spindle, one
+   20 px row each with its TLO (room for 4-5 and more, no scroll). The spindle row is lit, the
+   next tool carries the accent edge, finished tools are dim; the row's tooltip says which. */
+[data-ui2] .ui2-control .control-tool-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+[data-ui2] .ui2-control .control-tool-row {
+  display: grid;
+  grid-template-columns: 3.2em minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--sp2, 6px);
+  min-height: var(--min-hit);
+  padding-inline: var(--sp2, 6px);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  font-size: var(--fc-label);
+  color: var(--tx2);
+}
+/* the list's column title sits on the heading line, right-aligned over the TLO column */
+[data-ui2] .ui2-control .control-tool-head-tlo { margin-left: auto; padding-right: var(--sp2, 6px); font-size: var(--fc-label); color: var(--tx2); white-space: nowrap; }
+[data-ui2] .ui2-control .control-tool-row-t,
+[data-ui2] .ui2-control .control-tool-row-tlo { font-family: var(--mono); color: var(--tx); }
+[data-ui2] .ui2-control .control-tool-row-tlo { text-align: right; }
+[data-ui2] .ui2-control .control-tool-row-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-ui2] .ui2-control .control-tool-row[data-state="spindle"] { background: color-mix(in srgb, var(--acc) 18%, var(--panel)); border-color: var(--acc); }
+[data-ui2] .ui2-control .control-tool-row[data-state="spindle"] .control-tool-row-t { color: var(--acc-ink); font-weight: 600; }
+[data-ui2] .ui2-control .control-tool-row[data-next="true"] { border-left: 3px solid var(--acc); }
+[data-ui2] .ui2-control .control-tool-row[data-state="done"] { opacity: 0.6; }
+[data-ui2] .ui2-control .control-tool-row-more {
+  display: flex; justify-content: center; font: inherit; font-size: var(--fc-label);
+  background: var(--ctl); border: 1px solid var(--b1); cursor: pointer; color: var(--tx2);
+}
+[data-ui2] .ui2-control .control-tool-row-more:hover { background: var(--ctl-hover); color: var(--tx); }
+
+/* ---- 11-19 board run (owner at the machine, 1680x979): "the Overrides text is too large, and narrowing
+   the column that holds Jog makes the text overlap"; "the macros are spilling off the bottom now and
+   vacuum doesn't align with the button". Rows never change height; words shorten before they wrap. */
+/* Overrides: every cell on the Control label size, the live value one weight up, not a size up */
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] :is(.control-ovr-step, .control-ovr-seg, .control-ovr-value-input, .control-ovr-percent) {
+  font-size: var(--fc-label);
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] .control-ovr-value-input { font-weight: 700; }
+[data-ui2] .ui2-control-run [data-module="overrides"] { container-type: inline-size; }
+/* a narrow Jog column: the cells step down to the body size of the base scale, never under it */
+@container (max-width: 250px) {
+  [data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="overrides"] :is(.control-ovr-step, .control-ovr-seg, .control-ovr-value-input, .control-ovr-percent, .control-ovr-label) {
+    font-size: var(--f-body);
+  }
+  [data-ui2] .ui2-control-run [data-module="overrides"] .control-ovr-row { grid-template-columns: 3.9em minmax(0, 1fr); column-gap: 4px; }
+}
+/* Where the app owns Rapid: a wordless dot on the label; the line is its tooltip */
+[data-ui2] .ui2-control .control-ovr-note-dot {
+  display: inline-block; width: 6px; height: 6px; margin-left: 4px; vertical-align: middle;
+  border-radius: 50%; background: var(--acc);
+}
+/* Jog pad: the X words sit out toward the pad's edges, clear of the step readout in the middle */
+/* The owner 11-20: X- and X+ crowded their double bars; they now sit as far in from them as Y+ and Y- do */
+[data-ui2] .ui2-control .wedge-e > .control-jog-label { left: 76%; }
+[data-ui2] .ui2-control .wedge-w > .control-jog-label { left: 24%; }
+[data-ui2] .ui2-control .control-jog-step-readout { padding-inline: 4px; }
+/* Accessories (Mist, Flood, Vacuum, listed outputs): one row of equal kit buttons, as wide as the row
+   allows, content centred on the face; a lone Vacuum is one full-width button, never a third */
+[data-ui2] .ui2-control .control-spindle-btns[data-coolant-mode] {
+  grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+}
+[data-ui2] .ui2-control .control-spindle-btn { min-width: 0; overflow: hidden; white-space: nowrap; justify-content: center; padding-inline: 6px; }
+/* Macros: three across (four in a wide column), so a full set fits the column without a scroll; a
+   long name shortens with an ellipsis (its tooltip names it in full) */
+[data-ui2] .ui2-control-run [data-module="macros"] { container-type: inline-size; }
+[data-ui2] .ui2-control-run [data-module="macros"] .control-macro-grid:not(.ui2-macro-program-actions) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@container (min-width: 340px) {
+  [data-ui2] .ui2-control-run [data-module="macros"] .control-macro-grid:not(.ui2-macro-program-actions) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="macros"] :is(.control-macro-btn, .ui2-macro-program-actions > button) {
+  min-width: 0; overflow: hidden; white-space: nowrap; padding-inline: 4px; font-size: var(--f-body);
+}
+[data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="macros"] .control-macro-name { font-size: inherit; letter-spacing: 0; }
+[data-ui2] .ui2-control-run [data-module="macros"] .control-macro-grid > div { min-width: 0; }
+[data-ui2] .ui2-control-run [data-module="macros"] .control-macro-grid > div > .control-chip-btn { flex: 0 0 auto; padding-inline: 4px; }
+[data-ui2] .ui2-control-run [data-module="macros"] .control-macro-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* three across in a column under 300 px: the park glyph gives its room to the name and the words take
+   the caption size, so "G30 P1" and "Clamp pause" stay whole at the default width; at the narrowest the
+   program actions drop their glyphs too, and only a long name shortens */
+@container (max-width: 300px) {
+  [data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="macros"] :is(.control-macro-btn, .ui2-macro-program-actions > button) { gap: 3px; padding-inline: 3px; font-size: var(--f-cap); }
+  [data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="macros"] .control-macro-grid:not(.ui2-macro-program-actions) .control-macro-btn > :not(.control-macro-name) { display: none; }
+}
+@container (max-width: 230px) {
+  [data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="macros"] .ui2-macro-program-actions > button > :is(svg, .kit-icon, [data-glyph]) { display: none; }
+}
+/* a narrow pad: the step readout steps down to the micro size so "50.00 mm" stays clear of X- and X+ */
+[data-ui2] .ui2-control-run .control-jog-pad { container-type: inline-size; }
+@container (max-width: 150px) {
+  [data-ui2] .ui2-control .control-jog-step-readout { font-size: var(--f-micro); padding-inline: 3px; }
+  [data-ui2] .ui2-control :is(.wedge-e, .wedge-w) > .control-jog-label { padding-inline: 1px; }
+}
+/* Jog's Home All / Safe Z / Unlock row in a narrow column: three equal cells, glyphs give their room to
+   the words, so "Home All" stays whole (owner's board picture showed "Home Al") */
+[data-ui2] .ui2-control-run [data-module="jog"] { container-type: inline-size; }
+@container (max-width: 250px) {
+  [data-ui2] .ui2-control .ui2-jog-moves { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-ui2] .ui2-control .ui2-jog-moves button { padding-inline: 3px; gap: 3px; }
+  /* the control icons come wrapped in .kit-stockswap: without it the glyph stayed and "Home All" was
+     1 px short of its cell (11-19 Spark, Linux ARM fonts); now it has 8 px to spare */
+  [data-ui2] .ui2-control .ui2-jog-moves button > :is(svg, .kit-icon, .kit-stockswap, [data-glyph]) { display: none; }
+}
+
+/* ---- 11-19 follow-up to #1392 (machine-seat sim check) ---- */
+/* Jog: Step / Cont / step size / feed / unit stay ONE line; the unit never drops under the value.
+   The step dropdown gives up width first, the chips tighten, nothing wraps. */
+[data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row { flex-wrap: nowrap; }
+[data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row > select { flex: 1 1 0; width: 0; min-width: 0; padding-inline: 3px; }
+[data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row > .control-chip-btn { flex: 0 0 auto; padding-inline: 4px; }
+[data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row > .control-jog-feed { flex: 0 0 auto; width: 52px; min-width: 52px; }
+/* Park macros: "Park 1".."Park 4" read as their ends ("Par..." x4) in a narrow column; the short
+   form P1..P4 shows there instead (the tooltip carries the full name) */
+@container (max-width: 250px) {
+  [data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="macros"] .control-macro-name[data-short] { font-size: 0; text-overflow: clip; }
+  [data-ui2] .ui2-control.ui2-control.ui2-control.ui2-control.ui2-control [data-module="macros"] .control-macro-name[data-short]::after { content: attr(data-short); font-size: var(--f-cap); }
+}
+/* Owner 2026-11-23: approve the 260 px maximum; retain the centered hold dialog.
+   Keep the cluster at its default-column size when that column widens. Source-bound fit history,
+   including the transient wider-column tightening at 300 px, is in docs/evidence/P2-37. */
+[data-ui2] .ui2-control-run:not([data-ui2-width="compact"]) [data-module="jog"] .control-jog-cluster { max-width: 260px; margin-inline: auto; width: 100%; }
+/* the narrowest Jog: the unit takes the micro size and the feed box its tightest fit, so "1000" and "mm/min" both show whole */
+@container (max-width: 250px) {
+  [data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row { gap: 3px !important; }
+  [data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row > .control-chip-btn { padding-inline: 3px; }
+  [data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row > .control-jog-feed { width: 42px; min-width: 42px; padding-inline: 3px; }
+  [data-ui2] .ui2-control .ui2-jog-config .control-jog-config-row > .control-field-label { font-size: var(--f-micro); }
+}
+
+/* The owner 11-21 round 4: rows taken out of Position and Work offsets give their height back to the
+   Tool list, which fills the rest of the left column (more tools visible before it scrolls). */
+[data-ui2] .ui2-control-col[data-column="left"] .ui2-control-col-scroll > [data-module="tool"]:not([data-folded]):not([hidden]) {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+}
+[data-ui2] .ui2-control-col[data-column="left"] .ui2-control-col-scroll > [data-module="tool"]:not([data-folded]) > .panel {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+}
+[data-ui2] .ui2-control-col[data-column="left"] .ui2-control-col-scroll > [data-module="tool"]:not([data-folded]) > .panel > .panel-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+}
+[data-ui2] .ui2-control [data-module="position"] .control-dro-header-meta .control-tool-chip { margin-left: 8px; }
+
+/* P5-3 (owner 11-24): Control's Machine tab reads at the Control tier (15 title, 14 body, 13 label). The
+   shared definition editors size their text with the classic --font-size-* tokens (12 / 13 / 14); here they
+   are re-pointed at the Control tier tokens, the way the Machine window re-points them at the desk tier. */
+[data-ui2] [data-testid='control-machine-definition'] {
+  --font-size-xs: var(--fc-label);
+  --font-size-sm: var(--fc-label);
+  --font-size-md: var(--fc-body);
+  --font-size-lg: var(--fc-title);
+  --font-size-xl: var(--fc-title);
+}
+/* the classic definition panel sizes its labels and fields at 11 px; the Control tier is 13 label / 14 body,
+   and a command box is a Control-height field like the others on the tab */
+[data-ui2] [data-testid='control-machine-definition'] .mform-label { font-size: var(--fc-label); }
+[data-ui2] [data-testid='control-machine-definition'] :is(.mform-input, .mform-select, .control-actions-code) { font-size: var(--fc-body); }
+[data-ui2] [data-testid='control-machine-definition'] .control-actions-code { box-sizing: border-box; height: var(--hc-target); min-height: var(--hc-target); padding-block: 0; line-height: calc(var(--hc-target) - 2px); }
+[data-ui2] [data-testid='control-machine-definition'] .kit-reason { font-size: var(--fc-label); }
+[data-ui2] [data-testid='control-machine-definition'] .mform-axis-table { font-size: var(--fc-body); }
+[data-ui2] [data-testid='control-machine-definition'] .mform-axis-table th { font-size: var(--fc-label); }
+[data-ui2] [data-testid='control-machine-definition'] .mform-axis-table td { font-size: var(--fc-body); }
+
+/* Owner 11-25: only the Console edge grows; its resting native thin style stays. */
+[data-ui2] .ui2-control .control-console-body[data-scrollbar-wide] { scrollbar-width: auto; }

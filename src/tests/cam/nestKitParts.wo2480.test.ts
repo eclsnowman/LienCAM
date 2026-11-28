@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 /* WO-2480: Nesting Calculate placed only 2 of the 7 kit outlines (WO-2381
  * production reproduction: sign, two gears, two soft jaws, two toe clamps on a
@@ -30,7 +31,7 @@ interface KitFixture {
 
 const root = resolve(import.meta.dirname, '../../..')
 const kit: KitFixture = JSON.parse(
-  readFileSync(join(root, 'src/tests/evidence/WO-2480/kit-outlines.json'), 'utf8'),
+  readFileSync(fixturePath(join(root, 'src/tests/fixtures/WO-2480/kit-outlines.json')), 'utf8'),
 )
 
 function kitRequest(locked: boolean): NestRequest {

@@ -1,6 +1,7 @@
 import type { HeightIntentV1, HeightParams, HeightPlaneName, HeightReference, Tool } from '../../../types'
 import { smartHeightEvidenceFingerprint } from './adaptive3d'
 import { resolveSmartHeightPlan, type SmartHeightRefusal } from './resolve'
+import { isModelOriginGeometry } from '../modelOrigin'
 import {
   SMART_HEIGHT_INTENT_VERSION,
   SMART_HEIGHT_POLICY_VERSION,
@@ -12,6 +13,14 @@ import {
   type SmartHeightEvidenceNode,
   type SmartHeightRevisionStamp,
 } from './types'
+
+/** WO-3252: a project row Follow the surface can measure from - a modelled
+ *  body or an imported STL/STEP part. Workholding is never a surface. One
+ *  rule for the store's sampling and the Target lists that offer the choice. */
+export function isEngraveSurfaceSolid(geo: { format?: string; workholding?: boolean }): boolean {
+  if (geo.workholding === true) return false
+  return isModelOriginGeometry(geo) || geo.format === 'stl' || geo.format === 'step'
+}
 
 export type EngraveSmartHeightDepth =
   | { kind: 'explicit'; depthMm: number }

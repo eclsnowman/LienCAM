@@ -1,5 +1,10 @@
 // WO-3308: words of Control Arrange mode and saved layouts.
 const ui2ControlArrange = {
+  openTab: {
+    machine: 'Open the Machine tab',
+    offsets: 'Open the Offsets tab',
+    tools: 'Open the Tools tab',
+  },
   arrange: 'Arrange',
   layout: 'Layout',
   layoutMenu: 'Layout menu',

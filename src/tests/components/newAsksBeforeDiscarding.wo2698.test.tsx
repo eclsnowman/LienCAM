@@ -32,11 +32,13 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { TopToolbar } = await import('../../components/toolbar/TopToolbar')
-const { ConfirmModal } = await import('../../components/modals/ConfirmModal')
+const { TopToolbar } = await import('../support/newUiSurfaces')
+const { ConfirmModal } = await import('../../ui2/confirm/ConfirmModal')
 const { useCamStore } = await import('../../store')
 const { createSampleMachine } = await import('../../lib/machine/sampleMachine')
-const { DemoExamplePickerModal } = await import('../../components/modals/DemoExamplePickerModal')
+const { observeProjectOpen } = await import('../support/observeProjectOpen')
+const stopObserving: Array<() => void> = []
+const { DemoExamplePickerModal } = await import('../support/newUiSurfaces')
 
 type SaveHost = { saveFile: (filename: string, data: string | Uint8Array) => Promise<string | null> }
 const hostGlobal = globalThis as typeof globalThis & { liencamHost?: SaveHost }
@@ -82,6 +84,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const stop of stopObserving.splice(0)) stop()
   cleanup()
   act(() => { useCamStore.getState().resolveConfirm(false) })
   delete hostGlobal.liencamHost
@@ -232,6 +235,7 @@ describe('WO-2698: New asks before discarding unsaved work (real toolbar + theme
     act(() => { useCamStore.getState().newProject() })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => fullSuite }))
     let openedId: string | null = null
+    stopObserving.push(observeProjectOpen(id => { openedId = id }))
     try {
       const picker = render(<><DemoExamplePickerModal onDismiss={() => {}} onOpened={(id) => { openedId = id }} /><ConfirmModal /></>)
       fireEvent.click(await screen.findByRole('button', { name: /Full Suite/ }))
@@ -287,7 +291,7 @@ describe('WO-2698: New asks before discarding unsaved work (real toolbar + theme
     const id = await openShapes()
     editProject()
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: 'Save project' }))
+    fireEvent.click(screen.getByTestId('ui2-save'))
     await waitFor(() => expect(hostGlobal.liencamHost!.saveFile).toHaveBeenCalledTimes(1))
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     clickNew()

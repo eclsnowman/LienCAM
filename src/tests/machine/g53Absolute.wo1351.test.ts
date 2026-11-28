@@ -44,7 +44,7 @@ function lineSteps(zOffset = 66.57): QueuedMove[] {
 }
 
 describe('WO-1351 G53 stays machine-absolute and preserves addressed axes', () => {
-  it('stages Fusion preamble G53 G0 Z128 as a machine-absolute Z-only line', () => {
+  it('stages CAM preamble G53 G0 Z128 as a machine-absolute Z-only line', () => {
     const [park] = lineSteps()
     const wire = wireOf(park)
     expect(wire).toEqual({

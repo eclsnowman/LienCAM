@@ -24,7 +24,7 @@ vi.stubGlobal('Worker', StubWorker)
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true })
 
 const { createBlankSketch } = await import('../../lib/sketch/blankSketch')
-const { TopToolbar } = await import('../../components/toolbar/TopToolbar')
+const { TopToolbar } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const realRedo = useCamStore.getState().redo
 
@@ -53,19 +53,21 @@ describe('SKC-38 CAM sketch Redo control', () => {
     // (the accessible name survives app.css hiding the label span at compact
     // widths), so the role-name queries below match the tooltip, not the old
     // span text. Behavior under test is unchanged.
-    const undoButton = screen.getByRole('button', { name: 'Undo (Ctrl+Z)' })
-    const redoButton = screen.getByRole('button', { name: 'Nothing to redo in this sketch' }) as HTMLButtonElement
+    const undoButton = screen.getByTestId('ui2-undo')
+    const redoButton = screen.getByTestId('ui2-redo') as HTMLButtonElement
 
-    expect(redoButton.parentElement).toBe(undoButton.parentElement)
-    expect(undoButton.nextElementSibling).toBe(redoButton)
-    expect(redoButton.disabled).toBe(true)
-    expect(redoButton.getAttribute('data-tooltip')).toBe('Nothing to redo in this sketch')
+    expect(redoButton.parentElement!.parentElement).toBe(undoButton.parentElement!.parentElement)
+    expect(undoButton.parentElement!.nextElementSibling).toBe(redoButton.parentElement)
+    expect(redoButton.getAttribute('aria-disabled')).toBe('true')
+    expect(document.getElementById(redoButton.getAttribute('aria-describedby')!)?.textContent).toBe('Nothing to redo')
+    fireEvent.click(redoButton)
+    expect(redo).not.toHaveBeenCalled()
 
     act(() => {
       useCamStore.setState({ canRedo: true })
     })
-    expect(redoButton.disabled).toBe(false)
-    expect(redoButton.getAttribute('data-tooltip')).toBe('Redo sketch edit (Ctrl+Shift+Z)')
+    expect(redoButton.getAttribute('aria-disabled')).toBe('false')
+    expect(redoButton.getAttribute('aria-label')).toBe('Redo')
 
     fireEvent.click(redoButton)
     expect(redo).toHaveBeenCalledTimes(1)

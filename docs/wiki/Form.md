@@ -2,24 +2,24 @@
 
 # Form
 
-- [Form (smooth organic shapes in the Model tab)](#form-workspace)
+- [Form (smooth organic shapes in the Design tab)](#form-workspace)
 - [Form example: lobed knob](#form-walkthrough-lobed-knob)
 - [Form example: grip handle](#form-walkthrough-grip-handle)
 
 <a id="form-workspace"></a>
 
-## Form (smooth organic shapes in the Model tab)
+## Form (smooth organic shapes in the Design tab)
 
-Form shapes smooth organic parts - knobs, handles, grips - by moving a coarse control cage; a smooth surface follows it, and Finish Form makes it an exact solid in the design tree.
+Form shapes smooth organic parts - knobs, handles, grips - by moving a coarse control cage; a smooth surface follows it, and Finish Form makes it an exact solid in the Browser.
 
 Form works on a cage: the dark lines and points drawn round the part. The smooth skin inside the cage follows it - move a cage point, edge or face and the skin moves smoothly with it. A few cage points shape a whole handle, which is why Form is the quick way to make shapes that would take many lofts and blends with the standard tools.
 
-1. In the Model tab, click Form in the Create group of the rail. Form opens in the same view: the rail shows the Form tools and the Form palette docks beside it.
+1. In the Design tab, click Form in the Create group of the rail. Form opens in the same view: the rail shows the Form tools and the Form palette docks beside it.
 2. Pick a start under Start from (Cylinder, Box and so on), or select a sketch or body in the tree first and start from it.
 3. Shape it: click a point, edge or face and drag the arrows. Add loops, creases and symmetry as you go.
-4. Type a Name at the top of the palette and press Finish Form. The part becomes one Form row in the design tree, and standard features (holes, fillets, cuts) work on it like on any other body.
+4. Type a Name at the top of the palette and press Finish Form. The part becomes one Form row in the Browser, and standard features (holes, fillets, cuts) work on it like on any other body.
 
-![The Model tab in Form: a cylinder cage over its smooth skin, the Form tools on the rail and the Form palette docked beside it](images/form-workspace/form-overview.webp)
+![The Design tab in Form: a cylinder cage over its smooth skin, the Form tools on the rail and the Form palette docked beside it](images/form-workspace/form-overview.webp)
 
 The palette holds the settings for the tools, in groups named after the rail groups they belong to: Start from, Edit form, Topology, Openings, Symmetry (while a symmetry is on) and Display. Click a group's name to fold it; the folds are remembered. When the rows are taller than the window the palette scrolls, with a scrollbar you can see. The chevron in the palette's header folds the whole palette to a strip at the side, so the view gets its whole width back; click the strip to bring it back. The bottom of the palette shows the cage size, what is selected, and the last thing a tool did.
 
@@ -31,7 +31,7 @@ Finish Form writes the form into the model and leaves Form. Cancel (or the X in 
 
 Box, Cylinder, Sphere, Torus and Plane start a new cage with the counts on the palette's Segments row (Around, Along, X, Y, Z - up to 32). Every starter sits on the table (Z = 0), centred on the Z axis. Clicking a starter again starts over, as one undo step.
 
-The other starters use what is selected in the design tree. Pipe makes a tube along the selected sketch's curve (lines, arcs, circles, splines; pieces joined end to end are followed in order): a ring round a closed curve, flat ends on an open one. The palette's Pipe radius sets its size (0 picks one from the path). Select a next sketch that starts where the pipe ends and click Pipe again to carry it on, onto other planes too. Extrude takes the sketch's profile along its plane's normal by the palette's Extrude height. Revolve turns it round the sketch's construction line (else a sketch axis it does not cross) by the palette's Revolve angle, with the number of cage spans round it set in the Revolve row's round field. Loft passes the skin through two or three sketch profiles, one Loft click per sketch; an open curve from the first profile to the last, added the same way, is a rail the sides follow. Face builds a cage by clicking 4 corners per face on the selected plane (Enter makes a triangle of 3, Esc stops). From body starts from the STEP or STL body selected in the tree: flat faces and sharp edges are kept, and curved fillets, pocket blends and domes retain their shape within the Form reconstruction tolerance. The source STL is hidden while its Form feature is active; Undo or rollback before the Form restores it.
+The other starters use what is selected in the Browser. Pipe makes a tube along the selected sketch's curve (lines, arcs, circles, splines; pieces joined end to end are followed in order): a ring round a closed curve, flat ends on an open one. The palette's Pipe radius sets its size (0 picks one from the path). Select a next sketch that starts where the pipe ends and click Pipe again to carry it on, onto other planes too. Extrude takes the sketch's profile along its plane's normal by the palette's Extrude height. Revolve turns it round the sketch's construction line (else a sketch axis it does not cross) by the palette's Revolve angle, with the number of cage spans round it set in the Revolve row's round field. Loft passes the skin through two or three sketch profiles, one Loft click per sketch; an open curve from the first profile to the last, added the same way, is a rail the sides follow. Face builds a cage by clicking 4 corners per face on the selected plane (Enter makes a triangle of 3, Esc stops). From body starts from the STEP or STL body selected in the tree: flat faces and sharp edges are kept, and curved fillets, pocket blends and domes retain their shape within the Form reconstruction tolerance. The source STL is hidden while its Form feature is active; Undo or rollback before the Form restores it.
 
 ![Start from: Pipe, a tube cage along a sketched arch](images/form-workspace/start-from.webp)
 
@@ -95,7 +95,7 @@ Cage shows only the control cage, Smooth only the smooth skin (the surface you w
 
 ### What Finish makes, and the limits
 
-Finish Form puts one Form feature in the design tree with its body: an exact solid of the smooth surface (B-spline faces, flat regions as planes), so holes, fillets, chamfers, booleans and cuts work on it and a STEP export carries the smooth surfaces. Where three, or five or more, edges meet at a cage point, the faces round it still meet smoothly. Edit on the tree row reopens the cage where you left it, and every feature after it rebuilds when you Finish again. The tree does not record the edits made inside Form one by one - they all live in that one row.
+Finish Form puts one Form feature in the Browser with its body: an exact solid of the smooth surface (B-spline faces, flat regions as planes), so holes, fillets, chamfers, booleans and cuts work on it and a STEP export carries the smooth surfaces. Where three, or five or more, edges meet at a cage point, the faces round it still meet smoothly. Edit on the tree row reopens the cage where you left it, and every feature after it rebuilds when you Finish again. The tree does not record the edits made inside Form one by one - they all live in that one row.
 
 Limits: a cage edit the cage cannot hold (for example a weld that pinches the surface) is not applied, and the palette's notice says why. Bridge cannot join a closed opening to an open one, and Face cannot use a repeated corner or corners on one line; the palette says what to select instead. Not every Form part shells: a Form body with a slot cut across it may not; Shell the Form body first, then cut. Circular symmetry takes only a number of copies the cage divides into.
 
@@ -113,7 +113,7 @@ The lobes and finger valleys are one smooth Form surface; the shaft, the bore an
 
 [Video: The lobed knob made in Form, then its shaft, bore and rim fillet (about a minute and a half)](../blob/main/public/help/form-walkthrough-lobed-knob/lobed-knob.mp4) - Watch in the app: open Help and search for "Form example: lobed knob".
 
-1. Model tab: click Form on the rail, then Start from: Cylinder.
+1. Design tab: click Form on the rail, then Start from: Cylinder.
 2. Symmetry: Circular, and set 4 copies in the palette.
 3. Click a point on the middle ring, then Shift+click the points above and below it. Drag the red X arrow out 10 mm: all four lobes pull out together.
 4. Click empty space. Select the column between two lobes the same way. Drag X in 6 mm, then Y in 6 mm: the finger valleys.
@@ -125,9 +125,9 @@ The lobes and finger valleys are one smooth Form surface; the shaft, the bore an
 10. Fillet 1.5 mm on the base rim - a standard fillet on an edge Form made.
 11. Orbit back over the top and tick Zebra stripes in Display Mode to check the surface.
 
-The design tree of the example reads: Lobed knob (Form), Shaft profile (sketch), Shaft (extrude), Bore (hole), Rim fillet. Open it with Open this example beside the video (in the repository it is public/help/form-walkthrough-lobed-knob/lobed-knob.camproject), click Edit on the Lobed knob row, move a point and Finish: the shaft, bore and fillet rebuild on the new shape.
+The Browser of the example reads: Lobed knob (Form), Shaft profile (sketch), Shaft (extrude), Bore (hole), Rim fillet. Open it with Open this example beside the video (in the repository it is public/help/form-walkthrough-lobed-knob/lobed-knob.camproject), click Edit on the Lobed knob row, move a point and Finish: the shaft, bore and fillet rebuild on the new shape.
 
-See also: [Form (smooth organic shapes in the Model tab)](Form#form-workspace), [Form example: grip handle](Form#form-walkthrough-grip-handle).
+See also: [Form (smooth organic shapes in the Design tab)](Form#form-workspace), [Form example: grip handle](Form#form-walkthrough-grip-handle).
 
 <a id="form-walkthrough-grip-handle"></a>
 
@@ -151,6 +151,6 @@ The handle is a Form pipe along a sketched arch, with a palm swell pulled up by 
 10. Construct: Offset plane 6 mm above XY (the plate top). Sketch four 5 mm diameter circles on it and Extrude them with End Through all, Direction Down, Result Remove: the mounting holes.
 11. Orbit underneath to see the holes go through, then back over the top and tick Zebra stripes in Display Mode.
 
-The design tree of the example reads: Handle path (sketch), Grip (Form), Plate (sketch), Plate (extrude), Corner fillets, Plate top (offset plane), Mounting holes (sketch), Mounting holes (extrude cut). Open this example beside the video opens it (in the repository it is public/help/form-walkthrough-grip-handle/grip-handle.camproject).
+The Browser of the example reads: Handle path (sketch), Grip (Form), Plate (sketch), Plate (extrude), Corner fillets, Plate top (offset plane), Mounting holes (sketch), Mounting holes (extrude cut). Open this example beside the video opens it (in the repository it is public/help/form-walkthrough-grip-handle/grip-handle.camproject).
 
-See also: [Form (smooth organic shapes in the Model tab)](Form#form-workspace), [Form example: lobed knob](Form#form-walkthrough-lobed-knob).
+See also: [Form (smooth organic shapes in the Design tab)](Form#form-workspace), [Form example: lobed knob](Form#form-walkthrough-lobed-knob).

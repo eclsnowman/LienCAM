@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO UI-57-R5 -- TIER 1, OBSERVED AT THE DISPATCH CHOKE POINT (DECISIONS
 // 2026-07-17, "UI-57 B1 recorder: observe at the DISPATCH CHOKE POINT";
 // RUNTIME-GROUNDED CENSUS LAW ruling 1; WO amendments B1/B5).
@@ -84,6 +85,7 @@
 // cross-check list. This file does not boot a real Web Worker.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { readFileSync } from 'node:fs'
+import ts from 'typescript'
 import { GeomEngine } from '../../geom/worker/geom-engine.ts'
 import type { ElementMapDelta, StableId } from '../../geom/geom-service.ts'
 import { aliasesFromDelta, resolveFaceIdVia } from '../../geom/aliasLineage.ts'
@@ -101,6 +103,56 @@ import { rectLoop, xyPlane, xzPlane } from './fixtures/profiles.ts'
 
 const ENGINE_FILE = 'src/geom/worker/geom-engine.ts'
 const ALIAS_MODULE = 'src/geom/aliasLineage.ts'
+
+/** WO-3466: the existing extractor recognizes equality and switch dispatch.
+ * WO-3458 uses literal-array membership instead. Derive that discriminant from
+ * the real method and its declared request type too; never collapse six edit
+ * kinds into one public-method route or hand-enter their coverage domain. */
+function deriveRuntimeDispatchRoutes(ap: ReturnType<typeof createAliasProgram>, methods: string[]): DispatchRoute[] {
+  const base = deriveDispatchRoutes(ap, ENGINE_FILE, methods)
+  const source = ap.program.getSourceFiles().find(file => file.fileName.replaceAll('\\', '/').endsWith(`/${ENGINE_FILE}`))!
+  const membership: DispatchRoute[] = []
+  function visitMethod(node: ts.Node): void {
+    if (ts.isMethodDeclaration(node) && ts.isIdentifier(node.name) && methods.includes(node.name.text) && node.body) {
+      const method = node.name.text
+      const declaration = node
+      function visit(call: ts.Node): void {
+        if (ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression) &&
+            call.expression.name.text === 'includes' && ts.isArrayLiteralExpression(call.expression.expression) &&
+            call.expression.expression.elements.length > 0 && call.expression.expression.elements.every(ts.isStringLiteral)) {
+          const argument = call.arguments[0]
+          if (argument && ts.isPropertyAccessExpression(argument) && ts.isIdentifier(argument.expression)) {
+            const receiver = argument.expression.text
+            const parameter = declaration.parameters.find(param => ts.isIdentifier(param.name) && param.name.text === receiver)
+            const field = argument.name.text
+            const property = parameter && ap.checker.getTypeAtLocation(parameter).getProperty(field)
+            if (parameter && property) {
+              const type = ap.checker.getTypeOfSymbolAtLocation(property, parameter)
+              const parts = (type.isUnion() ? type.types : [type])
+                .filter(part => !(part.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)))
+              const values = parts.flatMap(part => part.isStringLiteral() ? [part.value] : [])
+              if (values.length >= 2 && values.length === parts.length) {
+                const line = source.getLineAndCharacterOfPosition(call.getStart(source)).line + 1
+                for (const value of values) membership.push({
+                  id: `${method}:${field}=${value}`, method, field, value, file: ENGINE_FILE,
+                  line, siblings: values, comparedAt: [line],
+                })
+              }
+            }
+          }
+        }
+        call.forEachChild(visit)
+      }
+      visit(node.body)
+    }
+    node.forEachChild(visitMethod)
+  }
+  visitMethod(source)
+  return [...new Map([
+    ...base.filter(route => route.field !== null || !membership.some(extra => extra.method === route.method)),
+    ...membership,
+  ].map(route => [route.id, route])).values()]
+}
 
 /**
  * THE DELTA-IDENTITY CANARY'S TWO SUBJECTS (R5 amendment A5), committed here so
@@ -140,6 +192,16 @@ function mustOk<T extends { ok: boolean; diagnostics: unknown[] }>(r: T, what: s
 }
 
 const fixtureOf = (h: HealedStep, what: string) => ({ loser: h.merge.loser as string, winner: h.merge.winner as string, what })
+
+// WO-3405 architect ruling: COPY mints a new identity from an aliased target;
+// it must NOT inherit that target's historical aliases. It still runs on the
+// healed fixture and owes its own delta, plus the checks below. REPLACE has no
+// such disposition and owes carry-forward, which transformBody now emits
+// (WO-3406 / P4-21; src/tests/geom/movedBodyFaceNames.test.ts).
+const NEW_IDENTITY_ROUTE_DISPOSITIONS = [{
+  route: 'transformBody:identity=copy',
+  reason: 'WO-3405 architect ruling: COPY makes new identities; source aliases retire for the copy and remain resolvable on the source.',
+}]
 
 // ---- TOOL GEOMETRY FOR THE BOOLEAN ROUTES ---------------------------------
 //
@@ -182,6 +244,49 @@ const zAxis = { origin: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 } }
  * silently narrowing it.
  */
 const RECIPES: Recipe[] = [
+  // WO-3239 added output dispatch; omitted output still means solid, but
+  // explicit requests are needed to observe both literal route keys.
+  {
+    id: 'surface-extrude', what: 'extrude one open wire into a new sheet',
+    covers: 'makeExtrude:output=surface',
+    run: async (r) => {
+      mustOk(await r.engine.makeExtrude({
+        featureId: 'RCSURF', output: 'surface', op: 'newBody',
+        wires: { sketchId: 'RCSW', plane: xyPlane(0), chains: [{
+          closed: false, segments: [{ kind: 'line', a: [0, 0], b: [30, 0], srcId: 'RCSW.e0' }],
+        }] }, end: { kind: 'blind', distance: 8 },
+      }), 'makeExtrude output:surface')
+    },
+  },
+  // WO-3244 introduced both identity routes. Drive inherited lineage rather
+  // than certifying a transform with a fresh primitive that has no aliases.
+  ...(['replace', 'copy'] as const).map((identity): Recipe => ({
+    id: `transform-${identity}`,
+    what: `heal -> translate with identity ${identity}`,
+    covers: `transformBody:identity=${identity}`,
+    run: async (r) => {
+      const h = await healedStep(r.engine)
+      if (identity === 'copy') {
+        expect(await r.engine.classifyFace(h.body, h.merge.loser), 'source alias must resolve before COPY').toBe('plane')
+      }
+      await r.withFixture(fixtureOf(h, `translated healed body (${identity})`), async () => {
+        const transformed = mustOk(await r.engine.transformBody({
+          featureId: identity === 'replace' ? 'RCTR' : 'RCTC', body: h.body,
+          transform: { kind: 'translate', delta: { x: 2, y: 0, z: 0 } }, identity,
+        }), `transformBody ${identity}`)
+        if (identity === 'copy') {
+          expect(transformed.body, 'COPY must return a separate body').not.toBe(h.body)
+          const sourceIds = Object.keys(r.engine.snapshotsFor(h.body))
+          const copyIds = Object.keys(r.engine.snapshotsFor(transformed.body!))
+          expect(copyIds.length, 'COPY must mint real faces').toBeGreaterThan(0)
+          expect(copyIds.filter((id) => sourceIds.includes(id)), 'COPY faces must have fresh identities').toEqual([])
+          expect(await r.engine.classifyFace(h.body, h.merge.loser), 'COPY must preserve source alias resolution').toBe('plane')
+          expect(await r.engine.classifyFace(h.body, h.merge.winner), 'COPY must preserve the source winner').toBe('plane')
+          await expect(r.engine.classifyFace(transformed.body!, h.merge.loser), 'source alias must not resolve on COPY').rejects.toThrow('not found')
+        }
+      })
+    },
+  })),
   {
     id: 'heal',
     what: 'extrude -> add-extrude -> faceOffset that heals the seam (THE fixture every alias proof starts from)',
@@ -502,7 +607,7 @@ const RECIPES: Recipe[] = [
       await r.withFixture(fixtureOf(h, 'add-extrude onto the healed body'), async () => {
         mustOk(await r.engine.makeExtrude({
           featureId: 'R4EXA', profile: smallRect('R4SXA', 5, 5, 15, 15), end: { kind: 'blind', distance: 14 },
-          op: 'add', target: h.body,
+          op: 'add', output: 'solid', target: h.body,
         }), 'makeExtrude op:add')
       })
     },
@@ -820,7 +925,7 @@ const RECIPES: Recipe[] = [
     // round-trip engine-produced bytes. The fixture is real IGES the repo wrote
     // itself (src/tests/evidence/WO-1824/make-fixtures.mjs), not a STEP blob.
     run: async (r) => {
-      const b = readFileSync(new URL('../evidence/WO-1824/fixtures/box-with-hole.solid.igs', import.meta.url))
+      const b = readFileSync(fixturePath(new URL('../fixtures/WO-1824/fixtures/box-with-hole.solid.igs', import.meta.url)))
       const bytes = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
       const imp = await r.engine.importIges(bytes, 'RCIGS')
       if (imp.bodies.length === 0) throw new Error(`RECIPE import-iges: importIges produced no bodies -- vacuous: ${JSON.stringify(imp.diagnostics)}`)
@@ -844,9 +949,9 @@ describe('WO UI-57-R5 tier 1 DISPATCH CHOKE POINT: every derived route is EXECUT
     // dispatch branches + the checker's literal unions, over the methods the
     // Comlink surface really exposes.
     const ap = createAliasProgram(ALIAS_MODULE)
-    const apiSource = readFileSync(new URL(`../../${WORKER_API_FILE.replace(/^src\//, '')}`, import.meta.url), 'utf8')
+    const apiSource = readFileSync(fixturePath(new URL(`../../${WORKER_API_FILE.replace(/^src\//, '')}`, import.meta.url)), 'utf8')
     apiMethods = extractWorkerApiMethods(WORKER_API_FILE, apiSource)
-    routes = deriveDispatchRoutes(ap, ENGINE_FILE, [...new Set(apiMethods.map((m) => m.engineMethod))])
+    routes = deriveRuntimeDispatchRoutes(ap, [...new Set(apiMethods.map((m) => m.engineMethod))])
 
     engine = new GeomEngine()
     await engine.init()
@@ -1102,6 +1207,10 @@ describe('WO UI-57-R5 tier 1 DISPATCH CHOKE POINT: every derived route is EXECUT
     let examined = 0
     for (const c of calls) {
       if (c.fixture === null || c.ok !== true) continue
+      // A new identity must instead satisfy the inverse lineage contract in
+      // #runtime-new-identity-routes below. This is not a genesis/refusal escape:
+      // the route still owes execution on an aliased body and its own delta.
+      if (NEW_IDENTITY_ROUTE_DISPOSITIONS.some((d) => c.routes.includes(d.route))) continue
       for (const d of c.deltas) {
         examined++
         const rebuilt = aliasesOf(d)
@@ -1119,6 +1228,28 @@ describe('WO UI-57-R5 tier 1 DISPATCH CHOKE POINT: every derived route is EXECUT
     // Non-vacuity: this cell must actually be examining aliased calls -- and MORE
     // of them than there are recipes, which is the R4 difference.
     expect(examined, 'no call was examined on an aliased body -- every carry-forward assertion above is vacuous').toBeGreaterThanOrEqual(20)
+  })
+
+  it('#runtime-new-identity-routes: COPY states NO inherited lineage; its real recipe proves fresh face ids and preserves source alias resolution', () => {
+    for (const disposition of NEW_IDENTITY_ROUTE_DISPOSITIONS) {
+      expect(routes.map((r) => r.id), 'new-identity disposition must name a live derived route').toContain(disposition.route)
+      expect(disposition.reason.length).toBeGreaterThan(30)
+      const observed = callsFor(disposition.route)
+      expect(observed.length, 'new-identity route must actually run').toBeGreaterThan(0)
+      for (const c of observed) {
+        expect(c.ok, 'new-identity route must be accepted').toBe(true)
+        expect(c.fixture, 'new-identity route must run on inherited aliases').not.toBeNull()
+        expect(c.deltas.length, 'new-identity route owes its own delta').toBeGreaterThan(0)
+        for (const delta of c.deltas) {
+          expect([...aliasesOf(delta)], 'COPY must not re-state source alias lineage').toEqual([])
+          expect(delta.modified, 'COPY must not replace source identities').toEqual({})
+          expect(delta.deleted, 'COPY must not delete source identities').toEqual([])
+          expect(delta.generated.length, 'COPY must mint new identities').toBeGreaterThan(0)
+          expect(delta.generated).not.toContain(c.fixture!.loser)
+          expect(delta.generated).not.toContain(c.fixture!.winner)
+        }
+      }
+    }
   })
 
   it('#runtime-genesis-routes-truly-genesis: every GENESIS-dispositioned route\'s delta states NO inherited lineage -- its "there is no target body" excuse, re-earned by execution', () => {
@@ -1233,5 +1364,31 @@ describe('WO UI-57-R5 tier 1 DISPATCH CHOKE POINT: every derived route is EXECUT
     )
     expect(perRoute.length).toBe(routes.length)
     expect(perCall.length).toBe(calls.length)
+  })
+
+  it.each(['translate', 'mirror'] as const)('WO-3455: %s preserves replacement aliases before and after kernel serialization, while copies stay independent', async kind => {
+    const checkEngine = new GeomEngine()
+    await checkEngine.init()
+    try {
+      const h = await healedStep(checkEngine)
+      const transform = kind === 'translate'
+        ? { kind: 'translate' as const, delta: { x: 2, y: 0, z: 0 } }
+        : { kind: 'mirror' as const, plane: { origin: { x: 70, y: 0, z: 0 }, normal: { x: 1, y: 0, z: 0 }, xDir: { x: 0, y: 1, z: 0 } } }
+      for (const identity of ['replace', 'copy'] as const) {
+        const result = mustOk(await checkEngine.transformBody({ featureId: `RT-${identity}`, body: h.body, transform, identity }), 'transform round trip')
+        const bytes = await checkEngine.serializeBody(result.body!)
+        const restored = await checkEngine.restoreBody(bytes, result.elementMap!)
+        for (const body of [result.body!, restored]) {
+          if (identity === 'replace') {
+            expect(await checkEngine.classifyFace(body, h.merge.loser)).toBe('plane')
+            expect(await checkEngine.classifyFace(body, h.merge.winner)).toBe('plane')
+          } else {
+            await expect(checkEngine.classifyFace(body, h.merge.loser)).rejects.toThrow('not found')
+            expect(result.elementMap!.modified).toEqual({})
+          }
+        }
+        expect(await checkEngine.classifyFace(h.body, h.merge.loser), 'source remains intact').toBe('plane')
+      }
+    } finally { await checkEngine.disposeKernel() }
   })
 })

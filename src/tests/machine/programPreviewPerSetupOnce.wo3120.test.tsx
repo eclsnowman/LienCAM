@@ -4,7 +4,7 @@
 // Progress must pick cached verdicts without repeating project fingerprints.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
 const mem = new Map<string, string>()
@@ -24,6 +24,8 @@ const harness = vi.hoisted(() => ({
 // Established WebGL stand-in; the real component and comparisons run.
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -112,10 +114,8 @@ function ack(line: number, phase: 'streaming' | 'complete' = 'streaming') {
   })
 }
 
-const summary = () => screen.getByTestId('program-preview-intended-stock-summary').textContent ?? ''
-/** WO-414 batch 2: the facts are a popover opened by clicking the line. */
-const openDetails = () => fireEvent.click(screen.getByTestId('program-preview-intended-stock-summary'))
-const state = () => screen.getByTestId('program-preview-intended-stock').getAttribute('data-context-state')
+// Owner 2026-11-09 / ADR-0040 / #684: New UI has one intended-stock Show toggle.
+// The Classic facts/badge/popover is retired; assert the real preview scene instead.
 function lastBox() {
   const vp = harness.instances[harness.instances.length - 1]
   const calls = vp.setIntendedStock.mock.calls
@@ -142,18 +142,16 @@ describe('WO-3120: compare intent only when its real inputs change', () => {
   it.each(['grbl', 'uccnc'] as const)('%s: one comparison across every ack and setup boundary', (controller) => {
     const { gcode, bounds } = loadTwoSetups(controller)
     render(<ProgramPreview />)
-    openDetails()
-    expect(summary()).toMatch(/CURRENT - Top \(G54\)/)
+    expect(lastBox()).toMatchObject({ max: { x: 100 }, stale: false })
     for (let line = 1; line <= gcode.split('\n').length; line++) ack(line)
-    expect(summary()).toMatch(/CURRENT - Bottom \(G55\)/)
     expect(lastBox()).toMatchObject({ max: { x: 80 }, stale: false })
     // Intended failure on shipped code: full-project hashes repeated per line.
     expect(comparisons).toHaveBeenCalledTimes(1)
     expect(wholeComparison).not.toHaveBeenCalled()
     ack(bounds[0].firstExecutableLine)
-    expect(summary()).toMatch(/CURRENT - Top \(G54\)/)
+    expect(lastBox()).toMatchObject({ max: { x: 100 }, stale: false })
     ack(bounds[1].lastExecutableLine, 'complete')
-    expect(summary()).toMatch(/Bottom \(G55\)/)
+    expect(lastBox()).toMatchObject({ max: { x: 80 } })
     expect(comparisons).toHaveBeenCalledTimes(1)
   })
 
@@ -161,25 +159,23 @@ describe('WO-3120: compare intent only when its real inputs change', () => {
     const { project, bounds } = loadTwoSetups()
     act(() => { useCamStore.setState({ project: { ...project, setups: project.setups.map(s => s.id === 's2' ? { ...s, notes: 'edited' } : s) } }) })
     render(<ProgramPreview />)
-    openDetails()
-    expect(state()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
     ack(bounds[1].firstExecutableLine)
-    expect(state()).toBe('project-changed')
+    expect(lastBox()?.stale).toBe(true)
     expect(lastBox()).toMatchObject({ stale: true, max: { x: 80 } })
     act(() => { useMachineControl.setState(s => ({ job: { ...s.job, phase: 'paused' } })) })
-    expect(state()).toBe('project-changed')
+    expect(lastBox()?.stale).toBe(true)
     act(() => { useMachineControl.setState(s => ({ armedFromLine: bounds[1].firstExecutableLine, job: { ...s.job, phase: 'ready', ackedSourceLine: 0 } })) })
-    expect(summary()).toMatch(/STALE - Bottom \(G55\)/)
+    expect(lastBox()).toMatchObject({ max: { x: 80 }, stale: true })
     ack(bounds[1].lastExecutableLine, 'complete')
-    expect(state()).toBe('project-changed')
+    expect(lastBox()?.stale).toBe(true)
     expect(comparisons).toHaveBeenCalledTimes(1)
   })
 
   it('invalidates on context replacement, executable text, intent, tools and declared post', () => {
     const { project, context, gcode } = loadTwoSetups()
     render(<ProgramPreview />)
-    openDetails()
-    expect(state()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
     expect(comparisons).toHaveBeenCalledTimes(1)
     // Selection-only project replacement must stay cheap (WO-396).
     act(() => { useCamStore.setState({ project: { ...project, activeSetupId: 's2' } }) })
@@ -189,22 +185,22 @@ describe('WO-3120: compare intent only when its real inputs change', () => {
     const changed = gcode.replace('X30', 'X31')
     expect(changed).not.toBe(gcode)
     act(() => { useMachineControl.setState({ programText: changed }) })
-    expect(state()).toBe('program-changed')
+    expect(lastBox()?.stale).toBe(true)
     expect(comparisons).toHaveBeenCalledTimes(3)
     act(() => { useMachineControl.setState({ programText: gcode }) })
-    expect(state()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
     expect(comparisons).toHaveBeenCalledTimes(4)
     act(() => { useCamStore.setState({ project: { ...project, setups: project.setups.map(s => ({ ...s, notes: 'edited' })) } }) })
-    expect(state()).toBe('project-changed')
+    expect(lastBox()?.stale).toBe(true)
     expect(comparisons).toHaveBeenCalledTimes(5)
     act(() => { useCamStore.setState({ project }) })
-    expect(state()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
     expect(comparisons).toHaveBeenCalledTimes(6)
     act(() => { useCamStore.setState({ toolLibrary: project.toolLibrary.map(t => ({ ...t, diameter: t.diameter + 1 })) }) })
-    expect(state()).toBe('project-changed')
+    expect(lastBox()?.stale).toBe(true)
     expect(comparisons).toHaveBeenCalledTimes(7)
     act(() => { useCamStore.setState({ toolLibrary: project.toolLibrary, project: { ...project, machine: { ...project.machine!, controller: 'uccnc' } } }) })
-    expect(state()).toBe('project-changed')
+    expect(lastBox()?.stale).toBe(true)
     expect(comparisons).toHaveBeenCalledTimes(8)
   })
 
@@ -214,10 +210,10 @@ describe('WO-3120: compare intent only when its real inputs change', () => {
     comparisons.mockImplementationOnce(() => { throw new Error('comparison defect') })
     try {
       render(<ProgramPreview />)
-      expect(state()).toBe('comparison-failed')
+      expect(lastBox()?.stale).toBe(true)
       ack(bounds[0].firstExecutableLine)
       ack(bounds[1].firstExecutableLine)
-      expect(state()).toBe('comparison-failed')
+      expect(lastBox()?.stale).toBe(true)
       expect(comparisons).toHaveBeenCalledTimes(1)
       expect(error).toHaveBeenCalledTimes(1)
     } finally { error.mockRestore() }
@@ -227,11 +223,11 @@ describe('WO-3120: compare intent only when its real inputs change', () => {
     loadTwoSetups()
     comparisons.mockReturnValueOnce([])
     render(<ProgramPreview />)
-    expect(state()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
     expect(wholeComparison).toHaveBeenCalledTimes(1)
     ack(1)
     ack(2)
-    expect(state()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
     expect(wholeComparison).toHaveBeenCalledTimes(1)
     expect(comparisons).toHaveBeenCalledTimes(1)
   })
@@ -239,12 +235,12 @@ describe('WO-3120: compare intent only when its real inputs change', () => {
   it('preserves single-setup and no-context routes', () => {
     loadTwoSetups('grbl', true)
     render(<ProgramPreview />)
-    expect(state()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
     ack(1)
     ack(2)
     expect(comparisons).toHaveBeenCalledTimes(1)
     act(() => { useMachineControl.getState().setProgram('plain.nc', 'G0 X1', [], null) })
-    expect(state()).toBe('no-context')
+    expect(lastBox()).toBeNull()
     expect(comparisons).toHaveBeenCalledTimes(1)
   })
 })

@@ -28,6 +28,8 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 const { useCamStore } = await import('../../store')
 const { topics } = await import('../../help/topics/setups-stock-wcs')
+await import('../../help/helpOpen')
+const { applyLanguage } = await import('../../i18n')
 const { default: enMessages } = await import('../../i18n/locales/en/console-and-operator-messages')
 const { default: deHelp } = await import('../../i18n/locales/de/help')
 const { default: esHelp } = await import('../../i18n/locales/es/help')
@@ -82,10 +84,14 @@ describe('Help describes the separate-files rule', () => {
     expect(text).not.toContain('no offset is shared by two different stocks')
   })
 
-  it.each([['de', deHelp], ['es', esHelp], ['fr', frHelp]] as const)('%s names Separate files and Combined', (_l, tree) => {
-    const section = JSON.stringify((tree.topics as Record<string, unknown>)['work-offsets'])
-    expect(section).toContain('Separate files')
-    expect(section).toContain('Combined')
+  it.each([['de', deHelp], ['es', esHelp], ['fr', frHelp]] as const)('%s shows the separate-files rule through the runtime language fallback', async (language, tree) => {
+    await applyLanguage(language)
+    try {
+      expect(help.title).toBe((tree.topics as Record<string, { title: string }>)['work-offsets'].title)
+      const section = JSON.stringify(help.sections)
+      expect(section).toContain('Separate files')
+      expect(section).toContain('Combined')
+    } finally { await applyLanguage('en') }
   })
 
   it('the unreachable "already used" refusal text is gone', () => {

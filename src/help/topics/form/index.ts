@@ -15,9 +15,9 @@ function picture(slot: string, alt: string, captureNotes: string): HelpImage {
 export const topics: HelpTopic[] = localizeHelpTopics([
   {
     id: 'form-workspace',
-    title: 'Form (smooth organic shapes in the Model tab)',
+    title: "Form (smooth organic shapes in the Design tab)",
     category: 'modeling',
-    summary: 'Form shapes smooth organic parts - knobs, handles, grips - by moving a coarse control cage; a smooth surface follows it, and Finish Form makes it an exact solid in the design tree.',
+    summary: "Form shapes smooth organic parts - knobs, handles, grips - by moving a coarse control cage; a smooth surface follows it, and Finish Form makes it an exact solid in the Browser.",
     sections: [
       {
         kind: 'paragraph',
@@ -26,10 +26,10 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'In the Model tab, click Form in the Create group of the rail. Form opens in the same view: the rail shows the Form tools and the Form palette docks beside it.',
+          "In the Design tab, click Form in the Create group of the rail. Form opens in the same view: the rail shows the Form tools and the Form palette docks beside it.",
           'Pick a start under Start from (Cylinder, Box and so on), or select a sketch or body in the tree first and start from it.',
           'Shape it: click a point, edge or face and drag the arrows. Add loops, creases and symmetry as you go.',
-          'Type a Name at the top of the palette and press Finish Form. The part becomes one Form row in the design tree, and standard features (holes, fillets, cuts) work on it like on any other body.',
+          "Type a Name at the top of the palette and press Finish Form. The part becomes one Form row in the Browser, and standard features (holes, fillets, cuts) work on it like on any other body.",
         ],
       },
       { kind: 'image', slot: 'form-overview' },
@@ -48,7 +48,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'The other starters use what is selected in the design tree. Pipe makes a tube along the selected sketch\'s curve (lines, arcs, circles, splines; pieces joined end to end are followed in order): a ring round a closed curve, flat ends on an open one. The palette\'s Pipe radius sets its size (0 picks one from the path). Select a next sketch that starts where the pipe ends and click Pipe again to carry it on, onto other planes too. Extrude takes the sketch\'s profile along its plane\'s normal by the palette\'s Extrude height. Revolve turns it round the sketch\'s construction line (else a sketch axis it does not cross) by the palette\'s Revolve angle, with the number of cage spans round it set in the Revolve row\'s round field. Loft passes the skin through two or three sketch profiles, one Loft click per sketch; an open curve from the first profile to the last, added the same way, is a rail the sides follow. Face builds a cage by clicking 4 corners per face on the selected plane (Enter makes a triangle of 3, Esc stops). From body starts from the STEP or STL body selected in the tree: flat faces and sharp edges are kept, and curved fillets, pocket blends and domes retain their shape within the Form reconstruction tolerance. The source STL is hidden while its Form feature is active; Undo or rollback before the Form restores it.',
+        text: "The other starters use what is selected in the Browser. Pipe makes a tube along the selected sketch's curve (lines, arcs, circles, splines; pieces joined end to end are followed in order): a ring round a closed curve, flat ends on an open one. The palette's Pipe radius sets its size (0 picks one from the path). Select a next sketch that starts where the pipe ends and click Pipe again to carry it on, onto other planes too. Extrude takes the sketch's profile along its plane's normal by the palette's Extrude height. Revolve turns it round the sketch's construction line (else a sketch axis it does not cross) by the palette's Revolve angle, with the number of cage spans round it set in the Revolve row's round field. Loft passes the skin through two or three sketch profiles, one Loft click per sketch; an open curve from the first profile to the last, added the same way, is a rail the sides follow. Face builds a cage by clicking 4 corners per face on the selected plane (Enter makes a triangle of 3, Esc stops). From body starts from the STEP or STL body selected in the tree: flat faces and sharp edges are kept, and curved fillets, pocket blends and domes retain their shape within the Form reconstruction tolerance. The source STL is hidden while its Form feature is active; Undo or rollback before the Form restores it.",
       },
       { kind: 'image', slot: 'start-from' },
       { kind: 'heading', text: 'Edit form: select and move', anchor: 'edit-form' },
@@ -103,7 +103,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       { kind: 'heading', text: 'What Finish makes, and the limits', anchor: 'limits' },
       {
         kind: 'paragraph',
-        text: 'Finish Form puts one Form feature in the design tree with its body: an exact solid of the smooth surface (B-spline faces, flat regions as planes), so holes, fillets, chamfers, booleans and cuts work on it and a STEP export carries the smooth surfaces. Where three, or five or more, edges meet at a cage point, the faces round it still meet smoothly. Edit on the tree row reopens the cage where you left it, and every feature after it rebuilds when you Finish again. The tree does not record the edits made inside Form one by one - they all live in that one row.',
+        text: "Finish Form puts one Form feature in the Browser with its body: an exact solid of the smooth surface (B-spline faces, flat regions as planes), so holes, fillets, chamfers, booleans and cuts work on it and a STEP export carries the smooth surfaces. Where three, or five or more, edges meet at a cage point, the faces round it still meet smoothly. Edit on the tree row reopens the cage where you left it, and every feature after it rebuilds when you Finish again. The tree does not record the edits made inside Form one by one - they all live in that one row.",
       },
       {
         kind: 'paragraph',
@@ -115,7 +115,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
     ],
     images: [
-      picture('form-overview', 'The Model tab in Form: a cylinder cage over its smooth skin, the Form tools on the rail and the Form palette docked beside it', 'Model screen, Form just opened with Start from: Cylinder. The cage over the smooth skin, the rail showing the Form groups, the Form palette docked beside the rail with every group open.'),
+      picture('form-overview', "The Design tab in Form: a cylinder cage over its smooth skin, the Form tools on the rail and the Form palette docked beside it", 'Model screen, Form just opened with Start from: Cylinder. The cage over the smooth skin, the rail showing the Form groups, the Form palette docked beside the rail with every group open.'),
       picture('start-from', 'Start from: Pipe, a tube cage along a sketched arch', 'A sketched arch selected in the tree, Pipe radius 6 mm in the palette, Pipe clicked: the tube cage along the arch, the notice at the bottom of the palette naming the path.'),
       picture('edit-form', 'Edit form: a column of cage points selected and pulled out along X with the gizmo, the Soft radius set in the palette', 'A cylinder with Circular symmetry, one column of points selected and moved out 10 mm along X: four lobes, the move gizmo on the selection, the selection line in the palette.'),
       picture('rotate-axis', 'Form Rotate with Selection centre, Y, a typed 90 degree angle and Apply; selected cage faces and rotation rings', 'Accepted WO-2508 capture at 7dee853bf47d6d38f12a490199bc45ebbadf492e; reused after visible-source equivalence review. Selection centre rotation before Apply, not a new capture.'),
@@ -144,7 +144,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Model tab: click Form on the rail, then Start from: Cylinder.',
+          "Design tab: click Form on the rail, then Start from: Cylinder.",
           'Symmetry: Circular, and set 4 copies in the palette.',
           'Click a point on the middle ring, then Shift+click the points above and below it. Drag the red X arrow out 10 mm: all four lobes pull out together.',
           'Click empty space. Select the column between two lobes the same way. Drag X in 6 mm, then Y in 6 mm: the finger valleys.',
@@ -159,7 +159,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'The design tree of the example reads: Lobed knob (Form), Shaft profile (sketch), Shaft (extrude), Bore (hole), Rim fillet. Open it with Open this example beside the video (in the repository it is public/help/form-walkthrough-lobed-knob/lobed-knob.camproject), click Edit on the Lobed knob row, move a point and Finish: the shaft, bore and fillet rebuild on the new shape.',
+        text: "The Browser of the example reads: Lobed knob (Form), Shaft profile (sketch), Shaft (extrude), Bore (hole), Rim fillet. Open it with Open this example beside the video (in the repository it is public/help/form-walkthrough-lobed-knob/lobed-knob.camproject), click Edit on the Lobed knob row, move a point and Finish: the shaft, bore and fillet rebuild on the new shape.",
       },
     ],
     images: [
@@ -205,7 +205,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'The design tree of the example reads: Handle path (sketch), Grip (Form), Plate (sketch), Plate (extrude), Corner fillets, Plate top (offset plane), Mounting holes (sketch), Mounting holes (extrude cut). Open this example beside the video opens it (in the repository it is public/help/form-walkthrough-grip-handle/grip-handle.camproject).',
+        text: "The Browser of the example reads: Handle path (sketch), Grip (Form), Plate (sketch), Plate (extrude), Corner fillets, Plate top (offset plane), Mounting holes (sketch), Mounting holes (extrude cut). Open this example beside the video opens it (in the repository it is public/help/form-walkthrough-grip-handle/grip-handle.camproject).",
       },
     ],
     images: [

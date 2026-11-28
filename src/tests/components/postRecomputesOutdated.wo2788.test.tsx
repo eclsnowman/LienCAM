@@ -39,7 +39,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   setItem: (k: string, v: string) => { mem.set(k, String(v)) },
 } })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore, persistPartialize, persistMigrate, persistMerge, PERSIST_STORE_VERSION } = await import('../../store')
 
 const SETUP_1 = 'setup-1'
@@ -89,7 +89,7 @@ const DRILL = tool({ id: 'drill', name: 'WO-2788 5mm drill', type: 'drill', diam
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const HEIGHTS: HeightParams = {
   clearanceHeight: 15, clearanceHeightMode: 'absolute', retractHeight: 10, feedHeight: 5,
@@ -238,7 +238,7 @@ function restart(): void {
 
 function openPost(): void {
   render(<PostProcessModal />)
-  act(() => useCamStore.getState().openModal('post-process'))
+  openPostCard()
 }
 
 function closePost(): void {
@@ -248,7 +248,7 @@ function closePost(): void {
 
 async function exportProgram(): Promise<string> {
   const before = blobs.length
-  const button = screen.getByRole('button', { name: /^Export \./ }) as HTMLButtonElement
+  const button = screen.getByTestId('post-export') as HTMLButtonElement
   expect(button.disabled).toBe(false)
   // The program-context block stamps the posting time; one clock for both
   // posts keeps the comparison to what the program says, byte for byte.
@@ -331,7 +331,7 @@ describe('WO-2788 Post Process recomputes outdated operations after a restart', 
     ])
   })
 
-  it('a genuine compute failure still refuses with that operation\'s own reason', async () => {
+  it('a genuine compute failure is named with its own reason while the ready operation posts', async () => {
     await regenerateAll()
     restart()
     // The Contour's loop is gone: it cannot be computed, whatever Post does.
@@ -358,12 +358,18 @@ describe('WO-2788 Post Process recomputes outdated operations after a restart', 
     }, { timeout: 10_000 })
     const contour = ops().find((o) => o.id === 'contour')!
     await vi.waitFor(() => {
-      const text = document.body.textContent ?? ''
-      expect(text).toContain('Operation "Contour 2" has an error - fix it before posting.')
-      if (contour.errorMessage) expect(text).toContain(contour.errorMessage)
+      // Owner 2026-11-10, F27 / rule 11: the ready Drill still posts.
+      const text = screen.getByTestId('post-diagnostics').textContent ?? ''
+      // The owner 11-14 (Post dialog audit): Post names it; the compute failure's reason is on its card
+      expect(screen.getByTestId('post-left-out-operations').textContent).toContain('Contour 2')
+      expect(contour.errorMessage).toBeTruthy()
+      expect(text).not.toContain(contour.errorMessage!)
       expect(text).not.toMatch(OUTDATED_REFUSAL)
     })
-    expect((screen.getByRole('button', { name: /^Export \./ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('post-export').getAttribute('aria-disabled')).toBe('false')
+    const program = await exportProgram()
+    expect(program).toContain('Drill 1')
+    expect(program).not.toContain('Contour 2')
     // Only what was really recomputed is named.
     expect(postLines().filter((m) => /recomputed/i.test(m))).toEqual([
       'Post Process recomputed 1 out-of-date operation before posting: "Drill 1".',
@@ -418,3 +424,5 @@ describe('WO-2788 Post Process recomputes outdated operations after a restart', 
     expect(ops().find((o) => o.id === 'contour')!.status).toBe('pending')
   })
 })
+
+const { openPostCard } = await import('../support/newUiPost')

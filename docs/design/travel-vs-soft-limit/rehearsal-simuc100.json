@@ -1,0 +1,290 @@
+{
+ "at": "2026-11-22T00:48:52.841Z",
+ "kit": "SimUC100 + Bridge.cs of this branch",
+ "definition": "X travel 0..730, soft 0..738",
+ "bridgeHello": {
+  "boundedHeldJog": true,
+  "geometryQueue": true,
+  "machineProgram": true,
+  "pacedMoveStreaming": true,
+  "executingMoveId": true,
+  "bufferSeconds": true,
+  "outputInhibit": true,
+  "gcodeText": false,
+  "perAxisHoming": true,
+  "overrides": {
+   "feed": true,
+   "rapid": false,
+   "spindle": true
+  },
+  "ownsSpindle": false,
+  "boardSpindleCommands": true,
+  "maxProgramMoves": 4095
+ },
+ "d": {
+  "label": "d: default definition (soft = travel), hold from 700, release near 710",
+  "feedMmMin": 600,
+  "started": true,
+  "releasedAt": {
+   "ms": 1070,
+   "x": 710.227
+  },
+  "settledX": 710.701,
+  "stopBandMm": 0.474,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "queryStatus",
+   "jogStop",
+   "jogCancel"
+  ],
+  "jogHoldCount": 27,
+  "jogStopCount": 1,
+  "consoleNew": [
+   "[bridge] continuous jog ON X+ at 600 mm/min (6.667% of axis max) - runs until stopped or the deadman fires"
+  ],
+  "said": [],
+  "notStartedCalls": 0,
+  "statusFrames": {
+   "count": 55,
+   "maxGapMs": 506
+  },
+  "tailFramesAfterStop5s": {
+   "count": 15,
+   "maxGapMs": 505
+  },
+  "tailAllIdleAt": [
+   "idle@710.701"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": 10.031,
+  "frames": [
+   {
+    "ms": 32,
+    "x": 700.315,
+    "state": "jog",
+    "alarm": null
+   },
+   {
+    "ms": 1101,
+    "x": 710.701,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 6692,
+    "x": 710.701,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 1132
+ },
+ "a": {
+  "label": "a: hold +X from 700 (travel 730, soft 738)",
+  "feedMmMin": 600,
+  "started": true,
+  "releasedAt": {
+   "ms": 4571,
+   "x": 730
+  },
+  "settledX": 730,
+  "stopBandMm": 0,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600,
+    "travelLimitMm": 730
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "queryStatus",
+   "jogStop",
+   "jogCancel"
+  ],
+  "jogHoldCount": 100,
+  "jogStopCount": 1,
+  "consoleNew": [],
+  "said": [],
+  "notStartedCalls": 0,
+  "statusFrames": {
+   "count": 125,
+   "maxGapMs": 530
+  },
+  "tailFramesAfterStop5s": {
+   "count": 16,
+   "maxGapMs": 530
+  },
+  "tailAllIdleAt": [
+   "idle@730"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": 10,
+  "frames": [
+   {
+    "ms": 17,
+    "x": 700.16,
+    "state": "jog",
+    "alarm": null
+   },
+   {
+    "ms": 3046,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 10437,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 4571
+ },
+ "c": {
+  "label": "c: hold +X at 730",
+  "feedMmMin": 600,
+  "started": false,
+  "releasedAt": null,
+  "settledX": 730,
+  "stopBandMm": null,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600,
+    "travelLimitMm": 730
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "jogStop",
+   "jogCancel",
+   "queryStatus"
+  ],
+  "jogHoldCount": 1,
+  "jogStopCount": 1,
+  "consoleNew": [
+   "Jog X not sent: X is at its travel edge (730)."
+  ],
+  "said": [],
+  "notStartedCalls": 1,
+  "statusFrames": {
+   "count": 25,
+   "maxGapMs": 528
+  },
+  "tailFramesAfterStop5s": {
+   "count": 17,
+   "maxGapMs": 502
+  },
+  "tailAllIdleAt": [
+   "idle@730"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": null,
+  "frames": [
+   {
+    "ms": 219,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 7417,
+    "x": 730,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 1510
+ },
+ "b": {
+  "label": "b: hold +X from 700, release near 715",
+  "feedMmMin": 600,
+  "started": true,
+  "releasedAt": {
+   "ms": 1557,
+   "x": 715.076
+  },
+  "settledX": 715.382,
+  "stopBandMm": 0.306,
+  "jogStartArgs": [
+   {
+    "axis": "X",
+    "direction": 1,
+    "feedMmMin": 600,
+    "travelLimitMm": 730
+   }
+  ],
+  "sentVerbs": [
+   "jogStart",
+   "jogHold",
+   "queryStatus",
+   "jogStop",
+   "jogCancel"
+  ],
+  "jogHoldCount": 38,
+  "jogStopCount": 1,
+  "consoleNew": [
+   "[bridge] THE MOVE STOPPED SHORT. a jog of 30 mm on X at 600 mm/min asked for 30.00 mm and the machine moved 15.38 mm. A jog stop ended it."
+  ],
+  "said": [],
+  "notStartedCalls": 0,
+  "statusFrames": {
+   "count": 71,
+   "maxGapMs": 505
+  },
+  "tailFramesAfterStop5s": {
+   "count": 16,
+   "maxGapMs": 505
+  },
+  "tailAllIdleAt": [
+   "idle@715.382"
+  ],
+  "anyAlarmFlag": false,
+  "appAlarm": null,
+  "medianSpeedMmPerS": 10,
+  "frames": [
+   {
+    "ms": 16,
+    "x": 700,
+    "state": "run",
+    "alarm": null
+   },
+   {
+    "ms": 47,
+    "x": 700.309,
+    "state": "jog",
+    "alarm": null
+   },
+   {
+    "ms": 1559,
+    "x": 715.382,
+    "state": "idle",
+    "alarm": null
+   },
+   {
+    "ms": 7443,
+    "x": 715.382,
+    "state": "idle",
+    "alarm": null
+   }
+  ],
+  "stopMs": 1586
+ }
+}

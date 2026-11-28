@@ -273,7 +273,12 @@ beforeEach(() => {
           z: { homesToward: 'max', machineZeroAt: 'min' },
         },
         probeOverrides: undefined,
-        controllerDefinition: createDefaultControllerDefinition(['X', 'Y', 'Z']),
+        // Owner 11-24: both motion routes use the same switch-presence accessor.
+        controllerDefinition: (() => {
+          const definition = createDefaultControllerDefinition(['X', 'Y', 'Z'])
+          definition.axes.forEach((axis, i) => { axis.homePin = { port: 1, pin: i + 1, negate: false } })
+          return definition
+        })(),
       },
     },
   }))
@@ -363,7 +368,7 @@ describe('WO-2809 the phone pendant probes exactly as the machine screen does', 
     const command: PendantCommand = { kind: 'probe-start', routineId: phone, params: inherit ? { ...PHONE_PARAMS, nominalSize: -1, tipRadius: -1 } : PHONE_PARAMS }
     const preview = await executePendantMachineCommand({ ...command, params: { ...command.params, pathClearConfirmed: false } }, { clientId: 'preview', emit })
     expect(calls).toEqual([])
-    if (!simulatorRoute) writeFileSync(`src/tests/evidence/WO-2809/setup-${phone}-${edited ? inherit ? 'edited' : 'explicit' : 'default'}.json`, JSON.stringify({ routine: phone, params: command.params, setup: preview.data, screenSentence }, null, 2) + '\n')
+    if (!simulatorRoute) writeFileSync(`.test-scratch/src/tests/evidence/WO-2809/setup-${phone}-${edited ? inherit ? 'edited' : 'explicit' : 'default'}.json`, JSON.stringify({ routine: phone, params: command.params, setup: preview.data, screenSentence }, null, 2) + '\n')
     const outcome = await settle(Promise.resolve(executePendantMachineCommand(command, { clientId: 'phone-wo2809', emit })))
     const phoneCalls = calls.map((call) => ({ ...call }))
 

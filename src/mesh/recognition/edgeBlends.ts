@@ -206,14 +206,18 @@ export function recognizeEdgeBlends(
   }
 
   const found = new Map<string, { band: number[]; blend: RecognizedEdgeBlend }>();
+  // WO-3407: the structural proof depends on the sorted band, not which
+  // support/seed grew it. Cache failed and unlisted attempts as well.
+  const attempted = new Set<string>();
   for (let a = 0; a < patches.length; a++) {
     for (const seed of neighbours[a]) {
       for (const candidate of growBands(w, patchOf, patches, planes, shared, a, seed, settings)) {
         const key = candidate.band.join(',');
-        if (found.has(key)) continue;
+        if (attempted.has(key)) continue;
+        attempted.add(key);
         let prepared: PreparedEdgeBlend;
         try {
-          prepared = proveEdgeBlend(w, candidate.band, patchOf, patches, planes, settings);
+          prepared = proveEdgeBlend(w, candidate.band, patchOf, patches, planes, settings, skipCandidate);
         } catch {
           continue;
         }
@@ -305,8 +309,9 @@ function proveEdgeBlend(
   patches: number[][],
   planes: BlendFace[],
   settings: Required<EdgeBlendOptions>,
+  fail: (message: string) => never = refuse,
 ): PreparedEdgeBlend {
-  if (band.length === 0) refuse('No facets were chosen, so there is no blend to work on.');
+  if (band.length === 0) fail('No facets were chosen, so there is no blend to work on.');
   const bandSet = new Set(band);
   const boundary = bandBoundary(w, bandSet);
   const byPatch = new Map<number, number[]>();
@@ -317,7 +322,7 @@ function proveEdgeBlend(
     byPatch.set(patch, list);
   }
   if (byPatch.size !== 4) {
-    refuse(
+    fail(
       `A fillet or a chamfer runs between two flat faces and is closed off at each end, which is ` +
         `four faces around it; this selection has ${byPatch.size}. Nothing was changed.`,
     );
@@ -334,7 +339,7 @@ function proveEdgeBlend(
     }),
   );
   if (supportPair.length !== 1) {
-    refuse(
+    fail(
       supportPair.length === 0
         ? 'LienCAM could not find two flat faces this blend runs between with a straight edge along ' +
             'each of them, so it cannot work out where the sharp edge would be. Nothing was changed.'
@@ -353,7 +358,7 @@ function proveEdgeBlend(
   const corners = ends.map((end) => {
     const along = dot(end.normal, direction);
     if (Math.abs(along) <= PARALLEL_EPS) {
-      refuse(
+      fail(
         'One of the faces closing this blend off runs alongside the sharp edge instead of across ' +
           'it, so LienCAM cannot work out where that end of the edge would be. Nothing was changed.',
       );
@@ -362,7 +367,7 @@ function proveEdgeBlend(
   }) as [Vec3, Vec3];
   const lengthMm = length(sub(corners[1], corners[0]));
   if (!(lengthMm > 0)) {
-    refuse('The two ends of this blend meet at the same point, so it has no sharp edge to restore. Nothing was changed.');
+    fail('The two ends of this blend meet at the same point, so it has no sharp edge to restore. Nothing was changed.');
   }
   const edgeLine: SharpEdgeLine = { origin, direction, ends: corners };
 
@@ -373,7 +378,7 @@ function proveEdgeBlend(
   const side = supports.map((face) => dot(face.normal, centroid) - face.offsetMm);
   const shape: 'convex' | 'concave' = side[0] < 0 && side[1] < 0 ? 'convex' : 'concave';
   if (!(side[0] < 0 && side[1] < 0) && !(side[0] > 0 && side[1] > 0)) {
-    refuse(
+    fail(
       'This band lies on one side of one of its faces and the other side of the other, so it is ' +
         'not a blend along the edge between them. Nothing was changed.',
     );
@@ -395,11 +400,11 @@ function proveEdgeBlend(
   };
   const endRingSets = [onPatch(endPatches[0]), onPatch(endPatches[1])];
   if (endRingSets[0].size === 0 || endRingSets[1].size === 0) {
-    refuse('One end of this blend has no corner on the face that closes it. Nothing was changed.');
+    fail('One end of this blend has no corner on the face that closes it. Nothing was changed.');
   }
   for (const id of endRingSets[0]) {
     if (endRingSets[1].has(id)) {
-      refuse('One corner of this blend belongs to both of its ends, so LienCAM cannot tell them apart. Nothing was changed.');
+      fail('One corner of this blend belongs to both of its ends, so LienCAM cannot tell them apart. Nothing was changed.');
     }
   }
   const endRing: [number[], number[]] = [
@@ -448,25 +453,25 @@ function proveEdgeBlend(
 
   const inference = inferCylinder(w, band, settings.toleranceMm);
   if (inference.status !== 'candidate') {
-    refuse(
+    fail(
       'This band is neither one flat strip nor a piece of a round of constant radius, so LienCAM ' +
         'cannot work out what shape it is meant to be. Nothing was changed.',
     );
   }
   const surface = inference.surface;
   if (length(cross(surface.axis, direction)) > 1e-4) {
-    refuse('The round of this blend does not run along the edge it sits on. Nothing was changed.');
+    fail('The round of this blend does not run along the edge it sits on. Nothing was changed.');
   }
   let tangencyErrorMm = 0;
   for (const face of supports) {
     if (Math.abs(dot(face.normal, surface.axis)) > 1e-4) {
-      refuse('The round of this blend leans across one of the faces beside it instead of running along it. Nothing was changed.');
+      fail('The round of this blend leans across one of the faces beside it instead of running along it. Nothing was changed.');
     }
     const distance = Math.abs(dot(face.normal, surface.origin) - face.offsetMm);
     tangencyErrorMm = Math.max(tangencyErrorMm, Math.abs(distance - surface.radiusMm));
   }
   if (tangencyErrorMm > settings.toleranceMm) {
-    refuse(
+    fail(
       `This round does not sit tangent to the faces beside it - it misses one of them by ` +
         `${tangencyErrorMm.toFixed(3)} mm - so LienCAM cannot treat it as a fillet. Nothing was changed.`,
     );
@@ -509,6 +514,7 @@ function* growBands(
   let turn = signedAngle(anchor.normal, previous, railDirection);
   if (turn === 0) return;
   const sign = Math.sign(turn);
+  const endPatches = new Set<number>();
 
   for (let step = 0; step < patches.length; step++) {
     if (bandFacets.size > settings.maxBandFacets) return;
@@ -516,9 +522,18 @@ function* growBands(
     for (const [, other] of bandBoundary(w, bandFacets)) {
       const patch = patchOf[other];
       if (patch === a || bandPatches.includes(patch)) continue;
-      if (Math.abs(dot(planes[patch].normal, railDirection)) > 1e-4) continue; // an end face
+      if (Math.abs(dot(planes[patch].normal, railDirection)) > 1e-4) {
+        endPatches.add(patch);
+        continue;
+      }
       outside.add(patch);
     }
+    // End patches can never enter this rail-parallel band, so their boundary
+    // contacts only accumulate as it grows. Three ends plus the anchor and
+    // next support already exceed the proof's four-face boundary. No wider
+    // candidate can recover: stop before enumerating every longer invalid
+    // strip around a tessellated bore (P2-40).
+    if (endPatches.size > 2) return;
     if (outside.size !== 1) return;
     const next = [...outside][0];
     const closing = turn + signedAngle(previous, planes[next].normal, railDirection);
@@ -672,6 +687,12 @@ function bandNormal(prepared: PreparedEdgeBlend): Vec3 {
 }
 
 // -------------------------------------------------------------------- helpers
+
+// Listing probes reject thousands of ordinary non-blends. Their callers only
+// need a no, while an explicit edit still gets the full diagnostic Error.
+// Reuse one sentinel instead of capturing a stack for every rejected band.
+const unlistedCandidate = Symbol('unlisted edge blend');
+function skipCandidate(_message: string): never { throw unlistedCandidate; }
 
 function refuse(message: string): never {
   throw new Error(message);

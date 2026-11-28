@@ -35,7 +35,7 @@ function ref(entityId: string, site: PointRef['site']): PointRef {
 function sketch(
   entities: SketchEntity[], constraints: SketchConstraint[] = [], dimensions: SketchDimension[] = [],
 ): Sketch {
-  return { id: 'sk', layerId: 'L', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints, dimensions, solveStatus: null }
 }
 
 // A closed 40x30 rectangle: 4 independent lines chained by coincident corners,

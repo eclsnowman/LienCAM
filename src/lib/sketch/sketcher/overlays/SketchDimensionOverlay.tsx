@@ -1,7 +1,7 @@
-import { useText } from '../../../../i18n'
+import { textFor, useText } from '../../../../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Ruler, Eye } from 'lucide-react'
+import { Ruler, Eye, Variable } from 'lucide-react'
 import { useSketcherTool } from '../useSketcherTool'
 import { sketcherToolStore } from '../toolStore'
 import { sketcherTools } from '../toolController'
@@ -9,12 +9,14 @@ import { isTypingTarget } from '../../tools/shortcuts'
 import { useSelectAllOnClick } from '../../../../components/ui/selectAllOnClick'
 import { dimensionDisplay } from '../sketchLayer'
 import { dimPreview } from '../../tools/dimTool'
-import { resolveDimPlacement } from '../../tools/dimPlacement'
+import { isParallelLinesPlan, resolveDimPlacement } from '../../tools/dimPlacement'
 import { dimPreviewConnector } from '../../tools/dimPreviewConnector'
 import { toDisplay, unitLabel, type Units } from '../../../ui/unitFormat'
 import { isEquationInput, previewDimInput, resolveDimInput } from '../../dimExpr'
 import type { SketchDimension } from '../../types'
 import type { SketcherOverlaysPort } from './port'
+import type { ParamLookup } from '../../../../doc/params/evaluator'
+import { isNamedDimension } from '../../sketchParameters'
 
 // HTML overlay for sketch dimension VALUE labels (Stage 2). The leader and
 // extension lines live in the Three.js sketch layer; the text lives here in
@@ -133,12 +135,14 @@ function ChamferSetbackHalfInput(
         data-tooltip={dim.driving
           ? (half === 'd2' ? workbenchText('SketchDimensionOverlay.setback2D2FromTheTheoreticalCorner') : workbenchText('SketchDimensionOverlay.setback1D1FromTheTheoreticalCorner'))
           : workbenchText('SketchDimensionOverlay.referenceDimensionTracksTheMeasuredValue')}
-        onChange={(e) => setEquationPreview(previewDimInput(e.target.value, false, units))}
+        onChange={(e) => setEquationPreview(previewDimInput(e.target.value, false, units, port.paramLookup?.()))}
         onKeyDown={(e) => {
           e.stopPropagation()
           if (e.key === 'Enter') {
-            const r = resolveDimInput((e.target as HTMLInputElement).value, false, units)
+            const r = resolveDimInput((e.target as HTMLInputElement).value, false, units, port.paramLookup?.())
             if (!r.ok) { setEquationPreview({ text: r.message, isError: true }); return }
+            const refused = defineFirst(port, r)
+            if (refused !== null) { setEquationPreview({ text: refused, isError: true }); return }
             port.commitDimensionValue(dim.id, r.mm, r.expression, half)
             skipBlurCommitRef.current = true
             inputRef.current?.blur()
@@ -150,7 +154,7 @@ function ChamferSetbackHalfInput(
         onBlur={(e) => {
           if (skipBlurCommitRef.current) { skipBlurCommitRef.current = false; return }
           const raw = e.target.value
-          const r = resolveDimInput(raw, false, units)
+          const r = resolveDimInput(raw, false, units, port.paramLookup?.())
           if (!r.ok) {
             if (isEquationInput(raw)) {
               setEquationPreview({ text: r.message, isError: true })
@@ -160,6 +164,8 @@ function ChamferSetbackHalfInput(
             port.closeDimensionEditor()
             return
           }
+          const refused = defineFirst(port, r)
+          if (refused !== null) { setEquationPreview({ text: refused, isError: true }); return }
           port.commitDimensionValue(dim.id, r.mm, r.expression, half)
         }}
         onPointerDown={(e) => e.stopPropagation()}
@@ -176,6 +182,18 @@ function ChamferSetbackHalfInput(
       )}
     </>
   )
+}
+
+/** The first of d1, d2, ... that is not a parameter yet. */
+function freeParameterName(lookup: ParamLookup | undefined): string {
+  for (let n = 1; ; n++) if (lookup === undefined || !lookup(`d${n}`).ok) return `d${n}`
+}
+
+/** B-04 slice 2: "d1 = 40" adds the parameter before the dimension takes it. */
+function defineFirst(port: SketcherOverlaysPort, r: { define?: { name: string; source: string } }): string | null {
+  if (r.define === undefined) return null
+  if (port.defineParameter === undefined) return textFor('sketch-and-model-workbench')('sketchParameters.noParameters')
+  return port.defineParameter(r.define.name, r.define.source)
 }
 
 function DrivableDimValueInput(
@@ -238,7 +256,7 @@ function DrivableDimValueInput(
         disabled={!dim.driving}
         data-tooltip={dim.driving ? undefined
           : workbenchText('SketchDimensionOverlay.referenceDimensionTracksTheMeasuredValue')}
-        onChange={(e) => setEquationPreview(previewDimInput(e.target.value, isAngle, units))}
+        onChange={(e) => setEquationPreview(previewDimInput(e.target.value, isAngle, units, port.paramLookup?.()))}
         onKeyDown={(e) => {
           e.stopPropagation()
           if (e.key === 'Enter') {
@@ -247,12 +265,14 @@ function DrivableDimValueInput(
             // (the pre-existing parseFloat/parseDimToMm path, unchanged). Angle: degrees -> radians.
             // Linear: display units (or, inside an equation, mm-canonical) -> mm. The
             // solver/document only ever see millimeters (and radians).
-            const r = resolveDimInput(raw, isAngle, units)
+            const r = resolveDimInput(raw, isAngle, units, port.paramLookup?.())
             // Unresolvable: keep editing, leave the flag UNARMED. Arming here (before we know the
             // value resolves) is what let a stale flag survive to consume a later genuine
             // click-away (audit finding). ADR-0003: the fail-loud message is shown, never a silent
             // revert to the old value.
             if (!r.ok) { setEquationPreview({ text: r.message, isError: true }); return }
+            const refused = defineFirst(port, r)
+            if (refused !== null) { setEquationPreview({ text: refused, isError: true }); return }
             port.commitDimensionValue(dim.id, r.mm, r.expression)
             // Mirrors SketchDrawValueInput: arm, then blur SYNCHRONOUSLY in
             // this same handler so the flag is consumed right here, not left
@@ -274,7 +294,7 @@ function DrivableDimValueInput(
           // Click-away (cross-workspace parity: matches the bottom confirm overlay's
           // live-commit behavior). Same resolve/guard as Enter.
           const raw = e.target.value
-          const r = resolveDimInput(raw, isAngle, units)
+          const r = resolveDimInput(raw, isAngle, units, port.paramLookup?.())
           if (!r.ok) {
             if (isEquationInput(raw)) {
               // ADR-0003 ("no silent fallbacks"): a bad EQUATION never quietly reverts to the old
@@ -289,6 +309,12 @@ function DrivableDimValueInput(
             port.closeDimensionEditor() // unparseable plain number: keep the current value, close without commit
             return
           }
+          const refused = defineFirst(port, r)
+          if (refused !== null) {
+            setEquationPreview({ text: refused, isError: true })
+            e.target.focus()
+            return
+          }
           port.commitDimensionValue(dim.id, r.mm, r.expression)
         }}
         // Keep the viewport from stealing the press; the shared focus/mouseUp
@@ -298,6 +324,31 @@ function DrivableDimValueInput(
         onMouseUp={selectAll.onMouseUp}
       />
       <span className="sketch-dim-unit">{isAngle ? workbenchText('SketchDimensionOverlay.deg') : unitLabel(units)}</span>
+      {dim.driving && port.defineParameter !== undefined && !isNamedDimension(dim) && (
+        // B-04 slice 2 (Make a parameter): names this size. The field reads "d1 = 40" with the name
+        // selected, so typing replaces it; Enter adds the parameter and binds the size to it.
+        <button
+          type="button"
+          className="sketch-dim-promote"
+          data-testid="sketch-dim-promote"
+          aria-label={workbenchText('sketchParameters.promote')}
+          data-tooltip={workbenchText('sketchParameters.promoteHint')}
+          onPointerDown={(e) => { e.stopPropagation(); e.preventDefault() }}
+          onClick={() => {
+            const input = inputRef.current
+            if (input === null) return
+            const name = freeParameterName(port.paramLookup?.())
+            const current = input.value.trim().replace(/^=/, '')
+            const value = isEquationInput(input.value) || isAngle || units === 'mm' ? current : `${current}in`
+            input.value = `${name} = ${value}`
+            input.focus()
+            input.setSelectionRange(0, name.length)
+            setEquationPreview(previewDimInput(input.value, isAngle, units, port.paramLookup?.()))
+          }}
+        >
+          <Variable size={12} />
+        </button>
+      )}
       {equationPreview && (
         <span
           className={`sketch-dim-eq-preview${equationPreview.isError ? ' sketch-dim-eq-preview-error' : ''}`}
@@ -397,7 +448,8 @@ export function SketchDimensionOverlay({ port }: Props) {
     const onMove = (e: PointerEvent) => {
       const root = rootRef.current
       const el = previewRef.current
-      if (root && el) {
+      // A badge pinned on its final label anchor does not follow the pointer.
+      if (root && el && el.dataset.onAnchor !== '1') {
         const r = root.getBoundingClientRect()
         el.style.transform =
           `translate(${(e.clientX - r.left + 14).toFixed(1)}px, ` +
@@ -430,8 +482,34 @@ export function SketchDimensionOverlay({ port }: Props) {
       // Constraints are deliberately not added here: toolOverlay does not supply them.
       const placement = resolveDimPlacement(sk.entities, state.chain.operandIds, cursor,
         { forceOrientation: state.chain.forceMode ?? null, clampInitial: true })
+      const wasOnAnchor = badge.dataset.onAnchor === '1'
+      const plan = placement?.plan
+      const circleToLine = plan?.kind === 'distancePL' &&
+        sk.entities.some(e => e.id === plan.point.entityId && e.kind === 'circle')
+      // Keep the numeric value centred on its final anchor, without a mode
+      // suffix shifting it sideways inside the preview badge.
+      if (previewModeRef.current) previewModeRef.current.style.display = circleToLine ? 'none' : ''
+      badge.dataset.onAnchor = placement !== null &&
+        (circleToLine || isParallelLinesPlan(sk.entities, placement.plan)) ? '1' : ''
       if (!placement) return
-      const r = root.getBoundingClientRect(), b = badge.getBoundingClientRect()
+      const r = root.getBoundingClientRect()
+      if (badge.dataset.onAnchor === '1') {
+        // P2-29: keep CAM's owning-part pose. Design has no adapter and
+        // uses the committed label's plane-normal lift.
+        const at = port.projectDimensionPreview
+          ? port.projectDimensionPreview(placement.labelAnchor, circleToLine ? 0.4 : 0)
+          : surface.worldToScreen(placement.labelAnchor.x, placement.labelAnchor.y, circleToLine ? 0.4 : 0)
+        if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) {
+          badge.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -50%)`
+        }
+        return
+      }
+      if (wasOnAnchor) {
+        // Back to a beside-the-cursor badge: put it there now rather than on the next move.
+        const s = surface.worldToScreen(cursor.x, cursor.y)
+        badge.style.transform = `translate(${(s.x + 14).toFixed(1)}px, ${(s.y + 14).toFixed(1)}px)`
+      }
+      const b = badge.getBoundingClientRect()
       const link = dimPreviewConnector(placement, p => port.projectDimensionPreview
         ? port.projectDimensionPreview(p) ?? { x: NaN, y: NaN }
         : surface.worldToScreen(p.x, p.y),
@@ -458,7 +536,12 @@ export function SketchDimensionOverlay({ port }: Props) {
         const wx = Number(el.dataset.wx)
         const wy = Number(el.dataset.wy)
         if (!isFinite(wx) || !isFinite(wy)) continue
-        const s = vp.worldToScreen(wx, wy, 0.4)
+        // P2-33: in a Toolpath/Setup sketch the host projection carries the owning part's
+        // pose (a moved/rotated part put the label 262.9 px off its anchor); Design has no
+        // port projection and keeps the surface's own plane lift.
+        const s = (port.projectDimensionPreview
+          ? port.projectDimensionPreview({ x: wx, y: wy }, 0.4)
+          : null) ?? vp.worldToScreen(wx, wy, 0.4)
         el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -50%)`
       }
     }

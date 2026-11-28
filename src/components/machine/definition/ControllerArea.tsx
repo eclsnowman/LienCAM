@@ -1,4 +1,5 @@
 import { textFor, useText } from '../../../i18n'
+import { liveCatalog } from './catalogText'
 const controlText = textFor('control-screens-not-probing')
 
 import { useEffect, useRef } from 'react'
@@ -24,13 +25,13 @@ import { saveFile } from '../../../lib/saveFile'
  *  duplicated here - this area states the two that decide whether a corner is
  *  cut sharp or blended, not the whole trajectory planner catalogue. */
 const TRAJECTORY_BASIC_KEYS = ['Constantvelocitymode', 'Lookaheadlines']
-const TRAJECTORY_BASIC_FIELDS = GENERAL_TRAJECTORY_FIELDS.filter(
+export const TRAJECTORY_BASIC_FIELDS = liveCatalog(() => GENERAL_TRAJECTORY_FIELDS.filter(
   ([, key]) => TRAJECTORY_BASIC_KEYS.includes(key),
-)
+))
 
 /** A fault row counts as enabled the same way `macroLoopConfigured` reads an
  *  autorun flag: UCCNC's own spelling ('True'/'False'), read leniently. */
-function faultSignalEnabled(settings: MachineDefinitionPanelState['unsent'], row: number): boolean {
+export function faultSignalEnabled(settings: MachineDefinitionPanelState['unsent'], row: number): boolean {
   const value = settings.read(`FaultSignals.Enable${row}`)
   return value !== null && !['', 'false', '0'].includes(value.toLowerCase())
 }
@@ -43,6 +44,30 @@ const fileStem = (name: string) => name.replace(/\s+/g, '_')
  *  a copy of it. */
 function downloadText(body: string, filename: string, type: string): void {
   void saveFile(filename, body, type)
+}
+
+/** Export this machine's stated settings as a UCCNC .pro file and say in the console what went
+ *  in. Shared with the New UI's Controller area (WO-3390): one exporter, two doors.
+ *  WO-1805: the exported machine is not the exporting app - hand the exporter this machine's
+ *  CURRENT declared board so the `Statistics` line states what the machine IS, not what an
+ *  archived profile once said. This is a complete current machine record, so the option is
+ *  ALWAYS named: undefined means the machine currently states no board, including after a saved
+ *  clear has crossed JSON persistence and lost its optional key. */
+export function exportMachineProfile(
+  def: NonNullable<MachineDefinitionPanelState['def']>,
+  draft: MachineDefinitionPanelState['draft'],
+  addConsoleEvent: ReturnType<typeof useCamStore.getState>['addConsoleEvent'],
+): void {
+  const written = exportUccncProfile(def, {
+    profileName: draft.name,
+    controllerBoard: draft.controllerBoard,
+  })
+  downloadText(written.text, `${fileStem(draft.name)}.pro`, 'text/plain')
+  addConsoleEvent({
+    severity: written.absent.length === 0 ? 'info' : 'warning',
+    source: 'machine',
+    message: proExportSummary(fileStem(draft.name), written.emitted.length, written.absent.length),
+  })
 }
 
 type ControllerAreaProps = Pick<MachineDefinitionPanelState,
@@ -96,22 +121,7 @@ export function ControllerArea(props: ControllerAreaProps) {
 
   const handleExportPro = () => {
     if (!surface.uccncProfile || !def) return
-    // WO-1805: the exported machine is not the exporting app - hand the
-    // exporter this machine's CURRENT declared board so the `Statistics` line
-    // states what the machine IS, not what an archived profile once said. This
-    // is a complete current machine record, so the option is ALWAYS named:
-    // undefined means the machine currently states no board, including after a
-    // saved clear has crossed JSON persistence and lost its optional key.
-    const written = exportUccncProfile(def, {
-      profileName: draft.name,
-      controllerBoard: draft.controllerBoard,
-    })
-    downloadText(written.text, `${fileStem(draft.name)}.pro`, 'text/plain')
-    addConsoleEvent({
-      severity: written.absent.length === 0 ? 'info' : 'warning',
-      source: 'machine',
-      message: proExportSummary(fileStem(draft.name), written.emitted.length, written.absent.length),
-    })
+    exportMachineProfile(def, draft, addConsoleEvent)
   }
 
   const faultsEnabled = FAULT_SIGNAL_ROWS.filter((row) => faultSignalEnabled(unsent, row)).length

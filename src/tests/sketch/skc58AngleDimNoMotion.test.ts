@@ -96,7 +96,7 @@ function scenario(angleValue: number, reverseB = false): Sketch {
       ...(reverseB ? { reverseB: true } : {}) },
   ]
   const base: Sketch = {
-    id: 'sk', layerId: 'layer', entities: [L], constraints, dimensions, solveStatus: null,
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [L], constraints, dimensions, solveStatus: null,
   }
   // injectSketchAnchors adds the fixed X axis (SKETCH_AXIS_X_ENTITY_ID), the Y
   // axis, and the origin point -- the exact reserved geometry the live

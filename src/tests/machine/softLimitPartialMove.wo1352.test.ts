@@ -42,8 +42,8 @@ function runHarness(): HarnessRun {
         path.join(BRIDGE, 'Json.cs'), path.join(BRIDGE, 'Vfd.cs'),
         // path.join, not a literal: csc drops the directories of a
         // forward-slash source path and then cannot find the file.
-        path.join('src', 'tests', 'evidence', 'WO-1326', 'FakeUC100.cs'),
-        path.join('src', 'tests', 'evidence', 'WO-1352', 'Harness.cs'),
+        path.join('src', 'tests', 'fixtures', 'WO-1326', 'FakeUC100.cs'),
+        path.join('src', 'tests', 'fixtures', 'WO-1352', 'Harness.cs'),
       ],
       { stdio: 'pipe' },
     )
@@ -134,7 +134,11 @@ describe('WO-1352 the alarm sentence claims only what it knows', () => {
     const text = useMachineControl.getState().consoleLines.at(-1)?.text ?? ''
     expect(text).toContain('soft limit tripped')
     expect(text).not.toMatch(/retained/i)
-    expect(text).toContain('the position readout shows where the machine is now')
+    // Re-pin (owner 11-20, softLimitFindings.wo3327.test.ts): a soft limit needs
+    // coming off the limit, not homing - so never Home All, never 'No re-home needed'.
+    expect(text).toContain('jog off the limit')
+    expect(text).not.toContain('Home All')
+    expect(text).not.toContain('No re-home needed')
   })
 
   it('still tells the operator to re-home when the position may be lost', () => {

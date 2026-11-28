@@ -29,6 +29,7 @@ import { useCamStore } from '../../store'
 import { createFakeSceneRuntime, type FakeSceneRuntime } from './fakeSceneRuntime'
 import { stubCanvas2d } from './stubCanvas2d'
 import type { Sketch } from '../../lib/sketch/types'
+// rule 7 (11-05 kit move): this choice is the kit Segmented now; a segment reads aria-checked, not .checked.
 
 let restoreCanvas2d: (() => void) | null = null
 beforeEach(() => {
@@ -75,7 +76,7 @@ async function boot(): Promise<FakeSceneRuntime> {
 }
 
 function sketchOf(entities: Sketch['entities']): Sketch {
-  return { id: 'S', layerId: 'plane', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'S', layers: [{ id: 'plane', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'plane', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 const circle = (r: number): Sketch['entities'] => [{ id: 'c1', kind: 'circle', construction: false, center: { x: 0, y: 0 }, radius: r }]
 const quarterArc = (radius: number): Sketch['entities'] => [{ id: 'a1', kind: 'arc', construction: false, center: { x: 0, y: 0 }, radius, startAngle: 0, endAngle: Math.PI / 2 }]
@@ -179,7 +180,7 @@ describe('WO-3230 sweep along a sketch path (real workbench, real OCCT kernel)',
     const historySize = hooks().history.size()
 
     openEdit('F1')
-    expect((screen.getByTestId('sweep-path-mode-sketch') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('sweep-path-mode-sketch').getAttribute('aria-checked') === 'true').toBe(true)
     chooseChain(/line l1.*line l2/)
     fireEvent.click(screen.getByTestId('dialog-shell-apply'))
     const lBody = await freshBody('F1', arcBody)

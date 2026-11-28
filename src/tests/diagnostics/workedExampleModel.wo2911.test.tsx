@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2911 worked example 2 (Model): a real Model failure reported from the
@@ -78,7 +79,7 @@ describe('WO-2911 worked example: Model failure -> bundle -> reproduction', () =
       useCamStore.getState().newProject()
       useCamStore.setState({ consoleEvents: [], consoleReadThroughId: 0 })
       await mountWorkbench()
-      const bytes = readFileSync(STEP)
+      const bytes = readFileSync(fixturePath(STEP))
       const file = new File([bytes], 'open-shell-30x20x10.step', { type: 'application/octet-stream' })
       fireEvent.change(screen.getByTestId('workbench-import-step-input'), { target: { files: [file] } })
       await waitFor(() => expect(screen.getByTestId('feature-row-IMP1')).toBeTruthy(), { timeout: 20_000 })
@@ -105,7 +106,7 @@ describe('WO-2911 worked example: Model failure -> bundle -> reproduction', () =
         },
       )
       expect(report.problems).toEqual([])
-      if (process.env.WRITE_EVIDENCE === '1') writeFileSync(join(ROOT, 'src/tests/evidence/WO-2911/worked-example-model.zip'), report.zip)
+      if (process.env.WRITE_EVIDENCE === '1') writeFileSync(join(ROOT, '.test-scratch/src/tests/evidence/WO-2911/worked-example-model.zip'), report.zip)
 
       // --- A fresh reader with only the ZIP ----------------------------------
       cleanup()

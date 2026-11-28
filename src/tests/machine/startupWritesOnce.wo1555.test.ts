@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 // edit (Z min 0) was then applied over it - a "change" the bridge made itself.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',

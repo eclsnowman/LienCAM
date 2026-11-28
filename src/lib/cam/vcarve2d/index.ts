@@ -1,3 +1,5 @@
+import { dropCoveredDabs } from '../../../cam3d/strategies/scallop/dropCoveredDabs'
+import { proveEngraveLinks } from '../engraveLinks'
 // V-carve toolpath builder.
 //
 // What the operator gets (the sign-maker's V-carve every router CAM ships):
@@ -31,9 +33,10 @@ import { entryMaterialOf, entryStartOver, hopTo, retractFrom } from '../moves'
 import { assertToolFluteReach } from '../toolFluteReach'
 import { toolHalfAngleRad } from '../geometry'
 import { buildPocketToolpath } from '../pocket2d'
-import { medialAxis, type AxisNode, type AxisPath, type Pt, type Region } from './medialAxis'
-import { buildRegions, insetRegion, regionBounds, regionLoops, regionPerimeter, regionContains, treeToRegions } from './regions'
-import { differenceTree, offsetLoops, offsetTree, treeToOrientedLoops, type Loops } from './clipper'
+import { medialAxis, type Pt, type Region } from './medialAxis'
+import { carveSpacing, floorCoreSpacing, trimByRadius } from '../../../kernel/medial'
+import { buildRegions, insetRegion, regionBounds, regionLoops, regionContains, treeToRegions } from './regions'
+import { differenceTree, loopArea, offsetLoops, offsetTree, treeToOrientedLoops, type Loops } from './clipper'
 
 export { ensureVCarveClipperReady, vcarveClipperReady } from './clipper'
 export { medialAxis } from './medialAxis'
@@ -98,41 +101,6 @@ export function depthForRadius(r: number, geom: VBitGeometry, maxDepth: number):
 // ---------------------------------------------------------------------------
 
 interface Ridge3 { x: number; y: number; d: number }
-
-/** Split an axis path into runs where the radius stays at or below rFlat,
- *  interpolating the crossing point so each run ends exactly on the flat
- *  boundary. Runs inside the flat region are handled by the wall pass. */
-function splitByRadius(path: AxisPath, rFlat: number): AxisNode[][] {
-  // A closed chain starts at its widest point so the seam falls inside the
-  // flat region and never splits one run in two.
-  let base = path.points
-  if (path.closed && base.length > 1) {
-    let widest = 0
-    for (let i = 1; i < base.length; i++) if (base[i].r > base[widest].r) widest = i
-    base = [...base.slice(widest), ...base.slice(0, widest)]
-  }
-  const pts = path.closed && base.length > 1 ? [...base, base[0]] : base
-  const runs: AxisNode[][] = []
-  let cur: AxisNode[] = []
-  const flush = () => { if (cur.length >= 1) runs.push(cur); cur = [] }
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i]
-    const inside = p.r <= rFlat
-    if (i > 0) {
-      const q = pts[i - 1]
-      const qInside = q.r <= rFlat
-      if (qInside !== inside) {
-        const t = (rFlat - q.r) / (p.r - q.r)
-        const x = { x: q.x + (p.x - q.x) * t, y: q.y + (p.y - q.y) * t, r: rFlat }
-        if (qInside) { cur.push(x); flush() } else { cur.push(x) }
-      }
-    }
-    if (inside) cur.push(p)
-    else if (cur.length) flush()
-  }
-  flush()
-  return runs.filter(r => r.length >= 1)
-}
 
 /** Keep the portions of a run deeper than `minDepth` (for the earlier of the
  *  multi-depth passes, so a shallow pass does not re-trace what it already
@@ -370,19 +338,50 @@ function nearBoundary(region: Region, p: Pt, eps: number): boolean {
  *  across and plunges. The tip and its cone stay clear of every material
  *  column, so the link cuts nothing and the carve is the one a hop leaves.
  *  When the link would have to rise to Material Start (it crosses uncut
- *  stock) the tool hops at Retract instead. */
+ *  stock) the tool hops at Retract instead.
+ *
+ *  The plunge at `p` comes next whatever the link does, so the material its
+ *  cone removes counts as cut too (`arrival`): a link into the first ring of
+ *  a floor rides over the groove beside it and comes down onto the ring,
+ *  instead of lifting because the ring itself is not cut yet. Such a ride can
+ *  only touch what that plunge removes, so the carve is the one a hop leaves;
+ *  it feeds as a cutting move ('stepover'), which the shared linker keeps as
+ *  it is. A lift, rapid and 150 mm/min plunge back over a fraction of a
+ *  millimetre is the needless lift the L-rules forbid (2D-B sweep: 36 of 67
+ *  Name sign hops were under 3 mm). With Minimize Z travel off the same
+ *  route goes to the shared linker as travel, which lifts it to Retract. */
 function linkTo(
   moves: ToolpathMove[], cuts: CutIndex, p: Pt, pz: number, topZ: number, geom: VBitGeometry,
   feedZ: number, retractZ: number, clearanceZ: number, feedRate: number, plungeRate: number, minimizeZTravel?: boolean,
+  clearedArrivals?: Map<ToolpathMove,{x:number;y:number;z:number}>,
 ): void {
   const last = moves[moves.length - 1]
   // A long link is quicker as a rapid hop than at feed, so only short ones ride.
   const short = last && Math.hypot(p.x - last.x, p.y - last.y) <= 4 * cuts.cell
+  // The ride, with the plunge at p counted as cut. Only where it is quicker
+  // than the hop it replaces, whose plunge starts 1 mm over Material Start
+  // (rapids counted as free, so a tie hops).
+  if (short && last.type === 'feed') {
+    const ride = Math.max(liftedLinkZ(moves, cuts, last, p, geom, topZ, Math.min(topZ, retractZ), { x: p.x, y: p.y, z: pz }), last.z, pz)
+    const d = Math.hypot(p.x - last.x, p.y - last.y)
+    if (ride < topZ && ride < retractZ && (ride - last.z + d) / feedRate + (ride - pz) / plungeRate < (topZ + 1 - pz) / plungeRate) {
+      // Minimize Z travel off: the same route offered as travel, which the shared linker
+      // lifts to Retract as that setting asks.
+      const role = minimizeZTravel === false ? 'loop_back' : 'stepover'
+      if (ride > last.z) moves.push({ type: 'feed', x: last.x, y: last.y, z: ride, feed: feedRate, role })
+      moves.push({ type: 'feed', x: p.x, y: p.y, z: ride, feed: feedRate, role })
+      if (pz < ride) moves.push({ type: 'feed', x: p.x, y: p.y, z: pz, feed: plungeRate, role: 'plunge' })
+      return
+    }
+  }
   const lift = short && last.type === 'feed' ? liftedLinkZ(moves, cuts, last, p, geom, topZ, Math.min(topZ, retractZ)) : Infinity
   const across = Math.max(lift, last ? last.z : -Infinity, pz)
   if (across < topZ && across < retractZ) {
-    if (across > last.z) moves.push({ type: 'feed', x: last.x, y: last.y, z: across, feed: feedRate, role: 'stepover' })
-    moves.push({ type: 'feed', x: p.x, y: p.y, z: across, feed: feedRate, role: minimizeZTravel === false ? 'loop_back' : 'stepover' })
+    if (across > last.z) moves.push({ type: 'feed', x: last.x, y: last.y, z: across, feed: feedRate, role: 'link' })
+    moves.push({ type: 'feed', x: p.x, y: p.y, z: across, feed: feedRate, role: minimizeZTravel === false ? 'loop_back' : 'link' })
+    // liftedLinkZ proves the complete cone at this pose analytically from
+    // preceding cuts. Retain that vertical-arrival proof for the shared linker.
+    clearedArrivals?.set(moves[moves.length-1],{x:p.x,y:p.y,z:across})
   } else {
     hopTo(moves, p, feedZ, retractZ, clearanceZ)
   }
@@ -398,10 +397,10 @@ type Link = (p: Pt, pz: number) => void
  *  link looks only at the cuts that can reach it. `upTo` is how far into the
  *  move list the bins are filled; each bin holds indices k of moves whose
  *  segment from k - 1 crosses it. */
-interface CutIndex { upTo: number; cell: number; bins: Map<number, number[]> }
+interface CutIndex { upTo: number; first: number; minZ: number; cell: number; bins: Map<number, number[]> }
 
 function cutIndex(from: number, geom: VBitGeometry): CutIndex {
-  return { upTo: from + 1, cell: Math.max(geom.tipRadius + geom.physicalMaxDepth * geom.tanHalf, 0.1), bins: new Map() }
+  return { upTo: from + 1, first: from + 1, minZ: Infinity, cell: Math.max(geom.tipRadius + geom.physicalMaxDepth * geom.tanHalf, 0.1), bins: new Map() }
 }
 
 // Bins are keyed by one number; a sign spans far fewer than a million bins.
@@ -412,6 +411,7 @@ function indexCuts(moves: readonly ToolpathMove[], index: CutIndex): void {
   for (let k = Math.max(1, index.upTo); k < moves.length; k++) {
     const c = moves[k], q = moves[k - 1]
     if (c.type !== 'feed') continue
+    index.minZ = Math.min(index.minZ, Math.max(q.z, c.z))
     const i0 = Math.floor(Math.min(q.x, c.x) / cell), i1 = Math.floor(Math.max(q.x, c.x) / cell)
     const j0 = Math.floor(Math.min(q.y, c.y) / cell), j1 = Math.floor(Math.max(q.y, c.y) / cell)
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
@@ -422,6 +422,24 @@ function indexCuts(moves: readonly ToolpathMove[], index: CutIndex): void {
     }
   }
   index.upTo = Math.max(index.upTo, moves.length)
+}
+
+/** Exactly the original cone bound; no sampling or arithmetic approximation. */
+function cutLinkBound(q: ToolpathMove, c: ToolpathMove, x: number, y: number, geom: VBitGeometry, topZ: number, reach: number, best: number): number {
+  const zc = Math.max(q.z, c.z)
+  if (zc >= best) return Infinity
+  const dx = c.x - q.x, dy = c.y - q.y
+  const l2 = dx * dx + dy * dy
+  let u = l2 > 0 ? ((x - q.x) * dx + (y - q.y) * dy) / l2 : 0
+  u = u < 0 ? 0 : u > 1 ? 1 : u
+  const rx = q.x + dx * u - x, ry = q.y + dy * u - y
+  // The L-infinity norm is <= the unchanged Euclidean norm. All arithmetic
+  // below is monotone, so this candidate cannot lower best when this bound
+  // already reaches it; no approximate distance enters the emitted lift.
+  if (zc + Math.max(Math.abs(rx), Math.abs(ry)) / geom.tanHalf >= best) return Infinity
+  const d = Math.hypot(rx, ry)
+  if (d + geom.tipRadius + (topZ - zc) * geom.tanHalf > reach) return Infinity
+  return zc + d / geom.tanHalf
 }
 
 /** The lowest height at which the tool can travel straight from `a` to `b`
@@ -439,9 +457,11 @@ function indexCuts(moves: readonly ToolpathMove[], index: CutIndex): void {
  *  them. A cut lowers nothing beyond the reach of the bit's cone, so a cut
  *  bounds only what the link's cone (out to Material Start, `topZ`) can
  *  reach from within it. Stops early, returning Infinity, once the link
- *  would have to rise to `ceiling`. */
+ *  would have to rise to `ceiling`. With `arrival`, the plunge there counts
+ *  as a cut already made. */
 function liftedLinkZ(
   cuts: readonly ToolpathMove[], index: CutIndex, a: Pt, b: Pt, geom: VBitGeometry, topZ: number, ceiling: number,
+  arrival?: Pt & { z: number },
 ): number {
   indexCuts(cuts, index)
   const reach = geom.tipRadius + geom.physicalMaxDepth * geom.tanHalf
@@ -449,25 +469,37 @@ function liftedLinkZ(
   const len = Math.hypot(b.x - a.x, b.y - a.y)
   const steps = Math.max(1, Math.ceil(len / Math.min(0.02, LIFT_MARGIN * geom.tanHalf)))
   let worst = -Infinity
+  // The latest indexed feed usually owns the groove the link leaves. Only
+  // consider it first where its bin rectangle intersects the original query.
+  const recent = cuts.length - 1
+  const q = recent >= index.first ? cuts[recent - 1] : undefined
+  const c = recent >= index.first && cuts[recent].type === 'feed' ? cuts[recent] : undefined
+  const ri0 = q && c ? Math.floor(Math.min(q.x, c.x) / cell) : Infinity
+  const ri1 = q && c ? Math.floor(Math.max(q.x, c.x) / cell) : -Infinity
+  const rj0 = q && c ? Math.floor(Math.min(q.y, c.y) / cell) : Infinity
+  const rj1 = q && c ? Math.floor(Math.max(q.y, c.y) / cell) : -Infinity
   for (let i = 0; i <= steps; i++) {
     const t = i / steps
     const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
-    let bound = Infinity
+    // The plunge at `arrival` leaves no material above its cone: the same
+    // bound as a cut whose tip passed at arrival.z, d away.
+    let bound = arrival ? arrival.z + Math.hypot(x - arrival.x, y - arrival.y) / geom.tanHalf : Infinity
     // The bins within reach of this point (a bin is at least reach wide).
     const i0 = Math.floor((x - reach) / cell), i1 = Math.floor((x + reach) / cell)
     const j0 = Math.floor((y - reach) / cell), j1 = Math.floor((y + reach) / cell)
-    for (let bi = i0; bi <= i1; bi++) for (let bj = j0; bj <= j1; bj++) for (const k of index.bins.get(binKey(bi, bj)) ?? []) {
-      const c = cuts[k]
-      const q = cuts[k - 1]
-      const dx = c.x - q.x, dy = c.y - q.y
-      const l2 = dx * dx + dy * dy
-      let u = l2 > 0 ? ((x - q.x) * dx + (y - q.y) * dy) / l2 : 0
-      u = u < 0 ? 0 : u > 1 ? 1 : u
-      const d = Math.hypot(q.x + dx * u - x, q.y + dy * u - y)
-      const zc = Math.max(q.z, c.z)
-      if (d + geom.tipRadius + (topZ - zc) * geom.tanHalf > reach) continue
-      const h = zc + d / geom.tanHalf
+    if (q && c && ri0 <= i1 && ri1 >= i0 && rj0 <= j1 && rj1 >= j0) {
+      const h = cutLinkBound(q, c, x, y, geom, topZ, reach, bound)
       if (h < bound) bound = h
+    }
+    // Distance is nonnegative, so every candidate bound is >= its max tip Z,
+    // hence >= minZ. A minimum already at that floor cannot be lowered. A
+    // minimum <= the prior worst cannot change the link's maximum either.
+    if (!(bound <= index.minZ || bound <= worst)) {
+      candidates: for (let bi = i0; bi <= i1; bi++) for (let bj = j0; bj <= j1; bj++) for (const k of index.bins.get(binKey(bi, bj)) ?? []) {
+        const h = cutLinkBound(cuts[k - 1], cuts[k], x, y, geom, topZ, reach, bound)
+        if (h < bound) bound = h
+        if (bound <= index.minZ || bound <= worst) break candidates
+      }
     }
     if (bound > worst) worst = bound
     if (worst + LIFT_MARGIN >= ceiling) return Infinity
@@ -537,6 +569,7 @@ export function buildVCarveToolpath(
   const rFlat = geom.tipRadius + maxDepth * geom.tanHalf
 
   const moves: ToolpathMove[] = []
+  const clearedArrivals=new Map<ToolpathMove,{x:number;y:number;z:number}>()
   const stepdown = passes.stepdown > 0 ? passes.stepdown : maxDepth
   const levelCount = Math.ceil(maxDepth / stepdown - 1e-9)
   if (levelCount > 200) {
@@ -554,7 +587,7 @@ export function buildVCarveToolpath(
   for (let ri = 0; pending.length; ri++) {
     const region = pending.splice(nearestRegion(pending, moves[moves.length - 1]), 1)[0]
     const cuts = cutIndex(moves.length, geom)
-    const link: Link = (p, pz) => linkTo(moves, cuts, p, pz, topZ, geom, feedZ, retractZ, clearanceZ, feedRate, plungeRate, heights.minimizeZTravel)
+    const link: Link = (p, pz) => linkTo(moves, cuts, p, pz, topZ, geom, feedZ, retractZ, clearanceZ, feedRate, plungeRate, heights.minimizeZTravel,clearedArrivals)
     const phase = total > 1 ? `V-carve region ${ri + 1}/${total}` : 'V-carve'
     onProgress?.(ri / total, phase)
 
@@ -562,7 +595,7 @@ export function buildVCarveToolpath(
     const flats = insetRegion(region, rFlat, tol)
 
     // Ridge runs along the medial axis.
-    const spacing = sampleSpacing(region, tol)
+    const spacing = carveSpacing(region, tol)
     const paths = medialAxis(region, { spacing })
     const runs: Ridge3[][] = []
     const closedRuns: Ridge3[][] = []
@@ -574,7 +607,7 @@ export function buildVCarveToolpath(
         if (d > 0 && !flats.length) runs.push([{ x: p.x, y: p.y, d }, { x: p.x, y: p.y, d }])
         continue
       }
-      const pieces = flats.length ? splitByRadius(path, rFlat) : [path.closed ? [...path.points, path.points[0]] : path.points]
+      const pieces = flats.length ? trimByRadius(path, rFlat) : [path.closed ? [...path.points, path.points[0]] : path.points]
       const wholeClosed = path.closed && pieces.length === 1 && pieces[0].length === path.points.length + 1
       for (const piece of pieces) {
         const run = piece.map(p => ({ x: p.x, y: p.y, d: depthForRadius(p.r, geom, maxDepth) }))
@@ -661,7 +694,18 @@ export function buildVCarveToolpath(
         }
       }
 
-      for (const chain of chainRuns(cutRuns.filter((_, i) => !folded[i]), moves[moves.length - 1])) {
+      const chains = chainRuns(cutRuns.filter((_, i) => !folded[i]), moves[moves.length - 1])
+      // D11: a ridge stub (a corner tip) the cuts so far and this level's other
+      // ridges already carve, to within the tolerance, is a wasted plunge and lift.
+      const ridgeXyz = chains.map(chain => Float64Array.from(chain.flatMap(p => [p.x, p.y, topZ - p.d])))
+      const priorCuts: Float64Array[] = []
+      for (let k = 1; k < moves.length; k++) {
+        const a = moves[k - 1], b = moves[k]
+        if (b.type === 'feed' && b.role === 'cut' && a.type !== 'rapid') priorCuts.push(Float64Array.of(a.x, a.y, a.z, b.x, b.y, b.z))
+      }
+      const keep = new Set(dropCoveredDabs([...ridgeXyz, ...priorCuts], tol, stepover))
+      for (const [ci, chain] of chains.entries()) {
+        if (!keep.has(ridgeXyz[ci])) continue
         emitRidge(moves, chain, topZ, feedRate, link)
         anyCut = true
       }
@@ -675,16 +719,7 @@ export function buildVCarveToolpath(
   }
   retractFrom(moves, retractZ, clearanceZ)
   onProgress?.(1)
-  return moves
-}
-
-/** Boundary sample spacing: fine enough for the tolerance, capped so a very
- *  long perimeter stays inside a sane sample budget. */
-function sampleSpacing(region: Region, tol: number): number {
-  const perimeter = regionPerimeter(region)
-  const byTol = Math.max(0.05, Math.min(0.5, tol * 8))
-  const byBudget = perimeter / 60_000
-  return Math.max(byTol, byBudget)
+  return proveEngraveLinks('vcarve',moves,payload,{materialTopZ:Math.max(topZ,payload.stockBlock?.max.z??topZ),clearanceZ,retractZ},clearedArrivals)
 }
 
 function emitRidge(moves: ToolpathMove[], run: Ridge3[], topZ: number, feedRate: number, link: Link): void {
@@ -698,7 +733,8 @@ function emitRidge(moves: ToolpathMove[], run: Ridge3[], topZ: number, feedRate:
 
 /** Concentric inside-out ring fill of floor polygons at one depth, plus one
  *  pass down the medial axis of the innermost core so the strip the last ring
- *  leaves (up to a stepover wide) is cut too. The outermost ring is the floor
+ *  leaves (up to a stepover wide) is cut too, and one down the middle of any
+ *  floor the ring bands and cores leave (P16 T4). The outermost ring is the floor
  *  boundary itself (the wall pass repeats it as a finish). Every point of the
  *  floor ends up within half a stepover of a cut. */
 function emitFloorRings(
@@ -730,7 +766,7 @@ function emitFloorRings(
   // on its outer side only. Each cut belongs to the ring region it came from.
   const pieces: { pts: Pt[]; node: Region }[] = []
   for (const core of rings[rings.length - 1]) {
-    const spacing = Math.max(Math.max(0.05, Math.min(stepover / 4, 0.5)), regionPerimeter(core) / 60_000)
+    const spacing = floorCoreSpacing(core, stepover)
     for (const path of medialAxis(core, { spacing })) {
       const pts = path.closed && path.points.length > 1 ? [...path.points, path.points[0]] : path.points
       if (pts.length) pieces.push({ pts, node: core })
@@ -743,7 +779,83 @@ function emitFloorRings(
       }
     }
   }
+  // P16 T4 (P1-GOALS 11-18): the core pass covers only the last ring level. A ring region
+  // whose inset vanishes earlier (its rings ran out before the others), a strip narrower than
+  // two stepovers that the next inset pinches off, or the corner a convex ring's sharp inset
+  // leaves between two rings keeps its middle: up to 0.41 mm of floor stood on the plate.
+  // Whatever no ring band and no core reaches is cut down its own medial axis (or, too small
+  // for one, along its longest chord), so every floor point ends within half a stepover of a
+  // cut. Each band is half a stepover wide on both sides of its ring, plus the rings' arc
+  // tolerance so polygonised arcs leave no hairline slivers. These cuts come after every ring,
+  // so the rings and the stay-down links between them (which also cut) stay as they were.
+  const reach = stepover / 2 + 2 * tol
+  const lastLevel = new Set(rings[rings.length - 1])
+  const covered: Loops = []
+  for (const level of rings) for (const region of level) {
+    const grown = offsetLoops(regionLoops(region), reach, tol)
+    covered.push(...(lastLevel.has(region) ? grown
+      : treeToOrientedLoops(differenceTree(grown, offsetLoops(regionLoops(region), -reach, tol)))))
+  }
+  const leftover = treeToRegions(differenceTree(rings[0].flatMap(regionLoops), covered))
+    .filter(region => Math.abs(region.holes.reduce((a, h) => a + loopArea(h), loopArea(region.outer))) > 1e-3)
+  const gapPaths: Pt[][] = []
+  for (const gap of leftover) {
+    const count = gapPaths.length
+    for (const path of medialAxis(gap, { spacing: floorCoreSpacing(gap, stepover) })) {
+      const pts = path.closed && path.points.length > 1 ? [...path.points, path.points[0]] : path.points
+      if (pts.length > 1) gapPaths.push(pts)
+    }
+    if (gapPaths.length > count) continue
+    let a = gap.outer[0], b = a, best = -1
+    for (const p of gap.outer) for (const q of gap.outer) {
+      const d = Math.hypot(p.x - q.x, p.y - q.y)
+      if (d > best) { best = d; a = p; b = q }
+    }
+    if (best > tol) gapPaths.push([a, b])
+  }
   if (!pieces.length) return false
+  // Each gap is cut as a detour from the nearest ring point that reaches it in a straight line
+  // across the floor: out along the gap and back to that point. The detour is floor at depth,
+  // so the rings, their runs and every link between runs stay as they were: no new link, no
+  // lift. It returns straight when that line stays on the floor, else back along the gap. A gap no ring point reaches that way is its own cut, linked like the rest.
+  for (const gap of gapPaths) {
+    // Nearest first: the (costly) on-floor line test runs in order of distance and stops at the
+    // first that holds - the same pick as testing every candidate (ties keep their scan order).
+    // The nearest usually holds, so the full sort is only the fallback.
+    const ends = [[gap[0], false], [gap[gap.length - 1], true]] as const
+    const reachMm = Math.min(stepover, 0.5)
+    let host = -1, at = -1, flip = false, bd = Infinity
+    pieces.forEach((piece, pi) => piece.pts.forEach((p, vi) => {
+      for (const [end, rev] of ends) {
+        const d = Math.hypot(p.x - end.x, p.y - end.y)
+        if (d < bd) { bd = d; host = pi; at = vi; flip = rev }
+      }
+    }))
+    if (host >= 0 && !segmentInside(floorRegions, pieces[host].pts[at], flip ? gap[gap.length - 1] : gap[0], reachMm, tol)) {
+      const cand: Array<{ d: number, pi: number, vi: number, rev: boolean }> = []
+      pieces.forEach((piece, pi) => piece.pts.forEach((p, vi) => {
+        for (const [end, rev] of ends) cand.push({ d: Math.hypot(p.x - end.x, p.y - end.y), pi, vi, rev })
+      }))
+      cand.sort((u, v) => u.d - v.d)
+      host = -1
+      for (const c of cand) {
+        if (segmentInside(floorRegions, pieces[c.pi].pts[c.vi], c.rev ? gap[gap.length - 1] : gap[0], reachMm, tol)) { host = c.pi; at = c.vi; flip = c.rev; break }
+      }
+    }
+    const path = flip ? [...gap].reverse() : gap
+    if (host < 0) {
+      let node = rings[0][nearestRegion(rings[0], path[0])]
+      for (let k = rings.length - 1; k >= 0; k--) {
+        const inside = rings[k].find(r => regionContains(r, path[0]))
+        if (inside) { node = inside; break }
+      }
+      pieces.push({ pts: path, node })
+      continue
+    }
+    const pts = pieces[host].pts
+    const back = segmentInside(floorRegions, path[path.length - 1], pts[at], Math.min(stepover, 0.5), tol) ? [] : [...path].reverse().slice(1)
+    pieces[host] = { ...pieces[host], pts: [...pts.slice(0, at + 1), ...path, ...back, ...pts.slice(at)] }
+  }
 
   // A run is the cuts joined by stay-down links: each link goes on to the
   // next cut in that order at depth, so it also cuts, and the runs are kept
@@ -849,7 +961,7 @@ function buildFlatClearing(
     loops: floorLoops,
   }
   onProgress?.(0.1, 'V-carve flat clearing')
-  return buildPocketToolpath(pocketPayload, onProgress)
+  return proveEngraveLinks('vcarve',buildPocketToolpath(pocketPayload, onProgress),payload,{materialTopZ:Math.max(z.topZ,payload.stockBlock?.max.z??z.topZ),clearanceZ:z.clearanceZ,retractZ:z.retractZ})
 }
 
 /** Exposed for tests and the store: is every point of these moves inside

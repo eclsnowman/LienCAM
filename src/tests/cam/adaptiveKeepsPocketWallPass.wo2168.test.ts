@@ -20,6 +20,7 @@ import { planChain } from '../benchmark/chainRunner'
 import { WHOLE_PART, type BenchmarkChain } from '../benchmark/registry'
 import { ENGAGEMENT_POCKET_BOUNDARIES } from '../../cam3d/fixtures'
 import type { ToolpathMove } from '../../types'
+import { effectiveMoveRole } from '../../lib/cam/stockCuttingRoles'
 
 const TOP = 16
 const FLOOR = 4
@@ -42,6 +43,8 @@ const chain: BenchmarkChain = {
 }
 
 const isRapid = (m: ToolpathMove) => m.type === 'rapid'
+// Raised non-cutting Link spokes are not additional roughing planes.
+const productive = (m: ToolpathMove) => ['cut','finish','stepover'].includes(effectiveMoveRole(m))
 
 /** The pocket's outer wall: the MODEL's wall, not the stock edge. */
 const WALL = ENGAGEMENT_POCKET_BOUNDARIES.outer
@@ -97,7 +100,7 @@ function wallStockLeft(moves: readonly ToolpathMove[]): { z: number; left: numbe
   const flatLength = new Map<number, number>()
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1], b = moves[i]
-    if (isRapid(b) || Math.abs(a.z - b.z) > 1e-4) continue
+    if (isRapid(b) || !productive(b) || Math.abs(a.z - b.z) > 1e-4) continue
     const z = Math.round(b.z * 1000) / 1000
     flatLength.set(z, (flatLength.get(z) ?? 0) + Math.hypot(b.x - a.x, b.y - a.y))
   }

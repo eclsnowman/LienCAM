@@ -1,0 +1,257 @@
+{
+ "cone_point": {
+  "volume": 3141.592654,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   10.0,
+   10.0,
+   30.0
+  ],
+  "faces": 2,
+  "solids": 1
+ },
+ "cone_point_vertex": {
+  "volume": 3141.592654,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   10.0,
+   10.0,
+   30.0
+  ],
+  "faces": 2,
+  "solids": 1
+ },
+ "cylinder": {
+  "volume": 9424.777961,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   10.0,
+   10.0,
+   30.0
+  ],
+  "faces": 3,
+  "solids": 1
+ },
+ "cylinder_inch": {
+  "volume": 9424.777961,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   10.0,
+   10.0,
+   30.0
+  ],
+  "faces": 3,
+  "solids": 1
+ },
+ "cylinder_nurbs": {
+  "volume": 9424.777961,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   10.0,
+   10.0,
+   30.0
+  ],
+  "faces": 3,
+  "solids": 1
+ },
+ "cylinder_placed": {
+  "volume": 9424.777961,
+  "bboxMin": [
+   31.835034,
+   -33.164966,
+   1.835034
+  ],
+  "bboxMax": [
+   65.485474,
+   0.485474,
+   35.485474
+  ],
+  "faces": 3,
+  "solids": 1
+ },
+ "cylinder_seam": {
+  "volume": 9424.777961,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   10.0,
+   10.0,
+   30.0
+  ],
+  "faces": 3,
+  "solids": 1
+ },
+ "cylinder_twice": {
+  "volume": 18849.555922,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   90.0,
+   10.0,
+   30.0
+  ],
+  "faces": 6,
+  "solids": 2
+ },
+ "dome": {
+  "volume": 16755.160173,
+  "bboxMin": [
+   -20.0,
+   -20.0,
+   0.0
+  ],
+  "bboxMax": [
+   20.0,
+   20.0,
+   20.0
+  ],
+  "faces": 2,
+  "solids": 1
+ },
+ "dome_nurbs": {
+  "volume": 16755.160173,
+  "bboxMin": [
+   -20.0,
+   -20.0,
+   0.0
+  ],
+  "bboxMax": [
+   20.0,
+   20.0,
+   20.0
+  ],
+  "faces": 2,
+  "solids": 1
+ },
+ "far_cylinder": {
+  "volume": 9424.777961,
+  "bboxMin": [
+   99990.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   100010.0,
+   10.0,
+   30.0
+  ],
+  "faces": 3,
+  "solids": 1
+ },
+ "grooved_shaft": {
+  "volume": 153532.250975,
+  "bboxMin": [
+   -10.0,
+   -10.0,
+   0.0
+  ],
+  "bboxMax": [
+   10.0,
+   10.0,
+   501.0
+  ],
+  "faces": 753,
+  "solids": 1
+ },
+ "plate_100_holes": {
+  "volume": 71588.332557,
+  "bboxMin": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "bboxMax": [
+   100.0,
+   100.0,
+   10.0
+  ],
+  "faces": 110,
+  "solids": 1
+ },
+ "tiny_pin": {
+  "volume": 0.392699,
+  "bboxMin": [
+   -0.25,
+   -0.25,
+   0.0
+  ],
+  "bboxMax": [
+   0.25,
+   0.25,
+   2.0
+  ],
+  "faces": 3,
+  "solids": 1
+ },
+ "torus_ring": {
+  "volume": 4934.801693,
+  "bboxMin": [
+   -25.0,
+   -25.0,
+   0.0
+  ],
+  "bboxMax": [
+   25.0,
+   25.0,
+   5.0
+  ],
+  "faces": 2,
+  "solids": 1
+ },
+ "torus_ring_nurbs": {
+  "volume": 4934.801693,
+  "bboxMin": [
+   -25.0,
+   -25.0,
+   0.0
+  ],
+  "bboxMax": [
+   25.0,
+   25.0,
+   5.0
+  ],
+  "faces": 2,
+  "solids": 1
+ },
+ "washer": {
+  "volume": 3534.291735,
+  "bboxMin": [
+   -20.0,
+   -20.0,
+   0.0
+  ],
+  "bboxMax": [
+   20.0,
+   20.0,
+   3.0
+  ],
+  "faces": 4,
+  "solids": 1
+ }
+}

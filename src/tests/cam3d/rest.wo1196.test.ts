@@ -115,6 +115,17 @@ describe('WO-1196 reference-tool rest machining', () => {
       const afterStock = result.referenceStock.clone();
       replayMovesIntoStock(afterStock, { kind: 'flat', diameter: 2 }, result.ir.moves, null);
       const after = REST_FIXTURE.regions.map(region => maximumDepth(afterStock, region));
+      // Keep the stock and motion witnesses visible even when a slot fails.
+      console.log('[WO-1196 moves]', JSON.stringify({
+        referenceMoves: result.referenceIr?.moves.length,
+        restMoves: result.ir.moves.length,
+        slots: REST_FIXTURE.regions.map((region, index) => ({
+          name: region.name, before: before[index], after: after[index],
+          movesBelowTop: result.ir.moves.filter(move =>
+            move.x > region.x0 && move.x < region.x1 &&
+            move.y > region.y0 && move.y < region.y1 && move.z < REST_FIXTURE.topZ).length,
+        })),
+      }));
       expect(after[0]).toBeLessThanOrEqual(0.5);
       expect(after[1]).toBeLessThanOrEqual(0.5);
 

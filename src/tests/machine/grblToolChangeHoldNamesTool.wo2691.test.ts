@@ -82,7 +82,7 @@ vi.mock('../../lib/machine/webSerialTransport', async importOriginal => {
 
 const { useCamStore } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
-const { useMachineActions } = await import('../../store/machineActionsStore')
+const { useMachineActions, saveParkMachineRecord } = await import('../../store/machineActionsStore')
 const { createDefaultControllerDefinition } = await import('../../types')
 const { axisSoftLimitStatementKey } = await import('../../lib/machine/resolvedMachineMotion')
 const {
@@ -198,14 +198,15 @@ describe('WO-2691 GRBL tool-change hold on the app simulator (Sample hobby route
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await runUntil(() => useMachineControl.getState().machineState === 'hold')
     await advance(300)
-    const held = currentOperatorTransport()
-    expect(held, consoleText()).toMatchObject({
-      action: 'resume',
-      cycleStartEnabled: true,
-      nextAction: FIT_T2,
-      cycleStartDetail: 'Resume the held program.',
+    // The owner 11-26: no tool setter, so T2 owes its Z zero first (everyToolChangeNeedsZZero.test.ts).
+    expect(currentOperatorTransport(), consoleText()).toMatchObject({
+      action: 'none',
+      cycleStartEnabled: false,
+      nextAction: 'Held for a tool change - fit T2, set its G54 Z zero, then press CYCLE START.',
     })
-    // Nothing else changes: CYCLE START resumes it to the end.
+    expect(setWorkOffsetValue('G54', 'Z', -55)).toBe(true)
+    await runUntil(() => currentOperatorTransport().cycleStartEnabled)
+    // One CYCLE START carries on past the answered change to the end.
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await runUntil(() => useMachineControl.getState().job.phase === 'complete'
       && useMachineControl.getState().machineState === 'idle')
@@ -243,6 +244,10 @@ describe('WO-2691 GRBL tool-change hold on the real GRBL controller (byte-level 
       macros: [],
       travel: { x: 100, y: 100, z: 100 },
     })
+    // The resume byte is this test's subject; the Z zero every change owes with no setter is
+    // pinned on the simulator (everyToolChangeNeedsZZero.test.ts) - this fake holds an M0 the way
+    // GRBL does and cannot take the kept stop a zero there needs.
+    saveParkMachineRecord({ ...useCamStore.getState().project.machine, toolTableAccurate: true })
     useMachineActions.setState({ byMachine: {}, macroArrangementByMachine: {} })
     const connected = connectMachine('serial', 115200)
     await vi.advanceTimersByTimeAsync(300)
@@ -314,3 +319,8 @@ describe('WO-2691 which holds are a tool change (the verdict, words only)', () =
     expect(heldAt(text, line)).toMatchObject({ action: 'resume', cycleStartEnabled: true, nextAction: sentence })
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

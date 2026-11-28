@@ -64,7 +64,7 @@ function buildCornerFixture(setback = 3) {
 
 function sketch(entities: SketchEntity[], constraints: Sketch['constraints'],
   dimensions: SketchDimension[]): Sketch {
-  return { id: 'ui-50c', layerId: 'layer', entities, constraints, dimensions, solveStatus: null }
+  return { id: 'ui-50c', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus: null }
 }
 
 describe('UI-50C d1xd2 corner resolution and measurement', () => {

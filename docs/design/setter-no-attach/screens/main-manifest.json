@@ -1,0 +1,105 @@
+{
+  "commit": "b66a347fac00197e7f6b65e40f963e3b45b96f71",
+  "dirtySrc": false,
+  "takenAt": "2026-11-21T13:44:42.181Z",
+  "dpr": 1,
+  "sizes": [
+    "1680x979"
+  ],
+  "shots": [
+    {
+      "screen": "control-main",
+      "size": "1680x979",
+      "file": "control-main-1680x979.png",
+      "viewport": {
+        "w": 1680,
+        "h": 979
+      },
+      "pageScroll": false,
+      "scrollers": [],
+      "listPanes": [
+        {
+          "what": "program",
+          "element": "control-gcode-list",
+          "over": 18184,
+          "allowedBy": null,
+          "items": 55,
+          "sameShare": 0.9636363636363636,
+          "itemHeight": 19
+        }
+      ],
+      "allowedScroll": [],
+      "pageErrors": []
+    },
+    {
+      "screen": "control-offsets",
+      "size": "1680x979",
+      "file": "control-offsets-1680x979.png",
+      "viewport": {
+        "w": 1680,
+        "h": 979
+      },
+      "pageScroll": false,
+      "scrollers": [],
+      "listPanes": [],
+      "allowedScroll": [],
+      "pageErrors": []
+    },
+    {
+      "screen": "control-tools",
+      "size": "1680x979",
+      "file": "control-tools-1680x979.png",
+      "viewport": {
+        "w": 1680,
+        "h": 979
+      },
+      "pageScroll": false,
+      "scrollers": [],
+      "listPanes": [],
+      "allowedScroll": [],
+      "pageErrors": []
+    },
+    {
+      "screen": "control-probing",
+      "size": "1680x979",
+      "file": "control-probing-1680x979.png",
+      "viewport": {
+        "w": 1680,
+        "h": 979
+      },
+      "pageScroll": false,
+      "scrollers": [],
+      "listPanes": [],
+      "allowedScroll": [],
+      "pageErrors": []
+    },
+    {
+      "screen": "control-routines",
+      "size": "1680x979",
+      "file": "control-routines-1680x979.png",
+      "viewport": {
+        "w": 1680,
+        "h": 979
+      },
+      "pageScroll": false,
+      "scrollers": [],
+      "listPanes": [],
+      "allowedScroll": [],
+      "pageErrors": []
+    },
+    {
+      "screen": "control-machine",
+      "size": "1680x979",
+      "file": "control-machine-1680x979.png",
+      "viewport": {
+        "w": 1680,
+        "h": 979
+      },
+      "pageScroll": false,
+      "scrollers": [],
+      "listPanes": [],
+      "allowedScroll": [],
+      "pageErrors": []
+    }
+  ]
+}

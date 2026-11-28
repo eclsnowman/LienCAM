@@ -47,7 +47,9 @@ export const PARITY_ENTRY_TABLE: Readonly<Record<OperationType, FamilyEntryRow>>
     byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['helix', 'ramp', 'plunge'], ramp_helical: ['helix', 'plunge'], arc: ['helix', 'ramp', 'plunge'] }),
     helixForm: 'even', pitch: 'entry_angle', helixFloor: 'helix_floor_2d',
     noFit: 'a helix below the floor plunges at the plunge rate (performEntry); inside-out with no fitting helix stops with an error (pocket2d.ts:2071)',
-    leads: [], leadFields: 'ignored',
+    // Ruling 7153615810: the final wall departure is a true quarter arc.
+    // The legacy entry radius fields remain ignored; final size is shared.
+    leads: ['arc'], leadFields: 'ignored',
   }),
   adaptive_clearing_2d: row({
     decidedBy: 'src/lib/cam/adaptiveClearing2d/engine/emit.ts:345-423 emitEntry / emitHelixRamp; processFeature.ts makeEntry, planHelixDescent',
@@ -57,9 +59,11 @@ export const PARITY_ENTRY_TABLE: Readonly<Record<OperationType, FamilyEntryRow>>
   }),
   contour_2d: row({
     decidedBy: 'src/lib/cam/contour2d.ts:565 isRamp = Profile Ramp only; :717-731, :838 rampTo; :1038-1061 trochoidal helix (Profile Ramp); :262 open pass',
-    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['ramp', 'helix', 'plunge'], ramp_helical: ['plunge'], arc: ['plunge'] }),
+    // Spec E2 (O12) and Owner 11-13 no-auto-plunge: a chosen entry that does not fit falls back to
+    // the best that fits (helix -> ramp -> side -> void, entryFallback), said in one line.
+    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['ramp', 'helix', 'plunge'], ramp_helical: ['ramp', 'plunge'], arc: ['ramp', 'plunge'] }),
     helixForm: 'even', pitch: 'entry_angle', helixFloor: 'helix_floor_2d',
-    noFit: 'a trochoidal orbit below the floor plunges at the plunge rate (contour2d.ts:1038)',
+    noFit: 'a trochoidal orbit below the floor ramps along the path, else the region is skipped with one line (no-auto-plunge)',
     leads: ['straight', 'polyline'], leadFields: 'ignored',
     // The lead-in is a fed descent at the lead-in rate where the pass begins (contour2d.ts:792, :877, :889, :1953).
   }),
@@ -70,22 +74,27 @@ export const PARITY_ENTRY_TABLE: Readonly<Record<OperationType, FamilyEntryRow>>
   }),
   bore: row({
     decidedBy: 'src/lib/cam/bore2d.ts:196-250 helical entry (helix arcs, own pitch) else plunge',
-    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['plunge'], ramp_helical: ['helix', 'plunge'], arc: ['plunge'] }),
+    // Spec E2 (O12): a chosen Ramp or Arc that does not fit a bore falls back to its helix, said in one line.
+    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['helix', 'plunge'], ramp_helical: ['helix', 'plunge'], arc: ['helix', 'plunge'] }),
     helixForm: 'arcs', pitch: 'own_pitch', helixFloor: 'bore_helix_orbit_floor',
-    noFit: 'an orbit at or below 0.05 mm plunges and says so in one line (bore2d.ts:239-248)',
+    noFit: 'an orbit too small to enter is skipped with one line unless Plunge was chosen (no-auto-plunge)',
     leads: [], leadFields: 'ignored',
   }),
   chamfer: row({
     decidedBy: 'src/lib/cam/chamfer2d.ts:165, :207-216 rampTo at the plunge rate else plungeTo',
-    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['ramp', 'plunge'], ramp_helical: ['plunge'], arc: ['plunge'] }),
+    // Spec E2 (O12): a chosen Helix or Arc that does not fit a chamfer ramps along it, said in one line.
+    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['ramp', 'plunge'], ramp_helical: ['ramp', 'plunge'], arc: ['ramp', 'plunge'] }),
     helixForm: 'none', pitch: 'none', helixFloor: null,
     noFit: 'n/a', leads: ['straight'], leadFields: 'ignored',
   }),
   engrave: row({
-    decidedBy: 'src/lib/cam/engrave2d/index.ts:214 helix (trochoidal, Profile Ramp only), :287, :295 plungeTo',
-    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['helix', 'plunge'], ramp_helical: ['plunge'], arc: ['plunge'] }), helixForm: 'even', pitch: 'entry_angle', helixFloor: 'helix_floor_2d',
-    noFit: 'a trochoidal orbit below the floor plunges at the plunge rate',
-    leads: ['polyline'], leadFields: 'read',
+    // Spec E2/E3 and section 7, #888: non-V tools ramp along the stroke unless plunge was chosen.
+    decidedBy: 'src/lib/cam/engrave2d/index.ts: rampAlongStroke; zigzagEntry; trochoidal helix; selected plungeTo',
+    byEntryType: Object.freeze({ plunge: ['plunge'], ramp_linear: ['helix', 'ramp', 'plunge'], ramp_helical: ['ramp', 'plunge'], arc: ['ramp', 'plunge'] }), helixForm: 'even', pitch: 'entry_angle', helixFloor: 'helix_floor_2d',
+    noFit: 'a short stroke or orbit zigzags along the path, else is skipped unless Plunge was chosen',
+    // P1-PACKV4-RAMPS, Owner 2026-11-17: one straight final approach
+    // crosses the material gap before the cutting ramp/helix begins.
+    leads: ['straight', 'polyline'], leadFields: 'read',
   }),
   vcarve: row({
     decidedBy: 'src/lib/cam/vcarve2d/index.ts (plunge, or a descending cut along the carve)',

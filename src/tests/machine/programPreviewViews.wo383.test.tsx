@@ -2,9 +2,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const harness = vi.hoisted(() => ({
   instances: [] as Array<{
+    updateToolGeometry: ReturnType<typeof vi.fn>
     setCameraView: ReturnType<typeof vi.fn>
     fitBoundsPreservingView: ReturnType<typeof vi.fn>
     fitToolpathPreservingView: ReturnType<typeof vi.fn>
@@ -15,6 +19,8 @@ const harness = vi.hoisted(() => ({
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setCameraView = vi.fn()
     fitBoundsPreservingView = vi.fn()
     fitToolpathPreservingView = vi.fn()
@@ -65,11 +71,14 @@ describe('WO-383 Control viewport view rail', () => {
   it('routes all four named orientation buttons to the established camera poses', () => {
     render(<ProgramPreview />)
     const viewport = harness.instances[0]
+    // The child subscription can run before the parent constructs its viewport.
+    // The already-selected tool must still reach that new viewport on mount.
+    expect(viewport.updateToolGeometry).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Top view' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Front view' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Right view' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Isometric view' }))
+    fireEvent.click(screen.getByTestId('control-preview-view-top'))
+    fireEvent.click(screen.getByTestId('control-preview-view-front'))
+    fireEvent.click(screen.getByTestId('control-preview-view-right'))
+    fireEvent.click(screen.getByTestId('control-preview-view-iso'))
 
     expect(viewport.setCameraView.mock.calls).toEqual([
       ['top'],
@@ -83,8 +92,8 @@ describe('WO-383 Control viewport view rail', () => {
     render(<ProgramPreview />)
     const viewport = harness.instances[0]
 
-    fireEvent.click(screen.getByRole('button', { name: 'Fit machine extents' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Fit program extents' }))
+    fireEvent.click(screen.getByTestId('control-preview-fit-machine'))
+    fireEvent.click(screen.getByTestId('control-preview-fit-program'))
 
     const bounds = viewport.fitBoundsPreservingView.mock.calls[0][0]
     expect(bounds.max.x - bounds.min.x).toBe(300)
@@ -98,7 +107,7 @@ describe('WO-383 Control viewport view rail', () => {
     useMachineControl.setState({ settings: {} })
     render(<ProgramPreview />)
 
-    expect(screen.getByRole('button', { name: 'Fit machine extents' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: 'Fit program extents' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByTestId('control-preview-fit-machine').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByTestId('control-preview-fit-program').getAttribute('aria-disabled')).toBe('true')
   })
 })

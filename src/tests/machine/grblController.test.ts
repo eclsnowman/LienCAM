@@ -162,6 +162,21 @@ describe('GrblController MDI and jog', () => {
     expect(items).toContain('$J=G91 G21 Z-1 F300')
   })
 
+  it('owner 11-27: the gamepad vector jog is ONE straight multi-axis $J line, F along the line', async () => {
+    const { ctrl, ft } = await connect()
+    ft.feed('<Idle|MPos:0,0,0>\n')
+    expect(ctrl.jogVector({ X: 1.234567, Y: -0.5 }, 707.4)).toBe(true)
+    expect(ctrl.jogVector({ X: 0, Y: 0.25, Z: 0 }, 90)).toBe(true)
+    expect(ctrl.jogVector({ X: 0 }, 600)).toBe(false)
+    const items = ft.writtenItems()
+    expect(items).toContain('$J=G91 G21 X1.2346 Y-0.5 F707')
+    expect(items).toContain('$J=G91 G21 Y0.25 F90')
+    ctrl.jogCancel()
+    expect(ft.writtenItems().at(-1)).toBe(`[0x${REALTIME.jogCancel.toString(16)}]`)
+    ft.feed('ALARM:1\n')
+    expect(ctrl.jogVector({ X: 1, Y: 1 }, 600)).toBe(false)
+  })
+
   it('refuses jog while in alarm', async () => {
     const { ctrl, ft } = await connect()
     ft.feed('ALARM:1\n')
@@ -187,6 +202,14 @@ describe('GrblController job lifecycle', () => {
     expect(events.onJobEvent).toHaveBeenCalledWith('started', null)
     expect(ft.writtenItems()).toEqual(expect.arrayContaining(['G21', 'G90', 'G1 X5 F100']))
     ft.feed('ok\nok\nok\n')
+    // P4 (R048/R050): every ok is a parse, not a move. The job stays active
+    // until the board answers Idle to a status query sent after the last ok.
+    expect(events.onJobEvent).not.toHaveBeenCalledWith('completed', null)
+    expect(ctrl.hasActiveJob()).toBe(true)
+    expect(ctrl.jobProgress().phase).toBe('streaming')
+    await vi.advanceTimersByTimeAsync(150) // past the post-banner pairing window
+    ctrl.queryStatus()
+    ft.feed('<Idle|MPos:5.000,0.000,0.000|FS:0,0>\n')
     expect(events.onJobEvent).toHaveBeenCalledWith('completed', null)
     expect(ctrl.hasActiveJob()).toBe(false)
     expect(ctrl.jobProgress().phase).toBe('complete')

@@ -1,10 +1,15 @@
 // WO-2938: Spanish machine translation; see docs/i18n/GLOSSARY-es.md.
 import type { Translation } from '../../index'
 const words: Translation<'sketch-and-model-workbench'> = {
+  SketchDrawValueInput: { sweep: 'Barrido', module: 'Módulo' },
+  SketchPatternValueBox: { count: 'Cantidad', step: 'Paso', spacing: 'Separación' },
+  MoveHoleEntry: { picked: 'Agujero elegido', axes: 'X, Y, Z', movesBy: 'Mueve', refused: 'No se puede mover este agujero: {{value1}}.' },
+  SketchChrome: { finish: 'Finalizar' },
   ModelWorkspaceHeader: { designTree: 'Árbol de diseño', doubleClickToRenameThisModel: 'Doble clic para cambiar el nombre de este modelo',
     switchModel: 'Cambiar modelo', newModel: 'Nuevo modelo', finish: 'Finalizar' },
-  DialogShell: { apply: 'Aplicar', cancel: 'Cancelar' },
+  DialogShell: { apply: 'Aplicar', cancel: 'Cancelar', notReady: 'Aún no: complete los campos de arriba.', applying: 'Aplicando; espere a que termine.' },
   ExtrudeDialog: {
+    wholeSketchOnly: 'Este boceto tiene un perfil, se usa entero.', keepOneRegion: 'Deje al menos una región.',
     editExtrude: 'Editar extrusión', extrude3: 'Extrusión', stopPicking: 'Dejar de seleccionar', cancel: 'Cancelar', donePicking: 'Finalizar selección',
     pickProfileInViewport: 'Seleccionar perfil en la vista', sketch: 'Boceto: ', useWholeSketch: 'Usar todo el boceto',
     profile: 'Perfil', region: 'Región ', end: 'Fin', direction: 'Dirección', distance: 'Distancia', offset: 'Desfase',
@@ -40,6 +45,13 @@ const words: Translation<'sketch-and-model-workbench'> = {
     coincident: 'Coincidente', concentric: 'Concéntrico', parallel: 'Paralelo', perpendicular: 'Perpendicular', collinear: 'Colineal',
     horizontal: 'Horizontal', vertical: 'Vertical', tangent: 'Tangente',
   },
+  FormPanel: { finishForm: 'Finalizar forma' },
+  ReliefPanel: { applyRelief: 'Finalizar relieve' },
+  SolidsWorkbenchPage: { formOpened: 'Forma: arrastre puntos y pulse Finalizar forma.', reliefOpened: 'Relieve: ajuste la imagen y la profundidad y pulse Finalizar relieve.', faceOnClickToPlaceIt: '{{faceLabel}} en {{ownerLabel}}', armedForSelectionClickToPlaceItOn: 'Imagen: {{readout}}', armedForSelectionFaceOnClickToPlaceIt: 'Imagen: {{faceLabel}}', pictureFacePlane: 'Plano de {{name}}', clickWhereThePictureGoes: 'Elija dónde va la imagen', putItOnTheXYPlane: 'Ponerla en el plano XY.', clickABasePlaneXYXZOrYZOr: 'Haga clic en una cara plana o un plano para empezar el boceto.', clickABasePlaneVisibleConstructionPlaneOrFlat: 'Haga clic en un plano o una cara plana para empezar el boceto.', holeClickAFace: 'Haga clic en una cara para colocar el agujero', pickAPlaneOrAFlatFaceForThe: 'Haga clic en un plano o una cara plana para empezar el boceto.' },
   AgentCommands: { setParameter: 'Agente: definir {{name}} = {{expression}}', extrude: 'Agente: Extruir', deleteFeature: 'Agente: Eliminar', revolve: 'Agente: Revolución', fillet: 'Agente: Redondeo', chamfer: 'Agente: Chaflán', hole: 'Agente: Agujero', sketch: 'Agente: Boceto' },
+  ReferenceImageCard: { picture: 'Imagen', pictureSummary: '{{opacity}} % opaca', place: 'Posición', size: 'Tamaño', flippedH: 'volteada H', flippedV: 'volteada V', locked: 'bloqueada', move: 'Mover a...', moveHint: 'Poner la imagen en otro plano o cara plana.', lockedHint: 'La escala está bloqueada. Desbloquéela para calibrar.', calibrateHint: 'Fija el tamaño a partir de una distancia conocida en la imagen.' },
+  DefeatureDialog: { busyApplying: 'Espere: se está aplicando la eliminación.', declinedReason: 'Rechazado: {{reason}}' },
+  SectionControls: { turnOnFirst: 'Active primero la sección.' },
+  WorkbenchDisplayMode: { projection: 'Proyección' },
 }
 export default words

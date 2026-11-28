@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 // WO-2708 (staged for WO-2709): the two probing-tab Help pictures, re-shot on
 // the app being captured and published only if shot in THIS run.
 //   node tools/capture/help/probing-tab.mjs
@@ -13,7 +14,7 @@ import { spawnSync } from 'node:child_process'
 
 const root = process.cwd()
 const route = path.join(root, 'tools/capture/wiki-gaps/desktop.mjs')
-const candidates = path.join(root, 'src/tests/evidence/WO-2709/candidates')
+const candidates = path.join(root, '.test-scratch/src/tests/evidence/WO-2709/candidates')
 const slots = [
   { gap: 'G01', png: 'G01-probing-tab-outside-corner.png', out: 'public/help/probing-tab/probing-outside-corner.webp' },
   { gap: 'G02', png: 'G02-probe-result-confirm.png', out: 'public/help/probing-tab/probing-result-confirm.webp' },
@@ -34,8 +35,8 @@ for (const s of slots) {
     continue
   }
   const out = path.join(root, s.out)
-  fs.mkdirSync(path.dirname(out), { recursive: true })
-  const info = await sharp(src).webp({ quality: 90 }).toFile(out)
+  fs.mkdirSync(runEvidencePath(path.dirname(out)), { recursive: true })
+  const info = await sharp(src).webp({ quality: 90 }).toFile(runEvidencePath(out))
   console.log(`${s.png} -> ${s.out} ${info.width}x${info.height}`)
 }
 process.exitCode = failed ? 1 : 0

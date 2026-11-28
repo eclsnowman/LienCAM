@@ -1,3 +1,4 @@
+import { machineControllerDefinition } from '../../types'
 // WO-3303: the software-side machine capabilities, moved here from Settings: what LienCAM itself
 // enforces for a machine, read from the record. A pure read; the words come in, nothing is invented.
 import { homeBackOffProvenance, type AxisName, type MachineConfig } from '../../types'
@@ -20,7 +21,7 @@ function softLimitsAreStated(machine: MachineConfig, axis: AxisName): boolean {
 }
 
 function backOffIsStated(machine: MachineConfig, axis: AxisName): boolean {
-  if (homeBackOffProvenance(machine.controllerDefinition, axis, machine.controller) === 'machine') return true
+  if (homeBackOffProvenance(machineControllerDefinition(machine), axis, machine.controller) === 'machine') return true
   return GRBL_AXIS_OFFSET[axis] !== undefined && grblStates(machine, 27)
 }
 
@@ -37,7 +38,7 @@ export type CapabilityId = 'homing' | 'probing' | 'coolant' | 'softLimits' | 'ra
 export interface CapabilityRow { readonly id: CapabilityId; readonly value: string }
 
 export function capabilityRows(machine: MachineConfig | undefined, w: CapabilityWords): readonly CapabilityRow[] {
-  const definition = machine?.controllerDefinition
+  const definition = machineControllerDefinition(machine)
   const backOff = definition && machine
     ? definition.homing.order.map(axis => {
         const value = definition.homing.perAxis[axis]?.backOff

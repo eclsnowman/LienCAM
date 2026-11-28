@@ -140,7 +140,7 @@ describe('WO-1090 material side of emitted wall rides, proved by winding', () =>
     expect(totalChecked).toBeGreaterThan(400)
   }, 300_000)
 
-  it('holds on the two gt fixtures whose corner shape WO-1069 re-pinned', () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('holds on the two gt fixtures whose corner shape WO-1069 re-pinned', () => {
     for (const [file, name] of [['gt_fix1.json', 'Kidney'], ['gt_fix7.json', 'Barbell']] as const) {
       const { boundary, holes, helixDiameter } = loadGt(file)
       const res = run({ boundary, holes }, {

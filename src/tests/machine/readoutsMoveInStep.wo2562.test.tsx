@@ -1,3 +1,4 @@
+import { controlDetail } from '../support/newUiControl'
 // @vitest-environment jsdom
 // WO-2562: sample the real panel and transport DOM on animation frames and
 // mutations. The native simulator runs the alignment file through the real
@@ -6,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, Fragment } from 'react'
 import { writeFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -98,12 +102,12 @@ function sample(via: string) {
     header: screen.queryByTestId('control-program-context')?.textContent ?? '',
     // WO-2885: the top row is absent while CYCLE START's own refusal stands (greyed CYCLE START
     // carries it on hover); an absent row reads as an empty sentence, which is what is on screen.
-    transport: screen.queryByTestId('control-next-action')?.textContent ?? '',
+    transport: screen.queryByTestId('control-next-action-sentence')?.textContent ?? '',
     chip: screen.getByTestId('control-state-chip').textContent ?? '',
     phase: useMachineControl.getState().job.phase,
     moving: getMachineController().machineState() === 'run',
     executing: useMachineControl.getState().executingMoveId,
-    partHold: /Program held at part|waiting for part/.test(screen.queryByTestId('control-next-action')?.textContent ?? ''),
+    partHold: /Program held at part|waiting for part/.test(screen.queryByTestId('control-next-action-sentence')?.textContent ?? ''),
   })
 }
 function startSampling() {
@@ -147,7 +151,7 @@ function checkFrames(seen: Frame[], frozen = false) {
       if (transportLine) expect(Number(transportLine[1]), JSON.stringify(frame)).toBe(frame.line)
     }
     if (frozen) {
-      expect(frame.progress, JSON.stringify(frame)).toMatch(/^7\/20 \((?!100)\d+%\)/)
+      expect(frame.progress, JSON.stringify(frame)).toMatch(/^7\/20 moves · (?!100)\d+% time/)
       expect(frame.progress.split(')')[0], JSON.stringify(frame)).toBe(seen[0].progress.split(')')[0])
       expect(frame.progress).not.toContain('done in')
       expect(frame.line, JSON.stringify(frame)).toBe(15)
@@ -234,7 +238,7 @@ describe('WO-2562 every rendered frame, native simulator and real file door/pane
     render(createElement(ControlPage))
     await action(() => expect(loadGcodeTextToolpathProgram('wo2256-air-two-tools.nc', ALIGN, { publishListing: true }).ok).toBe(true))
     await advance(300)
-    const input = () => screen.getByTestId('control-mdi-input') as HTMLInputElement
+    const input = () => controlDetail('control-mdi-input') as HTMLInputElement
     await action(async () => expect(await executeOperatorCycleStart()).toBe(true))
     await until(() => getMachineController().machineState() === 'run')
     expect(input().disabled).toBe(true)
@@ -307,13 +311,13 @@ describe('WO-2562 every rendered frame, native simulator and real file door/pane
     console.info(`WO-2562: ${frames.length} DOM/RAF samples; ${afterPauseCommands - beforePauseCommands} pause-command samples`)
     checkFrames(frames)
     checkFrames(frames.slice(beforePauseCommands, afterPauseCommands), true)
-    expect(screen.getByTestId('control-progress-text').textContent).toMatch(/^20\/20 \(100%\) done in \d+s/)
-    expect(screen.getByTestId('control-next-action').textContent).toMatch(/^Cycle complete/)
+    expect(screen.getByTestId('control-progress-text').textContent).toMatch(/^20\/20 moves · 100% time done in \d+s/)
+    expect(screen.getByTestId('control-next-action-sentence').textContent).toMatch(/^Cycle complete/)
     // WO-2608, Operator ruling: "Fix all three" includes the end sentence matching
     // From line / Plan, also for an opened file with no CAM context.
     expect(screen.getByTestId('control-runfrom-input')).toBeTruthy()
     // WO-2686 (the operator, 10-08): the end sentence names CYCLE START, which runs it from line 1.
-    expect(screen.getByTestId('control-next-action').textContent).toContain('CYCLE START runs the program from line 1.')
+    expect(screen.getByTestId('control-next-action-sentence').textContent).toContain('CYCLE START runs the program from line 1.')
   }, 120000)
 
   it.each([1, 2])('counts every staged step through %i G4 dwells without stepping backward', async (dwells) => {
@@ -352,8 +356,8 @@ describe('WO-2562 every rendered frame, native simulator and real file door/pane
       }
     }
     expect([...seenLines].sort((a, b) => a - b)).toEqual(moveLines)
-    expect(screen.getByTestId('control-progress-text').textContent).toMatch(new RegExp(`^${steps.length}/${steps.length} \\(100%\\) done in \\d+s`))
-    expect(screen.getByTestId('control-next-action').textContent).toMatch(/^Cycle complete/)
+    expect(screen.getByTestId('control-progress-text').textContent).toMatch(new RegExp(`^${steps.length}/${steps.length} moves · 100% time done in \\d+s`))
+    expect(screen.getByTestId('control-next-action-sentence').textContent).toMatch(/^Cycle complete/)
     console.info(`WO-2562: ${dwells} G4 dwells; ${frames.length} DOM/RAF samples; all ${steps.length} staged rows observed`)
   })
 
@@ -395,3 +399,8 @@ describe('WO-2562 every rendered frame, native simulator and real file door/pane
   })
 
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

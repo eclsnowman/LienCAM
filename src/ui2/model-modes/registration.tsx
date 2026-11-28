@@ -17,12 +17,23 @@ const cap = (id: string) => `${id[0].toUpperCase()}${id.slice(1)}`
 
 const modes: readonly ModeRegistration[] = [
   {
-    id: 'form', workspace: 'model', labelKey: modeKey('modeForm'), exitLabelKey: modeKey('exitForm'),
-    onExit: () => { const s = formModePort.get(); if (s?.active === true) s.cancel() },
+    // C2: one way out, last: Finish Form keeps the cage edits, Cancel drops them (as Sketch's Finish and Cancel).
+    // A finish the session refuses leaves it active, and ModeSync puts the mode back.
+    id: 'form', workspace: 'model', labelKey: modeKey('modeForm'),
+    exitLabelKey: 'sketch-and-model-workbench:FormPanel.finishForm' as const, exitIcon: 'form-finish',
+    onExit: () => { const s = formModePort.get(); if (s?.active === true) s.finish() },
+    exitActions: [{ id: 'model.form.cancel', labelKey: 'sketch-and-model-workbench:FormPanel.cancel' as const, commandId: 'model.form.cancel' as const }],
+    // one Finish (the owner 11-05): Cancel and Finish Form are on the Form card only
+    cardExit: true,
   },
   {
-    id: 'relief', workspace: 'model', labelKey: modeKey('modeRelief'), exitLabelKey: modeKey('exitRelief'),
+    // C2 (as Form): Finish Relief keeps the relief, the way out drops it, so it reads Cancel
+    id: 'relief', workspace: 'model', labelKey: modeKey('modeRelief'),
+    exitLabelKey: 'sketch-and-model-workbench:SketchChrome.cancel' as const, exitIcon: 'relief-cancel',
+    finishActions: [{ id: 'apply', labelKey: 'sketch-and-model-workbench:ReliefPanel.applyRelief', commandId: 'model.relief.apply' }],
     onExit: () => { const s = reliefModePort.get(); if (s?.active === true) s.cancel() },
+    // one Finish (the owner 11-05): Cancel and Finish Relief are on the Relief card only
+    cardExit: true,
   },
   {
     id: 'drawing', workspace: 'model', labelKey: modeKey('modeDrawing'), exitLabelKey: modeKey('exitDrawing'),
@@ -30,17 +41,15 @@ const modes: readonly ModeRegistration[] = [
   },
 ]
 
-/** Finish first (Form's Finish Form, Relief's Apply), then the mode's tool groups in the shipped rail's order. */
+/** The mode's tool groups in the shipped rail's order. Its way out is the mode's one Exit group at the
+ *  right end (spec 6.2, captioned "Exit"): Form's Finish Form then Cancel, Relief's Finish Relief then Cancel. */
 function modeGroups(mode: ModeId): readonly RibbonGroupRegistration[] {
-  const groups = GROUPS_BY_MODE[mode].filter(g => g.tools.some(t => t.offered !== false)).map((g, i): RibbonGroupRegistration => ({
+  return GROUPS_BY_MODE[mode].filter(g => g.tools.some(t => t.offered !== false)).map((g, i): RibbonGroupRegistration => ({
     id: `${mode}-${g.id}`, workspace: 'model', order: 100 + i * 10, captionKey: g.captionKey, mode,
-    actions: g.tools.filter(t => t.offered !== false).map(t => ({ id: t.id, labelKey: t.labelKey, commandId: commandIdOf(mode, t.id) })),
+    ...(g.menu === true ? { menu: true } : {}),
+    actions: g.tools.filter(t => t.offered !== false)
+      .map(t => ({ id: t.id, labelKey: t.labelKey, commandId: commandIdOf(mode, t.id), ...(t.form === undefined ? {} : { form: t.form }), ...(t.stack === undefined ? {} : { stack: t.stack }) })),
   }))
-  if (mode === 'drawing') return groups
-  const finish = mode === 'form'
-    ? { id: 'finish', labelKey: 'sketch-and-model-workbench:FormPanel.finishForm' as const, commandId: 'model.form.finish' as const }
-    : { id: 'apply', labelKey: 'sketch-and-model-workbench:ReliefPanel.applyRelief' as const, commandId: 'model.relief.apply' as const }
-  return [...groups, { id: `${mode}-finish`, workspace: 'model', order: 0, captionKey: modeKey('groupFinish'), mode, actions: [finish] }]
 }
 
 const modesGroup: RibbonGroupRegistration = {

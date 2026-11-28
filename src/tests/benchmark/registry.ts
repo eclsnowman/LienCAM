@@ -327,7 +327,7 @@ export const CHAINS: readonly BenchmarkChain[] = [
   {
     // FULL tier only -- the engagement-pocket's 6 mm neck and sharp internal
     // corners are exactly where a 6 mm rougher leaves material a 4 mm tool can
-    // still reach (a feature-block rest-rough attempt found nothing left to
+    // still reach (a feature-block second-Adaptive attempt found nothing left to
     // clear there and refused with "no toolpath moves" -- this part is the one
     // proven to have the residual). A separate chain (not the smoke-tier
     // engagement-pocket-rough-finish) so it never perturbs WO-1217's smoke
@@ -344,13 +344,14 @@ export const CHAINS: readonly BenchmarkChain[] = [
     tiers: ['full'],
     steps: [
       { id: 'rough-6-flat', type: 'adaptive_3d', toolId: 'bm-flat-6', scope: WHOLE_PART, params: roughParams({ cellSize: 0.4 }), stockToLeaveMm: 0.3, gougeToleranceMm: 0.05, lateralAllowanceMm: 0.05, engagementCapFraction: SIDE_ENTRY_ENGAGEMENT_CAP, engagementCellMm: 0.4 },
-      // Rest-rough (WO-1210: a toggle, not a type) -- a second adaptive_3d
+      // Second Adaptive, smaller cutter (stock awareness, spec ST4/ST4a; not a
+      // rest operation) -- a second adaptive_3d
       // step, same setup, same cellSize/stock, so the app's own retained-field
       // match picks it up automatically and it starts from what the 6 mm left.
       // A finer cellSize than the other chains: the corner-residual sliver
       // between a 3 mm and a 2 mm tool radius is only ~1 mm wide, and the
       // coarser 1 mm grid used elsewhere quantised it away entirely (measured).
-      { id: 'rest-rough-4-flat', type: 'adaptive_3d', toolId: 'bm-flat-4', scope: WHOLE_PART, params: roughParams({ cellSize: 0.4, maxStepdown: 3 }), stockToLeaveMm: 0.3, gougeToleranceMm: 0.05, lateralAllowanceMm: 0.05, engagementCapFraction: SIDE_ENTRY_ENGAGEMENT_CAP, engagementCellMm: 0.4 },
+      { id: 'second-adaptive-4-flat', type: 'adaptive_3d', toolId: 'bm-flat-4', scope: WHOLE_PART, params: roughParams({ cellSize: 0.4, maxStepdown: 3 }), stockToLeaveMm: 0.3, gougeToleranceMm: 0.05, lateralAllowanceMm: 0.05, engagementCapFraction: SIDE_ENTRY_ENGAGEMENT_CAP, engagementCellMm: 0.4 },
       // Pencil: the fine 2 mm ball traces the concave ridges the roughing and
       // finishing passes leave rounded (chamber/neck junctions, the island's
       // pinch corners). No engagement promise -- pencil makes none.

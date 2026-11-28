@@ -71,7 +71,7 @@ function mill(extra: Partial<Tool> = {}): Tool {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 /** The source: WCS-relative heights (origin at the stock top), bottom at world `bottom`. */
@@ -82,7 +82,8 @@ function sourceOp(bottom = 0, extra: Partial<ContourParams> = {}): Operation {
   }
   const params = {
     geometryId: 'part', loopIds: [], side: 'outer', direction: 'climb',
-    tabs: true, tabWidth: TAB_WIDTH, tabHeight: TAB_HEIGHT, tabCount: 4, ...extra,
+    // Box unless a test asks otherwise: an unset shape is now ramped (spec section 7).
+    tabs: true, tabWidth: TAB_WIDTH, tabHeight: TAB_HEIGHT, tabCount: 4, tabShape: 'box', ...extra,
   }
   const passes: PassParams = { stepdown: 2, stepover: 1.5, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
   const smartHeight = smartHeightAuthorityFixture('contour_2d', { setupId: 'setup-1', heights, params, geometryIds: ['part'] })
@@ -510,7 +511,10 @@ describe('WO-3221 creation, undo, save and refusals', () => {
     expect(store().createContourTabRemoval('setup-1', 'src')).toEqual({ ok: false, reason: 'generate-first' })
     await generateReady('src')
     store().updateOperation('setup-1', 'src', { params: { ...opById('src').params, tabCount: 3 } })
-    expect(store().createContourTabRemoval('setup-1', 'src')).toEqual({ ok: false, reason: 'stale' })
+    // Since #873 (TOOLPATH-SPEC L3) an edit outdates the source at once, so its path is gone and the
+    // refusal is 'generate-first'; nothing is created either way (spec rule 5).
+    expect(opById('src').status).toBe('outdated')
+    expect(store().createContourTabRemoval('setup-1', 'src')).toEqual({ ok: false, reason: 'generate-first' })
     expect(ops()).toHaveLength(1)
   })
 

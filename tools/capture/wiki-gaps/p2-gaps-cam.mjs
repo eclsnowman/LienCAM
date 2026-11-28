@@ -139,6 +139,8 @@ export const CAM_GAPS = {
       await tid('workbench-undo').click()
       await page.waitForFunction(() => document.querySelector('[data-testid="workbench-status-bodies"]')?.textContent === '0 bodies')
       await tid('workbench-sweep').click()
+      await page.getByText('Choose profile by name fallback', { exact: true }).click()
+      await tid('sweep-profile-select').selectOption('sketch3d:SK1')
       await tid('sweep-path-axis-select').selectOption('y')
       await tid('sweep-length').locator('input').fill('60')
       await tid('sweep-length').locator('input').press('Tab')

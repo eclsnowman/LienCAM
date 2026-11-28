@@ -1,4 +1,5 @@
 import { catalogChildren } from './definition/catalogText'
+import { Toggle } from '../kit'
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
@@ -18,7 +19,7 @@ const controlText = textFor('control-screens-not-probing')
 // first macro in the list with that code is the one a typed word runs).
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, CircleHelp, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CircleHelp, Pencil, Plus, Trash2, X } from './controlIcons'
 import { controlMachine, useCamStore } from '../../store'
 import { parkCarrierMachine, saveParkMachineRecord, useMachineActions } from '../../store/machineActionsStore'
 import { checkMacroBody, MACRO_API, machineMacros } from '../../lib/machine/macros/macroRuntime'
@@ -29,6 +30,7 @@ import { publishMacroDraft } from '../../lib/exportCenter'
 import { newMachineMacroId, type MachineConfig, type MachineMacro } from '../../types'
 import { API_HELP, MacroHelp } from './MacroHelp'
 import './MacroEditor.css'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 // WO-2841: presentation belongs to the existing per-machine action settings.
 // Do not turn fallback parks into position macros: that would replace G30's
@@ -280,6 +282,7 @@ export function MacroEditor({ open, onClose }: { open: boolean; onClose: () => v
     : undefined
 
   return (
+    <ModalHost>
     <div className="modal-backdrop" ref={backdropRef} onClick={onClose}>
       <div
         className="modal-container macro-editor-modal"
@@ -426,6 +429,7 @@ export function MacroEditor({ open, onClose }: { open: boolean; onClose: () => v
         </div>
       </div>
     </div>
+    </ModalHost>
   )
 }
 
@@ -488,24 +492,25 @@ function MacroDraftForm({
             />
           ))}
         </span>
-        {!parkButton && <label className="control-actions-confirm">
-          <input
-            type="checkbox"
-            checked={draft.confirm}
-            data-testid="macro-editor-confirm"
-            onChange={(e) => setDraft({ ...draft, confirm: e.target.checked })}
-          />{controlText('MacroEditor.text025')}</label>}
-        <label className="control-actions-confirm">
-          <input
-            type="checkbox"
-            checked={!draft.hidden}
-            data-testid="macro-editor-shown"
-            onChange={(e) => setDraft({ ...draft, hidden: !e.target.checked })}
+        {!parkButton && <span className="control-actions-confirm">
+          <Toggle
+            on={draft.confirm}
+            label={controlText('MacroEditor.text025')}
+            ariaLabel={controlText('MacroEditor.text025')}
+            inputTestId="macro-editor-confirm"
+            onChange={(on) => setDraft({ ...draft, confirm: on })}
+          /></span>}
+        <span className="control-actions-confirm">
+          <Toggle
+            on={!draft.hidden}
+            label={controlText('MacroEditor.text026')}
+            ariaLabel={controlText('MacroEditor.text026')}
+            inputTestId="macro-editor-shown"
+            onChange={(on) => setDraft({ ...draft, hidden: !on })}
           />
-          {controlText('MacroEditor.text026')}
           {/* WO-2657: a macro off the panel is off - no button, no M-code. */}
           {!parkButton && <span className="control-actions-default" data-testid="macro-editor-shown-note">{controlText('MacroEditor.hiddenNote')}</span>}
-        </label>
+        </span>
       </div>
       {!parkButton && <label className="macro-editor-mcode-label">
         {controlText('MacroEditor.drivesOutput')}

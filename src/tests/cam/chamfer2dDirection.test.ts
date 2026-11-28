@@ -29,8 +29,6 @@ const linking: LinkingParams = {
   rampLength: 0,
   leadInRadius: 0,
   leadOutRadius: 0,
-  retractType: 'full',
-  transitionType: 'safe_height',
 }
 
 const loop: LoopData = {
@@ -98,6 +96,22 @@ function payload(
 }
 
 describe('Chamfer 2D tool-hand direction', () => {
+  it('keeps an inner acute-corner offset on the air side of both walls', () => {
+    const input = payload('climb', 'right')
+    input.loops = [{ ...loop, id: 'acute', type: 'hole', points: [
+      { x: -13, y: 0 }, { x: 11, y: -5 }, { x: 11, y: 5 },
+    ] }]
+    input.params = { ...input.params, loopIds: ['acute'], loopSides: { acute: 'inner' }, tipOffset: .5 }
+    const cut = buildChamferToolpath(input).filter(m => m.role === 'cut')
+    expect(cut.length).toBeGreaterThan(0)
+    // The cone's radius at the bevel's lower edge Z=-1 must fit both walls.
+    // Using the tip on that edge also reaches the acute vertex's full bevel.
+    const edgeDistance = (x: number, y: number) => Math.min(
+      (5 * (x + 13) - 24 * Math.abs(y)) / Math.hypot(5, 24), 11 - x)
+    expect(Math.min(...cut.map(m => edgeDistance(m.x, m.y) - Math.max(0, -1 - m.z)))).toBeGreaterThanOrEqual(-1e-6)
+    expect(cut.some(m => Math.hypot(m.x + 13, m.y) < 1e-6)).toBe(true)
+  })
+
   it('reverses the CW planner winding for a left-hand cutter', () => {
     const rightClimb = buildChamferToolpath(payload('climb', 'right'))
     const rightConventional = buildChamferToolpath(payload('conventional', 'right'))

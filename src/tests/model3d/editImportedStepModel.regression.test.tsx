@@ -1,13 +1,16 @@
+import { editGeometryPart, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // BUG-EDIT-MODEL-IMPORT-2026-08-03: an imported STEP's Edit as model path must
 // open the model item that wraps that exact import, not an empty genesis model.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { createElement } from 'react'
 import { typedMock } from '../support/typedMock'
+
+
 
 const cache = new Map<string, ArrayBuffer>()
 vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCache')>({
@@ -21,13 +24,13 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
 }))
 
 let importedBodies: Array<{ name: string }> = []
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) => createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) => createElement(actual.ModelSceneRuntime, {
       ...props,
       createClient: () => createFakeGeomClient({ importedBodies }),
       createSceneRuntime: fakeCreateSceneRuntime,
@@ -51,6 +54,8 @@ function importedStep(): ImportedGeometry {
 }
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   cache.clear()
   cache.set('imported-step', new Uint8Array([1, 2, 3]).buffer)
@@ -70,15 +75,12 @@ describe('BUG-EDIT-MODEL-IMPORT: imported STEP Edit as model', () => {
   it('replays the imported body into the selected Model item without duplicating or replacing its geometry row', async () => {
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('edit-as-model-btn-imported-step'))
+    await editGeometryPart('imported-step')
 
     await waitFor(() => expect(useCamStore.getState().workspace).toBe('part'))
     const itemId = useCamStore.getState().activeModelItemId
     expect(itemId).toBeTruthy()
-    await waitFor(
-      () => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-      { timeout: 10_000 },
-    )
+    await waitForModelReady()
     await waitFor(() => expect(screen.getByTestId('feature-row-IMP1')).toBeTruthy(), { timeout: 10_000 })
 
     const rows = useCamStore.getState().project.geometry
@@ -108,7 +110,7 @@ describe('BUG-EDIT-MODEL-IMPORT: imported STEP Edit as model', () => {
     })
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('model-placeholder-edit-btn-legacy'))
+    await editGeometryPart('imported-step')
 
     await waitFor(() => expect(useCamStore.getState().workspace).toBe('part'))
     await waitFor(() => expect(useCamStore.getState().activeModelItemId).not.toBe('legacy'))

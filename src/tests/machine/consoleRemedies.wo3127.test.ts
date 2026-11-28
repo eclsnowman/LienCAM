@@ -117,11 +117,11 @@ it.skipIf(!existsSync(csc))('WO-3127 native LoadMoves/HomeAxes preserve decision
   execFileSync(csc, ['/nologo', '/unsafe', '/target:exe', '/main:LienCAM.ConsoleRemediesHarness', `/out:${exe}`,
     'pendant/uccnc-bridge/Bridge.cs', 'pendant/uccnc-bridge/Machine.cs',
     'pendant/uccnc-bridge/Json.cs', 'pendant/uccnc-bridge/Vfd.cs',
-    'src/tests/evidence/NATIVE-PROBE-REHEARSAL/SimUC100.cs',
-    'src/tests/evidence/NATIVE-PROBE-REHEARSAL/SimUC100Api.cs',
-    'src/tests/evidence/WO-3127/ConsoleRemediesHarness.cs'].map((arg) =>
+    'src/tests/fixtures/NATIVE-PROBE-REHEARSAL/SimUC100.cs',
+    'src/tests/fixtures/NATIVE-PROBE-REHEARSAL/SimUC100Api.cs',
+    'src/tests/fixtures/WO-3127/ConsoleRemediesHarness.cs'].map((arg) =>
       arg.endsWith('.cs') ? path.resolve(arg) : arg), { encoding: 'utf8' })
   const nativeOutput = execFileSync(exe, [], { encoding: 'utf8' })
-  writeFileSync('src/tests/evidence/WO-3127/windows-native-output.txt', nativeOutput)
+  writeFileSync('.test-scratch/src/tests/evidence/WO-3127/windows-native-output.txt', nativeOutput)
   expect(nativeOutput).toContain('8 passed, 0 failed')
 })

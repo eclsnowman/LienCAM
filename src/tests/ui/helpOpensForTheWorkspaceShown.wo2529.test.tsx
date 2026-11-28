@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { TopToolbar } from '../../components/toolbar/TopToolbar'
-import { HelpCenterModal } from '../../components/modals/HelpCenterModal'
+import { TopToolbar } from '../support/newUiSurfaces'
+import { HelpCenterModal } from '../support/newUiSurfaces'
 import { useCamStore } from '../../store'
 import { openHelpTopic, useHelpOpen } from '../../help/helpOpen'
 import { useHelpContext } from '../../help/helpContextStore'
@@ -24,8 +24,9 @@ afterEach(cleanup)
 
 async function pressHelp(title: string) {
   render(<><TopToolbar /><HelpCenterModal /></>)
-  fireEvent.click(screen.getByTestId('toolbar-help'))
-  await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h2')?.textContent).toBe(title))
+  fireEvent.click(screen.getByTestId('ui2-help-menu'))
+  fireEvent.click(screen.getByTestId('ui2-help-center'))
+  await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h3')?.textContent).toBe(title))
 }
 
 describe('WO-2529: Help follows the workspace shown', () => {
@@ -90,12 +91,12 @@ describe('WO-2529: Help follows the workspace shown', () => {
   it('explicit hotlinks still win over the workspace', async () => {
     render(<HelpCenterModal />)
     act(() => openHelpTopic('setup-wcs'))
-    await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h2')?.textContent).toBe('Setup and WCS'))
+    await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h3')?.textContent).toBe('Setup and WCS'))
   })
 
   it('the console error route still opens error details', async () => {
     render(<HelpCenterModal />)
     act(() => useCamStore.getState().openModal('help-errors'))
-    await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h2')?.textContent).toBe('Where error details live'))
+    await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h3')?.textContent).toBe('Where error details live'))
   })
 })

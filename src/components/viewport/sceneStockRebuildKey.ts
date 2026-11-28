@@ -1,4 +1,16 @@
-import type { Project } from '../../types'
+import type { Project, StockShape } from '../../types'
+
+// Mesh blanks are immutable captures. Key their identity without serializing a
+// large triangle payload on every playback/progress store update.
+const capturedShapeIds = new WeakMap<StockShape, number>()
+let nextCapturedShapeId = 0
+function shapeKey(shape: StockShape | undefined): string {
+  if (!shape) return 'box'
+  if (shape.kind === 'cylinder') return `cylinder:${shape.innerDiameter ?? 0}`
+  let id = capturedShapeIds.get(shape)
+  if (id === undefined) { id = ++nextCapturedShapeId; capturedShapeIds.set(shape, id) }
+  return `mesh:${id}`
+}
 
 /**
  * Pure builder for the viewport stock-rebuild reactive key.
@@ -22,7 +34,7 @@ export function buildSceneStockRebuildKey(project: Project): string {
   const autos = (ss.autoStocks ?? []).map(a => a.id).join(',')
   // Fixed stocks contribute id + position so a TYPED position edit re-wraps live.
   const fixed = (ss.fixedStocks ?? [])
-    .map(f => `${f.id}:${f.position.x},${f.position.y},${f.position.z}`)
+    .map(f => `${f.id}:${f.position.x},${f.position.y},${f.position.z}:${shapeKey(f.shape)}`)
     .join(',')
   const stocks = (project.stocks ?? [])
     .map(st => `${st.id}:${st.bounds?.min.x},${st.bounds?.min.y},${st.bounds?.min.z},${st.bounds?.max.x},${st.bounds?.max.y},${st.bounds?.max.z}`)

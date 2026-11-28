@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-3052: a second REGEN ALL crashed the page with "Maximum update depth
 // exceeded". The Final Part Deviation panel is always mounted in the viewport;
@@ -27,7 +28,7 @@ describe('WO-3052 the idle deviation panel does not re-render itself on every st
   let opId = ''
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-    const project = JSON.parse(readFileSync('src/tests/evidence/WO-2694/journey-1009-scratch.camproject', 'utf8')) as Project
+    const project = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2694/journey-1009-scratch.camproject'), 'utf8')) as Project
     setupId = project.setups[0].id
     opId = project.setups[0].operations[0].id
     act(() => useCamStore.setState({ project,

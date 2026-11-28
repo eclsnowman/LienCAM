@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
@@ -52,11 +53,11 @@ afterEach(() => {
 describe('WO-3153 real Full Suite data through SimulationPanel and CNCViewport', () => {
   it.each(['stored', 'regenerated'] as const)('%s: preserves actual rapid classification, feed roles, filters and operation boundaries', dataset => {
     // 'stored' is the pre-refresh Full Suite cache the owner saw (the selected artifact; the shipped demo is regenerated).
-    const project = JSON.parse(readFileSync('src/tests/evidence/WO-2935/attempt6/modeled.camproject', 'utf8')) as Project
+    const project = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2935/attempt6/modeled.camproject'), 'utf8')) as Project
     const setup = project.setups[0]
     if (dataset === 'regenerated') {
       // Captured by inspect.mjs from the live application's computeOperationToolpath.
-      setup.operations[0].toolpathMoves = JSON.parse(gunzipSync(readFileSync('src/tests/evidence/WO-3153/regenerated-adaptive-moves.json.gz')).toString()) as ToolpathMove[]
+      setup.operations[0].toolpathMoves = JSON.parse(gunzipSync(readFileSync(fixturePath('src/tests/fixtures/WO-3153/regenerated-adaptive-moves.json.gz'))).toString()) as ToolpathMove[]
     }
     project.activeSetupId = setup.id
     project.activeOperationId = null

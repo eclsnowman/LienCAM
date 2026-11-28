@@ -46,6 +46,7 @@ const {
   loadGcodeTextToolpathProgram,
   loadMachineProgram,
   setWorkOffsetValue,
+  setSimulatedPart,
   textProgramHoldLine,
 } = await import('../../lib/machine/machineSession')
 
@@ -105,7 +106,7 @@ async function advance(ms: number): Promise<void> {
 
 function writeEvidence(name: string, evidence: unknown): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const directory = join(process.cwd(), 'src/tests/evidence/WO-1997')
+  const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1997')
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, name), `${JSON.stringify(evidence, null, 2)}\n`)
 }
@@ -162,6 +163,7 @@ describe('WO-1997 each tool change stops exactly once', () => {
     const connected = connectMachine('simulator', 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     getMachineController().home()

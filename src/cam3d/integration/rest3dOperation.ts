@@ -159,6 +159,7 @@ export async function computeRest3dMoves(args: ComputeRest3dArgs): Promise<{
   if (!usesPreviousOperations) {
     const reference = await args.client.generateAdaptiveRough({
       ...commonRough,
+      localFloorLayers: false,
       cutter: referenceCutter,
     }, {
       signal: args.signal,

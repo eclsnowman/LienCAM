@@ -31,6 +31,9 @@ export interface FramedPosition {
   /** Put the machine value beside the work value. Default true: a caller that
    *  knows the move is an ordinary feed move in work coordinates turns it off. */
   withMachine?: boolean
+  /** Sweep 11-18: a move commanded in MACHINE coordinates (G53, G28, G30) is
+   *  stated machine first - "machine Z 100 (G54 Z 36.2)". */
+  machineFirst?: boolean
   /** Number formatting (units, precision). Default: mm, up to 4 decimals. */
   format?: (mm: number) => string
 }
@@ -80,6 +83,7 @@ export function formatPosition(position: FramedPosition): string {
   if (workPart.length === 0) return machinePart.length === 0 ? '' : `machine ${machinePart.join(' ')}`
   const work = `${wcs} ${workPart.join(' ')}`
   if (position.withMachine === false || machinePart.length === 0) return work
+  if (position.machineFirst === true) return `machine ${machinePart.join(' ')} (${work})`
   return `${work} (machine ${machinePart.join(' ')})`
 }
 

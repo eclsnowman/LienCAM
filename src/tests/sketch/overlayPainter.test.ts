@@ -2,10 +2,11 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { SketchOverlayPainter } from '../../lib/sketch/sketcher/overlayPainter'
 
-const linesIn = (root: THREE.Object3D): THREE.Line[] =>
-  root.children.filter((child): child is THREE.Line => child instanceof THREE.Line)
+const linesIn = (root: THREE.Object3D): Line2[] =>
+  root.getObjectsByProperty('name', '__sketch_tool_preview__').filter((child): child is Line2 => child instanceof Line2)
 
 describe('SketchOverlayPainter disconnected tool previews', () => {
   it('renders each disconnected path as its own line with no connector segment', () => {
@@ -20,12 +21,21 @@ describe('SketchOverlayPainter disconnected tool previews', () => {
     const lines = linesIn(root)
     expect(painter.previewPathCount()).toBe(2)
     expect(lines).toHaveLength(2)
-    expect(lines[0].geometry.getAttribute('position').count).toBe(3)
-    expect(lines[1].geometry.getAttribute('position').count).toBe(2)
+    expect(lines[0].geometry.getAttribute('instanceStart').count + 1).toBe(3)
+    expect(lines[1].geometry.getAttribute('instanceStart').count + 1).toBe(2)
     // FAILS-IF the two paths are flattened: one line with five vertices necessarily contains the
     // false (10,10) -> (100,100) connector.
-    expect(lines.map((line) => line.geometry.getAttribute('position').count)).toEqual([3, 2])
+    expect(lines.map((line) => line.geometry.getAttribute('instanceStart').count + 1)).toEqual([3, 2])
 
+    // Owner 2026-11-10: approved plain 1.5 px ladder; preview is full strength and on top.
+    for (const line of lines) {
+      expect(line.material.linewidth).toBe(1.5)
+      expect(line.material.opacity).toBe(1)
+      expect(line.material.worldUnits).toBe(false)
+      expect(line.material.depthTest).toBe(false)
+      expect(line.material.depthWrite).toBe(false)
+      expect(line.renderOrder).toBeGreaterThanOrEqual(1000)
+    }
     painter.dispose()
   })
 
@@ -39,6 +49,7 @@ describe('SketchOverlayPainter disconnected tool previews', () => {
     const before = linesIn(root)
     const firstGeometry = before[0].geometry
     const secondGeometry = before[1].geometry
+    const secondBuffer = secondGeometry.getAttribute('instanceStart')
     const firstDispose = vi.spyOn(firstGeometry, 'dispose')
 
     painter.setOffset({ x: 12, y: -4, rotationDeg: 30 })
@@ -56,6 +67,7 @@ describe('SketchOverlayPainter disconnected tool previews', () => {
     expect(firstDispose).toHaveBeenCalledOnce()
     expect(after[0].geometry).not.toBe(firstGeometry)
     expect(after[1].geometry).toBe(secondGeometry)
+    expect(after[1].geometry.getAttribute('instanceStart')).toBe(secondBuffer)
     expect(after[0].position.x).toBe(12)
     expect(after[1].position.x).toBe(12)
 

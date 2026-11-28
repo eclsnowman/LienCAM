@@ -198,10 +198,10 @@ describe('WO-2211 new 3D operation stepover starts at the tool library stepover'
     expect(Number(fieldValue('Stepover (fraction of tool dia)'))).toBe(0.3)
   })
 
-  it('Adaptive Rough 3D with no library stepover keeps the 0.4 default', () => {
+  it('Adaptive Rough 3D with no library stepover keeps the 0.25 default (Q10)', () => {
     seed()
     openNew('Adaptive Rough (3D)', 'Flat 6mm bare')
-    expect(Number(fieldValue('Stepover (fraction of tool dia)'))).toBe(0.4)
+    expect(Number(fieldValue('Stepover (fraction of tool dia)'))).toBe(0.25)
   })
 
   it('editing a saved Parallel Finish keeps its saved stepover, even on a tool change', () => {

@@ -1,0 +1,7 @@
+/* Option B: kit diamond. A diamond with an accent edge and surface centre, on a solid guide line. */
+.inview-grip { left: -11px; top: -11px; width: 22px; height: 22px; border: 0; border-radius: 0;
+  background: var(--accent); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.inview-grip::after { content: ''; position: absolute; inset: 4px; background: var(--surface-1); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.inview-grip:hover::after, .inview-grip--dragging::after { background: var(--accent); }
+.inview-grip:hover, .inview-grip--dragging { background: var(--text, #fff); box-shadow: none; }
+.inview-arrow-line { stroke-dasharray: none; stroke-width: 2.5; stroke-linecap: round; }

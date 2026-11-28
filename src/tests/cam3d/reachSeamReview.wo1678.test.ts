@@ -93,7 +93,7 @@ function mill(id: string, stickout: number, type: 'ball_end_mill' | 'flat_end_mi
 
 const PLUNGE: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const RAMP: LinkingParams = { ...PLUNGE, entryType: 'ramp_linear', rampAngle: 5, rampLength: 6 }
 const HELIX: LinkingParams = { ...PLUNGE, entryType: 'ramp_helical', rampAngle: 5, rampLength: 0 }
@@ -287,6 +287,11 @@ beforeEach(() => {
   client = makeClient()
   cam3d.client = client
   vi.stubGlobal('Worker', class {
+    constructor(url: string | URL) {
+      // The in-process 2D shim cannot execute nested row-worker modules.
+      // Reject those URLs so the real kernel uses its supported fallback.
+      if (String(url).includes('dropContactRowWorker')) throw new Error('Nested row workers unavailable in this shim');
+    }
     onmessage: ((e: { data: WorkerResponseMsg }) => void) | null = null
     onerror: ((e: unknown) => void) | null = null
     postMessage(data: WorkerRequestMsg): void {
@@ -492,20 +497,20 @@ describe('WO-1678 review: a finish after an earlier operation (links lowered ove
   }
 })
 
-describe('WO-1678 review: Generate All gives the same trimmed program as generating alone', () => {
+describe('WO-1678 review: Generate All enforces the holder reach floor', () => {
   for (const [label, type, params, short] of STRATEGIES) {
-    it(`${label}: identical moves and stop lines`, { timeout: 240_000 }, async () => {
-      install([op3d('op', type, params, short)])
-      const single = await generate('op')
-      const singleMoves = single.toolpathMoves
-      const singleStops = stopLines(linesFor('op'))
-
+    it(`${label}: clear of the holder, with trimming reported`, { timeout: 240_000 }, async () => {
       install([op3d('op', type, params, short)])
       await useCamStore.getState().computeAllToolpaths()
       const batch = opById('op')
       expect(batch.status, batch.errorMessage).toBe('ready')
-      expect(batch.toolpathMoves).toEqual(singleMoves)
-      expect(stopLines(linesFor('op'))).toEqual(singleStops)
+      const moves = batch.toolpathMoves ?? []
+      expect(moves.some(move => move.type !== 'rapid')).toBe(true)
+      const bad = holderViolations(moves)
+      expect(bad, show(bad)).toEqual([])
+      expect(stopLines(linesFor('op')).length).toBeGreaterThan(0)
+      const deepest = deepestInCavity(moves)
+      if (deepest !== undefined) expect(Math.abs(deepest - REACH_FLOOR_Z)).toBeLessThan(1)
     })
   }
 })

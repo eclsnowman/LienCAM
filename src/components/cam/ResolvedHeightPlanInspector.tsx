@@ -102,14 +102,20 @@ function policyLabel(plan: ResolvedHeightPlanV2): string {
   return `${operationLabels[plan.policy.operationType] ?? friendlyLabel(plan.policy.operationType)} / ${variant}`
 }
 
+/** A floor or face the operator picked is the geometry's own end: its policy records that end as
+ *  user-owned bookkeeping, but the end is the Smart default, as the full editor's Bottom row reads
+ *  it. Only a typed end (explicit depth, through stock) is an override. */
+function endIsPickedGeometry(plan: ResolvedHeightPlanV2): boolean {
+  return plan.policy.variant === 'geometry_floor' || plan.policy.variant === 'target_face'
+}
+
 function planHasUserOverride(plan: ResolvedHeightPlanV2): boolean {
   return [
     plan.safety.clearance,
     plan.safety.retract,
     plan.safety.feed,
     plan.machining.materialStart,
-    plan.machining.physicalTarget,
-    plan.machining.cutterCenterEnd,
+    ...(endIsPickedGeometry(plan) ? [] : [plan.machining.physicalTarget, plan.machining.cutterCenterEnd]),
     ...(plan.machining.featureEndpoints ?? []).flatMap(endpoint => [
       endpoint.physicalTarget,
       endpoint.cutterCenterEnd,
@@ -275,8 +281,8 @@ function ResolvedPlanView({ plan }: { plan: ResolvedHeightPlanV2 }) {
           label={tx('ResolvedHeightPlanInspector.Bottom_Height')}
           value={bottom}
           evidenceById={evidenceById}
-          userOverride={bottom?.owner.kind === 'user_override' ||
-            plan.machining.featureEndpoints?.some(endpoint =>
+          userOverride={(!endIsPickedGeometry(plan) && bottom?.owner.kind === 'user_override') ||
+            (plan.machining.featureEndpoints ?? []).some(endpoint =>
               endpoint.cutterCenterEnd.owner.kind === 'user_override')}
         >
           {plan.machining.physicalTarget && (

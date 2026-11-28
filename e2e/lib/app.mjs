@@ -1,13 +1,14 @@
 // Small, named moves through LienCAM's own UI that several steps share.
-import { waitUntil } from './harness.mjs'
+import path from 'node:path'
+import { escapeRegex, waitUntil } from './harness.mjs'
 
 /** The CAM workspace's one-line console (the Model workspace has its own). */
 export function camConsole(page) {
-  return page.getByTestId('cam-workspace-host').getByTestId('console-strip')
+  return page.getByTestId('ui2-console')
 }
 
 export function modelConsole(page) {
-  return page.getByTestId('solids-workbench-root').getByTestId('console-strip')
+  return page.getByTestId('ui2-console')
 }
 
 /**
@@ -22,42 +23,34 @@ export function modelConsole(page) {
  */
 export async function startEmptyIfOffered(journey, { timeout = 500 } = {}) {
   const page = journey.page
-  // WO-2789 restores the explicit start choice in the shared picker. Prefer
-  // it; keep Close as a fallback for older packaged builds used by the journey.
-  const empty = page.getByRole('button', { name: /^Start with an empty project$/ })
-  const picker = page.getByRole('dialog', { name: 'Open a project' })
+  // B3: the New UI opens on its Home window (Start page). A new user starting
+  // from scratch presses its New project.
+  const home = page.getByRole('dialog', { name: 'Home' })
+  const create = home.getByTestId('ui2-start-new-project')
   try {
-    await empty.or(picker).first().waitFor({ state: 'visible', timeout })
+    await create.waitFor({ state: 'visible', timeout })
   } catch {
     return false
   }
-  if (await empty.first().isVisible().catch(() => false)) {
-    journey.log('PROJECT-PICKER answered: Start with an empty project')
-    await empty.first().click()
-    await empty.first().waitFor({ state: 'detached', timeout: 10_000 })
-    return true
-  }
-  if (await picker.isVisible().catch(() => false)) {
-    journey.log('OPEN-A-PROJECT picker answered: Close (start with the empty project)')
-    await picker.getByRole('button', { name: 'Close project picker' }).click()
-    await picker.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
-    return true
-  }
-  return false
+  journey.log('HOME answered: New project')
+  await create.click()
+  // A project restored at startup counts as unsaved (WO-2698), so New asks Save/Discard/Cancel first.
+  await discardIfAsked(journey)
+  await home.waitFor({ state: 'detached', timeout: 10_000 })
+  return true
 }
 
 /**
- * Open project, then the file. Since WO-2725 (f9019502e5, 2026-10-10) the
- * toolbar's Open project shows the "Open a project" picker first; its
- * Browse... asks Save/Discard/Cancel (WO-2704) and then the native Open dialog.
+ * Open a project file. The New UI opens it from its Home window (the app bar's Home):
+ * Browse... asks Save/Discard/Cancel when the open project is unsaved (WO-2704), then
+ * the native Open dialog.
  */
 export async function openProjectFile(journey, file) {
   const page = journey.page
   const answered = await journey.answerNextOpenDialog(file)
-  await page.getByRole('button', { name: 'Open project' }).click()
-  const picker = page.getByRole('dialog', { name: 'Open a project' })
-  await picker.waitFor({ state: 'visible', timeout: 10_000 })
-  await picker.getByRole('button', { name: /^Browse/ }).click()
+  const home = page.getByRole('dialog', { name: 'Home' })
+  if (!(await home.isVisible().catch(() => false))) await page.getByTestId('ui2-home-page').click()
+  await home.getByTestId('ui2-start-browse').click()
   await discardIfAsked(journey)
   await answered()
 }
@@ -85,7 +78,10 @@ export async function discardIfAsked(journey, { timeout = 2_000 } = {}) {
 export async function answerMachineChoice(journey, { timeout = 1_500 } = {}) {
   const page = journey.page
   await startEmptyIfOffered(journey)
+  // The machine window and the Machine Library editor carry their own "Use this machine";
+  // only the project's machine-choice prompt is answered here.
   const button = page.getByRole('button', { name: /^use this machine$/i })
+    .and(page.locator(':not([data-testid=machine-modal-panel] *):not([data-testid=machine-window] *)'))
   try {
     await button.first().waitFor({ state: 'visible', timeout })
   } catch {
@@ -98,17 +94,36 @@ export async function answerMachineChoice(journey, { timeout = 1_500 } = {}) {
   return true
 }
 
-export async function openSettings(page) {
-  if (!(await page.getByTestId('settings-modal-panel').count())) {
-    await page.getByRole('button', { name: 'Application settings' }).click()
-  }
-  await page.getByTestId('settings-modal-panel').waitFor()
-  return page.getByTestId('settings-modal-panel')
+/** The New UI's Settings window; `section` is a page in its list ("General", "User data"...). */
+export async function openSettings(page, section) {
+  const window = page.getByTestId('settings2-window')
+  if (!(await window.count())) await page.getByTestId('ui2-open-settings').click()
+  await window.waitFor()
+  if (section) await window.getByRole('button', { name: section, exact: true }).click()
+  return window
 }
 
 export async function closeSettings(page) {
-  await page.getByTestId('settings-modal-panel').getByRole('button', { name: 'Done' }).click()
-  await page.getByTestId('settings-modal-panel').waitFor({ state: 'detached' })
+  const window = page.getByTestId('settings2-window')
+  await window.getByRole('button', { name: 'Done', exact: true }).click()
+  await window.waitFor({ state: 'detached' })
+}
+
+/** Help > About LienCAM: the version line and build commit the installed app shows. */
+export async function readAbout(page) {
+  await page.getByTestId('ui2-help-menu').click()
+  await page.getByTestId('ui2-help-about').click()
+  const about = page.getByTestId('about-modal')
+  await about.waitFor()
+  const version = (await about.locator('.ui2-about-version').innerText()).trim()
+  const commit = (await about.locator('.ui2-about-build dd').first().innerText()).trim() // "Build commit"
+  return { about, version, commit }
+}
+
+export async function closeAbout(page) {
+  const about = page.getByTestId('about-modal')
+  await about.getByRole('button', { name: 'Close', exact: true }).first().click()
+  await about.waitFor({ state: 'detached' })
 }
 
 /** Pick an option in one of the Settings pickers (a button that opens a list). */
@@ -118,9 +133,25 @@ export async function choosePicker(page, testId, optionValue) {
   await page.waitForTimeout(250)
 }
 
+/** The machine window (the app bar's machine pill). */
+export async function openMachineWindow(page) {
+  const window = page.getByTestId('machine-window')
+  if (!(await window.count())) await page.getByTestId('machine-pill-open').click()
+  await window.waitFor()
+  return window
+}
+
+export async function closeMachineWindow(page) {
+  const window = page.getByTestId('machine-window')
+  await window.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await window.waitFor({ state: 'detached' })
+}
+
+/** The Machine Library editor: machine window > machine menu > "Edit details and import profile...". */
 export async function openMachineLibrary(page) {
-  await page.getByTestId('mode-tab-setup').click()
-  await page.locator('.viewport-machine-info').first().click()
+  const window = await openMachineWindow(page)
+  await window.getByTestId('machine-menu').click()
+  await page.getByRole('menuitem', { name: /^Edit details/ }).click()
   const panel = page.getByTestId('machine-modal-panel')
   await panel.waitFor()
   return panel
@@ -132,45 +163,57 @@ export async function closeMachineLibrary(page) {
   await panel.waitFor({ state: 'detached' })
 }
 
+/** The New UI Tool library window (app bar). */
 export async function openToolLibrary(page) {
-  await page.getByTestId('mode-tab-toollibrary').click()
-  const scope = page.locator('.modal-backdrop').filter({ has: page.getByTestId('tool-view-tools') })
+  const scope = page.getByTestId('tool-library-window')
+  if (!(await scope.count())) await page.getByTestId('ui2-open-tool-library').click()
   await scope.waitFor()
   return scope
 }
 
 export async function closeToolLibrary(page) {
-  const scope = page.locator('.modal-backdrop').filter({ has: page.getByTestId('tool-view-tools') })
-  await scope.locator('.modal-close-btn').first().click()
+  const scope = page.getByTestId('tool-library-window')
+  await scope.getByRole('button', { name: 'Close', exact: true }).last().click()
   await scope.waitFor({ state: 'detached', timeout: 10_000 })
 }
 
+/** The control half of the machine: machine window > Machine page (Define it when it has none). */
 export async function openControlMachineDefinition(page) {
-  await page.getByTestId('mode-tab-control').click()
-  await page.getByTestId('control-view-machine').click()
-  await page.getByTestId('control-machine-tab-definition').click()
-  await page.getByTestId('machine-definition-panel').waitFor()
-  return page.getByTestId('machine-definition-panel')
+  const window = await openMachineWindow(page)
+  await window.getByTestId('machine-nav-machine').click()
+  const define = window.getByTestId('machine-def-section-define')
+  if (await define.isVisible().catch(() => false)) await define.click()
+  await window.getByTestId('machine-axis-table').waitFor()
+  return window
 }
 
-/** Import a file through the Geometry section's Import button (the OS file dialog answers with `file`). */
+/** A kit NumberField/TextField: type the value and commit it (Tab). */
+export async function fillField(scope, testId, value) {
+  const input = scope.getByTestId(testId).locator('input').first()
+  await input.fill(String(value))
+  await input.press('Tab')
+}
+
+/** Import a file through Setup > Parts > Import part (the OS file dialog answers with `file`). */
 export async function importGeometry(journey, file) {
   const page = journey.page
-  await page.getByTestId('mode-tab-setup').click()
+  await page.getByTestId('ui2-tab-setup').click()
+  const name = path.basename(file).replace(/\.[^.]+$/, '')
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 10_000 }),
-    page.getByRole('button', { name: 'Import geometry' }).click(),
+    page.getByTestId('parts-import').click(),
   ])
   journey.log(`FILE-DIALOG answer ${file}`)
   await chooser.setFiles(file)
-  await page.waitForTimeout(1_000)
-  await page.getByTestId('geometry-section').filter({ hasText: 'Importing' })
-    .waitFor({ state: 'detached', timeout: 180_000 })
+  await waitForConsole(page, new RegExp(`Imported "${escapeRegex(name)}"|could not|failed`, 'i'), { timeout: 180_000 })
   await answerMachineChoice(journey, { timeout: 500 })
 }
 
+/** The part names under Setup > Parts. */
 export async function geometryNames(page) {
-  return (await page.getByTestId('tree-name-geometry').allInnerTexts()).map((s) => s.trim())
+  const rows = page.getByTestId('browser-section-parts').locator('[data-testid^="browser-row-part:"]')
+  // A row reads "<kind> <name>" (the kind badge first, e.g. "STEP fix_freeform").
+  return (await rows.allInnerTexts()).map((s) => s.trim().split('\n').map(t => t.trim()).filter(Boolean).at(-1) ?? '')
 }
 
 export async function waitForConsole(page, pattern, { timeout = 60_000, locator } = {}) {
@@ -189,11 +232,12 @@ export async function closeLeftoverDialogs(journey) {
   const page = journey.page
   if (!page) return
   for (let i = 0; i < 4; i++) {
-    const backdrop = page.locator('.modal-backdrop').first()
+    // The New UI's windows and dialogs sit on a .kit-scrim; the older modals on a .modal-backdrop.
+    const backdrop = page.locator('.modal-backdrop:visible, .kit-scrim:visible').first()
     if (!(await backdrop.isVisible().catch(() => false))) return
     const title = (await backdrop.innerText().catch(() => '')).split('\n')[0]
     journey.log(`LEFTOVER dialog closed: ${title}`)
-    const close = backdrop.locator('.modal-close-btn').first()
+    const close = backdrop.locator('.modal-close-btn, [data-kit-close]').first()
     if (await close.isVisible().catch(() => false)) await close.click().catch(() => {})
     else await page.keyboard.press('Escape')
     await page.waitForTimeout(500)
@@ -201,18 +245,15 @@ export async function closeLeftoverDialogs(journey) {
 }
 
 /**
- * Open the Model workspace on the project's model and come back with Finish -
- * what the app's own OP_MODEL_REFS_UNVERIFIED message tells the operator to do.
+ * Open the Design tab on the project's model and come back to Toolpath - what the app's
+ * own OP_MODEL_REFS_UNVERIFIED message tells the operator to do (open each referenced part once).
  */
 export async function revisitModel(journey) {
   const page = journey.page
-  await page.getByTestId('mode-tab-part').click()
-  await page.getByTestId('solids-workbench-root').waitFor({ timeout: 60_000 })
-  await waitUntil(async () => /model: ok/i.test(await page.getByTestId('workbench-status-strip').innerText().catch(() => ''))
-    && !/\b0 bodies\b/.test(await page.getByTestId('workbench-status-strip').innerText().catch(() => '0 bodies')),
-  { timeout: 120_000, what: 'the model to load in the Model workspace' })
-  journey.log(`MODEL revisited: ${(await page.getByTestId('workbench-status-strip').innerText()).replace(/\s+/g, ' ')}`)
-  await page.getByTestId('model-item-finish-btn').click()
-  await page.getByTestId('cam-workspace-host').waitFor({ timeout: 60_000 })
+  await page.getByTestId('ui2-tab-design').click()
+  const bodies = page.locator('[role=treeitem][data-testid^="model-body-"]')
+  await bodies.first().waitFor({ timeout: 120_000 })
+  journey.log(`MODEL revisited: ${await bodies.count()} bodies`)
+  await page.getByTestId('ui2-tab-toolpath').click()
   await page.waitForTimeout(1_000)
 }

@@ -29,7 +29,7 @@ function sketch(
   entities: SketchEntity[], constraints: SketchConstraint[], dimensions: SketchDimension[] = [],
 ): Sketch {
   return {
-    id: 'sk', layerId: 'layer', entities, constraints, dimensions,
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions,
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
 }
@@ -171,7 +171,7 @@ describe('collinear converges regardless of selection order (WO-1469 / BUG-499)'
     for (const [aId, bId] of [['A', 'B'], ['B', 'A']] as const) {
       const gcs = await createGcsWrapper()
       const sk: Sketch = {
-        id: 'sk', layerId: 'layer',
+        id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
         entities: [
           line('A', 0, 0, 10, 0), line('B', 4, 3, 9, 4),
           { id: 'C', kind: 'point', construction: false, at: { x: 5, y: 5 } },

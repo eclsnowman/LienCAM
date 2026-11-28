@@ -18,9 +18,9 @@ import { typedMock } from '../support/typedMock'
 // outside this test's subject and requires a WebGL context jsdom cannot supply.
 // Keep the page real while replacing only that rendering leaf, through the
 // module's real export contract.
-vi.mock('../../components/machine/ProgramPreview', () =>
+vi.mock('../../components/machine/ProgramPreview', async () =>
   typedMock<typeof import('../../components/machine/ProgramPreview')>({
-    ProgramPreview: () => <div data-testid="program-preview-stub" />,
+    ProgramPreview: (await import('../support/ProgramPreviewSlots')).ProgramPreviewSlots,
   }))
 
 const mem = new Map<string, string>()
@@ -71,7 +71,7 @@ function makeStock(): Stock {
   return { type: 'rectangular', width: 100, depth: 100, height: 20, origin: { x: 0, y: 0, z: 0 }, material: 'aluminum' } as unknown as Stock
 }
 /** `cuts` feed moves after the approach rapid: 2 for the compact program the
- *  pure table pins; more for the simulator runs so the job outlasts GRBL's
+ *  pure table pins; more for the simulator runs so the job outlasts the
  *  15-slot planner and the acks trickle in with real (fake-timer) motion. */
 function makeCutOp(id: string, name: string, type: Operation['type'], toolId: string, cuts: number): Operation {
   const moves = [move({ type: 'rapid', x: 10, y: 20, z: 5, role: 'rapid' })]
@@ -352,6 +352,12 @@ function listItems(): Array<{ index: string | null; status: string | null; text:
   }))
 }
 
+/** The owner 11-20: the run-from box keeps its title; the operation it starts in is the console line said when it opens. */
+function runFromSaid(line: number): string {
+  return [...useMachineControl.getState().consoleLines].reverse()
+    .find((l) => l.dir === 'rx' && l.text.startsWith(`Run from line ${line}:`))?.text ?? ''
+}
+
 function mount(): void {
   act(() => { useUiPrefs.setState({ machineCycleLogCollapsed: false }) })
   render(
@@ -366,7 +372,7 @@ function logRows(): Array<{ event: string; operation: string | null }> {
   return useMachineControl.getState().cycleEvents.map((e) => ({ event: e.event, operation: e.operation }))
 }
 
-/** Advance the simulator in small steps, recording every distinct operation
+/** Advance the simulator in 100 ms steps, recording every distinct operation
  *  text, until the predicate holds or the budget runs out. */
 async function runUntil(seen: string[], done: () => boolean, budgetMs = 240_000): Promise<void> {
   const sample = () => {
@@ -374,8 +380,8 @@ async function runUntil(seen: string[], done: () => boolean, budgetMs = 240_000)
     if (text !== null && seen[seen.length - 1] !== text) seen.push(text)
   }
   sample()
-  for (let t = 0; t < budgetMs && !done(); t += 20) {
-    await settle(20)
+  for (let t = 0; t < budgetMs && !done(); t += 100) {
+    await settle(100)
     sample()
   }
 }
@@ -388,7 +394,7 @@ describe('WO-382: operation-semantic progress through the real simulator session
   afterEach(teardown)
 
   it('direct load: armed shows the first operation; the run walks 1 -> 2 -> 3 -> all complete; the log names operations', async () => {
-    const { project, gcode, context } = post('direct', false, 40)
+    const { project, gcode, context } = post('direct', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('part.nc', gcode, context) })
     mount()
@@ -419,7 +425,7 @@ describe('WO-382: operation-semantic progress through the real simulator session
   }, 30_000)
 
   it('hold and resume keep the same operation and the log names it; Stop/Reset drops back to the line-only row', async () => {
-    const { project, gcode, context } = post('hold', false, 40)
+    const { project, gcode, context } = post('hold', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('part.nc', gcode, context) })
     mount()
@@ -444,7 +450,8 @@ describe('WO-382: operation-semantic progress through the real simulator session
     await settle(1500)
     expect(useMachineControl.getState().job.phase).toBe('empty')
     expect(operationText()).toBeNull()
-    expect(screen.getByTestId('control-progress-text').textContent).toBe('no program')
+    // Stop retains the loaded program for an explicit restart.
+    expect(screen.getByTestId('control-progress-text').textContent).toBe('Stopped, ready to restart')
 
     const rows = logRows()
     expect(rows.map((r) => r.event)).toEqual(['started', 'paused', 'resumed', 'stopped'])
@@ -454,7 +461,7 @@ describe('WO-382: operation-semantic progress through the real simulator session
   }, 30_000)
 
   it('run-from-line: the review names the operation, the armed row says Next, the run never claims a skipped operation', async () => {
-    const { project, gcode, context } = post('runfrom', false, 40)
+    const { project, gcode, context } = post('runfrom', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('part.nc', gcode, context) })
     mount()
@@ -470,7 +477,8 @@ describe('WO-382: operation-semantic progress through the real simulator session
     await act(async () => { fireEvent.click(screen.getByTestId('control-runfrom-toolask-now')) })
     await settle(100)
     expect(screen.getByTestId('control-runfrom-planbox')).toBeTruthy()
-    expect(screen.getByTestId('control-runfrom-operation').textContent).toBe(`Starts in ${LABEL.op2}.`)
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(new RegExp(`^Run from line ${target}\\b`))
+    expect(runFromSaid(target)).toContain(`Starts in ${LABEL.op2}.`)
     expect(useMachineControl.getState().armedFromLine).toBe(target)
     expect(operationText()).toBe(`Next: ${LABEL.op2}`)
     // The skipped operation is visible in the expanded list (no tooltip any more).
@@ -518,7 +526,7 @@ describe('WO-382: operation-semantic progress through the real simulator session
     await settle(100)
     expect(ctrl.jobProgress().phase).toBe('ready')
     expect(useMachineControl.getState().armedFromLine).toBe(7)
-    expect(screen.getByTestId('control-runfrom-operation').textContent).toBe(`Starts in ${LABEL.op1}.`)
+    expect(runFromSaid(7)).toContain(`Starts in ${LABEL.op1}.`)
     expect(operationText()).toBe(`Next: ${LABEL.op1}`)
   }, 30_000)
 
@@ -540,7 +548,7 @@ describe('WO-382: operation-semantic progress through the real simulator session
     act(() => { expect(getMachineController().startJob()).toBe(true) })
     await settle(300)
     expect(operationText()).toBeNull()
-    expect(screen.getByTestId('control-progress-text').textContent).toMatch(/^\d+\/\d+ \(\d+%\)/)
+    expect(screen.getByTestId('control-progress-text').textContent).toMatch(/^\d+\/\d+ moves · \d+% time/)
     expect(logRows()[0]).toEqual({ event: 'started', operation: null })
     act(() => { getMachineController().stopJob() })
     await settle(1500)
@@ -555,7 +563,7 @@ describe('WO-382: operation-semantic progress through the real simulator session
   })
 
   it('a WO-381 import behaves exactly like a direct load in Control', async () => {
-    const { project, exported } = post('import', false, 40)
+    const { project, exported } = post('import', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     const imported = importProgramContextFromGcode(exported)
     expect(imported.context?.source).toBe('verified-export')
@@ -604,7 +612,7 @@ describe('WO-382 (Operator review 2026-08-20): the operation list is a collapsed
   afterEach(teardown)
 
   it('collapsed by default: one compact line plus a chevron, no list, no tooltip', () => {
-    const { project, gcode, context } = post('collapsed', false, 40)
+    const { project, gcode, context } = post('collapsed', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('part.nc', gcode, context) })
     mount()
@@ -619,7 +627,7 @@ describe('WO-382 (Operator review 2026-08-20): the operation list is a collapsed
   })
 
   it('expand shows every operation in plan order with status and line span, in flow under the row', () => {
-    const { project, gcode, context } = post('expanded', false, 40)
+    const { project, gcode, context } = post('expanded', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('part.nc', gcode, context) })
     mount()
@@ -644,7 +652,7 @@ describe('WO-382 (Operator review 2026-08-20): the operation list is a collapsed
   })
 
   it('collapse hides the list again, and the choice survives a remount for the session', () => {
-    const { project, gcode, context } = post('remount', false, 40)
+    const { project, gcode, context } = post('remount', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('part.nc', gcode, context) })
     mount()
@@ -663,7 +671,7 @@ describe('WO-382 (Operator review 2026-08-20): the operation list is a collapsed
   })
 
   it('the expanded list follows the run: active / completed rows, held on the active row during a feed hold', async () => {
-    const { project, gcode, context } = post('follow', false, 40)
+    const { project, gcode, context } = post('follow', false, 18)
     act(() => { useCamStore.setState({ project, toolLibrary: project.toolLibrary }) })
     act(() => { loadMachineProgram('part.nc', gcode, context) })
     mount()

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 // WO-3060 / WO-1054: "a stop during execution must not become a completion".
 // Tier 2: the unmodified Bridge.cs/Machine.cs compiled with csc against the
@@ -13,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 const out = join(tmpdir(), 'liencam-wo3060-kit')
 const root = join(out, 'uccnc')
 const exe = join(out, 'liencam-bridge-sim.exe')
-const kit = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const kit = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 const bridgeDir = resolve('pendant/uccnc-bridge')
 const csc = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
@@ -45,13 +46,13 @@ function build() {
   copyFileSync(resolve('docs/machine/profiles/LienCNCV2.pro'), join(root, 'Profiles', 'LienCNCV2.pro'))
   writeFileSync(join(out, 'liencam-bridge.config.json'), JSON.stringify({ installRoot: root, profile: 'LienCNCV2.pro', board: -19 }))
   // An air run: no solids in the way, only the setter the kit always carries.
-  const board = JSON.parse(readFileSync(join(kit, 'sim-board.example.json'), 'utf8'))
+  const board = JSON.parse(readFileSync(fixturePath(join(kit, 'sim-board.example.json')), 'utf8'))
   board.boxes = board.boxes.filter((box: { name: string }) => box.name === 'setter')
   writeFileSync(join(out, 'sim-board.json'), JSON.stringify(board))
 }
 
 function simApiWithEstopInput() {
-  const stock = readFileSync(join(kit, 'SimUC100Api.cs'), 'utf8').replace(/\r\n/g, '\n')
+  const stock = readFileSync(fixturePath(join(kit, 'SimUC100Api.cs')), 'utf8').replace(/\r\n/g, '\n')
   const anchor = '        SStat.SpindleDir = spindleCcw;\n        return 0;\n'
   if (!stock.includes(anchor)) throw new Error('SimUC100Api.cs GetStatus changed shape - update the WO-3060 E-STOP input patch')
   const patched = stock.replace(anchor, [
@@ -179,7 +180,7 @@ describe.skipIf(!canRun)('WO-3060: a stop during execution never becomes a compl
     child = spawn(exe, ['--board', '-19', '--port', String(port)], { cwd: out, stdio: 'ignore', windowsHide: true })
     ws = await connect()
     await wait(500)
-    const machine = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+    const machine = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
     const definition = machine.controllerDefinition
     const provenance = definition.stated?.map((row: any) => row?.liencamProfileDriftProvenance)
       .find((row: unknown) => row && typeof row === 'object') ?? {}

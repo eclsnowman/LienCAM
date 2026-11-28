@@ -226,11 +226,13 @@ describe('WO-1075 the builder is the only parser: feeds and canned cycles', () =
       ['rapid', [5, 5, 10], [5, 5, 2], null],
       ['feed', [5, 5, 2], [5, 5, -1], 600],
       ['rapid', [5, 5, -1], [5, 5, 2], null],
-      ['rapid', [5, 5, 2], [5, 5, -1], null],
-      ['feed', [5, 5, -1], [5, 5, -4], 600],
+      // E1 (Architect 2026-11-17): the rapid back down stops 0.5 mm above the depth reached,
+      // as the drill toolpath does (was: onto the depth, -1 and -4).
+      ['rapid', [5, 5, 2], [5, 5, -0.5], null],
+      ['feed', [5, 5, -0.5], [5, 5, -4], 600],
       ['rapid', [5, 5, -4], [5, 5, 2], null],
-      ['rapid', [5, 5, 2], [5, 5, -4], null],
-      ['feed', [5, 5, -4], [5, 5, -5], 600],
+      ['rapid', [5, 5, 2], [5, 5, -3.5], null],
+      ['feed', [5, 5, -3.5], [5, 5, -5], 600],
       // G98 returns to the height the cycle was invoked from, not to R.
       ['rapid', [5, 5, -5], [5, 5, 10], null],
     ])

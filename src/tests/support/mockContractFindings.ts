@@ -44,7 +44,6 @@ const CNCVIEWPORT_KEYS = [
 
 const RECORDER_UNOBSERVED_KEYS = [
   'src/tests/components/projectOpenTiming.ui86.test.tsx::../../components/model3d/SolidsWorkbenchPage',
-  'src/tests/examples/_exampleGenerate.probe.test.ts::../../cam3d/input/stepTessellatorWorker',
   'src/tests/viewport/modeTabStripSketchSelectedOpen.navSketchTabSelection.test.tsx::../../components/model3d/SolidsWorkbenchPage',
 ] as const
 

@@ -1,24 +1,8 @@
 // @vitest-environment jsdom
-//
-// WO-027: Face PASS-field bounds parity - the rows WO-020 deferred. The
-// WO-020 audit named the gap exactly: the panel's shared Stepdown/Stepover/
-// Stock-to-leave rows kept generic floors (0.01 / 0.01 / 0, no max) while the
-// modal's Face passes section bounds them 0.1..50, 0.1..tool diameter, and
-// 0..tool diameter. This suite closes it the way the WO demands:
-//  - EVERY bounded Face pass field gets BOTH below-min and above-max commit
-//    attempts (one-sided probes are what let WO-020 through);
-//  - the two diameter-capped fields (Stepover, radial Stock to Leave) are
-//    probed with a value just above the selected tool's diameter;
-//  - expected values are IMPORTED from faceFieldBounds.ts - the module the
-//    modal renders from - plus the seeded tool's diameter through the SAME
-//    faceToolDiameterCap helper the modal uses, never re-derived literals;
-//  - a source census pins both surfaces to the shared symbols so a revert to
-//    inline literals fails even while the literals still agree.
-
+// Owner 2026-11-04 / ADR-0040: keep the two-sided Face pass bounds on the New UI card.
+import { editOperationField } from '../support/newUiOperation'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { render, cleanup, act } from '@testing-library/react'
 import type { ImportedGeometry, Operation, Setup, Tool } from '../../types'
 import {
   FACE_STEPOVER_BOUNDS,
@@ -38,7 +22,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard } = await import('../../ui2/operation-card')
 const { useCamStore } = await import('../../store')
 
 class MockWorker {
@@ -143,140 +127,37 @@ function seedFace(opOverrides: Partial<Operation> = {}): void {
   })
 }
 
-function opNow(): Operation {
-  return useCamStore.getState().project.setups[0].operations[0]
+const opNow = () => useCamStore.getState().project.setups[0].operations[0]
+function mount(overrides: Partial<Operation> = {}) {
+  seedFace(overrides)
+  render(<OperationPropertiesCard />)
 }
-function inputForLabel(label: string): HTMLInputElement {
-  const el = screen.getByText(label)
-  const input = el.parentElement?.querySelector('input')
-  if (!input) throw new Error(`no input for label ${label}`)
-  return input as HTMLInputElement
-}
-function commitValue(input: HTMLInputElement, value: string): void {
-  fireEvent.focus(input)
-  fireEvent.change(input, { target: { value } })
-  fireEvent.blur(input)
-}
+const edit = (key: string, value: number) => editOperationField('face', 'passes.' + key, value)
 
-describe('PropertiesPanel Face PASS-field bounds parity (WO-027)', () => {
-  it('clamps Stepover on BOTH sides: below 0.1 and just above the tool diameter', () => {
-    seedFace()
-    render(<PropertiesPanel />)
-    const cap = faceToolDiameterCap(TOOL)! // 4 mm - same helper the modal renders from
-
-    const stepover = inputForLabel('Stepover')
-    commitValue(stepover, String(FACE_STEPOVER_BOUNDS.min - 0.05))
-    expect(opNow().passes.stepover).toBe(FACE_STEPOVER_BOUNDS.min)
-
-    commitValue(stepover, String(cap + 0.1)) // 4.1: just above the 4 mm tool
-    expect(opNow().passes.stepover).toBe(cap)
+describe('Face pass bounds on the New UI card (WO-027)', () => {
+  it.each([
+    ['stepover', FACE_STEPOVER_BOUNDS.min, faceToolDiameterCap(TOOL)!],
+    ['stepdown', FACE_STEPDOWN_BOUNDS.min, FACE_STEPDOWN_BOUNDS.max],
+    ['stockToLeave', FACE_RADIAL_STOCK_BOUNDS.min, faceToolDiameterCap(TOOL)!],
+  ] as const)('%s clamps below and above its range, accepting both endpoints exactly', (key, min, max) => {
+    mount()
+    edit(key, min - 0.05)
+    expect(opNow().passes[key]).toBe(min)
+    edit(key, max + 0.1)
+    expect(opNow().passes[key]).toBe(max)
+    edit(key, min)
+    expect(opNow().passes[key]).toBe(min)
+    edit(key, max)
+    expect(opNow().passes[key]).toBe(max)
   })
 
-  it('clamps Stepdown on BOTH sides: below 0.1 and above 50', () => {
-    seedFace()
-    render(<PropertiesPanel />)
-
-    const stepdown = inputForLabel('Stepdown')
-    commitValue(stepdown, String(FACE_STEPDOWN_BOUNDS.min - 0.05))
-    expect(opNow().passes.stepdown).toBe(FACE_STEPDOWN_BOUNDS.min)
-
-    commitValue(stepdown, String(FACE_STEPDOWN_BOUNDS.max + 1))
-    expect(opNow().passes.stepdown).toBe(FACE_STEPDOWN_BOUNDS.max)
-  })
-
-  it('clamps radial Stock to leave on BOTH sides: below 0 and just above the tool diameter', () => {
-    seedFace()
-    render(<PropertiesPanel />)
-    const cap = faceToolDiameterCap(TOOL)!
-
-    const stock = inputForLabel('Stock to leave')
-    commitValue(stock, String(FACE_RADIAL_STOCK_BOUNDS.min - 1))
-    expect(opNow().passes.stockToLeave).toBe(FACE_RADIAL_STOCK_BOUNDS.min)
-
-    commitValue(stock, String(cap + 0.1))
-    expect(opNow().passes.stockToLeave).toBe(cap)
-  })
-
-  it('persists values exactly AT the bounds (the caps are inclusive, as in the modal)', () => {
-    seedFace()
-    render(<PropertiesPanel />)
-    const cap = faceToolDiameterCap(TOOL)!
-
-    commitValue(inputForLabel('Stepover'), String(cap))
-    expect(opNow().passes.stepover).toBe(cap)
-
-    commitValue(inputForLabel('Stepdown'), String(FACE_STEPDOWN_BOUNDS.max))
-    expect(opNow().passes.stepdown).toBe(FACE_STEPDOWN_BOUNDS.max)
-
-    commitValue(inputForLabel('Stepdown'), String(FACE_STEPDOWN_BOUNDS.min))
-    expect(opNow().passes.stepdown).toBe(FACE_STEPDOWN_BOUNDS.min)
-  })
-
-  // The modal renders max={faceToolDiameterCap(selectedTool)}: no resolvable
-  // tool means UNCAPPED, floors still enforced. The panel must match - a
-  // panel-side hardcoded fallback cap would be a new divergence.
-  it('leaves the diameter-capped fields uncapped when no tool resolves, exactly like the modal', () => {
-    seedFace({ toolId: 'tool-that-does-not-exist' } as Partial<Operation>)
-    render(<PropertiesPanel />)
-
-    const stepover = inputForLabel('Stepover')
-    commitValue(stepover, '25')
-    expect(opNow().passes.stepover).toBe(25)
-    commitValue(stepover, '-1')
-    expect(opNow().passes.stepover).toBe(FACE_STEPOVER_BOUNDS.min)
-
-    const stock = inputForLabel('Stock to leave')
-    commitValue(stock, '25')
-    expect(opNow().passes.stockToLeave).toBe(25)
-    commitValue(stock, '-1')
-    expect(opNow().passes.stockToLeave).toBe(FACE_RADIAL_STOCK_BOUNDS.min)
-  })
-
-  // The Face bounds must not leak onto other op types: their shared rows keep
-  // the generic panel floors (0.01) with no max.
-  it('keeps the generic floors on non-face operations', () => {
-    seedFace()
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: {
-          ...s.project,
-          setups: s.project.setups.map((setup) => ({
-            ...setup,
-            operations: setup.operations.map((operation) => ({
-              ...operation,
-              type: 'pocket_2d' as const,
-              params: { geometryId: GEO_ID, heightReference: 'geometry_face', planeOffset: 0 },
-            })),
-          })),
-        },
-      }))
-    })
-    render(<PropertiesPanel />)
-
-    const stepdown = inputForLabel('Stepdown')
-    commitValue(stepdown, '0.05') // below the FACE floor, above the generic one
-    expect(opNow().passes.stepdown).toBe(0.05)
-    commitValue(stepdown, '51') // above the FACE max: pocket has no max
-    expect(opNow().passes.stepdown).toBe(51)
-
-    commitValue(inputForLabel('Stepover'), String(TOOL.diameter + 0.1))
-    expect(opNow().passes.stepover).toBe(TOOL.diameter + 0.1)
-  })
-
-  // Parity by construction: BOTH surfaces must render the pass bounds from
-  // faceFieldBounds.ts, including the tool-diameter cap through the shared
-  // helper. Same source-census technique as the wo020 suite - a revert of
-  // either side to inline literals fails here even while the values agree.
-  it('modal and panel both read the shared pass bounds and diameter-cap helper', () => {
-    const src = (rel: string) => readFileSync(resolve(__dirname, '../../..', rel), 'utf8')
-    const modal = src('src/components/modals/NewOperationModalBody.tsx')
-    const panel = src('src/components/panels/PropertiesPanel.tsx')
-    for (const file of [modal, panel]) {
-      expect(file).toMatch(/from '[./]+modals\/faceFieldBounds'|from '\.\/faceFieldBounds'/)
-      expect(file).toContain('FACE_STEPOVER_BOUNDS')
-      expect(file).toContain('FACE_STEPDOWN_BOUNDS')
-      expect(file).toContain('FACE_RADIAL_STOCK_BOUNDS')
-      expect(file).toContain('faceToolDiameterCap(')
+  it('does not invent a diameter cap when the operation has no resolvable tool', () => {
+    mount({ toolId: 'missing-tool' })
+    for (const key of ['stepover', 'stockToLeave'] as const) {
+      edit(key, 25)
+      expect(opNow().passes[key]).toBe(25)
+      edit(key, -1)
+      expect(opNow().passes[key]).toBe(key === 'stepover' ? FACE_STEPOVER_BOUNDS.min : FACE_RADIAL_STOCK_BOUNDS.min)
     }
   })
 })

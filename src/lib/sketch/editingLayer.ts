@@ -13,9 +13,16 @@
 
 import type { Sketch } from './types'
 
+// WO-3357: one sketch holds many layers - EVERY layer of the open document is
+// live, so the result is all of their ids joined by SKETCH_EDIT_LAYER_SEPARATOR
+// (still a primitive, so the Viewport selector stays cheap).
+export const SKETCH_EDIT_LAYER_SEPARATOR = '\u0000'
+
 export function sketchEditingLayerId(s: {
   viewer: { mode: string }
   activeSketch: Sketch | null
 }): string | null {
-  return s.viewer.mode === 'sketch' && s.activeSketch ? s.activeSketch.layerId : null
+  return s.viewer.mode === 'sketch' && s.activeSketch
+    ? s.activeSketch.layers.map((l) => l.id).join(SKETCH_EDIT_LAYER_SEPARATOR)
+    : null
 }

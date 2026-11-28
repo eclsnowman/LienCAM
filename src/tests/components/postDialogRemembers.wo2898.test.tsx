@@ -21,7 +21,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 } })
 const { useCamStore } = await import('../../store')
 const { removeRegisteredLocalData } = await import('../../store/persistedKeys')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const initial = useCamStore.getState()
 const tool = makeTool()
 
@@ -51,12 +51,11 @@ function editOperations(edit: (ops: Operation[]) => Operation[]) {
     useCamStore.setState({ project: nextProject })
   })
 }
-const openDialog = () => act(() => useCamStore.getState().openModal('post-process'))
+const openDialog = () => openPostCard()
 const closeDialog = () => act(() => useCamStore.getState().closeModal())
-const picker = () => screen.getByTestId('post-definition-select')
+
 function choosePost(id: string) {
-  fireEvent.click(picker())
-  fireEvent.click(screen.getByTestId(`post-definition-select-option-${id}`))
+  fireEvent.change(postSelect(), { target: { value: id } })
 }
 const tick = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
 function ticks(): Record<string, boolean> {
@@ -79,7 +78,7 @@ afterEach(() => {
 describe('WO-2898 Post dialog remembers the last post and selection', () => {
   it('opens on the setup machine post with every operation ticked the first time', () => {
     openDialog()
-    expect(picker().textContent).toContain('GRBL')
+    expect(selectedPostLabel()).toContain('GRBL')
     expect(ticks()).toEqual({ 'Facing 1': true, 'Contour 2': true, 'Thread Mill 3': true })
   })
 
@@ -89,8 +88,8 @@ describe('WO-2898 Post dialog remembers the last post and selection', () => {
     fireEvent.click(tick('Thread Mill 3'))
     closeDialog()
     openDialog()
-    expect(picker().textContent).toContain('UCCNC')
-    expect(screen.getByRole('button', { name: 'Export .nc' })).toBeTruthy()
+    expect(selectedPostLabel()).toContain('UCCNC')
+    expect(screen.getByTestId('post-export')).toBeTruthy()
     expect(ticks()).toEqual({ 'Facing 1': true, 'Contour 2': true, 'Thread Mill 3': false })
   })
 
@@ -117,13 +116,13 @@ describe('WO-2898 Post dialog remembers the last post and selection', () => {
     vi.spyOn(window, 'prompt').mockReturnValue('My UCCNC')
     openDialog()
     choosePost('uccnc')
-    fireEvent.click(screen.getByRole('button', { name: 'New / Save Post As...' }))
-    expect(picker().textContent).toContain('My UCCNC')
+    runPostCommand('post.savePostAs')
+    expect(selectedPostLabel()).toContain('My UCCNC')
     closeDialog()
     removeRegisteredLocalData('userPosts')
     openDialog()
-    expect(picker().textContent).toContain('GRBL')
-    expect(picker().textContent).not.toContain('My UCCNC')
+    expect(selectedPostLabel()).toContain('GRBL')
+    expect(selectedPostLabel()).not.toContain('My UCCNC')
   })
 
   it('starts another project on the defaults', () => {
@@ -133,7 +132,7 @@ describe('WO-2898 Post dialog remembers the last post and selection', () => {
     closeDialog()
     seed('another-project')
     openDialog()
-    expect(picker().textContent).toContain('GRBL')
+    expect(selectedPostLabel()).toContain('GRBL')
     expect(ticks()).toEqual({ 'Facing 1': true, 'Contour 2': true, 'Thread Mill 3': true })
   })
 
@@ -147,8 +146,12 @@ describe('WO-2898 Post dialog remembers the last post and selection', () => {
         target: { files: [{ name: 'router-inch.pp', size: source.length, text: async () => source }] },
       })
     })
-    const units = (value: 'mm' | 'inch') =>
-      document.querySelector(`input[name="post-export-units"][value="${value}"]`) as HTMLInputElement
+    // Rule 7 repin (11-05 kit move): export units are the kit Segmented, radio-role segments
+    // that say their state in aria-checked; `.checked` reads it so the assertions stay as they were.
+    const units = (value: 'mm' | 'inch') => {
+      const segment = screen.getByTestId(`post-export-units-${value}`)
+      return Object.assign(segment, { get checked() { return segment.getAttribute('aria-checked') === 'true' } })
+    }
     if (screen.getByTestId('disclosure-output-format').getAttribute('aria-expanded') === 'false') {
       fireEvent.click(screen.getByTestId('disclosure-output-format'))
     }
@@ -172,3 +175,5 @@ describe('WO-2898 Post dialog remembers the last post and selection', () => {
     expect(JSON.stringify(useCamStore.getState().project)).not.toMatch(/uccnc/i)
   })
 })
+
+const { openPostCard, postSelect, selectedPostLabel, runPostCommand } = await import('../support/newUiPost')

@@ -1,17 +1,13 @@
 import {
-  engagedForLoop, engagedForMaterialSide, flipSide, flipWinding, foldForSpindle, loopWindingFor,
+  engagedForLoop, engagedForMaterialSide, flipSide, foldForSpindle, loopWindingFor,
   materialSideFor, spindleForCutHand,
   type LoopWinding, type MaterialSide, type MillingDirection, type SpindleRotation,
 } from './rules'
 import { FAMILY_POLICY, familyFolds, resolveFlags, type DirectionFamily, type DirectionFlags } from './policy'
 
-// WO-3003 (alpha.3 A3-14, P2 parity slice): one direction service defined by the
-// engaged side. In: the loop (closure, winding), the material fact, the
-// operator's preference and the cutter hand. Out: the traversal, the engaged side
-// computed from the geometry alone, whether the fold was applied, and one-line
-// notices. It never refuses an operator input; with every flag off it returns
-// exactly what today's engine does, including the rows whose label does not
-// name the side they engage (BL-397), which it reports instead of correcting.
+// One direction service defined by the engaged side (DI3). Pocket and Face use
+// the remaining-material fact under MD-71 (Owner 2026-11-21). Other carded
+// policies retain their existing behavior until their separate decisions.
 
 export type DirectionPreference = MillingDirection | 'both_ways' | 'as_drawn' | 'auto'
 export type ResolvedPreference = MillingDirection | 'both_ways' | 'as_drawn'
@@ -168,22 +164,24 @@ export function resolveDirection(request: DirectionRequest, flagInput?: Partial<
   }
 
   if (family === 'face') {
-    const single = planner === 'both_ways' ? undefined : planner
-    if (role === 'face-zigzag' || (role === 'face-linear' && !single)) {
+    if (role === 'face-zigzag' || (role === 'face-linear' && planner === 'both_ways')) {
       result.engaged = 'both'
       return result
     }
+    const direction = planner === 'both_ways' ? fold('climb') : planner as MillingDirection
+    result.materialSide = materialSideFor(direction)
+    result.materialSource = 'fill-order'
     if (role === 'face-linear' || role === 'face-one-way') {
-      result.travelPlusX = single !== 'conventional'
-      return result
+      // Rows normally advance toward +Y': stock is left of a drawn +X' pass.
+      // Reversing the row advance supplies the opposite material fact.
+      const side = material?.sideOfDrawn ?? 'left'
+      result.travelPlusX = side === result.materialSide
+      result.engaged = engagedForMaterialSide(result.travelPlusX ? side : flipSide(side), spindle)
+    } else {
+      // Offset rings and the spiral advance inward, leaving stock inside.
+      const inside = material?.inside ?? true
+      wind(loopWindingFor(direction, inside), inside)
     }
-    // Rings and the spiral advance outside-in: the standing stock is inside each ring.
-    const ringDirection: MillingDirection = role === 'face-spiral'
-      ? fold(selected === 'both_ways' ? 'climb' : selected)
-      : single === 'conventional' ? 'conventional' : 'climb'
-    wind(flags.labels_mean_engaged_side
-      ? loopWindingFor(ringDirection, true)
-      : ringDirection === 'climb' ? 'ccw' : 'cw', true)
     return judged(result)
   }
 
@@ -191,23 +189,11 @@ export function resolveDirection(request: DirectionRequest, flagInput?: Partial<
   result.materialSide = materialSideFor(direction)
 
   if (family === 'pocket') {
-    if (role === 'pocket-rough-ring') {
-      // Outside-in rings hold the stock inside; inside-out rings have it outside.
-      const inside = (request.fill ?? 'outside_in') === 'outside_in'
-      wind(flags.labels_mean_engaged_side
-        ? loopWindingFor(direction, inside)
-        : direction === 'conventional' ? 'cw' : 'ccw', inside)
-      result.materialSource = 'fill-order'
-    } else if (role === 'pocket-island-wall') {
-      wind(direction === 'conventional' ? 'ccw' : 'cw', true)
-    } else {
-      // The outer wall finish keeps its path for climb and reverses it for conventional.
-      result.reverse = direction === 'conventional'
-      if (loop?.winding) {
-        result.winding = result.reverse ? flipWinding(loop.winding) : loop.winding
-        result.engaged = engagedForLoop(result.winding, false, spindle)
-      }
-    }
+    const inside = material?.inside ?? (role === 'pocket-rough-ring'
+      ? (request.fill ?? 'outside_in') === 'outside_in'
+      : role === 'pocket-island-wall')
+    wind(loopWindingFor(direction, inside), inside)
+    result.materialSource = 'fill-order'
     return judged(result)
   }
 

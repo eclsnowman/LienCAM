@@ -33,7 +33,7 @@ function blockSketch(): Sketch {
       ],
     },
   }
-  return { id: 'sk', layerId: 'L', entities: [block], constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [block], constraints: [], dimensions: [], solveStatus: null }
 }
 
 // A v12 project fixture whose imported-geometry layer carries a block sketch.
@@ -76,7 +76,7 @@ function defInstanceSketch(): Sketch {
     members: { entities: [], constraints: [], dimensions: [] },
   }
   return {
-    id: 'sk', layerId: 'L', entities: [instA, instB], constraints: [], dimensions: [],
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [instA, instB], constraints: [], dimensions: [],
     blockDefs: { 'def-1': def }, solveStatus: null,
   }
 }
@@ -121,8 +121,8 @@ describe('SKC-BLOCKS schema v13 migration (single-use block entity kind)', () =>
 })
 
 describe('SKC-BLOCKS schema v14 migration (block definitions + instances)', () => {
-  it('CURRENT schema is v19 while the v14 chain step still owns definitions/instances', () => {
-    expect(CURRENT_PROJECT_SCHEMA_VERSION).toBe(19)
+  it('CURRENT schema is v20 (WO-3357 sketch layers) while the v14 chain step still owns definitions/instances', () => {
+    expect(CURRENT_PROJECT_SCHEMA_VERSION).toBe(20)
     const blockStep = projectMigrations.find((migration) => migration.to === 14)
     expect(blockStep).toBeDefined()
     expect(blockStep!.description.toLowerCase()).toMatch(/definition|instance/)

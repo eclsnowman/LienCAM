@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 // Release gate G8 (WO-2848): after the capture routes have re-shot the Help
 // pictures and site media in place, keep ONLY the visibly changed ones.
 //   node tools/capture/help/g8-compare.mjs [--base <ref>] [--evidence <dir>]
@@ -16,7 +17,7 @@ import { measurePixels, CHANNEL_THRESHOLD, AREA_THRESHOLD } from './compare.mjs'
 const argv = process.argv.slice(2)
 const opt = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback }
 const git = (...args) => execFileSync('git', args, { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 })
-const root = opt('--evidence', 'src/tests/evidence/WO-2848')
+const root = opt('--evidence', '.test-scratch/src/tests/evidence/WO-2848')
 const base = opt('--base', git('merge-base', 'HEAD', 'main').toString().trim())
 const run = JSON.parse(fs.readFileSync(`${root}/run.json`, 'utf8'))
 const runStart = Date.parse(run.startedAt)
@@ -25,7 +26,7 @@ const HEADER_ROWS = 45, HEADER_PIXELS = 300
 const scoresPath = `${root}/scores.json`
 const previous = fs.existsSync(scoresPath) ? Object.fromEntries(JSON.parse(fs.readFileSync(scoresPath, 'utf8')).images.map(r => [r.file, r])) : {}
 const pairs = `${root}/pairs`
-fs.mkdirSync(pairs, { recursive: true })
+fs.mkdirSync(runEvidencePath(pairs), { recursive: true })
 
 const tracked = git('ls-tree', '-r', '--name-only', base, '--', 'public/help', 'docs/media').toString().split('\n')
   .filter(f => /^public\/help\/.+\.webp$/.test(f) || /^docs\/media\/(hero\.webp|S\d+\.(png|webp)|SP\.png)$/.test(f))
@@ -37,7 +38,7 @@ for (const file of tracked) {
   if (!fresh) {
     const prior = previous[file]
     if (prior && prior.status !== 'not-reshot') { results.push(prior); continue }
-    if (!fs.existsSync(file) || !fs.readFileSync(file).equals(before)) fs.writeFileSync(file, before)
+    if (!fs.existsSync(file) || !fs.readFileSync(file).equals(before)) fs.writeFileSync(runEvidencePath(file), before)
     results.push({ file, key, status: 'not-reshot' })
     continue
   }
@@ -58,21 +59,21 @@ for (const file of tracked) {
     record.before = `${pairs}/${key}.before.png`
     record.after = `${pairs}/${key}.after.png`
     record.difference = `${pairs}/${key}.diff.png`
-    await sharp(before).png().toFile(record.before)
-    await sharp(after).png().toFile(record.after)
-    await sharp(score.mask, { raw: { width, height, channels: 3 } }).png().toFile(record.difference)
+    await sharp(before).png().toFile(runEvidencePath(record.before))
+    await sharp(after).png().toFile(runEvidencePath(record.after))
+    await sharp(score.mask, { raw: { width, height, channels: 3 } }).png().toFile(runEvidencePath(record.difference))
   } else {
     // Below the noise threshold: the committed picture stays, byte-identical.
-    if (scratch) { fs.mkdirSync(scratch, { recursive: true }); fs.writeFileSync(path.join(scratch, key + path.extname(file)), after) }
-    fs.writeFileSync(file, before)
+    if (scratch) { fs.mkdirSync(runEvidencePath(scratch), { recursive: true }); fs.writeFileSync(runEvidencePath(path.join(scratch, key + path.extname(file))), after) }
+    fs.writeFileSync(runEvidencePath(file), before)
     const old = new Date(runStart - 1000)
     fs.utimesSync(file, old, old)
-    for (const ext of ['before', 'after', 'diff']) fs.rmSync(`${pairs}/${key}.${ext}.png`, { force: true })
+    for (const ext of ['before', 'after', 'diff']) fs.rmSync(runEvidencePath(`${pairs}/${key}.${ext}.png`), { force: true })
   }
   results.push(record)
 }
 const changed = results.filter(r => r.status === 're-shot')
-fs.writeFileSync(scoresPath, JSON.stringify({ workOrder: 'WO-2848', base, runStartedAt: run.startedAt, channelThreshold: CHANNEL_THRESHOLD, areaThreshold: AREA_THRESHOLD, headerRule: { rows: HEADER_ROWS, minChangedPixels: HEADER_PIXELS, applies: '1920-wide whole frames' }, comparison: 'whole frame, both contained on a common canvas; dimension changes always count; a changed header strip always counts', images: results }, null, 2) + '\n')
+fs.writeFileSync(runEvidencePath(scoresPath), JSON.stringify({ workOrder: 'WO-2848', base, runStartedAt: run.startedAt, channelThreshold: CHANNEL_THRESHOLD, areaThreshold: AREA_THRESHOLD, headerRule: { rows: HEADER_ROWS, minChangedPixels: HEADER_PIXELS, applies: '1920-wide whole frames' }, comparison: 'whole frame, both contained on a common canvas; dimension changes always count; a changed header strip always counts', images: results }, null, 2) + '\n')
 
 // Contact sheet: one PNG grid (BEFORE | AFTER | DIFFERENCE per row) + an HTML page.
 const esc = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
@@ -84,7 +85,7 @@ if (changed.length) {
     cells.push({ input: Buffer.from(`<svg width="1440" height="${labelH}"><rect width="1440" height="${labelH}" fill="#202734"/><text x="8" y="24" font-size="16" font-family="Arial" fill="white">${esc(r.file)}: BEFORE | AFTER | DIFFERENCE - ${(100 * r.changedFraction).toFixed(2)}% changed, ${r.beforeDimensions.join('x')} -&gt; ${r.afterDimensions.join('x')}</text></svg>`), left: 0, top })
     for (const [c, p] of [r.before, r.after, r.difference].entries()) cells.push({ input: await sharp(p).resize(cellW, cellH, { fit: 'contain', background: '#101217' }).png().toBuffer(), left: c * cellW, top: top + labelH })
   }
-  await sharp({ create: { width: 1440, height: changed.length * (cellH + labelH), channels: 3, background: '#101217' }, limitInputPixels: false }).composite(cells).png().toFile(`${root}/contact-sheet.png`)
+  await sharp({ create: { width: 1440, height: changed.length * (cellH + labelH), channels: 3, background: '#101217' }, limitInputPixels: false }).composite(cells).png().toFile(runEvidencePath(`${root}/contact-sheet.png`))
 }
 const rel = p => path.relative(root, p).replaceAll('\\', '/')
 let html = '<!doctype html><meta charset="utf-8"><title>WO-2848 G8 picture review</title><style>body{background:#12151b;color:#eee;font:15px Arial;margin:24px}img{width:100%}table{width:100%;table-layout:fixed}td{vertical-align:top}a{color:#8cf}h2{margin-top:32px}</style>'
@@ -94,5 +95,5 @@ html += `<h2>Header-only changes (${changed.filter(r => r.headerOnly).length}): 
 for (const r of changed.filter(r => r.headerOnly)) html += `<h3>${esc(r.file)} - ${r.headerPixels} header pixels</h3><table><tr>${[r.before, r.after, r.difference].map(p => `<td><a href="${rel(p)}"><img src="${rel(p)}"></a></td>`).join('')}</tr></table>`
 html += `<h2>Unchanged (${results.filter(r => r.status === 'unchanged').length})</h2><p>${results.filter(r => r.status === 'unchanged').map(r => esc(r.file)).join(', ')}</p>`
 html += `<h2>Not re-shot - old picture kept (${results.filter(r => r.status === 'not-reshot').length})</h2><p>${results.filter(r => r.status === 'not-reshot').map(r => esc(r.file)).join(', ')}</p>`
-fs.writeFileSync(`${root}/contact-sheet.html`, html)
+fs.writeFileSync(runEvidencePath(`${root}/contact-sheet.html`), html)
 console.log(JSON.stringify({ total: results.length, reshot: changed.length, unchanged: results.filter(r => r.status === 'unchanged').length, notReshot: results.filter(r => r.status === 'not-reshot').length, changed: changed.map(r => r.file) }, null, 2))

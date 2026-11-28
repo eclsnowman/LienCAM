@@ -16,7 +16,7 @@
 //   chamferWidth  — desired Z depth below the reference face (mm).
 //                   This is what the operator sets to control how deep the bevel goes.
 //
-//   tipOffset     — extra Z depth beyond chamferWidth (mm), default 0.
+//   tipOffset     — extra Z depth beyond chamferWidth (mm), default 0.5.
 //                   Moving deeper lifts the cutting contact point up the flute to a
 //                   larger effective radius, improving surface speed and finish quality.
 //                   This does NOT change the visual chamfer depth — it shifts the tool
@@ -53,60 +53,39 @@
 //     Outer + climb        → reverse (CW)
 //     Inner + conventional → reverse (CW)
 
-import { offsetPolygon, ensureCCW, toolHalfAngleRad } from './geometry'
+import { proveProfileLinks } from './profileLinking'
+import { entryFallback, entrySkipMessage, zigzagEntry } from '../../kernel/notices/entryReport'
+import { offsetPolygon, ensureCCW, toolHalfAngleRad, pointInPolygon } from './geometry'
 import { resolveHeights } from './heights'
 import { resolveFeedrates } from './feedrates'
 import { directionForTool } from '../tool/cutHand'
-import { loopWindingFor } from './millingDirection'
+import { loopWindingFor, materialSideFor } from './millingDirection'
+import { chamferClosedSide, chamferOpenSide, chamferTargetLoops, offsetOpenPath } from './chamferSide'
 import type { ToolpathMove } from './types'
 import type { Vec2 } from '../../types'
 import type { ChamferWorkerPayload } from './types'
-import { checkClearSpaceCandidateSweep, checkChamferEngagementSweep, type ClearSpaceCandidateSweep, type ClearSpaceCandidateReport, type ChamferCutSweep } from './holderClearance'
+import { checkClearSpaceCandidateSweep } from './holderClearance'
 import { prepareChamferClearSpace, trimToolpathToToolReach, type ToolReachInputs } from './holderClearanceGate'
 import {
-  rapidEntry,
   plungeTo,
   rampTo,
   rampDescent,
   cutLoopWithOverlap,
-  retractFrom,
   entryMaterialOf,
   entryStartZ,
   hopTo,
   liftTo,
 } from './moves'
 
-/** Optional diagnostic sink; the production worker does not supply one. No
- * observer result participates in candidate selection or movement generation. */
-export type ChamferClearSpaceStage =
-  | 'loop-input' | 'anchor-edge' | 'cut-engagement' | 'overlap-edge' | 'overlap-edge-length'
-  | 'exit-engagement' | 'exit-to-retract' | 'exit-to-clearance'
-  | 'previous-transfer' | 'approach-to-retract' | 'approach-to-feed' | 'entry-descent' | 'entry-engagement'
-type ObservationPoint = { x: number; y: number; z: number }
-export interface ChamferClearSpaceObservation {
-  loopId: string
-  loopIndex: number
-  anchorIndex: number
-  stage: ChamferClearSpaceStage
-  segmentIndex?: number
-  from?: ObservationPoint
-  to?: ObservationPoint
-  report?: ClearSpaceCandidateReport
-  structural?: {
-    reason: 'invalid-loop-input' | 'degenerate-anchor-edge' | 'overlap-edge-not-found' | 'degenerate-overlap-edge'
-    endpoint?: ObservationPoint
-    edgeIndex?: number
-    edgeFrom?: Vec2
-    edgeTo?: Vec2
-    edgeLength?: number
-  }
-}
+export type { ProfileEntryObservation as ChamferClearSpaceObservation, ProfileEntryStage as ChamferClearSpaceStage } from './profileEntry'
+import { planProfilePass, proveProfileWorkholding, type ProfileEntryObservation as ChamferClearSpaceObservation } from './profileEntry'
 
 export function buildChamferToolpath(
   payload: ChamferWorkerPayload,
   onProgress?: (fraction: number, phase?: string) => void,
   notify?: (message: string) => void,
   observe?: (event: ChamferClearSpaceObservation) => void,
+  deferLinksToWorker = false,
 ): ToolpathMove[] {
   const { params, heights, linking, tool, loops, wcsOrigin } = payload
   const plannerDirection = directionForTool(params.direction, tool)
@@ -127,7 +106,7 @@ export function buildChamferToolpath(
 
   const { chamferWidth, tipOffset, overlapMm } = params
 
-  const { feedRate, plungeRate } = resolveFeedrates(
+  const { feedRate, plungeRate, rampRate, leadInRate, leadOutRate } = resolveFeedrates(
     tool, payload.feedrateOverride,
   )
 
@@ -146,8 +125,13 @@ export function buildChamferToolpath(
   const startAt = (p: Vec2) => entryStartZ(material, p, reach, zCut)
 
   const moves: ToolpathMove[] = []
-  const clearSpace = params.entryPolicy === 'clear_space'
-  const prepared = clearSpace ? prepareChamferClearSpace(payload) : undefined
+  const clearSpace = params.entryPolicy === 'clear_space' && linking.entryType !== 'ramp_linear'
+  if (params.entryPolicy === 'clear_space' && linking.entryType === 'ramp_linear') notify?.('Chamfer: profile ramp kept as the Z lead-in; no sideways lead added.')
+  const prepared = params.entryPolicy === 'clear_space' ? prepareChamferClearSpace(payload) : undefined
+  if (params.entryPolicy === 'clear_space' && payload.entryEvidence &&
+      (!payload.entryEvidence.workholding.complete || payload.entryEvidence.workholding.omissions.length > 0)) {
+    throw new Error('Chamfer entry/exit: workholding evidence is incomplete; no unproved ramp or arc was published.')
+  }
   if (clearSpace && !prepared?.input) {
     throw new Error(`Chamfer clear-space is unsupported: ${prepared?.reason} No on-edge entry was substituted.`)
   }
@@ -155,28 +139,49 @@ export function buildChamferToolpath(
   // Filter to only closed loops; optionally restrict to specific loop IDs.
   // ADR 0003: fail loud on an orphaned selection (loop ids are regenerated on
   // every geometry re-derive) instead of silently emitting nothing.
-  const closedLoops = loops.filter(l => l.closed)
-  const targetLoops =
-    params.loopIds.length > 0
-      ? closedLoops.filter(l => params.loopIds.includes(l.id))
-      : closedLoops
+  // The owner 11-27: an open path is cut too when it is picked (every closed loop when none is picked).
+  const targetLoops = chamferTargetLoops(loops, params.loopIds)
 
   if (targetLoops.length === 0) {
-    if (params.loopIds.length > 0 && closedLoops.length > 0) {
+    if (params.loopIds.length > 0 && loops.length > 0) {
       throw new Error(
         'Chamfer: the selected loop(s) no longer exist - the geometry was re-derived ' +
         '(re-import / sketch edit / projection-tolerance change regenerates loop ids). ' +
         'Open the operation, re-select the edge loop in the Geometry tab, and recompute.'
       )
     }
-    throw new Error('Chamfer: no closed loop found. Select a closed edge loop in the Geometry tab.')
+    throw new Error('Chamfer: no closed loop found. Select a closed edge loop, or pick an open path, in the Geometry tab.')
   }
 
-  const isRamp    = linking.entryType === 'ramp_linear'
+  const isRamp    = clearSpace || linking.entryType !== 'plunge'
   const rampAngle = Math.max(0.5, Math.min(linking.rampAngle ?? 3, 30))
   const tanRamp   = Math.tan(rampAngle * Math.PI / 180)
 
   let completedLoops = 0
+  /** One open pass at the chamfer depth: `normalSign` +1 = the air is on the travel's right. */
+  const cutOpenPass = (open: Vec2[], loopId: string, normalSign: number) => {
+    if (clearSpace) {
+      const planned = planProfilePass({ leadInOutSizeMm: payload.linking.leadInOutSizeMm, path: open, closed: false, isOuter: true, normalSign,
+        zCut, feedZ, retractZ, clearanceZ, feedRate, plungeRate, leadInRate, leadOutRate, overlapMm: 0, input: prepared!.input!,
+        previous: moves.at(-1), loopId, loopIndex: completedLoops - 1, observe, notify })
+      if (planned) { moves.push(...planned); return }
+      notify?.(`Chamfer ${loopId}: no free-space approach could be proved; using profile ramp entry.`)
+    }
+    const startZ = startAt(open[0])
+    hopTo(moves, open[0], startZ, retractZ, clearanceZ)
+    let landed = 0
+    // Spec EN2: a ramp is fed at the ramp rate (1.5 x plunge by default), not the plunge rate.
+    if (isRamp) landed = rampAlongOpenPath(moves, open, startZ, zCut, tanRamp, rampRate)
+    else plungeTo(moves, open, 0, zCut, plungeRate)
+    // A ramp that landed past the start cuts back to it at depth first.
+    for (let k = landed - 1; k >= 0; k--) {
+      moves.push({ type: 'feed', x: open[k].x, y: open[k].y, z: zCut, feed: feedRate, role: 'cut' })
+    }
+    for (let k = 1; k < open.length; k++) {
+      moves.push({ type: 'feed', x: open[k].x, y: open[k].y, z: zCut, feed: feedRate, role: 'cut' })
+    }
+    liftTo(moves, retractZ)
+  }
   for (const loop of targetLoops) {
     // Progress checkpoint: count at the top so skipped (degenerate) loops still
     // advance the fraction to 1.0 (coarse — per loop).
@@ -184,8 +189,22 @@ export function buildChamferToolpath(
     onProgress?.(completedLoops / targetLoops.length,
       targetLoops.length > 1 ? `Chamfer ${completedLoops}/${targetLoops.length}` : undefined)
 
-    // Per-loop side selection: defaults to 'inner' for holes, 'outer' for everything else.
-    const side    = params.loopSides[loop.id] ?? (loop.type === 'hole' ? 'inner' : 'outer')
+    // The owner 11-27: an open path is cut with the cutter on its picked side (chamferSide.ts) and the
+    // part on the other. The tool travels with the part where the milling rule wants the material.
+    if (!loop.closed) {
+      const bevel = chamferOpenSide(params, loop, loops) === 'left' ? 'right' : 'left'
+      const materialSide = materialSideFor(plannerDirection)
+      const path = bevel === materialSide ? (loop.points as Vec2[]) : ([...loop.points].reverse() as Vec2[])
+      // after any reversal the material is on materialSide of the travel; the air is opposite
+      const airLeft = materialSide === 'right'
+      const open = offsetOpenPath(path, airLeft ? +xyOffset : -xyOffset)
+      if (open.length < 2) continue
+      cutOpenPass(open, loop.id, airLeft ? -1 : 1)
+      continue
+    }
+
+    // Per-loop side: the operator's flip, else the loop's own pick, else holes inner (chamferSide.ts).
+    const side    = chamferClosedSide(params, loop)
     const isOuter = side === 'outer'
 
     // WO-3021: a chamfer modeled along part of this loop. Each stretch is its
@@ -193,27 +212,11 @@ export function buildChamferToolpath(
     // the loop's other edges are never cut.
     const extent = params.loopExtents?.[loop.id]
     if (extent && extent.length > 0) {
-      if (clearSpace) {
-        throw new Error(`Chamfer clear-space is unsupported for loop ${loop.id}: it is cut along part of its length, ` +
-          'and the clear-space proof covers whole loops. No on-edge entry was substituted.')
-      }
       const wantCW = loopWindingFor(plannerDirection, isOuter) === 'cw'
       for (const span of extent) {
         const open = openChamferPath(loop.points as Vec2[], span, isOuter ? +xyOffset : -xyOffset, wantCW)
         if (!open) continue
-        const startZ = startAt(open[0])
-        hopTo(moves, open[0], startZ, retractZ, clearanceZ)
-        let landed = 0
-        if (isRamp) landed = rampAlongOpenPath(moves, open, startZ, zCut, tanRamp, plungeRate)
-        else plungeTo(moves, open, 0, zCut, plungeRate)
-        // A ramp that landed past the start cuts back to it at depth first.
-        for (let k = landed - 1; k >= 0; k--) {
-          moves.push({ type: 'feed', x: open[k].x, y: open[k].y, z: zCut, feed: feedRate, role: 'cut' })
-        }
-        for (let k = 1; k < open.length; k++) {
-          moves.push({ type: 'feed', x: open[k].x, y: open[k].y, z: zCut, feed: feedRate, role: 'cut' })
-        }
-        liftTo(moves, retractZ)
+        cutOpenPass(open, loop.id, wantCW ? (isOuter ? -1 : 1) : (isOuter ? 1 : -1))
       }
       continue
     }
@@ -222,10 +225,19 @@ export function buildChamferToolpath(
     // Positive (outward) for outer chamfer; negative (inward) for inner chamfer.
     // When tipOffset = 0, xyOffset = 0 and the loop is used as-is.
     const offsetDist  = isOuter ? +xyOffset : -xyOffset
-    const chamferPath = Math.abs(offsetDist) < 1e-9
+    let cutZ = zCut
+    let chamferPath = Math.abs(offsetDist) < 1e-9
       ? (loop.points as Vec2[]).map(p => ({ x: p.x, y: p.y }))
       : offsetPolygon(loop.points, offsetDist)
     if (!chamferPath || chamferPath.length < 2) continue
+    if (!isOuter && xyOffset > 0 && chamferPath.some(p => !pointInPolygon(p, loop.points))) {
+      // A clipped inward miter crosses the opposite wall at an acute corner.
+      // An unlimited miter is safe but leaves the corner's bevel uncut. Use
+      // the same authored bevel with the tip on its lower edge instead.
+      chamferPath = loop.points.map(p => ({ x: p.x, y: p.y }))
+      cutZ = topZ - chamferWidth
+      notify?.('Chamfer: the inner corner cannot fit the tip offset; used zero tip offset for this loop to finish the same bevel.')
+    }
 
     // Reverse from the CCW default when the combination requires CW travel.
     const needsReverse = loopWindingFor(plannerDirection, isOuter) === 'cw'
@@ -234,42 +246,45 @@ export function buildChamferToolpath(
     const path = needsReverse ? ([...ccw].reverse() as Vec2[]) : (ccw as Vec2[])
 
     if (clearSpace) {
-      const planned = planClearSpaceLoop({ path, isOuter, zCut, feedZ, retractZ, clearanceZ,
-        feedRate, plungeRate, overlapMm, input: prepared!.input!, previous: moves[moves.length - 1],
-        loopId: loop.id, loopIndex: completedLoops - 1, observe })
-      if (!planned) throw new Error(`Chamfer clear-space is unsupported for loop ${loop.id}: ` +
-        'no complete approach, intended engagement, overlap exit and retract could be proved. No on-edge entry was substituted.')
-      moves.push(...planned)
-      continue
+      const planned = planProfilePass({ leadInOutSizeMm: payload.linking.leadInOutSizeMm, path, isOuter, zCut: cutZ, feedZ, retractZ, clearanceZ,
+        feedRate, plungeRate, leadInRate, leadOutRate, overlapMm, input: prepared!.input!, previous: moves[moves.length - 1],
+        loopId: loop.id, loopIndex: completedLoops - 1, observe, notify })
+      if (planned) { moves.push(...planned); continue }
+      notify?.(`Chamfer ${loop.id}: no free-space approach could be proved; using profile ramp entry.`)
     }
 
     // First entry through Clearance, later hops at Retract (WO-3083), down to just above the
     // material, then enter at cutting depth.
-    const startZ = startAt(path[0])
+    const startZ = entryStartZ(material, path[0], reach, cutZ)
     hopTo(moves, path[0], startZ, retractZ, clearanceZ)
 
     if (isRamp) {
       // Ramp entry: descend gradually along the path profile rather than plunging straight down.
-      const curIdx = rampTo(moves, path, 0, startZ, zCut, tanRamp, plungeRate)
-      cutLoopWithOverlap(moves, path, curIdx, zCut, feedRate, overlapMm)
+      const lap = rampAtSetAngle(moves, path, startZ, cutZ, tanRamp, rampRate, overlapMm) // Spec EN2
+      const lapStart = moves.length
+      cutLoopWithOverlap(moves, lap.path, lap.fromIdx, cutZ, feedRate, overlapMm)
+      // The tool already stands on the lap's first point: drop that zero-length feed.
+      const landed = moves[lapStart - 1], firstCut = moves[lapStart]
+      if (landed && firstCut && landed.x === firstCut.x && landed.y === firstCut.y && landed.z === firstCut.z) moves.splice(lapStart, 1)
     } else {
       // Plunge entry: drop straight to cutting depth at the start point.
-      plungeTo(moves, path, 0, zCut, plungeRate)
-      cutLoopWithOverlap(moves, path, 0, zCut, feedRate, overlapMm)
+      plungeTo(moves, path, 0, cutZ, plungeRate)
+      cutLoopWithOverlap(moves, path, 0, cutZ, feedRate, overlapMm)
     }
 
     liftTo(moves, retractZ)
   }
   // The operation's final exit to Clearance (the clear-space plan makes its own).
-  if (!clearSpace) liftTo(moves, clearanceZ)
+  liftTo(moves, clearanceZ)
 
+  const linked = deferLinksToWorker ? moves : proveProfileLinks(moves, payload, {topZ,retractZ,clearanceZ})
   if (clearSpace) {
     if (moves.length === 0) throw new Error('Chamfer clear-space is unsupported: no nondegenerate cutting loop was produced.')
     // WO-1941/WO-1575: a later reach trim is not proof that a planned lead worked.
     // Reuse the production check unchanged and refuse a modified strategy here.
-    const reach = trimToolpathToToolReach({ ...payload, ...(payload as ToolReachInputs), operation: 'Chamfer', moves, plungeRate })
-    if (reach.moves.length !== moves.length || reach.moves.some((m, i) =>
-      m.x !== moves[i].x || m.y !== moves[i].y || m.z !== moves[i].z || m.type !== moves[i].type)) {
+    const reach = trimToolpathToToolReach({ ...payload, ...(payload as ToolReachInputs), operation: 'Chamfer', moves: linked, plungeRate })
+    if (reach.moves.length !== linked.length || reach.moves.some((m, i) =>
+      m.x !== linked[i].x || m.y !== linked[i].y || m.z !== linked[i].z || m.type !== linked[i].type)) {
       throw new Error('Chamfer clear-space is unsupported: the existing reach check modifies the planned motion. No on-edge entry was substituted.')
     }
     for (const notice of prepared!.notices) notify?.(notice)
@@ -278,7 +293,11 @@ export function buildChamferToolpath(
       ? 'Chamfer clear-space: tool, shank and available holder checked; approach before the first programmed position is not established.'
       : 'Chamfer clear-space: tool and shank checked only; holder clearance and approach before the first programmed position are not established.')
   }
-  return moves
+  if (params.entryPolicy === 'clear_space' && payload.workholding?.length && !prepared?.input) {
+    throw new Error(`Chamfer entry/exit: ${prepared?.reason} No unproved workholding route was published.`)
+  }
+  if (prepared?.input) proveProfileWorkholding(linked, prepared.input)
+  return linked
 }
 
 /**
@@ -365,6 +384,14 @@ function rampAlongOpenPath(
     plungeTo(moves, path, 0, toZ, rampRate)
     return 0
   }
+  let available=0
+  for(let i=1;i<path.length;i++)available+=Math.hypot(path[i].x-path[i-1].x,path[i].y-path[i-1].y)
+  if(drop/tanAngle>available*100) {
+    const selected=entryFallback({ramp:()=>zigzagEntry(path.map(p=>({...p,z:toZ})),fromZ,tanAngle)})
+    if(!selected)throw new Error(entrySkipMessage(`Chamfer at (${path[0].x.toFixed(2)}, ${path[0].y.toFixed(2)})`))
+    for(const p of selected.value)moves.push({type:'feed',...p,feed:rampRate,role:'ramp'})
+    return 0
+  }
   let landed = 0
   rampDescent(moves, (length, visit) => {
     let traveled = 0, i = 0, dir = 1
@@ -375,123 +402,68 @@ function rampAlongOpenPath(
       visit(path[j], traveled)
       i = j
     }
-    if (traveled < length) visit(path[i], length)
     landed = i
   }, fromZ, toZ, drop / tanAngle, rampRate)
   return landed
 }
 
-interface ClearSpaceLoop {
-  path: Vec2[]; isOuter: boolean; zCut: number; feedZ: number; retractZ: number; clearanceZ: number
-  feedRate: number; plungeRate: number; overlapMm: number
-  input: Omit<ClearSpaceCandidateSweep, 'from' | 'to'>
-  previous?: ToolpathMove
-  loopId: string; loopIndex: number
-  observe?: (event: ChamferClearSpaceObservation) => void
-}
+/** A landing closer than this to a loop vertex moves off it, so no feed move is shorter (spec F4). */
+const RAMP_LANDING_MIN_PIECE_MM = 0.11
 
-/** Normal candidates are proposals only: every emitted segment is proved against
- * the supplied material envelope. No center/centroid or own-bore assumption.
- * Start at a segment midpoint to avoid an arbitrary sharp-vertex lead. */
-function planClearSpaceLoop(p: ClearSpaceLoop): ToolpathMove[] | undefined {
-  const { path, zCut, feedZ, retractZ, clearanceZ, input, feedRate, plungeRate, overlapMm } = p
-  const point = (v: ObservationPoint): ObservationPoint => ({ x: v.x, y: v.y, z: v.z })
-  const structural = (anchorIndex: number, stage: ChamferClearSpaceStage, detail: NonNullable<ChamferClearSpaceObservation['structural']>) =>
-    p.observe?.({ loopId: p.loopId, loopIndex: p.loopIndex, anchorIndex, stage, structural: detail })
-  if (path.some(v => !Number.isFinite(v.x) || !Number.isFinite(v.y)) ||
-      ![zCut, feedZ, retractZ, clearanceZ, overlapMm].every(Number.isFinite) ||
-      clearanceZ < retractZ || retractZ < feedZ || feedZ < zCut || overlapMm < 0) {
-    structural(-1, 'loop-input', { reason: 'invalid-loop-input' })
-    return undefined
+/**
+ * Ramp from fromZ to toZ along the closed loop from path[0] at the operator's ramp angle
+ * (spec EN2). The ramp lands where its own length ends, on the edge it is on, and not at the
+ * next corner: on a long edge a corner landing made the ramp shallower than set and ran the
+ * rest of that edge at ramp feed. Never steeper than set: when the landing, or the end of the
+ * seam overlap that starts from it, would leave a piece shorter than RAMP_LANDING_MIN_PIECE_MM
+ * beside a vertex, the landing moves forward (at most about 1 mm).
+ * Returns the loop to cut at full depth and its start index. That loop starts AT the landing
+ * point, so the lap closes there and no stretch is cut twice (spec F2).
+ */
+function rampAtSetAngle(
+  moves: ToolpathMove[], path: Vec2[], fromZ: number, toZ: number, tanAngle: number, rampRate: number, overlapMm: number,
+): { path: Vec2[]; fromIdx: number } {
+  const n = path.length, drop = fromZ - toZ
+  if (drop <= 1e-6) return { path, fromIdx: 0 }
+  const length = drop / tanAngle
+  const segs = path.map((p, i) => Math.hypot(path[(i + 1) % n].x - p.x, path[(i + 1) % n].y - p.y))
+  const perimeter = segs.reduce((sum, seg) => sum + seg, 0)
+  // A ramp far longer than the loop keeps the shared builder and its zigzag fallback.
+  if (!(perimeter > 1e-9) || length > 50 * perimeter) return { path, fromIdx: rampTo(moves, path, 0, fromZ, toZ, tanAngle, rampRate) }
+  /** Segment index and offset into it of the point `distance` along the loop from path[0]. */
+  const locate = (distance: number): { i: number; along: number } => {
+    let rest = ((distance % perimeter) + perimeter) % perimeter
+    for (let i = 0; i < n; i++) { if (rest < segs[i]) return { i, along: rest }; rest -= segs[i] }
+    return { i: 0, along: 0 }
   }
-  const signedArea = path.reduce((sum, a, i) => {
-    const b = path[(i + 1) % path.length]
-    return sum + a.x * b.y - b.x * a.y
-  }, 0)
-  const outward = (signedArea > 0 ? 1 : -1) * (p.isOuter ? 1 : -1)
-  const cell = input.stock!.resolutionMm
-  const scale = Math.max(cell * 2, input.tool.diameter / 2)
-  const distances = [...new Set([0.25, 0.5, 1, 2, 4].map(f => Math.max(cell * 2, scale * f)))]
-  const record = (anchorIndex: number, stage: ChamferClearSpaceStage, from: ObservationPoint,
-    to: ObservationPoint, report: ClearSpaceCandidateReport, segmentIndex?: number) => {
-    const accepted = report.status === 'clear'
-    // Copies prevent the observer from mutating planner points or query results.
-    p.observe?.({ loopId: p.loopId, loopIndex: p.loopIndex, anchorIndex, stage, segmentIndex,
-      from: point(from), to: point(to), report: { ...report,
-        blocker: report.blocker ? { ...report.blocker } : undefined, warnings: [...report.warnings],
-        ...(report.firstStockRejection ? { firstStockRejection: {
-          ...report.firstStockRejection, cell: { ...report.firstStockRejection.cell }, band: { ...report.firstStockRejection.band },
-          permission: { ...report.firstStockRejection.permission,
-            anchor: report.firstStockRejection.permission.anchor ? point(report.firstStockRejection.permission.anchor) : null,
-            free: report.firstStockRejection.permission.free ? point(report.firstStockRejection.permission.free) : null },
-        } } : {}) } })
-    return accepted
+  const leavesShortPiece = (distance: number): boolean => {
+    const at = locate(distance), min = RAMP_LANDING_MIN_PIECE_MM
+    return segs[at.i] >= 2 * min && (at.along < min || segs[at.i] - at.along < min) && at.along > 1e-9
   }
-  const clear = (anchorIndex: number, stage: ChamferClearSpaceStage, from: ObservationPoint, to: ObservationPoint) =>
-    record(anchorIndex, stage, from, to, checkClearSpaceCandidateSweep({ ...input, from, to,
-      ...(p.observe ? { includeFirstStockRejection: true } : {}) }))
-  const engagement = (anchorIndex: number, stage: ChamferClearSpaceStage, from: ObservationPoint,
-    to: ObservationPoint, cutPath: Vec2[], segmentIndex?: number, actualSegments?: ChamferCutSweep['actualSegments']) =>
-    record(anchorIndex, stage, from, to,
-      checkChamferEngagementSweep({ ...input, from, to,
-        ...(p.observe ? { includeFirstStockRejection: true } : {}) }, { path: cutPath, z: zCut, ...(actualSegments ? { actualSegments } : {}) }), segmentIndex)
-  for (let i = 0; i < path.length; i++) {
-    const a = path[i], b = path[(i + 1) % path.length]
-    const length = Math.hypot(b.x - a.x, b.y - a.y)
-    if (!(length > 1e-9)) {
-      structural(i, 'anchor-edge', { reason: 'degenerate-anchor-edge', edgeIndex: i,
-        edgeFrom: { ...a }, edgeTo: { ...b }, edgeLength: length })
-      continue
-    }
-    const anchor = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-    const normal = { x: outward * (b.y - a.y) / length, y: -outward * (b.x - a.x) / length }
-    const cutPath = [anchor, ...Array.from({ length: path.length }, (_, n) => path[(i + 1 + n) % path.length])]
-    const cutting: ToolpathMove[] = []
-    cutLoopWithOverlap(cutting, cutPath, 0, zCut, feedRate, overlapMm)
-    // Include every cut and actual interpolated overlap endpoint before exit search.
-    if (cutting.some((m, n) => !engagement(i, 'cut-engagement', n === 0 ? { ...anchor, z: zCut } : cutting[n - 1], m, cutPath, n))) continue
-    // This OPEN sequence is the actual checked cutting, including its rounded
-    // overlap endpoint. Do not invent an endpoint-to-start closing chord.
-    const actualSegments = cutting.map((move, n) => ({
-      from: point(n === 0 ? { ...anchor, z: zCut } : cutting[n - 1]), to: point(move),
-    }))
-    const end = cutting[cutting.length - 1]
-    const exitEdge = cutPath.findIndex((v, n) => {
-      const next = cutPath[(n + 1) % cutPath.length]
-      const dx = next.x - v.x, dy = next.y - v.y
-      const cross = (end.x - v.x) * dy - (end.y - v.y) * dx
-      return Math.abs(cross) <= 1e-8 && (end.x - v.x) * (end.x - next.x) + (end.y - v.y) * (end.y - next.y) <= 1e-8
-    })
-    if (exitEdge < 0) {
-      structural(i, 'overlap-edge', { reason: 'overlap-edge-not-found', endpoint: point(end), edgeIndex: exitEdge })
-      continue
-    }
-    const e0 = cutPath[exitEdge], e1 = cutPath[(exitEdge + 1) % cutPath.length]
-    const exitLength = Math.hypot(e1.x - e0.x, e1.y - e0.y)
-    if (!(exitLength > 1e-9)) {
-      structural(i, 'overlap-edge-length', { reason: 'degenerate-overlap-edge', endpoint: point(end),
-        edgeIndex: exitEdge, edgeFrom: { ...e0 }, edgeTo: { ...e1 }, edgeLength: exitLength })
-      continue
-    }
-    const exitNormal = { x: outward * (e1.y - e0.y) / exitLength, y: -outward * (e1.x - e0.x) / exitLength }
-    const exit = distances.map(d => ({ x: end.x + exitNormal.x * d, y: end.y + exitNormal.y * d, z: zCut }))
-      .find(q => engagement(i, 'exit-engagement', end, q, cutPath, undefined, actualSegments) &&
-        clear(i, 'exit-to-retract', q, { ...q, z: retractZ }) && clear(i, 'exit-to-clearance', { ...q, z: retractZ }, { ...q, z: clearanceZ }))
-    if (!exit) continue
-    for (const distance of distances) {
-      const candidate = { x: anchor.x + normal.x * distance, y: anchor.y + normal.y * distance, z: zCut }
-      const first = { ...candidate, z: clearanceZ }
-      if (!clear(i, 'previous-transfer', p.previous ?? first, first) || !clear(i, 'approach-to-retract', first, { ...candidate, z: retractZ }) ||
-          !clear(i, 'approach-to-feed', { ...candidate, z: retractZ }, { ...candidate, z: feedZ }) ||
-          !clear(i, 'entry-descent', { ...candidate, z: feedZ }, candidate) || !engagement(i, 'entry-engagement', candidate, { ...anchor, z: zCut }, cutPath, undefined, actualSegments)) continue
-      const result: ToolpathMove[] = []
-      rapidEntry(result, [candidate], feedZ, retractZ, clearanceZ)
-      plungeTo(result, [candidate], 0, zCut, plungeRate)
-      result.push({ type: 'feed', role: 'lead_in', ...anchor, z: zCut, feed: feedRate }, ...cutting,
-        { type: 'feed', role: 'lead_out', ...exit, feed: feedRate })
-      retractFrom(result, retractZ, clearanceZ)
-      return result
-    }
+  // First landing at or past the set length that leaves no short piece, at itself or at the overlap end.
+  let landingAt = length
+  for (let tries = 0; tries < 20; tries++) {
+    if (!leavesShortPiece(landingAt) && !(overlapMm > 0 && leavesShortPiece(landingAt + overlapMm))) break
+    landingAt += RAMP_LANDING_MIN_PIECE_MM / 2
+    if (tries === 19) landingAt = length
   }
-  return undefined
+  let traveled = 0
+  for (let step = 0; step < n * 50; step++) {
+    const i = step % n, j = (i + 1) % n, seg = segs[i]
+    if (!(seg > 1e-12)) continue
+    if (traveled + seg >= landingAt - 1e-9) {
+      const along = landingAt - traveled
+      if (seg - along < RAMP_LANDING_MIN_PIECE_MM) {
+        moves.push({ type: 'feed', x: path[j].x, y: path[j].y, z: toZ, feed: rampRate, role: 'ramp' })
+        return { path, fromIdx: j }
+      }
+      const t = along / seg
+      const landing = { x: path[i].x + t * (path[j].x - path[i].x), y: path[i].y + t * (path[j].y - path[i].y) }
+      moves.push({ type: 'feed', ...landing, z: toZ, feed: rampRate, role: 'ramp' })
+      return { path: [landing, ...Array.from({ length: n }, (_, k) => path[(j + k) % n])], fromIdx: 0 }
+    }
+    traveled += seg
+    moves.push({ type: 'feed', x: path[j].x, y: path[j].y, z: fromZ - (traveled / landingAt) * drop, feed: rampRate, role: 'ramp' })
+  }
+  return { path, fromIdx: 0 }
 }

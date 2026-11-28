@@ -304,7 +304,7 @@ describe('CAM-16 Adaptive 3D regenerated height truth', () => {
         },
         linking: {
           entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-          leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+          leadOutRadius: 0,
         },
         params: {
           maxStepdown: 3,
@@ -312,6 +312,10 @@ describe('CAM-16 Adaptive 3D regenerated height truth', () => {
           tolerance: 0.2,
           helixDiameter: 3,
           cellSize: 0,
+          // Authored for Clear around part (the default until WO-3330). The centred
+          // fixture mesh does not sit inside this 0..90 stock, so Clear all stock
+          // correctly cannot prove the material top here.
+          useStockBoundary: false,
         },
       }, { setupId: 'setup-wo140', geometryIds: [geometry.id], stockId: fixedStock.id })
       const setup: Setup = {
@@ -351,7 +355,7 @@ describe('CAM-16 Adaptive 3D regenerated height truth', () => {
       await useCamStore.getState().computeOperationToolpath(setup.id, operation.id)
 
       const storedOperation = useCamStore.getState().project.setups[0].operations[0]
-      expect(storedOperation.status).toBe('ready')
+      expect(storedOperation.status, storedOperation.errorMessage).toBe('ready')
       // "Keeps proven Stay Down": the field is proven and no link is rerouted
       // for being UNPROVABLE. A link rerouted because the field shows standing
       // material in its corridor is the guard doing its job (WO-266 judges the
@@ -556,7 +560,7 @@ describe('CAM-16 Adaptive 3D regenerated height truth', () => {
           },
           linking: {
             entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-            leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+            leadOutRadius: 0,
           },
           params: {},
         }

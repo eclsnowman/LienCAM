@@ -13,12 +13,16 @@
 // remove nothing is dropped. This test runs the stick's form-box default row
 // through the production chain runner (store computeOperationToolpath) with the
 // switch on and judges it with the stick's own collectors:
-//   - M-AIR-2 (air time as a share of the cycle) drops from 31.6 % to <= 20 %,
+//   - M-AIR-2 (air time as a share of the cycle) drops and stays <= 20 %,
 //   - M-SAFE-2 = 0 (no rapid into material) and M-ENTRY-1 = 0 (no plunge at
 //     cutting feed) stay hard passes,
 //   - the cycle time estimate goes down.
 // The switch ships ON since WO-3050 (the operator's yes on the before/after); with it
-// off the path is the pre-WO-3028 path (P0 parity in src/tests/evidence/WO-3028/).
+// off it retains the old entry policy, with all other current motion rules on.
+// P4-76: compare OFF/ON on one source and recipe. The historical 222519.715446 ms
+// OFF value used 40% stepover (now 25%), older linking and distance/feed timing;
+// today's sample machine uses shared acceleration defaults. It is not a current
+// cycle reference (TOOLPATH-SPEC Q4-Q6; docs/evidence/P4-76/README.md).
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { ADAPTIVE_ENTRY_POLICY, emitLevelPasses, type EmitContext } from '../../cam3d/rough/emit'
@@ -27,9 +31,6 @@ import { ZDexelField, removeSweep } from '../../cam3d/stock'
 import type { CutterSpec } from '../../cam3d/kernel/types'
 import { planChain, scoreChain } from '../benchmark/chainRunner'
 import { alpha3Chains } from '../benchmark/alpha3Registry'
-
-/** The pre-WO-3028 form-box default row (WO-3019 metrics/form-box-default.rows.json). */
-const BEFORE = { airPct: 31.55413, cutTimeMs: 222519.715446 }
 
 const CUTTER: CutterSpec = { kind: 'flat', diameter: 6 }
 const HEIGHTS = { clearanceZ: 20, retractZ: 16.5, feedZ: 16.5 }
@@ -85,19 +86,31 @@ describe('WO-3028 3D adaptive entries start at the material under the tool', () 
     expect(on.filter(m => m.role === 'ramp').length).toBeGreaterThan(0)
   })
 
-  it('form-box default: entries no longer feed through air, no rapid into material, no plunge at cutting feed', async () => {
-    ADAPTIVE_ENTRY_POLICY.entriesAtMaterial = true
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('form-box default: entries no longer feed through air, no rapid into material, no plunge at cutting feed', async () => {
     const full = alpha3Chains().find(c => c.id === 'form-box-default')!
-    const chain = { ...full, steps: full.steps.filter(step => step.type === 'adaptive_3d').slice(0, 1) }
-    const planned = await planChain(chain)
-    expect(planned.steps[0].status).toBe('ready')
-    const scored = await scoreChain(chain, planned)
-    const row = scored.rows.find(r => r.opType === 'adaptive_3d')!
-    expect(row.status).toBe('ready')
-    const m = row.metrics as Record<string, unknown>
-    expect(value(m['M-SAFE-2'])).toBeLessThanOrEqual(1e-3)
-    expect(value(m['M-ENTRY-1'])).toBe(0)
-    expect(value(m['M-AIR-2'])).toBeLessThanOrEqual(20)
-    expect(value(m.cutTimeMs)).toBeLessThan(BEFORE.cutTimeMs)
+    // The original comparison used Clear around part, the default until WO-3330.
+    const chain = { ...full, steps: full.steps.filter(step => step.type === 'adaptive_3d').slice(0, 1)
+      .map(step => ({ ...step, params: { ...step.params, useStockBoundary: false } })) }
+    const measure = async (enabled: boolean) => {
+      ADAPTIVE_ENTRY_POLICY.entriesAtMaterial = enabled
+      const planned = await planChain(chain)
+      expect(planned.steps[0].status, planned.steps[0].operatorText).toBe('ready')
+      const scored = await scoreChain(chain, planned)
+      const row = scored.rows.find(r => r.opType === 'adaptive_3d')!
+      expect(row.status).toBe('ready')
+      expect(value(row.metrics['M-SAFE-2'])).toBeLessThanOrEqual(1e-3)
+      expect(value(row.metrics['M-ENTRY-1'])).toBe(0)
+      return row
+    }
+    try {
+      const before = await measure(false)
+      const after = await measure(true)
+      expect(after.settings).toEqual(before.settings)
+      expect(after.sourceWcsOrigin).toEqual(before.sourceWcsOrigin)
+      expect(after.toolRecipe).toEqual(before.toolRecipe)
+      expect(value(after.metrics.cutTimeMs)).toBeLessThan(value(before.metrics.cutTimeMs))
+      expect(value(after.metrics['M-AIR-2'])).toBeLessThanOrEqual(20)
+      expect(value(after.metrics['M-AIR-2'])).toBeLessThan(value(before.metrics['M-AIR-2']))
+    } finally { ADAPTIVE_ENTRY_POLICY.entriesAtMaterial = true }
   }, 1_800_000)
 })

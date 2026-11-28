@@ -61,18 +61,14 @@ export function instanceMove(
 ): ToolpathMove {
   const end = applyPlacement(move.x, move.y, placement, origin)
   const out: ToolpathMove = {
-    type: move.type,
+    ...move,
     x: end.x,
     y: end.y,
-    z: move.z,
   }
-  if (move.feed !== undefined) out.feed = move.feed
-  if (move.role !== undefined) out.role = move.role
-  if (move.engagement !== undefined) out.engagement = move.engagement
-  if (move.cx !== undefined && move.cy !== undefined) {
-    const ctr = applyPlacement(move.cx, move.cy, placement, origin)
-    out.cx = ctr.x
-    out.cy = ctr.y
+  if (move.cx !== undefined || move.cy !== undefined) {
+    const ctr = applyPlacement(move.cx ?? move.x, move.cy ?? move.y, placement, origin)
+    if (move.cx !== undefined) out.cx = ctr.x
+    if (move.cy !== undefined) out.cy = ctr.y
   }
   return out
 }

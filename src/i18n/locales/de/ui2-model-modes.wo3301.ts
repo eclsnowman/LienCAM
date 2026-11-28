@@ -11,6 +11,8 @@ const ui2ModelModes: Translation<'ui2-model-modes.wo3301'> = {
   exitDrawing: 'Zeichnung beenden',
   groupFinish: 'Fertig',
   groupHistory: 'Verlauf',
+  groupShape: 'Grundform',
+  groupBuild: 'Aufbau',
   groupDimension: 'Bemaßung',
   groupAnnotate: 'Beschriften',
   groupSheet: 'Blatt',

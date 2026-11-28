@@ -1,3 +1,4 @@
+import { Button } from '../../kit'
 // WO UI-58 (Operator verdict, T-UI5-PUSHPULL-RESIZE step 3): "pulling this stuff
 // into interactive workspace selectors" -- a compact, non-blocking, ON-SCREEN
 // value entry anchored near a world point (a picked hole, in this WO's own
@@ -23,11 +24,13 @@
 // panel the caller declares via `avoidRects` -- so an anchor near an edge
 // slides/flips the card instead of hanging it over the Design Tree.
 
+import { cssZoomOf } from '../inview/cssZoom'
 import { useText } from '../../../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { NumericInput } from '../../ui/NumericInput'
 import { fmtDim, DIM_DECIMALS, type Units } from '../../../lib/ui/unitFormat'
 import { useSelectAllOnClick } from '../../ui/selectAllOnClick'
+import { commitEntryParameter, normalizeEntryScalar, parseNumberEntry, splitNumberEntry } from '../../../lib/units/numberEntry'
 
 export interface AnchoredValueEntryValidation {
   ok: boolean
@@ -179,6 +182,12 @@ export interface AnchoredValueEntryProps {
   /** Required when twoStageEnter is true -- the "preview this typed/dragged
    *  value, do not complete yet" seam. */
   onAdjust?(draft: string): void
+  /** Workflow review B-11: when true, Enter pressed while focus is OUTSIDE the
+   *  card (on the canvas after a gizmo drag, or on the page body) applies the
+   *  value the card shows, the same path as its Apply button. A drag moves
+   *  focus off the field, so without this the operator's Enter did nothing.
+   *  Enter in another field, or one already handled, is left alone. */
+  applyOnWindowEnter?: boolean
   /** WO UI-57 audit F2 (card clamp). The region the card must stay inside, in
    *  the same container-relative space `projectToCanvas` reports in. OMIT and
    *  the card measures its own positioning ancestor instead -- correct
@@ -226,6 +235,7 @@ export function AnchoredValueEntry({
   onDraftValueChange,
   twoStageEnter = false,
   onAdjust,
+  applyOnWindowEnter = false,
   bounds,
   avoidRects,
 }: AnchoredValueEntryProps) {
@@ -244,11 +254,20 @@ export function AnchoredValueEntry({
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const isControlled = draftValue !== undefined
-  const draft = isControlled ? draftValue : internalDraft
+  const [typedEntry, setTypedEntry] = useState<string | null>(null)
+  const draft = typedEntry ?? (isControlled ? draftValue : internalDraft)
   const setDraft = (value: string): void => {
-    if (isControlled) onDraftValueChange?.(value)
-    else setInternalDraft(value)
+    setTypedEntry(value)
+    const normalized = normalizeEntryScalar(splitNumberEntry(value).text)
+    if (isControlled) onDraftValueChange?.(normalized)
+    else setInternalDraft(normalized)
   }
+  useEffect(() => {
+    // A gizmo edit still takes over the field. The caller's echo of a typed preview does not
+    // erase the assignment name or mixed fraction while the operator is entering it.
+    if (draftValue !== undefined && typedEntry !== null
+      && draftValue !== normalizeEntryScalar(splitNumberEntry(typedEntry).text)) setTypedEntry(null)
+  }, [draftValue])
   // Two-stage dirty tracking (Design 3): the draft value as of the last
   // Enter/blur THIS component itself adjusted or applied -- captured once at
   // mount (whatever the first-render draft is, controlled or not) and
@@ -256,6 +275,7 @@ export function AnchoredValueEntry({
   // NEXT Enter has had "no edit in between" (by typing OR by an external
   // controlled update, e.g. a drag) -- exactly the WO's own test phrasing.
   const lastSubmittedRef = useRef(draft)
+  const adjustedParameter = useRef<string | undefined>(undefined)
 
   // Continuous reprojection while mounted -- see file header. anchorWorldPoint
   // is read fresh every frame via the ref so a caller re-anchoring (a new
@@ -289,16 +309,22 @@ export function AnchoredValueEntry({
       return { left: 0, top: 0, right: r.width, bottom: r.height }
     }
     const tick = (): void => {
-      const raw = projectRef.current(anchorRef.current)
+      // The projection and the measured boxes are screen pixels; the card is placed in its own CSS
+      // pixels. They differ by the New UI's shell zoom (3840 at Auto is 1.5), so convert them all.
+      const zoom = cssZoomOf(cardRef.current)
+      const projected = projectRef.current(anchorRef.current)
+      const raw = projected === null || zoom === 1 ? projected : { x: projected.x / zoom, y: projected.y / zoom }
       if (raw === null) {
         setPlacement((prev) => (prev === null ? prev : null))
       } else {
         const rect = cardRef.current?.getBoundingClientRect()
         const size =
           rect !== undefined && rect.width > 0 && rect.height > 0
-            ? { width: rect.width, height: rect.height }
+            ? { width: rect.width / zoom, height: rect.height / zoom }
             : FALLBACK_CARD_SIZE
-        const box = resolveBounds()
+        const measured = resolveBounds()
+        const box = measured === null || zoom === 1 ? measured
+          : { left: measured.left / zoom, top: measured.top / zoom, right: measured.right / zoom, bottom: measured.bottom / zoom }
         // An anchor-relative obstacle (the push/pull handle) can only be
         // resolved here, where the projected anchor and the real bounds exist.
         const avoid = box === null
@@ -328,7 +354,8 @@ export function AnchoredValueEntry({
     }
   }, [numeric, placement])
 
-  const validation = validate(draft)
+  const entryDraft = normalizeEntryScalar(splitNumberEntry(draft).text)
+  const validation = validate(entryDraft)
   const busy = applying || interactionDisabled || status?.kind === 'applying'
   const applyReady = validation.ok && canApply && !busy
 
@@ -339,12 +366,36 @@ export function AnchoredValueEntry({
     setApplyError(undefined)
     try {
       const submitted = numeric ? cardRef.current?.querySelector('input')?.value ?? draft : draft
-      const refusal = await onApply(submitted)
+      const entry = splitNumberEntry(submitted)
+      const parameter = entry.parameter ?? adjustedParameter.current
+      if (parameter !== undefined) {
+        // These anchored tools already label their scalar inputs in mm; the numeric variant
+        // supplies its own display unit. Compound XYZ drafts keep their existing grammar.
+        const unit = numeric?.units === 'inch' ? 'in' : unitSuffix ?? 'mm'
+        const parsed = parseNumberEntry('length', `${entry.text} ${unit}`)
+        if (!parsed.ok) { setApplyError(workbenchText('SolidsWorkbenchPage.enterANumber')); return }
+        const refusal = await commitEntryParameter({ ...parsed, parameter })
+        if (refusal !== null) { setApplyError(refusal); return }
+        adjustedParameter.current = undefined
+      }
+      const refusal = await onApply(normalizeEntryScalar(entry.text))
       if (refusal !== undefined) setApplyError(refusal)
+      else setTypedEntry(null)
     } finally {
       setApplying(false)
     }
   }
+
+  const applyRef = useRef(handleApply)
+  applyRef.current = handleApply
+  // A gizmo drag takes focus to the canvas and moves the value. The card takes it back (the card
+  // itself, not its field, so the field keeps its own Enter) and a bare Enter on the card applies
+  // what it shows, below. No window listener: the keys ride the card's own onKeyDown.
+  useEffect(() => {
+    if (!applyOnWindowEnter) return
+    const card = cardRef.current
+    if (card !== null && !card.contains(document.activeElement)) card.focus({ preventScroll: true })
+  }, [applyOnWindowEnter, draft])
 
   /** WO UI-57 Design 3: the two-stage Enter/blur state machine. `isBlur`
    *  callers (focus loss) NEVER reach the apply branch -- the named
@@ -361,7 +412,8 @@ export function AnchoredValueEntry({
     }
     if (validation.ok) {
       lastSubmittedRef.current = draft
-      onAdjust?.(draft)
+      adjustedParameter.current = splitNumberEntry(draft).parameter
+      onAdjust?.(entryDraft)
     }
     // an invalid changed draft neither adjusts nor applies -- the entry
     // stays open with its own validation reason already visible.
@@ -370,7 +422,7 @@ export function AnchoredValueEntry({
   if (placement === null) return null
 
   return (
-    <div
+    <div data-kit="Surface"
       ref={cardRef}
       data-testid={testId}
       role="dialog"
@@ -390,19 +442,6 @@ export function AnchoredValueEntry({
         flexDirection: 'column',
         gap: 6,
         padding: 8,
-        minWidth: 176,
-        // UI-57-R1 (design cohesion): was `var(--surface-panel)`, a token that
-        // EXISTS NOWHERE in tokens.css -- this file was its only user. An
-        // undefined custom property resolves to nothing, so the card had NO
-        // background at all: the 3D body rendered straight through it and cut
-        // its own title in half (visible in the R0 evidence capture, which was
-        // captured over the dark viewport where transparent looks deliberate).
-        // --surface-2 is the raised-surface token every other floating panel in
-        // app.css uses.
-        background: 'var(--surface-2)',
-        border: '1px solid var(--border-accent)',
-        borderRadius: 6,
-        boxShadow: '0 2px 10px rgba(0,0,0,0.35)',
         zIndex: 20,
         pointerEvents: 'auto',
         // UI-57-R1 (design cohesion): a drag gesture must never smear a text
@@ -415,7 +454,7 @@ export function AnchoredValueEntry({
         userSelect: 'none',
       }}
       onBlurCapture={(e) => {
-        if (numeric && e.target instanceof HTMLInputElement) numeric.onBlurDraft?.(e.target.value)
+        if (numeric && e.target instanceof HTMLInputElement) numeric.onBlurDraft?.(normalizeEntryScalar(splitNumberEntry(e.target.value).text))
       }}
       onKeyDownCapture={(e) => {
         // A dimension caller owns Enter adoption. Keep the NumericInput's blur
@@ -424,35 +463,37 @@ export function AnchoredValueEntry({
           e.preventDefault(); e.stopPropagation(); void handleApply()
         }
       }}
+      tabIndex={applyOnWindowEnter ? -1 : undefined}
       onKeyDown={(e) => {
+        if (applyOnWindowEnter && e.key === 'Enter' && e.target === e.currentTarget && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); void handleApply(); return }
         if (e.key === 'Enter') { e.preventDefault(); handleEnterOrBlur(false) }
         else if (e.key === 'Escape') { e.preventDefault(); onCancel() }
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: 'var(--font-size-sm)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--tx2)', fontSize: 'var(--f-cap)' }}>
         <span>{title}</span>
         {extraAction !== undefined && (
-          <button
+          <Button native
             type="button"
             data-testid={extraAction.testId}
-            className="modal-btn modal-btn-ghost"
+            emphasis="ghost"
             disabled={interactionDisabled}
-            style={{ minHeight: 20, padding: '0 6px', fontSize: 'var(--font-size-sm)' }}
+            style={{ minHeight: 20, padding: '0 6px', fontSize: 'var(--f-cap)' }}
             onClick={extraAction.onClick}
           >
             {extraAction.label}
-          </button>
+          </Button>
         )}
       </div>
-      <div data-testid={`${testId}-current`} style={{ display: 'flex', justifyContent: 'space-between', gap: ROW_LABEL_MIN_GAP, color: 'var(--text-secondary)' }}>
+      <div data-testid={`${testId}-current`} style={{ display: 'flex', justifyContent: 'space-between', gap: ROW_LABEL_MIN_GAP, color: 'var(--tx2)' }}>
         <span>{currentValueLabel}</span>
-        <span style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{currentValueText}</span>
+        <span style={{ fontFamily: 'var(--mono)', fontVariantNumeric: 'tabular-nums' }}>{currentValueText}</span>
       </div>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        {valueLabel !== undefined && <span style={{ color: 'var(--text-secondary)' }}>{valueLabel}</span>}
+        {valueLabel !== undefined && <span style={{ color: 'var(--tx2)' }}>{valueLabel}</span>}
         {numeric ? <NumericInput value={numeric.valueMm} units={numeric.units} decimals={DIM_DECIMALS[numeric.units]} ariaLabel={valueLabel ?? title}
           onChange={(value) => setDraft(fmtDim(value, numeric.units))}
-          style={{ width: 96, background: 'var(--surface-1)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', borderRadius: 4, padding: '3px 6px', fontFamily: 'var(--font-mono)' }} /> : (
+          style={{ width: 96, background: 'var(--ctl)', color: 'var(--tx)', border: '1px solid var(--ctl-bd)', borderRadius: 4, padding: '3px 6px', fontFamily: 'var(--mono)' }} /> : (
         <input
           ref={setInputRef}
           type="text"
@@ -481,29 +522,29 @@ export function AnchoredValueEntry({
           // matching the same border-color: var(--status-error) precedent already
           // used at app.css:6880. No fallback guard: these ARE defined tokens.
           style={{
-            width: 96, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', userSelect: 'text',
-            background: 'var(--surface-1)', color: 'var(--text-primary)',
-            border: `1px solid ${validation.ok ? 'var(--border-subtle)' : 'var(--status-error)'}`,
+            width: 96, fontFamily: 'var(--mono)', fontVariantNumeric: 'tabular-nums', userSelect: 'text',
+            background: 'var(--ctl)', color: 'var(--tx)',
+            border: `1px solid ${validation.ok ? 'var(--ctl-bd)' : 'var(--status-error)'}`,
             borderRadius: 4, padding: '3px 6px', outline: 'none',
           }}
           onFocus={selectAllInput.onFocus}
           // WO-406: onClick, not onMouseUp - the workbench's one sketch draw machine
           // owns down/up gestures under src/components/model3d (SKC-15C gate).
           onClick={selectAllInput.onClick}
-          onChange={(e) => { setDraft(e.target.value); setApplyError(undefined) }}
+          onChange={(e) => { adjustedParameter.current = undefined; setDraft(e.target.value); setApplyError(undefined) }}
           onBlur={() => handleEnterOrBlur(true)}
         />
         )}
-        {unitSuffix !== undefined && <span style={{ color: 'var(--text-muted)' }}>{unitSuffix}</span>}
+        {unitSuffix !== undefined && <span style={{ color: 'var(--tx3)' }}>{unitSuffix}</span>}
       </label>
-      <div data-testid={`${testId}-delta`} style={{ display: 'flex', justifyContent: 'space-between', gap: ROW_LABEL_MIN_GAP, color: validation.ok ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+      <div data-testid={`${testId}-delta`} style={{ display: 'flex', justifyContent: 'space-between', gap: ROW_LABEL_MIN_GAP, color: validation.ok ? 'var(--tx)' : 'var(--tx3)' }}>
         <span>{deltaLabel}</span>
-        <span style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+        <span style={{ fontFamily: 'var(--mono)', fontVariantNumeric: 'tabular-nums' }}>
           {validation.ok ? validation.deltaText : '--'}
         </span>
       </div>
       {!validation.ok && (
-        <div data-testid={`${testId}-validation`} style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+        <div data-testid={`${testId}-validation`} style={{ color: 'var(--err)', fontSize: 'var(--f-cap)' }}>
           {validation.reason}
         </div>
       )}
@@ -514,33 +555,33 @@ export function AnchoredValueEntry({
           aria-live="polite"
           style={{
             color: status.kind === 'refused'
-              ? 'var(--text-danger)'
+              ? 'var(--err)'
               : status.kind === 'ready'
                 ? 'var(--status-ready)'
-                : 'var(--text-secondary)',
-            fontSize: 'var(--font-size-sm)',
+                : 'var(--tx2)',
+            fontSize: 'var(--f-cap)',
           }}
         >
           {status.message}
         </div>
       )}
       {applyError !== undefined && (
-        <div data-testid={`${testId}-apply-error`} style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
+        <div data-testid={`${testId}-apply-error`} style={{ color: 'var(--err)', fontSize: 'var(--f-cap)' }}>
           {applyError}
         </div>
       )}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-        <button type="button" data-testid={`${testId}-cancel`} className="modal-btn modal-btn-ghost" disabled={interactionDisabled} onClick={onCancel}>
-          {workbenchText('AnchoredValueEntry.cancel')}</button>
-        <button
+        <Button native type="button" data-testid={`${testId}-cancel`} emphasis="ghost" disabled={interactionDisabled} onClick={onCancel}>
+          {workbenchText('AnchoredValueEntry.cancel')}</Button>
+        <Button native
           type="button"
           data-testid={`${testId}-apply`}
-          className="modal-btn modal-btn-primary"
+          emphasis="primary"
           disabled={!applyReady}
           onClick={() => void handleApply()}
         >
           {busy ? workbenchText('AnchoredValueEntry.applying') : workbenchText('AnchoredValueEntry.apply')}
-        </button>
+        </Button>
       </div>
     </div>
   )

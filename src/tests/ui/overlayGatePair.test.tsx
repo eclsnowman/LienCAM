@@ -134,18 +134,18 @@ describe('WO UI-70-R4 / L2: the pair is ONE gate -- sanctioned-and-censused, or 
     // A real product component authoring a real out-of-flow surface through the
     // sanctioned route (ordinary React JSX in this document). Pure props, so
     // this is the component itself and not a harness impression of it.
-    const { TreeContextMenu } = await import('../../components/panels/TreeContextMenu')
+    const { SketchContextMenu } = await import('../../components/sketcher/overlays/SketchContextMenu')
+    const { camOverlaysPort } = await import('../../components/viewport/camOverlaysPort')
     render(
-      <TreeContextMenu
+      <SketchContextMenu
         at={{ x: 10, y: 10 }}
-        target={{ kind: 'setup', setupId: 'pair-setup' }}
-        onAction={() => {}}
+        port={camOverlaysPort}
         onClose={() => {}}
       />,
     )
 
     // (a) The LINT sanctions it: its authoring route is not a refused one.
-    const lintOnIt = lintAuthoringSpace([path.join(SRC_ROOT, 'components/panels/TreeContextMenu.tsx')], SRC_ROOT)
+    const lintOnIt = lintAuthoringSpace([path.join(SRC_ROOT, 'components/sketcher/overlays/SketchContextMenu.tsx')], SRC_ROOT)
     expect(lintOnIt).toEqual([])
 
     // (b) The CENSUS sees it, names it, and it carries a disposition. All three
@@ -156,8 +156,8 @@ describe('WO UI-70-R4 / L2: the pair is ONE gate -- sanctioned-and-censused, or 
     //     the display key, because the chain is the thing that has to hold.
     const surfaces = enumerateFloating(document)
     expect(surfaces.map((s) => s.unattributed)).toEqual([null, null])
-    const SCRIM = 'components/panels/TreeContextMenu.tsx:TreeContextMenu > div.sketch-context-overlay'
-    const MENU = 'components/panels/TreeContextMenu.tsx:TreeContextMenu > div.sketch-context-menu'
+    const SCRIM = 'components/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > div.sketch-context-overlay'
+    const MENU = 'components/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > div.sketch-context-menu'
     const authoringKeys = surfaces.map((s) => keyMap.bySite.get(s.site)?.authoringKey)
     expect(authoringKeys).toContain(SCRIM)
     expect(authoringKeys).toContain(MENU)
@@ -340,7 +340,13 @@ describe('WO UI-70-R4 / L2: the pair is ONE gate -- sanctioned-and-censused, or 
       // (div.pendant-popover, COHESIVE in SURFACE_DISPOSITIONS). Read by a human:
       // this entry exists because the architect re-homed it without asking and
       // was overruled.
-      'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div id=\"pendant-pairing-popover\" ref={popoverRef} className=\"pendant-pop...',
+      // Group C (11-14): the pendant popover re-keyed onto the kit Surface; two New UI portals sanctioned by name.
+      'components/machine/PendantPanel.tsx:PendantPanel > createPortal( <div data-kit=\"Surface\" id=\"pendant-pairing-popover\" ref={popoverRef} cla...',
+      'ui2/toolpath/OperationRowMenu.tsx:OperationRowMenu > createPortal( <div ref={menu} className=\"ui2-op-menu\" role=\"dialog\" aria-label={label} ...',
+      'components/model3d/tree/TreeContextMenu.tsx:DeleteConfirmDialog > createPortal(dialog, host)',
+      // The owner 11-20: the Set up gamepad window portals its same MODAL-GOVERNED .modal-backdrop
+      // into the [data-ui2] host so the 3D view toolbar and panel headers cannot paint over it.
+      'components/machine/GamepadSetupWindow.tsx:GamepadSetupWindow > createPortal(dialog, host)',
       // IN the guarded whole-document domain: a running macro's question owns
       // one body-mounted React root, whose only visible child is the shared
       // fixed modal backdrop. The host is not itself another visible surface.
@@ -376,7 +382,16 @@ describe('WO UI-70-R4 / L2: the pair is ONE gate -- sanctioned-and-censused, or 
       'lib/sketch/printDrawing.ts:printSketchDocument > document.body.appendChild(frame)',
       "lib/sketch/printDrawing.ts:printSketchDocument > document.createElement('iframe')",
       // WO-3279 (WO-3324): the kit Tooltip's transient fixed portal, sanctioned and censused at its own key.
-      'components/kit/surfaces/tooltip.tsx:useTooltip > createPortal( <span ref={tipRef} id={id} role="tooltip" className="kit-tooltip" data-ki...',
+      // Re-keyed to useTipCore on ui/m2. The New UI menus below (view cube, the ribbon drop-downs) are transient chrome the whole-document census sees while open; the Post card is
+      // in-flow card DOM; the Setup colour input is invisible and removed when the picker closes.
+      "components/kit/actions/ViewCube.tsx:ViewCube > createPortal( <ContextMenu title={t('viewMenu')} items={items} at={menu} onClose={() =>...",
+      'components/kit/inputs/GroupedSelect.tsx:GroupedSelect > createPortal( <div ref={list} id={listId} role="listbox" aria-label={p.ariaLabel} class...',
+      'components/kit/surfaces/modalHost.tsx:ModalHost > createPortal(inner, content)', // P2-11
+      "components/kit/surfaces/tooltip.tsx:useTipCore > createPortal( <span ref={tipRef} id={id} role=\"tooltip\" className=\"kit-tooltip\" data-ki...",
+      // WO-3391 (W3-4): the Post card's portal moved to the kit SlotFill (the one shell-slot host), so its own entry is gone.
+      "ui2/setup/layerCommands.ts:pick > document.body.appendChild(input)",
+      "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropMenu > createPortal( <ContextMenu title={label} untitled items={items} at={{ x: box.left, y: b...",
+      "ui2/ribbon-menu/RibbonDropMenu.tsx:RibbonDropPanel > createPortal( <div ref={el => { panel.current = el if (el === null) return // As Contex...",
     ].sort())
   })
 })

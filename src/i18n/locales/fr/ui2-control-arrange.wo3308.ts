@@ -2,6 +2,11 @@
 import type { Translation } from '../../index'
 
 const ui2ControlArrange: Translation<'ui2-control-arrange.wo3308'> = {
+  openTab: {
+    machine: 'Ouvrir l\u2019onglet Machine',
+    offsets: 'Ouvrir l\u2019onglet D\u00e9calages',
+    tools: 'Ouvrir l\u2019onglet Outils',
+  },
   arrange: 'Disposer',
   layout: 'Disposition',
   layoutMenu: 'Menu de disposition',

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3018 acceptance 1 (PARITY): the adaptive kernel route is byte-identical to `current`.
 //
 // Production route: alpha.3 adaptive rows (WO-2899's A.5 set) go through the store's
@@ -5,16 +6,14 @@
 // dispatcher) with the engine selector at `kernel`. Every move and the posted G-code of
 // every adaptive_clearing_2d and adaptive_3d step must equal the record captured from
 // the WO-3018 starter on the current engine (src/tests/evidence/WO-3018/before-record.json).
-// Every output field is host-bound (float bits differ across platforms and node majors, and
-// on a 3D row that can change the moves, the move count and the posted G-code): the record
-// is the oracle for outputs only on its capture host. On any other host every output field
-// (moves, move count, G-code hash and bytes) is compared with a same-process run of the
-// current engine (live oracle, same chains), and the record's step ids, types, status and
-// notices still hold.
+// Every output field depends on host AND planner version. WO-3067's approved
+// smoothing superseded the starter bytes on the capture host too. Compare every
+// output field (moves, count, G-code hash and bytes) with the same-process current
+// engine on every host; retain the record's step ids, types, status and notices.
 // The 4 mm flat rows are n/a in the benchmark (no library recipe); parity plans them here
 // with their synthetic feeds, because the bar is "same moves", not a scored row.
 //
-// Default run: a representative set (about 4 minutes). WO3018_PARITY=all plans every
+// Default run: a representative set (about 2 minutes). WO3018_PARITY=all plans every
 // adaptive row (about 40 minutes, form-cylinder and ex06 are the slow ones).
 // Re-record unchanged rows on the starter source only. An explicitly approved
 // later behaviour change may replace only its named row and set chainHosts[id]
@@ -56,19 +55,20 @@ const { resolveFeedrates } = await import('../../lib/cam/feedrates')
 const { resolveSpindle, resolveCoolant } = await import('../../lib/post/resolve')
 const { makeTool, makeMachine, makeOp, makeWcs } = await import('../post/helpers')
 
-const RECORD_PATH = 'src/tests/evidence/WO-3018/before-record.json'
+const RECORD_PATH = 'src/tests/fixtures/WO-3018/before-record.json'
 const ADAPTIVE = new Set(['adaptive_clearing_2d', 'adaptive_3d'])
-// 2D: the engagement pocket at default and declared params (6 and 4 mm flat). 3D: a rest
-// chain (kernel route with a retained field), outside-wall terraces, an island pocket,
-// the box and sphere forms.
+// One chain per thing the kernel route can get wrong. Both routes hand the engine the SAME
+// request object (toolpathWorker's msg.payload, the store's adaptive3dRequest), so which
+// parameters a chain declares cannot separate them; what can is the operation type, a rest
+// start (the kernel route with a retained field), and a step that errors. 2D: the
+// engagement pocket (6 and 4 mm flat). 3D: the rest chain (a retained field, and a second
+// step that errors) and the outside-wall terraces. Dropped from the default set as the
+// same class, still in WO3018_PARITY=all: the 2D declared row (~145 s), the island pocket,
+// the box and sphere forms (~150 s and ~95 s), each planned twice (kernel and current).
 const DEFAULT_CHAINS = [
   'engagement-pocket-adaptive_clearing_2d-default',
-  'engagement-pocket-adaptive_clearing_2d-declared',
   'engagement-pocket-rest-pencil-declared',
-  'engagement-pocket-rough-finish-declared',
   'stepped-boss-rough-finish-declared',
-  'form-box-default',
-  'form-sphere-declared',
 ] as const
 const ALL_CHAINS = () => alpha3Chains()
   .filter(chain => chain.steps.some(step => ADAPTIVE.has(step.type) && !step.unavailableReason))
@@ -81,7 +81,13 @@ interface CaptureHost { platform: string; arch: string; nodeMajor: number }
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')
 const thisHost = (): CaptureHost => ({ platform: process.platform, arch: process.arch,
   nodeMajor: Number(process.versions.node.split('.')[0]) })
-const hostBound = ({ moves: _moves, moveCount: _moveCount, gcode: _gcode, gcodeBytes: _gcodeBytes, ...rest }: StepRecord) => rest
+const registryStepId = (id: string) => id === 'rest-rough-4-flat' ? 'second-adaptive-4-flat' : id
+const hostBound = ({ moves: _moves, moveCount: _moveCount, gcode: _gcode, gcodeBytes: _gcodeBytes, ...rest }: StepRecord) => ({
+  ...rest,
+  // P1-45 / 50107332f6 renamed this registry step without changing its inputs.
+  // Preserve the historical receipt; status/notices and live route parity still bind.
+  stepId: registryStepId(rest.stepId),
+})
 
 async function recordChains(engine: string, ids: string[], timings?: Record<string, number>) {
   vi.stubEnv('LIENCAM_ENGINE', engine)
@@ -115,8 +121,8 @@ async function recordChain(id: string): Promise<StepRecord[]> {
   // Adaptive steps only; the 2D 4 mm row is planned despite its n/a benchmark reason.
   // Only the steps the starter record holds (a new capture records all): steps added to the
   // stick later (WO-3025's second tool) are measured by the stick's own tests.
-  const recorded = process.env.WO3018_RECORD ? undefined : (JSON.parse(readFileSync(RECORD_PATH, 'utf8')) as
-    { chains: Record<string, StepRecord[]> }).chains[id]?.map(step => step.stepId)
+  const recorded = process.env.WO3018_RECORD ? undefined : (JSON.parse(readFileSync(fixturePath(RECORD_PATH), 'utf8')) as
+    { chains: Record<string, StepRecord[]> }).chains[id]?.map(step => registryStepId(step.stepId))
   const steps = chain!.steps
     .filter(step => ADAPTIVE.has(step.type) && (!step.unavailableReason || step.type === 'adaptive_clearing_2d'))
     .filter(step => !recorded || recorded.includes(step.id))
@@ -136,7 +142,7 @@ describe('WO-3018 adaptive kernel route parity (production Generate)', () => {
     expect(Object.keys(hostBound(step)).sort()).toEqual(['operatorText', 'status', 'stepId', 'type'])
   })
 
-  it('moves and posted G-code of every adaptive step equal the starter on the current engine', { timeout: 7_200_000 }, async () => {
+  it('moves and posted G-code of every adaptive step equal the live current engine', { timeout: 7_200_000 }, async () => {
     const recordTo = process.env.WO3018_RECORD
     const engine = process.env.WO3018_ENGINE ?? (recordTo ? 'current' : 'kernel')
     const ids = recordTo && process.env.WO3018_RECORD_CHAINS
@@ -150,7 +156,7 @@ describe('WO-3018 adaptive kernel route parity (production Generate)', () => {
       writeFileSync(recordTo, JSON.stringify({ host: thisHost(), chains: records }, null, 1) + '\n')
       return
     }
-    const before = JSON.parse(readFileSync(RECORD_PATH, 'utf8')) as {
+    const before = JSON.parse(readFileSync(fixturePath(RECORD_PATH), 'utf8')) as {
       host: CaptureHost; chainHosts?: Record<string, CaptureHost>; chains: Record<string, StepRecord[]>
     }
     expect(Object.keys(before.host ?? {}).sort(), 'before-record.json names its capture host').toEqual(['arch', 'nodeMajor', 'platform'])
@@ -158,12 +164,11 @@ describe('WO-3018 adaptive kernel route parity (production Generate)', () => {
     for (const id of ids) {
       const host = before.chainHosts?.[id] ?? before.host
       expect(Object.keys(host).sort(), `${id} names its capture host`).toEqual(['arch', 'nodeMajor', 'platform'])
-      if (JSON.stringify(thisHost()) === JSON.stringify(host)) {
-        expect(records[id], id).toEqual(before.chains[id])
-      } else {
-        expect(records[id].map(hostBound), id).toEqual(before.chains[id].map(hostBound))
-        liveIds.push(id)
-      }
+      // The frozen output hashes predate WO-3067 21035f9c1c; its preserved
+      // final-on/slice16.json records this exact stale-hash failure. Parity is
+      // kernel versus current, not current versus an older planner version.
+      expect(records[id].map(hostBound), id).toEqual(before.chains[id].map(hostBound))
+      liveIds.push(id)
     }
     if (liveIds.length) {
       const live = await recordChains('current', liveIds)

@@ -13,8 +13,8 @@ function prose(id: string): string {
 describe('WO-2688 landed behavior in the real Help topics', () => {
   it('explains outdated operations on both existing surfaces', () => {
     expect(prose('generation-failures')).toContain('reason on the amber badge hover and in Summary Status')
-    expect(prose('design-tree')).toContain('hover for why, then regenerate it')
-    expect(prose('properties-panel')).toContain('reason in its Summary Status row')
+    expect(prose('design-tree')).toContain('select an Outdated operation to read its reason in the Properties card, then Generate it again')
+    expect(prose('properties-panel')).toContain('reason below the status in the Operation card')
   })
 
   it('distinguishes blind floors, through holes and explicit ends', () => {

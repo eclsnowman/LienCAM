@@ -1,8 +1,13 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { importDXF } from '../../lib/import/dxfImporter'
+import { importDXF as importDXFMinted } from '../../lib/import/dxfImporter'
+// WO-3357: importDXF now mints layer ids (never the DXF name). This file's subject is not the id,
+// so its imports keep the name as the id - the oracle below is unchanged.
+const importDXF = (text: string, options: Parameters<typeof importDXFMinted>[1] = {}) =>
+  importDXFMinted(text, { newLayerId: (name) => name, ...options })
 import { dxfGeometryFingerprint } from './dxfGeometryFingerprint.wo3154'
 
 type Pairs = Array<[number | string, number | string]>
@@ -56,12 +61,12 @@ describe('WO-3154: analytic DXF CIRCLE provenance is separate from geometry fing
   })
 
   it('retains source-derived facts on existing CIRCLE fixtures, not a fitted value', () => {
-    const bmg = importDXF(readFileSync(join(REPO, 'Sample Parts/BMG.dxf'), 'utf8'))
+    const bmg = importDXF(readFileSync(fixturePath(join(REPO, 'Sample Parts/BMG.dxf')), 'utf8'))
     const bmgFacts = bmg.loops.map(importedCircleDiameter).filter((value): value is number => value !== undefined)
     // The two raw BMG CIRCLE records each declare radius 2.55 mm.
     assertBmgCircleDiameters(bmgFacts)
 
-    const fixture = importDXF(readFileSync(join(REPO, 'src/tests/evidence/WO-1860/fixture.dxf'), 'utf8'))
+    const fixture = importDXF(readFileSync(fixturePath(join(REPO, 'src/tests/fixtures/WO-1860/fixture.dxf')), 'utf8'))
     // Its one raw CIRCLE declares radius 8 mm; the neighbouring ARC has no fact.
     expect(fixture.loops.filter(loop => importedCircleDiameter(loop) !== undefined))
       .toHaveLength(1)

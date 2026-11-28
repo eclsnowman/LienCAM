@@ -1,3 +1,4 @@
+import { viewportSceneStub } from '../support/viewportSceneStub'
 // @vitest-environment jsdom
 //
 // WO-2860: a partial post leaves every operation as it was.
@@ -58,7 +59,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { BottomConsole } = await import('../../components/panels/BottomConsole')
 const { useCamStore } = await import('../../store')
 const { operationGenerationIsCurrent } = await import('../../lib/cam/generationFingerprint')
@@ -115,7 +116,7 @@ const DRILL = tool({
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const HEIGHTS: HeightParams = {
   clearanceHeight: 35, clearanceHeightMode: 'absolute', retractHeight: 25, feedHeight: 22,
@@ -328,9 +329,9 @@ beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  ;(window as unknown as Record<string, unknown>).__cncViewport = {
+  ;(window as unknown as Record<string, unknown>).__cncViewport = viewportSceneStub({
     getStockBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 40, y: 20, z: PLATE_TOP } }),
-  }
+  })
   liveClient = createLocalGeomService()
   await liveClient.init()
 })
@@ -399,13 +400,13 @@ async function exportWithContour3Unticked() {
   }
 
   render(React.createElement(PostProcessModal))
-  act(() => { useCamStore.getState().openModal('post-process') })
+  openPostCard()
 
   const contourBox = await screen.findByRole('checkbox', { name: 'Contour 3' }) as HTMLInputElement
   expect(contourBox.checked).toBe(true)
   act(() => { fireEvent.click(contourBox) })
   expect((screen.getByRole('checkbox', { name: 'Contour 3' }) as HTMLInputElement).checked).toBe(false)
-  const exportBtn = screen.getByRole('button', { name: /Export \.nc/i })
+  const exportBtn = screen.getByTestId('post-export')
   await waitFor(() => expect(exportBtn.hasAttribute('disabled')).toBe(false))
   const previewBefore = screen.getAllByTestId('post-gcode-preview')[0].textContent ?? ''
   expect(previewBefore).toMatch(/T4\b/)
@@ -418,7 +419,7 @@ async function exportWithContour3Unticked() {
   await waitFor(() => expect(consoleText()).toMatch(/Posted /), { timeout: 30_000 })
   await settle()
   // The program without Contour 3 is computed for the material actually there (WO-1653).
-  expect(consoleText()).toMatch(/Recomputed "?Drill 4"?: "Contour 3" is not part of this program/)
+  expect(consoleText()).toMatch(/Regenerating Drill 4: "Contour 3" is not part of this program/)
   return { before, timeBefore, previewBefore }
 }
 
@@ -449,7 +450,7 @@ describe('WO-2860: a partial post leaves every operation as it was', () => {
     expect((screen.getByRole('checkbox', { name: 'Face 1' }) as HTMLInputElement).checked).toBe(true)
     expect((screen.getByRole('checkbox', { name: 'Drill 4' }) as HTMLInputElement).checked).toBe(true)
     expect(screen.getAllByTestId('post-gcode-preview')[0].textContent).toBe(previewBefore)
-    expect(screen.getByRole('button', { name: /Export \.nc/i }).hasAttribute('disabled')).toBe(false)
+    expect(screen.getByTestId('post-export').hasAttribute('disabled')).toBe(false)
   }, 120_000)
 })
 
@@ -473,3 +474,5 @@ describe('WO-2860 G13: New starts an empty console', () => {
     expect(screen.queryByTestId('console-unread-badge')).toBeNull()
   })
 })
+
+const { openPostCard } = await import('../support/newUiPost')

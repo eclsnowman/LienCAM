@@ -10,7 +10,10 @@
 // Painting lives HERE and nowhere else. A mount that wanted to paint sketch geometry would have
 // to write a second painter, which src/tests/sketch/oneSketchPointerOwner.test.ts forbids.
 import * as THREE from 'three'
-import { badgeMaterial, BADGE_TEXT, BADGE_PX, type SketchOffset } from './sketchLayer'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
+import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import { badgeMaterial, BADGE_TEXT, BADGE_PX, SKETCH_STROKE_WIDTH_PX, type SketchOffset } from './sketchLayer'
 import type { Vec2 as SketchVec2 } from '../types'
 import type { SnapResult, WokenRef } from '../snap'
 import type { ToolOverlay } from '../tools/toolOverlay'
@@ -34,14 +37,8 @@ const OVERLAY_WARNING_COLOR = asNumber('--vp-overlay-warning')
 const OVERLAY_DIM_GUIDE_COLOR = asNumber('--sketch-dimension')
 const OVERLAY_MARKER_COLOR = asNumber('--vp-select-amber')
 
-// UI-BRAND-B2-7: was 0.55 (critic-C Surface 08: "the part on the canvas is
-// muted blue while the tool glyph previews are bright cyan, making the
-// user's own sketch feel secondary to the overlay"). Committed sketch
-// geometry already renders fully opaque (SKETCH_COLORS in sketchLayer.ts);
-// lowering only the in-progress rubber-band preview by ~18% is enough to
-// read as clearly subordinate without touching the committed-entity
-// renderer (out of this batch's CSS/overlay-chrome scope).
-const TOOL_PREVIEW_OPACITY = 0.45
+// Owner 2026-11-10: the plain 1.5 px ladder uses full-strength in-progress strokes.
+const TOOL_PREVIEW_OPACITY = 1
 
 /** Dispose every geometry/material a rebuilt group owned (sprites keep cached badge materials). */
 function clearGroup(group: THREE.Group, keepSprites = false): void {
@@ -56,10 +53,11 @@ function clearGroup(group: THREE.Group, keepSprites = false): void {
 }
 
 export class SketchOverlayPainter {
+  private readonly previewGroup = new THREE.Group()
   private readonly snapGroup = new THREE.Group()
   private readonly wakeGroup = new THREE.Group()
   private readonly overlayGroup = new THREE.Group()
-  private previewLines: THREE.Line[] = []
+  private previewLines: Line2[] = []
 
   private offset: SketchOffset = { x: 0, y: 0, rotationDeg: 0 }
   private lastWakeRefs: readonly WokenRef[] | null = null
@@ -74,6 +72,11 @@ export class SketchOverlayPainter {
     this.snapGroup.position.z = SKETCH_SNAP_Z
     this.wakeGroup.position.z = SKETCH_SNAP_Z
     this.overlayGroup.position.z = SKETCH_OVERLAY_Z
+    this.previewGroup.renderOrder = 1001
+    root.add(this.previewGroup)
+    this.snapGroup.renderOrder = 1002
+    this.wakeGroup.renderOrder = 1002
+    this.overlayGroup.renderOrder = 1002
     root.add(this.snapGroup)
     root.add(this.wakeGroup)
     root.add(this.overlayGroup)
@@ -113,31 +116,45 @@ export class SketchOverlayPainter {
 
     while (this.previewLines.length > drawable.length) {
       const line = this.previewLines.pop()!
-      this.root.remove(line)
+      this.previewGroup.remove(line)
       line.geometry.dispose()
       ;(line.material as THREE.Material).dispose()
     }
 
     for (let pathIndex = 0; pathIndex < drawable.length; pathIndex++) {
       const path = drawable[pathIndex]
-      const pts = path.map((p) => new THREE.Vector3(p.x, p.y, 0.45))
+      const positions = path.flatMap((p) => [p.x, p.y, 0.45])
       let line = this.previewLines[pathIndex]
       if (!line) {
-        const mat = new THREE.LineBasicMaterial({
+        const mat = new LineMaterial({
+          linewidth: SKETCH_STROKE_WIDTH_PX, worldUnits: false,
+          depthTest: false, depthWrite: false,
           color: asNumber('--vp-snap-badge'),
           transparent: true,
           opacity: TOOL_PREVIEW_OPACITY,
           toneMapped: false,
         })
-        line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat)
-        line.renderOrder = 9
+        line = new Line2(new LineGeometry().setPositions(positions), mat)
+        line.frustumCulled = false
+        line.name = '__sketch_tool_preview__'
+        line.renderOrder = 1001
         this.previewLines.push(line)
-        this.root.add(line)
-      } else if (line.geometry.getAttribute('position')?.count !== pts.length) {
+        this.previewGroup.add(line)
+      } else if (line.geometry.getAttribute('instanceStart')?.count !== path.length - 1) {
         line.geometry.dispose()
-        line.geometry = new THREE.BufferGeometry().setFromPoints(pts)
+        line.geometry = new LineGeometry().setPositions(positions)
       } else {
-        line.geometry.setFromPoints(pts)
+        // Reuse the interleaved GPU buffer during pointer moves of the same path size.
+        const starts = line.geometry.getAttribute('instanceStart')
+        const ends = line.geometry.getAttribute('instanceEnd')
+        for (let i = 0; i < path.length - 1; i++) {
+          starts.setXYZ(i, path[i].x, path[i].y, 0.45)
+          ends.setXYZ(i, path[i + 1].x, path[i + 1].y, 0.45)
+        }
+        starts.needsUpdate = true
+        ends.needsUpdate = true
+        line.geometry.computeBoundingBox()
+        line.geometry.computeBoundingSphere()
       }
     }
 
@@ -476,6 +493,7 @@ export class SketchOverlayPainter {
 
   dispose(): void {
     this.clearAll()
+    this.root.remove(this.previewGroup)
     this.root.remove(this.snapGroup)
     this.root.remove(this.wakeGroup)
     this.root.remove(this.overlayGroup)

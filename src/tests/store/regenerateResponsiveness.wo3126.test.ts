@@ -1,7 +1,8 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Production store and actual worker; controlled deliveries exercise lifecycle.
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { projectOperationFingerprint } from '../../lib/cam/generationFingerprint'
+import { projectOperationFingerprint, withGeneratorRevision } from '../../lib/cam/generationFingerprint'
 import { ZDexelField } from '../../cam3d/stock/zdexel'
 import { removeSweep } from '../../cam3d/stock/removeSweep'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,8 +24,8 @@ const prepareStockCutsOffPage = Reflect.get(postprocess, 'prepareStockCutsOffPag
 const captureStockOffPage = Reflect.get(postprocess, 'captureStockOffPage')
 const captureStock = Reflect.get(stockAuthority, 'captureStock')
 
-const exactOracles = JSON.parse(readFileSync('src/tests/evidence/WO-3126/residual-oracles.json', 'utf8'))
-const donor = JSON.parse(readFileSync('src/tests/evidence/WO-2694/journey-1009-scratch.camproject', 'utf8')) as Project
+const exactOracles = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-3126/residual-oracles.json'), 'utf8'))
+const donor = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2694/journey-1009-scratch.camproject'), 'utf8')) as Project
 let requests: Extract<WorkerRequestMsg, { type: 'COMPUTE_FACE' }>[] = []
 let instances: RealWorker[] = []
 let hold = false
@@ -269,7 +270,8 @@ describe('WO-3126 renderer stock preparation through production Generate', () =>
   it('preserves exact geometry fingerprint bytes through raw edits and typed content', () => {
     const project = structuredClone(donor)
     const s = project.setups[0], operation = s.operations.find(o => o.resolvedHeights)!
-    const fingerprint = () => projectOperationFingerprint(project, s, operation, operation.resolvedHeights!)
+    // The byte oracle predates Face revision 2; isolate geometry encoding from planner revisions.
+    const fingerprint = () => withGeneratorRevision(operation.type, 1, () => projectOperationFingerprint(project, s, operation, operation.resolvedHeights!))
     const values: string[] = [fingerprint(), fingerprint()]
     const geometry = project.geometry[0]
     geometry.position.x += 0.125
@@ -326,12 +328,18 @@ describe('WO-3126 renderer stock preparation through production Generate', () =>
     expect(setup().operations.map(o => ({ id: o.id, status: o.status, moves: o.toolpathMoves, time: o.estimatedCutTimeMs }))).toEqual(before)
     expect(top()).toBe(material)
     expect(requests.map(r => r.payload.opId)).toEqual(['prior', 'target'])
-    // Exact old-source behavior: one terminal authoring snapshot per operation.
-    expect(useCamStore.getState().projectHistory.length).toBe(history + 2)
+    // Repinned (PR #461, Architect YES 11-04): a generated toolpath is derived from the
+    // operation, never an undo step. Repeat Generate used to push one snapshot per operation
+    // (its ready publication carried reachShortfall, which the kernel's result-field rule
+    // missed), which emptied Redo. Generate now adds no undo step.
+    expect(useCamStore.getState().projectHistory.length).toBe(history)
     expect(useCamStore.getState().toolpathBatch).toBeNull()
   })
 
-  it('invalidates same-count in-place and edit-away/edit-back moves on every stock route', async () => {
+  it('refuses in-place move edits; a replaced list invalidates every stock route', async () => {
+    // Architect ruling 11-13 (WO-3126, option B): a stored moves list is sealed once
+    // observed, so a raw in-place edit is refused (it throws) instead of being detected
+    // afterwards. Changing moves means writing a new list, which every route sees.
     await generate()
     const d = await tailReady()
     let notifications = 0
@@ -339,9 +347,11 @@ describe('WO-3126 renderer stock preparation through production Generate', () =>
     const moves = op('prior').toolpathMoves!
     const index = moves.findIndex(m => m.role === 'cut')
     const old = moves[index].z
-    moves[index].z = old + 0.5
+    expect(() => { moves[index].z = old + 0.5 }).toThrow(TypeError)
+    expect(moves[index].z).toBe(old)
     useCamStore.setState({ project: useCamStore.getState().project })
-    moves[index].z = old
+    expect(d.authority.isCurrent(d.read.token), 'a refused edit changes nothing').toBe(true)
+    op('prior').toolpathMoves = moves.map((m, i) => i === index ? { ...m, z: old + 0.5 } : { ...m })
     useCamStore.setState({ project: useCamStore.getState().project })
     expect(d.authority.isCurrent(d.read.token)).toBe(false)
     expect(d.authority.exportSurface(d.read.token).status).toBe('unavailable')
@@ -349,38 +359,43 @@ describe('WO-3126 renderer stock preparation through production Generate', () =>
       bounds: { minX: -10, minY: -10, minZ: 0, maxX: 10, maxY: 10, maxZ: 16 } }).status).toBe('unavailable')
     expect(notifications).toBeGreaterThan(0)
     off()
+    op('prior').toolpathMoves = moves.map(m => ({ ...m })) // edit back: an equal new list
+    useCamStore.setState({ project: useCamStore.getState().project })
     await generate()
     expect(op().status, op().errorMessage).toBe('ready')
     expect(top()).toBeCloseTo(14, 9)
     const current = await tailReady()
     expect(current.read.token).not.toBe(d.read.token)
-    const x = moves[index].x
-    moves[index].x = x + 1 // A query must inspect live bytes even without a store notification.
-    expect(current.authority.isCurrent(current.read.token)).toBe(false)
-    moves[index].x = x
-    useCamStore.setState({ project: useCamStore.getState().project })
+    const live = op('prior').toolpathMoves!
+    const x = live[index].x
+    expect(() => { live[index].x = x + 1 }).toThrow(TypeError) // no unseen edit for a query to miss
+    expect(current.authority.isCurrent(current.read.token)).toBe(true)
   })
 
-  it('revokes internal scan reuse before a stock subscriber makes an unreported raw edit', async () => {
+  it('refuses a raw edit made inside a stock subscriber callback', async () => {
     await generate()
     const d = await tailReady()
     const moves = op('prior').toolpathMoves!
     const index = moves.findIndex(move => move.role === 'cut')
     let called = false
+    let refused = false
     let renewed = false
     const off = d.authority.subscribe(() => {
       if (called) return
       called = true
+      const live = op('prior').toolpathMoves!
       const before = d.authority.readBefore(d.req)
-      moves[index].x += 0.125
+      try { live[index].x += 0.125 } catch (error) { refused = error instanceof TypeError }
       const after = d.authority.readBefore(d.req)
       renewed = after.token !== before.token
     })
     try {
-      moves[index].z += 0.25
+      expect(() => { moves[index].z += 0.25 }).toThrow(TypeError)
+      op('prior').toolpathMoves = moves.map((m, i) => i === index ? { ...m, z: m.z + 0.25 } : { ...m })
       useCamStore.setState({ project: useCamStore.getState().project })
       expect(called).toBe(true)
-      expect(renewed, 'raw edits inside subscriber callbacks must renew the content token').toBe(true)
+      expect(refused, 'a subscriber cannot edit stored moves in place either').toBe(true)
+      expect(renewed, 'a refused edit does not renew the content token').toBe(false)
       expect(d.authority.isCurrent(d.read.token)).toBe(false)
       expect(d.authority.exportSurface(d.read.token).status).toBe('unavailable')
     } finally { off() }

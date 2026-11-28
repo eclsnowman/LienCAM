@@ -1,17 +1,19 @@
+import { fixturePath, runEvidencePath } from '../../lib/evidence-paths.mjs'
+import { isMain } from '../../lib/is-main.mjs'
 import { chromium } from 'playwright'
 import { mkdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { deterministicTake } from './v02-deterministic.mjs'
 import { realGpuVerdict } from '../lib/real-gpu.mjs'
 import { withFrozenV02Server } from './v02-frozen.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
-const EVIDENCE = path.join(ROOT, 'src/tests/evidence/WO-2572')
+const EVIDENCE = runEvidencePath(path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2572'))
 const OUTPUT = path.join(ROOT, 'docs/media/clips-v2')
-const json = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
+const json = (file, value) => writeFileSync(runEvidencePath(file), JSON.stringify(value, null, 2) + '\n')
 const delay = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
 import { cpuCheck, wait, ffmpeg, travel, installPointer, startCompositorCapture } from './proof.mjs'
 async function waitForCaptureCpu() {
@@ -33,7 +35,7 @@ async function prepareV02(page, url, sequence) {
   if (await empty.isVisible()) await empty.click()
   await page.locator('#liencam-splash').waitFor({ state: 'hidden' })
   console.log('Frozen app ready; opening supplied project')
-  await page.screenshot({ path: path.join(EVIDENCE, 'alpha3-before-open.png') })
+  await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'alpha3-before-open.png')) })
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Open project', exact: true }).click()
   const browse = page.getByRole('button', { name: /^Browse/ })
@@ -184,16 +186,16 @@ async function perform(page, sequence) {
 }
 export async function runV02({ record = false, inspectProject = false, prepareOnly = false } = {}) {
   if (record && inspectProject) throw new Error('Project inspection is readback only, not a recording')
-  mkdirSync(EVIDENCE, { recursive: true }); mkdirSync(OUTPUT, { recursive: true })
-  rmSync(path.join(EVIDENCE, 'failed.png'), { force: true })
-  rmSync(path.join(EVIDENCE, 'alpha3-failed.png'), { force: true })
+  mkdirSync(runEvidencePath(EVIDENCE), { recursive: true }); mkdirSync(runEvidencePath(OUTPUT), { recursive: true })
+  rmSync(runEvidencePath(path.join(EVIDENCE, 'failed.png')), { force: true })
+  rmSync(runEvidencePath(path.join(EVIDENCE, 'alpha3-failed.png')), { force: true })
   if (record) {
     // Clear success receipts before even CPU/preparation checks: a failed rerun
     // must not leave an earlier successful proof appearing to be current.
-    for (const name of ['V02.mp4', 'V02-strip-1fps.jpg']) rmSync(path.join(OUTPUT, name), { force: true })
-    for (const name of ['capture.json', 'telemetry.json', 'motion.json', 'prepared.png', 'finished.png']) rmSync(path.join(EVIDENCE, name), { force: true })
+    for (const name of ['V02.mp4', 'V02-strip-1fps.jpg']) rmSync(runEvidencePath(path.join(OUTPUT, name)), { force: true })
+    for (const name of ['capture.json', 'telemetry.json', 'motion.json', 'prepared.png', 'finished.png']) rmSync(runEvidencePath(path.join(EVIDENCE, name)), { force: true })
   }
-  const s = validateSequence(JSON.parse(readFileSync(new URL('./v02.json', import.meta.url))))
+  const s = validateSequence(JSON.parse(readFileSync(fixturePath(new URL('./v02.json', import.meta.url)))))
   const cpu = inspectProject ? null : await waitForCaptureCpu()
   // The operator proved this backend smooth at the desk (WO-2929). Keep the actual
   // canvas renderer in the receipt; a launch flag alone proves no backend.
@@ -270,7 +272,7 @@ export async function runV02({ record = false, inspectProject = false, prepareOn
         await page.evaluate(() => { document.title = 'WO-2572 capture' })
         prep.desktopWindow = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-File', path.join(ROOT, 'tools/capture/clips-v2/v02-window.ps1'), '-Title', 'WO-2572 capture'], { encoding: 'utf8' }))
         await page.waitForTimeout(600)
-        await page.screenshot({ path: path.join(EVIDENCE, 'prepared.png') })
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'prepared.png')) })
         // Calibration compares real screencast pixels against the prepared app.
         const calibrationRaw = path.join(EVIDENCE, 'calibration-cdp')
         const calibrationCapture = await startCompositorCapture(context, page, calibrationRaw)
@@ -292,7 +294,7 @@ print(json.dumps(dict(mad=float(np.abs(a-b).mean()) if a.shape == b.shape else 9
         if (prepareOnly) return
         if (!record) {
           const actions = await perform(page, s)
-          await page.screenshot({ path: path.join(EVIDENCE, 'rehearsed.png') })
+          await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'rehearsed.png')) })
           json(path.join(EVIDENCE, 'rehearsal.json'), { prep, cpu, actions, errors })
           console.log('Rehearsal:', JSON.stringify(actions))
           return
@@ -321,23 +323,23 @@ print(json.dumps(dict(mad=float(np.abs(a-b).mean()) if a.shape == b.shape else 9
         const { frames, actions } = await deterministicTake(page, s, raw)
         ffmpeg(['-y', '-framerate', '30', '-i', path.join(raw, 'frame-%06d.jpg'), '-c:v', 'libx264', '-threads', '2', '-preset', 'fast', '-crf', '17', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(OUTPUT, 'V02.mp4')])
         const telemetry = await page.evaluate(() => window.__wo2572Samples)
-        await page.screenshot({ path: path.join(EVIDENCE, 'finished.png') })
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'finished.png')) })
         const final = telemetry.at(-1)
         if (Math.abs(final.sim - prep.durationMs) > 1 || final.stockSync !== 'exact' || Math.abs(final.stockMs - prep.durationMs) > 1 || final.playing) throw new Error('Final stock readback is incomplete')
         json(path.join(EVIDENCE, 'telemetry.json'), telemetry)
         if (errors.length) throw new Error('Application page errors: ' + errors.join('; '))
         if (frames.length < 300) throw new Error('Capture too sparse: ' + frames.length)
         ffmpeg(['-y', '-i', path.join(OUTPUT, 'V02.mp4'), '-vf', `fps=1,scale=480:270,tile=8x${Math.ceil(s.durationSeconds / 8)}`, '-frames:v', '1', path.join(OUTPUT, 'V02-strip-1fps.jpg')])
-        json(path.join(EVIDENCE, 'capture.json'), { source, recorder: { method: 'CDP deterministic frame screenshots', clock: 'Playwright clock 33/34 ms steps, >= two rAF ticks, one screenshot per frame', gpuCompositing: true, quality: 95, timestampEncoding: 'explicit frame index / 30; CFR 30 fps', captureRegion, headless: false, browserScreencast: false }, recorderSha256: createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex'), sequenceSha256: createHash('sha256').update(readFileSync(new URL('./v02.json', import.meta.url))).digest('hex'), capturedAt: new Date().toISOString(), projectSha256: createHash('sha256').update(readFileSync(path.join(ROOT, 'tools/capture/clips-v2/.alpha3-source', s.project))).digest('hex'), prep, cpu, captureCpu, frames, actions, errors, bytes: statSync(path.join(OUTPUT, 'V02.mp4')).size, sha256: createHash('sha256').update(readFileSync(path.join(OUTPUT, 'V02.mp4'))).digest('hex') })
+        json(path.join(EVIDENCE, 'capture.json'), { source, recorder: { method: 'CDP deterministic frame screenshots', clock: 'Playwright clock 33/34 ms steps, >= two rAF ticks, one screenshot per frame', gpuCompositing: true, quality: 95, timestampEncoding: 'explicit frame index / 30; CFR 30 fps', captureRegion, headless: false, browserScreencast: false }, recorderSha256: createHash('sha256').update(readFileSync(fixturePath(fileURLToPath(import.meta.url)))).digest('hex'), sequenceSha256: createHash('sha256').update(readFileSync(fixturePath(new URL('./v02.json', import.meta.url)))).digest('hex'), capturedAt: new Date().toISOString(), projectSha256: createHash('sha256').update(readFileSync(fixturePath(path.join(ROOT, 'tools/capture/clips-v2/.alpha3-source', s.project)))).digest('hex'), prep, cpu, captureCpu, frames, actions, errors, bytes: statSync(path.join(OUTPUT, 'V02.mp4')).size, sha256: createHash('sha256').update(readFileSync(fixturePath(path.join(OUTPUT, 'V02.mp4')))).digest('hex') })
         console.log('Captured frames:', frames.length)
       } catch (e) {
         console.error('PENDING:', [...pending]); console.error('PAGE DIAGNOSTIC:', await page.evaluate(() => ({ html: document.body.innerHTML.slice(0, 3000), store: !!window.__camStore, location: location.href })).catch(() => null))
-        await page.screenshot({ path: path.join(EVIDENCE, 'alpha3-failed.png') }).catch(() => {})
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'alpha3-failed.png')) }).catch(() => {})
         throw e
       } finally { await context.close() }
     })
   } finally { await browser.close() }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   runV02({ record: process.argv.includes('--record'), inspectProject: process.argv.includes('--inspect-project'), prepareOnly: process.argv.includes('--prepare-only') }).catch(e => { console.error(e); process.exitCode = 1 })
 }

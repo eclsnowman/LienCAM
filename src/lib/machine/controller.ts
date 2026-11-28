@@ -1,3 +1,4 @@
+import type { ToolLengthCommand } from '../gcode/toolLengthCommand'
 // MachineController - LienCAM's own machine-control language.
 //
 // Everything above this line (machineSession, the Control page, arming, the
@@ -94,6 +95,7 @@ export interface ControllerBridgeHello {
   uccnc: BridgeHelloPush['v']['uccnc']
   definitionSource?: BridgeDefinitionSource
   definitionDrift?: BridgeDefinitionDriftEntry[]
+  segmentMerging?: import('./segmentMerging').SegmentMergingReadback
   workOffsets?: BridgeHelloPush['v']['workOffsets']
 }
 
@@ -232,6 +234,12 @@ export type OverrideChange =
  * A field being false is a statement about the CONTROLLER, not about LienCAM.
  */
 export interface ControllerCapabilities {
+  /** Native held jogs honour a machine-coordinate travelLimitMm endpoint. */
+  boundedHeldJog?: boolean
+  /** Operator 11-21 (full analog mixing): a native held jog's speed changes
+   *  while it runs (jogStartContinuous again, same axis and direction), and
+   *  one axis of several stops alone (jogAxisStop). */
+  heldJogMix?: boolean
   /** Accepts id-tagged geometry directly, with no G-code round trip
    *  (UC100 AddLinearMove/AddCircularMove). False for GRBL, which can only be
    *  fed text. This is the capability ADR-0041 exists to preserve. */
@@ -549,6 +557,8 @@ export type ProgramIndex = Record<number, ProgramIndexEntry>
  * it, never before.
  */
 export interface MachineProgram {
+  /** File TLO intent, resolved from the live machine table before staging. */
+  toolLength?: ToolLengthCommand
   /** Always work coordinates. The machine applies its own offset register -
    *  the same register a posted file runs under (ADR-0043 section 3). */
   frame: 'work'
@@ -1254,6 +1264,8 @@ export interface MachineController {
   firmwareVersion(): string | null
   /** Connected bridge metadata, when this backend publishes it. */
   bridgeHello?(): ControllerBridgeHello | null
+  /** Read current segment merging lengths from the controller, without writes. */
+  readSegmentMerging?(): Promise<import('./segmentMerging').SegmentMergingReadback>
 
   // ---- state ----
   machineState(): MachineState // (as today)
@@ -1352,6 +1364,18 @@ export interface MachineController {
   jogToMachineZAwait?(z: number, feedMmMin: number): Promise<boolean> | null
   jogCancel(): void // (as today)
   /**
+   * Owner 11-27 (proportional gamepad on GRBL): ONE relative jog of several
+   * axes together, a straight line in machine space at `feedMmMin` along the
+   * line (GRBL `$J=G91 G21 X.. Y.. F..`). The gamepad's held vector jog on a
+   * controller without its own held jog (GRBL, the simulator) sends a short
+   * one of these every interval, so a diagonal is a straight line and not two
+   * single-axis jogs queued one after the other, and the speed and direction
+   * follow the stick. Released by `jogCancel`, like every other jog. Only the
+   * linear axes; an axis absent or 0 does not move. Optional: a backend
+   * without it keeps the per-axis held jog.
+   */
+  jogVector?(deltaMm: Partial<Record<'X' | 'Y' | 'Z', number>>, feedMmMin: number): boolean
+  /**
    * CONTINUOUS JOG ON THE CONTROLLER'S OWN JOG - WO-1111. Optional.
    *
    * Operator ruling 2026-08-29, at the machine: "jog is still stuttery, especially at the
@@ -1364,6 +1388,7 @@ export interface MachineController {
    * `jogStartContinuous` starts it, `jogHold` says the operator is STILL
    * holding the button, `jogStop` ends it.
    *
+   * An optional machine-coordinate travel limit makes this one bounded motion.
    * `jogHold` IS NOT OPTIONAL FOR A BACKEND THAT IMPLEMENTS THIS, and it is
    * not a nicety: a motion that runs until stopped must not outlive the client
    * that asked for it. The backend is expected to stop the axis itself when the
@@ -1373,9 +1398,14 @@ export interface MachineController {
    * keeps the burst behaviour, which is bounded for the same reason - each
    * burst is finite. Do not implement one of the three without the others.
    */
-  jogStartContinuous?(axis: ControlAxis, direction: 1 | -1, feedMmMin: number): Promise<boolean>
+  /** `follow` (capabilities.heldJogMix): a new speed for the running held jog
+   *  of this axis and direction, refused when that jog has already stopped. */
+  jogStartContinuous?(axis: ControlAxis, direction: 1 | -1, feedMmMin: number, travelLimitMm?: number, options?: { follow?: boolean }): Promise<boolean>
   jogHold?(): void
   jogStop?(): void
+  /** Operator 11-21 (capabilities.heldJogMix): stop one axis of a held jog
+   *  while the others run on. False when the controller refused it. */
+  jogAxisStop?(axis: ControlAxis): Promise<boolean>
   /**
    * The controller's own whole-machine homing cycle, with NO order from us -
    * GRBL's `$H`, where the firmware's `$22`/cycle config decides the sequence

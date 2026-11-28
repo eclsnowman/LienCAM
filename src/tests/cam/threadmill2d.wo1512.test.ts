@@ -33,7 +33,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 // Unevenly sampled hole loop: dense on one arc, sparse on the opposite arc.

@@ -165,25 +165,26 @@ describe('WO-2040 operator program percent', () => {
     render(<ProgramPanel />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
-    expect(progressText()).toContain('20/100 (71%)')
-    expect(screen.getByTestId('control-progress-fill').getAttribute('style')).toBe('width: 71%;')
+    expect(progressText()).toContain('20/100 moves · 71% time')
+    // Owner 2026-11-17 (P4): progress changes its transform without relayout.
+    expect(screen.getByTestId('control-progress-fill').style.transform).toBe('scaleX(0.71)')
     expect(Number(screen.getByTestId('control-run-clock').getAttribute('data-elapsed-ms'))).toBe(22 * 60_000)
 
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    expect(progressText()).toContain('(74%)')
+    expect(progressText()).toContain('· 74% time')
 
     act(() => {
       useMachineControl.setState({ machineState: 'hold' })
       setJob({ phase: 'streaming', pausedAt: null })
     })
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    const heldPercent = progressText().match(/\((\d+)%\)/)?.[1]
+    const heldPercent = progressText().match(/· (\d+)% time/)?.[1]
     await act(async () => { await vi.advanceTimersByTimeAsync(3 * 60_000) })
-    expect(progressText()).toContain(`(${heldPercent}%)`)
+    expect(progressText()).toContain(`· ${heldPercent}% time`)
 
     act(() => { useMachineControl.setState({ machineState: 'run' }) })
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    expect(Number(progressText().match(/\((\d+)%\)/)?.[1])).toBeGreaterThan(Number(heldPercent))
+    expect(Number(progressText().match(/· (\d+)% time/)?.[1])).toBeGreaterThan(Number(heldPercent))
   })
 
   it('uses whole-program distance after Run from line instead of resumed-slice time', async () => {
@@ -212,7 +213,7 @@ describe('WO-2040 operator program percent', () => {
 
     // Resumed time / the whole estimate would read 2%. The absolute program
     // distance says this run is near done, even though its move count is 4/5.
-    expect(progressText()).toBe('4/5 (86%)')
+    expect(progressText()).toBe('4/5 moves · 86% time')
   })
 
   it('falls back to acknowledged path distance without changing the move-count wording', async () => {
@@ -239,7 +240,7 @@ describe('WO-2040 operator program percent', () => {
     render(<ProgramPanel />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
-    expect(progressText()).toBe('1/4 (90%)')
+    expect(progressText()).toBe('1/4 moves · 90% time')
   })
 
   it('retains move-count progress when neither estimate nor path distance exists', async () => {
@@ -258,6 +259,6 @@ describe('WO-2040 operator program percent', () => {
     render(<ProgramPanel />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
-    expect(progressText()).toBe('1/4 (25%)')
+    expect(progressText()).toBe('1/4 moves · 25% time')
   })
 })

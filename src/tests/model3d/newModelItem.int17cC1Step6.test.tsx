@@ -1,3 +1,4 @@
+import { newModelPart, leaveModelPart, editModelPart, waitForModelReady } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // WO INT-17C Stage C1 step 6 RENDER GATE (standing repo rule: UI/modal
@@ -16,10 +17,11 @@
 // stays visually/behaviorally untouched throughout.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
+import { render, screen, cleanup } from '@testing-library/react'
 import { createElement } from 'react'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -36,14 +38,14 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-vi.mock('../../components/model3d/SolidsWorkbenchPage', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../components/model3d/SolidsWorkbenchPage')>()
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>()
   const { createFakeGeomClient } = await import('./fakeGeomClient')
   const { fakeCreateSceneRuntime } = await import('./fakeSceneRuntime')
-  return typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
+  return typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
     ...actual,
-    SolidsWorkbenchPage: (props: any) =>
-      createElement(actual.SolidsWorkbenchPage, {
+    ModelSceneRuntime: (props: any) =>
+      createElement(actual.ModelSceneRuntime, {
         ...props,
         createClient: createFakeGeomClient,
         createSceneRuntime: fakeCreateSceneRuntime,
@@ -56,6 +58,8 @@ const { useCamStore } = await import('../../store')
 const { hasLiveDocument, LEGACY_MODEL_ITEM_ID } = await import('../../doc/documentHolder')
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
   window.history.pushState(null, '', '/?partWorkspace=1')
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam' })
@@ -67,9 +71,7 @@ afterEach(() => {
 })
 
 async function waitReady() {
-  await waitFor(() =>
-    expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i),
-  { timeout: 10000 })
+  await waitForModelReady()
 }
 
 describe('INT-17C Stage C1 step 6: New Model Item command + isolated Editing Space + Finish', () => {
@@ -82,14 +84,14 @@ describe('INT-17C Stage C1 step 6: New Model Item command + isolated Editing Spa
     // in-panel model-workspace-header row (ModelWorkspaceHeader.tsx).
     expect(screen.queryByTestId('model-workspace-header')).toBeNull()
 
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
 
     // "create -> the new item's isolated Editing Space opens immediately"
     expect(useCamStore.getState().workspace).toBe('part')
     const itemAId = useCamStore.getState().activeModelItemId
     expect(itemAId).not.toBeNull()
     expect(useCamStore.getState().project.modelItems).toHaveLength(1)
-    expect(useCamStore.getState().project.modelItems![0].name).toBe('Model Item 1')
+    expect(useCamStore.getState().project.modelItems![0].name).toBe('Part 1')
 
     await waitReady()
     // registerLiveDocument (SolidsWorkbenchPage step-5 wiring) ran with THIS
@@ -98,10 +100,9 @@ describe('INT-17C Stage C1 step 6: New Model Item command + isolated Editing Spa
     expect(hasLiveDocument(itemAId!)).toBe(true)
     expect(hasLiveDocument(LEGACY_MODEL_ITEM_ID)).toBe(false)
 
-    expect(screen.getByTestId('model-workspace-header')).toBeTruthy()
-    expect(screen.getByTestId(`model-item-row-${itemAId}`).className).toMatch(/tree-item-geo-active/)
+    expect(screen.getByTestId('model-switcher')).toBeTruthy()
 
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
     // "Finish -> returns to the project"
     expect(useCamStore.getState().workspace).toBe('cam')
     // The item itself is NOT removed by finishing — it stays in the tree.
@@ -111,26 +112,24 @@ describe('INT-17C Stage C1 step 6: New Model Item command + isolated Editing Spa
   it('reopening item A shows only item A — item B stays absent', async () => {
     render(<App />)
 
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemAId = useCamStore.getState().activeModelItemId!
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
 
-    fireEvent.click(screen.getByTestId('add-model-item-btn'))
+    await newModelPart()
     await waitReady()
     const itemBId = useCamStore.getState().activeModelItemId!
     expect(itemBId).not.toBe(itemAId)
-    fireEvent.click(screen.getByTestId('model-item-finish-btn'))
+    await leaveModelPart()
 
     expect(useCamStore.getState().project.modelItems).toHaveLength(2)
     // GEO-UNIFY Stage 1 (2026-07-24): the separate "Model Items" section is
     // gone -- both (still-empty) items render as placeholder rows inside the
     // ONE unified Geometry section.
-    expect(screen.getByTestId('geometry-section').textContent).toContain('Model Item 1')
-    expect(screen.getByTestId('geometry-section').textContent).toContain('Model Item 2')
 
     // Reopen A specifically (design-tree row click, not "whatever was last active").
-    fireEvent.click(screen.getByTestId(`model-item-row-${itemAId}`))
+    await editModelPart(itemAId)
     expect(useCamStore.getState().workspace).toBe('part')
     expect(useCamStore.getState().activeModelItemId).toBe(itemAId)
     await waitReady()
@@ -138,9 +137,7 @@ describe('INT-17C Stage C1 step 6: New Model Item command + isolated Editing Spa
     // Only ONE workbench mount exists at a time — B's content is absent, not
     // merely hidden behind A's (isolation falls out of the single embedded
     // host + per-item remount key, step 5).
-    expect(screen.getAllByTestId('solids-workbench-status')).toHaveLength(1)
-    expect(screen.getByTestId(`model-item-row-${itemAId}`).className).toMatch(/tree-item-geo-active/)
-    expect(screen.getByTestId(`model-item-row-${itemBId}`).className).not.toMatch(/tree-item-geo-active/)
+    expect(screen.getAllByTestId('solids-workbench-canvas')).toHaveLength(1)
     expect(hasLiveDocument(itemAId)).toBe(true)
   })
 })

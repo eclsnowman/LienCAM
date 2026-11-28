@@ -158,7 +158,8 @@ export function validateToolRecordShape(raw: unknown): RecordShapeResult {
   // genuine cannot. The other six fields stay recover-if-present above.
   const diameter = tool.diameter
   if (typeof diameter !== 'number' || !Number.isFinite(diameter)) {
-    return { ok: false, reason: `diameter must be a number (got ${JSON.stringify(diameter)})` }
+    // P11-1: a record with no diameter said "(got undefined)"; say it is missing.
+    return { ok: false, reason: diameter === undefined ? 'diameter must be a number, and it is missing' : `diameter must be a number (got ${JSON.stringify(diameter)})` }
   }
   const nameGenerated = typeof t.name !== 'string' || t.name.trim().length === 0
   if (nameGenerated) {

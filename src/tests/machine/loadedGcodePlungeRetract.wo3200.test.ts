@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,7 +9,7 @@ import { stagedListingProgramPath } from '../../components/machine/ProgramPrevie
 import type { StagedProgramView } from '../../store/machineControlStore'
 import { useMachineControl } from '../../store/machineControlStore'
 
-const ownerProgram = readFileSync('src/tests/evidence/WO-3200/owner-fusion.nc', 'utf8')
+const ownerProgram = readFileSync(fixturePath('src/tests/fixtures/WO-3200/owner-fusion.nc'), 'utf8')
 const roles = (text: string) => buildProgramPath(text).moves.slice(1).map(m => m.role)
 afterEach(async () => { clearPathFidelity(); await disconnectMachine() })
 

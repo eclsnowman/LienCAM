@@ -1,6 +1,6 @@
 # Known limitations
 
-LienCAM is in alpha. This page is the plain list of what is not proven or not there yet.
+LienCAM is a beta. This page is the plain list of what is not proven or not there yet.
 
 ## What has been tested on real hardware
 
@@ -24,7 +24,7 @@ To send a test report, post in [GitHub Discussions](https://github.com/eclsnowma
 
 - Form (SubD organic modelling), relief from an image, 3D operations, and probing routines, the tool setter, guided tool change, Z surface map, rotated work offsets, pause-move-resume and the phone pendant are ALPHA: they work, expect gaps.
 - The mesh lab and nesting are EXPERIMENTAL.
-- Project files from one alpha may need re-saving in the next; nothing is promised to keep working before 1.0.
+- Project files from one release may need re-saving in the next; nothing is promised to keep working before 1.0.
 
 Always read posted G-code before you run it on a real machine, and keep a hand near the E-STOP.
 

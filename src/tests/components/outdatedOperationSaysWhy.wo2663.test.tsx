@@ -24,8 +24,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { projectOperationFingerprint } = await import('../../lib/cam/generationFingerprint')
@@ -71,7 +70,7 @@ function makeOperation(id: string, name: string, dependsOnPredecessors = false):
     passes: { stepdown: 1, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 3, rampLength: 5, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'direct',
+
     },
     params: { depth: id.length },
     toolpathMoves: MOVES,
@@ -105,7 +104,9 @@ function project(upstreamHasResult: boolean): Project {
   } as unknown as Setup
   const built = {
     id: 'project-wo2663', name: 'WO-2663', version: '1', schemaVersion: 11,
-    machine: { id: 'machine-wo2663', name: 'Machine', rapidRate: 1000 },
+    // LIENCAM rule 7 TEST-WRONG: the ready card now reads post travel notes;
+    // give its machine the required travel shape without changing status assertions.
+    machine: { id: 'machine-wo2663', name: 'Machine', rapidRate: 1000, travel: { x: 100, y: 100, z: 100 } },
     geometry: [{
       id: 'geo-wo2663', name: 'Part', format: 'step', stockId: 'stock-wo2663',
       position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 },
@@ -115,7 +116,7 @@ function project(upstreamHasResult: boolean): Project {
       },
     }],
     setups: [setup],
-    stocks: [{ id: 'stock-wo2663', name: 'Stock', mode: 'derived' }],
+    stocks: [{ id: 'stock-wo2663', name: 'Stock', mode: 'derived', bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 20, z: 5 } } }],
     sceneStock: {
       mode: 'auto', autoOffsetXY: 0, autoOffsetZTop: 0,
       fixedWidth: 20, fixedHeight: 20, fixedDepth: 5, fixedStocks: [],
@@ -180,19 +181,11 @@ function publishUpstreamResult() {
   })
 }
 
-function treeBadgeHover(name: string): string | null {
-  const label = screen.getAllByTestId('tree-name-op').find((node) => node.textContent === name)
-  if (!label) throw new Error(`no tree row for ${name}`)
-  let row: HTMLElement | null = label
-  while (row && !row.querySelector('.tree-op-status')) row = row.parentElement
-  return row!.querySelector('.tree-op-status')!.getAttribute('data-tooltip')
+function cardReason(name: string): string | null {
+  act(() => useCamStore.getState().setActiveOperation(useCamStore.getState().project.setups.flatMap(s => s.operations).find(o => o.name === name)!.id))
+  return screen.queryByTestId('operation-card-reason')?.textContent ?? null
 }
-
-function summaryStatus(): HTMLElement {
-  const label = screen.getAllByText('Status').find((node) => node.classList.contains('props-label'))
-  if (!label) throw new Error('no Summary Status row')
-  return label.nextElementSibling as HTMLElement
-}
+function summaryStatus(): HTMLElement { return screen.getByTestId('operation-card-state') }
 
 beforeEach(() => { mem.clear() })
 afterEach(() => { cleanup() })
@@ -206,17 +199,16 @@ describe('WO-2663: an outdated operation says why', () => {
 
     expect(op('op-upstream').status).toBe('ready')
     expect(op('op-downstream').status).toBe('outdated')
-    render(React.createElement(DesignTree))
-    expect(treeBadgeHover(DOWNSTREAM)).toBe(
-      'Outdated: 3D Finish 3 changed after this was computed. Regenerate to update.')
+    render(React.createElement(PropertiesPanel))
+    expect(cardReason(DOWNSTREAM)).toBe(
+      '3D Finish 3 changed after this was computed')
     cleanup()
 
     render(React.createElement(PropertiesPanel))
     const status = summaryStatus()
-    expect(status.className).toBe('props-value status-outdated')
-    expect(status.textContent).toBe('outdated - 3D Finish 3 changed after this was computed')
-    expect(status.getAttribute('data-tooltip')).toBe(
-      'Outdated: 3D Finish 3 changed after this was computed. Regenerate to update.')
+    expect(summaryStatus().textContent).toBe('Outdated')
+    expect(screen.getByTestId('operation-card-reason').textContent).toBe('3D Finish 3 changed after this was computed')
+    expect(status.getAttribute('data-tone')).toBe('warn')
   })
 
   it('names the earlier operation when it is edited', () => {
@@ -224,9 +216,9 @@ describe('WO-2663: an outdated operation says why', () => {
     act(() => { useCamStore.getState().updateOperation(SETUP_ID, 'op-upstream', { params: { depth: 42 } }) })
 
     expect(op('op-downstream').status).toBe('outdated')
-    render(React.createElement(DesignTree))
-    expect(treeBadgeHover(DOWNSTREAM)).toBe(
-      'Outdated: 3D Finish 3 changed after this was computed. Regenerate to update.')
+    render(React.createElement(PropertiesPanel))
+    expect(cardReason(DOWNSTREAM)).toBe(
+      '3D Finish 3 changed after this was computed')
   })
 
   it('an edit to the operation\'s own tool says its tool changed', () => {
@@ -234,13 +226,13 @@ describe('WO-2663: an outdated operation says why', () => {
     act(() => { useCamStore.getState().updateTool(TOOL.id, { diameter: 8 }) })
 
     expect(op('op-first').status).toBe('outdated')
-    render(React.createElement(DesignTree))
-    expect(treeBadgeHover('Adaptive 1')).toBe('Outdated: its tool changed. Regenerate to update.')
+    render(React.createElement(PropertiesPanel))
+    expect(cardReason('Adaptive 1')).toBe('its tool changed')
     cleanup()
 
     act(() => { useCamStore.getState().setActiveOperation('op-first') })
     render(React.createElement(PropertiesPanel))
-    expect(summaryStatus().textContent).toBe('outdated - its tool changed')
+    expect(screen.getByTestId('operation-card-reason').textContent).toBe('its tool changed')
   })
 
   it('the reason is dropped once the operation recomputes, and a ready operation keeps its plain row', () => {
@@ -254,7 +246,7 @@ describe('WO-2663: an outdated operation says why', () => {
     act(() => { useCamStore.getState().setActiveOperation('op-upstream') })
     render(React.createElement(PropertiesPanel))
     const status = summaryStatus()
-    expect(status.textContent).toBe('ready')
+    expect(status.textContent).toBe('Ready')
     expect(status.hasAttribute('data-tooltip')).toBe(false)
   })
 
@@ -267,9 +259,9 @@ describe('WO-2663: an outdated operation says why', () => {
     install(true)
     act(() => { useCamStore.getState().removeOperation(SETUP_ID, 'op-upstream') })
     expect(op('op-downstream').status).toBe('outdated')
-    render(React.createElement(DesignTree))
-    expect(treeBadgeHover(DOWNSTREAM)).toBe(
-      'Outdated: 3D Finish 3 was deleted after this was computed. Regenerate to update.')
+    render(React.createElement(PropertiesPanel))
+    expect(cardReason(DOWNSTREAM)).toBe(
+      '3D Finish 3 was deleted after this was computed')
   })
 
   it('moving the setup origin says the origin changed', () => {
@@ -277,8 +269,8 @@ describe('WO-2663: an outdated operation says why', () => {
     act(() => { useCamStore.getState().updateSetup(SETUP_ID, { wcs: { origin: { x: 5, y: 0, z: 0 } } as never }) })
 
     expect(op('op-first').status).toBe('outdated')
-    render(React.createElement(DesignTree))
-    expect(treeBadgeHover('Adaptive 1')).toBe('Outdated: the setup origin changed. Regenerate to update.')
+    render(React.createElement(PropertiesPanel))
+    expect(cardReason('Adaptive 1')).toBe('the setup origin changed')
   })
 
   it('a part move that outdates every operation gives each the real cause, not the operation above it', () => {
@@ -287,10 +279,11 @@ describe('WO-2663: an outdated operation says why', () => {
       useCamStore.getState().updateGeometryTransform('geo-wo2663', { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 })
     })
 
-    render(React.createElement(DesignTree))
+    render(React.createElement(PropertiesPanel))
     for (const [id, name] of [['op-first', 'Adaptive 1'], ['op-upstream', UPSTREAM], ['op-downstream', DOWNSTREAM]]) {
       expect(op(id).status).toBe('outdated')
-      expect(treeBadgeHover(name)).not.toMatch(/changed after this was computed/)
+      expect(op(id).outdatedReason).toBeDefined()
+      expect(cardReason(name) ?? '').not.toMatch(/changed after this was computed/)
     }
   })
 
@@ -303,8 +296,8 @@ describe('WO-2663: an outdated operation says why', () => {
     act(() => { useCamStore.getState().undo() })
 
     expect(op('op-first').status).toBe('outdated')
-    render(React.createElement(DesignTree))
-    expect(treeBadgeHover('Adaptive 1')).toBe(
-      'Outdated: undo brought it back without its toolpath. Regenerate to update.')
+    render(React.createElement(PropertiesPanel))
+    expect(cardReason('Adaptive 1')).toBe(
+      'undo brought it back without its toolpath')
   })
 })

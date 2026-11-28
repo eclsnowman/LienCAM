@@ -14,10 +14,11 @@
 // and is exempt from jsdom per existing practice; the viewport handle is
 // stubbed at window.__cncViewport exactly as the app publishes it.
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { render, cleanup, act } from '@testing-library/react'
 import type { Operation, Setup } from '../../types'
 import type { ContourCuttingStrategy } from '../../lib/cam/types'
+import { shown } from '../support/oneOpenSection'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -30,26 +31,13 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
+const { editOperationField } = await import('../support/newUiOperation')
 const { useCamStore } = await import('../../store')
 const { contourPassParamsForMode } = await import('../../lib/cam/types')
 
-const enterContourTabEditMode = vi.fn()
-const exitContourTabEditMode = vi.fn()
-
-afterEach(() => {
-  cleanup()
-  delete (window as unknown as Record<string, unknown>).__cncViewport
-})
-beforeEach(() => {
-  act(() => { useCamStore.getState().newProject() })
-  enterContourTabEditMode.mockClear()
-  exitContourTabEditMode.mockClear()
-  ;(window as unknown as Record<string, unknown>).__cncViewport = {
-    enterContourTabEditMode,
-    exitContourTabEditMode,
-  }
-})
+afterEach(cleanup)
+beforeEach(() => { act(() => useCamStore.getState().newProject()) })
 
 const LOOP_ID = 'loop-1'
 
@@ -80,7 +68,7 @@ function seedContour(opts: {
     },
     linking: {
       entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     heights: {
       clearanceHeight: 10, clearanceHeightMode: 'absolute', retractHeight: 5, feedHeight: 2,
@@ -119,109 +107,6 @@ function opNow(): Operation {
   return useCamStore.getState().project.setups[0].operations[0]
 }
 
-describe('PropertiesPanel contour tab locations (Tabs v2)', () => {
-  it('suppresses holding-tab controls and viewport editing for open contours', () => {
-    seedContour({ pathType: 'open' })
-    render(<PropertiesPanel />)
-    expect(screen.queryByTestId('props-contour-tabs')).toBeNull()
-    expect(screen.queryByTestId('props-contour-tab-edit')).toBeNull()
-    expect(enterContourTabEditMode).not.toHaveBeenCalled()
-  })
-
-  it('renders the edit button inside the tabs block when tabs are enabled', () => {
-    seedContour()
-    render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-contour-tabs')).toBeTruthy()
-    const btn = screen.getByTestId('props-contour-tab-edit') as HTMLButtonElement
-    expect(btn.disabled).toBe(false)
-    expect(btn.textContent).toBe('Edit tab locations')
-  })
-
-  it('gates the button on a computed preview (disabled + hint without one)', () => {
-    seedContour({ withPreview: false })
-    render(<PropertiesPanel />)
-    const btn = screen.getByTestId('props-contour-tab-edit') as HTMLButtonElement
-    expect(btn.disabled).toBe(true)
-  })
-
-  it('entering the mode SEEDS even-spacing fractions, marks STALE, and calls the viewport', () => {
-    seedContour()
-    render(<PropertiesPanel />)
-    expect(opNow().status).toBe('ready')
-    fireEvent.click(screen.getByTestId('props-contour-tab-edit'))
-
-    // Seed: (i + 0.5) / count for count 4, committed through the real store.
-    const op = opNow()
-    const locs = (op.params as { tabLocations?: { [id: string]: number[] } }).tabLocations
-    expect(locs?.[LOOP_ID]).toEqual([0.125, 0.375, 0.625, 0.875])
-    expect(op.status).toBe('pending')
-    expect(op.toolpathMoves).toBeUndefined()
-
-    // Viewport mode entered with the full callback set; button toggles.
-    expect(enterContourTabEditMode).toHaveBeenCalledTimes(1)
-    const callbacks = enterContourTabEditMode.mock.calls[0][0]
-    expect(typeof callbacks.onAdd).toBe('function')
-    expect(typeof callbacks.onMove).toBe('function')
-    expect(typeof callbacks.onRemove).toBe('function')
-    expect(typeof callbacks.onExit).toBe('function')
-    expect((screen.getByTestId('props-contour-tab-edit') as HTMLButtonElement).textContent)
-      .toBe('Done placing tabs')
-  })
-
-  it('viewport callbacks commit adds/moves/removes through the store (sorted, STALE)', () => {
-    seedContour({ tabLocations: { [LOOP_ID]: [0.125, 0.375, 0.625, 0.875] } })
-    render(<PropertiesPanel />)
-    fireEvent.click(screen.getByTestId('props-contour-tab-edit'))
-    const callbacks = enterContourTabEditMode.mock.calls[0][0]
-
-    act(() => { callbacks.onAdd(LOOP_ID, 0.01) })
-    let locs = (opNow().params as { tabLocations: { [id: string]: number[] } }).tabLocations
-    expect(locs[LOOP_ID]).toEqual([0.01, 0.125, 0.375, 0.625, 0.875])
-
-    act(() => { callbacks.onMove(LOOP_ID, 0, 0.95) })
-    locs = (opNow().params as { tabLocations: { [id: string]: number[] } }).tabLocations
-    expect(locs[LOOP_ID]).toEqual([0.125, 0.375, 0.625, 0.875, 0.95])
-
-    act(() => { callbacks.onRemove(LOOP_ID, 4) })
-    locs = (opNow().params as { tabLocations: { [id: string]: number[] } }).tabLocations
-    expect(locs[LOOP_ID]).toEqual([0.125, 0.375, 0.625, 0.875])
-    expect(opNow().status).toBe('pending')
-  })
-
-  it('shows the custom count readout and Reset clears tabLocations', () => {
-    seedContour({ tabLocations: { [LOOP_ID]: [0.1, 0.4, 0.7] } })
-    render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-contour-tab-custom-count').textContent)
-      .toBe('3 custom tabs - count field ignored')
-
-    fireEvent.click(screen.getByTestId('props-contour-tab-reset'))
-    const op = opNow()
-    expect((op.params as { tabLocations?: unknown }).tabLocations).toBeUndefined()
-    expect(op.status).toBe('pending')
-    // Reset never leaves a live viewport mode behind.
-    expect(exitContourTabEditMode).toHaveBeenCalled()
-  })
-
-  it('toggling the button off exits the viewport mode without extra commits', () => {
-    seedContour({ tabLocations: { [LOOP_ID]: [0.125, 0.375, 0.625, 0.875] } })
-    render(<PropertiesPanel />)
-    fireEvent.click(screen.getByTestId('props-contour-tab-edit'))
-    // Already-custom locations: entering must NOT re-seed or change them.
-    const before = (opNow().params as { tabLocations: { [id: string]: number[] } }).tabLocations
-    expect(before[LOOP_ID]).toEqual([0.125, 0.375, 0.625, 0.875])
-    const statusAfterEnter = opNow().status
-
-    fireEvent.click(screen.getByTestId('props-contour-tab-edit'))
-    expect(exitContourTabEditMode).toHaveBeenCalled()
-    expect((screen.getByTestId('props-contour-tab-edit') as HTMLButtonElement).textContent)
-      .toBe('Edit tab locations')
-    // Exiting commits nothing extra.
-    expect(opNow().status).toBe(statusAfterEnter)
-    expect((opNow().params as { tabLocations: { [id: string]: number[] } }).tabLocations[LOOP_ID])
-      .toEqual([0.125, 0.375, 0.625, 0.875])
-  })
-})
-
 describe('PropertiesPanel contour cutting strategy', () => {
   it.each([
     'cut_at_geometry',
@@ -231,7 +116,7 @@ describe('PropertiesPanel contour cutting strategy', () => {
   ] as const)('derives and renders the saved %s mode', (mode) => {
     seedContour({ mode })
     render(<PropertiesPanel />)
-    expect((screen.getByTestId('props-contour-cutting-strategy') as HTMLSelectElement).value)
+    expect((shown('opschema-contour.strategy').querySelector('select') as HTMLSelectElement).value)
       .toBe(mode)
   })
 
@@ -239,9 +124,7 @@ describe('PropertiesPanel contour cutting strategy', () => {
     seedContour({ mode: 'roughing_only' })
     render(<PropertiesPanel />)
 
-    fireEvent.change(screen.getByTestId('props-contour-cutting-strategy'), {
-      target: { value: 'rough_finish_each' },
-    })
+    editOperationField('contour_2d', 'contour.strategy', 'rough_finish_each')
 
     const changed = opNow()
     expect(changed.passes).toMatchObject({

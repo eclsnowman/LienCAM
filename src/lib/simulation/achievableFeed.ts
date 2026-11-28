@@ -149,16 +149,19 @@ function curvatureAcceleration(
   next: PlannedSegment,
   acceleration: AxisAccelerations,
 ): number | null {
+  // Axes x, y, z in that order, written out: the tuple list allocated per vertex was 3.8 GB on one tray link proof.
   let limit = Infinity
-  const changed = [
-    [previous.ux, next.ux, acceleration.x],
-    [previous.uy, next.uy, acceleration.y],
-    [previous.uz, next.uz, acceleration.z],
-  ] as const
-  for (const [before, after, axisAcceleration] of changed) {
-    if (Math.abs(before - after) <= EPS) continue
-    if (!positive(axisAcceleration)) return null
-    limit = Math.min(limit, axisAcceleration)
+  if (Math.abs(previous.ux - next.ux) > EPS) {
+    if (!positive(acceleration.x)) return null
+    limit = Math.min(limit, acceleration.x)
+  }
+  if (Math.abs(previous.uy - next.uy) > EPS) {
+    if (!positive(acceleration.y)) return null
+    limit = Math.min(limit, acceleration.y)
+  }
+  if (Math.abs(previous.uz - next.uz) > EPS) {
+    if (!positive(acceleration.z)) return null
+    limit = Math.min(limit, acceleration.z)
   }
   return Number.isFinite(limit) ? limit : null
 }

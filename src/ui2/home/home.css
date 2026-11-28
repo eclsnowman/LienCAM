@@ -1,0 +1,139 @@
+/* WO-3304: Home, Help, start page, console pill and card. New UI tokens only. */
+.ui2-popmenu { position: relative; display: inline-flex; }
+.ui2-popmenu-dot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--acc); pointer-events: none; }
+/* H3: a problem to read. One pulse as it lights, then steady; no pulse with reduced motion. */
+.ui2-popmenu-dot[data-tone="alert"] { background: var(--err); animation: ui2-help-pulse 900ms ease-out 1; }
+@keyframes ui2-help-pulse { 0% { box-shadow: 0 0 0 0 var(--err); } 100% { box-shadow: 0 0 0 8px transparent; } }
+@media (prefers-reduced-motion: reduce) { .ui2-popmenu-dot[data-tone="alert"] { animation: none; } }
+.ui2-docname { display: inline-flex; align-items: center; gap: var(--sp3); max-width: 44ch; color: var(--tx); font-size: var(--f-body); }
+.ui2-docname-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* WO-3371: Read-only sits right after the project name. */
+.ui2-docname-readonly { flex: none; padding: 0 var(--sp2); border: 1px solid var(--b1); border-radius: var(--r-sm); color: var(--tx2); font-size: var(--f-cap); font-weight: 500; white-space: nowrap; }
+.ui2-docname-edit .kit-field { width: 22ch; max-width: 100%; }
+.ui2-docname-spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--b1); border-top-color: var(--acc); animation: ui2-spin 0.9s linear infinite; }
+@keyframes ui2-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ui2-docname-spinner { animation: none; } }
+.ui2-assistant { display: inline-flex; align-items: center; gap: var(--sp2); color: var(--tx2); font-size: var(--f-cap); }
+.ui2-start { display: flex; flex-direction: column; gap: var(--sp5); padding: var(--sp5); overflow: auto; flex: 1; min-width: 0; }
+.ui2-start section { display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-start h3 { margin: 0; font-size: var(--f-title); color: var(--tx); }
+.ui2-start-strip { display: flex; flex-wrap: wrap; gap: var(--sp5); }
+.ui2-start-head { display: flex; align-items: center; gap: var(--sp6); }
+.ui2-start-actions { display: flex; gap: var(--sp3); flex-wrap: wrap; }
+.ui2-start-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--sp3); }
+/* Owner 2026-11-10: the window takes the size of what it holds. A grid of cards asks for one row of
+   all its cards (--n, set by the window); the window's own maximum wraps the rest. */
+.ui2-start-grid { contain: inline-size; contain-intrinsic-inline-size: calc(var(--n, 1) * 180px + (var(--n, 1) - 1) * var(--sp3)); }
+.ui2-start-card { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp3); text-align: left; font: inherit; color: var(--tx); background: var(--ctl); border: 1px solid var(--b1); border-radius: var(--r-md); cursor: pointer; }
+.ui2-start-card:hover { background: var(--ctl-hover); }
+.ui2-start-card:disabled { cursor: default; color: var(--tx3); }
+.ui2-start-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--r-sm); }
+.ui2-start-card small { color: var(--tx2); font-size: var(--f-cap); }
+/* One card size for every recent job and sample: the same picture box, then a text block that
+   holds at least one title line and two caption lines. A long title ends in an ellipsis (the card's
+   tooltip carries the full text). A job's detail line stays one line when it fits and wraps when it
+   does not, so the card grows rather than cutting or shrinking the text (owner 11-04). */
+.ui2-start-card .project-picture { flex: none; width: 100%; aspect-ratio: 4 / 3; border-radius: var(--r-sm); }
+.ui2-start-card-text { display: flex; flex-direction: column; gap: 2px; min-height: calc(18px + 2 * 16px + 4px); min-width: 0; overflow: hidden; }
+.ui2-start-card-text strong { display: flex; min-width: 0; line-height: 18px; white-space: nowrap; }
+.ui2-start-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui2-start-card-text .ui2-start-now { flex: none; }
+.ui2-start-card-text small { display: block; min-width: 0; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui2-start-card-text small.ui2-start-detail { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.ui2-start-card-text small.ui2-start-wrap { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.ui2-start-job { display: flex; flex-direction: column; gap: var(--sp2); min-width: 0; }
+.ui2-start-job > .ui2-start-card { width: 100%; }
+.ui2-start-error { margin: 0; }
+.ui2-console { position: relative; display: inline-flex; margin-left: auto; }
+/* the status pill uses the room a wide screen has (sweep 11-04 F3): 40ch floor, 18% of the window, 96ch cap;
+   past that it ellipsizes, and its tooltip has the whole message */
+.ui2-console-pill { display: inline-flex; align-items: center; gap: var(--sp3); max-width: clamp(40ch, 18vw, 96ch); min-height: max(22px, var(--hit)); padding: 0 var(--sp4); font: inherit; font-size: var(--f-cap); font-weight: 600; color: var(--tx2); background: transparent; border: 1px solid var(--b1); border-radius: 999px; cursor: pointer; }
+.ui2-console-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tx3); }
+.ui2-console-pill[data-severity='success'] .ui2-console-dot { background: var(--ok); }
+.ui2-console-pill[data-severity='warning'] .ui2-console-dot { background: var(--warn); }
+.ui2-console-pill[data-severity='error'] .ui2-console-dot { background: var(--err); }
+.ui2-console-pill[data-severity='warning'] { border-color: var(--warn); color: var(--tx); }
+.ui2-console-pill[data-severity='error'] { border-color: var(--err); color: var(--tx); }
+.ui2-console-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui2-console-unread { min-width: 16px; padding: 0 var(--sp2); text-align: center; color: var(--on-err); background: var(--err); border-radius: 999px; }
+.ui2-console-card { position: absolute; right: 0; bottom: 100%; z-index: 40; width: min(380px, 90vw); display: flex; flex-direction: column; gap: var(--sp3); padding: var(--sp3) var(--sp4); margin-bottom: var(--sp3); }
+.ui2-console-card .ui2-console-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui2-console-card .ui2-console-event { align-items: center; }
+.ui2-console-foot { display: flex; justify-content: flex-end; }
+.ui2-console-actions { display: inline-flex; gap: var(--sp2); margin-left: auto; }
+.ui2-console-log { margin-top: var(--sp5); border: 1px solid var(--b2); border-radius: var(--r-lg); }
+.ui2-console-bar { display: flex; flex-wrap: wrap; gap: var(--sp2); padding: var(--sp3) var(--sp4); border-bottom: 1px solid var(--b2); }
+.ui2-console-bar .spacer { flex: 1; }
+.ui2-console-list { overflow: auto; padding: var(--sp3) var(--sp4); display: flex; flex-direction: column; gap: var(--sp2); font-size: var(--f-cap); }
+.ui2-console-event { display: flex; gap: var(--sp3); align-items: baseline; color: var(--tx2); }
+.ui2-console-event[data-severity='warning'] { color: var(--warn); }
+.ui2-console-event[data-severity='error'] { color: var(--err); }
+.ui2-console-event[data-clickable='true'] { cursor: pointer; }
+.ui2-console-event time { color: var(--tx3); }
+.ui2-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ui2-docname { display: inline-flex; }
+/* the document name gives way first when a longer language fills the bar; the look controls keep their size */
+.ui2-docname { flex: 0 1 auto; min-width: 6ch; }
+.ui2-appbar-look { flex: none; }
+.ui2-appbar.ui2-appbar { gap: var(--sp3); overflow-x: clip; overflow-y: visible; }
+/* ---- app bar, as the M1 picture draws it */
+.ui2-logo { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin-right: var(--sp3); border-radius: var(--r-md); background: var(--acc); color: var(--on-acc); font-size: var(--f-sec); font-weight: 800; }
+.ui2-appbar .kit-button[data-form="icon"] { width: max(var(--h-ctl), var(--hit)); height: max(var(--h-ctl), var(--hit)); color: var(--tx2); }
+.ui2-appbar .kit-button[data-form="icon"] .kit-icon { width: var(--ic-size-row); height: var(--ic-size-row); }
+.ui2-appbar-actions .kit-button .kit-icon { width: var(--ic-size-row); height: var(--ic-size-row); }
+.ui2-appbar .ui2-docname { align-self: flex-end; height: calc(var(--h-app) - var(--sp4)); margin-left: var(--sp5); padding: 0 var(--sp5); background: var(--panel); border: 1px solid var(--b1); border-bottom: none; border-radius: var(--r-md) var(--r-md) 0 0; font-weight: 500; }
+@media (max-width: 1279px) { .ui2-appbar .ui2-docname { margin-left: 0; padding: 0 var(--sp3); } }
+.ui2-appbar-gap { flex: 1 1 0; min-width: 0; }
+/* the strip is one card when the console pill is the console (M1: the pill ends the strip row) */
+.ui2-strip[data-console] .ui2-strip-inner { top: 0; display: flex; }
+.ui2-strip[data-console] .ui2-strip-extra { flex: 1; flex-wrap: nowrap; align-items: center; min-width: 0; margin: 0; padding: 0 var(--sp4); background: var(--panel); border: 1px solid var(--b1); border-radius: var(--r-lg); box-shadow: var(--shadow); }
+
+/* WO-3304 (B5): menu rows are one even list: same height and width, text at the left, a hover and a focus ring */
+
+/* Design redo step 6: the tab homes (8-smart-home-per-tab.png) and Main Home (9-main-home.png). */
+.ui2-tabhome { display: flex; flex-direction: column; gap: var(--sp5); padding: var(--sp5); overflow: auto; flex: 1; min-width: 0; }
+.ui2-tabhome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp3); }
+.ui2-tabhome-find { flex: 1 1 220px; min-width: 0; max-width: 360px; }
+.ui2-tabhome-find .kit-field { width: 100%; }
+.ui2-tabhome-group { display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-tabhome-group h3 { margin: 0; font-size: var(--f-cap); font-weight: 600; color: var(--tx2); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+/* WO-3385 (5.2): a home's list of rows stops at --w-list-row; a wide window's extra width stays empty at the right */
+.ui2-tabhome-rows, .ui2-main-rows { max-width: var(--w-list-row, 960px); }
+.ui2-tabhome-rows, .ui2-main-rows { display: flex; flex-direction: column; border: 1px solid var(--b1); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
+/* a home's row actions are what the row is for: always shown, not only on hover */
+.ui2-tabhome .kit-browserrow-actions { display: inline-flex; }
+/* WO-3385 (spec 5.2): the shared BrowserRow gap separates a home's name and details by 6 px. */
+.ui2-tabhome .kit-browserrow-name, .ui2-main-rows .kit-browserrow-name { flex: 0 1 auto; }
+/* not .ui2-main: that is the shell's view area (shell.css), and a flex row there collapsed the view */
+.ui2-mainhome { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.ui2-main-rail { display: flex; flex-direction: column; gap: var(--sp4); flex: none; width: 232px; padding: var(--sp4); overflow: auto; border-right: 1px solid var(--b1); background: var(--panel); }
+.ui2-main-rail-band { display: flex; flex-direction: column; gap: var(--sp1, 2px); padding-bottom: var(--sp4); border-bottom: 1px solid var(--b2); }
+.ui2-main-rail-band:last-child { border-bottom: none; }
+.ui2-main-rail .kit-buttonwrap, .ui2-main-rail .kit-button { width: 100%; justify-content: flex-start; text-align: left; }
+.ui2-main-runlog { margin: 0; padding: var(--sp3) var(--sp4); list-style: none; display: flex; flex-direction: column; gap: var(--sp2); font-size: var(--f-body); color: var(--tx2); border: 1px solid var(--b1); border-radius: var(--r-md); background: var(--panel); }
+.ui2-main-runlog li[data-outcome='stopped'], .ui2-main-runlog li[data-outcome='failed'] { color: var(--err); }
+.ui2-start-state { display: inline-flex; align-items: center; gap: var(--sp2); }
+.ui2-start-state::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tx3); }
+.ui2-start-state[data-tone='ok']::before { background: var(--ok); }
+.ui2-start-state[data-tone='warn'] { color: var(--warn); }
+.ui2-start-state[data-tone='warn']::before { background: var(--warn); }
+.ui2-start-state[data-tone='err'] { color: var(--err); }
+.ui2-start-state[data-tone='err']::before { background: var(--err); }
+.ui2-start-now { color: var(--acc); font-weight: 500; }
+@media (max-width: 900px) { .ui2-main-rail { width: 180px; } }
+/* Main Home's libraries: Block library cards, Project templates and Recover autosaves rows */
+.ui2-lib-intro, .ui2-lib-empty { margin: 0; color: var(--tx2); font-size: var(--f-body); }
+.ui2-lib-note { margin: 0; min-height: 1.4em; color: var(--tx2); font-size: var(--f-cap); }
+.ui2-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--sp3); }
+.ui2-lib-grid { contain: inline-size; contain-intrinsic-inline-size: calc(var(--n, 1) * 160px + (var(--n, 1) - 1) * var(--sp3)); }
+.ui2-lib-card { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp3); color: var(--tx); background: var(--ctl); border: 1px solid var(--b1); border-radius: var(--r-md); }
+.ui2-lib-card small { color: var(--tx2); font-size: var(--f-cap); }
+.ui2-lib-card-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--sp2); }
+.ui2-lib-pic { width: 100%; aspect-ratio: 4 / 3; background: var(--panel); border-radius: var(--r-sm); }
+.ui2-lib-pic polyline { fill: none; stroke: var(--acc); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.ui2-lib .kit-browserrow-actions { display: inline-flex; gap: var(--sp2); }
+.ui2-start-card-text .ui2-start-state::before { display: inline-block; margin-right: var(--sp2); vertical-align: middle; }
+
+/* proximity rule (11-03): Main Home as the first breadcrumb step, beside the home's own title */
+[data-ui2] .ui2-homecrumb { display: inline-flex; align-items: center; gap: var(--sp2); flex: none; }
+[data-ui2] .ui2-homecrumb-sep { color: var(--tx3); font: var(--f-title)/1 var(--sans); }

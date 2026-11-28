@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -5,8 +6,8 @@ import { execFileSync } from 'node:child_process'
 // @ts-expect-error external recorder has no TS declaration
 import { validateSequence } from '../../../tools/capture/clips-v2/v01.mjs'
 
-const evidence = 'src/tests/evidence/WO-2631/freeze/v01/'
-const sequence = () => JSON.parse(readFileSync('tools/capture/clips-v2/v01.json', 'utf8'))
+const evidence = 'src/tests/fixtures/WO-2631/freeze/v01/'
+const sequence = () => JSON.parse(readFileSync(fixturePath('tools/capture/clips-v2/v01.json'), 'utf8'))
 describe('WO-2552 delivered Toe Clamps walkthrough', () => {
   it('permits one real Play and camera actions, rejects skipping the program and invalid timing', () => {
     expect(validateSequence(sequence()).durationSeconds).toBe(72)
@@ -30,16 +31,16 @@ describe('WO-2552 delivered Toe Clamps walkthrough', () => {
     expect(decoded.lastFrameVsFinishedScreenshotMad).toBeLessThan(2)
   }, 100_000)
   it('retains full-rate evidence and identifies real hardware capture of all three ready operations', () => {
-    const capture = JSON.parse(readFileSync(evidence + 'capture.json', 'utf8'))
+    const capture = JSON.parse(readFileSync(fixturePath(evidence + 'capture.json'), 'utf8'))
     expect(capture.source.workingTreeDirty).toBe(false)
     expect(capture.prep.gpu.ok).toBe(true)
     expect(capture.captureCpu.average).toBeLessThan(60)
     expect(capture.errors).toEqual([])
     expect(capture.prep.project.operations).toHaveLength(3)
     expect(capture.prep.project.operations.every((o: { status: string }) => o.status === 'ready')).toBe(true)
-    expect(readdirSync(evidence + 'busiest-5s').filter(x => x.endsWith('.jpg'))).toHaveLength(150)
-    expect(readFileSync('docs/media/clips-v2/review.html', 'utf8')).toContain('src="V01.mp4"')
-    const recorder = readFileSync('tools/capture/clips-v2/v01.mjs', 'utf8')
+    expect(readdirSync(fixturePath(evidence + 'busiest-5s')).filter(x => x.endsWith('.jpg'))).toHaveLength(150)
+    expect(readFileSync(fixturePath('docs/media/clips-v2/review.html'), 'utf8')).toContain('src="V01.mp4"')
+    const recorder = readFileSync(fixturePath('tools/capture/clips-v2/v01.mjs'), 'utf8')
     expect(recorder).not.toMatch(/\.fill\(|\.setState\(|caption|titleCard|optical.flow/)
   })
 })

@@ -20,6 +20,7 @@
 //      dropped and not bent onto Z. Drill and bore are Z-axis operations here;
 //      a tilted bore is a thing the software cannot do today, so it says so.
 
+import { dropTriangleFlat } from '../../cam3d/kernel/dropCutter';
 import type { MeshBuffers, Vec3 } from '../types';
 import { recognizeMeshFeatures } from './index';
 import type {
@@ -225,6 +226,23 @@ export function meshFeatureTargets(
     const zEnds = [zAt(lowStation), zAt(highStation)];
     const topZ = Math.max(...zEnds);
     const bottomZ = Math.min(...zEnds);
+
+    // Recognition establishes a cavity, not its accessibility from +Z. A
+    // blind hole opening on the underside must not be offered for top drilling.
+    const radius = Math.max(0.001, (feature.coreRadiusMm ?? feature.diameterMm / 2) - recognition.toleranceMm);
+    const rawTop = topZ - shiftZ;
+    let blocked = false;
+    for (let i = 0; i < mesh.indices.length && !blocked; i += 3) {
+      const a = 3 * mesh.indices[i], b = 3 * mesh.indices[i + 1], c = 3 * mesh.indices[i + 2];
+      const p = mesh.positions;
+      blocked = dropTriangleFlat(radius, feature.axis.origin[0], feature.axis.origin[1],
+        p[a], p[a+1], p[a+2], p[b], p[b+1], p[b+2], p[c], p[c+1], p[c+2]) > rawTop + recognition.toleranceMm;
+    }
+    if (blocked) {
+      refusals.push({ featureId: feature.id, kind: feature.kind,
+        reason: 'This cavity has no clear approach from above; orient its opening toward +Z before drilling or boring.' });
+      continue;
+    }
 
     holes.push({
       featureId: feature.id,

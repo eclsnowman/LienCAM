@@ -2,6 +2,7 @@ import { useText, textFor } from '../../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 import { useEffect, useRef } from 'react'
 import type { SketcherOverlaysPort } from './port'
+import { posedSurface } from './port'
 import type {
   Sketch, SketchEntity, SketchTextEntity, TextPathAlign,
 } from '../../types'
@@ -118,7 +119,7 @@ export function SketchTextAnchorPill({ port }: Props) {
     let cachedAdvance = 0
     const tick = () => {
       raf = requestAnimationFrame(tick)
-      const vp = port.getSurface()
+      const vp = posedSurface(port)
       const root = rootRef.current
       if (!vp || !root) return
       const live = port.getSketch()

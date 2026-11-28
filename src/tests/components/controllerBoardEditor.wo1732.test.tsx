@@ -22,6 +22,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { MachineConfig } from '../../types'
+// M5 (New UI is the default): this shared Control behaviour now runs on the New UI, at a desktop
+// window. jsdom's 1024x768 is the New UI's compact Control size, which folds the Machine card.
+Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true })
+Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true })
 
 const memory = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {

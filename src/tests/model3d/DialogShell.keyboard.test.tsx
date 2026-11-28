@@ -106,7 +106,11 @@ describe('DialogShell keyboard commands', () => {
   it('preserves Escape cancel and ignores Enter outside the dialog panel', () => {
     const { onApply, onCancel } = renderHarness()
 
+    // Since 11-10 (be26e6cdf6) Escape in a text field leaves the field first; the next Escape,
+    // outside any text entry, cancels the dialog.
     fireEvent.keyDown(screen.getByTestId('safe-input'), { key: 'Escape' })
+    expect(onCancel).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
     fireEvent.keyDown(document.body, { key: 'Enter' })
 
     expect(onCancel).toHaveBeenCalledTimes(1)

@@ -1,4 +1,7 @@
+import { machineControllerDefinition } from '../../types'
+import { readToolLengthCommand, type ToolLengthCommand } from './toolLengthCommand'
 import type { MachineConfig, ToolpathMove } from '../../types'
+import { standoffMm } from '../../kernel/linking/standoffs'
 import { controllerSettingBoolean, machineOutputForChannel, machineVacuumCapability } from '../../types'
 import { enabledControlAxes, resolveHomingOrder, type ControlAxis } from '../machine/controller'
 import {
@@ -93,6 +96,8 @@ function machineXYToWork(
  * offset is used to continue interpreting later blocks.
  */
 export interface GcodeReaderMove extends ToolpathMove {
+  /** A configured home/reference position may use the controller boundary. */
+  machinePositionBoundary?: true
   machineAbsolute?: Partial<GcodeReaderPoint>
   /** Axes whose endpoint belongs to the program rather than the reader's
    *  load-time starting point. Kept off the enumerable geometry surface: the
@@ -109,13 +114,18 @@ export interface GcodeReaderOptions {
   sessionWcs: GcodeWcs
   /** Current position in that work system when the first block is read. */
   initialPosition: GcodeReaderPoint
+  currentTool?: number | null
+  /** Keep file Z in the work frame; the geometry door applies its register. */
+  toolLengthRegister?: boolean
   /** Machine-native units, used only when the file has no G20/G21 word. */
   machineUnits?: 'mm' | 'inch'
+  /** Chord sagitta for G18/G19 read-back in mm; defaults to 0.05. */
+  nonXYArcToleranceMm?: number
   /**
    * WO-1335 re-scope: USER MACRO CALLS BECOME AN ITEM INSTEAD OF A REFUSAL.
    *
    * The dialect's word table names the M-code range its controller runs as
-   * user macros, and Fusion's UCCNC post emits one (`M2001`, "Park Position to
+   * user macros, and a CAM UCCNC post emits one (`M2001`, "Park Position to
    * Screw Down Material"). The reader cannot execute a macro and never
    * pretends to - it reports it, and the caller decides what a line it cannot
    * run means on its route. Absent, or outside that range, the M-code is
@@ -226,7 +236,7 @@ export type GcodeReadItem =
   | { kind: 'coolant'; line: number; flood: boolean; mist: boolean; outputs?: number[]; standardCode?: 7 | 8 | 9; listedCommand?: GcodeListedOutputCommand }
   | { kind: 'program-end'; line: number; code: 'M2' | 'M30' }
   | { kind: 'work-offset'; line: number; wcs: GcodeWcs }
-  | { kind: 'tool-length-offset'; line: number; enabled: boolean; tool?: number }
+  | { kind: 'tool-length-offset'; line: number; enabled: boolean; tool?: number; command: ToolLengthCommand }
   | { kind: 'path-control'; line: number; mode: 'exact-stop' | 'continuous' }
   /** WO-1335: a user macro call (`M2001`) this reader cannot execute and will
    *  not silently drop. Only produced under `macroMCodes: 'report'`.
@@ -296,7 +306,7 @@ interface Block {
 }
 
 interface Cycle {
-  code: 81 | 82 | 83
+  code: 74 | 81 | 82 | 83 | 84
   initialZ: number
   depthZ: number | null
   retractZ: number | null
@@ -324,6 +334,7 @@ interface CoordinateFrameState {
    *  null before any G43 is seen. A KNOWN shift is what lets Z carry across the frame instead of being
    *  invalidated, which is why a G53 Z after a G43 resolves. */
   toolLengthShiftMm: number | null
+  command?: ToolLengthCommand
 }
 
 // CONSOLIDATION BOUNDARY (WO-1288): this is the one safety reader for a whole
@@ -347,9 +358,11 @@ const SUPPORTED_ADDRESSES = new Set([
  *  panel) rather than a block with a place in a program's geometry. The
  *  sentence is built from the table's own meaning for the word. */
 const NOT_A_PROGRAM_BLOCK = (entry: GcodeWordEntry): boolean =>
-  entry.category === 'probe' || entry.category === 'offset write' || entry.word === 'G43.1'
+  entry.category === 'probe' || entry.category === 'offset write'
 const WORD_RE = /^([A-Za-z])\s*([+-]?(?:\d+\.?\d*|\.\d+))/
 const EPS = 1e-9
+/** G83 re-approach clearance, shared with the drill toolpath and the simulator expansion. */
+const PECK_REAPPROACH_MM = standoffMm('peck_reapproach')
 const NON_XY_ARC_TOLERANCE_MM = 0.05
 
 /** WO-1650: the outputs a machine names words for - its one list, and the
@@ -360,7 +373,7 @@ const NON_XY_ARC_TOLERANCE_MM = 0.05
 function readerOutputSources(
   machine: GcodeReaderOptions['machineDefinition'],
 ): { name: string; onCode: string; offCode: string | null; besideWord?: boolean }[] {
-  const listed = machine?.controllerDefinition?.outputs ?? []
+  const listed = machineControllerDefinition(machine)?.outputs ?? []
   if (machine == null || machineOutputForChannel(machine, 'vacuum') !== null) return [...listed]
   const vacuum = machineVacuumCapability(machine)?.onCode
   return vacuum ? [...listed, { name: 'vacuum', onCode: vacuum, offCode: null }] : [...listed]
@@ -468,10 +481,10 @@ export function dwellUnitsFromMachine(
   machine: Pick<MachineConfig, 'controller' | 'controllerDefinition'> | null | undefined,
   dialect: GcodeDialect,
 ): 'ms' | 's' {
-  const stated = machine?.controllerDefinition
+  const stated = machineControllerDefinition(machine)
     ? controllerSettingBoolean(
-      machine.controllerDefinition.settings,
-      machine.controller,
+      machineControllerDefinition(machine)!.settings,
+      machine!.controller,
       'Generalsettings.Dwellinseconds',
     )
     : null
@@ -540,9 +553,9 @@ function fromPlanePoint(point: { u: number; v: number; w: number }, plane: ArcPl
   return { x: point.u, y: point.v, z: point.w }
 }
 
-function arcSegmentCount(radius: number, sweep: number): number {
-  if (radius <= NON_XY_ARC_TOLERANCE_MM) return Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)))
-  const maxAngle = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - NON_XY_ARC_TOLERANCE_MM / radius)))
+function arcSegmentCount(radius: number, sweep: number, tolerance: number): number {
+  if (radius <= tolerance) return Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)))
+  const maxAngle = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - tolerance / radius)))
   return Math.max(1, Math.ceil(Math.abs(sweep) / maxAngle))
 }
 
@@ -557,8 +570,9 @@ function linearisedArc(
   centre: { x: number; y: number },
   radius: number,
   sweep: number,
+  tolerance: number,
 ): { points: { u: number; v: number; w: number }[]; length: number } {
-  const segments = arcSegmentCount(radius, sweep)
+  const segments = arcSegmentCount(radius, sweep, tolerance)
   const startAngle = Math.atan2(start.v - centre.y, start.u - centre.x)
   const points: { u: number; v: number; w: number }[] = []
   let length = 0
@@ -606,6 +620,8 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
   if (!tokenized.ok) return tokenized.result
   const blocks = tokenized.blocks
   const firstLine = blocks[0]?.line ?? 1
+  const positionBoundary = machineControllerDefinition(options.machineDefinition)?.axes.some(a => a.travelMin !== undefined || a.travelMax !== undefined)
+    ? { machinePositionBoundary: true as const } : {}
   if (
     options.dialect !== 'uccnc'
     && options.dialect !== 'grbl'
@@ -627,7 +643,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
   const outputWords = gcodeOutputWords(options.dialect, definedOutputs)
   // One definition decides which coordinates exist. Enabled slave motors do
   // not: Operator's A follows Y and is not a second coordinate a file may command.
-  const controlAxes = new Set(enabledControlAxes(options.machineDefinition?.controllerDefinition))
+  const controlAxes = new Set(enabledControlAxes(machineControllerDefinition(options.machineDefinition)))
   // WO-1652: A CODE ONE OF THIS MACHINE'S MACROS CARRIES IS A MACRO CALL, at
   // any number - the dialect's user-macro range is only what the controller
   // does with a code nobody bound. Reported like any other macro call; the
@@ -706,7 +722,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
   // `T1 M6` decide what `G43 H1` resolved against, and so what depth every
   // subsequent absolute Z cut at.
   let selectedTool: number | null = null
-  let inSpindleTool: number | null = null
+  let inSpindleTool: number | null = options.currentTool ?? null
   let coolant = { flood: false, mist: false }
   // WO-1650: the listed outputs the file has on, by on-word number, sorted.
   let outputsOn: number[] = []
@@ -727,6 +743,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
    *  table holds for the H it names (WO-1677), zero for an unmeasured tool -
    *  what the operator's own controller applies for that row. */
   let zShiftMm = 0
+  let registerMm = options.toolLengthInForceMm?.(options.sessionWcs) ?? 0
 
   const pushMove = (line: number, move: GcodeReaderMove): void => {
     // These are execution facts, not geometric coordinates. Keep them off the
@@ -735,6 +752,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
     if (move.machineAbsolute !== undefined) {
       Object.defineProperty(move, 'machineAbsolute', { value: move.machineAbsolute, enumerable: false })
     }
+    if (move.machinePositionBoundary) Object.defineProperty(move, 'machinePositionBoundary', { value: true, enumerable: false })
     Object.defineProperty(move, 'executionAxes', { value: [...programAxes], enumerable: false })
     moves.push(move)
     moveLines.push(line)
@@ -826,10 +844,10 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
     }
     // WO-1677: the length in force can differ between frames, so an active
     // G43 H is answered again for the frame the file moves into.
-    if (next.wcs !== coordinateFrame.wcs && next.toolLengthOffset !== null
+    if (!options.toolLengthRegister && next.wcs !== coordinateFrame.wcs && next.toolLengthOffset !== null
       && next.toolLengthShiftMm !== null && options.toolLengthMm !== undefined) {
-      coordinateFrame = { ...next, toolLengthShiftMm: toolLengthShiftFor(next.toolLengthOffset, next.wcs) }
-    } else if (next.wcs !== coordinateFrame.wcs && next.toolLengthOffset === null
+      coordinateFrame = { ...next, toolLengthShiftMm: toolLengthShiftFor(next.toolLengthOffset, next.wcs) * (next.command?.mode === 'table' ? next.command.sign : 1) }
+    } else if (!options.toolLengthRegister && next.command?.mode !== 'direct' && next.wcs !== coordinateFrame.wcs && next.toolLengthOffset === null
       && next.toolLengthShiftMm !== null && options.toolLengthInForceMm !== undefined) {
       // WO-3192: likewise after a G49 - the length it cancels is the one in
       // force in the frame the file moves into.
@@ -837,7 +855,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
     } else {
       coordinateFrame = next
     }
-    zShiftMm = coordinateFrame.toolLengthShiftMm ?? 0
+    zShiftMm = options.toolLengthRegister ? 0 : coordinateFrame.toolLengthShiftMm ?? 0
     activeWcs = next.wcs
   }
 
@@ -881,7 +899,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
       if (gcodeWordEntry(table, 'M', m) !== null) continue
       // WO-1335 re-scope: A USER MACRO IS REPORTED, NOT GUESSED AT. The table
       // says which M-codes the dialect's controller runs as user macros
-      // (Fusion's UCCNC post calls `M2001`). Outside that range an M-code the
+      // (a CAM UCCNC post calls `M2001`). Outside that range an M-code the
       // table does not carry is refused with the table's own sentence.
       if (isGcodeMacroMCode(table, m)) {
         if (options.macroMCodes === 'report') continue
@@ -941,56 +959,37 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
     if (gs.includes(91.1)) items.push({ kind: 'accepted-no-op', line: block.line, word: 'G91.1' })
     if (gs.includes(93)) items.push({ kind: 'accepted-no-op', line: block.line, word: 'G93' })
     if (gs.includes(94)) items.push({ kind: 'accepted-no-op', line: block.line, word: 'G94' })
-    if (gs.includes(43)) {
-      const h = first(block, 'H')
-      if (h === null || !Number.isInteger(h) || h <= 0) {
-        return refusal(block.line, 'G43 requires a positive integer H tool-table index')
+    // M6 fits the selected tool before a same-block bare G43 resolves H.
+    const blockTool = ms.includes(6) ? first(block, 'T') ?? selectedTool : inSpindleTool
+    const lengthCommand = readToolLengthCommand(block.words, blockTool, scale ?? 1)
+    if (lengthCommand && 'refusal' in lengthCommand) return refusal(block.line, lengthCommand.refusal)
+    const applyLength = (): void => {
+      if (!lengthCommand) return
+      const shiftMm = lengthCommand.mode === 'cancel'
+        ? cancelledLengthShiftFor(coordinateFrame.wcs)
+        : lengthCommand.mode === 'direct'
+          ? lengthCommand.valueMm + cancelledLengthShiftFor(coordinateFrame.wcs)
+          : options.toolLengthRegister
+            ? toolLengthShiftFor(lengthCommand.tool, coordinateFrame.wcs) * lengthCommand.sign
+            : (toolLengthShiftFor(lengthCommand.tool, coordinateFrame.wcs) - cancelledLengthShiftFor(coordinateFrame.wcs))
+              * lengthCommand.sign + cancelledLengthShiftFor(coordinateFrame.wcs)
+      if (options.toolLengthRegister) {
+        const next = lengthCommand.mode === 'cancel' ? 0 : lengthCommand.mode === 'direct'
+          ? lengthCommand.valueMm : shiftMm
+        // Changing length moves the DRO, never the physical point.
+        pos = { ...pos, z: pos.z + registerMm - next }
+        registerMm = next
       }
-      // G43 H<n> SHIFTS Z BY THE LENGTH THE MACHINE'S TOOL TABLE HOLDS FOR n.
-      // UCCNC and LinuxCNC read their table at this block and apply what they
-      // find. That table is the MACHINE's, not the file's, so the caller
-      // answers for it (`toolLengthMm`, WO-1677), and the answer is FOLDED
-      // INTO EVERY ABSOLUTE Z BELOW - the moves reach the controller already
-      // carrying the length, in effect before the first move it governs is
-      // staged, with no controller-side offset to write and none to restore
-      // when the run ends, is stopped or loses its link. A machine-frame
-      // block (G53, G28, G30) is not shifted, exactly as on the controller.
-      //
-      // This used to refuse: first when no tool library was passed, then when
-      // the library did not carry H's number, then when H named a tool other
-      // than the fitted one. Every one of those paths, on success, returned
-      // zero. They were gates in front of a constant. Operator's own Fusion file -
-      // which UCCNC runs - died at line 22 on `G43 H19` because his Tool
-      // Library had no tool numbered 19, and the remedy we printed asked him to
-      // renumber his library to match Fusion so we could return the zero we
-      // were always going to return. The premise was wrong, so the block is
-      // gone rather than softened. The load line states the length the
-      // machine's table resolves for this H, and a tool with no measured
-      // length applies zero - what the operator's controller would answer -
-      // and says so once.
-      const shiftMm = toolLengthShiftFor(h, coordinateFrame.wcs)
-      transitionCoordinateFrame({
-        ...coordinateFrame,
-        toolLengthOffset: h,
+      transitionCoordinateFrame({ ...coordinateFrame,
+        toolLengthOffset: lengthCommand.mode === 'table' ? lengthCommand.tool : null,
         toolLengthShiftMm: shiftMm,
+        command: lengthCommand,
       })
-      items.push({ kind: 'tool-length-offset', line: block.line, enabled: true, tool: h })
-    }
-    if (gs.includes(49)) {
-      // WO-3192: G49 CANCELS THE LENGTH IN FORCE, whoever applied it. A length
-      // the panel or a guided measure applied lives on the controller (its
-      // G43.1 register, or folded into the frame's Z on the native route), so
-      // a fold of zero would leave it on every move below; UCCNC and LinuxCNC
-      // take it off. Minus that length, folded here like G43's, takes it off
-      // for this program's moves and writes nothing to the controller.
-      transitionCoordinateFrame({
-        ...coordinateFrame,
-        toolLengthOffset: null,
-        toolLengthShiftMm: options.toolLengthInForceMm !== undefined
-          ? cancelledLengthShiftFor(coordinateFrame.wcs)
-          : coordinateFrame.toolLengthShiftMm === null ? null : 0,
+      items.push({ kind: 'tool-length-offset', line: block.line,
+        enabled: lengthCommand.mode !== 'cancel',
+        ...(lengthCommand.mode === 'table' ? { tool: lengthCommand.tool } : {}),
+        command: lengthCommand,
       })
-      items.push({ kind: 'tool-length-offset', line: block.line, enabled: false })
     }
 
     const f = first(block, 'F')
@@ -1070,6 +1069,8 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
       }
     }
 
+    applyLength()
+
     if (gs.includes(4)) {
       const p = first(block, 'P')
       if (p === null || p < 0) return refusal(block.line, 'G4 dwell requires a non-negative P word')
@@ -1080,7 +1081,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
       cycle = null
       motion = null
     }
-    const cycleCode = gs.find((g): g is 81 | 82 | 83 => g === 81 || g === 82 || g === 83) ?? null
+    const cycleCode = gs.find((g): g is 74 | 81 | 82 | 83 | 84 => g === 74 || g === 81 || g === 82 || g === 83 || g === 84) ?? null
     if (cycleCode !== null) {
       if (scale === null) return refusal(block.line, `G${cycleCode} appears before G20/G21 establishes units`)
       const z = first(block, 'Z')
@@ -1109,7 +1110,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
 
     const x = first(block, 'X')
     const y = first(block, 'Y')
-    const z = first(block, 'Z')
+    const z = gs.includes(43.1) ? null : first(block, 'Z')
     const a = first(block, 'A')
     const b = first(block, 'B')
     const c = first(block, 'C')
@@ -1205,22 +1206,22 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
           pushMove(block.line, { type: 'rapid', role: 'rapid', ...pos })
         }
       }
-      pos = { ...pos, z: reference.z - offset.z }
+      pos = { ...pos, z: reference.z - offset.z - (options.toolLengthRegister ? registerMm : 0) }
       pushMove(block.line, {
-        type: 'rapid', role: 'rapid', machineAbsolute: { z: reference.z }, ...pos,
+        type: 'rapid', role: 'rapid', machineAbsolute: { z: reference.z }, ...positionBoundary, ...pos,
       })
       // WO-2215: the work point the controller will report there - turned back
       // through the frame's rotation, so the path check and the MDI row read the
       // G55 X/Y the DRO shows, not machine less offset.
       pos = { ...machineXYToWork(offset, pos, reference.x, reference.y), z: pos.z }
       pushMove(block.line, {
-        type: 'rapid', role: 'rapid', machineAbsolute: { x: reference.x, y: reference.y }, ...pos,
+        type: 'rapid', role: 'rapid', machineAbsolute: { x: reference.x, y: reference.y }, ...positionBoundary, ...pos,
       })
       positionKnown = { x: true, y: true, z: true }
     } else if (homeBlock) {
       // THE HOME BLOCK, RESOLVED AT LOAD (WO-1337).
       //
-      // `G28 G91 Z0` is how every Fusion post begins and ends a program, and
+      // `G28 G91 Z0` is how every CAM post begins and ends a program, and
       // refusing it turned two third-party files away at their first and
       // seventh lines. It is not a mystery word: it is a rapid to the
       // machine's home position on the axes it names, through an intermediate
@@ -1266,7 +1267,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
         return refusal(block.line, `G28 cannot resolve ${homeUnknown.join(', ')} because the position is unknown in ${activeWcs}`)
       }
       // LEG ONE: the intermediate point, stated in the active frame and in the
-      // active distance mode. `G91 Z0` - what every Fusion post writes - makes
+      // active distance mode. `G91 Z0` - what every CAM post writes - makes
       // it the position the tool is already at, so no move is emitted for it.
       const via = { x: targetAxis(x, pos.x), y: targetAxis(y, pos.y), z: targetZ(z, pos.z) }
       if (Math.abs(via.x - pos.x) > EPS || Math.abs(via.y - pos.y) > EPS || Math.abs(via.z - pos.z) > EPS) {
@@ -1285,7 +1286,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
       // WO-2596: the definition's order is sequential, not a straight rapid
       // through the work to all three home coordinates. Update the work
       // equivalent after EACH machine-axis step, including rotated X/Y.
-      for (const axis of resolveHomingOrder(options.machineDefinition?.controllerDefinition)) {
+      for (const axis of resolveHomingOrder(machineControllerDefinition(options.machineDefinition))) {
         if (axis !== 'X' && axis !== 'Y' && axis !== 'Z') continue
         const key = axis === 'X' ? 'x' : axis === 'Y' ? 'y' : 'z'
         if (!named[key]) continue
@@ -1293,7 +1294,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
         const homed = {
           x: homedXY.x,
           y: homedXY.y,
-          z: key === 'z' ? home.z - offset.z : pos.z,
+          z: key === 'z' ? home.z - offset.z - (options.toolLengthRegister ? registerMm : 0) : pos.z,
         }
         if (Math.abs(homed.x - pos.x) > EPS || Math.abs(homed.y - pos.y) > EPS || Math.abs(homed.z - pos.z) > EPS) {
           pos = homed
@@ -1301,6 +1302,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
             type: 'rapid',
             role: 'rapid',
             machineAbsolute: { [key]: home[key] },
+            ...positionBoundary,
             ...pos,
           })
         }
@@ -1369,8 +1371,13 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
           if (cutZ - cycle.depthZ > EPS) {
             pos = { ...pos, z: cycle.retractZ }
             pushMove(block.line, { type: 'rapid', role: 'rapid', ...pos })
-            pos = { ...pos, z: cutZ }
-            pushMove(block.line, { type: 'rapid', role: 'rapid', ...pos })
+            // Spec E1: the rapid back down stops the peck re-approach clearance above the depth
+            // reached (the drill toolpath's own constant), never on the hole bottom.
+            const reApproach = Math.min(cycle.retractZ, cutZ + PECK_REAPPROACH_MM)
+            if (cycle.retractZ - reApproach > EPS) {
+              pos = { ...pos, z: reApproach }
+              pushMove(block.line, { type: 'rapid', role: 'rapid', ...pos })
+            }
           }
         }
       } else {
@@ -1380,8 +1387,19 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
       if (cycle.code === 82) {
         items.push({ kind: 'dwell', line: block.line, seconds: cycle.dwellSeconds! })
       }
+      const tapping = cycle.code === 74 || cycle.code === 84
+      const tapHand = cycle.code === 74 ? 'ccw' : 'cw'
+      if (tapping) {
+        items.push({ kind: 'spindle', line: block.line, on: true,
+          direction: tapHand === 'cw' ? 'ccw' : 'cw', rpm: spindleRpm ?? undefined })
+        if (cycle.dwellSeconds) items.push({ kind: 'dwell', line: block.line, seconds: cycle.dwellSeconds })
+      }
       pos = { ...pos, z: returnToInitial ? cycle.initialZ : cycle.retractZ }
-      pushMove(block.line, { type: 'rapid', role: 'rapid', ...pos })
+      pushMove(block.line, tapping
+        ? { type: 'feed', role: 'retract', feed: feedMmMin, ...pos }
+        : { type: 'rapid', role: 'rapid', ...pos })
+      if (tapping) items.push({ kind: 'spindle', line: block.line, on: true,
+        direction: tapHand, rpm: spindleRpm ?? undefined })
     } else {
       const isArc = motion === 'G2' || motion === 'G3'
       const hasArcCentre = i !== null || j !== null || k !== null || r !== null
@@ -1420,7 +1438,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
         pos = {
           x: machineXY.x,
           y: machineXY.y,
-          z: z === null ? pos.z : z * scale - offset.z,
+          z: z === null ? pos.z : z * scale - offset.z - (options.toolLengthRegister ? registerMm : 0),
           ...rotaryPosition(pos),
           ...(a !== null ? { a: a - offset.a! } : {}),
           ...(b !== null ? { b: b - offset.b! } : {}),
@@ -1480,7 +1498,7 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
           ...(c !== null ? { c: targetRotary(c, pos.c)! } : {}),
         }
         if (isArc) {
-          // WO-1337: A HELICAL ARC IS CARRIED. This is where Operator's own Fusion
+          // WO-1337: A HELICAL ARC IS CARRIED. This is where Operator's own CAM-posted
           // file stopped, at line 31, on a `G3` whose Z ramps while it sweeps -
           // and the refusal that stopped it said the wire could not carry one,
           // which was never true of the wire. `ToolpathMove` has always had an
@@ -1536,7 +1554,9 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
           // computed from the path that is really staged: computing it from the
           // arc length finishes the block early (a G18 semicircle at F2 ran
           // 27.009 s of its commanded 30 s).
-          const chords = plane === 'G17' ? null : linearisedArc(start, end, centre, radius, sweep)
+          const tolerance = options.nonXYArcToleranceMm
+          const chords = plane === 'G17' ? null : linearisedArc(start, end, centre, radius, sweep,
+            tolerance !== undefined && Number.isFinite(tolerance) && tolerance > 0 ? tolerance : NON_XY_ARC_TOLERANCE_MM)
           const pathLength = chords
             ? chords.length
             : Math.hypot(Math.abs(sweep) * radius, end.w - start.w)
@@ -1594,12 +1614,13 @@ export function readGcodeProgram(text: string, options: GcodeReaderOptions): Gco
     }
 
     const contextual = new Set(['G', 'M', 'N', 'F', 'S', 'T'])
-    if (gs.includes(43)) contextual.add('H')
+    if (gs.includes(43) || gs.includes(44)) contextual.add('H')
+    if (gs.includes(43.1)) contextual.add('Z')
     if (hasAxis || invokesCycle || homeBlock) {
       for (const axis of ['X', 'Y', 'Z', 'A', 'B', 'C']) contextual.add(axis)
     }
     if (motion === 'G2' || motion === 'G3') for (const address of ['I', 'J', 'K', 'R']) contextual.add(address)
-    if (gs.includes(4) || (cycle?.code === 82 && invokesCycle)) contextual.add('P')
+    if (gs.includes(4) || (cycle && [74, 82, 84].includes(cycle.code) && invokesCycle)) contextual.add('P')
     if (gs.includes(61) || gs.includes(64)) { contextual.add('P'); contextual.add('Q') }
     if (referenceBlock) contextual.add('P')
     if (cycle?.code === 83 && invokesCycle) contextual.add('Q')

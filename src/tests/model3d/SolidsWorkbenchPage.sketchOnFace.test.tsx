@@ -390,6 +390,44 @@ describe('SolidsWorkbenchPage: sketch on face (WO SKC-5, real occt-wasm kernel +
     expect(hooks().dag.has('datum:SK2')).toBe(false)
   }, 40_000)
 
+  // Owner report 11-22 (critical): with the history bar rolled back, a click on a flat face said "That face is
+  // not flat". The face check was added at the END of the history, below the bar, so it never
+  // computed and read as "no flat frame". It must sit AT the bar, like the sketch it becomes.
+  it('New sketch (unified pick): a flat face still starts a sketch while later steps are rolled back', async () => {
+    let capturedRuntime: FakeSceneRuntime | null = null
+    const captureSceneRuntime: CreateSceneRuntime = () => {
+      const rt = createFakeSceneRuntime()
+      capturedRuntime = rt
+      return rt
+    }
+    render(<SolidsWorkbenchPage createClient={createLocalGeomService} createSceneRuntime={captureSceneRuntime} />)
+    await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 20_000 })
+
+    await mintRectangleSketch({ width: '40', height: '20', offset: '10' })
+    await waitFor(() => expect(screen.getByTestId('feature-row-SK1')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('workbench-extrude'))
+    commitField('extrude-distance', '20')
+    fireEvent.click(screen.getByTestId('dialog-shell-apply'))
+    await waitFor(() => expect(hooks().getBodyHandle('F1')).not.toBeUndefined(), { timeout: 20_000 })
+
+    // The bar sits right after the extrude: everything added at the end of the history is rolled back.
+    hooks().dag.setRollbackMarker({ kind: 'after', nodeId: 'F1' })
+    expect(hooks().dag.getRollbackMarker()).toEqual({ kind: 'after', nodeId: 'F1' })
+
+    const runtime = capturedRuntime as unknown as FakeSceneRuntime
+    runtime.rayOverride = { origin: { x: 30, y: 10, z: 1000 }, direction: { x: 0, y: 0, z: -1 } }
+    fireEvent.click(screen.getByTestId('workbench-new-sketch'))
+    fireEvent.click(screen.getByTestId('solids-workbench-canvas'))
+
+    await waitFor(() => expect(screen.getByTestId('workbench-finish-package-sketch')).toBeTruthy(), { timeout: 20_000 })
+    expect(hooks().dag.has('datum:SK2')).toBe(true)
+    expect(hooks().dag.isRolledBack('datum:SK2')).toBe(false)
+    expect(workbenchConsoleMessages()).toContain('New sketch started on flat face facing up at Z 20.00 mm of Extrude F1.')
+    expect(workbenchConsoleMessages().some((m) => m.includes('is not flat'))).toBe(false)
+  // P4-77: three asynchronous kernel waits above, each bounded at 20 s.
+  // This is a hang guard for functional completion, not a speed requirement.
+  }, 120_000)
+
   // SKETCH-ON-FACE-FIX (workplan 4e, ADR-0003): a NON-PLANAR face hit under the unified pick refuses
   // BY NAME in plain words and stays armed -- never a silent no-op, never a started sketch.
   it('New sketch (unified pick): clicking a curved (non-planar) face refuses by name and stays armed', async () => {

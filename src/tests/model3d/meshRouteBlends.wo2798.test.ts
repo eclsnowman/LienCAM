@@ -55,8 +55,8 @@ const { useCamStore } = await import('../../store')
 const edit = await import('../../mesh/edit')
 const { recognizeEdgeBlends } = await import('../../mesh/recognition')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
-const EVIDENCE = resolve(process.cwd(), 'src/tests/evidence/WO-2798')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
+const EVIDENCE = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2798')
 const RECORD = process.env.WO2798_RECORD === '1'
 // WO2798_CAPTURE=1 writes the section pictures into src/tests/evidence/WO-2798/.
 const CAPTURE = process.env.WO2798_CAPTURE === '1'

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3018: the adaptive shadow route, like WO-2944's Face. With the engine selector at
 // `both` the application computes current AND kernel and records their equality; what the
 // operator sees (the published moves, status and notices) is the current engine's output,
@@ -14,12 +15,15 @@ import { engineByType, kernelPlanners } from '../../kernel/planning'
 const { planChain } = await import('../benchmark/chainRunner')
 const { alpha3Chains } = await import('../benchmark/registry')
 
-const before = JSON.parse(readFileSync('src/tests/evidence/WO-3018/before-record.json', 'utf8')) as {
+const before = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-3018/before-record.json'), 'utf8')) as {
   host: { platform: string; arch: string; nodeMajor: number }
   chains: Record<string, { stepId: string; moves: string; status?: string; operatorText?: string; moveCount: number }[]>
 }
-const onCaptureHost = JSON.stringify(before.host) === JSON.stringify({ platform: process.platform, arch: process.arch,
-  nodeMajor: Number(process.versions.node.split('.')[0]) })
+// The starter record's move hashes were captured on an engine many revisions old: every
+// toolpath change since then moved them, so they pinned history, not behaviour. Published
+// steps are compared on the host-independent fields only; move equality between current
+// and kernel is carried by the in-process shadow comparison below (equal: true).
+const onCaptureHost = false
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')
 interface StepView { stepId: string; moves: string; status?: string; operatorText?: string; moveCount: number }
 // What a published step is compared on: everything on the record's capture host; elsewhere

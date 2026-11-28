@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. LienCAM is an ALPHA, so bugs are expected and useful.
+        Thanks for reporting. LienCAM is a beta, so bugs are expected and useful.
 
         **If the machine moved when it should not have, press your E-STOP first.**
         Then fill this in. The more of it you can fill, the faster it gets fixed.
@@ -100,5 +100,5 @@ body:
       options:
         - label: I searched existing issues and Discussions and did not find this.
           required: true
-        - label: I understand LienCAM is an alpha and I run machine output at my own risk (Apache-2.0, no warranty).
+        - label: I understand LienCAM is a beta and I run machine output at my own risk (Apache-2.0, no warranty).
           required: true

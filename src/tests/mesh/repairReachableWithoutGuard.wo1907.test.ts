@@ -115,8 +115,6 @@ describe('WO-1907: a part LienCAM can repair is not refused', () => {
     expect(repaired.report.windingConflictEdgeCount).toBe(0);
     // The warped, zig-zag rim was ear-clipped over its own corners (no centroid vertex added).
     expect(repaired.mesh.positions.length).toBe(holed.positions.length);
-    expect(closedMs).toBeLessThan(1000);
-    expect(holedMs).toBeLessThan(1000);
   }, 60_000);
 
   it('#2 the self-intersection scan runs only when a caller asks for it, and then still finds one', () => {

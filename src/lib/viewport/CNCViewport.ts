@@ -1,7 +1,20 @@
+import { stockGeometry } from './stockGeometry'
+import { stockShapeTops, type StockVolume } from '../geometry/stockShape'
+import { stockVolume } from '../../kernel/world/stock'
+import { installContextRecovery } from './contextRecovery'
+import { isClick, isPlainClick, trackClickMove, type ClickGesture } from './plainClick'
+import { applyVisibleFrame, visibleFrame } from './visibleFrame'
+import { observeFitFrame } from './fitFrame'
+import { boundedCellSize, DetailReplay, type DetailCut, type DetailWindow } from '../simulation/simDetail'
 import { setupLoadInProgress } from '../machine/setupLoadPreparation'
+import { SKETCH_EDIT_LAYER_SEPARATOR } from '../sketch/editingLayer'
 import { TOOLPATH_WINDOW_SIDE_LIMIT, type ToolpathWindowSegment } from '../simulation/toolpathWindow'
 import type { ReferenceImageRuntime } from '../../referenceImage/runtime'
 import * as THREE from 'three'
+import { RenderedDisplay } from './renderedDisplay'
+import { ContactShading } from './lighting/contactShading'
+import type { RenderedSurface } from './renderedMaterials'
+import type { RenderedEnvironmentId } from './renderedEnvironments'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
@@ -21,11 +34,13 @@ import {
   edgesVisibleForMode, modeledBodyEdgesVisibleForMode,
   sectionPlaneParams, stockSimDisplayStyle, DEFAULT_SHADING_MODE, type MaterialBaseline,
 } from './displayModes'
-import { createNavPresetController, type NavPresetController } from './navPresetController'
+import { orbitModelCenter } from './orbitPivot'
+import type { NavPresetController } from './navPresetController'
+import { installCncViewportNav, type CncViewportNav } from './cncViewportNav'
 import { createSectionCapController, type SectionCapController } from './sectionCaps'
 // Shared fixed studio lighting. Model consumes this same environment,
 // exposure, and world-space rig.
-import { installViewportEnvironment, type ViewportEnvironment } from './lighting/buildEnvironment'
+import { hasBakedViewportEnvironment, installViewportEnvironment, type ViewportEnvironment } from './lighting/buildEnvironment'
 import {
   CAM_AMBIENT,
   CAM_ACCENT_LIGHTS,
@@ -37,7 +52,7 @@ import {
 import { buildModeledBodyStudioRig } from './lighting/workbenchRig'
 // GEO-23 L4 (audit cure C2): per-vertex ambient occlusion baked into body geometry
 // so bored holes read as recesses (darker-with-depth) from every orbit direction.
-import { applyBodyAO } from './lighting/vertexAO'
+import { applyBodyAO, AO_OFF_THREAD_KEY, onBodyAoLanded } from './lighting/vertexAO'
 import { isDepthExtentExempt, markDepthExtentExempt } from '../../viewport3d/depthExtent'
 import type { BrepModelPayload } from '../cam/geometry/occt/model/types'
 import type { ModelBodyDisplay } from '../../types'
@@ -50,8 +65,8 @@ import {
 } from '../sketch/sketcher'
 import type { Sketch, Vec2 as SketchVec2 } from '../sketch/types'
 import {
-  buildToolpathRoleSegmentsIndexed, buildEndCaps, resolveMovePickFromSegment,
-  type MoveOwner, type ToolpathPickPayload,
+  buildToolpathRoleSegmentsIndexed, buildToolpathRoleSegmentsSteps, buildEndCaps, resolveMovePickFromSegment,
+  type MoveOwner, type MoveOwnerLookup, type RoleSegmentData, type ToolpathPickPayload,
 } from './toolpathSegments'
 import { placementToScenePose, resolveLoopPickGeoId, type NestPose } from './nestRender'
 import { rayPierceLoop, type V3 } from './loopPickInterior'
@@ -62,15 +77,21 @@ import {
   buildStockSimTopology,
   updateStockSimMesh,
   STOCK_SIM_CLIFF_THRESHOLD_FACTOR,
+  type StockSimCellBox,
   type StockSimLayout,
 } from './stockSimMesh'
 import { VoxelSimTexture } from './voxelSimTexture'
+import { liveColourTable, liveMapIndexOn, writeLiveDeviationColours, type LiveColourTable } from './liveDeviationColours'
+import { getLiveDeviation, publishLiveDeviation, sameLiveGrid, type LiveDeviationState } from '../simulation/liveDeviation'
+import { liveMinRemainingMm, type LivePartMap, type LivePartMapGrid } from '../simulation/livePartMap'
 import {
   createVoxelSimMaterial,
   buildVoxelSimMesh,
   applyVoxelSimDisplayMode,
   updateVoxelSimUniforms,
+  setVoxelSimSection,
 } from './voxelSimMaterial'
+import { settleModeSwitchShaders, toolMarkerMaterial, warmModeSwitchShaders } from './modeSwitchShaders'
 import { markStockRemovalBody } from './stockRemovalDisplayAuthority'
 import {
   BODY_EDGE_NDC_DEPTH_BIAS,
@@ -98,7 +119,8 @@ import {
 } from '../../viewport3d/interactionPresentation'
 import { buildEdgeLineGeometry } from '../../viewport3d/tessGeometry'
 import type { VoxelField } from '../simulation/voxel/VoxelField'
-import { asNumber, asHex } from '../../theme/viewportColors'
+import { asNumber, asHex, readableOnCanvas } from '../../theme/viewportColors'
+import { COLOUR_SAFE_ATTRIBUTE } from '../../theme/colourSafe'
 import { useCamStore } from '../../store'
 import { stepVertexColors } from '../import/stepPartColors'
 import { isWorkholdingGeometry } from '../../store/dispatchGeo'
@@ -130,6 +152,13 @@ import type { Tool, ToolType } from '../../types'
 import { fmtDim, parseDimToMm, unitLabel } from '../ui/unitFormat'
 import { attachSelectAllOnClick } from '../../components/ui/selectAllOnClick'
 import { observeRendererDpr, rendererDpr } from '../ui/zoomDpr'
+import { scanFlatFaces } from '../import/standUpOffer'
+import { unreachableFaces, type UnreachableResult } from './unreachableFaces'
+
+import { cycleStep, pickKey, recessedFloorHit, selectionStack, uniqueCandidates, type BrepPickSelection, type PickCandidate, type PickCycle, type RayFaceHit } from './pickStack'
+
+// WO-3: the unreachable-face answer per body mesh geometry, until its geometry or place moves.
+const unreachableByGeometry = new WeakMap<THREE.BufferGeometry, { key: string; local: Float32Array; result: UnreachableResult }>()
 
 // Tool-marker geometry config. Carries the fields buildToolProfile needs plus
 // optional holder data so the 3D marker is a revolved profile + holder assembly.
@@ -151,6 +180,38 @@ type ToolGeoCfg = {
 
 export type PartMovePlaneAxis = 'XY' | 'XZ' | 'YZ' | 'XYZ'
 export type PartMoveLockAxis = 'x' | 'y' | 'z'
+
+/** UI M3 (new UI, lane B2): what the active bed hides, which stocks it shows, where its linked
+ *  parts sit and their pattern copies. Rotation in XYZ degrees, as setPartTransform. */
+export interface BedSceneDraw {
+  hiddenIds: readonly string[]
+  /** Null = every stock. */
+  stockIds: readonly string[] | null
+  poses: ReadonlyArray<{ id: string; position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number } }>
+  copies: ReadonlyArray<{ id: string; poses: ReadonlyArray<{ position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number } }> }>
+  /** 'outline' draws each stock as a dashed edge with no fill (the M1 Setup picture). */
+  stockStyle?: 'box' | 'outline'
+  /** Hole centres drawn as dark discs on table gear tops (a fixture plate's grid). */
+  holes?: ReadonlyArray<{ x: number; y: number; z: number }>
+  /** Hold-down keep-outs drawn as dashed boxes (min/max corners). */
+  keepOuts?: ReadonlyArray<{ min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }>
+  /** Part bodies drawn see-through (a part turned over in a second setup). */
+  seeThrough?: readonly string[]
+}
+
+/** UI M3 (lane B2): how much of a turned-over part's faces shows. */
+const BED_SEE_THROUGH_OPACITY = 0.35
+/** UI M3 (lane B11): how much of a part or stock the selected operation does not cut shows. */
+const OPERATION_FOCUS_DIM_OPACITY = 0.12
+/** The open operation's own parts: see-through enough that its toolpath reads on top of them. */
+const OPERATION_FOCUS_PART_OPACITY = 0.55
+
+/** UI M3 (lane B11): what the selected operation cuts. Every other part body and stock box is
+ *  dimmed; the parts it cuts get the light highlight, see-through. */
+export interface OperationFocus {
+  readonly partIds: readonly string[]
+  readonly stockIds: readonly string[]
+}
 
 const PART_MOVE_PLANE_AXES: Record<PartMovePlaneAxis, readonly [PartMoveLockAxis, PartMoveLockAxis]> = {
   XY: ['x', 'y'],
@@ -484,23 +545,30 @@ export function machinePreviewGridAxisCoordinates(
 // live-read viewportColors.ts's own resolve() already does (see its cache,
 // invalidated on data-theme change). No intermediate object to go stale.
 
-const ROLE_COLORS: Record<string, number> = {
-  rapid:    asNumber('--role-rapid'),
-  cut:      asNumber('--role-cut'),
-  helix:    asNumber('--role-helix'),
-  ramp:     asNumber('--role-ramp'),
-  plunge:   asNumber('--role-plunge'),
-  retract:  asNumber('--role-retract'),
-  stepover: asNumber('--role-stepover'),
-  fast_traverse: asNumber('--role-fast-traverse'),
-  wall_follow: asNumber('--role-wall-follow'),
-  finish:   asNumber('--role-finish'),
-  lead_in:  asNumber('--role-lead-in'),
-  lead_out: asNumber('--role-lead-out'),
+// A move role's token. Resolved at draw time, never at import: a module-scope snapshot froze the
+// toolpath colours of whichever theme was active when this file loaded, so after a live dark/light
+// switch the light canvas kept the dark theme's neon hues.
+const ROLE_TOKEN: Readonly<Record<string, string>> = {
+  rapid: '--role-rapid', cut: '--role-cut', helix: '--role-helix', ramp: '--role-ramp', plunge: '--role-plunge',
+  link: '--role-fast-traverse', retract: '--role-retract', stepover: '--role-stepover', fast_traverse: '--role-fast-traverse',
+  wall_follow: '--role-wall-follow', finish: '--role-finish', lead_in: '--role-lead-in', lead_out: '--role-lead-out',
   // This is display-only: loop-backs remain non-cutting links, while gold
   // keeps their independently toggled render group distinct from fast traverse.
-  loop_back: asNumber('--vp-wcs-origin'),
+  loop_back: '--vp-wcs-origin',
 }
+/** A move role's colour in the current theme, colour mode and (WO-3374) palette. */
+function roleColor(role: string): number {
+  return asNumber(ROLE_TOKEN[role] ?? '--role-unknown')
+}
+
+/** The document attributes a scene colour can follow: theme, colour mode and (WO-3374) palette. */
+function sceneColourAttr(): string {
+  const root = document.documentElement
+  const palette = root.getAttribute(COLOUR_SAFE_ATTRIBUTE)
+  // Without the palette this is the shipped `theme|mode` identity, unchanged.
+  return `${root.getAttribute('data-theme') ?? ''}|${root.getAttribute('data-color-mode') ?? ''}${palette ? `|${palette}` : ''}`
+}
+
 // V5 palette v3 (Operator directive 2026-06-12): dashes ONLY for rapids; every
 // other role is SOLID. rapid keeps its dashes AND its solid END CAPS so a
 // join never falls in a dash void and reads as a gap. stepover and
@@ -620,6 +688,74 @@ function camDepthBoundingBox(geometry: THREE.BufferGeometry): THREE.Box3 | null 
     camDepthBoxStamp.set(geometry, stamp)
   }
   return geometry.boundingBox
+}
+
+/** A dirty box, optionally narrowed per row (HeightmapSimulator's rowMin/rowMax, index iy - iy0). */
+export interface StockSimDirtyCells extends StockSimCellBox {
+  readonly rowMin?: Int32Array
+  readonly rowMax?: Int32Array
+}
+
+/** Rows per band when a row-narrowed box is re-meshed band by band. */
+export const STOCK_SIM_DIRTY_BAND_ROWS = 16
+
+/** The dirty cells as boxes of up to STOCK_SIM_DIRTY_BAND_ROWS rows, each as wide as its
+ *  rows' dirty columns; clean rows are skipped. No row data = the box itself. */
+export function stockSimDirtyBands(d: StockSimDirtyCells): StockSimCellBox[] {
+  if (!d.rowMin || !d.rowMax) return [{ ix0: d.ix0, ix1: d.ix1, iy0: d.iy0, iy1: d.iy1 }]
+  const out: StockSimCellBox[] = []
+  for (let b0 = d.iy0; b0 <= d.iy1; b0 += STOCK_SIM_DIRTY_BAND_ROWS) {
+    const b1 = Math.min(d.iy1, b0 + STOCK_SIM_DIRTY_BAND_ROWS - 1)
+    let lo = Infinity, hi = -Infinity, y0 = Infinity, y1 = -Infinity
+    for (let iy = b0; iy <= b1; iy++) {
+      const a = d.rowMin[iy - d.iy0], z = d.rowMax[iy - d.iy0]
+      if (a > z) continue
+      if (a < lo) lo = a
+      if (z > hi) hi = z
+      if (iy < y0) y0 = iy
+      y1 = iy
+    }
+    if (lo <= hi) out.push({ ix0: lo, ix1: hi, iy0: y0, iy1: y1 })
+  }
+  return out
+}
+
+/** Two upload runs at most this many floats (8 KB) apart go up as one range, so
+ *  near runs share one bufferSubData call while a merged range never sends more
+ *  than 8 KB per gap it bridges. 65536 (256 KB) chained a tick's row runs into one
+ *  range over most of the buffer: 34 MB per frame on the shop PC, back to 157 ms
+ *  (#1581). The buffer is kept equal to the layout everywhere, so the gap floats
+ *  that go up with a merged range are already current. */
+export const STOCK_SIM_UPLOAD_MERGE_GAP_FLOATS = 2048
+
+/** Sort [start, count] runs and merge those whose gap is at most `gap` floats. */
+export function coalesceUploadRuns(runs: Array<[number, number]>, gap: number): Array<[number, number]> {
+  if (runs.length < 2) return runs
+  const sorted = [...runs].sort((p, q) => p[0] - q[0])
+  const out: Array<[number, number]> = [[sorted[0][0], sorted[0][1]]]
+  for (let i = 1; i < sorted.length; i += 1) {
+    const last = out[out.length - 1]
+    const [a, f] = sorted[i]
+    const end = last[0] + last[1]
+    if (a - end <= gap) last[1] = Math.max(end, a + f) - last[0]
+    else out.push([a, f])
+  }
+  return out
+}
+
+/** Record `geometry.boundingBox` as measured from the position buffer as it is
+ *  NOW, so camDepthBoundingBox does not rescan it. Only for a writer that keeps
+ *  that box a SUPERSET of every vertex it wrote (a box that is too big only
+ *  widens the depth slab; one too small clips). The stock-sim heightmap uses it:
+ *  a playback tick rewrites a few runs of a 120k-cell buffer, and a whole rescan
+ *  every frame cost 29% of the frame on an integrated GPU (P4-10, #1581). */
+export function adoptCamDepthBoundingBox(geometry: THREE.BufferGeometry): void {
+  const stamp = camPositionBufferStamp(geometry)
+  if (stamp === null || geometry.boundingBox === null) {
+    camDepthBoxStamp.delete(geometry)
+    return
+  }
+  camDepthBoxStamp.set(geometry, stamp)
 }
 
 /** Does `obj` put pixels on screen itself? Lights, cameras, bare Groups and
@@ -759,6 +895,7 @@ interface ToolpathDoneSplit {
   color: number
   dashed: boolean
   dimmed: THREE.LineSegments | null
+  fullStyle?: { order: number; materials: Array<{ material: THREE.Material; depthTest: boolean; depthWrite: boolean }> }
 }
 
 /** WO-2048: buildEndCaps emits caps in run-walk order and does not say which
@@ -812,8 +949,14 @@ function endCapsByOwner(
 }
 
 export class CNCViewport {
+  private contextRecovery?: ReturnType<typeof installContextRecovery>
   private renderer: THREE.WebGLRenderer
   private scene: THREE.Scene
+  private readonly stopAoRefresh = onBodyAoLanded((mesh) => {
+    let root: THREE.Object3D | null = mesh
+    while (root !== null && root !== this.scene) root = root.parent
+    if (root !== null) this.requestRender()
+  })
   private sectionCaps: SectionCapController | null = null
   private camera: THREE.OrthographicCamera
   private frustumSize = 500
@@ -841,11 +984,16 @@ export class CNCViewport {
   // view change (fitAll / setCameraView / focusOnLoop) and by clearScene, so a
   // fresh New/Open re-enables auto-fit for a brand-new model.
   private cameraUserPositioned = false
+  private previewMachineBounds: THREE.Box3 | null = null
+  private lastVisibleFit: { bounds: THREE.Box3; pose: ReturnType<CNCViewport['saveCameraState']> } | null = null
+  private stopObservingFitFrame: () => void = () => undefined
   // --- Navigation preset engine (BK-26 shared, see navPresetController.ts) ---
   // Mapping/remap/invert logic lives in the shared createNavPresetController
   // so the model3d sketch scene runtime (WO SKC-5-R1) applies the SAME
   // NAV_PRESETS table through the SAME code, never a forked mapping.
+  private programOrbitCenter: THREE.Vector3 | null = null
   private navController!: NavPresetController
+  private cncNav!: CncViewportNav
   private container: HTMLElement
   private animFrameId: number = 0
   // WO-1200: last theme x color-mode identity observed by syncThemeIfChanged(), the
@@ -855,6 +1003,9 @@ export class CNCViewport {
   // frame does not treat "never observed" as a change and re-run a rebuild
   // that construction already did with the correct colours.
   private lastSeenThemeAttr: string | null | undefined
+  // Control preview (New UI): scene ground and grid colours the shell's theme gives it; null keeps the
+  // viewport's own theme tokens.
+  private sceneTheme: { canvas: number; grid: number; gridAccent: number } | null = null
   // The static PMREM environment is built once and freed in dispose().
   private viewportEnvironment: ViewportEnvironment | null = null
   private stopObservingRendererDpr: () => void = () => undefined
@@ -939,6 +1090,9 @@ export class CNCViewport {
   // section-clip plane reused by setSectionView. None of this touches emissive, so
   // selection highlighting composes independently.
   private currentShadingMode: ShadingMode = DEFAULT_SHADING_MODE
+  private renderedDisplay?: RenderedDisplay
+  /** V2-CONTACT-AO: present only while the Contact shading option is on. */
+  private contactShading?: ContactShading
   private materialBaselines = new Map<THREE.MeshStandardMaterial, MaterialBaseline>()
   private clipPlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0)
   private currentStockConfig: SceneStock = { ...DEFAULT_STOCK }
@@ -971,6 +1125,9 @@ export class CNCViewport {
     lockedAxis: PartMoveLockAxis | null
   } | null = null
   private handlePartMoveModifierKey = (event: KeyboardEvent) => {
+    // UI M3 (lane B9): keys outside the canvas still change what is drawn (move modifiers, sketch
+    // keys), so any key asks for a frame; this is the view's one window key listener.
+    this.requestLoadRender()
     if (event.key !== 'Shift') return
     this.partMoveShiftHeld = event.type === 'keydown'
     if (!this.partMoveShiftHeld && this.partMovePlaneDrag) {
@@ -1019,6 +1176,7 @@ export class CNCViewport {
   private _geoLocalLoopGroups = new Map<string, THREE.Group>()
   // Latest stock bounding box (updated after every rebuildStock)
   private _stockBounds: { min: THREE.Vector3; max: THREE.Vector3 } | null = null
+  private onEmptyClick?: () => void
   private onPartSelect?: (id: string | null) => void
   private partPickCallback: ((id: string) => void) | null = null
   private partPickAllowedIds: Set<string> | null = null
@@ -1037,6 +1195,74 @@ export class CNCViewport {
   private zeroPointChoiceGroup: THREE.Group | null = null
   private zeroPointChoiceCallback: ((id: string) => void) | null = null
   private zeroPointChoiceHoverId: string | null = null
+
+  // ── Chamfer cut-side band (The owner 11-27) ────────────────────────────────────
+
+  private cutSideGroup: THREE.Group | null = null
+
+  /** The owner 11-27: "there should also be a visual indicator showing which side the cut will be on
+   *  of the profile". A translucent band beside each drawn loop, on the side the cutter runs
+   *  (left/right of the loop's own point order), so a flip shows at once, before generating.
+   *  Drawn on the loop's own outline object, so it sits wherever that loop is drawn. Null clears. */
+  setCutSideMarkers(marks: ReadonlyArray<{ loopId: string; side: 'left' | 'right'; closed: boolean }> | null, widthMm = 2) {
+    if (this.cutSideGroup) {
+      this.scene.remove(this.cutSideGroup)
+      this.disposeGroup(this.cutSideGroup)
+      this.cutSideGroup = null
+    }
+    if (!marks || marks.length === 0) { this.requestRender(); return }
+    this.updateSelectableObjects()
+    const group = new THREE.Group()
+    group.name = '__chamfer_cut_side__'
+    const color = asNumber('--vp-select-amber')
+    for (const mark of marks) {
+      const line = this.selectableObjects.find(o => o instanceof THREE.Line && o.name === mark.loopId) as THREE.Line | undefined
+      if (!line) continue
+      let pts = this.worldPointsOfLine(line).filter((p, i, a) => i === 0 || Math.hypot(p.x - a[i - 1].x, p.y - a[i - 1].y) > 1e-6)
+      if (mark.closed && pts.length > 2 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1e-6) pts = pts.slice(0, -1)
+      const n = pts.length
+      if (n < 2) continue
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      for (const p of pts) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y) }
+      // a band no wider than a quarter of a small closed loop, so it never fills a small hole
+      const w = mark.closed ? Math.min(widthMm, 0.25 * Math.min(maxX - minX, maxY - minY)) : widthMm
+      const sign = mark.side === 'left' ? 1 : -1
+      const leftOf = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1
+        return { x: -(b.y - a.y) / len, y: (b.x - a.x) / len }
+      }
+      const edge = (i: number) => {
+        const prev = mark.closed ? pts[(i - 1 + n) % n] : pts[Math.max(0, i - 1)]
+        const next = mark.closed ? pts[(i + 1) % n] : pts[Math.min(n - 1, i + 1)]
+        const a = i > 0 || mark.closed ? leftOf(prev, pts[i]) : leftOf(pts[i], next)
+        const b = i < n - 1 || mark.closed ? leftOf(pts[i], next) : a
+        const bx = a.x + b.x, by = a.y + b.y, bl = Math.hypot(bx, by)
+        if (bl < 1e-9) return { x: pts[i].x + a.x * w * sign, y: pts[i].y + a.y * w * sign }
+        const cos = Math.max(0.35, (bx * a.x + by * a.y) / bl)
+        return { x: pts[i].x + (bx / bl) * (w * sign) / cos, y: pts[i].y + (by / bl) * (w * sign) / cos }
+      }
+      const ring = mark.closed ? [...pts.keys(), 0] : [...pts.keys()]
+      const positions: number[] = []
+      const indices: number[] = []
+      ring.forEach((i, k) => {
+        const o = edge(i)
+        positions.push(pts[i].x, pts[i].y, pts[i].z, o.x, o.y, pts[i].z)
+        if (k > 0) { const a = 2 * (k - 1); indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
+      })
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+      geometry.setIndex(indices)
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false,
+      }))
+      mesh.renderOrder = 1000
+      mesh.userData.cutSide = { loopId: mark.loopId, side: mark.side }
+      group.add(mesh)
+    }
+    this.scene.add(group)
+    this.cutSideGroup = group
+    this.requestRender()
+  }
 
   // ── Contour holding-tab markers + edit mode (Tabs v2) ─────────────────────
   // Markers render whenever the SELECTED contour op has tabs enabled (display
@@ -1149,6 +1375,9 @@ export class CNCViewport {
 
   // Drag detection (suppress deselect when dragging gizmo)
   private mouseDownPos = { x: 0, y: 0 }
+  private clickGesture: ClickGesture | null = null
+  private trackSelectionDrag = (event: PointerEvent) => { trackClickMove(this.clickGesture, event.clientX, event.clientY) }
+  private cancelSelectionClick = () => { if (this.clickGesture) this.clickGesture.dragged = true }
 
   // Raycasting
   private raycaster = new THREE.Raycaster()
@@ -1196,6 +1425,7 @@ export class CNCViewport {
   // buffer, so a boundary move is a draw-range change, never a rebuild.
   private toolpathDoneSplits = new Map<string, ToolpathDoneSplit>()
   private toolpathDoneBoundary: number | null = null
+  private toolpathRemainingOnly = false
 
   private getToolpathDoneSplits(): Map<string, ToolpathDoneSplit> {
     return this.toolpathDoneSplits
@@ -1217,6 +1447,27 @@ export class CNCViewport {
   // Height planes and tool marker
   private heightPlanesGroup: THREE.Group = new THREE.Group()
   private toolMarkerGroup: THREE.Group | null = null
+  /** Speed G7: the pending idle warm-up of the Toolpath/Simulate switch programs. */
+  private shaderWarmupId: number | null = null
+  private toolFlutesVisible = true
+  private toolBodyVisible = true
+  private fixturesVisible = true
+  private fixturesHidden = false
+  /** UI M3 (new UI): the active bed's scene (setBedScene). Null = nothing filtered; the old UI never sets it. */
+  private bedScene: BedSceneDraw | null = null
+  private bedHidden: ReadonlySet<string> = new Set()
+  private bedCopyGroups = new Map<string, THREE.Group>()
+  private bedHoleGroup: THREE.Group | null = null
+  private bedKeepOutGroup: THREE.Group | null = null
+  /** Until this time (ms) the bed scene frames itself on each frame its contents grow (bodies
+   *  still loading after an open); a user orbit, pan or zoom ends it. */
+  private bedFitUntil = 0
+  private bedFitKey = ''
+  private bedFitListening = false
+  private partGizmoOff = false
+  /** UI M3 (lane B11): the parts and stocks the selected operation cuts (null: none selected). */
+  private operationFocus: OperationFocus | null = null
+  private bedSeeThroughIds: readonly string[] = []
   /** Overlay line for the program move currently executing (Control tab). */
   private activeProgramSegment: THREE.Line | null = null
 
@@ -1225,6 +1476,16 @@ export class CNCViewport {
   private sketcher!: Sketcher
 
   // Stock removal simulation mesh
+  private stockDetailReplay = new DetailReplay()
+  private stockDetailTimer: ReturnType<typeof setTimeout> | null = null
+  private stockDetailSource: (() => DetailCut[] | null) | null = null
+  private stockDetailGroup: THREE.Group | null = null
+  private stockDetailMask = { value: false }
+  private stockDetailWindow = { value: new THREE.Vector4() }
+  private stockDetailVolume: StockVolume | undefined
+  private stockDetailTop = 0
+  private stockDetailBot = 0
+
   private stockSimGroup:    THREE.Group | null = null
   private stockSimGeometry: THREE.BufferGeometry | null = null
   private stockSimSurfaceMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null
@@ -1237,6 +1498,14 @@ export class CNCViewport {
   private stockSimLayout: StockSimLayout | null = null
   private stockSimThreshold = 0
   private stockSimTopVertCount = 0
+  // LATER-13 row B: live deviation colours on the heightmap stock (null = off: no colour
+  // attribute, the mesh buffers exactly as without the feature).
+  private stockSimGrid: LivePartMapGrid | null = null
+  private stockSimBaseColour = 0
+  private stockSimHeights: Float32Array | null = null
+  private liveDeviation: { map: LivePartMap; table: LiveColourTable } | null = null
+  private liveGougeSeen = false
+  private liveMinTimer: ReturnType<typeof setTimeout> | null = null
   // Voxel stock-removal simulation (ADR-0028) — a PARALLEL render path to the
   // 2.5D heightmap stock sim above, selected behind SimulationPanel's engine flag.
   private voxelSimGroup:    THREE.Group | null = null
@@ -1255,13 +1524,16 @@ export class CNCViewport {
     ) => void,
     onPartSelect?: (id: string | null) => void,
     onStockSelect?: (id: string | null, assignmentPartId?: string | null) => void,
-    options: { zoomToCursor?: boolean } = {},
+    options: { zoomToCursor?: boolean; onEmptyClick?: () => void; frameBudgetMs?: number } = {},
   ) {
     this.container = container
+    this.frameBudgetMs = options.frameBudgetMs
+    if (this.frameBudgetMs !== undefined) this.renderOnDemand = true
     this.onFaceSelect = onFaceSelect
     this.onPartTransformChange = onPartTransformChange
     this.onPartSelect = onPartSelect
     this.onStockSelect = onStockSelect
+    this.onEmptyClick = options.onEmptyClick
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, stencil: true })
@@ -1281,8 +1553,8 @@ export class CNCViewport {
     this.sectionCaps = createSectionCapController(this.scene)
 
     // Orthographic camera — Z-up CNC convention
-    const initW = container.clientWidth || 800
-    const initH = container.clientHeight || 600
+    const initW = container.clientWidth ? visibleFrame(container).width : 800
+    const initH = container.clientHeight ? visibleFrame(container).height : 600
     const initAspect = initW / initH
     this.camera = new THREE.OrthographicCamera(
       -this.frustumSize * initAspect / 2,
@@ -1306,11 +1578,25 @@ export class CNCViewport {
     this.controls.minDistance = 5
     this.controls.maxDistance = 5000
     this.controls.target.set(0, 0, 0)
-    this.navController = createNavPresetController(this.controls, this.renderer.domElement, { zoomToCursor: options.zoomToCursor })
-    // Apply the default navigation preset explicitly so the bare-button mapping
-    // is the single source of truth from frame one. The React bridge re-applies
-    // the persisted appSettings preset right after construction (Viewport.tsx).
-    this.applyNavPreset('liencnc-default', false, false)
+    // WO-3368 round 2: installCncViewportNav applies the operator's stored
+    // preset from frame one and follows every later change, so EVERY
+    // CNCViewport (the CAM view and the Control tab's program preview alike)
+    // uses the same mouse mapping.
+    this.cncNav = installCncViewportNav(this.controls, this.renderer.domElement, {
+      zoomToCursor: options.zoomToCursor,
+      getOrbitObjects: () => this.orbitGeometryRoots(),
+      getOrbitCenter: () => {
+        const bed = this.bedScene ? this.bedSceneBounds() : null
+        if (bed) return new THREE.Vector3().addVectors(bed.min, bed.max).multiplyScalar(0.5)
+        if (this.partGroups.size > 0) return orbitModelCenter([this.workpieceGroup])
+        if (this.programOrbitCenter && this.toolpathGroup.visible) {
+          this.toolpathGroup.updateWorldMatrix(true, false)
+          return this.toolpathGroup.localToWorld(this.programOrbitCenter.clone())
+        }
+        return orbitModelCenter([this.toolpathGroup])
+      },
+    })
+    this.navController = this.cncNav.controller
 
     // Persist the camera pose ~300ms after motion settles (refresh-restore). The
     // handler is null until the React bridge installs it, so the early default /
@@ -1351,7 +1637,7 @@ export class CNCViewport {
     // active RIGHT NOW -- record it so syncThemeIfChanged()'s first tick sees
     // "unchanged" instead of re-running the same rebuild a second time.
     this.lastSeenThemeAttr = typeof document !== 'undefined' && document.documentElement
-      ? `${document.documentElement.getAttribute('data-theme') ?? ''}|${document.documentElement.getAttribute('data-color-mode') ?? ''}`
+      ? sceneColourAttr()
       : null
 
     // Transform controls — handles for moving/rotating selected parts
@@ -1392,14 +1678,33 @@ export class CNCViewport {
 
     const ro = new ResizeObserver(() => this.handleResize())
     ro.observe(container)
+    const framing = container.closest('.ui2-view')?.querySelector('.ui2-framing')
+    if (framing) ro.observe(framing)
     this.stopObservingRendererDpr = observeRendererDpr(() => {
       this.renderer.setPixelRatio(rendererDpr())
       this.handleResize()
     })
     this.handleResize()
+    // Speed G7: link the Toolpath/Simulate switch programs while the page is idle, before any switch.
+    if (typeof window.requestIdleCallback === 'function') {
+      let tries = 0
+      const settle = (keep: THREE.Group) => {
+        this.shaderWarmupId = settleModeSwitchShaders(this.renderer, keep) || ++tries > 20
+          ? null : window.requestIdleCallback(() => settle(keep))
+      }
+      this.shaderWarmupId = window.requestIdleCallback(() => {
+        const keep = warmModeSwitchShaders(this.renderer, this.camera, this.scene)
+        this.shaderWarmupId = keep === null ? null : window.requestIdleCallback(() => settle(keep))
+      }, { timeout: 5000 })
+    }
+    this.stopObservingFitFrame = observeFitFrame(container, () => visibleFrame(container), () => {
+      if (container.closest('.ui2-control-floating, .ui2-shell[data-workspace="simulate"]')) this.refitVisibleFrame()
+    })
 
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown)
     this.renderer.domElement.addEventListener('click', this.handleClick)
+    this.renderer.domElement.addEventListener('pointermove', this.trackSelectionDrag)
+    this.renderer.domElement.addEventListener('pointercancel', this.cancelSelectionClick)
     for (const event of ['pointermove', 'pointerdown', 'pointerup', 'click', 'wheel', 'keydown']) {
       this.container.addEventListener(event, this.requestLoadRender)
     }
@@ -1412,6 +1717,22 @@ export class CNCViewport {
     // either value and neither listener could fire. Both fields are now
     // initialized from their shipped constants at declaration.
 
+    window.addEventListener('resize', this.handleWindowResize)
+    this.renderer.domElement.addEventListener('liencam:capture-preview', this.handleThumbnailCapture)
+    this.renderedDisplay = new RenderedDisplay(this.renderer, this.scene, this.camera)
+    // P2-30: a traced picture or the ray-trace switch asks for a frame without restarting refinement.
+    this.renderedDisplay.onFrameWanted = () => { this.sceneChanged = true }
+    this.installRenderOnCall()
+    this.contextRecovery = installContextRecovery(this.renderer.domElement, () => this.requestRender(), () => {
+      // Three rebuilds its clear state with the default black on restoration.
+      this.renderer.setClearColor(this.sceneTheme?.canvas ?? asNumber('--vp-canvas'))
+      this.viewportEnvironment?.dispose()
+      this.viewportEnvironment = installViewportEnvironment(this.renderer, this.scene, MODELED_BODY_STUDIO_ENV_INTENSITY)
+      this.contactShading?.reset()
+      this.renderedDisplay?.restoreContext()
+      if (this.voxelSimTexture) this.voxelSimTexture.texture.needsUpdate = true
+      this.sceneChanged = true
+    })
     this.startRenderLoop()
   }
 
@@ -1470,6 +1791,7 @@ export class CNCViewport {
       const group = this.partGroups.get(this.selectedPartId)
         ?? this.geometry2dGroups.get(this.selectedPartId)
       if (group) {
+        this.keepBedPose(this.selectedPartId, group)
         this.onPartTransformChange?.(
           this.selectedPartId,
           { x: group.position.x, y: group.position.y, z: group.position.z },
@@ -1539,10 +1861,22 @@ export class CNCViewport {
   /** TransformControls is exclusively owned: sketch, WCS and stock modes each
    *  take it outright, so a part gizmo must never acquire it behind their back. */
   private canAttachPartTransformGizmo() {
+    return this.canHighlightSelectedPart() && !this.partGizmoOff
+  }
+
+  private canHighlightSelectedPart() {
     return this.interactionMode === 'normal'
       && !this.inSketchView()
       && this.wcsGizmoSphere === null
       && this.stockGizmoSphere === null
+  }
+
+  /** UI M3 (new UI, lane B2): no move gizmo on a selected part where parts are not placed (the
+   *  Toolpath and Simulate workspaces); the part still shows selected. */
+  setPartGizmoAllowed(allowed: boolean): void {
+    if (this.partGizmoOff === !allowed) return
+    this.partGizmoOff = !allowed
+    if (this.selectedPartId) this.setSelectedPart(this.selectedPartId)
   }
 
   /**
@@ -1724,17 +2058,34 @@ export class CNCViewport {
   }
 
   // ---- Lighting ----
+  /** The first environment bake renders the room plus a chain of blur passes and reads the result
+   *  back; under software GL that held the main thread for about 3 s inside the viewport's mount,
+   *  so the splash sat at "Mounting 100%" for 5+ s on a fresh start. Home draws no lit body, so the
+   *  bake waits until the splash has gone (a bake already kept for this page is only a texture
+   *  upload and stays inline). A part drawn before then is lit by the studio rig alone and picks
+   *  the environment up on the next frame. */
+  private environmentTimer: ReturnType<typeof setTimeout> | null = null
+  private environmentDisposed = false
+  private installEnvironmentAfterSplash(waited = 0): void {
+    this.environmentTimer = null
+    if (this.environmentDisposed) return
+    const splashUp = typeof document !== 'undefined' && document.getElementById('liencam-splash') !== null
+    if (splashUp && waited < 10_000 && !hasBakedViewportEnvironment()) {
+      this.environmentTimer = setTimeout(() => this.installEnvironmentAfterSplash(waited + 100), 100)
+      return
+    }
+    this.viewportEnvironment?.dispose()
+    this.viewportEnvironment = installViewportEnvironment(this.renderer, this.scene, MODELED_BODY_STUDIO_ENV_INTENSITY)
+    this.requestRender()
+  }
+
   private setupLighting() {
     // GEO-23 L1: image-based-lighting base. RoomEnvironment baked to a PMREM cube
     // becomes scene.environment, so every MeshStandardMaterial body/stock samples
     // real irradiance from EVERY direction -- orbit under the part and the bottom
     // face is lit "from the space" (Operator's ask), never the near-black an all-above
     // rig left it. scene.background (the dark --vp-canvas clear) is untouched.
-    this.viewportEnvironment = installViewportEnvironment(
-      this.renderer,
-      this.scene,
-      MODELED_BODY_STUDIO_ENV_INTENSITY,
-    )
+    this.installEnvironmentAfterSplash()
 
     // The studio rig stays fixed in world space. The camera moves through it,
     // so highlights travel across the part rather than following the view.
@@ -1794,8 +2145,8 @@ export class CNCViewport {
           new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.72 }),
         ))
       }
-      addLines(minor, asNumber('--vp-grid'))
-      addLines(accent, asNumber('--vp-grid-accent'))
+      addLines(minor, this.sceneTheme?.grid ?? asNumber('--vp-grid'))
+      addLines(accent, this.sceneTheme?.gridAccent ?? asNumber('--vp-grid-accent'))
       return
     }
     const size = Math.max(this.machineTravelX, this.machineTravelY)
@@ -1805,7 +2156,7 @@ export class CNCViewport {
     // the value drives the grid. (Supersedes the Phase-2d fixed-25.4 approach,
     // which ignored the user's value in inch mode.)
     const divisions = Math.max(2, Math.round(size / this.gridSpacing))
-    const grid = new THREE.GridHelper(size, divisions, asNumber('--vp-grid-accent'), asNumber('--vp-grid'))
+    const grid = new THREE.GridHelper(size, divisions, this.sceneTheme?.gridAccent ?? asNumber('--vp-grid-accent'), this.sceneTheme?.grid ?? asNumber('--vp-grid'))
     grid.rotation.x = Math.PI / 2
     this.gridGroup.add(grid)
     const supportPlane = this.setupSupportPlane ?? {
@@ -2021,7 +2372,8 @@ export class CNCViewport {
   ): THREE.Group {
     const { width, height, depth } = stock
 
-    const geo = new THREE.BoxGeometry(width, height, depth)
+    const shape = useCamStore.getState().project.sceneStock.fixedStocks.find(s => s.id === stockId)?.shape
+    const geo = stockGeometry(width, height, depth, shape)
 
     // Stock edges are drawn as three's fat-line addon (LineSegments2) rather
     // than THREE.LineSegments. 1px LineBasicMaterial lines crawl/alias under
@@ -2030,7 +2382,8 @@ export class CNCViewport {
     // can anti-alias. LineMaterial sizes its stroke in SCREEN PIXELS, so its
     // `resolution` must track the renderer drawing-buffer size in DEVICE pixels
     // (clientW*dpr) — set here and kept in sync by handleResize.
-    const edges = new THREE.EdgesGeometry(geo)
+    // Round blanks show their rims, without the cylinder's tessellation seams.
+    const edges = new THREE.EdgesGeometry(geo, shape?.kind === 'cylinder' ? 5 : 1)
     const lineGeo = new LineSegmentsGeometry()
     lineGeo.setPositions(Array.from(edges.attributes.position.array as Float32Array))
     edges.dispose()
@@ -2091,6 +2444,7 @@ export class CNCViewport {
 
   // ---- Rebuild stock from current parts + config ----
   rebuildStock(config?: SceneStock) {
+    this.setStockDetailSource(null)
     if (config) this.currentStockConfig = { ...config }
 
     this.stockGroup.clear()
@@ -2162,6 +2516,8 @@ export class CNCViewport {
     // Track stock bounding box for face-plane projection overlays
     const sb = new THREE.Box3().setFromObject(this.stockGroup)
     this._stockBounds = sb.isEmpty() ? null : { min: sb.min.clone(), max: sb.max.clone() }
+
+    this.syncStockFocus()
 
     // Re-register selectable objects so FIXED stock boxes become pickable on
     // rebuild (auto boxes are tagged movable:false and stay out).
@@ -2328,7 +2684,7 @@ export class CNCViewport {
 
   private syncPartSectionCapVisibility(mesh: THREE.Mesh): void {
     const workpieceVisible = this.workpieceGroup?.visible ?? true
-    this.sectionCaps?.setVisible(mesh, workpieceVisible && mesh.visible)
+    this.sectionCaps?.setVisible(mesh, workpieceVisible && mesh.visible && (mesh.parent?.visible ?? true))
   }
 
   private syncAllPartSectionCapVisibility(): void {
@@ -2448,9 +2804,8 @@ export class CNCViewport {
       }
       mesh.add(newEdge)
     }
-    // No explicit render call needed -- startRenderLoop's rAF loop renders
-    // continuously and picks up this frame's material/scene changes on the
-    // very next frame (unlike sceneRuntime.ts's on-demand render() model).
+    // No explicit render call needed -- this is a method call, which asks the
+    // loop for a frame (installRenderOnCall).
   }
 
   /** GEO-26 Stage B: immediate-apply selection/hover glow switch. Unlike
@@ -2568,10 +2923,13 @@ export class CNCViewport {
     })
 
     const mesh = new THREE.Mesh(geometry, material)
-    // No self-shadowing on part meshes: receiving the hard PCF shadow map on
-    // flat faces produced diagonal hatching (shadow acne). castShadow off too
-    // so parts don't project hard shadows onto themselves/the floor — matches
-    // a glass-smooth, no-hard-self-shadow look.
+    // Mesh edits also refresh Setup while Design owns the screen. Use the
+    // existing cancellable AO worker instead of blocking that edit on a hidden
+    // viewport's lighting bake. Its render loop resumes with the same AO data.
+    if (this.renderSuspended) geometry.userData[AO_OFF_THREAD_KEY] = true
+    applyBodyAO(mesh)
+    // RenderedDisplay enables body-only shadows during drawing, after fitting
+    // the projection and texel-scaled bias to avoid acne on flat faces.
     mesh.castShadow = false
     mesh.receiveShadow = false
     mesh.name = name
@@ -2610,6 +2968,7 @@ export class CNCViewport {
     }
 
     this.partGroups.set(id, group)
+    if (this.fixturesVisible === false && this.isPartWorkholding(id)) group.visible = false
     this.partMaterials.set(id, material)
     this.workpieceGroup.add(group)
     this.registerPartSectionCap(group)
@@ -2676,10 +3035,7 @@ export class CNCViewport {
     // the exact deterministic bake so refresh/cross-machine restore can install
     // it without rebuilding a BVH or casting hemisphere rays on the main thread.
     if (aoBake.ao) payload.mesh.ao = aoBake.ao
-    // No self-shadowing on B-rep part meshes: receiving the hard PCF shadow map
-    // on flat faces produced diagonal hatching (shadow acne). castShadow off too
-    // so parts don't project hard shadows onto themselves/the floor — matches
-    // a glass-smooth, no-hard-self-shadow look.
+    // The shared draw path enables fitted body shadows in both lit looks.
     mesh.castShadow = false
     mesh.receiveShadow = false
     mesh.name = name
@@ -2773,6 +3129,7 @@ export class CNCViewport {
     }
 
     this.partGroups.set(id, group)
+    if (this.fixturesVisible === false && this.isPartWorkholding(id)) group.visible = false
     this.partMaterials.set(id, material)
     this.workpieceGroup.add(group)
     this.registerPartSectionCap(group)
@@ -2838,8 +3195,8 @@ export class CNCViewport {
       color: workholdingModelBody ? CNCViewport.WORKHOLDING_BODY_HEX : (color ?? geoThemeModelBody.bodyHex),
     })
     const mesh = new THREE.Mesh(geometry, material)
-    // Same no-self-shadow treatment as addBrepModel (avoid shadow-acne hatching
-    // on flat faces; the glass-smooth look).
+    applyBodyAO(mesh)
+    // The shared draw path enables fitted body shadows in both lit looks.
     mesh.castShadow = false
     mesh.receiveShadow = false
     mesh.name = name
@@ -2897,6 +3254,7 @@ export class CNCViewport {
     }
 
     this.partGroups.set(id, group)
+    if (this.fixturesVisible === false && this.isPartWorkholding(id)) group.visible = false
     this.partMaterials.set(id, material)
     this.workpieceGroup.add(group)
     this.registerPartSectionCap(group)
@@ -3011,6 +3369,9 @@ export class CNCViewport {
   private partInteractionVariant(id: string): InteractionVariant | null {
     // A selected part stays selected while the pointer passes over it.
     if (id === this.selectedPartId || this.partPickSelectedIds.has(id)) return 'selected'
+    // an open operation's parts get the light highlight (the outline, no fill), so its own
+    // toolpath reads over them (UI M3, lane B2)
+    if (this.operationFocus?.partIds.includes(id)) return 'hovered'
     return id === this.partPickHoverId ? 'hovered' : null
   }
 
@@ -3032,7 +3393,7 @@ export class CNCViewport {
   private paintPartHighlight(id: string, on: boolean) {
     const nestMembershipSelected = this.partPickPresentation === 'nest-membership' &&
       this.partPickSelectedIds.has(id)
-    const variant = on ? this.partInteractionVariant(id) : null
+    const variant = on && !this.selectionHighlightHidden ? this.partInteractionVariant(id) : null
     const color = variant === null
       ? asNumber('--vp-select-part')
       : this.partInteractionColor(variant, nestMembershipSelected)
@@ -3170,6 +3531,18 @@ export class CNCViewport {
     return this.partInteractionVariant(id) !== null
   }
 
+  private selectionHighlightHidden = false
+
+  /** Hides the orange selection outline and tint on parts (Material / Appearance panel open). */
+  setSelectionHighlightHidden(hidden: boolean): void {
+    if (this.selectionHighlightHidden === hidden) return
+    this.selectionHighlightHidden = hidden
+    for (const id of new Set([...this.partMaterials.keys(), ...this.getPartInteractionOutlines().keys()])) {
+      this.paintPartHighlight(id, this.partShouldBeHighlighted(id))
+    }
+    this.requestRender?.()
+  }
+
   // ---- Highlight selected part + attach transform gizmo ----
   setSelectedPart(id: string | null) {
     // Clear previous highlight (3D or 2D)
@@ -3187,8 +3560,9 @@ export class CNCViewport {
     // prevents an async restore from resurrecting deleted project geometry.
     this.selectedPartId = group3d || group2d ? id : null
 
-    if (this.selectedPartId && this.canAttachPartTransformGizmo()) {
+    if (this.selectedPartId && this.canHighlightSelectedPart()) {
       this.paintPartHighlight(this.selectedPartId, true)
+      if (this.partGizmoOff) return
 
       // DIRECT attachment draws the gizmo at the group origin, which is
       // correct ONLY when that origin is the part's visible pivot -- an
@@ -3572,14 +3946,60 @@ export class CNCViewport {
     )
   }
 
+  // ---- In-view handles B6: typed Move beside the gizmo (Architect YES 11-03, additive) ----
+  /** Where the selected part's Move gizmo sits (world), and the part's own position (what a
+   *  gizmo drag writes on release), or null with no part gizmo (nothing selected, or the stock
+   *  or WCS gizmo owns the controls). Read-only. */
+  getTransformGizmoAnchor(): { world: { x: number; y: number; z: number }; position: { x: number; y: number; z: number } } | null {
+    const id = this.selectedPartId
+    const object = this.transformControls.object
+    if (!id || !object || this.stockGizmoSphere) return null
+    const group = this.partGroups.get(id) ?? this.geometry2dGroups.get(id)
+    if (!group || (object !== group && object !== this.geometry2dGizmoProxy)) return null
+    object.updateWorldMatrix(true, false)
+    const w = object.getWorldPosition(new THREE.Vector3())
+    return { world: { x: w.x, y: w.y, z: w.z }, position: { x: group.position.x, y: group.position.y, z: group.position.z } }
+  }
+
+  /** Put the selected part at `pos` (its own position, as getTransformGizmoAnchor reports it)
+   *  and commit it exactly as a gizmo drag's release does: the same onPartTransformChange call,
+   *  so the same routing (vise, clamp, model item, part link) and one undo step. False with no
+   *  selected part or a position that is not finite. */
+  moveSelectedPartTo(pos: { x: number; y: number; z: number }): boolean {
+    const id = this.selectedPartId
+    if (!id || ![pos.x, pos.y, pos.z].every(Number.isFinite)) return false
+    const group = this.partGroups.get(id) ?? this.geometry2dGroups.get(id)
+    if (!group) return false
+    group.position.set(pos.x, pos.y, pos.z)
+    group.updateMatrixWorld(true)
+    this.sync2DGizmoProxyToGroup(group)
+    this.rebuildStock()
+    this.keepBedPose(id, group)
+    this.onPartTransformChange?.(
+      id,
+      { x: group.position.x, y: group.position.y, z: group.position.z },
+      {
+        x: THREE.MathUtils.radToDeg(group.rotation.x),
+        y: THREE.MathUtils.radToDeg(group.rotation.y),
+        z: THREE.MathUtils.radToDeg(group.rotation.z),
+      }
+    )
+    this.requestRender()
+    return true
+  }
+
   // ---- Toolpath ----
   // PP-MOVE-PICK: `moveOwners` (optional, aligned 1:1 to the RAW `moves` array)
   // attributes each drawn segment to its owning operation + in-op index so a
   // viewport click can resolve to a specific move. Omitted -> drawn identically
   // but not move-pickable.
-  renderToolpath(moves: ToolpathMove[], clear = true, moveOwners?: (MoveOwner | null)[]) {
+  renderToolpath(moves: ToolpathMove[], clear = true, moveOwners?: (MoveOwner | null)[] | MoveOwnerLookup,
+    segments?: Map<string, RoleSegmentData>) {
     this.loadRenderRequested = true
+    this.toolpathDrawnKey = null
+    this.toolpathDrawToken++
     if (clear) {
+      this.programOrbitCenter = null
       this.toolpathGroup.clear()
       this.toolpathRoleLines.clear()
       this.resetToolpathPickState()
@@ -3591,11 +4011,51 @@ export class CNCViewport {
       targetGroup: this.toolpathGroup,
       roleMap: this.toolpathRoleLines,
       moveOwners,
+      segments,
       doneSplits: this.getToolpathDoneSplits(),
     })
     // A rebuild of the same program keeps its done moves dimmed; a caller that
     // loads a different program sets the boundary back to null.
     this.applyToolpathDoneBoundary()
+  }
+
+  // Speed G7: bumped by every toolpath draw, so a sliced draw still building gives way to a newer one.
+  private toolpathDrawToken = 0
+
+  /** Speed G7: renderToolpath for a large toolpath, its role buffers built a slice per page task
+   *  (the same buffers, so the same lines). The lines on screen change once, at the end; a newer
+   *  draw, or `stale`, abandons this one (false). */
+  async renderToolpathSliced(moves: ToolpathMove[], moveOwners: (MoveOwner | null)[] | MoveOwnerLookup | undefined,
+    stale: () => boolean): Promise<boolean> {
+    const token = ++this.toolpathDrawToken
+    const steps = buildToolpathRoleSegmentsSteps(moves, moveOwners)
+    let step = steps.next()
+    while (!step.done) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      if (stale() || token !== this.toolpathDrawToken) return false
+      step = steps.next()
+    }
+    this.renderToolpath(moves, true, moveOwners, step.value)
+    return true
+  }
+
+  // Speed S5 (G7): what the drawn toolpath was built from - each drawn section's operation id and
+  // its own move list, in order. A view switch (Toolpath to Simulate) over the same lists keeps the
+  // built lines instead of building the same ones again; only their visibility follows the view.
+  private toolpathDrawnKey: readonly unknown[] | null = null
+
+  /** Remember what the toolpath just drawn by renderToolpath was built from. */
+  markToolpathDrawn(key: readonly unknown[]): void {
+    this.toolpathDrawnKey = key
+  }
+
+  /** True, with the drawn lines kept, when `key` is what the toolpath already shows. */
+  keepToolpathIfSame(key: readonly unknown[]): boolean {
+    const last = this.toolpathDrawnKey
+    if (!last || last.length !== key.length || last.some((item, i) => item !== key[i])) return false
+    this.loadRenderRequested = true
+    this.toolpathGroup.visible = this.isToolpathVisibleRequested() && !this.isSimulationToolpathPreviewActive()
+    return true
   }
 
   /**
@@ -3617,9 +4077,36 @@ export class CNCViewport {
     this.applyToolpathDoneBoundary()
   }
 
+  /** Reuse the loaded buffers for Control's remaining-path view. Updating a
+   * cursor must never copy and tessellate the entire unrun suffix again. */
+  setToolpathRemainingOnly(remaining: boolean) {
+    if (this.toolpathRemainingOnly === remaining) return
+    this.toolpathRemainingOnly = remaining
+    this.loadRenderRequested = true
+    this.applyToolpathDoneBoundary()
+  }
+
   private applyToolpathDoneBoundary() {
     const boundary = this.toolpathDoneBoundary ?? null
     for (const split of this.getToolpathDoneSplits().values()) {
+      if (this.toolpathRemainingOnly && !split.fullStyle) {
+        const materials = Array.isArray(split.body.material) ? split.body.material : [split.body.material]
+        split.fullStyle = { order: split.body.renderOrder, materials: materials.map(material => ({
+          material, depthTest: material.depthTest, depthWrite: material.depthWrite,
+        })) }
+        split.body.renderOrder = 3000
+        for (const { material } of split.fullStyle.materials) {
+          material.depthTest = false
+          material.depthWrite = false
+        }
+      } else if (!this.toolpathRemainingOnly && split.fullStyle) {
+        split.body.renderOrder = split.fullStyle.order
+        for (const { material, depthTest, depthWrite } of split.fullStyle.materials) {
+          material.depthTest = depthTest
+          material.depthWrite = depthWrite
+        }
+        split.fullStyle = undefined
+      }
       // Segment s is owned by its 'to' move segRawIndex[s] (ascending), so the
       // done segments are the leading run whose owner is before the boundary.
       let done = 0
@@ -3634,7 +4121,7 @@ export class CNCViewport {
         done = lo
       }
       split.body.geometry.setDrawRange(done * 2, Infinity)
-      if (done === 0) {
+      if (done === 0 || this.toolpathRemainingOnly) {
         if (split.dimmed) split.dimmed.visible = false
         continue
       }
@@ -3751,7 +4238,7 @@ export class CNCViewport {
         geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capacity * 6), 3).setUsage(THREE.DynamicDrawUsage))
         geo.setAttribute('lineDistance', new THREE.BufferAttribute(new Float32Array(capacity * 2), 1).setUsage(THREE.DynamicDrawUsage))
         const options = {
-          color: ROLE_COLORS[role] ?? asNumber('--role-unknown'),
+          color: roleColor(role),
           transparent: true, opacity: segment.phase === 'recent' ? 0.4 : 1,
           depthTest: false, depthWrite: false,
         }
@@ -3762,6 +4249,7 @@ export class CNCViewport {
         line.renderOrder = 3000
         line.frustumCulled = false
         line.userData.toolpathWindowPhase = segment.phase
+        line.userData.toolpathRole = role
         let roleGroup = this.getSimulationToolpathRoleLines().get(role)
         if (!roleGroup) {
           roleGroup = new THREE.Group()
@@ -3812,16 +4300,18 @@ export class CNCViewport {
       targetGroup: THREE.Group
       roleMap: Map<string, THREE.Object3D>
       overlay?: boolean
-      moveOwners?: (MoveOwner | null)[]
+      moveOwners?: (MoveOwner | null)[] | MoveOwnerLookup
+      /** Speed G7: the role buffers, already built (a sliced draw); else built here. */
+      segments?: Map<string, RoleSegmentData>
       /** WO-2048: receives each role body for setToolpathDoneBoundary. */
       doneSplits?: Map<string, ToolpathDoneSplit>
     },
   ): void {
     const { targetGroup, roleMap, overlay = false, moveOwners, doneSplits } = options
     const depthOpts = overlay ? { depthTest: false, depthWrite: false } : {}
-    for (const [role, data] of buildToolpathRoleSegmentsIndexed(moves, moveOwners)) {
+    for (const [role, data] of options.segments ?? buildToolpathRoleSegmentsIndexed(moves, moveOwners)) {
       const positions = data.positions
-      const color = ROLE_COLORS[role] ?? asNumber('--role-unknown')
+      const color = roleColor(role)
       const dashed = ROLE_DASHED.has(role)
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
@@ -3829,6 +4319,7 @@ export class CNCViewport {
         ? new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2, linewidth: 1, ...depthOpts })
         : new THREE.LineBasicMaterial({ color, linewidth: 1, ...depthOpts })
       const body = new THREE.LineSegments(geo, mat)
+      body.userData.toolpathRole = role
       if (overlay) body.renderOrder = 3000
       if (dashed) body.computeLineDistances()
 
@@ -3854,6 +4345,7 @@ export class CNCViewport {
             new THREE.LineBasicMaterial({ color, linewidth: 1, ...depthOpts }),
           )
           capLine.userData.toolpathEndCaps = true
+          capLine.userData.toolpathRole = role
           if (overlay) capLine.renderOrder = 3000
           if (byOwner) {
             doneSplits?.set(`${role}:caps`, { body: capLine, segRawIndex: byOwner.owners, color, dashed: false, dimmed: null })
@@ -4059,6 +4551,7 @@ export class CNCViewport {
     }
     this.carvedStockGroups.set(id, group)
     this.scene.add(group)
+    this.applyCurrentSectionClippingToObject(group)
 
     // Hide the plain rectangular stock block while a carved preview is shown,
     // exactly as the sim paths do.
@@ -4099,13 +4592,40 @@ export class CNCViewport {
     this.stockVisibleRequested = v
     this.syncStaticStockVisibility()
   }
-  setWorkpieceVisible(v: boolean) {
+  /** Control preview: carry the workpiece group (the model bodies drawn there) inside the program
+   *  frame, so bodies given in program (work) coordinates move with the toolpath and the intended
+   *  stock under a nonzero work offset or reported rotation. Off puts it back in the scene root. */
+  setWorkpieceInProgramFrame(inFrame: boolean) {
+    const parent = inFrame ? this.programFrameGroup : this.scene
+    if (this.workpieceGroup.parent !== parent) parent.add(this.workpieceGroup)
+    this.programFrameGroup.updateMatrixWorld(true)
+  }
+  /** Simulate audit: Cut stock mode shows the carved stock in place of the parts, but the vise
+   *  and clamps (workholding parts, also in workpieceGroup) stay, under the Fixtures toggle as
+   *  everywhere else. `workholdingOnly` hides the other parts and restores them when it ends. */
+  setWorkpieceVisible(v: boolean, opts: { workholdingOnly?: boolean } = {}) {
     this.loadRenderRequested = true
     this.workpieceGroup.visible = v
+    this.syncWorkholdingOnly(v && opts.workholdingOnly === true)
     this.syncAllPartSectionCapVisibility()
     this._worldPlaneLoopGroups.forEach(g => { g.visible = v })
     // Parented local groups follow workpieceGroup; scene-root fallbacks need the flag
     this._geoLocalLoopGroups.forEach(g => { g.visible = v })
+  }
+  private workholdingOnlyHidden: Set<THREE.Object3D> | null = null
+  private syncWorkholdingOnly(on: boolean): void {
+    if (!on) {
+      for (const object of this.workholdingOnlyHidden ?? []) object.visible = true
+      this.workholdingOnlyHidden = null
+      return
+    }
+    const hidden = this.workholdingOnlyHidden ?? new Set<THREE.Object3D>()
+    for (const [id, group] of this.partGroups) {
+      if (this.isPartWorkholding(id) || !group.visible) continue
+      group.visible = false
+      hidden.add(group)
+    }
+    this.workholdingOnlyHidden = hidden
   }
   setToolpathVisible(v: boolean) {
     this.toolpathVisibleRequested = v
@@ -4147,9 +4667,37 @@ export class CNCViewport {
 
   // ---- Display (shading) modes ----
   // Set the active CAD shading mode and re-apply across all part + stock materials.
-  // No explicit render call needed — the continuous animation loop repaints (mirrors
+  // No explicit render call needed — the call itself asks the loop for a frame (mirrors
   // the visibility setters above).
   setShadingMode(mode: ShadingMode) { this.currentShadingMode = mode; this.applyShadingMode() }
+
+  setRenderedMode(enabled: boolean) { this.renderedDisplay?.setActive(enabled) }
+  /** Rendered light: a light baked before applies at once; a new one bakes
+   * once (kept for this viewport) and draws when ready. */
+  setRenderedEnvironment(id: RenderedEnvironmentId) {
+    if (this.renderedDisplay?.setEnvironment(id, () => this.requestRender()) && this.renderedDisplay.active) this.requestRender()
+  }
+  /** Rendered exposure in stops (0 = unchanged); bodies only. */
+  setRenderedExposure(stops: number) {
+    this.renderedDisplay?.setExposure(stops)
+    if (this.renderedDisplay?.active) this.requestRender()
+  }
+  /** V2-CONTACT-AO: screen-space contact shading on bodies. Off means today's single draw. */
+  setContactShading(enabled: boolean) {
+    if (enabled === (this.contactShading !== undefined)) return
+    if (enabled) this.contactShading = new ContactShading()
+    else { this.contactShading?.dispose(); this.contactShading = undefined }
+    this.requestRender()
+  }
+  setRenderedSurface(partId: string, surface: Partial<RenderedSurface>) {
+    this.renderedDisplay?.setSurface(partId, surface)
+    if (this.renderedDisplay?.active) this.requestRender()
+  }
+
+  private *getRenderedPartGroups(): IterableIterator<[string, THREE.Group]> {
+    yield* this.partGroups
+    yield* this.bedCopyGroups
+  }
 
   /** Apply one display-mode contract to whichever stock-simulation engine is live. */
   private applyStockSimDisplayMode(): void {
@@ -4178,6 +4726,16 @@ export class CNCViewport {
       // scene objects or the target body during Compare/Translucent rendering.
       material.depthWrite = false
       material.needsUpdate = true
+    }
+    if (this.stockDetailGroup && this.stockSimSurfaceMesh && this.stockSimEdgeMesh) {
+      const fill = this.stockDetailGroup.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+      const edge = this.stockDetailGroup.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+      fill.visible = this.stockSimSurfaceMesh.visible
+      edge.visible = this.stockSimEdgeMesh.visible
+      for (const [target, source] of [[fill.material, this.stockSimSurfaceMesh.material], [edge.material, this.stockSimEdgeMesh.material]] as const) {
+        target.opacity = source.opacity; target.transparent = source.transparent; target.depthWrite = source.depthWrite
+        target.color.copy(source.color)
+      }
     }
     if (this.voxelSimMaterial) {
       applyVoxelSimDisplayMode(this.voxelSimMaterial, mode, opacity)
@@ -4328,6 +4886,11 @@ export class CNCViewport {
       if (Array.isArray(m)) m.forEach((material) => this.applyCurrentSectionClipping(material))
       else if (m) this.applyCurrentSectionClipping(m)
     })
+    // Simulate audit: the carved stock (heightmap sim and adaptive carve preview) sits outside
+    // stockGroup, so Section cut the part but left the simulated stock whole.
+    if (this.stockSimGroup) this.applyCurrentSectionClippingToObject(this.stockSimGroup)
+    for (const group of this.carvedStockGroups?.values() ?? []) this.applyCurrentSectionClippingToObject(group)
+    if (this.voxelSimMaterial) setVoxelSimSection(this.voxelSimMaterial, opts.enabled ? this.clipPlane : null)
   }
 
   // ---- Height planes ----
@@ -4425,11 +4988,358 @@ export class CNCViewport {
         cornerRadius: 0, angleFromAxisDeg: 59,
       })
       this.programFrameGroup.add(this.toolMarkerGroup)
+      this.applyToolPartVisibility()
     }
     if (this.toolMarkerGroup) {
       if (this.toolMarkerGroup.visible !== visible) this.loadRenderRequested = true
       this.toolMarkerGroup.visible = visible
     }
+  }
+
+  /** WO-3297: hide the cutting flutes, or the shank and holder, of the tool marker. */
+  setToolPartsVisible(flutes: boolean, body: boolean) {
+    this.toolFlutesVisible = flutes
+    this.toolBodyVisible = body
+    this.applyToolPartVisibility()
+  }
+  private applyToolPartVisibility() {
+    this.toolMarkerGroup?.traverse(obj => {
+      const part = obj.userData.toolPart
+      if (part === 'flutes') obj.visible = this.toolFlutesVisible !== false
+      else if (part === 'body') obj.visible = this.toolBodyVisible !== false
+    })
+  }
+
+  /** UI M3 (new UI, lane B2): whether a body with this id is in the scene. */
+  hasPart(id: string): boolean {
+    return this.partGroups.has(id)
+  }
+
+  /** UI M3 (new UI, lane B2): draw one bed. Bodies in `hiddenIds` and stocks not in `stockIds`
+   *  are hidden (never removed), linked parts are held at their poses and pattern copies are drawn
+   *  beside them. Held every frame, so a body that loads later or a pose another sync writes still
+   *  follows the bed. Null puts the scene back as the stored data draws it. */
+  setBedScene(scene: BedSceneDraw | null): void {
+    this.loadRenderRequested = true
+    const was = this.bedHidden ?? new Set<string>()
+    this.bedScene = scene
+    this.bedHidden = new Set(scene?.hiddenIds ?? [])
+    for (const id of was) {
+      if (this.bedHidden.has(id)) continue
+      const group = this.partGroups.get(id) ?? this.geometry2dGroups.get(id)
+      if (group) group.visible = !(this.fixturesVisible === false && this.isPartWorkholding(id))
+    }
+    for (const group of (this.bedCopyGroups ?? new Map<string, THREE.Group>()).values()) group.removeFromParent()
+    this.bedCopyGroups = new Map()
+    this.setBedHoles(scene?.holes ?? [])
+    this.setBedKeepOuts(scene?.keepOuts ?? [])
+    if (!scene) this.syncBedSeeThrough([])
+    if (!scene) {
+      this.fixedStockBoxes.forEach((group) => {
+        group.visible = true
+        if (group.userData.bedOutline) this.setStockBoxOutline(group, false)
+      })
+    }
+    else this.enforceBedScene()
+    this.updateSelectableObjects()
+  }
+
+  /** A part the operator just moved (drag release or typed move) is held where it was put until
+   *  the next bed scene arrives with its link's new pose, so it never jumps back for a frame. */
+  private keepBedPose(id: string, group: THREE.Object3D): void {
+    const scene = this.bedScene
+    if (!scene || !scene.poses.some(p => p.id === id)) return
+    const deg = THREE.MathUtils.radToDeg
+    const held = {
+      id,
+      position: { x: group.position.x, y: group.position.y, z: group.position.z },
+      rotation: { x: deg(group.rotation.x), y: deg(group.rotation.y), z: deg(group.rotation.z) },
+    }
+    this.bedScene = { ...scene, poses: scene.poses.map(p => (p.id === id ? held : p)) }
+  }
+
+  private enforceBedScene(): void {
+    const scene = this.bedScene
+    if (!scene) return
+    for (const id of this.bedHidden) {
+      const group = this.partGroups.get(id) ?? this.geometry2dGroups.get(id)
+      if (group?.visible) group.visible = false
+    }
+    const toRad = THREE.MathUtils.degToRad
+    const near = (a: number, b: number) => Math.abs(a - b) < 1e-9
+    // Owner 11-05: the part a gizmo drag holds follows the gizmo, not the scene's pose for it; the
+    // drop then moves its link (keepBedPose), so the scene's next pose is where it was dropped.
+    const dragged = this.transformControls?.dragging ? (this.geometry2dGizmoGroup ?? this.transformControls.object) : null
+    for (const pose of scene.poses) {
+      const group = this.partGroups.get(pose.id) ?? this.geometry2dGroups.get(pose.id)
+      if (!group || group === dragged) continue
+      const p = group.position
+      const r = group.rotation
+      if (near(p.x, pose.position.x) && near(p.y, pose.position.y) && near(p.z, pose.position.z)
+        && near(r.x, toRad(pose.rotation.x)) && near(r.y, toRad(pose.rotation.y)) && near(r.z, toRad(pose.rotation.z))) continue
+      group.position.set(pose.position.x, pose.position.y, pose.position.z)
+      group.rotation.set(toRad(pose.rotation.x), toRad(pose.rotation.y), toRad(pose.rotation.z))
+    }
+    for (const copy of scene.copies) {
+      if (this.bedCopyGroups.has(copy.id)) continue
+      const source = this.partGroups.get(copy.id)
+      const mesh = source ? this.bodyMeshForGroup(source) : null
+      if (!source || !mesh || !source.parent) continue
+      const holder = new THREE.Group()
+      holder.name = `bed-copies:${copy.id}`
+      for (const pose of copy.poses) {
+        const placed = new THREE.Group()
+        placed.position.set(pose.position.x, pose.position.y, pose.position.z)
+        placed.rotation.set(toRad(pose.rotation.x), toRad(pose.rotation.y), toRad(pose.rotation.z))
+        placed.add(mesh.clone(false))
+        holder.add(placed)
+      }
+      source.parent.add(holder)
+      this.bedCopyGroups.set(copy.id, holder)
+    }
+    for (const [id, holder] of this.bedCopyGroups) {
+      const source = this.partGroups.get(id)
+      holder.visible = source?.visible !== false && !this.bedHidden.has(id)
+    }
+    const shown = scene.stockIds
+    const outline = scene.stockStyle === 'outline'
+    this.fixedStockBoxes.forEach((group, id) => {
+      const visible = !shown || shown.includes(id)
+      if (group.visible !== visible) group.visible = visible
+      if (group.userData.bedOutline !== outline) this.setStockBoxOutline(group, outline)
+    })
+    this.syncBedSeeThrough(scene.seeThrough ?? [])
+    if (this.bedFitUntil > 0) this.settleBedFit()
+  }
+
+  /** See-through part bodies: the body faces at a low opacity, not writing depth, so its edges and
+   *  what lies under it show; every other part body gets its own material state back. */
+  private syncBedSeeThrough(ids: readonly string[]): void {
+    this.bedSeeThroughIds = ids
+    this.syncPartOpacity()
+  }
+
+  /** One pass for every lowered part body (lane B2's see-through turned parts and lane B11's
+   *  operation focus), so neither can keep the other's opacity: the lowest asked for wins, and a
+   *  body nobody lowers gets its own material state back. */
+  private syncPartOpacity(): void {
+    const focus = this.operationFocus
+    for (const [id, group] of this.partGroups) {
+      const mesh = this.bodyMeshForGroup(group)
+      if (!mesh || Array.isArray(mesh.material)) continue
+      const material = mesh.material
+      const kept = mesh.userData.bedSeeThrough as { opacity: number; transparent: boolean; depthWrite: boolean } | undefined
+      const lowered = focus && !focus.partIds.includes(id) ? OPERATION_FOCUS_DIM_OPACITY
+        : (this.bedSeeThroughIds ?? []).includes(id) ? BED_SEE_THROUGH_OPACITY
+          : focus ? OPERATION_FOCUS_PART_OPACITY
+            : null
+      if (lowered !== null) {
+        if (!kept) mesh.userData.bedSeeThrough = { opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite }
+        if (material.opacity !== lowered || !material.transparent || material.depthWrite) {
+          material.opacity = lowered
+          material.transparent = true
+          material.depthWrite = false
+          material.needsUpdate = true
+        }
+      } else if (kept) {
+        material.opacity = kept.opacity
+        material.transparent = kept.transparent
+        material.depthWrite = kept.depthWrite
+        material.needsUpdate = true
+        delete mesh.userData.bedSeeThrough
+      }
+    }
+  }
+
+  /** UI M3 (new UI, lane B11): show what the selected operation cuts. Its parts get the light
+   *  highlight and turn see-through so the toolpath reads on top (lane B2), every other part body
+   *  and stock box is dimmed; null gives everything back. Toolpaths are not touched. */
+  setOperationFocus(focus: OperationFocus | null): void {
+    const before = this.operationFocus
+    this.operationFocus = focus
+    for (const id of new Set([...(before?.partIds ?? []), ...(focus?.partIds ?? [])])) {
+      this.paintPartHighlight(id, this.partShouldBeHighlighted(id))
+    }
+    this.syncPartOpacity()
+    this.syncStockFocus()
+    this.loadRenderRequested = true
+  }
+
+  /** Dims every stock box and 2D part but the focused ones (stock boxes are rebuilt with fresh
+   *  materials, so rebuildStock calls this again). */
+  private syncStockFocus(): void {
+    const focus = this.operationFocus
+    this.fixedStockBoxes.forEach((group, stockId) => {
+      CNCViewport.dimGroup(group, focus !== null && !focus.stockIds.includes(stockId))
+    })
+    this.geometry2dGroups.forEach((group, id) => {
+      CNCViewport.dimGroup(group, focus !== null && !focus.partIds.includes(id))
+    })
+  }
+
+  /** Lowers (or gives back) the opacity of every material under a group, keeping each one's own. */
+  private static dimGroup(group: THREE.Object3D, dim: boolean): void {
+    group.traverse(child => {
+      const material = (child as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+      if (!material || Array.isArray(material)) return
+      const kept = child.userData.operationFocusDim as { opacity: number; transparent: boolean } | undefined
+      if (dim) {
+        const own = kept ?? { opacity: material.opacity, transparent: material.transparent }
+        if (!kept) child.userData.operationFocusDim = own
+        const next = own.opacity * OPERATION_FOCUS_DIM_OPACITY * 2
+        if (material.opacity !== next || !material.transparent) {
+          material.opacity = next
+          material.transparent = true
+          material.needsUpdate = true
+        }
+      } else if (kept) {
+        material.opacity = kept.opacity
+        material.transparent = kept.transparent
+        material.needsUpdate = true
+        delete child.userData.operationFocusDim
+      }
+    })
+  }
+
+  /** UI M3 (new UI, lane B2): frame the active setup's stock and parts, again on each frame they
+   *  grow within `settleMs` (bodies of an opened project load one by one). A user orbit, pan or
+   *  zoom stops it; a restored camera (markCameraUserPositioned) is kept. */
+  frameBedScene(settleMs = 2500, force = false): void {
+    if (force) this.cameraUserPositioned = false
+    if (!this.bedFitListening && this.controls) {
+      this.bedFitListening = true
+      this.controls.addEventListener('start', () => { this.bedFitUntil = 0 })
+    }
+    this.bedFitUntil = performance.now() + settleMs
+    this.bedFitKey = ''
+    this.loadRenderRequested = true
+    if (this.bedScene) this.settleBedFit()
+  }
+
+  private settleBedFit(): void {
+    if (this.cameraUserPositioned || performance.now() > this.bedFitUntil) {
+      this.bedFitUntil = 0
+      return
+    }
+    const box = this.bedSceneBounds()
+    if (!box) return
+    const key = [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].map(v => v.toFixed(3)).join(',')
+    if (key === this.bedFitKey) return
+    this.bedFitKey = key
+    this.fitBoundsPreservingView(box)
+  }
+
+  /** What the bed scene frames: the shown stocks and the shown part bodies (not gear, not
+   *  2D geometry), with pattern copies. Null when none is in the scene. */
+  private bedSceneBounds(): { min: THREE.Vector3; max: THREE.Vector3 } | null {
+    const box = new THREE.Box3()
+    const add = (o: THREE.Object3D) => {
+      o.updateWorldMatrix(true, true)
+      box.union(new THREE.Box3().setFromObject(o))
+    }
+    const shown = (o: THREE.Object3D) => {
+      for (let at: THREE.Object3D | null = o; at; at = at.parent) if (!at.visible) return false
+      return true
+    }
+    const stocks = this.bedScene?.stockIds ?? null
+    this.fixedStockBoxes.forEach((group, id) => { if ((!stocks || stocks.includes(id)) && shown(group)) add(group) })
+    for (const [id, group] of this.partGroups) {
+      // gear rows, and placed clamps drawn under their own ids (`wh-clamp:<instance>/<component>`)
+      if (this.bedHidden.has(id) || id.startsWith('wh-clamp:') || this.isPartWorkholding(id) || !shown(group)) continue
+      add(group)
+    }
+    for (const holder of this.bedCopyGroups.values()) if (shown(holder)) add(holder)
+    // An empty workspace frames its machine table, including its actual grid
+    // origin, rather than retaining the previous bed's close part view.
+    if (box.isEmpty() && this.machineTravelBorderGroup) add(this.machineTravelBorderGroup)
+    if (box.isEmpty()) return null
+    // Room round the job, so it sits in the view with its surroundings rather than filling it.
+    const size = box.getSize(new THREE.Vector3())
+    const margin = Math.max(size.x, size.y, 10) * 0.3
+    return { min: box.min.clone().sub(new THREE.Vector3(margin, margin, 0)), max: box.max.clone().add(new THREE.Vector3(margin, margin, 0)) }
+  }
+
+  /** The hole discs on table gear: one instanced mesh, not pickable. */
+  private setBedHoles(holes: ReadonlyArray<{ x: number; y: number; z: number }>): void {
+    if (this.bedHoleGroup) {
+      this.bedHoleGroup.removeFromParent()
+      this.bedHoleGroup.traverse((o) => {
+        if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose() }
+      })
+      this.bedHoleGroup = null
+    }
+    if (holes.length === 0 || !this.workpieceGroup) return
+    const disc = new THREE.CircleGeometry(4, 24)
+    const mesh = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ color: 0x3a4250, side: THREE.DoubleSide }), holes.length)
+    const m = new THREE.Matrix4()
+    holes.forEach((h, i) => mesh.setMatrixAt(i, m.makeTranslation(h.x, h.y, h.z + 0.05)))
+    mesh.instanceMatrix.needsUpdate = true
+    const group = new THREE.Group()
+    group.name = 'bed-holes'
+    group.add(mesh)
+    this.workpieceGroup.add(group)
+    this.bedHoleGroup = group
+  }
+
+  /** Hold-down keep-outs: one dashed box each (its twelve edges), not pickable. */
+  private setBedKeepOuts(boxes: NonNullable<BedSceneDraw['keepOuts']>): void {
+    if (this.bedKeepOutGroup) {
+      this.bedKeepOutGroup.removeFromParent()
+      this.bedKeepOutGroup.traverse((o) => {
+        if (o instanceof THREE.LineSegments) { o.geometry.dispose(); (o.material as THREE.Material).dispose() }
+      })
+      this.bedKeepOutGroup = null
+    }
+    if (boxes.length === 0 || !this.workpieceGroup) return
+    const points: number[] = []
+    for (const b of boxes) {
+      const c = [[b.min.x, b.min.y], [b.max.x, b.min.y], [b.max.x, b.max.y], [b.min.x, b.max.y]]
+      // The foot a hair above what it rests on, so the stock top does not hide it.
+      const lo = b.min.z + 0.1
+      for (let i = 0; i < 4; i++) {
+        const [x, y] = c[i]
+        const [u, v] = c[(i + 1) % 4]
+        points.push(x, y, lo, u, v, lo, x, y, b.max.z, u, v, b.max.z, x, y, lo, x, y, b.max.z)
+      }
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+    const lines = new THREE.LineSegments(geometry, new THREE.LineDashedMaterial({ color: 0xe0a040, dashSize: 3, gapSize: 2 }))
+    lines.computeLineDistances()
+    lines.renderOrder = 2
+    const group = new THREE.Group()
+    group.name = 'bed-keep-outs'
+    group.add(lines)
+    this.workpieceGroup.add(group)
+    this.bedKeepOutGroup = group
+  }
+
+  /** Dashed edges and no fill (outline) or the box as rebuildStock draws it. */
+  private setStockBoxOutline(group: THREE.Group, outline: boolean): void {
+    group.userData.bedOutline = outline
+    for (const child of group.children) {
+      if (child instanceof LineSegments2) {
+        child.material.dashed = outline
+        child.material.dashSize = 4
+        child.material.gapSize = 3
+        child.material.needsUpdate = true
+        if (outline) child.computeLineDistances()
+      } else if (child instanceof THREE.Mesh) {
+        child.visible = !outline
+      }
+    }
+  }
+
+  /** WO-3297: hide the parts marked as workholding (vise, clamps, fixtures). */
+  setFixturesVisible(visible: boolean) {
+    this.fixturesVisible = visible
+    this.syncFixtureVisibility()
+  }
+  private syncFixtureVisibility() {
+    const visible = this.fixturesVisible !== false
+    if (visible && !this.fixturesHidden) return
+    this.fixturesHidden = !visible
+    for (const [id, group] of this.partGroups) if (this.isPartWorkholding(id)) group.visible = visible
   }
 
   setToolMarkerPosition(x: number, y: number, z: number) {
@@ -4495,10 +5405,13 @@ export class CNCViewport {
 
   // ── Stock removal simulation ────────────────────────────────────────────────
 
-  initStockSim(cellSizeMm: number, stockId?: string): {
+  initStockSim(cellSizeMm: number, stockId?: string, boundCells = false): {
     x0: number; y0: number; nx: number; ny: number
     cellSize: number; stockTop: number; stockBot: number
   } | null {
+    const project = useCamStore.getState().project
+    const setup = project.setups.find(s => s.id === project.activeSetupId)
+    const volume = setup ? stockVolume(project, { ...setup, wcs: { ...setup.wcs, stockId: stockId ?? setup.wcs.stockId } }) : undefined
     // Use the specific stock block for this setup if provided; fall back to full scene bounds
     let sb: { min: THREE.Vector3; max: THREE.Vector3 } | null = null
     if (stockId && this.fixedStockBoxes.has(stockId)) {
@@ -4507,15 +5420,27 @@ export class CNCViewport {
     } else {
       sb = this._stockBounds
     }
+    // Render vertices narrow to float32. The blank's record, shared with CAM,
+    // owns simulation extents; render rounding must never turn air into a floor.
+    if (volume) sb = {
+      min: new THREE.Vector3(volume.min.x, volume.min.y, volume.min.z),
+      max: new THREE.Vector3(volume.max.x, volume.max.y, volume.max.z),
+    }
     if (!sb) return null
     // Symmetric with initVoxelSim: a live engine switch must never leave both
     // renderers in the scene. The voxel proxy is not valid heightmap geometry.
     this.disposeVoxelSim()
-    this.disposeStockSim()
+    // The grid is published again below: an equal one keeps the part map already built.
+    this.disposeStockSim(true)
 
     const x0 = sb.min.x, y0 = sb.min.y
     const w  = sb.max.x - sb.min.x, h = sb.max.y - sb.min.y
     const stockTop = sb.max.z, stockBot = sb.min.z
+    // The voxel route only borrows bounds here; preserve its existing grid.
+    if (boundCells) cellSizeMm = boundedCellSize(w, h, cellSizeMm)
+    this.stockDetailVolume = volume
+    this.stockDetailTop = stockTop
+    this.stockDetailBot = stockBot
     const nx = Math.max(2, Math.ceil(w / cellSizeMm))
     const ny = Math.max(2, Math.ceil(h / cellSizeMm))
     this.stockSimNx = nx; this.stockSimNy = ny
@@ -4526,15 +5451,16 @@ export class CNCViewport {
     // the surface tiles the stock bounds without gaps or overhang. The stock
     // bottom closes it: outer sides + bottom face (WO-2509), so stock left under
     // the deepest cut draws as a solid, not a floating sheet.
-    const csx = w / nx
-    const csy = h / ny
-    const layout = buildStockSimTopology(nx, ny, csx, csy, x0, y0, stockBot)
+    const csx = this.stockDetailVolume ? cellSizeMm : w / nx
+    const csy = this.stockDetailVolume ? cellSizeMm : h / ny
+    const layout = buildStockSimTopology(nx, ny, csx, csy, x0, y0, stockBot,
+      this.stockDetailVolume ? stockShapeTops(this.stockDetailVolume, { x0, y0, nx, ny, cell: cellSizeMm }) : undefined)
     this.stockSimLayout = layout
     // Slope steeper than ~atan(factor) reads as a vertical wall. Single tunable.
     this.stockSimThreshold = STOCK_SIM_CLIFF_THRESHOLD_FACTOR * Math.min(csx, csy)
 
     // Seed every height at the uncut stock top so the first frame is flat.
-    const seed = new Float32Array(nx * ny).fill(stockTop)
+    const seed = this.stockDetailVolume ? Float32Array.from(stockShapeTops(this.stockDetailVolume, { x0, y0, nx, ny, cell: cellSizeMm })) : new Float32Array(nx * ny).fill(stockTop)
     updateStockSimMesh(seed, nx, ny, layout, this.stockSimThreshold)
 
     // Concatenate TOP then WALL verts into single position/normal/index buffers;
@@ -4566,8 +5492,9 @@ export class CNCViewport {
     // (it would average across the intentional cliff splits and re-round walls).
     this.stockSimGeometry = geo
 
+    this.stockSimBaseColour = asNumber('--vp-sim-mesh')
     const mat = new THREE.MeshStandardMaterial({
-      color: asNumber('--vp-sim-mesh'), roughness: 0.65, metalness: 0.1, side: THREE.DoubleSide,
+      color: this.stockSimBaseColour, roughness: 0.65, metalness: 0.1, side: THREE.DoubleSide,
       // The part stays visible during simulation and its top face is COPLANAR
       // (same Z) with this sim-stock mesh's uncut top -- both opaque, both write
       // depth, so the depth test is ambiguous per pixel = green speckle on the
@@ -4617,40 +5544,390 @@ export class CNCViewport {
 
     this.stockSimGroup = new THREE.Group()
     markStockRemovalBody(this.stockSimGroup, 'heightmap')
+    this.machinedFinishStockMaterial(mat, stockTop, cellSizeMm * 0.75, new THREE.Vector4(x0, y0, x0 + w, y0 + h))
+    this.maskCoarseStockMaterial(mat)
+    this.maskCoarseStockMaterial(edgeMaterial)
     this.stockSimGroup.add(mesh, edgeMesh)
     this.scene.add(this.stockSimGroup)
+    this.applyCurrentSectionClippingToObject(this.stockSimGroup)
     this.syncStaticStockVisibility()
     this.applyStockSimDisplayMode()
+
+    // LATER-13: the grid the part map is built on is the simulator's own (SimulationPanel builds
+    // HeightmapSimulator from exactly these numbers). An equal grid keeps the map already built.
+    const grid: LivePartMapGrid = { x0, y0, cellMm: cellSizeMm, nx, ny, stockBottomZ: stockBot }
+    this.stockSimGrid = grid
+    this.stockSimHeights = seed
+    if (!sameLiveGrid(getLiveDeviation().grid, grid)) publishLiveDeviation({ grid })
+    this.setLiveDeviation(getLiveDeviation().live)
 
     return { x0, y0, nx, ny, cellSize: cellSizeMm, stockTop, stockBot }
   }
 
-  updateStockSimHeights(heights: Float32Array): void {
+  setStockDetailSource(source: (() => DetailCut[] | null) | null): void {
+    this.stockDetailSource = source
+    this.invalidateStockDetail()
+  }
+
+  refreshStockDetail(): void { this.invalidateStockDetail() }
+
+  /** LATER-12 machined finish for the heightmap stock: shading only (colour and roughness), same rule as the voxel
+   * shader. Uncut top and outer sides keep the base look; cut floors are brighter and glossier, cut walls cooler. */
+  private machinedFinishStockMaterial(material: THREE.MeshStandardMaterial, topZ: number, edgeTol: number, outerXY: THREE.Vector4): void {
+    const previous = material.onBeforeCompile.bind(material)
+    material.onBeforeCompile = (shader, renderer) => {
+      previous(shader, renderer)
+      shader.uniforms.finishTopZ = { value: topZ }
+      shader.uniforms.finishTol = { value: edgeTol }
+      shader.uniforms.finishOuterXY = { value: outerXY }
+      shader.vertexShader = 'varying vec3 vFinishPos; varying vec3 vFinishN;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvFinishPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFinishN = normalize(mat3(modelMatrix) * objectNormal);')
+      shader.fragmentShader = 'varying vec3 vFinishPos; varying vec3 vFinishN; uniform float finishTopZ; uniform float finishTol; uniform vec4 finishOuterXY;\n' +
+        shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+          vec3 fN = normalize(vFinishN);
+          bool fUncutTop = fN.z > 0.9 && finishTopZ - vFinishPos.z < finishTol;
+          bool fCutFloor = fN.z > 0.7 && !fUncutTop;
+          bool fOuterSide = vFinishPos.x - finishOuterXY.x < finishTol || finishOuterXY.z - vFinishPos.x < finishTol
+            || vFinishPos.y - finishOuterXY.y < finishTol || finishOuterXY.w - vFinishPos.y < finishTol;
+          bool fCutWall = fN.z <= 0.7 && finishTopZ - vFinishPos.z > finishTol && !fOuterSide;
+          diffuseColor.rgb *= fCutFloor ? vec3(1.2, 1.15, 1.06) : (fCutWall ? vec3(0.78, 0.84, 0.95) : vec3(0.9));`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          if (fCutFloor) roughnessFactor = 0.35; else if (fCutWall) roughnessFactor = 0.5;`)
+    }
+    const baseKey = material.customProgramCacheKey()
+    material.customProgramCacheKey = () => baseKey + ':machined-finish'
+  }
+
+  private maskCoarseStockMaterial(material: THREE.Material): void {
+    const previous = material.onBeforeCompile.bind(material)
+    material.onBeforeCompile = (shader, renderer) => {
+      previous(shader, renderer)
+      shader.uniforms.stockDetailMask = this.stockDetailMask
+      shader.uniforms.stockDetailWindow = this.stockDetailWindow
+      shader.vertexShader = 'varying vec2 vStockDetailXY;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvStockDetailXY = (modelMatrix * vec4(transformed, 1.0)).xy;')
+      shader.fragmentShader = 'varying vec2 vStockDetailXY; uniform bool stockDetailMask; uniform vec4 stockDetailWindow;\n' +
+        shader.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+          if (stockDetailMask && vStockDetailXY.x >= stockDetailWindow.x && vStockDetailXY.y >= stockDetailWindow.y
+            && vStockDetailXY.x < stockDetailWindow.z && vStockDetailXY.y < stockDetailWindow.w) discard;`)
+    }
+    const key = material.customProgramCacheKey.bind(material)
+    const baseKey = key()
+    material.customProgramCacheKey = () => baseKey + ':stock-detail-mask'
+  }
+
+  private clearStockDetailMesh(): void {
+    if (!this.stockDetailGroup) return
+    const meshes = this.stockDetailGroup.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]
+    meshes[0]?.geometry.dispose()
+    for (const mesh of meshes) mesh.material.dispose()
+    this.stockSimGroup?.remove(this.stockDetailGroup)
+    this.stockDetailGroup = null
+  }
+
+  private invalidateStockDetail(): void {
+    // Optional chaining preserves prototype-only viewport test harnesses.
+    this.stockDetailReplay?.cancel()
+    if (this.stockDetailTimer) clearTimeout(this.stockDetailTimer)
+    this.stockDetailTimer = null
+    if (this.stockDetailMask) this.stockDetailMask.value = false
+    this.clearStockDetailMesh()
+    if (this.stockDetailSource && this.stockSimLayout) {
+      this.stockDetailTimer = setTimeout(() => {
+        this.stockDetailTimer = null
+        this.refineStockDetail()
+      }, 450)
+    }
+    this.loadRenderRequested = true
+  }
+
+  private refineStockDetail(): void {
+    const layout = this.stockSimLayout
+    if (!layout || !this.stockDetailSource || !this.stockSimGroup?.visible) return
+    this.camera.updateMatrixWorld()
+    const width = this.container.clientWidth, height = this.container.clientHeight
+    if (!width || !height) return
+    // Ray intersections at both stock planes bound the visible volume, including
+    // an oblique view's lower cut faces. A parallel/edge-on view keeps coarse.
+    const box = new THREE.Box2()
+    const ray = new THREE.Raycaster()
+    for (const z of [this.stockDetailTop, this.stockDetailBot]) {
+      const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -z)
+      for (const x of [-1, 1]) for (const y of [-1, 1]) {
+        ray.setFromCamera(new THREE.Vector2(x, y), this.camera)
+        const point = ray.ray.intersectPlane(plane, new THREE.Vector3())
+        if (!point) return
+        box.expandByPoint(new THREE.Vector2(point.x, point.y))
+      }
+    }
+    const x0 = Math.max(layout.x0, box.min.x), y0 = Math.max(layout.y0, box.min.y)
+    const x1 = Math.min(layout.x0 + layout.nx * layout.csx, box.max.x)
+    const y1 = Math.min(layout.y0 + layout.ny * layout.csy, box.max.y)
+    if (x1 <= x0 || y1 <= y0) return
+    const origin = new THREE.Vector3(x0, y0, this.stockDetailTop).project(this.camera)
+    const pixelsPerMm = Math.max(...[[1, 0], [0, 1]].map(([dx, dy]) => {
+      const p = new THREE.Vector3(x0 + dx, y0 + dy, this.stockDetailTop).project(this.camera)
+      return Math.hypot((p.x - origin.x) * width / 2, (p.y - origin.y) * height / 2)
+    }))
+    const cell = boundedCellSize(x1 - x0, y1 - y0, Math.max(0.005, 1.5 / pixelsPerMm))
+    if (cell >= Math.min(layout.csx, layout.csy) * 0.75) return
+    const window: DetailWindow = { x0, y0, width: Math.floor((x1 - x0) / cell) * cell,
+      height: Math.floor((y1 - y0) / cell) * cell, cellSize: cell }
+    if (window.width < 2 * cell || window.height < 2 * cell) return
+    const cuts = this.stockDetailSource()
+    if (!cuts) return
+    this.stockDetailReplay.run({ ...window, stockTop: this.stockDetailTop, stockBot: this.stockDetailBot, volume: this.stockDetailVolume,
+      cuts }, result => {
+      if (!this.stockSimGroup || !this.stockSimSurfaceMesh || !this.stockSimEdgeMesh) return
+      const detail = buildStockSimTopology(result.nx, result.ny, cell, cell, x0, y0, this.stockDetailBot,
+        this.stockDetailVolume ? stockShapeTops(this.stockDetailVolume, { x0, y0, nx: result.nx, ny: result.ny, cell }) : undefined)
+      updateStockSimMesh(result.heights, result.nx, result.ny, detail, STOCK_SIM_CLIFF_THRESHOLD_FACTOR * cell)
+      const topVerts = result.nx * result.ny * 4
+      const positions = new Float32Array(detail.topPositions.length + detail.wallPositions.length)
+      positions.set(detail.topPositions); positions.set(detail.wallPositions, detail.topPositions.length)
+      const normals = new Float32Array(positions.length)
+      normals.set(detail.topNormals); normals.set(detail.wallNormals, detail.topNormals.length)
+      const indices = new Uint32Array(detail.topIndices.length + detail.wallIndices.length)
+      indices.set(detail.topIndices)
+      for (let i = 0; i < detail.wallIndices.length; i++) indices[detail.topIndices.length + i] = detail.wallIndices[i] + topVerts
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+      const live = this.liveDeviation
+      if (live) {
+        // The fine window reads each cell's class from the part-map cell under its centre.
+        const index = liveMapIndexOn(live.map, x0, y0, cell, result.nx, result.ny)
+        const colours = new Float32Array(positions.length)
+        for (let v = topVerts * 3; v < colours.length; v += 3) colours.set(live.table.stock, v)
+        writeLiveDeviationColours(live.map, live.table, result.heights, result.nx,
+          { ix0: 0, ix1: result.nx - 1, iy0: 0, iy1: result.ny - 1 }, colours, c => index[c])
+        geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
+      }
+      // clone() deliberately does not copy onBeforeCompile: detail is unmasked.
+      const fill = new THREE.Mesh(geometry, this.stockSimSurfaceMesh.material.clone())
+      const edge = new THREE.Mesh(geometry, this.stockSimEdgeMesh.material.clone())
+      // The refined window gets the same machined finish as the coarse mesh (LATER-12).
+      this.machinedFinishStockMaterial(fill.material, this.stockDetailTop, cell * 0.75, new THREE.Vector4(layout.x0, layout.y0, layout.x0 + layout.nx * layout.csx, layout.y0 + layout.ny * layout.csy))
+      edge.renderOrder = fill.renderOrder + 1
+      this.stockDetailGroup = new THREE.Group()
+      this.stockDetailGroup.name = 'stock-detail-window'
+      this.stockDetailGroup.add(fill, edge)
+      this.stockSimGroup.add(this.stockDetailGroup)
+      // Clamp the mask to the replay's actual last cell (ceil), including edges.
+      this.stockDetailWindow.value.set(x0, y0, x0 + result.nx * cell, y0 + result.ny * cell)
+      this.stockDetailMask.value = true
+      this.applyStockSimDisplayMode()
+      this.loadRenderRequested = true
+    })
+  }
+
+  /**
+   * @param changed the cells changed since the previous call (HeightmapSimulator.takeDirty()).
+   *   Omitted or 'all' re-meshes and uploads everything. A box re-meshes only what it
+   *   reaches and uploads only those vertex runs (stock-sim plan P4-10); the buffers end
+   *   byte-identical to a whole rebuild.
+   */
+  updateStockSimHeights(heights: Float32Array, changed?: StockSimDirtyCells | 'all' | null): void {
+    this.invalidateStockDetail()
     if (!this.stockSimGeometry || !this.stockSimLayout) return
     const layout = this.stockSimLayout
     const nx = this.stockSimNx, ny = this.stockSimNy
+    this.stockSimHeights = heights
 
+    // Bands of rows narrowed to their dirty columns: a long diagonal move's box covers most
+    // of the grid, its cells only a thin band (#1581: such ticks fell back to a whole upload).
+    const bands = changed !== undefined && changed !== null && changed !== 'all' ? stockSimDirtyBands(changed) : null
+    // Bands covering a third of the grid or more cost about what a whole upload does.
+    const big = bands !== null
+      && bands.reduce((sum, b) => sum + (b.ix1 - b.ix0 + 5) * (b.iy1 - b.iy0 + 5), 0) * 3 >= nx * ny
     // Re-mesh top Z + normals and the interior wall quads in place (fixed
     // topology -> no reallocation). Smooth where heights vary gently; true
-    // vertical walls at cliffs.
-    updateStockSimMesh(heights, nx, ny, layout, this.stockSimThreshold)
+    // vertical walls at cliffs. Band by band; each recomputes its own pad, so the
+    // buffers end the same as one pass over the union.
+    let runs: ReturnType<typeof updateStockSimMesh>
+    if (bands === null || big) {
+      runs = updateStockSimMesh(heights, nx, ny, layout, this.stockSimThreshold, big ? 'all' : changed as 'all' | null | undefined)
+    } else {
+      const top: Array<readonly [number, number]> = [], wall: Array<readonly [number, number]> = []
+      runs = { top, wall }
+      for (const band of bands) {
+        const r = updateStockSimMesh(heights, nx, ny, layout, this.stockSimThreshold, band)
+        if (r === null) { runs = null; break }
+        top.push(...r.top)
+        wall.push(...r.wall)
+      }
+    }
+
+    // LATER-13: the changed cells' class colours (only their own height counts, so no pad).
+    if (this.liveDeviation && changed !== null) {
+      this.colourLiveCells(heights, runs === null || bands === null ? null : bands)
+    }
 
     const pos = this.stockSimGeometry.attributes.position as THREE.BufferAttribute
     const nrm = this.stockSimGeometry.attributes.normal as THREE.BufferAttribute
     const posArr = pos.array as Float32Array
     const nrmArr = nrm.array as Float32Array
     const topFloats = this.stockSimTopVertCount * 3
-    posArr.set(layout.topPositions, 0)
-    posArr.set(layout.wallPositions, topFloats)
-    nrmArr.set(layout.topNormals, 0)
-    nrmArr.set(layout.wallNormals, topFloats)
+    if (runs === null) {
+      posArr.set(layout.topPositions, 0)
+      posArr.set(layout.wallPositions, topFloats)
+      nrmArr.set(layout.topNormals, 0)
+      nrmArr.set(layout.wallNormals, topFloats)
+      // Queue the whole buffer as a RANGE, not as "no ranges": three sends everything only
+      // while the range list is empty, so a partial update before the next draw would
+      // replace the whole upload and leave stale stock on screen (#1581 review). Later
+      // ranges overlap this one and three merges them into one write.
+      pos.clearUpdateRanges()
+      nrm.clearUpdateRanges()
+      pos.addUpdateRange(0, posArr.length)
+      nrm.addUpdateRange(0, nrmArr.length)
+    } else {
+      if (runs.top.length === 0 && runs.wall.length === 0) return
+      const upload: Array<[number, number]> = []
+      for (const [v, n] of runs.top) {
+        const a = v * 3, f = n * 3
+        posArr.set(layout.topPositions.subarray(a, a + f), a)
+        nrmArr.set(layout.topNormals.subarray(a, a + f), a)
+        upload.push([a, f])
+      }
+      for (const [v, n] of runs.wall) {
+        const a = v * 3, f = n * 3
+        posArr.set(layout.wallPositions.subarray(a, a + f), topFloats + a)
+        nrmArr.set(layout.wallNormals.subarray(a, a + f), topFloats + a)
+        upload.push([topFloats + a, f])
+      }
+      for (const [a, f] of coalesceUploadRuns(upload, STOCK_SIM_UPLOAD_MERGE_GAP_FLOATS)) {
+        pos.addUpdateRange(a, f)
+        nrm.addUpdateRange(a, f)
+      }
+    }
 
     pos.needsUpdate = true
     nrm.needsUpdate = true
+    this.keepStockSimBoundingBox(runs === null ? null : [
+      ...runs.top.map(([v, n]): [number, number] => [v * 3, n * 3]),
+      ...runs.wall.map(([v, n]): [number, number] => [topFloats + v * 3, n * 3]),
+    ])
     // Normals are authored manually -- no computeVertexNormals.
   }
 
-  disposeStockSim(): void {
+  /** Keep the stock-sim geometry's bounding box current without the whole-buffer
+   *  rescan the camera depth fit would otherwise run every frame (#1581).
+   *  `written` = the [float offset, float count] runs this tick rewrote, or null
+   *  after a whole rewrite (measured exactly once). Grow-only: XY never move (fixed
+   *  topology), each rewritten vertex's Z widens the box, so it stays a superset. */
+  private keepStockSimBoundingBox(written: Array<[number, number]> | null): void {
+    const geo = this.stockSimGeometry
+    if (!geo) return
+    if (written === null || geo.boundingBox === null) {
+      geo.computeBoundingBox()
+    } else {
+      const box = geo.boundingBox
+      const arr = (geo.attributes.position as THREE.BufferAttribute).array as Float32Array
+      let zMin = box.min.z, zMax = box.max.z
+      for (const [a, f] of written) {
+        for (let i = a + 2; i < a + f; i += 3) {
+          const z = arr[i]
+          if (z < zMin) zMin = z
+          if (z > zMax) zMax = z
+          if (z !== z) { geo.computeBoundingBox(); adoptCamDepthBoundingBox(geo); return }
+        }
+      }
+      box.min.z = zMin
+      box.max.z = zMax
+    }
+    adoptCamDepthBoundingBox(geo)
+  }
+
+  /**
+   * LATER-13 row B: colour the heightmap stock stock left / at part / gouge while it is cut, from
+   * the part map (null = off). A map built on another grid than the one on screen is ignored
+   * until the deviation check rebuilds it. Off removes the colour attribute and restores the
+   * material, so the position and normal buffers are never touched either way.
+   */
+  setLiveDeviation(live: LiveDeviationState['live']): void {
+    const geo = this.stockSimGeometry, mesh = this.stockSimSurfaceMesh
+    const on = !!live && !!geo && !!mesh && !!this.stockSimLayout && sameLiveGrid(live.map.grid, this.stockSimGrid)
+    if (!on) {
+      if (!this.liveDeviation) return
+      this.liveDeviation = null
+      this.liveGougeSeen = false
+      if (this.liveMinTimer) clearTimeout(this.liveMinTimer)
+      this.liveMinTimer = null
+      if (geo?.getAttribute('color')) geo.deleteAttribute('color')
+      if (mesh) {
+        mesh.material.vertexColors = false
+        mesh.material.color.set(this.stockSimBaseColour)
+        mesh.material.needsUpdate = true
+      }
+      publishLiveDeviation({ minRemainingMm: null })
+      this.invalidateStockDetail()
+      return
+    }
+    if (this.liveDeviation?.map === live.map) {
+      const table = liveColourTable(live.style, this.stockSimBaseColour)
+      const same = (a: Float32Array, b: Float32Array) => a.every((v, i) => v === b[i])
+      const old = this.liveDeviation.table
+      if (old.scaleMm === table.scaleMm && same(old.gouge, table.gouge) && same(old.residual, table.residual) && same(old.match, table.match)) return
+    }
+    this.liveDeviation = { map: live.map, table: liveColourTable(live.style, this.stockSimBaseColour) }
+    let attr = geo.getAttribute('color') as THREE.BufferAttribute | undefined
+    if (!attr) {
+      const colours = new Float32Array((geo.getAttribute('position') as THREE.BufferAttribute).count * 3)
+      attr = new THREE.BufferAttribute(colours, 3)
+      attr.setUsage(THREE.DynamicDrawUsage)
+      geo.setAttribute('color', attr)
+    }
+    // Walls, sides and bottom keep the stock colour: the map is a height per XY cell (top only).
+    const colours = attr.array as Float32Array, stock = this.liveDeviation.table.stock
+    for (let v = this.stockSimTopVertCount * 3; v < colours.length; v += 3) colours.set(stock, v)
+    mesh.material.vertexColors = true
+    mesh.material.color.set(0xffffff)
+    mesh.material.needsUpdate = true
+    if (this.stockSimHeights) this.colourLiveCells(this.stockSimHeights, null)
+    attr.clearUpdateRanges()
+    attr.needsUpdate = true
+    this.invalidateStockDetail()
+  }
+
+  /** True once since the last call when a cell coloured live was a gouge (the playbar's mark). */
+  takeLiveGouge(): boolean {
+    const seen = this.liveGougeSeen
+    this.liveGougeSeen = false
+    return seen
+  }
+
+  private colourLiveCells(heights: Float32Array, bands: ReadonlyArray<StockSimCellBox> | null): void {
+    const live = this.liveDeviation, attr = this.stockSimGeometry?.getAttribute('color') as THREE.BufferAttribute | undefined
+    if (!live || !attr) return
+    const nx = this.stockSimNx, ny = this.stockSimNy, colours = attr.array as Float32Array
+    const boxes = bands ?? [{ ix0: 0, ix1: nx - 1, iy0: 0, iy1: ny - 1 }]
+    const upload: Array<[number, number]> = []
+    let gouges = 0
+    for (const box of boxes) {
+      gouges += writeLiveDeviationColours(live.map, live.table, heights, nx, box, colours)
+      for (let iy = box.iy0; iy <= box.iy1; iy++) upload.push([(iy * nx + box.ix0) * 12, (box.ix1 - box.ix0 + 1) * 12])
+    }
+    if (gouges > 0) this.liveGougeSeen = true
+    if (bands === null) { attr.clearUpdateRanges(); attr.addUpdateRange(0, this.stockSimTopVertCount * 3) }
+    else for (const [a, f] of coalesceUploadRuns(upload, STOCK_SIM_UPLOAD_MERGE_GAP_FLOATS)) attr.addUpdateRange(a, f)
+    attr.needsUpdate = true
+    // Least stock left, a few times a second at most and never inside the frame that cut.
+    if (!this.liveMinTimer) this.liveMinTimer = setTimeout(() => {
+      this.liveMinTimer = null
+      const now = this.liveDeviation
+      if (now && this.stockSimHeights) publishLiveDeviation({ minRemainingMm: liveMinRemainingMm(now.map, this.stockSimHeights) })
+    }, 250)
+  }
+
+  disposeStockSim(keepLiveGrid = false): void {
+    this.setLiveDeviation(null)
+    this.stockSimGrid = null
+    this.stockSimHeights = null
+    if (!keepLiveGrid && getLiveDeviation().grid !== null) publishLiveDeviation({ grid: null })
+    this.setStockDetailSource(null)
     if (this.stockSimGroup) {
       this.scene.remove(this.stockSimGroup)
       this.stockSimGroup.clear()
@@ -4728,6 +6005,7 @@ export class CNCViewport {
       fieldMin,
       fieldMax,
       voxelSize,
+      stockTopZ: this.stockDetailTop > z0 && this.stockDetailTop <= fieldMax.z + voxelSize ? this.stockDetailTop : fieldMax.z,
       baseColor,
       ambient,
       keyColor,
@@ -4743,6 +6021,7 @@ export class CNCViewport {
     markStockRemovalBody(this.voxelSimGroup, 'voxel')
     this.voxelSimGroup.add(this.voxelSimMesh)
     this.scene.add(this.voxelSimGroup)
+    setVoxelSimSection(this.voxelSimMaterial, this.renderer?.localClippingEnabled === true ? this.clipPlane : null)
     this.syncStaticStockVisibility()
     this.applyStockSimDisplayMode()
   }
@@ -4807,10 +6086,7 @@ export class CNCViewport {
       if (pts.length < 2) return null
       const v2 = pts.map(p => new THREE.Vector2(Math.max(0, p.r), p.z))
       const geo = new THREE.LatheGeometry(v2, RADIAL_SEGS)
-      const mat = new THREE.MeshPhongMaterial({
-        color, transparent: true, opacity: 0.55, depthWrite: false, shininess: 60,
-      })
-      return new THREE.Mesh(geo, mat)
+      return new THREE.Mesh(geo, toolMarkerMaterial(color, false))
     }
 
     // END CAPS (fixes P2b top-view-invisibility): LatheGeometry emits ONLY the
@@ -4822,7 +6098,7 @@ export class CNCViewport {
     // revolve axis +Y), so from side views it is edge-on (~zero area) and the
     // silhouette is unchanged. Skip the internal cutZ boundary (where the
     // cutting + non-cutting bands meet) to avoid coincident z-fighting discs.
-    const addCaps = (pts: ProfileVertex[], color: number) => {
+    const addCaps = (pts: ProfileVertex[], color: number, part: 'flutes' | 'body') => {
       if (pts.length < 2) return
       for (const e of [pts[0], pts[pts.length - 1]]) {
         if (e.r <= 1e-6) continue
@@ -4830,11 +6106,9 @@ export class CNCViewport {
         const disc = new THREE.CircleGeometry(Math.max(0, e.r), RADIAL_SEGS)
         disc.rotateX(-Math.PI / 2) // XY plane -> X-Z plane (perp to local +Y)
         disc.translate(0, e.z, 0)
-        const mat = new THREE.MeshPhongMaterial({
-          color, transparent: true, opacity: 0.55, depthWrite: false,
-          shininess: 60, side: THREE.DoubleSide,
-        })
-        group.add(new THREE.Mesh(disc, mat))
+        const cap = new THREE.Mesh(disc, toolMarkerMaterial(color, true))
+        cap.userData.toolPart = part
+        group.add(cap)
       }
     }
 
@@ -4874,11 +6148,11 @@ export class CNCViewport {
     }
 
     const cutMesh = latheMesh(cutting, asNumber('--vp-tool-flutes'))
-    if (cutMesh) group.add(cutMesh)
-    addCaps(cutting, asNumber('--vp-tool-flutes'))
+    if (cutMesh) { cutMesh.userData.toolPart = 'flutes'; group.add(cutMesh) }
+    addCaps(cutting, asNumber('--vp-tool-flutes'), 'flutes')
     const shankMesh = latheMesh(noncut, asNumber('--vp-tool-shank'))
-    if (shankMesh) group.add(shankMesh)
-    addCaps(noncut, asNumber('--vp-tool-shank'))
+    if (shankMesh) { shankMesh.userData.toolPart = 'body'; group.add(shankMesh) }
+    addCaps(noncut, asNumber('--vp-tool-shank'), 'body')
 
     // HOLDER: revolve the holder profile (built bottom-up from z=0) and lift its
     // bottom to local Y = lengthBelowHolder (fall back to overall length) so it
@@ -4890,8 +6164,8 @@ export class CNCViewport {
       const holderBottomY = cfg.lengthBelowHolder ?? toolForProfile.overallLength
       const lifted = holderPts.map(p => ({ z: p.z + holderBottomY, r: p.r }))
       const holderMesh = latheMesh(lifted, asNumber('--vp-tool-shank'))
-      if (holderMesh) group.add(holderMesh)
-      addCaps(lifted, asNumber('--vp-tool-shank'))
+      if (holderMesh) { holderMesh.userData.toolPart = 'body'; group.add(holderMesh) }
+      addCaps(lifted, asNumber('--vp-tool-shank'), 'body')
     }
 
     // Rotate group so the tip is at the origin and the tool runs +Z (local +Y).
@@ -4988,7 +6262,11 @@ export class CNCViewport {
     for (const point of points) {
       bbox.expandByPoint(world.set(point.x, point.y, point.z).applyMatrix4(this.toolpathGroup.matrixWorld))
     }
-    return this.fitBoundsPreservingView({ min: bbox.min, max: bbox.max })
+    const framed = this.fitBoundsPreservingView({ min: bbox.min, max: bbox.max })
+    // Control's Fit frames cutting points, excluding long rapids and G53.
+    // Keep that same centre in program coordinates as the frame moves.
+    if (framed) this.programOrbitCenter = this.toolpathGroup.worldToLocal(bbox.getCenter(new THREE.Vector3()))
+    return framed
   }
 
   /** The same framing on the historic ISO direction, for the automatic fit at
@@ -5034,8 +6312,8 @@ export class CNCViewport {
     this.camera.lookAt(center)
     this.camera.updateMatrixWorld(true)
 
-    const w = this.container.clientWidth || 1
-    const h = this.container.clientHeight || 1
+    const w = visibleFrame(this.container).width
+    const h = visibleFrame(this.container).height
     const aspect = w / h
     let projectedHalfWidth = 0
     let projectedHalfHeight = 0
@@ -5061,10 +6339,43 @@ export class CNCViewport {
     this.camera.top = this.frustumSize / 2
     this.camera.bottom = -this.frustumSize / 2
     this.camera.zoom = 1
+    applyVisibleFrame(this.camera, this.container)
     this.camera.updateProjectionMatrix()
     this.controls.update()
     this.controls.enableDamping = damping
+    this.lastVisibleFit = { bounds: bbox.clone(), pose: this.saveCameraState() }
     return true
+  }
+
+  /** Control's face/ALL fits use the table; PGM keeps its explicit program bounds. */
+  setPreviewMachineBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null): void {
+    const first = !this.previewMachineBounds
+    this.previewMachineBounds = bounds ? new THREE.Box3(new THREE.Vector3(bounds.min.x, bounds.min.y, bounds.min.z), new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.max.z)) : null
+    if (first && bounds && !this.lastVisibleFit) this.fitBoundsPreservingView(bounds)
+  }
+
+  private visibleFitUntouched(): boolean {
+    const fit = this.lastVisibleFit
+    return !!fit && this.camera.position.distanceToSquared(fit.pose.position) < 1e-10
+      && this.controls.target.distanceToSquared(fit.pose.target) < 1e-10
+      && Math.abs(this.camera.zoom - fit.pose.zoom) < 1e-10
+  }
+
+  /** A console fold must never replace an operator's orbit, pan or zoom. */
+  refitVisibleFrame(): boolean {
+    if (!this.visibleFitUntouched()) return false
+    return this.fitBoundsPreservingView(this.lastVisibleFit!.bounds)
+  }
+
+  /** Drawable model/program content, including the stock shown in Simulate.
+   * Grids, machine furniture, axes and picking overlays are not pivot surfaces. */
+  private orbitGeometryRoots(): THREE.Object3D[] {
+    return [
+      this.workpieceGroup, this.stockGroup, this.programFrameGroup,
+      this.stockSimGroup, this.voxelSimGroup,
+      ...this.carvedStockGroups.values(), ...this._worldPlaneLoopGroups.values(),
+      ...this.bedCopyGroups.values(),
+    ].filter((group): group is THREE.Group => group !== null)
   }
 
   // ---- Camera ----
@@ -5073,10 +6384,15 @@ export class CNCViewport {
     if (bbox.isEmpty()) return
     const size = bbox.getSize(new THREE.Vector3())
     const center = bbox.getCenter(new THREE.Vector3())
+    if (this.container.closest?.('.ui2-shell[data-workspace="simulate"]')) {
+      this.camera.position.copy(this.controls.target).add(new THREE.Vector3(0.7, -0.9, 0.6))
+      this.fitBoundsPreservingView(bbox)
+      return
+    }
 
     const maxDim = Math.max(size.x, size.y, size.z)
-    const w = this.container.clientWidth || 1
-    const h = this.container.clientHeight || 1
+    const w = visibleFrame(this.container).width
+    const h = visibleFrame(this.container).height
     const aspect = w / h
 
     this.frustumSize = maxDim * 2.5
@@ -5085,6 +6401,7 @@ export class CNCViewport {
     this.camera.top = this.frustumSize / 2
     this.camera.bottom = -this.frustumSize / 2
     this.camera.zoom = 1
+    applyVisibleFrame(this.camera, this.container)
     this.camera.updateProjectionMatrix()
 
     const distance = maxDim * 5
@@ -5102,8 +6419,18 @@ export class CNCViewport {
     // Explicit user reframe (DesignTree "fit" button): the user is re-taking
     // control of framing, so drop the refresh-restore auto-fit suppression.
     this.cameraUserPositioned = false
+    if (this.previewMachineBounds) { this.fitBoundsPreservingView(this.previewMachineBounds); return }
+    // UI M3 (new UI, lane B2): on a bed, Fit frames the active setup's stock and parts, not
+    // every bed's gear.
+    const bed = this.bedScene ? this.bedSceneBounds() : null
+    if (bed) {
+      this.fitBoundsPreservingView(bed)
+      return
+    }
     if (this.partGroups.size > 0) {
-      this.fitCameraToObject(this.workpieceGroup)
+      if (this.container.closest?.('.ui2-shell[data-workspace="simulate"]')) {
+        this.fitBoundsPreservingView(new THREE.Box3().setFromObject(this.workpieceGroup))
+      } else this.fitCameraToObject(this.workpieceGroup)
     }
   }
 
@@ -5138,6 +6465,8 @@ export class CNCViewport {
     this.camera.lookAt(target)
     this.controls.update() // damping still off: syncs controls, moves nothing
     this.controls.enableDamping = damping
+    if (this.previewMachineBounds) this.fitBoundsPreservingView(this.previewMachineBounds)
+    else if (this.container.closest?.('.ui2-shell[data-workspace="simulate"]')) this.fitAll()
   }
 
   /**
@@ -5168,8 +6497,13 @@ export class CNCViewport {
     if (this.orbitFocusActive) delta.sub(focusWorld)
     else delta.sub(this.controls.target)
 
+    const retainFit = this.visibleFitUntouched()
     this.controls.target.add(delta)
     this.camera.position.add(delta)
+    if (retainFit) {
+      this.lastVisibleFit!.bounds.translate(delta)
+      this.lastVisibleFit!.pose = this.saveCameraState()
+    }
     focusWorld.set(point.x, point.y, point.z).applyMatrix4(this.programFrameGroup.matrixWorld)
     this.orbitFocusActive = true
     this.camera.updateMatrixWorld(true)
@@ -5184,8 +6518,7 @@ export class CNCViewport {
         get camera() { return owner.camera },
         addObject: (object) => { this.scene.add(object) },
         removeObject: (object) => { this.scene.remove(object) },
-        // CAM renders continuously while active; scene edits paint on the next frame.
-        requestRender: () => {},
+        requestRender: () => { this.requestRender() },
         projectToCanvas: (point) => {
           const rect = this.renderer.domElement.getBoundingClientRect()
           const p = new THREE.Vector3(point.x, point.y, point.z).project(this.camera)
@@ -5242,6 +6575,9 @@ export class CNCViewport {
     // console without noise. See the matching '[camera-restore]' line at mount.
     if (this.cameraUserPositioned) {
       console.info(`[camera-restore] first-item fit SUPPRESSED (source=${source}, flag armed) — restored framing kept`)
+    } else if (this.bedScene) {
+      // UI M3 (new UI, lane B2): a bed frames its active setup once its bodies are in.
+      this.frameBedScene()
     } else {
       console.info(`[camera-restore] first-item fit FIRED (source=${source}, flag NOT armed) — framing to ISO`)
       this.fitCameraToObject(this.workpieceGroup)
@@ -5252,6 +6588,7 @@ export class CNCViewport {
   // controls.update() (view buttons, fit, restore). Coalesce to one save ~300ms
   // after the last change so a save reflects where the camera came to rest.
   private handleControlsChange = () => {
+    this.invalidateStockDetail()
     this.loadRenderRequested = true
     if (!this.cameraChangeHandler) return
     if (this.cameraChangeTimer) clearTimeout(this.cameraChangeTimer)
@@ -5280,14 +6617,15 @@ export class CNCViewport {
     // only — a graceful fallback, never a rejection.
     if (Number.isFinite(state.frustumSize) && (state.frustumSize as number) > 0) {
       this.frustumSize = state.frustumSize as number
-      const w = this.container.clientWidth || 1
-      const h = this.container.clientHeight || 1
+      const w = visibleFrame(this.container).width
+      const h = visibleFrame(this.container).height
       const aspect = w / h
       this.camera.left = -this.frustumSize * aspect / 2
       this.camera.right = this.frustumSize * aspect / 2
       this.camera.top = this.frustumSize / 2
       this.camera.bottom = -this.frustumSize / 2
     }
+    applyVisibleFrame(this.camera, this.container)
     this.camera.updateProjectionMatrix()
     this.controls.update()
   }
@@ -5474,7 +6812,7 @@ export class CNCViewport {
   /** World-space mm spanned by one screen pixel (orthographic camera). Public: the React
    *  dimension overlays scale their hit targets by it. */
   getWorldPerPixel(): number {
-    const h = this.container.clientHeight || 1
+    const h = this.viewportHeight ?? (this.container.clientHeight || 1)
     return (this.camera.top - this.camera.bottom) / (this.camera.zoom * h)
   }
 
@@ -5527,7 +6865,10 @@ export class CNCViewport {
     this.stockGroup.clear()
     this.fixedStockBoxes.clear()
     this.setSimulationToolpathPreview(null)
+    this.programOrbitCenter = null
     this.toolpathGroup.clear()
+    this.toolpathDrawnKey = null
+    this.toolpathDrawToken++
     this.resetToolpathPickState()
     this.wcsFixed = false
     this.exitWCSGizmoMode()
@@ -5815,6 +7156,23 @@ export class CNCViewport {
     return all.length ? new Float32Array(all) : null
   }
 
+  /** Design parts D5: a part's triangle corners in the part's OWN frame (before its position and
+   *  rotation), non-indexed, or null when the view holds no body for it. The nest lays these in
+   *  the pose it nests the part in. */
+  collectLocalPositions(geoId: string): Float32Array | null {
+    const partGroup = this.partGroups.get(geoId)
+    if (!partGroup) return null
+    const world = this.collectWorldPositions(geoId)
+    if (!world) return null
+    const toLocal = partGroup.matrixWorld.clone().invert()
+    const v = new THREE.Vector3()
+    for (let i = 0; i < world.length; i += 3) {
+      v.set(world[i], world[i + 1], world[i + 2]).applyMatrix4(toLocal)
+      world[i] = v.x; world[i + 1] = v.y; world[i + 2] = v.z
+    }
+    return world
+  }
+
   // Render 2-D loops placed on each layer's projectionPlane.
   // World-baked layers (STL projections, frame absent): (u,v) points are absolute
   // world XY; the group lives in scene root. Geometry-local layers (B-rep derives,
@@ -5876,7 +7234,7 @@ export class CNCViewport {
       const mapFn  = layerMapFn.get(loop.layerId)
       if (!mapFn) continue   // skip loops whose layer has no projectionPlane
       const hexStr = layerColor.get(loop.layerId) ?? asHex('--role-cut')
-      const color  = parseInt(hexStr.replace('#',''), 16)
+      const color  = readableOnCanvas(parseInt(hexStr.replace('#',''), 16), this.sceneTheme?.canvas ?? asNumber('--vp-canvas'))
       const vis    = layerVisible.get(loop.layerId) ?? true
       // depthTest off + renderOrder: these loops lie exactly ON model faces
       // (STL projection planes, B-rep derived planes), so depth-tested lines
@@ -5933,55 +7291,21 @@ export class CNCViewport {
   }
 
   // ---- Settle: find largest flat-area face and rest on it ----
+  // WO-3348: the cluster scan is scanFlatFaces, the same one pass the import
+  // stand-up offer reads (one scan, not a second copy), over the part's world
+  // triangles from collectWorldPositions (overlay meshes named '__...' are
+  // not the part and are not counted).
   settleToFloor(id: string) {
-    const group = this.partGroups.get(id)
-    if (!group) return
-
-    group.updateMatrixWorld(true)
-
-    let bestNormal: THREE.Vector3 | null = null
-    let bestArea = 0
-    const clusters = new Map<string, { normal: THREE.Vector3; area: number }>()
-
-    group.traverse((child) => {
-      if (!(child instanceof THREE.Mesh)) return
-      const geo = child.geometry as THREE.BufferGeometry
-      const pos = geo.attributes.position
-      const idx = geo.index
-
-      const processTriangle = (i0: number, i1: number, i2: number) => {
-        const a = new THREE.Vector3().fromBufferAttribute(pos, i0).applyMatrix4(child.matrixWorld)
-        const b = new THREE.Vector3().fromBufferAttribute(pos, i1).applyMatrix4(child.matrixWorld)
-        const c = new THREE.Vector3().fromBufferAttribute(pos, i2).applyMatrix4(child.matrixWorld)
-
-        const cross = b.clone().sub(a).cross(c.clone().sub(a))
-        const area = cross.length() / 2
-        const n = cross.normalize()
-        const key = `${Math.round(n.x * 10)},${Math.round(n.y * 10)},${Math.round(n.z * 10)}`
-
-        if (!clusters.has(key)) clusters.set(key, { normal: n.clone(), area: 0 })
-        clusters.get(key)!.area += area
-      }
-
-      if (idx) {
-        for (let i = 0; i < idx.count; i += 3)
-          processTriangle(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2))
-      } else {
-        for (let i = 0; i < pos.count; i += 3)
-          processTriangle(i, i + 1, i + 2)
-      }
-    })
-
-    clusters.forEach(({ normal, area }) => {
-      if (area > bestArea) { bestArea = area; bestNormal = normal.clone() }
-    })
-
-    if (bestNormal) this.layOnFace(id, bestNormal)
+    const positions = this.collectWorldPositions(id)
+    if (!positions) return
+    const { largest } = scanFlatFaces(positions)
+    if (largest) this.layOnFace(id, new THREE.Vector3(largest.normal.x, largest.normal.y, largest.normal.z))
   }
 
   // ---- Selection ----
   private handlePointerDown = (event: PointerEvent) => {
     this.mouseDownPos = { x: event.clientX, y: event.clientY }
+    this.clickGesture = { x: event.clientX, y: event.clientY, dragged: event.button !== 0, modified: event.ctrlKey || event.metaKey || event.altKey || event.shiftKey }
 
     // Check if the slice-plane drag handle was hit
     if (this.sliceDragHandle) {
@@ -6051,6 +7375,271 @@ export class CNCViewport {
   }
 
   /**
+   * M3 (B3): the operation whose drawn toolpath is under a client point, for
+   * the New UI's right-click menu; null on a miss. Like pickAtClientPosition it
+   * changes no selection and no hover.
+   */
+  pickOperationAtClientPosition(clientX: number, clientY: number): string | null {
+    if (this.inSketchView() || !this.toolpathGroup.visible || this.toolpathPickBodies.length === 0) return null
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1
+    this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1
+    this.raycaster.setFromCamera(this.mouse, this.camera)
+    const hit = this.resolveMovePickAtRay()
+    return hit !== null && 'operationId' in hit ? hit.operationId : null
+  }
+
+  // ── WO-3377: Select other and click-cycling ─────────────────────────────
+  // The list of everything a click at a point could pick, nearest first, the
+  // item a plain click picks today first. Plain selection lists parts then
+  // stocks; an armed loop pick lists loops; an armed face pick lists faces.
+  // Other modes (a part pick, a vertex pick, lay-on-face, the gizmos) keep
+  // their own clicks and list nothing.
+
+  /** What an armed pick session picks, for the New UI's right-click: null in plain selection. */
+  pickSessionKind(): 'loop' | 'brep' | null {
+    if (this.loopPickCallback) return 'loop'
+    if (this.brepPickKind) return 'brep'
+    return null
+  }
+
+  /** WO-3377: everything a click at this window point could pick, in click order (the first is
+   *  what a plain click picks). Changes no selection and no hover. */
+  pickStackAtClientPosition(clientX: number, clientY: number): PickCandidate[] {
+    if (this.inSketchView()) return []
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return []
+    this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1
+    this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1
+    this.raycaster.setFromCamera(this.mouse, this.camera)
+    return this.pickStackAtCurrentRay()
+  }
+
+  /** WO-3377: pick this item exactly as a click on it would (an armed pick toggles it; plain
+   *  selection selects it). The item keeps its identity: no re-resolution by position. */
+  commitPickCandidate(candidate: PickCandidate): void {
+    this.pickCycle = null
+    this.applyPickCandidate(candidate)
+  }
+
+  /** WO-3377: light the item a "Select other" entry stands for while the pointer is on the entry;
+   *  null puts the hover back. */
+  /** WO-3379: tint, on these parts, the faces a cutter coming down the tool axis cannot reach (they
+   *  face down, or the part lies straight above them), and say how many faces that is per part.
+   *  null (or an empty list) takes every tint away. View only: the tint is a child overlay that no
+   *  pick, export or toolpath reads. */
+  showUnreachableFaces(partIds: readonly string[] | null, tintEnabled = true): { faces: number; byPart: Record<string, number> } {
+    const stale: THREE.Object3D[] = []
+    this.workpieceGroup.traverse(o => { if (o.userData.isUnreachableTint === true) stale.push(o) })
+    for (const o of stale) {
+      o.parent?.remove(o)
+      const m = o as THREE.Mesh
+      m.geometry?.dispose()
+      ;(m.material as THREE.Material | undefined)?.dispose()
+    }
+    const byPart: Record<string, number> = {}
+    let faces = 0
+    for (const id of partIds ?? []) {
+      const group = this.partGroups.get(id)
+      if (!group || !group.visible) continue
+      group.updateMatrixWorld(true)
+      const meshes: THREE.Mesh[] = []
+      group.traverse(o => { if ((o as THREE.Mesh).isMesh && o.userData.isBodyPresentationMesh === true) meshes.push(o as THREE.Mesh) })
+      let partFaces = 0
+      for (const mesh of meshes) {
+        const geo = mesh.geometry
+        const pos = geo.getAttribute('position')
+        if (!pos) continue
+        const index = geo.getIndex()
+        const triCount = index ? index.count / 3 : pos.count / 3
+        // WO-3: the Setup card asks again on every project change (each operation status change
+        // during a Generate), so the answer is kept per body mesh until its geometry or place moves.
+        const positionVersion = pos instanceof THREE.InterleavedBufferAttribute ? pos.data.version : pos.version
+        const reachKey = `${positionVersion}/${index?.version ?? -1}/${mesh.userData.isBrepMesh === true}/${mesh.userData.isModelPickMesh === true}/${mesh.matrixWorld.elements.join(',')}`
+        let cached = unreachableByGeometry.get(geo)
+        if (cached?.key !== reachKey) {
+          const local = new Float32Array(triCount * 9)
+          const world = new Float32Array(triCount * 9)
+          const v = new THREE.Vector3()
+          for (let t = 0; t < triCount; t++) {
+            for (let k = 0; k < 3; k++) {
+              const vi = index ? index.getX(t * 3 + k) : t * 3 + k
+              v.fromBufferAttribute(pos, vi)
+              local.set([v.x, v.y, v.z], t * 9 + k * 3)
+              v.applyMatrix4(mesh.matrixWorld)
+              world.set([v.x, v.y, v.z], t * 9 + k * 3)
+            }
+          }
+          const faceOf = mesh.userData.isBrepMesh === true ? (t: number) => { const f = this.brepFaceIndexFromTriangle(mesh, t); return f >= 0 ? f : null }
+            : mesh.userData.isModelPickMesh === true ? (t: number) => { const f = this.modelFaceIndexFromTriangle(mesh, t); return f >= 0 ? f : null }
+            : undefined
+          cached = { key: reachKey, local, result: unreachableFaces(world, faceOf) }
+          unreachableByGeometry.set(geo, cached)
+        }
+        const { local, result } = cached
+        partFaces += result.faces
+        const hidden = result.triangles.reduce((a, b) => a + b, 0)
+        if (hidden === 0 || !tintEnabled) continue
+        const tinted = new Float32Array(hidden * 9)
+        let at = 0
+        for (let t = 0; t < triCount; t++) if (result.triangles[t]) { tinted.set(local.subarray(t * 9, t * 9 + 9), at); at += 9 }
+        const tintGeo = new THREE.BufferGeometry()
+        tintGeo.setAttribute('position', new THREE.BufferAttribute(tinted, 3))
+        const tint = new THREE.Mesh(tintGeo, new THREE.MeshBasicMaterial({
+          color: asNumber('--vp-overlay-warning'), transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide,
+          polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false,
+        }))
+        tint.name = `__unreachable_${id}`
+        tint.userData.isUnreachableTint = true
+        tint.raycast = () => {}
+        tint.renderOrder = 2
+        mesh.add(tint)
+      }
+      byPart[id] = partFaces
+      faces += partFaces
+    }
+    this.requestRender()
+    return { faces, byPart }
+  }
+
+  setPickCandidateHover(candidate: PickCandidate | null): void {
+    if (this.loopPickCallback) {
+      const id = candidate?.kind === 'loop' ? candidate.id : null
+      if (id !== this.loopPickHoverId) { this.loopPickHoverId = id; this.refreshLoopColors() }
+      return
+    }
+    if (this.brepPickKind) {
+      const key = candidate?.kind === 'brep' ? `${candidate.sel.geoId}|${candidate.sel.kind}|${candidate.sel.index}` : null
+      if (key !== this.brepHoverKey) { this.brepHoverKey = key; this.refreshBrepHoverOverlay() }
+      return
+    }
+    const id = candidate?.kind === 'part' ? candidate.id : null
+    if (id !== this.partPickHoverId) {
+      this.clearPartPickHover()
+      this.partPickHoverId = id
+      if (id) this.paintPartHighlight(id, true)
+    }
+  }
+
+  private pickCycle: PickCycle | null = null
+
+  private pickStackAtCurrentRay(): PickCandidate[] {
+    if (this.loopPickCallback) return this.loopStackAtCurrentRay()
+    if (this.brepPickKind) return this.brepStackAtCurrentRay()
+    if (this.partPickCallback || this.vertexPickCallback || this.stockCornerPickCallback || this.zeroPointChoiceCallback ||
+      this.tabEditCallbacks || this.interactionMode !== 'normal' || this.wcsGizmoSphere) return []
+    const hits = this.raycaster.intersectObjects(this.selectableObjects, true)
+    return selectionStack(hits.map(h => ({ partId: this.findPartId(h.object), stock: this.findStockTag(h.object) })), this.selectedPartId !== null)
+  }
+
+  /** Every loop the ray meets: outlines it crosses, then loops it pierces (nearest first, the
+   *  smaller of two on one plane first), the loop a click picks today first. */
+  private loopStackAtCurrentRay(): PickCandidate[] {
+    const first = this.resolveLoopPickAtCurrentRay()
+    const hits = this.raycaster.intersectObjects(this.selectableObjects, true)
+    const lines = hits.filter(h => h.object instanceof THREE.Line && !!h.object.name && this.loopPassesGeoGate(h.object)).map(h => h.object.name)
+    const pierced: { id: string; area: number; t: number }[] = []
+    for (const obj of this.selectableObjects) {
+      if (!(obj instanceof THREE.Line) || !obj.name || !this.loopPassesGeoGate(obj)) continue
+      const pts = this.worldPointsOfLine(obj)
+      if (pts.length < 3) continue
+      const hit = rayPierceLoop(pts, this.raycaster.ray.origin, this.raycaster.ray.direction)
+      if (hit != null) pierced.push({ id: obj.name, area: hit.area, t: hit.t })
+    }
+    pierced.sort((a, b) => (Math.abs(a.t - b.t) <= 1e-3 ? a.area - b.area : a.t - b.t))
+    const ids = [first, ...lines, ...pierced.map(p => p.id)].filter((id): id is string => id !== null)
+    return uniqueCandidates(ids.map(id => ({ kind: 'loop' as const, id })))
+  }
+
+  /** Every face the ray passes through on the solids the pick allows (hidden ones behind
+   *  included), the subshape a click picks today first. An edge-only pick lists that edge. */
+  private brepStackAtCurrentRay(): PickCandidate[] {
+    const first = this.resolveBrepHit()
+    const out: (PickCandidate | null)[] = [first ? { kind: 'brep', sel: first } : null]
+    if (this.brepPickKind === 'face' || this.brepPickKind === 'face-or-edge') {
+      const { meshes } = this.collectBrepObjects(this.brepPickAllowedGeoId)
+      for (const hit of this.raycaster.intersectObjects(meshes, false)) {
+        if (hit.faceIndex == null) continue
+        const mesh = hit.object as THREE.Mesh
+        if (mesh.userData.isModelPickMesh) {
+          const index = this.modelFaceIndexFromTriangle(mesh, hit.faceIndex)
+          const geoId = mesh.userData?.modelPickGeoId
+          if (index >= 0 && typeof geoId === 'string' && geoId) out.push({ kind: 'brep', sel: { geoId, kind: 'face', index, isModelFace: true } })
+        } else {
+          const index = this.brepFaceIndexFromTriangle(mesh, hit.faceIndex)
+          const geoId = mesh.userData?.brepGeoId
+          const surfaceType = (mesh.geometry.userData.faceTypes as Uint8Array | undefined)?.[index]
+          if (index >= 0 && typeof geoId === 'string' && geoId) out.push({ kind: 'brep', sel: { geoId, kind: 'face', index, surfaceType } })
+        }
+      }
+    }
+    return uniqueCandidates(out)
+  }
+
+  /** Pick one item as a click on it does. Returns whether it is now on (a toggling pick) or
+   *  selected (plain selection). */
+  private applyPickCandidate(c: PickCandidate): boolean {
+    if (c.kind === 'loop') {
+      if (!this.loopPickCallback) return false
+      const nowSelected = !this.pickedLoopIds.has(c.id)
+      if (nowSelected) this.pickedLoopIds.add(c.id)
+      else this.pickedLoopIds.delete(c.id)
+      this.refreshLoopColors()
+      this.loopPickCallback(c.id, nowSelected)
+      return nowSelected
+    }
+    if (c.kind === 'brep') {
+      if (!this.brepPickKind) return false
+      this.toggleBrepPick(c.sel)
+      return this.pickedBrepKeys.has(`${c.sel.geoId}|${c.sel.kind}|${c.sel.index}`)
+    }
+    if (this.moveSelectCallback && this.toolpathGroup.visible) {
+      this.moveSelectOverlay = this.disposeMoveOverlay(this.moveSelectOverlay)
+      this.moveSelectCallback(null)
+    }
+    if (c.kind === 'part') {
+      this.onPartSelect?.(c.id)
+      this.onFaceSelect?.(null)
+      return true
+    }
+    const assignmentPartId = this.selectedPartId
+    this.onPartSelect?.(null)
+    this.onFaceSelect?.(null)
+    this.onStockSelect?.(c.id, assignmentPartId)
+    return true
+  }
+
+  /** WO-3377 click-cycling: a click on the same spot as the last one, seeing the same list of two
+   *  or more, moves to the next item (a toggling pick lets go of the one the last click turned on).
+   *  Returns false when this click is not a cycle step, so the click goes on as it always has. */
+  private cyclePickAt(event: MouseEvent, stack: readonly PickCandidate[]): boolean {
+    const step = cycleStep(this.pickCycle ?? null, event.clientX, event.clientY, stack)
+    if (!step.cycled) return false
+    const prev = this.pickCycle!
+    const toggling = stack[0].kind === 'loop' || stack[0].kind === 'brep'
+    if (toggling && prev.turnedOn) {
+      const last = stack[prev.index]
+      const on = last.kind === 'loop' ? this.pickedLoopIds.has(last.id)
+        : last.kind === 'brep' ? this.pickedBrepKeys.has(`${last.sel.geoId}|${last.sel.kind}|${last.sel.index}`) : false
+      if (on) this.applyPickCandidate(last)
+    }
+    const next = stack[step.index]
+    const alreadyOn = next.kind === 'loop' ? this.pickedLoopIds.has(next.id)
+      : next.kind === 'brep' ? this.pickedBrepKeys.has(`${next.sel.geoId}|${next.sel.kind}|${next.sel.index}`) : false
+    const turnedOn = toggling && alreadyOn ? false : this.applyPickCandidate(next)
+    this.pickCycle = { x: event.clientX, y: event.clientY, keys: step.keys, index: step.index, turnedOn }
+    return true
+  }
+
+  /** Remember a plain (non-cycling) click's list, so the next click on the spot can cycle. */
+  private notePickCycle(event: MouseEvent, stack: readonly PickCandidate[], turnedOn: boolean): void {
+    this.pickCycle = stack.length > 1
+      ? { x: event.clientX, y: event.clientY, keys: stack.map(pickKey).join('\n'), index: 0, turnedOn }
+      : null
+  }
+
+  /**
    * WO-1503, relocated to navPresetController.ts by WO-1595 (rule (e): only
    * navigation may discriminate the right button). Called from the native
    * 'contextmenu' handler with that event's own client coordinates (its
@@ -6064,7 +7653,13 @@ export class CNCViewport {
     return this.navController.consumeRightButtonWasDrag(clientX, clientY, CLICK_DRAG_THRESHOLD_SQ_PX)
   }
 
-  private handleClick = (event: MouseEvent) => {
+  private handleClick = (event: MouseEvent) => { this.clickAt(event) }
+
+  /** The one click handler's body, as a prototype method (WO-3377) so a prototype test harness
+   *  runs the click the product runs (handleClick is an instance arrow property). */
+  private clickAt(event: MouseEvent) {
+    if (!isClick(event, this.clickGesture)) return
+    const onEmptyClick = isPlainClick(event, this.clickGesture) ? this.onEmptyClick : undefined
     // Sketch mode owns its own picking — suppress part/face selection.
     if (this.inSketchView()) return
     // Ignore if this was actually a drag (gizmo interaction or orbit)
@@ -6082,12 +7677,14 @@ export class CNCViewport {
     if (this.zeroPointChoiceCallback) {
       const choiceId = this.zeroPointChoiceAtCurrentRay()
       if (choiceId) this.zeroPointChoiceCallback(choiceId)
+      else if (this.raycaster.intersectObjects(this.selectableObjects, true).length === 0) onEmptyClick?.()
       return
     }
 
     if (this.stockCornerPickCallback) {
       const pick = this.stockCornerAtCurrentRay()
       if (pick) this.stockCornerPickCallback(pick)
+      else if (this.raycaster.intersectObjects(this.selectableObjects, true).length === 0) onEmptyClick?.()
       return
     }
 
@@ -6154,8 +7751,16 @@ export class CNCViewport {
             this.vertexPickCallback({ pos: { x: bestV.x, y: bestV.y, z: bestV.z } })
           }
         }
-      }
+      } else if (this.raycaster.intersectObjects(this.selectableObjects, true).length === 0) onEmptyClick?.()
       return
+    }
+
+    // A miss exits the New UI selection/action, after point pickers had their valid targets.
+    // A drawn toolpath move remains a hit even where there is no part underneath it.
+    if (onEmptyClick && this.raycaster.intersectObjects(this.selectableObjects, true).length === 0) {
+      const move = this.moveSelectCallback && this.toolpathGroup.visible && this.toolpathPickBodies.length > 0
+        ? this.resolveMovePickAtRay() : null
+      if (!move || !('operationId' in move)) { onEmptyClick(); return }
     }
 
     // Lay-on-face mode: apply the currently-hovered face cluster's orientation
@@ -6213,13 +7818,22 @@ export class CNCViewport {
 
     // B-rep face/edge pick mode: toggle subshape selection, no part selection
     if (this.brepPickKind) {
+      // WO-3377: a second click on the same spot moves to the next face under it
+      const stack = this.brepStackAtCurrentRay()
+      if (this.cyclePickAt(event, stack)) return
       this.handleBrepPickClick()
+      const first = stack[0]
+      this.notePickCycle(event, stack, first?.kind === 'brep' && this.pickedBrepKeys.has(`${first.sel.geoId}|${first.sel.kind}|${first.sel.index}`))
       return
     }
 
     // Loop-pick mode: toggle loop selection, don't do normal part selection
     if (this.loopPickCallback) {
+      // WO-3377: a second click on the same spot moves to the next loop under it
+      const stack = this.loopStackAtCurrentRay()
+      if (this.cyclePickAt(event, stack)) return
       const loopId = this.resolveLoopPickAtCurrentRay()
+      this.notePickCycle(event, stack, loopId !== null && !this.pickedLoopIds.has(loopId))
       if (loopId) {
         const nowSelected = !this.pickedLoopIds.has(loopId)
         if (nowSelected) this.pickedLoopIds.add(loopId)
@@ -6260,6 +7874,10 @@ export class CNCViewport {
       this.moveSelectCallback(null)
     }
     const hits = this.raycaster.intersectObjects(this.selectableObjects, true)
+    // WO-3377: a second click on the same spot selects the next part or stock under it
+    const stack = selectionStack(hits.map((h) => ({ partId: this.findPartId(h.object), stock: this.findStockTag(h.object) })), this.selectedPartId !== null)
+    if (this.cyclePickAt(event, stack)) return
+    this.notePickCycle(event, stack, true)
     const pick = resolveViewportPick(
       hits.map((h) => ({
         partId: this.findPartId(h.object),
@@ -6282,6 +7900,7 @@ export class CNCViewport {
       this.onFaceSelect?.(null)
       this.onStockSelect?.(pick.id, assignmentPartId)
     } else {
+      if (!isPlainClick(event, this.clickGesture)) return
       // Empty click: deselect both.
       this.onPartSelect?.(null)
       this.onFaceSelect?.(null)
@@ -6756,8 +8375,8 @@ export class CNCViewport {
     const MAX = 400    // never zoom so far out the hole is lost
     const span = Math.min(Math.max(maxDim * K, MIN), MAX)
 
-    const w = this.container.clientWidth || 1
-    const h = this.container.clientHeight || 1
+    const w = visibleFrame(this.container).width
+    const h = visibleFrame(this.container).height
     const aspect = w / h
 
     this.frustumSize = span
@@ -6766,6 +8385,7 @@ export class CNCViewport {
     this.camera.top = this.frustumSize / 2
     this.camera.bottom = -this.frustumSize / 2
     this.camera.zoom = 1
+    applyVisibleFrame(this.camera, this.container)
     this.camera.updateProjectionMatrix()
 
     // Preserve the current orbit orientation: reuse the existing view direction
@@ -6924,6 +8544,8 @@ export class CNCViewport {
         sel: { geoId: string; kind: 'face' | 'edge'; index: number; surfaceType?: number; isModelFace?: boolean } | null,
       ) => void)
     | null = null
+  /** A Pocket or Adaptive floor pick: the nearest hit being a level top, take the recessed floor behind it. */
+  private brepPickPrefersRecessedFloor = false
   /** Picked selections, keyed `${geoId}|${kind}|${index}`. */
   private pickedBrepKeys = new Set<string>()
   /** Highlight overlay objects, same keys as pickedBrepKeys. */
@@ -6946,6 +8568,7 @@ export class CNCViewport {
     this.brepPickCallback = kind ? (callback ?? null) : null
     this.brepPickAllowedGeoId = kind ? allowedGeoId : null
     this.brepPickHoverCallback = null
+    this.brepPickPrefersRecessedFloor = false
     if (kind) {
       // Hover preview while picking (idempotent: same handler ref across re-entries).
       this.renderer.domElement.addEventListener('mousemove', this.handleBrepHoverMove)
@@ -6974,6 +8597,12 @@ export class CNCViewport {
       | null,
   ) {
     this.brepPickHoverCallback = this.brepPickKind ? onHover : null
+  }
+
+  /** Pick on part for a Pocket or Adaptive: a click that would take a level top face takes the
+   *  recessed floor the ray reaches behind it. A no-op when no pick is armed; setBrepPickMode resets it. */
+  setBrepPickPrefersRecessedFloor(on: boolean) {
+    this.brepPickPrefersRecessedFloor = this.brepPickKind !== null && on
   }
 
   /** Sync the picked set from outside (store / wizard prefill), like setPickedLoops. */
@@ -7102,6 +8731,12 @@ export class CNCViewport {
     return null
   }
 
+  /** One ray hit as the floor preference reads it (world normal Z, facing, height). */
+  private rayFaceHit(h: THREE.Intersection): RayFaceHit {
+    const normal = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 0, 0)
+    return { front: normal.dot(this.raycaster.ray.direction) < 0, normalZ: normal.z, z: h.point.z }
+  }
+
   // Resolve the subshape under the current raycaster ray for the active pick
   // kind. The CALLER positions the ray (click handler sets it from the click;
   // the hover handler sets it from the move). Shared so hover previews exactly
@@ -7121,8 +8756,9 @@ export class CNCViewport {
     } | null = null
     let faceDistance = Infinity
     if (kind === 'face' || kind === 'face-or-edge') {
-      const hits = this.raycaster.intersectObjects(meshes, false)
-      const hit = hits.find((h) => h.faceIndex != null)
+      const hits = this.raycaster.intersectObjects(meshes, false).filter((h) => h.faceIndex != null)
+      let hit = hits[0]
+      if (hit && this.brepPickPrefersRecessedFloor) hit = hits[recessedFloorHit(hits.map((h) => this.rayFaceHit(h)))] ?? hit
       if (hit) {
         faceDistance = hit.distance
         const mesh = hit.object as THREE.Mesh
@@ -7197,6 +8833,11 @@ export class CNCViewport {
   private handleBrepPickClick() {
     const sel = this.resolveBrepHit()
     if (!sel) return
+    this.toggleBrepPick(sel)
+  }
+
+  /** Toggle one subshape in the armed brep pick and report it (a click's, or Select other's). */
+  private toggleBrepPick(sel: BrepPickSelection) {
     const key = `${sel.geoId}|${sel.kind}|${sel.index}`
     const nowSelected = !this.pickedBrepKeys.has(key)
     if (nowSelected) this.pickedBrepKeys.add(key)
@@ -7545,6 +9186,17 @@ export class CNCViewport {
   // Consulted by add2DGeometry too, so scene rebuilds (undo / project reload)
   // during an open sketch keep the layer hidden.
   private sketchEditLayerId: string | null = null
+  /** WO-3357: the open sketch's layer ids, split from sketchEditLayerId (their
+   *  joined key) and cached on it. Derived rather than a second field so the
+   *  key stays the one source of truth. */
+  private sketchEditLayerIdsCache?: { key: string | null; ids: ReadonlySet<string> }
+  private sketchEditLayerIds(): ReadonlySet<string> {
+    const key = this.sketchEditLayerId ?? null
+    if (this.sketchEditLayerIdsCache?.key !== key) {
+      this.sketchEditLayerIdsCache = { key, ids: new Set(key ? key.split(SKETCH_EDIT_LAYER_SEPARATOR) : []) }
+    }
+    return this.sketchEditLayerIdsCache.ids
+  }
 
   private static readonly Z2D = 0.3   // mm above table to avoid z-fighting
 
@@ -7586,12 +9238,12 @@ export class CNCViewport {
 
     for (const loop of loops) {
       const hexStr = layerColor.get(loop.layerId) ?? asHex('--vp-loop-default')
-      const color  = parseInt(hexStr.replace('#', ''), 16)
+      const color  = readableOnCanvas(parseInt(hexStr.replace('#', ''), 16), this.sceneTheme?.canvas ?? asNumber('--vp-canvas'))
       const mat    = new THREE.LineBasicMaterial({ color, linewidth: 1 })
       mat.toneMapped = false            // render at true sRGB, not through ACES tone mapping
       mat.needsUpdate = true
       mat.visible  = (layerVisible.get(loop.layerId) ?? true) &&
-                     loop.layerId !== this.sketchEditLayerId
+                     !this.sketchEditLayerIds().has(loop.layerId)
       mat.userData.origColor = color   // saved for highlight restore
 
       // Register material so layer toggles can find it
@@ -7782,7 +9434,7 @@ export class CNCViewport {
     for (const loop of loops) {
       if (loop.points.length < 2) continue
       const hexStr = layerColor.get(loop.layerId) ?? asHex('--vp-loop-default')
-      const color  = parseInt(hexStr.replace('#', ''), 16)
+      const color  = readableOnCanvas(parseInt(hexStr.replace('#', ''), 16), this.sceneTheme?.canvas ?? asNumber('--vp-canvas'))
       const mat    = new THREE.LineBasicMaterial({ color, linewidth: 1 })
       mat.toneMapped = false
       mat.userData.origColor = color   // saved for picked-loop highlight restore
@@ -7887,7 +9539,7 @@ export class CNCViewport {
     const mats = this.geometry2dLayerMats.get(geoId)?.get(layerId)
     if (mats) {
       this.layer2dRequestedVisible.set(`${geoId}|${layerId}`, visible)
-      const effective = visible && layerId !== this.sketchEditLayerId
+      const effective = visible && !this.sketchEditLayerIds().has(layerId)
       for (const m of mats) m.visible = effective
     }
 
@@ -7930,18 +9582,20 @@ export class CNCViewport {
    * rebuilds during an open sketch (undo reload, bake refresh) re-apply it;
    * the layer's REQUESTED visibility survives and is restored on clear.
    */
-  setSketchEditingLayer(layerId: string | null) {
-    if (this.sketchEditLayerId === layerId) return
-    const prev = this.sketchEditLayerId
-    this.sketchEditLayerId = layerId
-    for (const affected of [prev, layerId]) {
-      if (!affected) continue
+  setSketchEditingLayer(layerKey: string | null) {
+    if (this.sketchEditLayerId === layerKey) return
+    const prev = this.sketchEditLayerIds()
+    this.sketchEditLayerId = layerKey
+    // WO-3357: a sketch holds many layers; the key is their ids joined by
+    // SKETCH_EDIT_LAYER_SEPARATOR (lib/sketch/editingLayer).
+    const now = this.sketchEditLayerIds()
+    for (const affected of new Set([...prev, ...now])) {
       for (const [geoId, layerMap] of this.geometry2dLayerMats) {
         const mats = layerMap.get(affected)
         if (!mats) continue
         const requested =
           this.layer2dRequestedVisible.get(`${geoId}|${affected}`) ?? true
-        const effective = requested && affected !== this.sketchEditLayerId
+        const effective = requested && !now.has(affected)
         for (const m of mats) m.visible = effective
       }
     }
@@ -8031,13 +9685,17 @@ export class CNCViewport {
 
   private updateSelectableObjects() {
     this.selectableObjects = []
-    this.partGroups.forEach((group) => {
+    const bedHidden = this.bedHidden ?? new Set<string>()
+    const bedStocks = this.bedScene?.stockIds ?? null
+    this.partGroups.forEach((group, id) => {
+      if (bedHidden.has(id)) return
       group.traverse((child) => {
         if (child instanceof THREE.Mesh) this.selectableObjects.push(child)
         if (child instanceof THREE.Line && child.name) this.selectableObjects.push(child)
       })
     })
-    this.geometry2dGroups.forEach((group) => {
+    this.geometry2dGroups.forEach((group, id) => {
+      if (bedHidden.has(id)) return
       group.traverse((child) => {
         if (child instanceof THREE.Line) this.selectableObjects.push(child)
       })
@@ -8061,7 +9719,8 @@ export class CNCViewport {
     // admits movable fixed stocks during ordinary selection, and admits
     // non-movable auto stocks only while an existing selected part makes the
     // click an owning-stock assignment. Geometry still wins on overlap.
-    this.fixedStockBoxes.forEach((group) => {
+    this.fixedStockBoxes.forEach((group, id) => {
+      if (bedStocks && !bedStocks.includes(id)) return
       group.traverse((child) => {
         if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
           this.selectableObjects.push(child)
@@ -8092,8 +9751,9 @@ export class CNCViewport {
 
   getStockBounds(stockId?: string): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
     let target: THREE.Object3D | null = null
-    if (stockId && this.fixedStockBoxes.has(stockId)) {
-      target = this.fixedStockBoxes.get(stockId)!
+    if (stockId !== undefined) {
+      target = this.fixedStockBoxes.get(stockId) ?? null
+      if (!target) return null
     }
     const box = target
       ? new THREE.Box3().setFromObject(target)
@@ -9237,6 +10897,7 @@ export class CNCViewport {
       const planeMesh = this.slicePlaneGroup?.getObjectByName('__slice_plane_mesh__') as THREE.Mesh | undefined
       if (planeMesh) planeMesh.position.z = this.slicePlaneZ
       this.slicePreviewCallback?.()
+      this.requestRender()
     })
   }
 
@@ -9424,10 +11085,39 @@ export class CNCViewport {
    *  second listener lifecycle for dispose() to track. */
   private syncThemeIfChanged() {
     if (typeof document === 'undefined' || !document.documentElement) return
-    const attr = `${document.documentElement.getAttribute('data-theme') ?? ''}|${document.documentElement.getAttribute('data-color-mode') ?? ''}`
+    const attr = sceneColourAttr()
     if (attr === this.lastSeenThemeAttr) return
     this.lastSeenThemeAttr = attr
     this.loadRenderRequested = true
+    this.refreshThemeColors()
+    // Drawn toolpaths take the new theme's (and the WO-3374 palette's) role colours at once.
+    this.recolorToolpaths()
+  }
+
+  /** WO-3374: repaint every drawn toolpath line, cap and done-dimmed line in the role colours in
+   *  use now. Geometry, visibility and picking are untouched. */
+  private recolorToolpaths() {
+    const paint = (root: THREE.Object3D) => root.traverse(object => {
+      const role = object.userData.toolpathRole as string | undefined
+      const material = (object as THREE.LineSegments).material as THREE.LineBasicMaterial | undefined
+      if (role === undefined || !material?.color) return
+      material.color.setHex(roleColor(role))
+    })
+    // Method-only legacy tests use Object.create(CNCViewport.prototype): no group yet, nothing drawn.
+    if (this.toolpathGroup) paint(this.toolpathGroup)
+    if (this.simulationToolpathGroup) paint(this.simulationToolpathGroup)
+    for (const [key, split] of this.getToolpathDoneSplits()) {
+      split.color = roleColor(key.split(':')[0])
+      const dimmed = split.dimmed?.material as THREE.LineBasicMaterial | undefined
+      dimmed?.color.set(new THREE.Color(split.color).lerp(new THREE.Color(asNumber('--vp-canvas')), 0.7))
+    }
+  }
+
+  /** Control preview in the New UI: the ground and grid colours come from the shell's theme (its
+   *  `--view`, `--view-grid` and `--view-grid2`), so the scene follows dark, amber and light. null
+   *  gives the viewport's own tokens back. */
+  setSceneTheme(theme: { canvas: number; grid: number; gridAccent: number } | null) {
+    this.sceneTheme = theme
     this.refreshThemeColors()
   }
 
@@ -9442,9 +11132,12 @@ export class CNCViewport {
    *  path is harmless -- it cannot make a rapid look like a cut or move the
    *  axis convention, it just happens to run again. */
   private refreshThemeColors() {
-    this.renderer.setClearColor(asNumber('--vp-canvas'))
+    this.renderer.setClearColor(this.sceneTheme?.canvas ?? asNumber('--vp-canvas'))
     this.buildGrid()
+    // Theme-only stock reconstruction has identical bounds and toolpaths.
+    const detailSource = this.stockDetailSource
     this.rebuildStock()
+    this.setStockDetailSource(detailSource)
     this.refreshZeroPointChoiceTheme()
   }
 
@@ -9454,19 +11147,162 @@ export class CNCViewport {
   private loadRenderRequested = false
   private requestLoadRender = () => { this.loadRenderRequested = true }
 
+  // UI M3 (lane B9): draw on demand. The loop still polls (cheap: theme, damping), but with
+  // renderOnDemand on it draws only when something asked for a frame -- an input event, a camera
+  // move, a resize/theme change, a live sketch session, or any call into this class that can
+  // change the scene (installRenderOnCall). An idle view draws nothing, so an awaited Save step
+  // never waits behind a GPU frame. Off = the old every-frame draw, unchanged.
+  private renderOnDemand = false
+  private sceneChanged = true
+  // True while the loop's own calls run: those never count as a change.
+  private inLoop = false
+
+  /** UI M3 (B9): draw only when something changed (true) or every frame (false). */
+  setRenderOnDemand(on: boolean): void {
+    this.renderOnDemand = on
+  }
+
+  /** UI M3 (B9): ask for one frame. For code that edits the scene without calling a method here
+   *  (an overlay attached straight to the scene). */
+  requestRender(): void {
+    this.loadRenderRequested = true
+  }
+
+  /** UI M3 (B9): every scene write reaches the view through a method of this class (the store,
+   *  React hosts, Play and live machine moves all call in), so a call is the change signal, the
+   *  same way UI-74 refused an event list for the depth fit: a list naming every writer is a list
+   *  with a hole in it. Pure reads are left alone so a per-frame reader (the cube, sketch labels)
+   *  cannot keep the view drawing; an async write marks again when it settles. Looked up on the
+   *  prototype at call time so prototype spies keep working. */
+  private installRenderOnCall(): void {
+    const reads = /^(?:get|is|has|can|supports)[A-Z]|ToScreen$|^saveCameraState$|^constructor$/
+    const self = this as unknown as Record<string, unknown>
+    const seen = new Set<string>()
+    for (let proto = Object.getPrototypeOf(this) as Record<string, unknown> | null;
+      proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto) as Record<string, unknown> | null) {
+      const owner = proto
+      for (const name of Object.getOwnPropertyNames(owner)) {
+        if (seen.has(name)) continue
+        seen.add(name)
+        const method = Object.getOwnPropertyDescriptor(owner, name)?.value
+        if (typeof method !== 'function' || reads.test(name) || Object.hasOwn(self, name)) continue
+        const mark = () => { if (!this.inLoop) this.sceneChanged = true }
+        Object.defineProperty(self, name, {
+          configurable: true, writable: true,
+          value: function (this: unknown, ...args: unknown[]) {
+            mark()
+            const out = (owner[name] as (...a: unknown[]) => unknown).apply(this, args)
+            if (out instanceof Promise) out.then(mark, mark)
+            return out
+          },
+        })
+      }
+    }
+  }
+
+  /** Window resizing paints an idle on-demand view immediately. */
+  private handleWindowResize = () => { this.paintForCapture() }
+  /** Preview capture paints only its own viewport and reads it before the buffer is discarded. */
+  private handleThumbnailCapture = () => { if (!this.renderSuspended) this.drawFrame() }
+  private paintForCapture() {
+    if (this.renderOnDemand && !this.renderSuspended) this.drawFrame()
+  }
+
+  private wantsFrame(moved: boolean): boolean {
+    if (setupLoadInProgress()) return this.loadRenderRequested
+    if (!this.renderOnDemand) return true
+    return this.loadRenderRequested || this.sceneChanged || moved || this.sketcher.isActive()
+  }
+
+  // Only the Control preview opts in. Reserve most of the renderer's time for
+  // status delivery and DOM paints; a slow decorative frame postpones the next
+  // one without postponing status or consuming/dropping a pending scene change.
+  private readonly frameBudgetMs?: number
+  private nextBudgetFrameAt = 0
+  private previousLoopAt = 0
+  private budgetDrewLastTick = false
+  private budgetLateSince: number | null = null
+  private viewportWidth?: number
+  private viewportHeight?: number
+
   private startRenderLoop() {
-    const animate = () => {
+    // A suspended workspace's wall time is not the cost of its last frame.
+    this.previousLoopAt = 0
+    this.nextBudgetFrameAt = 0
+    this.budgetDrewLastTick = false
+    this.budgetLateSince = null
+    const animate = (frameTime?: number) => {
       this.animFrameId = requestAnimationFrame(animate)
-      this.syncThemeIfChanged()
-      this.controls.update()
-      if (setupLoadInProgress() && !this.loadRenderRequested) return
-      this.loadRenderRequested = false
+      if (this.contextRecovery?.lost) return
+      const started = performance.now()
+      const budget = this.frameBudgetMs
+      if (budget !== undefined) {
+        // The next rAF also sees native paint/composite cost, which is absent
+        // from the synchronous WebGL call's duration.
+        const gap = started - this.previousLoopAt
+        if (this.budgetDrewLastTick && gap > 50) {
+          this.nextBudgetFrameAt = Math.max(this.nextBudgetFrameAt, started + gap * 3)
+        }
+        this.previousLoopAt = started
+        this.budgetDrewLastTick = false
+        if (started < this.nextBudgetFrameAt) return
+        // Yield before scene traversal and camera updates as well as drawing.
+        // Checking after them still charged a late DRO frame for preview work.
+        // Even a clean scene's synchronization walks its groups. A late
+        // frame yields that work too, within the same bounded deadline.
+        if (frameTime !== undefined && started - frameTime > budget) {
+          this.budgetLateSince ??= started
+          if (started - this.budgetLateSince < 100) return
+        } else this.budgetLateSince = null
+      }
+      const outer = this.inLoop
+      this.inLoop = true
+      try {
+        this.syncThemeIfChanged()
+        const moved = this.controls.update() === true
+        // A clean on-demand Control frame has nothing to synchronize. Walking
+        // the rendered meshes still builds signatures and temporary arrays;
+        // doing that every idle tick creates garbage while status is live.
+        // Setters, theme changes and controls already request dirty frames.
+        if (budget !== undefined && !this.wantsFrame(moved)
+          && this.renderedDisplay?.refining !== true && this.contactShading?.refining !== true) {
+          this.budgetLateSince = null
+          return
+        }
+        this.renderedDisplay?.sync(this.getRenderedPartGroups())
+        const changed = this.renderedDisplay?.active === true
+          && (this.loadRenderRequested || moved || this.sketcher.isActive())
+        if (changed) this.renderedDisplay?.reset()
+        const refine = !changed && this.renderedDisplay?.refining === true && !setupLoadInProgress()
+        if (this.wantsFrame(moved) || refine || this.contactShading?.refining === true) {
+          this.budgetLateSince = null
+          this.drawFrame(refine)
+          if (budget !== undefined) {
+            this.budgetDrewLastTick = true
+            const cost = performance.now() - started
+            this.nextBudgetFrameAt = started + Math.max(1000 / 30, cost > budget ? cost * 4 : 0)
+          }
+        } else this.budgetLateSince = null
+      } finally {
+        this.inLoop = outer
+      }
+    }
+    animate()
+  }
+
+  private drawFrame(refine = false) {
+    if (this.contextRecovery?.lost) return
+    this.loadRenderRequested = false
+    this.sceneChanged = false
+    const outer = this.inLoop
+    this.inLoop = true
+    try {
       {
         const dpr = this.renderer.getPixelRatio()
         this.sketcher.onFrame(
           this.getWorldPerPixel(),
-          (this.container.clientWidth || 1) * dpr,
-          (this.container.clientHeight || 1) * dpr,
+          (this.viewportWidth ?? (this.container.clientWidth || 1)) * dpr,
+          (this.viewportHeight ?? (this.container.clientHeight || 1)) * dpr,
         )
       }
       // Voxel stock sim (ADR-0028): refresh the per-frame ray direction so the
@@ -9477,10 +11313,16 @@ export class CNCViewport {
       // immediately before the draw it applies to. Fitting earlier would fit the
       // PREVIOUS frame's scene and let a surface that moved this frame render
       // clipped for one frame.
+      if (this.bedScene) this.enforceBedScene()
       this.applyCameraDepthFit()
-      this.renderer.render(this.scene, this.camera)
+      if (this.renderedDisplay) {
+        this.renderedDisplay.sync(this.getRenderedPartGroups())
+        this.renderedDisplay.render(refine)
+      } else if (this.contactShading) this.contactShading.render(this.renderer, this.scene, this.camera)
+      else this.renderer.render(this.scene, this.camera)
+    } finally {
+      this.inLoop = outer
     }
-    animate()
   }
 
   /** WO INT-13B (spec 3.2 step 5): true while this host is the SUSPENDED
@@ -9559,15 +11401,19 @@ export class CNCViewport {
   }
 
   private handleResize() {
+    this.invalidateStockDetail()
     this.loadRenderRequested = true
     const w = this.container.clientWidth
     const h = this.container.clientHeight
     if (w === 0 || h === 0) return
-    const aspect = w / h
+    this.viewportWidth = w
+    this.viewportHeight = h
+    const aspect = visibleFrame(this.container).width / visibleFrame(this.container).height
     this.camera.left = -this.frustumSize * aspect / 2
     this.camera.right = this.frustumSize * aspect / 2
     this.camera.top = this.frustumSize / 2
     this.camera.bottom = -this.frustumSize / 2
+    applyVisibleFrame(this.camera, this.container)
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h)
     // Stock edges use the fat-line addon (LineSegments2 + LineMaterial), whose
@@ -9600,10 +11446,19 @@ export class CNCViewport {
   }
 
   dispose() {
+    this.contextRecovery?.dispose()
+    this.stopAoRefresh()
+    this.renderedDisplay?.dispose()
+    this.contactShading?.dispose()
+    this.setStockDetailSource(null)
     for (const event of ['pointermove', 'pointerdown', 'pointerup', 'click', 'wheel', 'keydown']) {
       this.container.removeEventListener(event, this.requestLoadRender)
     }
     cancelAnimationFrame(this.animFrameId)
+    if (this.shaderWarmupId !== null) window.cancelIdleCallback(this.shaderWarmupId)
+    window.removeEventListener('resize', this.handleWindowResize)
+    this.renderer.domElement.removeEventListener('liencam:capture-preview', this.handleThumbnailCapture)
+    this.stopObservingFitFrame()
     this.stopObservingRendererDpr()
     window.removeEventListener('keydown', this.handlePartMoveModifierKey)
     window.removeEventListener('keyup', this.handlePartMoveModifierKey)
@@ -9615,6 +11470,8 @@ export class CNCViewport {
     this.setContourTabMarkers(null)
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown)
     this.renderer.domElement.removeEventListener('click', this.handleClick)
+    this.renderer.domElement.removeEventListener('pointermove', this.trackSelectionDrag)
+    this.renderer.domElement.removeEventListener('pointercancel', this.cancelSelectionClick)
     this.renderer.domElement.removeEventListener('mousemove', this.handleMoveHoverMove)
     this.renderer.domElement.removeEventListener('mousemove', this.handleMouseMove)
     this.clearSimulationToolpathObjects()
@@ -9625,7 +11482,7 @@ export class CNCViewport {
     // Remove nav interceptors (modifier pointerdown remapper + invert wheel
     // listener + _pan patch) before disposing controls so nothing dangles on
     // the detached canvas.
-    this.navController.dispose()
+    this.cncNav.dispose()
     if (this.cameraChangeTimer) { clearTimeout(this.cameraChangeTimer); this.cameraChangeTimer = null }
     this.cameraChangeHandler = null
     this.controls.removeEventListener('change', this.handleControlsChange)
@@ -9660,6 +11517,8 @@ export class CNCViewport {
     this.sectionCaps?.dispose()
     this.sectionCaps = null
     // GEO-23 L1: free the PMREM environment texture (detaches scene.environment).
+    this.environmentDisposed = true
+    if (this.environmentTimer !== null) clearTimeout(this.environmentTimer)
     this.viewportEnvironment?.dispose()
     this.viewportEnvironment = null
     this.renderer.forceContextLoss?.()

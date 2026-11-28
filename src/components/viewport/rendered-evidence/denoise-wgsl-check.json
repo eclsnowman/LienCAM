@@ -1,0 +1,29 @@
+{
+  "adapter": "google swiftshader",
+  "size": [
+    317,
+    239
+  ],
+  "maxAbs": 5.364418029785156e-7,
+  "maxRel": 7.524156034228031e-7,
+  "changedValues": 197742,
+  "cpuReferenceMs": 774.4000000000233,
+  "gpuTimings": [
+    {
+      "uploadMs": 5.800000000046566,
+      "gpuMs": 573.3000000000466,
+      "totalMs": 579.1000000000931
+    },
+    {
+      "uploadMs": 3.799999999930151,
+      "gpuMs": 539,
+      "totalMs": 542.7999999999302
+    },
+    {
+      "uploadMs": 3.800000000046566,
+      "gpuMs": 589.1999999999534,
+      "totalMs": 593
+    }
+  ],
+  "source": "a5f37f080e4842f553075a52f50801c645cc8433"
+}

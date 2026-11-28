@@ -71,7 +71,8 @@ const PROJECT_GEOMETRY_SOURCE = join(SRC_ROOT, 'components', 'model3d', 'workben
 const PROJECT_CONTROLLER_SOURCE = join(SRC_ROOT, 'lib', 'sketch', 'sketcher', 'toolController.ts')
 const PROJECT_SKETCHER_INDEX_SOURCE = join(SRC_ROOT, 'lib', 'sketch', 'sketcher', 'index.ts')
 const PROJECT_SKETCHER_PORTS_SOURCE = join(SRC_ROOT, 'lib', 'sketch', 'sketcher', 'ports.ts')
-const PROJECT_PAGE_SOURCE = join(SRC_ROOT, 'components', 'model3d', 'SolidsWorkbenchPage.tsx')
+// WO-3300: the page's Project adapter (sketchSessionStore.bindDeps) now lives in the page's split file
+const PROJECT_PAGE_SOURCE = join(SRC_ROOT, 'components', 'model3d', 'runtime', 'tools', 'useDraftApply.ts')
 const PROJECT_SESSION_STORE_SOURCE = join(
   SRC_ROOT, 'components', 'model3d', 'workbench', 'sketchSessionStore.ts',
 )
@@ -213,7 +214,8 @@ const FIXTURE_KEPT_MEASURE_HOVER = `
 // its `workbench/**` mount helpers. Everything else under model3d (Lab3DView, UI4Demo, ...) is a
 // SEPARATE consumer with its own legitimate pointer bindings and is deliberately out of this net's
 // scope (nets a/b/c still cover the legacy verbs tree-wide).
-const SEVERING_TARGET_SUBPATHS = ['/model3d/SolidsWorkbenchPage.tsx', '/model3d/workbench/']
+// (WO-3300: and the files the page was split into, under model3d/runtime/)
+const SEVERING_TARGET_SUBPATHS = ['/model3d/SolidsWorkbenchPage.tsx', '/model3d/workbench/', '/model3d/runtime/']
 const isSeveringTarget = (f: string): boolean => SEVERING_TARGET_SUBPATHS.some((s) => slash(f).includes(s))
 
 /** The ONLY pointer/mouse event bindings the page's own canvas may carry. `onClick` is the pick-mode
@@ -230,6 +232,26 @@ const FORBIDDEN_RAW_EVENTS = new Set([
   'pointerdown', 'pointerup', 'pointerleave', 'pointercancel',
   'mousedown', 'mouseup', 'dblclick', 'contextmenu',
 ])
+
+/** 11-10 (be26e6cdf6): the canvas tells a click from a camera drag by recording where the press
+ *  started (onPointerDown) and that it was cancelled (onPointerCancel). Such a handler only writes the
+ *  `clickGesture` ref and calls nothing, so it can never drive a sketch gesture. Any call in it, or
+ *  any other ref, is still a violation. */
+function isClickGestureRecorder(name: string, attr: ts.JsxAttribute, sf: ts.SourceFile): boolean {
+  if (name !== 'onPointerDown' && name !== 'onPointerCancel') return false
+  const body = attr.initializer?.getText(sf) ?? ''
+  const calls = [...body.matchAll(/([A-Za-z_$][\w$.]*)\s*\(/g)].map((m) => m[1]).filter((callee) => callee !== 'if')
+  return body.includes('clickGesture.current') && calls.length === 0
+}
+
+/** P1-90 / 410f99195a: leaving the scene clears only the idle design
+ * highlight. Keep the exact null-only call; a leave handler driving any
+ * gesture, or adding any other work, must still fail this boundary. */
+function isIdleHoverClear(name: string, attr: ts.JsxAttribute, sf: ts.SourceFile, label: string, tag: string): boolean {
+  return tag === 'canvas' && label.endsWith('/model3d/runtime/view/SceneView.tsx')
+    && name === 'onPointerLeave'
+    && attr.initializer?.getText(sf).replace(/\s+/g, '') === '{()=>handleIdleDesignHover(null)}'
+}
 
 /** AST-walk a source string and return every canvas pointer-ownership violation, by construction. */
 function canvasPointerBindingViolations(src: string, label: string): string[] {
@@ -248,7 +270,7 @@ function canvasPointerBindingViolations(src: string, label: string): string[] {
       for (const attr of node.attributes.properties) {
         if (!ts.isJsxAttribute(attr)) continue
         const name = attr.name.getText(sf)
-        if (POINTER_MOUSE_EVENT_PROP.test(name) && !ALLOWED_CANVAS_EVENT_PROPS.has(name)) {
+        if (POINTER_MOUSE_EVENT_PROP.test(name) && !ALLOWED_CANVAS_EVENT_PROPS.has(name) && !isClickGestureRecorder(name, attr, sf) && !isIdleHoverClear(name, attr, sf, label, tag)) {
           out.push(`${label}: <${tag}> binds ${name} (only ${[...ALLOWED_CANVAS_EVENT_PROPS].join('/')} allowed on any element in the severing target)`)
         }
       }
@@ -939,7 +961,7 @@ function projectCapabilityPlacementScan(sources: readonly ProjectCapabilitySourc
       candidate.location
       + (canonicalOwner
         ? ' host resolver adapter owner violation: bindDeps receiver does not resolve to canonical sketchSessionStore import'
-        : ' noncanonical host resolver adapter owner: expected SolidsWorkbenchPage.tsx'),
+        : ' noncanonical host resolver adapter owner: expected runtime/tools/useDraftApply.ts (the workbench page)'),
     )
   }
   const forwarderBodies: ProjectCapabilityBody[] = []
@@ -1333,6 +1355,9 @@ describe('WO SKC-15C: the workbench has exactly one sketch draw machine, and it 
   })
 
   it('(d) non-vacuity: the auditor\'s evasions each trip the binding-boundary net', () => {
+    const scene = '/src/components/model3d/runtime/view/SceneView.tsx'
+    expect(canvasPointerBindingViolations('const jsx = <canvas onPointerLeave={() => handleIdleDesignHover(null)} />', scene)).toEqual([])
+    expect(canvasPointerBindingViolations('const jsx = <canvas onPointerLeave={() => { handleIdleDesignHover(null); renamedDraw() }} />', scene)).toHaveLength(1)
     // Renamed-verb pointerdown owner: nets (a)/(b)/(c) all pass it (proving why (d) is needed)...
     expect(handlesSketchPointer(FIXTURE_RENAMED_POINTERDOWN)).toBe(false)
     expect(BANNED_CALLS.some((c) => c.test(FIXTURE_RENAMED_POINTERDOWN))).toBe(false)
@@ -1473,9 +1498,9 @@ describe('WO SKC-15C: the workbench has exactly one sketch draw machine, and it 
     const page = readFileSync(PROJECT_PAGE_SOURCE, 'utf8')
     const shadowed = replaceExactlyOnce(
       page,
-      "import { sketchSessionStore } from './workbench/sketchSessionStore'",
+      "import { sketchSessionStore } from '../../workbench/sketchSessionStore'",
       [
-        "import { sketchSessionStore as importedSketchSessionStore } from './workbench/sketchSessionStore'",
+        "import { sketchSessionStore as importedSketchSessionStore } from '../../workbench/sketchSessionStore'",
         'const sketchSessionStore = { bindDeps: importedSketchSessionStore.bindDeps }',
       ].join('\n'),
     )
@@ -1483,7 +1508,7 @@ describe('WO SKC-15C: the workbench has exactly one sketch draw machine, and it 
       projectSourceOverrides(PROJECT_PAGE_SOURCE, shadowed),
     ))
     const violations = scan.violations.join('\n')
-    expect(violations).toContain('/model3d/SolidsWorkbenchPage.tsx:')
+    expect(violations).toContain('/model3d/runtime/tools/useDraftApply.ts:')
     expect(violations).toContain('bindDeps receiver does not resolve to canonical sketchSessionStore import')
     expect(scan.adapterCount, 'shadowed store wrapper is not canonical').toBe(0)
   }, PROJECT_CAPABILITY_MUTATION_TIMEOUT_MS)

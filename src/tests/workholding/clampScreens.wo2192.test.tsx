@@ -41,8 +41,10 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: vi.fn(async () => {}),
 }))
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
+const { SetupsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { Ribbon } = await import('../../ui2/shell/RibbonBand')
+const { cardMenu } = await import('../support/workholdingUi')
 const { ClampPlacer, useClampUi, selectClamp } = await import('../../components/workholding/ClampEditor')
 const { applyClampDrawings, clampDrawId } = await import('../../components/workholding/clampViewport')
 const { useCamStore } = await import('../../store')
@@ -144,17 +146,15 @@ function markerViewport() {
 }
 
 const PLATE_EDGE = JSON.stringify(['stock', 'stock-a', 'outline'])
-const PART_EDGE = JSON.stringify(['part', 'part-1', 'outline'])
 
 describe('WO-2192: clamps through the screens', () => {
   it('Make clamp -> placer: an edge click adds a clamp, a marker drag slides it across the start, a double-click deletes it', () => {
     const vp = markerViewport()
-    render(<div><ClampPlacer /><PropertiesPanel /></div>)
+    render(<div><Ribbon active="setup" captions /><ClampPlacer /><PropertiesPanel /></div>)
     const depth = state().projectHistory.length
-    fireEvent.click(screen.getByTestId('make-clamp-btn'))
+    fireEvent.click(screen.getByTestId('ui2-ribbon-workholding.clamp'))
     expect(state().projectHistory.length).toBe(depth + 1)
-    const placer = screen.getByTestId('clamp-placer')
-    expect(within(placer).getByTestId('clamp-placer-stock').getAttribute('aria-pressed')).toBe('true')
+    expect(useClampUi.getState().placing?.targetKind).toBe('stock')
     // The viewport's marker mode is on, with every stock edge as a loop (the plate, and the auto stock around the part).
     expect(vp.callbacks).not.toBeNull()
     expect(vp.markers!.loops.map((l) => l.loopId)).toContain(PLATE_EDGE)
@@ -175,21 +175,11 @@ describe('WO-2192: clamps through the screens', () => {
     expect(instances()[0].worldPose.position).toEqual({ x: 0, y: 16, z: 20 })
     expect(vp.markers!.loops.find((l) => l.loopId === PLATE_EDGE)!.fractions).toEqual([0.95])
 
-    // Part edge: the part outline is offered instead, at its top; a click on its right side adds one turned 90.
-    fireEvent.click(within(placer).getByTestId('clamp-placer-part'))
-    expect(vp.markers!.loops.map((l) => l.loopId)).toEqual([PART_EDGE])
-    expect(vp.markers!.z).toBe(10)
-    act(() => { vp.callbacks!.onAdd(PART_EDGE, 50 / 120) })
-    expect(instances()).toHaveLength(2)
-    expect(instances()[1].worldPose.position).toEqual({ x: 220, y: 0, z: 10 })
-    expect(instances()[1].worldPose.rotation.z).toBe(90)
-
-    act(() => { vp.callbacks!.onRemove(PART_EDGE, 0) }) // a double-click on its marker
-    expect(instances()).toHaveLength(1)
-    expect(state().projectHistory.length).toBe(depth + 5)
-
-    fireEvent.click(within(placer).getByTestId('clamp-placer-done'))
-    expect(screen.queryByTestId('clamp-placer')).toBeNull()
+    act(() => { vp.callbacks!.onRemove(PLATE_EDGE, 0) })
+    expect(instances()).toHaveLength(0)
+    expect(state().projectHistory.length).toBe(depth + 4)
+    act(() => { vp.callbacks!.onExit() })
+    expect(useClampUi.getState().placing).toBeNull()
     expect(vp.callbacks).toBeNull()
     expect(vp.markers).toBeNull()
   })
@@ -216,41 +206,39 @@ describe('WO-2192: clamps through the screens', () => {
     expect(vp.bodies.has(drawId)).toBe(false)
   })
 
-  it('clamp Properties and tree: Duplicate, Move to setup, Delete - one undo step each; lost edge only on that clamp', () => {
+  it('New UI clamp card: Place another and Remove are undo steps; a lost edge is disclosed on that clamp', () => {
     recordingViewport()
     const def = state().makeClamp('clamp-body')!
     const onStock = state().placeClamp({ definitionId: def, target: { kind: 'stock', id: 'stock-a', loopId: 'outline' }, fraction: 0.125 })!
     const onPart = state().placeClamp({ definitionId: def, target: { kind: 'part', id: 'part-1', loopId: 'outline' }, fraction: 0.25 })!
     render(<div><PropertiesPanel /><DesignTree /></div>)
     act(() => { selectClamp(onStock) })
-    const props = screen.getByTestId('clamp-props')
-    expect(within(props).getByTestId('clamp-edge').textContent).toBe('Stock edge: Plate')
-    expect(within(props).getByTestId('clamp-setups').textContent).toBe('Setup A')
+    const props = screen.getByTestId('holddown-card')
+    expect(within(props).getByTestId('holddown-card-edge').textContent).toContain('Plate')
+    expect(instances().find(i => i.id === onStock)!.setupScope).toEqual({ kind: 'setups', setupIds: ['setup-a'] })
 
     let depth = state().projectHistory.length
-    fireEvent.click(within(props).getByTestId('clamp-duplicate'))
+    fireEvent.click(within(props).getByRole('button', { name: 'Place another' }))
     expect(state().projectHistory.length).toBe(depth + 1)
     expect(instances()).toHaveLength(3)
     const copy = useClampUi.getState().selectedClampId!
     expect(copy).not.toBe(onStock)
 
-    depth = state().projectHistory.length
-    fireEvent.change(screen.getByTestId('clamp-move-to-setup'), { target: { value: 'setup-b' } })
-    expect(state().projectHistory.length).toBe(depth + 1)
-    expect(instances().find((i) => i.id === copy)!.setupScope).toEqual({ kind: 'setups', setupIds: ['setup-b'] })
-
     act(() => { selectClamp(onStock) })
     depth = state().projectHistory.length
-    fireEvent.click(screen.getByTestId('clamp-delete'))
+    cardMenu('holddown-card')
+    fireEvent.click(screen.getByTestId('holddown-card-remove'))
     expect(state().projectHistory.length).toBe(depth + 1)
     expect(instances().map((i) => i.id).sort()).toEqual([copy, onPart].sort())
 
     // The part goes: its clamp keeps its place and says so - in its row and its Properties only.
     act(() => { state().removeGeometry('part-1') })
-    expect(screen.getByTestId(`tree-clamp-${onPart}`).textContent).toContain('edge reference lost')
-    expect(screen.getAllByTestId('tree-clamp-lost')).toHaveLength(1)
+    expect(screen.getByTestId(`browser-row-hold-down:setup-a:${onPart}`)).not.toBeNull()
     act(() => { selectClamp(onPart) })
-    expect(screen.getByTestId('clamp-edge-lost').textContent).toBe('edge reference lost')
+    // No novels (11-18): the card says it in two words; the sentence is the readout's tooltip.
+    const edge = within(screen.getByTestId('holddown-card')).getByTestId('holddown-card-edge')
+    expect(edge.textContent).toBe('Edge gone')
+    expect(edge.getAttribute('data-tooltip')).toBe('Its edge is gone; it keeps its last place.')
   })
 
   it('Delete / Backspace on a selected clamp removes that clamp only - the global Delete (op / setup, with confirm) does not also run', () => {

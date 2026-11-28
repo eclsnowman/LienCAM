@@ -1,0 +1,114 @@
+{
+  "source": "codex/setter-no-attach-working-tree",
+  "sourceCommit": "597c97f58be908fcf8b7d17946fb450aadf309e2",
+  "sourceHashes": {
+    "src/components/machine/ToolsProbePanel.tsx": "d77dd4e8a1dc8db3f4d18471e0ecc33b54daee9e258622a8e326ea11e0a74b37",
+    "src/components/machine/ProbingPanel.tsx": "20ac8f8230eab5bef3d870d50e8c9bde1c39ca4078c51a19a9449ddc627bb53a",
+    "src/components/machine/ProgramPanel.tsx": "fdd5ef7e7f70a5e6fe5d1cc8ac834e71f067b25a483568fa29f6fa802be84705",
+    "src/help/topics/machine/index.ts": "f3b08a6e77376e6b85e0186b829180e30b2cd5d332b6df71e24076498987c320"
+  },
+  "noTool": {
+    "viewport": [
+      1680,
+      979
+    ],
+    "dpr": 1,
+    "measureDisabled": true,
+    "measureHover": "Pick a tool row (or load a tool) so the measurement has a T number",
+    "activeTool": null,
+    "attachOptions": 0,
+    "resultBoxes": 0,
+    "console": [
+      "--- connected to LienCNC V2 at 2026-11-21T06:12:23.701Z ---",
+      "Not homed yet - machine coordinates unknown. Press Home All, or type a machine coordinate to set it.",
+      "Homed - machine coordinates set."
+    ],
+    "workOffsets": {
+      "G54": [
+        0,
+        0,
+        0
+      ],
+      "G55": [
+        0,
+        0,
+        0
+      ],
+      "G56": [
+        0,
+        0,
+        0
+      ],
+      "G57": [
+        0,
+        0,
+        0
+      ],
+      "G58": [
+        0,
+        0,
+        0
+      ],
+      "G59": [
+        0,
+        0,
+        0
+      ]
+    },
+    "tlo": 0
+  },
+  "measured": {
+    "viewport": [
+      1680,
+      979
+    ],
+    "dpr": 1,
+    "measureDisabled": false,
+    "measureHover": "Probe the setter and record the length of T1",
+    "activeTool": 1,
+    "attachOptions": 0,
+    "resultBoxes": 0,
+    "console": [
+      "--- connected to LienCNC V2 at 2026-11-21T06:12:23.701Z ---",
+      "Not homed yet - machine coordinates unknown. Press Home All, or type a machine coordinate to set it.",
+      "Homed - machine coordinates set.",
+      "Measure tool contacts: FAST machine Z 120.00 mm; FINE machine Z 120.00 mm.",
+      "Tool setter fine contact: machine Z 120.00 mm; recorded in the table for T1.",
+      "Tool length probed: contact at machine Z 120.00 mm. Recorded for T1."
+    ],
+    "workOffsets": {
+      "G54": [
+        0,
+        0,
+        0
+      ],
+      "G55": [
+        0,
+        0,
+        0
+      ],
+      "G56": [
+        0,
+        0,
+        0
+      ],
+      "G57": [
+        0,
+        0,
+        0
+      ],
+      "G58": [
+        0,
+        0,
+        0
+      ],
+      "G59": [
+        0,
+        0,
+        0
+      ]
+    },
+    "tlo": 0
+  },
+  "errors": []
+}

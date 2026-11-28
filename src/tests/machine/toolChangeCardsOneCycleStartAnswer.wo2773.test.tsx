@@ -105,7 +105,7 @@ function cycleStart(): HTMLButtonElement {
 function readCard(): { card: string; line: string; tip: string; lit: boolean } {
   return {
     card: screen.getByTestId('control-tc-message').textContent ?? '',
-    line: screen.getByTestId('control-next-action').textContent ?? '',
+    line: screen.getByTestId('control-next-action-sentence').textContent ?? '',
     tip: cycleStart().getAttribute('data-tooltip') ?? '',
     lit: !cycleStart().disabled,
   }
@@ -146,7 +146,8 @@ async function cycleStartDoesNotContinue(step: string): Promise<void> {
   expect(words.tip).toMatch(CARD_OWNS_IT)
   expect(words.line).toContain('press Continue on the')
   expect(words.line).not.toMatch(/cycle start/i)
-  expect(words.card).toContain('press Continue')
+  // Owner 2026-11-10: the compact card names this action on its button.
+  expect(screen.getByTestId('control-tc-continue').textContent).toMatch(/^Continue/)
   expect(words.card).not.toMatch(/cycle start/i)
   expect(currentOperatorTransport()).toMatchObject({ action: 'none', cycleStartEnabled: false })
 
@@ -214,11 +215,16 @@ describe('WO-2773 both tool-change cards: Continue is the one door', () => {
     // Nothing said at the clamp hold points at CYCLE START.
     expect(consoleText()).toContain('reached M2001 on line 3: running this machine\'s macro "Clamp pause".')
     expect(consoleText()).not.toMatch(/cycle start/i)
+    const CLAMP_FULL = `Fix the clamps; do not move the material or its zero.\nParked at "${PARK.label}".`
+    expect(held.consoleLines.map((line) => line.text)).toContain(CLAMP_FULL)
 
     await cycleStartDoesNotContinue('awaiting-swap')
+    // The owner 11-20: no informational text in the UI - the card says one short line; the session's
+    // full sentence (where it parked) is its data-full-message and a console line.
+    expect(screen.getByTestId('control-tc-message').getAttribute('data-full-message')).toBe(CLAMP_FULL)
     expect(readCard()).toMatchObject({
-      card: `Parked at "${PARK.label}". Screw down the material without moving its zero, then press Continue to run the rest.`,
-      line: 'Program held at part 1 of 2 - screw down the material, then press Continue on the Park + clamp card',
+      card: 'Fix the clamps, then Continue',
+      line:'Program held at part 1 of 2 - screw down the material, then press Continue on the Park + clamp card',
       tip: 'The Park + clamp card continues this program, not CYCLE START.',
     })
 
@@ -231,3 +237,8 @@ describe('WO-2773 both tool-change cards: Continue is the one door', () => {
     expect(useMachineControl.getState().mpos?.x).toBeCloseTo(4, 1)
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

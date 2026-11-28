@@ -9,6 +9,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, cleanup, fireEvent } from '@testing-library/react'
 import { WorkbenchDisplayMode } from '../../components/model3d/workbench/WorkbenchDisplayMode'
+// rule 7 (11-05 kit move): this choice is the kit Segmented now; a segment reads aria-checked, not .checked.
 
 afterEach(cleanup)
 
@@ -29,8 +30,8 @@ describe('WO UI-23 (C4): WorkbenchDisplayMode projection radios', () => {
     fireEvent.click(getByTestId('workbench-display-mode-btn'))
     const persp = getByTestId('workbench-projection-perspective') as HTMLInputElement
     const ortho = getByTestId('workbench-projection-orthographic') as HTMLInputElement
-    expect(persp.checked).toBe(true)
-    expect(ortho.checked).toBe(false)
+    expect(persp.getAttribute('aria-checked') === 'true').toBe(true)
+    expect(ortho.getAttribute('aria-checked') === 'true').toBe(false)
   })
 
   it('clicking Orthographic calls onProjectionChange("orthographic") exactly once, without touching onModeChange', () => {

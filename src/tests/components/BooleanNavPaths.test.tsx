@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-// MSH-4-BOOLEAN-EDIT Stage 4: all THREE nav paths reach the picker on the SAME
-// shared predicates - (1) right-click context menu, (2) inline tree button,
-// (3) Properties Panel button - plus Edit re-opens the picker for a result row.
+// MSH-4: retained Boolean dialog navigation through the New UI part menu.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
-import { buildTreeContextMenu } from '../../lib/tree/treeContextMenu'
 import { typedMock } from '../support/typedMock'
 
 const mem = new Map<string, string>()
@@ -23,8 +20,8 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   cacheStep: async () => {}, loadCachedStep: async () => null, removeCachedStep: async () => {},
 }))
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
-const { GeometryProperties } = await import('../../components/panels/PropertiesPanel')
+const { PartsSection } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 type ImportedGeometry = import('../../types').ImportedGeometry
@@ -70,59 +67,32 @@ function seed(rows: ImportedGeometry[]) {
   act(() => { useCamStore.setState((s) => ({ project: { ...s.project, geometry: rows } })) })
 }
 
-describe('MSH-4 nav paths - context menu (pure builder)', () => {
-  it('a mesh source row with a model body available offers "Boolean with model body..."', () => {
-    const items = buildTreeContextMenu({ kind: 'geometry', geoId: 'm1', canToggleVisibility: true, hidden: false, wrappable: true, booleanSource: true, booleanResult: false })
-    expect(items.some((i) => i.action === 'geo-boolean-with-model')).toBe(true)
-  })
-  it('a boolean result row offers "Edit boolean..." FIRST', () => {
-    const items = buildTreeContextMenu({ kind: 'geometry', geoId: 'r1', canToggleVisibility: true, hidden: false, booleanResult: true, booleanSource: true })
-    expect(items[0].action).toBe('geo-edit-boolean')
-  })
-  it('a plain mesh with NO model body available does not offer the boolean item', () => {
-    const items = buildTreeContextMenu({ kind: 'geometry', geoId: 'm1', canToggleVisibility: true, hidden: false, booleanSource: false, booleanResult: false })
-    expect(items.some((i) => i.action === 'geo-boolean-with-model')).toBe(false)
-  })
-})
+// Owner 2026-10-31 / ADR-0040: inline Boolean and Properties buttons were removed.
+// The same predicates and dialog state remain on the production part menu.
+function menu(id: string) {
+  render(<><PartsSection /><ContextMenuHost /></>)
+  fireEvent.contextMenu(screen.getByTestId(`browser-row-part:${id}`))
+}
 
-describe('MSH-4 nav paths - inline tree button (path 2)', () => {
-  it('a mesh source row shows the Combine button; clicking opens the picker preselected', () => {
+describe('Boolean navigation from the New UI part menu', () => {
+  it('a mesh with a model body opens the picker preselected', () => {
     seed([meshRow(), modelRow()])
-    render(<DesignTree />)
-    const btn = screen.getByTestId('boolean-btn-m1')
-    fireEvent.click(btn)
+    menu('m1')
+    fireEvent.click(screen.getByRole('menuitem', { name: /Boolean with model body/ }))
     expect(useCamStore.getState().activeModal).toBe('boolean-mesh')
     expect(useCamStore.getState().booleanMeshMeshGeoId).toBe('m1')
   })
-  it('a result row shows the Edit-boolean button; clicking re-opens the picker for that result', () => {
+  it('a result reopens the picker for that result', () => {
     seed([resultRow(), modelRow()])
-    render(<DesignTree />)
-    const btn = screen.getByTestId('boolean-edit-btn-r1')
-    fireEvent.click(btn)
+    menu('r1')
+    fireEvent.click(screen.getByRole('menuitem', { name: /Edit boolean/ }))
     expect(useCamStore.getState().activeModal).toBe('boolean-mesh')
     expect(useCamStore.getState().booleanMeshEditResultId).toBe('r1')
   })
-  it('no model body in the project -> no boolean button on a mesh row', () => {
+  it('a plain mesh with no model body offers neither Boolean action', () => {
     seed([meshRow()])
-    render(<DesignTree />)
-    expect(screen.queryByTestId('boolean-btn-m1')).toBeNull()
-  })
-})
-
-describe('MSH-4 nav paths - Properties Panel button (path 3)', () => {
-  it('a selected mesh source row shows "Boolean with model body..."', () => {
-    seed([meshRow(), modelRow()])
-    render(<GeometryProperties geo={meshRow()} />)
-    const btn = screen.getByTestId('pp-boolean-with-model')
-    fireEvent.click(btn)
-    expect(useCamStore.getState().activeModal).toBe('boolean-mesh')
-    expect(useCamStore.getState().booleanMeshMeshGeoId).toBe('m1')
-  })
-  it('a selected result row shows "Edit boolean..."', () => {
-    seed([resultRow(), modelRow()])
-    render(<GeometryProperties geo={resultRow()} />)
-    const btn = screen.getByTestId('pp-edit-boolean')
-    fireEvent.click(btn)
-    expect(useCamStore.getState().booleanMeshEditResultId).toBe('r1')
+    menu('m1')
+    expect(screen.queryByRole('menuitem', { name: /Boolean with model body/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Edit boolean/ })).toBeNull()
   })
 })

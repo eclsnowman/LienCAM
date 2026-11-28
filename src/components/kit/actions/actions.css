@@ -17,19 +17,22 @@
   justify-content: center;
   gap: var(--sp3);
   height: calc(var(--h-ctl) + var(--sp1));
-  min-width: var(--min-hit);
-  padding: 0 var(--sp5);
+  /* text padding comes from the pad tokens only, and a text control never shrinks under its label:
+     a long label grows the control (and its container), it never eats the padding */
+  min-width: max-content;
+  padding: 0 var(--pad-ctl);
   border: 1px solid var(--kit-bd);
   border-radius: var(--r-md);
   background: var(--kit-bg);
   color: var(--kit-fg);
-  font: 500 var(--f-body) / 1 var(--sans);
+  font: 500 var(--f-body) / var(--lh-single) var(--sans);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
   touch-action: manipulation;
 }
 [data-ui2] .kit-button:hover { --kit-bg: var(--ctl-hover); }
+[data-ui2] .kit-button:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { opacity: .45; cursor: default; }
 [data-ui2] .kit-button:focus-visible {
   outline: none;
   --kit-bd: var(--acc);
@@ -48,12 +51,26 @@
 [data-ui2] .kit-button[data-form="small"] {
   justify-content: flex-start;
   height: var(--h-small);
-  padding: 0 var(--sp3);
+  padding: 0 var(--pad-chip);
   --kit-bd: transparent;
   --kit-bg: transparent;
   font-size: var(--f-cap);
 }
 [data-ui2] .kit-button[data-form="small"]:hover { --kit-bg: var(--ctl-hover); }
+/* P11-8: a primary command keeps its accent fill in the small form. The small form's clear ground
+   left white text on a pale panel in the light theme (Design home's New part read 1.05:1). */
+[data-ui2] .kit-button[data-form="small"][data-emphasis="primary"],
+[data-ui2] .kit-button[data-form="small"][data-emphasis="primary"]:hover { --kit-bg: var(--acc); --kit-bd: var(--acc); }
+/* WO-3384, spec 6.6: a destructive command keeps a secondary button's frame, even when its
+   caller asks for the small form. A red text-only command reads as a link. */
+[data-ui2] .kit-button[data-form="small"][data-emphasis="danger"] {
+  --kit-bg: var(--ctl);
+  --kit-bd: var(--ctl-bd);
+  height: calc(var(--h-ctl) + var(--sp1));
+  padding: 0 var(--pad-ctl);
+  font-size: var(--f-body);
+}
+[data-ui2] .kit-button[data-form="small"][data-emphasis="danger"]:hover { --kit-bg: var(--ctl-hover); }
 [data-ui2] .kit-button[data-form="big"] {
   flex-direction: column;
   justify-content: flex-start;
@@ -61,11 +78,11 @@
   height: var(--h-big);
   min-width: var(--w-big-min);
   max-width: var(--w-big-max);
-  padding: var(--sp2) var(--sp2) 0;
+  padding: var(--sp2) var(--pad-tile) 0;
   --kit-bd: transparent;
   --kit-bg: transparent;
   font-size: var(--f-cap);
-  line-height: 1.1;
+  line-height: var(--lh-single);
   white-space: normal;
   text-align: center;
 }
@@ -86,7 +103,7 @@
 }
 /* The glyph fills the same box; unknown ids retain the placeholder above. */
 [data-ui2] .kit-icon[data-glyph] { background: transparent; opacity: 1; }
-[data-ui2] .kit-icon[data-glyph] > svg { display: block; }
+[data-ui2] .kit-icon[data-glyph] > svg { display: block; pointer-events: none; }
 [data-ui2] .kit-button[data-form="big"] .kit-icon { width: var(--ic-size-ribbon); height: var(--ic-size-ribbon); }
 [data-ui2] .kit-button[data-form="icon"] .kit-icon { width: var(--ic-size-header); height: var(--ic-size-header); }
 
@@ -98,6 +115,9 @@
   font-weight: 600;
 }
 [data-ui2] .kit-button[data-kind="choice"][data-on="false"] { --kit-bd: var(--b1); }
+/* W2d (audit B4, spec 6.2 one ribbon button): a big ribbon tool that is one of a choice (the sketch
+   tools) has no frame at rest, like every other ribbon tool; only the active one is drawn */
+[data-ui2] .kit-button[data-form="big"][data-kind="choice"][data-on="false"] { --kit-bd: transparent; }
 
 /* the lamp every latched button carries: hollow off, lit on */
 [data-ui2] .kit-lamp {
@@ -158,6 +178,9 @@
   left: 0;
   z-index: 20;
   box-sizing: border-box;
+  /* its own width, not the button's: a small folded button would squeeze the reason into a tall
+     narrow column far below the button */
+  width: max-content;
   max-width: 260px;
   margin-top: var(--sp2);
   padding: var(--sp2) var(--sp3);
@@ -195,17 +218,34 @@
   flex: 1;
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(3, var(--h-small));
+  /* WO-3320: a small row is 20 (spec 6.2), and never under the hit floor after scaling (the shell
+     sets --kit-row-min; elsewhere it is 0) */
+  --kit-row: max(var(--h-small), var(--kit-row-min, 0px));
+  grid-template-rows: repeat(3, var(--kit-row));
   grid-auto-columns: max-content;
   align-content: center;
   column-gap: var(--sp2);
+  /* WO-3320: the three small rows touch; no padding steals the band's height */
+  row-gap: 0;
+  padding: 0;
   min-height: 0;
 }
 /* a big button spans the three rows of its column */
 [data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap[data-form="big"] { grid-row: 1 / span 3; align-self: center; }
-[data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap[data-form="big"] .kit-button { height: var(--h-big); }
+/* WO-3320: at least the big height, and taller when its label takes the second line (spec 6.2:
+   a 32 icon over up to two lines), with a 2 px top so two lines still fit over the caption; as
+   wide as its longest word, so no word is cut off at the side */
+[data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap[data-form="big"] .kit-button {
+  height: auto;
+  min-height: var(--h-big);
+  min-width: min-content;
+  padding-top: var(--sp1);
+}
+[data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap[data-form="big"] .kit-button-label { min-width: calc(var(--w-big-min) - 2 * var(--sp2)); }
 [data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap:not([data-form="big"]) { display: flex; }
-[data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap:not([data-form="big"]) .kit-button { flex: 1; }
+/* WO-3320: a small button is one row high, so three stack inside the band; the shell's control
+   minimum (26) would push the column out over the tab row */
+[data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap:not([data-form="big"]) .kit-button { flex: 1; min-height: var(--kit-row); }
 [data-ui2] .kit-ribbongroup-caption {
   box-sizing: border-box;
   display: flex;
@@ -218,6 +258,21 @@
   background: transparent;
   color: var(--tx2);
   font: 400 var(--f-cap) / 1 var(--sans);
+}
+/* W2d (spec 6.2 captions, one style): a caption with no menu is plain text, so no hand cursor
+   and no hover; only a caption that opens a menu is a button */
+[data-ui2] span.kit-ribbongroup-caption { cursor: default; }
+/* a folded group's one big button already names the group (with its ▾): no second caption under it */
+[data-ui2] .kit-ribbongroup[data-folded] > .kit-ribbongroup-caption { visibility: hidden; }
+[data-ui2] .kit-ribbongroup[data-folded] .kit-buttonwrap[data-form="big"] .kit-button-label::after,
+[data-ui2] .kit-buttonwrap[data-form="big"]:has(> [data-testid^="ui2-stack-"]) .kit-button-label::after {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: var(--sp1);
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  border-top: 4px solid currentColor;
 }
 [data-ui2] button.kit-ribbongroup-caption { cursor: pointer; border-radius: var(--r-sm); }
 [data-ui2] button.kit-ribbongroup-caption:hover { background: var(--ctl-hover); color: var(--tx); }
@@ -232,7 +287,7 @@
 [data-ui2] .kit-caret[data-up] { border-top: 0; border-bottom: 4px solid currentColor; }
 @media (max-height: 759px) {
   [data-ui2] .kit-ribbongroup { height: var(--h-band-short); }
-  [data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap[data-form="big"] .kit-button { height: calc(var(--h-band-short) - var(--h-cap) - var(--sp2)); }
+  [data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap[data-form="big"] .kit-button { min-height: calc(var(--h-band-short) - var(--h-cap) - var(--sp2)); }
   [data-ui2] .kit-ribbongroup-tools > .kit-buttonwrap[data-form="big"] .kit-icon { width: var(--ic-size-header); height: var(--ic-size-header); }
 }
 
@@ -255,7 +310,7 @@
 [data-ui2] .kit-promptbar-text { font-weight: 500; white-space: nowrap; }
 [data-ui2] .kit-keycap {
   box-sizing: border-box;
-  padding: var(--sp1) var(--sp3);
+  padding: var(--sp2) var(--sp3);
   border: 1px solid var(--b1);
   border-radius: var(--r-sm);
   background: var(--ctl);
@@ -318,7 +373,7 @@
   background: var(--panel);
   box-shadow: var(--shadow);
   color: var(--tx);
-  font: 400 var(--f-body) / 1 var(--sans);
+  font: 400 var(--f-body) / var(--lh-single) var(--sans);
 }
 [data-ui2] .kit-showcard-header {
   box-sizing: border-box;
@@ -331,25 +386,85 @@
   border-radius: var(--r-lg);
   background: transparent;
   color: var(--tx);
-  font: 600 var(--f-body) / 1 var(--sans);
+  font: 600 var(--f-body) / var(--lh-single) var(--sans);
   cursor: pointer;
 }
 [data-ui2] .kit-showcard-header:hover { background: var(--ctl-hover); }
 [data-ui2] .kit-showcard-header:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--acc), 0 0 0 2px var(--acc-soft); }
 [data-ui2] .kit-showcard[data-open="true"] .kit-showcard-header { border-top: 1px solid var(--b2); border-top-left-radius: 0; border-top-right-radius: 0; }
-[data-ui2] .kit-showcard-list { order: -1; margin: 0; padding: var(--sp2) 0; list-style: none; }
+[data-ui2] .kit-showcard-list { order: -1; display: flex; flex-direction: column; min-width: 300px; max-height: 70vh; overflow: auto; margin: 0; padding: var(--sp2) 0; }
+[data-ui2] .kit-showcard-group {
+  box-sizing: border-box;
+  padding: var(--sp3) var(--sp5) var(--sp2);
+  color: var(--tx3);
+  font: 600 var(--f-micro) / 1 var(--sans);
+  text-transform: var(--cap-case); letter-spacing: var(--cap-track);
+}
+[data-ui2] .kit-showcard-head { padding-bottom: var(--sp2); }
+[data-ui2] .kit-showcard-head > .kit-field { display: flex; margin: 0 var(--sp5); }
+[data-ui2] .kit-showcard-head .kit-segments { flex: 1; }
+[data-ui2] .kit-showcard-head .kit-segment { flex: 1; }
+/* Five Look choices share the existing card width. */
+[data-ui2] .kit-showcard-head [data-testid="show-look"] .kit-segment { padding: 0 var(--sp2); }
+[data-ui2] .kit-showcard-summary {
+  margin: 0 auto 0 var(--sp4);
+  padding: var(--sp2) var(--pad-chip);
+  white-space: nowrap;
+  border-radius: var(--r-sm);
+  background: var(--acc-soft);
+  color: var(--acc-ink);
+  font: 500 var(--f-micro) / 1 var(--sans);
+}
+/* a row: the kit checkbox and its label, then what follows it (the grid's spacing) */
 [data-ui2] .kit-showcard-row {
   box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--sp3);
-  height: var(--h-row);
+  min-height: var(--h-row);
   padding: 0 var(--sp5);
   cursor: pointer;
 }
 [data-ui2] .kit-showcard-row:hover { background: var(--ctl-hover); }
-[data-ui2] .kit-showcard-check { accent-color: var(--acc); margin: 0; }
-[data-ui2] .kit-showcard-check:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+[data-ui2] .kit-showcard-row > .kit-toggle { flex: 0 1 auto; min-width: 0; }
+[data-ui2] .kit-showcard-row > .kit-toggle .kit-toggle-label { display: flex; min-height: var(--h-row); }
+[data-ui2] .kit-showcard-row > .kit-toggle .kit-toggle-text { font-size: var(--f-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-ui2] .kit-showcard-after { display: inline-flex; align-items: center; color: var(--tx2); }
+[data-ui2] .kit-showcard-after .kit-field { width: 84px; }
+/* a fold-out row (and the folded group's row): its label, a count, a chevron; it opens under itself */
+[data-ui2] .kit-showcard-fold {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--sp3);
+  width: 100%;
+  min-height: var(--h-row);
+  padding: 0 var(--sp5);
+  border: 0;
+  background: transparent;
+  color: var(--tx);
+  font: 400 var(--f-body) / 1.2 var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+[data-ui2] .kit-showcard-out { border-top: 1px solid var(--b2); }
+[data-ui2] .kit-showcard-out:first-of-type { margin-top: var(--sp2); }
+[data-ui2] .kit-showcard-fold:hover { background: var(--ctl-hover); }
+[data-ui2] .kit-showcard-fold:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--acc); }
+[data-ui2] .kit-showcard-fold .kit-showcard-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-ui2] .kit-showcard-count { flex: none; color: var(--tx2); font-size: var(--f-cap); }
+[data-ui2] .kit-showcard-chevron {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-right: 1.5px solid var(--tx2);
+  border-bottom: 1.5px solid var(--tx2);
+  transform: rotate(-45deg);
+}
+[data-ui2] .kit-showcard-fold[aria-expanded="true"] .kit-showcard-chevron { transform: rotate(45deg); }
+[data-ui2] .kit-showcard-foldbody { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp2) var(--sp5) var(--sp3); }
+[data-ui2] .kit-showcard-fold[data-fold="group"] + .kit-showcard-foldbody { padding: 0; gap: 0; }
 [data-ui2] .kit-swatch {
   flex: none;
   width: var(--sp5);
@@ -360,101 +475,211 @@
 [data-ui2] .kit-showcard-label { flex: 1; font-size: var(--f-body); }
 
 /* ---------------------------------------------------------------- ViewCube */
+[data-ui2] .kit-viewcube-look {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--min-hit); min-height: var(--min-hit); padding: var(--sp1); border: 1px solid var(--b1); border-radius: var(--r-sm);
+  background: var(--ctl); color: var(--tx); cursor: pointer;
+}
+[data-ui2] .kit-viewcube-look:hover { background: var(--ctl-hover); }
+[data-ui2] .kit-viewcube-look[aria-pressed="true"] { color: var(--acc); border-color: var(--acc); }
+[data-ui2] .kit-viewcube-side { display: inline-flex; flex-direction: column; gap: var(--sp1); }
 [data-ui2] .kit-viewcube {
   position: relative;
-  display: inline-grid;
-  grid-template-columns: auto auto;
-  align-items: center;
+  display: inline-flex;
+  align-items: flex-end;
   gap: var(--sp3);
-  padding: var(--sp3);
+  padding: var(--sp2);
   color: var(--tx);
   font: 500 var(--f-micro) / 1 var(--sans);
 }
 [data-ui2] .kit-viewcube-cube {
   position: relative;
-  width: 56px;
-  height: 56px;
-  /* the part edge colour outlines the cube so it reads on a light ground too */
-  filter: drop-shadow(1px 0 0 var(--m-edge)) drop-shadow(-1px 0 0 var(--m-edge)) drop-shadow(0 1px 0 var(--m-edge)) drop-shadow(0 -1px 0 var(--m-edge));
+  /* Measured once for all orientations by useCubePose (then on font/label resize). */
+  width: 128px;
+  height: 128px;
+  flex: none;
+  perspective: none;
+}
+/* a see-through cube that turns with the camera: six translucent faces in 3D, bright edges, the
+   axes from its lower corner; the turn is set from the camera's pose */
+[data-ui2] .kit-viewcube-turn {
+  position: absolute;
+  left: calc(50% - var(--kit-cube-edge, 52px) / 2);
+  top: calc(50% - var(--kit-cube-edge, 52px) / 2);
+  width: var(--kit-cube-edge, 52px);
+  height: var(--kit-cube-edge, 52px);
+  transform-style: preserve-3d;
 }
 [data-ui2] .kit-viewcube-face {
   position: absolute;
   inset: 0;
   padding: 0;
-  border: 0;
+  border: 1.5px solid var(--acc);
   cursor: pointer;
-  background: var(--kit-face, var(--m-top));
+  background: color-mix(in srgb, var(--acc) 13%, transparent);
+  transform-style: preserve-3d;
+  box-shadow: inset 0 0 10px color-mix(in srgb, var(--acc) 22%, transparent);
 }
-/* the oblique drafting cube: top, front and right faces cut out of one square */
-[data-ui2] .kit-viewcube-face[data-view="top"] { --kit-face: var(--m-top); clip-path: polygon(50% 2%, 98% 25%, 50% 48%, 2% 25%); }
-[data-ui2] .kit-viewcube-face[data-view="front"] { --kit-face: var(--m-front); clip-path: polygon(2% 29%, 48% 52%, 48% 98%, 2% 75%); }
-[data-ui2] .kit-viewcube-face[data-view="right"] { --kit-face: var(--m-side); clip-path: polygon(52% 52%, 98% 29%, 98% 75%, 52% 98%); }
-[data-ui2] .kit-viewcube-face:hover { background: var(--acc-soft); }
-[data-ui2] .kit-viewcube-face:focus-visible { outline: none; background: var(--acc); }
-[data-ui2] .kit-viewcube-keys { display: grid; grid-template-columns: repeat(2, auto); gap: var(--sp2); }
-[data-ui2] .kit-viewcube-key,
-[data-ui2] .kit-viewcube-style {
-  box-sizing: border-box;
-  min-height: var(--min-hit);
-  min-width: 0;
-  padding: 0 var(--sp2);
-  border: 1px solid var(--b1);
-  border-radius: var(--r-sm);
-  background: var(--ctl);
-  color: var(--tx2);
-  font: inherit;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-[data-ui2] .kit-viewcube-style { grid-column: 1 / -1; padding: 0 var(--sp3); font-size: var(--f-cap); }
-[data-ui2] .kit-viewcube-key:hover,
-[data-ui2] .kit-viewcube-style:hover { background: var(--ctl-hover); color: var(--tx); }
-[data-ui2] .kit-viewcube-key:focus-visible,
-[data-ui2] .kit-viewcube-style:focus-visible,
-[data-ui2] .kit-viewcube-item:focus-visible { outline: none; border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc-soft); }
-[data-ui2] .kit-viewcube-menu {
+[data-ui2] .kit-viewcube-face[data-view="top"], [data-ui2] .kit-viewcube-face[data-view="bottom"] { background: color-mix(in srgb, var(--acc) 19%, transparent); }
+[data-ui2] .kit-viewcube-face:hover { background: color-mix(in srgb, var(--acc) 42%, transparent); }
+[data-ui2] .kit-viewcube-face:focus-visible { outline: none; background: color-mix(in srgb, var(--acc) 55%, transparent); }
+[data-ui2] .kit-viewcube-facelabel {
   position: absolute;
-  left: 0;
-  bottom: 100%;
-  z-index: 20;
-  min-width: 160px;
-  margin: 0 0 var(--sp2);
-  padding: var(--sp2) 0;
-  list-style: none;
-  border: 1px solid var(--b1);
-  border-radius: var(--r-lg);
-  background: var(--panel);
-  box-shadow: var(--shadow);
-}
-[data-ui2] .kit-viewcube-item {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: var(--sp3);
-  width: 100%;
-  height: var(--h-row);
-  padding: 0 var(--sp5);
-  border: 1px solid transparent;
-  background: transparent;
+  width: max-content;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  backface-visibility: hidden;
   color: var(--tx);
-  font: 400 var(--f-body) / 1 var(--sans);
-  text-align: left;
-  cursor: pointer;
+  font: 700 var(--f-micro) / 1.25 var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-shadow: 0 0 4px var(--app), 0 0 2px var(--app);
+  white-space: nowrap;
+  pointer-events: none;
 }
-[data-ui2] .kit-viewcube-item::before {
-  content: "";
-  flex: none;
-  width: var(--sp3);
-  height: var(--sp3);
-  box-sizing: border-box;
-  border: 1px solid var(--tx2);
-  border-radius: 50%;
+[data-ui2] .kit-viewcube-axis {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(52px * 1.3);
+  height: 0;
+  border-top: 2px solid var(--kit-axis, var(--tx2));
+  transform-origin: 0 0;
+  pointer-events: none;
 }
-[data-ui2] .kit-viewcube-item[aria-checked="true"]::before { border-color: var(--acc); background: var(--acc); }
-[data-ui2] .kit-viewcube-item[aria-checked="true"] { color: var(--acc-ink); font-weight: 600; }
-[data-ui2] .kit-viewcube-item:hover { background: var(--ctl-hover); }
-
+[data-ui2] .kit-viewcube-axis[data-axis-line="x"] { --kit-axis: var(--axis-x); }
+[data-ui2] .kit-viewcube-axis[data-axis-line="y"] { --kit-axis: var(--axis-y); }
+[data-ui2] .kit-viewcube-axis[data-axis-line="z"] { --kit-axis: var(--axis-z); }
+[data-ui2] .kit-viewcube-axisletter {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font: 700 var(--f-micro) / 1.25 var(--mono);
+  color: var(--kit-axis, var(--tx));
+  text-shadow: 0 0 3px var(--app);
+  pointer-events: none;
+}
+[data-ui2] .kit-viewcube-axisletter[data-axis="x"] { --kit-axis: var(--axis-x); }
+[data-ui2] .kit-viewcube-axisletter[data-axis="y"] { --kit-axis: var(--axis-y); }
+[data-ui2] .kit-viewcube-axisletter[data-axis="z"] { --kit-axis: var(--axis-z); }
 /* ---------------------------------------------------------------- gallery */
 [data-ui2] .kit-gallery-anchor { position: relative; width: 160px; height: 56px; }
+
+/* A chrome glyph is never the target of a press: its lines are written as markup, so a re-render can swap
+   the path under a pressed pointer and the browser then sends no click (the panel fold button stopped
+   folding, panels.m3b4). The press always lands on the button that holds the glyph. */
+[data-ui2] .kit-glyph { pointer-events: none; }
+
+/* icon audit: a stock icon swapped for its kit glyph (ui/newUiIcon.tsx) sits centred like the svg it replaces */
+[data-ui2] .kit-stockswap { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0; }
+
+/* Owner 11-07: opening Show reveals every move row. Only the other options scroll. */
+[data-ui2] .kit-showcard-list[data-pinned="true"] { max-height: min(70vh, calc(100dvh - 260px)); overflow: hidden; }
+[data-ui2] .kit-showcard-options { min-height: 0; overflow-y: auto; }
+[data-ui2] .kit-showcard-moves { flex: none; }
+[data-ui2] .kit-showcard-moves .kit-showcard-group { display: flex; justify-content: space-between; gap: var(--sp3); }
+[data-ui2] .kit-showcard-list[data-pinned="true"] .kit-showcard-options { flex: 1 1 auto; }
+
+@media (max-height: 700px) {
+  [data-ui2] .kit-showcard-moves[data-many="true"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 340px; }
+  [data-ui2] .kit-showcard-moves[data-many="true"] .kit-showcard-group { grid-column: 1 / -1; }
+}
+
+/* Owner 2026-11-11, MC "Button look round 2": A Raised dark/amber, B Filled light.
+   Production Control action faces. Theme tokens own the look; existing styles own geometry.
+   The repeated Control scope and explicit state paint outrank existing panel/modal state rules. */
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-btn, .ui2-jog-steps .control-chip-btn, .control-ovr-step, .control-ovr-seg, .control-spindle-btn, .control-macro-btn, .control-macro-empty) {
+  --kit-control-bg: var(--control-button-rest);
+  --kit-control-edge: var(--control-button-border);
+  --kit-control-fg: var(--tx);
+  --kit-control-state-depth: var(--control-button-depth);
+  --kit-control-indicator-depth: inset 0 0 0 transparent;
+  background: var(--kit-control-button-bg, var(--kit-control-bg));
+  border-color: var(--kit-control-edge);
+  color: var(--kit-control-fg);
+  font-weight: var(--control-button-weight);
+  box-shadow: var(--kit-control-button-depth, var(--kit-control-state-depth));
+  opacity: 1;
+  filter: none;
+}
+[data-ui2] .ui2-control.ui2-control :is(.ui2-jog-steps .control-chip-btn, .control-ovr-seg, .control-spindle-btn, .control-macro-btn):is(.control-chip-active, .control-latched, [aria-pressed="true"]) {
+  --kit-control-bg: var(--control-button-selected);
+  --kit-control-edge: var(--control-button-hover-border);
+  --kit-control-fg: var(--control-button-selected-ink);
+  --kit-control-indicator-depth: inset 0 -3px 0 var(--control-button-hover-border);
+  --kit-control-state-depth: var(--kit-control-indicator-depth);
+  font-weight: var(--control-button-weight);
+  background: var(--kit-control-button-bg, var(--kit-control-bg));
+  border-color: var(--kit-control-edge);
+  color: var(--kit-control-fg);
+  box-shadow: var(--kit-control-button-depth, var(--kit-control-state-depth));
+}
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-btn, .ui2-jog-steps .control-chip-btn, .control-ovr-step, .control-ovr-seg, .control-spindle-btn, .control-macro-btn, .control-macro-empty):hover:not(:disabled) {
+  --kit-control-bg: var(--control-button-hover);
+  --kit-control-edge: var(--control-button-hover-border);
+  --kit-control-fg: var(--control-button-hover-ink);
+  --kit-control-state-depth: inset 0 0 0 1px var(--control-button-hover-border), var(--kit-control-indicator-depth);
+  background: var(--kit-control-button-bg, var(--kit-control-bg));
+  border-color: var(--kit-control-edge);
+  color: var(--kit-control-fg);
+  box-shadow: var(--kit-control-button-depth, var(--kit-control-state-depth));
+}
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-btn, .ui2-jog-steps .control-chip-btn, .control-ovr-step, .control-ovr-seg, .control-spindle-btn, .control-macro-btn, .control-macro-empty):active:not(:disabled) {
+  --kit-control-bg: var(--acc);
+  --kit-control-edge: var(--control-button-hover-border);
+  --kit-control-fg: var(--on-acc);
+  --kit-control-state-depth: inset 0 2px 3px var(--control-button-shadow);
+  background: var(--kit-control-button-bg, var(--kit-control-bg));
+  border-color: var(--kit-control-edge);
+  color: var(--kit-control-fg);
+  box-shadow: var(--kit-control-button-depth, var(--kit-control-state-depth));
+}
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-btn, .ui2-jog-steps .control-chip-btn, .control-ovr-step, .control-ovr-seg, .control-spindle-btn, .control-macro-btn, .control-macro-empty):is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
+  --kit-control-bg: var(--panel);
+  --kit-control-edge: var(--control-button-border);
+  --kit-control-fg: var(--tx2);
+  --kit-control-state-depth: none;
+  background: var(--kit-control-button-bg, var(--kit-control-bg));
+  border-color: var(--kit-control-edge);
+  color: var(--kit-control-fg);
+  box-shadow: var(--kit-control-button-depth, var(--kit-control-state-depth));
+  border-style: dashed;
+  cursor: default;
+}
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-btn, .ui2-jog-steps .control-chip-btn, .control-ovr-step, .control-ovr-seg, .control-spindle-btn, .control-macro-btn, .control-macro-empty):focus-visible {
+  outline: 2px solid var(--control-button-hover-border);
+  outline-offset: 2px;
+}
+/* SVG faces use the same kit state tokens. Transparent button boxes preserve
+   the triangular pad and its existing hit geometry. */
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-zbtn) {
+  --kit-control-button-bg: transparent;
+  --kit-control-button-depth: none;
+}
+[data-ui2] .ui2-control .control-jog-face {
+  fill: var(--kit-control-bg);
+  stroke: var(--kit-control-edge);
+  stroke-width: var(--control-jog-face-width, 1);
+  stroke-dasharray: var(--control-jog-face-dashes, none);
+}
+[data-ui2] .ui2-control .control-jog-rails { stroke: var(--kit-control-fg); }
+[data-ui2] .ui2-control .control-jog-label { color: var(--kit-control-fg); }
+[data-ui2] .ui2-control .control-jog-frame { border-color: var(--control-button-border); }
+[data-ui2] .ui2-control .control-jog-seam { stroke: var(--control-button-border); }
+[data-ui2] .ui2-control .control-jog-face {
+  filter: var(--control-jog-face-filter, var(--control-button-face-filter));
+}
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-zbtn):is(:active, :is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted])) { --control-jog-face-filter: none; }
+/* Keep native state predicates on the button itself. A predicate on an
+   ancestor of an SVG leaf invalidates that subtree even when its branch
+   does not match; inherited paint values change only in the bounded batch. */
+[data-ui2] .ui2-control :is(.control-jog-wedge, .control-jog-zbtn):is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) { --control-jog-face-dashes: 3 2; }
+/* The SVG stroke thickens inside the existing hit geometry on hover. The
+   existing pressed plate translation and reversed bevel give jog faces depth. */
+[data-ui2] .ui2-control :is(.control-jog-wedge, .control-jog-zbtn):hover:not(:disabled) {
+  --control-jog-face-width: 2;
+}
+[data-ui2] .ui2-control.ui2-control :is(.control-jog-wedge, .control-jog-zbtn):active:not(:disabled) {
+  --control-jog-face-filter: drop-shadow(0 -1px 1px var(--control-button-shadow)) drop-shadow(0 1px 0 var(--control-button-highlight));
+}

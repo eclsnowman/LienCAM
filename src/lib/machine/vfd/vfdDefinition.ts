@@ -9,13 +9,7 @@
 // port, spins a spindle or knows what a serial frame looks like; the bridge
 // (pendant/uccnc-bridge/Vfd.cs) does the talking and is handed a definition.
 //
-// Two rules bind the whole format:
-//
-//   1. `verified: false` is not cosmetic. It gates SPINDLE-ON. It never gates a
-//      stop - see vfdSafety.ts. A definition written from a datasheet is an
-//      untested claim about hardware that spins at 24,000 RPM.
-//   2. The link ships DISABLED. It has to be switched on deliberately, exactly
-//      like the bridge's read-only motion gate.
+// Owner 2026-11-23: definitions carry settings, not commissioning labels.
 
 import { checkVfdExpr, type VfdExprScopeShape } from './vfdExpr'
 import type { ExprAst } from '../probeRoutineExpr'
@@ -334,11 +328,6 @@ export interface VfdDefinition {
   schemaVersion: typeof VFD_DEFINITION_SCHEMA_VERSION
   id: string
   name: string
-  /**
-   * FALSE until a human has run the verification flow (section 11.4) against
-   * this exact inverter. Gates spindle-on; never gates a stop.
-   */
-  verified: boolean
   provenance: VfdProvenance
   link: VfdLink
   protocol: VfdProtocol
@@ -646,9 +635,6 @@ export function validateVfdDefinition(definition: VfdDefinition): VfdValidationR
   if (typeof definition.name !== 'string' || definition.name.trim() === '') {
     errors.push(err('E_VFD_FIELD', 'name', 'the definition needs a name.'))
   }
-  if (typeof definition.verified !== 'boolean') {
-    errors.push(err('E_VFD_FIELD', 'verified', 'the definition has to say plainly whether it has been verified against the inverter.'))
-  }
 
   checkLink(definition.link, errors)
 
@@ -867,6 +853,13 @@ export function commandExists(table: VfdCommandTable, command: VfdCommand): bool
   return false
 }
 
+/** A full-scale RPM in a conversion formula is calibration, not a cutting limit.
+ * Keep it independent of the machine's allowed RPM range. */
+export function vfdMaximumIsCalibration(definition: Pick<VfdDefinition, 'registers' | 'status'>): boolean {
+  return [definition.registers.setpoint.scale, ...definition.status.map(field => field.scale)]
+    .some(scale => typeof scale === 'string' && /\bvfd\.maxRpm\b/.test(scale))
+}
+
 // --- canonical text, for round-tripping and hashing --------------------------
 
 const DEFINITION_KEY_ORDER: (keyof VfdDefinition)[] = [
@@ -874,7 +867,6 @@ const DEFINITION_KEY_ORDER: (keyof VfdDefinition)[] = [
   'schemaVersion',
   'id',
   'name',
-  'verified',
   'provenance',
   'link',
   'protocol',
@@ -916,9 +908,8 @@ export type VfdParseResult =
 
 /**
  * Read one definition from text. A definition that does not validate is NEVER
- * returned, verified is FORCED to false on the way in whatever the text says,
- * and provenance is forced to `imported`: a file cannot tell LienCAM that
- * somebody ran the verification flow.
+ * returned. Provenance records the file import; the retired commissioning
+ * field is discarded (Owner 2026-11-23).
  */
 export function parseVfdDefinition(text: string, source?: string): VfdParseResult {
   let raw: unknown
@@ -930,9 +921,9 @@ export function parseVfdDefinition(text: string, source?: string): VfdParseResul
   if (!isPlainObject(raw)) {
     return { ok: false, definition: null, errors: [err('E_VFD_SCHEMA', '', 'a VFD definition file holds one definition object.')] }
   }
+  const { verified: _retiredVerification, ...fields } = raw
   const candidate = {
-    ...(raw as unknown as VfdDefinition),
-    verified: false,
+    ...(fields as unknown as VfdDefinition),
     provenance: { kind: 'imported', source: source ?? (raw.provenance as VfdProvenance | undefined)?.source } as VfdProvenance,
   }
   const result = validateVfdDefinition(candidate)

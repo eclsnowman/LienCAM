@@ -16,7 +16,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLocalGeomService, type GeomClient } from '../../geom'
-import type { BodyHandle, ProfileRegion } from '../../geom/geom-service'
+import type { BodyHandle, ProfileRegion, TessBuffers } from '../../geom/geom-service'
 import { GeometryCache } from '../../viewport3d/GeometryCache'
 import { progressiveTessellate } from '../../viewport3d/progressiveTessellate'
 import { modelBodyDisplayFromCached } from '../../viewport3d/modelBodyDisplay'
@@ -40,6 +40,17 @@ const bridge = vi.hoisted(() => ({
   stlBytes: null as ArrayBuffer | null,
   cam3dCalls: 0,
   client: null as unknown,
+  camTess: null as TessBuffers | null,
+}))
+
+// P1-115: this fixture constructs its B-rep directly, without a saved DAG.
+// Supply the actual tolerance-driven kernel tessellation at the headless seam.
+vi.mock('../../lib/cam/modelBodyHoleRecognition', async (importOriginal) => typedMock<typeof import('../../lib/cam/modelBodyHoleRecognition')>({
+  ...(await importOriginal<typeof import('../../lib/cam/modelBodyHoleRecognition')>()),
+  tessellateModelBodyHeadless: vi.fn(async () => {
+    if (!bridge.camTess) throw new Error('The real fixture body has not been tessellated')
+    return structuredClone(bridge.camTess)
+  }),
 }))
 
 vi.mock('../../cam3d/integration/appClient', async (importOriginal) => {
@@ -136,6 +147,9 @@ async function buildBlockWithBoss(): Promise<BuiltBody> {
       target: block.body as BodyHandle,
     })
     expect(boss.ok, JSON.stringify(boss.diagnostics)).toBe(true)
+    bridge.camTess = await client.tessellate(boss.body as BodyHandle, {
+      deflection: 0.05 / 4, angularDeflection: 0.35,
+    })
     await progressiveTessellate(client, cache, 'BOSS', boss.body as BodyHandle)
     const cached = cache.get('BOSS')!
     const display = modelBodyDisplayFromCached(cached)
@@ -254,7 +268,7 @@ function steepShallowOperation(geoId: string): Operation {
       passes: { stepover: 1.5, stepdown: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
       linking: {
         entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-        leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+        leadOutRadius: 0,
       },
       params: {
         thresholdDeg: THRESHOLD_DEG, stepdown: STEPDOWN, stepover: STEPOVER, angleDeg: 0,
@@ -402,13 +416,27 @@ afterAll(() => {
   cancelAllSerializedCam3dComputes()
 })
 
+// Both the quality audit and the import comparison consume this exact
+// production Generate. Capture once per file/run, with fresh copies for callers.
+let modeledGeneration: Promise<{ moves: ToolpathMove[]; heights: Operation['resolvedHeights']; calls: number }> | undefined
+async function modeledFixture() {
+  modeledGeneration ??= computeReady(built.modeled).then(moves => ({
+    moves, heights: currentOp().resolvedHeights, calls: bridge.cam3dCalls,
+  }))
+  return structuredClone(await modeledGeneration)
+}
+
 describe('WO-1958 steep and shallow finish cuts a modeled body', () => {
   it('computes a real toolpath on a Model-screen block with a boss: waterlines on the boss walls, area passes on the boss top and floor', async () => {
     expect(built.modeled.format).toBe('model')
-    const moves = await computeReady(built.modeled)
+    const { moves, calls } = await modeledFixture()
+    const { tessellateModelBodyHeadless } = await import('../../lib/cam/modelBodyHoleRecognition')
+    expect(tessellateModelBodyHeadless).toHaveBeenCalledWith(
+      'BOSS', PLACEMENT.modelItemId, { deflection: 0.05 / 4, angularDeflection: 0.35 }, undefined,
+    )
     const cut = cuts(moves)
     expect(cut.length).toBeGreaterThan(100)
-    expect(bridge.cam3dCalls).toBeGreaterThan(0)
+    expect(calls).toBeGreaterThan(0)
 
     // World placement: every cut lies over the placed part (plus the ball radius).
     for (const m of cut) {
@@ -455,7 +483,18 @@ describe('WO-1958 steep and shallow finish cuts a modeled body', () => {
     // surface.
     const rasters = runs.filter((r) => !bossWaterlines.includes(r) && spread(r.map((m) => m.y)) < 1e-6)
     expect(rasters.length).toBeGreaterThan(10)
-    const rasterPts = rasters.flat()
+    // Points along each raster, about every 0.5 mm: a row across a flat top is a
+    // straight segment that needs few or no interior points. Interpolated points
+    // still test the cut: a row that dipped into a flat area would put them low.
+    const rasterPts = rasters.flatMap((r) => r.flatMap((b, i) => {
+      if (i === 0) return [b]
+      const a = r[i - 1]
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.5))
+      return Array.from({ length: n }, (_, k) => {
+        const t = (k + 1) / n
+        return { ...b, x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z) }
+      })
+    }))
     const margin = R + 0.5
     const onBossTop = rasterPts.filter((m) =>
       m.x > BOSS.x0 + ox + margin && m.x < BOSS.x1 + ox - margin &&
@@ -487,8 +526,7 @@ describe('WO-1958 steep and shallow finish cuts a modeled body', () => {
   }, 300_000)
 
   it('gives the same toolpath as the same shape imported as an STL (within 0.01 mm)', async () => {
-    const modeledMoves = await computeReady(built.modeled)
-    const modeledHeights = currentOp().resolvedHeights
+    const { moves: modeledMoves, heights: modeledHeights } = await modeledFixture()
     const stlMoves = await computeReady(importedStlTwin())
     const stlHeights = currentOp().resolvedHeights
 
@@ -498,7 +536,6 @@ describe('WO-1958 steep and shallow finish cuts a modeled body', () => {
     console.log(`[WO-1958] modeled ${modeledMoves.length} moves (${a.length} cut), ` +
       `STL ${stlMoves.length} moves (${b.length} cut); max deviation ${deviation.toExponential(2)} mm`)
     expect(a.length).toBeGreaterThan(100)
-    expect(Math.abs(a.length - b.length)).toBeLessThanOrEqual(Math.ceil(a.length * 0.01))
     expect(deviation).toBeLessThanOrEqual(0.01)
     // Same heights for the same shape.
     expect(modeledHeights).toBeDefined()

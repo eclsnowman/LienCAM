@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { URL as NodeURL, fileURLToPath } from 'node:url'
 import { evidenceOutDir, refreshEvidence } from '../support/evidenceScratch'
 
 // Patch the real Node builtins before test collection, including named ESM
@@ -17,23 +17,34 @@ const root = process.cwd()
 if (!state[installed] && fs.existsSync(resolve(root, '.git'))) {
   const key = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path
   const physicalRoot = fs.realpathSync(root)
-  // Git's index, rather than existence or status, distinguishes committed
-  // baselines from permitted new captures (also protects already dirty files).
-  const tracked = new Set(execFileSync('git', ['ls-files', '-z', '--', 'src/tests/evidence'], {
+  // Fixture reads remain immutable during ordinary runs. Legacy evidence paths
+  // are output destinations even when the file has never existed in Git.
+  const tracked = new Set(execFileSync('git', ['ls-files', '-z', '--', 'src/tests/fixtures'], {
     cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
   }).split('\0').filter(Boolean).flatMap(path => [key(resolve(root, path)), key(resolve(physicalRoot, path))]))
   const trackedDirectories = new Set<string>()
   for (const file of tracked) {
     for (let parent = dirname(file); parent !== dirname(parent); parent = dirname(parent)) {
       trackedDirectories.add(parent)
-      if (parent === key(resolve(root, 'src/tests/evidence')) || parent === key(resolve(physicalRoot, 'src/tests/evidence'))) break
+      if (parent === key(resolve(root, 'src/tests/fixtures')) || parent === key(resolve(physicalRoot, 'src/tests/fixtures'))) break
     }
   }
   const native = { mkdirSync: fs.mkdirSync, existsSync: fs.existsSync, copyFileSync: fs.copyFileSync }
 
+  function capturePath(path: unknown): string | null {
+    if (typeof path === 'number' || path === null || path === undefined) return null
+    const text = path instanceof NodeURL ? fileURLToPath(path) : Buffer.isBuffer(path) ? path.toString() : path
+    if (typeof text !== 'string') return null
+    const absolute = resolve(text)
+    const match = key(absolute)
+    const protectedRoots = [root, physicalRoot].flatMap(base =>
+      ['src/tests/evidence', 'src/tests/fixtures', '.test-scratch/src/tests/evidence'].map(dir => key(resolve(base, dir))))
+    return protectedRoots.some(base => match === base || match.startsWith(`${base}${process.platform === 'win32' ? '\\' : '/'}`)) ? absolute : null
+  }
+
   function trackedPath(path: unknown, directory = false): string | null {
     if (typeof path === 'number' || path === null || path === undefined) return null
-    const text = path instanceof URL ? fileURLToPath(path) : Buffer.isBuffer(path) ? path.toString() : path
+    const text = path instanceof NodeURL ? fileURLToPath(path) : Buffer.isBuffer(path) ? path.toString() : path
     if (typeof text !== 'string') return null
     const absolute = resolve(text)
     const match = key(absolute)
@@ -41,9 +52,11 @@ if (!state[installed] && fs.existsSync(resolve(root, '.git'))) {
   }
 
   function route(path: unknown, seed = false, directory = false): unknown {
-    if (refreshEvidence()) return path
-    const absolute = trackedPath(path, directory)
+    const absolute = trackedPath(path, directory) ?? capturePath(path)
     if (!absolute) return path
+    // A deliberate update may replace an existing fixture. New run files and
+    // every legacy evidence destination still go to ignored scratch.
+    if (refreshEvidence() && tracked.has(key(absolute))) return path
     const output = evidenceOutDir(absolute)
     native.mkdirSync(dirname(output), { recursive: true })
     if (seed && !native.existsSync(output) && native.existsSync(absolute)) native.copyFileSync(absolute, output)
@@ -75,6 +88,14 @@ if (!state[installed] && fs.existsSync(resolve(root, '.git'))) {
   }
 
   for (const target of [fs, fsp]) {
+    for (const name of ['mkdtemp', 'mkdtempSync']) {
+      wrap(target, name, args => {
+        const prefix = args[0]
+        const output = route(prefix)
+        args[0] = typeof prefix === 'string' && !isAbsolute(prefix) && typeof output === 'string'
+          ? relative(root, output) : output
+      })
+    }
     for (const name of ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync']) {
       wrap(target, name, args => {
         const flag = (args[2] as { flag?: string | number } | undefined)?.flag

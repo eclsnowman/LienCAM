@@ -36,6 +36,7 @@ import type { Box3 } from '../../cam3d/stock'
 import type { Cam3dClient } from '../../cam3d/worker/client'
 import type { IrMove } from '../../cam3d/ir/types'
 import { writeSideView, obstacleFromBox, type Band, type PathPoint, type ToolPlacement } from '../helpers/sideViewEvidence'
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 
 // ── Geometry ─────────────────────────────────────────────────────────────────
 
@@ -105,7 +106,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 1.5, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const BLOCK_LOOP: LoopData = {
   id: 'block', closed: true, type: 'contour',
@@ -146,12 +147,13 @@ async function contour(reach: ToolReachInputs): Promise<ToolpathCompleteWithNoti
 
 interface Sample { x: number; y: number; z: number; type: ToolpathMove['type'] }
 
-function samples(moves: readonly ToolpathMove[], step = 0.05): Sample[] {
+function samples(fitted: readonly ToolpathMove[], step = 0.05): Sample[] {
+  // F2-2D: Contour and Pocket post arcs; walk them on their curve at the same step.
+  const moves = sampleArcMovesForLinearConsumers(fitted, { maxChordMm: step })
   const out: Sample[] = []
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1]
     const b = moves[i]
-    expect(b.type === 'arc_cw' || b.type === 'arc_ccw', 'the fixtures are polyline-only').toBe(false)
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / step))
     for (let k = 0; k <= n; k++) {
       const t = k / n
@@ -249,7 +251,7 @@ describe('WO-1575 a contour whose path passes through a 20 mm jaw', () => {
     const gapLength = resumedFrom - cutUpTo
     expect(uncutMm(stops[0])).toBeGreaterThan(gapLength - 0.5)
     expect(uncutMm(stops[0])).toBeLessThan(gapLength + 0.5)
-    evidenceSideView(join('src', 'tests', 'evidence', 'WO-1575'), 'contour-through-jaw',
+    evidenceSideView(join('.test-scratch', 'src', 'tests', 'evidence', 'WO-1575'), 'contour-through-jaw',
       'Contour through a 20 mm jaw - cut stops 0.25 mm short, resumes beyond', [JAW], after.moves, stops)
   })
 })
@@ -283,7 +285,7 @@ describe('WO-1575 a clamp whose nose overhangs the cut', () => {
     expect(stops).toHaveLength(1)
     expect(stops[0]).toContain('of the workholding')
     expect(uncutMm(stops[0])).toBeLessThan(16)
-    evidenceSideView(join('src', 'tests', 'evidence', 'WO-1575'), 'contour-under-clamp-nose',
+    evidenceSideView(join('.test-scratch', 'src', 'tests', 'evidence', 'WO-1575'), 'contour-under-clamp-nose',
       'Contour under a clamp nose - cuts over the lip, stops at the nose', [CLAMP_LIP, CLAMP_NOSE], after.moves, stops)
   })
 })

@@ -9,7 +9,7 @@ import {
 import { useCamStore } from '../../store'
 import type { CNCViewport } from '../../lib/viewport/CNCViewport'
 
-const FORMATS_2D = new Set(['svg', 'dxf', 'dwg'])
+const FORMATS_2D = new Set(['svg', 'dxf'])
 
 interface Props {
   viewport: MutableRefObject<CNCViewport | null>

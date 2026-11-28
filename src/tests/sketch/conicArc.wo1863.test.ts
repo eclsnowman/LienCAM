@@ -154,7 +154,7 @@ const sinBetween = (a: Pt, b: Pt): number =>
   Math.abs(a.x * b.y - a.y * b.x) / (Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y))
 
 function sketchOf(entities: SketchEntity[]): Sketch {
-  return { id: 'sk', layerId: 'L', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 function conic(id: string, rho: number, p0 = P0, apex = APEX, p2 = P2): SketchSplineEntity {
   return { id, kind: 'spline', construction: false, closed: false, form: 'conic', points: conicPoints(p0, apex, p2, rho) }
@@ -413,7 +413,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 describe('WO-1863: it bakes and a contour follows the true conic', () => {

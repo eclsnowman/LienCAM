@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { displayedFacetsOf } from '../../components/panels/PropertiesPanel'
+import { displayedFacetsOf } from '../support/newUiSurfaces'
 
 describe('WO-1923 displayedFacetsOf', () => {
   it('maps source facet ids to renumbered displayed indices after an edit', () => {

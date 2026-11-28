@@ -69,7 +69,7 @@ describe('SKC-77: filleting a fully-defined sketch stays fully defined', () => {
     }
     const sketch: Sketch = {
       id: raw.id,
-      layerId: raw.layerId,
+      layers: [{ id: raw.layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: raw.layerId,
       entities: raw.entities,
       constraints: raw.constraints,
       dimensions: raw.dimensions,
@@ -109,7 +109,7 @@ describe('SKC-77: filleting a fully-defined sketch stays fully defined', () => {
       },
     ]
     let sketch: Sketch = {
-      id: 'sk', layerId: 'layer', entities: commit.entities,
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: commit.entities,
       constraints: [
         ...commit.constraints,
         { id: newId(), kind: 'fix', point: { entityId: centerPoint.id, site: 'self' } },
@@ -146,7 +146,7 @@ describe('SKC-77: filleting a fully-defined sketch stays fully defined', () => {
     const newId = idFactory('p')
     const a = newId(), b = newId()
     const sketch: Sketch = {
-      id: 'sk-plain', layerId: 'layer',
+      id: 'sk-plain', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [
         { id: a, kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       ],

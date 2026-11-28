@@ -28,7 +28,8 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
 
-const { default: App } = await import('../../App')
+const { ConsolePill: App } = await import('../../ui2/home/ConsolePill')
+const { statusLine } = await import('../../ui2/home/statusLine')
 const { useCamStore } = await import('../../store')
 const { makeOp, makeWcs } = await import('../post/helpers')
 type Operation = ReturnType<typeof makeOp>
@@ -51,8 +52,7 @@ function makeSetup(ops: Operation[]): Setup {
 }
 
 function statusText(): string {
-  const el = document.querySelector('.status-bar .status-item')
-  return (el?.textContent ?? '').trim()
+  return statusLine().split(' | ')[0]
 }
 
 function appEvents() {

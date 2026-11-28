@@ -53,7 +53,7 @@ const container = (layerId: string) =>
 const layerLoops = (layerId: string) =>
   (container(layerId)?.loops ?? []).filter((l) => l.layerId === layerId)
 const storedDoc = (layerId: string) =>
-  container(layerId)?.sketches?.find((sk) => sk.layerId === layerId)
+  container(layerId)?.sketches?.find((sk) => sk.currentLayerId === layerId)
 
 function line(id: string, x0: number, y0: number, x1: number, y1: number): SketchEntity {
   return { id, kind: 'line', construction: false, start: { x: x0, y: y0 }, end: { x: x1, y: y1 } }
@@ -62,7 +62,7 @@ function line(id: string, x0: number, y0: number, x1: number, y1: number): Sketc
 /** Draw and Finish a closed 10x10 rectangle; returns its layer id. */
 function bakeRectangle(): string {
   useCamStore.getState().setViewerMode('sketch')
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   useCamStore.getState().addEntity(line('b', 0, 0, 10, 0))
   useCamStore.getState().addEntity(line('r', 10, 0, 10, 10))
   useCamStore.getState().addEntity(line('t', 10, 10, 0, 10))
@@ -122,7 +122,7 @@ describe('WO-1436: a deliberately cleared existing sketch commits the empty resu
 
   it('a fresh never-drawn sketch still writes nothing and leaves no layer or document', () => {
     useCamStore.getState().setViewerMode('sketch')
-    const partId = container(useCamStore.getState().activeSketch!.layerId)!.id
+    const partId = container(useCamStore.getState().activeSketch!.currentLayerId)!.id
     const historyBefore = useCamStore.getState().projectHistory.length
     useCamStore.getState().finishSketch()
 

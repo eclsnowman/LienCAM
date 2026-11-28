@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 /**
@@ -29,7 +30,7 @@ import { typedMock } from '../support/typedMock'
 
 const CSC = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = resolve('pendant/uccnc-bridge')
-const KIT = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const KIT = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 // One fixed path of this order's own, never the shared rehearsal output or the desk path.
 const OUT = join(tmpdir(), 'liencam-wo2106-kit')
 const ROOT = join(tmpdir(), 'liencam-wo2106-kit-uccnc')
@@ -51,7 +52,7 @@ function buildKit(): void {
   // The committed simulated board, plus one injected fault: a line move sent
   // while DROP_NEXT exists is dropped exactly as the board drops one inside its
   // probe cycle. The kit's own files are not edited.
-  const sim = readFileSync(join(KIT, 'SimUC100.cs'), 'utf8')
+  const sim = readFileSync(fixturePath(join(KIT, 'SimUC100.cs')), 'utf8')
   const gate = 'if (Now() < probeCycleUntilSec && dropDuringCycle)'
   const at = sim.indexOf('public static int Enqueue(')
   const hook = sim.indexOf(gate, at)
@@ -78,7 +79,7 @@ function buildKit(): void {
 }
 
 function writeBoard(lingerMs: number): void {
-  const board = JSON.parse(readFileSync(join(KIT, 'sim-board.example.json'), 'utf8')) as Record<string, unknown>
+  const board = JSON.parse(readFileSync(fixturePath(join(KIT, 'sim-board.example.json')), 'utf8')) as Record<string, unknown>
   board.probeCycleLingerMs = lingerMs
   board.dropMovesDuringProbeCycle = true
   writeFileSync(BOARD, `${JSON.stringify(board, null, 2)}\n`, 'utf8')
@@ -171,7 +172,7 @@ async function withBridge(run: (link: Link, log: () => string) => Promise<void>)
   if (port === 8325 || port === 8326) throw new Error('the allocated port belongs to a real bridge')
   const logPath = join(OUT, 'liencam-bridge.log')
   rmSync(logPath, { force: true })
-  const log = () => existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
+  const log = () => existsSync(logPath) ? readFileSync(fixturePath(logPath), 'utf8') : ''
   const child = spawn(EXE, ['--board', '-19', '--port', String(port)], { cwd: OUT, stdio: 'ignore', windowsHide: true })
   let link: Link | null = null
   try {
@@ -182,7 +183,7 @@ async function withBridge(run: (link: Link, log: () => string) => Promise<void>)
     }
     if (!log().includes(`listening on ws://127.0.0.1:${port}/`)) throw new Error(`bridge did not listen:\n${log()}`)
     link = await Link.open(port)
-    const machine = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+    const machine = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
     const definition = machine.controllerDefinition
     const provenance = definition.stated
       ?.map((row: { liencamProfileDriftProvenance?: unknown }) => row?.liencamProfileDriftProvenance)
@@ -544,7 +545,7 @@ describe('WO-2106 with no supervisor running, the status read does not ask every
     vi.useRealTimers()
   })
 
-  it('the Control page\'s once-a-second read asks a missing supervisor a handful of times a minute, and finds one that starts later', async () => {
+  it('the Control page\'s once-a-second read asks a missing supervisor twice a minute at most, and finds one that starts later', async () => {
     const port = 8411
     const answers: Array<unknown> = []
     // The Control page's poll: once a second for a minute.
@@ -554,15 +555,15 @@ describe('WO-2106 with no supervisor running, the status read does not ask every
     }
     expect(answers.every((answer) => answer === null)).toBe(true)
     expect(bridgeHost.bridgeHostCapability()).toBe('unhosted')
-    // Today: 60 refused connections. Now: at 0, 5, 15 and 35 s.
-    expect(asked).toHaveLength(4)
+    // Was 60 refused connections, then 4. Now: at 0 and 30 s.
+    expect(asked).toHaveLength(2)
     expect(asked.every((url) => url === 'http://127.0.0.1:8412/status')).toBe(true)
 
     // A supervisor started later is found within the (capped) pause, and from
     // then on every read asks it again.
     supervisorUp = true
     let found: unknown = null
-    for (let second = 0; second < 61 && found === null; second++) {
+    for (let second = 0; second < 301 && found === null; second++) {
       found = await bridgeHost.bridgeProcessStatus(port)
       if (found === null) await vi.advanceTimersByTimeAsync(1_000)
     }
@@ -572,6 +573,18 @@ describe('WO-2106 with no supervisor running, the status read does not ask every
     await bridgeHost.bridgeProcessStatus(port)
     await bridgeHost.bridgeProcessStatus(port)
     expect(asked.length).toBe(before + 2)
+  })
+
+  it('the operator pressing Connect ends the pause at once, so a hand-started supervisor is found', async () => {
+    const port = 8451
+    expect(await bridgeHost.bridgeProcessStatus(port)).toBeNull()
+    await vi.advanceTimersByTimeAsync(1_000)
+    supervisorUp = true
+    expect(await bridgeHost.bridgeProcessStatus(port)).toBeNull()   // still paused
+    expect(asked).toHaveLength(1)
+    bridgeHost.resetSupervisorQuiet()
+    expect(await bridgeHost.bridgeProcessStatus(port)).toMatchObject({ running: true })
+    expect(asked).toHaveLength(2)
   })
 
   it('a refusal that takes two seconds (Windows localhost) is one request, not one per poll', async () => {
@@ -672,12 +685,16 @@ describe('WO-2106 the load and tool-change lines say what happens', () => {
     await simulator(19)
     const program = ['G21', 'G90', 'T19 M6', 'G1 X2 F6000', 'T1 M6', 'G1 X20 F6000', 'T19 M6', 'G1 X40 F6000', 'M30'].join('\n')
     expect(session.loadGcodeTextToolpathProgram('t19-t1-t19.nc', program).ok).toBe(true)
-    const loaded = texts().find((l) => l.includes('It runs')) ?? ''
+    // The owner 11-20: the console load line is short and names the tools in run order; the
+    // sentence with the tool names is the full load text (the readiness reason).
+    expect(texts()).toContain('Loaded t19-t1-t19.nc: 3 moves, T19, T1, T19, G54.')
+    const loaded = useMachineControl.getState().programReadiness.reason ?? ''
     expect(loaded, texts().join('\n')).toMatch(/ It runs 2 tools: T19\b.*, then T1\b.*, then T19\b.* - it holds at each change\./)
     // One tool that never comes back reads as before.
     useMachineControl.getState().clearConsole()
     expect(session.loadGcodeTextToolpathProgram('t1-t19.nc', ['G21', 'G90', 'T1 M6', 'G1 X2 F6000', 'T19 M6', 'G1 X40 F6000', 'M30'].join('\n')).ok).toBe(true)
-    const plain = texts().find((l) => l.includes('It runs')) ?? ''
+    expect(texts()).toContain('Loaded t1-t19.nc: 2 moves, T1, T19, G54.')
+    const plain = useMachineControl.getState().programReadiness.reason ?? ''
     expect(plain).toMatch(/ It runs 2 tools: T1\b.*, then T19\b.* - it holds at each change\./)
     expect(plain).not.toMatch(/then T19\b.*, then/)
   })
@@ -690,11 +707,11 @@ describe('WO-2106 the load and tool-change lines say what happens', () => {
     await vi.advanceTimersByTimeAsync(4000)
     const hold = holdLine() ?? ''
     expect(hold, texts().join('\n')).toContain('fit T19')
-    expect(hold).not.toContain('Z work zero is not changed')
+    expect(hold).not.toContain('its tool length register takes the measured difference')
     expect(hold).toContain('T19 is the reference tool: it is measured at the setter, and the G54 Z work zero moves with its new reading')
   })
 
-  it('fitting any other tool: the hold still says the work zero is not changed', async () => {
+  it('fitting any other tool: the hold says its tool length register takes the measured difference', async () => {
     await simulator(1)
     const program = ['G21', 'G90', 'T1 M6', 'G1 X2 F6000', 'T19 M6', 'G1 X40 F6000', 'M30'].join('\n')
     expect(session.loadGcodeTextToolpathProgram('from-ref.nc', program).ok).toBe(true)
@@ -702,6 +719,6 @@ describe('WO-2106 the load and tool-change lines say what happens', () => {
     await vi.advanceTimersByTimeAsync(4000)
     const hold = holdLine() ?? ''
     expect(hold, texts().join('\n')).toContain('fit T19')
-    expect(hold).toContain('the G54 Z work zero is not changed; the new tool is measured at the setter.')
+    expect(hold).toContain('Take T1 out and fit T19. The new tool is measured at the setter; its tool length register takes the measured difference.')
   })
 })

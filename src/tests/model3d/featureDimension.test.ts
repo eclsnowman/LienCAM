@@ -20,9 +20,10 @@ describe('featureDimension (WO INT-4A-R1.1)', () => {
   })
 
   it('featureExpressionRefs extracts the referenced parameter names, sorted+deduped', () => {
-    expect(featureExpressionRefs('base + base + extra')).toEqual(['base', 'extra'])
+    // B-04: refs are read off the payload's one `expressions` map (ADR-0040: no single `expression`)
+    expect(featureExpressionRefs({ distance: 'base + base + extra' })).toEqual(['base', 'extra'])
+    expect(featureExpressionRefs({ distance: 'extra', wallThickness: 'base' })).toEqual(['base', 'extra'])
     expect(featureExpressionRefs(undefined)).toEqual([])
-    expect(featureExpressionRefs('  ')).toEqual([])
   })
 
   it('a bound expression re-evaluates fresh on every regen pass against the CURRENT parameter value', async () => {
@@ -32,7 +33,7 @@ describe('featureDimension (WO INT-4A-R1.1)', () => {
       id: 'F1',
       kind: 'feature',
       consumes: ['param:base'],
-      payload: { opType: 'extrude', distance: 999, expression: 'base*7' },
+      payload: { opType: 'extrude', distance: 999, expressions: { distance: 'base*7' } },
     })
     const scheduler = new RegenScheduler(dag, new ElementMap())
 
@@ -66,7 +67,7 @@ describe('featureDimension (WO INT-4A-R1.1)', () => {
     dag.insertNode({
       id: 'F1',
       kind: 'feature',
-      payload: { opType: 'extrude', distance: 42, expression: 'missingParam*2' },
+      payload: { opType: 'extrude', distance: 42, expressions: { distance: 'missingParam*2' } },
     })
     const node = dag.getNode('F1')!
     const driven = resolveDrivenField(dag, node, 'distance')

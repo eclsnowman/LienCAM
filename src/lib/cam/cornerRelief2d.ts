@@ -343,6 +343,9 @@ export interface GentleRelief {
   orbitRadius: number
   advance: number
   toolDiameter: number
+  /** The Max engagement the orbits hold, mm. Each orbit move carries it (ToolpathMove.engagement), so no later
+   *  pass (the 2D fit) reshapes the orbits the advance was solved for. */
+  cap: number
 }
 
 /** Advance per orbit that keeps the orbit's cut width under `cap` (see the header). */
@@ -390,7 +393,7 @@ function planGentle(
     best = {
       gentle: {
         start, lobe: reliefExcursionEnd(g, style, rho, wallCorner), lobeRadius: rho, orbitRadius,
-        advance: gentleAdvance(cap, rho, orbitRadius), toolDiameter: 2 * r,
+        advance: gentleAdvance(cap, rho, orbitRadius), toolDiameter: 2 * r, cap,
       },
       levels: open,
     }
@@ -515,7 +518,9 @@ export function emitCornerRelief(
     rapidEntryAt(moves, p, opts.feedZ, opts.retractZ, opts.clearanceZ)
     for (const z of c.levels) {
       moves.push({ type: 'feed', x: p.x, y: p.y, z, feed: opts.plungeRate, role: 'plunge' })
-      for (const q of route) moves.push({ type: 'feed', x: q.x, y: q.y, z, feed: opts.feedRate, role: 'cut' })
+      for (const q of route) moves.push(c.gentle
+        ? { type: 'feed', x: q.x, y: q.y, z, feed: opts.feedRate, role: 'cut', engagement: c.gentle.cap }
+        : { type: 'feed', x: q.x, y: q.y, z, feed: opts.feedRate, role: 'cut' })
     }
     retractFrom(moves, opts.retractZ, opts.clearanceZ)
     from = p

@@ -6,6 +6,7 @@ import {
   analysePathFidelity,
   createPathFidelityStreamingAnalysis,
   type PathFidelitySample,
+  type PathFidelityStreamingAnalysis,
   type PathFidelityStreamingInput,
   type PathFidelityWorkerFactory,
 } from '../../lib/machine/pathFidelity'
@@ -40,44 +41,37 @@ function longRunSamples(): PathFidelitySample[] {
 }
 
 /** A deterministic stand-in for the browser's separate global. It accepts
- * every streaming message synchronously, but does not run the heavy analyser
- * until a later task, which lets the test drive a real DOM click while Stop's
- * report is pending. */
+ * every streaming message synchronously using the live accumulator, and
+ * delivers the result on a later task so a real DOM click can reach Stop's
+ * pending report. */
 class DeferredWorker {
   onmessage: ((event: MessageEvent<{ type: 'report'; report: ReturnType<typeof analysePathFidelity> }>) => void) | null = null
   onerror: ((event: ErrorEvent) => void) | null = null
   onmessageerror: ((event: MessageEvent<unknown>) => void) | null = null
-  private workerInput: PathFidelityStreamingInput | null = null
-  private samples: PathFidelitySample[] = []
+  private analysis: PathFidelityStreamingAnalysis | null = null
   private terminated = false
 
   postMessage(message: { type: string; input?: PathFidelityStreamingInput; sample?: PathFidelitySample; frameChanges?: [] }): void {
     if (message.type === 'start') {
-      this.workerInput = message.input ?? null
+      this.analysis = message.input ? createPathFidelityStreamingAnalysis(message.input) : null
       return
     }
     if (message.type === 'sample' && message.sample !== undefined) {
-      this.samples.push(structuredClone(message.sample))
+      this.analysis?.addSample(structuredClone(message.sample))
       return
     }
-    const analysisInput = this.workerInput
-    const samples = this.samples
-    setTimeout(() => {
-      if (this.terminated || analysisInput === null) return
-      const report = analysePathFidelity({
-        ...analysisInput,
-        samples,
-        frameChanges: message.frameChanges ?? [],
-      })
+    void this.analysis?.finish(message.frameChanges ?? []).then((report) => {
+      if (this.terminated) return
       this.onmessage?.({ data: { type: 'report', report } } as MessageEvent<{
         type: 'report'
         report: ReturnType<typeof analysePathFidelity>
       }>)
-    }, 0)
+    })
   }
 
   terminate(): void {
     this.terminated = true
+    this.analysis?.dispose()
   }
 }
 
@@ -116,6 +110,11 @@ describe('WO-1353 - Stop never runs whole-path analysis on the renderer', () => 
     const report = await reportPromise
     expect(report.samples.total).toBe(25_000)
     expect(report.worst?.deviationMm).toBeCloseTo(0.067, 6)
-    expect(report).toEqual(expected)
+    // Owner 2026-11-13: retain bounded evidence while assessing every frame.
+    const { evidence: fullEvidence, ...expectedSummary } = expected
+    const { evidence: retainedEvidence, ...actualSummary } = report
+    expect(actualSummary).toEqual(expectedSummary)
+    expect(retainedEvidence!.length).toBeLessThanOrEqual(257)
+    expect(retainedEvidence).toContainEqual(fullEvidence![12_500])
   })
 })

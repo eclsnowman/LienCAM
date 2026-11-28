@@ -23,7 +23,8 @@ export async function measure(page: Page, minHit: number): Promise<string[]> {
 
     // rule 2, pairwise: cards inside the window (the page's own cards and any card a hosted area draws)
     // never overlap; a card and the card that holds it are not a pair
-    const cards = [...win.querySelectorAll<HTMLElement>('.kit-card')].filter(shown).map(el => ({ el, r: el.getBoundingClientRect() }))
+    // WO-3321: the window's panes and the Overview tiles are cards too
+    const cards = [...win.querySelectorAll<HTMLElement>('.kit-card, .ui2-pane, .ui2-machine-tile')].filter(shown).map(el => ({ el, r: el.getBoundingClientRect() }))
     for (let i = 0; i < cards.length; i++) {
       for (let j = i + 1; j < cards.length; j++) {
         if (cards[i].el.contains(cards[j].el) || cards[j].el.contains(cards[i].el)) continue

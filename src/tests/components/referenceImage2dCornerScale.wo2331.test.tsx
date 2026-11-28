@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as THREE from 'three'
-import { SketchToolbox } from '../../components/panels/sketch/SketchToolbox'
+import { SketchToolbox } from '../support/newUiSurfaces'
 import { ReferenceImage2dScene, referenceImage2dUi } from '../../components/panels/sketch/ReferenceImage2d'
 import { useCamStore } from '../../store'
 import { createFakeSceneRuntime } from '../model3d/fakeSceneRuntime'
@@ -37,10 +37,10 @@ async function mount() {
   }
   runtime.projectToCanvas = pixel
   render(<><SketchToolbox /><ReferenceImage2dScene host={{ runtime, canvas }} active /></>)
-  fireEvent.click(screen.getByTestId('cam-sketch-import-into-sketch'))
+  fireEvent.click(screen.getByTestId('sketch-image'))
   const file = new File(['image'], 'trace.png', { type: 'image/png' })
   Object.defineProperty(file, 'arrayBuffer', { value: async () => new Uint8Array([1, 2, 3]).buffer })
-  fireEvent.change(screen.getByTestId('reference-image-input'), { target: { files: [file] } })
+  fireEvent.change(screen.getByTestId('sketch-insert-image-file'), { target: { files: [file] } })
   await waitFor(() => expect(screen.getAllByRole('button', { name: /Resize reference image corner/ })).toHaveLength(4))
   const event = async (type: string, point: { x: number; y: number }, target: Element = canvas) => {
     const at = pixel(point)
@@ -91,8 +91,8 @@ it('a held resize never lands on another image selected mid-drag at the same pla
   const { canvas, event } = await mount()
   const file = new File(['image'], 'second.png', { type: 'image/png' })
   Object.defineProperty(file, 'arrayBuffer', { value: async () => new Uint8Array([4, 5, 6]).buffer })
-  fireEvent.click(screen.getByTestId('cam-sketch-import-into-sketch'))
-  fireEvent.change(screen.getByTestId('reference-image-input'), { target: { files: [file] } })
+  fireEvent.click(screen.getByTestId('sketch-image'))
+  fireEvent.change(screen.getByTestId('sketch-insert-image-file'), { target: { files: [file] } })
   await waitFor(() => expect(useCamStore.getState().project.referenceImages2d).toHaveLength(2))
   const [a, b] = useCamStore.getState().project.referenceImages2d!
   expect(b.payload.widthMm).toBe(a.payload.widthMm); expect(b.payload.center).toEqual(a.payload.center)

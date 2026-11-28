@@ -1,3 +1,4 @@
+import { machineControllerDefinition } from '../../types'
 /**
  * ONE LIST, ONE RESOLVER, AND IT KNOWS NO CONTROLLER (WO-1649).
  *
@@ -66,7 +67,7 @@ export type OutputMachine = Pick<MachineConfig, 'controllerDefinition'>
 export function machineOutputList(
   machine: OutputMachine | null | undefined,
 ): readonly MachineOutputDefinition[] {
-  return machine?.controllerDefinition?.outputs ?? []
+  return machineControllerDefinition(machine)?.outputs ?? []
 }
 
 /** The listed output that IS this channel, or null. */

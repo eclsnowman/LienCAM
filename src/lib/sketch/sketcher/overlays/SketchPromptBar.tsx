@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { cadIcon } from '../../../../components/icons/cadIcons'
+import { promptBarIcon } from './promptBarIcons'
 
 // Tool icons (same workshop + lucide set as the toolbox buttons).
 export const TOOL_ICONS: Record<SketchToolId, LucideIcon> = {
@@ -163,7 +164,7 @@ export function SketchPromptBar({ port }: { port: SketcherOverlaysPort }) {
   if (model.kind === 'idle') {
     return (
       <div ref={barRef} className="sketch-prompt-bar sketch-prompt-bar-idle" role="status">
-        <MousePointer2 size={13} aria-hidden />
+        {promptBarIcon({ kind: 'idle' }, <MousePointer2 size={13} aria-hidden />)}
         <span className="sketch-prompt-hint">{model.hint}</span>
       </div>
     )
@@ -173,7 +174,7 @@ export function SketchPromptBar({ port }: { port: SketcherOverlaysPort }) {
   return (
     <div ref={barRef} className="sketch-prompt-bar" role="status" aria-live="polite">
       <span className="sketch-prompt-tool" data-tooltip={workbenchText('SketchPromptBar.armed', { toolLabel: String(model.toolLabel) })}>
-        <Icon size={13} aria-hidden />
+        {promptBarIcon({ kind: 'tool', tool: model.tool }, <Icon size={13} aria-hidden />)}
         <span>{model.toolLabel}</span>
       </span>
       <span className="sketch-prompt-step-chip">{workbenchText('SketchPromptBar.combinedStepOf', { value1: String((model.stepNumber) ?? ''), value2: String((model.stepCount) ?? '') })}</span>
@@ -200,7 +201,7 @@ export function SketchPromptBar({ port }: { port: SketcherOverlaysPort }) {
             data-tooltip={workbenchText('SketchPromptBar.confirmThisStepEnter')}
             aria-label={workbenchText('SketchPromptBar.confirmStepEnter')}
           >
-            <Check size={12} aria-hidden />
+            {promptBarIcon({ kind: 'confirm' }, <Check size={12} aria-hidden />)}
             <span>{workbenchText('SketchPromptBar.confirm')}</span>
             <kbd>{workbenchText('SketchPromptBar.enter')}</kbd>
           </button>
@@ -213,7 +214,7 @@ export function SketchPromptBar({ port }: { port: SketcherOverlaysPort }) {
             : workbenchText('SketchPromptBar.disarmTheToolAndReturnToSelectEsc')}
           aria-label={workbenchText('SketchPromptBar.cancelEsc')}
         >
-          <X size={12} aria-hidden />
+          {promptBarIcon({ kind: 'cancel' }, <X size={12} aria-hidden />)}
           <span>{chain ? workbenchText('SketchPromptBar.back') : workbenchText('SketchPromptBar.cancel')}</span>
           <kbd>{workbenchText('SketchPromptBar.esc')}</kbd>
         </button>

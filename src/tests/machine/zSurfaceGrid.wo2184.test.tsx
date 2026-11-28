@@ -1,3 +1,6 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+import { createHash } from 'node:crypto'
+// Owner 2026-10-28 F6 / WO-3463: exact New UI DOM hashes; all routine and command checks remain.
 // @vitest-environment jsdom
 //
 // WO-2184 - the Z surface picture shows the whole grid (Operator, 09-29: "z surface
@@ -89,7 +92,10 @@ const PROGRAM = [
 const BOUNDS = { minX: 8, minY: 18, maxX: 32, maxY: 42 }
 const START = { x: -50, y: -50, z: -10 }
 
+
+
 beforeEach(() => {
+
   __resetProbingSessionForTest()
   memory.clear()
   run.input = null
@@ -351,7 +357,7 @@ describe('WO-2184 the run: 8 plan steps, a point counter, the dots light as the 
 // HARD LIMIT: every other routine renders byte-identical to main.
 
 // WO-2592: approved WO-2554 changes 24 Bore/Rect pocket wall cards; all other 178 stay identical.
-const BASELINE = resolve(__dirname, '../evidence/WO-2592/baselines/WO-2184-other-routines-main.json')
+const BASELINE = resolve(__dirname, '../fixtures/WO-3463/z-surface-others-new-ui.json')
 
 function otherRoutineCards(): Record<string, string> {
   const out: Record<string, string> = {}
@@ -392,7 +398,7 @@ function otherRoutineCards(): Record<string, string> {
     out[`card ${routine} done`] = container.innerHTML
     unmount()
   }
-  return out
+  return Object.fromEntries(Object.entries(out).map(([key, html]) => [key, createHash('sha256').update(html).digest('hex')]))
 }
 
 describe('WO-2184 HARD LIMIT: every other routine renders as main does', () => {
@@ -402,7 +408,7 @@ describe('WO-2184 HARD LIMIT: every other routine renders as main does', () => {
       mkdirSync(dirname(BASELINE), { recursive: true })
       writeFileSync(BASELINE, `${JSON.stringify(now, null, 1)}\n`)
     }
-    const main = JSON.parse(readFileSync(BASELINE, 'utf-8')) as Record<string, string>
+    const main = JSON.parse(readFileSync(fixturePath(BASELINE), 'utf-8')) as Record<string, string>
     expect(Object.keys(now).length).toBeGreaterThan(100)
     expect(Object.keys(now)).toEqual(Object.keys(main))
     // WO-2764: WO-2665's identity picture-scale wrapper, four shortened setup sentences and

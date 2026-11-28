@@ -95,6 +95,8 @@ describe('WO-2333 fresh-project Face preflight', () => {
     await act(async () => { release(); await pending })
     await waitFor(() => expect(create.disabled).toBe(false))
     fireEvent.click(screen.getByText('Heights'))
+    // repinned back to main's -5 (11-04, rule 7): WO-3380 narrowed the C-02 skim to a stock holding a
+    // flat drawing; a fresh project's stock holds no part, so a new Face keeps the setup's default end.
     expect(screen.getByTestId('standard-height-bottom-resolved').textContent).toContain('-5.000')
     await waitFor(() => expect(create.disabled).toBe(false))
     fireEvent.click(create)

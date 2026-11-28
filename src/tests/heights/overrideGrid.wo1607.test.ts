@@ -135,7 +135,12 @@ async function checkCase(e: Expectation): Promise<void> {
 
   const rapids = reading.moves.filter(isRapid)
   expect(rapids.length, 'rapids').toBeGreaterThan(0)
-  if (e.op === 'adaptive_clearing_2d') {
+  if (e.op === 'face') {
+    // Face's shared contract may arrive at depth outside stock or in prior cuts.
+    // Challenge the full cutter against remaining material, not a blanket Z floor.
+    const violations=rapidViolations(reading.moves,{...reading.stockXY,topZ:reading.stockTopWcs},POCKET_TOOL_RADIUS,e.bottom)
+    expect(violations,'Face rapids vs remaining stock').toEqual([])
+  } else if (e.op === 'adaptive_clearing_2d') {
     // Adaptive Clearing's own stay-down (integralWallFollow, the same
     // family as Adaptive 3D's proven WO-096 links) rides links low inside
     // cleared material rather than retracting every time; it is held to

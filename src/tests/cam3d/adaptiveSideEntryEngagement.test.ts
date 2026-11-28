@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-131 gate: "Enter from stock edge" (side entry) must produce ADAPTIVE moves,
 // never a full-width slot around the perimeter.
 //
@@ -39,7 +40,7 @@
 // The 100x100 ring is still reachable for a once-per-session look through
 // `SIDE_ENTRY_PROBE=1 ... _sideEntrySlots.probe.test.ts`.
 
-import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import { typedMock } from '../support/typedMock';
 
@@ -72,6 +73,7 @@ import type { CutterSpec } from '../../cam3d/kernel/types';
 import { bossInOpenStock } from '../../cam3d/fixtures';
 import { measurePathEngagement } from '../../cam3d/rough';
 import * as roughModule from '../../cam3d/rough';
+import * as loadModule from '../../cam3d/rough/pathEngagement';
 import { adaptiveRough, type AdaptiveRoughInput } from '../../cam3d/strategies/adaptiveRough';
 import type { ToolpathIR } from '../../cam3d/ir/types';
 
@@ -81,6 +83,15 @@ beforeAll(async () => {
   await ensureGeom2dReady();
   await ensureEngineClipperReady();
   kernel = new BvhKernel();
+});
+
+// Every spy in this file is restored HERE, never in a case's own finally. A case
+// that times out keeps running in the background; a finally of its own would then
+// restore its spy in the middle of the NEXT case, and restoring a spy on
+// measurePathEngagement removes whatever spy the next case had just installed on
+// the same export, so the next case ran against the real measurement.
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 // WO-408: stock 100 x 100 x 15 / part z 14 (five 3 mm levels) -> 60 x 60 x 6 /
@@ -96,6 +107,17 @@ const CUTTER: CutterSpec = { kind: 'flat', diameter: 9.52 };
 const MAX_STEPDOWN = 3;
 const CAP = 0.75; // fraction of tool diameter -- see header
 
+type RingFixture = { stockXY: number; stockZ: number; partZ: number };
+const RING_FIXTURE: RingFixture = { stockXY: STOCK_XY, stockZ: STOCK_Z, partZ: PART_Z };
+// POLICY rows (a MOCKED measurement fed to the refusal and report rows): the
+// geometry only has to plan a path and reach the gate, the numbers asserted
+// come from the mock. A 15 mm ring in 40 x 40 stock, one level, stepover 0.8
+// reaches the same rows through the same two interior refinement re-plans in
+// ~18 s instead of ~12 min (each refinement halves the stepover and re-plans).
+const POLICY_FIXTURE: RingFixture = { stockXY: 40, stockZ: 3, partZ: 2 };
+const POLICY_STEPOVER = 0.8;
+const POLICY_RING = 15;
+
 /** Run the 3D adaptive rougher over a boss-in-open-stock with the given ring width. */
 async function roughRing(
   ringWidth: number,
@@ -104,11 +126,15 @@ async function roughRing(
   // order wrongly made part of the refusal condition. Defaults are the proven
   // full-stock job every case above runs.
   stock?: { stockBoundsAreRealStock?: false; startFromStock?: ZDexelField },
+  stepover = 0.4,
+  fixture: RingFixture = RING_FIXTURE,
+  sharedStepLoad = false,
 ): Promise<{ ir: ToolpathIR | null; refusal: string | null; stockBounds: Box3 }> {
-  const partXY = STOCK_XY - 2 * ringWidth;
-  const mesh = bossInOpenStock({ x: STOCK_XY, y: STOCK_XY }, { x: partXY, y: partXY, z: PART_Z });
+  const { stockXY, stockZ, partZ } = fixture;
+  const partXY = stockXY - 2 * ringWidth;
+  const mesh = bossInOpenStock({ x: stockXY, y: stockXY }, { x: partXY, y: partXY, z: partZ });
   const stockBounds: Box3 = {
-    minX: 0, minY: 0, minZ: 0, maxX: STOCK_XY, maxY: STOCK_XY, maxZ: STOCK_Z,
+    minX: 0, minY: 0, minZ: 0, maxX: stockXY, maxY: stockXY, maxZ: stockZ,
   };
   const handle = kernel.uploadMesh(mesh);
   try {
@@ -120,14 +146,14 @@ async function roughRing(
       ...(stock?.startFromStock !== undefined ? { startFromStock: stock.startFromStock } : {}),
       cellSize: CELL,
       maxStepdown: MAX_STEPDOWN,
-      stepover: 0.4,
+      stepover,
       tolerance: 0.05,
       helixDiameter: 3,
-      heights: { clearanceZ: STOCK_Z + 5, retractZ: STOCK_Z + 1, feedZ: STOCK_Z + 1 },
+      heights: { clearanceZ: stockZ + 5, retractZ: stockZ + 1, feedZ: stockZ + 1 },
       materialTopZ: stockBounds.maxZ,
       ...(sideEntry ? { sideEntry: true } : {}),
     };
-    return { ir: await adaptiveRough(kernel, input), refusal: null, stockBounds };
+    return { ir: await adaptiveRough(kernel, input, { diagnostics: { sharedStepLoad } }), refusal: null, stockBounds };
   } catch (e) {
     return { ir: null, refusal: (e as Error).message, stockBounds };
   } finally {
@@ -246,75 +272,85 @@ describe('WO-131: side entry refusal follows measured engagement', () => {
     { timeout: 900000 },
     async () => {
       const warning = vi.spyOn(console, 'warn');
-      try {
-        const run = await roughRing(15, false);
-        const m = report('ring 15mm sideEntry=OFF', run);
-        expect(run.refusal).toBeNull();
-        expect(m!.overCapLengthMm).toBe(0);
-        expect(m!.peakFraction).toBeLessThanOrEqual(CAP);
-        expect(warning.mock.calls.filter(args => String(args[0]).includes('interior-entry path exceeded'))).toHaveLength(0);
-      } finally {
-        warning.mockRestore();
-      }
+      const run = await roughRing(15, false);
+      const m = report('ring 15mm sideEntry=OFF', run);
+      expect(run.refusal).toBeNull();
+      expect(m!.overCapLengthMm).toBe(0);
+      expect(m!.peakFraction).toBeLessThanOrEqual(CAP);
+      expect(warning.mock.calls.filter(args => String(args[0]).includes('interior-entry path exceeded'))).toHaveLength(0);
     },
   );
 });
 
-// Keep the reporting contract separate from the WO-410 path-quality debt.
-//
-// RE-PINNED BY WO-1252, and the contract row that moved it is the REFUSAL row:
-// "one unbroken over-cap run > the 2mm transient allowance -> loud refusal, no
-// path", which stopped being conditioned on the entry mode. Its previous name was
-// "...reports overload once without refusing", and it pinned exactly the behaviour
-// WO-1252 removes: this same 10mm ring measured 331.7mm over the cap, 19.4mm of it
-// in one unbroken stretch, and was still published with only a console line,
-// because it was entered from the interior.
-// What survives unchanged is the MEASUREMENT contract WO-1233 built - the numbers
-// in the message are measured on the move array actually published, not on the
-// planner's intent - so that is what this test still proves, now read off the
-// refusal instead of off a warning. The REPORT row is pinned by the 0.4mm
-// short-exceedance test below; deleting this one would drop the only proof that a
-// sustained interior overload refuses.
+// WO-3419: WO-3205 aec418bff5 measures simplification deviation against the
+// fitted segment instead of its infinite line. Exact parent/candidate replays
+// in evidence/WO-3419/ring-3205-* show the old refusal fixture becomes bounded.
+// Preserve that real positive case, and exercise the unchanged refusal policy
+// with a deliberately higher stepover whose ACTUAL overload is asserted first.
+it('WO-3419 publishes the bounded 10mm interior ring at the original stepover',
+  { timeout: 900000 }, async () => {
+    const run = await roughRing(10, false);
+    expect(run.refusal).toBeNull();
+    expect(run.ir).not.toBeNull();
+    const measurement = report('ring 10mm interior stepover=0.4', run)!;
+    expect(measurement.cuttingLengthMm).toBeGreaterThan(4 * STOCK_XY);
+    expect(Math.min(...run.ir!.moves.map(move => move.z))).toBe(0);
+    expect(measurement.peakFraction).toBeLessThan(CAP);
+    expect(measurement.overCapLengthMm).toBe(0);
+    expect(measurement.longestOverCapRunMm).toBe(0);
+  });
+
 it('WO-1252 refuses the published interior path once its measured overload exceeds the transient allowance',
   { timeout: 900000 }, async () => {
     const measured = vi.spyOn(roughModule, 'measurePathEngagement');
     const warning = vi.spyOn(console, 'warn');
-    try {
-      const run = await roughRing(10, false);
-      expect(run.ir, 'a path over the sustained cap must not be published').toBeNull();
-      expect(run.refusal).toMatch(/interior-entry path exceeded the sustained engagement cap/);
-      // The refusal's numbers are the measurement of the moves it declined to
-      // publish: take the exact array the strategy measured and re-measure it.
-      const call = measured.mock.calls.length - 1;
-      expect(call, 'the strategy must have measured a published move array').toBeGreaterThanOrEqual(0);
-      const moves = measured.mock.calls[call][0];
-      const result = measured.mock.results[call].value as ReturnType<typeof measurePathEngagement>;
-      const replay = measurePathEngagement(moves, run.stockBounds, CELL, CUTTER, { capFraction: CAP });
-      expect(result).toEqual(replay);
-      expect(replay.overCapLengthMm).toBeGreaterThan(2);
-      // The quantity the interior refusal row actually reads: this corridor is
-      // refused for cutting over the cap WITHOUT INTERRUPTION for longer than the
-      // transient allowance, not merely for totalling that much across the job.
-      expect(replay.longestOverCapRunMm).toBeGreaterThan(2);
-      expect(run.refusal).toContain(`peak ${(replay.peakFraction * 100).toFixed(1)}%`);
-      expect(run.refusal).toContain(`${replay.overCapLengthMm.toFixed(1)}mm of ${replay.cuttingLengthMm.toFixed(1)}mm`);
-      expect(run.refusal).toContain(`X${replay.peakAt!.x.toFixed(1)} Y${replay.peakAt!.y.toFixed(1)} Z${replay.peakAt!.z.toFixed(1)}`);
-      // A refusal a user cannot act on is half a defect: an interior refusal
-      // names WHERE, the same way a side-entry refusal always has.
-      const runs = warning.mock.calls.map(args => String(args[0]))
-        .filter(line => line.startsWith('[interior-entry] over-cap run:'));
-      expect(runs.length, 'an interior refusal must list its over-cap runs').toBeGreaterThan(0);
-      expect(runs.length).toBeLessThanOrEqual(40);
-      // ...and it refused instead of reporting: no path was handed over, so the
-      // report row's "still emitted" line must not appear. Matched on that row's
-      // OWN prefix, not on its explanatory tail - the tail is prose and a
-      // reworded one would make this assertion pass by matching nothing at all.
-      expect(warning.mock.calls.map(args => String(args[0]))
-        .filter(line => line.startsWith('[adaptive-rough] '))).toHaveLength(0);
-    } finally {
-      measured.mockRestore();
-      warning.mockRestore();
+    // Stepover 0.8 produces a real over-cap candidate. Bounded refinement
+    // may now replace that candidate, but it must never be published.
+    const run = await roughRing(10, false, undefined, 0.8);
+    // Q10: the gate holds the path to the authored engagement, so 0.8 raises it to 0.8.
+    const gate = Math.max(CAP, 0.8);
+    // The refusal's numbers are the measurement of the moves it declined to
+    // publish: take the exact array the strategy measured and re-measure it.
+    const call = measured.mock.results.findIndex(result=>result.type==='return'
+      && (result.value as ReturnType<typeof measurePathEngagement>).longestOverCapRunMm>2);
+    expect(call, 'the control must actually measure an over-allowance candidate').toBeGreaterThanOrEqual(0);
+    const moves = measured.mock.calls[call][0];
+    const result = measured.mock.results[call].value as ReturnType<typeof measurePathEngagement>;
+    const replay = measurePathEngagement(moves, run.stockBounds, CELL, CUTTER, { capFraction: gate });
+    expect(result).toEqual(replay);
+    expect(replay.overCapLengthMm).toBeGreaterThan(2);
+    // The quantity the interior refusal row actually reads: this corridor is
+    // refused for cutting over the cap WITHOUT INTERRUPTION for longer than the
+    // transient allowance, not merely for totalling that much across the job.
+    expect(replay.longestOverCapRunMm).toBeGreaterThan(2);
+    if(run.ir) {
+      // A successful refinement replaces the refused candidate, without
+      // relaxing the cap. Re-measure the exact final published array.
+      expect(run.ir.moves).not.toBe(moves);
+      const final=measurePathEngagement(run.ir.moves,run.stockBounds,CELL,CUTTER,{capFraction:gate});
+      expect(final.overCapLengthMm).toBe(0);
+      expect(final.longestOverCapRunMm).toBe(0);
+      expect(final.peakFraction).toBeLessThanOrEqual(gate);
+      expect(run.refusal).toBeNull();
+      return;
     }
+    expect(run.ir, 'a path over the sustained cap must not be published').toBeNull();
+    expect(run.refusal).toMatch(/interior-entry path exceeded the sustained engagement cap/);
+    expect(run.refusal).toContain(`peak ${(replay.peakFraction * 100).toFixed(1)}%`);
+    expect(run.refusal).toContain(`${replay.overCapLengthMm.toFixed(1)}mm of ${replay.cuttingLengthMm.toFixed(1)}mm`);
+    expect(run.refusal).toContain(`X${replay.peakAt!.x.toFixed(1)} Y${replay.peakAt!.y.toFixed(1)} Z${replay.peakAt!.z.toFixed(1)}`);
+    // A refusal a user cannot act on is half a defect: an interior refusal
+    // names WHERE, the same way a side-entry refusal always has.
+    const runs = warning.mock.calls.map(args => String(args[0]))
+      .filter(line => line.startsWith('[interior-entry] over-cap run:'));
+    expect(runs.length, 'an interior refusal must list its over-cap runs').toBeGreaterThan(0);
+    expect(runs.length).toBeLessThanOrEqual(40);
+    // ...and it refused instead of reporting: no path was handed over, so the
+    // report row's "still emitted" line must not appear. Matched on that row's
+    // OWN prefix, not on its explanatory tail - the tail is prose and a
+    // reworded one would make this assertion pass by matching nothing at all.
+    expect(warning.mock.calls.map(args => String(args[0]))
+      .filter(line => line.startsWith('[adaptive-rough] '))).toHaveLength(0);
   });
 
 // Explicit evidence run only: the normal focused slice does not re-plan the corpus.
@@ -323,11 +359,11 @@ it.skipIf(process.env.WO1233_CORPUS !== '1')('WO-1233 published benchmark census
     const { chainsForTier, WHOLE_PART } = await import('../benchmark/registry');
     const rows: unknown[] = [];
     let chainId = '';
-    const path = 'src/tests/evidence/WO-1233/main-published-adaptive.json';
+    const path = 'src/tests/fixtures/WO-1233/main-published-adaptive.json';
     const source = 'src/cam3d/strategies/adaptiveRough.ts';
     const { execFileSync } = await import('node:child_process');
     const baseline = execFileSync('git', ['show', `1ce6781a1f38b7e599924bff45d50bb37996fc5b:${source}`], { encoding: 'utf8' });
-    expect(fs.readFileSync(source, 'utf8').replace(/\r\n/g, '\n') === baseline.replace(/\r\n/g, '\n'),
+    expect(fs.readFileSync(fixturePath(source), 'utf8').replace(/\r\n/g, '\n') === baseline.replace(/\r\n/g, '\n'),
       'main evidence requires the unchanged baseline strategy').toBe(true);
     fs.rmSync(path, { force: true });
     // Observe returned adaptive IR without changing inputs, geometry or policy.
@@ -386,29 +422,25 @@ it('WO-1233 reports short interior exceedances while preserving the side-entry t
   { timeout: 900000 }, async () => {
     // A policy control, not a geometric finding: measured short exceedances
     // must be visible for interior jobs without making side entry refuse.
-    const measurement = vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue({
+    vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue({
       // WO-1252 added the field, not an assertion: one 0.4 mm blip is the whole
       // over-cap length AND the whole longest unbroken run, so this control reads
       // identically under either refusal row and every expectation below is the
       // one WO-1233 wrote.
-      peakFraction: 0.8, overCapLengthMm: 0.4, longestOverCapRunMm: 0.4, cuttingLengthMm: 100,
+      // Q10: above the 0.8 authored stepover, which is this job's gate.
+      peakFraction: 0.9, overCapLengthMm: 0.4, longestOverCapRunMm: 0.4, cuttingLengthMm: 100,
       peakAt: { x: 1, y: 2, z: 3 }, capFraction: CAP,
     });
     const warning = vi.spyOn(console, 'warn');
-    try {
-      const interior = await roughRing(15, false);
-      expect(interior.refusal).toBeNull();
-      const messages = warning.mock.calls.filter(args => String(args[0]).includes('interior-entry path exceeded'));
-      expect(messages).toHaveLength(1);
-      expect(messages[0][0]).toContain('0.4mm of 100.0mm');
-      warning.mockClear();
-      const side = await roughRing(15, true);
-      expect(side.refusal).toBeNull();
-      expect(warning.mock.calls.filter(args => String(args[0]).includes('path exceeded'))).toHaveLength(0);
-    } finally {
-      measurement.mockRestore();
-      warning.mockRestore();
-    }
+    const interior = await roughRing(POLICY_RING, false, undefined, POLICY_STEPOVER, POLICY_FIXTURE);
+    expect(interior.refusal).toBeNull();
+    const messages = warning.mock.calls.filter(args => String(args[0]).includes('interior-entry path exceeded'));
+    expect(messages).toHaveLength(1);
+    expect(messages[0][0]).toContain('0.4mm of 100.0mm');
+    warning.mockClear();
+    const side = await roughRing(POLICY_RING, true, undefined, POLICY_STEPOVER, POLICY_FIXTURE);
+    expect(side.refusal).toBeNull();
+    expect(warning.mock.calls.filter(args => String(args[0]).includes('path exceeded'))).toHaveLength(0);
   });
 
 // WO-1252, ROW 2b: an interior job refuses on `longestOverCapRunMm > the 2mm
@@ -443,33 +475,29 @@ describe('WO-1252: the refusal rows read their threshold and nothing else', () =
 
   for (const c of CASES) {
     it(`refuses the measured overload: ${c.name}`, { timeout: 900000 }, async () => {
-      const measurement = vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue(OVERLOAD);
+      vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue(OVERLOAD);
       const warning = vi.spyOn(console, 'warn');
-      try {
-        // A retained field that still holds every bit of the stock, so the geometry
-        // and the emitted path are the control's and the ONLY thing that changed is
-        // the declaration. (A partly-carved field would move the path too, and then
-        // a difference would have two candidate causes.)
-        const run = await roughRing(15, c.sideEntry, {
-          ...(c.realStock ? {} : { stockBoundsAreRealStock: false }),
-          ...(c.retained
-            ? { startFromStock: ZDexelField.fromBox(
-                { minX: 0, minY: 0, minZ: 0, maxX: STOCK_XY, maxY: STOCK_XY, maxZ: STOCK_Z }, CELL) }
-            : {}),
-        });
-        expect(run.ir, 'an over-allowance path must not be published').toBeNull();
-        expect(run.refusal).toMatch(new RegExp(`${c.mode} path exceeded the sustained engagement cap`));
-        // Side entry's message formatting is byte-for-byte what it was on main
-        // (0 decimals); interior keeps WO-1233's 1 decimal. Only the ROW moved.
-        expect(run.refusal).toContain(c.sideEntry ? '332mm of 2836mm' : '331.7mm of 2835.6mm');
-        // Refused, not emitted-and-reported: the "still emitted" line belongs to the
-        // report row, and the report row did not run.
-        expect(warning.mock.calls.map(args => String(args[0]))
-          .filter(line => line.startsWith('[adaptive-rough] '))).toHaveLength(0);
-      } finally {
-        measurement.mockRestore();
-        warning.mockRestore();
-      }
+      // A retained field that still holds every bit of the stock, so the geometry
+      // and the emitted path are the control's and the ONLY thing that changed is
+      // the declaration. (A partly-carved field would move the path too, and then
+      // a difference would have two candidate causes.)
+      const { stockXY, stockZ } = POLICY_FIXTURE;
+      const run = await roughRing(POLICY_RING, c.sideEntry, {
+        ...(c.realStock ? {} : { stockBoundsAreRealStock: false }),
+        ...(c.retained
+          ? { startFromStock: ZDexelField.fromBox(
+              { minX: 0, minY: 0, minZ: 0, maxX: stockXY, maxY: stockXY, maxZ: stockZ }, CELL) }
+          : {}),
+      }, POLICY_STEPOVER, POLICY_FIXTURE);
+      expect(run.ir, 'an over-allowance path must not be published').toBeNull();
+      expect(run.refusal).toMatch(new RegExp(`${c.mode} path exceeded the sustained engagement cap`));
+      // Side entry's message formatting is byte-for-byte what it was on main
+      // (0 decimals); interior keeps WO-1233's 1 decimal. Only the ROW moved.
+      expect(run.refusal).toContain(c.sideEntry ? '332mm of 2836mm' : '331.7mm of 2835.6mm');
+      // Refused, not emitted-and-reported: the "still emitted" line belongs to the
+      // report row, and the report row did not run.
+      expect(warning.mock.calls.map(args => String(args[0]))
+        .filter(line => line.startsWith('[adaptive-rough] '))).toHaveLength(0);
     });
   }
 });
@@ -495,31 +523,25 @@ describe('WO-1252: the two rows bound DIFFERENT quantities', () => {
 
   it('side entry still refuses on the whole-path sum (its landed WO-131 condition)',
     { timeout: 900000 }, async () => {
-      const measurement = vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue(SCATTERED);
-      try {
-        const run = await roughRing(15, true);
-        expect(run.ir, 'side entry over its 2mm over-cap total must not publish').toBeNull();
-        expect(run.refusal).toMatch(/side-entry path exceeded the sustained engagement cap/);
-      } finally {
-        measurement.mockRestore();
-      }
+      vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue(SCATTERED);
+      const run = await roughRing(POLICY_RING, true, undefined, POLICY_STEPOVER, POLICY_FIXTURE);
+      expect(run.ir, 'side entry over its 2mm over-cap total must not publish').toBeNull();
+      expect(run.refusal).toMatch(/side-entry path exceeded the sustained engagement cap/);
     });
 
   it('interior entry reports the same measurement rather than refusing it',
     { timeout: 900000 }, async () => {
-      const measurement = vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue(SCATTERED);
+      vi.spyOn(roughModule, 'measurePathEngagement').mockReturnValue(SCATTERED);
+      // The shared-step report must not turn a successful main path into a refusal.
+      vi.spyOn(loadModule, 'measurePathLoad').mockImplementation(() => { throw new Error('load replay control'); });
       const warning = vi.spyOn(console, 'warn');
-      try {
-        const run = await roughRing(15, false);
-        expect(run.refusal, 'scattered nibbles are not a sustained load').toBeNull();
-        expect(run.ir).not.toBeNull();
-        const messages = warning.mock.calls.map(args => String(args[0]))
-          .filter(line => line.startsWith('[adaptive-rough] '));
-        expect(messages).toHaveLength(1);
-        expect(messages[0]).toContain('2.5mm of 1200.0mm');
-      } finally {
-        measurement.mockRestore();
-        warning.mockRestore();
-      }
+      const run = await roughRing(POLICY_RING, false, undefined, POLICY_STEPOVER, POLICY_FIXTURE, true);
+      expect(run.refusal, 'scattered nibbles are not a sustained load').toBeNull();
+      expect(run.ir).not.toBeNull();
+      const messages = warning.mock.calls.map(args => String(args[0]))
+        .filter(line => line.startsWith('[adaptive-rough] '));
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain('2.5mm of 1200.0mm');
+      expect(warning.mock.calls.some(args => String(args[0]).includes('[adaptive-load] shared-step replay unavailable: load replay control; path published'))).toBe(true);
     });
 });

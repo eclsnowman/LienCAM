@@ -1,4 +1,10 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+// Owner 2026-10-28 F6 / WO-3463: the rendered baseline is New UI; capability and command assertions remain.
 // @vitest-environment jsdom
+// Owner-approved floating Control / #685: floating Control uses compact jog readout text;
+// its full units stay in the per-value tooltip. Re-pin only that three-line DOM diff.
+// Owner 2026-11-10 stale-test rule: refresh the baseline's 12 existing routine
+// description tooltips. The rendered offset markup is unchanged.
 //
 // WO-1046: THE APP IGNORED A CAPABILITY THE BRIDGE DECLARES.
 //
@@ -24,10 +30,9 @@
 //      Bridge.cs). The fixture below sends BOTH.
 //   3. gcodeText:true -> BYTE-IDENTICAL DOM for both panels in the slice after
 //      removing WO-1042's intentional old-bridge provenance attributes.
-//      Held against `src/tests/evidence/WO-2474/baselines/WO-1046-panels-gcodeText-true.html`,
-//      captured by running this same render against the PRE-change files
-//      (`git checkout 439c17ef -- <the three>`), so it is a real before/after
-//      rather than a snapshot of the new behaviour agreeing with itself.
+//      Held against `src/tests/evidence/WO-3418/WO-1046-panels-gcodeText-true.html`,
+//      derived from WO-2474's pre-change baseline, with only the ordered Jog
+//      gamepad header added. WO-3418/panel-delta.json checks every other byte.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
@@ -112,7 +117,9 @@ const {
   disconnectMachine,
 } = await import('../../lib/machine/machineSession')
 
-const BASELINE = resolve(__dirname, '../evidence/WO-2474/baselines/WO-1046-panels-gcodeText-true.html')
+// WO-3418: e8141cd349 (WO-3259) added the ordered gamepad toggle; 1a2f79ec42
+// (WO-3260) added its setup gear. The measured HTML delta is only that Jog header.
+const BASELINE = resolve(__dirname, '../fixtures/WO-3463/gcode-text-new-ui.html')
 // WO-1182: the marker is an attribute only - no sentence rides on it.
 const UNKNOWN_WORK_OFFSET_MARKER = ' data-not-applied=""'
 
@@ -207,7 +214,10 @@ function hoverText(container: HTMLElement, testId: string): string | null {
   return el?.closest('[data-tooltip]')?.getAttribute('data-tooltip') ?? null
 }
 
+
+
 beforeEach(() => {
+
   vi.useFakeTimers()
   mem.clear()
   useCamStore.getState().newProject()
@@ -310,15 +320,30 @@ describe('WO-1046: a controller that DOES take text is untouched', () => {
     if (start) { start.style.removeProperty('grid-column'); if (!start.getAttribute('style')?.trim()) start.removeAttribute('style') }
     // WO-2764: WO-2665's center column and identity picture-scale wrappers are excused, nothing else.
     removeWo2665Wrappers(unchanged)
+    // Owner 2026-11-17: cache the existing jog disabled styling without :has().
+    unchanged.querySelector('.control-jog-pad')?.removeAttribute('data-jog-disabled')
     const rendered = unchanged.innerHTML
-    // WO-2063: 25 + one - the Probing screen now shows Main's own Position
-    // panel, whose active work offset chip carries the WO-1042 marker too.
-    expect(rendered.split(UNKNOWN_WORK_OFFSET_MARKER)).toHaveLength(26)
+    // Owner 2026-11-21: the duplicate Position WCS chip is removed; the WCS
+    // panel retains the existing provenance markers.
+    expect(rendered.split(UNKNOWN_WORK_OFFSET_MARKER)).toHaveLength(25)
     // Regenerate the baseline deliberately (WRITE_EVIDENCE=1), never by default.
     if (process.env.WRITE_EVIDENCE === '1') {
       writeFileSync(BASELINE, rendered.replaceAll(UNKNOWN_WORK_OFFSET_MARKER, ''))
     }
-    expect(rendered.replaceAll(UNKNOWN_WORK_OFFSET_MARKER, '')).toBe(readFileSync(BASELINE, 'utf-8'))
+    // DOM attribute insertion order is not panel behaviour. Preserve every
+    // attribute/value and child byte while sorting attributes on both sides.
+    const canonical = (html: string) => {
+      const root = document.createElement('div')
+      root.innerHTML = html
+      for (const element of root.querySelectorAll('*')) {
+        const attributes = [...element.attributes].sort((a, b) => a.name.localeCompare(b.name))
+        for (const attribute of attributes) element.removeAttribute(attribute.name)
+        for (const attribute of attributes) element.setAttribute(attribute.name, attribute.value)
+      }
+      return root.innerHTML
+    }
+    expect(canonical(rendered.replaceAll(UNKNOWN_WORK_OFFSET_MARKER, '')))
+      .toBe(canonical(readFileSync(fixturePath(BASELINE), 'utf-8')))
   })
 
   it('leaves every text-path control live and adds no hint to it', async () => {

@@ -8,6 +8,7 @@ coordination/**/*.json text eol=lf
 # eol=lf, checkout rewrites it to CRLF and the test passes its worktree gate
 # then fails on main - which is exactly what happened when WO-1142 landed.
 src/tests/evidence/**/*.json text eol=lf
+src/tests/fixtures/**/*.json text eol=lf
 
 # Skill trees: canonical .agents synced to .claude; one eol to prevent
 # spurious cross-client diffs (2026-07-21 audit).
@@ -24,3 +25,24 @@ src/tests/fixtures/WO-2934/knob-handwheel-legacy.camproject text eol=lf
 src/tests/fixtures/WO-2934/relief-medallion-legacy.camproject text eol=lf
 # WO-2935: the owner-selected Full Suite is hash-bound (fc4a94b9...); LF bytes on every platform.
 "Example Projects/Full Suite.camproject" text eol=lf
+# Append-only log written by parallel jobs: keep both sides' lines (11-10, conflicted on every merge).
+.planning/QUICK-FIXES.md merge=union
+*.hdr binary
+*.tza binary
+
+# Shell scripts run under Git Bash and on Linux: a CRLF checkout breaks them (11-21: codex-pr-spark.sh would not parse)
+*.sh text eol=lf
+
+# P3-4: a generated page compared byte for byte by its test and --check; a CRLF checkout on Windows broke both
+docs/machine/settings-review/*.md text eol=lf
+
+# P4-51: daily regeneration compares the draft's LF bytes on every platform.
+docs/planning/RELEASE-NOTES-DRAFT.md text eol=lf
+
+# P0-379: the shipped samples main regenerates are LF on every platform, so a Windows regeneration neither rewrites
+# them to CRLF nor prints a line-ending warning for them (1f7b336c12: the warning was read as a changed path).
+"Example Projects/*.camproject" text eol=lf
+examples/**/*.camproject text eol=lf
+examples/**/*.nc text eol=lf
+examples/**/*.json text eol=lf
+docs/evidence/examples-beta-refresh/*.json text eol=lf

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 /**
@@ -42,9 +43,9 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 const CSC = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 const BRIDGE = resolve('pendant/uccnc-bridge')
-const KIT = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
-// This order's own paths, never the shared rehearsal output or the desk path.
-const OUT = join(tmpdir(), 'liencam-wo2203-kit')
+const KIT = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
+// Each worker owns its kit, including when focused and folder runs overlap.
+const OUT = join(tmpdir(), 'liencam-wo2203-kit', String(process.pid))
 const EXE = join(OUT, 'liencam-bridge-sim.exe')
 const BRIDGE_FILES = ['Bridge.cs', 'Machine.cs', 'Json.cs', 'Vfd.cs'] as const
 
@@ -56,7 +57,7 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 /** The committed machine PC rehearsal board: stock, pads, and the setter at
  *  X 738 Y 724.5 (fast top 48.203, fine top 48.263). */
-const SIM_BOARD = JSON.parse(readFileSync(join(KIT, 'sim-board.example.json'), 'utf8')) as Record<string, unknown>
+const SIM_BOARD = JSON.parse(readFileSync(fixturePath(join(KIT, 'sim-board.example.json')), 'utf8')) as Record<string, unknown>
 
 function buildKit(): void {
   const root = join(OUT, 'uccnc')
@@ -138,7 +139,7 @@ describe('WO-2203 AXBB-E: a rotated G55 turns the program, never a machine-frame
     rmSync(join(OUT, 'liencam-bridge.definition.json'), { force: true })
     const boardFile = join(OUT, 'sim-board.json')
     writeFileSync(boardFile, `${JSON.stringify(SIM_BOARD, null, 2)}\n`, 'utf8')
-    const log = () => existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
+    const log = () => existsSync(logPath) ? readFileSync(fixturePath(logPath), 'utf8') : ''
     const child = spawn(EXE, ['--board', '-19', '--port', String(port)], {
       cwd: OUT, stdio: 'ignore', windowsHide: true, env: { ...process.env, LIENCAM_SIM_RECORD: record },
     })
@@ -156,7 +157,7 @@ describe('WO-2203 AXBB-E: a rotated G55 turns the program, never a machine-frame
       const { machineParkList } = await import('../../lib/machine/machineActions')
       const { runUserMacro, activeMacroRun } = await import('../../lib/machine/macros/macroRuntime')
       const session = await import('../../lib/machine/machineSession')
-      const profile = JSON.parse(readFileSync(resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8'))
+      const profile = JSON.parse(readFileSync(fixturePath(resolve('docs/machine/profiles/LienCNCV2.machine.json')), 'utf8'))
       // No spindle link: the kit bridge would open this dev box's COM port.
       const { spindleLinkDefinition: _link, spindleDrive: _drive, ...machine } = profile
       useCamStore.setState((s) => ({
@@ -193,14 +194,21 @@ describe('WO-2203 AXBB-E: a rotated G55 turns the program, never a machine-frame
           && (p.z === undefined || Math.abs(at.z - p.z) < tol)
       }
       const setScale = async (timeScale: number) => {
+        const from = log().length
         writeFileSync(boardFile, `${JSON.stringify({ ...SIM_BOARD, timeScale }, null, 2)}\n`, 'utf8')
-        await wait(1_200)
+        // The board reloads every 250 ticks, not after a fixed wall-clock delay.
+        // Starting home before this receipt can run its entire cycle at 10x.
+        await expect.poll(() => log().slice(from), { timeout: 30_000, interval: 25 })
+          .toContain(`timeScale ${timeScale.toFixed(3)}  probeCycleLingerMs`)
       }
 
       // ---- the definition and the datum, as the screens do them ---------
       const provenance = machine.controllerDefinition.stated
         ?.map((row: { liencamProfileDriftProvenance?: unknown }) => row?.liencamProfileDriftProvenance)
         .find((row: unknown) => row && typeof row === 'object') ?? {}
+      // WO-3088: Connect sends the initial definition asynchronously. Wait for
+      // its matched receipt before the scenario's explicit Apply.
+      expect(await settle(() => useCamStore.getState().control.appliedMachine?.id === machine.id), consoleText()).toBe(true)
       const applied = await session.applyActiveMachineDefinition(provenance)
       expect(applied.ok, JSON.stringify(applied)).toBe(true)
       const home = async () => {
@@ -228,7 +236,7 @@ describe('WO-2203 AXBB-E: a rotated G55 turns the program, never a machine-frame
         const lines = useMachineControl.getState().consoleLines.length
         await run()
         const at = pos()
-        const recs = existsSync(record) ? readFileSync(record, 'utf8') : ''
+        const recs = existsSync(record) ? readFileSync(fixturePath(record), 'utf8') : ''
         const said = useMachineControl.getState().consoleLines.slice(lines).map((l) => `${l.dir} ${l.text}`)
         results.push({ deg, route, at, work: work(), record: recs, console: said })
         writeFileSync(join(OUT, `rec-${deg}-${route}.rec`), recs)
@@ -356,13 +364,12 @@ describe('WO-2203 AXBB-E: a rotated G55 turns the program, never a machine-frame
         await measure(deg, 'mdiG28', async () => {
           expect(session.jogToSafeZ(SAFE_Z, 3000)).toMatchObject({ ok: true })
           expect(await settle(near({ z: SAFE_Z }))).toBe(true)
-          session.sendMdiLine('G53 G0 X600 Y600')
+          expect(session.sendMdiLine('G53 G0 X600 Y600'), consoleText()).toBe(true)
           await wait(300)
           expect(await settle(near({ x: 600, y: 600 }), 20_000), consoleText()).toBe(true)
           rmSync(record, { force: true })
-          session.sendMdiLine('G28')
-          await wait(500)
-          await settle(() => !ctrl.hasActiveJob(), 20_000, 1_000)
+          expect(session.sendMdiLine('G28'), consoleText()).toBe(true)
+          expect(await settle(() => !ctrl.hasActiveJob() && near({ x: 738, y: 724.5, z: 128.9 })(), 20_000, 1_000), consoleText()).toBe(true)
         })
         // ---- MACHINE: Home all (Jog panel: homeAxes Z X Y) ------------------
         await measure(deg, 'homeAll', async () => {

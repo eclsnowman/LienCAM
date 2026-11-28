@@ -40,7 +40,7 @@ describe('Bore exact-arc post path', () => {
       linking: {
         entryType: 'ramp_helical', rampAngle: 3, rampLength: 0,
         leadInRadius: 0, leadOutRadius: 0,
-        retractType: 'full', transitionType: 'safe_height',
+
       },
       tool,
       loops: [{ id: 'circle', points, closed: true, type: 'contour' }],

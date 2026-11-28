@@ -86,7 +86,7 @@ async function saveAndRead(): Promise<Project> {
 /** Open a new sketch and draw a closed 10x10 rectangle WITHOUT clicking Finish. */
 function drawRectangleWithoutFinish(): string {
   useCamStore.getState().setViewerMode('sketch')
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   useCamStore.getState().addEntity(line('b', 0, 0, 10, 0))
   useCamStore.getState().addEntity(line('r', 10, 0, 10, 10))
   useCamStore.getState().addEntity(line('t', 10, 10, 0, 10))
@@ -105,7 +105,7 @@ describe('WO-1436: Save flushes the open sketch draft', () => {
     expect(loops).toHaveLength(1)
     expect(loops[0].closed).toBe(true)
     expect(loops[0].area).toBeCloseTo(100, 6)
-    const doc = geo!.sketches?.find((sk) => sk.layerId === layerId)
+    const doc = geo!.sketches?.find((sk) => sk.currentLayerId === layerId)
     expect(doc).toBeDefined()
     expect(doc!.entities).toHaveLength(4)
   })
@@ -117,7 +117,7 @@ describe('WO-1436: Save flushes the open sketch draft', () => {
     const st = useCamStore.getState()
     expect(st.viewer.mode).toBe('sketch')
     expect(st.activeSketch).not.toBeNull()
-    expect(st.activeSketch!.layerId).toBe(layerId)
+    expect(st.activeSketch!.currentLayerId).toBe(layerId)
     expect(stripSketchAnchors(st.activeSketch!).entities).toHaveLength(4)
     expect(st.lastNonSketchMode).toBe('setup')
   })
@@ -128,13 +128,13 @@ describe('WO-1436: Save flushes the open sketch draft', () => {
     const file = await saveAndRead()
     const geo = file.geometry.find((g) => g.layers2d?.some((l) => l.id === layerId))!
     expect((geo.loops ?? []).filter((l) => l.layerId === layerId)).toHaveLength(1)
-    expect((geo.sketches ?? []).filter((sk) => sk.layerId === layerId)).toHaveLength(1)
+    expect((geo.sketches ?? []).filter((sk) => sk.currentLayerId === layerId)).toHaveLength(1)
   })
 
   it('an open sketch with nothing drawn writes no stray document', async () => {
     useCamStore.getState().setViewerMode('sketch')
     // WO-2189: every new sketch is its own part - find it through its layer's owner.
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     const file = await saveAndRead()
     const geo = file.geometry.find((g) => g.layers2d?.some((l) => l.id === layerId))
     expect(geo?.sketches ?? []).toHaveLength(0)

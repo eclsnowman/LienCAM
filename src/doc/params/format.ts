@@ -10,6 +10,8 @@
  *  param order; undefined in, undefined out. */
 export function formatParamDiag(diag: { code: string; params: Record<string, string> } | undefined): string | undefined {
   if (diag === undefined) return undefined
+  // B-04 slice 2: this refusal already is the operator's sentence (LIENCAM.md rule 11).
+  if (diag.code === 'PARAM_SKETCH_IMPOSSIBLE' && typeof diag.params.reason === 'string') return diag.params.reason
   const detail = Object.entries(diag.params)
     .map(([k, v]) => `${k}=${v}`)
     .join(', ')

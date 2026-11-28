@@ -78,6 +78,7 @@ import {
 } from '../../types'
 import type { MachinePosition } from './types'
 import { WorkerTimer } from './workerTimer'
+import { readSegmentMerging, type SegmentMergingReadback } from './segmentMerging'
 import { machineMoveForSend } from '../program/buildMachineProgram'
 import {
   VFD_DEFINITIONS,
@@ -361,6 +362,7 @@ export interface UccncTransport {
   send(message: BridgeClientMessage): void
   startKeepAlive?(intervalMs: number, onTick: () => void): boolean
   stopKeepAlive?(): void
+  subscribePositionReadout?: import('./positionReadout').PositionReadoutSource
   close(): Promise<void>
 }
 
@@ -503,6 +505,7 @@ export class UccncController implements MachineController {
   /** WO-1072: checked copies of the bridge's cache/profile reconciliation
    *  report. Undefined is meaningful: an older bridge never checked. */
   private helloDefinitionSource: BridgeDefinitionSource | undefined = undefined
+  private helloSegmentMerging: SegmentMergingReadback | undefined = undefined
   private helloDefinitionDrift: BridgeDefinitionDriftEntry[] | undefined = undefined
   private helloWorkOffsets: BridgeHelloValue['workOffsets'] | undefined = undefined
   /** WO-2187: each work system's rotation as the bridge reported it - its
@@ -749,6 +752,7 @@ export class UccncController implements MachineController {
       uccnc: this.helloUccnc,
       definitionSource: this.helloDefinitionSource,
       definitionDrift: this.helloDefinitionDrift,
+      segmentMerging: this.helloSegmentMerging,
       workOffsets: this.helloWorkOffsets,
     }
   }
@@ -759,6 +763,14 @@ export class UccncController implements MachineController {
   simulatedBoard(): boolean {
     const board = this.helloUccnc?.board
     return typeof board === 'number' && Number.isFinite(board) && board <= 0
+  }
+
+  /** A demo motion board must never acquire the profile's physical inverter. */
+  simulatedSpindleLinkSkipReason(definition: MachineSpindleLinkDefinition): string | null {
+    if (!this.simulatedBoard()) return null
+    const link = definition.link
+    const endpoint = link.transport === 'rtu' ? link.port : `${link.host}:${link.tcpPort}`
+    return `Simulator: spindle link to ${endpoint} skipped - nothing on the machine is touched.`
   }
 
   // ---- lifecycle ----
@@ -824,6 +836,7 @@ export class UccncController implements MachineController {
       this.helloUccnc = hello.uccnc
       this.helloDefinitionSource = readBridgeDefinitionSource(hello.definitionSource)
       this.helloDefinitionDrift = readBridgeDefinitionDrift(hello.definitionDrift)
+      this.helloSegmentMerging = readSegmentMerging(hello.segmentMerging)
       this.helloWorkOffsets = hello.workOffsets
       this.bridgeVersion = hello.bridge
       this.setPhase('connected', this.firmwareVersionValue ?? this.bridgeVersion)
@@ -881,6 +894,26 @@ export class UccncController implements MachineController {
 
   status(): MachineStatus {
     return this.lastStatus ?? UNKNOWN_STATUS
+  }
+
+  /** Presentation observes the latest mailbox without changing controller state. */
+  subscribePositionReadout(listener: import('./positionReadout').PositionReadoutListener): () => void {
+    const transport = this.transport
+    const generation = this.transportGeneration
+    return transport?.subscribePositionReadout?.(readout => {
+      if (!this.transportIsCurrent(transport, generation)) return
+      const current = this.status()
+      const next = readout.status
+      // Datum and fault/state boundaries belong to the native path. A peek
+      // only advances coordinates inside its already established display mode.
+      const continuous = (state: MachineState) => state === 'idle' || state === 'run'
+      if (next.state !== current.state && !(continuous(next.state) && continuous(current.state))) return
+      if (['X', 'Y', 'Z', 'A', 'B', 'C'].some(axis =>
+        next.homed?.[axis as JogAxis] !== current.homed?.[axis as JogAxis])) return
+      if ((next.machinePos !== null && !isFiniteMachinePosition(next.machinePos))
+        || (next.workPos !== null && !isFiniteMachinePosition(next.workPos))) return
+      listener(readout)
+    }) ?? (() => {})
   }
 
   /**
@@ -1267,10 +1300,14 @@ export class UccncController implements MachineController {
    * long as the operator is holding the button. That is the whole safety
    * bargain of a motion that runs until it is told to stop.
    */
-  async jogStartContinuous(axis: JogAxis, direction: 1 | -1, feedMmMin: number): Promise<boolean> {
+  async jogStartContinuous(axis: JogAxis, direction: 1 | -1, feedMmMin: number, travelLimitMm?: number, options?: { follow?: boolean }): Promise<boolean> {
     if (!this.motionAllowed()) return false
     try {
-      const ok = await this.call<boolean>('jogStart', { axis, direction, feedMmMin })
+      const ok = await this.call<boolean>('jogStart', {
+        axis, direction, feedMmMin,
+        ...(travelLimitMm !== undefined ? { travelLimitMm } : {}),
+        ...(options?.follow === true ? { follow: true } : {}),
+      })
       return ok !== false
     } catch {
       return false
@@ -1288,6 +1325,18 @@ export class UccncController implements MachineController {
   jogStop(): void {
     if (!this.transport) return
     this.fireAndForget('jogStop', {})
+  }
+
+  /** Operator 11-21 (full analog mixing): the stick left one axis of a held
+   *  jog; that axis stops, the others run on. Not gated on motionAllowed: it
+   *  only stops. */
+  async jogAxisStop(axis: JogAxis): Promise<boolean> {
+    if (!this.transport) return false
+    try {
+      return (await this.call<boolean>('jogAxisStop', { axis })) !== false
+    } catch {
+      return false
+    }
   }
 
   /**
@@ -1523,6 +1572,12 @@ export class UccncController implements MachineController {
     return this.call<BridgePreviewProfileReply>('previewProfile', { path })
   }
 
+  /** Read the current board values without applying any settings. */
+  async readSegmentMerging(): Promise<SegmentMergingReadback> {
+    return readSegmentMerging(await this.call<unknown>('readSegmentMerging', {}))
+      ?? readSegmentMerging(null)!
+  }
+
   /** WO-1053: replace the bridge's live VFD document. The bridge receipt is
    * shape/value checked before it becomes the decoder's definition; the value
    * sent is never treated as its own readback. */
@@ -1532,6 +1587,11 @@ export class UccncController implements MachineController {
   ): Promise<ApplyVfdDefinitionResult> {
     if (this.phase !== 'connected') {
       return { ok: false, error: 'Not connected to the machine bridge.', definition: null }
+    }
+    const simulatorSkip = this.simulatedSpindleLinkSkipReason(definition)
+    if (simulatorSkip !== null) {
+      this.events.onConsole?.({ dir: 'rx', text: simulatorSkip, severity: 'info' })
+      return { ok: false, error: simulatorSkip, definition: null }
     }
     if (this.readOnly) {
       return this.refuseVfdApply(UccncController.READ_ONLY_APPLY_REASON)
@@ -2565,7 +2625,12 @@ export class UccncController implements MachineController {
         break
       case 'phase':
         this.firmwareVersionValue = message.v.version
-        this.events.onConnectionPhase?.(message.v.phase, message.v.version)
+        // A socket read can deliver hello and phase together, before connect's
+        // await continuation installs the hello metadata. Only connect may
+        // publish the first connected edge, after that metadata is ready.
+        if (message.v.phase !== 'connected' || this.phase === 'connected') {
+          this.events.onConnectionPhase?.(message.v.phase, message.v.version)
+        }
         break
       // ---- contract v3 pushes (WO-423) ----
       case 'jobEvent':
@@ -3046,6 +3111,7 @@ export class UccncController implements MachineController {
     this.helloVfd = null
     this.helloUccnc = undefined
     this.helloDefinitionSource = undefined
+    this.helloSegmentMerging = undefined
     this.helloDefinitionDrift = undefined
     this.helloWorkOffsets = undefined
     this.reportedRotations = null

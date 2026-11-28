@@ -1,3 +1,5 @@
+import { controlDetail } from '../support/newUiControl'
+import { revealControlMachine } from '../support/newUiControl'
 // @vitest-environment jsdom
 
 import { readdirSync, readFileSync } from 'node:fs'
@@ -8,6 +10,9 @@ import type { MachineConfig } from '../../types'
 import type { JogAxis, MachineController } from '../../lib/machine/controller'
 import type { ProbeRoutine } from '../../lib/machine/probeRoutineFormat'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -42,10 +47,12 @@ vi.mock('../../components/machine/ProbeRoutineEditor', () => typedMock<typeof im
 }))
 
 const { default: App } = await import('../../App')
-const { controlMachine, controlMachineSelection, persistPartialize, useCamStore } = await import('../../store')
+const { controlMachine, controlMachineSelection, persistPartialize, useCamStore, adoptMachineDocument } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { useMachineActions } = await import('../../store/machineActionsStore')
-const { useMachineToolTable } = await import('../../store/machineToolTableStore')
+// rc1 (S13): probing routes read the machine record, so a Tools-tab value reaches them the way
+// the Tools tab writes it - the cache edit, then saveMachineToolRecord onto the record.
+const { saveMachineToolRecord, useMachineToolTable } = await import('../../store/machineToolTableStore')
 const { createDefaultControllerDefinition, withMachineSafeZ } = await import('../../types')
 const { ControlPage } = await import('../../components/machine/ControlPage')
 const { ControlTransportBar } = await import('../../components/machine/ControlTransportBar')
@@ -104,7 +111,8 @@ const CAM_MACHINE: MachineConfig = {
   notes: '',
 }
 
-const CONTROL_MACHINE: MachineConfig = {
+// Owner 11-24 / ADR-0040: preserve the identity control with a canonical fixture.
+const CONTROL_MACHINE: MachineConfig = adoptMachineDocument({
   ...CAM_MACHINE,
   id: 'wo1065-control',
   name: 'Control UCCNC Router',
@@ -132,10 +140,11 @@ const CONTROL_MACHINE: MachineConfig = {
     definition.homing.order = ['Y', 'X', 'Z']
     definition.axes.forEach((axis, index) => {
       axis.homePin = { port: 1, pin: index + 1, negate: false }
+      axis.maxVelocity = axis.axis === 'Z' ? 1000 : 4200
     })
     return definition
   })(),
-}
+})
 
 let originalLibrary: MachineConfig[]
 let originalProjectMachine: MachineConfig
@@ -177,8 +186,13 @@ beforeEach(() => {
   useMachineToolTable.setState({ byMachine: {} })
   // Safe Z lives on the record now (WO-1702); reset the shared fixtures so a
   // value one behavior sets never leaks into the next.
-  CAM_MACHINE.safeZMachine = undefined
-  CONTROL_MACHINE.safeZMachine = undefined
+  // Owner 11-24: reset through the same selected authority, including keys
+  // written into a definition by the previous case. Keep fixture identity.
+  for (const machine of [CAM_MACHINE, CONTROL_MACHINE]) {
+    const cleared = adoptMachineDocument(withMachineSafeZ(machine, null))
+    for (const key of Object.keys(machine)) Reflect.deleteProperty(machine, key)
+    Object.assign(machine, cleared)
+  }
 })
 
 afterEach(async () => {
@@ -205,7 +219,7 @@ afterEach(async () => {
 
 async function mountControl(): Promise<void> {
   render(<App />)
-  fireEvent.click(screen.getByTestId('mode-tab-control'))
+  fireEvent.click(screen.getByTestId('ui2-tab-control'))
   await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 }
 
@@ -448,7 +462,7 @@ const CONTROL_MACHINE_BEHAVIORS: ReaderBehavior[] = [
 
       const confirmBtn = screen.getByTestId('probe-routine-confirm-tool-length') as HTMLButtonElement
       expect(confirmBtn.disabled).toBe(false)
-      expect(confirmBtn.title).toContain('T7')
+      expect(confirmBtn.getAttribute('data-tooltip')).toContain('T7')
     },
   },
   {
@@ -692,6 +706,9 @@ describe('WO-1065 Control machine ownership', () => {
     expect(libraryCamReferencePaths).toEqual([
       'src/lib/machine/machineSession.ts',
       'src/lib/machine/programContext.ts',
+      // #1195 (11-14): restores library machines from saved JOBS' own
+      // project.machine copies - job identity, never the Control machine.
+      'src/lib/machine/restoreJobMachines.ts',
       // WO-3125: the prepared Setup Load comparison is bound to the posted
       // machine identity (bindSetupLoadComparison / preparedSetupLoadComparison),
       // the same post-identity read as ProgramPreview's WO-1404 entry above.
@@ -745,15 +762,16 @@ describe('WO-1065 Control machine ownership', () => {
     expect(Array.from(machineSelect.options).find((option) => option.value === CAM_MACHINE.id)?.text)
       .toContain('same as CAM setup')
 
-    let kinds = screen.getByTestId('control-kind-select') as HTMLSelectElement
+    revealControlMachine()
+    let kinds = controlDetail('control-kind-select') as HTMLSelectElement
     expect(Array.from(kinds.options).map((option) => option.value)).toEqual(['serial', 'simulator'])
 
     fireEvent.change(machineSelect, { target: { value: CONTROL_MACHINE.id } })
-    await waitFor(() => expect((screen.getByTestId('control-kind-select') as HTMLSelectElement).value).toBe('bridge'))
+    await waitFor(() => expect((controlDetail('control-kind-select') as HTMLSelectElement).value).toBe('bridge'))
 
     expect(useCamStore.getState().project.machine).toBe(CAM_MACHINE)
     expect(controlMachine(useCamStore.getState())).toBe(CONTROL_MACHINE)
-    kinds = screen.getByTestId('control-kind-select') as HTMLSelectElement
+    kinds = controlDetail('control-kind-select') as HTMLSelectElement
     expect(Array.from(kinds.options).map((option) => option.value)).toEqual(['bridge', 'simulator'])
     // WO-1750: the label names the controller, never a board the definition does not state.
     expect(kinds.options[0].text).toBe('Machine bridge (UCCNC)')
@@ -762,7 +780,7 @@ describe('WO-1065 Control machine ownership', () => {
     expect((screen.getByTestId('control-machine-select') as HTMLSelectElement).selectedOptions[0].text)
       .toContain('simulated')
     // Operator 09-19: the button never repeats "simulated" - the kind select says it.
-    expect(screen.getByTestId('control-connect').textContent?.trim()).toBe('Connect')
+    expect(controlDetail('control-connect').textContent?.trim()).toBe('Connect')
     expect(kinds.selectedOptions[0].text).toBe(`Simulate ${CONTROL_MACHINE.name}`)
   })
 
@@ -1006,6 +1024,7 @@ describe('WO-1065 Control machine ownership', () => {
     })
     useMachineToolTable.getState().setProbeConfig(CAM_MACHINE.id, { fastFeed: 112 })
     useMachineToolTable.getState().setProbeConfig(CONTROL_MACHINE.id, { fastFeed: 778 })
+    saveMachineToolRecord(CONTROL_MACHINE)
 
     render(
       <>

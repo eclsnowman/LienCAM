@@ -64,10 +64,15 @@ const words: Translation<'cam-operations-new-operation'> = {
   },
   DisplayModeControl: {
     Display_mode: 'Modo de visualización', Display_Mode: 'Modo de visualización', Shaded_with_edges: 'Sombreado con aristas',
-    Shaded_no_edges: 'Sombreado sin aristas', Unshaded_wireframe: 'Sin sombreado (alámbrico)', Translucent: 'Translúcido',
+    Shaded_no_edges: 'Sombreado sin aristas', Unshaded_wireframe: 'Sin sombreado (alámbrico)', Translucent: 'Translúcido', Rendered: 'Renderizado',
     Grid_spacing: 'Espaciado de cuadrícula', Grid_spacing_tooltip: 'Espaciado de cuadrícula ({{p1}})', Height_planes: 'Planos de altura',
     Clearance: 'Alt. de seguridad', Retract: 'Retracción', Feed_Height: 'Alt. de avance', Top_of_Stock: 'Parte superior del material en bruto',
     Bottom_of_Cut: 'Fondo del corte', Section_view: 'Vista en sección', Axis: 'Eje', Flip_side: 'Invertir lado', Drag_plane: 'Arrastrar plano', Clear: 'Borrar',
+    needsHeightPlanes: 'Active primero Planos de altura.', needsSectionView: 'Active primero Vista en sección.',
+  },
+  ViewportOverlay: {
+    Link: "Enlace (sin corte)",
+    Dismiss_hint: 'Descartar aviso'
   },
   ViewportToolbar: {
     Toggle_stock: 'Mostrar/ocultar material en bruto', Toggle_geometry: 'Mostrar/ocultar geometría', Toggle_grid: 'Mostrar/ocultar cuadrícula',

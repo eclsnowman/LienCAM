@@ -1,5 +1,5 @@
 // WO-435 GOODSPEC TRIPWIRE HELPERS. Shared fixture loader + canonical corpus settings +
-// per-fixture spec metadata (region counts, Fusion pass counts) for the T1/T2/T3 tripwires
+// per-fixture spec metadata (region counts, reference pass counts) for the T1/T2/T3 tripwires
 // wired in goodspec-tripwires.test.ts (GOOD-SPEC.md section 6). Copied loader/settings
 // pattern from _wo410-corpus-render.test.ts (the picture-card harness).
 
@@ -15,7 +15,7 @@ export const CANONICAL_PARAMS: Omit<ProcessParams, 'helixDiameter'> = {
 
 // GOOD-SPEC section 6 working assumptions [OPERATOR TO RULE where noted].
 export const ALLOWANCE = 4 // T1: lifts <= entries + (specRegions - 1) + ALLOWANCE
-export const K = 3 // T2: passes <= K x Fusion's recorded count
+export const K = 3 // T2: passes <= K x the reference's recorded count
 
 export interface FixtureMeta {
   fix: number
@@ -24,7 +24,7 @@ export interface FixtureMeta {
    *  the WO says use the budget formula with regions=2, marked sampleMachineToRule. */
   specRegions: number
   sampleMachineToRule: boolean
-  /** Fusion's recorded pass count (gt-census.md), gt_fix0..8 order. */
+  /** the reference's recorded pass count (gt-census.md), gt_fix0..8 order. */
   fusionPasses: number
 }
 

@@ -486,7 +486,7 @@ export function ProbeRoutineEditor({
     }
     const ctx: ProbeRoutineExpandContext = {
       start,
-      envelope,
+      envelope: isToolSetterRoutine(validated.routine) ? toolSetter?.context.envelope ?? envelope : envelope,
       probe,
       tipRadiusMm,
       axisLimits,
@@ -808,7 +808,7 @@ export function ProbeRoutineEditor({
                     {readOnly && (
                       <span className="control-offsets-meta" data-testid="probe-routine-readonly-note">{probeText('probeRoutineEditor97')}</span>
                     )}
-                    <span className="probe-routine-id" title={probeText('probeRoutineEditor98')}>{draft.id}</span>
+                    <span className="probe-routine-id" data-tooltip={probeText('probeRoutineEditor98')}>{draft.id}</span>
                   </div>
                   <div className="probe-routine-toolbar" data-testid="probe-routine-actions">
                     {!setterDraft && <button className="modal-btn modal-btn-primary" data-testid="probe-routine-check" onClick={runCheck}>{probeText('probeRoutineEditor100')}</button>}
@@ -953,7 +953,7 @@ export function ProbeRoutineEditor({
                   stale={previewStale}
                   units={displayUnits}
                   routineName={draft?.name ?? selectedEntry?.routine.name ?? ''}
-                  run={{ probe, envelope, activeWcs }}
+                  run={{ probe, envelope: draft && isToolSetterRoutine(draft) ? toolSetter?.context.envelope ?? envelope : envelope, activeWcs }}
                 />
               )}
             </div>
@@ -1206,7 +1206,7 @@ function StepForm({ step, path, number, readOnly, setField, setOptionalExpr, tou
   const ro = readOnly
   const text = (label: string, field: Path, value: unknown, opts: { optional?: boolean; mono?: boolean; testId?: string } = {}) => (
     <label key={pathKey(field)}>
-      <span className="probe-routine-field-label" title={label}>{label}</span>
+      <span className="probe-routine-field-label" data-tooltip={label}>{label}</span>
       <input
         className={`mform-input${opts.mono === false ? '' : ' mform-input-mono'}`}
         value={exprText(value)}
@@ -1218,7 +1218,7 @@ function StepForm({ step, path, number, readOnly, setField, setOptionalExpr, tou
   )
   const numField = (label: string, field: Path, value: unknown, optional = true) => (
     <label key={pathKey(field)}>
-      <span className="probe-routine-field-label" title={label}>{label}</span>
+      <span className="probe-routine-field-label" data-tooltip={label}>{label}</span>
       <input
         className="mform-input"
         inputMode="decimal"
@@ -1234,7 +1234,7 @@ function StepForm({ step, path, number, readOnly, setField, setOptionalExpr, tou
   )
   const select = (label: string, field: Path, value: unknown, options: readonly string[]) => (
     <label key={pathKey(field)}>
-      <span className="probe-routine-field-label" title={label}>{label}</span>
+      <span className="probe-routine-field-label" data-tooltip={label}>{label}</span>
       <select className="mform-input" value={exprText(value)} disabled={ro} data-testid={tid(field.slice(path.length).map(String).join('-'))} onChange={(e) => setField(field, e.target.value)}>
         {options.map((o) => <option key={o} value={o}>{o}</option>)}
       </select>

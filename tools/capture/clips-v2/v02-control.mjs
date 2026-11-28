@@ -1,8 +1,9 @@
+import { fixturePath, runEvidencePath } from '../../lib/evidence-paths.mjs'
 // WO-2572 control only: no recorder, no product mutation, no clip replacement.
 // Preparation and performance copied verbatim from v02.mjs at a846bd06bf.
 import { chromium } from 'playwright'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,11 +12,11 @@ import { withFrozenV02Server } from './v02-frozen.mjs'
 import { cpuCheck, wait, travel, installPointer } from './proof.mjs'
 import { validateSequence } from './v02.mjs'
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
-const OUT = path.join(ROOT, 'src/tests/evidence/WO-2572')
+const OUT = runEvidencePath(path.join(ROOT, '.test-scratch/src/tests/evidence/WO-2572'))
 const afterFix = process.argv.includes('--after-fix')
 let EVIDENCE
 const delay = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
-const json = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
+const json = (file, value) => writeFileSync(runEvidencePath(file), JSON.stringify(value, null, 2) + '\n')
 async function prepareV02(page, url, sequence) {
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => !!window.__camStore, null, { timeout: 30000 })
@@ -25,7 +26,7 @@ async function prepareV02(page, url, sequence) {
   if (await empty.isVisible()) await empty.click()
   await page.locator('#liencam-splash').waitFor({ state: 'hidden' })
   console.log('Frozen app ready; opening supplied project')
-  await page.screenshot({ path: path.join(EVIDENCE, 'alpha3-before-open.png') })
+  await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'alpha3-before-open.png')) })
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Open project', exact: true }).click()
   const browse = page.getByRole('button', { name: /^Browse/ })
@@ -194,11 +195,9 @@ function summarize(samples, csv) {
 async function control(flag) {
   const name = flag ? 'B-software' : 'A-default'
   EVIDENCE = path.join(OUT, (afterFix ? 'control-after-fix-' : 'control-') + name)
-  mkdirSync(EVIDENCE, { recursive: true })
-  const s = validateSequence(JSON.parse(readFileSync(new URL('./v02.json', import.meta.url))))
+  mkdirSync(runEvidencePath(EVIDENCE), { recursive: true })
+  const s = validateSequence(JSON.parse(readFileSync(fixturePath(new URL('./v02.json', import.meta.url)))))
   const cpu = await cpuCheck()
-  const fleet = execFileSync(process.execPath, ['tools/fleet-status.mjs'], { cwd: ROOT, encoding: 'utf8' })
-  writeFileSync(path.join(EVIDENCE, 'fleet.txt'), fleet)
   const args = ['--use-gl=angle', '--use-angle=gl', '--ignore-gpu-blocklist', '--force-device-scale-factor=1', '--window-position=0,0']
   if (flag) args.push('--disable-gpu-compositing')
   const browser = await chromium.launch({ headless: false, args })
@@ -228,10 +227,10 @@ async function control(flag) {
       await zoom(page, -1300, 2200); await page.waitForTimeout(800)
       await installPointer(page)
       await page.mouse.move(1380, 900)
-      await page.screenshot({ path: path.join(EVIDENCE, 'prepared.png') })
+      await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'prepared.png')) })
       const captureCpu = await cpuCheck()
       const ready = path.join(EVIDENCE, 'load.ready'), stop = path.join(EVIDENCE, 'load.stop')
-      rmSync(ready, { force: true }); rmSync(stop, { force: true })
+      rmSync(runEvidencePath(ready), { force: true }); rmSync(runEvidencePath(stop), { force: true })
       const load = spawn('powershell.exe', ['-NoProfile', '-File', path.join(ROOT, 'tools/capture/clips-v2/v02-control-load.ps1'),
         '-BrowserId', String(browserId), '-LifetimeId', String(process.pid), '-Output', path.join(EVIDENCE, 'load.csv'), '-Ready', ready, '-Stop', stop],
       { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -246,7 +245,7 @@ async function control(flag) {
           await delay(100)
         }
         // Obtain the first actual one-second sample BEFORE starting the sequence.
-        while (readFileSync(path.join(EVIDENCE, 'load.csv'), 'utf8').trim().split('\n').length < 2) {
+        while (readFileSync(fixturePath(path.join(EVIDENCE, 'load.csv')), 'utf8').trim().split('\n').length < 2) {
           if (load.exitCode !== null || Date.now() > deadline) throw new Error('No initial load sample: ' + loadLog)
           await delay(100)
         }
@@ -271,16 +270,16 @@ async function control(flag) {
         samples = await page.evaluate(() => { window.__control.running = false; return window.__control.samples })
         json(path.join(EVIDENCE, 'samples.json'), samples)
         json(path.join(EVIDENCE, 'actions.json'), actions)
-        await page.screenshot({ path: path.join(EVIDENCE, 'finished.png') })
+        await page.screenshot({ path: runEvidencePath(path.join(EVIDENCE, 'finished.png')) })
       } finally {
-        writeFileSync(stop, 'stop\n')
+        writeFileSync(runEvidencePath(stop), 'stop\n')
         const exit = await loadDone
-        writeFileSync(path.join(EVIDENCE, 'load-log.txt'), loadLog)
+        writeFileSync(runEvidencePath(path.join(EVIDENCE, 'load-log.txt')), loadLog)
         if (exit !== 0) throw new Error('Load monitor exit ' + exit + ': ' + loadLog)
-        rmSync(ready, { force: true }); rmSync(stop, { force: true })
+        rmSync(runEvidencePath(ready), { force: true }); rmSync(runEvidencePath(stop), { force: true })
       }
       const result = { name, source, args, prep, cpu, captureCpu, errors, gpuFeatureStatus: info.gpu.featureStatus,
-        otherModelLanes: fleet.split(/\r?\n/).find(l => l.startsWith('Fleet:')), ...summarize(samples, readFileSync(path.join(EVIDENCE, 'load.csv'), 'utf8')) }
+        ...summarize(samples, readFileSync(fixturePath(path.join(EVIDENCE, 'load.csv')), 'utf8')) }
       json(path.join(EVIDENCE, 'summary.json'), result)
       console.log(name + ': ' + JSON.stringify({ raf: result.appRafGapMs, nearDuplicateCount: result.cutterNearDuplicateCount, load: result.load }))
       await context.close()
@@ -290,14 +289,14 @@ async function control(flag) {
 }
 const result = { task: 'WO-2572 control measurement 2026-10-28; no outside recorder',
   method: 'Same unchanged 280-second v02.json performance at native 10x. rAF samples contain rendered tool world and projected pixel coordinates. Near duplicate = adjacent cutter positions <=0.5 viewport pixels with the same tool during playback, runs >=100 ms. This is an in-page geometry proxy, not the decoded-pixel MAD metric. Unsampled >=100 ms rAF gaps reported separately; no frames invented. Load fixed absolute 1-second schedule, first sample precedes sequence; initial process tree frozen after all operations regenerate.',
-  sequenceSha256: createHash('sha256').update(readFileSync(new URL('./v02.json', import.meta.url))).digest('hex'), runs: [] }
+  sequenceSha256: createHash('sha256').update(readFileSync(fixturePath(new URL('./v02.json', import.meta.url)))).digest('hex'), runs: [] }
 try {
   for (const flag of (afterFix ? [false] : [false, true])) {
     result.runs.push(await control(flag))
     json(path.join(OUT, (afterFix ? 'control-after-fix-20261028.json' : 'control-20261028.json')), result)
   }
   if (afterFix) {
-    result.before = JSON.parse(readFileSync(path.join(OUT, 'control-20261028.json'), 'utf8')).runs[0].appRafGapMs
+    result.before = JSON.parse(readFileSync(fixturePath(path.join(OUT, 'control-20261028.json')), 'utf8')).runs[0].appRafGapMs
     result.verdict = 'Default-GPU after-fix measurement; compare timing without claiming decoded-video acceptance'
     json(path.join(OUT, 'control-after-fix-20261028.json'), result)
   } else {

@@ -122,9 +122,28 @@ describe('WO-3027 3D adaptive wall finish is smooth', () => {
     const meshHandle = kernel.uploadMesh(mesh)
     const wide = kernel.makeCutter({ kind: 'flat', diameter: TOOL_DIAMETER + 2 * tolerance })
     try {
-      const xy = Float64Array.from(finish.flatMap(move => [move.x, move.y]))
+      // PEEL=level adds open clear-air approaches tagged finish. The contact
+      // assertion belongs to the closed wall rings; every approach remains in
+      // the independent gouge test above.
+      const ringIndices = new Set<number>()
+      let runStart = 0
+      for (let i = 0; i < step.moves.length; i++) {
+        if (step.moves[i].role !== 'finish') { runStart = i + 1; continue }
+        for (let j = runStart; j < i - 2; j++) {
+          const a = step.moves[j], b = step.moves[i]
+          if (Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z) > 1e-6) continue
+          let length = 0
+          for (let k = j + 1; k <= i; k++) length += Math.hypot(step.moves[k].x-step.moves[k-1].x,step.moves[k].y-step.moves[k-1].y)
+          if (length <= TOOL_DIAMETER) continue
+          for (let k = j; k <= i; k++) ringIndices.add(k)
+          break
+        }
+      }
+      const wall = [...ringIndices].map(i => step.moves[i])
+      expect(wall.length, 'closed wall-finish rings must be present').toBeGreaterThan(20)
+      const xy = Float64Array.from(wall.flatMap(move => [move.x, move.y]))
       const contact = await kernel.dropPoints(meshHandle, wide, xy, mesh.bounds.min[2] - 1e4)
-      const farFromWall = finish.filter((move, i) => !(contact[i] > move.z + 1e-6)).length
+      const farFromWall = wall.filter((move, i) => !(contact[i] > move.z + 1e-6)).length
       expect(farFromWall).toBe(0)
     } finally {
       kernel.releaseCutter(wide)

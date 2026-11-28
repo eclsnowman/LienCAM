@@ -1,3 +1,4 @@
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,9 +9,14 @@ import { fmtDim, fmtMachineLength, fmtMachineDiagnostic, type Units } from '../.
 import { postedTwoSetupProgram } from './support/twoSetupProgram'
 import { programFitSentence } from '../../components/machine/ProgramFitStatusLine'
 import { GRBL_CONFIG } from '../../lib/post/dialects/grbl'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -98,7 +104,7 @@ describe('WO-2474: Control length precision stays at the presentation edge', () 
       useUiPrefs.setState({ machineDisplayUnits: units })
       render(<ControlPage />)
       await settle(1400)
-      fireEvent.click(screen.getByTestId('control-view-offsets'))
+      chooseControlView('offsets')
       const id = controlMachine(useCamStore.getState()).id
       const storedX = () => useCamStore.getState().machineWorkOffsets[id].G54!.offset.x!
       const input = screen.getByTestId('control-offset-g54-x') as HTMLInputElement
@@ -131,7 +137,7 @@ describe('WO-2474: Control length precision stays at the presentation edge', () 
       render(<ControlPage />)
       await settle(1400)
       expect((screen.getByTestId('control-dro-machine-x') as HTMLInputElement).value).toBe(expectedLength(432.51234, units))
-      fireEvent.click(screen.getByTestId('control-view-offsets'))
+      chooseControlView('offsets')
       expect((screen.getByTestId('control-offset-g54-x') as HTMLInputElement).value).toBe(expectedLength(432.51234, units))
       const input = screen.getByTestId('offsets-workspace-g54-x') as HTMLInputElement
       expect(input.value).toBe(expectedLength(432.51234, units))
@@ -142,10 +148,10 @@ describe('WO-2474: Control length precision stays at the presentation edge', () 
       const stored = useCamStore.getState().machineWorkOffsets[controlMachine(useCamStore.getState()).id].G54!.offset.x!
       expect(stored).toBe(units === 'mm' ? 12.345678 : 12.345678 * 25.4)
       expect(input.value).toBe(expectedLength(stored, units))
-      fireEvent.click(screen.getByTestId('control-view-tools'))
+      chooseControlView('tools')
       expect(document.querySelector('.control-jog-step-readout')?.textContent).toBe(`${expectedLength(1, units)} ${units === 'mm' ? 'mm' : 'in'}`)
       expect((screen.getByTestId('control-tool-len-19') as HTMLInputElement).value).toBe(expectedLength(71.73789, units))
-      fireEvent.click(screen.getByTestId('control-view-probing'))
+      chooseControlView('probing')
       fireEvent.click(screen.getByTestId('control-work-probe-routine-toolZ'))
       fireEvent.click(screen.getByTestId('control-probe-run-guided'))
       await settle(200)

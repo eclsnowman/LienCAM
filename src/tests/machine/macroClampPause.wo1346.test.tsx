@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // WO-1346 - Operator's posted M2001 uses the existing park + clamp flow. The
-// compact fixtures drive the complete boundary; his real Fusion file pins the
+// compact fixtures drive the complete boundary; his real CAM-posted file pins the
 // production reader's line number and operator wording without simulating a
 // 110,000-move cut in a unit test.
 
@@ -61,6 +61,13 @@ const M2001_PROGRAM = [
 
 function consoleText(): string {
   return useMachineControl.getState().consoleLines.map((entry) => entry.text).join('\n')
+}
+
+/** P4-18: the owner 11-20 ("text floating over our work area") cut the load
+ *  console line to the short facts; the full load account, which names a bound
+ *  macro the program runs, is the program readiness reason now. */
+function loadedReason(): string {
+  return useMachineControl.getState().programReadiness.reason ?? ''
 }
 
 function selectFixtureMachine(): void {
@@ -139,7 +146,7 @@ describe('WO-1346 M2001 clamp pause', () => {
 
   it('parks, answers the clamp job, then holds separately at the adjacent M0', async () => {
     expect(loadGcodeTextToolpathProgram('m2001.nc', M2001_PROGRAM)).toEqual({ ok: true, reason: null })
-    expect(consoleText()).toContain(
+    expect(loadedReason()).toContain(
       'The file calls M2001 on line 3 (this machine\'s macro "Clamp pause") - the program holds there and runs it.',
     )
 
@@ -150,7 +157,7 @@ describe('WO-1346 M2001 clamp pause', () => {
     expect(paused.job.phase).toBe('paused')
     expect(paused.toolChange?.mode).toBe('clampPause')
     expect(paused.toolChange?.step).toBe('awaiting-swap')
-    expect(paused.toolChange?.message).toContain('Screw down the material')
+    expect(paused.toolChange?.message).toContain('Fix the clamps; do not move the material or its zero.')
     expect(paused.mpos?.x).toBeCloseTo(PARK.x, 1)
     expect(paused.mpos?.y).toBeCloseTo(PARK.y, 1)
     expect(paused.mpos?.z).toBeCloseTo(5, 1)
@@ -290,13 +297,13 @@ describe('WO-1346 M2001 clamp pause', () => {
     })
   })
 
-  it("loads Operator's real Fusion file with M2001 recognized at line 110354", () => {
+  it("loads Operator's real CAM-posted file with M2001 recognized at line 110354", () => {
     const text = readFileSync(
       join(process.cwd(), 'src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc'),
       'utf8',
     )
     expect(loadGcodeTextToolpathProgram('fusion-liencnc-v2-sample.nc', text)).toEqual({ ok: true, reason: null })
-    expect(consoleText()).toContain(
+    expect(loadedReason()).toContain(
       'The file calls M2001 on line 110354 (this machine\'s macro "Clamp pause") - the program holds there and runs it.',
     )
   })

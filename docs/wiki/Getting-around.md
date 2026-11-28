@@ -14,13 +14,14 @@
 - [Setup, Sketch, Toolpath, Simulate](#viewer-modes)
 - [Orbit, pan, zoom, view cube](#viewport-navigation)
 - [Shading and display modes](#display-modes)
-- [The design tree](#design-tree)
-- [The properties panel](#properties-panel)
+- [The Browser](#design-tree)
+- [The Properties card](#properties-panel)
 - [Where error details live](#error-details)
 - [Reading the toolpath view](#toolpath-view)
 - [What the eye toggles control](#visibility-toggles)
 - [Recovering from a crash](#blank-or-crashed)
 - [GPU capability fallbacks](#gpu-limits)
+- [Machine alarms](#machine-alarms)
 
 <a id="welcome-overview"></a>
 
@@ -30,11 +31,9 @@ A CAM and CAD app that turns drawings and models into G-code and saves self-cont
 
 LienCAM turns 2D drawings and 3D models into G-code for a CNC router or mill. It runs in your web browser. Projects are ordinary .camproject files you save to and open from your own computer.
 
-The tabs across the top of the window take you through the job in order: Tool Library, Setup, Sketch, Model, Toolpath, Simulate, Post Process, and Control. Setup, Sketch, Toolpath, and Simulate are views of the CAM workspace, where you bring in parts, set up stock, create operations, and check the toolpaths. Model opens the Model workspace, a solid modeler for building 3D parts. Post Process writes the G-code, and Control runs it on your machine.
+The four workspace tabs are Setup, Design, Toolpath and Control. Setup arranges parts, stock and work origins. Design holds sketching and solid modeling. Toolpath creates operations, generates paths, simulates them and posts G-code. Control runs the program on the machine.
 
-The CAM screen has five regions: the header along the top, the design tree on the left, the 3D view in the middle, the properties panel on the right, and the console and status bar along the bottom. See "The five screen regions" for a tour, and "Your first toolpath" for the shortest path to cutting a part.
-
-![The full application window with a part loaded and a toolpath visible](images/welcome-overview/app-overview.webp)
+Each workspace has its own ribbon, Browser card, 3D view and Properties cards. Home opens projects and shared libraries. The console pill in the bottom strip opens Messages; its tooltip shows the current job status. See The five screen regions for the interface tour.
 
 See also: [The five screen regions](Getting-around#ui-tour), [Your first toolpath](Getting-around#first-toolpath), [Saving and opening projects](Getting-around#projects-save-open).
 
@@ -44,15 +43,15 @@ See also: [The five screen regions](Getting-around#ui-tour), [Your first toolpat
 
 Import a part, add a setup, create an operation, check the toolpath, and post G-code.
 
-1. Import a part: in the design tree on the left, click the + (Import geometry) button on the Geometry section header and pick a DXF, SVG, STL, OBJ, or STEP file.
-2. Add a setup: click the + button on the Setups section header ("Add setup"). In the New Setup window, choose the stock and place the work origin, then click Create Setup. The setup decides where your machine's zero point sits on the stock.
-3. Create an operation: click the + button on the setup row ("Add operation (N)"), or press N. Pick an operation type, a tool, and the geometry to cut, then click Create Operation. The toolpath is computed as soon as the operation is created.
-4. Check the result: click the Toolpath tab in the header to see the cutting moves. If you change something later, press G to regenerate the selected operation, Shift+G to regenerate all of them, or click REGEN ALL on the Setups section header.
-5. Post the G-code: click the Post Process tab in the header, review the output, and save the file for your machine.
+1. In Setup, click Import part in the ribbon and pick a DXF, SVG, STL, OBJ, STEP or IGES file. The part gets auto stock and a setup.
+2. Click Stock to choose Auto or Fixed and set margins or size. From part opens a new setup with stock sized around a part you pick. Click Work origin to choose the work offset and zero point in the Properties card, then click OK.
+3. Open Toolpath and click an operation in the ribbon, such as Face, Pocket, Contour or Drill. In Properties, pick a tool under Tool and a source under Geometry. Set Heights, then click Create. The toolpath is generated at once.
+4. Check the path in the view. Click Simulate to play it. After an edit, click Generate for the selected operation or Generate all for the whole job.
+5. In Toolpath, click Post in the Output group. Review the G-code and use Export G-code to save the file for your machine.
 
-> **Tip:** Watch the left end of the status bar at the bottom of the window: it reads "Computing..." while toolpaths are being calculated, "Compute pending" when an operation needs regenerating, a count such as "1 operation failed" when one could not be generated, and "Ready" when there is nothing to do.
+> **Tip:** Read the state on each operation in the Operations tree and its Properties card. A failed operation shows a reason in the card. Fix the cause, then click Generate.
 
-![Five small screenshots showing import, setup, operation, toolpath view, and post process](images/first-toolpath/first-toolpath-strip.webp)
+![New UI Setup stock card and Toolpath ribbon](images/first-toolpath/first-toolpath-strip.webp)
 
 See also: [What LienCAM is](Getting-around#welcome-overview), [Setup and WCS](Setup-Stock-and-Workholding#setup-wcs), [Operation generation failures](Toolpaths-2.5D#generation-failures), [Saving and opening projects](Getting-around#projects-save-open).
 
@@ -116,8 +115,9 @@ Shortcuts follow the active workspace and stay out of the way while you are typi
 
 1. CAM: N opens a new operation on the active setup; G regenerates the selected operation; Shift+G regenerates all; Delete or Backspace deletes the selected part, operation, or setup after you confirm; F2 renames the selected tree row.
 2. Setup: while dragging a selected part by a plane or center handle, hold Shift to lock the move to the axis you are moving along most. The single-axis arrow handles always move along their own axis.
-3. Sketch drawing tools: L line, R rectangle, C circle, A arc, S spline, G text, D dimension. Sketch editing tools: T trim, K split, E extend, O offset, M mirror, F fillet, H chamfer, V move, W rotate, X scale; 1, 2, and 3 make linear, circular, and along-a-path patterns. I shows or hides the Measure readout and Q switches construction on or off. Tab turns a rectangle into an angled rectangle while drawing it. Enter finishes the current chain; Escape cancels or returns to Select; Delete removes the selected sketch items.
-4. Everywhere: Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes in the active workspace. Single-key shortcuts do nothing while a text field, dropdown, or window has the keyboard.
+3. F4 repeats the last tool in Setup or Design with its current settings. Each workspace remembers its own tool. Change the key in Settings \> Keyboard shortcuts. Machine commands are never repeated.
+4. Sketch drawing tools: L line, R rectangle, C circle, A arc, S spline, G text, D dimension. Sketch editing tools: T trim, K split, E extend, O offset, M mirror, F fillet, H chamfer, V move, W rotate, X scale; 1, 2, and 3 make linear, circular, and along-a-path patterns. I shows or hides the Measure readout and Q switches construction on or off. Tab turns a rectangle into an angled rectangle while drawing it. Enter finishes the current chain; Escape cancels or returns to Select; Delete removes the selected sketch items.
+5. Everywhere: Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes in the active workspace. Single-key shortcuts do nothing while a text field, dropdown, or window has the keyboard.
 
 See also: [Where error details live](Getting-around#error-details), [Undo and history](Getting-around#undo), [Drawing entities](Sketch#sketch-draw-tools).
 
@@ -125,17 +125,15 @@ See also: [Where error details live](Getting-around#error-details), [Undo and hi
 
 ## The five screen regions
 
-The header, design tree, 3D view, properties panel, and console with status bar each have one job.
+The workspace tabs and ribbon, Browser, view, Properties cards and console strip each have one job.
 
-The CAM screen is divided into five regions. The left and right panels can be resized by dragging their inner edges.
+1. The app bar holds Home, Save, Undo, Redo and the Setup, Design, Toolpath and Control tabs. Settings and Help are at the right. The ribbon below changes with the active workspace.
+2. The Browser card on the left lists the objects for this workspace. Select a row to show its Properties; right-click it for the commands that apply to it.
+3. The central view shows the parts, sketches, toolpaths or machine program. Its view controls change with the workspace.
+4. Properties cards on the right edit the selected object or the operation in progress. A folded card or rail button opens it again.
+5. The bottom strip holds workspace status and the console pill. Click the pill, or Help \> Messages, for events, warnings and errors.
 
-1. Header (top): New, Open, and Save on the left; the tabs in the middle (Tool Library, Setup, Sketch, Model, Toolpath, Simulate, Post Process, Control); Undo, Redo, Settings, Help, About, and the machine status (Offline, Not homed, Ready, Running, or Alarm) on the right. In a narrow window the buttons show only their icons - hover over one to see its name.
-2. Design tree (left panel): everything in the project, in three sections - Stock, Geometry, and Setups. The buttons on each section header add new items, and right-clicking a row opens its menu.
-3. 3D view (center): your parts, stock, and toolpaths. The badge in its top-left corner names the current view, the machine name in its top-right corner opens the Machine Library, the buttons at its top show or hide things, and the view cube sits in its bottom-left corner.
-4. Properties panel (right panel): the details of whatever is selected - a part, stock, setup, or operation - with most values editable in place.
-5. Console and status bar (bottom): the console line shows the latest event and opens into the full list of events, warnings, and errors; the status bar below it shows the project state (Ready, Computing..., Compute pending), the display units, and how many parts are loaded.
-
-![The application window with the five screen regions numbered](images/ui-tour/regions-labeled.webp)
+![Setup in the current four-workspace interface at 1920 pixels](images/ui-tour/workspace.png)
 
 See also: [What LienCAM is](Getting-around#welcome-overview), [Your first toolpath](Getting-around#first-toolpath), [Where error details live](Getting-around#error-details), [Keyboard shortcuts](Getting-around#keyboard-shortcuts).
 
@@ -143,17 +141,11 @@ See also: [What LienCAM is](Getting-around#welcome-overview), [Your first toolpa
 
 ## CAM and Model workspaces
 
-The tabs in the header switch between the CAM workspace, the Model workspace, and Control, and bodies you model flow into CAM as geometry.
+Setup arranges the job, Design edits sketches and solids, Toolpath prepares the program, and Control runs it.
 
-The header holds eight tabs: Tool Library, Setup, Sketch, Model, Toolpath, Simulate, Post Process, and Control. Setup, Sketch, Toolpath, and Simulate are views of the CAM workspace, where you arrange parts and stock and machine them. Model switches to the Model workspace, a separate solid-modeling screen for building and editing 3D bodies. Control switches to the machine control screen for running jobs on the real machine. Tool Library and Post Process open their own windows. Any of the four CAM tabs brings you back to CAM.
+Use Setup for parts, stock and work origins. Use Design for sketches and solid modeling. Use Toolpath for machining operations, simulation and Post. Use Control for the loaded program and controller. The four tabs share the same project; changing tabs preserves the view and editing state.
 
-Bodies made in the Model workspace appear in the CAM design tree as model rows under Geometry, so operations can cut them like any imported part. To edit one of them, use Edit model on its row in the design tree; the Model tab itself always offers a new model. Select a body in the Model workspace and a CAM tab selects its row in the design tree.
-
-> **Tip:** To turn work you already have into a model, use the design tree: Edit as model on an imported STEP or STL part opens it as an editable model, and Convert to model on a sketch layer moves that sketch into a new model.
-
-Clicking the Model tab opens the New Model window: Create Model starts a new model, or choose one of the models in the project below it to open it. Closing the window keeps you where you were. You can also open a model with Edit model on its row in the design tree.
-
-![The header tabs: Tool Library, Setup, Sketch, Model, Toolpath, Simulate, Post Process, and Control](images/cam-vs-model-workspace/mode-strip.webp)
+Tool library is an app-bar action and a Home library. Post and Play are actions in Toolpath. They are not separate workspace tabs.
 
 See also: [Model-to-CAM flow](Model#model-to-cam), [Setup, Sketch, Toolpath, Simulate](Getting-around#viewer-modes), [Editing an import as a model](Importing-files#edit-import-as-model), [The Control tab](Control#control-tab-overview).
 
@@ -161,11 +153,11 @@ See also: [Model-to-CAM flow](Model#model-to-cam), [Setup, Sketch, Toolpath, Sim
 
 ## New Model
 
-The Model tab opens the New Model window: Create Model starts a new, empty model, or choose an existing model to open it in the Model workspace.
+The Design tab opens the New Model window: Create Model starts a new, empty model, or choose an existing model to open it in the Model workspace.
 
-Click the Model tab and the New Model window opens. Create Model adds a new model to the project and opens it in the Model workspace, ready to build. Below it, Or choose an existing model lists the models in the project; click one to open it. An imported STEP or STL part in that list opens as a model, the same as Edit as model in the design tree. Cancel, the X or Escape closes the window and leaves you where you were; nothing is added.
+Click the Design tab and the New Model window opens. Create Model adds a new model to the project and opens it in the Model workspace, ready to build. Below it, Or choose an existing model lists the models in the project; click one to open it. An imported STEP or STL part in that list opens as a model, the same as Edit as model in the Browser. Cancel, the X or Escape closes the window and leaves you where you were; nothing is added.
 
-To change a model you already have, use its Edit model button (the pen) in the design tree, or right-click its row under Geometry and choose Edit model. That opens the existing model, not a new one.
+To change a model you already have, use its Edit model button (the pen) in the Browser, or right-click its row under Geometry and choose Edit model. That opens the existing model, not a new one.
 
 See also: [CAM and Model workspaces](Getting-around#cam-vs-model-workspace), [Model-to-CAM flow](Model#model-to-cam).
 
@@ -173,16 +165,11 @@ See also: [CAM and Model workspaces](Getting-around#cam-vs-model-workspace), [Mo
 
 ## Setup, Sketch, Toolpath, Simulate
 
-The four CAM tabs are four views of the same project: arrange in Setup, draw in Sketch, inspect paths in Toolpath, and play them back in Simulate.
+Setup, Design, Toolpath and Control are the workspace tabs; sketch, simulation and Post tools live inside them.
 
-1. Setup: the arranging view. Import and position parts, size stock, and place setups and their work origins.
-2. Sketch: with a sketch layer selected it opens that layer for editing. Otherwise the Enter Sketch Mode window offers New sketch, Pick existing in viewport, or a list of the existing layers to choose from.
-3. Toolpath: draws the computed toolpaths of the active setup, colored by move type, with the Legend chip to show or hide each type. A strip along the bottom of the view shows the selected operation's commanded feed, estimated real feed, chip load, and cycle time.
-4. Simulate: plays the toolpaths back move by move, with play, step, speed, and a timeline along the bottom of the view. Tick Simulate Stock Removal to watch the material being cut away.
+Setup arranges the physical job. Design offers sketch and solid modeling tools. Toolpath holds operations and their toolpaths, with Play for simulation and Post for output. Control is the program and controller workspace.
 
-A colored badge in the top-left corner of the 3D view names the current view (SETUP, SKETCH, TOOLPATH, or SIMULATION). Switching views never changes your project - each tab shows the same data for a different job.
-
-![The same project shown in the Setup, Sketch, Toolpath, and Simulate views](images/viewer-modes/four-modes.webp)
+Choose a tab in the app bar, then use its ribbon. The Browser and Properties cards follow that workspace and the current selection.
 
 See also: [CAM and Model workspaces](Getting-around#cam-vs-model-workspace), [Reading the toolpath view](Getting-around#toolpath-view), [Stock simulation](Simulate#stock-simulation), [Starting a sketch](Sketch#sketch-entry).
 
@@ -192,7 +179,7 @@ See also: [CAM and Model workspaces](Getting-around#cam-vs-model-workspace), [Re
 
 The mouse orbits, pans, and zooms the 3D view under a scheme you pick in Settings, and the view cube or the right-click menu snaps to standard views.
 
-With the default mouse scheme, LienCAM default (left-orbit), left-drag orbits, right-drag pans, and the wheel or middle-drag zooms. Settings \> Navigation offers six other schemes; most keep the left button free for selecting and put orbit, pan, and zoom on the middle or right button, some with Shift or Ctrl held. Two checkboxes there reverse the zoom and pan directions. A plain right-click opens the view menu. If your browser opens it as you press the right button, dragging more than 10 pixels dismisses it while the pan continues; the menu does not stay over the moving view. On a touch screen, one finger orbits and two fingers pinch-zoom and pan. The same scheme applies in the CAM 3D view and in the Model workspace.
+With the default mouse scheme, LienCAM default (right-orbit), the left button is always for selecting and tools: right-drag orbits, middle-drag pans, Shift + middle-drag also orbits, and the wheel zooms. Settings \> Navigation shows the mapping on a drawn mouse and offers seven other schemes, among them Left-button orbit (the former default: left-drag orbits, right-drag pans, middle-drag zooms). Two checkboxes there reverse the zoom and pan directions. A plain right-click, without dragging, opens the view menu. If your browser opens it as you press the right button, dragging more than 10 pixels dismisses it while the drag continues; the menu does not stay over the moving view. On a touch screen, one finger orbits and two fingers pinch-zoom and pan. The same scheme applies in every view: the CAM 3D view, the Model workspace, sketches, simulation, the Control preview and the mesh flatness viewer. Inside a sketch the left button belongs to the sketch tools, and the CAM sketch view stays looking straight down.
 
 1. Click a face of the view cube in the bottom-left corner (TOP, FRONT, RIGHT, BACK, LEFT, BOT) to turn the view to that side. The X, Y, and Z arrows on the cube show which way the axes point.
 2. Or right-click an empty spot in the 3D view: Fit all zooms to fit the imported 3D parts (STL and STEP) in view, Isometric view gives the three-quarter overview, and Top view looks straight down.
@@ -217,54 +204,45 @@ At the bottom sits Section view: a checkbox that slices the scene with a cutting
 
 ![The Display Mode flyout open beside the view cube](images/display-modes/shading-compare.webp)
 
+In Unshaded (wireframe), a curved face such as a sphere or a cylinder is drawn with its outline, so a round body reads as round and not as a bare grid of edges, from any angle in Perspective or Orthographic.
+
+![A sphere, a cylinder and a block in Unshaded (wireframe) with the curved faces outlined](images/display-modes/wireframe-outline.webp)
+
 See also: [Seeing height planes](Setup-Stock-and-Workholding#height-planes-viewport), [What the eye toggles control](Getting-around#visibility-toggles), [Orbit, pan, zoom, view cube](Getting-around#viewport-navigation).
 
 <a id="design-tree"></a>
 
-## The design tree
+## The Browser
 
-The left panel lists everything in the project under three sections - Stock, Geometry, and Setups - with folders, renaming, visibility eyes, and status badges.
+The Browser card lists the objects for the current workspace and offers their context commands.
 
-The top row shows the project name - double-click it to rename the project. Below it, the filter box ("Filter by name or type...") narrows every section at once, and three buttons collapse everything, expand everything, or show just the top level. The three sections follow how a job is built: Stock holds the material blocks (+ Auto and + Fixed add one), Geometry holds parts, sketches, and models (its header buttons import a file or add a new layer, folder, nest, or model), and Setups holds each setup with its operations (+ adds a setup, REGEN ALL regenerates every operation). Right-click a row for its menu.
+The left Browser card changes with the workspace: Setup lists the job and its objects, Design lists the part being edited, and Toolpath lists operations. Select a row to show its Properties. Right-click for commands that apply to that object.
 
-1. Rename any named row by double-clicking its name, or select it and press F2. Double-clicking an operation opens it for editing.
-2. Organize with folders: parts and operations can be grouped into folders, and rows drag by their handle to reorder or drop into a folder. Whether a folder is open or closed is remembered.
-3. Use the eye buttons to show or hide a whole part or a single layer in the 3D view without deleting anything. The lock button on a part locks it in place so it cannot be moved.
-4. Each operation row has buttons to suppress it (the power button - a suppressed operation is skipped by REGEN ALL, posting, and simulation), edit, duplicate, compute (G), and delete it.
+Use the Browser search to find an object. Use the visibility controls to show or hide it. F2 renames a selected object when that action is available. In Toolpath, select an Outdated operation to read its reason in the Properties card, then Generate it again.
 
-Operation rows carry a status badge: a green check means the toolpath is ready; a spinner or a filling ring means it is computing; a gray clock means it has not been computed yet; an amber clock means it is outdated (hover for why, then regenerate it); a red circle means it could not be generated (hover over it for the reason); and a red triangle means the model geometry it cuts is gone. A small down-arrow beside the badge means the tool could not reach the full depth. A collapsed folder, nest, or setup shows a red or amber badge when something hidden inside it needs attention.
-
-![The design tree with the Stock, Geometry, and Setups sections, ready and not-yet-computed operations](images/design-tree/tree-overview.webp)
-
-See also: [Operation folders and suppression](Toolpaths-2.5D#operation-folders), [Which stock owns a part](Setup-Stock-and-Workholding#stock-membership), [The properties panel](Getting-around#properties-panel), [Edited, stale and approx badges](Importing-files#provenance-badges).
+See also: [Operation folders and suppression](Toolpaths-2.5D#operation-folders), [Which stock owns a part](Setup-Stock-and-Workholding#stock-membership), [The Properties card](Getting-around#properties-panel), [Edited, stale and approx badges](Importing-files#provenance-badges).
 
 <a id="properties-panel"></a>
 
-## The properties panel
+## The Properties card
 
-The right panel shows the properties of whatever is selected - stock, nest, layer, folder, part, operation, or setup - and most values edit in place.
+Properties cards follow the selection and the editing task in the current workspace.
 
-There is one Properties panel and it follows your selection: select a stock and you get its size and position, a part gives its placement and layers, an operation gives its tool, feeds, summary, heights, and passes, and with nothing selected the active setup shows. An outdated operation names the reason in its Summary Status row. A toolpath move you click in the Toolpath view comes first and shows that one move's numbers. In Sketch mode the panel becomes the sketch toolbox instead.
+Select an object in the Browser or view to open its Properties card. Setup edits placement, stock and work origins. Design shows the current modeling or sketch tool. Toolpath shows the operation, a selected move, simulation results or Post.
 
-Values here are edited in place: changing an operation value in the panel - a height, a pass setting, a feed - updates the operation, and its badge in the tree turns to a clock until you click Regenerate at the bottom of the panel (or press G). Long panels are split into groups you can fold open and closed; the app remembers which ones you folded.
+Card headers show the object or task, its status and available actions. An Outdated operation shows its reason below the status in the Operation card. Expand a section to edit its fields. Use the card footer to confirm or cancel an editing task; the selected object stays in the same project.
 
-> **Tip:** The Heights group shows each height with where it came from underneath: Smart when the app worked it out, User Override when you typed it.
-
-![The properties panel showing an operation with its groups](images/properties-panel/panel-cascade.webp)
-
-See also: [The design tree](Getting-around#design-tree), [Operation generation failures](Toolpaths-2.5D#generation-failures), [Generated-plane truth](Setup-Stock-and-Workholding#height-truthfulness).
+See also: [The Browser](Getting-around#design-tree), [Operation generation failures](Toolpaths-2.5D#generation-failures), [Generated-plane truth](Setup-Stock-and-Workholding#height-truthfulness).
 
 <a id="error-details"></a>
 
 ## Where error details live
 
-The bottom console is the in-app list of events, warnings, and errors for the current session.
+Troubleshoot and Help \> Messages list every event, warning and error of the current session.
 
-1. The console line above the status bar always shows the latest event; a red number on it counts errors you have not looked at yet. Click the line to open the full list, and click it again to close it.
-2. Use the All, Info, Success, Warning, and Error buttons to narrow the list. Newest events appear first. Clear empties the list; Troubleshoot opens the help on errors.
-3. When an event is linked to an operation, a part, or a setup, click the row to select that item and look at it in context.
+The console pill in the bottom strip opens a small card with the newest warnings and errors, each with a bug icon to report it (and Save a copy where the app kept your project). Troubleshoot on that card, or Help \> Messages, opens this page with the whole log below: events with their severity, source and time. Use the severity filters to narrow the list, Clear to empty it, and the bug icon on a warning or error to report it with its diagnostic context.
 
-![The expanded bottom console with its filter buttons and event list](images/error-details/console.webp)
+A failure remains visible in the relevant card or view. The console pill shows unread errors. Help offers an alarm or unread error first when one needs attention.
 
 See also: [Operation generation failures](Toolpaths-2.5D#generation-failures).
 
@@ -279,7 +257,7 @@ Every drawn move has a type, and each type has its own color: Cut, Rapid (drawn 
 1. Click the Legend chip in the bottom-right corner of the Toolpath or Simulate view. The number on it counts how many move types are showing.
 2. The list shows only the move types the toolpaths on screen actually use. Click a row to hide or show that type - the eye icon changes and the lines disappear or come back.
 3. In the Toolpath view the legend also holds the Roughing stock preview checkbox, which shades the material a roughing pass leaves behind.
-4. Click a single move in the 3D view to see its numbers in the Properties panel.
+4. Click a single move in the 3D view to see its numbers in the Properties card.
 
 > **Tip:** Hiding Rapid is the quickest way to declutter a busy path and look at just the cutting moves; showing only Lead-in and Lead-out is a quick check of your entry moves.
 
@@ -291,18 +269,18 @@ See also: [Setup, Sketch, Toolpath, Simulate](Getting-around#viewer-modes), [Cre
 
 ## What the eye toggles control
 
-Four buttons at the top of the 3D view show or hide the stock, parts, grid, and WCS marker, and finer eyes live in the Display Mode flyout, the design tree, and the toolpath legend.
+Four buttons at the top of the 3D view show or hide the stock, parts, grid, and WCS marker, and finer eyes live in the Display Mode flyout, the Browser, and the toolpath legend.
 
 1. The four buttons at the top of the 3D view: Toggle stock, Toggle geometry (all parts at once), Toggle grid, and Toggle WCS (the work-origin axis marker). A lit button means the item is showing.
 2. Right-clicking an empty spot in the 3D view offers the same switches as words - Hide stock, Hide parts, Hide toolpaths, Hide grid (or Show ..., when hidden).
 3. The Display Mode flyout by the view cube holds the height planes, with a checkbox for each one, and the nest seed outline.
-4. Each part and each layer in the design tree has its own eye, and each move type has its own eye in the toolpath legend.
+4. Each part and each layer in the Browser has its own eye, and each move type has its own eye in the toolpath legend.
 
 All of these only change what you see. Hiding something never removes it from the project or from toolpath generation, posting, or simulation.
 
 ![The four show/hide buttons at the top of the 3D view with a tooltip showing](images/visibility-toggles/toolbar-toggles.webp)
 
-See also: [Shading and display modes](Getting-around#display-modes), [Reading the toolpath view](Getting-around#toolpath-view), [The design tree](Getting-around#design-tree).
+See also: [Shading and display modes](Getting-around#display-modes), [Reading the toolpath view](Getting-around#toolpath-view), [The Browser](Getting-around#design-tree).
 
 <a id="blank-or-crashed"></a>
 
@@ -312,7 +290,7 @@ A drawing error shows an error screen with the real error message; Reload opens 
 
 If the whole window is replaced by a screen titled "LienCAM encountered an error", something stopped the app from drawing. The screen says "Something went wrong while rendering. Your saved project has not been touched -- reloading is usually all that is needed.", shows the error message itself in a red box, and offers two buttons. Reload reloads the page and opens the same saved project. Below it, "Reset Project Data & Reload (last resort)" clears everything the app has saved in this browser - the current project, your tool library, holder library, machine library, app settings and imported fonts - and reloads.
 
-If only the 3D view shows "This view failed to render", the design tree, the properties panel and the other tabs keep working, and the error message is shown under the heading. Press "Retry this view", or click another tab (Setup, Sketch, Toolpath, Simulate) - changing tabs clears the error and draws the view again.
+If only the 3D view shows "This view failed to render", the Browser, the Properties card and the other tabs keep working, and the error message is shown under the heading. Press "Retry this view", or click another tab (Setup, Sketch, Toolpath, Simulate) - changing tabs clears the error and draws the view again.
 
 1. Whole window: press Reload.
 2. Only the 3D view: press "Retry this view", or click another tab.
@@ -333,3 +311,29 @@ Stock removal simulation has two engines. The 3D engine ("3D - smooth, true unde
 When the 3D engine cannot run - on Auto, or with 3D picked on a computer that lacks the feature - the simulation runs on the 2.5D engine and the bottom console shows a warning: "Voxel simulation unavailable (GPU lacks WebGL2 + float-3D-texture linear filtering); using 2.5D heightmap." If the carved stock never shows undercuts, that line says why.
 
 See also: [Stock simulation](Simulate#stock-simulation).
+
+<a id="machine-alarms"></a>
+
+## Machine alarms
+
+What each controller alarm means and how to get going again. The Help button lights up when an alarm happens and opens its row here.
+
+An alarm stops the machine and locks it until you clear it. The ALARM chip in the transport bar and the console say what happened, and a red dot lights on the Help button. In the Help menu, the first row opens this table at the alarm's own row.
+
+Some alarms keep the machine position, so Unlock is enough. Others lose it: then press Home All before you run anything, and check the work offset. On GRBL, Unlock is $X and Home All is $H.
+
+| Code | What happened | What to do |
+| --- | --- | --- |
+| <a id="machine-alarms-alarm-1"></a>ALARM:1 | A hard limit switch was hit. The machine position is probably lost. | Find what drove the axis into the switch (the program, the work offset or a jog). Press Home All, then check the work offset before you run again. |
+| <a id="machine-alarms-alarm-2"></a>ALARM:2 | The move would go past the machine travel (soft limit). The position is still good. | Press Unlock. Check that the program fits the machine travel from this work offset (Simulate shows it), or move the work offset. |
+| <a id="machine-alarms-alarm-3"></a>ALARM:3 | The controller was reset while the machine was moving. The position is probably lost. | Press Home All, then check the work offset. |
+| <a id="machine-alarms-alarm-4"></a>ALARM:4 | Probing failed: the probe was not in the state the probe move expects at its start (for example, already touching). | Check that the probe is clear and its input reads open. Press Unlock, move clear, then probe again. |
+| <a id="machine-alarms-alarm-5"></a>ALARM:5 | Probing failed: the probe never touched anything within the distance it was allowed to travel. | Press Unlock. Start closer, or allow a longer probe travel, and check that the probe is connected. |
+| <a id="machine-alarms-alarm-6"></a>ALARM:6 | Homing failed: the controller was reset while homing was running. | Press Home All again. |
+| <a id="machine-alarms-alarm-7"></a>ALARM:7 | Homing failed: the safety door was opened while homing was running. | Close the door, then press Home All. |
+| <a id="machine-alarms-alarm-8"></a>ALARM:8 | Homing failed: the machine could not back off the limit switch. | Check the switch and the homing pull-off distance ($27), then press Home All. |
+| <a id="machine-alarms-alarm-9"></a>ALARM:9 | Homing failed: no limit switch was found within the search distance. | Check the switch wiring and the homing travel, then press Home All. |
+| <a id="machine-alarms-alarm-10"></a>ALARM:10 | Homing failed: the second limit switch of a dual-axis pair never triggered. | Check both switches of the pair, then press Home All. |
+| <a id="machine-alarms-alarm-other"></a>No number | A controller without alarm numbers (the simulator, or the machine bridge) names the fault in the console instead. | Read the console line and make the machine safe. If it says the position is lost, press Home All; otherwise press Unlock. |
+
+See also: [Connecting to the machine](Control#control-connect), [The Control tab](Control#control-tab-overview).

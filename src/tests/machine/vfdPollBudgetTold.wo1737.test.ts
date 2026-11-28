@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 // control because timeoutMs is a maximum wait, not actual response latency.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const SAMPLE_MACHINE_DEFINITION = resolve('pendant/uccnc-bridge/vfd/huanyang-gt.definition.json')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
@@ -142,7 +143,7 @@ function runHarness(): Result {
   const sampleMachineFrame = join(root, 'operator-frame.json')
   const slowFrame = join(root, 'slow-frame.json')
   const longTimeoutFrame = join(root, 'long-timeout-frame.json')
-  const sampleMachine = JSON.parse(readFileSync(SAMPLE_MACHINE_DEFINITION, 'utf8')) as JsonObject
+  const sampleMachine = JSON.parse(readFileSync(fixturePath(SAMPLE_MACHINE_DEFINITION), 'utf8')) as JsonObject
   const slow = structuredClone(sampleMachine)
   const slowLink = slow.link as JsonObject
   slow.id = 'slow-polling-drive'

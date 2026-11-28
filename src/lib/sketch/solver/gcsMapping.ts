@@ -30,6 +30,7 @@ import { reconcileCurveFillets } from '../tools/filletTool'
 import { applyOffsetLinks } from '../tools/offsetTool'
 import { solveDependentFeatures } from './dependentFeatures'
 import { resolveChamferCorner } from '../tools/theoreticalCorner'
+import { isInjectedSketchAnchorId } from '../sketchAnchors'
 
 export class SketchMappingError extends Error {
   constructor(message: string) {
@@ -2041,6 +2042,25 @@ const MAX_SOLVE_BATCH_ENTITIES = 150
 export function solveSketchOnWrapper(
   wrapper: GcsWrapper, sketch: Sketch, drag?: DragRequest,
 ): SketchSolveOutcome {
+  const out = solveSketchUnguarded(wrapper, sketch, drag)
+  if (!out.ok) return out
+  // WO-3352: a converged solve can still have flung the sketch away. Same
+  // refusal path as the WO-1460 checks: the caller keeps its last good state.
+  const flung = flungSolveReason(sketch, out.entities, drag)
+  if (!flung) return out
+  const status: SolveStatus = {
+    ...out.status,
+    conflicting: [],
+    fullyDefinedEntities: sketch.solveStatus?.fullyDefinedEntities,
+    solveFailed: true,
+    failureMessage: flung,
+  }
+  return { ok: false, reason: 'solver_failed', message: flung, status }
+}
+
+function solveSketchUnguarded(
+  wrapper: GcsWrapper, sketch: Sketch, drag?: DragRequest,
+): SketchSolveOutcome {
   if (sketch.patterns?.length || sketch.entities.some(e => e.offsetLink)) {
     const result = solveDependentFeatures(sketch, drag, (part, request) => solveSketchOnWrapper(wrapper, part, request))
     if (drag && sketch.solveStatus) {
@@ -2303,6 +2323,85 @@ function solveSystem(
     }
   }
   return { ok: true, entities, status }
+}
+
+// ---- Flung-solve check (WO-3352) ----------------------------------------------
+//
+// Adapted from SolidCraft (upstream pin 29acaf8642e987f02679ead4c3bde7f57e4cb514,
+// MIT OR Apache-2.0; commits c392791f2, 8b1ee9429, 5cf18ba8c, 91aefd5ab): a
+// solve may converge on a far-away root - nearly parallel lines meeting a
+// million sketch-widths off, a point thrown to Infinity. Such a result is
+// numerically a solution and geometrically a lost sketch, so it is a failed
+// solve. A drag step that presses a line to under 1/1000 of its length is the
+// drag form of the same fault (the WO-1460 collapse check covers edits).
+
+/** A point may move at most this many times (sketch size + largest dimension). */
+const FLUNG_FACTOR = 1000
+/** Floor on the sketch size so a lone point or an empty part still has a bound. */
+const FLUNG_MIN_SIZE_MM = 1
+/** A drag step may not press a line below this fraction of its start length. */
+const DRAG_PRESS_FRACTION = 1e-3
+
+function entityNumbersFinite(e: SketchEntity): boolean {
+  const pts = entityPoints(e)
+  if (!pts.every((p) => Number.isFinite(p.at.x) && Number.isFinite(p.at.y))) return false
+  if ((e.kind === 'circle' || e.kind === 'arc') && !Number.isFinite(e.radius)) return false
+  if (e.kind === 'arc' && !(Number.isFinite(e.startAngle) && Number.isFinite(e.endAngle))) return false
+  return true
+}
+
+/** Null when the solved geometry stays in reach; otherwise the refusal words. */
+export function flungSolveReason(
+  before: Sketch, solved: readonly SketchEntity[], drag?: DragRequest,
+): string | null {
+  const was = new Map(before.entities.map((e) => [e.id, e] as const))
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  const grow = (p: Vec2, r = 0): void => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(r)) return
+    minX = Math.min(minX, p.x - r); maxX = Math.max(maxX, p.x + r)
+    minY = Math.min(minY, p.y - r); maxY = Math.max(maxY, p.y + r)
+  }
+  // The injected origin/axes (+-100 m) are not the operator's geometry: they
+  // would swamp the size and let a real fling through.
+  for (const e of before.entities) {
+    if (isInjectedSketchAnchorId(e.id)) continue
+    for (const p of entityPoints(e)) grow(p.at, e.kind === 'circle' || e.kind === 'arc' ? e.radius : 0)
+  }
+  for (const t of drag?.targets ?? []) grow(t.to)
+  const box = minX <= maxX ? Math.hypot(maxX - minX, maxY - minY) : 0
+  const largestDim = before.dimensions.reduce(
+    (m, d) => Number.isFinite(d.value) ? Math.max(m, Math.abs(d.value)) : m, 0)
+  const limit = FLUNG_FACTOR * Math.max(FLUNG_MIN_SIZE_MM, box + largestDim)
+
+  for (const e of solved) {
+    if (!entityNumbersFinite(e)) {
+      return `the solve sent '${e.id}' to a non-number - the sketch keeps its last good shape`
+    }
+    const prev = was.get(e.id)
+    if (!prev) continue
+    const prevPts = new Map(entityPoints(prev).map((p) => [p.id, p.at] as const))
+    for (const p of entityPoints(e)) {
+      const q = prevPts.get(p.id)
+      if (!q) continue
+      const moved = Math.hypot(p.at.x - q.x, p.at.y - q.y)
+      if (moved > limit) {
+        return `the solve flung '${p.id}' ${moved.toExponential(2)} mm away ` +
+          `(limit ${limit.toExponential(2)} mm) - the sketch keeps its last good shape`
+      }
+    }
+    if ((e.kind === 'circle' || e.kind === 'arc') && (prev.kind === 'circle' || prev.kind === 'arc') &&
+        Math.abs(e.radius - prev.radius) > limit) {
+      return `the solve flung the radius of '${e.id}' to ${e.radius.toExponential(2)} mm ` +
+        `(limit ${limit.toExponential(2)} mm) - the sketch keeps its last good shape`
+    }
+    if (drag && e.kind === 'line' && prev.kind === 'line') {
+      const startLen = lineLength(prev)
+      if (startLen >= DEGENERATE_LENGTH_MM && lineLength(e) < startLen * DRAG_PRESS_FRACTION) {
+        return `the drag pressed line '${e.id}' to under 1/1000 of its length - the drag stops short`
+      }
+    }
+  }
+  return null
 }
 
 // ---- Post-solve geometric validation (WO-1460) ------------------------------

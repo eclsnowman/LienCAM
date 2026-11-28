@@ -282,6 +282,21 @@
   flex: 1 1 auto;
 }
 
+.drawing-editor-hintslot {
+  /* zero height: the pick prompt floats over the sheet's top margin, so it never pushes the sheet down */
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 2;
+}
+
+.drawing-editor-hintslot > .drawing-editor-hint {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 260px; /* the paper's column: the properties panel (flex 0 0 260px) keeps its heading */
+}
+
 .drawing-editor-hint {
   display: flex;
   align-items: center;
@@ -457,6 +472,17 @@
   fill: #1060d0;
 }
 
+.drawing-balloon.is-broken .drawing-balloon-ring {
+  stroke: #c25400;
+}
+
+.drawing-balloon-flag {
+  fill: #c25400;
+  font-size: 3px;
+  font-weight: 700;
+  font-family: var(--font-sans, sans-serif);
+}
+
 .drawing-dim.is-selected line {
   stroke: #1060d0;
 }
@@ -546,4 +572,10 @@ g.is-selected > .drawing-detail-border {
 
 .drawing-tolerance-block .drawing-title-text {
   font-size: 2.6px;
+}
+
+/* P10-14: the scale field's warning icon (hover says why) */
+.drawing-scale-warn {
+  color: var(--accent-amber);
+  cursor: help;
 }

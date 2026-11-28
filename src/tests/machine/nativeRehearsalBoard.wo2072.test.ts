@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment node
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -12,13 +13,14 @@ import {
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { takeNativeRehearsalKit } from '../helpers/nativeRehearsalKitLock'
 
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
 )
-const KIT_SOURCE = resolve('src/tests/evidence/NATIVE-PROBE-REHEARSAL')
+const KIT_SOURCE = resolve('src/tests/fixtures/NATIVE-PROBE-REHEARSAL')
 const BUILD_SCRIPT = join(KIT_SOURCE, 'build.ps1')
 const CHECK_SCRIPT = join(KIT_SOURCE, 'probe-check.mjs')
 const BOARD_SOURCE = join(KIT_SOURCE, 'sim-board.example.json')
@@ -74,7 +76,7 @@ async function runCheck(board: Record<string, unknown>): Promise<RunResult> {
     windowsHide: true,
   })
   const freshLog = () => existsSync(LOG)
-    ? readFileSync(LOG).subarray(offset).toString('utf8')
+    ? readFileSync(fixturePath(LOG)).subarray(offset).toString('utf8')
     : ''
   try {
     const deadline = Date.now() + 30_000
@@ -102,6 +104,10 @@ async function runCheck(board: Record<string, unknown>): Promise<RunResult> {
 }
 
 describe('WO-2072 native rehearsal board matches measured machine PC probing', () => {
+  // The rehearsal kit folder is shared with other test files; take turns (helper header).
+  let releaseKit: (() => void) | undefined
+  beforeAll(async () => { if (existsSync(CSC)) releaseKit = await takeNativeRehearsalKit('WO-2072') }, 16 * 60_000)
+  afterAll(() => releaseKit?.())
   it.skipIf(!existsSync(CSC))('builds the real bridge and reads every required behavior back from the simulated board', async () => {
     const build = execFileSync('powershell.exe', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BUILD_SCRIPT,
@@ -109,7 +115,7 @@ describe('WO-2072 native rehearsal board matches measured machine PC probing', (
     expect(build).toContain(`exe      ${EXE}`)
     expect(existsSync(EXE)).toBe(true)
 
-    const board = JSON.parse(readFileSync(BOARD_SOURCE, 'utf8')) as Record<string, unknown> & {
+    const board = JSON.parse(readFileSync(fixturePath(BOARD_SOURCE), 'utf8')) as Record<string, unknown> & {
       boxes: Array<Record<string, unknown>>
     }
 
@@ -140,7 +146,7 @@ describe('WO-2072 native rehearsal board matches measured machine PC probing', (
     expect(positive.log).toMatch(/probe CONTACT 'setter' on Z .* Z 48\.203 at 300\.000 mm\/min/)
     expect(positive.log).toMatch(/probe CONTACT 'setter' on Z .* Z 48\.263 at 50\.000 mm\/min/)
 
-    const committedBoxes = JSON.parse(readFileSync(BOARD_SOURCE, 'utf8')).boxes
+    const committedBoxes = JSON.parse(readFileSync(fixturePath(BOARD_SOURCE), 'utf8')).boxes
     const committedStock = committedBoxes.find((box: { name?: string }) => box.name === 'stock')
     const anodizedTestBox = committedBoxes.find((box: { name?: string }) => box.name === 'anodized-stock')
     expect(committedStock?.conducting).toBe(true)

@@ -214,7 +214,7 @@ function adaptiveOperation(): Operation {
     linking: {
       entryType: 'plunge', rampAngle: 2, rampLength: 5,
       leadInRadius: 1, leadOutRadius: 1,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: { maxStepdown: 2, stepover: 0.4, tolerance: 0.05, helixDiameter: 3 },
     // This suite has no PhysicalStock at all (setup.stock is null), so the

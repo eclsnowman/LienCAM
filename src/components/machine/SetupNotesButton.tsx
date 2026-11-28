@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { NotebookPen, X } from 'lucide-react'
+import { Button } from '../kit'
+import { onEscapeClose } from '../ui/escapeClosers'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { NotebookPen } from './controlIcons'
 import { useCamStore } from '../../store'
 import { useText } from '../../i18n'
 import { ProgramInsightDetails } from './ProgramInsight'
@@ -12,7 +14,7 @@ import type { Units } from '../../lib/ui/unitFormat'
  *  (WO-3079, owner release review 2026-10-23: "A setup notes button and modal, something that
  *  pops out and collapses like the pendant ... Where do you even add those setup
  *  notes, where do you edit them.") */
-export function SetupNotesButton({ insight, estimatedMs, units }: {
+export const SetupNotesButton = memo(function SetupNotesButton({ insight, estimatedMs, units }: {
   insight: ProgramInsightFacts | null
   estimatedMs: number | null
   units: Units
@@ -31,21 +33,17 @@ export function SetupNotesButton({ insight, estimatedMs, units }: {
   // Switching setups shows that setup's notes and drops an unsaved edit of the old one.
   useEffect(() => { setDraft(null) }, [setup?.id])
 
-  // Escape or a press outside closes it, like the Load menu. An unsaved edit is kept
+  // Escape (on the notes box's own onKeyDown, below) or a press outside closes it, like the Load menu. An unsaved edit is kept
   // in the box until Cancel, so a stray click does not lose typing.
   useEffect(() => {
     if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
     const onPress = (event: MouseEvent) => {
       const host = hostRef.current
       if (host && event.target instanceof Node && !host.contains(event.target)) setOpen(false)
     }
-    document.addEventListener('keydown', onKey)
     document.addEventListener('mousedown', onPress)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('mousedown', onPress)
-    }
+    const unregister = onEscapeClose(() => setOpen(false))
+    return () => { document.removeEventListener('mousedown', onPress); unregister() }
   }, [open])
 
   // The common panel is a transient overlay over the program area, never over
@@ -108,13 +106,13 @@ export function SetupNotesButton({ insight, estimatedMs, units }: {
     : setup ? controlText('ProgramPanel.setupNotesTitle', { value1: setup.name }) : controlText('ProgramInsight.title')
 
   return (
-    <div className="control-load-menu-anchor control-setup-notes-anchor" ref={hostRef}>
-      <button
-        className={`modal-btn modal-btn-ghost control-load-menu-btn ${open ? 'control-chip-active' : ''}`}
+    <div className="control-load-menu-anchor control-setup-notes-anchor" ref={hostRef} onKeyDown={(event) => { if (open && event.key === 'Escape') setOpen(false) }}>
+      <Button native
+        className={`control-load-menu-btn ${open ? 'control-chip-active' : ''}`} emphasis="ghost"
         type="button"
         data-testid="control-setup-notes-button"
         aria-label={buttonLabel}
-        title={buttonLabel}
+        data-tooltip={buttonLabel}
         style={{ paddingInline: 8, minWidth: 0 }}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -122,9 +120,9 @@ export function SetupNotesButton({ insight, estimatedMs, units }: {
       >
         <NotebookPen size={13} aria-hidden="true" />
         {setup && hasNotes && <span className="control-setup-notes-dot" data-testid="control-setup-notes-dot" aria-hidden="true" />}
-      </button>
+      </Button>
       {open && (
-        <div className="control-setup-notes-panel" role="dialog" data-testid="control-setup-notes"
+        <div data-kit="Surface" className="control-setup-notes-panel" role="dialog" data-testid="control-setup-notes"
           aria-label={panelLabel}
           ref={panelRef}
           // Each row keeps its natural height; this outer panel is the scroll
@@ -133,10 +131,8 @@ export function SetupNotesButton({ insight, estimatedMs, units }: {
             ...(panelMaxHeight === null ? {} : { maxHeight: `${Math.max(0, panelMaxHeight)}px` }) }}>
           <div className="control-setup-notes-head">
             <span>{panelLabel}</span>
-            <button className="pendant-popover-close" type="button" aria-label={controlText('ProgramPanel.setupNotesClose')}
-              onClick={() => setOpen(false)}>
-              <X size={14} />
-            </button>
+            <button className="kit-card-close" type="button" aria-label={controlText('ProgramPanel.setupNotesClose')}
+              onClick={() => setOpen(false)} />
           </div>
           {setup && editing ? (
             <textarea
@@ -144,6 +140,7 @@ export function SetupNotesButton({ insight, estimatedMs, units }: {
               data-testid="control-setup-notes-edit"
               value={draft}
               rows={8}
+              cols={48}
               autoFocus
               onChange={(event) => setDraft(event.currentTarget.value)}
             />
@@ -155,26 +152,26 @@ export function SetupNotesButton({ insight, estimatedMs, units }: {
           {setup && <div className="control-setup-notes-actions">
             {editing ? (
               <>
-                <button className="modal-btn modal-btn-ghost" type="button" onClick={() => setDraft(null)}>
+                <Button native emphasis="ghost" type="button" onClick={() => setDraft(null)}>
                   {controlText('ProgramPanel.setupNotesCancel')}
-                </button>
-                <button className="modal-btn modal-btn-primary" type="button" data-testid="control-setup-notes-save" onClick={save}>
+                </Button>
+                <Button native emphasis="primary" type="button" data-testid="control-setup-notes-save" onClick={save}>
                   {controlText('ProgramPanel.setupNotesSave')}
-                </button>
+                </Button>
               </>
             ) : (
-              <button className="modal-btn modal-btn-ghost" type="button" data-testid="control-setup-notes-edit-button"
+              <Button native emphasis="ghost" type="button" data-testid="control-setup-notes-edit-button"
                 onClick={() => setDraft(notes)}>
                 {hasNotes ? controlText('ProgramPanel.setupNotesEdit') : controlText('ProgramPanel.setupNotesAdd')}
-              </button>
+              </Button>
             )}
           </div>}
-          {insight && <section data-testid="program-insight" style={{ borderTop: setup ? '1px solid var(--border-subtle)' : undefined, paddingTop: setup ? 8 : undefined }}>
-            <div style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)', marginBottom: 6 }}>{controlText('ProgramInsight.title')}</div>
+          {insight && <section data-testid="program-insight" style={{ borderTop: setup ? '1px solid var(--b1)' : undefined, paddingTop: setup ? 'var(--sp4)' : undefined }}>
+            <div style={{ color: 'var(--tx2)', fontSize: 'var(--f-cap)', marginBottom: 'var(--sp3)' }}>{controlText('ProgramInsight.title')}</div>
             <ProgramInsightDetails facts={insight} estimatedMs={estimatedMs} units={units} />
           </section>}
         </div>
       )}
     </div>
   )
-}
+})

@@ -1,3 +1,7 @@
+import { ADAPTIVE_3D_ACTIVE } from '../../kernel/ops/adaptive/mode';
+import { LoadSteps, LOAD_STEP_MM, LOAD_ARC_SAMPLING, isLoadTravel, type LoadStep } from '../../kernel/proof/loadSteps';
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling';
+import type { ToolpathMove } from '../../types';
 // cam3d rough: SUSTAINED RADIAL ENGAGEMENT measured on the EMITTED toolpath.
 //
 // WO-100's rule: "No move emitted by an adaptive strategy may exceed the strategy's
@@ -16,7 +20,12 @@
 //      that by what a FULL-WIDTH SLOT with THIS cutter at THIS axial depth would remove
 //      over the same distance -- slotCrossSectionMm2 * length -- and the move's
 //      engagement falls out as a pure fraction, 1.0 == full slot.
-//   3. Radial engagement is a SUSTAINED quantity. A single sub-cell step can graze a
+//   3. Published-path validation selects spatial sampling: lateral motion at
+//      <= min(replay cell, window / 8), independently of fitted move boundaries.
+//      Planner guards retain their move-boundary sampling contract. A short bite
+//      inside a long fitted move must not charge
+//      that whole move as over-cap travel. Radial engagement is a SUSTAINED quantity.
+//      A single sub-cell step can graze a
 //      sliver and read an absurd instantaneous fraction (tiny volume over a tinier
 //      length) while removing nothing real. So the reported figure is the peak WINDOWED
 //      average over contiguous cutting runs (default window 2mm) -- a genuine slot
@@ -60,12 +69,15 @@
 // over the cap at every resolution (the same A.5 path's wall-cleanup contour:
 // 104.8% at 1.5mm, 83.6% at 0.375mm, 12.15mm over cap either way).
 //
-// ACCURACY (WO-1269): the read is the width of fresh material quantized to whole
-// replay columns, so it is exact to ONE REPLAY COLUMN of the cutter's diameter
+// ACCURACY (WO-1269): the whole-pass analytic controls explicitly select a
+// pass/leg-length window. Fresh material is quantized to whole replay columns,
+// so those averages are exact to ONE REPLAY COLUMN of the cutter's diameter
 // (replay / D: 8.3% at the app's derived cell for a 9.52mm cutter, 12.5% at the
 // eight-column floor, 17.5% at a 5mm caller cell where the 3x bound sets the
 // replay at 1.67mm), plus a rim of straddling columns around every entry disc
-// that amortizes with run length. Measured against analytic fixtures
+// that amortizes with the selected window length. A short spatial window can
+// resolve an entry disc or corner that the whole-pass mean averages away; the
+// following average-error budget is not a peak-window guarantee. Analytic fixtures
 // (src/tests/cam3d/narrowCorridorEngagement.wo1269.test.ts): a fresh strip of
 // any width reads within that column of its true fraction at every cell, so a
 // true engagement more than one column above the cap ALWAYS reads over it. The
@@ -83,10 +95,19 @@
 // PURE + DETERMINISTIC (D-006): no globals, no RNG, no time; it never mutates its
 // inputs (the field is built here and discarded).
 
-import { ZDexelField, removeSweep, engagementAt, sweepProfile, type Box3 } from '../stock';
+import { ZDexelField, removeSweep, engagementAt, sweepProfile as stockSweepProfile, type Box3 } from '../stock';
 import { forEachLinearSweep, replaySagittaFor } from './replayStock';
 import type { CutterSpec } from '../kernel/types';
 import type { IrMove, IrMoveRole } from '../ir/types';
+
+/** Adaptive engagement's slot normalizer supports flat and ball only. Shared
+ * stock also supports bull, so it no longer enforces this narrower contract. */
+function engagementProfile(cutter: CutterSpec) {
+  if (cutter.kind !== 'flat' && cutter.kind !== 'ball') {
+    throw new Error(`path engagement: cutter kind '${cutter.kind}' is not supported (flat and ball only).`);
+  }
+  return stockSweepProfile(cutter);
+}
 
 /** Roles that travel laterally at cutting depth, so carry a radial width. */
 const LATERAL_CUT_ROLES: ReadonlySet<IrMoveRole> = new Set<IrMoveRole>(['cut', 'finish', 'stepover']);
@@ -158,10 +179,10 @@ function resampleOntoReplayGrid(coarse: ZDexelField, stockBounds: Box3, replayCe
  *         a 10mm ball at 1mm), which is exactly why normalising a ball path against
  *         diameter * depth under-reports its engagement.
  *
- * Fails loud for cutter kinds the sweep cannot profile (bull/vbit), same as removeSweep.
+ * Fails loud for cutter kinds this slot normalizer cannot profile (bull/vbit).
  */
 export function slotCrossSectionMm2(cutter: CutterSpec, depthMm: number): number {
-  const prof = sweepProfile(cutter);
+  const prof = engagementProfile(cutter);
   if (!(depthMm > 0) || !Number.isFinite(depthMm)) {
     throw new Error(`slotCrossSectionMm2: depth must be finite and > 0, got ${depthMm}.`);
   }
@@ -173,7 +194,79 @@ export function slotCrossSectionMm2(cutter: CutterSpec, depthMm: number): number
   return R * R * Math.acos((R - d) / R) - (R - d) * Math.sqrt(2 * R * d - d * d);
 }
 
+/** Most slab-thick bands layeredSlotEquivalent will stack over one move. */
+const MAX_LAYERED_BANDS = 4096;
+
+/**
+ * WO-3333 (PathEngagementOptions.layeredColumns): the slot-equivalent length of `sweep`
+ * scored by its WORST slab-thick band, stacked up from the tip -- band 0 against the
+ * slot cross-section of one slab, band k against the slot's own cross-section between
+ * k and k+1 slabs. Undefined when the sweep removes nothing above its slab, so the
+ * caller keeps its slab figure exactly. Measured on the caller's field; every column
+ * it touched is restored before return.
+ */
+function layeredSlotEquivalent(
+  field: ZDexelField,
+  sweep: { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number },
+  cutter: CutterSpec,
+  slabMm: number,
+): number | undefined {
+  const R = engagementProfile(cutter).radius;
+  const base = Math.min(sweep.z0, sweep.z1);
+  const i0 = Math.max(0, Math.floor((Math.min(sweep.x0, sweep.x1) - R - field.originX) / field.cell - 0.5) - 1);
+  const i1 = Math.min(field.nx - 1, Math.ceil((Math.max(sweep.x0, sweep.x1) + R - field.originX) / field.cell - 0.5) + 1);
+  const j0 = Math.max(0, Math.floor((Math.min(sweep.y0, sweep.y1) - R - field.originY) / field.cell - 0.5) - 1);
+  const j1 = Math.min(field.ny - 1, Math.ceil((Math.max(sweep.y0, sweep.y1) + R - field.originY) / field.cell - 0.5) + 1);
+  if (i1 < i0 || j1 < j0) return undefined;
+  const width = i1 - i0 + 1;
+  const saved = new Float32Array(width * (j1 - j0 + 1));
+  let tallest = Number.NEGATIVE_INFINITY;
+  for (let j = j0; j <= j1; j++) {
+    const row = field.top.subarray(j * field.nx + i0, j * field.nx + i1 + 1);
+    saved.set(row, (j - j0) * width);
+    for (let k = 0; k < row.length; k++) if (row[k] > tallest) tallest = row[k];
+  }
+  if (!(tallest > base + slabMm + 1e-6)) return undefined;
+  // A hair-thin slab under a tall column would mean thousands of bands for one move;
+  // the slab figure stands there, exactly as without this option (never looser).
+  if ((tallest - base) / slabMm > MAX_LAYERED_BANDS) return undefined;
+  removeSweep(field, sweep, cutter);
+  const bands = new Float64Array(Math.ceil((tallest - base) / slabMm) + 1);
+  const last = bands.length - 1;
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const c = j * field.nx + i;
+      const was = saved[(j - j0) * width + (i - i0)];
+      const now = field.top[c];
+      if (!(now < was)) continue;
+      const kLo = Math.min(last, Math.max(0, Math.floor((now - base) / slabMm)));
+      const kHi = Math.min(last, Math.max(0, Math.floor((was - base) / slabMm)));
+      for (let k = kLo; k <= kHi; k++) {
+        const lo = k === 0 ? now : Math.max(now, base + k * slabMm);
+        const hi = k === last ? was : Math.min(was, base + (k + 1) * slabMm);
+        if (hi > lo) bands[k] += hi - lo;
+      }
+    }
+    field.top.set(saved.subarray((j - j0) * width, (j - j0 + 1) * width), j * field.nx + i0);
+  }
+  let above = false;
+  for (let k = 1; k < bands.length; k++) if (bands[k] > 0) above = true;
+  if (!above) return undefined;
+  const cellArea = field.cell * field.cell;
+  let worst = 0;
+  for (let k = 0; k < bands.length; k++) {
+    const cross = k === 0
+      ? slotCrossSectionMm2(cutter, slabMm)
+      : slotCrossSectionMm2(cutter, (k + 1) * slabMm) - slotCrossSectionMm2(cutter, k * slabMm);
+    worst = Math.max(worst, (bands[k] * cellArea) / cross);
+  }
+  return worst;
+}
+
 export interface PathEngagementOptions {
+  /** Internal reader boundary, not an operation setting. Spatial is the default;
+   * planner guards explicitly retain their existing move-boundaries contract. */
+  sampling?: 'move-boundaries' | 'spatial';
   /** Sustained-window length, mm. Default 2 (matches the engine's B8 gate). */
   windowMm?: number;
   /**
@@ -191,8 +284,20 @@ export interface PathEngagementOptions {
    */
   slabDepthsByZ?: ReadonlyMap<number, number>;
   /**
-   * Diagnostic hook: called once per measured move whose sliding window exceeds
-   * capFraction, with the move's midpoint, role, lateral length and the window's
+   * WO-3333: charge material standing ABOVE a move's slab against its own height, not
+   * against the slab. The slab model assumes the level above took everything over it;
+   * a wall-cleanup contour that skims a rim the upper levels left standing breaks
+   * that: on the Tray's default rough a 0.5 mm rim 17.5 mm tall (8% of the cutter)
+   * read 96-133% of a 1.5 mm slot and refused the job. With this set, a move that has
+   * material above its slab is measured as stacked slab-thick bands from its tip and
+   * scored by its WORST band, so a full-width column still reads a full slot and a
+   * narrow rim reads its real width. A move with nothing above its slab reads exactly
+   * what it always did. Default off: the planner guards keep their numbers.
+   */
+  layeredColumns?: boolean;
+  /**
+   * Diagnostic hook: called for each measured move/piece whose sliding window exceeds
+   * capFraction, with its midpoint, role, lateral length and the window's
    * fraction. Lets a report list WHERE a path over-engages instead of only the peak.
    */
   onOverCap?: (hit: {
@@ -325,9 +430,9 @@ export function measurePathEngagement(
   if (!(cutter.diameter > 0) || !Number.isFinite(cutter.diameter)) {
     throw new Error(`measurePathEngagement: invalid cutter diameter ${cutter.diameter}.`);
   }
-  // Fail loud NOW for a cutter kind the sweep cannot profile, rather than at the first
+  // Fail loud NOW for a cutter kind the slot normalizer cannot profile, rather than at the first
   // move that happens to remove something -- the normaliser needs the profile too.
-  sweepProfile(cutter);
+  engagementProfile(cutter);
 
   const slabDepth = opts?.slabDepthsByZ
     ?? slabDepthsByZ(moves, stockBounds.maxZ, measuredRoles);
@@ -415,27 +520,49 @@ export function measurePathEngagement(
       // An ARC is walked along the arc (WO-402d): measured and replayed as one
       // chord, a 10 mm arc on an 8 mm radius sat 1.5 mm off the machine's path
       // and read as a 90-100% "burst" in fresh material the cutter never enters.
-      forEachLinearSweep(prev, m, sagitta, (sweep) => {
-        if (measured) {
-          const depth = slabDepth.get(m.z) ?? 0;
-          const len = Math.hypot(sweep.x1 - sweep.x0, sweep.y1 - sweep.y0);
-          if (depth > 0 && len > 1e-9) {
-            // engagementAt = removedVolume / moveLength (mm^2), over the move's FULL 3D
-            // length, so multiply that length back to recover the fresh volume. Dividing
-            // by the full-slot cross-section at this depth gives the slot-equivalent
-            // length: for a flat cutter that denominator is diameter * depth, so this is
-            // arithmetically the old plan-area-over-diameter figure; for a ball it follows
-            // the sphere profile instead of pretending the wall is vertical.
-            const len3 = Math.hypot(sweep.x1 - sweep.x0, sweep.y1 - sweep.y0, sweep.z1 - sweep.z0);
-            const freshVolMm3 = engagementAt(field, sweep, cutter) * len3;
-            runLen.push(len);
-            runSlotEq.push(freshVolMm3 / slotCrossSectionMm2(cutter, depth));
-            runMid.push({ x: (sweep.x0 + sweep.x1) / 2, y: (sweep.y0 + sweep.y1) / 2, z: m.z });
-            runRole.push(role!);
-            runMoveIndex.push(mi);
+      forEachLinearSweep(prev, m, sagitta, (chord) => {
+        // A fitted line or shallow arc can span the whole sustained window.
+        // Charging its entire length when one window exceeds the cap makes
+        // the reported over-cap run depend on fitting rather than material.
+        // Walk measured motion at a bounded fraction of the window, replaying
+        // each piece before reading the next one's fresh stock.
+        const lateralLength = Math.hypot(chord.x1 - chord.x0, chord.y1 - chord.y0);
+        // Invalid coordinates still reach removeSweep's existing fail-closed
+        // validation; a NaN piece count must never skip the sweep entirely.
+        const pieces = opts?.sampling !== 'move-boundaries' && measured && Number.isFinite(lateralLength) ? Math.max(1, Math.ceil(lateralLength
+          / Math.min(field.cell, windowMm / 8))) : 1;
+        for (let k = 0; k < pieces; k++) {
+          const at = (a: number, b: number, t: number) => a + (b - a) * t;
+          const sweep = pieces === 1 ? chord : {
+            x0: at(chord.x0, chord.x1, k / pieces), y0: at(chord.y0, chord.y1, k / pieces),
+            z0: at(chord.z0, chord.z1, k / pieces),
+            x1: at(chord.x0, chord.x1, (k + 1) / pieces), y1: at(chord.y0, chord.y1, (k + 1) / pieces),
+            z1: at(chord.z0, chord.z1, (k + 1) / pieces),
+          };
+          if (measured) {
+            const depth = slabDepth.get(m.z) ?? 0;
+            const len = Math.hypot(sweep.x1 - sweep.x0, sweep.y1 - sweep.y0);
+            if (depth > 0 && len > 1e-9) {
+              // engagementAt = removedVolume / moveLength (mm^2), over the move's FULL 3D
+              // length, so multiply that length back to recover the fresh volume. Dividing
+              // by the full-slot cross-section at this depth gives the slot-equivalent
+              // length: for a flat cutter that denominator is diameter * depth, so this is
+              // arithmetically the old plan-area-over-diameter figure; for a ball it follows
+              // the sphere profile instead of pretending the wall is vertical.
+              const len3 = Math.hypot(sweep.x1 - sweep.x0, sweep.y1 - sweep.y0, sweep.z1 - sweep.z0);
+              const freshVolMm3 = engagementAt(field, sweep, cutter) * len3;
+              const slabSlotEq = freshVolMm3 / slotCrossSectionMm2(cutter, depth);
+              runLen.push(len);
+              runSlotEq.push(opts?.layeredColumns === true && freshVolMm3 > 0
+                ? Math.min(slabSlotEq, layeredSlotEquivalent(field, sweep, cutter, depth) ?? slabSlotEq)
+                : slabSlotEq);
+              runMid.push({ x: (sweep.x0 + sweep.x1) / 2, y: (sweep.y0 + sweep.y1) / 2, z: m.z });
+              runRole.push(role!);
+              runMoveIndex.push(mi);
+            }
           }
+          removeSweep(field, sweep, cutter);
         }
-        removeSweep(field, sweep, cutter);
       });
     }
     prev = { x: m.x, y: m.y, z: m.z };
@@ -455,9 +582,14 @@ function slabDepthsByZ(
   stockTopZ: number,
   measuredRoles: ReadonlySet<IrMoveRole>,
 ): Map<number, number> {
+  // Levels come from the cuts and finishes alone (Fable 11-18). A stepover is measured, but it rides the
+  // level it joins: a routed or linking stepover that ends at an arrival standoff (floor + 0.05 mm) must not
+  // add a level of its own, which would give the real level below it a 0.05 mm slab and misread every cut there.
   const zs = new Set<number>();
+  const riders = new Set<number>();
   for (const m of moves) {
-    if (m.role !== undefined && measuredRoles.has(m.role)) zs.add(m.z);
+    if (m.role === undefined || !measuredRoles.has(m.role)) continue;
+    if (ADAPTIVE_3D_ACTIVE && m.role === 'stepover') riders.add(m.z); else zs.add(m.z);
   }
   const sorted = [...zs].sort((a, b) => b - a); // deepest last
   const out = new Map<number, number>();
@@ -466,5 +598,60 @@ function slabDepthsByZ(
     out.set(z, Math.max(above - z, 0));
     above = z;
   }
+  for (const z of riders) {
+    if (out.has(z)) continue;
+    // The level it rides: the nearest cutting level at or below it, else the nearest above.
+    const below = sorted.find(level => level <= z);
+    const level = below ?? sorted[sorted.length - 1];
+    out.set(z, level === undefined ? Math.max(stockTopZ - z, 0) : out.get(level)!);
+  }
   return out;
+}
+
+/** Short-step load proof for the adaptive publication gate. The planner keeps
+ * its Z-dexel stock model; the oracle's local fine tiles are not used here. */
+export function measurePathLoad(
+  moves: readonly IrMove[], stockBounds: Box3, cellSize: number, cutter: CutterSpec,
+  opts: { startingStock?: ZDexelField; onStep: (step: LoadStep) => void },
+): { cellMm: number } {
+  // A half-step stock grid resolves the short window without importing the
+  // grader's quarter-step local replay. The normal Z-dexel budget still applies.
+  const replayCell = Math.min(cellSize, LOAD_STEP_MM / 2);
+  const field = opts.startingStock
+    ? resampleOntoReplayGrid(cloneStartingStock(opts.startingStock, stockBounds, cellSize), stockBounds, replayCell)
+    : ZDexelField.fromBox(stockBounds, replayCell);
+  const path: ToolpathMove[] = moves.map((m, i) => ({
+    type: m.t === 'arc' ? m.cw ? 'arc_cw' : 'arc_ccw' : m.t,
+    x: m.x, y: m.y, z: m.z, role: m.role, motionRole: m.motionRole,
+    ...(m.t === 'arc' && i > 0 ? { cx: moves[i - 1].x + (m.i ?? 0), cy: moves[i - 1].y + (m.j ?? 0) } : {}),
+  }));
+  const origins: number[] = [];
+  const sampled = sampleArcMovesForLinearConsumers(path, LOAD_ARC_SAMPLING, origins);
+  const steps = new LoadSteps(opts.onStep);
+  for (let i = 1; i < sampled.length; i++) {
+    const a = sampled[i - 1], b = sampled[i];
+    // Match the grader: a zero-length record is no physical travel.
+    if (!(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > 0)) continue;
+    if (isLoadTravel(b)) { steps.finish(); continue; }
+    steps.walk({ x: a.x, y: a.y, z: a.z, move: origins[i] },
+      { x: b.x, y: b.y, z: b.z, move: origins[i] }, (from, to) => {
+        const sweep = { x0:from.x,y0:from.y,z0:from.z,x1:to.x,y1:to.y,z1:to.z };
+        return removeSweep(field,sweep,cutter).removedVolumeMm3;
+      });
+  }
+  steps.finish();
+  return { cellMm: field.cell };
+}
+
+/** Entry policy and wall cleanup have separate guards. They still participate
+ * in physical stock history and alignment. A re-seed starts at travel. */
+export function isBulkLoadStep(step: LoadStep, moves: readonly IrMove[]): boolean {
+  for (let i = step.start.move; i <= step.end.move; i++) {
+    const m = moves[i];
+    const role = m.role === 'link' ? m.motionRole : m.role;
+    if (role !== 'cut' && role !== 'stepover') return false;
+    const previous = moves[i - 1];
+    if (previous && isLoadTravel({ type: previous.t, role: previous.role, motionRole: previous.motionRole })) return false;
+  }
+  return true;
 }

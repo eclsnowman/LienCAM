@@ -1,6 +1,9 @@
-import { catalogChildren } from './definition/catalogText'
-import { textFor, useText } from '../../i18n'
-const controlText = textFor('control-screens-not-probing')
+import { machineActionOverride } from '../../lib/machine/machineActions'
+import { machineControllerDefinition } from '../../types'
+import { useLiveControlGates } from './useLiveControlGates'
+import { LiveMachineText, fillMachineText } from './LiveMachineText'
+import { useText } from '../../i18n'
+import { controlText } from './controlText'
 
 // SpindlePanel - manual spindle and coolant control (MACHINE-CONTROL Tier 0,
 // stage 9 rewire). NOTHING here hardcodes a code: every button resolves
@@ -19,8 +22,9 @@ const controlText = textFor('control-screens-not-probing')
 // the session has one - whoever switched the pin. The locally commanded state
 // stands only where there is no readback (a text controller, no pin).
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { CircleOff, Droplets, Fan, Settings2 } from 'lucide-react'
+import { memo, useEffect, useState, useSyncExternalStore } from 'react'
+import { shallow } from 'zustand/shallow'
+import { CircleOff, CoolantFlood, CoolantMist, Fan, Settings2, SpindleCcw, SpindleCw } from './controlIcons'
 import { controlMachine, useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 import { useMachineActions } from '../../store/machineActionsStore'
@@ -61,6 +65,8 @@ import {
   useControlPanelCollapsed,
 } from './ControlPanelCollapseToggle'
 import { NumCell } from './NumCell'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
+import { HeadingButton } from '../../ui2/control/TabHeading'
 import { authorize, type OperatorAuthorityFacts } from '../../lib/machine/operatorAuthority'
 
 type SpindleDir = 'cw' | 'ccw' | 'off'
@@ -107,20 +113,48 @@ const SPINDLE_TELEMETRY_POLL_MS = 500
  *  never set the key at all - see the field's own doc in controller.ts) as
  *  well as `null` (UccncController with no VFD link/definition) - both mean
  *  the same thing to a reader: nothing to show. */
-function useSpindleTelemetry(connected: boolean): NonNullable<MachineStatus['spindle']> | null {
-  const [telemetry, setTelemetry] = useState<NonNullable<MachineStatus['spindle']> | null>(null)
+type SpindleTelemetry = NonNullable<MachineStatus['spindle']>
+const spindleGateValues = (value: SpindleTelemetry | null) => value === null ? null
+  : { running: value.running, linkUp: value.linkUp }
+const spindleReadoutValues = (value: SpindleTelemetry | null) => value === null ? null : {
+  volts: value.volts === null ? '-- V' : `${value.volts.toFixed(0)} V`,
+  amps: value.amps === null ? '-- A' : `${value.amps.toFixed(1)} A`,
+  torque: value.torque, upToSpeed: value.upToSpeed,
+}
+
+function useSpindleTelemetry<T>(connected: boolean, select: (value: SpindleTelemetry | null) => T): T {
+  const [telemetry, setTelemetry] = useState<T>(() => select(null))
   useEffect(() => {
-    if (!connected) {
-      setTelemetry(null)
-      return
+    const read = () => {
+      const next = select(connected ? getMachineController().status().spindle ?? null : null)
+      setTelemetry(previous => shallow(previous, next) ? previous : next)
     }
-    const read = () => setTelemetry(getMachineController().status().spindle ?? null)
     read()
+    if (!connected) return
     const timer = setInterval(read, SPINDLE_TELEMETRY_POLL_MS)
     return () => clearInterval(timer)
-  }, [connected])
+  }, [connected, select])
   return telemetry
 }
+
+/** Only changed visible telemetry may render; the panel's command gates observe
+ * running/link health, never voltage/current samples or fresh object identity. */
+const SpindleTelemetryRow = memo(function SpindleTelemetryRow({ connected }: { connected: boolean }) {
+  useText('control-screens-not-probing')
+  const telemetry = useSpindleTelemetry(connected, spindleReadoutValues)
+  const torque = controlText('SpindlePanel.text052', { value1: '\u0000value1\u0000' })
+  const unavailable = controlText('SpindlePanel.torqueUnavailable')
+  const ready = controlText('SpindlePanel.text053')
+  const ramping = controlText('SpindlePanel.ramping')
+  if (telemetry === null) return null
+  return <div className="control-live-row control-spindle-telemetry" data-testid="control-spindle-telemetry" style={{ flexWrap: 'wrap', rowGap: 2 }}>
+    <span data-testid="control-spindle-telemetry-values" style={{ flex: '1 0 auto' }}>
+      {telemetry.volts}{' | '}{telemetry.amps}{' | '}
+      {telemetry.torque === null ? unavailable : fillMachineText(torque, { value1: telemetry.torque })}
+    </span>
+    {telemetry.upToSpeed === null ? null : <span data-testid="control-spindle-up-to-speed">{telemetry.upToSpeed ? ready : ramping}</span>}
+  </div>
+})
 
 /** The spindle speed range the machine definition states. An end the machine
  * does not state (absent, zero or inverted) bounds nothing - no number from
@@ -141,15 +175,13 @@ export function rpmWithin(value: number, minRpm: number, maxRpm: number | undefi
 
 export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
   useText('control-screens-not-probing')
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
   const connected = useMachineControl((s) => s.connectionPhase) === 'connected'
-  const jobPhase = useMachineControl((s) => s.job.phase)
   // WO-2237: a program paused at rest takes the spindle and the outputs (the
   // command turns the pause into a kept stop); the tool-change hold and a hold
   // another flow owns keep them locked, as before.
-  const machineState = useMachineControl((s) => s.machineState)
   const toolChangeHold = useSyncExternalStore(subscribeToolChangeHold, toolChangeHoldActive, () => false)
   const pauseTakesCommands = useSyncExternalStore(subscribePausedProgramTakesCommands, pausedProgramTakesCommands, () => false)
-  const spindleRpm = useMachineControl((s) => s.spindleRpm)
   // WO-133: the live REPORTED accessory state (decoded from the status
   // report's A: field, cached by the controller between reports). This is
   // what the machine says it is DOING - not the local button latch, and not
@@ -175,13 +207,13 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
   // WO-1650: the local latch of each listed output button, keyed by its on
   // word. Written only on a command that went - the WO-474 rule.
   const [listedRunning, setListedRunning] = useState<Record<string, boolean>>({})
-  const definedOutputs = machine?.controllerDefinition?.outputs ?? NO_OUTPUTS
+  const definedOutputs = machineControllerDefinition(machine)?.outputs ?? NO_OUTPUTS
   const listedButtons = listedOutputButtons(definedOutputs)
   /** A machine whose one list defines any output decides its Mist and Flood
    *  buttons from that list too: no listed mist, no Mist button. */
   const listDefinesOutputs = definedOutputs.some((output) => output.besideWord !== true)
   const collapsed = useControlPanelCollapsed('spindle')
-  const telemetry = useSpindleTelemetry(connected)
+  const telemetry = useSpindleTelemetry(connected, spindleGateValues)
   // WO-1079 kept the VA-vs-W provenance honest while the row showed power.
   // WO-1793 (Operator MC 2026-09-20) retired that inline segment from this
   // presentation, so the derived/register label and its tooltip go with it -
@@ -407,7 +439,7 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
     mappedDefault?: string[],
     honorOverride = true,
   ): string[] | null => {
-    const override = honorOverride ? config?.overrides[action] : undefined
+    const override = honorOverride ? machineActionOverride(machine, config)?.[action] : undefined
     if (override && override.length > 0) return override
     if (!controllerResolution.ok) {
       if (action === 'spindleOff' || action === 'coolantOff') {
@@ -416,7 +448,7 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
       return null
     }
     return mappedDefault
-      ?? resolveBuiltinLines(config, controllerResolution.controller, action)
+      ?? resolveBuiltinLines(config, controllerResolution.controller, action, machine)
   }
 
   const run = (
@@ -912,19 +944,15 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
    */
   const linkDown = telemetry !== null && telemetry.linkUp === false
   // WO-1992: the spindle and accessory gates are rows of the operator authority table.
-  const authorityFacts: OperatorAuthorityFacts = {
-    connected,
-    machineState,
-    jobPhase,
-    toolChangeHold,
-    pauseTakesCommands,
-    spindleRouted: route !== 'unsupported',
-    spindleLinkDown: linkDown,
-  }
-  const spindleStartGate = authorize('spindleStart', authorityFacts)
-  const spindleDisabled = spindleStartGate.disabled
-  const accessoryDisabled = authorize('accessory', authorityFacts).disabled
-  const spindleStopDisabled = authorize('spindleStop', authorityFacts).disabled
+  const liveGates = useLiveControlGates(() => {
+    const state = useMachineControl.getState()
+    const facts: OperatorAuthorityFacts = {
+      connected, machineState: state.machineState, jobPhase: state.job.phase,
+      toolChangeHold, pauseTakesCommands, spindleRouted: route !== 'unsupported', spindleLinkDown: linkDown,
+    }
+    return { start: authorize('spindleStart', facts), accessory: authorize('accessory', facts), stop: authorize('spindleStop', facts) }
+  })
+  const spindleStartGate = liveGates.gate('start')
   const startTip = (action: BuiltinActionId, what: string) =>
     spindleStartGate.refusal !== null
       ? `${what} - ${spindleStartGate.refusal}`
@@ -979,6 +1007,8 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
     ...activeAccessories.map((channel) => channel[0].toUpperCase() + channel.slice(1)),
     ...listedRunningNames,
   ]
+  const rpmTemplate = controlText('SpindlePanel.text039', { value1: '\u0000value1\u0000' })
+  const collapsedTemplate = controlText('SpindlePanel.text044', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000' })
   const coolantText = activeNames.length > 0 ? activeNames.join('+') : controlText('SpindlePanel.text034')
 
   return (
@@ -989,9 +1019,14 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
             where the buttons are." The "/ Coolant", "/ Vacuum" and
             "/ Accessories" variants (WO-965's title choice) were what
             wrapped the header against the live rpm. One line, nowrap. */}
-        <span className="panel-title control-spindle-title">
-          {controlText('SpindlePanel.text038')}
-        </span>
+        {/* UI-DESIGN-RULES 6.1 (owner 11-18): in the New UI the Spindle heading is the button to
+            machine actions (what these buttons send), gear inside; the separate sliders icon goes */}
+        {newUi
+          ? <HeadingButton label={controlText('SpindlePanel.text038')} hint={controlText('SpindlePanel.text040')}
+              onPress={onOpenActions} testId="control-spindle-gear" />
+          : <span className="panel-title control-spindle-title">
+              {controlText('SpindlePanel.text038')}
+            </span>}
         {/* WO-116: the live rpm readout stays visible even collapsed - a
             running spindle's speed is never folded out of sight.
             WO-133: rpm alone is NOT ENOUGH - direction and coolant are live
@@ -1004,13 +1039,13 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
             WO-2836: EXPANDED, the rpm stays here; with the short title the
             two no longer overlap. */}
         {!collapsed && (
-          <span className="control-version">{spindleRpm ? controlText('SpindlePanel.text039', { value1: String(Math.round(spindleRpm)) }) : ''}</span>
+          <LiveMachineText className="control-version" read={s => s.spindleRpm ? fillMachineText(rpmTemplate, { value1: Math.round(s.spindleRpm) }) : ''} />
         )}
         {/* WO-184: the gear is a CONTROL, so it folds with the body - and it
             was also stealing 24px the longest title on the page could not
             spare. The transport bar's "Machine actions" button reaches the
             same modal while this panel is shut. */}
-        {!collapsed && (
+        {!collapsed && !newUi && (
           <button
             className="panel-action-btn"
             data-testid="control-spindle-gear"
@@ -1039,7 +1074,7 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
       {collapsed && (
         <div className="panel-body">
           <div className="control-live-row">
-            <span data-testid="control-spindle-collapsed-state">{catalogChildren(controlText('SpindlePanel.text044', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000' }), { value1: spindleRpm === null ? '---' : Math.round(spindleRpm), value2: dirText, value3: showAccessories ? ` | ${coolantText}` : '' })}</span>
+            <LiveMachineText testId="control-spindle-collapsed-state" read={s => fillMachineText(collapsedTemplate, { value1: s.spindleRpm === null ? '---' : Math.round(s.spindleRpm), value2: dirText, value3: showAccessories ? ` | ${coolantText}` : '' })} />
           </div>
         </div>
       )}
@@ -1052,6 +1087,7 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
           <span className="control-field-label">{controlText('SpindlePanel.text045')}</span>
           <NumCell
             className="mform-input mform-input-sm control-rpm-input"
+            ariaLabel={controlText('SpindlePanel.text045')}
             shown={String(rpm)}
             min={minRpm}
             max={maxRpm}
@@ -1069,19 +1105,19 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
           <button
             className={`control-spindle-btn ${latched === 'cw' ? 'control-latched' : ''}`}
             data-testid="control-spindle-cw"
-            disabled={spindleDisabled}
+            ref={liveGates.bind('start', gate => gate.refusal !== null ? `${controlText('SpindlePanel.text046')} - ${gate.refusal}` : spindleTip('spindleCw', controlText('SpindlePanel.text046')))}
             data-tooltip={startTip('spindleCw', controlText('SpindlePanel.text046'))}
             onClick={() => runSpindle('cw', 'spindleCw')}
           >
-            <Fan size={13} />{controlText('SpindlePanel.text047')}</button>
+            <SpindleCw size={13} />{controlText('SpindlePanel.text047')}</button>
           <button
             className={`control-spindle-btn ${latched === 'ccw' ? 'control-latched' : ''}`}
             data-testid="control-spindle-ccw"
-            disabled={spindleDisabled}
+            ref={liveGates.bind('start', gate => gate.refusal !== null ? `${controlText('SpindlePanel.text048')} - ${gate.refusal}` : spindleTip('spindleCcw', controlText('SpindlePanel.text048')))}
             data-tooltip={startTip('spindleCcw', controlText('SpindlePanel.text048'))}
             onClick={() => runSpindle('ccw', 'spindleCcw')}
           >
-            <Fan size={13} />{controlText('SpindlePanel.text049')}</button>
+            <SpindleCcw size={13} />{controlText('SpindlePanel.text049')}</button>
           {/* WO-964: Operator keeps the spindle's Off, and only the spindle's.
               `disabled` is the spindleStop gate and NOT `spindleDisabled` - a
               stop is never gated on having a route, because a stop that cannot
@@ -1089,7 +1125,7 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
           <button
             className={`control-spindle-btn ${latched === 'off' ? 'control-latched' : ''}`}
             data-testid="control-spindle-off"
-            disabled={spindleStopDisabled}
+            ref={liveGates.bind('stop')}
             data-tooltip={spindleTip('spindleOff', controlText('SpindlePanel.text050'))}
             onClick={() => runSpindle('off', 'spindleOff')}
           >
@@ -1098,10 +1134,8 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
         {/* WO-442: decoded VFD spindle telemetry - the three measurements Operator
             reads: volts, amps, torque. `null` per field means the inverter
             reported nothing for it right now (link down, faulted, or this
-            definition/inverter does not have it). Nothing here has been
-            verified against real hardware (Huanyang GT's `verified` flag is
-            false) - this only ever shows what the bridge and the decode
-            actually produced.
+            definition/inverter does not have it). This shows what the bridge
+            and the decode actually produced.
             WO-1648: with no VFD link or definition at all the row carried no
             value and no control, only "not on this controller", and it was
             one of the rows pushing the macros below the fold. It is not
@@ -1118,27 +1152,7 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
              the three measurements own the first line and never squeeze, and
              the speed word reads below them when the 280px rail has no room
              beside them - the caption-caused wrap of the measurements is gone. */}
-        {telemetry !== null && (
-        <div
-          className="control-live-row control-spindle-telemetry"
-          data-testid="control-spindle-telemetry"
-          style={{ flexWrap: 'wrap', rowGap: 2 }}
-        >
-          <span data-testid="control-spindle-telemetry-values" style={{ flex: '1 0 auto' }}>
-
-            {telemetry.volts === null ? '-- V' : `${telemetry.volts.toFixed(0)} V`}
-            {' | '}
-            {telemetry.amps === null ? '-- A' : `${telemetry.amps.toFixed(1)} A`}
-            {' | '}
-            {telemetry.torque === null ? controlText('SpindlePanel.torqueUnavailable') : controlText('SpindlePanel.text052', { value1: String(telemetry.torque) })}
-          </span>
-          {telemetry.upToSpeed === null ? null : (
-            <span data-testid="control-spindle-up-to-speed">
-              {telemetry.upToSpeed ? controlText('SpindlePanel.text053') : controlText('SpindlePanel.ramping')}
-            </span>
-          )}
-        </div>
-        )}
+        <SpindleTelemetryRow connected={connected} />
         {/* WO-965: no buttons, no group. WO-1648: and no label row over
             them either - Operator: "that coolant line that has nothing else on it
             could potentially be removed and just leave the buttons for
@@ -1158,28 +1172,28 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
                   // the WO-474 defect wearing the other face.
                   className={`control-spindle-btn ${running('mist') ? 'control-latched' : ''}`}
                   data-testid="control-coolant-mist"
-                  disabled={accessoryDisabled}
+                  ref={liveGates.bind('accessory')}
                   data-tooltip={coolantTip('coolantMist', controlText('SpindlePanel.text054'))}
                   onClick={() => pressCoolant('mist', 'coolantMist')}
                 >
-                  <Droplets size={13} />{controlText('SpindlePanel.text055')}</button>
+                  <CoolantMist size={13} />{controlText('SpindlePanel.text055')}</button>
               )}
               {showChannel('flood') && (
                 <button
                   className={`control-spindle-btn ${running('flood') ? 'control-latched' : ''}`}
                   data-testid="control-coolant-flood"
-                  disabled={accessoryDisabled}
+                  ref={liveGates.bind('accessory')}
                   data-tooltip={coolantTip('coolantFlood', controlText('SpindlePanel.text056'))}
                   onClick={() => pressCoolant('flood', 'coolantFlood')}
                 >
-                  <Droplets size={13} />{controlText('SpindlePanel.text057')}</button>
+                  <CoolantFlood size={13} />{controlText('SpindlePanel.text057')}</button>
               )}
               {showVacuum && (
                 <button
                   className={`control-spindle-btn ${vacuumRunning ? 'control-latched' : ''}`}
                   data-testid="control-vacuum"
                   data-vacuum-code={vacuum?.onCode}
-                  disabled={accessoryDisabled}
+                  ref={liveGates.bind('accessory')}
                   data-tooltip={vacuum
                     ? controlText('SpindlePanel.text058', { value1: String(vacuum.onCode), value2: String(vacuumOutput?.offCode ?? 'M9') })
                     : controlText('SpindlePanel.text059')}
@@ -1192,7 +1206,7 @@ export function SpindlePanel({ onOpenActions }: { onOpenActions: () => void }) {
                   key={output.onCode}
                   className={`control-spindle-btn ${listedRunning[output.onCode] === true ? 'control-latched' : ''}`}
                   data-testid={`control-output-${output.onCode}`}
-                  disabled={accessoryDisabled}
+                  ref={liveGates.bind('accessory')}
                   data-tooltip={controlText('SpindlePanel.text061', { value1: String(output.name), value2: String(output.onCode) })
                     + controlText('SpindlePanel.text062', { value1: String(output.offCode ?? 'M9') })}
                   onClick={() => pressListedOutput(output)}

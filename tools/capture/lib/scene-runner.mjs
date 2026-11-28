@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -7,11 +8,12 @@ import { chromium } from 'playwright'
 import { captureSourceProvenance, captureProvenancedScreenshot } from './provenance.mjs'
 import { CHROMIUM_CAPTURE_ARGS, persistCaptureProvenance } from './harness.mjs'
 import { readAppState } from '../../examples/lib/drive.mjs'
+import * as ui from './newui.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const RECEIPT = 'liencam-build.json'
 const BUILD_SOURCE = ['src', 'index.html', 'vite.config.mts', 'package.json', 'package-lock.json']
-const writeJson = (file, value) => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`)
+const writeJson = (file, value) => writeFileSync(runEvidencePath(file), `${JSON.stringify(value, null, 2)}\n`)
 
 export function loadScenes(file = path.join(ROOT, 'tools/capture/scenes.json')) {
   const list = JSON.parse(readFileSync(file, 'utf8'))
@@ -128,91 +130,51 @@ async function prepareScene(page, scene, log) {
     console.log(`[${scene.id}] state check passed`)
   }
   const visible = id => page.getByTestId(id).isVisible()
-  const tab = async (id, check) => step(`Open ${id}`, () => page.getByTestId(`mode-tab-${id}`).click(), check)
-  // WO-2700: the plain Model tab now offers a NEW model. Every scene here
-  // pictures the kit's own model, so open it the operator's way: the
-  // "Edit model" button on its design-tree row.
-  const editModel = async check => {
-    await step('Edit model from its design-tree row', () => page.locator('[data-testid^="model-edit-btn-"]').first().click(), check)
-    // Opening the model regenerates it; picture the finished bodies, not a
-    // half-built tree (no feature dirty or running, at least one body).
-    await step('Wait for the kit model to finish regenerating', async () => {}, async () =>
-      await page.locator('[data-testid="feature-status-badge"][data-status="dirty"], [data-testid="feature-status-badge"][data-status="running"]').count() === 0 &&
-      await page.locator('[data-testid^="body-volume-"]').count() > 0)
+  const tab = async (id, check = () => ui.tabActive(page, id)) => step(`Open ${id}`, () => ui.enterTab(page, id), check)
+  // Every scene here pictures the kit's own model: open it the operator's way,
+  // from its card on the Design home, and picture the finished bodies.
+  const editModel = async () => {
+    await step('Edit the kit model from its Design card', () => ui.editModel(page), () => visible('model-history'))
   }
+  const editFeature = (label, feature, check) => step(label, () => ui.editFeature(page, feature), check)
   const state = () => readAppState(page)
-  // The first-open picker is titled 'Open a project' (was 'Try an example').
-  const picker = page.getByRole('dialog', { name: 'Open a project' })
-  await picker.waitFor()
+  const themeIs = async theme => { const l = await ui.look(page); return l.scale === 1 && l.theme === theme }
+  await ui.waitForShell(page)
   await page.locator('#liencam-splash').waitFor({ state: 'hidden' })
   if (scene.view === 'demo') {
-    const predicate = async () => await picker.isVisible() &&
-      await page.locator('.app-shell').getAttribute('data-ui-scale') === '1' &&
-      await page.locator('html').getAttribute('data-color-mode') !== 'light'
+    // The first-open start window of the production demo, dark, 100%.
+    const predicate = async () => await ui.startWindowShown(page) && await themeIs('dark')
     await waitCheck(page, predicate)
-    log.push({ action: 'Production demo first-open picker, dark theme, 100% scale', passed: true })
+    log.push({ action: 'Production demo first-open start window, dark theme, 100% scale', passed: true })
     return predicate
   }
-  await step('Start with an empty project', () => page.getByRole('button', { name: 'Start with an empty project' }).click(), async () => !await picker.count())
-  await step('Set interface scale to 100% and color mode', async () => {
-    await page.getByRole('button', { name: 'Application settings', exact: true }).click()
-    await page.getByTestId('settings-interface-scale').click()
-    await page.getByRole('option', { name: '100%', exact: true }).click()
-    await page.getByTestId('settings-light-mode').setChecked(scene.theme === 'light')
-    await page.locator('.settings-modal .modal-close-btn').click()
-  }, async () => await page.locator('.app-shell').getAttribute('data-ui-scale') === '1' &&
-      (await page.locator('html').getAttribute('data-color-mode') === 'light') === (scene.theme === 'light'))
+  await step('Start with the empty project behind the start window', () => ui.closeHomeWindow(page), async () => !await ui.startWindowShown(page))
+  await step('Set interface scale to 100% and color theme', () => ui.setLook(page, { theme: scene.theme === 'light' ? 'light' : 'dark', scale: 1 }),
+    () => themeIs(scene.theme === 'light' ? 'light' : 'dark'))
   if (scene.project) {
     const project = JSON.parse(readFileSync(path.join(ROOT, scene.project), 'utf8'))
-    await step(`Open kit example ${scene.project}`, async () => {
-      const chooser = page.waitForEvent('filechooser')
-      await page.getByRole('button', { name: 'Open project', exact: true }).click()
-      // Open shows the project picker first; Browse... is the file picker.
-      const browse = page.locator('.project-picker-browse')
-      await browse.waitFor({ timeout: 3000 }).then(() => browse.click(), () => {})
-      await (await chooser).setFiles(path.join(ROOT, scene.project))
-    }, async () => (await state())?.project.id === project.id && !await page.getByTestId('project-open-indicator').count())
-    const machine = page.getByRole('button', { name: 'Use this machine', exact: true })
-    if (await machine.isVisible()) {
-      await step('Choose sample hobby router', async () => {
-        await page.locator('.machine-choice-item').filter({ hasText: 'Sample hobby router' }).click()
-        await machine.click()
-      }, async () => !await machine.count())
-    }
+    await step(`Open kit example ${scene.project}`, () => ui.openKit(page, path.join(ROOT, scene.project), { projectId: project.id }),
+      async () => (await state())?.project.id === project.id && !await page.getByTestId('project-open-indicator').count())
     await step('Verify generic starter machine', async () => {}, async () => (await state())?.project.machine.name === 'Sample hobby router (GRBL)')
   }
-  if (['toolpath', 'toolpath3d', 'simulate', 'post', 'control', 'social'].includes(scene.view)) {
-    await tab('toolpath', async () => page.getByTestId('mode-tab-toolpath').getAttribute('class').then(s => s.includes('mode-tab-active')))
-    await step('Wait for production toolpaths', async () => {}, async () => {
-      const ops = (await state())?.project.setups.flatMap(s => s.operations) || []
-      if (ops.some(o => o.status === 'error')) throw new Error('Kit operation failed to compute')
-      return ops.length > 0 && ops.every(o => o.status === 'ready')
-    })
-    await step('Show the complete setup, not one operation', async () => {
-      await page.locator('.tree-setup-header').first().click()
-      if (await page.locator('.tree-op').count() === 0) await page.locator('.tree-setup-header').first().click()
-    }, async () => (await state())?.project.activeOperationId === null)
+  if (['toolpath', 'toolpath3d', 'simulate', 'post', 'control'].includes(scene.view)) {
+    await tab('toolpath')
+    await step('Wait for production toolpaths', () => ui.waitForToolpaths(page), async () => true)
+    await step('Show the complete setup, not one operation', () => ui.selectSetup(page, 0), async () => (await state())?.project.activeOperationId === null)
   }
   switch (scene.view) {
     case 'toolpath': case 'toolpath3d':
-      return async () => (await page.getByTestId('mode-tab-toolpath').getAttribute('class')).includes('mode-tab-active')
+      return () => ui.tabActive(page, 'toolpath')
     case 'model': case 'social':
-      await editModel(() => visible('feature-tree'))
+      await editModel()
       if (scene.view === 'social') {
-        await step('Wait for the finished knob body, not only its feature tree', async () => {}, async () => {
-          const volume = page.getByTestId('body-volume-RIMF')
-          return await volume.isVisible() && parseFloat(await volume.innerText()) > 0
-        })
-        log.at(-1).bodyVolumeMm3 = parseFloat(await page.getByTestId('body-volume-RIMF').innerText())
-        return async () => parseFloat(await page.getByTestId('body-volume-RIMF').innerText()) > 0
+        await step('Wait for the finished knob body, not only its history', async () => {}, () => visible('model-body-RIMF'))
+        return () => visible('model-body-RIMF')
       }
-      return () => visible('feature-tree')
+      return () => visible('model-history')
     case 'sketch':
-      await editModel(() => visible('feature-tree'))
-      await step('Edit kit profile sketch', async () => {
-        await page.getByTestId('feature-row-sketch3d:SK1').click({ button: 'right' })
-        await page.getByTestId('tree-context-menu-edit').click()
-      }, () => visible('workbench-package-sketch-tools'))
+      await editModel()
+      await editFeature('Edit kit profile sketch', { id: 'sketch3d:SK1' }, () => visible('model-sketch-card'))
       if (scene.sketchCenter) {
         // WO-2848: the frozen build opens the sketch centred on its origin,
         // so the 80 mm side and both dimensions ran off the view. Pan the
@@ -243,26 +205,24 @@ async function prepareScene(page, scene, log) {
           await page.waitForTimeout(300)
         }, centred)
       }
-      return () => visible('workbench-package-sketch-tools')
+      return () => visible('model-sketch-card')
     case 'form':
-      await editModel(() => visible('feature-tree'))
+      await editModel()
       if (scene.hideBodies) {
         // WO-2848: re-editing a finished Form draws its body under the cage
         // (z-fighting in the frozen build). Picture the cage and its skin
-        // alone, as alpha.1 did: hide the bodies with the Bodies list's own
-        // visibility boxes first.
-        const boxes = page.locator('[data-testid^="body-visible-"]')
+        // alone, as alpha.1 did: hide the bodies with the Bodies list's own eyes.
+        const eyes = page.locator('[data-testid^="model-body-visible-"]')
         await step('Hide the finished bodies from the Bodies list', async () => {
-          for (const box of await boxes.all()) if (await box.isChecked()) await box.click()
-        }, async () => await boxes.count() > 0 && (await boxes.evaluateAll(els => els.every(el => !el.checked))))
+          for (const eye of await eyes.all()) {
+            if (!await eye.locator('xpath=..').evaluate(el => el.classList.contains('ui2-model-eye-off'))) await eye.click()
+          }
+        }, async () => await eyes.count() > 0 && (await eyes.evaluateAll(els => els.every(el => el.parentElement.classList.contains('ui2-model-eye-off')))))
       }
-      await step('Edit knob Form cage', async () => {
-        await page.getByTestId('feature-row-FRM1').click({ button: 'right' })
-        await page.getByTestId('tree-context-menu-edit').click()
-      }, () => visible('form-palette'))
+      await editFeature('Edit knob Form cage', { id: 'FRM1' }, () => visible('form-palette'))
       return () => visible('form-palette')
     case 'relief': {
-      await editModel(() => visible('workbench-modeling-toolbar'))
+      await editModel()
       const openBrandPicture = () => step('Open approved brand picture', async () => {
         const raster = await page.context().newPage()
         try {
@@ -272,16 +232,16 @@ async function prepareScene(page, scene, log) {
           await raster.locator('img').evaluate(image => image.decode())
           await page.getByTestId('relief-file-input').setInputFiles({ name: 'LienCAM-mark.png', mimeType: 'image/png', buffer: await raster.screenshot() })
         } finally { await raster.close() }
-      }, async () => await visible('relief-file-name') && (await page.getByTestId('relief-file-name').innerText()) === 'LienCAM-mark.png')
+      }, async () => await visible('relief-file-name') && (await page.getByTestId('relief-palette').innerText()).includes('LienCAM-mark.png'))
+      const bodyIds = () => page.locator('[data-testid^="model-body-"]:not([data-testid*="-visible-"]):not([data-testid*="-more-"])')
+        .evaluateAll(els => els.map(e => e.dataset.testid.slice('model-body-'.length)))
       if (scene.reliefFeature) {
         // WO-2848 (the operator, 2026-10-15): the mark goes on a part made for it -
         // the relief medallion's flat round disc - not on a narrow soft jaw.
         // Edit keeps the relief on its face; Open another lays the mark there,
         // fitted and centred, as an operator swapping the picture would.
-        await step(`Reopen ${scene.reliefFeature} from its design-tree row`, async () => {
-          await page.locator('[data-testid^="feature-row-"]').filter({ hasText: new RegExp(`^${scene.reliefFeature}`) }).first().click({ button: 'right' })
-          await page.getByTestId('tree-context-menu-edit').click()
-        }, async () => await visible('relief-palette') && await visible('relief-file-name'))
+        await editFeature(`Reopen ${scene.reliefFeature} from its history step`, { name: scene.reliefFeature },
+          async () => await visible('relief-palette') && await visible('relief-file-name'))
         if (scene.image) await openBrandPicture()
         // A picture fitted to the round disc's bounding square overhangs the
         // rim; the operator types a size that keeps the square on the face.
@@ -292,12 +252,12 @@ async function prepareScene(page, scene, log) {
             await width.press('Enter')
           }, async () => Number(await width.inputValue()) === scene.reliefWidthMm && Number(await height.inputValue()) === scene.reliefWidthMm)
           // Typing scrolled the palette to Size; show the height map again.
-          await page.getByTestId('relief-palette-shell').evaluate(shell => [shell, ...shell.querySelectorAll('*')].forEach(el => { el.scrollTop = 0 }))
+          await page.getByTestId('relief-palette-shell').evaluate(shell => [shell, ...shell.querySelectorAll('*')].forEach(el => { el.scrollTop = 0 })).catch(() => {})
         }
         const shown = async () => await visible('relief-palette') && await visible('relief-file-name') &&
-          (!scene.image || (await page.getByTestId('relief-file-name').innerText()) === 'LienCAM-mark.png')
+          (!scene.image || (await page.getByTestId('relief-palette').innerText()).includes('LienCAM-mark.png'))
         await step('Zoom the viewport onto the disc with the mouse wheel', async () => {
-          const ids = await page.locator('[data-testid^="body-volume-"]').evaluateAll(els => els.map(e => e.dataset.testid.slice('body-volume-'.length)))
+          const ids = await bodyIds()
           const p = await page.evaluate(ids => {
             const h = window.__solidsWorkbenchHooks, r = document.querySelector('[data-testid="solids-workbench-canvas"]').getBoundingClientRect()
             for (const id of ids) {
@@ -314,19 +274,20 @@ async function prepareScene(page, scene, log) {
         }, shown)
         await step('Read back the relief settings on the disc face', async () => {}, shown)
         log.at(-1).reliefReadback = await page.evaluate(() => ({
-          file: document.querySelector('[data-testid="relief-file-name"]')?.textContent,
+          picture: document.querySelector('[data-testid="relief-file-name"]')?.textContent,
+          file: /LienCAM-mark\.png/.test(document.querySelector('[data-testid="relief-palette"]')?.textContent ?? '') ? 'LienCAM-mark.png' : null,
           face: document.querySelector('[data-testid="relief-face"]')?.textContent,
           applyEnabled: !document.querySelector('[data-testid="relief-apply"]')?.disabled,
         }))
         return shown
       }
-      await step('Open Relief', () => page.getByTestId('workbench-relief').click(), () => visible('relief-palette'))
+      await step('Open Relief', () => page.getByTestId('ui2-ribbon-relief').click(), () => visible('relief-palette'))
       await openBrandPicture()
       await step('Lay picture on flat jaw face', async () => {
         // WO-2708: a fixed pixel stopped landing on the jaw once the Model
         // layout moved. Ask the live viewport where each kit body's top face
         // is and click real points on it until the Relief takes a face.
-        const ids = await page.locator('[data-testid^="body-volume-"]').evaluateAll(els => els.map(e => e.dataset.testid.slice('body-volume-'.length)))
+        const ids = await bodyIds()
         const points = await page.evaluate(ids => {
           const h = window.__solidsWorkbenchHooks, r = document.querySelector('[data-testid="solids-workbench-canvas"]').getBoundingClientRect(), out = []
           for (const id of ids) {
@@ -348,47 +309,35 @@ async function prepareScene(page, scene, log) {
       return () => page.getByTestId('relief-apply').isEnabled()
     }
     case 'setup':
-      await tab('setup', async () => page.getByTestId('mode-tab-setup').getAttribute('class').then(s => s.includes('mode-tab-active')))
-      return async () => (await state())?.project.geometry.filter(g => g.workholding).length >= 2
+      await tab('setup')
+      return async () => await ui.tabActive(page, 'setup') && (await state())?.project.geometry.filter(g => g.workholding).length >= 2
     case 'simulate': {
-      await tab('simulation', () => page.getByRole('slider', { name: 'Simulation position' }).isVisible())
-      const slider = page.getByRole('slider', { name: 'Simulation position' })
-      await step('Enable production stock removal', async () => {
-        await page.getByLabel('Simulate Stock Removal', { exact: true }).check()
-        await page.getByTestId('sim-hide-toolpath').check()
-        await page.getByTestId('sim-display-stock').click()
-      }, () => page.getByLabel('Simulate Stock Removal', { exact: true }).isChecked())
-      await step('Seek to middle of real cut', async () => {
-        await slider.focus()
-        await waitCheck(page, async () => Number(await slider.getAttribute('max')) > 0)
-        const max = Number(await slider.getAttribute('max'))
-        await slider.fill(String(Math.round(max * 0.55)))
-      }, async () => {
-        const value = Number(await slider.inputValue()), max = Number(await slider.getAttribute('max'))
-        const panel = page.locator('.sim-panel')
-        return value > 0 && value < max && !await visible('sim-frame-error') &&
-          await panel.getAttribute('data-stock-sync') === 'exact' && Math.abs(Number(await panel.getAttribute('data-stock-ms')) - value) <= 1
-      })
+      await step('Open Simulate from the Toolpath strip', () => ui.enterSimulate(page), () => ui.scrubber(page).isVisible())
+      await step('Enable production stock removal', async () => { log.at(-1).show = await ui.simShow(page, { stockRemoval: true, hideToolpath: true, display: 'stock' }) },
+        async () => await ui.simDisplay(page, 'stock').getAttribute('aria-pressed') === 'true')
+      await step('Seek to middle of real cut', () => ui.seek(page, 0.55), () => ui.simAt(page, { inside: true }))
       await page.waitForTimeout(2000)
-      return async () => Number(await slider.inputValue()) > 0 && await page.locator('.sim-panel').getAttribute('data-stock-sync') === 'exact' && !await visible('sim-frame-error')
+      return () => ui.simAt(page, { inside: true })
     }
     case 'post':
-      await tab('postprocess', () => visible('post-gcode-preview'))
+      await step('Open Post from the Toolpath ribbon', () => ui.openPost(page), () => visible('post-gcode-preview'))
       return async () => /G0|G1/.test(await page.getByTestId('post-gcode-preview').innerText())
-    case 'tools':
-      await tab('toollibrary', async () => page.locator('.tool-modal').isVisible())
+    case 'tools': {
+      let library
+      await step('Open the Tool library', async () => { library = await ui.openToolLibrary(page) }, () => visible('tool-library-window'))
       await step('Import starter end mills, drills and V-bit through Tool Library', async () => {
         const chooser = page.waitForEvent('filechooser')
-        await page.locator('.tool-modal').getByRole('button', { name: 'Import', exact: true }).click()
+        await library.getByRole('button', { name: 'Import…', exact: true }).click()
         await (await chooser).setFiles(path.join(ROOT, scene.tools))
       }, async () => {
         const types = (await state())?.toolLibrary.map(t => t.type) || []
         return ['flat_end_mill', 'drill', 'v_bit'].every(type => types.includes(type))
       })
-      return async () => page.locator('.tool-modal').isVisible() &&
-        await page.locator('.tool-modal').getByText('6 mm 60 deg V-bit', { exact: true }).isVisible()
+      return async () => await visible('tool-library-window') &&
+        await page.getByTestId('tool-library-window').getByText('6 mm 60 deg V-bit').first().isVisible()
+    }
     case 'machine': case 'probing': case 'control': {
-      await tab('control', () => visible('control-page'))
+      await tab('control', () => visible('control-view-main'))
       if (scene.view !== 'probing') {
         await step('Define the sample router using its existing travel', async () => {
           await page.getByTestId('control-view-machine').click()
@@ -417,7 +366,7 @@ async function prepareScene(page, scene, log) {
         if (await clear.isVisible()) await clear.click()
       }, async () => !await page.getByRole('button', { name: 'CLEAR', exact: true }).isVisible())
       await step('Home the simulator and read back its datum', () => page.getByTestId('control-home').click(),
-        async () => !await page.getByTestId('control-datum-chip').isVisible() && /[0-9]/.test(await page.getByTestId('control-dro-x').innerText()))
+        async () => !await page.getByTestId('control-datum-chip').isVisible() && /[0-9]/.test(await page.getByTestId('control-dro-work-x').inputValue()))
       await step('Set simulator G54 inside sample travel through MDI', async () => {
         const mdi = page.getByTestId('control-mdi-input')
         await mdi.fill('G10 L2 P1 X-150 Y-150 Z-25')
@@ -439,17 +388,17 @@ async function prepareScene(page, scene, log) {
   }
 }
 
-export async function runScenes({ build, only, evidence = 'src/tests/evidence/WO-2391', repoRoot = ROOT }) {
+export async function runScenes({ build, only, evidence = '.test-scratch/src/tests/evidence/WO-2391', repoRoot = ROOT }) {
   const list = loadScenes()
   const receipt = verifyBuild(build, repoRoot)
   if (!receipt.demoBuild) throw new Error('S16 requires the release browser demo. Build with VITE_DEMO_BUILD=true npm run build:media.')
   if (only?.some(id => !list.scenes.some(s => s.id === id))) throw new Error('Unknown scene in --only')
   const scenes = list.scenes.filter(s => !only || only.includes(s.id))
   const output = path.join(repoRoot, 'docs/media')
-  const evidencePath = path.resolve(repoRoot, evidence)
-  mkdirSync(output, { recursive: true }); mkdirSync(evidencePath, { recursive: true })
+  const evidencePath = runEvidencePath(path.resolve(repoRoot, evidence))
+  mkdirSync(runEvidencePath(output), { recursive: true }); mkdirSync(runEvidencePath(evidencePath), { recursive: true })
   const previous = Object.fromEntries(scenes.map(s => [s.id, existsSync(path.join(output, `${s.id}.png`)) ? statSync(path.join(output, `${s.id}.png`)).mtimeMs : null]))
-  for (const s of scenes) for (const extension of ['png', 'json']) rmSync(path.join(output, `${s.id}.${extension}`), { force: true })
+  for (const s of scenes) for (const extension of ['png', 'json']) rmSync(runEvidencePath(path.join(output, `${s.id}.${extension}`)), { force: true })
   const result = { buildCommit: receipt.commit, buildHash: receipt.buildHash, startedAt: new Date().toISOString(), scenes: [] }
   const browser = await chromium.launch({ headless: true, args: CHROMIUM_CAPTURE_ARGS })
   try {
@@ -498,7 +447,7 @@ export async function runScenes({ build, only, evidence = 'src/tests/evidence/WO
           entry.replaced = previous[scene.id] === null || entry.mtimeMs > previous[scene.id]
         } catch (error) {
           entry.status = 'failed'; entry.error = `${scene.id}: ${error.message}`
-          await page.screenshot({ path: path.join(evidencePath, `${scene.id}-failed.png`) }).catch(() => {})
+          await page.screenshot({ path: runEvidencePath(path.join(evidencePath, `${scene.id}-failed.png`)) }).catch(() => {})
           console.error(entry.error)
         } finally {
           await context.close()
@@ -516,12 +465,12 @@ export async function runScenes({ build, only, evidence = 'src/tests/evidence/WO
 async function makeContactSheet(list, output, evidencePath, receipt) {
   const cards = list.scenes.map(scene => `<figure><img src="data:image/png;base64,${readFileSync(path.join(output, `${scene.id}.png`)).toString('base64')}"><figcaption>${scene.id} ${scene.name}</figcaption></figure>`).join('')
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>WO-2391 release scenes</title><style>body{margin:0;padding:20px;background:#12161c;color:#eee;font:16px Arial}h1{font-size:22px}main{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}figure{margin:0}img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#090c10}figcaption{padding:5px}p{font-size:14px}</style></head><body><h1>Release scenes - WO-2391</h1><p>Build ${receipt.commit}. Architect: compare each scene to the live app and request the operator's picture verdict before publication.</p><main>${cards}</main></body></html>`
-  writeFileSync(path.join(evidencePath, 'contact-sheet.html'), html)
+  writeFileSync(runEvidencePath(path.join(evidencePath, 'contact-sheet.html')), html)
   const browser = await chromium.launch({ headless: true })
   try {
     const page = await browser.newPage({ viewport: { width: 1920, height: 1250 } })
     await page.setContent(html)
     await page.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())))
-    await page.screenshot({ path: path.join(evidencePath, 'contact-sheet.png'), fullPage: true })
+    await page.screenshot({ path: runEvidencePath(path.join(evidencePath, 'contact-sheet.png')), fullPage: true })
   } finally { await browser.close() }
 }

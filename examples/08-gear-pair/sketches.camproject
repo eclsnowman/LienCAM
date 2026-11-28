@@ -2,7 +2,7 @@
   "id": "3bfd0bf6-d936-4551-b3b3-6ce6d5973baf",
   "name": "Untitled Project",
   "version": "0.35.0",
-  "schemaVersion": 19,
+  "schemaVersion": 20,
   "createdAt": "2026-10-02T09:43:47.236Z",
   "updatedAt": "2026-10-02T09:44:59.035Z",
   "machine": {
@@ -7671,7 +7671,17 @@
       "sketches": [
         {
           "id": "sketch-f6419209-5e2f-4d07-9b5f-7c73e74f6c94",
-          "layerId": "b7f13794-070a-4ca4-907e-41bba3aec2b8",
+          "layers": [
+            {
+              "id": "b7f13794-070a-4ca4-907e-41bba3aec2b8",
+              "name": "Sketch 1",
+              "color": "#ffd740",
+              "lineLook": "solid",
+              "visible": true,
+              "locked": false
+            }
+          ],
+          "currentLayerId": "b7f13794-070a-4ca4-907e-41bba3aec2b8",
           "entities": [
             {
               "id": "67573cc2-4a95-4561-9b2d-5786722bb24e",
@@ -15763,7 +15773,17 @@
       "sketches": [
         {
           "id": "sketch-a79090cf-8bc2-441e-8a01-ae57e3158979",
-          "layerId": "418131da-18c2-417c-89ff-41adc8b63770",
+          "layers": [
+            {
+              "id": "418131da-18c2-417c-89ff-41adc8b63770",
+              "name": "Sketch 2",
+              "color": "#ffd740",
+              "lineLook": "solid",
+              "visible": true,
+              "locked": false
+            }
+          ],
+          "currentLayerId": "418131da-18c2-417c-89ff-41adc8b63770",
           "entities": [
             {
               "id": "a0da2f50-47b2-47b9-a6f0-1a5f5c3f96be",
@@ -15903,7 +15923,17 @@
       "sketches": [
         {
           "id": "sketch-75211097-5a1d-428b-a5ee-ad21c7bf69b6",
-          "layerId": "45c73cf4-0ddd-4c9d-b902-91ef3e37f51a",
+          "layers": [
+            {
+              "id": "45c73cf4-0ddd-4c9d-b902-91ef3e37f51a",
+              "name": "Sketch 3",
+              "color": "#ffd740",
+              "lineLook": "solid",
+              "visible": true,
+              "locked": false
+            }
+          ],
+          "currentLayerId": "45c73cf4-0ddd-4c9d-b902-91ef3e37f51a",
           "entities": [
             {
               "id": "95f28c82-7930-4fb0-a139-a2c1aaa757a6",
@@ -27781,7 +27811,17 @@
       "sketches": [
         {
           "id": "sketch-7cb1b027-5b13-4446-981f-b08e1283bbd1",
-          "layerId": "25ac2b1f-9b8f-4eb3-b210-4bcc84c6d20a",
+          "layers": [
+            {
+              "id": "25ac2b1f-9b8f-4eb3-b210-4bcc84c6d20a",
+              "name": "Sketch 4",
+              "color": "#ffd740",
+              "lineLook": "solid",
+              "visible": true,
+              "locked": false
+            }
+          ],
+          "currentLayerId": "25ac2b1f-9b8f-4eb3-b210-4bcc84c6d20a",
           "entities": [
             {
               "id": "71ee6a5f-2637-439f-bd5e-9b115507d14e",
@@ -39739,7 +39779,17 @@
       "sketches": [
         {
           "id": "sketch-6726d574-6c38-4dd6-b080-674156b2b2ed",
-          "layerId": "d9669318-9e0f-4fc5-b55a-9f7bfaa03b32",
+          "layers": [
+            {
+              "id": "d9669318-9e0f-4fc5-b55a-9f7bfaa03b32",
+              "name": "Sketch 5",
+              "color": "#ffd740",
+              "lineLook": "solid",
+              "visible": true,
+              "locked": false
+            }
+          ],
+          "currentLayerId": "d9669318-9e0f-4fc5-b55a-9f7bfaa03b32",
           "entities": [
             {
               "id": "cff6d109-aa9c-4b2c-a793-3fd0d0c339b4",
@@ -39879,7 +39929,17 @@
       "sketches": [
         {
           "id": "sketch-9601573a-9de4-4d17-9406-ef01b9fbe6be",
-          "layerId": "437ebda5-9ba1-4d58-9c57-2336cd65ed94",
+          "layers": [
+            {
+              "id": "437ebda5-9ba1-4d58-9c57-2336cd65ed94",
+              "name": "Sketch 6",
+              "color": "#ffd740",
+              "lineLook": "solid",
+              "visible": true,
+              "locked": false
+            }
+          ],
+          "currentLayerId": "437ebda5-9ba1-4d58-9c57-2336cd65ed94",
           "entities": [
             {
               "id": "957bd056-7812-4912-8294-99f03dbdda26",

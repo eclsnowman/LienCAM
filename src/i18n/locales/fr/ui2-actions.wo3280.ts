@@ -5,11 +5,13 @@ const ui2Actions: Translation<'ui2-actions.wo3280'> = {
   cancel: 'Annuler',
   escKey: 'Échap',
   locked: 'Verrouillé',
-  viewStyle: 'Style de vue',
-  styleShaded: 'Ombré',
-  styleShadedEdges: 'Ombré avec arêtes',
-  styleWireframe: 'Fil de fer',
-  styleHiddenEdges: 'Arêtes cachées',
+  viewMenu: 'Vue',
+  homeView: "Vue d'accueil",
+  displayStyles: "Styles d'affichage",
+  floorGrid: "Grille au sol",
+  floorGridTip: "Afficher ou masquer la grille au sol",
+  setHomeView: "Définir comme vue d'accueil",
+  faceTip: 'Vue {{view}}',
 } as const
 
 export default ui2Actions

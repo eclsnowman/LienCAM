@@ -157,7 +157,7 @@ function expectedRegionArea(d: number): number {
 
 function writeEvidence(name: string, loops: Vec2[][], notice: string | null): void {
   if (process.env.WRITE_EVIDENCE !== '1') return
-  const dir = 'src/tests/evidence/WO-1475'
+  const dir = '.test-scratch/src/tests/evidence/WO-1475'
   mkdirSync(dir, { recursive: true })
   const tag = process.env.EVIDENCE_TAG ?? 'after'
   const colors = ['#9aa4b2', '#e5484d', '#30a46c', '#0090ff', '#f76b15']
@@ -190,7 +190,7 @@ function offsetThroughStore(distance: number): void {
 }
 
 function bakedLoops(): Vec2[][] {
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   useCamStore.getState().finishSketch()
   // WO-2189: every new sketch is its own part - find it through its layer's owner.
   const geo = useCamStore.getState().project.geometry.find((g) => g.layers2d?.some((l) => l.id === layerId))!

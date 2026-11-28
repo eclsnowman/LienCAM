@@ -184,7 +184,7 @@ function load(name: string): { ok: boolean; reason: string | null } {
 function panelText(): string {
   const { job } = useMachineControl.getState()
   const pct = job.totalLines > 0 ? Math.round((job.ackedLines / job.totalLines) * 100) : 0
-  return job.totalLines > 0 ? `${job.ackedLines}/${job.totalLines} (${pct}%)` : 'no program'
+  return job.totalLines > 0 ? `${job.ackedLines}/${job.totalLines} moves · ${pct}% time` : 'no program'
 }
 
 let originalProject: Project
@@ -246,7 +246,7 @@ describe('WO-1549: a freshly loaded program shows 0 of N, not the last run count
 
     expect(load('wo1549-first')).toEqual({ ok: true, reason: null })
     await settle()
-    expect(panelText()).toBe('0/6 (0%)')
+    expect(panelText()).toBe('0/6 moves · 0% time')
 
     act(() => { session.setMachineSingleBlock(true) })
     const controller = getMachineController()
@@ -261,7 +261,7 @@ describe('WO-1549: a freshly loaded program shows 0 of N, not the last run count
       }
       previous = id
     }
-    expect(panelText()).toBe('5/6 (83%)')
+    expect(panelText()).toBe('5/6 moves · 83% time')
 
     // A second, freshly loaded program. The board holds its last executing id
     // until new motion, so the very next status frame still carries id 5.
@@ -269,20 +269,20 @@ describe('WO-1549: a freshly loaded program shows 0 of N, not the last run count
     await settle()
     act(() => { socket.emit({ t: 'status', v: idleBridgeStatus(previous) } as BridgeMessage) })
 
-    expect(panelText()).toBe('0/6 (0%)')
+    expect(panelText()).toBe('0/6 moves · 0% time')
 
     act(() => { expect(controller.stepJob()).toBe(true) })
     for (const frame of BRIDGE_STEP_FRAMES(0, ids[0])) {
       act(() => { socket.emit({ t: 'status', v: frame } as BridgeMessage) })
     }
-    expect(panelText()).toBe('1/6 (17%)')
+    expect(panelText()).toBe('1/6 moves · 17% time')
   })
 
   it('on the simulator: 0/6 after load, then 1/6 after the first Single Block press', async () => {
     await connect('simulator')
 
     expect(load('wo1549-sim-first')).toEqual({ ok: true, reason: null })
-    expect(panelText()).toBe('0/6 (0%)')
+    expect(panelText()).toBe('0/6 moves · 0% time')
 
     act(() => { session.setMachineSingleBlock(true) })
     const controller = getMachineController()
@@ -291,7 +291,7 @@ describe('WO-1549: a freshly loaded program shows 0 of N, not the last run count
       act(() => { expect(controller.stepJob()).toBe(true) })
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
     }
-    expect(panelText()).toBe('5/6 (83%)')
+    expect(panelText()).toBe('5/6 moves · 83% time')
 
     // The simulator keeps the held job active under Single Block, so a load is
     // refused until Stop/Reset - press it, then load the second program.
@@ -301,11 +301,11 @@ describe('WO-1549: a freshly loaded program shows 0 of N, not the last run count
     expect(load('wo1549-sim-second')).toEqual({ ok: true, reason: null })
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
 
-    expect(panelText()).toBe('0/6 (0%)')
+    expect(panelText()).toBe('0/6 moves · 0% time')
 
     act(() => { expect(controller.stepJob()).toBe(true) })
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    expect(panelText()).toBe('1/6 (17%)')
+    expect(panelText()).toBe('1/6 moves · 17% time')
   })
 })
 
@@ -317,6 +317,6 @@ describe('WO-1549: the Program panel renders the reset count', () => {
     render(<ProgramPanel />)
     expect(load('wo1549-render')).toEqual({ ok: true, reason: null })
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
-    expect(screen.getByTestId('control-progress-text').textContent).toBe('0/6 (0%)')
+    expect(screen.getByTestId('control-progress-text').textContent).toBe('0/6 moves · 0% time')
   })
 })

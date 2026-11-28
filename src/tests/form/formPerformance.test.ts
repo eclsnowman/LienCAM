@@ -35,7 +35,7 @@ describe('knot removal on the exact solid', () => {
     ['a bumpy 8 x 8 x 8 box', () => bumpy(8), 20],
   ]
   for (const [name, make, fewer] of CASES) {
-    it(`${name}: ${fewer}x fewer poles or better, the surface moved under 3e-9 mm, the same faces and edges`, () => {
+    it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1' && name.includes('bumpy'))(`${name}: ${fewer}x fewer poles or better, the surface moved under 3e-9 mm, the same faces and edges`, () => {
       const full = formStep(make(), 'F', 3, true, false)
       const lean = formStep(make(), 'F', 3)
       expect(lean.poles * fewer).toBeLessThanOrEqual(full.poles)
@@ -56,7 +56,7 @@ describe('the reduced solid in the kernel (real occt-wasm)', () => {
 
   const SOLIDS: Array<[string, () => Cage]> = [['the sphere starter', () => sphereCage()], ['the torus', () => torusCage()], ['the knob', knob], ['a bumpy 8 x 8 x 8 box', () => bumpy(8)]]
   for (const [name, make] of SOLIDS) {
-    it(`${name}: ONE solid, the same volume and area as the unreduced file, and the limit surface's volume`, async () => {
+    it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1' && name.includes('bumpy'))(`${name}: ONE solid, the same volume and area as the unreduced file, and the limit surface's volume`, async () => {
       const a = await engine.importStep(bytes(formStep(make(), 'F', 3).text), 'FRM1')
       const b = await engine.importStep(bytes(formStep(make(), 'F', 3, true, false).text), 'FRM2')
       expect(a.bodies).toHaveLength(1)

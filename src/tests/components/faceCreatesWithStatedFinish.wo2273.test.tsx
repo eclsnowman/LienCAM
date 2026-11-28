@@ -71,6 +71,8 @@ describe('WO-2273 new Face states its automatic finished face', () => {
     expect(created.smartHeight).toMatchObject({ kind: 'smart_v2', intent: {
       policy: { operationType: 'face', variant: 'explicit_depth' },
       machining: { end: { value: { kind: 'bounded_plane', plane: {
+        // back to main's -5 (11-04, rule 7): WO-3380 narrowed the C-02 skim to a stock holding a flat
+        // drawing; this stock holds no part, so a new Face keeps the setup's default end.
         reference: 'wcs_plane', offsetMm: -5,
       } } } },
     } })

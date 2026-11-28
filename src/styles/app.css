@@ -27,6 +27,15 @@
 @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:300 500;font-display:swap;
   src:url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
   unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+/* Owner 11-18 (DRO look): the Control readout's heavy digits. The same bundled JetBrains Mono
+   variable file, opened to its full 100-800 weight range under its own name so the DRO can draw
+   ExtraBold (dotted zero, tabular) without changing any other mono text. No network. */
+@font-face{font-family:'LienCAM DRO';font-style:normal;font-weight:100 800;font-display:block;
+  src:url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'LienCAM DRO';font-style:normal;font-weight:100 800;font-display:block;
+  src:url('/fonts/jetbrains-mono-latin-ext.woff2') format('woff2');
+  unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF}
 @font-face{font-family:'DM Sans';font-style:normal;font-weight:300 700;font-display:swap;
   src:url('/fonts/dm-sans-latin-ext.woff2') format('woff2');
   unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF}
@@ -36,7 +45,7 @@
 
 /* ---- Tokens: LEGACY ALIASES ONLY ----
    Real values live in src/theme/tokens.css (single source of truth; see
-   docs/ui-ux/standard/UI-STANDARD.md). New CSS must use the semantic
+   docs/archive/ui-ux/standard/UI-STANDARD.md). New CSS must use the semantic
    token names directly; these aliases keep the existing rules working
    and are retired selector-by-selector as files are touched. Names that
    tokens.css already defines (--text-primary, --text-secondary,
@@ -139,7 +148,7 @@ textarea:focus-visible,
 input:hover:not(:focus), select:hover:not(:focus) {
   border-color: var(--border-strong);
 }
-input:disabled, select:disabled, button:disabled {
+input:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]), select:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]), button:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   color: var(--text-disabled);
 }
 
@@ -2427,6 +2436,12 @@ input[type="checkbox"]:disabled,
   caret-color: transparent;
 }
 
+/* B-03: the global keyboard focus ring (outline !important, above) drew a blue bar at the text's
+   start. The edit's own indicator is the tinted glyphs and the canvas caret. */
+.sketch-text-input:focus-visible {
+  outline: none !important;
+}
+
 .sketch-dim-input {
   /* Wide enough for a 4-decimal inch value (e.g. "-12.3456") in the mono
      font; mm 2-3 decimal values still sit comfortably (ADR-0022). */
@@ -2486,7 +2501,8 @@ input[type="checkbox"]:disabled,
 }
 
 /* Driving <-> reference toggle inside the editor popover. */
-.sketch-dim-drive-toggle {
+.sketch-dim-drive-toggle,
+.sketch-dim-promote {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4331,6 +4347,8 @@ input[type="checkbox"]:disabled,
   font-size: var(--font-size-xs);
 }
 
+/* Owner 2026-11-10: modals take the size of what they hold; a sentence keeps a readable line. */
+.modal-container p { max-width: 64ch; }
 .modal-container {
   background: var(--bg-panel);
   border: 1px solid var(--border-light);
@@ -4441,8 +4459,9 @@ input[type="checkbox"]:disabled,
 }
 
 .help-center-modal {
-  width: min(90vw, calc(100vw - 48px));
-  height: min(88vh, calc(100vh - 48px));
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
 }
 
 .help-center-search {
@@ -4724,8 +4743,9 @@ input[type="checkbox"]:disabled,
 /* WO-2361: fixed header/tabs/footer, with one internal scrollport at short heights. */
 .about-backdrop { z-index: 570; } /* Help overlays editor dialogs at 560. */
 .about-modal {
-  width: min(720px, calc(100vw - 32px));
-  height: min(680px, calc(100vh - 48px));
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
 }
 .about-tabs {
   display: flex;
@@ -5237,22 +5257,6 @@ input[type="checkbox"]:disabled,
    z-index above the themed-listbox popup (1000) and the g-code flyout
    menu (601) so a hint is never occluded by chrome it describes.
    ============================================================ */
-.themed-tooltip {
-  position: fixed;
-  z-index: 2000;
-  max-width: 320px;
-  padding: var(--space-1) var(--space-2);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 4px 14px var(--overlay-scrim-2);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-tight);
-  white-space: pre-line;
-  pointer-events: none;
-}
 
 .mform-textarea {
   width: 100%;
@@ -5454,7 +5458,7 @@ input[type="checkbox"]:disabled,
 
 /* Same low/high height convention the Probing tab's own mesh diagram uses
    (.control-probe-mesh-point-done[data-height-level]) - reused here, not
-   reinvented, per docs/ui-ux/COLOR-ROLES.md ("one blue family, one meaning
+   reinvented, per docs/archive/ui-ux/COLOR-ROLES.md ("one blue family, one meaning
    per role"). */
 .mesh-viewer-legend-low { background: var(--blue-500); }
 .mesh-viewer-legend-high { background: var(--amber-400); margin-left: 10px; }
@@ -5470,22 +5474,6 @@ input[type="checkbox"]:disabled,
   font-size: var(--font-size-xs);
   line-height: 1.4;
   color: var(--text-muted);
-}
-
-.setup-modal-compact {
-  position: fixed;
-  bottom: 16px;
-  right: 16px;
-  width: 300px;
-}
-
-.setup-modal-compact .setup-modal-grid {
-  display: block;
-}
-
-.setup-modal-compact .setup-modal-wcs {
-  padding-left: 0;
-  border-left: 0;
 }
 
 @media (max-width: 760px) {
@@ -5789,12 +5777,14 @@ input[type="checkbox"]:disabled,
    ============================================================ */
 .machine-modal {
   /* WO-1112: six UCCNC footer actions need a 753px footer.
-     Give the standard one-line buttons honest room, while preserving the
-     established 16px viewport margin on smaller windows. */
-  width: 780px;
+     Owner 2026-11-10: the window takes the size of what it holds (the footer
+     actions and the form), never past the 16px viewport margin. */
+  width: max-content;
   max-width: calc(100vw - 32px);
-  height: 560px;
 }
+/* a folded section's one-line summary and the long note wrap or end in an
+   ellipsis inside the width the form takes; they do not widen the window */
+.machine-modal .disclosure-section, .machine-modal .mform-row { contain: inline-size; }
 
 /* WO-1063: Machine Library opens the profile report as an in-place auxiliary
    view, the same hosting pattern Control uses for its full workspace views.
@@ -5824,9 +5814,9 @@ input[type="checkbox"]:disabled,
   margin-top: 8px;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
+  border-radius: var(--r-sm);
+  color: var(--tx2);
+  font-size: var(--f-cap);
 }
 
 .profile-preview-summary > span {
@@ -5839,7 +5829,7 @@ input[type="checkbox"]:disabled,
 .profile-preview-summary .machine-list-btn {
   flex: 0 0 auto;
   width: auto;
-  color: var(--text-primary);
+  color: var(--tx);
 }
 
 .profile-preview-view {
@@ -5862,7 +5852,7 @@ input[type="checkbox"]:disabled,
   min-width: 0;
 }
 
-.profile-preview-heading-wrap .modal-title {
+.profile-preview-heading-wrap .kit-card-title {
   flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5871,9 +5861,9 @@ input[type="checkbox"]:disabled,
 
 .profile-preview-row-count {
   flex: 0 0 auto;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
+  color: var(--tx3);
+  font-family: var(--mono);
+  font-size: var(--f-cap);
 }
 
 .profile-preview-scroll {
@@ -5896,8 +5886,8 @@ input[type="checkbox"]:disabled,
 .profile-preview-warning,
 .profile-preview-unreadable {
   margin-bottom: 10px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
+  color: var(--tx2);
+  font-size: var(--f-cap);
   line-height: 1.4;
 }
 
@@ -5908,14 +5898,14 @@ input[type="checkbox"]:disabled,
 }
 
 .profile-preview-help {
-  color: var(--text-muted);
+  color: var(--tx3);
 }
 
 .profile-preview-warning,
 .profile-preview-unreadable {
   padding: 7px 9px;
   border: 1px solid var(--accent-amber);
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
 }
 
 .profile-preview-section + .profile-preview-section {
@@ -5928,15 +5918,15 @@ input[type="checkbox"]:disabled,
   justify-content: space-between;
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-light);
-  color: var(--text-primary);
+  color: var(--tx);
   font-size: var(--font-size-md);
   font-weight: 600;
 }
 
 .profile-preview-section-heading span {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+  color: var(--tx3);
+  font-family: var(--mono);
+  font-size: var(--f-micro);
   font-weight: 400;
 }
 
@@ -5945,7 +5935,7 @@ input[type="checkbox"]:disabled,
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: var(--font-size-sm);
+  font-size: var(--f-cap);
 }
 
 .profile-preview-table th {
@@ -5955,17 +5945,17 @@ input[type="checkbox"]:disabled,
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel-alt);
-  color: var(--text-muted);
+  color: var(--tx3);
   text-align: left;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  font-size: var(--font-size-xs);
+  font-size: var(--f-micro);
 }
 
 .profile-preview-table td {
   padding: 5px 8px;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
+  border-bottom: 1px solid var(--b1);
+  color: var(--tx2);
   overflow-wrap: anywhere;
   vertical-align: top;
 }
@@ -5993,9 +5983,9 @@ input[type="checkbox"]:disabled,
   padding: 1px 6px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+  color: var(--tx3);
+  font-family: var(--mono);
+  font-size: var(--f-micro);
   white-space: nowrap;
 }
 
@@ -6007,7 +5997,7 @@ input[type="checkbox"]:disabled,
 
 .profile-preview-status[data-status="unreadable"] {
   border-color: var(--accent-red);
-  color: var(--text-danger);
+  color: var(--err);
 }
 
 .machine-modal-body {
@@ -6081,7 +6071,7 @@ input[type="checkbox"]:disabled,
 
 /* ── Machine-choice modal (forced load-time picker) ── */
 .machine-choice-modal {
-  width: 420px;
+  width: max-content;
   max-width: 90vw;
 }
 
@@ -6965,7 +6955,7 @@ input[type="checkbox"]:disabled,
    ============================================================ */
 
 .op-modal {
-  width: 680px;
+  width: max-content;
   max-width: 95vw;
 }
 
@@ -7517,6 +7507,12 @@ input[type="checkbox"]:disabled,
   flex-shrink: 0;
 }
 
+/* 11-05 kit move (#550): in a classic modal the kit Toggle is only the control. The row around it
+   keeps the type and height it had (op-check-label, mform-label, the report and loop rows), so
+   before equals after apart from the box itself. */
+[data-ui2] .modal-backdrop .kit-field.kit-toggle,
+[data-ui2] .modal-backdrop .kit-toggle-label { min-height: 0; font: inherit; color: inherit; }
+
 /* Pass strategy summary bar */
 .op-pass-summary {
   margin-top: 12px;
@@ -7527,6 +7523,12 @@ input[type="checkbox"]:disabled,
   font-size: var(--font-size-md);
   color: var(--accent-cyan);
   font-family: var(--font-mono);
+  /* The editor is max-content wide, so a long summary line used to stretch the whole modal.
+     Count as 0 wide when sizing the modal, then fill it and wrap. */
+  width: 0;
+  min-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 /* Number input field rows */
@@ -7768,24 +7770,6 @@ input[type="checkbox"]:disabled,
 }
 
 /* ── Vertex-pick floating banner ─────────────────────────────────────────── */
-.vertex-pick-banner {
-  position: fixed;
-  bottom: 40px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 500;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  background: var(--surface-banner);
-  border: 1.5px solid var(--role-identity);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 4px 24px rgba(0,0,0,0.55);
-  min-width: 360px;
-  max-width: 560px;
-  pointer-events: all;
-}
 
 .vertex-pick-icon {
   color: var(--accent-cyan);
@@ -8243,6 +8227,11 @@ input[type="checkbox"]:disabled,
   left: 0;
   transform: none;
 }
+/* 11-05 kit move: the four shading modes are one kit Segmented, stacked as the list they were
+   (four long labels side by side would widen the flyout) */
+[data-ui2] .display-mode-shading .kit-segmented { height: auto; width: 100%; }
+[data-ui2] .display-mode-shading .kit-segments { flex-direction: column; width: 100%; }
+[data-ui2] .display-mode-shading .kit-segment { min-height: var(--h-ctl); text-align: left; }
 
 /* ── Height Planes Flyout ──────────────────────────── */
 .planes-flyout {
@@ -8305,6 +8294,13 @@ input[type="checkbox"]:disabled,
   border-radius: 50%;
   flex-shrink: 0;
 }
+/* 11-05 one checkbox look: the plane's dot sits inside the kit Toggle's text, and the shading
+   choice is the kit Segmented, stacked (each mode a row) */
+.planes-flyout-item .kit-toggle-text .planes-color-dot { display: inline-block; margin-right: 6px; vertical-align: middle; }
+.planes-flyout-shading { padding: 4px 10px; }
+[data-ui2] .planes-flyout-shading .kit-segmented { display: flex; height: auto; }
+[data-ui2] .planes-flyout-shading .kit-segments { display: flex; flex-direction: column; width: 100%; }
+[data-ui2] .planes-flyout-shading .kit-segment { min-height: var(--h-ctl); text-align: start; }
 .planes-flyout-hide-all {
   width: 100%;
   background: none;
@@ -8412,7 +8408,7 @@ input[type="checkbox"]:disabled,
 /* ── Sketch entry chooser modal (PLAN 3.2) ──────────────────────────── */
 
 .sketch-entry-modal {
-  width: 420px;
+  width: max-content;
   max-width: 90vw;
 }
 
@@ -8725,6 +8721,12 @@ input[type="checkbox"]:disabled,
   flex-wrap: nowrap;
 }
 
+/* WO-3300: the New UI's feature card stands in for the strip; it stays mounted (it owns the values) */
+.fillet-command-strip[hidden] { display: none; }
+/* WO-3300: the New UI runtime's tool dialogs, hidden while the feature card stands in for the open one */
+.model-runtime-dialogs { display: contents; }
+.model-runtime-dialogs[hidden] { display: none; }
+
 .fillet-command-strip .sketch-confirm-hint,
 .fillet-command-hover,
 .fillet-command-status {
@@ -8843,6 +8845,11 @@ input[type="checkbox"]:disabled,
   margin: 4px 6px;
   background: var(--border);
 }
+
+/* Sideways flyouts (11-02): a group row with a chevron, its card beside it */
+.sketch-context-parent { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.sketch-context-chevron { color: var(--text-secondary); }
+.sketch-context-sub { max-height: calc(100vh - 8px); }
 
 /* ============================================================
    Post Process dialog (C-P1d)
@@ -9027,10 +9034,6 @@ input[type="checkbox"]:disabled,
 .post-recompute-btn { color: var(--accent-cyan); border-color: var(--border-accent); }
 
 /* ---- full g-code flyout viewer (G) ---- */
-.gcode-flyout-backdrop {
-  position: fixed; inset: 0; z-index: 600; background: var(--overlay-scrim-3);
-  backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center;
-}
 .gcode-flyout {
   width: 86vw; max-width: 1100px; height: 88vh;
   background: var(--bg-panel); border: 1px solid var(--border-light);
@@ -9115,7 +9118,7 @@ input[type="checkbox"]:disabled,
 .scope-setup-row:last-child { border-bottom: none; }
 .scope-setup-row.scope-conflict { opacity: .6; }
 .scope-chevron {
-  width: 18px; height: 18px; border: none; background: transparent; padding: 0;
+  width: 20px; height: 20px; margin: -1px; border: none; background: transparent; padding: 0;
   display: flex; align-items: center; justify-content: center; cursor: pointer;
   color: var(--text-secondary); flex: none;
 }
@@ -9323,12 +9326,6 @@ input[type="checkbox"]:disabled,
   gap: 10px;
   max-width: min(560px, calc(100% - 160px));
   padding: 7px 14px;
-  background: color-mix(in srgb, var(--surface-1) 97%, transparent);
-  border: 1px solid var(--border-accent);
-  border-radius: var(--radius-md, 6px);
-  box-shadow: 0 3px 16px rgba(0, 0, 0, 0.55);
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
   /* Same "one line, never wraps" contract .sketch-confirm-overlay's own
      white-space:nowrap uses. Without it, a `flex:1` message in this
      shrink-to-fit (auto-width, position:absolute) container collapses to
@@ -9533,6 +9530,9 @@ input[type="checkbox"]:disabled,
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+/* Preserve the expanded header's spacing while the persistent RPM node is empty. */
+.control-spindle-title + .control-version:empty { display: none; }
 
 /* 8/12 -> 8/8 vertical. The SIDE inset stays at 12px: that is the
    UI-CONTROL-PAGE-POLISH contract lining the body up with the
@@ -9750,12 +9750,12 @@ input[type="checkbox"]:disabled,
   min-width: 0;
   height: var(--hit-target-min);
   padding: 0 5px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--text-secondary);
+  border: 1px solid var(--b1);
+  border-radius: var(--r-sm);
+  background: var(--head);
+  color: var(--tx2);
   cursor: pointer;
-  font: 600 10px var(--font-mono);
+  font: 600 10px var(--mono);
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -9766,9 +9766,9 @@ input[type="checkbox"]:disabled,
 
 .pendant-status-button:hover,
 .pendant-status-button[aria-expanded="true"] {
-  border-color: var(--border-accent);
-  background: var(--surface-hover);
-  color: var(--text-primary);
+  border-color: var(--acc);
+  background: var(--ctl-hover);
+  color: var(--tx);
 }
 
 .pendant-status-dot {
@@ -9776,31 +9776,30 @@ input[type="checkbox"]:disabled,
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--text-muted);
+  background: var(--tx3);
 }
 
 .pendant-status-connected .pendant-status-dot { background: var(--role-live); }
 .pendant-status-connecting .pendant-status-dot { background: var(--accent-amber); }
-.pendant-status-error .pendant-status-dot { background: var(--text-danger); }
+.pendant-status-error .pendant-status-dot { background: var(--err); }
 
 .pendant-status-button svg {
   flex: 0 0 auto;
   transition: transform 120ms ease;
 }
 
-.pendant-status-value { color: var(--text-muted); }
+/* WO-1296: the value reads at AA on the light status strip (tx3 there was 4.38:1) */
+.pendant-status-value { color: var(--tx2); }
 .pendant-chevron-open { transform: rotate(180deg); }
 
 .pendant-popover {
   position: fixed;
   z-index: 1200;
-  width: min(360px, calc(100vw - 16px));
+  width: max-content;
+  max-width: min(48ch, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow: auto;
-  border: 1px solid var(--border-accent);
-  border-radius: 6px;
-  background: var(--surface-1);
-  box-shadow: 0 14px 35px rgb(0 0 0 / 55%);
+  padding: 0;
 }
 
 .pendant-popover-header {
@@ -9811,29 +9810,13 @@ input[type="checkbox"]:disabled,
   align-items: center;
   min-height: 35px;
   padding: 0 7px 0 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-2);
-  color: var(--text-primary);
-  font: 600 var(--font-size-sm) var(--font-ui);
+  border-bottom: 1px solid var(--b1);
+  background: var(--head);
+  color: var(--tx);
+  font: 600 var(--f-cap) var(--sans);
 }
 
-.pendant-popover-close {
-  display: grid;
-  place-items: center;
-  width: 25px;
-  height: 25px;
-  margin-left: auto;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
 
-.pendant-popover-close:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
 
 .pendant-panel-body {
   display: grid;
@@ -9843,13 +9826,13 @@ input[type="checkbox"]:disabled,
 
 .pendant-bridge-state {
   margin-left: auto;
-  color: var(--text-muted);
-  font: 600 var(--font-size-xs) var(--font-mono);
+  color: var(--tx3);
+  font: 600 var(--f-micro) var(--mono);
   text-transform: uppercase;
 }
 
 .pendant-bridge-connected { color: var(--role-live); }
-.pendant-bridge-error { color: var(--text-danger); }
+.pendant-bridge-error { color: var(--err); }
 
 .pendant-warning {
   display: flex;
@@ -9857,10 +9840,10 @@ input[type="checkbox"]:disabled,
   align-items: flex-start;
   padding: 8px;
   border: 1px solid color-mix(in srgb, var(--accent-amber) 55%, transparent);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  background: color-mix(in srgb, var(--accent-amber) 8%, var(--surface-1));
-  font-size: var(--font-size-sm);
+  border-radius: var(--r-sm);
+  color: var(--tx2);
+  background: color-mix(in srgb, var(--accent-amber) 8%, var(--panel));
+  font-size: var(--f-cap);
   line-height: 1.35;
 }
 
@@ -9870,9 +9853,9 @@ input[type="checkbox"]:disabled,
   gap: 7px;
   padding: 8px 9px;
   border: 1px solid color-mix(in srgb, var(--role-live) 38%, var(--border-strong));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--role-live) 8%, var(--surface-2));
-  color: var(--text-secondary);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--role-live) 8%, var(--head));
+  color: var(--tx2);
   font-size: 11px;
   line-height: 1.35;
 }
@@ -9891,8 +9874,8 @@ input[type="checkbox"]:disabled,
   display: flex;
   gap: 7px;
   align-items: flex-start;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
+  color: var(--tx2);
+  font-size: var(--f-cap);
   line-height: 1.3;
   cursor: pointer;
 }
@@ -9905,8 +9888,8 @@ input[type="checkbox"]:disabled,
 .pendant-field {
   display: grid;
   gap: 4px;
-  color: var(--text-muted);
-  font: 600 var(--font-size-xs) var(--font-mono);
+  color: var(--tx3);
+  font: 600 var(--f-micro) var(--mono);
   text-transform: uppercase;
 }
 
@@ -9914,7 +9897,7 @@ input[type="checkbox"]:disabled,
 .pendant-url {
   min-width: 0;
   width: 100%;
-  font-size: var(--font-size-sm);
+  font-size: var(--f-cap);
   text-transform: none;
 }
 
@@ -9924,7 +9907,7 @@ input[type="checkbox"]:disabled,
   gap: 6px;
 }
 
-.pendant-actions .modal-btn-primary { flex: 1; }
+.pendant-actions [data-emphasis="primary"] { flex: 1; }
 .pendant-icon-btn,
 .pendant-copy-btn { flex: 0 0 auto; }
 
@@ -9932,19 +9915,19 @@ input[type="checkbox"]:disabled,
 .pendant-pair-label,
 .pendant-pair-code,
 .pendant-last-activity {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  color: var(--tx3);
+  font-size: var(--f-cap);
   line-height: 1.3;
 }
 
-.pendant-pair-code { font-family: var(--font-mono); }
+.pendant-pair-code { font-family: var(--mono); }
 .pendant-qr-wrap {
   display: grid;
   justify-items: center;
   gap: 5px;
   padding: 4px 0;
-  color: var(--text-muted);
-  font: 600 var(--font-size-xs) var(--font-mono);
+  color: var(--tx3);
+  font: 600 var(--f-micro) var(--mono);
   text-transform: uppercase;
 }
 .pendant-qr {
@@ -9957,7 +9940,7 @@ input[type="checkbox"]:disabled,
 .pendant-last-activity {
   padding: 6px 8px;
   border-left: 2px solid var(--role-live);
-  background: var(--surface-2);
+  background: var(--head);
 }
 .pendant-disable-btn { width: 100%; }
 
@@ -10255,6 +10238,15 @@ input.control-dro-machine:disabled {
   gap: 1px;
 }
 
+.control-console-history {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.control-console-collapsed .control-console-history { display: contents; }
+
 .control-console-line {
   display: flex;
   gap: 8px;
@@ -10281,6 +10273,14 @@ input.control-dro-machine:disabled {
 
 .control-mdi-input {
   flex: 1;
+}
+
+/* Refused-move warning: icon only, the sentence is its hover text. */
+.control-mdi-refusal {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-danger);
+  cursor: help;
 }
 
 /* ---- MACHINE-CONTROL: jog / overrides / program panels ---- */
@@ -10336,7 +10336,7 @@ input.control-dro-machine:disabled {
   color: #fff;
 }
 
-.control-jog-btn:disabled {
+.control-jog-btn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   border: 2px solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text-muted);
@@ -10387,7 +10387,7 @@ input.control-dro-machine:disabled {
   background: var(--surface-hover);
 }
 
-.control-chip-btn:disabled {
+.control-chip-btn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   color: var(--text-muted);
   cursor: default;
 }
@@ -10571,6 +10571,11 @@ input.control-dro-machine:disabled {
 }
 /* WO-2651: the line menu hands focus back to the listing; the look stays as approved. */
 .control-gcode-list:focus { outline: none; }
+/* Virtual rows use the inherited line height, including UI scale. Keep hover
+   actions and blank lines from changing the full-file scroll geometry. */
+.control-gcode-list .gcode-line { height: 1lh; box-sizing: border-box; }
+.control-gcode-list { overflow-anchor: none; }
+
 
 /* The transport buttons are fixed-content and cannot compress: at a narrow
    viewport this row overran the panel by 62px and pushed the progress readout
@@ -10604,7 +10609,7 @@ input.control-dro-machine:disabled {
   color: #fff;
 }
 
-.control-btn-start:disabled {
+.control-btn-start:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   background: var(--surface-2);
   border-color: var(--border-strong);
   color: var(--text-muted);
@@ -10625,7 +10630,7 @@ input.control-dro-machine:disabled {
   color: var(--text-danger);
 }
 
-.control-btn-stop:disabled {
+.control-btn-stop:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   border-color: var(--border-strong);
   color: var(--text-muted);
   cursor: default;
@@ -10650,7 +10655,10 @@ input.control-dro-machine:disabled {
 .control-progress-fill {
   height: 100%;
   background: var(--role-live);
-  transition: width 120ms linear;
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 120ms linear;
 }
 
 .control-progress-text {
@@ -10738,6 +10746,13 @@ input.control-dro-machine:disabled {
   border-color: var(--red-500);
 }
 
+/* Owner 2026-11-18: "for Limits remove limit text, they turn blue when
+ * triggered." A made X / Y / Z limit is the blue chip; DOOR and HOLD keep red. */
+.control-led-on.control-led-limit {
+  color: var(--blue-500);
+  border-color: var(--blue-500);
+}
+
 /* WO-426: a `null` input (no such input on this controller, or no report yet)
  * is visually distinct from a clear one - dashed, dimmer, no color claim -
  * never rendered as if it were a normal clear reading. */
@@ -10751,11 +10766,8 @@ input.control-dro-machine:disabled {
   margin-left: 2px;
 }
 
-/* WO-1633: two probe lamps - PROBE (a touch on the input) and PROBING (a
- * cycle in process) - Operator: "two separate indicators with two different use
- * cases." PROBE stays on the fault/attention red every other triggered
- * input uses; PROBING uses the same live-status color the running
- * machine-state chip does, so the two are never confused with each other. */
+/* Owner 2026-11-18: one PROBE chip, two colours - "Yellow Probing, Green
+ * Triggered". Triggered wears exactly HOME's homed green (.control-led-ok). */
 .probe-lamp-group {
   display: flex;
   gap: 4px;
@@ -10775,13 +10787,13 @@ input.control-dro-machine:disabled {
 }
 
 .probe-lamp-probe.probe-lamp-on {
-  color: var(--text-danger);
-  border-color: var(--red-500);
+  color: var(--green-500);
+  border-color: var(--green-600);
 }
 
-.probe-lamp-probing.probe-lamp-on {
-  color: var(--role-live);
-  border-color: var(--role-live);
+.probe-lamp-probe.probe-lamp-probing {
+  color: var(--amber-400);
+  border-color: var(--amber-400);
 }
 
 .probe-lamp-unavailable {
@@ -12235,7 +12247,7 @@ input.control-dro-machine:disabled {
   justify-content: center;
 }
 
-.control-safety-btn:disabled {
+.control-safety-btn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   border-color: var(--border-strong);
   color: var(--text-muted);
   background: var(--surface-2);
@@ -12352,7 +12364,7 @@ input.control-dro-machine:disabled {
 
 /* Control tab: ghost buttons dim when disabled instead of falling back to
    the browser default (the white/gray boxes Operator flagged 2026-07-30). */
-.control-page .modal-btn-ghost:disabled {
+.control-page .modal-btn-ghost:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   color: var(--text-muted);
   border-color: var(--border-strong);
   background: var(--surface-2);
@@ -12659,12 +12671,16 @@ input.control-dro-machine:disabled {
   width: 70px;
 }
 
-.gcode-line-pickable {
+.control-gcode-list .gcode-line-pickable:not([data-running-painted='true']) {
   cursor: pointer;
 }
 
-.gcode-line-pickable:hover {
+.control-gcode-list .gcode-line-pickable:not([data-running-painted='true']):hover {
   background: var(--surface-hover);
+}
+
+.control-gcode-list .gcode-line[data-running-painted='true'] [data-listing-runfrom] {
+  display: none;
 }
 
 /* The plan box leaves the bottom-right corner to the intended-stock chip (machine seat 10-06 a4: it covered it). */
@@ -12819,7 +12835,7 @@ input.control-dro-machine:disabled {
   filter: brightness(1.25);
 }
 
-.control-macro-btn:disabled {
+.control-macro-btn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   border-color: var(--border-strong);
   background: var(--surface-2);
   color: var(--text-muted);
@@ -12832,12 +12848,12 @@ input.control-dro-machine:disabled {
   color: var(--accent-amber);
 }
 
-/* The empty-state call to action is longer than the card is wide; .modal-btn's
-   nowrap clipped it inside its own border AND overran the card by 12px. It is
-   prose, so it wraps. */
+/* The empty-state call to action: a short label on one line (button labels never
+   wrap); its examples are in its hover tip. Ellipsis, never an overrun, if a
+   translation runs long. */
 .control-macro-empty {
   justify-content: center;
-  white-space: normal;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
   text-align: center;
   line-height: var(--line-tight, 1.35);
   padding: var(--space-2) var(--space-2);
@@ -12853,7 +12869,8 @@ input.control-dro-machine:disabled {
 
 /* Machine actions modal */
 .control-actions-modal {
-  width: min(720px, 92vw);
+  width: max-content;
+  max-width: 92vw;
   max-height: 86vh;
   display: flex;
   flex-direction: column;
@@ -13231,6 +13248,8 @@ input.control-dro-machine:disabled {
   overflow: visible;
   pointer-events: none;
   z-index: 0;
+  transform: var(--control-jog-plate-transform, none);
+  transform-origin: center;
 }
 
 .control-jog-face {
@@ -13320,14 +13339,13 @@ input.control-dro-machine:disabled {
   --jog-label: var(--jog-active-label);
 }
 
-.control-jog-wedge:active:not(:disabled) .control-jog-plate,
-.control-jog-zbtn:active:not(:disabled) .control-jog-plate {
-  transform: translateY(1px) scale(.988);
-  transform-origin: center;
+.control-jog-wedge:active:not(:disabled),
+.control-jog-zbtn:active:not(:disabled) {
+  --control-jog-plate-transform: translateY(1px) scale(.988);
 }
 
-.control-jog-wedge:disabled,
-.control-jog-zbtn:disabled {
+.control-jog-wedge:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]),
+.control-jog-zbtn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   --jog-fill: var(--surface-2);
   --jog-edge: var(--border-strong);
   --jog-rail: var(--text-disabled);
@@ -13395,7 +13413,7 @@ input.control-dro-machine:disabled {
    transparent in every state and never grow the shared disabled border. */
 .control-jog-zbtn:hover:not(:disabled),
 .control-jog-zbtn:active:not(:disabled),
-.control-jog-zbtn:disabled {
+.control-jog-zbtn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   border: 0;
   background: transparent;
   color: var(--jog-label);
@@ -13639,7 +13657,7 @@ input.control-dro-machine:disabled {
   background: var(--surface-hover);
 }
 
-.control-page .control-spindle-btn:disabled {
+.control-page .control-spindle-btn:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   border-color: var(--border-subtle);
   background: var(--surface-2);
   color: var(--text-muted);
@@ -13659,9 +13677,9 @@ input.control-dro-machine:disabled {
    selected label stays --text-active (--blue-300 #7ec0ff) on
    --surface-2 (#1c2230) = 8.23:1 (WCAG AAA normal text). ---- */
 .control-page .control-chip-active,
-.control-page .control-chip-active:disabled,
+.control-page .control-chip-active:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]),
 .control-page .control-latched,
-.control-page .control-latched:disabled {
+.control-page .control-latched:is(:disabled:where(:not([data-gate-paint])), [data-gate-disabled-painted]) {
   border-color: var(--accent);
   color: var(--text-active);
   background: var(--surface-2);
@@ -15463,13 +15481,10 @@ li > .help-link { margin-left: 4px; }
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(90vw, 520px);
+  width: max-content;
+  max-width: min(60ch, calc(100vw - 32px));
   max-height: min(70vh, 480px);
   padding: 10px 12px;
-  background: color-mix(in srgb, var(--surface-1) 97%, transparent);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 
 .control-setup-notes-head {
@@ -15477,19 +15492,19 @@ li > .help-link { margin-left: 4px; }
   align-items: center;
   justify-content: space-between;
   font-weight: 600;
-  font-size: var(--font-size-md);
+  font-size: var(--f-sec);
 }
 
 .control-setup-notes-text {
   overflow-y: auto;
   white-space: pre-wrap;
-  font-size: var(--font-size-lg);
+  font-size: var(--f-body);
   line-height: 1.5;
 }
 
 .control-setup-notes-empty {
-  color: var(--text-secondary);
-  font-size: var(--font-size-lg);
+  color: var(--tx2);
+  font-size: var(--f-body);
 }
 
 .control-setup-notes-edit {
@@ -15497,12 +15512,12 @@ li > .help-link { margin-left: 4px; }
   min-height: 9em;
   resize: vertical;
   font: inherit;
-  font-size: var(--font-size-lg);
+  font-size: var(--f-body);
   line-height: 1.5;
-  color: var(--text-primary);
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  color: var(--tx);
+  background: var(--ctl);
+  border: 1px solid var(--ctl-bd);
+  border-radius: var(--r-sm);
   padding: 6px 8px;
 }
 
@@ -16231,7 +16246,8 @@ li > .help-link { margin-left: 4px; }
   width: 4.75rem;
   padding: 0.125rem 0.25rem}
 
-:where(html[data-ui-scale]) .sketch-dim-drive-toggle{
+:where(html[data-ui-scale]) .sketch-dim-drive-toggle,
+:where(html[data-ui-scale]) .sketch-dim-promote{
   width: 1.25rem;
   height: 1.25rem}
 
@@ -16894,9 +16910,6 @@ li > .help-link { margin-left: 4px; }
   width: 0.875rem;
   height: 0.875rem}
 
-:where(html[data-ui-scale]) .themed-tooltip{
-  max-width: 20rem}
-
 :where(html[data-ui-scale]) .mform-textarea{
   padding: 0.375rem 0.5rem}
 
@@ -16963,11 +16976,6 @@ li > .help-link { margin-left: 4px; }
 
 :where(html[data-ui-scale]) .mform-help{
   margin: 0.125rem 0 0.625rem}
-
-:where(html[data-ui-scale]) .setup-modal-compact{
-  bottom: 1rem;
-  right: 1rem;
-  width: 18.75rem}
 
 @media (max-width: 760px){
 :where(html[data-ui-scale]) .setup-modal{
@@ -17565,13 +17573,6 @@ li > .help-link { margin-left: 4px; }
   gap: 0.375rem;
   padding: 0.4375rem 0.875rem}
 
-:where(html[data-ui-scale]) .vertex-pick-banner{
-  bottom: 2.5rem;
-  gap: 0.75rem;
-  padding: 0.75rem 1.25rem;
-  min-width: 22.5rem;
-  max-width: 35rem}
-
 :where(html[data-ui-scale]) .vertex-pick-cancel-btn{
   padding: 0.4375rem 0.875rem}
 
@@ -17956,7 +17957,7 @@ li > .help-link { margin-left: 4px; }
 :where(html[data-ui-scale]) .scope-setup-row{ gap: 0.5rem; padding: 0.4375rem 0.625rem}
 
 :where(html[data-ui-scale]) .scope-chevron{
-  width: 1.125rem; height: 1.125rem}
+  width: 1.25rem; height: 1.25rem; margin: -0.0625rem}
 
 :where(html[data-ui-scale]) .scope-setup-cb, :where(html[data-ui-scale]) .scope-op-cb{ width: 0.875rem; height: 0.875rem}
 
@@ -18095,24 +18096,19 @@ li > .help-link { margin-left: 4px; }
 :where(html[data-ui-scale]) .pendant-status-button{
   gap: 0.25rem;
   padding: 0 0.3125rem;
-  font: 600 0.625rem var(--font-mono)}
+  font: 600 0.625rem var(--mono)}
 
 :where(html[data-ui-scale]) .pendant-status-dot{
   width: 0.375rem;
   height: 0.375rem}
 
 :where(html[data-ui-scale]) .pendant-popover{
-  width: min(22.5rem, calc(100vw - 1rem));
-  max-height: calc(100vh - 1rem);
-  border-radius: 0.375rem}
+  max-height: calc(100vh - 1rem)}
 
 :where(html[data-ui-scale]) .pendant-popover-header{
   min-height: 2.1875rem;
   padding: 0 0.4375rem 0 0.625rem}
 
-:where(html[data-ui-scale]) .pendant-popover-close{
-  width: 1.5625rem;
-  height: 1.5625rem}
 
 :where(html[data-ui-scale]) .pendant-panel-body{
   gap: 0.5rem;
@@ -19461,3 +19457,12 @@ li > .help-link { margin-left: 4px; }
 
 :where(html[data-ui-scale]) .machine-connection-field-control > .machine-connection-board{
   width: 5.5rem}
+
+/* Shared Control operator bar spacing, retained from the retired shell. */
+.control-operator-bar { margin: 6px 8px; }
+
+/* The owner 11-18 "no novels": the status line's whole sentence, for screen readers only (it is also the tooltip). */
+.control-sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}

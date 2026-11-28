@@ -17,7 +17,8 @@
 // so any component that calls useText renders English on its first paint in
 // the app, the standalone dev pages and tests alike.
 import i18next, { type ResourceNamespaceMap } from 'i18next'
-import { initReactI18next, useTranslation } from 'react-i18next'
+import { initReactI18next } from 'react-i18next'
+import { cachedLookup, resourceRevision, subscribeLookupRevision } from './cachedLookup'
 import { useUiPrefs } from '../store/uiPrefs'
 import {
   ENGLISH_CATALOG,
@@ -27,9 +28,11 @@ import {
 } from './catalogs'
 import { withoutStale } from './freshness/runtime'
 
+export { useText } from '../components/i18n/useText'
 export {
   AVAILABLE_LANGUAGES,
   SOURCE_LANGUAGE,
+  detectSystemLanguage,
   isAvailableLanguage,
   languageName,
   machineTranslationNote,
@@ -65,14 +68,18 @@ void i18n.use(initReactI18next).init({
   returnEmptyString: false,
 })
 
-/** The typed text lookup for one area, for React components. */
-export function useText<const A extends CatalogArea>(area: A) {
-  return useTranslation(area).t
-}
+export const subscribeWords = (listener: () => void) => subscribeLookupRevision(i18n, listener)
+export const wordsRevision = () => resourceRevision(i18n)
+
+const textLookups = new Map<CatalogArea, unknown>()
 
 /** The typed text lookup for one area, for code outside React. */
 export function textFor<const A extends CatalogArea>(area: A) {
-  return i18n.getFixedT(null, area)
+  const saved = textLookups.get(area)
+  if (saved) return saved as typeof translated
+  const translated = cachedLookup(i18n.getFixedT(null, area), i18n)
+  textLookups.set(area, translated)
+  return translated
 }
 
 const loaded = new Set([SOURCE_LANGUAGE])

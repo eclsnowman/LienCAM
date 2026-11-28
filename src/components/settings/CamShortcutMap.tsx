@@ -24,7 +24,7 @@ const ACTION_TEXT_KEY = {
 /** The effective bindings and the translated action names, re-read when either changes. */
 export function useCamShortcuts() {
   const t = useText('cam-shortcuts.wo3257')
-  const raw = useUiPrefs((s) => s.camShortcutOverrides)
+  const raw = useUiPrefs((s) => s.commandShortcutOverrides)
   const effective = useMemo(() => effectiveCamBindings(raw), [raw])
   const actionName = (id: CamShortcutId): string => t(ACTION_TEXT_KEY[id])
   return { t, raw, effective, actionName }

@@ -1,3 +1,6 @@
+import { authoredMachiningProject, setupNeedsMachiningFrame, setupPlanningToWorld } from './setupMachiningFrame'
+import { invertRigidMat4, transformPoint, type Mat4 } from '../workholding/pose'
+import { withoutMachineSettingCopies } from '../../types'
 import type {
   ImportedGeometry,
   MachineConfig,
@@ -12,6 +15,8 @@ import type {
 import { TRAVERSE_STANDOFF_MM } from '../../cam3d/pathbuild'
 import { normalizeToolCutHand } from '../tool/cutHand'
 import { validatePersistedSmartHeightState } from './smartHeights/authority'
+import { generationVariantFor } from './generationVariant'
+import { isModelOriginGeometry, isProfilePhysicalGeometry } from './modelOrigin'
 
 // Dependency inversion keeps the current engine independent of src/kernel.
 // The composition root installs the same resolver used at the compute seam.
@@ -34,30 +39,67 @@ export function setGenerationEngineResolver(resolve: (type: Operation['type']) =
 // sources in the 14 days to 2026-10-27, nearly all through linking, entry and
 // geometry code every family imports. A source hash would stale every saved
 // path in every project about 23 times a day, comments and refactors included.
+// Owner round 2: shared links require machining evidence below Smart Retract.
+// P1-132 / ADR-0040, Fable 7195388568: every family can reach the shared
+// kept-landing repair after #2242 (715aa14c52). Renew all consumers, not
+// only the Adaptive family with the measured low-flight cutting mismatch.
 const GENERATOR_REVISIONS: Record<Operation['type'], number> = {
-  face: 1,
-  // Full Suite's Contour 2 moved under Generate All with its stamp unchanged.
-  contour_2d: 2,
-  pocket_2d: 1,
-  // 2D adaptive linking/entry changed after Full Suite's 2026-10-16 regen
-  // (WO-3054, WO-3056, WO-3083 among them).
-  adaptive_clearing_2d: 2,
+  face: 4,
+  // Owner 11-07: Contour and Chamfer travel adopts the shared link contract.
+  // LATER-23 / P5-6: renew cached rising exits for the certified flat quarter.
+  contour_2d: 7,
+  // Owner 11-07: Pocket travel now uses the stock-proved shared link contract.
+  // LATER-23 / P5-6: cached paths need the new complete departure certificate.
+  pocket_2d: 6,
+  // Architect 2026-11-11 P1-B (owner: lifts are defects): shared non-cutting wall departures and arrivals.
+  // Owner 2026-11-20: renew 2D paths after restoring planner-time shared linking.
+  // P1-69 (Fable 11-22): island-wall starts in uncut stock take a tighter departure ladder.
+  // P1-94: renew saved results after requiring every region to prove empty.
+  // P1-104 / ADR-0040: renew narrowed exits and invalidate superseded revision-20 flight output.
+  // P1-107 / ADR-0040: renew positive-leave wall offset and cleanup after revision 21.
+  // P1-109: unfinished-skin flights keep the standing-stock gap or take a proved lift.
+  // P1-107 / ADR-0040: recovery candidates share the standing-stock admission proof.
+  // P1-132 / ADR-0040: renew stock-based entries and non-cutting phase travel
+  // after #2242 (715aa14c52) introduced unfinished-skin gap repair.
+  // P1-133: a gap-refused flight tries the detached stay-down before it lifts; fed loop_back approaches keep their role.
+  // ADR-0040 / C10a: renew either revision-24 stream after combining both repairs.
+  // P1-107 / L4 / G21: renew proved recovery floor hops and bounded departures.
+  // P1-132 landing after P1-133 (#2431): renew the revision-24 saved paths once more.
+  // P1-107 merge / ADR-0040: renew main's 25 and this lane's 26 after combining phase preservation and recovery.
+  // P1-131 / ADR-0040: retain bounded phase context and qualify recovered routes before selection.
+  // P1-143 / E3, LK7, C10a: renew revision-27 paths for proved tangent returns.
+  // P1-131 merge / ADR-0040: renew both revision-28 streams after retaining tangent returns and gap-qualified recovery.
+  // LATER-71: a gap-refused straight stay-down along a finished wall steps off it instead of lifting.
+  // P1-131 merge after LATER-71 / ADR-0040: renew both revision-29 streams (gap-qualified recovery and wall step-off).
+  // P1-146 / L3-LK6 / ADR-0040: renew main's 27 after preserving complete departure gap proof.
+  // P1-146 merge after LATER-71 / ADR-0040: renew both revision-29 streams (departure gap proof and wall step-off).
+  // P1-146 merge after P1-131 / ADR-0040: renew both revision-30 streams (departure gap proof and gap-qualified recovery).
+  adaptive_clearing_2d: 31,
   // Full Suite's Drill 2 moved under Generate All with its stamp unchanged.
-  drill: 2,
-  bore: 1,
-  thread_mill: 1,
-  engrave: 1,
-  vcarve: 1,
-  chamfer: 1,
-  pattern: 1,
+  // Shared hole link proof/choice; renew paths saved by the local linkers.
+  drill: 4,
+  // Owner 2026-11-11: renew straight level ramps as stay-down helices.
+  bore: 6,
+  thread_mill: 4,
+  engrave: 5,
+  vcarve: 4,
+  chamfer: 4,
+  pattern: 4,
   // Full Suite's 3D Finish 3 moved under Generate All with its stamp unchanged.
-  parallel_3d: 2,
-  waterline_3d: 1,
-  // Full Suite's X part - 6mm rough and 3D Rough 1 moved the same way.
-  adaptive_3d: 2,
-  scallop_3d: 1,
-  steep_shallow_3d: 1,
-  pencil_3d: 1,
+  // Shared non-cutting raster contract: old cutting connectors must regenerate.
+  // Owner 2026-11-12, spec T5: raster finishing defaults to zigzag.
+  // P1-C1: continuous cutter/part proof replaces sampled-only surface rides. Renew old paths.
+  parallel_3d: 11,
+  // Waterline and both composite halves also require machined-floor evidence.
+  waterline_3d: 6,
+  // A3D-STEERING: renew cleanup paths with fitted seam and return steering.
+  // P1-69 (Fable 11-22): stay-down routes hold the strict region check; island-start departure reaches 3D levels.
+  // P1-117 / ADR-0040: regenerate paths that did not retain the authored taper skin.
+  adaptive_3d: 10,
+  scallop_3d: 7,
+  // The shallow half now forwards the raster direction, defaulting to zigzag.
+  steep_shallow_3d: 10,
+  pencil_3d: 7,
 }
 export function generatorRevision(type: Operation['type']): number | undefined {
   const revision = GENERATOR_REVISIONS[type]
@@ -68,6 +110,19 @@ export function withGeneratorRevision<T>(type: Operation['type'], revision: numb
   const saved = GENERATOR_REVISIONS[type]
   GENERATOR_REVISIONS[type] = revision
   try { return run() } finally { GENERATOR_REVISIONS[type] = saved }
+}
+
+// P1-115 / ADR-0040: old display-chord finish results must not stay current
+// after modeled acquisition changes. Keep imported and rough claims byte-for-byte
+// compatible; only the four newly refined modeled sources acquire this policy.
+const BREP_FINISH_TYPES = new Set<Operation['type']>([
+  'parallel_3d', 'steep_shallow_3d', 'pencil_3d', 'waterline_3d',
+])
+function modeledFinishMeshPolicy(operation: Operation, geometry: readonly ImportedGeometry[]): number | undefined {
+  if (!BREP_FINISH_TYPES.has(operation.type)) return undefined
+  const sourceId = operation.geometrySelections?.[0]
+  if (sourceId === undefined) return undefined
+  return isModelOriginGeometry(geometry.find(part => part.id === sourceId)) ? 1 : undefined
 }
 
 const SAVED_HEIGHT_EPSILON = 1e-6
@@ -145,8 +200,8 @@ function provenStockTopMachineZ(
   // Same rule as post/workOffsets wcsBoundStockId.
   const boundStockId = wcs.originBinding !== undefined
     ? (wcs.originBinding.kind === 'stock_corner' || wcs.originBinding.kind === 'part_feature'
-        ? wcs.originBinding.stockId
-        : undefined)
+        ? wcs.originBinding.stockId ?? wcs.stockId
+        : wcs.stockId)
     : wcs.stockId
   const geometryId = operation.geometrySelections?.[0]
   const geometry = geometryId ? project.geometry?.find((candidate) => candidate.id === geometryId) : undefined
@@ -263,19 +318,32 @@ function savedToolpathMatchesHeightSnapshot(
   if (moves.length === 0) return allowEmpty
 
   const traverse = savedTraversePlaneMachineZ(project, setup, operation, clearance)
+  // P7-23: tilted preview moves are stored in world coordinates; the height
+  // snapshot remains in the origin-preserving planning frame used by compute.
+  let worldToPlanning: Mat4 | undefined
+  try {
+    if (setupNeedsMachiningFrame(setup.wcs)) worldToPlanning = invertRigidMat4(setupPlanningToWorld(setup.wcs))
+  } catch { return false }
   let hasClearanceRapid = false
   let hasTraverseRapid = false
   let rapidAboveClearance = false
   for (const move of moves) {
     if (!move || typeof move !== 'object' || !Number.isFinite(move.z)) return false
-    const ceiling = move.type === 'rapid' ? traverse : clearance
-    if (move.z < bottom - SAVED_HEIGHT_EPSILON || move.z > ceiling + SAVED_HEIGHT_EPSILON) {
+    const z = worldToPlanning ? transformPoint(worldToPlanning, move).z : move.z
+    if (!Number.isFinite(z)) return false
+    // A stock-lifted raster entry starts at the proved traverse plane. Its
+    // lead/plunge may cross the air above authored Clearance before reaching
+    // the pass; ordinary cutting geometry still belongs below Clearance.
+    const liftedEntry = ['parallel_3d', 'scallop_3d', 'pencil_3d', 'waterline_3d', 'steep_shallow_3d'].includes(operation.type)
+      && (move.role === 'lead_in' || move.role === 'plunge')
+    const ceiling = move.type === 'rapid' || liftedEntry ? traverse : clearance
+    if (z < bottom - SAVED_HEIGHT_EPSILON || z > ceiling + SAVED_HEIGHT_EPSILON) {
       return false
     }
     if (move.type !== 'rapid') continue
-    if (Math.abs(move.z - clearance) <= SAVED_HEIGHT_EPSILON) hasClearanceRapid = true
-    if (Math.abs(move.z - traverse) <= SAVED_HEIGHT_EPSILON) hasTraverseRapid = true
-    if (move.z > clearance + SAVED_HEIGHT_EPSILON) rapidAboveClearance = true
+    if (Math.abs(z - clearance) <= SAVED_HEIGHT_EPSILON) hasClearanceRapid = true
+    if (Math.abs(z - traverse) <= SAVED_HEIGHT_EPSILON) hasTraverseRapid = true
+    if (z > clearance + SAVED_HEIGHT_EPSILON) rapidAboveClearance = true
   }
   // A path that never rises above Clearance is judged exactly as before
   // WO-3039, so nothing current today goes outdated. A lifted path must reach
@@ -319,9 +387,40 @@ type PredecessorDependentOperation = Operation & {
   dependsOnPredecessors?: boolean
 }
 
-export function operationDependsOnPredecessors(operation: Operation): boolean {
+function recordedPredecessorDependency(operation: Operation): boolean {
   return (operation as PredecessorDependentOperation).dependsOnPredecessors === true
     || hasTabRemovalSource(operation)
+}
+
+// Spec L3: raw stock is just the empty predecessor history. Even a path that
+// has never consumed an earlier result must notice a rough inserted before it.
+// All current families can consume remaining stock: the eleven 2D families
+// (including drill and pattern) share the worker's tool-reach trim; the six 3D
+// families use earlierMaterialInPartFrame for trim, links or their starting field.
+// No current Operation family is exempt. Machine actions and nesting requests
+// do not generate Operation toolpaths. Require a decision for every new family.
+const CAN_USE_EARLIER_STOCK: Record<Operation['type'], boolean> = {
+  face: true,
+  contour_2d: true,
+  pocket_2d: true,
+  adaptive_clearing_2d: true,
+  drill: true,
+  bore: true,
+  thread_mill: true,
+  engrave: true,
+  vcarve: true,
+  chamfer: true,
+  pattern: true,
+  parallel_3d: true,
+  waterline_3d: true,
+  adaptive_3d: true,
+  scallop_3d: true,
+  steep_shallow_3d: true,
+  pencil_3d: true,
+}
+
+export function operationDependsOnPredecessors(operation: Operation): boolean {
+  return CAN_USE_EARLIER_STOCK[operation.type] || recordedPredecessorDependency(operation)
 }
 
 /**
@@ -424,12 +523,90 @@ function hiddenDecidesWhatOperationCuts(operation: Operation): boolean {
   return typeof geometryId !== 'string' || geometryId === '' || geometryId === '__all__'
 }
 
+/**
+ * Restore lane (workflow review, multi-op job): a derived layer (a section,
+ * holes, faces or edges projected from a modeled body - `Layer2D.derived`) is
+ * added when a new 2D operation is made on a solid. Hashing it into every
+ * operation sent every earlier operation back to computing. An operation of
+ * these types that NAMES its loops cuts only those loops (its resolver filters
+ * `params.loopIds`; pocket and adaptive islands are the smaller named loops),
+ * so a derived layer holding none of its loops is not its input.
+ *
+ * Everything else stays on the wide hash: an operation with no named loops
+ * (it cuts every closed loop of its parts), a stock-boundary pocket or
+ * adaptive (it reads every body's bosses), an operation that reads earlier
+ * operations, face, pattern and every 3D strategy. Imported and sketch layers
+ * are never dropped, nor any other part field (shape, placement, stock, mesh).
+ */
+const NAMED_LOOP_OPERATION_TYPES: ReadonlySet<Operation['type']> = new Set<Operation['type']>([
+  'contour_2d', 'pocket_2d', 'adaptive_clearing_2d', 'drill', 'bore',
+  'thread_mill', 'engrave', 'vcarve', 'chamfer',
+])
+
+/** The loop ids an operation is limited to, or undefined when it reads the wide scene. */
+function namedLoopScope(operation: Operation): ReadonlySet<string> | undefined {
+  if (!NAMED_LOOP_OPERATION_TYPES.has(operation.type)) return undefined
+  // Keep the existing geometry scope of the recorded result. Potential stock
+  // dependence must not make an unused section a named-loop geometry input.
+  if (recordedPredecessorDependency(operation)) return undefined
+  const params = operation.params as { loopIds?: unknown; boundarySource?: unknown } | undefined
+  if (params?.boundarySource === 'stock') return undefined
+  const loopIds = Array.isArray(params?.loopIds)
+    ? params.loopIds.filter((id): id is string => typeof id === 'string' && id !== '')
+    : []
+  if (loopIds.length === 0) return undefined
+  return new Set([...loopIds, ...(operation.geometrySelections ?? [])])
+}
+
+/**
+ * Drop the derived layers (and their loops) that hold none of the named loops.
+ * WO-3414: a list this empties is left out, as on a part that never had one.
+ * The first section on a model body or STEP part used to leave `[]` where its
+ * claim had nothing, so making the first 2D operation on it outdated every
+ * operation that does not read it. No consumer tells an empty list from an
+ * absent one (each reads `?? []`). `keepEmptyLists` is the selector claims
+ * were written with before.
+ */
+function withoutUnreadDerivedLayers(
+  part: ImportedGeometry, named: ReadonlySet<string>, keepEmptyLists = false,
+): ImportedGeometry {
+  const layers = part.layers2d
+  if (!layers || !layers.some((layer) => layer.derived === true)) return part
+  const read = new Set((part.loops ?? []).filter((loop) => named.has(loop.id)).map((loop) => loop.layerId))
+  const unread = new Set(layers
+    .filter((layer) => layer.derived === true && !read.has(layer.id))
+    .map((layer) => layer.id))
+  if (unread.size === 0) return part
+  const { layers2d: _layers, loops: _loops, ...rest } = part
+  const layers2d = layers.filter((layer) => !unread.has(layer.id))
+  const loops = part.loops?.filter((loop) => !unread.has(loop.layerId))
+  return {
+    ...rest,
+    ...(keepEmptyLists || layers2d.length > 0 ? { layers2d } : {}),
+    ...(loops && (keepEmptyLists || loops.length > 0) ? { loops } : {}),
+  }
+}
+
+/**
+ * How the geometry part of a claim is selected: today's, one written before
+ * WO-3414 ('named-lists', emptied lists kept), or the pre-narrowing wide one.
+ */
+type GeometryScopeSelector = 'named' | 'named-lists' | 'wide'
+
 function geometryGenerationInputs(
   geometry: readonly ImportedGeometry[],
   operation: Operation,
+  scope: GeometryScopeSelector = 'named',
 ): unknown[] {
   const keepHidden = hiddenDecidesWhatOperationCuts(operation)
-  return geometry.map((part) => {
+  const named = scope === 'wide' ? undefined : namedLoopScope(operation)
+  // B-05: a configuration's row stands for a placed copy, and only the operations that cut it read
+  // it; a project with none hashes exactly as before
+  const configured = configurationRowsReadBy(geometry, operation)
+  return (configured === undefined ? geometry : geometry.filter((g) => g.configurationId === undefined || configured.has(g.id) ||
+    // LATER-23: Pocket's independent physical certificate reads these rows too.
+    (operation.type === 'pocket_2d' && isProfilePhysicalGeometry(g)))).map((source) => {
+    const part = named ? withoutUnreadDerivedLayers(source, named, scope === 'named-lists') : source
     const {
       name: _name,
       filename: _filename,
@@ -460,9 +637,20 @@ function geometryGenerationInputs(
  * the probe choices are the same kind of record: the Control tab writes them
  * (measuring a tool; WO-1978's program load adding the program's tools) and no
  * CAM computation reads them. Hashing them made measuring one tool mark every
- * toolpath in the project outdated.
+ * toolpath in the project outdated. The machine safe Z is read only by the
+ * machine/Control routes and by the post header at post time, never by a
+ * planner; hashing it made opening a sample (which adds the WO-3353 safe Z)
+ * mark every saved toolpath outdated (WO-3369).
  */
 function machineGenerationInputs(machine: MachineConfig): Record<string, unknown> {
+  // Owner 2026-11-17: the TLO register and M6 preference are live execution data.
+  const { safeZMachine: _postTimeSafeZ, geometryToolLength: _liveToolLength,
+    toolLengthOnM6: _toolChangePreference, toolTableAccurate: _tableAccurate, ...generationInputs } = machineGenerationInputsBeforeWo3369(withoutMachineSettingCopies(machine))
+  return generationInputs
+}
+
+/** WO-1978's selector, the one fingerprints were written with until WO-3369. */
+function machineGenerationInputsBeforeWo3369(machine: MachineConfig): Record<string, unknown> {
   const {
     spindleLinkDefinition: _connectionManagedSpindleLink,
     toolTable: _toolTable,
@@ -507,7 +695,44 @@ function toolGenerationInputsBeforeWo2027(tool: Tool | undefined): unknown {
 // never proves currency: inspect all live content, including raw nested and
 // typed-array edits, before reusing the exact canonical JSON bytes.
 interface GeometryJson { witness: unknown; text: string; prefixes: Map<string, HashState> }
-const geometryJson = new WeakMap<readonly ImportedGeometry[], Map<boolean, GeometryJson>>()
+const geometryJson = new WeakMap<readonly ImportedGeometry[], Map<string, GeometryJson>>()
+// One reconciliation pass is synchronous: nothing can edit the geometry between
+// two of its fingerprints. A witness proved equal to the live content once in a
+// pass is not walked again for every operation and every legacy variant (a card
+// edit on Full Suite walked the whole geometry dozens of times). Content is still
+// verified once per pass, so a raw in-place edit made before the pass is seen.
+let verifiedThisPass: WeakSet<GeometryJson> | null = null
+// The same holds for an earlier operation's claim: within one pass it is read
+// once per (operation, tool reading, computing reading), not again for every
+// later operation and every legacy variant that names it.
+let predecessorsThisPass: WeakMap<Operation, Map<string, string>> | null = null
+// And a claim's own fields: the legacy variants of one operation share its
+// operation, setup, stock and height records, so each is encoded once per pass.
+let encodedThisPass: WeakMap<object, Map<string, string>> | null = null
+function inOneVerifiedPass<T>(run: () => T): T {
+  if (verifiedThisPass) return run()
+  verifiedThisPass = new WeakSet()
+  predecessorsThisPass = new WeakMap()
+  encodedThisPass = new WeakMap()
+  try { return run() } finally { verifiedThisPass = null; predecessorsThisPass = null; encodedThisPass = null }
+}
+function encodedOncePerPass(source: unknown, tag: string, encode: () => string): string {
+  if (!encodedThisPass || source === null || typeof source !== 'object') return encode()
+  let byTag = encodedThisPass.get(source)
+  if (!byTag) encodedThisPass.set(source, byTag = new Map())
+  let encoded = byTag.get(tag)
+  if (encoded === undefined) byTag.set(tag, encoded = encode())
+  return encoded
+}
+const passSelectorIds = new WeakMap<object, number>()
+let nextPassSelectorId = 0
+function passSelectorId(selector: object | undefined): number {
+  if (!selector) return -1
+  let id = passSelectorIds.get(selector)
+  if (id === undefined) passSelectorIds.set(selector, id = nextPassSelectorId++)
+  return id
+}
+
 function sameGeometryData(live: unknown, witness: unknown): boolean {
   if (Object.is(live, witness)) return true
   if (!live || !witness || typeof live !== 'object' || typeof witness !== 'object') return false
@@ -531,12 +756,34 @@ function sameGeometryData(live: unknown, witness: unknown): boolean {
   }
   return true
 }
-function canonicalGeometryJson(geometry: readonly ImportedGeometry[], operation: Operation): GeometryJson {
-  const mode = hiddenDecidesWhatOperationCuts(operation)
+/** The configuration rows (B-05) `operation` names; undefined when the project has none. */
+function configurationRowsReadBy(geometry: readonly ImportedGeometry[], operation: Operation): Set<string> | undefined {
+  if (!geometry.some((g) => g.configurationId !== undefined)) return undefined
+  const params = operation.params as { geometryId?: unknown } | undefined
+  const named = [params?.geometryId, ...(operation.geometrySelections ?? [])].filter((id): id is string => typeof id === 'string')
+  return new Set(named.filter((id) => geometry.some((g) => g.id === id && g.configurationId !== undefined)))
+}
+
+function canonicalGeometryJson(
+  geometry: readonly ImportedGeometry[],
+  operation: Operation,
+  scope: GeometryScopeSelector = 'named',
+): GeometryJson {
+  const scoped = scope === 'wide' ? undefined : namedLoopScope(operation)
+  // A scope that drops nothing hashes the same bytes as the wide one: share its entry.
+  const named = scoped && geometry.some((part) => withoutUnreadDerivedLayers(part, scoped) !== part)
+    ? scoped : undefined
+  if (!named) scope = 'wide'
+  const configured = configurationRowsReadBy(geometry, operation)
+  // Pocket's physical-configuration selection has its own cached geometry scope.
+  const mode = `${operation.type === 'pocket_2d'}|${named && scope === 'named-lists' ? 'lists|' : ''}${hiddenDecidesWhatOperationCuts(operation)}|${named ? [...named].sort().join('\n') : ''}${configured ? `|cfg:${[...configured].sort().join('\n')}` : ''}`
   let modes = geometryJson.get(geometry)
   const cached = modes?.get(mode)
-  if (cached && sameGeometryData(geometry, cached.witness)) return cached
-  const text = JSON.stringify(canonical(geometryGenerationInputs(geometry, operation)))
+  if (cached && (verifiedThisPass?.has(cached) || sameGeometryData(geometry, cached.witness))) {
+    verifiedThisPass?.add(cached)
+    return cached
+  }
+  const text = JSON.stringify(canonical(geometryGenerationInputs(geometry, operation, scope)))
   modes ??= new Map()
   const entry = { witness: structuredClone(geometry), text, prefixes: new Map<string, HashState>() }
   modes.set(mode, entry)
@@ -548,13 +795,16 @@ function generationFingerprintWithMachineInputs(
   input: Omit<GenerationFingerprintInput, 'resolvedHeights'> & Partial<Pick<GenerationFingerprintInput, 'resolvedHeights'>>,
   selectMachineInputs: MachineGenerationInputSelector,
   selectToolInputs: ToolGenerationInputSelector = toolGenerationInputs,
+  geometryScope: GeometryScopeSelector = 'named',
 ): string {
   const { operation, predecessors, ...rest } = input
   const operationInputs = operationGenerationInputs(operation)
   const fields: Record<string, unknown> = {
     contractVersion: CAM_GENERATION_CONTRACT_VERSION,
     engineId: generationEngineId(operation.type),
+    generatorVariant: generationVariantFor(operation.type),
     generatorRevision: generatorRevision(operation.type),
+    modeledFinishMeshPolicy: modeledFinishMeshPolicy(operation, rest.geometry),
     operation: operationInputs,
     ...(operationDependsOnPredecessors(operation) && predecessors && predecessors.length > 0
       ? { predecessors }
@@ -570,12 +820,27 @@ function generationFingerprintWithMachineInputs(
     sceneStock: rest.sceneStock,
     machine: selectMachineInputs(rest.machine),
   }
-  const geometry = canonicalGeometryJson(rest.geometry, operation)
+  const geometry = canonicalGeometryJson(rest.geometry, operation, geometryScope)
   // Keep exactly canonical()'s locale ordering, omission and JSON encoding.
   const keys = Object.keys(fields).filter(key => fields[key] !== undefined)
     .sort((a, b) => a.localeCompare(b))
   const at = keys.indexOf('geometry')
-  const encode = (key: string) => JSON.stringify(key) + ':' + JSON.stringify(canonical(fields[key]))
+  const encodeNow = (key: string) => JSON.stringify(key) + ':' + JSON.stringify(canonical(fields[key]))
+  // The field's value is built from one source record (and a selector); within a pass that record
+  // cannot change, so its encoding is reused across every variant that reads it.
+  const sources: Record<string, [unknown, string]> = {
+    operation: [operation, 'operation'],
+    setup: [rest.setup, `setup:${TURNED_PART_OPERATION_TYPES.has(operation.type)}`],
+    tool: [rest.tool, `tool:${passSelectorId(selectToolInputs)}`],
+    resolvedHeights: [rest.resolvedHeights, 'resolvedHeights'],
+    stocks: [rest.stocks, 'stocks'],
+    sceneStock: [rest.sceneStock, 'sceneStock'],
+    machine: [rest.machine, `machine:${passSelectorId(selectMachineInputs)}`],
+  }
+  const encode = (key: string) => {
+    const source = sources[key]
+    return source ? encodedOncePerPass(source[0], source[1], () => encodeNow(key)) : encodeNow(key)
+  }
   const prefix = '{' + keys.slice(0, at).map(encode).join(',') + ',"geometry":'
   let state = geometry.prefixes.get(prefix)
   if (!state) {
@@ -619,6 +884,25 @@ function predecessorFingerprint(
   resolveTool: ToolResolver | undefined,
   selectToolInputs: ToolGenerationInputSelector,
 ): string {
+  if (!predecessorsThisPass) return predecessorFingerprintNow(project, candidate, computingReads, resolveTool, selectToolInputs)
+  let byInputs = predecessorsThisPass.get(candidate)
+  if (!byInputs) predecessorsThisPass.set(candidate, byInputs = new Map())
+  const key = `${passSelectorId(project)}:${passSelectorId(resolveTool)}:${passSelectorId(selectToolInputs)}:${computingReads}`
+  let fingerprint = byInputs.get(key)
+  if (fingerprint === undefined) {
+    fingerprint = predecessorFingerprintNow(project, candidate, computingReads, resolveTool, selectToolInputs)
+    byInputs.set(key, fingerprint)
+  }
+  return fingerprint
+}
+
+function predecessorFingerprintNow(
+  project: Project,
+  candidate: Operation,
+  computingReads: ComputingPredecessorReading,
+  resolveTool: ToolResolver | undefined,
+  selectToolInputs: ToolGenerationInputSelector,
+): string {
   const tool = resolveTool
     ? resolveTool(candidate.toolId)
     : project.toolLibrary.find((libraryTool) => libraryTool.id === candidate.toolId)
@@ -627,13 +911,16 @@ function predecessorFingerprint(
   return `camgen-predecessor-v2-${hashText(JSON.stringify(canonical({
     operation: operationGenerationInputs(candidate),
     engineId: generationEngineId(candidate.type),
+    generatorVariant: generationVariantFor(candidate.type),
     generatorRevision: generatorRevision(candidate.type),
+    modeledFinishMeshPolicy: modeledFinishMeshPolicy(candidate, project.geometry),
     tool: selectToolInputs(tool),
     hiddenParts: hiddenDecidesWhatOperationCuts(candidate)
       ? project.geometry.filter((part) => part.hidden === true).map((part) => part.id)
       : undefined,
     result: hasResult ? 'ready' : 'none',
-    dependsOnPredecessors: operationDependsOnPredecessors(candidate) || undefined,
+    // This describes the saved result's actual stock use, not its capability.
+    dependsOnPredecessors: recordedPredecessorDependency(candidate) || undefined,
   })))}`
 }
 
@@ -668,7 +955,13 @@ function projectOperationFingerprintWithMachineInputs(
   selectMachineInputs: MachineGenerationInputSelector = machineGenerationInputs,
   selectToolInputs: ToolGenerationInputSelector = toolGenerationInputs,
   computingReads: ComputingPredecessorReading = 'absent',
+  geometryScope: GeometryScopeSelector = 'named',
 ): string {
+  const authored = authoredMachiningProject(project)
+  if (authored !== project) {
+    project = authored
+    setup = authored.setups.find(candidate => candidate.id === setup.id) ?? setup
+  }
   return generationFingerprintWithMachineInputs({
     operation,
     setup,
@@ -683,7 +976,7 @@ function projectOperationFingerprintWithMachineInputs(
     predecessors: precedingOperationFingerprints(
       project, setup, operation, resolveTool, selectToolInputs, computingReads,
     ),
-  }, selectMachineInputs, selectToolInputs)
+  }, selectMachineInputs, selectToolInputs, geometryScope)
 }
 
 /** The claim a compute stamps: a computing predecessor counts as no result. */
@@ -755,6 +1048,12 @@ export function projectOperationFingerprintMatches(
   if (fingerprint === projectOperationFingerprint(
     project, setup, operation, resolvedHeights, toolOverride, resolveTool,
   )) return true
+  // WO-3414: the same inputs, hashed with the emptied lists a claim written
+  // before kept. Nothing reads the difference, so it is the same claim.
+  if (fingerprint === projectOperationFingerprintWithMachineInputs(
+    project, setup, operation, resolvedHeights, toolOverride, resolveTool,
+    machineGenerationInputs, toolGenerationInputs, 'absent', 'named-lists',
+  )) return true
   return hasComputingPredecessor(setup, operation)
     && fingerprint === projectOperationFingerprintWithMachineInputs(
       project, setup, operation, resolvedHeights, toolOverride, resolveTool,
@@ -772,32 +1071,41 @@ function isLegacyProjectOperationFingerprint(
   resolveTool?: ToolResolver,
 ): boolean {
   // Older fingerprints hashed the complete machine record (pre-WO-1334), the
-  // tool table and probe records (pre-WO-1978), or a legacy right-hand tool
-  // with `cutHand` absent (pre-WO-2027). Reconciliation accepts each exact
-  // historical input combination once and rewrites it to the current
-  // fingerprint. Live checks remain single-format so a later input change
-  // cannot keep an un-migrated claim green.
+  // tool table and probe records (pre-WO-1978), the safe Z (pre-WO-3369), or a
+  // legacy right-hand tool with `cutHand` absent (pre-WO-2027). Reconciliation
+  // accepts each exact historical input combination once and rewrites it to
+  // the current fingerprint. Live checks remain single-format so a later input
+  // change cannot keep an un-migrated claim green.
   if (fingerprint === undefined) return false
   const machineSelectors: MachineGenerationInputSelector[] = [
     (machine) => machine,
     machineGenerationInputsBeforeWo1978,
+    machineGenerationInputsBeforeWo3369,
   ]
   const toolSelectors: ToolGenerationInputSelector[] = [
     toolGenerationInputs,
     toolGenerationInputsBeforeWo2027,
   ]
-  return machineSelectors.some((selectMachineInputs) =>
-    toolSelectors.some((selectToolInputs) =>
-      fingerprint === projectOperationFingerprintWithMachineInputs(
-        project,
-        setup,
-        operation,
-        resolvedHeights,
-        toolOverride,
-        resolveTool,
-        selectMachineInputs,
-        selectToolInputs,
-      )))
+  // Restore lane: claims written before named-loop operations stopped reading
+  // derived layers they do not cut hashed the wide geometry ('wide'); claims
+  // written before WO-3414 kept the lists narrowing emptied ('named-lists').
+  const geometryScopes: GeometryScopeSelector[] = ['named', 'named-lists', 'wide']
+  return geometryScopes.some((geometryScope) =>
+    (geometryScope === 'named' ? machineSelectors : [...machineSelectors, machineGenerationInputs])
+      .some((selectMachineInputs) =>
+      toolSelectors.some((selectToolInputs) =>
+        fingerprint === projectOperationFingerprintWithMachineInputs(
+          project,
+          setup,
+          operation,
+          resolvedHeights,
+          toolOverride,
+          resolveTool,
+          selectMachineInputs,
+          selectToolInputs,
+          'absent',
+          geometryScope,
+        ))))
 }
 
 function staleGeneratedOperation(operation: Operation): Operation {
@@ -816,7 +1124,7 @@ function staleGeneratedOperation(operation: Operation): Operation {
 }
 
 /**
- * Re-check only operations that opt into generation-order dependency. Store
+ * Re-check operations whose generation can depend on earlier stock. Store
  * mutations call this after constructing their next project, so reorder,
  * suppression, edit and delete observe the final ordered predecessor list in
  * the same atomic state write.
@@ -853,6 +1161,20 @@ function reconcileProjectPredecessorFreshness(
         operation.generationFingerprint,
         project, setup, operation, operation.resolvedHeights, undefined, resolveTool,
       )) return operation
+      // Suppression changes which later operations read this result, not the
+      // result's own motion. Broadening stock dependency must not discard a
+      // first rough's path merely because it was disabled or re-enabled.
+      const previousOperation = previousSetup?.operations.find(candidate => candidate.id === operation.id)
+      if (previousOperation && previousOperation.enabled !== operation.enabled
+        && projectOperationFingerprintMatches(
+          operation.generationFingerprint, project, setup,
+          { ...operation, enabled: previousOperation.enabled },
+          operation.resolvedHeights, undefined, resolveTool,
+        )) {
+        changed = true
+        setupChanged = true
+        return { ...operation, generationFingerprint: current }
+      }
       if (isLegacyProjectOperationFingerprint(
         operation.generationFingerprint,
         project, setup, operation, operation.resolvedHeights, undefined, resolveTool,
@@ -871,6 +1193,15 @@ function reconcileProjectPredecessorFreshness(
 }
 
 export function reconcileProjectGenerationFreshness(
+  project: Project,
+  predecessorDependencySetupId?: string,
+  previousProject?: Project,
+  resolveTool?: ToolResolver,
+): Project {
+  return inOneVerifiedPass(() => reconcileGenerationFreshnessPass(project, predecessorDependencySetupId, previousProject, resolveTool))
+}
+
+function reconcileGenerationFreshnessPass(
   project: Project,
   predecessorDependencySetupId?: string,
   previousProject?: Project,

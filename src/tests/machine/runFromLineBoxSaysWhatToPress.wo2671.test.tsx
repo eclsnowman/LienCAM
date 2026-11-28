@@ -72,9 +72,15 @@ describe('WO-2671: the Run from line box says plainly what to press', () => {
     await planFromLine(10)
 
     const box = screen.getByTestId('control-runfrom-planbox')
-    // The plan lines stay: what resumes and where.
-    expect(screen.getByTestId('control-runfrom-target').textContent).toBe('10: G1 X20 Y20')
-    expect(screen.getByTestId('control-runfrom-resume').textContent).toContain('Resume position')
+    // Owner 2026-11-21: confirmation stays beside the Program listing.
+    expect(box.closest('.control-program-listing-area')).not.toBeNull()
+    expect(box.closest('.control-preview-stage')).toBeNull()
+    // The owner 11-20: no informational text in the UI - the box keeps its title; what resumes and
+    // where are console lines said when it opens.
+    expect(screen.getByTestId('control-runfrom-title').textContent).toBe('Run from line 10')
+    const rx = useMachineControl.getState().consoleLines.filter((l) => l.dir === 'rx').map((l) => l.text)
+    expect(rx.some((t) => t.startsWith('Run from line 10: G1 X20 Y20.'))).toBe(true)
+    expect(rx.some((t) => t.startsWith('Resume position'))).toBe(true)
 
     // Behaviour first (fails on main at the wording, not at a missing test id).
     expect(box.textContent).not.toMatch(BANNED)

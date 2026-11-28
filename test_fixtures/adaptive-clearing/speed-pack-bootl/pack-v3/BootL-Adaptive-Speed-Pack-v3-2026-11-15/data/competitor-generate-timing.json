@@ -1,0 +1,15 @@
+{
+ "generateMsRuns": [
+  1110,
+  1162,
+  1061,
+  1155,
+  1187
+ ],
+ "medianMs": 1155,
+ "warmupMs": 1119,
+ "pollMs": 20,
+ "pollRoundTripMs": 3.6,
+ "method": "start regenerate (no wait), poll op status every 20 ms until done; CPU < 60%, nothing else timing",
+ "measuredAt": "2026-11-15T16:35:21.557Z"
+}

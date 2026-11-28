@@ -39,6 +39,11 @@ export function createSiteConfig(options: { strict?: boolean; siteRoot?: string;
   const pictures = new Map<string, string | undefined>()
   let base = '/LienCAM/'
   const findPicture = (id: string) => ['webp', 'png', 'jpg', 'jpeg'].map(ext => join(mediaRoot, `${id}.${ext}`)).find(existsSync)
+  // Two beta screenshots shown under the home page highlights; absent files leave nothing behind.
+  const betaPictures = [
+    ['beta-control-gamepad-1680x979.png', 'The gamepad setup panel over the Control screen'],
+    ['beta-simulate-knob-1680x979.png', 'Simulate halfway through a 3D finish on the Knob example'],
+  ].filter(([name]) => existsSync(join(mediaRoot, name)))
   const frame: Plugin = {
     name: 'liencam-static-site',
     configResolved(config) { base = config.base },
@@ -76,6 +81,7 @@ export function createSiteConfig(options: { strict?: boolean; siteRoot?: string;
       if ([...pictures.values()].some(path => !path)) {
         this.emitFile({ type: 'asset', fileName: 'media/pending.svg', source: readFileSync(join(root, 'media/pending.svg')) })
       }
+      for (const [name] of betaPictures) this.emitFile({ type: 'asset', fileName: `media/${name}`, source: readFileSync(join(mediaRoot, name)) })
       const photo = findPicture('P02')
       if (photo) this.emitFile({ type: 'asset', fileName: `media/P02${photo.slice(photo.lastIndexOf('.'))}`, source: readFileSync(photo) })
       this.emitFile({ type: 'asset', fileName: 'pending-pictures.json', source: JSON.stringify([...pictures].filter(([, path]) => !path).map(([id]) => id).sort(), null, 2) + '\n' })
@@ -95,6 +101,9 @@ export function createSiteConfig(options: { strict?: boolean; siteRoot?: string;
           if (alt === undefined) throw new Error(`Missing site description for scene: ${id}`)
           return `<img src="${base}${file}" alt="${escapeHtml(alt)}" width="480" height="300" loading="lazy">`
         })
+        html = html.replaceAll('{{beta-pictures}}', betaPictures.length
+          ? `<div class="beta-pictures">${betaPictures.map(([name, alt]) => `<img src="${base}media/${name}" alt="${escapeHtml(alt)}" width="840" height="490" loading="lazy">`).join('')}</div>`
+          : '')
         const photo = findPicture('P02')
         return html.replaceAll('{{part-photo}}', photo ? `<figure class="part-photo"><img src="${base}media/P02${photo.slice(photo.lastIndexOf('.'))}" alt="Finished parts cut on a real machine with LienCAM G-code" loading="lazy"><figcaption>Made on a real machine with LienCAM G-code.</figcaption></figure>` : '')
       },

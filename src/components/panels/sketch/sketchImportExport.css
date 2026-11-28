@@ -6,8 +6,10 @@
   flex: 1;
   white-space: nowrap;
 }
+/* Owner 2026-11-10: sized to its content, never past the window. */
 .sketch-import-export-window {
-  width: min(400px, calc(100vw - 32px));
+  width: max-content;
+  max-width: calc(100vw - 32px);
 }
 .sketch-import-export-controls {
   display: flex;

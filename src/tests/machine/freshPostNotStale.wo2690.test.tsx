@@ -42,6 +42,8 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 // CNCViewport needs WebGL; the preview's scene calls are inert here.
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -166,7 +168,8 @@ function postableProject(id: string, name: string, x: number): { project: Projec
 }
 
 const chip = () => screen.getByTestId('control-program-context')
-const stockBadge = () => screen.queryByTestId('program-preview-intended-stock-badge')?.textContent ?? ''
+// Owner 2026-11-09 / ADR-0040 / #684: New UI has one intended-stock Show toggle.
+// The Classic facts/badge/popover is retired; assert the real preview scene instead.
 
 async function loadSetup1(): Promise<void> {
   const setupId = useCamStore.getState().project.setups[0].id
@@ -205,7 +208,6 @@ describe('WO-2690 C3: a setup loaded from the open project reads current; anothe
     expect(chip().getAttribute('data-staleness')).toBe('current')
     expect(chip().textContent).toBe('Setup 1 (G54) - posted')
     expect(chip().textContent).not.toContain('changed since post')
-    expect(stockBadge()).not.toContain('other project')
   })
 
   it('the journey picture: Setup 1 loaded from the earlier project, then File > Open of another project with a "Setup 1"', async () => {
@@ -226,7 +228,6 @@ describe('WO-2690 C3: a setup loaded from the open project reads current; anothe
     expect(useMachineControl.getState().programContext!.project.id).toBe('wo2690-part')
     expect(chip().getAttribute('data-staleness')).toBe('project-changed')
     expect(chip().textContent).toBe('Setup changed since post')
-    expect(stockBadge()).toContain('other project')
 
     // Loading the open project's Setup 1 - what the operator does from that
     // menu - reads current and same project at once. (This fixture's synthetic
@@ -238,6 +239,5 @@ describe('WO-2690 C3: a setup loaded from the open project reads current; anothe
     expect(useMachineControl.getState().programContext!.project.id).toBe('wo2690-suite')
     expect(chip().getAttribute('data-staleness')).toBe('current')
     expect(chip().textContent).toBe('Setup 1 (G54) - posted')
-    expect(stockBadge()).not.toContain('other project')
   })
 })

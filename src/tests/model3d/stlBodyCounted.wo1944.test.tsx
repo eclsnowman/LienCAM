@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-1944: the Model screen's bottom status bar counts an open STL body, the
 // same as the BODIES list does (the WO-1846 plate reads 1 body, not 0).
@@ -29,7 +30,7 @@ afterEach(() => { cleanup() })
 
 describe('WO-1944: the status bar counts an open STL body', () => {
   it('the WO-1846 plate open in the Model screen reads 1 bodies in the status bar, matching the list', async () => {
-    const plate = readFileSync(resolve(__dirname, '../evidence/WO-1846/acceptance-plate.stl'))
+    const plate = readFileSync(fixturePath(resolve(__dirname, '../fixtures/WO-1846/acceptance-plate.stl')))
     cache.set('plate', plate.buffer.slice(plate.byteOffset, plate.byteOffset + plate.byteLength) as ArrayBuffer)
     const row: ImportedGeometry = {
       id: 'plate', name: 'acceptance plate', filename: 'acceptance plate.stl', type: 'mesh', format: 'stl',

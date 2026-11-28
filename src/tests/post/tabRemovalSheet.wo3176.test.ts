@@ -113,7 +113,8 @@ describe('WO-3221 setup sheet: the tab removal contour', () => {
     expect(lines.slice(heading, firstOp).filter(Boolean)).toEqual([
       '  Workholding:',
       '    Method: Screws',
-      '    Tabs, operation 1 "Cut out": 4 tabs per contour, 8mm wide x 1.5mm high, box',
+      // Shape never chosen: the sheet names the ramped tab the toolpath cuts (spec section 7).
+      '    Tabs, operation 1 "Cut out": 4 tabs per contour, 8mm wide x 1.5mm high, triangular',
       '    Tab removal, operation 2 "Cut out - tab removal": removes all 4 tabs of operation 1 "Cut out" on 1 contour, tabs off; holding method Screws',
     ])
     expect(lines).toContain('2. "Cut out - tab removal"')

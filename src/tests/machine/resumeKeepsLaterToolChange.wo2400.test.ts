@@ -254,11 +254,18 @@ describe('WO-2400 after a pause and return, the later tool change still happens 
     // measures on the machine's fixed pad, so this fixture says no part is
     // placed (a placed part replaces the pad by design, WO-416).
     setSimulatedPart(null)
-    useMachineToolTable.setState({ byMachine: {}, availableMeasurement: null })
+    useMachineToolTable.setState({ byMachine: {} })
     const tools = useMachineToolTable.getState()
     tools.setProbeConfig(SIM_ID, { maxTravel: 50 })
     tools.recordProbedZ(SIM_ID, REFERENCE_TOOL, -38, 1)
     tools.setReference(SIM_ID, REFERENCE_TOOL)
+    // P4-MACHINE-TLO-FIRST-TOOL: the work Z belongs to the file's first tool,
+    // T19, and a later M6 is measured against it - so T19 has its reading,
+    // the reference's, and T1 is still 2 mm shorter. Unmeasured, T19 would
+    // be measured first at the T1 M6 (workZeroToolFirst.test.ts).
+    tools.recordProbedZ(SIM_ID, 19, -38, 1)
+    // Owner 2026-11-18: the T1-start rehearsal also has a known first length.
+    tools.recordProbedZ(SIM_ID, 1, -38, 1)
     for (const axis of ['X', 'Y'] as const) {
       expect(setWorkOffsetValue('G54', axis, 0)).toBe(true)
       await vi.advanceTimersByTimeAsync(50)
@@ -388,3 +395,8 @@ describe('WO-2400 Run from line on the text door keeps the later M6 hold', () =>
     expect(fromLine).toEqual(straight)
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

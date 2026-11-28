@@ -1,0 +1,21 @@
+[package]
+name = "bounded_polyline"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Bounded ordered and cyclic polyline index selection"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+geometry_core = { path = "../geometry-core" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true

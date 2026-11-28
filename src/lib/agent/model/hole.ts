@@ -12,6 +12,9 @@
 // The seed point and the face normal are what the dialog takes from the face pick; the face is
 // named by the id the Model page's picker uses, and the kernel validates it. One call, one history
 // step labelled "Agent: Hole".
+//
+// WO-3344: kind 'tapped' is the dialog's Tapped style -- a simple hole at the thread's pilot
+// diameter (the diameter, when sent, overrides the pilot) plus the payload's `thread` metadata.
 
 import { CompositeCommand } from '../../../doc'
 import { textFor } from '../../../i18n'
@@ -21,6 +24,7 @@ import { nextId } from '../../../components/model3d/dialogs/nextId'
 import type { HoleStyle, Vec3 } from '../../../geom/geom-service'
 import { refuse, type ModelEditSpec } from '../registry'
 import { FEATURE_RESULT_SCHEMA, featureResult, ownerRefusal, type FeatureCommandResult } from './fillet'
+import { DEFAULT_DRILL_POINT_DEG, findTappedThread, holeThreadProblem, type HoleThread, type HoleThreadProblem } from '../../cam/threadPresets'
 
 const workbenchText = textFor('sketch-and-model-workbench')
 
@@ -35,8 +39,15 @@ export interface HoleInput {
    *  single hole is drilled along the named face, and the node keeps whatever normal is sent. */
   normal?: Vec3
   style: {
-    kind: HoleStyle['kind']
-    diameter: number
+    kind: HoleStyle['kind'] | 'tapped'
+    /** Required except for 'tapped', where it defaults to the thread's pilot. */
+    diameter?: number
+    /** 'tapped' only: a thread id from the tapped-hole list ('M5x0.8', '1/4-20-UNC', 'G1/4', ...). */
+    designation?: string
+    /** 'tapped' only: mm of thread below the top, separate from the drill depth. */
+    tapDepth?: number
+    /** 'tapped' only: drill point included angle, degrees (default 118). */
+    drillPointDeg?: number
     cbDiameter?: number
     cbDepth?: number
     csDiameter?: number
@@ -68,6 +79,14 @@ const DEFAULT_COUNT = 3
 const DEFAULT_SPACING = 10
 const DEFAULT_RADIUS = 10
 const DEFAULT_START_ANGLE = 0
+
+const THREAD_PROBLEM_TEXT_KEY = {
+  missing: 'HoleDialog.threadMissing',
+  designation: 'HoleDialog.threadNotInList',
+  tapDepth: 'HoleDialog.tapDepthMustBeGreaterThanZero',
+  tapDeeperThanHole: 'HoleDialog.tapDepthDeeperThanHole',
+  drillPoint: 'HoleDialog.drillPointMustBeBetween0And180Degrees',
+} as const satisfies Record<HoleThreadProblem, string>
 
 function computePoints(origin: Vec3, normal: Vec3, placement: Placement): Vec3[] {
   if (placement.kind === 'single') return [origin]
@@ -122,10 +141,13 @@ export const holeSpec: ModelEditSpec<HoleInput, FeatureCommandResult> = {
       style: {
         type: 'object',
         additionalProperties: false,
-        required: ['kind', 'diameter'],
+        required: ['kind'],
         properties: {
-          kind: { type: 'string', enum: ['simple', 'counterbore', 'countersink'] },
+          kind: { type: 'string', enum: ['simple', 'counterbore', 'countersink', 'tapped'] },
           diameter: { type: 'number' },
+          designation: { type: 'string' },
+          tapDepth: { type: 'number' },
+          drillPointDeg: { type: 'number' },
           cbDiameter: { type: 'number' },
           cbDepth: { type: 'number' },
           csDiameter: { type: 'number' },
@@ -162,12 +184,14 @@ export const holeSpec: ModelEditSpec<HoleInput, FeatureCommandResult> = {
     }
     // The dialog's state, the way its controls hold it, then its checks in its order.
     const s = input.style
+    const tapped = s.kind === 'tapped' ? findTappedThread(String(s.designation)) : undefined
+    const diameter = (s.kind === 'tapped' ? s.diameter ?? tapped?.pilotDiameter : s.diameter) as number
     const style: HoleStyle =
-      s.kind === 'simple'
-        ? { kind: 'simple', diameter: s.diameter }
+      s.kind === 'simple' || s.kind === 'tapped'
+        ? { kind: 'simple', diameter }
         : s.kind === 'counterbore'
-          ? { kind: 'counterbore', diameter: s.diameter, cbDiameter: s.cbDiameter ?? DEFAULT_CB_DIAMETER, cbDepth: s.cbDepth ?? DEFAULT_CB_DEPTH }
-          : { kind: 'countersink', diameter: s.diameter, csDiameter: s.csDiameter ?? DEFAULT_CS_DIAMETER, csAngleDeg: s.csAngleDeg ?? DEFAULT_CS_ANGLE }
+          ? { kind: 'counterbore', diameter, cbDiameter: s.cbDiameter ?? DEFAULT_CB_DIAMETER, cbDepth: s.cbDepth ?? DEFAULT_CB_DEPTH }
+          : { kind: 'countersink', diameter, csDiameter: s.csDiameter ?? DEFAULT_CS_DIAMETER, csAngleDeg: s.csAngleDeg ?? DEFAULT_CS_ANGLE }
     const depth = input.depth.kind === 'throughAll'
       ? ({ kind: 'throughAll' } as const)
       : ({ kind: 'blind', distance: input.depth.distance as number } as const)
@@ -179,8 +203,14 @@ export const holeSpec: ModelEditSpec<HoleInput, FeatureCommandResult> = {
           ? { kind: 'linear', count: p.count ?? DEFAULT_COUNT, spacing: p.spacing ?? DEFAULT_SPACING }
           : { kind: 'circular', count: p.count ?? DEFAULT_COUNT, radius: p.radius ?? DEFAULT_RADIUS, startAngleDeg: p.startAngleDeg ?? DEFAULT_START_ANGLE }
 
-    const problem = holeStyleError(style)
+    const thread: HoleThread | undefined = s.kind === 'tapped'
+      ? { designation: String(s.designation), tapDepth: s.tapDepth as number, drillPointDeg: s.drillPointDeg ?? DEFAULT_DRILL_POINT_DEG }
+      : undefined
+    const threadProblem = thread === undefined ? undefined : holeThreadProblem(thread, depth.kind === 'blind' ? depth.distance : undefined)
+    const problem = (threadProblem === 'designation' ? workbenchText('HoleDialog.threadNotInList') : undefined)
+      ?? holeStyleError(style)
       ?? (depth.kind === 'blind' && !positive(depth.distance) ? workbenchText('HoleDialog.blindDepthMustBeGreaterThanZero') : undefined)
+      ?? (threadProblem === undefined ? undefined : workbenchText(THREAD_PROBLEM_TEXT_KEY[threadProblem]))
       ?? placementError(placement)
     if (problem !== undefined) return refuse('refused', problem)
     // A pattern is laid out in the face plane, so it needs the face's direction; a single hole does not.
@@ -206,6 +236,7 @@ export const holeSpec: ModelEditSpec<HoleInput, FeatureCommandResult> = {
       seed,
       ...(normal === undefined ? {} : { normal }),
       placement,
+      ...(thread === undefined ? {} : { thread }),
       name: workbenchText('HoleDialog.hole2', { id: featureId }),
     }
     const label = workbenchText('AgentCommands.hole')

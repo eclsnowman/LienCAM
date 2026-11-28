@@ -34,6 +34,8 @@ describe('Sweep and Loft nonblocking profile palettes', () => {
 
     fireEvent.click(screen.getByTestId('workbench-sweep'))
     expect(screen.getByTestId('dialog-shell').getAttribute('data-presentation')).toBe('floating-palette')
+    // Sweep starts with no profile; choose SK1 explicitly like a user would.
+    fireEvent.change(screen.getByTestId('sweep-profile-select'), { target: { value: 'SK1' } })
     expect((screen.getByTestId('sweep-profile-select') as HTMLSelectElement).value).toBe('SK1')
     fireEvent.click(screen.getByTestId('sweep-pick-profile'))
     expect(screen.getByTestId('dialog-shell')).toBeTruthy()

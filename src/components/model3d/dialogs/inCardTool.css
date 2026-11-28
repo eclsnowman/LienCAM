@@ -1,0 +1,4 @@
+/* One Finish (11-05): a tool's own fields inside the Properties card keep the card's side pad, and
+   a field never runs past it (the old palette's rows were laid out for a 320 px box) */
+.ui2-tool-card-body { display: flex; flex-direction: column; gap: var(--sp2); padding: var(--sp3) var(--sp4); min-width: 0; box-sizing: border-box; }
+.ui2-tool-card-body input:not([type="radio"]):not([type="checkbox"]), .ui2-tool-card-body select { min-width: 0; max-width: 100%; box-sizing: border-box; }

@@ -40,7 +40,7 @@ describe('WO-3278 NumberField', () => {
     expect(field().value).toBe('12,5')
     type(field(), '7,0')
     fireEvent.keyDown(field(), { key: 'Enter' })
-    expect(parse).toHaveBeenCalledWith('length', '7,0')
+    expect(parse).toHaveBeenCalledWith('length', '7,0', expect.anything())
     expect(onChange).toHaveBeenCalledWith(7)
   })
 
@@ -143,7 +143,8 @@ describe('WO-3278 NumberField', () => {
     expect(tip.textContent).toBe(WHY_TEXT)
     expect(field().getAttribute('aria-describedby')).toBe(tip.id)
     fireEvent.change(field(), { target: { value: '9' } })
-    expect(field().value).toBe('3.000')
+    // Owner 2026-11-08 / W2b, spec 3: display-only mm precision is two; the unavailable gate is unchanged.
+    expect(field().value).toBe('3.00')
     fireEvent.keyDown(field(), { key: 'ArrowUp' })
     fireEvent.keyDown(field(), { key: 'Enter' })
     fireEvent.blur(field())
@@ -180,6 +181,22 @@ describe('WO-3278 TextField', () => {
 const OPTIONS = [{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }, { value: 'c', label: 'Gamma' }] as const
 
 describe('WO-3278 Select', () => {
+  it('WO-3390: exposes disabled option hints and ignores attempts to select an unavailable value', () => {
+    const onChange = vi.fn()
+    render(<Select ariaLabel="VFD link" inputTestId="link-input" value="rtu" options={[
+      { value: 'rtu', label: 'Modbus RTU' },
+      { value: 'unsupported', label: 'Profinet', disabled: true, hint: 'not supported yet' },
+    ]} onChange={onChange} />)
+    const input = screen.getByTestId('link-input')
+    const option = within(input).getByRole('option', { name: 'Profinet' }) as HTMLOptionElement
+    expect(option.disabled).toBe(true)
+    expect(option.title).toBe('not supported yet')
+    fireEvent.change(input, { target: { value: 'unsupported' } })
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'rtu' } })
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('rtu')
+  })
+
   it('lists the options, shows the value and reports the choice', () => {
     const onChange = vi.fn()
     render(<Select ariaLabel="Mode" value="b" options={OPTIONS} onChange={onChange} />)
@@ -202,6 +219,22 @@ describe('WO-3278 Select', () => {
 })
 
 describe('WO-3278 Segmented', () => {
+  it('keeps optional icons inside segments without changing accessible names or selection', () => {
+    const onChange = vi.fn()
+    render(<Segmented ariaLabel="Stock" value="auto" options={[
+      { value: 'auto', label: 'Auto', icon: 'stock-auto' },
+      { value: 'fixed', label: 'Fixed', icon: 'stock-fixed' },
+    ]} onChange={onChange} />)
+    const auto = screen.getByRole('radio', { name: 'Auto' })
+    const fixed = screen.getByRole('radio', { name: 'Fixed' })
+    expect(auto.querySelector('[data-icon="stock-auto"][aria-hidden="true"] svg')).not.toBeNull()
+    expect(fixed.querySelector('[data-icon="stock-fixed"][aria-hidden="true"] svg')).not.toBeNull()
+    fireEvent.click(fixed.querySelector('svg')!)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('fixed')
+    fireEvent.keyDown(auto, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenLastCalledWith('fixed')
+  })
+
   it('is a radio group with the selected option checked and one tab stop', () => {
     render(<Segmented ariaLabel="Mode" value="b" options={OPTIONS} onChange={() => {}} />)
     expect(screen.getByRole('radiogroup').getAttribute('aria-label')).toBe('Mode')
@@ -282,7 +315,8 @@ describe('WO-3278 Slider', () => {
 
   it('shows the value through the units service when it has a quantity', () => {
     render(<Slider ariaLabel="Angle" value={45} min={0} max={90} quantity="angle" onChange={() => {}} testId="sl" />)
-    expect(screen.getByTestId('sl').textContent).toContain(units.format('angle', 45))
+    // Owner 2026-11-08 / W2b, spec 3: angle display drops trailing zeros through the service.
+    expect(screen.getByTestId('sl').textContent).toContain(units.format('angle', 45, { trim: true }))
   })
 
   it('unavailable: names its reason and ignores a change', () => {
@@ -366,7 +400,10 @@ describe('WO-3278 audit fixes', () => {
     expect(screen.getByRole('alert').textContent).toBe(resolveMessage('sketch-and-model-workbench:SolidsWorkbenchPage.enterANumber'))
   })
 
-  it('Escape is consumed only while a draft is open; a leftover reason clears without stopping the dialog', () => {
+  // Owner 2026-11-10 (be26e6cdf6, 475101ceb6): Escape in a field leaves the field: it clears the
+  // draft or a leftover reason and is the field's own (never also the dialog's); the next Escape,
+  // with the field left, is the dialog's.
+  it('Escape in a field is the field\'s: a leftover reason or a draft clears and the dialog stays', () => {
     const outer = vi.fn()
     render(<div onKeyDown={e => { if (e.key === 'Escape') outer() }}><NumberField ariaLabel="Depth" value={3} quantity="length" onChange={() => {}} /></div>)
     type(field(), 'abc')
@@ -375,10 +412,10 @@ describe('WO-3278 audit fixes', () => {
     expect(screen.queryByRole('alert')).not.toBeNull()
     fireEvent.keyDown(field(), { key: 'Escape' })
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(outer).toHaveBeenCalledTimes(1)
     type(field(), '9')
     fireEvent.keyDown(field(), { key: 'Escape' })
-    expect(outer).toHaveBeenCalledTimes(1)
+    expect(field().value).toBe('3.00')
+    expect(outer).not.toHaveBeenCalled()
   })
 
   it('steps from the new value after the screen updates it, clamping at the bounds', () => {

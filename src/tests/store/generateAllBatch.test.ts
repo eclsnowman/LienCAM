@@ -228,7 +228,7 @@ function baseOperation(id: string, type: Operation['type']): Operation {
     passes: { stepdown: 2, stepover: 1.6, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     params: type === 'contour_2d'
       ? { geometryId: 'geo-2d', loopIds: [], side: 'outer', direction: 'climb', tabs: false }

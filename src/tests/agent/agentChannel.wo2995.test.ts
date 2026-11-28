@@ -135,8 +135,8 @@ describe('WO-2995 the bridge is installed under Electron and absent in a plain b
     expect(respond).not.toHaveBeenCalled()
   })
 
-  it('App.tsx installs it outside any DEV check, and preload exposes the two channels', () => {
-    const app = readFileSync('src/App.tsx', 'utf8')
+  it('the New UI host installs it outside any DEV check, and preload exposes the two channels', () => {
+    const app = readFileSync('src/ui2/shell/hosts.tsx', 'utf8')
     expect(app).toMatch(/useEffect\(\(\) => installAgentBridge\(\), \[\]\)/)
     expect(app).not.toMatch(/import\.meta\.env\.DEV[^\n]*installAgentBridge/)
     const preload = readFileSync('electron/preload.cjs', 'utf8')

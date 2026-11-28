@@ -87,7 +87,7 @@ function contourOp(): Operation {
     passes: { stepdown: 1, stepover: 3, stockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 2, rampLength: 5, leadInRadius: 1.5, leadOutRadius: 1,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: { geometryId: 'geo-plate', loopIds: [], side: 'outside', direction: 'climb', heightReference: 'stock_top' },
   } as unknown as Operation

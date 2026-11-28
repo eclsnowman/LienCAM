@@ -17,6 +17,7 @@ import {
   type ContourParams,
   type ContourTabRemovalSource,
   type ContourTabRemovalTarget,
+  resolveTabShape,
 } from './types'
 import { buildContourTabPlan, sampleTabPath } from './contour2d'
 import { normalizeToolCutHand } from '../tool/cutHand'
@@ -127,7 +128,7 @@ export function contourTabRemovalTargets(
   const width = params.tabWidth ?? DEFAULT_CONTOUR_TABS.width
   const height = params.tabHeight ?? DEFAULT_CONTOUR_TABS.height
   const count = params.tabCount ?? DEFAULT_CONTOUR_TABS.count
-  const shape = params.tabShape ?? 'box'
+  const shape = resolveTabShape(params, width, height)
   const loopIds: string[] = []
   const targets: ContourTabRemovalTarget[] = []
   for (const loop of preview.loops) {

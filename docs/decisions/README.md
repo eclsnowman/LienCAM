@@ -85,7 +85,7 @@ future maintainers can trace the full decision path, not just the current state.
 - 0005 — [Recipe / template system as future requirement](0005-recipe-template-system.md) *(Proposed)*
 - 0006 — [Safety fallback feedrate values (300 / 100 mm/min)](0006-safety-fallback-feedrate-values.md)
 - 0007 — [Persistence and library architecture](0007-persistence-and-library-architecture.md)
-- 0008 — [Persistent user-space storage](0008-persistent-user-space-storage.md) *(Proposed)*
+- 0008 — [Persistent user-space storage](0008-persistent-user-space-storage.md) *(Proposed; its storage layer is superseded by ADR-0061)*
 - 0009 — [First-run wizard](0009-first-run-wizard.md) *(Proposed)*
 - 0010 — [Flexible import system](0010-flexible-import-system.md) *(Proposed)*
 - 0012 — [Grid as occupancy oracle; real geometry for all path representation](0012-grid-as-oracle-real-geometry-paths.md)
@@ -130,6 +130,7 @@ future maintainers can trace the full decision path, not just the current state.
 - 0056 - [Project licence: Apache-2.0, with the Adaptive2d engine a marked LGPL module](0056-project-licence-apache-2-0.md) *(Accepted 2026-10-01 on the operator's licence and copyright cards; supersedes ADR-0032 and deliberately gives up its "forks must stay open"; exceptions: `src/lib/cam/adaptiveClearing2d/engine/` LGPL-2.1-or-later, `pendant/linuxcnc-gateway/` GPL-3.0-or-later as a separate program; NOTICE "Copyright (c) 2026 Eric Lien and LienCAM contributors")*
 - 0058 - [Controller software and firmware versions: know them, never flash, refuse only what cannot run](0058-controller-software-and-firmware-versions.md) *(Accepted 2026-10-15 on the operator's D1-D4; plan docs/machine/CONTROLLER-VERSIONS-PLAN.md)*
 - 0059 - [An update keeps your data: user data survives every app update, even before 1.0](0059-an-update-keeps-your-data.md) *(Accepted 2026-10-17, WO-2883; ADR-0040 still governs project files. Frozen: appId com.liencam.desktop, productName LienCAM (the userData folder), the liencam://app origin, the userData path; NSIS deleteAppDataOnUninstall stays off; a store-key change reads the old key and keeps its value; pinned by src/tests/lib/update/keepsUserData.wo2883.test.ts; oracle = before/after diff of every stored value on a scratch copy of a real profile)*
+- 0061 - [Your data lives in one folder](0061-your-data-lives-in-one-folder.md) *(Accepted 2026-11-14, beta gate G19; one root folder, default Documents\LienCAM, one subfolder per User data category; the folder is the source and browser storage a cache; supersedes ADR-0008's storage layer; plan docs/planning/G19-USER-DATA-FOLDER.md)*
 
 ## Superseded ADRs
 

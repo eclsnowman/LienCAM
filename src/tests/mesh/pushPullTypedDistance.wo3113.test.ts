@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // The recorded M8 plate, through the same planner and journal replay as Model.
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -8,7 +9,7 @@ import { createMeshEditRecord } from '../../mesh/edit'
 import { weldMesh } from '../../mesh/recognition/topology'
 import type { Vec3 } from '../../mesh/types'
 
-const bytes = readFileSync(new URL('../evidence/WO-2935/attempt3/Plate-NEMA17.stl', import.meta.url))
+const bytes = readFileSync(fixturePath(new URL('../fixtures/WO-2935/attempt3/Plate-NEMA17.stl', import.meta.url)))
 const identity = { geoId: 'wo3113', name: 'Plate-NEMA17.stl', bytes }
 function face(body: StlModelBodyModel, axis = 2): StlModelFeature {
  const found = body.features.filter(f => f.target.family === 'flat' && f.target.face.plane.normal[axis] > .999)

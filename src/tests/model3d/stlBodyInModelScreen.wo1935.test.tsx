@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-1935: an STL part opens in the Model screen as a solid with pickable
 // features.
@@ -41,7 +42,7 @@ type ImportedGeometry = import('../../types').ImportedGeometry
 type FakeSceneRuntime = ReturnType<typeof createFakeSceneRuntime>
 
 function plateBytes(): ArrayBuffer {
-  const plate = readFileSync(resolve(__dirname, '../evidence/WO-1846/acceptance-plate.stl'))
+  const plate = readFileSync(fixturePath(resolve(__dirname, '../fixtures/WO-1846/acceptance-plate.stl')))
   return plate.buffer.slice(plate.byteOffset, plate.byteOffset + plate.byteLength) as ArrayBuffer
 }
 

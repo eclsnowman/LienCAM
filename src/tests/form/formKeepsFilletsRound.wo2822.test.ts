@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2822: Form keeps an imported round fillet round. WO-2819 cell
@@ -67,8 +68,8 @@ const { useCamStore } = await import('../../store')
 const { useFormStore } = await import('../../form/formStore')
 
 const PI = Math.PI
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
-const OUT = resolve(process.cwd(), 'src/tests/evidence/WO-2822')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
+const OUT = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2822')
 
 /** Area and centroid offset (from the corner, along either leg) of the corner an r fillet fills or removes. */
 const blendArea = (r: number) => r * r * (1 - PI / 4)
@@ -160,7 +161,7 @@ function hooks(): SolidsWorkbenchHooks {
   return value
 }
 function bytesOf(path: string): ArrayBuffer {
-  const b = readFileSync(path)
+  const b = readFileSync(fixturePath(path))
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 }
 

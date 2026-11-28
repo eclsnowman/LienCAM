@@ -101,8 +101,8 @@ describe('WO-2817 Home starts on the switches', () => {
     renderFreshConnection()
     const chip = screen.getByTestId('control-datum-chip')
     expect(chip.textContent).not.toMatch(OFF_SWITCH_INSTRUCTION)
-    expect(chip.getAttribute('title')).not.toMatch(OFF_SWITCH_INSTRUCTION)
-    expect(chip.getAttribute('title')).toContain('Home All')
+    expect(chip.getAttribute('data-tooltip')).not.toMatch(OFF_SWITCH_INSTRUCTION)
+    expect(chip.getAttribute('data-tooltip')).toContain('Home All')
   })
 
   it('keeps homed and switchless fresh-connect guidance', () => {

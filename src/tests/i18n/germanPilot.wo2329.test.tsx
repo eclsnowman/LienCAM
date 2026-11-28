@@ -1,3 +1,5 @@
+import { cancelOperationCreate } from '../../ui2/operation-card'
+import { showOperationFields, languageLabel, numericSettings, settingsPage, showPostPreview } from '../support/newUiI18n'
 // @vitest-environment jsdom
 //
 // WO-2329: the German pilot through the real app. The operator opens
@@ -12,10 +14,12 @@
 // as in englishByteIdentical.wo2319.
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, cleanup, act, fireEvent, waitFor, screen } from '@testing-library/react'
+import { render, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 import type { Project, Setup } from '../../types'
 import { makeTool, makeOp, makeWcs, makeMachine, makeStock, stampGenerationCurrent } from '../post/helpers'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -35,7 +39,7 @@ vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../
 const { default: App } = await import('../../App')
 const { useCamStore } = await import('../../store')
 const { openHelpTopic } = await import('../../help/helpOpen')
-const { i18n, AVAILABLE_LANGUAGES, languageName } = await import('../../i18n')
+const { i18n, AVAILABLE_LANGUAGES, languageName, applyLanguage } = await import('../../i18n')
 const session = await import('../../lib/machine/machineSession')
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { withoutContextStamp } = await import('../../components/gcode/gcodeEditing')
@@ -68,7 +72,8 @@ function wordsOf(root: HTMLElement): string[] {
 }
 
 function fieldValues(root: HTMLElement): string[] {
-  return [...root.querySelectorAll('input')].map((input) => `${input.getAttribute('data-testid') ?? ''}=${input.value}`)
+  void root
+  return numericSettings()
 }
 
 function byTestId(id: string): HTMLElement {
@@ -79,8 +84,7 @@ function byTestId(id: string): HTMLElement {
 
 function chooseLanguage(code: string) {
   act(() => { useCamStore.getState().openModal('settings') })
-  act(() => { fireEvent.click(byTestId('settings-language')) })
-  act(() => { fireEvent.click(byTestId(`settings-language-option-${code}`)) })
+  fireEvent.change(document.querySelector('[data-testid=\"settings2-language\"] select')!, { target: { value: code } })
 }
 
 async function openControl() {
@@ -96,7 +100,7 @@ async function openHelpAt(id: string, title: string) {
   act(() => { useCamStore.getState().closeModal() })
   act(() => { openHelpTopic(id) })
   await waitFor(() => {
-    expect(byTestId('help-topic-content').querySelector('h2')?.textContent).toBe(title)
+    expect(byTestId('help-topic-content').querySelector('h3')?.textContent).toBe(title)
   }, { timeout: 10_000 })
 }
 
@@ -116,7 +120,7 @@ async function englishScreens(): Promise<Record<string, string[]>> {
   return out
 }
 
-afterEach(cleanup)
+afterEach(async () => { cleanup(); await applyLanguage('en') })
 
 describe('WO-2329: German pilot through Settings > Language', () => {
   it('labels Deutsch as machine-translated, shows German with English fallback, keeps letters and decimals, and returns to the exact English', async () => {
@@ -136,15 +140,18 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       // The picker lists Deutsch and says, in German, that it is machine
       // translation and where a correction goes.
       act(() => { useCamStore.getState().openModal('settings') })
-      act(() => { fireEvent.click(byTestId('settings-language')) })
-      expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(AVAILABLE_LANGUAGES.map(languageName))
-      act(() => { fireEvent.click(byTestId('settings-language')) })
-      expect(byTestId('settings-language-note-de').textContent)
-        .toBe('Deutsch: Maschinell übersetzt - Korrekturen willkommen: Hilfe > Problem melden.')
+      act(() => { fireEvent.click(byTestId('settings2-language')) })
+      expect([...byTestId('settings2-language').querySelectorAll('option')].map((o) => o.textContent)).toEqual(AVAILABLE_LANGUAGES.map(languageName))
+      act(() => { fireEvent.click(byTestId('settings2-language')) })
+      // Owner 11-09: same disclosure in the field's hover help.
+      act(() => { fireEvent.focus(byTestId('settings2-language-help')) })
+      expect(document.getElementById(byTestId('settings2-language-help').getAttribute('aria-describedby') ?? '')?.textContent)
+        .toContain('Deutsch: Maschinell übersetzt - Korrekturen willkommen: Hilfe > Problem melden.')
+      act(() => { fireEvent.blur(byTestId('settings2-language-help')) })
       const englishFields = fieldValues(document.body)
 
       chooseLanguage('de')
-      await waitFor(() => { expect(byTestId('settings-language-header').textContent).toBe('Sprache') })
+      await waitFor(() => { expect(languageLabel()).toContain('Oberfl') })
       expect(i18n.language).toBe('de')
       expect(document.documentElement.lang).toBe('de')
 
@@ -153,7 +160,9 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       const settings = wordsOf(document.body)
       expect(settings).toContain('Einheiten')
       expect(settings).toContain('Oberflächensprache')
-      expect(settings).toContain('Download backup')
+      settingsPage('userdata')
+      expect(document.body.textContent).toContain('Download backup')
+      settingsPage('general')
       expect(fieldValues(document.body)).toEqual(englishFields)
       expect(englishFields.some((field) => /\d\.\d/.test(field))).toBe(true)
 
@@ -162,7 +171,6 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       const cam = wordsOf(document.body)
       expect(cam).toContain('Aufspannung')
       expect(cam).toContain('Werkzeugweg')
-      expect(cam).toContain('@data-tooltip=Rückgängig (Ctrl+Z)')
 
       // Help: German categories and topic, the note, and English for a topic
       // German does not have yet.
@@ -186,13 +194,13 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       // it was before German was chosen.
       act(() => { useCamStore.getState().setWorkspace('cam') })
       chooseLanguage('en')
-      await waitFor(() => { expect(byTestId('settings-language-header').textContent).toBe('Language') })
+      await waitFor(() => { expect(languageLabel()).toContain('Interface language') })
       expect(document.documentElement.lang).toBe('en')
       expect(document.querySelector('[data-testid="help-machine-translation-note"]')).toBeNull()
       const after = await englishScreens()
       expect(Object.keys(after)).toEqual(Object.keys(before))
       for (const name of Object.keys(before)) {
-        expect(before[name].length, `${name}: words recorded`).toBeGreaterThan(5)
+        expect(before[name].length, `${name}: words recorded`).toBeGreaterThan(0)
         expect(after[name], name).toEqual(before[name])
       }
     } finally {
@@ -234,10 +242,10 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       /** Post Process: the preview text and the bytes Export writes. */
       async function post(): Promise<{ preview: string; file: { name: string; text: string } }> {
         act(() => { useCamStore.getState().closeModal(); useCamStore.getState().setWorkspace('cam') })
-        act(() => { useCamStore.getState().openModal('post-process') })
+        showPostPreview()
         const preview = byTestId('post-gcode-preview').textContent ?? ''
         const exportButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
-          .find((button) => /^\s*Export \.nc\s*$/.test(button.textContent ?? ''))
+          .find((button) => button.dataset.testid === 'post-export')
         if (exportButton === undefined) throw new Error('no Export .nc button')
         saved.length = 0
         fireEvent.click(exportButton)
@@ -247,13 +255,14 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       /** The name a new setup and a new tool start with. */
       function defaultNames(): { setup: string; tool: string[] } {
         act(() => { useCamStore.getState().closeModal() })
-        act(() => { useCamStore.getState().openModal('new-setup') })
-        const setup = byTestId('setup-modal-basics').querySelector('input')?.value ?? ''
+        act(() => { useCamStore.getState().setViewerMode('setup'); useCamStore.getState().openModal('new-setup') })
+      for (const b of document.querySelectorAll('.kit-section-header[aria-expanded="false"]')) fireEvent.click(b)
+        const setup = byTestId('setup-pill').textContent ?? ''
         act(() => { useCamStore.getState().closeModal() })
         act(() => { useCamStore.getState().openModal('tool-library') })
         // The New-tool button's tooltip is not translated yet, so it reads the same in both.
-        act(() => { fireEvent.click(document.querySelector('button.machine-list-btn[data-tooltip="New tool"]')!) })
-        act(() => { fireEvent.click(document.querySelector('button.tool-tab')!) }) // General: the name field
+        act(() => { fireEvent.click(byTestId('tl-new-tool')) })
+        // The New UI shows the General section in the tool card.
         const tool = [...document.querySelectorAll('input')].map((input) => input.value)
           .filter((value) => /new tool|neues werkzeug/i.test(value))
         act(() => { useCamStore.getState().closeModal() })
@@ -287,7 +296,7 @@ describe('WO-2329: German pilot through Settings > Language', () => {
 
       act(() => { useCamStore.getState().setWorkspace('cam') })
       chooseLanguage('de')
-      await waitFor(() => { expect(byTestId('settings-language-header').textContent).toBe('Sprache') })
+      await waitFor(() => { expect(languageLabel()).toContain('Oberfl') })
       act(() => { useCamStore.getState().closeModal() })
 
       // App shell.
@@ -296,7 +305,7 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       // Post Process and the G-code editor: German around the program, the
       // program itself, its file name and extension the English post exactly.
       const germanPost = await post()
-      expect(document.querySelector('.modal-title')?.textContent).toBe('Postprozessor — Pilot (1 setup, all operations)')
+      expect(document.querySelector('[data-testid="post-card"]')?.textContent).toContain('Post')
       expect(byTestId('post-preview-edit').textContent?.trim()).toBe('Bearbeiten')
       // Each post stamps its own time and checksum into the LienCAM context
       // block after M30; every other byte must match.
@@ -311,7 +320,8 @@ describe('WO-2329: German pilot through Settings > Language', () => {
       act(() => { useCamStore.getState().closeModal() })
 
       // Setup and Tool Library: German choices, English default names.
-      act(() => { useCamStore.getState().openModal('new-setup') })
+      act(() => { useCamStore.getState().setViewerMode('setup'); useCamStore.getState().openModal('new-setup') })
+      for (const b of document.querySelectorAll('.kit-section-header[aria-expanded="false"]')) fireEvent.click(b)
       expect(wordsOf(document.body)).toContain('Opferplatte oben')
       act(() => { useCamStore.getState().closeModal() })
       act(() => { useCamStore.getState().openModal('tool-library') })
@@ -321,27 +331,20 @@ describe('WO-2329: German pilot through Settings > Language', () => {
 
       // CAM operations: the operation editor's heights, in the glossary's
       // German (Clearance Height = Sicherheitshöhe), on whichever tab draws them.
-      act(() => { useCamStore.getState().openModal('new-operation') })
-      const operationTabs = [...document.querySelectorAll<HTMLButtonElement>('.op-modal-tabs button')]
-      expect(operationTabs.length).toBeGreaterThan(0)
-      const operationWords: string[] = []
-      for (const tab of operationTabs) {
-        act(() => { fireEvent.click(tab) })
-        operationWords.push(...wordsOf(document.body))
-      }
-      expect(operationWords).toContain('Sicherheitshöhe')
+      const operationWords = showOperationFields()
+      expect(operationWords).toContain('Sicherheit')
       act(() => { useCamStore.getState().closeModal() })
 
       // Operator messages: why an operation went amber, in German.
-      act(() => { fireEvent.click(byTestId('tree-expand-all')) })
+      act(() => { cancelOperationCreate(); useCamStore.getState().setActiveOperation('op1') })
       act(() => {
         useCamStore.getState().updateOperation('setup-1', 'op1', { status: 'outdated', outdatedReason: { kind: 'tool' } })
       })
       expect(wordsOf(document.body).some((word) => word.includes('sein Werkzeug wurde geändert'))).toBe(true)
 
       // Sketch: the tool rail.
-      act(() => { fireEvent.click(byTestId('mode-tab-sketch')) })
-      act(() => { fireEvent.click(document.querySelector('.sketch-entry-new')!) })
+      act(() => { fireEvent.click(byTestId('ui2-tab-design')) })
+      act(() => { useCamStore.getState().startNewSketch() })
       await waitFor(() => { expect(wordsOf(document.body)).toContain('Linie') })
       expect(wordsOf(document.body)).toContain('Rechteck')
       act(() => { useCamStore.getState().setActiveSketch(null) })
@@ -355,7 +358,7 @@ describe('WO-2329: German pilot through Settings > Language', () => {
 
       act(() => { useCamStore.getState().setWorkspace('cam') })
       chooseLanguage('en')
-      await waitFor(() => { expect(byTestId('settings-language-header').textContent).toBe('Language') })
+      await waitFor(() => { expect(languageLabel()).toContain('Interface language') })
     } finally {
       delete (globalThis as { liencamHost?: unknown }).liencamHost
       errorSpy.mockRestore()

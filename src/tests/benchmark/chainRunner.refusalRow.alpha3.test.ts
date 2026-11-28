@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import { baselineFromRows, deterministicMetrics, readBaseline } from './scorecar
 import { SETTINGS_KEYS } from './settingsMetrics.alpha3'
 import { COLLECTOR_KEYS } from './metrics.alpha3'
 
-const evidence = 'src/tests/evidence/WO-2899'
+const evidence = 'src/tests/fixtures/WO-2899'
 const baselinePath = 'src/tests/benchmark/baseline.alpha3.json'
 const source = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 function save(name: string, value: unknown) {
@@ -36,23 +37,30 @@ describe('WO-2899 refusal rows', () => {
     save('form-cylinder.json', { source: source(), planned, result })
   }, 300_000)
 
-  it('records torus, box and sphere PASS on the default starter controls', async () => {
-    // WO-2922: torus default now generates (PASS); box and sphere unchanged.
-    for (const [part, expected] of [['torus', 'PASS'], ['box', 'PASS'], ['sphere', 'PASS']] as const) {
-      const chain = alpha3Chains().find(chain => chain.id === `form-${part}-default`)!
-      const planned = await planChain(chain)
-      const result = await scoreChain(chain, planned)
-      save(`form-${part}.json`, { source: source(), status: result.rows[0].status,
-        operatorText: result.rows[0].operatorText, moves: planned.steps[0].moves.length,
-        defaultProduction: result.rows[0].defaultProduction })
-      expect(result.rows[0].defaultProduction).toBe(expected)
-      expect(result.rows[0].metrics['M-PART-4']).toBe(expected === 'PASS' ? 1 : 0)
+  // Wall-clock budgets need an isolated four-core run, outside parallel gates.
+  it.runIf(process.env.ROUGH_SPEED_BUDGET === '1')('plans the default sphere rough within the operator wait budget', async () => {
+    const base = alpha3Chains().find(chain => chain.id === 'form-sphere-default')!
+    const planned = await planChain({ ...base, steps: base.steps.slice(0, 1) })
+    console.log('[rough-speed]', planned.steps.map(step => ({ ms: step.planMs, moves: step.moves.length })))
+    expect(planned.steps[0].status).toBe('ready')
+    expect(planned.steps[0].planMs).toBeLessThan(30_000)
+  }, 300_000)
 
-    }
+  // Each production shape has its own timeout; serially grouping three expensive
+  // planning/scoring runs under one deadline obscured which shape was slow.
+  it.each(['torus', 'box', 'sphere'] as const)('records %s PASS on the default starter controls', async part => {
+    const chain = alpha3Chains().find(chain => chain.id === `form-${part}-default`)!
+    const planned = await planChain(chain)
+    const result = await scoreChain(chain, planned)
+    save(`form-${part}.json`, { source: source(), status: result.rows[0].status,
+      operatorText: result.rows[0].operatorText, moves: planned.steps[0].moves.length,
+      defaultProduction: result.rows[0].defaultProduction })
+    expect(result.rows[0].defaultProduction).toBe('PASS')
+    expect(result.rows[0].metrics['M-PART-4']).toBe(1)
   }, 300_000)
 
   it('matches the regenerated sphere bounds to the production browser readback', async () => {
-    const actual = JSON.parse(readFileSync(`${evidence}/sphere-current-result.json`, 'utf8'))
+    const actual = JSON.parse(readFileSync(fixturePath(`${evidence}/sphere-current-result.json`), 'utf8'))
     const scene = await chainScene(alpha3Chains().find(chain => chain.id === 'form-sphere-default')!)
     const display = actual.geometry[0].modelBody.display
     console.log('[WO-2899] sphere mesh parity', JSON.stringify({
@@ -69,7 +77,7 @@ describe('WO-2899 refusal rows', () => {
   }, 120_000)
 
   it('matches the captured production sphere task without changing its geometry or method', async () => {
-    const actual = JSON.parse(readFileSync(`${evidence}/sphere-current-result.json`, 'utf8'))
+    const actual = JSON.parse(readFileSync(fixturePath(`${evidence}/sphere-current-result.json`), 'utf8'))
     const base = alpha3Chains().find(chain => chain.id === 'form-sphere-default')!
     const setup = actual.projectInputs.setups[0]
     const op = setup.operations[0]
@@ -131,9 +139,9 @@ describe('WO-2899 refusal rows', () => {
   it('verifies the committed two-pass non-timing record, reasons and baseline', () => {
     // The original full first-pass rows were lost during dispatch recovery;
     // its complete non-timing projection and the full second pass survived.
-    const record = JSON.parse(readFileSync(`${evidence}/determinism.json`, 'utf8'))
+    const record = JSON.parse(readFileSync(fixturePath(`${evidence}/determinism.json`), 'utf8'))
     const second: { source: string; rows: ScorecardRow[] } = JSON.parse(
-      readFileSync(`${evidence}/baseline-run2.json`, 'utf8'))
+      readFileSync(fixturePath(`${evidence}/baseline-run2.json`), 'utf8'))
     const baseline = readBaseline(baselinePath)!
     expect(record.runs).toBe(2)
     expect(record.source).toMatch(/^[a-f0-9]{40}$/)

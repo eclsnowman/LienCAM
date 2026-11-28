@@ -11,12 +11,14 @@ import {
   activeMachineHasNoHomeSwitches,
   armLoadedProgramFromLine1,
   estopNeedsReset,
+  executeCycleStartLineRequest,
   getMachineController,
   guidedToolMeasureState,
   isProbeCyclePaused,
   loadedFileArmableFromLine1,
   loadedFileFitRefusal,
   loadedFileRefusedAtLoad,
+  mdiLineRanOverCompletedProgram,
   operatorChosenStartLost,
   pausedProgramReadout,
   nonProgramActionStatus,
@@ -26,15 +28,21 @@ import {
   programPartsTransportState,
   textM6WasAnswered,
   textProgramHoldLine,
+  textProgramSourceLines,
   loadedProgramText,
+  manualToolChangeZOwed,
+  toolChangeHoldOwesZZero,
+  forgetManualToolChange,
   RE_ARM_REFUSAL,
   startMachineJob,
   startMaterialFitTrace,
   stepBackInProgress,
+  startToolChangeWaiting,
 } from './machineSession'
 import type { MachineState } from './types'
 import { authorize, ESTOP_BLOCKS_MOTION } from './operatorAuthority'
 import { tokenizeLine } from '../gcode'
+import { programWcsMismatchSentence } from './programWcsMismatch'
 
 export type OperatorCycleAction = 'trace' | 'single-block' | 'resume' | 'start' | 'arm-start' | 'none'
 
@@ -74,6 +82,9 @@ export interface OperatorTransportInput {
   /** WO-3087: CYCLE START's own arm-from-line-1 is in progress (`armFromLine1ThenStart`).
    *  Absent = asked of this module. */
   armingFromLine1?: boolean
+  /** The owner 11-26: the Z zero a file's own tool change still owes on a machine with no tool setter
+   *  (machineSession.manualToolChangeZOwed). Absent = asked of the session. */
+  manualToolChangeZ?: { tool: number | null; wcs: string } | null
 }
 
 /** The re-arm-from-the-top offer (WO-082). It is a SEPARATE authority from
@@ -211,7 +222,7 @@ export function deriveReArm(input: OperatorTransportInput): OperatorReArmState {
  * this verdict owns the sole CYCLE START gesture. */
 export function deriveOperatorTransport(input: OperatorTransportInput): OperatorTransportState {
   const reArm = deriveReArm(input)
-  const state = atProgramStop(input, inAKeptStop(input, deriveCycleVerdict(input, reArm)))
+  const state = toolChangeOwesZZero(input, atProgramStop(input, inAKeptStop(input, deriveCycleVerdict(input, reArm))))
   // WO-1186 orders the fresh connection's offer by the facts a coordinate
   // action needs: datum first, then an active work offset. Keep this narrowly
   // scoped to the empty state so a loaded or held program retains its more
@@ -317,7 +328,7 @@ function programStopHeldAt(input: OperatorTransportInput): { word: 'M0' | 'M1'; 
   if (text === null) return null
   const line = textProgramHoldLine(text, input.job, input.job === live.job ? live.holdsSeen : 0)
   if (line === null) return null
-  const words = tokenizeLine(text.split(/\r?\n/)[line - 1] ?? '', line).words
+  const words = tokenizeLine(textProgramSourceLines(text)[line - 1] ?? '', line).words
   const has = (value: number) => words.some((w) => w.letter === 'M' && w.value === value)
   // A same-line M6 holds first as the tool change; answered, the M0 holds.
   if (has(6) && !textM6WasAnswered(line)) return null
@@ -537,6 +548,51 @@ function heldAtToolChange(input: OperatorTransportInput): string | null {
   return held === null ? null : toolChangeHoldSentence(held.tool)
 }
 
+/**
+ * The owner 11-26 15:24Z (beta safety): "tool changes without a setter or a accurate tool table WILL
+ * require offset." Held at the file's own tool change on such a machine - or in the kept stop the
+ * operator's jog made of that hold - CYCLE START stays dark until the machine confirms the new
+ * tool's Z work zero in the frame the program cuts in next. Every change, not only the first.
+ */
+function toolChangeOwesZZero(
+  input: OperatorTransportInput,
+  verdict: Omit<OperatorTransportState, 'reArm'>,
+): Omit<OperatorTransportState, 'reArm'> {
+  if (!verdict.cycleStartEnabled) return verdict
+  if (verdict.action !== 'resume' && verdict.action !== 'single-block' && verdict.action !== 'start') return verdict
+  if (input.connectionPhase !== 'connected') return verdict
+  // A staged program held between parts at its tool change: the release refuses until the
+  // incoming frame's Z zero has a receipt, so CYCLE START is dark and the line says why.
+  const boundary = input.programParts?.held && sessionOwnedHold(input) === null ? toolChangeHoldOwesZZero() : null
+  if (boundary !== null) {
+    return {
+      action: 'none',
+      cycleStartEnabled: false,
+      nextAction: `Held for a tool change - fit ${boundary.fit}, set its ${boundary.wcs} Z zero, then press CYCLE START.`,
+      cycleStartDetail: `Set the ${boundary.wcs} Z zero for ${boundary.fit} first.`,
+    }
+  }
+  if (input.toolChange) return verdict
+  if (sessionOwnedHold(input) !== null) return verdict
+  const held = input.machineState === 'hold' ? heldToolChange(input) : null
+  let owed = input.manualToolChangeZ
+  if (owed === undefined) {
+    const paused = input.pausedProgram !== undefined ? input.pausedProgram : pausedProgramReadout()
+    const text = input.programText ?? loadedProgramText()
+    owed = manualToolChangeZOwed(held, text, held === null && paused?.doing === 'paused')
+  }
+  if (owed === null) return verdict
+  const tool = owed.tool === null ? 'the new tool' : `T${owed.tool}`
+  return {
+    action: 'none',
+    cycleStartEnabled: false,
+    nextAction: held !== null
+      ? `Held for a tool change - fit ${tool}, set its ${owed.wcs} Z zero, then press CYCLE START.`
+      : `Paused at the ${owed.tool === null ? '' : `${tool} `}tool change - set its ${owed.wcs} Z zero, then press CYCLE START.`,
+    cycleStartDetail: `Set the ${owed.wcs} Z zero for ${tool} first: this machine has no tool setter.`,
+  }
+}
+
 function toolChangeHoldSentence(tool: number | null): string {
   return `Held for a tool change - fit ${tool === null ? 'the next tool' : `T${tool}`}, then press CYCLE START.`
 }
@@ -549,7 +605,7 @@ function heldToolChange(input: OperatorTransportInput): { line: number; tool: nu
   const live = useMachineControl.getState()
   const held = textProgramHoldLine(text, input.job, input.job === live.job ? live.holdsSeen : 0)
   if (held === null || textM6WasAnswered(held)) return null
-  const lines = text.split(/\r?\n/)
+  const lines = textProgramSourceLines(text)
   let change = false
   let tool: number | null = null
   for (let n = held; n >= 1 && n > held - 4; n--) {
@@ -742,12 +798,12 @@ function deriveCycleVerdict(
     return {
       action: 'start',
       cycleStartEnabled: true,
-      nextAction:
-        toolChange?.step === 'ready'
+      nextAction: (toolChange?.step === 'ready' ? null : startToolChangeWaiting()) ??
+        (toolChange?.step === 'ready'
           ? 'Guided recovery is armed. Review its cautions, then press CYCLE START.'
           : input.homed
             ? 'Program checks passed. CYCLE START begins the program.'
-            : 'Program checks passed; no machine datum. CYCLE START begins.',
+            : 'Program checks passed; no machine datum. CYCLE START begins.'),
       cycleStartDetail: 'Begin the armed program.',
     }
   }
@@ -861,8 +917,9 @@ function armFromLine1Verdict(
   // the previous job's terminal phase; neither that nor a finished MDI/tool
   // routine means this file ran. Keep its arming decision, describe it afresh.
   const neverStaged = fileDoor && loadedFileRefusedAtLoad()
+  // F21 (O18): an MDI line typed since the run is not the run completing.
   const opening = neverStaged ? '' : input.job.phase === 'complete'
-    ? 'Cycle complete. '
+    ? (mdiLineRanOverCompletedProgram() ? '' : 'Cycle complete. ')
     : input.job.phase === 'failed' ? 'The cycle failed. ' : ''
   // Fix round 4: the file read again against the machine as it stands NOW -
   // offsets, G28/G30 points, tool lengths, travel - never a remembered refusal.
@@ -982,6 +1039,8 @@ export async function executeOperatorCycleStart(): Promise<boolean> {
   // resume authority may interleave with it, even if a stale render briefly
   // presents an otherwise-valid verdict.
   if (stepBackInProgress()) return false
+  const requested = executeCycleStartLineRequest(executeOperatorCycleStart)
+  if (requested !== null) return requested
   const state = verdictToAct()
   if (!state.cycleStartEnabled) return false
   const ctrl = getMachineController()
@@ -992,6 +1051,8 @@ export async function executeOperatorCycleStart(): Promise<boolean> {
       return ctrl.stepJob()
     case 'resume': {
       const fitted = toolFittedByResume(state)
+      // Resumed out of a file's own tool change: it is answered, nothing more is owed for it.
+      if (heldToolChange(currentOperatorTransportInput()) !== null) forgetManualToolChange()
       const resumed = useMachineControl.getState().job.phase === 'paused' && ctrl.hasActiveJob()
         // The controller refuses this while Single Block is on (WO-006).
         ? ctrl.resumeJob()
@@ -1000,12 +1061,26 @@ export async function executeOperatorCycleStart(): Promise<boolean> {
       return resumed
     }
     case 'start':
+      // A start that is not a kept stop's return runs the program's changes again.
+      if (pausedProgramReadout() === null) forgetManualToolChange()
+      sayProgramWcsElsewhere()
       return startMachineJob()
     case 'arm-start':
+      forgetManualToolChange()
+      sayProgramWcsElsewhere()
       return armFromLine1ThenStart()
     default:
       return false
   }
+}
+
+/** Architect 11-18 (no prose under rows; no nanny): a program that cuts in
+ *  another work offset than the active one says so in the console at Cycle
+ *  Start. It is not refused - the program runs as written. */
+function sayProgramWcsElsewhere(): void {
+  const s = useMachineControl.getState()
+  const said = programWcsMismatchSentence(s.programText ?? loadedProgramText(), s.activeWcs)
+  if (said !== null) s.pushConsole('rx', said, 'warn')
 }
 
 export function executeOperatorFeedHold(): boolean {

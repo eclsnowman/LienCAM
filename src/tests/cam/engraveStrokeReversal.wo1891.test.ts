@@ -32,7 +32,7 @@ const passes = (stepdown = 5): PassParams => ({
 
 const linking = (over: Partial<LinkingParams> = {}): LinkingParams => ({
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height', ...over,
+  ...over,
 })
 
 function makeParams(over: Partial<EngraveParams> = {}): EngraveParams {

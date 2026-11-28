@@ -133,9 +133,19 @@ type Listener = () => void
  */
 class SketcherToolStore {
   private state: SketcherToolState = initialState()
+  private repeatTool: SketchToolId | null = null
+  private repeatVersion = 0
   private readonly listeners = new Set<Listener>()
 
   getState = (): SketcherToolState => this.state
+  /** Includes tools armed by the sketcher's own letter keys and pointer menus. Select is an exit. */
+  lastTool = (): SketchToolId | null => this.repeatTool
+  lastToolVersion = (): number => this.repeatVersion
+  rememberArm = (tool: SketchToolId): void => {
+    if (tool === 'select') return
+    this.repeatTool = tool
+    this.repeatVersion += 1
+  }
 
   subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener)
@@ -148,6 +158,10 @@ class SketcherToolStore {
     partial: Partial<SketcherToolState> | ((s: SketcherToolState) => Partial<SketcherToolState>),
   ): void => {
     const next = typeof partial === 'function' ? partial(this.state) : partial
+    if (next.tool !== undefined && next.tool !== 'select' && next.tool !== this.state.tool) {
+      this.repeatTool = next.tool
+      this.repeatVersion += 1
+    }
     // Every chain/tool transition invalidates locks. Kept at the state owner so
     // direct host restore writes and all controller routes obey the same rule.
     if ((next.tool !== undefined && next.tool !== this.state.tool) ||
@@ -168,6 +182,8 @@ class SketcherToolStore {
    *  production code -- a session reset goes through `Sketcher.enter()`. */
   __reset = (): void => {
     this.state = initialState()
+    this.repeatTool = null
+    this.repeatVersion = 0
     clearPendingSnaps()
     for (const listener of [...this.listeners]) listener()
   }

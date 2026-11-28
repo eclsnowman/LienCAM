@@ -244,3 +244,35 @@ export async function readStepDisplayAttributes(
     }
   }
 }
+
+/** WO-3348: which way up the program that wrote a STEP file draws. */
+export interface StepExporterUp {
+  /** 'y' = a Y-up program; 'unknown' = no header or any other program (every
+   *  STL is 'unknown'). Z up is the default, so a Z-up program needs no row. */
+  up: 'y' | 'unknown'
+}
+
+/** Header signatures of the program upstream records as drawing Y up: its
+ *  STEP preprocessor tag, or its name in the originating-system field. */
+const Y_UP_EXPORTERS: RegExp[] = [/\bSwSTEP\b/i, /solid\s*works/i]
+
+/**
+ * WO-3348, adapted from SolidCraft crates/engine/src/cmd/file.rs `exporter_up`
+ * (pin 29acaf8642e987f02679ead4c3bde7f57e4cb514, MIT OR Apache-2.0): read the
+ * STEP HEADER section's FILE_NAME (preprocessor version, originating system)
+ * and FILE_DESCRIPTION. The Y-up program upstream names is 'y'; any other
+ * program is unknown - a guess there is a guess. (Upstream also marks its own exports Z up; ours
+ * carry OCCT's generic header, so there is nothing of ours to recognise.)
+ * Only the header is read (it sits in the first few KB), never the body.
+ */
+export function readStepExporterUp(bytes: ArrayBuffer | Uint8Array): StepExporterUp {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  const text = new TextDecoder('latin1').decode(view.subarray(0, 64 * 1024))
+  const header = /HEADER\s*;([\s\S]*?)ENDSEC\s*;/i.exec(text)?.[1]
+  if (!header) return { up: 'unknown' }
+  const fields = [/FILE_NAME\s*\(([\s\S]*?)\)\s*;/i, /FILE_DESCRIPTION\s*\(([\s\S]*?)\)\s*;/i]
+    .map(re => re.exec(header)?.[1] ?? '')
+    .join(' ')
+  if (Y_UP_EXPORTERS.some(re => re.test(fields))) return { up: 'y' }
+  return { up: 'unknown' }
+}

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { postProgram, postCombined, postProject, importPostFile, BUILT_IN_DIALECTS, UCCNC_CONFIG, LINUXCNC_CONFIG } from '../../lib/post'
@@ -15,7 +14,7 @@ import { makeMachine, makeOp, makeTool, makeWcs, move, stampGenerationCurrent } 
 import type { Project, Setup, Stock } from '../../types'
 import type { PostConfig, PostInput, PostResult } from '../../lib/post/types'
 
-const evidence = 'src/tests/evidence/WO-3132'
+const evidence = '.test-scratch/src/tests/evidence/WO-3132'
 function input(): PostInput {
   const machine = makeMachine(), tool = makeTool(), op = makeOp()
   const moves = [move({ type: 'rapid', x: 10, z: 10 }), move({ x: 10, z: -1, feed: 400 }), move({ x: 20, z: -1, feed: 2000 })]
@@ -25,7 +24,6 @@ function input(): PostInput {
 const config = (step = 5): PostConfig => ({ ...UCCNC_CONFIG, format: { ...UCCNC_CONFIG.format, lineNumbers: true, lineNumberStep: step } })
 const strip = (s: string) => s.replace(/^(\s*\/\s*)?N\d+ /gm, '$1')
 const withoutContext = (s: string) => s.replace(/^[;(] LCX1 .*\n/gm, '')
-const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 
 describe('WO-3132 sequence numbers', () => {
   it('numbers built-in output from N10 by the configured increment without changing spans or bytes beneath N', () => {
@@ -144,22 +142,21 @@ describe('WO-3132 sequence numbers', () => {
     expect(numbers.every(n => Number.isInteger(n) && n >= 10 && n <= 99999)).toBe(true)
     expect(numbers.slice(98, 102)).toEqual([98010, 99010, 10, 1010])
   })
-  it('production Open/stage/Post preview/download and every dialect/scope retain motion, context and exact off bytes', { timeout: 600000 }, async () => {
+  it('production Open/stage/Post preview/download and every dialect/scope retain motion and context', { timeout: 600000 }, async () => {
     const out = evidenceOutDir(evidence)
     // Async: a 50 s execFileSync starves vitest's worker RPC (onTaskUpdate timeout).
-    await promisify(execFile)(process.execPath, [join(evidence, 'production.mjs'), out], { timeout: 540000, maxBuffer: 64 * 1024 * 1024 })
+    await promisify(execFile)(process.execPath, ['src/tests/fixtures/WO-3132/production.mjs', out], { timeout: 540000, maxBuffer: 64 * 1024 * 1024 })
     type Run = { dialect: string; route: string; on: boolean; ok: boolean; diagnostics: unknown; programs: PostResult[] }
     type Data = { runs: Run[]; ui: Array<{ on: boolean; preview: string; downloaded: string }>; vendorUi: Array<{ name: string; step: number; preview: string; downloaded: string }> }
     const data = JSON.parse(readFileSync(join(out, 'production.json'), 'utf8')) as Data
-    const before = JSON.parse(readFileSync(join(evidence, 'before/production.json'), 'utf8')) as Data
+    // Owner 2026-11-10: compare current on/off semantics, without historical program hashes.
     expect(data.runs).toHaveLength(70)
     for (const run of data.runs) {
       expect(run.ok, `${run.dialect}/${run.route}: ${JSON.stringify(run.diagnostics)}`).toBe(true)
       const off = data.runs.find(r => r.dialect === run.dialect && r.route === run.route && !r.on)!
-      const baseline = before.runs.find(r => r.dialect === run.dialect && r.route === run.route && !r.on)!
+      expect(run.programs).toHaveLength(off.programs.length)
       for (const [i, p] of run.programs.entries()) {
-        if (!run.on) expect(hash(p.gcode)).toBe(hash(baseline.programs[i].gcode))
-        else {
+        if (run.on) {
           const first = run.dialect === 'vendor-import' ? 5 : 10
           expect(p.gcode.split('\n')[0]).toMatch(new RegExp(`^N${first} `))
           expect(p.gcode.split('\n')[1]).toMatch(new RegExp(`^N${first + 5} `))
@@ -201,7 +198,6 @@ describe('WO-3132 sequence numbers', () => {
     for (const ui of data.ui) {
       expect(ui.downloaded).toBe(ui.preview)
       if (ui.on) expect(ui.downloaded).toMatch(/^N10 /)
-      else expect(ui.downloaded).toBe(before.ui.find(u => !u.on)!.downloaded)
     }
   })
 })

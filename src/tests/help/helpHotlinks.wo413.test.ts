@@ -119,6 +119,6 @@ describe('WO-413: the hotlink census', () => {
     expectLink('components/machine/ProbeRoutinePreview.tsx', 'probe-routines')
     expectLink('components/machine/ProbingPanel.tsx', 'probing-tab')
     expectLink('components/machine/ProgramPreview.tsx', 'program-context')
-    expectLink('components/modals/PostProcessModal.tsx', 'post-include-context')
+    expect(readFileSync(join(SRC_ROOT, 'ui2/post/PostCard.tsx'), 'utf8')).toContain("openHelpTopic('post-include-context')")
   })
 })

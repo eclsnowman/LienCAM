@@ -35,6 +35,7 @@ const {
   loadGcodeTextToolpathProgram,
   loadMachineProgram,
   setWorkOffsetValue,
+  setSimulatedPart,
 } = await import('../../lib/machine/machineSession')
 
 const MACHINE_ID = 'wo1369-simulator'
@@ -97,6 +98,7 @@ describe('WO-1369 M6 native tool-change macro', () => {
     const connected = connectMachine('simulator', 115200)
     await vi.advanceTimersByTimeAsync(300)
     await connected
+    setSimulatedPart(null)
     useMachineControl.getState().clearConsole()
     act(() => { __resetEstopInterlockForTest() })
     getMachineController().home()
@@ -226,7 +228,7 @@ describe('WO-1369 M6 native tool-change macro', () => {
     }
 
     if (process.env.WRITE_EVIDENCE === '1') {
-      const directory = join(process.cwd(), 'src/tests/evidence/WO-1369')
+      const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1369')
       mkdirSync(directory, { recursive: true })
       writeFileSync(join(directory, 'm6-fake-board-readback.json'), `${JSON.stringify(evidence, null, 2)}\n`)
     }
@@ -284,7 +286,7 @@ describe('WO-1369 M6 native tool-change macro', () => {
     }
 
     if (process.env.WRITE_EVIDENCE === '1') {
-      const directory = join(process.cwd(), 'src/tests/evidence/WO-1369')
+      const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1369')
       mkdirSync(directory, { recursive: true })
       writeFileSync(
         join(directory, 'm6-geometry-fake-board-readback.json'),

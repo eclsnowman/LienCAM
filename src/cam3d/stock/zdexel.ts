@@ -1,3 +1,4 @@
+import { stockShapeTops, type StockVolume } from '../../lib/geometry/stockShape';
 // cam3d stock (L0/L3): z-dexel stock field -- ONE interval per XY column.
 //
 // D-016: V1 is 3-axis with radially-monotone cutters, so every removal is an
@@ -51,6 +52,9 @@ export interface GridFrame {
   cell: number;
 }
 
+/** Optional single-owner storage, chosen before any arrays escape construction. */
+export type ColumnAllocator = (frame: GridFrame) => { top: Float32Array; bottom: Float32Array } | undefined;
+
 function assertFinite(v: number, label: string): void {
   if (!Number.isFinite(v)) {
     throw new Error(`ZDexelField: ${label} must be finite, got ${v}.`);
@@ -76,6 +80,9 @@ export class ZDexelField {
   readonly bottom: Float32Array;
   /** Exact maximum supplied to fromColumnTops, before f32 storage narrowing. */
   readonly coverageMaxTopZ: number | undefined;
+  /** Immutable raw surface of a box stock, retained after removal and cloning.
+   * Imported column tops alone do not establish an original raw surface. */
+  readonly originalBoxTopZ: number | undefined;
 
   /** Alias for `cell` matching the D-016 wording. */
   get effectiveCellSize(): number {
@@ -93,6 +100,7 @@ export class ZDexelField {
     top: Float32Array,
     bottom: Float32Array,
     coverageMaxTopZ?: number,
+    originalBoxTopZ?: number,
   ) {
     this.nx = nx;
     this.ny = ny;
@@ -104,6 +112,20 @@ export class ZDexelField {
     this.top = top;
     this.bottom = bottom;
     this.coverageMaxTopZ = coverageMaxTopZ;
+    this.originalBoxTopZ = originalBoxTopZ;
+  }
+
+  /** Initialize a loaded blank on the same budgeted grid as box stock. */
+  static fromStock(bounds: Box3, cell: number, volume?: StockVolume): ZDexelField {
+    const field = ZDexelField.fromBox(bounds, cell);
+    if (volume) {
+      const tops = stockShapeTops(volume, { x0: field.originX, y0: field.originY, nx: field.nx, ny: field.ny, cell: field.cell });
+      for (let k = 0; k < tops.length; k++) {
+        field.bottom[k] = Math.max(bounds.minZ, volume.min.z);
+        field.top[k] = tops[k] <= volume.min.z ? field.bottom[k] : Math.max(field.bottom[k], Math.min(bounds.maxZ, tops[k]));
+      }
+    }
+    return field;
   }
 
   /**
@@ -116,6 +138,7 @@ export class ZDexelField {
     bounds: Box3,
     requestedCellSize: number,
     budget: number = DEFAULT_CELL_BUDGET,
+    allocate?: ColumnAllocator,
   ): ZDexelField {
     for (const [v, label] of [
       [bounds.minX, 'bounds.minX'],
@@ -184,14 +207,16 @@ export class ZDexelField {
     }
 
     const n = nx * ny;
-    const top = new Float32Array(n);
-    const bottom = new Float32Array(n);
+    const storage = allocate?.({nx, ny, originX: bounds.minX, originY: bounds.minY, cell});
+    const top = storage?.top ?? new Float32Array(n);
+    const bottom = storage?.bottom ?? new Float32Array(n);
     // maxZ === minZ encodes an everywhere-empty field via the canonical
     // top === bottom encoding; fill() keeps both arrays byte-deterministic.
     top.fill(Math.fround(bounds.maxZ));
     bottom.fill(Math.fround(bounds.minZ));
     return new ZDexelField(
       nx, ny, bounds.minX, bounds.minY, cell, requestedCellSize, warnings, top, bottom,
+      undefined, Math.fround(bounds.maxZ),
     );
   }
 
@@ -202,11 +227,12 @@ export class ZDexelField {
    * The tops array is COPIED; columns with top <= bottom are canonicalized
    * to the empty encoding (top === bottom).
    */
-  static fromColumnTops(frame: GridFrame, tops: ArrayLike<number>, bottom: number): ZDexelField {
+  static fromColumnTops(frame: GridFrame, tops: ArrayLike<number>, bottom: number, originalBoxTopZ?: number, allocate?: ColumnAllocator): ZDexelField {
     const { originX, originY, nx, ny, cell } = frame;
     assertFinite(originX, 'frame.originX');
     assertFinite(originY, 'frame.originY');
     assertFinite(bottom, 'bottom');
+    if (originalBoxTopZ !== undefined) assertFinite(originalBoxTopZ, 'originalBoxTopZ');
     if (!Number.isInteger(nx) || !Number.isInteger(ny) || nx < 1 || ny < 1) {
       throw new Error(`ZDexelField.fromColumnTops: nx/ny must be positive integers (${nx}, ${ny}).`);
     }
@@ -219,8 +245,9 @@ export class ZDexelField {
       );
     }
     const b = Math.fround(bottom);
-    const top = new Float32Array(nx * ny);
-    const bot = new Float32Array(nx * ny);
+    const storage = allocate?.(frame);
+    const top = storage?.top ?? new Float32Array(nx * ny);
+    const bot = storage?.bottom ?? new Float32Array(nx * ny);
     bot.fill(b);
     let coverageMaxTopZ = Number.NEGATIVE_INFINITY;
     for (let c = 0; c < tops.length; c++) {
@@ -232,7 +259,7 @@ export class ZDexelField {
       if (t > b && t > coverageMaxTopZ) coverageMaxTopZ = t;
     }
     return new ZDexelField(
-      nx, ny, originX, originY, cell, cell, [], top, bot, coverageMaxTopZ,
+      nx, ny, originX, originY, cell, cell, [], top, bot, coverageMaxTopZ, originalBoxTopZ,
     );
   }
 
@@ -253,6 +280,7 @@ export class ZDexelField {
       this.top.slice(),
       this.bottom.slice(),
       this.coverageMaxTopZ,
+      this.originalBoxTopZ,
     );
   }
 

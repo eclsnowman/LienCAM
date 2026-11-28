@@ -148,9 +148,12 @@ describe('jogStepWithinSoftLimits (machine coordinates)', () => {
   })
   it('inside the limits, or moving away from a limit, the step is unchanged', () => {
     expect(jogStepWithinSoftLimits(100, 1, Z)).toEqual({ kind: 'send' })
-    expect(jogStepWithinSoftLimits(128.1, 1, Z)).toEqual({ kind: 'send' })
     expect(jogStepWithinSoftLimits(129.1, -1, Z)).toEqual({ kind: 'send' })
     expect(jogStepWithinSoftLimits(0, 5, Z)).toEqual({ kind: 'send' })
+  })
+  it('a step ending exactly at either limit stops inside the margin', () => {
+    expect(jogStepWithinSoftLimits(128.1, 1, Z)).toEqual({ kind: 'clamped', deltaMm: 0.99, limitMm: 129.1 })
+    expect(jogStepWithinSoftLimits(1, -1, Z)).toEqual({ kind: 'clamped', deltaMm: -0.99, limitMm: 0 })
   })
   it('the minimum end clamps the same way', () => {
     expect(jogStepWithinSoftLimits(0.5, -1, Z)).toEqual({ kind: 'clamped', deltaMm: -0.49, limitMm: 0 })
@@ -212,4 +215,73 @@ describe('a step jog through the session never targets past a stated soft limit'
     expect(sent).toHaveBeenCalledTimes(1)
     expect(sent.mock.calls[0][1]).toBeCloseTo(0.19, 9)
   })
+})
+
+// Owner 2026-11-20: app travel inside the controller's soft boundary.
+it('keeps MDI and held jogging inside travel while home and setter use soft limits', async () => {
+  const { machineTravel, machineBoundaryProblem } = await import('../../types')
+  const { resolveMachineMotion, machinePositionEnvelope } = await import('../../lib/machine/resolvedMachineMotion')
+  const { startHeldJog } = await import('../../lib/machine/heldJog')
+  const { withAxisTravelAreaEdited } = await import('../../lib/machine/axisSoftLimitEdit')
+  const before = resolveMachineMotion({ machine: PROFILE, connectionKind: 'simulator' })
+  // The unchanged default: travel and controller limits coincide without new fields.
+  expect(before.envelope.x).toMatchObject({ min: 0, max: 738 })
+  expect(machineTravel(PROFILE).x).toBe(738)
+  const machine = { ...PROFILE, controllerDefinition: withAxisTravelAreaEdited(PROFILE, 'X', 'max', 730) }
+  expect(machineBoundaryProblem(machine.controllerDefinition)).toBeNull()
+  const invalid = { ...machine.controllerDefinition!, axes: machine.controllerDefinition!.axes.map(a => a.axis === 'X' ? { ...a, softLimitMax: 729 } : a) }
+  expect(machineBoundaryProblem(invalid)).toBe('X soft limit must contain the travel area.')
+  const disabled = { ...machine, controllerDefinition: { ...machine.controllerDefinition!,
+    axes: machine.controllerDefinition!.axes.map(a => a.axis === 'X' ? { ...a, enabled: false } : a) } }
+  expect(machinePositionEnvelope(resolveMachineMotion({ machine: disabled, connectionKind: 'simulator' })).x).toBeNull()
+  const ctrl = await connectAtZ(machine, 100)
+  expect(ctrl.status().machinePos!.x).toBe(738)
+  expect(session.currentResolvedMachineMotion().envelope.x).toMatchObject({ min: 0, max: 730, homePositionMm: 738 })
+  expect(session.currentResolvedMachineMotion().axes.x.controller).toMatchObject({ min: 0, max: 738 })
+  expect(ctrl.jog('X', -9, 6000)).toBe(true)
+  await vi.advanceTimersByTimeAsync(10_000)
+  session.sendMdiLine('G21 G90 G53 G0 X735')
+  await vi.advanceTimersByTimeAsync(100)
+  expect(consoleTexts().join(' ')).toContain('outside the X travel 0..730')
+  expect(ctrl.status().machinePos!.x).toBeCloseTo(729, 6)
+  const held = startHeldJog('X', 1, 600, () => {}, () => {})
+  expect(await held.started).toBe(true)
+  await vi.advanceTimersByTimeAsync(5000)
+  held.stop()
+  expect(ctrl.status().machinePos!.x).toBeCloseTo(730, 6)
+  const nativeStart = vi.fn(async () => true)
+  ctrl.jogStartContinuous = nativeStart
+  ctrl.capabilities.boundedHeldJog = true
+  ctrl.jogHold = vi.fn()
+  ctrl.jogStop = vi.fn()
+  const native = startHeldJog('X', 1, 600, () => {}, () => {})
+  expect(await native.started).toBe(true)
+  expect(nativeStart).toHaveBeenCalledWith('X', 1, 600, 730)
+  native.stop()
+  ctrl.capabilities.boundedHeldJog = false
+  nativeStart.mockClear()
+  const olderBackend = startHeldJog('X', 1, 600, () => {}, () => {})
+  expect(await olderBackend.started).toBe(true)
+  expect(nativeStart).not.toHaveBeenCalled()
+  olderBackend.stop()
+  delete ctrl.capabilities.boundedHeldJog
+  expect(ctrl.status().machinePos!.x).toBeCloseTo(730, 6)
+  for (const axis of ['X', 'Y', 'Z'] as const) expect(session.setWorkOffsetValue('G54', axis, 0)).toBe(true)
+  await vi.advanceTimersByTimeAsync(500)
+  useMachineControl.getState().setActiveWcs('G54')
+  ctrl.capabilities.gcodeText = false
+  expect(session.sendMdiLine('G21 G91 G28 X0')).toBe(true)
+  await vi.advanceTimersByTimeAsync(10_000)
+  ctrl.capabilities.gcodeText = true
+  expect(ctrl.status().machinePos!.x).toBeCloseTo(738, 6)
+  expect(session.toolSetterPlanContext({} as Parameters<typeof session.toolSetterPlanContext>[0]).envelope.x).toMatchObject({ min: 0, max: 738 })
+  expect(useMachineControl.getState().alarm).toBeNull()
+  // Default definitions retain main's three-argument continuous-jog request.
+  install(PROFILE)
+  nativeStart.mockClear()
+  ctrl.capabilities.boundedHeldJog = true
+  const defaultHeld = startHeldJog('X', -1, 600, () => {}, () => {})
+  expect(await defaultHeld.started).toBe(true)
+  expect(JSON.stringify(nativeStart.mock.calls)).toBe('[["X",-1,600]]')
+  defaultHeld.stop()
 })

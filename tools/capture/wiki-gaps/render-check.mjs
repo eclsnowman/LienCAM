@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 // WO-2709: rendered-page check of wiki pages that show the new pictures.
 // A small GitHub-like render (headings, paragraphs, lists, blockquotes,
 // markdown images, inline <img>, bold/code/links) - enough to prove every
@@ -13,9 +14,9 @@ import { waitForCpu } from './p2-lib.mjs'
 const WIKI = path.resolve('docs/wiki')
 const argv = process.argv.slice(2)
 const outIndex = argv.indexOf('--out')
-const DEST = outIndex >= 0 ? path.resolve(argv[outIndex + 1]) : path.resolve('src/tests/evidence/WO-2709/rendered')
+const DEST = outIndex >= 0 ? path.resolve(argv[outIndex + 1]) : path.resolve('.test-scratch/src/tests/evidence/WO-2709/rendered')
 if (outIndex >= 0) argv.splice(outIndex, 2)
-fs.mkdirSync(DEST, { recursive: true })
+fs.mkdirSync(runEvidencePath(DEST), { recursive: true })
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const inline = (t) => esc(t)
   .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img alt="${alt}" src="${src}">`)
@@ -50,12 +51,12 @@ try {
   for (const name of argv) {
     const html = `<!doctype html><meta charset="utf-8"><base href="${pathToFileURL(WIKI + path.sep).href}"><style>${css}</style><main>${render(fs.readFileSync(path.join(WIKI, name + '.md'), 'utf8'))}</main>`
     const file = path.join(DEST, name + '.html')
-    fs.writeFileSync(file, html)
+    fs.writeFileSync(runEvidencePath(file), html)
     await page.goto(pathToFileURL(file).href)
     await page.waitForLoadState('load')
     const imgs = await page.evaluate(() => [...document.images].map((i) => ({ src: i.getAttribute('src'), ok: i.complete && i.naturalWidth > 0, w: i.naturalWidth, shownW: Math.round(i.getBoundingClientRect().width) })))
     const bad = imgs.filter((i) => !i.ok)
-    await page.screenshot({ path: path.join(DEST, name + '.png'), fullPage: true })
+    await page.screenshot({ path: runEvidencePath(path.join(DEST, name + '.png')), fullPage: true })
     console.log(name, imgs.length, 'images', bad.length ? 'BROKEN ' + JSON.stringify(bad) : 'all load', JSON.stringify(imgs))
     if (bad.length) process.exitCode = 1
   }

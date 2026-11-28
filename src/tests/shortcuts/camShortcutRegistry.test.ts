@@ -1,5 +1,8 @@
 // WO-3257: the CAM shortcut registry, pure. The defaults, how a key press is matched, the
 // conflict rule, how a stored blob is read, and the printable text.
+// WO-3376 repin: the CAM rows now live in the ONE command key map (commandShortcutOverrides), keyed
+// by command id ('toolpath.generate', 'toolpath.generateAll', 'toolpath.newOperation'), each value a
+// key spelling ('R', 'Shift+G') or null. Same rules, the stored shape changed (ADR-0040: no shim).
 
 import { describe, it, expect } from 'vitest'
 import {
@@ -10,19 +13,19 @@ import {
   editCamShortcut,
   effectiveCamBindings,
   matchCamShortcut,
-  readCamShortcutOverrides,
+  readCommandShortcutOverrides,
   restoreAllCamShortcuts,
   type CamShortcutKeyEvent,
-  type CamShortcutOverrides,
+  type CommandShortcutOverrides,
 } from '../../lib/shortcuts/camShortcutRegistry'
 
 const press = (key: string, extra: Partial<CamShortcutKeyEvent> = {}): CamShortcutKeyEvent => ({
   key, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...extra,
 })
 
-const rForSelected: CamShortcutOverrides = {
+const rForSelected: CommandShortcutOverrides = {
   version: 1,
-  bindings: { computeOperationToolpath: { key: 'r', shift: false } },
+  bindings: { 'toolpath.generate': 'R' },
 }
 
 describe('camShortcutRegistry defaults', () => {
@@ -82,7 +85,7 @@ describe('camShortcutRegistry matching', () => {
   })
 
   it('leaves an unassigned row without a key', () => {
-    const cleared: CamShortcutOverrides = { version: 1, bindings: { 'openModal:new-operation': null } }
+    const cleared: CommandShortcutOverrides = { version: 1, bindings: { 'toolpath.newOperation': null } }
     expect(matchCamShortcut(press('n'), cleared)).toBeNull()
     expect(matchCamShortcut(press('g'), cleared)).toBe('computeOperationToolpath')
   })
@@ -131,7 +134,7 @@ describe('camShortcutRegistry conflicts', () => {
 
 describe('camShortcutRegistry stored blob', () => {
   it('reads a well formed blob and normalises it', () => {
-    expect(readCamShortcutOverrides(rForSelected)).toEqual(rForSelected)
+    expect(readCommandShortcutOverrides(rForSelected)).toEqual(rForSelected)
     expect(effectiveCamBindings(rForSelected).computeOperationToolpath).toEqual({ key: 'r', shift: false })
     expect(effectiveCamBindings(rForSelected).computeAllToolpaths).toEqual({ key: 'g', shift: true })
   })
@@ -139,17 +142,26 @@ describe('camShortcutRegistry stored blob', () => {
   it('falls back to every default for malformed or duplicate data', () => {
     const bad: unknown[] = [
       'text', 7, [], { version: 2, bindings: {} }, { version: 1 }, { version: 1, bindings: [] },
-      { version: 1, bindings: { computeOperationToolpath: { key: 'rr', shift: false } } },
-      { version: 1, bindings: { computeOperationToolpath: { key: 'r' } } },
-      { version: 1, bindings: { unknownAction: null } },
-      { version: 1, bindings: { computeOperationToolpath: { key: 'q', shift: false }, computeAllToolpaths: { key: 'q', shift: false } } },
-      { version: 1, bindings: { computeOperationToolpath: { key: 'g', shift: true } } },
+      { version: 1, bindings: { 'toolpath.generate': 'RR' } },
+      { version: 1, bindings: { 'toolpath.generate': { key: 'r', shift: false } } },
+      { version: 1, bindings: { 'toolpath.generate': '' } },
+      { version: 1, bindings: { 'toolpath.generate': 'Mod+R' } },
+      { version: 1, bindings: { 'toolpath.generate': 'Q', 'toolpath.generateAll': 'Q' } },
+      { version: 1, bindings: { 'toolpath.generate': 'Shift+G' } },
     ]
     for (const raw of bad) {
-      expect(readCamShortcutOverrides(raw)).toBeNull()
+      expect(readCommandShortcutOverrides(raw)).toBeNull()
       expect(matchCamShortcut(press('g'), raw)).toBe('computeOperationToolpath')
       expect(matchCamShortcut(press('G', { shiftKey: true }), raw)).toBe('computeAllToolpaths')
     }
+  })
+
+  it('keeps the keys of other commands in the one map and leaves the CAM rows alone', () => {
+    const mixed = { version: 1, bindings: { 'workspace.setup': 'F1', 'search.focus': null } }
+    expect(readCommandShortcutOverrides(mixed)).toEqual(mixed)
+    expect(matchCamShortcut(press('g'), mixed)).toBe('computeOperationToolpath')
+    const edit = editCamShortcut(mixed, 'computeOperationToolpath', { key: 'r', shift: false })
+    expect(edit.ok && edit.overrides).toEqual({ version: 1, bindings: { 'workspace.setup': 'F1', 'search.focus': null, 'toolpath.generate': 'R' } })
   })
 
   it('a deliberate edit replaces a malformed blob with a fresh valid one', () => {
@@ -184,7 +196,7 @@ describe('camShortcutRegistry printable text', () => {
   })
 
   it('prints a remapped and an unassigned row', () => {
-    const raw: CamShortcutOverrides = { version: 1, bindings: { computeOperationToolpath: { key: 'r', shift: false }, 'openModal:new-operation': null } }
+    const raw: CommandShortcutOverrides = { version: 1, bindings: { 'toolpath.generate': 'R', 'toolpath.newOperation': null } }
     const text = camShortcutMapText(raw, words)
     expect(text).toContain('Generate selected operation: R')
     expect(text).toContain('New operation: Unassigned')

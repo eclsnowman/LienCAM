@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
-//
-// WO-1573: a body marked workholding (WO-1572's setGeometryWorkholding /
-// isWorkholdingGeometry) must (1) draw in its own muted viewport style,
-// distinct from a part or stock, (2) show in its own group in the design
-// tree, and (3) get a Workholding toggle on the Properties panel that drives
-// the same store action. The move/rotate gizmo needs no change (it already
-// keys off the part group's origin/proxy convention, not any geometry flag)
-// -- covered here by asserting a workholding body still resolves the same
-// direct-attach pivot convention addSTL bakes into every recentred mesh.
-//
-// jsdom's built-in localStorage is broken under vitest's node launch flags,
-// and the Zustand store uses persist() which writes on every set(). Install a
-// minimal in-memory Storage shim BEFORE importing the store (same
-// scaffolding as PropertiesPanelGeoSwatch.test.tsx / DesignTreeAutoStock.smoke.test.tsx).
+// Retained workholding marking, grouping, viewport styling and gizmo pivot.
+// Mark/unmark is on the New UI ribbon; the Classic Properties toggle is gone.
+
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -41,8 +30,9 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
   removeCachedStep: vi.fn(async () => {}),
 }))
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection, WorkholdingSection } = await import('../../ui2/setup/sections')
+const { browserFrame } = await import('../../ui2/browser/frameState')
+const { Ribbon } = await import('../../ui2/shell/RibbonBand')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { CNCViewport } = await import('../../lib/viewport/CNCViewport')
@@ -52,6 +42,7 @@ afterEach(cleanup)
 beforeEach(() => {
   act(() => {
     useCamStore.getState().newProject()
+    browserFrame.reset()
     useUiPrefs.setState({
       treeStockExpanded: true, treeGeometryExpanded: true, treeSetupsExpanded: true,
       collapsedPartIds: [], collapsedFolderIds: [], collapsedNestIds: [],
@@ -73,95 +64,44 @@ function meshGeo(over: Partial<ImportedGeometry> = {}): ImportedGeometry {
   } as ImportedGeometry
 }
 
-describe('WO-1573: Properties panel Workholding toggle', () => {
-  it('renders Off for an ordinary part and calls setGeometryWorkholding + the viewport recolor on click', () => {
+// Owner 2026-10-31 / ADR-0040: mark/unmark lives on the Browser row menu.
+function showParts() { render(<><Ribbon active="setup" captions /><PartsSection /><WorkholdingSection /></>) }
+function mark(id: string, holding: boolean) {
+  fireEvent.click(screen.getByTestId(`browser-row-${holding ? 'holding-part:loose:' : 'part:'}${id}`))
+  fireEvent.click(screen.getByTestId('ui2-ribbon-workholding.mark'))
+}
+describe('New UI workholding marking and grouping', () => {
+  it('marks and unmarks through the real menus and recolors the live viewport', () => {
     const geo = meshGeo()
     const setPartWorkholding = vi.fn()
-    act(() => {
-      useCamStore.getState().addGeometry(geo)
-      useCamStore.getState().setSelectedGeometry(geo.id)
-    })
+    act(() => useCamStore.getState().addGeometry(geo))
     ;(window as unknown as { __cncViewport: unknown }).__cncViewport = { setPartWorkholding }
-
-    render(<PropertiesPanel />)
-    const row = screen.getByTestId('geo-workholding-toggle-row')
-    const checkbox = within(row).getByTestId('geo-workholding-toggle') as HTMLInputElement
-    expect(checkbox.checked).toBe(false)
-    expect(within(row).getByText('Off')).toBeTruthy()
-
-    fireEvent.click(checkbox)
-
-    const marked = useCamStore.getState().project.geometry.find((g) => g.id === geo.id)
-    expect(marked?.workholding).toBe(true)
+    showParts()
+    mark(geo.id, false)
+    expect(useCamStore.getState().project.geometry.find(g => g.id === geo.id)?.workholding).toBe(true)
     expect(setPartWorkholding).toHaveBeenCalledWith(geo.id, true, geo.color)
-    expect(within(screen.getByTestId('geo-workholding-toggle-row')).getByText('On')).toBeTruthy()
-
-    // Toggling back off writes the mark false and recolors again.
-    fireEvent.click(screen.getByTestId('geo-workholding-toggle'))
-    const unmarked = useCamStore.getState().project.geometry.find((g) => g.id === geo.id)
-    // setGeometryWorkholding clears the mark to undefined, not false (WO-1572).
-    expect(unmarked?.workholding).toBeUndefined()
+    expect(screen.queryByTestId(`browser-row-part:${geo.id}`)).toBeNull()
+    expect(screen.getByTestId(`browser-row-holding-part:loose:${geo.id}`)).toBeTruthy()
+    mark(geo.id, true)
+    expect(useCamStore.getState().project.geometry.find(g => g.id === geo.id)?.workholding).toBeUndefined()
     expect(setPartWorkholding).toHaveBeenLastCalledWith(geo.id, false, geo.color)
+    expect(screen.getByTestId(`browser-row-part:${geo.id}`)).toBeTruthy()
   })
-
-  it('a body already marked workholding renders On', () => {
-    const geo = meshGeo({ workholding: true })
+  it('keeps marked bodies in Workholding and ordinary parts outside it', () => {
     act(() => {
-      useCamStore.getState().addGeometry(geo)
-      useCamStore.getState().setSelectedGeometry(geo.id)
+      useCamStore.getState().addGeometry(meshGeo({ id: 'part-1', name: 'Bracket' }))
+      useCamStore.getState().addGeometry(meshGeo({ id: 'vise-1', name: 'Holding body', workholding: true }))
     })
-    render(<PropertiesPanel />)
-    const row = screen.getByTestId('geo-workholding-toggle-row')
-    expect((within(row).getByTestId('geo-workholding-toggle') as HTMLInputElement).checked).toBe(true)
-    expect(within(row).getByText('On')).toBeTruthy()
-  })
-})
-
-describe('WO-1573: design tree groups workholding separately', () => {
-  it('a plain part renders at the root; a workholding-marked body renders inside the Workholding group instead', () => {
-    const part = meshGeo({ id: 'part-1', name: 'Bracket' })
-    const vise = meshGeo({ id: 'vise-1', name: 'Kurt vise', workholding: true })
-    act(() => {
-      useCamStore.getState().addGeometry(part)
-      useCamStore.getState().addGeometry(vise)
-    })
-    render(<DesignTree />)
-
-    const group = screen.getByTestId('tree-workholding-group')
-    expect(within(group).getByText('Kurt vise')).toBeTruthy()
+    showParts()
+    const group = screen.getByTestId('browser-section-workholding')
+    expect(within(group).getByText('Holding body')).toBeTruthy()
     expect(within(group).queryByText('Bracket')).toBeNull()
-
-    // The plain part sits outside the workholding group.
-    const geometrySection = screen.getByTestId('geometry-section')
-    expect(within(geometrySection).getByText('Bracket')).toBeTruthy()
-    expect(group.contains(within(geometrySection).getByText('Bracket'))).toBe(false)
-
-    // Collapsing the group hides its contents (reuses the folder-collapse
-    // affordance) without touching the plain part row.
-    fireEvent.click(screen.getByTestId('tree-workholding-row'))
-    expect(within(screen.getByTestId('tree-workholding-group')).queryByText('Kurt vise')).toBeNull()
+    expect(within(screen.getByTestId('browser-section-parts')).getByText('Bracket')).toBeTruthy()
+    fireEvent.click(group.querySelector('button')!)
+    expect(within(group).queryByText('Holding body')).toBeNull()
     expect(screen.getByText('Bracket')).toBeTruthy()
   })
-
-  it('toggling the mark through the real store action moves the row between the two locations', () => {
-    const geo = meshGeo({ id: 'geo-2', name: 'Toggle Body' })
-    act(() => { useCamStore.getState().addGeometry(geo) })
-    render(<DesignTree />)
-
-    expect(screen.queryByTestId('tree-workholding-group')).toBeNull()
-    expect(screen.getByText('Toggle Body')).toBeTruthy()
-
-    act(() => { useCamStore.getState().setGeometryWorkholding(geo.id, true) })
-    expect(within(screen.getByTestId('tree-workholding-group')).getByText('Toggle Body')).toBeTruthy()
-
-    act(() => { useCamStore.getState().setGeometryWorkholding(geo.id, false) })
-    expect(screen.queryByTestId('tree-workholding-group')).toBeNull()
-    expect(screen.getByText('Toggle Body')).toBeTruthy()
-  })
 })
-
-// ---- Viewport style + gizmo (real CNCViewport prototype methods over a
-// minimal instance -- same harness shape as geometry3dMoveGizmoPivot.test.ts) ----
 
 class FakeTransformControls {
   object: THREE.Object3D | undefined
@@ -250,7 +190,8 @@ const WORKHOLDING_HEX = (CNCViewport as unknown as { WORKHOLDING_BODY_HEX: strin
 
 describe('WO-1573: CNCViewport paints a workholding body in its own muted style', () => {
   beforeEach(() => {
-    act(() => { useCamStore.getState().newProject() })
+    act(() => { useCamStore.getState().newProject()
+    browserFrame.reset() })
   })
 
   it('a workholding-marked row gets the fixed muted fill on import, distinct from an ordinary part', async () => {

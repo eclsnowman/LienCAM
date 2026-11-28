@@ -23,9 +23,11 @@ export const UCCNC_CONFIG: PostConfig = {
   builtin: true,
   capabilities: {
     arcs: true, // arcs enabled: feed runs collapse to G2/G3 with I/J offsets
+    planeArcs: true,
     arcFullCircle: false, // collapse splits at 180deg; never a 360deg arc
     arcCenterMode: 'ijk',
     cannedCycles: true, // capable, but unused while emission is linear
+    toolLengthRegisters: true,
     toolChange: 'm6',
     workOffsets: { g54_59: true, extended: false, g10: true },
     feedMode: 'g94',
@@ -72,7 +74,7 @@ export const UCCNC_CONFIG: PostConfig = {
     // Spindle-on settle dwell in MILLISECONDS (0 = no dwell).
     dwellMs: 0,
     // WO-2437: an operator stop calls M2001, "Park Position to Screw Down
-    // Material", then M0 - exactly what Fusion's UCCNC post writes. The
+    // Material", then M0 - exactly what a CAM UCCNC post writes. The
     // machine's own M2001 parks and prompts; LienCAM's Control runs the macro
     // bound to M2001; an M0 in the file stops separately after the macro.
     operatorStopMacro: 'M2001',

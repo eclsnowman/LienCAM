@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { freeCapturePort } from './port.mjs'
 
 const DEFAULT_SERVER_TIMEOUT_MS = 90_000
 const DEFAULT_MINIMUM_BYTES = 1_024
@@ -28,7 +30,7 @@ function requestAnswers(url) {
 async function waitForServer(url, server, timeoutMs, output, childReportedReady) {
   const startedAt = Date.now()
   while (Date.now() - startedAt <= timeoutMs) {
-    if (server.exitCode !== null) {
+    if (server.exitCode !== null || server.signalCode !== null) {
       throw new Error(
         `CAPTURE SERVER HARD-FAIL: vite exited with code ${server.exitCode} before ${url} answered\n${output()}`,
       )
@@ -40,7 +42,7 @@ async function waitForServer(url, server, timeoutMs, output, childReportedReady)
 }
 
 async function waitForExit(server, timeoutMs) {
-  if (server.exitCode !== null) return true
+  if (server.exitCode !== null || server.signalCode !== null) return true
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), timeoutMs)
     server.once('exit', () => {
@@ -51,7 +53,7 @@ async function waitForExit(server, timeoutMs) {
 }
 
 async function stopProcessTree(server) {
-  if (!server.pid || server.exitCode !== null) return
+  if (!server.pid || server.exitCode !== null || server.signalCode !== null) return
 
   if (process.platform === 'win32') {
     await new Promise((resolve) => {
@@ -80,6 +82,49 @@ async function stopProcessTree(server) {
   await waitForExit(server, 5_000)
 }
 
+const WARM_PATH = '?newui=1'
+const WARM_QUIET_MS = 3_000
+const WARM_TIMEOUT_MS = 240_000
+/** What a drawn New UI page always holds: the view, or the gallery on its own route. */
+const WARM_SHELL = '[data-testid="ui2-view"], [data-testid="ui2-gallery"], [data-testid="ui2-tab-design"]'
+
+/**
+ * A fresh checkout's first page load makes Vite optimise the dependencies it meets and then reload
+ * the page. Under a test that reload lands mid-step ("Execution context was destroyed... navigation").
+ * So, before the caller's first page, one throwaway page loads the app here and stays until no
+ * reload has come for a quiet window. A warm-up that cannot finish is logged and the run goes on.
+ * Pass `warm: false` to skip it, or a path to warm another page.
+ */
+async function warmDeps(baseUrl, warmPath) {
+  const startedAt = Date.now()
+  let browser
+  try {
+    const { chromium } = await import('playwright')
+    browser = await chromium.launch({ headless: true, executablePath: process.env.PW_CHROMIUM || undefined })
+    const page = await browser.newPage()
+    let lastNav = Date.now()
+    page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) lastNav = Date.now() })
+    await page.goto(new URL(warmPath, baseUrl).toString(), { timeout: WARM_TIMEOUT_MS })
+    // A quiet network before the shell draws can precede its late imports.
+    // Start the existing quiet window after app readiness, so a cold optimizer
+    // reload settles on the throwaway page instead of interrupting the test.
+    const left = Math.max(1_000, WARM_TIMEOUT_MS - (Date.now() - startedAt))
+    await page.locator(WARM_SHELL).first().waitFor({ state: 'attached', timeout: left })
+      .catch(() => console.log(`[capture] warm-up: the app shell did not draw in ${WARM_TIMEOUT_MS} ms`))
+    lastNav = Date.now()
+    while (Date.now() - startedAt < WARM_TIMEOUT_MS) {
+      await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => undefined)
+      if (Date.now() - lastNav >= WARM_QUIET_MS) break
+      await page.waitForTimeout(500)
+    }
+    console.log(`[capture] dependencies warm in ${Date.now() - startedAt} ms`)
+  } catch (error) {
+    console.log(`[capture] warm-up skipped: ${error instanceof Error ? error.message.split('\n')[0] : error}`)
+  } finally {
+    await browser?.close().catch(() => undefined)
+  }
+}
+
 /**
  * Run a capture against this checkout's own Vite process. The callback shape
  * makes teardown part of the helper instead of an obligation each caller can
@@ -90,6 +135,8 @@ export async function withViteCaptureServer({
   repoRoot = process.cwd(),
   host = '127.0.0.1',
   timeoutMs = DEFAULT_SERVER_TIMEOUT_MS,
+  warm = true,
+  watch = true,
 }, run) {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new TypeError('CAPTURE SERVER HARD-FAIL: caller must supply a dedicated integer port from 1 to 65535')
@@ -105,21 +152,19 @@ export async function withViteCaptureServer({
   }
 
   const baseUrl = `http://${host}:${port}/`
-  if (await requestAnswers(baseUrl)) {
-    throw new Error(
-      `CAPTURE SERVER HARD-FAIL: dedicated port ${port} already answers at ${baseUrl} before branch Vite was started`,
-    )
-  }
+  await freeCapturePort({ root, host, port, baseUrl })
 
+  const startedAt = Date.now()
   const server = spawn(process.execPath, [
-    viteEntry,
-    '--host', host,
-    '--port', String(port),
-    '--strictPort',
+    fileURLToPath(new URL('./server.mjs', import.meta.url)),
+    JSON.stringify({ root, host, port, watch }),
   ], {
     cwd: root,
+    // its own dependency cache: side-by-side servers on one cache re-optimise over each other and
+    // reload each other's pages mid-test (vite.config.mts reads this)
+    env: { ...process.env, LIENCAM_VITE_CACHE_DIR: path.join(root, '.vite-cache', `capture-${port}`) },
     detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   })
 
@@ -139,11 +184,11 @@ export async function withViteCaptureServer({
       server,
       timeoutMs,
       () => serverOutput,
-      // Vite 8 colours the number even on a pipe; strip ANSI before matching.
-      () => /\bready in \d+ ms\b/i.test(serverOutput.replace(/\x1b\[[0-9;]*m/g, '')),
+      () => serverOutput.includes('CAPTURE_DEPENDENCIES_SETTLED'),
     )
-    console.log(`[capture] branch server answered at ${baseUrl}`)
-    return await run({ baseUrl, server })
+    console.log(`[capture] branch server answered at ${baseUrl} in ${Date.now() - startedAt} ms`)
+    if (warm) await warmDeps(baseUrl, warm === true ? WARM_PATH : warm)
+    return await run({ baseUrl, server, output: () => serverOutput })
   } finally {
     await stopProcessTree(server)
     console.log(`[capture] branch server stopped at ${baseUrl}`)
@@ -329,6 +374,18 @@ export async function captureProvenancedScreenshot({
   if (proven !== true) {
     throw new Error(
       `PROVENANCE HARD-FAIL before ${shotName}: the live page did not satisfy this capture's predicate; no PNG was written`,
+    )
+  }
+
+  // Owner 2026-11-25 (P0-334): evidence pictures must show the operator's screen.
+  // Check the address as well as the DOM, including a dev route before React mounts.
+  const testControls = await page.evaluate(() =>
+    new URLSearchParams(window.location.search).getAll('dev').includes('1') ||
+    document.querySelector('[data-testid="ui2-devbar"]') !== null,
+  )
+  if (testControls) {
+    throw new Error(
+      `CAPTURE HARD-FAIL before ${shotName}: test controls are enabled; load the operator route without dev=1; no PNG was written`,
     )
   }
 

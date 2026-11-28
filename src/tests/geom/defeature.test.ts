@@ -221,7 +221,8 @@ describe('GEO-6 defeature (real occt-wasm kernel)', () => {
       expect(r.report!.failed).toBe(1)
       const failed = r.report!.items.filter((i) => !i.healed)
       expect(failed.length).toBe(1)
-      expect(String(failed[0].reason)).toContain('debug fault')
+      const detail = JSON.parse(String(r.diagnostics[0]?.params?.detail ?? '{}'))
+      expect(String(detail.report.items.filter((i: { healed: boolean }) => !i.healed)[0].reason)).toContain('debug fault')
     } finally {
       engine.debugSetDefeatureFault(null)
     }
@@ -248,10 +249,10 @@ describe('GEO-6 defeature (real occt-wasm kernel)', () => {
         featureKeys: [feature.featureKey],
       })
       expect(result.ok).toBe(false)
-      const reason = String(result.diagnostics[0]?.params?.reason ?? '')
-      expect(reason).toContain('0 of 1 removable feature(s) healed')
-      expect(reason).toContain(feature.featureKey)
-      expect(reason).toContain('debug fault')
+      const detail = String(result.diagnostics[0]?.params?.detail ?? '')
+      expect(detail).toContain('0 of 1 removable feature(s) healed')
+      expect(detail).toContain(feature.featureKey)
+      expect(detail).toContain('debug fault')
     } finally {
       engine.debugSetDefeatureFault(null)
     }

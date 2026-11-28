@@ -9,6 +9,7 @@
  */
 
 import type { ImportedGeometry, NestRecord, Vec2 } from '../../../types/index'
+import { assembleR2000Dxf, FIRST_ENTITY_HANDLE, MODEL_SPACE_BLOCK_RECORD, sanitizeDxfAscii } from '../../drawing/dxfR2000'
 import { transformRing } from './placement'
 
 export const SHEET_LAYER = 'SHEET'
@@ -97,7 +98,7 @@ function sheetRing(m: SheetExportModel): Vec2[] {
 }
 
 function dxfText(s: string): string {
-  return s.replace(/[\r\n]+/g, ' ')
+  return sanitizeDxfAscii(s.replace(/[\r\n]+/g, ' '))
 }
 
 export function sheetToDxf(m: SheetExportModel): string {
@@ -105,21 +106,11 @@ export function sheetToDxf(m: SheetExportModel): string {
   const g = (code: number, value: string | number): void => {
     out.push(String(code), typeof value === 'number' ? num(value) : value)
   }
-  g(0, 'SECTION'); g(2, 'HEADER')
-  g(9, '$ACADVER'); g(1, 'AC1015')
-  g(9, '$INSUNITS'); g(70, '4')
-  g(0, 'ENDSEC')
-  g(0, 'SECTION'); g(2, 'TABLES')
-  g(0, 'TABLE'); g(2, 'LAYER'); g(70, '4')
-  const layers: [string, number][] = [[SHEET_LAYER, 7], [PARTS_LAYER, 3], [HOLES_LAYER, 5], [LABELS_LAYER, 2]]
-  for (const [name, color] of layers) {
-    g(0, 'LAYER'); g(2, name); g(70, '0'); g(62, String(color)); g(6, 'CONTINUOUS')
-  }
-  g(0, 'ENDTAB')
-  g(0, 'ENDSEC')
-  g(0, 'SECTION'); g(2, 'ENTITIES')
+  let handle = FIRST_ENTITY_HANDLE
+  const nextHandle = (): string => (handle++).toString(16).toUpperCase()
   const poly = (layer: string, ring: Vec2[]): void => {
-    g(0, 'LWPOLYLINE'); g(100, 'AcDbEntity'); g(8, layer); g(100, 'AcDbPolyline')
+    g(0, 'LWPOLYLINE'); g(5, nextHandle()); g(330, MODEL_SPACE_BLOCK_RECORD)
+    g(100, 'AcDbEntity'); g(8, layer); g(100, 'AcDbPolyline')
     g(90, String(ring.length)); g(70, '1')
     for (const p of ring) { g(10, p.x); g(20, p.y) }
   }
@@ -129,12 +120,24 @@ export function sheetToDxf(m: SheetExportModel): string {
     poly(PARTS_LAYER, part.outer)
     for (const hole of part.holes) poly(HOLES_LAYER, hole)
     const c = centroid(part.outer)
-    g(0, 'TEXT'); g(100, 'AcDbEntity'); g(8, LABELS_LAYER); g(100, 'AcDbText')
+    g(0, 'TEXT'); g(5, nextHandle()); g(330, MODEL_SPACE_BLOCK_RECORD)
+    g(100, 'AcDbEntity'); g(8, LABELS_LAYER); g(100, 'AcDbText')
     g(10, c.x); g(20, c.y); g(30, '0'); g(40, h); g(1, dxfText(part.label))
+    g(100, 'AcDbText')
   }
-  g(0, 'ENDSEC')
-  g(0, 'EOF')
-  return out.join('\r\n') + '\r\n'
+  return assembleR2000Dxf({
+    layers: [
+      { name: SHEET_LAYER, color: 7 },
+      { name: PARTS_LAYER, color: 3 },
+      { name: HOLES_LAYER, color: 5 },
+      { name: LABELS_LAYER, color: 2 },
+    ],
+    entities: out.join('\r\n'),
+    nextHandle: handle,
+    eol: '\r\n',
+    insUnits: 4,
+    measurement: true,
+  })
 }
 
 function xmlEsc(s: string): string {

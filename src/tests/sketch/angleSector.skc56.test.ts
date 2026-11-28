@@ -287,7 +287,7 @@ function angleTestSketch(startDeg: number, candidate: number, reverseB = false):
       ...(reverseB ? { reverseB: true } : {}) },
   ]
   return {
-    id: 'sk', layerId: 'layer', entities: [l1, l2], constraints, dimensions,
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: [l1, l2], constraints, dimensions,
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
 }

@@ -2,6 +2,11 @@
 import type { Translation } from '../../index'
 
 const ui2ControlArrange: Translation<'ui2-control-arrange.wo3308'> = {
+  openTab: {
+    machine: 'Registerkarte Maschine \u00f6ffnen',
+    offsets: 'Registerkarte Nullpunkte \u00f6ffnen',
+    tools: 'Registerkarte Werkzeuge \u00f6ffnen',
+  },
   arrange: 'Anordnen',
   layout: 'Anordnung',
   layoutMenu: 'Anordnungsmenü',

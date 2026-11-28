@@ -1,8 +1,14 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2835 fix round 4: measure proof coverage without inventing missing geometry.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { typedMock } from '../support/typedMock'
+
+// This harness runs the real 3D kernel in-process; its fake Worker owns only
+// toolpathWorker messages. Row-worker fan-out has its own cam3d tests.
+vi.stubEnv('VITE_DROP_CONTACT_WORKERS', '0')
+afterAll(() => vi.unstubAllEnvs())
 import { controllerSettingNumber, type ToolpathMove, type Tool } from '../../types'
 
 import type { CachedStepDisplay, StepDisplayTessellation } from '../../lib/stepCache'
@@ -75,7 +81,7 @@ vi.mock('../../cam3d/input/stepTessellatorWorker', async () => {
   const wasmPath = nodePath.resolve(__dirname, '../../lib/cam/geometry/occt/model/vendor/occt-model.wasm')
   let tessellator: import('../../cam3d/input/types').StepTessellator | null = null
   const workerStepTessellator: import('../../cam3d/input/types').StepTessellator = async (bytes, params) => {
-    tessellator ??= makeOcctCoreTessellator(await loadOcctModel({ wasmBinary: readFileSync(wasmPath) }))
+    tessellator ??= makeOcctCoreTessellator(await loadOcctModel({ wasmBinary: readFileSync(fixturePath(wasmPath)) }))
     return tessellator(bytes, params)
   }
   return typedMock<typeof import('../../cam3d/input/stepTessellatorWorker')>({ workerStepTessellator })
@@ -105,6 +111,9 @@ vi.mock('../../cam3d/integration/airFeedOverRemovedStock', async (importOriginal
   } })
 })
 
+// This in-process Worker speaks only the toolpath protocol, not row-pool RPCs.
+vi.stubEnv('VITE_DROP_CONTACT_WORKERS', '0')
+
 const { useCamStore, smartHeightStockBounds, setupProvenStockId } = await import('../../store')
 const { ensureClipperReady } = await import('../../lib/cam/face2d/clipperOffset')
 
@@ -131,6 +140,11 @@ g.self = { postMessage: (m: unknown) => { activeShim?.onmessage?.({ data: m }) }
 await import('../../lib/cam/toolpathWorker')
 const workerSelf = g.self
 g.Worker = class {
+  constructor(url: string | URL) {
+    // Only the CAM transport is replaced. Other module workers are
+    // unavailable here and must use their production in-process fallback.
+    if (!String(url).includes('/toolpathWorker.')) throw new Error('Module worker unavailable in this test transport')
+  }
   onmessage: Handler = null
   onerror: Handler = null
   postMessage(data: unknown) { activeShim = this; void workerSelf.onmessage?.({ data }) }
@@ -162,7 +176,7 @@ const streams: CapturedStream[] = []
 const finishCallers: Record<string, unknown>[] = []
 const evidencePrefix = process.env.WO2835_EVIDENCE_PREFIX ?? 'round5'
 const witnessTargets: Record<string, number[]> = { 'Adaptive Clearing 1': [43467, 44351], '3D Finish 3': [11, 12] }
-const definition = JSON.parse(readFileSync('docs/machine/profiles/LienCNCV2.definition.json', 'utf8')).definition
+const definition = JSON.parse(readFileSync(fixturePath('docs/machine/profiles/LienCNCV2.definition.json'), 'utf8')).definition
 const number = (key: string) => controllerSettingNumber(definition.settings, 'uccnc', `Generalsettings.${key}`)!
 const cornerMm = number('Cornerserror')
 const linearMm = number('Linearerror')
@@ -200,7 +214,7 @@ function directionAngle(a: ToolpathMove, b: ToolpathMove, c: ToolpathMove): numb
 
 async function inspectSetup(index: number, lastName: string, control = false): Promise<void> {
   hopControl.off = control
-  const file = JSON.parse(readFileSync('Example Projects/Full Suite.camproject', 'utf8'))
+  const file = JSON.parse(readFileSync(fixturePath('Example Projects/Full Suite.camproject'), 'utf8'))
   if (control) for (const setup of (file.project ?? file).setups) for (const op of setup.operations) {
     op.linking = { ...op.linking, floorHopMm: 0 }
   }
@@ -296,9 +310,9 @@ beforeAll(async () => {
 
 afterAll(() => {
   if (process.env.WO2835_CAPTURE_CLEARANCE === '1') {
-    const file = JSON.parse(readFileSync('Example Projects/Full Suite.camproject', 'utf8'))
+    const file = JSON.parse(readFileSync(fixturePath('Example Projects/Full Suite.camproject'), 'utf8'))
     const project = file.project ?? file
-    const old = JSON.parse(gunzipSync(readFileSync('src/tests/evidence/WO-2835/round8-old-streams.json.gz')).toString())
+    const old = JSON.parse(gunzipSync(readFileSync(fixturePath('src/tests/fixtures/WO-2835/round8-old-streams.json.gz'))).toString())
     const time = (stream: CapturedStream) => {
       const op = project.setups.flatMap((s: { operations: { name: string; feedrateOverride?: object }[] }) => s.operations)
         .find((o: { name: string }) => o.name === stream.operation)
@@ -307,7 +321,7 @@ afterAll(() => {
         rates.fastTraverseRate ?? project.machine.rapidRate, rates.finishRate ?? project.machine.rapidRate,
         machineCutTimeMotion(project.machine))
     }
-    writeFileSync(`src/tests/evidence/WO-2835/${evidencePrefix}-time-comparison.json`, JSON.stringify({
+    writeFileSync(`.test-scratch/src/tests/evidence/WO-2835/${evidencePrefix}-time-comparison.json`, JSON.stringify({
       oldSource: old.source, newSource: process.env.WO2835_SOURCE, method: 'production runtime estimator; original project machine/feed settings; estimates, no board run',
       rows: streams.map(s => {
         const before = old.streams.find((v: CapturedStream) => v.operation === s.operation && v.control === s.control)
@@ -317,16 +331,16 @@ afterAll(() => {
     }, null, 2) + '\n')
   }
   if (process.env.WO2835_CAPTURE_CLEARANCE === '1') writeFileSync(
-    `src/tests/evidence/WO-2835/${evidencePrefix}-callers.json.gz`, gzipSync(JSON.stringify({
+    `.test-scratch/src/tests/evidence/WO-2835/${evidencePrefix}-callers.json.gz`, gzipSync(JSON.stringify({
       source: process.env.WO2835_SOURCE, finishCallers })))
   if (process.env.WO2835_CAPTURE_CLEARANCE === '1') writeFileSync(
-    `src/tests/evidence/WO-2835/${evidencePrefix}-seam-inputs.json.gz`, gzipSync(JSON.stringify(hopControl.inputs)))
+    `.test-scratch/src/tests/evidence/WO-2835/${evidencePrefix}-seam-inputs.json.gz`, gzipSync(JSON.stringify(hopControl.inputs)))
   if (process.env.WO2835_CAPTURE_CLEARANCE === '1') writeFileSync(
-    `src/tests/evidence/WO-2835/${evidencePrefix}-streams.json.gz`, gzipSync(JSON.stringify({ source: process.env.WO2835_SOURCE, streams })))
+    `.test-scratch/src/tests/evidence/WO-2835/${evidencePrefix}-streams.json.gz`, gzipSync(JSON.stringify({ source: process.env.WO2835_SOURCE, streams })))
   console.info('WO-2835 clearance coverage:', reports.map(r => ({ operation: r.operation, rapidSegments: r.rapidSegments, noncuttingCollisions: r.noncuttingCollisions, proofComplete: false })))
   // Evidence is opt-in; ordinary focused runs never dirty the checkout.
   if (process.env.WO2835_CAPTURE_CLEARANCE === '1') writeFileSync(
-    `src/tests/evidence/WO-2835/${evidencePrefix}-diagnostic.json`,
+    `.test-scratch/src/tests/evidence/WO-2835/${evidencePrefix}-diagnostic.json`,
     JSON.stringify({ source: process.env.WO2835_SOURCE, method: 'production computeOperationToolpath; sequential stock replay',
       controllerDefinition: 'docs/machine/profiles/LienCNCV2.definition.json',
       controller: { cornerMm, linearMm, stopDeg }, physicalBoardReadbackPerformed: false,
@@ -347,8 +361,8 @@ describe('WO-2835 production-entry assembly clearance diagnostic', () => {
   }
 })
 
-// Astra's requested continuous witness check. This fixture emits only straight
-// segments. At a fixed XY, solve the exact interval during which the flat
+// Astra's requested continuous witness check. Straight segments use this
+// solver; flat arcs use the exact arc branch of physicalSurfaceZ. At a fixed XY, solve the exact interval during which the flat
 // cutter covers it, then take the lowest tip on that interval. No grid,
 // sampled removal, lowest-Z whole-segment shortcut or cutting-role assumption.
 function flatPointSweepZ(a: ToolpathMove, b: ToolpathMove, x: number, y: number, radius: number): number {
@@ -375,7 +389,8 @@ describe('WO-2835 continuous stock witnesses (no represented-stock approximation
     it(`Adaptive Clearing 1: no rapid first cuts standing stock at (${point.x}, ${point.y})`, () => {
       const stream = streams.find(s => s.operation === 'Adaptive Clearing 1' && !s.control)!
       expect(stream.tool.type).toBe('flat_end_mill')
-      expect(stream.moves.every(m => m.type === 'feed' || m.type === 'rapid')).toBe(true)
+      // #930 smooths proved low-link junctions with flat arcs: use the exact arc oracle.
+      expect(stream.moves.every(m => ['feed', 'rapid', 'arc_cw', 'arc_ccw'].includes(m.type))).toBe(true)
       expect(point.x).toBeGreaterThan(stream.bounds.minX)
       expect(point.x).toBeLessThan(stream.bounds.maxX)
       expect(point.y).toBeGreaterThan(stream.bounds.minY)
@@ -384,7 +399,7 @@ describe('WO-2835 continuous stock witnesses (no represented-stock approximation
       const contacts: { moveIndex: number; previousTop: number; sweptTipZ: number }[] = []
       for (let i = 1; i < stream.moves.length; i++) {
         const move = stream.moves[i]
-        const z = flatPointSweepZ(stream.moves[i - 1], move, point.x, point.y, stream.tool.diameter / 2)
+        const z = physicalSurfaceZ(stream.moves[i - 1], move, point.x, point.y, stream.tool)
         if (move.type === 'rapid' && z < top - 1e-8 && top > stream.bounds.minZ) {
           contacts.push({ moveIndex: i, previousTop: top, sweptTipZ: z })
         }
@@ -399,16 +414,46 @@ describe('WO-2835 continuous stock witnesses (no represented-stock approximation
 
 // Round 8: continuous cutter surface at a fixed witness XY. Unlike the grid
 // diagnostic, all prior physical sweeps participate, including earlier G0s.
-// Flat arcs solve angular coverage exactly; ball sweeps minimize the analytic
-// lower sphere envelope on the clipped line interval (no ball arcs here).
+// Flat arcs solve angular coverage exactly; ball lines and helices minimize
+// the analytic lower sphere envelope over their continuous footprint.
 function physicalSurfaceZ(a: ToolpathMove, b: ToolpathMove, x: number, y: number, tool: Tool): number {
   const r = tool.diameter / 2, dz = b.z - a.z
   const ball = tool.type === 'ball_end_mill'
   if (b.type === 'arc_cw' || b.type === 'arc_ccw') {
-    expect(ball, 'Add an exact ball-arc oracle if this fixture gains one').toBe(false)
     const cx = b.cx!, cy = b.cy!, ar = Math.hypot(a.x - cx, a.y - cy)
     expect(Math.abs(ar - Math.hypot(b.x - cx, b.y - cy))).toBeLessThan(1e-6)
     const d = Math.hypot(x - cx, y - cy)
+    if (ball) {
+      // Owner C10a: judge the swept geometry, including fitted ball arcs.
+      const sign = b.type === 'arc_ccw' ? 1 : -1, start = Math.atan2(a.y - cy, a.x - cx)
+      let sweep = sign * (Math.atan2(b.y - cy, b.x - cx) - start)
+      while (sweep <= 0) sweep += 2 * Math.PI
+      const omega = sign * sweep, phi = Math.atan2(y - cy, x - cx), D = d * ar, A = r * r - d * d - ar * ar
+      if (D === 0) return A >= 0 ? Math.min(a.z, b.z) + r - Math.sqrt(A) : Infinity
+      let surface = Infinity
+      const visit = (t: number) => {
+        if (t < 0 || t > 1) return
+        const q = A + 2 * D * Math.cos(start + omega * t - phi)
+        if (q >= 0) surface = Math.min(surface, a.z + dz * t + r - Math.sqrt(q))
+      }
+      const angle = (cosine: number) => {
+        if (Math.abs(cosine) > 1 + 1e-12) return
+        const theta = Math.acos(Math.max(-1, Math.min(1, cosine)))
+        for (const side of [-1, 1]) for (let turn = -2; turn <= 2; turn++)
+          visit((phi + side * theta + 2 * Math.PI * turn - start) / omega)
+      }
+      visit(0); visit(1); angle(-A / (2 * D)) // Ends and footprint boundaries.
+      // g(t)=z(t)+r-sqrt(A+2D*cos(theta-phi)). Squaring g'=0 gives
+      // K*c^2 + 2D*dz^2*c + dz^2*A-K=0, c=cos(theta-phi).
+      // Both signs are harmless candidates; every evaluated pose is on the arc.
+      const K = D * D * omega * omega, B = 2 * D * dz * dz, C = dz * dz * A - K
+      const discriminant = B * B - 4 * K * C
+      if (discriminant >= 0) {
+        angle((-B + Math.sqrt(discriminant)) / (2 * K))
+        angle((-B - Math.sqrt(discriminant)) / (2 * K))
+      }
+      return surface
+    }
     if (d < 1e-15) return ar <= r ? Math.min(a.z, b.z) : Infinity
     const c = (d * d + ar * ar - r * r) / (2 * d * ar)
     if (c > 1) return Infinity
@@ -444,7 +489,7 @@ function physicalSurfaceZ(a: ToolpathMove, b: ToolpathMove, x: number, y: number
 describe('WO-2835 finish physical stock regression', () => {
   for (const control of [false, true]) {
     it(`3D Finish 3: no rapid first cuts stock at the 68 certified ball witnesses (hop ${control ? 'off' : 'on'})`, () => {
-      const certificates = JSON.parse(readFileSync('src/tests/evidence/WO-2835/round7-finish-volumes.json', 'utf8'))
+      const certificates = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2835/round7-finish-volumes.json'), 'utf8'))
       const points = certificates.inputs[0].records.filter((r: { controlHopOff: boolean }) => !r.controlHopOff)
         .map((r: { cylinder: { x: number; y: number } }) => r.cylinder)
       expect(points).toHaveLength(68)

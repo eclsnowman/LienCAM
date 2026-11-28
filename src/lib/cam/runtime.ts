@@ -1,3 +1,4 @@
+import { motionRoleClass } from '../heights/moveRoles'
 // Estimated execution ("cut") time for a computed toolpath.
 //
 // Walks ToolpathMove[] summing segmentLength / speed.
@@ -33,8 +34,8 @@
 // in the machine's motion limits (`CutTimeMotion`, built by machineCutTimeMotion
 // in src/lib/simulation/machineCutTimeMotion.ts) the estimate runs through the
 // same achievable-feed planner the feed-estimate panel uses (fitted to Operator's
-// measured runs, WO-1010/WO-1077). Without them it stays distance / feed - the
-// only honest number when the machine states no acceleration.
+// measured runs, WO-1010/WO-1077). machineCutTimeMotion supplies the shared
+// default for unstated axes; callers explicitly omitting motion use distance / feed.
 
 import type { ToolpathMove } from '../../types'
 import { estimateAchievableFeed, type AxisAccelerations } from '../simulation/achievableFeed'
@@ -55,6 +56,8 @@ export interface CutTimeMotion {
   linearUnification?: LinearUnification
   /** WO-2148: the machine facts this estimate used, in words, for display. */
   facts?: string[]
+  /** Architect 11-13: axes the machine states no acceleration for, which took the shared default. */
+  assumedAccelerationAxes?: string[]
 }
 
 interface XY { x: number; y: number }
@@ -106,6 +109,7 @@ function arcLengthXY(p0: XY, p1: XY, cx: number, cy: number, ccw: boolean): numb
 export function estimateRuntimeMs(
   moves: ToolpathMove[], rapidRate: number, fastTraverseRate: number = rapidRate,
   finishRate: number = rapidRate, motion?: CutTimeMotion | null,
+  caps?: { x?: number; y?: number; z?: number },
 ): number {
   if (!moves || moves.length === 0) return 0
   let dwellMs = 0
@@ -117,9 +121,9 @@ export function estimateRuntimeMs(
     }
     dwellMs += d
   }
-  const speedOf = (m: ToolpathMove, i: number): number => m.role === 'fast_traverse'
+  const speedOf = (m: ToolpathMove, i: number): number => motionRoleClass(m.role, m.motionRole) === 'fast_traverse'
     ? fastTraverseRate
-    : m.role === 'finish'
+    : motionRoleClass(m.role, m.motionRole) === 'finish'
       ? finishRate
       : m.type === 'rapid'
         ? rapidRate
@@ -139,7 +143,15 @@ export function estimateRuntimeMs(
     } else {
       len = Math.hypot(m.x - prev.x, m.y - prev.y, dz)
     }
-    const speed = speedOf(m, i)
+    let speed = speedOf(m, i)
+    // F1: with no accelerations, a straight move still runs no faster than
+    // the slowest axis it moves allows (a hobby router's slow Z).
+    if (caps && m.type !== 'arc_cw' && m.type !== 'arc_ccw') {
+      for (const axis of ['x', 'y', 'z'] as const) {
+        const d = Math.abs(m[axis] - prev[axis]), cap = caps[axis]
+        if (d > 1e-12 && cap !== undefined && cap > 0) speed = Math.min(speed, cap * len / d)
+      }
+    }
     if (speed > 0) minutes += len / speed
     prev = m
   }
@@ -205,14 +217,13 @@ export function plannedMoveDurationsMs(
       if (vmax) {
         const p = sampled[i - 1]
         const len = Math.hypot(m.x - p.x, m.y - p.y, m.z - p.z)
-        const axes: Array<[number, number | undefined]> = [
-          [m.x - p.x, vmax.x], [m.y - p.y, vmax.y], [m.z - p.z, vmax.z],
-        ]
-        for (const [d, limit] of axes) {
-          if (Number.isFinite(limit) && (limit as number) > 0 && Math.abs(d) > 1e-12) {
-            speed = Math.min(speed, (limit as number) * len / Math.abs(d))
-          }
-        }
+        // x, y, z in that order, written out (the per-move tuple list was 6 GB on one tray link proof).
+        { const d = m.x - p.x, limit = vmax.x
+          if (Number.isFinite(limit) && (limit as number) > 0 && Math.abs(d) > 1e-12) speed = Math.min(speed, (limit as number) * len / Math.abs(d)) }
+        { const d = m.y - p.y, limit = vmax.y
+          if (Number.isFinite(limit) && (limit as number) > 0 && Math.abs(d) > 1e-12) speed = Math.min(speed, (limit as number) * len / Math.abs(d)) }
+        { const d = m.z - p.z, limit = vmax.z
+          if (Number.isFinite(limit) && (limit as number) > 0 && Math.abs(d) > 1e-12) speed = Math.min(speed, (limit as number) * len / Math.abs(d)) }
       }
       return speed
     },
@@ -251,9 +262,10 @@ export type CutTimeEstimate = { ms: number; error?: undefined } | { ms?: undefin
 export function estimateRuntimeMsOrError(
   moves: ToolpathMove[], rapidRate: number, fastTraverseRate: number = rapidRate,
   finishRate: number = rapidRate, motion?: CutTimeMotion | null,
+  caps?: { x?: number; y?: number; z?: number },
 ): CutTimeEstimate {
   try {
-    return { ms: estimateRuntimeMs(moves, rapidRate, fastTraverseRate, finishRate, motion) }
+    return { ms: estimateRuntimeMs(moves, rapidRate, fastTraverseRate, finishRate, motion, caps) }
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) }
   }

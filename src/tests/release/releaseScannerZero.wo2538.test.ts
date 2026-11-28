@@ -24,7 +24,9 @@ it('WO-2538 reports zero hits through the committed public exporter and scanner 
       });
       console.log(JSON.stringify({ ...result, findings, scanStatus: scan.status, scanOutput: scan.stdout, scanError: scan.stderr }));
     `, REF, output], {
-      cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
+      // WO-3449: two standalone Windows exports exceeded the old 180s
+      // allowance. Bound the child before Vitest so cleanup cannot race it.
+      cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 570_000,
     })
     const report = JSON.parse(stdout)
     console.log(JSON.stringify({ commit: report.commit, files: report.files, bytes: report.bytes, hits: report.hits, scanStatus: report.scanStatus }))
@@ -37,4 +39,4 @@ it('WO-2538 reports zero hits through the committed public exporter and scanner 
     // This fresh export has no .git or dependency links; never remove a worktree.
     rmSync(output, { recursive: true, force: true })
   }
-}, 180_000)
+}, 600_000)

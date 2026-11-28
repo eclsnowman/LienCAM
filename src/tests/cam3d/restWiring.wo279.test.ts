@@ -123,8 +123,6 @@ function operation(
       rampLength: 10,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params,
   }, { setupId, geometryIds: ['geo-wo279'], stockId: 'stock-wo279' })

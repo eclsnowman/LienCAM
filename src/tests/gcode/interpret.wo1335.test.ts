@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-1335 - THE INTERPRETER: posted text in, the stages the geometry route runs out.
 //
 // Operator, at the machine 2026-09-11: "A CNC control software that cannot load the
@@ -270,7 +271,7 @@ describe('WO-1335: every word this route cannot honour is refused by line and wo
   })
 
   // G91 IS CONVERTED, NOT REFUSED (architect re-scope, 2026-09-11T03:23Z):
-  // "Two third-party Fusion files and one of our own die on this refusal for no
+  // "Two third-party CAM-posted files and one of our own die on this refusal for no
   // reason." The reader already resolved every incremental block against the
   // position before it, so what this route stages is absolute BY CONSTRUCTION.
   it('converts incremental distance mode into the absolute moves it means', () => {
@@ -283,7 +284,7 @@ describe('WO-1335: every word this route cannot honour is refused by line and wo
 
   // G53 IS NOT ON THAT LIST, AND THE FIRST ROUND WAS WRONG TO PUT IT THERE. A
   // machine-frame block resolves against the controller's own reported offset,
-  // and refusing it turned Operator's own Fusion-posted file away at its first line
+  // and refusing it turned Operator's own CAM-posted file away at its first line
   // of motion (`G53 G0 Z128.`). Round trip: work = machine - offset here; the
   // bridge adds offsets[activeWcs] back when it stages the move.
   it('resolves a machine-frame block against the reported offset instead of refusing it', () => {
@@ -417,14 +418,14 @@ describe('WO-1335: every word this route cannot honour is refused by line and wo
 })
 
 // ---------------------------------------------------------------------------
-// G43 H / G49 - RETIRED REFUSALS, 2026-09-12. Operator's own Fusion file, which
+// G43 H / G49 - RETIRED REFUSALS, 2026-09-12. Operator's own CAM-posted file, which
 // UCCNC runs without complaint, died at line 22 on `G43 H19`.
 //
 // The block that stopped it was three stacked refusals - no tool library, no
 // tool carrying H's number, H naming a tool other than the fitted one - in
 // front of a resolver whose ONLY successful answer was `shiftMm: 0`. Every
 // path through it returned zero. The remedy the app printed asked Operator to
-// renumber his Tool Library to match Fusion's tool numbering so we could hand
+// renumber his Tool Library to match the CAM program's tool numbering so we could hand
 // back the zero we already had.
 //
 // WO-1677: the H is resolved against the machine's tool table, which only the
@@ -476,9 +477,9 @@ describe('G43 H stages the file own numbers and never refuses', () => {
     expect(program.stages.at(-1)!.moves.map((move) => move.z)).toEqual([-1])
   })
 
-  it('still refuses G43 with no H, or a non-positive H - that is a malformed block', () => {
-    expect(refusalOf('G21 G90 G54\nT1 M6\nG43\nG0 Z10\nM30\n').line).toBe(3)
-    expect(refusalOf('G21 G90 G54\nT1 M6\nG43 H0\nG0 Z10\nM30\n').line).toBe(3)
+  it('uses the spindle tool for bare G43 and cancels on H0 (Owner 2026-11-17)', () => {
+    expect(programOf('G21 G90 G54\nT1 M6\nG43\nG0 Z10\nM30\n').toolLengthOffsets).toEqual([{ line: 3, h: 1 }])
+    expect(programOf('G21 G90 G54\nT1 M6\nG43 H0\nG0 Z10\nM30\n').toolLengthOffsets).toEqual([])
   })
 
   it('G49 cancels the offset the controller holds, staging the file own Z either way', () => {
@@ -607,7 +608,7 @@ export interface WordClaim {
   /** WHICH OBSERVED THING PROVES IT, printed in the table beside the sentence
    *  so a reader can see that no row rests on this software's opinion of
    *  itself. */
-  from: 'wire' | 'console' | 'refusal'
+  from: 'wire' | 'console' | 'refusal' | 'load text'
   /** Throws when the sentence is not true of what the route did. */
   proves: (seen: WordObservation) => void
 }
@@ -618,6 +619,15 @@ const inConsole = (says: string, proves: WordClaim['proves']): WordClaim =>
   ({ says, from: 'console', proves })
 const asRefusal = (says: string, proves: WordClaim['proves']): WordClaim =>
   ({ says, from: 'refusal', proves })
+/** The owner 11-20: the console load line is short ("Loaded <name>: <n> moves, T1, G54."); the
+ *  full load text - tools by name, G43 H, words read, spindle words - is the load verdict the
+ *  operator reads (the readiness reason). A claim about that text is proven there. */
+const inLoadText = (says: string, proves: WordClaim['proves']): WordClaim =>
+  ({ says, from: 'load text', proves: (seen) => {
+    expect(seen.readiness.ready).toBe(true)
+    expect(seen.console).toMatch(/Loaded [^\n]*: \d+ moves/)
+    proves(seen)
+  } })
 
 /** The refusal a row declares, named at its own line, with nothing staged. */
 const refusedAt = (line: number, naming: string, says: string): WordClaim =>
@@ -861,14 +871,11 @@ export const WORD_TABLE: WordRow[] = [
     meaning: 'tool length offset, indexed by tool number',
     claims: [
       onWire(
-        "ACCEPTED, staging the file's own Z10 as written: tool 3 is unmeasured on this "
-        + "machine's tool table, so the length folded into Z is zero, as UCCNC's table "
-        + 'answers for an unmeasured row (WO-1677)',
+        'ACCEPTED with a measured zero H row; Z10 stays Z10 and WCS stays unchanged',
         (seen) => { expect(seen.staged.map((move) => move.to?.z)).toEqual([10]) },
       ),
-      inConsole('and the load line says what the machine table resolved for this H', (seen) => {
-        expect(seen.console).toContain('G43 H3 on line 3 shifts Z by zero')
-        expect(seen.console).toContain('tool 3 has no measured length on this machine')
+      inLoadText('and the load line says what the machine table resolved for this H', (seen) => {
+        expect(seen.readiness.reason).toContain('G43 H3 on line 3 requests tool length 0.00 mm')
       }),
     ],
     program: PRELUDE + 'T3 M6\nG43 H3\n' + AT_ORIGIN + 'M30\n',
@@ -881,10 +888,7 @@ export const WORD_TABLE: WordRow[] = [
     meaning: 'tool length offset naming a tool nothing here knows',
     claims: [
       onWire(
-        "ACCEPTED, staging the file's own numbers. The H indexes the MACHINE's tool table at "
-        + "run time, not the project's tool library at load - a row with no measured length "
-        + "applies zero, exactly as the operator's controller answers. This used to refuse, and "
-        + "it is what stopped Operator's own Fusion file.",
+        'ACCEPTED with a measured zero H row in the machine table, even when the project library lacks that number',
         (seen) => { expect(seen.staged.map((move) => move.to?.z)).toEqual([10]) },
       ),
     ],
@@ -912,13 +916,11 @@ export const WORD_TABLE: WordRow[] = [
     meaning: 'a T word with no M6 preselects a cutter and fits nothing',
     claims: [
       onWire(
-        'H resolves against the tool M6 FITTED, never against a later preselect: after `T1 M6` a '
-        + 'standalone `T2` leaves T1 in the spindle, so `G43 H1` is the word that loads and every '
-        + "Z stages at the file's own number",
+        'A standalone T2 fits nothing; G43 H1 still names machine table row 1 and its measured zero keeps Z10 unchanged',
         (seen) => { expect(seen.staged.map((move) => move.to?.z)).toEqual([10, 10]) },
       ),
-      inConsole('and the program still runs one tool - a preselect fits nothing', (seen) => {
-        expect(seen.console).toContain('It runs one tool')
+      inLoadText('and the program still runs one tool - a preselect fits nothing', (seen) => {
+        expect(seen.readiness.reason).toContain('It runs one tool')
       }),
     ],
     program: PRELUDE + 'T1 M6\n' + AT_ORIGIN + 'T2\nG43 H1\nG0 Z10\nM30\n',
@@ -934,9 +936,7 @@ export const WORD_TABLE: WordRow[] = [
     meaning: 'cancel tool length offset',
     claims: [
       onWire(
-        'accepted, and the absolute Z below it is staged at what it says - which is what the Z '
-        + "above it staged at too, because the reader stages the file's own numbers and the "
-        + 'controller owns the offset the G49 cancels',
+        'G49 cancels the active length; with the measured zero H row both absolute Z10 commands retain their numbers',
         (seen) => { expect(seen.staged.map((move) => move.to?.z)).toEqual([10, 10]) },
       ),
     ],
@@ -992,8 +992,8 @@ export const WORD_TABLE: WordRow[] = [
       onWire("accepted; it adds no staged step - the board's own path mode is not ours to set", (seen) => {
         expect(seen.staged).toHaveLength(1)
       }),
-      inConsole('and the load line says ONCE that it was read and changes nothing here', (seen) => {
-        expect(seen.console).toContain('G64 (path blending')
+      inLoadText('and the load line says ONCE that it was read and changes nothing here', (seen) => {
+        expect(seen.readiness.reason).toContain('G64 (path blending')
       }),
     ],
     program: 'G21 G90 G64 G54\n' + AT_ORIGIN + 'M30\n',
@@ -1076,8 +1076,8 @@ export const WORD_TABLE: WordRow[] = [
       onWire('accepted; it adds no staged step - the only feed mode this product posts', (seen) => {
         expect(seen.staged).toHaveLength(1)
       }),
-      inConsole('and the load line says ONCE that it was read', (seen) => {
-        expect(seen.console).toContain('G94 (feed per minute')
+      inLoadText('and the load line says ONCE that it was read', (seen) => {
+        expect(seen.readiness.reason).toContain('G94 (feed per minute')
       }),
     ],
     program: 'G21 G90 G94 G54\n' + AT_ORIGIN + 'M30\n',
@@ -1147,12 +1147,12 @@ export const WORD_TABLE: WordRow[] = [
     word: 'M3 / M4 with S',
     meaning: 'spindle clockwise / counter-clockwise at S RPM',
     claims: [
-      inConsole(
+      inLoadText(
         'the speed and direction the moves after it run at - the load line names every speed the '
         + 'file states, in order. A SECOND SPEED IS ALLOWED: it ends the section, and on a machine '
         + 'with no link to the spindle the program HOLDS there so the operator can set it',
         (seen) => {
-          expect(seen.console).toContain('the spindle at 12000 RPM CW, then 8000 RPM CW')
+          expect(seen.readiness.reason).toContain('the spindle at 12000 RPM CW, then 8000 RPM CW')
           expect(seen.holds).toBe(1)
         },
       ),
@@ -1174,11 +1174,11 @@ export const WORD_TABLE: WordRow[] = [
     word: 'M5',
     meaning: 'spindle stop',
     claims: [
-      inConsole(
+      inLoadText(
         'STOPS THE SPINDLE AT THAT LINE. The section ends there and the moves after it are a '
         + 'section of their own, so a post-M5 retract never runs on a spinning tool',
         (seen) => {
-          expect(seen.console).toContain('The file stops the spindle on line 4')
+          expect(seen.readiness.reason).toContain('The file stops the spindle on line 4')
         },
       ),
       onWire('and the retract after it is staged as its own part, in the gap after the stop', (seen) => {
@@ -1198,13 +1198,14 @@ export const WORD_TABLE: WordRow[] = [
     word: 'T / M6',
     meaning: 'tool select / tool change',
     claims: [
-      inConsole(
-        'a BOUNDARY, not a refusal: the section ends there, the program HOLDS, and the console '
+      inLoadText(
+        'a BOUNDARY, not a refusal: the section ends there, the program HOLDS, and the load text '
         + "names BOTH tools by their library names so the operator can pick one up",
         (seen) => {
           expect(seen.holds).toBe(1)
-          expect(seen.console).toContain('T1 (6 mm flat end mill)')
-          expect(seen.console).toContain('T2 (3 mm ball nose)')
+          expect(seen.readiness.reason).toContain('T1 (6 mm flat end mill)')
+          expect(seen.readiness.reason).toContain('T2 (3 mm ball nose)')
+          expect(seen.console).toMatch(/Loaded [^\n]*: \d+ moves, T1, T2, G54\./)
         },
       ),
       onWire('and no move is added or lost by the split - the file\'s own moves, in its own order', (seen) => {
@@ -1236,7 +1237,7 @@ export const WORD_TABLE: WordRow[] = [
   },
   {
     word: 'M2001 (a user macro)',
-    meaning: "a UCCNC user macro call - Fusion's post emits one to park the machine",
+    meaning: "a UCCNC user macro call - a CAM post emits one to park the machine",
     claims: [
       inConsole(
         'a BOUNDARY: the program holds at the line, the console names the macro BY NUMBER, and the '
@@ -1466,7 +1467,7 @@ describe('WO-1335 acceptance item 1: every word the UCCNC posts emit, and what i
     for (const row of WORD_TABLE) {
       expect(row.claims.length, `${row.word} states no claim at all`).toBeGreaterThan(0)
       for (const claim of row.claims) {
-        expect(['wire', 'console', 'refusal']).toContain(claim.from)
+        expect(['wire', 'console', 'refusal', 'load text']).toContain(claim.from)
         expect(typeof claim.proves).toBe('function')
       }
     }
@@ -1476,7 +1477,7 @@ describe('WO-1335 acceptance item 1: every word the UCCNC posts emit, and what i
 // ---------------------------------------------------------------------------
 // OPERATOR'S ACCEPTANCE, item 1, second half: THE CORPUS. Every posted file this
 // repository holds - ours and the foreign ones WO-1287 collected, including his
-// own Fusion 360 output for the LienCNC V2 - read by the real interpreter, with
+// own CAM output for the LienCNC V2 - read by the real interpreter, with
 // the verdict PINNED. A file that loads names its stages, frames and move
 // count; a file that is refused names the LINE and the WORD.
 //
@@ -1489,7 +1490,7 @@ describe('WO-1335 acceptance item 1: every word the UCCNC posts emit, and what i
 // post's files loads, including the two-setup program with a tool change in it,
 // and so do the incremental and two-speed ones.
 //
-// OPERATOR'S OWN FUSION FILE NOW LOADS (WO-1337, 2026-09-11). It stopped at line 31
+// OPERATOR'S OWN CAM-POSTED FILE NOW LOADS (WO-1337, 2026-09-11). It stopped at line 31
 // on a HELICAL ARC - a `G3` whose Z ramps while it sweeps - and that refusal
 // existed twice, in `reader.ts` and again in `buildMachineProgram.ts`. Neither
 // was about the wire: `ToolpathMove` and the bridge's
@@ -1501,7 +1502,7 @@ describe('WO-1335 acceptance item 1: every word the UCCNC posts emit, and what i
 //
 // TWO FILES ARE STILL REFUSED AND NEITHER IS A HOME BLOCK ANY MORE. `G28` is
 // resolved at load on a HOMED machine (WO-1337) - work = machine - offset, the
-// same arithmetic `G53` gets - so the two Fusion excerpts read past their
+// same arithmetic `G53` gets - so the two CAM excerpts read past their
 // opening `G28 G91 Z0` and stop on what is actually wrong with them for this
 // route: `fusion360-issue395-xy.nc` cuts a `G18` arc in a plane `ToolpathMove`
 // does not carry, and `fusion360-drilling-excerpt.nc` puts a Z on a `G43` block
@@ -1533,17 +1534,17 @@ const CORPUS: CorpusCase[] = [
     verdict: { kind: 'loads', stages: 3, moves: 7, frames: ['G54', 'G55', 'G55'] },
   },
   {
-    path: 'src/tests/evidence/WO-240/wo240-export.nc',
+    path: 'src/tests/fixtures/WO-240/wo240-export.nc',
     source: "LienCAM's own post, WO-240 export",
     verdict: { kind: 'loads', stages: 3, moves: 7, frames: ['G54', 'G55', 'G55'] },
   },
   {
-    path: 'src/tests/evidence/WO-023/wo023-square.nc',
+    path: 'src/tests/fixtures/WO-023/wo023-square.nc',
     source: "LienCAM's own post, single setup",
     verdict: { kind: 'loads', stages: 1, moves: 6, frames: ['G54'] },
   },
   {
-    path: 'src/tests/evidence/WO-1171/same-program-grblhal.nc',
+    path: 'src/tests/fixtures/WO-1171/same-program-grblhal.nc',
     source: "LienCAM's own post, grblHAL dialect, 36 moves",
     // THE FILE THAT EXERCISES EVERY SPINDLE WORD: M5 (30), a retract, M0 (34),
     // M3 again (36), and a last M5 (51) before the final retract. Four
@@ -1551,36 +1552,36 @@ const CORPUS: CorpusCase[] = [
     verdict: { kind: 'loads', stages: 4, moves: 36, frames: ['G54', 'G54', 'G54', 'G54'] },
   },
   {
-    path: 'src/tests/evidence/WO-387/wo387-mesh-sim.nc',
+    path: 'src/tests/fixtures/WO-387/wo387-mesh-sim.nc',
     source: "LienCAM's own post, mesh-compensated program",
     verdict: { kind: 'loads', stages: 1, moves: 8, frames: ['G54'] },
   },
   {
-    path: 'src/tests/evidence/WO-416/mesh-program.nc',
+    path: 'src/tests/fixtures/WO-416/mesh-program.nc',
     source: "LienCAM's own post, mesh viewer program",
     verdict: { kind: 'loads', stages: 1, moves: 7, frames: ['G54'] },
   },
   {
-    path: 'src/tests/evidence/WO-1312/two-setup-combined-posted.nc',
+    path: 'src/tests/fixtures/WO-1312/two-setup-combined-posted.nc',
     source: "LienCAM's own post, the 237-line two-setup program from the machine session",
     // THE SECOND FILE THE ACCEPTANCE NAMES. It was refused at line 86 for the
     // `T2 M6` in our own post's output; the tool change is now a hold.
     verdict: { kind: 'loads', stages: 5, moves: 147, frames: ['G54', 'G55', 'G55', 'G55', 'G55'] }, // +1: the M0 after T2 M6 is its own stop (owner ruling 10-04)
   },
   {
-    path: 'src/tests/evidence/WO-1277/two-speed-same-tool.nc',
+    path: 'src/tests/fixtures/WO-1277/two-speed-same-tool.nc',
     source: "LienCAM's own post, two spindle speeds on one tool",
     // WO-2023 added only the opening Z lift before the unchanged XY travel.
     verdict: { kind: 'loads', stages: 3, moves: 6, frames: ['G54', 'G54', 'G54'] },
   },
   {
-    path: 'src/tests/evidence/WO-023/wo023-g91.nc',
+    path: 'src/tests/fixtures/WO-023/wo023-g91.nc',
     source: "LienCAM's own post, incremental output",
     verdict: { kind: 'loads', stages: 1, moves: 3, frames: ['G54'] },
   },
   {
     path: 'src/tests/fixtures/foreign-gcode/fusion-liencnc-v2-sample.nc',
-    source: "Fusion 360, Operator's own UCCNC post for the LienCNC V2",
+    source: "CAM, Operator's own UCCNC post for the LienCNC V2",
     // THE FILE THIS WHOLE ROUTE WAS BUILT FOR. It is a helical ramp entry -
     // thousands of short `G3` arcs, each with an I/J centre and a Z step of
     // about 0.1 mm - and it stopped at line 31 until WO-1337 stopped forcing
@@ -1594,12 +1595,12 @@ const CORPUS: CorpusCase[] = [
   },
   {
     path: 'src/tests/fixtures/foreign-gcode/fusion360-issue395-xy.nc',
-    source: 'Fusion 360, third-party posted output (GRBL issue 395)',
+    source: 'CAM, third-party posted output (GRBL issue 395)',
     verdict: { kind: 'loads', stages: 3, moves: 18, frames: ['G54', 'G54', 'G54'] },
   },
   {
     path: 'src/tests/fixtures/foreign-gcode/fusion360-drilling-excerpt.nc',
-    source: 'Fusion 360, third-party drilling excerpt',
+    source: 'CAM, third-party drilling excerpt',
     verdict: { kind: 'loads', stages: 2, moves: 10, frames: ['G54', 'G54'] },
   },
   {
@@ -1624,7 +1625,7 @@ const CORPUS_OPTIONS: GcodeInterpretOptions = {
   ...OPTIONS,
   machineHome: { x: 0, y: 0, z: 0 },
   // THE TOOL LIBRARY THE SESSION BRINGS, as the file door brings it: the
-  // cutters these posted files name, each with a stated length. Operator's Fusion
+  // cutters these posted files name, each with a stated length. Operator's CAM
   // file runs T19 and applies `G43 H19`, so T19 is in it - "LienCAM owns the
   // tool data" means the operator's library holds the tool the file runs.
   workOffsets: {
@@ -1643,7 +1644,7 @@ describe('WO-1335 acceptance item 1: the corpus, with every verdict pinned', () 
   it.each(CORPUS.map((entry) => [entry.path.split('/').at(-1)!, entry] as const))(
     '%s',
     (_name, entry) => {
-      const text = readFileSync(entry.path, 'utf8')
+      const text = readFileSync(fixturePath(entry.path), 'utf8')
       const result = interpretGcodeProgram(text, CORPUS_OPTIONS)
       if (entry.verdict.kind === 'loads') {
         if (!result.ok) throw new Error(`${entry.path} was refused: ${result.refusal.message}`)
@@ -1679,9 +1680,9 @@ describe('WO-1335 acceptance item 1: the corpus, with every verdict pinned', () 
   it('renders the corpus verdicts to evidence when asked', async () => {
     if (process.env.WRITE_EVIDENCE !== '1') return
     const { mkdirSync, writeFileSync } = await import('node:fs')
-    mkdirSync('src/tests/evidence/WO-1335', { recursive: true })
+    mkdirSync('.test-scratch/src/tests/evidence/WO-1335', { recursive: true })
     writeFileSync(
-      'src/tests/evidence/WO-1335/corpus.md',
+      '.test-scratch/src/tests/evidence/WO-1335/corpus.md',
       '# WO-1335 - every posted file in this repository, and what this route does with it\n\n'
       + 'Generated by `src/tests/gcode/interpret.wo1335.test.ts` (`WRITE_EVIDENCE=1`).\n'
       + 'Each verdict below is pinned by an assertion in that test.\n\n'
@@ -1787,7 +1788,7 @@ export const NEGATIVE_CORPUS: {
   },
   {
     // G91 IS NO LONGER HERE - it is converted, not refused (architect
-    // re-scope). What Fusion's home block actually leaves behind is `G28`, a
+    // re-scope). What a CAM post's home block actually leaves behind is `G28`, a
     // return to a point stored in a controller this bridge does not read, and
     // that is the case worth proving reaches no wire.
     name: 'a return to a controller-stored via point',
@@ -1936,7 +1937,7 @@ describe('WO-1335 audit round 4: two boundary commands with no motion between th
     expect(program.stages[3].tool).toBe(2)
   })
 
-  // AND THE FUSION TAIL: `M2001` then `M0`, back to back
+  // AND THE CAM TAIL: `M2001` then `M0`, back to back
   // (`fusion-liencnc-v2-operator.nc`, lines 110354-110355).
   it('still loads a macro call followed by a stop', () => {
     const program = programOf('G21 G90 G54\nG0 X1 Y1 Z1\nM2001\nM0\nG0 Z10\nM30\n')

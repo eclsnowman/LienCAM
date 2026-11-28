@@ -103,7 +103,7 @@ function ellipse(id: string, major: number, minor: number): SketchEntity {
   }
 }
 function makeSketch(entities: SketchEntity[], dimensions: SketchDimension[] = []): Sketch {
-  return { id: 'sk', layerId: 'layer', entities, constraints: [], dimensions, solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints: [], dimensions, solveStatus: null }
 }
 const maj = (value: number, driving = true): SketchDimension =>
   ({ id: 'maj', kind: 'majorRadius', entityId: 'el', driving, value })

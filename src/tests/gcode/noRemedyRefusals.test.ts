@@ -1,6 +1,6 @@
 // WO-1357 acceptance item 3, which nothing asserted until now.
 //
-// Operator, 2026-09-12, on his own Fusion file: "You have put so many blockers into
+// Operator, 2026-09-12, on his own CAM-posted file: "You have put so many blockers into
 // using the software recently that it is unenjoyable to utilize by a user...
 // It was your own bad code and blocks which caused your own issues, not bad
 // gcode." The refusals that stopped him printed remedies like "Post the program

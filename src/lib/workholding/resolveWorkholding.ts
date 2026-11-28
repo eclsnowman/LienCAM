@@ -37,6 +37,12 @@ import {
   boxMesh, cachedWorkholdingShapeReader, displayBoundingBox, readDisplayShape,
   type WorkholdingShapeReader,
 } from './shapes'
+import { gearInSetup } from './scope'
+
+/** UI M3 (lane A2): the project fields the resolver reads. `setups` and `beds` are optional: with
+ *  them, table gear follows its bed and each setup's vise opening (./scope.ts); without them, or
+ *  in a project that never set either, every instance resolves exactly as before. */
+type ResolverProject = Pick<Project, 'geometry' | 'workholding'> & Partial<Pick<Project, 'setups' | 'beds'>>
 
 /** Must equal src/doc/documentHolder.ts's LEGACY_MODEL_ITEM_ID (fixtureObstacles.ts keeps the same copy). */
 const LEGACY_MODEL_ITEM_ID = 'legacy'
@@ -158,7 +164,7 @@ export function setupScopeIncludes(scope: WorkholdingSetupScope | undefined, set
  * every setup (and marked rows) count.
  */
 export function resolveWorkholdingPlacements(
-  project: Pick<Project, 'geometry' | 'modelItemPlacements' | 'workholding'>,
+  project: ResolverProject & Pick<Project, 'modelItemPlacements'>,
   setupId: string | null | undefined,
   options: Pick<ResolveWorkholdingOptions, 'cutGeometryIds' | 'includeAvailability'> = {},
 ): ResolvedWorkholdingPlacements {
@@ -200,7 +206,7 @@ export function resolveWorkholdingPlacements(
  * the arithmetic it has always had (store/fixtureObstacles.ts).
  */
 export function resolveInstancePlacements(
-  project: Pick<Project, 'geometry' | 'workholding'>,
+  project: ResolverProject,
   setupId: string | null | undefined,
   options: Pick<ResolveWorkholdingOptions, 'cutGeometryIds' | 'includeAvailability'> = {},
 ): ResolvedWorkholdingPlacements {
@@ -211,7 +217,8 @@ export function resolveInstancePlacements(
   const rows = new Map(project.geometry.map((g) => [g.id, g]))
   const definitions = new Map((project.workholding?.definitions ?? []).map((d) => [d.id, d]))
   for (const instance of project.workholding?.instances ?? []) {
-    if (!setupScopeIncludes(instance.setupScope, setupId)) continue
+    const inSetup = gearInSetup(project, instance, setupId)
+    if (!inSetup.included) continue
     const definition = definitions.get(instance.definitionId)
     if (!definition) {
       omissions.push({ instanceId: instance.id, reason: 'missing-definition' })
@@ -219,7 +226,7 @@ export function resolveInstancePlacements(
       continue
     }
     for (const component of definition.components) {
-      const placed = placeInstanceComponent(instance, definition, component, rows, notices)
+      const placed = placeInstanceComponent(instance, definition, component, rows, notices, inSetup.jointValuesMm)
       if (placed) placements.push(placed)
       else if (!cut.has(component.geometryId)) omissions.push({
         instanceId: instance.id, componentId: component.id, geometryId: component.geometryId, reason: 'missing-component',
@@ -240,6 +247,7 @@ function placeInstanceComponent(
   component: WorkholdingComponent,
   rows: ReadonlyMap<string, ImportedGeometry>,
   notices: string[],
+  jointValuesMm: Readonly<Record<string, number>> = instance.jointValuesMm,
 ): ResolvedWorkholdingPlacement | null {
   const name = `${definition.name || definition.id} - ${component.name || component.id}`
   if (!rows.has(component.geometryId)) {
@@ -249,7 +257,7 @@ function placeInstanceComponent(
   let jointMat = IDENTITY_MAT4
   let jointValueMm: number | undefined
   if (component.joint) {
-    const joint = resolveJointValue(component.joint, instance.jointValuesMm?.[component.id])
+    const joint = resolveJointValue(component.joint, jointValuesMm?.[component.id])
     jointValueMm = joint.valueMm
     if (joint.axis) {
       jointMat = translationMat4({
@@ -300,7 +308,7 @@ export function markedRowWorldPose(
  * out, as store/fixtureObstacles.ts does today.
  */
 export async function resolveWorkholding(
-  project: Pick<Project, 'geometry' | 'modelItemPlacements' | 'workholding'>,
+  project: ResolverProject & Pick<Project, 'modelItemPlacements'>,
   setupId: string | null | undefined,
   options: ResolveWorkholdingOptions = {},
 ): Promise<ResolvedWorkholding> {

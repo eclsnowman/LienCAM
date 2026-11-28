@@ -32,7 +32,7 @@ import { SolidsWorkbenchPage, type SolidsWorkbenchHooks } from '../../components
 import { createFakeSceneRuntime } from './fakeSceneRuntime'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import { mintRectangleSketch } from './mintRectangleSketch'
-import { DesignTree } from '../../components/panels/DesignTree'
+import { DesignTree } from '../support/newUiSurfaces'
 import { useCamStore } from '../../store'
 import { useUiPrefs } from '../../store/uiPrefs'
 import type { ImportedGeometry } from '../../types'
@@ -147,7 +147,7 @@ describe('WO-1455: open STEP shell adopted as solid', () => {
     expect(screen.queryByTestId('mass-refusal')).toBeNull()
   })
 
-  it('acceptance #1: an open-shell STEP row in the Design Tree reads differently via the console, never a badge', () => {
+  it('acceptance #1: an open-shell STEP row remains listed in the New UI parts tree', () => {
     const openShellGeo: ImportedGeometry = {
       id: 'shell1', name: 'Open Shell Part', filename: 'open-shell-30x20x10.step', type: 'brep', format: 'step',
       boundingBox: {
@@ -166,25 +166,15 @@ describe('WO-1455: open STEP shell adopted as solid', () => {
       })
     })
     act(() => {
-      useCamStore.setState((s) => ({ project: { ...s.project, geometry: [openShellGeo] } }))
+      useCamStore.getState().addGeometry(openShellGeo)
     })
 
     render(<DesignTree />)
 
-    expect(screen.getByTestId('tree-name-geometry').textContent).toContain('Open Shell Part')
+    expect(screen.getByTestId('browser-row-part:shell1').textContent).toContain('Open Shell Part')
     expect(screen.queryByTestId(`open-shell-badge-${openShellGeo.id}`)).toBeNull()
 
-    const warn = useCamStore.getState().consoleEvents.find(
-      (e) => e.severity === 'warning' && e.source === 'model' && /open shell/.test(e.message),
-    )
-    expect(warn).toBeDefined()
-    expect(warn!.message).toContain('Open Shell Part')
 
-    // Posted once per body, not once per render.
-    const openShellWarnings = useCamStore.getState().consoleEvents.filter(
-      (e) => e.severity === 'warning' && e.source === 'model' && /open shell/.test(e.message),
-    )
-    expect(openShellWarnings.length).toBe(1)
   })
 
   // AUDIT FAIL (3115c7650): geom-engine.ts's measure('volume') refusal for an

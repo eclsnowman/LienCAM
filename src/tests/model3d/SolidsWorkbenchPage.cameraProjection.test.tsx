@@ -9,6 +9,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { waitForLoadedModel3d as waitFor } from './loadTolerantWaitFor'
 import type { CreateSceneRuntime } from '../../components/model3d/sceneRuntime'
 import type { FakeSceneRuntime } from './fakeSceneRuntime'
+// rule 7 (11-05 kit move): this choice is the kit Segmented now; a segment reads aria-checked, not .checked.
 
 const values = new Map<string, string>()
 const memoryStorage: Storage = {
@@ -70,17 +71,17 @@ describe('UI-34: SolidsWorkbenchPage camera projection wiring', () => {
     fireEvent.click(screen.getByTestId('workbench-display-mode-btn'))
     const perspective = screen.getByTestId('workbench-projection-perspective') as HTMLInputElement
     const orthographic = screen.getByTestId('workbench-projection-orthographic') as HTMLInputElement
-    expect(orthographic.checked).toBe(true)
-    expect(perspective.checked).toBe(false)
+    expect(orthographic.getAttribute('aria-checked') === 'true').toBe(true)
+    expect(perspective.getAttribute('aria-checked') === 'true').toBe(false)
 
     fireEvent.click(perspective)
     await waitFor(() => expect(runtime().setCameraProjectionCalls.at(-1)).toBe('perspective'))
     expect(useUiPrefs.getState().workbenchCameraProjection).toBe('perspective')
-    expect(perspective.checked).toBe(true)
+    expect(perspective.getAttribute('aria-checked') === 'true').toBe(true)
 
     fireEvent.click(orthographic)
     await waitFor(() => expect(runtime().setCameraProjectionCalls.at(-1)).toBe('orthographic'))
     expect(useUiPrefs.getState().workbenchCameraProjection).toBe('orthographic')
-    expect(orthographic.checked).toBe(true)
+    expect(orthographic.getAttribute('aria-checked') === 'true').toBe(true)
   })
 })

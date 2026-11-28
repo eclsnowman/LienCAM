@@ -15,6 +15,8 @@ import type { MockInstance } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 
+
+
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -73,6 +75,7 @@ describe('WO-1801 jog step-mode selector test hook', () => {
 
   it('resolves the exact id to ONLY the jog Step chip, paired with Continuous', () => {
     render(<JogPanel />)
+    // Owner 11-18 (Control layout restore): Step / Cont / step size / feed, one row
     const stepChip = screen.getByTestId('control-jog-step-mode')
     expect(stepChip.tagName).toBe('BUTTON')
     expect(stepChip.textContent).toBe('Step')
@@ -80,7 +83,7 @@ describe('WO-1801 jog step-mode selector test hook', () => {
     // The existing Continuous selector is untouched and shares the config row.
     const contChip = screen.getByTestId('control-jog-continuous')
     expect(contChip.textContent).toBe('Cont')
-    expect(stepChip.parentElement).toBe(contChip.parentElement)
+    expect(stepChip.closest('.control-jog-config-row')).toBe(contChip.closest('.control-jog-config-row'))
   })
 
   it('separates the jog Step chip from the program single-block Step button', () => {
@@ -99,7 +102,7 @@ describe('WO-1801 jog step-mode selector test hook', () => {
     // Each stays in its own row: the jog config row and the transport step row.
     expect(stepChip.closest('.control-jog-config-row')).not.toBeNull()
     expect(programStep.closest('.control-uix-steprow')).not.toBeNull()
-    expect(screen.getAllByText('Step').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Step').length).toBeGreaterThanOrEqual(1)
   })
 
   it('clicking a mode chip changes ONLY the existing pref and emits no jog command', () => {

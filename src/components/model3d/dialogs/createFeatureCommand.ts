@@ -9,8 +9,10 @@
 
 import { textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
-import { CompositeCommand, InsertAtMarkerCommand, InsertNodeCommand, SetHiddenCommand, type Command, type DagNodeInput, type FeatureDag } from '../../../doc'
+import { drivenConsumes } from './drivenConsumes'
+import { CompositeCommand, drivenExpressionsOf, InsertAtMarkerCommand, InsertNodeCommand, SetHiddenCommand, type Command, type DagNodeInput, type FeatureDag } from '../../../doc'
 import { isDirectEditBodyOpType, isWorkbenchBodyOpType } from '../bodyLineage'
+import { replacesConsumedBodies } from '../../../doc/features/bodyDependencies'
 
 /** WO UI-56 (Design 3, carry-forward): true iff `id` is a body-producing DAG
  *  node -- the same kind test SolidsWorkbenchPage.tsx's own bodyFeatureIds()
@@ -24,7 +26,12 @@ function isBodyProducingNode(dag: FeatureDag, id: string): boolean {
   return node.kind === 'feature' && isWorkbenchBodyOpType(node.payload.opType)
 }
 
-export function createFeatureCommand(dag: FeatureDag, input: DagNodeInput): Command {
+export function createFeatureCommand(dag: FeatureDag, given: DagNodeInput): Command {
+  // B-04: a feature whose sizes a formula drives consumes the parameters it names, whichever
+  // tool made it (a node with no formula is unchanged)
+  const input = given.kind === 'feature' && drivenExpressionsOf(given.payload ?? {}) !== undefined
+    ? { ...given, consumes: drivenConsumes(given.consumes ?? [], given.payload ?? {}) }
+    : given
   const base = dag.getRollbackMarker().kind === 'end' ? new InsertNodeCommand(input) : new InsertAtMarkerCommand(input)
   // WO UI-56 (Design 3, Operator's own principle applied to lineage carry-forward):
   // a dress-up superseding a hidden body with a new leaf must not silently
@@ -33,8 +40,12 @@ export function createFeatureCommand(dag: FeatureDag, input: DagNodeInput): Comm
   // parent's hidden flag. Ambiguous when >1 body-producing parent is
   // consumed (a Boolean's target+tool -- whose hidden state should win?),
   // so that case is left alone (PARTIAL per this WO's own allowance) rather
-  // than guessing.
-  const bodyParents = (input.consumes ?? []).filter((id) => isBodyProducingNode(dag, id))
+  // than guessing. WO-3245: a Mirror's New body copy replaces nothing - it is
+  // a new body beside its source, not the source's next leaf - so it starts
+  // shown whatever the source's hidden flag (bodyDependencies.ts).
+  const bodyParents = replacesConsumedBodies(input.payload ?? {})
+    ? (input.consumes ?? []).filter((id) => isBodyProducingNode(dag, id))
+    : []
   if (bodyParents.length === 1 && dag.getNode(bodyParents[0])?.hidden === true) {
     return new CompositeCommand([base, new SetHiddenCommand(input.id, true)], base.label)
   }

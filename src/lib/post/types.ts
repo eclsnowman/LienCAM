@@ -36,7 +36,7 @@ export interface PostOperation {
    * disables vacuum for a directly constructed operation. */
   vacuum?: MachineMCode | null
   moves: ToolpathMove[]
-  /** True when these moves are a NEST EXPANSION section (multi-copy stream with
+  /** True when these moves are a nest or part-grid expansion (multi-copy stream with
    *  inter-copy travel already generated upstream, ADR 0024 Amendment 1). The
    *  drill canned-cycle branch must NOT collapse such a stream into G81 across
    *  copies — that would drop the deliberately-inserted inter-copy travel — so it
@@ -95,10 +95,16 @@ export interface PostCapabilities {
   /** False when this post cannot emit G53; shipped dialects support it. */
   machineCoordinates?: boolean
   arcs: boolean
+  /** G18/G19 output; absent/false linearises non-XY arcs. */
+  planeArcs?: boolean
   arcFullCircle: boolean
   arcCenterMode: 'ijk' | 'r'
   cannedCycles: boolean
+  /** G84/G74 floating-chuck tapping, with F in units/min and spindle reversal. */
+  cannedTapping?: boolean
   toolChange: 'm6' | 'pause' | 'none' | 'macro'
+  /** This dialect expects G43 Hn after the first tool selection and every native M6. */
+  toolLengthRegisters?: boolean
   workOffsets: { g54_59: boolean; extended: boolean; g10: boolean }
   feedMode: 'g94' | 'g93-supported'
   comment: 'paren' | 'semicolon'
@@ -164,7 +170,7 @@ export interface PostOptions {
    *  when arc output is disabled. User-tunable; default 0.05. */
   arcTolerance?: number
   /** WO-2437: a macro word an operator stop calls just before its M0 (UCCNC's
-   *  M2001, as Fusion's UCCNC post writes it). Absent = the stop is M0 alone. */
+   *  M2001, as a CAM UCCNC post writes it). Absent = the stop is M0 alone. */
   operatorStopMacro?: string
   /** WO-2437: 'msg' writes the stop's message as a LinuxCNC `(MSG,...)`
    *  comment, which the controller shows the operator. Absent = a plain

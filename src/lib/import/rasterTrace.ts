@@ -14,6 +14,7 @@
 
 import { unzlibSync } from 'fflate'
 import type { Loop2D, Vec2 } from '../../types'
+import { operatorText } from '../../i18n/locales/en/console-and-operator-messages'
 
 export interface GreyBitmap {
   width: number
@@ -140,7 +141,8 @@ export function decodePng(bytes: Uint8Array): GreyBitmap | null {
 /** Browser decoder for JPG and anything decodePng declines. Downscales past 4096 px. */
 async function decodeWithBrowser(file: File): Promise<GreyBitmap> {
   if (typeof createImageBitmap !== 'function') throw new Error('this browser cannot decode pictures')
-  const bmp = await createImageBitmap(file)
+  let bmp: ImageBitmap
+  try { bmp = await createImageBitmap(file) } catch { throw new Error(operatorText('pictureDamaged')) }
   const scale = Math.min(1, 4096 / Math.max(bmp.width, bmp.height))
   const w = Math.max(1, Math.round(bmp.width * scale))
   const h = Math.max(1, Math.round(bmp.height * scale))
@@ -164,7 +166,10 @@ async function decodeWithBrowser(file: File): Promise<GreyBitmap> {
 export async function decodeRaster(file: File): Promise<GreyBitmap> {
   const bytes = new Uint8Array(await file.arrayBuffer())
   if (isPng(bytes)) {
-    const png = decodePng(bytes)
+    // P11-1: a cut-short or damaged PNG made the decoder throw a raw DataView
+    // or "unexpected EOF" error; the operator reads one plain sentence instead.
+    let png: GreyBitmap | null
+    try { png = decodePng(bytes) } catch { throw new Error(operatorText('pictureDamaged')) }
     if (png) return png
   }
   return decodeWithBrowser(file)

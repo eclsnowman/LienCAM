@@ -35,7 +35,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 // Circular hole loop sampled as an N-gon centered on (cx, cy).
@@ -74,6 +74,12 @@ function makePayload(
 
 const R_FINAL = 10 / 2 - 6 / 2  // 2.0 mm
 
+// WO-3354 (ADR-0031 A13): the helix runs past the thread top by the top overrun -
+// max(1 x pitch, 0.5 mm) unless the operation sets topOverrun - but never above Feed or
+// Retract. These fixtures: topZ 0, pitch 1.5, Feed 1, Retract 5 -> min(0 + 1.5, 1, 5) = 1,
+// so the Feed cap binds. topOverrun 0 keeps the WO-3080 exact top (0).
+const HELIX_TOP = Math.min(0 + Math.max(1.5, 0.5), 1, 5)  // 1.0 mm
+
 // Independent circular geometry: a G2/G3 endpoint chord is not its tangent.
 // Keep the historical direction/cusp assertions meaningful for both dense feeds
 // and native helices, including the ambiguous endpoint chord of a half turn.
@@ -108,14 +114,15 @@ describe('buildThreadMillToolpath — emission', () => {
     }
   })
 
-  it('helix: rev count, endpoints (bottom -> thread top, no exit climb), and orbit radius', () => {
+  it('helix: rev count, endpoints (bottom -> thread top + top overrun, no climb above Feed), and orbit radius', () => {
     const moves = buildThreadMillToolpath(makePayload(makeParams()))
     const helix = moves.filter(m => m.role === 'helix')
     expect(helix.length).toBeGreaterThan(0)
 
-    // WO-3080: the helix climbs bottomZ(-9) -> topZ(0) only (the A2.1 exit climb
-    // to the feed plane is retired). revs = (topZ - bottomZ)/pitch = 9/1.5 = 6.
-    const revs = (0 - (-9)) / 1.5
+    // WO-3354: the helix climbs bottomZ(-9) -> HELIX_TOP (thread top 0 + the top overrun,
+    // capped at Feed 1). revs = (HELIX_TOP - bottomZ)/pitch = 10/1.5. The A2.1 exit climb to
+    // the feed plane stays retired (WO-3080): nothing helixes above HELIX_TOP.
+    const revs = (HELIX_TOP - (-9)) / 1.5
     // Count angular travel, not pi/16 chord samples (WO-3168 native output).
     let sweep = 0
     for (let i = 1; i < helix.length; i++) {
@@ -129,10 +136,10 @@ describe('buildThreadMillToolpath — emission', () => {
     }
     expect(sweep / (2 * Math.PI)).toBeCloseTo(revs, 9)
 
-    // First point at bottomZ; the last point is the thread top (topZ = 0).
+    // First point at bottomZ; the last point is the helix top (thread top + overrun).
     expect(helix[0].z).toBe(-9)
-    expect(helix[helix.length - 1].z).toBeCloseTo(0, 9)
-    expect(Math.max(...helix.map(m => m.z))).toBeCloseTo(0, 9)
+    expect(helix[helix.length - 1].z).toBeCloseTo(HELIX_TOP, 9)
+    expect(Math.max(...helix.map(m => m.z))).toBeCloseTo(HELIX_TOP, 9)
 
     // Every helix point at R_final from the hole center.
     for (const m of helix) {
@@ -141,16 +148,30 @@ describe('buildThreadMillToolpath — emission', () => {
     }
   })
 
-  it('the lead-out happens at the thread top, then the tool retracts up the open hole centre', () => {
+  it('the lead-out happens at the helix top (thread top + top overrun), then the tool retracts up the open hole centre', () => {
     const moves = buildThreadMillToolpath(makePayload(makeParams()))
     const leadOut = moves.filter(m => m.role === 'lead_out')
     expect(leadOut.length).toBeGreaterThan(0)
-    // WO-3080: every lead-out move is at the thread top (0), not the feed plane (+1).
-    for (const m of leadOut) expect(m.z).toBeCloseTo(0, 9)
+    // WO-3354: every lead-out move is at the helix top, where the overrun ended.
+    for (const m of leadOut) expect(m.z).toBeCloseTo(HELIX_TOP, 9)
     const last = moves[moves.length - 1]
     expect(last).toMatchObject({ type: 'rapid', z: 10 })
     expect(last.x).toBeCloseTo(0, 9)
     expect(last.y).toBeCloseTo(0, 9)
+  })
+
+  it('topOverrun 0 keeps the WO-3080 exact top: helix bottom -> thread top (6 revs), lead-out at the thread top', () => {
+    const moves = buildThreadMillToolpath(makePayload(makeParams({ topOverrun: 0 })))
+    const helix = moves.filter(m => m.role === 'helix')
+    let sweep = 0
+    for (let i = 1; i < helix.length; i++) sweep += signedArcSweep(helix[i - 1], helix[i])
+    expect(sweep / (2 * Math.PI)).toBeCloseTo((0 - (-9)) / 1.5, 9)
+    expect(helix[0].z).toBe(-9)
+    expect(helix[helix.length - 1].z).toBeCloseTo(0, 9)
+    expect(Math.max(...helix.map(m => m.z))).toBeCloseTo(0, 9)
+    const leadOut = moves.filter(m => m.role === 'lead_out')
+    expect(leadOut.length).toBeGreaterThan(0)
+    for (const m of leadOut) expect(m.z).toBeCloseTo(0, 9)
   })
 
   it('helix Z is strictly increasing', () => {
@@ -289,13 +310,17 @@ describe('buildThreadMillToolpath — external (mechanical mirror)', () => {
     expect(helixSense(extConv)).toBe(-helixSense(ext))
   })
 
-  it('external emits NO exit climb above the thread top (helix stays at/below topZ; lead-out never returns to center)', () => {
-    // External never climbs above topZ (it is already radially clear of the boss;
-    // since WO-3080 internal ascending stops at topZ too).
+  it('external emits NO exit climb above the helix top (helix stays at/below thread top + top overrun; lead-out never returns to center)', () => {
+    // External never climbs above the helix top (it is already radially clear of the boss).
+    // WO-3354: the helix top is the thread top + the top overrun, capped at Feed/Retract.
     const ext = buildThreadMillToolpath(makePayload(makeParams({ threadKind: 'external' })))
     const helix = ext.filter(m => m.role === 'helix')
     const maxZ = Math.max(...helix.map(m => m.z ?? -Infinity))
-    expect(maxZ).toBeLessThanOrEqual(0 + 1e-9)   // topZ = 0, no exit climb to feedZ
+    expect(maxZ).toBeLessThanOrEqual(HELIX_TOP + 1e-9)   // thread top 0 + overrun, Feed-capped
+    expect(maxZ).toBeCloseTo(HELIX_TOP, 9)
+    // topOverrun 0: the WO-3080 exact top - the helix stays at/below topZ = 0.
+    const ext0 = buildThreadMillToolpath(makePayload(makeParams({ threadKind: 'external', topOverrun: 0 })))
+    expect(Math.max(...ext0.filter(m => m.role === 'helix').map(m => m.z ?? -Infinity))).toBeCloseTo(0, 9)
     // Lead-out stays outside the boss (away from center).
     const leadOut = ext.filter(m => m.role === 'lead_out')
     expect(leadOut.length).toBeGreaterThan(0)
@@ -322,19 +347,22 @@ describe('buildThreadMillToolpath — external (mechanical mirror)', () => {
       const leadOut = moves.filter(m => m.role === 'lead_out')
       const leadIn = moves.filter(m => m.role === 'lead_in')
       expect(helix.length).toBeGreaterThan(2)
-      expect(leadOut.length).toBeGreaterThan(1)
-      expect(leadIn.length).toBeGreaterThan(1)
+      // Spec F4, AR5: each lead is ONE true arc move, not a run of chords.
+      expect(leadOut.every(m => m.type === 'arc_cw' || m.type === 'arc_ccw')).toBe(true)
+      expect(leadIn.every(m => m.type === 'arc_cw' || m.type === 'arc_ccw')).toBe(true)
 
       // LEAD-OUT continuity: helix-end direction A vs lead-out-start direction B.
       // Before the fix (double-reversed dir) this dot was ~ -0.92 (a ~169deg cusp);
       // after the fix it must be strongly positive (same general heading).
       const A = dirOf(helix[helix.length - 2], helix[helix.length - 1], true)
-      const B = dirOf(leadOut[0], leadOut[1])
+      // The lead-out arc starts where the helix ends: its own circular tangent there.
+      const B = dirOf(helix[helix.length - 1], leadOut[0])
       expect(dot(A, B)).toBeGreaterThan(0.9)
 
       // LEAD-IN continuity guard (the good arc must not regress): lead-in-end
       // direction vs helix-start direction point the same general way.
-      const C = dirOf(leadIn[leadIn.length - 2], leadIn[leadIn.length - 1])
+      // The lead-in arc starts at the move before it (the plunge) and ends on the helix start.
+      const C = dirOf(moves[moves.indexOf(leadIn[0]) - 1], leadIn[0], true)
       const D = dirOf(helix[0], helix[1])
       expect(dot(C, D)).toBeGreaterThan(0.9)
 
@@ -460,12 +488,12 @@ describe('buildThreadMillToolpath — climb/conventional direction model', () =>
     for (let i = 1; i < helix.length; i++) {
       expect(helix[i].z).toBeGreaterThan(helix[i - 1].z)
     }
-    // Plunge to bottomZ; lead_out at the thread top (0; WO-3080 retired the exit climb).
+    // Plunge to bottomZ; lead_out at the helix top (thread top 0 + overrun, Feed-capped; WO-3354).
     const plunges = moves.filter(m => m.role === 'plunge')
     expect(plunges.length).toBe(1)
     expect(plunges[0].z).toBe(-9)
     const leadOut = moves.filter(m => m.role === 'lead_out')
-    for (const m of leadOut) expect(m.z).toBeCloseTo(0, 9)
+    for (const m of leadOut) expect(m.z).toBeCloseTo(HELIX_TOP, 9)
   })
 
   it('internal + right + conventional: DESCENDS, enters at top, retracts from bottom', () => {
@@ -477,8 +505,8 @@ describe('buildThreadMillToolpath — climb/conventional direction model', () =>
     for (let i = 1; i < helix.length; i++) {
       expect(helix[i].z).toBeLessThan(helix[i - 1].z)
     }
-    // The MAIN thread reaches the thread top (0) and ends at the bottom (-9).
-    expect(helix.some(m => Math.abs(m.z - 0) < 1e-9)).toBe(true)
+    // WO-3354: the MAIN thread starts at the helix top (thread top 0 + overrun) and ends at the bottom (-9).
+    expect(helix[0].z).toBeCloseTo(HELIX_TOP, 9)
     expect(helix[helix.length - 1].z).toBeCloseTo(-9, 9)
     // Lead-out at bottomZ; final retract straight up the open hole at center.
     const leadOut = moves.filter(m => m.role === 'lead_out')
@@ -500,10 +528,10 @@ describe('buildThreadMillToolpath — climb/conventional direction model', () =>
       expect(helix[i].z).toBeLessThan(helix[i - 1].z)
     }
     expect(helix[helix.length - 1].z).toBeCloseTo(-9, 9)
-    // Plunge lands at the thread top (0) in air beside the boss (off-center).
+    // Plunge lands at the helix top (thread top 0 + overrun, WO-3354) in air beside the boss (off-center).
     const plunges = moves.filter(m => m.role === 'plunge')
     expect(plunges.length).toBe(1)
-    expect(plunges[0].z).toBeCloseTo(0, 9)
+    expect(plunges[0].z).toBeCloseTo(HELIX_TOP, 9)
     const atCenter = Math.abs((plunges[0].x ?? 0)) < 1e-9 && Math.abs((plunges[0].y ?? 0)) < 1e-9
     expect(atCenter).toBe(false)
   })
@@ -516,10 +544,10 @@ describe('buildThreadMillToolpath — climb/conventional direction model', () =>
     for (let i = 1; i < helix.length; i++) {
       expect(helix[i].z).toBeGreaterThan(helix[i - 1].z)
     }
-    // Plunge at the thread bottom (-9), helix ends at the thread top (0).
+    // Plunge at the thread bottom (-9), helix ends at the helix top (thread top 0 + overrun, WO-3354).
     const plunges = moves.filter(m => m.role === 'plunge')
     expect(plunges[0].z).toBeCloseTo(-9, 9)
-    expect(helix[helix.length - 1].z).toBeCloseTo(0, 9)
+    expect(helix[helix.length - 1].z).toBeCloseTo(HELIX_TOP, 9)
   })
 })
 
@@ -578,14 +606,17 @@ describe('buildThreadMillToolpath — fail-loud guards', () => {
     )).toThrow(/orbit radius/)
   })
 
-  it('hole >= major diameter throws (no material to thread / wrong hole picked)', () => {
-    // A 12mm pre-drilled hole for an M10 (major 10) thread: the hole is already
-    // bigger than the thread major diameter, so spanReal = (10 - 12)/2 < 0. With a
-    // 6mm tool the hole-fit guard passes (6 < 12), so this distinct span guard must
-    // fire. (Tool 6mm also keeps R_final = 10/2 - 3 = 2 > 0, past the radius guard.)
-    expect(() => buildThreadMillToolpath(
-      makePayload(makeParams(), [holeLoop('h1', 12)]),
-    )).toThrow(/at or larger than the thread major diameter/)
+  it('hole >= major diameter leaves that hole uncut with a note and threads the rest (rule 11)', () => {
+    // P1 D11 repin (TEST-WRONG under LIENCAM rule 11): a 12mm pre-drilled hole
+    // for an M10 thread has no material to thread. That is nothing to cut, not
+    // a refusal: alone it gives an empty operation and one console line; beside
+    // a real 8.5mm hole, the real hole is still threaded exactly as on its own.
+    const notes: string[] = []
+    expect(buildThreadMillToolpath(makePayload(makeParams(), [holeLoop('h1', 12)]), undefined, n => notes.push(n))).toEqual([])
+    expect(notes).toEqual([expect.stringMatching(/1 selected hole is already ~12\.000 mm wide.*no material to thread.*left uncut/)])
+    const alone = buildThreadMillToolpath(makePayload(makeParams(), [holeLoop('h2', 8.5, 40, 0)]))
+    const mixed = buildThreadMillToolpath(makePayload(makeParams(), [holeLoop('h1', 12), holeLoop('h2', 8.5, 40, 0)]), undefined, () => {})
+    expect(mixed).toEqual(alone)
   })
 
   it('tool fits R_final but not the pre-cleared hole throws (distinct guard)', () => {

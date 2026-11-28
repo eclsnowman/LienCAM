@@ -18,7 +18,6 @@ import { readFileSync } from 'node:fs'
 
 const TOKENS = 'src/theme/tokens.css'
 const APP = 'src/styles/app.css'
-const APP_OVERRIDE = 'src/app.css'
 const HARD_CODED_THEME_FIXTURE = 'src/tests/ui/fixtures/hardCodedBlueTheme.fixture.css'
 
 // ---------------------------------------------------------------------------
@@ -101,7 +100,7 @@ function blueLiterals(file: string, opts: { skipFrom?: RegExp } = {}): Literal[]
 // ---------------------------------------------------------------------------
 // The role vocabulary
 // ---------------------------------------------------------------------------
-// One meaning each. docs/ui-ux/COLOR-ROLES.md is the prose version; this is the
+// One meaning each. docs/archive/ui-ux/COLOR-ROLES.md is the prose version; this is the
 // enforced version.
 const ROLES = [
   '--role-identity',
@@ -185,14 +184,10 @@ describe('WO-269: the blue sprawl cannot grow back', () => {
     const strays = blueLiterals(APP)
     expect(
       strays.map((s) => `${s.file}:${s.line}  ${s.value}  ${s.text}`),
-      'a raw blue was reintroduced; use a --role-* token (docs/ui-ux/COLOR-ROLES.md)',
+      'a raw blue was reintroduced; use a --role-* token (docs/archive/ui-ux/COLOR-ROLES.md)',
     ).toEqual([])
   })
 
-  it('src/app.css contains no blue/cyan literal at all', () => {
-    const strays = blueLiterals(APP_OVERRIDE)
-    expect(strays.map((s) => `${s.file}:${s.line}  ${s.value}  ${s.text}`)).toEqual([])
-  })
 
   it('in tokens.css every chrome blue literal, including theme overrides, stays in the identity ramp', () => {
     // Scan the WHOLE file. Theme blocks live below the viewport palette, so

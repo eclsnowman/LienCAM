@@ -189,7 +189,7 @@ describe('WO-1370: a probe routine tool-length proposal records through the run 
     expect(consoleText().some((line) => line.includes('T7') && line.includes('recorded'))).toBe(true)
 
     if (process.env.WRITE_EVIDENCE === '1') {
-      const directory = join(process.cwd(), 'src/tests/evidence/WO-1370')
+      const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1370')
       mkdirSync(directory, { recursive: true })
       writeFileSync(
         join(directory, 'tool-table-active.json'),
@@ -212,7 +212,7 @@ describe('WO-1370: a probe routine tool-length proposal records through the run 
     expect(screen.getByTestId('probe-routine-run-written').textContent).toContain('T3')
 
     if (process.env.WRITE_EVIDENCE === '1') {
-      const directory = join(process.cwd(), 'src/tests/evidence/WO-1370')
+      const directory = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-1370')
       mkdirSync(directory, { recursive: true })
       writeFileSync(
         join(directory, 'tool-table-explicit-t-number.json'),
@@ -228,8 +228,8 @@ describe('WO-1370: a probe routine tool-length proposal records through the run 
 
     const btn = screen.getByTestId('probe-routine-confirm-tool-length') as HTMLButtonElement
     expect(btn.disabled).toBe(true)
-    expect(btn.title).toContain('T3')
-    expect(btn.title).toContain('not in the tool table')
+    expect(btn.getAttribute('data-tooltip')).toContain('T3')
+    expect(btn.getAttribute('data-tooltip')).toContain('not in the tool table')
 
     const outcome = session.confirmProbeRoutineToolLength({
       kind: 'toolLength',
@@ -251,7 +251,7 @@ describe('WO-1370: a probe routine tool-length proposal records through the run 
 
     const btn = screen.getByTestId('probe-routine-confirm-tool-length') as HTMLButtonElement
     expect(btn.disabled).toBe(true)
-    expect(btn.title).toContain('No tool is active')
+    expect(btn.getAttribute('data-tooltip')).toContain('No tool is active')
 
     const proposal = screen.getByTestId('probe-routine-run-proposal')
     const outcome = session.confirmProbeRoutineToolLength({

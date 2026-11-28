@@ -1,4 +1,5 @@
 import { useCamStore } from '../../store'
+import { makeSketchLayer } from './layers'
 import { useUiPrefs } from '../../store/uiPrefs'
 import { liencamCommands } from '../agent/commands'
 import type {
@@ -101,7 +102,8 @@ export function buildDemoSketch(): Sketch {
 
   return {
     id: id('sketch'),
-    layerId: id('layer'),
+    layers: [makeSketchLayer(id('layer'), 'Layer 1')],
+    currentLayerId: id('layer'),
     entities,
     constraints,
     dimensions,
@@ -117,7 +119,9 @@ export function seedDemoSketch() {
   const layer = s.createSketchLayer()
   // WO-2189: the layer lands on its own new sketch part - record it as the owner.
   const owner = useCamStore.getState().project.geometry.find((g) => g.layers2d?.some((l) => l.id === layer.id))
-  s.setActiveSketch({ ...buildDemoSketch(), layerId: layer.id, ownerGeometryId: owner?.id })
+  s.setActiveSketch({
+    ...buildDemoSketch(), layers: [makeSketchLayer(layer.id, layer.name)], currentLayerId: layer.id, ownerGeometryId: owner?.id,
+  })
   s.setViewerMode('sketch')
   s.solveSketch()
 }

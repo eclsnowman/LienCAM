@@ -105,8 +105,6 @@ function operation(type: 'parallel_3d' | 'adaptive_3d', smartAdaptive = false): 
       rampLength: 10,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params: type === 'parallel_3d'
       ? { useStockBoundary: true }
@@ -164,14 +162,18 @@ const CASES: Array<{
     expectedFootprint: [0, 0, 20, 20],
   },
   {
-    name: 'a manual origin ignores a stale legacy stock id',
+    // P7-25: saved setup stock is independent of origin tracking.
+    name: 'a typed origin uses its saved setup stock',
     setupStockId: STOCK_A.id,
     originBinding: { kind: 'manual' },
     stocks: [physicalStock(STOCK_A)],
     fixedStocks: [STOCK_A],
+    expectedTopZ: 12,
+    expectedFootprint: [0, 0, 20, 20],
   },
   {
-    name: 'a part-feature origin with a missing feature ignores a stale legacy stock id',
+    // P7-25: saved setup stock remains the fallback when a feature is missing.
+    name: 'a part-feature origin with a missing feature uses its saved setup stock',
     setupStockId: STOCK_A.id,
     originBinding: {
       kind: 'part_feature',
@@ -180,10 +182,22 @@ const CASES: Array<{
     },
     stocks: [physicalStock(STOCK_A)],
     fixedStocks: [STOCK_A],
+    expectedTopZ: 12,
+    expectedFootprint: [0, 0, 20, 20],
   },
   {
-    name: 'Smart Height V2 refuses a manual origin with no proven owning stock',
+    // P7-25: a typed origin with saved stock supplies owning-stock evidence.
+    name: 'Smart Height resolves for a typed origin with a saved stock',
     setupStockId: STOCK_A.id,
+    originBinding: { kind: 'manual' },
+    stocks: [physicalStock(STOCK_A)],
+    fixedStocks: [STOCK_A],
+    smartAdaptive: true,
+    expectedTopZ: 12,
+    expectedFootprint: [0, 0, 20, 20],
+  },
+  {
+    name: 'a typed origin with no saved stock has no proven top and Smart Height refuses',
     originBinding: { kind: 'manual' },
     stocks: [physicalStock(STOCK_A)],
     fixedStocks: [STOCK_A],

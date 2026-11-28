@@ -1,23 +1,7 @@
 // @vitest-environment jsdom
-//
-// WO INT-17C Stage C3: delete-with-dependents for Model Items. GEO-UNIFY
-// Stage 1 (tree unification, 2026-07-24) removed the separate "Model Items"
-// tree section this file originally exercised -- a model item with a body
-// no longer has its own summary row (its BODY rows carry the delete/rename
-// affordances instead, per plan sec 1.2's "model-row affordance parity");
-// an EMPTY model item (no bodies) still gets a presentation-only placeholder
-// row with the SAME testids the old section rows used (plan sec 1.1). This
-// file is re-pointed accordingly:
-//   1. delete: refuse-unless-confirmed, dependents named in the confirm
-//      message, one-undo-step cascade -- now triggered from a BODY row's own
-//      inline Trash2 (item-a) or the placeholder row's Trash2 (item-b,
-//      empty) -- mirrors handleDeleteFolder's own confirm-then-cascade shape.
-//   2. GEO-UNIFY Stage 1 D4: body rows show the owning model's name as meta
-//      text only when 2+ models exist in the project, and "Rename model..."
-//      / "Delete model" reach the SAME renameModelItem / handleDeleteModelItem
-//      flow from a body row's context menu.
-//
-// Harness copied from DesignTreeInlineRename.smoke.test.tsx.
+// Owner 2026-10-31 / ADR-0040: exercise owning-model Rename/Delete through
+// the New UI Parts menu. Cancellation, named dependents, one-step cascade,
+// selection cleanup and undo remain live contracts. Classic owner suffixes retire.
 
 import { answerPendingConfirm } from './confirmDialog.support'
 import {describe, it, expect, beforeEach, afterEach} from 'vitest'
@@ -35,7 +19,10 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { browserFrame } = await import('../../ui2/browser/frameState')
+function DesignTree() { return <><PartsSection /><ContextMenuHost /></> }
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 type ImportedGeometry = import('../../types').ImportedGeometry
@@ -84,6 +71,7 @@ function seedTwoItems() {
 
 beforeEach(() => {
   act(() => {
+    browserFrame.reset()
     useCamStore.getState().newProject()
     useCamStore.setState({ activeModal: null })
     useUiPrefs.setState({
@@ -103,7 +91,8 @@ describe('INT-17C Stage C3 / GEO-UNIFY Stage 1: Model Item delete (design-tree c
 
     // item-a has bodies -> no summary row; its OWN body row's Trash2 (keyed
     // by the geometry id, not the item id) performs the item-level cascade.
-    fireEvent.click(screen.getByTestId('delete-model-item-btn-gA1'))
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gA1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete model' }))
 
     // WO-1268: the app's own themed confirm, answered through the store seam.
     await answerPendingConfirm(false)
@@ -114,7 +103,8 @@ describe('INT-17C Stage C3 / GEO-UNIFY Stage 1: Model Item delete (design-tree c
   it('names every dependent CAM part by name and count in the confirm message', async () => {
     render(<DesignTree />)
 
-    fireEvent.click(screen.getByTestId('delete-model-item-btn-gA1'))
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gA1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete model' }))
 
     const asked = await answerPendingConfirm(false)
     const message = `${asked.title} ${asked.body}`
@@ -129,7 +119,8 @@ describe('INT-17C Stage C3 / GEO-UNIFY Stage 1: Model Item delete (design-tree c
 
     // item-b owns zero bodies -> renders as the GEO-UNIFY Stage 1 placeholder
     // row, same testid convention the old Model Items section used.
-    fireEvent.click(screen.getByTestId('delete-model-item-btn-item-b'))
+    fireEvent.contextMenu(screen.getByTestId('browser-row-model-item:item-b'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete model' }))
 
     const asked = await answerPendingConfirm(true)
     expect(asked.title).toMatch(/delete model item "item b"/i)
@@ -141,7 +132,8 @@ describe('INT-17C Stage C3 / GEO-UNIFY Stage 1: Model Item delete (design-tree c
     const before = st().projectHistory.length
     render(<DesignTree />)
 
-    fireEvent.click(screen.getByTestId('delete-model-item-btn-gA1'))
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gA1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete model' }))
     await answerPendingConfirm(true)
 
     await waitFor(() => expect(st().projectHistory.length).toBe(before + 1))
@@ -159,41 +151,26 @@ describe('INT-17C Stage C3 / GEO-UNIFY Stage 1: Model Item delete (design-tree c
     act(() => { useCamStore.getState().setSelectedGeometry('gA1') })
     render(<DesignTree />)
 
-    fireEvent.click(screen.getByTestId('delete-model-item-btn-gA1'))
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gA1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete model' }))
     await answerPendingConfirm(true)
 
     await waitFor(() => expect(st().viewer.selectedGeometryId).toBeNull())
   })
 })
 
-describe('GEO-UNIFY Stage 1 D4: owning-model name shown on body rows only when 2+ models exist', () => {
-  it('shows the owning model name as meta text on a body row when the project has 2+ models', () => {
-    render(<DesignTree />)
-    // seedTwoItems (beforeEach): item-a (2 bodies) + item-b (empty) = 2 models.
-    expect(screen.getByTestId('tree-name-model-owner-gA1').textContent).toBe('Item A')
-    expect(screen.getByTestId('tree-name-model-owner-gA2').textContent).toBe('Item A')
-  })
-
-  it('stays quiet (no owner meta) with only ONE model in the project', () => {
-    act(() => {
-      useCamStore.setState((s) => ({
-        project: { ...s.project, modelItems: [{ id: 'item-a', name: 'Item A' }] },
-      }))
-    })
-    render(<DesignTree />)
-    expect(screen.queryByTestId('tree-name-model-owner-gA1')).toBeNull()
-  })
-
+// Owner 2026-10-31 / ADR-0040: Classic's conditional owner-name suffix is
+// retired. The New UI part menu still renames/deletes the owning model.
+describe('New UI owning-model commands', () => {
   it('context menu "Rename model..." on a body row renames the OWNING ITEM, not the row\'s own name', () => {
     render(<DesignTree />)
-    const nameLabels = screen.getAllByTestId('tree-name-geometry')
-    fireEvent.contextMenu(nameLabels[0])  // gA1's row
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gA1'))  // gA1's row
     fireEvent.click(screen.getByText('Rename model...'))
 
-    const input = screen.getByTestId('tree-rename-input') as HTMLInputElement
+    const input = screen.getByTestId('browser-rename').querySelector('input') as HTMLInputElement
     expect(input.value).toBe('Item A')
     fireEvent.change(input, { target: { value: 'Renamed Item' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.submit(input.closest('form')!)
 
     expect((st().project.modelItems ?? []).find((m) => m.id === 'item-a')?.name).toBe('Renamed Item')
     // The row's OWN name (Bracket) is untouched -- two different names, both reachable.
@@ -202,8 +179,7 @@ describe('GEO-UNIFY Stage 1 D4: owning-model name shown on body rows only when 2
 
   it('context menu "Delete model" on a body row cascades the whole item, same as the inline Trash2', async () => {
     render(<DesignTree />)
-    const nameLabels = screen.getAllByTestId('tree-name-geometry')
-    fireEvent.contextMenu(nameLabels[0])  // gA1's row
+    fireEvent.contextMenu(screen.getByTestId('browser-row-part:gA1'))  // gA1's row
     fireEvent.click(screen.getByText('Delete model'))
     await answerPendingConfirm(true)
 

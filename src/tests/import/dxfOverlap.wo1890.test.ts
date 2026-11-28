@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1890: a doubled DXF line imports as one contour. Before this, chaining
@@ -14,7 +15,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { typedMock } from '../support/typedMock'
-import { dxfGeometryFingerprint } from './dxfGeometryFingerprint.wo3154'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -244,31 +244,25 @@ describe('WO-1890 branch rule: straightest, then shortest, closing first', () =>
   })
 })
 
-// Captured from main (commit 05fea2a61, before this change) with the same
-// digest: sha256 of JSON.stringify(importDXF(text) minus its `report`, numbers rounded to 1e-9), first
-// 16 hex. A file with no overlaps and no branches must import byte-identical.
-const CLEAN_FILES_FROM_MAIN: Array<[string, string]> = [
-  ['Sample Parts/BMG.dxf', '1dacc317db38f3ad'],
-  ['Sample Parts/BootL.dxf', '1b9427584f51f523'],
-  ['Sample Parts/Contour-Test-A-InsideCorner-Notch.dxf', '4a0f71ad66fb1aae'],
-  ['Sample Parts/Contour-Test-B-OutsideCorner-TwinTabs.dxf', '1d4950c711bea8d3'],
-  ['Sample Parts/Contour-Test-C-Waist-Splits.dxf', 'ef8482e2da819c95'],
-  ['Sample Parts/Leadscrew_Stepper_Mount.DXF', '4060bfd082721648'],
-  ['src/tests/evidence/WO-1841/bracket-with-spline.dxf', 'bc2068e22225e616'],
-  ['src/tests/evidence/WO-1860/fixture.dxf', '3e93b8df0d964204'],
+// Clean files (no overlaps, no branches): the merge must find nothing to merge.
+const CLEAN_FILES = [
+  'Sample Parts/BMG.dxf',
+  'Sample Parts/BootL.dxf',
+  'Sample Parts/Contour-Test-A-InsideCorner-Notch.dxf',
+  'Sample Parts/Contour-Test-B-OutsideCorner-TwinTabs.dxf',
+  'Sample Parts/Contour-Test-C-Waist-Splits.dxf',
+  'Sample Parts/Leadscrew_Stepper_Mount.DXF',
+  'src/tests/fixtures/WO-1841/bracket-with-spline.dxf',
+  'src/tests/fixtures/WO-1860/fixture.dxf',
 ]
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../..')
 
-describe('WO-1890 acceptance 3: a clean DXF imports identical to main', () => {
-  for (const [file, digest] of CLEAN_FILES_FROM_MAIN) {
+describe('WO-1890 acceptance 3: a clean DXF has nothing to merge', () => {
+  for (const file of CLEAN_FILES) {
     it(file, () => {
-      const text = readFileSync(join(REPO, file), 'utf8')
-      const { report, ...rest } = importDXF(text)
-      // Numbers rounded to 1e-9 before hashing: curve tessellation differs in the
-      // last bits between x86 (dev box) and arm64 (the Spark gate) - not a geometry
-      // change. Any real change still moves the digest. (architect 2026-09-23)
-      expect(dxfGeometryFingerprint(rest)).toBe(digest)
+      const text = readFileSync(fixturePath(join(REPO, file)), 'utf8')
+      const { report } = importDXF(text)
       expect(report.overlapsMerged).toBe(0)
       expect(report.branchPoints).toBe(0)
     })

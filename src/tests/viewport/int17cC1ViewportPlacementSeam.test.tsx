@@ -28,6 +28,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 type AddModelBodyCall = [string, ModelBodyDisplay, string, unknown, unknown, string | undefined]
 let addModelBodyCalls: AddModelBodyCall[] = []
+let renderedSurfaceCalls: Array<[string, unknown]> = []
 
 vi.mock('../../lib/viewport/CNCViewport', () => {
   const METHODS = [
@@ -38,9 +39,9 @@ vi.mock('../../lib/viewport/CNCViewport', () => {
     'restoreSelectedPartAfterSceneRestore', 'resumeRender', 'saveCameraState',
     'setAxesVisible', 'setBrepPickMode', 'setMoveSelectCallback',
     'setCameraChangeHandler', 'setGridSpacing', 'setGridVisible',
-    'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible',
+    'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible', 'setToolPartsVisible', 'setFixturesVisible',
     'setPartProjectedLoops', 'setPartTransform', 'setSectionView',
-    'setSeedOutlineVisible', 'setSelectedPart', 'setSetupSupportPlane', 'setShadingMode', 'setSketchDocumentPort',
+    'setSeedOutlineVisible', 'setSelectedPart', 'setSelectionHighlightHidden', 'setSetupSupportPlane', 'setShadingMode', 'setSketchDocumentPort',
     'setSketchEditingLayer', 'setSketchMenuPort', 'setSketchOverlayHost',
     'setSketchUndoSink', 'setStockVisible', 'setToolpathVisible', 'setWCSOrigin',
     'setWorkpieceVisible', 'showCarvedStock', 'suspendRender', 'removeSTL',
@@ -56,6 +57,7 @@ vi.mock('../../lib/viewport/CNCViewport', () => {
     addModelBody(...args: AddModelBodyCall) {
       addModelBodyCalls.push(args)
     }
+    setRenderedSurface(id: string, surface: unknown) { renderedSurfaceCalls.push([id, surface]) }
   }
 
   return { CNCViewport }
@@ -103,6 +105,7 @@ function modelGeo(id: string, position: { x: number; y: number; z: number }): Im
 
 beforeEach(() => {
   addModelBodyCalls = []
+  renderedSurfaceCalls = []
   act(() => { useCamStore.getState().newProject() })
 })
 
@@ -112,6 +115,22 @@ afterEach(() => {
 })
 
 describe('INT-17C Stage C1 step 3a / Stage C2: Viewport draw path resolves pose through resolveModelItemPlacement, fed from the REAL Project.modelItemPlacements registry', () => {
+  it('feeds Rendered each part own material and finish, including live Appearance edits', () => {
+    act(() => { useCamStore.setState(s => ({ project: { ...s.project,
+      modelItems: [{ id: LEGACY_MODEL_ITEM_ID, name: 'Design part', material: 'copper', finish: { finish: 'brushed', size: 2, strength: 0.7, angle: 45 } }],
+      geometry: [modelGeo('modelbody:b1', { x: 0, y: 0, z: 0 }),
+        { ...modelGeo('independent-part', { x: 10, y: 0, z: 0 }), format: 'svg', type: 'curves_2d', material: 'plastic' }],
+      modelItemPlacements: [{ modelItemId: LEGACY_MODEL_ITEM_ID, bodyId: 'b1', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }],
+    } })) })
+    render(<Viewport />)
+    expect(renderedSurfaceCalls).toContainEqual(['modelbody:b1', { metal: 'copper', finish: 'brushed', size: 2, strength: 0.7, angle: 45 }])
+    expect(renderedSurfaceCalls).toContainEqual(['independent-part', expect.objectContaining({ metal: 'plastic', finish: 'machined' })])
+    renderedSurfaceCalls = []
+    act(() => { useCamStore.setState(s => ({ project: { ...s.project,
+      modelItems: s.project.modelItems?.map(m => ({ ...m, material: 'brass' as const })),
+    } })) })
+    expect(renderedSurfaceCalls).toContainEqual(['modelbody:b1', expect.objectContaining({ metal: 'brass', finish: 'brushed' })])
+  })
   it('an identity-pose model row draws with identity pose (byte-identical to the pre-seam read)', () => {
     act(() => {
       useCamStore.setState((s) => ({

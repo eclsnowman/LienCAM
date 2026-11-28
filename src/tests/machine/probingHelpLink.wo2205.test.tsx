@@ -44,7 +44,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 const { ProbingPanel, __resetProbingSessionForTest } = await import('../../components/machine/ProbingPanel')
-const { HelpCenterModal } = await import('../../components/modals/HelpCenterModal')
+const { HelpCenterModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
 const { useMachineToolTable } = await import('../../store/machineToolTableStore')
@@ -113,6 +113,6 @@ describe('WO-2205: the Probing screen has its help link back', () => {
     await waitFor(() => expect(screen.queryByTestId('help-center')).toBeTruthy())
     expect(useHelpOpen.getState().requested?.topicId).toBe('probing-tab')
     expect(useCamStore.getState().activeModal).toBe('help')
-    await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h2')?.textContent).toBe('The Probing tab'))
+    await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h3')?.textContent).toBe('The Probing tab'))
   })
 })

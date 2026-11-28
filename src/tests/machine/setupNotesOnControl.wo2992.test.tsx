@@ -10,6 +10,8 @@ import { typedMock } from '../support/typedMock'
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -93,7 +95,7 @@ describe('setup notes on Control: button + floating panel', () => {
     const panel = screen.getByTestId('control-setup-notes')
     expect(screen.getByTestId('control-setup-notes-text').textContent).toBe('Clamp on the left jaw')
     expect(panel.querySelector('textarea, input')).toBeNull()
-    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.keyDown(panel, { key: 'Escape' }) // from inside the notes (its own onKeyDown, no document listener)
     expect(screen.queryByTestId('control-setup-notes')).toBeNull()
   })
 

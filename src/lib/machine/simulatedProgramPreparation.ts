@@ -7,6 +7,7 @@ import type { PostConfig } from '../post/types'
 import { prepareProgram, type StreamLine } from '../gcode/text'
 import { gcodeWordRefusalIfAbsent, type GcodeWordTable } from '../gcode/wordTable'
 import { expandCannedHole } from './pathFidelity'
+import { readToolLengthCommand } from '../gcode/toolLengthCommand'
 type AxisKey = 'x' | 'y' | 'z'
 type PositionAxisKey = Lowercase<ControlAxis>
 const WCS_IDS: WcsId[] = ['G54', 'G55', 'G56', 'G57', 'G58', 'G59']
@@ -21,6 +22,7 @@ export interface SimulatorParseInput {
   outputCodes: number[]
   wco: Record<WcsId, MachinePosition>
   tlo: number
+  toolLengthsMm?: Record<number, number>
   homePosition: MachinePosition
   rapidMmMin: number
   refusedAxes: AxisKey[]
@@ -29,7 +31,7 @@ export interface SimulatorParseInput {
   parser: GrblParserState
 }
 export type SimulatorParsedProgram = {
-  ok: true; moves: QueuedMove[]; effects: Map<number, LineEffect>;
+  ok: true; moves: QueuedMove[]; effects: Map<number, LineEffect>; embeddedEffects: Map<QueuedMove, LineEffect>;
   lengthMoves: Set<QueuedMove>; start: MachinePosition; startRelative: Map<QueuedMove, StartRelativeAxes>
 } | { ok: false; reason: string }
 export interface PreparedSimulatedProgram {
@@ -49,6 +51,12 @@ export function prepareSimulatedProgram(text: string, input: SimulatorParseInput
 export function parseSimulatedProgramLines(lines: StreamLine[], input: SimulatorParseInput, notices: string[] = []): SimulatorParsedProgram {
     const moves: QueuedMove[] = []
     const effects = new Map<number, LineEffect>()
+    const embeddedEffects = new Map<QueuedMove, LineEffect>()
+    const spindleMarker = (id: number, dir: 'cw' | 'ccw', rpm: number): void => {
+      const marker: QueuedMove = { id, kind: 'marker' }
+      moves.push(marker)
+      embeddedEffects.set(marker, { spindle: { on: true, dir, rpm } })
+    }
     const lengthMoves = new Set<QueuedMove>()
     const startRelative = new Map<QueuedMove, StartRelativeAxes>()
     // An axis leaves this set when an absolute word (or G53/G28) names it;
@@ -57,12 +65,16 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
     const anchor = (keys: Iterable<PositionAxisKey>): void => { for (const key of keys) unanchored.delete(key) }
     const relativeOf = (point: Partial<MachinePosition>): PositionAxisKey[] =>
       [...unanchored].filter((key) => point[key] !== undefined)
+    let tlo = input.tlo
+    let explicitLength = false
+    let currentTool = input.parser.tool
     let zCarriesLength = false
     let scale = 1 // mm canonical; G20 switches to 25.4
     let distanceMode: 'absolute' | 'incremental' = 'absolute'
     let activeWcs: WcsId = input.activeWcs
     let motionMode: 'G0' | 'G1' | 'G2' | 'G3' | null = null
     let feed = 0 // canonical mm/min
+    let spindleRpm = 0
     let pos: MachinePosition = { ...input.lastEnqueuedTarget }
     const readFrom = { ...pos }
     const supportedG = programGWords(input.dialect)
@@ -73,7 +85,7 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
     // expandCannedCycle), from where this parse has the tool - so the simulator
     // moves where the check says it goes, and nothing else in the program (the
     // post's own G28 end) decides whether a hole runs.
-    let cycle: 81 | 82 | 83 | null = null
+    let cycle: 74 | 81 | 82 | 83 | 84 | null = null
     let cycleDwell: number | null = null
     let cycleR: number | null = null
     let cycleDepth: number | null = null
@@ -133,7 +145,7 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
       // WO-2687: G0-G3 and G80 end a canned cycle; G81/G82/G83 start one and
       // are themselves the motion mode until then.
       if (gWords.some((g) => g === 0 || g === 1 || g === 2 || g === 3 || g === 80)) cycle = null
-      const cycleWord = gWords.find((g): g is 81 | 82 | 83 => g === 81 || g === 82 || g === 83)
+      const cycleWord = gWords.find((g): g is 74 | 81 | 82 | 83 | 84 => g === 74 || g === 81 || g === 82 || g === 83 || g === 84)
       if (cycleWord !== undefined) {
         cycle = cycleWord
         cycleDwell = null
@@ -160,12 +172,11 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
       if (mWords.includes(3) || mWords.includes(4)) {
         const sw = firstWord(words, 'S')
         const direction = mWords.includes(4) ? 'ccw' : 'cw'
-        const refusal = simulatorSpindleDirectionRefusal(input.spindle, direction)
-        if (refusal) return { ok: false, reason: `Line ${line.sourceLine}: ${refusal}` }
         const resolved = simulatorSpindleRpm(input.spindle, direction, sw?.value)
         if (resolved.notice && !input.rereadingStaged) {
           notices.push(`Line ${line.sourceLine}: ${resolved.notice}`)
         }
+        spindleRpm = resolved.rpm ?? spindleRpm
         effect = { ...effect, spindle: { on: true, dir: direction, rpm: resolved.rpm } }
       }
       if (mWords.includes(5)) effect = { ...effect, spindle: { on: false, dir: 'cw' } }
@@ -180,12 +191,27 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
       const tw = firstWord(words, 'T')
       if (tw && Number.isInteger(tw.value) && tw.value >= 0) effect = { ...effect, tool: tw.value }
 
+      if (tw && mWords.includes(6)) currentTool = tw.value
+      const length = readToolLengthCommand(words, currentTool, scale)
+      if (length && 'refusal' in length) return { ok: false, reason: `Line ${line.sourceLine}: ${length.refusal}` }
+      if (length) {
+        tlo = length.mode === 'cancel' ? 0 : length.mode === 'direct' ? length.valueMm
+          : (input.toolLengthsMm?.[length.tool] ?? 0) * length.sign
+        explicitLength = true
+        effect = { ...effect, tlo }
+        // Commit the register before a same-block move, without moving here.
+        moves.push({ id: line.sourceLine, kind: 'marker' })
+        effects.set(line.sourceLine, effect)
+        effect = undefined
+        if (length.mode === 'direct' || ![...axisWords.values()].some(Boolean)) continue
+      }
+
       // WO-2037: the G43.1 length in force is part of where an absolute work Z
       // lands - the register status() subtracts to report WPos, and the one
       // GRBL and UCCNC add to every work Z until G49. Without it a program run
       // after Apply cut the length away from where the DRO and the path check
       // said, and the check read "LEFT THE PATH" by exactly that length.
-      const wco = { ...input.wco[activeWcs], z: input.wco[activeWcs].z + input.tlo }
+      const wco = { ...input.wco[activeWcs], z: input.wco[activeWcs].z + tlo }
       const applyAxis = (
         word: TextWord | undefined,
         current: number,
@@ -279,7 +305,17 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
         const lineStart = { ...pos }
         const first = moves.length
         let bottom = -1
+        const tapping = cycle === 74 || cycle === 84
+        const tapDirection = cycle === 74 ? 'ccw' : 'cw'
+        let backingOut = false
         for (const step of expansion) {
+          if (tapping && step.kind === 'feed' && step.to.z > step.from.z) {
+            spindleMarker(line.sourceLine, tapDirection === 'cw' ? 'ccw' : 'cw', spindleRpm)
+            backingOut = true
+          } else if (backingOut && step.kind === 'rapid') {
+            spindleMarker(line.sourceLine, tapDirection, spindleRpm)
+            backingOut = false
+          }
           const returning = step.targetMode === 'line-start'
           const target = { ...pos }
           for (const key of step.addressedAxes) target[key] = returning ? lineStart[key] : step.to[key] + wco[key]
@@ -296,9 +332,10 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
           }
           moves.push(move)
           startRelative.set(move, { to: relativeOf(move.to), centre: [] })
-          if (zCarriesLength) lengthMoves.add(move)
+          if (zCarriesLength && !explicitLength) lengthMoves.add(move)
           if (step.kind !== 'rapid') bottom = moves.length
         }
+        if (backingOut) spindleMarker(line.sourceLine, tapDirection, spindleRpm)
         if (cycle === 82 && bottom >= 0 && cycleDwell !== null && cycleDwell > 0) {
           moves.splice(bottom, 0, {
             id: line.sourceLine,
@@ -340,7 +377,7 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
         moves.push(move)
         startRelative.set(move, { to: relativeOf(move.to), centre: [] })
         // An XY-only G53 keeps the work Z it inherited, length included.
-        if (zCarriesLength) lengthMoves.add(move)
+        if (zCarriesLength && !explicitLength) lengthMoves.add(move)
         if (effect) effects.set(line.sourceLine, effect)
         continue
       }
@@ -380,7 +417,7 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
         }
         moves.push(arc)
         startRelative.set(arc, { to: relativeOf(arc.to), centre: centreRelative })
-        if (zCarriesLength) lengthMoves.add(arc)
+        if (zCarriesLength && !explicitLength) lengthMoves.add(arc)
         if (effect) effects.set(line.sourceLine, effect)
         continue
       }
@@ -406,7 +443,7 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
         }
         moves.push(move)
         startRelative.set(move, { to: relativeOf(move.to), centre: [] })
-        if (zCarriesLength) lengthMoves.add(move)
+        if (zCarriesLength && !explicitLength) lengthMoves.add(move)
         if (effect) effects.set(line.sourceLine, effect)
         continue
       }
@@ -425,7 +462,7 @@ export function parseSimulatedProgramLines(lines: StreamLine[], input: Simulator
       if (effect) effects.set(line.sourceLine, effect)
     }
 
-    return { ok: true, moves, effects, lengthMoves, start: readFrom, startRelative }
+    return { ok: true, moves, effects, embeddedEffects, lengthMoves, start: readFrom, startRelative }
 }
 
 /** WO-2679: a staged move's coordinates that descend from the position its
@@ -456,6 +493,7 @@ export interface LineEffect {
   wcs?: WcsId
   /** WO-2878: the T word on this line - the tool $G reports from here on. */
   tool?: number
+  tlo?: number
 }
 
 export interface TextWord {
@@ -469,6 +507,7 @@ export interface TextWord {
 function programGWords(config: PostConfig): Set<number> {
   // 53: every dialect's operator stop parks with G53 G0 (WO-2437).
   const words = new Set([0, 1, 4, 17, 20, 21, 53, 54, 55, 56, 57, 58, 59, 90, 91, 94])
+  if (config.capabilities.toolLengthRegisters) for (const g of [43, 43.1, 44, 49]) words.add(g)
   if (config.capabilities.arcs) {
     words.add(2)
     words.add(3)
@@ -477,6 +516,7 @@ function programGWords(config: PostConfig): Set<number> {
   // writes these, and the controller it posts for runs them.
   if (config.capabilities.cannedCycles) {
     for (const word of [80, 81, 82, 83, 98, 99]) words.add(word)
+    if (config.capabilities.cannedTapping) for (const word of [74, 84]) words.add(word)
   }
   for (const text of [...config.framing.programStart, ...config.framing.programEnd, String(config.options.homeCommand ?? '')]) {
     for (const word of tokenizeWords(text)) if (word.letter === 'G') words.add(word.value)
@@ -512,7 +552,7 @@ export function tokenizeWords(text: string): TextWord[] {
   return out
 }
 
-/** WO-2004: a comment that nests another - Fusion writes the tool's own
+/** WO-2004: a comment that nests another - CAM programs write the tool's own
  *  description inside one, `(flat end mill D=3.15 Rennie 1/8"(.1250") Single
  *  Flute)` - is ONE comment, as the file reader the machine bridge uses reads it
  *  (reader.ts, codeOutsideComments). prepareProgram closes a comment at its
@@ -544,16 +584,8 @@ export function withoutNestedComments(text: string): string {
 export function firstWord(words: TextWord[], letter: string): TextWord | undefined {
   return words.find((w) => w.letter === letter)
 }
-export function simulatorSpindleDirectionRefusal(spindle: SimulatorParseInput['spindle'], direction: 'cw' | 'ccw'): string | null {
-    if (!spindle) return null
-    const mCode = direction === 'cw' ? 'M3' : 'M4'
-    if (direction !== spindle.spindleDirection) {
-      const allowed = spindle.spindleDirection === 'cw' ? 'clockwise' : 'counter-clockwise'
-      return `${mCode} was refused: this machine's spindle is configured for ${allowed} rotation only.`
-    }
-    return null
-  }
-
+// Owner 2026-11-10: spindleDirection is the posting default, not a direction
+// allow-list. Explicit M3 and M4 use the same speed limits and controller gates.
 export function simulatorSpindleRpm(
     spindle: SimulatorParseInput['spindle'],
     direction: 'cw' | 'ccw',

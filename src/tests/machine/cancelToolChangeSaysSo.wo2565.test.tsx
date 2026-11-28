@@ -12,6 +12,10 @@ import { cancelGuidedToolChange, cancelGuidedToolChangeByOperator } from '../../
 function showCard(step: ToolChangeState['step'], tool: number | null = 19, mode: ToolChangeState['mode'] = 'toolChange') {
   act(() => useMachineControl.getState().setToolChange({ mode, step, tool, resumeLine: 4, message: 'Test boundary', warnings: [] }))
   render(createElement(ProgramPanel))
+  // The owner 11-20: no informational text in the UI - the card's own sentence is a console line, said
+  // once when the card shows. The checks below are about what Cancel / Close adds after that.
+  expect(useMachineControl.getState().consoleLines.map((line) => line.text)).toEqual(['Test boundary'])
+  act(() => useMachineControl.setState({ consoleLines: [] }))
 }
 
 describe('WO-2565: the card reports only its operator cancellation and keeps the fitted record', () => {
@@ -31,10 +35,11 @@ describe('WO-2565: the card reports only its operator cancellation and keeps the
     expect(useMachineControl.getState().activeTool).toBeNull()
   })
 
-  it('ready means the swap happened: Cancel keeps T19 and does not claim nothing was measured', () => {
-    showCard('ready')
+  it('the cancellation API keeps T19 after a completed swap', () => {
+    // Owner 2026-11-21: ready has no informational card; keep the API invariant.
+    useMachineControl.getState().setToolChange({ mode: 'toolChange', step: 'ready', tool: 19, resumeLine: 4, message: 'Test boundary', warnings: [] })
     expect(useMachineControl.getState().activeTool).toBe(19)
-    fireEvent.click(screen.getByTestId('control-tc-cancel'))
+    cancelGuidedToolChangeByOperator()
     expect(useMachineControl.getState().activeTool).toBe(19)
     expect(useMachineControl.getState().consoleLines).toEqual([
       expect.objectContaining({ severity: 'info', text: 'Tool change to T19 cancelled. T19 is still the tool in the spindle.' }),

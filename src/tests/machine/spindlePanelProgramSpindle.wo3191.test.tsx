@@ -81,7 +81,10 @@ function lit(): string | null {
 
 const rpm = () => useMachineControl.getState().spindleRpm ?? 0
 
-describe('WO-3191 the spindle panel shows the spindle a program started (simulator)', () => {
+describe.each(['cw', 'ccw'] as const)('WO-3191 the spindle panel shows the spindle a program started (simulator, %s)', direction => {
+  const code = direction === 'cw' ? 'M3' : 'M4'
+  const other = direction === 'cw' ? 'ccw' : 'cw'
+  const program = PROGRAM.replace(/M3(?![\d.])/g, code)
   beforeEach(async () => {
     vi.useFakeTimers()
     memory.clear()
@@ -110,13 +113,13 @@ describe('WO-3191 the spindle panel shows the spindle a program started (simulat
     vi.useRealTimers()
   })
 
-  it('CT-5: a program\'s M3 S10000 lights CW while it runs and in Feed Hold; its M5 lights Off', async () => {
+  it('CT-5: a program lights its direction while it runs and in Feed Hold; its M5 lights Off', async () => {
     expect(lit()).toBe('off')
-    expect(loadGcodeFile('ct5.gcode', PROGRAM, null), consoleText()).toMatchObject({ door: 'text' })
+    expect(loadGcodeFile('ct5.gcode', program, null), consoleText()).toMatchObject({ door: 'text' })
     await advance(300)
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await runUntil(() => rpm() >= 10000 && useMachineControl.getState().machineState === 'run')
-    expect(lit(), `running at ${rpm()} rpm\n${consoleText()}`).toBe('cw')
+    expect(lit(), `running at ${rpm()} rpm\n${consoleText()}`).toBe(direction)
 
     // Feed Hold inside the cut: the spindle keeps turning, CW stays lit.
     const at = () => getMachineController().status().workPos!
@@ -125,7 +128,7 @@ describe('WO-3191 the spindle panel shows the spindle a program started (simulat
     await runUntil(() => useMachineControl.getState().machineState === 'hold')
     await advance(1000)
     expect(rpm()).toBeGreaterThanOrEqual(10000)
-    expect(lit(), `in Feed Hold\n${consoleText()}`).toBe('cw')
+    expect(lit(), `in Feed Hold\n${consoleText()}`).toBe(direction)
 
     // Resume; the program's own M5 lights Off.
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
@@ -137,48 +140,47 @@ describe('WO-3191 the spindle panel shows the spindle a program started (simulat
   })
 
   it('Stop/Reset while the program\'s spindle runs lights Off: the controller stopped it (WO-2863)', async () => {
-    expect(loadGcodeFile('ct5.gcode', PROGRAM, null), consoleText()).toMatchObject({ door: 'text' })
+    expect(loadGcodeFile('ct5.gcode', program, null), consoleText()).toMatchObject({ door: 'text' })
     await advance(300)
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await runUntil(() => rpm() >= 10000 && useMachineControl.getState().machineState === 'run')
-    expect(lit()).toBe('cw')
+    expect(lit()).toBe(direction)
     expect(executeOperatorStopReset(), consoleText()).toBeTruthy()
     await runUntil(() => rpm() === 0 && useMachineControl.getState().machineState === 'idle')
     await advance(500)
     expect(lit(), consoleText()).toBe('off')
   })
 
-  it('an MDI M3 lights CW, a refused MDI M4 moves nothing, and an MDI M5 lights Off', async () => {
-    expect(sendMdiLine('M3 S8000'), consoleText()).toBe(true)
+  it('MDI starts in either direction and M5 lights Off', async () => {
+    expect(sendMdiLine(`${code} S8000`), consoleText()).toBe(true)
     await runUntil(() => rpm() >= 8000)
-    expect(lit(), consoleText()).toBe('cw')
-    // The Sample hobby router turns clockwise only: the controller refuses M4,
-    // so it never went, and the panel does not claim it.
-    expect(sendMdiLine('M4 S8000')).toBe(false)
+    expect(lit(), consoleText()).toBe(direction)
+    // Owner 2026-11-10: the posting default must not refuse the other direction.
+    expect(sendMdiLine(`${other === 'cw' ? 'M3' : 'M4'} S8000`)).toBe(true)
     await advance(200)
-    expect(lit(), consoleText()).toBe('cw')
+    expect(lit(), consoleText()).toBe(other)
     expect(sendMdiLine('M5'), consoleText()).toBe(true)
     await runUntil(() => rpm() === 0)
     expect(lit(), consoleText()).toBe('off')
   })
 
-  it('compact MDI words count (astra audit): N10M3S10000 lights CW, N20M5 lights Off', async () => {
-    expect(sendMdiLine('N10M3S10000'), consoleText()).toBe(true)
+  it('compact MDI words light their direction, N20M5 lights Off', async () => {
+    expect(sendMdiLine(`N10${code}S10000`), consoleText()).toBe(true)
     await runUntil(() => rpm() >= 10000)
-    expect(lit(), `N10M3S10000 at ${rpm()} rpm\n${consoleText()}`).toBe('cw')
+    expect(lit(), `N10M3S10000 at ${rpm()} rpm\n${consoleText()}`).toBe(direction)
     expect(sendMdiLine('N20M5'), consoleText()).toBe(true)
     await runUntil(() => rpm() === 0)
     await advance(200)
     expect(lit(), `N20M5 at ${rpm()} rpm\n${consoleText()}`).toBe('off')
   })
 
-  it('a program written without spaces (N30M3S10000 ... N80M5) lights CW, then Off', async () => {
-    const compact = PROGRAM.split('\n').map((line, i) => `N${(i + 1) * 10}${line.replace(/ /g, '')}`).join('\n')
+  it('a program written without spaces lights its direction, then Off', async () => {
+    const compact = program.split('\n').map((line, i) => `N${(i + 1) * 10}${line.replace(/ /g, '')}`).join('\n')
     expect(loadGcodeFile('compact.gcode', compact, null), consoleText()).toMatchObject({ door: 'text' })
     await advance(300)
     expect(await executeOperatorCycleStart(), consoleText()).toBe(true)
     await runUntil(() => rpm() >= 10000 && useMachineControl.getState().machineState === 'run')
-    expect(lit(), `running at ${rpm()} rpm\n${consoleText()}`).toBe('cw')
+    expect(lit(), `running at ${rpm()} rpm\n${consoleText()}`).toBe(direction)
     await runUntil(() => useMachineControl.getState().job.phase === 'complete'
       && useMachineControl.getState().machineState === 'idle')
     await advance(500)
@@ -189,7 +191,7 @@ describe('WO-3191 the spindle panel shows the spindle a program started (simulat
   it('a refused MDI spindle line moves nothing (WO-474: only a command that went)', async () => {
     getMachineController().emergencyStop()
     await advance(200)
-    expect(sendMdiLine('M3 S10000')).toBe(false)
+    expect(sendMdiLine(`${code} S10000`)).toBe(false)
     await advance(200)
     expect(lit()).toBe('off')
   })
@@ -222,6 +224,22 @@ describe('WO-3191 spindleWordInLine reads the word, not a lookalike', () => {
     ['X1.5M3', 'cw'],
     ['S3000M3M5', 'off'],
     ['G0X1(M3 never closed', null],
+    ['m04 s5000', 'ccw'],
+    ['M4 S1000 M5', 'off'],
+    ['G0 X10 (M4 in a comment)', null],
+    ['G0 X10 ; M3 after a semicolon', null],
+    ['M40', null],
+    ['M4.1', null],
+    ['N10M4S10000', 'ccw'],
+    ['M4S10000', 'ccw'],
+    ['M3S500(M4 in a comment)', 'cw'],
+    ['N5M5;M4 after a semicolon', 'off'],
+    ['(M4)M3', 'cw'],
+    ['N10M40', null],
+    ['M4.1S100', null],
+    ['X1.5M4', 'ccw'],
+    ['S3000M4M5', 'off'],
+    ['G0X1(M4 never closed', null],
   ] as const)('%s -> %s', (line, expected) => {
     expect(spindleWordInLine(line)).toBe(expected)
   })

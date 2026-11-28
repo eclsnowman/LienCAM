@@ -39,8 +39,10 @@ import {
   guardIsInstalled,
 } from './support/overlayAttachGuard'
 import { injectAppStylesheet } from './support/overlayRuntimeCensus'
-import { ThemedTooltip } from '../../components/ui/ThemedTooltip'
+import { Tooltip } from '../../components/kit/surfaces/tooltip'
+import { readFileSync } from 'node:fs'
 import { DisclosureSection } from '../../components/ui/DisclosureSection'
+import { TOOLTIP_DELAY_MS } from '../../components/kit/surfaces/tooltip'
 
 let removeStylesheet: (() => void) | null = null
 
@@ -48,6 +50,9 @@ beforeEach(() => {
   document.head.querySelectorAll('style').forEach((s) => s.remove())
   document.body.replaceChildren()
   removeStylesheet = injectAppStylesheet()
+  const kit = document.createElement('style')
+  kit.textContent = readFileSync('src/components/kit/surfaces/surfaces.css', 'utf8')
+  document.head.append(kit)
   resetGuardRefusals()
   // THE REAL-DEV CONFIG (overlayAttachGuardBootstrap.ts installDevOverlayAttachGuard):
   // isSanctionedJsx is undefined -- REGIME 1 is inert, exactly like a live
@@ -57,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (guardIsInstalled()) uninstallOverlayAttachGuard()
+  vi.useRealTimers()
   cleanup()
   removeStylesheet?.()
   removeStylesheet = null
@@ -78,23 +84,22 @@ async function flushGuard() {
 }
 
 describe('CVU-2: REGIME-2-marked shipped surfaces pass the real-dev guard config', () => {
-  it('ThemedTooltip.themed-tooltip is NOT refused once shown', async () => {
+  it('ThemedTooltip.kit-tooltip is NOT refused once shown', async () => {
     vi.useFakeTimers()
     render(
       <div>
-        <button data-tooltip="Click to change color" data-testid="btn-a">A</button>
-        <ThemedTooltip />
+        <Tooltip text="Click to change color"><button data-testid="btn-a">A</button></Tooltip>
       </div>,
     )
-    fireEvent.pointerOver(screen.getByTestId('btn-a'))
-    // ThemedTooltip's ~500ms hover delay (SHOW_DELAY_MS) before it renders.
-    act(() => { vi.advanceTimersByTime(500) })
-    expect(document.querySelector('.themed-tooltip')).not.toBeNull() // sanity: it's actually mounted
+    fireEvent.mouseOver(screen.getByTestId('btn-a'))
+    // ThemedTooltip's hover delay (TOOLTIP_DELAY_MS) before it renders.
+    act(() => { vi.advanceTimersByTime(TOOLTIP_DELAY_MS) })
+    expect(document.querySelector('.kit-tooltip')).not.toBeNull() // sanity: it's actually mounted
     // flushGuard's own microtask-settle uses a REAL setTimeout(0) -- switch back
     // to real timers first so that wait actually elapses.
     vi.useRealTimers()
     const refusals = await flushGuard()
-    expect(refusals.some((r) => r.classes.includes('themed-tooltip'))).toBe(false)
+    expect(refusals.some((r) => r.classes.includes('kit-tooltip'))).toBe(false)
   })
 
   it('DisclosureSection.disclosure-header is NOT refused (mounted with props-disclosure, the sticky context the real warning came from)', async () => {

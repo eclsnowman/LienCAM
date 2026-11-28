@@ -100,7 +100,7 @@ describe('enterSketchWorkspace routing', () => {
     const st = useCamStore.getState()
     expect(st.viewer.mode).toBe('sketch')
     expect(st.activeSketch).not.toBeNull()
-    expect(st.activeSketch!.layerId).toBe('L1')
+    expect(st.activeSketch!.currentLayerId).toBe('L1')
     // No chooser was needed.
     expect(st.activeModal).toBeNull()
   })

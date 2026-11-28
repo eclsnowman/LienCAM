@@ -78,18 +78,18 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 2.5, stepover: 2.4, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 // The adaptive engine's own entry-test settings.
 const AC_PARAMS = {
-  geometryId: 'g', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+  geometryId: 'g', loopIds: [],
   stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
   helixDiameter: 90, tolerance: 0.02,
 } as unknown as ACWorkerPayload['params']
 const AC_PASSES: PassParams = { stepdown: 5, stepover: 1.2, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const AC_LINKING: LinkingParams = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 1, leadOutRadius: 1,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const POCKET_LOOP: LoopData = {
   id: 'pocket', closed: true, type: 'contour',
@@ -272,7 +272,18 @@ describe('WO-1579 pocket clears around a strap clamp', () => {
   it('a clamp lifted above the holder leaves the program identical to no clamp', async () => {
     const notices: string[] = []
     const planned = buildPocketToolpath(pocketPayload(reachWith([LIFTED])), undefined, (message) => notices.push(message))
-    expect(planned).toEqual(buildPocketToolpath(pocketPayload(reachWith(null))))
+    const plain = buildPocketToolpath(pocketPayload(reachWith(null)))
+    // Owner 2026-11-07 (as for Adaptive below) and spec S1: shared links clear modelled
+    // workholding, including above the cutter, so a link under the strap flies at Clearance.
+    // The clearing region and every cut, with its start, destination and feed, are
+    // independent of it; a ring stretch through emptied space that the plain program
+    // crosses at rapid (spec ST6) keeps its cutting feed under the strap.
+    const cuts = (moves: readonly ToolpathMove[]) => moves.flatMap((to, i) =>
+      i > 0 && to.role === 'cut' ? [JSON.stringify({ from: { x: moves[i - 1].x, y: moves[i - 1].y, z: moves[i - 1].z }, to })] : [])
+    const withStrap = new Set(cuts(planned))
+    expect(cuts(plain).length).toBeGreaterThan(0)
+    expect(cuts(plain).filter(cut => !withStrap.has(cut))).toEqual([])
+    expect(Math.max(...planned.map(move => move.z))).toBeLessThanOrEqual(HEIGHTS.clearanceHeight)
     expect(notices).toEqual([])
     // Through the worker the region is untouched too; what differs from the plain
     // program is only the WO-1575 trim, which models the spindle above the holder as
@@ -314,6 +325,8 @@ describe('WO-1579 pocket clears around a strap clamp', () => {
 
 // ── Adaptive clearing ────────────────────────────────────────────────────────
 
+// These full production generations exceeded the old 120 s functional-test
+// deadline under six-worker ARM load. Preserve the geometry and clamp assertions.
 describe('WO-1579 adaptive clearing clears around a strap clamp', () => {
   it('clears both halves with the cutter clear of the clamp and no trim stop', async () => {
     const plain = await run('COMPUTE_ADAPTIVE_CLEARING', reachWith(null))
@@ -330,18 +343,26 @@ describe('WO-1579 adaptive clearing clears around a strap clamp', () => {
     const plainFloor = sweptFloor(plain.moves)
     const clampedFloor = sweptFloor(clamped.moves)
     expect(uncleared(plainFloor, clampedFloor, GROW + 0.5)).toEqual([])
-  }, 120_000)
+  }, 600_000)
 
-  it('a clamp lifted above the holder leaves the program identical to no clamp', async () => {
-    // As planned, before the worker's trim (see the pocket case for why the trim differs).
+  it('a clamp outside the assembly sweep preserves every cut without a post-planning flight', async () => {
     const { buildAdaptiveClearingToolpath } = await import('../../lib/cam/adaptiveClearing2d/engine')
     const notices: string[] = []
     const base = { opId: 'op-ac', setupId: 'setup-1', params: AC_PARAMS, heights: HEIGHTS, passes: AC_PASSES,
       linking: AC_LINKING, tool: FLAT_6, loops: [POCKET_LOOP], wcsOrigin: { x: 0, y: 0, z: 0 } }
     const planned = await buildAdaptiveClearingToolpath({ ...base, ...reachWith([LIFTED]) }, undefined, (m) => notices.push(m))
-    expect(planned).toEqual(await buildAdaptiveClearingToolpath(base))
+    const plain = await buildAdaptiveClearingToolpath({ ...base, ...reachWith(null) })
+    // Owner C10a / 2026-11-15: the engine owns its moves; the worker owns
+    // final machine/assembly clearance. A fixture at Z=5000 does not intersect
+    // this engine's cutter/holder sweep and must not force a 5 metre flight.
+    // The cutting region, exact cut starts, destinations and feeds stay unchanged.
+    const cuts = (moves: readonly ToolpathMove[]) => moves.flatMap((to, i) =>
+      i > 0 && to.role === 'cut' ? [{ from: { x: moves[i - 1].x, y: moves[i - 1].y, z: moves[i - 1].z }, to }] : [])
+    expect(cuts(plain).length).toBeGreaterThan(0)
+    expect(cuts(planned)).toEqual(cuts(plain))
+    expect(planned.some(move => move.z >= LIFTED[2])).toBe(false)
     expect(notices.some((notice) => notice.includes('clearing region was reduced'))).toBe(false)
-  }, 120_000)
+  }, 600_000)
 })
 
 // ── Evidence (WRITE_EVIDENCE=1 only): the plan view Operator's verdict reads ─────
@@ -355,7 +376,7 @@ describe('WO-1579 adaptive clearing clears around a strap clamp', () => {
 // clamp - the same trimToolpathToToolReach the worker runs. AFTER is the worker
 // on this branch. Same part, same tool, same request.
 
-const EVIDENCE_DIR = join('src', 'tests', 'evidence', 'WO-1579')
+const EVIDENCE_DIR = join('.test-scratch', 'src', 'tests', 'evidence', 'WO-1579')
 const FLOOR_EPS = 1e-6
 
 function esc(text: string): string {

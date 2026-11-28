@@ -47,6 +47,8 @@ function makeVp(): VpUnderTest {
     materialBaselines: new Map(),
     currentShadingMode: 'shaded-edges',
     fixedStockBoxes: new Map<string, THREE.Group>(),
+    // rebuildStock ends with syncStockFocus (M3-B11), which reads this class field.
+    operationFocus: null,
     // rebuildStock now calls updateSelectableObjects (stock boxes became
     // viewport-pickable); that method also traverses these group maps + the
     // selectable array, so the fake must mirror the real constructor's inits.

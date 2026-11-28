@@ -78,6 +78,10 @@ function normalizeEdgeOffsets(buffers: TessBuffers): TessBuffers {
  *  again under the same bodyId. Resolves once both tiers have landed
  *  (callers wanting to react to the coarse tier alone should do so from
  *  `onPaint('coarse', ...)`, not by racing this promise). */
+/** P2-18: called after the coarse paint with the fine pass as a job; returning true skips the fine pass now (the
+ *  caller owns running it later, e.g. once a drag handle rests). Omitted or false: both passes run, as always. */
+export type RefineLater = (refine: () => Promise<void>) => boolean;
+
 async function runProgressiveTessellate(
   client: TessellatingClient,
   cache: GeometryCache,
@@ -85,17 +89,30 @@ async function runProgressiveTessellate(
   handle: BodyHandle,
   qualities: TierQualities,
   onPaint?: (phase: TessPaintPhase, body: CachedBody) => void,
+  refineLater?: RefineLater,
 ): Promise<ProgressiveTessellateResult> {
+  // timing marks (DevTools Performance panel, P2-18 drag trace): kernel tessellation, then mesh + scene
+  let at = performance.now();
   const coarseBuffers = normalizeEdgeOffsets(await client.tessellate(handle, qualities.coarse));
+  performance.measure('tess:coarse-kernel', { start: at, end: (at = performance.now()) });
   const coarse = cache.ingest(bodyId, coarseBuffers);
   onPaint?.('coarse', coarse);
+  performance.measure('tess:coarse-paint', { start: at, end: performance.now() });
 
-  const displayBuffers = normalizeEdgeOffsets(await client.tessellate(handle, qualities.display));
+  const refine = async (): Promise<CachedBody> => {
+    let start = performance.now();
+    const displayBuffers = normalizeEdgeOffsets(await client.tessellate(handle, qualities.display));
+    performance.measure('tess:display-kernel', { start, end: (start = performance.now()) });
+    const display = cache.ingest(bodyId, displayBuffers);
+    onPaint?.('display', display);
+    performance.measure('tess:display-paint', { start, end: performance.now() });
+    return display;
+  };
+  if (refineLater?.(async () => { await refine(); }) === true) return { coarse, display: coarse };
+
   // Re-ingesting the same bodyId disposes `coarse`'s geometry/edgeGeometry
   // before this entry lands (GeometryCache.ingest doc comment) -- no leak.
-  const display = cache.ingest(bodyId, displayBuffers);
-  onPaint?.('display', display);
-
+  const display = await refine();
   return { coarse, display };
 }
 
@@ -108,6 +125,7 @@ export async function progressiveTessellate(
   bodyId: BodyId,
   handle: BodyHandle,
   onPaint?: (phase: TessPaintPhase, body: CachedBody) => void,
+  refineLater?: RefineLater,
 ): Promise<ProgressiveTessellateResult> {
   return runProgressiveTessellate(
     client,
@@ -116,6 +134,7 @@ export async function progressiveTessellate(
     handle,
     { coarse: COARSE_TESS_QUALITY, display: DISPLAY_TESS_QUALITY },
     onPaint,
+    refineLater,
   );
 }
 

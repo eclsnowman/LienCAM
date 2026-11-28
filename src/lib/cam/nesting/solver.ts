@@ -239,6 +239,7 @@ function buildResultFrom(
     placements,
     sheet,
     req.spacing.sheetMargin,
+    req.spacing.partGap,
   ).placements
   // requested count per partId (to compute leftovers)
   const requested = new Map<string, number>()
@@ -275,20 +276,25 @@ function fastResultAt(req: NestRequest, sheet: Sheet, instances: SolverInstance[
  * Produce the FINAL result at a solved `sheet`. Runs the full-quality packNest;
  * but because packNest's GA can lay parts out differently than the single-pass
  * feasibility probe that justified this size, it may leave parts unplaced that
- * the probe could place. When that happens, return the deterministic fast-pass
- * result instead (which IS guaranteed to fit at this size) - this is an EXPLICIT
- * choice of the better validated pack, not a silent degradation (ADR 0003). The
+ * the probe could place, or spread them across a larger envelope. Compare both
+ * validated layouts by placed count, then bounding area; random rotations must
+ * not discard a tighter feasible layout just because both place every copy. The
  * returned result always reports any genuine leftovers in `unplaced`.
  */
 async function finalPack(req: NestRequest, sheet: Sheet, instances: SolverInstance[]): Promise<NestResult> {
   const ga = await packNest({ ...req, sheet })
   const gaUnplaced = ga.unplaced.reduce((n, u) => n + u.count, 0)
-  if (gaUnplaced === 0) return ga
-
   const fast = fastResultAt(req, sheet, instances)
   const fastUnplaced = fast.unplaced.reduce((n, u) => n + u.count, 0)
-  // keep whichever validated pack places MORE parts; tie -> the GA (higher quality)
-  return fastUnplaced < gaUnplaced ? fast : ga
+  if (fastUnplaced !== gaUnplaced) return fastUnplaced < gaUnplaced ? fast : ga
+  const partById = new Map(req.parts.map(e => [e.part.id, e.part]))
+  const area = (result: NestResult): number => {
+    if (result.placements.length === 0) return 0
+    const bounds = getPolygonBounds(result.placements.flatMap(p =>
+      transformRing(partById.get(p.partId)!.outer, p.rotationDeg, p.x, p.y)))
+    return bounds.width * bounds.height
+  }
+  return area(fast) < area(ga) - 1e-6 ? fast : ga
 }
 
 // ─── public solver ───────────────────────────────────────────────────────────
@@ -309,9 +315,30 @@ async function finalPack(req: NestRequest, sheet: Sheet, instances: SolverInstan
 export async function solveNest(req: CommonEdgeRequest): Promise<CommonEdgeNestResult> {
   await ensureEngineClipperReady()
   const rotationCount = req.rotationCount ?? DEFAULT_ROTATION_COUNT
-  const base = await solveObjective(req, rotationCount)
+  const base = fitSheetToLayout(req, await solveObjective(req, rotationCount))
   if (!req.commonEdge?.enabled) return base
   return withCommonEdges(req, base, req.commonEdge)
+}
+
+/** Auto-size the stock to the final layout, keeping every locked dimension and
+ * aspect ratio. Feasibility works with half-gap-grown proxies and a binary
+ * search tolerance; neither is material the real parts need at the sheet edge.
+ * Reuse the actual poses rather than repacking on the trimmed sheet (which can
+ * choose a different layout). A rigid translation preserves all part gaps.
+ */
+function fitSheetToLayout(req: NestRequest, result: NestResult): NestResult {
+  if (req.solver.kind === 'fixSheet' || req.solver.kind === 'fixSheetExact' ||
+      result.placements.length === 0 || result.unplaced.length > 0) return result
+  const partById = new Map(req.parts.map(e => [e.part.id, e.part]))
+  const bounds = getPolygonBounds(result.placements.flatMap(p =>
+    transformRing(partById.get(p.partId)!.outer, p.rotationDeg, p.x, p.y)))
+  const locked = req.solver.kind === 'fixQty' ? req.solver.lockedAxis : 'none'
+  const dx = locked === 'width' ? 0 : req.spacing.sheetMargin - bounds.x
+  const dy = locked === 'height' ? 0 : req.spacing.sheetMargin - bounds.y
+  const placements = result.placements.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }))
+  const sheetUsed = trimSheetToCompactedExtent(req, result.sheetUsed, placements, req.parts)
+  return { ...result, placements, sheetUsed,
+    utilization: placedPartArea(req.parts, placements) / (sheetUsed.width * sheetUsed.height) }
 }
 
 /** The pre-WO-1827 solveNest body: dispatch on req.solver.kind. Split out so the

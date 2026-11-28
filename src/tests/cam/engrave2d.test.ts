@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildEngraveToolpath } from '../../lib/cam/engrave2d'
+import {recordEntryCount} from '../helpers/entryFallbackCounts'
 import { toolHalfAngleRad } from '../../lib/cam/geometry'
 import type { EngraveParams, EngraveWorkerPayload, LoopData } from '../../lib/cam/types'
 import type { Tool, HeightParams, PassParams, LinkingParams } from '../../types'
@@ -31,7 +32,7 @@ const passes = (stepdown = 5): PassParams => ({
 
 const linking = (over: Partial<LinkingParams> = {}): LinkingParams => ({
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height', ...over,
+  ...over,
 })
 
 function makeParams(over: Partial<EngraveParams> = {}): EngraveParams {
@@ -64,6 +65,16 @@ function payload(params: EngraveParams, loops: LoopData[],
 
 type Move = ReturnType<typeof buildEngraveToolpath>[number]
 const cuts = (m: Move[]) => m.filter(x => x.role === 'cut')
+
+it('uses a bounded zigzag on a short non-V stroke instead of an automatic plunge',()=>{
+  const stroke={...openLine,points:[{x:0,y:0},{x:2,y:0}]}
+  const moves=buildEngraveToolpath(payload(makeParams(),[stroke],makeHeights(),passes(),linking({entryType:'ramp_linear'})))
+  const firstCut=moves.findIndex(m=>m.role==='cut')
+  recordEntryCount('engrave-short-stroke',moves,0)
+  expect(firstCut).toBeGreaterThan(0)
+  expect(moves.slice(0,firstCut).some(m=>m.role==='ramp')).toBe(true)
+  expect(moves.some(m=>m.role==='plunge')).toBe(false)
+})
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 

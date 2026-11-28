@@ -114,7 +114,7 @@ const MILL: Tool = {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function pocketOp(id: string, setupId: string): Operation {

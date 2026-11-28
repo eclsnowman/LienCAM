@@ -61,15 +61,56 @@ export function buildToolpathRoleSegments(
   return out
 }
 
+/** Speed G7: who owns raw move `rawIdx`, worked out when asked (a pick) instead of one object per
+ *  move up front. The viewport derives it from its drawn sections' offsets. */
+export type MoveOwnerLookup = (rawIdx: number) => MoveOwner | null
+
+/** The owners of a role's segments, read through `lookup` by each segment's raw index: an array to
+ *  every reader (index, length, iteration), with no owner object made until one is read. */
+function lazySegmentOwners(segRawIndex: Int32Array, lookup: MoveOwnerLookup): (MoveOwner | null)[] {
+  return new Proxy([] as (MoveOwner | null)[], {
+    get(target, key, receiver) {
+      if (key === 'length') return segRawIndex.length
+      if (typeof key === 'string') {
+        const index = Number(key)
+        if (Number.isInteger(index) && String(index) === key) return index >= 0 && index < segRawIndex.length ? lookup(segRawIndex[index]) : undefined
+      }
+      if (key === Symbol.iterator) return function* () { for (let i = 0; i < segRawIndex.length; i++) yield lookup(segRawIndex[i]) }
+      return Reflect.get(target, key, receiver)
+    },
+    has(target, key) {
+      if (typeof key === 'string' && Number.isInteger(Number(key))) return Number(key) >= 0 && Number(key) < segRawIndex.length
+      return Reflect.has(target, key)
+    },
+  })
+}
+
+/** Speed G7: a large toolpath's buffers are built this many linear moves at a time. */
+export const TOOLPATH_SEGMENT_SLICE = 50_000
+
 /** PP-MOVE-PICK: the drawing buffers AND per-segment move attribution. The
  *  drawn geometry is byte-identical to `buildToolpathRoleSegments`; this variant
  *  additionally records, per segment, which move (and owner) produced it so the
  *  viewport can raycast a segment back to a `(operationId, moveIndex)` pick.
- *  `owners`, when supplied, is aligned 1:1 to the RAW `moves` array. */
+ *  `owners`, when supplied, is aligned 1:1 to the RAW `moves` array, or a lookup by raw index. */
 export function buildToolpathRoleSegmentsIndexed(
   moves: ToolpathMove[],
-  owners?: (MoveOwner | null)[],
+  owners?: (MoveOwner | null)[] | MoveOwnerLookup,
 ): Map<string, RoleSegmentData> {
+  const steps = buildToolpathRoleSegmentsSteps(moves, owners)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/** Speed G7: the same buffers as buildToolpathRoleSegmentsIndexed, pausing (yield) every
+ *  TOOLPATH_SEGMENT_SLICE linear moves so a caller can give the page its turn. */
+export function* buildToolpathRoleSegmentsSteps(
+  moves: ToolpathMove[],
+  owners?: (MoveOwner | null)[] | MoveOwnerLookup,
+): Generator<void, Map<string, RoleSegmentData>, void> {
+  const lookup = typeof owners === 'function' ? owners : undefined
+  const ownerList = typeof owners === 'function' ? undefined : owners
   const originIndices: number[] = []
   const linearMoves = sampleArcMovesForLinearConsumers(moves, {}, originIndices)
   type Acc = { pos: number[]; owners: (MoveOwner | null)[]; raw: number[] }
@@ -80,6 +121,7 @@ export function buildToolpathRoleSegmentsIndexed(
     let prevOk =
       Number.isFinite(prevX) && Number.isFinite(prevY) && Number.isFinite(prevZ)
     for (let i = 1; i < linearMoves.length; i++) {
+      if (i % TOOLPATH_SEGMENT_SLICE === 0) yield
       const m = linearMoves[i]
       const ok =
         Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.z)
@@ -90,10 +132,10 @@ export function buildToolpathRoleSegmentsIndexed(
         a.pos.push(prevX, prevY, prevZ, m.x, m.y, m.z)
         // The segment is owned by its 'to' move (linear index i), whose RAW
         // source index is originIndices[i]; the owner tag comes from the caller's
-        // raw-aligned array (null when un-owned or no owners supplied).
+        // raw-aligned array (null when un-owned or no owners supplied), or later from its lookup.
         const rawIdx = originIndices[i] ?? i
         a.raw.push(rawIdx)
-        a.owners.push(owners ? (owners[rawIdx] ?? null) : null)
+        if (!lookup) a.owners.push(ownerList ? (ownerList[rawIdx] ?? null) : null)
       } else if (!warned) {
         warned = true
         console.warn(
@@ -110,10 +152,11 @@ export function buildToolpathRoleSegmentsIndexed(
   const out = new Map<string, RoleSegmentData>()
   for (const [role, a] of acc) {
     if (a.pos.length >= 6) {
+      const segRawIndex = Int32Array.from(a.raw)
       out.set(role, {
         positions: new Float32Array(a.pos),
-        segOwners: a.owners,
-        segRawIndex: Int32Array.from(a.raw),
+        segOwners: lookup ? lazySegmentOwners(segRawIndex, lookup) : a.owners,
+        segRawIndex,
       })
     }
   }

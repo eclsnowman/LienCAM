@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-2530: the tool-reach check counts the holes a drill already made.
 //
 // Part 1 is the replay itself (remainingStockBefore): a drilled hole comes out
@@ -152,7 +153,7 @@ interface OperationReadback {
   reachShortfall?: { reachedZ: number; askedZ: number; uncutMm: number }
 }
 
-const PROJECT = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-2530', 'fixture-plate-wo2515.camproject')
+const PROJECT = join(process.cwd(), 'src', 'tests', 'fixtures', 'WO-2530', 'fixture-plate-wo2515.camproject')
 
 describe('WO-2530 part 2: the Fixture Plate Thread Mill is judged against its pilot holes', () => {
   let thread: OperationReadback
@@ -161,7 +162,7 @@ describe('WO-2530 part 2: the Fixture Plate Thread Mill is judged against its pi
   beforeAll(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'info').mockImplementation(() => {})
-    await useCamStore.getState().loadProjectFromFile(readFileSync(PROJECT, 'utf8'))
+    await useCamStore.getState().loadProjectFromFile(readFileSync(fixturePath(PROJECT), 'utf8'))
     const setup = useCamStore.getState().project.setups[0]
     for (const name of ['Face 1', 'Drill 2', 'Thread Mill 3']) {
       const op = setup.operations.find(o => o.name === name)!

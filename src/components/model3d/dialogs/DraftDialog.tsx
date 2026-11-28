@@ -1,4 +1,9 @@
+import { useCommittedDialogSettings } from './committedSettings'
+import { Button } from '../../kit'
+import { isTextEntry } from '../../../ui2/shell/undoKeys'
 import { readableInternalIds } from '../../../lib/operatorLabels'
+import { draggedPlace, floatingBox, keptInside } from './floatingPlace'
+import { InCardTool, useToolInCard } from './inCardTool'
 // WO UI-13A: draft dialog -- neutral-plane draft (GEO-4 DraftRequest).
 // Faces are picked in-viewport before this dialog opens (see FilletDialog.tsx's
 // header for the shared pick-mode rationale, entityKind 'face').
@@ -9,9 +14,15 @@ import { readableInternalIds } from '../../../lib/operatorLabels'
 // FROM the pull direction, preserving the kernel's parallel-plane invariant.
 
 import { useText, textFor } from '../../../i18n'
+import type { MessageKey } from '../../../notices/types'
+import { CardHostContext, usePublishRunningCard } from '../runtime/runningCard'
+import { faceAngleHandleSpecs } from '../inview/handleSpec'
 const workbenchText = textFor('sketch-and-model-workbench')
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { GripVertical, X } from 'lucide-react'
+const runtimeText = textFor('model-runtime.wo3300')
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useDrivenFields } from './drivenFields'
+import { withoutDrivenExpressions, type DrivenExpressions } from '../../../doc'
+import { GripVertical, X } from '../../ui/sharedIcons'
 import { NumericInput } from '../../ui/NumericInput'
 import type { CommandHistory, FeatureDag } from '../../../doc'
 import { createFeatureCommand } from './createFeatureCommand'
@@ -49,6 +60,8 @@ export interface DraftFeaturePayload {
   /** Plane offset (mm) along the chosen pull axis from the world origin. */
   offset: number
   name: string
+  /** B-04: the formulas that drive its sizes (doc/params/driven.ts). */
+  expressions?: DrivenExpressions
 }
 
 export interface DraftPreviewIntent {
@@ -172,8 +185,13 @@ export function DraftDialog(props: DraftDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const { dag, history, onApplied, onClose } = props
   const editing = props.mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'draft', editing)
   const existing = editing ? dag.getNode(props.featureId) : undefined
   const existingPayload = existing?.payload
+  // B-04: a formula may drive the angle or the offset
+  const driven = useDrivenFields(initial('driven', existingPayload), dag)
+  const expressionsKey = JSON.stringify(driven.patch())
+  const expressionsPatch = useMemo(() => JSON.parse(expressionsKey) as { expressions?: DrivenExpressions }, [expressionsKey])
   const defaultPull = decomposePrincipalAxis(DRAFT_PULL_DIR)
   const initialPullMode: DraftPullMode = editing && existingPayload?.pullMode === 'face-normal' ? 'face-normal' : 'axis'
   const existingFaces = editing && Array.isArray(existingPayload?.faces) ? existingPayload.faces as string[] : []
@@ -188,11 +206,11 @@ export function DraftDialog(props: DraftDialogProps) {
   const initialFlip = editing && typeof existingPayload?.pullFlip === 'boolean' ? existingPayload.pullFlip : defaultPull.flip
   const initialOffset = editing && typeof existingPayload?.offset === 'number' && Number.isFinite(existingPayload.offset) ? existingPayload.offset : 0
   const workflowManaged = !editing && props.selectionStep !== undefined
-  const [angleDeg, setAngleDeg] = useState<number>(initialAngle)
-  const [pullAxis, setPullAxis] = useState<PathAxis>(initialAxis)
-  const [pullFlip, setPullFlip] = useState<boolean>(workflowManaged ? false : initialFlip)
-  const [pullMode, setPullMode] = useState<DraftPullMode>(workflowManaged ? 'face-normal' : initialPullMode)
-  const [offset, setOffset] = useState<number>(initialOffset)
+  const [angleDeg, setAngleDeg] = useState<number>(initial('angleDeg', initialAngle))
+  const [pullAxis, setPullAxis] = useState<PathAxis>(initial('pullAxis', initialAxis))
+  const [pullFlip, setPullFlip] = useState<boolean>(workflowManaged ? false : initial('pullFlip', initialFlip))
+  const [pullMode, setPullMode] = useState<DraftPullMode>(workflowManaged ? 'face-normal' : initial('pullMode', initialPullMode))
+  const [offset, setOffset] = useState<number>(initial('offset', initialOffset))
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const [applying, setApplying] = useState(false)
 
@@ -252,24 +270,33 @@ export function DraftDialog(props: DraftDialogProps) {
         name: editing && typeof existingPayload?.name === 'string'
           ? existingPayload.name
           : workbenchText('DraftDialog.draft', { previewFeatureId: String(previewFeatureId) }),
+        ...expressionsPatch,
       },
     }
-  }, [angleDeg, editing, existingPayload?.name, faceIdsKey, invalid, neutralRequired, offset, previewFeatureId, previewOwnerId, pullAxis, pullFlip, pullMode, selectedFaceFrameKey])
+  }, [expressionsPatch, angleDeg, editing, existingPayload?.name, faceIdsKey, invalid, neutralRequired, offset, previewFeatureId, previewOwnerId, pullAxis, pullFlip, pullMode, selectedFaceFrameKey])
 
   useEffect(() => {
     previewIntentSink?.(previewIntent)
   }, [previewIntent, previewIntentSink])
 
   const cardRef = useRef<HTMLElement | null>(null)
+  const inCard = useToolInCard()
   const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
   const [cardPosition, setCardPosition] = useState(() => ({
     x: Math.min(288, Math.max(12, (typeof window === 'undefined' ? 1024 : window.innerWidth) - 356)),
     y: 76,
   }))
 
+  // 11-05: the opening place was set before the card could be measured; keep it inside the
+  // measured viewport in the card's own (zoomed) CSS pixels
+  useLayoutEffect(() => {
+    const box = floatingBox(cardRef.current)
+    if (box !== null && box.width > 0) setCardPosition((at) => keptInside(box, at))
+  }, [])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !applying) onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented && !isTextEntry(event.target) && !applying) onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -279,13 +306,10 @@ export function DraftDialog(props: DraftDialogProps) {
     const onPointerMove = (event: PointerEvent): void => {
       const drag = dragRef.current
       if (drag === null || drag.pointerId !== event.pointerId) return
-      const bounds = cardRef.current?.getBoundingClientRect()
-      const width = bounds?.width ?? 344
-      const height = bounds?.height ?? 420
-      setCardPosition({
-        x: Math.max(8, Math.min(window.innerWidth - width - 8, event.clientX - drag.offsetX)),
-        y: Math.max(8, Math.min(window.innerHeight - height - 8, event.clientY - drag.offsetY)),
-      })
+      // 11-05: pointer and window are screen px; the card is placed in its zoomed CSS px
+      const box = floatingBox(cardRef.current)
+      if (box === null) return
+      setCardPosition(draggedPlace(box, event.clientX, event.clientY, drag.offsetX, drag.offsetY))
     }
     const stopDrag = (event: PointerEvent): void => {
       if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null
@@ -323,6 +347,7 @@ export function DraftDialog(props: DraftDialogProps) {
           setApplyError(error)
           return
         }
+        remember({ angleDeg, pullAxis, pullFlip, pullMode, offset, driven: driven.patch() })
         onApplied(previewIntent.featureId)
         onClose()
         return
@@ -338,7 +363,8 @@ export function DraftDialog(props: DraftDialogProps) {
         return
       }
       const nextPayload: Record<string, unknown> = {
-        ...live.payload,
+        ...withoutDrivenExpressions(live.payload),
+        ...expressionsPatch,
         faces: pullMode === 'face-normal' ? faceIds.slice(1) : faceIds,
         angleDeg,
         pullAxis,
@@ -359,6 +385,7 @@ export function DraftDialog(props: DraftDialogProps) {
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ angleDeg, pullAxis, pullFlip, pullMode, offset, driven: driven.patch() })
       onApplied(props.featureId)
       onClose()
       return
@@ -374,34 +401,97 @@ export function DraftDialog(props: DraftDialogProps) {
       setApplyError(err instanceof Error ? err.message : String(err))
       return
     }
+    remember({ angleDeg, pullAxis, pullFlip, pullMode, offset, driven: driven.patch() })
     onApplied(id)
     onClose()
   }
 
   const pullDir = pullMode === 'face-normal' && faceDirection.ok ? faceDirection.pullDir : draftPullDir(pullAxis, pullFlip)
   const sign = pullFlip ? '-' : '+'
+
+  // In-view handles (B4d): the same values and edits for the New UI's feature card (this card stays
+  // their owner), and the angle as an arc on the first drafted face, from the pull direction. The
+  // two-step neutral-face pick and any refusal keep this card in view.
+  const draftFacesKey = draftFaceIds.join('\u0000')
+  const angleHandles = useMemo(() => faceAngleHandleSpecs({
+    fieldId: 'angle', label: workbenchText('DraftDialog.angle'), value: angleDeg,
+    faceIds: draftFacesKey.length === 0 ? [] : draftFacesKey.split('\u0000'),
+    from: [pullDir.x, pullDir.y, pullDir.z], min: 0.1, max: 89.9,
+  // the faces are read from their key
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [draftFacesKey, angleDeg, pullDir.x, pullDir.y, pullDir.z])
+  // G13 (edit-in-view audit): only a refusal keeps this dialog over the New UI's card. "Pick a
+  // neutral face, then a face to draft" is not a refusal: the card says it as its prompt and its
+  // OK reason, and its two pick fields carry the two steps.
+  const refusalShown = referenceError !== undefined || applyError !== undefined
+    || (previewControlled && props.previewState?.status === 'refused')
+  // Under the New UI's card the neutral face is taken when it is picked (as every pick field
+  // is); pressing the card's Neutral face field picks it again. The dialog's Confirm button stays
+  // the Classic page's step.
+  const cardHosted = useContext(CardHostContext) === 'draft'
+  const confirmNeutral = props.onConfirmNeutral
+  const autoConfirm = cardHosted && workflowManaged && props.selectionStep === 'neutral' && faceIds.length === 1 && faceDirection.ok && !applying
+  useEffect(() => { if (autoConfirm) confirmNeutral?.() }, [autoConfirm, confirmNeutral])
+  const step = workflowManaged ? props.selectionStep : undefined
+  const angleOk = Number.isFinite(angleDeg) && angleDeg > 0 && angleDeg < 90
+  const applyBlocked: MessageKey | undefined = draftFaceIds.length === 0
+    ? (neutralRequired ? 'sketch-and-model-workbench:DraftDialog.selectANeutralFaceFirstThenAtLeastOne' : 'sketch-and-model-workbench:DraftDialog.clickAFaceInTheViewport')
+    : !angleOk || !Number.isFinite(offset) ? 'sketch-and-model-workbench:SolidsWorkbenchPage.enterANumber'
+      : previewControlled && props.previewState?.status === 'pending' ? 'sketch-and-model-workbench:DraftDialog.updatingPreview' : undefined
+  const directionOptions = [
+    ...(faceDirection.ok ? [{ value: 'face-normal', label: workbenchText('DraftDialog.firstSelectedFaceNormal', { value1: '' }) }] : []),
+    ...(['x', 'y', 'z'] as const).map((axis) => ({ value: axis, label: AXIS_LABEL[axis] })),
+  ]
+  usePublishRunningCard({
+    kind: 'draft',
+    handles: angleHandles,
+    applyBlocked,
+    prompt: neutralRequired && faceIds.length === 0 ? workbenchText('DraftDialog.selectANeutralFaceFirstThenAtLeastOne')
+      : draftFaceIds.length === 0 ? workbenchText('DraftDialog.clickAFaceInTheViewport') : undefined,
+    needsDialog: refusalShown,
+    sections: [
+      { id: 'input', caption: runtimeText('card.input'), fields: [
+        ...(neutralRequired ? [{ kind: 'reference' as const, id: 'neutral', label: workbenchText('DraftDialog.neutralFace'),
+          active: step === 'neutral' || (step === undefined && faceIds.length === 0),
+          value: faceIds.length === 0 ? null : workbenchText('DraftDialog.faceSelected', { length: '1', value2: '' }),
+          placeholder: workbenchText('DraftDialog.clickAFaceInTheViewport') }] : []),
+        { kind: 'reference', id: 'faces', label: neutralRequired ? workbenchText('DraftDialog.draftFaces') : runtimeText('card.faces'), count: draftFaceIds.length,
+          active: step === undefined ? !neutralRequired || faceIds.length > 0 : step === 'faces',
+          value: draftFaceIds.length === 0 ? null : workbenchText('DraftDialog.faceSelected', { length: String(draftFaceIds.length), value2: draftFaceIds.length === 1 ? '' : 's' }),
+          placeholder: workbenchText('DraftDialog.clickAFaceInTheViewport') },
+        // the guided two-step draft pulls along the neutral face's normal, as the dialog shows
+        workflowManaged
+          ? { kind: 'select', id: 'direction', label: workbenchText('DraftDialog.direction'), value: 'face-normal', options: [{ value: 'face-normal', label: workbenchText('DraftDialog.neutralFaceNormal') }] }
+          : { kind: 'select', id: 'direction', label: workbenchText('DraftDialog.direction'), value: pullMode === 'face-normal' ? 'face-normal' : pullAxis, options: directionOptions },
+        { kind: 'number', id: 'offset', label: workbenchText('DraftDialog.offset'), value: Number.isFinite(offset) ? offset : null, quantity: 'length', drivable: true, expression: driven.of('offset') },
+      ] },
+      { id: 'size', caption: runtimeText('card.size'), fields: [
+        { kind: 'number', id: 'angle', label: workbenchText('DraftDialog.angle'), value: angleOk ? angleDeg : null, quantity: 'angle', drivable: true, expression: driven.of('angleDeg') },
+      ] },
+      { id: 'options', caption: runtimeText('card.options'), fields: [
+        { kind: 'toggle', id: 'flip', label: workbenchText('DraftDialog.flip'), on: pullFlip },
+      ] },
+    ],
+    setField: (id, value) => {
+      // the card's clear on the Neutral face field picks it again
+      if (id === 'neutral' && value === null) { if (step === 'faces') props.onReselectNeutral?.() }
+      else if (id === 'angle' && typeof value === 'number') { driven.setRaw('angleDeg', ''); setAngleDeg(Math.min(89.9, Math.max(0.1, value))) }
+      else if (id === 'offset' && typeof value === 'number') { driven.setRaw('offset', ''); setOffset(value) }
+      else if (id === 'flip') setPullFlip(value === true)
+      else if (id === 'direction' && value === 'face-normal' && faceDirection.ok) { setPullMode('face-normal'); setPullFlip(false) }
+      else if (id === 'direction' && isPathAxis(value) && !workflowManaged) { setPullMode('axis'); setPullAxis(value) }
+    },
+    activateField: (id) => {
+      if (id === 'neutral' && step === 'faces') props.onReselectNeutral?.()
+      else if (id === 'faces' && step === 'neutral' && faceIds.length > 0 && faceDirection.ok) props.onConfirmNeutral?.()
+    },
+    setFieldFormula: (id, text) => (id === 'angle' ? driven.bind('angleDeg', text, setAngleDeg) : id === 'offset' ? driven.bind('offset', text, setOffset) : null),
+    apply: () => { if (!applying && !invalid && !(previewControlled && props.previewState?.status !== 'ready')) void handleApply() },
+    cancel: onClose,
+  })
   const fmt = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 
-  return (
-    <aside
-      ref={cardRef}
-      className="draft-command-card"
-      data-testid="draft-command-card"
-      data-primary-interaction="viewport-pick"
-      data-ui78-sanctioned=""
-      aria-labelledby="draft-command-title"
-      style={{ left: cardPosition.x, top: cardPosition.y }}
-    >
-      <header className="draft-command-header" onPointerDown={beginCardDrag}>
-        <GripVertical size={14} aria-hidden="true" />
-        <div className="draft-command-heading">
-          <span className="draft-command-kicker">{workbenchText('DraftDialog.draftFaces')}</span>
-          <strong id="draft-command-title">{editing ? workbenchText('DraftDialog.editDraft') : workbenchText('DraftDialog.selectNeutralFaceThenDraftFaces')}</strong>
-        </div>
-        <button type="button" className="modal-close-btn" aria-label={workbenchText('DraftDialog.cancelDraft')} data-testid="dialog-shell-close" disabled={applying} onClick={onClose}>
-          <X size={14} />
-        </button>
-      </header>
+  const body = (
       <div className="draft-command-body">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {neutralRequired ? <div className="draft-role-list">
@@ -428,18 +518,18 @@ export function DraftDialog(props: DraftDialogProps) {
           </div>
         )}
         {workflowManaged && props.selectionStep === 'neutral' && (
-          <button
+          <Button native
             type="button"
-            className="modal-btn modal-btn-primary"
+            emphasis="primary"
             data-testid="draft-confirm-neutral"
             disabled={applying || faceIds.length === 0 || !faceDirection.ok}
             onClick={props.onConfirmNeutral}
           >
-            {workbenchText('DraftDialog.confirmNeutralFace')}</button>
+            {workbenchText('DraftDialog.confirmNeutralFace')}</Button>
         )}
         {workflowManaged && props.selectionStep === 'faces' && (
-          <button type="button" className="modal-btn modal-btn-ghost" data-testid="draft-reselect-neutral" disabled={applying} onClick={props.onReselectNeutral}>
-            {workbenchText('DraftDialog.reselectNeutralFace')}</button>
+          <Button native type="button" emphasis="ghost" data-testid="draft-reselect-neutral" disabled={applying} onClick={props.onReselectNeutral}>
+            {workbenchText('DraftDialog.reselectNeutralFace')}</Button>
         )}
         <div data-testid="draft-face-count" style={{ color: 'var(--text-muted)' }}>
           {neutralRequired
@@ -487,14 +577,14 @@ export function DraftDialog(props: DraftDialogProps) {
               ))}
             </select>
           )}
-          <button
+          <Button native
             type="button"
             data-testid="draft-pull-flip"
             disabled={applying}
-            className={pullFlip ? 'modal-btn modal-btn-primary' : 'modal-btn modal-btn-ghost'}
+            emphasis={pullFlip ? 'primary' : 'ghost'}
             onClick={() => setPullFlip((f) => !f)}
           >
-            {workbenchText('DraftDialog.flip')}</button>
+            {workbenchText('DraftDialog.flip')}</Button>
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 70, color: 'var(--text-muted)' }}>{workbenchText('DraftDialog.offset')}</span>
@@ -554,15 +644,48 @@ export function DraftDialog(props: DraftDialogProps) {
         )}
       </div>
       </div>
+  )
+  // One Finish (11-05): under the New UI the command card is the Properties card (inCardTool.tsx)
+  if (inCard) {
+    return (
+      <InCardTool testId="draft-command-card" title={editing ? workbenchText('DraftDialog.editDraft') : workbenchText('DraftDialog.draftFaces')} onCancel={onClose} onApply={() => { void handleApply() }}
+        applyDisabled={invalid || (previewControlled && props.previewState?.status !== 'ready')} cancelDisabled={applying}
+        cancelLabel={workbenchText('DraftDialog.cancel')} closeLabel={workbenchText('DraftDialog.cancelDraft')}>
+        {body}
+      </InCardTool>
+    )
+  }
+
+  return (
+    <aside
+      ref={cardRef}
+      className="draft-command-card"
+      data-testid="draft-command-card"
+      data-primary-interaction="viewport-pick"
+      data-ui78-sanctioned=""
+      aria-labelledby="draft-command-title"
+      style={{ left: cardPosition.x, top: cardPosition.y }}
+    >
+      <header className="draft-command-header" onPointerDown={beginCardDrag}>
+        <GripVertical size={14} aria-hidden="true" />
+        <div className="draft-command-heading">
+          <span className="draft-command-kicker">{workbenchText('DraftDialog.draftFaces')}</span>
+          <strong id="draft-command-title">{editing ? workbenchText('DraftDialog.editDraft') : workbenchText('DraftDialog.selectNeutralFaceThenDraftFaces')}</strong>
+        </div>
+        <button type="button" className="modal-close-btn" aria-label={workbenchText('DraftDialog.cancelDraft')} data-testid="dialog-shell-close" disabled={applying} onClick={onClose}>
+          <X size={14} />
+        </button>
+      </header>
+      {body}
       <footer className="draft-command-footer">
-        <button type="button" className="modal-btn modal-btn-ghost" data-testid="dialog-shell-cancel" disabled={applying} onClick={onClose}>{workbenchText('DraftDialog.cancel')}</button>
-        <button
+        <Button native type="button" emphasis="ghost" data-testid="dialog-shell-cancel" disabled={applying} onClick={onClose}>{workbenchText('DraftDialog.cancel')}</Button>
+        <Button native
           type="button"
-          className="modal-btn modal-btn-primary"
+          emphasis="primary"
           data-testid="dialog-shell-apply"
           disabled={applying || invalid || (previewControlled && props.previewState?.status !== 'ready')}
           onClick={() => { void handleApply() }}
-        >{workbenchText('DraftDialog.apply')}</button>
+        >{workbenchText('DraftDialog.apply')}</Button>
       </footer>
     </aside>
   )

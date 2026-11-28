@@ -38,6 +38,14 @@ export class OpfsDocumentStorage implements BinaryDocumentStorage {
     }
   }
 
+  async keys(): Promise<string[]> {
+    const root = await this.root()
+    const entries = root as FileSystemDirectoryHandle & { keys(): AsyncIterableIterator<string> }
+    const keys: string[] = []
+    for await (const key of entries.keys()) keys.push(key)
+    return keys.sort()
+  }
+
   private root(): Promise<FileSystemDirectoryHandle> {
     if (!this.rootPromise) {
       const storage = navigator.storage as StorageManagerWithOpfs

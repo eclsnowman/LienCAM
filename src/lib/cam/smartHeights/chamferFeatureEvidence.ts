@@ -88,14 +88,7 @@ export function deriveChamferEdgeBindings(
       continue
     }
     const { geometry, loop } = matches[0]
-    if (!loop.closed) {
-      refusals.push({
-        loopId,
-        code: 'open_loop',
-        message: `Chamfer edge loop '${loopId}' is open. Select a closed edge loop.`,
-      })
-      continue
-    }
+    // The owner 11-27: an open path is a Chamfer edge too, bevelled on the side the operator picks.
     const layer = (geometry.layers2d ?? []).find(candidate => candidate.id === loop.layerId)
     if (!layer) {
       refusals.push({

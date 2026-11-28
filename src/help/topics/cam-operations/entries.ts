@@ -190,6 +190,7 @@ export const entries: HelpIndexEntry[] = [
       'selection:operation:scallop_3d:finish-depth',
       'selection:operation:scallop_3d:direction',
       'selection:operation:scallop_3d:stock-edge-overshoot',
+      'selection:operation:scallop_3d:skip-rough-finished',
     ],
   },
   {
@@ -223,7 +224,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'operation-folders',
     title: 'Operation folders and suppression',
     category: 'cam-operations',
-    summary: 'Group operations into folders in the design tree, and suppress the ones you want skipped by regeneration, simulation and posting.',
+    summary: "Group operations into folders in the Browser, and suppress the ones you want skipped by regeneration, simulation and posting.",
     keywords:
       'operation folder group suppress unsuppress disable enable skip post simulation regen organize tree delete folder',
     contextKeys: ['workspace:cam'],

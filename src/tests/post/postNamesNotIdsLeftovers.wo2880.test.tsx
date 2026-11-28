@@ -10,7 +10,7 @@
 // The harness (real toolpathWorker.ts in-process) follows postExportOutdated.wo1653.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
-import { render, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
+import { render, cleanup, act, fireEvent, waitFor, screen } from '@testing-library/react'
 import { makeMachine } from './helpers'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
@@ -30,7 +30,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const SETUP_1 = 'setup-1'
@@ -58,7 +58,7 @@ const END_MILL = {
 const LONG_END_MILL = { ...END_MILL, id: 'em6-long', name: '6 mm long end mill', toolNumber: 2, fluteLength: 25 } as Tool
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const PASSES: PassParams = { stepdown: 4, stepover: 2, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 
@@ -213,63 +213,95 @@ describe('WO-2880: names, not ids; diagnostics without the code; mixed scope box
     expect(message).not.toContain('mec:')
 
     render(<PostProcessModal />)
-    act(() => { useCamStore.getState().openModal('post-process') })
-    const row = await waitFor(() => {
-      const found = Array.from(document.querySelectorAll<HTMLElement>('.diag-row'))
-        .find(r => r.textContent?.includes('Operation "Contour 1" has an error'))
-      expect(found).toBeDefined()
-      return found!
-    })
-    expect(row.textContent).toContain('for loop "Outer profile"')
+    openPostCard()
+    // The owner 11-14 (Post dialog audit): Post names the operation it left out; the named-loop reason
+    // above is what its card says
+    const row = await waitFor(() => screen.getByTestId('post-left-out-operations'))
+    expect(row.textContent).toContain('Contour 1')
     expect(row.textContent).not.toContain('mec:')
   })
 
   it('Post diagnostics show the sentence without the raw code or the loop id', async () => {
     await computeBoth()
     render(<PostProcessModal />)
-    act(() => { useCamStore.getState().openModal('post-process') })
-    const row = await waitFor(() => {
-      const found = Array.from(document.querySelectorAll<HTMLElement>('.diag-row'))
-        .find(r => r.textContent?.includes('Operation "Contour 1" has an error'))
-      expect(found).toBeDefined()
-      return found!
-    })
+    openPostCard()
+    const row = await waitFor(() => screen.getByTestId('post-left-out-operations'))
     const text = row.textContent ?? ''
-    expect(text).toContain('Operation "Contour 1" has an error - fix it before posting.')
-    expect(text).toContain('requested axial depth 20.000 mm')
+    // Owner 2026-11-10, F27 / rule 11: the failure is omitted and named; The owner 11-14: its reason is
+    // on the operation's card, not in Post.
+    expect(text).toContain('Left out of this program (see the operation card): Contour 1.')
+    expect(op('op1').errorMessage).toContain('requested axial depth 20.000 mm')
+    expect(document.querySelector('[data-testid="post-export"]')?.getAttribute('aria-disabled')).toBe('false')
+    expect(document.querySelector('[data-testid="post-gcode-preview"]')?.textContent).toContain('Contour 2')
     expect(text).not.toContain('mec:')
     // No diagnostic row of any code renders a raw code (OP_ERROR, ...) to the operator.
-    for (const r of Array.from(document.querySelectorAll('.diag-row'))) {
+    for (const r of Array.from(document.querySelectorAll('[data-code]'))) {
       expect(r.textContent).not.toMatch(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/)
     }
+  })
+
+  it.each(['combined', 'separate'] as const)('%s: when every operation fails, Post refuses with their names and reasons', async mode => {
+    act(() => {
+      const s = useCamStore.getState()
+      useCamStore.setState({
+        toolLibrary: s.toolLibrary.map(t => ({ ...t, fluteLength: 12 })),
+        project: { ...s.project, geometry: s.project.geometry.map(g => ({
+          ...g, loops: (g.loops ?? []).map(l => ({ ...l, name: 'Outer profile' })),
+        })) },
+      })
+    })
+    await act(async () => {
+      await useCamStore.getState().computeOperationToolpath(SETUP_1, 'op1')
+      await useCamStore.getState().computeOperationToolpath(SETUP_1, 'op2')
+    })
+    await waitFor(() => expect([op('op1').status, op('op2').status]).toEqual(['error', 'error']))
+    render(<PostProcessModal />)
+    openPostCard(mode)
+    await waitFor(() => {
+      const text = document.querySelector('[data-testid="post-diagnostics"]')?.textContent ?? ''
+      // The owner 11-14 (Post dialog audit): Post names the operations it refuses; each reason (the
+      // named loop) is on that operation's card
+      expect(screen.getByTestId('post-blocked-operations').textContent).toContain(`${op('op1').name}, ${op('op2').name}`)
+      for (const id of ['op1', 'op2']) expect(op(id).errorMessage).toContain('for loop "Outer profile"')
+      expect(text).not.toContain(LOOP_ID)
+      expect(text).not.toContain('No safe Z')
+    })
+    expect(document.querySelector('[data-testid="post-export"]')?.getAttribute('aria-disabled')).toBe('true')
+    runPostCommand('post.export')
+    await waitFor(() => {
+      const refusals = useCamStore.getState().consoleEvents.filter(e => e.source === 'post' && /blocked|refused/i.test(e.message))
+      expect(refusals.some(e => e.message.includes('Contour 1') && e.message.includes(op('op1').errorMessage!))).toBe(true)
+    })
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
   })
 
   it('the All operations box draws checked, mixed and unchecked', async () => {
     await computeBoth()
     render(<PostProcessModal />)
-    act(() => { useCamStore.getState().openModal('post-process') })
-    const master = document.querySelector('.scope-master') as HTMLElement
+    openPostCard()
+    const master = document.querySelector('.ui2-post-scope-all') as HTMLElement
     const all = master.querySelector('input[type="checkbox"]') as HTMLInputElement
-    // The themed box (appearance: none, app.css) paints only :checked, so a mixed
-    // state must carry its own fill and dash to be visible.
-    const dash = () => master.querySelector('[aria-hidden="true"]')
+    // Rule 7 repin (11-05 kit move): the box is the kit Toggle, which paints the mixed state (fill and
+    // dash) in its CSS from :indeterminate; the input says which state it draws in data-state.
+    const dash = () => all.dataset.state === 'mixed' ? all : null
     expect(all.checked).toBe(true)
     expect(all.indeterminate).toBe(false)
     expect(dash()).toBeNull()
 
-    const opBoxes = Array.from(document.querySelectorAll<HTMLInputElement>('.scope-op-cb'))
+    // Rule 7 repin (11-05 kit move): the scope box is the kit Toggle, so the class sits on its wrapper and the test reads the checkbox inside.
+    const opBoxes = Array.from(document.querySelectorAll<HTMLInputElement>('.ui2-post-scope-ops input[type="checkbox"]'))
     expect(opBoxes).toHaveLength(2)
     fireEvent.click(opBoxes[0])
 
     expect(all.checked).toBe(false)
     expect(all.indeterminate).toBe(true)
-    expect(all.style.background).toBe('var(--accent)')
     expect(dash()).not.toBeNull()
 
     fireEvent.click(opBoxes[1])
     expect(all.checked).toBe(false)
     expect(all.indeterminate).toBe(false)
-    expect(all.style.background).toBe('')
     expect(dash()).toBeNull()
   })
 })
+
+const { openPostCard, runPostCommand } = await import('../support/newUiPost')

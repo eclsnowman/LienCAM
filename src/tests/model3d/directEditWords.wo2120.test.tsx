@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2120: the direct-edit tools say what happened in plain words, and never
 // nothing (Operator ruling 2026-09-27: "showing or highlighting where things fail is
@@ -70,7 +71,7 @@ function hooks(): SolidsWorkbenchHooks {
 }
 
 function fixtureBytes(path: string): ArrayBuffer {
-  const bytes = readFileSync(resolve(__dirname, path))
+  const bytes = readFileSync(fixturePath(resolve(__dirname, path)))
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 
@@ -86,7 +87,7 @@ function aimAt(runtime: FakeSceneRuntime, point: V3, normal: V3, back = 0.2): vo
 // ---------------------------------------------------------------- STL parts
 
 const PLATTE = '../mesh/fixtures/obj_1_Platte C.stl'
-const PLATE = '../evidence/WO-1846/acceptance-plate.stl'
+const PLATE = '../fixtures/WO-1846/acceptance-plate.stl'
 
 function stlRow(id: string, name: string): ImportedGeometry {
   return {
@@ -218,7 +219,7 @@ async function stepInModelScreen(): Promise<FakeSceneRuntime> {
   render(<SolidsWorkbenchPage createClient={createLocalGeomService} createSceneRuntime={() => runtime} />)
   await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 20_000 })
   const input = screen.getByTestId('workbench-import-step-input') as HTMLInputElement
-  const bytes = readFileSync(resolve(process.cwd(), 'test_fixtures/brep/fix_plate_holes.step'))
+  const bytes = readFileSync(fixturePath(resolve(process.cwd(), 'test_fixtures/brep/fix_plate_holes.step')))
   fireEvent.change(input, { target: { files: [new File([bytes], 'fix_plate_holes.step', { type: 'application/octet-stream' })] } })
   await waitFor(() => expect(hooks().getBodyHandle('IMP1')).not.toBeUndefined(), { timeout: 20_000 })
   return runtime

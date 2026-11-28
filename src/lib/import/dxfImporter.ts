@@ -5,6 +5,8 @@ import type { Import2DResult } from './svgImporter'
 import { CHORD_LEN_MM, sampleEllipse, sampleFitPoints, sampleNurbs } from './dxfCurves'
 import { parseBlocks, insertName, isModelSpaceInsert, insertPlacements } from './dxfInsert'
 import type { DxfPair as Pair, DxfBlock } from './dxfInsert'
+import { DXF_MAX_ENTITIES, DxfLimitError, assertDxfSizeWithinLimit } from './dxfLimits'
+export { DXF_MAX_BYTES, DXF_MAX_ENTITIES, DxfLimitError } from './dxfLimits'
 
 // DXF indexed color → CSS hex (colors 1-7 only; rest → steel blue)
 const ACI: Record<number, string> = {
@@ -288,15 +290,30 @@ function transformedAnalyticCircle(
 // Fusion/SolidWorks/Inkscape drawing lose its curved boundary on import.
 const GEO_TYPES = new Set(['LINE', 'ARC', 'CIRCLE', 'LWPOLYLINE', 'SPLINE', 'ELLIPSE', 'POLYLINE', 'INSERT'])
 
-interface ParsedEntities { segs: RawSeg[]; skipped: Map<string, number> }
+interface ParsedEntities { segs: RawSeg[]; skipped: Map<string, number>; expandedEntities: number }
+interface EntityBudget { entities: number }
 
-function parseEntities(pairs: Pair[], unitScale: number, blocks: Map<string, DxfBlock>, depth = 0): ParsedEntities {
+function parseEntities(
+  pairs: Pair[],
+  unitScale: number,
+  blocks: Map<string, DxfBlock>,
+  depth = 0,
+  budget: EntityBudget = { entities: 0 },
+): ParsedEntities {
   const segs: RawSeg[] = []
   const skipped = new Map<string, number>()
+  let expandedEntities = 0
   let inEntities = false
   let entityType = ''
   let layerName  = '0'
   let insertPairs: Pair[] = []
+
+  const chargeEntities = (count: number) => {
+    budget.entities += count
+    if (budget.entities > DXF_MAX_ENTITIES) {
+      throw new DxfLimitError('entities', budget.entities, DXF_MAX_ENTITIES)
+    }
+  }
 
   // Every coordinate/radius/length is reported in the drawing's own units;
   // multiply once here to hand the rest of the pipeline millimetres.
@@ -359,20 +376,33 @@ function parseEntities(pairs: Pair[], unitScale: number, blocks: Map<string, Dxf
     if (!inEntities) return
     switch (entityType) {
       case 'INSERT': {
-        if (!isModelSpaceInsert(insertPairs)) break
+        if (!isModelSpaceInsert(insertPairs)) {
+          expandedEntities++; chargeEntities(1)
+          break
+        }
         const name = insertName(insertPairs)
         // These reserved blocks hold layout contents, not reusable parts.
-        if (/^[*$](model_space|paper_space\d*)$/i.test(name)) break
+        if (/^[*$](model_space|paper_space\d*)$/i.test(name)) {
+          expandedEntities++; chargeEntities(1)
+          break
+        }
         const block = blocks.get(name.toUpperCase())
         if (!block || depth >= 12) {
+          expandedEntities++; chargeEntities(1)
           noteSkipped(`INSERT ${name || '(unnamed)'}`)
           break
         }
         const children = parseEntities([
           { code: 0, value: 'SECTION' }, { code: 2, value: 'ENTITIES' },
           ...block.entities, { code: 0, value: 'ENDSEC' },
-        ], unitScale, blocks, depth + 1)
+        ], unitScale, blocks, depth + 1, budget)
+        const perPlacement = Math.max(1, children.expandedEntities)
+        let placementIndex = 0
         for (const transform of insertPlacements(insertPairs, block, unitScale)) {
+          if (placementIndex > 0) chargeEntities(perPlacement)
+          else if (children.expandedEntities === 0) chargeEntities(1)
+          expandedEntities += perPlacement
+          placementIndex++
           for (const child of children.segs) {
             const points = child.points.map(transform)
             segs.push({ points,
@@ -492,8 +522,14 @@ function parseEntities(pairs: Pair[], unitScale: number, blocks: Map<string, Dxf
       } else if (GEO_TYPES.has(value)) {
         entityType = value
         if (value === 'POLYLINE') { resetPoly(); polyActive = true }
+        if (value !== 'INSERT') {
+          expandedEntities++
+          chargeEntities(1)
+        }
       } else {
         entityType = ''
+        expandedEntities++
+        chargeEntities(1)
         // Every non-geometry entity record (TEXT, MTEXT, DIMENSION, HATCH,
         // ...) that starts here, named for the import report.
         skipped.set(value, (skipped.get(value) ?? 0) + 1)
@@ -579,7 +615,7 @@ function parseEntities(pairs: Pair[], unitScale: number, blocks: Map<string, Dxf
 
   flush()
   if (polyActive) emitPolyline()
-  return { segs, skipped }
+  return { segs, skipped, expandedEntities }
 }
 
 // ── Main export ───────────────────────────────────────────────────────────────
@@ -626,16 +662,22 @@ export interface DxfImportReport {
 // against one datum (or a part dimensioned from a corner) stay registered.
 export interface DxfImportOptions {
   keepOrigin?: boolean
+  /** WO-3357: mints the id of each imported layer, once (injectable for
+   *  deterministic tests). The DXF layer NAME stays the layer's name; the id is
+   *  never the name, so it survives a rename and two imports of one file never
+   *  share layer ids. Default: a fresh `dxf-layer-<uuid>`. */
+  newLayerId?: (name: string) => string
 }
 
 export function importDXF(dxfText: string, options: DxfImportOptions = {}): DxfImport2DResult {
+  assertDxfSizeWithinLimit(dxfText.length)
   const keepOrigin = options.keepOrigin === true
   const pairs    = tokenize(dxfText)
   const insUnits = parseInsUnits(pairs)
   const unitScale = INSUNITS_MM[insUnits] ?? 1
   const unitLabel = INSUNITS_LABEL[insUnits] ?? 'millimetres'
   const layerMap = parseLayers(pairs)
-  const { segs: rawSegs, skipped } = parseEntities(pairs, unitScale, parseBlocks(pairs))
+  const { segs: rawSegs, skipped } = parseEntities(pairs, unitScale, parseBlocks(pairs), 0, { entities: 0 })
   const skippedList = Array.from(skipped, ([type, count]) => ({ type, count }))
 
   if (rawSegs.length === 0) {
@@ -696,8 +738,16 @@ export function importDXF(dxfText: string, options: DxfImportOptions = {}): DxfI
     center: { x: bb2.center.x, y: bb2.center.y, z: 0 },
   }
 
+  // WO-3357: layer ids are minted once here, never the DXF name. Everything
+  // above keys layers by name (joinSegments, linkAnalyticCircles); the mint
+  // happens last so those keys stay the names they match against.
+  const mint = options.newLayerId ?? (() => `dxf-layer-${crypto.randomUUID()}`)
+  const idOfName = new Map(layersWithGeometry.map((l) => [l.name, mint(l.name)]))
+  const loops = allLoops.map((l) => ({ ...l, layerId: idOfName.get(l.layerId) ?? l.layerId }))
+  const layers = layersWithGeometry.map((l) => ({ ...l, id: idOfName.get(l.name) ?? l.id }))
+
   const report: DxfImportReport = { ...joinReport, origin: keepOrigin ? 'drawing' : 'centred', skipped: skippedList }
-  return { loops: allLoops, layers: layersWithGeometry, boundingBox: bbox, unitScale, unitLabel, report }
+  return { loops, layers, boundingBox: bbox, unitScale, unitLabel, report }
 }
 
 function emptyBBox(): BoundingBox {

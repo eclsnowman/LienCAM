@@ -10,10 +10,17 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { makeMachine, makeOp, makeStock, makeWcs } from '../post/helpers'
 import { typedMock } from '../support/typedMock'
 import type { Project, ToolpathMove } from '../../types'
+// M5 (New UI is the default): this shared Control behaviour now runs on the New UI, at a desktop
+// window. jsdom's 1024x768 is the New UI's compact Control size, which folds the Machine card.
+Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true })
+Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true })
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
     setCameraView = vi.fn()
+    // M5: the New UI Control preview hides and draws through these (ui2/control/previewLayers.ts).
+    setToolpathVisible = vi.fn()
+    updateToolGeometry = vi.fn()
     fitBoundsPreservingView = vi.fn()
     fitToolpathPreservingView = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
@@ -88,6 +95,7 @@ afterEach(async () => {
   await pending
   useCamStore.setState({ project: originalProject })
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -96,6 +104,29 @@ function mountControl() {
 }
 
 describe('WO-3127 ordinary Disconnect stays in the Control console', () => {
+  it('follows appended log rows after layout without a synchronous geometry read', () => {
+    const observers = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly elements = new Set<Element>()
+      private readonly callback: () => void
+      constructor(callback: () => void) { this.callback = callback }
+      observe(el: Element) { this.elements.add(el); observers.set(el, this.callback) }
+      unobserve(el: Element) { this.elements.delete(el); observers.delete(el) }
+      disconnect() { for (const el of this.elements) observers.delete(el) }
+    })
+    mountControl()
+    const body = screen.getByTestId('control-console')
+    const geometry = vi.spyOn(body, 'scrollHeight', 'get').mockReturnValue(240)
+    act(() => {
+      for (let i = 0; i < 40; i++) useMachineControl.getState().pushConsole('rx', `status note ${i}`, 'info')
+    })
+    expect(geometry).not.toHaveBeenCalled()
+    const history = body.querySelector('.control-console-history')!
+    act(() => observers.get(history)!())
+    expect(geometry).toHaveBeenCalledTimes(1)
+    expect(body.scrollTop).toBe(240)
+  })
+
   it('renders the requested disconnect as an info console line, not a workspace fault overlay', async () => {
     mountControl()
     const controller = session.getMachineController()

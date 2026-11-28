@@ -50,14 +50,21 @@ vi.mock('../../cam3d/rough/traverseSafety', async (importOriginal) => {
   // imports are still initialising (adaptiveRough -> emit -> traverseSafety).
   const { typedMock } = await import('../support/typedMock');
   const enforceTraverseSafety: typeof actual.enforceTraverseSafety = (moves, input) => {
+    // The public counters describe emitted motion, not trial/planning copies.
+    if(input.proofPurpose)return actual.enforceTraverseSafety(moves,input);
     const strict = probe.calls.length === probe.strictCallIndex && probe.strictHeadroomMm !== undefined;
+    // Isolate the adoption counterexample: normalize any independent descent
+    // corrections first, then change ONLY headroom on the same untouched stock.
+    // Otherwise a new legal entry can make descentsFedDown>0 and mask the old
+    // bug even when the headroom-only adoption predicate is still broken.
+    const judged=strict?actual.enforceTraverseSafety(moves,{...input,stock:input.stock.clone()}).moves:moves;
     const result = actual.enforceTraverseSafety(
-      moves,
+      judged,
       strict ? { ...input, lowTravelHeadroomMm: probe.strictHeadroomMm } : input,
     );
     probe.calls.push({
       startedFromNoTip: input.initialTip === null,
-      input: moves.map((m) => ({ ...m })),
+      input: judged.map((m) => ({ ...m })),
       output: result.moves.map((m) => ({ ...m })),
       report: { ...result.report },
     });

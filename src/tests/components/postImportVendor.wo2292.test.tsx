@@ -11,7 +11,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   removeItem: (key: string) => memory.delete(key), clear: () => memory.clear(),
 } })
 const { useCamStore } = await import('../../store')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { syncUserPostControllers, postProject, UCCNC_CONFIG } = await import('../../lib/post')
 
 beforeEach(() => {
@@ -25,8 +25,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); syncUserPostControllers([]); vi.restoreAllMocks() })
 
 function pickPost(id: string) {
-  fireEvent.click(screen.getByTestId('post-definition-select'))
-  fireEvent.click(screen.getByTestId(`post-definition-select-option-${id}`))
+  fireEvent.change(postSelect(), { target: { value: id } })
 }
 
 async function importFixture(name: string) {
@@ -44,7 +43,9 @@ function expectUnits(units: 'mm' | 'inch') {
   if (screen.getByTestId('disclosure-output-format').getAttribute('aria-expanded') === 'false') {
     fireEvent.click(screen.getByTestId('disclosure-output-format'))
   }
-  expect((document.querySelector(`input[name="post-export-units"][value="${units}"]`) as HTMLInputElement).checked).toBe(true)
+  // Rule 7 repin (11-05 kit move): export units are the kit Segmented, radio-role segments
+  // that say their state in aria-checked.
+  expect(screen.getByTestId(`post-export-units-${units}`).getAttribute('aria-checked')).toBe('true')
   expect(screen.getByTestId('post-gcode-preview').textContent).toContain(units === 'mm' ? 'G21' : 'G20')
 }
 
@@ -52,7 +53,7 @@ describe('WO-2292 production Import Post button', () => {
   for (const name of ['router-inch.pp', 'router-inch.cps']) {
     it(`restores built-in output after importing, selecting and reopening ${name}`, async () => {
       render(<PostProcessModal />)
-      act(() => useCamStore.getState().openModal('post-process'))
+      openPostCard()
       expectUnits('mm')
       const baseline = screen.getByTestId('post-gcode-preview').textContent
       const saved = await importFixture(name)
@@ -63,13 +64,13 @@ describe('WO-2292 production Import Post button', () => {
       pickPost(saved.id)
       expectUnits('inch')
       act(() => useCamStore.getState().closeModal())
-      act(() => useCamStore.getState().openModal('post-process'))
+      openPostCard()
       // WO-2898: the same project reopens on the post last chosen. Choosing
       // the built-in again must still restore its unchanged output.
-      expect(screen.getByTestId('post-definition-select').textContent).toContain(saved.label)
+      expect(selectedPostLabel()).toContain(saved.label)
       expectUnits('inch')
       pickPost(UCCNC_CONFIG.id)
-      expect(screen.getByTestId('post-definition-select').textContent).toContain(UCCNC_CONFIG.label)
+      expect(selectedPostLabel()).toContain(UCCNC_CONFIG.label)
       expectUnits('mm')
       expect(screen.getByTestId('post-gcode-preview').textContent).toBe(baseline)
       expect(useCamStore.getState().appSettings.exportUnits).toBe('mm')
@@ -81,9 +82,9 @@ describe('WO-2292 production Import Post button', () => {
       const globalUnits = units === 'mm' ? 'inch' : 'mm'
       act(() => useCamStore.setState({ appSettings: { ...useCamStore.getState().appSettings, exportUnits: globalUnits } }))
       render(<PostProcessModal />)
-      act(() => useCamStore.getState().openModal('post-process'))
+      openPostCard()
       expectUnits(globalUnits)
-      fireEvent.click(document.querySelector(`input[name="post-export-units"][value="${units}"]`)!)
+      fireEvent.click(screen.getByTestId(`post-export-units-${units}`))
       expectUnits(units)
       const baseline = screen.getByTestId('post-gcode-preview').textContent
       await importFixture(`router-${globalUnits}.pp`)
@@ -92,7 +93,7 @@ describe('WO-2292 production Import Post button', () => {
       expectUnits(units)
       expect(screen.getByTestId('post-gcode-preview').textContent).toBe(baseline)
       act(() => useCamStore.getState().closeModal())
-      act(() => useCamStore.getState().openModal('post-process'))
+      openPostCard()
       expectUnits(units)
       expect(useCamStore.getState().appSettings.exportUnits).toBe(globalUnits)
     })
@@ -101,9 +102,9 @@ describe('WO-2292 production Import Post button', () => {
   for (const name of ['router-mm.pp', 'router-inch.pp', 'router-mm.cps', 'router-inch.cps']) {
     it(`saves, selects, reports and previews ${name}`, async () => {
       render(<PostProcessModal />)
-      act(() => useCamStore.getState().openModal('post-process'))
+      openPostCard()
       const input = screen.getByTestId('post-import-input') as HTMLInputElement
-      fireEvent.click(screen.getByRole('button', { name: 'Import Post...' }))
+      runPostCommand('post.importPost')
       const source = readFileSync(`src/tests/post/fixtures/wo2292/${name}`, 'utf8')
       await act(async () => { fireEvent.change(input, { target: { files: [{ name, size: source.length, text: async () => source }] } }) })
       await waitFor(() => expect(JSON.parse(memory.get('liencam.userPosts') ?? '[]')).toHaveLength(1))
@@ -111,7 +112,7 @@ describe('WO-2292 production Import Post button', () => {
       expect(input.accept).toContain('.cps')
       const [saved] = JSON.parse(memory.get('liencam.userPosts')!)
       expect(saved.builtin).toBe(false)
-      expect(screen.getByTestId('post-definition-select').textContent).toContain(saved.label)
+      expect(selectedPostLabel()).toContain(saved.label)
       expect(screen.getByTestId('post-delete-custom')).not.toBeNull()
       const events = useCamStore.getState().consoleEvents
       expect(events.some((e) => e.message.startsWith('Mapped'))).toBe(true)
@@ -128,3 +129,5 @@ describe('WO-2292 production Import Post button', () => {
     })
   }
 })
+
+const { openPostCard, postSelect, selectedPostLabel, runPostCommand } = await import('../support/newUiPost')

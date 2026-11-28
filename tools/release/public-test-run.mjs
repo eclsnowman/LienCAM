@@ -133,6 +133,18 @@ export function checkCoverage(expected, shards) {
   return seen.size
 }
 
+/** The public config publishes the gate's explicit file list, after tier selection.
+ * Public-input eligibility alone also contains the separately retained slow tests. */
+export async function configuredPublicTestFiles(root = process.cwd()) {
+  const { loadConfigFromFile } = await import('vite')
+  const loaded = await loadConfigFromFile({ command: 'serve', mode: 'test' }, resolve(root, 'vitest.public.config.mts'))
+  const files = loaded?.config.test?.include
+  if (!Array.isArray(files) || files.some(file => typeof file !== 'string' || /[*?]/.test(file))) {
+    throw new Error('Public test config must provide an explicit file selection')
+  }
+  return files
+}
+
 export async function runTests(args, { root = process.cwd(), directory = process.env.PUBLIC_TEST_RESULTS_DIR } = {}) {
   const shard = args.find(arg => arg.startsWith('--shard='))?.slice(8) ?? 'local'
   directory = resolve(directory ?? `public-test-results/public-tests-${shard.split('/')[0]}`)
@@ -177,10 +189,7 @@ async function main(args) {
     if (result.run !== `${index + 1}/4` || result.signal !== null || !Number.isInteger(result.rawExit)) throw new Error(`Invalid shard identity: ${name}`)
     return { ...result, report: JSON.parse(read('report.json')), output: read('output.log') }
   })
-  // CLI-only dependency: the selector contains private path names as exclusion
-  // rules, not fixture inputs for this module's public classifier tests.
-  const { buildPublicTestList } = await import(new URL('./public-tests.mjs', import.meta.url).href)
-  console.log(`public tests summary: ${checkCoverage(buildPublicTestList().kept, shards)} files covered exactly once`)
+  console.log(`public tests summary: ${checkCoverage(await configuredPublicTestFiles(), shards)} files covered exactly once`)
   return 0
 }
 

@@ -46,8 +46,14 @@ describe('WO-1608 picture 9: the same rough, then Parallel 3D [SH-6 fixed]', () 
       operations: [roughOp(), { kind: 'parallel_3d', toolDiameter: 6 }],
     })
     expect(second.status, second.errorMessage).toBe('ready')
-    expect(second.highestCuttingZ).toBeLessThanOrEqual(ROUGH_LEFT_TOP + TOL)
-    const links = interiorRapids(second.moves)
+    // Spec H2/E2: the fed approach starts above material; measure the finish
+    // passes separately from that entry rather than calling the entry a cut top.
+    const highestPassZ = Math.max(...second.moves.filter(m => m.role === 'cut').map(m => m.z))
+    expect(highestPassZ).toBeLessThanOrEqual(ROUGH_LEFT_TOP + TOL)
+    // The shared linking layer now keeps most region-to-region links down as fed
+    // 'link' moves over the cleared floor (Z about -7.7) instead of rapids, so both kinds
+    // are measured: every move that carries the tool between raster regions.
+    const links = [...interiorRapids(second.moves), ...second.moves.filter(m => m.role === 'link')]
     // The raster does cross a corridor between regions and does produce links
     // to measure - this is not "no links at all" masking the finding away.
     expect(links.length, 'links between raster regions, to measure').toBeGreaterThan(0)

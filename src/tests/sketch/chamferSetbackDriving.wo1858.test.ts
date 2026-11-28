@@ -78,7 +78,7 @@ function rectangleCorner(
     dimId,
     sketch: {
       id: 'wo1858-rect',
-      layerId: 'layer',
+      layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: r.transform.entities,
       constraints: [...r.transform.constraints, ...legHolders],
       // The chamfer tool's own two setback dims are dropped -- see the header.

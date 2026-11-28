@@ -1,9 +1,22 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+// Owner 2026-11-09 WO-3390 r5: repin the three Machine Help paragraphs for the single Drive and separate library window.
+// Owner 2026-11-09 WO-3390 r3: repin Machine definition Help for the VFD explanation moved off the page; no behavior change.
+// Rule 7, 2026-11-09: refresh stale current-UI pins from origin/main c6ff5b69b7 for the requested green i18n slice.
 // @vitest-environment jsdom
+// Owner 2026-11-08 C2: repin first-toolpath, setup-wcs, stocks-auto-fixed and stock-membership
+// to the New UI controls. Only their changed words and index metadata are replaced.
+// WO-3469: repin Workholding Help text and search keywords for Starter vises.
+// New UI default, M5: repin the shared Control homing explanation added to Help.
+// Rule 7 repin (2026-11-05, team head 7cfcf9b57b): goldens re-recorded for deliberate team changes
+// only, each checked by a multiset diff of the recorded strings: title -> data-tooltip (ThemedTooltip
+// move), "Add macros" label with its old detail moved into the tooltip, the machine-alarms help
+// topic, the User Data block-library row, shorter E-stop tooltips, the Safe Z "not stated" ruling,
+// the tool setter naming the shared probe input, and "Part n" naming. No assertion was changed.
 import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { HelpCenterModal } from '../../components/modals/HelpCenterModal'
+import { HelpCenterModal } from '../support/newUiSurfaces'
 import { helpIndex, loadTopic, loadEnglishHelpCatalog } from '../../help/registry'
 import { HELP_CATEGORIES } from '../../help/categories'
 import { deriveHelpContext, rankTopics } from '../../help/helpContext'
@@ -11,7 +24,8 @@ import { openHelpTopic, useHelpOpen } from '../../help/helpOpen'
 import { useCamStore } from '../../store'
 import { i18n } from '../../i18n'
 
-const baselinePath = 'src/tests/evidence/WO-2593/goldens/main-rendered.wo2327.json'
+// Owner 2026-11-21: setter Help now says to select the tool before measurement.
+const baselinePath = 'src/tests/fixtures/WO-3463/help-new-ui.wo2327.json'
 afterEach(async () => {
   cleanup(); vi.unstubAllGlobals(); await i18n.changeLanguage('en')
   i18n.removeResourceBundle('de', 'help')
@@ -31,7 +45,7 @@ async function showTopic(id: string) {
   act(() => { openHelpTopic(id) })
   const article = await screen.findByTestId('help-topic-content')
   await waitFor(() => {
-    expect(article.querySelector('h2')?.textContent).toBe(topic.title)
+    expect(article.querySelector('h3')?.textContent).toBe(topic.title)
     for (const section of topic.sections) {
       const words = 'text' in section ? [section.text] : section.kind === 'steps' ? section.steps
         : section.kind === 'table' ? [...section.columns, ...section.rows.flatMap(r => r.cells)] : []
@@ -57,7 +71,7 @@ it('renders every topic with English text and figure paths byte-identical to mai
   if (process.env.WO2327_CAPTURE_MAIN === '1') {
     writeFileSync(baselinePath, JSON.stringify({ index: helpIndex(), rendered }, null, 2) + '\n')
   } else {
-    expect({ index: helpIndex(), rendered }).toEqual(JSON.parse(readFileSync(baselinePath, 'utf8')))
+    expect({ index: helpIndex(), rendered }).toEqual(JSON.parse(readFileSync(fixturePath(baselinePath), 'utf8')))
   }
 }, 120000)
 
@@ -68,8 +82,9 @@ it('uses the chosen language for titles, search, categories, paragraphs, steps a
       'welcome-overview': {
         title: 'LienCAM kennenlernen', summary: 'Eine CAM Anwendung.', keywords: 'katalogsuche',
         sections: { 0: { text: 'Literal {{words}}: G43 H19, LinuxCNC, .camproject, Ctrl+Z, 0.25.' } },
-        images: { 'app-overview': { alt: 'Das Anwendungsfenster' } },
+
       },
+      'ui-tour': { images: { workspace: { alt: 'Das Anwendungsfenster' } } },
       'first-toolpath': { sections: { 0: { steps: { 0: 'Eine Datei importieren: DXF, SVG, STL, OBJ, STEP.' } } } },
     },
   }, true, true)
@@ -77,17 +92,18 @@ it('uses the chosen language for titles, search, categories, paragraphs, steps a
   openWindow()
   const article = await showTopic('welcome-overview')
   expect(article.textContent).toContain('Literal {{words}}: G43 H19, LinuxCNC, .camproject, Ctrl+Z, 0.25.')
-  expect(article.querySelector('img')?.getAttribute('alt')).toBe('Das Anwendungsfenster')
-  expect(article.querySelector('img')?.getAttribute('src')).toBe('/help/welcome-overview/app-overview.webp')
-  fireEvent.click(screen.getByTestId('help-nav-tab-all'))
-  expect(screen.getByTestId('help-cat-getting-started').textContent).toContain('Einstieg')
-  fireEvent.change(screen.getByTestId('help-search'), { target: { value: 'katalogsuche' } })
-  expect(screen.getByTestId('help-topic-welcome-overview').textContent).toBe('LienCAM kennenlernenEine CAM Anwendung.')
+  const tour = await showTopic('ui-tour')
+  expect(tour.querySelector('img')?.getAttribute('alt')).toBe('Das Anwendungsfenster')
+  expect(tour.querySelector('img')?.getAttribute('src')).toBe('/help/ui-tour/workspace.png')
+  expect([...document.querySelectorAll('.kit-window-navgroup, .kit-window-nav-group')].map(e => e.textContent)).toContain('Einstieg')
+  fireEvent.change(screen.getByTestId('help-search').querySelector('input')!, { target: { value: 'katalogsuche' } })
+  expect(screen.getByTestId('help-topic-welcome-overview').textContent).toBe('LienCAM kennenlernen')
   expect(screen.queryByTestId('help-topic-first-toolpath')).toBeNull()
-  fireEvent.change(screen.getByTestId('help-search'), { target: { value: '' } })
+  fireEvent.change(screen.getByTestId('help-search').querySelector('input')!, { target: { value: '' } })
   const steps = await showTopic('first-toolpath')
   expect(steps.querySelector('li')?.textContent).toBe('Eine Datei importieren: DXF, SVG, STL, OBJ, STEP.')
-  expect(steps.textContent).toContain('press N') // untranslated step falls back literally
+  // Owner 2026-11-08 C2: the untranslated step now names the New UI controls.
+  expect(steps.textContent).toContain('Open Toolpath') // untranslated step falls back literally
 })
 
 it('translates headings and all table cells, while keeping anchors and structural data unchanged', async () => {
@@ -118,7 +134,7 @@ it('translates headings and all table cells, while keeping anchors and structura
 })
 
 it('keeps English search and the F1 context suggestions identical, and falls back for missing or empty translations', async () => {
-  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
+  const baseline = JSON.parse(readFileSync(fixturePath(baselinePath), 'utf8'))
   const keys = ['workspace:cam', 'mode:sketch', 'modal:postprocess', 'error:recent']
   const before = rankTopics(baseline.index, keys).suggested.map(t => t.id)
   i18n.addResourceBundle('de', 'help', { topics: { 'welcome-overview': { title: '' } } }, true, true)
@@ -128,8 +144,8 @@ it('keeps English search and the F1 context suggestions identical, and falls bac
   openWindow()
   const article = await showTopic('welcome-overview')
   expect(article.textContent).toBe(baseline.rendered['welcome-overview'].text)
-  fireEvent.change(screen.getByTestId('help-search'), { target: { value: 'G-code' } })
-  const ids = [...document.querySelectorAll('.help-topic-button')].map(e => e.getAttribute('data-testid')!.slice('help-topic-'.length))
+  fireEvent.change(screen.getByTestId('help-search').querySelector('input')!, { target: { value: 'G-code' } })
+  const ids = [...document.querySelectorAll('[data-testid^="help-topic-"]:not([data-testid="help-topic-content"])')].map(e => e.getAttribute('data-testid')!.slice('help-topic-'.length))
   expect(ids).toEqual((baseline.index as Array<{ id: string; title: string; summary: string; keywords: string }>).filter(e => `${e.title} ${e.summary} ${e.keywords}`.toLowerCase().includes('g-code')).map(e => e.id))
   act(() => {
     useCamStore.getState().closeModal()
@@ -140,7 +156,7 @@ it('keeps English search and the F1 context suggestions identical, and falls bac
     useCamStore.getState().openModal('help')
   })
   const suggested = rankTopics(baseline.index, deriveHelpContext(useCamStore.getState())).suggested[0]
-  await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h2')?.textContent).toBe(suggested.title))
+  await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h3')?.textContent).toBe(suggested.title))
 })
 
 it('keeps the offline wiki loader English and independent of the active app language', async () => {
@@ -150,12 +166,14 @@ it('keeps the offline wiki loader English and independent of the active app lang
     loadHelp: () => Promise<{ index: unknown; topics: unknown[]; categories: Array<{ label: string }> }>
   }
   const offline = await loadHelp()
-  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
+  const baseline = JSON.parse(readFileSync(fixturePath(baselinePath), 'utf8'))
   expect(JSON.parse(JSON.stringify(offline.index))).toEqual(baseline.index)
   // WO-2648: WO-2628 (landed 10-06) added a machine Help topic.
   // WO-2707: WO-2704 3248a88c7 added control-simulator and control-tool-setter;
   // WO-2707 added modal:new-model for WO-2700's New Model window.
   // WO-2883 added updating-liencam (Settings) to main's 146.
-  expect(offline.topics).toHaveLength(147)
+  // New UI Help H3 (96a2334ad4) added machine-alarms (troubleshooting): 148.
+  // Beta docs added technical-drawings (Model) to main's 148.
+  expect(offline.topics).toHaveLength(149)
   expect(offline.categories[0].label).toBe('Getting started')
 }, 30000)

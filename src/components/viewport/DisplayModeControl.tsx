@@ -4,7 +4,11 @@ import { useState, useEffect, useRef } from 'react'
 import type { ShadingMode, SectionAxis } from '../../types'
 import { useCamStore } from '../../store'
 import { NumericInput } from '../ui/NumericInput'
+import { Segmented, Toggle } from '../kit/inputs'
+import type { Availability } from '../../commands/types'
 import { unitLabel } from '../../lib/ui/unitFormat'
+import { setRenderedEnabled } from '../../lib/viewport/renderedPreferences'
+import { useRenderedPreferences } from './useRenderedPreferences'
 
 export const CAM_SECTION_MIN = -200
 export const CAM_SECTION_MAX = 200
@@ -44,15 +48,20 @@ function CubeGearIcon({ size = 26 }: { size?: number }) {
 
 // Viewport Display-mode control (P8: relocated out of the top-center toolbar to
 // sit by the ViewCube in the bottom-left corner of the viewport). Behavior is
-// identical to its former toolbar home — it reads/writes ONLY the Zustand store
-// (the CNCViewport GL effect lives in Viewport.tsx), so no viewport ref is
-// needed and this is a standalone store-only component. Because it now lives at
+// identical to its former toolbar home. It reads/writes display preferences:
+// existing modes in Zustand, Rendered in the session port. The GL effect lives
+// in Viewport.tsx, so no viewport ref is needed. Because it now lives at
 // the bottom of the viewport, its flyout opens UPWARD (see .display-mode-control
 // .planes-flyout in app.css).
-export function DisplayModeControl() {
+/** 11-05: a box that waits on its parent switch says so (spec 7), instead of greying out silently. */
+const NEEDS_HEIGHT_PLANES: Availability = { ready: false, reason: 'cam-operations-new-operation:DisplayModeControl.needsHeightPlanes' }
+const NEEDS_SECTION_VIEW: Availability = { ready: false, reason: 'cam-operations-new-operation:DisplayModeControl.needsSectionView' }
+
+export function DisplayModeControl({ inline = false }: { inline?: boolean } = {}) {
   useText('cam-operations-new-operation')
   const viewer = useCamStore((s) => s.viewer)
   const setShading = useCamStore((s) => s.setShadingMode)
+  const rendered = useRenderedPreferences()
   const setSection = useCamStore((s) => s.setSectionView)
 
   // P11: set-and-forget viewport prefs relocated here from the always-on
@@ -80,6 +89,26 @@ export function DisplayModeControl() {
     return () => document.removeEventListener('mousedown', handler)
   }, [showDisplayFlyout])
 
+  const shadingChoices = (
+    <div className="planes-flyout-shading">
+      <Segmented<ShadingMode | 'rendered'> ariaLabel={tx('DisplayModeControl.Display_Mode')}
+        value={rendered.enabled ? 'rendered' : viewer.shadingMode}
+        onChange={mode => {
+          setRenderedEnabled(mode === 'rendered')
+          if (mode !== 'rendered') setShading(mode)
+        }}
+        options={([
+          { value: 'shaded-edges', label: tx('DisplayModeControl.Shaded_with_edges') },
+          { value: 'shaded-no-edges', label: tx('DisplayModeControl.Shaded_no_edges') },
+          { value: 'unshaded', label: tx('DisplayModeControl.Unshaded_wireframe') },
+          { value: 'translucent', label: tx('DisplayModeControl.Translucent') },
+          { value: 'rendered', label: tx('DisplayModeControl.Rendered') },
+        ] as Array<{ value: ShadingMode | 'rendered'; label: string }>).map(option => ({ ...option, testId: `shading-${option.value}` }))} />
+
+    </div>
+  )
+  if (inline) return shadingChoices
+
   return (
     // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- shipped
     // viewport chrome, already COHESIVE in the UI-70 census.
@@ -98,23 +127,8 @@ export function DisplayModeControl() {
             <span className="planes-flyout-title">{tx('DisplayModeControl.Display_Mode')}</span>
             <button className="planes-flyout-close" onClick={() => setShowDisplayFlyout(false)}>{tx('DisplayModeControl.symbol')}</button>
           </div>
-          {([
-            { mode: 'shaded-edges',    get label() { return tx('DisplayModeControl.Shaded_with_edges') } },
-            { mode: 'shaded-no-edges', get label() { return tx('DisplayModeControl.Shaded_no_edges') } },
-            { mode: 'unshaded',        get label() { return tx('DisplayModeControl.Unshaded_wireframe') } },
-            { mode: 'translucent',     get label() { return tx('DisplayModeControl.Translucent') } },
-          ] as Array<{ mode: ShadingMode; label: string }>).map(({ mode, label }) => (
-            <label key={mode} className="planes-flyout-item">
-              <input
-                type="radio"
-                name="shading-mode"
-                data-testid={`shading-${mode}`}
-                checked={viewer.shadingMode === mode}
-                onChange={() => setShading(mode)}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
+          {/* 11-05 one checkbox look: a choice of one is the kit Segmented, stacked (each mode a row) */}
+          {shadingChoices}
 
           {/* P11: relocated set-and-forget viewport prefs (formerly at-rest
               ViewportToolbar controls). Same store wiring as before. */}
@@ -133,24 +147,14 @@ export function DisplayModeControl() {
             />
             <span>{unitLabel(displayUnits)}</span>
           </label>
-          <label className="planes-flyout-item">
-            <input
-              type="checkbox"
-              data-testid="toggle-seed-outline"
-              checked={viewer.showSeedOutline}
-              onChange={() => toggle('showSeedOutline')}
-            />
-            <span>{tx('DisplayModeControl.Nest_seed_outline')}</span>
-          </label>
-          <label className="planes-flyout-item">
-            <input
-              type="checkbox"
-              data-testid="toggle-height-planes"
-              checked={viewer.showHeightPlanes}
-              onChange={() => toggle('showHeightPlanes')}
-            />
-            <span>{tx('DisplayModeControl.Height_planes')}</span>
-          </label>
+          <span className="planes-flyout-item">
+            <Toggle ariaLabel={tx('DisplayModeControl.Nest_seed_outline')} label={tx('DisplayModeControl.Nest_seed_outline')}
+              inputTestId="toggle-seed-outline" on={viewer.showSeedOutline} onChange={() => toggle('showSeedOutline')} />
+          </span>
+          <span className="planes-flyout-item">
+            <Toggle ariaLabel={tx('DisplayModeControl.Height_planes')} label={tx('DisplayModeControl.Height_planes')}
+              inputTestId="toggle-height-planes" on={viewer.showHeightPlanes} onChange={() => toggle('showHeightPlanes')} />
+          </span>
           <div
             className="section-subcontrols"
             style={{ opacity: viewer.showHeightPlanes ? 1 : 0.45 }}
@@ -162,37 +166,30 @@ export function DisplayModeControl() {
               { key: 'top',       get label() { return tx('DisplayModeControl.Top_of_Stock') },   color: '#aac8e0' },
               { key: 'bottom',    get label() { return tx('DisplayModeControl.Bottom_of_Cut') },  color: '#e05252' },
             ].map(({ key, label, color }) => (
-              <label key={key} className="planes-flyout-item">
-                <input
-                  type="checkbox"
-                  checked={!hiddenPlanes.includes(key)}
-                  disabled={!viewer.showHeightPlanes}
-                  onChange={() => togglePlane(key)}
-                />
-                <span className="planes-color-dot" style={{ background: color }} />
-                <span>{label}</span>
-              </label>
+              <span key={key} className="planes-flyout-item">
+                <Toggle ariaLabel={label}
+                  label={<><span className="planes-color-dot" style={{ background: color }} />{label}</>}
+                  on={!hiddenPlanes.includes(key)}
+                  availability={viewer.showHeightPlanes ? undefined : NEEDS_HEIGHT_PLANES}
+                  onChange={() => togglePlane(key)} />
+              </span>
             ))}
           </div>
 
           {/* Section view — a SEPARATE toggle, orthogonal to shading.
               Drives viewer.section* state -> CNCViewport clip plane. */}
           <div className="planes-flyout-divider" />
-          <label className="planes-flyout-item">
-            <input
-              type="checkbox"
-              data-testid="section-toggle"
-              checked={viewer.sectionEnabled}
+          <span className="planes-flyout-item">
+            <Toggle ariaLabel={tx('DisplayModeControl.Section_view')} label={tx('DisplayModeControl.Section_view')}
+              inputTestId="section-toggle" on={viewer.sectionEnabled}
               onChange={() => {
                 const sectionEnabled = !viewer.sectionEnabled
                 setSection({
                   sectionEnabled,
                   ...(!sectionEnabled ? { sectionDragEnabled: false } : {}),
                 })
-              }}
-            />
-            <span>{tx('DisplayModeControl.Section_view')}</span>
-          </label>
+              }} />
+          </span>
 
           <div
             className="section-subcontrols"
@@ -227,16 +224,12 @@ export function DisplayModeControl() {
               <span style={{ minWidth: 56, textAlign: 'right' }}>{tx('DisplayModeControl.mm', { p1: viewer.sectionPosition })}</span>
             </label>
 
-            <label className="planes-flyout-item">
-              <input
-                type="checkbox"
-                data-testid="section-flip"
-                checked={viewer.sectionFlip}
-                disabled={!viewer.sectionEnabled}
-                onChange={() => setSection({ sectionFlip: !viewer.sectionFlip })}
-              />
-              <span>{tx('DisplayModeControl.Flip_side')}</span>
-            </label>
+            <span className="planes-flyout-item">
+              <Toggle ariaLabel={tx('DisplayModeControl.Flip_side')} label={tx('DisplayModeControl.Flip_side')}
+                inputTestId="section-flip" on={viewer.sectionFlip}
+                availability={viewer.sectionEnabled ? undefined : NEEDS_SECTION_VIEW}
+                onChange={() => setSection({ sectionFlip: !viewer.sectionFlip })} />
+            </span>
 
             <div className="section-action-row">
               <button

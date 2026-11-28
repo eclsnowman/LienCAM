@@ -9,7 +9,7 @@ import { allRows, planChain, scoreChain } from './chainRunner'
 import { alpha3Chains } from './registry'
 import { baselineFromRows, deterministicMetrics, readBaseline, writeBaseline } from './scorecard'
 
-const evidence = 'src/tests/evidence/WO-2899'
+const evidence = '.test-scratch/src/tests/evidence/WO-2899'
 const baselinePath = 'src/tests/benchmark/baseline.alpha3.json'
 const source = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 function save(name: string, value: unknown) {

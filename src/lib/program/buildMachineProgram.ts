@@ -23,7 +23,7 @@
 //    submitted `UC100.AddCircularMoveP(X, Y, Z, CX, CY, CZ, ...)` with an
 //    endpoint Z and a centre Z (`Machine.cs`); what changed is that the
 //    endpoint Z stopped being forced equal to the start. That is what lets a
-//    Fusion helical ramp entry - 3,561 short `G3` arcs each stepping Z by about
+//    CAM helical ramp entry - 3,561 short `G3` arcs each stepping Z by about
 //    0.1 mm - stage as 3,561 slots instead of being turned away at the door.
 //    NO HELIX HAS FLOWN ON THIS HARDWARE YET (WO-1337 air-run fixture). That
 //    gates CUTTING MATERIAL, not staging, and it is a session item rather than
@@ -85,11 +85,13 @@ export const ARC_FULL_CIRCLE_TOLERANCE_MM = 1e-6
 type Point3 = { x: number; y: number; z: number }
 
 type TextMoveFacts = {
+  machinePositionBoundary?: true
   machineAbsolute?: Partial<MachinePosition>
   executionAxes?: readonly (keyof MachinePosition)[]
 }
 
 type MachineAbsoluteLine = Extract<QueuedMove, { kind: 'line' }> & {
+  machinePositionBoundary?: true
   machineAbsolute?: true
   machineTarget?: Partial<MachinePosition>
 }
@@ -119,7 +121,7 @@ function isMachineAbsoluteLine(step: QueuedMove): step is MachineAbsoluteLine {
  */
 export function machineMoveWireForm(move: QueuedMove): QueuedMove {
   if (!isMachineAbsoluteLine(move)) return move
-  const { machineTarget, ...rest } = move
+  const { machineTarget, machinePositionBoundary: _positionBoundary, ...rest } = move as MachineAbsoluteLine
   return { ...rest, to: { ...(machineTarget ?? move.to) }, machineAbsolute: true } as QueuedMove
 }
 
@@ -330,6 +332,7 @@ export function firstStepOutsideTravel(
   envelope: MachineEnvelope,
   tolerance: number = ENVELOPE_FIT_TOLERANCE_MM,
   rotationDeg: number = 0,
+  positionEnvelope?: MachineEnvelope,
 ): TravelOffence | null {
   const turned = Number.isFinite(rotationDeg) && rotationDeg !== 0
   let from: MachineVec3 | null = null
@@ -343,7 +346,8 @@ export function firstStepOutsideTravel(
       const arcTo = turnStep && step.kind === 'arc' ? turnWorkPoint(step.to, rotationDeg) : step.to
       if (b !== null) {
         for (const axis of ['x', 'y', 'z'] as const) {
-          const env = envelope[axis]
+          const env = isMachineAbsoluteLine(step) && step.machinePositionBoundary && positionEnvelope
+            ? positionEnvelope[axis] : envelope[axis]
           const origin = isMachineAbsoluteLine(step) ? 0 : workOriginMachine[axis]
           if (!env || !Number.isFinite(origin)) continue
           const lo = b.min[axis] + origin!
@@ -386,8 +390,13 @@ function turnedStepSweptBounds(step: QueuedMove, from: MachineVec3 | null, rotat
   return null
 }
 
-/** The refusal, in the operator's words. */
-export function describeTravelOffence(offence: TravelOffence, program: MachineProgram): string {
+/** The refusal, in the operator's words. A typed MDI line is named as the
+ *  line it is, never "the whole program" (machine seat 11-13). */
+export function describeTravelOffence(
+  offence: TravelOffence,
+  program: MachineProgram,
+  subject: 'program' | 'mdi' = 'program',
+): string {
   const trace = program.index[offence.stepId]
   const where = trace && 'moveOrdinal' in trace ? `move ${trace.moveOrdinal}, ` : ''
   const what = offence.kind === 'arc' ? 'an arc' : 'a line'
@@ -396,7 +405,9 @@ export function describeTravelOffence(offence: TravelOffence, program: MachinePr
     `Step ${offence.stepId} (${where}${what}) reaches ${offence.axis.toUpperCase()} ${fmt(offence.reachesMm)}, ` +
     `outside the ${offence.axis.toUpperCase()} travel ${fmt(offence.minMm)}..${fmt(offence.maxMm)}` +
     (offence.bulge ? ', although both of its ends are inside: the arc bulges off the table' : '') +
-    '. The whole program is refused and nothing was staged.'
+    (subject === 'mdi'
+      ? '. The MDI line is refused and nothing was sent.'
+      : '. The whole program is refused and nothing was staged.')
   )
 }
 
@@ -586,6 +597,7 @@ export function buildStraightLineProgram(
       // through every copy of the step, because the facts are the step's own
       // data now rather than metadata hidden from a spread.
       markMachineAbsoluteLine(step, machineAbsolute)
+      if (textFacts.machinePositionBoundary) (step as MachineAbsoluteLine).machinePositionBoundary = true
     }
 
     steps.push(step)

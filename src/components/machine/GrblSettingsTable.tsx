@@ -42,7 +42,7 @@ export function GrblSettingsTable({ machine, onChange }: GrblSettingsTableProps)
       }
       return next
     })
-  }, [connected, reported, machine.grblSettings, sending])
+  }, [connected, reported, machine, sending])
 
   const rows = useMemo(() => {
     const ids = new Set<number>([
@@ -50,7 +50,7 @@ export function GrblSettingsTable({ machine, onChange }: GrblSettingsTableProps)
       ...(connected ? Object.keys(reported).map(Number) : []),
     ])
     return [...ids].filter(Number.isSafeInteger).sort((left, right) => left - right)
-  }, [connected, reported, machine.grblSettings])
+  }, [connected, reported, machine])
 
   const submit = async (id: number): Promise<void> => {
     if (sending !== null) return
@@ -60,7 +60,7 @@ export function GrblSettingsTable({ machine, onChange }: GrblSettingsTableProps)
     if (!connected) {
       setOfflineEdited((current) => new Set(current).add(id))
       onChange((current) => recordGrblSettings(current, {
-        ...(current.grblSettings ?? {}),
+        ...(cloneGrblSettings(current) ?? {}),
         [id]: value,
       }))
       setMessage(controlText('GrblSettingsTable.text001', { value1: String(id) }))
@@ -73,7 +73,7 @@ export function GrblSettingsTable({ machine, onChange }: GrblSettingsTableProps)
     if (result.ok) {
       setTyped((current) => ({ ...current, [id]: result.value }))
       onChange((current) => recordGrblSettings(current, {
-        ...(current.grblSettings ?? {}),
+        ...(cloneGrblSettings(current) ?? {}),
         [id]: result.value,
       }))
       setMessage(controlText('GrblSettingsTable.text003', { value1: String(id), value2: String(result.value) }))
@@ -117,7 +117,7 @@ export function GrblSettingsTable({ machine, onChange }: GrblSettingsTableProps)
     const readback = results.filter((result) => result.ok)
     if (readback.length > 0) {
       onChange((current) => recordGrblSettings(current, {
-        ...(current.grblSettings ?? {}),
+        ...(cloneGrblSettings(current) ?? {}),
         ...Object.fromEntries(readback.map((result) => [result.key, result.value])),
       }))
     }
@@ -189,7 +189,7 @@ export function GrblSettingsTable({ machine, onChange }: GrblSettingsTableProps)
                       style={{ width: '100%', minWidth: 72 }}
                     />
                   </td>
-                  <td title={definition?.unit}>{mask}</td>
+                  <td data-tooltip={definition?.unit}>{mask}</td>
                   <td data-testid={`machine-def-grbl-state-${id}`}>{sending === id ? 'sending' : state}</td>
                 </tr>
               )

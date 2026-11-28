@@ -23,9 +23,9 @@ setups, tools and operations. The starter kit uses the built-in sample machine,
 
 Rights: the examples are project content released under Apache-2.0 (rows in
 [docs/release-licences.md](../docs/release-licences.md)). `07-relief-medallion/medallion.png` is
-AI-generated within this project: a procedural image drawn by
-`tools/examples/build-relief-medallion.mjs` (order WO-2379), not a photo and not
-made by the project owner; the script accepts your own picture path to replace it.
+AI-generated within this project: a procedural image drawn by the retired
+build-relief-medallion script (order WO-2379), not a photo and not
+made by the project owner.
 
 This index reflects the current kit. Additional source parts start at 10. The auxiliary
 `06-knob-handwheel/lobed-knob-source.camproject` is a modeling source with no
@@ -35,9 +35,7 @@ machining setups, saved as "Untitled Project"; open the numbered
 ## Posted G-code
 
 [gcode/](gcode/) contains one combined program per machining project for UCCNC,
-GRBL, grblHAL, LinuxCNC and Generic: eight projects x five dialects = 40 files.
-Example 09 has no file in gcode/ yet; open it and post it yourself from
-Post Process.
+GRBL, grblHAL, LinuxCNC and Generic: nine projects x five dialects = 45 files.
 Filenames follow the saved `NN Title`, converted to a lowercase hyphenated stem,
 then the dialect, for example `01-fixture-plate-m6-x-1-grbl.nc`.
 The first comment identifies the LienCAM version, project and dialect.
@@ -57,7 +55,7 @@ npx vitest run src/tests/tools/examplesGcode.wo2383.test.ts
 ```
 
 The script uses headless Chromium, the production File Open loader, model
-reference verification, staged Export recompute and `postProject`; it checks
+reference verification, Generate All, staged Export recompute and `postProject`; it checks
 that every enabled operation reaches every program. It never connects to a
 controller. `--check` names missing, changed or extra files and exits nonzero.
 When a post or example changes, regenerate the G-code in the same commit.
@@ -80,42 +78,16 @@ stickout and tool numbers for the material and machine you actually use.
 Import creates a separate named library. Saved projects embed the tools their
 operations use, so the example can be opened without first importing a library.
 
-## Build scripts
+## Keeping the samples current
 
-Part scripts import `withExampleDriver` from `tools/examples/lib/drive.mjs`.
-Run them from the repository root after installing dependencies and building:
+The samples are maintained through the regen tool: `node tools/examples/regenerate-all.mjs`
+(production Open, Generate, Save), then `node tools/examples/post-all.mjs` for the G-code.
+
+The old per-part build scripts drove a screen layout that no longer exists and were removed.
+The example driver stays for capture tools. Check it from the repository root after building:
 
 ```powershell
 npm ci
 npm run build
 node tools/examples/lib/drive.mjs --self-check
 ```
-
-The driver serves this checkout's `dist/` on a temporary loopback port and uses
-headless Chromium. Install the Playwright browser with `npx playwright install
-chromium` if needed. It never connects to a controller.
-
-```javascript
-import { withExampleDriver } from './lib/drive.mjs'
-
-await withExampleDriver({ outDir: 'examples/01-my-part' }, async (driver) => {
-  await driver.newProject()
-  await driver.setStock({ width: 100, height: 80, depth: 12 })
-  await driver.importTools('examples/tools/starter-tools-metric.json')
-  // Each part supplies its own production UI actions and state predicates.
-  await driver.step('Build the part', async (page) => {
-    // Click/fill the real model or CAM UI here.
-  }, (state) => state.project.geometry.length > 0)
-  await driver.saveAndReopen('my-part.camproject')
-})
-```
-
-`step(label, action, check)` runs an action, then waits for its predicate against
-the application's persisted state before continuing. `page` is the Playwright
-page; `readState()` reads the app's OPFS autosave (or its localStorage fallback)
-without writing state. `saveAndReopen()` uses Save and Open in independent browser
-contexts and compares the stock, setups, geometry and embedded tool records.
-It leaves the driver on the reopened page. Outputs include `steps.json`, the
-saved project and `reopened.png`; existing outputs are removed before regeneration.
-Failed steps write a failure log and capture. `--negative-control` deliberately
-expects the wrong stock width and must exit with an error at that check.

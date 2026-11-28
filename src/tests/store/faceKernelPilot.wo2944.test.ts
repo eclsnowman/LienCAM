@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Actual application store entry and real worker. No builder or postprocessing mocks.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -14,7 +15,7 @@ import type { ToolpathCompleteWithNotices } from '../../lib/cam/toolpathWorker'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
 import type { ImportedGeometry, Operation, Project, ToolpathMove } from '../../types'
 
-const donor = JSON.parse(readFileSync('src/tests/evidence/WO-2694/journey-1009-scratch.camproject', 'utf8')) as Project
+const donor = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2694/journey-1009-scratch.camproject'), 'utf8')) as Project
 const evidence: unknown[] = []
 type Request = WorkerRequestMsg & { facePilot?: FacePilotEnvelope }
 let requests: Request[] = []
@@ -78,7 +79,7 @@ async function settled<T>(promise: Promise<T>): Promise<T> {
 }
 afterAll(() => {
   vi.unstubAllGlobals(); vi.unstubAllEnvs()
-  if (process.env.WO2953_REST_CAPTURE === '1') writeFileSync('src/tests/evidence/WO-2953/rest-application.json', JSON.stringify({
+  if (process.env.WO2953_REST_CAPTURE === '1') writeFileSync('.test-scratch/src/tests/evidence/WO-2953/rest-application.json', JSON.stringify({
     source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     entry: 'computeOperationToolpath -> real toolpathWorker -> published operation',
     limits: 'Numeric world-mm application output; no hardware or rendered evidence.',
@@ -87,11 +88,11 @@ afterAll(() => {
   if (process.env.WO2944_APP_CAPTURE === '1') {
     const paths = ['src/store/index.ts', 'src/lib/cam/toolpathWorker.ts', 'src/kernel/planning.ts',
       'src/kernel/planners/face.ts', 'src/tests/store/faceKernelPilot.wo2944.test.ts']
-    writeFileSync('src/tests/evidence/WO-2944/application-comparison.json', JSON.stringify({
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2944/application-comparison.json', JSON.stringify({
       source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       command: 'WO2944_APP_CAPTURE=1 npx vitest run src/tests/store/faceKernelPilot.wo2944.test.ts src/tests/kernel/facePilot.wo2944.test.ts',
       entry: 'useCamStore.getState().computeOperationToolpath',
-      sourceHashes: Object.fromEntries(paths.map(path => [path, createHash('sha256').update(readFileSync(path)).digest('hex')])),
+      sourceHashes: Object.fromEntries(paths.map(path => [path, createHash('sha256').update(readFileSync(fixturePath(path))).digest('hex')])),
       limits: 'Numeric application output only; sampled coverage, axial gouge and horizontal rapid clearance; no rendered image, hardware readback, swept-volume, engagement or peak-memory claim.',
       cases: evidence,
     }, null, 2) + '\n')
@@ -326,10 +327,17 @@ describe('WO-2944 actual Face application route', () => {
     expect(kernel.resolvedHeights!.machine.bottom).toBe(13)
     expect(kernel.toolpathMoves!.some(move => move.feed === 777)).toBe(true)
     expect(requests.at(-1)!.facePilot!.input.tool.cutHand).toBe('left')
-    const cutDeltas = kernel.toolpathMoves!.slice(1).flatMap((move, i) =>
-      move.role === 'cut' ? [move.x - kernel.toolpathMoves![i].x] : [])
-    expect(cutDeltas.some(dx => dx < -1e-6)).toBe(true)
-    expect(cutDeltas.every(dx => dx <= 1e-9)).toBe(true)
+    // Owner 2026-11-21 MD-71: the saved fixture alternates its row advance;
+    // M4 Climb follows that stock side, rather than a global -X mapping.
+    const moves = kernel.toolpathMoves!
+    const diameter = useCamStore.getState().toolLibrary.find(t => t.id === kernel.toolId)!.diameter
+    const depths = [...new Set(moves.filter(m => m.role === 'cut').map(m => m.z))].sort((a,b) => b-a)
+    for (const [di,z] of depths.entries()) {
+      const sign = di % 2 === 0 ? 1 : -1
+      const rows = moves.slice(1).flatMap((m,i) => m.role === 'cut' && m.z === z && moves[i].z === z && Math.abs(m.x-moves[i].x) > diameter ? [m.x-moves[i].x] : [])
+      expect(rows.length).toBeGreaterThan(0)
+      for (const dx of rows) expect(sign*dx).toBeGreaterThan(0)
+    }
     assertParity(current, kernel)
   })
   it('preserves placed concave geometry and supported offset-pattern preparation', async () => {

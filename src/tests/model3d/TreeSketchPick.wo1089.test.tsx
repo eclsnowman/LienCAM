@@ -146,6 +146,11 @@ describe('WO-1089 dialog tree sketch picks', () => {
     }
     const view = render(<SweepDialog {...baseProps} />)
 
+    // A new sweep guesses no profile (the first sketch in the tree is often the path itself).
+    expect((screen.getByTestId('sweep-profile-select') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByTestId('dialog-shell-apply') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByTestId('sweep-profile-error')).toBeNull()
+
     view.rerender(<SweepDialog {...baseProps} treeSketchPick={{ sketchId: 'SK2', nonce: 1 }} />)
     await waitFor(() => expect((screen.getByTestId('sweep-profile-select') as HTMLSelectElement).value).toBe('SK2'))
     expect(screen.getByTestId('sweep-tree-sketch-status').textContent).toContain('Sketch B')
@@ -162,7 +167,7 @@ describe('WO-1089 dialog tree sketch picks', () => {
     expect(screen.getByTestId('sweep-tree-sketch-status').textContent).toContain('Sketch A')
   })
 
-  it('Loft: a tree pick replaces the first section while preserving the second, then later selection methods win', async () => {
+  it('Loft: a tree pick sets the first section and leaves the second for the person, then later selection methods win', async () => {
     const { dag, history } = setupDialogs()
     const picker = profileRequestCapture()
     const baseProps = {
@@ -177,7 +182,7 @@ describe('WO-1089 dialog tree sketch picks', () => {
 
     view.rerender(<LoftDialog {...baseProps} treeSketchPick={{ sketchId: 'SK3', nonce: 1 }} />)
     await waitFor(() => expect((screen.getByTestId('loft-section1-select') as HTMLSelectElement).value).toBe('SK3'))
-    expect((screen.getByTestId('loft-section2-select') as HTMLSelectElement).value).toBe('SK2')
+    expect((screen.getByTestId('loft-section2-select') as HTMLSelectElement).value).toBe('')
     expect(screen.getByTestId('loft-tree-sketch-status').textContent).toContain('Sketch C')
 
     fireEvent.change(screen.getByTestId('loft-section1-select'), { target: { value: 'SK1' } })
@@ -396,6 +401,6 @@ describe('WO-1089 SolidsWorkbenchPage tree delivery', () => {
     fireEvent.click(screen.getByTestId('workbench-loft'))
     fireEvent.click(screen.getByTestId('feature-row-SK3'))
     await waitFor(() => expect((screen.getByTestId('loft-section1-select') as HTMLSelectElement).value).toBe('SK3'))
-    expect((screen.getByTestId('loft-section2-select') as HTMLSelectElement).value).toBe('SK2')
+    expect((screen.getByTestId('loft-section2-select') as HTMLSelectElement).value).toBe('')
   }, 30_000)
 })

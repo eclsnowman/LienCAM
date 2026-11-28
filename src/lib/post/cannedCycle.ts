@@ -33,8 +33,8 @@ export interface DrillHole {
 }
 
 export interface DrillCycleProgram {
-  /** simple -> G81, dwell -> G82, peck -> G83. */
-  gWord: 'G81' | 'G82' | 'G83'
+  /** Drilling G81/G82/G83; tapping G84 or G74, resolved from the posted tool hand. */
+  gWord: 'G81' | 'G82' | 'G83' | 'G74' | 'G84'
   /** retractMode 'clearance' -> G98 (return to initial Z), 'retract' -> G99 (return to R). */
   returnMode: 'G98' | 'G99'
   /** WORLD; the plane the cycle starts from. G98 returns here between holes, so it is the
@@ -52,7 +52,7 @@ export interface DrillCycleProgram {
   feed: number
   /** Present for G83 only (= params.peckDepth). */
   peckQ?: number
-  /** Present for G82 only, SECONDS: the per-hole ToolpathMove.dwellMs / 1000 read from the
+  /** Present for G82 or tapping (explicit zero), SECONDS: the per-hole ToolpathMove.dwellMs / 1000 read from the
    *  move stream (the same canonical field the runtime estimate adds). WO-1516. */
   dwellSec?: number
 }
@@ -80,11 +80,40 @@ function sameXY(a: { x: number; y: number }, b: { x: number; y: number }): boole
  * Final: rapid -> clearanceZ.
  * A hop the reach trim raised over workholding arrives as extra rapids above betweenZ.
  */
+/** What an 'auto' drill stream is: one plunge per hole (simple), several on every hole (peck,
+ *  Q = the first peck's length), or both (mixed). A hole starts at its feed-to-R approach. */
+function autoCycleOf(
+  moves: readonly ToolpathMove[],
+): { kind: 'simple' } | { kind: 'peck'; peckQ: number } | { kind: 'mixed' } {
+  const holes: number[][] = []
+  for (const m of moves) {
+    if (m.role === 'rapid' && (m.type === 'feed' || (m.type === 'rapid' && m.feed !== undefined))) holes.push([])
+    else if (m.role === 'plunge') holes[holes.length - 1]?.push(m.z)
+  }
+  const pecked = holes.filter(h => h.length > 1)
+  if (pecked.length === 0) return { kind: 'simple' }
+  if (pecked.length < holes.length) return { kind: 'mixed' }
+  return { kind: 'peck', peckQ: pecked[0][0] - pecked[0][1] }
+}
+
 export function reconstructDrillCycles(op: Operation, moves: ToolpathMove[], wcsOriginZ = 0): ReconstructResult {
   // Read cycleType the way the worker does — params is a generic record; the
   // drill op stores a DrillParams shape under it.
   const params = op.params as unknown as DrillParams
-  const cycleType = params?.cycleType
+  // 'auto' (spec section 7) pecks only the holes deeper than 3 x the drill diameter, so the
+  // stream itself says which cycle it is: every hole one plunge is G81, every hole pecked is
+  // G83 with the peck the toolpath used, and a mix stays expanded (expected, no warning).
+  const auto = params?.cycleType === 'auto' ? autoCycleOf(moves) : undefined
+  if (auto?.kind === 'mixed') {
+    return {
+      ok: false,
+      code: 'DRILL_AUTO_EXPANDED',
+      message:
+        'Auto drilling pecks the deep holes and drills the shallow ones straight; one canned ' +
+        'cycle cannot carry both. Emit the expanded linear plunge/retract stream instead.',
+    }
+  }
+  const cycleType = auto ? auto.kind : params?.cycleType
 
   if (cycleType === 'chip_break') {
     // EXPECTED signal, not an error: native G73 cannot carry the exact
@@ -99,7 +128,7 @@ export function reconstructDrillCycles(op: Operation, moves: ToolpathMove[], wcs
     }
   }
 
-  if (cycleType !== 'simple' && cycleType !== 'peck' && cycleType !== 'dwell') {
+  if (cycleType !== 'simple' && cycleType !== 'peck' && cycleType !== 'dwell' && cycleType !== 'tap') {
     return {
       ok: false,
       code: 'DRILL_CYCLE_MALFORMED',
@@ -127,8 +156,8 @@ export function reconstructDrillCycles(op: Operation, moves: ToolpathMove[], wcs
     }
   }
 
-  const gWord: 'G81' | 'G82' | 'G83' =
-    cycleType === 'simple' ? 'G81' : cycleType === 'dwell' ? 'G82' : 'G83'
+  const gWord: DrillCycleProgram['gWord'] =
+    cycleType === 'tap' ? 'G84' : cycleType === 'simple' ? 'G81' : cycleType === 'dwell' ? 'G82' : 'G83'
 
   const returnMode: 'G98' | 'G99' =
     params.retractMode === 'retract' ? 'G99' : 'G98'
@@ -204,7 +233,7 @@ export function reconstructDrillCycles(op: Operation, moves: ToolpathMove[], wcs
     }
 
     if (m.role === 'rapid' && (m.type === 'feed'
-        || (op.heights?.minimizeZTravel === false && m.type === 'rapid' && m.feed !== undefined))) {
+        || (m.type === 'rapid' && m.feed !== undefined))) {
       // Approach-to-feedZ move: marks the R plane for the hole about to start.
       // It also marks the boundary of a new hole.
       const dwellMismatch = flush()
@@ -306,7 +335,7 @@ export function reconstructDrillCycles(op: Operation, moves: ToolpathMove[], wcs
   const floor = unchecked
     ? (op.resolvedHeights?.wcs.retract ?? op.heights.retractHeight) + wcsOriginZ : -Infinity
   if (unchecked) rPlaneZ = (op.resolvedHeights?.wcs.feed ?? op.heights.feedHeight) + wcsOriginZ
-  const hopPlaneZ = Math.min(...lastPlungeAt.map(j => moves[j + 1]?.z ?? clearanceZ))
+  const hopPlaneZ = Math.min(...lastPlungeAt.map(j => moves[j + (cycleType === 'tap' ? 2 : 1)]?.z ?? clearanceZ))
   const returnZ = unchecked && returnMode === 'G99' ? rPlaneZ : hopPlaneZ
   for (let k = 1; k < holes.length; k++) {
     let z = -Infinity
@@ -327,8 +356,11 @@ export function reconstructDrillCycles(op: Operation, moves: ToolpathMove[], wcs
     feed,
   }
 
-  if (cycleType === 'peck') {
-    program.peckQ = params.peckDepth
+  if (cycleType === 'tap') {
+    // Do not inherit a prior cycle's modal dwell while reversing the spindle.
+    program.dwellSec = 0
+  } else if (cycleType === 'peck') {
+    program.peckQ = auto?.kind === 'peck' ? auto.peckQ : params.peckDepth
   } else if (cycleType === 'dwell') {
     program.dwellSec = (holeDwellMs ?? 0) / 1000
   }

@@ -2,7 +2,7 @@ import { catalogChildren } from '../../catalogText'
 import { textFor, useText } from '../../../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { Check, Cpu } from 'lucide-react'
+import { Check, Cpu } from '../../../controlIcons'
 import { OverviewCards } from '../../OverviewCards'
 import type { MachineDefinitionPanelState } from '../../useMachineDefinitionPanel'
 import type { OverviewFacts } from '../../../../../lib/machine/overviewFacts'

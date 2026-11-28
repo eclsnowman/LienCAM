@@ -33,7 +33,7 @@ function ref(e: string, s: PointRef['site']): PointRef { return { entityId: e, s
 // (end fixed), joined at the corner — the realistic rectangle-corner case.
 function definedCorner(): Sketch {
   return {
-    id: 'sk', layerId: 'layer',
+    id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
     entities: [line('A', 0, 0, 10, 0), line('B', 10, 0, 10, 10)],
     constraints: [
       { id: 'cc', kind: 'coincident', a: ref('A', 'end'), b: ref('B', 'start') },
@@ -111,7 +111,7 @@ describe('fillet radius dimension is editable (false-positive conflict fix)', ()
     // Open rectangle: l1 bottom, l2 right, l3 top — two corners. Far ends
     // pinned so the figure is determinate enough to read radii.
     const sk0: Sketch = {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [line('l1', 0, 0, 20, 0), line('l2', 20, 0, 20, 20), line('l3', 20, 20, 0, 20)],
       constraints: [
         { id: 'c12', kind: 'coincident', a: ref('l1', 'end'), b: ref('l2', 'start') },
@@ -154,7 +154,7 @@ describe('fillet radius dimension is editable (false-positive conflict fix)', ()
     const wrapper = await getWrapper()
     // Horizontal line, start fixed, with TWO contradictory length dims.
     const sk: Sketch = {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [line('l1', 0, 0, 10, 0)],
       constraints: [
         { id: 'h', kind: 'horizontal', line: 'l1' },
@@ -201,7 +201,7 @@ describe('fillet radius dimension is editable (false-positive conflict fix)', ()
   // parking pass let them drift). 20 x 20, bottom-left fixed at the origin.
   function underConstrainedBox(W = 20, H = 20): Sketch {
     return {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [
         line('lb', 0, 0, W, 0), line('lr', W, 0, W, H),
         line('lt', W, H, 0, H), line('ll', 0, H, 0, 0),
@@ -297,7 +297,7 @@ describe('fillet radius dimension is editable (false-positive conflict fix)', ()
   it('REGRESSION: plain circle radius edit solves cleanly (no false-positive path)', async () => {
     const wrapper = await getWrapper()
     const sk: Sketch = {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [{ id: 'c1', kind: 'circle', construction: false, center: { x: 0, y: 0 }, radius: 5 }],
       constraints: [{ id: 'fc', kind: 'fix', point: ref('c1', 'center') }],
       dimensions: [{ id: 'dr', kind: 'radius', driving: true, value: 5, entityId: 'c1' }],
@@ -323,7 +323,7 @@ describe('fillet radius dimension is editable (false-positive conflict fix)', ()
   it('WO-206: editing a line/arc fillet radius preserves both solved joints', async () => {
     const wrapper = await getWrapper()
     const base: Sketch = {
-      id: 'sk', layerId: 'layer',
+      id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [
         line('line', -10, 0, 0, 0),
         {
@@ -402,7 +402,7 @@ describe('fillet radius dimension is editable (false-positive conflict fix)', ()
 describe('WO-207 native-curve fillet solve retention', () => {
   it('keeps a line/ellipse fillet tangent after its driving radius changes', async () => {
     const base: Sketch = {
-      id: 'native-fillet', layerId: 'layer', solveStatus: null,
+      id: 'native-fillet', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', solveStatus: null,
       entities: [
         line('line', 0, 5, 0, 15),
         { id: 'ellipse', kind: 'ellipse', construction: false, center: { x: 0, y: 0 },

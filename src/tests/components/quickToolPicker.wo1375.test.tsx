@@ -1,22 +1,5 @@
 // @vitest-environment jsdom
-//
-// WO-1375 / BUG-507: the Properties panel's quick tool picker (QuickEditCard)
-// offered every tool in the library, unfiltered by operation type, so a
-// Pocket operation could pick a drill and generate a lateral milling path
-// from a bit that was never meant to move sideways. It also swapped the
-// toolId without marking the operation stale, so a changed tool stayed
-// `ready` over the PREVIOUS tool's moves.
-//
-// This file proves both are fixed:
-//  1. the quick picker's tool list excludes tool types that are not eligible
-//     for the operation's type (Pocket excludes a drill);
-//  2. picking a different eligible tool marks the operation no longer ready.
-//
-// Seeding mirrors PropertiesPanelFaceParams.wo020.test.tsx's `seedFace` (a
-// minimal fixed-stock + geometry + setup rig proven to mount
-// OperationProperties for a pocket_2d op without crashing - see that file's
-// "does not render the face section for non-face operations" case, which
-// mutates the same op shape to pocket_2d and renders successfully).
+// The New UI operation card offers the full library; changing its tool invalidates the old path.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react'
@@ -33,7 +16,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 
 class MockWorker {
@@ -56,9 +39,6 @@ const GEO_ID = 'geo-1'
 const FLAT_ID = 't-flat'
 const BALL_ID = 't-ball'
 const DRILL_ID = 't-drill'
-const BULL_ID = 't-bull'
-const VBIT_ID = 't-vbit'
-const COUNTERSINK_ID = 't-countersink'
 
 const tool = (id: string, name: string, type: ToolType, extra?: Partial<{ angleFromAxisDeg: number }>): Tool => ({
   id, name, type, diameter: 6,
@@ -147,114 +127,26 @@ function opNow(): Operation {
   return useCamStore.getState().project.setups[0].operations[0]
 }
 
-function openQuickPicker(): void {
-  fireEvent.click(screen.getByTestId('quickedit-change-tool'))
-}
+describe('New UI operation card tool choice (WO-1375)', () => {
+  it.each(['pocket_2d', 'bore', 'drill', 'engrave', 'vcarve', 'chamfer'] as const)(
+    '%s offers the full library, as the operation editor does', (type) => {
+      seedOp(type, FLAT_ID, [
+        tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'),
+        tool(BALL_ID, 'Ball 6mm', 'ball_end_mill'),
+        tool(DRILL_ID, 'Twist Drill 6mm', 'drill'),
+      ])
+      render(<PropertiesPanel />)
+      const select = screen.getByTestId('operation-card-tool-select').querySelector('select')!
+      expect([...select.options].map(o => o.value)).toEqual(['', FLAT_ID, BALL_ID, DRILL_ID])
+    })
 
-// A pocket_2d operation + a library holding a flat end mill, a ball end mill
-// and a twist drill.
-function seedPocket(): void {
-  seedOp('pocket_2d', FLAT_ID, [
-    tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'),
-    tool(BALL_ID, 'Ball 6mm', 'ball_end_mill'),
-    tool(DRILL_ID, 'Twist Drill 6mm', 'drill'),
-  ])
-}
-
-describe('PropertiesPanel quick tool picker filters by operation type (WO-1375, BUG-507)', () => {
-  it('a Pocket operation lists the milling tools and excludes the drill', () => {
-    seedPocket()
-    render(<PropertiesPanel />)
-    openQuickPicker()
-
-    const list = screen.getByTestId('quickedit-tool-list')
-    expect(list).not.toBeNull()
-    expect(screen.getByTestId(`quickedit-tool-${FLAT_ID}`)).not.toBeNull()
-    expect(screen.getByTestId(`quickedit-tool-${BALL_ID}`)).not.toBeNull()
-    expect(screen.queryByTestId(`quickedit-tool-${DRILL_ID}`)).toBeNull()
-  })
-
-  it('picking a different eligible tool marks the operation no longer ready', () => {
-    seedPocket()
+  it('changing the selected tool invalidates the old path', () => {
+    seedOp('pocket_2d', FLAT_ID, [tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'), tool(BALL_ID, 'Ball 6mm', 'ball_end_mill')])
     render(<PropertiesPanel />)
     expect(opNow().status).toBe('ready')
-
-    openQuickPicker()
-    fireEvent.click(screen.getByTestId(`quickedit-tool-${BALL_ID}`))
-
-    const edited = opNow()
-    expect(edited.toolId).toBe(BALL_ID)
-    expect(edited.status).not.toBe('ready')
-    expect(edited.toolpathMoves).toBeUndefined()
-  })
-})
-
-describe('PropertiesPanel quick tool picker matches what each engine actually accepts (WO-1375 audit fix round)', () => {
-  it('a Bore operation lists the flat and bull-nose end mills and excludes the drill (bore2d.ts only accepts end mills)', () => {
-    seedOp('bore', FLAT_ID, [
-      tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'),
-      tool(BULL_ID, 'Bull 6mm', 'bull_nose'),
-      tool(DRILL_ID, 'Twist Drill 6mm', 'drill'),
-    ])
-    render(<PropertiesPanel />)
-    openQuickPicker()
-
-    expect(screen.getByTestId(`quickedit-tool-${FLAT_ID}`)).not.toBeNull()
-    expect(screen.getByTestId(`quickedit-tool-${BULL_ID}`)).not.toBeNull()
-    expect(screen.queryByTestId(`quickedit-tool-${DRILL_ID}`)).toBeNull()
-  })
-
-  it('a Drill operation lists holemaking tools plus flat and bull-nose end mills, and excludes a ball end mill (drill2d.ts has no tool-type check; a centre-cutting end mill can plunge a hole)', () => {
-    seedOp('drill', DRILL_ID, [
-      tool(DRILL_ID, 'Twist Drill 6mm', 'drill'),
-      tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'),
-      tool(BULL_ID, 'Bull 6mm', 'bull_nose'),
-      tool(BALL_ID, 'Ball 6mm', 'ball_end_mill'),
-    ])
-    render(<PropertiesPanel />)
-    openQuickPicker()
-
-    expect(screen.getByTestId(`quickedit-tool-${DRILL_ID}`)).not.toBeNull()
-    expect(screen.getByTestId(`quickedit-tool-${FLAT_ID}`)).not.toBeNull()
-    expect(screen.getByTestId(`quickedit-tool-${BULL_ID}`)).not.toBeNull()
-    expect(screen.queryByTestId(`quickedit-tool-${BALL_ID}`)).toBeNull()
-  })
-
-  it('an Engrave operation lists every tool, including a plain end mill (engrave2d only uses the tip angle when the tool has one)', () => {
-    seedOp('engrave', FLAT_ID, [
-      tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'),
-      tool(VBIT_ID, '60deg V-Bit', 'v_bit', { angleFromAxisDeg: 30 }),
-    ])
-    render(<PropertiesPanel />)
-    openQuickPicker()
-
-    expect(screen.getByTestId(`quickedit-tool-${FLAT_ID}`)).not.toBeNull()
-    expect(screen.getByTestId(`quickedit-tool-${VBIT_ID}`)).not.toBeNull()
-  })
-
-  it('a V-Carve operation lists the V-bit and chamfer mill and excludes the plain end mill (vcarve2d requires a tip angle)', () => {
-    seedOp('vcarve', VBIT_ID, [
-      tool(VBIT_ID, '60deg V-Bit', 'v_bit', { angleFromAxisDeg: 30 }),
-      tool('t-chamfer', 'Chamfer Mill', 'chamfer_mill', { angleFromAxisDeg: 45 }),
-      tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'),
-    ])
-    render(<PropertiesPanel />)
-    openQuickPicker()
-
-    expect(screen.getByTestId(`quickedit-tool-${VBIT_ID}`)).not.toBeNull()
-    expect(screen.getByTestId('quickedit-tool-t-chamfer')).not.toBeNull()
-    expect(screen.queryByTestId(`quickedit-tool-${FLAT_ID}`)).toBeNull()
-  })
-
-  it('a Chamfer operation lists a countersink and excludes the plain end mill (chamfer2d only requires a tip angle, not a milling-group type)', () => {
-    seedOp('chamfer', COUNTERSINK_ID, [
-      tool(COUNTERSINK_ID, 'Countersink', 'countersink', { angleFromAxisDeg: 45 }),
-      tool(FLAT_ID, 'Flat 6mm', 'flat_end_mill'),
-    ])
-    render(<PropertiesPanel />)
-    openQuickPicker()
-
-    expect(screen.getByTestId(`quickedit-tool-${COUNTERSINK_ID}`)).not.toBeNull()
-    expect(screen.queryByTestId(`quickedit-tool-${FLAT_ID}`)).toBeNull()
+    fireEvent.change(screen.getByTestId('operation-card-tool-select').querySelector('select')!, { target: { value: BALL_ID } })
+    expect(opNow().toolId).toBe(BALL_ID)
+    expect(opNow().status).not.toBe('ready')
+    expect(opNow().toolpathMoves).toBeUndefined()
   })
 })

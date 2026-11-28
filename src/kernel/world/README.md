@@ -3,13 +3,13 @@
 A headless kernel service: the stock record, stock kinds, placement, loop typing
 and the machine record. It imports only kernel files and the pure modules the
 WO-2904 boundary allows (`src/types`, `src/lib/geometry/coordinateFrames`).
-Nothing in the app calls it: the engine selector stays `current`, and the app
-keeps `getStockBoundsFromViewport` (src/store/index.ts) until a later order
-switches it.
+The app reads `stockVolume` for the loaded blank used by roughing, remaining
+material and playback. The other queries retain the parity interface below;
+the engine selector stays `current`.
 
 | Query | File | At parity with today's |
 |---|---|---|
-| `stockBounds(record, setup)`, `stockKind`, `stockBottomWcsZ`, `stockFootprint` | stock.ts | the viewport's `getStockBounds(setup.wcs.stockId)` (box per id, union fallback) |
+| `stockBounds(record, setup)`, `stockVolume`, `stockKind`, `stockBottomWcsZ`, `stockFootprint` | stock.ts | the viewport's `getStockBounds(setup.wcs.stockId)` (box per id, union fallback) |
 | `membership(geo, stocks)`, `isStockMember`, `cuttingStockId`, `membershipState` | stock.ts | `src/store/stockAssignment.ts` (assignment, derived members, compute owner) |
 | `geometryWorldAabb` | stock.ts | `src/store/dispatchGeo.ts` `geometryWorldBounds` |
 | `partPlacement`, `stlRecentreShift`, `rotatedPartDecision` | placement.ts | Model Item placement, the five STL recentring copies, the six 3D routes' X/Y refusals |
@@ -19,8 +19,9 @@ switches it.
 Policies: `PARITY_POLICY` = `rotated_part_placement` (MD-43) and
 `loop_type_from_nesting` (MD-44), both OFF until card V07 is approved.
 
-A reserved stock kind (mesh, cylinder, cast) plans from its bounding box and
-says so in one line (`NON_BOX_STOCK_LINE`). Material carried into the next setup
+Box, round bar/tube and captured closed-mesh blanks have material shapes. A
+legacy non-box kind without a shape record still names its bounding-box fallback
+(`NON_BOX_STOCK_LINE`); cast remains reserved. Material carried into the next setup
 is an interface slot only (`carriedMaterial`, A3-10). What material is left before
 an operation is WO-2953's question, never this service's.
 

@@ -1,3 +1,10 @@
+import { machineActionOverride } from './machineActions'
+import { withMachineReferencePosition } from '../../types'
+import { cloneGrblSettings } from './grbl/settings'
+import { machineControllerDefinition } from '../../types'
+import { reuseStagedProgramView } from '../../store/machineControlStore'
+import { readToolLengthCommand, type ToolLengthCommand } from '../gcode/toolLengthCommand'
+import { clampHoldText, toolChangeHoldText } from './holdCardText'
 // machineSession - the module-side MachineController singleton and its wiring
 // into useMachineControl. Mirrors how the CNCViewport engine lives outside
 // React: components call these functions from event handlers and subscribe to
@@ -14,9 +21,11 @@
 // controller's own read-only status polling.
 
 import { freezeSimulatedProgram } from './simulatedProgramPreparation'
+import { droTimingEnabled, noteDroStatusApplied } from './droTiming'
 import { loadedProgramMoveRole } from './programPath'
 import { readRegisteredSessionData, writeRegisteredSessionData } from '../../store/persistedKeys'
 import {
+  listedStepCount,
   useMachineControl,
   type ProgramToolChange,
   type StagedJobCounts,
@@ -30,7 +39,7 @@ import {
   type StoredMachineWorkOffset,
   type WorkOffsetSyncState,
 } from '../../store'
-import type { MachineState, WcsId } from './types'
+import type { GrblParserState, MachineState, WcsId } from './types'
 // WO-1992: the refusal sentences the operator authority table speaks, defined
 // there (a leaf module) and re-exported here under their original names.
 import { ESTOP_BLOCKS_MOTION, noHomeSwitchesRefusal, WORK_OFFSET_WRITE_BUSY } from './operatorAuthority'
@@ -42,8 +51,9 @@ import {
   homeEndFromDefinition,
   isPinAssigned,
   machineHomeConvention,
-  machineReferencePositions,
+  machineControllerTravel,
   machineTravel,
+  machineReferencePositions,
   machineHasNoHomeSwitches,
   machineSkew,
   machineDrivesSpindle,
@@ -51,8 +61,6 @@ import {
   unsentSettingValue,
   validateControllerDefinition,
   statedCoolantCapability,
-  parsePositionMacroBody,
-  positionMacroBody,
   type ControllerDefinition,
   type MachineConfig,
   type MachineMacro,
@@ -104,6 +112,7 @@ import {
   planPartProbeSearch,
   type PartProbeSearchPlan,
 } from './partProbeSearch'
+import { probeScreenSets } from './probingSession'
 import {
   DEFAULT_MESH_HEIGHT_CHANGE_MM,
   DEFAULT_PROBE_SENSING,
@@ -145,9 +154,11 @@ import {
   announceManualMotionStop,
   noteManualMotionStop,
   replayDeferredManualMotion,
+  subscribeManualMotionInput,
 } from './manualJogInputContext'
 import { fillToolTableFromProgram, saveMachineToolRecord, useMachineToolTable } from '../../store/machineToolTableStore'
 import { toolOffsetLine } from './toolTable'
+import { planWorkZeroTool, workZeroToolLengthToReference, type WorkZeroToolPlan } from './workZeroTool'
 import { buildFitTraceSequence, computeCutBounds } from './materialFit'
 import { buildPreviewModel, type PreviewModel } from './previewGeometry'
 import { GrblController } from './grbl/controller'
@@ -193,7 +204,7 @@ import {
   createPathFidelityStreamingAnalysis,
   pathFidelityCannotAssess,
   pathFidelityConsoleLines,
-  truncatedPathFidelityReport,
+  briefPathFidelityConsoleLine,
   type CommandedPath,
   type PathFidelityFrameChange,
   type PathFidelityReport,
@@ -252,8 +263,8 @@ function homingRefusal(
  * stays fail-closed; only an assigned switch, an explicitly unassigned local
  * input, or the imported controller keys decide the requirement. */
 function programHomeRequiredAxes(machine: MachineConfig): JogAxis[] {
-  if (machine.noHomingSwitches === true) return []
-  const definition = machine.controllerDefinition
+  if (machineHasNoHomeSwitches(machine) === true) return []
+  const definition = machineControllerDefinition(machine)
   if (!definition) return [...HOMED_GATE_AXES]
   const locallyDefined = definition.stated?.length === 0
     && (definition.settings === undefined || definition.settings.length === 0)
@@ -327,6 +338,7 @@ import {
   type RunFromLinePlan,
   type RunFromLineResult,
 } from './runFromLine'
+import { openingTool } from './openingTool'
 import { WebSerialTransport } from './webSerialTransport'
 import {
   BridgeTransport,
@@ -387,7 +399,7 @@ import {
 } from '../gcode'
 import { type GcodeListedOutputCommand, type GcodeReaderMove, type GcodeReaderPoint, type GcodeReaderWorkOffset } from '../gcode/reader'
 import { formatPosition as framedPosition, movedAxes, positionNumber, type FramedPosition, type PositionAxisKey, type PositionPoint } from './positionFrames'
-import { fmtMachineLength, fmtMachineDiagnostic, unitLabel } from '../ui/unitFormat'
+import { fmtDim, fmtMachineLength, fmtMachineDiagnostic, unitLabel } from '../ui/unitFormat'
 import { GRBL_CONFIG } from '../post/dialects/grbl'
 import {
   assertProgramContextMatchesProgram,
@@ -404,7 +416,7 @@ import {
   type TransferWorkOffset,
   type TransferWorkOffsetTable,
 } from './transferCheck'
-import { controllerDisplayName, GENERIC_MACHINE_ID, isGrblFamily, resolveDeclaredController } from './machineChoice'
+import { controllerDisplayName, GENERIC_MACHINE_ID, isGrblFamily, obviousMachineChoice, resolveDeclaredController } from './machineChoice'
 import {
   backendDefinitionFor,
   registerMachineBackend,
@@ -435,6 +447,9 @@ import { evaluateExpr, type ExprAst, type ExprEvalScope } from './probeRoutineEx
 import { resolveAxisHomePosition, ENVELOPE_FIT_TOLERANCE_MM, type Bounds3, type MachineEnvelope, type WorkArcForFit } from './machineEnvelope'
 import {
   resolveMachineMotion,
+  controllerSoftLimitsSwitchedOff,
+  machinePositionEnvelope,
+  createResolvedMachineMotionMemo,
   type ResolvedMachineMotion,
 } from './resolvedMachineMotion'
 import {
@@ -447,6 +462,8 @@ import {
 } from './zSurfaceMesh'
 import { G53_BOTTOM_NAMED_LINES, g53LinesAtBottomOfTravel } from './g53BottomOfTravel'
 import { operatorText } from '../../i18n/locales/en/console-and-operator-messages'
+import { textFor } from '../../i18n'
+const guardFixText = textFor('english-guard-fixes.wo3335')
 
 export type { SimulatedPart, SimulatedBore, SimulatedBoss } from './simulatedController'
 
@@ -654,6 +671,10 @@ interface ProgramSetupBoundary {
   /** Machine Z the tool must have REPORTED reaching before the frame changes,
    *  or null when the outgoing setup declared no retract height. */
   clearMachineZ: number | null
+  /** rc1 F1b: the offset `clearMachineZ` was carried into machine Z with, at
+   *  staging. A tool measure between staging and this boundary moves that
+   *  offset (the length is folded into it), so the check reads it again. */
+  clearOffset?: { stagedZ: number; now: () => number | null }
   /** WO-1335: what the operator is told at this hold, when the boundary is not
    *  between two SETUPS. A posted file's boundary is between two sections of a
    *  file (or an M0 in one), and "Set up Setup 2" would name something the
@@ -710,7 +731,7 @@ interface ProgramSetupBoundary {
   /** WO-1369: an M6 from a posted file, rather than a tool difference inferred
    * from two LienCAM setups. It runs the fixed-pad macro when this boundary is
    * reached; ordinary setup tool-change holds keep their existing manual flow. */
-  m6?: { line: number; tool: number; code?: number }
+  m6?: { line: number; tool: number; code?: number; from?: number | null; firstTool?: number | null }
 }
 
 /** WO-1335: one spindle word of a posted file, at the part it falls due. */
@@ -747,6 +768,9 @@ interface ProgramPartsRun {
   completionSignaled: boolean
   advancing: boolean
   heldBetweenParts: boolean
+  /** When the program last stopped at a held boundary (keyed by the incoming part's index): the
+   *  lower bound for a work offset the operator sets during the hold - a tool change's new Z zero. */
+  heldBoundaryAt?: { partIndex: number; atMs: number }
   started: boolean
   /** WO-1323: keyed by the index of the part that STARTS a new setup. Absent
    *  on every single-setup program, which is why those take an unchanged path
@@ -1020,7 +1044,7 @@ function settleProgramAfterMdiLine(
   rearmingAfterOperatorStop = true
   let outcome: { ok: boolean }
   try {
-    outcome = loadGcodeTextToolpathProgram(reload!.name, reload!.text, {
+    outcome = loadGcodeTextToolpathProgramInternal(reload!.name, reload!.text, {
       publishListing: reload!.publishListing,
       context: reload!.context,
       runThroughOffsetChanges: reload!.runThroughOffsetChanges,
@@ -1090,12 +1114,12 @@ function travelRefusalNextStep(): string {
 export function restageLoadedProgram(): boolean {
   const s = store()
   if (s.programText !== null) {
-    loadMachineProgram(s.job.name ?? 'program', s.programText)
+    loadMachineProgramInternal(s.job.name ?? 'program', s.programText)
     return true
   }
   const file = currentFileDoorProgram()
   if (!file) return false
-  return loadGcodeTextToolpathProgram(file.name, file.text, {
+  return loadGcodeTextToolpathProgramInternal(file.name, file.text, {
     publishListing: true,
     context: file.context,
     runThroughOffsetChanges: file.runThroughOffsetChanges,
@@ -1260,6 +1284,11 @@ interface OperatorStopState {
   stagedAckedMoves?: number
   /** File line of the move that was running, when the file says. */
   line: number | null
+  /** Sweep 11-18 O-c: `ackedMoves` / `totalMoves` as the progress row counts
+   *  them - the file's moves, less the unlisted fence steps (WO-2580). The
+   *  stop sentence says these, so it never reads "move 3 of 21" beside "/20". */
+  shownAckedMoves?: number
+  shownTotalMoves?: number
   /** True once the file is staged again from its first line. */
   rearmed: boolean
 }
@@ -1316,9 +1345,11 @@ function clearOperatorStop(): void {
  *  does next. Plain words, no "failed", no "resolve". */
 export function describeOperatorStop(stop: OperatorStopState): string {
   if (stop.boundary !== undefined) return `Stopped at line ${stop.line} (${stop.boundary}). Restart the program or run from a line.`
+  const acked = stop.shownAckedMoves ?? stop.ackedMoves
+  const total = stop.shownTotalMoves ?? stop.totalMoves
   const where = stop.line !== null
-    ? `at line ${stop.line} (move ${stop.ackedMoves} of ${stop.totalMoves})`
-    : `at move ${stop.ackedMoves} of ${stop.totalMoves}`
+    ? `at line ${stop.line} (move ${acked} of ${total})`
+    : `at move ${acked} of ${total}`
   return stop.rearmed
     ? `Stopped by the operator ${where}. CYCLE START runs the program again from the start.`
     : `Stopped by the operator ${where}.`
@@ -1340,6 +1371,8 @@ function noteOperatorStop(target: MachineController): void {
     name: reload.name,
     ackedMoves: s.job.ackedLines,
     totalMoves: s.job.totalLines,
+    shownAckedMoves: listedStepCount(s.stagedProgram, s.job.ackedLines),
+    shownTotalMoves: listedStepCount(s.stagedProgram, s.job.totalLines),
     stagedAckedMoves: stagedJobCounts().ackedLines,
     line: reload.lineOfStep(s.job.ackedSourceLine) ?? null,
     rearmed: false,
@@ -1612,6 +1645,29 @@ function operatorStopForBridgeReport(target: MachineController | null, text: str
   return OPERATOR_STOP_HALTED_NOTICE
 }
 
+/** G12 follow-up (machine sim 11-14): a routine Pause on the bridge ends the
+ *  move with a jog stop, and the bridge then reports THE MOVE STOPPED SHORT ...
+ *  A jog stop ended it. That is the Pause the operator chose, not a fault: the
+ *  console says so. Only the move in flight at the press, only a jog-stop
+ *  report, and only once; a later shortfall of the resent move stands. */
+export const PAUSED_MOVE_NOTICE = 'Paused.'
+const BRIDGE_JOG_STOP_CAUSE = 'A jog stop ended it.'
+let pausedMotionStop: { controller: MachineController; inFlight: SentWatchedMove; resumedAtMs: number | null } | null = null
+
+function notePauseMotionStop(target: MachineController): void {
+  const last = lastSentWatchedMove(target)
+  pausedMotionStop = last !== null && !last.finished ? { controller: target, inFlight: last, resumedAtMs: null } : null
+}
+
+function pauseForBridgeReport(target: MachineController | null, text: string): boolean {
+  const pause = pausedMotionStop
+  if (pause === null || pause.controller !== target || !text.trimEnd().endsWith(BRIDGE_JOG_STOP_CAUSE)) return false
+  const report = BRIDGE_STOPPED_MOVE_REPORT.exec(text)
+  if (report === null || reportedMove(report[1]) !== pause.inFlight.move) return false
+  pausedMotionStop = null
+  return pause.resumedAtMs === null || sessionElapsedNowMs() - pause.resumedAtMs <= OPERATOR_STOP_REPORT_WINDOW_MS
+}
+
 /** The operator's Stop has landed as a 'stopped' edge: publish it, and stage
  *  the same file again from its first line once the machine is at Idle. */
 function takeOperatorStop(target: MachineController): void {
@@ -1638,7 +1694,7 @@ function takeOperatorStop(target: MachineController): void {
     if (s.programText !== null || s.job.name !== stop.name) return
     rearmingAfterOperatorStop = true
     try {
-      loadGcodeTextToolpathProgram(reload.name, reload.text, {
+      loadGcodeTextToolpathProgramInternal(reload.name, reload.text, {
         publishListing: reload.publishListing,
         context: reload.context,
         runThroughOffsetChanges: reload.runThroughOffsetChanges,
@@ -1684,8 +1740,10 @@ let guidedToolChangePark: { park: ParkPosition; safeZMachine: number | null | un
 
 /** The held program boundary whose alarm belongs to the guided measure. */
 function guidedMeasureOwnsAlarm(run: ProgramPartsRun): boolean {
-  return guidedMeasure !== null
-    && (guidedMeasure.probing || guidedMeasure.missAlarm)
+  // P4-MACHINE-TLO-FIRST-TOOL: the measure-first probe's miss is its own too.
+  const first = pendingWorkZeroTool?.kind === 'measure-first' ? pendingWorkZeroTool : null
+  return ((guidedMeasure !== null && (guidedMeasure.probing || guidedMeasure.missAlarm))
+    || (first !== null && (first.probing || first.missAlarm)))
     && programGuidedToolChange?.run === run
     && run.heldBetweenParts
     && !estopNeedsReset()
@@ -1905,6 +1963,8 @@ function setToolChangeHold(next: ToolChangeHold | null): void {
 interface PendingToolChange {
   controller: MachineController
   hold: ToolChangeHold
+  /** The tool the hold fits, when the file names it (P0-113: the text route keeps its length). */
+  tool?: number | null
   zZeroConfirmed: boolean
   /** The incoming spindle the release starts and gates on, or null when this
    *  connection cannot drive the spindle and the operator starts it. Decided
@@ -1917,6 +1977,16 @@ interface PendingToolChange {
   saidAwaitingReceipts: boolean
 }
 let pendingToolChange: PendingToolChange | null = null
+
+/** The tool-change hold between a staged program's parts is open and the machine has not
+ *  confirmed the incoming frame's Z zero: CYCLE START refuses there (`releaseToolChangeHold`),
+ *  so the transport says what it waits for (Control QA 11-27: it said "Cycle Start continues"). */
+export function toolChangeHoldOwesZZero(): { fit: string; wcs: WcsId } | null {
+  const pending = pendingToolChange
+  if (pending === null || pending.controller !== controller || toolChangeHold !== pending.hold) return null
+  if (pending.zZeroConfirmed) return null
+  return { fit: pending.hold.fit, wcs: pending.hold.wcs }
+}
 
 /** Every edge that ends the program at, or carries it past, the boundary. */
 function endToolChangeSequence(): void {
@@ -2011,6 +2081,10 @@ function releaseToolChangeHold(ctrl: MachineController): boolean {
   setToolChangeHold(null)
   pending.releasedRevision = connectionRevision
   pending.saidAwaitingReceipts = false
+  recordHoldToolFitted(pending)
+  // P0-113 (plan J): the hold was answered (a Z zero set with the fitted tool, or the guided
+  // measure), so the next part's `G43 H` for that tool keeps the length in force on the text route.
+  keepTextStopLength(ctrl, pending.tool ?? null)
   // THE SPINDLE THE HOLD STOPPED IS THE SPINDLE THIS RELEASE STARTS. Whatever
   // has touched the program's intent since the hold, the caller's
   // `runWithGeometryProgramSpindle` commands and gates exactly this one.
@@ -2024,6 +2098,20 @@ function releaseToolChangeHold(ctrl: MachineController): boolean {
     }
   }
   return true
+}
+
+/** QA 11-27: A PLAIN MID-PROGRAM M6 HOLD RECORDS THE TOOL IT FITTED. The guided
+ *  change and the start's manual stop already did; this hold did not, so after
+ *  `T2 M6` the readout kept saying T1 for the rest of the run, and a second run
+ *  of the same job took the zero set with T2 as T1's ("this tool already") and
+ *  cut T1 at T2's Z zero. The Z zero this release accepted was set with the tool
+ *  fitted here, so it is stamped after the record and still counts for a run
+ *  that starts with this same tool. */
+function recordHoldToolFitted(pending: PendingToolChange): void {
+  const tool = pending.tool
+  if (typeof tool !== 'number' || tool <= 0 || store().activeTool === tool) return
+  store().setActiveTool(tool)
+  startZZeroSeq.set(pending.hold.wcs, { seq: ++toolZeroSeq, revision: connectionRevision })
 }
 
 /** THE RAMP'S HALF OF ROW 5 (audit, eighth round). CYCLE START released the
@@ -2116,16 +2204,346 @@ let geometryProgramSpindle: GeometryProgramSpindle | null = null
 /** WO-2157: the program spindle words a loaded probe already kept off and said
  *  so for, so a resume of the same part does not say it again. */
 const probeSpindleSaid = new WeakSet<GeometryProgramSpindle>()
-/** Geometry controllers have no G43.1 text door. Keep the last equivalent
- * delta so the next tool replaces it instead of accumulating it in WCS Z. */
-let geometryToolLengthOffset: {
+/** The geometry route reads its one active register from the durable machine
+ * record. A connection-local variable cannot survive a browser reload. */
+function geometryToolLengthRecord(machineId = controlMachineId()): MachineConfig['geometryToolLength'] {
+  const state = useCamStore.getState()
+  const active = controlMachine(state)
+  return active.id === machineId ? active.geometryToolLength
+    : state.machineLibrary.find((machine) => machine.id === machineId)?.geometryToolLength
+}
+
+function geometryTloMm(c: MachineController): number {
+  if (c.capabilities?.gcodeText !== false) return 0
+  const value = geometryToolLengthRecord()?.activeTloMm ?? 0
+  return Number.isFinite(value) ? value : 0
+}
+
+/** Machines whose empty-register line was said this app session (see setConnection). */
+const emptyRegisterSaid = new Set<string>()
+
+function persistGeometryToolLength(record: NonNullable<MachineConfig['geometryToolLength']>): void {
+  const machineId = controlMachineId()
+  const table = useMachineToolTable.getState().byMachine[machineId]?.table
+  // A measurement can precede its panel Save in this same turn. Keep that
+  // table with the register so record adoption cannot replace it with stale data.
+  useCamStore.getState().persistMachineToolRecord(machineId, {
+    ...(table ? { toolTable: table } : {}), geometryToolLength: record,
+  })
+}
+
+function setGeometryTloMm(c: MachineController, activeTloMm: number, tool: number | null = store().activeTool): boolean {
+  if (!Number.isFinite(activeTloMm)) return false
+  const machineId = controlMachineId()
+  const previous = geometryToolLengthRecord(machineId)
+  if ((previous?.activeTloMm ?? 0) === activeTloMm && (store().tlo ?? 0) === activeTloMm && previous?.activeTool === tool) return true
+  // P4-34: a job start re-applies the length in force every time; the saved record is
+  // only rewritten when what it says changes. A machine with no record yet reads as
+  // length 0, no tool - writing exactly that again replaced the project and made the
+  // whole app re-render at Cycle Start. The register write below is unchanged.
+  if ((previous?.activeTloMm ?? 0) !== activeTloMm || (previous?.activeTool ?? null) !== tool) {
+    persistGeometryToolLength({ ...previous, activeTloMm, activeTool: tool })
+  }
+  store().applyOffset({ label: 'TLO', values: [activeTloMm] })
+  applyContractStatus(c.status())
+  return true
+}
+
+const geometryStatusCache = new WeakMap<MachineStatus, { length: number; status: MachineStatus }>()
+const geometryStatusSource = new WeakMap<MachineStatus, MachineStatus>()
+function geometryStatus(c: MachineController, reported: MachineStatus): MachineStatus {
+  const raw = geometryStatusSource.get(reported) ?? reported
+  if (c.capabilities?.gcodeText !== false || raw.workPos === null) return raw
+  const length = geometryTloMm(c)
+  const cached = geometryStatusCache.get(raw)
+  if (cached?.length === length) return cached.status
+  const status = { ...raw, workPos: { ...raw.workPos, z: raw.workPos.z - length } }
+  geometryStatusCache.set(raw, { length, status })
+  geometryStatusSource.set(status, raw)
+  return status
+}
+
+/** Resolve work targets once at the geometry door. G53/G28/G30 carry their
+ * own machine targets and bypass all work-frame registers. */
+function geometryProgramWithTlo(program: MachineProgram, length: number): MachineProgram {
+  return { ...program, steps: program.steps.map((step) => {
+    if ((step.kind !== 'line' && step.kind !== 'arc') || ('machineAbsolute' in step && step.machineAbsolute === true)
+      || step.to.z === undefined) return step
+    return step.kind === 'arc'
+      ? { ...step, to: { ...step.to, z: step.to.z + length }, centre: { ...step.centre, z: step.centre.z + length } }
+      : { ...step, to: { ...step.to, z: step.to.z + length } }
+  }) }
+}
+
+function resolveGeometryLength(command: ToolLengthCommand | undefined, c: MachineController): number {
+  if (!command) return geometryTloMm(c)
+  if (command.mode === 'cancel') return 0
+  if (command.mode === 'direct') return command.valueMm
+  if (!resolveG43ToolLengthMm(command.tool).measured) return geometryTloMm(c)
+  const baseline = workZeroToolPlanFor(c, command.tool, true)
+  if (baseline?.kind === 'stored') establishToolLengthBaseline(c, baseline.probedMachineZ, baseline.tool)
+  return toolLengthAgainstWorkZeroTool(resolveG43ToolLengthMm(command.tool).deltaMm) * command.sign
+}
+
+/** Staged parts that open a section after the file's own change to another tool. The change
+ * itself set that tool's length - the M6 hold the operator answered with a Z zero, or the guided
+ * change that measured at the setter - so the part runs with the length in force: one stop, one
+ * length (never the table length on top of a Z zero set with the new tool). */
+const programToolChangeParts = new WeakSet<MachineProgram>()
+/** The controller whose start just accepted a manual tool change; its next release keeps the length in force. */
+let startManualChangeKeepsLength: MachineController | null = null
+/** P0-113 (plan J): the text route's counterpart (the simulator, GRBL). Tools whose tool-change stop
+ *  on this connection was answered - a Z zero set with the fitted tool, or the guided measure - keep
+ *  the length in force: the file's `G43 H<n>` for them adds no table row on top of that zero, as the
+ *  board route does. Tip = work Z zero + tool offset + program Z, one length per stop. */
+let textStopKeptLength: { controller: MachineController; revision: number; tools: Set<number> } | null = null
+function textStopKeepsLength(c: MachineController, tool: number): boolean {
+  const kept = textStopKeptLength
+  return kept !== null && kept.controller === c && kept.revision === connectionRevision && kept.tools.has(tool)
+}
+/** True when `tool` was not kept before (a file read against the old answer must be read again). */
+function keepTextStopLength(c: MachineController, tool: number | null): boolean {
+  if (c.capabilities.gcodeText !== true || tool === null || !(tool > 0)) return false
+  if (textStopKeptLength === null || textStopKeptLength.controller !== c || textStopKeptLength.revision !== connectionRevision) {
+    textStopKeptLength = { controller: c, revision: connectionRevision, tools: new Set() }
+  }
+  if (textStopKeptLength.tools.has(tool)) return false
+  textStopKeptLength.tools.add(tool)
+  return true
+}
+
+function partGeometryLength(program: MachineProgram, c: MachineController): number {
+  return programToolChangeParts.has(program) ? geometryTloMm(c) : resolveGeometryLength(program.toolLength, c)
+}
+
+function applyResolvedToolLength(c: MachineController, lengthMm: number, tool: number | null = store().activeTool): boolean {
+  if (c.capabilities.gcodeText === false) return setGeometryTloMm(c, lengthMm, tool)
+  const inch = appCommandModal(c).units === 'inch'
+  const sent = sendAppCommand(`G21 G43.1 Z${toolLengthZ(lengthMm)}`, c)
+  if (inch) sendAppCommand('G20', c)
+  if (sent.ok) c.refreshState()
+  return sent.ok
+}
+
+const geometryProgramRefresh = new WeakMap<MachineProgram, { original: MachineProgram; refresh: () => MachineProgram | string }>()
+function installGeometryTloRouting(c: MachineController): void {
+  const status = c.status.bind(c)
+  c.status = () => geometryStatus(c, status())
+  let staged: { program: MachineProgram; length: number } | null = null
+  const load = c.loadProgram?.bind(c)
+  const stage = (program: MachineProgram): { ok: boolean; reason: string | null } => {
+    if (!load) return { ok: false, reason: 'This controller has no geometry program door.' }
+    if (c.capabilities.gcodeText === true) return load(program)
+    const covered = program.toolLength?.mode === 'table' && program.toolLength.tool === startCoveredFirstTool
+    if (!covered && requestToolLengthMeasurement(c, program.toolLength, () => { c.loadProgram?.(program) })) {
+      return { ok: false, reason: 'Continue measures the requested tool before this program is staged.' }
+    }
+    const length = partGeometryLength(program, c)
+    const resolved = geometryProgramWithTlo(program, length)
+    const wcs = store().activeWcs ?? 'G54'
+    const row = store().offsets[wcs]
+    const offence = length === 0 ? null : firstStepOutsideTravel(resolved,
+      { ...(Number.isFinite(row?.[0]) ? { x: row[0] } : {}),
+        ...(Number.isFinite(row?.[1]) ? { y: row[1] } : {}),
+        ...(Number.isFinite(row?.[2]) ? { z: row[2] } : {}) },
+      currentResolvedMachineMotion().envelope, ENVELOPE_FIT_TOLERANCE_MM, controllerRotationDeg(wcs), machinePositionEnvelope(currentResolvedMachineMotion()))
+    if (offence) return { ok: false, reason: describeTravelOffence(offence, resolved) }
+    const result = load(resolved)
+    if (result.ok) staged = { program, length }
+    return result
+  }
+  if (load) c.loadProgram = stage
+  // priorLength/priorAt: the length in force when this release began, and when, so a length the
+  // tool-change card's measure applied before the resume still counts as a frame change for the
+  // path check, from before the measure (atMs is a lower bound).
+  const release = (start: () => boolean, priorLength: number = geometryTloMm(c), priorAt: number = Date.now()): boolean => {
+    if (c.capabilities.gcodeText === true || staged === null) return start()
+    // The start's manual tool change (no setter): its Z zero was set with the tool fitted there and
+    // the length in force, so the first section keeps that length, as a section after a mid-program
+    // hold does - the table length is never applied on top of that zero (Fable 11-20).
+    if (startManualChangeKeepsLength === c) {
+      startManualChangeKeepsLength = null
+      programToolChangeParts.add(staged.program)
+    }
+    if (!programToolChangeParts.has(staged.program) && requestToolLengthMeasurement(c, staged.program.toolLength,
+      () => { release(start, priorLength, priorAt) })) return true
+    // One stop, one length: the tool change before this section (the M6 hold the operator answered
+    // with a Z zero, or the guided change that measured) set the length; another tool's length is
+    // never applied on top of it.
+    const length = partGeometryLength(staged.program, c)
+    if (length !== staged.length) {
+      // A panel apply after Load changes the next target too. Rebuild from
+      // the original work coordinates, then wait for the board's receipt.
+      const receipt = captureBackendReceipt(c)
+      const refreshed = geometryProgramRefresh.get(staged.program)?.refresh() ?? staged.program
+      if (typeof refreshed === 'string') { store().pushConsole('rx', refreshed, 'error'); return false }
+      if (programToolChangeParts.has(staged.program)) programToolChangeParts.add(refreshed)
+      const result = stage(refreshed)
+      if (!result.ok) {
+        store().pushConsole('rx', result.reason ?? guardFixText('toolLengthStageFailed'), 'error')
+        return false
+      }
+      const verdict = boardLoadVerdict(c)
+      if (verdict) {
+        void verdict.then((answer) => {
+          if (!receiptIsCurrent(receipt)) return
+          if (answer.ok) release(start, priorLength, priorAt)
+          else store().pushConsole('rx', answer.reason ?? guardFixText('toolLengthBoardRefused'), 'error')
+        })
+        return true
+      }
+    }
+    const previousLength = priorLength
+    const alreadyApplied = geometryTloMm(c) === length
+    const firstMove = staged.program.steps.find(isStagedMove)
+    if (length !== previousLength && firstMove && pathFidelitySamples !== null
+      && pathFidelityArmed?.kind === 'geometry' && pathFidelityArmed.frame === 'work') {
+      // A length change rebases work coordinates without moving the spindle.
+      // Score it through the same frame-change mechanism as a WCS selection.
+      const change: PathFidelityFrameChange = {
+        atMs: priorAt, firstMoveId: firstMove.id,
+        fromFrame: `TLO ${previousLength}`, toFrame: `TLO ${length}`,
+        shift: { x: 0, y: 0, z: previousLength - length },
+      }
+      pathFidelityFrameChanges.push(change)
+      pathFidelityAnalysis?.addFrameChange?.(change)
+    }
+    const command = staged.program.toolLength
+    const kept = programToolChangeParts.has(staged.program)
+    setGeometryTloMm(c, length, kept ? store().activeTool : command?.mode === 'table' ? command.tool : command?.mode === 'cancel' ? null : store().activeTool)
+    if (length !== previousLength && !alreadyApplied) {
+      store().pushConsole('rx', command?.mode === 'table'
+        ? guardFixText('toolLengthAppliedForTool', { length: machineLengthText(length), tool: command.tool })
+        : guardFixText('toolLengthApplied', { length: machineLengthText(length) }), 'info')
+    }
+    return start()
+  }
+  const start = c.startJob.bind(c)
+  c.startJob = () => release(start)
+  const step = c.stepJob.bind(c)
+  c.stepJob = () => release(step)
+}
+
+/** Restore the work-Z datum before resolving the first cutting tool. */
+function initializeProgramToolLengthBaseline(c: MachineController): void {
+  if (c.capabilities.gcodeText === false && !toolLengthBaselineKnown(c)) {
+    const table = useMachineToolTable.getState().tableFor(controlMachineId())
+    const touchOff = workZeroTouchOffTool?.revision === connectionRevision
+      && workZeroTouchOffTool.machineId === controlMachineId() ? workZeroTouchOffTool : null
+    const reference = geometryTloMm(c) !== 0 || touchOff === null ? table.reference : touchOff.tool
+    const reading = reference === null ? undefined : findTool(table, reference)?.probedMachineZ
+    if (reference !== null && typeof reading === 'number' && Number.isFinite(reading)) {
+      establishToolLengthBaseline(c, reading, reference)
+    }
+  }
+
+}
+
+/** Raw CAM programs have no T/H words on the wire. Carry their first tool
+ * through the same register and measurement flow as a loaded file. */
+function geometryProgramFirstLength(
+  c: MachineController, name: string, setupId: string, opId: string,
+  resume: () => void, postedText?: string,
+): ToolLengthCommand | 'measuring' | undefined {
+  if (c.capabilities.gcodeText !== false) return undefined
+  const state = useCamStore.getState()
+  const setup = state.project.setups.find((entry) => entry.id === setupId)
+  const operation = setup?.operations.find((entry) => entry.id === opId)
+  const libraryTool = state.toolLibrary.find((entry) => entry.id === operation?.toolId)
+    ?? state.project.toolLibrary.find((entry) => entry.id === operation?.toolId)
+  const tool = [postedText ? firstToolWord(postedText) : null, libraryTool?.toolNumber, store().activeTool]
+    .find((value): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0)
+  if (tool === undefined) return undefined
+  initializeProgramToolLengthBaseline(c)
+  const command: ToolLengthCommand = { mode: 'table', tool, sign: 1 }
+  const plan = workZeroToolPlanFor(c, tool, false, { firstTool: tool, from: store().activeTool })
+  if (plan?.kind === 'stored') establishToolLengthBaseline(c, plan.probedMachineZ, plan.tool)
+  if (requestToolLengthMeasurement(c, command, resume, plan)) {
+    loadNothing(c)
+    store().setProgram(name, null, [], null)
+    store().setProgramReadiness({ ready: false, reason: 'Continue measures the requested tool, then the program is ready for Cycle Start.' })
+    return 'measuring'
+  }
+  return command
+}
+
+/** An unmeasured H can be measured here. Ask for the physical tool first;
+ * nothing moves until the existing Continue button runs the setter cycle. */
+let toolLengthMeasurementRequest: {
   controller: MachineController
-  wcs: WcsId
-  deltaMm: number
+  command: Extract<ToolLengthCommand, { mode: 'table' }>
+  resume?: () => void
 } | null = null
+
+function requestToolLengthMeasurement(
+  c: MachineController,
+  command: ToolLengthCommand | undefined,
+  resume?: () => void,
+  workZeroPlan?: WorkZeroToolPlan | null,
+): boolean {
+  if (command?.mode !== 'table') return false
+  // The owner 11-20: the start's tool change already fitted this tool and answered its length.
+  if (startChangeFittedTool === command.tool) return false
+  const plan = workZeroPlan ?? workZeroToolPlanFor(c, command.tool, true)
+  if (resolveG43ToolLengthMm(command.tool).measured && plan?.kind !== 'measure-first') return false
+  // Fable 11-20 blocker 1: with no setter, no setter routine and no tool-change park there is
+  // nothing to measure on; with measuring turned off the operator has opted out. The operator's Z zero is the truth (as on main): no card, the length
+  // in force stays, one console line, and the file loads and runs (rule 11).
+  if (!canMeasureToolLength()) {
+    const why = toolLengthMeasuringOff() ? 'tool length measuring is off on this machine' : 'this machine has no tool setter'
+    const said = `T${command.tool} has no measured length and ${why}, so the `
+      + `length in force (${machineLengthText(geometryTloMm(c))}) is kept: its Z zero is the truth.`
+    // The load and the staging both ask; the operator is told once.
+    if (!store().consoleLines.slice(-8).some((line) => line.text === said)) store().pushConsole('rx', said, 'info')
+    return false
+  }
+  toolLengthMeasurementRequest = { controller: c, command, resume }
+  const message = plan?.kind === 'measure-first'
+    ? `The work-Z tool T${plan.tool} needs measurement before applying T${command.tool}'s length. ${measureFirstText(plan.tool, command.tool)}`
+    : `T${command.tool} has no measured length. Fit T${command.tool}; Continue measures it and applies its tool length. Nothing has moved.`
+  if (plan?.kind === 'stored') establishToolLengthBaseline(c, plan.probedMachineZ, plan.tool)
+  pendingWorkZeroTool = plan && plan.kind !== 'stored'
+    ? { ...plan, swapMessage: message, probing: false, missAlarm: false, missed: false } : null
+  const machine = parkCarrierMachine(useCamStore.getState())
+  const config = useMachineActions.getState().configFor(controlMachineId())
+  const park = toolChangeMacroPark(machine, machineParkList(machine, config))
+  const safeZMachine = machineSafeZValue(machine, config)
+  guidedToolChangePark = park && safeZMachine !== null ? { park, safeZMachine } : null
+  setToolChange({ mode: 'toolChange', step: 'awaiting-swap', tool: command.tool, resumeLine: 1,
+    warnings: [], message: plan?.kind === 'measure-first' ? measureFirstText(plan.tool, command.tool) : message,
+    ...(plan?.kind === 'measure-first' ? { measureFirst: { tool: plan.tool } } : {}),
+  })
+  store().pushConsole('rx', message, 'info')
+  return true
+}
+
 /** WO-2522: the work offset's Z write the last `applyToolLengthOffset` queued,
  *  so the measure's console line can say what the offset itself got. */
 let lastToolLengthWorkZWrite: ToolLengthWorkZWrite | null = null
+/** P4-MACHINE-TLO-FIRST-TOOL: this connection knows which tool's length the
+ *  work Z holds. Until it does, the first guided change finds it
+ *  (`planWorkZeroTool`) before any length goes in. `correctionMm` is that
+ *  tool's length to the reference, negated: a G43.1 the text route sends is
+ *  the tool's reference difference plus it, and the measure's line prints the
+ *  same sum - the tool's difference to the work Z tool. Zero when the work Z
+ *  tool is the reference, or when a length was applied before any change. */
+let toolLengthBaseline: { controller: MachineController; revision: number; correctionMm: number } | null = null
+/** The tool in the spindle when this connection's Z work zero was last
+ *  confirmed, per machine; null tool = not known then. */
+let workZeroTouchOffTool: {
+  machineId: string; revision: number; tool: number | null
+  textTool?: number | null; textLengthMm?: number; textRecordedSeq?: number
+} | null = null
+/** The first guided change's plan for the work Z tool, held from the park to the measure. */
+let pendingWorkZeroTool: (WorkZeroToolPlan & {
+  swapMessage: string
+  /** The measure-first probe is out (its miss alarm is its own answer). */
+  probing: boolean
+  /** The alarm standing now is that probe's miss. */
+  missAlarm: boolean
+  /** A measure-first probe already missed: the next one parks again first. */
+  missed: boolean
+}) | null = null
 
 /** The unscaled speed behind the active VFD command. UC100's SRO is only a
  * reported percentage; this is the state needed to turn that percentage into
@@ -2393,7 +2811,11 @@ function installAppRapidOverrideRouting(target: MachineController): void {
 export function appRapidOverrideNote(): string | null {
   const owned = appRapidOverride
   if (!owned || owned.controller !== controller || !appOwnsRapidOverride(controller)) return null
-  const speeds = appRapidSpeeds(owned.percent)
+  // P4-MACHINE-OBS item 2: the board's Feed override also scales the G0s the
+  // app sends as feed moves, so the note gives the rate the machine runs.
+  // Display only: the staged G0 feed is unchanged.
+  const feed = store().overrides.feed
+  const speeds = appRapidSpeeds(owned.percent * (typeof feed === 'number' && Number.isFinite(feed) ? feed : 100) / 100)
   return `G0 at ${speeds ? `${speeds.at} mm/min` : `${owned.percent}% of rapid`}, from next moves sent`
 }
 
@@ -3221,6 +3643,8 @@ interface OpenWorkOffsetWrite {
   text: boolean
   values: Partial<MachinePosition>
   axes: ControlAxis[]
+  /** Axes taken through the length in force, rather than typed register values. */
+  answersStop: Set<ControlAxis>
   revision: number
   generation: BackendGenerationToken | null
   /** WO-2042: told once how the receipt ended - true only when the machine
@@ -3243,6 +3667,7 @@ function joinOrOpenWorkOffsetWrite(
   value: number,
   controller: MachineController,
   text: boolean,
+  answersStop = true,
 ): OpenWorkOffsetWrite | null {
   const open = openWorkOffsetWrite
   if (open) {
@@ -3254,6 +3679,8 @@ function joinOrOpenWorkOffsetWrite(
     if (!joinable) return null
     open.values[offsetAxisKey(axis)] = value
     if (!open.axes.includes(axis)) open.axes.push(axis)
+    if (answersStop) open.answersStop.add(axis)
+    else open.answersStop.delete(axis)
     return open
   }
   if (machineWorkOffsetWriteInFlight(machineId)) return null
@@ -3264,6 +3691,7 @@ function joinOrOpenWorkOffsetWrite(
     text,
     values: { [offsetAxisKey(axis)]: value },
     axes: [axis],
+    answersStop: new Set(answersStop ? [axis] : []),
     revision: connectionRevision,
     generation: captureBackendGeneration(controller),
     settled: [],
@@ -3347,7 +3775,7 @@ async function sendWorkOffsetWrite(write: OpenWorkOffsetWrite): Promise<void> {
     if (!accepted) return
     storeWorkOffset(write.machineId, write.wcs, accepted, 'sent')
     for (const axis of write.axes) {
-      markConfirmedWorkZero(write.wcs, axis, write.revision)
+      markConfirmedWorkZero(write.wcs, axis, write.revision, write.answersStop.has(axis))
     }
     took = true
     write.controller.refreshState()
@@ -3367,17 +3795,53 @@ function settleWorkOffsetWrite(write: OpenWorkOffsetWrite, accepted: boolean): v
   for (const listener of listeners) listener(accepted)
 }
 
+/** QA 11-27: A Z ZERO PRESSED WHERE WORK Z ALREADY READS 0.00 COUNTS ON SCREEN TOO. At a tool
+ *  change with no tool setter, a second tool of the same length touched off at the old height
+ *  leaves every offset number as it was. The zero was confirmed and the tool-change gate counted
+ *  it, but the screen's CYCLE START re-reads its verdict only when a store fact it watches changes
+ *  (the offsets among them), so it stayed dark on "Set the G54 Z zero for T6 first" and the
+ *  operator was stuck at the hold. Every confirmed Z zero that answers a stop is announced here,
+ *  so the transport re-reads its verdict whether or not the number moved. */
+let workZZeroReceipts = 0
+const workZZeroReceiptListeners = new Set<() => void>()
+
+export function workZZeroReceiptCount(): number {
+  return workZZeroReceipts
+}
+
+export function subscribeWorkZZeroReceipt(listener: () => void): () => void {
+  workZZeroReceiptListeners.add(listener)
+  return () => {
+    workZZeroReceiptListeners.delete(listener)
+  }
+}
+
+function noteWorkZZeroReceipt(): void {
+  workZZeroReceipts++
+  for (const listener of workZZeroReceiptListeners) listener()
+}
+
 /** Record a controller-confirmed work-zero write without letting an async
  * write from an old connection authorize its replacement session. */
 function markWorkZeroSet(
   wcs: WcsId | null,
   axis: ControlAxis,
   revision = connectionRevision,
+  answersStop = true,
 ): void {
   if (wcs && revision === connectionRevision) {
+    const newlyConfirmed = workZeroRevision[wcs][axis] !== revision
     workZeroRevision[wcs][axis] = revision
-    if (axis === 'Z') workZeroZSetAt.set(workZeroZSetKey(controlMachineId(), wcs), { at: Date.now(), revision })
+    if (axis === 'Z') {
+      workZeroZSetAt.set(workZeroZSetKey(controlMachineId(), wcs), { at: Date.now(), revision })
+      if (answersStop) {
+        startZZeroSeq.set(wcs, { seq: ++toolZeroSeq, revision })
+        noteWorkZZeroReceipt()
+      }
+    }
     scheduleAwaitedOffsetsCheck()
+    // Confirmation changes provenance independently of an unchanged numeric report.
+    if (newlyConfirmed) runTransferCheck()
   }
 }
 
@@ -3386,9 +3850,135 @@ function markWorkZeroSet(
  *  confirmed operator zero records here - the shared writer, the DRO and
  *  pendant zero, the pad cycle and the mesh cycle - so a route the hold lends
  *  the incoming Z to cannot write it and leave CYCLE START refusing it. */
-function markConfirmedWorkZero(wcs: WcsId | null, axis: ControlAxis, revision: number): void {
-  markWorkZeroSet(wcs, axis, revision)
+function markConfirmedWorkZero(wcs: WcsId | null, axis: ControlAxis, revision: number, answersStop = true): void {
+  markWorkZeroSet(wcs, axis, revision, answersStop)
+  // Owner 2026-11-22 (plan K): a typed register value is written, but never answers a stop.
+  if (!answersStop) {
+    if (axis === 'Z' && (toolChangeHold !== null || startToolChangeHeld !== null || store().toolChange !== null)) {
+      store().pushConsole('rx', guardFixText('zWrittenAsTyped', { wcs: String(wcs) }), 'info')
+    }
+    return
+  }
   noteToolChangeZReceipt(wcs, axis, revision)
+  // P4-MACHINE-TLO-FIRST-TOOL: the Z work zero belongs to the tool in the
+  // spindle now. Inside a tool-change hold the store still names the outgoing
+  // tool while the incoming one may be in, so the tool is not known there.
+  if (axis === 'Z' && wcs !== null && revision === connectionRevision) {
+    const tool = store().activeTool
+    workZeroTouchOffTool = {
+      machineId: controlMachineId(),
+      revision,
+      tool: pendingToolChange === null && typeof tool === 'number' && tool > 0 ? tool : null,
+      ...(controller?.capabilities.gcodeText === true ? {
+        textTool: pendingToolChange?.tool ?? tool,
+        textLengthMm: toolLengthInForceMm(controller, wcs),
+        textRecordedSeq: toolRecordedSeq,
+      } : {}),
+    }
+  }
+}
+
+/** P4-MACHINE-TLO-FIRST-TOOL: this connection already knows the work Z tool's length. */
+function toolLengthBaselineKnown(c: MachineController): boolean {
+  const record = c.capabilities.gcodeText === false ? geometryToolLengthRecord() : undefined
+  const baselineToReference = record?.workZeroToolMachineZ === undefined ? null
+    : workZeroToolLengthToReference(useMachineToolTable.getState().tableFor(controlMachineId()), record.workZeroToolMachineZ)
+  const saved = baselineToReference === null ? record?.baselineCorrectionMm : -baselineToReference
+  if (saved !== undefined && Number.isFinite(saved)
+    && (toolLengthBaseline?.controller !== c || toolLengthBaseline.revision !== connectionRevision
+      || toolLengthBaseline.correctionMm !== saved)) {
+    toolLengthBaseline = { controller: c, revision: connectionRevision, correctionMm: saved }
+  }
+  return toolLengthBaseline !== null && toolLengthBaseline.controller === c
+    && toolLengthBaseline.revision === connectionRevision
+}
+
+/** The work Z tool read `workZeroToolMachineZ` on the setter: that length is
+ *  the one in force from here. False when the table has no measured reference
+ *  (the guided change is refused before this on that ground). */
+function establishToolLengthBaseline(c: MachineController, workZeroToolMachineZ: number, tool: number | null): boolean {
+  const tools = useMachineToolTable.getState()
+  const machineId = controlMachineId()
+  // Owner 2026-11-18 O1: retain the baseline measurement as a real table row
+  // and star the tool every subsequent length is measured against.
+  if (c.capabilities.gcodeText === false && tool !== null) {
+    if (findTool(tools.tableFor(machineId), tool)?.probedMachineZ !== workZeroToolMachineZ) {
+      tools.recordProbedZ(machineId, tool, workZeroToolMachineZ, Date.now())
+    }
+    tools.setReference(machineId, tool)
+  }
+  const table = tools.tableFor(machineId)
+  const toReference = workZeroToolLengthToReference(table, workZeroToolMachineZ)
+  if (toReference === null) return false
+  // The baseline is the measured tool used to set work Z. Later tools are
+  // applied relative to that reading, without changing any work offset.
+  if (c.capabilities.gcodeText !== true) {
+    const previous = geometryToolLengthRecord()
+    persistGeometryToolLength({ ...previous, activeTloMm: geometryTloMm(c), baselineCorrectionMm: -toReference, workZeroToolMachineZ, ...(tool !== null ? { workZeroTool: tool } : {}) })
+  }
+  toolLengthBaseline = { controller: c, revision: connectionRevision, correctionMm: -toReference }
+  return true
+}
+
+/** A length applied with no change before it: the old reading stands - the
+ *  work Z belongs to the reference tool. */
+function noteToolLengthApplied(c: MachineController): void {
+  if (!toolLengthBaselineKnown(c)) {
+    toolLengthBaseline = { controller: c, revision: connectionRevision, correctionMm: 0 }
+    if (c.capabilities.gcodeText === false) {
+      persistGeometryToolLength({ ...geometryToolLengthRecord(), activeTloMm: geometryTloMm(c), baselineCorrectionMm: 0 })
+    }
+  }
+}
+
+/** P4-MACHINE-TLO-FIRST-TOOL: a tool's length against the tool the work Z was
+ *  set with, from its difference to the reference (`toolOffsetLine`). */
+export function toolLengthAgainstWorkZeroTool(deltaToReferenceMm: number): number {
+  const c = getMachineController()
+  return deltaToReferenceMm + (toolLengthBaselineKnown(c) ? toolLengthBaseline!.correctionMm : 0)
+}
+
+/** How the first guided change of this connection finds the work Z tool's
+ *  length; null when this connection already knows it. Side-effect free. */
+function workZeroToolPlanFor(
+  c: MachineController,
+  incomingTool: number | null,
+  typed: boolean,
+  /** A held program boundary's M6: the tool it takes out and the file's first tool. */
+  m6?: { from?: number | null; firstTool?: number | null },
+): WorkZeroToolPlan | null {
+  if (toolLengthBaselineKnown(c)) return null
+  const machineId = controlMachineId()
+  const touchOff = workZeroTouchOffTool !== null && workZeroTouchOffTool.machineId === machineId
+    && workZeroTouchOffTool.revision === connectionRevision
+    ? workZeroTouchOffTool.tool
+    : null
+  const text = typed || m6 !== undefined ? null : loadedProgramText()
+  const programFirstTool = m6 !== undefined
+    ? m6.firstTool ?? null
+    : text === null ? null : firstToolWord(text)
+  const reported = store().activeTool
+  return planWorkZeroTool(useMachineToolTable.getState().tableFor(machineId), {
+    touchOffTool: touchOff,
+    programFirstTool,
+    outgoingTool: typeof reported === 'number' && reported > 0 ? reported : m6?.from ?? null,
+    incomingTool,
+  })
+}
+
+/** A program's first T word - the tool it starts on - or null when it names none. */
+function firstToolWord(text: string): number | null {
+  const lines = text.split(/\r?\n/)
+  for (let n = 1; n <= lines.length; n++) {
+    const t = tokenizeLine(stripGcodeComments(lines[n - 1]), n).words.find((w) => w.letter === 'T')
+    if (t !== undefined && Number.isInteger(t.value) && t.value > 0) return t.value
+  }
+  return null
+}
+
+/** The card's words while the work Z tool is measured before the swap. */
+function measureFirstText(first: number, incoming: number | null): string {
+  return `Leave T${first} in. Continue measures it first; then fit ${incoming === null ? 'the next tool' : `T${incoming}`}.`
 }
 
 /** WO-2061: when each work offset's Z0 was last set (markWorkZeroSet), and
@@ -3557,15 +4147,24 @@ function operatorHasChosenStart(): boolean {
     || chosenStartAtEpoch === armEpochValue
 }
 
+/** The Control machine and its live park record, resolved from one project-store snapshot.
+ * Non-UI action callers read through the session instead of importing the project store. */
+export function currentMachineActionContext(): { machine: MachineConfig; parkMachine: MachineConfig } {
+  const cam = useCamStore.getState()
+  return { machine: controlMachine(cam), parkMachine: parkCarrierMachine(cam) }
+}
+
 /** One snapshot of the authority pinned by WO-1147 and the live backend facts
  * published by the current controller. Every non-React motion guard reads this
  * function instead of choosing an envelope source for itself. */
+const memoizedMachineMotion = createResolvedMachineMotionMemo()
+
 export function currentResolvedMachineMotion(): ResolvedMachineMotion {
   const control = store()
   const controllerDatum = controller?.homedThisSession()
     ? true
     : controller?.homedAxesThisSession?.()
-  return resolveMachineMotion({
+  return memoizedMachineMotion({
     machine: controlMachine(useCamStore.getState()),
     connectionKind: control.connectionKind,
     settings: control.settings,
@@ -3722,6 +4321,9 @@ function wholeProgramProgress(progress: StreamerProgress): StreamerProgress {
  *  `run` frame after the step followed by rest. Keyed to the armed program so a
  *  new load starts clean; cleared at every start and step. */
 const geometryStepMotionSeen = new WeakMap<object, boolean>()
+// Parts are prepared snapshots; a restage constructs a new part. Filtering
+// the same steps on each status frame needlessly allocates a full move array.
+const geometryProgressMoves = new WeakMap<MachineProgram, readonly QueuedMove[]>()
 
 function geometryPartProgress(
   ctrl: MachineController,
@@ -3746,7 +4348,11 @@ function geometryPartProgress(
   // boundaries remain streaming through wholeProgramProgress and still advance.
   if (!terminal && ((!run && store().job.phase === 'complete') || run?.completionSignaled)) return null
   const part = run?.parts[run.partIndex]
-  const moves = part ? part.steps.filter(isStagedMove) : pathFidelityArmed.moves
+  let moves = part ? geometryProgressMoves.get(part) : pathFidelityArmed.moves
+  if (!moves) {
+    moves = part!.steps.filter(isStagedMove)
+    geometryProgressMoves.set(part!, moves)
+  }
   const base = ctrl.jobProgress()
   if (terminal) {
     return {
@@ -3818,6 +4424,7 @@ function endProgramParts(
   consoleSeverity: 'info' | 'error',
   suppressNextControllerTerminal = true,
   progressBeforeStop?: StreamerProgress,
+  byOperatorStopReset = false,
 ): void {
   const run = programPartsRun
   if (!run) return
@@ -3845,7 +4452,10 @@ function endProgramParts(
     controller: run.controller,
     progress: {
       ...terminalProgress,
-      phase: operatorStop ? 'empty' : 'failed',
+      // Control QA 11-27 finding 6: the operator's Stop/Reset that ends a run
+      // the stop report could not describe (a tool-change hold with no card)
+      // is still the operator's stop - never "The cycle failed".
+      phase: operatorStop || (event === 'stopped' && byOperatorStopReset) ? 'empty' : 'failed',
       totalLines: run.totalMoves,
       bytesInFlight: 0,
     },
@@ -4171,7 +4781,7 @@ function restageProgramDroppedByAlarm(ctrl: MachineController): void {
   const s = store()
   if (toolpathProgramReload !== reload || ctrl.hasActiveJob()) return
   if (s.programText !== null || s.job.name !== reload.name || s.job.phase !== 'empty') return
-  loadGcodeTextToolpathProgram(reload.name, reload.text, {
+  loadGcodeTextToolpathProgramInternal(reload.name, reload.text, {
     publishListing: reload.publishListing,
     runThroughOffsetChanges: reload.runThroughOffsetChanges,
     loadLine: () => `"${reload.name}" is staged again from its first line. CYCLE START runs it from the start.`,
@@ -4267,11 +4877,12 @@ function advanceProgramPartIfComplete(startMode: 'continuous' | 'single-block' =
     || run.advancing
   ) return false
   if (run.controller.resetInProgress()) {
-    const reason = stopResetRequestedForProgramParts
+    const byStopReset = stopResetRequestedForProgramParts
+    const reason = byStopReset
       ? 'Program parts stopped by Stop/Reset; no later part was loaded.'
       : 'Program parts ended; the controller was not ready to load the next part.'
     stopResetRequestedForProgramParts = false
-    endProgramParts(reason, 'stopped', null, 'info')
+    endProgramParts(reason, 'stopped', null, 'info', true, undefined, byStopReset)
     return false
   }
   if (run.controller.machineState() === 'alarm') {
@@ -4346,6 +4957,9 @@ function advanceProgramPartIfComplete(startMode: 'continuous' | 'single-block' =
     }
     run.announcedBoundary = run.partIndex + 1
     run.heldBetweenParts = true
+    // 11-20: the operator fits the tool and may set its Z zero here (see crossSetupBoundary).
+    run.heldBoundaryAt = { partIndex: run.partIndex + 1, atMs: Date.now() }
+    openPathFidelityExcursion(run, run.partIndex + 1)
     store().applyJobProgress({ ...wholeProgramProgress(progress), phase: 'paused' })
     // WO-1652 fix round 4: THE PROGRAM'S M6 ALWAYS IS THE TOOL CHANGE. A macro
     // bound to M6 runs first, as a prelude, with the hold already entered
@@ -4364,6 +4978,24 @@ function advanceProgramPartIfComplete(startMode: 'continuous' | 'single-block' =
   ) {
     run.announcedBoundary = run.partIndex + 1
     run.heldBetweenParts = true
+    if (boundary.postedM6 !== undefined || boundary.m6 !== undefined) {
+      // 11-20: a file's M6 with no tool-change park - this plain hold IS the tool change, and it
+      // tells the operator to fit the tool and set its Z zero. Their jogs are not the program's
+      // path (as at the guided change, WO-2033), and the zero they set re-bases the check.
+      run.heldBoundaryAt = { partIndex: run.partIndex + 1, atMs: Date.now() }
+      openPathFidelityExcursion(run, run.partIndex + 1)
+      // Plan K: a plain posted M6 owes the same incoming-frame touch-off
+      // receipt as a guided change; a typed register cannot stand in for it.
+      if (boundary.postedM6 !== undefined && pendingToolChange === null) {
+        const hold: ToolChangeHold = {
+          finishedName: boundary.finishedName, nextName: boundary.nextName, wcs: boundary.wcs,
+          leaving: 'the previous tool', fit: `T${boundary.postedM6.tool}`,
+        }
+        pendingToolChange = { controller: run.controller, hold, tool: boundary.postedM6.tool,
+          zZeroConfirmed: false, spindle: null, releasedRevision: null, saidAwaitingReceipts: false }
+        setToolChangeHold(hold)
+      }
+    }
     // The finished stage's count is the stage's whole move count (`progress`
     // above is the terminal geometry progress), not the controller's own
     // acked counter, which read one short at the hold on the board (158 of
@@ -4676,9 +5308,7 @@ function beginProgramClampPause(
     resumeLine: Math.max(2, (boundary.macro?.line ?? 1) + 1),
     park,
     safeZMachine,
-    awaitingMessage:
-      `Parked at "${park.label}". Screw down the material without moving its zero, then press `
-      + 'Continue to run the rest.',
+    awaitingMessage: clampHoldText(park.label),
   })
 }
 
@@ -4719,7 +5349,7 @@ function enterProgramToolChangeHold(
     leaving: toolChange.leaving,
     fit: toolChange.fit,
   }, spindleStops, toolChange.spindle, measuredAtSetter)
-  store().pushConsole('rx', measuredAtSetter ? referenceRemeasureHold(holdSaid, boundary) : holdSaid, 'info')
+  store().pushConsole('rx', measuredAtSetter ? measureFirstHold(referenceRemeasureHold(holdSaid, boundary), run.controller, boundary) : holdSaid, 'info')
   // STOPS THE SPINDLE. Everything after this line runs with the inverter
   // commanded off, which is the state the operator's hands are entitled to.
   // (A macro's `toolChange()` arrives at a boundary whose hold already did.)
@@ -4759,6 +5389,7 @@ function enterProgramToolChangeHold(
   pendingToolChange = {
     controller: run.controller,
     hold,
+    tool: (boundary.postedM6 ?? boundary.m6)?.tool ?? null,
     zZeroConfirmed: false,
     spindle: nextSpindle,
     releasedRevision: null,
@@ -4783,15 +5414,34 @@ function enterProgramToolChangeHold(
  * zero with its new reading (WO-2042, ProgramPanel's guided measure). Any other
  * tool keeps the sentence as it is.
  */
+function cNativeReferenceHold(tool: number, wcs: string): string {
+  return getMachineController().capabilities.gcodeText === false
+    ? `T${tool} is the reference tool: its measurement updates the tool length register; work offsets stay unchanged.`
+    : `T${tool} is the reference tool: it is measured at the setter, and the ${wcs} Z work zero moves with its new reading so every other tool keeps its offset.`
+}
+
 function referenceRemeasureHold(said: string, boundary: ProgramSetupBoundary): string {
   const tool = boundary.m6?.tool
   if (tool === undefined) return said
   const table = useMachineToolTable.getState().tableFor(controlMachine(useCamStore.getState()).id)
   if (table.reference !== tool || typeof findTool(table, tool)?.probedMachineZ !== 'number') return said
   return said.replace(
-    `the ${boundary.wcs} Z work zero is not changed; the new tool is measured at the setter.`,
-    `T${tool} is the reference tool: it is measured at the setter, and the ${boundary.wcs} Z work zero moves `
-      + 'with its new reading so every other tool keeps its offset.',
+    'The new tool is measured at the setter; its tool length register takes the measured difference.',
+    cNativeReferenceHold(tool, boundary.wcs),
+  )
+}
+
+/** P4-MACHINE-TLO-FIRST-TOOL: the hold must not tell the operator to take the
+ *  outgoing tool out when it is measured first - it is the work Z tool. */
+function measureFirstHold(said: string, c: MachineController, boundary: ProgramSetupBoundary): string {
+  const plan = boundary.m6 === undefined ? null : workZeroToolPlanFor(c, boundary.m6.tool, false, boundary.m6)
+  const change = boundary.toolChange
+  if (plan?.kind !== 'measure-first' || change === undefined || boundary.m6 === undefined) return said
+  // The card's own words, in place of "take it out and fit the next".
+  return said.replace(
+    `Take ${change.leaving} out and fit ${change.fit}. `
+      + 'The new tool is measured at the setter; its tool length register takes the measured difference.',
+    measureFirstText(plan.tool, boundary.m6.tool),
   )
 }
 
@@ -4856,6 +5506,8 @@ function beginProgramM6ToolChange(
     fail('The machine has no safe Z for the tool-change park move. The program remains held.')
     return
   }
+  // P4-MACHINE-TLO-FIRST-TOOL: read before the park starts the change.
+  const first = workZeroToolPlanFor(run.controller, m6.tool, false, m6)
   void beginGuidedToolChange({
     tool: m6.tool,
     resumeLine: m6.line + 1,
@@ -4865,8 +5517,9 @@ function beginProgramM6ToolChange(
   })
   store().pushConsole(
     'rx',
-    `M${m6.code ?? 6} on line ${m6.line}: moving to "${park.label}". Fit T${m6.tool}; Continue will probe it, apply `
-      + 'its measured length and resume the program.',
+    first?.kind === 'measure-first'
+      ? guardFixText('m6MovingMeasureFirst', { code: m6.code ?? 6, line: m6.line, park: park.label, measureFirst: measureFirstText(first.tool, m6.tool) })
+      : guardFixText('m6MovingFitAndProbe', { code: m6.code ?? 6, line: m6.line, park: park.label, tool: m6.tool }),
     'info',
   )
 }
@@ -4995,7 +5648,10 @@ function endProgramHoldByOperatorStop(target: MachineController): void {
   const boundary = run.boundaries?.get(run.partIndex + 1)
   const m6 = boundary?.m6 ?? boundary?.postedM6
   const m0 = /stopped at the M(0) on line (\d+)/.exec(boundary?.holdMessage ?? '')
-  if (!m0 && !(m6 && store().toolChange?.mode === 'toolChange')) return
+  // Control QA 11-27 finding 6: a manual M6 hold (no tool setter, so no
+  // guided card) is the same program hold the operator stops.
+  const manualM6Hold = pendingToolChange?.controller === target && toolChangeHold === pendingToolChange.hold
+  if (!m0 && !(m6 && (store().toolChange?.mode === 'toolChange' || manualM6Hold))) return
   noteOperatorStop(target)
   const line = m0 ? Number(m0[2]) : m6!.line
   const label = m0 ? `M${m0[1]} hold` : `T${m6!.tool} change`
@@ -5076,20 +5732,47 @@ function continueProgramM6ToolChange(
  * its spindle stops and its hold invites the operator in, and by the time that
  * hold is released the height belongs to a tool that is no longer fitted.
  */
+/** rc1 F1b (machine seat, 11-14): the retract height in MACHINE Z with the
+ *  outgoing frame's offset as it stands NOW. From line 40 + Plan + a measure of
+ *  a 3 mm longer T6 moved G54 by -3 after staging; the staged 118.82 refused a
+ *  tool that was clear at 115.82. */
+function boundaryClearMachineZ(boundary: ProgramSetupBoundary): number | 'unreported' | null {
+  if (boundary.clearMachineZ === null) return null
+  if (boundary.clearOffset === undefined) return boundary.clearMachineZ
+  // H2 review: never fall back to the staged height - after a shorter tool
+  // was measured it would pass a tool below the real clear height.
+  const now = boundary.clearOffset.now()
+  if (now === null || !Number.isFinite(now)) return 'unreported'
+  return boundary.clearMachineZ + (now - boundary.clearOffset.stagedZ)
+}
+
+/** Test seam (H2 review of rc1 F1b): the boundary's clear-height refusal. */
+export function __boundaryClearRefusalForTest(
+  ctrl: MachineController,
+  boundary: Pick<ProgramSetupBoundary, 'finishedName' | 'nextName' | 'fromWcs' | 'wcs' | 'clearMachineZ' | 'clearOffset'>,
+): string | null {
+  return boundaryClearRefusal(ctrl, boundary as ProgramSetupBoundary)
+}
+
 function boundaryClearRefusal(
   ctrl: MachineController,
   boundary: ProgramSetupBoundary,
 ): string | null {
-  if (boundary.clearMachineZ === null) return null
+  const clearMachineZ = boundaryClearMachineZ(boundary)
+  if (clearMachineZ === null) return null
+  if (clearMachineZ === 'unreported') {
+    return `The machine did not report the ${boundary.fromWcs} offset when ${boundary.finishedName} finished, so `
+      + `${boundary.wcs} was not selected and "${boundary.nextName}" was not started. Nothing moved.`
+  }
   const reached = ctrl.status().machinePos?.z ?? null
   if (reached === null || !Number.isFinite(reached)) {
     return `The machine did not report where Z is after ${boundary.finishedName} retracted, so `
       + `${boundary.wcs} was not selected and "${boundary.nextName}" was not started. Nothing moved.`
   }
-  if (reached < boundary.clearMachineZ - SETUP_BOUNDARY_CLEARANCE_TOLERANCE_MM) {
+  if (reached < clearMachineZ - SETUP_BOUNDARY_CLEARANCE_TOLERANCE_MM) {
     return `The tool is at ${formatPosition({ machine: { z: reached }, format: machineLengthText })} and `
       + `${boundary.finishedName} retracts clear `
-      + `at ${formatPosition({ machine: { z: boundary.clearMachineZ }, format: machineLengthText })}, so it is not clear of the work. `
+      + `at ${formatPosition({ machine: { z: clearMachineZ }, format: machineLengthText })}, so it is not clear of the work. `
       + `${boundary.wcs} was not selected and "${boundary.nextName}" was not started. Nothing moved.`
   }
   return null
@@ -5145,16 +5828,23 @@ function crossSetupBoundary(
   // OLD tool's number, after the operator has deliberately jogged and set a
   // fresh Z zero - an invented refusal of the very sequence this order exists
   // to allow, and never a fact about where the tool is.
-  if (boundary.toolChange === undefined) {
+  if (boundary.toolChange === undefined && boundary.postedM6 === undefined) {
     const refusal = boundaryClearRefusal(ctrl, boundary)
     if (refusal !== null) return stopBoundary(refusal)
   }
+  // P0-113 (plan J): one stop, one length, as the board route keeps it (`programToolChangeParts`):
+  // the part after the file's own tool change keeps the length in force on the text route too.
+  keepTextStopLength(ctrl, (boundary.postedM6 ?? boundary.m6)?.tool ?? null)
 
-  const staged = (selectionStartedAtMs: number): boolean => {
+  // A TOOL-CHANGE hold is a frame change even in the same WCS: it tells the operator to set the
+  // new tool's Z zero, so the check re-bases on whatever offset the controller reports after the
+  // hold opened. No change observed = a zero shift (11-20).
+  const heldAt = run.heldBoundaryAt?.partIndex === run.partIndex ? run.heldBoundaryAt.atMs : null
+  const announcePathFrameChange = (selectionStartedAtMs: number): void => {
     const firstMove = run.parts[run.partIndex]?.steps.find(isStagedMove)
     if (
       firstMove !== undefined
-      && boundary.fromWcs !== boundary.wcs
+      && (boundary.fromWcs !== boundary.wcs || heldAt !== null)
       && pathFidelitySamples !== null
       && pathFidelityArmed?.kind === 'geometry'
       && pathFidelityArmed.frame === 'work'
@@ -5164,13 +5854,17 @@ function crossSetupBoundary(
       // receipt resolves, so a receipt timestamp cannot identify the last
       // outgoing-frame sample. The analyzer finds the observed offset change
       // after this lower bound; no stored G54/G55 value enters the measurement.
-      pathFidelityFrameChanges.push({
-        atMs: selectionStartedAtMs,
+      const change: PathFidelityFrameChange = {
+        atMs: heldAt ?? selectionStartedAtMs,
         firstMoveId: firstMove.id,
         fromFrame: boundary.fromWcs,
         toFrame: boundary.wcs,
-      })
+      }
+      pathFidelityFrameChanges.push(change)
+      pathFidelityAnalysis?.addFrameChange?.(change)
     }
+  }
+  const staged = (): boolean => {
     store().setActiveWcs(boundary.wcs)
     store().pushConsole(
       'rx',
@@ -5183,7 +5877,7 @@ function crossSetupBoundary(
 
   if (typeof ctrl.selectWcsAwait === 'function') {
     const receiptToken = captureBackendReceipt(ctrl)
-    const selectionStartedAtMs = Date.now()
+    announcePathFrameChange(Date.now())
     const receipt = ctrl.selectWcsAwait(boundary.wcs)
     if (receipt === null) {
       return stopBoundary(
@@ -5200,7 +5894,7 @@ function crossSetupBoundary(
         )
         return
       }
-      staged(selectionStartedAtMs)
+      staged()
       ctrl.refreshState()
     }).catch((error) => {
       if (!receiptIsCurrent(receiptToken) || programPartsRun !== run) return
@@ -5216,14 +5910,14 @@ function crossSetupBoundary(
     return true
   }
 
-  const selectionStartedAtMs = Date.now()
+  announcePathFrameChange(Date.now())
   if (!ctrl.selectWcs(boundary.wcs)) {
     return stopBoundary(
       `The controller would not select ${boundary.wcs}, so "${boundary.nextName}" was not started. `
       + 'Nothing moved.',
     )
   }
-  return staged(selectionStartedAtMs)
+  return staged()
 }
 
 /** Stage the part `run.partIndex` now points at and release it. The tail of
@@ -5239,8 +5933,12 @@ function loadAndStartCurrentPart(
     failProgramParts(`Program stopped after part ${countedPartsBefore(run, run.partIndex)} of ${countedPartsBefore(run, run.parts.length)}: ${restaged}`)
     return false
   }
+  // A re-read part is still the part after the file's tool change (one stop, one length).
+  if (restaged !== run.parts[run.partIndex] && programToolChangeParts.has(run.parts[run.partIndex])) programToolChangeParts.add(restaged)
   run.parts[run.partIndex] = restaged
   const next = restaged
+  if (run.controller.capabilities.gcodeText === false && !programToolChangeParts.has(next)
+    && requestToolLengthMeasurement(run.controller, next.toolLength, () => { loadAndStartCurrentPart(run, startMode) })) return true
   // WO-1335: THE FILE'S OWN M3/M5 FALLS DUE HERE, before the part it governs is
   // even staged. This gap - the board idle between two staged parts - is the
   // only instant a geometry route has to command an inverter, so it is where
@@ -5485,7 +6183,7 @@ function applyGcodeCoolantWord(
   const stated = changed.filter(([channel]) => statedCoolantCapability(machine, channel) === true)
   // An M9 that stops only listed outputs still goes out as the shared stop.
   const stopsListedOutputs = off && (outputsBefore.length > 0
-    || (word.standardCode === 9 && (machine?.controllerDefinition?.outputs?.length ?? 0) > 0))
+    || (word.standardCode === 9 && (machineControllerDefinition(machine)?.outputs?.length ?? 0) > 0))
   if (stated.length === 0 && !stopsListedOutputs) {
     store().pushConsole(
       'rx',
@@ -5547,7 +6245,7 @@ function applyProgramListedOutputs(
   turnedOff: readonly number[],
   exactCode?: number,
 ): void {
-  const outputs = machine?.controllerDefinition?.outputs ?? []
+  const outputs = machineControllerDefinition(machine)?.outputs ?? []
   const offWordOf = (onCode: number): number | null => {
     const listed = outputs.find((output) => output.onCode === `M${onCode}` && output.offCode !== null)
     const code = listed ? Number(listed.offCode!.slice(1)) : NaN
@@ -5613,7 +6311,7 @@ export function runFromLineMachineOptions(): { outputs: MachineOutputDefinition[
   const zDatum = typeof ctrl.homedThisSession === 'function' && unhomedAxes(ctrl, ['Z']).length === 0
   const currentZ = ctrl.status().machinePos?.z
   return {
-    outputs: machine?.controllerDefinition?.outputs ?? [],
+    outputs: machineControllerDefinition(machine)?.outputs ?? [],
     safeZMachine: zDatum ? safeZ : null,
     currentZMachine: zDatum && typeof currentZ === 'number' && Number.isFinite(currentZ) ? currentZ : null,
   }
@@ -5680,6 +6378,12 @@ function loadRunFromSlice(
     )
     for (const line of plan.notSetUp) store().pushConsole('rx', line, 'warn')
     if (probe !== null && plan.prelude.some(lineStartsSpindle)) sayProbeKeepsSpindleOff(probe)
+    const prelude = preludeOf(plan)
+    armPathFidelityFromProgram([...prelude, ...applyResumeMotion(staged, plan).split(/\r?\n/).slice(plan.startLine - 1)].join('\n'))
+    if (pathFidelityArmed?.kind === 'program') {
+      pathFidelityArmed.fromLine = { preludeLines: prelude.length, startLine: plan.startLine }
+    }
+    refreshPathToleranceFromMachine()
     return { ok: true as const, plan }
   }
   const outcome = ctrl.loadJobFrom(applyResumeMotion(staged, planned), planned.startLine, preludeOf(planned))
@@ -5707,7 +6411,8 @@ function loadRunFromSlice(
 function restoreFullProgramIfArmed(ctrl: MachineController, programText: string): void {
   if (ctrl.jobProgress().phase !== 'ready') return
   // WO-1997: the same M6 holds the load staged, or every later M6 runs by.
-  ctrl.loadJob(stageRunningM6Holds(programText))
+  const restored = ctrl.loadJob(stageRunningM6Holds(programText))
+  if (restored?.ok !== false) armPathFidelityFromProgram(programText)
   answeredTextM6.clear()
   textJobFirstLine = 1
   store().setStagedNumbering(null)
@@ -5798,7 +6503,7 @@ function coolantActionLines(
   rpm: number,
 ): string[] | null {
   const config = useMachineActions.getState().configFor(machine?.id ?? 'default')
-  const override = config.overrides[action]
+  const override = machineActionOverride(machine, config)?.[action]
   if (override && override.length > 0) return substituteActionLines(override, { rpm })
   const resolution = resolveDeclaredController(machine)
   if (!resolution.ok) return null
@@ -5877,17 +6582,15 @@ function resolveG43ToolLengthMm(h: number): { deltaMm: number; measured: boolean
 
 /**
  * WO-1677: THE TOOL LENGTH THIS CONTROLLER ALREADY HOLDS IN FORCE IN `wcs`.
- * A geometry controller keeps it folded into that frame's Z offset
- * (`applyGeometryToolLengthOffset`), which the board adds to every staged
- * move - so a loaded file's `G43 H<n>` fold is taken net of it, exactly as a
- * real controller's G43 H replaces an active offset instead of stacking on it.
+ * The geometry route keeps it in the machine record's own TLO register;
+ * the geometry door applies it when resolving work Z targets.
  */
-function toolLengthInForceMm(c: MachineController, wcs: string): number {
+function toolLengthInForceMm(c: MachineController, _wcs: string): number {
   // WO-2037: a G-code-text controller holds it in its own G43.1 register (the
   // TLO row it reports), which it adds to every work Z in every frame.
   if (c.capabilities.gcodeText === true) return c === controller ? (store().tlo ?? 0) : 0
-  const applied = geometryToolLengthOffset
-  return applied !== null && applied.controller === c && applied.wcs === wcs ? applied.deltaMm : 0
+  // rc1 F1: the same length is in force in every frame.
+  return geometryTloMm(c)
 }
 
 /** Return true when an intermediate lifecycle edge was deliberately hidden:
@@ -6030,9 +6733,14 @@ export function sendMdiLine(text: string, typedRowId?: number): boolean {
   if (controller !== null) nameKeptStopCommand(controller, 'MDI')
   // WO-3258: a line the E-STOP door would hold back can move the machine; a
   // line of stop words only cannot, and is nobody's request to move.
+  const jobBefore = store().job
   const sent = mdiLineMayPassEstopLatch(text, getMachineController())
     ? dispatchMdiLine(text, typedRowId)
     : announceManualMotionIntent('mdi', `MDI ${text}`, () => dispatchMdiLine(text, typedRowId))
+  // F21 (O18): a line typed over a completed program, on either door.
+  if (sent && jobBefore.phase === 'complete' && jobBefore.name !== null && jobBefore.name !== mdiStagedLine) {
+    mdiAfterCompletedRun = { name: jobBefore.name }
+  }
   if (typedRowId !== undefined && store().consoleLines.some((row) => row.id === typedRowId)) {
     useMachineControl.setState((s) => ({
       consoleLines: s.consoleLines.filter((row) =>
@@ -6155,6 +6863,8 @@ function dispatchMdiLine(text: string, typedRowId?: number): boolean {
   // TLO panel uses, exactly as G30.1 is app-owned above. A line carrying
   // anything more (`G43 H3 G0 Z10`) stays with the controller's own reader.
   if (isPureG43HLine(mdiWords)) return runMdiWords(text, mdiWords, ctrl)
+  const travelRefusal = mdiTravelAreaRefusal(text, ctrl)
+  if (travelRefusal) return refuseMdiLine(text, travelRefusal)
   const wcs = wcsWordInLine(text)
   // WO-3191: a spindle word that went is the spindle panel's direction.
   if (!wcs) return noteKeptStopToolTyped(ctrl, toolStop, typedTool, noteSpindleWordSent(text, ctrl.sendCommand(text)))
@@ -6167,6 +6877,48 @@ function dispatchMdiLine(text: string, typedRowId?: number): boolean {
     if (ack.ok) store().setActiveWcs(wcs)
   })
   return true
+}
+
+/** Text backends retain their interpreter; the app checks its separate travel area first. */
+function mdiTravelAreaRefusal(text: string, ctrl: MachineController): string | null {
+  const state = useCamStore.getState()
+  const machine = controlMachine(state)
+  if (!machineControllerDefinition(machine)?.axes.some(a => a.travelMin !== undefined || a.travelMax !== undefined)) return null
+  const dialect = gcodeTableDialectOf(machine.controller)
+  const start = readerPosition(ctrl, machine)
+  const wcs = (store().activeWcs ?? 'G54') as GcodeWcs
+  if (!dialect || !start) return null
+  const offsets = readerWorkOffsets()
+  const status = ctrl.status()
+  if (!offsets[wcs] && status.machinePos && status.workPos) {
+    const rotationDeg = controllerWorkRotation(ctrl, status)
+    const workXY = rotateXY(rotationDeg, status.workPos.x, status.workPos.y)
+    offsets[wcs] = {
+      x: status.machinePos.x - workXY.x, y: status.machinePos.y - workXY.y,
+      z: status.machinePos.z - status.workPos.z + toolLengthInForceMm(ctrl, wcs), rotationDeg,
+    }
+  }
+  const options = fileReaderOptions(state, machine, dialect, wcs, start, offsets,
+    (h, frame) => readerToolLengthMm(ctrl, h, frame), frame => toolLengthInForceMm(ctrl, frame))
+  const fallbackModal = appCommandModal(ctrl)
+  const modal = {
+    units: store().parserModal?.units ?? fallbackModal.units,
+    distanceMode: store().parserModal?.distanceMode ?? fallbackModal.distanceMode,
+  }
+  const words = tokenizeLine(text, 1).words
+  const gs = mdiCodes(words, 'G')
+  const heldMotion = store().parserModal?.motionMode
+  const heldFeed = mdiHeldFeedMmMin.get(ctrl)
+  const inch = gs.includes(20) || (!gs.includes(21) && modal.units === 'inch')
+  const lead = [
+    words.some(w => 'XYZ'.includes(w.letter)) && !gs.some(g => [0, 1, 2, 3, 28, 30, 38.2, 38.3, 80, 81, 82, 83].includes(g)) ? heldMotion ?? '' : '',
+    !words.some(w => w.letter === 'F') && heldFeed !== undefined ? `F${inch ? heldFeed / 25.4 : heldFeed}` : '',
+    !gs.some(g => g === 20 || g === 21) ? (modal.units === 'inch' ? 'G20' : 'G21') : '',
+    !gs.some(g => g === 90 || g === 91) ? (modal.distanceMode === 'incremental' ? 'G91' : 'G90') : '',
+  ].join(' ')
+  const read = fileFitReading('MDI', `${lead} ${text}\nM30\n`, options, machine.rapidRate, start, offsets,
+    currentResolvedMachineMotion().envelope)
+  return read.drawn ? read.refusal : null
 }
 
 /** WO-3191: an MDI line's M3/M4/M5 is recorded once the line went. */
@@ -6233,20 +6985,6 @@ export async function awaitMachineArrived(reached: () => boolean, graceMs: numbe
 /** The macro list with its first position macro moved to `point` (its name
  *  and M-code kept), or a new "Park 1" position macro made at the front when
  *  the list has none yet (WO-1681, replacing WO-1670's park-list version). */
-function withFirstPositionMacroAt(macros: readonly MachineMacro[], point: MachineReferencePosition): MachineMacro[] {
-  const index = macros.findIndex((macro) => parsePositionMacroBody(macro.body) !== null)
-  if (index === -1) {
-    return [
-      { id: `park-${Date.now().toString(36)}`, name: 'Park 1', body: positionMacroBody({ ...point, zFirst: true }) },
-      ...macros,
-    ]
-  }
-  const fields = parsePositionMacroBody(macros[index].body)!
-  return macros.map((macro, i) => (
-    i === index ? { ...macro, body: positionMacroBody({ ...fields, ...point }) } : macro
-  ))
-}
-
 /** G30.1 is an app-owned machine-definition write. UCCNC exposes no G30
  * register, so forwarding the word would claim a point was stored when the
  * controller has nowhere to keep it. The reported machine position is the
@@ -6300,9 +7038,9 @@ function storeG30ReferencePoint(
   // WO-1681: on a machine with a macro list, point 1 IS its first position
   // macro, so G30.1 moves that macro (or makes one) rather than a point the
   // list hides.
-  const update: Partial<MachineConfig> = carrier.macros !== undefined
-    ? { macros: withFirstPositionMacroAt(carrier.macros, point) }
-    : { referencePositions: { ...machineReferencePositions(carrier), 1: point } }
+  const updated = withMachineReferencePosition(carrier, 1, point, carrier.macros !== undefined)
+  const update: Partial<MachineConfig> = updated.macros !== carrier.macros
+    ? { macros: updated.macros } : { referencePositions: machineReferencePositions(updated) }
   if (cam.machineLibrary.some((machine) => machine.id === active.id)) {
     cam.updateMachineInLibrary(active.id, update)
   }
@@ -7161,10 +7899,10 @@ const mdiG = (value: number): number => Math.round(value * 10) / 10
 function isPureG43HLine(words: readonly GcodeWord[]): boolean {
   const significant = words.filter((w) => w.letter !== 'N')
   const codes = significant.filter((w) => w.letter === 'G').map((w) => mdiG(w.value))
-  return codes.includes(43) && !codes.includes(43.1)
+  return (codes.includes(43) || codes.includes(44)) && !codes.includes(43.1)
     && significant.length > 0
     && significant.every((w) =>
-      (w.letter === 'G' && mdiG(w.value) === 43) || (w.letter === 'H' && !Number.isNaN(w.value)))
+      (w.letter === 'G' && (mdiG(w.value) === 43 || mdiG(w.value) === 44)) || (w.letter === 'H' && !Number.isNaN(w.value)))
 }
 
 /**
@@ -7270,70 +8008,20 @@ function runMdiWorkOffsetWrite(text: string, ctrl: MachineController): boolean {
 function runMdiToolLengthOffset(
   text: string,
   words: readonly GcodeWord[],
-  codes: readonly number[],
+  _codes: readonly number[],
   ctrl: MachineController,
 ): boolean {
-  const apply = codes.includes(43.1)
-  const applyH = !apply && codes.includes(43)
-  const stray = words.find((w) => !(
-    (w.letter === 'G' && (mdiG(w.value) === 43.1 || mdiG(w.value) === 49 || mdiG(w.value) === 43))
-    || (apply && w.letter === 'Z' && !Number.isNaN(w.value))
-    || (applyH && w.letter === 'H' && !Number.isNaN(w.value))
-  ))
-  if (stray !== undefined) {
-    return refuseMdiLine(
-      text,
-      `${mdiSpelling(stray)} cannot be combined with ${apply ? 'G43.1' : applyH ? 'G43' : 'G49'}; this line sets the tool `
-      + 'length offset and nothing else. Nothing on this line was sent.',
-    )
-  }
-  if (applyH) {
-    const h = words.find((w) => w.letter === 'H' && !Number.isNaN(w.value))?.value
-    if (h === undefined || !Number.isInteger(h) || h <= 0) {
-      return refuseMdiLine(text, 'G43 needs a positive integer H tool-table index (G43 H3). Nothing on this line was sent.')
-    }
-    const resolved = resolveG43ToolLengthMm(h)
-    if (!applyToolLengthOffset(resolved.deltaMm)) {
-      return refuseMdiLine(
-        text,
-        'the tool length offset was not applied - it is written into the active work offset\'s Z, and '
-        + 'no active work offset with a known Z could take it now. Nothing was changed.',
-      )
-    }
-    mdiSaid(
-      text,
-      resolved.measured
-        ? `tool ${h}'s measured length on this machine applied - tool length offset ${machineLengthText(resolved.deltaMm)}.`
-        : `tool ${h} has no measured length on this machine - a tool length offset of zero is applied, `
-          + 'exactly as the controller\'s own table answers.',
-      'info',
-    )
-    return true
-  }
-  if (apply) {
-    const z = words.find((w) => w.letter === 'Z' && !Number.isNaN(w.value))
-    if (z === undefined) {
-      return refuseMdiLine(text, 'G43.1 needs a Z length offset (G43.1 Z1.5). Nothing on this line was sent.')
-    }
-    const deltaMm = appCommandModal(ctrl).units === 'inch' ? z.value * 25.4 : z.value
-    if (!applyToolLengthOffset(deltaMm)) {
-      return refuseMdiLine(
-        text,
-        'the tool length offset was not applied - it is written into the active work offset\'s Z, and '
-        + 'no active work offset with a known Z could take it now. Nothing was changed.',
-      )
-    }
-    mdiSaid(text, `tool length offset ${machineLengthText(deltaMm)} applied.`, 'info')
-    return true
-  }
-  if (geometryToolLengthOffset?.controller !== ctrl) {
-    mdiSaid(text, 'no tool length offset is applied, so there is nothing to clear. Nothing was sent.', 'info')
-    return true
-  }
-  if (!clearToolLengthOffset()) {
-    return refuseMdiLine(text, 'the tool length offset was not cleared - the work offset write did not go out.')
-  }
-  mdiSaid(text, 'tool length offset cleared.', 'info')
+  const command = readToolLengthCommand(words, store().activeTool, appCommandModal(ctrl).units === 'inch' ? 25.4 : 1)
+  if (!command) return false
+  if ('refusal' in command) return refuseMdiLine(text, command.refusal)
+  const allowed = new Set(['G', ...(command.mode === 'direct' ? ['Z'] : command.mode === 'table' || words.some((w) => w.letter === 'H') ? ['H'] : [])])
+  const stray = words.find((w) => !allowed.has(w.letter))
+  if (stray) return refuseMdiLine(text, `${mdiSpelling(stray)} cannot be combined with this tool length command.`)
+  if (requestToolLengthMeasurement(ctrl, command)) return true
+  const length = resolveGeometryLength(command, ctrl)
+  const ok = applyResolvedToolLength(ctrl, length, command.mode === 'table' ? command.tool : command.mode === 'cancel' ? null : store().activeTool)
+  if (!ok) return refuseMdiLine(text, 'the tool length register could not be set.')
+  mdiSaid(text, `tool length offset ${machineLengthText(length)} applied. Nothing moves. Work offsets unchanged.`, 'info')
   return true
 }
 
@@ -7616,8 +8304,9 @@ function stageMdiMotion(label: string, text: string, singleLine = false): boolea
     : { job: s.job, readiness: s.programReadiness, armed: fileUnder !== null && s.job.phase === 'ready' }
   const loadedName = s.job.name
   const readinessBefore = s.programReadiness
-  const outcome = loadGcodeTextToolpathProgram(label, `${lines.join('\n')}\nM30\n`, {
+  const outcome = loadGcodeTextToolpathProgramInternal(label, `${lines.join('\n')}\nM30\n`, {
     keepsLoadedProgram: keepsFile,
+    mdiLine: typedLine,
     loadLine: (program, started) => {
       const row = describeMdiMotion(label, program, replaced && !keepsFile, started, keepsFile)
       if (!startAwaitsBoard) return row
@@ -7741,7 +8430,12 @@ function describeMdiMotion(
     ? 'staged and started.'
     : 'staged, and NOT started - Cycle Start refused it for the reason above. '
       + (overLoadedFile ? 'Nothing moved.' : 'The move is on the board: clear that, then press CYCLE START.')
-  return `MDI ${text}: ${moves} in ${program.frames.join(', then ')}${ends}, `
+  // Sweep 11-18: a line whose every move is in machine coordinates (G53, G28,
+  // G30) is not "in G54" - it is in machine coordinates.
+  const allMachine = program.moveCount > 0
+    && program.stages.every((stage) => stage.moves.every((move) => move.machineAbsolute !== undefined))
+  const frames = allMachine ? 'machine coordinates' : program.frames.join(', then ')
+  return `MDI ${text}: ${moves} in ${frames}${ends}, `
     + `${ran}${spindle}${replaced}`
 }
 
@@ -7789,7 +8483,6 @@ function describeMdiEnd(program: GcodeInterpretedProgram, wcs: string, last: Gco
     ...(start ? [{ x: start.x, y: start.y, z: start.z }] : []),
     ...program.stages.flatMap((stage) => stage.moves),
   ]
-  const machineMove = program.stages.some((stage) => stage.moves.some((move) => move.machineAbsolute !== undefined))
   const offset = currentWorkOffsets().byWcs[wcs as WcsId] ?? null
   // WO-2215: under a rotated work system the machine point is O + Rot(R)(work),
   // not work + offset - so it is stated, and the formatter adds nothing to it.
@@ -7811,7 +8504,11 @@ function describeMdiEnd(program: GcodeInterpretedProgram, wcs: string, last: Gco
       machine: { x: ox! + turned.x, y: oy! + turned.y, ...(typeof oz === 'number' ? { z: last.z + oz } : {}) },
     }),
     axes,
-    withMachine: machineMove || last.type === 'rapid',
+    // Sweep 11-18: one format for every move - a G1 row carries the machine
+    // value in brackets exactly as a G0 row does.
+    withMachine: true,
+    // Sweep 11-18: a move that ENDS in machine coordinates says so first.
+    machineFirst: last.machineAbsolute !== undefined,
   })
 }
 
@@ -7970,7 +8667,7 @@ async function reconcileGrblSettingsOnConnect(
 ): Promise<GrblSettingDifference[]> {
   const reported = await target.readSettings()
   if (!accepts()) return []
-  const stored = machineRecord(machineId)?.grblSettings
+  const stored = cloneGrblSettings(machineRecord(machineId))
   const differences = compareGrblSettings(stored, reported)
   if (!stored || Object.keys(stored).length === 0) {
     store().pushConsole('rx', `GRBL settings read: ${reported.size} rows; this machine has no stored copy yet.`, 'info')
@@ -8111,10 +8808,10 @@ let lastReportedSoftLimitLatched = false
 const softLimitLatchListeners = new Set<() => void>()
 
 export const SOFT_LIMIT_TRIPPED_NOTICE =
-  'Soft limit tripped - buffered moves are refused. Press Stop/Reset or Unlock: the bridge reopens the controller connection, then Home All.'
+  'Soft limit tripped - buffered moves are refused. Press Stop/Reset or Unlock: the bridge reopens the controller connection and keeps the position, then jog off the limit.'
 export const SOFT_LIMIT_CLEARED_NOTICE = 'Soft limit cleared.'
 export const SOFT_LIMIT_UNLOCK_TITLE =
-  'Clears the soft-limit latch by reopening the controller connection; Home All afterwards.'
+  'Clears the soft-limit latch by reopening the controller connection; the position is kept, so jog off the limit.'
 
 /** Snapshot/subscription pair for React's useSyncExternalStore. */
 export function softLimitLatchActive(): boolean {
@@ -8369,6 +9066,22 @@ function handleConnectionPhase(
   // WO-2686: read before anything below lets the controller's account in.
   const choseStart = operatorChosenStartLost() || operatorHasChosenStart()
   store().setConnection(phase, detail)
+  if (phase === 'connected' && controller?.capabilities.gcodeText === false) {
+    store().applyOffset({ label: 'TLO', values: [geometryTloMm(controller)] })
+    const saved = geometryToolLengthRecord()
+    if (phase !== previousPhase && saved) {
+      const units = machineDisplayUnits()
+      store().pushConsole('rx', saved.activeTool == null
+        ? guardFixText('toolLengthKept', { length: fmtDim(saved.activeTloMm, units, 3), unit: unitLabel(units) })
+        : guardFixText('toolLengthKeptForTool', { length: fmtDim(saved.activeTloMm, units, 3), unit: unitLabel(units), tool: saved.activeTool }), 'info')
+    } else if (phase !== previousPhase && !emptyRegisterSaid.has(controlMachineId())) {
+      // Fable 11-20 note 3: before this register, an applied G43 H length was folded into the
+      // work offsets' Z. Nothing migrates (ADR-0040). Said once per machine per app session while
+      // the machine has no register record yet; connect writes nothing to the record.
+      emptyRegisterSaid.add(controlMachineId())
+      store().pushConsole('rx', guardFixText('toolLengthOwnRegister'), 'warn')
+    }
+  }
   // A repeated transport notification may carry fresher detail, but it is not
   // a new physical session. Do not invalidate receipts, reviews or reset
   // authority a second time for the same phase in the same generation.
@@ -8392,6 +9105,9 @@ function handleConnectionPhase(
   const sessionBoundary = beginsSession || endsSession
   if (sessionBoundary) {
     cancelLoadAwaitingMdi('the machine connection changed')
+    // A new connection knows nothing of the tool fitted before it.
+    forgetStartToolChange()
+    lastRecordedTool = null
     mdiLineForLoad = null
     connectionRevision++
     // WO-3125: retain no prepared transfer geometry across a connection's
@@ -8612,9 +9328,7 @@ export function sendAppCommandAwait(
 // implicit: the active frame (`P0`) and where the machine stands (`L20`).
 // GRBL and the simulator still get the line as text.
 //
-// L20 ON A GEOMETRY CONTROLLER: "the current point reads V" makes the register
-// machine position - V. This controller's tool-length offset is already folded
-// into that register (`applyToolLengthOffset`), so it is not subtracted again.
+// L20 writes WCS = machine position - desired work position - active TLO.
 // ---------------------------------------------------------------------------
 
 interface WorkOffsetLinePlan {
@@ -8679,7 +9393,7 @@ function readWorkOffsetLine(
         if (typeof at !== 'number' || !Number.isFinite(at)) {
           return refuse(`the controller has not reported its machine ${word.letter} position, which G10 L20 sets from`)
         }
-        register = at - value
+        register = at - value - (axis === 'Z' ? geometryTloMm(ctrl) : 0)
       }
       values[key] = Number(register.toFixed(4))
     }
@@ -8761,15 +9475,14 @@ async function runWorkOffsetLine(
 // WO-1545 slice 4. On a controller that takes no text, an app-issued move line
 // (park, safe Z, the fit trace, probe positioning) becomes the controller's own
 // machine-Z and work-XY moves, `G4 P` waits here, and `G43.1`/`G49` change the
-// tool-length offset this controller folds into the active work offset's Z
-// (`applyToolLengthOffset`). The awaited door resolves when the board reports
+// tool-length register (`applyToolLengthOffset`). The awaited door resolves when the board reports
 // idle AT THE TARGET, never on the call's receipt alone. GRBL and the simulator
 // still get the line as text.
 //
 // FRAMES. `G53` words are machine coordinates. Other words are work
 // coordinates, converted with the controller's own simultaneous machine/work
 // readback - the same conversion the guided park uses - so an offset the board
-// holds (a work offset, a folded tool length) is the offset the move gets.
+// holds and the active TLO register both enter a work-Z target once.
 //
 // One line moves Z or XY, never both: this controller has one verb for each,
 // and running them one after the other would be a different path from the
@@ -8879,12 +9592,13 @@ type GeometryLinePlan =
       feedMmMin: number | null
       /** mm, already converted from the line's units. */
       axes: Partial<Record<GeometryAxisKey, number>>
+      toolLength?: ToolLengthCommand
     }
   | { kind: 'dwell'; seconds: number }
   /** `deltaMm` null: G49. `h`: a `G43 H<n>`, resolved against the machine's
    *  tool table when the line runs (WO-1677) - the same table and the same
    *  reference math the file route and the TLO panel use. */
-  | { kind: 'toolLength'; deltaMm: number | null; h?: number }
+  | { kind: 'toolLength'; command: ToolLengthCommand }
 
 interface GeometryMotionModal {
   motion: 0 | 1 | null
@@ -8894,7 +9608,7 @@ interface GeometryMotionModal {
 const geometryMotionModal = new WeakMap<MachineController, GeometryMotionModal>()
 
 const GEOMETRY_LINE_MODAL_G = new Set([20, 21, 90, 91])
-const GEOMETRY_LINE_G = new Set([0, 1, 4, 43, 43.1, 49, 53])
+const GEOMETRY_LINE_G = new Set([0, 1, 4, 43, 43.1, 44, 49, 53])
 const GEOMETRY_TARGET_TOLERANCE_MM = 0.01
 
 /** A new connection starts with no motion mode and no feed held. */
@@ -8915,13 +9629,13 @@ function readGeometryLine(
   // Probe touches and work offsets have their own doors.
   if (gs.some((g) => Math.floor(g) === 38 || g === 10 || isFrameWord(g))) return null
   const refuse = (why: string) => ({ refusal: `${line}: ${why} - nothing was sent.` })
-  const toolLength = gs.find((g) => g === 43 || g === 43.1 || g === 49)
+  const toolLength = gs.find((g) => g === 43 || g === 43.1 || g === 44 || g === 49)
   const dwell = gs.includes(4)
   const motionG = gs.filter((g) => g === 0 || g === 1).at(-1) as 0 | 1 | undefined
   const machineFrame = gs.includes(53)
   const hasAxis = words.some((w) => w.letter === 'X' || w.letter === 'Y' || w.letter === 'Z')
   // G43.1's Z is the offset, not a destination.
-  const moves = motionG !== undefined || machineFrame || (hasAxis && toolLength === undefined)
+  const moves = motionG !== undefined || machineFrame || (hasAxis && toolLength !== 43.1)
   if (toolLength === undefined && !dwell && !moves) return null
 
   const stray = words.find((w) => {
@@ -8930,7 +9644,7 @@ function readGeometryLine(
     return !(GEOMETRY_LINE_MODAL_G.has(g) || GEOMETRY_LINE_G.has(g))
   })
   if (stray) return refuse(`${stray.letter}${stray.value} has no call on this controller beside a move`)
-  if ([toolLength !== undefined, dwell, moves].filter(Boolean).length > 1) {
+  if (dwell && (moves || toolLength !== undefined)) {
     return refuse('this controller runs a move, a dwell and a tool-length change as separate calls, one per line')
   }
   const lineUnits = gs.filter((g) => g === 20 || g === 21).at(-1)
@@ -8938,35 +9652,16 @@ function readGeometryLine(
   const mm = (value: number) => (inch ? value * 25.4 : value)
   const word = (letter: string) => words.filter((w) => w.letter === letter).at(-1)?.value
 
-  if (toolLength !== undefined) {
-    if (words.some((w) => w.letter === 'X' || w.letter === 'Y' || w.letter === 'F' || w.letter === 'P')) {
-      return refuse('a tool-length offset names only its Z')
-    }
-    if (toolLength === 43.1) {
-      const z = word('Z')
-      if (z === undefined) return refuse('G43.1 needs the Z it offsets by')
-      return { kind: 'toolLength', deltaMm: mm(z) }
-    }
-    if (word('Z') !== undefined) return refuse(`G${toolLength} takes no Z word`)
-    // WO-1677: `G43 H<n>` applies the length the machine's tool table holds
-    // for tool n, resolved where the line runs - what UCCNC reads its own
-    // table for at this word, and never a silent zero the app could have
-    // resolved. A tool with no measured length applies zero, as the
-    // controller's own table answers.
-    const h = word('H')
-    if (toolLength === 43 && h !== undefined) {
-      if (!Number.isInteger(h) || h <= 0) return refuse('G43 needs a positive integer H tool-table index')
-      return { kind: 'toolLength', deltaMm: null, h }
-    }
-    return { kind: 'toolLength', deltaMm: null }
-  }
+  const command = readToolLengthCommand(words, store().activeTool, inch ? 25.4 : 1)
+  if (command && 'refusal' in command) return refuse(command.refusal)
+  if (command && (!hasAxis || toolLength === 43.1)) return { kind: 'toolLength', command }
   if (dwell) {
     const p = word('P')
     if (p === undefined || !Number.isFinite(p) || p < 0) return refuse('G4 needs P, the dwell in seconds')
     if (words.some((w) => w.letter !== 'G' && w.letter !== 'P')) return refuse('a dwell names only its P')
     return { kind: 'dwell', seconds: p }
   }
-  const extra = words.find((w) => w.letter === 'P' || w.letter === 'H')
+  const extra = words.find((w) => w.letter === 'P' || (w.letter === 'H' && !command))
   if (extra) return refuse(`${extra.letter}${extra.value} has no meaning on a move`)
   const lineDistance = gs.filter((g) => g === 90 || g === 91).at(-1)
   const incremental = lineDistance === undefined
@@ -8987,6 +9682,7 @@ function readGeometryLine(
   const f = word('F')
   return {
     kind: 'move',
+    ...(command ? { toolLength: command } : {}),
     machineFrame,
     incremental,
     motion,
@@ -9010,14 +9706,13 @@ async function runGeometryLine(
   if (modal.length > 0) reportAppCommand(ctrl, translateAppCommand(ctrl, modal.join(' ')))
 
   if (plan.kind === 'toolLength') {
-    const ok = plan.h !== undefined
-      ? applyGeometryToolLengthOffset(ctrl, resolveG43ToolLengthMm(plan.h).deltaMm)
-      : plan.deltaMm === null
-        ? clearGeometryToolLengthOffset(ctrl)
-        : applyGeometryToolLengthOffset(ctrl, plan.deltaMm)
-    return ok
-      ? done(true, null)
-      : done(false, `${line}: the tool-length offset could not be written to the work offset's Z - nothing was sent.`, false)
+    if (requestToolLengthMeasurement(ctrl, plan.command, () => { void runGeometryLine(ctrl, line, plan) })) return done(true, null, false)
+    const ok = setGeometryTloMm(ctrl, resolveGeometryLength(plan.command, ctrl), plan.command.mode === 'table' ? plan.command.tool : plan.command.mode === 'cancel' ? null : store().activeTool)
+    return done(ok, ok ? null : `${line}: the tool length register could not be set.`, ok)
+  }
+  if (plan.kind === 'move' && plan.toolLength) {
+    if (requestToolLengthMeasurement(ctrl, plan.toolLength, () => { void runGeometryLine(ctrl, line, plan) })) return done(true, null, false)
+    setGeometryTloMm(ctrl, resolveGeometryLength(plan.toolLength, ctrl), plan.toolLength.mode === 'table' ? plan.toolLength.tool : plan.toolLength.mode === 'cancel' ? null : store().activeTool)
   }
   if (plan.kind === 'dwell') {
     await new Promise((resolve) => setTimeout(resolve, plan.seconds * 1000))
@@ -9219,47 +9914,95 @@ function probeTouchUnsentHere(ctrl: MachineController, touchLine: string): strin
   return nativeProbeRoute(ctrl) ? null : appCommandUnsentHere(ctrl, touchLine)
 }
 
-/** Fold a tool-length delta into the active work offset's Z, replacing the
- *  delta this controller last applied rather than adding to it. WO-2042: a
- *  `workZeroShiftMm` moves the work zero itself in the same one write - it is
- *  not a tool length, so it is never taken back out by the next tool or G49. */
-function applyGeometryToolLengthOffset(c: MachineController, deltaMm: number, workZeroShiftMm = 0): boolean {
+/** Apply the measured difference against the work-Z tool in the TLO register. */
+function applyGeometryToolLengthOffset(c: MachineController, deltaMm: number, workZeroShiftMm = 0, tool: number | null = store().activeTool): boolean {
   if (!Number.isFinite(deltaMm) || !Number.isFinite(workZeroShiftMm)) return false
-  const wcs = pendingToolChange?.hold.wcs ?? store().activeWcs
-  if (wcs === null) return false
-  const currentZ = store().offsets[wcs]?.[2]
-  if (typeof currentZ !== 'number' || !Number.isFinite(currentZ)) return false
-  const previousDelta = geometryToolLengthOffset?.controller === c && geometryToolLengthOffset.wcs === wcs
-    ? geometryToolLengthOffset.deltaMm
-    : 0
-  const targetZ = currentZ - previousDelta + deltaMm + workZeroShiftMm
-  // WO-2267: a tool length folded into Z moves the tool, not the surface.
-  noteToolLengthZShift(wcs, targetZ)
-  const write = requestWorkOffsetValue(wcs, 'Z', targetZ, c)
-  if (!write) return false
-  lastToolLengthWorkZWrite = { wcs, fromZ: currentZ, toZ: targetZ, toolLengthPartMm: deltaMm - previousDelta }
-  // WO-2042: the length is in force only if the machine takes the write. A
-  // refused receipt leaves G54 Z as it was, so the length it holds is the old one.
-  const previous = geometryToolLengthOffset
-  const next = { controller: c, wcs, deltaMm }
-  geometryToolLengthOffset = next
-  write.settled.push((accepted) => {
-    if (!accepted && geometryToolLengthOffset === next) geometryToolLengthOffset = previous
-  })
-  return true
+  // A remeasurement changes the baseline's calibration, never a work zero.
+  const correction = toolLengthBaselineKnown(c) ? toolLengthBaseline!.correctionMm
+    : geometryToolLengthRecord()?.baselineCorrectionMm ?? 0
+  const nextCorrection = correction + workZeroShiftMm
+  if (workZeroShiftMm !== 0) {
+    toolLengthBaseline = { controller: c, revision: connectionRevision, correctionMm: nextCorrection }
+    const previous = geometryToolLengthRecord()
+    persistGeometryToolLength({ ...previous, activeTloMm: geometryTloMm(c), baselineCorrectionMm: nextCorrection })
+  }
+  return setGeometryTloMm(c, deltaMm + nextCorrection, tool)
 }
 
-/** G49 on a geometry controller: take the folded delta back out of the work
- *  offset it went into. With none applied there is nothing to take out. */
+/** Work offset Z as the tool-length fold writes it: 4 decimals, as the
+ *  controller's own G10 L2 text carries it. */
+function toolLengthZ(valueMm: number): number {
+  return Number(valueMm.toFixed(4))
+}
+
+/** rc1 F1: move every OTHER work offset's Z by `changeMm` too, once, after
+ *  `first` (the held frame's write) is taken. The machine holds one offset
+ *  write at a time, so they go one after another, each on the last one's
+ *  receipt. The chain is watched as one more write, so a guided measure
+ *  resumes the program only once every offset holds the new length. A write
+ *  the machine refuses is said in the console, by offset - never silent. */
+function shiftOtherWorkOffsetsZ(c: MachineController, first: OpenWorkOffsetWrite, changeMm: number): void {
+  const offsets = store().offsets
+  const known = (w: WcsId): boolean => typeof offsets[w]?.[2] === 'number' && Number.isFinite(offsets[w]![2])
+  // Never silent (owner, binding): an offset whose Z this computer does not
+  // know yet cannot take the change, and the operator is told which.
+  const unknown = WCS_SLOTS.filter((w) => w !== first.wcs && !known(w))
+  if (unknown.length > 0 && toolLengthZ(changeMm) !== 0) {
+    store().pushConsole(
+      'rx',
+      guardFixText('toolLengthOffsetsUnknown', { change: machineLengthText(changeMm), offsets: unknown.join(', ') }),
+      'warn',
+    )
+  }
+  const targets = WCS_SLOTS
+    .filter((w) => w !== first.wcs && known(w))
+    .map((w) => ({ wcs: w, fromZ: offsets[w]![2], toZ: toolLengthZ(offsets[w]![2] + changeMm) }))
+    .filter((t) => t.toZ !== t.fromZ)
+  if (targets.length === 0) return
+  const chain: OpenWorkOffsetWrite = { ...first, values: {}, axes: [], settled: [] }
+  workOffsetWriteWatch?.(chain)
+  const missed: WcsId[] = []
+  const finish = (): void => {
+    if (missed.length > 0) {
+      store().pushConsole(
+        'rx',
+        guardFixText('toolLengthOffsetsMissed', { change: machineLengthText(changeMm), offsets: missed.join(', ') }),
+        'error',
+      )
+    }
+    settleWorkOffsetWrite(chain, missed.length === 0)
+  }
+  const writeFrom = (index: number): void => {
+    const target = targets[index]
+    if (target === undefined) {
+      finish()
+      return
+    }
+    noteToolLengthZShift(target.wcs, target.toZ)
+    const write = requestWorkOffsetValue(target.wcs, 'Z', target.toZ, c)
+    if (!write) {
+      missed.push(target.wcs, ...targets.slice(index + 1).map((t) => t.wcs))
+      finish()
+      return
+    }
+    write.settled.push((accepted) => {
+      if (!accepted) missed.push(target.wcs)
+      writeFrom(index + 1)
+    })
+  }
+  first.settled.push((accepted) => {
+    if (!accepted) {
+      // The held frame refused it, so the length was not applied at all.
+      settleWorkOffsetWrite(chain, false)
+      return
+    }
+    writeFrom(0)
+  })
+}
+
+/** G49 changes the register and DRO only. */
 function clearGeometryToolLengthOffset(c: MachineController): boolean {
-  const applied = geometryToolLengthOffset
-  if (!applied || applied.controller !== c) return true
-  const currentZ = store().offsets[applied.wcs]?.[2]
-  if (typeof currentZ !== 'number' || !Number.isFinite(currentZ)) return false
-  noteToolLengthZShift(applied.wcs, currentZ - applied.deltaMm)
-  const ok = setWorkOffsetValue(applied.wcs, 'Z', currentZ - applied.deltaMm, c)
-  if (ok) geometryToolLengthOffset = null
-  return ok
+  return setGeometryTloMm(c, 0, null)
 }
 
 /** Mirror locally held modal state into the store (the Control page chip and
@@ -9546,7 +10289,7 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
       // WO-2517: first, so a probe touching outside a touch stops the move on this frame.
       watchProbeInput(scope?.controller ?? null, status)
       followOperatorMotionStop(scope?.controller ?? null, status.state)
-      applyContractStatus(status)
+      applyContractStatus(scope?.controller ? geometryStatus(scope.controller, status) : status)
       if (status.state === 'alarm' || status.inputs?.estop === true) cancelLoadAwaitingMdi('the machine entered alarm or E-STOP')
       scheduleLoadAwaitingMdi()
       const announcement = scope?.homeAnnouncement
@@ -9586,7 +10329,12 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
       if (scope?.controller) settleKeptStopReturn(scope.controller)
     },
     onParserState: (state) => {
-      if (accepts()) store().applyParserState(state)
+      if (!accepts()) return
+      if (scope?.controller?.capabilities.gcodeText && state.feed !== null && state.feed > 0
+        && machineControllerDefinition(controlMachine(useCamStore.getState()))?.axes.some(a => a.travelMin !== undefined || a.travelMax !== undefined)) {
+        mdiHeldFeedMmMin.set(scope.controller, state.feed * (state.units === 'inch' ? 25.4 : 1))
+      }
+      store().applyParserState(keepToolSetHere(state))
     },
     // Contract v4 (WO-426): ConsoleEntry.severity (info/command/warn/error) is
     // the union of every backend's vocabulary and the store now carries all
@@ -9638,6 +10386,10 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
         })
         return
       }
+      if (entry.dir === 'rx' && pauseForBridgeReport(scope?.controller ?? null, entry.text)) {
+        store().pushConsole('rx', PAUSED_MOVE_NOTICE, 'info')
+        return
+      }
       const operatorStop = entry.dir === 'rx'
         ? operatorStopForBridgeReport(scope?.controller ?? null, entry.text)
         : null
@@ -9646,6 +10398,7 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
         return
       }
       if (holdGuardedProbeMiss(scope?.controller ?? null, entry)) return
+      if (entry.dir === 'rx' && reportHeldJogLimitStop(scope?.controller ?? null, entry.text)) return
       store().pushConsole(entry.dir, entry.text, entry.severity)
       const target = scope?.controller
       if (
@@ -9694,6 +10447,7 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
       // WO-1996: only the alarm raised while the guided measure probes is its
       // own miss. One after that is a fault, and a held program ends on it.
       if (guidedMeasure !== null && !guidedMeasure.probing) guidedMeasure.missAlarm = false
+      if (pendingWorkZeroTool !== null && !pendingWorkZeroTool.probing) pendingWorkZeroTool.missAlarm = false
       const machineId = controlMachineId()
       if (positionLost && physicalMachineConnection()) {
         useCamStore.getState().revokeMachineDatum(machineId, null)
@@ -9703,6 +10457,7 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
       // no UI subscriber can observe "position lost" beside a homed gate.
       store().setHomed(controller?.homedThisSession() === true)
       store().setAlarm({ code, message, positionLost })
+      forgetStartToolChange()
       // AND to the console, because that is where this machine's messages go.
       // Operator's standing rule, given four times now: reuse an existing surface,
       // never a new element, and never one that shifts the layout when it
@@ -9719,7 +10474,9 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
         `Alarm${code === null ? '' : ' ' + code}: ${message}${
           positionLost
             ? ' Machine position may be lost - home again before moving.'
-            : message.startsWith(TRAVEL_REFUSAL_PREFIX)
+            : /soft[- ]limit tripped/i.test(message)
+              ? ` ${operatorText('softLimitReopenJogOffAdvice')}`
+              : message.startsWith(TRAVEL_REFUSAL_PREFIX)
               ? travelRefusalNextStep()
               : ' No re-home needed - the position readout shows where the machine is now.'
         }`,
@@ -9816,7 +10573,8 @@ export function buildContractEvents(scope?: BackendEventScope): ControllerEvents
       }
     },
     onOffset: (entry) => {
-      if (accepts()) store().applyOffset(entry)
+      if (accepts()) store().applyOffset(entry.label === 'TLO' && scope?.controller?.capabilities.gcodeText === false
+        ? { label: 'TLO', values: [geometryTloMm(scope.controller)] } : entry)
     },
     // Contract v3 keys a setting however its controller keys them - a string.
     // The store's settings table is a GRBL `$N` dump by construction (the
@@ -9937,6 +10695,8 @@ function applyContractStatus(status: MachineStatus): void {
     status.inputs,
     store().reportedAccessories,
   )
+  // DRO release gate: one boolean test while diagnostics are off.
+  if (droTimingEnabled()) noteDroStatusApplied(status)
   // WO-2234: the listing on screen is the file's, and an MDI line's move ids
   // are not its steps - no file line is highlighted while the line runs.
   store().setExecutingMoveId(
@@ -9985,10 +10745,9 @@ function applyContractStatus(status: MachineStatus): void {
   }
   lastReportedHardwareEstop = hardwareEstop
 
-  // WO-1008/1353: every status frame of a running job is one sample of the path
-  // the machine ACTUALLY flew. Each sample crosses to the analysis worker now,
-  // while the job is streaming; the terminal operator action only sends the
-  // worker a finish message and never walks the recording on this thread.
+  // Sample only the statuses actually applied. Bridge overload coalesces
+  // intermediate positions; path checking cannot recover excursions between
+  // retained samples. Sampling never waits for analysis before publishing DRO.
   recordPathFidelitySample(status)
 
   notifyEstopStatusWaiters(status.state)
@@ -10052,7 +10811,17 @@ function applyContractStatus(status: MachineStatus): void {
  * assumes.
  */
 type PathFidelityArming =
-  | { kind: 'program'; frame: 'work'; text: string; rapidFeedMmMin: number }
+  | {
+      kind: 'program'; frame: 'work'; text: string; rapidFeedMmMin: number
+      /** rc1: the return from a kept stop. The text holds the program's own
+       *  lines from the kept line on, at their own line numbers; the return's
+       *  prelude (reported as move 0) is flown off the modelled path and lands
+       *  on `startPos`, where the program carries on. */
+      resume?: { startPos: MachineVec3; unmodelledMoveIds: readonly number[] }
+      /** The actual prelude and remainder, with controller ids remapped back
+       * to source lines. Text controllers report every prelude block as 0. */
+      fromLine?: { preludeLines: number; startLine: number }
+    }
   /** A job handed over as GEOMETRY - the `loadMoves` route. No derivation is
    *  needed and none is done: these ARE the commanded moves, with the ids the
    *  controller will report back in `status.executingMoveId`. */
@@ -10076,11 +10845,26 @@ type PathFidelityArming =
 let pathFidelityArmed: PathFidelityArming | null = null
 let pathFidelitySamples: PathFidelitySample[] | null = null
 let pathFidelityAnalysis: PathFidelityStreamingAnalysis | null = null
+let pathFidelityStartTask: ReturnType<typeof setTimeout> | null = null
+let pathFidelityStartFrame: number | null = null
+let pathFidelityStartIdle: number | null = null
+let pathFidelityRunOptions: Omit<Parameters<typeof createPathFidelityStreamingAnalysis>[0],
+  'moves' | 'startPos' | 'unmodelledMoveIds' | 'restartsAt'> | null = null
+
+function cancelPathFidelityStart(): void {
+  if (pathFidelityStartTask !== null) clearTimeout(pathFidelityStartTask)
+  if (pathFidelityStartFrame !== null) cancelAnimationFrame(pathFidelityStartFrame)
+  if (pathFidelityStartIdle !== null) cancelIdleCallback(pathFidelityStartIdle)
+  pathFidelityStartTask = null
+  pathFidelityStartFrame = null
+  pathFidelityStartIdle = null
+}
 let pathFidelityRunRefusal: string | null = null
-let pathFidelitySampleCount = 0
+let pathFidelityResumeReached = false
 let pathFidelityFrameChanges: PathFidelityFrameChange[] = []
-let pathFidelityTruncated = false
 let lastPathFidelityReport: PathFidelityReport | null = null
+// A worker may finish after the operator loads or starts another run.
+let pathFidelityRunRevision = 0
 /** WO-3087: an E-STOP (the button or the machine's input) met this run. */
 let pathFidelityEndedByEstop = false
 
@@ -10201,9 +10985,6 @@ function pathFidelityExcursionLimit(frames: number, rejoined: boolean): string {
  */
 let pathToleranceMm: number | null = null
 
-/** A job cannot record forever. ~30 minutes at a 32 ms poll. */
-const PATH_FIDELITY_SAMPLE_CAP = 60_000
-
 /**
  * ARM THE CHECK FROM THE PROGRAM THE PRODUCT JUST LOADED.
  *
@@ -10215,6 +10996,7 @@ const PATH_FIDELITY_SAMPLE_CAP = 60_000
  * position.
  */
 function armPathFidelityFromProgram(text: string): void {
+  clearPathFidelity()
   pathFidelityArmed = {
     kind: 'program',
     frame: 'work',
@@ -10258,6 +11040,7 @@ export function armPathFidelityFromMoves(
   frame: 'work' | 'machine',
   startPosition?: MachineVec3,
 ): void {
+  clearPathFidelity()
   pathFidelityArmed = {
     kind: 'geometry',
     frame,
@@ -10455,24 +11238,22 @@ export function stagedGeometryProgramPath(): {
 
 /** Arm a REFUSAL: this run cannot be scored, and here is why in one sentence. */
 function refusePathFidelity(refusal: string): void {
+  clearPathFidelity()
   pathFidelityArmed = { kind: 'refused', frame: 'machine', refusal }
 }
 
-const RUN_FROM_LINE_NOT_CHECKED =
-  'this run was started part way through the program, so what the machine was given is a '
-  + 'prelude plus a slice rather than the program that was loaded, and the path check has '
-  + 'no commanded path for it.'
-
 /** Forget any armed queue - a new program, or a backend swap. */
 export function clearPathFidelity(): void {
+  cancelPathFidelityStart()
+  pathFidelityRunRevision++
+  lastPathFidelityReport = null
   pathFidelityArmed = null
   pathFidelityAnalysis?.dispose()
   pathFidelityAnalysis = null
   pathFidelityRunRefusal = null
+  pathFidelityResumeReached = false
   pathFidelitySamples = null
-  pathFidelitySampleCount = 0
   pathFidelityFrameChanges = []
-  pathFidelityTruncated = false
   pathFidelityExcursion = null
   pathFidelityExcursionFrames = 0
 }
@@ -10516,7 +11297,7 @@ export function refreshPathToleranceFromMachine(): void {
   const machine = controlMachine(useCamStore.getState())
   const typed = machine
     ? controllerSettingNumber(
-      machine.controllerDefinition?.settings, machine.controller, UCCNC_LINEAR_ERROR_KEY,
+      machineControllerDefinition(machine)?.settings, machine.controller, UCCNC_LINEAR_ERROR_KEY,
     )
     : null
   const raw = machine && typed === null
@@ -10536,14 +11317,24 @@ export function pathFidelityReport(): PathFidelityReport | null {
 }
 
 function beginPathFidelityRun(): void {
+  cancelPathFidelityStart()
+  pathFidelityRunRevision++
+  lastPathFidelityReport = null
   pathFidelityAnalysis?.dispose()
   pathFidelityAnalysis = null
   pathFidelityEndedByEstop = false
   pathFidelityRunRefusal = null
   pathFidelitySamples = []
-  pathFidelitySampleCount = 0
+  // Freeze the same run metadata the formerly synchronous setup consumed.
+  pathFidelityRunOptions = {
+    reportsExecutingMoveId: controller?.capabilities.executingMoveId === true,
+    toleranceMm: pathToleranceMm,
+    commandedFrame: pathFidelityArmed?.frame ?? 'machine',
+    workFrame: store().activeWcs ?? null,
+    maxPhysicalTravelMmMin: controller?.statusFramesAreSynthetic?.() === true
+      ? null : pathFidelityPhysicalCeilingMmMin(),
+  }
   pathFidelityFrameChanges = []
-  pathFidelityTruncated = false
   pathFidelityExcursion = null
   pathFidelityExcursionFrames = 0
   // WHERE THE MACHINE IS THE INSTANT THE JOB STARTS, as its own first sample.
@@ -10552,6 +11343,7 @@ function beginPathFidelityRun(): void {
   // a poll interval late, by which time the machine has already left it. This
   // is the same `MachineStatus` a poll would deliver, read one call earlier.
   const start = controller?.status()
+  // Preserve the opening position now; worker setup can wait for a DRO paint.
   if (start !== undefined) recordPathFidelitySample(start)
 }
 
@@ -10560,10 +11352,6 @@ function recordPathFidelitySample(status: MachineStatus): void {
   if (status.inputs?.estop === true) pathFidelityEndedByEstop = true
   if (pathFidelityExcursionOwns(status)) {
     pathFidelityExcursionFrames++
-    return
-  }
-  if (pathFidelitySampleCount >= PATH_FIDELITY_SAMPLE_CAP) {
-    pathFidelityTruncated = true
     return
   }
   const sample: PathFidelitySample = {
@@ -10579,10 +11367,55 @@ function recordPathFidelitySample(status: MachineStatus): void {
   // less work is not the offset; the check needs it only to find the origin.
   const rotation = controller ? controllerWorkRotation(controller, status) : statusWorkRotation(status)
   if (rotation !== 0) sample.workRotationDeg = rotation
-  pathFidelitySampleCount++
+  // rc1: on a kept-stop return, every frame before the program's own first
+  // line runs belongs to the return's prelude (move 0), however the controller
+  // labelled it - the tool is still where the operator left it.
+  const armed = pathFidelityArmed
+  if (armed?.kind === 'program' && armed.resume && !pathFidelityResumeReached) {
+    if ((sample.executingMoveId ?? 0) > 0) pathFidelityResumeReached = true
+    else sample.executingMoveId = 0
+  }
   if (pathFidelityAnalysis === null) {
-    pathFidelitySamples.push(sample)
-    startPathFidelityAnalysis(false)
+    const frame = pathFidelityArmed?.frame ?? 'machine'
+    const hasPosition = frame === 'work' ? sample.workPos != null : sample.machinePos !== null
+    const last = pathFidelitySamples[pathFidelitySamples.length - 1]
+    if (!hasPosition && last && (frame === 'work' ? last.workPos == null : last.machinePos == null)) {
+      // Compact only consecutive missing-position frames. A valid opening
+      // must not absorb them while the diagnostic worker waits for paint.
+      last.unpositionedCount = (last.unpositionedCount ?? 1) + 1
+    } else pathFidelitySamples.push(sample)
+    // The local fallback has no worker startup cost. Bound retention if a
+    // background tab starves frame/idle callbacks without losing any sample.
+    if (typeof Worker === 'undefined' || pathFidelitySamples.length >= 256) {
+      cancelPathFidelityStart()
+      startPathFidelityAnalysis(false)
+      return
+    }
+    // Resolving the commanded path and starting its worker can be expensive.
+    // Keep it out of the status delivery task; capture the sample above now.
+    if (pathFidelityStartTask === null && pathFidelityStartFrame === null && pathFidelityStartIdle === null) {
+      const revision = pathFidelityRunRevision
+      const start = () => {
+        pathFidelityStartFrame = null
+        const initialize = () => {
+          pathFidelityStartTask = null
+          if (revision === pathFidelityRunRevision) startPathFidelityAnalysis(false)
+        }
+        if (typeof requestIdleCallback === 'function') {
+          // This diagnostic setup is not a paint task. Keep its worker/path
+          // preparation in browser idle time; samples are retained above.
+          pathFidelityStartIdle = requestIdleCallback(() => {
+            pathFidelityStartIdle = null
+            initialize()
+          }, { timeout: 1000 })
+        } else pathFidelityStartTask = setTimeout(initialize, 0)
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        pathFidelityStartFrame = requestAnimationFrame(() => {
+          pathFidelityStartFrame = requestAnimationFrame(start)
+        })
+      } else start()
+    }
   } else {
     pathFidelityAnalysis.addSample(sample)
   }
@@ -10638,16 +11471,39 @@ function resolveCommandedPath(
       refusal: null,
     }
   }
-  return commandedPathFromProgram(armed.text, {
+  if (armed.resume) {
+    const path = commandedPathFromProgram(armed.text, {
+      rapidFeedMmMin: armed.rapidFeedMmMin,
+      toolLengthMm: (h) => toolLengthAgainstWorkZeroTool(resolveG43ToolLengthMm(h).deltaMm),
+      initialToolLengthMm: store().tlo ?? 0, currentTool: store().activeTool,
+      startPos: { ...armed.resume.startPos },
+    })
+    return { ...path, unmodelledMoveIds: [...armed.resume.unmodelledMoveIds, ...path.unmodelledMoveIds] }
+  }
+  const path = commandedPathFromProgram(armed.text, {
     rapidFeedMmMin: armed.rapidFeedMmMin,
+    toolLengthMm: (h) => toolLengthAgainstWorkZeroTool(resolveG43ToolLengthMm(h).deltaMm),
+    initialToolLengthMm: store().tlo ?? 0, currentTool: store().activeTool,
     startPos: first,
+    restartPreludeLines: armed.fromLine?.preludeLines,
   })
+  if (!armed.fromLine) return path
+  const { preludeLines, startLine } = armed.fromLine
+  const sourceId = (id: number) => id <= preludeLines ? 0 : id - preludeLines + startLine - 1
+  return {
+    ...path,
+    moves: path.moves.map(move => ({ ...move, id: sourceId(move.id) })),
+    // Text controllers cannot distinguish individual prelude moves. Derive
+    // them for modal/position reconstruction, and score the source blocks.
+    unmodelledMoveIds: [0, ...path.unmodelledMoveIds.map(sourceId)],
+    ...(path.restartsAt ? { restartsAt: path.restartsAt.map(at => ({ ...at, moveId: sourceId(at.moveId) })) } : {}),
+  }
 }
 
 function pathFidelityPhysicalCeilingMmMin(): number | null {
   const machine = controlMachine(useCamStore.getState())
   const rates: number[] = []
-  for (const axis of machine?.controllerDefinition?.axes ?? []) {
+  for (const axis of machineControllerDefinition(machine)?.axes ?? []) {
     if (axis.enabled && Number.isFinite(axis.maxVelocity) && axis.maxVelocity > 0) {
       rates.push(axis.maxVelocity)
     }
@@ -10683,29 +11539,20 @@ function startPathFidelityAnalysis(force: boolean): void {
     startPos: commanded.startPos,
     unmodelledMoveIds: commanded.unmodelledMoveIds,
     ...(commanded.restartsAt ? { restartsAt: commanded.restartsAt } : {}),
-    reportsExecutingMoveId: controller?.capabilities.executingMoveId === true,
-    toleranceMm: pathToleranceMm,
-    commandedFrame: armed?.frame ?? 'machine',
-    // WO-1667: positions in the report name the work frame they are in.
-    workFrame: store().activeWcs ?? null,
-    // The simulator advances an interpolated arc on fake-timer ticks and is
-    // not physical telemetry. Apply the impossible-speed instrument only to a
-    // controller whose status frames came from hardware.
-    maxPhysicalTravelMmMin: controller?.statusFramesAreSynthetic?.() === true
-      ? null
-      : pathFidelityPhysicalCeilingMmMin(),
+    ...pathFidelityRunOptions!,
   })
+  for (const change of pathFidelityFrameChanges) pathFidelityAnalysis.addFrameChange?.(change)
   for (const sample of pending) pathFidelityAnalysis.addSample(sample)
   pending.length = 0
 }
 
 function finishPathFidelityRun(): void {
+  cancelPathFidelityStart()
   if (pathFidelitySamples === null) return
   startPathFidelityAnalysis(true)
   const analysis = pathFidelityAnalysis
   const refusal = pathFidelityRunRefusal
   const frameChanges = pathFidelityFrameChanges
-  const truncated = pathFidelityTruncated
   const excursionLimit = pathFidelityExcursionFrames > 0
     ? pathFidelityExcursionLimit(pathFidelityExcursionFrames, pathFidelityExcursion === null)
     : null
@@ -10717,20 +11564,20 @@ function finishPathFidelityRun(): void {
   pathFidelitySamples = null
   pathFidelityAnalysis = null
   pathFidelityRunRefusal = null
-  pathFidelitySampleCount = 0
   pathFidelityFrameChanges = []
-  pathFidelityTruncated = false
   pathFidelityExcursion = null
   pathFidelityExcursionFrames = 0
   if (analysis === null) return
 
-  // The lifecycle callback ends here. The unchanged full analysis runs in the
-  // worker, and reporting resumes only after its result comes back.
+  // The lifecycle callback ends here. The worker closes its running result,
+  // and reporting resumes only after its result comes back.
+  const revision = pathFidelityRunRevision
   void analysis.finish(frameChanges).catch((error) => pathFidelityCannotAssess(
     'the path analysis failed ('
       + (error instanceof Error ? error.message : String(error))
       + '), so this run was not measured.',
   )).then((scored) => {
+    if (revision !== pathFidelityRunRevision) return
     const analysed: PathFidelityReport = excursionLimit === null
       ? scored
       : { ...scored, limits: [...scored.limits, excursionLimit] }
@@ -10742,12 +11589,7 @@ function finishPathFidelityRun(): void {
             reason: refusal,
             headline: 'Path check: CANNOT ASSESS - ' + refusal,
           }
-    // A TRUNCATED RECORDING MAY NOT READ AS CLEAN (truncatedPathFidelityReport).
-    reportPathFidelity(
-      truncated ? truncatedPathFidelityReport(report, PATH_FIDELITY_SAMPLE_CAP) : report,
-      brief,
-      estopped,
-    )
+    reportPathFidelity(report, brief, estopped)
   })
 }
 
@@ -10874,13 +11716,19 @@ function reportPathFidelity(
   if (estopped && lines[0]?.severity !== 'error') return
   if (brief !== null) {
     const limit = brief.atTravelLimit[0]
-    if (report.verdict === 'clean' && limit !== undefined) {
-      store().pushConsole('rx', `${fmtMachineDiagnostic(report.headline, machineDisplayUnits())} ${describeBriefTravelLimit(limit)}`, 'info')
-    } else if (report.verdict !== 'clean' && lines[0] !== undefined) {
-      store().pushConsole('rx', lines[0].text, lines[0].severity)
+    // Sweep 11-18 O-a: one typed move prints a path-check row only for a
+    // measured departure. A CANNOT CONFIRM / CANNOT ASSESS about a move that
+    // short reads as a failure after an obvious task; it stays in the report.
+    const departure = briefPathFidelityConsoleLine(report)
+    if (departure !== null) {
+      store().pushConsole('rx', fmtMachineDiagnostic(departure.text, machineDisplayUnits()), departure.severity)
+    } else if (limit !== undefined) {
+      store().pushConsole('rx', report.verdict === 'clean'
+        ? `${fmtMachineDiagnostic(report.headline, machineDisplayUnits())} ${describeBriefTravelLimit(limit)}`
+        : describeBriefTravelLimit(limit), 'info')
     }
-    // A clean brief run with no limit reached prints NOTHING - the row would
-    // not earn its place.
+    // A brief run with no departure and no limit reached prints NOTHING - the
+    // row would not earn its place.
   } else if (lines[0] !== undefined) {
     // WO-2008: ONE summary line (COHESION-STANDARD 13.2). The per-span rows and
     // the standing "limit:" rows are detail; they stay in the report
@@ -10968,8 +11816,10 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
   controller = next
   scope.controller = next
   scope.phase = next.connectionPhase()
+  if (next.capabilities.gcodeText === false) store().applyOffset({ label: 'TLO', values: [geometryTloMm(next)] })
   beginBackendGeneration(scope)
   installLiveSpindleOverrideRouting(next)
+  installGeometryTloRouting(next)
   installAppRapidOverrideRouting(next)
   // WO-1349: homing is motion too. JogPanel calls these controller methods
   // directly, so enforce the session E-STOP latch here at the common backend
@@ -11042,6 +11892,53 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
   // so a step pressed while an earlier one is still moving is measured from
   // there, not from where the axis happens to be.
   const queuedJogEnds: Partial<Record<'x' | 'y' | 'z', { endMm: number; sentAtMs: number }>> = {}
+  /** One axis of a relative jog measured against the soft limits (and a
+   *  separate travel area): where it starts from (`baseMm`, the queued end of
+   *  steps still moving), and whether it fits, is shortened or is at the
+   *  limit. Null step: nothing to judge it against. Shared by `jog` and
+   *  `jogVector` (Owner 11-27), so both read the same limits. */
+  const softLimitStepFor = (axis: string, deltaMm: number): {
+    step: JogSoftLimitStep | null
+    baseMm: number | null
+    atTravelBoundary: boolean
+  } => {
+    const key = axis.toLowerCase()
+    let step: JogSoftLimitStep | null = null
+    let baseMm: number | null = null
+    let atTravelBoundary = false
+    if ((key === 'x' || key === 'y' || key === 'z') && Number.isFinite(deltaMm)
+      && (!controllerSoftLimitsSwitchedOff(controlMachine(useCamStore.getState()))
+        || machineControllerDefinition(controlMachine(useCamStore.getState()))?.axes.some(a => a.axis.toLowerCase() === key && (a.travelMin !== undefined || a.travelMax !== undefined)))) {
+      const motion = currentResolvedMachineMotion().axes[key]
+      const configured = machineControllerDefinition(controlMachine(useCamStore.getState()))?.axes.find(a => a.axis.toLowerCase() === key)
+      const range = configured && (configured.travelMin !== undefined || configured.travelMax !== undefined)
+        ? motion.effective : motion.controller
+      const at = next.status().machinePos?.[key]
+      if (range && typeof at === 'number' && Number.isFinite(at)) {
+        const queued = queuedJogEnds[key]
+        const stillQueued = queued !== undefined
+          && (MOVING_STATES.has(next.machineState()) || sessionElapsedNowMs() - queued.sentAtMs < JOG_QUEUE_SETTLE_MS)
+        if (!stillQueued) delete queuedJogEnds[key]
+        baseMm = stillQueued
+          ? (deltaMm > 0 ? Math.max(at, queued!.endMm) : Math.min(at, queued!.endMm))
+          : at
+        const soft = motion.softBoundary ?? motion.controller
+        atTravelBoundary = Boolean(motion.travelArea && (!soft || (deltaMm > 0 ? range.max < soft.max : range.min > soft.min)))
+        step = jogStepWithinSoftLimits(baseMm, deltaMm, range, atTravelBoundary ? 0 : JOG_SOFT_LIMIT_MARGIN_MM)
+      }
+    }
+    return { step, baseMm, atTravelBoundary }
+  }
+  const sayAtSoftLimit = (axis: string, limitMm: number, atTravelBoundary: boolean) => {
+    store().pushConsole('tx', atTravelBoundary
+      ? operatorText('jogAtTravelLimit', { axis: axis.toUpperCase(), limit: machineLengthText(limitMm) })
+      : guardFixText('jogAtSoftLimit', { axis: axis.toUpperCase(), limit: machineLengthText(limitMm) }), 'warn')
+  }
+  const sayShortenedAtSoftLimit = (axis: string, limitMm: number, atTravelBoundary: boolean) => {
+    store().pushConsole('tx', atTravelBoundary
+      ? operatorText('jogShortenedToTravelLimit', { axis: axis.toUpperCase(), limit: machineLengthText(limitMm) })
+      : guardFixText('jogStoppedAtSoftLimit', { axis: axis.toUpperCase(), limit: machineLengthText(limitMm) }), 'warn')
+  }
   const jog = next.jog.bind(next)
   next.jog = (axis, deltaMm, feedMmMin) => announceManualMotionIntent('jog', `Jog ${axis}`, () => {
     if (estopNeedsReset()) {
@@ -11054,24 +11951,9 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
       return false
     }
     const key = axis.toLowerCase()
-    let step: JogSoftLimitStep | null = null
-    let baseMm: number | null = null
-    if ((key === 'x' || key === 'y' || key === 'z') && Number.isFinite(deltaMm)) {
-      const range = currentResolvedMachineMotion().axes[key].controller
-      const at = next.status().machinePos?.[key]
-      if (range && typeof at === 'number' && Number.isFinite(at)) {
-        const queued = queuedJogEnds[key]
-        const stillQueued = queued !== undefined
-          && (MOVING_STATES.has(next.machineState()) || sessionElapsedNowMs() - queued.sentAtMs < JOG_QUEUE_SETTLE_MS)
-        if (!stillQueued) delete queuedJogEnds[key]
-        baseMm = stillQueued
-          ? (deltaMm > 0 ? Math.max(at, queued!.endMm) : Math.min(at, queued!.endMm))
-          : at
-        step = jogStepWithinSoftLimits(baseMm, deltaMm, range)
-      }
-    }
+    const { step, baseMm, atTravelBoundary } = softLimitStepFor(axis, deltaMm)
     if (step?.kind === 'at-limit') {
-      store().pushConsole('tx', `Jog ${axis.toUpperCase()} not sent: ${axis.toUpperCase()} is at its soft limit (${machineLengthText(step.limitMm)}).`, 'warn')
+      sayAtSoftLimit(axis, step.limitMm, atTravelBoundary)
       return true
     }
     const sendMm = step?.kind === 'clamped' ? step.deltaMm : deltaMm
@@ -11079,14 +11961,69 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
       if (baseMm !== null && (key === 'x' || key === 'y' || key === 'z')) {
         queuedJogEnds[key] = { endMm: baseMm + sendMm, sentAtMs: sessionElapsedNowMs() }
       }
-      if (step?.kind === 'clamped') {
-        store().pushConsole('tx', `Jog stopped at the ${axis.toUpperCase()} soft limit (${machineLengthText(step.limitMm)}).`, 'warn')
-      }
+      if (step?.kind === 'clamped') sayShortenedAtSoftLimit(axis, step.limitMm, atTravelBoundary)
       return true
     }
     sayJogRefused(`Jog ${axis}`, controllerJogRefusal(next, axis, sendMm))
     return false
   })
+  // Owner 11-27 (proportional gamepad on GRBL): the held vector jog's steps
+  // pass the same gates as a single-axis step - E-STOP latch, kept stop,
+  // paused-program lock, soft limits. Each axis is judged as `jog` judges it;
+  // the WHOLE line is shortened by the tightest axis, so the direction the
+  // stick asked for is kept and no axis passes its limit. An axis already at
+  // its limit (pushed into it) holds every axis: the line is not bent along
+  // the wall.
+  if (next.jogVector) {
+    const jogVector = next.jogVector.bind(next)
+    next.jogVector = (deltaMm, feedMmMin) => {
+      const axes = (['X', 'Y', 'Z'] as const).filter((a) => {
+        const d = deltaMm[a]
+        return d !== undefined && Number.isFinite(d) && d !== 0
+      })
+      const what = `Jog ${axes.join(' ')}`
+      return announceManualMotionIntent('jog', what, () => {
+        if (estopNeedsReset()) {
+          sayJogRefused(what)
+          return false
+        }
+        if (axes.length === 0) return false
+        if (commandThroughKeptStop(next, what, () => { next.jogVector!(deltaMm, feedMmMin) }, true)) return true
+        if (pausedProgramKeepsItsLock(next)) {
+          sayJogRefused(what, PAUSED_PROGRAM_JOG_LOCK)
+          return false
+        }
+        let share = 1
+        const judged = axes.map((axis) => ({ axis, delta: deltaMm[axis]!, ...softLimitStepFor(axis, deltaMm[axis]!) }))
+        let tightest: (typeof judged)[number] | null = null
+        for (const j of judged) {
+          const own = j.step?.kind === 'at-limit' ? 0 : j.step?.kind === 'clamped' ? j.step.deltaMm / j.delta : 1
+          if (own < share) {
+            share = Math.max(0, own)
+            tightest = j
+          }
+        }
+        if (tightest !== null && share <= 0) {
+          if (tightest.step && tightest.step.kind !== 'send') sayAtSoftLimit(tightest.axis, tightest.step.limitMm, tightest.atTravelBoundary)
+          return true
+        }
+        const send: Partial<Record<'X' | 'Y' | 'Z', number>> = {}
+        for (const j of judged) send[j.axis] = j.delta * share
+        if (jogVector(send, feedMmMin)) {
+          for (const j of judged) {
+            const key = j.axis.toLowerCase() as 'x' | 'y' | 'z'
+            if (j.baseMm !== null) queuedJogEnds[key] = { endMm: j.baseMm + send[j.axis]!, sentAtMs: sessionElapsedNowMs() }
+          }
+          if (tightest !== null && tightest.step && tightest.step.kind !== 'send') {
+            sayShortenedAtSoftLimit(tightest.axis, tightest.step.limitMm, tightest.atTravelBoundary)
+          }
+          return true
+        }
+        sayJogRefused(what, controllerJogRefusal(next, axes[0], send[axes[0]]!))
+        return false
+      })
+    }
+  }
   // WO-3258: the release of a held jog is a stop, never a new request; so is
   // the native jog's own stop. jogHold is neither - it only keeps a jog going.
   const forgetQueuedJogs = () => { delete queuedJogEnds.x; delete queuedJogEnds.y; delete queuedJogEnds.z }
@@ -11119,7 +12056,12 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
           return Promise.resolve(false)
         }
         return jogStartContinuous(...args).then((ok) => {
-          if (!ok) sayJogRefused(`Jog ${String(args[0])}`, controllerJogRefusal(next, args[0], null))
+          // A bounded start (travelLimitMm) is refused with the controller's own
+          // sentence ("... is at its travel edge (730)."), already on the console
+          // once; a second generic line would say the same thing twice.
+          // Operator 11-21 (mixing): a refused speed change (follow) means the
+          // hold was already stopped, and that stop said so; nothing more here.
+          if (!ok && args[3] === undefined && args[4]?.follow !== true) sayJogRefused(`Jog ${String(args[0])}`, controllerJogRefusal(next, args[0], null))
           return ok
         })
       })
@@ -11173,6 +12115,9 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
   const startJob = next.startJob.bind(next)
   next.startJob = () => announceManualMotionIntent('program', 'Cycle Start', () => {
     if (refuseUnderEstopLatch('Cycle Start')) return false
+    if (!releaseToolChangeHold(next)) return false
+    const requested = startRequestedLine()
+    if (requested !== null) return requested
     restateSetupContinuation(next)
     if (pathFidelityArmed) geometryStepMotionSeen.delete(pathFidelityArmed)
     return runWithGeometryProgramSpindle(next, () => {
@@ -11220,6 +12165,8 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
   const resumeJob = next.resumeJob.bind(next)
   next.resumeJob = () => announceManualMotionIntent('program', 'Resume', () => {
     if (refuseUnderEstopLatch('Resume')) return false
+    const requested = startRequestedLine()
+    if (requested !== null) return requested
     // WO-2259: a held tool-change park owns this press, whichever door it came by.
     if (guidedParkPausedByOperator(next)) return carryOnGuidedPark(next, cycleResume)
     if (programClampPauseBlocksCycleStart(next)) return refuseCycleStartAtClampPause('Cycle Start')
@@ -11238,6 +12185,8 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
   const cycleResume = next.cycleResume.bind(next)
   next.cycleResume = () => announceManualMotionIntent('program', 'Cycle Start', () => {
     if (refuseUnderEstopLatch('Cycle Start')) return false
+    const requested = startRequestedLine()
+    if (requested !== null) return requested
     // WO-2600: Main's CYCLE START also carries on this retained probe move.
     if (isProbeCyclePaused()) { resumeProbing(); return true }
     // WO-2239: the controller's own tool change, typed in a kept stop, is
@@ -11263,6 +12212,8 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
   const stepJob = next.stepJob.bind(next)
   next.stepJob = () => announceManualMotionIntent('program', 'Single block step', () => {
     if (refuseUnderEstopLatch('Single block step')) return false
+    const requested = startRequestedLine(true)
+    if (requested !== null) return requested
     // WO-1790: the first Single Block press is a program START and therefore
     // carries the same datum prerequisite as ordinary Cycle Start. Ask here,
     // before a reread, tool-change release or spindle command; later steps
@@ -11376,12 +12327,28 @@ function installBackend(next: MachineController, scope: BackendEventScope): void
   backendResetUnsubscribe = next.subscribeResetInProgress(() => {
     if (!acceptsBackendEvent(scope)) return
     for (const listener of resetInProgressListeners) listener()
+    // P3 (11-13): a parts run staged at Load but never started has no cycle to
+    // end. The reset behind CLEAR flushes the staged part, so the run is dropped
+    // (as an alarm drops it, publishProgramDroppedByAlarm) with no end line and
+    // no failed cycle. A file-door program is staged again from part 1 at the
+    // first Idle after the reset (restageProgramDroppedByAlarm), as after an alarm.
+    if (programPartsRun?.controller === next && !programPartsRun.started && next.resetInProgress()) {
+      clearProgramClampPauseForRun(programPartsRun)
+      programPartsRun = null
+      const s = store()
+      const reload = toolpathProgramReload
+      if (s.job.phase === 'ready' && s.programText === null && reload?.controller === next && reload.name === s.job.name) {
+        store().applyJobProgress({ ...next.jobProgress(), phase: 'empty' })
+        programDroppedByAlarm = { controller: next, reload }
+      }
+    }
     if (programPartsRun?.controller === next && next.resetInProgress()) {
-      const reason = stopResetRequestedForProgramParts
+      const byStopReset = stopResetRequestedForProgramParts
+      const reason = byStopReset
         ? programPartsStopResetReason(next)
         : 'Program parts ended; the controller was not ready to load the next part.'
       stopResetRequestedForProgramParts = false
-      endProgramParts(reason, 'stopped', null, 'info')
+      endProgramParts(reason, 'stopped', null, 'info', true, undefined, byStopReset)
     }
   })
   for (const listener of resetInProgressListeners) listener()
@@ -11401,6 +12368,9 @@ function noteMotionStop(kind: MotionStopKind, ctrl: MachineController): void {
   // a soft reset; the simulator's, WO-2863). A controller with no text reader
   // has its program spindle stopped through commandSpindle, which records it.
   if (kind === 'estop' || ctrl.capabilities.gcodeText) recordCommandedSpindle('off')
+  // The operator's Stop, Reset and E-STOP end the start's tool change: the next start owes it
+  // again. The session's own stop (the change's park itself) does not.
+  if (!sessionStopInProgress || kind === 'estop') forgetStartToolChange()
   for (const listener of [...motionStopListeners]) listener(kind)
 }
 
@@ -12302,8 +13272,8 @@ function setMachineSpindleLinkApplyInFlight(machineId: string, inFlight: boolean
   for (const listener of spindleLinkApplyListeners) listener()
 }
 
-/** A bridge receipt can replace operational values, but it cannot establish
- * inverter verification or rewrite where the app-owned document came from. */
+/** A bridge receipt can replace operational values, but it cannot rewrite
+ * where the app-owned document came from. */
 function machineOwnedVfdReceipt(
   sent: MachineSpindleLinkDefinition,
   received: VfdDefinition,
@@ -12327,8 +13297,12 @@ function machineOwnedVfdReceipt(
     : received.requiredParameters
   return withFollowedParameters({
     ...received,
+    ...(sent.libraryProfileId === undefined ? {} : {
+      libraryProfileId: sent.libraryProfileId,
+      libraryProfileName: sent.libraryProfileName,
+      libraryProfileSignature: sent.libraryProfileSignature,
+    }),
     requiredParameters,
-    verified: sent.verified,
     provenance: sent.provenance,
     ...directionChoice,
   })
@@ -12562,7 +13536,6 @@ export async function changeMachineVfdLinkTransport(
   const outcome = await applyMachineSpindleLinkDefinition(machineId, {
     ...definition,
     link,
-    verified: false,
     provenance: { kind: 'edited-here', source: `LienCAM machine ${machineId}` },
   } as MachineSpindleLinkDefinition)
   if (outcome.stored) {
@@ -12586,7 +13559,6 @@ export async function setMachineVfdRequiredParameters(
   const outcome = await applyMachineSpindleLinkDefinition(machineId, {
     ...definition,
     requiredParameters: rows,
-    verified: false,
     provenance: { kind: 'edited-here', source: `LienCAM machine ${machineId}` },
   } as MachineSpindleLinkDefinition)
   if (outcome.stored) spindleConsole(`Spindle link ${what}.`, 'info')
@@ -12612,7 +13584,6 @@ export async function setMachineVfdRunStateValues(
       ...definition.registers,
       runState: { ...definition.registers.runState, values: rows },
     },
-    verified: false,
     provenance: { kind: 'edited-here', source: `LienCAM machine ${machineId}` },
   } as MachineSpindleLinkDefinition)
   if (outcome.stored) spindleConsole(`Spindle link ${what}.`, 'info')
@@ -12642,7 +13613,6 @@ export async function setMachineVfdFaultCodeRegister(
   const outcome = await applyMachineSpindleLinkDefinition(machineId, {
     ...definition,
     registers,
-    verified: false,
     provenance: { kind: 'edited-here', source: `LienCAM machine ${machineId} - ${what}` },
   } as unknown as MachineSpindleLinkDefinition)
   if (outcome.stored) spindleConsole(`Spindle link ${what}.`, 'info')
@@ -12847,6 +13817,13 @@ async function syncSpindleLinkOnConnect(
   }
 
   const stored = machine.spindleLinkDefinition
+  if (stored != null) {
+    const simulatorSkip = target.simulatedSpindleLinkSkipReason(stored)
+    if (simulatorSkip !== null) {
+      spindleConsole(simulatorSkip, 'info')
+      return
+    }
+  }
   if (stored === null || stored === undefined) {
     // No link in the definition. A bridge that says it holds none has nothing
     // to close; any other is told, and an older bridge that cannot hear it
@@ -12995,6 +13972,14 @@ export function simulatedProbeTipRadiusMm(machineId: string, activeTool: number 
   return diaMm !== null && Number.isFinite(diaMm) && diaMm > 0 ? diaMm / 2 : 0
 }
 
+/** Part contact deflects a mounted probe, not a cutting tool. Resolve the
+ *  same library entry as the simulated tip radius, including table diameter. */
+export function simulatedMountedToolIsProbe(machineId: string, activeTool: number | null = store().activeTool): boolean {
+  if (activeTool === null) return false
+  const tableDiaMm = findTool(useMachineToolTable.getState().tableFor(machineId), activeTool)?.dia ?? null
+  return loadedProbeTool(activeTool, useCamStore.getState().toolLibrary ?? [], tableDiaMm) !== null
+}
+
 async function connectSimulatorRegistryBackend(context: BackendConnectContext): Promise<MachineController> {
   const cam = useCamStore.getState()
   const sessionMachine = context.machine
@@ -13024,15 +14009,17 @@ async function connectSimulatorRegistryBackend(context: BackendConnectContext): 
   const installed = context.install((events) => new SimulatedController(events, {
     dialect: declaredController.ok ? declaredController.dialect : undefined,
     cutTimeMotion: machineCutTimeMotion(sessionMachine),
-    controlAxes: enabledControlAxes(sessionMachine.controllerDefinition),
+    toolLengthsMm: () => Object.fromEntries(useMachineToolTable.getState().tableFor(sessionMachine.id).tools
+      .map((entry) => [entry.tool, toolLengthAgainstWorkZeroTool(resolveG43ToolLengthMm(entry.tool).deltaMm)])),
+    controlAxes: enabledControlAxes(machineControllerDefinition(sessionMachine)),
     programHomeRequiredAxes: programHomeRequiredAxes(sessionMachine),
     motion: simulatorMotion,
-    outputs: sessionMachine.controllerDefinition?.outputs ?? [],
+    outputs: machineControllerDefinition(sessionMachine)?.outputs ?? [],
     macros: { macroMCodeRange: sessionMachine.macroMCodeRange, macros: sessionMachine.macros },
-    travelMm: sessionMachine.travel,
+    travelMm: machineTravel(sessionMachine),
     homeConvention: machineHomeConvention(sessionMachine),
     limitWiring: Object.fromEntries((['X', 'Y', 'Z'] as const).map((axis) => {
-      const definition = sessionMachine.controllerDefinition?.axes.find(
+      const definition = machineControllerDefinition(sessionMachine)?.axes.find(
         (candidate) => candidate.axis === axis && candidate.enabled,
       )
       return [axis, {
@@ -13059,6 +14046,7 @@ async function connectSimulatorRegistryBackend(context: BackendConnectContext): 
     // WO-2779: the probe touches with the tool in the spindle's radius, so a
     // side touch stops one radius short of the wall as on the machine.
     probeTipRadiusMm: () => simulatedProbeTipRadiusMm(sessionMachine.id),
+    mountedToolIsProbe: () => simulatedMountedToolIsProbe(sessionMachine.id),
   }))
   simulatedController = installed.controller
   await installed.controller.connect({ kind: 'none' })
@@ -13221,8 +14209,8 @@ export async function connectMachine(kind: RegistryConnectionKind, baudRate?: nu
     && (installedGeneration === null || backendGenerationIsCurrent(installedGeneration))
   const cam = useCamStore.getState()
   const machine = controlMachine(cam)
-  const definitionProblems = machine.controllerDefinition
-    ? validateControllerDefinition(machine.controllerDefinition)
+  const definitionProblems = machineControllerDefinition(machine)
+    ? validateControllerDefinition(machineControllerDefinition(machine)!)
     : []
   if (definitionProblems.length > 0) {
     throw new Error(
@@ -13262,7 +14250,16 @@ export async function connectMachine(kind: RegistryConnectionKind, baudRate?: nu
         return { controller: next, isCurrent: continuationIsCurrent }
       },
     })
-
+    // F28: a post sent while disconnected used the text door. Once the
+    // backend declares a staged-program route, load that same file through
+    // the connected Send to Control door. This stages only; it never starts.
+    if (continuationIsCurrent() && controller?.connectionPhase() === 'connected'
+      && controllerNeedsToolpathProgram()) {
+      const loaded = store()
+      if (loaded.programText !== null) {
+        loadGcodeFile(loaded.job.name ?? 'program', loaded.programText, loaded.programContext)
+      }
+    }
   } catch (error) {
     if (!continuationIsCurrent()) return
     useMachineControl.getState().setConnectionKind(null)
@@ -13296,13 +14293,26 @@ function markReportedWorkOffsetAxes(
   wcs: WcsId,
   offset: Partial<MachinePosition>,
   axes = offsetAxes(offset),
-): void {
+): boolean {
+  let changed = false
   for (const axis of axes) {
     if (Number.isFinite(offset[axis])) {
-      reportedWorkOffsetRevision[wcs][axis.toUpperCase() as ControlAxis] = connectionRevision
+      const key = axis.toUpperCase() as ControlAxis
+      changed ||= reportedWorkOffsetRevision[wcs][key] !== connectionRevision
+      reportedWorkOffsetRevision[wcs][key] = connectionRevision
     }
   }
   scheduleAwaitedOffsetsCheck()
+  return changed
+}
+
+function applyReportedWorkOffset(wcs: WcsId, offset: MachinePosition, axes = offsetAxes(offset)): void {
+  const provenanceChanged = markReportedWorkOffsetAxes(wcs, offset, axes)
+  const before = store().offsets
+  store().applyOffset({ label: wcs, values: machinePositionValues(offset) })
+  // A first reported zero changes authority even when its display value is unchanged.
+  // Numeric changes already refresh this check through the offsets subscription.
+  if (provenanceChanged && store().offsets === before) runTransferCheck()
 }
 
 /** Test seam for fixtures that exercise transfer-review recomputation while
@@ -13315,8 +14325,7 @@ export function __reportWorkOffsetsForTest(
     throw new Error('__reportWorkOffsetsForTest is available only in tests.')
   }
   for (const [wcs, offset] of Object.entries(offsets) as Array<[WcsId, MachinePosition]>) {
-    markReportedWorkOffsetAxes(wcs, offset)
-    store().applyOffset({ label: wcs, values: machinePositionValues(offset) })
+    applyReportedWorkOffset(wcs, offset)
   }
 }
 
@@ -13378,8 +14387,7 @@ async function attemptStoredWorkOffsetSend(
   storeWorkOffset(machineId, wcs, selectOffsetAxes(receipt.offset, stored.offset), 'restored')
   // WO-1184: the receipt echoes what the bridge now holds - that is the live
   // value the session table exists to carry.
-  markReportedWorkOffsetAxes(wcs, receipt.offset, offsetAxes(stored.offset))
-  store().applyOffset({ label: wcs, values: machinePositionValues(receipt.offset) })
+  applyReportedWorkOffset(wcs, receipt.offset, offsetAxes(stored.offset))
   store().pushConsole(
     'rx',
     `Work zero restored from this computer${via}: ${wcs} ${describeWorkOffset(stored.offset)}`
@@ -13445,7 +14453,6 @@ export async function reconcileWorkOffsetsOnConnect(
   setWorkOffsetWriteInFlight(machineId, true)
   try {
     await reconcileWorkOffsets(machineId, target)
-    if (!receiptIsCurrent(receiptToken)) return
   } finally {
     if (receiptIsCurrent(receiptToken)) setWorkOffsetWriteInFlight(machineId, false)
   }
@@ -13523,8 +14530,7 @@ async function reconcileWorkOffsets(
     )
   }
   const publishCurrent = (wcs: WcsId, current: MachinePosition) => {
-    markReportedWorkOffsetAxes(wcs, current)
-    store().applyOffset({ label: wcs, values: machinePositionValues(current) })
+    applyReportedWorkOffset(wcs, current)
   }
   // WO-1182: when the bridge holds a different number from ours, ours is
   // pushed (ADR-0044: this software's store is the truth after import) and
@@ -13634,6 +14640,7 @@ export async function disconnectMachine(): Promise<void> {
   const target = getMachineController()
   const generation = captureBackendGeneration(target)
   requestedDisconnects.add(target)
+  pausedMotionStop = null
   try {
     await target.disconnect()
   } finally {
@@ -13821,6 +14828,60 @@ export function __resetCamMovedNoticeForTest(): void {
   camMovedNoticeMachineId = null
 }
 
+// ---------------------------------------------------------------------------
+// 11-18 MACHINE CHOICE NEVER COVERS CONTROL (machine seat, the owner's profile)
+// ---------------------------------------------------------------------------
+//
+// An unbound Untitled project raised the "Choose a machine" card over Control's
+// jog pad and a Y+ press landed on the card. The owner: no blocking pop-ups, never
+// cover machine controls; rule 11: if the software can do it, it does.
+//
+// Only on Control (elsewhere the card drops from the pill as before):
+// 1. An EMPTY project whose answer is obvious (the connected library machine,
+//    else the operator's default, else the only machine) is bound here, and one
+//    console line says so (never switch silently).
+// 2. Any other open question is not drawn (MachineChoiceCard); one console line
+//    points at the machine name in the app bar instead.
+export const MACHINE_CHOICE_BOUND: Record<'connected' | 'default' | 'only', (name: string) => string> = {
+  connected: (name) => `Project machine: ${name} (connected).`,
+  default: (name) => `Project machine: ${name} (your default).`,
+  only: (name) => `Project machine: ${name} (only one in library).`,
+}
+export const MACHINE_CHOICE_ASK = "Pick this project's machine at top right."
+let machineChoiceNoticeShown = false
+
+useCamStore.subscribe((state) => {
+  if (!state.machineChoiceRequired) {
+    machineChoiceNoticeShown = false
+    return
+  }
+  // Off Control the card drops from the pill as before (WO-2393, WO-2690 flows unchanged).
+  if (state.workspace !== 'control') return
+  const selection = controlMachineSelection(state)
+  const obvious = obviousMachineChoice({
+    project: state.project,
+    machineLibrary: state.machineLibrary,
+    defaultMachineId: state.appSettings.defaultMachineId,
+    connectedMachineId: selection.pinned ? selection.machine.id : null,
+  })
+  if (obvious) {
+    // the question closes first, so the bind's own store write never re-enters here
+    useCamStore.setState({ machineChoiceRequired: false })
+    state.setProjectMachine({ ...obvious.machine })
+    store().pushConsole('rx', MACHINE_CHOICE_BOUND[obvious.reason](obvious.machine.name), 'info')
+    return
+  }
+  if (machineChoiceNoticeShown) return
+  machineChoiceNoticeShown = true
+  store().pushConsole('rx', MACHINE_CHOICE_ASK, 'warn')
+})
+
+
+/** Test isolation only: the notice latch is module state. */
+export function __resetMachineChoiceNoticeForTest(): void {
+  machineChoiceNoticeShown = false
+}
+
 /** Test isolation only: the WO-1554 session latch is module state, so tests
  *  that each start from "nothing has connected yet" must clear it. */
 export function __resetBridgeConnectedThisSessionForTest(): void {
@@ -13877,7 +14938,7 @@ export function __resetSkewSyncForTest(): void {
  * two are the SAME OBJECT.
  */
 export function activeMachineDefinition(): ControllerDefinition | null {
-  return controlMachine(useCamStore.getState()).controllerDefinition ?? null
+  return machineControllerDefinition(controlMachine(useCamStore.getState())) ?? null
 }
 
 /**
@@ -14209,7 +15270,7 @@ export async function applyConnectedMachineDefinition(
   const stampedProvenance = Object.keys(provenance).length > 0
     ? provenance
     : storedProfileDriftProvenance(definition)
-      ?? storedProfileDriftProvenance(machineAtSend?.controllerDefinition)
+      ?? storedProfileDriftProvenance(machineControllerDefinition(machineAtSend))
       ?? {}
   const sentDefinition = withMachineDefinitionDriftProvenance(
     definition, stampedProvenance, lastApplied,
@@ -14729,6 +15790,9 @@ function stageRunningM6Holds(text: string, fromLine = 1): string {
   // A guided text change resumes at M6+1. An M0 after it is in the file, so the
   // controller stops there (owner ruling 10-04: "if it's there it stops the machine").
   const staged = stageRunningM6HoldLines(raw)
+  // Readout metadata belongs to the loaded source. Prepare it while staging,
+  // before running can put operator clicks in competition with a file scan.
+  holdSource = { text, nativeM6: 'linuxcncToolChange' in getMachineController(), lines: raw, pauses: sourcePauseLines(staged) }
   return keepTextSpindleOffForProbe(raw, staged, fromLine).lines.join('\n')
 }
 
@@ -14792,6 +15856,37 @@ function holdSameLineStopAfterM6(ctrl: MachineController): boolean {
 
 const PROGRAM_PAUSE = /(?:^|\s)M0?[01](?:\s|$)/i
 
+// Source text is immutable. Retain only the current file, so live readouts do
+// not split and re-stage every block on every status/clock update. Actual
+// controller staging still runs on every adoption, with its live inputs.
+let holdSource: { text: string; nativeM6: boolean; lines: string[]; pauses: number[] | null } | null = null
+
+function sourcePauseLines(staged: readonly string[]): number[] {
+  const pauses: number[] = []
+  staged.forEach((raw, index) => {
+    if (PROGRAM_PAUSE.test(stripGcodeComments(raw))) pauses.push(index + 1)
+  })
+  return pauses
+}
+
+export function textProgramSourceLines(text: string): readonly string[] {
+  const nativeM6 = 'linuxcncToolChange' in getMachineController()
+  if (holdSource?.text !== text || holdSource.nativeM6 !== nativeM6) {
+    holdSource = { text, nativeM6, lines: text.split(/\r?\n/), pauses: null }
+  }
+  return holdSource.lines
+}
+
+function firstPauseAtOrAfter(pauses: readonly number[], line: number): number {
+  let low = 0, high = pauses.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (pauses[mid] < line) low = mid + 1
+    else high = mid
+  }
+  return low
+}
+
 /**
  * WO-1997: THE LINE A TEXT PROGRAM IS HELD AT - an `M0` of the file or an M6
  * staged as one - or null when the hold is not at a program pause (the
@@ -14810,14 +15905,17 @@ export function textProgramHoldLine(
   job: { phase: string; ackedSourceLine: number; sentSourceLine: number },
   holdsSeen: number,
 ): number | null {
-  const pauses: number[] = []
-  stageRunningM6HoldLines(text.split(/\r?\n/)).forEach((raw, index) => {
-    if (index + 1 >= textJobFirstLine && PROGRAM_PAUSE.test(stripGcodeComments(raw))) pauses.push(index + 1)
-  })
-  if (pauses.length === 0) return null
-  if (job.phase === 'complete') return pauses[Math.min(Math.max(holdsSeen - 1, 0), pauses.length - 1)]
-  if (job.phase !== 'streaming' && job.phase !== 'paused') return null
-  const line = pauses.find((pause) => pause >= job.ackedSourceLine)
+  if (job.phase !== 'streaming' && job.phase !== 'paused' && job.phase !== 'complete') return null
+  textProgramSourceLines(text)
+  const source = holdSource!
+  if (source.pauses === null) {
+    source.pauses = sourcePauseLines(stageRunningM6HoldLines(source.lines))
+  }
+  const pauses = source.pauses
+  const first = firstPauseAtOrAfter(pauses, textJobFirstLine)
+  if (first === pauses.length) return null
+  if (job.phase === 'complete') return pauses[Math.min(first + Math.max(holdsSeen - 1, 0), pauses.length - 1)]
+  const line = pauses[firstPauseAtOrAfter(pauses, Math.max(textJobFirstLine, job.ackedSourceLine))]
   return line !== undefined && line <= job.sentSourceLine ? line : null
 }
 
@@ -15172,7 +16270,7 @@ function controllerRotationDeg(wcs: string): number {
 
 function readerWorkOffsets(): ReaderWorkOffsets {
   const state = store()
-  const rotary = enabledControlAxes(controlMachine(useCamStore.getState()).controllerDefinition)
+  const rotary = enabledControlAxes(machineControllerDefinition(controlMachine(useCamStore.getState())))
     .filter((axis): axis is Extract<ControlAxis, 'A' | 'B' | 'C'> => axis === 'A' || axis === 'B' || axis === 'C')
   const axes: readonly ControlAxis[] = ['X', 'Y', 'Z', ...rotary]
   const indexes: Readonly<Record<ControlAxis, number>> = { X: 0, Y: 1, Z: 2, A: 3, B: 4, C: 5 }
@@ -15216,7 +16314,7 @@ function readerPosition(ctrl: MachineController, machine = controlMachine(useCam
     return null
   }
   const position: GcodeReaderPoint = { x: workPos.x, y: workPos.y, z: workPos.z }
-  for (const axis of enabledControlAxes(machine.controllerDefinition)) {
+  for (const axis of enabledControlAxes(machineControllerDefinition(machine))) {
     if (axis === 'X' || axis === 'Y' || axis === 'Z') continue
     const key = axis.toLowerCase() as 'a' | 'b' | 'c'
     const value = workPos[key]
@@ -15286,6 +16384,8 @@ let rereadingForExecutionChange = false
 function rereadFileForExecutionChange(
   ctrl: MachineController,
   release: () => boolean = startMachineJob,
+  /** P0-113: read again for this reason even with no offset or position change. */
+  forcedFor: string | null = null,
 ): boolean | null {
   if (rereadingForExecutionChange) return null
   // WO-2234: an ended MDI line still on the board is never what CYCLE START
@@ -15302,13 +16402,15 @@ function rereadFileForExecutionChange(
   const offsetChanges = readerOffsetChanges(reload.offsets, readerWorkOffsets())
   const positionNow = readerPosition(ctrl)
   const positionChanges = positionNow === null ? [] : readerPositionChanges(reload.position, positionNow)
-  if (offsetChanges.length === 0 && positionChanges.length === 0) return null
-  const changeDescription = offsetChanges.length > 0
+  if (offsetChanges.length === 0 && positionChanges.length === 0 && forcedFor === null) return null
+  const changeDescription = offsetChanges.length === 0 && positionChanges.length === 0
+    ? forcedFor
+    : offsetChanges.length > 0
     ? `the new work offset (${offsetChanges.join(', ')})${positionChanges.length > 0
         ? ` and execution position (${positionChanges.join(', ')})`
         : ''}`
     : `the execution position (${positionChanges.join(', ')})`
-  const outcome = loadGcodeTextToolpathProgram(reload.name, reload.runFrom?.text ?? reload.text, {
+  const outcome = loadGcodeTextToolpathProgramInternal(reload.name, reload.runFrom?.text ?? reload.text, {
     publishListing: reload.publishListing,
     context: reload.context,
     runThroughOffsetChanges: reload.runThroughOffsetChanges,
@@ -15565,7 +16667,7 @@ export function acknowledgeTransferWarnings(): boolean {
  *    deep-copies, and deep-freezes it at the setProgram boundary, so an arbitrary
  *    mutable caller object cannot reach the stored snapshot.
  */
-export function loadMachineProgram(
+function loadMachineProgramInternal(
   name: string,
   text: string,
   context?: ProgramContextV1 | null,
@@ -15583,14 +16685,88 @@ function controllerHasProgramRoute(ctrl: MachineController): boolean {
 /** Which door an operator's G-code file went through, and its answer. */
 export type GcodeFileLoadOutcome =
   | { door: 'text'; load: LoadResult }
-  | { door: 'program'; ok: boolean; reason: string | null }
+  | { door: 'program'; ok: boolean; pending?: boolean; reason: string | null }
+
+/** One session-owned answer for all operator Load doors; staging/MDI do not own it. */
+export type SessionLoadOutcome = {
+  id: number
+  projectId: string
+  name: string
+  status: 'pending' | 'accepted' | 'refused'
+  reason: string | null
+  refusedFile: boolean
+}
+let latestLoadOutcome: SessionLoadOutcome | null = null
+let loadOutcomeId = 0
+const loadOutcomeListeners = new Set<() => void>()
+export function sessionLoadOutcome(): SessionLoadOutcome | null { return latestLoadOutcome }
+export function subscribeSessionLoadOutcome(listener: () => void): () => void {
+  loadOutcomeListeners.add(listener)
+  return () => { loadOutcomeListeners.delete(listener) }
+}
+function publishLoadOutcome(name: string, result: { ok: boolean; pending?: boolean; reason: string | null }, id = mdiLoadBeingReleased?.waiting.name === name ? mdiLoadBeingReleased.waiting.outcomeId : ++loadOutcomeId): void {
+  if (id < loadOutcomeId) return
+  const status = result.pending ? 'pending' : result.ok ? 'accepted' : 'refused'
+  if (latestLoadOutcome?.id === id && latestLoadOutcome.status === status && latestLoadOutcome.reason === result.reason) return
+  latestLoadOutcome = {
+    id, projectId: useCamStore.getState().project.id, name,
+    status,
+    reason: result.reason, refusedFile: !result.pending && !result.ok && loadedFileRefusedAtLoad(),
+  }
+  for (const listener of loadOutcomeListeners) listener()
+}
+/** A Load that could not be prepared still belongs to the session's Load state. */
+export function reportLoadPreparationRefusal(name: string, reason: string): void {
+  store().pushConsole('tx', reason, 'error')
+  publishLoadOutcome(name, { ok: false, reason })
+}
+function pendingLoad(name: string): { ok: false; pending: true; reason: string } {
+  const result = { ok: false as const, pending: true as const, reason: 'Load waits for the MDI line' }
+  publishLoadOutcome(name, result)
+  return result
+}
+export function loadMachineProgram(...args: Parameters<typeof loadMachineProgramInternal>): LoadResult {
+  return loadTextProgram(args[0], args[1], args[2], false, true, undefined,
+    (result) => publishLoadOutcome(args[0], result, ++loadOutcomeId))!
+}
+export function loadGeometryProgram(...args: Parameters<typeof loadGeometryProgramInternal>): DeferredLoadResult {
+  const result = loadGeometryProgramInternal(...args)
+  if (!result.pending) publishLoadOutcome(args[0], result)
+  return result
+}
+export function loadGcodeTextToolpathProgram(...args: Parameters<typeof loadGcodeTextToolpathProgramInternal>): DeferredLoadResult {
+  const id = mdiLoadBeingReleased?.waiting.name === args[0] ? mdiLoadBeingReleased.waiting.outcomeId : ++loadOutcomeId
+  const options = args[2] ?? {}
+  const reportsLoad = !options.onStaged && !options.fileReread && !options.keepsLoadedProgram
+  const result = loadGcodeTextToolpathProgramInternal(args[0], args[1], { ...options, onStageResult: (outcome) => {
+    options.onStageResult?.(outcome)
+    if (reportsLoad) publishLoadOutcome(args[0], outcome, id)
+  } })
+  // Internal start/re-arm callbacks are motion, not another operator Load.
+  if (!result.pending && reportsLoad) publishLoadOutcome(args[0], result, id)
+  return result
+}
+export async function loadSetupToolpathProgram(...args: Parameters<typeof loadSetupToolpathProgramInternal>): Promise<DeferredLoadResult> {
+  const promise = loadSetupToolpathProgramInternal(...args)
+  const id = ++loadOutcomeId
+  const result = await promise
+  publishLoadOutcome(refusedLoadShown?.name ?? store().job.name ?? 'setup', result, id)
+  return result
+}
+export async function loadSetupsToolpathProgram(...args: Parameters<typeof loadSetupsToolpathProgramInternal>): Promise<DeferredLoadResult> {
+  const promise = loadSetupsToolpathProgramInternal(...args)
+  const id = ++loadOutcomeId
+  const result = await promise
+  publishLoadOutcome(refusedLoadShown?.name ?? store().job.name ?? 'setups', result, id)
+  return result
+}
 
 /** WO-2659: one Load intent, owned by one typed line on one connection.
  * The board's completed edge is required; sent/acked moves and a stale Idle
  * never prove that its queue can be replaced. Loading never starts the file. */
 type MdiLineForLoad = { controller: MachineController; label: string; revision: number }
 let mdiLineForLoad: MdiLineForLoad | null = null
-type DeferredLoadResult = { ok: boolean; reason: string | null }
+type DeferredLoadResult = { ok: boolean; pending?: boolean; reason: string | null }
 // A preparation result may be consumed only by its original Load and session.
 // `prepared` hands accepted synchronous loading back to its existing receipt fence.
 type DeferredSetupGuard = (prepared?: boolean) => DeferredLoadResult | null
@@ -15601,6 +16777,7 @@ type PendingMdiLoad = {
   revision: number
   starts: number
   name: string
+  outcomeId: number
   completed: boolean
   timer: ReturnType<typeof setTimeout>
   load: (guard: DeferredSetupGuard) => void | Promise<void>
@@ -15663,6 +16840,7 @@ function cancelLoadAwaitingMdi(why: string, replaced = false): void {
     queueMicrotask(released.finish)
   }
   store().pushConsole('rx', reason, 'info')
+  publishLoadOutcome(waiting.name, { ok: false, reason })
   waiting.cancel(reason)
 }
 
@@ -15684,12 +16862,13 @@ function deferLoadAfterMdi(
   loadAwaitingMdi = {
     controller: ctrl, receipt: captureBackendReceipt(ctrl), line,
     revision: geometryProgramLoadRevision, starts: jobStartedEvents,
-    name, completed: false, load, cancel, preparesSetup,
+    name, outcomeId: loadOutcomeId + 1, completed: false, load, cancel, preparesSetup,
     // Same 30-second prior-motion settle budget as waitForProbePositioningIdle.
     // Expiry cancels only Load, never the running motion.
     timer: setTimeout(() => cancelLoadAwaitingMdi('the MDI line did not finish within 30 seconds'), 30_000),
   }
   store().pushConsole('rx', `Load of "${name}" waits for the MDI line to finish.`, 'info')
+  pendingLoad(name)
   return true
 }
 
@@ -15770,7 +16949,7 @@ function deferredSetupLoad(name: string, load: (guard?: DeferredSetupGuard) => P
  * also runs staged programs. Then the file is read by the same interpreter the
  * machine bridge uses, because the software can run it (rule 11).
  *
- * WO-1977, Operator 2026-09-25: on "Simulate LienCNC V2" his Fusion file stopped
+ * WO-1977, Operator 2026-09-25: on "Simulate LienCNC V2" his CAM-posted file stopped
  * at line 12 (`G53 G0 Z128.`) - the simulator's text reader takes only the
  * words LienCAM's own UCCNC post emits. The refusal wrote no console row, the
  * store still named the file as loaded, and the Control tab said "The program
@@ -15792,14 +16971,21 @@ export function loadGcodeFile(
     // WO-2833 round 8: requested while the line moves - the program beneath
     // it is retired now, so the line's put-back has nothing of it to stage.
     if (candidateLoad) beginCandidateLoad(true)
-    return { door: 'program', ok: true, reason: null }
+    return { door: 'program', ok: false, pending: true, reason: 'Load waits for the MDI line' }
   }
+  const outcomeId = mdiLoadBeingReleased?.waiting.name === name ? mdiLoadBeingReleased.waiting.outcomeId : ++loadOutcomeId
   const outcome = ((): GcodeFileLoadOutcome => {
-    if (!controllerNeedsToolpathProgram()) {
+    // External files with length commands use the shared interpreter on the
+    // software simulator. Its post-only text loader cannot retain a refused
+    // file for correction against a later table measurement or work zero.
+    const simulatorLengthFile = context === null && controller === simulatedController
+      && /\bG(?:43(?:\.1)?|44|49)\b/i.test(text)
+    if (!controllerNeedsToolpathProgram() && !simulatorLengthFile) {
       // WO-2237: the operator's Load - the same file too - replaces a kept
       // stop's place; its CYCLE START runs the file from its start (rehearsal L3).
       forgetKeptStop()
-      const load = loadTextProgram(name, text, context, context === null, true, options.preparedTransfer)
+      const load = loadTextProgram(name, text, context, context === null, true, options.preparedTransfer,
+        (result) => publishLoadOutcome(name, result, outcomeId))
       if (load !== null) return { door: 'text', load }
     }
     // WO-2686 fix round 6: the program door forgets the kept stop only when it
@@ -15809,8 +16995,9 @@ export function loadGcodeFile(
     if (candidateLoad) beginCandidateLoad()
     return {
       door: 'program',
-      ...loadGcodeTextToolpathProgram(name, text, {
+      ...loadGcodeTextToolpathProgramInternal(name, text, {
         publishListing: true, context, runThroughOffsetChanges: options.runThroughOffsetChanges === true, candidate: true,
+        onStageResult: (result) => publishLoadOutcome(name, result, outcomeId),
       }),
     }
   })()
@@ -15829,6 +17016,7 @@ export function loadGcodeFile(
     || refusedLoadShown?.name === name) {
     bumpProgramLoadEpoch()
   }
+  if (outcome.door === 'program') publishLoadOutcome(name, outcome, outcomeId)
   return outcome
 }
 
@@ -15998,6 +17186,7 @@ function loadTextProgram(
   handOnRefusedFile: boolean,
   sayRefusal = true,
   preparedTransfer?: PreparedTransferLoad,
+  onOutcome?: (result: DeferredLoadResult) => void,
 ): LoadResult | null {
   cancelLoadAwaitingMdi('another program was loaded', true)
   publishNonProgramActionStatus(null)
@@ -16048,6 +17237,7 @@ function loadTextProgram(
     store().setProgramReadiness({ ready: false, reason: refusal })
     store().pushConsole('tx', refusal, 'error')
     bumpArmEpoch()
+    onOutcome?.({ ok: false, reason: refusal })
     return { lines: [], skipped: 0, overlongLines: [] }
   }
   if (compiled?.ok) {
@@ -16117,6 +17307,7 @@ function loadTextProgram(
   }
   if (controllerProgramReplaced) {
     answeredTextM6.clear()
+    forgetStartToolChange()
     endToolChangeSequence()
     if (programPartsRun?.controller === ctrl) programPartsRun = null
     if (programPartsTerminal?.controller === ctrl) programPartsTerminal = null
@@ -16161,8 +17352,9 @@ function loadTextProgram(
           : compiled?.ok
             ? `Program checks passed. Surface mesh compensation is ACTIVE (${compiled.generatedMotionLines} compensated motion blocks).`
             : 'Program checks passed.'
+  const acceptedAtLoad = !meshCompileError && result.lines.length > 0 && result.overlongLines.length === 0 && !firstLintError
   store().setProgramReadiness({
-    ready: !meshCompileError && result.lines.length > 0 && result.overlongLines.length === 0 && !firstLintError,
+    ready: acceptedAtLoad,
     reason: readinessReason,
   })
   // WO-1008: ARM THE PATH CHECK ON THE PROGRAM THAT WAS ACTUALLY ARMED.
@@ -16200,6 +17392,9 @@ function loadTextProgram(
     preparedTransfer,
   })
   bumpArmEpoch()
+  // Load's answer is separate from the transfer/Cycle Start checks above.
+  // Those checks still own readiness; accepting text does not authorize motion.
+  onOutcome?.({ ok: acceptedAtLoad, reason: acceptedAtLoad ? null : readinessReason })
   return result
 }
 
@@ -16295,12 +17490,12 @@ function loadTextProgram(
  * `feedHold`, `pause` and `reset` are as reachable in every state this function
  * produces as they are in any other.
  */
-export function loadGeometryProgram(
+function loadGeometryProgramInternal(
   name: string,
   moves: readonly ToolpathMove[],
   trace: ProgramTrace,
-): { ok: boolean; reason: string | null } {
-  if (deferLoadAfterMdi(name, () => { loadGeometryProgram(name, moves, trace) })) return { ok: true, reason: null }
+): DeferredLoadResult {
+  if (deferLoadAfterMdi(name, () => { loadGeometryProgram(name, moves, trace) })) return { ok: false, pending: true, reason: 'Load waits for the MDI line' }
   clearOperatorStop()
   const state = useCamStore.getState()
   const setup = state.project.setups.find((candidate) => candidate.id === trace.setupId)
@@ -16420,6 +17615,10 @@ function loadToolpathProgram(
     )
   }
 
+  const firstLength = geometryProgramFirstLength(ctrl, name, setupId, sections[0].opId,
+    () => { loadToolpathProgram(name, sections, setupId, spindle, setupContext) }, setupContext?.text)
+  if (firstLength === 'measuring') return { ok: true, reason: null }
+
   // ONE BUILD OVER THE WHOLE PROGRAM, so ids and ordinals are the program's own
   // and not per-operation counters that would collide the moment a second
   // operation joined. The trace the builder stamps is then CORRECTED per
@@ -16445,11 +17644,12 @@ function loadToolpathProgram(
   // their ends as they always did. An arc that cannot be checked is refused
   // too, naming what to declare - a bulge nobody can check is exactly what the
   // bridge waves through.
-  if (built.program.steps.some((step) => step.kind === 'arc')) {
+  if (built.program.steps.some((step) => step.kind === 'arc')
+    || machineControllerDefinition(controlMachine(useCamStore.getState()))?.axes.some(a => a.travelMin !== undefined || a.travelMax !== undefined)) {
     const envelope = currentResolvedMachineMotion().envelope
     const wco = store().offsets[programWcs]
     const originKnown = wco !== undefined && wco.length >= 3 && Number.isFinite(wco[0]) && Number.isFinite(wco[1])
-    if (!envelope.x || !envelope.y) {
+    if (built.program.steps.some(step => step.kind === 'arc') && (!envelope.x || !envelope.y)) {
       return refuse(
         arcsNeedTravelMessage('this program'),
       )
@@ -16462,11 +17662,12 @@ function loadToolpathProgram(
     // WO-2219: measured where the controller runs it - turned by the
     // rotation it reports for this offset.
     const offence = firstStepOutsideTravel(
-      built.program,
+      firstLength ? geometryProgramWithTlo(built.program, resolveGeometryLength(firstLength, ctrl)) : built.program,
       { x: wco[0], y: wco[1], ...(Number.isFinite(wco[2]) ? { z: wco[2] } : {}) },
       envelope,
       ENVELOPE_FIT_TOLERANCE_MM,
       controllerRotationDeg(programWcs),
+      machinePositionEnvelope(currentResolvedMachineMotion()),
     )
     if (offence !== null) return refuse(describeTravelOffence(offence, built.program))
   }
@@ -16526,6 +17727,7 @@ function loadToolpathProgram(
     units: built.program.units,
     steps: motionSteps,
     index: motionIndex,
+    ...(firstLength ? { toolLength: firstLength } : {}),
   }
 
   // WO-1054 materialises WO-1044's rapid-boundary plan. Each controller load
@@ -16550,7 +17752,9 @@ function loadToolpathProgram(
   // A fitting, unsplit program still takes the old path byte for byte - the
   // original `motionProgram` is handed to `loadProgram` once, including the
   // empty program the plan describes as no parts at all.
-  const firstProgram = capacity.fits && programs.length <= 1 ? motionProgram : programs[0]
+  const initialProgram = capacity.fits && programs.length <= 1 ? motionProgram : programs[0]
+  const firstProgram = firstLength ? { ...initialProgram, toolLength: firstLength } : initialProgram
+  if (programs.length > 1) programs[0] = firstProgram
   const stageSelectedProgram = (): { ok: boolean; reason: string | null } => {
     const previousPartsRun = programPartsRun
     const previousPartsTerminal = programPartsTerminal
@@ -16843,7 +18047,7 @@ async function stageSetupToolpathProgram(
 /** The operator's Load of a setup - `stageSetupToolpathProgram`, then the 3D
  *  view frames what it staged (WO-2675). WO-2833 round 8: a Load - it
  *  retires the program before it at its entry (`beginCandidateLoad`). */
-export async function loadSetupToolpathProgram(
+async function loadSetupToolpathProgramInternal(
   setupId: string,
 ): Promise<{ ok: boolean; reason: string | null }> {
   const load = async (guard?: DeferredSetupGuard): Promise<DeferredLoadResult> => {
@@ -16914,7 +18118,8 @@ async function loadSetupsPostedProgram(
   // moves (WO-1653), for each chosen setup - so a recoverable edit is
   // regenerated here, not refused - and the project read after it.
   for (const setupId of setupIds) {
-    await useCamStore.getState().stageOperationsForEmission(setupId, undefined)
+    await useCamStore.getState().stageOperationsForEmission(setupId, undefined, undefined,
+      (_entry, message) => store().pushConsole('rx', message, 'info'))
     const canceled = guard?.()
     if (canceled) return canceled
   }
@@ -16948,7 +18153,7 @@ async function loadSetupsPostedProgram(
     )
   }
   const name = `${(setups as Setup[]).map((setup) => setup.name).join(' + ')} (posted)`
-  const loaded = loadGcodeTextToolpathProgram(name, posted.combined.gcode, {
+  const loaded = loadGcodeTextToolpathProgramInternal(name, posted.combined.gcode, {
     publishListing: true,
     runThroughOffsetChanges: runThrough,
     setupLoad: true,
@@ -16994,7 +18199,7 @@ function loadSetupPostedProgram(setupId: string): { ok: boolean; reason: string 
   // WO-2047: the context Control's text route binds to this same post, so the
   // staged program shows the setup's intended stock.
   const context = postedSetupContext(project, setup, resolution.dialect, posted)?.context ?? null
-  const loaded = loadGcodeTextToolpathProgram(name, posted.combined.gcode, { publishListing: true, context, setupLoad: true })
+  const loaded = loadGcodeTextToolpathProgramInternal(name, posted.combined.gcode, { publishListing: true, context, setupLoad: true })
   fillToolTableFromProgram(name, posted.combined.gcode)
   sayG53ZAtBottomOfTravel(name, posted.combined.gcode)
   sayReferenceToolNeeded(name, programFixedPadChanges(loaded.ok))
@@ -17235,6 +18440,10 @@ async function stageSetupsToolpathProgram(
   const planned = planMultiSetupProgram(inputs, rapidFeedMmMin, cap)
   if (!planned.ok) return refuseProgramLoad(planned.reason)
   const plan = planned.plan
+  const name = `${plan.stages.map((stage) => stage.setupName).join(' + ')} (toolpath)`
+  const firstLength = geometryProgramFirstLength(ctrl, name, inputs[0].setupId, inputs[0].sections[0].opId,
+    () => { void loadSetupsToolpathProgram(setupIds, options) })
+  if (firstLength === 'measuring') return { ok: true, reason: null }
 
   // WO-1285's extent check, ONCE PER STAGE, against THAT stage's own offset.
   // A single check against one frame would measure setup 2's arcs from setup
@@ -17244,19 +18453,23 @@ async function stageSetupsToolpathProgram(
     const steps = plan.parts
       .slice(stage.firstPartIndex, stage.firstPartIndex + stage.partCount)
       .flatMap((part) => part.steps)
-    if (!steps.some((step) => step.kind === 'arc')) continue
-    if (!envelope.x || !envelope.y) {
+    const hasArcs = steps.some(step => step.kind === 'arc')
+    if (!hasArcs && !Object.values(currentResolvedMachineMotion().axes).some(axis => axis.travelArea)) continue
+    if (hasArcs && (!envelope.x || !envelope.y)) {
       return refuseProgramLoad(
         arcsNeedTravelMessage(`setup "${stage.setupName}"`),
       )
     }
     const wco = offsetOf(stage.wcsId as WcsId)!
     const offence = firstStepOutsideTravel(
-      { frame: 'work', units: 'mm', steps, index: plan.program.index },
+      stage.firstPartIndex === 0 && firstLength
+        ? geometryProgramWithTlo({ frame: 'work', units: 'mm', steps, index: plan.program.index }, resolveGeometryLength(firstLength, ctrl))
+        : { frame: 'work', units: 'mm', steps, index: plan.program.index },
       wco,
       envelope,
       ENVELOPE_FIT_TOLERANCE_MM,
       controllerRotationDeg(stage.wcsId),
+      machinePositionEnvelope(currentResolvedMachineMotion()),
     )
     if (offence !== null) {
       return refuseProgramLoad(
@@ -17286,7 +18499,14 @@ async function stageSetupsToolpathProgram(
       wcs: next.wcsId as WcsId,
       clearMachineZ: finished.retractWorkZ === null
         ? null
-        : finished.retractWorkZ + finishedOffset.z,
+        : finished.retractWorkZ + finishedOffset.z + geometryTloMm(ctrl),
+      clearOffset: {
+        stagedZ: finishedOffset.z + geometryTloMm(ctrl),
+        now: () => {
+          const z = currentWorkOffsets().byWcs[finished.wcsId as WcsId]?.z
+          return z === undefined ? null : z + geometryTloMm(ctrl)
+        },
+      },
       runThrough: runThrough && !changesTool,
       ...(changesTool
         ? {
@@ -17300,7 +18520,6 @@ async function stageSetupsToolpathProgram(
     })
   }
 
-  const name = `${plan.stages.map((stage) => stage.setupName).join(' + ')} (toolpath)`
   const loadedReason = describeMultiSetupLoad(name, plan, runThrough, spindleRoute(ctrl) === 'calls')
   // WO-1330: "This program does not stop between setups" is FALSE of a program
   // that changes tool, and the load line has already said where it stops. A
@@ -17309,7 +18528,8 @@ async function stageSetupsToolpathProgram(
   const continuationLine = runThrough && !planChangesTool(plan)
     ? describeSetupContinuation(plan)
     : null
-  const firstPart = plan.parts[0]
+  const firstPart = firstLength ? { ...plan.parts[0], toolLength: firstLength } : plan.parts[0]
+  plan.parts[0] = firstPart
 
   const stagePlannedProgram = (): { ok: boolean; reason: string | null } => {
     const previousPartsRun = programPartsRun
@@ -17440,7 +18660,7 @@ async function stageSetupsToolpathProgram(
 /** The operator's Load of several setups - `stageSetupsToolpathProgram`, then
  *  the 3D view frames what it staged (WO-2675). WO-2833 round 8: a Load - it
  *  retires the program before it at its entry (`beginCandidateLoad`). */
-export async function loadSetupsToolpathProgram(
+async function loadSetupsToolpathProgramInternal(
   setupIds: readonly string[],
   options: { runThrough?: boolean } = {},
 ): Promise<{ ok: boolean; reason: string | null }> {
@@ -17525,6 +18745,9 @@ interface GcodeTextLoadOptions {
    *  exactly as any MDI line does, but the loaded program's identity - job
    *  name, listing, preview context, readiness - stays the file's. */
   keepsLoadedProgram?: boolean
+  /** The operator's own typed MDI line: a travel refusal names it as the MDI
+   *  line ("MDI <line>: ... The MDI line is refused"), not as a file's line 1. */
+  mdiLine?: boolean
   /** WO-2237: handed the staged step -> text line map before `onStaged`, so a
    *  kept stop's return can say which line of the file a later pause is on. */
   lineOfStep?: (lineOfStep: (stepId: number) => number | undefined) => void
@@ -17569,6 +18792,8 @@ interface FileNumbering {
   lineOf: (line: number) => number | null
   /** The file line the return carries on from - what a prelude line reads as. */
   startLine: number
+  /** Synthetic actions still name the source action they restore. */
+  messageLineOf?: (line: number) => number | null
   /** A file line's section, 0-based, as the file's own listing numbers them;
    *  null when the listing does not say. */
   sectionOf: ((fileLine: number) => number) | null
@@ -17647,16 +18872,17 @@ function machineHomeForReader(
   // never freeze it. WO-1755: GRBL-family firmware owns the zero coordinate
   // even when an axis comes only from the stored CAM lens, so those axes also
   // use this derivation. Every other controller resolves exactly as before.
-  const convention = machine.homeConvention
+  const convention = machineHomeConvention(machine)
   const derived = machineHomeConvention(machine)
-  const statedTravel = machineTravel(machine)
-  const perAxis = machine.controllerDefinition?.homing?.perAxis
+  const statedTravel = machineControllerTravel(machine)
+  const travel = machineTravel(machine)
+  const perAxis = machineControllerDefinition(machine)?.homing?.perAxis
   const axisHome = (key: 'x' | 'y' | 'z'): number | undefined => {
     const statedEnd = derived?.[key]
     if ((homeEndFromDefinition(machine, key) || controllerZeroIsHomeSwitch(machine.controller)) && statedEnd) {
       return resolveAxisHomePosition(statedEnd, statedTravel[key])
     }
-    if (convention) return resolveAxisHomePosition(convention[key], machine.travel[key])
+    if (convention) return resolveAxisHomePosition(convention[key], travel[key])
     const v = perAxis?.[key.toUpperCase() as 'X' | 'Y' | 'Z']?.homingValue
     return typeof v === 'number' && Number.isFinite(v) ? v : undefined
   }
@@ -17671,7 +18897,7 @@ function machineHomeForReader(
 // ---- a file loaded before its work offset is set (WO-1980) ----
 //
 // Operator ruling 2026-09-25: "If I have homed, set WCS, and the program is loaded...
-// why are we stopping the operator in the first place?" He loaded his Fusion
+// why are we stopping the operator in the first place?" He loaded his CAM-posted
 // file on "Simulate LienCNC V2" BEFORE typing G54, and Load refused it: "Line
 // 12: G53 cannot be resolved because G54 offset is unknown". The software can
 // run that file the moment G54 is known (rule 11), so the file door keeps it:
@@ -17734,7 +18960,7 @@ function keepProgramAwaitingOffsets(
   options: GcodeTextLoadOptions,
   context: ProgramContextV1 | null,
   frames: GcodeWcs[],
-  why: string,
+  _why: string,
 ): { ok: true; reason: null } {
   ++geometryProgramLoadRevision
   loadNothing(ctrl)
@@ -17758,13 +18984,16 @@ function keepProgramAwaitingOffsets(
     runThroughOffsetChanges: options.runThroughOffsetChanges === true,
   }
   const list = framesInWords(frames)
+  // Beta rehearsal 2026-11-10 F11: a typed MDI line's finished job is not
+  // this file's progress.
+  const mdiJobShown = mdiStagedLine !== null && store().job.name === mdiStagedLine
   store().setProgram(name, null, [], null)
-  store().applyJobProgress(ctrl.jobProgress())
+  store().applyJobProgress(mdiJobShown ? ARMED_PROGRAM_DISARMED : ctrl.jobProgress())
   store().setProgramReadiness({ ready: false, reason: `"${name}" waits for ${list} - set ${list} first.` })
   store().pushConsole(
     'rx',
-    `"${name}" is loaded and waits for ${list} (${why}). Setting ${list} reads it against that work zero; `
-      + 'nothing else is needed.',
+    // The owner 11-20: the short facts only; why it waits is in the readiness reason's place, not here.
+    guardFixText('loadedWaitsFor', { name, list }),
     'info',
   )
   bumpArmEpoch()
@@ -17801,7 +19030,7 @@ function resolveProgramAwaitingOffsets(): 'staged' | 'refused' | 'waiting' | 'go
   // Never staged over motion that is running; looked at again when it ends.
   if (controllerJobReallyRuns(waiting.controller)) return 'waiting'
   programAwaitingOffsets = null
-  const outcome = loadGcodeTextToolpathProgram(waiting.name, waiting.text, {
+  const outcome = loadGcodeTextToolpathProgramInternal(waiting.name, waiting.text, {
     publishListing: waiting.publishListing,
     context: waiting.context,
     runThroughOffsetChanges: waiting.runThroughOffsetChanges,
@@ -17839,6 +19068,9 @@ useMachineControl.subscribe((state, previous) => {
 
 /** WO-1677: the length `G43 H<n>` shifts Z by in frame `wcs` - see `fileReaderOptions`. */
 function readerToolLengthMm(ctrl: MachineController, h: number, wcs: string): number {
+  if (ctrl.capabilities.gcodeText === false) return resolveGeometryLength({ mode: 'table', tool: h, sign: 1 }, ctrl)
+  // P0-113 (plan J): a tool whose stop was answered on this connection keeps the length in force.
+  if (textStopKeepsLength(ctrl, h)) return 0
   return resolveG43ToolLengthMm(h).deltaMm - toolLengthInForceMm(ctrl, wcs)
 }
 
@@ -17873,6 +19105,8 @@ function fileReaderOptions(
     dialect,
     sessionWcs,
     initialPosition: startedAt,
+    currentTool: store().activeTool,
+    toolLengthRegister: controller?.capabilities.gcodeText === false,
     machineUnits: 'mm',
     workOffsets: readerOffsets,
     referencePositions: machineReferencePositions(definitionCarrier),
@@ -17899,15 +19133,15 @@ function fileReaderOptions(
   }
 }
 
-export function loadGcodeTextToolpathProgram(
+function loadGcodeTextToolpathProgramInternal(
   name: string,
   text: string,
   options: GcodeTextLoadOptions = {},
-): { ok: boolean; reason: string | null } {
+): DeferredLoadResult {
   if (options.publishListing && !options.onStaged && !options.fileReread && !options.keepsLoadedProgram
     && deferLoadAfterMdi(name,
     () => { loadGcodeTextToolpathProgram(name, text, options) },
-    (reason) => options.onStageResult?.({ ok: false, reason }))) return { ok: true, reason: null }
+    (reason) => options.onStageResult?.({ ok: false, reason }))) return { ok: false, pending: true, reason: 'Load waits for the MDI line' }
   // WO-2686 fix round 6: a candidate refused over a loaded program leaves that
   // program - its readiness, arm epoch, chosen start, kept stop, stop report,
   // file waiting for offsets - exactly as it was: one console line, nothing
@@ -17947,6 +19181,9 @@ export function loadGcodeTextToolpathProgram(
     // Fix round 1: the FILE's phase - an MDI line typed over it ending is not
     // its run ending (a deferred Load released after that line).
     const phaseBefore = loadedProgramPhase()
+    // Beta rehearsal 2026-11-10 F11: the job shown is a typed MDI line's -
+    // its "1/1 (100%)" is never the refused file's progress.
+    const mdiJobShown = mdiStagedLine !== null && s.job.name === mdiStagedLine
     const runOver = (phaseBefore === 'complete' || phaseBefore === 'failed')
       && (currentFileDoorProgram() !== null || s.programText !== null)
     if ((!runOver && (s.programText !== null || fileDoorProgramForLine1() !== null))
@@ -17959,7 +19196,8 @@ export function loadGcodeTextToolpathProgram(
     // armed - his Load retired it (`beginCandidateLoad`); it reads 'ready'.
     const showJob = () => {
       const progress = getMachineController().jobProgress()
-      s.applyJobProgress(phaseBefore !== 'empty' ? { ...progress, phase: phaseBefore }
+      s.applyJobProgress(mdiJobShown ? ARMED_PROGRAM_DISARMED
+        : phaseBefore !== 'empty' ? { ...progress, phase: phaseBefore }
         : progress.phase === 'ready' ? ARMED_PROGRAM_DISARMED : progress)
     }
     if (outsideFile) {
@@ -18048,18 +19286,22 @@ export function loadGcodeTextToolpathProgram(
     )
   }
 
-  const startedAt = readerPosition(ctrl, activeMachine)
-  if (startedAt === null) {
+  const reportedStart = readerPosition(ctrl, activeMachine)
+  if (reportedStart === null) {
     return refuse(
       'The controller has not reported where the tool is, so a file whose first move leaves an axis '
       + 'unstated cannot be placed. Wait for a position report, then load the file again.',
     )
   }
 
+  let startedAt = reportedStart
+  let readerLengthAtLoad = geometryTloMm(ctrl)
   const readerOffsets = readerWorkOffsets()
   const offsetOf = (wcs: string): GcodeReaderPoint | null => (
     readerOffsets[wcs as GcodeWcs] ?? null
   )
+
+  if (!options.mdiLine) initializeProgramToolLengthBaseline(ctrl)
 
   // WO-1677: every (H, frame) the reader asked, with the answer it was given.
   // A later section is re-resolved only when one of these answers changed.
@@ -18074,24 +19316,64 @@ export function loadGcodeTextToolpathProgram(
   // WO-1980: a FILE (never a typed MDI line, never a re-read Cycle Start is
   // about to run) that needs only a frame nobody has set yet is kept for it.
   const keepsForOffsets = options.onStaged === undefined
-  const interpreted = interpretGcodeProgram(meshed.text, interpretOptions)
-  if (!interpreted.ok) {
+  const firstRead = interpretGcodeProgram(meshed.text, interpretOptions)
+  if (!firstRead.ok) {
     const frames = keepsForOffsets ? framesAFileAwaits(meshed.text, interpretOptions, readerOffsets) : []
     if (frames.length > 0) {
       accept()
-      return keepProgramAwaitingOffsets(ctrl, name, text, options, fileContext, frames, interpreted.refusal.message)
+      return keepProgramAwaitingOffsets(ctrl, name, text, options, fileContext, frames, firstRead.refusal.message)
     }
     return refuse(
-      `"${name}" was not loaded. ${interpreted.refusal.message}`,
+      `"${name}" was not loaded. ${firstRead.refusal.message}`,
     )
   }
+  let interpreted = firstRead
   // WO-2256: a return's lines are the file's wherever the operator reads them;
   // the step -> line map (`lineByStepId`) stays on the staged text's own lines.
   const fileNumbering = options.fileNumbering
   const fileLine = (line: number): number => (
-    fileNumbering === undefined ? line : fileNumbering.lineOf(line) ?? fileNumbering.startLine
+    fileNumbering === undefined ? line : fileNumbering.lineOf(line) ?? fileNumbering.messageLineOf?.(line) ?? fileNumbering.startLine
   )
-  const program = fileNumbering === undefined ? interpreted.program : fileNumberedProgram(interpreted.program, fileLine)
+  let program = fileNumbering === undefined ? interpreted.program : fileNumberedProgram(interpreted.program, fileLine)
+  let firstLengthPlan: WorkZeroToolPlan | null = null
+  // Owner 2026-11-18 F1: a bare first T still owns the first cut's length.
+  // Keep that command through its initial sections; later M6 boundaries and
+  // explicit length commands retain their existing ordering and preferences.
+  if (ctrl.capabilities.gcodeText === false && !options.mdiLine) {
+    const first = program.stages[0]
+    const tool = first?.tool ?? firstToolWord(text) ?? store().activeTool
+    if (first && tool !== null && tool > 0 && first.toolLength === undefined) {
+      const initialLength: ToolLengthCommand = { mode: 'table', tool, sign: 1 }
+      // A kept work zero with an older saved register still belongs to its
+      // measured reference, even if that record predates baseline identity.
+      const reference = useMachineToolTable.getState().tableFor(controlMachineId()).reference
+      const touchedOffHere = workZeroTouchOffTool?.revision === connectionRevision
+        && workZeroTouchOffTool.machineId === controlMachineId()
+      const baselineTool = !touchedOffHere ? reference ?? tool : tool
+      const plan = firstLengthPlan = workZeroToolPlanFor(ctrl, tool,
+        false, { firstTool: baselineTool, from: store().activeTool })
+      if (plan?.kind === 'stored') establishToolLengthBaseline(ctrl, plan.probedMachineZ, plan.tool)
+      if (resolveG43ToolLengthMm(tool).measured && plan?.kind !== 'measure-first') {
+        const initialLengthMm = resolveGeometryLength(initialLength, ctrl)
+        if (initialLengthMm !== readerLengthAtLoad) {
+          // Applying a first-tool length changes the DRO, not the physical
+          // starting point. Re-read held axes and G53 with that same register.
+          startedAt = { ...startedAt, z: startedAt.z + readerLengthAtLoad - initialLengthMm }
+          const reread = interpretGcodeProgram(meshed.text, {
+            ...interpretOptions, initialPosition: startedAt, toolLengthInForceMm: () => initialLengthMm,
+          })
+          if (!reread.ok) return refuse(`"${name}" was not loaded. ${reread.refusal.message}`)
+          interpreted = reread
+          program = fileNumbering === undefined ? reread.program : fileNumberedProgram(reread.program, fileLine)
+          readerLengthAtLoad = initialLengthMm
+        }
+      }
+      for (const stage of program.stages) {
+        if (stage.tool !== first.tool || stage.toolLength !== undefined) break
+        stage.toolLength = initialLength
+      }
+    }
+  }
   // WO-2580: a stop-only section is no section of the file; finished, it is
   // the section before it, next, the section after it.
   const sectionIndexOf = (stage: GcodeStage, index: number, finished = false): number => (
@@ -18119,6 +19401,19 @@ export function loadGcodeTextToolpathProgram(
       + `on this controller, so nothing was staged. Set the X, Y and Z work zero for ${stage.wcs}, `
       + 'then load the file again.',
     )
+  }
+
+  // A missing first length is measured before fitting targets to travel;
+  // the previous tool's register is not an estimate of this tool's length.
+  const firstLength = program.stages[0]?.toolLength
+  startCoveredFirstTool = firstLength?.mode === 'table' && startToolChangeCovers(text, firstLength) ? firstLength.tool : null
+  if (ctrl.capabilities.gcodeText === false
+    && startCoveredFirstTool === null
+    && requestToolLengthMeasurement(ctrl, program.stages[0]?.toolLength, () => { loadGcodeTextToolpathProgramInternal(name, text, options) }, firstLengthPlan)) {
+    loadNothing(ctrl)
+    store().setProgram(name, null, [], null)
+    store().setProgramReadiness({ ready: false, reason: 'Continue measures the requested tool, then the file is ready for Cycle Start.' })
+    return { ok: true, reason: null }
   }
 
   // ONE BUILD FOR THE WHOLE FILE, SLICED INTO STAGES AFTERWARDS. The builder
@@ -18230,11 +19525,29 @@ export function loadGcodeTextToolpathProgram(
   const boundaries = new Map<number, ProgramSetupBoundary>()
   const spindleWords = new Map<number, GcodeSpindleWord>()
   const coolantWords = new Map<number, GcodeCoolantWord>()
+  /** rc1 F1b: the frame lastMachineZBeforeStage carried its Z with, so the
+   *  boundary re-reads that offset after a measure moved it. */
+  const clearOffsetBeforeStage = (beforeStageIndex: number): ProgramSetupBoundary['clearOffset'] => {
+    for (let priorIndex = beforeStageIndex - 1; priorIndex >= 0; priorIndex--) {
+      const prior = program.stages[priorIndex]
+      if (prior.moves.length === 0) continue
+      const wcs = prior.wcs
+      return {
+        stagedZ: offsetOf(wcs)!.z + (ctrl.capabilities.gcodeText === false ? resolveGeometryLength(prior.toolLength, ctrl) : 0),
+        now: () => {
+          const z = readerWorkOffsets()[wcs as GcodeWcs]?.z
+          return z === undefined ? null : z + geometryTloMm(ctrl)
+        },
+      }
+    }
+    return undefined
+  }
   const lastMachineZBeforeStage = (beforeStageIndex: number): number => {
     for (let priorIndex = beforeStageIndex - 1; priorIndex >= 0; priorIndex--) {
       const prior = program.stages[priorIndex]
       const lastMove = prior.moves.at(-1)
       if (lastMove !== undefined) return lastMove.z + offsetOf(prior.wcs)!.z
+        + (ctrl.capabilities.gcodeText === false ? resolveGeometryLength(prior.toolLength, ctrl) : 0)
     }
     const reportedMachineZ = ctrl.status().machinePos?.z
     if (typeof reportedMachineZ === 'number' && Number.isFinite(reportedMachineZ)) return reportedMachineZ
@@ -18253,6 +19566,7 @@ export function loadGcodeTextToolpathProgram(
     const stageProgram: MachineProgram = {
       frame: 'work',
       units: 'mm',
+      ...(stage.toolLength ? { toolLength: stage.toolLength } : {}),
       steps: stepsForStage,
       index: Object.fromEntries(
         stepsForStage.map((step) => [step.id, stagedIndex[step.id]]).filter(([, v]) => v !== undefined),
@@ -18271,14 +19585,18 @@ export function loadGcodeTextToolpathProgram(
       )
     }
     // WO-2219: turned by the rotation the controller reports for that offset.
-    const offence = firstStepOutsideTravel(stageProgram, wco, envelope, ENVELOPE_FIT_TOLERANCE_MM, controllerRotationDeg(stage.wcs))
+    const fitted = ctrl.capabilities.gcodeText === false
+      ? geometryProgramWithTlo(stageProgram, resolveGeometryLength(stage.toolLength, ctrl)) : stageProgram
+    const offence = firstStepOutsideTravel(fitted, wco, envelope, ENVELOPE_FIT_TOLERANCE_MM, controllerRotationDeg(stage.wcs), machinePositionEnvelope(currentResolvedMachineMotion()))
     if (offence !== null) {
       // THE OFFENDING STEP'S OWN LINE. The operator is standing at a FILE, so
       // "step 2 of the program" is not where they go to fix it.
       const stagedLine = lineByStepId.get(offence.stepId)
       const line = stagedLine === undefined ? stage.firstLine : fileLine(stagedLine)
       return refuse(
-        `"${name}", line ${line}: ${describeTravelOffence(offence, stageProgram)}`,
+        options.mdiLine
+          ? `MDI ${name}: ${describeTravelOffence(offence, stageProgram, 'mdi')}`
+          : `"${name}", line ${line}: ${describeTravelOffence(offence, stageProgram)}`,
         true,
         drawnIfRefused,
       )
@@ -18359,6 +19677,7 @@ export function loadGcodeTextToolpathProgram(
           // left by the latest geometric move, not an assumed move on the
           // immediately previous stage.
           clearMachineZ: lastMachineZBeforeStage(stageIndex),
+          clearOffset: clearOffsetBeforeStage(stageIndex),
           holdMessage: describeGcodeBoundaryHold(name, previous, stage, drivesSpindle, state.toolLibrary,
             interpreted.program.stages.slice(0, stageIndex).some((before) => before.moves.some((move) => move.type !== 'rapid'))),
           ...(macro === null
@@ -18379,7 +19698,9 @@ export function loadGcodeTextToolpathProgram(
                   fit: describeGcodeTool(change.to, state.toolLibrary, namingContext),
                   spindle: restartIntent ?? (stage.spindleOn && stage.spindle !== null ? { ...stage.spindle } : null),
                 },
-                m6: { line: change.line, tool: change.to },
+                // P4-MACHINE-TLO-FIRST-TOOL: the tool this change takes out, and
+                // the file's first tool - the work Z tool when nothing else names one.
+                m6: { line: change.line, tool: change.to, from: change.from, firstTool: interpreted.program.stages[0]?.tool ?? null },
               }),
           ...(change === null ? {} : { postedM6: { line: change.line, tool: change.to } }),
           // WO-2437: only the frame changes here, and the operator asked to
@@ -18417,14 +19738,21 @@ export function loadGcodeTextToolpathProgram(
         })
       }
     }
-    for (const part of partitioned.parts) parts.push(part)
+    const firstPartOfStage = parts.length
+    for (const part of partitioned.parts) parts.push(stage.toolLength ? { ...part, toolLength: stage.toolLength } : part)
+    if (stageIndex > 0 && parts.length > firstPartOfStage) {
+      const change = gcodeBoundaryToolChange(program.stages[stageIndex - 1], stage)
+      if (change !== null && change !== undefined && change.from !== change.to) programToolChangeParts.add(parts[firstPartOfStage])
+    }
   }
 
-  const loadedReason = describeGcodeTextLoad(name, program, drivesSpindle, state.toolLibrary, namingContext,
+  const loadedText = describeGcodeTextLoad(name, program, drivesSpindle, state.toolLibrary, namingContext,
     [...toolLengthAsked.values()])
-    + (meshed.compensatedBlocks === null
-      ? ''
-      : ` Surface mesh compensation is ACTIVE (${meshed.compensatedBlocks} compensated motion blocks).`)
+  const meshSentence = meshed.compensatedBlocks === null
+    ? ''
+    : ` Surface mesh compensation is ACTIVE (${meshed.compensatedBlocks} compensated motion blocks).`
+  const loadedReason = loadedText.full + meshSentence
+  const loadedLine = loadedText.short + meshSentence
   const firstWcs = program.stages[0].wcs as WcsId
 
   // WO-1677: A SECTION STAGED LATER CARRIES THE LENGTHS IN FORCE WHEN IT IS
@@ -18444,16 +19772,19 @@ export function loadGcodeTextToolpathProgram(
   let freshMoves: { key: string; moves: readonly { x: number; y: number; z: number }[] } | null = null
   let moveIndexByStepId: Map<number, number> | null = null
   const restage = (part: MachineProgram): MachineProgram | string => {
+    const original = geometryProgramRefresh.get(part)?.original ?? part
+    const lengthNow = geometryTloMm(ctrl)
     const answers = [...toolLengthAsked.values()].map((asked) => toolLengthAnswer(asked.h, asked.wcs))
     const lengthsUnchanged = [...toolLengthAsked.values()].every((asked, i) => Math.abs(answers[i] - asked.mm) < 1e-9)
     const offsetsNow = readerWorkOffsets()
     const offsetsUnchanged = readerOffsetChanges(readerOffsets, offsetsNow).length === 0
-    if (lengthsUnchanged && offsetsUnchanged) return part
-    const key = `${answers.join('|')}#${JSON.stringify(offsetsNow)}`
+    if (lengthsUnchanged && offsetsUnchanged && lengthNow === readerLengthAtLoad) return original
+    const key = `${answers.join('|')}#${JSON.stringify(offsetsNow)}#${lengthNow}`
     if (freshMoves?.key !== key) {
       const reread = interpretGcodeProgram(text, {
         ...interpretOptions,
         workOffsets: offsetsNow,
+        initialPosition: { ...startedAt, z: startedAt.z + readerLengthAtLoad - lengthNow },
         toolLengthMm: toolLengthAnswer,
       })
       const moves = reread.ok ? reread.program.stages.flatMap((stage) => stage.moves) : []
@@ -18466,9 +19797,9 @@ export function loadGcodeTextToolpathProgram(
     moveIndexByStepId ??= new Map(motionSteps.map((step, index) => [step.id, index]))
     const fresh = freshMoves.moves
     const indexOf = moveIndexByStepId
-    return {
-      ...part,
-      steps: part.steps.map((step) => {
+    const refreshed: MachineProgram = {
+      ...original,
+      steps: original.steps.map((step) => {
         if (step.kind !== 'line' && step.kind !== 'arc') return step
         const index = indexOf.get(step.id)
         if (index === undefined || typeof step.to.z !== 'number') return step
@@ -18487,6 +19818,8 @@ export function loadGcodeTextToolpathProgram(
           : { ...step, to: shift(step.to) }
       }),
     }
+    geometryProgramRefresh.set(refreshed, { original, refresh: () => restage(original) })
+    return refreshed
   }
 
   const stagePlannedProgram = (): { ok: boolean; reason: string | null } => {
@@ -18526,6 +19859,7 @@ export function loadGcodeTextToolpathProgram(
             : {}),
         }
       : null
+    for (const part of parts) geometryProgramRefresh.set(part, { original: part, refresh: () => restage(part) })
     const outcome = loadProgram(parts[0])
     if (!outcome.ok) {
       programPartsRun = previousPartsRun
@@ -18591,13 +19925,14 @@ export function loadGcodeTextToolpathProgram(
           firstStepId: stageSteps[index][0].id,
         }]
       : []))
-    const listing = options.publishListing
+    let listing: StagedProgramView | null = options.publishListing
       ? {
           program: stagedProgram, setups: listingSetups,
           sourceLines: Object.fromEntries([...lineByStepId, ...listingDwellLines]),
           ...(fenceIds.size > 0 ? { unlistedStepIds: [...fenceIds] } : {}),
         }
       : null
+    if (options.fileReread) listing = reuseStagedProgramView(store().stagedProgram, listing)
     if (!options.keepsLoadedProgram) {
       stagedProgramContextValue = listing && fileContext
         ? { listing, context: fileContext, text, lineOfStep: (stepId) => lineByStepId.get(stepId) }
@@ -18616,7 +19951,8 @@ export function loadGcodeTextToolpathProgram(
       ? {
           ...options.runFromFile,
           offsets: readerOffsets,
-          position: startedAt,
+          // Frame selection changed the work readout, without moving the tool.
+          position: readerPosition(ctrl) ?? startedAt,
           lineOfStep: (stepId) => {
             const line = lineByStepId.get(stepId)
             return line === undefined ? undefined : fileLine(line)
@@ -18632,7 +19968,8 @@ export function loadGcodeTextToolpathProgram(
           publishListing: options.publishListing === true,
           lineOfStep: (stepId) => lineByStepId.get(stepId),
           offsets: readerOffsets,
-          position: startedAt,
+          // Frame selection changed the work readout, without moving the tool.
+          position: readerPosition(ctrl) ?? startedAt,
           context: fileContext,
           runThroughOffsetChanges: options.runThroughOffsetChanges === true,
         }
@@ -18647,12 +19984,9 @@ export function loadGcodeTextToolpathProgram(
     }) ?? null)
     store().applyJobProgress(wholeProgramProgress(ctrl.jobProgress()))
     if (!options.keepsLoadedProgram) store().setProgramReadiness({ ready: true, reason: loadedReason })
+    // A restart's steps already include its reconstructed prelude and slice,
+    // with the same ids sent to the controller. Assess that actual run.
     armPathFidelityFromMoves(steps, 'work', startedAt)
-    // WO-2598 desk D2: keep execution ids even when scoring a line restart
-    // is refused. This also survives the execution-position/offset reread.
-    if (options.runFromFile && pathFidelityArmed?.kind === 'geometry') {
-      pathFidelityArmed.refusal = RUN_FROM_LINE_NOT_CHECKED
-    }
     // WO-1874: the file door arms on the same "accepted for sending" the other
     // two do, so it takes the same answer back from the board.
     watchBoardLoadRefusal(
@@ -18673,7 +20007,7 @@ export function loadGcodeTextToolpathProgram(
     // the readout lying about the wire. The file route has no follow-on, so
     // `started` is false and its own load line is unchanged. WO-2153: a null
     // row is the caller holding its sentence until the board answers.
-    const row = options.loadLine ? options.loadLine(program, started) : loadedReason
+    const row = options.loadLine ? options.loadLine(program, started) : loadedLine
     if (row !== null) store().pushConsole('rx', row, 'info')
     options.onStageResult?.({ ok: true, reason: null })
     return { ok: true, reason: null }
@@ -18769,17 +20103,33 @@ function gcodeBoundaryToolChange(
   return finished.ends.kind === 'tool-change' ? finished.ends : next.toolChangeBefore
 }
 
-/** An automatic M6 is opt-in: an ordinary sole park may be for stock loading,
- * while only a macro flagged `usedForToolChange` (WO-1681 fix round - the one
- * source; the pre-1681 wiring-store designation fallback is gone, WO-1681 fix
- * round 2) says this park is over the fixed probe pad. */
-function configuredToolChangePark(): ParkPosition | null {
-  // WO-2657: a hidden macro is off - neither a park nor the tool-change park;
-  // with the flagged macro hidden the session runs as with none flagged.
+/** M6 measures and applies the new tool's length only when the machine opts
+ * in: an explicit `toolLengthOnM6`, else a macro flagged `usedForToolChange`
+ * (main's opt-in, WO-1681). A declared setter alone never turns it on. */
+function machineAppliesToolLengthOnM6(): boolean {
+  const state = useCamStore.getState()
+  const machine = withoutHiddenMacros(parkCarrierMachine(state)) ?? controlMachine(state)
+  if (machine.toolLengthOnM6 !== undefined) return machine.toolLengthOnM6
+  const config = useMachineActions.getState().configFor(machine.id)
+  return toolChangeMacroPark(machine, machineParkList(machine, config)) !== null
+}
+
+/** A tool setter Continue can measure on: the flagged tool-change park, or a fixed setter the
+ * definition declares. Neither: a tool-length card would have nothing to measure on. */
+function toolSetterDefined(): boolean {
   const machine = withoutHiddenMacros(parkCarrierMachine(useCamStore.getState()))
   const config = useMachineActions.getState().configFor(machine?.id ?? 'default')
-  const parks = machineParkList(machine, config)
-  return toolChangeMacroPark(machine, parks)
+  return toolChangeMacroPark(machine, machineParkList(machine, config)) !== null || fixedToolSetterPosition(machine) !== null
+}
+
+/** The tool-change park: only a macro flagged `usedForToolChange` (WO-1681),
+ * and none when the machine turned M6 measuring off. */
+function configuredToolChangePark(): ParkPosition | null {
+  // WO-2657: a hidden macro is off - neither a park nor the tool-change park.
+  const machine = withoutHiddenMacros(parkCarrierMachine(useCamStore.getState()))
+  if (machine?.toolLengthOnM6 === false) return null
+  const config = useMachineActions.getState().configFor(machine?.id ?? 'default')
+  return toolChangeMacroPark(machine, machineParkList(machine, config))
 }
 
 /**
@@ -18804,12 +20154,31 @@ function toolRunOrder(program: GcodeInterpretedProgram): number[] {
   return program.tools.every((tool) => order.includes(tool)) ? order : program.tools
 }
 
+/** The operator turned tool-length measuring off for this machine (`toolLengthOnM6 === false`). */
+function toolLengthMeasuringOff(): boolean {
+  return parkCarrierMachine(useCamStore.getState())?.toolLengthOnM6 === false
+}
+
+/** A tool length can be measured here: measuring is not turned off, and a tool setter is
+ *  defined or a routine measures one (Fable 11-20). */
+function canMeasureToolLength(): boolean {
+  if (toolLengthMeasuringOff()) return false
+  return toolSetterDefined() || toolSetterRoutineToRun(controlMachine(useCamStore.getState()), resolveProbeConfig()) !== null
+}
+
 /** WO-3087: one `G43 H` row of the load line - the shift its moves carry. */
 function describeG43Shift(
   entry: { line: number; h: number },
   table: { deltaMm: number; measured: boolean },
   folded: readonly { h: number; wcs: string; mm: number }[],
 ): string {
+  if (getMachineController().capabilities.gcodeText === false) {
+    return table.measured
+      ? `G43 H${entry.h} on line ${entry.line} requests tool length ${machineLengthText(toolLengthAgainstWorkZeroTool(table.deltaMm))}`
+      : canMeasureToolLength()
+        ? `G43 H${entry.h} on line ${entry.line} will ask to measure T${entry.h} before it runs`
+        : `G43 H${entry.h} on line ${entry.line} keeps the length in force (T${entry.h} not measured, ${toolLengthMeasuringOff() ? 'measuring off' : 'no tool setter'})`
+  }
   const asked = folded.filter((fold) => fold.h === entry.h)
   const shifts = new Map<string, number>()
   for (const fold of asked) shifts.set(fold.wcs, fold.mm)
@@ -18850,8 +20219,10 @@ function describeGcodeTextLoad(
   namingContext: ProgramContextV1 | null,
   /** WO-3087: every (H, frame) the reader folded, with the NET length it folded. */
   folded: readonly { h: number; wcs: string; mm: number }[] = [],
-): string {
-  const frames = program.frames.join(', then ')
+): { full: string; short: string } {
+  // F14 (beta rehearsal 11-10): a frame is named once per run of sections in it - nine sections
+  // all in G54 read "G54", not "G54, then G54, ..."; a real change still reads "G54, then G55".
+  const frames = program.frames.filter((frame, i, all) => i === 0 || frame !== all[i - 1]).join(', then ')
   const speeds = program.spindleSpeeds
     .map((entry) => `${entry.rpm} RPM ${entry.direction.toUpperCase()}`)
     .join(', then ')
@@ -18974,9 +20345,17 @@ function describeGcodeTextLoad(
       + `M${entry.code} runs only from its button or a typed M${entry.code}.`]
   })
   const unusedBindingSentence = unusedBindings.length === 0 ? '' : ` ${unusedBindings.join(' ')}`
-  return `Program "${name}" loaded: ${program.moveCount} moves ${sections} - ${spindle}.`
+  const full = `Program "${name}" loaded: ${program.moveCount} moves ${sections} - ${spindle}.`
     + `${tools}${offsets}${coolant}${boundMacroSentence}${hiddenMacroSentence}${unknownMacro}${unusedBindingSentence}`
     + `${describeGcodeSpindleWords(program)}${heldFirst}${holds}${accepted}`
+  // The owner 11-20 ("text floating over our work area"): the console line says the short facts -
+  // name, moves, tools, frames - plus only what the operator has to do something about. What a
+  // code changes nothing, what an offset resolved to and the tool names stay in the readiness reason.
+  const toolList = runOrder.length === 0 ? '' : `, ${runOrder.map((number) => `T${number}`).join(', ')}`
+  const manualSpindle = program.spindle !== null && !drivesSpindle ? ' Start the spindle yourself before CYCLE START.' : ''
+  const short = `Loaded ${name}: ${program.moveCount} moves${toolList}, ${frames}.`
+    + `${manualSpindle}${coolant}${hiddenMacroSentence}${unknownMacro}${heldFirst}${holds}`
+  return { full, short }
 }
 
 /** A tool number in the words the operator reads - the library's name when it
@@ -19347,7 +20726,8 @@ async function collectSetupProgramSections(
   // per-operation selection (every enabled operation goes), so nothing here
   // is excluded on this call's own account; `includedOpIds: undefined` means
   // exactly that.
-  await useCamStore.getState().stageOperationsForEmission(setupId, undefined)
+  await useCamStore.getState().stageOperationsForEmission(setupId, undefined, undefined,
+    (_entry, message) => store().pushConsole('rx', message, 'info'))
 
   // THE SAME PROJECT VIEW THE POST RESOLVES AGAINST - the live tool library
   // merged over the project, exactly as `ProgramPanel` builds it for
@@ -19362,7 +20742,7 @@ async function collectSetupProgramSections(
   }
 
   const enabled = setup.operations.filter((operation) => operation.enabled)
-  const sections = collectToolpathSections(enabled, project.geometry, project.nests)
+  const sections = collectToolpathSections(enabled, project.geometry, project.nests, { project, setup })
   if (sections.reduce((total, section) => total + section.moves.length, 0) === 0) {
     return refuse(
       `Setup "${setup.name}" has no computed toolpath to send - generate its operations, `
@@ -19635,6 +21015,70 @@ type ArmFromLineResult =
  *  operator's answer to the tool pop-up. Nothing fits a tool without it. */
 export type RunFromLineToolChoice = 'start-now' | 'tool-change-first'
 
+interface CycleStartLineRequest {
+  line: number | ''
+  dismiss: () => void
+}
+let readCycleStartLineRequest: (() => CycleStartLineRequest | null) | null = null
+let cycleStartLineRequestInFlight: Promise<boolean> | null = null
+
+/** The Program panel owns the draft; all start/resume/step doors read it at
+ * the press, including calls that bypass the transport button. */
+export function registerCycleStartLineRequest(read: () => CycleStartLineRequest | null): () => void {
+  readCycleStartLineRequest = read
+  return () => { if (readCycleStartLineRequest === read) readCycleStartLineRequest = null }
+}
+
+/** Owner 2026-11-15: an unanswered line question defaults to line 1. A
+ * CYCLE START with a line entered is the existing "Start from line now"
+ * answer; only the explicit tool-change-first choice inserts that change. */
+export function executeCycleStartLineRequest(start: () => boolean | Promise<boolean>): Promise<boolean> | null {
+  if (cycleStartLineRequestInFlight !== null) return cycleStartLineRequestInFlight
+  const request = readCycleStartLineRequest?.()
+  if (!request || estopNeedsReset()) return null
+  announceManualMotionIntent('program', 'Cycle Start', () => undefined)
+  const ctrl = getMachineController()
+  const token = captureBackendReceipt(ctrl)
+  const line = request.line === '' ? 1 : request.line
+  readCycleStartLineRequest = null
+  request.dismiss()
+  cycleStartLineRequestInFlight = (async () => {
+    // The armer may initiate its own reset synchronously. After that, an
+    // operator stop/hold or another motion request cancels the queued start.
+    const arming = line === 1
+      ? armLoadedProgramFromLine1().then(result => result.ok ? { ok: true as const, from: 'top' as const } : result)
+      : armProgramFromLine(line, 'start-now')
+    let cancelled = false
+    const unsubscribe = subscribeManualMotionInput(event => {
+      if (event.type !== 'intent' || event.kind !== 'program') cancelled = true
+    })
+    try {
+      const armed = await arming
+      if (!receiptIsCurrent(token) || cancelled || estopNeedsReset()) return false
+      if (!armed.ok) {
+        store().pushConsole('tx', guardFixText('cycleStartRefused', { reason: armed.reason }), 'error')
+        return false
+      }
+      if (armed.from === 'line') store().setArmedFromLine(armed.plan.startLine)
+      // Drop the transaction before replay so the wrapped controller can
+      // enter normally. Repeated presses during staging share this one start.
+      cycleStartLineRequestInFlight = null
+      return replayDeferredManualMotion(start)
+    } finally {
+      unsubscribe()
+    }
+  })().finally(() => { cycleStartLineRequestInFlight = null })
+  return cycleStartLineRequestInFlight
+}
+
+function startRequestedLine(singleBlock = false): boolean | null {
+  const pending = executeCycleStartLineRequest(() => singleBlock
+    ? getMachineController().stepJob()
+    : startMachineJob())
+  // Controller booleans acknowledge a queued request, as for spindle waits.
+  return pending === null ? null : true
+}
+
 /** WO-2810: what the run-from-line tool pop-up names - the tool the program has
  *  in the spindle where the chosen line starts (`toolWordsBefore`, as the file
  *  reader reads it) and the tool last known in the machine's spindle (null:
@@ -19667,7 +21111,7 @@ function runToolChangeBeforeLine(check: NonNullable<ReturnType<typeof runFromLin
     reason: `The tool change for T${check.expects} cannot run: ${why} Nothing moved.`,
   })
   const park = configuredToolChangePark()
-  if (park === null) return cannot('this machine has no macro marked for tool change (Macros panel).')
+  if (park === null) return cannot('this machine has no tool-change park (Machine > Definition, Tool change parks at).')
   if (!guidedChangeHasReference()) return cannot('no reference tool has been measured.')
   const safeZMachine = machineSafeZValue(
     parkCarrierMachine(useCamStore.getState()),
@@ -19796,47 +21240,58 @@ function loadedFileFitReading(): FileFitReading | null {
   const declared = state.project.machine?.controller
   const dialect = gcodeTableDialectOf(declared)
   const sessionWcs = store().activeWcs
-  const startedAt = readerPosition(ctrl, activeMachine)
   if (!(typeof rapidFeedMmMin === 'number' && Number.isFinite(rapidFeedMmMin) && rapidFeedMmMin > 0)) {
     return { refusal: NO_RAPID_RATE_FILE_REFUSAL, drawn: null }
   }
   if (dialect === null) return { refusal: noReaderDialectRefusal(declared), drawn: null }
-  if (!sessionWcs || startedAt === null) return null
+  if (!sessionWcs || ctrl.status().workPos === null) return null
   // Under an applied surface mesh the file is compiled at staging, which also
   // ends a re-zeroed mesh - session effects a verdict must not have. The
   // press's staging reads it there and refuses in its own words.
   if (store().surfaceMesh?.active) return null
-  const readerOffsets = readerWorkOffsets()
+  // Compare the reader's actual inputs before constructing options, scanning the
+  // definition or serializing offsets. Progress/console publications change none
+  // of these. Mutable provenance counters and reported rotations stay scalar keys.
+  const live = store()
+  const position = ctrl.status().workPos
   const envelope = currentResolvedMachineMotion().envelope
-  const options = fileReaderOptions(state, activeMachine, dialect, sessionWcs as GcodeWcs, startedAt, readerOffsets,
-    (h, wcs) => readerToolLengthMm(ctrl, h, wcs), (wcs) => toolLengthInForceMm(ctrl, wcs))
-  const key = [file.name, file.text, ctrl, rapidFeedMmMin, JSON.stringify([options.dialect, options.sessionWcs,
-    options.initialPosition, options.workOffsets, options.referencePositions, options.machineHome, envelope]),
-  options.machineDefinition, file === fileRefusedAtLoad]
+  const key: unknown[] = [file.name, file.text, ctrl, activeMachine, state.project.machine,
+    state.machineLibrary, sessionWcs, live.offsets, live.surfaceMesh,
+    useMachineToolTable.getState().byMachine, toolLengthInForceMm(ctrl, sessionWcs), envelope,
+    position?.x, position?.y, position?.z, position?.a, position?.b, position?.c,
+    file === fileRefusedAtLoad, connectionRevision]
+  for (const wcs of ['G54', 'G55', 'G56', 'G57', 'G58', 'G59'] as const) {
+    key.push(controllerRotationDeg(wcs))
+    for (const axis of ['X', 'Y', 'Z', 'A', 'B', 'C'] as const) {
+      key.push(workZeroRevision[wcs][axis], reportedWorkOffsetRevision[wcs][axis])
+    }
+  }
   const memo = loadedFileFit
-  if (memo !== null && memo.key.length === key.length && memo.key.every((value, i) => value === key[i])
-    && memo.toolLengths.every((asked) => Math.abs(readerToolLengthMm(ctrl, asked.h, asked.wcs) - asked.mm) < 1e-9)) {
+  if (memo !== null && memo.key.length === key.length && memo.key.every((value, i) => value === key[i])) {
     return memo.reading
   }
-  const toolLengths: { h: number; wcs: string; mm: number }[] = []
-  const read = fileFitReading(file.name, file.text, {
-    ...options,
-    toolLengthMm: (h, wcs) => {
-      const mm = readerToolLengthMm(ctrl, h, wcs)
-      toolLengths.push({ h, wcs, mm })
-      return mm
-    },
-  }, rapidFeedMmMin, startedAt, readerOffsets, envelope)
+  const startedAt = readerPosition(ctrl, activeMachine)
+  if (startedAt === null) return null
+  const readerOffsets = readerWorkOffsets()
+  // A changed position/table/offset needs a fresh reading, but not another
+  // scan of the unchanged machine definition for home/reference positions.
+  const readerKey = [ctrl, activeMachine, state.project.machine, state.machineLibrary]
+  const options: GcodeInterpretOptions = memo && memo.readerKey.every((value, i) => value === readerKey[i])
+    ? { ...memo.options, sessionWcs: sessionWcs as GcodeWcs, initialPosition: startedAt, workOffsets: readerOffsets }
+    : fileReaderOptions(state, activeMachine, dialect, sessionWcs as GcodeWcs, startedAt, readerOffsets,
+      (h, wcs) => readerToolLengthMm(ctrl, h, wcs), (wcs) => toolLengthInForceMm(ctrl, wcs))
+  const read = fileFitReading(file.name, file.text, options, rapidFeedMmMin, startedAt, readerOffsets, envelope)
   // Only a refused file is drawn from this reading (`refusedFileView`); a
   // staged one is drawn from its staging, so its moves are not kept twice.
   const reading = file === fileRefusedAtLoad ? read : { refusal: read.refusal, drawn: null }
-  loadedFileFit = { key, toolLengths, reading }
+  loadedFileFit = { key, readerKey, options, reading }
   return reading
 }
 
 let loadedFileFit: {
   key: unknown[]
-  toolLengths: { h: number; wcs: string; mm: number }[]
+  readerKey: unknown[]
+  options: GcodeInterpretOptions
   reading: FileFitReading
 } | null = null
 
@@ -19895,7 +21350,13 @@ function fileFitReading(
           steps.map((step) => [step.id, built.program.index[step.id]]).filter(([, v]) => v !== undefined),
         ) as ProgramIndex,
       }
-      const offence = firstStepOutsideTravel(stageProgram, wco, envelope, ENVELOPE_FIT_TOLERANCE_MM, controllerRotationDeg(stage.wcs))
+      const lengthCommand = stage.toolLength
+      const length = lengthCommand?.mode === 'table'
+        ? (options.toolLengthMm?.(lengthCommand.tool, stage.wcs as GcodeWcs) ?? 0) * lengthCommand.sign
+        : lengthCommand?.mode === 'direct' ? lengthCommand.valueMm
+          : lengthCommand?.mode === 'cancel' ? 0 : options.toolLengthInForceMm?.(stage.wcs as GcodeWcs) ?? 0
+      const fitted = options.toolLengthRegister ? geometryProgramWithTlo(stageProgram, length) : stageProgram
+      const offence = firstStepOutsideTravel(fitted, wco, envelope, ENVELOPE_FIT_TOLERANCE_MM, controllerRotationDeg(stage.wcs), machinePositionEnvelope(currentResolvedMachineMotion()))
       if (offence === null) continue
       const index = steps.findIndex((step) => step.id === offence.stepId)
       const stagedLine = index < 0 ? undefined : allLines[firstIndex + index]
@@ -19958,6 +21419,32 @@ let shownRefusedFile: RefusedFileView | null = null
  */
 let refusedLoadShown: RefusedFileView | null = null
 
+/** Beta rehearsal 2026-11-10 F12: OPENING ANOTHER PROJECT ENDS A REFUSED LOAD.
+ *  A file his Load refused was never staged, so nothing on the board changes:
+ *  the refused file's name, listing and "Load refused" belong to the project
+ *  it was loaded for, and Control shows "Load a program." for the new one. A
+ *  staged or running program is the machine's and stays. Display and session
+ *  state only - nothing is sent. */
+let refusedLoadProjectId: string = useCamStore.getState().project.id
+useCamStore.subscribe((state) => {
+  const id = state.project.id
+  if (id === refusedLoadProjectId) return
+  refusedLoadProjectId = id
+  latestLoadOutcome = null
+  loadOutcomeId++
+  for (const listener of loadOutcomeListeners) listener()
+  const refused = fileRefusedAtLoad
+  if (refused === null && refusedLoadShown === null) return
+  fileRefusedAtLoad = null
+  refusedLoadShown = null
+  shownRefusedFile = null
+  const s = store()
+  if (refused !== null && s.programText === null && s.stagedProgram === null && s.job.name === refused.name) {
+    s.setProgram(null, null, [], null)
+  }
+  bumpArmEpoch()
+})
+
 /** WO-2686: whether a file the file door took is the loaded program CYCLE
  *  START can arm from line 1 - the live one, or the one a reconnect left named. */
 export function loadedFileArmableFromLine1(): boolean {
@@ -19966,6 +21453,31 @@ export function loadedFileArmableFromLine1(): boolean {
 
 /** WO-2772: whether the file CYCLE START would arm from line 1 is one a Load
  *  refused for a reason outside it - named, never staged, so no listing. */
+/** Beta rehearsal 2026-11-10 F21 (O18): an MDI line typed over a file whose
+ *  run had completed has ended and the file is back on screen. Its job still
+ *  reads 'complete' (CYCLE START arms it from line 1), but the last thing that
+ *  ran was the typed line - the header never reads "Cycle complete." for it.
+ *  Display only. */
+export function mdiLineRanOverCompletedProgram(): boolean {
+  const job = store().job
+  if (mdiAfterCompletedRun !== null && job.phase === 'complete' && job.name === mdiAfterCompletedRun.name) return true
+  const under = programUnderMdiLine
+  return under !== null && under.restored && !under.retired && under.before?.job.phase === 'complete'
+    && mdiLineOverLoadedProgram(controller)
+}
+
+/** F21: the completed program an MDI line was typed over. Any job phase other
+ *  than 'complete' after it (the program runs again, another load, a stop)
+ *  ends it; an MDI line's own staged job passes through without ending it. */
+let mdiAfterCompletedRun: { name: string } | null = null
+useMachineControl.subscribe((state, prev) => {
+  if (mdiAfterCompletedRun === null || state.job === prev.job) return
+  const job = state.job
+  if (job.name === mdiStagedLine && job.name !== mdiAfterCompletedRun.name) return
+  if (job.phase === 'complete' && job.name === mdiAfterCompletedRun.name) return
+  mdiAfterCompletedRun = null
+})
+
 export function loadedFileRefusedAtLoad(): boolean {
   const file = fileDoorProgramForLine1()
   return file !== null && file === fileRefusedAtLoad
@@ -20021,7 +21533,12 @@ async function armPostedProgramFromLine(
     // The file reader must know the fitted tool and any pending preselect,
     // otherwise a later bare M6 can be mistaken for the file's first tool.
     prelude: [
-      ...(needsFit ? [`T${fitted}`, 'G4 P0', `T${program!.inSpindle} M6`] : []),
+      // rc1 F1 (Architect 11-14): the line's work offset is selected BEFORE
+      // its M6, so the tool change runs in the frame the line cuts in.
+      ...(needsFit ? [
+        ...(typeof planned.plan.lineWcs === 'number' ? [`G${planned.plan.lineWcs}`] : []),
+        `T${fitted}`, 'G4 P0', `T${program!.inSpindle} M6`,
+      ] : []),
       ...fileReturnToolWords(program!, inSpindle), ...planned.plan.prelude,
     ],
   } : null
@@ -20042,7 +21559,7 @@ async function armPostedProgramFromLine(
   // The frame receipt can complete asynchronously. Report an arm only after
   // staging; a refusal or superseding load must settle this caller too.
   const staged = await new Promise<{ ok: boolean; reason: string | null }>((resolve) => {
-    const outcome = loadGcodeTextToolpathProgram(file.name, text, {
+    const outcome = loadGcodeTextToolpathProgramInternal(file.name, text, {
       // A plan is built only off `currentFileDoorProgram`'s staged record, never
       // from the top - so never off a file a Load refused (WO-2772).
       ...(plan ? { keepsLoadedProgram: true, runFromFile: file as ToolpathProgramReload, fileNumbering: numbering } : {
@@ -20109,12 +21626,6 @@ export function armRunFromLine(requestedLine: number, answeredM6Line?: number): 
     restoreFullProgramIfArmed(ctrl, programText)
     return planned
   }
-  // WO-1008: a mid-program start flies a PRELUDE plus a slice of the program,
-  // not the program that was loaded. The check has no derivation for either, so
-  // it refuses in words rather than score the run against a path it was never
-  // given - the whole-program queue armed at load would report the skipped part
-  // as a divergence.
-  refusePathFidelity(RUN_FROM_LINE_NOT_CHECKED)
   // WO-1997: the slice keeps the load's M6 holds. Re-arming the raw text after
   // a guided change let the NEXT M6 run straight by - the readiness walk's
   // missing last tool change.
@@ -20212,9 +21723,6 @@ export async function stepBackOneLine(): Promise<StepBackResult> {
     const options = runFromLineMachineOptions()
     const planned = buildStepBackPlan(after.programText, liveAfter.ackedSourceLine, options)
     if (!planned.ok) return fail(planned.reason)
-    // WO-1008: same as run-from-line - a stepped-back run is a slice, not the
-    // loaded program.
-    refusePathFidelity(RUN_FROM_LINE_NOT_CHECKED)
     const programText = after.programText
     const loaded = loadRunFromSlice(ctrl, programText, planned.plan, options, (o) =>
       buildStepBackPlan(programText, liveAfter.ackedSourceLine, o))
@@ -20729,6 +22237,25 @@ export function pausedProgramReadout(): PausedProgramReadout | null {
   return pausedReadoutMemo
 }
 
+// A kept return can cross from its prelude into the file without changing job
+// phase. Publish that visible sentence edge once; normal progress never asks
+// the transport strip to recompute its verdict.
+const pausedReadoutListeners = new Set<() => void>()
+let publishedPausedReadout: PausedProgramReadout | null = null
+export function subscribePausedProgramReadout(listener: () => void): () => void {
+  if (pausedReadoutListeners.size === 0) publishedPausedReadout = pausedProgramReadout()
+  pausedReadoutListeners.add(listener)
+  return () => { pausedReadoutListeners.delete(listener) }
+}
+useMachineControl.subscribe(() => {
+  if (pausedReadoutListeners.size === 0) return
+  if (keptStop === null && keptStopTaking === null && publishedPausedReadout === null) return
+  const next = pausedProgramReadout()
+  if (next === publishedPausedReadout) return
+  publishedPausedReadout = next
+  for (const listener of pausedReadoutListeners) listener()
+})
+
 function pausedProgramReadoutNow(): PausedProgramReadout | null {
   const ctrl = controller
   if (ctrl === null) return null
@@ -21049,7 +22576,7 @@ function rearmKeptStopProgram(
   readinessBefore: ReturnType<typeof store>['programReadiness'],
 ): () => boolean {
   if (door.door === 'text') {
-    loadMachineProgram(door.name, door.text)
+    loadMachineProgramInternal(door.name, door.text)
     return () => true
   }
   let staged = false
@@ -21068,7 +22595,7 @@ function rearmKeptStopProgram(
   if (door.door === 'toolpath') {
     rearmingAfterOperatorStop = true
     try {
-      loaded = loadGcodeTextToolpathProgram(door.name, door.text, {
+      loaded = loadGcodeTextToolpathProgramInternal(door.name, door.text, {
         publishListing: true,
         keepsLoadedProgram: true,
         loadLine,
@@ -21084,7 +22611,7 @@ function rearmKeptStopProgram(
     if (reload === null || reload.controller !== ctrl) return () => true
     rearmingAfterOperatorStop = true
     try {
-      loaded = loadGcodeTextToolpathProgram(reload.name, reload.text, {
+      loaded = loadGcodeTextToolpathProgramInternal(reload.name, reload.text, {
         publishListing: reload.publishListing,
         context: reload.context,
         runThroughOffsetChanges: reload.runThroughOffsetChanges,
@@ -21134,7 +22661,16 @@ function startFromKeptStop(ctrl: MachineController, kept: KeptStop, start: () =>
     frameAtPause: wcsNumber,
     toolNow: toolNow !== null && toolNow > 0 ? toolNow : null,
   }
+  // The owner 11-26 (review of the Z-zero gate): the stop was taken at a file's own tool change held as
+  // an M0, and its Z zero is set - the operator fitted and zeroed that tool. The return carries on
+  // after the change (as after an answered M6) instead of going back through its M0 and asking
+  // for the same tool a second time.
+  const afterChange = answeredManualToolChangeLine(kept)
   const planAt = (o: RunFromLineOptions): RunFromLineResult => {
+    if (afterChange !== null) {
+      const after = buildRunFromLinePlan(kept.text, afterChange.line, o)
+      if (after.ok) return after
+    }
     if (kept.pointMm !== null) {
       const at = buildResumeAtPointPlan(kept.text, kept.line, kept.pointMm, o)
       if (at.ok) return at
@@ -21153,7 +22689,14 @@ function startFromKeptStop(ctrl: MachineController, kept: KeptStop, start: () =>
     store().pushConsole('tx', `Cycle Start: the stop at line ${kept.sourceLineOf(kept.line)} cannot be resumed - ${planned.reason} Nothing moved.`, 'error')
     return false
   }
-  if (kept.pointMm !== null && planned.plan.resumeAt === undefined) {
+  if (afterChange !== null && planned.plan.startLine === afterChange.line) {
+    // That change is done: the tool it fits is the one in the spindle, and nothing more is owed.
+    // As CYCLE START out of the change's own hold records it (operatorTransport recordToolFitted).
+    if (afterChange.tool !== null && manualToolChange !== null) {
+      recordStartToolFitted({ text: manualToolChange.text, line: manualToolChange.line, tool: afterChange.tool, startLine: manualToolChange.line })
+    }
+    manualToolChange = null
+  } else if (kept.pointMm !== null && planned.plan.resumeAt === undefined) {
     store().pushConsole('rx', `Line ${kept.sourceLineOf(kept.line)} is not one plain move, so CYCLE START runs it again from its start.`, 'warn')
   }
   return kept.door === 'text'
@@ -21185,7 +22728,6 @@ function startKeptStopOnTextDoor(
   replan: (o: RunFromLineOptions) => RunFromLineResult,
   start: () => boolean,
 ): boolean {
-  refusePathFidelity(RUN_FROM_LINE_NOT_CHECKED)
   kept.returnStaging = store().programReadiness
   const loaded = loadRunFromSlice(ctrl, kept.text, plan, options, replan)
   if (!loaded.ok) {
@@ -21195,6 +22737,7 @@ function startKeptStopOnTextDoor(
     return false
   }
   textJobFirstLine = loaded.plan.startLine
+  armKeptStopReturnCheck(ctrl, kept, loaded.plan)
   store().applyJobProgress(ctrl.jobProgress())
   sayKeptStopReturn(kept, loaded.plan)
   let started: boolean
@@ -21207,6 +22750,31 @@ function startKeptStopOnTextDoor(
   if (started) kept.resumed = { preludeLines: loaded.plan.prelude.length, startLine: loaded.plan.startLine, lineOfStep: null, reached: false }
   kept.returnStaging = undefined
   return started
+}
+
+/**
+ * rc1: a hold the operator moved in (a jog, an MDI line) and its return are
+ * ONE run, not a part-way start. The return sends a prelude (reported as move
+ * 0) that takes the tool back to the kept point, then the program's own lines
+ * from the kept line at their own numbers. The check scores those lines from
+ * the kept point and leaves the prelude's travel out, as it does any block it
+ * does not model. A controller that does not report the executing block, or a
+ * return to a line rather than a point, keeps the refusal it had.
+ */
+function armKeptStopReturnCheck(ctrl: MachineController, kept: KeptStop, plan: RunFromLinePlan): void {
+  const at = plan.resumeAt
+  if (at === undefined || ctrl.capabilities.executingMoveId !== true) return
+  const resumed = applyResumeMotion(kept.text, plan).split(/\r?\n/)
+  // The lines before the kept one are never sent; their slots carry the
+  // prelude's modal words (units, distance mode, plane, feed) so the program
+  // reads in the modes the return restored.
+  const modal = plan.prelude.filter((line) => !/[XYZABC]\s*[-+.\d]|G\s*0*(?:28|30|53)\b/i.test(stripGcodeComments(line)))
+  const before = Array.from({ length: plan.startLine - 1 }, (_, i) => modal[i] ?? '')
+  armPathFidelityFromProgram([...before, ...resumed.slice(plan.startLine - 1)].join('\n'))
+  if (pathFidelityArmed?.kind === 'program') {
+    pathFidelityArmed.resume = { startPos: { x: at.pointMm.x, y: at.pointMm.y, z: at.pointMm.z }, unmodelledMoveIds: [0] }
+  }
+  refreshPathToleranceFromMachine()
 }
 
 function startKeptStopOnFileDoor(kept: KeptStop, fromPlan: RunFromLinePlan, start: () => boolean): boolean {
@@ -21225,7 +22793,7 @@ function startKeptStopOnFileDoor(kept: KeptStop, fromPlan: RunFromLinePlan, star
   const readinessBefore = store().programReadiness
   let lineOfStep: ((stepId: number) => number | undefined) | null = null
   kept.returnStaging = store().programReadiness
-  const outcome = loadGcodeTextToolpathProgram(kept.name, resumeText, {
+  const outcome = loadGcodeTextToolpathProgramInternal(kept.name, resumeText, {
     keepsLoadedProgram: true,
     fileReread: true,
     runThroughOffsetChanges: file?.runThroughOffsetChanges === true,
@@ -21286,13 +22854,18 @@ function returnFileNumbering(kept: Pick<KeptStop, 'controller' | 'sourceLineOf'>
     line <= preludeLines ? null : kept.sourceLineOf(line - preludeLines + plan.startLine - 1)
   )
   const startLine = kept.sourceLineOf(plan.startLine)
+  const messageLineOf = (line: number): number | null => line <= preludeLines && plan.tool
+    && /(?:^|\s)M0?6(?:\s|$)/i.test(stripGcodeComments(plan.prelude[line - 1] ?? ''))
+    ? kept.sourceLineOf(plan.tool.changedOnLine) : null
   const listing = store().stagedProgram
-  // Only an armed posted remainder has replaced the file door's step ids.
-  // A direct toolpath context has no source map; keep its existing door map.
-  const listingLineOf = (currentFileDoorProgram()?.runFrom ? stagedProgramContext()?.lineOfStep : null)
-    ?? keptStopDoor(kept.controller)?.lineOfStep ?? null
+  // The retained listing owns its original step-to-source map. A second
+  // Plan/CYCLE START gives the remainder new step ids; applying that map to
+  // the original listing crosses its section numbers and work offsets.
+  const listingLineOf = listing?.sourceLines
+    ? (stepId: number) => listing.sourceLines![stepId]
+    : keptStopDoor(kept.controller)?.lineOfStep ?? null
   if (listing === null || listingLineOf === null) {
-    return { lineOf, startLine, sectionOf: null, numberingOf: () => null }
+    return { lineOf, startLine, messageLineOf, sectionOf: null, numberingOf: () => null }
   }
   const steps = listing.program.steps
   const indexOfId = new Map(steps.map((step, index) => [step.id, index]))
@@ -21317,6 +22890,7 @@ function returnFileNumbering(kept: Pick<KeptStop, 'controller' | 'sourceLineOf'>
   return {
     lineOf,
     startLine,
+    messageLineOf,
     sectionOf: listing.setups.length > 0 ? sectionOf : null,
     numberingOf: ({ steps: staged, lineOfStep, stagedTotal, partFirstStepIds }) => {
       // undefined: a step with no line (a dwell); null: the prelude.
@@ -21606,19 +23180,45 @@ function typedToolChangePark(ctrl: MachineController): { park: ParkPosition | nu
   return guided ? { park, safeZMachine } : { park: null, safeZMachine: null }
 }
 
+/** The last tool mismatch the console named ("6/0"), so a repeated report
+ *  stays quiet; cleared when the report agrees again. */
+let namedToolMismatch: string | null = null
+
+/** Architect 11-18: the tool the app set in the spindle (M6 routine, the
+ *  tool-change card, M61) is the authority. A parser report naming a different
+ *  T (GRBL's $G T is the last T word it was SENT, and a typed T6 M6 the app
+ *  answers itself never sends one) keeps the app's tool and says so once.
+ *  UCCNC's bridge reports no tool; LinuxCNC moves tool_in_spindle only by its
+ *  own M6/M61. Nothing is refused or stopped: only the number shown stays. */
+function keepToolSetHere(state: GrblParserState): GrblParserState {
+  const { activeTool, toolSetHere } = store()
+  if (state.tool === null || !toolSetHere || activeTool === null || state.tool === activeTool) {
+    if (state.tool !== null) namedToolMismatch = null
+    return state
+  }
+  const key = `${activeTool}/${state.tool}`
+  if (namedToolMismatch !== key) {
+    namedToolMismatch = key
+    store().pushConsole('rx', guardFixText('controllerToolDiffers', { reported: String(state.tool), tool: String(activeTool) }), 'warn')
+  }
+  return { ...state, tool: null }
+}
+
 /** Tool n is the one in the spindle now: the store's, the stop's, and its
  *  measured length applied (the same Apply the Tools panel's button sends). */
 function setKeptStopTool(text: string, kept: KeptStop | null, tool: number, what: string): boolean {
   store().setActiveTool(tool)
   if (kept !== null) keepStopTool(kept, tool)
   const length = resolveG43ToolLengthMm(tool)
-  const applied = length.measured && applyToolLengthOffset(length.deltaMm)
+  const applied = machineAppliesToolLengthOnM6() && length.measured && applyToolLengthOffset(length.deltaMm)
   const lengthSaid = applied
     ? `its measured length (${machineLengthText(length.deltaMm)} from the reference tool) is applied`
-    : length.measured
+    : !machineAppliesToolLengthOnM6()
+      ? 'tool length is unchanged; G43 applies a measured length'
+      : length.measured
       ? 'its measured length could not be applied - check the machine before CYCLE START'
       : `it has no measured length in this machine's tool table - measure T${tool} (Tools) or set its Z work zero first`
-  mdiSaid(text, `T${tool} ${what}; ${lengthSaid}.${kept === null ? '' : ` ${keptStopCycleStartSentence(kept)}`}`, 'info')
+  mdiSaid(text, `T${tool} ${what}; ${lengthSaid}.${kept === null ? '' : ` ${keptStopCycleStartSentence(kept)}`}${applied ? ' Work offsets unchanged.' : ''}`, 'info')
   return true
 }
 
@@ -21731,8 +23331,8 @@ function runIdleToolChangeOnBoard(
     safeZMachine,
     mode: 'toolChange',
     typedOnMdi: true,
-    awaitingMessage: `Insert T${tool} and snug it. Then press Continue: the tool is measured at the tool setter `
-      + '(right here if this machine has none) and its length offset applied.',
+    awaitingMessage: toolChangeHoldText(tool,
+      toolSetterRoutineToRun(controlMachine(useCamStore.getState()), resolveProbeConfig()) !== null, false),
   })
   mdiSaid(text, `moving to "${park.label}". Fit T${tool}; Continue will probe it and apply its measured length.`, 'info')
   return true
@@ -21810,6 +23410,9 @@ interface WorkZeroResult {
   refused: ControlAxis[]
 }
 
+/** Native zeros report a whole row; a targeted hold write confirms only Z. */
+type WorkZeroReceipt = Omit<ZeroWorkAxisReceipt, 'offset'> & { offset?: Partial<MachinePosition> }
+
 /**
  * Zero one or more axes in the ACTIVE WCS through the INTERFACE INTENT, then
  * re-read offsets.
@@ -21841,10 +23444,11 @@ export function zeroWorkAxes(
   const wcs = store().activeWcs
   const zeroed: ControlAxis[] = []
   const refused: ControlAxis[] = []
-  const receiptWrites: Array<{ axis: ControlAxis; receipt: Promise<ZeroWorkAxisReceipt> }> = []
+  const receiptWrites: Array<{ axis: ControlAxis; receipt: Promise<WorkZeroReceipt> }> = []
   // An empty ask is not a refusal and not a write - nothing is sent, nothing
   // is re-read, and no console line claims either happened.
   if (axes.length === 0) return { ok: true, zeroed, refused }
+  if (zeroAtManualToolChangeTakesKeptStop(c, 'Zero', () => { zeroWorkAxes(axes, injected) })) return { ok: true, zeroed: [...axes], refused }
   // WO-1330: the one answer - see the table above `workOffsetWriteRefusal`.
   const held = workOffsetWriteRefusal(wcs, axes)
   if (held !== null) {
@@ -21862,9 +23466,32 @@ export function zeroWorkAxes(
   }
   // Only the receipt-bearing form has anything to wait for; the fire-and-forget
   // form completes inside this call and never holds the slot.
-  const takesSlot = typeof c.zeroWorkAxisAwait === 'function'
+  const nativeZ = c.capabilities?.gcodeText === false && geometryTloMm(c) !== 0
+    && axes.includes('Z') && c.setWorkOffset !== undefined
+  const incomingWcs = toolChangeHold !== null && pendingToolChange?.controller === c
+    && toolChangeHold.wcs !== wcs ? toolChangeHold.wcs : null
+  const takesSlot = typeof c.zeroWorkAxisAwait === 'function' || nativeZ || (incomingWcs !== null && axes.includes('Z'))
   if (takesSlot) setWorkOffsetWriteInFlight(machineId, true)
   for (const axis of axes) {
+    // Owner 2026-11-22, plan K: zero the frame the incoming section runs in.
+    if (axis === 'Z' && incomingWcs !== null) {
+      const machineZ = c.status().machinePos?.z
+      if (!Number.isFinite(machineZ)) { refused.push(axis); continue }
+      const receipt = zeroIncomingWorkZ(incomingWcs, machineZ! - toolLengthInForceMm(c, incomingWcs), c)
+      if (receipt === null) { refused.push(axis); continue }
+      zeroed.push(axis)
+      receiptWrites.push({ axis, receipt })
+      continue
+    }
+    if (axis === 'Z' && nativeZ) {
+      const machineZ = c.status().machinePos?.z
+      if (!wcs || !Number.isFinite(machineZ)) { refused.push(axis); continue }
+      zeroed.push(axis)
+      const receipt = c.setWorkOffset!(wcs, { z: machineZ! - geometryTloMm(c) })
+        .then((answer): ZeroWorkAxisReceipt => ({ confirmed: answer.ok, wcs, offset: answer.offset ?? undefined }))
+      receiptWrites.push({ axis, receipt })
+      continue
+    }
     if (c.zeroWorkAxisAwait) {
       const receipt = c.zeroWorkAxisAwait(axis)
       if (receipt) {
@@ -21918,6 +23545,23 @@ export function zeroWorkAxes(
   return { ok: refused.length === 0, zeroed, refused }
 }
 
+/** The zero operation owns the slot; reuse the shared receipt senders for
+ * its incoming Z, alongside any native X/Y zeros in the outgoing frame. */
+function zeroIncomingWorkZ(wcs: WcsId, z: number, c: MachineController): Promise<WorkZeroReceipt> | null {
+  const text = c.setWorkOffset === undefined
+  if (text && !c.capabilities.gcodeText) return null
+  const write: OpenWorkOffsetWrite = {
+    machineId: controlMachineId(), wcs, controller: c, text,
+    values: { z }, axes: ['Z'], answersStop: new Set(['Z']),
+    revision: connectionRevision, generation: captureBackendGeneration(c), settled: [],
+  }
+  const pending = text ? sendWorkOffsetText(write) : sendWorkOffsetIntent(write)
+  return pending.then((offset): WorkZeroReceipt => {
+    if (offset) store().pushConsole('rx', guardFixText('zZeroSetInIncomingWcs', { wcs }), 'info')
+    return { confirmed: offset !== null, wcs, offset: offset ?? undefined }
+  })
+}
+
 /**
  * THE ONLY PATH FROM A ZERO INTO THE DURABLE STORE. See the write table above
  * `storeWorkOffset`: the value is `receipt.offset[axis]`, for the ONE axis the
@@ -21931,7 +23575,7 @@ export function zeroWorkAxes(
 function storeZeroedAxesFromReceipts(
   machineId: string,
   activeWcs: WcsId | null,
-  results: ReadonlyArray<{ axis: ControlAxis; receipt: ZeroWorkAxisReceipt }>,
+  results: ReadonlyArray<{ axis: ControlAxis; receipt: WorkZeroReceipt }>,
   revision: number,
 ): void {
   const mute: ControlAxis[] = []
@@ -21975,8 +23619,11 @@ export function setWorkOffsetValue(
   axis: ControlAxis,
   valueMm: number,
   injected?: MachineController,
+  options?: { typed?: boolean },
 ): boolean {
-  return requestWorkOffsetValue(wcs, axis, valueMm, injected) !== null
+  const c = injected ?? getMachineController()
+  if (zeroAtManualToolChangeTakesKeptStop(c, 'Set work offset', () => { setWorkOffsetValue(wcs, axis, valueMm, injected, options) })) return true
+  return requestWorkOffsetValue(wcs, axis, valueMm, injected, options?.typed !== true) !== null
 }
 
 /** `setWorkOffsetValue`, returning the write whose receipt decides it - true
@@ -21986,6 +23633,7 @@ function requestWorkOffsetValue(
   axis: ControlAxis,
   valueMm: number,
   injected?: MachineController,
+  answersStop = true,
 ): OpenWorkOffsetWrite | null {
   if (!WCS_SLOTS.includes(wcs) || !Number.isFinite(valueMm)) return null
   const held = workOffsetWriteRefusal(wcs, [axis])
@@ -21997,7 +23645,7 @@ function requestWorkOffsetValue(
   const text = !c.setWorkOffset
   if (text && !c.capabilities?.gcodeText) return null
   const machineId = controlMachineId()
-  const write = joinOrOpenWorkOffsetWrite(machineId, wcs, axis, valueMm, c, text)
+  const write = joinOrOpenWorkOffsetWrite(machineId, wcs, axis, valueMm, c, text, answersStop)
   if (!write) {
     refuseOverlappingWorkOffsetWrite()
     return null
@@ -22029,6 +23677,22 @@ export function gotoWorkXYZero(feedMmMin: number): boolean {
   if (xyRefusal) {
     store().pushConsole('tx', `Goto work XY zero: refused - ${xyRefusal}`, 'error')
     return false
+  }
+  const machine = controlMachine(useCamStore.getState())
+  if (machineControllerDefinition(machine)?.axes.some(a => a.travelMin !== undefined || a.travelMax !== undefined)) {
+    const status = ctrl.status()
+    if (status.machinePos && status.workPos) {
+      const turned = rotateXY(controllerWorkRotation(ctrl, status), status.workPos.x, status.workPos.y)
+      const origin = { x: status.machinePos.x - turned.x, y: status.machinePos.y - turned.y }
+      const envelope = currentResolvedMachineMotion().envelope
+      for (const key of ['x', 'y'] as const) {
+        const range = envelope[key]
+        if (range && (origin[key] < range.min - ENVELOPE_FIT_TOLERANCE_MM || origin[key] > range.max + ENVELOPE_FIT_TOLERANCE_MM)) {
+          store().pushConsole('tx', operatorText('gotoWorkXYZeroOutsideTravel', { axis: key.toUpperCase(), min: range.min, max: range.max }), 'error')
+          return false
+        }
+      }
+    }
   }
   return ctrl.jogToWorkXY(0, 0, feedMmMin)
 }
@@ -22067,6 +23731,8 @@ export function jogToSafeZ(
  * RequireHomed gate, shared by every backend through the controller contract.
  */
 export function startMachineJob(): boolean {
+  const requested = startRequestedLine()
+  if (requested !== null) return requested
   const review = transferReviewValue
   if (review.result.refusals.length > 0) {
     store().pushConsole('tx', `Cycle Start: refused - ${review.result.refusals[0]}`, 'error')
@@ -22075,6 +23741,8 @@ export function startMachineJob(): boolean {
   // WO-1182: warnings were already told in the console at load; they never
   // hold Cycle Start.
   const ctrl = getMachineController()
+  // A kept-stop rebuild must not discard the tool-change receipt obligation.
+  if (!startingMdiLine && !releaseToolChangeHold(ctrl)) return false
   // WO-2237: CYCLE START from a kept stop goes back to where the pause was.
   if (!startingMdiLine && !startingKeptStopResume) {
     const kept = liveKeptStop(ctrl)
@@ -22092,8 +23760,6 @@ export function startMachineJob(): boolean {
     store().pushConsole('tx', `Cycle Start: refused - ${refusal}`, 'error')
     return false
   }
-  const reread = rereadFileForExecutionChange(ctrl)
-  if (reread !== null) return reread
   // WO-2157: the text staged at Load left out the spindle starts a loaded probe
   // would have run. A tool change since (probe out, end mill in - or the other
   // way) changes that answer, so the program is staged again for the tool that
@@ -22106,9 +23772,402 @@ export function startMachineJob(): boolean {
   ) {
     restageLoadedProgram()
   }
+  // The owner 11-20: every start runs the tool change for the tool the program starts with.
+  // A kept-stop return carries on the same run, using the tool fitted in that stop.
+  let acceptedStart: StartToolChange | null = null
+  if (!startingMdiLine && !startingKeptStopResume) {
+    const owed = startToolChangeOwed(ctrl)
+    const answered = owed === null ? true : answerStartToolChange(ctrl, owed)
+    if (answered === 'reread') {
+      const reread = rereadFileForExecutionChange(ctrl, startMachineJob, 'the tool fitted at the start stop')
+      if (reread !== null) return reread
+      startToolChangeAnswered = null
+    } else if (!answered) return false
+    acceptedStart = owed
+  }
+  // Resolve the stop's length before rebuilding moves for changed offsets.
+  // Otherwise the rebuild's callback cannot re-enter the reader for plan J,
+  // and can start the old table length over a newly taken touch-off zero.
+  if (acceptedStart !== null) startToolChangeAnswered = acceptedStart
+  const reread = rereadFileForExecutionChange(ctrl)
+  if (reread !== null) return reread
+  startToolChangeAnswered = null
   // WO-2016: said before the run, never refused.
   pointToReferenceToolNotice(ctrl)
   return ctrl.startJob()
+}
+
+/**
+ * The owner 11-20 (12:26Z): "everytime a toolchange is called for do the same thing. Assuming the correct
+ * tool is already loaded is a bad assumption. So when it starts do the toolchange, which in my case
+ * then triggers the tool measurement." And (12:29Z): "start assuming ... the tool currently active is
+ * unknown."
+ *
+ * So a program that names its tool before its first move (`T1 M6` at the top), or a run from a line
+ * where a tool is in force, starts with that tool change, whatever tool the app last recorded:
+ * - with the guided change set up (a macro flagged for tool changes, a measured reference, a safe Z,
+ *   homed) it is the same park, fit and measure a mid-program M6 runs, and Continue starts the program;
+ * - with none, it is the same manual stop a mid-program M6 makes: the console says "fit T1, set its
+ *   Z zero, then press CYCLE START", and that press records T1 fitted and starts. Never a refusal.
+ */
+interface StartToolChange { text: string; line: number; tool: number; startLine: number }
+
+/** The change the next start owes, until it is answered (fitted, or fitted and measured). */
+let startToolChangeHeld: StartToolChange | null = null
+/** The change answered for the start that follows it; that start consumes it. */
+let startToolChangeAnswered: StartToolChange | null = null
+/** The guided change a start opened, until its Continue measures the tool. */
+let startGuidedChange: { controller: MachineController; change: StartToolChange } | null = null
+let manualLengthLineSaid = false
+/** The tool this program's start change fitted (and measured, or zeroed): its length is answered. */
+let startChangeFittedTool: number | null = null
+/** The loaded file's first tool when the start's own tool change fits it: its stage asks no length card. */
+let startCoveredFirstTool: number | null = null
+
+/** The start's own tool change fits this file's first tool - measured with a setter, or by the Z zero
+ *  set at the manual stop - so a load-time tool-length card for that tool would ask twice. */
+function startToolChangeCovers(text: string, command: ToolLengthCommand | undefined): boolean {
+  if (startToolChangesAnsweredForTest) return false
+  return command?.mode === 'table' && openingTool(text)?.tool === command.tool
+}
+/** The line a guided change or clamp pause this app ran re-armed the program at: the start that
+ *  resumes there is the program carrying on after that stop, not a new start (its tool is fitted). */
+let startArmedByApp: number | null = null
+
+const sameStartChange = (a: StartToolChange | null, b: StartToolChange): boolean => a !== null
+  && a.text === b.text && a.line === b.line && a.tool === b.tool && a.startLine === b.startLine
+
+function startToolChangeOwed(ctrl: MachineController): StartToolChange | null {
+  if (ctrl.hasActiveJob() && ctrl.machineState() !== 'idle') return null
+  const reload = toolpathProgramReload
+  const text = store().programText ?? currentFileDoorProgram()?.text
+    ?? (reload !== null && reload.controller === ctrl && reload.name === store().job.name ? reload.text : null)
+  if (text === null) return null
+  const startLine = Math.max(1, store().armedFromLine ?? (ctrl.capabilities.gcodeText ? textJobFirstLine : 1))
+  if (startLine <= 1) {
+    const opening = openingTool(text)
+    // T0 (an empty spindle) is no tool to fit: no change is owed for it.
+    if (opening === null || opening.tool <= 0) return null
+    // The file's own hold at that M6 (an M6 macro splits the file there, WO-2769) is already the
+    // change: the program stops at it before anything cuts.
+    if (stagedRunOpensWithChange(ctrl, opening.tool, opening.line)) return null
+    return { text, line: opening.line, tool: opening.tool, startLine: 1 }
+  }
+  const inForce = toolWordsBefore(text, startLine).inSpindle
+  if (inForce === null || inForce <= 0 || stagedRunOpensWithChange(ctrl, inForce, null)) return null
+  return { text, line: startLine, tool: inForce, startLine }
+}
+
+/** The staged run's own first stop is already this tool change - the file's M6 split out by an M6
+ *  macro (WO-2769), or the M6 a "Run the tool change first" restart put in front of its line
+ *  (WO-2598) - so the program stops for it before anything cuts. */
+function stagedRunOpensWithChange(ctrl: MachineController, tool: number, line: number | null): boolean {
+  const run = programPartsRun
+  if (run?.controller !== ctrl || run.started || run.boundaries === undefined) return false
+  const first = Math.min(...run.boundaries.keys())
+  const boundary = run.boundaries.get(first)
+  if (boundary === undefined) return false
+  if (run.parts.slice(0, first).some((part) => part.steps.some(isStagedMove))) return false
+  const change = boundary.postedM6 ?? boundary.m6
+  if (change !== undefined) return change.tool === tool
+  return line !== null && boundary.macro?.line === line
+}
+
+/** The start goes on (true) once its tool change is answered; otherwise the change runs or is
+ *  asked for here and nothing starts (false). */
+/** Tests whose subject comes after a start (an M0, a later M6, a readout) answer the start's tool
+ *  change and leave the recorded tool as it was; the change itself is pinned in startToolChange.test.tsx. */
+let startToolChangesAnsweredForTest = false
+export function __answerStartToolChangesForTest(answered: boolean): void {
+  startToolChangesAnsweredForTest = answered
+}
+
+function answerStartToolChange(ctrl: MachineController, owed: StartToolChange): boolean | 'reread' {
+  if (startToolChangesAnsweredForTest) return true
+  if (startArmedByApp !== null) {
+    const resumes = startArmedByApp === owed.startLine
+    // Re-armed from another line since: that start is the operator's own, so its change is owed.
+    startArmedByApp = null
+    if (resumes) return true
+  }
+  if (sameStartChange(startToolChangeAnswered, owed)) {
+    startToolChangeAnswered = null
+    startChangeFittedTool = owed.tool
+    return true
+  }
+  if (sameStartChange(startToolChangeHeld, owed)) {
+    // The operator's CYCLE START at the manual stop, as at a mid-program hold: it starts once the
+    // program's Z zero was confirmed on this connection with no tool change recorded since (set
+    // before the first press or after it). Otherwise it waits - one line, nothing refused.
+    const wcs = startChangeWcs(owed)
+    if (!startZZeroCounts(wcs)) {
+      store().pushConsole('rx', guardFixText('setZZeroForTool', { tool: owed.tool, wcs }), 'warn')
+      return false
+    }
+    startToolChangeHeld = null
+    startChangeFittedTool = owed.tool
+    if (ctrl.capabilities.gcodeText === false) startManualChangeKeepsLength = ctrl
+    const rereadForKeptLength = keepTextStopLength(ctrl, owed.tool)
+    recordStartToolFitted(owed)
+    // The zero just accepted was set with this tool: recording the tool does not make it stale,
+    // so a second run of the same job, or a restart after Stop, needs no new zero.
+    startZZeroSeq.set(wcs, { seq: ++toolZeroSeq, revision: connectionRevision })
+    store().pushConsole('rx', guardFixText('toolFitted', { tool: owed.tool }), 'info')
+    // P0-113 (plan J): a file read before this answer added the tool table's row for this tool on
+    // top of the zero just set with it. It is read again with the length in force, then started.
+    if (rereadForKeptLength && toolpathProgramReload?.controller === ctrl) {
+      startToolChangeAnswered = owed
+      return 'reread'
+    }
+    // A changed offset can also rebuild the board's staged moves below. Carry
+    // the answer through that rebuild rather than opening the same stop twice.
+    startToolChangeAnswered = owed
+    return true
+  }
+  if (startGuidedChange !== null) return false
+  const card = store().toolChange
+  if (card !== null && card.step !== 'failed') return false
+  const { park, safeZMachine } = typedToolChangePark(ctrl)
+  if (park !== null && safeZMachine !== null) {
+    startToolChangeHeld = null
+    startGuidedChange = { controller: ctrl, change: owed }
+    commandSpindle('off', 0, () => ['M5'], ctrl)
+    void stopAndPark({
+      tool: owed.tool,
+      resumeLine: 0,
+      park,
+      safeZMachine,
+      mode: 'toolChange',
+      awaitingMessage: toolChangeHoldText(owed.tool,
+        toolSetterRoutineToRun(controlMachine(useCamStore.getState()), resolveProbeConfig()) !== null, false),
+    })
+    store().pushConsole('rx', guardFixText('startToolChangeMoving', { where: startToolChangeWhere(owed), park: park.label, tool: owed.tool }), 'info')
+    return false
+  }
+  startToolChangeHeld = owed
+  // The first press is the tool change, as at a mid-program hold: when another tool is recorded
+  // in the spindle, the owed tool is recorded now, so only a Z zero set after it counts (a zero
+  // set with the tool that came out never does). With none recorded, or this tool already, an
+  // earlier zero still counts: fit, Z zero, CYCLE START needs one zero.
+  const recorded = store().activeTool
+  if (typeof recorded === 'number' && recorded > 0 && recorded !== owed.tool) store().setActiveTool(owed.tool)
+  if (!manualLengthLineSaid && configuredToolChangePark() === null) {
+    manualLengthLineSaid = true
+    store().pushConsole('rx', guardFixText('noToolSetterLength'), 'info')
+  }
+  store().pushConsole('rx', startToolChangeSentence(owed), 'warn')
+  return false
+}
+
+/** Order of Z zeros and recorded tool changes on this connection (Architect 11-20, item 3). */
+let toolZeroSeq = 0
+let toolRecordedSeq = 0
+let lastRecordedTool: number | null = null
+const startZZeroSeq = new Map<WcsId, { seq: number; revision: number }>()
+useMachineControl.subscribe((state, previous) => {
+  // A tool change is a real tool recorded that differs from the last one: a report flipping
+  // between T0 and no tool, or back to the same tool, changes nothing about the Z zero.
+  const tool = state.activeTool
+  if (tool === previous.activeTool || tool === null || tool <= 0 || tool === lastRecordedTool) return
+  lastRecordedTool = tool
+  toolRecordedSeq = ++toolZeroSeq
+})
+
+/** A Z zero for this work offset, confirmed on this connection, with no tool change recorded since. */
+function startZZeroCounts(wcs: WcsId): boolean {
+  const zero = startZZeroSeq.get(wcs)
+  return zero !== undefined && zero.revision === connectionRevision && zero.seq > toolRecordedSeq
+}
+
+/** The work offset the program cuts in after the change: the last G54..G59 up to its first move
+ *  after the change line, else the one selected now. */
+function startChangeWcs(change: StartToolChange): WcsId {
+  return programWcsAfterLine(change.text, change.line)
+}
+
+function programWcsAfterLine(text: string, line: number): WcsId {
+  const lines = text.split(/\r?\n/)
+  let wcs: WcsId | null = null
+  for (let n = 1; n <= lines.length; n++) {
+    wcs = wcsWordInLine(lines[n - 1]) ?? wcs
+    if (n >= line && /[XYZ]\s*[-+.\d]/i.test(stripGcodeComments(lines[n - 1]))) break
+  }
+  return wcs ?? store().activeWcs ?? 'G54'
+}
+
+/**
+ * The owner 11-26 15:24Z (beta safety): "tool changes without a setter or a accurate tool table WILL
+ * require offset." A file's own tool change held by the controller (a GRBL post's
+ * `( change tool to T2 )` + M0, or an M6 staged as an M0 on the text route) used to resume on
+ * CYCLE START with the old tool's Z zero, so a longer or shorter tool cut at the wrong height.
+ * Only the start's change asked for a zero. Now every such change does: CYCLE START stays dark
+ * until the machine confirms a Z work zero in the frame the program cuts in next, set after the
+ * program reached that change. The M6 boundary holds already had this gate (`releaseToolChangeHold`).
+ * A machine with a tool setter, or whose tool table is marked accurate, resumes as before.
+ */
+export function toolChangeNeedsZZero(): boolean {
+  if (canMeasureToolLength()) return false
+  return parkCarrierMachine(useCamStore.getState())?.toolTableAccurate !== true
+}
+
+/** The file's tool change the program stopped at, and the Z zero it owes. */
+interface ManualToolChange {
+  text: string
+  line: number
+  tool: number | null
+  wcs: WcsId
+  /** `toolZeroSeq` when the program reached the change: only a zero after it counts. */
+  sinceSeq: number
+  revision: number
+}
+let manualToolChange: ManualToolChange | null = null
+/** `toolZeroSeq` at the latest hold the machine entered. */
+let holdEnteredSeq = 0
+/** The store's `holdsSeen` that `holdEnteredSeq` was taken for. */
+let holdsSeenNoted = 0
+/** `toolZeroSeq` at the latest hold, noted from the store itself on every read. A subscriber alone
+ *  was not enough: in the app another store listener asks the transport for its verdict in the same
+ *  update that enters the hold, before this module's listener ran, so the change was recorded with
+ *  the PREVIOUS hold's number and the Z zero set for the opening tool counted as the new tool's
+ *  (the T2 change resumed on T1's zero, 11-26). */
+function latestHoldSeq(): number {
+  const seen = useMachineControl.getState().holdsSeen
+  // `holdsSeen` starts again from 0 with each run: only a rise is a new hold.
+  if (seen > holdsSeenNoted) holdEnteredSeq = ++toolZeroSeq
+  holdsSeenNoted = seen
+  return holdEnteredSeq
+}
+useMachineControl.subscribe((state, previous) => {
+  latestHoldSeq()
+  // A program that ran to its end has passed every change in it.
+  if (state.job.phase === 'complete' && previous.job.phase !== 'complete') manualToolChange = null
+})
+
+/** What CYCLE START waits for at a file's own tool change: the tool and the frame whose Z zero it
+ *  owes, or null when nothing is owed. `held` is the change the program is held at now (the
+ *  transport's reading of the held line); with none, a kept stop taken at that change (the
+ *  operator jogged to touch off) still owes it. */
+export function manualToolChangeZOwed(
+  held: { line: number; tool: number | null } | null,
+  text: string | null,
+  keptStopPaused: boolean,
+): { tool: number | null; wcs: WcsId } | null {
+  const ctrl = controller
+  if (ctrl === null || ctrl.connectionPhase() !== 'connected' || text === null) return null
+  if (!toolChangeNeedsZZero()) return null
+  let change = manualToolChange
+  if (held !== null) {
+    // The same change held again (a kept stop's return comes back through it) keeps its start.
+    if (change === null || change.text !== text || change.line !== held.line || change.revision !== connectionRevision) {
+      change = { text, line: held.line, tool: held.tool, wcs: programWcsAfterLine(text, held.line),
+        sinceSeq: latestHoldSeq(), revision: connectionRevision }
+      manualToolChange = change
+    }
+  } else if (!keptStopPaused || change === null || change.text !== text || change.revision !== connectionRevision) {
+    return null
+  }
+  const zero = startZZeroSeq.get(change.wcs)
+  if (zero !== undefined && zero.revision === connectionRevision && zero.seq > change.sinceSeq) return null
+  return { tool: change.tool, wcs: change.wcs }
+}
+
+/** A work zero asked while the controller holds at a file's own tool change takes the kept stop
+ *  first, as a jog there does: a controller holding at an M0 does not read a zero sent then (GRBL
+ *  refuses it; the simulator's held program keeps cutting at the old zero), while the kept stop's
+ *  return carries on from the zero just set. */
+function zeroAtManualToolChangeTakesKeptStop(ctrl: MachineController, what: string, run: () => void, drop?: () => void): boolean {
+  const change = manualToolChange
+  if (change === null || change.revision !== connectionRevision) return false
+  if (!keptStopTakingFor(ctrl) && !pauseAtRestKeepsStop(ctrl)) return false
+  return commandThroughKeptStop(ctrl, what, run, false, drop)
+}
+
+/** The kept stop stands at a file's own tool change held as an M0 - just before it (the
+ *  controller's cursor on the move before it), or on a plain `Tn M6` line itself (a jog at an M6 the
+ *  text route held as an M0, 11-26: the return ran the change again and stopped a second time for
+ *  the tool just zeroed) - and that change's Z zero is set: the line of `kept.text` the program
+ *  carries on from (the one after the change) and the tool it fitted. Null otherwise. */
+function answeredManualToolChangeLine(kept: KeptStop): { line: number; tool: number | null } | null {
+  const change = manualToolChange
+  if (change === null || change.revision !== connectionRevision || kept.controller !== controller) return null
+  const source = kept.sourceLineOf(kept.line)
+  if (source > change.line || change.line - source > 4) return null
+  const zero = startZZeroSeq.get(change.wcs)
+  if (zero === undefined || zero.revision !== connectionRevision || zero.seq <= change.sinceSeq) return null
+  const raw = kept.text.split(/\r?\n/)
+  const at = kept.line + (change.line - source)
+  const block = stripGcodeComments(raw[at - 1] ?? '')
+  if (source < change.line) {
+    // Just before the change: its own M0 (a GRBL post's, or an M6 staged as one).
+    if (!/(?:^|\s)M0?[01](?:\s|$)/i.test(block)) return null
+  } else {
+    // On the change's line: only a block that is nothing but the change (T, M6, a line number) is
+    // passed over. Anything else it carries - an M0/M1, a G43 H, a move - is the program's own, so
+    // the return runs that block again rather than drop it (review of #2504).
+    const words = tokenizeLine(block, at).words
+    const onlyChange = words.some((w) => w.letter === 'M' && w.value === 6)
+      && words.every((w) => w.letter === 'T' || w.letter === 'N' || (w.letter === 'M' && w.value === 6))
+    if (!onlyChange) return null
+  }
+  return at < raw.length ? { line: at + 1, tool: change.tool } : null
+}
+
+/** A start that is not a kept stop's return begins the program again: every change is owed anew. */
+export function forgetManualToolChange(): void {
+  manualToolChange = null
+}
+
+function startToolChangeWhere(change: StartToolChange): string {
+  return change.startLine <= 1 ? `T${change.tool} on line ${change.line}` : `Run from line ${change.startLine} with T${change.tool}`
+}
+
+/** The manual stop's words: the same as a mid-program M6 hold. */
+function startToolChangeSentence(change: StartToolChange): string {
+  return `${startToolChangeWhere(change)}: fit T${change.tool}, set its Z zero, then press CYCLE START.`
+}
+
+/** What the CYCLE START line shows while a start's manual tool change is waiting. */
+export function startToolChangeWaiting(): string | null {
+  return startToolChangeHeld === null ? null : startToolChangeSentence(startToolChangeHeld)
+}
+
+function recordStartToolFitted(change: StartToolChange): void {
+  const s = store()
+  s.setActiveTool(change.tool)
+  const { toolChanges } = s.job
+  if (toolChanges.some((entry) => entry.sourceLine === change.line && entry.tool === change.tool)) return
+  const next = [...toolChanges.filter((entry) => entry.sourceLine !== change.line),
+    { sourceLine: change.line, tool: change.tool, label: `T${change.tool}` }]
+    .sort((a, b) => a.sourceLine - b.sourceLine)
+  useMachineControl.setState({ job: { ...s.job, toolChanges: next } })
+}
+
+/** The guided change a start opened has measured its tool: the program starts. */
+function finishStartGuidedChange(ctrl: MachineController, base: { tool: number | null }): boolean | null {
+  const pending = startGuidedChange
+  if (pending === null || pending.controller !== ctrl || pending.change.tool !== base.tool) return null
+  startGuidedChange = null
+  guidedToolChangePark = null
+  setToolChange(null)
+  recordStartToolFitted(pending.change)
+  store().pushConsole('rx', guardFixText('toolMeasuredProgramStarts', { tool: pending.change.tool }), 'info')
+  startToolChangeAnswered = pending.change
+  if (keepTextStopLength(ctrl, base.tool) && toolpathProgramReload?.controller === ctrl) {
+    const reread = rereadFileForExecutionChange(ctrl, startMachineJob, 'the tool measured at the start stop')
+    if (reread !== null) return reread
+  }
+  return startMachineJob()
+}
+
+/** A new program, a stop or a cancel drops a start's tool change that was not answered. */
+function forgetStartToolChange(): void {
+  startChangeFittedTool = null
+  startManualChangeKeepsLength = null
+  textStopKeptLength = null
+  startArmedByApp = null
+  startToolChangeHeld = null
+  startToolChangeAnswered = null
+  startGuidedChange = null
 }
 
 /** Why the controller did not start its program, from its own state. */
@@ -22144,7 +24203,7 @@ export type JogSoftLimitStep =
  * relative step (a relative single-axis move is the same length in the work
  * and machine frames), `range` the controller's stated soft limits.
  * A step whose end stays inside the limits - or that moves away from the
- * limit it is past - goes unchanged. One that would end past a limit is
+ * limit it is past - goes unchanged. One that would end within the limit margin is
  * shortened to stop `JOG_SOFT_LIMIT_MARGIN_MM` inside it; with no room left
  * in that direction nothing is sent.
  */
@@ -22152,13 +24211,14 @@ export function jogStepWithinSoftLimits(
   fromMm: number,
   deltaMm: number,
   range: { min: number; max: number },
+  marginMm = JOG_SOFT_LIMIT_MARGIN_MM,
 ): JogSoftLimitStep {
   const end = fromMm + deltaMm
   const limitMm = deltaMm > 0 ? range.max : range.min
-  if (deltaMm > 0 ? end <= range.max : deltaMm < 0 ? end >= range.min : true) return { kind: 'send' }
+  if (deltaMm > 0 ? end <= range.max - marginMm : deltaMm < 0 ? end >= range.min + marginMm : true) return { kind: 'send' }
   const roomMm = deltaMm > 0
-    ? (range.max - JOG_SOFT_LIMIT_MARGIN_MM) - fromMm
-    : fromMm - (range.min + JOG_SOFT_LIMIT_MARGIN_MM)
+    ? (range.max - marginMm) - fromMm
+    : fromMm - (range.min + marginMm)
   // Rounded DOWN to 0.0001 mm so the rounding never carries it past the margin.
   const allowed = Math.floor(roomMm * 1e4 + 1e-6) / 1e4
   if (!(allowed >= 0.001)) return { kind: 'at-limit', limitMm }
@@ -22689,6 +24749,9 @@ interface ProbeCycleRun {
   cancelMotion: Promise<void>
   cancelFailure: string | null
   resumeMove: (() => boolean) | null
+  /** G12: Pause put the controller in its own feed hold; Resume
+   *  releases it with cycle start. */
+  heldForPause: boolean
   /** The routine's name in the operator's sentence ("Edge probe", "Probe work Z0"). */
   routine: string
   /** The routine's step in flight, when it has steps. */
@@ -22743,6 +24806,7 @@ const probeControlledResets = new WeakSet<MachineController>()
 
 /** Claimed alongside `probeCycleActive = true` by the routine that owns the lock. */
 function claimProbeCycleRun(routine: string): ProbeCycleRun {
+  pausedMotionStop = null
   // WO-3258: a probe routine is about to move the machine; an input holding a
   // jog yields here, before the routine's first move goes out.
   announceManualMotionIntent('probe', routine, () => undefined)
@@ -22756,6 +24820,7 @@ function claimProbeCycleRun(routine: string): ProbeCycleRun {
     cancelMotion: Promise.resolve(),
     cancelFailure: null,
     resumeMove: null,
+    heldForPause: false,
     routine,
     step: null,
     phase: null,
@@ -22806,6 +24871,8 @@ function probeRunAbandonedOutcome(run: ProbeCycleRun | null): AppCommandOutcome 
 }
 
 function releaseProbeCycleRun(run: ProbeCycleRun | null): void {
+  // The "Paused." notice belongs to one pause of one routine (H2 on #1186).
+  if (run !== null && pausedMotionStop?.controller === run.controller) pausedMotionStop = null
   endProbeCycleRun(run)
   if (run !== null && activeProbeCycle === run) activeProbeCycle = null
   for (const listener of probeCycleActiveListeners) listener()
@@ -22823,21 +24890,57 @@ export function pauseProbing(): void {
   run.paused = true
   if (!(run.touching && probeInputOn(run.controller.status()))) {
     run.pauseEpoch++
-    cancelProbingMove(run)
+    if (pauseHoldsInPlace(run)) {
+      // G12: the controller's own hold, never a reset - a GRBL
+      // soft reset would drop the parser to G54/G90/G21, and the rest of the
+      // cycle (and its final zero) would land in the wrong work offset.
+      run.heldForPause = true
+      run.controller.feedHold()
+    } else {
+      notePauseMotionStop(run.controller)
+      cancelProbingMove(run)
+    }
   }
   for (const listener of probeCycleActiveListeners) listener()
 }
 
 export function resumeProbing(): void {
   if (!isProbeCyclePaused()) return
-  activeProbeCycle!.paused = false
+  const run = activeProbeCycle!
+  run.paused = false
+  if (pausedMotionStop?.controller === run.controller) pausedMotionStop.resumedAtMs = sessionElapsedNowMs()
+  if (run.heldForPause) {
+    run.heldForPause = false
+    // The held move goes on to its own endpoint, in its own modal state. Sent
+    // even when the hold left the machine Idle (GRBL cancels a held $J jog):
+    // cycle start closes the hold, so Idle can be verified and the jog sent
+    // again to its absolute endpoint (resumeMove). In Idle it moves nothing.
+    run.controller.cycleResume()
+  }
   for (const listener of probeCycleActiveListeners) listener()
+}
+
+/** G12 (Architect, 11-14): on a text route whose feed hold stops any motion
+ *  where it is (GRBL, the simulator), Pause is that hold and Resume its cycle
+ *  start - seeks included, so no soft reset ever drops the parser's work
+ *  offset (a GRBL seek is held too). A GRBL hold during a $J jog cancels the
+ *  jog; Resume sends it again to its absolute endpoint (resumeMove). LinuxCNC's gateway answers a hold
+ *  outside a program with a jog stop only, so there Pause aborts the move and
+ *  Resume sends it again (resend below); a seek replays its remaining travel. */
+function pauseHoldsInPlace(run: ProbeCycleRun): boolean {
+  const ctrl = run.controller
+  if (nativeProbeRoute(ctrl) || !ctrl.capabilities.gcodeText) return false
+  // The simulator's seek keeps its own cancel-and-replay (WO-2609): its
+  // routine cancel is not a reset and loses no modal state.
+  if ('cancelProbe' in ctrl) return !run.touching
+  return 'softReset' in ctrl
 }
 
 export function stopProbing(): void {
   const run = activeProbeCycle
   if (!run || run.stopped) return
   run.stopSource = 'Stop'
+  pausedMotionStop = null
   stopRunningProbeCycle()
   cancelProbingMove(run)
   for (const listener of probeCycleActiveListeners) listener()
@@ -22850,7 +24953,12 @@ export function stopProbing(): void {
  * its measured StopNow door. */
 function cancelProbingMove(run: ProbeCycleRun): void {
   const ctrl = run.controller
-  if ((run.stopped || run.touching) && (ctrl.capabilities.gcodeText || 'cancelProbe' in ctrl)) {
+  // G12 (Architect, 11-14): a Pause that reaches here on the text route is
+  // LinuxCNC's (GRBL and the simulator hold in place, pauseHoldsInPlace). Its
+  // gateway cannot hold an MDI move, so the move is aborted and Resume sends
+  // it again; only the native route's moves are jogs its jog stop ends.
+  const halting = run.stopped || run.touching || !nativeProbeRoute(ctrl)
+  if (halting && (ctrl.capabilities.gcodeText || 'cancelProbe' in ctrl)) {
     if ('cancelProbe' in ctrl && typeof ctrl.cancelProbe === 'function') {
       ctrl.cancelProbe()
       run.cancelMotion = Promise.resolve()
@@ -23183,7 +25291,50 @@ function sendProbeCycleLine(line: string, ctrl: MachineController): Promise<AppC
     return sendProbeTouchLine(line, ctrl)
   }
   if (PROBE_MOVE_LINE.test(line) && probeInputBlocksMove(ctrl, `the line "${line}"`)) return null
-  return sendAppCommandAwait(line, ctrl)
+  const pending = sendAppCommandAwait(line, ctrl)
+  if (pending !== null && PROBE_MOVE_LINE.test(line)) rememberTextMoveForResume(ctrl, line)
+  return pending
+}
+
+/** G12: where Pause aborts a cycle's text move (LinuxCNC), Resume
+ *  sends it again to the same MACHINE endpoint, worked out when the line went
+ *  out - absolute G53, so the work offset in force cannot move it, and never
+ *  a relative distance replayed from wherever the abort left the machine. */
+function rememberTextMoveForResume(ctrl: MachineController, line: string): void {
+  const run = activeProbeCycle
+  if (run === null || run.controller !== ctrl || nativeProbeRoute(ctrl) || pauseHoldsInPlace(run)) return
+  run.resumeMove = null
+  const status = ctrl.status()
+  const from = status.machinePos
+  const work = status.workPos
+  if (!from) return
+  const words = new Map(Array.from(line.matchAll(/([XYZ])\s*([+-]?(?:\d+\.?\d*|\.\d+))/gi), m => [m[1].toUpperCase(), Number(m[2])]))
+  if (words.size === 0) return
+  const turn = controllerWorkRotation(ctrl, status)
+  const target = { ...from }
+  if (/\bG53(?![.\d])/i.test(line)) {
+    target.x = words.get('X') ?? from.x
+    target.y = words.get('Y') ?? from.y
+    target.z = words.get('Z') ?? from.z
+  } else if (/\bG91(?![.\d])/i.test(line)) {
+    const xy = rotateXY(turn, words.get('X') ?? 0, words.get('Y') ?? 0)
+    target.x = from.x + xy.x
+    target.y = from.y + xy.y
+    target.z = from.z + (words.get('Z') ?? 0)
+  } else {
+    if (!work) return
+    const xy = rotateXY(turn, (words.get('X') ?? work.x) - work.x, (words.get('Y') ?? work.y) - work.y)
+    target.x = from.x + xy.x
+    target.y = from.y + xy.y
+    target.z = from.z + (words.get('Z') ?? work.z) - work.z
+  }
+  const n = (v: number) => Number(v.toFixed(4))
+  const axes = (['X', 'Y', 'Z'] as const).filter(a => words.has(a))
+    .map(a => gcodeAxisWord(a, n(target[a.toLowerCase() as 'x' | 'y' | 'z']))).join(' ')
+  const rapid = /\bG0*0(?![.\d])/i.test(line)
+  const feed = rapid ? '' : ' ' + (/\bF\s*[\d.]+/i.exec(line)?.[0] ?? '')
+  const resend = `G21 G90 G53 ${rapid ? 'G0' : 'G1'} ${axes}${feed}`.trim()
+  run.resumeMove = () => { void sendProbeCycleLine(resend, ctrl); return true }
 }
 
 async function sendProbeTouchLine(line: string, ctrl: MachineController): Promise<AppCommandOutcome | null> {
@@ -23293,6 +25444,38 @@ function probeCallUnlessStopped(
   return probeCallAsTouch(ctrl, axis, targetMm, feedMmMin)
 }
 
+// ---- The owner 11-20: a held jog stopped short of the soft limit is a normal stop ----
+//
+// The bridge says "[bridge] Jog X+ stopped 2.770 mm before the X soft limit (...)" as a warning, and
+// the distance is where it ASKED the stop, not where the head came to rest. The session prints one
+// plain line once the head is at rest: where it stopped and how far short of the limit that is.
+
+/** Group 1 the axis, 2 the sign, 3 the limit, as Machine.cs WatchHeldJogLimits writes them. */
+const BRIDGE_HELD_JOG_LIMIT_STOP = /^\[bridge\] Jog ([XYZ])([+-]) stopped [\d.]+ mm before the [XYZ] soft limit \((-?[\d.]+)\)/
+
+function reportHeldJogLimitStop(ctrl: MachineController | null, text: string): boolean {
+  const said = BRIDGE_HELD_JOG_LIMIT_STOP.exec(text)
+  if (said === null || ctrl === null) return false
+  const axis = said[1]
+  const key = axis.toLowerCase() as 'x' | 'y' | 'z'
+  const limit = Number(said[3])
+  const startedMs = Date.now()
+  const report = () => {
+    const status = ctrl.status()
+    const at = status.machinePos?.[key]
+    const settled = status.state !== 'run' && status.state !== 'jog'
+    if (!settled && Date.now() - startedMs < 3000) { setTimeout(report, 50); return }
+    if (typeof at !== 'number' || !Number.isFinite(at)) {
+      store().pushConsole('rx', guardFixText('jogStoppedNearSoftLimit', { axis, direction: said[2] }), 'info')
+      return
+    }
+    const short = Math.abs(limit - at)
+    store().pushConsole('rx', guardFixText('jogStoppedShortOfSoftLimit', { axis, direction: said[2], at: machineLengthText(at), short: machineLengthText(short) }), 'info')
+  }
+  setTimeout(report, 50)
+  return true
+}
+
 // ---- WO-2106: a guarded move that reaches its target is not a miss ----
 //
 // Rehearsal 2026-09-27 (native kit): "[bridge] probe on Z toward 38.78 found no
@@ -23342,9 +25525,20 @@ async function guardedProbeCallUnlessStopped(
 ): Promise<{ touch: Awaited<ReturnType<MachineController['probe']>> | null; settle: (arrived: boolean) => void }> {
   const call: GuardedProbeCall = { controller: ctrl, axis: axis.toUpperCase(), target: moveNumber(targetMm), held: [] }
   guardedProbeCalls.push(call)
+  // The owner 11-20 ("each setter probe logs ... found no contact"): the bridge's miss line can reach the
+  // console AFTER the probe call's reply. The call stays registered until it is judged (`settle`), and
+  // a call judged as arrived keeps swallowing its own miss line for a short while after, so the
+  // planned stop at the approach target is silent; any other ending still prints it word for word.
+  let settled = false
   const settle = (arrived: boolean) => {
+    if (settled) return
+    settled = true
     const lines = call.held.splice(0)
-    if (arrived) return
+    if (arrived) {
+      setTimeout(() => { guardedProbeCalls = guardedProbeCalls.filter((pending) => pending !== call) }, GUARDED_MISS_GRACE_MS)
+      return
+    }
+    guardedProbeCalls = guardedProbeCalls.filter((pending) => pending !== call)
     for (const line of lines) store().pushConsole(line.dir, line.text, line.severity)
   }
   try {
@@ -23352,10 +25546,14 @@ async function guardedProbeCallUnlessStopped(
     // Only a reply that ran and touched nothing can be a guarded move arriving.
     if (touch === null || touch.reason || (touch.ok && touch.at !== null)) settle(false)
     return { touch, settle }
-  } finally {
-    guardedProbeCalls = guardedProbeCalls.filter((pending) => pending !== call)
+  } catch (error) {
+    settle(false)
+    throw error
   }
 }
+
+/** How long a guarded call that arrived keeps dropping its own late miss line. */
+const GUARDED_MISS_GRACE_MS = 3000
 
 /** The one console line and result sentence for a stopped run. */
 function probeCycleWhere(run: ProbeCycleRun): string {
@@ -23732,7 +25930,7 @@ export function toolSetterPlanContext(config: ZProbeConfig): ToolSetterPlanConte
   return {
     startZ: typeof startZ === 'number' && Number.isFinite(startZ) ? startZ : null,
     zMinMm: definitionMachineZMin(machine),
-    envelope: currentResolvedMachineMotion().envelope,
+    envelope: machinePositionEnvelope(currentResolvedMachineMotion()),
     expectedContactZ: entry?.probedMachineZ ?? null,
     tool: tool ?? null,
     positioningFeedMmMin: setterTravelFeed(resolveProbeConfig(null, config).positioningFeed),
@@ -23753,13 +25951,13 @@ function setterTravelFeed(positioningFeed: number): number {
 
 /** The top of the machine's Z travel from its definition, or null. */
 function definitionMachineZMax(machine: MachineConfig | null | undefined): number | null {
-  const z = machine?.controllerDefinition?.axes.find((axis) => axis.axis === 'Z')
+  const z = machineControllerDefinition(machine)?.axes.find((axis) => axis.axis === 'Z')
   return z && Number.isFinite(z.softLimitMax) ? z.softLimitMax : null
 }
 
 /** The bottom of the machine's Z travel from its definition, or null. */
 function definitionMachineZMin(machine: MachineConfig | null | undefined): number | null {
-  const z = machine?.controllerDefinition?.axes.find((axis) => axis.axis === 'Z')
+  const z = machineControllerDefinition(machine)?.axes.find((axis) => axis.axis === 'Z')
   return z && Number.isFinite(z.softLimitMin) ? z.softLimitMin : null
 }
 
@@ -24514,6 +26712,8 @@ interface FeatureProbeCycleResult {
   topMachineZ?: number | null
   /** WO-2071: Stop/Reset ended it; `message` is the stopped sentence. */
   stopped?: true
+  /** P4-MACHINE-OBS: the runner already printed `message` at its final severity. */
+  consoleReported?: true
 }
 
 interface SurfaceMeshProbeCycleInput {
@@ -24547,11 +26747,12 @@ async function waitForProbePositioningIdle(
   ctrl: MachineController,
   timeoutMs = 30_000,
   acceptReportedIdle = false,
+  sinceEpoch?: number,
 ): Promise<boolean> {
   const receiptToken = captureBackendReceipt(ctrl)
   let deadline = sessionElapsedNowMs() + timeoutMs
   const run = activeProbeCycle
-  let epoch = run?.pauseEpoch
+  let epoch = sinceEpoch ?? run?.pauseEpoch
   while (sessionElapsedNowMs() < deadline) {
     ctrl.queryStatus()
     const before = sessionElapsedNowMs()
@@ -24783,13 +26984,13 @@ export async function runSurfaceMeshProbeCycle(
     )
     store().setSurfaceMesh({ ...mesh, active: false })
     if (fileDoor) {
-      loadGcodeTextToolpathProgram(fileDoor.name, fileDoor.text, {
+      loadGcodeTextToolpathProgramInternal(fileDoor.name, fileDoor.text, {
         publishListing: true,
         context: fileDoor.context,
         runThroughOffsetChanges: fileDoor.runThroughOffsetChanges,
       })
     } else {
-      loadMachineProgram(input.sourceName ?? 'program', input.sourceProgramText)
+      loadMachineProgramInternal(input.sourceName ?? 'program', input.sourceProgramText)
     }
     return {
       ok: true,
@@ -25034,8 +27235,12 @@ async function runFeatureProbeCycleOnce(
    *  next touch's idle gate refused the move this routine had just commanded.
    *  Its 'run' waits for Idle (WO-1998's rule); a hold, alarm or door goes on
    *  to the next step's own gates, which still refuse it. Null when settled. */
-  const settleOwnMove = async (label: string): Promise<string | null> => {
-    if (ctrl.machineState() === 'run' && !(await waitForProbePositioningIdle(ctrl))) {
+  const settleOwnMove = async (label: string, sentEpoch?: number): Promise<string | null> => {
+    // G12: a Pause that aborted the move before its ack left the
+    // machine idle short of the endpoint - wait it out and resend it too.
+    const pausedSince = sentEpoch !== undefined && activeProbeCycle !== null && activeProbeCycle.pauseEpoch !== sentEpoch
+    if ((ctrl.machineState() === 'run' || pausedSince)
+      && !(await waitForProbePositioningIdle(ctrl, undefined, false, sentEpoch))) {
       if (!receiptIsCurrent(receiptToken)) return changed
       if (probeCycleStopped()) return PROBE_CYCLE_STOPPED
       if (ctrl.machineState() === 'run') return `${label} did not settle to Idle.`
@@ -25056,12 +27261,13 @@ async function runFeatureProbeCycleOnce(
       .filter((key) => target[key] !== undefined)
       .map((key) => `${key.toUpperCase()}${n(target[key]!)}`)
       .join(' ')
+    const sentEpoch = activeProbeCycle?.pauseEpoch
     const ack = await send(`G21 G90 G53 G1 ${words} F${n(effective.positioningFeed)}`)
     if (!receiptIsCurrent(receiptToken)) return changed
     const positionUnsent = unsentReason(ack)
     if (positionUnsent) return `${label} stopped: ${positionUnsent}`
     if (!ack || !ack.ok) return `${label} failed${ack ? ` (${ack.message})` : ': controller refused the move'}.`
-    return settleOwnMove(label)
+    return settleOwnMove(label, sentEpoch)
   }
   const guardedDescent = (label: string, fromZ: number, depthZ: number) =>
     guardedZDescent(ctrl, receiptToken, label, fromZ, depthZ, n(effective.fastFeed), changed)
@@ -25148,8 +27354,10 @@ async function runFeatureProbeCycleOnce(
           const landed = `${step.label}: the descent touched at ${machinePositionText({ z: descent.touchedZ })}, `
             + `above probing depth ${machinePositionText({ z: depthZ })} - start over the open hole, or check the top `
             + `(${fromTop.knownTop?.source === 'rim' ? 'the rim touch' : 'work Z0'}).`
-          store().pushConsole('rx', landed, 'warn')
-          return fail(landed)
+          // P4-MACHINE-OBS item 3: the run stops here, so the row is red,
+          // and the panel is told it is printed (one row, not two).
+          store().pushConsole('rx', landed, 'error')
+          return { ...await fail(landed), consoleReported: true }
         }
         continue
       }
@@ -25198,8 +27406,10 @@ async function runFeatureProbeCycleOnce(
           // when it lands on the part it stops there and says so.
           const landed = `${step.label}: the descent touched at ${machinePositionText({ z: descent.touchedZ })}, `
             + `above probing depth ${machinePositionText({ z: depthZ })} - start closer to the edge.`
-          store().pushConsole('rx', landed, 'warn')
-          return fail(landed)
+          // P4-MACHINE-OBS item 3: the run stops here, so the row is red,
+          // and the panel is told it is printed (one row, not two).
+          store().pushConsole('rx', landed, 'error')
+          return { ...await fail(landed), consoleReported: true }
         }
       }
       noteProbeStep(step.label)
@@ -25986,7 +28196,7 @@ async function runProbeRoutineOnce(
           if (!e) continue
           const r = evalNumber(e.ast)
           if (!r.ok) return fail(`Proposal '${p.label}': ${r.fault}`)
-          axes[axis] = round4Value(r.value)
+          axes[axis] = round4Value(r.value - (axis === 'Z' && ctrl.capabilities.gcodeText === false ? geometryTloMm(ctrl) : 0))
         }
         proposals.push({ kind: 'workOffset', wcs: p.wcs, activeWcs: p.activeWcs, axes, label: p.label, compensationNote: p.compensationNote })
       } else if (p.kind === 'toolLength') {
@@ -26082,6 +28292,19 @@ export async function runZProbeCycle(
   /** WO-1613: the tool setter routine to measure with; omitted, the preferred one. */
   setterRoutineChoice?: ProbeRoutine | null,
 ): Promise<ZProbeResult> {
+  // The owner 11-26: the Z plate at a file's own tool change held as an M0 - the probe cannot run while
+  // the controller holds, so it takes the kept stop first (as a jog or a typed zero there does) and
+  // runs once the machine is at rest; its confirmed zero answers the change.
+  if (mode === 'workZero') {
+    const ctrl = getMachineController()
+    let took = false
+    const taken = new Promise<ZProbeResult>((resolve) => {
+      took = zeroAtManualToolChangeTakesKeptStop(ctrl, 'Probe work Z0', () => {
+        void runZProbeCycle(mode, config, setterRoutineChoice).then(resolve)
+      }, () => resolve({ ok: false, message: 'The paused program did not come to a clean stop, so the probe did not run. Nothing moved.', probedMachineZ: null }))
+    })
+    if (took) return taken
+  }
   const programOwned = store().toolChange !== null || programPartsRun !== null || loadedProgramText() !== null
   const receipt = captureBackendReceipt(getMachineController())
   // WO-2811: Tool Z on the simulator for a UCCNC definition runs that board's
@@ -26131,7 +28354,9 @@ async function runZProbeCycleOnce(
   const native = nativeProbeRoute(ctrl)
   const machine = controlMachine(useCamStore.getState())
   const partZSearch = mode === 'workZero'
-    ? planPartProbeSearch(machine, ctrl.status().machinePos?.z, resolveProbeConfig(null, config).maxTravel)
+    // G18: a Max travel typed on the probe screen is the operator's override for this probe.
+    ? planPartProbeSearch(machine, ctrl.status().machinePos?.z, resolveProbeConfig(null, config).maxTravel,
+      machine !== null && machine !== undefined && probeScreenSets(machine.id, 'maxTravel'))
     : null
   // WO-2021: on EVERY controller - a text controller used to skip the setter
   // and probe down wherever the tool stood.
@@ -26179,7 +28404,7 @@ async function runZProbeCycleOnce(
             const zeroWcs = store().activeWcs
             const zero = await send(
               native
-                ? `G21 G10 L2 P0 Z${n(contact - zeroPlateMm)}`
+                ? `G21 G10 L2 P0 Z${n(contact - zeroPlateMm - toolLengthInForceMm(ctrl, store().activeWcs ?? 'G54'))}`
                 : `G10 L20 P0 Z${n(zeroPlateMm)}`,
             )
             if (!receiptIsCurrent(receiptToken)) return 'The machine connection changed during the probe cycle.'
@@ -26867,6 +29092,19 @@ async function stopAndPark(
   if (!parked.ok) return fail(parked.reason)
 
   if (args.mode === 'toolChange') guidedToolChangePark = { park: args.park, safeZMachine: args.safeZMachine }
+  // P4-MACHINE-TLO-FIRST-TOOL: the first change of a connection finds the
+  // length of the tool the work Z was set with before any length goes in.
+  pendingWorkZeroTool = null
+  const heldM6 = programGuidedToolChange?.run.boundaries?.get(programGuidedToolChange.boundaryIndex)?.m6
+  const plan = args.mode === 'toolChange'
+    ? workZeroToolPlanFor(ctrl, args.tool, args.typedOnMdi === true, args.typedOnMdi === true ? undefined : heldM6)
+    : null
+  if (plan?.kind === 'stored') establishToolLengthBaseline(ctrl, plan.probedMachineZ, plan.tool)
+  else if (plan !== null) pendingWorkZeroTool = { ...plan, swapMessage: args.awaitingMessage, probing: false, missAlarm: false, missed: false }
+  if (plan?.kind === 'measure-first') {
+    setToolChange({ ...base, step: 'awaiting-swap', measureFirst: { tool: plan.tool }, message: measureFirstText(plan.tool, args.tool) })
+    return true
+  }
   setToolChange({ ...base, step: 'awaiting-swap', message: args.awaitingMessage })
   return true
 }
@@ -26875,13 +29113,12 @@ export function beginGuidedToolChange(args: GuidedToolChangeBegin): Promise<bool
   const pending = programGuidedToolChange
   const spindle = pending?.run.boundaries?.get(pending.boundaryIndex)?.toolChange?.spindle
   const manualSpindle = spindle && !machineSpindleIsDrivable(controlMachine(useCamStore.getState()), getMachineController())
-    ? ` Start the spindle at the machine at ${spindle.rpm} RPM ${spindle.direction.toUpperCase()} before cutting.` : ''
+    ? spindle : undefined
   return stopAndPark({
     ...args,
     mode: 'toolChange',
-    awaitingMessage:
-      `Insert ${args.tool !== null ? `T${args.tool}` : 'the next tool'} and snug it${manualSpindle ? '; then' : '. Then'} `
-        + 'press Continue: the tool is measured at the tool setter (right here if this machine has none) and the program resumes.' + manualSpindle,
+    awaitingMessage: toolChangeHoldText(args.tool,
+      toolSetterRoutineToRun(controlMachine(useCamStore.getState()), resolveProbeConfig()) !== null, true, manualSpindle),
   })
 }
 
@@ -26901,8 +29138,7 @@ export function beginClampPause(
     tool: null,
     mode: 'clampPause',
     awaitingMessage: args.awaitingMessage
-      ?? 'Reposition your clamps/material - do NOT move the part itself or its zero. '
-        + 'Then press Continue to re-arm the program where it left off.',
+      ?? clampHoldText(args.park.label),
   })
 }
 
@@ -26935,6 +29171,7 @@ export function continueClampPause(startMode: 'continuous' | 'single-block' = 'c
     setToolChange({ ...base, step: 'failed', message: `Could not re-arm the program: ${armed.reason}` })
     return false
   }
+  startArmedByApp = armed.plan.startLine
   setToolChange({
     ...base,
     step: 'ready',
@@ -27047,12 +29284,42 @@ async function measureGuidedTool(
     return false
   }
 
+  // P4-MACHINE-TLO-FIRST-TOOL: the tool going in is the work Z tool and was
+  // never measured - this reading is its length, so its own change is zero.
+  const firstTool = pendingWorkZeroTool
+  if (firstTool?.kind === 'incoming') {
+    pendingWorkZeroTool = null
+    const ctrl = getMachineController()
+    if (!toolLengthBaselineKnown(ctrl)) establishToolLengthBaseline(ctrl, probe.probedMachineZ, firstTool.tool)
+  }
+
   const writes: OpenWorkOffsetWrite[] = []
+  // Plan J: measuring after this fitted tool's touch-off must not replace the
+  // length already contained in that zero. Express its fresh setter reading
+  // against that same length; the table still records the actual measurement.
+  const touchOff = workZeroTouchOffTool
+  const ctrl = getMachineController()
+  if (ctrl.capabilities.gcodeText === true && base.tool !== null
+    && touchOff?.machineId === controlMachineId() && touchOff.revision === connectionRevision
+    && touchOff.textTool === base.tool && touchOff.textLengthMm !== undefined
+    && touchOff.textRecordedSeq === toolRecordedSeq) {
+    const table = useMachineToolTable.getState().tableFor(controlMachineId())
+    const referenceZ = table.reference === null ? undefined : findTool(table, table.reference)?.probedMachineZ
+    if (typeof referenceZ === 'number') {
+      const delta = table.reference === base.tool ? 0 : probe.probedMachineZ - referenceZ
+      toolLengthBaseline = { controller: ctrl, revision: connectionRevision, correctionMm: touchOff.textLengthMm - delta }
+    }
+  }
   workOffsetWriteWatch = (write) => {
     if (!writes.includes(write)) writes.push(write)
   }
   let applied: ReturnType<ApplyToolOffset>
   try {
+    if (toolLengthMeasurementRequest && base.tool !== null
+      && useMachineToolTable.getState().tableFor(controlMachineId()).reference === null) {
+      useMachineToolTable.getState().recordProbedZ(controlMachineId(), base.tool, probe.probedMachineZ, Date.now())
+      useMachineToolTable.getState().setReference(controlMachineId(), base.tool)
+    }
     applied = applyOffset(probe.probedMachineZ)
   } finally {
     workOffsetWriteWatch = null
@@ -27081,8 +29348,118 @@ export async function continueGuidedToolChange(
   const tc = store().toolChange
   if (!tc || tc.mode !== 'toolChange' || tc.step !== 'awaiting-swap' || guidedMeasure !== null) return false
   const base = guidedToolChangeBase(tc)
+  // Fable 11-20: the tool-length card's Continue measures at the tool setter (or the tool-change
+  // park over it). With neither there is nothing to measure on, so nothing moves - never a plain
+  // Z touch wherever the tool stands. Main's guided change brings its own park and is unchanged.
+  if (toolLengthMeasurementRequest?.controller === getMachineController() && guidedToolChangePark === null
+    && !toolSetterDefined() && toolSetterRoutineToRun(controlMachine(useCamStore.getState()), probeConfig) === null) {
+    const said = `No tool setter is defined, so Continue cannot measure T${tc.tool}. Nothing moved. `
+      + `Define the tool setter on the Machine page, or measure T${tc.tool} in Tools.`
+    store().pushConsole('rx', said, 'warn')
+    setToolChange({ ...tc, message: said })
+    return false
+  }
+  if (toolLengthMeasurementRequest?.controller === getMachineController() && guidedToolChangePark) {
+    setToolChange({ ...tc, step: 'parking', message: `Parking at "${guidedToolChangePark.park.label}"...` })
+    const parked = await parkForGuidedStop(getMachineController(), guidedToolChangePark.park, guidedToolChangePark.safeZMachine)
+    if (!receiptIsCurrent(receiptToken)) return false
+    if (!parked.ok) { setToolChange({ ...tc, step: 'failed', message: parked.reason }); return false }
+  }
+  const first = pendingWorkZeroTool
+  if (first?.kind === 'measure-first') {
+    await measureWorkZeroToolFirst(base, first, probeConfig, receiptToken)
+    return false
+  }
   if (!(await measureGuidedTool(base, probeConfig, applyOffset, receiptToken))) return false
   return resumeAfterGuidedMeasure(base, receiptToken)
+}
+
+/**
+ * P4-MACHINE-TLO-FIRST-TOOL: the tool the work Z was set with is in the
+ * spindle and was never measured. Measure it on the setter before it comes
+ * out, take its reading as the length in force, park again for the swap and
+ * leave the card at the swap. Nothing resumes here; a miss keeps the card
+ * asking for this same measure, and Continue clears the miss's own alarm.
+ */
+async function measureWorkZeroToolFirst(
+  base: GuidedToolChangeBase,
+  first: NonNullable<typeof pendingWorkZeroTool> & { kind: 'measure-first' },
+  probeConfig: ZProbeConfig,
+  receiptToken: ReturnType<typeof captureBackendReceipt>,
+): Promise<void> {
+  const ctrl = getMachineController()
+  const card = { ...base, measureFirst: { tool: first.tool } }
+  const again = (message: string, level: 'warn' | 'error'): void => {
+    setToolChange({ ...card, step: 'awaiting-swap', message: `${message} Leave T${first.tool} in; Continue measures it again.` })
+    store().pushConsole('rx', guardFixText('toolNotMeasured', { tool: first.tool, message }), level)
+  }
+  if (ctrl.machineState() === 'alarm') {
+    if (!first.missAlarm || store().alarm?.positionLost === true) {
+      again('the machine is in an alarm the measure did not raise - clear it first.', 'error')
+      return
+    }
+    first.missAlarm = false
+    if (!recoverFromProbeAlarm()) {
+      again('the controller would not clear the probe alarm.', 'error')
+      return
+    }
+    const cleared = await waitForMachine(() => ctrl.machineState() === 'idle', 5000)
+    if (!receiptIsCurrent(receiptToken)) return
+    if (!cleared) {
+      again('the controller did not return to idle after clearing the probe alarm.', 'error')
+      return
+    }
+  }
+  // After a miss the tool stands where its search ended: back to the park
+  // (safe Z first) before it searches again, as the first measure started.
+  const park = guidedToolChangePark
+  if (first.missed && park !== null) {
+    setToolChange({ ...card, step: 'parking', message: `Parking at "${park.park.label}"...` })
+    const parked = await parkForGuidedStop(ctrl, park.park, park.safeZMachine)
+    if (!receiptIsCurrent(receiptToken) || pendingWorkZeroTool !== first) return
+    if (!parked.ok) {
+      again(parked.reason, 'error')
+      return
+    }
+  }
+  setToolChange({ ...card, step: 'probing', message: `Measuring T${first.tool} on the tool setter...` })
+  first.probing = true
+  let probe: Awaited<ReturnType<typeof runZProbeCycle>>
+  try {
+    probe = await runZProbeCycle('measureTool', probeConfig)
+  } finally {
+    first.probing = false
+  }
+  if (!receiptIsCurrent(receiptToken) || pendingWorkZeroTool !== first) return
+  if (!probe.ok || probe.probedMachineZ === null) {
+    first.missed = true
+    first.missAlarm = ctrl.machineState() === 'alarm' && !estopNeedsReset() && store().alarm?.positionLost !== true
+    again(probe.message, 'warn')
+    return
+  }
+  if (!establishToolLengthBaseline(ctrl, probe.probedMachineZ, first.tool)) {
+    again('the tool table has no measured reference tool to hold its length against.', 'error')
+    return
+  }
+  pendingWorkZeroTool = null
+  store().pushConsole(
+    'rx',
+    base.tool === null
+      ? guardFixText('toolMeasuredFirstNextTool', { tool: first.tool, contact: formatPosition({ machine: { z: probe.probedMachineZ } }) })
+      : guardFixText('toolMeasuredFirst', { tool: first.tool, contact: formatPosition({ machine: { z: probe.probedMachineZ } }), base: base.tool }),
+    'info',
+  )
+  // Back to the tool-change park for the swap, as the hold first parked.
+  if (park !== null) {
+    setToolChange({ ...base, step: 'parking', message: `Parking at "${park.park.label}"...` })
+    const parked = await parkForGuidedStop(ctrl, park.park, park.safeZMachine)
+    if (!receiptIsCurrent(receiptToken)) return
+    if (!parked.ok) {
+      setToolChange({ ...base, step: 'failed', message: parked.reason })
+      return
+    }
+  }
+  setToolChange({ ...base, step: 'awaiting-swap', message: first.swapMessage })
 }
 
 /**
@@ -27198,7 +29575,7 @@ async function resumeAfterGuidedMeasure(
   const nowZ = ctrl.status().machinePos?.z
   if (typeof safeZ === 'number' && Number.isFinite(safeZ)
     && (typeof nowZ !== 'number' || nowZ < safeZ - SETUP_BOUNDARY_CLEARANCE_TOLERANCE_MM)) {
-    setToolChange({ ...base, step: 'arming', message: 'Raising Z to safe Z before the program resumes...' })
+    setToolChange({ ...base, step: 'arming', message: 'Raising Z to safe Z after the measure...' })
     const up = await riseToMachineZAtRapid(ctrl, safeZ)
     if (!receiptIsCurrent(receiptToken)) return false
     if (up) return fail(`Raising Z to safe Z after the measure stopped: ${up}. The program remains held.`)
@@ -27218,6 +29595,19 @@ async function resumeAfterGuidedMeasure(
       guidedMeasureReport = null
       return fail('The controller refused the new tool offset, so its length is not applied; the program remains held.')
     }
+  }
+
+  const requested = toolLengthMeasurementRequest
+  if (requested?.controller === ctrl && requested.command.tool === base.tool) {
+    toolLengthMeasurementRequest = null
+    const appliedMm = resolveGeometryLength(requested.command, ctrl)
+    applyResolvedToolLength(ctrl, appliedMm, requested.command.tool)
+    store().setActiveTool(requested.command.tool)
+    sayMeasured()
+    setToolChange(null)
+    store().pushConsole('rx', guardFixText('toolMeasuredApplied', { tool: base.tool, length: machineLengthText(appliedMm) }), 'info')
+    requested.resume?.()
+    return true
   }
 
   // WO-2239: a change typed in a kept stop ends here - the tool is in and
@@ -27244,6 +29634,16 @@ async function resumeAfterGuidedMeasure(
 
   // WO-2521: a change typed with no program ends here - the tool is in and
   // measured, and there is nothing to re-arm.
+  if (startGuidedChange !== null && startGuidedChange.controller === ctrl && startGuidedChange.change.tool === base.tool) {
+    const settled = await waitForMachine(
+      () => !machineWorkOffsetWriteInFlight(controlMachineId()) && !ctrl.resetInProgress() && ctrl.machineState() === 'idle',
+      5000,
+    )
+    if (!receiptIsCurrent(receiptToken)) return false
+    if (!settled) return fail('The controller did not return to idle after the measure and offset write.')
+    sayMeasured()
+    return finishStartGuidedChange(ctrl, base) ?? false
+  }
   const typedChange = mdiGuidedChange
   if (typedChange !== null && typedChange.controller === ctrl && guidedChangeIsTyped(base)) {
     mdiGuidedChange = null
@@ -27257,7 +29657,7 @@ async function resumeAfterGuidedMeasure(
     store().setActiveTool(typedChange.tool)
     guidedToolChangePark = null
     setToolChange(null)
-    store().pushConsole('rx', `T${typedChange.tool} is fitted and measured; its length offset is applied.`, 'info')
+    store().pushConsole('rx', guardFixText('toolMeasuredOffsetsUnchanged', { tool: typedChange.tool }), 'info')
     return true
   }
 
@@ -27300,6 +29700,8 @@ async function resumeAfterGuidedMeasure(
   const sameLineStop = /(?:^|\s)M0?6(?:\s|$)/i.test(rawResume) && PROGRAM_PAUSE.test(rawResume)
   const armed = armRunFromLine(base.resumeLine, sameLineStop ? base.resumeLine : undefined)
   if (!armed.ok) return fail(`Could not re-arm the program: ${armed.reason}`)
+  // The change just ran here: the start that resumes after it does not run it again.
+  startArmedByApp = armed.plan.startLine
 
   sayMeasured()
   setToolChange({
@@ -27335,6 +29737,8 @@ export function cancelGuidedToolChangeByOperator(): void {
 
 /** Abandon the flow (the job stays stopped; the machine stays where it is). */
 export function cancelGuidedToolChange(): void {
+  toolLengthMeasurementRequest = null
+  startGuidedChange = null
   programClampPause = null
   programGuidedToolChange = null
   keptStopGuidedChange = null
@@ -27343,6 +29747,7 @@ export function cancelGuidedToolChange(): void {
   guidedMeasureReport = null
   guidedMeasureWrite = null
   guidedToolChangePark = null
+  pendingWorkZeroTool = null
   setToolChange(null)
 }
 
@@ -27357,15 +29762,23 @@ export function cancelGuidedToolChange(): void {
  *  reading minus the reference's, and the work zero was set against the
  *  reference's reading, so a new reference reading moves the work zero by the
  *  same difference and leaves every other tool cutting where it did. */
-export function applyToolLengthOffset(deltaMm: number, workZeroShiftMm = 0): boolean {
+export function applyToolLengthOffset(deltaMm: number, workZeroShiftMm = 0, tool: number | null = store().activeTool): boolean {
   const c = getMachineController()
   lastToolLengthWorkZWrite = null
   if (!Number.isFinite(deltaMm) || !Number.isFinite(workZeroShiftMm)) return false
-  if (c.capabilities.gcodeText !== true) return applyGeometryToolLengthOffset(c, deltaMm, workZeroShiftMm)
+  if (c.capabilities.gcodeText !== true) {
+    const folded = applyGeometryToolLengthOffset(c, deltaMm, workZeroShiftMm, tool)
+    if (folded) noteToolLengthApplied(c)
+    return folded
+  }
+  // P4-MACHINE-TLO-FIRST-TOOL: G43.1 holds the tool's difference to the tool
+  // the work Z was set with - its reference difference less that tool's.
+  const sentMm = toolLengthAgainstWorkZeroTool(deltaMm)
   const inch = store().parserModal?.units === 'inch'
-  const applied = sendAppCommand(`${inch ? 'G21 ' : ''}G43.1 Z${Number(deltaMm.toFixed(4))}`, c)
+  const applied = sendAppCommand(`${inch ? 'G21 ' : ''}G43.1 Z${Number(sentMm.toFixed(4))}`, c)
   if (inch) sendAppCommand('G20', c)
   if (applied.sent) c.refreshState()
+  if (applied.ok) noteToolLengthApplied(c)
   if (!applied.ok || workZeroShiftMm === 0) return applied.ok
   // Audit: the frame the HELD program resumes in, as the geometry route
   // does - never whichever offset happens to be selected during the hold.
@@ -27375,9 +29788,12 @@ export function applyToolLengthOffset(deltaMm: number, workZeroShiftMm = 0): boo
   // WO-2267: the reference tool's shift moves Z0 by the tool, not the surface,
   // so an applied surface mesh carries across it.
   noteToolLengthZShift(wcs, currentZ + workZeroShiftMm)
-  if (!setWorkOffsetValue(wcs, 'Z', currentZ + workZeroShiftMm, c)) return false
+  const write = requestWorkOffsetValue(wcs, 'Z', currentZ + workZeroShiftMm, c)
+  if (!write) return false
   // The length itself is in G43.1 here, so no tool length is in this write.
   lastToolLengthWorkZWrite = { wcs, fromZ: currentZ, toZ: currentZ + workZeroShiftMm, toolLengthPartMm: 0 }
+  // rc1 F1: the Ref's new reading moves every work zero alike, not just this one.
+  shiftOtherWorkOffsetsZ(c, write, workZeroShiftMm)
   return true
 }
 

@@ -77,7 +77,27 @@ vi.mock('../../lib/modelBodyDisplayCache', () => typedMock<typeof import('../../
   pruneModelBodyDisplayCache: vi.fn(async () => {}),
 }))
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection } = await import('../../ui2/setup/sections')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { browserFrame } = await import('../../ui2/browser/frameState')
+const DesignTree = () => <><PartsSection /><PropertiesPanel /><ContextMenuHost /></>
+
+function removeShownPart() {
+  const id = useCamStore.getState().project.geometry[0].id
+  fireEvent.contextMenu(screen.getByTestId(`browser-row-part:${id}`))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
+}
+function removeShownFolder() {
+  const id = useCamStore.getState().project.geometryFolders![0].id
+  fireEvent.contextMenu(screen.getByTestId(`browser-row-folder:${id}`))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
+}
+function removeShownModel() {
+  act(() => useCamStore.getState().setSelectedGeometry('mg1'))
+  fireEvent.click(screen.getByTestId('model-part-card').querySelector('.kit-card-more')!)
+  fireEvent.click(screen.getByTestId('model-part-card-remove'))
+}
 const { useCamStore, pendingGeometryBytePurgeIds } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { restoreGeometryToViewport } = await import('../../lib/viewport/restoreScene')
@@ -152,6 +172,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   act(() => {
     useCamStore.getState().newProject()
+    browserFrame.reset()
+    useCamStore.setState(s => ({ workspace: 'cam', viewer: { ...s.viewer, mode: 'setup' } }))
     useUiPrefs.setState({
       treeStockExpanded: true, treeGeometryExpanded: true, treeSetupsExpanded: true,
       collapsedPartIds: [], collapsedFolderIds: [], collapsedNestIds: [],
@@ -166,7 +188,7 @@ describe('WO-1283: undo after a tree delete restores the PART, not only the reco
     render(<DesignTree />)
 
     // The real control, not a store call: this is the button the Spark peer pressed.
-    await act(async () => { fireEvent.click(screen.getByLabelText('Remove geometry')) })
+    removeShownPart()
     // WO-1268 put a themed confirm on this button after this file was written.
     await answerPendingConfirm(true)
     expect(useCamStore.getState().project.geometry).toHaveLength(0)
@@ -204,16 +226,9 @@ describe('WO-1283: undo after a tree delete restores the PART, not only the reco
       const b = seedStl('gb', 'f1')
       render(<DesignTree />)
 
-      await act(async () => { fireEvent.click(screen.getByLabelText('Delete folder')) })
-    // NO PROMPT, and that is the point. WO-1268's census originally left folder
-    // delete on the native prompt; WO-1284 then removed it, because Operator's
-    // 2026-09-07 ruling is that a prompt is legitimate only when the software
-    // genuinely CANNOT undo the thing - and this one it can, which the rest of
-    // this test proves. The assertion is inverted rather than deleted so the
-    // pair stays pinned: no question asked, and everything comes back.
-    //
-    // This drifted unnoticed because WO-1284's slice was components + ui and
-    // did not reach src/tests/store/. A full sweep found it.
+      removeShownFolder()
+      // New UI removal uses the shared themed confirmation.
+      await answerPendingConfirm(true)
       expect(confirmSpy).not.toHaveBeenCalled()
       expect(useCamStore.getState().project.geometry).toHaveLength(0)
       await flushCacheIo()
@@ -239,7 +254,7 @@ describe('WO-1283: undo after a tree delete restores the PART, not only the reco
     const geo = seedStl('g1')
     render(<DesignTree />)
 
-    await act(async () => { fireEvent.click(screen.getByLabelText('Remove geometry')) })
+    removeShownPart()
     // WO-1268 put a themed confirm on this button after this file was written.
     await answerPendingConfirm(true)
     await act(async () => { useCamStore.getState().undo() })
@@ -303,7 +318,7 @@ describe('WO-1283: the model-item cascade reaches the same seam and is undoable 
       const projectId = seedModelItem('mg1')
       render(<DesignTree />)
 
-      await act(async () => { fireEvent.click(screen.getByTestId('delete-model-item-btn-mg1')) })
+      removeShownModel()
     // WO-1268 put a themed confirm on this button after this file was written.
     await answerPendingConfirm(true)
       expect(useCamStore.getState().project.geometry).toHaveLength(0)
@@ -325,7 +340,7 @@ describe('WO-1283: the model-item cascade reaches the same seam and is undoable 
 
       // And it is still bounded: delete it again and let the undo entry expire,
       // and the durable entry goes.
-      await act(async () => { fireEvent.click(screen.getByTestId('delete-model-item-btn-mg1')) })
+      removeShownModel()
     // WO-1268 put a themed confirm on this button after this file was written.
     await answerPendingConfirm(true)
       act(() => {
@@ -344,7 +359,7 @@ describe('WO-1283 memory policy: retention is bounded by the undo depth', () => 
   it('the bytes ARE purged once no history entry can restore the record', async () => {
     const geo = seedStl('g1')
     render(<DesignTree />)
-    await act(async () => { fireEvent.click(screen.getByLabelText('Remove geometry')) })
+    removeShownPart()
     // WO-1268 put a themed confirm on this button after this file was written.
     await answerPendingConfirm(true)
     await flushCacheIo()
@@ -365,7 +380,7 @@ describe('WO-1283 memory policy: retention is bounded by the undo depth', () => 
     seedStl('g1')
     render(<DesignTree />)
     for (let i = 0; i < 6; i++) {
-      await act(async () => { fireEvent.click(screen.getByLabelText('Remove geometry')) })
+      removeShownPart()
     // WO-1268 put a themed confirm on this button after this file was written.
     await answerPendingConfirm(true)
       await act(async () => { useCamStore.getState().undo() })

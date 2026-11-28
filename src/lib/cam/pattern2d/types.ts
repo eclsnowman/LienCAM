@@ -1,3 +1,5 @@
+import type { EngraveLinkFacts } from '../engraveLinks'
+import type { HolderClearanceInputs } from '../types'
 // pattern2d types - scripted decorative pattern library (WO-2982, WO-2962 PLAN Phase A).
 //
 // A pattern is DATA, never code: a list of curves written as expressions in the
@@ -14,7 +16,7 @@
 // The curve parameter `t` is in DEGREES because the params evaluator's trig
 // takes degrees (one turn = 360).
 
-import type { FeedrateOverride, HeightParams, Tool, ToolpathMove, Vec3 } from '../../../types'
+import type { FeedrateOverride, HeightParams, LinkingParams, Tool, ToolpathMove, Vec3 } from '../../../types'
 
 export type PatternUnits = 'mm' | 'in'
 
@@ -67,7 +69,8 @@ export interface PatternMachineLimits {
 
 /** Everything buildPatternToolpath needs. Defined here so Phase A compiles alone;
  *  Phase B re-exports it from src/lib/cam/types.ts. */
-export interface PatternWorkerPayload {
+export interface PatternWorkerPayload extends EngraveLinkFacts, HolderClearanceInputs {
+  linking?: Pick<LinkingParams,'entryType'|'rampAngle'|'floorHopMm'>
   /** Raw spec as stored on the operation; validated by parsePatternSpec. */
   spec: unknown
   tool: Tool

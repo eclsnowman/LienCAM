@@ -1,6 +1,7 @@
 // WO-3230: the Sweep dialog's Sketch path picker. One choice = one open,
-// connected line/arc chain in one upstream sketch, persisted as the WO-3228
-// selector (sketch node id + entity ids with travel direction).
+// connected chain of curves (lines, arcs and, since WO-3268, open splines and
+// elliptical arcs) in one upstream sketch, persisted as the WO-3228 selector
+// (sketch node id + entity ids with travel direction).
 //
 // This builds NO second chain authority: every candidate is what
 // `expandSweepPathSelection` (src/geom/sweep-path.ts) returns for one of the
@@ -16,11 +17,13 @@
 import {
   expandSweepPathSelection,
   type SketchChainPathSelector,
+  type SweepPathCurveOptions,
   type SweepPathDiagnostic,
   type SweepPathNodeLookup,
 } from '../../../geom/sweep-path'
-import type { PathChain, PlaneDef, ProfileSegment } from '../../../geom/geom-service'
+import type { PathChain, PathSegment, PlaneDef, ProfileSegment } from '../../../geom/geom-service'
 import { expandBlocksForGeometry } from '../../../lib/sketch/blocks'
+import { evalNurbs } from '../../../lib/sketch/spline'
 import type { Sketch, SketchEntity } from '../../../lib/sketch/types'
 
 export interface SweepPathCandidate {
@@ -47,8 +50,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-/** Ids of the non-construction lines and arcs a sketch draws (block members flattened the way the resolver reads them). */
-function pathCurveIds(node: ReturnType<SweepPathNodeLookup>): string[] {
+/** Ids of the non-construction open curves a sketch draws -- lines, arcs, open
+ *  splines and elliptical arcs (block members flattened the way the resolver
+ *  reads them). Closed curves are no path, as a circle is not. */
+function pathCurveIds(node: ReturnType<SweepPathNodeLookup>, opts: SweepPathCurveOptions): string[] {
   if (node === undefined || node.kind !== 'sketch') return []
   const payload = node.payload
   let entities: readonly SketchEntity[] = []
@@ -59,18 +64,21 @@ function pathCurveIds(node: ReturnType<SweepPathNodeLookup>): string[] {
     entities = payload.document.entities as SketchEntity[]
   }
   return entities
-    .filter((e) => (e.kind === 'line' || e.kind === 'arc') && e.construction !== true)
+    .filter((e) => (e.kind === 'line' || e.kind === 'arc'
+      || (opts.linesAndArcsOnly !== true && (e.kind === 'elliptical-arc' || (e.kind === 'spline' && !e.closed))))
+      && e.construction !== true)
     .map((e) => e.id)
 }
 
-/** Every open chain one click on a curve of this sketch would pick, each listed once. */
-export function sweepPathCandidatesForSketch(sketchId: string, lookup: SweepPathNodeLookup): SweepPathSketchCandidates {
+/** Every open chain one click on a curve of this sketch would pick, each listed
+ *  once (`linesAndArcsOnly`: the line/arc chains, as before WO-3268). */
+export function sweepPathCandidatesForSketch(sketchId: string, lookup: SweepPathNodeLookup, opts: SweepPathCurveOptions = {}): SweepPathSketchCandidates {
   const candidates: SweepPathCandidate[] = []
   const unavailable: SweepPathDiagnostic[] = []
   const covered = new Set<string>()
-  for (const entityId of pathCurveIds(lookup(sketchId))) {
+  for (const entityId of pathCurveIds(lookup(sketchId), opts)) {
     if (covered.has(entityId)) continue
-    const expanded = expandSweepPathSelection(sketchId, entityId, lookup)
+    const expanded = expandSweepPathSelection(sketchId, entityId, lookup, opts)
     if (!expanded.ok) {
       for (const id of expanded.diagnostic.entityIds) covered.add(id)
       covered.add(entityId)
@@ -97,7 +105,16 @@ function lift(plane: PlaneDef, p: readonly [number, number]): Vec3Like {
 }
 
 /** Start point and unit travel direction of a path segment, in its sketch plane's 2D coordinates. */
-export function segmentStartAndTangent(segment: ProfileSegment): { start: readonly [number, number]; tangent: readonly [number, number] } {
+export function segmentStartAndTangent(segment: PathSegment): { start: readonly [number, number]; tangent: readonly [number, number] } {
+  if (segment.kind === 'spline') {
+    // A Bezier leaves its first pole towards the first pole apart from it
+    // (weights never turn that direction): the curve's own end tangent.
+    const poles = segment.spans[0]?.poles ?? []
+    const start = poles[0] ?? [0, 0]
+    const next = poles.find((q) => Math.hypot(q[0] - start[0], q[1] - start[1]) > 1e-12)
+    const length = next === undefined ? 0 : Math.hypot(next[0] - start[0], next[1] - start[1])
+    return { start, tangent: next === undefined ? [0, 0] : [(next[0] - start[0]) / length, (next[1] - start[1]) / length] }
+  }
   if (segment.kind === 'line') {
     const dx = segment.b[0] - segment.a[0]
     const dy = segment.b[1] - segment.a[1]
@@ -123,6 +140,26 @@ export function sweepPathStart(path: PathChain): { point: Vec3Like; direction: V
   }
 }
 
+/** On-screen outline of a spline path step: each exact span drawn through
+ *  points of the curve itself (display only; the sweep's spine is the exact
+ *  span, never this outline). */
+function splineOutline(segment: Extract<PathSegment, { kind: 'spline' }>): ProfileSegment[] {
+  const out: ProfileSegment[] = []
+  for (const span of segment.spans) {
+    const p = span.poles.length - 1
+    const ctrl = span.poles.map((q) => ({ x: q[0], y: q[1] }))
+    const knots = [...Array<number>(p + 1).fill(0), ...Array<number>(p + 1).fill(1)]
+    const steps = p <= 1 ? 1 : 32
+    let prev = span.poles[0]
+    for (let i = 1; i <= steps; i++) {
+      const at = i === steps ? span.poles[p] : ((q) => [q.x, q.y] as [number, number])(evalNurbs(ctrl, p, knots, span.weights, i / steps))
+      out.push({ kind: 'line', a: [prev[0], prev[1]], b: [at[0], at[1]], srcId: segment.srcId })
+      prev = at
+    }
+  }
+  return out
+}
+
 /** The path's own segments plus a start arrow (along the travel direction), in the path plane --
  *  what the viewport draws while the Sweep dialog has a sketch path chosen. */
 export function sweepPathPreviewSegments(path: PathChain): ProfileSegment[] {
@@ -131,7 +168,10 @@ export function sweepPathPreviewSegments(path: PathChain): ProfileSegment[] {
   const { start, tangent } = segmentStartAndTangent(first)
   const extent = path.segments.reduce((max, segment) => Math.max(max, segment.kind === 'line'
     ? Math.hypot(segment.b[0] - segment.a[0], segment.b[1] - segment.a[1])
-    : segment.r), 0)
+    : segment.kind === 'arc'
+      ? segment.r
+      : segment.spans.reduce((m, span) => Math.max(m, Math.hypot(
+        span.poles[span.poles.length - 1][0] - span.poles[0][0], span.poles[span.poles.length - 1][1] - span.poles[0][1])), 0)), 0)
   const length = Math.max(1, Math.min(10, extent * 0.25))
   const head = length * 0.35
   const tip: [number, number] = [start[0] + tangent[0] * length, start[1] + tangent[1] * length]
@@ -141,7 +181,7 @@ export function sweepPathPreviewSegments(path: PathChain): ProfileSegment[] {
     tip[1] - tangent[1] * head + normal[1] * head * 0.6 * side,
   ]
   return [
-    ...path.segments,
+    ...path.segments.flatMap((segment) => segment.kind === 'spline' ? splineOutline(segment) : [segment]),
     { kind: 'line', a: [start[0], start[1]], b: tip, srcId: 'sweep-path-start-arrow' },
     { kind: 'line', a: tip, b: barb(1), srcId: 'sweep-path-start-arrow' },
     { kind: 'line', a: tip, b: barb(-1), srcId: 'sweep-path-start-arrow' },

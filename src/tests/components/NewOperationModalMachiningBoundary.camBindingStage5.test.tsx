@@ -649,36 +649,30 @@ describe('CAM-BINDING Stage 5: picking a face end-to-end (no crash, real store w
     fireEvent.click(screen.getByText('Geometry'))
     expect(screen.queryByTestId('machining-boundary-pick')).toBeNull()
 
-    // V2 TRUTH (updated from the pre-V2 expectation that Save would silently
-    // normalize every stale channel): Smart Height V2's planar-rough
-    // stock_rough variant only has live evidence for a complete STEP/B-rep
-    // target (src/store/index.ts, "Planar stock roughing cannot yet prove
-    // target '<name>' (model/model); assign a complete STEP/B-rep target or
-    // use a manual end condition."), src/store/index.ts:3112-3118. A
-    // modeled-body source can never satisfy that, so the Stock-boundary
-    // preflight refuses and Create Operation stays disabled - the wizard
-    // correctly declines to save an operation it cannot itself validate,
-    // rather than silently normalizing the stale channels. Per-family V2
-    // dispatch truth for planar rough lives in
-    // src/tests/store/smartHeightPlanarRoughStore.phase*.test.ts.
+    // WO-3332 (owner ruling 2026-10-31: Stock + defaults must just work) repinned this
+    // from "the Stock preflight refuses a modeled body": the Stock boundary now
+    // clears around ANY part in the stock, so the plan resolves, Save is
+    // offered, and Save normalizes every stale model channel - a Stock
+    // operation is geometry-independent. Per-family V2 dispatch truth lives in
+    // src/tests/store/stockBoundaryBottomOfCut.wo3332.test.ts.
     await waitFor(() => {
       expect(screen.getByTestId('adaptive-stock-smart-height-preview').textContent)
-        .toMatch(/cannot yet prove target/)
+        .toMatch(/Smart recommendation/)
     })
-    expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(true)
+    await waitFor(() => {
+      expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(false)
+    })
     fireEvent.click(screen.getByTestId('op-create'))
 
-    // The no-op click leaves the operation exactly as the direct
-    // updateOperation() call above left it - unchanged, not "normalized".
-    const unsaved = useCamStore.getState().project.setups[0].operations[0]
-    expect(unsaved.modelReferences).toEqual([
-      { bodyId: 'F1', stableIds: ['F_top'], role: 'machining-boundary' },
-    ])
-    expect(unsaved.geometrySelections).toEqual(['stale-section-loop'])
-    expect(unsaved.params).toMatchObject({
+    await waitFor(() => {
+      expect(useCamStore.getState().project.setups[0].operations[0].geometrySelections).toEqual([])
+    })
+    const saved = useCamStore.getState().project.setups[0].operations[0]
+    expect(saved.modelReferences ?? []).toEqual([])
+    expect(saved.params).toMatchObject({
       boundarySource: 'stock',
-      geometryId: MODEL_ID,
-      loopIds: ['stale-section-loop'],
+      geometryId: '',
+      loopIds: [],
     })
   })
 })

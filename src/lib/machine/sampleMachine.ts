@@ -15,6 +15,12 @@ export function createSampleMachine(): MachineConfig {
     // https://cncrouterinfo.com/routers/shapeoko-5-pro/
     travel: { x: 406, y: 406, z: 95 },
     noHomingSwitches: false,
+    // WO-3353 (owner's ruling 11-01): the sample ships with a machine safe Z so a
+    // new user's first program starts and restarts up and out of the way, not at
+    // the work clearance height. GRBL homes Z to its top, which is machine Z0,
+    // so the top of the 95 mm travel is 0: 5 mm under it is Z-5, clear of any job
+    // this travel holds and the value approved on WO-3353's before/after card.
+    safeZMachine: -5,
     // WO-2712 (Operator 10-09): the home end is NOT stored here. GRBL's default
     // ($23 = 0, every axis homes to its max end = machine zero) is supplied by
     // machineHomeConvention() for this GRBL sample while nothing is stored, so a

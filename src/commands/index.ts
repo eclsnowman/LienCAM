@@ -7,7 +7,10 @@ export {
   bindDeclaredShortcuts, camRemappedBindings, camShortcutSource, chordFromEvent, chordToShortcut, createShortcutManager, hasMod,
   declaredShiftProblem, installShortcutListener, isMacPlatform, normalizeShortcut, shortcutText, typedShortcut, useShortcutListener,
   type CamShortcutCommands, type LiveShortcutManager, type ShortcutManagerOptions,
+  commandRemappedBindings, commandShortcutSource, defaultShortcut, editCommandShortcut, effectiveShortcut, findShortcutConflict,
+  isCamCommand, isOverridden, isRemappable, shortcutProblem, type CommandShortcutEdit,
 } from './shortcuts'
 export { searchCommands, type CommandSearchOptions, type CommandSearchRow } from './search'
 export { CommandSearch, type CommandSearchProps } from './search/CommandSearch'
 export { createDialogStack, dialogStack, useDialogEntry, type LiveDialogStack } from './dialogStack'
+export { createTypeAhead, typeAhead, useTypeAhead, type TypeAhead, type TypeAheadTake } from './typeAhead'

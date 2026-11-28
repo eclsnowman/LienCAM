@@ -22,6 +22,7 @@
 // mocks and its suites. That is the precedent WO-1850 and WO-1854 both set.
 
 import { beforeAll, describe, expect, it } from 'vitest'
+import { samplePath } from '../benchmark/metrics'
 import { analyzeMesh, measureMesh } from '../../mesh/analysis'
 import { exportBinaryStl, importStl } from '../../mesh/stl'
 import {
@@ -655,7 +656,10 @@ describe('WO-1849: through Parallel 3D, the path follows the new height', () => 
 
   /** How high the cutter is driven over the tread it is cutting. */
   const cuttingTop = (moves: ToolpathMove[]): number => {
-    const cutting = moves.filter((m) => m.x > 3 && m.x < 12 && m.y > 4 && m.y < 16)
+    // Spec A2/F3: measure the swept cut, including simplified straight segments.
+    const cutting = moves.flatMap((m, i) => i > 0 && (m.role === 'cut' || m.role === 'finish')
+      ? samplePath([moves[i - 1], m], 0.25) : [])
+      .filter(m => m.x > 3 && m.x < 12 && m.y > 4 && m.y < 16)
     expect(cutting.length).toBeGreaterThan(0)
     return Math.max(...cutting.map((m) => m.z))
   }

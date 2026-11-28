@@ -41,6 +41,28 @@ describe('PendantPanel', () => {
     expect(screen.queryByRole('button', { name: /e-stop/i })).toBeNull()
   })
 
+  it('Escape closes the pairing popover from where the operator\'s focus is: the trigger, or inside the popover (no document listener)', () => {
+    render(<PendantPanel />)
+    const trigger = screen.getByTestId('pendant-status-button')
+    // opened with the button: focus stays on the trigger
+    trigger.focus(); fireEvent.click(trigger)
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+    fireEvent.keyDown(document.activeElement ?? trigger, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    // reopened, focus moved into the popover (the acknowledgement checkbox)
+    fireEvent.click(trigger)
+    const box = screen.getByRole('checkbox'); box.focus()
+    fireEvent.keyDown(document.activeElement ?? box, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    // a closed popover ignores Escape, and another key never closes it
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    fireEvent.click(trigger)
+    fireEvent.keyDown(document.activeElement ?? trigger, { key: 'a' })
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+  })
+
   it('opens a right-docking overlay without adding a panel to the rail', () => {
     render(<PendantPanel />)
     const trigger = screen.getByTestId('pendant-status-button')

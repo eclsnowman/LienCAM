@@ -3,7 +3,7 @@
 // the Post Process screen to Control's own load path.
 
 import { textFor } from '../../i18n'
-import { computeMotionDigest, mintVerifiedExportContext, type ProgramContextV1 } from '../../lib/machine/programContext'
+import { computeMotionDigest, withMotionSpans, mintVerifiedExportContext, type ProgramContextV1 } from '../../lib/machine/programContext'
 import { importProgramContextFromGcode } from '../../lib/post/programContextEnvelope'
 import { describeLineChanges, lineChanges, type ChangeWords, type LineHunk } from './gcodeEditing'
 
@@ -68,7 +68,7 @@ export function programContextForEdit(
   known: ProgramContextV1 | null = null,
 ): ProgramContextV1 | null {
   const context = known ?? importProgramContextFromGcode(before).context
-  if (!context || computeMotionDigest(before) !== context.motionDigest) return null
+  if (!context || computeMotionDigest(before, context.motionDigest) !== context.motionDigest) return null
   if (before === after) return context
   const { hunks } = lineChanges(before, after)
   const operations = context.operations.map((operation) => {
@@ -76,7 +76,8 @@ export function programContextForEdit(
     return { ...operation, startLine, endLine }
   })
   if (operations.some((o) => o.startLine < 1 || o.endLine < o.startLine)) return null
-  const edited = { ...context, operations, motionDigest: computeMotionDigest(after) }
+  const motionDigest = computeMotionDigest(after, context.motionDigest)
+  const edited = { ...context, operations: withMotionSpans(operations, after, motionDigest), motionDigest }
   try {
     // A context read from the file's own block is trusted only as minted; one
     // built from the live setup is accepted on its shape (programContext.ts).

@@ -3,7 +3,9 @@
 // The @ts-expect-error lines are the type-check half of this file: tsc fails
 // if a wrong key or area ever stops being an error (the directive goes unused),
 // so "a missing key is a type-check error" is guarded by the normal tsc run.
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
 import { readdirSync } from 'node:fs'
 import {
   AVAILABLE_LANGUAGES,
@@ -13,6 +15,7 @@ import {
   languageName,
   machineTranslationNote,
   textFor,
+  useText,
   type Translation,
 } from '../../i18n'
 import { ENGLISH_CATALOG, type CatalogTree } from '../../i18n/catalogs'
@@ -83,4 +86,61 @@ describe('WO-2319: catalog layout', () => {
       i18n.removeResourceBundle('en', 'wo2319-probe')
     }
   })
+})
+
+
+it('reuses Control words within a locale and invalidates them on a language change', async () => {
+  const { controlText } = await import('../../components/machine/controlText')
+  const original = i18n.language
+  i18n.addResourceBundle('dro-cache-test', 'control-screens-not-probing', { ControlPage: { text043: 'Translated position' } }, true, true)
+  const english = i18n.t('ControlPage.text043', { ns: 'control-screens-not-probing' })
+  const calls = vi.spyOn(i18n, 't')
+  try {
+    await i18n.changeLanguage('en')
+    expect(controlText('ControlPage.text043')).toBe(english)
+    expect(controlText('ControlPage.text043')).toBe(english)
+    expect(calls).toHaveBeenCalledTimes(1)
+    await i18n.changeLanguage('dro-cache-test')
+    expect(controlText('ControlPage.text043')).toBe('Translated position')
+    expect(controlText('ControlPage.text043')).toBe('Translated position')
+    expect(calls).toHaveBeenCalledTimes(2)
+  } finally {
+    calls.mockRestore()
+    await i18n.changeLanguage(original)
+    i18n.removeResourceBundle('dro-cache-test', 'control-screens-not-probing')
+  }
+})
+
+it('reuses move-start translations by locale, key and params and observes resource replacement', async () => {
+  const original = i18n.language
+  const t = textFor('gcode-editor')
+  const calls = vi.spyOn(i18n, 't')
+  try {
+    const english = t('menu.insertPlaceholder', { line: 12 })
+    expect(t('menu.insertPlaceholder', { line: 12 })).toBe(english)
+    expect(calls).toHaveBeenCalledTimes(1)
+    expect(t('menu.insertPlaceholder', { line: 13 })).not.toBe(english)
+    expect(calls).toHaveBeenCalledTimes(2)
+    expect(t('menu.insertPlaceholder', { line: 12 })).toBe(english)
+    expect(calls).toHaveBeenCalledTimes(2)
+    expect(textFor('gcode-editor')('menu.insertPlaceholder', { line: 12 })).toBe(english)
+    expect(calls).toHaveBeenCalledTimes(2)
+    function Label() { return createElement('span', null, useText('gcode-editor')('menu.insertPlaceholder', { line: 12 })) }
+    // Distinct mounted consumers share the non-React cache too, before any render loop.
+    expect(renderToString(createElement(Label))).toContain('12')
+    expect(renderToString(createElement(Label))).toContain('12')
+    expect(calls).toHaveBeenCalledTimes(2)
+    i18n.addResourceBundle('dro-cache-test', 'gcode-editor', { menu: { insertPlaceholder: 'Line {{line}}' } }, true, true)
+    await i18n.changeLanguage('dro-cache-test')
+    expect(t('menu.insertPlaceholder', { line: 12 })).toBe('Line 12')
+    expect(t('menu.insertPlaceholder', { line: 12 })).toBe('Line 12')
+    expect(calls).toHaveBeenCalledTimes(3)
+    i18n.addResourceBundle('dro-cache-test', 'gcode-editor', { menu: { insertPlaceholder: 'Row {{line}}' } }, true, true)
+    expect(t('menu.insertPlaceholder', { line: 12 })).toBe('Row 12')
+    expect(calls).toHaveBeenCalledTimes(4)
+  } finally {
+    calls.mockRestore()
+    await i18n.changeLanguage(original)
+    i18n.removeResourceBundle('dro-cache-test', 'gcode-editor')
+  }
 })

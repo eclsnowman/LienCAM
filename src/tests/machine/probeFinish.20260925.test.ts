@@ -14,8 +14,8 @@ import { describe, expect, it } from 'vitest'
 // WO-1326 fake board by src/tests/evidence/SESSION-2026-09-25/probe-finish/.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
-const HARNESS_SOURCE = resolve('src/tests/evidence/SESSION-2026-09-25/probe-finish/ProbeFinishHarness.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
+const HARNESS_SOURCE = resolve('src/tests/fixtures/SESSION-2026-09-25/probe-finish/ProbeFinishHarness.cs')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',

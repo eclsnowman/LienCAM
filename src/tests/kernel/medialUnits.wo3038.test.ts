@@ -3,7 +3,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as kernel from '../../kernel/medial'
-import { medialAxis as todayAxis } from '../../lib/cam/vcarve2d/medialAxis'
+import { medialAxis as todayAxis } from '../helpers/medialLegacy'
 import { buildRegions, ensureVCarveClipperReady } from '../../lib/cam/vcarve2d'
 import { outlineTextToContours } from '../../lib/sketch/textOutline'
 

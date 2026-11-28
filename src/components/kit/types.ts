@@ -21,7 +21,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { Availability, CommandId, IconId } from '../../commands/types'
 import type { Notice } from '../../notices/types'
-import type { Quantity } from '../../lib/units/types'
+import type { Quantity, UnitPrefs } from '../../lib/units/types'
 
 // ---------------------------------------------------------------- action kinds (spec 7.1)
 /** momentary acts while pressed; latched stays on until pressed again and always shows a lamp;
@@ -67,15 +67,33 @@ export interface NumberFieldProps extends FieldBase {
   /** In stored units; null = empty. */
   readonly value: number | null
   readonly quantity: Quantity
+  /** A standard-defined field unit, e.g. a unified thread's inch pilot. */
+  readonly unitPrefs?: UnitPrefs
   onChange(value: number | null): void
   readonly min?: number
   readonly max?: number
   /** Arrow-key step in stored units. */
   readonly step?: number
-  /** Decimal places shown (else the units service default). */
+  /** Decimal places shown (else spec 3: mm 2, inches 3, feed/speed 0). */
   readonly precision?: number
+  /** Tool/holder diameter: up to 3 mm or 4 inch places, with trailing zeros dropped (spec 3). */
+  readonly diameter?: boolean
   /** Empty allowed (else an empty entry restores the last value). */
   readonly optional?: boolean
+  /** B-04: the formula that drives this value ('h2', 'height*2'), if any. The field then shows it
+   *  with an fx mark and the value it works out to beside it. */
+  readonly formula?: string
+  /** B-04: given, the field also takes a parameter name or a formula. Text that is not a plain
+   *  number comes here; the answer is null when it was taken, or the sentence that says why not
+   *  (the field keeps the text and shows it). Null text: the formula was cleared (the value stays). */
+  onFormula?(text: string | null): string | null
+  /** B-04: the tooltip of a field that takes formulas. */
+  readonly formulaHint?: string
+  /** What an empty optional field says ("not set"), so empty reads as a state, not a missing field. */
+  readonly placeholder?: string
+  /** P11-10: a short line on what is off about the value; the field shows a warning outline and
+   *  a sign after the value, with this line on hover and while selected. The value is still kept (rule 11). */
+  readonly warning?: string
 }
 
 export interface TextFieldProps extends FieldBase {
@@ -83,15 +101,25 @@ export interface TextFieldProps extends FieldBase {
   onChange(value: string): void
   readonly placeholder?: string
   readonly mono?: boolean
+  /** P11-10: as NumberFieldProps.warning. */
+  readonly warning?: string
 }
 
 export interface SelectOption<T extends string = string> {
   readonly value: T
   readonly label: string
   readonly icon?: IconId
+  /** Segmented: the option's test id. */
+  readonly testId?: string
+  /** Native Select options use the browser's option hover; Segmented uses the kit tooltip. */
+  readonly hint?: string
+  readonly disabled?: boolean
+  /** GroupedSelect: options with the same group sit under one heading, in first-seen order. */
+  readonly group?: string
 }
 
 export interface SelectProps<T extends string = string> extends FieldBase {
+  readonly inputTestId?: string
   readonly value: T
   readonly options: readonly SelectOption<T>[]
   onChange(value: T): void
@@ -108,8 +136,17 @@ export interface SegmentedProps<T extends string = string> extends FieldBase {
 export interface ToggleProps extends FieldBase {
   readonly on: boolean
   onChange(on: boolean): void
-  /** Visible text beside the box. */
-  readonly label: string
+  /** 11-05 kit move: the checkbox's own test id, for callers whose tests drive the input itself. */
+  readonly inputTestId?: string
+  /** 11-05 kit move: the checkbox's id, so a row's own <label htmlFor> elsewhere in the row ticks it. */
+  readonly inputId?: string
+  /** Some but not all (a scope over many rows), or a value nobody has stated yet: a dash in the box,
+   *  the input's indeterminate state. Never drawn checked; a click states it (turns it on). */
+  readonly mixed?: boolean
+  /** 11-05 kit move: the controller's own spelling, kept as the checkbox's `value` for readers that ask. */
+  readonly inputValue?: string
+  /** Visible text beside the box (may hold a value drawn inside the sentence). */
+  readonly label: ReactNode
 }
 
 export interface SliderProps extends FieldBase {
@@ -145,12 +182,22 @@ interface CardBase extends KitBaseProps {
   readonly menu?: ReactNode
   /** Accessible name of the overflow button (the screen's word for More). */
   readonly menuLabel?: string
-  /** Footer, spec 6.3: at most one ghost action, Cancel, and the one primary action. */
+  /** Footer, spec 6.3: at most one ghost action, Cancel, and the one primary action. WO-3302: a
+   *  second ghost beside the first (the M1 Tool library's Import… and Export…). */
   readonly footer?: {
     readonly ghost?: CardAction
+    readonly ghost2?: CardAction
     readonly cancel?: CardAction
+    /** A window with its primary action in the page can keep a secondary footer action. */
+    readonly secondary?: CardAction
     readonly primary?: CardAction
   }
+  /** WO-3302: a pill right beside the title (the status pill sits at the far end). */
+  readonly tag?: PillProps
+  /** WO-3302: shown in the header in place of the title text (a Segmented); the title still names the card. */
+  readonly headerContent?: ReactNode
+  /** WO-3302: icon buttons at the header's end, before the overflow menu. */
+  readonly headerTools?: ReactNode
   readonly children?: ReactNode
 }
 
@@ -162,12 +209,50 @@ export interface SectionProps extends KitBaseProps {
   readonly open?: boolean
   readonly defaultOpen?: boolean
   onToggle?(open: boolean): void
+  /** Buttons on the caption line, after the summary (a Browser section's Import). */
+  readonly actions?: ReactNode
   readonly children?: ReactNode
 }
 
 export interface PropRowProps extends KitBaseProps {
   readonly label: string
   readonly children: ReactNode
+  /** Spec 6.5: help follows the label text, moving to the start of the value column when
+   *  it cannot fit. Its tooltip describes the field; a press opens the supplied help topic. */
+  readonly help?: FieldHelpProps
+  /** M3-B4: the label as a caption over a value too wide for the label column (an icon row). */
+  readonly stacked?: boolean
+}
+
+export interface FieldHelpProps extends KitBaseProps {
+  /** A few words on what the field is. */
+  readonly text: string
+  /** The glyph's accessible name ("Help: Origin"). */
+  readonly label: string
+  readonly onPress?: () => void
+}
+
+/** WO-3384 (spec 7.2): an empty card or list keeps its size: one line saying what would be here,
+ *  then the one command that fills it, as a secondary button at the top of the body. */
+export interface EmptyStateProps extends KitBaseProps {
+  readonly line: string
+  readonly command?: CardAction
+}
+
+/** WO-3384 (spec 6.5, "read-only value with an action"): the value as a stat value, then an icon
+ *  button (line glyph) beside it. Never a field that looks editable but is not. */
+export interface ReadOnlyValueProps extends KitBaseProps {
+  readonly value: string
+  readonly action?: { readonly glyph: string; readonly label: string; onPress(): void }
+}
+
+/** WO-3384 (spec 6.5, "notes"): a text area the card's width, its label above it, 3 lines tall,
+ *  growing to 8, then scrolling. */
+export interface NotesProps extends KitBaseProps {
+  readonly label: string
+  readonly value: string
+  readonly placeholder?: string
+  onChange(value: string): void
 }
 
 export interface PillProps extends KitBaseProps {
@@ -190,20 +275,54 @@ export interface DialogProps extends KitBaseProps {
   /** Accessible name of the close button (the screen's word for Close). */
   readonly closeLabel: string
   readonly footer?: CardProps['footer']
+  /** An icon before the title. */
+  readonly icon?: IconId
   readonly children?: ReactNode
 }
 
-export interface WindowNavItem {
+export interface WindowNavItem extends KitBaseProps {
   readonly id: string
   readonly label: string
   readonly icon?: IconId
+  /** The caption of the group the item sits under; a group is a run of items with the same caption
+   *  (WO-3321: the Machine window's LIBRARY and DEFINITION groups; WO-3304: the Settings "Moved" links). */
+  readonly group?: string
+  /** Drawn smaller and indented under its group caption (the pages of one record). */
+  readonly sub?: boolean
+  /** A count drawn as a round badge (what still needs fixing); 0 or none draws nothing. */
+  readonly badge?: number
+  /** The badge's words for assistive tech ("2 to fix"). */
+  readonly badgeLabel?: string
+  /** Short words at the right end of the item ("active"). */
+  readonly meta?: string
+  /** WO-3304: a hint at the right end of the row (where the page moved to). */
+  readonly trailing?: string
 }
 
-/** Settings, Tool library, Machine: a card at 80% of the window with a left navigation list. */
+/** Settings, Tool library, Machine: a card sized to what it holds, with a left navigation list. */
 export interface WindowProps extends DialogProps {
+  /** The M1 Settings look: the navigation list and the page drawn as two bordered panels. */
+  readonly panels?: boolean
   readonly nav?: readonly WindowNavItem[]
   readonly activeNav?: string
   onNav?(id: string): void
+  /** 'partial' (default) is the card at 80%; 'full' fills the app window less a small margin
+   *  (spec 5.1 dense tools: Tool library, WO-3302; Machine, WO-3321). With `nav` a full window lays
+   *  the navigation and the page out as panes (WO-3321). */
+  readonly size?: 'partial' | 'full'
+  readonly icon?: IconId
+  /** WO-3302: header content right after the title (the Tool library's library choice). */
+  readonly headerExtra?: ReactNode
+  /** WO-3321: the header strip's parts before the title (a state pill) and after it (a kind pill). */
+  readonly headerStart?: ReactNode
+  readonly headerEnd?: ReactNode
+  /** WO-3302: a Help button before the close button; its label names it. */
+  readonly help?: CardAction
+  /** WO-3321, 'full' only: the navigation pane's own title and header buttons. */
+  readonly navTitle?: string
+  readonly navActions?: ReactNode
+  /** WO-3321: footer actions at the left end, before the ghost (a dense window's import and export). */
+  readonly footerStart?: readonly CardAction[]
 }
 
 /** Title, one sentence saying what will happen, Cancel, and the action named by its verb. */
@@ -216,6 +335,11 @@ export interface ConfirmProps extends KitBaseProps {
   /** The screen's word for Cancel. */
   readonly cancelLabel: string
   readonly danger?: boolean
+  readonly altLabel?: string
+  readonly closeLabel?: string
+  readonly focusAction?: boolean
+  readonly dismissOnBackdrop?: boolean
+  onAlt?(): void
   onConfirm(): void
   onCancel(): void
 }
@@ -237,6 +361,10 @@ export interface BrowserRowProps extends KitBaseProps {
   onSelect?(): void
   /** Row actions; shown only on hover or selection. */
   readonly actions?: ReactNode
+  /** Drawn right after the name, always shown (a part row's setup chips). */
+  readonly after?: ReactNode
+  /** P11-8: a right-click or the Menu key opens this row's menu; the row (not its wrapper) says so. */
+  readonly hasMenu?: boolean
 }
 
 // ---------------------------------------------------------------- notice (W1-D)
@@ -252,6 +380,8 @@ export type ButtonForm = 'big' | 'small' | 'text' | 'icon'
 export type ButtonEmphasis = 'primary' | 'secondary' | 'ghost' | 'danger'
 
 interface ButtonBase extends KitBaseProps {
+  /** Initial focus target when this button is inside a kit dialog. */
+  readonly initialFocus?: boolean
   readonly label: string
   readonly icon?: IconId
   readonly form?: ButtonForm
@@ -261,6 +391,9 @@ interface ButtonBase extends KitBaseProps {
   readonly availability?: Availability
   /** The registry command this button runs, when it comes from the registry. */
   readonly commandId?: CommandId
+  /** What a press does now, when that depends on the selection: the tooltip shows it even while
+   *  the label is visible. */
+  readonly hint?: string
 }
 
 export interface MomentaryButtonProps extends ButtonBase {
@@ -301,6 +434,9 @@ export interface RibbonGroupProps extends KitBaseProps {
   readonly caption: string
   /** The ▾ on the caption opens the group's full menu. */
   onOpenMenu?(): void
+  /** The group is folded into one button that already shows the caption: the caption row stays
+   *  empty (its height kept, so the band's captions still line up) and is not read twice. */
+  readonly folded?: boolean
   readonly children: ReactNode
 }
 
@@ -311,6 +447,9 @@ export interface PromptBarProps extends KitBaseProps {
   readonly step?: { readonly index: number; readonly count: number }
   readonly actions?: ReactNode
   onCancel?(): void
+  /** One Finish (the owner 11-05): the tool's Cancel is on its Properties card, so the bar shows the
+   *  Esc key (Esc still cancels) but no Cancel button of its own. */
+  readonly cancelOnCard?: boolean
 }
 
 /** A value typed at a point in the viewport (sketch dimension entry). */
@@ -325,32 +464,69 @@ export interface AnchoredValueProps extends KitBaseProps {
 }
 
 export interface ShowItem {
+  /** Unavailable rows keep their translated hover/focus reason. */
+  readonly availability?: Availability
   readonly id: string
   readonly label: string
   readonly visible: boolean
   /** A CSS custom property name from tokens.ts for the colour key (e.g. '--mv-cut'). */
   readonly swatchVar?: `--${string}`
+  /** A heading drawn above the first row of each run of rows that share it. */
+  readonly group?: string
+  /** Drawn after the label, before the eye (the grid's spacing). */
+  readonly after?: ReactNode
+  /** A fold-out row: no eye, a chevron, and this opens under it when pressed. */
+  readonly fold?: ReactNode
+  /** M3 B12: the fold-out row starts open (Simulation's settings, which the old panel always showed). */
+  readonly foldOpen?: boolean
+  /** The row checkbox enables its controls directly, without a disclosure button. */
+  readonly toggleFold?: boolean
 }
 
-/** The Show card: bottom right, header is the button, list opens upward. */
+/** The Show card: bottom right, header is the button, list opens upward. Its top is the Look
+ *  control and view options, then the permanently listed move rows under their counted heading.
+ *  View options may scroll to keep the move key fully visible. */
 export interface ShowCardProps extends KitBaseProps {
   readonly title: string
   readonly items: readonly ShowItem[]
   onToggle(id: string, visible: boolean): void
+  /** Above the rows, under its own heading (the Look control). */
+  readonly head?: { readonly label: string; readonly content: ReactNode }
+  /** This group stays fully listed; the other options may scroll above it. */
+  readonly foldedGroup?: { readonly group: string; readonly count: string }
   readonly open?: boolean
+  /** The state it starts in when `open` is not given. */
+  readonly defaultOpen?: boolean
+  /** A short count shown beside the title, e.g. "8 of 10 moves". */
+  readonly summary?: string
   onOpenChange?(open: boolean): void
 }
 
 export type ViewPreset = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'iso'
 export type ViewStyle = 'shaded' | 'shaded-edges' | 'wireframe' | 'hidden-edges'
 
-/** The view cube, lower left, with the view style flyout. */
+/** The view cube, lower left: it only turns the view (a face, or right-click for the others and the home view). */
 export const VIEW_PRESETS: readonly ViewPreset[] = ['top', 'bottom', 'front', 'back', 'left', 'right', 'iso']
 
 export interface ViewCubeProps extends KitBaseProps {
   onView(view: ViewPreset): void
   /** Accessible names of the faces, in the operator's language. */
   readonly faceLabels: Readonly<Record<ViewPreset, string>>
-  readonly style: ViewStyle
-  onStyle(style: ViewStyle): void
+  /** Right-click's "Set as home view": keep the camera as it is now as the home view. */
+  onSetHome?(): void
+  /** Right-click's "Home view", offered once a home view is set. */
+  onHome?(): void
+  /** One part editor (11-02): the display styles, one click from the cube (a button beside it and
+   *  a right-click entry); opens the Show card, which stays the one place for view options. */
+  onDisplayStyles?(): void
+  /** The floor grid (11-02): a quick on/off beside the cube and in its right-click menu. */
+  readonly floorGrid?: { readonly on: boolean; readonly menuOnly?: boolean; toggle(): void }
+  /** The camera the cube mirrors: its orientation as a quaternion [x, y, z, w] (camera to world, Z up),
+   *  and a way to hear that it moved. Without one the cube rests at the isometric view. */
+  readonly pose?: ViewCubePose
+}
+
+export interface ViewCubePose {
+  get(): readonly [number, number, number, number] | null
+  subscribe(notify: () => void): () => void
 }

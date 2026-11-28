@@ -1,8 +1,13 @@
+import { machineHasNoHomeSwitches } from '../../types'
+import { machineControllerDefinition } from '../../types'
+import { machineAxisFeedLimits } from '../../types'
 import {
+  axisTravelArea,
   controllerSettingBoolean,
   definitionStatesAxisSoftLimits,
   definitionStatesKey,
   machineHomeConvention,
+  machineControllerTravel,
   machineRapidRate,
   machineTravel,
   type AxisName,
@@ -13,6 +18,7 @@ import {
   deriveAxisEnvelopeFromHome,
   deriveMachineEnvelope,
   deriveMachineEnvelopeFromConvention,
+  resolveAxisHomePosition,
   type AxisEnvelope,
   type EnvelopeAxisId,
   type MachineEnvelope,
@@ -46,6 +52,9 @@ export interface ResolvedMachineAxisMotion {
   axis: AxisName
   physical: ResolvedMotionRange | null
   controller: ResolvedMotionRange | null
+  softBoundary?: ResolvedMotionRange | null
+  travelArea?: ResolvedMotionRange | null
+  homePositionMm?: number
   effective: ResolvedMotionRange | null
   definitionState: DefinitionAxisState
   state: 'bounded' | 'unknown' | 'invalid' | 'conflict'
@@ -119,18 +128,29 @@ export function axisSoftLimitsAreStated(machine: MachineConfig, axis: AxisName):
 }
 
 function appAxisSoftLimitsAreStated(machine: MachineConfig, axis: AxisName): boolean {
-  const definition = machine.controllerDefinition
+  const definition = machineControllerDefinition(machine)
   const configured = definition?.axes.find((candidate) => candidate.axis === axis)
   return Boolean(definition && configured
     && definitionStatesKey(definition, machine.controller, axisSoftLimitStatementKey(axis, 'min'))
     && definitionStatesKey(definition, machine.controller, axisSoftLimitStatementKey(axis, 'max')))
 }
 
+/** WO-3327 review (Architect 11-20): the controller has been told NOT to
+ * enforce soft limits (UCCNC `Generalsettings.Softlimitsenable` = false). A
+ * jog then runs as the controller would, with no stop at the stated limits. */
+export function controllerSoftLimitsSwitchedOff(machine: MachineConfig): boolean {
+  return machine.controller === 'uccnc' && controllerSettingBoolean(
+    machineControllerDefinition(machine)?.settings,
+    'uccnc',
+    UCCNC_SOFT_LIMIT_ENABLED,
+  ) === false
+}
+
 function controllerSoftLimitsEnabled(machine: MachineConfig, axis: AxisName): boolean {
   if (appAxisSoftLimitsAreStated(machine, axis)) return true
   if (machine.controller !== 'uccnc') return false
   return controllerSettingBoolean(
-    machine.controllerDefinition?.settings,
+    machineControllerDefinition(machine)?.settings,
     'uccnc',
     UCCNC_SOFT_LIMIT_ENABLED,
   ) === true
@@ -141,29 +161,22 @@ function profileRange(
   axis: EnvelopeAxisId,
   machine: MachineConfig,
 ): ResolvedMotionRange | null {
-  const value = envelope[axis]
-  if (!value) return null
-  // WO-1698: once the definition states this axis's soft limits they ARE its
-  // travel (machineTravel), already in machine coordinates - read them where
-  // they sit. Re-anchoring their span at the convention's zero and then
-  // intersecting with the same limits would shrink the stated range.
   const label = axis.toUpperCase() as AxisName
-  const configured = machine.controllerDefinition?.axes.find((candidate) => candidate.axis === label)
-  const stated = configured && definitionStatesAxisSoftLimits(machine, label)
-    && configured.softLimitMax > configured.softLimitMin
-  return {
-    min: stated ? configured.softLimitMin : value.min,
-    max: stated ? configured.softLimitMax : value.max,
-    source: 'pinned-profile',
-    reason: `${machine.name} Machine-page travel and coordinate convention`,
-  }
+  const configured = machineControllerDefinition(machine)?.axes.find(candidate => candidate.axis === label)
+  const explicit = configured && (configured.travelMin !== undefined || configured.travelMax !== undefined)
+  if (!envelope[axis] && !explicit) return null
+  const stated = configured && definitionStatesAxisSoftLimits(machine, label) && configured.softLimitMax > configured.softLimitMin
+  const range = configured && (explicit || stated) ? axisTravelArea(configured) : envelope[axis]
+  if (!range || !(range.max > range.min)) return null
+  return { min: range.min, max: range.max, source: 'pinned-profile',
+    reason: `${machine.name} Machine-page travel and coordinate convention` }
 }
 
 function definitionState(
   machine: MachineConfig,
   axis: AxisName,
 ): DefinitionAxisState {
-  const definition = machine.controllerDefinition
+  const definition = machineControllerDefinition(machine)
   if (!definition) return 'missing-definition'
   const configured = definition.axes.find((candidate) => candidate.axis === axis)
   if (!configured) return 'undefined'
@@ -191,7 +204,7 @@ function controllerRange(
   state: DefinitionAxisState,
 ): ResolvedMotionRange | null {
   if (state !== 'bounded') return null
-  const configured = machine.controllerDefinition!.axes.find((candidate) => candidate.axis === axis)!
+  const configured = machineControllerDefinition(machine)!.axes.find((candidate) => candidate.axis === axis)!
   return {
     min: configured.softLimitMin,
     max: configured.softLimitMax,
@@ -225,6 +238,7 @@ function intersectRanges(
 function rangeEnvelope(
   range: ResolvedMotionRange | null,
   convention: MachineHomeConvention[EnvelopeAxisId] | undefined,
+  homePositionMm?: number,
 ): AxisEnvelope | null {
   if (!range) return null
   const homesToward = convention?.homesToward ?? 'min'
@@ -234,7 +248,7 @@ function rangeEnvelope(
     ...deriveAxisEnvelopeFromHome({
       travelMm: range.max - range.min,
       homesToward,
-      homePositionMm: homesToward === 'max' ? range.max : range.min,
+      homePositionMm: homePositionMm ?? (homesToward === 'max' ? range.max : range.min),
     }),
     min: range.min,
     max: range.max,
@@ -246,16 +260,16 @@ function datum(
   connectionKind: MotionConnectionKind,
   known: boolean | Partial<Record<AxisName, boolean>>,
 ): ResolvedMachineMotion['datum'] {
-  const sourceWhenKnown = machine.noHomingSwitches === true
+  const sourceWhenKnown = machineHasNoHomeSwitches(machine) === true
     ? 'manual-session-datum' as const
     : 'homed-session' as const
-  const reasonWhenKnown = machine.noHomingSwitches === true
+  const reasonWhenKnown = machineHasNoHomeSwitches(machine) === true
     ? 'the operator established this session datum manually'
     : 'the controller established this session datum by homing'
   const unknownSource = connectionKind === null ? 'configured-only' as const : 'unknown' as const
   const unknownReason = connectionKind === null
     ? 'configured geometry is available, but no live session datum exists'
-    : machine.noHomingSwitches === true
+    : machineHasNoHomeSwitches(machine) === true
       ? 'this switchless machine needs a manual session datum'
       : 'this session has not established machine coordinates by homing'
   const axisKnown = (axis: AxisName): boolean => typeof known === 'boolean' ? known : known[axis] === true
@@ -294,7 +308,7 @@ export function resolveMachineMotion(input: ResolveMachineMotionInput): Resolved
     ? deriveMachineEnvelopeFromConvention(declaredConvention, machineTravel(machine))
     : { x: null, y: null, z: null }
   const reportedEnvelope = deriveMachineEnvelope(settings, {
-    noHomingSwitches: machine.noHomingSwitches,
+    noHomingSwitches: machineHasNoHomeSwitches(machine),
   })
   const liveGrbl = connectionKind === 'serial'
     ? reportedEnvelope
@@ -325,9 +339,13 @@ export function resolveMachineMotion(input: ResolveMachineMotionInput): Resolved
     const controller = connectionKind === 'bridge'
       || connectionKind === 'simulator'
       || connectionKind === null
+      || (connectionKind === 'gateway' && machineControllerDefinition(machine)?.axes.some(a => a.axis === label && (a.travelMin !== undefined || a.travelMax !== undefined)))
       ? controllerRange(machine, connectionKind, label, configuredState)
       : null
-    const intersection = intersectRanges(physical, controller)
+    const definitionAxisTravel = machineControllerDefinition(machine)?.axes.find(a => a.axis === label)
+    const hasTravel = definitionAxisTravel?.travelMin !== undefined || definitionAxisTravel?.travelMax !== undefined
+    const liveTravel = connectionKind === 'serial' && hasTravel ? intersectRanges(physical, profile) : null
+    const intersection = liveTravel?.conflict ? liveTravel : intersectRanges(liveTravel?.range ?? physical, controller)
     const invalid = configuredState === 'invalid'
     const unavailable = configuredState === 'disabled' || configuredState === 'undefined'
     const state: ResolvedMachineAxisMotion['state'] = invalid
@@ -346,11 +364,11 @@ export function resolveMachineMotion(input: ResolveMachineMotionInput): Resolved
           ? `${label} is disabled in the controller definition`
           : `${label} is omitted from the controller definition`
       : intersection.conflict
-        ? `${physical!.reason} ${label} range ${physical!.min}..${physical!.max} and ${controller!.reason} ${label} range ${controller!.min}..${controller!.max} have no usable intersection`
+        ? `${physical!.reason} ${label} range ${physical!.min}..${physical!.max} and ${(controller ?? profile)!.reason} ${label} range ${(controller ?? profile)!.min}..${(controller ?? profile)!.max} have no usable intersection`
         : intersection.range?.reason ?? `${label} travel is not stated`
     if (state === 'invalid' || state === 'conflict') diagnostics.push(reason)
-    const axisLimits = machine.axisLimits?.[key]
-    const definitionAxis = machine.controllerDefinition?.axes.find((candidate) => candidate.axis === label)
+    const axisLimits = machineAxisFeedLimits(machine)[key]
+    const definitionAxis = machineControllerDefinition(machine)?.axes.find((candidate) => candidate.axis === label)
     // WO-1700 (ADR-0049; Operator 2026-09-19): once a definition states axis
     // speeds, each axis rapids at min(its own max velocity, the machine's
     // effective everyday rapid); an axis stating no speed uses the effective
@@ -371,6 +389,11 @@ export function resolveMachineMotion(input: ResolveMachineMotionInput): Resolved
       axis: label,
       physical,
       controller,
+      travelArea: hasTravel ? intersection.range : null,
+      ...(hasTravel && zero ? { homePositionMm: resolveAxisHomePosition(zero, machineControllerTravel(machine)[key]) } : {}),
+      softBoundary: live ? { min: live.min, max: live.max, source: 'live-grbl-settings', reason: 'controller boundary' }
+        : definitionAxis && axisSoftLimitsAreStated(machine, label) && definitionAxis.softLimitMax > definitionAxis.softLimitMin
+          ? { min: definitionAxis.softLimitMin, max: definitionAxis.softLimitMax, source: 'profile-controller-definition', reason: 'configured soft-limit boundary' } : null,
       effective: invalid || unavailable || intersection.conflict ? null : intersection.range,
       definitionState: configuredState,
       state,
@@ -383,9 +406,9 @@ export function resolveMachineMotion(input: ResolveMachineMotionInput): Resolved
   })) as Record<EnvelopeAxisId, ResolvedMachineAxisMotion>
 
   const envelope: MachineEnvelope = {
-    x: rangeEnvelope(resolved.x.effective, declaredConvention?.x),
-    y: rangeEnvelope(resolved.y.effective, declaredConvention?.y),
-    z: rangeEnvelope(resolved.z.effective, declaredConvention?.z),
+    x: rangeEnvelope(resolved.x.effective, declaredConvention?.x, resolved.x.homePositionMm),
+    y: rangeEnvelope(resolved.y.effective, declaredConvention?.y, resolved.y.homePositionMm),
+    z: rangeEnvelope(resolved.z.effective, declaredConvention?.z, resolved.z.homePositionMm),
   }
   const rapidCandidates = AXES.map(({ key }) => resolved[key].rapidMmMin).filter(positive)
   return {
@@ -399,4 +422,50 @@ export function resolveMachineMotion(input: ResolveMachineMotionInput): Resolved
     rapidMmMin: rapidCandidates.length > 0 ? Math.min(...rapidCandidates) : null,
     diagnostics,
   }
+}
+
+/** Session-local memo. Machine/definition edits and live settings publish new
+ * identities; datum can be a newly allocated per-axis report on every status.
+ * Compare its effective XYZ values so homing changes invalidate immediately. */
+export function createResolvedMachineMotionMemo(): typeof resolveMachineMotion {
+  let previous: ResolveMachineMotionInput | undefined
+  let definition: MachineConfig['controllerDefinition']
+  let settings: NonNullable<MachineConfig['controllerDefinition']>['settings']
+  let stated: NonNullable<MachineConfig['controllerDefinition']>['stated']
+  let settingsLength = 0, statedLength = 0
+  let datumMask = -1
+  let result: ResolvedMachineMotion
+  return (input) => {
+    const nextDefinition = machineControllerDefinition(input.machine)
+    const known = input.datumKnown ?? false
+    const nextMask = typeof known === 'boolean' ? (known ? 7 : 0)
+      : (known.X === true ? 1 : 0) | (known.Y === true ? 2 : 0) | (known.Z === true ? 4 : 0)
+    if (!previous || previous.machine !== input.machine || definition !== nextDefinition
+      || previous.connectionKind !== input.connectionKind || previous.settings !== input.settings
+      || settings !== nextDefinition?.settings || stated !== nextDefinition?.stated
+      || settingsLength !== (nextDefinition?.settings?.length ?? 0)
+      || statedLength !== (nextDefinition?.stated?.length ?? 0) || datumMask !== nextMask) {
+      result = resolveMachineMotion(input)
+      previous = input
+      definition = nextDefinition
+      settings = nextDefinition?.settings
+      stated = nextDefinition?.stated
+      settingsLength = settings?.length ?? 0
+      statedLength = stated?.length ?? 0
+      datumMask = nextMask
+    }
+    return result!
+  }
+}
+
+/** Controller boundary for home, setter and tool-change positions. */
+export function machinePositionEnvelope(motion: ResolvedMachineMotion): MachineEnvelope {
+  if (!Object.values(motion.axes).some(axis => axis.travelArea)) return motion.envelope
+  const axis = (key: EnvelopeAxisId) => {
+    const resolved = motion.axes[key]
+    if (!resolved.effective) return null
+    return rangeEnvelope(resolved.softBoundary ?? resolved.controller ?? resolved.effective,
+      resolved.homesToward ? { homesToward: resolved.homesToward } : undefined, resolved.homePositionMm)
+  }
+  return { x: axis('x'), y: axis('y'), z: axis('z') }
 }

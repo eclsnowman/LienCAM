@@ -28,7 +28,7 @@ const radiusDimension: SketchDimension = {
 
 const drawSketch: Sketch = {
   id: 'draw-sketch',
-  layerId: 'layer-1',
+  layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
   entities: [],
   constraints: [],
   dimensions: [],

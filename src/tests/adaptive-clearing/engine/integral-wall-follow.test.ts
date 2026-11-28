@@ -6,7 +6,7 @@
 //      the flag ON at least one such lift becomes a 'wallfollow' pass that rides cutRegion
 //      and whose endpoints equal the original link's endpoints.
 
-import { describe, it, expect, beforeAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest'
 import { typedMock } from '../../support/typedMock'
 import { ensureEngineClipperReady, type Loop, type Pt } from '../../../lib/cam/adaptiveClearing2d/engine/clipperEngine'
 import {
@@ -32,6 +32,10 @@ vi.mock('../../../kernel/ops/adaptive/policy', async (importOriginal) => {
     },
   })
 })
+const yieldHost = () => new Promise<void>(resolve => setImmediate(resolve))
+// Synchronous kernel comparisons must let Vitest flush its task-update RPC.
+afterEach(yieldHost)
+
 const withSmoothing = <T>(on: boolean, run: () => T): T => {
   switchState.steeringSmoothing = on
   try { return run() } finally { switchState.steeringSmoothing = true }
@@ -139,7 +143,7 @@ describe('integral wall-follow in processFeature', () => {
     expect(resolveIntegralWallFollowLengthFactor(1.25)).toBe(1.25)
   })
 
-  it('FLAG OFF: zero wallfollow passes (no behavior change) and a convertible lift exists', () => {
+  it('FLAG OFF: zero cutting wallfollow passes and clear returns stay down', () => {
     const res = processFeature({ boundary: square, holes: [island] }, baseParams)
     expect(res.stats.aborted).toBeUndefined()
 
@@ -159,7 +163,12 @@ describe('integral wall-follow in processFeature', () => {
       const chord = Math.hypot(b.x - a.x, b.y - a.y)
       return boundaryArcBetween(res.cutRegion, a, b, 2 * chord) !== null
     })
-    expect(convertible.length).toBeGreaterThan(0)
+    // WO-3471: "we should not be cutting on the loopback". Clear-air
+    // landing + bounded lead now recovers this fixture before the optional
+    // cutting-wall ladder. The former positive-lift premise has disappeared;
+    // require real non-cutting recovery rather than manufacture a retract.
+    expect(convertible).toEqual([])
+    expect(res.passes.some(p=>p.type==='link'&&p.jumpType===1)).toBe(true)
   }, 60_000)
 
   it('FLAG explicit-false behaves like the default (no flag): neither emits a wallfollow', () => {
@@ -222,14 +231,17 @@ describe('integral wall-follow in processFeature', () => {
     // Assert that guarantee directly (every wallfollow point rides the cutRegion boundary)
     // instead of the stale zero-count.
     // WO-3067 ruling: smoothing OFF here, so the conversion this case measures still happens.
-    const on = withSmoothing(false, () => processFeature({ boundary: square, holes: [island] }, { ...baseParams, stepOver: 0.25, integralWallFollow: true }))
+    // Actual wall cleanup remains a cut; clear returns no longer masquerade
+    // as cutting-wall substitutions. Keep this direction oracle non-vacuous
+    // by explicitly requesting the cleanup whose wall geometry it measures.
+    const on = withSmoothing(false, () => processFeature({ boundary: square, holes: [island] }, { ...baseParams, stepOver: 0.25, integralWallFollow: true, wallCleanupAsWeGo:true }))
     expect(on.stats.aborted).toBeUndefined()
 
     const wallfollows = on.passes.filter((p): p is Extract<AdaptivePass, { type: 'wallfollow' }> => p.type === 'wallfollow')
     expect(wallfollows.length).toBeGreaterThan(0)
     for (const wf of wallfollows) for (const p of wf.points) expect(distToLoops(p, on.cutRegion)).toBeLessThan(0.6)
     // The shipped smoothing ON default: any ride it still substitutes rides the cut region too.
-    const smoothed = processFeature({ boundary: square, holes: [island] }, { ...baseParams, stepOver: 0.25, integralWallFollow: true })
+    const smoothed = processFeature({ boundary: square, holes: [island] }, { ...baseParams, stepOver: 0.25, integralWallFollow: true, wallCleanupAsWeGo:true })
     expect(smoothed.stats.aborted).toBeUndefined()
     for (const wf of smoothed.passes) if (wf.type === 'wallfollow') for (const p of wf.points) expect(distToLoops(p, smoothed.cutRegion)).toBeLessThan(0.6)
     // WO-438 (891de640; re-pinned 2026-08-24): this fixture's full-clearance connections
@@ -237,26 +249,26 @@ describe('integral wall-follow in processFeature', () => {
     expect(on.passes.some(p => p.type === 'loopback')).toBe(true)
   }, 60_000)
 
-  it('default/missing/invalid factors are byte-equal to explicit 2.0 output', () => {
+  describe('default/missing/invalid factors are byte-equal to explicit 2.0 output', () => {
     const feature = { boundary: square, holes: [island] }
-    const authored = {
-      ...baseParams,
-      stepOver: 0.25,
-      integralWallFollow: true,
+    const authored = { ...baseParams, stepOver: 0.25, integralWallFollow: true }
+    let explicitDefault: string
+    // Preserve both exact comparisons and every 60 s limit. Each case owns
+    // one generated plan, rather than timing three synchronous plans as one.
+    beforeAll(async () => {
+      explicitDefault = JSON.stringify(processFeature(feature, {
+        ...authored, integralWallFollowLengthFactor: 2,
+      }))
+      await yieldHost()
+    }, 60_000)
+    for (const mode of ['missing', 'invalid'] as const) {
+      it(mode, () => {
+        const params = mode === 'missing' ? authored
+          : { ...authored, integralWallFollowLengthFactor: Number.NaN }
+        expect(JSON.stringify(processFeature(feature, params))).toBe(explicitDefault)
+      }, 60_000)
     }
-    const explicitDefault = processFeature(feature, {
-      ...authored,
-      integralWallFollowLengthFactor: 2,
-    })
-    const missing = processFeature(feature, authored)
-    const invalid = processFeature(feature, {
-      ...authored,
-      integralWallFollowLengthFactor: Number.NaN,
-    })
-
-    expect(JSON.stringify(missing)).toBe(JSON.stringify(explicitDefault))
-    expect(JSON.stringify(invalid)).toBe(JSON.stringify(explicitDefault))
-  }, 60_000)
+  })
 
   it('length budget changes how many rides qualify, never a wall-follow on the wrong material side', () => {
     const feature = { boundary: square, holes: [island] }

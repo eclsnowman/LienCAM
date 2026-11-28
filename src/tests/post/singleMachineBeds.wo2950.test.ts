@@ -194,6 +194,9 @@ describe('WO-2983 single-machine beds: shared G54, separate files only', () => {
   it('a disabled operation stays out of its own bed and never moves to the other', () => {
     const { p, a, b } = twoBeds()
     a.operations[0].enabled = false
+    // Spec L3 (#873): disabling an earlier operation changes the stock history the
+    // later one reads, so op-a2 is regenerated (re-stamped) before posting.
+    stampGenerationCurrent(p, a, a.operations[1], p.toolLibrary[0])
     const result = postProject(p, [a, b], UCCNC_CONFIG, OPTS)
     expect(result.ok).toBe(true)
     expect(result.files!.find((f) => f.setupId === 'bed-1')!.result.operationSpans?.map((s) => s.opId)).toEqual(['op-a2'])

@@ -48,7 +48,7 @@ const passes = (stepdown = 0): PassParams => ({
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function params(over: Partial<VCarveParams> = {}): VCarveParams {

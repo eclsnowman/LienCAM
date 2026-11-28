@@ -8,12 +8,14 @@ import { textFor, useText } from '../../i18n'
 // selection actions (setActiveOperation / setSelectedGeometry — the same
 // ones DesignTree's row clicks use) so the Properties panel / viewport
 // follow the click.
-import { useMemo, useState, type ComponentType } from 'react'
+import { useMemo, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react'
 import { AlertCircle, AlertTriangle, Bug, CheckCircle2, CircleHelp, Info, ChevronDown, ChevronUp, X } from 'lucide-react'
 import { useCamStore, selectUnreadConsoleErrorCount } from '../../store'
 import type { ConsoleEvent, ConsoleEventSeverity } from '../../store'
 import { failureFromConsoleEvent } from '../../lib/diagnostics'
 import { openReportForFailure } from '../modals/ReportProblemModal'
+import { applyStandUp, standUpOfferFor } from '../../lib/import/importGeometryFile'
+import { hasKeptSessionProject, saveKeptSessionProject } from '../../store/refusedSessionProject'
 
 const shellText = textFor('app-shell-settings-menus')
 
@@ -33,6 +35,63 @@ const SEVERITY_ICON: Record<ConsoleEventSeverity, ComponentType<{ size?: number 
   success: CheckCircle2,
   warning: AlertTriangle,
   error: AlertCircle,
+}
+
+/** WO-3348: a line's one-click button, shown only while what it offers is
+ *  still open (applying it, or the part having gone, closes it). */
+function openAction(e: ConsoleEvent): ConsoleEvent['action'] {
+  const action = e.action
+  if (action?.kind === 'stand-up') return standUpOfferFor(action.geometryId) ? action : undefined
+  if (action?.kind === 'save-kept-project') return hasKeptSessionProject() ? action : undefined
+  return undefined
+}
+
+function runAction(action: NonNullable<ConsoleEvent['action']>) {
+  if (action.kind === 'stand-up') applyStandUp(action.geometryId)
+  else if (action.kind === 'save-kept-project') void saveKeptSessionProject().catch((e: unknown) => console.warn(e))
+}
+
+function ActionButton({ action, testId }: { action: NonNullable<ConsoleEvent['action']>; testId: string }) {
+  return (
+    <ConsoleTrailingButton
+      className="btn-ghost-sm console-action-btn"
+      testId={testId}
+      onClick={(event) => { event.stopPropagation(); runAction(action) }}
+      // Inside the strip (itself a button): Enter/Space here must not also toggle it.
+      stopKeyPropagation
+    >
+      {action.label}
+    </ConsoleTrailingButton>
+  )
+}
+
+/** WO-3360: a console line's trailing button (the stand-up offer, the report arm) is pushed to the
+ *  row's right end and never shrinks. One shape, so neither call site carries the style itself. */
+function ConsoleTrailingButton({
+  className, testId, title, ariaLabel, onClick, stopKeyPropagation = false, children,
+}: {
+  className: string
+  testId: string
+  title?: string
+  ariaLabel?: string
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void
+  stopKeyPropagation?: boolean
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      className={className}
+      data-testid={testId}
+      data-tooltip={title}
+      aria-label={ariaLabel}
+      style={{ marginLeft: 'auto', flexShrink: 0 }}
+      onClick={onClick}
+      onKeyDown={stopKeyPropagation ? (event) => event.stopPropagation() : undefined}
+    >
+      {children}
+    </button>
+  )
 }
 
 function formatEventTime(at: number): string {
@@ -64,6 +123,7 @@ export function BottomConsole({ defaultExpanded = false }: BottomConsoleProps = 
   const [filter, setFilter] = useState<ConsoleEventSeverity | 'all'>('all')
 
   const latest = events.length > 0 ? events[events.length - 1] : null
+  const latestAction = latest ? openAction(latest) : undefined
 
   const toggleExpanded = () => {
     const next = !expanded
@@ -112,11 +172,12 @@ export function BottomConsole({ defaultExpanded = false }: BottomConsoleProps = 
         {latest ? (
           <span className={`console-strip-msg console-severity-${latest.severity}`}>
             {(() => { const Icon = SEVERITY_ICON[latest.severity]; return <Icon size={12} /> })()}
-            <span className="console-strip-text" title={readableInternalIds(latest.message)}>{readableInternalIds(latest.message)}</span>
+            <span className="console-strip-text" data-tooltip={readableInternalIds(latest.message)}>{readableInternalIds(latest.message)}</span>
           </span>
         ) : (
           <span className="console-strip-empty">{shellText('BottomConsole.noEventsYet')}</span>
         )}
+        {latestAction && <ActionButton action={latestAction} testId={`console-strip-action-${latest!.id}`} />}
         {unreadErrorCount > 0 && (
           <span className="badge badge-danger badge-counter" data-testid="console-unread-badge">{unreadErrorCount}</span>
         )}
@@ -157,6 +218,7 @@ export function BottomConsole({ defaultExpanded = false }: BottomConsoleProps = 
             ) : (
               timeline.map((e) => {
                 const Icon = SEVERITY_ICON[e.severity]
+                const action = openAction(e)
                 return (
                   <div
                     key={e.id}
@@ -168,17 +230,16 @@ export function BottomConsole({ defaultExpanded = false }: BottomConsoleProps = 
                     <span className="console-event-time">{formatEventTime(e.at)}</span>
                     <span className="console-event-source">{e.source}</span>
                     <span className="console-event-message">{readableInternalIds(e.message)}</span>
+                    {action && <ActionButton action={action} testId={`console-action-${e.id}`} />}
                     {REPORTABLE.has(e.severity) && (
-                      <button
-                        type="button"
+                      <ConsoleTrailingButton
                         className="btn-ghost-sm console-report-btn"
-                        data-testid={`console-report-${e.id}`}
+                        testId={`console-report-${e.id}`}
                         title={shellText('ReportProblemModal.reportThisProblemTip')}
-                        aria-label={shellText('ReportProblemModal.reportThisProblem')}
-                        style={{ marginLeft: 'auto', flexShrink: 0 }}
+                        ariaLabel={shellText('ReportProblemModal.reportThisProblem')}
                         onClick={(event) => { event.stopPropagation(); reportConsoleEvent(e.id) }}
                       >
-                        <Bug size={11} />{shellText('ReportProblemModal.reportThisProblem')}</button>
+                        <Bug size={11} />{shellText('ReportProblemModal.reportThisProblem')}</ConsoleTrailingButton>
                     )}
                   </div>
                 )

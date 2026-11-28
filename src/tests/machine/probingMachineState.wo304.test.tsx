@@ -1,3 +1,4 @@
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-304: machine state stays on screen while probing. Operator named exactly
@@ -32,6 +33,9 @@ import React from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { expectOneEstopControl } from './support/estopControl'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const { ProbingPanel, __resetProbingSessionForTest } = await import('../../components/machine/ProbingPanel')
 const { useCamStore } = await import('../../store')
@@ -157,10 +161,10 @@ describe('WO-304 on the real Probing tab: E-stop and alarm are visible without P
     useCamStore.setState({ workspace: 'cam' })
     render(React.createElement(App))
 
-    fireEvent.click(screen.getByTestId('mode-tab-control'))
+    fireEvent.click(screen.getByTestId('ui2-tab-control'))
     await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 
-    fireEvent.click(screen.getByTestId('control-view-probing'))
+    chooseControlView('probing')
     expect(screen.getByTestId('control-probing-panel')).toBeTruthy()
 
     // An alarm arising while the operator is on THIS tab (not Main).

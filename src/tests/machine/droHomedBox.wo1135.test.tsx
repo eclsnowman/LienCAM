@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-1135: homed DRO letters need a second, distance-readable channel without
 // changing the pre-WO-1135 26 x 21px label box. Chromium geometry evidence
 // lives beside this test in src/tests/evidence/WO-1135/measurements.json.
@@ -5,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const css = readFileSync(new URL('../../styles/app.css', import.meta.url), 'utf8')
+const css = readFileSync(fixturePath(new URL('../../styles/app.css', import.meta.url)), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '')
 type Rect = { x: number; y: number; width: number; height: number }
 type Wo1119Record = {
@@ -15,7 +16,7 @@ type Wo1119Record = {
 }
 
 const wo1119Evidence: { evidence: Wo1119Record[] } = JSON.parse(
-  readFileSync(new URL('../evidence/WO-1119/measurements.json', import.meta.url), 'utf8'),
+  readFileSync(fixturePath(new URL('../fixtures/WO-1119/measurements.json', import.meta.url)), 'utf8'),
 )
 const preWo1135Record = wo1119Evidence.evidence.find((record) =>
   record.state === 'none-homed' && record.viewport.width === 1680 && record.viewport.height === 900,

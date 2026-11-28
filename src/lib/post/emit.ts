@@ -26,19 +26,22 @@
 // world-frame subtraction exactly. But under a rotated basis the center and the
 // endpoint must rotate together or the emitted centre stops being the true centre
 // of the emitted arc — a delta is invariant to the WCS origin, never to its
-// rotation. We are always G17/XY, so there is never a K word.
+// rotation. Non-XY arcs use the same transform for their plane and center.
 
+// eslint-disable-next-line no-restricted-imports -- beta release lint (launch rehearsal 11-26); tap feed helper lives in cam/tapping, move it to cam/feedrates after beta
+import { tapFeedMmMin } from '../cam/tapping'
 import type { ToolpathMove } from '../../types'
 import { applyResolvedMoveFeed } from '../cam/feedrates'
 import { assembleSections } from './assemble'
 import { collapsePolyline } from './arcfit'
+import { arcAxes } from './arcGeometry'
 import { arcAsLines, grblArcNeedsLines } from './arcfit/grblPrecision'
 import { reconstructDrillCycles } from './cannedCycle'
 import { enforceOperationTravel, minimumTravelZInFrame } from '../heights/minimumTravelZ'
 import type { DrillCycleProgram, DrillHole } from './cannedCycle'
 import { toWork, toWorld } from '../program/coords'
 import { g10Line } from './coords'
-import { dimWord, fmtNum, sWord, unitScale, unitsWord, word, type PostUnits } from './format'
+import { NonFinitePostNumber, requireFinitePostNumber, dimWord, fmtNum, sWord, unitScale, unitsWord, word, type PostUnits } from './format'
 import { createModalState } from './modal'
 import { resolveCoolantWord, resolveVacuum } from './resolve'
 import type { PostCapabilities, PostConfig, PostDiagnostic, PostInput, PostMachineAction, PostOperation, EmittedOperationSpan } from './types'
@@ -173,14 +176,33 @@ function computeSafeWorkZ(input: PostInput): number {
 // including a small value that the selected output precision rounds to zero.
 function startSafeMachineZ(input: PostInput, config: PostConfig): number | null {
   if (config.capabilities.machineCoordinates === false) return null
+  if (otherControllerFamily(input, config)) return null
   const z = machineSafeZ(input.machine)?.z
   return z !== undefined && dimWord('Z', z, config.format.xyzDecimals, config.format.units) !== 'Z0' ? z : null
+}
+
+// A machine-coordinate Z means something only on the controller it was set
+// for: GRBL's machine Z is 0 at the top and negative down, UCCNC's runs up
+// from the bottom of travel. Posting a machine for one controller through
+// another built-in dialect carries no machine travel for that dialect, so its
+// G53 safe Z never enters that post (a GRBL Z-5 is out of travel on UCCNC).
+// grbl and grblhal share one convention. A user-authored post keeps the value.
+const CONTROLLER_FAMILY: Record<string, string> = {
+  grbl: 'grbl', grblhal: 'grbl', uccnc: 'uccnc', linuxcnc: 'linuxcnc', generic: 'generic',
+}
+function otherControllerFamily(input: Pick<PostInput, 'machine'>, config: PostConfig): boolean {
+  const machineFamily = input.machine?.controller ? CONTROLLER_FAMILY[input.machine.controller] : undefined
+  const postFamily = config.builtin ? CONTROLLER_FAMILY[config.id] : undefined
+  return machineFamily !== undefined && postFamily !== undefined && machineFamily !== postFamily
 }
 
 function startHeightNotice(input: PostInput, config: PostConfig): string[] {
   if (startSafeMachineZ(input, config) !== null) return []
   const why = config.capabilities.machineCoordinates === false
-    ? 'G53 is unavailable in this post' : 'Machine safe Z is missing or rounds to zero'
+    ? 'G53 is unavailable in this post'
+    : otherControllerFamily(input, config) && machineSafeZ(input.machine) !== null
+      ? 'No machine safe Z for this controller'
+      : 'Machine safe Z is missing or rounds to zero'
   return [comment(`${why}; using work clearance for start/restart`, config)]
 }
 
@@ -235,6 +257,9 @@ function operatorStopParkLines(
   xyz: number,
   units: PostUnits,
 ): string[] {
+  if (otherControllerFamily({ machine }, config)) {
+    return [comment(`park position is set for ${machine.controller}, not ${config.id} - stopping at safe height`, config)]
+  }
   const park = workholdingStopPark(machine, undefined)
   if (park === null || !Number.isFinite(park.x) || !Number.isFinite(park.y)) {
     return [comment('no park position on this machine - stopping at safe height', config)]
@@ -339,7 +364,89 @@ function shiftSpans(spans: EmittedOperationSpan[], offset: number): EmittedOpera
   return spans.map((span) => ({ ...span, startLine: span.startLine + offset, endLine: span.endLine + offset }))
 }
 
-export function emitProgram(
+// The formatter is the final numeric boundary. Catch only its internal error;
+// a refused run never exposes even the already-built preamble or earlier ops.
+export function finiteEmission(inputs: PostInput[], emit: () => EmitResult): EmitResult {
+  try {
+    // Check before fitting, height clamping or cycle reconstruction can discard
+    // an invalid value. Use the SAME formatting guard, not a second predicate.
+    for (const input of inputs) for (const posted of input.setup.operations) {
+      const { op, moves, spindle } = posted
+      let location = 'operation start'
+      try {
+        requireFinitePostNumber(spindle.rpm, 'S')
+        for (let i = 0; i < moves.length; i++) {
+          location = `move ${i + 1}`
+          const m = moves[i]
+          for (const [address, value] of [
+            ['X', m.x], ['Y', m.y], ['Z', m.z], ['I', m.cx],
+            ['J', m.cy], ['K', m.cz], ['F', m.feed], ['P', m.dwellMs],
+          ] as const) {
+            if (value !== undefined) requireFinitePostNumber(value, address)
+          }
+        }
+        if (op.type === 'drill' && op.params.cycleType === 'peck') {
+          location = 'drill cycle'
+          const q = op.params.peckDepth
+          if (q !== undefined) requireFinitePostNumber(q as number, 'Q')
+        }
+      } catch (error) {
+        if (error instanceof NonFinitePostNumber) {
+          error.opId = op.id
+          error.operation = op.name
+          error.location = location
+        }
+        throw error
+      }
+    }
+    return emit()
+  } catch (error) {
+    if (!(error instanceof NonFinitePostNumber)) throw error
+    const op = inputs[0]?.setup.operations[0]?.op
+    return { lines: [], operationSpans: [], diagnostics: [{
+      level: 'error', code: 'POST_NON_FINITE_NUMBER', opId: error.opId ?? op?.id,
+      message: `Cannot post operation "${error.operation ?? op?.name ?? 'Program'}" near ${error.location ?? 'program framing'}: ${error.address} value ${String(error.value)} is not a finite number. No G-code was produced.`,
+    }] }
+  }
+}
+
+function tapRefusal(inputs: PostInput[], config: PostConfig): EmitResult | null {
+  for (const input of inputs) for (const posted of input.setup.operations) {
+    if (posted.op.type !== 'drill' || posted.op.params.cycleType !== 'tap') continue
+    let message: string | undefined
+    if (!config.capabilities.cannedCycles || !config.capabilities.cannedTapping) {
+      message = `${config.label} does not support this G84/G74 Tap cycle. No G-code was produced.`
+    } else if (posted.nestExpanded) {
+      message = 'Tap cycle cannot preserve nested-copy travel as a canned cycle. No G-code was produced.'
+    } else {
+      try {
+        tapFeedMmMin(posted.tool, posted.spindle.rpm)
+        const reconstructed = reconstructDrillCycles(posted.op, posted.moves, input.setup.wcs.origin.z)
+        if (!reconstructed.ok) message = reconstructed.message
+      } catch (error) { message = error instanceof Error ? error.message : String(error) }
+    }
+    if (message) return { lines: [], operationSpans: [], diagnostics: [{ level: 'error',
+      code: 'TAP_CYCLE_UNAVAILABLE', opId: posted.op.id, message }] }
+  }
+  return null
+}
+
+export function emitProgram(input: PostInput, config: PostConfig): EmitResult {
+  const refusal = tapRefusal([input], config)
+  if (refusal) return refusal
+  return finiteEmission([input], () => emitProgramUnchecked(input, config))
+}
+
+export function emitCombinedProgram(
+  inputs: PostInput[], config: PostConfig,
+  opts: { pauseBetweenSetups: boolean; sectionComments?: string[] },
+): EmitResult {
+  const refusal = tapRefusal(inputs, config)
+  if (refusal) return refusal
+  return finiteEmission(inputs, () => emitCombinedProgramUnchecked(inputs, config, opts))
+}
+
+function emitProgramUnchecked(
   input: PostInput,
   config: PostConfig,
 ): EmitResult {
@@ -381,6 +488,9 @@ export function emitProgram(
 
   // If the section aborted (e.g. ARC_MALFORMED), do not emit the postamble:
   // the same early-return behavior the per-op walk had before the extraction.
+  if (section.diagnostics.some((d) => d.code === 'TAP_CYCLE_UNAVAILABLE')) {
+    return { lines: [], diagnostics, operationSpans: [] }
+  }
   if (section.diagnostics.some((d) => d.code === 'ARC_MALFORMED')) {
     return { lines, diagnostics, operationSpans }
   }
@@ -414,8 +524,13 @@ export function emitSetupSectionForCaller(
   modal: ReturnType<typeof createModalState>,
   opts: SectionOpts = {},
 ): SectionResult {
-  const { lines, safeWorkZ, diagnostics, operationSpans } = emitSetupSection(input, config, modal, opts)
-  return { lines, safeWorkZ, diagnostics, operationSpans }
+  let safeWorkZ = 0
+  const result = finiteEmission([input], () => {
+    const section = emitSetupSection(input, config, modal, opts)
+    safeWorkZ = section.safeWorkZ
+    return section
+  })
+  return { ...result, safeWorkZ }
 }
 
 // --- reusable per-setup section emitter --------------------------------------
@@ -588,7 +703,7 @@ function emitSetupSection(
             diagnostics.push({ level: 'error', code: 'RUN_MACRO_TOOL_REQUIRED', message: `Run macro operation "${action.name}" uses M6, which needs a selected tool for its tool-change prelude.` })
             continue
           }
-          push(`T${firstToolNumber}`)
+          push(word('T', firstToolNumber, 0))
         }
         // M6 retains its tool-change meaning even when its bound macro is
         // selected as an action. Use the existing tool-change preparation.
@@ -597,15 +712,17 @@ function emitSetupSection(
         push('M5')
         push('M9')
         push(`G0 ${dimWord('Z', safeWorkZ, xyz, units)}`)
+        const changeTopZ = startSafeMachineZ(input, config)
+        if (changeTopZ !== null) push(`G53 G0 ${dimWord('Z', changeTopZ, xyz, units)}`)
         coolantWasOn = false
         activeAccessories = []
       }
-      push(`M${macro.mCode}`)
+      push(word('M', macro.mCode, 0))
       // A macro can move and change modal/spindle state. Re-establish the
       // program's frame and let the next operation restart its own spindle
       // and accessories, lifting Z before it travels, as after a tool macro.
       push(`${unitsWord(units)} G90 G17 G94`)
-      push(`G${wcs.fixtureOffset}`)
+      push(word('G', wcs.fixtureOffset, 0))
       pendingPauseRestart = prevToolNumber !== null
       liftBeforeTravel = true
       modal.forceReset()
@@ -630,7 +747,7 @@ function emitSetupSection(
     pendingPauseRestart = true
   }
   // WCS select: G54..G59 from fixtureOffset.
-  push(`G${wcs.fixtureOffset}`)
+  push(word('G', wcs.fixtureOffset, 0))
   if (config.options.writeWorkOffsets) push(g10Line(wcs, config))
 
   // ---- PER-OP ----
@@ -649,6 +766,7 @@ function emitSetupSection(
       if (pending) emitMachineActions(pending)
     }
     const { op, tool, feeds, spindle, coolant, moves, nestExpanded } = section.op
+    try {
     // Adaptive emits semantic finish/traverse roles without inventing a number.
     // The post owns resolved machine/tool feeds, so materialise those roles here
     // before arc grouping and emission. Unknown feed-less roles stay feed-less.
@@ -678,7 +796,8 @@ function emitSetupSection(
 
     if (isFirstTool) {
       // First tool of the program: select, spindle on, optional dwell, coolant.
-      push(`T${toolNumber}`)
+      push(word('T', toolNumber, 0))
+      if (config.capabilities.toolLengthRegisters === true) push(`G43 ${word('H', toolNumber, 0)}`)
       push(spindleOnLine(spindle))
       const dwell = dwellLine(config)
       if (dwell) push(dwell)
@@ -702,6 +821,10 @@ function emitSetupSection(
       push('M5')
       push('M9')
       push(`G0 ${dimWord('Z', safeWorkZ, xyz, units)}`)
+      // The tool is changed at the machine's authored safe top, not just above
+      // the part: the stop (M0, M6 or a macro) comes only after this move.
+      const changeTopZ = startSafeMachineZ(input, config)
+      if (changeTopZ !== null) push(`G53 G0 ${dimWord('Z', changeTopZ, xyz, units)}`)
       coolantWasOn = false
       activeAccessories = []
 
@@ -712,7 +835,7 @@ function emitSetupSection(
       // coords, but a user tool-change MACRO may move in machine coords (G53/
       // G28) or change the modal WCS; re-selecting the fixture offset keeps the
       // return to work coordinates unambiguous (a harmless no-op otherwise).
-      push(`G${wcs.fixtureOffset}`)
+      push(word('G', wcs.fixtureOffset, 0))
 
       // Restart spindle + restore dwell + coolant.
       push(spindleOnLine(spindle))
@@ -811,6 +934,10 @@ function emitSetupSection(
     if (op.type === 'drill' && caps.cannedCycles && !nestExpanded) {
       const recon = reconstructDrillCycles(op, resolvedMoves, wcs.origin.z)
       if (recon.ok) {
+        if (op.params.cycleType === 'tap') {
+          recon.program.gWord = tool.cutHand === 'left' ? 'G74' : 'G84'
+          recon.program.feed = tapFeedMmMin(tool, spindle.rpm)
+        }
         emitDrillCycles(push, recon.program, wcs, modal, xyz, feedDec, units, config,
           liftBeforeTravel ? startSafeMachineZ(input, config) : null)
         // The cycle returns to its own plane, which this walk does not track.
@@ -820,11 +947,17 @@ function emitSetupSection(
         liftBeforeTravel = false
         continue // skip the linear walk for this section
       }
+      if (op.params.cycleType === 'tap') {
+        diagnostics.push({ level: 'error', code: 'TAP_CYCLE_UNAVAILABLE', opId: op.id, message: recon.message })
+        aborted = true
+        break
+      }
       // WO-1926: a shrinking-peck sequence is the same kind of EXPECTED signal —
       // its varying Q cannot fit one G83, so the expanded stream (already
       // correct) is posted; no diagnostic. chip_break likewise.
       if (recon.code !== 'DRILL_CHIP_BREAK_EXPANDED'
-          && recon.code !== 'DRILL_PECK_DECREMENT_EXPANDED') {
+          && recon.code !== 'DRILL_PECK_DECREMENT_EXPANDED'
+          && recon.code !== 'DRILL_AUTO_EXPANDED') {
         // Q3: malformed reconstruction -> structured warning, then fall back to
         // the already-correct expanded linear stream (safe + named, ADR-0003).
         diagnostics.push({
@@ -883,6 +1016,14 @@ function emitSetupSection(
       }
       prevWorld = { x: mv.x, y: mv.y, z: mv.z }
       toolWorkZ = toWork(mv, wcs).z
+    }
+    } catch (error) {
+      if (error instanceof NonFinitePostNumber) {
+        error.opId = op.id
+        error.operation = op.name
+        error.location = `output line ${lines.length + 1}`
+      }
+      throw error
     }
   }
   closeSpan()
@@ -944,7 +1085,7 @@ function emitSetupSection(
 // entry via pauseBefore, so the spindle restart composes with the tool logic.
 // Redundant safety codes (e.g. a double M5 when a different-tool section also
 // follows a pause) are ACCEPTABLE; correctness over terseness.
-export function emitCombinedProgram(
+function emitCombinedProgramUnchecked(
   inputs: PostInput[],
   config: PostConfig,
   opts: { pauseBetweenSetups: boolean; sectionComments?: string[] },
@@ -1036,6 +1177,9 @@ export function emitCombinedProgram(
     lastEndWorkZ = section.endWorkZ
 
     // Abort (mirror emitProgram): on an arc abort, return WITHOUT the postamble.
+    if (section.diagnostics.some((d) => d.code === 'TAP_CYCLE_UNAVAILABLE')) {
+      return { lines: [], diagnostics, operationSpans: [] }
+    }
     if (section.diagnostics.some((d) => d.code === 'ARC_MALFORMED')) {
       return { lines, diagnostics, operationSpans }
     }
@@ -1144,7 +1288,7 @@ function emitDrillCycles(
       if (program.peckQ !== undefined) parts.push(dimWord('Q', program.peckQ, xyz, units))
       if (program.dwellSec !== undefined) parts.push(dwellWord(program.dwellSec))
       // F is mm/min -> IPM (/25.4) for inch, via the same conversion.
-      parts.push(dimWord('F', program.feed, feedDec, units))
+      parts.push(dimWord('F', program.feed, program.gWord === 'G74' || program.gWord === 'G84' ? Math.max(feedDec, 6) : feedDec, units))
       push(parts.join(' '))
     } else {
       // Subsequent holes: X/Y always; Z only when this hole's bottom differs from
@@ -1178,7 +1322,8 @@ function emitToolChange(
   const mode = config.capabilities.toolChange
   switch (mode) {
     case 'm6':
-      push(`T${toolNumber} M6`)
+      push(`${word('T', toolNumber, 0)} M6`)
+      if (config.capabilities.toolLengthRegisters === true) push(`G43 ${word('H', toolNumber, 0)}`)
       break
     case 'pause':
       // GRBL etc.: no M6 — announce the change in a comment, pause below.
@@ -1202,7 +1347,7 @@ function emitToolChange(
       break
     }
     case 'none':
-      push(`T${toolNumber}`)
+      push(word('T', toolNumber, 0))
       break
   }
   // A manual M0 pause lets the operator act where nothing else stops for the
@@ -1350,31 +1495,21 @@ function emitMove(
   const isArc = mv.type === 'arc_cw' || mv.type === 'arc_ccw'
 
   if (isArc) {
-    // Missing geometry remains an error with either output setting; never
-    // emit a malformed arc. Need both centers and a predecessor for I/J.
-    if (typeof mv.cx !== 'number' || typeof mv.cy !== 'number' || prevWorld === null) {
-      diagnostics.push({
-        level: 'error',
-        code: 'ARC_MALFORMED',
-        message:
-          `An arc move is missing its center (cx/cy) or a preceding position, so I/J ` +
-          `cannot be computed. Refusing to emit a malformed arc.`,
-        opId,
-      })
+    const axes = arcAxes(mv)
+    const { u, v, w: helixAxis, cu, cv } = axes
+    const tolerance = config.options.arcTolerance ?? DEFAULT_ARC_TOLERANCE
+    if (prevWorld === null || typeof mv[cu] !== 'number' || typeof mv[cv] !== 'number') {
+      diagnostics.push({ level: 'error', code: 'ARC_MALFORMED', opId,
+        message: 'An arc is missing its plane center or a preceding position; center offsets cannot be computed.' })
       return 'arc_malformed'
     }
-
-    // WO-3107: sample in canonical world mm, then use the ordinary G1 seam
-    // for WCS, units, modal feed and coordinates. The caller retains the native
-    // endpoint as continuation state and emits its dwell exactly once.
-    if (!caps.arcs) {
-      const tolerance = config.options.arcTolerance ?? DEFAULT_ARC_TOLERANCE
-      const radius = Math.hypot(prevWorld.x - mv.cx, prevWorld.y - mv.cy)
-      const endRadius = Math.hypot(mv.x - mv.cx, mv.y - mv.cy)
-      if (![mv.cx, mv.cy, mv.x, mv.y, mv.z, prevWorld.x, prevWorld.y, prevWorld.z, tolerance].every(Number.isFinite)
-        || !(radius > 0) || !(tolerance > 0) || Math.abs(radius - endRadius) > tolerance / 2) {
+    const asLines = (): MoveResult => {
+      const radius = Math.hypot(prevWorld[u] - mv[cu]!, prevWorld[v] - mv[cv]!)
+      const endRadius = Math.hypot(mv[u] - mv[cu]!, mv[v] - mv[cv]!)
+      if (!(radius > 0) || !(tolerance > 0) || !Number.isFinite(tolerance)
+        || Math.abs(radius - endRadius) > tolerance / 2) {
         diagnostics.push({ level: 'error', code: 'ARC_MALFORMED', opId,
-          message: 'An arc needs finite positions and center, a positive radius and tolerance, and matching endpoint radii to emit line segments.' })
+          message: 'An arc needs a positive radius and tolerance, and matching endpoint radii to emit line segments.' })
         return 'arc_malformed'
       }
       for (const line of arcAsLines(prevWorld, mv, tolerance)) {
@@ -1382,51 +1517,52 @@ function emitMove(
       }
       return 'ok'
     }
-
-    const w = toWork(mv, wcs)
-    // Center offsets I/J are a DELTA (center minus the previous move's WORLD
-    // position), so they are invariant to wcs.origin exactly like the old
-    // comment said - but NOT to wcs rotation: a delta still has to un-rotate
-    // by the same R^T the endpoint gets, or the emitted centre and the emitted
-    // endpoint stop describing the same arc the moment the basis is not
-    // identity. Rotate here (no origin term - dot() would only add zero for a
-    // delta) rather than reuse toWork, which subtracts wcs.origin. Under an
-    // identity basis xAxis=(1,0,0)/yAxis=(0,1,0) so this is byte-identical to
-    // the old world-difference formula. Always emit both (centers are not
-    // modal). G17/XY only -> no K word, so only xAxis/yAxis (not zAxis)
-    // contribute. I/J are a length DELTA -> convert at the same dimensioned
-    // seam (dimWord).
-    const dcx = mv.cx - prevWorld.x
-    const dcy = mv.cy - prevWorld.y
-    const i = wcs.xAxis.x * dcx + wcs.xAxis.y * dcy
-    const j = wcs.yAxis.x * dcx + wcs.yAxis.y * dcy
-    const grbl = config.id === 'grbl' || config.id === 'grblhal'
-    // WO-2313: native helices bypass arc fitting and may have radii far below
-    // minArcRadius. Test their WRITTEN endpoints and offsets at the last seam.
-    // Do this before changing modal state, so a G1 fallback cannot inherit G2/3.
-    // WO-3215: every dialect posts lines when the written arc misses WO-1384's
-    // budget; GRBL keeps its own controller check alongside.
-    const writtenStart = toWork(prevWorld, wcs)
-    if (writtenArcNeedsLines(writtenStart, w, i, j, xyz, units)
-      || (grbl && grblArcNeedsLines(writtenStart, w, i, j, xyz, units))) {
-      for (const line of arcAsLines(prevWorld, mv, config.options.arcTolerance ?? DEFAULT_ARC_TOLERANCE)) {
-        emitMove(push, line, wcs, modal, xyz, feedDec, units, config, prevWorld, diagnostics, opId)
-      }
-      return 'ok'
+    // Transform the plane normal as well as the center delta. Only a principal
+    // WORK plane can be written as G17/G18/G19; an oblique plane stays lines.
+    // The named IR pairs have normals +Z, -Y, +X respectively. RS274 views
+    // from the positive normal axis, so identity XZ reverses the motion word.
+    const normalSign = axes.word === 'G18' ? -1 : 1
+    const normal = {
+      x: normalSign * wcs.xAxis[helixAxis],
+      y: normalSign * wcs.yAxis[helixAxis],
+      z: normalSign * wcs.zAxis[helixAxis],
     }
-
+    const normalAxis = (['x', 'y', 'z'] as const).find(key => Math.abs(Math.abs(normal[key]) - 1) < 1e-9
+      && (['x', 'y', 'z'] as const).every(other => other === key || Math.abs(normal[other]) < 1e-9))
+    const workAxes = arcAxes({ arcPlane: normalAxis === 'x' ? 'yz' : normalAxis === 'y' ? 'xz' : 'xy' })
+    if (!caps.arcs || !normalAxis
+      || (workAxes.word !== 'G17' && (!caps.planeArcs || caps.arcCenterMode !== 'ijk'))) {
+      return asLines()
+    }
+    const w = toWork(mv, wcs)
+    const writtenStart = toWork(prevWorld, wcs)
+    const center = { ...prevWorld, [u]: mv[cu]!, [v]: mv[cv]! }
+    const delta = { x: center.x - prevWorld.x, y: center.y - prevWorld.y, z: center.z - prevWorld.z }
+    const offset = (axis: typeof wcs.xAxis) => axis.x * delta.x + axis.y * delta.y + axis.z * delta.z
+    const offsets = { x: offset(wcs.xAxis), y: offset(wcs.yAxis), z: offset(wcs.zAxis) }
+    const i = offsets[workAxes.u], j = offsets[workAxes.v]
+    const projectedStart = { x: writtenStart[workAxes.u], y: writtenStart[workAxes.v] }
+    const projectedEnd = { x: w[workAxes.u], y: w[workAxes.v] }
+    const grbl = config.id === 'grbl' || config.id === 'grblhal'
+    // Judge the written circle in its own plane, including GRBL's tighter check.
+    if (writtenArcNeedsLines(projectedStart, projectedEnd, i, j, xyz, units)
+      || (grbl && grblArcNeedsLines(projectedStart, projectedEnd, i, j, xyz, units))) {
+      return asLines()
+    }
+    if (workAxes.word !== 'G17') push(workAxes.word)
     const parts: string[] = []
-    const motion = modal.motionWord(mv.type === 'arc_cw' ? 'G2' : 'G3')
+    const clockwise = (mv.type === 'arc_cw') !== (normal[normalAxis] < 0)
+    const motion = modal.motionWord(clockwise ? 'G2' : 'G3')
     if (motion) parts.push(motion)
     const coords = modal.coordWords(w.x, w.y, w.z, xyz, units)
-    // GRBL requires an X or Y even for a full circle (or a Z-only helix).
-    // Keep modal memory intact; repeat just X when both plane words suppressed.
-    if (grbl && !coords.some(c => c.startsWith('X') || c.startsWith('Y'))) {
-      coords.unshift(dimWord('X', w.x, xyz, units))
+    // GRBL requires at least one endpoint word in the active plane.
+    if (grbl && !coords.some(c => c.startsWith(workAxes.u.toUpperCase()) || c.startsWith(workAxes.v.toUpperCase()))) {
+      coords.unshift(dimWord(workAxes.u.toUpperCase(), w[workAxes.u], xyz, units))
     }
     parts.push(...coords)
-    parts.push(dimWord('I', i, xyz, units))
-    parts.push(dimWord('J', j, xyz, units))
+    const centerWord = { x: 'I', y: 'J', z: 'K' }
+    parts.push(dimWord(centerWord[workAxes.u], i, xyz, units))
+    parts.push(dimWord(centerWord[workAxes.v], j, xyz, units))
 
     // Arcs are feed moves -> emit F modally, exactly like G1.
     if (typeof mv.feed === 'number') {
@@ -1435,6 +1571,7 @@ function emitMove(
     }
 
     push(parts.join(' '))
+    if (workAxes.word !== 'G17') push('G17')
     return 'ok'
   }
 
@@ -1442,11 +1579,21 @@ function emitMove(
   const isRapid = mv.type === 'rapid'
   const motionMode = isRapid ? 'G0' : 'G1'
 
+  const samePosition = modal.samePosition(w.x, w.y, w.z, xyz, units)
+  // Retain canonical coord suppression on real blocks for byte stability. On a
+  // skipped endpoint these words still describe the same written position.
+  const coords = modal.coordWords(w.x, w.y, w.z, xyz, units)
+  // Decide before updating motion/feed state: a rounded no-op must not change
+  // the next real move's modal feed or leave a bare G1 after an arc.
+  if (samePosition) {
+    modal.skipMove(motionMode, isRapid ? undefined : mv.feed)
+    return 'ok'
+  }
+
   const parts: string[] = []
   const motion = modal.motionWord(motionMode)
   if (motion) parts.push(motion)
 
-  const coords = modal.coordWords(w.x, w.y, w.z, xyz, units)
   parts.push(...coords)
 
   // Feed moves carry an F word (modal-suppressed). Every non-rapid role,
@@ -1456,9 +1603,6 @@ function emitMove(
     if (f) parts.push(f)
   }
 
-  // A block with only a (suppressed-away) motion word and no coords is a no-op;
-  // skip emitting an empty line. But if the motion mode itself changed we still
-  // want the bare mode word, which is already in parts.
   if (parts.length > 0) push(parts.join(' '))
   return 'ok'
 }

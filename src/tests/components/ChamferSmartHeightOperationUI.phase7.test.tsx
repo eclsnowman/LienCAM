@@ -178,7 +178,7 @@ describe('Chamfer Smart Height authoring UI', () => {
         policy: { operationType: 'chamfer', variant: 'edge_width_formula' },
         machining: {
           scope: { value: { kind: 'selected_features', features: [{ stableId: 'chamfer-loop' }] } },
-          end: { value: { formula: { kind: 'chamfer_edge', chamferWidthMm: 1, tipOffsetMm: 0 } } },
+          end: { value: { formula: { kind: 'chamfer_edge', chamferWidthMm: 1, tipOffsetMm: 0.5 } } },
         },
       },
     })

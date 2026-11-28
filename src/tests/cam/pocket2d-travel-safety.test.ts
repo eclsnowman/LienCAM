@@ -50,7 +50,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function makePocketParams(over: Partial<PocketParams> = {}): PocketParams {
@@ -174,7 +174,7 @@ describe('Pocket 2D travel safety - inside-out helix across a split waist', () =
   const moves = buildPocketToolpath(
     makePayload(makePocketParams({ fillStrategy: 'inside_out' }), [PEANUT]))
 
-  it('retracts and plunges for the first unproven lobe link, never stepping through stock', () => {
+  it('retracts and re-enters for the first unproven lobe link, never stepping through stock', () => {
     let previousLobe: 'L' | 'R' | null = null
     let previousLobeCutIndex = -1
     let transition: Move[] | null = null
@@ -194,7 +194,17 @@ describe('Pocket 2D travel safety - inside-out helix across a split waist', () =
 
     expect(transition).not.toBeNull()
     expect(transition!.some(move => move.type === 'rapid' && move.z > 1e-6)).toBe(true)
-    expect(transition!.some(move => move.role === 'plunge' && Math.abs(move.z + 2) <= 1e-7)).toBe(true)
+    // Rule 7 verdict 11-18, the test was stale: since the no-auto-plunge ruling (owner 11-13)
+    // the new lobe is entered by a ramp, not a plunge. The safety property is unchanged:
+    // lift, cross above the stock, then a fed entry that reaches the cutting depth.
+    const entry = transition!.filter(move => move.type === 'feed' && ['plunge', 'ramp', 'helix'].includes(String(move.role)))
+    expect(entry.length).toBeGreaterThan(0)
+    expect(Math.abs(entry[entry.length - 1].z + 2)).toBeLessThanOrEqual(1e-7)
+    // Nothing between the lift and the entry moves sideways below the stock top.
+    for (let index = 1; index < transition!.length; index++) {
+      const from = transition![index - 1], to = transition![index]
+      if (to.type === 'rapid' && Math.hypot(to.x - from.x, to.y - from.y) > 1e-6) expect(Math.min(from.z, to.z)).toBeGreaterThan(1e-6)
+    }
 
     for (let index = 0; index < transition!.length; index++) {
       const move = transition![index]

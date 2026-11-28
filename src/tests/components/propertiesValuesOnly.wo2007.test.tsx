@@ -13,6 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportedGeometry, Operation, PhysicalStock, ResolvedHeightSnapshotV1, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { shown } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -25,12 +26,11 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 const {
   buildContourSmartHeightIntent,
   deriveContourFeatureBindings,
-  validatePersistedSmartHeightState,
 } = await import('../../lib/cam/smartHeights')
 const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
 const { defaultContourParams, defaultHeights, defaultLinking, defaultPasses } = await import(
@@ -141,133 +141,66 @@ function seed(operation: Operation) {
 }
 
 const PLANES = ['clearance', 'retract', 'feed', 'top', 'bottom'] as const
-
-/** The text an operator can see: the panel minus hidden accessible descriptions. */
-function visibleText(root: Element): string {
-  const clone = root.cloneNode(true) as Element
-  clone.querySelectorAll('[hidden]').forEach(node => node.remove())
-  return clone.textContent ?? ''
-}
-
 async function renderResolved() {
   render(<PropertiesPanel />)
-  await waitFor(() => {
-    expect(screen.queryByTestId('props-live-height-plan-loading')).toBeNull()
-    expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/^4\.50* mm WCS/)
-  })
-  return document.querySelector('.props-section') as HTMLElement
+  await waitFor(() => expect(shown('operation-card-height-figure').textContent).toContain('4.50'))
+  return screen.getByTestId('operation-card')
 }
-
 beforeEach(() => {
   act(() => useCamStore.getState().newProject())
   act(() => useCamStore.getState().closeModal())
 })
 afterEach(cleanup)
 
-describe('WO-2007: Properties Heights show values, not explanations', () => {
-  it('has one scroll: no element inside the properties section scrolls on its own', async () => {
+// Owner 2026-10-31 / ADR-0040: values and folded derivations survive on the
+// Operation card; Classic per-plane override/reset controls do not.
+describe('New UI height values and folded working', () => {
+  it('has no nested scrolling element inside the card body', async () => {
     seed(smartContour())
-    const section = await renderResolved()
-    const scrollers = Array.from(section.querySelectorAll<HTMLElement>('*')).filter(element => {
+    const card = await renderResolved()
+    const scrollers = [...card.querySelectorAll<HTMLElement>('.kit-card-body *')].filter(element => {
       const style = getComputedStyle(element)
       return ['auto', 'scroll'].includes(style.overflowY) || ['auto', 'scroll'].includes(style.overflow)
     })
-    expect(scrollers.map(element => element.dataset.testid ?? element.className)).toEqual([])
-    expect(screen.queryByTestId('props-height-diagnostics')).toBeNull()
+    expect(scrollers).toEqual([])
+  })
+  it('shows the resolved values and keeps the derivation folded until asked', async () => {
+    seed(smartContour())
+    await renderResolved()
+    const values = [...shown('operation-card-height-figure').querySelectorAll('.opcard-planes-value')].map(e => e.textContent)
+    expect(values.map(Number)).toEqual([30, 25, 22, 20, 4.5])
+    expect(screen.queryByTestId('operation-card-how-rows')).toBeNull()
     expect(screen.queryByTestId('resolved-height-inspector')).toBeNull()
   })
-
-  it('shows each resolved height value once, with no derivation prose beside it', async () => {
-    seed(smartContour())
-    const section = await renderResolved()
-    const text = visibleText(section)
-    for (const value of ['20.000 mm WCS', '4.500 mm WCS']) {
-      expect(text.split(value).length - 1, value).toBe(1)
-    }
-    expect(text).not.toContain('How was this calculated?')
-    expect(text).not.toContain('Safety ownership')
-    expect(text).not.toContain('Smart Height diagnostics')
-    expect(text).not.toContain('Setup owned')
-    for (const plane of PLANES) {
-      const formula = screen.getByTestId(`props-height-formula-${plane}`)
-      expect(formula.hidden).toBe(true)
-      expect(text).not.toContain(formula.textContent!)
-    }
-  })
-
-  it('puts the derivation in each value tooltip and the safety ownership in the safety tooltips', async () => {
+  it('offers each plane and the full authority proof under How was this calculated', async () => {
     seed(smartContour())
     await renderResolved()
-    for (const plane of PLANES) {
-      const value = screen.getByTestId(`props-height-value-${plane}`)
-      const formula = screen.getByTestId(`props-height-formula-${plane}`)
-      expect(value.getAttribute('data-tooltip')).toContain(formula.textContent!)
-      expect(value.getAttribute('aria-describedby')).toBe(formula.id)
-      expect(value.getAttribute('data-tooltip')?.includes('Setup owned'))
-        .toBe(plane === 'clearance' || plane === 'retract' || plane === 'feed')
-    }
-    // The Smart / User Override tag stays: one per row.
-    for (const plane of PLANES) {
-      expect(screen.getByTestId(`props-height-authority-${plane}`).textContent).toBe('Smart')
+    fireEvent.click(screen.getByTestId('operation-card-how'))
+    for (const plane of PLANES) expect(screen.getByTestId(`operation-card-how-${plane}`).textContent).toMatch(/Worked out/)
+    fireEvent.click(screen.getByTestId('operation-card-how-details').querySelector('button')!)
+    for (const plane of ['clearance', 'retract', 'feed']) {
+      expect(screen.getByTestId(`resolved-height-${plane}-authority`).getAttribute('data-authority')).toBe('smart')
     }
   })
-
-  it('keeps every editable height control, and offers Reset safety to setup once an override exists', async () => {
+  it('keeps plan warnings out of the value rows and explains a failed resolution when asked', async () => {
     seed(smartContour())
-    await renderResolved()
-    for (const plane of ['clearance', 'retract', 'feed'] as const) {
-      const input = screen.getByRole('textbox', { name: `${plane[0].toUpperCase()}${plane.slice(1)} Height resolved WCS height` })
-      expect(screen.getByTestId(`props-height-row-${plane}`).contains(input)).toBe(true)
-    }
-    expect(screen.queryByTestId('op-reset-heights-to-setup')).toBeNull()
-
-    const clearance = screen.getByTestId('props-height-row-clearance').querySelector('input') as HTMLInputElement
-    fireEvent.focus(clearance)
-    fireEvent.change(clearance, { target: { value: '42' } })
-    fireEvent.blur(clearance)
-
-    expect(screen.getByTestId('props-height-value-retract').getAttribute('data-tooltip')).toContain('Mixed ownership')
-    fireEvent.click(screen.getByTestId('op-reset-heights-to-setup'))
-    const reset = validatePersistedSmartHeightState(useCamStore.getState().project.setups[0].operations[0].smartHeight)
-    if (!reset.ok || reset.state.kind !== 'smart_v2') throw new Error('Expected valid V2 authority after reset.')
-    expect(reset.state.intent.safety.clearance.owner.kind).toBe('setup')
-    expect(screen.queryByTestId('op-reset-heights-to-setup')).toBeNull()
-  })
-
-  // WO-2007 fix round: Operator crossed out the Warning row (09-25 4:14 PM CT) - no warning rows at all.
-  it('shows no row for a plan warning, and a refusal as one plain row', async () => {
-    seed(smartContour())
-    useCamStore.setState({
-      previewOperationSmartHeightPlan: vi.fn(async (_setupId: string, op: Operation) => ({
-        ...smartHeightPlanFixture(op, resolvedSnapshot),
-        warnings: ['Fixture/clamp clearance is unverified.'],
-      })),
-    } as never)
-    await renderResolved()
-    expect(screen.queryByTestId('props-height-warning')).toBeNull()
-    expect(screen.queryByText(/Fixture\/clamp clearance/)).toBeNull()
-    expect(screen.queryByText('Warning')).toBeNull()
+    useCamStore.setState({ previewOperationSmartHeightPlan: vi.fn(async (_setupId: string, op: Operation) => ({
+      ...smartHeightPlanFixture(op, resolvedSnapshot), warnings: ['Fixture/clamp clearance is unverified.'],
+    })) } as never)
+    const card = await renderResolved()
+    expect(card.textContent).not.toContain('Fixture/clamp clearance')
     cleanup()
-
     seed(smartContour())
-    useCamStore.setState({
-      previewOperationSmartHeightPlan: vi.fn(async () => { throw new Error('Stock binding changed.') }),
-    } as never)
+    useCamStore.setState({ previewOperationSmartHeightPlan: vi.fn(async () => { throw new Error('Stock binding changed.') }) } as never)
     render(<PropertiesPanel />)
-    await waitFor(() => expect(screen.getByTestId('props-height-refusal').textContent).toBe('Cannot resolveStock binding changed.'))
-    expect(screen.queryByTestId('props-height-warning')).toBeNull()
+    fireEvent.click(screen.getByTestId('operation-card-how'))
+    await waitFor(() => expect(screen.getByTestId('opschema-group-heights').textContent).toContain('Stock binding changed.'))
+    expect(screen.queryByTestId('operation-card-how-rows')).toBeNull()
   })
-
-  // WO-2007 round 3 (CS 21): no amber tool-reach row; the reach shortfall is the console's job.
-  it('shows no tool-reach warning row when the cut runs deeper than the flutes', async () => {
-    const operation = smartContour()
-    // Top of cut 0 mm (stored heights), deepest cut move -40 mm -> 40 mm immersion, past the 20 mm flutes.
-    seed({ ...operation, toolpathMoves: [
-      { type: 'rapid', x: 0, y: 0, z: 30 },
-      { type: 'linear', x: 0, y: 0, z: -40 },
-    ] } as unknown as Operation)
-    const section = await renderResolved()
+  it('keeps tool-reach diagnostics out of the height figure', async () => {
+    seed({ ...smartContour(), toolpathMoves: [{ type: 'rapid', x: 0, y: 0, z: 30 }, { type: 'linear', x: 0, y: 0, z: -40 }] } as unknown as Operation)
+    await renderResolved()
     expect(screen.queryByTestId('tool-reach-warning')).toBeNull()
-    expect(visibleText(section)).not.toMatch(/flute length|stickout below holder/)
+    expect(shown('operation-card-height-figure').textContent).not.toMatch(/flute length|stickout below holder/)
   })
 })

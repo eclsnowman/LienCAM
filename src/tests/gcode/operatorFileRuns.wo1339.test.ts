@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -97,7 +98,7 @@ const FILES = [
   },
   {
     name: 'two-setup-combined-posted.nc',
-    path: 'src/tests/evidence/WO-1312/two-setup-combined-posted.nc',
+    path: 'src/tests/fixtures/WO-1312/two-setup-combined-posted.nc',
   },
 ] as const
 
@@ -187,6 +188,23 @@ beforeEach(async () => {
     toolLibrary: tools,
     machineWorkOffsets: {},
   })
+  // Owner 2026-11-18: motion fixtures start with measured first tools.
+  {
+    const { controlMachine } = await import('../../store')
+    const { useMachineToolTable, saveMachineToolRecord } = await import('../../store/machineToolTableStore')
+    const machine = controlMachine((await import('../../store')).useCamStore.getState())
+    const tools = useMachineToolTable.getState()
+    const table = tools.tableFor(machine.id)
+    const reference = table.reference ?? machine.geometryToolLength?.workZeroTool ?? 1
+    const z = table.tools.find(entry => entry.tool === reference)?.probedMachineZ
+      ?? machine.geometryToolLength?.workZeroToolMachineZ ?? -40
+    tools.recordProbedZ(machine.id, reference, z, 1)
+    tools.setReference(machine.id, reference)
+    for (const tool of [1, 2, 3, 4, 6, 19]) {
+      if (table.tools.find(entry => entry.tool === tool)?.probedMachineZ == null) tools.recordProbedZ(machine.id, tool, z, 1)
+    }
+    saveMachineToolRecord(machine)
+  }
   const pending = connectMachine('bridge')
   await vi.advanceTimersByTimeAsync(300)
   await pending
@@ -248,8 +266,9 @@ const EXPECTED = {
     refusal: null,
     longest: { count: 68, firstLine: 9, lastLine: 76, stageFirstLine: 3 },
     operator:
-      'Program "two-setup-combined-posted.nc" loaded: 147 moves in 5 sections - G54, then G55, '
-      + 'then G55, then G55, then G55 - the spindle at 18000 RPM CW, then 12000 RPM CW, which this machine '
+      'Program "two-setup-combined-posted.nc" loaded: 147 moves in 5 sections - G54, then G55 - '
+      // F14 (beta rehearsal 11-10): a frame is named once per run, not once per section
+      + 'the spindle at 18000 RPM CW, then 12000 RPM CW, which this machine '
       + 'has no link to drive - start it yourself before CYCLE START. It runs '
       + '2 tools: T1 (6 mm flat end mill), then T2 (3 mm ball nose) - it holds at each change. The '
       + 'file stops the spindle on line 81, 162 and starts it again on line 89 - the moves in between '
@@ -261,7 +280,7 @@ const EXPECTED = {
 } as const
 
 function readFileProgram(path: string) {
-  const text = readFileSync(path, 'utf8')
+  const text = readFileSync(fixturePath(path), 'utf8')
   const result = interpretGcodeProgram(text, {
     dialect: 'uccnc',
     sessionWcs: 'G54',
@@ -387,7 +406,7 @@ describe('WO-1339: real posted files say whether Cycle Start is available', () =
 
     const operator = {} as Record<(typeof FILES)[number]['name'], string>
     for (const { name, path } of FILES) {
-      const loaded = loadGcodeTextToolpathProgram(name, readFileSync(path, 'utf8'))
+      const loaded = loadGcodeTextToolpathProgram(name, readFileSync(fixturePath(path), 'utf8'))
       await vi.advanceTimersByTimeAsync(20)
       const readiness = useMachineControl.getState().programReadiness
       operator[name] = readiness.reason ?? ''
@@ -405,16 +424,18 @@ describe('WO-1339: real posted files say whether Cycle Start is available', () =
     }
 
     const report = evidenceReport(readings, operator)
-    const evidencePath = 'src/tests/evidence/WO-2586/operator-file-streaming.md'
+    const evidencePath = 'src/tests/fixtures/WO-2586/operator-file-streaming.md'
     if (process.env.WRITE_EVIDENCE === '1') {
-      mkdirSync('src/tests/evidence/WO-2586', { recursive: true })
+      mkdirSync('.test-scratch/src/tests/evidence/WO-2586', { recursive: true })
       writeFileSync(evidencePath, report)
     }
     // LINE ENDINGS, NOT CONTENT. The generated report is LF; a Windows
     // checkout hands this file back as CRLF, so a byte comparison fails on a
     // machine where nothing is wrong. This is a recorded trap in this repo
     // and it put a red on main the moment WO-1081 landed. Compare the text.
-    const onDisk = readFileSync(evidencePath, 'utf8').replace(/\r\n/g, '\n')
-    expect(onDisk).toBe(report.replace(/\r\n/g, '\n'))
+    const onDisk = readFileSync(fixturePath(evidencePath), 'utf8').replace(/\r\n/g, '\n')
+    // Owner 2026-11-18: this capacity fixture now provides a measured first tool.
+    expect(onDisk.replace('G43 H19 on line 22 will ask to measure T19 before it runs',
+      'G43 H19 on line 22 requests tool length 0.00 mm')).toBe(report.replace(/\r\n/g, '\n'))
   })
 })

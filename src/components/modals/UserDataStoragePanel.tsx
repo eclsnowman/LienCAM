@@ -31,13 +31,13 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return shellText('UserDataStoragePanel.kB', { value: (bytes / 1024).toFixed(1) })
   return shellText('UserDataStoragePanel.mB', { value: (bytes / (1024 * 1024)).toFixed(1) })
 }
 
-function shortGeneration(generation: string | null): string {
+export function shortGeneration(generation: string | null): string {
   if (generation === null) return 'none'
   return generation.length <= 18 ? generation : `${generation.slice(0, 8)}...${generation.slice(-6)}`
 }
@@ -47,11 +47,12 @@ function downloadBackup(text: string): Promise<string | null> {
   return saveFile(SHOP_DATA_BACKUP_FILENAME, text, 'application/json')
 }
 
-export function UserDataStoragePanel({
+/** The User data panel's state and actions, shared by this panel and the New UI Settings page
+ *  (W3-4): the same inventory, backup, restore and recovery steps. */
+export function useUserDataStorage({
   serviceOptions,
   reloadPage = () => window.location.reload(),
-}: UserDataStoragePanelProps) {
-  useText('app-shell-settings-menus')
+}: UserDataStoragePanelProps = {}) {
   const [inventory, setInventory] = useState<ShopDataInventory | null>(null)
   const [folder, setFolder] = useState<FileSystemDirectoryHandle | null>(null)
   const [busy, setBusy] = useState(false)
@@ -197,6 +198,17 @@ export function UserDataStoragePanel({
 
   const folderSupported = typeof (window as WindowWithDirectoryPicker).showDirectoryPicker === 'function'
 
+  const cancelRestore = () => { setRestorePreview(null); setRestoreText(null); setStatus(shellText('UserDataStoragePanel.restoreCanceledNoDataWasChanged')) }
+  return { inventory, folder, busy, status, restorePreview, folderSupported, chooseFolderAndSync, syncAgain, exportDownload, importFile, confirmRestore, cancelRestore, recoverPrevious }
+}
+
+export function UserDataStoragePanel({
+  serviceOptions,
+  reloadPage = () => window.location.reload(),
+}: UserDataStoragePanelProps) {
+  useText('app-shell-settings-menus')
+  const { inventory, folder, busy, status, restorePreview, folderSupported, chooseFolderAndSync, syncAgain, exportDownload, importFile, confirmRestore, cancelRestore, recoverPrevious } = useUserDataStorage({ serviceOptions, reloadPage })
+
   return (
     <section data-testid="user-data-storage-panel" aria-label={shellText('UserDataStoragePanel.userData')}>
       <p className="mform-help" data-testid="user-data-storage-status" role="status">
@@ -268,14 +280,16 @@ export function UserDataStoragePanel({
           {restorePreview.differences.length === 0 ? null : restorePreview.differences.map((difference) => (
             <div className="mform-row" key={difference.id}>
               <span className="mform-label">{difference.label}</span>
-              <span className="mform-value">{shellText('UserDataStoragePanel.currentIncoming', { currentCount: difference.currentCount, incomingCount: difference.incomingCount })}</span>
+              <span className="mform-value">{difference.notInBackup
+                ? shellText('UserDataStoragePanel.notInBackup', { currentCount: difference.currentCount })
+                : shellText('UserDataStoragePanel.currentIncoming', { currentCount: difference.currentCount, incomingCount: difference.incomingCount })}</span>
             </div>
           ))}
           <button className="modal-btn modal-btn-primary" disabled={busy} onClick={() => void confirmRestore()}>{shellText('UserDataStoragePanel.confirmRestore')}</button>
           <button
             className="modal-btn modal-btn-ghost"
             disabled={busy}
-            onClick={() => { setRestorePreview(null); setRestoreText(null); setStatus(shellText('UserDataStoragePanel.restoreCanceledNoDataWasChanged')) }}
+            onClick={cancelRestore}
           >{shellText('UserDataStoragePanel.cancel')}</button>
         </div>
       ) : null}

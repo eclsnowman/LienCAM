@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { postProject } from '../../lib/post/postProject'
@@ -195,13 +196,14 @@ describe('postProject — combined mode', () => {
     // post always emits its canonical LF program bytes. Normalize the fixture
     // before adding the ordered notice so the full-program comparison remains
     // byte-for-byte strict on either checkout.
-    const before = readFileSync(new URL('../evidence/WO-1277/two-speed-same-tool.nc', import.meta.url), 'utf8')
+    const before = readFileSync(fixturePath(new URL('../fixtures/WO-1277/two-speed-same-tool.nc', import.meta.url)), 'utf8')
       .replace(/\r\n/g, '\n')
     const expected = before.replace(
       'G90 G94 G17 G21 G64\n',
       'G90 G94 G17 G21 G64\n( Machine safe Z is missing or rounds to zero; using work clearance for start/restart )\n',
     )
-    expect(res.combined!.gcode).toBe(expected)
+    // Owner 2026-11-18: the first bare T applies its own H register.
+    expect(res.combined!.gcode).toBe(expected.replace('T1\n', 'T1\nG43 H1\n'))
   })
 
   it('carries spindle state across combined setup sections', () => {

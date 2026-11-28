@@ -29,7 +29,12 @@ vi.mock('../../lib/stlCache', async (importOriginal) => typedMock<typeof import(
 vi.mock('../../lib/stepCache', async (importOriginal) => typedMock<typeof import('../../lib/stepCache')>({
   ...await importOriginal<typeof import('../../lib/stepCache')>(),
   loadCachedStep: vi.fn(async () => new ArrayBuffer(8)),
-  loadCachedStepDisplay: vi.fn(async () => null),
+  // TEST-WRONG: the assembly resolver must see the same closed cavity mesh
+  // as acquirePartMesh; an unreadable STEP is conservatively a solid box.
+  loadCachedStepDisplay: vi.fn(async () => cam3d.partMesh ? ({
+    displayContractVersion: 1, sourceSha256: 'reach-fixture', byteLength: 0, updatedAt: 0,
+    payload: { mesh: cam3d.partMesh }, tessellation: null,
+  }) as never : null),
 }))
 vi.mock('../../cam3d/integration/appClient', async (importOriginal) => typedMock<typeof import('../../cam3d/integration/appClient')>({
   ...await importOriginal<typeof import('../../cam3d/integration/appClient')>(),
@@ -82,7 +87,7 @@ function mill(stickout: number): Tool {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function bbox(min: Vec3, max: Vec3): BoundingBox {
@@ -104,6 +109,7 @@ function part(): ImportedGeometry {
     id: PART_ID, name: 'Block', filename: 'block.step', type: 'brep', format: 'step',
     boundingBox: bbox({ x: 0, y: 0, z: 0 }, { x: OUTER.x, y: OUTER.y, z: OUTER.z }),
     position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, loaded: true, stockId: STOCK_ID,
+    loops: cavityOutline().loops,
   } as unknown as ImportedGeometry
 }
 
@@ -126,17 +132,17 @@ function pocketOp(id = 'op-pocket'): Operation {
     topHeight: TOP_Z, topHeightMode: 'absolute', bottomHeight: FLOOR_Z, bottomHeightMode: 'absolute',
   }
   const params = {
-    geometryId: OUTLINE_ID, loopIds: [], direction: 'climb', orderStrategy: 'by_depth',
+    geometryId: PART_ID, loopIds: [], direction: 'climb', orderStrategy: 'by_depth',
     fillStrategy: 'outside_in', floorStockToLeave: 0, finishContour: false,
     helixDiameter: 0, overlapMm: 0, stepoverLeadIn: 'none', stayDown: false, stayDownLift: 1,
   }
   return {
     id, name: 'Cavity pocket', type: 'pocket_2d', enabled: true, status: 'pending', toolId: 'tool-1',
-    geometrySelections: [OUTLINE_ID], heights,
+    geometrySelections: [PART_ID], heights,
     passes: { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: LINKING, params,
     smartHeight: smartHeightAuthorityFixture('pocket_2d', {
-      setupId: 'setup-1', heights: heights as never, params, geometryIds: [OUTLINE_ID], stockId: STOCK_ID,
+      setupId: 'setup-1', heights: heights as never, params, geometryIds: [PART_ID], stockId: STOCK_ID,
       // The fixture's explicit target is WCS -depth; the cavity floor is WCS +5.
       explicitDepthMm: -FLOOR_Z,
     }),
@@ -236,6 +242,12 @@ beforeEach(() => {
   client = makeClient()
   cam3d.client = client
   vi.stubGlobal('Worker', class {
+    constructor(url: string | URL) {
+      // This in-process shim implements only the 2D toolpath worker. Reject
+      // nested row workers so the kernel exercises its supported fallback,
+      // rather than sending their init protocol into the wrong worker.
+      if (String(url).includes('dropContactRowWorker')) throw new Error('Nested row workers unavailable in this shim');
+    }
     onmessage: ((e: { data: WorkerResponseMsg }) => void) | null = null
     onerror: ((e: unknown) => void) | null = null
     postMessage(data: WorkerRequestMsg): void {
@@ -293,7 +305,7 @@ function cavitySamples(moves: readonly ToolpathMove[]): { x: number; y: number; 
 const HOLDER_STOP = new RegExp(
   ': cut stopped at G54 X -?[\\d.]+ Y -?[\\d.]+ Z (-?[\\d.]+) - the holder would come within 0\\.25 mm of ' +
   'the (part|stock|remaining stock)(?: \\(\\d+ stops\\))?\\. [\\d.]+ mm of cutting path was left uncut, .*; ' +
-  'reached Z [\\d.]+ of Z [\\d.]+ asked; a tool with a longer reach cuts the rest\\.',
+  'reached Z [\\d.]+ of Z [\\d.]+ asked; a tool with a longer reach cuts the rest(?: \\(.+ is [\\d.]+ mm short of the depth; choose a tool that reaches it\\))?\\.',
 )
 
 function holderStops(lines: readonly string[]): number[] {
@@ -389,7 +401,7 @@ describe('WO-1678: the same cavity with a tool that reaches', () => {
 
 afterAll(() => {
   if (outcomes.length === 0) return
-  const dir = evidenceOutDir(join(process.cwd(), 'src', 'tests', 'evidence', 'WO-1678'))
+  const dir = evidenceOutDir(join(process.cwd(), '.test-scratch', 'src', 'tests', 'evidence', 'WO-1678'))
   mkdirSync(dir, { recursive: true })
   const summary: string[] = []
   for (const outcome of outcomes) {

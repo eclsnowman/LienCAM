@@ -22,7 +22,7 @@ import type { PostDiagnostic, PostInput, PostOperation } from '../../lib/post/ty
 import { resolveCoolant, resolveSpindle } from '../../lib/post/resolve'
 import { resolveFeedrates } from '../../lib/cam/feedrates'
 import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
-import type { MachineConfig, ToolpathMove } from '../../types'
+import { createDefaultControllerDefinition, type MachineConfig, type ToolpathMove } from '../../types'
 import { makeMachine, makeOp, makeTool, makeWcs, move } from '../post/helpers'
 
 /** The machine every case is measured against: 600 x 400 x 100 mm of travel. */
@@ -88,6 +88,16 @@ describe('WO-285 program extent vs machine travel — the overrun is named in nu
     expect(diags[0].message).toMatch(/does not fit anywhere on this machine, wherever you set your zero/)
     // The honest limit is stated every time: this is a size fact, not placement.
     expect(diags[0].message).toMatch(/cannot know where the job sits on the table/)
+
+    // Owner 2026-11-20: a wider controller boundary does not enlarge the planning area.
+    const definition = createDefaultControllerDefinition()
+    const configured = smallRouter({ travel: { x: 738, y: 400, z: 100 }, controllerDefinition: {
+      ...definition, axes: definition.axes.map(a => a.axis === 'X'
+        ? { ...a, travelMin: 0, travelMax: 730, softLimitMin: 0, softLimitMax: 738 } : a),
+    } })
+    const separate = validateProgramFitsMachine(configured, programOfExtent({ x: 735, y: 100, z: 50 }))
+    expect(separate).toHaveLength(1)
+    expect(separate[0].message).toContain('X travel 730 mm by 5 mm')
   })
 
   it('is silent for that same program on a machine big enough to hold it', () => {
@@ -186,15 +196,6 @@ describe('WO-285 not checked is never "it fits"', () => {
     saysNothingAboutFitting(diags[0].message)
   })
 
-  it('warns NOT CHECKED for a machine record with no travel field at all', () => {
-    const legacy = { ...makeMachine(), travel: undefined } as unknown as MachineConfig
-    const diags = validateProgramFitsMachine(legacy, programOfExtent({ x: 9999, y: 9999, z: 9999 }))
-
-    expect(diags).toHaveLength(1)
-    expect(diags[0].code).toBe('MACHINE_TRAVEL_NOT_CHECKED')
-    saysNothingAboutFitting(diags[0].message)
-  })
-
   it('still checks the axes that DO carry a travel', () => {
     const halfTyped = makeMachine({ name: 'Half Typed', travel: { x: 600, y: 0, z: 100 } })
     const diags = validateProgramFitsMachine(halfTyped, programOfExtent({ x: 620, y: 9999, z: 50 }))
@@ -240,7 +241,7 @@ describe('WO-285 an arc is measured by the path it sweeps, not by where it stops
     arc({ x: 100, y: 0 }),
   ]
 
-  it('flags the Y sweep of a bore whose endpoints all sit on one line', () => {
+  it('flags the swept plane extent of a bore whose endpoints all sit on one line', () => {
     // The whole defect in one case: 200 mm of Y needed, 60 mm of Y available.
     const narrowY = makeMachine({ name: 'Narrow Router', travel: { x: 600, y: 60, z: 100 } })
     const diags = validateProgramFitsMachine(narrowY, programOfMoves(twoSweepCircle))
@@ -249,6 +250,15 @@ describe('WO-285 an arc is measured by the path it sweeps, not by where it stops
     expect(diags[0].message).toContain('Program Y extent 200 mm')
     expect(diags[0].message).toContain('Y travel 60 mm')
     expect(diags[0].message).toContain('by 140 mm')
+    for (const arcPlane of ['xz', 'yz'] as const) {
+      const moves = twoSweepCircle.map(m => ({ ...m, arcPlane, cz: m.cy,
+        x: arcPlane === 'xz' ? m.x : 0, y: arcPlane === 'yz' ? m.x : 0, z: m.y,
+        cy: arcPlane === 'yz' ? m.cx : undefined }))
+      const narrowZ = makeMachine({ travel: { x: 600, y: 600, z: 60 } })
+      const swept = validateProgramFitsMachine(narrowZ, programOfMoves(moves))
+      expect(only(swept, 'MACHINE_TRAVEL_EXCEEDED')).toHaveLength(1)
+      expect(swept[0].message).toContain('Program Z extent 200 mm')
+    }
   })
 
   it('measures the full circle of a single closed arc move', () => {

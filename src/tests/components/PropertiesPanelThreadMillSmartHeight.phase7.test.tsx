@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation, Setup, Tool } from '../../types'
 import { smartHeightPlanFixture } from '../helpers/smartHeightPlanFixture'
+import { shown } from '../support/oneOpenSection'
 
 const memory = new Map<string, string>()
 const storage: Storage = {
@@ -16,7 +17,7 @@ const storage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card/OperationCard')
 const { useCamStore } = await import('../../store')
 const {
   buildFaceSmartHeightIntent,
@@ -90,7 +91,7 @@ function operation(authority: 'smart' | 'frozen' | 'mismatched' = 'smart'): Oper
     passes: { stepdown: 1, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0,
-      leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+      leadOutRadius: 0,
     },
     params: {
       geometryId: 'part-1', loopIds: ['boss-loop'], threadKind: 'external',
@@ -142,67 +143,46 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('Thread Mill Smart Height Properties panel', () => {
-  it('shows stable authority and the shared live V2 plan', async () => {
+// Owner 2026-10-31 / ADR-0040: the live card keeps its formula, height figure
+// and folded working. Classic per-plane safety and repair buttons were removed.
+describe('Thread Mill Smart Height on the New UI Operation card', () => {
+  it('shows the live V2 bottom and stable thread policy in its folded working', async () => {
     const activeOperation = operation()
     const { planPreview } = seed(activeOperation)
     render(<PropertiesPanel />)
-
-    expect(screen.getByTestId('props-thread-mill-height-policy').textContent)
-      .toContain('External, up from boss base')
-    // WO-2007 fix round (CS 21): Datum source, Authority scope, Thread length and Datum offset read-outs are gone;
-    // Thread band stays because it carries Edit thread band.
-    for (const gone of ['props-thread-mill-height-source', 'props-thread-mill-height-scope', 'props-thread-mill-depth', 'props-thread-mill-datum-offset']) {
-      expect(screen.queryByTestId(gone)).toBeNull()
-    }
-    // WO-2007 (CS 21): the resolved endpoint is the Bottom row value, not a diagnostics copy.
-    await waitFor(() => expect(screen.getByTestId('props-height-value-bottom').textContent)
-      .toMatch(/^-10(\.0+)? mm WCS/))
+    fireEvent.click(shown('operation-card-how'))
+    await waitFor(() => expect(screen.getByTestId('operation-card-how-bottom').textContent).toContain('-10'))
     expect(planPreview).toHaveBeenCalledWith('setup-1', activeOperation)
+    fireEvent.click(screen.getByTestId('operation-card-how-details').querySelector('button')!)
+    expect(screen.getByTestId('resolved-height-inspector').textContent).toMatch(/External.*base/i)
   })
-
-  it('preserves the exact thread formula and stable feature scope on safety edit', () => {
-    seed(operation())
+  it('preserves the exact thread formula and feature scope when editing a non-height tool allowance', () => {
+    const original = operation()
+    seed(original)
     render(<PropertiesPanel />)
-    const clearance = screen.getByTestId('props-height-row-clearance')
-      .querySelector('input') as HTMLInputElement
-    fireEvent.focus(clearance)
-    fireEvent.change(clearance, { target: { value: '42' } })
-    fireEvent.blur(clearance)
-
-    let updated = useCamStore.getState().project.setups[0].operations[0]
-    let validated = validatePersistedSmartHeightState(updated.smartHeight)
-    if (!validated.ok || validated.state.kind !== 'smart_v2') throw new Error('Expected valid Thread Mill V2 authority.')
+    const input = shown('opschema-params.clearanceAllowanceMm').querySelector('input')!
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '0.8' } })
+    fireEvent.blur(input)
+    const updated = useCamStore.getState().project.setups[0].operations[0]
+    expect(updated.smartHeight).toEqual(original.smartHeight)
+    const validated = validatePersistedSmartHeightState(updated.smartHeight)
+    if (!validated.ok || validated.state.kind !== 'smart_v2') throw new Error('Expected Thread Mill authority')
     expect(validated.state.intent.policy).toEqual({ operationType: 'thread_mill', variant: 'external_base' })
-    expect(validated.state.intent.machining.scope.value).toEqual({
-      kind: 'selected_features', features: [feature.feature],
-    })
+    expect(validated.state.intent.machining.scope.value).toEqual({ kind: 'selected_features', features: [feature.feature] })
     expect(validated.state.intent.machining.end.value).toMatchObject({
       formula: { kind: 'thread_band', datum: 'feature_base', direction: 'up', depthMm: 15, datumOffsetMm: 0.5 },
     })
-
   })
-
-  it('requires an old frozen project to be repaired in the operation editor', async () => {
-    seed(operation('frozen'))
+  it.each(['frozen', 'mismatched'] as const)('reports %s authority instead of claiming a resolved plan', async kind => {
+    const { preview, planPreview } = seed(operation(kind))
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-thread-mill-invalid-height-note').textContent)
-      .toContain('no valid Smart Height V2 setup')
-    // WO-2007 (CS 21): one plain refusal row replaces the diagnostics refusal; the repair row stays.
-    await waitFor(() => expect(screen.getByTestId('props-height-refusal')).not.toBeNull())
-    expect(screen.getByTestId('op-height-repair-required').textContent).toContain('Smart Height V2')
-    fireEvent.click(screen.getByTestId('props-thread-mill-repair-height'))
-    expect(useCamStore.getState().activeModal).toBe('edit-operation')
-  })
-
-  it('fails loud for mismatched V2 authority and never runs Thread Mill preview', async () => {
-    const { preview, planPreview } = seed(operation('mismatched'))
-    render(<PropertiesPanel />)
-    expect(screen.getByTestId('props-thread-mill-invalid-height-note').textContent)
-      .toContain('carries a face Smart Height policy')
-    expect(preview).not.toHaveBeenCalled()
-    // WO-2007 (CS 21): the refusal is one plain row in the Heights group.
-    await waitFor(() => expect(screen.getByTestId('props-height-refusal')).not.toBeNull())
+    fireEvent.click(shown('operation-card-how'))
+    await waitFor(() => expect(screen.getByTestId('opschema-group-heights').textContent).toMatch(
+      kind === 'frozen' ? /no valid Smart Height V2 authority/ : /carries a face Smart Height policy/,
+    ))
+    expect(screen.queryByTestId('operation-card-how-rows')).toBeNull()
     expect(planPreview).toHaveBeenCalledOnce()
+    expect(preview).not.toHaveBeenCalled()
   })
 })

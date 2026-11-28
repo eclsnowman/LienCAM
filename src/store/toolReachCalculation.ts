@@ -3,7 +3,7 @@ import type { Tool, ToolHolder, ToolpathMove } from '../types'
 import type { ClearanceMesh } from '../lib/cam/holderClearance'
 import type { StockState } from '../lib/cam/stockState'
 import { clearanceAllowanceMmOf, trimToolpathToToolReachFor3d,
-  type HolderClearanceStockBox, type OperationReachShortfall } from '../lib/cam/holderClearanceGate'
+  type HolderClearanceStockBox, type OperationReachShortfall, type PreparedReachGeometry } from '../lib/cam/holderClearanceGate'
 
 export interface ToolReachInPartFrameInput {
   /** Operation label that opens every console line, e.g. "Waterline 3D". */
@@ -13,6 +13,8 @@ export interface ToolReachInPartFrameInput {
   readonly tool: Tool
   /** The operation's resolved plunge rate, including its enabled override. */
   readonly plungeRate?: number
+  /** The operation's entry choice: a reach-trimmed re-entry plunges only when the operator chose Plunge (no-auto-plunge). */
+  readonly linking?: { entryType?: string }
   readonly holder?: ToolHolder
   /** The block as loaded, in the same frame. Absent: the part and workholding only. */
   readonly stockBounds?: HolderClearanceStockBox
@@ -34,7 +36,7 @@ export interface ToolReachInPartFrameInput {
   readonly dropEmptyVisits?: boolean
 }
 
-export function trimToToolReachInPartFrame(input: ToolReachInPartFrameInput): {
+export function trimToToolReachInPartFrame(input: ToolReachInPartFrameInput, prepared?: PreparedReachGeometry): {
   moves: ToolpathMove[]
   /** For the app console: one summary line per generate when something stopped,
    *  and the caveats that shaped it. */
@@ -51,6 +53,7 @@ export function trimToToolReachInPartFrame(input: ToolReachInPartFrameInput): {
     moves: input.moves,
     tool: input.tool,
     plungeRate: input.plungeRate,
+    ...(input.linking ? { linking: input.linking } : {}),
     ...(input.holder ? { holder: input.holder } : {}),
     ...(input.stockBounds ? { stockBounds: input.stockBounds } : {}),
     clearancePart: input.part,
@@ -61,7 +64,7 @@ export function trimToToolReachInPartFrame(input: ToolReachInPartFrameInput): {
     ...(input.workholding.length > 0 ? { workholding: input.workholding } : {}),
     ...(input.wcsLabel !== undefined ? { wcsLabel: input.wcsLabel } : {}),
     ...(input.dropEmptyVisits ? { dropEmptyVisits: true } : {}),
-  })
+  }, prepared)
   return {
     moves: [...reach.moves],
     notices: [...reach.notices],

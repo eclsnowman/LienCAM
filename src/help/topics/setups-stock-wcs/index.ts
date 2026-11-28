@@ -11,10 +11,10 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Press + on the SETUPS header to open New Setup. To change a setup later, press the Edit setup button on its row in the design tree.',
-          'The left column holds the Name, the Fixture Stack and CAM Grid (see "Fixture stack and CAM grid") and the Default Operation Heights that new operations in this setup start from.',
-          'The right column is the Work Coordinate System: choose the Setup work offset (G54-G59) and place the work origin with one of the five tabs (see "Placing the work origin"). The Origin line at the bottom shows the X, Y and Z it landed on.',
-          'Press Create Setup (Save Setup when editing).',
+          'In Setup, click New setup in the ribbon. The Work origin card opens in Properties. To change a setup, select it in the Project tree and click Edit work origin.',
+          'Under Stock, choose an existing stock, Fixed, From part or Auto. From part sizes a new auto stock around the part you pick. Fixed takes a width, length and height; Auto grows around the parts added to it.',
+          'Under Position, choose the work offset (G54-G59) and the origin method. Pick a stock corner, snap to a vertex, type coordinates, use the gizmo or pick a circular center. The origin readout shows the zero point.',
+          'Set Orientation, Workholding and Default operation heights as needed, then click OK. Select the setup and click Stock to edit its margins or size later.',
         ],
       },
       { kind: 'image', slot: 'setup-modal' },
@@ -22,18 +22,49 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         kind: 'paragraph',
         text: 'When you save a change to the work offset or the work origin of a setup that already has computed operations, those operations are marked Outdated and the console says how many must be regenerated. Changing the Default Operation Heights sends the operations that follow them back to be generated again.',
       },
+      { kind: 'heading', text: 'Machining direction: try the saved example', anchor: 'machining-direction' },
+      {
+        kind: 'paragraph',
+        text: 'Open Home > Examples > Setup Direction Side Hole And Tilted Face. This 40 x 30 x 20 mm part has a 6 mm side hole, 12 mm deep, and an 8 mm chamfer forming a 45 deg face. It opens with two computed preview operations. No workholding is supplied: this is a direction demonstration, not a machine-ready job.',
+      },
+      {
+        kind: 'steps',
+        steps: [
+          'In Setup select Side hole - setup Z along X, then Edit work origin. Position shows G54 at world (120, 55, 25) mm. Orientation shows Turn about Y = 90 deg. The resulting WCS basis is X = (0, 0, -1), Y = (0, 1, 0), Z = (1, 0, 0). Close with OK, then view Drill side hole in Toolpath: the drill points along world X into the side hole.',
+          'Return to Edit work origin. Change Turn about Y to 0 deg, click OK and regenerate Drill side hole in Toolpath. The vertical direction cannot drill this side hole, so the operation reports why it cannot generate. Restore Y = 90 deg, click OK and regenerate to recover the preview. The part Placement stays at (80, 40, 15) mm with zero rotation throughout.',
+          'Select Tilted face - setup Z at 45 degrees and Edit work origin. G54 is at world (100, 66, 31) mm and Turn about X = -45 deg. Its WCS basis is X = (1, 0, 0), Y = (0, 0.707107, -0.707107), Z = (0, 0.707107, 0.707107). In Toolpath, Mill tilted flat face follows that direction. Editing the direction changes this setup basis; generating the path preserves the saved basis and part Placement.',
+          'For a Z-only turn, temporarily set the side setup to X = 0, Y = 0, Z = 30 deg. Setup Z stays (0, 0, 1): X/Y turn in their plane, but the spindle direction stays vertical and the side hole still cannot generate. This existing yaw case is a turned WCS for posting; it does not tilt the tool or make this side hole machinable. Restore X = 0, Y = 90, Z = 0 and regenerate, or reopen the example to reset it.',
+        ],
+      },
+      {
+        kind: 'table', columns: ['View or action', 'What this example means'], rows: [
+          { cells: ['Setup and Toolpath', 'The part stays at its authored Placement. Planning reads a temporary setup-frame view and maps the resulting moves back into the scene. The WCS origin is work zero and its X/Y/Z vectors are the machining basis; G54 is the offset label, not an indexing command.'] },
+          { cells: ['Simulate', 'Toolpath preview shows the tilted moves. Stock simulation cannot follow a tilted setup Z yet and says so. It does not prove stock removal, machine travel, fixture clearance or tool-holder clearance for these setups.'] },
+          { cells: ['Export G-code and Send to Control', 'Both tilted setups are refused with WCS_ROTATED and produce no G-code. The Control machine view follows its loaded program and machine coordinates; this setup preview does not turn the machine, load a program or relocate stock in Control.'] },
+          { cells: ['Supported planning', 'Face, Contour, Pocket, Drill and Bore can follow setup Z. Other operation families refuse tilted setup Z. Tilted stock uses an enclosing box, which may add air cutting; tilted arcs are preview chords of 0.1 mm.'] },
+        ],
+      },
+      { kind: 'heading', text: 'From a preview to a physical setup', anchor: 'physical-setup' },
+      {
+        kind: 'paragraph',
+        text: 'A fixed vertical spindle cannot approach the unchanged part from world X just because a preview can. Actual cutting needs a separate physical setup: locate and secure the stock so the intended face or hole axis meets the spindle, using suitable jaws, an angle fixture or supported indexing hardware. Re-establish the work origin and tool offsets for that physical location. Check the stock, fixtures, holder, travel and approach clearances, and validate a program supported by that machine and post. No particular fixture, rotary capability or machine offsets are established by this example.',
+      },
+      {
+        kind: 'paragraph',
+        text: 'Flip side creates a related second-side setup; arbitrary machining direction supplies a setup frame at another angle. Neither this preview nor approval of its picture physically indexes or automatically re-places the stock. Tilted posting and stock simulation remain unavailable, so these paths cannot be sent for execution. The saved example does not authorize machine motion.',
+      },
       { kind: 'heading', text: 'Second side', anchor: 'second-side' },
       {
         kind: 'paragraph',
-        text: 'When the project already has a setup, New Setup also shows a Second Side section. Pick the first setup in "Second side of" and how the block was turned in "Turned about" (X - front and back swap, or Y - left and right swap). The stock, the corner, the work offset and the origin tabs then follow from the first side and are held until you set "Second side of" back to "Not a second side". If the first side cannot be turned that way, the section says why and Create Setup stays off.',
+        text: 'To machine the other side, select the first setup and click Flip side in the Setup ribbon. In the Work origin card, choose Turned about X or Y, check the stock and origin, then click OK.',
       },
     ],
     images: [
       {
         slot: 'setup-modal',
         file: 'setup-modal.webp',
-        alt: 'The New Setup window: fixture stack and default heights on the left, work offset, origin tabs and the stock-corner grid on the right',
-        captureNotes: 'New Setup modal open, 3x3 corner grid visible, a corner selected.',
+        alt: 'The New UI Work origin card in Properties with stock source choices',
+        captureNotes: 'New UI New setup card with the Stock section expanded.',
         status: 'done',
       },
     ],
@@ -146,7 +177,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'In the Setup modal, choose the offset from the "Setup work offset" dropdown. The design tree shows each setup\'s offset on its row.',
+          "In the Setup modal, choose the offset from the \"Setup work offset\" dropdown. The Browser shows each setup's offset on its row.",
           'Any setup can use any of the six offsets, including one that setups on another stock already use (each load of the machine bed can be G54). When the offset you pick is also used elsewhere, the modal says where. That works when the setups post as separate files; a Combined program refuses it.',
         ],
       },
@@ -178,26 +209,31 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     sections: [
       {
         kind: 'paragraph',
-        text: 'Stocks live in the Stock section of the design tree. The + Auto and + Fixed buttons on the section header add new ones, and both kinds coexist - every project starts with one auto stock. Double-click a stock name to rename it; the trash button on its row removes it.',
+        text: 'In Setup, select a setup in the Project tree and click Stock in the ribbon. Its Stock section opens in Properties. Auto sets margins around its parts; Fixed sets a block size. From part opens the New setup card with a source-part picker.',
       },
       {
         kind: 'steps',
         steps: [
-          'Auto stock: expand its node with the arrow to set the XY offset, Z top and Z bottom margins. Its box is derived from its member parts, so it re-wraps automatically when parts move or change. The expanded node lists the Member parts; assign parts with the stock dropdown on each part row.',
-          'Fixed stock: expand its node to type Width (X), Height (Y), Depth (Z) and the Pos X/Y/Z position. The same fields also appear in the Properties panel when the stock is selected.',
-          'To move a fixed stock in the viewport, press its "Move with gizmo" button and drag - the parts assigned to it ride along, so a fixed stock behaves like a rigid fixture. Press the button again to exit.',
-          'The padlock button ("Lock in place") locks a fixed stock where it is: a locked stock cannot be moved by the gizmo or by typed position until you unlock it.',
+          'Auto: set Sides, Top and Bottom margins in the Stock section. The box follows its parts as they move or change. For a flat drawing, Thickness sets the stock thickness.',
+          'Fixed: set Width X, Depth Y and Height Z, then Place X, Y and Z. Click Move stock to drag it in the view. Parts assigned to the block move with it.',
+          'From part: pick the source part in the New setup card. This is auto stock around the part bounds, with margins; it does not copy the exact solid shape. Place the work origin and click OK.',
+          'Lock holds a fixed stock in place. Unlock it before changing its place or using Move stock. Remove stock is at the foot of the Stock section.',
         ],
       },
       { kind: 'image', slot: 'stock-nodes' },
       { kind: 'image', slot: 'stock-gizmo-drag' },
+      { kind: 'heading', text: 'Stock shape: block, round bar, tube or model', anchor: 'stock-shape' },
+      {
+        kind: 'paragraph',
+        text: 'In Setup, a stock has a Shape: Block, Round bar (Outside diameter), Tube (Outside diameter and Inside diameter) or Model stock. Round stock runs along Z. Model stock is captured from a closed model: choose Capture model stock and select the model ("The model has no readable closed volume" means it cannot be used); select the model again to refresh the blank. Roughing and heightmap simulation keep the upper envelope of round or model stock; voxel simulation keeps cavities.',
+      },
     ],
     images: [
       {
         slot: 'stock-nodes',
         file: 'stock-nodes.webp',
-        alt: 'The Stock section of the design tree with an expanded auto stock and an expanded fixed stock',
-        captureNotes: 'Design tree Stock section with one auto stock expanded (offset fields plus member list) and one fixed stock expanded (W/H/D and position fields, with its gizmo, lock and remove buttons on the row).',
+        alt: 'The New UI setup Stock section with Auto, Fixed and From part choices',
+        captureNotes: 'New UI Setup stock card at 1920x1080 dark.',
         status: 'done',
       },
       {
@@ -208,7 +244,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         status: 'done',
       },
     ],
-    keywords: 'stock auto fixed named block size offset margin derive wrap fixture move gizmo add lock unlock padlock rename remove',
+    keywords: 'stock from part auto fixed named block size offset margin derive wrap fixture move gizmo add lock unlock padlock rename remove',
     contextKeys: ['mode:setup'],
     relatedTopicIds: ['stock-membership', 'setup-wcs', 'workholding'],
     sinceVersion: '0.36.0',
@@ -217,22 +253,22 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'stock-membership',
     title: 'Which stock owns a part',
     category: 'setups-stock-wcs',
-    summary: 'Every part row in the design tree shows the stock that owns it, and a dropdown on the row reassigns or excludes it.',
+    summary: 'A setup owns stock. A part instance in that setup shows which stock it uses and can move to another stock.',
     sections: [
       {
         kind: 'paragraph',
-        text: 'Each part row in the Geometry section carries a stock dropdown showing its resolved owner. Parts you have not assigned fall into the default auto stock automatically; a small lock icon marks a part whose assignment was set by hand, which automatic assignment will never move. A part marked as Workholding has no stock dropdown - it is never stock.',
+        text: 'In the Setup Project tree, click a part under a setup to open its Properties card. Under Stock, the picker names the stock and setup it uses. A body marked as holding is a fixture, never a stock member.',
       },
       {
         kind: 'paragraph',
-        text: 'When you import a part into a project that has a fixed stock or a second auto stock, the app asks which stock the new part should join: pick a stock by name, Auto (default), or None. Closing the question with X or Escape picks Auto. You can change the choice later from the part row dropdown.',
+        text: 'Import part offers a stock choice when the project has more than one place for the part. Pick the stock by name or choose New stock. The part lands in that stock and its setup.',
       },
       {
         kind: 'steps',
         steps: [
-          'Pick a named stock (auto or fixed) from the dropdown to assign the part to it.',
-          'Pick None to exclude the part from all stock. An operation on an excluded part fails with a clear error instead of guessing a stock.',
-          'A modeled body can be used as stock the same way: add an auto stock with the + Auto button, then point the body\'s dropdown at it. The stock\'s box follows the body\'s live shape and updates on every model edit.',
+          'Choose a stock in the part card to move the part to that setup. Choose New stock to make a new auto stock and setup for it.',
+          'To take a part out of stock, select the setup and open Stock. Under Parts in stock, click the remove button beside the part.',
+          'To size stock from an imported or modeled part, choose From part in the setup Stock section, pick the part, set the work origin and click OK. The new auto stock follows the part bounds.',
         ],
       },
       { kind: 'image', slot: 'membership-dropdown' },
@@ -241,8 +277,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'membership-dropdown',
         file: 'membership-dropdown.webp',
-        alt: 'A part row in the design tree with its stock dropdown open',
-        captureNotes: 'Design tree Geometry section, one part row with the stock dropdown open showing None plus the named stocks; ideally a second row showing the lock icon.',
+        alt: 'The New UI part Properties card with its Stock picker',
+        captureNotes: 'New UI part instance selected under its setup, Stock section open.',
         status: 'done',
       },
     ],
@@ -257,10 +293,12 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     category: 'setups-stock-wcs',
     summary: 'Import your vise, jaws or clamps as a part and turn on Workholding: the body is drawn as a fixture, is never stock or a cut, toolpaths keep clear of it, and Seat in vise places parts against it.',
     sections: [
+      { kind: 'heading', text: 'Starter vises', anchor: 'starter-vises' },
+      { kind: 'paragraph', text: 'In Setup, open the Workholding menu and choose Starter vises. Pick a picture to place the vise exactly as importing its workholding file: one undo step, ready to move or close on a part. Options: Low-profile vise 200 mm, Mini vise 200 mm, Modular vise 128 mm, Modular vise 134 mm, Single-station inch mounting (0-250 mm opening), Single-station metric mounting (0-250 mm opening), and Screw vise 163 mm. The generic STEP sources remain available in examples/workholding in the source download. These models describe workholding geometry and jaw travel; they do not operate a machine.' },
       {
         kind: 'steps',
         steps: [
-          'Import the vise or clamp model like any part, then select it and tick Workholding in the Properties panel.',
+          "Import the vise or clamp model like any part, then select it and tick Workholding in the Properties card.",
           'The body moves into a Workholding group in the Geometry section, is drawn in its own fixture color, and loses its stock dropdown: a workholding body is never stock and never a cut source.',
           'Untick Workholding to make it an ordinary part again.',
         ],
@@ -285,12 +323,12 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'workholding-props',
         file: 'workholding-props.webp',
-        alt: 'An imported vise marked as Workholding: its Workholding group in the design tree and the Workholding checkbox with Seat in vise in Properties',
-        captureNotes: 'The main window with an imported vise (bench-vise.stl) selected and Workholding ticked: the Geometry section showing the Workholding group, the viewport showing the vise in its fixture color around the part, and the Properties panel showing Stock None and the Workholding On checkbox with the Seat in vise button.',
+        alt: "An imported vise marked as Workholding: its Workholding group in the Browser and the Workholding checkbox with Seat in vise in Properties",
+        captureNotes: "The main window with an imported vise (bench-vise.stl) selected and Workholding ticked: the Geometry section showing the Workholding group, the viewport showing the vise in its fixture color around the part, and the Properties card showing Stock None and the Workholding On checkbox with the Seat in vise button.",
         status: 'done',
       },
     ],
-    keywords: 'workholding vise vice clamp jaw fixture import model seat in vise mate contact collision clearance never stock never cut',
+    keywords: 'workholding starter vises low-profile mini modular single-station screw vise vice clamp jaw fixture import model seat in vise mate contact collision clearance never stock never cut',
     contextKeys: ['panel:properties:geometry', 'workspace:cam'],
     relatedTopicIds: ['fixture-stack-cam-grid', 'stocks-auto-fixed', 'rub-warnings'],
     sinceVersion: '0.36.0',
@@ -316,7 +354,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'In the Properties panel, an operation\'s Heights group shows each plane\'s WCS value and marks it Smart or overridden; the Clearance, Retract and Feed values can be typed over there. When an operation\'s safety heights no longer follow the setup, a "Reset safety to setup" button puts them back.',
+        text: "In the Properties card, an operation's Heights group shows each plane's WCS value and marks it Smart or overridden; the Clearance, Retract and Feed values can be typed over there. When an operation's safety heights no longer follow the setup, a \"Reset safety to setup\" button puts them back.",
       },
       {
         kind: 'tip',
@@ -352,7 +390,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     sections: [
       {
         kind: 'paragraph',
-        text: 'When an operation generates, it records what you asked for and the WCS Z and machine Z each plane resolved to. The Properties panel Heights group shows resolved WCS reference values, not the Z of every generated entry or link. Actual travel also depends on remaining stock, the operation family and modeled workholding.',
+        text: "When an operation generates, it records what you asked for and the WCS Z and machine Z each plane resolved to. The Properties card Heights group shows resolved WCS reference values, not the Z of every generated entry or link. Actual travel also depends on remaining stock, the operation family and modeled workholding.",
       },
       {
         kind: 'paragraph',
@@ -364,8 +402,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'resolved-heights',
         file: 'resolved-heights.webp',
-        alt: 'The Heights group in the operation Properties panel with each plane\'s WCS value',
-        captureNotes: 'Properties panel for a ready (generated) operation, Summary and Heights groups showing: Status ready, then the Heights rows (Clearance, Retract, Feed, Top, Bottom Height) each with its WCS value and Smart marker.',
+        alt: "The Heights group in the operation Properties card with each plane's WCS value",
+        captureNotes: "Properties card for a ready (generated) operation, Summary and Heights groups showing: Status ready, then the Heights rows (Clearance, Retract, Feed, Top, Bottom Height) each with its WCS value and Smart marker.",
         status: 'done',
       },
     ],
@@ -383,7 +421,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Select a generated operation in the design tree. The colored sheets show its resolved reference planes, not every actual entry, local link or clamp-crossing height.',
+          "Select a generated operation in the Browser. The colored sheets show its resolved reference planes, not every actual entry, local link or clamp-crossing height.",
           'Press the Display mode button (the cube with a gear beside the view cube) to open the Display Mode flyout.',
           'Check "Height planes" to turn the plane display on. Each plane is drawn as a faint tinted sheet with a dashed outline and center cross in its color.',
           'Use the per-plane checkboxes - Clearance, Retract, Feed Height, Top of Stock, Bottom of Cut, each with its color dot - to show only the planes you care about.',

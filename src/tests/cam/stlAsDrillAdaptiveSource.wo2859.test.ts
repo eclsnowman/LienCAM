@@ -514,12 +514,13 @@ describe('WO-2859: an Adaptive picked under All Parts keeps its STL source bindi
     await act(async () => { await useCamStore.getState().loadMeshEdgeChains(COPY_ID) })
   }
 
-  /** Create, edit Save and reopen each keep exactly `bound` and cut exactly
-   *  the bores at `centres`. */
+  /** All stages preserve the binding. Create resolves the heights required by
+   *  edit Save; only the second-copy representative regenerates after that Save. */
   async function holdsThroughSaveAndReopen(
     boreId: string,
     bound: Array<{ geometryId: string; geometryName: string }>,
     centres: Array<{ x: number; y: number }>,
+    generateEveryStage = false,
   ): Promise<void> {
     expect(savedParams().geometryId).toBe('__all__')
     expect(savedParams().loopIds).toEqual([boreId])
@@ -528,7 +529,7 @@ describe('WO-2859: an Adaptive picked under All Parts keeps its STL source bindi
 
     await editAndSave()
     expect(savedParams().meshChainSources).toEqual({ [boreId]: bound })
-    await computeReady(centres)
+    if (generateEveryStage) await computeReady(centres)
 
     await reloadProject()
     expect(savedParams().meshChainSources).toEqual({ [boreId]: bound })
@@ -552,7 +553,7 @@ describe('WO-2859: an Adaptive picked under All Parts keeps its STL source bindi
   it('cuts only the SECOND plate when the copy\'s bore row is ticked, through Create, edit Save and reopen', async () => {
     await twoPlates()
     const boreId = await pickBoreUnderAllParts([1])
-    await holdsThroughSaveAndReopen(boreId, [PLATE_COPY], [{ x: 80, y: 3 }])
+    await holdsThroughSaveAndReopen(boreId, [PLATE_COPY], [{ x: 80, y: 3 }], true)
   })
 
   it('cuts both plates when both bore rows are ticked, through Create, edit Save and reopen', async () => {
@@ -786,6 +787,9 @@ describe('WO-2859: an Adaptive picked under All Parts keeps its STL source bindi
   it('drops a saved binding outside the saved selection when the operation is opened for edit', async () => {
     await twoPlates()
     await pickBoreUnderAllParts([0])
+    // Corrupt a completed saved operation, not a generation still publishing
+    // progress and invalidating the edit dialog's debounced height preview.
+    await computeReady([{ x: 0, y: 3 }])
     const boreId = boreChain().id
     // An operation whose saved binding names a chain it no longer selects.
     act(() => {
@@ -811,7 +815,8 @@ describe('WO-2859: an Adaptive picked under All Parts keeps its STL source bindi
     fireEvent.click(screen.getByTestId('op-loops-clear'))
     fireEvent.click(boreRow(1))
     expect(boreRow(0).checked).toBe(false)
-    await waitFor(() => expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled,
+      document.getElementById('op-create-reason')?.textContent ?? '').toBe(false))
     fireEvent.click(screen.getByTestId('op-create'))
     expect(savedParams().loopIds).toEqual([boreId])
     expect(savedParams().meshChainSources).toEqual({ [boreId]: [PLATE_COPY] })

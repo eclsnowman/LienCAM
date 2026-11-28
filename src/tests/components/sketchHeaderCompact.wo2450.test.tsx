@@ -20,7 +20,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox')
+const { SketchToolbox } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { createBlankSketch } = await import('../../lib/sketch/blankSketch')
 const { WorkbenchToolRail } = await import('../../components/model3d/workbench/WorkbenchToolRail')
@@ -34,16 +34,19 @@ describe('WO-2450 sketch header', () => {
   it('CAM host: Finish and Cancel buttons are the first actions, Not solved chip kept', () => {
     act(() => {
       useCamStore.setState({
-        activeSketch: createBlankSketch('layer-wo2450', () => 'wo2450'),
+        workspace: 'cam',
+        viewer: { ...useCamStore.getState().viewer, mode: 'sketch' },
+        activeSketch: { ...createBlankSketch('layer-wo2450', () => 'wo2450'), entities: [{ id: 'line1', kind: 'line', construction: false, layerId: 'layer-wo2450', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } }] },
         sketchSolveStatus: null,
       })
     })
-    const { container } = render(<SketchToolbox />)
-    const sticky = container.querySelector('.sketch-finish-sticky') as HTMLElement
-    expect(sticky).not.toBeNull()
-    expect(within(sticky).getByRole('button', { name: 'Finish' })).toBeTruthy()
-    expect(within(sticky).getByRole('button', { name: 'Cancel' })).toBeTruthy()
-    expect(screen.getByTestId('cam-sketch-dof-chip').textContent).toContain('Not solved')
+    render(<SketchToolbox />)
+    // Owner 2026-10-31: Finish / Cancel moved to the New UI Sketch card header;
+    // the definition chip lives in the strip. A nonempty sketch has no solve yet.
+    const card = screen.getByTestId('ui2-properties')
+    expect(within(card).getByTestId('sketch-finish').textContent).toContain('Finish')
+    expect(within(card).getByTestId('sketch-cancel').textContent).toContain('Cancel')
+    expect(screen.getByTestId('sketch-definition').textContent).toContain('Not solved')
   })
 
   it('Model host: Finish and Cancel buttons are the first actions', () => {

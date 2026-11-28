@@ -823,7 +823,7 @@ export function wrapLiftedAsBlock(
   const newId = opts.newId ?? (() => crypto.randomUUID())
   // Scratch sketch of the loose lift; group ALL of it into one block.
   const scratch: Sketch = {
-    id: 'lift', layerId: 'lift',
+    id: 'lift', layers: [], currentLayerId: 'lift',
     entities: [...entities], constraints: [...constraints], dimensions: [],
     solveStatus: null,
   }

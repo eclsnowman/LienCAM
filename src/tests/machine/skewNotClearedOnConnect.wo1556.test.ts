@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1556: a connect must not FAIL to clear a stale skew.
@@ -56,10 +57,10 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
   const { join } = await import('node:path')
   const framesPath = join(
     process.cwd(),
-    'src', 'tests', 'evidence', 'SESSION-2026-09-14', 'machine-2026-09-14',
+    'src', 'tests', 'fixtures', 'SESSION-2026-09-14', 'machine-2026-09-14',
     'session.ws-frames.ndjson',
   )
-  const frames = readFileSync(framesPath, 'utf8').split('\n').filter(Boolean).map((line) => {
+  const frames = readFileSync(fixturePath(framesPath), 'utf8').split('\n').filter(Boolean).map((line) => {
     const outer = JSON.parse(line) as { dir?: string; payload?: string }
     return { dir: outer.dir, message: outer.payload ? JSON.parse(outer.payload) as BridgeMessage : null }
   })

@@ -172,7 +172,7 @@ describe('large lifted import: partitioned solve under the fixed WASM heap', () 
     expect(lifted.entities.length).toBeGreaterThan(300) // the OOM regime
 
     const sketch: Sketch = {
-      id: 'sk', layerId: layerWithLoops.id,
+      id: 'sk', layers: [{ id: layerWithLoops.id, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerWithLoops.id,
       entities: lifted.entities, constraints: lifted.constraints,
       dimensions: [], solveStatus: null,
     }

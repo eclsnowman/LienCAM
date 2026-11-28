@@ -64,7 +64,7 @@ describe('SolidsWorkbenchPage bodies panel + export rider (WO UI-7, BK-40)', () 
     fireEvent.click(screen.getByTestId('feature-row-suppress-F1'))
     await waitFor(() => expect(hooks().dag.getNode('F1')!.suppressed).toBe(true))
 
-    expect(screen.queryByTestId('body-visible-F1')).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('body-visible-F1')).toBeNull())
     expect((screen.getByTestId('workbench-export-step') as HTMLButtonElement).disabled).toBe(true)
 
     fireEvent.click(screen.getByTestId('feature-row-suppress-F1'))
@@ -83,7 +83,7 @@ describe('SolidsWorkbenchPage bodies panel + export rider (WO UI-7, BK-40)', () 
     fireEvent.click(screen.getByTestId('rollback-marker-up'))
     await waitFor(() => expect(hooks().dag.isRolledBack('F1')).toBe(true))
 
-    expect(screen.queryByTestId('body-visible-F1')).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('body-visible-F1')).toBeNull())
     await waitFor(() => expect(hooks().getBodyHandle('F1')).toBeUndefined())
     expect((screen.getByTestId('workbench-export-step') as HTMLButtonElement).disabled).toBe(true)
     // Absent, not stale: no re-invocation from the rollback itself.

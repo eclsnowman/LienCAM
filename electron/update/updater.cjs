@@ -18,10 +18,29 @@ const { compareVersions } = require('./version.cjs')
 
 const REPO = 'eclsnowman/LienCAM'
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=20`
-const RELEASE_PAGE_PREFIX = `https://github.com/${REPO}/releases/tag/`
 const SUMS_NAME = 'SHA256SUMS.txt'
 const MAX_SUMS_BYTES = 64 * 1024
 const PROGRESS_STEP = 1024 * 1024
+// WO-3365 O5: the window's MB, speed and time left move at least twice a second while bytes arrive.
+const PROGRESS_INTERVAL_MS = 500
+const MAX_NOTES_CHARS = 20000
+
+/**
+ * The release feed's addresses. Normally GitHub; a test profile may point LIENCAM_UPDATE_FEED
+ * at a local stand-in (WO-3365 decision (b): the install is proved against a local fake feed,
+ * never a test release on the public repository). The checksum gate is the same either way.
+ */
+function feedUrls(feed) {
+  const base = typeof feed === 'string' && /^https?:\/\/[^\s]+$/.test(feed) ? feed.replace(/\/+$/, '') : null
+  const api = base ? `${base}/repos/${REPO}` : `https://api.github.com/repos/${REPO}`
+  const web = base ? `${base}/${REPO}` : `https://github.com/${REPO}`
+  return {
+    list: base ? `${api}/releases?per_page=20` : RELEASES_API,
+    byTag: (tag) => `${api}/releases/tags/${encodeURIComponent(tag)}`,
+    pagePrefix: `${web}/releases/tag/`,
+    downloadPrefix: (tag) => `${web}/releases/download/${tag}/`,
+  }
+}
 
 /** What this running copy is, which decides the release file it needs and what "install" means. */
 function buildKind({ platform, packaged, portableFile, appImage }) {
@@ -57,23 +76,24 @@ function releaseVersion(tag) {
   return String(tag).replace(/^v/, '')
 }
 
-function isPublished(release) {
+function isPublished(release, urls = feedUrls(null)) {
   return release && typeof release === 'object' && release.draft === false &&
     typeof release.published_at === 'string' && release.published_at !== '' &&
     typeof release.tag_name === 'string' && typeof release.html_url === 'string' &&
-    release.html_url.startsWith(RELEASE_PAGE_PREFIX) && Array.isArray(release.assets)
+    release.html_url.startsWith(urls.pagePrefix) && Array.isArray(release.assets)
 }
 
-function downloadPrefix(tag) {
-  return `https://github.com/${REPO}/releases/download/${tag}/`
-}
-
-function findAsset(release, name) {
+function findAsset(release, name, urls = feedUrls(null)) {
   if (!name) return null
   const asset = release.assets.find((candidate) => candidate && candidate.name === name)
   if (!asset || typeof asset.browser_download_url !== 'string') return null
-  if (!asset.browser_download_url.startsWith(downloadPrefix(release.tag_name))) return null
+  if (!asset.browser_download_url.startsWith(urls.downloadPrefix(release.tag_name))) return null
   return asset
+}
+
+/** WO-3365 O3: the release notes the update window shows (plain text; the renderer never parses HTML). */
+function releaseNotes(release) {
+  return typeof release.body === 'string' ? release.body.slice(0, MAX_NOTES_CHARS) : ''
 }
 
 function reasonOf(error) {
@@ -114,7 +134,12 @@ async function hashFile(fs, file) {
  *   quit             () => void, closes the app (app.quit)
  *   relaunch         (execPath) => void, restarts from execPath (app.relaunch + app.exit)
  *   showItemInFolder, openPath   shell
- *   emitProgress     ({ version, received, total }) => void
+ *   emitProgress     ({ version, received, total }) => void, at least every 500 ms while bytes arrive
+ *   now              () => ms clock for the progress cadence (Date.now)
+ *   feed             a local stand-in for the GitHub release feed (test profiles only; see feedUrls)
+ *   showInstallWindow ({ version, file }) => Promise<{ installerStarted(pid), cancel() } | null>, Windows
+ *                    installer only (WO-3365 O7): a LienCAM window that shows the install until the new
+ *                    copy opens; a window that cannot open never holds the install
  *   fs               node:fs/promises (tests may pass a wrapper)
  *   defer            (fn) => void, runs after the IPC reply (setTimeout in the app)
  */
@@ -123,6 +148,8 @@ function createUpdateRoute(options) {
   const fs = options.fs ?? fsp
   const kind = buildKind(options)
   const defer = options.defer ?? ((fn) => setTimeout(fn, 250))
+  const now = options.now ?? Date.now
+  const urls = feedUrls(options.feed)
   let ready = null
   let downloading = false
   let installing = null // the install in flight, so a second click joins it
@@ -170,7 +197,7 @@ function createUpdateRoute(options) {
 
   /** The newest published release newer than this copy, or why there is none. */
   async function check() {
-    const list = await attempt(() => getJson(RELEASES_API),
+    const list = await attempt(() => getJson(urls.list),
       () => 'LienCAM could not reach GitHub to check for updates; it keeps working as it is.')
     if (!list.ok) return { status: 'offline', message: list.message }
     const releases = list.value
@@ -179,13 +206,13 @@ function createUpdateRoute(options) {
     }
     let newest = null
     for (const release of releases) {
-      if (!isPublished(release)) continue
+      if (!isPublished(release, urls)) continue
       if ((compareVersions(release.tag_name, options.currentVersion) ?? 0) <= 0) continue
       if (!newest || (compareVersions(release.tag_name, newest.tag_name) ?? 0) > 0) newest = release
     }
     if (!newest) return { status: 'current', version: options.currentVersion }
     const version = releaseVersion(newest.tag_name)
-    const asset = findAsset(newest, assetNameFor(kind, version, options.arch))
+    const asset = findAsset(newest, assetNameFor(kind, version, options.arch), urls)
     return {
       status: 'available',
       tag: newest.tag_name,
@@ -195,6 +222,7 @@ function createUpdateRoute(options) {
       releaseUrl: newest.html_url,
       assetName: asset ? asset.name : null,
       size: asset && Number.isFinite(asset.size) ? asset.size : null,
+      notes: releaseNotes(newest),
       ...(kind === 'source' ? { message: 'This copy of LienCAM runs from source; update it with git pull, not from releases.' } : {}),
       ...(kind !== 'source' && !asset ? { message: `LienCAM ${version} has no download for this computer; the release page has every file: ${newest.html_url}` } : {}),
     }
@@ -207,6 +235,8 @@ function createUpdateRoute(options) {
     const hash = createHash('sha256')
     let received = 0
     let reported = 0
+    let reportedAt = now()
+    quietly(() => options.emitProgress?.({ version, received, total }))
     const handle = await fs.open(part, 'w')
     try {
       const reader = response.body.getReader()
@@ -217,8 +247,9 @@ function createUpdateRoute(options) {
         hash.update(chunk)
         await handle.write(chunk)
         received += chunk.length
-        if (received - reported >= PROGRESS_STEP) {
+        if (received - reported >= PROGRESS_STEP || now() - reportedAt >= PROGRESS_INTERVAL_MS) {
           reported = received
+          reportedAt = now()
           quietly(() => options.emitProgress?.({ version, received, total }))
         }
       }
@@ -249,16 +280,16 @@ function createUpdateRoute(options) {
     let part = null
     try {
       const version = releaseVersion(tag)
-      const fetched = await attempt(() => getJson(`https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`),
+      const fetched = await attempt(() => getJson(urls.byTag(tag)),
         (reason) => `LienCAM could not reach GitHub to download the update (${reason}); nothing was changed.`)
       if (!fetched.ok) return fetched
       const release = fetched.value
-      if (!isPublished(release) || release.tag_name !== tag) {
+      if (!isPublished(release, urls) || release.tag_name !== tag) {
         return { ok: false, message: `LienCAM ${version} is not a published release, so nothing was downloaded.` }
       }
-      const asset = findAsset(release, assetNameFor(kind, version, options.arch))
+      const asset = findAsset(release, assetNameFor(kind, version, options.arch), urls)
       if (!asset) return { ok: false, message: `LienCAM ${version} has no download for this computer; the release page has every file: ${release.html_url}` }
-      const sumsAsset = findAsset(release, SUMS_NAME)
+      const sumsAsset = findAsset(release, SUMS_NAME, urls)
       if (!sumsAsset) return { ok: false, message: `LienCAM ${version} has no published ${SUMS_NAME}, so its download cannot be checked and was not made.` }
 
       const sums = await attempt(async () => {
@@ -299,13 +330,30 @@ function createUpdateRoute(options) {
     }
   }
 
+  /**
+   * WO-3365 O7: opens the LienCAM install window before this copy closes, so something
+   * LienCAM-owned shows progress from the press until the new window. It is a nicety:
+   * a window that cannot open, or throws, is logged and the install goes on as before.
+   */
+  async function openInstallWindow(file, version) {
+    if (typeof options.showInstallWindow !== 'function') return null
+    const opened = await attempt(() => options.showInstallWindow({ version, file }), (reason) => reason)
+    if (!opened.ok) {
+      console.warn(`[LienCAM] update: the install window did not open (${opened.message})`)
+      return null
+    }
+    return opened.value ?? null
+  }
+
   /** Starts the installer; resolves only once the OS reports it started ('spawn') or could not ('error'). */
   function startInstaller(file, version) {
     const couldNot = (reason) => `LienCAM could not start the installer for ${version} (${reason}); this copy is unchanged and keeps running.`
     return new Promise((resolve) => {
       let child
       try {
-        child = options.spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' })
+        const args = ['/S', '--updated', '--force-run']
+        if (options.userDataOverride) args.push(require('./profile.cjs').profileArgument(options.userDataOverride))
+        child = options.spawn(file, args, { detached: true, stdio: 'ignore' })
       } catch (error) {
         resolve({ ok: false, message: couldNot(reasonOf(error)) })
         return
@@ -313,7 +361,7 @@ function createUpdateRoute(options) {
       child.once('error', (error) => resolve({ ok: false, message: couldNot(reasonOf(error)) }))
       child.once('spawn', () => {
         quietly(() => child.unref())
-        resolve({ ok: true })
+        resolve({ ok: true, pid: child.pid })
       })
     })
   }
@@ -350,6 +398,12 @@ function createUpdateRoute(options) {
       ready = null
       return { ...(await fail(file, `The downloaded LienCAM ${version} changed on disk since it was checked, so it was deleted and nothing was installed.`)), downloadAgain: true }
     }
+    if ((ready.kind === 'installer' || ready.kind === 'appimage') && typeof options.askToClose === 'function') {
+      // P7-1: the unsaved-project question comes before the bridge stops or the installer
+      // starts, so Cancel leaves this copy exactly as it was.
+      const asked = await attempt(() => options.askToClose(), (reason) => reason)
+      if (!asked.ok || asked.value !== true) return { ok: false, message: 'Install cancelled; the project is not saved.' }
+    }
     if (ready.kind === 'installer' || ready.kind === 'appimage') {
       // Read right before replacing this copy, after the re-hash, so a program started
       // meanwhile still holds the install (the order: never while a program runs).
@@ -359,20 +413,34 @@ function createUpdateRoute(options) {
       if (running.value) {
         return { ok: false, message: 'LienCAM does not install an update while a program is running; finish or stop the program, then install.' }
       }
+    }
+    // The window opens before the bridge stops, so it is on screen while this copy closes.
+    const installWindow = ready.kind === 'installer' ? await openInstallWindow(file, version) : null
+    const closeInstallWindow = () => { if (installWindow) quietly(() => installWindow.cancel()) }
+    if (ready.kind === 'installer' || ready.kind === 'appimage') {
       // Fix round 5: the one shutdown every install-and-restart path takes. The installer
       // starts, and the AppImage is swapped, only once the machine bridge has exited.
       const stopped = await attempt(() => options.shutdown(),
         (reason) => `LienCAM could not close the machine bridge (${reason}), so it did not install; this copy is unchanged.`)
-      if (!stopped.ok) return stopped
+      if (!stopped.ok) {
+        closeInstallWindow()
+        return stopped
+      }
       if (stopped.value !== true) {
+        closeInstallWindow()
         return { ok: false, message: 'The machine bridge did not close, so LienCAM did not install; this copy is unchanged. Close LienCAM, start it again, then install.' }
       }
     }
     if (ready.kind === 'installer') {
       const started = await startInstaller(file, version)
       if (!started.ok) {
+        closeInstallWindow()
         quietly(() => options.resume())
         return started
+      }
+      if (installWindow) {
+        await attempt(() => installWindow.installerStarted(started.pid), (reason) => reason)
+          .then((told) => { if (!told.ok) console.warn(`[LienCAM] update: the install window was not told (${told.message})`) })
       }
       defer(() => quietly(() => options.quit()))
       return { ok: true, restarting: true, message: `Installing LienCAM ${version}; LienCAM and the machine bridge close now and LienCAM starts again when the installer finishes.` }

@@ -1,17 +1,7 @@
 // @vitest-environment jsdom
 //
-// WO-1524 / BUG-527 (family K12b), Tier 2: rendered PropertiesPanel on a real
-// fill-mode NestRecord that has been saved and reopened (no modal session state).
-//
-// The modal's NestResultSummary (NestModal.tsx:1006-1063) already branches on
-// isExactChoice(lastCalcSolver): in EXACT modes it shows "<placed> / <requested>";
-// in FILL mode (fixSheet) source.quantity is only a RATIO, so it shows just the
-// placed count. PropertiesPanel's persisted-record summary never adopted that
-// distinction and rendered "15 / 3" for a 1:2 ratio pack that placed 5 rings +
-// 10 tiles -- a nonsense shortfall against the raw ratio sum.
-//
-// This file fails on main before the fix (fill mode renders "15 / 3") and passes
-// after (fill mode renders "15"; exact mode is byte-identical to today).
+// Owner 2026-10-31 / ADR-0040: the New UI Nest summary reports actual placed
+// instances in every mode; Classic's requested-count readout was removed.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act } from '@testing-library/react'
@@ -31,7 +21,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { PropertiesPanel } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -90,7 +80,7 @@ function seedSelectedNest(nest: NestRecord) {
 /** The value cell of the "Placed" summary row. */
 function placedValue(): HTMLElement {
   const label = screen.getByText('Placed')
-  const value = label.parentElement?.querySelector('.props-value')
+  const value = label.closest('.kit-proprow')?.querySelector('.ui2-readout')
   if (!value) throw new Error('Placed value cell not found')
   return value as HTMLElement
 }
@@ -109,7 +99,7 @@ describe('WO-1524: PropertiesPanel Placed summary honours solver exact-vs-fill',
     const cell = placedValue()
     expect(cell.textContent).toBe('15')
     expect(cell.textContent).not.toContain('/')
-    expect(cell.getAttribute('data-tooltip')).not.toMatch(/vs requested/i)
+    expect((cell.getAttribute('data-tooltip') ?? '')).not.toMatch(/vs requested/i)
   })
 
   it('fill mode never shows a "(N left)" shortfall suffix against the ratio sum', () => {
@@ -126,7 +116,7 @@ describe('WO-1524: PropertiesPanel Placed summary honours solver exact-vs-fill',
     expect(cell.textContent).not.toContain('left')
   })
 
-  it('exact-quantity mode is unchanged: "<placed> / <requested> (N left)"', () => {
+  it('exact-quantity mode reports actual instances, without a requested-count readout', () => {
     seedSelectedNest(makeNest({
       solver: { kind: 'fixSheetExact' },
       placements: [placement('g-ring', 'r-0', 0, 0), placement('g-tile', 't-0', 20, 0)],
@@ -134,11 +124,11 @@ describe('WO-1524: PropertiesPanel Placed summary honours solver exact-vs-fill',
     }))
     render(<PropertiesPanel />)
     const cell = placedValue()
-    expect(cell.textContent).toBe('2 / 3 (1 left)')
-    expect(cell.getAttribute('data-tooltip')).toBe('Placed instances vs requested quantity')
+    expect(cell.textContent).toBe('2')
+    expect(cell.textContent).not.toContain('/')
   })
 
-  it('exact-quantity mode with no leftover keeps the bare placed/requested form', () => {
+  it('exact-quantity mode with no leftover reports the placed count', () => {
     seedSelectedNest(makeNest({
       solver: { kind: 'fixSheetExact' },
       placements: [
@@ -148,10 +138,10 @@ describe('WO-1524: PropertiesPanel Placed summary honours solver exact-vs-fill',
       ],
     }))
     render(<PropertiesPanel />)
-    expect(placedValue().textContent).toBe('3 / 3')
+    expect(placedValue().textContent).toBe('3')
   })
 
-  it('fixQtyRatio is EXACT (ratio is a sheet aspect, qty is a requested count) -- matches isExactChoice', () => {
+  it('fixQtyRatio reports actual placed instances too', () => {
     // The engine's fixQtyRatio packs the EXACT requested quantities at a fixed
     // sheet aspect (solver.ts:455-489, HANDOFF). isExactChoice treats it as exact,
     // so the persisted-record path must too.
@@ -164,7 +154,7 @@ describe('WO-1524: PropertiesPanel Placed summary honours solver exact-vs-fill',
       ],
     }))
     render(<PropertiesPanel />)
-    expect(placedValue().textContent).toBe('3 / 3')
+    expect(placedValue().textContent).toBe('3')
   })
 
   it('reopening the record does not change stored sources quantities or placements', () => {

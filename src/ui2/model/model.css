@@ -1,0 +1,245 @@
+/* WO-3310: layout of the Model Browser header and groups, the feature card and the history strip.
+   Colours and sizes come from the theme tokens only (spec 4); the kit parts carry their own look. */
+
+/* chrome icon buttons (spec 6.6): monochrome, 26 square, never under the hit floor */
+.ui2-model-iconbtn { display: inline-grid; place-items: center; flex: none; width: max(26px, var(--hit, 20px)); height: max(26px, var(--hit, 20px)); padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--tx2); cursor: pointer; }
+.ui2-model-iconbtn:hover, .ui2-model-iconbtn[aria-pressed='true'] { background: var(--ctl-hover); color: var(--tx); }
+.ui2-model-iconbtn:focus-visible, .ui2-model-title:focus-visible, .ui2-model-pick[role='button']:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+
+/* menus (spec 6.9): a card without header or footer, rows 26 */
+.ui2-model-menuwrap { position: relative; display: inline-flex; min-width: 0; }
+.kit-ctxmenu.ui2-model-menu { display: block; min-width: 160px; max-height: 70vh; overflow: auto; padding: var(--sp2) 0; }
+.ui2-model-menuitem { display: block; width: 100%; min-height: max(26px, var(--hit, 20px)); padding: 0 var(--sp5); border: 0; background: transparent; color: var(--tx); font: inherit; font-size: var(--f-body); text-align: left; white-space: nowrap; cursor: pointer; }
+/* WO-3384: hover and the current part are the kit menu row's (.kit-menuitem) */
+
+/* the Browser header: the model's name is the card title and opens the model menu */
+.ui2-model-title { display: block; max-width: 100%; min-height: max(26px, var(--hit, 20px)); padding: 0; overflow: hidden; border: 0; background: transparent; color: var(--tx); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.ui2-model-rename { min-width: 0; }
+.ui2-model-search { padding: var(--sp3) var(--sp4); border-bottom: 1px solid var(--b3); }
+.ui2-model-hint { margin: 0; padding: var(--sp3) var(--sp5); color: var(--tx3); font-size: var(--f-body); }
+
+/* the Model Browser: rows run to the card's edges (spec 6.3: no padding around sections) */
+.ui2-shell[data-workspace='model'] [data-ui2-card='browser'] .kit-card-body { padding: 0; }
+.ui2-shell[data-workspace='model'] [data-ui2-card='browser'] .ui2-sections { gap: 0; padding: var(--sp2) 0; }
+
+/* the title's name button ends a long name with its own ellipsis; the title lets the model menu out */
+.kit-card-headcontent:has([data-testid='model-switcher']) { flex: 0 1 auto; overflow: visible; font: 600 var(--f-title)/var(--lh-single) var(--sans); }
+.ui2-model-rename { display: block; }
+.kit-card-headcontent [data-testid='model-switcher'], .kit-card-headcontent .ui2-model-menuwrap { display: flex; min-width: 0; max-width: 100%; }
+
+/* Browser groups (spec 6.7): the group row's name is 600 with the count as meta; the chevron keeps the hit floor */
+.ui2-model-group > .kit-browserrow .kit-browserrow-name { font-weight: 600; }
+.ui2-model-group > .kit-browserrow > .kit-browserrow-chevron { width: max(16px, var(--hit, 20px)); height: max(16px, var(--hit, 20px)); margin: 0 calc((16px - max(16px, var(--hit, 20px))) / 2); }
+
+/* the feature card: a whole kit card in the Properties slot */
+.ui2-model-card { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.ui2-model-card > .kit-card { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.ui2-model-card .kit-card-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0; }
+/* review B-19: an Inspect tool draws its old panel into this slot; give it the kit card inset, and the card
+   title already names the tool, so the panel's own heading is not drawn twice */
+.ui2-model-inspect-slot { padding: var(--sp4) var(--sp5); }
+.ui2-model-inspect-slot .params-table-title { display: none; }
+/* B-04 slice 2: "Used by N" under a parameter */
+.params-used { color: var(--text-muted); font-size: var(--f-body); }
+/* the reference image card's name field: a wrapper for its blur/Enter commit, no box of its own */
+.ref-image-name { display: contents; }
+/* the label column starts at its 76 px floor (spec 6.2), so the fields get the rest */
+.ui2-model-card .kit-proprow { grid-template-columns: var(--w-label) minmax(0, 1fr); }
+.ui2-model-card .kit-proprow-value > * { flex: 1 1 auto; min-width: 0; }
+/* WO-3384: the feature card's section captions are the kit's one header (spec 6.4), not upper-cased */
+/* the checkbox's invisible input covers its whole label, so the hit target is the label (spec 6.5 box stays 14) */
+.ui2-model-card .kit-toggle-label { position: relative; }
+.ui2-model-card .kit-toggle input { inset: 0; width: 100%; height: 100%; }
+.ui2-model-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp3) var(--sp5); }
+
+/* pick field, three states (spec 6.5) */
+.ui2-model-pick { display: flex; width: 100%; box-sizing: border-box; align-items: center; gap: var(--sp3); min-width: 0; min-height: var(--h-ctl, 28px); padding: 0 0 0 var(--sp4); border: 1px solid var(--ctl-bd); border-radius: var(--r-md); background: var(--ctl); color: var(--tx); }
+.ui2-model-pick[data-state='filled'] { background: var(--ctl-hover); }
+.ui2-model-pick[data-state='filled'][role='button'] { cursor: pointer; }
+.ui2-model-pick[data-state='active'] { border-color: var(--acc); background: var(--acc-soft); color: var(--acc-ink); }
+.ui2-model-pick-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui2-model-pick-empty { padding-right: var(--sp4); color: var(--tx3); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui2-model-pick-count { flex: none; min-width: 16px; height: 16px; padding: 0 var(--sp2); border-radius: var(--r-sm); background: var(--b1); color: var(--tx); font: var(--f-micro, 10px)/16px var(--mono); text-align: center; }
+.ui2-model-pick[data-state='active'] .ui2-model-pick-count { background: var(--acc); color: var(--on-acc); }
+.ui2-model-x { position: relative; width: 10px; height: 10px; }
+.ui2-model-x::before, .ui2-model-x::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 1.5px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
+.ui2-model-x::after { transform: translate(-50%, -50%) rotate(-45deg); }
+
+/* history in the strip (spec 6.8) */
+.ui2-model-history { flex: 1 1 auto; display: flex; align-items: center; gap: var(--sp4); min-width: 0; font-size: var(--f-cap); }
+.ui2-model-history-label { color: var(--tx2); font-size: var(--f-sec); font-weight: 600; white-space: nowrap; text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-model-history-chips { display: flex; align-items: center; gap: var(--sp2); min-width: 0; overflow: auto; padding-block: var(--sp3); }
+.ui2-model-history-chip { display: inline-flex; flex: none; }
+.ui2-model-history-glyph { display: inline-grid; place-items: center; width: 32px; height: 32px; color: var(--tx2); }
+.ui2-model-history-chip[data-after-marker='true'] { opacity: 0.45; }
+/* P2-15: a step that needs repair (its face or edge is gone) carries the Steps row's amber dot */
+.ui2-model-history-chip[data-needs-repair] { position: relative; }
+.ui2-model-history-chip[data-needs-repair]::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); pointer-events: none; }
+.ui2-model-history-chip .kit-button { height: 32px; }
+.ui2-model-history-chip[data-current='true'] .kit-button { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-ink); }
+.ui2-model-history-marker { flex: none; width: 2px; height: 24px; margin: 0 var(--sp2); background: var(--acc); }
+/* a segmented field fills its row and its options share it without wrapping (M1: Distance, Through, To face) */
+.ui2-model-card .kit-segmented, .ui2-model-card .kit-segments { display: flex; width: 100%; }
+.ui2-model-card .kit-segment { flex: 1 1 auto; padding: 0 var(--pad-chip); }
+/* each option keeps the hit floor at every scale (the segments sit 1 px inside a 1 px border) */
+.ui2-model-card .kit-segmented { height: max(var(--h-ctl), calc(var(--hit, 20px) + 4px)); }
+/* the number field's input keeps the hit floor at a small interface scale, as the shell does for a select */
+.ui2-shell[data-ui2] .ui2-model-card .kit-number { height: max(var(--h-ctl), calc(var(--hit, 20px) + 2px)); }
+/* the marked chip is told by the marker beside it, not by a lit chip (M1); only the edited one is lit */
+.ui2-model-history-chip[data-current='false'] .kit-button { background: transparent; border-color: transparent; box-shadow: none; }
+
+/* Design redo step 5: the timeline and the tree's Steps are one history. The marker is amber (the
+   plan's rollback colour) and drags along the chips; four step buttons move it one step or to an end;
+   a folder shows as a bracket with its name over its chips, folded to a count. */
+.ui2-model-timeline { flex: 1 1 auto; display: flex; align-items: center; gap: var(--sp4); min-width: 0; }
+.ui2-model-history-steps { display: inline-flex; flex: none; align-items: center; gap: var(--sp1, 2px); padding-right: var(--sp4); border-right: 1px solid var(--b3); }
+.ui2-model-history-steps .kit-button .kit-icon { width: 14px; height: 14px; }
+.ui2-model-history-marker { background: var(--warn); }
+.ui2-model-history-marker[role='slider'] { position: relative; width: max(20px, var(--hit)); height: 30px; border-radius: 2px; cursor: ew-resize; touch-action: none; background: linear-gradient(var(--warn), var(--warn)) center / 4px 100% no-repeat; }
+/* the marker's grab area keeps the 20 px hit floor though the bar is 4 px wide */
+.ui2-model-history-marker[role='slider']::before { content: ''; position: absolute; inset: 0; }
+.ui2-model-history-marker[role='slider']::after { content: ''; position: absolute; top: 0; left: 50%; width: 10px; height: 6px; transform: translateX(-50%); background: var(--warn); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.ui2-model-history-marker[role='slider']:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 2px; }
+.ui2-model-history-marker[data-dragging='true'] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 30%, transparent); }
+.ui2-model-history-bracket { display: inline-flex; flex: none; flex-direction: column; align-items: stretch; gap: 1px; padding: 0 var(--sp2) var(--sp1, 2px); border: 1px solid var(--b2, var(--b1)); border-top: 0; border-radius: 0 0 var(--r-sm) var(--r-sm); }
+.ui2-model-history-bracket[data-after-marker='true'] { opacity: 0.45; }
+.ui2-model-history-bracket[data-menu-open] { border-color: var(--acc); }
+.ui2-model-history-bracket-caption { display: inline-flex; align-items: center; gap: var(--sp1, 2px); max-width: 160px; }
+.ui2-model-history-bracket-caption .kit-buttonwrap { min-width: 0; }
+.ui2-model-history-bracket-caption .kit-button-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the caption keeps the bracket as short as its old hand-made caption: the 20 px hit floor, small type */
+[data-ui2] .ui2-model-history-bracket-caption .kit-button { height: max(14px, var(--hit, 20px)); padding: 0 var(--pad-tile); color: var(--tx3); font: 600 var(--f-micro)/1 var(--sans); letter-spacing: 0.02em; }
+[data-ui2] .ui2-model-history-bracket-caption .kit-button:hover { color: var(--tx); }
+.ui2-model-history-bracket-count { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: var(--r-sm); background: var(--b1); color: var(--tx); font: 600 var(--f-micro)/1 var(--mono); }
+.ui2-model-history-bracket[data-folded='true'] { padding-bottom: var(--sp2); }
+.ui2-model-history-bracket-chips { display: inline-flex; align-items: center; gap: var(--sp2); }
+.ui2-model-history-chip[data-menu-open] .kit-button { border-color: var(--acc); }
+
+/* the Steps group: rows dim below the amber "Rolled back here" bar, as the timeline's chips do */
+.ui2-model-step[data-after-marker='true'] .kit-browserrow { opacity: 0.55; }
+.ui2-model-step[data-menu-open] .kit-browserrow { background: var(--ctl-hover); }
+.ui2-model-steps-rollback { position: relative; display: flex; align-items: center; gap: var(--sp3); min-height: max(20px, var(--hit, 20px)); padding: 0 var(--sp4); outline: none; }
+.ui2-model-steps-rollback::before, .ui2-model-steps-rollback::after { content: ''; flex: 1 1 auto; height: 3px; border-radius: 2px; background: var(--warn); }
+.ui2-model-steps-rollback-word { flex: none; color: var(--warn); font: 700 var(--f-cap)/1 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+/* 11-01: the tree's marker drags like the timeline's: an up-down cursor and a grip at its left */
+.ui2-model-steps-rollback[role='slider'] { cursor: ns-resize; touch-action: none; user-select: none; }
+.ui2-model-steps-rollback[role='slider']:hover::before, .ui2-model-steps-rollback[role='slider']:hover::after { height: 4px; }
+.ui2-model-steps-rollback[role='slider']:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: -2px; }
+.ui2-model-steps-rollback[data-dragging='true'] { background: color-mix(in srgb, var(--warn) 14%, transparent); cursor: grabbing; }
+.ui2-model-steps-rollback[data-rolled='false'] .ui2-model-steps-rollback-word { opacity: 0.7; }
+.ui2-model-steps-rollback-grip { order: -1; flex: none; width: 14px; height: 10px; border-radius: 2px; background: repeating-linear-gradient(to bottom, var(--warn) 0 2px, transparent 2px 4px); }
+.ui2-model-steps-rename { display: inline-flex; flex: 1 1 auto; min-width: 0; }
+.ui2-model-steps-rename .kit-field { flex: 1 1 auto; min-width: 0; }
+/* feature tree rename (the owner 11-04): a refused name keeps the field and says why under it (rule 11) */
+.ui2-model-steps-rename[data-refused] { flex-wrap: wrap; row-gap: var(--sp2); }
+.ui2-model-steps-why { flex: 0 0 auto; }
+
+/* M3-B6: the Design tree's Parts rows carry the chips of the setups that link each part (A, B, ...),
+   at the row's right end; the active setup's chip is filled */
+.ui2-design-part { position: relative; }
+.ui2-design-part .kit-browserrow { padding-right: calc(var(--sp3) + var(--ui2-design-chips-w, 0px)); }
+/* room for the row's setup chips, 20 px each; the count arrives as data-chips (capped at 12) */
+.ui2-design-part[data-chips='1'] { --ui2-design-chips-w: 20px; }
+.ui2-design-part[data-chips='2'] { --ui2-design-chips-w: 40px; }
+.ui2-design-part[data-chips='3'] { --ui2-design-chips-w: 60px; }
+.ui2-design-part[data-chips='4'] { --ui2-design-chips-w: 80px; }
+.ui2-design-part[data-chips='5'] { --ui2-design-chips-w: 100px; }
+.ui2-design-part[data-chips='6'] { --ui2-design-chips-w: 120px; }
+.ui2-design-part[data-chips='7'] { --ui2-design-chips-w: 140px; }
+.ui2-design-part[data-chips='8'] { --ui2-design-chips-w: 160px; }
+.ui2-design-part[data-chips='9'] { --ui2-design-chips-w: 180px; }
+.ui2-design-part[data-chips='10'] { --ui2-design-chips-w: 200px; }
+.ui2-design-part[data-chips='11'] { --ui2-design-chips-w: 220px; }
+.ui2-design-part[data-chips='12'] { --ui2-design-chips-w: 240px; }
+.ui2-design-chips { position: absolute; top: 50%; right: var(--sp4); transform: translateY(-50%); display: inline-flex; gap: var(--sp2); pointer-events: none; }
+.ui2-design-chip { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border: 1px solid var(--acc-ink); border-radius: var(--r-sm); color: var(--acc-ink); font: 600 var(--f-micro)/1 var(--mono); }
+.ui2-design-chip[data-active] { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+
+/* M3-B6: the Model view carries the kit View cube; the runtime's own cube steps aside */
+[data-ui2] [data-testid='ui2-model-scene'] .view-cube-wrap { display: none; }
+
+/* M3-B6 round 5: "Editing <part>" in the Browser header, the name a button that opens the parts menu */
+.ui2-design-editing { display: inline-flex; align-items: baseline; gap: var(--sp2); min-width: 0; max-width: 100%; }
+.ui2-design-editing-word { flex: none; color: var(--tx3); font-size: var(--f-cap); font-weight: 400; }
+.ui2-design-editing .ui2-model-title { display: inline-flex; align-items: center; gap: var(--sp1, 4px); min-width: 0; }
+.ui2-design-editing-chevron { display: inline-flex; flex: none; color: var(--tx3); }
+
+/* M3-D2: a part's 2D or 3D badge (Parts menu rows and the "Editing" title) */
+.ui2-part-badge { display: inline-flex; flex: none; align-items: center; margin-left: var(--sp2); padding: 0 var(--sp2); border-radius: var(--r-sm, 3px); font-size: var(--f-micro); font-weight: 600; line-height: 16px; letter-spacing: 0.02em; }
+/* P11-8: the green ink leans to the text colour so the 2D badge reads 4.5:1 on its tint in light */
+.ui2-part-badge[data-definition='2d'] { color: color-mix(in srgb, var(--ok) 65%, var(--tx)); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.ui2-part-badge[data-definition='3d'] { color: var(--acc-ink); background: var(--acc-soft); }
+.ui2-model-menuitem .ui2-part-badge { vertical-align: 1px; }
+
+.ui2-design-editing-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Design rethink step 1 (b): opening a part: a running stripe at the window's top and a pill
+   naming the part, under the ribbon, centred. It takes no clicks. */
+.ui2-part-opening { position: fixed; inset: 0; z-index: 900; pointer-events: none; }
+.ui2-part-opening-track { position: absolute; top: 0; left: 0; right: 0; height: 3px; overflow: hidden; background: color-mix(in srgb, var(--acc) 20%, transparent); }
+/* transform, not left: the stripe runs on the compositor, so it keeps moving while the page is busy */
+.ui2-part-opening-run { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; background: var(--acc); animation: ui2-part-opening-run 1.1s ease-in-out infinite; will-change: transform; }
+@keyframes ui2-part-opening-run { from { transform: translateX(0); } to { transform: translateX(233.333%); } }
+.ui2-part-opening-phase { color: var(--tx2); font-size: var(--f-cap, 12px); }
+.ui2-part-opening-phase::before { content: '\00b7'; margin-right: var(--sp3, 8px); }
+.ui2-part-opening-pill { position: absolute; top: 152px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--sp3, 8px); padding: 6px 14px; border: 1px solid var(--b2); border-radius: 999px; background: var(--panel); color: var(--tx); font-size: var(--f-body, 13px); box-shadow: 0 2px 8px rgb(0 0 0 / 0.18); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .ui2-part-opening-run { animation: none; transform: none; width: 100%; } }
+
+/* Part configurations: the part bar's configuration switch and Used in menu, menu captions, the table */
+.ui2-model-menucaption { display: block; padding: var(--sp2) var(--sp5); }
+.ui2-model-menuitem[data-divider] { border-top: 1px solid var(--b1); margin-top: var(--sp2); }
+.ui2-model-menuitem:has(.ui2-model-menumeta) { display: flex; align-items: center; gap: var(--sp5); }
+.ui2-model-menuitem .ui2-model-menumeta { margin-left: auto; color: var(--tx2); font-size: var(--f-cap); font-weight: 400; }
+.ui2-design-config, .ui2-design-places { display: inline-flex; align-items: center; }
+.ui2-design-config .kit-button { --kit-bd: var(--acc-ink); color: var(--acc-ink); font-weight: 600; }
+.ui2-design-places .kit-button { min-height: max(20px, var(--min-hit, 20px)); padding: 0 var(--pad-chip); border-color: transparent; color: var(--tx2); background: var(--acc-soft); font-size: var(--f-cap); }
+/* WO-3384 (spec 6.6: no status colours on commands): the places button keeps the command look; a shared
+   part says so with a --warn dot beside its label, the way a status reads, never by painting the button */
+.ui2-design-places[data-shared] .kit-button::before { content: ''; flex: none; width: 6px; height: 6px; margin-right: var(--sp2); border-radius: 50%; background: var(--warn); }
+.ui2-config-table-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp3, 8px); padding: var(--sp4); overflow: auto; }
+.ui2-config-preview { margin: 0; color: var(--tx2); font-size: var(--f-cap); }
+.ui2-config-table { border-collapse: collapse; font-size: var(--f-body); }
+.ui2-config-table th, .ui2-config-table td { padding: var(--sp1, 2px) var(--sp3, 8px); border-bottom: 1px solid var(--b1); text-align: left; white-space: nowrap; }
+.ui2-config-table thead th { color: var(--tx2); font-weight: 500; }
+.ui2-config-table tbody th[scope='row'] { font-weight: 600; }
+.ui2-config-table td[data-differs] { background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.ui2-config-table td[data-differs] input { color: var(--warn); font-weight: 600; }
+.ui2-config-caption th { padding-top: var(--sp4); color: var(--tx2); font-size: var(--f-cap); font-weight: 600; text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.ui2-config-formula { color: var(--tx2); font-family: var(--mono, monospace); }
+.ui2-config-empty { color: var(--tx2); font-style: italic; }
+.ui2-config-head { display: inline-flex; align-items: center; gap: var(--sp1, 2px); }
+.ui2-config-head .kit-button[data-selected='true'], .ui2-config-head .kit-button[aria-pressed='true'] { font-weight: 700; }
+.ui2-config-field { display: block; width: 100%; }
+/* Owner 11-07: only a hidden item's grey eye-off persists; visible eyes wait for hover/focus. */
+.kit-browserrow-actions:has(> .ui2-model-eye-off) { display: inline-flex; }
+.kit-browserrow:not(:hover):not(:focus-within) .kit-browserrow-actions:has(> .ui2-model-eye):not(:has(> .ui2-model-eye-off)) { display: none; }
+.kit-browserrow:not(:hover):not(:focus-within) .kit-browserrow-actions:has(> .ui2-model-eye-off) > :not(.ui2-model-eye-off) { display: none; }
+.ui2-model-eye { display: inline-flex; }
+.ui2-model-eye-off .ui2-model-iconbtn { color: var(--tx3); }
+
+/* One sketch environment (11-02): a sketch's Layers, a ribbon drop-down in the part editor */
+/* the current layer's colour, a bar under the button's icon */
+.ui2-layers-wrap { position: relative; }
+.ui2-layers-wrap::after { content: ''; position: absolute; left: 30%; right: 30%; bottom: 22px; height: 3px; border-radius: 2px; background: var(--layer-color); pointer-events: none; }
+.kit-ctxmenu.ui2-layers-panel { width: 300px; max-width: 300px; max-height: 60vh; overflow: auto; padding: var(--sp1) 0; }
+.ui2-layers-head { display: flex; align-items: center; justify-content: space-between; padding: var(--sp1) var(--sp2); font-weight: 600; }
+.ui2-layers-head-actions { display: inline-flex; gap: var(--sp1); }
+.ui2-layers-hint { margin: 0; padding: 0 var(--sp2) var(--sp1); font-size: var(--f-cap); color: var(--tx2, var(--tx)); }
+.ui2-layer-chips { display: inline-flex; align-items: center; gap: var(--sp1); margin-left: var(--sp1); }
+.ui2-layer-swatch { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--b1); flex: none; background: var(--ui2-swatch, transparent); }
+.ui2-layer-ref { font-size: var(--f-micro); color: var(--tx2, var(--tx)); border: 1px solid var(--b1); border-radius: var(--r-sm); padding: 0 var(--sp1); }
+.ui2-layer-props { display: grid; grid-template-columns: auto 1fr; gap: var(--sp1) var(--sp2); padding: var(--sp1) var(--sp2) var(--sp2) calc(var(--sp2) * 4); }
+.ui2-layer-field { display: contents; }
+.ui2-layer-field > span { align-self: center; color: var(--tx2, var(--tx)); font-size: var(--f-cap); }
+.ui2-layer-name { min-width: 0; height: 24px; background: var(--ctl); color: var(--tx); border: 1px solid var(--b1); border-radius: var(--r-sm); padding: 0 var(--sp1); }
+.ui2-layer-color { width: 36px; height: 22px; padding: 0; border: 1px solid var(--b1); border-radius: var(--r-sm); background: none; }
+
+/* Option C (the owner 11-05): the Browser title is the part picker (name and chevron, no "Editing"
+   word); it reads as the card title. */
+.ui2-design-editing[data-tree] { align-items: center; }
+.ui2-design-editing[data-tree] .ui2-model-title { padding: 0; border: 0; background: transparent; color: var(--tx); font: inherit; font-weight: 600; cursor: pointer; }
+.ui2-design-editing[data-tree] .ui2-model-title:hover .ui2-design-editing-name { text-decoration: underline; text-underline-offset: 3px; }
+/* the part card's actions (Add to setup, Make a copy) and the sketch card's Cancel and Finish */
+.ui2-design-part-acts { display: flex; flex-wrap: wrap; gap: var(--sp2); padding-top: var(--sp1); }
+.ui2-model-sketch-exit { display: inline-flex; align-items: center; gap: var(--sp1); flex: none; }
+.ui2-part-appearance-name { margin-bottom: var(--sp4); }

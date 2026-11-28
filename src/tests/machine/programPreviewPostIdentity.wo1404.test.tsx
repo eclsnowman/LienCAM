@@ -32,10 +32,14 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 
 import { typedMock } from '../support/typedMock'
 
+const harness = vi.hoisted(() => ({ instances: [] as Array<{ setIntendedStock: ReturnType<typeof vi.fn> }> }))
+
 // WO-1052 FINDING: CNCViewport's private static members are nominally untypeable
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -50,7 +54,7 @@ vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../l
     fitBoundsPreservingView = vi.fn()
     setCameraView = vi.fn()
     dispose = vi.fn()
-    constructor() { /* no instances needed - this file reads the DOM, not viewport calls */ }
+    constructor() { harness.instances.push(this) }
   } as unknown as typeof import('../../lib/viewport/CNCViewport').CNCViewport,
 }))
 
@@ -125,8 +129,9 @@ function ack(line: number, phase: 'streaming' | 'complete' = 'streaming') {
 }
 
 const headerStaleness = () => screen.getByTestId('control-program-context').getAttribute('data-staleness')
-const cardState = () => screen.getByTestId('program-preview-intended-stock').getAttribute('data-context-state')
-const cardSummary = () => screen.getByTestId('program-preview-intended-stock-summary').textContent ?? ''
+// Owner 2026-11-09 / ADR-0040 / #684: New UI has one intended-stock Show toggle.
+// The Classic facts/badge/popover is retired; assert the real preview scene instead.
+const lastBox = () => harness.instances.at(-1)!.setIntendedStock.mock.calls.at(-1)?.[0]
 
 describe('WO-1404: ProgramPreview compares against the SAME resolved post ProgramPanel\'s header uses', () => {
   beforeEach(() => {
@@ -146,15 +151,15 @@ describe('WO-1404: ProgramPreview compares against the SAME resolved post Progra
 
     // Armed at the top: setup 1 is active.
     expect(headerStaleness()).toBe('current')
-    expect(cardState()).toBe('current')
-    expect(cardSummary()).toMatch(/Intended stock - CURRENT - Top \(G54\)/)
+    expect(lastBox()?.stale).toBe(false)
+    expect(lastBox()).toMatchObject({ max: { x: 100 } })
 
     // Cross into setup 2: still current, on both surfaces.
     ack(bounds[1].firstExecutableLine)
     await act(async () => {})
     expect(headerStaleness()).toBe('current')
-    expect(cardState()).toBe('current')
-    expect(cardSummary()).toMatch(/Intended stock - CURRENT - Bottom \(G55\)/)
+    expect(lastBox()?.stale).toBe(false)
+    expect(lastBox()).toMatchObject({ max: { x: 80 } })
   })
 
   it('a genuine setup edit after reload stales that setup (header + card); the unedited setup stays current', async () => {
@@ -171,19 +176,19 @@ describe('WO-1404: ProgramPreview compares against the SAME resolved post Progra
     await act(async () => {})
 
     // Setup 1 (still active/lead) is unaffected by setup 2's edit.
-    expect(cardState()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
 
     // Setup 2 (edited) reads stale on both surfaces once it is active.
     ack(bounds[1].firstExecutableLine)
     await act(async () => {})
     expect(headerStaleness()).toBe('project-changed')
-    expect(cardState()).toBe('project-changed')
-    expect(cardSummary()).toMatch(/Intended stock - STALE - Bottom \(G55\)/)
+    expect(lastBox()?.stale).toBe(true)
+    expect(lastBox()).toMatchObject({ max: { x: 80 } })
 
     // Back in setup 1: current again - one stale setup does not hide the other.
     ack(bounds[0].firstExecutableLine)
     await act(async () => {})
-    expect(cardState()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
   })
 
   it('a GRBL project (where the old hard-coded config happened to match) is unchanged: no regression', async () => {
@@ -193,7 +198,7 @@ describe('WO-1404: ProgramPreview compares against the SAME resolved post Progra
     render(<ProgramPanel />)
     await act(async () => {})
     expect(headerStaleness()).toBe('current')
-    expect(cardState()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
   })
 
   it('a single-setup program built through buildProgramContext (the version-1 shape) agrees too', async () => {
@@ -212,6 +217,6 @@ describe('WO-1404: ProgramPreview compares against the SAME resolved post Progra
     render(<ProgramPanel />)
     await act(async () => {})
     expect(headerStaleness()).toBe('current')
-    expect(cardState()).toBe('current')
+    expect(lastBox()?.stale).toBe(false)
   })
 })

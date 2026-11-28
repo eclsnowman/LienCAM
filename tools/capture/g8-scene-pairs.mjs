@@ -1,7 +1,8 @@
+import { runEvidencePath } from '../lib/evidence-paths.mjs'
 import sharp from 'sharp'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
-const out = 'src/tests/evidence/WO-2848/round2'
+const out = runEvidencePath('.test-scratch/src/tests/evidence/WO-2848/round2')
 const git = (ref, file) => execFileSync('git', ['show', `${ref}:${file}`], { maxBuffer: 1 << 26 })
 const stats = async (a, b) => {
   const [x, y] = await Promise.all([a, b].map(buf => sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true })))
@@ -15,13 +16,13 @@ for (const id of ['S02','S03','S04','S05','S06','S07','S08','S09','S10','S11','S
   const after = fs.readFileSync(`docs/media/${id}.png`)
   scores[id] = { vsMainAlpha1: await stats(git('main', `docs/media/${id}.png`), after), vsBranchHead: await stats(git('HEAD', `docs/media/${id}.png`), after) }
 }
-fs.writeFileSync(`${out}/scores.json`, JSON.stringify(scores, null, 2) + '\n')
+fs.writeFileSync(runEvidencePath(`${out}/scores.json`), JSON.stringify(scores, null, 2) + '\n')
 for (const id of ['S02', 'S08', 'S09']) {
   const before = git('main', `docs/media/${id}.png`), after = fs.readFileSync(`docs/media/${id}.png`)
   const { width: w, height: h } = await sharp(after).metadata()
   await sharp({ create: { width: w * 2 + 20, height: h + 60, channels: 3, background: '#12161c' } })
     .composite([{ input: label(`${id} BEFORE (main = alpha.1 / committed)`, w), left: 0, top: 0 }, { input: before, left: 0, top: 60 },
       { input: label(`${id} AFTER (fix round 2, one run, build da49f09f54)`, w), left: w + 20, top: 0 }, { input: after, left: w + 20, top: 60 }])
-    .png().toFile(`${out}/${id}-pair.png`)
+    .png().toFile(runEvidencePath(`${out}/${id}-pair.png`))
 }
 console.log(JSON.stringify(scores))

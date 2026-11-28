@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -6,7 +7,7 @@ import { GeomEngine, type GeomEngineOptions } from '../../geom/worker/geom-engin
 import { StepImportCache, type StepImportKey } from '../../geom/stepImportCache'
 import type { ImportedBody } from '../../geom/geom-service'
 
-const bytes = (path: string) => new Uint8Array(readFileSync(path)).buffer
+const bytes = (path: string) => new Uint8Array(readFileSync(fixturePath(path))).buffer
 const engine = new GeomEngine()
 const uncached = new GeomEngine({ stepImportCache: false } as GeomEngineOptions)
 const parse = vi.spyOn(OcctKernel.prototype, 'importXCAFFromSTEP')
@@ -32,8 +33,8 @@ afterAll(async () => {
   await engine.disposeKernel(); await uncached.disposeKernel()
   vi.restoreAllMocks()
   if (process.env.WO2927_RECORD === '1') {
-    mkdirSync('src/tests/evidence/WO-2927', { recursive: true })
-    writeFileSync('src/tests/evidence/WO-2927/equivalence.json', JSON.stringify(evidence, null, 2) + '\n')
+    mkdirSync('.test-scratch/src/tests/evidence/WO-2927', { recursive: true })
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2927/equivalence.json', JSON.stringify(evidence, null, 2) + '\n')
   }
 })
 

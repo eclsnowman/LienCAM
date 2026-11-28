@@ -58,7 +58,7 @@ function line(id: string, x0: number, y0: number, x1: number, y1: number): Sketc
 /** Draw a closed 10x10 rectangle in a fresh sketch and finish it. */
 function finishRectangleSketch(): string {
   useCamStore.getState().setViewerMode('sketch')
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   useCamStore.getState().addEntity(line('b', 0, 0, 10, 0))
   useCamStore.getState().addEntity(line('r', 10, 0, 10, 10))
   useCamStore.getState().addEntity(line('t', 10, 10, 0, 10))
@@ -71,7 +71,7 @@ describe('sketchEditingLayerId predicate', () => {
   it('null outside sketch mode; the open layer while sketching', () => {
     expect(editing()).toBeNull()
     useCamStore.getState().setViewerMode('sketch')
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     expect(editing()).toBe(layerId)
   })
 

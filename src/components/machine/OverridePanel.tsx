@@ -18,7 +18,7 @@ const controlText = textFor('control-screens-not-probing')
 // contract in place (type="text" + inputMode + useSelectAllOnClick), the same
 // way ProgramPanel's run-from field does. No third numeric behaviour was added.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useMachineControl } from '../../store/machineControlStore'
 import type { OverrideAvailability } from '../../store/machineControlStore'
 import { appRapidOverrideNote, getMachineController } from '../../lib/machine/machineSession'
@@ -109,8 +109,8 @@ function OverrideEntry({
   }
 
   return (
-    <span className="control-ovr-value-btn control-ovr-value-entry">
-      <span className="control-ovr-input-wrap">
+    <span className="control-ovr-value-btn control-ovr-value-entry" data-override-changed={value !== 100}>
+      <span className="control-ovr-input-wrap" style={{ '--ovr-n': String(draft).length } as CSSProperties}>
         <input
           className="control-ovr-value-input"
           data-testid={`control-ovr-${tip}`}
@@ -225,6 +225,8 @@ function StepperRow({
   )
 }
 
+const RAPID_NOTE_WHY = 'This controller has no rapid override of its own, so the app sends each G0 at this share of the machine rapid. Cutting moves keep their feed. Moves already sent to the board keep the speed they went out at.'
+
 export function OverridePanel() {
   useText('control-screens-not-probing')
   const overrides = useMachineControl((s) => s.overrides)
@@ -271,13 +273,21 @@ export function OverridePanel() {
         />
         {overrides.rapid === null ? unavailableRow(controlText('OverridePanel.text012'), 'rapid', availability.rapid) : (
         <div className="control-ovr-row">
-          <span className="control-field-label control-ovr-label">{controlText('OverridePanel.text013')}</span>
+          {/* Owner 11-18 "Kill that with Fire" / 11-19 board run: no sentence under the row. Where the
+              app owns Rapid, the label carries a wordless dot and the line is its tooltip. */}
+          <span
+            className="control-field-label control-ovr-label"
+            data-testid={rapidNote !== null ? 'control-ovr-rapid-note' : undefined}
+            data-note={rapidNote ?? undefined}
+            data-tooltip={rapidNote !== null ? `${rapidNote}. ${RAPID_NOTE_WHY}` : undefined}
+          >{controlText('OverridePanel.text013')}{rapidNote !== null && <span className="control-ovr-note-dot" aria-hidden="true" />}</span>
           <span className="control-ovr-stepper control-ovr-segments" data-testid="control-ovr-rapid">
             {rapidSegments.map((seg) => (
               <button
                 key={seg.pct}
                 className={`control-chip-btn control-ovr-seg ${overrides.rapid === seg.pct ? 'control-chip-active' : ''}`}
                 data-testid={`control-ovr-rapid-${seg.pct}`}
+                data-override-changed={overrides.rapid === seg.pct && seg.pct !== 100}
                 disabled={authorize('override', { connected }).disabled}
                 data-tooltip={controlText('OverridePanel.text014', { value1: String(seg.pct) })}
                 onClick={() => getMachineController().setOverride({ kind: 'rapid', to: 'percent', percent: seg.pct })}
@@ -287,15 +297,6 @@ export function OverridePanel() {
             ))}
           </span>
         </div>
-        )}
-        {rapidNote !== null && (
-          <div
-            className="control-field-label"
-            data-testid="control-ovr-rapid-note"
-            data-tooltip="This controller has no rapid override of its own, so the app sends each G0 at this share of the machine rapid. Cutting moves keep their feed. Moves already sent to the board keep the speed they went out at."
-          >
-            {rapidNote}
-          </div>
         )}
         <StepperRow
           label={controlText('OverridePanel.text015')}

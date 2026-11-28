@@ -61,10 +61,24 @@ describe('the Form palette docks beside the rail', () => {
   })
 
   it('is mounted in the Model screen\'s row right before the rail (with the Relief palette), so it sits beside it and the view narrows for it', () => {
-    const page = readFileSync(path.resolve(__dirname, '../../components/model3d/SolidsWorkbenchPage.tsx'), 'utf8')
-    const MOUNT = '{form.active && <FormPanel session={form} />}\n      {relief.active && <ReliefPanel session={relief} />}'
+    // WO-3300: the row's palettes are the scene runtime's side panels, and the old page's layout
+    // draws them right before its rail; `rail` is where the side panels end and the rail begins.
+    const model3d = path.resolve(__dirname, '../../components/model3d')
+    const layout = readFileSync(path.join(model3d, 'workbench/chrome/WorkbenchPageLayout.tsx'), 'utf8')
+    expect(layout).toMatch(/<SceneSidePanels w={w} \/>\s*<WorkbenchRailHost w={w} \/>/)
+    const page = readFileSync(path.join(model3d, 'runtime/view/SceneSidePanels.tsx'), 'utf8')
+    // B-07 (repinned 11-03, rule 7): the palette is chosen once (Form or Relief) and mounted at the
+    // same place in the row; only the New UI, which hands a Properties-card slot, portals it there
+    // (src/tests/ui2/formInPropertiesCard.b07.test.tsx). The old page still docks it right here.
+    const PALETTE = 'const palette = form.active ? <FormPanel session={form} /> : relief.active ? <ReliefPanel session={relief} /> : null'
+    // (repinned 11-04, rule 7: the Design Image change, 8d5de2e8f8, names that card-or-row choice `inCard`
+    // so the reference image panel takes the same place; the choice itself is unchanged)
+    const IN_CARD = 'const inCard = (panel: ReactElement): ReactElement | null =>\n    modeSlot === null ? (cardHost ? null : panel) : <SlotFill slotId={MODE_SLOT_ID}><InModeCard>{panel}</InModeCard></SlotFill>'
+    const MOUNT = '{palette !== null && inCard(palette)}'
+    expect(page.indexOf(PALETTE)).toBeGreaterThan(0)
+    expect(page.indexOf(IN_CARD)).toBeGreaterThan(0)
     const mount = page.indexOf(MOUNT)
-    const rail = page.indexOf('<WorkbenchToolRail')
+    const rail = page.lastIndexOf('</>')
     expect(mount).toBeGreaterThan(0)
     // mounted once only, both palettes (they used to be mounted among the floating dialogs)
     expect(page.indexOf('<FormPanel', mount + MOUNT.length)).toBe(-1)
@@ -101,7 +115,7 @@ describe('the Relief palette docks beside the rail too, its height map a foldabl
       image: { dataUrl: 'data:image/png;base64,', fileName: 'art.png', cols: 4, rows: 4, bitDepth: 8 },
       picture, settings: defaultSettings(picture, face, null),
     })
-    const reliefSession = { active: true, open: () => {}, apply: () => {}, cancel: () => {}, openFile: async () => {}, fileInputRef: { current: null }, pickAt: () => {}, settled: () => null, railSections: [] }
+    const reliefSession = { active: true, open: () => {}, apply: () => {}, cancel: () => {}, openFile: async () => {}, fileInputRef: { current: null }, pickAt: () => {}, hoverAt: () => null, settled: () => null, railSections: [] }
     const drawnOn: unknown[] = []
     const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
       drawnOn.push(this)
@@ -134,7 +148,7 @@ describe('the Relief palette docks beside the rail too, its height map a foldabl
       image: { dataUrl: 'data:image/png;base64,', fileName: 'art.png', cols: 4, rows: 4, bitDepth: 8 },
       picture, settings: defaultSettings(picture, face, null),
     })
-    const reliefSession = { active: true, open: () => {}, apply: () => {}, cancel: () => {}, openFile: async () => {}, fileInputRef: { current: null }, pickAt: () => {}, settled: () => null, railSections: [] }
+    const reliefSession = { active: true, open: () => {}, apply: () => {}, cancel: () => {}, openFile: async () => {}, fileInputRef: { current: null }, pickAt: () => {}, hoverAt: () => null, settled: () => null, railSections: [] }
     const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     try {
       render(<ReliefPanel session={reliefSession} />)

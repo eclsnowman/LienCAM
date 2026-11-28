@@ -1,3 +1,4 @@
+import { withOutputSettingProjection, withoutOutputSettingCopies } from '../lib/machine/outputSettingProjection'
 // ============================================================
 // LienCAM Core Types
 // ============================================================
@@ -9,6 +10,8 @@
 import type { ReferenceImage2d } from '../referenceImage/referenceImage'
 import type { ModelReference, ModelBoreFeatureBinding } from '../lib/cam/types'
 import type { VfdDefinition } from '../lib/machine/vfd'
+import type { PartDefinition } from './partConfigurations'
+import type { PartAppearance } from './parts'
 // WO-1676: same type-only cycle as the ModelReference one above - erased at
 // compile, so importing the tool table's and the action layer's types back
 // here is never a runtime cycle.
@@ -70,6 +73,8 @@ export interface Tool {
   // (legacy shape) so existing tools are unaffected with no migration needed.
   threadFormAngleDeg?: number // included thread V angle (60 metric/UN, 55 Whitworth); default treated as 60
   threadTeethCount?: number   // thread teeth stacked along the axis: 1 = single-point, N = full-form. Default 1.
+  /** Alternate tap pitch entry. Positive TPI takes precedence over metric threadPitch. */
+  threadTpi?: number
   threadPitch?: number        // ground pitch (mm) the teeth are spaced/sized at; undefined = NO teeth drawn (plain cylinder)
   neckTransitionAngleDeg?: number // angle (from the tool AXIS, per ADR-0029) of the neck->shank transition cone; 90 = sharp radial step, smaller = gentler/taller taper. Thread mills only.
   // -- Probe (WO-2154; type 'probe' only) ------------------------------------
@@ -162,8 +167,8 @@ export function controllerZeroIsHomeSwitch(controller: ControllerType): boolean 
 }
 
 export interface AxisFeedLimits {
-  maxCutting: number  // mm/min
-  maxRapid: number    // mm/min
+  maxCutting?: number // mm/min; independent of the rapid ceiling
+  maxRapid?: number   // mm/min; absent when the definition owns maxVelocity
 }
 
 /** The two physical choices that define an axis's machine-coordinate range:
@@ -210,7 +215,8 @@ export function axisHomingIsStated(
   // WO-1755: a GRBL-family homing value is not a controller fact. Old records
   // can carry the former app-authored key, but it must not regain authority.
   if (part === 'homingValue' && controllerZeroIsHomeSwitch(machine.controller)) return false
-  const definition = machine.controllerDefinition
+  const definition = machineControllerDefinition(machine)
+  if (controllerZeroIsHomeSwitch(machine.controller) && machineGrblNumber(machine, 23) !== null) return part === 'direction'
   if (!definition?.homing?.perAxis?.[axis]) return false
   return definitionStatesKey(definition, machine.controller, axisHomingStatementKey(axis, part))
     || (machine.controller === 'uccnc'
@@ -345,7 +351,7 @@ const SAMPLE_GRBL_HOME_CONVENTION: MachineHomeConvention = {
 
 function storedOrSampleHomeConvention(
   machine: Pick<MachineConfig, 'homeConvention' | 'controller'> & { id?: string },
-): MachineHomeConvention | undefined {
+): MachineConfig['homeConvention'] | undefined {
   if (machine.homeConvention) return machine.homeConvention
   return machine.id === 'default-machine' && machine.controller === 'grbl'
     ? SAMPLE_GRBL_HOME_CONVENTION
@@ -361,17 +367,23 @@ export function machineHomeConvention(
     zeroIsHomeSwitch && convention
       ? { homesToward: convention.homesToward, machineZeroAt: convention.homesToward }
       : convention
-  const perAxis = machine.controllerDefinition?.homing?.perAxis
+  const perAxis = machineControllerDefinition(machine)?.homing?.perAxis
+    ?? (zeroIsHomeSwitch && machineGrblNumber(machine, 23) !== null ? {} : undefined)
   if (!perAxis) {
     const stored = storedConvention
-    if (!stored || !zeroIsHomeSwitch) return stored
-    return { x: atHomeSwitch(stored.x)!, y: atHomeSwitch(stored.y)!, z: atHomeSwitch(stored.z)! }
+    if (!stored?.x?.homesToward || !stored.y?.homesToward || !stored.z?.homesToward) return undefined
+    return { x: atHomeSwitch(stored.x as AxisHomeConvention)!, y: atHomeSwitch(stored.y as AxisHomeConvention)!, z: atHomeSwitch(stored.z as AxisHomeConvention)! }
   }
   const axis = (key: 'x' | 'y' | 'z'): AxisHomeConvention | undefined => {
     const name = key.toUpperCase() as 'X' | 'Y' | 'Z'
     const homing = perAxis[name]
+    const rawDirection = machineGrblNumber(machine, 23)
+    if (zeroIsHomeSwitch && rawDirection !== null) {
+      const homesToward = (Number(rawDirection) & (1 << ['x', 'y', 'z'].indexOf(key))) !== 0 ? 'min' : 'max'
+      return { homesToward, machineZeroAt: homesToward }
+    }
     const stored = storedConvention?.[key]
-    if (!homing || !axisHomingIsStated(machine, name, 'direction')) return atHomeSwitch(stored)
+    if (!homing || !axisHomingIsStated(machine, name, 'direction')) return stored?.homesToward ? atHomeSwitch(stored as AxisHomeConvention) : undefined
     const homesToward: 'max' | 'min' = homing.direction === 'positive' ? 'max' : 'min'
     if (zeroIsHomeSwitch) return { homesToward, machineZeroAt: homesToward }
     if (!axisHomingIsStated(machine, name, 'homingValue')) {
@@ -386,7 +398,7 @@ export function machineHomeConvention(
     }
     const value = homing.homingValue
     // WO-1698: travel has one reader.
-    const travel = machineTravel(machine)[key]
+    const travel = machineControllerTravel(machine)[key]
     const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
     if (!Number.isFinite(value) || near(value, 0)) return { homesToward, machineZeroAt: homesToward }
     const otherEnd = homesToward === 'max' ? travel : -travel
@@ -547,6 +559,9 @@ export interface AxisDefinition {
   maxVelocity: number
   /** units/sec^2, as the profile and the API both hold it. */
   acceleration: number
+  /** App planning and jogging area; absent endpoints use the soft limits. */
+  travelMin?: number
+  travelMax?: number
   softLimitMin: number
   softLimitMax: number
   /** The gantry pairing, e.g. Y slaved by A. `null` means NO SLAVE, and that
@@ -1187,31 +1202,68 @@ const sameSettingKey = (stored: string, wanted: string): boolean =>
  * list repeats the other, and this function is why nothing outside has to
  * care.
  */
+type DefinitionStatements = Pick<ControllerDefinition, 'settings' | 'stated'>
+const definitionStatementIndexes = new WeakMap<DefinitionStatements, {
+  settings: DefinitionStatements['settings']
+  stated: DefinitionStatements['stated']
+  settingsLength: number
+  statedLength: number
+  keys: Map<ControllerType, Set<string>>
+}>()
+
 export function definitionStatesKey(
-  definition: Pick<ControllerDefinition, 'settings' | 'stated'> | null | undefined,
+  definition: DefinitionStatements | null | undefined,
   controller: ControllerType,
   key: string,
 ): boolean {
   if (!definition) return false
-  const same = (entry: ControllerSettingRef): boolean =>
-    entry.controller === controller
-    && (sameSettingKey(entry.key, key)
-      || (entry.appKey !== undefined && sameSettingKey(entry.appKey, key)))
-  return (definition.settings ?? []).some(same) || (definition.stated ?? []).some(same)
+  const { settings, stated } = definition
+  let index = definitionStatementIndexes.get(definition)
+  if (!index || index.settings !== settings || index.stated !== stated
+    || index.settingsLength !== (settings?.length ?? 0) || index.statedLength !== (stated?.length ?? 0)) {
+    const keys = new Map<ControllerType, Set<string>>()
+    const add = (entries: readonly ControllerSettingRef[] | undefined) => {
+      if (!entries) return
+      for (const entry of entries) {
+        let controllerKeys = keys.get(entry.controller)
+        if (!controllerKeys) keys.set(entry.controller, controllerKeys = new Set())
+        controllerKeys.add(entry.key.toLowerCase())
+        if (entry.appKey !== undefined) controllerKeys.add(entry.appKey.toLowerCase())
+      }
+    }
+    add(settings)
+    add(stated)
+    index = { settings, stated, settingsLength: settings?.length ?? 0, statedLength: stated?.length ?? 0, keys }
+    definitionStatementIndexes.set(definition, index)
+  }
+  return index.keys.get(controller)?.has(key.toLowerCase()) ?? false
 }
 
 /** This machine's value for a modelled setting, or null when it has not
  *  stated one. Keyed by the CONTROLLER'S vocabulary, so a UCCNC key can never
  *  answer for a GRBL machine - and by `sameSettingKey`, so it answers for
  *  exactly the keys `definitionStatesKey` says the machine stated. */
+const controllerSettingIndexes = new WeakMap<readonly ControllerSetting[], {
+  length: number; entries: Map<string, ControllerSetting>
+}>()
+
 export function controllerSettingValue(
   settings: readonly ControllerSetting[] | undefined,
   controller: ControllerType,
   key: string,
 ): ControllerSettingValue | null {
   if (!settings) return null
-  const hit = settings.find((s) => s.controller === controller && sameSettingKey(s.key, key))
-  return hit ? hit.value : null
+  let index = controllerSettingIndexes.get(settings)
+  if (!index || index.length !== settings.length) {
+    const entries = new Map<string, ControllerSetting>()
+    for (const setting of settings) {
+      const id = `${setting.controller}:${setting.key.toLowerCase()}`
+      if (!entries.has(id)) entries.set(id, setting)
+    }
+    index = { length: settings.length, entries }
+    controllerSettingIndexes.set(settings, index)
+  }
+  return index.entries.get(`${controller}:${key.toLowerCase()}`)?.value ?? null
 }
 
 /**
@@ -1346,7 +1398,9 @@ export function homeBackOffProvenance(
 
 export const DEFAULT_AXIS_STEPS_PER_UNIT = 400
 export const DEFAULT_AXIS_MAX_VELOCITY = 6000   // units/MIN
-export const DEFAULT_AXIS_ACCELERATION = 300
+/** Shared assumed motion acceleration and the editable initial machine-axis value (mm/s^2).
+ * Owner 2026-11-13: explicit machine values always override the assumption. */
+export const DEFAULT_AXIS_ACCELERATION_MM_S2 = 1000
 
 /** The blank axis a person then fills in. Pins are UNASSIGNED, not guessed:
  *  a guessed pin that happens to be wired to something is worse than none. */
@@ -1356,7 +1410,7 @@ export function createDefaultAxisDefinition(axis: AxisName): AxisDefinition {
     enabled: axis === 'X' || axis === 'Y' || axis === 'Z',
     stepsPerUnit: DEFAULT_AXIS_STEPS_PER_UNIT,
     maxVelocity: DEFAULT_AXIS_MAX_VELOCITY,
-    acceleration: DEFAULT_AXIS_ACCELERATION,
+    acceleration: DEFAULT_AXIS_ACCELERATION_MM_S2,
     softLimitMin: 0,
     softLimitMax: 0,
     slaveAxis: null,
@@ -1661,7 +1715,7 @@ export function machineOutputForChannel(
   m: CoolantAnswerMachine | null | undefined,
   channel: CoolantChannel,
 ): MachineOutputDefinition | null {
-  const outputs = m?.controllerDefinition?.outputs ?? []
+  const outputs = machineControllerDefinition(m)?.outputs ?? []
   return outputs.find((output) => output.role === channel) ?? null
 }
 
@@ -1751,40 +1805,20 @@ export function describeCoolantCapability(stated: boolean | null): string {
   return stated ? 'Yes' : 'No'
 }
 
-/**
- * THE COARSE `coolant` BIT THIS RECORD SHOULD CARRY, GIVEN ITS CHANNELS.
- *
- * `MachineConfig.coolant` is OLDER THAN THIS ORDER and it is not a rival model
- * to be left alone: it is the same question - does this machine have coolant -
- * asked once for the whole machine instead of once per relay. It is required,
- * it is edited by the Machine Library's Coolant tick, and `resolveCoolant` in
- * the post refuses to post ANY coolant while it is `false`. Two claims about
- * one fact, each settable without the other, is a record that can contradict
- * itself; the WO-965 audit failed exactly that on 2026-08-27. So there is one
- * derivation, here, and every write of a channel answer goes through it.
- *
- * MONOTONE, AND ON EVIDENCE ONLY. A channel stated `true` PROVES the machine
- * has coolant. BOTH channels stated `false` PROVE it has none. Anything else -
- * one channel answered, an un-say, a machine nobody has asked - proves neither,
- * so the existing bit stays exactly where it was. This function never invents
- * an answer for the coarse question out of silence, which is the same rule
- * `machineOffersCoolant` follows for the fine one.
- *
- * WHAT IT DELIBERATELY DOES NOT DO: read the coarse bit back as a channel
- * answer. `coolant: false` is the FACTORY DEFAULT (`createLienCncMachine`, the
- * store's default machine and the Machine Library's new-machine form all write
- * it), so treating it as "somebody said no" would strip the coolant buttons
- * off every machine that already exists - the exact regression the order
- * forbids in capitals. Evidence flows fine -> coarse, never back.
- */
-export function reconciledMachineCoolant(
-  m: Pick<MachineConfig, 'coolant' | 'coolantCapability'>,
-): boolean {
+/** Channel answers own coolant availability when a channel says Yes or both
+ * say No. Otherwise the standalone machine-wide answer remains independent.
+ * The aggregate is read here; it is never stored alongside decisive channels. */
+function channelCoolantAnswer(m: Pick<MachineConfig, 'coolantCapability'>): boolean | null {
   const mist = statedCoolantCapability(m, 'mist')
   const flood = statedCoolantCapability(m, 'flood')
   if (mist === true || flood === true) return true
-  if (mist === false && flood === false) return false
-  return m.coolant
+  return mist === false && flood === false ? false : null
+}
+
+export function reconciledMachineCoolant(
+  m: Pick<MachineConfig, 'coolant' | 'coolantCapability'>,
+): boolean {
+  return channelCoolantAnswer(m) ?? m.coolant ?? false
 }
 
 /**
@@ -1801,7 +1835,7 @@ export function reconciledMachineCoolant(
 export function coolantRecordAgrees(
   m: Pick<MachineConfig, 'coolant' | 'coolantCapability'>,
 ): boolean {
-  return m.coolant === reconciledMachineCoolant(m)
+  return m.coolant === undefined || m.coolant === reconciledMachineCoolant(m)
 }
 
 /**
@@ -1907,7 +1941,8 @@ export function reconcileCoolantCapability<
   T extends Pick<MachineConfig, 'coolant' | 'coolantCapability'>,
 >(m: T): T {
   const coolantCapability = m.coolantCapability
-  const coolant = reconciledMachineCoolant({ coolant: m.coolant, coolantCapability })
+  // Owner 11-24: the aggregate is computed, never a stored mirror of the channels.
+  const coolant = channelCoolantAnswer(m) === null ? m.coolant : undefined
   const vacuum = machineVacuumCapability(m)
   if (!vacuum) return { ...m, coolantCapability, coolant }
 
@@ -2083,13 +2118,15 @@ export interface MachineConfig {
   /** App-owned declared board identity. Read through `controllerBoardName`;
    *  absence or an unknown device type stays unnamed. */
   controllerBoard?: MachineControllerBoard
-  travel: { x: number; y: number; z: number }   // mm
+  travel?: Partial<{ x: number; y: number; z: number }> // standalone axes only; read machineTravel
+  /** UI M3 (lane A2): the table gear mates to (grid holes, T-slots). Absent = read from travel. */
+  table?: MachineTable
   /** Per-axis home-switch and machine-zero ends as the CAM lens states them.
    *  For any axis whose homing the `controllerDefinition` STATES, the home end
    *  is derived from its `homing.perAxis` instead (WO-1701, ADR-0049); an axis
    *  whose homing is unstated keeps this. Read it through
    *  `machineHomeConvention`, never this field directly. */
-  homeConvention?: MachineHomeConvention
+  homeConvention?: Partial<Record<'x' | 'y' | 'z', Partial<AxisHomeConvention>>>
   /**
    * G30 reference positions in machine coordinates (WO-1362). Point 1 is set
    * from MDI with G30.1; points 2-4 are definition parameters. Optional so a
@@ -2149,6 +2186,23 @@ export interface MachineConfig {
    * field directly.
    */
   toolTable?: MachineToolTable
+  /** M6 measures and applies the new tool's length. Opt-in: unset means only a
+   * macro flagged for tool changes turns it on; false turns it off. */
+  toolLengthOnM6?: boolean
+  /** The tool table's lengths are true for every tool (repeatable holders set on a presetter), so
+   * a tool change on a machine with no tool setter resumes without a new Z zero. Unset: a tool
+   * change with no setter waits for the Z zero (the owner 11-26). */
+  toolTableAccurate?: boolean
+  geometryToolLength?: {
+    activeTloMm: number
+    /** Tool whose length was applied; null when compensation was cancelled. */
+    activeTool?: number | null
+    baselineCorrectionMm?: number
+    /** Latched setter reading of the tool the work Z was established with. */
+    workZeroToolMachineZ?: number
+    /** Tool whose setter reading is the work-Z baseline. */
+    workZeroTool?: number
+  }
   /**
    * OPERATOR OVERRIDES OF THIS MACHINE'S PROBE MOTION (WO-1676): fast/slow
    * feed, retract, max travel and PAD THICKNESS, layered over `probing`
@@ -2211,14 +2265,10 @@ export interface MachineConfig {
    */
   spindleDrive?: MachineSpindleDriveDefinition
   toolChanger: ToolChangerType
-  /** DOES THIS MACHINE HAVE COOLANT AT ALL - the machine-wide half of the
-   *  question WO-965 also asks per channel. `resolveCoolant` posts every
-   *  operation dry while this is `false`, and the Machine Library's Coolant
-   *  tick edits it. Required, and `false` by default in every factory, so it
-   *  is NOT evidence that anybody looked at the machine - see
-   *  `reconciledMachineCoolant`, which is the only thing allowed to move it
-   *  from a channel answer, and `coolantCapability` below. */
-  coolant: boolean
+  /** Standalone aggregate answer only while the channel answers do not decide
+   * availability. Read through reconciledMachineCoolant; P3-19 removes a
+   * masked aggregate instead of maintaining a mirror. */
+  coolant?: boolean
   axisLimits?: {
     x: AxisFeedLimits
     y: AxisFeedLimits
@@ -2276,12 +2326,14 @@ export interface MachineConfig {
    * `MachineCoolantCapability` for why absent may never be read as false.
    *
    * THE FINE HALF OF `coolant` ABOVE, NOT A SECOND OPINION ABOUT IT. `coolant`
-   * is the same question for the whole machine and the post reads it;
-   * `withCoolantCapability` is the only writer of these answers and it keeps
-   * that bit in step through `reconciledMachineCoolant`. Read the two together
-   * with `coolantRecordAgrees`.
+   * is the aggregate question for the whole machine. Once the channel answers
+   * decide it, only those answers are stored; `reconciledMachineCoolant` derives
+   * the aggregate for the post and every other reader.
    */
   coolantCapability?: MachineCoolantCapability
+  /** UI M3 (lane C1): the gear that stays on this machine's table, placed on every new bed.
+   *  Absent = none (src/types/machineKit.ts). */
+  kit?: import('./machineKit').MachineKitItem[]
   notes: string
 }
 
@@ -2401,6 +2453,26 @@ export function machineReferencePositions(
   return points
 }
 
+/** Edit the selected G30 authority. Existing position macros keep their ids,
+ * order, flags and Z-first choice. The MDI door may create its first macro. */
+export function withMachineReferencePosition(
+  machine: MachineConfig, point: MachineReferencePositionNumber, position: MachineReferencePosition,
+  createMacro = false,
+): MachineConfig {
+  const macros = machine.macros ?? []
+  const positions = macros.map((macro, index) => ({ index, fields: parsePositionMacroBody(macro.body) }))
+    .filter((entry): entry is { index: number; fields: PositionMacroFields } => entry.fields !== null)
+  if (!positions.length && !createMacro) return { ...machine,
+    referencePositions: { ...machineReferencePositions(machine), [point]: position },
+  }
+  const entry = positions[point - 1]
+  if (entry) return withoutMachineSettingCopies({ ...machine, macros: macros.map((macro, index) => index === entry.index
+    ? { ...macro, body: positionMacroBody({ ...entry.fields, ...position }) } : macro) })
+  if (point !== positions.length + 1) return machine
+  const macro: MachineMacro = { id: newMachineMacroId(), name: `Park ${point}`, body: positionMacroBody({ ...position, zFirst: true }) }
+  return withoutMachineSettingCopies({ ...machine, macros: positions.length ? [...macros, macro] : [macro, ...macros] })
+}
+
 /** One G30 point offered as a park, when a machine has typed or imported
  *  reference points but no position macro of its own (a machine whose
  *  profile or G30.1 stated them needs nothing retyped). */
@@ -2501,12 +2573,12 @@ export function convertParksToMacros(m: MachineConfig, toolChangeParkId?: string
  *  statement is what makes it a height. Keys as `resolvedMachineMotion.ts`'s
  *  `axisSoftLimitsAreStated` reads them (this module imports no values). */
 function statedTopOfZTravel(m: MachineConfig): number | null {
-  const def = m.controllerDefinition
+  const def = machineControllerDefinition(m)
   const z = def?.axes.find((axis) => axis.axis === 'Z')
   if (!def || !z || !Number.isFinite(z.softLimitMax)) return null
   const stated = definitionStatesKey(def, m.controller, 'liencam.axes.Z.softLimitMax')
     || (m.controller === 'uccnc' && definitionStatesKey(def, 'uccnc', 'axessettingscontrolZ.Softlimitpositive'))
-  return stated ? z.softLimitMax : null
+  return stated ? axisTravelArea(z).max : null
 }
 
 /** True when BOTH soft-limit ends of `axis` came from a person or an imported
@@ -2517,8 +2589,9 @@ export function definitionStatesAxisSoftLimits(
   m: Pick<MachineConfig, 'controller' | 'controllerDefinition'>,
   axis: AxisName,
 ): boolean {
-  const def = m.controllerDefinition
-  if (!def || !def.axes.some((candidate) => candidate.axis === axis)) return false
+  const def = machineControllerDefinition(m)
+  if (controllerZeroIsHomeSwitch(m.controller) && machineGrblNumber(m, 130 + ['X', 'Y', 'Z'].indexOf(axis)) !== null) return ['X', 'Y', 'Z'].includes(axis)
+  if (!def || !def.axes?.some((candidate) => candidate.axis === axis)) return false
   const liencam = definitionStatesKey(def, m.controller, `liencam.axes.${axis}.softLimitMin`)
     && definitionStatesKey(def, m.controller, `liencam.axes.${axis}.softLimitMax`)
   if (liencam) return true
@@ -2527,24 +2600,53 @@ export function definitionStatesAxisSoftLimits(
     && definitionStatesKey(def, 'uccnc', `axessettingscontrol${axis}.Softlimitpositive`)
 }
 
-/**
- * WO-1698: THIS MACHINE'S TRAVEL (mm per axis) - THE ONE READER (ADR-0049).
- *
- * Travel is the span an axis's soft limits describe, so once a definition
- * exists its axis soft limits ARE the travel: the Machine area edits them, and
- * the CAM envelope and the Machine Library modal both read them here. The
- * standalone `travel` field is what a machine begun in the CAM lens (no
- * definition yet) is complete with, and what an axis the definition does not
- * yet state its soft limits for falls back to - never a second live copy.
- */
+/** Machine-coordinate travel endpoints. Existing definitions use their soft limits. */
+export function axisTravelArea(axis: AxisDefinition): { min: number; max: number } {
+  return { min: axis.travelMin ?? axis.softLimitMin, max: axis.travelMax ?? axis.softLimitMax }
+}
+
+/** A save refusal only for a travel area the controller cannot contain. */
+export function machineBoundaryProblem(def: ControllerDefinition | undefined): string | null {
+  for (const axis of def?.axes ?? []) {
+    if (axis.travelMin === undefined && axis.travelMax === undefined) continue
+    const travel = axisTravelArea(axis)
+    if (![travel.min, travel.max, axis.softLimitMin, axis.softLimitMax].every(Number.isFinite)
+      || travel.max <= travel.min || travel.min < axis.softLimitMin || travel.max > axis.softLimitMax) {
+      return `${axis.axis} soft limit must contain the travel area.`
+    }
+  }
+  return null
+}
+
+/** Controller span for homing coordinates, independent of the app's travel area. */
+export function machineControllerTravel(
+  m: Pick<MachineConfig, 'controller' | 'controllerDefinition' | 'travel'>,
+): { x: number; y: number; z: number } {
+  const axisSpan = (key: 'x' | 'y' | 'z', name: AxisName): number => {
+    const raw = machineGrblNumber(m, 130 + ['x', 'y', 'z'].indexOf(key))
+    if (raw !== null) return Math.abs(Number(raw))
+    const axis = machineControllerDefinition(m)?.axes?.find(a => a.axis === name)
+    return axis && definitionStatesAxisSoftLimits(m, name) && axis.softLimitMax > axis.softLimitMin
+      ? axis.softLimitMax - axis.softLimitMin : (m.travel?.[key] ?? 0)
+  }
+  return { x: axisSpan('x', 'X'), y: axisSpan('y', 'Y'), z: axisSpan('z', 'Z') }
+}
+
+/** App planning and jogging span. */
 export function machineTravel(
   m: Pick<MachineConfig, 'controller' | 'controllerDefinition' | 'travel'>,
 ): { x: number; y: number; z: number } {
   const axisTravel = (key: 'x' | 'y' | 'z', axis: AxisName): number => {
-    const configured = m.controllerDefinition?.axes.find((candidate) => candidate.axis === axis)
-    if (!configured || !definitionStatesAxisSoftLimits(m, axis)) return m.travel[key]
-    const span = configured.softLimitMax - configured.softLimitMin
-    return Number.isFinite(span) && span > 0 ? span : m.travel[key]
+    const configured = machineControllerDefinition(m)?.axes?.find((candidate) => candidate.axis === axis)
+    const raw = machineGrblNumber(m, 130 + ['x', 'y', 'z'].indexOf(key))
+    if (raw !== null
+      && configured?.travelMin === undefined && configured?.travelMax === undefined) return Math.abs(Number(raw))
+    if (!configured) return (m.travel?.[key] ?? 0)
+    if (configured.travelMin === undefined && configured.travelMax === undefined
+      && !definitionStatesAxisSoftLimits(m, axis)) return (m.travel?.[key] ?? 0)
+    const range = axisTravelArea(configured)
+    const span = range.max - range.min
+    return Number.isFinite(span) && span > 0 ? span : (m.travel?.[key] ?? 0)
   }
   return { x: axisTravel('x', 'X'), y: axisTravel('y', 'Y'), z: axisTravel('z', 'Z') }
 }
@@ -2554,7 +2656,7 @@ export function machineTravel(
 export function travelEditableInMachineLibrary(
   m: Pick<MachineConfig, 'controllerDefinition'> | null | undefined,
 ): boolean {
-  return !m?.controllerDefinition
+  return !machineControllerDefinition(m)
 }
 
 /** The body a converted park gets when no height for it is known: it moves
@@ -2590,8 +2692,8 @@ export const LIENCAM_SAFE_Z_KEY = 'liencam.safeZ'
 /**
  * THIS MACHINE'S SAFE Z, machine coordinates (mm), and who owns it (WO-1670,
  * WO-1781). A definition can state the clearable LienCAM app key for any
- * controller (WO-1731), or the non-clearable UCCNC profile alias for an
- * imported machine. A machine whose definition states none carries the value
+ * controller (WO-1731), or the UCCNC profile alias for an imported machine.
+ * Both use the same clearable writer (P3-19). A machine whose definition states none carries the value
  * typed on it. Null = nobody has said, and nothing here guesses one.
  */
 export function machineSafeZ(
@@ -2601,10 +2703,10 @@ export function machineSafeZ(
   if (!machine) return null
   if (machine.controller) {
     const statedByDefinition = definitionStatesKey(
-      machine.controllerDefinition, machine.controller, LIENCAM_SAFE_Z_KEY,
+      machineControllerDefinition(machine), machine.controller, LIENCAM_SAFE_Z_KEY,
     )
     const own = controllerSettingNumber(
-      machine.controllerDefinition?.settings, machine.controller, LIENCAM_SAFE_Z_KEY,
+      machineControllerDefinition(machine)?.settings, machine.controller, LIENCAM_SAFE_Z_KEY,
     )
     if (statedByDefinition && own !== null && Number.isFinite(own)) {
       // Storage inside a definition does not make this an imported profile
@@ -2616,7 +2718,7 @@ export function machineSafeZ(
     // edit; it is never duplicated into a second numeric authority.
     if (statedByDefinition && machine.controller === 'uccnc') {
       const alias = controllerSettingNumber(
-        machine.controllerDefinition?.settings, 'uccnc', UCCNC_SAFE_Z_KEY,
+        machineControllerDefinition(machine)?.settings, 'uccnc', UCCNC_SAFE_Z_KEY,
       )
       if (alias !== null && Number.isFinite(alias)) return { z: alias, from: 'profile' }
     }
@@ -2625,7 +2727,7 @@ export function machineSafeZ(
   // statement. Newly imported definitions take the app-key route above.
   if (!machine.controller || machine.controller === 'uccnc') {
     const stated = controllerSettingNumber(
-      machine.controllerDefinition?.settings, 'uccnc', UCCNC_SAFE_Z_KEY,
+      machineControllerDefinition(machine)?.settings, 'uccnc', UCCNC_SAFE_Z_KEY,
     )
     if (stated !== null && Number.isFinite(stated)) return { z: stated, from: 'profile' }
   }
@@ -2652,10 +2754,10 @@ export function machineRapidRate(
   machine: Pick<MachineConfig, 'controllerDefinition' | 'rapidRate'> | null | undefined,
 ): { mmMin: number; from: 'definition' | 'typed'; ceiling: number | null } | null {
   if (!machine) return null
-  const speeds = (machine.controllerDefinition?.axes ?? [])
-    .filter((a) => a.axis === 'X' || a.axis === 'Y' || a.axis === 'Z')
-    .map((a) => a.maxVelocity)
-    .filter((v) => Number.isFinite(v) && v > 0)
+  const speeds = (['X', 'Y', 'Z'] as const).map((axis, offset) =>
+    machineGrblNumber(machine, 110 + offset)
+      ?? machineControllerDefinition(machine)?.axes?.find(a => a.axis === axis)?.maxVelocity,
+  ).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0)
   const ceiling = speeds.length > 0 ? Math.min(...speeds) : null
   const typed = machine.rapidRate
   const typedValid = Number.isFinite(typed) && typed > 0
@@ -2664,68 +2766,387 @@ export function machineRapidRate(
   return { mmMin: ceiling, from: 'definition', ceiling }
 }
 
-/** The same record with its safe Z set. A definition edit always creates or
- *  updates `LIENCAM_SAFE_Z_KEY` for that machine's controller, except that an
- *  imported UCCNC definition keeps its one numeric authority in the raw
- *  `Generalsettings.SafeZ` alias used by export and All settings. A machine
- *  without a definition retains the older typed-record path. Null removes an
- *  app-owned setting, or clears the typed value when no definition owns one. */
+/** F1: the rapid every Generate path prices and times with: the typed rapid,
+ *  capped by the controller definition's slowest XYZ axis. */
+export function effectiveRapidRate(machine: Pick<MachineConfig, 'controllerDefinition' | 'rapidRate'>): number {
+  return machineRapidRate(machine)?.mmMin ?? machine.rapidRate
+}
+
+/** F1: each axis's top travel speed, mm/min - the controller definition's max
+ *  velocity, else the typed axis rapid (axisLimits.maxRapid). The definition is
+ *  what the controller enforces, so it wins where it states the axis. An axis
+ *  neither states is absent. A hobby router's slow Z lives here. */
+export function machineVelocityCaps(
+  machine: Pick<MachineConfig, 'controllerDefinition' | 'axisLimits'>,
+): { x?: number; y?: number; z?: number } {
+  const caps: { x?: number; y?: number; z?: number } = {}
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const values = [
+      machineGrblNumber(machine, 110 + ['x', 'y', 'z'].indexOf(axis)),
+      machineControllerDefinition(machine)?.axes?.find((a) => a.axis === axis.toUpperCase())?.maxVelocity,
+      machine.axisLimits?.[axis]?.maxRapid,
+    ].filter((v): v is number => Number.isFinite(v) && (v as number) > 0)
+    if (values.length) caps[axis] = values[0]
+  }
+  return caps
+}
+
+/** Spec T2/FD11 (Architect 11-13 gate): the highest feed a raised cut may post, mm/min - the slower of
+ *  X and Y, each its typed max cutting feed, else its top speed (machineVelocityCaps). Undefined when
+ *  neither axis states one. */
+export function machineFeedCeiling(
+  machine: Pick<MachineConfig, 'controllerDefinition' | 'axisLimits'> | null | undefined,
+): number | undefined {
+  if (!machine) return undefined
+  const caps = machineVelocityCaps(machine)
+  const values = (['x', 'y'] as const).map((axis) => {
+    const cutting = machineAxisFeedLimits(machine)[axis].maxCutting
+    return Number.isFinite(cutting) && (cutting as number) > 0 ? cutting : caps[axis]
+  }).filter((v): v is number => Number.isFinite(v) && (v as number) > 0)
+  return values.length ? Math.min(...values) : undefined
+}
+
+/** The Z axis's feed ceiling, mm/min: its typed max cutting feed, else its top speed. A raised move's
+ *  Z component never exceeds it. Undefined when Z states neither. */
+export function machineZFeedCeiling(
+  machine: Pick<MachineConfig, 'controllerDefinition' | 'axisLimits'> | null | undefined,
+): number | undefined {
+  if (!machine) return undefined
+  const cutting = machineAxisFeedLimits(machine).z.maxCutting
+  const value = Number.isFinite(cutting) && (cutting as number) > 0 ? cutting : machineVelocityCaps(machine).z
+  return Number.isFinite(value) && (value as number) > 0 ? value : undefined
+}
+
+/** Write the selected Safe Z authority and discard every other numeric copy.
+ * Clearing removes all copies so an old fallback cannot become active. */
 export function withMachineSafeZ(machine: MachineConfig, z: number | null): MachineConfig {
-  const def = machine.controllerDefinition
-  const ownSetting = def && machine.controller
-    ? controllerSettingNumber(def.settings, machine.controller, LIENCAM_SAFE_Z_KEY)
-    : null
-  if (def && machine.controller && ownSetting !== null) {
-    const { safeZMachine: _typed, ...withoutTyped } = machine
-    void _typed
-    return {
-      ...withoutTyped,
-      controllerDefinition: {
-        ...def,
-        settings: withControllerSetting(
-          def.settings,
-          machine.controller,
-          LIENCAM_SAFE_Z_KEY,
-          z === null ? null : { kind: 'number', value: z },
-        ),
-      },
+  const { safeZMachine: _typed, ...rest } = machine
+  void _typed
+  const def = machineControllerDefinition(machine)
+  if (!def) return { ...rest, safeZMachine: z ?? undefined }
+  const own = controllerSettingNumber(def.settings, machine.controller, LIENCAM_SAFE_Z_KEY)
+  const alias = machine.controller === 'uccnc'
+    ? controllerSettingNumber(def.settings, 'uccnc', UCCNC_SAFE_Z_KEY) : null
+  const key = own !== null || alias === null ? LIENCAM_SAFE_Z_KEY : UCCNC_SAFE_Z_KEY
+  let settings = (def.settings ?? []).filter(s => !sameSettingKey(s.key, LIENCAM_SAFE_Z_KEY) && !sameSettingKey(s.key, UCCNC_SAFE_Z_KEY))
+  if (z !== null) settings = withControllerSetting(settings, machine.controller, key, { kind: 'number', value: z })
+  return { ...rest, safeZMachine: undefined, controllerDefinition: { ...def, settings } }
+}
+
+/** The feed/rapid lens shared by the Library, probing, CAM and motion resolver.
+ * Cutting feed is a separate operator setting; maximum rapid belongs to the
+ * definition where one is stated, otherwise to the standalone axis. */
+export function machineAxisFeedLimits(
+  machine: Pick<MachineConfig, 'axisLimits' | 'controllerDefinition'> | null | undefined,
+): Record<'x' | 'y' | 'z', AxisFeedLimits> {
+  const caps = machine ? machineVelocityCaps(machine) : {}
+  const axis = (key: 'x' | 'y' | 'z'): AxisFeedLimits => ({
+    maxCutting: machine?.axisLimits?.[key]?.maxCutting,
+    maxRapid: caps[key],
+  })
+  return { x: axis('x'), y: axis('y'), z: axis('z') }
+}
+
+/** Write an axis feed setting through the same ownership rule the reader uses. */
+export function withMachineAxisFeedLimit(
+  machine: MachineConfig, axis: 'x' | 'y' | 'z', field: keyof AxisFeedLimits, value: number,
+): MachineConfig {
+  const definition = machineControllerDefinition(machine)
+  const name = axis.toUpperCase() as AxisName
+  const rawId = 110 + ['x', 'y', 'z'].indexOf(axis)
+  if (field === 'maxRapid' && machineGrblNumber(machine, rawId) !== null) {
+    return withoutMachineSettingCopies({ ...machine, grblSettings: { ...machine.grblSettings, [rawId]: String(value) } })
+  }
+  if (field === 'maxRapid' && definition?.axes.some(a => a.axis === name)) {
+    return withoutMachineSettingCopies({ ...machine, controllerDefinition: { ...definition,
+      axes: definition.axes.map(a => a.axis === name ? { ...a, maxVelocity: value } : a),
+    } })
+  }
+  const limits = machineAxisFeedLimits(machine)
+  return withoutMachineSettingCopies({ ...machine, axisLimits: { ...limits, [axis]: { ...limits[axis], [field]: value } } })
+}
+
+/** Write the home-end lens into its selected controller or standalone fact. */
+export function withMachineHomeEnd(
+  machine: MachineConfig, axis: 'x' | 'y' | 'z', homesToward: 'min' | 'max',
+  machineZeroAt: 'min' | 'max', travelMm: number,
+): MachineConfig {
+  const rawDirection = machineGrblNumber(machine, 23)
+  if (rawDirection !== null) {
+    const bit = 1 << ['x', 'y', 'z'].indexOf(axis)
+    const mask = homesToward === 'min' ? rawDirection | bit : rawDirection & ~bit
+    return withoutMachineSettingCopies({ ...machine, grblSettings: { ...machine.grblSettings, 23: String(mask) } })
+  }
+  const definition = machineControllerDefinition(machine)
+  if (!definition) return { ...machine, homeConvention: { ...machine.homeConvention, [axis]: { homesToward, machineZeroAt } } }
+  const name = axis.toUpperCase() as AxisName
+  const current = definition.homing.perAxis[name]
+  if (!current) return machine
+  const direction = homesToward === 'max' ? 'positive' : 'negative'
+  const homingValue = controllerZeroIsHomeSwitch(machine.controller) || machineZeroAt === homesToward
+    ? 0 : homesToward === 'max' ? travelMm : -travelMm
+  const next = withAxisHomingStated({ ...definition, homing: { ...definition.homing,
+    perAxis: { ...definition.homing.perAxis, [name]: { ...current, direction, homingValue } },
+  } }, machine.controller, name, ['direction', 'homingValue'])
+  return withoutMachineSettingCopies({ ...machine, controllerDefinition: next })
+}
+
+/** The switchless checkbox edits the owning GRBL mode when present. */
+export function withMachineNoHomeSwitches(machine: MachineConfig, noSwitches: boolean): MachineConfig {
+  if (machineGrblNumber(machine, 22) !== null) {
+    return withoutMachineSettingCopies({ ...machine, grblSettings: { ...machine.grblSettings, 22: noSwitches ? '0' : '1' } })
+  }
+  return { ...machine, noHomingSwitches: noSwitches }
+}
+
+/** A finite controller-owned GRBL number; a blank row states no value. */
+function machineGrblNumber(machine: Partial<MachineConfig>, id: number): number | null {
+  if (!machine.controller || !controllerZeroIsHomeSwitch(machine.controller)) return null
+  const raw = machine.grblSettings?.[id]
+  return raw !== undefined && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim()) && Number.isFinite(Number(raw))
+    ? Number(raw) : null
+}
+
+/** Controller facts projected from the owning GRBL rows. These values are
+ * computed for readers, never serialized as another editable definition. */
+export function machineControllerDefinition(
+  machine: Partial<MachineConfig> | null | undefined,
+): ControllerDefinition | undefined {
+  const definition = machine?.controllerDefinition
+  if (!definition) return undefined
+  // Output-only callers retain the vocabulary carried by each setting row.
+  if (!machine?.controller || machine.controller === 'uccnc') return withOutputSettingProjection(definition)
+  if (!machine?.controller || !controllerZeroIsHomeSwitch(machine.controller)) return definition
+  const number = (id: number) => machineGrblNumber(machine, id)
+  const bit = (id: number, offset: number) => {
+    const n = number(id)
+    return n === null ? null : (n & (1 << offset)) !== 0
+  }
+  const perAxis = { ...definition.homing?.perAxis }
+  for (const name of Object.keys(perAxis) as AxisName[]) {
+    const homing = perAxis[name]
+    if (homing) perAxis[name] = { ...homing, homingValue: 0 }
+  }
+  const axes = (definition.axes ?? []).map(axis => {
+    const offset = ({ X: 0, Y: 1, Z: 2 } as Partial<Record<AxisName, number>>)[axis.axis]
+    if (offset === undefined) return axis
+    let next = axis
+    for (const [base, field] of [[100, 'stepsPerUnit'], [110, 'maxVelocity'], [120, 'acceleration']] as const) {
+      const value = number(base + offset)
+      if (value !== null) next = { ...next, [field]: value }
+    }
+    const travel = number(130 + offset)
+    if (travel !== null) {
+      const separate = axis.travelMin !== undefined || axis.travelMax !== undefined
+      const positive = separate && bit(23, offset) === true
+      next = { ...next, softLimitMin: positive ? 0 : -Math.abs(travel), softLimitMax: positive ? Math.abs(travel) : 0 }
+    }
+    const inverted = bit(3, offset)
+    if (inverted !== null) next = { ...next, dirPin: { ...next.dirPin, negate: inverted } }
+    const limit = number(5)
+    if (limit !== null) next = { ...next,
+      homePin: { ...next.homePin, negate: limit !== 0 },
+      limitMinusPin: { ...next.limitMinusPin, negate: limit !== 0 },
+      limitPlusPin: { ...next.limitPlusPin, negate: limit !== 0 },
+    }
+    const direction = bit(23, offset), slow = number(24), fast = number(25), backOff = number(27)
+    if ([direction, slow, fast, backOff].some(v => v !== null)) {
+      const current = perAxis[axis.axis] ?? createDefaultAxisHomingDefinition(axis.axis, next.maxVelocity)
+      perAxis[axis.axis] = { ...current,
+        ...(direction === null ? {} : { direction: direction ? 'negative' as const : 'positive' as const, homingValue: 0 }),
+        ...(slow === null ? {} : { slowSpeed: slow }),
+        ...(fast === null ? {} : { fastSpeed: fast }),
+        ...(backOff === null ? {} : { backOff }),
+      }
+    }
+    return next
+  })
+  return { ...definition, axes, homing: { ...definition.homing, perAxis } }
+}
+
+/** One storage boundary for setting ownership (Owner 11-24, ADR-0040).
+ * Drop stale copies; never synchronize numeric mirrors. Unstated definition
+ * placeholders do not erase a standalone fact. Pure and identity preserving
+ * when the record already has one stored value per setting. */
+export function withoutMachineSettingCopies(machine: MachineConfig): MachineConfig {
+  let next = machine
+  const replace = (key: keyof MachineConfig, value: unknown) => {
+    if (next === machine) next = { ...machine }
+    if (value === undefined) delete next[key]
+    else Object.assign(next, { [key]: value })
+  }
+  if ('coolant' in machine && channelCoolantAnswer(machine) !== null) replace('coolant', undefined)
+  const def = machineControllerDefinition(machine)
+  if (def) {
+    const travel = { ...machine.travel }
+    const home = { ...machine.homeConvention }
+    const limits = { ...machine.axisLimits }
+    let travelChanged = false, homeChanged = false, limitsChanged = false
+    for (const key of ['x', 'y', 'z'] as const) {
+      const name = key.toUpperCase() as AxisName
+      const axis = def.axes?.find(a => a.axis === name)
+      if (!axis) continue
+      const area = axisTravelArea(axis)
+      if (key in travel && (axis.travelMin !== undefined || axis.travelMax !== undefined
+        || definitionStatesAxisSoftLimits(machine, name)) && area.max > area.min) {
+        delete travel[key]
+        travelChanged = true
+      }
+      if (home[key]) {
+        const convention = { ...home[key] }
+        if (axisHomingIsStated(machine, name, 'direction')) delete convention.homesToward
+        if (axisHomingIsStated(machine, name, 'homingValue')) {
+          delete convention.machineZeroAt
+          delete convention.homePositionMm
+        }
+        if (JSON.stringify(convention) !== JSON.stringify(home[key])) {
+          if (Object.keys(convention).length) home[key] = convention
+          else delete home[key]
+          homeChanged = true
+        }
+      }
+      if (limits[key]?.maxRapid !== undefined && Number.isFinite(axis.maxVelocity) && axis.maxVelocity > 0) {
+        const { maxRapid: _rapid, ...cutting } = limits[key]
+        void _rapid
+        limits[key] = cutting
+        limitsChanged = true
+      }
+    }
+    if (travelChanged) replace('travel', Object.keys(travel).length ? travel : undefined)
+    if (homeChanged) replace('homeConvention', Object.keys(home).length ? home : undefined)
+    if (limitsChanged) replace('axisLimits', limits)
+    const safeZ = machineSafeZ(machine)
+    if (safeZ && safeZ.from !== 'typed') {
+      if ('safeZMachine' in next) replace('safeZMachine', undefined)
+      const losingKey = safeZ.from === 'app' ? UCCNC_SAFE_Z_KEY : LIENCAM_SAFE_Z_KEY
+      const settings = (def.settings ?? []).filter(s => !sameSettingKey(s.key, losingKey))
+      if (settings.length !== (def.settings?.length ?? 0)) replace('controllerDefinition', { ...def, settings })
+    }
+    if (machine.coolantCapability?.vacuum !== undefined && machineOutputForChannel(machine, 'vacuum')) {
+      const { vacuum: _vacuum, ...capability } = machine.coolantCapability
+      void _vacuum
+      replace('coolantCapability', Object.keys(capability).length ? capability : undefined)
     }
   }
-  if (z !== null && def && machine.controller === 'uccnc'
-    && controllerSettingNumber(def.settings, 'uccnc', UCCNC_SAFE_Z_KEY) !== null) {
-    const { safeZMachine: _typed, ...withoutTyped } = machine
-    void _typed
-    return {
-      ...withoutTyped,
-      controllerDefinition: {
-        ...def,
-        settings: withControllerSetting(def.settings, 'uccnc', UCCNC_SAFE_Z_KEY, { kind: 'number', value: z }),
-      },
+  if (controllerZeroIsHomeSwitch(machine.controller) && machine.grblSettings) {
+    const settings = { ...machine.grblSettings }
+    let settingsChanged = false
+    // Spindle bounds have named standalone authorities; homing stays in $22.
+    for (const [id, field] of [[30, 'maxSpindleRpm'], [31, 'minSpindleRpm']] as const) {
+      if (machineGrblNumber(machine, id) === null) continue
+      const value = Number(settings[id])
+      if (next[field] !== value) replace(field, value)
+      delete settings[id]
+      settingsChanged = true
+    }
+    if (settingsChanged) replace('grblSettings', settings)
+    if (machineGrblNumber(machine, 22) !== null && 'noHomingSwitches' in next) replace('noHomingSwitches', undefined)
+    const travel = { ...next.travel }, limits = { ...next.axisLimits }, home = { ...next.homeConvention }
+    let changedTravel = false, changedLimits = false, changedHome = false
+    for (const [offset, key] of (['x', 'y', 'z'] as const).entries()) {
+      if (machineGrblNumber(machine, 130 + offset) !== null && key in travel) { delete travel[key]; changedTravel = true }
+      if (((machineGrblNumber(machine, 110 + offset) ?? 0) > 0) && limits[key]?.maxRapid !== undefined) {
+        const { maxRapid: _rapid, ...rest } = limits[key]; void _rapid
+        limits[key] = rest; changedLimits = true
+      }
+      if (machineGrblNumber(machine, 23) !== null && home[key]) { delete home[key]; changedHome = true }
+    }
+    if (changedTravel) replace('travel', Object.keys(travel).length ? travel : undefined)
+    if (changedLimits) replace('axisLimits', limits)
+    if (changedHome) replace('homeConvention', Object.keys(home).length ? home : undefined)
+    const raw = next.controllerDefinition
+    if (raw) {
+      const present = (id: number) => machineGrblNumber(machine, id) !== null
+      const perAxis = { ...raw.homing?.perAxis }
+      const axes = (raw.axes ?? []).map(axis => {
+        const offset = ({ X: 0, Y: 1, Z: 2 } as Partial<Record<AxisName, number>>)[axis.axis]
+        if (offset === undefined) return axis
+        const copy = { ...axis }
+        for (const [base, field] of [[100, 'stepsPerUnit'], [110, 'maxVelocity'], [120, 'acceleration']] as const) {
+          if (present(base + offset)) Reflect.deleteProperty(copy, field)
+        }
+        if (present(130 + offset)) { Reflect.deleteProperty(copy, 'softLimitMin'); Reflect.deleteProperty(copy, 'softLimitMax') }
+        if (present(3)) { copy.dirPin = { ...copy.dirPin }; Reflect.deleteProperty(copy.dirPin, 'negate') }
+        if (present(5)) for (const pin of ['homePin', 'limitMinusPin', 'limitPlusPin'] as const) {
+          copy[pin] = { ...copy[pin] }; Reflect.deleteProperty(copy[pin], 'negate')
+        }
+        const currentHome = perAxis[axis.axis]
+        if (currentHome) {
+          const home = { ...currentHome }
+          if (present(23)) { Reflect.deleteProperty(home, 'direction'); Reflect.deleteProperty(home, 'homingValue') }
+          if (present(24)) Reflect.deleteProperty(home, 'slowSpeed')
+          if (present(25)) Reflect.deleteProperty(home, 'fastSpeed')
+          if (present(27)) Reflect.deleteProperty(home, 'backOff')
+          perAxis[axis.axis] = home
+        }
+        return copy
+      })
+      const cleaned = { ...raw, axes, homing: { ...raw.homing, perAxis } }
+      if (JSON.stringify(cleaned) !== JSON.stringify(raw)) replace('controllerDefinition', cleaned)
     }
   }
-  if (z !== null && def && machine.controller) {
-    const { safeZMachine: _typed, ...withoutTyped } = machine
-    void _typed
-    return {
-      ...withoutTyped,
-      controllerDefinition: {
-        ...def,
-        settings: withControllerSetting(
-          def.settings,
-          machine.controller,
-          LIENCAM_SAFE_Z_KEY,
-          { kind: 'number', value: z },
-        ),
-      },
+  if (controllerZeroIsHomeSwitch(next.controller)) {
+    const home = { ...next.homeConvention }
+    let changed = false
+    for (const key of ['x', 'y', 'z'] as const) {
+      const current = home[key]
+      if (!current || (current.machineZeroAt === undefined && current.homePositionMm === undefined)) continue
+      const { machineZeroAt: _zero, homePositionMm: _position, ...direction } = current
+      void _zero; void _position
+      if (Object.keys(direction).length) home[key] = direction
+      else delete home[key]
+      changed = true
+    }
+    if (changed) replace('homeConvention', Object.keys(home).length ? home : undefined)
+    const raw = next.controllerDefinition
+    if (raw?.homing?.perAxis) {
+      let changedDefinition = false
+      const perAxis = { ...raw.homing.perAxis }
+      for (const name of Object.keys(perAxis) as AxisName[]) {
+        const current = perAxis[name]
+        if (!current || !('homingValue' in current)) continue
+        const copy = { ...current }
+        Reflect.deleteProperty(copy, 'homingValue')
+        perAxis[name] = copy
+        changedDefinition = true
+      }
+      if (changedDefinition) replace('controllerDefinition', { ...raw, homing: { ...raw.homing, perAxis } })
     }
   }
-  return { ...machine, safeZMachine: z }
+  if (machine.referencePositions && (machine.macros ?? []).some(m => parsePositionMacroBody(m.body))) {
+    replace('referencePositions', undefined)
+  }
+  if (next.unsentSettings?.length && next.controllerDefinition) {
+    const definition = machineControllerDefinition(next)
+    const unsent = next.unsentSettings.filter(s => !definitionStatesKey(definition, s.controller, s.key)
+      && !([LIENCAM_SAFE_Z_KEY, UCCNC_SAFE_Z_KEY].some(key => sameSettingKey(key, s.key)) && machineSafeZ(next)?.from !== 'typed' && machineSafeZ(next) !== null))
+    if (unsent.length !== next.unsentSettings.length) replace('unsentSettings', unsent.length ? unsent : undefined)
+  }
+  if (next.controller === 'uccnc' && next.controllerDefinition) {
+    const definition = withoutOutputSettingCopies(next.controllerDefinition)
+    if (definition !== next.controllerDefinition) replace('controllerDefinition', definition)
+  }
+  if (next.controllerDefinition?.settings) {
+    const seen = new Set<string>()
+    const settings = next.controllerDefinition.settings.filter(setting => {
+      const key = `${setting.controller}:${setting.key.toLowerCase()}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    if (settings.length !== next.controllerDefinition.settings.length) replace('controllerDefinition', { ...next.controllerDefinition, settings })
+  }
+  return next
 }
 
 /** Provenance for the machine-owned copy of a VFD document. Its existing
  * bridge/file origin remains an honest answer until an operational field is
  * edited; app-only choices carry their own separate provenance below. */
 export type MachineSpindleLinkDefinition = Omit<VfdDefinition, 'provenance'> & {
+  /** Library identity plus an embedded snapshot, so machine files travel independently. */
+  libraryProfileId?: string
+  libraryProfileName?: string
+  libraryProfileSignature?: string
   provenance: VfdDefinition['provenance'] | {
     kind: 'seeded-from-bridge' | 'edited-here'
     source?: string
@@ -2810,9 +3231,11 @@ export function machineHasNoHomeSwitches(
     & { controller?: ControllerType }) | null | undefined,
 ): boolean {
   if (!machine) return false
+  const homingCycle = machineGrblNumber(machine, 22)
+  if (homingCycle !== null) return homingCycle === 0
   if (machine.noHomingSwitches === true) return true
-  const def = machine.controllerDefinition
-  if (!def || def.axes.length === 0) return false
+  const def = machineControllerDefinition(machine)
+  if (!def?.axes?.length) return false
 
   const enabled = def.axes.filter((axis) => axis.enabled)
   const slaved = new Set(enabled.map((axis) => axis.slaveAxis).filter((axis): axis is AxisName => axis !== null))
@@ -2936,6 +3359,8 @@ export type OriginBinding =
 
 // --- Work Coordinate System ---
 export interface WCS {
+  /** Explicit setup ownership; legacy records may resolve through stock. */
+  fixtureOffsetOwner?: 'setup'
   id: string
   label: string             // e.g. "G54"
   fixtureOffset: number     // 54–59
@@ -2983,6 +3408,11 @@ export interface Layer2D {
   // Absent = legacy/world-baked: STL projections bake WORLD coordinates at
   // projection time (DesignTree collectWorldPositions) and are sent as-is.
   frame?: 'geometry_local'
+  // Shop QA 11-27: true on a Section at Z layer. Its loops are the part's SOLID
+  // cross-section at that height ('contour' = material outline, 'hole' = an
+  // opening such as a pocket or a hole), so a clearing operation (Pocket,
+  // Adaptive) must clear the openings, never the outline (sectionClearing.ts).
+  section?: true
   // Hole features backing a derived "Holes (n)" layer (B-rep Stage 3 derivation).
   // Present only on layers created by deriveBrepLayer(geoId, 'holes'); the layer's
   // circle loops are generated FROM these features (one CCW circle per hole).
@@ -3184,7 +3614,7 @@ export interface ModelBody {
   display?: ModelBodyDisplay
 }
 
-export interface ImportedGeometry {
+export interface ImportedGeometry extends PartAppearance {
   id: string
   name: string
   filename: string
@@ -3267,6 +3697,14 @@ export interface ImportedGeometry {
   // pre-migration file (undefined, not an error -- mirrors stockId/folderId's
   // own optional-reference contract immediately above).
   modelItemId?: string
+  // B-05: this row is the body in one of its part's configurations (PartDefinition.configurations),
+  // not the history's own shape; part of the row's identity (its id ends "@cfg:<id>") and of every
+  // fingerprint that hashes it. Absent on every other row. Saved while a placed copy uses it
+  // (store/configurationRows.ts).
+  configurationId?: string
+  // B-05: what this configuration row was built from (the part's history and the configuration's
+  // values); a different key means the row is stale and is rebuilt, never silently reused.
+  configurationKey?: string
   // GEO-UNIFY Stage 4 / INT-IMPORT-EDIT stage 1: this format:'step' row has
   // been WRAPPED as an editable Model Item and is waiting to be ADOPTED as
   // that item's first body on the item's first successful regen
@@ -3278,6 +3716,11 @@ export interface ImportedGeometry {
   // ordinary row. A pending row that never adopts (multi-body cold-load / the
   // wrap was undone) keeps working as an ordinary STEP row untouched.
   pendingModelItemId?: string
+  // Design parts (lane D1): this 2D row holds the profiles of the 2D part (a model item) with
+  // this id. Deliberately NOT `modelItemId` (present only on format 'model' rows, which CAM
+  // treats as bodies): this row stays a plain sketch/DXF/SVG row every 2D operation already
+  // cuts. Absent on every other row.
+  partItemId?: string
   // GEO-UNIFY Stage 4: solid-body count from the STEP file, persisted at
   // import time (BrepModelPayload.solidCount) so the "Edit as model" wrap can
   // refuse a multi-body STEP BY NAME without the runtime payload registry
@@ -3367,7 +3810,7 @@ export interface GeometryFolder {
  *  inside the JSON project the way `Project.document` (:1252) explicitly
  *  warns against for the single legacy document. Mirrors GeometryFolder's
  *  shape immediately above: a small, JSON-plain project-array record. */
-export interface ModelItemRecord {
+export interface ModelItemRecord extends PartAppearance {
   id: string
   name: string
   /** Lightweight browser-persistence manifest. The archive itself stays in
@@ -3387,7 +3830,14 @@ export interface ModelItemRecord {
   // syncModelBodies, store/index.ts) and this field is no longer consulted
   // for that item's presentation until it goes empty again.
   folderId?: string | null
+  /** Design parts (lane D1): the plane the part's first sketch was drawn on ("New part" asks
+   *  for it first). A 2D part's profiles lie flat on its own row whatever the plane; the plane
+   *  is used when the part gains a body. Absent = XY. */
+  sketchPlane?: PartSketchPlane
 }
+
+/** The base plane a part's first sketch is drawn on. */
+export type PartSketchPlane = 'xy' | 'xz' | 'yz'
 
 /** WO INT-17C Stage C1 step 7 (v12 migration): the PERSISTED half of a Model
  *  Item's placement -- project-owned, lives outside every model archive.
@@ -3437,8 +3887,21 @@ export interface ProjectionPlane {
 
 // --- Scene Stock ---
 
-/** A named, positioned fixed-stock block (used when SceneStock.mode === 'fixed'). */
+/** Stored in the stock's local frame; a model is a captured, closed mesh. */
+export type StockShape =
+  | { kind: 'cylinder'; innerDiameter?: number }
+  | { kind: 'mesh'; positions: number[]; indices: number[]; sourceName: string }
+
+/** Serializable material in world coordinates, or an explicitly transformed consumer frame. */
+export interface StockVolume {
+  shape: StockShape
+  min: Vec3
+  max: Vec3
+}
+
+/** A named, positioned blank (used when SceneStock.mode is fixed). */
 export interface FixedStockItem {
+  shape?: StockShape
   id: string
   name: string
   width: number     // mm X
@@ -3456,10 +3919,21 @@ export interface FixedStockItem {
  *  stockIdLocked). Coexists with FixedStockItem: a fixed stock stores its size
  *  authoritatively, an auto stock sizes itself to its members + offsets. Each
  *  AutoStockItem maps to one mode:'derived' PhysicalStock (id === this.id). */
+/** P7-20: an auto stock's margin on each side (left -X, right +X, front -Y, back +Y), mm. */
+export interface AutoStockSides {
+  left: number
+  right: number
+  front: number
+  back: number
+}
+
 export interface AutoStockItem {
   id: string
   name: string
   autoOffsetXY: number       // mm padding on each X and Y side
+  // P7-20: per-side margins. OPTIONAL: absent = every side uses autoOffsetXY
+  // (older projects load and pad unchanged). Saved only when the sides differ.
+  autoOffsetSides?: AutoStockSides
   autoOffsetZTop: number     // mm above the highest member point
   // mm of stock reserved BELOW the lowest member point (flip / backside
   // machining allowance). OPTIONAL for back-compat: projects saved before this
@@ -3471,6 +3945,8 @@ export interface AutoStockItem {
 export interface SceneStock {
   mode: 'auto' | 'fixed'
   autoOffsetXY: number       // mm padding on each X and Y side (AUTO)
+  // P7-20: per-side margins for the catch-all auto stock; absent = autoOffsetXY on every side.
+  autoOffsetSides?: AutoStockSides
   autoOffsetZTop: number     // mm above highest point of all parts (AUTO)
   // mm of stock reserved BELOW the lowest part point (AUTO, the global
   // fallback when a named AutoStockItem has no own value). OPTIONAL for
@@ -3504,6 +3980,7 @@ export interface SceneStock {
  *                    stored `bounds` is a placeholder until then.
  *  mode 'explicit' = bounds + position are stored authoritatively. */
 export interface PhysicalStock {
+  shape?: StockShape
   id: string
   name: string
   mode: 'derived' | 'explicit'
@@ -3526,6 +4003,7 @@ export type MoveRole =
   | 'ramp'
   | 'plunge'
   | 'retract' // display-only Z-up feed in a loaded program; CAM does not emit it
+  | 'link'
   | 'stepover'
   | 'fast_traverse' // non-cutting reposition at depth through cleared stock; the
                     // postprocessor feeds it at the machine traverse/rapid rate
@@ -3537,6 +4015,9 @@ export type MoveRole =
              // wall_follow (which is a between-pass wall skim during roughing)
 
 export interface ToolpathMove {
+  /** Shared contract proved this Bore return's original floor arrival. The
+   * height guard retains that cutting-entry start; XY travel floors still apply. */
+  linkArrival?: 'cleared-floor'
   type: 'rapid' | 'feed' | 'arc_cw' | 'arc_ccw'
   x: number
   y: number
@@ -3549,7 +4030,21 @@ export interface ToolpathMove {
   feed?: number      // mm/min
   cx?: number        // arc centre X (absolute)
   cy?: number        // arc centre Y (absolute)
+  cz?: number        // arc centre Z (absolute, XZ/YZ arcs)
+  /** World-coordinate plane; omitted means XY. Winding is measured in the
+   * named ordered pair (X,Y), (X,Z), or (Y,Z). XZ therefore reverses G2/G3
+   * at the RS274 seam, whose G18 plane is ordered (Z,X), viewed from +Y. */
+  arcPlane?: 'xy' | 'xz' | 'yz'
   role?: MoveRole
+  /** WO-3472: original motion class for a non-cutting return relabelled Link. */
+  motionRole?: 'cut' | 'finish'
+  /** Non-cutting connector vertices already certified and priced as emitted. */
+  preserveLinkGeometry?: true
+  /** Unchecked Minimize Z travel (Architect 11-13): a floor link whose chord is proved clear
+   *  with the full side gap stays down at 0 lift; Retract does not raise it. */
+  floorStayDown?: true
+  /** Proved non-cutting wall transition; the intervening flight retains the stock gap. */
+  linkPhase?: 'departure' | 'arrival'
   /** Peak radial engagement (mm) along this move. Set on 'cut' and deliberate 'wall_follow' moves;
    *  undefined on link/rapid roles. */
   engagement?: number
@@ -3558,6 +4053,33 @@ export interface ToolpathMove {
    *  pause): the runtime estimate adds it, the canned-cycle post reads it as the G82 P word,
    *  and the expanded post emits it as a G4 block. Undefined = no pause. (WO-1516) */
   dwellMs?: number
+  /** Spec L6 (P1, 11-11): why this move lifts. Set on every move that rises (a retract, a
+   *  floor hop, the final lift), so the scorecard can name each lift's reason. */
+  liftReason?: LiftReason
+  /** Free text behind `liftReason`, e.g. the planner's attribution. Diagnostic only. */
+  liftReasonDetail?: string
+  /** Spec S1/L6: the stock grid cell (mm) the linker proved this lift's link on. Data
+   *  only: the scorer derives its own cell-uncertainty margin from it (never a verdict). */
+  liftProofCellMm?: number
+  /** Spec E2 (P1, 11-11): how this entry into material was made and what was tried first.
+   *  Set on the first move of each entry. */
+  entryChoice?: EntryChoice
+}
+
+/** Spec L6: the reason a toolpath lifts. 'no-proved-stay-down': nothing lower was proved
+ *  safe. 'retract-faster': a lower route was proved but the lift is faster on this machine.
+ *  'level-change' / 'tool-change' / 'end-of-op': structural lifts. 'operator-setting': the
+ *  height or hop was set by the operator. */
+export type LiftReason = 'no-proved-stay-down' | 'retract-faster' | 'level-change' | 'tool-change' | 'end-of-op' | 'operator-setting'
+
+/** Spec E2 order of preference: from the side out of open air, down a cleared hole, a
+ *  helix, a ramp, a plunge last. */
+export type EntryKind = 'side-air' | 'cleared-hole' | 'helix' | 'ramp' | 'plunge'
+
+/** Spec E2: the entry used and every better entry rejected, each with its reason. */
+export interface EntryChoice {
+  used: EntryKind
+  rejected: { kind: EntryKind; reason: string }[]
 }
 
 // --- CAM Operations ---
@@ -3716,13 +4238,13 @@ export interface PassParams {
 }
 
 export interface LinkingParams {
+  /** Shared profile arc radius in mm; absent/null keeps automatic free-space sizing. */
+  leadInOutSizeMm?: number | null
   entryType: 'plunge' | 'ramp_linear' | 'ramp_helical' | 'arc'
   rampAngle: number
   rampLength: number
   leadInRadius: number
   leadOutRadius: number
-  retractType: 'full' | 'partial' | 'minimum'
-  transitionType: 'safe_height' | 'direct' | 'avoid_stock'
   /** WO-2835: how far (mm) the tool lifts over a cleared floor on a travel between two
    *  cuts, to avoid witness marks (operator ruling 2026-10-15: "0.2 to 0.5mm in most instances").
    *  Absent is moves/ DEFAULT_FLOOR_HOP_MM (0.3); 0 keeps the operation's old travel. */
@@ -3801,8 +4323,14 @@ export type OperationOutdatedReason =
         | 'workholding' | 'machine' | 'nest' | 'changed-while-computing' | 'history'
         | 'interrupted' | 'no-toolpath' | 'opened' | 'inputs'
     }
+  /** A new part joined the stock this setup cuts (the reason names the part and the stock). */
+  | { kind: 'part-joined'; partName: string; stockName: string }
+  /** B-05: the placed part this operation cuts now uses another of the part's configurations. */
+  | { kind: 'configuration'; partName: string; from: string; to: string }
 
 export interface Operation {
+  /** Generated profile size adjustments, shown with this operation's Linking fields. */
+  linkingNotes?: string[]
   id: string
   name: string
   type: OperationType
@@ -3812,6 +4340,8 @@ export interface Operation {
   status: OperationStatus
   toolId: string
   geometrySelections: string[]   // face/edge/body IDs from imported geometry
+  /** Picks retained by setup copy/move must resolve in this setup before generation. */
+  geometryBindingSetupId?: string
   /** CAM-1: typed references to B-rep MODEL geometry (bodyId + stableIds + role).
    *  Re-resolved on model regen by the re-resolution hook; drives stale/degraded.
    *  Optional + additive: absent on all pre-CAM-1 projects and populated only by
@@ -3862,6 +4392,15 @@ export interface Operation {
    *  short of the depth it was asked to cut - the tree row and the operation's
    *  own panel show it. Cleared on a generation nothing trimmed. */
   reachShortfall?: import('../lib/cam/holderClearanceGate').OperationReachShortfall
+  /** Owner 11-13 (c): a Pocket's widest cut over its stepover and the load left after the load
+   *  feed. Over the hint width the card suggests Adaptive; nothing switches by itself. */
+  cornerLoad?: OperationCornerLoad
+  /** P7: the tip offset a pointed-bit Chamfer was last built with, and what held it lower than
+   *  asked (its tip offset field shows it). Cleared on the next generate. */
+  chamferTipOffset?: import('../lib/cam/chamferTipOffset').ChamferTipOffsetReport
+  /** P1-129 (owner 11-25): a Chamfer whose tip cuts full depth into material no earlier operation
+   *  removed - the loops it does that at. A reading of the result; the cut is unchanged. */
+  tipIntoStock?: import('../lib/cam/chamferTipStock').ChamferTipIntoStock
   /** Contour holding-tab editor preview: each closed finish contour as a world
    *  XY polyline in cut order (seam first) plus the world tab-top Z. Derived
    *  at contour dispatch when tabs are enabled (computeContourTabPreviewLoop —
@@ -3933,6 +4472,13 @@ export interface Setup {
   notes: string
   /** How the stock is held (WO-2438). Absent = none chosen. Information only. */
   holdingMethod?: import('../lib/workholding/holdingMethods').HoldingMethodId
+  /** UI M3 (lane A1): the parts linked into this setup. Absent = every part row at its
+   *  scene pose (see src/lib/project/beds.ts partLinksOf). */
+  partLinks?: import('./beds').PartLink[]
+  /** UI M3 (lane A2): per-setup state of the bed's table gear (off, vise opening). */
+  gear?: import('./beds').SetupGearState[]
+  /** UI M3 (lane A2): the stock seated against table gear. Absent = placed by numbers. */
+  stockMate?: import('./beds').StockMate
 }
 
 /** WO-2437: a MACHINE ACTION - a step in the operation list that tells the
@@ -3975,7 +4521,7 @@ export type MachineAction = OperatorStopAction | RunMacroAction
  *  does not run, and a second macro on the same code cannot be addressed. */
 export function callableMachineMacros(machine: Pick<MachineConfig, 'macros' | 'controller' | 'controllerDefinition' | 'coolantCapability'>): Array<MachineMacro & { mCode: number }> {
   const dialect = gcodeTableDialectOf(machine.controller) ?? 'generic'
-  const outputs = [...(machine.controllerDefinition?.outputs ?? [])]
+  const outputs = [...(machineControllerDefinition(machine)?.outputs ?? [])]
   const vacuum = machineOutputForChannel(machine, 'vacuum') === null ? machineVacuumCapability(machine)?.onCode : undefined
   const table = gcodeWordTableWithOutputs(gcodeWordTable(dialect), vacuum
     ? [...outputs, { name: 'vacuum', onCode: vacuum, offCode: null }] : outputs)
@@ -4064,6 +4610,9 @@ export interface AppSettings {
   // plus invert toggles for zoom and pan direction. App-level input habit, not
   // project data. See NAV_PRESETS for the id -> button-mapping table.
   navPreset: NavPresetId
+  orbitAround: OrbitAround
+  /** Keep orbit momentum after releasing the pointer. */
+  orbitCoasting: boolean
   invertZoom: boolean
   invertPan: boolean
   // Units shown and entered in the UI (display) and the units of the exported
@@ -4113,8 +4662,11 @@ export interface AppSettings {
 //
 // A preset with NO `modifierRules` is a pure bare-button preset and behaves
 // exactly as before — the modifier remapper is not installed for it.
+export type OrbitAround = 'last-zoom-point' | 'mouse-pointer' | 'model-centre'
+
 export type NavPresetId =
   | 'liencnc-default'
+  | 'left-orbit'
   | 'onshape'
   | 'orbit-middle'
   | 'fusion'
@@ -4165,13 +4717,22 @@ export interface NavPreset {
 
 // Presets. Order here is the dropdown order in the Settings Navigation section.
 export const NAV_PRESETS: Record<NavPresetId, NavPreset> = {
-  // Current Three.js OrbitControls default: LEFT orbits, RIGHT pans, MIDDLE
-  // (and wheel) zooms. This is today's shipping behavior — the safe default.
-  // WO-268: the id `liencnc-default` is PERSISTED in appSettings and must not
-  // be renamed (it would orphan every saved navigation preference). Only the
-  // user-visible label carries the product name.
+  // WO-3368: LEFT always selects, never orbits. RIGHT drag orbits (a right CLICK
+  // under the shared drag threshold still opens the context menu), MIDDLE drag
+  // pans, and Shift+MIDDLE drag orbits -- OrbitControls' own modifier swap turns
+  // a PAN button into ROTATE while Shift is held, so no modifierRules (and no
+  // capture-phase remapper that would fight the sketch right-drag gate) is
+  // needed. The id `liencnc-default` is PERSISTED in appSettings (WO-268) and
+  // must not be renamed; every install takes this mapping (ADR-0040).
   'liencnc-default': {
-    label: 'LienCAM default (left-orbit)',
+    label: 'LienCAM default (right-orbit)',
+    mouseButtons: { LEFT: 'none', MIDDLE: 'pan', RIGHT: 'orbit' },
+    touches: { ONE: 'orbit', TWO: 'dolly-pan' },
+  },
+  // The former default, still selectable: LEFT orbits, RIGHT pans, MIDDLE (and
+  // wheel) zooms.
+  'left-orbit': {
+    label: 'Left-button orbit',
     mouseButtons: { LEFT: 'orbit', MIDDLE: 'zoom', RIGHT: 'pan' },
     touches: { ONE: 'orbit', TWO: 'dolly-pan' },
   },
@@ -4235,6 +4796,40 @@ export const NAV_PRESETS: Record<NavPresetId, NavPreset> = {
     ],
     touches: { ONE: 'orbit', TWO: 'dolly-pan' },
   },
+}
+
+// WO-3368: the "gesture -> action" rows the Settings Navigation page shows for a
+// preset. Derived from the SAME table the viewports apply (never a copy), so the
+// page cannot describe a mapping that does not act. `button` is the drawn-mouse
+// button that lights for the row.
+export interface NavGestureRow {
+  gesture: string
+  action: NavButtonAction
+  button: 'LEFT' | 'MIDDLE' | 'RIGHT' | 'WHEEL'
+}
+export function navGestureRows(presetId: NavPresetId): NavGestureRow[] {
+  // Same fallback the viewports apply (navPresetController), so a stale stored
+  // id shows the mapping that actually acts instead of throwing in Settings.
+  const preset = NAV_PRESETS[presetId] ?? NAV_PRESETS['liencnc-default']
+  const names = { LEFT: 'Left', MIDDLE: 'Middle', RIGHT: 'Right' } as const
+  const rows: NavGestureRow[] = []
+  for (const b of ['LEFT', 'MIDDLE', 'RIGHT'] as const) {
+    rows.push({ gesture: `${names[b]} drag`, action: preset.mouseButtons[b], button: b })
+    // OrbitControls swaps ROTATE<->PAN when Shift/Ctrl is held on a bare-button
+    // preset (no modifierRules): that is real behaviour, so list it.
+    if (!preset.modifierRules) {
+      const m = preset.mouseButtons[b]
+      if (m === 'pan') rows.push({ gesture: `Shift + ${names[b].toLowerCase()} drag`, action: 'orbit', button: b })
+      if (m === 'orbit') rows.push({ gesture: `Shift + ${names[b].toLowerCase()} drag`, action: 'pan', button: b })
+    }
+  }
+  for (const r of preset.modifierRules ?? []) {
+    const mods = [r.ctrl ? 'Ctrl' : '', r.shift ? 'Shift' : '', r.alt ? 'Alt' : ''].filter(Boolean)
+    if (mods.length === 0) continue
+    rows.push({ gesture: `${mods.join(' + ')} + ${names[r.button].toLowerCase()} drag`, action: r.action, button: r.button })
+  }
+  rows.push({ gesture: 'Wheel', action: 'zoom', button: 'WHEEL' })
+  return rows
 }
 
 // --- Pure modifier -> action resolver (unit-testable, no DOM/Three) ---
@@ -4440,6 +5035,8 @@ export interface ProjectBinaries {
 }
 
 export interface Project {
+  // Scene/CAM fields below are the ACTIVE bed's working document. Inactive
+  // documents live in Bed.workspace; Save and asset collection enumerate both.
   /** Display-only pictures for tracing in the 2D Sketch tab; absent in older projects. */
   referenceImages2d?: ReferenceImage2d[]
   id: string
@@ -4469,6 +5066,11 @@ export interface Project {
   // only lets a project grow ADDITIONAL items alongside the untouched
   // legacy single-document flow.
   modelItems?: ModelItemRecord[]
+  /** WO-3356: the part record of each part, keyed by the part's id (its model item id); its
+   *  history is that model item's document. Configurations live here. Whether a part is 2D or 3D
+   *  is never stored: it is 3D once its history makes a solid (lib/project/parts.ts). Absent = no
+   *  part has a record yet; a part without one reads as one configuration, nothing overridden. */
+  parts?: PartDefinition[]
   // WO INT-17C Stage C1 step 7 (v12 migration): the project-owned Placement
   // registry for `modelItems` above. Optional -> absent whenever no Model
   // Item has ever needed one (every pre-C1 project; every project with no
@@ -4478,6 +5080,14 @@ export interface Project {
   // WO's own "Placement seam ships as an identity-stub" scoping, Stage C2
   // is what makes these user-editable).
   modelItemPlacements?: ModelItemPlacementRecord[]
+  /** UI M3 (lane A1): machine beds, each holding setups. Absent = one bed with the project's
+   *  machine and every setup (see src/lib/project/beds.ts bedsOf). */
+  beds?: import('./beds').Bed[]
+  /** Explicit workspace selection, including a bed with no setups. */
+  activeBedId?: string
+  /** UI M3: keys (src/lib/project/beds.ts objectKey) of tree objects hidden in the 3D view,
+   *  other than beds and part links, which carry their own flag. */
+  hiddenObjects?: string[]
   setups: Setup[]
   activeSetupId: string | null
   activeOperationId: string | null
@@ -4554,6 +5164,11 @@ export interface Project {
   // Saved with the project; absent = every tool posts its library number
   // (src/lib/post/toolNumbers.ts, read by buildPostInput).
   postToolNumbers?: Record<string, number>
+  /** Design tree (11-01): this document's Design settings (mesh tolerance, default material);
+   *  absent = the defaults. Saved with the project. */
+  designSettings?: import('./designDoc').DesignSettings
+  /** Design tree (11-01): saved camera views, by part id, in the order saved; absent = none. */
+  namedViews?: Record<string, import('./designDoc').NamedView[]>
   notes: string
 }
 
@@ -4611,6 +5226,9 @@ export type WorkholdingPlacement =
       normalOffsetMm: number
       yawOffsetDeg: number
       lastResolvedWorldPose: WorkholdingPose
+      /** UI M3 (lane A2): false = Stay (the clamp keeps its pose when the stock or part changes).
+       *  Absent = Follow, today's behaviour. */
+      follow?: boolean
     }
 
 export interface WorkholdingInstance {
@@ -4623,6 +5241,29 @@ export interface WorkholdingInstance {
   /** Joint displacement in mm, keyed by component id. */
   jointValuesMm: Record<string, number>
   placement?: WorkholdingPlacement
+  /** UI M3 (lane A2): table gear under a bed, or a hold-down in a setup. Absent = derived
+   *  from the definition kind (see src/lib/project/beds.ts workholdingRoleOf). */
+  role?: import('./beds').WorkholdingRole
+  /** UI M3 (lane A2): what table gear is mated to. */
+  tableMate?: import('./beds').TableMate
+  /** UI M3 (lane A2): extra keep-out all round this gear, mm: toolpaths also stay clear of its box
+   *  grown by this much. Absent or 0 = its shape alone, as today. */
+  keepOutMm?: number
+}
+
+/** UI M3 (lane A2): a machine's table, in project coordinates (X-min/Y-min corner at the origin
+ *  unless `min` says otherwise). Every field is optional; lib/workholding/tableMates.ts
+ *  tableLayoutOf fills what is missing from the machine travel. */
+export interface MachineTable {
+  /** Table size, mm. Absent = the X and Y travel. */
+  size?: { x: number; y: number }
+  min?: { x: number; y: number }
+  /** The table top, project Z. Absent = 0. */
+  topZ?: number
+  /** Hole grid: pitch and where hole A1 is. Absent = 50 mm pitch, A1 25 mm in from the corner. */
+  grid?: { pitchMm: number; first: { x: number; y: number } }
+  /** T-slot centre lines along X, project Y. Absent = one slot per 125 mm of depth, evenly spaced. */
+  slotYs?: number[]
 }
 
 export interface WorkholdingModel {
@@ -4695,6 +5336,8 @@ export interface SelectedMove {
 }
 
 export interface ViewerState {
+  /** Transient: the active setup remains the working context after its selection is dismissed. */
+  setupSelectionDismissed?: boolean
   mode: ViewMode
   showStock: boolean
   showWorkpiece: boolean
@@ -4705,6 +5348,10 @@ export interface ViewerState {
   showSeedOutline: boolean
   showMeasurements: boolean
   showHeightPlanes: boolean
+  /** WO-3297: the New UI's Show card hides the tool's cutting flutes, the tool's shank and holder, and the fixtures. Default on; the shipped UI has no control for them. */
+  showToolFlutes: boolean
+  showToolBody: boolean
+  showFixtures: boolean
   /** Toolpath-only adaptive roughing stock diagnostic. Defaults off so it does
    *  not obscure the part; users may enable it without affecting the ordinary
    *  toolpath or the Simulation mode stock-removal display. */
@@ -4791,4 +5438,12 @@ export interface ViewerState {
    *  (workpieceGroup, already shown during sim) reads THROUGH it and the user
    *  can judge how close the cut got. 1 = fully opaque (default, unchanged look). */
   stockSimOpacity: number
+}
+
+/** Owner 11-13 (c): the corner load a Pocket's load feed could not bring down. */
+export interface OperationCornerLoad {
+  /** Highest load left after the load feed (cut width x feed / stepover x cut feed). */
+  maxRatio: number
+  /** Widest engaged width over the stepover, before the feed slows for it. */
+  maxWidthRatio?: number
 }

@@ -1,104 +1,83 @@
-// WO-3303: the Overview page: the gantry drawing, one card per area with what still needs fixing,
-// and the software-side machine capabilities (moved here from Settings).
+// WO-3303, WO-3321: the Overview page (M1 w2-machine): one tile per area in rows of three that
+// share a height, each with its one-line caption, three facts, the "N to fix" pill and an
+// "Open <area> >" link; the Machine tile carries the shaded gantry. Under the tiles sits what a
+// machine with no controller definition still needs from today's panel (setup, G30, park).
+// WO-3353: the Machine tile warns when the machine has no usable safe Z.
+import type { ReactNode } from 'react'
 import { useText } from '../../i18n'
-import { Button, Card, Pill } from '../../components/kit'
-import { overviewFacts } from '../../lib/machine/overviewFacts'
-import type { MachineConfig } from '../../types'
-import { GantryDrawing, type HomeDirection } from './GantryDrawing'
-import { capabilityRows } from './capabilities'
+import { Pill } from '../../components/kit'
+import { machineTravel, withMachineSafeZ } from '../../types'
+import type { MachineDefinitionPanelState } from '../../components/machine/definition/useMachineDefinitionPanel'
+import { GantryDrawing } from './GantryDrawing'
 import type { FixingItem } from './fixing'
-import { fixingCounts } from './fixing'
+import { Pane } from './Pane'
+import { SafeZNotice } from './SafeZNotice'
+import { ToolChangeParkSection } from '../../components/machine/definition/ToolChangeParkSection'
+import { TILE_AREAS, tileFacts, type TileArea } from './overviewTiles'
 import type { DefinitionArea } from './windowState'
 
-const AREAS = ['machine', 'spindle', 'outputs', 'probing', 'controller', 'allSettings'] as const
-type OverviewKey = 'machine' | 'spindle' | 'outputs' | 'probing' | 'controller'
-const FACT_KEY: Record<(typeof AREAS)[number], OverviewKey | null> = {
-  machine: 'machine', spindle: 'spindle', outputs: 'outputs', probing: 'probing', controller: 'controller', allSettings: null,
-}
-
-function homeOf(machine: MachineConfig, axis: 'X' | 'Y'): HomeDirection {
-  const dir = machine.controllerDefinition?.homing.perAxis[axis]?.direction
-  return dir === 'positive' || dir === 'negative' ? dir : null
-}
-
 export interface OverviewPageProps {
-  readonly machine: MachineConfig
+  readonly panel: MachineDefinitionPanelState
   readonly items: readonly FixingItem[]
+  /** What the left list's badge counts for an area. */
+  badge(area: DefinitionArea): number
   readonly areaLabel: (area: DefinitionArea) => string
   open(area: DefinitionArea): void
+  /** Today's setup editors, shown under the tiles when the machine needs them. */
+  readonly setup?: ReactNode
 }
 
-export function OverviewPage({ machine, items, areaLabel, open }: OverviewPageProps) {
+export function OverviewPage({ panel, items, badge, areaLabel, open, setup }: OverviewPageProps) {
   const t = useText('ui2-machine.wo3303')
-  const facts = overviewFacts(machine)
-  const counts = fixingCounts(items)
-  const rows = capabilityRows(machine, {
-    notConfigured: t('capNotConfigured'),
-    axisNotStated: axis => t('capAxisNotStated', { axis }),
-    backOff: (order, backOff) => t('capBackOff', { order, backOff }),
-    probingConfigured: t('capProbingConfigured'),
-    probingNone: t('capProbingNone'),
-    relays: t('capRelays'),
-  })
+  const machine = panel.draft
+  const travel = machineTravel(machine)
+  const words = {
+    notSet: t('notSet'), notWired: t('notWired'), none: t('noneDefined'), cw: t('dirCw'), ccw: t('dirCcw'),
+    vfd: t('driveVfd'), relay: t('driveRelay'), controllerOutput: t('driveOutput'), byName: t('byName'),
+    homingOrder: (order: readonly string[]) => (order.length === 0 ? t('notSet') : order.length === 1 ? order[0] : t('homingOrderValue', { first: order[0], rest: order.slice(1).join(' ') })),
+    faults: (count: number) => (count === 0 ? t('faultsNone') : t('toFix', { count })),
+  }
+  const controllerProblems = items.filter(i => i.area === 'controller').length
   return (
-    <div className="ui2-machine-overview" data-testid="machine-overview">
-      <p className="ui2-machine-note">{t('overviewHelp')}</p>
-      <div className="ui2-machine-grid">
-        {AREAS.map(area => {
-          const key = FACT_KEY[area]
-          const n = counts[area]
+    <Pane title={t('navOverview')} caption={t('overviewHelp')} testId="machine-overview" className="ui2-machine-overview">
+      <div className="ui2-machine-tiles">
+        {TILE_AREAS.map((area: TileArea) => {
+          const n = badge(area)
+          const label = areaLabel(area)
           return (
-            <Card
-              key={area}
-              testId={`machine-overview-card-${area}`}
-              title={areaLabel(area)}
-              status={n > 0 ? { tone: 'warn', label: t('toFix', { count: n }), testId: `machine-overview-fix-${area}` } : undefined}
-              footer={{ ghost: { label: t('openArea', { area: areaLabel(area) }), onPress: () => open(area) } }}
-            >
+            <article key={area} className="ui2-machine-tile" data-testid={`machine-overview-card-${area}`} aria-label={label}>
+              <header className="ui2-machine-tile-head">
+                <span className="ui2-machine-tile-title">{label}</span>
+                {n > 0 && <Pill tone="warn" label={t('toFix', { count: n })} testId={`machine-overview-fix-${area}`} />}
+              </header>
+              <p className="ui2-machine-tile-caption">{t(`caption_${area}`)}</p>
               {area === 'machine' && (
-                <GantryDrawing
-                  travel={machine.travel}
-                  xHome={homeOf(machine, 'X')}
-                  yHome={homeOf(machine, 'Y')}
-                  label={t('gantryLabel', { x: machine.travel.x, y: machine.travel.y, z: machine.travel.z })}
-                />
+                <div className="ui2-machine-tile-art">
+                  <GantryDrawing travel={travel} label={t('gantryLabel', { x: travel.x, y: travel.y, z: travel.z })} />
+                </div>
               )}
-              <div className="ui2-machine-facts">
-                {key !== null && facts[key].map(line => <p key={line} className="ui2-machine-fact">{line}</p>)}
-              </div>
-              {key === null && <p className="ui2-machine-fact">{t('allSettingsHelp')}</p>}
-            </Card>
+              <dl className="ui2-machine-facts" data-testid={`machine-overview-facts-${area}`}>
+                {tileFacts(machine, area, words, controllerProblems).map(f => (
+                  <div key={f.label + (f.params?.name ?? '')} className="ui2-machine-fact">
+                    <dt>{f.params ? f.params.name : t(f.label)}</dt>
+                    <dd>{f.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {/* WO-3353: no usable safe Z: say so, and offer the recommended one. A save also joins an open draft so the window's Save keeps it. */}
+              {area === 'machine' && (
+                <SafeZNotice machine={machine} where="machine" onSaved={z => { if (panel.dirty) panel.editDraft(m => withMachineSafeZ(m, z)) }} />
+              )}
+              {/* the owner 11-20: where the tool change parks is a machine setting (was the Macros TC chip) */}
+              {area === 'machine' && <ToolChangeParkSection />}
+              <button type="button" className="ui2-machine-tile-go" data-testid={`machine-overview-open-${area}`} onClick={() => open(area)}>
+                {t('openArea', { area: label })}
+              </button>
+            </article>
           )
         })}
       </div>
-      <Card testId="machine-fixing" title={t('fixingTitle')} status={items.length > 0 ? { tone: 'warn', label: t('toFix', { count: items.length }) } : { tone: 'ok', label: t('fixingNoneShort') }}>
-        {items.length === 0 && <p className="ui2-machine-note" data-testid="machine-fixing-none">{t('fixingNone')}</p>}
-        <ul className="ui2-machine-fixing">
-          {items.map(item => (
-            <li key={item.id} data-testid="machine-fixing-item" data-area={item.area}>
-              <Pill tone="warn" label={item.area === 'overview' ? areaLabel('machine') : areaLabel(item.area)} />
-              <span className="ui2-machine-fixing-text">{item.text}</span>
-              <Button
-                kind="momentary" emphasis="ghost" testId={`machine-fixing-go-${item.id}`}
-                label={t('fixingGo')}
-                onPress={() => open(item.area === 'overview' ? 'machine' : item.area)}
-              />
-            </li>
-          ))}
-        </ul>
-      </Card>
-      <Card testId="machine-capabilities" title={t('capTitle')}>
-        <table className="ui2-machine-table" data-testid="machine-capabilities-table">
-          <thead><tr><th>{t('capCapability')}</th><th>{t('capDefinition')}</th><th>{t('capEnforcedBy')}</th></tr></thead>
-          <tbody>
-            {rows.map(r => (
-              <tr key={r.id} data-testid={`machine-capability-${r.id}`}>
-                <th scope="row">{t(`cap_${r.id}`)}</th><td>{r.value}</td><td>{t('capSoftware')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
-    </div>
+      {setup}
+    </Pane>
   )
 }

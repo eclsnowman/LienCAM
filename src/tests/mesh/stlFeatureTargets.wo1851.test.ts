@@ -300,7 +300,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 } as unknown as LinkingParams
 
 /**
@@ -547,7 +547,7 @@ describe('WO-1851: the edge chains an operator already picked are untouched', ()
 })
 
 describe('WO-1851: which operation families see the targets', () => {
-  it('gives a drill and a bore the hole circles, and nobody else', async () => {
+  it('gives Drill, Bore and Thread mill the recognized hole circles', async () => {
     await useCamStore.getState().loadMeshFeatureTargets(PLATE_ID)
     await useCamStore.getState().loadMeshEdgeChains(PLATE_ID)
     const geometry = row(PLATE_ID)
@@ -557,6 +557,8 @@ describe('WO-1851: which operation families see the targets', () => {
 
     expect(holeLoopIds(geometryForOperation(geometry, 'drill').loops).length).toBeGreaterThan(0)
     expect(holeLoopIds(geometryForOperation(geometry, 'bore').loops).length).toBeGreaterThan(0)
+    // Owner 2026-11-08 C12: Thread mill uses the same recognized holes as Drill.
+    expect(holeLoopIds(geometryForOperation(geometry, 'thread_mill').loops)).toEqual(holeLoopIds(geometryForOperation(geometry, 'drill').loops))
     for (const opType of ['contour_2d', 'pocket_2d', 'engrave', 'face'] as const) {
       expect(holeLoopIds(geometryForOperation(geometry, opType).loops)).toEqual([])
     }

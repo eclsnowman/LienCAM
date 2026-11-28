@@ -8,7 +8,7 @@ import { samplePath } from '../benchmark/metrics'
 import { WHOLE_PART, type BenchmarkChain } from '../benchmark/registry'
 import { productionScene } from '../helpers/productionScene'
 
-const OUT = 'src/tests/evidence/WO-2460'
+const OUT = '.test-scratch/src/tests/evidence/WO-2460'
 const require = createRequire(import.meta.url)
 const chain = (type: 'pencil_3d' | 'waterline_3d'): BenchmarkChain => ({
   id: `wo2460-${type}`, partId: 'engagement-pocket', setupLabel: 'shape-probe', tiers: [],
@@ -48,7 +48,10 @@ describe('WO-2460 real cutter shapes through computeOperationToolpath', () => {
     const moves = op.toolpathMoves ?? []
     const m = 12 / 45
     const lift = 2 * m + Math.sqrt(1 + m * m) - 1
-    const samples = samplePath(moves, 0.1).filter(p => p.cutting && p.y > 4 && p.y < 56 && Math.abs(p.x - 45) < 0.15)
+    // P1-T (#1073): a short pass now enters on a zigzag ramp (lead_in) from above; only the
+    // surface cut is the bull contact this test measures.
+    const surface = moves.map(m => m.role === 'lead_in' ? { ...m, type: 'rapid' as const, role: 'rapid' as const } : m)
+    const samples = samplePath(surface, 0.1).filter(p => p.cutting && p.y > 4 && p.y < 56 && Math.abs(p.x - 45) < 0.15)
     const margins = samples.map(p => p.z - (4 + m * Math.abs(p.x - 45) + lift))
     const minMarginMm = Math.min(...margins), maxMarginMm = Math.max(...margins)
     const measured = { samples: samples.length, minMarginMm, maxMarginMm, bullLiftMm: lift,

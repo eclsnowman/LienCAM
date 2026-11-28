@@ -20,6 +20,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { typedMock } from '../support/typedMock'
+import { createLocalGeomService } from '../../geom'
 import type { PartMesh } from '../../cam3d/kernel/types'
 import type { CachedStepDisplay, StepDisplayTessellation } from '../../lib/stepCache'
 import type { BrepModelPayload } from '../../lib/cam/geometry/occt/model/types'
@@ -135,6 +136,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configura
 const { useCamStore } = await import('../../store')
 const { resetDocumentHolder, setDocumentStorage } = await import('../../doc/documentHolder')
 const { InMemoryDocumentStorage } = await import('../../doc/persist')
+const { __setModelBodyHeadlessClientFactoryForTests } = await import('../../lib/cam/modelBodyHoleRecognition')
 const realEngine = await vi.importActual<typeof import('../../cam3d/integration/parallel3dOperation')>(
   '../../cam3d/integration/parallel3dOperation')
 
@@ -209,7 +211,7 @@ const BALL = tool({ id: 'ball', name: 'WO-2656 6mm ball', type: 'ball_end_mill' 
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const HEIGHTS: HeightParams = {
@@ -286,6 +288,8 @@ let activeShim: { onmessage: ((e: { data: WorkerResponseMsg }) => void) | null }
 let workerQueue: Promise<void> = Promise.resolve()
 
 beforeAll(async () => {
+  // P1-115: real model replay accompanies the existing in-process CAM transport.
+  __setModelBodyHeadlessClientFactoryForTests(createLocalGeomService)
   ;(globalThis as { self?: unknown }).self = {
     postMessage: (m: WorkerResponseMsg) => { activeShim?.onmessage?.({ data: m }) },
     onmessage: null,
@@ -295,6 +299,7 @@ beforeAll(async () => {
 })
 
 afterAll(() => {
+  __setModelBodyHeadlessClientFactoryForTests(null)
   delete (globalThis as { self?: unknown }).self
 })
 

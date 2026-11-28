@@ -275,7 +275,8 @@ describe('migrateProjectData (ADR-0027 project chain)', () => {
     expect(migrateAdaptiveClearingAuthoredSemantics(v16)).toBe(v16)
 
     const out = migrateProjectData(JSON.parse(JSON.stringify(v16)))
-    expect(out.schemaVersion).toBe(19)
+    // WO-3357: the chain now ends at v20 (sketch layers); this step's own identity is unchanged.
+    expect(out.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION)
     expect(out.setups[0].operations[0].params).toEqual(
       v16.setups[0].operations[0].params,
     )
@@ -333,6 +334,20 @@ describe('migrateProjectData (ADR-0027 project chain)', () => {
   it('8. fails loud on a newer-than-supported document', () => {
     const newer = { ...makeLegacyProject(), schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION + 1 }
     expect(() => migrateProjectData(newer)).toThrow(UnknownSchemaVersionError)
+  })
+
+  it('opens an old adaptive project and drops retired engagement keys', async () => {
+    const project = migrateProjectData(makeLegacyProject())
+    project.setups[0].operations = [{
+      id: 'adaptive-old', name: 'Adaptive', type: 'adaptive_clearing_2d',
+      enabled: true, status: 'dirty', toolId: 't', geometrySelections: [],
+      heights: {}, passes: {}, linking: {},
+      params: { targetEngagement: 0.4, maxEngagement: 0.6, tolerance: 0.05 },
+    } as unknown as Setup['operations'][number]]
+    await useCamStore.getState().loadProjectFromFile(JSON.stringify(project))
+    const opened = useCamStore.getState().project
+    expect(opened.id).toBe(project.id)
+    expect(opened.setups[0].operations[0].params).toEqual({ tolerance: 0.05 })
   })
 
   it('CAM-1: an op\'s modelReferences + degraded status survive the load path (v5 no-op round-trip)', () => {
@@ -482,7 +497,7 @@ describe('migrateProjectData (ADR-0027 project chain)', () => {
       geometry: current.geometry.map((geometry, index) => index === 0 ? {
         ...geometry,
         sketches: [{
-          id: 'round-trip-sketch', layerId: 'layer-1',
+          id: 'round-trip-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
           entities: [{
             id: 'seam-arc', kind: 'arc', construction: false,
             center: { x: 0, y: 0 }, radius: 7,
@@ -542,7 +557,7 @@ describe('migrateProjectData (ADR-0027 project chain)', () => {
       geometry: current.geometry.map((geometry, index) => index === 0 ? {
         ...geometry,
         sketches: [{
-          id: 'd1xd2-round-trip-sketch', layerId: 'layer-1',
+          id: 'd1xd2-round-trip-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
           entities: [{
             id: 'chamfer-line', kind: 'line', construction: false,
             start: { x: 0, y: 0 }, end: { x: 3.5, y: 4.25 },
@@ -571,7 +586,7 @@ describe('migrateProjectData (ADR-0027 project chain)', () => {
 
   function makeD1xd2Sketch(driving: boolean) {
     return {
-      id: 'd1xd2-driving-sketch', layerId: 'layer-1',
+      id: 'd1xd2-driving-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [{
         id: 'chamfer-line', kind: 'line', construction: false,
         start: { x: 0, y: 0 }, end: { x: 3, y: 4 },
@@ -1000,7 +1015,7 @@ describe('UI-50C-R2: backfillChamferSetbackMarkers (chamferSetback identity, loa
   it('(b) an ORDINARY line (no rig at all) is untouched -- stays unmarked, plain distance', () => {
     const current = migrateProjectData(makeLegacyProject())
     const ordinary = {
-      id: 'ordinary-sketch', layerId: 'layer-1',
+      id: 'ordinary-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [{ id: 'freehand', kind: 'line', construction: false,
         start: { x: 0, y: 0 }, end: { x: 5, y: 5 } }],
       constraints: [], dimensions: [], solveStatus: null,
@@ -1020,7 +1035,7 @@ describe('UI-50C-R2: backfillChamferSetbackMarkers (chamferSetback identity, loa
   it('(d) MARKED line whose rig cannot resolve -> untouched by backfill; the EXISTING named refusal still fires at dim time', () => {
     const current = migrateProjectData(makeLegacyProject())
     const broken = {
-      id: 'broken-marked-sketch', layerId: 'layer-1',
+      id: 'broken-marked-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [
         { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
         { id: 'chamfer', kind: 'line', construction: false, start: { x: 7, y: 0 }, end: { x: 8, y: 5 },
@@ -1059,7 +1074,7 @@ describe('UI-50C-R2: backfillChamferSetbackMarkers (chamferSetback identity, loa
   it('(f) a FORGED chamferSetback:true on a line with NO rig at all -> not "repaired" by backfill; dim-time named refusal, unchanged', () => {
     const current = migrateProjectData(makeLegacyProject())
     const forged = {
-      id: 'forged-marker-sketch', layerId: 'layer-1',
+      id: 'forged-marker-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [{ id: 'freehand', kind: 'line', construction: false,
         start: { x: 0, y: 0 }, end: { x: 5, y: 5 }, chamferSetback: true }],
       constraints: [], dimensions: [], solveStatus: null,
@@ -1091,7 +1106,7 @@ describe('UI-50C-R2: backfillChamferSetbackMarkers (chamferSetback identity, loa
     // (g2) non-construction phantom -- resolveChamferCorner refuses (its own construction-only
     // filter, UI-50C-R1 major 2), so this is unmarked-and-untouched exactly like case (c).
     const nonConstructionPhantom = {
-      id: 'g2-sketch', layerId: 'layer-1',
+      id: 'g2-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [
         { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
         { id: 'B', kind: 'line', construction: false, start: { x: 10, y: 0 }, end: { x: 10, y: 10 } },
@@ -1112,7 +1127,7 @@ describe('UI-50C-R2: backfillChamferSetbackMarkers (chamferSetback identity, loa
 
     // (g3) same host twice -- resolveChamferCorner refuses (UI-50C-R1 major 2's distinct-hosts check).
     const sameHostTwice = {
-      id: 'g3-sketch', layerId: 'layer-1',
+      id: 'g3-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [
         { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
         { id: 'chamfer', kind: 'line', construction: false, start: { x: 2, y: 0 }, end: { x: 8, y: 0 } },
@@ -1129,7 +1144,7 @@ describe('UI-50C-R2: backfillChamferSetbackMarkers (chamferSetback identity, loa
 
     // (g4) parallel hosts -- resolveChamferCorner refuses ('parallel-legs').
     const parallelHosts = {
-      id: 'g4-sketch', layerId: 'layer-1',
+      id: 'g4-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [
         { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
         { id: 'B', kind: 'line', construction: false, start: { x: 0, y: 5 }, end: { x: 10, y: 5 } },
@@ -1185,7 +1200,7 @@ describe('UI-50C-R2: backfillChamferSetbackMarkers (chamferSetback identity, loa
     // backfilled, with the consequence (a coincidental d1xd2 default) named plainly in the code.
     const current = migrateProjectData(makeLegacyProject())
     const handBuilt = {
-      id: 'hand-built-sketch', layerId: 'layer-1',
+      id: 'hand-built-sketch', layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [
         { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
         { id: 'B', kind: 'line', construction: false, start: { x: 10, y: 0 }, end: { x: 10, y: 10 } },

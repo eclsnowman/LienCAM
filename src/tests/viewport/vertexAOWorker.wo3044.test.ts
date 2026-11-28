@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3044: the Model page's AO bake no longer runs on the page thread. An opted-in body
 // (geometry.userData.aoOffThread, set by SolidsWorkbenchPage) over a small vertex count
 // gets a flat all-1 attribute at once and is baked in a worker; the values that land are
@@ -138,11 +139,13 @@ describe('WO-3044 the Model page AO bake runs off the calling thread', () => {
     expect(workers[0].terminated).toBe(true)
   })
 
-  it('a small body, a body that did not opt in, and a cached AO keep the synchronous bake', () => {
+  it('a small body starts no worker; a body that did not opt in and a cached AO keep the synchronous bake', () => {
     const workers = fakeWorkers()
+    // repinned by part-open step 3: a small opted-in body no longer bakes inside the call, it
+    // bakes on the page thread after the next frame (partOpenAoAfterFrame.test.ts); still no worker
     const small = bodyMesh(10, { [AO_OFF_THREAD_KEY]: true })
     expect(10 * 10).toBeLessThan(AO_OFF_THREAD_MIN_VERTICES)
-    expect(applyBodyAO(small).vertices).toBe(100)
+    expect(applyBodyAO(small).vertices).toBe(0)
 
     const cam = bodyMesh(40, {})
     const camResult = applyBodyAO(cam)
@@ -179,7 +182,7 @@ describe('WO-3044 the Model page AO bake runs off the calling thread', () => {
 })
 
 describe('WO-3044 committed measurements (src/tests/evidence/WO-3044, one machine)', () => {
-  const read = (name: string) => JSON.parse(readFileSync(join(__dirname, '../evidence/WO-3044', name), 'utf8'))
+  const read = (name: string) => JSON.parse(readFileSync(fixturePath(join(__dirname, '../fixtures/WO-3044', name)), 'utf8'))
 
   it('the browser bake: same AO bytes, the call returns at once, no long task', () => {
     const rows = read('measured.json').rows as Array<{ label: string; identicalAo: boolean; sync: Record<string, number>; offThread: Record<string, number> }>

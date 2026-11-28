@@ -13,8 +13,7 @@
 // (surface type, normal direction, z spread) so the UI can show them.
 //
 // Binding quirks honored here are documented in ./vendor/README.md -- notably:
-// no C++ default args (Message_ProgressRange is mandatory), BRepTools_WireExplorer
-// is NOT bound (wires are re-chained by endpoint matching), and degenerate edges
+// no C++ default args (Message_ProgressRange is mandatory), and degenerate edges
 // have no 3D curve (BRep_Tool.Degenerated check before BRepAdaptor_Curve).
 import type { OcctModelModule } from './loader'
 import type {
@@ -23,7 +22,7 @@ import type {
   TopoDS_Face,
   TopAbs_ShapeEnum,
 } from './vendor/occt-model.js'
-import { indexSubshapes, ModelCoreError } from './core'
+import { indexSubshapes, uniqueSubshapes, ModelCoreError } from './core'
 import type {
   DerivedLoop,
   DerivedLoopsResult,
@@ -171,8 +170,8 @@ interface Chain {
 
 /**
  * Chain polylines into longer chains by greedy endpoint matching (within tol),
- * reversing pieces as needed -- the BRepTools_WireExplorer replacement (the class
- * is not bound in this build). A chain whose two ends meet becomes closed and
+ * reversing pieces as needed for picked edges and section results, which have
+ * no existing wire topology. A chain whose two ends meet becomes closed and
  * drops the duplicate last point (house Loop2D convention).
  */
 function chainPolylines(polys: P3[][], tol: number): Chain[] {
@@ -235,27 +234,6 @@ function chainToLoop(chain: Chain, type: DerivedLoop['type']): DerivedLoop {
 
 function freeAll(list: { delete(): void }[]): void {
   for (const s of list) s.delete()
-}
-
-/** Unique subshapes of a type under a root (TopExp_Explorer + IsSame dedup). */
-function uniqueSubshapes(
-  oc: OcctModelModule,
-  root: TopoDS_Shape,
-  type: TopAbs_ShapeEnum,
-): TopoDS_Shape[] {
-  const out: TopoDS_Shape[] = []
-  const ex = new oc.TopExp_Explorer_2(
-    root,
-    type,
-    oc.TopAbs_ShapeEnum.TopAbs_SHAPE as TopAbs_ShapeEnum,
-  )
-  for (; ex.More(); ex.Next()) {
-    const s = ex.Current()
-    if (out.some((u) => u.IsSame(s))) s.delete()
-    else out.push(s)
-  }
-  ex.delete()
-  return out
 }
 
 /** Tight world bbox of any shape (AddOptimal + SetGap(0), vendor README 14). */
@@ -347,7 +325,7 @@ export function planarFaceLoops(
     try {
       for (const wire of wires) {
         const isOuter = outer.IsSame(wire)
-        const loop = wireToLoop(oc, wire, faceIndex, isOuter ? 'contour' : 'hole')
+        const loop = wireToLoop(oc, wire, face, faceIndex, isOuter ? 'contour' : 'hole')
         if (isOuter) loops.unshift(loop)
         else loops.push(loop)
       }
@@ -363,37 +341,70 @@ export function planarFaceLoops(
   }
 }
 
-/** Chain one wire's edges into exactly one closed loop (fail-loud otherwise). */
+/** Sample a connected wire in OCCT traversal order and enforce house winding. */
 function wireToLoop(
   oc: OcctModelModule,
   wire: TopoDS_Shape,
+  face: TopoDS_Face,
   faceIndex: number,
   type: 'contour' | 'hole',
 ): DerivedLoop {
-  const wireEdges = uniqueSubshapes(
-    oc,
-    wire,
-    oc.TopAbs_ShapeEnum.TopAbs_EDGE as TopAbs_ShapeEnum,
-  )
+  const typedWire = oc.TopoDS.Wire_1(wire)
   try {
-    const polys: P3[][] = []
-    for (const e of wireEdges) {
-      const edge = oc.TopoDS.Edge_1(e)
-      const poly = sampleEdge(oc, edge)
-      edge.delete()
-      if (poly) polys.push(poly)
+    // WireExplorer can stop at a closed sub-loop and leave edges behind. Count
+    // topology occurrences (including seam repeats and degenerate edges), not
+    // unique edges or sampled polylines, so a partial loop cannot look complete.
+    const allEdges = new oc.TopExp_Explorer_2(
+      typedWire,
+      oc.TopAbs_ShapeEnum.TopAbs_EDGE as TopAbs_ShapeEnum,
+      oc.TopAbs_ShapeEnum.TopAbs_SHAPE as TopAbs_ShapeEnum,
+    )
+    let edgeCount = 0
+    try { for (; allEdges.More(); allEdges.Next()) edgeCount++ }
+    finally { allEdges.delete() }
+
+    const explorer = new oc.BRepTools_WireExplorer_3(typedWire, face)
+    try {
+      const points: P3[] = []
+      let visited = 0
+      for (; explorer.More(); explorer.Next()) {
+        visited++
+        const edge = explorer.Current()
+        let poly: P3[] | null
+        try {
+          poly = sampleEdge(oc, edge)
+          if (poly && explorer.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED) poly.reverse()
+        } finally {
+          edge.delete()
+        }
+        if (!poly) continue
+        if (points.length === 0) points.push(...poly)
+        else {
+          if (dist3(points[points.length - 1], poly[0]) > WIRE_CHAIN_TOL) {
+            throw new ModelCoreError('derive-face-loops',
+              'Cannot use this face for a 2D operation: its boundary has a gap. ' +
+              `(face ${faceIndex}: boundary wire has disconnected sampled edges)`)
+          }
+          points.push(...poly.slice(1))
+        }
+      }
+      if (visited !== edgeCount) {
+        throw new ModelCoreError('derive-face-loops',
+          'Cannot use this face for a 2D operation: its boundary could not be followed completely. ' +
+          `No partial boundary was used. (face ${faceIndex}: boundary wire traversal visited ${visited} of ${edgeCount} edges)`)
+      }
+      if (points.length <= 3 || dist3(points[0], points[points.length - 1]) > WIRE_CHAIN_TOL) {
+        throw new ModelCoreError('derive-face-loops',
+          'Cannot use this face for a 2D operation: its boundary does not form one closed loop. ' +
+          `(face ${faceIndex}: boundary wire is not one closed loop)`)
+      }
+      points.pop()
+      return chainToLoop({ points, closed: true }, type)
+    } finally {
+      explorer.delete()
     }
-    const chains = chainPolylines(polys, WIRE_CHAIN_TOL)
-    if (chains.length !== 1 || !chains[0].closed) {
-      throw new ModelCoreError(
-        'derive-face-loops',
-        `face ${faceIndex}: a boundary wire chained into ${chains.length} chain(s) ` +
-          `(closed: ${chains.map((c) => c.closed).join(',')}) instead of one closed loop`,
-      )
-    }
-    return chainToLoop(chains[0], type)
   } finally {
-    freeAll(wireEdges)
+    typedWire.delete()
   }
 }
 

@@ -42,7 +42,7 @@
     {
       "id": 1,
       "label": "Next",
-      "meaning": "Next after the alpha release."
+      "meaning": "Next after this beta."
     },
     {
       "id": 2,
@@ -772,7 +772,7 @@
       "item": "MCP server, CAM planning first",
       "goal": "An AI agent plans CAM in the project tree, with undo; desktop only, no machine motion",
       "status": "planned",
-      "note": "Designed; to be built after the alpha",
+      "note": "Designed; to be built after the beta",
       "source": "docs/design/AGENT-MCP.md rulings 1-4",
       "size": "L",
       "priority": 1,
@@ -988,7 +988,7 @@
       "item": "Beds: several table loads in one project",
       "goal": "Arrange several machine loads in one project. Each Bed has its own parts, stock, workholding, setups, program and job sheet. Share designs, tools and machine settings; move parts and machining between Beds.",
       "status": "planned",
-      "note": "Not started; after the alpha",
+      "note": "Not started; after the beta",
       "source": "maintainer chat 2026-10-02",
       "size": "L",
       "priority": 2,

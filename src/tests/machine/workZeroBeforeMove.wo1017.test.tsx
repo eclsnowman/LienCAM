@@ -1,3 +1,4 @@
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-1017: on a switchless machine, a semantic work-coordinate goto needs a
@@ -8,11 +9,16 @@
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 // WO-1052 FINDING: CNCViewport's private static members are nominally untypeable
 // from outside its own declaration (see owningStockViewportPick.ui64.test.tsx). Left untyped.
 vi.mock('../../lib/viewport/CNCViewport', () => ({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -259,7 +265,7 @@ it('allows a switchless work Z goto after the Probe work Z0 control establishes 
   render(<ControlPage />)
   await settle(1400)
 
-  fireEvent.click(screen.getByTestId('control-view-tools'))
+  chooseControlView('tools')
   const probeWorkZero = screen.getByTestId('control-probe-z0') as HTMLButtonElement
   expect(probeWorkZero.disabled).toBe(false)
   fireEvent.click(probeWorkZero)

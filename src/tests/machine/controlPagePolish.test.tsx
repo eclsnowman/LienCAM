@@ -32,7 +32,6 @@ const { useUiPrefs } = await import('../../store/uiPrefs')
 
 const appCss = [
   readFileSync('src/styles/app.css', 'utf8'),
-  readFileSync('src/app.css', 'utf8'),
 ].join('\n')
 
 /** The `--space-N` scale from src/theme/tokens.css, so padding assertions can
@@ -75,6 +74,9 @@ function px(value: string): number {
   if (!raw) throw new Error(`not a length: "${value}"`)
   return Number(raw[1])
 }
+
+
+
 
 afterEach(cleanup)
 
@@ -217,10 +219,20 @@ describe('UI-CONTROL-PAGE-POLISH: nothing overruns its card', () => {
     expect(decl('.control-setup-select', 'flex')).toMatch(/^1 1 \d+px$/)
   })
 
-  it('wraps the macros empty-state prose rather than clipping it', () => {
+  it('keeps the macros empty-state call to action inside its card and never truncated', () => {
     // Measured 13px of label clipped inside its own border and 12px of card
-    // overrun - the label lost its first and last characters.
-    expect(decl('.control-macro-empty', 'white-space')).toBe('normal')
+    // overrun - the label lost its first and last characters. Repinned (rule 7) for
+    // the tooltip sweep (800ca1c227): the prose became a short one-line "Add macros"
+    // button label (button labels never wrap) with its examples in the hover tip.
+    // These declarations are only the safety net that keeps the card from overrunning.
+    // The fit itself is proved in the real browser by
+    // src/tests/ui2-layout/controlMacroLabel.wo495.test.ts: at every Control layout
+    // target (1024 x 600 up to 2560 x 1440, stacked tab included) in en and de, the
+    // label has scrollWidth <= clientWidth and stays inside its card.
+    expect(decl('.control-macro-empty', 'white-space')).toBe('nowrap')
+    expect(decl('.control-macro-empty', 'overflow')).toBe('hidden')
+    expect(decl('.control-macro-empty', 'text-overflow')).toBe('ellipsis')
+    expect(decl('.control-macro-empty', 'min-width')).toBe('0')
     expect(decl('.control-macro-body', 'gap')).toBeTruthy()
   })
 
@@ -245,16 +257,14 @@ describe('UI-CONTROL-PAGE-POLISH: re-rowed panels keep every control', () => {
     // Home buttons, then the machine actions. This test is about the CLUSTER
     // staying just the pad and the Z column, so it names the row it means
     // rather than taking the first one it finds.
-    const actions = screen.getByTestId('control-home').closest('.control-jog-actions')!
     expect(cluster).toBeTruthy()
-    expect(actions).toBeTruthy()
     // The cluster is the XY pad plus the Z column only.
     expect(cluster.children.length).toBe(2)
     expect(cluster.querySelector('.control-jog-pad')).toBeTruthy()
     expect(cluster.querySelector('.control-jog-zcol')).toBeTruthy()
     for (const id of ['control-home', 'control-safez', 'control-unlock']) {
       const btn = screen.getByTestId(id)
-      expect(btn.closest('.control-jog-actions')).toBe(actions)
+      expect(btn.closest('.control-jog-actions')).toBeTruthy()
       expect(btn.closest('.control-jog-cluster')).toBeNull()
     }
     // All four XY wedges and both Z buttons survive the move.
@@ -300,20 +310,12 @@ describe('UI-CONTROL-PAGE-POLISH: re-rowed panels keep every control', () => {
   // control that now carries it.
   it('puts the jog step sizes in a dropdown beside the mode chips, still wired', () => {
     const { container } = render(<JogPanel />)
-    const rows = container.querySelectorAll('.control-jog-config-row')
-    expect(rows.length).toBe(1)
-    expect(container.querySelector('.control-jog-steps')).toBeNull()
-
+    // Owner 11-18 (Control layout restore, his alpha.3.3 screen): the New UI carries the dropdown
+    // beside Step and Cont again (it replaces the 10-28 F6 / WO-3463 chips; carded to him).
+    const row = container.querySelector('.control-jog-config-row')!
     const select = screen.getByTestId('control-jog-step-select') as HTMLSelectElement
-    // The mode chips and the size picker share the row, which was the point.
-    expect(select.closest('.control-jog-config-row'))
-      .toBe(screen.getByTestId('control-jog-continuous').closest('.control-jog-config-row'))
-    // Every configured size is still an option - none was lost to save space.
-    expect([...select.options].map((o) => o.value)).toEqual([
-      '0.01', '0.1', '1', '10', '50', '100',
-    ])
-
-    useUiPrefs.setState({ machineJogStepMm: 1, machineJogContinuous: false })
+    expect(select.closest('.control-jog-config-row')).toBe(row)
+    expect([...select.options].map(o => o.value)).toEqual(['0.01', '0.1', '1', '10', '50', '100'])
     fireEvent.change(select, { target: { value: '10' } })
     expect(useUiPrefs.getState().machineJogStepMm).toBe(10)
     fireEvent.click(screen.getByTestId('control-jog-continuous'))

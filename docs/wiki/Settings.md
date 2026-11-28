@@ -18,13 +18,13 @@ Settings holds app-wide preferences in one scrolling window of titled sections -
 
 Click Settings in the header to open it, and Done (or the X) to close it. Every choice applies to every project you open on this computer and is never written into a .camproject file, so sharing a project never carries your preferences along.
 
-The window is one scrolling list of titled sections: Opening projects, AI assistant (MCP) (desktop app only), STL Projection, Units, DXF Import, Nesting, Navigation, Theme, Performance, Stock Simulation, Startup, User Data, and About. Opening projects holds Always go straight to the file browser, which skips the project picker when you click Open. AI assistant (MCP) holds Allow MCP clients: it lets an AI assistant running on this computer read and edit the model open on the Model page. It covers modeling only, with no CAM and no machine commands, and each edit it makes is one Undo step. Startup holds one checkbox, Show splash screen on startup. User Data lists what LienCAM keeps on this computer and backs it up (see "Backing up your data"). About shows the App version, the Project file format, and the exact Build (commit, branch, and date).
+The window has ten pages in its left navigation: General, Appearance, Navigation, Shortcuts, Import and projection, Nesting, Performance, Machine and control, Assistant, and User data. Search settings above the page to find a control. General holds project opening and units; Appearance holds theme and interface scale. Assistant holds the desktop MCP setting. User data backs up the data stored on this computer.
 
-When a GRBL machine is connected over USB, two more sections appear above User Data. GRBL Controller Settings lists the controller's $ settings as it reported them; type a new value and click Apply (or press Enter), and the app writes it and shows what the controller read back. Software-side Machine Capabilities lists what LienCAM itself handles for that machine, such as probing routines and per-axis soft limits.
+Machine facts are in the Machine window. The moved GRBL Controller Settings entry in Settings opens that window on its controller page. When connected, it lists the controller settings as reported by the controller; Apply writes the chosen value and shows the readback.
 
-> **Tip:** When reporting a problem, copy the App version and Build lines from the About section - they identify exactly which build you are running.
+> **Tip:** When reporting a problem, copy the version and build information from Help \> About - they identify exactly which build you are running.
 
-About in the header opens About LienCAM, with the version, build information, credits and licenses, plus GitHub project and Releases links. The desktop app checks for a newer published release when it starts and, if one exists, offers to download it; nothing installs until you click Install and restart (see "Updating LienCAM"). If GitHub cannot be reached, LienCAM says nothing and keeps working.
+Help \> About opens About LienCAM, with the version, build information, credits and licenses, plus GitHub project and Releases links. The desktop app checks for a newer published release when it starts and, if one exists, offers to download it; nothing installs until you click Install and restart (see "Updating LienCAM"). If GitHub cannot be reached, LienCAM says nothing and keeps working.
 
 ![The Settings window scrolled to the top](images/settings-tour/settings-window.webp)
 
@@ -36,7 +36,7 @@ See also: [Theme, interface scale, and light mode](Settings#settings-display), [
 
 The Theme section picks the accent colors, how large the interface is drawn, and light or dark panels - all three apply immediately.
 
-1. Appearance: Default keeps the standard blue look; Amber recolors the accent colors - panels, the design tree, menus, and selection highlights - in a warm amber.
+1. Appearance: Default keeps the standard blue look; Amber recolors the accent colors - panels, the Browser, menus, and selection highlights - in a warm amber.
 2. Interface scale: Auto, 100%, 125%, or 150% sets how large the text and controls are drawn. Auto uses 150% on a very wide screen (3200 pixels or more at normal Windows scaling) and 100% everywhere else.
 3. Light mode: tick it to switch the whole window - panels, menus, windows, and the 3D view - to a light background. It works with either Appearance choice.
 
@@ -73,7 +73,7 @@ Four sections set working defaults: STL projection tolerance, where an imported 
 1. STL Projection: the Quality preset (Draft, Standard, Fine, or Custom) sets the tolerance used when slicing an STL mesh into 2D outlines. Draft (0.1 mm) is fastest, Standard (0.02 mm) is the default, and Fine (0.005 mm) keeps the most detail. Typing any other value in the STL projection tolerance box selects Custom.
 2. DXF Import: Keep drawing origin places an imported DXF where its own drawing coordinates put it, so several DXFs drawn around one origin line up. Left off, each imported drawing is centered.
 3. Nesting: Default stock thickness (Z) is the sheet thickness the New Nest window starts with (after your first nest, it remembers the last thickness you used). Default stock padding (XY) is saved with your settings, but no part of the app uses it yet.
-4. Navigation: the Mouse scheme dropdown picks how the mouse orbits, pans, and zooms the 3D view. LienCAM default (left-orbit) orbits with the left button; Right-button orbit, Orbit on middle button, and the four Middle-button schemes keep the left button free for selecting and put orbit, pan, and zoom on the middle or right button, some with Shift or Ctrl held. Invert zoom direction and Invert pan direction reverse those two moves.
+4. Navigation: the Mouse scheme dropdown picks how the mouse orbits, pans, and zooms the 3D view, and the drawn mouse and table under it show what each button does with that scheme. LienCAM default (right-orbit) keeps the left button for selecting and tools: right-drag orbits (a right-click without dragging still opens the menu), middle-drag pans, Shift + middle-drag also orbits, and the wheel zooms. Left-button orbit is the former default: left-drag orbits, right-drag pans, and middle-drag zooms. Right-button orbit, Orbit on middle button, and the four Middle-button schemes put orbit, pan, and zoom on the middle or right button, some with Shift or Ctrl held. The scheme you pick applies the same way in every view. Invert zoom direction and Invert pan direction reverse those two moves.
 
 > **Tip:** If you are used to another CAD program, pick the scheme that matches its mouse buttons - the scheme names say which button orbits and which pans.
 

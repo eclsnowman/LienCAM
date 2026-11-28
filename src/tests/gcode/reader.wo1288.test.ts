@@ -87,10 +87,12 @@ describe('WO-1288 semantic table', () => {
     // still a refusal.
     const result = program('G21\nG43 H7\nM30')
     expect(result.items).toContainEqual({
-      kind: 'tool-length-offset', line: 2, enabled: true, tool: 7,
+      kind: 'tool-length-offset', line: 2, enabled: true, tool: 7, command: { mode: 'table', tool: 7, sign: 1 },
     })
-    refused('G21\nG43\nM30', /G43 requires a positive integer H/)
-    refused('G21\nG43 H0\nM30', /G43 requires a positive integer H/)
+    refused('G21\nG43\nM30', /G43 needs a current spindle tool/)
+    expect(program('G21\nG43 H0\nM30').items).toContainEqual({
+      kind: 'tool-length-offset', line: 2, enabled: false, command: { mode: 'cancel' },
+    })
   })
 
   it('5 keeps Z resolvable across G43 and G49, because the staged shift is known', () => {
@@ -98,7 +100,7 @@ describe('WO-1288 semantic table', () => {
     // made every later Z "unknown" and took a G53 Z with it. A known shift -
     // the tool table's length, or zero when none is passed -
     // resolves all of them, and the first case is the exact opening of Operator's
-    // Fusion file - G53 Z retract, G43 H19, then the first XY rapid.
+    // CAM-posted file - G53 Z retract, G43 H19, then the first XY rapid.
     const afterG53 = program(
       'G21 G90\nG53 G0 Z128\nG43 H19\nG0 X272.278 Y113.588\nM30',
       { workOffsets: { G54: { x: 0, y: 0, z: 0 } } },

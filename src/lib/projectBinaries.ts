@@ -1,4 +1,5 @@
 import { operatorText } from '../i18n/locales/en/console-and-operator-messages'
+import { allBedWorkspaces } from './project/bedWorkspace'
 // Embed/extract STL + STEP binary payloads for self-contained .camproject files
 // (schema v4, ADR-0027).
 //
@@ -518,11 +519,11 @@ export async function createProjectBundleZip(project: Project, projectFileName: 
     const encoded = project.binaries?.[key]?.[format]
     if (encoded) addBytes(name, new Uint8Array(base64ToArrayBuffer(encoded)))
   }
-  for (const geo of project.geometry) {
+  for (const geo of allBedWorkspaces(project).flatMap(w => w.geometry)) {
     if (geo.originalFile) addOriginal(geo.originalFile)
     else if (geo.format === 'stl' || geo.format === 'step') addBinary(geo.filename, geo.id, geo.format)
   }
-  for (const image of project.referenceImages2d ?? []) addOriginal(image.payload.image)
+  for (const image of allBedWorkspaces(project).flatMap(w => w.referenceImages2d ?? [])) addOriginal(image.payload.image)
   for (const font of Object.values(project.fonts ?? {})) addOriginal(fontOriginalFile(font))
 
   // Model-only imports and 3D reference/relief pictures are owned by the

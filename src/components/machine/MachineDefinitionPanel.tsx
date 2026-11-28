@@ -1,12 +1,13 @@
+import { withMachineReferencePosition } from '../../types'
 import { catalogChildren, liveCatalog } from './definition/catalogText'
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { RotateCcw } from 'lucide-react'
+import { RotateCcw } from './controlIcons'
 import { Component } from 'react'
-import { Check } from 'lucide-react'
-import { Search } from 'lucide-react'
-import { Cpu } from 'lucide-react'
+import { Check } from './controlIcons'
+import { Search } from './controlIcons'
+import { Cpu } from './controlIcons'
 import { NumericInput } from '../ui/NumericInput'
 import {
   machineReferencePositions,
@@ -18,6 +19,7 @@ import {
 import { DIALECT_OPTIONS } from '../../lib/post'
 import { SkewField } from './definition/SkewField'
 import { OperatorStopParkSection } from './definition/OperatorStopParkSection'
+import { ToolChangeParkSection } from './definition/ToolChangeParkSection'
 import { OverviewCards } from './definition/OverviewCards'
 import { CoolantCapabilitySection } from './definition/CoolantCapabilitySection'
 import { OutputsSection } from './definition/OutputsSection'
@@ -64,7 +66,7 @@ import { SpindleArea } from './definition/SpindleArea'
 import { ControllerArea } from './definition/ControllerArea'
 import { ProbingArea } from './definition/ProbingArea'
 import { DefinitionSectionNav, DEF_GROUPS, type DefGroup } from './definition/DefinitionNavigation'
-import { Plus } from 'lucide-react'
+import { Plus } from './controlIcons'
 import { ControllerDefinitionSection } from './definition/ControllerDefinitionSection'
 import { AllSettingsTable } from './definition/AllSettingsTable'
 import { SetupWalkthrough } from './definition/setup/SetupWalkthrough'
@@ -497,6 +499,7 @@ export function MachineDefinitionPanel(props: MachineDefinitionPanelProps = {}) 
             <CoolantCapabilitySection machine={draft} onChange={editDraft} />
             <ReferencePositionsSection machine={draft} onChange={editDraft} />
             <OperatorStopParkSection machine={draft} onChange={editDraft} />
+            <ToolChangeParkSection />
           </>
         )}
 
@@ -519,7 +522,7 @@ export function MachineDefinitionPanel(props: MachineDefinitionPanelProps = {}) 
             v2/SLICES.md T5. Five read-only cards, one pure read
             (`overviewFacts`) over the record - see OverviewCards.tsx. */}
         {def && section === 'overview' && (
-          <OverviewCards draft={draft} setSection={setSection} />
+          <><OverviewCards draft={draft} setSection={setSection} /><ToolChangeParkSection /></>
         )}
 
         {/* ---- WO-1693 (T10): THE FIRST OF THE SEVEN TO LAND ---------------
@@ -552,7 +555,7 @@ export function MachineDefinitionPanel(props: MachineDefinitionPanelProps = {}) 
 
         {/* ---- WO-1690: THE MACHINE AREA - axes, travel, homing, pins ----- */}
         {def && section === 'machine' && (
-          <MachineArea {...panel} def={def} />
+          <><MachineArea {...panel} def={def} /><ToolChangeParkSection /></>
         )}
 
         {/* ---- WO-1692: OUTPUTS & COOLANT --------------------------------
@@ -587,13 +590,7 @@ export class ReferencePositionsSection extends Component<{
   state = { editing: false }
 
   private addPoint = (pointNumber: MachineReferencePositionNumber): void => {
-    this.props.onChange((current) => ({
-      ...current,
-      referencePositions: {
-        ...machineReferencePositions(current),
-        [pointNumber]: { x: 0, y: 0, z: 0 },
-      },
-    }))
+    this.props.onChange(current => withMachineReferencePosition(current, pointNumber, { x: 0, y: 0, z: 0 }))
   }
 
   private setAxis = (
@@ -605,13 +602,7 @@ export class ReferencePositionsSection extends Component<{
     const positions = machineReferencePositions(machine)
     const point = positions?.[pointNumber]
     if (!point) return
-    onChange((current) => ({
-      ...current,
-      referencePositions: {
-        ...machineReferencePositions(current),
-        [pointNumber]: { ...point, [axis]: value },
-      },
-    }))
+    onChange(current => withMachineReferencePosition(current, pointNumber, { ...point, [axis]: value }))
   }
 
   render() {

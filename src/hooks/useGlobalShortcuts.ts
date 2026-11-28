@@ -93,7 +93,7 @@ export function useGlobalShortcuts(): void {
 
       // G / Shift+G / N, or whatever the operator remapped them to. Read at event time, so a
       // change in Settings applies to the next key press with no re-subscription.
-      const action = matchCamShortcut(e, useUiPrefs.getState().camShortcutOverrides)
+      const action = matchCamShortcut(e, useUiPrefs.getState().commandShortcutOverrides)
 
       // Regenerate the selected operation.
       if (action === 'computeOperationToolpath') {

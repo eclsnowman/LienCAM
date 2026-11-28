@@ -38,6 +38,7 @@ import { useCamStore } from '../../store'
 import { DERIVED_STOCK_ID } from '../../store/migrateHierarchy'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
+import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampling'
 import type {
   BoundingBox, HeightParams, ImportedGeometry, LinkingParams, Operation, PassParams, PhysicalStock,
   Project, SceneStock, Setup, Tool, ToolHolder, ToolpathMove, Vec3, WCS,
@@ -110,7 +111,7 @@ const MILL: Tool = {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function pocketOp(id: string, setupId: string): Operation {
@@ -236,7 +237,9 @@ async function generate(setupId: string): Promise<ToolpathMove[]> {
 }
 
 /** Every position along the cutting moves below the body tops, 0.1 mm apart. */
-function cuttingSamples(moves: readonly ToolpathMove[]): { x: number; y: number; z: number }[] {
+function cuttingSamples(fitted: readonly ToolpathMove[]): { x: number; y: number; z: number }[] {
+  // F2-2D: the Pocket posts arcs; walk them on their curve (a chord cuts inside an arc), 0.05 mm at most.
+  const moves = sampleArcMovesForLinearConsumers(fitted, { maxChordMm: 0.05 })
   const out: { x: number; y: number; z: number }[] = []
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1], b = moves[i]

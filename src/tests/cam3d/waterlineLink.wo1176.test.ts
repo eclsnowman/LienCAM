@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { linkWaterlinePasses } from '../../cam3d/strategies/waterline/link';
 import type { WaterlinePass } from '../../cam3d/strategies/waterline/loops';
 import { TRAVERSE_STANDOFF_MM } from '../../cam3d/pathbuild';
+import {recordEntryCount} from '../helpers/entryFallbackCounts';
 
 const heights = { clearanceZ: 30, retractZ: 20, feedZ: 12 };
 
@@ -29,7 +30,10 @@ describe('linkWaterlinePasses', () => {
   it('starts with rapids at the traverse plane, enters through Feed, and ends up at the traverse plane', () => {
     const moves = linkWaterlinePasses([square(50, 50, 20, 10, 0)], heights, { stepdown: 2, cutterRadiusMm: 3 });
     expect(moves[0]).toMatchObject({ t: 'rapid', z: 30, role: 'rapid' });
-    expect(moves[1]).toMatchObject({ t: 'rapid', z: 12, role: 'rapid' });
+    // P1-H2 (TEST-WRONG triage): the approach is a rapid down to Feed, then feed; never feed from Clearance.
+    // Owner 2026-11-13: without stock proof a low Feed plane is not an empty shaft.
+    expect(moves[1]).toMatchObject({ t: 'feed', role: 'lead_in' });
+    expect(moves[2].t).toBe('feed');
     expect(moves[moves.length - 1]).toMatchObject({ t: 'rapid', z: 30, role: 'rapid' });
     for (const m of moves) expect(m.z).toBeLessThanOrEqual(30);
   });
@@ -61,36 +65,36 @@ describe('linkWaterlinePasses', () => {
     for (const m of c) expect(m.z).toBe(10);
   });
 
-  it('plunges to one stepdown above a deep level, then ramps the last stepdown (laps only when the loop is small)', () => {
+  it('ramps the complete depth without an automatic plunge through stock above the level', () => {
     // Feed at 12, level at 2: 10 mm drop. The ramp takes only the last
     // stepdown (2 mm = 11.3 mm of ramp); the first 8 mm are a plunge at the
     // loop's start. A 24 mm perimeter absorbs the ramp in half a lap.
     const pass = square(10, 10, 6, 2, 0);
-    const moves = linkWaterlinePasses([pass], { ...heights, feedZ: 12 }, { stepdown: 2, cutterRadiusMm: 2 });
-    const plunge = moves.find((m) => m.role === 'plunge');
-    expect(plunge).toMatchObject({ x: 7, y: 7, z: 4 });
+    const moves = linkWaterlinePasses([pass], { ...heights, materialTopZ:12 }, { stepdown: 2, cutterRadiusMm: 2 });
+    recordEntryCount('waterline-deep-entry',moves,12);
+    expect(moves.some(m=>m.role==='plunge')).toBe(false);
     const leads = moves.filter((m) => m.role === 'lead_in');
     expect(leads.length).toBeGreaterThan(0);
-    expect(leads.length).toBeLessThan(8);
     expect(leads[leads.length - 1].z).toBe(2);
     let walked = 0;
-    let prev = plunge!;
+    let prev = moves[moves.findIndex(m=>m.role==='lead_in')-1];
     for (const m of leads) {
       walked += Math.hypot(m.x - prev.x, m.y - prev.y);
       prev = m;
     }
-    expect(walked).toBeCloseTo(2 / Math.tan((10 * Math.PI) / 180), 6);
+    expect(walked).toBeCloseTo((12+TRAVERSE_STANDOFF_MM-2) / Math.tan((10 * Math.PI) / 180), 6);
     // A loop smaller than the ramp still laps: 2 mm perimeter, 11.3 mm of ramp.
     const tiny = square(10, 10, 0.5, 2, 0);
     const lapped = linkWaterlinePasses([tiny], { ...heights, feedZ: 12 }, { stepdown: 2, cutterRadiusMm: 0.2 });
     expect(lapped.filter((m) => m.role === 'lead_in').length).toBeGreaterThan(16);
   });
 
-  it('plunges instead of ramping on a loop smaller than the cutter', () => {
+  it('zigzags instead of plunging on a short loop', () => {
     const pass = square(10, 10, 1, 2, 0); // 4 mm perimeter, cutter radius 3
-    const moves = linkWaterlinePasses([pass], heights, { stepdown: 2, cutterRadiusMm: 3 });
-    expect(moves.some((m) => m.role === 'plunge')).toBe(true);
-    expect(moves.some((m) => m.role === 'lead_in')).toBe(false);
+    const moves = linkWaterlinePasses([pass], {...heights,materialTopZ:12}, { stepdown: 2, cutterRadiusMm: 3 });
+    recordEntryCount('waterline-short-loop',moves,12);
+    expect(moves.some((m) => m.role === 'plunge')).toBe(false);
+    expect(moves.some((m) => m.role === 'lead_in')).toBe(true);
   });
 
   it('stays down between two levels of the same wall and retracts between islands', () => {
@@ -135,16 +139,17 @@ describe('linkWaterlinePasses', () => {
     expect(moves[moves.length - 1].z).toBe(40 + TRAVERSE_STANDOFF_MM);
   });
 
-  it('plunges at the start of an OPEN pass and cuts every vertex from the first one (audit finding 1)', () => {
+  it('ramps on an OPEN pass and still cuts every vertex from the first one', () => {
     const long = open([0, 0, 100, 0], 10, 0);
-    const a = linkWaterlinePasses([long], heights, { stepdown: 2, cutterRadiusMm: 3 });
-    expect(a.some((m) => m.role === 'lead_in')).toBe(false);
-    expect(a.find((m) => m.role === 'plunge')).toMatchObject({ x: 0, y: 0, z: 10 });
+    const a = linkWaterlinePasses([long], {...heights,materialTopZ:12}, { stepdown: 2, cutterRadiusMm: 3 });
+    recordEntryCount('waterline-open-pass',a,12);
+    expect(a.some((m) => m.role === 'lead_in')).toBe(true);
+    expect(a.filter((m) => m.role === 'plunge')).toEqual([]);
     const c = cuts(a);
     expect(c[0]).toMatchObject({ x: 100, y: 0, z: 10 });
     // Nothing between the start and the end is skipped: the cut begins where the plunge landed.
-    const plungeIndex = a.findIndex((m) => m.role === 'plunge');
-    expect(a[plungeIndex + 1]).toMatchObject({ x: 100, y: 0, z: 10, role: 'cut' });
+    const cutIndex=a.findIndex(m=>m.role==='cut');
+    expect(a[cutIndex-1]).toMatchObject({x:0,y:0,z:10});
     const multi = open([0, 50, 10, 50, 20, 50, 30, 50], 10, 0);
     const b = linkWaterlinePasses([multi], heights, { stepdown: 2, cutterRadiusMm: 3 });
     expect(cuts(b).map((m) => m.x)).toEqual([10, 20, 30]);

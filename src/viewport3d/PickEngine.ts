@@ -157,11 +157,12 @@ export class PickEngine {
           sightRay.direction.copy(onSegment).sub(sightRay.origin);
           const sightDistance = sightRay.direction.length();
           sightRay.direction.normalize();
+          // P10-13: the pick-hidden-edges filter skips this sight test.
           // Only absorb Float32 endpoint/raycast noise, never the much larger
           // cursor tolerance (which would allow picks through thin walls).
           const epsilon = Math.max(1, onSegment.length()) * 1e-6
             + sightDistance * Number.EPSILON * 16;
-          if (occluders.some(body => {
+          if (thresholds.edgeThroughFaces !== true && occluders.some(body => {
             const face = body.bvh.raycastFirst(sightRay, DoubleSide);
             return face !== null && face.distance < sightDistance - epsilon;
           })) continue;

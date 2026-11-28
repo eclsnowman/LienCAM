@@ -1,3 +1,4 @@
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-2202: the Offsets panel and the Offsets tab show and edit each work
@@ -28,6 +29,9 @@ import type { ControllerCapabilities, MachineStatus } from '../../lib/machine/co
 import { createDefaultControllerDefinition, type MachineConfig } from '../../types'
 import { makeMachine } from '../post/helpers'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -181,7 +185,7 @@ async function connectBridge(): Promise<void> {
 
 function openOffsetsView(): void {
   render(<ControlPage />)
-  act(() => { fireEvent.click(screen.getByTestId('control-view-offsets')) })
+  act(() => { chooseControlView('offsets') })
 }
 
 /** Type into a cell the way the operator does: focus, type, Enter. */

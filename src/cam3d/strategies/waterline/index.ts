@@ -1,3 +1,5 @@
+import { simplifyLevelPass } from '../simplifyLevelPass';
+import type { RasterLinkContext } from '../../../lib/cam/operationManifest';
 // cam3d L4: WaterlineFinishStrategy -- constant-Z (waterline / contour)
 // finishing (WO-1176).
 //
@@ -30,11 +32,16 @@ import {
   classifyLevel, clipPassOutsideRegion, clipPassToRegion, regionise,
   type MillingDirection, type SpindleRotation, type WaterlinePass,
 } from './loops';
-import { linkWaterlinePasses } from './link';
+import { linkWaterlinePasses, linkWaterlinePassesBridged } from './link';
+import { passesThatCutRest } from './wallRest';
+import { passesOverPart } from './partFromAbove';
+import { refineSmallLoops } from './refineLoops';
 
 export type WaterlineOrder = 'level' | 'region';
 
 export type WaterlineFinishInput = {
+  captureLinkStock?: boolean;
+  linking?: RasterLinkContext;
   /** Mesh handle previously uploaded to the SAME kernel (probes). */
   mesh: MeshHandle;
   /** The same mesh as data, for the slicer and flat-face detection. */
@@ -66,6 +73,19 @@ export type WaterlineFinishInput = {
   overrunBoundary?: readonly Ring[];
   /** Profile-ramp angle, degrees; default 10. */
   rampAngleDeg?: number;
+  /**
+   * F1c board #25: keep only the passes that cut standing stock in `linking` (the stock the
+   * Scallop rings leave); see wallRest.ts.
+   */
+  cutsRestOnly?: boolean;
+  /** With cutsRestOnly: rest no deeper than this (the op's own scallop plus tolerance) is not cut. */
+  restDepthMm?: number;
+  /**
+   * F1c (owner's Scallop card 11-20): where no part is under the cutter centre (the outside wall,
+   * the wall of an opening through the part) the wall is not in the op's boundary, so each pass is
+   * trimmed there and that stretch is left to Contour; see partFromAbove.ts.
+   */
+  overPartOnly?: boolean;
 };
 
 function fail(msg: string): never {
@@ -227,7 +247,43 @@ export async function waterlineFinish(
   const passes: WaterlinePass[] = [];
   const overrunPasses: WaterlinePass[] = [];
   let slicedLoops = 0;
+  let batch: ReturnType<NonNullable<WaterlineSlicer['prefetch']>> | undefined;
+  let classified: Array<Promise<{ loops: Ring[]; passes: WaterlinePass[] } | undefined>> | undefined;
+  // A finished prefetch slice repeats the last fraction: activity for the stall watchdog,
+  // with no change to the progress the operator sees.
+  let lastFraction = 0;
+  const classifyLoops = async (li: number, sliced: Ring[]) => {
+    // Loops narrower than two coarse fibers come back under-sampled (refineLoops.ts): Strategy code
+    // repairing a Surface shortfall, run on each level's loops before classifyLevel on both routes.
+    const loops = await refineSmallLoops({
+      kernel, mesh: input.mesh, cutter: cutterH, loops: sliced, z: levels[li], zSeed: input.zSeed,
+      sampling: input.sampling, signal: opts?.signal,
+    });
+    return { loops, passes: await classifyLevel({
+      loops, z: levels[li], level: li, kernel, mesh: input.mesh, cutter: cutterH,
+      probeMm, zSeed: input.zSeed,
+      direction: input.direction, spindle: input.spindle,
+      minSlopeDeg: input.minSlopeDeg, minRunMm: cutter.diameter,
+      signal: opts?.signal,
+    }) };
+  };
+  const keepAlive = opts?.onProgress ? () => opts.onProgress?.(lastFraction) : undefined;
   try {
+    batch = levels.length > 1
+      ? slicer.prefetch?.(input.partMesh, cutter, levels, input.sampling, opts?.signal, keepAlive)
+      : undefined;
+    // G17: the pool slices the costliest (lowest) levels first, so the top level lands last. Each level is
+    // classified as soon as its own slice lands (the same per-level function, nothing shared between levels),
+    // while the rest are still slicing; the levels are then taken in order below, exactly as before.
+    const prefetched = batch;
+    classified = prefetched?.landed
+      ? levels.map((_, li) => {
+        const result = prefetched.landed!(li).then(ok => ok ? prefetched.slice(li).then(loops => classifyLoops(li, loops)) : undefined);
+        // A level can fail before the loop below reaches it: keep the rejection for that await.
+        result.catch(() => undefined);
+        return result;
+      })
+      : undefined;
     for (let li = 0; li < levels.length; li++) {
       if (opts?.signal?.aborted) {
         const err = new Error('waterlineFinish: aborted');
@@ -235,15 +291,9 @@ export async function waterlineFinish(
         throw err;
       }
       const z = levels[li];
-      const loops = await slicer.slice(input.partMesh, cutter, z, input.sampling);
+      const { loops, passes: levelPasses } = (classified ? await classified[li] : undefined)
+        ?? await classifyLoops(li, batch ? await batch.slice(li) : await slicer.slice(input.partMesh, cutter, z, input.sampling));
       slicedLoops += loops.length;
-      const levelPasses = await classifyLevel({
-        loops, z, level: li, kernel, mesh: input.mesh, cutter: cutterH,
-        probeMm, zSeed: input.zSeed,
-        direction: input.direction, spindle: input.spindle,
-        minSlopeDeg: input.minSlopeDeg, minRunMm: cutter.diameter,
-        signal: opts?.signal,
-      });
       for (const pass of levelPasses) {
         if (input.boundary === undefined) passes.push(pass);
         else {
@@ -258,16 +308,32 @@ export async function waterlineFinish(
           }
         }
       }
-      opts?.onProgress?.((0.9 * (li + 1)) / levels.length);
+      lastFraction = (0.9 * (li + 1)) / levels.length;
+      opts?.onProgress?.(lastFraction);
     }
   } finally {
-    kernel.releaseCutter(cutterH);
+    try { batch?.dispose(); } finally {
+      // Levels still classifying (a cancel or a failed level) finish before their cutter is released.
+      if (classified) await Promise.allSettled(classified);
+      kernel.releaseCutter(cutterH);
+    }
   }
   if (slicedLoops === 0) {
     fail(
       `no waterline loops on any of the ${levels.length} levels between ${input.topZ} and ${input.bottomZ} mm; ` +
         'the cutter meets no material in that band (check the finishing band and the tool).',
     );
+  }
+  // Trim to the part first, so the rest test reads only the stretch that will be cut.
+  if (input.overPartOnly) {
+    const over = (list: WaterlinePass[]) => passesOverPart(list, input.partMesh, cutterR, cutter.diameter);
+    passes.splice(0, passes.length, ...over(passes));
+    overrunPasses.splice(0, overrunPasses.length, ...over(overrunPasses));
+  }
+  if (input.cutsRestOnly && input.linking?.remaining) {
+    const rest = (list: WaterlinePass[]) => passesThatCutRest(list, input.linking!, cutter, cutterR, input.restDepthMm ?? 0);
+    passes.splice(0, passes.length, ...rest(passes));
+    overrunPasses.splice(0, overrunPasses.length, ...rest(overrunPasses));
   }
   if (passes.length === 0 && overrunPasses.length === 0) {
     fail(
@@ -281,18 +347,50 @@ export async function waterlineFinish(
   // Interior first preserves its complete pass order. Exterior fragments are
   // additive and cannot perturb nearest-first or region grouping inside.
   ordered.push(...orderPasses(overrunPasses, input.order));
-  const moves = linkWaterlinePasses(ordered, heights, {
+  let remainingStock: RasterLinkContext['remaining'];
+  const entryNotices:string[]=[];
+  const linkPolicy = {
+    onEntryNotice:(message:string)=>entryNotices.push(message),
+    onRemaining: input.captureLinkStock ? (stock: NonNullable<RasterLinkContext['remaining']>) => { remainingStock = stock; } : undefined,
+    cutter: input.cutter, linking: input.linking,
     stepdown,
     cutterRadiusMm: cutterR,
     ...(input.rampAngleDeg !== undefined ? { rampAngleDeg: input.rampAngleDeg } : {}),
-  });
+  };
+  // The owner 11-18 (ring-to-ring leads): where the planner would lift between passes, the shared
+  // stay-down transition is tried first. Its curves are proved above the part by drops of the
+  // loops' own cutter, asked only at those steps.
+  const bridges = { bridged: 0, rode: 0, hopped: 0, refused: {} as Record<string, number> };
+  const bridging = !!input.linking && (input.cutter.kind === 'flat' || input.cutter.kind === 'ball');
+  let linked: ReturnType<typeof linkWaterlinePasses>;
+  if (bridging) {
+    const handle = kernel.makeCutter(cutter);
+    try {
+      linked = await linkWaterlinePassesBridged(ordered, heights, linkPolicy, {
+        surface: xy => kernel.dropPoints(input.mesh, handle, xy, input.zSeed, { signal: opts?.signal }),
+        onStep: outcome => {
+          if (outcome.bridged) bridges.bridged++;
+          else if (outcome.hop?.ok) { if (outcome.hop.kind === 'ride') bridges.rode++; else bridges.hopped++; }
+          else bridges.refused[outcome.refusal] = (bridges.refused[outcome.refusal] ?? 0) + 1;
+        },
+      });
+    } finally { kernel.releaseCutter(handle); }
+  } else linked = linkWaterlinePasses(ordered, heights, linkPolicy);
+  // WO-1: thin the linked cut runs in XY to half the tolerance (the slicer's
+  // minSampling floor is tolerance / 2), one-sided against the material:
+  // every pass is oriented with the material on the same side
+  // (classifyLevel). After linking, so the linker sees the sampled loops.
+  const moves = thinLevelCutRuns(linked, input.sampling.minSampling, (input.direction === 'climb') === (input.spindle === 'cw'));
   opts?.onProgress?.(1);
   return {
     moves,
+    ...(remainingStock ? { remainingStock } : {}),
     meta: {
       strategyId: 'waterline_finish',
       cutterId: cutterIdOf(input.cutter),
       params: {
+        ...(entryNotices.length?{entryNotices}:{}),
+        ...(bridging ? { stayDownBridges: bridges } : {}),
         stepdown,
         sampling: input.sampling.sampling,
         minSampling: input.sampling.minSampling,
@@ -314,4 +412,30 @@ export async function waterlineFinish(
       },
     },
   };
+}
+
+/** Thin each run of level cut moves (same z, starting at the move before the
+ * run) with simplifyLevelPass; every other move is kept as it is. */
+function thinLevelCutRuns<M extends { t: string; x: number; y: number; z: number; role?: string }>(moves: readonly M[], epsilon: number, materialOnRight: boolean): M[] {
+  const out: M[] = [];
+  let i = 0;
+  while (i < moves.length) {
+    const m = moves[i];
+    const prev = out[out.length - 1];
+    const level = (k: number) => moves[k].t === 'feed' && moves[k].role === 'cut' && prev !== undefined && moves[k].z === prev.z;
+    if (!level(i)) { out.push(m); i++; continue; }
+    let j = i;
+    while (j < moves.length && level(j)) j++;
+    const xy = new Float64Array(2 * (j - i + 1));
+    xy[0] = prev.x; xy[1] = prev.y;
+    for (let k = i; k < j; k++) { xy[2 * (k - i + 1)] = moves[k].x; xy[2 * (k - i + 1) + 1] = moves[k].y; }
+    const thin = simplifyLevelPass(xy, false, epsilon, materialOnRight);
+    // Keep the original move objects whose points survived (points are only removed).
+    let q = 1;
+    for (let k = i; k < j && q < thin.length / 2; k++) {
+      if (moves[k].x === thin[2 * q] && moves[k].y === thin[2 * q + 1]) { out.push(moves[k]); q++; }
+    }
+    i = j;
+  }
+  return out;
 }

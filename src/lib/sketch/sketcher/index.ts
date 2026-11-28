@@ -51,7 +51,7 @@ export { useSketcherTool } from './useSketcherTool'
 //
 // The context-menu ANCHOR is package state too (./overlays/menuStore.ts): a mount hands
 // `sketcherMenuPort` to `Sketcher.setMenuPort()` and holds nothing.
-export { SketcherOverlays } from './overlays/SketcherOverlays'
+export { SketcherOverlays } from '../../../components/sketcher/overlays/SketcherOverlays'
 export { sketcherMenuPort, sketcherMenuStore } from './overlays/menuStore'
 export type {
   SketcherOverlaysPort, SketcherOverlaySurface, SketchDimEditorState,

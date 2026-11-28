@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
-import { DEMO_EXAMPLES, ProjectStartupFlow, demoExampleAssetUrl } from '../../components/modals/DemoExamplePickerModal'
+import { DEMO_EXAMPLES, ProjectStartupFlow, demoExampleAssetUrl } from '../support/newUiSurfaces'
 import { useCamStore } from '../../store'
 import { useProjectPicker } from '../../lib/projectOpen/picker'
 import { createSampleMachine } from '../../lib/machine/sampleMachine'
@@ -38,9 +38,9 @@ afterEach(() => { cleanup(); useProjectPicker.getState().close(); vi.unstubAllEn
 describe('WO-2532 the desktop app offers Try an example', () => {
   it('a fresh desktop start shows the browser demo picker, with every shipped example and no machine prompt behind it', async () => {
     render(<ProjectStartupFlow />)
-    const dialog = await screen.findByRole('dialog', { name: 'Open a project' })
-    expect(Array.from(dialog.querySelectorAll('.project-example-card strong'), (e) => e.textContent))
-      .toEqual(DEMO_EXAMPLES.map((example) => example.label))
+    const dialog = await screen.findByTestId('ui2-start-window')
+    expect(Array.from(dialog.querySelectorAll('[data-example-url] .ui2-start-title'), e => e.textContent))
+      .toEqual(DEMO_EXAMPLES.map(example => example.label))
     expect(DEMO_EXAMPLES.filter((e) => e.group === 'CNC starter kit').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
     expect(screen.queryByText('Choose a machine for this project')).toBeNull()
@@ -68,19 +68,18 @@ describe('WO-2532 the desktop app offers Try an example', () => {
     expect(state.machineLibrary).toContainEqual(real)
   })
 
-  it('starting empty hands over to the machine choice, as the browser does', async () => {
+  it('closing startup keeps the current machine without a second choice', async () => {
     render(<ProjectStartupFlow />)
     fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
-    await screen.findByText('Choose a machine for this project')
+    expect(screen.queryByText('Choose a machine for this project')).toBeNull()
     expect(screen.queryByRole('dialog', { name: 'Open a project' })).toBeNull()
-    fireEvent.click(screen.getByText('Use this machine'))
-    expect(useCamStore.getState().project.machine.id).toBe('operator')
+    expect(useCamStore.getState().project.machine).toEqual(initial.project.machine)
   })
 
   it('a restored desktop project, even an empty one, is not interrupted', async () => {
     act(() => useCamStore.setState({ project: { ...initial.project, id: 'saved-desktop-project' } }))
     render(<ProjectStartupFlow />)
-    await screen.findByText('Choose a machine for this project')
+    expect(screen.queryByText('Choose a machine for this project')).toBeNull()
     expect(screen.queryByRole('dialog', { name: 'Open a project' })).toBeNull()
   })
 

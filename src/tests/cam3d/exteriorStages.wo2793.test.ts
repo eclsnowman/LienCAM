@@ -326,6 +326,6 @@ if (process.env.WO2793_PICTURE) describe('WO-2793 evidence picture', () => {
     out.push(`<line x1="${sx(0)}" y1="${sz(0)}" x2="${sx(60)}" y2="${sz(0)}" stroke="#999" stroke-dasharray="2 2"/>`);
     out.push(`<text x="${sx(0)}" y="${sz(0) - 6}" fill="#666">original stock top</text>`);
     out.push('</svg>');
-    writeFileSync('src/tests/evidence/WO-2793/boss-stages.svg', out.join('\n'));
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2793/boss-stages.svg', out.join('\n'));
   }, 60_000);
 });

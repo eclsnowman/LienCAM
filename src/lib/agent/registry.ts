@@ -18,12 +18,33 @@
 // Results are deterministic: no timestamps, no random ids, ids derived from the
 // document (`param:<name>`). They are detached JSON copies, deep-frozen, so a
 // caller mutating one cannot reach the model.
+//
+// WO-3349 adds three things to the runner and to nothing else:
+//   - `expect` on any command that leaves the model changed (edit or undo/redo): the
+//     runner measures the model after the commit and reports measured vs expected; a
+//     miss is a tool error with the miss first and the edit KEPT (model/expect.ts);
+//   - an unknown id answers with the closest ids (model/closestCommand.ts);
+//   - a `probe` command, which tries something, measures it and takes it back
+//     (model/checkParameters.ts). Its net effect is nothing.
 
 import { getModelSession, markDocumentDirty, LEGACY_MODEL_ITEM_ID } from '../../doc/documentHolder'
 import type { Command } from '../../doc/commands'
 import type { ModelChangeNotice, ModelSession } from '../../doc/modelSession'
 import { paramNameFromNodeId } from '../../doc/params/node-id'
 import { firstSchemaProblem, type JsonSchema } from './schema'
+import { checkParametersSpec } from './model/checkParameters'
+import { unknownCommandMessage } from './model/closestCommand'
+import {
+  EXPECT_SCHEMA,
+  evaluateExpectation,
+  expectArgument,
+  expectationMessage,
+  measureModel,
+  readExpect,
+  withoutExpect,
+  type Expectation,
+  type ExpectationReport,
+} from './model/expect'
 
 export type RefusalCode =
   | 'unknown-command'
@@ -32,6 +53,10 @@ export type RefusalCode =
   | 'missing-target'
   | 'stale-revision'
   | 'no-model-open'
+  /** The call ran and kept its edit, but the model does not match the `expect` it carried. */
+  | 'expectation-mismatch'
+  /** A probe ran and could not take its trial back: the model still holds the tried values. */
+  | 'restore-failed'
 
 export interface Refusal {
   ok: false
@@ -66,10 +91,32 @@ export interface ModelCommandSuccess<O> {
   /** Rebuild status of every node the call touched or rebuilt. */
   status: Record<string, string>
   diagnostics: ModelDiagnostic[]
+  /** WO-3349: present only when the call carried an `expect`. */
+  expectation?: ExpectationReport
   value: O
 }
 
 export type ModelCommandResult<O = unknown> = ModelCommandSuccess<O> | Refusal
+
+/** WO-3349: a call that ran and left the model as it describes, but has a problem to
+ *  report first -- an unmet `expect`, or a probe that could not take its trial back.
+ *  `ok: false` makes it a tool error for the caller; the edit is NOT taken back, and
+ *  the fields below it are the same ones a success carries, so the agent can decide. */
+export interface ModelCommandWarning<O = unknown> extends Refusal {
+  code: 'expectation-mismatch' | 'restore-failed'
+  command: string
+  step: string | null
+  revision: number
+  changed: ChangedIds
+  status: Record<string, string>
+  diagnostics: ModelDiagnostic[]
+  expectation?: ExpectationReport
+  value: O
+}
+
+export function isWarning<O>(result: ModelCommandResult<O>): result is ModelCommandWarning<O> {
+  return result.ok === false && (result.code === 'expectation-mismatch' || result.code === 'restore-failed')
+}
 
 export interface RunOptions {
   /** A retry of the same call returns the first result and changes nothing. */
@@ -124,7 +171,29 @@ export interface ModelHistorySpec extends SpecBase {
   otherHistory: () => { label: string | null } | undefined
 }
 
-export type ModelCommandSpec = ModelEditSpec<never, unknown> | ModelReadSpec<never, unknown> | ModelHistorySpec
+/** A trial the model takes back: it may add a step, measure, and undo it. Net effect:
+ *  nothing, which is why it reports no step and no change (WO-3349 check_parameters). */
+export interface ModelProbeSpec<I = never, O = unknown> extends SpecBase {
+  kind: 'probe'
+  effect: 'edit'
+  /** Runs the trial and restores. A failure to restore is reported loudly, never swallowed. */
+  run: (session: ModelSession, input: I) => Promise<ProbeOutcome<O> | Refusal>
+}
+
+export interface ProbeOutcome<O> {
+  value: O
+  /** The node ids the trial touched (its status and rebuild roots). */
+  touched: string[]
+  /** Set when the model could not be put back: the runner answers as a tool error whose
+   *  `value` still carries the full report. */
+  problem?: { code: 'restore-failed'; message: string }
+}
+
+export type ModelCommandSpec =
+  | ModelEditSpec<never, unknown>
+  | ModelReadSpec<never, unknown>
+  | ModelHistorySpec
+  | ModelProbeSpec<never, unknown>
 
 const REPLAY_WINDOW = 64
 // Keyed by requestId, holding the call's promise from the moment it starts: a
@@ -153,13 +222,33 @@ export function isRefusal(value: unknown): value is Refusal {
   return typeof value === 'object' && value !== null && (value as { ok?: unknown }).ok === false
 }
 
+/** The `expect` argument every command that leaves the model changed accepts (WO-3349):
+ *  it is part of the schema the caller reads, so `tools/list` shows it and the one
+ *  validator that runs checks it -- and it is taken back off before the command's own
+ *  prepare/read sees the arguments, so no command changes when it is absent. */
+function withExpect<I, O>(spec: ModelEditSpec<I, O> | ModelHistorySpec): ModelEditSpec<I, O> | ModelHistorySpec {
+  if (spec.kind === 'history') return spec
+  return {
+    ...spec,
+    input: {
+      ...spec.input,
+      properties: { ...(spec.input.properties ?? {}), expect: EXPECT_SCHEMA },
+    },
+  }
+}
+
+/** WO-3349: the runner's own command (a probe that tries values and puts them back).
+ *  It is registered here, beside whatever the model brings, so runModelCommand() and
+ *  describe() reach it without every caller having to remember it. */
+export const RUNNER_SPECS: readonly ModelCommandSpec[] = Object.freeze([checkParametersSpec as ModelCommandSpec])
+
 /** The frozen set of commands the agent may run, keyed by id. Data, so a new
  *  store action or doc command can never become an agent command by accident. */
 export function createModelRegistry(specs: readonly ModelCommandSpec[]): ReadonlyMap<string, ModelCommandSpec> {
   const map = new Map<string, ModelCommandSpec>()
-  for (const spec of specs) {
+  for (const spec of [...specs, ...RUNNER_SPECS]) {
     if (map.has(spec.id)) throw new Error(`createModelRegistry: duplicate command id ${spec.id}.`)
-    map.set(spec.id, spec)
+    map.set(spec.id, spec.kind === 'edit' || spec.kind === 'history' ? withExpect(spec) : spec)
   }
   return map
 }
@@ -227,13 +316,14 @@ export async function runModelCommand(
   args: unknown,
   options: RunOptions = {},
 ): Promise<ModelCommandResult> {
-  // 1. Allow-list.
+  // 1. Allow-list. An id no command has answers with the closest ids (WO-3349).
   const spec = registry.get(id)
   if (spec === undefined) {
-    return refuse('unknown-command', `"${id}" is not a model command. Ask for the list of commands to see what is available.`)
+    return refuse('unknown-command', unknownCommandMessage(id, [...registry.keys()]))
   }
 
-  // 2. Schema.
+  // 2. Schema. `expect` is part of a changing command's own schema, so this one check
+  //    covers it too, with its own path -- a malformed expect never reaches the model.
   const problem = firstSchemaProblem(spec.input, args === undefined ? {} : args)
   if (problem !== undefined) return refuse('invalid-arguments', problem.message, problem.path)
   if (options.expectRevision !== undefined && !Number.isInteger(options.expectRevision)) {
@@ -242,7 +332,14 @@ export async function runModelCommand(
   if (options.requestId !== undefined && typeof options.requestId !== 'string') {
     return refuse('invalid-arguments', 'requestId must be text.', 'requestId')
   }
-  const input = (args === undefined ? {} : args) as never
+  let expectation: Expectation | undefined
+  const asked = expectArgument(args === undefined ? {} : args)
+  if (asked !== undefined) {
+    const parsed = readExpect(asked)
+    if (!parsed.ok) return refuse('invalid-arguments', parsed.message, parsed.path)
+    expectation = parsed.expected
+  }
+  const input = withoutExpect(args === undefined ? {} : args) as never
 
   // The session: none while no Model page is mounted. Never create one here.
   const modelItemId = options.modelItemId ?? LEGACY_MODEL_ITEM_ID
@@ -273,7 +370,7 @@ export async function runModelCommand(
   // Anything below that throws (a parse that overflows the stack, a rebuild that
   // fails) is answered as a refusal, never as a raw exception to the caller.
   const revisionBefore = session.revision()
-  const running = runChecked(spec, session, modelItemId, input).catch(() =>
+  const running = runChecked(spec, session, modelItemId, input, expectation).catch(() =>
     refuse(
       'refused',
       session.revision() === revisionBefore
@@ -286,7 +383,9 @@ export async function runModelCommand(
   cache.set(requestId, running)
   if (cache.size > REPLAY_WINDOW) cache.delete(cache.keys().next().value as string)
   const result = await running
-  if (!result.ok && cache.get(requestId) === running) cache.delete(requestId)
+  // A miss is kept like a success: the edit really happened, so a retry with the same
+  // requestId returns this result and never applies the edit a second time.
+  if (!result.ok && !isWarning(result) && cache.get(requestId) === running) cache.delete(requestId)
   return result
 }
 
@@ -295,6 +394,7 @@ async function runChecked(
   session: ModelSession,
   modelItemId: string,
   input: never,
+  expectation?: Expectation,
 ): Promise<ModelCommandResult> {
   let success: ModelCommandSuccess<unknown>
   // WO-3000: what the page is told, AFTER the result below is captured.
@@ -344,6 +444,28 @@ async function runChecked(
       diagnostics,
       value: spec.direction === 'undo' ? { undone: label } : { redone: label },
     }
+  } else if (spec.kind === 'probe') {
+    // A trial the command itself runs and takes back: it reports what it saw, and the
+    // only thing it can leave behind is a louder word when the restore failed.
+    const outcome = await spec.run(session, input)
+    if (isRefusal(outcome)) return outcome
+    const { status, diagnostics } = rebuiltNodes(session, outcome.touched)
+    notice = { kind: 'execute', label: probeLabel(spec.id), roots: [...outcome.touched] }
+    success = {
+      ok: true,
+      command: spec.id,
+      step: null,
+      revision: session.revision(),
+      changed: emptyChanged(),
+      status,
+      diagnostics,
+      value: outcome.value,
+    }
+    if (outcome.problem !== undefined) {
+      const frozenProblem = deepFreeze(jsonCopy(warning(success, outcome.problem.code, outcome.problem.message)))
+      if (notice !== null) session.announce(notice)
+      return frozenProblem
+    }
   } else {
     // 5. Enabled: only what the screen itself refuses.
     const disabled = spec.enabled(session, input)
@@ -368,8 +490,33 @@ async function runChecked(
     }
   }
 
+  // WO-3349: measure the model this call just built and put the answer in the reply.
+  // The edit stays whether it matched or not -- the agent decides what to do next.
+  // The volume is the kernel's own measurement of the handles the rebuild just wrote,
+  // so it is the edited model's; it is taken BEFORE the notice below, because the
+  // page's repaint must not run inside the pass this result reports (WO-3000).
+  let missed: string | null = null
+  if (expectation !== undefined) {
+    success.expectation = evaluateExpectation(expectation, await measureModel(session))
+    if (!success.expectation.ok) missed = expectationMessage(spec.id, success.expectation)
+  }
+
   // 9. Result: a detached, frozen copy. Only then may a page repaint start (WO-3000).
   const frozen = deepFreeze(jsonCopy(success)) as ModelCommandSuccess<unknown>
   if (notice !== null) session.announce(notice)
+  if (missed !== null) {
+    return deepFreeze(jsonCopy(warning(frozen, 'expectation-mismatch', missed)))
+  }
   return frozen
+}
+
+/** The page's word for a probe's trial: the command ran and was taken back. */
+function probeLabel(commandId: string): string {
+  return `Agent: ${commandId} (trial, taken back)`
+}
+
+/** The tool-error envelope around a call that ran (WO-3349): `ok:false` so the caller
+ *  sees an error, with the same fields a success carries so it can still decide. */
+function warning<O>(success: ModelCommandSuccess<O>, code: 'expectation-mismatch' | 'restore-failed', message: string): ModelCommandWarning<O> {
+  return { ...success, ok: false, code, message }
 }

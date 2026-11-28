@@ -212,9 +212,12 @@ describe('SimulatedController', () => {
 
   it('WO-428: refuses a word this dialect does not emit with a REASON, not a silent skip', async () => {
     const { ctrl, events } = await connected()
-    const outcome = ctrl.loadJob('G43.1 Z10\n')
+    // P4-18: G43.1 became runnable (WO-2037 tool length), so it no longer
+    // measures a refusal. G41 cutter compensation is a word the simulator
+    // cannot model, so it must still refuse it, by line and word.
+    const outcome = ctrl.loadJob('G41 D1\n')
     expect(outcome.ok).toBe(false)
-    if (!outcome.ok) expect(outcome.reason).toMatch(/Line 1.*G43\.1/)
+    if (!outcome.ok) expect(outcome.reason).toMatch(/Line 1.*G41/)
     // The console line WO-422 needed as a stand-in for the old capability
     // refusal is gone: the outcome says it.
     expect(events.onConsole).not.toHaveBeenCalled()

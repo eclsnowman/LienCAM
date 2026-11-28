@@ -1,0 +1,22 @@
+/* WO-3389: the About window's pages. Colours, type and spacing come from the New UI tokens only;
+   text runs at a reading width, never across a wide window (spec v1.1 nearness rule). */
+.kit-scrim:has(> [data-testid='about-modal']) { z-index: 52; }
+.ui2-about-page { flex: 1; min-height: 0; overflow: auto; padding: var(--sp4) var(--sp5); color: var(--tx); font-size: var(--f-body); line-height: 1.5; }
+.ui2-about-page > * { max-width: 640px; }
+.ui2-about-page p { margin: 0 0 var(--sp3); }
+.ui2-about-page h3 { margin: var(--sp4) 0 var(--sp1); font-size: var(--f-title); }
+.ui2-about-page h3:first-child { margin-top: 0; }
+.ui2-about-page h4 { margin: 0; font-size: var(--f-val); font-weight: 600; }
+.ui2-about-wordmark { display: block; height: 56px; margin: var(--sp2) 0 var(--sp4); }
+.ui2-about-version { font-size: var(--f-title); font-weight: 600; }
+.ui2-about-links { display: flex; align-items: center; gap: var(--sp5); }
+.ui2-about-link { color: var(--acc-ink); }
+.ui2-about-link:hover { color: var(--tx); }
+.ui2-about-build { display: grid; grid-template-columns: max-content max-content; gap: var(--sp1) var(--sp4); margin: 0 0 var(--sp4); }
+.ui2-about-build dt { color: var(--tx2); }
+.ui2-about-build dd { margin: 0; font-family: var(--mono); font-size: var(--f-val); }
+.ui2-about-muted { color: var(--tx2); }
+.ui2-about-credits ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-about-credits li p { margin: 0; color: var(--tx2); }
+.ui2-about-licences pre { margin: 0 0 var(--sp4); padding: var(--sp3); max-width: 760px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--ctl); border: 1px solid var(--b2); border-radius: var(--r-md); font-size: var(--f-cap); color: var(--tx); }
+.ui2-about-error { color: var(--err); }

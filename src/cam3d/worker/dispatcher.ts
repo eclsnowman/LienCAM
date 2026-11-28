@@ -1,3 +1,4 @@
+import { adaptive3dSetting } from '../../kernel/ops/adaptive/mode';
 // cam3d worker-side dispatcher: the TESTABLE core of the worker.
 //
 // The worker entry (cam3dWorker.ts) is a few lines of glue; everything with
@@ -17,14 +18,24 @@
 import type { CutterHandle, GeometryKernel, MeshHandle } from '../kernel/types';
 import type { OperationDiagnostics } from '../../types';
 import { ZDexelField, removeSweep, toMesh, type Box3, type LinearMove } from '../stock';
-import { parallelFinish } from '../strategies/parallel';
-import { scallopFinish } from '../strategies/scallop';
+import { parallelFinish, type ParallelPathStage } from '../strategies/parallel';
+import { surfaceSpiralFinish } from '../strategies/spiral';
+import { scallopFinish, type ScallopPathStage } from '../strategies/scallop';
+import { PathStageCache, pathStageKey } from './pathStageCache';
 import { pencilFinish } from '../strategies/pencil';
 import { restFinish } from '../strategies/rest';
 import type { AdaptivePlannerPool } from '../rough/adaptivePlanCache';
+import type { PredecessorStockReplay } from '../rough/replayStock';
 import { adaptiveRough } from '../strategies/adaptiveRough';
+import { scaleIrFeedsToLoad, scaleIrFeedsToLoadByLevel, type FeedScalePool } from './loadFeed3d';
+// Pack v4 (opt-in VITE_ADAPTIVE_3D_FEED=levels): the feed-scaling pass one depth level at a time on the planner workers.
+const FEED_BY_LEVEL = adaptive3dSetting('FEED') === 'levels';
+
+/** P1-T2: the load-feed probe's grid on a fresh stock box (the scorecard's cell). */
+const LOAD_FEED_CELL_MM = 0.25;
 import { waterlineFinish } from '../strategies/waterline';
 import { createOclWaterlineSlicer, type WaterlineSlicer } from '../kernel/oclWaterline';
+import { createPooledWaterlineSlicer, type WaterlineSlicePool } from '../kernel/pooledWaterline';
 import type {
   AdaptiveRoughedResponse,
   AdaptiveRoughRequest,
@@ -49,11 +60,14 @@ import type {
  */
 function serializeError(requestId: number, err: unknown): ErrorResponse {
   if (err instanceof Error) {
+    // Evidence line (pack v4): where a stack overflow came from; the message alone does not say.
+    if (err instanceof RangeError) console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'range-error', stack: String(err.stack).slice(0, 2400) }));
     return {
       kind: 'error',
       requestId,
       name: err.name,
-      message: err.message,
+      // A stack overflow's message says nothing about where: carry the first frames with it.
+      message: err instanceof RangeError ? `${err.message} [${String(err.stack).split(String.fromCharCode(10)).slice(1, 7).map(line => line.trim()).join(' < ')}]` : err.message,
       ...(err.stack !== undefined ? { stack: err.stack } : {}),
     };
   }
@@ -97,6 +111,13 @@ export class Cam3dDispatcher {
   private readonly post: PostResponse;
   /** AbortController per in-flight dropGrid/dropPath, keyed by requestId. */
   private readonly inflight = new Map<number, AbortController>();
+  /** BETA-PLAN S8a: Scallop's feed-independent path stage, one per operation (pathStageCache.ts). */
+  private readonly scallopStages = new PathStageCache<ScallopPathStage>(
+    stage => stage.passes.reduce((n, pass) => n + pass.byteLength, 0));
+  /** BETA-PLAN S8a: the raster Parallel finish's feed-independent passes, one per operation. */
+  private readonly parallelStages = new PathStageCache<ParallelPathStage>(
+    stage => stage.passes.reduce((n, pass) => n + pass.byteLength, 0));
+  private readonly pendingParallelLinking=new Map<number,(context:ParallelFinishRequest['linking'])=>void>();
   // Live-handle books for dispose(): the kernel tracks its own handles but
   // exposes no enumeration, so the dispatcher records what it created and
   // has not yet released. Insertion-ordered Sets keep release order fixed
@@ -115,6 +136,7 @@ export class Cam3dDispatcher {
   // WO-277: the stock box + cell size the retained field was carved against.
   // Held alongside the handle (never separately) so a later rough can prove it
   // is planning the same situation before it believes the field.
+  private retainedCarvedReplay?: PredecessorStockReplay;
   private retainedCarvedStockOrigin: RetainedStockOrigin | undefined;
   // WO-1176: the waterline slicer is created lazily on the first waterline
   // request (the library it loads is 8.6 MB; the other families never pay
@@ -131,6 +153,7 @@ export class Cam3dDispatcher {
     opts: {
       slicer?: WaterlineSlicer | (() => WaterlineSlicer);
       plannerPool?: AdaptivePlannerPool;
+      slicePool?: WaterlineSlicePool;
     } = {},
   ) {
     this.kernel = kernel;
@@ -138,7 +161,7 @@ export class Cam3dDispatcher {
     this.plannerPool = opts.plannerPool;
     const provided = opts.slicer;
     this.makeSlicer = provided === undefined
-      ? () => createOclWaterlineSlicer()
+      ? () => opts.slicePool ? createPooledWaterlineSlicer(opts.slicePool) : createOclWaterlineSlicer()
       : typeof provided === 'function' ? provided : () => provided;
   }
 
@@ -282,11 +305,18 @@ export class Cam3dDispatcher {
           if (this.retainedCarvedStock === msg.stock) {
             this.retainedCarvedStock = undefined;
             this.retainedCarvedStockOrigin = undefined;
+            this.retainedCarvedReplay = undefined;
           }
           return { kind: 'stockDisposed', requestId: msg.requestId };
         });
         return;
 
+      case 'parallelLinking': {
+        const accept=this.pendingParallelLinking.get(msg.targetRequestId);
+        this.pendingParallelLinking.delete(msg.targetRequestId);
+        accept?.(msg.linking);
+        return;
+      }
       case 'parallelFinish':
         this.startParallelFinish(msg);
         return;
@@ -318,6 +348,11 @@ export class Cam3dDispatcher {
         this.inflight.get(msg.targetRequestId)?.abort();
         return;
 
+      case 'clearPathStages':
+        this.scallopStages.clear();
+        this.parallelStages.clear();
+        return;
+
       case 'dispose':
         this.answer(msg.requestId, () => {
           // Abort in-flight ops FIRST so their kernel promises reject (their
@@ -325,6 +360,7 @@ export class Cam3dDispatcher {
           // are freed underneath them.
           for (const controller of this.inflight.values()) controller.abort();
           this.inflight.clear();
+          this.pendingParallelLinking.clear();
           for (const cutter of this.liveCutters) this.kernel.releaseCutter(cutter);
           this.liveCutters.clear();
           for (const mesh of this.liveMeshes) this.kernel.releaseMesh(mesh);
@@ -334,6 +370,9 @@ export class Cam3dDispatcher {
           this.stocks.clear();
           this.retainedCarvedStock = undefined;
           this.retainedCarvedStockOrigin = undefined;
+          this.retainedCarvedReplay = undefined;
+          this.scallopStages.clear();
+          this.parallelStages.clear();
           return { kind: 'disposed', requestId: msg.requestId };
         });
         return;
@@ -471,38 +510,80 @@ export class Cam3dDispatcher {
     const { requestId } = msg;
     const controller = new AbortController();
     this.inflight.set(requestId, controller);
+    let rejectLinking:((error:Error)=>void)|undefined;
+    const linkingReady=msg.waitForLinking ? new Promise<ParallelFinishRequest['linking']>((resolve,reject)=>{
+      this.pendingParallelLinking.set(requestId,resolve);rejectLinking=reject;
+    }) : undefined;
+    // Geometry can fail/cancel before it ever reaches this promise.
+    void linkingReady?.catch(()=>{});
+    const abortLinking=()=>{
+      const error=new Error('parallel finish aborted while waiting for stock');error.name='AbortError';rejectLinking?.(error);
+    };
+    if(linkingReady)controller.signal.addEventListener('abort',abortLinking,{once:true});
+    const finishLinking=()=>{
+      this.pendingParallelLinking.delete(requestId);
+      controller.signal.removeEventListener('abort',abortLinking);
+    };
+    const decorate=(context:ParallelFinishRequest['linking'])=>context?{...context,finishRidePart:msg.mesh,
+      ...(context.proofResolutionMm===0.05?{finishedPart:msg.mesh}:{})}:context;
     if (msg.wantProgress) this.post({ kind: 'progress', requestId, fraction: 0 });
+    // S8a: every input the raster's passes read, and none they do not (linking, heights, direction,
+    // zigzag, start point, progress). The surface spiral keeps nothing.
+    const slot = msg.pathPattern === 'spiral' ? undefined : msg.pathStageSlot;
+    const stageKey = slot === undefined ? undefined : [
+      pathStageKey(msg.mesh), pathStageKey(msg.boundary ?? null), pathStageKey(msg.overrunBoundary ?? null),
+      pathStageKey(msg.partOutline ?? null),
+      JSON.stringify([msg.contactFamily ?? 'parallel_3d', msg.cutter, msg.stepover, msg.angleDeg, msg.tolerance,
+        msg.surfaceStockToLeave ?? null, msg.maxSlopeDeg ?? null, msg.minFinishZ ?? null, msg.zSeed, msg.xyBounds ?? null,
+        msg.missFloorZ ?? null]),
+    ].join('|');
+    const reuse = slot === undefined || stageKey === undefined ? undefined : this.parallelStages.take(slot, stageKey);
+    const pathStage = slot !== undefined && stageKey !== undefined ? { pathStage: {
+      ...(reuse !== undefined ? { reuse } : {}),
+      keep: (stage: ParallelPathStage) => { this.parallelStages.keep(slot, stageKey, stage); },
+    } } : {};
 
     const run = async (): Promise<Cam3dResponse> => {
+      if(msg.waitForLinking && msg.pathPattern==='spiral')throw new Error('deferred stock linking requires raster geometry');
       const mesh = this.kernel.uploadMesh(msg.mesh);
       try {
-        const ir = await parallelFinish(
-          this.kernel,
-          {
-            mesh,
-            cutter: msg.cutter,
-            stepover: msg.stepover,
-            angleDeg: msg.angleDeg,
-            tolerance: msg.tolerance,
-            ...(msg.surfaceStockToLeave !== undefined
-              ? { surfaceStockToLeave: msg.surfaceStockToLeave }
-              : {}),
-            ...(msg.maxSlopeDeg !== undefined ? { maxSlopeDeg: msg.maxSlopeDeg } : {}),
-            ...(msg.minFinishZ !== undefined ? { minFinishZ: msg.minFinishZ } : {}),
-            heights: msg.heights,
-            zSeed: msg.zSeed,
-            ...(msg.boundary !== undefined ? { boundary: msg.boundary } : {}),
-            ...(msg.xyBounds !== undefined ? { xyBounds: msg.xyBounds } : {}),
-            ...(msg.overrunBoundary !== undefined ? { overrunBoundary: msg.overrunBoundary } : {}),
-          },
-          {
-            signal: controller.signal,
-            onProgress: msg.wantProgress
-              ? (fraction: number) => this.post({ kind: 'progress', requestId, fraction })
-              : undefined,
-          },
-        );
-        return { kind: 'parallelFinished', requestId, ir };
+        const input = {
+          mesh,
+          cutter:msg.cutter,linking:decorate(msg.linking),
+          ...(linkingReady?{resolveLinking:async()=>decorate(await linkingReady)}:{}),
+          stepover: msg.stepover,
+          angleDeg: msg.angleDeg,
+          tolerance: msg.tolerance,
+          ...(msg.surfaceStockToLeave !== undefined
+            ? { surfaceStockToLeave: msg.surfaceStockToLeave }
+            : {}),
+          ...(msg.maxSlopeDeg !== undefined ? { maxSlopeDeg: msg.maxSlopeDeg } : {}),
+          // Steep/shallow seam (Architect 11-13): only the composed operation.
+          ...(msg.contactFamily === 'steep_shallow_3d' ? { keepSeamOverSteepRest: true } : {}),
+          ...(msg.minFinishZ !== undefined ? { minFinishZ: msg.minFinishZ } : {}),
+          ...(msg.missFloorZ !== undefined ? { missFloorZ: msg.missFloorZ } : {}),
+          ...(msg.partOutline !== undefined ? { partOutline: msg.partOutline } : {}),
+          heights: msg.heights,
+          zSeed: msg.zSeed,
+          ...(msg.boundary !== undefined ? { boundary: msg.boundary } : {}),
+          ...(msg.xyBounds !== undefined ? { xyBounds: msg.xyBounds } : {}),
+          ...(msg.overrunBoundary !== undefined ? { overrunBoundary: msg.overrunBoundary } : {}),
+          ...(msg.startNearXY !== undefined ? { startNearXY: msg.startNearXY } : {}),
+          ...(msg.direction === 'conventional' ? { direction: 'conventional' as const } : {}),
+          ...(msg.zigzag === true ? { zigzag: true } : {}),
+        };
+        const strategyOpts = {
+          signal: controller.signal,
+          onProgress: msg.wantProgress
+            ? (fraction: number) => this.post({ kind: 'progress', requestId, fraction })
+            : undefined,
+        };
+        // WO-3254: the same request runs the surface spiral when asked; the
+        // raster path is the untouched default.
+        const ir = msg.pathPattern === 'spiral'
+          ? await surfaceSpiralFinish(this.kernel.forOperation?.('surface_spiral') ?? this.kernel, input, strategyOpts)
+          : await parallelFinish(this.kernel.forOperation?.(msg.contactFamily ?? 'parallel_3d') ?? this.kernel, input, { ...strategyOpts, ...pathStage });
+        return { kind:'parallelFinished',requestId,ir,...(msg.waitForLinking?{usedDeferredLinking:true as const}:{}) };
       } finally {
         // Upload-per-generate for M1; handle reuse is a possible later
         // optimization (keep a mesh handle across generate calls).
@@ -512,11 +593,13 @@ export class Cam3dDispatcher {
 
     run().then(
       (terminal) => {
+        finishLinking();
         this.inflight.delete(requestId);
         if (msg.wantProgress) this.post({ kind: 'progress', requestId, fraction: 1 });
         this.post(terminal);
       },
       (err: unknown) => {
+        finishLinking();
         this.inflight.delete(requestId);
         this.post(serializeError(requestId, err));
       },
@@ -529,14 +612,23 @@ export class Cam3dDispatcher {
     this.inflight.set(requestId, controller);
     if (msg.wantProgress) this.post({ kind: 'progress', requestId, fraction: 0 });
 
+    // S8a: every input the path stage reads, and none it does not (linking, heights, progress).
+    const slot = msg.pathStageSlot;
+    const stageKey = slot === undefined ? undefined : [
+      pathStageKey(msg.mesh), pathStageKey(msg.boundary ?? null),
+      JSON.stringify([msg.cutter, msg.scallopHeight, msg.tolerance, msg.surfaceStockToLeave ?? null,
+        msg.minFinishZ ?? null, msg.direction, msg.zSeed, msg.xyBounds ?? null, msg.wallRestTransition ?? false]),
+    ].join('|');
+    const reuse = slot === undefined || stageKey === undefined ? undefined : this.scallopStages.take(slot, stageKey);
     const run = async (): Promise<Cam3dResponse> => {
       const mesh = this.kernel.uploadMesh(msg.mesh);
       try {
         const notices: string[] = [];
-        const ir = await scallopFinish(this.kernel, {
+        const ir = await scallopFinish(this.kernel.forOperation?.('scallop_3d') ?? this.kernel, {
           mesh,
-          cutter: msg.cutter,
+          cutter: msg.cutter, linking: msg.linking ? {...msg.linking,finishRidePart:msg.mesh} : undefined,
           scallopHeight: msg.scallopHeight,
+          ...(msg.wallRestTransition ? { wallRestTransition: true } : {}),
           tolerance: msg.tolerance,
           ...(msg.surfaceStockToLeave !== undefined ? { surfaceStockToLeave: msg.surfaceStockToLeave } : {}),
           ...(msg.minFinishZ !== undefined ? { minFinishZ: msg.minFinishZ } : {}),
@@ -551,6 +643,10 @@ export class Cam3dDispatcher {
             ? (fraction: number) => this.post({ kind: 'progress', requestId, fraction })
             : undefined,
           onNotice: (message: string) => { notices.push(message); },
+          ...(slot !== undefined && stageKey !== undefined ? { pathStage: {
+            ...(reuse !== undefined ? { reuse } : {}),
+            keep: (stage: ScallopPathStage) => { this.scallopStages.keep(slot, stageKey, stage); },
+          } } : {}),
         });
         return { kind: 'scallopFinished', requestId, ir, ...(notices.length > 0 ? { notices } : {}) };
       } finally {
@@ -578,8 +674,8 @@ export class Cam3dDispatcher {
     const run = async (): Promise<Cam3dResponse> => {
       const mesh = this.kernel.uploadMesh(msg.mesh);
       try {
-        const ir = await pencilFinish(this.kernel, {
-          mesh, cutter: msg.cutter, tolerance: msg.tolerance,
+        const ir = await pencilFinish(this.kernel.forOperation?.('pencil_3d') ?? this.kernel, {
+          mesh, cutter: msg.cutter, linking: msg.linking ? {...msg.linking,finishRidePart:msg.mesh} : undefined, tolerance: msg.tolerance,
           ...(msg.stockToLeave !== undefined ? { stockToLeave: msg.stockToLeave } : {}),
           ...(msg.minFinishZ !== undefined ? { minFinishZ: msg.minFinishZ } : {}),
           direction: msg.direction, heights: msg.heights, zSeed: msg.zSeed,
@@ -615,7 +711,7 @@ export class Cam3dDispatcher {
     const run = async (): Promise<Cam3dResponse> => {
       const mesh = this.kernel.uploadMesh(msg.mesh);
       try {
-        const result = await restFinish(this.kernel, {
+        const result = await restFinish(this.kernel.forOperation?.('rest_3d') ?? this.kernel, {
           mesh,
           cutter: msg.cutter,
           referenceToolDiameter: msg.referenceToolDiameter,
@@ -687,11 +783,13 @@ export class Cam3dDispatcher {
       const mesh = this.kernel.uploadMesh(msg.mesh);
       try {
         const ir = await waterlineFinish(
-          this.kernel,
+          this.kernel.forOperation?.('waterline_3d') ?? this.kernel,
           this.slicer,
           {
             mesh,
             partMesh: msg.mesh,
+            captureLinkStock: msg.captureLinkStock,
+            linking: msg.linking ? {...msg.linking,finishedPart:msg.mesh} : undefined,
             cutter: msg.cutter,
             stepdown: msg.stepdown,
             sampling: msg.sampling,
@@ -708,6 +806,9 @@ export class Cam3dDispatcher {
             ...(msg.boundary !== undefined ? { boundary: msg.boundary } : {}),
             ...(msg.overrunBoundary !== undefined ? { overrunBoundary: msg.overrunBoundary } : {}),
             ...(msg.rampAngleDeg !== undefined ? { rampAngleDeg: msg.rampAngleDeg } : {}),
+            ...(msg.cutsRestOnly ? { cutsRestOnly: true } : {}),
+            ...(msg.restDepthMm !== undefined ? { restDepthMm: msg.restDepthMm } : {}),
+            ...(msg.overPartOnly ? { overPartOnly: true } : {}),
           },
           {
             signal: controller.signal,
@@ -754,6 +855,7 @@ export class Cam3dDispatcher {
       // WO-277: resolved BEFORE any work -- a refusal must cost nothing and must
       // reach the caller as an error response, never as a quiet full-box rough.
       const startFromStock = this.startingStockFor(msg);
+      const predecessorReplay = startFromStock ? this.retainedCarvedReplay : undefined;
       const mesh = this.kernel.uploadMesh(msg.mesh);
       // Chunk C3: capture the fully-carved stock field the strategy hands back
       // via onCarvedStock, then mesh it (toMesh) for the viewport carved-stock
@@ -763,11 +865,18 @@ export class Cam3dDispatcher {
       let carvedField: ZDexelField | undefined;
       let diagnostics: OperationDiagnostics | undefined;
       const notices: string[] = [];
+      let roughElapsedMs = 0, roughAttempt = 1;
+      // Reserve work for feed scaling and the final stock preview. Only the
+      // complete dispatcher request may report 100%.
+      const roughProgressShare = 0.9, feedProgressShare = 0.09;
       try {
         const ir = await adaptiveRough(
-          this.kernel,
+          this.kernel.forOperation?.('adaptive_3d') ?? this.kernel,
           {
             mesh,
+            partMesh: msg.mesh,
+            returnTiming: msg.returnTiming,
+            ...(msg.realStockBounds ? { realStockBounds: msg.realStockBounds } : {}),
             cutter: msg.cutter,
             stockBounds: msg.stockBounds,
             cellSize: msg.cellSize,
@@ -787,6 +896,7 @@ export class Cam3dDispatcher {
             ...(msg.radialStockToLeave !== undefined
               ? { radialStockToLeave: msg.radialStockToLeave }
               : {}),
+            ...(msg.localFloorLayers === false ? { localFloorLayers: false } : {}),
             ...(msg.axialStockToLeave !== undefined
               ? { axialStockToLeave: msg.axialStockToLeave }
               : {}),
@@ -799,15 +909,18 @@ export class Cam3dDispatcher {
               ? { reachStockEdgeBy: msg.reachStockEdgeBy }
               : {}),
             ...(msg.sideEntry ? { sideEntry: true } : {}),
-            ...(startFromStock !== undefined ? { startFromStock } : {}),
+            initialStockVolume: msg.initialStockVolume,
+            ...(startFromStock !== undefined ? { startFromStock, predecessorReplay } : {}),
           },
           {
             signal: controller.signal,
             onProgress: msg.wantProgress
-              ? (fraction, detail) => this.post({
-                  kind: 'progress', requestId, fraction,
-                  ...(detail !== undefined ? { detail } : {}),
-                })
+              ? (fraction, detail) => {
+                  if (detail) { roughElapsedMs = detail.elapsedMs; roughAttempt = detail.attempt; }
+                  this.post({ kind: 'progress', requestId, fraction: fraction * roughProgressShare,
+                    ...(detail !== undefined ? { detail: detail.phase === 'Complete'
+                      ? { ...detail, phase: 'Preparing feed scaling', phaseFraction: 0 } : detail } : {}) });
+                }
               : undefined,
             onCarvedStock: (s) => {
               carvedField = s;
@@ -822,7 +935,28 @@ export class Cam3dDispatcher {
           },
         );
 
-        const terminal: AdaptiveRoughedResponse = { kind: 'adaptiveRoughed', requestId, ir };
+        // P1-T2: the shared load-feed pass, on the stock this rough started from (flat cutters,
+        // as the scorecard measures them). Feeds only.
+        const feedStartedAt = performance.now();
+        const feedStock = startFromStock ?? ZDexelField.fromStock(msg.stockBounds, LOAD_FEED_CELL_MM, msg.initialStockVolume);
+        const feedProgress = msg.wantProgress ? (phaseFraction: number) => this.post({
+          kind: 'progress', requestId, fraction: roughProgressShare + feedProgressShare * phaseFraction,
+          detail: {
+            phase: 'Scaling feeds', phaseFraction,
+            phaseElapsedMs: performance.now() - feedStartedAt,
+            elapsedMs: roughElapsedMs + performance.now() - feedStartedAt, attempt: roughAttempt,
+          },
+        }) : undefined;
+        const byLevel = msg.cutter.kind === 'flat' && FEED_BY_LEVEL
+          ? await scaleIrFeedsToLoadByLevel(ir, feedStock, msg.cutter.diameter, msg.stepover * msg.cutter.diameter,
+            this.plannerPool as FeedScalePool | undefined, feedProgress)
+          : undefined;
+        const loaded = byLevel ?? (msg.cutter.kind === 'flat'
+          ? scaleIrFeedsToLoad(ir, feedStock, msg.cutter.diameter, msg.stepover * msg.cutter.diameter, feedProgress)
+          : ir);
+        // Evidence mark (pack v4): how long the feed-scaling pass took, beside the rougher's own stage marks.
+        console.log('ADAPTIVE_STAGE ' + JSON.stringify({ event: 'feed-scaled', ms: Math.round(performance.now() - feedStartedAt), moves: ir.moves.length }));
+        const terminal: AdaptiveRoughedResponse = { kind: 'adaptiveRoughed', requestId, ir: loaded };
         if (diagnostics !== undefined) terminal.diagnostics = diagnostics;
         if (notices.length > 0) terminal.notices = notices;
         const transfer: Transferable[] = [];
@@ -837,6 +971,10 @@ export class Cam3dDispatcher {
           // below stays auxiliary: it may legitimately fail (budget) and the
           // retained field must survive that failure, since a field is worth
           // more than the preview built from it.
+          this.retainedCarvedReplay = {
+            bounds: predecessorReplay?.bounds ?? { ...msg.stockBounds },
+            paths: [...(predecessorReplay?.paths ?? []), { cutter: { ...msg.cutter }, moves: loaded.moves }],
+          };
           terminal.stockHandle = this.retainCarvedStock(carvedField, {
             bounds: msg.stockBounds,
             cellSize: msg.cellSize,
@@ -858,6 +996,9 @@ export class Cam3dDispatcher {
             console.warn(`cam3d adaptiveRough: ${terminal.stockMeshWarning}`);
           }
         }
+        if (msg.wantProgress) this.post({ kind: 'progress', requestId, fraction: 1,
+          detail: { phase: 'Complete', phaseFraction: 1, phaseElapsedMs: 0,
+            elapsedMs: roughElapsedMs + performance.now() - feedStartedAt, attempt: roughAttempt } });
         return { terminal, transfer };
       } finally {
         this.kernel.releaseMesh(mesh);
@@ -867,8 +1008,7 @@ export class Cam3dDispatcher {
     run().then(
       ({ terminal, transfer }) => {
         this.inflight.delete(requestId);
-        // adaptiveRough emits its structured terminal progress before return;
-        // do not overwrite the useful "Complete" phase with an unlabelled 1.0.
+        // The complete request has already emitted its structured terminal progress.
         this.post(terminal, transfer.length > 0 ? transfer : undefined);
       },
       (err: unknown) => {

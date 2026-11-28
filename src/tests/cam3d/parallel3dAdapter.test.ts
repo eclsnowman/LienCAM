@@ -10,6 +10,12 @@
 // fake WorkerLike posts straight into a Cam3dDispatcher backed by a REAL
 // BvhKernel, so the strategy does genuine drop-cutter work.
 
+import { applyEdit, defaultsFor, readValues } from '../../lib/opschema';
+import { PARALLEL_3D_SCHEMA } from '../../lib/opschema/schemas/3d/parallel';
+import { STEEP_SHALLOW_3D_SCHEMA } from '../../lib/opschema/schemas/3d/steepShallow';
+import { DEFAULT_PARALLEL3D_PARAMS, DEFAULT_STEEP_SHALLOW3D_PARAMS } from '../../kernel/parameterDefaults';
+import { readParallel3dParams, readSteepShallow3dParams } from '../../kernel/schema';
+import { computeSteepShallow3dMoves } from '../../cam3d/integration/steepShallow3dOperation';
 import { describe, expect, it } from 'vitest';
 import { BvhKernel } from '../../cam3d/kernel/bvhKernel';
 import { wave } from '../../cam3d/fixtures';
@@ -238,4 +244,51 @@ describe('computeParallel3dMoves (headless compute path)', () => {
     assertWellFormed(moves);
     await client.dispose();
   });
+});
+
+// Owner 2026-11-12, spec T5: alternate complete rows by default; retain explicit one-way output.
+it('defaults raster finishing to zigzag and preserves explicit One way', async () => {
+  const {client} = makeClient();
+  const shared = {partMesh: wave(WAVE_SIZE, WAVE_N), tool: makeTool('ball_end_mill'),
+    resolvedHeights: HEIGHTS, boundary: BOUNDARY, client};
+  try {
+    const oneWay = await computeParallel3dMoves({...shared, params: readParallel3dParams({...PARAMS, direction:'climb'})});
+    const shallowOneWay = await computeSteepShallow3dMoves({...shared,
+      params: readSteepShallow3dParams({...PARAMS, thresholdDeg:90, direction:'climb'})});
+    // P4-93 TEST-WRONG: a historical motion hash is not the T5 contract.
+    // The row-direction and explicit one-way/composite checks below are.
+    expect(DEFAULT_PARALLEL3D_PARAMS.direction).toBe('zigzag');
+    expect(DEFAULT_STEEP_SHALLOW3D_PARAMS.direction).toBe('zigzag');
+    expect(readParallel3dParams({}).direction).toBe('zigzag');
+    expect(readSteepShallow3dParams({}).direction).toBe('zigzag');
+    for(const schema of [PARALLEL_3D_SCHEMA, STEEP_SHALLOW_3D_SCHEMA]) {
+      expect(defaultsFor(schema)['params.direction']).toBe('zigzag');
+      expect(readValues(schema, {params:{}})['params.direction']).toBe('zigzag');
+      expect(applyEdit(schema, {params:{}}, 'params.direction', 'climb')).toEqual({params:{direction:'climb'}});
+      expect(schema.params.find(p=>p.key==='params.direction')?.choices?.map(c=>c.value)).toEqual(['zigzag','climb','conventional']);
+      expect(applyEdit(schema, {params:{}}, 'params.direction', 'conventional')).toEqual({params:{direction:'conventional'}});
+    }
+    const parallel = await computeParallel3dMoves({...shared, params: readParallel3dParams(PARAMS as unknown as Record<string,unknown>)});
+    const shallow = await computeSteepShallow3dMoves({...shared,
+      params: readSteepShallow3dParams({...PARAMS, thresholdDeg:90})});
+    const rowDirections = (moves: ToolpathMove[]) => {
+      const signs: number[] = [];
+      let rowSign: number | undefined;
+      for(let i=1;i<moves.length;i++) if(moves[i].role==='cut' && Math.abs(moves[i].x-moves[i-1].x)>1e-6) {
+        const sign=Math.sign(moves[i].x-moves[i-1].x);
+        if(moves[i-1].role!=='cut')rowSign=sign;
+        expect(sign, 'T5: no reversal within a cutting row').toBe(rowSign);
+        if(signs.at(-1)!==sign)signs.push(sign);
+      }
+      return signs;
+    };
+    expect(rowDirections(parallel.moves).length).toBeGreaterThan(3);
+    expect(shallow.moves).toEqual(parallel.moves);
+    expect(rowDirections(oneWay.moves)).toEqual([-1]);
+    // BETA-PLAN P2: the card's 'One way, conventional' choice reaches the raster and cuts every row the other way.
+    const conventional = await computeParallel3dMoves({...shared, params: readParallel3dParams({...PARAMS, direction:'conventional'})});
+    expect(readParallel3dParams({direction:'conventional'}).direction).toBe('conventional');
+    expect(rowDirections(conventional.moves)).toEqual([1]);
+    expect(shallowOneWay.moves).toEqual(oneWay.moves);
+  } finally {await client.dispose();}
 });

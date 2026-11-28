@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Production store and actual worker; controlled deliveries exercise lifecycle.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +11,7 @@ import { createOperation } from '../../kernel/headless'
 import { normalizePocketEntryForFillStrategy } from '../../lib/cam/pocketEntryPolicy'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
 
-const donor = JSON.parse(readFileSync('src/tests/evidence/WO-2694/journey-1009-scratch.camproject', 'utf8')) as Project
+const donor = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2694/journey-1009-scratch.camproject'), 'utf8')) as Project
 let requests: Extract<WorkerRequestMsg, { type: 'COMPUTE_FACE' }>[] = []
 let instances: RealWorker[] = []
 let hold = false
@@ -56,7 +57,7 @@ afterEach(async () => {
 })
 afterAll(() => {
   vi.unstubAllGlobals(); vi.unstubAllEnvs()
-  if (process.env.WO2953_CAPTURE === '1') writeFileSync('src/tests/evidence/WO-2953/application.json', JSON.stringify({
+  if (process.env.WO2953_CAPTURE === '1') writeFileSync('.test-scratch/src/tests/evidence/WO-2953/application.json', JSON.stringify({
     entry: 'useCamStore previewOperationSmartHeightPlan and computeOperationToolpath; real toolpathWorker',
     limits: 'Numeric project-world-mm application evidence; no hardware or tight clearance claim.', cases: captures }, null, 2) + '\n')
 })
@@ -213,12 +214,17 @@ describe('WO-2953 production Face shared stock', () => {
     expect(requests.map(request => request.payload.opId)).toEqual(['prior'])
     expect(op().toolpathMoves).toBeUndefined()
   })
-  it('preserves failed upstream state without dispatching downstream cuts', async () => {
+  // C-01 (workflow review, Architect's direction) repin: one failed operation never fails the
+  // operations after it. A failed operation cuts nothing, so the Face works from the material
+  // before it (the stock top here), as for a disabled one; the failed one is not re-dispatched
+  // and stays enabled and failed.
+  it('a failed upstream cuts nothing: the Face works from the material before it', async () => {
     update('prior', { status: 'error', errorMessage: 'controlled upstream error' })
-    await expect(preview()).rejects.toThrow('controlled upstream error')
+    await expect(preview()).resolves.toBeDefined()
     await generate()
-    expect(op().status).toBe('error'); expect(requests).toHaveLength(0)
-    expect(op('prior').enabled).toBe(true)
+    expect(op().status, op().errorMessage).toBe('ready'); expect(top()).toBe(16)
+    expect(requests.map(request => request.payload.opId)).toEqual(['target'])
+    expect(op('prior').enabled).toBe(true); expect(op('prior').status).toBe('error')
   })
   it('keeps explicit user Top independent of failed upstream material', async () => {
     const intent = buildFaceSmartHeightIntent({ setupId: setup().id,
@@ -392,7 +398,9 @@ describe('WO-2953 production Face shared stock', () => {
     })
     await generate(); expect(op().status, op().errorMessage).toBe('ready'); expect(top()).toBe(16)
     expect(requests.map(request => request.payload.opId)).toEqual(['target'])
-    rawOperations(ops => ops.map(o => o.id === 'prior' ? { ...o, params: { ...o.params, geometryId: 'missing' } } : o))
+    // C-01 repin: a failed operation cuts nothing, so its membership no longer matters; one that
+    // would cut (pending) with unresolved membership is still refused
+    rawOperations(ops => ops.map(o => o.id === 'prior' ? { ...o, status: 'pending', params: { ...o.params, geometryId: 'missing' } } : o))
     await expect(preview()).rejects.toThrow('ownership is unresolved')
   })
   it('does not fabricate a Top outside the stock', async () => {

@@ -34,7 +34,7 @@ function makeSketch(
   dimensions: SketchDimension[] = [],
   solveStatus: SolveStatus | null = null,
 ): Sketch {
-  return { id: 'sk', layerId: 'layer', entities, constraints, dimensions, solveStatus }
+  return { id: 'sk', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities, constraints, dimensions, solveStatus }
 }
 
 const fixtures = () => ({

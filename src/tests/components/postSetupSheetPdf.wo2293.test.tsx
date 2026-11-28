@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
@@ -15,7 +16,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   get length() { return mem.size }, clear: () => mem.clear(), getItem: (key: string) => mem.get(key) ?? null,
   key: (i: number) => [...mem.keys()][i] ?? null, removeItem: (key: string) => mem.delete(key), setItem: (key: string, value: string) => mem.set(key, String(value)),
 } })
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 let files: { name: string; parts: unknown[]; type: string }[]
 let pending: { parts: unknown[]; type: string }
@@ -44,16 +45,14 @@ async function clickSheet(project: Project, mode: 'combined' | 'separate') {
     useCamStore.setState({ project, toolLibrary: project.toolLibrary, consoleEvents: [], consoleReadThroughId: 0 })
   })
   render(<PostProcessModal />)
-  act(() => useCamStore.getState().openModal('post-process'))
+  openPostCard()
   const context = screen.getByTestId('post-include-context-row').querySelector('input')!
   if ((context as HTMLInputElement).checked) fireEvent.click(context)
   if (mode === 'separate') {
     fireEvent.click(screen.getByText('All operations').closest('label')!.querySelector('input')!)
-    fireEvent.click(screen.getByRole('button', { name: 'Separate files (one per setup)' }))
+    fireEvent.click(screen.getByTestId('post-output-separate'))
   }
-  const sheet = screen.getByTestId('post-download-setup-sheet')
-  expect(sheet.hasAttribute('disabled')).toBe(false)
-  fireEvent.click(sheet)
+  runPostCommand('post.setupSheet')
   await waitFor(() => expect(useCamStore.getState().consoleEvents.filter(e => e.source === 'post' && e.severity === 'success')).toHaveLength(1), { timeout: 15000 })
   return useCamStore.getState().consoleEvents.filter(e => e.source === 'post' && e.severity === 'success')[0]
 }
@@ -71,11 +70,10 @@ describe('WO-2293 real PostProcessModal setup-sheet pair', () => {
   it('Full Suite Setup 1 downloads the real production-generated text/PDF pair', async () => {
     // This snapshot is the store's actual generation of the repository example,
     // recorded by capture.mjs; none of its posted moves are hand-built.
-    const project = JSON.parse(gunzipSync(readFileSync('src/tests/evidence/WO-2293/generated-project.json.gz')).toString('utf8')) as Project
+    const project = JSON.parse(gunzipSync(readFileSync(fixturePath('src/tests/fixtures/WO-2293/generated-project.json.gz'))).toString('utf8')) as Project
     const setup = project.setups[0]
     const event = await clickSheet(project, 'combined')
     expect(files).toHaveLength(2)
-    expect(screen.getByTestId('post-download-setup-sheet').getAttribute('data-tooltip')).toBe('Download the setup sheet (text and PDF) for this program')
     const filename = files[0].name.replace(/\.setup\.txt$/, '.nc')
     const posted = postProject(project, [setup], UCCNC_CONFIG, { mode: 'combined', pauseBetweenSetups: false, baseName: filename.slice(0, -3), ext: 'nc' })
     expect(posted.ok).toBe(true)
@@ -102,3 +100,5 @@ describe('WO-2293 real PostProcessModal setup-sheet pair', () => {
     for (const file of files) expect(event.message).toContain(file.name)
   })
 })
+
+const { openPostCard, runPostCommand } = await import('../support/newUiPost')

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,7 +18,7 @@ const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
 const BRIDGE_SOURCE = resolve(BRIDGE_DIR, 'Bridge.cs')
 const VFD_SOURCE = resolve(BRIDGE_DIR, 'Vfd.cs')
 const SAMPLE_MACHINE_DEFINITION = resolve(BRIDGE_DIR, 'vfd/huanyang-gt.definition.json')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
@@ -185,7 +186,7 @@ function runHarness(): Result {
   const sampleMachineFrame = join(root, 'operator-frame.json')
   const otherFrame = join(root, 'other-frame.json')
   const noneFrame = join(root, 'none-frame.json')
-  const sampleMachine = JSON.parse(readFileSync(SAMPLE_MACHINE_DEFINITION, 'utf8')) as Doc
+  const sampleMachine = JSON.parse(readFileSync(fixturePath(SAMPLE_MACHINE_DEFINITION), 'utf8')) as Doc
   const other = alternativeDefinition(sampleMachine)
 
   writeFileSync(source, HARNESS)
@@ -211,8 +212,8 @@ function runHarness(): Result {
     }
     return {
       rows,
-      bridgeSha256: createHash('sha256').update(readFileSync(BRIDGE_SOURCE)).digest('hex'),
-      vfdSha256: createHash('sha256').update(readFileSync(VFD_SOURCE)).digest('hex'),
+      bridgeSha256: createHash('sha256').update(readFileSync(fixturePath(BRIDGE_SOURCE))).digest('hex'),
+      vfdSha256: createHash('sha256').update(readFileSync(fixturePath(VFD_SOURCE))).digest('hex'),
     }
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -256,14 +257,14 @@ describe.skipIf(process.platform !== 'win32')('WO-1721 bridge callers use the cu
   })
 
   it('routes all four apply boundaries through the link-scoped classifier', () => {
-    const bridge = readFileSync(BRIDGE_SOURCE, 'utf8')
+    const bridge = readFileSync(fixturePath(BRIDGE_SOURCE), 'utf8')
     expect(bridge).toContain('ClassifyVfdRunState(vfd, last.RunStateWord, out lastWords)')
     expect(bridge).toContain('ClassifyVfdRunState(vfd, sample.RunStateWord, out stateWords)')
     expect(bridge).toContain('ClassifyVfdRunState(swapped, swWord, out swWords)')
     expect(bridge).toContain('ClassifyVfdRunState(candidate, word, out words2)')
     expect(bridge.match(/ClassifyVfdRunState\(/g)).toHaveLength(5)
 
-    const vfd = readFileSync(VFD_SOURCE, 'utf8')
+    const vfd = readFileSync(fixturePath(VFD_SOURCE), 'utf8')
     expect(vfd.match(/public static RunStateVerdict ClassifyRunState\(/g)).toHaveLength(1)
   })
 })

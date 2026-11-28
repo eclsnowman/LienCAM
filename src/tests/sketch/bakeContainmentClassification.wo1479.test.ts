@@ -72,7 +72,7 @@ function idFactory(prefix: string): () => string {
 
 function sketchOf(entities: SketchEntity[]): Sketch {
   return {
-    id: 'sk', layerId: 'layer-under-test', entities, constraints: [], dimensions: [],
+    id: 'sk', layers: [{ id: 'layer-under-test', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-under-test', entities, constraints: [], dimensions: [],
     solveStatus: { dof: 0, conflicting: [], redundant: [] },
   }
 }
@@ -97,7 +97,7 @@ const hasPoint = (loop: Loop2D, p: Vec2): boolean =>
  *  entity/constraint actions, exactly as the rectangle tools commit them. */
 function drawCrossingPair(): string {
   useCamStore.getState().setViewerMode('sketch')
-  const layerId = useCamStore.getState().activeSketch!.layerId
+  const layerId = useCamStore.getState().activeSketch!.currentLayerId
   const centered = buildRectCommit(
     { x: -HALF_W, y: -HALF_H }, { x: HALF_W, y: HALF_H }, false, idFactory('c'))
   const angled = buildRotatedRectCommit(
@@ -118,7 +118,7 @@ function layerLoops(layerId: string): Loop2D[] {
 function writeEvidence(loops: Loop2D[]): void {
   if (!process.env.WRITE_EVIDENCE) return
   const label = process.env.EVIDENCE_LABEL ?? 'after'
-  const dir = path.resolve(__dirname, '../evidence/WO-1479')
+  const dir = path.resolve(__dirname, '../../../.test-scratch/src/tests/evidence/WO-1479')
   fs.mkdirSync(dir, { recursive: true })
   const pad = 20
   const all = loops.flatMap((l) => l.points)

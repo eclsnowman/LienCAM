@@ -40,6 +40,7 @@ mainBuild:
     # --- Topology ---
     - symbol: TopExp
     - symbol: TopExp_Explorer
+    - symbol: NCollection_BaseMap          # base required by TopTools_IndexedMapOfShape
     - symbol: TopTools_IndexedMapOfShape   # stable subshape identity (ADR 0018 D3)
     - symbol: TopAbs_ShapeEnum             # enum
     - symbol: TopAbs_Orientation           # enum
@@ -53,6 +54,7 @@ mainBuild:
     - symbol: TopoDS_Compound
     - symbol: TopoDS_Vertex
     - symbol: BRepTools                    # OuterWire
+    - symbol: BRepTools_WireExplorer        # connected wire traversal, including edge orientation
     # --- Surface queries (planarity D5, cylinder = hole detection) ---
     - symbol: BRepAdaptor_Surface
     - symbol: Adaptor3d_Surface            # base of BRepAdaptor_Surface
@@ -84,7 +86,7 @@ mainBuild:
     - -O3
     - -fwasm-exceptions                    # WO-3047: native wasm exceptions (build-inside.py recompiles OCCT to match); JS-emulated -fexceptions cost ~44% of a STEP read
     - -sEXPORT_ES6=1
-    - -sUSE_ES6_IMPORT_META=0
     - -sEXPORTED_RUNTIME_METHODS=['FS']    # MEMFS access: JS writes the STEP bytes, ReadFile takes the MEMFS path
+    - -sSTACK_SIZE=5242880                 # preserve Emscripten 3.1.14's 5 MiB default; modern default is only 64 KiB
     - -sALLOW_MEMORY_GROWTH=1
     - -sEXPORT_NAME='occtModel'

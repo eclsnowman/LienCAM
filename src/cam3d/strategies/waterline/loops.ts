@@ -252,6 +252,47 @@ export async function classifyLevel(input: ClassifyLevelInput): Promise<Waterlin
         steepCount++;
       }
     }
+    // F1c (c): a shallow gap shorter than minRunMm between two steep runs of the same level is
+    // closed (the level stays one pass across it), so the side is not split into pieces joined by
+    // links where its slope only dips under the split for a moment. A run (closed gaps included)
+    // whose truly steep edges total less than minRunMm is confetti and is dropped, so closing
+    // gaps never turns scattered steep specks into a pass.
+    if (steepCount > 0 && steepCount < n) {
+      const edgeLen = (e: number) => {
+        const a = e, b = (e + 1) % n;
+        return Math.hypot(oriented[2 * b] - oriented[2 * a], oriented[2 * b + 1] - oriented[2 * a + 1]);
+      };
+      const trulySteep = steep.slice();
+      let seed = 0;
+      while (steep[seed] === 0) seed++;
+      for (let s = 1; s <= n; ) {
+        const e = (seed + s) % n;
+        if (steep[e] === 1) { s++; continue; }
+        let len = 0, c = 0;
+        while (c < n && steep[(seed + s + c) % n] === 0) { len += edgeLen((seed + s + c) % n); c++; }
+        if (len < input.minRunMm) for (let k = 0; k < c; k++) { steep[(seed + s + k) % n] = 1; steepCount++; }
+        s += c;
+      }
+      const steepLenOf = (from: number, count: number) => {
+        let len = 0;
+        for (let k = 0; k < count; k++) if (trulySteep[(from + k) % n] === 1) len += edgeLen((from + k) % n);
+        return len;
+      };
+      if (steepCount === n) {
+        if (steepLenOf(0, n) < input.minRunMm) { steep.fill(0); steepCount = 0; }
+      } else {
+        let shallowAt = 0;
+        while (steep[shallowAt] === 1) shallowAt++;
+        for (let s = 1; s <= n; ) {
+          const e = (shallowAt + s) % n;
+          if (steep[e] === 0) { s++; continue; }
+          let c = 0;
+          while (c < n && steep[(shallowAt + s + c) % n] === 1) c++;
+          if (steepLenOf(shallowAt + s, c) < input.minRunMm) for (let k = 0; k < c; k++) { steep[(shallowAt + s + k) % n] = 0; steepCount--; }
+          s += c;
+        }
+      }
+    }
     if (steepCount === n) {
       passes.push({ xy: oriented, z, closed: true, level, materialInside, region: -1 });
       continue;

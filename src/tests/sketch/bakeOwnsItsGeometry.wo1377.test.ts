@@ -94,7 +94,7 @@ describe('bakeActiveSketch owns its geometry (WO-1377)', () => {
     const ok = useCamStore.getState().openSketchForLayer('color-0', 'import-2')
     expect(ok).toBe(true)
     const opened = useCamStore.getState().activeSketch!
-    expect(opened.layerId).toBe('color-0')
+    expect(opened.currentLayerId).toBe('color-0')
     expect(opened.ownerGeometryId).toBe('import-2')
 
     // Draw and finish — a real, observable change to the SECOND geometry only.
@@ -118,6 +118,6 @@ describe('bakeActiveSketch owns its geometry (WO-1377)', () => {
     const secondLoops = (second.loops ?? []).filter((l) => l.layerId === 'color-0')
     expect(secondLoops).toHaveLength(1)
     expect(secondLoops[0].closed).toBe(true)
-    expect(second.sketches?.some((sk) => sk.layerId === 'color-0')).toBe(true)
+    expect(second.sketches?.some((sk) => sk.currentLayerId === 'color-0')).toBe(true)
   })
 })

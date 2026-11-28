@@ -31,6 +31,7 @@ const { useMachineControl } = await import('../../store/machineControlStore')
 const { useMachineToolTable } = await import('../../store/machineToolTableStore')
 const { MacroPanel } = await import('../../components/machine/MacroPanel')
 const { MachineActionsModal } = await import('../../components/machine/MachineActionsModal')
+const { ToolChangeParkSection } = await import('../../components/machine/definition/ToolChangeParkSection')
 const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
 const {
   __resetEstopInterlockForTest,
@@ -327,16 +328,21 @@ describe('WO-1681 fix round: guided tool change reads the macro flagged "used fo
     vi.useRealTimers()
   })
 
-  it('setting the flag through the Macros panel makes that macro the tool-change park', async () => {
+  it('setting the flag through Machine > Definition "Tool change parks at" makes that macro the tool-change park', async () => {
+    // The owner 11-20: the Macros panel TC chip is gone; the setting is a select on Machine > Definition.
     render(<MacroPanel onOpenActions={() => {}} rpm={10000} />)
+    expect(screen.queryByTestId('control-macro-tc-parkB')).toBeNull()
+    cleanup()
+    render(<ToolChangeParkSection />)
 
-    expect(screen.getByTestId('control-macro-tc-parkB').getAttribute('aria-pressed')).toBe('false')
-    fireEvent.click(screen.getByTestId('control-macro-tc-parkB'))
+    const select = screen.getByTestId('machine-def-toolchange-park-select') as HTMLSelectElement
+    expect(select.value).toBe('')
+    fireEvent.change(select, { target: { value: 'parkB' } })
 
     const macros = useCamStore.getState().project.machine.macros
     expect(macros?.find((m) => m.id === 'parkB')?.usedForToolChange).toBe(true)
     expect(macros?.find((m) => m.id === 'parkA')?.usedForToolChange).toBeFalsy()
-    expect(screen.getByTestId('control-macro-tc-parkB').getAttribute('aria-pressed')).toBe('true')
+    expect((screen.getByTestId('machine-def-toolchange-park-select') as HTMLSelectElement).value).toBe('parkB')
 
     cleanup()
     const tools = useMachineToolTable.getState()
@@ -349,7 +355,7 @@ describe('WO-1681 fix round: guided tool change reads the macro flagged "used fo
     expect(getMachineController().startJob()).toBe(true)
     await advance(4000)
 
-    // The macro flag alone (set through the Macros panel, above) is enough to
+    // The macro flag alone (set through the Definition select, above) is enough to
     // opt this machine into the automatic M6 flow - the same resolution the
     // manual "Guided change" button reads (`tcPark`/`toolChangePark`).
     const state = useMachineControl.getState()
@@ -457,10 +463,11 @@ describe('WO-1681 fix round 2: a legacy toolChangeParkId converts once into the 
     expect(state.mpos?.z).toBeCloseTo(-2, 1)
   })
 
-  it('clearing the flag on the Macros panel stops the old id from steering the tool change', async () => {
-    render(<MacroPanel onOpenActions={() => {}} rpm={10000} />)
-    expect(screen.getByTestId('control-macro-tc-parkB').getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByTestId('control-macro-tc-parkB'))
+  it('clearing the flag on Machine > Definition "Tool change parks at" stops the old id from steering the tool change', async () => {
+    render(<ToolChangeParkSection />)
+    const select = screen.getByTestId('machine-def-toolchange-park-select') as HTMLSelectElement
+    expect(select.value).toBe('parkB')
+    fireEvent.change(select, { target: { value: '' } })
     expect(useCamStore.getState().project.machine.macros?.find((m) => m.id === 'parkB')?.usedForToolChange)
       .toBeFalsy()
     cleanup()

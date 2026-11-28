@@ -170,12 +170,12 @@ describe('CAM parity: strip on persist, empty-after-strip semantics (acceptance 
     useCamStore.getState().addEntity({
       id: 'u4', kind: 'line', construction: false, start: { x: 0, y: 10 }, end: { x: 0, y: 0 },
     })
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     useCamStore.getState().finishSketch() // bakedEntities > 0 branch (the :6714-equivalent write)
     const geo = useCamStore.getState().project.geometry.find(
       (g) => g.layers2d?.some((l) => l.id === layerId),
     )!
-    const stored = geo.sketches!.find((sk) => sk.layerId === layerId)!
+    const stored = geo.sketches!.find((sk) => sk.currentLayerId === layerId)!
     expect(anchorIds(stored)).toHaveLength(0)
     expect(userEntities(stored)).toHaveLength(4)
   })
@@ -183,12 +183,12 @@ describe('CAM parity: strip on persist, empty-after-strip semantics (acceptance 
   it('a bake with ONLY construction/point geometry (bakedEntities === 0) still strips the anchors', () => {
     useCamStore.getState().setViewerMode('sketch')
     useCamStore.getState().addEntity({ id: 'p1', kind: 'point', construction: false, at: { x: 5, y: 5 } })
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     useCamStore.getState().finishSketch() // bakedEntities === 0 branch (the :6678-equivalent write)
     const geo = useCamStore.getState().project.geometry.find(
       (g) => g.layers2d?.some((l) => l.id === layerId),
     )!
-    const stored = geo.sketches!.find((sk) => sk.layerId === layerId)!
+    const stored = geo.sketches!.find((sk) => sk.currentLayerId === layerId)!
     expect(anchorIds(stored)).toHaveLength(0)
     expect(userEntities(stored)).toHaveLength(1)
   })
@@ -310,13 +310,13 @@ describe('CAM parity: save -> reload -> reopen -> solve round trip against an ax
       id: 'distancePL-vs-y-axis', kind: 'distancePL', driving: true, value: 4,
       point: { entityId: 'user-pt', site: 'self' }, line: SKETCH_AXIS_Y_ENTITY_ID,
     })
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     useCamStore.getState().finishSketch()
 
     const geoBefore = useCamStore.getState().project.geometry.find(
       (g) => g.layers2d?.some((l) => l.id === layerId),
     )!
-    const storedBefore = geoBefore.sketches!.find((sk) => sk.layerId === layerId)!
+    const storedBefore = geoBefore.sketches!.find((sk) => sk.currentLayerId === layerId)!
     expect(anchorIds(storedBefore)).toHaveLength(0) // strip proven again, defense in depth
     expect(storedBefore.dimensions).toContainEqual(expect.objectContaining({
       id: 'angle-vs-x-axis', a: 'user-line', b: SKETCH_AXIS_X_ENTITY_ID,
@@ -350,7 +350,7 @@ describe('CAM parity: save -> reload -> reopen -> solve round trip against an ax
       .toMatchObject({ line: SKETCH_AXIS_Y_ENTITY_ID })
 
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && sketch.dimensions.some((d) => d.id === 'angle-vs-x-axis')
       && sketch.dimensions.some((d) => d.id === 'distancePL-vs-y-axis'))
     const finalStatus = useCamStore.getState().sketchSolveStatus!
@@ -374,13 +374,13 @@ describe('CAM parity: save -> reload -> reopen -> solve round trip against an ax
       id: 'angle-vs-y-axis-2', kind: 'angle', driving: true, value: 0,
       a: 'user-line-2', b: SKETCH_AXIS_Y_ENTITY_ID,
     })
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     useCamStore.getState().finishSketch()
 
     const geoBefore = useCamStore.getState().project.geometry.find(
       (g) => g.layers2d?.some((l) => l.id === layerId),
     )!
-    const storedBefore = geoBefore.sketches!.find((sk) => sk.layerId === layerId)!
+    const storedBefore = geoBefore.sketches!.find((sk) => sk.currentLayerId === layerId)!
     expect(anchorIds(storedBefore)).toHaveLength(0)
     const roundTripped: Sketch = JSON.parse(JSON.stringify(storedBefore))
     useCamStore.setState((s) => ({
@@ -398,7 +398,7 @@ describe('CAM parity: save -> reload -> reopen -> solve round trip against an ax
       .toMatchObject({ a: 'user-line-2', b: SKETCH_AXIS_Y_ENTITY_ID })
 
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && sketch.dimensions.some((d) => d.id === 'angle-vs-y-axis-2'))
     const finalStatus = useCamStore.getState().sketchSolveStatus!
     expect(finalStatus.solveFailed).toBeUndefined()
@@ -416,7 +416,7 @@ describe('CAM parity: Finish/reopen regression for finding [0] -- AXIS-ONLY cont
       id: 'lone-axis-dim', kind: 'distance', driving: true,
       value: plan.plan.value, a: plan.plan.a, b: plan.plan.b,
     })
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     expect(userEntities(useCamStore.getState().activeSketch!)).toHaveLength(0) // genuinely zero user entities
 
     useCamStore.getState().finishSketch()
@@ -429,7 +429,7 @@ describe('CAM parity: Finish/reopen regression for finding [0] -- AXIS-ONLY cont
       (g) => g.layers2d?.some((l) => l.id === layerId),
     )
     expect(geo).not.toBeUndefined()
-    const stored = geo!.sketches?.find((sk) => sk.layerId === layerId)
+    const stored = geo!.sketches?.find((sk) => sk.currentLayerId === layerId)
     expect(stored).not.toBeUndefined()
     expect(anchorIds(stored!)).toHaveLength(0)
     expect(stored!.dimensions).toContainEqual(expect.objectContaining({ id: 'lone-axis-dim' }))
@@ -453,7 +453,7 @@ describe('CAM parity: Finish/reopen regression for finding [0] -- AXIS-ONLY cont
     // dimension-only reopen (zero stripped entities) then dispatches no SOLVE_SKETCH at all, so
     // no dispatch in `solveDispatches` will ever carry this sketch's 'lone-axis-dim'.
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && sketch.dimensions.some((d) => d.id === 'lone-axis-dim'))
     const finalStatus = useCamStore.getState().sketchSolveStatus!
     expect(finalStatus.solveFailed).toBeUndefined()
@@ -469,7 +469,7 @@ describe('CAM parity: Finish/reopen regression for finding [0] -- AXIS-ONLY cont
       id: 'axis-vs-axis-angle', kind: 'angle', driving: true,
       value: plan.plan.value, a: plan.plan.a, b: plan.plan.b,
     })
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     expect(userEntities(useCamStore.getState().activeSketch!)).toHaveLength(0)
 
     useCamStore.getState().finishSketch()
@@ -478,7 +478,7 @@ describe('CAM parity: Finish/reopen regression for finding [0] -- AXIS-ONLY cont
       (g) => g.layers2d?.some((l) => l.id === layerId),
     )
     expect(geo).not.toBeUndefined()
-    const stored = geo!.sketches?.find((sk) => sk.layerId === layerId)
+    const stored = geo!.sketches?.find((sk) => sk.currentLayerId === layerId)
     expect(stored).not.toBeUndefined()
     expect(anchorIds(stored!)).toHaveLength(0)
     expect(stored!.dimensions).toContainEqual(expect.objectContaining({ id: 'axis-vs-axis-angle' }))
@@ -500,7 +500,7 @@ describe('CAM parity: Finish/reopen regression for finding [0] -- AXIS-ONLY cont
     // WO SKC-49-R2 mutation target: same as the lone-axis-dim test above -- unsatisfiable if
     // store/index.ts:6621 is reverted to entities-only.
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && sketch.dimensions.some((d) => d.id === 'axis-vs-axis-angle'))
     const finalStatus = useCamStore.getState().sketchSolveStatus!
     expect(finalStatus.solveFailed).toBeUndefined()
@@ -571,12 +571,12 @@ describe('SKC-58B both-host smoke: CAM angle dim through the real store', () => 
     const beforeEnd = { x: 10 * Math.cos(thetaRad), y: 10 * Math.sin(thetaRad) }
 
     const dispatchesBefore = solveDispatches.length
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     // Drag the label from the I1 (near, 0..47deg) sector into I2 (far, 47..180deg).
     useCamStore.getState().updateDimensionLabel('ang', anchorDeg(113))
 
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId && sketch.dimensions.some((d) => d.id === 'ang'))
+      sketch.currentLayerId === layerId && sketch.dimensions.some((d) => d.id === 'ang'))
     const solved = useCamStore.getState().activeSketch!
     const dim = solved.dimensions.find((d) => d.id === 'ang')!
     expect(dim.kind).toBe('angle')
@@ -630,12 +630,12 @@ describe('SKC-58B both-host smoke: CAM angle dim through the real store', () => 
       id: 'ref', kind: 'angle', driving: false, value: 0, a: 'l1', b: 'l2', labelAnchor: anchorDeg(100),
     })
 
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     // Solve once at +35: the far label (@100) makes ref remeasure to the signed far value.
     let dispatchesBefore = solveDispatches.length
     useCamStore.getState().commitDimensionValue('drive', (35 * Math.PI) / 180)
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId && sketch.dimensions.some((d) => d.id === 'ref'))
+      sketch.currentLayerId === layerId && sketch.dimensions.some((d) => d.id === 'ref'))
     const refFar = useCamStore.getState().activeSketch!.dimensions.find((d) => d.id === 'ref')!
     expect((refFar.value * 180) / Math.PI).toBeCloseTo(-145, 2) // far: 35-180
     expect((refFar as typeof refFar & { reverseB?: boolean }).reverseB).toBe(true)
@@ -644,7 +644,7 @@ describe('SKC-58B both-host smoke: CAM angle dim through the real store', () => 
     dispatchesBefore = solveDispatches.length
     useCamStore.getState().commitDimensionValue('drive', (120 * Math.PI) / 180)
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && (sketch.dimensions.find((d) => d.id === 'drive')?.value ?? 0) > (119 * Math.PI) / 180)
     const refNear = useCamStore.getState().activeSketch!.dimensions.find((d) => d.id === 'ref')!
     // ATOMIC remeasure: value AND reverseB both updated to the near classification.
@@ -659,11 +659,11 @@ describe('SKC-58B both-host smoke: CAM angle dim through the real store', () => 
     dispatchesBefore = solveDispatches.length
     useCamStore.getState().toggleDimensionDriving('drive')
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId && !(sketch.dimensions.find((d) => d.id === 'drive')?.driving ?? true))
+      sketch.currentLayerId === layerId && !(sketch.dimensions.find((d) => d.id === 'drive')?.driving ?? true))
     dispatchesBefore = solveDispatches.length
     useCamStore.getState().toggleDimensionDriving('ref')
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId && (sketch.dimensions.find((d) => d.id === 'ref')?.driving ?? false))
+      sketch.currentLayerId === layerId && (sketch.dimensions.find((d) => d.id === 'ref')?.driving ?? false))
     const after = useCamStore.getState().activeSketch!
     const geomAfter = lineEndOf(after, 'l2')
     const moved = Math.hypot(geomAfter.x - geomBefore.x, geomAfter.y - geomBefore.y)
@@ -708,12 +708,12 @@ describe('SKC-58B both-host smoke: CAM angle dim through the real store', () => 
       reverseB: true, labelAnchor: anchorDeg(100),
     })
 
-    const layerId = useCamStore.getState().activeSketch!.layerId
+    const layerId = useCamStore.getState().activeSketch!.currentLayerId
     // (a) commit the measured far value -> no motion (geometry stays at +35).
     let dispatchesBefore = solveDispatches.length
     useCamStore.getState().commitDimensionValue('ang', (-145 * Math.PI) / 180)
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId && sketch.dimensions.some((d) => d.id === 'ang'))
+      sketch.currentLayerId === layerId && sketch.dimensions.some((d) => d.id === 'ang'))
     let sk = useCamStore.getState().activeSketch!
     expect(directedDeg(sk.entities.find((e) => e.id === 'l1')!, sk.entities.find((e) => e.id === 'l2')!))
       .toBeCloseTo(35, 3)
@@ -723,7 +723,7 @@ describe('SKC-58B both-host smoke: CAM angle dim through the real store', () => 
     dispatchesBefore = solveDispatches.length
     useCamStore.getState().commitDimensionValue('ang', (-120 * Math.PI) / 180)
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId
+      sketch.currentLayerId === layerId
       && Math.abs((sketch.dimensions.find((d) => d.id === 'ang')?.value ?? 0) - (-120 * Math.PI) / 180) < 1e-9)
     sk = useCamStore.getState().activeSketch!
     const angEdited = sk.dimensions.find((d) => d.id === 'ang')!
@@ -741,7 +741,7 @@ describe('SKC-58B both-host smoke: CAM angle dim through the real store', () => 
     dispatchesBefore = solveDispatches.length
     useCamStore.getState().commitDimensionValue('ang', (-120 * Math.PI) / 180)
     await waitForCorrelatedSolve(dispatchesBefore, (sketch) =>
-      sketch.layerId === layerId && sketch.dimensions.some((d) => d.id === 'ang'))
+      sketch.currentLayerId === layerId && sketch.dimensions.some((d) => d.id === 'ang'))
     sk = useCamStore.getState().activeSketch!
     const reEnterMoved = Math.hypot(lineEndOf(sk, 'l2').x - carriedEnd.x, lineEndOf(sk, 'l2').y - carriedEnd.y)
     // eslint-disable-next-line no-console

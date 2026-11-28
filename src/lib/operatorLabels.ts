@@ -1,9 +1,11 @@
 import { textFor } from '../i18n'
 import { resolveOwningModelItemId, type ModelItemOwnedCandidate } from './cam/modelOrigin'
 import type { BodyTransformRefusal, MirrorReferenceNotCarriedError } from '../doc/features/bodyTransform'
+import type { FeaturePatternRefusal, FeaturePatternRefusalKind } from '../doc/features/featurePattern'
 
 const words = textFor('sketch-and-model-workbench')
 const mirrorWords = textFor('body-mirror.wo3244')
+const patternWords = textFor('feature-pattern.wo3247')
 
 /** Display only: keep stable keys in documents, picks and diagnostic records. */
 export function readableInternalIds(text: string): string {
@@ -31,13 +33,20 @@ export function featureDisplayName(id: string, payload: Record<string, unknown>)
 }
 
 /** Qualify a body at presentation time so model renames take effect immediately,
- * including legacy rows whose ownership field was deliberately omitted. */
+ * including legacy rows whose ownership field was deliberately omitted.
+ *
+ * Part editor audit (11-04, Architect YES as a label change): given the project's rows, a part
+ * with ONE body is named by the part alone ("Part 2", not "Part 2 - Extrude F1"); with two or
+ * more bodies each row keeps its feature suffix. Display only: stored names never change, so every
+ * route that makes a body (New part, Import as part, Convert to model) reads the same name here. */
 export function geometryDisplayName(
   geo: ModelItemOwnedCandidate & { name: string },
   modelItems: readonly { id: string; name: string }[] | undefined,
+  geometry?: readonly ModelItemOwnedCandidate[],
 ): string {
   const ownerId = resolveOwningModelItemId(geo)
   const owner = ownerId === undefined ? undefined : modelItems?.find(item => item.id === ownerId)
+  if (owner && geometry !== undefined && geometry.filter(g => resolveOwningModelItemId(g) === ownerId).length === 1) return owner.name
   return owner && geo.name !== owner.name && !geo.name.startsWith(`${owner.name} - `)
     ? `${owner.name} - ${geo.name}`
     : geo.name
@@ -75,4 +84,42 @@ export function mirrorCarryReplayText(error: MirrorReferenceNotCarriedError, fea
     mirror: readableInternalIds(error.mirrorId),
   }
   return mirrorWords(error.kind === 'noPlane' ? 'replayNoPlane' : 'replayNotCarried', values)
+}
+
+const PATTERN_REFUSAL_KEY = {
+  malformed: 'refusedMalformed',
+  zeroDirection: 'refusedZeroDirection',
+  badCount: 'refusedBadCount',
+  badSpacing: 'refusedBadSpacing',
+  badSuppressedSlots: 'refusedBadSuppressedSlots',
+  noActiveMember: 'refusedNoActiveMember',
+  badSourceKind: 'refusedBadSourceKind',
+  suppressedSource: 'refusedSuppressedSource',
+  nonDescendantTarget: 'refusedNonDescendantTarget',
+  cycle: 'refusedCycle',
+  targetNotLive: 'refusedTargetNotLive',
+  outOfPlaneDirection: 'refusedOutOfPlaneDirection',
+  lostSupportFace: 'refusedLostSupportFace',
+  pointOutsideTrim: 'refusedPointOutsideTrim',
+  noNewMaterial: 'refusedNoNewMaterial',
+  kernelFailure: 'refusedKernelFailure',
+  cancelled: 'refusedCancelled',
+} as const satisfies Record<FeaturePatternRefusalKind, string>
+
+/** WO-3247: one wording for a Feature Pattern refusal, used by the Model
+ *  screen and the background replay alike. Ids shown are display names; a
+ *  member refusal names the member slot. */
+export function featurePatternRefusalText(refusal: FeaturePatternRefusal): string {
+  return patternWords(PATTERN_REFUSAL_KEY[refusal.kind], {
+    nodeId: readableInternalIds(refusal.nodeId),
+    seed: readableInternalIds(refusal.seedFeatureId ?? ''),
+    target: readableInternalIds(refusal.targetBodyId ?? ''),
+    member: String(refusal.member ?? ''),
+    detail: readableInternalIds(refusal.detail ?? ''),
+  })
+}
+
+/** Shared refusal for a body-copy distribution on both replay routes. */
+export function bodyCopiesRefusalText(): string {
+  return textFor('body-copies.wo3246')('refused')
 }

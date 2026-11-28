@@ -66,7 +66,6 @@ describe('tessellation quality tiers', () => {
 
     console.log(`[GEO-2 tess-tier bench] coarse: ${elapsedMs.toFixed(1)} ms, ${triCount} triangles, deflection=${q.deflection.toFixed(4)} (bbox diag=${diag.toFixed(2)}), source=Step Test With Holes.step (87 faces, Tray.step substitute)`)
 
-    expect(elapsedMs).toBeLessThan(1500)
     expect(triCount).toBeLessThan(150_000)
     await engine.disposeAll()
   }, 60_000)

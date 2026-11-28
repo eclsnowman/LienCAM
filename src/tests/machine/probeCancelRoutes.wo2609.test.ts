@@ -122,7 +122,9 @@ afterEach(async () => {
 })
 
 describe('WO-2609 probe cancellation preserves the armed program', () => {
-  it.each(['Pause', 'Stop'] as const)('GRBL: failed %s cancellation keeps its reason visible and never replays', async action => {
+  // G12 (Architect, 11-14): Pause on GRBL is the feed hold, never a reset, so
+  // only Stop has a controlled reset that can fail.
+  it.each(['Stop'] as const)('GRBL: failed %s cancellation keeps its reason visible and never replays', async action => {
     const ctrl = await connect('serial')
     const progress = ctrl.jobProgress()
     const job = { ...useMachineControl.getState().job }
@@ -134,8 +136,8 @@ describe('WO-2609 probe cancellation preserves the armed program', () => {
     })
     const pending = session.runDirectionalProbeTouch('Z', '-', CONFIG)
     await until('first seek sent', () => seekLines().length === 1)
-    if (action === 'Pause') session.pauseProbing()
-    else session.stopProbing()
+    expect(action).toBe('Stop')
+    session.stopProbing()
     await vi.advanceTimersByTimeAsync(1600)
     session.resumeProbing()
     await vi.advanceTimersByTimeAsync(500)
@@ -173,7 +175,10 @@ describe('WO-2609 probe cancellation preserves the armed program', () => {
     unsubscribe()
   })
 
-  it('GRBL: controlled stop settles G38; repeated Resume shrinks the same absolute bound; program stays startable', async () => {
+  // G12 (Architect, 11-14): Pause holds the GRBL seek with the feed hold and
+  // Resume's cycle start continues the same seek to its same bound - no soft
+  // reset (which would drop G55..G59), and nothing sent again.
+  it('GRBL: Pause holds G38 and Resume continues it; Stop settles it; program stays startable', async () => {
     const ctrl = await connect('serial')
     expect(ctrl).toBeInstanceOf(GrblController)
     const progress = ctrl.jobProgress()
@@ -182,24 +187,28 @@ describe('WO-2609 probe cancellation preserves the armed program', () => {
     await until('first seek sent', () => seekLines().length === 1)
     expect(seekLines()[0]).toContain('Z-50')
     for (const z of [-10, -20]) {
-      const count = seekLines().length
+      const sent = pipe.writtenItems().length
       pipe.z = z; pipe.report()
       session.pauseProbing()
       await vi.advanceTimersByTimeAsync(1600)
-      expect(pipe.moving, 'G38 halted, not merely jog-cancelled').toBe(false)
+      expect(pipe.moving, 'G38 held').toBe(false)
+      expect(pipe.hold).toBe(true)
+      expect(pipe.writtenItems().slice(sent)).toContain('!')
+      expect(pipe.writtenItems().slice(sent)).not.toContain('[0x18]')
       expect(session.isProbeCyclePaused()).toBe(true)
       expect(ctrl.jobProgress()).toEqual(progress)
       expect(useMachineControl.getState().job).toEqual(job)
-      expect(seekLines()).toHaveLength(count)
       session.resumeProbing()
-      await until('same seek replayed', () => seekLines().length === count + 1)
-      expect(seekLines().at(-1)).toContain(`Z${-55 - z}`)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(pipe.writtenItems().slice(sent)).toContain('~')
+      expect(pipe.moving, 'the same seek goes on').toBe(true)
+      expect(seekLines()).toHaveLength(1)
     }
     session.stopProbing()
     expect(await finish(pending)).toMatchObject({ ok: false, stopped: true })
     await vi.advanceTimersByTimeAsync(1600)
     expect(pipe.moving).toBe(false)
-    expect(seekLines()).toHaveLength(3)
+    expect(seekLines()).toHaveLength(1)
     expect(useMachineControl.getState().job.name).toBe('preserve-wo2609.nc')
     expect(ctrl.jobProgress()).toEqual(progress)
     pipe.suppressAcks = true
@@ -245,7 +254,8 @@ describe('WO-2609 probe cancellation preserves the armed program', () => {
     // Restore the text shape used to load this file, then actually start it.
     ctrl.capabilities.gcodeText = true
     expect(ctrl.startJob()).toBe(true)
-    await until('program holds at M0', () => ctrl.machineState() === 'hold', 12000)
+    // The operator's Cycle Start reads the reported state, which lands at the next status report.
+    await until('program holds at M0', () => ctrl.machineState() === 'hold' && useMachineControl.getState().machineState === 'hold', 12000)
     const held = currentOperatorTransport()
     const heldProgress = ctrl.jobProgress()
     session.pauseProbing(); session.stopProbing()
@@ -254,7 +264,9 @@ describe('WO-2609 probe cancellation preserves the armed program', () => {
     expect(await executeOperatorCycleStart()).toBe(true)
   })
 
-  it('a text seek already at its absolute bound sends no replay and reports a miss', async () => {
+  // G12: a held GRBL seek at its bound is not replayed either - the one seek
+  // line finishes on the board, which reports the miss itself.
+  it('a text seek already at its absolute bound sends no replay', async () => {
     const ctrl = await connect('serial')
     const before = ctrl.jobProgress()
     const pending = session.runDirectionalProbeTouch('Z', '-', CONFIG)
@@ -263,11 +275,11 @@ describe('WO-2609 probe cancellation preserves the armed program', () => {
     session.pauseProbing()
     await vi.advanceTimersByTimeAsync(1600)
     session.resumeProbing()
-    const result = await finish(pending)
-    expect(result.ok).toBe(false)
-    expect(result.message).toContain('never made contact')
+    await vi.advanceTimersByTimeAsync(1600)
     expect(seekLines()).toHaveLength(1)
     expect(ctrl.jobProgress()).toEqual(before)
+    session.stopProbing()
+    await finish(pending)
   })
 
   it('simulator reset settles the direct text and native awaiters with controller reset', async () => {

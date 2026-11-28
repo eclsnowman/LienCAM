@@ -1,0 +1,71 @@
+{
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A4000 (0x000024B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "triangles": 66785,
+  "kpsc": true,
+  "G1": {
+    "ms": 24170.10000000149,
+    "longestFrameGapMs": 18.600000001490116,
+    "result": null
+  },
+  "G2": {
+    "bvhOnly": {
+      "ms": 272.09999999403954,
+      "longestFrameGapMs": 18.100000001490116,
+      "result": {
+        "vertices": 200355
+      }
+    },
+    "preparation": {
+      "ms": 466.8999999985099,
+      "longestFrameGapMs": 31.899999998509884,
+      "result": null
+    },
+    "phases": {
+      "bvhTexture": 11.300000004470348,
+      "attributesTexture": 31.700000002980232,
+      "materialIndexTexture": 1.1000000014901161,
+      "camera": 1.7999999970197678,
+      "updateMaterials": 0.19999999552965164,
+      "materials": 0.29999999701976776,
+      "updateEnvironment": 3.2999999970197678,
+      "environment": 3.2999999970197678,
+      "updateLights": 0.29999999701976776,
+      "lights": 0.29999999701976776
+    }
+  },
+  "G3": {
+    "pass": false,
+    "reason": "The pinned tracer does not execute the procedural finish onBeforeCompile shader; no accepted matched-light cross-fade."
+  },
+  "G4": {
+    "firstTile": {
+      "ms": 34692.5,
+      "longestFrameGapMs": 34693,
+      "result": null
+    },
+    "input": {
+      "ms": 900.5,
+      "longestFrameGapMs": 900.8999999985099,
+      "result": null
+    },
+    "steadyTileMinMs": 2.3000000044703484,
+    "steadyTileMaxMs": 33.79999999701977,
+    "steadyTileMeanMs": 9.251562499557622
+  },
+  "G5": {
+    "softwareDisabled": true,
+    "disableWhenTileAboveMs": 16,
+    "measuredTileMaxMs": 34692.5
+  },
+  "enabled": false,
+  "source": "97cd3b4a10b20e60b9dd31c78c551dc77982b9d0",
+  "applicationExportSha256": "180729b67fb69e8df260e765d3f7b8db22095dc3a552d9e7db5ef6a46c450ed4",
+  "probeCommittedAt": "cc602b29ef2",
+  "probeImplementationSha256": "8e16a0661c7f5272d7d97076ec49bd5f5d884e7eead8a91cf24fb450e89b0506",
+  "three": "0.184.0",
+  "threeMeshBvh": "0.9.10",
+  "pathTracer": "0.0.24",
+  "input": "examples/12-tray/Tray.step",
+  "inputSha256": "2b3f98313edfc2f2d08d399f49a1e4300b297cdd6e219277fa927739fa47505f",
+  "verdict": "R6 OFF: G1 and G2 pass; G3 is not accepted; G4 cold tile and G5 tile budget fail. Software remains excluded."
+}

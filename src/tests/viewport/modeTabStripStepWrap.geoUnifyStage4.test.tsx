@@ -1,3 +1,4 @@
+import { editGeometryPart } from '../support/newUiModel'
 // @vitest-environment jsdom
 //
 // GEO-UNIFY Stage 4 / INT-IMPORT-EDIT stage 1 (nav path 3, plan sec 7 delta a):
@@ -15,8 +16,10 @@
 // are unchanged.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react'
+import { render, cleanup, act, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -40,8 +43,8 @@ vi.mock('../../lib/stepCache', () => typedMock<typeof import('../../lib/stepCach
 vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../../components/viewport/Viewport')>({
   Viewport: () => <div data-testid="viewport-stub" />,
 }))
-vi.mock('../../components/model3d/SolidsWorkbenchPage', () => typedMock<typeof import('../../components/model3d/SolidsWorkbenchPage')>({
-  SolidsWorkbenchPage: () => <div data-testid="solids-workbench-status">Ready</div>,
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', () => typedMock<typeof import('../../components/model3d/runtime/ModelSceneRuntime')>({
+  ModelSceneRuntime: () => <div data-testid="solids-workbench-status">Ready</div>,
 }))
 
 const { default: App } = await import('../../App')
@@ -85,14 +88,7 @@ describe('GEO-UNIFY Stage 4: Edit as model wraps the selected STEP row', () => {
     })
     render(<App />)
 
-    // The plain tab offers New Model and leaves the STEP row alone.
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
-    expect(st().project.geometry.find((g) => g.id === 'gStep')!.pendingModelItemId).toBeUndefined()
-    fireEvent.click(screen.getByText('Cancel'))
-
-    fireEvent.click(screen.getByTestId('edit-as-model-btn-gStep'))
+    await editGeometryPart('gStep')
 
     await waitFor(() => expect(st().activeModelItemId).toBeTruthy())
     expect(st().workspace).toBe('part')
@@ -118,14 +114,7 @@ describe('GEO-UNIFY Stage 4: Edit as model wraps the selected STEP row', () => {
     })
     render(<App />)
 
-    // The plain tab offers New Model and leaves the STEP row alone.
-    fireEvent.click(screen.getByTestId('mode-tab-part'))
-    expect(st().activeModal).toBe('new-model')
-    expect(st().workspace).toBe('cam')
-    expect(st().project.geometry.find((g) => g.id === 'gStep')!.pendingModelItemId).toBeUndefined()
-    fireEvent.click(screen.getByText('Cancel'))
-
-    fireEvent.click(screen.getByTestId('edit-as-model-btn-gStep'))
+    await editGeometryPart('gStep')
 
     await waitFor(() => expect(st().activeModelItemId).toBeTruthy())
     expect(st().workspace).toBe('part')

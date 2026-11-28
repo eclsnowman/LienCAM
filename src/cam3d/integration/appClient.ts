@@ -44,3 +44,15 @@ export function disposeCam3dClient(): void {
   // rejects on a normal lifecycle. Swallow a late rejection defensively.
   void c.dispose().catch(() => {});
 }
+
+/**
+ * BETA-PLAN S8a: forget the worker's kept path stages, so the next Generate of every operation is
+ * cold. The timing bench calls window.__liencamClearPathStages before each timed Generate, so a
+ * repeated Generate measures the whole strategy, not the reuse.
+ */
+export function clearCam3dPathStages(): void {
+  client?.clearPathStages();
+}
+if (typeof window !== 'undefined') {
+  (window as unknown as { __liencamClearPathStages?: () => void }).__liencamClearPathStages = clearCam3dPathStages;
+}

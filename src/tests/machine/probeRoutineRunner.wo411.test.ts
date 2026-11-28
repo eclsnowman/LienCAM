@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-411 slice 3 - the probe ROUTINE runner (machineSession.runProbeRoutine).
 // WO-1101 re-pins the runner to the controller contract's typed motion verbs.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,7 +44,7 @@ const start = { x: 100, y: 100, z: 20 }
 const workOffset = { x: 10, y: 20, z: 0 }
 const ctrl = getMachineController()
 const originalCapabilities = ctrl.capabilities
-const WIRE_EVIDENCE = resolve(__dirname, '../evidence/WO-2554/typed-wire-parity.txt')
+const WIRE_EVIDENCE = resolve(__dirname, '../fixtures/WO-2554/typed-wire-parity.txt')
 let machinePos = { ...start }
 let wire: string[] = []
 
@@ -204,7 +205,7 @@ describe('WO-411/1101: runProbeRoutine executes the expanded bore through typed 
       '# AXBB shape (gcodeText:false) | text shape (gcodeText:true)',
       ...axbbWire.map((line, index) => `${index + 1}. ${line} | ${textWire[index]}`),
     ].join('\n')
-    expect(readFileSync(WIRE_EVIDENCE, 'utf8').replace(/\r\n/g, '\n').trimEnd()).toBe(expectedEvidence)
+    expect(readFileSync(fixturePath(WIRE_EVIDENCE), 'utf8').replace(/\r\n/g, '\n').trimEnd()).toBe(expectedEvidence)
   })
 
   it('does not issue the next verb until the previous move reaches target and is stable idle twice', async () => {

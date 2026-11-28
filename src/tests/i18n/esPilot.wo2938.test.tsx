@@ -1,12 +1,16 @@
+import { showOperationFields, languageLabel, numericSettings, settingsPage, showPostPreview } from '../support/newUiI18n'
 // @vitest-environment jsdom
 // Spanish catalog contract + actual production App language selection.
 // Only WebGL is stubbed; no controller is connected or commanded.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { staleKeys, withoutStale } from '../../i18n/freshness/runtime'
 import { typedMock } from '../support/typedMock'
 import type { Project, Setup } from '../../types'
 import { makeMachine, makeOp, makeStock, makeTool, makeWcs, stampGenerationCurrent } from '../post/helpers'
 import type { CatalogTree } from '../../i18n/catalogs'
+
+
 
 const mem = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -28,6 +32,8 @@ const { loadEnglishHelpCatalog } = await import('../../help/registry')
 const { openHelpTopic } = await import('../../help/helpOpen')
 const { withoutContextStamp } = await import('../../components/gcode/gcodeEditing')
 const spanish = await loadCatalog('es')
+const staleSpanish = new Set(staleKeys('es'))
+const runtimeSpanish = withoutStale('es', spanish)
 const english: Record<string, CatalogTree> = { ...ENGLISH_CATALOG, help: await loadEnglishHelpCatalog() }
 const german = import.meta.glob<{ default: CatalogTree }>('../../i18n/locales/de/*.ts', { eager: true })
 
@@ -55,8 +61,16 @@ afterEach(async () => {
 // token at a time. Every other protected token (G-code words, dialects, key names,
 // units, file extensions) is still compared exactly, and a new unasked deviation
 // still fails.
+// WO-3249 (0c1bbb417a): the angle label spells degrees in the target language.
 const LOCALIZED_LITERALS: Readonly<Record<string, Readonly<Record<string, { missing?: readonly string[]; extra?: readonly string[] }>>>> = {
+  // Owner 2026-11-09 WO-3390 r5: this English Enter is a verb, not a key.
+  'ui2-machine-areas.wo3390': { vfdInvalidValue: { missing: ['Enter'] } },
+  'feature-pattern-circular.wo3249': { angle: { missing: ['deg'] } },
   'cam-shortcuts.wo3257': { hint: { missing: ['Enter'] } },
+  // WO-3353: "Enter a machine Z height" - the English verb, not the Enter key
+  'ui2-safe-z.wo3353': { whyNone: { missing: ['Enter'] }, needValue: { missing: ['Enter'] } },
+  // "Enter auto or a whole-number board id.": English Enter is a verb here, not a key.
+  'control-screens-not-probing': { 'ControllerSetupSection.text041': { missing: ['Enter'] } },
   'ui2-operation-card-3d.wo3307': {
     'type.waterline_3d': { extra: ['Z'] },
     'help.steepStepdown': { extra: ['Z'] },
@@ -85,12 +99,22 @@ describe('WO-2938 Spanish catalog', () => {
         expect(value.trim(), label).not.toBe('')
         expect(tokens(value, /\{\{[^}]+\}\}/g), label).toEqual(tokens(source[key], /\{\{[^}]+\}\}/g))
         expect(tokens(value, /<\/?[A-Za-z][^>]*>/g), label).toEqual(tokens(source[key], /<\/?[A-Za-z][^>]*>/g))
+        // Owner 2026-11-08 C2: old Help shortcuts in a stale translation never reach the UI.
+        // Prove the runtime drops that leaf; keep the token check for every live translation.
+        if (staleSpanish.has(label)) {
+          expect(flatten(runtimeSpanish[area]), label).not.toHaveProperty(key)
+          continue
+        }
         const localized = LOCALIZED_LITERALS[area]?.[key] ?? {}
         expect(without(tokens(value, protectedTokens), localized.extra), label)
           .toEqual(without(tokens(source[key], protectedTokens), localized.missing))
       }
     })
   }
+  it('the localized circular-pattern angle still explicitly names degrees', () => {
+    expect(flatten(spanish['feature-pattern-circular.wo3249']).angle).toBe('Ángulo (grados)')
+  })
+
   it('every named localization still describes a real difference in the shipped catalogs', () => {
     // Non-vacuity: an allowance that no longer matches a real difference is stale and
     // must be deleted, so the table cannot quietly excuse anything later.
@@ -134,7 +158,7 @@ describe('WO-2938 Spanish catalog', () => {
     expect(document.documentElement.lang).toBe('en')
     expect(textFor('language')('section')).toBe('Language')
     await applyLanguage('es')
-    expect(textFor('language')('section')).toBe('Idioma')
+    expect(textFor('language')('section')).toContain('Idioma')
   })
 })
 
@@ -151,52 +175,48 @@ function modal(name: string | null) {
 }
 async function choose(code: string) {
   modal('settings')
-  fireEvent.click(screen.getByTestId('settings-language'))
-  fireEvent.click(screen.getByTestId(`settings-language-option-${code}`))
+  fireEvent.change(document.querySelector('[data-testid=\"settings2-language\"] select')!, { target: { value: code } })
   await waitFor(() => expect(document.documentElement.lang).toBe(code))
 }
 async function help(id: string, title: string) {
   modal(null)
   act(() => { openHelpTopic(id) })
-  await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h2')?.textContent).toBe(title))
+  await waitFor(() => expect(screen.getByTestId('help-topic-content').querySelector('h3')?.textContent).toBe(title))
 }
 
 describe('WO-2938 Spanish through the production App', () => {
   it('selects Español in Settings, shows CAM and Help with fallback, preserves posted G-code and returns to English', async () => {
     act(seedProject)
     render(<App />)
-    modal('post-process')
+    showPostPreview()
     const before = screen.getByTestId('post-gcode-preview').textContent!
     expect(before).toContain('G54')
     modal('settings')
-    const fields = () => [...document.querySelectorAll<HTMLInputElement>('input')].map(input => input.value)
+    const fields = numericSettings
     const englishFields = fields()
     expect(englishFields.some(value => /\d\.\d/.test(value))).toBe(true)
     await choose('es')
-    await waitFor(() => expect(screen.getByTestId('settings-language-header').textContent).toBe('Idioma'))
+    await waitFor(() => expect(languageLabel()).toContain('Idioma'))
     expect(useUiPrefs.getState().language).toBe('es')
-    expect(screen.getByTestId('settings-language').textContent).toContain('Español')
+    expect(screen.getByTestId('settings2-language').textContent).toContain('Español')
     expect(document.body.textContent).toContain('Unidades de visualización')
+    settingsPage('userdata')
     expect(document.body.textContent).toContain('Download backup') // uncovered English fallback
+    settingsPage('general')
     expect(fields()).toEqual(englishFields)
     modal(null)
-    expect(screen.getByTestId('mode-tab-toolpath').textContent).toBe('Trayectoria')
-    expect(document.querySelector('[data-tooltip="Deshacer (Ctrl+Z)"]')).not.toBeNull()
-    modal('new-operation')
-    const operationWords: string[] = []
-    for (const tab of document.querySelectorAll<HTMLButtonElement>('.op-modal-tabs button')) {
-      fireEvent.click(tab)
-      operationWords.push(document.body.textContent ?? '')
-    }
-    expect(operationWords.some(text => text.includes('Alt. de seguridad'))).toBe(true)
-    expect(operationWords.some(text => text.includes('Alt. de retracción'))).toBe(true)
-    modal('new-setup')
+    expect(screen.getByTestId('ui2-tab-toolpath').querySelector('span')?.textContent).toBe('Trayectoria')
+    const operationWords = showOperationFields()
+    expect(operationWords).toContain('Seguridad')
+    expect(operationWords).toContain('Retirada')
+    act(() => useCamStore.getState().setViewerMode('setup')); modal('new-setup')
+    for (const b of document.querySelectorAll('.kit-section-header[aria-expanded="false"]')) fireEvent.click(b)
     expect(document.body.textContent).toContain('Cara superior del tablero de sacrificio')
-    expect(screen.getByTestId('setup-modal-basics').querySelector('input')?.value).toBe('Setup 2')
+    expect(screen.getByTestId('setup-pill').textContent).toBe('Setup 2')
     modal('tool-library')
     expect(document.body.textContent).toContain('Carburo')
-    modal('post-process')
-    expect(document.querySelector('.modal-title')?.textContent).toContain('Posprocesado')
+    showPostPreview()
+    expect(document.querySelector('[data-testid="post-card"]')?.textContent).toContain('Post')
     expect(withoutContextStamp(screen.getByTestId('post-gcode-preview').textContent!)).toBe(withoutContextStamp(before))
     fireEvent.click(screen.getByTestId('post-preview-edit'))
     expect(screen.getByLabelText('Editor de código G')).toBeTruthy()
@@ -208,10 +228,10 @@ describe('WO-2938 Spanish through the production App', () => {
     await help('import-dxf-svg', 'Importing DXF and SVG')
     expect(screen.getByTestId('help-topic-content').textContent).toContain('DXF and SVG files import as 2D layers')
     await choose('en')
-    expect(screen.getByTestId('settings-language-header').textContent).toBe('Language')
+    expect(languageLabel()).toContain('Interface language')
     expect(fields()).toEqual(englishFields)
     modal(null)
-    expect(screen.getByTestId('mode-tab-toolpath').textContent).toBe('Toolpath')
+    expect(screen.getByTestId('ui2-tab-toolpath').querySelector('span')?.textContent).toBe('Toolpath')
     await help('welcome-overview', 'What LienCAM is')
   }, 60_000)
 })

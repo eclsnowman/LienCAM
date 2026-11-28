@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-3018 acceptance 3 (UNIT + GOLD): the adaptive numeric policy record.
 //
 // Golden: the record's values equal today's engine numbers (copied from the WO-3018
@@ -15,7 +16,16 @@ import {
 } from '../../kernel/ops/adaptive/policy'
 
 const ENGINE = 'src/lib/cam/adaptiveClearing2d/engine/'
-const SITES = JSON.parse(readFileSync('src/tests/evidence/WO-3018/policy-sites.json', 'utf8')) as {
+// Fable order 11-15: the loop-back files moved into the shared linker's Adaptive toolbox. They
+// read the same numbers through the linker's one settings record (LS), and that record takes
+// each of them from this policy record.
+const TOOLBOX = 'src/kernel/linking/adaptive/'
+const MOVED: Record<string, string> = {
+  [ENGINE + 'wallCleanLoop.ts']: TOOLBOX + 'loopback.ts',
+  [ENGINE + 'loopbackFillet.ts']: TOOLBOX + 'loopbackAcceptance.ts',
+}
+const LINK_SETTINGS = readFileSync(fixturePath(TOOLBOX + 'settings.ts'), 'utf8')
+const SITES = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-3018/policy-sites.json'), 'utf8')) as {
   starter: string
   sites: { key: string; file: string; starterLines: number[]; before: string; after: string; count: number; liveCount?: number; liveNote?: string }[]
 }
@@ -45,7 +55,7 @@ const GOLDEN = {
     finishLeadMaxSweepDivisor: 2 },
   caps: { rideCapStepovers: 1.5, slotCeilingDiameters: 0.75, cutThroughOptimalMultiple: 2, rideOverLenMaxMm: 2,
     emptyRideAreaTolerances: 2, engageBandBiteFactor: 1.5, walkerMinBiteFraction: 0.02, minPassBiteRatio: 0.25,
-    engageProtrusionStepovers: 0.1, engageRejectAreaMultiple: 2, landingUncutCap: 0.05, sideReseedClearUncutMax: 0.005,
+    engageProtrusionStepovers: 0.1, engageRejectAreaMultiple: 2, landingUncutCap: 0.05, islandStartDepartOptimalMultiple: 1.35, sideReseedClearUncutMax: 0.005,
     minLandingRideLenMm: 0.5, liftDistanceMm: 2, keepToolDownDistRatio: 3, integralWallFollowLengthFactor: 2,
     floorHopFallbackBandMm: 0.1, workholdingIslandMarginMm: 0.05 },
   helix: { minDescentRadiusMm: 0.2, fitEpsMm: 0.01, angularStepDivisor: 16, edgeBackoffMm: 0.01, maxPoints: 5000,
@@ -75,13 +85,14 @@ describe('WO-3018 adaptive numeric policy record', () => {
     expect(frozen(ADAPTIVE_OPERATION_RECORDS)).toBe(true)
     expect(() => { (ADAPTIVE_POLICY.caps as { rideCapStepovers: number }).rideCapStepovers = 2 }).toThrow(TypeError)
     for (const path of ['src/kernel/ops/adaptive/policy.ts', 'src/kernel/ops/adaptive/index.ts']) {
-      const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true)
+      const source = ts.createSourceFile(path, readFileSync(fixturePath(path), 'utf8'), ts.ScriptTarget.Latest, true)
       const mutable = source.statements.filter(statement => ts.isVariableStatement(statement)
         && !(statement.declarationList.flags & ts.NodeFlags.Const))
       expect(mutable.map(statement => statement.getText()), path).toEqual([])
       const imports = source.statements.filter(ts.isImportDeclaration).filter(statement => !statement.importClause?.isTypeOnly)
         .map(statement => (statement.moduleSpecifier as ts.StringLiteral).text)
-      expect(imports, path).toEqual(path.endsWith('index.ts') ? ['./policy'] : [])
+      // Spec L7: link gaps have one immutable source shared with other families.
+      expect(imports, path).toEqual(path.endsWith('index.ts') ? ['./policy'] : ['../../linking/standoffs'])
     }
   })
 
@@ -104,17 +115,59 @@ describe('WO-3018 adaptive numeric policy record', () => {
   })
 
   it('the engine reads every listed number from the record (static check)', () => {
-    const files = new Map(readdirSync(ENGINE).filter(name => name.endsWith('.ts'))
-      .map(name => [ENGINE + name, readFileSync(ENGINE + name, 'utf8')]))
+    const files = new Map(readdirSync(fixturePath(ENGINE)).filter(name => name.endsWith('.ts'))
+      .map(name => [ENGINE + name, readFileSync(fixturePath(ENGINE + name), 'utf8')]))
     const policyKeys = new Set(groupKeys(leaves(ADAPTIVE_POLICY)))
     for (const site of SITES.sites) {
-      const text = files.get(site.file)!
+      const moved = MOVED[site.file]
+      const text = moved ? readFileSync(fixturePath(moved), 'utf8') : files.get(site.file)!
       expect(text, site.file).toBeDefined()
       expect(text.split(site.before).length - 1, `starter literal still in ${site.file}: ${site.before}`).toBe(0)
+      if (moved) {
+        // The moved site reads LS.<name>; settings.ts reads AP.<group>.<name> for it.
+        const after = site.after.replace(/AP.[a-zA-Z]+./g, 'LS.')
+        expect(text.split(after).length - 1, `${moved}: ${after}`).toBeGreaterThanOrEqual(site.liveCount ?? site.count)
+        for (const match of site.after.matchAll(/AP.([a-zA-Z]+.[a-zA-Z]+)/g)) {
+          expect(policyKeys.has(match[1]), match[1]).toBe(true)
+          expect(LINK_SETTINGS, `settings.ts reads ${match[0]}`).toContain(match[0])
+        }
+        continue
+      }
       // A later landing may fold starter sites into one shared read (liveCount, with the reason in liveNote);
       // the starter literal must still be gone and the record must still be read there.
       if (site.liveCount !== undefined) expect(site.liveNote, `${site.key}: liveCount needs its reason`).toBeTruthy()
-      expect(text.split(site.after).length - 1, `${site.file}: ${site.after}`).toBeGreaterThanOrEqual(site.liveCount ?? site.count)
+      // WO-3067 (430c84d99f) preserves the engage step in bounded cleanup's
+      // third argument. Both cleanup routes still read this exact policy value.
+      const liveRead = site.file === `${ENGINE}processFeature.ts`
+        && site.after === '(passToolPath, tolerance * AP.sampling.pathCleanTolerances, filletPoints)'
+        ? '(passToolPath, tolerance * AP.sampling.pathCleanTolerances,' : site.after
+      // Whitespace in a continued expression does not change its policy read.
+      const compact=text.replace(/\s/g, '')
+      const direct=compact.split(liveRead.replace(/\s/g, '')).length-1
+      // Tangent landing refinement now iterates up to the same cap instead
+      // of rejecting a single coarse sample count above it. Count that read.
+      const iterative=site.after==='segments > AP.sampling.maxArcSegments'
+        ? compact.split('segments<=AP.sampling.maxArcSegments').length-1 : 0
+      // Owner C10a: moving the tangent builder preserves its policy arguments;
+      // count that delegated read instead of pinning the old function body.
+      const delegated = site.file === `${ENGINE}processFeature.ts`
+        && ['sampling.chordFloorMm', 'sampling.maxArcSegments'].includes(site.key)
+        && text.includes('AP.sampling.chordFloorMm, AP.sampling.maxArcSegments, forwardOnly') ? 1 : 0
+      // P1-123 MEASURE-STALE at 759a77cacf: Owner C10a permits the shared
+      // wall-cleanup read; verify its body and retain every required call site.
+      const wallCleanupCall = site.file === `${ENGINE}processFeature.ts`
+        && site.key === 'sampling.pathCleanTolerances'
+        ? {
+          '(closePath(loop), tolerance * AP.sampling.pathCleanTolerances)': 'cleanWallPath(closePath(loop))',
+          '(closePath(firstFinishLoop), tolerance * AP.sampling.pathCleanTolerances)': 'cleanWallPath(closePath(firstFinishLoop))',
+        }[site.after] : undefined
+      let wallDelegated = 0
+      if (wallCleanupCall) {
+        const helper = text.match(/const cleanWallPath = [^\n]+=> \{([\s\S]*?)^\s*\}/m)?.[1]
+        expect(helper, 'cleanWallPath reads the cleanup policy').toContain('tolerance * AP.sampling.pathCleanTolerances')
+        wallDelegated = compact.split(wallCleanupCall).length - 1
+      }
+      expect(direct+iterative+delegated+wallDelegated, `${site.file}: ${liveRead}`).toBeGreaterThanOrEqual(site.liveCount ?? site.count)
       for (const match of site.after.matchAll(/AP\.([a-zA-Z]+\.[a-zA-Z]+)/g)) expect(policyKeys.has(match[1]), match[1]).toBe(true)
     }
     // Each engine file that reads the record imports it from the kernel's pure policy module.

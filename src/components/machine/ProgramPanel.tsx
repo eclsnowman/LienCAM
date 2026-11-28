@@ -1,10 +1,17 @@
+import { createPreviewContent } from './programPreviewContent'
+import { fillMachineText, machineTextNode } from './LiveMachineText'
+import { useJobControls, useJobControlMachineState } from './useJobControls'
+import { useLiveControlGates } from './useLiveControlGates'
+import { Button } from '../kit'
+import { onEscapeClose } from '../ui/escapeClosers'
+import { Toggle } from '../kit'
 import { prepareProgramContextAdoption } from '../../lib/machine/programContext'
 import { i18n } from '../../i18n'
 import sourceMessages from '../../i18n/locales/en/console-and-operator-messages'
 import { adoptSetupLoad, beginSetupLoadActivity, bindSetupLoadComparison, observeSetupLoadInputs, preparedSetupLoadComparison, preparedSourceProgram, prepareSetupLoadOffThread, prepareTransferLoadOffThread, yieldSetupLoadTask, type PreparedTransferLoad, publishSetupLoadAnalysis, setupLoadParserIdentity, setupLoadParserTables, setupLoadTimingIdentity, type SetupLoadMessage } from '../../lib/machine/setupLoadPreparation'
 import { catalogChildren, liveCatalog } from './definition/catalogText'
-import { textFor, useText } from '../../i18n'
-const controlText = textFor('control-screens-not-probing')
+import { useText } from '../../i18n'
+import { controlText } from './controlText'
 
 // ProgramPanel - load, stream, and WATCH a g-code program.
 //
@@ -22,19 +29,30 @@ const controlText = textFor('control-screens-not-probing')
 
 import {
   Fragment,
+  useCallback,
+  cloneElement,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  memo,
   useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ReactNode,
+  type RefObject,
 } from 'react'
-import { ChevronDown, ChevronUp, FileUp, FolderGit2, Scan } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileUp, FolderGit2, Scan, SquareParking } from './controlIcons'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
+import { ProgramBarMore } from '../../ui2/control/ProgramBarMore'
+import { useProgramActionsSlot } from '../../ui2/control/programActionsSlot'
+import { createPortal } from 'react-dom'
 import { SetupNotesButton } from './SetupNotesButton'
 import { GcodeEditor, type GcodeEditorJump, type GcodeEditorToolRequest } from '../gcode/GcodeEditor'
 import { GcodeLineMenu, type GcodeLineMenuItem } from '../gcode/GcodeLineMenu'
 import { lineChanges, markFromRefusal, readerMarks, withLineEndingsOf, type GcodeLineMark } from '../gcode/gcodeEditing'
 import { describeEdit, programContextForEdit, subscribeProgramForControl, takeProgramForControl } from '../gcode/editedProgram'
+import { subscribeSetupForControl, takeSetupForControl } from './setupForControl'
 import { saveFile } from '../../lib/saveFile'
 import { controlMachine, useCamStore } from '../../store'
 import { useUiPrefs } from '../../store/uiPrefs'
@@ -47,9 +65,11 @@ import {
 } from '../../store/machineControlStore'
 import {
   applyToolLengthOffset,
+  toolLengthAgainstWorkZeroTool,
   armEpoch,
   armProgramFromLine,
   runFromLineToolCheck,
+  registerCycleStartLineRequest,
   type RunFromLineToolChoice,
   beginClampPause,
   beginGuidedToolChange,
@@ -75,6 +95,9 @@ import {
   captureSetupLoadPreparation,
   invalidateSetupLoadPreparation,
   loadGcodeFile,
+  reportLoadPreparationRefusal,
+  sessionLoadOutcome,
+  subscribeSessionLoadOutcome,
   setupLoadStagedText,
   prepareSetupTransferAdoption,
   freezeSetupSimulator,
@@ -104,6 +127,7 @@ import {
   textProgramHoldLine,
   textToolChangeResumeLine,
   textM6WasAnswered,
+  manualToolChangeZOwed,
 } from '../../lib/machine/machineSession'
 import { machineHasNoHomeSwitches, type Project, type Tool } from '../../types'
 import { defaultTraceFeed } from '../../lib/machine/materialFit'
@@ -117,6 +141,7 @@ import { saveMachineToolRecord, useMachineToolTable } from '../../store/machineT
 import {
   EMPTY_TOOL_TABLE,
   findTool,
+  machineProbeOverride,
   resolveProbeConfig,
   toolOffsetLine,
 } from '../../lib/machine/toolTable'
@@ -191,20 +216,22 @@ import {
 import { ProgramDivider, useProgramPreviewPercent } from './ProgramDivider'
 import {
   fileLinesListing,
-  listingCommentParts,
   programListingKinds,
-  listingRowIsMove,
+  programListingIndex,
+  ProgramListingRow,
+  type ProgramListingActions,
   stagedProgramListing,
   type ProgramListingLine,
 } from './ProgramListing'
-import { RunClock, runClockSnapshot } from './RunClock'
+import { RunClock, newLiveRunClock, sampleLiveRunClock } from './RunClock'
 import { currentOperatorTransport, cycleStartArmingFromLine1, deriveOperatorProgramPercent } from '../../lib/machine/operatorTransport'
 import { buildProgramPath, placeMachineFrameFromReported, type PlaceMachineFrame } from '../../lib/machine/programPath'
 import { arcSweep } from '../../lib/program/buildMachineProgram'
 import type { ProgramStep } from '../../lib/machine/controller'
 
 /** Lines rendered around the live cursor (windowed - programs can be 100k+ lines). */
-const FOLLOW_WINDOW = 160
+const FOLLOW_WINDOW = 40
+const LISTING_OVERSCAN = 10
 
 interface ProgramDistanceSeries {
   /** Text programs key distance to raw source lines; staged programs to move count. */
@@ -305,59 +332,6 @@ function completedProgramDistance(
   return found >= 0 ? series.cumulative[found] : 0
 }
 
-/**
- * Pause-aware elapsed time for the percentage. This intentionally mirrors the
- * RunClock state machine beside it; runClockSnapshot remains the shared clock
- * arithmetic, while this local timer makes the bar and number update live.
- */
-function useProgramProgressElapsedMs(
-  phase: ReturnType<typeof useMachineControl.getState>['job']['phase'],
-  startedAt: number | null,
-  pausedAt: number | null,
-): number | null {
-  const active = phase === 'streaming' || phase === 'paused'
-  const [clock, setClock] = useState({
-    nowMs: 0,
-    excludedUnstampedHoldMs: 0,
-    unstampedHoldStartedAt: null as number | null,
-  })
-
-  useEffect(() => {
-    if (!active || startedAt === null) {
-      setClock({ nowMs: 0, excludedUnstampedHoldMs: 0, unstampedHoldStartedAt: null })
-      return
-    }
-    const sampledAt = pausedAt ?? Date.now()
-    setClock((current) => {
-      if (phase === 'paused') {
-        const unstampedHoldStartedAt = pausedAt === null
-          ? current.unstampedHoldStartedAt ?? sampledAt
-          : null
-        return { ...current, nowMs: unstampedHoldStartedAt ?? sampledAt, unstampedHoldStartedAt }
-      }
-      const completedHoldMs = current.unstampedHoldStartedAt === null
-        ? 0
-        : Math.max(0, sampledAt - current.unstampedHoldStartedAt)
-      return {
-        nowMs: sampledAt,
-        excludedUnstampedHoldMs: current.excludedUnstampedHoldMs + completedHoldMs,
-        unstampedHoldStartedAt: null,
-      }
-    })
-    if (phase === 'paused') return
-    const timer = setInterval(() => setClock((current) => ({ ...current, nowMs: Date.now() })), 500)
-    return () => clearInterval(timer)
-  }, [active, phase, pausedAt, startedAt])
-
-  if (!active || startedAt === null) return null
-  return runClockSnapshot(
-    clock.nowMs,
-    startedAt + clock.excludedUnstampedHoldMs,
-    pausedAt,
-    null,
-  ).elapsedMs
-}
-
 const TC_STEP_LABEL: Record<ToolChangeStep, string> = liveCatalog(() => ({
   stopping: controlText('ProgramPanel.text003'),
   parking: controlText('ProgramPanel.parking'),
@@ -367,6 +341,27 @@ const TC_STEP_LABEL: Record<ToolChangeStep, string> = liveCatalog(() => ({
   ready: controlText('ProgramPanel.text007'),
   failed: controlText('ProgramPanel.stopped'),
 }))
+
+/** The owner 11-20: the tool-change card's one instruction line. The session's own sentence is in the console. */
+function toolChangeShortLine(
+  tc: NonNullable<ReturnType<typeof useMachineControl.getState>['toolChange']>,
+  measure: ReturnType<typeof guidedToolMeasureState>,
+): string {
+  const tool = tc.tool !== null ? `T${tc.tool}` : null
+  if (tc.step === 'failed') {
+    const end = tc.message.search(/[.;](\s|$)/)
+    return end < 0 ? tc.message : tc.message.slice(0, end)
+  }
+  if (tc.step === 'ready') {
+    return measure?.measured === true
+      ? controlText('ProgramPanel.tcLineMeasured', { tool: tool ?? controlText('ProgramPanel.tcTheTool') })
+      : controlText('ProgramPanel.tcLineCycleStart')
+  }
+  if (tc.mode === 'clampPause') return controlText('ProgramPanel.tcLineClamps')
+  if (measure?.missed === true) return controlText('ProgramPanel.tcLineMissed')
+  if (tc.measureFirst !== undefined) return controlText('ProgramPanel.tcLineLeaveIn', { tool: `T${tc.measureFirst.tool}` })
+  return tool !== null ? controlText('ProgramPanel.tcLineInstall', { tool }) : controlText('ProgramPanel.tcLineSwap')
+}
 
 interface LoadedMeta {
   load: { lines: unknown[]; skipped: number; overlongLines: number[] }
@@ -430,51 +425,466 @@ function programRunsOrHolds(
 let editorSeq = 0
 const nextEditorSeq = () => ++editorSeq
 
+
+interface ListingWindow {
+  listRef: RefObject<HTMLDivElement | null>
+  windowStart: number
+  listPadding: number
+  contentHeight: number
+  rowTop(index: number): number
+  visible: ProgramListingLine[]
+}
+
+function ProgramListingFrame({ lines, insertAfter, listingIndex, programText, refusedFile, refusedMark, refusedRow,
+  runFromLine, startedAt, moveColours, readListingCursor, children }: {
+  lines: ProgramListingLine[]
+  insertAfter: { listingLine: number } | null
+  listingIndex: ReturnType<typeof programListingIndex>
+  programText: string | null
+  refusedFile: ReturnType<typeof refusedFileView>
+  refusedMark: GcodeLineMark | null
+  refusedRow: number
+  runFromLine: number | ''
+  startedAt: number | null
+  moveColours: boolean
+  readListingCursor(): { cursor: number | null; cursorLine: number; shownCursorRow: number }
+  children(window: ListingWindow): ReactNode
+}) {
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const followRef = useRef(initialFollowScroll())
+  const [listGeometry, setListGeometry] = useState({ rowHeight: 18, height: 0, padding: 0 })
+  const [listScrollTop, setListScrollTop] = useState(0)
+  const actualScrollTop = useRef(0)
+  const { rowHeight, height: listHeight, padding: listPadding } = listGeometry
+  const insertRow = insertAfter === null ? -1 : listingIndex.source.get(insertAfter.listingLine) ?? -1
+  const rowTop = (index: number) => listPadding + (index + (insertRow >= 0 && insertRow < index ? 1 : 0)) * rowHeight
+  const contentHeight = (lines.length + (insertRow >= 0 ? 1 : 0)) * rowHeight + 2 * listPadding
+  const windowSize = Math.max(FOLLOW_WINDOW, Math.ceil(listHeight / rowHeight) + 2 * LISTING_OVERSCAN)
+  const windowStart = Math.max(0, Math.min(
+    Math.max(0, lines.length - windowSize),
+    Math.floor(Math.max(0, listScrollTop - listPadding) / rowHeight / LISTING_OVERSCAN) * LISTING_OVERSCAN - LISTING_OVERSCAN,
+  ))
+  const visible = useMemo(() => lines.slice(windowStart, windowStart + windowSize), [lines, windowStart, windowSize])
+
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    const measure = () => {
+      const row = el.querySelector<HTMLElement>('.gcode-line')
+      const measured = row?.getBoundingClientRect().height ?? 0
+      const padding = Number(getComputedStyle(el).paddingTop.replace('px', '')) || 0
+      setListGeometry((old) => {
+        const next = { rowHeight: measured || old.rowHeight, height: el.clientHeight, padding }
+        return old.rowHeight === next.rowHeight && old.height === next.height && old.padding === next.padding ? old : next
+      })
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(el)
+    const row = el.querySelector('.gcode-line')
+    if (row) observer?.observe(row)
+    return () => observer?.disconnect()
+  }, [lines.length])
+
+  const rememberListScroll = (top: number) => {
+    actualScrollTop.current = top
+    setListScrollTop(old => {
+      const bucket = (value: number) => Math.floor(Math.max(0, value - listPadding) / rowHeight / LISTING_OVERSCAN)
+      return bucket(old) === bucket(top) ? old : top
+    })
+  }
+  const scrollToRow = (index: number) => {
+    const el = listRef.current
+    if (!el || index < 0) return
+    const top = centeredScrollTop(rowTop(index), rowHeight, listHeight, contentHeight)
+    followRef.current = markApplied(followRef.current, top)
+    // Reading scrollTop here forces all pending run-start DOM changes through
+    // style/layout inside React's commit. Scroll events already tell us where
+    // the list stands; a cursor still at the top has nothing to scroll.
+    if (actualScrollTop.current === top) return
+    el.scrollTop = top
+    // Assigning scrollTop can dispatch asynchronously; render the target now.
+    rememberListScroll(top)
+  }
+
+  useEffect(() => {
+    followRef.current = initialFollowScroll()
+  }, [startedAt])
+
+  useEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    el.scrollTop = 0
+    actualScrollTop.current = 0
+    setListScrollTop(0)
+  }, [programText, refusedFile])
+
+  const refusedLine = refusedRow >= 0 ? refusedMark?.line ?? null : null
+  useEffect(() => {
+    if (refusedLine !== null) scrollToRow(refusedRow)
+  }, [refusedFile, refusedLine, rowHeight, listHeight])
+
+  useEffect(() => {
+    if (runFromLine === '' || !Number.isInteger(runFromLine)) return
+    scrollToRow(listingIndex.source.get(runFromLine) ?? -1)
+  }, [runFromLine, rowHeight, listHeight])
+
+  const highlightedRow = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    let previousCursor = ''
+    let previousStartedAt = useMachineControl.getState().job.startedAt
+    let previousRow = -2
+    let followFrame = 0
+    let appearanceFrame = 0
+    let appearanceTimer: ReturnType<typeof setTimeout> | undefined
+    const cancelAppearance = () => {
+      if (appearanceFrame) cancelAnimationFrame(appearanceFrame)
+      appearanceFrame = 0
+      clearTimeout(appearanceTimer)
+      appearanceTimer = undefined
+    }
+    const sync = () => {
+      const { cursor, cursorLine, shownCursorRow } = readListingCursor()
+      const job = useMachineControl.getState().job
+      if (job.startedAt !== previousStartedAt) {
+        previousStartedAt = job.startedAt
+        followRef.current = initialFollowScroll()
+      }
+      const list = listRef.current
+      const running = job.phase === 'streaming' || job.phase === 'paused'
+      if (list && list.hasAttribute('data-running') !== running) {
+        if (running) list.setAttribute('data-running', 'true')
+        else list.removeAttribute('data-running')
+      }
+      // Keep row gestures locked immediately. Restyling every listing row is
+      // display work: let the first live DRO frame paint before that cascade.
+      if (list && !running) {
+        cancelAppearance()
+        for (const row of list.querySelectorAll('[data-running-painted]')) row.removeAttribute('data-running-painted')
+      } else if (list && list.querySelector('.gcode-line:not([data-running-painted])') && !appearanceFrame && appearanceTimer === undefined) {
+        const paintAppearance = () => {
+          appearanceTimer = undefined
+          // Restyle a bounded number of rows, rather than invalidating the
+          // whole listing subtree in the next DRO frame.
+          const rows = list.querySelectorAll('.gcode-line:not([data-running-painted])')
+          const batch = typeof requestAnimationFrame === 'function' ? 8 : rows.length
+          for (const row of [...rows].slice(0, batch)) row.setAttribute('data-running-painted', 'true')
+          if (rows.length > batch) appearanceFrame = requestAnimationFrame(() => {
+            appearanceFrame = 0
+            appearanceTimer = setTimeout(paintAppearance, 0)
+          })
+        }
+        if (typeof requestAnimationFrame !== 'function') paintAppearance()
+        else appearanceFrame = requestAnimationFrame(() => {
+          appearanceFrame = requestAnimationFrame(() => {
+            appearanceFrame = 0
+            appearanceTimer = setTimeout(paintAppearance, 0)
+          })
+        })
+      }
+      const key = `${job.startedAt}:${cursor}:${cursorLine}`
+      if (key !== previousCursor) {
+        previousCursor = key
+        if (job.phase === 'streaming' && cursorLine > 0 && isFollowing(followRef.current, Date.now())) {
+          cancelAnimationFrame(followFrame)
+          followFrame = requestAnimationFrame(() => {
+            if (useMachineControl.getState().job.phase === 'streaming' && isFollowing(followRef.current, Date.now())) scrollToRow(cursorLine - 1)
+          })
+        }
+      }
+      if (previousRow === shownCursorRow && (shownCursorRow < 0 ||
+        (highlightedRow.current?.isConnected && highlightedRow.current.classList.contains('gcode-line-hl')))) return
+      previousRow = shownCursorRow
+      const row = shownCursorRow >= 0
+        ? listRef.current?.querySelector<HTMLElement>(`[data-listing-row="${shownCursorRow}"]`) ?? null : null
+      if (row !== highlightedRow.current) {
+        highlightedRow.current?.classList.remove('gcode-line-hl')
+        highlightedRow.current?.removeAttribute('data-live-cursor')
+        highlightedRow.current = row
+        row?.setAttribute('data-live-cursor', 'true')
+      }
+      // A React commit can replace className on the same row while changing
+      // pickability or a menu target. Restore the live cursor only if needed.
+      if (row && !row.classList.contains('gcode-line-hl')) row.classList.add('gcode-line-hl')
+    }
+    sync()
+    const off = useMachineControl.subscribe(sync)
+    return () => { off(); cancelAnimationFrame(followFrame); cancelAppearance() }
+  })
+  return (
+    <div
+      ref={listRef}
+      className="control-gcode-list"
+      data-testid="control-gcode-list"
+      data-move-colours={moveColours ? 'true' : 'false'}
+      // Focusable by script only: the line menu hands keyboard focus back here.
+      tabIndex={-1}
+      style={{
+        '--control-gcode-line-number-width': `${Math.max(1, String(lines.length).length)}ch`,
+      } as CSSProperties}
+      onScroll={(e) => {
+        // A run OR a feed hold has follow behavior to override: browsing
+        // during a hold must arm the same idle window, or resuming right
+        // after would snap-recenter (WO-040 finding 3). Idle browsing is
+        // free.
+        rememberListScroll(e.currentTarget.scrollTop)
+        const phase = useMachineControl.getState().job.phase
+        if (phase !== 'streaming' && phase !== 'paused') return
+        followRef.current = observeScroll(
+          followRef.current,
+          e.currentTarget.scrollTop,
+          Date.now(),
+        )
+      }}
+    >
+      {children({ listRef, windowStart, listPadding, contentHeight, rowTop, visible })}
+    </div>
+  )
+}
+
+function LiveProgramContext({ read, staleness, skipped }: {
+  read(): { label: string; tooltip: string | null }
+  staleness: string
+  skipped?: number
+}) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const host = ref.current!
+    const text = machineTextNode(host)
+    const sync = () => {
+      const next = read()
+      if (text.data !== next.label) text.data = next.label
+      const tooltip = next.tooltip ?? ''
+      if (host.getAttribute('data-tooltip') !== tooltip) host.setAttribute('data-tooltip', tooltip)
+    }
+    sync()
+    return useMachineControl.subscribe(sync)
+  }, [read])
+  return <span ref={ref} className="control-program-context" data-testid="control-program-context"
+    data-staleness={staleness} data-skipped={skipped} />
+}
+
+function liveProgramTiming() {
+  const { job, machineState } = useMachineControl.getState()
+  return { phase: pausedProgramReadout() !== null || (job.phase === 'streaming' && machineState === 'hold') ? 'paused' as const : job.phase,
+    startedAt: job.startedAt, pausedAt: job.pausedAt }
+}
+
+const ProgramProgressReadout = memo(function ProgramProgressReadout({ programEstimateMs, ownMoveEstimate, resumedEstimate, programDistance,
+  loadPending, loadReason, sessionLoadRefusal, newUi, hasProgram }: {
+  programEstimateMs: number | null
+  ownMoveEstimate: ReturnType<typeof textProgramRunEstimate> | null
+  resumedEstimate: boolean
+  programDistance: ProgramDistanceSeries
+  loadPending: boolean
+  loadReason: string | null
+  sessionLoadRefusal: string | null
+  newUi: boolean
+  hasProgram: boolean
+}) {
+  const t = useText('control-screens-not-probing')
+  const words = useMemo(() => ({
+    moves: controlText('ProgramPanel.progressMoves', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000' }),
+    finished: controlText('ProgramPanel.text131', { value1: '\u0000value1\u0000' }),
+    nextTool: controlText('ProgramPanel.text132', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }),
+    ready: controlText('ProgramPanel.progressStateReady'), done: controlText('ProgramPanel.progressStateDone'),
+    stateMove: controlText('ProgramPanel.progressStateMove', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }),
+    statePaused: controlText('ProgramPanel.progressStatePaused', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }),
+    refused: controlText('ProgramPanel.loadRefusedShort'), loaded: controlText('ProgramPanel.loadedUnarmed'), empty: controlText('ProgramPanel.text133'),
+  }), [t])
+  const progressClock = useRef(newLiveRunClock())
+  const fill = useRef<HTMLDivElement>(null)
+  const label = useRef<HTMLSpanElement>(null)
+  const stateLabel = useRef<HTMLSpanElement>(null)
+  const history = useRef({ programText: null as string | null, armedFromLine: null as number | null,
+    startedAt: null as number | null, lastTextCursor: 1, textRunStart: 1, lastExecutingTextLine: null as number | null })
+  const computeProgress = useCallback((tick = false) => {
+    const s = useMachineControl.getState()
+    const { job, machineState, programText, stagedProgram, executingMoveId, singleBlock, armedFromLine } = s
+    const streaming = job.phase === 'streaming' || job.phase === 'paused'
+    if (history.current.programText !== programText || history.current.armedFromLine !== armedFromLine) {
+      history.current.programText = programText
+      history.current.armedFromLine = armedFromLine
+      history.current.lastTextCursor = armedFromLine ?? 1
+      history.current.textRunStart = armedFromLine ?? 1
+      history.current.lastExecutingTextLine = null
+    }
+    if (history.current.startedAt !== job.startedAt) {
+      history.current.startedAt = job.startedAt
+      history.current.textRunStart = armedFromLine ?? 1
+      history.current.lastExecutingTextLine = null
+    }
+    if (programText !== null && job.ackedSourceLine > 0) history.current.lastTextCursor = job.ackedSourceLine + 1
+    const operatorStop = operatorStopState()
+    const stoppedAt =
+      operatorStop !== null
+      && operatorStop.name === job.name
+      && (job.phase === 'empty' || job.phase === 'ready')
+      // WO-2609 kit / sweep 11-18 O-b: once the Stop has staged the whole file
+      // again from its first line, its old count is no longer the ready
+      // program - the row starts over. The stop sentence keeps where it stopped.
+      && !operatorStop.rearmed
+        ? operatorStop
+        : null
+    // WO-2519: in a kept stop - an MDI line or a jog in it, and the way back to
+    // it - the readouts are the paused program's, not the stop's own.
+    const paused = pausedProgramReadout()
+    // WO-2562: count directly from the controller's executing step, in the
+    // file's numbering. Boundary and settled Single Block counts are terminal.
+    const executingIndex = executingMoveId === null || stagedProgram === null
+      ? -1 : stagedStepOrder(stagedProgram).get(executingMoveId) ?? -1
+    const activeMove = (job.phase === 'streaming' || job.phase === 'paused')
+      && programPartsTransportState() === null
+      && !(singleBlock && machineState !== 'run') && executingIndex >= 0
+    // WO-2580: counted as the file's moves - a stop-only section's dwell is not one.
+    const shownAcked = listedStepCount(
+      stagedProgram,
+      Math.max(0, paused ? paused.done : stoppedAt ? stoppedAt.ackedMoves : activeMove ? executingIndex : job.ackedLines),
+    )
+    const shownTotal = listedStepCount(stagedProgram, paused ? paused.total : stoppedAt ? stoppedAt.totalMoves : job.totalLines)
+    // WO-2684 review: on the text door an ACK is not execution - GRBL acks a
+    // line when it parses it, while the moves before it still run. The cursor
+    // is the line the controller names executing; between named moves, the last
+    // one it named this run (counted in full until it names the next).
+    const holdsSeenNow = s.holdsSeen
+    const executingTextLine = programText !== null && executingMoveId !== null && executingMoveId > 0 ? executingMoveId : null
+    if (executingTextLine !== null) history.current.lastExecutingTextLine = executingTextLine
+    // Held at the file's own M0/M1/M6 the moves before it have run - but a
+    // pause SENT is not a pause reached (review 10-08: a Feed Hold halfway into
+    // a cut, GRBL unable to name the line, its M0 already sent). The stop is
+    // reached when the controller has named the last move before it and the
+    // machine stands where that move ends. Position alone is not history: an
+    // earlier cut can cross the same point (review 10-08, round 3).
+    const heldAtLine = machineState === 'hold' && programText !== null
+      ? textProgramHoldLine(programText, job, holdsSeenNow) : null
+    const heldAtEnd = heldAtLine === null ? null : ownMoveEstimate?.endBefore(heldAtLine) ?? null
+    const namedSoFar = executingTextLine ?? history.current.lastExecutingTextLine
+    const heldAtStands = (!!heldAtEnd && !!s.wpos
+      && Math.abs(s.wpos.x - heldAtEnd.x) <= 0.05 && Math.abs(s.wpos.y - heldAtEnd.y) <= 0.05
+      && Math.abs(s.wpos.z - heldAtEnd.z) <= 0.05)
+    const heldAtReached = heldAtStands && heldAtEnd !== null
+      && namedSoFar !== null && namedSoFar >= heldAtEnd.cursor
+    const textCursor = (): number => {
+      if (executingTextLine !== null) return executingTextLine
+      if (heldAtLine !== null && heldAtReached) return heldAtLine
+      if (history.current.lastExecutingTextLine !== null) return history.current.lastExecutingTextLine
+      // A controller that names no executing line: its ACKs are all there is.
+      if (controllerCapabilities()?.executingMoveId !== true) {
+        return job.ackedSourceLine > 0 ? job.ackedSourceLine + 1 : history.current.lastTextCursor
+      }
+      return history.current.textRunStart
+    }
+    // WO-2684: Est. remaining is the time to run the moves still left - held at
+    // an M0, a tool change or a Feed Hold too (desk 10-08: "Est. remaining 0s"
+    // at v80-m0.nc's M0 with a 4 s move to come). A kept stop reads the move it
+    // paused in.
+    const remainingCursor = paused?.cursor ?? (stagedProgram
+      ? executingMoveId ?? job.ackedSourceLine + 1
+      : textCursor())
+    const progressPhase = paused !== null || (job.phase === 'streaming' && machineState === 'hold') ? 'paused' : job.phase
+    const progressElapsedMs = sampleLiveRunClock(progressClock.current, progressPhase, job.startedAt, job.pausedAt, null, tick)?.elapsedMs ?? null
+    const shownDistance = completedProgramDistance(
+      programDistance,
+      paused?.cursor ?? stoppedAt?.line ?? job.ackedSourceLine,
+      shownAcked,
+    )
+    // A Run from line / Step Back job gets a fresh startedAt, but the estimate
+    // still describes the whole program. Do not divide the resumed slice's clock
+    // by that whole-program estimate; its absolute source-line distance remains
+    // comparable with the whole program and is the truthful fallback.
+    const progressEstimateMs = paused !== null || (armedFromLine !== null && armedFromLine > 1)
+      ? null
+      : programEstimateMs
+    const pct = deriveOperatorProgramPercent({
+      phase: progressPhase,
+      elapsedMs: progressElapsedMs,
+      estimatedMs: progressEstimateMs,
+      completedDistance: shownDistance,
+      totalDistance: programDistance.total,
+      completedMoves: shownAcked,
+      totalMoves: shownTotal,
+    })
+    const nextToolChange = streaming
+      ? job.toolChanges.find((tc) => tc.sourceLine > job.ackedSourceLine)
+      : undefined
+    const stateText = loadPending || sessionLoadRefusal || shownTotal <= 0 ? words.empty
+      : progressPhase === 'complete' ? words.done
+      : shownAcked > 0 ? fillMachineText(progressPhase === 'paused' ? words.statePaused : words.stateMove,
+        { value1: shownAcked, value2: shownTotal }) : words.ready
+    return { pct, remainingCursor, stateText, showLeft: shownAcked > 0 && progressPhase !== 'complete', text: loadPending ? loadReason : sessionLoadRefusal ? words.refused : shownTotal > 0
+                // F15 (beta rehearsal 11-10; Architect ruling): the count is moves (read for Run from
+                // line) and the percent is running time (WO-2040), each labelled so they never read as one fraction
+                ? `${fillMachineText(words.moves, { value1: shownAcked, value2: shownTotal, value3: pct })}${
+                    paused === null && job.phase === 'complete' && job.startedAt !== null && job.endedAt != null
+                      ? fillMachineText(words.finished, { value1: runLengthSeconds(job.startedAt, job.endedAt) })
+                      : ''
+                  }${nextToolChange ? fillMachineText(words.nextTool, { value1: nextToolChange.label, value2: nextToolChange.sourceLine }) : ''}`
+                : newUi && hasProgram
+                  ? words.loaded
+                  : words.empty }
+  }, [programEstimateMs, ownMoveEstimate, programDistance, loadPending, loadReason, sessionLoadRefusal, newUi, hasProgram, words])
+  const readProgress = useMemo(() => {
+    let previous: unknown[] = []
+    let value: ReturnType<typeof computeProgress>
+    return (tick = false) => {
+      const state = useMachineControl.getState()
+      const inputs = [state.job, state.machineState, state.programText, state.stagedProgram,
+        state.executingMoveId, state.singleBlock, state.armedFromLine, state.holdsSeen, state.wpos,
+        operatorStopState(), pausedProgramReadout(), programPartsTransportState()]
+      if (tick || inputs.some((input, index) => input !== previous[index])) {
+        value = computeProgress(tick)
+        previous = inputs
+      }
+      return value
+    }
+  }, [computeProgress])
+  useLayoutEffect(() => {
+    const text = machineTextNode(label.current!)
+    const stateText = stateLabel.current ? machineTextNode(stateLabel.current) : null
+    const sync = (tick = false) => {
+      const next = readProgress(tick)
+      const transform = `scaleX(${next.pct / 100})`
+      if (fill.current!.style.transform !== transform) fill.current!.style.transform = transform
+      const shown = next.text ?? ''
+      if (text.data !== shown) text.data = shown
+      if (stateText && stateText.data !== next.stateText) stateText.data = next.stateText
+    }
+    sync()
+    const off = useMachineControl.subscribe(() => sync())
+    const offStop = subscribeOperatorStop(() => sync(true))
+    const timer = setInterval(() => sync(true), 500)
+    return () => { off(); offStop(); clearInterval(timer) }
+  }, [readProgress])
+  const movesLeft = useMemo(() => ownMoveEstimate
+    ? { estimate: ownMoveEstimate, cursor: () => readProgress().remainingCursor } : undefined, [ownMoveEstimate, readProgress])
+  const showLeft = useCallback(() => readProgress().showLeft, [readProgress])
+  return <>
+    <div className="control-progress-bar"><div ref={fill} data-testid="control-progress-fill" className="control-progress-fill" /></div>
+    <span ref={label} className="control-progress-text" data-testid="control-progress-text" />
+    {newUi && <span ref={stateLabel} className="control-progress-state" data-testid="control-progress-state" />}
+    {newUi && <RunClock leftOnly visible={showLeft} phase="empty" startedAt={null} pausedAt={null} readTiming={liveProgramTiming}
+      estimatedMs={resumedEstimate && ownMoveEstimate ? null : programEstimateMs} movesLeft={movesLeft} />}
+    <RunClock phase="empty" startedAt={null} pausedAt={null} readTiming={liveProgramTiming}
+      estimatedMs={resumedEstimate && ownMoveEstimate ? null : programEstimateMs} movesLeft={movesLeft} />
+  </>
+})
+
 export function ProgramPanel() {
+  const liveStart = useRef(false)
   const moveColours = useUiPrefs((s) => s.programListingColours) === true
   const probeSignals = useProbeSignals()
   const t = useText('control-screens-not-probing')
   const connected = useMachineControl((s) => s.connectionPhase) === 'connected'
-  const machineState = useMachineControl((s) => s.machineState)
-  const job = useMachineControl((s) => s.job)
+  const machineState = useJobControlMachineState(true, liveStart)
+  const job = useJobControls(true, liveStart)
   // WO-3127: ordinary requested Disconnect keeps its failed lifecycle but
   // reports in the console. Use the current fault's presentation fact so
   // clearing history cannot resurrect it or an old info row hide a new fault.
   // WO-1663: after the operator's own Stop the progress stays where they
   // stopped it until CYCLE START runs the program again - not a reset count.
-  const operatorStop = useSyncExternalStore(subscribeOperatorStop, operatorStopState, () => null)
-  const stoppedAt =
-    operatorStop !== null
-    && operatorStop.name === job.name
-    && (job.phase === 'empty' || job.phase === 'ready')
-    // WO-2609 kit: M0/M6 Stop re-stages the whole file. The stop sentence
-    // retains its boundary, but its old count is no longer the ready program.
-    && !(operatorStop.boundary !== undefined && operatorStop.rearmed)
-      ? operatorStop
-      : null
-  // WO-2519: in a kept stop - an MDI line or a jog in it, and the way back to
-  // it - the readouts are the paused program's, not the stop's own.
-  const paused = useSyncExternalStore(useMachineControl.subscribe, pausedProgramReadout, () => null)
-  // WO-2256: a return near the file's top counts from below zero by the
-  // moves of its way back (the store reads it as the file's count).
   const programText = useMachineControl((s) => s.programText)
   const stagedProgram = useMachineControl((s) => s.stagedProgram)
-  const executingMoveId = useMachineControl((s) => s.executingMoveId)
   const singleBlock = useMachineControl((s) => s.singleBlock)
-  // WO-2562: count directly from the controller's executing step, in the
-  // file's numbering. Boundary and settled Single Block counts are terminal.
-  const executingIndex = executingMoveId === null || stagedProgram === null
-    ? -1 : stagedStepOrder(stagedProgram).get(executingMoveId) ?? -1
-  const activeMove = (job.phase === 'streaming' || job.phase === 'paused')
-    && programPartsTransportState() === null
-    && !(singleBlock && machineState !== 'run') && executingIndex >= 0
-  // WO-2580: counted as the file's moves - a stop-only section's dwell is not one.
-  const shownAcked = listedStepCount(
-    stagedProgram,
-    Math.max(0, paused ? paused.done : stoppedAt ? stoppedAt.ackedMoves : activeMove ? executingIndex : job.ackedLines),
-  )
-  const shownTotal = listedStepCount(stagedProgram, paused ? paused.total : stoppedAt ? stoppedAt.totalMoves : job.totalLines)
-  const stoppedAtMoveId = useMachineControl((s) => s.stoppedAtMoveId)
   const programContext = useMachineControl((s) => s.programContext)
   const surfaceMesh = useMachineControl((s) => s.surfaceMesh)
   const activeTool = useMachineControl((s) => s.activeTool)
@@ -492,7 +902,10 @@ export function ProgramPanel() {
   const machineId = machine?.id ?? 'default'
   const actionsCfg = useMachineActions((s) => s.byMachine[machineId])
   const toolTable = useMachineToolTable((s) => s.byMachine[machineId]?.table ?? EMPTY_TOOL_TABLE)
-  const probeOverride = useMachineToolTable((s) => s.byMachine[machineId]?.probe)
+  // rc1 (S13): every probing route reads the ONE record (Definition > Probing, the Tools tab's
+  // overrides, the active pad) off the Control machine, connected or not - never the tool-table
+  // cache, which can hold a value the record no longer states.
+  const probeOverride = useMemo(() => machineProbeOverride(machine), [machine])
   const probeCfg = useMemo(
     () => resolveProbeConfig(machine?.probing, probeOverride),
     [machine?.probing, probeOverride],
@@ -515,38 +928,31 @@ export function ProgramPanel() {
     setLoadErrorState(text)
     if (text) useMachineControl.getState().pushConsole('tx', text, 'error')
   }
-  // WO-2885: a Load the session refused already has its whole sentence in the
-  // console (the session writes that row). The line beside Load says so in a
-  // short form and keeps the sentence on hover - never a second copy of it.
-  // The operator, 10-16: "Redundancy of what's in the terminal and at the top of the screen".
-  const [sessionLoadRefusal, setSessionLoadRefusal] = useState<string | null>(null)
-  // WO-3087: the file a Load refused for a reason outside it (the session kept
-  // it as the loaded file), when that is what the refusal was.
-  const [sessionRefusedFile, setSessionRefusedFile] = useState<string | null>(null)
-  const mirrorSessionLoadRefusal = (reason: string | null, file: string | null = null) => {
-    setSessionLoadRefusal(reason)
-    setSessionRefusedFile(reason !== null && file !== null && loadedFileRefusedAtLoad() ? file : null)
-    setLoadErrorState(reason)
-  }
-  // WO-3087 (k72, desk kit 10-22): the file a Load refused for a reason
-  // outside it (a tool length, an offset) is read again as the machine
-  // changes, and once that reading passes the status says Ready. The short
-  // line beside Load is about that same file, so it goes with the refusal -
-  // read from the one verdict the status line reads. The console keeps the row.
-  // Audit 10-23: CYCLE START arming that Ready file, and the run it starts (the
-  // session retires its refused-file record when the file stages), are that
-  // same file accepted - the line does not come back for it.
-  // Review 10-23: only that refusal goes - a From line error said after it
-  // still shows.
-  const sessionRefusalLifted = loadError !== null && loadError === sessionLoadRefusal && (
+  const loadOutcome = useSyncExternalStore(subscribeSessionLoadOutcome, sessionLoadOutcome, () => null)
+  // A refused file can become ready after its offsets/tool length are fixed.
+  // Read the same live verdict as CYCLE START; never mirror a call's return.
+  const sessionRefusalLifted = loadOutcome?.status === 'refused' && loadOutcome.refusedFile && (
     loadedFileRefusedAtLoad()
       ? currentOperatorTransport().action === 'arm-start' || cycleStartArmingFromLine1()
-      : sessionRefusedFile !== null && job.name === sessionRefusedFile && job.phase !== 'empty')
-  const shownLoadError = sessionRefusalLifted ? null : loadError
+      : job.name === loadOutcome.name && job.phase !== 'empty')
+  const sessionLoadRefusal = loadOutcome?.status === 'refused' && !sessionRefusalLifted ? loadOutcome.reason : null
+  const shownLoadError = loadError ?? sessionLoadRefusal
+  const loadPending = loadOutcome?.status === 'pending'
+  const projectId = project.id
+  useEffect(() => { setLoadErrorState(null) }, [projectId, loadOutcome?.id])
+  // Saving a deferred file follows its eventual acceptance, just like immediate Load.
+  const saveAfterLoad = useRef<{ id: number; name: string; text: string } | null>(null)
+  useEffect(() => {
+    const pending = saveAfterLoad.current
+    if (!pending || !loadOutcome || loadOutcome.status === 'pending') return
+    saveAfterLoad.current = null
+    if (loadOutcome.id === pending.id && loadOutcome.status === 'accepted') void saveProgram(pending.name, pending.text).then(refreshRecent)
+  }, [loadOutcome])
   const [meta, setMeta] = useState<LoadedMeta | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [recent, setRecent] = useState<RecentProgramMeta[]>([])
   const [runFromLine, setRunFromLine] = useState<number | ''>('')
+  const runFromStartPending = useRef(false)
   const runFromBeforeEdit = useRef<number | ''>('')
   const runFromSelectAll = useSelectAllOnClick()
   const [runFromPlan, setRunFromPlan] = useState<RunFromLinePlan | null>(null)
@@ -555,7 +961,6 @@ export function ProgramPanel() {
   const [runFromToolAsk, setRunFromToolAsk] = useState<
     (NonNullable<ReturnType<typeof runFromLineToolCheck>> & { line: number; hadArm: boolean }) | null
   >(null)
-  const [hoverLine, setHoverLine] = useState<number | null>(null)
   const armedFromLine = useMachineControl((s) => s.armedFromLine)
   const stagedNumbering = useMachineControl((s) => s.stagedNumbering)
   const offsets = useMachineControl((s) => s.offsets)
@@ -572,19 +977,13 @@ export function ProgramPanel() {
   // closes it itself). No backdrop element, no positioned surface.
   useEffect(() => {
     if (!loadMenuOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setLoadMenuOpen(false)
-    }
     const onPress = (event: MouseEvent) => {
       const host = loadMenuRef.current
       if (host && event.target instanceof Node && !host.contains(event.target)) setLoadMenuOpen(false)
     }
-    document.addEventListener('keydown', onKey)
     document.addEventListener('mousedown', onPress)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('mousedown', onPress)
-    }
+    const unregister = onEscapeClose(() => setLoadMenuOpen(false))
+    return () => { document.removeEventListener('mousedown', onPress); unregister() }
   }, [loadMenuOpen])
 
   const ed = useText('gcode-editor')
@@ -653,9 +1052,10 @@ export function ProgramPanel() {
     return programListingKinds(lines, listingShowsStaged || programText !== null || rawFile || refusedFile !== null
       ? [] : stagedProgram?.program.steps)
   }, [lines, stagedProgram, listingShowsStaged, programText, jobName, refusedFile])
+  const listingIndex = useMemo(() => programListingIndex(lines), [lines])
   // WO-3186: the line the refusal names, the way the editor marks a load's refusal.
   const refusedMark = refusedFile?.refusal ? markFromRefusal(refusedFile.refusal) : null
-  const refusedRow = refusedMark === null ? -1 : lines.findIndex((line) => line.lineNumber === refusedMark.line)
+  const refusedRow = refusedMark === null ? -1 : listingIndex.source.get(refusedMark.line) ?? -1
   const stagedRows = useMemo(() => {
     if (stagedListingText === null || programText === null) return null
     const rows = new Set<number>()
@@ -667,7 +1067,7 @@ export function ProgramPanel() {
   const runFromContext = stagedProgram ? stagedProgramContext() : null
   // A file's source lines exist even without a LienCAM stock/context envelope.
   const runFromText = programText ?? (stagedProgram ? loadedProgramText() : null)
-  const runFromLines = useMemo(() => runFromText?.split(/\r?\n/) ?? [], [runFromText])
+  const runFromLines = useMemo(() => runFromText?.replace(/\r?\n$/, '').split(/\r?\n/) ?? [], [runFromText])
   const hasProgram = programText !== null || stagedProgram !== null
   // WO-2560: a kept file awaiting offsets has a name but no executable listing.
   // Hide these readouts only while the session's standalone typed line owns
@@ -689,7 +1089,7 @@ export function ProgramPanel() {
   // tuple instead, a tree click costs nothing and a real edit (any of those
   // references replaced) still recomputes the true digest on the next render.
   // The dependency list below IS programIntentIdentity(project, toolLibrary), spelled
-  // out (the hook rule wants a literal); PROGRAM_INTENT_PROJECT_FIELDS in
+  // out (the hook rule wants a literal; a length test pins it); PROGRAM_INTENT_PROJECT_FIELDS in
   // programContext.ts is the single source and its Proxy test pins the read set.
   /** The post dialect this project's MACHINE declares. Identity resolution is
    *  shared with every control and post route, so an unknown or legacy value
@@ -710,7 +1110,7 @@ export function ProgramPanel() {
   const intentProject = useMemo(
     () => liveProject,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what the digest reads, not on the project object (WO-396)
-    [intentIdentity[0], intentIdentity[1], intentIdentity[2], intentIdentity[3], intentIdentity[4], intentIdentity[5], intentIdentity[6], intentIdentity[7], intentIdentity[8]],
+    [intentIdentity[0], intentIdentity[1], intentIdentity[2], intentIdentity[3], intentIdentity[4], intentIdentity[5], intentIdentity[6], intentIdentity[7], intentIdentity[8], intentIdentity[9], intentIdentity[10]],
   )
   // WO-398: an unknown fault in the comparison is shown as its own state, never as
   // a plausible 'project changed'. The library throws; the panel stays up and says so.
@@ -735,6 +1135,11 @@ export function ProgramPanel() {
   // streamer's acked source line (plus the armed start line while nothing has
   // been acked yet) mapped through the verified spans. A stale, foreign or
   // unverifiable program gets nothing: the line-only UI stands, no error.
+  const operationHeadline = useMachineControl(s => contextComparison === 'current'
+    ? deriveOperationProgress(programContext, programText, {
+        phase: s.job.phase === 'streaming' && s.machineState === 'hold' ? 'paused' : s.job.phase,
+        ackedSourceLine: s.job.ackedSourceLine, armedFromLine,
+      })?.headline ?? null : null)
   const operationProgress = useMemo(
     () =>
       contextComparison === 'current'
@@ -746,9 +1151,39 @@ export function ProgramPanel() {
             armedFromLine,
           })
         : null,
-    [contextComparison, programContext, programText, job.phase, job.ackedSourceLine, armedFromLine, machineState],
+    [contextComparison, programContext, programText, job.phase, operationHeadline, armedFromLine, machineState],
   )
   const streaming = job.phase === 'streaming' || job.phase === 'paused'
+  const operationRow = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const sync = () => {
+      if (!operationRow.current || contextComparison !== 'current') return
+      const current = useMachineControl.getState()
+      const progress = deriveOperationProgress(programContext, programText, {
+        phase: current.job.phase === 'streaming' && current.machineState === 'hold' ? 'paused' : current.job.phase,
+        ackedSourceLine: current.job.ackedSourceLine, armedFromLine: current.armedFromLine,
+      })
+      if (progress && operationRow.current.dataset.state !== progress.state) operationRow.current.dataset.state = progress.state
+    }
+    sync()
+    return useMachineControl.subscribe((next, previous) => {
+      if (next.job.phase !== previous.job.phase || next.machineState !== previous.machineState) sync()
+    })
+  })
+  const runFromInline = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const sync = () => {
+      const phase = useMachineControl.getState().job.phase
+      const running = phase === 'streaming' || phase === 'paused'
+      const node = runFromInline.current
+      if (!node) return
+      if (node.hidden !== running) node.hidden = running
+      const display = running ? 'none' : ''
+      if (node.style.display !== display) node.style.display = display
+    }
+    sync()
+    return useMachineControl.subscribe((next, previous) => { if (next.job.phase !== previous.job.phase) sync() })
+  })
   // The post-bound context identifies the exact setup(s) in this loaded
   // program. Only a current context may read the live project's operation
   // estimates; a foreign/stale file has no trustworthy program estimate and
@@ -793,6 +1228,7 @@ export function ProgramPanel() {
         nests: project.nests ?? [],
         rapidRate: machine.rapidRate,
         motion,
+        partGrid: { project, setup: setup! },
       },
     ), 0)
     return Number.isFinite(total) && total > 0 ? total : null
@@ -839,66 +1275,18 @@ export function ProgramPanel() {
     : stagedProgram ? stagedProgramInsight(stagedProgram.program.steps, stagedGeometryProgramPath()?.workBounds ?? null) : null,
   [insightText, stagedProgram])
   const resumedEstimate = stagedNumbering !== null || (armedFromLine !== null && armedFromLine > 1)
-  const lastTextCursor = useRef(1)
-  useEffect(() => { lastTextCursor.current = armedFromLine ?? 1 }, [programText, armedFromLine])
-  useEffect(() => {
-    if (programText !== null && job.ackedSourceLine > 0) lastTextCursor.current = job.ackedSourceLine + 1
-  }, [programText, job.ackedSourceLine])
-  // WO-2684 review: on the text door an ACK is not execution - GRBL acks a
-  // line when it parses it, while the moves before it still run. The cursor
-  // is the line the controller names executing; between named moves, the last
-  // one it named this run (counted in full until it names the next).
-  const textRunStart = useRef(1)
-  const lastExecutingTextLine = useRef<number | null>(null)
-  useEffect(() => {
-    textRunStart.current = armedFromLine ?? 1
-    lastExecutingTextLine.current = null
-  }, [programText, armedFromLine, job.startedAt])
-  const holdsSeenNow = useMachineControl((s) => s.holdsSeen)
-  const executingTextLine = programText !== null && executingMoveId !== null && executingMoveId > 0
-    ? executingMoveId : null
-  useEffect(() => {
-    if (executingTextLine !== null) lastExecutingTextLine.current = executingTextLine
-  }, [executingTextLine])
-  // Held at the file's own M0/M1/M6 the moves before it have run - but a
-  // pause SENT is not a pause reached (review 10-08: a Feed Hold halfway into
-  // a cut, GRBL unable to name the line, its M0 already sent). The stop is
-  // reached when the controller has named the last move before it and the
-  // machine stands where that move ends. Position alone is not history: an
-  // earlier cut can cross the same point (review 10-08, round 3).
-  const heldAtLine = machineState === 'hold' && programText !== null
-    ? textProgramHoldLine(programText, job, holdsSeenNow) : null
-  const heldAtEnd = heldAtLine === null ? null : ownMoveEstimate?.endBefore(heldAtLine) ?? null
-  const namedSoFar = executingTextLine ?? lastExecutingTextLine.current
-  const heldAtStands = useMachineControl((s) => !!heldAtEnd && !!s.wpos
-    && Math.abs(s.wpos.x - heldAtEnd.x) <= 0.05 && Math.abs(s.wpos.y - heldAtEnd.y) <= 0.05
-    && Math.abs(s.wpos.z - heldAtEnd.z) <= 0.05)
-  const heldAtReached = heldAtStands && heldAtEnd !== null
-    && namedSoFar !== null && namedSoFar >= heldAtEnd.cursor
-  const textCursor = (): number => {
-    if (executingTextLine !== null) return executingTextLine
-    if (heldAtLine !== null && heldAtReached) return heldAtLine
-    if (lastExecutingTextLine.current !== null) return lastExecutingTextLine.current
-    // A controller that names no executing line: its ACKs are all there is.
-    if (controllerCapabilities()?.executingMoveId !== true) {
-      return job.ackedSourceLine > 0 ? job.ackedSourceLine + 1 : lastTextCursor.current
-    }
-    return textRunStart.current
-  }
-  // WO-2684: Est. remaining is the time to run the moves still left - held at
-  // an M0, a tool change or a Feed Hold too (desk 10-08: "Est. remaining 0s"
-  // at v80-m0.nc's M0 with a 4 s move to come). A kept stop reads the move it
-  // paused in.
-  const remainingCursor = paused?.cursor ?? (stagedProgram
-    ? executingMoveId ?? job.ackedSourceLine + 1
-    : textCursor())
-  const movesLeft = ownMoveEstimate ? { estimate: ownMoveEstimate, cursor: remainingCursor } : undefined
 
   // Run-from only arms a program. The global CYCLE START owns motion; close
   // this local review card once that canonical action starts the job.
   useEffect(() => {
-    if (runFromPlan && job.phase !== 'ready' && job.startedAt !== null) setRunFromPlan(null)
-  }, [runFromPlan, job.phase, job.startedAt])
+    if (!runFromPlan) return
+    const sync = () => {
+      const current = useMachineControl.getState().job
+      if (current.phase !== 'ready' && current.startedAt !== null) setRunFromPlan(null)
+    }
+    sync()
+    return useMachineControl.subscribe(sync)
+  }, [runFromPlan])
 
   // WO-082: any OTHER surface can now arm the program - the transport row's
   // "Re-arm from start" is deliberately outside this panel. This card says
@@ -911,6 +1299,7 @@ export function ProgramPanel() {
   useEffect(() => {
     if (seenEpoch.current === epoch) return
     seenEpoch.current = epoch
+    runFromStartPending.current = false
     setRunFromPlan(null)
     setRunFromError(null)
     setRunFromToolAsk(null)
@@ -961,6 +1350,27 @@ export function ProgramPanel() {
     [runFromPlan, contextComparison, programContext, programText],
   )
 
+  // The owner 11-20: what a run-from start does first is said in the console (at most three lines) when
+  // the box opens; the box itself keeps one line and the prompt.
+  const runFromSaid = useRef<RunFromLinePlan | null>(null)
+  useEffect(() => {
+    if (!runFromPlan || streaming) { if (!runFromPlan) runFromSaid.current = null; return }
+    if (runFromSaid.current === runFromPlan) return
+    runFromSaid.current = runFromPlan
+    const control = useMachineControl.getState()
+    const toolSaid = runFromPlan.tool
+      ? ' ' + controlText('ProgramPanel.text106', { value1: String(runFromPlan.tool.number), value2: ' ', value3: String(runFromPlan.tool.changedOnLine), value4: activeTool !== null && activeTool > 0 && activeTool !== runFromPlan.tool.number
+        && runFromPlan.tool.changedOnLine < runFromPlan.startLine
+        ? controlText('ProgramPanel.text105', { value1: String(activeTool) })
+        : '' })
+      : ''
+    const operation = runFromOperation ? ' ' + controlText('ProgramPanel.text104', { value1: runFromOperation }) : ''
+    control.pushConsole('rx', `${controlText('ProgramPanel.runFromLineTitle', { line: String(runFromPlan.startLine), tool: '' })}: ${runFromLines[runFromPlan.startLine - 1] ?? ''}.${operation}${toolSaid}`, 'info')
+    const resume = controlText('ProgramPanel.text107', { value1: resumeAxis(runFromPlan.resumePosition.x, units), value2: ' ', value3: resumeAxis(runFromPlan.resumePosition.y, units), value4: ' ', value5: resumeAxis(runFromPlan.resumePosition.z, units, runFromPlan.zRest) })
+    control.pushConsole('rx', `${resume}. ${controlText('ProgramPanel.runFromFirst')} ${runFromPlan.prelude.join(' ')}`, 'info')
+    if (runFromPlan.warnings.length > 0) control.pushConsole('rx', runFromPlan.warnings.join(' '), 'warn')
+  }, [runFromPlan, streaming, runFromOperation, runFromLines, activeTool, units])
+
   const inputRequestEpoch = useRef(0)
   const preparingSetup = useRef<AbortController | null>(null)
   const cancelSetupPreparation = () => {
@@ -980,7 +1390,7 @@ export function ProgramPanel() {
     // WO-2833: the editor's Apply of the loaded program is not a new Load - a refused edit keeps it.
     editsLoadedProgram = false,
     preparedTransfer?: PreparedTransferLoad,
-  ): { door: 'text' | 'program'; ok: boolean; reason: string | null } => {
+  ): { door: 'text' | 'program'; ok: boolean; pending?: boolean; reason: string | null } => {
     cancelSetupPreparation()
     // WO-1335: THE FILE DOOR IS CHOSEN BY THE CONTROLLER, in the same place and
     // for the same reason `loadFromSetup` chooses the setup door.
@@ -999,17 +1409,16 @@ export function ProgramPanel() {
     // is cleared exactly as the toolpath door clears it.
     // WO-1977: the session picks the door - including the interpreter for a
     // file this controller's own text reader refuses but its program route
-    // can run (a Fusion file on "Simulate LienCNC").
+    // can run (a CAM-posted file on "Simulate LienCNC").
+    setLoadErrorState(null)
     const outcome = loadGcodeFile(name, text, context, { runThroughOffsetChanges, editsLoadedProgram, preparedTransfer })
     if (outcome.door === 'program') {
       setMeta(null)
       setRunFromPlan(null)
       setRunFromError(null)
-      // The session owns the refusal's one console row. This local state only
-      // mirrors it beside Load; pushing it again would print the same refusal.
-      mirrorSessionLoadRefusal(outcome.ok ? null : outcome.reason, name)
-      if (save && outcome.ok) void saveProgram(name, text).then(refreshRecent)
-      return { door: 'program', ok: outcome.ok, reason: outcome.reason }
+      if (save && outcome.pending) saveAfterLoad.current = { id: sessionLoadOutcome()!.id, name, text }
+      else if (save && outcome.ok) void saveProgram(name, text).then(refreshRecent)
+      return { door: 'program', ok: outcome.ok, pending: outcome.pending, reason: outcome.reason }
     }
     const load = outcome.load
     // WO-2464: comments are read the way the ACTIVE controller reads them (a LinuxCNC post's ';' is valid
@@ -1049,6 +1458,7 @@ export function ProgramPanel() {
   // the last known one, ONE pop-up comes first and nothing is armed until the
   // operator answers it: run the program's tool change first, or start now.
   const planRunFrom = async (line: number | '' = runFromLine, toolChoice?: RunFromLineToolChoice) => {
+    runFromStartPending.current = false
     const hadArm = runFromPlan !== null || useMachineControl.getState().armedFromLine !== null
     setRunFromError(null)
     setRunFromPlan(null)
@@ -1085,16 +1495,34 @@ export function ProgramPanel() {
   // WO-2810: Cancel on the tool pop-up sends nothing. A line armed before it
   // was asked is put back to the whole program, as the plan's own Cancel does.
   const cancelRunFromToolAsk = () => {
+    runFromStartPending.current = false
     const ask = runFromToolAsk
     setRunFromToolAsk(null)
     if (ask?.hadArm) restageLoadedProgram()
   }
 
   const cancelRunFrom = () => {
+    runFromStartPending.current = false
     restageLoadedProgram()
     setRunFromPlan(null)
     setRunFromError(null)
   }
+
+  // Read the current field even while the tool question is open. Taking the
+  // request consumes the draft, so a later resume continues the selected job.
+  useLayoutEffect(() => registerCycleStartLineRequest(() => {
+    if (!runFromToolAsk && !runFromStartPending.current) return null
+    return {
+      line: runFromLine,
+      dismiss: () => {
+        runFromStartPending.current = false
+        setRunFromToolAsk(null)
+        setRunFromLine('')
+        setRunFromPlan(null)
+        setRunFromError(null)
+      },
+    }
+  }))
 
   // WO-1506: the shared decode-and-diagnose step both raw-program entry
   // points (file, recent) call before applyProgram. `loadFromFile` already
@@ -1121,7 +1549,7 @@ export function ProgramPanel() {
     void readProgram(id).then((text) => {
       if (epoch !== inputRequestEpoch.current || !sessionCurrent()) return
       if (text !== null) applyProgram(entry.name, text, false, decodeProgramContext(text))
-      else setLoadError(controlText('ProgramPanel.text014'))
+      else reportLoadPreparationRefusal(entry.name, controlText('ProgramPanel.text014'))
     })
   }
 
@@ -1164,8 +1592,15 @@ export function ProgramPanel() {
     const st = useCamStore.getState()
     const setup = st.project.setups.find((s) => s.id === setupId)
     if (!setup) {
-      setLoadError(controlText('ProgramPanel.text015'))
+      reportLoadPreparationRefusal(setupId, controlText('ProgramPanel.text015'))
       return
+    }
+    // WO-2332, late QA 11-27: a reopened project's model references are checked here, as Post
+    // Process checks them on open. Without it Send to Control and Load ▸ Setup refused every
+    // setup with a modeled hole or face until Post had been opened once.
+    if (st.modelRefsVerifiedSinceLoad !== true) {
+      await useCamStore.getState().verifyModelReferences()
+      if (!requestCurrent()) return
     }
     // WO-1267: THE DOOR IS CHOSEN BY THE CONTROLLER, ONCE, HERE.
     //
@@ -1188,7 +1623,6 @@ export function ProgramPanel() {
       setMeta(null)
       setRunFromPlan(null)
       setRunFromError(null)
-      mirrorSessionLoadRefusal(loaded.ok ? null : loaded.reason)
       return
     }
     // WO-3125: post once in the worker before staging. The store consumes
@@ -1250,7 +1684,7 @@ export function ProgramPanel() {
         preparedBeforeStaging = await prepareSetupLoadOffThread(snapshot.message, preparation.signal)
         if (!requestCurrent() || snapshot.inputsChanged()) throw new DOMException('Aborted', 'AbortError')
         return new Map(preparedBeforeStaging.freshness)
-      })
+      }, (_entry, message) => useMachineControl.getState().pushConsole('rx', message, 'info'))
       if (!requestCurrent()) return
       // Staging and the request's one detached raw/ABA witness are both required,
       // but they do not need to monopolize the same renderer task.
@@ -1292,7 +1726,7 @@ export function ProgramPanel() {
     } catch (error) {
       if (!requestCurrent() || (error instanceof DOMException && error.name === 'AbortError')) return
       // A failed preparation has adopted nothing and leaves the current file.
-      setLoadError(error instanceof Error ? error.message : String(error))
+      reportLoadPreparationRefusal(setup.name, error instanceof Error ? error.message : String(error))
       return
     }
     // The commit's own store writes (its tool-table fill) are not inputs.
@@ -1311,14 +1745,14 @@ export function ProgramPanel() {
         .slice(0, 3)
         .map((d) => d.message)
         .join(' ')
-      setLoadError(
+      reportLoadPreparationRefusal(setup.name,
         controlText('ProgramPanel.text017', { value1: String(setup.name), value2: String(firstErrors || controlText('ProgramPanel.text016')) }) +
           controlText('ProgramPanel.text018'),
       )
       return
     }
     if (!result.combined.operationSpans) {
-      setLoadError(controlText('ProgramPanel.text019'))
+      reportLoadPreparationRefusal(setup.name, controlText('ProgramPanel.text019'))
       return
     }
     if (!prepared.context || !prepared.analysis) throw new Error('Setup preparation omitted its source facts.')
@@ -1366,7 +1800,6 @@ export function ProgramPanel() {
     setMeta(null)
     setRunFromPlan(null)
     setRunFromError(null)
-    mirrorSessionLoadRefusal(loaded.ok ? null : loaded.reason)
   }
   const canLoadAllSetups = setups.length > 1 && controllerCanRunToolpathProgram()
   const [continueThroughSetups, setContinueThroughSetups] = useState(true)
@@ -1405,6 +1838,21 @@ export function ProgramPanel() {
     return subscribeProgramForControl(take)
     // decodeProgramContext reads only the console store; mount-once is the point.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // M3 B7: a setup sent from another workspace (Send to Control) loads through Load ▸ Setup.
+  const loadFromSetupRef = useRef(loadFromSetup)
+  useEffect(() => { loadFromSetupRef.current = loadFromSetup })
+  useEffect(() => {
+    const take = () => {
+      const setupId = takeSetupForControl()
+      if (setupId !== null) void loadFromSetupRef.current(setupId)
+    }
+    // taken once the panel has settled: a load started during its first mount is cancelled
+    // with that mount (the panel cancels a preparation it leaves behind)
+    let timer = setTimeout(take)
+    const stop = subscribeSetupForControl(() => { clearTimeout(timer); timer = setTimeout(take) })
+    return () => { clearTimeout(timer); stop() }
   }, [])
 
   // ---- WO-2651: EDIT THE LOADED PROGRAM ----
@@ -1583,6 +2031,7 @@ export function ProgramPanel() {
     const runThrough = loadedProgramRunsThroughOffsetChanges()
       || (!!snap && !!stagedProgram && snap.setupIds === stagedSetupIds(stagedProgram) && snap.runThrough)
     const outcome = applyProgramRef.current(editing.name, editing.text, true, context, runThrough, true)
+    if (outcome.pending) return
     if (outcome.door === 'program' && !outcome.ok) {
       // Refused whole: the program loaded before is still the loaded one.
       useMachineControl.getState().pushConsole('tx', ed('control.refused', { reason: outcome.reason ?? '' }), 'error')
@@ -1685,23 +2134,23 @@ export function ProgramPanel() {
   const stagedPlace = stagedEdits ? (
     <span className="gce-staged" data-testid="control-editor-staged">
       <span className="gce-control-summary" data-testid="control-editor-summary">{stagedSummary}</span>
-      <button
-        className="modal-btn modal-btn-primary gce-btn"
+      <Button native
+        emphasis="primary" className="gce-btn"
         data-testid="control-editor-apply"
         disabled={programHeld}
         data-tooltip={programHeld ? ed('control.runningReadOnly') : ed('control.applyTip')}
         onClick={applyEdit}
       >
         {ed('control.apply')}
-      </button>
-      <button
-        className="modal-btn modal-btn-ghost gce-btn"
+      </Button>
+      <Button native
+        emphasis="ghost" className="gce-btn"
         data-testid="control-editor-discard"
         data-tooltip={ed('control.discardTip')}
         onClick={discardEdits}
       >
         {ed('control.discard')}
-      </button>
+      </Button>
     </span>
   ) : null
 
@@ -1713,9 +2162,12 @@ export function ProgramPanel() {
   const holdingToolChange = heldLine === null || textM6WasAnswered(heldLine)
     ? undefined
     : job.toolChanges.find((tc) => tc.sourceLine === heldLine)
-  const nextToolChange = streaming
-    ? job.toolChanges.find((tc) => tc.sourceLine > job.ackedSourceLine)
-    : undefined
+  // The owner 11-26 (beta safety): with no tool setter and no accurate tool table, the change waits
+  // for the new tool's Z zero - the pop-up says so, as the status line and CYCLE START do.
+  const zeroOwed = holdingToolChange && heldLine !== null
+    ? manualToolChangeZOwed({ line: heldLine, tool: holdingToolChange.tool }, programText, false)
+    : null
+
 
   // Guided tool change (stage 12): prerequisites, checked up front so the
   // button explains exactly what is missing instead of failing later.
@@ -1822,7 +2274,7 @@ export function ProgramPanel() {
     // Ref's own offset is 0 against either reading.
     if (previousRefZ === null) record()
     const line = toolOffsetLine(tools.tableFor(machineId), tool)
-    const applied = line.ok && applyToolLengthOffset(line.deltaMm, refShiftMm)
+    const applied = line.ok && applyToolLengthOffset(line.deltaMm, refShiftMm, tool)
     if (!line.ok) return { ok: false, reason: line.reason }
     if (!applied) return { ok: false, reason: controlText('ProgramPanel.text030') }
     const mm = (v: number) => fmtMachineLength(v, units)
@@ -1835,9 +2287,11 @@ export function ProgramPanel() {
     // -0.04, because that controller holds the last tool's length in G54 Z too.
     const write = previousRefZ === null ? null : lastToolLengthWorkOffsetWrite()
     const lengthTakenOut = write === null ? 0 : line.deltaMm - write.toolLengthPartMm
-    const refSentence = previousRefZ === null
-      ? ''
-      : controlText('ProgramPanel.referenceChanged', { value1: String(tool), value2: signed(refShiftMm) })
+    const refSentence = getMachineController().capabilities.gcodeText === false
+      ? controlText('ProgramPanel.referenceOffsetsUnchanged')
+      : previousRefZ === null
+        ? ''
+        : controlText('ProgramPanel.referenceChanged', { value1: String(tool), value2: signed(refShiftMm) })
         + controlText('ProgramPanel.referencePrevious', { value1: mm(previousRefZ), value2: unitLabel(units) })
         + (write === null
           ? controlText('ProgramPanel.referenceOffsetsUnchanged')
@@ -1853,7 +2307,10 @@ export function ProgramPanel() {
       ok: true,
       commit: previousRefZ === null ? undefined : record,
       report: controlText('ProgramPanel.text031', { value1: String(tool), value2: String(mm(probedMachineZ)), value3: String(unitLabel(units)) })
-        + controlText('ProgramPanel.text032', { value1: String(mm(line.deltaMm)), value2: String(unitLabel(units)) })
+        // P4-MACHINE-TLO-FIRST-TOOL: the length printed is the tool's difference
+        // to the tool the work Z was set with - what the work offsets moved by.
+        + controlText('ProgramPanel.text032', { value1: String(mm(getMachineController().capabilities.gcodeText === false
+          ? useMachineControl.getState().tlo ?? 0 : toolLengthAgainstWorkZeroTool(line.deltaMm))), value2: String(unitLabel(units)) })
         + refSentence,
     }
   }
@@ -1893,93 +2350,57 @@ export function ProgramPanel() {
     })()
   }
 
-  // WO-2580: the move the controller is executing - the 3D view reads the same.
-  const cursor = executingProgramMoveId({ job, stagedProgram, executingMoveId, stoppedAtMoveId }, paused)
-  // WO-2683: held at the file's M0, the lit row is the M0's own line - the
-  // line that holds - not the move before it (machine seat 10-08, v80-m0.nc:
-  // lit on line 6, held on line 7). Only a listing of the file's lines has it.
-  // CYCLE START at the M0 runs on, but until the controller names the next
-  // move the move it names is still the one before the M0 - the M0 stays lit
-  // rather than the highlight stepping back to it. Another boundary holding
-  // next (a tool change with no move between) is no longer the M0: it keeps
-  // its own highlight.
-  const heldM0 = listingShowsStaged || !executingProgramMoveShown(job.phase, paused) ? null : programM0HoldLine()
-  const otherBoundaryHolds = heldM0 === null && programPartsTransportState()?.held === true
-  const [m0HeldAt, setM0HeldAt] = useState<{ line: number; cursor: number | null } | null>(null)
-  const m0HeldNow = heldM0 !== null
-    ? (m0HeldAt?.line === heldM0 && m0HeldAt.cursor === cursor ? m0HeldAt : { line: heldM0, cursor })
-    : m0HeldAt !== null && (!streaming || listingShowsStaged || otherBoundaryHolds || cursor !== m0HeldAt.cursor)
-      ? null
-      : m0HeldAt
-  if (m0HeldNow !== m0HeldAt) setM0HeldAt(m0HeldNow)
-  const m0HoldLine = m0HeldNow?.line ?? null
-  const m0HoldRow = m0HoldLine === null
-    ? -1
-    : lines.findIndex((line) => line.lineNumber === m0HoldLine)
-  const cursorLine = m0HoldRow >= 0
-    ? m0HoldRow + 1
-    : cursor === null
-      ? 0
-      : lines.findIndex((line) => listingRowIsMove(line, cursor)) + 1
-  const windowStart =
-    streaming || job.phase === 'complete' || paused !== null
-      ? Math.max(0, cursorLine - Math.floor(FOLLOW_WINDOW / 4))
-      : refusedRow >= 0
-        ? Math.max(0, refusedRow - Math.floor(FOLLOW_WINDOW / 4))
-        : 0
-  const visible = lines.slice(windowStart, windowStart + FOLLOW_WINDOW)
-
-  // WO-037/WO-040: while the machine is RUNNING (phase 'streaming' only -
-  // paused and idle browsing are never auto-scrolled), keep the active row
-  // vertically centered. The operator's own scroll wins - whether it happens
-  // while streaming OR during a feed hold - and centering resumes after a
-  // short idle (followScroll.ts owns the pure math + override state machine).
-  const running = job.phase === 'streaming'
-  const listRef = useRef<HTMLDivElement | null>(null)
-  const followRef = useRef(initialFollowScroll())
-
-  // A new run always starts following; an override never leaks into the next job.
-  useEffect(() => {
-    followRef.current = initialFollowScroll()
-  }, [job.startedAt])
-
-  useEffect(() => {
-    if (!running) return
-    const el = listRef.current
-    if (!el || !isFollowing(followRef.current, Date.now())) return
-    const row = el.querySelector<HTMLElement>('.gcode-line-hl')
-    if (!row) return
-    // scrollTop needs the row's top in CLIENT-AREA coordinates. The list is
-    // not the row's offset parent (it has no CSS position), so offsetTop is
-    // document-relative; rect deltas + scrollTop are list-local by
-    // construction, whatever the stylesheet does (WO-040 finding 1). Rects
-    // are border-box while scrollTop/clientHeight are client-area, so the
-    // top border (clientTop) must come off too - .control-gcode-list has a
-    // 1px border that otherwise shifts every centering by 1px (WO-044).
-    const rowRect = row.getBoundingClientRect()
-    const rowTop = rowRect.top - el.getBoundingClientRect().top - el.clientTop + el.scrollTop
-    const top = centeredScrollTop(rowTop, rowRect.height, el.clientHeight, el.scrollHeight)
-    followRef.current = markApplied(followRef.current, top)
-    el.scrollTop = top
-  }, [running, cursor])
-
-  // WO-3186: a refused file's listing opens at the line its refusal names.
-  const refusedLine = refusedRow >= 0 ? refusedMark?.line ?? null : null
-  useEffect(() => {
-    const el = listRef.current
-    const row = refusedLine === null ? null : el?.querySelector<HTMLElement>('[data-refused="true"]')
-    if (!el || !row) return
-    const rowRect = row.getBoundingClientRect()
-    const rowTop = rowRect.top - el.getBoundingClientRect().top - el.clientTop + el.scrollTop
-    el.scrollTop = centeredScrollTop(rowTop, rowRect.height, el.clientHeight, el.scrollHeight)
-  }, [refusedFile, refusedLine])
-
-  const progressPhase = paused !== null || (job.phase === 'streaming' && machineState === 'hold') ? 'paused' : job.phase
-  const progressElapsedMs = useProgramProgressElapsedMs(progressPhase, job.startedAt, job.pausedAt)
+  const m0HeldRef = useRef<{ line: number; cursor: number | null } | null>(null)
+  const readListingCursor = () => {
+    const { job, executingMoveId, stoppedAtMoveId } = useMachineControl.getState()
+    const paused = pausedProgramReadout()
+    const streaming = job.phase === 'streaming' || job.phase === 'paused'
+    const m0HeldAt = m0HeldRef.current
+    const cursor = executingProgramMoveId({ job, stagedProgram, executingMoveId, stoppedAtMoveId }, paused)
+    // WO-2683: held at the file's M0, the lit row is the M0's own line - the
+    // line that holds - not the move before it (machine seat 10-08, v80-m0.nc:
+    // lit on line 6, held on line 7). Only a listing of the file's lines has it.
+    // CYCLE START at the M0 runs on, but until the controller names the next
+    // move the move it names is still the one before the M0 - the M0 stays lit
+    // rather than the highlight stepping back to it. Another boundary holding
+    // next (a tool change with no move between) is no longer the M0: it keeps
+    // its own highlight.
+    const heldM0 = listingShowsStaged || !executingProgramMoveShown(job.phase, paused) ? null : programM0HoldLine()
+    const otherBoundaryHolds = heldM0 === null && programPartsTransportState()?.held === true
+    const m0HeldNow = heldM0 !== null
+      ? (m0HeldAt?.line === heldM0 && m0HeldAt.cursor === cursor ? m0HeldAt : { line: heldM0, cursor })
+      : m0HeldAt !== null && (!streaming || listingShowsStaged || otherBoundaryHolds || cursor !== m0HeldAt.cursor)
+        ? null
+        : m0HeldAt
+    m0HeldRef.current = m0HeldNow
+    const m0HoldLine = m0HeldNow?.line ?? null
+    const m0HoldRow = m0HoldLine === null
+      ? -1
+      : listingIndex.source.get(m0HoldLine) ?? -1
+    const cursorLine = m0HoldRow >= 0
+      ? m0HoldRow + 1
+      : cursor === null
+        ? 0
+        : (listingIndex.move.get(cursor) ?? -1) + 1
+    return { cursor, cursorLine,
+      shownCursorRow: m0HoldRow >= 0 || executingProgramMoveShown(job.phase, paused) ? cursorLine - 1 : -1 }
+  }
   // WO-3263: the distance runs over the same path the preview draws, G53 feed
   // moves included, placed by the same reported offsets and rotations.
   const rotations = useSyncExternalStore(subscribeWorkRotations, workRotations, workRotations)
-  const machinePlacementKey = programText !== null && /G\s*0*53(?![\d.])/i.test(programText)
+  // WO-3298: Park + clamp and Fit trace, named once. Switch off they open the progress row as
+  // today; in the New UI they sit in the program bar beside From line (CONTROL-LAYOUT 1.3).
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
+  // With no open edit/review, startup changes only live controls/readouts.
+  // Those update immediately; preserve React edges for every open card,
+  // held/single-block state, terminal event, and changed program/configuration.
+  liveStart.current = newUi && !editing && !editorOpen && !loadMenuOpen && !lineMenu && !insertAfter
+    && !runFromPlan && !runFromToolAsk && !operationListExpanded && !loadPending && !sessionLoadRefusal
+    && hasProgram && pausedProgramReadout() === null && programPartsTransportState() === null
+  // Owner 11-18: Fit trace and Park + clamp live in the Macros card when it is open (else in this bar)
+  const programActionsSlot = useProgramActionsSlot()
+  const hasMachineFrameMoves = useMemo(() => programText !== null && /G\s*0*53(?![\d.])/i.test(programText), [programText])
+  const machinePlacementKey = hasMachineFrameMoves
     ? JSON.stringify([activeWcs, offsets, rotations])
     : ''
   const placeMachineFrame = useMemo(
@@ -1995,27 +2416,6 @@ export function ProgramPanel() {
         : { mode: 'move-count', cursors: [], cumulative: [], total: 0 } satisfies ProgramDistanceSeries,
     [programText, stagedProgram, placeMachineFrame],
   )
-  const shownDistance = completedProgramDistance(
-    programDistance,
-    paused?.cursor ?? stoppedAt?.line ?? job.ackedSourceLine,
-    shownAcked,
-  )
-  // A Run from line / Step Back job gets a fresh startedAt, but the estimate
-  // still describes the whole program. Do not divide the resumed slice's clock
-  // by that whole-program estimate; its absolute source-line distance remains
-  // comparable with the whole program and is the truthful fallback.
-  const progressEstimateMs = paused !== null || (armedFromLine !== null && armedFromLine > 1)
-    ? null
-    : programEstimateMs
-  const pct = deriveOperatorProgramPercent({
-    phase: progressPhase,
-    elapsedMs: progressElapsedMs,
-    estimatedMs: progressEstimateMs,
-    completedDistance: shownDistance,
-    totalDistance: programDistance.total,
-    completedMoves: shownAcked,
-    totalMoves: shownTotal,
-  })
 
   // WO-414 (Operator 2026-08-21, from the same conversation: "the top bar names
   // the setup twice"): a program posted from a setup used to show its name
@@ -2062,30 +2462,148 @@ export function ProgramPanel() {
   // start, after a Stop - its header names the file ("v68-m7-m9.nc - 3
   // sections"), never every internal section ("File section 1 + File section
   // 2 + ..."; machine seat 10-08). A posted program keeps its header.
-  const chipMoveId = stagedSetupChipMoveId(job, cursor)
-  const plainFileNamesItself = openedFileListing && !postedFromSetup && chipMoveId === null
-  const sectionChipLabel = paused !== null && paused.cursor !== null
-    ? stagedSetupChipLabel(stagedProgram, paused.cursor, paused.state)
-    : job.phase === 'complete' && stagedProgram
-      ? stagedSetupChipLabel(stagedProgram, stagedProgram.program.steps.at(-1)?.id ?? null, controlText('ProgramPanel.sectionFinished'))
-    : combinedSetupProgramActive() && !plainFileNamesItself
-      // WO-2580: the section of the move the controller is at - the highlight's.
-      ? stagedSetupChipLabel(stagedProgram, chipMoveId,
-          job.phase === 'paused' || machineState === 'hold' ? controlText('ProgramPanel.sectionHeld')
-            : job.phase === 'streaming' || machineState === 'run' ? controlText('ProgramPanel.sectionRunning') : controlText('ProgramPanel.sectionReady'))
-      : null
-  // WO-2680 (review): while it runs, holds, pauses or finishes, the file's
-  // name still leads; the section and its state follow it
-  // ("v68-m7-m9.nc - File section 2 (G54) running").
-  const stagedChipLabel = sectionChipLabel !== null && openedFileListing && !postedFromSetup
-    ? `${job.name} - ${sectionChipLabel}`
-    : sectionChipLabel
+  const sectionWords = useMemo(() => ({ finished: controlText('ProgramPanel.sectionFinished'), held: controlText('ProgramPanel.sectionHeld'),
+    running: controlText('ProgramPanel.sectionRunning'), ready: controlText('ProgramPanel.sectionReady'),
+    tooltip: controlText('ProgramPanel.text060', { value1: '\u0000value1\u0000' }) }), [t])
+  const readStagedChipLabel = useCallback((s: ReturnType<typeof useMachineControl.getState>) => {
+    const job = s.job
+    const paused = pausedProgramReadout()
+    const cursor = executingProgramMoveId(s, paused)
+    const chipMoveId = stagedSetupChipMoveId(job, cursor)
+    const plainFileNamesItself = openedFileListing && !postedFromSetup && chipMoveId === null
+    const sectionChipLabel = paused !== null && paused.cursor !== null
+      ? stagedSetupChipLabel(stagedProgram, paused.cursor, paused.state)
+      : job.phase === 'complete' && stagedProgram
+        ? stagedSetupChipLabel(stagedProgram, stagedProgram.program.steps.at(-1)?.id ?? null, sectionWords.finished)
+      : (combinedSetupProgramActive() || armedFromLine !== null) && !plainFileNamesItself
+        // WO-2580: the section of the move the controller is at - the highlight's.
+        ? stagedSetupChipLabel(stagedProgram, chipMoveId,
+            job.phase === 'paused' || s.machineState === 'hold' ? sectionWords.held
+              : job.phase === 'streaming' || s.machineState === 'run' ? sectionWords.running : sectionWords.ready)
+        : null
+    // WO-2680 (review): while it runs, holds, pauses or finishes, the file's
+    // name still leads; the section and its state follow it
+    // ("v68-m7-m9.nc - File section 2 (G54) running").
+    return sectionChipLabel !== null && openedFileListing && !postedFromSetup
+      ? `${job.name} - ${sectionChipLabel}`
+      : sectionChipLabel
+  }, [openedFileListing, postedFromSetup, stagedProgram, armedFromLine, sectionWords])
 
-  return (
-    <section className="panel control-panel control-program-panel">
-      <div className="panel-body control-program-body">
-        {/* ONE compact controls row - never grows, never wraps the preview down. */}
-        <div className="control-program-source">
+  const contextFallback = mergeSetupChip
+    ? mergedChipLabel
+  : openedFileListing
+    ? fileSectionLabel
+  : contextComparison === 'no-context' || !programContext
+    ? controlText('ProgramPanel.text068')
+    : contextComparison === 'comparison-failed'
+      ? controlText('ProgramPanel.text069')
+    : contextComparison === 'current'
+      // WO-412: "Setup: A -> B (G54, G55)" for a multi-setup program.
+      ? programContextSetupChipLabel(programContext)
+      : contextComparison === 'project-changed'
+        ? controlText('ProgramPanel.text070')
+        : controlText('ProgramPanel.text071')
+  const contextTooltip = mergeSetupChip
+      ? mergedChipTooltip
+    : openedFileListing
+      ? controlText(stagedProgram.setups.length === 1 ? 'ProgramPanel.stagedSectionSingular' : 'ProgramPanel.stagedSectionPlural', { value1: String(stagedProgram.setups.length), value3: String(fileSectionFrames) })
+    : contextComparison === 'no-context'
+      ? controlText('ProgramPanel.text062')
+      : contextComparison === 'comparison-failed'
+        ? controlText('ProgramPanel.text063')
+      : contextComparison === 'current'
+        ? isMultiSetupProgramContext(programContext)
+          ? controlText('ProgramPanel.text064', { value1: String(programContext.setups.length) })
+          : controlText('ProgramPanel.text065')
+        : contextComparison === 'project-changed'
+          ? controlText('ProgramPanel.text066')
+          : controlText('ProgramPanel.text067')
+
+  const liveProgramGates = useLiveControlGates(() => {
+    const current = useMachineControl.getState()
+    const running = current.job.phase === 'streaming' || current.job.phase === 'paused'
+    const gate = (disabled: boolean) => ({ disabled, allowed: !disabled, refusal: null })
+    return {
+      load: gate(running),
+      park: gate(!running || !!current.toolChange || !tcPark || safeZ === null || !current.homed || estopNeedsReset()),
+      fit: gate(current.connectionPhase !== 'connected' || running || current.machineState !== 'idle'
+        || !(current.programText !== null || current.stagedProgram !== null) || !current.homed
+        || safeZ === null || !!current.toolChange || !!current.fitTrace),
+    }
+  })
+  const parkClampButton = (
+    <Button native
+      emphasis="ghost"
+      data-testid="control-clamp-pause"
+      ref={liveProgramGates.bind('park')}
+      data-tooltip={
+        estopLatched
+          ? ESTOP_BLOCKS_MOTION
+          : !tcPark || safeZ === null
+          ? controlText('ProgramPanel.text115')
+          : !homed
+            ? machineHasNoHomeSwitches(machine)
+              ? noHomeSwitchesRefusal(
+                  controlText('ProgramPanel.text116'),
+                )
+              : controlText('ProgramPanel.text117')
+            : controlText('ProgramPanel.text118')
+      }
+      onClick={() => {
+        if (!tcPark) return
+        // Capture the resume anchor BEFORE the stop clears progress. A
+        // few already-executed buffered lines may re-run: air cutting,
+        // the safe direction.
+        const resumeLine = Math.max(2, useMachineControl.getState().job.ackedSourceLine)
+        void beginClampPause({ resumeLine, park: tcPark, safeZMachine: safeZ })
+      }}
+    >{newUi && <SquareParking size={13} />}{controlText('ProgramPanel.text119')}</Button>
+  )
+  const fitTraceButton = (
+    <Button native
+      emphasis="ghost"
+      data-testid="control-fittrace"
+      ref={liveProgramGates.bind('fit')}
+      data-tooltip={
+        !hasProgram
+          ? controlText('ProgramPanel.text120')
+          : safeZ === null
+            ? controlText('ProgramPanel.text121')
+            : !homed && connected
+              ? machineHasNoHomeSwitches(machine)
+                ? noHomeSwitchesRefusal(
+                    controlText('ProgramPanel.text122'),
+                  )
+                : controlText('ProgramPanel.text123')
+              : controlText('ProgramPanel.text124')
+      }
+      onClick={() => {
+        const rapid = controlMachine(useCamStore.getState()).rapidRate ?? 3000
+        const prepared = prepareMaterialFitTrace(safeZ, defaultTraceFeed(rapid))
+        if (!prepared.ok) setLoadError(prepared.reason ?? controlText('ProgramPanel.text125'))
+        else setLoadError(null)
+      }}
+    >
+      <Scan size={13} />{controlText('ProgramPanel.text126')}
+    </Button>
+  )
+  const programError = (
+    (loadPending || (shownLoadError ?? runFromError)) && (
+          <div
+            className="control-connect-error control-load-error-line"
+            data-testid="control-load-error"
+            style={loadPending ? { color: 'var(--text-muted)' } : undefined}
+            data-tooltip={(loadPending ? loadOutcome?.reason : shownLoadError ?? runFromError) ?? undefined}
+          >
+            {loadPending ? loadOutcome?.reason : shownLoadError !== null && shownLoadError === sessionLoadRefusal
+              ? controlText('ProgramPanel.loadRefusedShort')
+              : shownLoadError ?? runFromError}
+          </div>
+        )
+  )
+  // Owner 2026-11-09: Load and display chips share one row; keep every loaded-program action.
+  const loadControls = (
+    <>
           {/* WO-414 batch 3b (Operator 2026-08-21, verbatim: "it should be much
               simpler... a pop-out, not having to move things around on the
               screen"): the Load menu is a floating popover anchored under this
@@ -2093,18 +2611,18 @@ export function ProgramPanel() {
               or beside it reflows when it opens or closes. Same floating-
               surface treatment as the intended-stock popover in
               ProgramPreview.tsx (.control-intended-stock-popover). */}
-          <div className="control-load-menu-anchor" ref={loadMenuRef}>
-            <button
-              className={`modal-btn modal-btn-primary control-load-menu-btn ${loadMenuOpen ? 'control-chip-active' : ''}`}
+          <div className="control-load-menu-anchor" ref={loadMenuRef} onKeyDown={(event) => { if (loadMenuOpen && event.key === 'Escape') setLoadMenuOpen(false) }}>
+            <Button native
+              className={`modal-btn modal-btn-primary control-load-menu-btn ${loadMenuOpen ? 'control-chip-active' : ''}`} emphasis="ghost"
               data-testid="control-load-menu"
               aria-haspopup="menu"
               aria-expanded={loadMenuOpen}
-              disabled={streaming}
+              ref={liveProgramGates.bind('load')}
               onClick={() => setLoadMenuOpen((v) => !v)}
               data-tooltip={controlText('ProgramPanel.text041')}
             >
               <FolderGit2 size={13} />{controlText('ProgramPanel.text042')}<ChevronDown size={12} />
-            </button>
+            </Button>
             <input
               ref={fileInputRef}
               type="file"
@@ -2163,7 +2681,7 @@ export function ProgramPanel() {
                     >{catalogChildren(controlText('ProgramPanel.text046', { value1: '\u0000value1\u0000' }), { value1: setups.length })}</button>
                   )}
                   {canLoadAllSetups && (
-                    <label
+                    <span
                       className="control-load-menu-item"
                       data-tooltip={
                         controlText('ProgramPanel.text051')
@@ -2171,12 +2689,13 @@ export function ProgramPanel() {
                         + controlText('ProgramPanel.text053')
                       }
                     >
-                      <input
-                        type="checkbox"
-                        data-testid="control-load-all-setups-continue"
-                        checked={continueThroughSetups}
-                        onChange={(e) => setContinueThroughSetups(e.target.checked)}
-                      />{controlText('ProgramPanel.text054')}</label>
+                      <Toggle
+                        on={continueThroughSetups}
+                        label={controlText('ProgramPanel.text054')}
+                        ariaLabel={controlText('ProgramPanel.text054')}
+                        inputTestId="control-load-all-setups-continue"
+                        onChange={setContinueThroughSetups}
+                      /></span>
                   )}
                 </div>
                 <div className="control-load-menu-group control-load-menu-divider">
@@ -2222,8 +2741,16 @@ export function ProgramPanel() {
               </div>
             )}
           </div>
-          {/* The active setup's notes: a button + floating panel, nothing moves (replaces the WO-2992 strip). */}
-          <SetupNotesButton insight={insight} estimatedMs={programEstimateMs ?? ownMoveEstimate?.totalMs ?? null} units={units} />
+    </>
+  )
+  const notesControls = useMemo(() => <SetupNotesButton insight={insight} estimatedMs={programEstimateMs ?? ownMoveEstimate?.totalMs ?? null} units={units} />,
+    [insight, programEstimateMs, ownMoveEstimate?.totalMs, units])
+  // Owner 11-18 (round 2): the New UI hides the program line under the toolbar (Control CSS). It shows
+  // only to warn: the program no longer matches the project, the check failed, or mesh compensation is on.
+  const programReadoutsWarn = contextComparison === 'project-changed' || contextComparison === 'program-changed'
+    || contextComparison === 'comparison-failed' || !!surfaceMesh?.active
+  const programReadouts = useMemo(() => (
+    <span className="control-program-details" data-warn={programReadoutsWarn || undefined} style={newUi ? undefined : { display: 'contents' }}>
           {showProgramReadouts && job.name && !mergeSetupChip && !openedFileListing && (
             <span
               className="control-program-name"
@@ -2239,47 +2766,15 @@ export function ProgramPanel() {
             </span>
           )}
           {showProgramReadouts && job.name && (
-            <span
-              className="control-program-context"
-              data-testid="control-program-context"
-              data-staleness={contextComparison}
-              data-skipped={mergeSetupChip && meta ? meta.load.skipped : undefined}
-              data-tooltip={
-                stagedChipLabel
-                  ? controlText('ProgramPanel.text060', { value1: String(stagedChipLabel) })
-                : mergeSetupChip
-                  ? mergedChipTooltip
-                : openedFileListing
-                  ? controlText(stagedProgram.setups.length === 1 ? 'ProgramPanel.stagedSectionSingular' : 'ProgramPanel.stagedSectionPlural', { value1: String(stagedProgram.setups.length), value3: String(fileSectionFrames) })
-                : contextComparison === 'no-context'
-                  ? controlText('ProgramPanel.text062')
-                  : contextComparison === 'comparison-failed'
-                    ? controlText('ProgramPanel.text063')
-                  : contextComparison === 'current'
-                    ? isMultiSetupProgramContext(programContext)
-                      ? controlText('ProgramPanel.text064', { value1: String(programContext.setups.length) })
-                      : controlText('ProgramPanel.text065')
-                    : contextComparison === 'project-changed'
-                      ? controlText('ProgramPanel.text066')
-                      : controlText('ProgramPanel.text067')
-              }
-            >
-              {stagedChipLabel
-                ?? (mergeSetupChip
-                ? mergedChipLabel
-              : openedFileListing
-                ? fileSectionLabel
-              : contextComparison === 'no-context' || !programContext
-                ? controlText('ProgramPanel.text068')
-                : contextComparison === 'comparison-failed'
-                  ? controlText('ProgramPanel.text069')
-                : contextComparison === 'current'
-                  // WO-412: "Setup: A -> B (G54, G55)" for a multi-setup program.
-                  ? programContextSetupChipLabel(programContext)
-                  : contextComparison === 'project-changed'
-                    ? controlText('ProgramPanel.text070')
-                    : controlText('ProgramPanel.text071'))}
-            </span>
+            <LiveProgramContext
+              staleness={contextComparison}
+              skipped={mergeSetupChip && meta ? meta.load.skipped : undefined}
+              read={() => {
+                const live = readStagedChipLabel(useMachineControl.getState())
+                return { label: live ?? contextFallback ?? '',
+                  tooltip: live ? fillMachineText(sectionWords.tooltip, { value1: live }) : contextTooltip }
+              }}
+            />
           )}
           {surfaceMesh?.active && (
             // WO-416 (Operator: "Do not ever apply a huge vertical pixel stealing
@@ -2298,9 +2793,19 @@ export function ProgramPanel() {
               <span className="control-mesh-chip-dot" aria-hidden="true" />{controlText('ProgramPanel.text073')}{surfaceMesh.pointsX}{controlText('ProgramPanel.text074')}{surfaceMesh.pointsY}
             </button>
           )}
-          <span className="control-program-actions">
-            {!!runFromText && runFromLines.length > 0 && !streaming && (
-              <span className="control-runfrom-inline">
+    </span>
+  ), [programReadoutsWarn, newUi, showProgramReadouts, job.name, mergeSetupChip, openedFileListing, meta,
+    contextComparison, readStagedChipLabel, contextFallback, contextTooltip, sectionWords, surfaceMesh, t])
+  const programControls = (!newUi || hasProgram) ? <span className="control-program-actions">
+            {newUi && !programActionsSlot && <ProgramBarMore>{fitTraceButton}{parkClampButton}</ProgramBarMore>}
+            {!!runFromText && runFromLines.length > 0 && (
+              <span ref={node => {
+                runFromInline.current = node
+                if (!node) return
+                const phase = useMachineControl.getState().job.phase
+                node.hidden = phase === 'streaming' || phase === 'paused'
+                node.style.display = node.hidden ? 'none' : ''
+              }} className="control-runfrom-inline">
                 <span className="control-field-label">{controlText('ProgramPanel.text075')}</span>
                 <input
                   className="mform-input mform-input-sm control-runfrom-input"
@@ -2320,6 +2825,7 @@ export function ProgramPanel() {
                   }}
                   onMouseUp={runFromSelectAll.onMouseUp}
                   onChange={(event) => {
+                    runFromStartPending.current = true
                     const value = Number(event.target.value)
                     setRunFromLine(Number.isFinite(value) && event.target.value !== '' ? value : '')
                   }}
@@ -2331,35 +2837,236 @@ export function ProgramPanel() {
                     }
                   }}
                 />
-                <button
-                  className="modal-btn modal-btn-ghost"
+                <Button native
+                  emphasis="ghost"
                   data-testid="control-runfrom-plan"
                   disabled={runFromLine === ''}
                   onClick={() => void planRunFrom()}
                   data-tooltip={controlText('ProgramPanel.text077')}
-                >{controlText('ProgramPanel.text078')}</button>
+                >{controlText('ProgramPanel.text078')}</Button>
               </span>
             )}
-          </span>
+          </span> : null
+  const listingActions = useRef<ProgramListingActions>(null!)
+  useLayoutEffect(() => {
+    listingActions.current = {
+      pick(sourceLine, editLine, pickable) {
+        if (pickable && sourceLine !== null) {
+          runFromStartPending.current = true
+          setRunFromLine(sourceLine)
+        }
+        if (editing && editorOpen && editLine !== null) setEditorJump({ line: editLineOf(editing, editLine), seq: nextEditorSeq() })
+      },
+      edit: openEditor,
+      menu(e, line, editLine, sourceLine, pickable) {
+        if (line === null && editLine === null) return
+        e.preventDefault()
+        setLineMenu({ x: e.clientX, y: e.clientY, line: line ?? editLine ?? 1, sourceLine, pickable })
+      },
+      run: line => { void planRunFrom(line) },
+      insert: stageInsertedLine,
+    }
+  })
+  const refusedLineNumber = refusedMark?.line ?? null
+  const refusedMessage = refusedMark?.message ?? null
+  const renderListingRows = ({ visible, windowStart }: ListingWindow) => visible.map((line, i) => {
+    const lineNo = line.lineNumber
+    // Line 1 can never be a resume target: there is no modal state
+    // to reconstruct ahead of it. Rows the streamer would drop at
+    // load (comments, blanks, '%' program markers) get no gesture;
+    // the streamer's own predicate decides (WO-006 finding 3,
+    // WO-021 % hole).
+    // A file staged as moves with no setup information still
+    // lists each step at its own file line - the line the From line box plans
+    // from - so Run from here uses it (desk kit RED 2, 10-07: it was disabled
+    // on every row of an imported .nc on the UCCNC route).
+    const sourceLine = programText ? lineNo
+      : line.moveId === null ? null
+        : runFromContext?.lineOfStep(line.moveId) ?? (stagedProgram && loadedProgramText() !== null ? lineNo : null)
+    const sourceText = sourceLine === null ? '' : runFromLines[sourceLine - 1] ?? ''
+    // WO-2651: a listing showing staged edits is not the program
+    // the plan reads; Apply first.
+    const pickable = !!runFromText
+      && !listingShowsStaged
+      && sourceLine !== null
+      && sourceLine >= 2
+      && isSendableGcodeLine(sourceText)
+    // WO-2651: the program line this row edits (null: a setup
+    // staged from toolpaths lists steps, not text lines).
+    const editLine = listingHasText ? sourceLine ?? lineNo : null
+    const staged = lineNo !== null && stagedRows?.has(lineNo)
+    const refused = refusedLineNumber !== null && lineNo === refusedLineNumber
+    return (
+      <Fragment key={windowStart + i}>
+      <ProgramListingRow
+        line={line} row={windowStart + i} kind={listingKinds[windowStart + i]}
+        pickable={pickable} staged={Boolean(staged)}
+        refusal={refused ? refusedMessage : null}
+        menuTarget={lineMenu !== null && lineNo !== null && lineMenu.line === lineNo}
+        sourceLine={sourceLine} editLine={editLine} actions={listingActions}
+      />
+      {insertAfter !== null && insertAfter.listingLine === lineNo && (
+        // WO-2651: Insert line's inline field, under its row. Enter
+        // stages the line (Apply loads it); Escape drops it.
+        <div className="gcode-line gcode-line-insert">
+          <span className="gcode-lineno">+</span>
+          <input
+            autoFocus
+            className="mform-input mform-input-sm mform-input-mono gce-insert-input"
+            data-testid="control-insert-line-input"
+            aria-label={ed('menu.insertLine')}
+            placeholder={ed('menu.insertPlaceholder', { line: insertAfter.listingLine })}
+            value={insertText}
+            spellCheck={false}
+            onChange={(e) => setInsertText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                if (insertText.trim() !== '') listingActions.current.insert(insertAfter.listingLine, insertText)
+                setInsertAfter(null)
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                setInsertAfter(null)
+              }
+            }}
+            onBlur={() => setInsertAfter(null)}
+          />
         </div>
+      )}
+      </Fragment>
+    )
+  })
+
+  const [previewContent] = useState(createPreviewContent)
+  // The owner 11-20 ("only what you must act on stays on screen"): the card shows only at the steps the
+  // operator acts on (the swap, the resume, a stop); stopping, parking, probing and re-arming are
+  // console lines. The card says one short line; the session's full sentence goes to the console.
+  const toolChangeSaid = useRef<string | null>(null)
+  useEffect(() => {
+    if (!toolChange) { toolChangeSaid.current = null; return }
+    const key = `${toolChange.step}|${toolChange.message}`
+    if (toolChangeSaid.current === key) return
+    toolChangeSaid.current = key
+    const control = useMachineControl.getState()
+    const recent = control.consoleLines.slice(-6).map((line) => line.text)
+    const said = [toolChange.message, ...toolChange.warnings].filter((text) => text && !recent.includes(text))
+    for (const text of said) control.pushConsole('rx', text, toolChange.step === 'failed' ? 'error' : 'info')
+  }, [toolChange])
+  const runFromBox = runFromPlan && !streaming && (
+              <div
+                className={`${newUi ? '' : 'control-overlay-card control-overlay-bottom '}control-runfrom-plan`}
+                data-testid="control-runfrom-planbox"
+              >
+                {/* the owner 11-20 ("not writing novels in the middle of my UI"): one line and the prompt;
+                    what the start does first went to the console when this box opened. */}
+                <div className="control-runfrom-title" data-testid="control-runfrom-title">
+                  {controlText('ProgramPanel.runFromLineTitle', { line: String(runFromPlan.startLine), tool: runFromPlan.tool ? ` (T${runFromPlan.tool.number})` : '' })}
+                </div>
+                <div className="control-runfrom-actions">
+                  {/* WO-2671: one plain next step - what to press and how to back out.
+                      No direction word: CYCLE START is not "above" at every layout. */}
+                  <span className="control-next-action-inline" data-testid="control-runfrom-next-step">
+                    {catalogChildren(controlText('ProgramPanel.text109', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }), { value1: runFromPlan.startLine, value2: singleBlock ? controlText('ProgramPanel.text108') : '' })}
+                  </span>
+                  <Button native emphasis="ghost" onClick={cancelRunFrom}>
+                    {controlText('ProgramPanel.text110')}
+                  </Button>
+                </div>
+              </div>
+            )
+  // Owner 2026-11-21 (#1504): a 'ready' with no measured retry is information only; its message
+  // and warnings are console lines (the effect above), and no card shows. A retry's Continue keeps it.
+  const informationalToolChange = toolChange?.step === 'ready' && guidedToolMeasureState()?.measured !== true
+  const toolChangeActs = toolChange !== null && !informationalToolChange
+    && (toolChange.step === 'awaiting-swap' || toolChange.step === 'ready' || toolChange.step === 'failed')
+  const toolChangeLine = !toolChange ? '' : toolChangeShortLine(toolChange, guidedToolMeasureState())
+  const holdCard = toolChange && toolChangeActs && (
+    <div
+      className={`control-overlay-card control-overlay-top control-toolchange-banner ${
+        toolChange.step === 'failed' ? 'control-tc-failed' : ''
+      }`}
+      data-testid="control-toolchange-card"
+    >
+      <div className="control-tc-header">
+        <span className="control-tc-title">
+          {toolChange.mode === 'clampPause' ? controlText('ProgramPanel.text085') : controlText('ProgramPanel.text086')}
+          {toolChange.tool !== null ? ` - T${toolChange.tool}` : ''}
+          {toolChange.step === 'failed' && ` (${TC_STEP_LABEL[toolChange.step]})`}
+        </span>
+        {toolChange.mode === 'toolChange' && (
+          <ProbeLamp kind="probe" value={probeSignals.probe} testId="toolchange-lamp-probe" />
+        )}
+      </div>
+      <span data-testid="control-tc-message" data-full-message={toolChange.message}>{toolChangeLine}</span>
+      <span className="control-tc-actions">
+        {toolChange.mode === 'toolChange' && toolChange.step === 'awaiting-swap'
+          && guidedToolMeasureState()?.missed === true && (
+          <button
+            className="modal-btn modal-btn-primary"
+            data-testid="control-tc-retry"
+            onClick={onGuidedRetry}
+          >{catalogChildren(controlText('ProgramPanel.text088', { value1: '\u0000value1\u0000' }), { value1: toolChange.tool !== null ? ` T${toolChange.tool}` : '' })}</button>
+        )}
+        {toolChange.mode === 'toolChange' && toolChange.step === 'ready'
+          && guidedToolMeasureState()?.measured === true && (
+          <button
+            className="modal-btn modal-btn-primary"
+            data-testid="control-tc-continue"
+            onClick={onGuidedContinue}
+          >{controlText('ProgramPanel.text089')}</button>
+        )}
+        {toolChange.step === 'awaiting-swap' && guidedToolMeasureState() === null && (
+          <button
+            className="modal-btn modal-btn-primary"
+            data-testid="control-tc-continue"
+            onClick={() => {
+              if (toolChange.mode === 'clampPause') continueClampPause()
+              else onGuidedContinue()
+            }}
+          >
+            {toolChange.mode === 'clampPause'
+              ? controlText('ProgramPanel.text090')
+              : controlText('ProgramPanel.text091', { value1: String(toolChange.measureFirst !== undefined
+                ? ` T${toolChange.measureFirst.tool}`
+                : toolChange.tool !== null ? ` T${toolChange.tool}` : '') })}
+          </button>
+        )}
+        {(toolChange.step === 'awaiting-swap' ||
+          toolChange.step === 'ready' ||
+          toolChange.step === 'failed') && (
+          <button
+            className="modal-btn modal-btn-ghost"
+            data-testid="control-tc-cancel"
+            onClick={() => {
+              automaticM6ResumesTextProgram.current = false
+              cancelGuidedToolChangeByOperator()
+            }}
+          >
+            {programToolChangeCanStop() ? controlText('ProgramPanel.stopProgram') : toolChange.step === 'failed' ? controlText('ProgramPanel.text092') : controlText('ProgramPanel.text093')}
+          </button>
+        )}
+      </span>
+    </div>
+  )
+
+  useLayoutEffect(() => {
+    previewContent.set(newUi ? { holdCard, loadControls, notesControls, programReadouts, programControls, programError } : {})
+  })
+
+  return (
+    <section className="panel control-panel control-program-panel">
+      <div className="panel-body control-program-body">
+        {!newUi && <div className="control-program-source">{loadControls}{notesControls}{programReadouts}{programControls}</div>}
+        {newUi && programActionsSlot && createPortal(<>{cloneElement(fitTraceButton, { className: 'control-macro-btn macro-neutral' })}{cloneElement(parkClampButton, { className: 'control-macro-btn macro-neutral' })}</>, programActionsSlot)}
         {/* WO-1182: the transfer check's refusals, warnings and notes live in
             the console only (COHESION-STANDARD s13); nothing is repeated here. */}
-        {(shownLoadError ?? runFromError) && (
-          <div
-            className="control-connect-error control-load-error-line"
-            data-testid="control-load-error"
-            title={shownLoadError ?? runFromError ?? undefined}
-          >
-            {shownLoadError !== null && shownLoadError === sessionLoadRefusal
-              ? controlText('ProgramPanel.loadRefusedShort')
-              : shownLoadError ?? runFromError}
-          </div>
-        )}
+        {!newUi && programError}
 
         {/* THE first-class surface: preview + optional narrow rail. */}
         <div className="control-program-main">
           <div className="control-preview-stage">
-            <ProgramPreview />
+            <ProgramPreview content={previewContent} />
 
             {editing && editorOpen && (
               <div className="control-overlay-card gce-control-card" data-testid="control-program-editor">
@@ -2367,22 +3074,22 @@ export function ProgramPanel() {
                   <span className="gce-control-title">{ed('control.title', { name: editing.name })}</span>
                   {stagedPlace}
                   <span className="gce-control-actions">
-                    <button
-                      className="modal-btn modal-btn-ghost"
+                    <Button native
+                      emphasis="ghost"
                       data-testid="control-editor-save"
                       data-tooltip={ed('control.saveFileTip')}
                       onClick={saveEdited}
                     >
                       {ed('control.saveFile')}
-                    </button>
-                    <button
-                      className="modal-btn modal-btn-ghost"
+                    </Button>
+                    <Button native
+                      emphasis="ghost"
                       data-testid="control-editor-close"
                       data-tooltip={stagedEdits ? ed('control.closeStagedTip') : ed('control.closeTip')}
                       onClick={closeEditor}
                     >
                       {ed('control.close')}
-                    </button>
+                    </Button>
                   </span>
                 </div>
                 {editing.note && <div className="gce-control-note" data-testid="control-editor-note">{editing.note}</div>}
@@ -2414,9 +3121,11 @@ export function ProgramPanel() {
                 <span>{controlText('ProgramPanel.text079')}{' '}
                   {holdingToolChange.tool !== null ? `T${holdingToolChange.tool}` : controlText('ProgramPanel.text080')}
                   {/* WO-2016: T0 is a controller's "no tool reported", not a tool in the spindle. */}
-                  {activeTool !== null && activeTool > 0 ? controlText('ProgramPanel.text081', { value1: String(activeTool) }) : ''}{controlText('ProgramPanel.text082')}</span>
-                <button
-                  className="modal-btn modal-btn-primary control-tc-guided-btn"
+                  {activeTool !== null && activeTool > 0 ? controlText('ProgramPanel.text081', { value1: String(activeTool) }) : ''}{zeroOwed
+                    ? controlText('ProgramPanel.toolChangeSetZ', { value1: zeroOwed.wcs })
+                    : controlText('ProgramPanel.text082')}</span>
+                <Button native
+                  emphasis="primary" className="control-tc-guided-btn"
                   data-testid="control-guided-toolchange"
                   disabled={!!guidedBlocked}
                   data-tooltip={
@@ -2424,85 +3133,11 @@ export function ProgramPanel() {
                     controlText('ProgramPanel.text083')
                   }
                   onClick={onGuided}
-                >{controlText('ProgramPanel.text084')}</button>
-                {guidedBlocked && <span className="control-tc-blocked">{guidedBlocked}</span>}
+                >{controlText('ProgramPanel.text084')}</Button>
               </div>
             )}
 
-            {toolChange && (
-              <div
-                className={`control-overlay-card control-overlay-top control-toolchange-banner ${
-                  toolChange.step === 'failed' ? 'control-tc-failed' : ''
-                }`}
-                data-testid="control-toolchange-card"
-              >
-                <div className="control-tc-header">
-                  <span className="control-tc-title">
-                    {toolChange.mode === 'clampPause' ? controlText('ProgramPanel.text085') : controlText('ProgramPanel.text086')}
-                    {toolChange.tool !== null ? ` - T${toolChange.tool}` : ''} (
-                    {toolChange.mode === 'clampPause' && toolChange.step === 'awaiting-swap'
-                      ? controlText('ProgramPanel.text087')
-                      : TC_STEP_LABEL[toolChange.step]}
-                    )
-                  </span>
-                  {toolChange.mode === 'toolChange' && (
-                    <ProbeLamp kind="probe" value={probeSignals.probe} testId="toolchange-lamp-probe" />
-                  )}
-                </div>
-                <span data-testid="control-tc-message">{toolChange.message}</span>
-                {toolChange.warnings.map((w, i) => (
-                  <span key={i} className="control-tc-warning">
-                    {w}
-                  </span>
-                ))}
-                <span className="control-tc-actions">
-                  {toolChange.mode === 'toolChange' && toolChange.step === 'awaiting-swap'
-                    && guidedToolMeasureState()?.missed === true && (
-                    <button
-                      className="modal-btn modal-btn-primary"
-                      data-testid="control-tc-retry"
-                      onClick={onGuidedRetry}
-                    >{catalogChildren(controlText('ProgramPanel.text088', { value1: '\u0000value1\u0000' }), { value1: toolChange.tool !== null ? ` T${toolChange.tool}` : '' })}</button>
-                  )}
-                  {toolChange.mode === 'toolChange' && toolChange.step === 'ready'
-                    && guidedToolMeasureState()?.measured === true && (
-                    <button
-                      className="modal-btn modal-btn-primary"
-                      data-testid="control-tc-continue"
-                      onClick={onGuidedContinue}
-                    >{controlText('ProgramPanel.text089')}</button>
-                  )}
-                  {toolChange.step === 'awaiting-swap' && guidedToolMeasureState() === null && (
-                    <button
-                      className="modal-btn modal-btn-primary"
-                      data-testid="control-tc-continue"
-                      onClick={() => {
-                        if (toolChange.mode === 'clampPause') continueClampPause()
-                        else onGuidedContinue()
-                      }}
-                    >
-                      {toolChange.mode === 'clampPause'
-                        ? controlText('ProgramPanel.text090')
-                        : controlText('ProgramPanel.text091', { value1: String(toolChange.tool !== null ? ` T${toolChange.tool}` : '') })}
-                    </button>
-                  )}
-                  {(toolChange.step === 'awaiting-swap' ||
-                    toolChange.step === 'ready' ||
-                    toolChange.step === 'failed') && (
-                    <button
-                      className="modal-btn modal-btn-ghost"
-                      data-testid="control-tc-cancel"
-                      onClick={() => {
-                        automaticM6ResumesTextProgram.current = false
-                        cancelGuidedToolChangeByOperator()
-                      }}
-                    >
-                      {programToolChangeCanStop() ? controlText('ProgramPanel.stopProgram') : toolChange.step === 'failed' ? controlText('ProgramPanel.text092') : controlText('ProgramPanel.text093')}
-                    </button>
-                  )}
-                </span>
-              </div>
-            )}
+            {!newUi && holdCard}
 
             {fitTrace && (
               <div
@@ -2536,13 +3171,13 @@ export function ProgramPanel() {
                     </span>
                   )}
                   {fitTrace.step !== 'tracing' && (
-                    <button
-                      className="modal-btn modal-btn-ghost"
+                    <Button native
+                      emphasis="ghost"
                       data-testid="control-fittrace-cancel"
                       onClick={cancelMaterialFitTrace}
                     >
                       {fitTrace.step === 'confirm' ? controlText('ProgramPanel.text097') : controlText('ProgramPanel.text098')}
-                    </button>
+                    </Button>
                   )}
                 </span>
               </div>
@@ -2568,7 +3203,7 @@ export function ProgramPanel() {
             )}
 
             {runFromToolAsk && !runFromPlan && !streaming && (
-              <div
+              <div data-kit="Surface"
                 className="control-overlay-card control-overlay-bottom control-runfrom-plan"
                 data-testid="control-runfrom-toolask"
                 role="alertdialog"
@@ -2587,217 +3222,53 @@ export function ProgramPanel() {
                 </div>
                 {/* Both choices weigh the same: the operator owns the start. */}
                 <div className="control-runfrom-actions" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                  <button
-                    className="modal-btn modal-btn-primary"
+                  <Button native
+                    emphasis="primary"
                     data-testid="control-runfrom-toolask-change"
                     style={{ whiteSpace: 'normal', height: 'auto' }}
                     onClick={() => void planRunFrom(runFromToolAsk.line, 'tool-change-first')}
                   >
                     {controlText('ProgramPanel.runFromToolChangeFirst', { tool: String(runFromToolAsk.expects), line: String(runFromToolAsk.startLine) })}
-                  </button>
-                  <button
-                    className="modal-btn modal-btn-primary"
+                  </Button>
+                  <Button native
+                    emphasis="primary"
                     data-testid="control-runfrom-toolask-now"
                     style={{ whiteSpace: 'normal', height: 'auto' }}
                     onClick={() => void planRunFrom(runFromToolAsk.line, 'start-now')}
                   >
                     {controlText('ProgramPanel.runFromToolStartNow', { line: String(runFromToolAsk.startLine) })}
-                  </button>
-                  <button className="modal-btn modal-btn-ghost" data-testid="control-runfrom-toolask-cancel" onClick={cancelRunFromToolAsk}>
+                  </Button>
+                  <Button native emphasis="ghost" data-testid="control-runfrom-toolask-cancel" onClick={cancelRunFromToolAsk}>
                     {controlText('ProgramPanel.text110')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
 
-            {runFromPlan && !streaming && (
-              <div
-                className="control-overlay-card control-overlay-bottom control-runfrom-plan"
-                data-testid="control-runfrom-planbox"
-              >
-                <div className="control-runfrom-title">{catalogChildren(controlText('ProgramPanel.text103', { value1: '\u0000value1\u0000' }), { value1: runFromPlan.startLine })}</div>
-                {/* The operator must see WHAT resumes and WHERE before any motion. */}
-                <div className="control-runfrom-cmd" data-testid="control-runfrom-target">
-                  {runFromPlan.startLine}: {runFromLines[runFromPlan.startLine - 1] ?? ''}
-                </div>
-                {runFromOperation && (
-                  <div className="control-homed-hint" data-testid="control-runfrom-operation">{catalogChildren(controlText('ProgramPanel.text104', { value1: '\u0000value1\u0000' }), { value1: runFromOperation })}</div>
-                )}
-                {/* WO-1989: the tool the program has in the spindle at this line - a
-                    later M6 in the streamed lines changes it, so it is not "the tool that cuts". */}
-                {runFromPlan.tool && (
-                  <div className="control-homed-hint" data-testid="control-runfrom-tool">{catalogChildren(controlText('ProgramPanel.text106', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000', value4: '\u0000value4\u0000' }), { value1: runFromPlan.tool.number, value2: ' ', value3: runFromPlan.tool.changedOnLine, value4: activeTool !== null && activeTool > 0 && activeTool !== runFromPlan.tool.number
-                      && runFromPlan.tool.changedOnLine < runFromPlan.startLine
-                      ? controlText('ProgramPanel.text105', { value1: String(activeTool) })
-                      : '' })}</div>
-                )}
-                <div className="control-homed-hint" data-testid="control-runfrom-resume">{catalogChildren(controlText('ProgramPanel.text107', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000', value4: '\u0000value4\u0000', value5: '\u0000value5\u0000' }), { value1: resumeAxis(runFromPlan.resumePosition.x, units), value2: ' ', value3: resumeAxis(runFromPlan.resumePosition.y, units), value4: ' ', value5: resumeAxis(runFromPlan.resumePosition.z, units, runFromPlan.zRest) })}</div>
-                <div className="control-runfrom-prelude">
-                  {runFromPlan.prelude.map((cmd, i) => (
-                    <span key={i} className="control-runfrom-cmd">
-                      {cmd}
-                    </span>
-                  ))}
-                </div>
-                {runFromPlan.warnings.map((w, i) => (
-                  <div key={i} className="control-homed-hint" data-testid="control-runfrom-warning">
-                    {w}
-                  </div>
-                ))}
-                <div className="control-runfrom-actions">
-                  {/* WO-2671: one plain next step - what to press and how to back out.
-                      No direction word: CYCLE START is not "above" at every layout. */}
-                  <span className="control-next-action-inline" data-testid="control-runfrom-next-step">
-                    {catalogChildren(controlText('ProgramPanel.text109', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }), { value1: runFromPlan.startLine, value2: singleBlock ? controlText('ProgramPanel.text108') : '' })}
-                  </span>
-                  <button className="modal-btn modal-btn-ghost" onClick={cancelRunFrom}>
-                    {controlText('ProgramPanel.text110')}
-                  </button>
-                </div>
-              </div>
-            )}
+            {!newUi && runFromBox}
           </div>
 
           <ProgramDivider previewPercent={programPreviewPercent} />
 
-          <div
-            ref={listRef}
-            className="control-gcode-list"
-            data-testid="control-gcode-list"
-            data-move-colours={moveColours ? 'true' : 'false'}
-            // Focusable by script only: the line menu hands keyboard focus back here.
-            tabIndex={-1}
-            style={{
-              '--control-gcode-line-number-width': `${Math.max(1, String(lines.length).length)}ch`,
-            } as CSSProperties}
-            onScroll={(e) => {
-              // A run OR a feed hold has follow behavior to override: browsing
-              // during a hold must arm the same idle window, or resuming right
-              // after would snap-recenter (WO-040 finding 3). Idle browsing is
-              // free.
-              if (!streaming) return
-              followRef.current = observeScroll(
-                followRef.current,
-                e.currentTarget.scrollTop,
-                Date.now(),
-              )
-            }}
-          >
+          <div className="control-program-listing-area" style={newUi ? undefined : { display: 'contents' }}>
+          {newUi && runFromBox}
+          <ProgramListingFrame lines={lines} insertAfter={insertAfter} listingIndex={listingIndex}
+            programText={programText} refusedFile={refusedFile} refusedMark={refusedMark} refusedRow={refusedRow}
+            runFromLine={runFromLine} startedAt={job.startedAt} moveColours={moveColours}
+            readListingCursor={readListingCursor}>
+            {window => {
+              const { listRef, windowStart, listPadding, contentHeight, rowTop, visible } = window
+              return <>
             {!hasProgram && refusedFile === null && waitingText === null ? (
               <div className="panel-empty">{controlText('ProgramPanel.text111')}</div>
             ) : lines.length === 0 ? (
               <div className="panel-empty">{controlText('ProgramPanel.text112')}</div>
             ) : (
-              visible.map((line, i) => {
-                const lineNo = line.lineNumber
-                const isCursor = m0HoldRow >= 0
-                  ? windowStart + i === m0HoldRow
-                  : executingProgramMoveShown(job.phase, paused) && listingRowIsMove(line, cursor)
-                // Line 1 can never be a resume target: there is no modal state
-                // to reconstruct ahead of it. Rows the streamer would drop at
-                // load (comments, blanks, '%' program markers) get no gesture;
-                // the streamer's own predicate decides (WO-006 finding 3,
-                // WO-021 % hole).
-                // A file staged as moves (the UCCNC door) with no setup information still
-                // lists each step at its own file line - the line the From line box plans
-                // from - so Run from here uses it (desk kit RED 2, 10-07: it was disabled
-                // on every row of an imported .nc on the UCCNC route).
-                const sourceLine = programText ? lineNo
-                  : line.moveId === null ? null
-                    : runFromContext?.lineOfStep(line.moveId) ?? (stagedProgram && loadedProgramText() !== null ? lineNo : null)
-                const sourceText = sourceLine === null ? '' : runFromLines[sourceLine - 1] ?? ''
-                // WO-2651: a listing showing staged edits is not the program
-                // the plan reads; Apply first.
-                const pickable = !!runFromText
-                  && !streaming
-                  && !listingShowsStaged
-                  && sourceLine !== null
-                  && sourceLine >= 2
-                  && isSendableGcodeLine(sourceText)
-                // WO-2651: the program line this row edits (null: a setup
-                // staged from toolpaths lists steps, not text lines).
-                const editLine = listingHasText ? sourceLine ?? lineNo : null
-                const staged = lineNo !== null && stagedRows?.has(lineNo)
-                const refused = refusedMark !== null && lineNo === refusedMark.line
-                return (
-                  <Fragment key={windowStart + i}>
-                  <div
-                    className={`gcode-line ${isCursor ? 'gcode-line-hl' : ''} ${
-                      pickable ? 'gcode-line-pickable' : ''
-                    }${staged ? ' gcode-line-staged' : ''}${
-                      lineMenu !== null && lineNo !== null && lineMenu.line === lineNo ? ' gcode-line-menu-target' : ''}`}
-                    onClick={() => {
-                      if (pickable) setRunFromLine(sourceLine)
-                      // WO-2651: with the editor open, a listing row shows its line there.
-                      if (editing && editorOpen && editLine !== null) setEditorJump({ line: editLineOf(editing, editLine), seq: nextEditorSeq() })
-                    }}
-                    onDoubleClick={() => openEditor(editLine)}
-                    data-testid={lineNo !== null ? `control-gcode-line-${lineNo}` : undefined}
-                    data-staged={staged ? 'true' : undefined}
-                    data-refused={refused ? 'true' : undefined}
-                    data-tooltip={refused ? refusedMark.message : undefined}
-                    data-listing-kind={listingKinds[windowStart + i]}
-                    onMouseEnter={() => setHoverLine(lineNo)}
-                    onMouseLeave={() => setHoverLine((h) => (h === lineNo ? null : h))}
-                    onContextMenu={(e) => {
-                      // WO-2651 (the operator's amendment): right-click opens THIS line's
-                      // menu - Run from here (the same plan right-click used to
-                      // start), Insert line, Find / Replace, Go to line.
-                      if (lineNo === null && editLine === null) return
-                      e.preventDefault()
-                      setLineMenu({ x: e.clientX, y: e.clientY, line: lineNo ?? editLine ?? 1, sourceLine, pickable })
-                    }}
-                  >
-                    <span className={`gcode-lineno${refused ? ' gce-lineno-mark' : ''}`}>{lineNo}</span>
-                    <span className="gcode-linetext" style={refused ? { color: 'var(--text-danger)' } : undefined}>{listingKinds[windowStart + i] === 'header' ? line.text
-                      : listingCommentParts(line.text).map((part, index) => part.comment
-                        ? <span key={index} className="gcode-comment">{part.text}</span>
-                        : <Fragment key={index}>{part.text}</Fragment>)}</span>
-                    {pickable && hoverLine === lineNo && (
-                      <button
-                        className="modal-btn modal-btn-ghost"
-                        data-testid={`control-runfrom-here-${lineNo}`}
-                        style={{ marginLeft: 'auto', padding: '0 6px', fontSize: 11 }}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          if (sourceLine !== null) void planRunFrom(sourceLine)
-                        }}
-                        data-tooltip={controlText('ProgramPanel.text113')}
-                      >{controlText('ProgramPanel.text114')}</button>
-                    )}
-                  </div>
-                  {insertAfter !== null && insertAfter.listingLine === lineNo && (
-                    // WO-2651: Insert line's inline field, under its row. Enter
-                    // stages the line (Apply loads it); Escape drops it.
-                    <div className="gcode-line gcode-line-insert">
-                      <span className="gcode-lineno">+</span>
-                      <input
-                        autoFocus
-                        className="mform-input mform-input-sm mform-input-mono gce-insert-input"
-                        data-testid="control-insert-line-input"
-                        aria-label={ed('menu.insertLine')}
-                        placeholder={ed('menu.insertPlaceholder', { line: insertAfter.listingLine })}
-                        value={insertText}
-                        spellCheck={false}
-                        onChange={(e) => setInsertText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault()
-                            if (insertText.trim() !== '') stageInsertedLine(insertAfter.listingLine, insertText)
-                            setInsertAfter(null)
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            setInsertAfter(null)
-                          }
-                        }}
-                        onBlur={() => setInsertAfter(null)}
-                      />
-                    </div>
-                  )}
-                  </Fragment>
-                )
-              })
+              <>
+              <div aria-hidden="true" style={{ height: rowTop(windowStart) - listPadding }} />
+              {renderListingRows(window)}
+              <div aria-hidden="true" style={{ height: Math.max(0, contentHeight - listPadding - rowTop(windowStart + visible.length)) }} />
+              </>
             )}
             {lineMenu && (
               <GcodeLineMenu
@@ -2809,6 +3280,9 @@ export function ProgramPanel() {
                 testId="control-line-menu"
               />
             )}
+              </>
+            }}
+          </ProgramListingFrame>
           </div>
         </div>
 
@@ -2816,70 +3290,12 @@ export function ProgramPanel() {
           {/* WO-048 Operator NOTE 3: the single-block explainer moved NEXT TO its
               control - the STEP row under the Single Block toggle - so this
               progress row starts at Park + clamp. */}
-          <button
-            className="modal-btn modal-btn-ghost"
-            data-testid="control-clamp-pause"
-            disabled={!streaming || !!toolChange || !tcPark || safeZ === null || !homed || estopLatched}
-            data-tooltip={
-              estopLatched
-                ? ESTOP_BLOCKS_MOTION
-                : !tcPark || safeZ === null
-                ? controlText('ProgramPanel.text115')
-                : !homed
-                  ? machineHasNoHomeSwitches(machine)
-                    ? noHomeSwitchesRefusal(
-                        controlText('ProgramPanel.text116'),
-                      )
-                    : controlText('ProgramPanel.text117')
-                  : controlText('ProgramPanel.text118')
-            }
-            onClick={() => {
-              if (!tcPark) return
-              // Capture the resume anchor BEFORE the stop clears progress. A
-              // few already-executed buffered lines may re-run: air cutting,
-              // the safe direction.
-              const resumeLine = Math.max(2, job.ackedSourceLine)
-              void beginClampPause({ resumeLine, park: tcPark, safeZMachine: safeZ })
-            }}
-          >{controlText('ProgramPanel.text119')}</button>
-          <button
-            className="modal-btn modal-btn-ghost"
-            data-testid="control-fittrace"
-            disabled={
-              !connected ||
-              streaming ||
-              machineState !== 'idle' ||
-              !hasProgram ||
-              !homed ||
-              safeZ === null ||
-              !!toolChange ||
-              !!fitTrace
-            }
-            data-tooltip={
-              !hasProgram
-                ? controlText('ProgramPanel.text120')
-                : safeZ === null
-                  ? controlText('ProgramPanel.text121')
-                  : !homed && connected
-                    ? machineHasNoHomeSwitches(machine)
-                      ? noHomeSwitchesRefusal(
-                          controlText('ProgramPanel.text122'),
-                        )
-                      : controlText('ProgramPanel.text123')
-                    : controlText('ProgramPanel.text124')
-            }
-            onClick={() => {
-              const rapid = controlMachine(useCamStore.getState()).rapidRate ?? 3000
-              const prepared = prepareMaterialFitTrace(safeZ, defaultTraceFeed(rapid))
-              if (!prepared.ok) setLoadError(prepared.reason ?? controlText('ProgramPanel.text125'))
-              else setLoadError(null)
-            }}
-          >
-            <Scan size={13} />{controlText('ProgramPanel.text126')}
-          </button>
-          {showProgramReadouts && <div className="control-progress">
+          {!newUi && parkClampButton}
+          {!newUi && fitTraceButton}
+          {(showProgramReadouts || loadPending) && <div className="control-progress">
             {operationProgress && (
               <span
+                ref={operationRow}
                 className="control-operation"
                 data-testid="control-operation"
                 data-state={operationProgress.state}
@@ -2913,27 +3329,10 @@ export function ProgramPanel() {
                 </button>
               </span>
             )}
-            <div className="control-progress-bar">
-              <div data-testid="control-progress-fill" className="control-progress-fill" style={{ width: `${pct}%` }} />
-            </div>
-            <span className="control-progress-text" data-testid="control-progress-text">
-              {shownTotal > 0
-                ? `${shownAcked}/${shownTotal} (${pct}%)${
-                    paused === null && job.phase === 'complete' && job.startedAt !== null && job.endedAt != null
-                      ? controlText('ProgramPanel.text131', { value1: String(runLengthSeconds(job.startedAt, job.endedAt)) })
-                      : ''
-                  }${nextToolChange ? controlText('ProgramPanel.text132', { value1: String(nextToolChange.label), value2: String(nextToolChange.sourceLine) }) : ''}`
-                : controlText('ProgramPanel.text133')}
-            </span>
-            <RunClock
-              phase={progressPhase}
-              startedAt={job.startedAt}
-              pausedAt={job.pausedAt}
-              // Only a current post's estimate counts down by elapsed; a
-              // resumed run's whole-program count does not describe it.
-              estimatedMs={resumedEstimate && ownMoveEstimate ? null : programEstimateMs}
-              movesLeft={movesLeft}
-            />
+            <ProgramProgressReadout programEstimateMs={programEstimateMs} ownMoveEstimate={ownMoveEstimate}
+              resumedEstimate={resumedEstimate} programDistance={programDistance} loadPending={loadPending}
+              loadReason={loadOutcome?.reason ?? null} sessionLoadRefusal={sessionLoadRefusal}
+              newUi={newUi} hasProgram={hasProgram} />
           </div>}
           {operationProgress && operationListExpanded && (
             <ol

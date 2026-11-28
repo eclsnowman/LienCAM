@@ -1,7 +1,7 @@
 // WO-3282 (UI M2 W1-E): where bindings come from. A command's own `shortcut` in its declaration is
-// its binding, except the CAM rows the operator can remap (WO-3257): those live in ONE store,
-// uiPrefs.camShortcutOverrides, read through lib/shortcuts/camShortcutRegistry at key time, so
-// a change in Settings applies to the next key press and no second copy of the map exists.
+// its binding, except the keys the operator remapped (WO-3257, WO-3376): those live in ONE store,
+// uiPrefs.commandShortcutOverrides, read at key time (./overrides), so a change in Settings
+// applies to the next key press and no second copy of the map exists.
 import {
   CAM_SHORTCUT_IDS, camBindingLabel, effectiveCamBindings, type CamShortcutId,
 } from '../../lib/shortcuts/camShortcutRegistry'

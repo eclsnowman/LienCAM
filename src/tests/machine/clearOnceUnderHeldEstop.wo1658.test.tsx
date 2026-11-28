@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1658: ONE CLEAR press is ONE resetToIdle on the wire and ONE console row.
@@ -157,13 +158,13 @@ const { ControlPage } = await import('../../components/machine/ControlPage')
 
 const EVIDENCE = join(
   process.cwd(),
-  'src', 'tests', 'evidence', 'SESSION-2026-09-14', 'machine-2026-09-14',
+  'src', 'tests', 'fixtures', 'SESSION-2026-09-14', 'machine-2026-09-14',
   'session-estopfix.ws-frames.ndjson',
 )
 
 /** The board's own frame while the physical E-STOP was held: alarm, `estop: true`. */
 function heldEstopFrame(): MachineStatus {
-  for (const line of readFileSync(EVIDENCE, 'utf8').split('\n')) {
+  for (const line of readFileSync(fixturePath(EVIDENCE), 'utf8').split('\n')) {
     if (!line) continue
     const outer = JSON.parse(line) as { dir?: string; payload?: string }
     if (outer.dir !== 'rx' || !outer.payload) continue

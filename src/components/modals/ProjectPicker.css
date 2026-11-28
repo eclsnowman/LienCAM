@@ -1,4 +1,5 @@
-.project-picker { width: min(960px, calc(100vw - 40px)); max-height: min(820px, calc(100vh - 64px)); }
+/* Owner 2026-11-10: sized to its content, never past the window. */
+.project-picker { width: max-content; max-width: calc(100vw - 40px); max-height: calc(100vh - 64px); }
 .project-picker-tools { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--border-subtle); gap: 12px; }
 .project-picker-sections { display: flex; gap: 8px; }
 .project-picker-browse { min-width: 150px; min-height: 40px; font-size: 14px; justify-content: center; gap: 8px; }

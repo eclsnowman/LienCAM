@@ -93,7 +93,7 @@ class ChamferEngineWorker {
         : [{ type: 'feed', x: 0, y: 0, z: -1, role: 'cut' }]
       response = { type: 'TOOLPATH_COMPLETE', opId: data.payload.opId, moves, computeTimeMs: 1 }
     } catch (err) {
-      response = { type: 'TOOLPATH_ERROR', opId: data.payload.opId, error: (err as Error).message }
+      response = { type: 'TOOLPATH_ERROR', opId: data.payload.opId, message: (err as Error).message }
     }
     queueMicrotask(() => this.onmessage?.({ data: response }))
   }
@@ -315,6 +315,12 @@ function createButton(): HTMLButtonElement {
   return screen.getByTestId('op-create') as HTMLButtonElement
 }
 async function createChamfer() {
+  // This geometry-binding control deliberately compares zero-offset paths;
+  // the production default is now 0.5 mm, tested by entryExitShared.
+  fireEvent.click(screen.getByText('Passes'))
+  const tip = screen.getByText('Tip offset').closest('.op-field-row')!.querySelector('input')!
+  fireEvent.change(tip, { target: { value: '0' } })
+  fireEvent.blur(tip)
   fireEvent.click(screen.getByText('Tool'))
   fireEvent.click(screen.getByText('CHAMFER90'))
   fireEvent.click(screen.getByText('Heights'))
@@ -418,8 +424,11 @@ describe('WO-1941: a Chamfer follows edges picked on a modeled body', () => {
     for (const corner of squareCorners(INNER_HALF)) {
       expect(modelCuts.has(key(corner.x, corner.y)), key(corner.x, corner.y)).toBe(true)
     }
-    const startKey = key(cuts[0].x!, cuts[0].y!)
-    expect(cuts.filter((m) => key(m.x!, m.y!) === startKey).length).toBeGreaterThanOrEqual(2)
+    // The lap starts where the ramp-in landed (spec EN2/F2: no zero-length feed repeats that
+    // point any more), so the start is the move before the first cut, and a cut returns to it.
+    const landing = moves[moves.indexOf(cuts[0]) - 1]
+    const startKey = key(landing.x!, landing.y!)
+    expect(cuts.filter((m) => key(m.x!, m.y!) === startKey).length).toBeGreaterThanOrEqual(1)
     // Every cut rides the 10x10 square it bevels (tip offset 0: on the edge).
     for (const k of modelCuts) {
       const [x, y] = k.split(',').map(Number)
@@ -434,7 +443,22 @@ describe('WO-1941: a Chamfer follows edges picked on a modeled body', () => {
     openWizard('2D Chamfer', SKETCH_ID)
     fireEvent.click(screen.getByRole('button', { name: /All loops/ }))
     await createChamfer()
-    const sketchOp = await waitReady(ops()[ops().length - 1].id)
+    const sketchId = ops()[ops().length - 1].id
+    // The 40x40 solid is a different physical part from the 10x10 sketch.
+    // #628 correctly keeps that unmarked solid out of automatic entry/exit.
+    await waitFor(() => expect(ops().find(o => o.id === sketchId)?.status).toBe('error'))
+    expect(ops().find(o => o.id === sketchId)?.errorMessage).toMatch(/clearance from workholding\/other parts is collision/)
+    expect(toolpathOf(ops().find(o => o.id === sketchId)!)).toEqual([])
+    // Compare alternative representations in separate scenes; leaving the
+    // modeled solid in the sketch scene asks to cut through another part.
+    useCamStore.setState(state => ({ project: { ...state.project,
+      geometry: state.project.geometry.filter(g => g.id !== MODEL_ID),
+      setups: state.project.setups.map(setup => ({ ...setup,
+        operations: setup.operations.filter(o => o.id === sketchId),
+      })),
+    } }))
+    await act(async () => { await useCamStore.getState().computeOperationToolpath('setup-1', sketchId) })
+    const sketchOp = await waitReady(sketchId)
     const drawn = cutXY(toolpathOf(sketchOp))
     expect(drawn.size).toBeGreaterThan(0)
     expect([...modelCuts].sort()).toEqual([...drawn].sort())

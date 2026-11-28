@@ -79,7 +79,7 @@ const blockEntities = (): Sketch['entities'] => [
   lineE('r0', -5, -5, 41, -5), lineE('r1', 41, -5, 41, 10), lineE('r2', 41, 10, -5, 10), lineE('r3', -5, 10, -5, -5),
 ]
 function sketchOf(entities: Sketch['entities']): Sketch {
-  return { id: 'S', layerId: 'plane', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'S', layers: [{ id: 'plane', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'plane', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 
 async function mintSketch(id: string, entities: Sketch['entities']): Promise<void> {

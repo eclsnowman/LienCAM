@@ -107,9 +107,7 @@ const RULINGS: Record<string, Ruling> = {
     note: 'model3d tree context-menu Escape; mounted ONLY while the menu is open (transient), gone at rest.' },
 
   // --- Workspace-neutral: not owned by either app-shell host --------------------------------------
-  'src/components/sketch3dlab/Sketch3dLabPage.tsx#0': { cls: 'workspace-neutral', coverage: 'exempt:standalone-lab-route',
-    note: 'The ?lab3d standalone lab page, never mounted in the CAM/Part app shell; no workspace axis applies.' },
-  'src/lib/sketch/sketcher/overlays/SketchContextMenu.tsx#0': { cls: 'workspace-neutral', coverage: 'exempt:modal-transient',
+  'src/components/sketcher/overlays/SketchContextMenu.tsx#0': { cls: 'workspace-neutral', coverage: 'exempt:modal-transient',
     note: 'Sketch overlay context-menu Escape; mounted only while the menu is open, gone at rest.' },
   'src/lib/sketch/sketcher/overlays/SketchDrawValueInput.tsx#0': { cls: 'workspace-neutral', coverage: 'exempt:text-input-native',
     note: 'Numeric mid-draw entry field; only reacts while the field itself is focused (display:none blurs it).' },
@@ -123,7 +121,8 @@ const isExempt = (c: string): boolean => c.startsWith('exempt:')
 
 describe('INT-15 derived completeness: every census key listener carries a workspace-ownership ruling', () => {
   it('the census is non-trivial (guards against an empty/renamed census silently passing)', () => {
-    expect(census.listeners.length).toBeGreaterThanOrEqual(22)
+    // Old UI removal slice 1 (11-04, rule 7 repin): 22 -> 21, the Sketch3d Lab's Escape listener left with the lab.
+    expect(census.listeners.length).toBeGreaterThanOrEqual(21)
   })
 
   it('EVERY census listener has a ruling (a new/unruled listener fails RED -- fail closed)', () => {

@@ -60,7 +60,7 @@ describe('GEO-13 blend end-plane boundary-run splice', () => {
 
   // ---- 1) ALL-33 ACCOUNTING: each ribbon, healed from a FRESH import, is individually valid
   //         OR refuses by name. Zero isValid=false outputs from any path (asserted). ----
-  it('#all33 every recognized blend heals to an individually valid watertight solid or refuses by name', () => {
+  it.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('#all33 every recognized blend heals to an individually valid watertight solid or refuses by name', () => {
     // Enumerate keys once (throwaway import), then heal each from its OWN fresh import so no
     // original-face handle is reused across heals (that reuse is what corrupted GEO-12's probe).
     const s0 = loadStep(k, 'tray.step'); const r0 = gatherFaces(k, s0)

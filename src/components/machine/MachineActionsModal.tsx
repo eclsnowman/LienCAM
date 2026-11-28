@@ -18,12 +18,13 @@ const controlText = textFor('control-screens-not-probing')
 // and macro gear buttons' door and draws the SAME rows from that section.
 
 import { useEffect, useRef, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { Plus, X } from './controlIcons'
 import { controlMachine, useCamStore } from '../../store'
 import { useMachineControl } from '../../store/machineControlStore'
 import { controllerDisplayName, resolveDeclaredController } from '../../lib/machine/machineChoice'
 import { MacroEditor } from './MacroEditor'
 import { BuiltinCommandRows } from './definition/BuiltinCommandsSection'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 export function MachineActionsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   useText('control-screens-not-probing')
@@ -65,6 +66,7 @@ export function MachineActionsModal({ open, onClose }: { open: boolean; onClose:
   if (!open) return null
 
   return (
+    <ModalHost>
     <div className="modal-backdrop" ref={backdropRef} onClick={onClose}>
       <div
         className="modal-container control-actions-modal"
@@ -96,5 +98,6 @@ export function MachineActionsModal({ open, onClose }: { open: boolean; onClose:
       </div>
       <MacroEditor open={macroEditorOpen} onClose={() => setMacroEditorOpen(false)} />
     </div>
+    </ModalHost>
   )
 }

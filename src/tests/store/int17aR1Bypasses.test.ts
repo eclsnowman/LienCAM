@@ -38,6 +38,7 @@ import { installFakeIndexedDB, type FakeIndexedDBHandle } from '../helpers/fakeI
 const { useCamStore, persistPartialize, persistMerge, resolveOpGeometrySources } =
   await import('../../store')
 const { restoreGeometryToViewport } = await import('../../lib/viewport/restoreScene')
+const { datumOfFace } = await import('../../store/slices/cardDatumPick')
 const { assignGeometryToStocks, geometryBearingStockIds, pickDefaultSetupStock } =
   await import('../../store/stockAssignment')
 const { DERIVED_STOCK_ID } = await import('../../store/migrateHierarchy')
@@ -375,5 +376,22 @@ describe('C4 delete: no cascade or bulk path deletes a modeled body', () => {
     useCamStore.getState().removeGeometryFolder(folderId)
     expect(useCamStore.getState().project.geometry).toHaveLength(0)
     expect(useCamStore.getState().project.geometryFolders ?? []).toHaveLength(0)
+  })
+})
+
+describe('WO-3388 slice 7: the card\'s Picked surface never takes a modeled body as its datum', () => {
+  const refusal = 'that face belongs to a modeled body'
+  beforeEach(() => {
+    useCamStore.setState({ project: makeProject({ geometry: [hostileModelGeo()] }) })
+  })
+
+  it('a face the viewport flags as a model face is refused by name', async () => {
+    expect(await datumOfFace({ geoId: 'mg1', index: 0, surfaceType: 0, isModelFace: true }))
+      .toEqual({ error: expect.stringContaining(refusal) })
+  })
+
+  it('a flat face on a model-origin row is refused by its origin, even without the flag', async () => {
+    expect(await datumOfFace({ geoId: 'mg1', index: 0, surfaceType: 0 }))
+      .toEqual({ error: expect.stringContaining(refusal) })
   })
 })

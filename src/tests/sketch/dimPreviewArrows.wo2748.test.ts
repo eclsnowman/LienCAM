@@ -44,7 +44,7 @@ describe('WO-2748 real toolOverlay -> painter -> committed layer', () => {
       const heads = arrows(preview.lines)
       expect(heads.length).toBeGreaterThan(0)
       const layer = new SketchLayer(() => wpp)
-      layer.update({ id: 'sk', layerId: 'L', entities, constraints: [], solveStatus: null,
+      layer.update({ id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [], solveStatus: null,
         dimensions: [{ ...placement.plan, id: 'dim', driving: true, labelAnchor: placement.labelAnchor }] },
       { selectedIds: new Set(), glyphsVisible: false, editingId: null })
       const committed = layer.group.children.find(o => o.name === '__dim_dim') as THREE.LineSegments
@@ -104,7 +104,7 @@ describe('WO-2748 real toolOverlay -> painter -> committed layer', () => {
       const q = project(new THREE.Vector3(p.x, p.y, z))
       return { x: q.x, y: q.y }
     })
-    layer.update({ id: 'sk', layerId: 'L', entities, constraints: [], solveStatus: null,
+    layer.update({ id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [], solveStatus: null,
       dimensions: [{ ...placement.plan, id: 'dim', driving: true, labelAnchor: placement.labelAnchor }] },
     { selectedIds: new Set(), glyphsVisible: false, editingId: null }, offset)
     layer.group.updateMatrixWorld(true)

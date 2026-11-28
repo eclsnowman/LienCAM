@@ -482,7 +482,8 @@ describe('WO-2677: explicitly assigned macro buttons follow controller output re
     const onChange = (mut: (machine: MachineConfig) => MachineConfig) => { configured = mut(configured) }
     render(<OutputsSection machine={configured} onChange={onChange} />)
     const inverse = screen.getByRole('checkbox', { name: 'output 2 pin negate' })
-    expect(inverse.getAttribute('data-tooltip')).toBe('Negate - the signal is active low')
+    // 11-05 repin (#552, Architect ruling): the hover is the kit's, read where it sits (the box's [data-tooltip] holder), same words
+    expect(inverse.closest('[data-tooltip]')?.getAttribute('data-tooltip')).toBe('Negate - the signal is active low')
     fireEvent.click(inverse)
     expect(configured.controllerDefinition!.outputs.map(o => o.pin)).toEqual([
       { port: 1, pin: 17, negate: false }, { port: 1, pin: 17, negate: true },

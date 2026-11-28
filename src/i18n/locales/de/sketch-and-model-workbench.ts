@@ -4,6 +4,37 @@
 import type { Translation } from '../../index'
 
 const sketchAndModelWorkbench: Translation<'sketch-and-model-workbench'> = {
+  "SketchDrawValueInput": {
+    "sweep": "Winkel",
+    "module": "Modul"
+  },
+  "SketchPatternValueBox": {
+    "count": "Anzahl",
+    "step": "Schritt",
+    "spacing": "Abstand"
+  },
+  "MoveHoleEntry": {
+    "picked": "Gewählte Bohrung",
+    "axes": "X, Y, Z",
+    "movesBy": "Verschiebt um",
+    "refused": "Bohrung kann nicht verschoben werden: {{value1}}."
+  },
+  "ReferenceImageCard": {
+    "picture": "Bild",
+    "pictureSummary": "{{opacity}} % deckend",
+    "place": "Lage",
+    "size": "Größe",
+    "flippedH": "H gespiegelt",
+    "flippedV": "V gespiegelt",
+    "locked": "gesperrt",
+    "move": "Verschieben nach...",
+    "moveHint": "Das Bild auf eine andere Ebene oder ebene Fläche legen.",
+    "lockedHint": "Maßstab ist gesperrt. Zum Kalibrieren entsperren.",
+    "calibrateHint": "Die Größe aus einem bekannten Abstand im Bild setzen."
+  },
+  "SketchChrome": {
+    "finish": "Fertigstellen"
+  },
   "ModelWorkspaceHeader": {
     "designTree": "Strukturbaum",
     "doubleClickToRenameThisModel": "Doppelklick zum Umbenennen dieses Modells",
@@ -13,9 +44,13 @@ const sketchAndModelWorkbench: Translation<'sketch-and-model-workbench'> = {
   },
   "DialogShell": {
     "apply": "Übernehmen",
-    "cancel": "Abbrechen"
+    "cancel": "Abbrechen",
+    "notReady": "Noch nicht: zuerst die Felder oben ausfüllen.",
+    "applying": "Wird übernommen; bitte warten."
   },
   "ExtrudeDialog": {
+    "wholeSketchOnly": "Diese Skizze hat ein Profil, es wird ganz verwendet.",
+    "keepOneRegion": "Mindestens einen Bereich behalten.",
     "editExtrude": "Extrusion bearbeiten",
     "extrude3": "Extrusion",
     "stopPicking": "Auswahl beenden",
@@ -155,6 +190,26 @@ const sketchAndModelWorkbench: Translation<'sketch-and-model-workbench'> = {
     "vertical": "Vertikal",
     "tangent": "Tangential"
   },
+  "FormPanel": {
+    "finishForm": "Form fertigstellen"
+  },
+  "ReliefPanel": {
+    "applyRelief": "Relief fertigstellen"
+  },
+  "SolidsWorkbenchPage": {
+    "clickABasePlaneXYXZOrYZOr": "Ebene Fläche oder Ebene anklicken, um die Skizze zu beginnen.",
+    "clickABasePlaneVisibleConstructionPlaneOrFlat": "Ebene oder ebene Fläche anklicken, um die Skizze zu beginnen.",
+    "holeClickAFace": "Fläche anklicken, um die Bohrung zu platzieren",
+    "pickAPlaneOrAFlatFaceForThe": "Ebene oder ebene Fläche anklicken, um die Skizze zu beginnen.",
+    "clickWhereThePictureGoes": "Ziel für das Bild wählen",
+    "faceOnClickToPlaceIt": "{{faceLabel}} an {{ownerLabel}}",
+    "armedForSelectionClickToPlaceItOn": "Bild: {{readout}}",
+    "armedForSelectionFaceOnClickToPlaceIt": "Bild: {{faceLabel}}",
+    "pictureFacePlane": "Ebene von {{name}}",
+    "putItOnTheXYPlane": "Auf die XY-Ebene legen.",
+    "formOpened": "Form: Punkte ziehen, dann Form fertigstellen.",
+    "reliefOpened": "Relief: Bild und Tiefe einstellen, dann Relief fertigstellen."
+  },
   "AgentCommands": {
     "setParameter": "Agent: {{name}} = {{expression}} setzen",
     "extrude": "Agent: Extrudieren",
@@ -164,6 +219,16 @@ const sketchAndModelWorkbench: Translation<'sketch-and-model-workbench'> = {
     "fillet": "Agent: Abrundung",
     "chamfer": "Agent: Fase",
     "hole": "Agent: Bohrung"
+  },
+  "DefeatureDialog": {
+    "busyApplying": "Bitte warten: das Entfernen läuft.",
+    "declinedReason": "Abgelehnt: {{reason}}"
+  },
+  "SectionControls": {
+    "turnOnFirst": "Zuerst den Schnitt einschalten."
+  },
+  "WorkbenchDisplayMode": {
+    "projection": "Projektion"
   }
 }
 

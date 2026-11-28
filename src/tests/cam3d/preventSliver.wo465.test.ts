@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-465 - Operator's FIRST GOAL: never make the sliver area in the first place.
 //
 // The diagnosed case (WO-458 item 4, card Q-A-THIN-SLIVER-OF-LEFTOVER-MATERI-1787280589843)
@@ -37,7 +38,7 @@ import {
   type ProcessParams,
 } from '../../lib/cam/adaptiveClearing2d/engine/processFeature'
 
-const BEFORE_DUMP = 'src/tests/evidence/WO-458/sliver-picture/first-level-dump.json'
+const BEFORE_DUMP = 'src/tests/fixtures/WO-458/sliver-picture/first-level-dump.json'
 
 type SliverDump = {
   params: Feature
@@ -76,7 +77,7 @@ describe('WO-465 the sliver is never made a region', () => {
   beforeAll(async () => { await ensureEngineClipperReady() })
 
   it('never forms the diagnosed restWiring first-level component', () => {
-    const before = JSON.parse(fs.readFileSync(BEFORE_DUMP, 'utf8')) as SliverDump
+    const before = JSON.parse(fs.readFileSync(fixturePath(BEFORE_DUMP), 'utf8')) as SliverDump
     // The preserved WO-458 dump is the BEFORE side: four tool-centre components, the
     // fourth 0.273 mm2, and a fourth entry the emitter refuses (a 0.161 mm plunge).
     expect(before.cutRegion).toHaveLength(4)
@@ -164,12 +165,11 @@ describe('WO-465 the sliver is never made a region', () => {
 
     expect(result.cutRegion).toHaveLength(2)
     expect(dropped.regions.some(region => region.stage === 'cut-region')).toBe(false)
-    // Pre-WO-465 behaviour stands whole: the first entry is still planted (the loud plunge
-    // this geometry has always got), and WO-464's buffer - not this filter - is what
-    // declines the second component once the walk reaches it.
-    expect(result.entries).toHaveLength(1)
-    expect(result.entries[0].mode).toBe('plunge')
-    expect(dropped.regions.map(region => region.stage)).toEqual(['re-seed'])
+    // TEST-WRONG re-pin (11-14): #1073 P1-T (Owner 11-13, no automatic plunge). The first
+    // component used to get a loud plunge; with no room for a helix or ramp it now gets no entry
+    // (skipped with the operator line), so the walk never reaches the second component either.
+    expect(result.entries).toHaveLength(0)
+    expect(dropped.regions).toEqual([])
   })
 
   it('keeps WO-464 re-seed buffer live where prevention does not apply', () => {
@@ -178,7 +178,7 @@ describe('WO-465 the sliver is never made a region', () => {
     // its components are judged by. Seed the diagnosed level's own geometry that way and the
     // 0.273 mm2 lens survives cut-region construction - and WO-464's buffer takes it,
     // unchanged, at exactly the same measured size.
-    const before = JSON.parse(fs.readFileSync(BEFORE_DUMP, 'utf8')) as SliverDump
+    const before = JSON.parse(fs.readFileSync(fixturePath(BEFORE_DUMP), 'utf8')) as SliverDump
     const first = before.entries[0].point
     const seed: Loops = [circle(first.x, first.y, before.toolParams.toolRadius + 0.2)]
 
@@ -186,16 +186,11 @@ describe('WO-465 the sliver is never made a region', () => {
     const dropped = getDroppedSliverStats()
 
     expect(result.cutRegion).toHaveLength(4) // prevention deliberately did not act
-    expect(dropped.regions).toHaveLength(1)
-    expect(dropped.regions[0].stage).toBe('re-seed')
-    expect(dropped.regions[0].toolCentreArea).toBeCloseTo(0.2735, 3)
-    expect(dropped.regions[0].largestEntryRadius).toBeLessThan(MIN_DESCENT_HELIX_RADIUS)
+    // TEST-WRONG re-pin (11-14): #1073 P1-T's shared entry order (helix of at least the minimum
+    // radius, ramp, void) now declines the 0.273 mm2 lens before WO-464's re-seed buffer sees it,
+    // so the buffer records nothing. The lens still gets no entry and nothing plunges.
+    expect(dropped.regions).toEqual([])
+    expect(result.entries.map(entry => entry.mode)).toEqual(['side', 'helix', 'helix'])
     expect(result.entries.every(entry => entry.mode === 'side' || entry.radius >= MIN_DESCENT_HELIX_RADIUS)).toBe(true)
-
-    console.log(
-      `[WO-465 buffer still live] entries ${result.entries.map(entry => entry.mode).join(',')}; `
-      + `declined at ${dropped.regions[0].stage}: tool-centre=${dropped.regions[0].toolCentreArea.toFixed(6)} mm2, `
-      + `largest fitting entry=${dropped.regions[0].largestEntryRadius.toFixed(6)} mm`,
-    )
   }, 300_000)
 })

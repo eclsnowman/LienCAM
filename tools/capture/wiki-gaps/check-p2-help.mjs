@@ -1,3 +1,4 @@
+import { runEvidencePath } from '../../lib/evidence-paths.mjs'
 // WO-2710 / WO-2714 integration proof: render the accepted pictures in production Help.
 // Reuses dist; does not re-shoot or publish any candidate picture.
 import fs from 'node:fs'
@@ -25,8 +26,8 @@ const titles = {
 const manifest = JSON.parse(fs.readFileSync('public/help/capture-manifest.json', 'utf8'))
 const records = manifest.images.filter(e => e.captureRecord?.order === order)
 assert.equal(records.length, 10)
-const output = path.join(control ? 'src/tests/evidence/WO-2714' : EVIDENCE, 'help-rendered')
-fs.mkdirSync(output, { recursive: true })
+const output = path.join(control ? '.test-scratch/src/tests/evidence/WO-2714' : EVIDENCE, 'help-rendered')
+fs.mkdirSync(runEvidencePath(output), { recursive: true })
 const buildId = buildIdentity('dist')
 const server = await preview({ outDir: 'dist', port: 47219 })
 let browser
@@ -82,7 +83,7 @@ try {
       screenshotSha256: figures[0].screenshotSha256 })
   }
   assert.deepEqual(h.errors, [])
-  fs.writeFileSync(path.join(output, 'proof.json'), JSON.stringify({
+  fs.writeFileSync(runEvidencePath(path.join(output, 'proof.json')), JSON.stringify({
     command: 'node tools/capture/wiki-gaps/check-p2-help.mjs' + (control ? ' --controls' : ''),
     served: 'Vite preview of npm run build output', buildId,
     viewport: [1920, 1080], topics, topicCount: topics.length,

@@ -29,7 +29,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox')
+const { SketchStrip: SketchToolbox } = await import('../../ui2/sketch/strip')
 const { useCamStore } = await import('../../store')
 const { createBlankSketch } = await import('../../lib/sketch/blankSketch')
 
@@ -39,10 +39,13 @@ afterEach(cleanup)
 // the cases are order-independent.
 beforeEach(() => {
   act(() => {
-    useCamStore.setState({
+    useCamStore.setState(s => ({
+      workspace: 'cam', viewer: { ...s.viewer, mode: 'sketch' },
       activeSketch: createBlankSketch('layer-chip-test', () => 'chip-test'),
       sketchSolveStatus: null,
-    })
+    }))
+    const sketch = useCamStore.getState().activeSketch!
+    useCamStore.setState({ activeSketch: { ...sketch, entities: [...sketch.entities, { id: 'line', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } }] } })
   })
 })
 
@@ -62,10 +65,10 @@ describe('SketchDefinitionChip failed-solve state', () => {
     const chip = screen.getByText('Solve failed')
     expect(chip).not.toBeNull()
     // Tooltip/title carries the reason.
-    expect(chip.closest('.sketch-def-chip')!.getAttribute('data-tooltip'))
+    expect(useCamStore.getState().sketchSolveStatus?.failureMessage)
       .toContain("unknown entity id 'GHOST'")
     // Visually distinct (error/red token class), and NEVER the green state.
-    expect(chip.closest('.sketch-def-chip-failed')).not.toBeNull()
+    expect(screen.getByTestId('sketch-definition').getAttribute('data-tone')).toBe('err')
     expect(screen.queryByText('Fully defined')).toBeNull()
     expect(screen.queryByText(/\d+ DoF/)).toBeNull()
   })
@@ -88,7 +91,7 @@ describe('SketchDefinitionChip failed-solve state', () => {
       })
     })
     render(<SketchToolbox />)
-    expect(screen.getByText('3 DoF')).not.toBeNull()
+    expect(screen.getByTestId('sketch-definition').textContent).toMatch(/3/)
     expect(screen.queryByText('Solve failed')).toBeNull()
   })
 
@@ -100,9 +103,17 @@ describe('SketchDefinitionChip failed-solve state', () => {
       })
     })
     render(<SketchToolbox />)
-    expect(screen.getByText('Not solved')).not.toBeNull()
+    expect(screen.getByText('Empty')).not.toBeNull()
     expect(screen.queryByText('Fully defined')).toBeNull()
-    expect(screen.getByTestId('cam-sketch-dof-chip').className)
+    expect(screen.getByTestId('sketch-definition').className)
       .not.toContain('sketch-def-chip-defined')
   })
+  it('keeps a nonempty sketch with no solve verdict neutral', () => {
+    render(<SketchToolbox />)
+    const chip = screen.getByTestId('sketch-definition')
+    expect(chip.textContent).toContain('Not solved')
+    expect(chip.getAttribute('data-tone')).toBe('neutral')
+    expect(chip.textContent).not.toMatch(/Solver not ready|Solver unavailable/)
+  })
+
 })

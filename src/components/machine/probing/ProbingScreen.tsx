@@ -8,7 +8,7 @@ const probeText = textFor('probing-screens')
 // only draw it.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check } from 'lucide-react'
+import { Check } from '../controlIcons'
 import { DisclosureSection } from '../../ui/DisclosureSection'
 import { ProbeStepPicture, meshHeightColor, pictureLayout, probeAt, type PictureMode, type PictureProgress } from './ProbeStepPicture'
 import { moveLength, type P3, type ProbeScene, type ProbeStep, type StepMove } from './probeScene'
@@ -38,7 +38,11 @@ function useBoxSize<T extends HTMLElement>(): [React.RefObject<T | null>, { w: n
     const el = ref.current
     if (!el) return
     const read = () => {
-      const r = el.getBoundingClientRect()
+      // M9 (the 3840 census): the picture is drawn in the box's own CSS pixels. Under the app's scale
+      // (zoom 1.5 at 3840) the window-space box is 1.5 times larger, which drew the side view too wide
+      // and pushed the top view and its caption off the card; the layout size is the box's own.
+      const b = el.getBoundingClientRect()
+      const r = el.offsetWidth > 0 && el.offsetHeight > 0 ? { width: el.offsetWidth, height: el.offsetHeight } : b
       if (r.width > 0 && r.height > 0) setSize((s) => (Math.abs(s.w - r.width) < 1 && Math.abs(s.h - r.height) < 1 ? s : { w: r.width, h: r.height }))
     }
     read()

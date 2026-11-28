@@ -341,6 +341,10 @@ export interface ReachedFinishRunsInput extends AirFeedOverRemovedStockInput {
   clearanceZ: number;
   /** Feed of the plunge that re-enters a kept run. */
   plungeFeed: number;
+  /** Spec ST8, the operation's own setting (owner 2026-11-18: "By default it recuts it and
+   *  there's a setting to allow you to skip it"): an earlier ROUGH counts too, with any tool
+   *  size. Absent or false: only a bigger earlier finish counts, exactly as before. */
+  earlierRoughsCount?: boolean;
 }
 
 export interface ReachedFinishRunsResult {
@@ -358,13 +362,17 @@ const isEntry = (move: ToolpathMove): boolean => move.type === 'feed' && (move.r
 const FINISH_3D_TYPES: ReadonlySet<OperationType> = new Set<OperationType>(
   ['parallel_3d', 'scallop_3d', 'steep_shallow_3d', 'pencil_3d', 'waterline_3d']);
 
+/** A rough-finished run is left out only when cutting it takes this many times the moves that replace it. */
+const ROUGH_SKIP_MIN_GAIN = 2;
+
 /**
  * WO-3136 (owner D5, 2026-10-28 "Build it as described"): a smaller 3D finish
  * skips surface a BIGGER finish already cut to tolerance, so it only cuts what
  * the big tool could not reach. After a rough that left stock-to-leave, it
  * still cuts everything: that allowance is real material. Only an earlier
  * enabled, generated 3D finish whose tool is strictly bigger counts; a rough
- * (even one cut to size) or a same-size or smaller finish never drops a run,
+ * (even one cut to size, unless the Scallop setting "Skip rough-finished
+ * areas" is on) or a same-size or smaller finish never drops a run,
  * and still feeds the link lowering and air feeds exactly as before.
  *
  * Modelled on skipAirOnlyPasses (src/lib/cam/restAir2d.ts). A run of this
@@ -383,9 +391,13 @@ export function dropFinishRunsEarlierSweepsReached(input: ReachedFinishRunsInput
   const { moves, tool, remaining, toleranceMm, clearanceZ, plungeFeed } = input;
   const unchanged: ReachedFinishRunsResult = { moves: [...moves], candidates: 0, dropped: 0 };
   if (!(toleranceMm > 0) || !(plungeFeed > 0) || !Number.isFinite(clearanceZ)) return unchanged;
+  // With the setting on, a rough's sweeps are read by the same certificate: where they left the
+  // surface within this finish's tolerance the run is dropped, where they left stock it is kept.
   const biggerFinishes = (input.preceding ?? []).filter(p => p.enabled && p.status === 'ready'
-    && p.toolpathMoves?.length && p.operationType !== undefined && FINISH_3D_TYPES.has(p.operationType)
-    && p.tool !== undefined && p.tool.diameter > tool.diameter + ROUND_OFF_MM);
+    && p.toolpathMoves?.length && p.operationType !== undefined && p.tool !== undefined
+    && (FINISH_3D_TYPES.has(p.operationType)
+      ? p.tool.diameter > tool.diameter + ROUND_OFF_MM
+      : input.earlierRoughsCount === true));
   if (biggerFinishes.length === 0) return unchanged;
   const cutter = toolToCutterSpec(tool);
   if (cutter.kind === 'vbit') return unchanged;
@@ -409,26 +421,49 @@ export function dropFinishRunsEarlierSweepsReached(input: ReachedFinishRunsInput
   }
 
   const dropEndAt = new Map<number, number>();
+  /** Runs that end where they began: left out with nothing in their place. */
+  const closed = new Set<number>();
   let dropped = 0;
   for (let first = 1; first < moves.length; first++) {
     if (!reached[first]) continue;
     let last = first;
     let length = 0;
+    let cutMinutes = 0;
     for (;; last++) {
       const from = moves[last - 1], to = moves[last];
-      length += Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+      const step = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+      length += step;
+      const feed = (to as { feed?: number }).feed;
+      cutMinutes += feed !== undefined && feed > 0 ? step / feed : 0;
       if (last + 1 >= moves.length || !reached[last + 1]) break;
     }
-    if (length >= cutter.diameter) {
-      // The entry that leads only into this run goes with it, when it is proven too.
-      let start = first;
-      let entry = first - 1;
-      while (entry > 0 && isEntry(moves[entry])) entry--;
-      if (entry < first - 1 && moves[entry].type === 'rapid') {
-        let proven = true;
-        for (let at = entry + 1; at < first && proven; at++) proven = proof(moves[at - 1], moves[at]);
-        if (proven) start = entry + 1;
+    // The entry that leads only into this run goes with it, when it is proven too.
+    let start = first;
+    let entry = first - 1;
+    while (entry > 0 && isEntry(moves[entry])) entry--;
+    if (entry < first - 1 && moves[entry].type === 'rapid') {
+      let proven = true;
+      for (let at = entry + 1; at < first && proven; at++) proven = proof(moves[at - 1], moves[at]);
+      if (proven) start = entry + 1;
+    }
+    const from = moves[start - 1], to = moves[last], after = moves[last + 1];
+    // The program carries on from the run's end, by a cut or by a rapid below the link plane.
+    const cutsOn = after !== undefined && !(after.type === 'rapid' && after.z >= liftZ - LIFT_EPS_MM);
+    let drop = length >= cutter.diameter;
+    if (drop && input.earlierRoughsCount === true && cutsOn) {
+      if (from.z < liftZ - LIFT_EPS_MM) {
+        // The tool is down and the program carries on from the run's end. Any travel put in the
+        // run's place is routed again by the shared link contract, which answers with a hop or a
+        // lift, and a lift must never be added. So the run goes only when it ends where it began
+        // and nothing has to replace it; otherwise it is cut as before.
+        drop = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) <= LIFT_EPS_MM;
+        if (drop) closed.add(start);
+      } else {
+        // The tool arrives from above anyway: one plunge replaces another, at the run's far end.
+        drop = cutMinutes > ROUGH_SKIP_MIN_GAIN * Math.max(0, liftZ - to.z) / plungeFeed;
       }
+    }
+    if (drop) {
       dropEndAt.set(start, last);
       dropped += last - start + 1;
     }
@@ -442,6 +477,10 @@ export function dropFinishRunsEarlierSweepsReached(input: ReachedFinishRunsInput
     const end = dropEndAt.get(index);
     if (end === undefined) {
       out.push(moves[index]);
+      continue;
+    }
+    if (closed.has(index)) {
+      index = end;
       continue;
     }
     const from = out[out.length - 1];

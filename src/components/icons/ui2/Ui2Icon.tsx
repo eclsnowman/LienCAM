@@ -1,4 +1,4 @@
-import { ui2IconSvg } from './index'
+import { ui2IconMarkup } from './index'
 import './ui2Icon.css'
 
 export interface Ui2IconProps {
@@ -18,7 +18,7 @@ export function Ui2Icon({ id, size, className }: Ui2IconProps) {
       height={size}
       aria-hidden="true"
       focusable="false"
-      dangerouslySetInnerHTML={{ __html: ui2IconSvg(id) }}
+      dangerouslySetInnerHTML={ui2IconMarkup(id)}
     />
   )
 }

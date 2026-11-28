@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // WO-1540: operator notices from deep inside the adaptive-clearing engine.
 //
 // processFeature and emitFeature are synchronous and thousands of lines deep; threading a

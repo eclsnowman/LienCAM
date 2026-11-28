@@ -95,6 +95,10 @@ function harness(options: { mingw?: boolean; platform?: string; arch?: string; p
       if (id === 'node:path') return path
       if (id === 'node:fs') return disk
       if (id === 'node:fs/promises') return asyncDisk
+      if (id === './userDataFs.cjs') {
+        const data = electronMainRequire(id)
+        return { ...data, writeFileAtomic: (file: string, bytes: string | Uint8Array) => data.writeFileAtomic(hostPath(file), bytes) }
+      }
       if (id === 'electron') return { app, ipcMain: { handle: vi.fn(), on: vi.fn() }, protocol: { registerSchemesAsPrivileged: vi.fn() } }
       if (id === 'node:net') return { createConnection: () => {
         const socket = Object.assign(new EventEmitter(), { destroy: vi.fn(), setTimeout: vi.fn() })

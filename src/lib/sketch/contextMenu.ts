@@ -55,6 +55,63 @@ export interface ContextMenuItem {
   /** Render a separator line above this item. */
   separatorBefore?: boolean
   disabled?: boolean
+  /** Which sideways flyout the item lives in (groupSketchContextMenu); none = top level. */
+  group?: SketchMenuGroup
+}
+
+/** The flyouts a long menu folds into (the owner, 11-02: the selection menu ran ~25 rows off the page). */
+export type SketchMenuGroup = 'constrain' | 'create' | 'edit' | 'pattern' | 'modify' | 'transform'
+
+export const SKETCH_MENU_GROUP_LABELS: Readonly<Record<SketchMenuGroup, string>> = {
+  constrain: 'Constrain', create: 'Create', edit: 'Edit', pattern: 'Pattern', modify: 'Modify', transform: 'Transform',
+}
+
+/** A top-level row: one item, or a flyout holding a group's items. */
+export type SketchMenuEntry =
+  | { kind: 'item'; item: ContextMenuItem; separatorBefore?: boolean }
+  | { kind: 'group'; id: SketchMenuGroup; label: string; items: ContextMenuItem[]; separatorBefore?: boolean }
+
+/** Constraint rows stay at the top level up to this many; more fold into "Constrain ›". */
+const INLINE_CONSTRAINTS = 3
+
+/** Fold the flat menu into top-level rows: ungrouped items stay, each group becomes one flyout at
+ *  the place its first item had (a group of up to three constraints stays inline). Item order and
+ *  ids are kept, so every item is still reachable exactly once. */
+export function groupSketchContextMenu(items: readonly ContextMenuItem[]): SketchMenuEntry[] {
+  const counts = new Map<SketchMenuGroup, number>()
+  for (const it of items) if (it.group) counts.set(it.group, (counts.get(it.group) ?? 0) + 1)
+  const inline = (g: SketchMenuGroup | undefined) => g === undefined || (g === 'constrain' && (counts.get(g) ?? 0) <= INLINE_CONSTRAINTS)
+  const out: SketchMenuEntry[] = []
+  const open = new Map<SketchMenuGroup, Extract<SketchMenuEntry, { kind: 'group' }>>()
+  let prevGroup: SketchMenuGroup | undefined | null = null
+  for (const it of items) {
+    if (inline(it.group)) {
+      // a rule between inline constraints and what follows, as the flat menu drew
+      const sep = out.length > 0 && (it.separatorBefore === true || (prevGroup !== it.group && prevGroup !== null))
+      out.push({ kind: 'item', item: { ...it, separatorBefore: false }, separatorBefore: sep })
+      prevGroup = it.group
+      continue
+    }
+    const g = it.group!
+    let entry = open.get(g)
+    if (!entry) {
+      entry = { kind: 'group', id: g, label: SKETCH_MENU_GROUP_LABELS[g], items: [], separatorBefore: out.length > 0 && prevGroup !== null && (prevGroup === undefined || prevGroup === 'constrain') }
+      open.set(g, entry)
+      out.push(entry)
+      prevGroup = g
+    }
+    entry.items.push({ ...it, separatorBefore: entry.items.length > 0 && it.separatorBefore === true })
+  }
+  return out
+}
+
+/** The flyout a tool launcher belongs in. */
+function launcherGroup(tool: SketchToolId, empty: boolean): SketchMenuGroup | undefined {
+  if (tool === 'mirror' || tool.startsWith('pattern-')) return 'pattern'
+  if (tool === 'move' || tool === 'rotate' || tool === 'scale') return 'transform'
+  if (tool === 'project') return undefined
+  if (!empty) return 'modify'
+  return EMPTY_LAUNCHERS.indexOf(tool) < EMPTY_LAUNCHERS.indexOf(FIRST_MODIFY) ? 'create' : 'modify'
 }
 
 export interface ContextMenuArgs {
@@ -176,18 +233,20 @@ function buildBaseSketchContextMenu(args: ContextMenuArgs): ContextMenuItem[] {
           id: `constraint-${kind}`,
           label: constraintKindLabel(kind),
           action: { kind: 'apply-constraint', constraint: kind },
+          group: 'constrain',
         })
       }
     }
     if (hasRawEntities) {
       if (patternForSelection(sketch, selectedIds)) {
-        items.push({ id: 'edit-pattern', label: 'Edit pattern', action: { kind: 'edit-pattern' } },
-          { id: 'break-pattern', label: 'Break pattern', action: { kind: 'break-pattern' } })
+        items.push({ id: 'edit-pattern', label: 'Edit pattern', action: { kind: 'edit-pattern' }, group: 'pattern' },
+          { id: 'break-pattern', label: 'Break pattern', action: { kind: 'break-pattern' }, group: 'pattern' })
       }
       items.push({
         id: 'copy-selection',
         label: 'Copy (Ctrl+C)',
         action: { kind: 'copy-selection' },
+        group: 'edit',
         separatorBefore: items.length > 0,
       })
     }
@@ -196,11 +255,13 @@ function buildBaseSketchContextMenu(args: ContextMenuArgs): ContextMenuItem[] {
       label: 'Paste (Ctrl+V)',
       action: { kind: 'paste-selection' },
       separatorBefore: !hasRawEntities && items.length > 0,
+      group: 'edit',
     })
     items.push({
       id: 'delete-selection',
       label: hasCenterRefs && !hasRawEntities ? 'Delete owner (Del)' : 'Delete (Del)',
       action: { kind: 'delete-selection' },
+      group: 'edit',
     })
     // Construction and modify tools consume whole entities. Do not silently
     // reinterpret a point-site selection as its parent curve.
@@ -209,6 +270,7 @@ function buildBaseSketchContextMenu(args: ContextMenuArgs): ContextMenuItem[] {
         id: 'toggle-construction',
         label: 'Toggle construction (Q)',
         action: { kind: 'toggle-construction' },
+        group: 'edit',
       })
       // SKC-BLOCKS: group a selection of ordinary entities into a rigid block,
       // explode a single selected block, or open it for edit-in-place. Group/
@@ -223,23 +285,27 @@ function buildBaseSketchContextMenu(args: ContextMenuArgs): ContextMenuItem[] {
         if (selectedEntities.length === 1 && selectedBlocks.length === 1) {
           items.push({
             id: 'explode-block',
+            group: 'edit',
             label: 'Explode block',
             action: { kind: 'explode-block' },
             separatorBefore: true,
           })
           items.push({
             id: 'edit-block',
+            group: 'edit',
             label: 'Edit block',
             action: { kind: 'edit-block' },
           })
           items.push({
             id: 'insert-instance',
+            group: 'edit',
             label: 'Place another instance',
             action: { kind: 'insert-instance' },
           })
         } else if (selectedEntities.length >= 1 && selectedBlocks.length === 0) {
           items.push({
             id: 'group-block',
+            group: 'edit',
             label: 'Group into block',
             action: { kind: 'group-block' },
             separatorBefore: true,
@@ -252,6 +318,7 @@ function buildBaseSketchContextMenu(args: ContextMenuArgs): ContextMenuItem[] {
           label: seeds ? `${launcherLabel(tool)} with selection` : launcherLabel(tool),
           action: { kind: 'arm-tool', tool },
           separatorBefore: i === 0,
+          group: launcherGroup(tool, false),
         })
       })
     }
@@ -264,6 +331,7 @@ function buildBaseSketchContextMenu(args: ContextMenuArgs): ContextMenuItem[] {
     label: launcherLabel(tool),
     action: { kind: 'arm-tool', tool },
     separatorBefore: tool === FIRST_MODIFY || tool === 'project',
+    group: launcherGroup(tool, true),
   }))
   if (sketch === null) return launchers
   return [

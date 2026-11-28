@@ -59,6 +59,7 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { asNumber } from '../../../theme/viewportColors'
 import type { Vec3Like } from './TranslateGizmo'
+import { closestAxisParam } from '../inview/axisDrag'
 
 export interface FaceFrame {
   origin: Vec3Like
@@ -251,22 +252,6 @@ function buildHandleGeometry(): { group: THREE.Group; picker: THREE.Mesh } {
   group.add(picker)
 
   return { group, picker }
-}
-
-/** Closest point (as a signed distance along `axisDir` from `axisOrigin`) of
- *  a ray to an infinite 3D line -- the standard line-line closest-point
- *  formula. Returns null when the ray is nearly parallel to the axis
- *  (degenerate: an infinite family of equally-close points) rather than
- *  dividing by a near-zero denominator into a huge/NaN jump. */
-function closestAxisParam(rayOrigin: THREE.Vector3, rayDir: THREE.Vector3, axisOrigin: THREE.Vector3, axisDir: THREE.Vector3): number | null {
-  const b = rayDir.dot(axisDir)
-  const denom = 1 - b * b
-  if (Math.abs(denom) < 1e-9) return null
-  const w0 = new THREE.Vector3().subVectors(rayOrigin, axisOrigin)
-  const d = rayDir.dot(w0)
-  const e = axisDir.dot(w0)
-  const tAxis = (e - b * d) / denom
-  return tAxis
 }
 
 export function PushPullGizmo({

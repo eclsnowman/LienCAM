@@ -42,11 +42,11 @@ describe('WO-2495 Form status stays above the footer actions', () => {
     const noApply = useFormStore.getState().notice
     expect(noApply).toBe('Thicken closes an open form; this form has no opening')
     expect(screen.getByTestId('form-notice').textContent).toBe(noApply)
-    expect(screen.getByTestId('form-notice').title).toBe(noApply)
+    expect(screen.getByTestId('form-notice').getAttribute('data-tooltip')).toBe(noApply)
     act(() => useFormStore.getState().selectAll())
     expect(screen.getByTestId('form-selection').textContent).toMatch(/^Selected: \d+ faces$/)
     expect(screen.getByTestId('form-notice').textContent).toBe(useFormStore.getState().notice)
-    expect(screen.getByTestId('form-notice').title).toBe(useFormStore.getState().notice)
+    expect(screen.getByTestId('form-notice').getAttribute('data-tooltip')).toBe(useFormStore.getState().notice)
   })
 
   it('preserves footer Cancel and Finish handlers and live status after folding and unfolding', () => {

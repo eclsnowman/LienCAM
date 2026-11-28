@@ -41,6 +41,8 @@ const CLICK_DRAG_THRESHOLD_SQ_PX = 25
 
 vi.mock('../../lib/viewport/CNCViewport', () => {
   class CNCViewport {
+    // Viewport.tsx hides the part selection outline while the Appearance panel is open (called on mount).
+    setSelectionHighlightHidden = vi.fn()
     referenceImageHost = vi.fn(() => ({ runtime: createFakeSceneRuntime(), canvas: document.createElement('canvas') }))
     // Direct (non-optional-chained) calls Viewport.tsx's own effects make —
     // must all exist as real functions or the mount throws (mirrors
@@ -66,6 +68,8 @@ vi.mock('../../lib/viewport/CNCViewport', () => {
     setAxesVisible = vi.fn()
     setSeedOutlineVisible = vi.fn()
     setMachineVisible = vi.fn()
+    setToolPartsVisible = vi.fn()
+    setFixturesVisible = vi.fn()
     setShadingMode = vi.fn()
     setSectionView = vi.fn()
     renderToolpath = vi.fn()

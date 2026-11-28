@@ -10,12 +10,26 @@
 import { _electron as electron } from 'playwright'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+
+/** End a process and every child it started (Windows keeps GPU/utility children). */
+function killTree(pid) {
+  if (!pid) return
+  try {
+    if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
+    else execFileSync('pkill', ['-KILL', '-P', String(pid)], { stdio: 'ignore' })
+  } catch { /* already gone */ }
+  try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
+}
+
+const CLOSE_WAIT_MS = 10_000
 
 export const WIDTH = 1920
 export const HEIGHT = 1080
 
 export class Journey {
-  constructor({ appPath, outDir, shots, offline = false }) {
+  constructor({ appPath, outDir, shots, offline = false, closeWaitMs = CLOSE_WAIT_MS }) {
+    this.closeWaitMs = closeWaitMs
     this.appPath = appPath
     this.outDir = outDir
     this.shots = shots
@@ -73,7 +87,7 @@ export class Journey {
         // first window. Never let the initial update request race the route.
         ...(this.offline ? ['--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
           '--host-resolver-rules=MAP * ~NOTFOUND'] : [])],
-      env: { ...process.env, LIENCAM_USER_DATA_DIR: profileDir },
+      env: { ...process.env, LIENCAM_USER_DATA_DIR: profileDir, LIENCAM_TEST_HIDDEN_WINDOW: '1' },
       timeout: 120_000,
     })
     if (this.offline) {
@@ -105,13 +119,19 @@ export class Journey {
     page.on('crash', () => this.recordError('crash', 'renderer crashed'))
     await this.app.evaluate(({ BrowserWindow }, size) => {
       const window = BrowserWindow.getAllWindows()[0]
-      window.unmaximize()
+      // Restoring a native window can reveal it; hidden test windows are normal-sized already.
+      if (window.isMaximized()) window.unmaximize()
       window.setContentSize(size.width, size.height)
       window.center()
+      // P4-62: a window that was never shown does not paint on the dev box, so the first
+      // page.screenshot waits out its 30 s timeout. Shown at opacity 0 and without focus it paints
+      // and the operator sees nothing.
+      window.setOpacity(0)
+      window.showInactive()
     }, { width: WIDTH, height: HEIGHT })
     await page.waitForLoadState('domcontentloaded')
-    await page.bringToFront().catch(() => {})
-    await page.getByTestId('mode-tab-setup').waitFor({ timeout: 90_000 })
+    // B3 (beta-rc1): the app renders the New UI only (src/App.tsx); its workspace tabs are ui2-tab-*.
+    await page.getByTestId('ui2-tab-setup').waitFor({ timeout: 90_000 })
     await page.waitForTimeout(1_500)
     this.log(`WINDOW ${JSON.stringify(await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))}`)
     return page
@@ -121,9 +141,88 @@ export class Journey {
     if (!this.app) return
     this.log('CLOSE app')
     const app = this.app
+    const page = this.page
     this.app = null
     this.page = null
-    await app.close().catch((error) => this.log(`close failed: ${error}`))
+    // Beta freeze 11-27: closing a window with a project open asks the page the
+    // save-changes question, and nothing in a smoke answers it, so a bare
+    // app.close() waited forever (G1 hung at "CLOSE app" twice). Close is bounded:
+    // ask politely, then destroy the windows (no question), then kill the process.
+    const settle = (promise, ms) => {
+      let timer
+      return Promise.race([
+        promise.then(() => true, (error) => { this.log(`close failed: ${error}`); return true }),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms) }),
+      ]).finally(() => clearTimeout(timer))
+    }
+    // Quit the way a user does, so the app's own leave path writes its pending save (deferredSave
+    // flushes on pagehide; userSpaceStorage journals an unfinished write for the next boot):
+    // app.quit(), then answer the app's own "Save changes?" question with Discard (the project
+    // close question, electron/projectWindow.cjs, comes before any unload hook). No window is
+    // destroyed and nothing is killed while the app is still writing. Only an app that has not
+    // exited 30 s after the answer has its whole process tree ended, and close() throws if the
+    // process is still there after that, so a relaunch never shares a held profile.
+    if (page) {
+      const child = app.process()
+      let exitedNow = !child || child.exitCode !== null || child.signalCode !== null
+      const exited = exitedNow ? Promise.resolve(true) : new Promise((resolve) => child.once('exit', () => { exitedNow = true; resolve(true) }))
+      let vetoed = false
+      page.on('dialog', (dialog) => { if (dialog.type() === 'beforeunload') { vetoed = true; dialog.accept().catch(() => {}) } })
+      await new Promise((resolve) => setTimeout(resolve, 1_500)) // the deferred save's idle write (<= 1 s)
+      await settle(app.evaluate(({ app: electronApp }) => { setTimeout(() => electronApp?.quit(), 0) }), 5_000)
+      const discard = () => page.locator('.modal-backdrop').getByRole('button', { name: 'Discard', exact: true }).first()
+      const deadline = Date.now() + 30_000
+      let answered = false
+      while (!exitedNow && Date.now() < deadline) {
+        if (!answered && await discard().isVisible().catch(() => false)) {
+          this.log('CLOSE answered the save-changes question: Discard')
+          await discard().click({ timeout: 2_000 }).catch(() => {})
+          answered = true
+        }
+        // An unload veto cancels that quit; once it is answered, quit again (a user's second try).
+        if (vetoed) {
+          vetoed = false
+          await settle(app.evaluate(({ app: electronApp }) => { setTimeout(() => electronApp?.quit(), 0) }), 5_000)
+        }
+        await settle(exited, 250)
+      }
+      if (!exitedNow) {
+        this.log('CLOSE app still running 30 s after quit; ending its process tree')
+        killTree(child?.pid)
+        await settle(exited, 10_000)
+      }
+      if (!exitedNow) throw new Error('CLOSE: the app process is still running after quit and a tree kill')
+      await settle(app.close(), 5_000)
+      await new Promise((resolve) => setTimeout(resolve, 1_000)) // let the OS release the profile
+      return
+    }
+    // No page (a launch whose window never came up): close, destroy, kill as before, and then
+    // the same exit wait, so a retry never launches while the old process holds the profile.
+    const wait = this.closeWaitMs
+    const proc = app.process()
+    await (async () => {
+      const closing = app.close()
+      if (await settle(closing, wait)) return
+      this.log(`CLOSE still waiting after ${wait} ms (save-changes question?); closing without it`)
+      await settle(app.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.destroy()
+      }), wait)
+      if (await settle(closing, wait)) return
+      this.log('CLOSE still waiting; killing the app process')
+      try { proc?.kill() } catch (error) { this.log(`kill failed: ${error}`) }
+      await settle(closing, wait)
+    })()
+    // A real ChildProcess has exitCode null while it runs (a test stand-in has none).
+    const running = () => proc && proc.exitCode === null && proc.signalCode === null
+    if (running()) {
+      const gone = new Promise((resolve) => proc.once('exit', () => resolve(true)))
+      if (!(await settle(gone, 10_000)) && running()) {
+        this.log('CLOSE app still running; ending its process tree')
+        killTree(proc.pid)
+        await settle(gone, 10_000)
+      }
+      if (running()) throw new Error('CLOSE: the app process is still running after close and a tree kill')
+    }
   }
 
   /**

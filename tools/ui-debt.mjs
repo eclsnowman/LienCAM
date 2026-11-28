@@ -1,3 +1,4 @@
+import { isMain } from './lib/is-main.mjs'
 // WO-3275 (UI M2 standard 13): the UI debt ratchet. Counts the patterns the redesign replaces
 // (M2-PLAN section 2) in the old screens, compares them with tools/ui-debt.json, and fails when
 // any count rises. Counts may only fall: an order that removes debt lowers the record with
@@ -12,7 +13,7 @@
 //        node tools/ui-debt.mjs --json     print the current counts
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const RECORD_PATH = join(REPO_ROOT, 'tools', 'ui-debt.json')
@@ -173,4 +174,4 @@ function main(argv) {
   return 0
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) process.exit(main(process.argv.slice(2)))
+if (isMain(import.meta.url)) process.exit(main(process.argv.slice(2)))

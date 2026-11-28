@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-1889: LienCAM finds the holes in the STLs real exporters write.
 //
 // WO-1846 proved the recogniser on clean, fine geometry. This order is about
@@ -28,10 +29,10 @@ import { sourceFacetIdsOf } from '../../mesh/edit';
 import { recognizeMeshFeatures, DEFAULT_FEATURE_OPTIONS } from '../../mesh/recognition';
 import type { MeshFeatureOptions } from '../../mesh/recognition';
 
-const DIR = 'src/tests/evidence/WO-1889';
+const DIR = 'src/tests/fixtures/WO-1889';
 
 function featuresOf(name: string, options: MeshFeatureOptions = {}) {
-  const parsed = importStl(readFileSync(`${DIR}/${name}`));
+  const parsed = importStl(readFileSync(fixturePath(`${DIR}/${name}`)));
   return recognizeMeshFeatures(parsed.mesh, sourceFacetIdsOf(parsed.mesh), options);
 }
 

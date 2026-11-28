@@ -21,6 +21,22 @@ const REASON = 'sketch-and-model-workbench:SolidsWorkbenchPage.enterANumber' as 
 const NOT_READY: Availability = { ready: false, reason: REASON, lock: true }
 
 describe('WO-3280 Button', () => {
+  it('a migrated native button keeps its ref, disabled state and key handler', () => {
+    let button: HTMLButtonElement | null = null
+    const setButton = (el: HTMLButtonElement | null) => { button = el }
+    const press = vi.fn()
+    const key = vi.fn()
+    const { rerender } = render(<kit.Button native ref={setButton} disabled onClick={press} onKeyDown={key}>Apply</kit.Button>)
+    expect(button).toBe(screen.getByRole('button', { name: 'Apply' }))
+    expect(button!.disabled).toBe(true)
+    fireEvent.click(button!)
+    expect(press).not.toHaveBeenCalled()
+    rerender(<kit.Button native ref={setButton} onClick={press} onKeyDown={key}>Apply</kit.Button>)
+    button!.focus()
+    fireEvent.keyDown(button!, { key: 'Enter' })
+    expect(key).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(button)
+  })
   it('a momentary button is held (solid, sunk) only while the press lasts', () => {
     const onPress = vi.fn(), onRelease = vi.fn()
     render(<kit.Button kind="momentary" label="X+" onPress={onPress} onRelease={onRelease} testId="jog" />)
@@ -263,7 +279,7 @@ describe('WO-3280 ShowCard', () => {
     const rows = screen.getAllByRole('checkbox')
     expect(rows).toHaveLength(2)
     expect((rows[0] as HTMLInputElement).checked).toBe(true)
-    const swatch = rows[0].closest('li')?.querySelector('.kit-swatch') as HTMLElement
+    const swatch = rows[0].closest('.kit-showcard-row')?.querySelector('.kit-swatch') as HTMLElement
     expect(swatch.style.getPropertyValue('--kit-swatch')).toBe('var(--mv-cut)')
     fireEvent.click(rows[1])
     expect(onToggle).toHaveBeenCalledWith('rapid', true)
@@ -282,33 +298,37 @@ describe('WO-3280 ViewCube', () => {
 
   it('reports the picked view and nothing else', () => {
     const onView = vi.fn()
-    render(<kit.ViewCube onView={onView} faceLabels={faceLabels} style="shaded" onStyle={() => {}} testId="v" />)
+    render(<kit.ViewCube onView={onView} faceLabels={faceLabels} testId="v" />)
     fireEvent.click(screen.getByRole('button', { name: 'Front' }))
     expect(onView).toHaveBeenCalledWith('front')
-    expect(kit.VIEW_PRESETS.every(v => screen.getByRole('button', { name: faceLabels[v] }))).toBe(true)
+    // M3 (B2): the cube only turns the view; no style button beside it
+    expect(screen.queryByRole('button', { name: 'View style' })).toBeNull()
   })
 
-  it('the View style button opens a flyout of four styles, marks the current one and reports a pick', () => {
-    const onStyle = vi.fn()
-    render(<kit.ViewCube onView={() => {}} faceLabels={faceLabels} style="wireframe" onStyle={onStyle} testId="v" />)
-    const opener = screen.getByRole('button', { name: 'View style' })
-    expect(opener.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(opener)
-    const items = screen.getAllByRole('menuitemradio')
-    expect(items).toHaveLength(4)
-    expect(items.filter(i => i.getAttribute('aria-checked') === 'true').map(i => i.textContent)).toEqual(['Wireframe'])
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Hidden edges' }))
-    expect(onStyle).toHaveBeenCalledWith('hidden-edges')
-    expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0)
+  it('right-click offers every view, and the home view entries only when given', () => {
+    const onView = vi.fn()
+    const onSetHome = vi.fn()
+    const { rerender } = render(<kit.ViewCube onView={onView} faceLabels={faceLabels} onSetHome={onSetHome} testId="v" />)
+    fireEvent.contextMenu(screen.getByTestId('v'))
+    expect(screen.getAllByRole('menuitem').map(i => i.textContent)).toEqual(['Top', 'Front', 'Right', 'Bottom', 'Back', 'Left', 'Isometric', 'Set as home view'])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Isometric' }))
+    expect(onView).toHaveBeenLastCalledWith('iso')
+    expect(screen.queryAllByRole('menuitem')).toHaveLength(0)
+    const onHome = vi.fn()
+    rerender(<kit.ViewCube onView={onView} faceLabels={faceLabels} onSetHome={onSetHome} onHome={onHome} testId="v" />)
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Top' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Set as home view' }))
+    expect(onSetHome).toHaveBeenCalledTimes(1)
+    fireEvent.contextMenu(screen.getByTestId('v'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Home view' }))
+    expect(onHome).toHaveBeenCalledTimes(1)
   })
 
-  it('Escape folds the flyout and keeps focus on its button', () => {
-    render(<kit.ViewCube onView={() => {}} faceLabels={faceLabels} style="shaded" onStyle={() => {}} />)
-    const opener = screen.getByRole('button', { name: 'View style' })
-    fireEvent.click(opener)
-    fireEvent.keyDown(screen.getAllByRole('menuitemradio')[0], { key: 'Escape' })
-    expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0)
-    expect(document.activeElement).toBe(opener)
+  it('Escape closes the right-click menu', () => {
+    render(<kit.ViewCube onView={() => {}} faceLabels={faceLabels} testId="v" />)
+    fireEvent.contextMenu(screen.getByTestId('v'))
+    fireEvent.keyDown(screen.getAllByRole('menuitem')[0], { key: 'Escape' })
+    expect(screen.queryAllByRole('menuitem')).toHaveLength(0)
   })
 })
 
@@ -337,7 +357,9 @@ describe('WO-3280 gallery and sheet', () => {
     const css = readFileSync(join(ACTIONS_DIR, 'actions.css'), 'utf8')
     const defined = new Set([...tokenCss().matchAll(/(--[a-z0-9-]+):/g)].map(m => m[1]))
     const used = [...css.matchAll(/var\((--[a-z0-9-]+)/g)].map(m => m[1])
-    const local = new Set([...css.matchAll(/(--kit-[a-z0-9-]+)\s*:/g)].map(m => m[1]))
+    // A custom property this sheet sets itself (a kit --kit-* part or a state switch such as the
+    // jog face's --control-jog-face-*) is local: its values are held by the raw-colour check below.
+    const local = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map(m => m[1]))
     const unknown = [...new Set(used)].filter(v => !defined.has(v) && !v.startsWith('--kit-') && !local.has(v))
     expect(unknown).toEqual([])
     const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '')

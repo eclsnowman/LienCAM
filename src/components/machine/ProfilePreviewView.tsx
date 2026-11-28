@@ -1,8 +1,9 @@
+import { Button } from '../kit'
 import { catalogChildren } from './definition/catalogText'
 import { textFor, useText } from '../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { Check, FileSearch, X } from 'lucide-react'
+import { Check, FileSearch, X } from './controlIcons'
 import {
   describeChangeHeadline,
   describeProfileReplacementSummary,
@@ -146,10 +147,10 @@ export function ProfilePreviewView({
       data-replacement-source={preview.replacementSource ?? 'app'}
       aria-label={controlText('ProfilePreviewView.text003', { value1: String(profileFileName(preview.path)) })}
     >
-      <header className="modal-header profile-preview-header">
-        <FileSearch size={16} className="modal-header-icon" />
+      <header className="kit-card-header profile-preview-header">
+        <FileSearch size={16} />
         <div className="profile-preview-heading-wrap">
-          <span className="modal-title" data-testid="uccnc-profile-preview-heading">
+          <span className="kit-card-title" data-testid="uccnc-profile-preview-heading">
             {profileFileName(preview.path)}
             {preview.profileName ? ` - ${preview.profileName}` : ''}
           </span>
@@ -165,22 +166,22 @@ export function ProfilePreviewView({
             </span>
           )}
         </div>
-        <button
+        <Button native
           type="button"
-          className="modal-btn modal-btn-ghost"
+          emphasis="ghost"
           data-testid="uccnc-profile-cancel"
           onClick={onCancel}
         >
-          <X size={12} />{controlText('ProfilePreviewView.text005')}</button>
+          <X size={12} />{controlText('ProfilePreviewView.text005')}</Button>
         {preview.readable && (
-          <button
+          <Button native
             type="button"
-            className="modal-btn modal-btn-primary"
+            emphasis="primary"
             data-testid="uccnc-profile-confirm"
             onClick={onConfirm}
             disabled={busy}
           >
-            <Check size={12} />{controlText('ProfilePreviewView.text006')}</button>
+            <Check size={12} />{controlText('ProfilePreviewView.text006')}</Button>
         )}
       </header>
 

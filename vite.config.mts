@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url'
 import { build, defineConfig, type Connect, type Plugin } from 'vite'
 import ts from 'typescript'
 import react from '@vitejs/plugin-react'
+import { configDefaults } from 'vitest/config'
+import { slowTestFiles } from './src/tests/setup/slowTier.mts'
+import { restoreMachinesSource } from './tools/dev/restoreMachinesSource.mts'
+import { userDataFolderSource } from './tools/dev/userDataFolderSource.mts'
+import { appWatchIgnored } from './tools/dev/watchInputs.mjs'
 
 // Git build provenance computed ONCE at config eval. Each lookup is wrapped in
 // its own try/catch with a safe fallback so a build with no git available (CI
@@ -306,9 +311,20 @@ function pendantBrokerLifecycle(): Plugin {
 }
 
 // WO-2334: the static web build carries the licence files and the source offer
-// for our patched OCCT at the root of dist/ - the same four items the desktop
+// for our patched OCCT at the root of dist/ - the same legal files the desktop
 // installer carries in its resources/ folder (electron-builder.yml).
-export const RELEASE_LEGAL_FILES = Object.freeze(['LICENSE', 'THIRD_PARTY_LICENSES.md', 'NOTICE-GEO9.md', 'patches'])
+export const RELEASE_LEGAL_FILES = Object.freeze(['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md', 'NOTICE-GEO9.md', 'patches'])
+
+// P11-17: the About window's Licences page fetches the same files from the app
+// root. The dev server would otherwise treat the extensionless /LICENSE as a JS
+// module, fail import analysis and cover the app with its error overlay.
+export function serveReleaseLegalFile(url: string, root = projectRoot): { type: string, body: Buffer } | null {
+  const name = decodeURIComponent(url.split('?', 1)[0]).replace(/^\/+/, '')
+  if (!RELEASE_LEGAL_FILES.includes(name)) return null
+  const file = join(root, name)
+  if (!existsSync(file) || !statSync(file).isFile()) return null
+  return { type: name.endsWith('.md') ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8', body: readFileSync(file) }
+}
 
 function releaseLegalFiles(): Plugin {
   const files = (relativePath: string): string[] => statSync(join(projectRoot, relativePath)).isDirectory()
@@ -316,7 +332,14 @@ function releaseLegalFiles(): Plugin {
     : [relativePath]
   return {
     name: 'liencam-release-legal-files',
-    apply: 'build',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const legal = req.method === 'GET' || req.method === 'HEAD' ? serveReleaseLegalFile(req.url ?? '') : null
+        if (!legal) { next(); return }
+        res.setHeader('Content-Type', legal.type)
+        res.end(req.method === 'HEAD' ? undefined : legal.body)
+      })
+    },
     generateBundle() {
       for (const fileName of RELEASE_LEGAL_FILES.flatMap(files)) {
         this.emitFile({ type: 'asset', fileName, source: readFileSync(join(projectRoot, fileName)) })
@@ -355,22 +378,31 @@ function crossDriveWasm(): Plugin {
 // Merely assigning manual chunks would duplicate it in each worker bundle.
 const adaptiveEngineRoot = resolve(projectRoot, 'src/lib/cam/adaptiveClearing2d/engine')
 const sharedFaceClipper = resolve(projectRoot, 'src/lib/cam/face2d/clipperOffset.ts')
+const adaptiveLinkRoot = resolve(projectRoot, 'src/kernel/linking/adaptive')
 const adaptiveEngineFile = 'assets/adaptive2d-engine.js'
 const oclWasmFile = 'assets/opencamlib.wasm'
 const adaptiveModules = readdirSync(adaptiveEngineRoot).filter(name => name.endsWith('.ts')).sort()
+const adaptiveLinkModules = readdirSync(adaptiveLinkRoot).filter(name => name.endsWith('.ts')).sort()
+const moduleSource = (name: string) => name === 'faceClipper' ? sharedFaceClipper
+  : name.startsWith('linking_') ? join(adaptiveLinkRoot, name.slice('linking_'.length)) : join(adaptiveEngineRoot, name)
 const lgplChunkModules: Record<string, string[]> = {}
 let adaptiveBuild: Promise<Awaited<ReturnType<typeof build>>> | undefined
 
 function engineNamespace(name: string) { return name.replace(/\.ts$/, '') }
 
-function runtimeExports(name: string): string[] {
-  const javascript = ts.transpileModule(readFileSync(name === 'faceClipper' ? sharedFaceClipper : join(adaptiveEngineRoot, name), 'utf8'), {
+function runtimeExports(name: string, sourcePath = moduleSource(name), visited = new Set<string>()): string[] {
+  if (visited.has(sourcePath)) return []
+  visited.add(sourcePath)
+  const javascript = ts.transpileModule(readFileSync(sourcePath, 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
   }).outputText
   const source = ts.createSourceFile(name, javascript, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS)
   const names: string[] = []
   for (const statement of source.statements) {
-    if (ts.isExportDeclaration(statement) && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+    if (ts.isExportDeclaration(statement) && !statement.exportClause && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const target = resolve(dirname(sourcePath), statement.moduleSpecifier.text)
+      names.push(...runtimeExports(name, target.endsWith('.ts') ? target : target + '.ts', visited))
+    } else if (ts.isExportDeclaration(statement) && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
       names.push(...statement.exportClause.elements.map(element => element.name.text))
     } else if (ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
       if (ts.isVariableStatement(statement)) {
@@ -398,8 +430,8 @@ function lgplModules(worker = false): Plugin {
           resolveId(id) { if (id === 'liencam-adaptive-entry') return '\0liencam-adaptive-entry' },
           load(id) {
             if (id === '\0liencam-adaptive-entry') return [
-              ...adaptiveModules.map(name =>
-                `export * as ${engineNamespace(name)} from ${JSON.stringify(join(adaptiveEngineRoot, name).replaceAll('\\', '/'))};`),
+              ...[...adaptiveModules, ...adaptiveLinkModules.map(name => 'linking_' + name)].map(name =>
+                `export * as ${engineNamespace(name)} from ${JSON.stringify(moduleSource(name).replaceAll('\\', '/'))};`),
               // Pocket and V-carve initialise this wrapper before the engine's
               // workholding helpers use it. Preserve ONE instance per realm.
               `export * as faceClipper from ${JSON.stringify(sharedFaceClipper.replaceAll('\\', '/'))};`,
@@ -427,6 +459,10 @@ function lgplModules(worker = false): Plugin {
       if (!importer || !id.startsWith('.')) return
       const absolute = resolve(dirname(importer), id)
       if (absolute.replace(/\.ts$/, '') === sharedFaceClipper.replace(/\.ts$/, '')) return facadePrefix + 'faceClipper'
+      const linkName = absolute === adaptiveLinkRoot ? 'index.ts' : absolute.slice(adaptiveLinkRoot.length + 1).replace(/\.ts$/, '') + '.ts'
+      if (absolute === adaptiveLinkRoot || absolute.startsWith(adaptiveLinkRoot + '/') || absolute.startsWith(adaptiveLinkRoot + '\\')) {
+        if (adaptiveLinkModules.includes(linkName)) return facadePrefix + 'linking_' + linkName
+      }
       const name = absolute === adaptiveEngineRoot ? 'index.ts' : absolute.slice(adaptiveEngineRoot.length + 1).replace(/\.ts$/, '') + '.ts'
       if ((absolute === adaptiveEngineRoot || absolute.startsWith(adaptiveEngineRoot + '/')) || absolute.startsWith(adaptiveEngineRoot + '\\')) {
         if (adaptiveModules.includes(name)) return facadePrefix + name
@@ -465,7 +501,7 @@ export default defineConfig({
   // The desktop shell serves the packaged build from a secure custom origin.
   // Relative URLs keep every emitted HTML entry portable inside app.asar.
   base: './',
-  plugins: [react(), crossDriveWasm(), pendantBrokerLifecycle(), releaseLegalFiles(), lgplModules()],
+  plugins: [react(), crossDriveWasm(), pendantBrokerLifecycle(), releaseLegalFiles(), lgplModules(), restoreMachinesSource(), userDataFolderSource()],
   worker: { format: 'es', plugins: () => [lgplModules(true)] },
   server: {
     fs: {
@@ -474,29 +510,11 @@ export default defineConfig({
       // so both the worktree and the installed dependency target must be allowed.
       allow: [projectRoot, installedDependencyRoot],
     },
-    // Ignore generated caches, legacy in-root worktrees, bridge compiler output
-    // and the agent/runner bookkeeping folders (.planning alone holds 200k+ log
-    // files) so unrelated writes cannot reload, crash or bloat the dev server.
-    watch: {
-      ignored: [
-        '**/.worktrees/**',
-        '**/.vite-cache/**',
-        '**/pendant/uccnc-bridge/bin/**',
-        '**/.planning/**',
-        '**/.claude/**',
-        '**/.opencode/**',
-        '**/queue/**',
-        '**/.git/**',
-        // 10-14: archive/active-work holds junctions to every lane worktree on
-        // H: (full checkouts) and .git.hdd is the retired git store; watching
-        // them took the dev server past 421,000 handles and stalled every request.
-        '**/archive/**',
-        '**/.git.hdd/**',
-        '**/node_modules.hdd/**',
-        // 30k+ captured test outputs; the app never imports them.
-        '**/src/tests/evidence/**',
-      ],
-    },
+    // Only the Vitest coordinator watches tests. Its spawned capture servers
+    // inherit VITEST too, but need just the app inputs, as ordinary dev servers do.
+    watch: { ignored: appWatchIgnored(projectRoot, {
+      tests: process.env.VITEST === 'true' && process.env.VITEST_WORKER_ID === undefined,
+    }) },
   },
   define: {
     // WO-1272: identify the bytes built, including dirty-tree content, rather
@@ -505,15 +523,15 @@ export default defineConfig({
     __APP_GIT_BRANCH__: JSON.stringify(gitBranch),
     __APP_BUILD_DATE__: JSON.stringify(buildDate),
   },
-  // Keep dependency optimization local even when node_modules is shared.
-  cacheDir: join(projectRoot, '.vite-cache'),
+  // Keep dependency optimization local even when node_modules is shared. A capture/test server
+  // (tools/capture/lib/provenance.mjs) gets its own folder: servers running side by side on one
+  // shared cache re-optimise over each other and reload each other's pages mid-test.
+  cacheDir: process.env.LIENCAM_VITE_CACHE_DIR || join(projectRoot, '.vite-cache'),
   optimizeDeps: {
     // Scan product entry points explicitly so generated/private trees are not crawled.
     entries: [
       'index.html',
       'pendant/app/index.html',
-      'src/components/model3d/demo/index.html',
-      'src/components/model3d/tree/demo/index.html',
       'src/tests/tools/capture-proof/fixture.html',
     ],
     include: ['three'],
@@ -543,8 +561,9 @@ export default defineConfig({
     // in-memory localStorage before each jsdom suite's own imports run (see
     // that file's header for the setupFiles-runs-before-collect ordering
     // proof), so no suite needs a per-file polyfill import.
-    setupFiles: ['src/tests/setup/localStoragePolyfill.ts'],
+    setupFiles: ['src/tests/setup/localStoragePolyfill.ts', 'src/tests/setup/browserFallback.ts'],
     include: ['src/tests/**/*.test.ts', 'src/tests/**/*.test.tsx'],
+    exclude: [...configDefaults.exclude, ...slowTestFiles, '**/src/tests/fixtures/**'],
     // Share one optional machine-wide worker budget when the private runner
     // supplies it; a public checkout uses the local processor budget directly.
     maxWorkers: testForkWorkers,

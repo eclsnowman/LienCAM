@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
+import { setImmediate } from 'node:timers/promises'
+import { afterEach, describe, expect, it } from 'vitest'
 import { buildFaceToolpath } from '../../lib/cam/face2d'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -23,7 +25,7 @@ const heights: HeightParams = {
   topHeight: 0, topHeightMode: 'absolute', bottomHeight: -2, bottomHeightMode: 'absolute',
 }
 const passes: PassParams = { stepdown: 5, stepover: 7, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
-const linking: LinkingParams = { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height' }
+const linking: LinkingParams = { entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0, }
 
 function face(over: Partial<FaceParams> = {}): FaceParams {
   return {
@@ -215,14 +217,14 @@ describe('Face inward spiral (WO-2954)', () => {
   })
 
   it.each([['rectangle', rectangle], ['concave', concave], ['split', split], ['circle', circle]] as const)(
-    'covers %s with one connected chain, contained segments and no intermediate rapid', (name, boundary) => {
+    'covers %s while the contract owns split retrace travel', (name, boundary) => {
       const moves = build(face(), [boundary])
       expect(moves.filter(m => m.role === 'plunge')).toHaveLength(1)
-      expect(moves.filter(m => m.role === 'rapid' && m.z === 5)).toHaveLength(0)
-      expect(moves.filter(m => m.role === 'rapid' && m.z === 10)).toHaveLength(2)
+      if(name==='split')expect(moves.some(m=>m.type==='rapid'&&m.z===5)).toBe(true)
+      else expect(moves.filter(m=>m.type==='rapid'&&m.z===5)).toHaveLength(0)
       const measurement = expectPhysical(boundary, moves)
-      if (process.env.WO2954_EVIDENCE) writeFileSync(`src/tests/evidence/WO-2954/${name}-solver.json`, JSON.stringify({
-        sourceHash: createHash('sha256').update(readFileSync('src/lib/cam/face2d/index.ts')).digest('hex'),
+      if (process.env.WO2954_EVIDENCE) writeFileSync(`.test-scratch/src/tests/evidence/WO-2954/${name}-solver.json`, JSON.stringify({
+        sourceHash: createHash('sha256').update(readFileSync(fixturePath('src/lib/cam/face2d/index.ts'))).digest('hex'),
         boundary: boundary.points, params: face(), measurement, moves,
       }, null, 2) + '\n')
     })
@@ -237,7 +239,8 @@ describe('Face inward spiral (WO-2954)', () => {
       if (priorRadius < 6) break // explicit innermost cleanup
       const before = Math.atan2(path[i - 1].y - 50, path[i - 1].x - 50)
       const after = Math.atan2(path[i].y - 50, path[i].x - 50)
-      const delta = Math.atan2(Math.sin(after - before), Math.cos(after - before))
+      // Owner 2026-11-21 MD-71: inward Climb is clockwise, stock inside.
+      const delta = -Math.atan2(Math.sin(after - before), Math.cos(after - before))
       expect(delta).toBeGreaterThanOrEqual(-1e-7)
       expect(radius).toBeLessThanOrEqual(priorRadius + 0.003) // input polygon chord sagitta, not coverage allowance
       if (radius < priorRadius - 1e-5) falls++
@@ -265,7 +268,7 @@ describe('Face inward spiral (WO-2954)', () => {
     const old = build(face({ pattern: 'offset' }))
     expect(completedLaps(old)).toBeGreaterThan(0)
     // Withdrawn drawing contains multiple disconnected completed rectangles.
-    const withdrawn = readFileSync('src/tests/evidence/WO-2954/round-spiral.svg', 'utf8')
+    const withdrawn = readFileSync(fixturePath('src/tests/fixtures/WO-2954/round-spiral.svg'), 'utf8')
     expect((withdrawn.match(/M\s*[-\d]/g) ?? []).length).toBeGreaterThan(1)
   })
 
@@ -296,7 +299,7 @@ describe('Face inward spiral (WO-2954)', () => {
     expect(bothWaysLeft).toEqual(conventional)
   })
 
-  it('supports multiple depth passes, finish spacing and deterministic splits', () => {
+  it('supports multiple depth passes, finish spacing and deterministic splits', {timeout:120000}, () => {
     const pp = { ...passes, stepdown: 0.75, floorStockToLeave: 0.2, finishStepover: 1 }
     const moves = build(face({ finishPass: true }), [split], pp)
     expect(moves.filter(m => m.role === 'plunge').map(m => m.z)).toEqual([-0.75, -1.5, -1.8, -2])
@@ -315,7 +318,7 @@ describe('Face inward spiral (WO-2954)', () => {
   })
 
   it('rejects the withdrawn concave drawing whole segment crossing its notch', () => {
-    const svg = readFileSync('src/tests/evidence/WO-2954/concave-split.svg', 'utf8')
+    const svg = readFileSync(fixturePath('src/tests/fixtures/WO-2954/concave-split.svg'), 'utf8')
     expect(svg).toContain('M157 187H313V293H306')
     // This exact cyan segment of the withdrawn drawing is in the U's open
     // notch (x165..305,y210..390). Its claimed in-material links have no
@@ -342,3 +345,6 @@ describe('Face inward spiral (WO-2954)', () => {
     })).toThrow(/Inward spiral.*Rest boundary/)
   })
 })
+
+// Yield between synchronous geometry cases so worker RPC acknowledgements run.
+afterEach(() => setImmediate())

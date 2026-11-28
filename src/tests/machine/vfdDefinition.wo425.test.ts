@@ -5,8 +5,8 @@
 // What they do prove is everything that is decidable off the hardware: the
 // definition format round-trips, the scale expression is the bounded evaluator
 // and not `eval`, the command table maps both styles, the fault rule fires, and
-// - the one that matters at 24,000 RPM - an unverified definition refuses
-// spindle-on while a stop is never refused by anything.
+// a stop is never refused by anything. Owner 2026-11-23 removed the
+// commissioning label and its unused command gate.
 
 import { describe, expect, it } from 'vitest'
 import {
@@ -26,13 +26,11 @@ import {
   evaluateVfdExpr,
   parseVfdDefinition,
   validateVfdDefinition,
-  vfdCommandGate,
   vfdCommandWord,
   vfdDecodeStatus,
   vfdIsFaulted,
   vfdIsUpToSpeed,
   vfdSetpointWord,
-  vfdSpindleOnAllowed,
   vfdStopIsAllowed,
   vfdStopRequired,
   type VfdCommandTable,
@@ -55,7 +53,7 @@ const UP: VfdLinkState = {
 
 // --- 1. Operator's definition, and only Operator's -----------------------------------
 
-describe("WO-425 the one definition that ships is Operator's, unverified", () => {
+describe("WO-425 the shipped definition settings", () => {
   it('validates', () => {
     const result = validateVfdDefinition(HUANYANG_GT)
     expect(result.errors).toEqual([])
@@ -63,10 +61,9 @@ describe("WO-425 the one definition that ships is Operator's, unverified", () =>
     expect(result.compiled).not.toBeNull()
   })
 
-  it('is the only one, and it is not verified', () => {
+  it('is the only definition in the original template list', () => {
     expect(VFD_DEFINITIONS).toHaveLength(1)
     expect(VFD_DEFINITIONS[0]).toBe(HUANYANG_GT)
-    expect(HUANYANG_GT.verified).toBe(false)
   })
 
   it("carries Operator's measured link timings unchanged", () => {
@@ -133,14 +130,6 @@ describe('WO-425 the definition format round-trips', () => {
     const again = canonicalVfdDefinitionJson(parseVfdDefinition(imported).definition!)
     expect(again).toBe(imported)
     expect(JSON.parse(imported).provenance.kind).toBe('imported')
-  })
-
-  it('a file may NEVER claim to be verified', () => {
-    const lying = { ...clone(HUANYANG_GT), verified: true }
-    const parsed = parseVfdDefinition(JSON.stringify(lying))
-    expect(parsed.ok).toBe(true)
-    expect(parsed.definition!.verified).toBe(false)
-    expect(parsed.definition!.provenance.kind).toBe('imported')
   })
 
   it('refuses a newer schema version rather than guessing', () => {
@@ -397,81 +386,9 @@ describe('WO-425 the status block decodes by role, not by position in the reply'
   })
 })
 
-// --- 7. unverified gates spindle-on, and NOTHING gates a stop -----------------
-
-describe('WO-425 unverified refuses spindle-on but never a stop', () => {
-  it("refuses spindle-on for Operator's definition, because nobody has run it yet", () => {
-    const decision = vfdSpindleOnAllowed(UP, HUANYANG_GT)
-    expect(decision.allowed).toBe(false)
-    if (!decision.allowed) {
-      expect(decision.refusal).toBe('unverified')
-      expect(decision.sentence).toContain('Huanyang GT')
-    }
-    expect(vfdCommandGate('runCcw', UP, HUANYANG_GT).allowed).toBe(false)
-  })
-
-  it('allows spindle-on once, and only once, the definition is verified', () => {
-    const verified = { ...clone(HUANYANG_GT), verified: true }
-    expect(vfdCommandGate('runCw', UP, verified).allowed).toBe(true)
-    expect(vfdCommandGate('runCcw', UP, verified).allowed).toBe(true)
-  })
-
-  it('allows a stop in EVERY state, including with no definition at all', () => {
-    const states: VfdLinkState[] = [
-      UP,
-      VFD_LINK_STATE_DOWN,
-      { ...UP, enabled: false },
-      { ...UP, connected: false },
-      { ...UP, faulted: true },
-      { ...UP, bridgeConnected: false },
-      { ...UP, clientConnected: false },
-      { ...UP, timeSinceLastSuccessMs: 99 },
-    ]
-    const broken = clone(HUANYANG_GT)
-    broken.registers.setpoint.scale = 'nonsense !!'
-    for (const state of states) {
-      for (const definition of [HUANYANG_GT, null, broken, { ...clone(HUANYANG_GT), verified: true }]) {
-        expect(vfdCommandGate('stop', state, definition).allowed).toBe(true)
-      }
-    }
-    expect(vfdStopIsAllowed()).toBe(true)
-  })
-
-  it('refuses spindle-on while the link is switched off, verified or not', () => {
-    const verified = { ...clone(HUANYANG_GT), verified: true }
-    const off = { ...UP, enabled: false }
-    const decision = vfdCommandGate('runCw', off, verified)
-    expect(decision.allowed).toBe(false)
-    if (!decision.allowed) expect(decision.refusal).toBe('link-disabled')
-    // WO-1795: the sentence states facts, not a nonexistent settings switch,
-    // and reports the command as not sent.
-    if (!decision.allowed) {
-      expect(decision.sentence).toBe(
-        'The spindle link is not configured for this session, so the command was not sent.',
-      )
-    }
-  })
-
-  it('refuses spindle-on with a broken definition, and says how many problems', () => {
-    const broken = clone(HUANYANG_GT)
-    broken.verified = true
-    broken.registers.setpoint.scale = 'set.rpm / (3 - 3)'
-    const decision = vfdCommandGate('runCw', UP, broken)
-    expect(decision.allowed).toBe(false)
-    if (!decision.allowed) expect(decision.refusal).toBe('definition-invalid')
-  })
-
-  it('refuses spindle-on while the inverter reports a fault, but allows the reset', () => {
-    const verified = { ...clone(HUANYANG_GT), verified: true }
-    const faulted = { ...UP, faulted: true }
-    expect(vfdCommandGate('runCw', faulted, verified).allowed).toBe(false)
-    expect(vfdCommandGate('resetFault', faulted, verified).allowed).toBe(true)
-    expect(vfdCommandGate('releaseReset', faulted, verified).allowed).toBe(true)
-  })
-
-  it('does not let an unverified definition block clearing a fault', () => {
-    expect(vfdCommandGate('resetFault', { ...UP, faulted: true }, HUANYANG_GT).allowed).toBe(true)
-  })
+// Owner 2026-11-23: retain stop coverage after removing the unused start gate.
+it('WO-425 always allows a stop without asking for state', () => {
+  expect(vfdStopIsAllowed()).toBe(true)
 })
 
 // --- 8. the spindle stops when anything goes wrong ---------------------------

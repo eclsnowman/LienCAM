@@ -14,19 +14,14 @@ const storage: Storage = {
 Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
 
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const { useCamStore } = await import('../../store')
 // The production Drill height resolvers, before any test replaces them with a fixture.
 const realResolvers = (({ previewOperationSmartHeightPlan, previewDrillBoreSmartHeights }) =>
   ({ previewOperationSmartHeightPlan, previewDrillBoreSmartHeights }))(useCamStore.getState())
-const {
-  buildDrillBoreAuthoringIntent,
-  validatePersistedSmartHeightState,
-} = await import('../../lib/cam/smartHeights')
-const { defaultHeightIntent } = await import('../../lib/cam/heightIntent')
-const { defaultDrillParams, defaultHeights, defaultLinking, defaultPasses } = await import(
-  '../../components/modals/newOperationModalDefaults'
-)
+
+
+
 
 const stock = {
   id: 'stock-1', name: 'Stock 1', mode: 'explicit',
@@ -93,36 +88,6 @@ function setup(operations: Operation[] = []): Setup {
     },
     stock: null,
   } as unknown as Setup
-}
-
-function baseDrill(): Operation {
-  return {
-    id: 'base-drill', name: 'Base Drill', type: 'drill', enabled: true, status: 'ready',
-    toolId: tool.id, geometrySelections: ['hole-1'],
-    heights: { ...defaultHeights, bottomHeight: -7 },
-    passes: { ...defaultPasses }, linking: { ...defaultLinking },
-    params: { ...defaultDrillParams, geometryId: 'part-1', loopIds: ['hole-1'] },
-} as unknown as Operation
-}
-
-function smartDrill(): Operation {
-  const source = geometry(true)
-  const safetyIntent = defaultHeightIntent()
-  return {
-    ...baseDrill(),
-    id: 'smart-drill', name: 'Smart Drill', heightSource: 'override',
-    heights: { ...defaultHeights, heightIntent: safetyIntent },
-    params: { ...defaultDrillParams, geometryId: source.id, loopIds: ['hole-1'], breakthroughMm: 0.5 },
-    smartHeight: {
-      kind: 'smart_v2',
-      intent: buildDrillBoreAuthoringIntent({
-        operationType: 'drill', setupId: 'setup-1', safetyIntent,
-        geometries: [source], selectedLoopIds: ['hole-1'],
-        draft: { mode: 'detected_features', explicitStartWcsMm: 0, explicitEndWcsMm: -5 },
-      }),
-    },
-    resolvedHeights: snapshot,
-} as unknown as Operation
 }
 
 function seed(withPhysicalFloor: boolean, operations: Operation[] = []) {
@@ -282,67 +247,4 @@ describe('Drill/Bore Smart Height authoring UI', () => {
     expect(await savedTip()).toBeCloseTo(tip, 6)
   })
 
-})
-
-describe('Drill/Bore Smart Height Properties', () => {
-  it('shows V2 policy, stable feature scope, allowances, and live resolved truth', async () => {
-    const activeOperation = smartDrill()
-    const preview = seed(true, [activeOperation])
-    render(<PropertiesPanel />)
-
-    // WO-2007 (CS 21): the live plan is read from the height rows, not a diagnostics copy.
-    await waitFor(() => expect(screen.getByTestId('props-height-value-top').textContent).toMatch(/^20(\.0+)? mm WCS/))
-    expect(screen.getByTestId('props-drill-bore-height-policy').textContent)
-      .toContain('Detected physical floors')
-    // WO-2007 fix round (CS 21): Operator crossed out 'Authority scope' and 'Drill point' - both read-outs are gone.
-    expect(screen.queryByTestId('props-drill-bore-height-scope')).toBeNull()
-    expect((screen.getByTestId('props-drill-bore-breakthrough').querySelector('input') as HTMLInputElement).value)
-      .toBe('0.5')
-    expect(screen.queryByTestId('props-drill-point-allowance')).toBeNull()
-    expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/^3\.20* mm WCS/)
-    expect(screen.queryByTestId('op-ref-plane-select')).toBeNull()
-    expect(preview).toHaveBeenCalledWith('setup-1', activeOperation)
-  })
-
-  it('shows Break through for an explicit-depth Drill with the tip in plain words (WO-2514)', async () => {
-    const source = geometry(false)
-    const safetyIntent = defaultHeightIntent()
-    const activeOperation = {
-      ...smartDrill(),
-      params: { ...defaultDrillParams, geometryId: source.id, loopIds: ['hole-1'], breakthroughMm: 0.5 },
-      smartHeight: {
-        kind: 'smart_v2',
-        intent: buildDrillBoreAuthoringIntent({
-          operationType: 'drill', setupId: 'setup-1', safetyIntent,
-          geometries: [source], selectedLoopIds: ['hole-1'],
-          draft: { mode: 'explicit_depth', explicitStartWcsMm: 0, explicitEndWcsMm: -8 },
-        }),
-      },
-    } as unknown as Operation
-    seed(false, [activeOperation])
-    render(<PropertiesPanel />)
-
-    await waitFor(() => expect(screen.getByTestId('props-height-value-bottom').textContent).toMatch(/^3\.20* mm WCS/))
-    expect(screen.getByTestId('props-drill-bore-height-policy').textContent).toContain('Explicit WCS planes')
-    expect((screen.getByTestId('props-drill-bore-breakthrough').querySelector('input') as HTMLInputElement).value)
-      .toBe('0.5')
-    expect(screen.getByTestId('props-drill-breakthrough-note').textContent)
-      .toBe('Tip to 3.20 mm: full diameter 0.50 mm below the bottom (drill point length added).')
-  })
-
-  it('preserves exact detected-feature authority in Properties', () => {
-    seed(true, [smartDrill()])
-    render(<PropertiesPanel />)
-    const updated = useCamStore.getState().project.setups[0].operations[0]
-    const validated = validatePersistedSmartHeightState(updated.smartHeight)
-    if (!validated.ok || validated.state.kind !== 'smart_v2') {
-      throw new Error('Expected valid Drill V2 authority after safety reset.')
-    }
-    expect(validated.state.intent.policy).toEqual({
-      operationType: 'drill', variant: 'detected_features',
-    })
-    expect(validated.state.intent.machining.scope.value).toMatchObject({
-      kind: 'selected_features', features: [{ stableId: 'hole-1' }],
-    })
-  })
 })

@@ -3,7 +3,7 @@
 //   ZDexelField grid and moves (horizontal, ramps, plunges, off-field, below the
 //   bottom, seeded random moves, several cell sizes);
 // - bull-nose and V-bit: straight moves against the analytic profile, within
-//   one cell (today's sweepProfile throws for both);
+//   one cell (shared stock supports bull; V-bit remains unsupported there);
 // - degrade: a shape with no analytic family never removes material the real
 //   tool (real radiusAtZ of the real profile) does not occupy, and says so in
 //   one line;
@@ -89,7 +89,7 @@ describe('WO-3017 kernel z-dexel sweeps', () => {
     expect(compared).toBe(5 * 3 * fixtureMoves().length)
   })
 
-  it('bull-nose and V-bit: straight moves equal the analytic profile within one cell (today\'s sweep throws for both)', () => {
+  it('bull-nose and V-bit: straight moves equal the analytic profile within one cell (shared stock supports bull)', () => {
     const tools = [
       makeTool({ type: 'bull_nose', diameter: 6, cornerRadius: 1 }),
       makeTool({ type: 'bull_nose', diameter: 10, cornerRadius: 2.5 }),
@@ -100,7 +100,7 @@ describe('WO-3017 kernel z-dexel sweeps', () => {
     const rows: string[] = []
     for (const tool of tools) {
       const spec = toolToCutterSpec(tool)
-      expect(() => removeSweep(ZDexelField.fromBox(BOX, cell), fixtureMoves()[0], spec)).toThrow(/not supported yet/)
+      if (spec.kind === 'vbit') expect(() => removeSweep(ZDexelField.fromBox(BOX, cell), fixtureMoves()[0], spec)).toThrow(/not supported yet/)
       const R = spec.diameter / 2
       // Analytic height from the tool record, independent of the profile.
       const h = (r: number): number => {

@@ -255,6 +255,11 @@ export function createFakeSceneRuntime(): FakeSceneRuntime {
       if (renderSuspended) return
       requestRenderCallCount++
     },
+    paintNow: () => {
+      // the real runtime's immediate paint; counted with the on-demand asks
+      if (renderSuspended) return
+      requestRenderCallCount++
+    },
     screenToRay: () => runtime.rayOverride ?? FIXED_RAY,
     projectToCanvas: (point) => {
       runtime.projectToCanvasCalls.push(point)

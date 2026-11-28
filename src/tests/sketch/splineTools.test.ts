@@ -255,7 +255,7 @@ describe('spline bake -> Loop2D', () => {
   const layerId = 'L'
   function sketchOf(entities: SketchEntity[]): Sketch {
     return {
-      id: 'sk', layerId, entities, constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities, constraints: [], dimensions: [],
       solveStatus: { dof: 0, conflicting: [], redundant: [] },
     }
   }
@@ -311,7 +311,7 @@ describe('spline solver mapping (SOLVER-INERT)', () => {
     points: [{ x: 1, y: 2 }, { x: 11, y: 7 }, { x: 21, y: 1 }], closed: false,
   }
   const sketch: Sketch = {
-    id: 'sk', layerId: 'L', entities: [spline], constraints: [], dimensions: [],
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [spline], constraints: [], dimensions: [],
     solveStatus: null,
   }
 

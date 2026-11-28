@@ -29,6 +29,16 @@ const MAX_BODY_BYTES = 1024 * 1024
 const DEFAULT_CALL_LIMIT_MS = 5 * 60_000
 const LOCAL_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
+// WO-3349: what a connecting agent is told. Our own words, one habit per paragraph --
+// the upstream server's instruction text was read as data, never copied.
+const INSTRUCTIONS = [
+  'Edits the model open on LienCAM\'s Model page. Each successful edit is one Undo step there. No CAM and no machine commands.',
+  'Plan the numbers first: read model.summary, work out the size you want, then make the edit that gives it.',
+  'Build in batches: one feature per call, and read the model back between stages rather than assuming the last one landed as you meant.',
+  'Say what you expect: a call that changes the model takes an optional expect (volume_mm3 with a relative tol, bodies, bbox). The reply measures the model it just built and names where it missed; the edit is kept either way, so correct it or undo it yourself.',
+  'An ok result alone proves nothing: it says the command was recorded, not that the part is right. Read the summary and check the measurement before you move on.',
+].join('\n\n')
+
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result })
 
@@ -37,7 +47,88 @@ function toolNameFor(commandId) {
   return commandId.replace(/[^A-Za-z0-9_-]/g, '_')
 }
 
+// WO-3349: a mistyped name answers with the ids it probably meant
+// (SolidCraft round-4 item 6, ROUND-4.md:189-191; adapted from their
+// crates/mcp/src/tools.rs `command_error`). The rule is written out in
+// src/lib/agent/model/closestCommand.ts for the registry; this server may require only
+// Node built-ins, so it carries the same small rule here, and a test holds the two to
+// the same answers.
+function normalizeId(id) {
+  return String(id).toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+function editDistance(a, b) {
+  if (a === b) return 0
+  if (a.length === 0) return b.length
+  if (b.length === 0) return a.length
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i]
+    for (let j = 1; j <= b.length; j++) {
+      const substitution = previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, substitution)
+    }
+    previous = current
+  }
+  return previous[b.length]
+}
+
+function wordsOf(id) {
+  return String(id).toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== '')
+}
+
+/** The id's own words, without the family word every id shares (`model`). */
+function distinctWordsOf(id) {
+  return wordsOf(id).slice(1)
+}
+
+/** Up to `limit` known ids that `name` was probably meant to be, nearest first. */
+function closestIds(name, known, limit = 3) {
+  const wanted = normalizeId(name)
+  const wantedWords = new Set(distinctWordsOf(name))
+  const scored = []
+  for (const candidate of known) {
+    if (candidate === name) continue
+    const normalized = normalizeId(candidate)
+    const score = editDistance(wanted, normalized)
+    const near = score <= Math.max(2, Math.floor(normalized.length / 4))
+    const sharesWord = wantedWords.size > 0 && distinctWordsOf(candidate).some((word) => word.length >= 3 && wantedWords.has(word))
+    if (near || sharesWord) scored.push({ id: candidate, score })
+  }
+  scored.sort((a, b) => a.score - b.score || a.id.length - b.id.length || (a.id < b.id ? -1 : 1))
+  return scored.slice(0, limit).map((entry) => entry.id)
+}
+
+function looksLikePackedArguments(name) {
+  return /[\s={}()[\],;:"']/.test(String(name))
+}
+
+/** The name up to its first argument: `model_parameter_set width=40` -> `model_parameter_set`. */
+function commandNameOf(name) {
+  const text = String(name)
+  const cut = text.search(/[\s={}()[\],;:"']/)
+  return cut < 0 ? text : text.slice(0, cut)
+}
+
+/** The refusal for a tool name no command has, with the closest ids when there are any:
+ *  one sentence plus its remedy, the shape every refusal in this file keeps. */
+function unknownToolMessage(name, known) {
+  const base = commandNameOf(name)
+  const wanted = normalizeId(base)
+  const exact = known.find((candidate) => normalizeId(candidate) === wanted)
+  const closest = exact === undefined ? closestIds(base, known) : [exact]
+  let sentence = `Unknown tool: ${name}`
+  if (closest.length > 0) sentence += `; closest: ${closest.join(', ')}`
+  if (looksLikePackedArguments(name)) sentence += ", and tool names carry no parameters (send them as the call's arguments)"
+  return `${sentence}. Ask for tools/list to see what LienCAM offers.`
+}
+
 function descriptionFor(command) {
+  // WO-3349: the probe is listed now, and its net effect is nothing -- saying "one
+  // successful call is one step on the Undo" would be false for it.
+  if (command.id === 'model.check_parameters') {
+    return 'Tries values on the model open in LienCAM (model.check_parameters), reports what the model looked like while it held them, then puts it back. Net effect: nothing.'
+  }
   return command.effect === 'read'
     ? `Reads the model open in LienCAM (${command.id}). Changes nothing.`
     : `Changes the model open in LienCAM (${command.id}). One successful call is one step on the Model page's Undo.`
@@ -129,7 +220,7 @@ function createMcpServer({ request, endpointDir, version = '0.0.0', onState = ()
     if (name === null) return { error: [-32602, 'tools/call needs the tool name.'] }
     const tools = await listTools()
     const tool = tools.find((t) => t.name === name)
-    if (tool === undefined) return { error: [-32602, `Unknown tool: ${name}. Ask for tools/list to see what LienCAM offers.`] }
+    if (tool === undefined) return { error: [-32602, unknownToolMessage(name, tools.map((t) => t._command))] }
     const args = params.arguments === undefined ? {} : params.arguments
     const result = await runCommand(tool._command, args)
     if (result && typeof result === 'object' && 'pending' in result) {
@@ -162,7 +253,7 @@ function createMcpServer({ request, endpointDir, version = '0.0.0', onState = ()
             protocolVersion: asked !== null && SUPPORTED_PROTOCOLS.includes(asked) ? asked : LATEST_PROTOCOL,
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'liencam', title: 'LienCAM', version },
-            instructions: 'Edits the model open on LienCAM\'s Model page. Each successful edit is one Undo step there. No CAM and no machine commands.',
+            instructions: INSTRUCTIONS,
           }),
         }
       }
@@ -300,4 +391,4 @@ function createMcpServer({ request, endpointDir, version = '0.0.0', onState = ()
   return { start, stop, state, endpointPath }
 }
 
-module.exports = { createMcpServer, toolNameFor, originIsLocal, LATEST_PROTOCOL, SUPPORTED_PROTOCOLS, ENDPOINT_FILE }
+module.exports = { createMcpServer, toolNameFor, originIsLocal, closestIds, unknownToolMessage, INSTRUCTIONS, LATEST_PROTOCOL, SUPPORTED_PROTOCOLS, ENDPOINT_FILE }

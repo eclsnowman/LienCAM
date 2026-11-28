@@ -100,11 +100,13 @@ describe('WO-1839: DXF LWPOLYLINE bulges import as arcs', () => {
     const up = importDXF(dxf([...OPEN, ...ref, ...lwpoly('Cut', false, [[0, 0, -1], [10, 0]]), ...CLOSE]))
     expect(Math.abs(down.boundingBox.size.y - 15)).toBeLessThan(1e-6)
     expect(Math.abs(up.boundingBox.size.y - 10)).toBeLessThan(1e-6)
-    const arcUp = up.loops.find(l => l.layerId === 'Cut')!
-    const arcDown = down.loops.find(l => l.layerId === 'Cut')!
+    // WO-3357 (4f2b9327a9): layer IDs are minted; DXF names live on layers.
+    const layerId = (result: typeof up, name: string) => result.layers.find(layer => layer.name === name)!.id
+    const arcUp = up.loops.find(l => l.layerId === layerId(up, 'Cut'))!
+    const arcDown = down.loops.find(l => l.layerId === layerId(down, 'Cut'))!
     // Relative to the reference line, the -1 arc sits above where the +1 arc sits.
-    const refUp = up.loops.find(l => l.layerId === 'Ref')!.points[0].y
-    const refDown = down.loops.find(l => l.layerId === 'Ref')!.points[0].y
+    const refUp = up.loops.find(l => l.layerId === layerId(up, 'Ref'))!.points[0].y
+    const refDown = down.loops.find(l => l.layerId === layerId(down, 'Ref'))!.points[0].y
     expect(Math.min(...arcDown.points.map(p => p.y)) - refDown).toBeCloseTo(-15, 6)
     expect(Math.max(...arcUp.points.map(p => p.y)) - refUp).toBeCloseTo(-5, 6)
   })

@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { setImmediate } from 'node:timers/promises'
+import { afterEach, describe, it, expect } from 'vitest'
 import { buildFaceToolpath } from '../../lib/cam/face2d'
+import { honourFaceEntries } from '../../lib/cam/face2d/entry'
+import { signedArea } from '../../lib/cam/geometry'
+import {recordEntryCount} from '../helpers/entryFallbackCounts'
 import { ensureClipperReady } from '../../lib/cam/face2d/clipperOffset'
 import type { FaceParams, FaceWorkerPayload, LoopData } from '../../lib/cam/types'
 import type { Tool, HeightParams, PassParams, LinkingParams } from '../../types'
@@ -37,7 +41,7 @@ const passes: PassParams = {
 
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function makeFaceParams(over: Partial<FaceParams> = {}): FaceParams {
@@ -69,6 +73,25 @@ function makePayload(params: FaceParams, loops: LoopData[], heights = makeHeight
 
 const cuts = (m: ReturnType<typeof buildFaceToolpath>) => m.filter(x => x.role === 'cut')
 
+it('skips a face run with no ramp or side entry and keeps the next independent run',()=>{
+  const notices:string[]=[]
+  const moves=honourFaceEntries([
+    {type:'rapid',role:'rapid',x:5,y:5,z:1},
+    {type:'feed',role:'plunge',x:5,y:5,z:-1,feed:100},
+    {type:'feed',role:'cut',x:5.1,y:5,z:-1,feed:500},
+    {type:'rapid',role:'rapid',x:1,y:1,z:1},
+    {type:'feed',role:'plunge',x:1,y:1,z:-1,feed:100},
+    {type:'feed',role:'cut',x:9,y:1,z:-1,feed:500},
+  ],{entryType:'ramp_linear',rampAngleDeg:3,rampRate:150,toolRadius:0.5,topZ:0,
+    boundary:rect(10,10).points,fillLoops:[rect(10,10).points],holes:[],depths:[-1],containment:'inside',notify:m=>notices.push(m)})
+  recordEntryCount('face-blocked-short-run',moves,0)
+  expect(moves.some(m=>m.role==='plunge')).toBe(false)
+  expect(moves.some(m=>m.role==='cut' && m.x===5.1)).toBe(false)
+  expect(moves.some(m=>m.role==='cut' && m.x===9)).toBe(true)
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain('no room for a helix or ramp; choose Plunge entry')
+})
+
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 describe('Face 2D — T1 rectangle, both-ways', () => {
@@ -78,8 +101,10 @@ describe('Face 2D — T1 rectangle, both-ways', () => {
     expect(cuts(moves).length).toBeGreaterThan(0)
   })
 
-  it('has the expected pass count (ceil(70/7)+1 = 11)', () => {
-    expect(cuts(moves).length).toBe(11)
+  // Spec sweep 2D-A (ST4, P2, Q1 rank 2): the two outermost rows only touched the edge. They
+  // now sit 6 mm in (the 7 mm row spacing less the 1 mm raw-edge allowance): 58 mm is 9 gaps.
+  it('has the expected pass count (ceil(58/7)+1 = 10; it was ceil(70/7)+1 = 11)', () => {
+    expect(cuts(moves).length).toBe(10)
   })
 
   it('overruns the boundary on both ends (x reaches beyond 100 and below 0)', () => {
@@ -99,10 +124,13 @@ describe('Face 2D — T1 rectangle, both-ways', () => {
     for (const c of cuts(moves)) expect(c.z).toBeCloseTo(-2, 6)
   })
 
-  it('stays down between passes (no retracts within the level)', () => {
+  it('raises exterior links when physical stock evidence is absent', () => {
     const retracts = moves.filter(m => m.role === 'rapid' && Math.abs(m.z - 5) < 1e-6)
     // Only the final end-of-level retract; no per-pass retracts in zigzag stay-down.
-    expect(retracts.length).toBe(1)
+    // rc1 safety fix (Architect 11-14): with no physical stock record the travel floor is a
+    // safety floor, so exterior turns rise to it. #1073 had re-pinned this to 1 after
+    // ddf95d586c let floor stay-downs pass under that floor; the original > 1 pin stands.
+    expect(retracts.length).toBeGreaterThan(1)
   })
 })
 
@@ -113,8 +141,8 @@ describe('Face 2D — T1b pass angle 90° rotates the scan direction', () => {
     expect(Math.max(...ys)).toBeGreaterThan(65)
     expect(Math.min(...ys)).toBeLessThan(-5)
   })
-  it('pass count follows the X extent (ceil(110/7)+1 = 17)', () => {
-    expect(cuts(moves).length).toBe(17)
+  it('pass count follows the X extent (16 rows; it was ceil(110/7)+1 = 17)', () => {
+    expect(cuts(moves).length).toBe(16)
   })
 })
 
@@ -122,8 +150,9 @@ describe('Face 2D — T2 one-way (climb) retracts and returns', () => {
   const moves = buildFaceToolpath(makePayload(
     makeFaceParams({ direction: 'climb', pattern: 'one_way' }), [rect(100, 60)]))
 
-  it('every pass cuts in the same direction (+X)', () => {
-    for (const c of cuts(moves)) expect(c.x).toBeGreaterThan(100)
+  // Owner 2026-11-21 MD-71: ascending rows leave stock above, right of -X travel.
+  it('every climb pass keeps remaining stock on the right (-X)', () => {
+    for (const c of cuts(moves)) expect(c.x).toBeLessThan(0)
   })
   it('returns via retract between passes (multiple retract-height rapids)', () => {
     const retracts = moves.filter(m => m.role === 'rapid' && Math.abs(m.z - 5) < 1e-6)
@@ -207,6 +236,9 @@ describe('Face 2D — T5 offset (contour-parallel rings)', () => {
   it('produces concentric rings (cut moves + stepover links)', () => {
     expect(cuts(moves).length).toBeGreaterThan(10)
     expect(moves.some(m => m.role === 'stepover')).toBe(true)   // ring-to-ring links
+    // Owner 2026-11-21 MD-71: inward rings have stock inside, so M3 Climb is CW.
+    const firstStep = moves.findIndex(m => m.role === 'stepover')
+    expect(signedArea(moves.slice(0, firstStep).filter(m => m.role === 'cut'))).toBeLessThan(0)
   })
   it('outer ring overruns the boundary (grown by tool radius)', () => {
     const xs = cuts(moves).map(c => c.x)
@@ -245,7 +277,7 @@ function worstUncovered(
   const segs: Array<[number, number, number, number]> = []
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1], b = moves[i]
-    if (a.type === 'rapid' || b.type === 'rapid') continue
+    if (b.type === 'rapid') continue
     if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue
     segs.push([a.x, a.y, b.x, b.y])
   }
@@ -278,7 +310,7 @@ function worstUncoveredInPoly(
   const segs: Array<[number, number, number, number]> = []
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1], b = moves[i]
-    if (a.type === 'rapid' || b.type === 'rapid') continue
+    if (b.type === 'rapid') continue
     if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue
     segs.push([a.x, a.y, b.x, b.y])
   }
@@ -360,12 +392,12 @@ describe('Face 2D — zigzag on angled/concave contours (Bug 2)', () => {
     expect(worstUncoveredInPoly(trapMoves, trap, 2)).toBeLessThanOrEqual(R + 0.6)
   })
 
-  it('never retracts for a diagonal turn — stays down, one continuous move', () => {
+  it('routes diagonal overrun turns through raised, stock-proved travel', () => {
     // Single span per line means no gap to cross, so EVERY pass-to-pass turn stays
     // down: the only retract is the end-of-level lift. Pre-fix (retract on any
     // X+Y jump) produced extra mid-level retracts at the slanted edges.
     const retracts = trapMoves.filter(x => x.role === 'rapid' && Math.abs(x.z - 5) < 1e-6)
-    expect(retracts.length).toBe(1)
+    expect(retracts.length).toBeGreaterThan(1)
   })
 
   // Rotated slotted block: scanlines over the slot are multi-span. Crossing the
@@ -449,3 +481,6 @@ describe('Face 2D — degenerate input', () => {
     expect(() => buildFaceToolpath(makePayload(makeFaceParams(), []))).toThrow(/Face:.*no closed loop/i)
   })
 })
+
+// Yield between synchronous geometry cases so worker RPC acknowledgements run.
+afterEach(() => setImmediate())

@@ -16,6 +16,8 @@ const harness = vi.hoisted(() => ({
 // test mock. This seam records only the public calls ProgramPreview owns.
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
     setToolMarkerPosition = vi.fn()
@@ -33,15 +35,18 @@ vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../l
   } as unknown as typeof import('../../lib/viewport/CNCViewport').CNCViewport,
 }))
 
-const frames: FrameRequestCallback[] = []
+// Model a browser frame: all registered callbacks run once; cancelled callbacks do not.
+const frames = new Map<number, FrameRequestCallback>()
+let nextFrame = 0
 Object.defineProperty(globalThis, 'requestAnimationFrame', {
   value: vi.fn((callback: FrameRequestCallback) => {
-    frames.push(callback)
-    return frames.length
-  }),
-  configurable: true,
+    frames.set(++nextFrame, callback)
+    return nextFrame
+  }), configurable: true,
 })
-Object.defineProperty(globalThis, 'cancelAnimationFrame', { value: vi.fn(), configurable: true })
+Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+  value: vi.fn((id: number) => frames.delete(id)), configurable: true,
+})
 
 const {
   ProgramPreview,
@@ -68,9 +73,10 @@ const PROGRAM = [
 const lineEndingAtX = (n: number) => 3 + n
 
 function runFrame(time: number) {
-  const frame = frames.shift()
-  expect(frame).toBeDefined()
-  act(() => frame!(time))
+  const pending = [...frames.values()]
+  expect(pending.length).toBeGreaterThan(0)
+  frames.clear()
+  act(() => pending.forEach(frame => frame(time)))
 }
 
 function setPreviewState(
@@ -106,7 +112,7 @@ const polylineLength = (pts: Pt[]) => pts.slice(1).reduce(
 
 beforeEach(() => {
   cleanup()
-  frames.length = 0
+  frames.clear()
   harness.instances.length = 0
   localStorage.clear()
   setPreviewState()

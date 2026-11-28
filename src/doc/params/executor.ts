@@ -65,6 +65,7 @@ const PARAM_DIAG_CODES: ReadonlySet<string> = new Set<ParamDiagCode>([
   'PARAM_CYCLE',
   'PARAM_UNKNOWN_FUNCTION',
   'PARAM_MATH_DOMAIN',
+  'PARAM_SKETCH_IMPOSSIBLE',
 ])
 
 /** Recovers the structured ParamDiag from a Diag produced by toKernelDiag,

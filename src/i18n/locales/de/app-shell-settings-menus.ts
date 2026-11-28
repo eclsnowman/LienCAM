@@ -5,11 +5,13 @@ import type { Translation } from '../../index'
 
 const appShellSettingsMenus: Translation<'app-shell-settings-menus'> = {
   "App": {
+  "partial": "Teilergebnisse - ein Teil der Schnittbahn bleibt unbearbeitet",
+
     "opening": "Wird geöffnet - {{message}}",
     "units": "Einheiten: {{value}}",
     "noGeometryLoaded": "Keine Geometrie geladen",
     "computingToolpaths": "Werkzeugwege werden berechnet... {{completed}} / {{total}}",
-    "loadingModel": "Modell wird geladen...",
+    "loadingModel": "Teil wird geladen...",
     "loadingControl": "Steuerung wird geladen...",
     "computing": "Wird berechnet...",
     "modelChanged": "Modell geändert",
@@ -66,6 +68,7 @@ const appShellSettingsMenus: Translation<'app-shell-settings-menus'> = {
     "newProject": "Neues Projekt",
     "saveChangesTitle": "Änderungen an \"{{name}}\" speichern?",
     "saveChangesBody": "Neu schließt dieses Projekt. Alles, was nicht in einer Datei gespeichert ist, geht verloren.",
+    "closeChangesBody": "Beim Schließen des Fensters geht alles verloren, was nicht in einer Datei gespeichert ist.",
     "saveChangesSave": "Speichern",
     "saveChangesDiscard": "Verwerfen",
     "saveChangesCancel": "Abbrechen",
@@ -120,6 +123,12 @@ const appShellSettingsMenus: Translation<'app-shell-settings-menus'> = {
     "aiAssistantMcp": "KI-Assistent (MCP)",
     "allowMcpClients": "MCP-Clients zulassen",
     "mcpClientsHint": "Erlaubt einem KI-Assistenten auf diesem Computer (zum Beispiel Claude Desktop), das auf der Modellseite geöffnete Modell zu lesen und zu bearbeiten. Nur Modellierung: keine CAM- und keine Maschinenbefehle. Jede Änderung ist ein Rückgängig-Schritt.",
+    "mcpClientsTitle": "LienCAM für KI-Apps auf diesem Computer verfügbar machen",
+    "mcpClientsDetail": "Fügt einen \"liencam\"-Eintrag in Claude Desktop, Claude Code, Codex, Cursor und VS Code hinzu, wo sie installiert sind, und hält seinen Pfad aktuell. Selbst bearbeitete Einträge bleiben unberührt. Das Ausschalten entfernt nur die unberührten Einträge von LienCAM.",
+    "mcpClientsServerOn": "Die Apps erreichen LienCAM nur, solange MCP-Clients zulassen eingeschaltet ist.",
+    "mcpClientsServerOff": "Die Apps erreichen LienCAM nur, solange MCP-Clients zulassen eingeschaltet ist (es ist jetzt aus).",
+    "mcpClientsWorking": "Wird ausgeführt...",
+    "mcpClientsCouldNotFinish": "Konnte nicht abgeschlossen werden: {{error}}",
     "notStated": "{{axis}} nicht angegeben",
     "notConfiguredInThisMachineDefinition": "In dieser Maschinendefinition nicht eingerichtet",
     "homingOrderBackOff": "Referenzierreihenfolge / Freifahren",

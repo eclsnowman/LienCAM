@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Card, Confirm, Dialog, BrowserRow, Pill, PropRow, Section, Tooltip, Window } from '../../components/kit'
+import { Card, Confirm, Dialog, BrowserRow, Pill, PropRow, Section, Tooltip, TOOLTIP_DELAY_MS, Window } from '../../components/kit'
 import { SurfacesGallery } from '../../components/kit/surfaces/gallery'
 import { createCommandRegistry, createShortcutManager, dialogStack, installShortcutListener } from '../../commands'
 import { THEMES } from '../../theme/tokens'
@@ -148,7 +148,7 @@ describe('WO-3279 Tooltip', () => {
     expect(button.hasAttribute('title')).toBe(false)
     fireEvent.mouseEnter(button)
     expect(screen.queryByRole('tooltip')).toBeNull()
-    act(() => { vi.advanceTimersByTime(500) })
+    act(() => { vi.advanceTimersByTime(TOOLTIP_DELAY_MS) })
     const tip = screen.getByRole('tooltip')
     expect(tip.textContent).toContain('Generate')
     expect(tip.textContent).toContain('G')

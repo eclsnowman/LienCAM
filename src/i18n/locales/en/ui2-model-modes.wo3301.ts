@@ -10,6 +10,8 @@ const ui2ModelModes = {
   exitDrawing: 'Exit Drawing',
   groupFinish: 'Finish',
   groupHistory: 'History',
+  groupShape: 'Shape',
+  groupBuild: 'Build',
   groupDimension: 'Dimension',
   groupAnnotate: 'Annotate',
   groupSheet: 'Sheet',

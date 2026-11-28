@@ -52,6 +52,10 @@ export interface ParamDecl {
   readonly default: ParamValue
   readonly labelKey: MessageKey
   readonly helpKey?: MessageKey
+  /** Text shown by an empty optional number, such as Auto. */
+  readonly placeholderKey?: MessageKey
+  /** Stored value when the operator clears this numeric field. */
+  readonly emptyValue?: number
   readonly group: ParamGroup
   /** For 'choice'. */
   readonly choices?: readonly ParamChoice[]
@@ -61,6 +65,9 @@ export interface ParamDecl {
   readonly visible?: (values: ParamValues) => boolean
   /** Starts folded with its group (spec 6.4: rarely changed sections start folded). */
   readonly advanced?: boolean
+  /** For 'choice': a dropdown however few the choices, so a height choice reads as one look across
+   *  operations (Contour's Target end has six; Drill and Bore's Hole depth three). */
+  readonly list?: boolean
 }
 
 export interface OpSchema {

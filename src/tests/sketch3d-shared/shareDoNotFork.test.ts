@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { readWorkbenchSplitSource, WORKBENCH_SPLIT_FILES } from '../model3d/workbenchSplitSource'
 
 const SRC_ROOT = join(__dirname, '..', '..')
 
@@ -63,11 +64,9 @@ describe('WO SKC-8 criterion 3: share-do-not-fork (POINTS_NEEDED single source)'
     expect(definitions).toHaveLength(0)
   })
 
-  it('the sketch3d lab page imports the draw-tool machine from the shared module (not a local copy)', () => {
-    const labSource = readFileSync(join(SRC_ROOT, 'components', 'sketch3dlab', 'Sketch3dLabPage.tsx'), 'utf8')
-    expect(labSource).toMatch(/from ['"]\.\.\/sketch3d-shared\/drawTool['"]/)
-    expect(labSource).toMatch(/stepDrawTool/)
-  })
+  // Old UI removal slice 1 (11-04): the sketch3d lab page is deleted, so its two source checks
+  // (it imported the shared draw machine; it called pickGrabTarget) went with it. The definition
+  // checks above and below still hold the one-definition rule.
 
   // WO SKC-15C (THE SEVERING) -- this test used to read:
   //
@@ -90,7 +89,7 @@ describe('WO SKC-8 criterion 3: share-do-not-fork (POINTS_NEEDED single source)'
   // src/tests/model3d/oneWorkbenchSketchPointerOwner.test.ts. This one keeps the lab honest and pins
   // the single surviving import.
   it('the workbench does NOT call the draw-tool machine or the grab-site resolver at all (SKC-15C: it has no draw machine)', () => {
-    const raw = readFileSync(join(SRC_ROOT, 'components', 'model3d', 'SolidsWorkbenchPage.tsx'), 'utf8')
+    const raw = readWorkbenchSplitSource() // WO-3300: the page's split files
     const workbenchSource = stripComments(raw)
     // FAILS-IF the inline sketch3d draw/select session is reintroduced in the workbench page.
     expect(workbenchSource).not.toMatch(/\bstepDrawTool\s*\(/)
@@ -102,15 +101,11 @@ describe('WO SKC-8 criterion 3: share-do-not-fork (POINTS_NEEDED single source)'
     // The ONE thing it still takes from the shared module is arc tessellation for the finished
     // sketch's 3D outline -- geometry sampling, not interaction. Asserted positively so a future
     // rewrite that quietly forks a local `sampleArcPoints` shows up here.
-    expect(raw).toMatch(/import \{ sampleArcPoints \} from ['"]\.\.\/sketch3d-shared['"]/)
+    // (WO-3300: the import sits in a split file one folder deeper, so its path has one more ../)
+    expect(raw).toMatch(/import \{ sampleArcPoints \} from ['"](\.\.\/)+sketch3d-shared['"]/)
   })
 
-  it('the sketch3d lab -- the one page that still runs the inline draw machine -- still shares it', () => {
-    // FAILS-IF the lab forks its own copy now that it is the machine's only consumer. A single
-    // consumer is exactly when "share, do not fork" stops being enforced by a second caller and
-    // starts needing a test.
-    const labSource = readFileSync(join(SRC_ROOT, 'components', 'sketch3dlab', 'Sketch3dLabPage.tsx'), 'utf8')
-    expect(labSource).toMatch(/pickGrabTarget/)
+  it('pickGrabTarget is defined exactly once, in the shared module', () => {
     const definitions = countDefinitions(/export function pickGrabTarget\(/g)
     expect(definitions).toHaveLength(1)
     expect(definitions[0].file.replace(/\\/g, '/')).toMatch(/src\/components\/sketch3d-shared\//)
@@ -128,7 +123,7 @@ describe('WO SKC-8 criterion 3: share-do-not-fork (POINTS_NEEDED single source)'
 // different name -- exactly what happened pre-SKC-12 (SolidsWorkbenchPage.tsx's private
 // withPointAt re-derived arc angles via its own Math.atan2 calls, never named makeArcEntity, and
 // no existing test caught it). This is a CAPABILITY scan instead: within the sketch3d ecosystem
-// (sketch3d/, sketch3d-shared/, sketch3dlab/, SolidsWorkbenchPage.tsx -- NOT CAM's own
+// (sketch3d/, sketch3d-shared/, SolidsWorkbenchPage.tsx -- NOT CAM's own
 // src/lib/sketch/**, which legitimately owns its own mirrored version of this same math as the
 // canonical SOURCE), exactly one file may contain the capability "derive a NEW arc angle from
 // Math.atan2". Any other file gaining that capability -- construction, drag, or otherwise -- is
@@ -137,9 +132,9 @@ describe('WO SKC-12 (5d): capability scan -- exactly one module derives arc angl
   const ECOSYSTEM_ROOTS = [
     join(SRC_ROOT, 'sketch3d'),
     join(SRC_ROOT, 'components', 'sketch3d-shared'),
-    join(SRC_ROOT, 'components', 'sketch3dlab'),
   ]
-  const ECOSYSTEM_SINGLE_FILES = [join(SRC_ROOT, 'components', 'model3d', 'SolidsWorkbenchPage.tsx')]
+  // WO-3300: the workbench page and the files it was split into
+  const ECOSYSTEM_SINGLE_FILES = WORKBENCH_SPLIT_FILES.map((f) => join(SRC_ROOT, '..', f))
   // The one allowed definition site: the shared canonicalizing constructor + the point-override
   // primitive next to it (both derive angles via canonicalArcFromThreePoints's Math.atan2 calls).
   const ALLOWED = new Set([join(SRC_ROOT, 'components', 'sketch3d-shared', 'draftEntities.ts')])

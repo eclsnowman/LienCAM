@@ -1,0 +1,70 @@
+/* UI M3 lane C1: the Shop library window, laid out like the Tool library (Browser 316, Item card
+   360, the drawing between). Token custom properties only (spec 3). */
+.kit-window-page:has(> .sl-body) { padding: 0; overflow: hidden; }
+.sl-body { height: 100%; min-width: 0; min-height: 0; display: grid; gap: var(--sp4); padding: var(--sp4); grid-template-columns: minmax(var(--w-rail-compact), var(--w-props)) minmax(0, 1fr) minmax(var(--w-props-compact), var(--w-props-wide)); grid-template-rows: minmax(0, 1fr); container-type: inline-size; }
+.sl-body > .kit-card { min-width: 0; min-height: 0; }
+.sl-body .kit-card-body { display: block; padding: 0; overflow: auto; }
+.sl-browser-body { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.sl-chips { display: flex; flex-wrap: wrap; gap: var(--sp3); padding: var(--sp4) var(--sp5); border-bottom: 1px solid var(--b2); }
+.sl-chip { height: max(24px, var(--hit, var(--min-hit))); padding: 0 var(--sp4); border-radius: 12px; border: 1px solid var(--ctl-bd); background: var(--ctl); color: var(--tx2); font: var(--f-cap)/1 var(--sans); cursor: pointer; white-space: nowrap; }
+.sl-chip:hover { background: var(--ctl-hover); }
+.sl-chip[aria-pressed='true'] { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-ink); font-weight: 600; }
+.sl-rows { flex: 1; min-height: 0; overflow: auto; }
+.sl-grph { display: flex; align-items: center; margin: 0; min-height: 28px; padding: var(--sp4) var(--sp5) var(--sp2); border-bottom: 1px solid var(--b3); background: var(--head); color: var(--tx3); font: 600 var(--f-micro)/1 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.sl-grph > span:first-child { flex: 1; }
+.sl-row { position: relative; display: flex; align-items: center; gap: var(--sp4); width: 100%; height: 38px; padding: 0 var(--sp5); border: 0; border-bottom: 1px solid var(--b3); background: transparent; color: var(--tx); font: var(--f-body)/1.25 var(--sans); text-align: left; cursor: pointer; }
+.sl-row:hover { background: var(--ctl-hover); }
+.sl-row[aria-selected='true'] { background: var(--acc-soft); }
+.sl-row[aria-selected='true']::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--acc); }
+.sl-row:focus-visible, .sl-chip:focus-visible, .sl-iconbtn:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: -2px; }
+.sl-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sl-row-name, .sl-row-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-row-sub { color: var(--tx3); font-size: var(--f-micro); }
+.sl-glyph { flex: none; fill: var(--ic-front); stroke: var(--ic-line); stroke-width: 1; }
+.sl-glyph .sl-glyph-acc { fill: var(--ic-acc-left); stroke: var(--ic-acc-line); }
+.sl-iconbtn { display: inline-grid; place-items: center; width: var(--h-ctl); height: var(--h-ctl); min-width: var(--hit, var(--min-hit)); min-height: var(--hit, var(--min-hit)); padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--tx2); cursor: pointer; }
+.sl-iconbtn:hover { background: var(--ctl-hover); }
+.sl-iconbtn svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.sl-menuitem { display: block; width: 100%; min-height: max(var(--h-row), var(--hit, var(--min-hit))); padding: 0 var(--sp4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--tx); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+.sl-menuitem:hover { background: var(--ctl-hover); }
+.sl-subhead { margin: 0 0 var(--sp3); font: 600 var(--f-sec)/1 var(--sans); color: var(--tx2); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.sl-note { margin: 0 0 var(--sp3); color: var(--tx3); font-size: var(--f-cap); }
+.sl-hint { margin: 0; padding: var(--sp4) var(--sp5); color: var(--tx3); font-size: var(--f-cap); }
+.sl-feedback { margin: var(--sp3) var(--sp4); padding: var(--sp3) var(--sp4); border: 1px solid var(--b2); border-radius: var(--r-md); font-size: var(--f-cap); }
+.sl-feedback[data-tone='success'] { color: var(--ok); border-color: var(--ok); }
+.sl-feedback[data-tone='error'] { color: var(--err); border-color: var(--err); }
+[data-testid='sl-centre'] .kit-card-body { display: flex; overflow: hidden; container: sl-centre / inline-size; }
+.sl-centre-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 250px; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.sl-drawing { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp4); padding: var(--sp5); }
+.sl-view { margin: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--sp2); }
+.sl-view svg { flex: 1; min-height: 0; width: 100%; }
+.sl-view figcaption { color: var(--tx3); font: 600 var(--f-micro)/1 var(--sans); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.sl-dw-fill { stroke-width: 1px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.sl-dw-fixed .sl-dw-fill { fill: var(--ic-front); stroke: var(--ic-front); }
+.sl-dw-moving .sl-dw-fill { fill: var(--ic-acc-left); stroke: var(--ic-acc-left); }
+.sl-dw-edge { fill: none; stroke: var(--ic-line); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.sl-dw-moving .sl-dw-edge { stroke: var(--ic-acc-line); }
+.sl-dw-dim { fill: none; stroke: var(--acc); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
+.sl-dw-value { fill: var(--tx); font-family: var(--mono); }
+.sl-readout { min-width: 0; border-left: 1px solid var(--b2); padding: var(--sp5); overflow: auto; }
+.sl-readout .kit-proprow { min-height: var(--h-row); border-bottom: 1px solid var(--b3); font-size: var(--f-cap); }
+.sl-readout .kit-proprow-label { color: var(--tx2); }
+.sl-readout .kit-proprow-value { display: flex; justify-content: flex-end; }
+.sl-value { font-family: var(--mono); font-size: var(--f-val); white-space: nowrap; }
+.sl-emptycard { display: flex; flex-direction: column; gap: var(--sp4); padding: var(--sp5); color: var(--tx2); }
+
+/* a narrow centre card: the readout folds under the drawing, and the two views sit side by side */
+@container sl-centre (max-width: 520px) {
+  .sl-centre-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .sl-drawing { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: var(--sp4); }
+  .sl-readout { border-left: 0; border-top: 1px solid var(--b2); padding: var(--sp3) var(--sp4) 0; }
+}
+
+/* spec 5.1 rule 4: the 20 px hit floor at every interface scale */
+.sl-body :is(.kit-field input, .kit-field select) { min-height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px)); }
+.sl-body .kit-field { min-height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px)); }
+
+/* Owner 2026-11-10: the window takes the size of what it holds. The columns measure their width
+   from the space they get, so they state what they hold, as the Tool library does. */
+.sl-body { contain-intrinsic-inline-size: calc(var(--w-props) + 720px + var(--w-props-wide) + 4 * var(--sp4)); }
+.sl-drawing { min-height: min(420px, 45vh); }

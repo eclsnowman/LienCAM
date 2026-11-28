@@ -52,7 +52,7 @@ const P0: SketchEntity = { id: 'p0', kind: 'point', construction: false, at: { x
 const P1: SketchEntity = { id: 'p1', kind: 'point', construction: false, at: { x: 10, y: 0 } }
 
 function freshSketch(): Sketch {
-  return { id: 's', layerId: 'l', entities: [P0, P1], constraints: [], dimensions: [], solveStatus: null }
+  return { id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities: [P0, P1], constraints: [], dimensions: [], solveStatus: null }
 }
 
 /** Client point over entity `p1` (world 10,0): world(0,0) is client(400,300); 1mm = 4px. */

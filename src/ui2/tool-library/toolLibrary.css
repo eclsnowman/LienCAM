@@ -1,0 +1,119 @@
+/* WO-3302: the Tool library window. Sizes and colours are the token custom properties of
+   src/theme/tokens.ts; the three columns follow the M1 picture (Browser 316, Tool card 360; compact
+   windows give the centre what is left, and the readout folds under the drawing). */
+.kit-window-page:has(> .tl-body) { padding: 0; overflow: hidden; }
+.tl-body { height: 100%; min-width: 0; min-height: 0; display: grid; gap: var(--sp4); padding: var(--sp4); grid-template-columns: minmax(var(--w-rail-compact), var(--w-props)) minmax(0, 1fr) minmax(var(--w-props-compact), var(--w-props-wide)); grid-template-rows: minmax(0, 1fr); container-type: inline-size; }
+.tl-body > .kit-card { min-width: 0; min-height: 0; }
+.tl-body .kit-card-body { display: block; padding: 0; overflow: auto; }
+.tl-browser-body { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.tl-pad { padding: var(--sp4) var(--sp5); }
+.tl-pair { display: flex; gap: var(--sp3); align-items: center; }
+.tl-pair > * { flex: 1; min-width: 0; }
+.tl-rows { flex: 1; min-height: 0; overflow: auto; }
+/* the window header: the library choice beside the title */
+.tl-header-library { width: 220px; margin-left: var(--sp5); cursor: default; }
+/* the Browser header: Tools | Holders, then icon buttons */
+[data-testid='tl-browser'] .kit-card-headcontent { width: 170px; }
+.tl-iconbtn { display: inline-grid; place-items: center; width: var(--h-ctl); height: var(--h-ctl); min-width: var(--hit, var(--min-hit)); min-height: var(--hit, var(--min-hit)); padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--tx2); cursor: pointer; }
+.tl-iconbtn:hover { background: var(--ctl-hover); }
+.tl-iconbtn[aria-pressed='true'] { background: var(--acc-soft); color: var(--acc-ink); }
+.tl-iconbtn:focus-visible, .tl-chip:focus-visible, .tl-row:focus-visible, .tl-grph:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: -2px; }
+.tl-iconbtn svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+/* type chips */
+.tl-chips { display: flex; flex-wrap: wrap; gap: var(--sp3); padding: var(--sp4) var(--sp5); border-bottom: 1px solid var(--b2); }
+.tl-chip { height: max(24px, var(--hit, var(--min-hit))); padding: 0 var(--sp4); border-radius: 12px; border: 1px solid var(--ctl-bd); background: var(--ctl); color: var(--tx2); font: var(--f-cap)/1 var(--sans); cursor: pointer; white-space: nowrap; }
+.tl-chip:hover { background: var(--ctl-hover); }
+.tl-chip[aria-pressed='true'] { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-ink); font-weight: 600; }
+.tl-find { display: flex; flex-direction: column; gap: var(--sp3); padding: var(--sp4) var(--sp5); border-bottom: 1px solid var(--b2); }
+/* group headings and tool rows */
+.tl-grph { display: flex; align-items: center; width: 100%; min-height: max(28px, var(--hit, var(--min-hit))); padding: var(--sp4) var(--sp5) var(--sp2); border: 0; border-bottom: 1px solid var(--b3); background: var(--head); color: var(--tx3); font: 600 var(--f-micro)/1 var(--sans); text-align: left; cursor: pointer; text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.tl-grph > span:first-child { flex: 1; }
+.tl-grph[aria-expanded='false'] { color: var(--tx2); }
+.tl-row { position: relative; display: flex; align-items: center; gap: var(--sp4); width: 100%; height: 38px; padding: 0 var(--sp5); border: 0; border-bottom: 1px solid var(--b3); background: transparent; color: var(--tx); font: var(--f-body)/1.25 var(--sans); text-align: left; cursor: pointer; }
+.tl-row-warn { display: inline-flex; flex: 0 0 auto; align-items: center; color: var(--warn); cursor: help; }
+.tl-row-warn > .kit-icon { width: 1.2em; height: 1.2em; }
+.tl-row:hover { background: var(--ctl-hover); }
+.tl-row[aria-selected='true'] { background: var(--acc-soft); }
+.tl-row[aria-selected='true']::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--acc); }
+.tl-row-n { width: 26px; flex: none; font: var(--f-cap)/1 var(--mono); color: var(--tx3); }
+.tl-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tl-row-name, .tl-row-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-row-sub { color: var(--tx3); font-size: var(--f-micro); }
+.tl-cutter { flex: none; }
+/* the live drawing (flat, theme colours) */
+.tl-dw-shank { fill: var(--ic-front); stroke: var(--ic-line); stroke-width: 2; stroke-linejoin: round; }
+.tl-cutter .tl-dw-shank, .tl-cutter .tl-dw-flute { stroke-width: 1; }
+.tl-dw-flute { fill: var(--ic-acc-left); stroke: var(--ic-acc-line); stroke-width: 2; stroke-linejoin: round; }
+.tl-dw-helix { fill: none; stroke: var(--ic-acc-line); stroke-width: 1.6; opacity: .7; }
+.tl-dw-ext { fill: none; stroke: var(--tx3); stroke-width: 1; stroke-dasharray: 3 3; }
+.tl-dw-leader { fill: none; stroke: var(--tx3); stroke-width: 1; }
+.tl-dw-dim { fill: none; stroke: var(--acc); stroke-width: 1.4; }
+.tl-dw-arrow { fill: none; stroke: var(--acc); stroke-width: 1.6; }
+.tl-dw-box { fill: var(--panel); stroke: var(--b1); }
+.tl-dw-value { fill: var(--tx); font: var(--f-body) var(--mono); }
+.tl-dw-caption { fill: var(--tx2); font: var(--f-body) var(--sans); }
+.tl-count, .tl-hint { margin: 0; color: var(--tx3); font-size: var(--f-cap); }
+.tl-hint { padding: var(--sp2) 0; }
+.tl-rows > .tl-hint { padding: var(--sp4) var(--sp5); }
+.tl-feedback { margin: 0; padding: var(--sp3) var(--sp4); border: 1px solid var(--b2); border-radius: var(--r-md); font-size: var(--f-cap); }
+.tl-feedback[data-tone='success'] { color: var(--ok); border-color: var(--ok); }
+.tl-feedback[data-tone='warning'] { color: var(--warn); border-color: var(--warn); }
+.tl-feedback[data-tone='error'] { color: var(--err); border-color: var(--err); }
+.tl-menuitem { display: block; width: 100%; min-height: max(var(--h-row), var(--hit, var(--min-hit))); padding: 0 var(--sp4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--tx); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+.tl-menuitem:hover { background: var(--ctl-hover); }
+[data-testid='tl-centre'] .kit-card-body { display: flex; overflow: hidden; }
+.tl-centre-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 250px; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.tl-drawing { min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.tl-drawing svg { width: 100%; height: 100%; }
+.tl-readout { min-width: 0; border-left: 1px solid var(--b2); padding: var(--sp5); overflow: auto; }
+.tl-subhead { margin: var(--sp3) 0; font: 600 var(--f-sec)/1 var(--sans); color: var(--tx2); text-transform: var(--cap-case); letter-spacing: var(--cap-track); }
+.tl-value { font-family: var(--mono); font-size: var(--f-val); white-space: nowrap; }
+.tl-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp4); padding: var(--sp5); color: var(--tx2); }
+.tl-steps { display: flex; flex-direction: column; }
+.tl-steps { padding: 0 var(--sp5) var(--sp4); }
+.tl-step { display: grid; grid-template-columns: minmax(0, 1fr) 62px 62px 58px; gap: var(--sp3); align-items: center; padding: var(--sp1) 0; }
+.tl-step-head { font: var(--f-micro)/1 var(--sans); color: var(--tx3); }
+.tl-step-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-step-v { display: flex; align-items: center; height: var(--h-ctl); padding: 0 var(--sp3); border: 1px solid var(--b2); border-radius: var(--r-md); font: var(--f-val)/1 var(--mono); color: var(--tx2); }
+.tl-guide { width: 100%; border-collapse: collapse; font-size: var(--f-cap); }
+.tl-guide th, .tl-guide td { text-align: left; padding: var(--sp2) var(--sp3); border-bottom: 1px solid var(--b3); }
+.tl-guide td:nth-child(n+2), .tl-guide th:nth-child(n+2) { font-family: var(--mono); }
+.tl-programmed { padding-top: var(--sp3); }
+.tl-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp3); padding: var(--sp3) 0; border-bottom: 1px solid var(--b3); }
+.tl-holder-centre { display: flex; align-items: center; justify-content: center; }
+.tl-holder-svg { max-width: 100%; max-height: 100%; }
+.tl-holder-shape { fill: var(--head); stroke: var(--tx2); stroke-width: 1.5; }
+
+/* the window is narrower than its three columns want: the readout folds under the drawing */
+@container (max-width: 900px) {
+  .tl-body { grid-template-columns: minmax(var(--w-rail-compact), 220px) minmax(0, 1fr) minmax(var(--w-props-compact), 260px); }
+  .tl-centre-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .tl-readout { border-left: 0; border-top: 1px solid var(--b2); padding: var(--sp3) var(--sp4) 0; max-height: 40%; }
+}
+
+/* spec 5.1 rule 4: at a small interface scale the controls keep the 20 px hit floor (the shell does the same for its Select) */
+.tl-body :is(.kit-field input, .kit-field select) { min-height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px)); }
+.tl-body .kit-field { min-height: max(var(--h-ctl), calc(var(--hit, var(--min-hit)) + 2px)); }
+.tl-body .kit-segment { min-height: max(calc(var(--h-ctl) - 4px), calc(var(--hit, var(--min-hit)))); }
+
+/* the readout as M1's key-value list: label left, value right, a divider under each row */
+.tl-readout .kit-proprow { min-height: var(--h-row); border-bottom: 1px solid var(--b3); font-size: var(--f-cap); }
+.tl-readout .kit-proprow-label { color: var(--tx2); }
+/* WO-3384: read-only values follow their label column, as the kit's stat-row anatomy does. */
+.tl-readout .kit-proprow-value { display: flex; justify-content: flex-start; }
+.tl-readout .tl-subhead:first-child { margin-top: 0; }
+.tl-readout .tl-subhead { margin-top: var(--sp6); }
+
+/* Owner 2026-11-10: the window takes the size of what it holds. The three columns measure their
+   width from the space they get, so they state what they hold: the browser, a readable drawing
+   beside its readout, and the tool card. */
+.tl-body { contain-intrinsic-inline-size: calc(var(--w-props) + 720px + var(--w-props-wide) + 4 * var(--sp4)); }
+.tl-drawing { min-height: min(420px, 45vh); }
+
+/* P10-11: the Match columns dialog */
+.tl-csv { display: flex; flex-direction: column; gap: var(--sp4); min-width: 460px; max-height: 60vh; }
+.tl-csv-head { display: flex; align-items: center; gap: var(--sp4); }
+.tl-csv-rows { display: flex; flex-direction: column; gap: var(--sp3); overflow: auto; }
+.tl-csv-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 190px; gap: var(--sp4); align-items: center; }
+.tl-csv-header { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-csv-sample { color: var(--tx2); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

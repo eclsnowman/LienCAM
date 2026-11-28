@@ -10,7 +10,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'error-details',
     title: 'Where error details live',
     category: 'workspaces-viewport',
-    summary: 'The bottom console is the in-app list of events, warnings, and errors for the current session.',
+    summary: "Troubleshoot and Help > Messages list every event, warning and error of the current session.",
     keywords:
       'error details console warning refusal event log filter info success linked select troubleshoot clear unread',
     contextKeys: ['error:recent'],
@@ -19,7 +19,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'cam-vs-model-workspace',
     title: 'CAM and Model workspaces',
     category: 'workspaces-viewport',
-    summary: 'The tabs in the header switch between the CAM workspace, the Model workspace, and Control, and bodies you model flow into CAM as geometry.',
+    summary: "Setup arranges the job, Design edits sketches and solids, Toolpath prepares the program, and Control runs it.",
     keywords:
       'workspace cam model part tab header switch mode setup sketch toolpath simulate control tool library post process body flow between edit wrap promote choose model item chooser',
     contextKeys: ['workspace:cam', 'workspace:part', 'modal:model-entry'],
@@ -28,15 +28,15 @@ export const entries: HelpIndexEntry[] = [
     id: 'new-model',
     title: 'New Model',
     category: 'workspaces-viewport',
-    summary: 'The Model tab opens the New Model window: Create Model starts a new, empty model, or choose an existing model to open it in the Model workspace.',
-    keywords: 'new model create model tab window empty start build edit existing open design tree pen cancel',
+    summary: "The Design tab opens the New Model window: Create Model starts a new, empty model, or choose an existing model to open it in the Model workspace.",
+    keywords: "new model create model tab window empty start build edit existing open Browser pen cancel",
     contextKeys: ['modal:new-model'],
   },
   {
     id: 'viewer-modes',
     title: 'Setup, Sketch, Toolpath, Simulate',
     category: 'workspaces-viewport',
-    summary: 'The four CAM tabs are four views of the same project: arrange in Setup, draw in Sketch, inspect paths in Toolpath, and play them back in Simulate.',
+    summary: "Setup, Design, Toolpath and Control are the workspace tabs; sketch, simulation and Post tools live inside them.",
     keywords:
       'viewer mode view tab setup sketch toolpath simulate simulation badge four views switch what each shows enter sketch mode stock removal playback',
     contextKeys: ['mode:setup', 'mode:toolpath', 'mode:simulation', 'mode:sketch'],
@@ -61,20 +61,20 @@ export const entries: HelpIndexEntry[] = [
   },
   {
     id: 'design-tree',
-    title: 'The design tree',
+    title: "The Browser",
     category: 'workspaces-viewport',
-    summary: 'The left panel lists everything in the project under three sections - Stock, Geometry, and Setups - with folders, renaming, visibility eyes, and status badges.',
+    summary: "The Browser card lists the objects for the current workspace and offers their context commands.",
     keywords:
-      'design tree browser left panel stock geometry setups section folder drag reorder rename f2 double click context menu right click eye visibility lock suppress badge outdated ready error pending filter search collapse expand regen all',
+      "Browser browser left panel stock geometry setups section folder drag reorder rename f2 double click context menu right click eye visibility lock suppress badge outdated ready error pending filter search collapse expand regen all",
     contextKeys: ['workspace:cam'],
   },
   {
     id: 'properties-panel',
-    title: 'The properties panel',
+    title: "The Properties card",
     category: 'workspaces-viewport',
-    summary: 'The right panel shows the properties of whatever is selected - stock, nest, layer, folder, part, operation, or setup - and most values edit in place.',
+    summary: "Properties cards follow the selection and the editing task in the current workspace.",
     keywords:
-      'properties panel right side inspector selection edit inline value height pass parameter feed outdated regenerate collapsible group smart user override sketch toolbox move',
+      "Properties card right side inspector selection edit inline value height pass parameter feed outdated regenerate collapsible group smart user override sketch toolbox move",
     contextKeys: ['panel:properties:operation'],
   },
   {
@@ -90,7 +90,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'visibility-toggles',
     title: 'What the eye toggles control',
     category: 'workspaces-viewport',
-    summary: 'Four buttons at the top of the 3D view show or hide the stock, parts, grid, and WCS marker, and finer eyes live in the Display Mode flyout, the design tree, and the toolpath legend.',
+    summary: "Four buttons at the top of the 3D view show or hide the stock, parts, grid, and WCS marker, and finer eyes live in the Display Mode flyout, the Browser, and the toolpath legend.",
     keywords:
       'visibility toggle eye show hide stock geometry parts grid axes wcs marker toolbar toolpaths height planes seed outline layer per-part right click display only',
     contextKeys: ['mode:setup', 'workspace:cam'],

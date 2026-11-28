@@ -32,7 +32,7 @@ import * as scenarioModule from '../helpers/heightScenario'
 import { installRealToolpathWorker, isRapid, runSolidScenario, type ScenarioStock } from '../helpers/heightScenario'
 import { useCamStore } from '../../store'
 import type { ToolpathMove } from '../../types'
-import { TRAVERSE_STANDOFF_MM } from '../../cam3d/pathbuild'
+import { auditUnmachinedTravel } from '../helpers/unmachinedTravelReplay'
 
 installRealToolpathWorker()
 
@@ -47,15 +47,21 @@ const highest = (moves: ToolpathMove[]) => moves.reduce((z, m) => Math.max(z, m.
 describe('WO-1616 3D finishes measure Retract and Clearance from a proven stock top', () => {
   for (const op of ['parallel_3d', 'waterline_3d'] as const) {
     for (const stock of ['fixed', 'auto'] as const) {
-      it(`${op} on the box, ${stock} stock: every link at or above stock top + 5, clearance stock top + 15`, async () => {
+      it(`${op} on the box, ${stock} stock: links clear remaining stock, clearance stock top + 15`, async () => {
         const [r] = await runSolidScenario({ part: 'closed_box', z: 0, stock: STOCKS[stock], operations: [{ kind: op, toolDiameter: 6 }] })
         expect(r.status, r.errorMessage).toBe('ready')
         expect(r.stockTopWcs, 'WCS zero is the stock top').toBeCloseTo(0, 2)
         const rapids = r.moves.filter(isRapid)
         expect(rapids.length).toBeGreaterThan(0)
-        // WO-2210: a Parallel finish links between passes just over the proven stock top (WCS 0) + standoff;
-        // its approach and final retract stay at Clearance. Waterline links at Retract as before.
-        expect(lowest(rapids), 'lowest link Z (WCS)').toBeGreaterThanOrEqual((op === 'parallel_3d' ? TRAVERSE_STANDOFF_MM : 5) - TOL)
+        // Spec L3/L5/H1, #864/#865: clearance follows remaining stock, not the
+        // original block's global Retract plane. Replay every cut before travel.
+        const state = useCamStore.getState()
+        const operation = state.project.setups[0].operations.find(o => o.id === r.opId)!
+        const tool = state.toolLibrary.find(t => t.id === operation.toolId)!
+        const audit = auditUnmachinedTravel(r.moves, {
+          ...r.stockXY, minZ: r.stockBottomWcs, maxZ: r.stockTopWcs,
+        }, tool, 0.25, r.heightsRow.retract!)
+        expect(audit.contacting, JSON.stringify(audit.witnesses.slice(0, 3))).toBe(0)
         expect(highest(r.moves), 'clearance').toBeCloseTo(15, 2)
         expect(r.heightsRow.retract, 'plan Retract').toBeCloseTo(5, 2)
         expect(r.heightsRow.clearance, 'plan Clearance').toBeCloseTo(15, 2)
@@ -68,9 +74,9 @@ describe('WO-1616 3D finishes measure Retract and Clearance from a proven stock 
     if (process.env.WRITE_EVIDENCE !== '1') return
     const [r] = await runSolidScenario({ part: 'closed_box', z: 0, stock: STOCKS.fixed, operations: [{ kind: 'parallel_3d', toolDiameter: 6 }] })
     const { mkdirSync, writeFileSync } = await import('node:fs')
-    mkdirSync('src/tests/evidence/WO-1616', { recursive: true })
+    mkdirSync('.test-scratch/src/tests/evidence/WO-1616', { recursive: true })
     const label = process.env.WO1616_EVIDENCE_LABEL ?? 'after'
-    writeFileSync(`src/tests/evidence/WO-1616/moves-${label}.json`, JSON.stringify({
+    writeFileSync(`.test-scratch/src/tests/evidence/WO-1616/moves-${label}.json`, JSON.stringify({
       label, stockTopWcs: r.stockTopWcs, stockBottomWcs: r.stockBottomWcs, partTopWcs: r.partTopWcs,
       partBottomWcs: r.partBottomWcs, stockXY: r.stockXY, heightsRow: r.heightsRow,
       moves: r.moves.map(m => ({ t: isRapid(m) ? 'rapid' : 'feed', x: m.x, y: m.y, z: m.z })),

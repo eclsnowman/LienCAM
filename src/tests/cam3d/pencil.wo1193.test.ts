@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { hemisphereOnSlab, steps } from '../../cam3d/fixtures';
 import { BvhKernel } from '../../cam3d/kernel/bvhKernel';
 import type { IrMove, ToolpathIR } from '../../cam3d/ir/types';
-import { irFingerprint } from '../../cam3d/ir/types';
 import { parallelFinish } from '../../cam3d/strategies/parallel';
 import { effectivePencilRadius, pencilFinish } from '../../cam3d/strategies/pencil';
 import { Cam3dClient, type WorkerLike } from '../../cam3d/worker/client';
@@ -37,7 +36,9 @@ function sectionToolCenters(ir: ToolpathIR, y: number): Array<{ x: number; z: nu
   const hits: Array<{ x: number; z: number }> = [];
   for (let i = 1; i < ir.moves.length; i++) {
     const a = ir.moves[i - 1], b = ir.moves[i];
-    if (a.role !== 'cut' || b.role !== 'cut' || Math.abs(b.y - a.y) < 1e-10) continue;
+    // A cut move runs from wherever the tool was (WO-1: a thinned pass can
+    // start with one long cut from its lead-in end).
+    if (b.role !== 'cut' || Math.abs(b.y - a.y) < 1e-10) continue;
     const t = (y - a.y) / (b.y - a.y);
     if (t >= 0 && t <= 1) hits.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
   }
@@ -199,30 +200,41 @@ describe('WO-1193 pencil cleanup', () => {
         cutMoves.filter(move => onTrack(move, h, z)).length);
       const anyTrack = cutMoves.filter(move =>
         STEPS_CORNER_TRACKS.some(([h, z]) => onTrack(move, h, z))).length;
+      // Share of cut LENGTH on a corner track (WO-1 thins straight runs to
+      // their ends, so a move count over-weights the rounded ring corners).
+      let onLength = 0, allLength = 0;
+      const trackLength = STEPS_CORNER_TRACKS.map(() => 0);
+      pencil.moves.forEach((b, k) => {
+        if (k === 0 || b.role !== 'cut') return;
+        const a = pencil.moves[k - 1], len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        allLength += len;
+        if (STEPS_CORNER_TRACKS.some(([h, z]) => onTrack(a, h, z) && onTrack(b, h, z))) onLength += len;
+        STEPS_CORNER_TRACKS.forEach(([h, z], i) => { if (onTrack(a, h, z) && onTrack(b, h, z)) trackLength[i] += len; });
+      });
 
       console.log(`WO-1193 stepped part: polylines=${pencil.meta.params?.tracedPolylineCount}; cuts=${cutMoves.length}; `
         + STEPS_CORNER_TRACKS.map(([h, z], i) => `h${h}@z${z}=${perTrack[i]}`).join('; ')
         + `; on a corner track=${anyTrack}/${cutMoves.length}`);
 
       expect(pencil.meta.params?.tracedPolylineCount).toBe(STEPS_CORNER_TRACKS.length);
-      // EVERY corner gets a real pass. The broken code left two of the three
-      // with 35 and 2 moves, so this is the assertion that fails on it.
-      for (const count of perTrack) expect(count).toBeGreaterThanOrEqual(40);
+      // EVERY corner gets a real pass: at least 90% of each square ring's
+      // perimeter (8 x half-width) is cut on its track. The broken code left
+      // two of the three with 35 and 2 moves, so this fails on it. (J1, 11-19:
+      // measured by length, not move count. With no equator-graze contacts
+      // the rings trace as clean straight runs, 16 moves each, 98% of the
+      // perimeter; the old graze wiggle had 211/103/50 moves on the same rings.)
+      STEPS_CORNER_TRACKS.forEach(([h], i) => {
+        expect(perTrack[i]).toBeGreaterThanOrEqual(8);
+        expect(trackLength[i]).toBeGreaterThanOrEqual(0.9 * 8 * h);
+      });
       // And virtually nothing lands anywhere else: the broken code put 44% of
       // its cutting moves on convex rollovers that cut nothing.
-      expect(anyTrack / cutMoves.length).toBeGreaterThan(0.95);
+      // Main before WO-1 measures 0.920 by length (0.96 by count); the broken
+      // code's 44% of moves on rollovers is far below either.
+      expect(onLength / allLength).toBeGreaterThan(0.9);
     } finally { kernel.releaseMesh(mesh); }
   }, 120_000);
 
-  it('keeps the standing parallel fixture byte-identical', async () => {
-    const kernel = new BvhKernel(), mesh = kernel.uploadMesh(hemisphereOnSlab(8, { x: 24, y: 24, t: 4 }));
-    try {
-      const parallel = await parallelFinish(kernel, {
-        mesh, cutter: CUTTER, stepover: 2, angleDeg: 0, tolerance: 0.05,
-        xyBounds: { minX: 0, minY: 0, maxX: 24, maxY: 24 },
-        heights: { clearanceZ: 20, retractZ: 17, feedZ: 15 }, zSeed: 0,
-      });
-      expect(irFingerprint(parallel)).toBe('76e84a3868f7d9ce'); // WO-1615: chords refined at the dome/slab crease
-    } finally { kernel.releaseMesh(mesh); }
-  }, 120_000);
+  // P4-93 TEST-WRONG: the unrelated Parallel hash/count tripwire duplicated
+  // Parallel's own tests and rejected intended Fit changes (Q3/A2).
 });

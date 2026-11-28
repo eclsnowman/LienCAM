@@ -140,7 +140,7 @@ describe('placed-text double-click edit (store flow, live in-place mutation)', (
   beforeEach(() => {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L',
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
         entities: [{
           id: 'tx', kind: 'text', construction: false,
           at: { x: 1, y: 2 }, text: 'HI', height: 5, rotation: 0,
@@ -248,7 +248,7 @@ describe('text tool WYSIWYG placement (store flow, create-then-edit)', () => {
   beforeEach(() => {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L',
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
         entities: [], constraints: [], dimensions: [],
         solveStatus: null,
       },
@@ -392,7 +392,7 @@ describe('M1c: armed-tool click ON the edited text never commits (store guard)',
   beforeEach(() => {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L',
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
         entities: [{
           id: 'ln', kind: 'line', construction: false,
           start: { x: 0, y: 0 }, end: { x: 20, y: 0 },
@@ -485,7 +485,7 @@ describe('M1c: armed-tool click ON the edited text never commits (store guard)',
 function onPathPlacementState() {
   return {
     activeSketch: {
-      id: 'sk', layerId: 'L',
+      id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
       entities: [
         { id: 'ln', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 20, y: 0 } },
         { id: 'pt', kind: 'point', construction: false, at: { x: 3, y: 3 } },
@@ -655,7 +655,7 @@ describe('text bake -> OPEN polyline Loop2Ds', () => {
   const layerId = 'L'
   function sketchOf(entities: SketchEntity[]): Sketch {
     return {
-      id: 'sk', layerId, entities, constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId, entities, constraints: [], dimensions: [],
       solveStatus: { dof: 0, conflicting: [], redundant: [] },
     }
   }
@@ -716,7 +716,7 @@ describe('text solver mapping (SOLVER-INERT)', () => {
     at: { x: 3, y: 5 }, text: 'AB', height: 6, rotation: 0, fontStyle: 'single-line',
   }
   const sketch: Sketch = {
-    id: 'sk', layerId: 'L', entities: [text], constraints: [], dimensions: [],
+    id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: [text], constraints: [], dimensions: [],
     solveStatus: null,
   }
 
@@ -745,7 +745,7 @@ describe('text solver mapping (SOLVER-INERT)', () => {
 describe('letter spacing: bake parity (single-line)', () => {
   function sketchOf(entities: SketchEntity[]): Sketch {
     return {
-      id: 'sk', layerId: 'L', entities, constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [], dimensions: [],
       solveStatus: null,
     }
   }
@@ -778,7 +778,7 @@ describe('letter spacing: store live-edit + load', () => {
   beforeEach(() => {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L',
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L',
         entities: [{
           id: 'tx', kind: 'text', construction: false,
           at: { x: 1, y: 2 }, text: 'HI', height: 5, rotation: 0,

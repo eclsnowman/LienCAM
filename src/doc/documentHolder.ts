@@ -59,6 +59,7 @@
 import {
   AutosaveController,
   autosaveDataKey,
+  autosaveStateKey,
   createDocumentArchive,
   loadDocumentArchive,
   replaceArchiveDrawings,
@@ -87,6 +88,7 @@ import {
 import type { JsonValue } from './persist'
 import type { ModelSession } from './modelSession'
 import { FeatureResultMemo, type ModelBodyFeatureResult } from '../lib/geometry/partFeatureBinding'
+import { notifyProjectSaveChanges } from '../store/projectSaveEvents'
 
 /** The one hardcoded key every pre-Stage-C1 caller implicitly owns. Not a
  *  real Model Item id (no such registry exists yet -- that is the v12
@@ -535,6 +537,14 @@ export function getModelSession(modelItemId: string = LEGACY_MODEL_ITEM_ID): Mod
 }
 
 /** Is a workbench currently holding the live document? (Test/report seam.) */
+/** Forget the mounted editor's live document for an item without writing it anywhere, so that
+ *  editor's unmount does not stash its edits. Discard calls this before it puts the item's
+ *  document back: otherwise the restore's generation bump remounts the editor, the old mount
+ *  writes its edited document over the restore, and each write remounts the editor again. */
+export function forgetLiveDocument(modelItemId: string = LEGACY_MODEL_ITEM_ID): void {
+  liveCollectors.delete(modelItemId)
+}
+
 export function hasLiveDocument(modelItemId: string = LEGACY_MODEL_ITEM_ID): boolean {
   return liveCollectors.has(modelItemId)
 }
@@ -917,6 +927,7 @@ export function markDocumentDirty(modelItemId: string = LEGACY_MODEL_ITEM_ID): v
   if (controller === undefined || !liveCollectors.has(modelItemId)) return
   documentEditCount += 1
   controller.markDirty()
+  notifyProjectSaveChanges()
 }
 
 /** WO-2698: the running count of model-document edits (markDocumentDirty). */
@@ -1218,6 +1229,28 @@ export async function readDocumentAutosaveRecovery(projectId: string): Promise<A
     documentId,
     () => recoverAutosave(storage, documentId),
   )
+}
+
+/** Discard recovery copies, including jobs no longer in the recent ledger.
+ * Clean checkpoints and the open project's working copies are still in use. */
+export async function discardDocumentAutosaveRecoveries(openProjectId: string): Promise<void> {
+  const storage = currentDocumentStorage()
+  if (!storage.keys) throw new Error('This storage host cannot list autosaves.')
+  const openPrefix = `project-${openProjectId}--model-`
+  for (const key of await storage.keys()) {
+    if (!key.startsWith('autosave-') || !key.endsWith('.json')) continue
+    const documentId = decodeURIComponent(key.slice('autosave-'.length, -'.json'.length))
+    if (documentId.startsWith(openPrefix)) continue
+    await enqueueStorageOperation(documentId, async () => {
+      if (!await recoverAutosave(storage, documentId)) return
+      await removeAutosaveSnapshot(storage, documentId)
+      // OPFS removal can fail (for example, a file locked by another tab).
+      // Do not report success while a recovery still exists.
+      if (await storage.read(autosaveDataKey(documentId)) || await storage.read(autosaveStateKey(documentId))) {
+        throw new Error('An autosave could not be discarded.')
+      }
+    })
+  }
 }
 
 /**

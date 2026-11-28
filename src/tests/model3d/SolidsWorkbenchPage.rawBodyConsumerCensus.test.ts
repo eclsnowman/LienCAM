@@ -34,10 +34,11 @@
 
 import { describe, it, expect } from 'vitest'
 import ts from 'typescript'
-import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { readWorkbenchSplitSource } from './workbenchSplitSource'
 
 const SOURCE_PATH = fileURLToPath(new URL('../../components/model3d/SolidsWorkbenchPage.tsx', import.meta.url))
+// WO-3300: the page's code now lives in the files it was split into; the census reads them in order
 
 type SiteKind = 'bodyHandlesRef.get' | 'bodyFeatureIds()' | 'availableBodies'
 interface Site {
@@ -104,18 +105,27 @@ const CLASSIFICATIONS: Record<string, Classification> = {
   // live/raw split, not a consumer pick surface, and now lives outside this
   // census's single-file scope -- so it no longer needs a classification here.
 
+  // --- WO-3246 Body copies (sync with main): editing a copies group lists every body, as main's page did.
+  "availableBodies::const bodyCopiesBodyOptions = dialog.kind === 'body-copies' && dialog.mode === 'edit' ? availableBodies : liveBodyOptions":
+    { verdict: 'RAW-BY-DESIGN', reason: 'an EDIT of a copies group must still offer its own source body, which the group itself supersedes (so a live filter would drop it); BodyCopiesDialog then removes the group and everything downstream of it from the list. A new group uses liveBodyOptions. Proven by SolidsWorkbenchPage.bodyCopies.test.tsx "WO-3246: creates four 228 mm3 bodies at x 0..55, suppresses slot 2, and edits spacing without fusion".' },
+
   // --- refreshBodiesList (Bodies panel): raw for LINEAGE labels ("F2 (was F1)"), live rows filtered separately.
   'bodyFeatureIds()::const bodyIds = bodyFeatureIds(dag)#refreshBodiesList':
     { verdict: 'RAW-BY-DESIGN', reason: 'refreshBodiesList needs the raw superset to derive lineage ("F2 (was F1)") via projectBodyLineages; the panel ROWS use the separately-computed liveIds. Proven by SolidsWorkbenchPage.bodyListPanel.test.tsx "UI-28: a fillet keeps the original body identity and UI-4 bridge history while every row action targets the live leaf".' },
   'bodyHandlesRef.get::const handle = bodyHandlesRef.current.get(id)':
     { verdict: 'LIVE-FILTERED', reason: 'id is drawn from `liveIds` (liveBodyFeatureIds), computed immediately above this loop in the same function (refreshBodiesList and the WO UI-58 resize-hole verdicts fetch effect share this exact line).' },
 
-  // --- syncCamModelBodies (INT-17A Stage 1, CAM sync): raw for LINEAGE labels only, the
-  // surfaced CAM set is live-filtered. Ruling per the refreshBodiesList sibling above
-  // (same projectBodyLineages pattern); classified at merge time by the architect
-  // (INT-17A-R7 report, non-storage finding 1).
-  'bodyFeatureIds()::const bodyIds = bodyFeatureIds(dag)#syncCamModelBodies':
-    { verdict: 'RAW-BY-DESIGN', reason: 'syncCamModelBodies needs the raw superset only to derive lineage names via projectBodyLineages; the set actually surfaced to CAM is `live`, built from liveIds (liveBodyFeatureIds filtered to non-failed), computed beside it in the same function. Proven by SolidsWorkbenchPage.camModelBodies.test.tsx "projects a superseded body lineage to its sole live leaf without surfacing the retained ancestor".' },
+  // syncCamModelBodies (INT-17A) no longer reads the raw list: B-05 slice 3b (e7e590ccf1) builds its
+  // bodies through liveModelBodies, the one body pipeline, so its old RAW-BY-DESIGN entry is gone.
+
+  // --- Pick preview (d9ae84f073, owner 11-05): the Point, Axis and Plane palettes hover the SAME set
+  // their click picks from (useCanvasClick's selectableBodyIds, classified below).
+  'bodyFeatureIds()::const bodyIds = bodyFeatureIds(dag)#handleIdleDesignHover':
+    { verdict: 'RAW-BY-DESIGN', reason: 'P1-90: the no-tool Design hover must light exactly what the idle click (selectableBodyIds) would take, so it uses the same raw list with the same hidden / cached / visible-mesh filters; a superseded body\'s mesh is hidden by the regen sweep, and the hover only paints a highlight. Proven by designSelectionCard.p1-90.test.tsx and the reviews/p1-90 real-app repeat.' },
+  'bodyFeatureIds()::const bodies = bodyFeatureIds(dag).filter((id) => meshesRef.current.get(id)?.mesh.visible === true)':
+    { verdict: 'RAW-BY-DESIGN', reason: 'P1-90/P1-87: naming the picked face or edge reads only the drawn bodies (visible mesh), so a superseded body whose cache still holds the same ids is never named; it only feeds the Properties card label. Proven by designSelectionCard.p1-90.test.tsx.' },
+  'bodyFeatureIds()::const bodyIds = bodyFeatureIds(dag)#handlePickHover':
+    { verdict: 'RAW-BY-DESIGN', reason: 'the datum hover must light exactly what the datum click (selectableBodyIds) would take, so it uses the same raw list with the same hidden / cached / visible-mesh filters; a superseded body\'s mesh is hidden by the regen sweep, and the hover only paints a highlight, it never selects or resolves a body. Proven by pickPreviewCensus.test.ts, which pins every canvas pick to its preview.' },
 
   // --- Form "From body" (the useFormSession selectedBodyMesh dep): the body a form starts from.
   'bodyHandlesRef.get::const handle = id === null ? undefined : bodyHandlesRef.current.get(id)':
@@ -128,6 +138,9 @@ const CLASSIFICATIONS: Record<string, Classification> = {
   // --- disposal bookkeeping: own-id, not a pick.
   'bodyHandlesRef.get::const handle = bodyHandlesRef.current.get(featureId)':
     { verdict: 'RAW-BY-DESIGN', reason: 'disposeFeatureBody(featureId) disposes its own explicit deletion target, not a fresh pick. Proven by SolidsWorkbenchPage.delete.test.tsx "deleting a leaf feature disposes its viewport body and drops its tree row; undo restores the node and replays the kernel op".' },
+  // --- 11-03 (245e459d05): a Draft preview on a wall an earlier Chamfer bevelled.
+  'bodyHandlesRef.get::const before = bodyHandlesRef.current.get(ownerPayload.ownerId)':
+    { verdict: 'RAW-BY-DESIGN', reason: 'the Draft preview lends its scratch replay the body BEFORE the owner Chamfer (that Chamfer\'s own ownerId, read from the DAG, never a pick), so draftUnderChamfer can draft it and re-run the Chamfer; that body is superseded by the Chamfer by definition, so a live filter would always drop it. The candidate only reads it (its dispose hooks never take a handle they did not make). Proven by draftUnderChamfer.fullSuite.test.tsx "10° on one wall face: the whole wall drafts, Chamfer F2 is rebuilt, every face id is kept, on both routes alike".' },
   // --- WO-3202: the shared recognition result is lent the mount's committed handles.
   'bodyHandlesRef.get::handleOf: (bodyId) => bodyHandlesRef.current.get(bodyId),':
     { verdict: 'RAW-BY-DESIGN', reason: 'ModelSession.setLiveBodySource lends this mount\'s committed body handles to the session so Resize Hole and a Setup Bore pick read ONE recognition result per body revision; bodyId is the key the caller already holds (a picked or recorded body), never a fresh pick surface, and the source is unmounted with setLiveBodySource(null) in the same effect\'s cleanup. Proven by SolidsWorkbenchPage.resizeHole.test.tsx "shows live geometry before history mutation, adopts that exact candidate once, stays armed, and round-trips undo/redo".' },
@@ -361,8 +374,14 @@ const CLASSIFICATIONS: Record<string, Classification> = {
     { verdict: 'LIVE-FILTERED', reason: 'feeds pickAcrossBodies only to determine which rendered mesh is hit; the hit.bodyId is immediately resolved through currentBodyOwnerForRenderedHit(dag, hit.bodyId, currentBodyIds) against the live currentBodyIds set, which returns null on ambiguous/no live owner -- a superseded id can never become the resolved selectedBodyId.' },
 
   // --- Feature-tree body selection: raw authored identity plus separately resolved live presentation.
-  'bodyFeatureIds()::const bodyIds = bodyFeatureIds(dag)#SolidsWorkbenchPageDocument':
+  // (WO-3300: the tree's props are drawn by the old page's left panel, a split file of the page)
+  'bodyFeatureIds()::const bodyIds = bodyFeatureIds(dag)#WorkbenchLeftPanel':
     { verdict: 'RAW-BY-DESIGN', reason: 'FeatureTree recognizes a clicked historical body-producing feature so selectedId preserves authored edit identity while presentation resolves independently to a live owner. Proven by SolidsWorkbenchPage.treeViewport.ui94.test.tsx "synchronizes leaf, history, fan-out, multi-body, and command-picker paths without collapsing subshape selection".' },
+
+  // --- WO-3300: the split runtime's hook returns its locals to the hooks after it (the page read them
+  // through one closure). A hand-over, not a consumer: each reader of availableBodies is its own site.
+  'availableBodies::handleDelete, availableSketches, treeSketchPickForCreate, availableBodies, currentLiveBodyIds,':
+    { verdict: 'RAW-BY-DESIGN', reason: 'useHistoryAndTree returns availableBodies to the next hooks of the split runtime, as the page once shared the local through its closure; nothing is picked here, and every place that reads availableBodies is classified at its own site.' },
 
   // --- edit-dialog historical-target display: extrude/boolean edit dialogs must still
   // show their OWN currently-stored target/tool feature even if it has since been
@@ -477,7 +496,7 @@ function classifySites(fileName: string, text: string): Array<Site & { key: stri
 }
 
 describe('SolidsWorkbenchPage raw body-source consumer census (WO UI-51A-R2, CLASS CLOSURE)', () => {
-  const raw = readFileSync(SOURCE_PATH, 'utf8')
+  const raw = readWorkbenchSplitSource()
   const sites = classifySites(SOURCE_PATH, raw)
 
   it('the scan is non-vacuous: it finds sites of all three kinds', () => {

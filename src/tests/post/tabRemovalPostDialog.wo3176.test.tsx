@@ -34,7 +34,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   setItem: (k: string, v: string) => { mem.set(k, String(v)) },
 } })
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const SETUP_1 = 'setup-1'
@@ -57,7 +57,7 @@ const END_MILL = {
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const HEIGHTS: HeightParams = {
   clearanceHeight: 30, clearanceHeightMode: 'absolute', retractHeight: 25, feedHeight: 22,
@@ -199,7 +199,7 @@ async function readyPair(): Promise<string> {
 
 function openPost(): void {
   render(<PostProcessModal />)
-  act(() => useCamStore.getState().openModal('post-process'))
+  openPostCard()
 }
 
 /** Expand Setup 1's operation list in the dialog and untick one operation. */
@@ -218,7 +218,7 @@ const blockedLines = () => postLines().filter((m) => /blocked|refused/i.test(m))
 /** Press Export and wait until it either writes a program or refuses. */
 async function exportProgram(): Promise<{ program: string | null; blocked: string[] }> {
   const before = blobs.length
-  const button = screen.getByRole('button', { name: /^Export \./ }) as HTMLButtonElement
+  const button = screen.getByTestId('post-export') as HTMLButtonElement
   await vi.waitFor(() => expect(button.disabled).toBe(false), { timeout: 20_000 })
   fireEvent.click(button)
   await vi.waitFor(() => expect(blobs.length > before || blockedLines().length > 0).toBe(true), { timeout: 20_000 })
@@ -273,9 +273,18 @@ describe('WO-3221 Post Process: the tab removal contour on its own', () => {
     expect(refused.toolpathMoves).toBeUndefined()
 
     openPost()
-    const button = screen.getByRole('button', { name: /^Export \./ }) as HTMLButtonElement
-    await vi.waitFor(() => expect(document.body.textContent ?? '').toMatch(/has an error - fix it before posting/), { timeout: 20_000 })
-    expect(button.disabled).toBe(true)
+    const button = screen.getByTestId('post-export') as HTMLButtonElement
+    // The owner 11-14 (Post dialog audit): Post names the refused operation; the reason is on its card
+    await vi.waitFor(() => expect(document.body.textContent ?? '').toMatch(/Not posted until fixed on the operation card/), { timeout: 20_000 })
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    const diagnostics = screen.getByTestId('post-diagnostics').textContent ?? ''
+    expect(diagnostics).toContain(refused.name)
+    // The ribbon action must refuse with the same reason even though the
+    // card's Export button is disabled.
+    runPostCommand('post.export')
+    await vi.waitFor(() => expect(blockedLines().join(' ')).toContain(refused.errorMessage!))
     expect(blobs).toHaveLength(0)
   })
 })
+
+const { openPostCard, runPostCommand } = await import('../support/newUiPost')

@@ -61,9 +61,9 @@ const textCtrl = () =>
 const noSpindleCtrl = () =>
   ({ capabilities: caps({}) }) as unknown as MachineController
 
-const lines = () => ['M3 S12000']
 
-describe('WO-474 item 1: a refused spindle command says why, itself', () => {
+describe.each(['cw', 'ccw'] as const)('WO-474 item 1: a refused %s spindle command says why, itself', direction => {
+  const lines = () => [`${direction === 'cw' ? 'M3' : 'M4'} S12000`]
   // The precondition this whole order was found in. If this ever goes false the
   // tests below stop meaning what they say, so it is asserted, not assumed.
   it('the latch is SET on a fresh module load - the state of every fresh page', () => {
@@ -71,7 +71,7 @@ describe('WO-474 item 1: a refused spindle command says why, itself', () => {
   })
 
   it('CALLS route refused by the software stop names the software stop', () => {
-    const result = commandSpindle('cw', 12000, lines, callsCtrl())
+    const result = commandSpindle(direction, 12000, lines, callsCtrl())
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.reason).toBe(SPINDLE_REFUSAL.estop)
@@ -79,7 +79,7 @@ describe('WO-474 item 1: a refused spindle command says why, itself', () => {
   })
 
   it('TEXT route refused by the software stop names the software stop too - both routes, one sentence', () => {
-    const result = commandSpindle('ccw', 12000, lines, textCtrl())
+    const result = commandSpindle(direction, 12000, lines, textCtrl())
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.reason).toBe(SPINDLE_REFUSAL.estop)
@@ -93,7 +93,7 @@ describe('WO-474 item 1: a refused spindle command says why, itself', () => {
   })
 
   it('a controller with no spindle control says THAT, and does not blame the software stop', () => {
-    const result = commandSpindle('cw', 12000, lines, noSpindleCtrl())
+    const result = commandSpindle(direction, 12000, lines, noSpindleCtrl())
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.reason).toBe(SPINDLE_REFUSAL.unsupported)
@@ -130,7 +130,7 @@ describe('WO-474 item 1: a refused spindle command says why, itself', () => {
   // the software-stop sentence.
   // Two refusals, one code path, and they disagree correctly.
   it('a START on the same route DOES blame the software stop - same path, different cause', () => {
-    const result = commandSpindle('cw', 12000, () => ['M3 S12000'], textCtrl())
+    const result = commandSpindle(direction, 12000, lines, textCtrl())
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.reason).toBe(SPINDLE_REFUSAL.estop)

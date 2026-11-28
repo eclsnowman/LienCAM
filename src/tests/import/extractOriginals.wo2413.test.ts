@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // Real import/store/UI/saveFile paths. Only IDB storage and the STEP worker
 // boundary are substituted; saved files are independently read below.
@@ -40,7 +41,9 @@ vi.mock('../../lib/cam/geometry/occt/model/modelClient', async (importActual) =>
     edges: { positions: new Float32Array(), edgeRanges: new Uint32Array() }, faceTypes: new Uint8Array([0]),
   } satisfies BrepModelPayload) })
 })
-vi.mock('../../lib/import/stepAttributes', () => typedMock<typeof import('../../lib/import/stepAttributes')>({
+// WO-3348 ae43a98ad2 reads the exporter header before importing; retain that real export.
+vi.mock('../../lib/import/stepAttributes', async (importOriginal) => typedMock<typeof import('../../lib/import/stepAttributes')>({
+  ...await importOriginal<typeof import('../../lib/import/stepAttributes')>(),
   readStepDisplayAttributes: async () => ({ partCount: 1 }),
 }))
 vi.mock('../../geom', async (importActual) => {
@@ -52,7 +55,7 @@ vi.mock('../../geom', async (importActual) => {
 import { useCamStore } from '../../store'
 import { useUiPrefs } from '../../store/uiPrefs'
 import { ExportModal } from '../../components/modals/ExportModal'
-import { DesignTree } from '../../components/panels/DesignTree'
+import { DesignTree } from '../support/newUiSurfaces'
 import { importGeometryFile } from '../../lib/import/importGeometryFile'
 import { saveGeometryOriginal, saveOriginalFile } from '../../lib/import/originalFile'
 import { fontOriginalFile } from '../../lib/sketch/fontImport'
@@ -91,10 +94,10 @@ afterEach(() => { cleanup(); referenceImage2dUi.setState({ host: null, id: null 
 
 const dxf = '0\r\nSECTION\r\n2\r\nENTITIES\r\n0\r\nCIRCLE\r\n8\r\nOutline\r\n10\r\n5\r\n20\r\n5\r\n40\r\n2\r\n0\r\nENDSEC\r\n0\r\nEOF\r\n'
 const svg = '\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm"><!-- original spelling -->\r\n<path d="M0 0 L10 0 L10 10 Z" fill="none" stroke="red"/></svg>'
-const stl = readFileSync('src/tests/mesh/fixtures/prismatic-plate.stl')
-const step = readFileSync('src/tests/model3d/fixtures/wo1455/closed-box-30x20x10.step')
-const igesSolid = readFileSync('src/tests/evidence/WO-1824/fixtures/box-with-hole.solid.igs')
-const igesSurfaces = readFileSync('src/tests/evidence/WO-1824/fixtures/box-with-hole.surfaces.igs')
+const stl = readFileSync(fixturePath('src/tests/mesh/fixtures/prismatic-plate.stl'))
+const step = readFileSync(fixturePath('src/tests/model3d/fixtures/wo1455/closed-box-30x20x10.step'))
+const igesSolid = readFileSync(fixturePath('src/tests/fixtures/WO-1824/fixtures/box-with-hole.solid.igs'))
+const igesSurfaces = readFileSync(fixturePath('src/tests/fixtures/WO-1824/fixtures/box-with-hole.surfaces.igs'))
 
 // WO-2449 moved original-file saves from individual tree/panel buttons into
 // the shared Export window. Keep the independent byte and format readbacks.
@@ -175,7 +178,7 @@ describe('WO-2413 exact original extraction', () => {
   })
 
   it('saves an imported TTF as original binary font bytes, rather than converted typeface JSON', async () => {
-    const source = readFileSync('node_modules/three/examples/fonts/ttf/kenpixel.ttf')
+    const source = readFileSync(fixturePath('node_modules/three/examples/fonts/ttf/kenpixel.ttf'))
     await useCamStore.getState().importSketchFont(new File([source], 'Kenpixel.TTF'))
     const project = JSON.parse(JSON.stringify(useCamStore.getState().project))
     const id = Object.keys(project.fonts)[0]

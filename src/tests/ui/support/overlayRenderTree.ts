@@ -405,6 +405,31 @@ function resolveLazy(file: string, node: ts.Node): { file: string; name: string 
   return target === null ? null : { file: target, name: member ?? 'default' }
 }
 
+/** WindowHosts renders registry entries through w.Component. Follow the production
+ * windows declarations instead of assuming their JSX appears below App. */
+export function registeredWindowRoots(files: string[], srcRoot: string): Array<{ file: string; name: string }> {
+  const roots: Array<{ file: string; name: string }> = []
+  for (const file of files) {
+    if (!/[/\\]ui2[/\\].*registration\.tsx$/.test(file)) continue
+    const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAssignment(node) && node.name.getText(sf) === 'windows') {
+        const component = (child: ts.Node): void => {
+          if (ts.isPropertyAssignment(child) && child.name.getText(sf) === 'Component' && ts.isIdentifier(child.initializer)) {
+            const resolved = resolveName(file, child.initializer.text)
+            if (resolved && 'file' in resolved) roots.push({ file: path.relative(srcRoot, resolved.file), name: resolved.name })
+          }
+          ts.forEachChild(child, component)
+        }
+        component(node.initializer)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  return roots
+}
+
 export interface WalkOptions {
   /** Absolute path of src/. */
   srcRoot: string
@@ -473,6 +498,15 @@ export function walkRenderTree(options: WalkOptions): WalkResult {
     // must continue into the lazily-imported component or the domain stops at
     // the Suspense boundary.
     if (ts.isVariableDeclaration(decl) && decl.initializer !== undefined) {
+      const init = decl.initializer
+      if (ts.isCallExpression(init) && ['memo', 'React.memo'].includes(init.expression.getText(sf)) && init.arguments[0] && ts.isIdentifier(init.arguments[0])) {
+        const wrapped = resolveName(file, init.arguments[0].text)
+        if (wrapped && !('external' in wrapped)) {
+          forwardOf.set(id, `${rel(wrapped.file)}:${wrapped.name}`)
+          enter(wrapped.file, wrapped.name)
+          return
+        }
+      }
       const lazyTarget = resolveLazy(file, decl.initializer)
       if (lazyTarget !== null) {
         forwardOf.set(id, `${rel(lazyTarget.file)}:${lazyTarget.name}`)
@@ -512,7 +546,31 @@ export function walkRenderTree(options: WalkOptions): WalkResult {
     const visitAttrs = (el: ts.JsxOpeningLikeElement, underHost: boolean): void => {
       for (const prop of el.attributes.properties) visit(prop, underHost)
     }
+    // JSX bound to a local const (`const notes = (<>...</>)`) renders wherever the name is used,
+    // so its subtree is walked from its use: under a viewport host when any use sits under one.
+    const localJsx = new Map<string, ts.Expression>()
+    const localJsxUse = new Map<string, boolean>()
+    const unwrap = (e: ts.Expression): ts.Expression => (ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e)
+    const findLocalJsx = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+        let init = unwrap(node.initializer)
+        // Memoized JSX is still authored here and rendered at the variable's
+        // use site; retain that site's viewport ancestry in the census.
+        if (ts.isCallExpression(init) && ['useMemo', 'React.useMemo'].includes(init.expression.getText(sf))) {
+          const factory = init.arguments[0]
+          if (factory && ts.isArrowFunction(factory) && !ts.isBlock(factory.body)) init = unwrap(factory.body)
+        }
+        if (ts.isJsxElement(init) || ts.isJsxFragment(init) || ts.isJsxSelfClosingElement(init)) localJsx.set(node.name.text, init)
+      }
+      ts.forEachChild(node, findLocalJsx)
+    }
+    ts.forEachChild(decl, findLocalJsx)
     const visit = (node: ts.Node, underHost: boolean): void => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && localJsx.has(node.name.text)) return
+      if (ts.isIdentifier(node) && localJsx.has(node.text)) {
+        localJsxUse.set(node.text, (localJsxUse.get(node.text) ?? false) || underHost)
+        return
+      }
       if (ts.isJsxElement(node)) {
         handleElement(file, component, sf, node.openingElement, underHost)
         visitAttrs(node.openingElement, underHost)
@@ -536,6 +594,11 @@ export function walkRenderTree(options: WalkOptions): WalkResult {
       ts.forEachChild(node, (child) => visit(child, underHost))
     }
     ts.forEachChild(decl, (child) => visit(child, false))
+    for (const [name, init] of localJsx) {
+      const host = localJsxUse.get(name) ?? false
+      localJsx.delete(name)
+      visit(init, host)
+    }
   }
 
   const handleElement = (

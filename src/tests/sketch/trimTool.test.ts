@@ -359,7 +359,7 @@ describe('trimAtPoint - ellipse targets (removed -> construction)', () => {
     // Bake only the ellipse pieces (drop the line cutter to isolate).
     const pieces = t.entities.filter((e) => e.kind === 'elliptical-arc')
     const sketch: Sketch = {
-      id: 'sk', layerId: 'L', entities: pieces, constraints: [], dimensions: [],
+      id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities: pieces, constraints: [], dimensions: [],
       solveStatus: { dof: 0, conflicting: [], redundant: [] },
     }
     const baked = bakeSketch(sketch)

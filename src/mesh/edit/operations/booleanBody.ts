@@ -150,6 +150,9 @@ export interface BooleanBodyParameters {
   /** WO-3092 fillet: the runs of edge, and the radius they are rounded to */
   chains?: BooleanBodyFilletChain[];
   radiusMm?: number;
+  /** P5-2 fillet: present = variable radius, linear along each run from
+   *  `radiusMm` at its first point to this at its last */
+  radiusEndMm?: number;
   /** WO-2090 shell: the faces to open; draft: the faces to draft */
   faces?: MeshFaceRef[];
   /** shell: the wall thickness, mm */
@@ -179,6 +182,7 @@ const PARAMETER_KEYS = new Set([
   'distanceMm',
   'chains',
   'radiusMm',
+  'radiusEndMm',
   'faces',
   'thicknessMm',
   'angleDeg',
@@ -583,33 +587,60 @@ function chamferWedge(edge: BooleanBodyChamferEdge, distanceMm: number): MeshBuf
  *  Along a chain each section is mitred, so the arc stays `radiusMm` from both
  *  faces of every facet of a polygon rim. An open run runs
  *  `CHAMFER_END_RUN_MM` past each end, as a chamfer's wedge does. */
-export function filletSweep(chain: BooleanBodyFilletChain, radiusMm: number): MeshBuffers {
-  const n = chain.points.length;
+export function filletSweep(chain: BooleanBodyFilletChain, radiusMm: number, radiusEndMm?: number): MeshBuffers {
+  const n0 = chain.points.length;
   const pts = chain.points.map((p) => [...p] as Vec3);
-  const closed = chain.closed && n >= 3;
-  const segDir = (k: number): Vec3 => unit(sub(pts[(k + 1) % n], pts[k]));
+  const closed = chain.closed && n0 >= 3;
+  // P5-2: the radius at each point, linear in length along the run.
+  const radii: number[] = pts.map(() => radiusMm);
+  if (radiusEndMm !== undefined) {
+    if (closed) throw new Error('A variable radius needs an edge with two ends; this edge closes on itself.');
+    const run: number[] = [0];
+    for (let k = 1; k < n0; k++) run.push(run[k - 1] + Math.hypot(...sub(pts[k], pts[k - 1])));
+    const total = run[n0 - 1] || 1;
+    for (let k = 0; k < n0; k++) radii[k] = radiusMm + (radiusEndMm - radiusMm) * (run[k] / total);
+  }
+  const faceDirections = chain.faceDirections.map((d) => d);
+  // A variable run keeps its end sections and adds the overrun as two more.
+  const inserted = !closed && radiusEndMm !== undefined;
+  const n = inserted ? n0 + 2 : n0;
+  const segDir = (k: number): Vec3 => unit(sub(pts[(k + 1) % n0], pts[k]));
   const tangents: Vec3[] = [];
   const miters: number[] = [];
-  for (let k = 0; k < n; k++) {
-    const din = closed || k > 0 ? segDir((k - 1 + n) % n) : null;
-    const dout = closed || k < n - 1 ? segDir(k) : null;
+  for (let k = 0; k < n0; k++) {
+    const din = closed || k > 0 ? segDir((k - 1 + n0) % n0) : null;
+    const dout = closed || k < n0 - 1 ? segDir(k) : null;
     const t = din !== null && dout !== null ? unit([din[0] + dout[0], din[1] + dout[1], din[2] + dout[2]]) : (din ?? dout) as Vec3;
     tangents.push(t);
     miters.push(din !== null && dout !== null ? 1 / Math.max(0.2, t[0] * dout[0] + t[1] * dout[1] + t[2] * dout[2]) : 1);
   }
-  if (!closed) {
+  if (inserted) {
+    // P5-2: the run goes CHAMFER_END_RUN_MM past each end at that end's
+    // radius; the end points keep their own sections, so the radius is exactly
+    // radiusMm and radiusEndMm where the edge starts and ends.
+    pts.unshift(along(pts[0], tangents[0], -CHAMFER_END_RUN_MM));
+    pts.push(along(pts[n0], tangents[n0 - 1], CHAMFER_END_RUN_MM));
+    tangents.unshift(tangents[0]);
+    tangents.push(tangents[n0]);
+    miters.unshift(1);
+    miters.push(1);
+    radii.unshift(radii[0]);
+    radii.push(radii[n0]);
+    faceDirections.unshift(faceDirections[0]);
+    faceDirections.push(faceDirections[n0]);
+  } else if (!closed) {
     pts[0] = along(pts[0], tangents[0], -CHAMFER_END_RUN_MM);
     pts[n - 1] = along(pts[n - 1], tangents[n - 1], CHAMFER_END_RUN_MM);
   }
-  const r = radiusMm;
+  const r = Math.max(...radii);
   const frames = pts.map((_, k) => {
     const t = tangents[k];
     const square = (d: Vec3): Vec3 => {
       const s = d[0] * t[0] + d[1] * t[1] + d[2] * t[2];
       return unit([d[0] - t[0] * s, d[1] - t[1] * s, d[2] - t[2] * s]);
     };
-    const t1 = square(chain.faceDirections[k][0] as Vec3);
-    const t2 = square(chain.faceDirections[k][1] as Vec3);
+    const t1 = square(faceDirections[k][0] as Vec3);
+    const t2 = square(faceDirections[k][1] as Vec3);
     const c = Math.max(-1, Math.min(1, t1[0] * t2[0] + t1[1] * t2[1] + t1[2] * t2[2]));
     const v = unit([t2[0] - t1[0] * c, t2[1] - t1[1] * c, t2[2] - t1[2] * c]);
     return { t1, v, theta: Math.acos(c) };
@@ -619,7 +650,7 @@ export function filletSweep(chain: BooleanBodyFilletChain, radiusMm: number): Me
   // One section in the run's square plane: x along the first face, y toward
   // the second. The round's centre is (d, r); it touches the faces at (d, 0)
   // and d along the second face.
-  const profile = (theta: number): Array<[number, number]> => {
+  const profile = (theta: number, r: number): Array<[number, number]> => {
     const d = r / Math.tan(theta / 2);
     const grow = 0.25 * r;
     const out: Array<[number, number]> = [[d, -grow]];
@@ -633,7 +664,7 @@ export function filletSweep(chain: BooleanBodyFilletChain, radiusMm: number): Me
   };
   const sections = pts.map((p, k) => {
     const { t1, v, theta } = frames[k];
-    return profile(theta).map(([x, y]): Vec3 => [0, 1, 2].map((a) => p[a] + x * miters[k] * t1[a] + y * v[a]) as Vec3);
+    return profile(theta, radii[k]).map(([x, y]): Vec3 => [0, 1, 2].map((a) => p[a] + x * miters[k] * t1[a] + y * v[a]) as Vec3);
   });
   const m = sections[0].length;
   // The point behind the edge: every other corner of a section is seen from it.
@@ -692,7 +723,7 @@ export function booleanBodyOperands(
   }
   if (parameters.shape === 'fillet') {
     return (parameters.chains ?? []).map((chain) => ({
-      mesh: filletSweep(chain, parameters.radiusMm as number),
+      mesh: filletSweep(chain, parameters.radiusMm as number, parameters.radiusEndMm),
       operation: chain.operation,
     }));
   }
@@ -753,7 +784,8 @@ function holeOrChamferWords(p: Partial<BooleanBodyParameters>): string | null {
   }
   if (p.shape === 'fillet') {
     const count = Array.isArray(p.chains) ? p.chains.length : 0;
-    return `Filleted ${count} edge${count === 1 ? '' : 's'} ${mm(p.radiusMm)} mm`;
+    const size = p.radiusEndMm === undefined ? mm(p.radiusMm) : `${mm(p.radiusMm)} -> ${mm(p.radiusEndMm)}`;
+    return `Filleted ${count} edge${count === 1 ? '' : 's'} ${size} mm`;
   }
   const faces = Array.isArray(p.faces) ? p.faces.length : 0;
   const faceWord = `${faces} face${faces === 1 ? '' : 's'}`;
@@ -1127,7 +1159,7 @@ function validateFillet(
   operation: BooleanBodyOperation,
   center: [number, number, number],
 ): BooleanBodyParameters {
-  onlyKeys(given, 'fillet', ['operation', 'shape', 'center', 'chains', 'radiusMm']);
+  onlyKeys(given, 'fillet', ['operation', 'shape', 'center', 'chains', 'radiusMm', 'radiusEndMm']);
   if (!Array.isArray(given.chains) || given.chains.length === 0) {
     throw new Error(`A fillet in "${BOOLEAN_BODY_KIND}" needs at least one edge.`);
   }
@@ -1148,7 +1180,15 @@ function validateFillet(
     }
     return { points, closed: c.closed === true, faceDirections, operation: c.operation };
   });
-  return { operation, shape: 'fillet', center, chains, radiusMm: measurement(given.radiusMm, 'fillet radius') };
+  // P5-2: a variable radius runs from radiusMm at each run's first point to
+  // radiusEndMm at its last, so a run that closes on itself has no end for it.
+  if (given.radiusEndMm !== undefined && chains.some((c) => c.closed)) {
+    throw new Error('A variable radius needs an edge with two ends; this edge closes on itself.');
+  }
+  return {
+    operation, shape: 'fillet', center, chains, radiusMm: measurement(given.radiusMm, 'fillet radius'),
+    ...(given.radiusEndMm === undefined ? {} : { radiusEndMm: measurement(given.radiusEndMm, 'fillet end radius') }),
+  };
 }
 
 function validateShellOrDraft(

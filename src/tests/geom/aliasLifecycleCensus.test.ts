@@ -41,11 +41,22 @@ import {
 // WO-2804: the granted census test owns this new producer's disposition.
 // It delegates the complete assignment, including inherited aliases, exactly
 // as the Resize core does. The runtime census independently drives the route.
-const ALIAS_PRODUCER_CENSUS = [...BASE_PRODUCER_CENSUS, {
+const ALIAS_PRODUCER_CENSUS = [...BASE_PRODUCER_CENSUS.map(entry => entry.id === 'P-defeature'
+  ? { ...entry, name: '#defeatureBatchDiagnostic', note: 'WO-3458 moved the batch core behind the public repair/wording boundary; it still composes #assignHealedIds without discarding inherited lineage.' }
+  : entry), {
+  id: 'P-input-repair', file: 'src/geom/worker/geom-engine.ts' as const,
+  name: '#withRepairedEditInput', disposition: 'delegates' as const,
+  delegatesTo: '#assignHealedIds',
+  note: 'WO-3458 composes the successful repaired edit against the original record through #assignHealedIds, preserving inherited aliases and replacing temporary repair IDs.',
+}, {
   id: 'P-hole-move', file: 'src/geom/worker/geom-engine.ts' as const,
   name: '#moveRecognizedHole', disposition: 'delegates' as const,
   delegatesTo: '#assignEditedIds',
   note: 'Exact-void Move composes #assignEditedIds and retains rec.aliases; runtime hole-move recipe runs on an inherited-alias body.',
+}, {
+  id: 'P-transform', file: 'src/geom/worker/geom-engine.ts' as const,
+  name: 'transformBody', disposition: 'carries-forward' as const,
+  note: 'WO-3406 ruling: REPLACE folds inherited aliases into moved face identities; COPY has fresh identities. Both routes run in the runtime census.',
 }]
 
 /** Repo-relative `src/...` path -> a URL resolvable from THIS test file's own
@@ -88,6 +99,35 @@ let producers: ReturnType<typeof deriveProducers>
 let allSites: typeof syntacticSites
 let importers: DiscoveredImporter[]
 let unreadableDynamicImports: UnresolvableDynamicImport[]
+let rawChamferHistoryLines: Set<number>
+
+// P2-17's anonymous OCCT callback has a delta-shaped literal, but returns
+// numerical face history to #applyEdgeDressUp. Disposition the exact site,
+// not all producers lexically named applyChamfer. Any additional stable-ID
+// delta in that method remains in the fail-closed producer census.
+function chamferHistoryLines(program: AliasProgram): Set<number> {
+  const sf = program.program.getSourceFile(`${REPO_ROOT}/src/geom/worker/geom-engine.ts`)!
+  const lines = new Set<number>()
+  function visit(node: ts.Node): void {
+    if (ts.isReturnStatement(node) && node.expression && ts.isObjectLiteralExpression(node.expression)
+      && node.expression.getText(sf).replace(/\s+/g, '') === '{result,modified:matchFaceHistory(k,shape,result,HM),generated:[],deleted:[]}') {
+      const block = node.parent, callback = block.parent, call = callback.parent
+      if (ts.isBlock(block) && ts.isArrowFunction(callback) && ts.isCallExpression(call)
+        && call.expression.getText(sf) === 'this.#applyEdgeDressUp' && call.arguments[5] === callback) {
+        const signature = program.checker.getContextualType(callback)?.getCallSignatures()[0]
+        const history = signature && program.checker.getReturnTypeOfSignature(signature)
+        const numericHistory = history && ['modified', 'generated', 'deleted'].every(field => {
+          const symbol = history.getProperty(field)
+          return symbol && program.checker.typeToString(program.checker.getTypeOfSymbolAtLocation(symbol, callback)) === 'number[]'
+        })
+        if (numericHistory) lines.add(sf.getLineAndCharacterOfPosition(node.expression.getStart(sf)).line + 1)
+      }
+    }
+    node.forEachChild(visit)
+  }
+  visit(sf)
+  return lines
+}
 
 beforeAll(() => {
   // ONE Program, shared by both tiers (~6 s over ~1,220 files).
@@ -100,7 +140,9 @@ beforeAll(() => {
   // WO-2799's cutCavity returns raw numerical OCCT face history, not stable
   // ElementMapDelta IDs. Discover it, then prove the named disposition below.
   // Its enclosing construction route still has the existing delegation audit.
-  producers = deriveProducers(allSites).filter((p) =>
+  rawChamferHistoryLines = chamferHistoryLines(ap)
+  producers = deriveProducers(allSites.filter(site => !(site.file === 'src/geom/worker/geom-engine.ts'
+    && site.name === 'applyChamfer' && site.via === 'object-literal' && rawChamferHistoryLines.has(site.line)))).filter((p) =>
     !(p.file === 'src/geom/worker/geom-engine.ts' && p.name === 'cutCavity'))
   const graph = discoverAliasImportGraph(ap)
   importers = graph.importers
@@ -114,6 +156,18 @@ const mints = PRODUCER_FILES.flatMap((f) => extractMintSites(f, sourceOf.get(f) 
 // ---- TIER 1: delta producers -----------------------------------------------
 
 describe('UI-57-R2 tier 1: every ElementMapDelta producer is classified, and every one that holds inherited aliases carries them forward', () => {
+  it('#census-chamfer-history: the exact numerical callback feeds the censused stable-ID assignment owner', () => {
+    expect(rawChamferHistoryLines.size).toBe(1)
+    expect(allSites.filter(site => site.name === 'applyChamfer' && rawChamferHistoryLines.has(site.line))).toHaveLength(1)
+    const source = sourceOf.get('src/geom/worker/geom-engine.ts')!
+    expect(source).toContain('assignCutFaceIds(req.featureId, target.faceMap, decodeEvolution(evo.modified), resultFaces, target.aliases, opCode)')
+    expect(ALIAS_PRODUCER_CENSUS.find(entry => entry.name === '#applyEdgeDressUp')).toMatchObject({ disposition: 'delegates', delegatesTo: 'assignCutFaceIds' })
+    // A real stable-ID producer in the same outer method is still discovered
+    // and unclassified; the raw-history disposition cannot waive the method.
+    const extra = extractDeltaProducerSites('src/geom/worker/geom-engine.ts',
+      'class Engine { applyChamfer() { return { modified: inherited, generated: [], deleted: [] } } }')
+    expect(auditProducerClassification(deriveProducers(extra), ALIAS_PRODUCER_CENSUS)).toMatchObject([{ name: 'applyChamfer', kind: 'unclassified' }])
+  })
   it('#census-sanity: the AST sweep actually found producers in BOTH engine files (a zero/tiny count means the parser or the file set broke, not that none exist)', () => {
     expect(producers.length).toBeGreaterThanOrEqual(20)
     for (const f of PRODUCER_FILES) {

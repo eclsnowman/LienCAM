@@ -104,6 +104,9 @@ export interface PickThresholds {
   edgeAtDistance?(rayDistance: number): number;
   /** Candidate visibility rays converge at the origin unless the camera is orthographic. */
   edgeProjection?: 'perspective' | 'orthographic';
+  /** P10-13: the "pick hidden edges" filter. True finds an edge even where a face hides it from the
+   *  camera; omitted or false keeps the visible-only rule (WO-2077). */
+  edgeThroughFaces?: boolean;
   /** World-unit distance from ray to a vertex point to count as a hit. */
   vertex: number;
 }

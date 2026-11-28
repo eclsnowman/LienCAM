@@ -148,7 +148,7 @@ function missesInteriorPoints(curve: readonly Pt[], interior: readonly Pt[], cle
 const FOUR: Pt[] = [{ x: 0, y: 0 }, { x: 10, y: 30 }, { x: 40, y: 30 }, { x: 50, y: 0 }]
 
 function sketchOf(entities: SketchEntity[]): Sketch {
-  return { id: 'sk', layerId: 'L', entities, constraints: [], dimensions: [], solveStatus: null }
+  return { id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints: [], dimensions: [], solveStatus: null }
 }
 function cpSpline(id: string, points: Pt[], closed = false): SketchSplineEntity {
   return { id, kind: 'spline', construction: false, points: points.map((p) => ({ ...p })), closed, form: 'control' }
@@ -447,7 +447,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 1, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 describe('WO-1861: it bakes to a loop and a contour follows the curve', () => {

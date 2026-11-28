@@ -46,7 +46,7 @@ const heights: HeightParams = {
 const passes: PassParams = { stepdown: 2, stepover: 1.5, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 function makeWcs(): WCS {
@@ -82,7 +82,7 @@ function makeSetup(ops: Operation[]): Setup {
  *  extractSketchProfile produces a profile at seed time). */
 function squareSketch(layerId: string, id = 'sk-1'): Sketch {
   return {
-    id, layerId,
+    id, layers: [{ id: layerId, name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: layerId,
     entities: [
       { id: 'e1', construction: false, kind: 'line', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       { id: 'e2', construction: false, kind: 'line', start: { x: 10, y: 0 }, end: { x: 10, y: 10 } },
@@ -191,7 +191,7 @@ describe('GEO-UNIFY Stage 3: promoteSketchLayerToModel — happy path (stored sk
     expect(container).toBeDefined()
     expect(container?.layers2d?.map((l) => l.id)).toEqual(['lay-2'])
     expect(container?.loops?.map((l) => l.id)).toEqual(['lp-2'])
-    expect(container?.sketches?.map((sk) => sk.layerId)).toEqual(['lay-2'])
+    expect(container?.sketches?.map((sk) => sk.currentLayerId)).toEqual(['lay-2'])
   })
 })
 
@@ -404,7 +404,7 @@ describe('PROMOTE-SKETCH-FAIL round 2: pending/empty/active-editor guards (never
     useCamStore.setState((s) => ({
       project: { ...s.project, geometry: [storedSketchContainer()] },
       activeSketch: {
-        id: 'sk-live', layerId: 'lay-1',
+        id: 'sk-live', layers: [{ id: 'lay-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'lay-1',
         entities: [{ id: 'e1', construction: false, kind: 'line', start: { x: 0, y: 0 }, end: { x: 5, y: 0 } }],
         constraints: [], dimensions: [], solveStatus: null,
       },

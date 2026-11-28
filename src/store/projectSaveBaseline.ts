@@ -13,6 +13,8 @@
 // Deliberately NOT persisted: after a reload or a startup recovery there is no
 // baseline, and an unknown answer asks.
 
+import { notifyProjectSaveChanges } from './projectSaveEvents'
+
 /** How packageProjectToFile ended: written, cancelled in the Save dialog, or
  *  refused (the reason is already on the existing error surface). */
 export type ProjectSaveOutcome = 'saved' | 'cancelled' | 'failed'
@@ -51,11 +53,13 @@ let baseline: ProjectSaveBaseline | null = null
 /** Record what is on disk (or what a fresh project holds) for this project. */
 export function setProjectSaveBaseline(projectId: string, snapshot: object, modelEdits: number): void {
   baseline = { projectId, fingerprint: fingerprintProjectFileSnapshot(snapshot), modelEdits }
+  notifyProjectSaveChanges()
 }
 
 /** Forget the baseline: the next question answers "unknown". */
 export function clearProjectSaveBaseline(): void {
   baseline = null
+  notifyProjectSaveChanges()
 }
 
 /** Compare the live project against its baseline. `snapshot` is built only

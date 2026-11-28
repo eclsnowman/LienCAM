@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 // loopback Modbus TCP endpoint. No canonical bridge binary or demo port exists.
 
 const BRIDGE_DIR = resolve('pendant/uccnc-bridge')
-const FAKE_BOARD_SOURCE = resolve('src/tests/evidence/WO-1326/FakeUC100.cs')
+const FAKE_BOARD_SOURCE = resolve('src/tests/fixtures/WO-1326/FakeUC100.cs')
 const SAMPLE_MACHINE_DEFINITION = resolve(BRIDGE_DIR, 'vfd/huanyang-gt.definition.json')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',

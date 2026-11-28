@@ -4,6 +4,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, Bug } from 'lucide-react'
 import { failureFromError, recordBoundaryError } from '../../lib/diagnostics'
 import { openReportForFailure } from '../modals/ReportProblemModal'
+import { ViewErrorCard } from './ViewErrorCard'
 const shellText = textFor('app-shell-settings-menus')
 
 interface Props {
@@ -78,6 +79,11 @@ export class ViewportErrorBoundary extends Component<Props, State> {
   render() {
     const { error } = this.state
     if (!error) return this.props.children
+
+    // WO-3297: inside the New UI the failure is a card in the view, not the shipped full-bleed screen
+    if (typeof document !== 'undefined' && document.querySelector('[data-ui2]') !== null) {
+      return <ViewErrorCard message={error.message || error.name || tx('ViewportErrorBoundary.Unknown_error')} onRetry={this.handleRetry} onReport={this.handleReport} />
+    }
 
     return (
       <div

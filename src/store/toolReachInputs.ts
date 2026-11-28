@@ -45,6 +45,10 @@ export interface ToolReachInputsSource {
   /** WO-1683: the setup's WCS label (e.g. 'G54'), so a stop the worker reports
    *  can name its frame. Absent: the stop is said without one. */
   readonly wcsLabel?: string
+  /** WO-3252: solids the operation must keep clear of that are not among its
+   *  geoSources (a surface-following Engrave's other solids, world frame).
+   *  Absent: unchanged - only the geoSources' model bodies are the part. */
+  readonly checkMeshes?: readonly ClearanceMesh[]
 }
 
 /**
@@ -61,8 +65,10 @@ export function resolveToolReachInputs(source: ToolReachInputsSource): ToolReach
   const noEarlier = source.noEarlierOperations ? { noEarlierOperations: true } : {}
   const wcsLabel = source.wcsLabel !== undefined ? { wcsLabel: source.wcsLabel } : {}
   const bodies = source.geoSources.filter(isModelOriginGeometry)
-  if (bodies.length === 0) return { clearanceAllowanceMm, ...remaining, ...noEarlier, ...wcsLabel }
-  const clearancePart = partMeshInWorld(bodies, source.modelItemPlacements ?? [])
+  const checks = (source.checkMeshes ?? []).filter(mesh => mesh.positions.length >= 9 && mesh.indices.length >= 3)
+  if (bodies.length === 0 && checks.length === 0) return { clearanceAllowanceMm, ...remaining, ...noEarlier, ...wcsLabel }
+  const bodyPart = bodies.length > 0 ? partMeshInWorld(bodies, source.modelItemPlacements ?? []) : undefined
+  const clearancePart = checks.length === 0 ? bodyPart! : mergedClearanceMesh(bodyPart ? [bodyPart, ...checks] : checks)
   return { clearanceAllowanceMm, clearancePart, ...remaining, ...noEarlier, ...wcsLabel }
 }
 
@@ -203,23 +209,16 @@ export function remainingStockBefore(
   let stock: StockState | undefined
   let operationsReplayed = 0
   for (const operation of preceding) {
-    const moves = operation.toolpathMoves
-    if (!operation.enabled || operation.status !== 'ready' || !moves || moves.length === 0) continue
-    const replay = stockCutterOf(operation.tool)
-    if (!replay) continue
-    const { cutter, liftMm } = replay
+    const step = replayStepOf(operation, stock ?? baseStockFor(stockBlock))
+    if (!step) continue
     try {
-      const before = stock ?? baseStockFor(stockBlock)
-      const cutterKey = `${cutter.kind}:${cutter.diameter}:${liftMm}`
-      const cached = replayed.get(moves)
+      const cached = replayed.get(step.moves)
       let after: StockState
-      if (cached && cached.before === before && cached.cutterKey === cutterKey) {
+      if (cached && cached.before === step.request.before && cached.cutterKey === step.cutterKey) {
         after = cached.after
       } else {
-        const sweeps = toolpathMovesToLinearSweeps(moves, before.resolutionMm / 4)
-        const lifted = liftMm > 0 ? sweeps.map((move) => liftedSweep(move, liftMm)) : sweeps
-        after = applyStockOperation(before, lifted.map((move) => ({ move, cutter })))
-        replayed.set(moves, { before, cutterKey, after })
+        after = replayEarlierResult(step.request)
+        replayed.set(step.moves, { before: step.request.before, cutterKey: step.cutterKey, after })
       }
       stock = after
       operationsReplayed++
@@ -229,6 +228,101 @@ export function remainingStockBefore(
     }
   }
   return stock && operationsReplayed > 0 ? { stock, operationsReplayed } : undefined
+}
+
+/** One earlier result replayed onto a stock state: what a worker can run as well as the page. */
+export interface EarlierReplayRequest {
+  readonly before: StockState
+  readonly moves: readonly ToolpathMove[]
+  readonly maxSagitta: number
+  readonly liftMm: number
+  readonly cutter: StockStateCutter
+}
+
+export function replayEarlierResult(request: EarlierReplayRequest): StockState {
+  const sweeps = toolpathMovesToLinearSweeps(request.moves, request.maxSagitta)
+  const lifted = request.liftMm > 0 ? sweeps.map((move) => liftedSweep(move, request.liftMm)) : sweeps
+  return applyStockOperation(request.before, lifted.map((move) => ({ move, cutter: request.cutter })))
+}
+
+function replayStepOf(
+  operation: PrecedingOperationResult,
+  before: StockState,
+): { moves: readonly ToolpathMove[]; cutterKey: string; request: EarlierReplayRequest } | undefined {
+  const moves = operation.toolpathMoves
+  if (!operation.enabled || operation.status !== 'ready' || !moves || moves.length === 0) return undefined
+  const replay = stockCutterOf(operation.tool)
+  if (!replay) return undefined
+  const { cutter, liftMm } = replay
+  // Spec L3: the replayed stock never shows less material than the arcs leave.
+  // A chord of an arc cuts deeper on the concave side than the arc by its
+  // sagitta, so a quarter-cell chord (0.05 mm on the 0.2 mm field) erased a
+  // 0.02 mm sliver at a boss foot and the next finish linked within 1 mm of it.
+  // Every family uses the hole-link proof's 0.0005 mm arc bound, below the
+  // 0.001 mm intrusion tolerance (bore needed it first, for its circular wall).
+  const maxSagitta = Math.min(before.resolutionMm / 4, 0.0005)
+  return {
+    moves,
+    cutterKey: `${cutter.kind}:${cutter.diameter}:${liftMm}:${maxSagitta}`,
+    request: { before, moves, maxSagitta, liftMm, cutter },
+  }
+}
+
+/**
+ * Fill the replay cache remainingStockBefore reads, running each missing
+ * replay through `replayOffPage` (a worker), so the synchronous plan that
+ * follows finds every earlier result already replayed and the page does not
+ * stall on it. Same function, same inputs, so the same stock. Best effort: any
+ * failure stops here and the plan replays on the page as before.
+ */
+export function primeRemainingStockBefore(
+  preceding: readonly PrecedingOperationResult[],
+  stockBlock: { min: Vec3; max: Vec3 } | undefined,
+  replayOffPage: (request: EarlierReplayRequest) => Promise<StockState>,
+): Promise<void> | undefined {
+  if (!stockBlock) return undefined
+  // Walk the cached replays on the page; return undefined (nothing to wait for)
+  // when every earlier result is already replayed, so a caller with nothing to
+  // prime keeps its synchronous dispatch.
+  let stock: StockState | undefined
+  for (let index = 0; index < preceding.length; index++) {
+    const step = replayStepOf(preceding[index], stock ?? baseStockFor(stockBlock))
+    if (!step) continue
+    const cached = replayed.get(step.moves)
+    if (cached && cached.before === step.request.before && cached.cutterKey === step.cutterKey) {
+      stock = cached.after
+      continue
+    }
+    return primeFrom(preceding, index, stock, stockBlock, replayOffPage)
+  }
+  return undefined
+}
+
+async function primeFrom(
+  preceding: readonly PrecedingOperationResult[],
+  start: number,
+  initial: StockState | undefined,
+  stockBlock: { min: Vec3; max: Vec3 },
+  replayOffPage: (request: EarlierReplayRequest) => Promise<StockState>,
+): Promise<void> {
+  let stock = initial
+  for (let index = start; index < preceding.length; index++) {
+    const step = replayStepOf(preceding[index], stock ?? baseStockFor(stockBlock))
+    if (!step) continue
+    const cached = replayed.get(step.moves)
+    if (cached && cached.before === step.request.before && cached.cutterKey === step.cutterKey) {
+      stock = cached.after
+      continue
+    }
+    let after: StockState
+    try {
+      after = await replayOffPage(step.request)
+    } catch {
+      return
+    }
+    replayed.set(step.moves, { before: step.request.before, cutterKey: step.cutterKey, after })
+    stock = after
+  }
 }
 
 function partMeshInWorld(
@@ -249,6 +343,20 @@ function partMeshInWorld(
     } catch {
       return UNREADABLE_PART
     }
+    const base = positions.length / 3
+    for (let i = 0; i < mesh.positions.length; i++) positions.push(mesh.positions[i])
+    for (let i = 0; i < mesh.indices.length; i++) indices.push(mesh.indices[i] + base)
+  }
+  return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) }
+}
+
+/** WO-3252: several world-frame meshes as one clearance part. An unreadable
+ *  member keeps the whole part unreadable, as partMeshInWorld does. */
+function mergedClearanceMesh(meshes: readonly ClearanceMesh[]): ClearanceMesh {
+  if (meshes.some(mesh => mesh.positions.length === 0)) return UNREADABLE_PART
+  const positions: number[] = []
+  const indices: number[] = []
+  for (const mesh of meshes) {
     const base = positions.length / 3
     for (let i = 0; i < mesh.positions.length; i++) positions.push(mesh.positions[i])
     for (let i = 0; i < mesh.indices.length; i++) indices.push(mesh.indices[i] + base)

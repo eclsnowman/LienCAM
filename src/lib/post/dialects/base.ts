@@ -14,6 +14,7 @@ export const DEFAULT_CAPABILITIES: PostCapabilities = {
   arcFullCircle: false,
   arcCenterMode: 'ijk',
   cannedCycles: false,
+  toolLengthRegisters: true,
   toolChange: 'm6',
   workOffsets: { g54_59: true, extended: false, g10: false },
   feedMode: 'g94',
@@ -45,6 +46,7 @@ export const GENERIC_CONFIG: PostConfig = {
   capabilities: {
     ...DEFAULT_CAPABILITIES,
     arcs: true,
+    planeArcs: true,
     arcCenterMode: 'ijk',
     minArcRadius: 0.5,
     maxArcRadius: 1e4,
@@ -52,7 +54,7 @@ export const GENERIC_CONFIG: PostConfig = {
   },
   format: DEFAULT_FORMAT,
   framing: {
-    programStart: ['G90 {units}'],
+    programStart: ['G90 G17 {units}'],
     programEnd: [],
     sectionComment: true,
   },

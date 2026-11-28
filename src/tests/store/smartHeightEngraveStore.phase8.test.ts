@@ -95,7 +95,7 @@ function operation(depth: { kind: 'explicit'; depthMm: number } | { kind: 'line_
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0,
       leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId: 'drawing-1', loopIds: ['line-1'], includeOpen: true, includeClosed: false,

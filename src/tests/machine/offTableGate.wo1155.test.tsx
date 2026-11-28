@@ -113,9 +113,9 @@ describe('WO-1155 off-table CYCLE START gate', () => {
 
     // WO-1093: evidence is written only under WRITE_EVIDENCE=1, so a slice run cannot regenerate an artifact another lane is reading.
     if (process.env.WRITE_EVIDENCE === '1') {
-      mkdirSync('src/tests/evidence/WO-1155', { recursive: true })
+      mkdirSync('.test-scratch/src/tests/evidence/WO-1155', { recursive: true })
       writeFileSync(
-      'src/tests/evidence/WO-1155/gate-states.json',
+      '.test-scratch/src/tests/evidence/WO-1155/gate-states.json',
       `${JSON.stringify(evidence, null, 2)}\n`,
       )
     }
@@ -140,10 +140,10 @@ describe('WO-1155 off-table CYCLE START gate', () => {
     })
     expect(verdict).toMatchObject({ action: 'none', cycleStartEnabled: false })
 
-    const path = 'src/tests/evidence/WO-1155/gate-states.json'
+    const path = '.test-scratch/src/tests/evidence/WO-1155/gate-states.json'
     // WO-1093: evidence is written only under WRITE_EVIDENCE=1, so a slice run cannot regenerate an artifact another lane is reading.
     if (process.env.WRITE_EVIDENCE === '1') {
-      mkdirSync('src/tests/evidence/WO-1155', { recursive: true })
+      mkdirSync('.test-scratch/src/tests/evidence/WO-1155', { recursive: true })
     }
     const base = {
       inside: evidenceFor('inside'),

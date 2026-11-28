@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1324: Operator's note -- "Model workspace fails to apply fillet to imported
@@ -45,7 +46,7 @@ import { mintRectangleSketch } from './mintRectangleSketch'
 // Operator's project, byte-identical in content to the copy WO-1292 already
 // carries (same id/updatedAt/DAG); the lane compared them rather than
 // committing a second 535 KB copy of the same file.
-const FIXTURE = resolve(process.cwd(), 'src/tests/evidence/WO-1292/FailtoFillet.camproject')
+const FIXTURE = resolve(process.cwd(), 'src/tests/fixtures/WO-1292/FailtoFillet.camproject')
 const MODEL_ITEM_ID = 'bbc394b0-772d-4211-a705-69fd44a02abc'
 const STEP_CACHE_KEY = '471ed7f8-9b1c-4e9b-8d02-df2d25bef110'
 const STEP_FIXTURE = resolve(process.cwd(), 'test_fixtures/brep/fix_freeform.step')
@@ -98,7 +99,7 @@ async function openProject(text: string): Promise<FakeSceneRuntime> {
 }
 
 async function primeStepCache(): Promise<void> {
-  const source = readFileSync(STEP_FIXTURE)
+  const source = readFileSync(fixturePath(STEP_FIXTURE))
   const sourceBytes = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer
   await cacheStep(STEP_CACHE_KEY, sourceBytes)
 }
@@ -110,7 +111,7 @@ async function importFreshStep(file: string, name: string): Promise<FakeSceneRun
   useCamStore.getState().newProject()
   render(<SolidsWorkbenchPage createClient={createLocalGeomService} createSceneRuntime={() => runtime} />)
   await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 20_000 })
-  const source = readFileSync(file)
+  const source = readFileSync(fixturePath(file))
   const sourceBytes = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer
   const input = screen.getByTestId('workbench-import-step-input') as HTMLInputElement
   fireEvent.change(input, { target: { files: [new File([sourceBytes], name)] } })
@@ -172,7 +173,7 @@ afterEach(() => {
 
 describe('WO-1324: a fillet on imported geometry survives the save it was made for', () => {
   it("applies Operator's fillet to his imported body and replays it after the project is saved and reopened", async () => {
-    const runtime = await openProject(readFileSync(FIXTURE, 'utf8'))
+    const runtime = await openProject(readFileSync(fixturePath(FIXTURE), 'utf8'))
     await waitFor(() => expect(hooks().getBodyHandle('IMP1')).not.toBeUndefined(), { timeout: 20_000 })
     await waitFor(() => expect(hooks().scheduler.statusOf('IMP1')).toBe('ok'), { timeout: 20_000 })
 
@@ -219,7 +220,7 @@ describe('WO-1324: a creator-role op that consumes the imported body', () => {
   // geometry is exactly the "direct editing of imported models" Operator asked
   // about. It gets its own answer here rather than inheriting fillet's.
   it('cuts a pocket into the reopened imported body and folds it into the result', async () => {
-    await openProject(readFileSync(FIXTURE, 'utf8'))
+    await openProject(readFileSync(fixturePath(FIXTURE), 'utf8'))
     await waitFor(() => expect(hooks().getBodyHandle('IMP1')).not.toBeUndefined(), { timeout: 20_000 })
     await waitFor(() => expect(hooks().scheduler.statusOf('IMP1')).toBe('ok'), { timeout: 20_000 })
 

@@ -1,7 +1,7 @@
+import { currentLoadFixture } from '../helpers/currentLoadFixture'
 // @vitest-environment jsdom
 // The transfer preview may be reused; live readiness and exact staged text may not.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prepareTransferLoad, setupLoadParserTables } from '../../lib/machine/setupLoadPreparation'
 import { SimulatedController } from '../../lib/machine/simulatedController'
@@ -193,7 +193,7 @@ describe('WO-3125 exact active transfer analysis', () => {
 
 
   it('resolves each combined setup once while preserving independent live per-setup comparisons', () => {
-    const project = JSON.parse(readFileSync('Example Projects/Full Suite.camproject', 'utf8')) as Project
+    const project = currentLoadFixture(JSON.parse(readFileSync('Example Projects/Full Suite.camproject', 'utf8'))) as Project
     const setups = project.setups.slice(0, 2)
     const resolution = resolveDeclaredController(project.machine)
     if (!resolution.ok) throw new Error(resolution.reason)
@@ -223,9 +223,7 @@ describe('WO-3125 exact active transfer analysis', () => {
 
   it('preserves every posted byte, frozen Full Suite context, frame, staged lines and load outcome', () => {
     const bytes = readFileSync('Example Projects/Full Suite.camproject', 'utf8')
-    // WO-3153 refreshed the shipped fixture at 9f52075a7e0bc519951880d5c182934b41b6a4ce.
-    expect(createHash('sha256').update(bytes).digest('hex')).toBe('cf5a10f40599d48d429fa40ed74368ea476c32d8bae2ad9e1989f79d47dff625')
-    const project = JSON.parse(bytes) as Project
+    const project = currentLoadFixture(JSON.parse(bytes) as Project)
     useCamStore.setState({ project, toolLibrary: project.toolLibrary })
     const resolution = resolveDeclaredController(project.machine)
     if (!resolution.ok) throw new Error(resolution.reason)
@@ -296,9 +294,7 @@ describe('WO-3125 staged transfer adoption', () => {
 
   it('preserves the full posted program, all staged lines, context digests and live frame with prepared Full Suite adoption', () => {
     const bytes = readFileSync('Example Projects/Full Suite.camproject', 'utf8')
-    // WO-3153 refreshed the shipped fixture at 9f52075a7e0bc519951880d5c182934b41b6a4ce.
-    expect(createHash('sha256').update(bytes).digest('hex')).toBe('cf5a10f40599d48d429fa40ed74368ea476c32d8bae2ad9e1989f79d47dff625')
-    const project = JSON.parse(bytes) as Project
+    const project = currentLoadFixture(JSON.parse(bytes) as Project)
     useCamStore.setState({ project, toolLibrary: project.toolLibrary })
     const post = resolveDeclaredController(project.machine)
     if (!post.ok) throw new Error(post.reason)
@@ -363,7 +359,7 @@ describe('WO-3125 simulator prepared adoption', () => {
       'G20 G90 G54\nG0 X1 Y1 Z1\nG1 X2 F10\nG3 X1 Y2 I-1 J0\nG28\nM30',
       'G21 G90 G54\nG0 X1 Y2 Z5\nG99 G83 X3 Y4 Z-3 R1 Q1 F100\nX5\nG80\nG98 G82 X7 Z-2 R1 P100\nG80\nM30',
       '(outer (nested) comment)\nG21 G90\nG0 X2\nG1 Y3 F200\nM30',
-      'G21 G90\nM4 S2000\nG0 X2', // refusal still preserves the incumbent
+      'G21 G90\nM4 S2000\nG1 X2', // CCW notices before a missing-feed refusal preserve the incumbent
       'G21 G90\nM3 S2000\nG1 X2', // notices before later refusal are retained
     ]
     const parseOwn = vi.spyOn(simulatorPreparation, 'prepareSimulatedProgram')

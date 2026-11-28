@@ -1,0 +1,251 @@
+{
+  "feature-block-mesh/top/rough-6-flat/bm-flat-6/whole/distinctCutZValues": {
+    "heldBy": "LATER-8",
+    "measured": 9,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "LATER-9",
+    "measured": 147,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/keepDownRides": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/links": {
+    "heldBy": "LATER-9",
+    "measured": 5,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/rapidDistanceMm": {
+    "heldBy": "LATER-9",
+    "measured": 93.820196,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/scoredZLevels": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-mesh/top/finish-3-ball/bm-ball-3/whole/turns": {
+    "heldBy": "LATER-9",
+    "measured": 76,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/rough-6-flat/bm-flat-6/whole/distinctCutZValues": {
+    "heldBy": "LATER-8",
+    "measured": 9,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "LATER-9",
+    "measured": 170,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/keepDownRides": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/links": {
+    "heldBy": "LATER-9",
+    "measured": 5,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/rapidDistanceMm": {
+    "heldBy": "LATER-9",
+    "measured": 93.850387,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/scoredZLevels": {
+    "heldBy": "LATER-9",
+    "measured": 2,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "feature-block-step/top/finish-3-ball/bm-ball-3/whole/turns": {
+    "heldBy": "LATER-9",
+    "measured": 76,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/distinctCutZValues": {
+    "heldBy": "LATER-8",
+    "measured": 236,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/rest-pencil/rough-6-flat/bm-flat-6/whole/feedLinkMoves": {
+    "heldBy": "LATER-8",
+    "measured": 409,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/cutMoves": {
+    "heldBy": "LATER-8",
+    "measured": 3726,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/cutTimeMs": {
+    "heldBy": "LATER-10",
+    "measured": 380230.134144,
+    "reason": "LATER-10 peak-guard cost (+12.136375774 s on current source), plus LATER-8 strict-region routing cost; preserve peak protection and island clearance. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/entryCutLengthMm": {
+    "heldBy": "LATER-8",
+    "measured": 293.642091,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/entryCutMoves": {
+    "heldBy": "LATER-8",
+    "measured": 752,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/keepDownRides": {
+    "heldBy": "LATER-8",
+    "measured": 68,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/links": {
+    "heldBy": "LATER-8",
+    "measured": 126,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/measuredCuttingLengthMm": {
+    "heldBy": "LATER-8",
+    "measured": 4480.341344,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/moves": {
+    "heldBy": "LATER-8",
+    "measured": 4126,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/rough-6-flat/bm-flat-6/whole/turns": {
+    "heldBy": "LATER-8",
+    "measured": 2452,
+    "reason": "Strict-region routing/load regression (#1813); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full",
+      "smoke"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/distinctCutZValues": {
+    "heldBy": "LATER-9",
+    "measured": 42,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/keepDownRides": {
+    "heldBy": "LATER-9",
+    "measured": 0,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/links": {
+    "heldBy": "LATER-9",
+    "measured": 0,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/scoredZLevels": {
+    "heldBy": "LATER-9",
+    "measured": 1,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  },
+  "engagement-pocket/top/finish-3-ball/bm-ball-3/whole/turns": {
+    "heldBy": "LATER-9",
+    "measured": 60,
+    "reason": "Parallel needless lift/sharp return (#1468); this counter is a symptom of the measured physical loss. See docs/evidence/P0-183/disposition.json.",
+    "tiers": [
+      "full"
+    ]
+  }
+}

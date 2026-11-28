@@ -154,7 +154,7 @@ describe('WO-1109 latched soft-limit visibility', () => {
     })
     expect(screen.getByTestId('control-state-chip').textContent).toBe('Soft limit')
     const unlock = screen.getByTestId('control-unlock')
-    expect(unlock.getAttribute('title')).toBe(SOFT_LIMIT_UNLOCK_TITLE)
+    expect(unlock.getAttribute('data-tooltip')).toBe(SOFT_LIMIT_UNLOCK_TITLE)
     expect(unlock.getAttribute('data-tooltip')).toBe(SOFT_LIMIT_UNLOCK_TITLE)
     expect(consoleText()).toEqual([SOFT_LIMIT_TRIPPED_NOTICE])
 
@@ -169,7 +169,7 @@ describe('WO-1109 latched soft-limit visibility', () => {
 
     expect(screen.getByTestId('control-state-chip').textContent).toBe('Idle')
     expect(consoleText()).toEqual([SOFT_LIMIT_TRIPPED_NOTICE, SOFT_LIMIT_CLEARED_NOTICE])
-    expect(unlock.getAttribute('title')).toBe(null)
+    expect(unlock.getAttribute('data-tooltip')).not.toBe(SOFT_LIMIT_UNLOCK_TITLE)
     expect(unlock.getAttribute('data-tooltip')).toBe(DEFAULT_UNLOCK_TOOLTIP)
   })
 
@@ -184,7 +184,7 @@ describe('WO-1109 latched soft-limit visibility', () => {
     expect(screen.getByTestId('control-state-chip').textContent).toBe('Idle')
     expect(consoleText()).toEqual([])
     const unlock = screen.getByTestId('control-unlock')
-    expect(unlock.getAttribute('title')).toBe(null)
+    expect(unlock.getAttribute('data-tooltip')).not.toBe(SOFT_LIMIT_UNLOCK_TITLE)
     expect(unlock.getAttribute('data-tooltip')).toBe(DEFAULT_UNLOCK_TOOLTIP)
   })
 
@@ -199,11 +199,11 @@ describe('WO-1109 latched soft-limit visibility', () => {
 
     fireEvent.click(screen.getByTestId('control-jog-toggle'))
     const unlock = screen.getByTestId('control-unlock')
-    await waitFor(() => expect(unlock.getAttribute('title')).toBe(SOFT_LIMIT_UNLOCK_TITLE))
+    await waitFor(() => expect(unlock.getAttribute('data-tooltip')).toBe(SOFT_LIMIT_UNLOCK_TITLE))
     expect(unlock.getAttribute('data-tooltip')).toBe(SOFT_LIMIT_UNLOCK_TITLE)
 
     act(() => socket.push({ t: 'status', v: statusFrame(false) }))
-    expect(unlock.getAttribute('title')).toBe(null)
+    expect(unlock.getAttribute('data-tooltip')).not.toBe(SOFT_LIMIT_UNLOCK_TITLE)
     expect(unlock.getAttribute('data-tooltip')).toBe(DEFAULT_UNLOCK_TOOLTIP)
   })
 })

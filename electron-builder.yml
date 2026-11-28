@@ -9,19 +9,29 @@ files:
   - dist/**/*
   - electron/main.cjs
   - electron/agentChannel.cjs
+  - electron/projectGuard.cjs
+  - electron/projectWindow.cjs
   - electron/preload.cjs
+  # G19: the data folder (ADR-0061).
+  - electron/userDataFs.cjs
+  - electron/userDataIpc.cjs
   # WO-2883: the update route main.cjs loads.
   - electron/update/**/*
   # WO-3010: the MCP server and the stdio shim an MCP client launches.
   - electron/mcp/**/*
   - package.json
-  # WO-2334: the app runs from the bundled dist/ and loads nothing from
-  # node_modules, so leave out native LGPL binaries it never uses: OpenCAMLib's
-  # Node builds (the app bundles its browser build) and sharp / libvips, which
-  # the npm closure can reach through manifold-3d's glTF tooling.
-  - "!**/node_modules/@opencamlib/opencamlib/build/**"
-  - "!**/node_modules/sharp/**"
-  - "!**/node_modules/@img/**"
+  # WO-3437: the renderer loads bundled dist/; desktop, updater, MCP and
+  # pendant entry points use only local files and Electron/Node built-ins.
+  # Exclude the complete npm closure, including transitive renderer tooling.
+  - "!**/node_modules/**/*"
+
+# Chromium fallback plus the four shipped interface languages.
+electronLanguages:
+  - en-US
+  - en-GB
+  - de
+  - es
+  - fr
 
 extraResources:
   # WO-2334: the licence, the third-party licences and the source offer for
@@ -30,6 +40,8 @@ extraResources:
     to: LICENSE
   - from: THIRD_PARTY_LICENSES.md
     to: THIRD_PARTY_LICENSES.md
+  - from: NOTICE
+    to: NOTICE
   - from: NOTICE-GEO9.md
     to: NOTICE-GEO9.md
   - from: patches
@@ -65,6 +77,7 @@ win:
     - portable
 
 nsis:
+  include: build/installer.nsh
   artifactName: "${productName}-${version}-${os}-${arch}-setup.${ext}"
   oneClick: false
   perMachine: false

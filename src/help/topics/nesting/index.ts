@@ -6,11 +6,11 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     id: 'nesting-overview',
     title: 'Nesting basics',
     category: 'nesting',
-    summary: 'A nest packs copies of your 2D parts onto a sheet and lives in the design tree as a single node that owns its own seed copies of each part.',
+    summary: "A nest packs copies of your 2D parts onto a sheet and lives in the Browser as a single node that owns its own seed copies of each part.",
     sections: [
       {
         kind: 'paragraph',
-        text: 'A nest appears in the Geometry section of the design tree as a folder-like row with a grid icon. Expand it to see one child row per source part - the nest\'s seeds - each with its copy count (for example x8). Clicking the nest row selects it and the Properties panel shows its Summary: Sheet size, Thickness (Z), the pack settings, Placed (placed versus requested), Utilization, and Est. cut time for all copies, then a Sources list and the Hide, Edit, Explode and Delete buttons.',
+        text: "A nest appears in the Geometry section of the Browser as a folder-like row with a grid icon. Expand it to see one child row per source part - the nest's seeds - each with its copy count (for example x8). Clicking the nest row selects it and the Properties card shows its Summary: Sheet size, Thickness (Z), the pack settings, Placed (placed versus requested), Utilization, and Est. cut time for all copies, then a Sources list and the Hide, Edit, Explode and Delete buttons.",
       },
       {
         kind: 'paragraph',
@@ -26,8 +26,8 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'nest-tree',
         file: 'nest-tree.webp',
-        alt: 'A nest selected in the design tree with its seed rows, the packed copies in the viewport, and its Properties summary',
-        captureNotes: 'Design tree Geometry section with a nest node expanded to its seed rows (violet sprout badge and copy count), the nest selected so the Properties panel Summary is visible (Sheet, Thickness, Placed, Utilization, Est. cut time, Sources, Hide/Edit/Explode/Delete), and the viewport showing the packed copies on the sheet stock.',
+        alt: "A nest selected in the Browser with its seed rows, the packed copies in the viewport, and its Properties summary",
+        captureNotes: "Design tree Geometry section with a nest node expanded to its seed rows (violet sprout badge and copy count), the nest selected so the Properties card Summary is visible (Sheet, Thickness, Placed, Utilization, Est. cut time, Sources, Hide/Edit/Explode/Delete), and the viewport showing the packed copies on the sheet stock.",
         status: 'done',
       },
     ],
@@ -45,7 +45,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Press the "New nest" grid button on the Geometry section header of the design tree.',
+          "Press the \"New nest\" grid button on the Geometry section header of the Browser.",
           'Pick parts in the viewport - the picker starts by itself; click parts to add or remove them (selected parts glow blue), then press Done. The "Part quantities and choose-by-name fallback" list sets each part\'s Qty and an orientation lock (a locked part is never rotated by the solver), and lets you tick parts by name. "Add part..." imports a file straight into the nest.',
           'Choose a Solver: "Fixed sheet, exact quantity", "Fill sheet (max quantity, by ratio)" (quantities become a ratio and the sheet is filled with as many as fit), "Exact quantity (auto-size sheet)", or an exact quantity with one side of the sheet locked ("lock width (solve height)" or "lock height (solve width)"). Set the Sheet width and Sheet height, Thickness (Z), and the Cut order.',
           'Under Style, set the Rotation - "90-degree steps (0/90/180/270)" or "Arbitrary angle" with a number of Orientation samples - and under Spacing the Part gap between neighboring parts, the Sheet margin from the sheet edge, and the Window gap for parts packed inside another part\'s cutout.',
@@ -93,11 +93,11 @@ export const topics: HelpTopic[] = localizeHelpTopics([
     sections: [
       {
         kind: 'paragraph',
-        text: 'Every 2D part needs a cut depth, so the nest dialog always shows a Thickness (Z) field (seeded from the default in Settings). When a nest is packed, the app creates a fixed stock named after the nest (for example "Nest 1 stock"), sized to the sheet plus the default padding, with its depth set to the thickness. It appears in the Stock section of the design tree like any other fixed stock.',
+        text: "Every 2D part needs a cut depth, so the nest dialog always shows a Thickness (Z) field (seeded from the default in Settings). When a nest is packed, the app creates a fixed stock named after the nest (for example \"Nest 1 stock\"), sized to the sheet plus the default padding, with its depth set to the thickness. It appears in the Stock section of the Browser like any other fixed stock.",
       },
       {
         kind: 'paragraph',
-        text: 'Thickness is a material property stored once: the dialog\'s Thickness (Z), the nest Properties panel\'s Thickness (Z) field, and the bound stock\'s depth in the tree all edit the same value. Re-packing the nest regenerates the sheet\'s width and height but never touches the depth. Moving the bound stock - with its gizmo or its position fields - carries the whole nest along: sheet, seed, and every placed copy.',
+        text: "Thickness is a material property stored once: the dialog's Thickness (Z), the nest Properties card's Thickness (Z) field, and the bound stock's depth in the tree all edit the same value. Re-packing the nest regenerates the sheet's width and height but never touches the depth. Moving the bound stock - with its gizmo or its position fields - carries the whole nest along: sheet, seed, and every placed copy.",
       },
       {
         kind: 'paragraph',
@@ -113,7 +113,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         slot: 'nest-stock',
         file: 'nest-stock.webp',
-        alt: 'The nest\'s bound fixed stock expanded in the Stock section of the design tree, with the sheet box in the viewport',
+        alt: "The nest's bound fixed stock expanded in the Stock section of the Browser, with the sheet box in the viewport",
         captureNotes: 'Design tree Stock section with the auto-created "Nest 1 stock" fixed stock expanded (Width 600, Height 400, Depth 12 - the nest thickness - and its position fields), the nest selected with its Properties showing Thickness (Z) 12, and the sheet-sized stock box with the packed parts in the viewport.',
         status: 'done',
       },
@@ -132,15 +132,15 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       {
         kind: 'steps',
         steps: [
-          'Edit the pack: press the pencil on the nest\'s tree row (or the Edit button in its Properties panel). The nest dialog reopens prefilled with the nest\'s parts, quantities, and every setting. Accept replaces the nest with the new pack - one step for Undo; Cancel keeps the original untouched.',
+          "Edit the pack: press the pencil on the nest's tree row (or the Edit button in its Properties card). The nest dialog reopens prefilled with the nest's parts, quantities, and every setting. Accept replaces the nest with the new pack - one step for Undo; Cancel keeps the original untouched.",
           'Edit a seed part: expand the nest node, then expand a seed row to its layer rows. Each layer has the same visibility eye, lock, edit-sketch pencil, and delete as a normal part, plus a New layer button - so a seed can be redrawn in the sketcher without leaving the nest.',
-          'After a seed edit, or a change to the style, spacing, solver or seed in the Properties panel, the layout is out of date: the refresh icon on the tree row lights up and the Properties panel shows "Needs recompute (seed changed)" with a Recompute button. Nothing repacks by itself - press Recompute to re-pack from the current seeds and settings.',
-          'Explode (the ungroup icon on the tree row, or the Explode button in the Properties panel): every placed copy becomes an independent geometry and the nest itself is removed. It happens at once; Undo brings the nest back.',
+          "After a seed edit, or a change to the style, spacing, solver or seed in the Properties card, the layout is out of date: the refresh icon on the tree row lights up and the Properties card shows \"Needs recompute (seed changed)\" with a Recompute button. Nothing repacks by itself - press Recompute to re-pack from the current seeds and settings.",
+          "Explode (the ungroup icon on the tree row, or the Explode button in the Properties card): every placed copy becomes an independent geometry and the nest itself is removed. It happens at once; Undo brings the nest back.",
         ],
       },
       {
         kind: 'paragraph',
-        text: 'The Properties panel is a full editor too: with the nest selected you can change the Cut order, Style, Part gap, Sheet margin, Window gap, Solver, Seed, and Thickness (Z) directly, hide or show the whole nest, rename it (double-click the tree name), and drag nests to reorder them.',
+        text: "The Properties card is a full editor too: with the nest selected you can change the Cut order, Style, Part gap, Sheet margin, Window gap, Solver, Seed, and Thickness (Z) directly, hide or show the whole nest, rename it (double-click the tree name), and drag nests to reorder them.",
       },
       {
         kind: 'paragraph',
@@ -153,7 +153,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         slot: 'seed-edit',
         file: 'seed-edit.webp',
         alt: 'A nest with a seed expanded to its layer rows and the out-of-date nest recompute controls visible',
-        captureNotes: 'Design tree with a nest expanded and one seed row expanded to its layer rows (eye, lock, pencil, delete, New layer), the lit refresh icon on the nest row after a Properties edit, and the Properties panel showing "Needs recompute (seed changed)" with the Recompute button.',
+        captureNotes: "Design tree with a nest expanded and one seed row expanded to its layer rows (eye, lock, pencil, delete, New layer), the lit refresh icon on the nest row after a Properties edit, and the Properties card showing \"Needs recompute (seed changed)\" with the Recompute button.",
         status: 'done',
       },
     ],
@@ -174,11 +174,11 @@ export const topics: HelpTopic[] = localizeHelpTopics([
       },
       {
         kind: 'paragraph',
-        text: 'Cut order controls how the copies are machined, and is editable both in the nest dialog and in the nest\'s Properties panel. "By operation" runs each operation across all copies before the next operation (fewer tool changes). "By part" finishes every operation on one copy before moving to the next (frees parts as you go).',
+        text: "Cut order controls how the copies are machined, and is editable both in the nest dialog and in the nest's Properties card. \"By operation\" runs each operation across all copies before the next operation (fewer tool changes). \"By part\" finishes every operation on one copy before moving to the next (frees parts as you go).",
       },
       {
         kind: 'paragraph',
-        text: 'The Properties panel\'s "Est. cut time" covers the whole job: it times the full expanded stream and reads "(N copies, incl. inter-copy travel)". Post the setup from the Post Process dialog as usual; the file contains the fully expanded multi-copy program. A nest spread over several sheets is several nests, so each sheet is its own program.',
+        text: "The Properties card's \"Est. cut time\" covers the whole job: it times the full expanded stream and reads \"(N copies, incl. inter-copy travel)\". Post the setup from the Post Process dialog as usual; the file contains the fully expanded multi-copy program. A nest spread over several sheets is several nests, so each sheet is its own program.",
       },
       {
         kind: 'paragraph',
@@ -191,7 +191,7 @@ export const topics: HelpTopic[] = localizeHelpTopics([
         slot: 'multi-copy-paths',
         file: 'multi-copy-paths.webp',
         alt: 'The toolpath view showing the same operation expanded across every placed copy of a nest',
-        captureNotes: 'Toolpath view of a nest with one contour or pocket operation on the seed: colored toolpaths visible on every placed copy, with the inter-copy rapid links riding high, and the nest Properties panel showing the Cut order selector and the "(N copies, incl. inter-copy travel)" estimate.',
+        captureNotes: "Toolpath view of a nest with one contour or pocket operation on the seed: colored toolpaths visible on every placed copy, with the inter-copy rapid links riding high, and the nest Properties card showing the Cut order selector and the \"(N copies, incl. inter-copy travel)\" estimate.",
         status: 'needed',
       },
     ],

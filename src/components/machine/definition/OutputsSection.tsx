@@ -1,12 +1,15 @@
+import { machineControllerDefinition } from '../../../types'
 import { catalogChildren, liveCatalog } from './catalogText'
+import { Toggle } from '../../kit'
 import { textFor, useText } from '../../../i18n'
 const controlText = textFor('control-screens-not-probing')
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { type MachineConfig } from '../../../types'
 import { type MachineOutputDefinition } from '../../../types'
 import { type MachineMCode } from '../../../types'
 import { type CoolantChannel } from '../../../types'
+import { type PinRef } from '../../../types'
 import { normalizeMachineMCode } from '../../../types'
 import { RESERVED_VACUUM_M_CODE_REASON } from '../../../types'
 import { UNASSIGNED_PIN } from '../../../types'
@@ -87,16 +90,26 @@ export const statedCoolantRole = (
  * whenever flood does" is a real machine, not a mistake), so a shared word is
  * flagged on the field, in place, rather than blocked.
  */
-export function OutputsSection({ machine, onChange }: {
+/** The New UI (WO-3390) draws a row's pin and CAM role with its own kit parts; the rules, writes
+ *  and testIds stay this table's. */
+export interface OutputRowParts {
+  pin(p: { name: string; testId: string; value: PinRef; onChange: (pin: PinRef) => void }): ReactNode
+  role(p: { ariaLabel: string; testId: string; value: CoolantChannel | ''; options: readonly { value: CoolantChannel | ''; label: string }[]; onChange: (role: CoolantChannel | '') => void }): ReactNode
+  /** The pin column's heading when the pin part names its polarity its own way. */
+  pinHeading?: string
+}
+
+export function OutputsSection({ machine, onChange, parts }: {
   machine: MachineConfig
   onChange: (mut: (m: MachineConfig) => MachineConfig) => void
+  parts?: OutputRowParts
 }) {
   useText('control-screens-not-probing')
-  const outputs = machine.controllerDefinition?.outputs ?? []
+  const outputs = machineControllerDefinition(machine)?.outputs ?? []
 
   const writeOutputs = (next: MachineOutputDefinition[]): void => {
-    onChange((m) => (m.controllerDefinition
-      ? { ...m, controllerDefinition: { ...m.controllerDefinition, outputs: next } }
+    onChange((m) => (machineControllerDefinition(m)
+      ? { ...m, controllerDefinition: { ...machineControllerDefinition(m)!, outputs: next } }
       : m))
   }
 
@@ -140,8 +153,8 @@ export function OutputsSection({ machine, onChange }: {
       if (i === index) return { ...o, role: role === '' ? undefined : role }
       return role !== '' && o.role === role ? { ...o, role: undefined } : o
     })
-    let next = machine.controllerDefinition
-      ? { ...machine, controllerDefinition: { ...machine.controllerDefinition, outputs: nextOutputs } }
+    let next = machineControllerDefinition(machine)
+      ? { ...machine, controllerDefinition: { ...machineControllerDefinition(machine)!, outputs: nextOutputs } }
       : machine
     const stillListed = (channel: CoolantChannel) => nextOutputs.some((o) => o.role === channel)
     if (role === 'mist' || role === 'flood') next = withEnabledCoolantCapability(next, role)
@@ -169,8 +182,8 @@ export function OutputsSection({ machine, onChange }: {
     const removedRole = outputs[index]?.role
     const nextOutputs = outputs.filter((_, i) => i !== index)
     onChange((m) => {
-      let next = m.controllerDefinition
-        ? { ...m, controllerDefinition: { ...m.controllerDefinition, outputs: nextOutputs } }
+      let next = machineControllerDefinition(m)
+        ? { ...m, controllerDefinition: { ...machineControllerDefinition(m)!, outputs: nextOutputs } }
         : m
       const stillListed = (channel: CoolantChannel) => nextOutputs.some((o) => o.role === channel)
       if ((removedRole === 'mist' || removedRole === 'flood') && !stillListed(removedRole)) {
@@ -250,7 +263,7 @@ export function OutputsSection({ machine, onChange }: {
               <th>{controlText('OutputsSection.text011')}</th>
               <th data-tooltip={controlText('OutputsSection.text012')}>{controlText('OutputsSection.text013')}</th>
               <th data-tooltip={controlText('OutputsSection.text014')}>{controlText('OutputsSection.text015')}</th>
-              <th data-tooltip={controlText('OutputsSection.text016')}>{controlText('OutputsSection.text017')}</th>
+              <th data-tooltip={controlText('OutputsSection.text016')}>{parts?.pinHeading ?? controlText('OutputsSection.text017')}</th>
               <th data-tooltip={controlText('OutputsSection.text018')}>{controlText('OutputsSection.text019')}</th>
               <th data-tooltip={controlText('OutputsSection.text020')}>{controlText('OutputsSection.text021')}</th>
               <th />
@@ -272,6 +285,11 @@ export function OutputsSection({ machine, onChange }: {
                 onPatch={(patch) => { patchOutput(index, patch) }}
                 onRoleChange={(role) => { setOutputRole(index, role) }}
                 onRemove={() => { removeOutput(index) }}
+                parts={parts}
+                labels={[
+                  controlText('OutputsSection.text011'), controlText('OutputsSection.text013'), controlText('OutputsSection.text015'),
+                  parts?.pinHeading ?? controlText('OutputsSection.text017'), controlText('OutputsSection.text019'), controlText('OutputsSection.text021'),
+                ]}
               />
             ))}
           </tbody>
@@ -280,20 +298,21 @@ export function OutputsSection({ machine, onChange }: {
       {sharedGroups.map((group) => {
         const members = outputs.filter((o) => o.sharedSwitch === group)
         const inUse = !members.every((o) => o.disabled === true)
+        const text = controlText('OutputsSection.text022', { value1: String(group.charAt(0).toUpperCase()), value2: String(group.slice(1)), value3: String(controllerName), value4: String(groupCodes(group).join(' and ')) })
         return (
-          <label
+          <div
             key={group}
             data-wired=""
             style={{ display: 'block', fontSize: 'var(--font-size-sm)', margin: '4px 0 8px' }}
           >
-            <input
-              type="checkbox"
-              data-testid={`machine-def-output-shared-enabled-${group.replace(/\s+/g, '-')}`}
-              checked={inUse}
-              onChange={(e) => { setGroupInUse(group, e.target.checked) }}
+            <Toggle
+              on={inUse}
+              label={text}
+              ariaLabel={text}
+              inputTestId={`machine-def-output-shared-enabled-${group.replace(/\s+/g, '-')}`}
+              onChange={(on) => { setGroupInUse(group, on) }}
             />
-            {controlText('OutputsSection.text022', { value1: String(group.charAt(0).toUpperCase()), value2: String(group.slice(1)), value3: String(controllerName), value4: String(groupCodes(group).join(' and ')) })}
-          </label>
+          </div>
         )
       })}
       <button
@@ -313,7 +332,7 @@ export function OutputsSection({ machine, onChange }: {
  *  Control page, MDI, or a posted program. */
 function OutputRow({
   output, displayedRole, index, onCodeConflict, offCodeConflict, turnedOff, offCodes,
-  onPatch, onRoleChange, onRemove,
+  onPatch, onRoleChange, onRemove, parts, labels,
 }: {
   output: MachineOutputDefinition
   displayedRole: CoolantChannel | ''
@@ -328,11 +347,16 @@ function OutputRow({
   onPatch: (patch: Partial<MachineOutputDefinition>) => void
   onRoleChange: (role: CoolantChannel | '') => void
   onRemove: () => void
+  parts?: OutputRowParts
+  /** Each cell's column heading, carried on the cell so a narrow layout can show it beside the field. */
+  labels: readonly string[]
 }) {
   useText('control-screens-not-probing')
+  const pinName = `output ${index + 1} pin`
+  const pinTestId = `machine-def-output-pin-${index}`
   return (
     <tr data-testid={`machine-def-output-row-${index}`} data-wired="">
-      <td>
+      <td data-label={labels[0]}>
         <input
           className="mform-input"
           type="text"
@@ -343,7 +367,7 @@ function OutputRow({
           style={{ width: 120 }}
         />
       </td>
-      <td>
+      <td data-label={labels[1]}>
         <OutputCodeField
           testId={`machine-def-output-oncode-${index}`}
           ariaLabel={controlText('OutputsSection.text025', { value1: String(index + 1) })}
@@ -353,7 +377,7 @@ function OutputRow({
           onCommit={(code) => { if (code !== null) onPatch({ onCode: code }) }}
         />
       </td>
-      <td>
+      <td data-label={labels[2]}>
         <OutputCodeField
           testId={`machine-def-output-offcode-${index}`}
           ariaLabel={controlText('OutputsSection.text026', { value1: String(index + 1) })}
@@ -363,30 +387,33 @@ function OutputRow({
           onCommit={(code) => { onPatch({ offCode: code }) }}
         />
       </td>
-      <td>
-        <PinField
-          label=""
-          name={`output ${index + 1} pin`}
-          testId={`machine-def-output-pin-${index}`}
-          value={output.pin}
-          onChange={(pin) => { onPatch({ pin }) }}
-        />
+      <td data-label={labels[3]}>
+        {parts
+          ? parts.pin({ name: pinName, testId: pinTestId, value: output.pin, onChange: (pin) => { onPatch({ pin }) } })
+          : (
+            <PinField
+              label=""
+              name={pinName}
+              testId={pinTestId}
+              value={output.pin}
+              onChange={(pin) => { onPatch({ pin }) }}
+            />
+          )}
         {/* WO-1703: ON OR OFF IS ITS OWN FACT, NEVER A BLANKED PIN. A relay the
             profile turned off keeps its real pin above. A row in a shared
             group is ticked by the one group control under the table; a row of
             its own gets a tick only when a loaded record already has it off -
             the way back on, and no control nobody asked for otherwise. */}
         {output.sharedSwitch === undefined && output.disabled === true && (
-          <label style={{ display: 'block', fontSize: 'var(--font-size-sm)', marginTop: 2 }}>
-            <input
-              type="checkbox"
-              aria-label={controlText('OutputsSection.text027', { value1: String(index + 1) })}
-              data-testid={`machine-def-output-enabled-${index}`}
-              checked={false}
-              onChange={(e) => { if (e.target.checked) onPatch({ disabled: undefined }) }}
+          <div style={{ display: 'block', fontSize: 'var(--font-size-sm)', marginTop: 2 }}>
+            <Toggle
+              on={false}
+              label={controlText('OutputsSection.text028')}
+              ariaLabel={controlText('OutputsSection.text027', { value1: String(index + 1) })}
+              inputTestId={`machine-def-output-enabled-${index}`}
+              onChange={(on) => { if (on) onPatch({ disabled: undefined }) }}
             />
-            {controlText('OutputsSection.text028')}
-          </label>
+          </div>
         )}
         {turnedOff && (
           <div
@@ -395,20 +422,30 @@ function OutputRow({
           >{catalogChildren(controlText('OutputsSection.text029', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000' }), { value1: output.pin.port, value2: output.pin.pin, value3: offCodes })}</div>
         )}
       </td>
-      <td>
-        <select
-          className="mform-select"
-          aria-label={controlText('OutputsSection.text030', { value1: String(index + 1) })}
-          data-testid={`machine-def-output-role-${index}`}
-          value={displayedRole}
-          onChange={(e) => { onRoleChange(e.target.value as CoolantChannel | '') }}
-        >
-          {CAM_ROLE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
+      <td data-label={labels[4]}>
+        {parts
+          ? parts.role({
+            ariaLabel: controlText('OutputsSection.text030', { value1: String(index + 1) }),
+            testId: `machine-def-output-role-${index}`,
+            value: displayedRole,
+            options: CAM_ROLE_OPTIONS,
+            onChange: onRoleChange,
+          })
+          : (
+            <select
+              className="mform-select"
+              aria-label={controlText('OutputsSection.text030', { value1: String(index + 1) })}
+              data-testid={`machine-def-output-role-${index}`}
+              value={displayedRole}
+              onChange={(e) => { onRoleChange(e.target.value as CoolantChannel | '') }}
+            >
+              {CAM_ROLE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          )}
       </td>
-      <td>
+      <td data-label={labels[5]}>
         <DefNumber
           label=""
           name={`output ${index + 1} on delay (milliseconds)`}

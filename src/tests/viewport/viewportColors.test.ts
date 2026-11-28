@@ -18,16 +18,16 @@ const EXPECTED: Record<string, string> = {
   // toolpath roles
   '--role-cut': '#00e5ff',
   '--role-rapid': '#ff4444',
-  '--role-fast-traverse': '#5ea0ff',
+  '--role-fast-traverse': '#695cff',
   '--role-helix': '#ff8c00',   // v3: merged with ramp
   '--role-ramp': '#ff8c00',
   '--role-plunge': '#ff44ff',
   '--role-retract': '#c6ff00',
   '--role-finish': '#ff85a8',
   '--role-stepover': '#44ff88',
-  '--role-wall-follow': '#00d0a0',
-  '--role-lead-in': '#a78bfa',   // v3: merged with lead-out
-  '--role-lead-out': '#a78bfa',
+  '--role-wall-follow': '#61e236',
+  '--role-lead-in': '#b870ff',   // v3: merged with lead-out
+  '--role-lead-out': '#b870ff',
   '--role-unknown': '#ffffff',
 
   // sketch palette
@@ -47,6 +47,7 @@ const EXPECTED: Record<string, string> = {
   '--vp-axis-x': '#e05252',
   '--vp-axis-y': '#5ca85c',
   '--vp-axis-z': '#4a90d9',
+  '--accent': '#4a90d9',
   '--vp-wcs-origin': '#ffd700',
   '--vp-machine-border': '#ffaa00',
   '--vp-construction-plane': '#4ea1ff',
@@ -132,7 +133,7 @@ describe('viewportColors bridge (node fallback path)', () => {
     expect(asNumber('--role-unknown')).toBe(0xffffff)
   })
 
-  it('roleColors exposes all 13 roles plus unknown, matching ROLE_COLORS', () => {
+  it('roleColors exposes all 14 roles plus unknown, matching ROLE_COLORS', () => {
     const expectedRoles: Record<string, string> = {
       rapid: '#ff4444',
       cut: '#00e5ff',
@@ -141,12 +142,13 @@ describe('viewportColors bridge (node fallback path)', () => {
       plunge: '#ff44ff',
       retract: '#c6ff00',
       stepover: '#44ff88',
-      fast_traverse: '#5ea0ff',
+      fast_traverse: '#695cff',
+      link: '#695cff',
       loop_back: '#ffd700',
-      wall_follow: '#00d0a0',
+      wall_follow: '#61e236',
       finish: '#ff85a8',
-      lead_in: '#a78bfa',
-      lead_out: '#a78bfa',
+      lead_in: '#b870ff',
+      lead_out: '#b870ff',
       unknown: '#ffffff',
     }
     for (const [role, hex] of Object.entries(expectedRoles)) {

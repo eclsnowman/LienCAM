@@ -15,6 +15,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, cleanup, act } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
 
+
+
 const mem = new Map<string, string>()
 const memStorage: Storage = {
   get length() { return mem.size },
@@ -60,10 +62,8 @@ describe('loadProjectFromFile tool-import failure site (UI-11B-R1 Finding 2)', (
     expect(events[0].severity).toBe('error')
     expect(events[0].message).toMatch(/Failed to read the file/)
 
-    // BottomConsole ALSO renders the same message (it's a persistent log),
-    // so scope this assertion to the status-bar's transient notice span
-    // specifically (App.tsx's sketchNotice surface) rather than screen-wide.
-    const notice = document.querySelector('.status-sketch-notice')
-    expect(notice?.textContent).toMatch(/Failed to read the file/)
+    // Owner 2026-10-28 F6 / WO-3463: the New UI's always-mounted console pill carries the error.
+    expect(document.querySelector('[data-testid="ui2-console-pill"]')?.textContent).toMatch(/Failed to read the file/)
+
   })
 })

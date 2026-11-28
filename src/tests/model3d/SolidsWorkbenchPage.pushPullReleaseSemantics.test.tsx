@@ -183,6 +183,27 @@ describe('SolidsWorkbenchPage push/pull RELEASE semantics (WO UI-79 F-A, real oc
     expect(screen.queryByTestId('pushpull-delta-entry')).toBeNull() // tool completed -> entry gone
   }, 60_000)
 
+  it('B-11: ENTER after a drag applies the dragged value even though focus has left the entry (can-fail: before the fix this Enter did nothing)', async () => {
+    const a = await renderBoxArmPick()
+    const baseDepth = historyDepth(hooks())
+
+    // A real drag starts on the canvas, which takes focus off the field.
+    a.entryInput().blur()
+    expect(document.activeElement).not.toBe(a.entryInput())
+    a.driver().simulateDragStart()
+    a.driver().simulateDrag(3)
+    await waitFor(() => expect(hooks().getBodyTopPoint('F1')?.z).toBeCloseTo(15, 1), { timeout: 20_000 })
+    a.driver().simulateDragEnd()
+
+    // the card takes focus back (no window key listener): Enter goes to the card's own onKeyDown
+    await waitFor(() => expect(screen.getByTestId('pushpull-delta-entry').contains(document.activeElement)).toBe(true))
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter' })
+    await waitFor(() => expect(hooks().dag.getNode('F2')).toBeTruthy(), { timeout: 20_000 })
+    expect((hooks().dag.getNode('F2')?.payload as { delta?: number } | undefined)?.delta).toBeCloseTo(3, 1)
+    expect(historyDepth(hooks())).toBe(baseDepth + 1)
+    await waitFor(() => expect(screen.queryByTestId('pushpull-delta-entry')).toBeNull(), { timeout: 20_000 })
+  }, 60_000)
+
   it('ESCAPE cancels the armed tool after a release: base restored, nothing committed', async () => {
     const a = await renderBoxArmPick()
     const baseDepth = historyDepth(hooks())

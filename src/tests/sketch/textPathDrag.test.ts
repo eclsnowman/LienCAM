@@ -76,7 +76,7 @@ describe('on-path text drag (T2 free slide + T5a flip-side)', () => {
   function seed(entities: Sketch['entities'], constraints: Sketch['constraints'] = []): void {
     useCamStore.setState({
       activeSketch: {
-        id: 'sk', layerId: 'L', entities, constraints,
+        id: 'sk', layers: [{ id: 'L', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L', entities, constraints,
         dimensions: [], solveStatus: null,
       },
       sketchSolveStatus: null,

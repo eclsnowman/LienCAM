@@ -371,7 +371,7 @@ export function DrawingEntry({ modelItemId, documentId, bodies, selectedId, getC
             data-testid="drawing-create"
             disabled={target === null || busy}
             // WO-3092: with bodies listed, the reason is which one - never "select a body" as if there were none.
-            title={target !== null ? t('entry.createTip') : bodies.length > 1 ? t('entry.createPickOne', { count: bodies.length }) : t('entry.createNeedsBody')}
+            data-tooltip={target !== null ? t('entry.createTip') : bodies.length > 1 ? t('entry.createPickOne', { count: bodies.length }) : t('entry.createNeedsBody')}
             onClick={() => { void create() }}
           >
             <FileText size={12} /> {busy ? t('entry.creating') : t('entry.create')}
@@ -397,7 +397,7 @@ export function DrawingEntry({ modelItemId, documentId, bodies, selectedId, getC
                   type="button"
                   className="drawing-entry-open"
                   data-testid={`drawing-open-${drawing.id}`}
-                  title={t('entry.openTip', { name: drawing.name })}
+                  data-tooltip={t('entry.openTip', { name: drawing.name })}
                   onClick={() => setOpenDrawing(modelItemId, drawing.id)}
                 >
                   <FileText size={12} /> <span className="drawing-entry-name">{drawing.name}</span>
@@ -408,7 +408,7 @@ export function DrawingEntry({ modelItemId, documentId, bodies, selectedId, getC
                   className="drawing-entry-remove"
                   data-testid={`drawing-remove-${drawing.id}`}
                   aria-label={t('entry.removeTip', { name: drawing.name })}
-                  title={t('entry.removeTip', { name: drawing.name })}
+                  data-tooltip={t('entry.removeTip', { name: drawing.name })}
                   onClick={() => remove(drawing)}
                 >
                   <Trash2 size={12} />

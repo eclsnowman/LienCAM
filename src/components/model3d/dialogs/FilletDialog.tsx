@@ -1,4 +1,6 @@
+import { useCommittedDialogSettings } from './committedSettings'
 import { readableInternalIds } from '../../../lib/operatorLabels'
+import type { FilletShapeFields } from '../../../geom/filletShape'
 // WO UI-13A: fillet dialog -- INT-5's gate-premise catch found GEO-4's
 // applyFillet was never wired into the 3D modeling workspace UI. Follows the
 // established create-mode dialog contract (BooleanDialog.tsx's header), but
@@ -16,7 +18,9 @@ import { readableInternalIds } from '../../../lib/operatorLabels'
 import { useText, textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, X } from 'lucide-react'
+import { useDrivenFields } from './drivenFields'
+import { withoutDrivenExpressions, type DrivenExpressions } from '../../../doc'
+import { Check, X } from '../../ui/sharedIcons'
 import { useSelectAllOnClick } from '../../ui/selectAllOnClick'
 import { useTypeToSet } from '../../ui/useTypeToSet'
 import type { CommandHistory, FeatureDag } from '../../../doc'
@@ -24,14 +28,20 @@ import { isTypingTarget } from '../../../lib/sketch/tools/shortcuts'
 import { createFeatureCommand } from './createFeatureCommand'
 import { EditFeaturePayloadCommand } from './EditFeaturePayloadCommand'
 import { nextId } from './nextId'
+import type { MessageKey } from '../../../notices/types'
+import { edgeHandleSpecs } from '../inview/handleSpec'
+import { usePublishRunningCard, useDialogDrawn } from '../runtime/runningCard'
+const runtimeText = textFor('model-runtime.wo3300')
 
-export interface FilletFeaturePayload {
+export interface FilletFeaturePayload extends FilletShapeFields {
   opType: 'fillet'
   ownerId: string
   edges: string[]
   radius: number
   propagateTangent: true
   name: string
+  /** B-04: the formulas that drive its sizes (doc/params/driven.ts). */
+  expressions?: DrivenExpressions
 }
 
 export interface FilletPreviewIntent {
@@ -55,6 +65,9 @@ interface FilletDialogCommonProps {
   /** WO-1936: the radius a create opens on - an STL blend's own measured
    *  radius, so the field starts on the truth. Defaults to DEFAULT_RADIUS. */
   initialRadius?: number
+  /** P5-2: false hides Constant/Variable (resizing a rounded edge the part
+   *  already has keeps one radius). Defaults to true. */
+  allowVariable?: boolean
 }
 
 export type FilletDialogProps = FilletDialogCommonProps & (
@@ -63,6 +76,20 @@ export type FilletDialogProps = FilletDialogCommonProps & (
 )
 
 const DEFAULT_RADIUS = 2
+
+type FilletRadiusMode = 'constant' | 'variable'
+const RADIUS_MODES: readonly FilletRadiusMode[] = ['constant', 'variable']
+
+/** P5-2: the variable fields of a payload being written, none for a constant fillet. */
+export function filletShapePatch(mode: FilletRadiusMode, radiusEnd: number, flip: boolean): FilletShapeFields {
+  return mode === 'variable' ? { radiusEnd, ...(flip ? { flip: true } : {}) } : {}
+}
+
+/** A payload without its variable fields (an edit back to constant drops them). */
+function withoutShape<T extends Record<string, unknown>>(payload: T): T {
+  const { radiusEnd: _e, flip: _f, ...rest } = payload as T & FilletShapeFields
+  return rest as T
+}
 
 function editReferenceError(dag: FeatureDag, featureId: string): string | undefined {
   const node = dag.getNode(featureId)
@@ -93,10 +120,16 @@ export function FilletDialog(props: FilletDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const { dag, history, onApplied, onClose } = props
   const editing = props.mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'fillet', editing || props.initialRadius !== undefined)
   const existing = editing ? dag.getNode(props.featureId) : undefined
+  // B-04: a formula may drive the radius
+  const driven = useDrivenFields(initial('driven', existing?.payload), dag)
+  const expressionsKey = JSON.stringify(driven.patch())
+  const expressionsPatch = useMemo(() => JSON.parse(expressionsKey) as { expressions?: DrivenExpressions }, [expressionsKey])
   const edgeIds = editing ? props.selectedEdgeIds : props.edgeIds
   const initialRadius = editing && typeof existing?.payload.radius === 'number' ? existing.payload.radius : (props.initialRadius ?? DEFAULT_RADIUS)
-  const [radiusDraft, setRadiusDraft] = useState(() => String(initialRadius))
+  // A measured imported blend keeps its own radius; only a fresh feature uses session defaults.
+  const [radiusDraft, setRadiusDraft] = useState(() => initial('radiusDraft', String(initialRadius)))
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const [applying, setApplying] = useState(false)
   const applyingRef = useRef(false)
@@ -104,6 +137,17 @@ export function FilletDialog(props: FilletDialogProps) {
   const selectAllRadius = useSelectAllOnClick()
   useTypeToSet(radiusInputRef, { enabled: true })
   const radius = radiusDraft.trim().length === 0 ? Number.NaN : Number(radiusDraft)
+  // an imported rounded edge keeps one radius (the engine refuses a law on it)
+  const allowVariable = props.allowVariable !== false && !(editing && typeof existing?.payload.importedFeatureKey === 'string')
+  const saved = (editing ? existing?.payload : undefined) as Partial<FilletShapeFields> | undefined
+  const [radiusMode, setRadiusMode] = useState<FilletRadiusMode>(() => allowVariable ? initial('radiusMode', typeof saved?.radiusEnd === 'number' ? 'variable' : 'constant') : 'constant')
+  const [radiusEndDraft, setRadiusEndDraft] = useState(() => initial('radiusEndDraft', String(typeof saved?.radiusEnd === 'number' ? saved.radiusEnd : initialRadius)))
+  const [flip, setFlip] = useState(() => initial('flip', saved?.flip === true))
+  const variable = allowVariable && radiusMode === 'variable'
+  const radiusEnd = radiusEndDraft.trim().length === 0 ? Number.NaN : Number(radiusEndDraft)
+  const endBad = variable && !(Number.isFinite(radiusEnd) && radiusEnd > 0)
+  const shapeKey = JSON.stringify(endBad ? {} : filletShapePatch(variable ? 'variable' : 'constant', radiusEnd, flip))
+  const shapePatch = useMemo(() => JSON.parse(shapeKey) as FilletShapeFields, [shapeKey])
 
   const referenceError = editing ? editReferenceError(dag, props.featureId) : undefined
   const previewControlled = props.onPreviewIntent !== undefined
@@ -111,7 +155,7 @@ export function FilletDialog(props: FilletDialogProps) {
   const previewOwnerId = editing
     ? (typeof existing?.payload.ownerId === 'string' ? existing.payload.ownerId : undefined)
     : props.ownerId
-  const invalid = referenceError !== undefined || previewOwnerId === undefined || edgeIds.length === 0 || !Number.isFinite(radius) || radius <= 0
+  const invalid = referenceError !== undefined || previewOwnerId === undefined || edgeIds.length === 0 || !Number.isFinite(radius) || radius <= 0 || endBad
   const applyDisabled = applying || invalid || (previewControlled && props.previewState?.status !== 'ready')
   const edgeIdsKey = edgeIds.join('\u0000')
   const previewIntent = useMemo<FilletPreviewIntent | null>(() => {
@@ -123,13 +167,15 @@ export function FilletDialog(props: FilletDialogProps) {
         ownerId: previewOwnerId,
         edges: edgeIdsKey.length === 0 ? [] : edgeIdsKey.split('\u0000'),
         radius,
+        ...shapePatch,
         propagateTangent: true,
         name: editing && typeof existing?.payload.name === 'string'
           ? existing.payload.name
           : workbenchText('FilletDialog.fillet', { previewFeatureId: String(previewFeatureId) }),
+        ...expressionsPatch,
       },
     }
-  }, [edgeIdsKey, editing, existing?.payload.name, invalid, previewFeatureId, previewOwnerId, radius])
+  }, [expressionsPatch, shapePatch, edgeIdsKey, editing, existing?.payload.name, invalid, previewFeatureId, previewOwnerId, radius])
 
   useEffect(() => {
     props.onPreviewIntent?.(previewIntent)
@@ -151,6 +197,7 @@ export function FilletDialog(props: FilletDialogProps) {
           setApplyError(error)
           return
         }
+        remember({ radiusDraft, radiusMode, radiusEndDraft, flip, driven: driven.patch() })
         onClose()
         return
       } catch (error) {
@@ -171,7 +218,7 @@ export function FilletDialog(props: FilletDialogProps) {
       try {
         history.execute(new EditFeaturePayloadCommand(
           props.featureId,
-          { ...live.payload, edges: [...edgeIds], radius },
+          { ...withoutShape(withoutDrivenExpressions(live.payload)), edges: [...edgeIds], radius, ...shapePatch, ...expressionsPatch },
           live.consumes,
           [],
         ))
@@ -179,6 +226,7 @@ export function FilletDialog(props: FilletDialogProps) {
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ radiusDraft, radiusMode, radiusEndDraft, flip, driven: driven.patch() })
       onApplied(props.featureId)
       onClose()
       return
@@ -187,21 +235,29 @@ export function FilletDialog(props: FilletDialogProps) {
     const ownerId = props.ownerId
     if (ownerId === undefined) return
     const id = nextId(dag, 'F')
-    const payload = { opType: 'fillet', ownerId, edges: props.edgeIds, radius, propagateTangent: true, name: workbenchText('FilletDialog.fillet2', { id: String(id) }) }
+    const payload = { opType: 'fillet', ownerId, edges: props.edgeIds, radius, ...shapePatch, ...expressionsPatch, propagateTangent: true, name: workbenchText('FilletDialog.fillet2', { id: String(id) }) }
     try {
       history.execute(createFeatureCommand(dag, { id, kind: 'feature', consumes: [ownerId], payload }))
     } catch (err) {
       setApplyError(err instanceof Error ? err.message : String(err))
       return
     }
+    remember({ radiusDraft, radiusMode, radiusEndDraft, flip, driven: driven.patch() })
     onApplied(id)
     onClose()
-  }, [dag, edgeIds, editing, history, invalid, onApplied, onClose, previewIntent, props, radius])
+  }, [dag, driven, expressionsPatch, shapePatch, edgeIds, editing, history, invalid, onApplied, onClose, previewIntent, props, radius, radiusDraft, radiusMode, radiusEndDraft, flip, remember])
 
   useEffect(() => {
     const onPaletteKeyDown = (event: KeyboardEvent): void => {
       const activeOwner = document.activeElement
       if (isTypingTarget(event.target) || isTypingTarget(activeOwner)) return
+      // Audit A8 (11-03): Esc closes the tool from anywhere, as the prompt bar's Esc cap says and as
+      // Shell's palette already did. It worked only with focus in the value field.
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        handleClose()
+        return
+      }
       if (event.key === 'Enter') {
         if (!applyDisabled) {
           event.preventDefault()
@@ -212,10 +268,56 @@ export function FilletDialog(props: FilletDialogProps) {
     }
     window.addEventListener('keydown', onPaletteKeyDown)
     return () => window.removeEventListener('keydown', onPaletteKeyDown)
-  }, [applyDisabled, handleApply])
+  }, [applyDisabled, handleApply, handleClose])
+
+  // WO-3300: the same values and edits for the New UI's feature card (this palette stays their owner)
+  const needsDialog = referenceError !== undefined || applyError !== undefined || (previewControlled && props.previewState?.status === 'refused')
+  const applyBlocked: MessageKey | undefined = edgeIds.length === 0 ? 'sketch-and-model-workbench:FilletDialog.selectEdgesInTheViewport'
+    : !Number.isFinite(radius) || radius <= 0 || endBad ? 'sketch-and-model-workbench:SolidsWorkbenchPage.enterANumber'
+      : applyDisabled && !needsDialog ? 'sketch-and-model-workbench:FilletDialog.updating' : undefined
+  usePublishRunningCard({
+    kind: 'fillet',
+    // In-view handles (B2): the radius as an arrow on the first picked edge's face
+    handles: edgeHandleSpecs({ fieldId: 'radius', label: workbenchText(variable ? 'FilletDialog.start' : 'FilletDialog.radius'), value: radius, edgeIds, tool: 'fillet' }),
+    applyBlocked,
+    prompt: edgeIds.length === 0 ? workbenchText('FilletDialog.selectEdgesInTheViewport') : workbenchText('FilletDialog.clickEdgesToAddOrRemove'),
+    needsDialog,
+    sections: [
+      {
+        id: 'input', caption: runtimeText('card.input'), fields: [
+          { kind: 'reference', id: 'edges', label: runtimeText('card.edges'), count: edgeIds.length, active: true,
+            value: edgeIds.length === 0 ? null : workbenchText('FilletDialog.edgeSelected', { length: String(edgeIds.length), value2: edgeIds.length === 1 ? '' : 's' }),
+            placeholder: workbenchText('FilletDialog.selectEdgesInTheViewport') },
+        ],
+      },
+      {
+        id: 'size', caption: runtimeText('card.size'), fields: [
+          // P5-2: one radius (as before), or a Start and an End radius along each edge
+          ...(allowVariable ? [{ kind: 'choice' as const, id: 'radiusMode', label: workbenchText('FilletDialog.type'), value: radiusMode, options: RADIUS_MODES.map((m) => ({ value: m, label: workbenchText(m === 'variable' ? 'FilletDialog.variable' : 'FilletDialog.constant') })) }] : []),
+          { kind: 'number', id: 'radius', label: workbenchText(variable ? 'FilletDialog.start' : 'FilletDialog.radius'), value: Number.isFinite(radius) ? radius : null, quantity: 'length', drivable: true, expression: driven.of('radius') },
+          ...(variable ? [
+            { kind: 'number' as const, id: 'radiusEnd', label: workbenchText('FilletDialog.end'), value: Number.isFinite(radiusEnd) ? radiusEnd : null, quantity: 'length' as const },
+            { kind: 'toggle' as const, id: 'flip', label: workbenchText('FilletDialog.swapEnds'), on: flip },
+          ] : []),
+        ],
+      },
+    ],
+    setField: (id, value) => {
+      if (id === 'radius' && typeof value === 'number') { driven.setRaw('radius', ''); setRadiusDraft(String(value)) }
+      else if (id === 'radiusEnd' && typeof value === 'number') setRadiusEndDraft(String(value))
+      else if (id === 'flip' && typeof value === 'boolean') setFlip(value)
+      else if (id === 'radiusMode' && (value === 'constant' || value === 'variable')) setRadiusMode(value)
+    },
+    setFieldFormula: (id, text) => (id === 'radius' ? driven.bind('radius', text, v => setRadiusDraft(String(v))) : null),
+    apply: () => { if (!applyDisabled) void handleApply() },
+    cancel: handleClose,
+  })
+  const drawn = useDialogDrawn('fillet', needsDialog)
 
   return (
     <div
+      hidden={!drawn}
+      data-card-stands-in={!drawn}
       className={`sketch-confirm-overlay fillet-command-strip${props.previewState?.status === 'refused' || referenceError !== undefined || applyError !== undefined ? ' fillet-command-strip--refusal' : ''}`}
       data-testid="fillet-workspace-palette"
       data-preview-status={props.previewState?.status ?? 'idle'}
@@ -237,8 +339,21 @@ export function FilletDialog(props: FilletDialogProps) {
           {props.hoverReadout}
         </span>
       )}
+      {allowVariable && (
+        <label className="sketch-confirm-field">
+          <span>{workbenchText('FilletDialog.type')}</span>
+          <select
+            data-testid="fillet-radius-mode"
+            value={radiusMode}
+            disabled={applying}
+            onChange={(event) => setRadiusMode(event.currentTarget.value === 'variable' ? 'variable' : 'constant')}
+          >
+            {RADIUS_MODES.map((m) => <option key={m} value={m}>{workbenchText(m === 'variable' ? 'FilletDialog.variable' : 'FilletDialog.constant')}</option>)}
+          </select>
+        </label>
+      )}
       <label className="sketch-confirm-field">
-        <span>{workbenchText('FilletDialog.radius')}</span>
+        <span>{workbenchText(variable ? 'FilletDialog.start' : 'FilletDialog.radius')}</span>
         <span data-testid="fillet-radius">
           <input
             ref={radiusInputRef}
@@ -266,6 +381,34 @@ export function FilletDialog(props: FilletDialogProps) {
         </span>
         <span className="sketch-confirm-unit">{workbenchText('FilletDialog.mm')}</span>
       </label>
+      {variable && (
+        <label className="sketch-confirm-field">
+          <span>{workbenchText('FilletDialog.end')}</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            data-testid="fillet-radius-end"
+            aria-label={workbenchText('FilletDialog.filletEndRadius')}
+            value={radiusEndDraft}
+            disabled={applying}
+            onChange={(event) => setRadiusEndDraft(event.currentTarget.value)}
+          />
+          <span className="sketch-confirm-unit">{workbenchText('FilletDialog.mm')}</span>
+        </label>
+      )}
+      {variable && (
+        <button
+          type="button"
+          className="sketch-prompt-btn"
+          data-testid="fillet-swap-ends"
+          aria-pressed={flip}
+          data-tooltip={workbenchText('FilletDialog.swapEndsTooltip')}
+          disabled={applying}
+          onClick={() => setFlip((f) => !f)}
+        >
+          {workbenchText('FilletDialog.swapEnds')}
+        </button>
+      )}
       {referenceError !== undefined && (
         <span
           className="fillet-command-status fillet-command-status--error"

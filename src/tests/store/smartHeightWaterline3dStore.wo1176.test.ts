@@ -42,7 +42,7 @@ function operation(finishDepthMm?: number, params: Record<string, unknown> = {})
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: { stepdown: 0.6, tolerance: 0.05, stockToLeave: 0.2, minSlopeDeg: 43, order: 'region', useStockBoundary: true, ...params },
     smartHeight: {

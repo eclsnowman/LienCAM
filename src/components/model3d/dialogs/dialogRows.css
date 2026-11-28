@@ -1,0 +1,11 @@
+/* WO-3275 debt pay-down (11-04): the rows the classic feature dialogs (Extrude and
+   Mirror) drew with the same inline styles over and over, as classes. Same values, same look. */
+.mdlg-col { display: flex; flex-direction: column; gap: 8px; }
+.mdlg-row { display: flex; align-items: center; gap: 8px; }
+.mdlg-caption { width: 70px; color: var(--text-muted); }
+.mdlg-grow { flex: 1; }
+.mdlg-grow-shrink { flex: 1; min-width: 0; }
+.mdlg-note { color: var(--text-muted); font-size: var(--font-size-sm); }
+.mdlg-accent { color: var(--text-accent); font-size: var(--font-size-sm); }
+.mdlg-danger { color: var(--text-danger); font-size: var(--font-size-sm); }
+.mdlg-summary { color: var(--text-muted); cursor: pointer; }

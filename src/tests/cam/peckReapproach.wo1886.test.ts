@@ -10,7 +10,6 @@ import type { Tool, HeightParams, PassParams, LinkingParams, ToolpathMove } from
 // all the way down to just above the previous depth, so every peck crawled the
 // whole drilled depth at plunge feed.
 
-const CLEARANCE = 0.5
 const PECK_DEPTH = 5
 const TOP_Z = 0
 const BOTTOM_Z = -20          // 20 mm deep hole, 5 mm pecks -> 4 pecks
@@ -39,7 +38,7 @@ const heights: HeightParams = {
 const passes: PassParams = { stepdown: 5, stepover: 2, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const linking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 // One square loop centred on the origin — drill works off the loop centroid.
@@ -66,44 +65,38 @@ function build(params = makeParams()): ToolpathMove[] {
 }
 
 describe('WO-1886 peck re-approach returns at rapid, not plunge feed', () => {
-  it('re-approach is a rapid to previous depth + clearance; no feed longer than peck + clearance', () => {
+  // D14: an explicit Peck is native G83 motion, as Auto's peck is: pecks of Q measured from R and
+  // a rapid out to R after each. Spec E1 (owner 10-15: "We never want to slam a rapid into
+  // material", Architect ruling 11-17): the rapid back down stops the peck re-approach clearance
+  // (0.5 mm) above the depth reached, then feeds 0.5 mm + Q. Old value: a rapid onto the depth
+  // reached (0 mm gap). WO-1886's point stands: no peck re-traces the drilled depth at plunge feed.
+  it('re-approach is a rapid to 0.5 mm above the depth reached; no feed longer than one peck plus that gap', () => {
     const moves = build()
 
-    // The hole's moves only (single hole at origin).
+    // R = FEED_Z (0.5): 20.5 mm of travel from R in 5 mm pecks -> 5 plunge feeds.
     const plungeFeeds = moves.filter(m => m.role === 'plunge')
-    // 20 mm / 5 mm = 4 pecks -> exactly one plunge feed each; the re-approaches
-    // between them are rapids, so they must not appear as plunge feeds.
-    expect(plungeFeeds.length).toBe(4)
-    expect(plungeFeeds.map(m => m.z)).toEqual([-5, -10, -15, -20])
+    expect(plungeFeeds.map(m => m.z)).toEqual([-4.5, -9.5, -14.5, -19.5, -20])
 
-    // No plunge feed at the hole may travel more than peckDepth + clearance
-    // (the first entry feed starts at feedZ = topZ + clearance, so it is exact).
     let prev = moves[0]
     const plungeFeedLengths: number[] = []
     for (const m of moves.slice(1)) {
       if (m.type === 'feed' && m.role === 'plunge') plungeFeedLengths.push(Math.abs(m.z - prev.z))
       prev = m
     }
-    expect(plungeFeedLengths.length).toBe(4)
-    expect(Math.max(...plungeFeedLengths)).toBeLessThanOrEqual(PECK_DEPTH + CLEARANCE + 1e-9)
+    expect(Math.max(...plungeFeedLengths)).toBeLessThanOrEqual(PECK_DEPTH + 0.5 + 1e-9)
 
-    // The move right after each full retract is a RAPID to (previous depth +
-    // clearance) — never a plunge feed. This is the negative-control tripwire:
-    // restore the old `feed(... 'plunge')` re-approach and this fails.
-    const retractIndices = moves
-      .map((m, i) => (m.type === 'rapid' && Math.abs(m.z - RETRACT_Z) < 1e-9 ? i : -1))
-      .filter(i => i >= 0)
-    // 3 inter-peck full retracts plus the final between-hole retract; only the
-    // inter-peck ones are followed by a re-approach (the last is followed by the
-    // final clearance retract).
-    const reApproachRetracts = retractIndices.slice(0, -1)
-    expect(reApproachRetracts.length).toBe(3)
-    for (const i of reApproachRetracts) {
-      const re = moves[i + 1]
-      expect(re.type).toBe('rapid')
-      // previous depth from the plunge just before the retract
-      const prevZ = moves[i - 1].z
-      expect(Math.abs(re.z - (prevZ + CLEARANCE))).toBeLessThan(1e-9)
+    // After every peck but the last: a rapid out to R, then a rapid that ends 0.5 mm above the depth reached.
+    plungeFeeds.slice(0, -1).forEach(p => {
+      const i = moves.indexOf(p)
+      expect(moves[i + 1]).toMatchObject({ type: 'rapid', z: FEED_Z })
+      expect(moves[i + 2]).toMatchObject({ type: 'rapid', z: p.z + 0.5 })
+      expect(moves[i + 3]).toMatchObject({ type: 'feed', role: 'plunge' })
+    })
+    // E1: no rapid ends at or below a depth the drill already reached.
+    let deepest = Infinity
+    for (const m of moves) {
+      if (m.role === 'plunge') deepest = Math.min(deepest, m.z)
+      else if (m.type === 'rapid') expect(m.z).toBeGreaterThan(deepest === Infinity ? -Infinity : deepest + 0.4)
     }
 
     // Hole depth, XY and final retract unchanged.

@@ -63,6 +63,8 @@ function makeVp(): VpUnderTest {
     // reactiveStockRebuild stub).
     nestGroups: new Map<string, THREE.Group>(),
     fixedStockBoxes: new Map<string, THREE.Group>(),
+    // rebuildStock ends with syncStockFocus (M3-B11), which reads this class field.
+    operationFocus: null,
     pickedBrepKeys: new Set<string>(),
     brepHighlights: new Map(),
     brepHoverKey: null,

@@ -21,6 +21,7 @@ import type { Project, Setup } from '../../types'
 import { buildPostInput, resolveMachineActions, resolveOperatorStops } from './buildPostInput'
 import { postCombined, postProgram } from './index'
 import { nothingToCutLine } from './emit'
+import { omitPostedAccessories } from './omitAccessories'
 import { sequenceNumberLines } from './sequenceNumbers'
 import type {
   PostConfig,
@@ -76,6 +77,9 @@ export interface PostProjectOptions {
    *  reports what happened in `programContextEnvelope`. Refused (with the
    *  reason) when the post has not declared the envelope capability. */
   programContext?: boolean
+  /** Omit only these accessory words. Motion is emitted unchanged. */
+  noSpindle?: boolean
+  noCoolant?: boolean
 }
 
 export interface PostProjectFile {
@@ -290,6 +294,7 @@ export function postProject(
       pauseBetweenSetups: options.pauseBetweenSetups,
       sectionComments,
     })
+    combined = omitPostedAccessories(combined, config, project.machine, options)
     if (options.programContext === true && combined.ok) {
       // WO-412: one setup -> the V1 block; several -> ONE v=2 block listing
       // every emitted setup in order (the V1 one-setup boundary is lifted).
@@ -332,7 +337,7 @@ export function postProject(
     const kept = preparedById.get(resolved.id)
     if (!kept) continue
     const { setup, input } = kept
-    let result = postProgram(input, config)
+    let result = omitPostedAccessories(postProgram(input, config), config, project.machine, options)
     if (options.programContext === true && result.ok) {
       result = withProgramContextEnvelope(project, [sourceSetupById.get(setup.id) ?? setup], config, result, options)
     }

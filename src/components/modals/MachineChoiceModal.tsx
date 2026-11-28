@@ -1,9 +1,10 @@
 import { useText } from '../../i18n'
 import { useState, useEffect } from 'react'
-import { Cpu, Check } from 'lucide-react'
+import { Cpu, Check } from './modalIcons'
 import { useCamStore } from '../../store'
 import { choosableMachines } from '../../lib/machine/machineChoice'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
+import { ModalHost } from '../kit/surfaces/modalHost'
 
 // Focused, FORCED-CHOICE machine picker. Raised by the App-level load-prompt
 // effect (App.tsx) when the active project's machine needs an active choice
@@ -21,6 +22,7 @@ import { useDialogFocus } from '../../hooks/useDialogFocus'
 export function MachineChoiceModal() {
   const words = useText('setup-stock-tools-machine-post')
   const required          = useCamStore((s) => s.machineChoiceRequired)
+  const editing = useCamStore(s => s.activeModal === 'machine-config')
   const setRequired       = useCamStore((s) => s.setMachineChoiceRequired)
   const machineLibrary    = useCamStore((s) => s.machineLibrary)
   const defaultMachineId  = useCamStore((s) => s.appSettings.defaultMachineId)
@@ -50,7 +52,7 @@ export function MachineChoiceModal() {
     // array identity re-running this every render.
   }, [required, defaultMachineId, machineLibrary])
 
-  if (!required) return null
+  if (!required || editing) return null
 
   const chosen = choices.find((m) => m.id === selectedId) ?? null
 
@@ -63,6 +65,7 @@ export function MachineChoiceModal() {
   return (
     // CVU-2: REGIME 2 ownership marker (see DisclosureSection.tsx) -- MODAL-
     // GOVERNED scrim in the UI-70 census.
+    <ModalHost>
     <div className="modal-backdrop" data-ui78-sanctioned="">
       <div className="modal-container machine-choice-modal" ref={dialogFocusRef}>
         <div className="modal-header">
@@ -110,5 +113,6 @@ export function MachineChoiceModal() {
         </div>
       </div>
     </div>
+    </ModalHost>
   )
 }

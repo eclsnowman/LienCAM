@@ -41,7 +41,7 @@ function filletedRect(id: string, anchor: boolean): Sketch {
       labelAnchor: { x: 50, y: 0 } },
   ]
   let sketch: Sketch = {
-    id, layerId: 'layer', entities: commit.entities,
+    id, layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer', entities: commit.entities,
     constraints: [
       ...commit.constraints,
       ...(anchor ? [{ id: newId(), kind: 'fix' as const, point: { entityId: centerPoint.id, site: 'self' as const } }] : []),
@@ -159,7 +159,7 @@ describe('WO-1462: the fillet-joint DOF correction never eats real freedom', () 
   it('a partly anchored fillet (one point fixed, the rest floating) reports its intermediate DOF', () => {
     const ref = (e: string, s: PointRef['site']): PointRef => ({ entityId: e, site: s })
     const base: Sketch = {
-      id: 'wo1462-partial', layerId: 'layer',
+      id: 'wo1462-partial', layers: [{ id: 'layer', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer',
       entities: [
         { id: 'A', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
         { id: 'B', kind: 'line', construction: false, start: { x: 10, y: 0 }, end: { x: 10, y: 10 } },

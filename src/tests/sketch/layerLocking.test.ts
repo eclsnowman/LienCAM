@@ -150,7 +150,7 @@ describe('blank layer creation', () => {
     expect(useCamStore.getState().openSketchForLayer(layer.id)).toBe(true)
     const after = useCamStore.getState()
     expect(after.viewer.mode).toBe('sketch')
-    expect(after.activeSketch!.layerId).toBe(layer.id)
+    expect(after.activeSketch!.currentLayerId).toBe(layer.id)
     // WO SKC-49: an empty parametric document now owns exactly the three injected origin/axis
     // anchors and no USER geometry -- see sketchEntry.test.ts's own "blank" assertion.
     expect(after.activeSketch!.entities).toHaveLength(3)

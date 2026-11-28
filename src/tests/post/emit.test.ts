@@ -1,8 +1,14 @@
+import { GENERIC_CONFIG } from '../../lib/post/dialects/base'
 import { describe, it, expect } from 'vitest'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { emitProgram } from '../../lib/post/emit'
 import { postProgram } from '../../lib/post/index'
 import { UCCNC_CONFIG } from '../../lib/post/dialects/uccnc'
 import { GRBL_CONFIG } from '../../lib/post/dialects/grbl'
+import { BUILT_IN_DIALECTS } from '../../lib/post/index'
+import { readGcodeProgram, type GcodeDialect } from '../../lib/gcode/reader'
+import type { ToolpathMove } from '../../types'
 import { LINUXCNC_CONFIG } from '../../lib/post/dialects/linuxcnc'
 import { resolveFeedrates } from '../../lib/cam/feedrates'
 import { resolveSpindle, resolveCoolant } from '../../lib/post/resolve'
@@ -51,6 +57,136 @@ function withCaps(base: PostConfig, caps: Partial<PostConfig['capabilities']>): 
 
 // An arcs-DISABLED clone of UCCNC, to assert the owner-approved SP-1 line output.
 const UCCNC_NO_ARCS = withCaps(UCCNC_CONFIG, { arcs: false })
+
+it('drops feed endpoints equal at output precision without changing the written feed', () => {
+  const op = makeOp({ toolpathMoves: [
+    move({ type: 'rapid', x: 0, y: -33.2, z: 5, role: 'rapid' }),
+    move({ x: 29.3, y: -33.199999999999996, z: 5, feed: 900 }),
+    move({ x: 29.3001, y: -33.2, z: 5, feed: 300 }),
+    move({ x: 30, y: -33.2, z: 5, feed: 300 }),
+  ] })
+  const result = postProgram(makeInput([postOp(op)]), UCCNC_NO_ARCS)
+  expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+  const lines = result.gcode.split('\n')
+  const first = lines.findIndex(line => line.startsWith('G1 X29.3'))
+  expect(first).toBeGreaterThanOrEqual(0)
+  expect(lines.slice(first, first + 2)).toEqual(['G1 X29.3 Y-33.2 F900', 'X30 F300'])
+})
+
+// P1-30: the post writes no rotary words. A move that carries a (from a file or
+// controller) posts its X/Y/Z only; a rotary-only change is a zero-length move.
+it('never writes an A word, even when a move carries one', () => {
+  const op = makeOp({ toolpathMoves: [
+    move({ type: 'rapid', x: 0, y: 0, z: 5, a: 0, role: 'rapid' }),
+    move({ x: 10, y: 0, z: 5, a: 0.5, feed: 300 }),
+    move({ x: 10, y: 0, z: 5, a: 1, feed: 300 }),
+    move({ x: 20, y: 0, z: 5, a: 1, feed: 300 }),
+  ] })
+  const result = postProgram(makeInput([postOp(op)]), UCCNC_NO_ARCS)
+  expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+  const lines = result.gcode.split('\n')
+  expect(lines.filter(line => /(^|\s)A-?\d/.test(line))).toEqual([])
+  const first = lines.findIndex(line => line.startsWith('G1 X10'))
+  expect(lines.slice(first, first + 2)).toEqual(['G1 X10 F300', 'X20'])
+})
+
+it('posts plane arcs with RS274 winding and round-trips every shipped post within 0.001 mm', () => {
+  const captureDir = process.env.POST_PLANE_CAPTURE_DIR
+  const proof: { post: string; mode: string; maxErrorMm: number; arcs: number }[] = []
+  // IR winding is measured in the named coordinate pair: XY, XZ, YZ.
+  // RS274 G18 uses ZX (+Y view), so an increasing XZ angle must emit G2.
+  const planes = [
+    { plane: 'xy', u: 'x', v: 'y', w: 'z', word: 'G17', offsets: ['I-5', 'J0'] },
+    { plane: 'xz', u: 'x', v: 'z', w: 'y', word: 'G18', offsets: ['I-5', 'K0'] },
+    { plane: 'yz', u: 'y', v: 'z', w: 'x', word: 'G19', offsets: ['J-5', 'K0'] },
+    { plane: 'xy', u: 'x', v: 'y', w: 'z', word: 'G17', offsets: ['I-5', 'J0'], helix: true },
+  ] as const
+  for (const base of BUILT_IN_DIALECTS.filter(c => c.builtin)) {
+    for (const mode of ['native', 'no-planes', 'lines'] as const) {
+      const config = { ...base,
+        capabilities: { ...base.capabilities,
+          arcs: mode === 'lines' ? false : base.capabilities.arcs,
+          planeArcs: mode === 'no-planes' ? false : base.capabilities.planeArcs },
+        options: { ...base.options, arcTolerance: 0.0002 } }
+      const moves: ToolpathMove[] = []
+      const cases = planes.flatMap(p => [1, -1].map(sign => {
+        const center = { x: 20, y: 30, z: 40 }
+        const start = { ...center, [p.u]: center[p.u] + 5 }
+        const end = { ...center, [p.v]: center[p.v] + sign * 5,
+          [p.w]: center[p.w] + ('helix' in p ? 2 : 0) }
+        moves.push({ ...start, type: 'rapid', role: 'rapid' })
+        moves.push({ ...end, type: sign === 1 ? 'arc_ccw' : 'arc_cw',
+          arcPlane: p.plane, cx: center.x, cy: center.y, cz: center.z, feed: 2000, role: 'cut' })
+        return { ...p, sign, center, start, end }
+      }))
+      const result = postProgram(makeInput([postOp(makeOp({ toolpathMoves: moves }))]), config)
+      expect(result.ok, `${base.id}/${mode}: ${JSON.stringify(result.diagnostics)}`).toBe(true)
+      const lines = result.gcode.split('\n')
+      if (captureDir && mode === 'native') {
+        mkdirSync(captureDir, { recursive: true })
+        writeFileSync(join(captureDir, `${base.id}.nc`), result.gcode)
+      }
+      const read = readGcodeProgram(result.gcode, { dialect: (base.id === 'grblhal' ? 'grbl' : base.id) as GcodeDialect,
+        sessionWcs: 'G54', initialPosition: { x: 0, y: 0, z: 0 }, nonXYArcToleranceMm: 0.0002 })
+      if (!read.ok) throw new Error(`${base.id}: ${JSON.stringify(read.refusal)}`)
+      let cursor = 0
+      let maxErrorMm = 0
+      for (const c of cases) {
+        const near = (a: typeof c.start, b: typeof c.start) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.001
+        const startIndex = read.program.moves.findIndex((m, i) => i >= cursor && near(m, c.start))
+        expect(startIndex, `${base.id}/${mode}/${c.plane} start`).toBeGreaterThanOrEqual(0)
+        let endIndex = startIndex + 1
+        while (endIndex < read.program.moves.length && !near(read.program.moves[endIndex], c.end)) endIndex++
+        expect(endIndex).toBeLessThan(read.program.moves.length)
+        const cut = read.program.moves.slice(startIndex + 1, endIndex + 1)
+        const firstLine = read.program.moveLines[startIndex + 1] - 1
+        const native = config.capabilities.arcs && (c.plane === 'xy' || !!config.capabilities.planeArcs)
+        if (native) {
+          const block = lines[firstLine]
+          expect(block).toMatch(new RegExp(`\\b${(c.sign === 1) !== (c.plane === 'xz') ? 'G3' : 'G2'}\\b`))
+          for (const offset of c.offsets) expect(block).toContain(offset)
+          expect(block).not.toMatch(c.plane === 'xy' ? /\bK/ : c.plane === 'xz' ? /\bJ/ : /\bI/)
+          const selected = lines.slice(0, firstLine).join('\n').match(/\bG1[789]\b/g)?.at(-1)
+          expect(selected).toBe(c.word)
+          if (c.plane !== 'xy') expect(lines[firstLine + 1]).toBe('G17')
+        } else {
+          expect(cut.every(m => m.type === 'feed')).toBe(true)
+          expect(lines.slice(firstLine, read.program.moveLines[endIndex]).join('\n')).not.toMatch(/\bG[23]\b|\bG1[89]\b/)
+        }
+        // Compare the whole read-back path, including chord midpoints, to the
+        // independent analytic quarter circle/helix, in traversal order.
+        let previous = c.start
+        for (let i = 0; i < cut.length; i++) {
+          const m = cut[i]
+          for (const fraction of [0.5, 1]) {
+            const t = (i + fraction) / cut.length
+            const angle = c.sign * Math.PI / 2 * t
+            const expected = { ...c.center, [c.u]: c.center[c.u] + 5 * Math.cos(angle),
+              [c.v]: c.center[c.v] + 5 * Math.sin(angle), [c.w]: c.start[c.w] + (c.end[c.w] - c.start[c.w]) * t }
+            const begin = Math.atan2(previous.y - m.cy!, previous.x - m.cx!)
+            const finish = Math.atan2(m.y - m.cy!, m.x - m.cx!)
+            const dir = m.type === 'arc_cw' ? -1 : 1
+            const sweep = ((dir * (finish - begin)) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
+            const radius = Math.hypot(previous.x - m.cx!, previous.y - m.cy!)
+            const actual = m.type === 'feed'
+              ? { x: previous.x + (m.x - previous.x) * fraction, y: previous.y + (m.y - previous.y) * fraction,
+                z: previous.z + (m.z - previous.z) * fraction }
+              : { x: m.cx! + radius * Math.cos(begin + dir * sweep * fraction),
+                y: m.cy! + radius * Math.sin(begin + dir * sweep * fraction),
+                z: previous.z + (m.z - previous.z) * fraction }
+            const error = Math.hypot(actual.x - expected.x, actual.y - expected.y, actual.z - expected.z)
+            maxErrorMm = Math.max(maxErrorMm, error)
+            expect(error, `${base.id}/${mode}/${c.plane}/${c.sign}`).toBeLessThan(0.001)
+          }
+          previous = m
+        }
+        cursor = endIndex
+      }
+      proof.push({ post: base.id, mode, maxErrorMm, arcs: cases.length })
+    }
+  }
+  if (captureDir) writeFileSync(join(captureDir, 'readback.json'), JSON.stringify(proof, null, 2) + '\n')
+})
 
 // --- UCCNC golden tests ------------------------------------------------------
 
@@ -190,6 +326,7 @@ describe('emitProgram — UCCNC', () => {
     expect(idxT6).toBeGreaterThan(idxRetract)
     expect(idxM0).toBe(-1) // owner ruling 10-04: an M0 after M6 is redundant, never written
     expect(text).toContain('T2 M6')
+    expect(lines[idxT6 + 1]).toBe('G43 H2')
     // No machine-zero plunge anywhere in the program.
     expect(text).not.toContain('G53')
   })
@@ -406,6 +543,7 @@ describe('emitProgram — GRBL', () => {
     const { lines } = emitProgram(makeInput([opA, opB]), GRBL_CONFIG)
     const text = lines.join('\n')
     expect(text).not.toContain('M6')
+    expect(text).not.toContain('G43')
     expect(text).toContain('( change tool to T2 )')
     expect(lines).toContain('M0')
   })
@@ -452,6 +590,7 @@ describe('emitProgram — LinuxCNC', () => {
     )
     const { lines } = emitProgram(makeInput([opA, opB]), LINUXCNC_CONFIG)
     expect(lines).toContain('T2 M6')
+    expect(lines[lines.indexOf('T2 M6') + 1]).toBe('G43 H2')
     expect(lines).not.toContain('M0') // the M6 is the stop (owner ruling 10-04)
   })
 
@@ -556,4 +695,14 @@ describe('emitProgram — custom tool-change (macro) fail-loud', () => {
     expect(lines).not.toContain('T2')
     expect(lines).not.toContain('T2 M6')
   })
+})
+
+it('the generic H-register post applies the first bare T and each M6 before motion', () => {
+  const ops = [1, 6].map((toolNumber) => postOp(
+    makeOp({ id: `op${toolNumber}`, toolId: `t${toolNumber}`, toolpathMoves: [move({ type: 'feed', x: 2, y: 2, z: 0, feed: 2000 })] }),
+    makeTool({ id: `t${toolNumber}`, toolNumber }),
+  ))
+  const { lines } = emitProgram(makeInput(ops), GENERIC_CONFIG)
+  expect(lines[lines.indexOf('T1') + 1]).toBe('G43 H1')
+  expect(lines[lines.indexOf('T6 M6') + 1]).toBe('G43 H6')
 })

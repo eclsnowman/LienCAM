@@ -1,104 +1,110 @@
 // @vitest-environment jsdom
-//
-// WO-117: the preview/list divider is user-owned. Prove pointer + keyboard
-// control and the actual uiPrefs persistence round trip into the APPLIED grid,
-// rather than merely checking that a number reached localStorage.
-
-import { act } from 'react'
+// Owner 2026-10-28 F6 / WO-3463: the New UI owns the preview/list split in px per machine.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { typedMock } from '../support/typedMock'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { ControlRunLayout, type ControlRunModules } from '../../ui2/control/ControlRunLayout'
+import { useControlLayout } from '../../ui2/control-arrange/useControlLayout'
+import { useControlRunWidths } from '../../store/slices/control'
 
-const mem = new Map<string, string>()
-const memStorage: Storage = {
-  get length() { return mem.size },
-  clear: () => mem.clear(),
-  getItem: (key) => mem.get(key) ?? null,
-  key: (index) => Array.from(mem.keys())[index] ?? null,
-  removeItem: (key) => { mem.delete(key) },
-  setItem: (key, value) => { mem.set(key, String(value)) },
+const MACHINE = 'divider-fixture'
+const modules = {} as ControlRunModules
+function Harness() {
+  return <ControlRunLayout hidden={false} machineId={MACHINE} api={useControlLayout(MACHINE)} modules={modules} />
 }
-Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
-
-vi.mock('../../components/viewport/Viewport', () => typedMock<typeof import('../../components/viewport/Viewport')>({
-  Viewport: () => <div data-testid="viewport-stub" />,
-}))
-
-const { default: App } = await import('../../App')
-const { useCamStore } = await import('../../store')
-const { UI_PREFS_STORAGE_KEY, useUiPrefs } = await import('../../store/uiPrefs')
-const {
-  PROGRAM_LIST_MIN_PX,
-  PROGRAM_PREVIEW_DEFAULT_PERCENT,
-  PROGRAM_PREVIEW_MIN_PX,
-  setProgramPreviewPercent,
-} = await import('../../components/machine/ProgramDivider')
-
-async function mountControlTab() {
-  useCamStore.getState().newProject()
-  useCamStore.setState({ workspace: 'cam' })
-  render(<App />)
-  fireEvent.click(screen.getByTestId('mode-tab-control'))
-  await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
-  return screen.getByTestId('control-page').querySelector<HTMLElement>('.control-col-main')!
-}
-
+const width = () => Number(screen.getByTestId('ui2-control-width-gcode').getAttribute('aria-valuenow'))
 beforeEach(() => {
-  mem.clear()
-  setProgramPreviewPercent(PROGRAM_PREVIEW_DEFAULT_PERCENT)
+  localStorage.clear()
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1080 })
+  useControlRunWidths.setState({ machines: {} })
 })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-afterEach(cleanup)
-
-describe('WO-117 preview/list divider', () => {
-  it('keeps the old 3:2 default, exposes low pane minimums, and supports the keyboard', async () => {
-    const columns = await mountControlTab()
-    const divider = screen.getByRole('separator', {
-      name: 'Resize program preview and G-code list',
-    })
-
-    expect(columns.style.getPropertyValue('--control-program-preview-fr')).toBe('60fr')
-    expect(columns.style.getPropertyValue('--control-program-list-fr')).toBe('40fr')
-    expect(PROGRAM_PREVIEW_MIN_PX).toBe(120)
-    expect(PROGRAM_LIST_MIN_PX).toBe(160)
+describe('WO-117 preview/list divider in the New UI', () => {
+  it('exposes its limits, supports keyboard resizing and restores the automatic width', () => {
+    render(<Harness />)
+    const divider = screen.getByTestId('ui2-control-width-gcode')
+    const initial = width()
+    expect(divider.getAttribute('role')).toBe('separator')
     expect(divider.getAttribute('aria-orientation')).toBe('vertical')
-
-    fireEvent.keyDown(divider, { key: 'ArrowRight' })
-    await waitFor(() =>
-      expect(columns.style.getPropertyValue('--control-program-preview-fr')).toBe('62fr'),
-    )
-    fireEvent.keyDown(divider, { key: 'ArrowLeft', shiftKey: true })
-    await waitFor(() =>
-      expect(columns.style.getPropertyValue('--control-program-preview-fr')).toBe('52fr'),
-    )
+    expect(Number(divider.getAttribute('aria-valuemin'))).toBeGreaterThan(0)
+    expect(Number(divider.getAttribute('aria-valuemax'))).toBeGreaterThan(initial)
+    fireEvent.keyDown(divider, { key: 'ArrowLeft' })
+    expect(width()).toBe(initial + 16)
+    fireEvent.keyDown(divider, { key: 'ArrowRight', shiftKey: true })
+    expect(width()).toBe(initial - 48)
+    fireEvent.keyDown(divider, { key: 'Home' })
+    expect(width()).toBe(initial)
   })
 
-  it('drags larger, persists in uiPrefs, and reapplies the saved split after reload', async () => {
-    let columns = await mountControlTab()
-    vi.spyOn(columns, 'getBoundingClientRect').mockReturnValue({ width: 1000 } as DOMRect)
-    const divider = screen.getByTestId('control-program-divider')
+  it('writes measured Control geometry only when a dimension changes', () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextFrame = 0
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.set(++nextFrame, cb); return nextFrame })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+    const observers: Array<{ callback: (entries: ResizeObserverEntry[]) => void; elements: Set<Element> }> = []
+    vi.stubGlobal('ResizeObserver', class {
+      readonly entry: { callback: (entries: ResizeObserverEntry[]) => void; elements: Set<Element> }
+      constructor(callback: (entries: ResizeObserverEntry[]) => void) { this.entry = { callback, elements: new Set() }; observers.push(this.entry) }
+      observe(el: Element) { this.entry.elements.add(el) }
+      unobserve(el: Element) { this.entry.elements.delete(el) }
+      disconnect() { this.entry.elements.clear() }
+    })
+    function Measured() {
+      return <ControlRunLayout hidden={false} machineId={MACHINE} api={useControlLayout(MACHINE)}
+        modules={{ ...modules,
+          console: <div className="control-console-panel" />,
+          program: <><div className="control-program-source">42</div><div className="ui2-control-gcode-toggle" /><div className="control-transport" /></> }} />
+    }
+    const { container } = render(<Measured />)
+    const root = screen.getByTestId('ui2-control-run')
+    const source = container.querySelector('.control-program-source')!
+    const observer = observers.find(item => item.elements.has(source))!
+    const flush = () => act(() => { const pending = [...frames.values()]; frames.clear(); pending.forEach(cb => cb(0)) })
+    flush()
+    const target = container.querySelector<HTMLElement>('.ui2-control-gcode-toggle')!
+    const writes = vi.spyOn(target.style, 'setProperty')
+    const broadcast = vi.spyOn(root.style, 'setProperty')
+    // Owner 2026-11-17: geometry consumes the browser's measured border boxes.
+    const notify = () => observer.callback([...observer.elements].map(target => {
+      const size = { blockSize: (target as HTMLElement).offsetHeight, inlineSize: (target as HTMLElement).offsetWidth }
+      return { target, borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size],
+        contentRect: target.getBoundingClientRect() }
+    }))
+    for (let i = 0; i < 40; i++) notify()
+    flush()
+    expect(writes).not.toHaveBeenCalled()
+    Object.defineProperty(source, 'offsetHeight', { configurable: true, value: 60 })
+    notify()
+    flush()
+    expect(writes.mock.calls).toEqual([['--control-load-height', '60px']])
+    expect(broadcast).not.toHaveBeenCalled()
+    const consolePanel = container.querySelector<HTMLElement>('.ui2-control-centre .control-console-panel')!
+    const progress = container.querySelector<HTMLElement>('.control-transport')!
+    const progressWrites = vi.spyOn(progress.style, 'setProperty')
+    Object.defineProperty(consolePanel, 'offsetHeight', { configurable: true, value: 120 })
+    notify()
+    flush()
+    expect(progress.style.getPropertyValue('--control-console-height')).toBe('120px')
+    expect(progressWrites.mock.calls).toEqual([['--control-console-height', '120px']])
+    notify()
+    flush()
+    expect(progressWrites).toHaveBeenCalledTimes(1)
+  })
 
-    fireEvent.pointerDown(divider, { clientX: 600 })
-    fireEvent.pointerMove(window, { clientX: 700 })
+  it('drags the split and reads the saved per-machine width after a module reload', async () => {
+    render(<Harness />)
+    const divider = screen.getByTestId('ui2-control-width-gcode')
+    const initial = width()
+    fireEvent.pointerDown(divider, { button: 0, clientX: 600 })
+    fireEvent.pointerMove(window, { clientX: 550 })
     fireEvent.pointerUp(window)
-
-    await waitFor(() =>
-      expect(columns.style.getPropertyValue('--control-program-preview-fr')).toBe('70.1fr'),
-    )
-    const saved = mem.get(UI_PREFS_STORAGE_KEY)
-    expect(saved).toBeTruthy()
-    expect(JSON.parse(saved!).state.machineProgramPreviewPercent).toBe(70.1)
-
-    // Simulate a fresh page's default in memory, restore the browser's saved
-    // payload, then exercise Zustand persist's real merge/rehydrate path.
+    expect(width()).toBe(initial + 50)
+    const saved = JSON.parse(localStorage.getItem('liencam.ui2.controlRunWidths')!)
+    expect(saved[MACHINE].gcode).toBe(initial + 50)
     cleanup()
-    setProgramPreviewPercent(PROGRAM_PREVIEW_DEFAULT_PERCENT)
-    mem.set(UI_PREFS_STORAGE_KEY, saved!)
-    await act(async () => { await useUiPrefs.persist.rehydrate() })
-
-    columns = await mountControlTab()
-    expect(columns.style.getPropertyValue('--control-program-preview-fr')).toBe('70.1fr')
-    expect(columns.style.getPropertyValue('--control-program-list-fr')).toBe('29.9fr')
-    expect(screen.getByTestId('control-program-divider').getAttribute('aria-valuenow')).toBe('70.1')
+    vi.resetModules()
+    const reloaded = await import('../../store/slices/control')
+    expect(reloaded.useControlRunWidths.getState().machines[MACHINE].gcode).toBe(initial + 50)
   })
 })

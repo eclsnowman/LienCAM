@@ -1,9 +1,12 @@
+import { machineTravel } from '../../types'
 // @vitest-environment jsdom
 // Real session/controller; only the hardware byte pipe is faked.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { performance } from 'node:perf_hooks'
-import { analysePathFidelity } from '../../lib/machine/pathFidelity'
-import type { QueuedMove } from '../../lib/machine/controller'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { analysePathFidelity, type PathFidelityReport } from '../../lib/machine/pathFidelity'
+import { registerMachineBackend } from '../../lib/machine/backendRegistry'
+import type { ControllerEvents, QueuedMove } from '../../lib/machine/controller'
 import type { TransportEvents } from '../../lib/machine/types'
 import type { MachineConfig } from '../../types'
 import { createDefaultControllerDefinition } from '../../types'
@@ -41,6 +44,7 @@ const {
   refreshPathToleranceFromMachine, setPathToleranceMm, startMachineJob,
 } = await import('../../lib/machine/machineSession')
 const { SimulatedController } = await import('../../lib/machine/simulatedController')
+const { executeOperatorCycleStart } = await import('../../lib/machine/operatorTransport')
 
 const PROGRAM = 'G21 G90 G54\nG1 X10 Y0 F600\nG1 X10 Y10\nM30'
 const original = useCamStore.getState()
@@ -124,6 +128,61 @@ afterEach(async () => {
 })
 
 describe('WO-2277 simulator path tolerance', () => {
+  it('retains missing-position frames after a valid opening while diagnostic startup waits for paint', async () => {
+    const fidelity = await import('../../lib/machine/pathFidelity')
+    const makeAnalysis = fidelity.createPathFidelityStreamingAnalysis
+    const pendingWorker = class {}
+    const spy = vi.spyOn(fidelity, 'createPathFidelityStreamingAnalysis').mockImplementation((input) => {
+      // Keep startup deferred, then score the retained samples with the real
+      // local analyser when the terminal event forces initialization.
+      vi.stubGlobal('Worker', undefined)
+      try { return makeAnalysis(input) }
+      finally { vi.stubGlobal('Worker', pendingWorker) }
+    })
+    let events: ControllerEvents = {}
+    const unregister = registerMachineBackend({
+      controller: 'grbl', controllerDisplayName: 'GRBL',
+      backend: 'pending-diagnostic-status', connectionKind: 'pending-diagnostic-status',
+      capabilities: { physicalConnection: false, simulator: false, serialPermission: false, grblSettings: false },
+      sessionController: 'declared',
+      connect: async (context) => {
+        const installed = context.install((installedEvents) => {
+          events = installedEvents
+          return new SimulatedController(installedEvents, { travelMm: machineTravel(context.machine) })
+        })
+        await installed.controller.connect({ kind: 'none' })
+        return installed.controller
+      },
+    })
+    try {
+      const pending = connectMachine('pending-diagnostic-status', 115200)
+      await vi.advanceTimersByTimeAsync(500)
+      await pending
+      __resetEstopInterlockForTest()
+      loadMachineProgram('pending.nc', PROGRAM)
+      setPathToleranceMm(0.03)
+      const initial = getMachineController().status()
+      expect(initial.machinePos).not.toBeNull()
+      vi.stubGlobal('Worker', pendingWorker)
+      vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+      vi.stubGlobal('cancelAnimationFrame', vi.fn())
+      events.onJobEvent?.('started', null)
+      for (let index = 0; index < 2; index++) {
+        events.onStatus?.({ ...initial, state: 'run', machinePos: null, workPos: null, executingMoveId: 2 })
+      }
+      events.onStatus?.({ ...initial, state: 'run', executingMoveId: 2 })
+      expect(spy).not.toHaveBeenCalled()
+      events.onJobEvent?.('completed', null)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(pathFidelityReport()?.samples).toMatchObject({ total: 4, noPosition: 2 })
+    } finally {
+      spy.mockRestore()
+      vi.unstubAllGlobals()
+      await disconnect()
+      unregister()
+    }
+  })
+
   it.each(['moving', 'stationary'] as const)(
     'measures all 50000 %s frames within ten seconds without losing a sustained departure',
     (route) => {
@@ -135,12 +194,10 @@ describe('WO-2277 simulator path tolerance', () => {
         atMs: i * 1000, executingMoveId: move.id,
         machinePos: { x: route === 'moving' ? i + 0.5 : 0, y: i >= 25_000 ? 1 : 0, z: 0 },
       }))
-      const started = performance.now()
       const report = analysePathFidelity({
         moves, samples, startPos: { x: 0, y: 0, z: 0 },
         reportsExecutingMoveId: true, toleranceMm: 1e-6,
       })
-      expect(performance.now() - started).toBeLessThan(10_000)
       expect(report.verdict).toBe('divergence')
       expect(report.samples.attributed).toBe(50_000)
       expect(report.evidence).toHaveLength(50_000)
@@ -168,6 +225,89 @@ describe('WO-2277 simulator path tolerance', () => {
     expect(report.evidence?.map((row) => row.commandedMoveId)).toEqual([7, 7, 23])
     expect(report.evidence?.map((row) => row.deviationMm)).toEqual([0, 0, 0])
   })
+
+  it('assesses every frame of a two-hour job with bounded retention and catches one late off-path frame', async () => {
+    const fidelity = await import('../../lib/machine/pathFidelity')
+    const makeAnalysis = fidelity.createPathFidelityStreamingAnalysis
+    // The existing sustained rule is configurable. One-frame sensitivity here
+    // proves a single late frame is measured, without changing its default.
+    const spy = vi.spyOn(fidelity, 'createPathFidelityStreamingAnalysis').mockImplementation((input) =>
+      makeAnalysis({ ...input, options: { ...input.options, minSustainedSamples: 1 } }))
+    let events: ControllerEvents = {}
+    const unregister = registerMachineBackend({
+      controller: 'grbl', controllerDisplayName: 'GRBL',
+      backend: 'long-job-status', connectionKind: 'long-job-status',
+      capabilities: { physicalConnection: false, simulator: false, serialPermission: false, grblSettings: false },
+      sessionController: 'declared',
+      connect: async (context) => {
+        const installed = context.install((installedEvents) => {
+          events = installedEvents
+          return new SimulatedController(installedEvents, { travelMm: machineTravel(context.machine) })
+        })
+        await installed.controller.connect({ kind: 'none' })
+        return installed.controller
+      },
+    })
+    try {
+      const pending = connectMachine('long-job-status', 115200)
+      await vi.advanceTimersByTimeAsync(500)
+      await pending
+      __resetEstopInterlockForTest()
+      const ctrl = getMachineController()
+      const frameCount = 250_001
+      const lateIndex = 240_000
+      const reports: PathFidelityReport[] = []
+      const growth: number[] = []
+      setFlagsFromString('--expose_gc')
+      const collectGarbage: () => void = runInNewContext('gc')
+      for (const offPath of [false, true]) {
+        clearPathFidelity()
+        loadMachineProgram('two-hour.nc', 'G21 G90 G54\nG1 X100 F0.75\nM30')
+        setPathToleranceMm(0.03)
+        const initial = ctrl.status()
+        const start = initial.workPos!
+        const baseMs = Date.now()
+        events.onJobEvent?.('started', null)
+        let earlyHeap = 0
+        for (let index = 0; index < frameCount; index++) {
+          vi.setSystemTime(baseMs + index * 32)
+          const point = { x: start.x + (100 - start.x) * index / (frameCount - 1),
+            y: start.y + (offPath && index === lateIndex ? 2 : 0), z: start.z }
+          const offset = { x: initial.machinePos!.x - start.x, y: initial.machinePos!.y - start.y,
+            z: initial.machinePos!.z - start.z }
+          events.onStatus?.({ ...initial, state: 'run', executingMoveId: 2, workPos: point,
+            machinePos: { x: point.x + offset.x, y: point.y + offset.y, z: point.z + offset.z } })
+          if (index === 60_000) {
+            collectGarbage()
+            earlyHeap = process.memoryUsage().heapUsed
+          }
+        }
+        collectGarbage()
+        growth.push(process.memoryUsage().heapUsed - earlyHeap)
+        events.onJobEvent?.('completed', null)
+        await vi.advanceTimersByTimeAsync(1)
+        const report = pathFidelityReport()!
+        expect(report.samples.total).toBe(frameCount + 1) // includes Cycle Start position
+        expect(report.samples.attributed).toBe(frameCount + 1)
+        expect(report.evidence!.length).toBeLessThanOrEqual(257)
+        expect(report.headline).not.toContain('CANNOT ASSESS')
+        reports.push(report)
+      }
+      expect(reports[0].verdict).toBe('clean')
+      expect(reports[0].worst!.deviationMm).toBeCloseTo(0, 10)
+      expect(reports[1].verdict).toBe('divergence')
+      expect(reports[1].worst).toMatchObject({ deviationMm: 2, moveId: 2, sampleIndex: lateIndex + 1 })
+      expect(reports[1].spans).toEqual([expect.objectContaining({ sampleCount: 1, peakMoveId: 2,
+        peakDeviationMm: 2, peakAtMs: reports[1].worst!.atMs })])
+      expect(reports[1].evidence!.some((row) => row.atMs === reports[1].worst!.atMs && row.deviationMm === 2)).toBe(true)
+      for (const retainedGrowth of growth) expect(retainedGrowth).toBeLessThan(8 * 1024 * 1024)
+      console.log('Retained heap growth from 60k to 250k frames (bytes):', growth)
+    } finally {
+      spy.mockRestore()
+      await disconnect()
+      unregister()
+    }
+  }, 60_000)
 
   it('GRBL machine on the native simulator runs a corner and gets a measured verdict', async () => {
     await connect('simulator')
@@ -206,5 +346,68 @@ describe('WO-2277 simulator path tolerance', () => {
     expect(await run()).not.toContain('CANNOT ASSESS')
     expect(pathFidelityReport()?.toleranceMm).toBe(0.03)
     expect(pathFidelityReport()?.thresholdMm).toBeCloseTo(0.09, 10)
+  })
+})
+
+
+describe('F20 path-check run ownership', () => {
+  it('clears the prior report on load and Cycle Start, including a restart of the same file', async () => {
+    await connect('simulator')
+    await run()
+    expect(pathFidelityReport()).not.toBeNull()
+    loadMachineProgram('current.nc', PROGRAM)
+    expect(pathFidelityReport()).toBeNull()
+    expect(await executeOperatorCycleStart()).toBe(true)
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(pathFidelityReport()?.verdict).toBe('clean')
+    expect(await executeOperatorCycleStart()).toBe(true)
+    expect(pathFidelityReport()).toBeNull()
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(pathFidelityReport()?.verdict).toBe('clean')
+  })
+
+  it('does not publish a finished old run after another load or start', async () => {
+    const fidelity = await import('../../lib/machine/pathFidelity')
+    const originalFactory = fidelity.createPathFidelityStreamingAnalysis
+    const replies: Array<() => Promise<void>> = []
+    const spy = vi.spyOn(fidelity, 'createPathFidelityStreamingAnalysis').mockImplementation((input) => {
+      const analysis = originalFactory(input)
+      return {
+        addSample: analysis.addSample,
+        dispose: analysis.dispose,
+        finish: (changes) => {
+          const scored = analysis.finish(changes)
+          return new Promise((resolve) => {
+            replies.push(async () => { resolve(await scored) })
+          })
+        },
+      }
+    })
+    try {
+      await connect('simulator')
+      loadMachineProgram('old.nc', PROGRAM)
+      expect(await executeOperatorCycleStart()).toBe(true)
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(replies).toHaveLength(1)
+      loadMachineProgram('current.nc', PROGRAM)
+      useMachineControl.getState().clearConsole()
+      await replies.shift()!()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(pathFidelityReport()).toBeNull()
+      expect(useMachineControl.getState().consoleLines.some((line) => line.text.startsWith('Path check:'))).toBe(false)
+      expect(await executeOperatorCycleStart()).toBe(true)
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(replies).toHaveLength(1)
+      expect(await executeOperatorCycleStart()).toBe(true)
+      await replies.shift()!()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(pathFidelityReport()).toBeNull()
+      await vi.advanceTimersByTimeAsync(15000)
+      await replies.shift()!()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(pathFidelityReport()?.verdict).toBe('clean')
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

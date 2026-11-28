@@ -3,7 +3,7 @@
 // Tab stock bottom comes from the caller's planning stock record, never the 3D
 // viewport, so a headless compute gets exactly the tabs the app does (BL-098).
 
-import { DEFAULT_CONTOUR_TABS, type ContourParams } from '../../lib/cam/types'
+import { DEFAULT_CONTOUR_TABS, resolveTabShape, type ContourParams } from '../../lib/cam/types'
 import type { LinkingParams } from '../../types'
 import type { Point } from '../geometry/contracts'
 import type { WorkholdingPolicy } from './contracts'
@@ -88,7 +88,7 @@ export function resolveTabs(request: TabRequest): TabOutcome<ResolvedTabs | null
   const width = params.tabWidth ?? DEFAULT_CONTOUR_TABS.width
   const height = params.tabHeight ?? DEFAULT_CONTOUR_TABS.height
   const count = params.tabCount ?? DEFAULT_CONTOUR_TABS.count
-  const shape = params.tabShape ?? 'box'
+  const shape = resolveTabShape(params, width, height)
   if (!Number.isFinite(width) || width <= 0) return refuse('Contour tabs: tab width must be a finite value greater than 0 mm.')
   if (!Number.isFinite(height) || height <= 0) return refuse('Contour tabs: tab height must be a finite value greater than 0 mm.')
   if (!Number.isFinite(count) || !Number.isInteger(count) || count < 1) return refuse('Contour tabs: tab count must be a positive whole number.')

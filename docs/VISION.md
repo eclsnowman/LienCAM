@@ -101,7 +101,7 @@ serves:
 3. **Trust infrastructure.** Simulation, verification, and fail-loud coverage
    good enough that a user can believe what the screen shows before running
    G-code on iron.
-4. **The openness milestone.** GPL-3.0-or-later licensing is shipped. Remaining
+4. **The openness milestone.** Apache-2.0 licensing is shipped (see NOTICE for the two separately licensed modules). Remaining
    work is to strip research baggage (tracked in queue/), make the README and
    docs contributor-ready, and publish the repository.
 5. **Class-leading frontier.** Production-grade adaptive clearing, rest

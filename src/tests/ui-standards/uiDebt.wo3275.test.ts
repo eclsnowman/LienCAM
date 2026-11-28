@@ -25,7 +25,9 @@ describe('WO-3275 ui-debt ratchet', () => {
   it('records every section 2 count', () => {
     const record = readRecord()
     expect(Object.keys(record.counts).sort()).toEqual([...METRIC_NAMES, 'bigFiles'].sort())
-    for (const value of Object.values(record.counts)) expect(value).toBeGreaterThan(0)
+    // Rule 7 repin: the point is that every metric is recorded, not that debt exists. A metric paid down to 0
+    // (titleTooltip, debt 4) stays recorded at 0, so the ratchet keeps it at 0.
+    for (const value of Object.values(record.counts)) expect(Number.isInteger(value) && value >= 0).toBe(true)
   })
 
   it('no count rose above the record on this tree', () => {
@@ -39,8 +41,10 @@ describe('WO-3275 ui-debt ratchet', () => {
     const before = countUiDebt(copy)
     expect(compareUiDebt(readRecord(), before)).toEqual([])
     writeFileSync(join(copy, 'src/components/Planted.tsx'), 'export const P = () => <select><option>a</option></select>\n')
-    const rises = compareUiDebt(readRecord(), countUiDebt(copy))
-    expect(rises).toEqual([{ metric: 'rawSelect', was: readRecord().counts.rawSelect, now: before.rawSelect + 1 }])
+    // A paid-down tree can sit below the ceiling. Plant against that tree's
+    // measured baseline so the negative control remains meaningful.
+    const rises = compareUiDebt({ counts: before }, countUiDebt(copy))
+    expect(rises).toEqual([{ metric: 'rawSelect', was: before.rawSelect, now: before.rawSelect + 1 }])
   })
 
   it('counts patterns, not words in comments, and leaves the kit to the lint', () => {

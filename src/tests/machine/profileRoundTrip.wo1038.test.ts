@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-1038 - THE `.pro` EXPORT, AND THE RULER IT IS.
@@ -105,9 +106,9 @@ const {
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
 const PROFILE = resolve(ROOT, 'docs/machine/profiles/LienCNCV2.pro')
-const EVIDENCE = resolve(HERE, '../evidence/WO-1038')
+const EVIDENCE = resolve(HERE, '../fixtures/WO-1038')
 
-const profileText = readFileSync(PROFILE, 'utf8')
+const profileText = readFileSync(fixturePath(PROFILE), 'utf8')
 
 const missingBoardIssue = [{
   key: 'Statistics.UCdevicetype',
@@ -163,7 +164,7 @@ function verifyEvidence(name: string, text: string): void {
     mkdirSync(EVIDENCE, { recursive: true })
     writeFileSync(evidencePath, text, 'utf8')
   } else {
-    const expected = readFileSync(evidencePath, 'utf8').replace(/\r\n/g, '\n')
+    const expected = readFileSync(fixturePath(evidencePath), 'utf8').replace(/\r\n/g, '\n')
     expect(expected).toBe(text)
   }
 }

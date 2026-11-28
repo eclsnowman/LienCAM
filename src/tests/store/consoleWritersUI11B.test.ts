@@ -58,7 +58,7 @@ describe('showSketchNotice severity seam (BK-78)', () => {
     // end via the store action a real Apply click drives.
     useCamStore.setState((_s) => ({
       activeSketch: {
-        id: 'sk-1', layerId: 'L1', entities: [], constraints: [], dimensions: [],
+        id: 'sk-1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities: [], constraints: [], dimensions: [],
       } as unknown as typeof _s.activeSketch,
     }))
     // Chain + fillet radius are package tool state now (WO SKC-14B).
@@ -207,7 +207,7 @@ const crashHeights: HeightParams = {
 const crashPasses: PassParams = { stepdown: 2, stepover: 1.6, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const crashLinking: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 10,
-  leadInRadius: 0, leadOutRadius: 0, retractType: 'full', transitionType: 'safe_height',
+  leadInRadius: 0, leadOutRadius: 0,
 }
 
 function crashOp(): Operation {

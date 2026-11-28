@@ -1,6 +1,5 @@
 import {
-  createDefaultAxisHomingDefinition,
-  type AxisName,
+  withoutMachineSettingCopies,
   type MachineConfig,
 } from '../../../types'
 
@@ -100,15 +99,14 @@ export function formatGrblMask(value: string, bits: readonly string[]): string {
   return enabled.length > 0 ? enabled.join(', ') : 'none'
 }
 
-export function cloneGrblSettings(machine: Pick<MachineConfig, 'grblSettings'>): GrblSettingsRecord {
-  return { ...(machine.grblSettings ?? {}) }
+export function cloneGrblSettings(machine: (Pick<MachineConfig, 'grblSettings'> & Partial<MachineConfig>) | null | undefined): GrblSettingsRecord {
+  if (!machine) return {}
+  const result: GrblSettingsRecord = { ...(machine.grblSettings ?? {}) }
+  return Object.assign(result, {
+    ...(machine.maxSpindleRpm === undefined ? {} : { 30: String(machine.maxSpindleRpm) }),
+    ...(machine.minSpindleRpm === undefined ? {} : { 31: String(machine.minSpindleRpm) }),
+  })
 }
-
-const GRBL_AXIS_SETTING_FIELDS = [
-  { base: 100, field: 'stepsPerUnit' },
-  { base: 110, field: 'maxVelocity' },
-  { base: 120, field: 'acceleration' },
-] as const
 
 function grblNumber(settings: GrblSettingsRecord, id: number): number | null {
   const raw = settings[id]
@@ -129,86 +127,7 @@ export function grblMaskBit(settings: GrblSettingsRecord, id: number, bit: numbe
     : (value & (1 << bit)) !== 0
 }
 
-/** Keep the persisted controller copy and the legacy machine fields consumed
- * by planning in lockstep. GRBL rows remain authoritative; these mirrors keep
- * consumers that predate the GRBL table from planning with stale hidden data. */
-export function recordGrblSettings(
-  machine: MachineConfig,
-  settings: GrblSettingsRecord,
-): MachineConfig {
-  const controllerDefinition = machine.controllerDefinition
-  const travel = { ...machine.travel }
-  const axisTravel = [130, 131, 132].map((id) => grblNumber(settings, id))
-  for (const [index, axis] of (['x', 'y', 'z'] as const).entries()) {
-    if (axisTravel[index] !== null) travel[axis] = Math.abs(axisTravel[index])
-  }
-
-  const maxSpindleRpm = grblNumber(settings, 30) ?? machine.maxSpindleRpm
-  const minSpindleRpm = grblNumber(settings, 31) ?? machine.minSpindleRpm
-  const homingEnabled = grblFlag(settings, 22)
-  const baseMachine = {
-    ...machine,
-    travel,
-    maxSpindleRpm,
-    minSpindleRpm,
-    ...(homingEnabled === null ? {} : { noHomingSwitches: !homingEnabled }),
-    grblSettings: { ...settings },
-  }
-  if (!controllerDefinition) return baseMachine
-
-  const axes = controllerDefinition.axes.map((axis) => {
-    const offset = axis.axis === 'X' ? 0 : axis.axis === 'Y' ? 1 : axis.axis === 'Z' ? 2 : null
-    if (offset === null) return axis
-    let next = axis
-    for (const { base, field } of GRBL_AXIS_SETTING_FIELDS) {
-      const value = grblNumber(settings, base + offset)
-      if (value !== null) next = { ...next, [field]: value }
-    }
-    const maximumTravel = axisTravel[offset]
-    if (maximumTravel !== null) {
-      next = { ...next, softLimitMin: -Math.abs(maximumTravel), softLimitMax: 0 }
-    }
-    const directionInverted = grblMaskBit(settings, 3, offset)
-    if (directionInverted !== null) {
-      next = { ...next, dirPin: { ...next.dirPin, negate: directionInverted } }
-    }
-    const limitsInverted = grblFlag(settings, 5)
-    if (limitsInverted !== null) {
-      next = {
-        ...next,
-        homePin: { ...next.homePin, negate: limitsInverted },
-        limitMinusPin: { ...next.limitMinusPin, negate: limitsInverted },
-        limitPlusPin: { ...next.limitPlusPin, negate: limitsInverted },
-      }
-    }
-    return next
-  })
-
-  const perAxis = { ...controllerDefinition.homing.perAxis }
-  for (const [offset, axisName] of (['X', 'Y', 'Z'] as const).entries()) {
-    const directionInverted = grblMaskBit(settings, 23, offset)
-    const slowSpeed = grblNumber(settings, 24)
-    const fastSpeed = grblNumber(settings, 25)
-    const backOff = grblNumber(settings, 27)
-    if ([directionInverted, slowSpeed, fastSpeed, backOff].every((value) => value === null)) continue
-    const axis = axes.find((candidate) => candidate.axis === axisName)
-    const current = perAxis[axisName]
-      ?? createDefaultAxisHomingDefinition(axisName as AxisName, axis?.maxVelocity)
-    perAxis[axisName] = {
-      ...current,
-      ...(directionInverted === null ? {} : { direction: directionInverted ? 'negative' : 'positive' }),
-      ...(slowSpeed === null ? {} : { slowSpeed }),
-      ...(fastSpeed === null ? {} : { fastSpeed }),
-      ...(backOff === null ? {} : { backOff }),
-    }
-  }
-
-  return {
-    ...baseMachine,
-    controllerDefinition: {
-      ...controllerDefinition,
-      axes,
-      homing: { ...controllerDefinition.homing, perAxis },
-    },
-  }
+/** Store the controller facts once; projections are computed by accessors. */
+export function recordGrblSettings(machine: MachineConfig, settings: GrblSettingsRecord): MachineConfig {
+  return withoutMachineSettingCopies({ ...machine, grblSettings: { ...settings } })
 }

@@ -1,19 +1,8 @@
 // @vitest-environment jsdom
-//
-// WO SKC-49-R2 (R2.2, tooltip gate 1/4): SketchToolbox.tsx:152's Finish-button
-// tooltip used raw `activeSketch.entities.length` to decide "has geometry" vs
-// "empty" -- since WO SKC-49 origin/axis anchors are always present, that raw
-// count is never 0 anymore, so a dimension-only sketch (zero user entities,
-// one dimension against an axis) and a truly blank sketch would have painted
-// the SAME "Bake this sketch..." tooltip either way, which happened to still
-// read correctly for the blank case only because entities.length included
-// the anchors as "content" -- display-only, but wrong the moment a genuinely
-// blank sketch is compared against a dimension-only one on the SAME raw
-// count. Routed through the shared `sketchHasUserContent` predicate (entities
-// OR dimensions OR constraints, after strip) instead.
+// The New UI Finish command discards blank sketches and keeps dimension-only content.
 
-import { describe, it, expect, afterEach } from 'vitest'
-import { render, cleanup, act } from '@testing-library/react'
+import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react'
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -26,7 +15,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SketchToolbox } = await import('../../components/panels/sketch/SketchToolbox')
+const { SketchToolbox } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { createBlankSketch } = await import('../../lib/sketch/blankSketch')
 const {
@@ -34,23 +23,27 @@ const {
 } = await import('../../lib/sketch/sketchAnchors')
 
 afterEach(cleanup)
+beforeEach(() => act(() => useCamStore.getState().newProject()))
 
 function anchoredSketch() {
   return injectSketchAnchors(createBlankSketch('layer-1'), { x: 0, y: 0 })
 }
 
-describe('WO SKC-49-R2: SketchToolbox Finish tooltip is empty-after-strip, not raw entities.length', () => {
-  it('a truly blank sketch (three anchors, zero user content) shows the empty-exit tooltip', () => {
-    act(() => { useCamStore.setState({ activeSketch: anchoredSketch() }) })
+describe('WO SKC-49-R2: New UI Finish keeps user content after stripping anchors', () => {
+  it('Finish discards an anchor-only blank sketch', async () => {
+    act(() => { useCamStore.setState(s => ({ workspace: 'cam', viewer: { ...s.viewer, mode: 'sketch' }, activeSketch: anchoredSketch() })) })
     render(<SketchToolbox />)
-    const finish = document.querySelector('.sketch-finish-btn')!
-    expect(finish.getAttribute('data-tooltip')).toBe('Exit sketch mode (empty sketch is discarded)')
+    const finish = screen.getByTestId('sketch-finish')
+    expect(screen.getByRole('button', { name: 'Finish' })).toBe(finish)
+    fireEvent.click(finish)
+    await waitFor(() => expect(useCamStore.getState().activeSketch).toBeNull())
   })
 
-  it('a dimension-only sketch (zero user entities, one axis dim) shows the bake tooltip', () => {
+  it('Finish keeps a dimension-only sketch', async () => {
     const sk = anchoredSketch()
     act(() => {
-      useCamStore.setState({
+      useCamStore.setState(s => ({
+        workspace: 'cam', viewer: { ...s.viewer, mode: 'sketch' },
         activeSketch: {
           ...sk,
           dimensions: [{
@@ -59,10 +52,13 @@ describe('WO SKC-49-R2: SketchToolbox Finish tooltip is empty-after-strip, not r
             line: SKETCH_AXIS_X_ENTITY_ID,
           }],
         },
-      })
+      }))
     })
     render(<SketchToolbox />)
-    const finish = document.querySelector('.sketch-finish-btn')!
-    expect(finish.getAttribute('data-tooltip')).toBe('Bake this sketch to its geometry layer and exit sketch mode')
+    const finish = screen.getByTestId('sketch-finish')
+    expect(screen.getByRole('button', { name: 'Finish' })).toBe(finish)
+    fireEvent.click(finish)
+    await waitFor(() => expect(useCamStore.getState().activeSketch).toBeNull())
+    expect(useCamStore.getState().project.geometry.some(g => g.sketches?.some(sk => sk.dimensions.some(d => d.id === 'axis-only-dim')))).toBe(true)
   })
 })

@@ -13,7 +13,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   removeItem: (key: string) => memory.delete(key), clear: () => memory.clear(),
 } })
 const { useCamStore } = await import('../../store')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { ExportModal } = await import('../../components/modals/ExportModal')
 const { openExportWindow } = await import('../../lib/exportCenter')
 const { importPostFile, parseUserPostConfig, serializeUserPostConfig, syncUserPostControllers, UCCNC_CONFIG } = await import('../../lib/post')
@@ -35,7 +35,7 @@ afterEach(() => { cleanup(); syncUserPostControllers([]); vi.restoreAllMocks(); 
 function open() {
   const view = render(createElement(PostProcessModal))
   render(createElement(ExportModal))
-  act(() => useCamStore.getState().openModal('post-process'))
+  openPostCard()
   return view
 }
 async function importThroughPicker(bytes: Uint8Array, filename: string) {
@@ -44,8 +44,7 @@ async function importThroughPicker(bytes: Uint8Array, filename: string) {
   await waitFor(() => expect(JSON.parse(memory.get('liencam.userPosts') ?? '[]')).toHaveLength(1))
 }
 function pick(id: string) {
-  fireEvent.click(screen.getByTestId('post-definition-select'))
-  fireEvent.click(screen.getByTestId(`post-definition-select-option-${id}`))
+  fireEvent.change(postSelect(), { target: { value: id } })
 }
 async function exportOriginal() {
   const saved = JSON.parse(memory.get('liencam.userPosts')! ) as Array<{ id: string }>
@@ -96,10 +95,11 @@ describe('WO-2419 original vendor post export', () => {
     act(() => useCamStore.setState({ project, toolLibrary: project.toolLibrary }))
     open()
     await importThroughPicker(bytes, 'My original.PP')
-    fireEvent.click(screen.getByRole('button', { name: /Output \/ Format/ }))
-    fireEvent.change(screen.getByDisplayValue('4'), { target: { value: '6' } })
+    const decimals = screen.getByTestId('post-xyz-decimals').querySelector('input')!
+    fireEvent.change(decimals, { target: { value: '6' } })
+    fireEvent.blur(decimals)
     vi.spyOn(window, 'prompt').mockReturnValue('Edited copy')
-    fireEvent.click(screen.getByRole('button', { name: 'New / Save Post As...' }))
+    runPostCommand('post.savePostAs')
     await exportOriginal()
     expect(hostSave).toHaveBeenLastCalledWith('My original.PP', expect.any(Uint8Array))
     expect(Buffer.from(hostSave.mock.calls.at(-1)![1] as Uint8Array)).toEqual(bytes)
@@ -137,7 +137,8 @@ describe('WO-2419 original vendor post export', () => {
     expect(screen.queryByRole('button', { name: 'Export original...' })).toBeNull()
     pick('old')
     expect(screen.queryByRole('button', { name: 'Export original...' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Share Post...' })).not.toBeNull()
+    runPostCommand('post.sharePost')
+    expect(hostSave).toHaveBeenLastCalledWith(expect.stringMatching(/\.json$/), expect.any(String))
     act(() => { openExportWindow() })
     for (const id of [UCCNC_CONFIG.id, 'old']) {
       const row = screen.getByTestId(`export-row-post:${id}`)
@@ -151,7 +152,7 @@ describe('WO-2419 original vendor post export', () => {
     await importThroughPicker(sourceBytes('wo2292', 'router-mm.pp'), 'router-mm.pp')
     hostSave.mockResolvedValueOnce(null)
     await exportOriginal()
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByTestId('post-action-notice')).toBeNull()
     expect(useCamStore.getState().consoleEvents.filter(event => event.severity === 'success' && event.source === 'export')).toEqual([])
     hostSave.mockRejectedValueOnce(new Error('disk full'))
     await exportOriginal()
@@ -172,3 +173,5 @@ describe('WO-2419 original vendor post export', () => {
     expect(importPostFile(json, 'post.lienpost.json')).toEqual(parseUserPostConfig(json))
   })
 })
+
+const { openPostCard, postSelect, runPostCommand } = await import('../support/newUiPost')

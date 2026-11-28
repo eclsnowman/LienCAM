@@ -12,7 +12,7 @@ import {
   stampGenerationCurrent,
 } from '../post/helpers'
 
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 function seedPostOperation(): void {
@@ -53,13 +53,13 @@ function openModal(): ReturnType<typeof render> {
 }
 
 function inputBeside(label: string): HTMLInputElement {
-  const row = screen.getByText(label).parentElement
-  const input = row?.querySelector('input[inputmode="decimal"]')
+  const input = screen.getByRole('textbox', { name: label })
   expect(input).toBeInstanceOf(HTMLInputElement)
   return input as HTMLInputElement
 }
 
 beforeEach(() => {
+  localStorage.clear()
   act(() => useCamStore.getState().closeModal())
   seedPostOperation()
 })
@@ -70,18 +70,18 @@ describe('PostProcessModal numeric select-all contract', () => {
   it('pins every Post properties numeric field to keyboard-focus and first-click select-all', () => {
     const { container } = openModal()
 
-    fireEvent.click(screen.getByTestId('disclosure-output-format'))
-    fireEvent.click(screen.getByTestId('disclosure-arcs'))
+    fireEvent.click(screen.getByTestId('disclosure-output-format').querySelector('button')!)
+    fireEvent.click(screen.getByTestId('disclosure-arcs').querySelector('button')!)
 
-    const lineNumbersRow = screen.getByText('Line / sequence numbers').parentElement
-    const lineNumbersToggle = lineNumbersRow?.querySelector('input[type="checkbox"]')
-    expect(lineNumbersToggle).toBeInstanceOf(HTMLInputElement)
-    fireEvent.click(lineNumbersToggle!)
-
-    fireEvent.click(screen.getByTestId('post-program-end-mode'))
-    fireEvent.click(screen.getByTestId('post-program-end-mode-option-machine_coords'))
-    for (const placeholder of ['X', 'Y', 'Z']) {
-      fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: '12' } })
+    fireEvent.click(screen.getByTestId('disclosure-work-offsets').querySelector('button')!)
+    fireEvent.click(screen.getByTestId('disclosure-program-framing').querySelector('button')!)
+    fireEvent.click(screen.getByTestId('post-line-numbers').querySelector('input')!)
+    fireEvent.change(screen.getByTestId('post-program-end-mode').querySelector('select')!, { target: { value: 'machine_coords' } })
+    for (const axis of ['x', 'y', 'z']) {
+      const input = screen.getByTestId(`post-end-machine-${axis}`).querySelector('input')!
+      fireEvent.focus(input)
+      fireEvent.change(input, { target: { value: '12' } })
+      fireEvent.blur(input)
     }
 
     const numericInputs = Array.from(
@@ -110,7 +110,7 @@ describe('PostProcessModal numeric select-all contract', () => {
 
   it('preserves second-click caret editing and applies the same contract to Go to line', () => {
     openModal()
-    fireEvent.click(screen.getByTestId('disclosure-arcs'))
+    fireEvent.click(screen.getByTestId('disclosure-arcs').querySelector('button')!)
 
     const maxRadius = inputBeside('Max arc radius')
     fireEvent.focus(maxRadius)
@@ -124,8 +124,8 @@ describe('PostProcessModal numeric select-all contract', () => {
     expect(maxRadius.selectionStart).toBe(1)
     expect(maxRadius.selectionEnd).toBe(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Expand' }))
-    const gotoLine = screen.getByLabelText('Go to line') as HTMLInputElement
+    fireEvent.click(screen.getByTestId('post-gcode-expand'))
+    const gotoLine = screen.getByTestId('post-gcode-goto').querySelector('input')! as HTMLInputElement
     fireEvent.change(gotoLine, { target: { value: '12' } })
     gotoLine.setSelectionRange(1, 1)
     fireEvent.focus(gotoLine)

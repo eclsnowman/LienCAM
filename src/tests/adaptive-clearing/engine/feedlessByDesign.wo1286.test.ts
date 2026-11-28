@@ -1,11 +1,6 @@
-// WO-1286: the adaptive engine emits fast_traverse and finish moves WITHOUT a
-// baked feed, BY DESIGN (ADR-0001: geometry and speed are separate; the worker
-// has no machine to clamp a traverse against). The consumer that knows the
-// machine resolves them by role: the runtime estimate, the simulation, the
-// feed panel, and, since WO-1286, the geometry door. This pin exists so nobody
-// "fixes" the geometry route's refusal by baking a number in here: a traverse
-// given the cutting feed would turn a loud refusal into a slow cut, and a
-// traverse given a number the engine invented would not be the machine's.
+// Owner 11-07 / C10a (11-08): shared return proof replaces legacy
+// fast_traverse labels. Raised rapids have no feed; fed Links carry the
+// machine feed used to price them. Cutting and finish feed contracts remain.
 
 import { describe, expect, it } from 'vitest'
 import { buildAdaptiveClearingToolpath } from '../../../lib/cam/adaptiveClearing2d/engine'
@@ -26,7 +21,7 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 5, stepover: 1.2, stockToLeave: 0.5, finishPasses: 0, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 1, leadOutRadius: 1,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 function rect(x0: number, y0: number, w: number, h: number): LoopData {
   return { id: 'rect', closed: true, type: 'contour', points: [{ x: x0, y: y0 }, { x: x0 + w, y: y0 }, { x: x0 + w, y: y0 + h }, { x: x0, y: y0 + h }] }
@@ -35,7 +30,7 @@ export function adaptivePayload(wallFinish: boolean): ACWorkerPayload {
   return {
     opId: 'op1', setupId: 'setup1',
     params: {
-      geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+      geometryId: 'g1', loopIds: [],
       stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
       helixDiameter: 5, tolerance: 0.02, wallFinish,
     } as ACParams,
@@ -46,17 +41,22 @@ export function adaptivePayload(wallFinish: boolean): ACWorkerPayload {
 
 describe('WO-1286: the adaptive engine leaves the traverse and finish feeds to the machine', () => {
   for (const wallFinish of [false, true]) {
-    it(`closed 40 x 30 pocket, wall finish ${wallFinish ? 'on' : 'off'}: every fast_traverse${wallFinish ? ' and finish' : ''} move carries NO feed, every other feed move carries one`, async () => {
+    it(`closed 40 x 30 pocket, wall finish ${wallFinish ? 'on' : 'off'}: shared returns carry machine feeds and finishes stay role-resolved`, async () => {
       await ensureEngineClipperReady()
       const moves = await buildAdaptiveClearingToolpath(adaptivePayload(wallFinish))
-      const traverses = moves.filter((m) => m.role === 'fast_traverse')
+      // Owner 11-07 / C10a 11-08: the final stock proof emits shared Links
+      // or raised rapids. The old fast_traverse spelling is no longer a pin.
+      const traverses = moves.filter((m) => m.type === 'rapid' || m.role === 'link')
       const finish = moves.filter((m) => m.role === 'finish')
-      const others = moves.filter((m) => m.type !== 'rapid' && m.role !== 'fast_traverse' && m.role !== 'finish')
+      const others = moves.filter((m) => m.type !== 'rapid' && m.role !== 'fast_traverse' && m.role !== 'link' && m.role !== 'finish')
       expect(traverses.length).toBeGreaterThan(0)
       expect(finish.length > 0).toBe(wallFinish)
       expect(others.length).toBeGreaterThan(100)
-      for (const m of traverses) expect(m.type, 'a fast_traverse is a FEED move at depth, never a rapid').toBe('feed')
-      for (const m of [...traverses, ...finish]) expect(m.feed).toBeUndefined()
+      for (const m of traverses) {
+        if(m.type==='rapid') expect(m.feed).toBeUndefined()
+        else expect(m.feed, 'a shared fed Link carries its priced machine feed').toBeGreaterThan(0)
+      }
+      for (const m of finish) expect(m.feed).toBeUndefined()
       for (const m of others) expect(m.feed, `${m.role} carries its own feed`).toBeGreaterThan(0)
     }, 120_000)
   }

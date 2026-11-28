@@ -28,7 +28,7 @@ const controlText = textFor('control-screens-not-probing')
 // reference (MacroEditor.tsx's `macro-editor-api-list`) read from - a new
 // entry in MACRO_API fails to compile here until it is described once.
 
-import { CircleHelp, X } from 'lucide-react'
+import { CircleHelp, X } from './controlIcons'
 import { MACRO_API } from '../../lib/machine/macros/macroRuntime'
 import { MACRO_EXAMPLES } from '../../lib/machine/macros/macroExamples'
 

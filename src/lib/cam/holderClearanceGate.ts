@@ -16,6 +16,8 @@ import type { Tool, ToolHolder, ToolpathMove } from '../../types'
 import { formatPosition, positionNumber } from '../machine/positionFrames'
 import {
   buildSolidColumns,
+  meshInsideProtectedIsland,
+  isClosedClearanceMesh,
   createClearSpaceStockEnvelope,
   buildClearSpaceSolidColumns,
   checkHolderAndShankClearance,
@@ -27,14 +29,19 @@ import {
   type ReachStop,
   type SolidColumns,
   type ClearSpaceCandidateSweep,
+  type ClearSpaceReplayRegion,
 } from './holderClearance'
 import { createStockState, type StockState } from './stockState'
-import type { ChamferWorkerPayload, ToolpathStockBlock } from './types'
+import { usableCutRegions, type CutRegion, type EarlierPocketCut } from './earlierCutRegions'
+import type { ProfileEntryInputs, ToolpathStockBlock } from './types'
 
-/** WO-2754: obstacle preparation for the opt-in policy only. Existing trim and
+type HolderClearanceInputsForProfile = { opId: string; setupId: string; tool: Tool; holder?: ToolHolder; stockBlock?: ToolpathStockBlock }
+
+/** Shared profile obstacle preparation (originally WO-2754). Existing trim and
  * fallback consumers keep their semantics. Replay and loaded stock are both
  * conservative retained-material envelopes tied to this dispatch. */
-export function prepareChamferClearSpace(payload: ChamferWorkerPayload): {
+export function prepareProfileClearSpace(payload: ProfileEntryInputs & HolderClearanceInputsForProfile, certifyHorizontalArcs = false,
+  replayRegion?: ClearSpaceReplayRegion): {
   input?: Omit<ClearSpaceCandidateSweep, 'from' | 'to'>; reason?: string; notices: string[]
 } {
   const notices: string[] = []
@@ -56,16 +63,52 @@ export function prepareChamferClearSpace(payload: ChamferWorkerPayload): {
     }
   }
   const stock = createClearSpaceStockEnvelope({ minX: block.min.x, minY: block.min.y, minZ: block.min.z,
-    maxX: block.max.x, maxY: block.max.y, maxZ: block.max.z }, 0.25, MAX_STOCK_COLUMNS,
-    payload.clearSpacePredecessors ?? [])
+    maxX: block.max.x, maxY: block.max.y, maxZ: block.max.z }, 0.1, 1_500_000,
+    payload.clearSpacePredecessors ?? [], certifyHorizontalArcs, replayRegion)
   const readableColumns = (mesh: ClearanceMesh): SolidColumns | null => {
-    const columns = buildClearSpaceSolidColumns(mesh)
+    // Enclose only the query region: the grid is sized by the region, not the whole fixture.
+    const columns = buildClearSpaceSolidColumns(mesh, undefined, undefined, replayRegion)
     return columns && columns.spanZ.length > 0 ? columns : null
   }
-  const part = payload.clearancePart ? readableColumns(payload.clearancePart) : null
-  if (payload.clearancePart && !part) return fail('The part mesh could not be conservatively enclosed as a closed boundary.')
+  // A mesh wholly outside the query region cannot meet any sweep inside it, so
+  // it is never enclosed: Generate time stays proportional to what is queried.
+  const near = (mesh: ClearanceMesh) => {
+    if (!replayRegion || !Object.values(replayRegion).every(Number.isFinite)) return true
+    const p = mesh.positions
+    if (p.length < 9 || p.length % 3 !== 0) return true // invalid meshes still fail below
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (let i = 0; i < p.length; i += 3) {
+      if (![p[i], p[i + 1], p[i + 2]].every(Number.isFinite)) return true
+      if (p[i] < minX) minX = p[i]; if (p[i] > maxX) maxX = p[i]
+      if (p[i + 1] < minY) minY = p[i + 1]; if (p[i + 1] > maxY) maxY = p[i + 1]
+    }
+    const disjoint = maxX < replayRegion.minX || minX > replayRegion.maxX || maxY < replayRegion.minY || minY > replayRegion.maxY
+    // Only a readable closed boundary may be culled. Invalid local indices or
+    // open independent parts still reach the ordinary preparation refusal.
+    return !disjoint || !isClosedClearanceMesh(mesh)
+  }
+  const protectedParts: ClearanceMesh[] = []
+  const keepOuts: ClearanceMesh[] = (payload.workholding ?? []).filter(near)
+  for (const mesh of (payload.entryKeepOuts ?? []).filter(near)) {
+    if (payload.entryProtectedIslands?.some(loop => meshInsideProtectedIsland(mesh, loop))) protectedParts.push(mesh)
+    else keepOuts.push(mesh)
+  }
+  // Retain independent finished parts even when fully inside the stock. Merge
+  // both existing part sources; one must never shadow another protected body.
+  const parts = [payload.entryPart, payload.clearancePart, ...(payload.entryParts ?? []), ...protectedParts]
+    .filter((mesh): mesh is ClearanceMesh => !!mesh && near(mesh))
+  const positions: number[] = [], indices: number[] = []
+  for (const mesh of parts) {
+    if (!isClosedClearanceMesh(mesh)) return fail('An independent part mesh is not a closed locally indexed boundary.')
+    const base = positions.length / 3
+    for (let i = 0; i < mesh.positions.length; i++) positions.push(mesh.positions[i])
+    for (let i = 0; i < mesh.indices.length; i++) indices.push(mesh.indices[i] + base)
+  }
+  const partMesh = parts.length ? { positions, indices } : undefined
+  const part = partMesh ? readableColumns(partMesh) : null
+  if (partMesh && !part) return fail('The part mesh could not be conservatively enclosed as a closed boundary.')
   const workholding: SolidColumns[] = []
-  for (const mesh of payload.workholding ?? []) {
+  for (const mesh of keepOuts) {
     const columns = readableColumns(mesh)
     if (!columns) return fail('A resolved workholding mesh could not be conservatively enclosed as a closed boundary.')
     workholding.push(columns)
@@ -73,10 +116,15 @@ export function prepareChamferClearSpace(payload: ChamferWorkerPayload): {
   if (part || workholding.length > 0) notices.push('Chamfer clear-space: mesh obstacles use triangle-overlapped column enclosures; sloping faces and gaps between stacked spans may be conservatively filled.')
   notices.push(`Chamfer clear-space: checked against the ${evidence.stockSource === 'prior-result-envelope'
     ? 'prior-result' : 'loaded-stock'} retained-material envelope; unrepresented removals remain material.`)
-  if (!payload.clearancePart) notices.push('Chamfer clear-space: no separate part mesh was supplied; material proof is limited to the dispatched stock envelope and available workholding.')
+  if (!partMesh) notices.push('Chamfer clear-space: no separate part mesh was supplied; material proof is limited to the dispatched stock envelope and available workholding.')
   return { input: { tool: payload.tool, holder: payload.holder, stock, part: part ?? undefined, workholding,
+    workholdingAllowanceMm: payload.clearanceAllowanceMm !== undefined && Number.isFinite(payload.clearanceAllowanceMm) && payload.clearanceAllowanceMm >= 0
+      ? payload.clearanceAllowanceMm : DEFAULT_CLEARANCE_ALLOWANCE_MM,
     evidence: { stock: 'retained-envelope', frame: 'world', workholding: 'complete' } }, notices }
 }
+
+/** Compatibility name for existing integrations. */
+export const prepareChamferClearSpace = prepareProfileClearSpace
 
 export type HolderClearanceGateStatus = 'clear' | 'collision' | 'not-checked'
 
@@ -537,6 +585,9 @@ export interface ToolReachInputs {
    *  stock as loaded IS the remaining stock - not a stand-in for it, and the
    *  console does not caveat it as one. Absent/false keeps today's caveat. */
   readonly noEarlierOperations?: boolean
+  /** LATER-78: the earlier Pockets of the setup - their picks and the floor they clear
+   *  to, in the SAME frame as the moves: the part model of a 2D job. Sent with a Chamfer only. */
+  readonly earlierPockets?: readonly EarlierPocketCut[]
   /** Operator-set clearance, mm. Absent or invalid = DEFAULT_CLEARANCE_ALLOWANCE_MM. */
   readonly clearanceAllowanceMm?: number
   /** WO-1575. Vises, jaws and clamps, one triangle mesh each, in the SAME frame as
@@ -552,6 +603,15 @@ export interface ToolReachInputs {
    *  not carry one (the 2D worker's request payload may not) - the stop is
    *  then said without a frame rather than guessing one. */
   readonly wcsLabel?: string
+  /** P1-126 (Chamfer): the chamfer's top face, in the moves' frame. Material in the
+   *  REAL remaining stock above it is not this cut's, so the cutter keeps the allowance
+   *  from it. Ignored when only the stock as loaded is known: that stand-in still holds
+   *  the top an earlier Face removes. */
+  readonly cutterStockAboveZ?: number
+  /** P1-126: how far below that face the Chamfer cuts (width + tip offset); see ToolReachCheck. */
+  readonly cutterStockBandDepthMm?: number
+  /** LATER-78 (Chamfer): the earlier Pockets' cleared regions (see ToolReachCheck). */
+  readonly cutterStockCutRegions?: readonly CutRegion[]
 }
 
 export type { ClearanceMesh }
@@ -578,7 +638,9 @@ export interface EmptyVisitOption {
   readonly dropEmptyVisits?: boolean
 }
 
-export interface ToolReachGateInput extends HolderClearanceGateInput, ToolReachInputs, EmptyVisitOption {}
+export interface ToolReachGateInput extends HolderClearanceGateInput, ToolReachInputs, EmptyVisitOption {
+  readonly linking?: {entryType?: string}
+}
 
 /**
  * WO-1683: the fact a reach-trimmed operation carries on itself (its tree row
@@ -591,6 +653,19 @@ export interface OperationReachShortfall {
   readonly reachedZ: number
   readonly askedZ: number
   readonly uncutMm: number
+  /** Rule 11 (11-14): what stopped the first cut, so every surface names the true remedy - the
+   *  same words as the console line: 'reach' (holder or shank: a tool with a longer reach),
+   *  'fit' (the cutter itself would cut the part beside the cut: a cutter that fits beside the
+   *  part), 'workholding' (a setup that holds the part clear of this spot). */
+  readonly blocker?: ReachShortfallBlocker
+}
+
+export type ReachShortfallBlocker = 'reach' | 'fit' | 'workholding'
+
+/** The one reading of a stop's blocker that the console line, the shortfall and every remedy share. */
+function reachBlockerOf(stop: ReachStop): ReachShortfallBlocker {
+  if (stop.blocker.obstacle === 'workholding') return 'workholding'
+  return stop.blocker.component === 'cutter' ? 'fit' : 'reach'
 }
 
 export interface ToolReachGateResult {
@@ -625,6 +700,32 @@ function partCellMm(partToleranceMm: number | undefined): number {
     return DEFAULT_PART_CELL_MM
   }
   return Math.max(DEFAULT_PART_CELL_MM, partToleranceMm * Math.SQRT2)
+}
+
+type ReachGeometryInput = Pick<ToolReachInputs,'clearancePart'|'partToleranceMm'|'workholding'>
+export interface PreparedReachGeometry {
+  readonly source: ReachGeometryInput
+  readonly part: SolidColumns | null
+  readonly workholding: readonly (SolidColumns | null)[]
+}
+/** Request-local preparation only. No moves, stock, tool or messages are cached. */
+export function prepareReachGeometry(source: ReachGeometryInput): PreparedReachGeometry {
+  // Snapshot the certificate as well as the columns, even on workerless hosts.
+  const mesh=(m:ClearanceMesh):ClearanceMesh=>({positions:Float64Array.from(m.positions),indices:Float64Array.from(m.indices)})
+  const saved={...source,clearancePart:source.clearancePart && mesh(source.clearancePart),workholding:source.workholding?.map(mesh)}
+  return {source:saved,part:saved.clearancePart ? buildSolidColumns(saved.clearancePart,partCellMm(saved.partToleranceMm)) : null,
+    workholding:(saved.workholding ?? []).map(m=>buildSolidColumns(m))}
+}
+function matchesReachGeometry(input:ReachGeometryInput, prepared:PreparedReachGeometry):boolean {
+  const array=(a:ArrayLike<number>,b:ArrayLike<number>)=>{
+    if(a.length!==b.length)return false
+    for(let i=0;i<a.length;i++)if(!Object.is(a[i],b[i]))return false
+    return true
+  }
+  const mesh=(a:ClearanceMesh|undefined,b:ClearanceMesh|undefined):boolean=>a===undefined || b===undefined ? a===b : array(a.positions,b.positions) && array(a.indices,b.indices)
+  const a=input.workholding ?? [],b=prepared.source.workholding ?? []
+  return Object.is(partCellMm(input.partToleranceMm),partCellMm(prepared.source.partToleranceMm)) &&
+    mesh(input.clearancePart,prepared.source.clearancePart) && a.length===b.length && a.every((m,i)=>mesh(m,b[i]))
 }
 
 /** WO-1683: a stop's position, framed through the one formatter (positionFrames.ts)
@@ -672,7 +773,7 @@ function reachShortfallOf(
   const reachedZ = deepestCutZ(trimmedMoves)
   if (askedZ === undefined || reachedZ === undefined) return undefined
   const uncutMm = stops.reduce((sum, stop) => sum + stop.uncutMm, 0)
-  return { reachedZ, askedZ, uncutMm }
+  return { reachedZ, askedZ, uncutMm, blocker: reachBlockerOf(stops[0]) }
 }
 
 /**
@@ -681,6 +782,14 @@ function reachShortfallOf(
  * what was asked, the remedy. Every position names its frame when the caller
  * supplied one.
  */
+/** The owner 11-14 (never fail silently): name the tool that falls short and by how much, so the
+ *  operator can pick one fit for the depth. Empty when the tool has no name or nothing is short. */
+function reachGap(toolName: string | undefined, shortfall: OperationReachShortfall): string {
+  const short = shortfall.reachedZ - shortfall.askedZ
+  const name = toolName?.trim()
+  return name && short > 0 ? ` (${name} is ${short.toFixed(2)} mm short of the depth; choose a tool that reaches it)` : ''
+}
+
 function stoppedShortSummary(
   operation: string,
   stops: readonly ReachStop[],
@@ -688,16 +797,18 @@ function stoppedShortSummary(
   allowanceMm: number,
   stockLabel: string,
   wcsLabel: string | undefined,
+  toolName?: string,
 ): string {
   const first = stops[0]
-  const fixture = first.blocker.obstacle === 'workholding'
+  const kind = reachBlockerOf(first)
+  const fixture = kind === 'workholding'
   const obstacle = fixture
     ? 'the workholding'
     : first.blocker.obstacle === 'part'
       ? 'the part'
       : stockLabel
-  const reason = first.blocker.component === 'cutter' && !fixture
-    ? 'the cutter would cut into the part above or beside this cut'
+  const reason = kind === 'fit'
+    ? 'the cutter would cut into the part above, beside or below this cut'
     : `the ${first.blocker.component} would come within ${formatAllowanceMm(allowanceMm)} mm of ${obstacle}`
   const where = first.stoppedAt
     ? `cut stopped at ${place(first.stoppedAt, wcsLabel)}`
@@ -707,9 +818,9 @@ function stoppedShortSummary(
     : 'to the end of the path'
   const remedy = fixture
     ? 'a setup that holds the part clear of this spot cuts the rest'
-    : first.blocker.component === 'cutter'
+    : kind === 'fit'
       ? 'a cutter that fits beside the part cuts the rest'
-      : 'a tool with a longer reach cuts the rest'
+      : 'a tool with a longer reach cuts the rest' + reachGap(toolName, shortfall)
   const stopCount = stops.length > 1 ? ` (${stops.length} stops)` : ''
   return (
     `${operation}: ${where} - ${reason}${stopCount}. ${shortfall.uncutMm.toFixed(1)} mm of cutting path ` +
@@ -742,7 +853,10 @@ export function dropEmptyReachVisits(moves: readonly ToolpathMove[]): { moves: r
   for (const move of moves) if (Number.isFinite(move.z) && move.z > top) top = move.z
   if (!Number.isFinite(top)) return { moves, dropped: 0 }
   const atTop = (move: ToolpathMove): boolean => move.z >= top - VISIT_TOP_EPS_MM
-  const cutsNothing = (move: ToolpathMove, previous: ToolpathMove): boolean => isNonCuttingTraverse(move) ||
+  // Architect 11-14 (Fix A): since #1073 the trim re-enters by an entry ramp, not a straight
+  // plunge, so a visit whose only feed moves are its entry ramp(s) cuts nothing either.
+  const idle = (move: ToolpathMove): boolean => isNonCuttingTraverse(move) || (move.type === 'feed' && move.role === 'ramp')
+  const cutsNothing = (move: ToolpathMove, previous: ToolpathMove): boolean => idle(move) ||
     (move.type === 'feed' && move.x === previous.x && move.y === previous.y && move.z < previous.z)
   const out: ToolpathMove[] = []
   let dropped = 0
@@ -755,13 +869,13 @@ export function dropEmptyReachVisits(moves: readonly ToolpathMove[]): { moves: r
     while (back < moves.length && !atTop(moves[back])) back++
     const after = moves[back + 1]
     let empty = back > index + 1 && back < moves.length &&
-      (after === undefined || (isNonCuttingTraverse(after) && atTop(after)))
+      (after === undefined || (idle(after) && atTop(after)))
     for (let k = index + 1; empty && k <= back; k++) empty = cutsNothing(moves[k], moves[k - 1])
     if (!empty) { index++; continue }
     dropped++
     // The rapids at the top that only flew over to this visit go too, so the
     // path leaves the last place it was at the top in one straight traverse.
-    while (out.length >= 2 && isNonCuttingTraverse(out[out.length - 1]) && atTop(out[out.length - 1]) &&
+    while (out.length >= 2 && idle(out[out.length - 1]) && atTop(out[out.length - 1]) &&
       atTop(out[out.length - 2])) out.pop()
     index = back + 1
   }
@@ -774,7 +888,7 @@ export function dropEmptyReachVisits(moves: readonly ToolpathMove[]): { moves: r
  * within the allowance of the part or the remaining stock. Nothing is refused;
  * every stop is said in words.
  */
-export function trimToolpathToToolReach(input: ToolReachGateInput): ToolReachGateResult {
+export function trimToolpathToToolReach(input: ToolReachGateInput, prepared?: PreparedReachGeometry): ToolReachGateResult {
   const { operation, moves, tool, holder, stockBlock } = input
   const requested = input.clearanceAllowanceMm
   const allowanceMm = requested !== undefined && Number.isFinite(requested) && requested >= 0
@@ -784,13 +898,14 @@ export function trimToolpathToToolReach(input: ToolReachGateInput): ToolReachGat
   const caveats: string[] = []
   if (moves.length === 0) return { moves, notices, stops: [], allowanceMm, uncheckedLimits: [] }
 
-  const part = input.clearancePart ? buildSolidColumns(input.clearancePart, partCellMm(input.partToleranceMm)) : null
+  const reuse = prepared && matchesReachGeometry(input,prepared) ? prepared : undefined
+  const part = reuse ? reuse.part : input.clearancePart ? buildSolidColumns(input.clearancePart, partCellMm(input.partToleranceMm)) : null
   if (input.clearancePart && !part) {
     notices.push(`${operation}: the part shape could not be read, so the tool was kept clear of the stock only.`)
   }
   const workholding: SolidColumns[] = []
-  for (const mesh of input.workholding ?? []) {
-    const columns = buildSolidColumns(mesh)
+  for (const [i,mesh] of (input.workholding ?? []).entries()) {
+    const columns = reuse ? reuse.workholding[i] : buildSolidColumns(mesh)
     if (columns) workholding.push(columns)
     else notices.push(`${operation}: a workholding shape could not be read, so the tool was not kept clear of it.`)
   }
@@ -834,19 +949,23 @@ export function trimToolpathToToolReach(input: ToolReachGateInput): ToolReachGat
 
   const result = trimToolpathToAssemblyReach({
     moves, tool, holder, part, stock, workholding, allowanceMm, plungeRate: input.plungeRate,
+    operatorPlunge:input.linking?.entryType==='plunge',
+    ...(stock === input.remainingStock && input.cutterStockAboveZ !== undefined
+      ? { cutterStockAboveZ: input.cutterStockAboveZ, cutterStockBandDepthMm: input.cutterStockBandDepthMm ?? 0,
+        cutterStockCutRegions: usableCutRegions(input.cutterStockCutRegions) } : {}),
+    // WO-3048: what the trim left with nothing to cut goes, when the caller asks. Inside the
+    // trim, so the travel that stays is proved on the moves that stay (spec S1).
+    ...(input.dropEmptyVisits === true ? { dropEmptyVisits: (list: readonly ToolpathMove[]) => dropEmptyReachVisits(list).moves } : {}),
   })
   for (const warning of result.warnings) caveats.push(`${operation}: ${asClause(warning)}`)
-  // WO-3048: what the trim left with nothing to cut goes, when the caller asks.
-  const trimmedMoves = input.dropEmptyVisits === true && result.stops.length > 0
-    ? dropEmptyReachVisits(result.moves).moves
-    : result.moves
+  const trimmedMoves = result.moves
   const shortfall = reachShortfallOf(moves, trimmedMoves, result.stops)
   // WO-1571: every operation in the app now takes this path, so a caveat is said
   // on the app console only beside the stop it qualifies. A path nothing stopped
   // leaves the console quiet and hands its caveats to the developer console.
   // WO-1683: every stop of this generate is ONE console line, not one per stop.
   const stopSummary = shortfall
-    ? [stoppedShortSummary(operation, result.stops, shortfall, allowanceMm, stockLabel, input.wcsLabel)]
+    ? [stoppedShortSummary(operation, result.stops, shortfall, allowanceMm, stockLabel, input.wcsLabel, input.tool.name)]
     : []
   if (stopSummary.length > 0) notices.push(...caveats, ...stopSummary)
   return {
@@ -859,13 +978,95 @@ export function trimToolpathToToolReach(input: ToolReachGateInput): ToolReachGat
   }
 }
 
+/** A travel proposal must not make the existing reach guard invent a cutting
+ * re-entry. Prepare its obstacles once and reuse the production assembly check;
+ * remaining-stock removal is proved separately by the shared link contract. */
+export function profileLinkTravelCheck(input: ToolReachGateInput):
+  (from: {x:number;y:number;z:number}, route: readonly {x:number;y:number;z:number}[]) => boolean {
+  const part = input.clearancePart ? buildSolidColumns(input.clearancePart, partCellMm(input.partToleranceMm)) : null
+  const workholding = (input.workholding ?? []).map(mesh => buildSolidColumns(mesh))
+  const unreadable = !!input.clearancePart && !part || workholding.some(columns => !columns)
+  const requested = input.clearanceAllowanceMm
+  const allowanceMm = requested !== undefined && Number.isFinite(requested) && requested >= 0
+    ? requested : DEFAULT_CLEARANCE_ALLOWANCE_MM
+  const block = input.stockBlock
+  const stock = isUsableStockState(input.remainingStock) ? input.remainingStock
+    : isUsableBlock(block) ? createStockState({minX:block.min.x,minY:block.min.y,minZ:block.min.z,
+      maxX:block.max.x,maxY:block.max.y,maxZ:block.max.z},
+    CELL_FRACTION_OF_SMALLEST_RADIUS * (smallestComponentRadiusMm(input.tool,input.holder) ?? 1), MAX_STOCK_COLUMNS)
+    : undefined
+  return (from, route) => {
+    if (unreadable) return false
+    const moves: ToolpathMove[] = [from,...route].map(p => ({...p,type:'rapid',role:'rapid'}))
+    const result = trimToolpathToAssemblyReach({moves, tool:input.tool,holder:input.holder,part,stock,
+      workholding:workholding as SolidColumns[],allowanceMm,plungeRate:input.plungeRate})
+    return !result.trimmed
+  }
+}
+
+/**
+ * Spec S1: the setup's modelled workholding as the shared linker's proof port
+ * (kernel/linking/workholdingProof). The answer is the reach stage's whole-assembly check
+ * (cutter, neck, shank and holder) against the fixtures alone. A route that stays above every fixture's top, or whose widest assembly radius
+ * plus the allowance never reaches a fixture's footprint box, is clear without it; the
+ * columns are only built for a route that comes near. Undefined: nothing is modelled.
+ */
+export function linkWorkholdingProof(input: ToolReachGateInput):
+  { clear(from: {x:number;y:number;z:number}, route: readonly {x:number;y:number;z:number}[]): boolean } | undefined {
+  const meshes = input.workholding ?? []
+  if (meshes.length === 0) return undefined
+  const boxes = meshes.map(mesh => {
+    const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }
+    for (let i = 0; i + 2 < mesh.positions.length; i += 3) {
+      const x = mesh.positions[i], y = mesh.positions[i + 1], z = mesh.positions[i + 2]
+      if (x < box.minX) box.minX = x
+      if (x > box.maxX) box.maxX = x
+      if (y < box.minY) box.minY = y
+      if (y > box.maxY) box.maxY = y
+      if (z > box.maxZ) box.maxZ = z
+    }
+    return box
+  })
+  const requested = input.clearanceAllowanceMm
+  const allowanceMm = requested !== undefined && Number.isFinite(requested) && requested >= 0 ? requested : DEFAULT_CLEARANCE_ALLOWANCE_MM
+  // One grid cell of slack on top of the allowance: the columns enclose the mesh conservatively.
+  const reach = Math.max(input.tool.diameter / 2, largestComponentRadiusMm(input.tool, input.holder)) + allowanceMm + 1
+  // Workholding only: stock is the linker's own proof, and the part and holder against the
+  // stock stay with the reach stage. So a fixture the route never comes near changes nothing.
+  let columns: (SolidColumns | null)[] | undefined
+  const full = (from: {x:number;y:number;z:number}, route: readonly {x:number;y:number;z:number}[]): boolean => {
+    columns ??= meshes.map(mesh => buildSolidColumns(mesh))
+    if (columns.some(c => !c)) return false
+    const moves: ToolpathMove[] = [from, ...route].map(p => ({ x: p.x, y: p.y, z: p.z, type: 'rapid', role: 'rapid' }))
+    return !trimToolpathToAssemblyReach({ moves, tool: input.tool, holder: input.holder, part: null, stock: undefined,
+      workholding: columns as SolidColumns[], allowanceMm, plungeRate: input.plungeRate }).trimmed
+  }
+  return { clear(from, route) {
+    let near = false, a = from
+    for (const b of route) {
+      const low = Math.min(a.z, b.z)
+      for (const box of boxes) {
+        if (!Number.isFinite(box.maxZ)) { near = true; break }
+        if (low > box.maxZ + allowanceMm + 1) continue
+        if (Math.max(a.x, b.x) + reach < box.minX || Math.min(a.x, b.x) - reach > box.maxX ||
+            Math.max(a.y, b.y) + reach < box.minY || Math.min(a.y, b.y) - reach > box.maxY) continue
+        near = true; break
+      }
+      if (near) break
+      a = b
+    }
+    return !near || full(from, route)
+  } }
+}
+
 /**
  * WO-1575. The 3D operations' spelling of trimToolpathToToolReach: the same trim,
  * the same words, with the block as loaded given as a cam3d box (flat
  * minX..maxZ, in the part's display-local frame the moves live in).
  */
 export function trimToolpathToToolReachFor3d(
-  input: HolderClearanceGate3dInput & ToolReachInputs & EmptyVisitOption,
+  input: HolderClearanceGate3dInput & ToolReachInputs & EmptyVisitOption & { readonly linking?: { entryType?: string } },
+  prepared?: PreparedReachGeometry,
 ): ToolReachGateResult {
   const { stockBounds, ...rest } = input
   return trimToolpathToToolReach({
@@ -878,5 +1079,5 @@ export function trimToolpathToToolReachFor3d(
           },
         }
       : {}),
-  })
+  }, prepared)
 }

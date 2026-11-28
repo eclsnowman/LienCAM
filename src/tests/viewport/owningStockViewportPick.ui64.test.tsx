@@ -35,9 +35,9 @@ vi.mock('../../lib/viewport/CNCViewport', () => {
     'restoreSelectedPartAfterSceneRestore', 'resumeRender', 'saveCameraState',
     'setAxesVisible', 'setBrepPickMode', 'setMoveSelectCallback',
     'setCameraChangeHandler', 'setGridSpacing', 'setGridVisible',
-    'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible',
+    'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible', 'setToolPartsVisible', 'setFixturesVisible',
     'setPartProjectedLoops', 'setPartTransform', 'setSectionView',
-    'setSeedOutlineVisible', 'setSelectedPart', 'setShadingMode', 'setSketchDocumentPort',
+    'setSeedOutlineVisible', 'setSelectedPart', 'setSelectionHighlightHidden', 'setShadingMode', 'setSketchDocumentPort',
     'setSketchEditingLayer', 'setSketchMenuPort', 'setSketchOverlayHost',
     'setSetupSupportPlane', // WO-227 (8381d758): setup fixture support planes
     'setSketchUndoSink', 'setStockVisible', 'setToolpathVisible', 'setWCSOrigin',

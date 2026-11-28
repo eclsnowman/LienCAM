@@ -11,6 +11,9 @@
 import { TTFLoader } from 'three/examples/jsm/loaders/TTFLoader.js'
 import { FontLoader } from 'three/examples/jsm/loaders/FontLoader.js'
 import { originalFileFromBytes, type OriginalFile } from '../import/originalFile'
+import { textFor } from '../../i18n'
+
+const FONT_GLYPHS_REFUSAL = 'FontGlyphsRefusal'
 
 /** The store embeds/clones the typeface verbatim, but projects only its family
  * and typeface fields. Namespaced metadata therefore travels through BOTH the
@@ -103,7 +106,9 @@ function assertRendersUsableGlyphs(font: ReturnType<FontLoader['parse']>): void 
       detail = ` (${(err as Error).message})`
     }
   }
-  throw new Error(`font does not render usable glyphs${detail}`)
+  const refusal = new Error(`font does not render usable glyphs${detail}`)
+  refusal.name = FONT_GLYPHS_REFUSAL
+  throw refusal
 }
 
 /**
@@ -118,6 +123,22 @@ function assertRendersUsableGlyphs(font: ReturnType<FontLoader['parse']>): void 
  */
 export async function importFontFile(file: File): Promise<ImportedFontRecord> {
   const buf = await file.arrayBuffer()
+  const lower = file.name.toLowerCase()
+  if (!lower.endsWith('.json') && !lower.endsWith('.ttf') && !lower.endsWith('.otf')) {
+    throw new Error(`Unsupported font file "${file.name}" (use .ttf, .otf or .json)`)
+  }
+  // P11-1: a damaged, cut-short or wrong file reached the operator as the raw
+  // parser error (JSON, DataView bounds, call stack). The glyph check's own
+  // refusal (assertRendersUsableGlyphs) still says what it found.
+  try {
+    return await readFontFile(file, buf)
+  } catch (error) {
+    if (error instanceof Error && error.name === FONT_GLYPHS_REFUSAL) throw error
+    throw new Error(textFor('hostile-input.p11-1')('fontFileUnreadable', { name: file.name }))
+  }
+}
+
+async function readFontFile(file: File, buf: ArrayBuffer): Promise<ImportedFontRecord> {
   const lower = file.name.toLowerCase()
   if (lower.endsWith('.json')) {
     const typeface = JSON.parse(new TextDecoder().decode(buf))

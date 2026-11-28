@@ -28,6 +28,7 @@
 //     reachable. They are contracts, not crash paths.
 import { useText, textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
+import { dagParamLookup } from '../../../doc/params/driven'
 import { useSyncExternalStore } from 'react'
 import * as THREE from 'three'
 
@@ -41,6 +42,10 @@ import { constraintKindLabel, planConstraintForSelection } from '../../../lib/sk
 import { solveSketchOnWrapper } from '../../../lib/sketch/solver/gcsMapping'
 import { groupIntoBlock, explodeBlock, setBlockScale, setBlockRotationDeg, insertInstanceOfBlock } from '../../../lib/sketch/blocks'
 import { isInjectedSketchAnchorId } from '../../../lib/sketch/sketchAnchors'
+import { addSketchLayer, makeSketchLayer, moveEntitiesToLayer } from '../../../lib/sketch/layers'
+import type { SketchLayer } from '../../../lib/sketch/types'
+import type { SketchHostItem, SketchHostMenu, SketchSelectionSubmenu } from '../../../lib/sketch/sketcher/overlays/port'
+import { newSketchLayer } from '../../../ui2/model/sketchLayers'
 import { measureChamferSetbacks } from '../../../lib/sketch/tools/theoreticalCorner'
 import { signedAngleEditValue } from '../../../lib/sketch/tools/dimTool'
 import type { PlaneFrame } from '../../../sketch3d/planeMath'
@@ -48,7 +53,12 @@ import { localToWorld } from '../../../sketch3d/planeMath'
 import type { SceneRuntime } from '../sceneRuntime'
 import { sketchSessionStore, type SketchSessionState } from './sketchSessionStore'
 import { resolveSolverAvailability, unverifiableApplyNotice } from './solverAvailability'
-import { workbenchSketchDocumentPort, hasWorkbenchDimensionPlacement, settleWorkbenchDimensionPlacement } from './workbenchSketchDocumentPort'
+import {
+  workbenchSketchDocumentPort, hasWorkbenchDimensionPlacement, settleWorkbenchDimensionPlacement, commitWorkbenchSketchEdit,
+  patchWorkbenchTextEdit, repaintTextEdit,
+} from './workbenchSketchDocumentPort'
+import type { SketchTextEntity, TextPathAlign } from '../../../lib/sketch/types'
+import { cssZoomOf } from '../inview/cssZoom'
 
 /** The package's hooks, supplied by the host. Named `useSessionValue`, not `sel`: it IS a custom
  *  hook, and `rules-of-hooks` says so. */
@@ -100,7 +110,11 @@ export function createWorkbenchOverlaySurface(opts: WorkbenchOverlaySurfaceOptio
       // it does today; computed anyway so a future toolbar gutter cannot silently offset every label.
       const cRect = canvas.getBoundingClientRect()
       const hRect = container.getBoundingClientRect()
-      return { x: canvasPt.x + (cRect.left - hRect.left), y: canvasPt.y + (cRect.top - hRect.top) }
+      // projectToCanvas and the rects answer in screen px, but the overlays are laid out inside the
+      // New UI shell's CSS zoom (Auto 1.5 at 3840): divide, or every label and value box lands 1.5x
+      // off its geometry (in-view handles B11; B9 fixed the same thing for the handles)
+      const zoom = cssZoomOf(container)
+      return { x: (canvasPt.x + (cRect.left - hRect.left)) / zoom, y: (canvasPt.y + (cRect.top - hRect.top)) / zoom }
     },
     getLastSketchCursor: () => getLastCursor(),
   }
@@ -160,6 +174,63 @@ function applyWithVerdict(next: Sketch, addedIds: string[], label: string): bool
 
 // ---- THE PORT ----------------------------------------------------------------------------------
 
+/** On a selection: Move to layer >, the sketch's layers by colour plus New layer..., each one undo
+ *  step through the same layer edit the Layers list uses (moveEntitiesToLayer). */
+function moveToLayerSubmenus(selectedIds: readonly string[]): readonly SketchSelectionSubmenu[] {
+  const sketch = sketchSessionStore.getState().sketch
+  if (sketch === null || !Array.isArray(sketch.layers) || sketch.layers.length === 0) return []
+  const items = new Set(selectedIds)
+  const picked = sketch.entities.filter((e) => items.has(e.id) && !isInjectedSketchAnchorId(e.id))
+  if (picked.length === 0) return []
+  const t = textFor('ui2-design.layers')
+  const moveTo = (layerId: string, withLayer?: SketchLayer): void => {
+    const live = sketchSessionStore.getState().sketch
+    if (live === null) return
+    const added = withLayer === undefined ? { ok: true as const, sketch: live } : addSketchLayer(live, withLayer, { makeCurrent: false })
+    if (!added.ok) { sketchSessionStore.getDeps()?.notice(added.message, 'warning'); return }
+    const ids = selectedIds.filter((id) => added.sketch.entities.some((e) => e.id === id && (e.layerId ?? added.sketch.currentLayerId) !== layerId))
+    const moved = moveEntitiesToLayer(added.sketch, ids, layerId)
+    if (moved.ok) commitWorkbenchSketchEdit(moved.sketch)
+    else sketchSessionStore.getDeps()?.notice(moved.message, 'warning')
+  }
+  const used = new Set(sketch.layers.map((l) => l.name))
+  let n = sketch.layers.length + 1
+  while (used.has(t('newLayerName', { n }))) n++
+  const fresh = makeSketchLayer(crypto.randomUUID(), t('newLayerName', { n }))
+  return [{
+    id: 'move-to-layer',
+    label: t('moveToLayer'),
+    items: [
+      ...sketch.layers.map((l) => ({ id: l.id, label: l.name, color: l.color, run: () => moveTo(l.id) })),
+      { id: 'new-layer', label: t('newLayerEllipsis'), run: () => moveTo(fresh.id, fresh) },
+    ],
+  }]
+}
+
+/** More than one way in (11-02): a right-click on empty space also offers New layer (the Layers
+ *  panel's) and Show constraints (the Constrain menu's). */
+function emptySpaceItems(): readonly SketchHostItem[] {
+  const layers = textFor('ui2-design.layers')
+  const own = textFor('ui2-sketch.wo3299')
+  const tips = textFor('ui2-ribbon-menu.m3')
+  return [
+    { id: 'new-layer', label: layers('newLayer'), run: () => newSketchLayer() },
+    { id: 'show-constraints', label: own('glyphs'), hint: tips('hints.sketch_glyphs'), checked: sketchSessionStore.getState().glyphsVisible, run: () => sketchSessionStore.toggleGlyphsVisible() },
+  ]
+}
+
+/** B-03: one text property change from the anchor pill. */
+function patchTextById(id: string, patch: Partial<SketchTextEntity>): void {
+  const { sketch, textEditId } = sketchSessionStore.getState()
+  if (sketch === null) return
+  if (textEditId === id) { patchWorkbenchTextEdit(patch); return }
+  if (!sketch.entities.some((e) => e.id === id && e.kind === 'text')) return
+  commitWorkbenchSketchEdit({
+    ...sketch,
+    entities: sketch.entities.map((e) => (e.id === id && e.kind === 'text' ? { ...e, ...patch } : e)),
+  })
+}
+
 export const workbenchOverlaysPort: SketcherOverlaysPort = {
   // ==== Reactive reads (called in render; the host's own reactivity) ============================
 
@@ -174,14 +245,22 @@ export const workbenchOverlaysPort: SketcherOverlaysPort = {
   useSelectedIds: (): string[] => useSessionValue((s) => s.selectedIds),
   // 5
   useDimEditor: (): SketchDimEditorState | null => useSessionValue((s) => s.dimEditor),
-  // 6. NAMED INERT: the workbench arms no text tool, so nothing ever opens a text edit.
+  // B-04 slice 2: a dimension may name the part's parameters ("w", "w*2").
+  paramLookup: () => {
+    const d = sketchSessionStore.getDeps()
+    return d === null ? undefined : dagParamLookup(d.dag)
+  },
+  defineParameter: (name: string, source: string): string | null => {
+    const define = sketchSessionStore.getDeps()?.defineParameter
+    return define === undefined ? workbenchText('sketchParameters.noParameters') : define(name, source)
+  },
+  // 6. B-03: the text under a live edit (the Text tool's click, or a double-click).
   useTextEditId: (): string | null => useSessionValue((s) => s.textEditId),
   // 6a. SKC-BLOCKS Stage 4: reactive read of the session store's block-edit cursor -- gates the
   //     "Editing block..." banner (WorkbenchToolRail) and the shared context menu's Finish/Cancel
   //     items, exactly like CAM's own `useBlockEditId` (camOverlaysPort.ts).
   useBlockEditId: (): string | null => useSessionValue((s) => s.blockEditId),
-  // 7. NAMED INERT: '' whenever `useTextEditId()` is null, which here is always. The WYSIWYG input
-  //    is controlled by this and never mounts.
+  // 7. The edited text's live string: the WYSIWYG input is controlled by it.
   useTextDraft: (): string => useSessionValue((s) => {
     const id = s.textEditId
     if (id === null) return ''
@@ -300,26 +379,31 @@ export const workbenchOverlaysPort: SketcherOverlaysPort = {
     sketchSessionStore.setState({ dimEditor: null })
   },
 
-  // ==== Text commands: ALL SEVEN NAMED INERT ====================================================
+  // ==== Text commands (B-03) ===================================================================
   //
-  // Reachable only from `SketchTextInput` / the on-path anchor pill, which mount only when
-  // `useTextEditId()` is non-null. It never is (member 6). They fill together with the document
-  // port's eight text members, when the workbench grows a sketch-text tool.
+  // Reachable from `SketchTextInput` / the on-path anchor pill, which mount while `useTextEditId()`
+  // is set. Each lands on the document port's text edit (workbenchSketchDocumentPort members 19-26):
+  // live writes there, one undo step at commit.
 
   // 15
-  setTextValue: (): void => {},
-  // 16
-  setTextCaretIndex: (): void => {},
+  setTextValue: (value: string): void => { patchWorkbenchTextEdit({ text: value }) },
+  // 16. View state only (the layer draws the caret); dedupes like CAM's setSketchTextCaretIndex.
+  setTextCaretIndex: (index: number | null): void => {
+    if (sketchSessionStore.getState().textCaretIndex === index) return
+    sketchSessionStore.setState({ textCaretIndex: index })
+    repaintTextEdit()
+  },
   // 17
-  commitTextEdit: (): void => {},
+  commitTextEdit: (): void => { workbenchSketchDocumentPort.commitTextEdit() },
   // 18
-  cancelTextEdit: (): void => {},
-  // 19
-  setTextPathAlignById: (): void => {},
+  cancelTextEdit: (): void => { workbenchSketchDocumentPort.cancelTextEdit() },
+  // 19-21. The anchor pill: the text under edit (a live change, kept with the edit's one undo
+  //        step), or a selected on-path text (one undo step of its own).
+  setTextPathAlignById: (id: string, align: TextPathAlign): void => { patchTextById(id, { pathAlign: align }) },
   // 20
-  setTextPathFlipById: (): void => {},
+  setTextPathFlipById: (id: string, flip: boolean): void => { patchTextById(id, { pathFlip: flip }) },
   // 21
-  setTextMirrorById: (): void => {},
+  setTextMirrorById: (id: string, mirrored: boolean): void => { patchTextById(id, { mirrored }) },
 
   // ==== Selection commands (the context menu shares these with the panels) =======================
 
@@ -346,6 +430,12 @@ export const workbenchOverlaysPort: SketcherOverlaysPort = {
   deleteSelection: (): void => {
     workbenchSketchDocumentPort.deleteSelection()
   },
+
+  // 11-02: the host's part of the right-click (ONE hook). On a selection: Move to layer > (review: "How do
+  // I move already drawn geometry into a different layer?"). On empty space: New layer and Show
+  // constraints (more than one way in).
+  hostMenu: (where: 'selection' | 'empty', selectedIds: readonly string[]): SketchHostMenu =>
+    where === 'empty' ? { items: emptySpaceItems() } : { submenus: moveToLayerSubmenus(selectedIds) },
 
   // ==== Block commands (SKC-BLOCKS) -- parity with camOverlaysPort ================================
   //

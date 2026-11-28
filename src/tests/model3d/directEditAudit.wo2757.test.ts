@@ -67,7 +67,7 @@ const { createLocalGeomService } = await import('../../geom')
 const { createFakeGeomClient } = await import('./fakeGeomClient')
 const { useCamStore } = await import('../../store')
 
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
 const DOME_STEP = resolve(process.cwd(), 'test_fixtures/brep/fix_freeform.step')
 const part = (name: string) => resolve(PARTS, name)
 
@@ -994,12 +994,17 @@ function sectionOf(pos: ArrayLike<number>, idx: ArrayLike<number>, axis: 'x' | '
 }
 
 async function applyHoleMove(): Promise<void> {
-  await waitFor(() => expect(screen.getByTestId('move-hole-entry')).toBeTruthy())
-  fireEvent.change(screen.getByTestId('move-hole-x'), { target: { value: '10' } })
-  await waitFor(() => expect(statusOf('move-hole-status')).toMatch(/ready|refused/), { timeout: 30000 })
-  expect(statusOf('move-hole-status'), text('move-hole-status')).toBe('ready')
-  fireEvent.click(screen.getByTestId('move-hole-apply'))
-  await waitFor(() => expect(screen.queryByTestId('move-hole-entry')).toBeNull())
+  // Live STEP editor in the New UI; STL retains the Classic axis dialog.
+  await waitFor(() => expect(screen.queryByTestId('move-hole-anchor-entry') ?? screen.queryByTestId('move-hole-entry')).not.toBeNull())
+  const anchored = screen.queryByTestId('move-hole-anchor-entry-input')
+  const entry = anchored ? 'move-hole-anchor-entry' : 'move-hole-entry'
+  const status = anchored ? 'move-hole-anchor-entry-status' : 'move-hole-status'
+  const apply = anchored ? 'move-hole-anchor-entry-apply' : 'move-hole-apply'
+  fireEvent.change(anchored ?? screen.getByTestId('move-hole-x'), { target: { value: anchored ? '10,0,0' : '10' } })
+  await waitFor(() => expect(statusOf(status)).toMatch(/ready|refused/), { timeout: 30000 })
+  expect(statusOf(status), text(status)).toBe('ready')
+  fireEvent.click(screen.getByTestId(apply))
+  await waitFor(() => expect(screen.queryByTestId(entry)).toBeNull())
 }
 function movedHoleSections(pos: ArrayLike<number>, idx: ArrayLike<number>): Record<string, number[]> {
   const lines = sectionOf(pos,idx,'y',20), result: Record<string,number[]> = {}

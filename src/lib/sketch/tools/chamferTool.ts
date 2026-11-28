@@ -42,6 +42,8 @@ import {
 } from '../projectedEdit'
 import { classifyChainMax, type ChainMaxResult, type StagedSizeDragRegion } from './stagedSizeDrag'
 import { lineAngle } from './dimTool'
+// WO-3352: the corner across a gap is the same pick for both tools.
+import { gapLineCorner, pickGapLineCorner } from './filletTool'
 
 const EPS_LEN = 1e-6   // mm: a trimmed line may not collapse below this
 const EPS_TOUCH = 1e-6 // mm: two endpoints within this form a corner
@@ -617,6 +619,12 @@ export function chamferSeedFromSelection(
       }
     }
   }
+  // WO-3352: exactly two selected lines that do not meet are one corner
+  // across their gap (same rule as filletSeedFromSelection).
+  if (corners.length === 0 && lines.length === 2) {
+    const gap = gapLineCorner(lines[0], lines[1])
+    if (gap) corners.push({ aId: lines[0].id, bId: lines[1].id, ...gap })
+  }
   return corners
 }
 
@@ -878,6 +886,20 @@ export function chamferClick(
         aId: corner.a.id, bId: corner.b.id,
         hintA: farOf(corner.a, corner.at), hintB: farOf(corner.b, corner.at),
         at: { x: corner.at.x, y: corner.at.y },
+        ...inheritMode(corners),
+      })
+      return {
+        chain: { kind: 'chamfer', corners: next, pendingLineId: null, pendingClick: null },
+        notice: null,
+      }
+    }
+    // WO-3352: two line ends that stop short of (or overshoot) each other.
+    const gap = pickGapLineCorner(doc.entities, world, tol)
+    if (gap) {
+      const next = toggleCorner(corners, {
+        aId: gap.a.id, bId: gap.b.id,
+        hintA: farOf(gap.a, gap.at), hintB: farOf(gap.b, gap.at),
+        at: { x: gap.at.x, y: gap.at.y },
         ...inheritMode(corners),
       })
       return {

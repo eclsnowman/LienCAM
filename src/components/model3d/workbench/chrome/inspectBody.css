@@ -1,0 +1,7 @@
+/* Design tree gaps (11-01): one Inspect tool's panel in the Design Inspect card */
+.model-inspect-body { display: flex; flex-direction: column; gap: var(--sp4, 8px); }
+.model-inspect-filters { display: flex; flex-wrap: wrap; gap: var(--sp3, 6px); }
+.model-inspect-filter { text-transform: capitalize; }
+.model-inspect-filter[aria-pressed='true'] { background: var(--select-ui-bg); }
+.model-section-card { display: flex; flex-direction: column; gap: var(--sp3, 6px); }
+.model-section-actions { display: flex; flex-wrap: wrap; gap: var(--sp3, 6px); }

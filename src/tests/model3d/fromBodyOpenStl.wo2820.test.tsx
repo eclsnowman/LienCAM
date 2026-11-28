@@ -69,8 +69,8 @@ const { resolveEditedStlMesh } = await import('../../mesh/edit')
 const { resetDocumentHolder } = await import('../../doc/documentHolder')
 
 const PI = Math.PI
-const PARTS = resolve(process.cwd(), 'src/tests/evidence/WO-2757')
-const OUT = resolve(process.cwd(), 'src/tests/evidence/WO-2820')
+const PARTS = resolve(process.cwd(), 'src/tests/fixtures/WO-2757')
+const OUT = resolve(process.cwd(), '.test-scratch/src/tests/evidence/WO-2820')
 const FILE = 'boss_fillet_base.stl'
 const ID = 'boss-fillet-base-stl'
 const STL_BODY = `stl-body:${ID}`

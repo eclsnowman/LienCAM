@@ -1,0 +1,1013 @@
+{
+ "id": "2641c8e7-884b-4300-ae31-53fdc3628fd5",
+ "name": "Feature Tour as shipped before 2026-11-18 (Face takes all the material)",
+ "version": "0.31.0",
+ "schemaVersion": 20,
+ "createdAt": "2026-07-25T23:24:49.499Z",
+ "updatedAt": "2026-07-25T23:24:49.499Z",
+ "machine": {
+  "id": "default-machine",
+  "name": "Sample hobby router (GRBL)",
+  "type": "gantry_router",
+  "kind": "router",
+  "controller": "grbl",
+  "travel": {
+   "x": 406,
+   "y": 406,
+   "z": 95
+  },
+  "noHomingSwitches": false,
+  "safeZMachine": -5,
+  "minSpindleRpm": 10000,
+  "maxSpindleRpm": 31000,
+  "probing": {
+   "positioningFeed": 1000,
+   "fastFeed": 400,
+   "slowFeed": 50,
+   "retract": 2,
+   "maxTravel": 50,
+   "surfaceClearance": 5,
+   "overtravel": 5,
+   "crossOverLift": 10,
+   "padThickness": 10
+  },
+  "rapidRate": 5000,
+  "spindleDirection": "cw",
+  "toolChanger": "manual",
+  "coolant": false,
+  "axisLimits": {
+   "x": {
+    "maxCutting": 3000,
+    "maxRapid": 5000
+   },
+   "y": {
+    "maxCutting": 3000,
+    "maxRapid": 5000
+   },
+   "z": {
+    "maxCutting": 1000,
+    "maxRapid": 3000
+   }
+  },
+  "notes": "Sample hobby router sized like the Shapeoko 5 Pro Standard class (406 x 406 x 95 mm), with homing switches and a 10,000-31,000 RPM compact trim router. Edit or replace this sample with your own machine.\nFeed, rapid, acceleration, probing and other setup values are editable LienCAM defaults, not published machine figures. No controller definition is supplied."
+ },
+ "toolLibrary": [
+  {
+   "id": "t-flat",
+   "name": "6mm Flat End Mill",
+   "type": "flat_end_mill",
+   "diameter": 6,
+   "fluteLength": 20,
+   "shankDiameter": 6,
+   "overallLength": 60,
+   "numberOfFlutes": 2,
+   "material": "carbide",
+   "coating": "none",
+   "notes": "",
+   "feedsAndSpeeds": {
+    "default": {
+     "rpm": 18000,
+     "feedRate": 1000,
+     "plungeRate": 300
+    }
+   },
+   "cutHand": "right"
+  }
+ ],
+ "geometry": [
+  {
+   "id": "ft-2d-profile",
+   "name": "2D Profile (rect + bore)",
+   "filename": "profile.dxf",
+   "type": "curves_2d",
+   "format": "dxf",
+   "boundingBox": {
+    "min": {
+     "x": -30,
+     "y": -20,
+     "z": 0
+    },
+    "max": {
+     "x": 30,
+     "y": 20,
+     "z": 0
+    },
+    "size": {
+     "x": 60,
+     "y": 40,
+     "z": 0
+    },
+    "center": {
+     "x": 0,
+     "y": 0,
+     "z": 0
+    }
+   },
+   "position": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "rotation": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "loaded": true,
+   "layers2d": [
+    {
+     "id": "L1",
+     "name": "outline",
+     "color": "#7cc4ff",
+     "visible": true
+    }
+   ],
+   "loops": [
+    {
+     "id": "outer",
+     "layerId": "L1",
+     "closed": true,
+     "type": "contour",
+     "area": 2400,
+     "points": [
+      {
+       "x": -30,
+       "y": -20
+      },
+      {
+       "x": 30,
+       "y": -20
+      },
+      {
+       "x": 30,
+       "y": 20
+      },
+      {
+       "x": -30,
+       "y": 20
+      }
+     ]
+    },
+    {
+     "id": "bore",
+     "layerId": "L1",
+     "closed": true,
+     "type": "contour",
+     "area": 314.1592653589793,
+     "points": [
+      {
+       "x": 10,
+       "y": 0
+      },
+      {
+       "x": 9.914448613738104,
+       "y": 1.3052619222005157
+      },
+      {
+       "x": 9.659258262890683,
+       "y": 2.5881904510252074
+      },
+      {
+       "x": 9.238795325112868,
+       "y": 3.826834323650898
+      },
+      {
+       "x": 8.660254037844387,
+       "y": 4.999999999999999
+      },
+      {
+       "x": 7.933533402912351,
+       "y": 6.087614290087206
+      },
+      {
+       "x": 7.0710678118654755,
+       "y": 7.071067811865475
+      },
+      {
+       "x": 6.087614290087206,
+       "y": 7.933533402912351
+      },
+      {
+       "x": 5.000000000000001,
+       "y": 8.660254037844386
+      },
+      {
+       "x": 3.8268343236508984,
+       "y": 9.238795325112868
+      },
+      {
+       "x": 2.5881904510252074,
+       "y": 9.659258262890683
+      },
+      {
+       "x": 1.305261922200517,
+       "y": 9.914448613738104
+      },
+      {
+       "x": 6.123233995736766e-16,
+       "y": 10
+      },
+      {
+       "x": -1.3052619222005137,
+       "y": 9.914448613738106
+      },
+      {
+       "x": -2.5881904510252083,
+       "y": 9.659258262890683
+      },
+      {
+       "x": -3.826834323650897,
+       "y": 9.238795325112868
+      },
+      {
+       "x": -4.999999999999998,
+       "y": 8.660254037844387
+      },
+      {
+       "x": -6.087614290087206,
+       "y": 7.933533402912351
+      },
+      {
+       "x": -7.071067811865475,
+       "y": 7.0710678118654755
+      },
+      {
+       "x": -7.93353340291235,
+       "y": 6.087614290087209
+      },
+      {
+       "x": -8.660254037844387,
+       "y": 4.999999999999999
+      },
+      {
+       "x": -9.238795325112868,
+       "y": 3.826834323650899
+      },
+      {
+       "x": -9.659258262890681,
+       "y": 2.58819045102521
+      },
+      {
+       "x": -9.914448613738104,
+       "y": 1.3052619222005157
+      },
+      {
+       "x": -10,
+       "y": 1.2246467991473533e-15
+      },
+      {
+       "x": -9.914448613738104,
+       "y": -1.3052619222005177
+      },
+      {
+       "x": -9.659258262890685,
+       "y": -2.5881904510252034
+      },
+      {
+       "x": -9.238795325112868,
+       "y": -3.8268343236508966
+      },
+      {
+       "x": -8.660254037844386,
+       "y": -5.000000000000001
+      },
+      {
+       "x": -7.933533402912354,
+       "y": -6.0876142900872035
+      },
+      {
+       "x": -7.071067811865477,
+       "y": -7.071067811865475
+      },
+      {
+       "x": -6.087614290087209,
+       "y": -7.933533402912349
+      },
+      {
+       "x": -5.000000000000004,
+       "y": -8.660254037844386
+      },
+      {
+       "x": -3.8268343236509033,
+       "y": -9.238795325112864
+      },
+      {
+       "x": -2.5881904510252065,
+       "y": -9.659258262890683
+      },
+      {
+       "x": -1.3052619222005162,
+       "y": -9.914448613738104
+      },
+      {
+       "x": -1.8369701987210296e-15,
+       "y": -10
+      },
+      {
+       "x": 1.3052619222005126,
+       "y": -9.914448613738106
+      },
+      {
+       "x": 2.588190451025203,
+       "y": -9.659258262890685
+      },
+      {
+       "x": 3.8268343236509,
+       "y": -9.238795325112866
+      },
+      {
+       "x": 5.000000000000001,
+       "y": -8.660254037844386
+      },
+      {
+       "x": 6.087614290087205,
+       "y": -7.933533402912351
+      },
+      {
+       "x": 7.071067811865474,
+       "y": -7.071067811865477
+      },
+      {
+       "x": 7.933533402912349,
+       "y": -6.087614290087209
+      },
+      {
+       "x": 8.660254037844384,
+       "y": -5.000000000000004
+      },
+      {
+       "x": 9.238795325112864,
+       "y": -3.826834323650904
+      },
+      {
+       "x": 9.659258262890683,
+       "y": -2.588190451025207
+      },
+      {
+       "x": 9.914448613738104,
+       "y": -1.3052619222005168
+      }
+     ]
+    }
+   ],
+   "stockId": "ft-stock",
+   "stockIdLocked": true
+  }
+ ],
+ "setups": [
+  {
+   "id": "76409308-4dc8-46bd-8418-e1e8048b8ee9",
+   "name": "Setup 1",
+   "wcs": {
+    "id": "e65c665c-da28-4fc4-9369-d36d3cccc9e8",
+    "label": "G54",
+    "fixtureOffset": 54,
+    "origin": {
+     "x": 0,
+     "y": 0,
+     "z": 0
+    },
+    "xAxis": {
+     "x": 1,
+     "y": 0,
+     "z": 0
+    },
+    "yAxis": {
+     "x": 0,
+     "y": 1,
+     "z": 0
+    },
+    "zAxis": {
+     "x": 0,
+     "y": 0,
+     "z": 1
+    },
+    "originBinding": {
+     "kind": "stock_corner",
+     "stockId": "ft-stock",
+     "cornerRow": 1,
+     "cornerCol": 1,
+     "cornerFace": "top"
+    },
+    "stockId": "ft-stock"
+   },
+   "stock": {
+    "type": "rectangular",
+    "offsetX": 0,
+    "offsetY": 0,
+    "offsetZTop": 5,
+    "offsetZBottom": 0,
+    "material": "aluminum"
+   },
+   "operations": [
+    {
+     "id": "op-face",
+     "name": "Face",
+     "type": "face",
+     "enabled": true,
+     "status": "pending",
+     "toolId": "t-flat",
+     "geometrySelections": [],
+     "heights": {
+      "clearanceHeight": 35,
+      "clearanceHeightMode": "absolute",
+      "retractHeight": 5,
+      "feedHeight": 5,
+      "topHeight": 0,
+      "topHeightMode": "stock_top",
+      "bottomHeight": -5,
+      "bottomHeightMode": "absolute",
+      "heightIntent": {
+       "version": 1,
+       "clearance": {
+        "reference": "retract",
+        "offset": 12,
+        "provenance": "default"
+       },
+       "retract": {
+        "reference": "stock_top",
+        "offset": 5,
+        "provenance": "default"
+       },
+       "feed": {
+        "reference": "top",
+        "offset": 5,
+        "provenance": "default"
+       },
+       "top": {
+        "reference": "stock_top",
+        "offset": 0,
+        "provenance": "default"
+       },
+       "bottom": {
+        "reference": "top",
+        "offset": -5,
+        "provenance": "default"
+       }
+      }
+     },
+     "passes": {
+      "stepdown": 2,
+      "stepover": 3,
+      "stockToLeave": 0,
+      "floorStockToLeave": 0,
+      "finishPasses": 1,
+      "springPasses": 0,
+      "overlapMm": 0
+     },
+     "linking": {
+      "entryType": "ramp_linear",
+      "rampAngle": 3,
+      "rampLength": 10,
+      "leadInRadius": 0,
+      "leadOutRadius": 0,
+      "retractType": "full",
+      "transitionType": "safe_height"
+     },
+     "feedrateOverride": {
+      "enabled": false,
+      "rpm": 18000,
+      "feedRate": 1000,
+      "plungeRate": 300,
+      "rampFeedrate": 450,
+      "leadInFeedrate": 1000,
+      "leadOutFeedrate": 1000,
+      "fastTraverseFeedrate": 3000,
+      "finishFeedrate": 1000
+     },
+     "params": {
+      "boundarySource": "stock",
+      "geometryId": "__stock__",
+      "loopIds": [],
+      "stockOffset": 0,
+      "boundaryContainment": "outside",
+      "avoidanceLoopIds": [],
+      "pattern": "zigzag",
+      "passAngle": 0,
+      "direction": "both_ways",
+      "fromOtherSide": false,
+      "passExtension": 0,
+      "chipThinning": false,
+      "bothSidesPerLevel": true,
+      "floorStockToLeave": 0,
+      "finishPass": false,
+      "entryType": "plunge",
+      "leadInRadius": 0,
+      "leadOutRadius": 0,
+      "keepToolDown": true,
+      "maxStayDownDistance": 50,
+      "extendBeforeRetract": true,
+      "transition": "straight",
+      "tolerance": 0.01
+     },
+     "smartHeight": {
+      "kind": "smart_v2",
+      "intent": {
+       "version": 2,
+       "policyVersion": 1,
+       "policy": {
+        "operationType": "face",
+        "variant": "explicit_depth"
+       },
+       "safety": {
+        "clearance": {
+         "reference": "retract",
+         "offsetMm": 10,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        },
+        "retract": {
+         "reference": "stock_top",
+         "offsetMm": 5,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        },
+        "feed": {
+         "reference": "top",
+         "offsetMm": 5,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        }
+       },
+       "machining": {
+        "start": {
+         "owner": {
+          "kind": "operation_policy"
+         },
+         "value": {
+          "kind": "current_material"
+         }
+        },
+        "end": {
+         "owner": {
+          "kind": "user_override"
+         },
+         "value": {
+          "kind": "bounded_plane",
+          "plane": {
+           "reference": "wcs_plane",
+           "offsetMm": -5,
+           "owner": {
+            "kind": "user_override"
+           }
+          }
+         }
+        },
+        "scope": {
+         "owner": {
+          "kind": "operation_policy"
+         },
+         "value": {
+          "kind": "stock_footprint",
+          "stockId": "ft-stock"
+         }
+        }
+       }
+      }
+     },
+     "dependsOnPredecessors": true
+    },
+    {
+     "id": "op-pocket",
+     "name": "Pocket",
+     "type": "pocket_2d",
+     "enabled": true,
+     "status": "pending",
+     "toolId": "t-flat",
+     "geometrySelections": [],
+     "heights": {
+      "clearanceHeight": 35,
+      "clearanceHeightMode": "absolute",
+      "retractHeight": 5,
+      "feedHeight": 5,
+      "topHeight": 0,
+      "topHeightMode": "stock_top",
+      "bottomHeight": -5,
+      "bottomHeightMode": "absolute",
+      "heightIntent": {
+       "version": 1,
+       "clearance": {
+        "reference": "retract",
+        "offset": 12,
+        "provenance": "default"
+       },
+       "retract": {
+        "reference": "stock_top",
+        "offset": 5,
+        "provenance": "default"
+       },
+       "feed": {
+        "reference": "top",
+        "offset": 5,
+        "provenance": "default"
+       },
+       "top": {
+        "reference": "stock_top",
+        "offset": 0,
+        "provenance": "default"
+       },
+       "bottom": {
+        "reference": "top",
+        "offset": -5,
+        "provenance": "default"
+       }
+      }
+     },
+     "passes": {
+      "stepdown": 2,
+      "stepover": 3,
+      "stockToLeave": 0,
+      "floorStockToLeave": 0,
+      "finishPasses": 1,
+      "springPasses": 0,
+      "overlapMm": 0
+     },
+     "linking": {
+      "entryType": "ramp_helical",
+      "rampAngle": 3,
+      "rampLength": 10,
+      "leadInRadius": 0,
+      "leadOutRadius": 0,
+      "retractType": "full",
+      "transitionType": "safe_height"
+     },
+     "feedrateOverride": {
+      "enabled": false,
+      "rpm": 18000,
+      "feedRate": 1000,
+      "plungeRate": 300,
+      "rampFeedrate": 450,
+      "leadInFeedrate": 1000,
+      "leadOutFeedrate": 1000,
+      "fastTraverseFeedrate": 3000,
+      "finishFeedrate": 1000
+     },
+     "params": {
+      "geometryId": "ft-2d-profile",
+      "loopIds": [
+       "outer"
+      ],
+      "boundarySource": "geometry",
+      "direction": "climb",
+      "orderStrategy": "by_region",
+      "fillStrategy": "inside_out",
+      "floorStockToLeave": 0,
+      "finishContour": true,
+      "helixDiameter": 90,
+      "overlapMm": 1,
+      "stepoverLeadIn": "arc",
+      "stayDown": false,
+      "stayDownLift": 1,
+      "heightReference": "stock_top",
+      "planeOffset": -5
+     },
+     "smartHeight": {
+      "kind": "smart_v2",
+      "intent": {
+       "version": 2,
+       "policyVersion": 1,
+       "safety": {
+        "clearance": {
+         "reference": "retract",
+         "offsetMm": 10,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        },
+        "retract": {
+         "reference": "stock_top",
+         "offsetMm": 5,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        },
+        "feed": {
+         "reference": "top",
+         "offsetMm": 5,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        }
+       },
+       "machining": {
+        "start": {
+         "owner": {
+          "kind": "operation_policy"
+         },
+         "value": {
+          "kind": "current_material"
+         }
+        },
+        "scope": {
+         "owner": {
+          "kind": "operation_policy"
+         },
+         "value": {
+          "kind": "selected_geometry",
+          "geometryIds": [
+           "ft-2d-profile"
+          ]
+         }
+        },
+        "end": {
+         "owner": {
+          "kind": "user_override"
+         },
+         "value": {
+          "kind": "bounded_plane",
+          "plane": {
+           "reference": "wcs_plane",
+           "offsetMm": -5,
+           "owner": {
+            "kind": "user_override"
+           }
+          }
+         }
+        }
+       },
+       "policy": {
+        "operationType": "pocket_2d",
+        "variant": "explicit_depth"
+       }
+      }
+     },
+     "dependsOnPredecessors": true
+    },
+    {
+     "id": "op-contour",
+     "name": "Contour",
+     "type": "contour_2d",
+     "enabled": true,
+     "status": "pending",
+     "toolId": "t-flat",
+     "geometrySelections": [
+      "outer"
+     ],
+     "heights": {
+      "clearanceHeight": 35,
+      "clearanceHeightMode": "absolute",
+      "retractHeight": 5,
+      "feedHeight": 5,
+      "topHeight": 0,
+      "topHeightMode": "stock_top",
+      "bottomHeight": -5,
+      "bottomHeightMode": "absolute",
+      "heightIntent": {
+       "version": 1,
+       "clearance": {
+        "reference": "retract",
+        "offset": 12,
+        "provenance": "default"
+       },
+       "retract": {
+        "reference": "stock_top",
+        "offset": 5,
+        "provenance": "default"
+       },
+       "feed": {
+        "reference": "top",
+        "offset": 5,
+        "provenance": "default"
+       },
+       "top": {
+        "reference": "stock_top",
+        "offset": 0,
+        "provenance": "default"
+       },
+       "bottom": {
+        "reference": "top",
+        "offset": -5,
+        "provenance": "default"
+       }
+      }
+     },
+     "passes": {
+      "stepdown": 2,
+      "stepover": 3,
+      "stockToLeave": 0,
+      "floorStockToLeave": 0,
+      "finishPasses": 1,
+      "springPasses": 0,
+      "overlapMm": 0
+     },
+     "linking": {
+      "entryType": "ramp_linear",
+      "rampAngle": 3,
+      "rampLength": 10,
+      "leadInRadius": 0,
+      "leadOutRadius": 0,
+      "retractType": "full",
+      "transitionType": "safe_height"
+     },
+     "feedrateOverride": {
+      "enabled": false,
+      "rpm": 18000,
+      "feedRate": 1000,
+      "plungeRate": 300,
+      "rampFeedrate": 450,
+      "leadInFeedrate": 1000,
+      "leadOutFeedrate": 1000,
+      "fastTraverseFeedrate": 3000,
+      "finishFeedrate": 1000
+     },
+     "params": {
+      "side": "outer",
+      "direction": "climb",
+      "geometryId": "ft-2d-profile",
+      "loopIds": [
+       "outer"
+      ],
+      "tabs": false,
+      "tabWidth": 5,
+      "tabHeight": 3,
+      "tabCount": 4,
+      "heightReference": "stock_top",
+      "planeOffset": -5
+     },
+     "smartHeight": {
+      "kind": "smart_v2",
+      "intent": {
+       "version": 2,
+       "policyVersion": 1,
+       "safety": {
+        "clearance": {
+         "reference": "retract",
+         "offsetMm": 10,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        },
+        "retract": {
+         "reference": "stock_top",
+         "offsetMm": 5,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        },
+        "feed": {
+         "reference": "top",
+         "offsetMm": 5,
+         "owner": {
+          "kind": "setup",
+          "setupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9"
+         }
+        }
+       },
+       "machining": {
+        "start": {
+         "owner": {
+          "kind": "operation_policy"
+         },
+         "value": {
+          "kind": "current_material"
+         }
+        },
+        "scope": {
+         "owner": {
+          "kind": "operation_policy"
+         },
+         "value": {
+          "kind": "selected_geometry",
+          "geometryIds": [
+           "ft-2d-profile"
+          ]
+         }
+        },
+        "end": {
+         "owner": {
+          "kind": "user_override"
+         },
+         "value": {
+          "kind": "bounded_plane",
+          "plane": {
+           "reference": "wcs_plane",
+           "offsetMm": -5,
+           "owner": {
+            "kind": "user_override"
+           }
+          }
+         }
+        }
+       },
+       "policy": {
+        "operationType": "contour_2d",
+        "variant": "explicit_depth"
+       }
+      }
+     },
+     "linkingNotes": [],
+     "dependsOnPredecessors": true
+    }
+   ],
+   "notes": "",
+   "defaultHeightIntent": {
+    "version": 1,
+    "clearance": {
+     "reference": "retract",
+     "offset": 10,
+     "provenance": "default"
+    },
+    "retract": {
+     "reference": "stock_top",
+     "offset": 5,
+     "provenance": "default"
+    },
+    "feed": {
+     "reference": "top",
+     "offset": 5,
+     "provenance": "default"
+    },
+    "top": {
+     "reference": "stock_top",
+     "offset": 0,
+     "provenance": "default"
+    },
+    "bottom": {
+     "reference": "top",
+     "offset": -5,
+     "provenance": "default"
+    }
+   }
+  }
+ ],
+ "activeSetupId": "76409308-4dc8-46bd-8418-e1e8048b8ee9",
+ "activeOperationId": "op-3d",
+ "sceneStock": {
+  "mode": "auto",
+  "autoOffsetXY": 5,
+  "autoOffsetZTop": 5,
+  "fixedWidth": 100,
+  "fixedHeight": 100,
+  "fixedDepth": 50,
+  "fixedStocks": [
+   {
+    "id": "ft-stock",
+    "name": "Stock",
+    "width": 120,
+    "height": 80,
+    "depth": 25,
+    "position": {
+     "x": -60,
+     "y": -40,
+     "z": -25
+    }
+   }
+  ],
+  "autoStocks": []
+ },
+ "notes": "",
+ "stocks": [
+  {
+   "id": "ft-stock",
+   "name": "Stock",
+   "mode": "explicit",
+   "bounds": {
+    "min": {
+     "x": 0,
+     "y": 0,
+     "z": 0
+    },
+    "max": {
+     "x": 120,
+     "y": 80,
+     "z": 25
+    },
+    "size": {
+     "x": 120,
+     "y": 80,
+     "z": 25
+    },
+    "center": {
+     "x": 60,
+     "y": 40,
+     "z": 12.5
+    }
+   },
+   "position": {
+    "x": -60,
+    "y": -40,
+    "z": -25
+   }
+  }
+ ],
+ "modelItems": [],
+ "modelItemPlacements": [],
+ "toolLibraries": [
+  {
+   "id": "lib-default",
+   "name": "My Tools"
+  }
+ ],
+ "holders": []
+}

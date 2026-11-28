@@ -37,7 +37,6 @@ export const MOCK_CONTRACT_BASELINE: Record<string, number> = {
   'src/tests/components/ViewportContextMenuGesture.wo1503.test.tsx::../../lib/viewport/CNCViewport': 1,
   'src/tests/components/projectOpenTiming.ui86.test.tsx::../../components/model3d/SolidsWorkbenchPage': 1,
   'src/tests/evidence/WO-459/_probe.test.ts::../../../lib/cam/adaptiveClearing2d/engine/wallCleanLoop': 1,
-  'src/tests/examples/_exampleGenerate.probe.test.ts::../../cam3d/input/stepTessellatorWorker': 1,
   'src/tests/geom/geom-worker.transfer.test.ts::../../geom/worker/geom-engine.ts': 1,
   'src/tests/geom/geom-worker.transfer.test.ts::comlink': 1,
   'src/tests/machine/controlTabDeclutter.wo414.test.tsx::../../lib/viewport/CNCViewport': 1,

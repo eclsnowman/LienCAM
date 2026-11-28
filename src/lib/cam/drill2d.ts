@@ -1,9 +1,12 @@
+import { tapFeedMmMin } from './tapping'
+import { proveHoleLinks } from './holeLinking'
 import type { DrillWorkerPayload } from './types'
 import type { ToolpathMove } from '../../types'
 import { resolveHeights } from './heights'
 import { resolveFeedrates } from './feedrates'
 import { centroid } from './geometry'
 import { entryMaterialOf, entryStartZ } from './moves'
+import { standoffMm } from '../../kernel/linking/standoffs'
 
 type Pt = { x: number; y: number }
 
@@ -13,7 +16,10 @@ type Pt = { x: number; y: number }
  * Mirrors the G83 cycle's clearance-above-last-depth return (WO-1886). No
  * per-operation peck-clearance setting exists yet, so this is the default.
  */
-const PECK_REAPPROACH_CLEARANCE = 0.5
+const PECK_REAPPROACH_CLEARANCE = standoffMm('peck_reapproach')
+
+/** A hole deeper than this many drill diameters packs chips unless it is pecked (spec section 7). */
+export const DEEP_HOLE_DIAMETERS = 3
 
 /**
  * Resolve the final per-hole bottom map sent to the worker as holeBottoms.
@@ -103,6 +109,10 @@ export function buildDrillToolpath(
   const { clearanceZ, retractZ, feedZ, topZ, bottomZ } = resolveHeights(heights, wcsOrigin)
 
   const { feedRate, plungeRate } = resolveFeedrates(tool, feedrateOverride)
+  const tapFeed = params.cycleType === 'tap'
+    ? tapFeedMmMin(tool, payload.spindleRpm ?? (feedrateOverride?.enabled
+      ? feedrateOverride.rpm : (tool.feedsAndSpeeds.default ?? Object.values(tool.feedsAndSpeeds)[0])?.rpm))
+    : undefined
 
 
   // Filter loops to selected IDs (empty = all), THEN require closed: an open loop
@@ -173,7 +183,8 @@ export function buildDrillToolpath(
   // post starts the G98 cycle from this plane, so the machine returns where this stream hops; a
   // hop whose corridor crosses workholding is raised by the reach trim, and the post ends the
   // cycle to make that lift (cannedCycle.ts liftZ). First entry and final exit stay at Clearance.
-  const betweenZ = params.retractMode === 'clearance' ? Math.max(retractZ, rPlaneZ) : retractZ
+  const betweenZ = params.cycleType === 'tap' && params.retractMode === 'retract' ? rPlaneZ
+    : params.retractMode === 'clearance' ? Math.max(retractZ, rPlaneZ) : retractZ
 
   const moves: ToolpathMove[] = []
 
@@ -201,18 +212,36 @@ export function buildDrillToolpath(
       rapid(moves, pt.x, pt.y, betweenZ)
     }
 
-    // Approach the R plane
-    feed(moves, pt.x, pt.y, rPlaneZ, feedRate, 'rapid')
-    if (heights.minimizeZTravel === false) moves[moves.length - 1].type = 'rapid'
+    // Approach the R plane. D14: G81/G83 rapid to R (R is the cycle's feed height), so the
+    // stream rapids there too and the posted native cycle is this same motion. The approach
+    // keeps its feed field as the hole marker the canned-cycle reader groups holes by.
+    moves.push({ type: 'rapid', x: pt.x, y: pt.y, z: rPlaneZ, feed: feedRate, role: 'rapid' })
 
-    // Drill cycle
-    switch (params.cycleType) {
+    // Drill cycle. Spec section 7 ("The bit can pack out", owner 10-08): the Auto cycle pecks a
+    // hole deeper than DEEP_HOLE_DIAMETERS x the drill diameter, one diameter per peck with a full
+    // retract to clear the chips, and drills a shallower one straight. A chosen cycle is kept.
+    const auto = (params.cycleType ?? 'auto') === 'auto'
+    const autoPeck = auto && totalDepth > DEEP_HOLE_DIAMETERS * tool.diameter
+    const cycleType = auto ? (autoPeck ? 'peck' : 'simple') : params.cycleType
+    switch (autoPeck ? 'auto_peck' : cycleType) {
+      case 'auto_peck':
+        emitCanonicalPeck(moves, pt, holeBottomZ, rPlaneZ, plungeRate, tool.diameter)
+        break
+      case 'tap':
+        feed(moves, pt.x, pt.y, holeBottomZ, tapFeed!, 'plunge')
+        // The native tap feeds out to the G98 initial plane or G99 R plane.
+        feed(moves, pt.x, pt.y, betweenZ, tapFeed!, 'retract')
+        break
       case 'simple':
         emitSimple(moves, pt, holeBottomZ, plungeRate, 0)
         break
       case 'peck':
-        emitPeck(moves, pt, holeBottomZ, rPlaneZ, retractZ, plungeRate, params.peckDepth, totalDepth,
-          params.peckDecrement, params.minPeckDepth)
+        // D14: an explicit Peck is a native G83, the same motion Auto's peck emits: pecks of Q
+        // from R, a rapid out to R and back down to just above the depth reached (E1). Shrinking pecks have no
+        // native G83 form and keep their own expanded routine.
+        if (validDecrement(params.peckDecrement)) emitPeck(moves, pt, holeBottomZ, rPlaneZ, retractZ, plungeRate,
+          params.peckDepth, totalDepth, params.peckDecrement, params.minPeckDepth)
+        else emitCanonicalPeck(moves, pt, holeBottomZ, rPlaneZ, plungeRate, params.peckDepth)
         break
       case 'chip_break':
         emitChipBreak(moves, pt, holeBottomZ, topZ, plungeRate, params.peckDepth, params.chipBreakRetract, totalDepth,
@@ -237,7 +266,7 @@ export function buildDrillToolpath(
     rapid(moves, last.x, last.y, clearanceZ)
   }
 
-  return moves
+  return proveHoleLinks(moves, payload, {clearanceZ,retractZ,topZ}, true)
 }
 
 // G81 / G82 — simple drill (with optional dwell at bottom)
@@ -257,7 +286,33 @@ function emitSimple(
   // Retract handled by caller (rapid to betweenZ)
 }
 
-// G83 — full-retract peck drill
+// Auto's pecks are a native G83 as the controller runs it (previewGeometry's expandCannedCycle):
+// pecks of Q measured from the R plane, a rapid out to R after each to clear the chips, then a
+// rapid back down that stops PECK_REAPPROACH_CLEARANCE above the depth reached and a feed from
+// there. Spec E1 (owner 10-15: "We never want to slam a rapid into material"): chips sit on the
+// bottom the drill just left, so the rapid never ends on it. The posted G83 is this same motion.
+function emitCanonicalPeck(moves: ToolpathMove[], pt: Pt, bottomZ: number, rPlaneZ: number, plungeRate: number, q: number) {
+  let cut = rPlaneZ
+  while (cut - bottomZ > 1e-9) {
+    // A peck that lands within a micron of the bottom IS the bottom: the posted
+    // G83 rounds Z to the post resolution and pecks no further, so a sub-micron
+    // remainder must not become one more retract and peck (D14).
+    const step = cut - q
+    const next = step - bottomZ < 1e-3 ? bottomZ : step
+    feed(moves, pt.x, pt.y, next, plungeRate, 'plunge')
+    if (next - bottomZ > 1e-9) {
+      rapid(moves, pt.x, pt.y, rPlaneZ)
+      // Never above R: a peck shallower than the clearance re-approaches from R itself.
+      const reApproach = Math.min(rPlaneZ, next + PECK_REAPPROACH_CLEARANCE)
+      if (rPlaneZ - reApproach > 1e-9) rapid(moves, pt.x, pt.y, reApproach)
+    }
+    cut = next
+  }
+}
+
+const validDecrement = (d: unknown): boolean => typeof d === 'number' && Number.isFinite(d) && d > 0
+
+// G83 — full-retract peck drill with shrinking pecks (expanded; no native form)
 function emitPeck(
   moves: ToolpathMove[],
   pt: Pt,

@@ -54,6 +54,8 @@ let updateSketchCalls: UpdateSketchCall[] = []
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>((() => {
   const METHODS = [
+    // Viewport.tsx hides the part selection outline while the Appearance panel is open (a5ddb372c8): called on mount.
+    'setSelectionHighlightHidden',
     'addModelBody', 'addSTL', 'applyNavPreset', 'clearCarvedStock',
     'clearPartLoopsOnFacePlane', 'clearScene', 'dispose', 'enterSketchView',
     'exitSketchView', 'markCameraUserPositioned',
@@ -61,7 +63,7 @@ vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../l
     'restoreSelectedPartAfterSceneRestore', 'resumeRender', 'saveCameraState',
     'setAxesVisible', 'setBrepPickMode', 'setMoveSelectCallback',
     'setCameraChangeHandler', 'setGridSpacing', 'setGridVisible',
-    'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible',
+    'setHiddenToolpathRoles', 'setMachineTravel', 'setMachineVisible', 'setToolPartsVisible', 'setFixturesVisible',
     'setPartProjectedLoops', 'setPartTransform', 'setSectionView',
     'setSeedOutlineVisible', 'setSelectedPart', 'setSetupSupportPlane', 'setShadingMode', 'setSketchDocumentPort',
     'setSketchEditingLayer', 'setSketchMenuPort', 'setSketchOverlayHost',
@@ -141,7 +143,8 @@ function worstMiss(geo: ImportedGeometry, layerId: string): number {
     .flatMap((l) => [...l.points, ...(l.segments ?? []).flatMap((s) => s.type === 'arc' ? [s.to, s.center] : [s.to])])
     .map((p) => posed(p, camPose))
   const { sketch, pose } = sketchPose()
-  const drawn = entityPoints(sketch).map((p) => posed(p, pose))
+  // WO-3357: the open sketch holds every layer of the part; measure this layer's entities.
+  const drawn = entityPoints({ ...sketch, entities: sketch.entities.filter((e) => e.layerId === layerId) }).map((p) => posed(p, pose))
   expect(drawn.length).toBeGreaterThan(0)
   let worst = 0
   for (const d of drawn) {
@@ -196,7 +199,7 @@ describe('WO-2854: an imported layer opened in Sketch stays exactly where it liv
     expect(useCamStore.getState().viewer.mode).not.toBe('sketch')
     const after = useCamStore.getState().project.geometry.find((g) => g.id === leadscrew.id)!
     expect(after.position).toEqual(before)
-    expect(after.sketches?.some((sk) => sk.layerId === LAYER_2)).toBe(true)
+    expect(after.sketches?.some((sk) => sk.currentLayerId === LAYER_2)).toBe(true)
     updateSketchCalls = []
     open(leadscrew, LAYER_2)
     expect(worstMiss(leadscrew, LAYER_2)).toBeLessThan(1e-6)

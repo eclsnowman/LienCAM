@@ -1,3 +1,5 @@
+import { useCommittedDialogSettings } from './committedSettings'
+import { Button } from '../../kit'
 // WO UI-13A: sweep dialog -- GEO-5's makeSweep (pipe) wired into the Part
 // Studio UI. Profile is an existing closed sketch; viewport region picking is
 // primary and the original name dropdown remains a fallback. This dialog owns
@@ -23,7 +25,10 @@
 // and Apply rewrites the SAME node through EditFeaturePayloadCommand.
 
 import { useText } from '../../../i18n'
-import { useEffect, useRef, useState } from 'react'
+import { Segmented } from '../../kit'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { FeaturePayloadPreviewIntent, FeaturePayloadPreviewState } from '../runtime/tools/useFeaturePayloadPreview'
+import { WarnSign } from '../../kit/inputs/WarnSign'
 import { NumericInput } from '../../ui/NumericInput'
 import type { CommandHistory, FeatureDag } from '../../../doc'
 import { DialogShell } from './DialogShell'
@@ -69,6 +74,9 @@ export interface SweepDialogProps {
   onStartProfilePick?: StartProfilePick
   /** WO-3230: the chosen path, resolved, for the viewport to draw (null = nothing to draw). */
   onPathPreview?(path: PathChain | null): void
+  /** P10-3: the live preview. The page shows the real result of this payload before Apply. */
+  previewState?: FeaturePayloadPreviewState
+  onPreviewIntent?: (intent: FeaturePayloadPreviewIntent | null) => void
   onApplied(featureId: string): void
   onClose(): void
 }
@@ -120,25 +128,29 @@ function formatMm(value: number): string {
   return String(Object.is(rounded, -0) ? 0 : rounded)
 }
 
-export function SweepDialog({ dag, history, sketchOptions, mode = 'create', featureId, treeSketchPick, onTreePickConsumed, onStartProfilePick, onPathPreview, onApplied, onClose }: SweepDialogProps) {
+export function SweepDialog({ dag, history, sketchOptions, mode = 'create', featureId, treeSketchPick, onTreePickConsumed, onStartProfilePick, onPathPreview, previewState, onPreviewIntent, onApplied, onClose }: SweepDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const pathText = useText('sweep-path.wo3230')
+  const curveText = useText('sweep-path.wo3268')
   const editing = mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'sweep', editing)
   const existing = editing && featureId !== undefined ? (dag.getNode(featureId)?.payload as Record<string, unknown> | undefined) : undefined
   const sketches = sketchOptions.filter((option) => !editing || isUpstreamProducer(dag, featureId, option.id))
-  const [sketchId, setSketchId] = useState<string>((existing?.sketchId as string | undefined) ?? sketches[0]?.id ?? '')
+  // A new sweep starts with no profile: the first sketch in the tree is often the path itself, so the
+  // person picks the profile in the viewport or from the tree and Finish stays off until they do.
+  const [sketchId, setSketchId] = useState<string>((existing?.sketchId as string | undefined) ?? '')
   const [profileSelector, setProfileSelector] = useState<ProfileSelector | undefined>(existing?.profileSelector as ProfileSelector | undefined)
   const [treeSelectionActive, setTreeSelectionActive] = useState(false)
   const [isPickingProfile, setIsPickingProfile] = useState(false)
   const profilePickSessionRef = useRef<ProfilePickSession | undefined>(undefined)
   const handledTreeSketchPickNonceRef = useRef(0)
-  const [axis, setAxis] = useState<PathAxis>((existing?.axis as PathAxis | undefined) ?? 'z')
-  const [length, setLength] = useState<number>((existing?.length as number | undefined) ?? DEFAULT_LENGTH)
-  const [orientation, setOrientation] = useState<'frenet' | 'fixed'>((existing?.orientation as 'frenet' | 'fixed' | undefined) ?? 'fixed')
+  const [axis, setAxis] = useState<PathAxis>(initial('axis', (existing?.axis as PathAxis | undefined) ?? 'z'))
+  const [length, setLength] = useState<number>(initial('length', (existing?.length as number | undefined) ?? DEFAULT_LENGTH))
+  const [orientation, setOrientation] = useState<'frenet' | 'fixed'>(initial('orientation', (existing?.orientation as 'frenet' | 'fixed' | undefined) ?? 'fixed'))
   const existingPath = existing?.path as SketchChainPathSelector | undefined
-  const [pathMode, setPathMode] = useState<'axis' | 'sketch'>(existingPath !== undefined ? 'sketch' : 'axis')
+  const [pathMode, setPathMode] = useState<'axis' | 'sketch'>(initial('pathMode', existingPath !== undefined ? 'sketch' : 'axis'))
   const [pathSelector, setPathSelector] = useState<SketchChainPathSelector | undefined>(existingPath)
-  const orientationTouchedRef = useRef(existing !== undefined)
+  const orientationTouchedRef = useRef(existing !== undefined || initial('orientation', undefined) !== undefined)
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const treeSketchPickAvailable = treeSketchPick !== undefined && sketches.some((option) => option.id === treeSketchPick.sketchId)
 
@@ -244,10 +256,38 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
     if (!orientationTouchedRef.current) setOrientation(next === 'sketch' ? 'frenet' : 'fixed')
   }
   const curveWords = (candidate: SweepPathCandidate): string => candidate.path.segments
-    .map((segment) => segment.kind === 'line' ? pathText('curveLine', { id: segment.srcId }) : pathText('curveArc', { id: segment.srcId }))
+    .map((segment) => {
+      if (segment.kind === 'line') return pathText('curveLine', { id: segment.srcId })
+      if (segment.kind === 'arc') return pathText('curveArc', { id: segment.srcId })
+      return segment.curve === 'elliptical-arc'
+        ? curveText('curveEllipticalArc', { id: segment.srcId })
+        : curveText('curveSpline', { id: segment.srcId })
+    })
     .join(' \u2192 ')
   const pathFields = pathMode === 'sketch' && pathSelector !== undefined ? { path: pathSelector } : {}
   const consumes = pathMode === 'sketch' && pathSelector !== undefined ? sweepProducerIds(sketchId, pathSelector) : [sketchId]
+  // Serialized once so the memo below is keyed by the values' content, not their identity.
+  const profileSelectorKey = JSON.stringify(profileSelector)
+  const pathFieldsKey = JSON.stringify(pathFields)
+  const consumesKey = consumes.join('|')
+
+  const previewIntent = useMemo<FeaturePayloadPreviewIntent | null>(() => {
+    if (invalid) return null
+    const payload = {
+      ...(editing ? Object.fromEntries(Object.entries(dag.getNode(featureId ?? '')?.payload ?? {}).filter(([key]) => key !== 'path')) : {}),
+      opType: 'sweep', sketchId,
+      ...(profileSelector !== undefined ? { profileSelector } : {}),
+      axis, length, orientation,
+      ...(editing ? {} : { name: workbenchText('SweepDialog.sweep', { id: 'preview' }) }),
+      ...pathFields,
+    }
+    return { mode: editing ? 'edit' : 'create', ...(editing ? { featureId } : {}), payload, consumes }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the values the payload is made of
+  }, [invalid, editing, featureId, sketchId, profileSelectorKey, axis, length, orientation, pathFieldsKey, consumesKey])
+  useEffect(() => {
+    onPreviewIntent?.(isPickingProfile ? null : previewIntent)
+  }, [onPreviewIntent, previewIntent, isPickingProfile])
+  useEffect(() => () => onPreviewIntent?.(null), [onPreviewIntent])
 
   const handleApply = (): void => {
     if (invalid) return
@@ -271,6 +311,7 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ axis, length, orientation, pathMode })
       onApplied(featureId)
       onClose()
       return
@@ -292,6 +333,7 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
       setApplyError(err instanceof Error ? err.message : String(err))
       return
     }
+    remember({ axis, length, orientation, pathMode })
     onApplied(id)
     onClose()
   }
@@ -339,6 +381,7 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
               }}
               style={{ flex: 1 }}
             >
+              {sketchId === '' && <option value="">{workbenchText('SweepDialog.none')}</option>}
               {!profileAvailable && sketchId !== '' && <option value={sketchId}>{workbenchText('SweepDialog.unavailable')}{sketchId}{workbenchText('SweepDialog.value')}</option>}
               {sketches.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -348,20 +391,16 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
             </select>
           </label>
         </details>
-        {!profileAvailable && (
+        {!profileAvailable && sketchId !== '' && (
           <div data-testid="sweep-profile-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
             {workbenchText('SweepDialog.selectAnAvailableUpstreamSketchProfile')}</div>
         )}
-        <div role="radiogroup" aria-label={pathText('pathSource')} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 70, color: 'var(--text-muted)' }}>{pathText('pathSource')}</span>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <input type="radio" name="sweep-path-mode" data-testid="sweep-path-mode-axis" checked={pathMode === 'axis'} onChange={() => choosePathMode('axis')} />
-            {pathText('modeAxis')}
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <input type="radio" name="sweep-path-mode" data-testid="sweep-path-mode-sketch" checked={pathMode === 'sketch'} onChange={() => choosePathMode('sketch')} />
-            {pathText('modeSketch')}
-          </label>
+          <Segmented<'axis' | 'sketch'> ariaLabel={pathText('pathSource')} value={pathMode} onChange={choosePathMode} options={[
+            { value: 'axis', label: pathText('modeAxis'), testId: 'sweep-path-mode-axis' },
+            { value: 'sketch', label: pathText('modeSketch'), testId: 'sweep-path-mode-sketch' },
+          ]} />
         </div>
         {pathMode === 'axis' && (<>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -392,7 +431,7 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
               }}
               style={{ flex: 1, minWidth: 0 }}
             >
-              {selectedPathKey === '' && <option value="">{pathText('choosePath')}</option>}
+              {selectedPathKey === '' && <option value="">{curveText('choosePath')}</option>}
               {selectedPathKey !== '' && !pathCandidates.some((candidate) => candidate.key === selectedPathKey) && (
                 <option value={selectedPathKey}>{pathSelector!.sketchId}: {pathSelector!.steps.map((step) => step.entityId).join(' \u2192 ')}</option>
               )}
@@ -400,15 +439,15 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
                 <option key={candidate.key} value={candidate.key}>{pathText('chainOption', { sketch: group.label, curves: curveWords(candidate) })}</option>
               )))}
             </select>
-            <button
+            <Button native
               type="button"
-              className="modal-btn modal-btn-ghost"
+              emphasis="ghost"
               data-testid="sweep-path-reverse"
               disabled={pathSelector === undefined}
               onClick={() => { if (pathSelector !== undefined) setPathSelector(reverseSweepPathSelector(pathSelector)) }}
             >
               {pathText('reverse')}
-            </button>
+            </Button>
           </label>
           {pathStart !== null && (
             <div data-testid="sweep-path-start" style={{ color: 'var(--text-accent)', fontSize: 'var(--font-size-sm)' }}>
@@ -422,7 +461,7 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
             <div data-testid="sweep-path-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>{pathError}</div>
           )}
           {pathCandidates.length === 0 && (
-            <div data-testid="sweep-path-none" style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>{pathText('noChains')}</div>
+            <div data-testid="sweep-path-none" style={{ color: 'var(--text-muted)', fontSize: 'var(--font-size-sm)' }}>{curveText('noChains')}</div>
           )}
           {/* A closed loop is a profile, not a candidate path: only chains that are open but cannot be followed are named. */}
           {pathGroups.flatMap((group) => group.unavailable.filter((diagnostic) => diagnostic.code !== 'closed-path').map((diagnostic) => (
@@ -445,6 +484,9 @@ export function SweepDialog({ dag, history, sketchOptions, mode = 'create', feat
             <option value="frenet">{pathText('followPath')}</option>
           </select>
         </label>
+        {previewState?.status === 'refused' && (
+          <WarnSign text={previewState.message} testId="sweep-preview-warning" tone="error" />
+        )}
         {applyError !== undefined && (
           <div data-testid="sweep-apply-error" style={{ color: 'var(--text-danger)', fontSize: 'var(--font-size-sm)' }}>
             {applyError}

@@ -10,6 +10,7 @@
 // checkbox rows.
 
 import { useText } from '../../i18n'
+import { Toggle } from '../kit'
 import { useState } from 'react'
 import { ExternalLink, Trash2 } from 'lucide-react'
 import type { RGB } from './appearance'
@@ -146,20 +147,18 @@ export function BodyListPanel({ bodies, onToggleVisibility, onDispose, selectedB
                 background: body.bodyId === selectedBodyId ? 'var(--select-ui-bg)' : 'transparent',
               }}
             >
-              {/* The visibility control stays a REAL checkbox (not an icon button):
-                  ~20 pre-existing workbench tests read `.checked` off this exact
-                  testid, and rewriting them to a new control shape would weaken
-                  prior rounds' coverage (charter pre-flight rule). Styled to sit
-                  quietly in the token'd row. */}
-              <input
-                type="checkbox"
-                data-testid={`body-visible-${body.bodyId}`}
-                checked={body.visible}
-                onChange={() => onToggleVisibility(body.bodyId)}
-                onClick={(event) => event.stopPropagation()}
-                aria-label={workbenchText('BodyListPanel.toggleVisibilityOf', { name: String(body.name) })}
-                style={{ accentColor: 'var(--accent)', margin: 0 }}
-              />
+              {/* The visibility control is the kit Toggle; its checkbox keeps the
+                  `body-visible-*` testid (~20 workbench tests read `.checked`). The
+                  wrapper keeps a box click from also selecting the row. */}
+              <span onClick={(event) => event.stopPropagation()} style={{ display: 'inline-flex' }}>
+                <Toggle
+                  label=""
+                  inputTestId={`body-visible-${body.bodyId}`}
+                  on={body.visible}
+                  onChange={() => onToggleVisibility(body.bodyId)}
+                  ariaLabel={workbenchText('BodyListPanel.toggleVisibilityOf', { name: String(body.name) })}
+                />
+              </span>
               {/* WO UI-25 (A3 entry-point fix): a per-body color swatch mirroring
                   DesignTree.tsx's part-color picker (native hidden <input type="color">
                   under a colored label) -- the CAM design template this WO cites.
@@ -304,12 +303,12 @@ export function BodyListPanel({ bodies, onToggleVisibility, onDispose, selectedB
             key={body.bodyId}
             style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}
           >
-            <input
-              type="checkbox"
-              data-testid={`body-visible-${body.bodyId}`}
-              checked={body.visible}
+            <Toggle
+              label=""
+              inputTestId={`body-visible-${body.bodyId}`}
+              on={body.visible}
               onChange={() => onToggleVisibility(body.bodyId)}
-              aria-label={workbenchText('BodyListPanel.toggleVisibilityOf', { name: String(body.name) })}
+              ariaLabel={workbenchText('BodyListPanel.toggleVisibilityOf', { name: String(body.name) })}
             />
             <span style={{ flex: 1 }}>
               {body.name}

@@ -1,8 +1,11 @@
+import { machineTextNode } from './LiveMachineText'
+import { useJobControls, useJobControlMachineState } from './useJobControls'
+import { useLiveControlGates } from './useLiveControlGates'
 import { catalogChildren, liveCatalog } from './definition/catalogText'
-import { textFor, useText } from '../../i18n'
-const controlText = textFor('control-screens-not-probing')
+import { useText } from '../../i18n'
+import { controlText } from './controlText'
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   CircleCheck,
   CirclePause,
@@ -14,18 +17,21 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
-} from 'lucide-react'
+} from './controlIcons'
 import {
   bridgePresence,
   useMachineControl,
   type BridgePresence,
 } from '../../store/machineControlStore'
+import { subscribeMachinePresentation } from '../../lib/machine/machinePresentation'
 import { useShallow } from 'zustand/react/shallow'
+import { Select } from '../kit'
 import { controlMachine, controlMachineSelection, useCamStore } from '../../store'
 import { machineHasNoHomeSwitches } from '../../types'
 import { dialogOpen } from '../../hooks/useControlJogKeys'
 import {
   deriveOperatorTransport,
+  currentOperatorTransport,
   executeOperatorCycleStart,
   executeOperatorFeedHold,
   executeOperatorStopReset,
@@ -48,9 +54,11 @@ import {
   subscribeNonProgramActionStatus,
   guidedToolMeasureState,
   isProbeCycleActive,
+  isProbeCyclePaused,
   pressEstop,
   programHoldCycleStartDecision,
   programPartsTransportState,
+  pausedProgramReadout,
   softLimitLatchActive,
   subscribeControllerReset,
   runFromReview,
@@ -62,15 +70,19 @@ import {
   subscribeEstopControlMode,
   subscribeEstopNeedsReset,
   subscribeOperatorStop,
+  subscribePausedProgramReadout,
   subscribeProbeCycleActive,
   subscribeRunFromReview,
   subscribeSoftLimitLatch,
   subscribeStepBackInProgress,
   subscribeWorkRotations,
+  subscribeWorkZZeroReceipt,
   workRotations,
+  workZZeroReceiptCount,
   type EstopControlMode,
   type MachineConnectionKind,
 } from '../../lib/machine/machineSession'
+import { nextActionLabel, REARM_BLOCKED_LABEL, STOPPED_LABEL } from '../../lib/machine/nextActionLabel'
 import { activeMacroRun, subscribeMacroRun } from '../../lib/machine/macros/macroRuntime'
 import {
   authorize,
@@ -79,6 +91,7 @@ import {
   type OperatorAuthorityFacts,
 } from '../../lib/machine/operatorAuthority'
 import { useControlPanelCollapsed } from './ControlPanelCollapseToggle'
+import { useRunLabelFit } from './runLabelFit'
 import { bridgeHostCapability, restartBridge } from '../../lib/machine/bridgeHost'
 import { machineBridgePort, useUiPrefs } from '../../store/uiPrefs'
 import { useMachineToolTable } from '../../store/machineToolTableStore'
@@ -185,7 +198,7 @@ export interface EstopControlProps {
  * weaker: the mode comes from the session, the click always goes through
  * pressEstop(), and a refused clear always shows its reason.
  */
-export function EstopControl({ testId, className = '', disabled = false, tooltip = 'data' }: EstopControlProps) {
+export const EstopControl = memo(function EstopControl({ testId, className = '', disabled = false, tooltip = 'data' }: EstopControlProps) {
   // Subscribed to the MODE, not just the latch: the mode also turns over when
   // the settling delay elapses, which moves no latch. Without that the
   // control would sit greyed on WAIT long after it was ready.
@@ -242,14 +255,14 @@ export function EstopControl({ testId, className = '', disabled = false, tooltip
           className="control-estop-refusal"
           data-testid={`${testId}-settling-note`}
           role="status"
-          title={sentence}
+          data-tooltip={sentence}
         >
           {sentence}
         </span>
       )}
     </>
   )
-}
+})
 
 const STATE_LABEL: Record<string, string> = {
   unknown: 'Not connected',
@@ -466,7 +479,7 @@ export function deriveDatumChip(input: {
  * (machineSession.workRotations); Clear asks the controller for 0, and the
  * chip goes when the controller says so. No rotation renders nothing at all.
  */
-function WorkRotationChips() {
+const WorkRotationChips = memo(function WorkRotationChips() {
   useText('control-screens-not-probing')
   const rotations = useSyncExternalStore(subscribeWorkRotations, workRotations, workRotations)
   const rotated = Object.entries(rotations)
@@ -478,7 +491,7 @@ function WorkRotationChips() {
           <span
             className="control-state-chip control-chip-static"
             role="status"
-            title={controlText('ControlTransportBar.text032', { value1: String(describeWorkRotation(wcs, degrees)), value2: String(String(degrees)), value3: String(wcs) })}
+            data-tooltip={controlText('ControlTransportBar.text032', { value1: String(describeWorkRotation(wcs, degrees)), value2: String(String(degrees)), value3: String(wcs) })}
           >
             {describeWorkRotation(wcs, degrees)}
           </span>
@@ -486,14 +499,14 @@ function WorkRotationChips() {
             type="button"
             className="control-chip-btn"
             data-testid={`control-wcs-rotation-clear-${wcs}`}
-            title={controlText('ControlTransportBar.text033', { value1: String(wcs) })}
+            data-tooltip={controlText('ControlTransportBar.text033', { value1: String(wcs) })}
             onClick={() => { void clearWorkRotation(wcs) }}
           >{controlText('ControlTransportBar.text034')}</button>
         </span>
       ))}
     </>
   )
-}
+})
 
 /**
  * WO-2267 (Operator ruling 2026-09-30: "it should be applied to the work coordinate
@@ -503,10 +516,10 @@ function WorkRotationChips() {
  * does; Clear is Probing's Disable compensation - same action, same rule
  * (not while a program runs). Nothing applied renders nothing.
  */
-function SurfaceMeshChip() {
+const SurfaceMeshChip = memo(function SurfaceMeshChip() {
   useText('control-screens-not-probing')
   const mesh = useMachineControl((s) => (s.surfaceMesh?.active ? s.surfaceMesh : null))
-  const running = useMachineControl((s) => s.job.phase === 'streaming' || s.job.phase === 'paused')
+  const running = useMachineControl((s) => !!s.surfaceMesh?.active && (s.job.phase === 'streaming' || s.job.phase === 'paused'))
   if (!mesh) return null
   const label = controlText('ControlTransportBar.text035', { value1: String(mesh.workOffset), value2: String(mesh.pointsX), value3: String(mesh.pointsY) })
   return (
@@ -516,7 +529,7 @@ function SurfaceMeshChip() {
         className="control-state-chip control-chip-static"
         style={{ cursor: 'pointer' }}
         data-testid="control-wcs-mesh-label"
-        title={controlText('ControlTransportBar.text036', { value1: String(mesh.workOffset), value2: String(mesh.pointsX), value3: String(mesh.pointsY), value4: String(mesh.workOffset) })}
+        data-tooltip={controlText('ControlTransportBar.text036', { value1: String(mesh.workOffset), value2: String(mesh.pointsX), value3: String(mesh.pointsY), value4: String(mesh.workOffset) })}
         onClick={() => useCamStore.getState().openModal('mesh-viewer')}
       >
         {label}
@@ -525,13 +538,13 @@ function SurfaceMeshChip() {
         type="button"
         className="control-chip-btn"
         data-testid={`control-wcs-mesh-clear-${mesh.workOffset}`}
-        title={controlText('ControlTransportBar.text037', { value1: String(mesh.workOffset) })}
+        data-tooltip={controlText('ControlTransportBar.text037', { value1: String(mesh.workOffset) })}
         disabled={running}
         onClick={clearSurfaceMesh}
       >{controlText('ControlTransportBar.text038')}</button>
     </span>
   )
-}
+})
 
 /** WO-414: the re-arm click refusal is shown in the transport cluster
  *  (control-rearm-refusal) and must never share the screen with the
@@ -561,6 +574,13 @@ const resetInProgress = () => controllerResetInProgress()
 
 export type ControlView = 'main' | 'offsets' | 'tools' | 'probing' | 'routines' | 'machine'
 
+/** WO-3298 (New UI): a two-word label like "Stop/Reset" may wrap after its slash in a narrow tile,
+ *  never inside a word. */
+function breakAfterSlash(label: string): ReactNode {
+  const at = label.indexOf('/')
+  return at < 0 ? label : <>{label.slice(0, at + 1)}<wbr />{label.slice(at + 1)}</>
+}
+
 const CONTROL_VIEWS: Array<[ControlView, string]> = liveCatalog(() => ([
   ['main', controlText('ControlTransportBar.text039')],
   ['offsets', controlText('ControlTransportBar.text040')],
@@ -586,6 +606,56 @@ const CONTROL_VIEWS: Array<[ControlView, string]> = liveCatalog(() => ([
   ['machine', controlText('ControlTransportBar.text044')],
 ]))
 
+function LiveNextAction({ read }: { read(): { text: string; stopped: boolean; machineState: string } }) {
+  const host = useRef<HTMLSpanElement>(null)
+  const label = useRef<HTMLSpanElement>(null)
+  const spoken = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const text = machineTextNode(label.current!)
+    const said = machineTextNode(spoken.current!)
+    const sync = () => {
+      const next = read()
+      // The owner 11-18 17:55Z, "DO NOT FILL MY UI WITH NOVELS": the line shows a one to three word
+      // label (nothing when the chips beside it already say it); the whole sentence is the
+      // tooltip and what a screen reader hears.
+      const shown = next.stopped ? STOPPED_LABEL : nextActionLabel(next.text)
+      if (text.data !== shown) text.data = shown
+      if (said.data !== next.text) said.data = next.text
+      const element = host.current!
+      for (const [key, value] of [['data-tooltip', next.text], ['data-state', next.machineState],
+        ['data-operator-stop', next.stopped ? 'true' : null]] as const) {
+        if (element.getAttribute(key) === value) continue
+        if (value === null) element.removeAttribute(key)
+        else element.setAttribute(key, value)
+      }
+    }
+    sync()
+    const off = subscribeMachinePresentation(useMachineControl, (next, previous) => {
+      // Numeric job progress has its own run-row writer. This sentence observes
+      // lifecycle, kept-stop and visible transport facts, not each progress tick.
+      if (next.machineState !== previous.machineState || next.job.phase !== previous.job.phase
+        || next.job.name !== previous.job.name || next.connectionPhase !== previous.connectionPhase
+        || next.programReadiness !== previous.programReadiness || next.programFit !== previous.programFit
+        || next.fitTrace !== previous.fitTrace || next.toolChange !== previous.toolChange
+        || next.singleBlock !== previous.singleBlock || next.programText !== previous.programText
+        || next.holdsSeen !== previous.holdsSeen
+        || ((next.singleBlock || next.job.phase === 'paused' || next.machineState === 'hold')
+          && next.job.ackedSourceLine !== previous.job.ackedSourceLine)) sync()
+    })
+    const offStop = subscribeOperatorStop(sync)
+    const offPause = subscribePausedProgramReadout(sync)
+    return () => { off(); offStop(); offPause() }
+  }, [read])
+  return <span ref={host} className="control-next-action" id="control-next-action" data-testid="control-next-action"
+    role="status" aria-live="polite">
+    <Info size={13} className="control-banner-icon" aria-hidden="true" />
+    <span ref={label} className="control-next-action-text" aria-hidden="true" />
+    <span ref={spoken} className="control-sr-only" data-testid="control-next-action-sentence" />
+  </span>
+}
+
+
+
 /** Fixed operator authority. This is the only Control surface allowed to
  * start, resume, or single-block program/trace motion.
  *
@@ -600,6 +670,11 @@ export function ControlTransportBar({
   onSelectView,
   sections = 'row',
   selectedConnectionKind = null,
+  heading,
+  trailing,
+  loaded,
+  viewSelect = false,
+  ui2 = false,
 }: {
   activeView?: ControlView
   /** Wiring this is what puts the subview nav in this strip. Focused panel
@@ -618,12 +693,32 @@ export function ControlTransportBar({
   /** The disconnected connection choice lives in ControlPage. Once connected,
    * the session store takes over; either way the header labels simulation. */
   selectedConnectionKind?: MachineConnectionKind | null
+  /** WO-3298 (New UI): the Run section's heading, the first item of the transport cluster. */
+  heading?: ReactNode
+  /** WO-3298 (New UI): placed at the end of the nav strip (the Layout menu). */
+  trailing?: ReactNode
+  /** W5 (New UI): the loaded program's bed and setup, right after the views. */
+  loaded?: ReactNode
+  /** WO-3298 (New UI, compact): the views as one select instead of the tab row. */
+  viewSelect?: boolean
+  /** WO-3298 (New UI): the next-action sentence's hover text goes through the shared tooltip
+   *  (data-tooltip) instead of a title, and the Stop/Reset label may break after its slash. */
+  ui2?: boolean
 } = {}) {
   useText('control-screens-not-probing')
   const connectionPhase = useMachineControl((s) => s.connectionPhase)
   const connectionKind = useMachineControl((s) => s.connectionKind)
   const connectionDetail = useMachineControl((s) => s.connectionDetail)
-  const machineState = useMachineControl((s) => s.machineState)
+  useMachineControl(s => sections === 'transport' && (s.machineState === 'idle' || s.machineState === 'run')
+    ? 'idle-or-run' : s.machineState)
+  const machineState = useMachineControl.getState().machineState
+  // The full row owns native disabled props (the New UI transport-only mount
+  // has direct live gates). Keep its command availability synchronous, too.
+  useSyncExternalStore(useMachineControl.subscribe, () => {
+    if (sections !== 'row') return ''
+    const current = useMachineControl.getState()
+    return `${current.connectionPhase}:${current.machineState}:${current.job.phase}`
+  }, () => '')
   const alarm = useMachineControl((s) => s.alarm)
   const softLimitLatched = useSyncExternalStore(
     subscribeSoftLimitLatch,
@@ -631,7 +726,7 @@ export function ControlTransportBar({
     () => false,
   )
   useSyncExternalStore(subscribeNonProgramActionStatus, nonProgramActionStatus, () => null)
-  const job = useMachineControl((s) => s.job)
+  const job = useJobControls(sections !== 'transport')
   const operatorStop = useSyncExternalStore(subscribeOperatorStop, operatorStopSentenceState, () => null)
   const programReadiness = useMachineControl((s) => s.programReadiness)
   const programFit = useMachineControl((s) => s.programFit)
@@ -670,6 +765,9 @@ export function ControlTransportBar({
   // refused for travel and fixed by G10 must enable the RENDERED button with
   // the keyboard start's verdict, not keep the stale refusal greyed.
   useMachineControl((s) => s.offsets)
+  // QA 11-27: and on every confirmed Z zero, even one that leaves the number as it was (a
+  // same-length tool touched off at the old height at a tool change).
+  useSyncExternalStore(subscribeWorkZZeroReceipt, workZZeroReceiptCount, workZZeroReceiptCount)
   useSyncExternalStore(subscribeWorkRotations, workRotations, workRotations)
   const state = deriveOperatorTransport({
     connectionPhase,
@@ -697,6 +795,9 @@ export function ControlTransportBar({
   const steppingBack = useSyncExternalStore(subscribeStepBackInProgress, stepBackInProgress, () => false)
   // WO-2138: Feed Hold is live for a probe routine's whole run, gaps included.
   const probeRoutineRunning = useSyncExternalStore(subscribeProbeCycleActive, isProbeCycleActive, () => false)
+  // F22 (beta rehearsal 11-10): a probe paused mid-seek reads Held, as the header pill does
+  const probePaused = useSyncExternalStore(subscribeProbeCycleActive, isProbeCyclePaused, () => false)
+  const heldForChip = programPartsTransportState()?.held === true || probePaused
   // WO-328: the E-STOP needs-reset latch. Defaults true even before this
   // subscription mounts (getSnapshot and the SSR fallback agree) - a render
   // must never show the machine READY before the interlock says so.
@@ -872,6 +973,19 @@ export function ControlTransportBar({
   const cycleStartGate = authorize('cycleStart', authorityFacts)
   const feedHoldGate = authorize('feedHold', authorityFacts)
   const reArmGate = authorize('reArm', authorityFacts)
+  // The transport-only mount has constant labels and layout at a job edge.
+  // Keep native command locking immediate without rebuilding its icon tree.
+  const liveTransportTips = useRef({ start: state.cycleStartDetail, reArm: state.reArm.detail })
+  const liveTransport = useLiveControlGates(() => {
+    if (sections !== 'transport') return { start: cycleStartGate, hold: feedHoldGate, reArm: reArmGate }
+    const current = useMachineControl.getState()
+    const verdict = currentOperatorTransport()
+    liveTransportTips.current = { start: verdict.cycleStartDetail, reArm: verdict.reArm.detail }
+    const facts = { ...authorityFacts, connected: current.connectionPhase === 'connected',
+      machineState: current.machineState, jobPhase: current.job.phase,
+      cycleStartEnabled: verdict.cycleStartEnabled, reArmEnabled: verdict.reArm.enabled }
+    return { start: authorize('cycleStart', facts), hold: authorize('feedHold', facts), reArm: authorize('reArm', facts) }
+  })
 
   const jogCollapsed = useControlPanelCollapsed('jog')
   // JogPanel owns the existing Unlock button but is outside this work order's
@@ -884,15 +998,9 @@ export function ControlTransportBar({
     if (!showNav || !softLimitLatched) return
     const unlock = document.querySelector<HTMLElement>('[data-testid="control-unlock"]')
     if (!unlock) return
-    const previousTitle = unlock.getAttribute('title')
     const previousTooltip = unlock.getAttribute('data-tooltip')
-    unlock.setAttribute('title', SOFT_LIMIT_UNLOCK_TITLE)
     unlock.setAttribute('data-tooltip', SOFT_LIMIT_UNLOCK_TITLE)
     return () => {
-      if (unlock.getAttribute('title') === SOFT_LIMIT_UNLOCK_TITLE) {
-        if (previousTitle === null) unlock.removeAttribute('title')
-        else unlock.setAttribute('title', previousTitle)
-      }
       if (unlock.getAttribute('data-tooltip') === SOFT_LIMIT_UNLOCK_TITLE) {
         if (previousTooltip === null) unlock.removeAttribute('data-tooltip')
         else unlock.setAttribute('data-tooltip', previousTooltip)
@@ -908,6 +1016,9 @@ export function ControlTransportBar({
   // omits program Stop/Reset. Preserve that pre-existing WO-327 contract.
   const probeOnly = activeView === 'probing' && sections === 'transport'
   const compactTransport = activeView !== 'main' && !probeOnly
+  // WO-3421: the Run section's tiles keep 15 px labels on one line when they fit, two when not.
+  const runSectionRef = useRef<HTMLDivElement>(null)
+  useRunLabelFit(runSectionRef, ui2 && sections === 'transport' && !compactTransport && !probeOnly)
   // WO-328: the needs-reset E-STOP outranks every other next-action sentence
   // once connected - "before continuing to anything else" - so it overrides
   // rather than competes with the alarm/door/etc. messages
@@ -934,6 +1045,31 @@ export function ControlTransportBar({
   const nextAction = connected && estopTripped
     ? estopActuallyTripped ? ESTOP_TRIPPED_LINE : ESTOP_BLOCKS_CYCLE_START
     : stoppedLine ?? (nextActionIsCycleStartRefusal(state) ? '' : state.nextAction)
+
+  let lastPaused = pausedProgramReadout()
+  let lastStop = operatorStop
+  let lastSnapshot = useMachineControl.getState()
+  let liveAction = { text: nextAction, stopped: stoppedLine !== null && nextAction === stoppedLine, machineState }
+  const readNextAction = () => {
+    const s = useMachineControl.getState()
+    const paused = pausedProgramReadout()
+    const stop = operatorStopSentenceState()
+    if (paused === lastPaused && stop === lastStop && s === lastSnapshot) return liveAction
+    lastPaused = paused
+    lastStop = stop
+    lastSnapshot = s
+    const current = deriveOperatorTransport({ ...s, noHomeSwitches,
+      programParts: programPartsTransportState(), guidedMeasure: guidedToolMeasureState(),
+      programHold: programHoldCycleStartDecision() })
+    const stopped = stop !== null && s.connectionPhase === 'connected' && s.machineState === 'idle'
+      && stop.name === s.job.name && (s.job.phase === 'empty' || (s.job.phase === 'ready' && current.action === 'start'))
+        ? describeOperatorStop(stop) : null
+    const text = s.connectionPhase === 'connected' && estopNeedsReset()
+      ? estopTripNeedsReset() ? ESTOP_TRIPPED_LINE : ESTOP_BLOCKS_CYCLE_START
+      : stopped ?? (nextActionIsCycleStartRefusal(current) ? '' : current.nextAction)
+    liveAction = { text, stopped: stopped !== null && text === stopped, machineState: s.machineState }
+    return liveAction
+  }
 
   // S remains the physical-controller-style shortcut for the canonical
   // button in Single Block mode. It calls the same verdict and executor.
@@ -994,6 +1130,7 @@ export function ControlTransportBar({
     // 176 to 177. Inline, all three sets resolve, none is positioned in
     // app.css, and the census sees what it should: not a floating surface.
     <div
+      ref={sections === 'transport' ? runSectionRef : undefined}
       className={
         sections === 'transport'
           ? compactTransport
@@ -1009,6 +1146,7 @@ export function ControlTransportBar({
     >
       {showTransport && (
         <>
+          {heading}
           {/* WO-469: the one E-STOP implementation, defined at the top of
               this file. Every E-STOP in the app renders THIS - see the note
               there for why a copied shape is what failed the last audit. */}
@@ -1016,18 +1154,20 @@ export function ControlTransportBar({
           {!compactTransport && !probeOnly && <button
             className="control-btn-start control-cycle-start"
             data-testid="control-cyclestart"
-            disabled={cycleStartGate.disabled}
+            ref={sections === 'transport' ? liveTransport.bind('start', gate => gate.refusal ?? liveTransportTips.current.start) : undefined}
+            disabled={sections === 'transport' ? undefined : cycleStartGate.disabled}
             aria-describedby={nextAction ? 'control-next-action' : undefined}
-            data-tooltip={cycleStartGate.refusal ?? state.cycleStartDetail}
+            data-tooltip={sections === 'transport' ? undefined : cycleStartGate.refusal ?? state.cycleStartDetail}
             onClick={() => void executeOperatorCycleStart()}
           >
             <CirclePlay size={14} />{controlText('ControlTransportBar.text057')}</button>}
           <button
             className="control-btn-hold control-safety-btn"
             data-testid="control-feedhold"
-            disabled={feedHoldGate.disabled}
-            data-tooltip={feedHoldGate.refusal ?? controlText('ControlTransportBar.text058')}
-            onClick={executeOperatorFeedHold}
+            ref={sections === 'transport' ? liveTransport.bind('hold', gate => gate.refusal ?? controlText('ControlTransportBar.text058')) : undefined}
+            disabled={sections === 'transport' ? undefined : feedHoldGate.disabled}
+            data-tooltip={sections === 'transport' ? undefined : feedHoldGate.refusal ?? controlText('ControlTransportBar.text058')}
+            onClick={event => { if (!event.currentTarget.disabled) executeOperatorFeedHold() }}
           >
             <CirclePause size={14} />{controlText('ControlTransportBar.text059')}</button>
           {!probeOnly && <button
@@ -1044,10 +1184,11 @@ export function ControlTransportBar({
             // paths) already refer to this control by that exact name, so
             // renaming the label here would desync the button from the
             // sentence that tells the operator to press it.
+            // M3 B13 (10-31): tooltips are a few words; the long explanation lives in Help.
             data-tooltip={controlText('ControlTransportBar.text060')}
             onClick={executeOperatorStopReset}
           >
-            <CircleStop size={14} />{controlText('ControlTransportBar.text061')}</button>}
+            <CircleStop size={14} />{ui2 ? breakAfterSlash(controlText('ControlTransportBar.text061')) : controlText('ControlTransportBar.text061')}</button>}
           {/* WO-082: the way back to the top of the program. It sits with the
               transport because that is where the operator already is when a
               cycle ends, and because the next-action sentence names it by this
@@ -1061,8 +1202,9 @@ export function ControlTransportBar({
               <button
                 className="control-btn-rearm control-safety-btn"
                 data-testid="control-rearm"
-                disabled={reArmGate.disabled}
-                data-tooltip={reArmGate.refusal ?? state.reArm.detail}
+                ref={sections === 'transport' ? liveTransport.bind('reArm', gate => gate.refusal ?? liveTransportTips.current.reArm) : undefined}
+                disabled={sections === 'transport' ? undefined : reArmGate.disabled}
+                data-tooltip={sections === 'transport' ? undefined : reArmGate.refusal ?? state.reArm.detail}
                 onClick={() => {
                   setReArmRefusal(null)
                   void armProgramFromTop()
@@ -1082,7 +1224,7 @@ export function ControlTransportBar({
                   className="control-rearm-refusal"
                   data-testid="control-rearm-refusal"
                   role="status"
-                  title={reArmRefusal}
+                  data-tooltip={reArmRefusal}
                 >
                   {reArmRefusal}
                 </span>
@@ -1110,6 +1252,18 @@ export function ControlTransportBar({
       {showNav && onSelectView && (
         <>
           <span className="control-strip-sep" aria-hidden="true" />
+          {/* WO-3298 (New UI, compact window): the views as one select in the tab row (M1 c6) */}
+          {viewSelect ? (
+            <span className="ui2-control-view-select">
+              <Select
+                testId="control-view-select"
+                ariaLabel={controlText('ControlTransportBar.text065')}
+                value={activeView}
+                options={CONTROL_VIEWS.map(([value, label]) => ({ value, label }))}
+                onChange={onSelectView}
+              />
+            </span>
+          ) : (
           <nav className="control-strip-nav" aria-label={controlText('ControlTransportBar.text065')}>
             {CONTROL_VIEWS.map(([view, label]) => (
               <button
@@ -1123,8 +1277,10 @@ export function ControlTransportBar({
               </button>
             ))}
           </nav>
+          )}
         </>
       )}
+      {showNav && loaded}
       {showNav && (
         <>
           <span className="control-strip-sep" aria-hidden="true" />
@@ -1174,16 +1330,16 @@ export function ControlTransportBar({
         <>
           <span className="control-strip-sep" aria-hidden="true" />
           <span
-            className={`control-state-chip control-state-${presenceIssue || (connected && estopTripped) ? 'alarm' : programPartsTransportState()?.held === true && machineState !== 'alarm' && machineState !== 'door' ? 'hold' : job.phase === 'streaming' && machineState === 'idle' ? 'run' : machineState}`}
+            className={`control-state-chip control-state-${presenceIssue || (connected && estopTripped) ? 'alarm' : heldForChip && machineState !== 'alarm' && machineState !== 'door' ? 'hold' : job.phase === 'streaming' && machineState === 'idle' ? 'run' : machineState}`}
             data-testid="control-state-chip"
-            title={presenceIssue?.detail}
+            data-tooltip={presenceIssue?.detail}
           >
             {presenceIssue?.headline ?? machineStateChipLabel({
               machineState,
               alarmMessage: alarm?.message,
               softLimitLatched,
               estopTripped: connected && estopTripped,
-              programHeld: programPartsTransportState()?.held === true,
+              programHeld: heldForChip,
               programRunning: job.phase === 'streaming',
             })}
           </span>
@@ -1193,7 +1349,7 @@ export function ControlTransportBar({
               className="control-chip-btn control-home-outline"
               data-testid="control-bridge-reconnect"
               disabled={bridgeRecovering}
-              title={controlText('ControlTransportBar.text071', { value1: String(presenceIssue.detail) })}
+              data-tooltip={controlText('ControlTransportBar.text071', { value1: String(presenceIssue.detail) })}
               onClick={() => { void recoverBridge() }}
             >
               <RotateCcw size={13} aria-hidden="true" />
@@ -1211,34 +1367,15 @@ export function ControlTransportBar({
               data-testid="control-datum-chip"
               data-datum-mode={datumChip.mode}
               role="status"
-              title={datumChip.title}
+              data-tooltip={datumChip.title}
             >
               {datumChip.text}
             </span>
           )}
           <WorkRotationChips />
           <SurfaceMeshChip />
-          {nextAction && <span
-            className="control-next-action"
-            id="control-next-action"
-            data-testid="control-next-action"
-            role="status"
-            aria-live="polite"
-            // WO-048: this line is a BANNER (contextual guidance, clearly
-            // non-interactive), INLINE per Operator's round-3 verdict - never a
-            // full-width row. data-state lets the CSS tint it amber on hold.
-            data-state={machineState}
-            // WO-2264: this stop sentence must show what CYCLE START does
-            // without hovering. Only its text wraps in the existing space;
-            // the other guidance keeps its compact layout and hover title.
-            data-operator-stop={stoppedLine !== null && nextAction === stoppedLine ? true : undefined}
-            title={nextAction}
-          >
-            <Info size={13} className="control-banner-icon" aria-hidden="true" />
-            {/* WO-2885: its own box, so a sentence longer than the row ends in
-                an ellipsis instead of being cut mid-word with no sign. */}
-            <span className="control-next-action-text">{nextAction}</span>
-          </span>}
+          {nextAction && <LiveNextAction read={readNextAction} />}
+          {trailing}
         </>
       )}
     </div>
@@ -1335,10 +1472,10 @@ export function resetTransportStatusConsole(): void {
 export function ControlStepRow() {
   useText('control-screens-not-probing')
   const connectionPhase = useMachineControl((s) => s.connectionPhase)
-  const machineState = useMachineControl((s) => s.machineState)
+  const machineState = useJobControlMachineState()
   const homed = useMachineControl((s) => s.homed)
   const activeWcs = useMachineControl((s) => s.activeWcs)
-  const job = useMachineControl((s) => s.job)
+  const job = useJobControls()
   const programReadiness = useMachineControl((s) => s.programReadiness)
   const programFit = useMachineControl((s) => s.programFit)
   const singleBlock = useMachineControl((s) => s.singleBlock)
@@ -1355,6 +1492,9 @@ export function ControlStepRow() {
   useCamStore((s) => controlMachine(s))
   useMachineToolTable((s) => s.byMachine)
   useMachineControl((s) => s.offsets)
+  // QA 11-27: and on every confirmed Z zero, even one that leaves the number as it was (a
+  // same-length tool touched off at the old height at a tool change).
+  useSyncExternalStore(subscribeWorkZZeroReceipt, workZZeroReceiptCount, workZZeroReceiptCount)
   useSyncExternalStore(subscribeWorkRotations, workRotations, workRotations)
   const review = useSyncExternalStore(subscribeRunFromReview, runFromReview, runFromReview)
   const steppingBack = useSyncExternalStore(subscribeStepBackInProgress, stepBackInProgress, () => false)
@@ -1470,10 +1610,15 @@ export function ControlStepRow() {
         data-testid="control-singleblock-explainer"
         data-status-kind={transportStatus.kind}
         role="status"
-        title={transportStatus.title ?? transportStatus.text}
+        data-tooltip={transportStatus.title ?? transportStatus.text}
       >
-        <Info size={12} className="control-banner-icon" aria-hidden="true" />
-        <span data-testid={transportStatus.testId}>{transportStatus.text}</span>
+        {/* the owner 11-18 17:55Z, "DO NOT FILL MY UI WITH NOVELS": the Single Block mode is the
+            toggle's own lit state and tooltip (and a console line when it changes), so the line
+            stays empty for it; a disabled Re-arm shows two words, its reason on hover. */}
+        {transportStatus.kind !== 'single-block' && <>
+          <Info size={12} className="control-banner-icon" aria-hidden="true" />
+          <span data-testid={transportStatus.testId}>{transportStatus.kind === 'rearm' ? REARM_BLOCKED_LABEL : transportStatus.text}</span>
+        </>}
       </span>
     </div>
   )

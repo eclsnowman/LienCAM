@@ -1,0 +1,79 @@
+{
+  "source": {
+    "commit": "06cd5d53cfd4d08d32bdb4bea568b3256daf4e28",
+    "workingTreeDirty": false,
+    "workingTreeScope": [
+      "src"
+    ],
+    "sourceExcludes": [
+      "src/tests"
+    ],
+    "sourceHash": "608add87245c4c1f5abf7bf90c3e5b8fe72f3364b4ee78ccd5db108130961e3e",
+    "sourceHashAlgorithm": "sha256-path-and-content-v1",
+    "sourceFileCount": 2910
+  },
+  "testHash": "2e0252da4f513d33967a387239b0bb8e2dd51f9ca1c2507e381461a2ba560978",
+  "oracleSha256": "388f9402ecb0f6c2a37f98150521ae1cae80a1cbc852c43e208f41c6ea41a129",
+  "before": {
+    "jogReadings": 84,
+    "clippedJogReadings": 60,
+    "tableChoices": 36,
+    "clippedTableChoices": 33,
+    "foldOutside": 0,
+    "fitFindings": 84,
+    "physicalFitReadings": 36,
+    "labelMismatches": 84
+  },
+  "after": {
+    "jogReadings": 84,
+    "clippedJogReadings": 0,
+    "tableChoices": 36,
+    "clippedTableChoices": 0,
+    "foldOutside": 0,
+    "fitFindings": 0,
+    "physicalFitReadings": 0,
+    "labelMismatches": 0
+  },
+  "screenshots": [
+    {
+      "file": "before/main-control-main-1680x979.png",
+      "bytes": 348534,
+      "sha256": "ca9697d3414d1adf0f22b0d5a6a8b5a56f53cc65da0dc662c84b9408372a3bac"
+    },
+    {
+      "file": "before/main-control-machine-1680x979.png",
+      "bytes": 132431,
+      "sha256": "65f22efa9aa81eff52e863de5db6758830a3c3e39a076d0f9fb680cc7455d753"
+    },
+    {
+      "file": "before/main-control-main-3840x2160.png",
+      "bytes": 1292804,
+      "sha256": "56ce54c7146e4b16d7d8f8860955a23346edd5899e7c025571b62c46e3139db5"
+    },
+    {
+      "file": "before/main-control-machine-3840x2160.png",
+      "bytes": 238446,
+      "sha256": "f68547678fd5af6b733e309d0bff3c0b1e18a18e2738cff65a5bb54411feaedf"
+    },
+    {
+      "file": "after/branch-control-main-1680x979.png",
+      "bytes": 348116,
+      "sha256": "6b6ac5ad92cd2627f4187f78695917edbeb13c265a814fefef15fedce20edf09"
+    },
+    {
+      "file": "after/branch-control-machine-1680x979.png",
+      "bytes": 134714,
+      "sha256": "d5130f2a45f45f235a4838fa9d0da749c0cad8261e2b2573101efe0395d9d6d5"
+    },
+    {
+      "file": "after/branch-control-main-3840x2160.png",
+      "bytes": 1291780,
+      "sha256": "128fc0edcd679315b09d8150c5fb30367d7f5365e025c05f2317e673a3b065dc"
+    },
+    {
+      "file": "after/branch-control-machine-3840x2160.png",
+      "bytes": 242533,
+      "sha256": "4003f454a6d4abd287199f42aed0163d099ad9815d229ceb9fd8d5627647af72"
+    }
+  ]
+}

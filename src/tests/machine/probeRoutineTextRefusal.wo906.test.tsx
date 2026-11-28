@@ -141,7 +141,7 @@ describe('WO-906/1098/1101: probe routines refuse unsupported typed steps before
 
     const run = screen.getByTestId('probe-routine-run') as HTMLButtonElement
     expect(run.disabled).toBe(true)
-    expect(run.title).toBe(refusal)
+    expect(run.getAttribute('data-tooltip')).toBe(refusal)
     expect(screen.queryByTestId('probe-routine-run-note')).toBeNull()
 
     await waitFor(() => {
@@ -189,7 +189,7 @@ describe('WO-906/1098/1101: probe routines refuse unsupported typed steps before
     fireEvent.click(screen.getByTestId('probe-routine-path-clear-tick'))
 
     expect(run.disabled).toBe(false)
-    expect(run.title).toBe(`Run ${expanded.routineName}`)
+    expect(run.getAttribute('data-tooltip')).toBe(`Run ${expanded.routineName}`)
     expect(useMachineControl.getState().consoleLines).toEqual([])
 
     fireEvent.click(run)

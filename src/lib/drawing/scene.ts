@@ -19,6 +19,7 @@ import { unzlibSync } from 'fflate'
 import { outlineFont, outlineTextAdvanceWidth, outlineTextToContours } from '../sketch/textOutline'
 import type { DrawingAnnotation, DrawingAsset, DrawingDimension, DrawingDocument, DrawingSheet, DrawingView } from './document'
 import { detailCircle, detailCircleOnParent, formatDimensionText } from './annotations'
+import { CALLOUT_LINE_MM, CALLOUT_TEXT_GAP_MM, calloutTextSide } from './holeCallouts'
 import { toSheet } from './project'
 import { effectiveTemplate, generalToleranceValue, titleBlockRect, titleBlockValues, toleranceBlockRect } from './template'
 import type { ProjectionScene, ReferenceReason, ReferenceState, SourceRevision } from './types'
@@ -142,6 +143,10 @@ export type AnnotationRender = {
    * is the direction of travel toward its tip, the way the editor draws it. `label` is where the editor puts the text.
    */
   graphic?: { lines: Array<[Pt, Pt]>; arrows: Array<{ tip: Pt; dir: Pt }>; label: Pt }
+  /** LATER-26: a hole callout's text now, top to bottom (holeCallouts.ts); only a current callout has it */
+  holeLines?: string[]
+  /** LATER-75: where a model-anchored balloon's or note's leader ends now, sheet mm; only a current one has it */
+  anchor?: Pt
 }
 
 export interface SceneInputs {
@@ -414,6 +419,8 @@ export function dimensionLabel(dim: DrawingDimension, sheet: Pick<DrawingSheet, 
 /** Design section 5: worst tessellation error allowed in sheet space. */
 export const CHORD_BUDGET_MM = 0.05
 const TITLE_CAPTIONS: Record<string, string> = { title: 'TITLE', partNumber: 'PART NUMBER', revision: 'REVISION', branding: 'SHOP NAME', drawnBy: 'DRAWN BY', created: 'CREATED', drawingEdited: 'DRAWING EDITED', modelEdited: 'MODEL EDITED', scale: 'SCALE' }
+/** Notes every mesh-made view carries (project.ts limits); true of every such drawing, so they are not printed on the sheet. */
+const ROUTINE_MESH_LIMIT = /^View \S+: (Raw mesh: lines follow the facets|Visibility is sampled every|Silhouettes are view-dependent facet contours)/
 const TEXT_MM = 3.5
 const SMALL_MM = 2.2
 const ARROW_LEN = 3
@@ -490,6 +497,12 @@ function ratio(s: { numerator: number; denominator: number }): string {
 function dimensionItems(dim: DrawingDimension, sheet: DrawingSheet, table: number | undefined, render: AnnotationRender | undefined, fontFamily: string | undefined, issues: SceneIssue[], unplaced: string[]): SceneItem[] {
   const items: SceneItem[] = []
   const label = dimensionLabel(dim, sheet, render, table)
+  // LATER-26: a hole callout says what the model's hole is: proved text when current, else the cached last-known text
+  const holeLines = dim.hole === undefined ? undefined : (render?.state === 'current' && render.holeLines !== undefined ? render.holeLines : dim.hole.lastGoodText ?? [])
+  if (holeLines !== undefined) {
+    label.main = holeLines[0] ?? 'NO VALUE'
+    label.tolerance = []
+  }
   let labelAt: Pt | undefined = dim.labelSheetMm
   const g = render
   if (g?.graphic) {
@@ -538,7 +551,12 @@ function dimensionItems(dim: DrawingDimension, sheet: DrawingSheet, table: numbe
     unplaced.push(`${dim.id}: ${label.main}${label.tolerance.length ? ` ${label.tolerance.join(' ')}` : ''}${label.notes.length ? ` (${label.notes.join('; ')})` : ''}`)
     issues.push({ kind: 'unplaced-annotation', ownerId: dim.id, message: `Dimension ${dim.id} has no position on this sheet, so it is listed in the export notes instead.` })
   } else {
-    const mainText = textItem('DIMENSION', label.main, labelAt, TEXT_MM, { fontFamily, ownerId: dim.id, align: 'center', issues })
+    // a hole callout's text runs away from the hole, from the leader's end (holeCallouts.ts calloutTextSide)
+    const tip = dim.hole !== undefined ? g?.graphic?.arrows[0]?.tip : undefined
+    const side = tip !== undefined ? calloutTextSide(labelAt, tip) : undefined
+    const textAt: Pt = side === undefined ? labelAt : [labelAt[0] + (side === 'start' ? CALLOUT_TEXT_GAP_MM : -CALLOUT_TEXT_GAP_MM), labelAt[1]]
+    const align = side === undefined ? 'center' : side === 'start' ? 'left' : 'right'
+    const mainText = textItem('DIMENSION', label.main, textAt, TEXT_MM, { fontFamily, ownerId: dim.id, align, issues })
     items.push(mainText)
     const width = layoutText(label.main, TEXT_MM, fontFamily).widthMm
     if (label.tolerance.length === 2) {
@@ -546,12 +564,15 @@ function dimensionItems(dim: DrawingDimension, sheet: DrawingSheet, table: numbe
       items.push(textItem('DIMENSION', label.tolerance[0], [x, labelAt[1] - 1.6], SMALL_MM, { fontFamily, ownerId: dim.id, issues }))
       items.push(textItem('DIMENSION', label.tolerance[1], [x, labelAt[1] + 0.6], SMALL_MM, { fontFamily, ownerId: dim.id, issues }))
     }
-    label.notes.forEach((n, i) => items.push(textItem('DIMENSION', n, [labelAt![0], labelAt![1] + 3.2 + i * 2.8], SMALL_MM, { fontFamily, ownerId: dim.id, align: 'center', issues })))
+    const extra = holeLines?.slice(1) ?? []
+    extra.forEach((l, i) => items.push(textItem('DIMENSION', l, [textAt[0], textAt[1] + (i + 1) * CALLOUT_LINE_MM], TEXT_MM, { fontFamily, ownerId: dim.id, align, issues })))
+    const below = extra.length * CALLOUT_LINE_MM
+    label.notes.forEach((n, i) => items.push(textItem('DIMENSION', n, [textAt[0], textAt[1] + below + 3.2 + i * 2.8], SMALL_MM, { fontFamily, ownerId: dim.id, align, issues })))
   }
   if (render && render.state !== 'current') {
     issues.push({
       kind: 'reference-state', ownerId: dim.id,
-      message: `Dimension ${dim.id} is ${render.state}${render.reason ? ` (${reasonWords(render.reason).toLowerCase()})` : ''}; the sheet shows its last-known value${dim.lastGood ? '' : ', and there is none'}.`,
+      message: `${dim.hole !== undefined ? 'Hole callout' : 'Dimension'} ${dim.id} is ${render.state}${render.reason ? ` (${reasonWords(render.reason).toLowerCase()})` : ''}; the sheet shows its last-known value${dim.lastGood ? '' : ', and there is none'}.`,
     })
   } else if (!render) {
     issues.push({ kind: 'unresolved', ownerId: dim.id, message: `Dimension ${dim.id} was not checked against the model for this export, so its value is the last-known one.` })
@@ -564,20 +585,26 @@ function dimensionItems(dim: DrawingDimension, sheet: DrawingSheet, table: numbe
 
 function annotationItems(a: Exclude<DrawingAnnotation, DrawingDimension>, render: AnnotationRender | undefined, fontFamily: string | undefined, issues: SceneIssue[]): SceneItem[] {
   const items: SceneItem[] = []
+  // LATER-75: a current model-anchored leader ends where the face is now; otherwise the last saved position
+  const end: Pt = render?.state === 'current' && render.anchor !== undefined ? render.anchor : a.kind === 'note' ? (a.leaderToSheetMm ?? a.anchorSheetMm) : a.anchorSheetMm
   if (a.kind === 'balloon') {
     // the saved label position, exactly where the editor draws it (DrawingEditor: labelSheetMm, else anchor + [10, -10])
     const c: Pt = a.labelSheetMm ?? [a.anchorSheetMm[0] + 10, a.anchorSheetMm[1] - 10]
     const r = 3.5
-    const dx = a.anchorSheetMm[0] - c[0], dy = a.anchorSheetMm[1] - c[1]
+    const dx = end[0] - c[0], dy = end[1] - c[1]
     const len = Math.hypot(dx, dy) || 1
     items.push({ kind: 'circle', layer: 'DIMENSION', center: c, radiusMm: r })
-    if (len > r) items.push(polyline('DIMENSION', [[c[0] + (dx / len) * r, c[1] + (dy / len) * r], a.anchorSheetMm]))
-    items.push({ kind: 'circle', layer: 'DIMENSION', center: a.anchorSheetMm, radiusMm: 0.5 })
+    if (len > r) items.push(polyline('DIMENSION', [[c[0] + (dx / len) * r, c[1] + (dy / len) * r], end]))
+    items.push({ kind: 'circle', layer: 'DIMENSION', center: end, radiusMm: 0.5 })
     items.push(textItem('DIMENSION', String(a.number), [c[0], c[1] + TEXT_MM / 2 - 0.4], 3, { fontFamily, ownerId: a.id, align: 'center', issues }))
     if (a.text) items.push(textItem('TEXT', a.text, [c[0] + r + 1.5, c[1] + TEXT_MM / 2], SMALL_MM + 0.8, { fontFamily, ownerId: a.id, issues }))
   } else {
     const lines = a.text.split('\n')
     lines.forEach((l, i) => items.push(textItem('TEXT', l, [a.anchorSheetMm[0], a.anchorSheetMm[1] + i * TEXT_MM * 1.5], TEXT_MM, { fontFamily, ownerId: a.id, issues })))
+    if (a.referenceId !== undefined) {
+      const from: Pt = [a.anchorSheetMm[0], a.anchorSheetMm[1] - TEXT_MM / 2]
+      items.push(polyline('DIMENSION', [from, end]), { kind: 'circle', layer: 'DIMENSION', center: end, radiusMm: 0.5 })
+    }
   }
   if (render && render.state !== 'current') {
     items.push(textItem('TEXT', `${stateWord(render.state)}${render.reason ? ` - ${reasonWords(render.reason)}` : ''}`, [a.anchorSheetMm[0], a.anchorSheetMm[1] + 6], SMALL_MM, { fontFamily, ownerId: a.id, issues }))
@@ -752,6 +779,8 @@ export function buildSheetScene(doc: DrawingDocument, inputs: SceneInputs): Shee
   const limitViews = new Map<string, string[]>()
   const noteTexts: string[] = []
   for (const i of issues) {
+    // the routine mesh-drawing limits are for the app's own diagnostics, not for the shop-floor sheet
+    if (i.kind === 'projection-limit' && ROUTINE_MESH_LIMIT.test(i.message)) continue
     const limit = i.kind === 'projection-limit' && i.ownerId ? /^View (\S+): ([\s\S]*)$/.exec(i.message) : null
     if (!limit) { noteTexts.push(i.message); continue }
     if (!limitViews.has(limit[2])) { limitViews.set(limit[2], []); noteTexts.push(`\u0000${limit[2]}`) }

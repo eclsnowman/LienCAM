@@ -1873,10 +1873,10 @@ export function deriveModelBodyCircularEdgeOrigin(
 }
 
 
-/** WO-3169: adapt the shared recognition result to Bore's existing wall
- * authority. Default discovery supplies one minor-wall candidate per feature.
- * Conversion of explicit STEP selections may also carry an exact major wall;
- * it remains a separate cylinder and never masquerades as the minor bore. */
+/** Adapt shared recognition to Bore's wall authority. WO-3291: a measured
+ * two-diameter counterbore supplies both exact wall spans during discovery,
+ * just as explicit STEP conversion does. Single-diameter features retain
+ * their existing discovery semantics. */
 export function deriveModelBodyBoreCandidates(
   geo: ImportedGeometry,
   placements: readonly ModelItemPlacementRegistryEntry[],
@@ -1889,15 +1889,27 @@ export function deriveModelBodyBoreCandidates(
   for (const feature of result.features.features) {
     const verdict = result.verdicts.find(v => v.featureKey === feature.sourceKey)
     if (!verdict || !MODEL_DRILL_HOLE_CLASS_SET.has(verdict.featureClass)) continue
+    // A stack class also covers single-radius chamfered holes. Only an actual
+    // larger cylindrical diameter opts discovery into the two-wall route.
+    const exactWalls = wallRim || (verdict.featureClass === 'counterboreStack' &&
+      Number(verdict.params.counterboreDiameter) > Number(verdict.params.diameter))
     const countBefore = candidates.length
     for (const face of [...verdict.faceIds].map(String).sort()) {
       const snapshot = result.snapshots[face]
       if (!snapshot || snapshot.type !== 'cylinder') continue
       try {
-        const derived = deriveModelBodyBoreTarget(geo, placements, face, snapshot, result.verdicts, wallRim, result.snapshots)
+        const derived = deriveModelBodyBoreTarget(geo, placements, face, snapshot, result.verdicts, exactWalls, result.snapshots)
+        // Discovery lists physical cylinders, not repeated stable-id aliases.
+        // Keep explicit conversion's identity matching unchanged.
+        if (!wallRim && exactWalls && candidates.slice(countBefore).some(candidate => {
+          const a = candidate.derived.cylinder, b = derived.cylinder
+          return Math.abs(a.diameter - b.diameter) < MODEL_BORE_DIAMETER_TOLERANCE &&
+            Math.abs(a.topZ - b.topZ) < 0.001 && Math.abs(a.bottomZ - b.bottomZ) < 0.001 &&
+            Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) < 0.001
+        })) continue
         candidates.push({
           binding: {
-            ...(wallRim ? { wallRim: true } : {}),
+            ...(exactWalls ? { wallRim: true } : {}),
             featureId: feature.id, sourceKey: derived.target.featureKey, faceStableId: face,
             loopId: derived.loop.id,
             sourceVersion: result.token.revision,
@@ -1905,7 +1917,7 @@ export function deriveModelBodyBoreCandidates(
           },
           derived,
         })
-        if (!wallRim) break
+        if (!exactWalls) break
       } catch (err) {
         reasons.push(err instanceof Error ? err.message : String(err))
       }

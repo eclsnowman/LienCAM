@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
-//
-// WO-1421: PropertiesPanel's setup Stock row showed the generic stock TYPE
-// label ("rectangular"/"auto") for a setup with zero operations even when the
-// setup's own WCS is explicitly bound to a named stock. The row derived
-// resolvedStockName ONLY from setupStockConsistency, which walks OPERATIONS —
-// a setup with none has nothing to walk. The fix falls back to the setup's
-// own bound stock (setupProvenStockId, the same resolver two other call sites
-// in this file already reuse) when the op-based check cannot name one.
-//
-// Mirrors PropertiesPanelSetupStock.smoke.test.tsx's render scaffolding.
+// A current setup names its bound stock, including when it has no operations.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, act } from '@testing-library/react'
@@ -25,7 +16,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { SetupObjectCard: PropertiesPanel } = await import('../../ui2/setup/objectCards')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -78,7 +69,7 @@ function seedProject(opts: {
   const setup = {
     id: 'setup-1', name: 'Setup A', operations: opts.ops,
     wcs: {
-      id: 'wcs-1', label: 'G54', fixtureOffset: 54,
+      id: 'wcs-1', label: 'G54', fixtureOffset: 54, stockId: 'stock-a',
       origin: { x: 1, y: 2, z: 3 },
       xAxis: { x: 1, y: 0, z: 0 }, yAxis: { x: 0, y: 1, z: 0 }, zAxis: { x: 0, y: 0, z: 1 },
       originBinding: { kind: 'manual' },
@@ -95,17 +86,17 @@ function seedProject(opts: {
   return setup
 }
 
-describe('WO-1421: setup Stock row falls back to the setup\'s own binding when there are no operations', () => {
+describe('WO-1421: New UI Setup card names its stock even without operations', () => {
   it('(AC1) zero operations, explicit stock_corner binding -> shows the bound stock name', () => {
     seedProject({
       ops: [],
       wcs: { originBinding: { kind: 'stock_corner', stockId: 'stock-a', cornerRow: 0, cornerCol: 0, cornerFace: 'top' } },
     })
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('setup-stock-name').textContent).toBe('Stock 1')
+    expect(screen.getByTestId('setup-card-stock').textContent).toContain('Stock 1')
   })
 
-  it('(AC1) zero operations, part_feature binding with no explicit stockId -> infers via the bound feature\'s owning geometry', () => {
+  it('(AC1) zero operations, part-feature origin retains its explicitly bound stock', () => {
     seedProject({
       ops: [],
       wcs: {
@@ -116,26 +107,26 @@ describe('WO-1421: setup Stock row falls back to the setup\'s own binding when t
       },
     })
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('setup-stock-name').textContent).toBe('Stock 1')
+    expect(screen.getByTestId('setup-card-stock').textContent).toContain('Stock 1')
   })
 
-  it('(AC2) operations agree on one stock -> unchanged, still the op-resolved name', () => {
+  it('(AC2) operations agree on the setup stock -> shows its name', () => {
     seedProject({
       ops: [op('op-0', 'g-0')],
       wcs: {},
     })
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('setup-stock-name').textContent).toBe('Stock 1')
-    expect(screen.queryByTestId('setup-stock-conflict')).toBeNull()
+    expect(screen.getByTestId('setup-card-stock').textContent).toContain('Stock 1')
+    expect(screen.queryByTestId('setup-card-stock-conflict')).toBeNull()
   })
 
-  it('(AC3) operations disagree -> unchanged, existing conflict message and generic label', () => {
+  it('(AC3) operations disagree -> shows the conflict and the setup stock name', () => {
     const stocks: PhysicalStock[] = [explicitStock('stock-a', 'Stock 1'), explicitStock('stock-b', 'Stock 2')]
     const geos: ImportedGeometry[] = [geo('g-0', 'Part 1', 'stock-a'), geo('g-1', 'Part 2', 'stock-b')]
     const setup = {
       id: 'setup-1', name: 'Setup A', operations: [op('op-0', 'g-0'), op('op-1', 'g-1')],
       wcs: {
-        id: 'wcs-1', label: 'G54', fixtureOffset: 54,
+        id: 'wcs-1', label: 'G54', fixtureOffset: 54, stockId: 'stock-a',
         origin: { x: 1, y: 2, z: 3 },
         xAxis: { x: 1, y: 0, z: 0 }, yAxis: { x: 0, y: 1, z: 0 }, zAxis: { x: 0, y: 0, z: 1 },
         originBinding: { kind: 'manual' },
@@ -149,17 +140,17 @@ describe('WO-1421: setup Stock row falls back to the setup\'s own binding when t
       useCamStore.getState().setActiveSetup(setup.id)
     })
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('setup-stock-conflict').textContent).toContain('spans multiple stocks')
-    expect(screen.getByTestId('setup-stock-name').textContent).toBe('rectangular')
+    expect(screen.getByTestId('setup-card-stock-conflict').textContent).toContain('spans multiple stocks')
+    expect(screen.getByTestId('setup-card-stock').textContent).toContain('Stock 1')
   })
 
-  it('(AC4) zero operations, no resolvable binding of any kind -> generic type label, unchanged', () => {
+  it('(AC4) zero operations, unbound setup -> says No stock', () => {
     seedProject({
       ops: [],
-      wcs: { originBinding: { kind: 'manual' } },
+      wcs: { stockId: undefined, originBinding: { kind: 'manual' } },
       stockType: 'rectangular',
     })
     render(<PropertiesPanel />)
-    expect(screen.getByTestId('setup-stock-name').textContent).toBe('rectangular')
+    expect(screen.getByTestId('setup-card-stock').textContent).toContain('No stock')
   })
 })

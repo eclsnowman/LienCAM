@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Regenerate occt-model.js/.wasm/.d.ts from occt-model.yml.
-# Needs docker (WSL Ubuntu-24.04 on the dev box, or any Linux host):
-#   bash src/lib/cam/geometry/occt/model/vendor/build.sh
-# WO-3047: build-inside.py first recompiles the image's OCCT 7.6.2 objects with
-# native wasm exceptions and -O3 (the image ships them -Os with JS-emulated
-# exceptions), then links with the image's own buildFromYaml.py. The objects are
-# cached in OCCT_MODEL_CACHE (default ~/.cache/occt-model-wo3047); the first build
-# compiles ~5,400 files (about an hour on 4 cores), later builds only relink.
+# Rebuild the pinned OCCT sources with a native ARM/x86 Emscripten toolchain.
 set -euo pipefail
 cd "$(dirname "$0")"
-CACHE="${OCCT_MODEL_CACHE:-$HOME/.cache/occt-model-wo3047}"
+BUILD_IMAGE="${OCCT_MODEL_BUILD_IMAGE:-liencam/occt-model-builder:emsdk-5.0.3}"
+CACHE="${OCCT_MODEL_CACHE:-$(git rev-parse --show-toplevel)/.test-scratch/occt-model-emsdk-5.0.3}"
 mkdir -p "$CACHE"
-docker run --rm -v "$PWD:/src" -v "$CACHE:/cache" -u "$(id -u):$(id -g)" \
-  --entrypoint python3 \
-  donalffons/opencascade.js:2.0.0-beta.b5ff984 /src/build-inside.py
+docker build -t "$BUILD_IMAGE" -f "$PWD/Dockerfile" "$(git rev-parse --show-toplevel)"
+docker run --rm -v "$PWD:/src" -v "$CACHE:/cache" \
+  -e OCCT_MODEL_JOBS="${OCCT_MODEL_JOBS:-8}" \
+  -e OCCT_MODEL_UID="$(id -u)" -e OCCT_MODEL_GID="$(id -g)" \
+  --entrypoint bash "$BUILD_IMAGE" -c '
+    /usr/bin/python3 /src/build-inside.py
+    build_status=$?
+    chown -R "$OCCT_MODEL_UID:$OCCT_MODEL_GID" /cache
+    chown "$OCCT_MODEL_UID:$OCCT_MODEL_GID" /src/occt-model.{js,wasm,d.ts}
+    chmod 644 /src/occt-model.{js,wasm,d.ts}
+    exit "$build_status"
+  '

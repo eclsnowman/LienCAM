@@ -103,7 +103,7 @@ describe('WO-1484: two-entity Measure names its reference points', () => {
   it('renders the reference identity alongside the Distance readout', () => {
     const sketch: Sketch = {
       id: 'sketch-1',
-      layerId: 'layer-1',
+      layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [tangentLine, tangentArc],
       constraints: [],
       dimensions: [],
@@ -128,7 +128,7 @@ describe('WO-1484: two-entity Measure names its reference points', () => {
   it('does not render a reference row for a single entity', () => {
     const sketch: Sketch = {
       id: 'sketch-1',
-      layerId: 'layer-1',
+      layers: [{ id: 'layer-1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'layer-1',
       entities: [tangentLine],
       constraints: [],
       dimensions: [],

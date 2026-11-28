@@ -65,16 +65,18 @@ export const GENERAL_DEBOUNCE_FIELDS = liveCatalog(() => ([
   [controlText('GeneralSection.text032'), 'DebounceProbe2'],
 ] as const))
 
-export function GeneralNotSent({ label, settingKey, settings }: {
+export function GeneralNotSent({ label, settingKey, settings, unitsInside = false }: {
   label: string
   settingKey: string
   settings: SettingSource
+  unitsInside?: boolean
 }) {
   return (
     <NotSent
       label={label}
       settings={settings}
       settingKey={`Generalsettings.${settingKey}`}
+      unitsInside={unitsInside}
     />
   )
 }

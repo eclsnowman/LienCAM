@@ -2,7 +2,7 @@
 //
 // WO-1542 (LIENCAM rule 11): importing a LienCAM tool library must not refuse
 // a record the software can recover. A missing/empty name is generated (type +
-// diameter, the Fusion importer's shape), and a geometry field written as
+// diameter, the tool-library importer's shape), and a geometry field written as
 // numeric text is parsed. A genuinely unparseable value still skips the record
 // with its reason, and WO-1441's physical rejects stay rejected.
 //
@@ -26,7 +26,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { validateToolRecordShape } = await import('../../lib/tool/toolValidation')
 
@@ -46,14 +46,14 @@ function jsonFile(name: string, content: unknown): File {
 async function fireImport(file: File) {
   render(createElement(ToolLibraryModal))
   act(() => { useCamStore.getState().openModal('tool-library') })
-  const input = document.querySelector('input[type="file"][accept=".json,.tools"]') as HTMLInputElement
+  const input = screen.getByTestId('tl-import-input') as HTMLInputElement
   Object.defineProperty(input, 'files', { value: [file], configurable: true })
   fireEvent.change(input)
-  await screen.findByTestId('tool-import-feedback', {}, { timeout: 2000 })
+  await screen.findByTestId('tl-feedback', {}, { timeout: 2000 })
 }
 
 describe('validateToolRecordShape recovers what the software can do (WO-1542)', () => {
-  it('generates a name for a nameless record, in the Fusion importer shape', () => {
+  it('generates a name for a nameless record, in the tool-library importer shape', () => {
     const result = validateToolRecordShape({ diameter: 6 })
     expect(result.ok).toBe(true)
     if (!result.ok) return
@@ -85,7 +85,8 @@ describe('validateToolRecordShape recovers what the software can do (WO-1542)', 
       const result = validateToolRecordShape(raw)
       expect(result.ok).toBe(false)
       if (result.ok) return
-      expect(result.reason).toMatch(/diameter must be a number \(got undefined\)/)
+      // P11-1: said in words ("it is missing"), no longer "(got undefined)"
+      expect(result.reason).toMatch(/diameter must be a number, and it is missing/)
     }
   })
 })
@@ -123,7 +124,7 @@ describe('Tool Library import of recoverable records (WO-1542 acceptance)', () =
     expect(generatedLine).toBeTruthy()
     expect(generatedLine!.message).toMatch(/flat end mill 6\.0mm/)
 
-    expect(screen.getByTestId('tool-import-feedback').textContent).toMatch(/Imported 2 tools/)
+    expect(screen.getByTestId('tl-feedback').textContent).toMatch(/Imported 2 tools/)
   })
 
   // Audit finding, modal level: a diameter-less record is a genuine cannot, so

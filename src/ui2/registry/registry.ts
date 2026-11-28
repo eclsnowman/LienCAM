@@ -3,18 +3,27 @@
 // questions per workspace. Everything is derived from the list of registrations, so an undo
 // restores exactly what was there before.
 import { createCommandRegistry } from '../../commands'
-import { WORKSPACES } from '../../commands/types'
+import { createRepeatLastCommand } from '../../commands/repeatLastCommand'
+import { sketcherToolStore } from '../../lib/sketch/sketcher/toolStore'
+import { sketchSessionStore } from '../../components/model3d/workbench/sketchSessionStore'
+import { toolCommand } from '../sketch/commands'
+import { TAB_WORKSPACES, WORKSPACES } from '../../commands/types'
 import {
-  HOSTED_WINDOW_IDS, RegistryConflictError,
-  type HostedWindowId, type ModeRegistration, type OwnerId, type RegistryScope, type RibbonActionSpec, type RibbonGroupRegistration,
+  HOSTED_WINDOW_IDS, MENU_SECTIONS, RegistryConflictError,
+  type HostedWindowId, type ModeRegistration, type OwnerId, type RegistryScope, type RibbonActionSpec, type ScopeItem, type RibbonGroupRegistration,
   type Workspace, type WorkspaceRegistration, type WorkspaceRegistry,
 } from './types'
 
 /** The owner of the shell's own table (its ribbon groups and Show rows). */
 export const SHELL_OWNER: OwnerId = 'shell'
 
+function itemIncludes(item: ScopeItem, workspace: Workspace): boolean {
+  return item === workspace || (item === 'design' && TAB_WORKSPACES.design.includes(workspace))
+}
+
 export function scopeIncludes(scope: RegistryScope, workspace: Workspace): boolean {
-  return scope === 'all' || scope === workspace || (typeof scope !== 'string' && scope.includes(workspace))
+  if (scope === 'all') return true
+  return typeof scope === 'string' ? itemIncludes(scope, workspace) : scope.some(item => itemIncludes(item, workspace))
 }
 
 function scopeWorkspaces(scope: RegistryScope): readonly Workspace[] {
@@ -38,7 +47,21 @@ export function createWorkspaceRegistry(): WorkspaceRegistry {
   const entries: Entry[] = []
   const listeners = new Set<() => void>()
   const activeModes = new Map<Workspace, string>()
-  const commandRegistry = createCommandRegistry()
+  const sketchRunVersions = new Map<Workspace, number>()
+  const repeat = createRepeatLastCommand((ctx, recorded) => {
+    const tool = sketcherToolStore.lastTool()
+    const sketch = ctx.workspace === 'sketch' || (ctx.workspace === 'model' && sketchSessionStore.getState().active)
+    if (!sketch || tool === null) return undefined
+    // A command may arm the same engine tool for a different action (Pierce uses Project).
+    // Keep that command until a letter key or pointer menu arms another tool directly.
+    if (recorded?.id.startsWith('sketch.') && sketchRunVersions.get(ctx.workspace) === sketcherToolStore.lastToolVersion()) return recorded
+    return commandRegistry.get(toolCommand(tool))
+  })
+  const commandRegistry = createCommandRegistry({ onRun: (spec, ctx) => {
+    repeat.record(spec, ctx)
+    if (spec.repeatable && spec.id.startsWith('sketch.')) sketchRunVersions.set(ctx.workspace, sketcherToolStore.lastToolVersion())
+  } })
+  commandRegistry.register(repeat.command(commandRegistry))
   let version = 0
   let cache = new Map<string, unknown>()
 
@@ -96,13 +119,16 @@ export function createWorkspaceRegistry(): WorkspaceRegistry {
 
     checkIds('mode', 'modes')
     checkIds('Browser section', 'browserSections')
+    checkIds('Browser header', 'browserHeaders')
     checkIds('Properties card', 'propertiesCards')
     checkIds('view overlay', 'viewOverlays')
     checkIds('Show row', 'showRows')
     checkIds('window', 'windows')
     checkIds('app bar item', 'appBarItems')
     checkIds('strip item', 'stripItems')
+    checkIds('tab label', 'tabLabels')
     checkIds('command', 'commands')
+    checkIds('object command', 'objectCommands')
 
     // the shell owns the workspace.<id> tab commands and the number keys 1 to 6; a shortcut is held once
     const chords = new Map<string, OwnerId>(WORKSPACES.map((_, i) => [String(i + 1), SHELL_OWNER]))
@@ -123,6 +149,17 @@ export function createWorkspaceRegistry(): WorkspaceRegistry {
         const first = kinds.get(`${w}/${card.kind}`)
         if (first !== undefined) clash(`Properties card for "${card.kind}" in ${w}, card`, card.id, first)
         kinds.set(`${w}/${card.kind}`, owner)
+      }
+    }
+
+    // one Browser header per workspace
+    const headers = new Map<string, OwnerId>()
+    for (const { owner: o, item } of all('browserHeaders')) for (const w of scopeWorkspaces(item.workspace)) headers.set(w, o)
+    for (const header of incoming.browserHeaders ?? []) {
+      for (const w of scopeWorkspaces(header.workspace)) {
+        const first = headers.get(w)
+        if (first !== undefined) clash(`Browser header in ${w}, header`, header.id, first)
+        headers.set(w, owner)
       }
     }
 
@@ -150,8 +187,10 @@ export function createWorkspaceRegistry(): WorkspaceRegistry {
     id: 'exit',
     workspace: mode.workspace,
     order: 0,
-    captionKey: mode.labelKey,
-    actions: [{ id: 'exit', labelKey: mode.exitLabelKey, run: () => registry.exitMode(mode.workspace) }],
+    // spec 6.2: every mode's way out is one group captioned "Exit": its Finish first, then Exit
+    captionKey: 'ui2-shell.wo3285:groupExit',
+    // the way out of a mode: its own drawing in the band's register (spec 8.0), never another command's check
+    actions: [...(mode.finishActions ?? []), { id: 'exit', labelKey: mode.exitLabelKey, icon: mode.exitIcon ?? 'mode-exit', run: () => registry.exitMode(mode.workspace) }],
   })
 
   const registry: WorkspaceRegistry = {
@@ -185,7 +224,7 @@ export function createWorkspaceRegistry(): WorkspaceRegistry {
           .filter(({ item }) => !replaced.has(item.id) && scopeIncludes(item.workspace, workspace) && (mode ? item.mode === mode.id : item.mode === undefined))
           .sort(byOrder)
           .map(({ item }) => item)
-        return mode ? [...groups, exitGroup(mode)] : groups
+        return mode !== undefined && mode.cardExit !== true ? [...groups, exitGroup(mode)] : groups
       })
     },
     ribbonPlaces() {
@@ -209,6 +248,7 @@ export function createWorkspaceRegistry(): WorkspaceRegistry {
       })
     },
     browserSections: workspace => memo(`browser/${workspace}`, () => all('browserSections').filter(({ item }) => scopeIncludes(item.workspace, workspace)).sort(byOrder).map(x => x.item)),
+    browserHeader: workspace => memo(`header/${workspace}`, () => all('browserHeaders').find(({ item }) => scopeIncludes(item.workspace, workspace))?.item),
     propertiesCards: workspace => memo(`properties/${workspace}`, () => all('propertiesCards').filter(({ item }) => scopeIncludes(item.workspace, workspace)).sort(byOrder).map(x => x.item)),
     viewOverlays: (workspace, placement) => memo(`overlays/${workspace}/${placement}`, () => all('viewOverlays').filter(({ item }) => item.placement === placement && scopeIncludes(item.workspace, workspace)).sort(byOrder).map(x => x.item)),
     showRows: workspace => memo(`show/${workspace}`, () => all('showRows').filter(({ item }) => scopeIncludes(item.workspace, workspace)).sort(byOrder).map(x => x.item)),
@@ -216,6 +256,11 @@ export function createWorkspaceRegistry(): WorkspaceRegistry {
     replacedWindows: () => memo('replaced', () => new Set<HostedWindowId>(all('windows').flatMap(({ item }) => (item.replaces === undefined ? [] : [item.replaces])))),
     appBarItems: area => memo(`appbar/${area}`, () => all('appBarItems').filter(({ item }) => item.area === area).sort(byOrder).map(x => x.item)),
     stripItems: workspace => memo(`strip/${workspace}`, () => all('stripItems').filter(({ item }) => scopeIncludes(item.workspace, workspace)).sort(byOrder).map(x => x.item)),
+    tabLabels: workspace => memo(`tabs/${workspace}`, () => all('tabLabels').filter(({ item }) => item.workspace === workspace).sort(byOrder).map(x => x.item)),
+    objectMenu: (target, workspace) => memo(`menu/${workspace}/${target.kind}`, () => all('objectCommands')
+      .filter(({ item }) => item.appliesTo.includes(target.kind) && scopeIncludes(item.workspace ?? 'all', workspace))
+      .sort((a, b) => (MENU_SECTIONS.indexOf(a.item.section) - MENU_SECTIONS.indexOf(b.item.section)) || a.item.order - b.item.order)
+      .map(x => x.item)),
     modes: workspace => memo(`modes/${workspace}`, () => allModes().filter(m => m.workspace === workspace)),
     activeMode,
     enterMode(id) {

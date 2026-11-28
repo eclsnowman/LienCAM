@@ -31,16 +31,28 @@ import { bodyFeatureIds } from '../../components/model3d/bodyLineage'
 import { isReferenceImagePayload } from '../../referenceImage/referenceImage'
 import type { PostConfig } from '../post'
 import type { MachineMacro, Tool, ToolHolder } from '../../types'
+import type { MeshExportQuality } from '../../components/model3d/modelStlExport'
 
 export interface ExportFormat { id: string; label: string }
+
+/** WO-3351: the mesh quality choice, in the order the window lists it. Standard is today's file.
+ *  Each id is also its label's key in the export-quality.wo3351 catalog. */
+export const MESH_QUALITY_CHOICES: readonly MeshExportQuality[] = ['standard', 'fine', 'finest']
+
+/** WO-3351: what a row's mesh export at one quality writes, shown before saving. */
+export interface MeshExportSize { triangleCount: number; stlBytes: number }
 
 export interface ExportRow {
   id: string
   name: string
   /** One entry = no format choice is shown. */
   formats: ExportFormat[]
-  /** Routes to the existing writer. Resolves to null when the save was cancelled. */
-  save(format: string): Promise<string | null | void>
+  /** WO-3351: the formats that take a mesh quality, and the size each quality
+   *  writes. Absent = no quality choice (e.g. an imported mesh, written as is). */
+  meshQuality?: { formats: readonly string[]; size(quality: MeshExportQuality): Promise<MeshExportSize> }
+  /** Routes to the existing writer. Resolves to null when the save was cancelled.
+   *  `quality` applies only to a `meshQuality` format; left out it is Standard. */
+  save(format: string, quality?: MeshExportQuality): Promise<string | null | void>
 }
 
 export interface ExportGroup { id: string; label: string; rows: ExportRow[] }
@@ -137,7 +149,7 @@ function modelRow(modelName: string): ExportRow | null {
     .filter((id) => hooks.dag.getNode(id)?.hidden !== true && hooks.getBodyPresentationVisible(id) !== false)
   if (ids().length === 0) return null
   const kinds = {
-    step: { write: hooks.exportStep, ext: 'step', mime: 'application/step' },
+    step: { write: (ids: string[]) => hooks.exportStep(ids), ext: 'step', mime: 'application/step' },
     stl: { write: hooks.exportStl, ext: 'stl', mime: 'model/stl' },
     '3mf': { write: hooks.export3mf, ext: '3mf', mime: 'model/3mf' },
   } as const
@@ -145,9 +157,10 @@ function modelRow(modelName: string): ExportRow | null {
     id: MODEL_ROW_ID,
     name: modelName,
     formats: fmt('step', 'stl', '3mf'),
-    save: async (format) => {
+    meshQuality: { formats: ['stl', '3mf'], size: (quality) => hooks.exportMeshSize(ids(), quality) },
+    save: async (format, quality) => {
       const kind = kinds[format as keyof typeof kinds]
-      const bytes = await kind.write(ids())
+      const bytes = await kind.write(ids(), quality)
       const filename = kind.ext === '3mf' ? 'workbench-export.3mf' : modelExportFilename(useCamStore.getState().project.name, kind.ext)
       return saveFile(filename, new Blob([bytes], { type: kind.mime }), kind.mime)
     },
@@ -162,9 +175,11 @@ function modelBodyRows(): ExportRow[] {
     id: `model-body:${body.id}`,
     name: body.name,
     formats: body.mesh ? fmt('stl') : fmt('step', 'stl'),
-    save: async (format) => {
+    // An imported mesh body is already triangles and writes as is: no quality choice.
+    meshQuality: body.mesh ? undefined : { formats: ['stl'], size: (quality) => hooks.exportMeshSize([body.id], quality) },
+    save: async (format, quality) => {
       const step = format === 'step'
-      const bytes = await (step ? hooks.exportStep([body.id]) : hooks.exportStl([body.id]))
+      const bytes = await (step ? hooks.exportStep([body.id]) : hooks.exportStl([body.id], quality))
       const name = hooks.getExportBodies?.().find((current) => current.id === body.id)?.name ?? body.name
       const filename = modelExportFilename(useCamStore.getState().project.name, step ? 'step' : 'stl', name)
       const mime = step ? 'application/step' : 'model/stl'
@@ -218,27 +233,31 @@ export function collectExportGroups(): ExportGroup[] {
   // A sketch's live draft is newer than its stored document; a sketch that has
   // never been finished has only the live draft, and still gets its row.
   const live = cam.activeSketch
-  const liveOwner = live && (live.ownerGeometryId ?? project.geometry.find((geo) => geo.layers2d?.some((layer) => layer.id === live.layerId))?.id)
-  const sketchRow = (geoId: string, layerId: string, stored: Sketch | null): ExportRow => {
+  // WO-3357: one row per sketch document (a sketch holds many layers). The row id keeps the
+  // sketch:<part>:<layer> form, naming the sketch's first layer (its ids never change).
+  const liveOwner = live && (live.ownerGeometryId ?? project.geometry.find((geo) => geo.layers2d?.some((layer) => layer.id === live.currentLayerId))?.id)
+  const sketchRow = (geoId: string, sketchId: string, stored: Sketch | null): ExportRow => {
     const geo = project.geometry.find((g) => g.id === geoId)
-    const name = geo?.layers2d?.find((layer) => layer.id === layerId)?.name ?? 'Sketch'
+    const doc0 = stored ?? (live && live.id === sketchId ? live : null)
+    const firstLayer = doc0?.layers[0]?.id
+    const name = (firstLayer && geo?.layers2d?.find((layer) => layer.id === firstLayer)?.name) ?? doc0?.layers[0]?.name ?? 'Sketch'
     return {
-      id: `sketch:${geoId}:${layerId}`, name, formats: fmt('dxf'),
+      id: `sketch:${geoId}:${firstLayer ?? sketchId}`, name, formats: fmt('dxf'),
       save: () => {
         const current = useCamStore.getState().activeSketch
-        const isLive = current && current.layerId === layerId && (current.ownerGeometryId ?? geoId) === geoId
+        const isLive = current && current.id === sketchId && (current.ownerGeometryId ?? geoId) === geoId
         // A draft finished after the window opened is read back from the project.
         const doc = isLive ? current : stored ?? useCamStore.getState().project.geometry
-          .find((g) => g.id === geoId)?.sketches?.find((sk) => sk.layerId === layerId)
+          .find((g) => g.id === geoId)?.sketches?.find((sk) => sk.id === sketchId)
         if (!doc) return Promise.resolve(null)
         return saveFile(`${safeStem(name, 'Sketch')}.dxf`, exportSketchDxf(doc), 'application/dxf')
       },
     }
   }
-  const storedRows = project.geometry.flatMap((geo) => (geo.sketches ?? []).map((sketch) => sketchRow(geo.id, sketch.layerId, sketch)))
+  const storedRows = project.geometry.flatMap((geo) => (geo.sketches ?? []).map((sketch) => sketchRow(geo.id, sketch.id, sketch)))
   const liveRowMissing = live && liveOwner && strippedSketchHasUserContent(stripSketchAnchors(live))
-    && !storedRows.some((row) => row.id === `sketch:${liveOwner}:${live.layerId}`)
-  add('sketches', 'Sketches', [...storedRows, liveRowMissing ? sketchRow(liveOwner, live.layerId, null) : null])
+    && !storedRows.some((row) => row.id === `sketch:${liveOwner}:${live.layers[0]?.id ?? live.id}`)
+  add('sketches', 'Sketches', [...storedRows, liveRowMissing ? sketchRow(liveOwner, live.id, null) : null])
 
   add('toolpaths', 'Toolpaths', project.setups.flatMap((setup) => setup.operations.map((op): ExportRow => ({
     id: `toolpath:${setup.id}:${op.id}`, name: op.name, formats: fmt('dxf', 'svg'),

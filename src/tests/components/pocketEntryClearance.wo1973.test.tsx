@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { URL as NodeURL } from 'node:url'
 import { typedMock } from '../support/typedMock'
-import type { ToolpathMove } from '../../types'
+import type { Project, ToolpathMove } from '../../types'
 
 vi.mock('../../lib/stlCache', () => typedMock<typeof import('../../lib/stlCache')>({
   cacheSTL: vi.fn(async () => {}), loadCachedSTL: vi.fn(async () => null), removeCachedSTL: vi.fn(async () => {}),
@@ -37,7 +37,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 
 const { useCamStore, smartHeightStockBounds, setupProvenStockId } = await import('../../store')
 const { ensureClipperReady } = await import('../../lib/cam/face2d/clipperOffset')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
 
 // The worker runs in-process, exactly as in pocketHelixEntry.wo1972.test.ts.
@@ -107,43 +107,53 @@ async function commitField(input: HTMLElement, value: string): Promise<void> {
 
 beforeAll(async () => {
   const text = readFileSync(join(process.cwd(), 'Example Projects/Full Suite.camproject'), 'utf8')
-  await useCamStore.getState().loadProjectFromFile(text)
+  const project = JSON.parse(text) as Project
+  // This UI contract checks the change in helix height, not rest-stock replay.
+  // pocketHelixEntry.wo1972 covers the adaptive predecessor and retained stock.
+  for (const setup of project.setups) {
+    for (const op of setup.operations) op.enabled = op.name === 'Pocket 2'
+  }
+  await useCamStore.getState().loadProjectFromFile(JSON.stringify(project))
   const setup = useCamStore.getState().project.setups[0]
   setupId = setup.id
-  const adapt = setup.operations.find(o => o.name === 'Adaptive Clearing 1')!
   opId = setup.operations.find(o => o.name === 'Pocket 2')!.id
-  await useCamStore.getState().computeOperationToolpath(setup.id, adapt.id)
 }, 120000)
 
 afterEach(cleanup)
 
 describe('WO-1973: Helix start above material', () => {
-  it('Properties panel: the field edits params.entryClearance and the recomputed helix start Z follows', async () => {
+  it('New UI full editor: the field edits params.entryClearance and the recomputed helix start Z follows', async () => {
     act(() => {
       useCamStore.setState((s) => ({ project: { ...s.project, activeSetupId: setupId, activeOperationId: opId } }))
     })
-    render(<PropertiesPanel />)
-    const group = screen.getByTestId('props-pocket-entry-clearance')
+    render(<NewOperationModal />)
+    act(() => useCamStore.getState().openEditOperation(setupId, opId))
+    fireEvent.click(screen.getByText('Linking'))
+    const group = screen.getByText('Helix start above material').closest('.op-field-row')!
     expect(group.textContent).toContain('Helix start above material')
     const input = group.querySelector('input') as HTMLInputElement
     expect(input.value).toBe('1')
 
     const zAtOne = await firstHelixStartZ()
     await commitField(input, '4')
+    await waitFor(() => expect((screen.getByTestId('op-create') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('op-create'))
     expect(clearanceOf()).toBe(4)
     expect(pocketNow().status).toBe('pending')
     const zAtFour = await firstHelixStartZ()
     expect(zAtFour - zAtOne).toBeCloseTo(3, 6)
   }, 120000)
 
-  it('Properties panel: hidden unless the entry type is helix', () => {
+  it('New UI full editor: hidden unless the entry type is helix', () => {
     act(() => {
       useCamStore.getState().updateOperation(setupId, opId, {
         linking: { ...pocketNow().linking!, entryType: 'ramp_linear' },
       })
     })
-    render(<PropertiesPanel />)
-    expect(screen.queryByTestId('props-pocket-entry-clearance')).toBeNull()
+    render(<NewOperationModal />)
+    act(() => useCamStore.getState().openEditOperation(setupId, opId))
+    fireEvent.click(screen.getByText('Linking'))
+    expect(screen.queryByText('Helix start above material')).toBeNull()
     act(() => {
       useCamStore.getState().updateOperation(setupId, opId, {
         linking: { ...pocketNow().linking!, entryType: 'ramp_helical' },

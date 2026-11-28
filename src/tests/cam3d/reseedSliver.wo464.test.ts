@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // WO-464 - an unenterable re-seed sliver is honest residual, not an operation failure.
 
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -18,7 +19,7 @@ import {
   type ProcessParams,
 } from '../../lib/cam/adaptiveClearing2d/engine/processFeature'
 
-const BEFORE_DUMP = 'src/tests/evidence/WO-458/sliver-picture/first-level-dump.json'
+const BEFORE_DUMP = 'src/tests/fixtures/WO-458/sliver-picture/first-level-dump.json'
 
 type SliverDump = {
   params: Feature
@@ -46,7 +47,7 @@ function circle(cx: number, cy: number, radius: number): Loop {
 
 function loadGtFixture(fix: number): { boundary: Loop; holes: Loop[]; helixDiameter: number; name: string } {
   const data = JSON.parse(
-    fs.readFileSync(`test_fixtures/adaptive-clearing/spirals/_cmp/_gt/gt_fix${fix}.json`, 'utf8'),
+    fs.readFileSync(fixturePath(`test_fixtures/adaptive-clearing/spirals/_cmp/_gt/gt_fix${fix}.json`), 'utf8'),
   ) as { boundary: number[][]; islands?: number[][][]; helix?: { diameter?: number }; name: string }
   return {
     boundary: data.boundary.map(([x, y]) => ({ x, y })),
@@ -65,7 +66,7 @@ describe('WO-464 re-seed sliver buffer', () => {
   // preventSliver.wo465.test.ts holds that positive control. Every claim below is
   // unchanged: no entry the emitter would refuse, and the material honestly in residual.
   it('declines the diagnosed restWiring first-level sliver into honest residual', () => {
-    const before = JSON.parse(fs.readFileSync(BEFORE_DUMP, 'utf8')) as SliverDump
+    const before = JSON.parse(fs.readFileSync(fixturePath(BEFORE_DUMP), 'utf8')) as SliverDump
     expect(before.entries.map(entry => entry.radius)).toEqual([1, 1, 1, 0.16077728271484393])
 
     // WO-1896: the dump was recorded on the material-left stream it labelled climb; the
@@ -94,7 +95,14 @@ describe('WO-464 re-seed sliver buffer', () => {
     //   passes 111 -> 106 (cut 45 -> 44, link 40 -> 38, lead 21 -> 18, wallfollow 1 -> 2),
     //   path length 1232.78 -> 1088.29 mm, residual 201.713762 mm2 IDENTICAL, same three
     //   entries, same declined lens, still not aborted. Less flying, same material.
-    expect(cutPasses).toBe(44)
+    // WO-3067's approved smoothing (21035f9c1c) re-sequences this stream.
+    // Keep an exact census; the entry, declined-lens and swept-residual checks
+    // below independently establish that the large components were still cut.
+    // Stock-proved return/landing accounting adds one productive pass; the
+    // three entries and independent declined-lens/residual checks remain.
+    // P1-93 / Owner 2026-11-08 C10a: the first fresh bite continues the lobe.
+    // Current main -> head: 41 -> 43 cuts; keep the entry and residual predicates below.
+    expect(cutPasses).toBe(43)
     expect(result.entries.every(entry => entry.radius >= MIN_DESCENT_HELIX_RADIUS)).toBe(true)
     // WO-465 re-cut: 0.16077728271484393 -> 0.160778125. The capacity search is a
     // measurement taken AFTER the decision, and it now runs over the isolated component
@@ -129,7 +137,7 @@ describe('WO-464 re-seed sliver buffer', () => {
   })
 
   it('does not mistake a small configured helix for the remaining region capacity', () => {
-    const before = JSON.parse(fs.readFileSync(BEFORE_DUMP, 'utf8')) as SliverDump
+    const before = JSON.parse(fs.readFileSync(fixturePath(BEFORE_DUMP), 'utf8')) as SliverDump
     const centreRegionAreas = before.cutRegion.map(area).sort((a, b) => b - a)
     expect(centreRegionAreas.slice(0, 3).every(regionArea => regionArea > 100)).toBe(true)
 
@@ -153,7 +161,7 @@ describe('WO-464 re-seed sliver buffer', () => {
   })
 
   it('does not mistake a radius-zero plunge re-seed for the remaining region capacity', () => {
-    const before = JSON.parse(fs.readFileSync(BEFORE_DUMP, 'utf8')) as SliverDump
+    const before = JSON.parse(fs.readFileSync(fixturePath(BEFORE_DUMP), 'utf8')) as SliverDump
     const first = before.entries[0].point
 
     // The exterior clearedSeed reaches the later interior re-seed path. It is not
@@ -172,7 +180,8 @@ describe('WO-464 re-seed sliver buffer', () => {
     expect(helixReseeds.every(entry => entry.radius >= MIN_DESCENT_HELIX_RADIUS)).toBe(true)
     // WO-1178 attempt 3 re-pin (> 50 -> > 40): 47 cut passes with the re-sequenced rings; the
     // claim is that the large region was roughed rather than dropped, which 47 still proves.
-    expect(result.passes.filter(pass => pass.type === 'cut').length).toBeGreaterThan(40)
+    // Same approved smoothed stream: pin its 40 cuts rather than the old >40 count.
+    expect(result.passes.filter(pass => pass.type === 'cut').length).toBe(40)
     // WO-1178 re-pin: a plunge seed keeps its disk until proven orphaned, so the SAME
     // 0.2735 mm2 lens the first case pins as correctly declined is now recorded once, at
     // the re-seed stage, instead of vanishing. One region, the known lens, not hidden.
@@ -180,7 +189,7 @@ describe('WO-464 re-seed sliver buffer', () => {
   })
 
   it('does not drop a region where the exact 0.200 mm floor probe fits', () => {
-    const before = JSON.parse(fs.readFileSync(BEFORE_DUMP, 'utf8')) as SliverDump
+    const before = JSON.parse(fs.readFileSync(fixturePath(BEFORE_DUMP), 'utf8')) as SliverDump
     const widened: Feature = {
       ...before.params,
       holes: (before.params.holes ?? []).map(loop => loop.map(point => (
@@ -191,12 +200,12 @@ describe('WO-464 re-seed sliver buffer', () => {
     const result = processFeature(widened, before.toolParams)
     const boundaryReseed = result.entries[3]
 
-    // The fallback entry and capacity estimate both report 0.195068 mm because the search
-    // stops inside its 0.025 mm bracket. The gate's separate exact 0.200 mm probe fits, so
-    // this fourth re-seed must survive even though the approximate value reads below floor.
+    // The halving search used to report 0.195068 mm even though its separate
+    // exact 0.200 mm floor probe fits. The rescued entry now uses that legal
+    // radius itself, so the fourth re-seed also survives final emission.
     expect(result.entries).toHaveLength(4)
-    expect(boundaryReseed.radius).toBeCloseTo(0.195068359375, 10)
-    expect(boundaryReseed.radius).toBeLessThan(MIN_DESCENT_HELIX_RADIUS)
+    expect(boundaryReseed.radius).toBeCloseTo(MIN_DESCENT_HELIX_RADIUS, 10)
+    expect(boundaryReseed.radius).toBeGreaterThanOrEqual(MIN_DESCENT_HELIX_RADIUS - 1e-10)
     expect(getDroppedSliverStats().regions).toHaveLength(0)
   })
 

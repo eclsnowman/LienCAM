@@ -31,6 +31,8 @@ export interface EditContext {
   /** The operation is being created (New Operation), not edited: some linked edits apply only
    *  then, as in the old dialog. */
   readonly creating?: boolean
+  /** WO-3295: the operation's setup, for edits that re-author its height plan. */
+  readonly setupId?: string
 }
 
 /** What the screen knows that a declaration cannot: the operation's tool. */
@@ -64,6 +66,20 @@ export interface OpSchemaRules {
   seed?(context: OpContext): ParamValues
   /** A range that depends on the tool, replacing the declared one when the tool is known. */
   range?(key: string, context: OpContext): ParamRange | undefined
+  /** WO-3295: parameters the old editors show that are not one stored field (Contour's cutting
+   *  strategy is read from its passes; Adaptive's direction is a stored boolean): how the value
+   *  is read from the stored operation, and the stored fields one edit writes (keyed by path). */
+  readonly virtual?: Readonly<Record<string, VirtualParam>>
+  /** WO-3295: parameters that author the operation's height plan. A new operation takes them in
+   *  the card; on a stored operation they change through the height editor, so the card shows
+   *  them read-only. */
+  readonly heightAuthoring?: readonly string[]
+}
+
+/** WO-3295: a parameter that is not one stored field. */
+export interface VirtualParam {
+  read(op: StoredOperation): ParamValue
+  write(value: ParamValue, op: StoredOperation): Readonly<Record<string, unknown>>
 }
 
 const RULES = new WeakMap<OpSchema, OpSchemaRules>()
@@ -79,8 +95,21 @@ export function defineOpSchema(schema: OpSchema, rules: OpSchemaRules = {}): OpS
 
 const rulesOf = (schema: OpSchema): OpSchemaRules => RULES.get(schema) ?? {}
 
+/** WO-3295: true for a schema declared through defineOpSchema (the schema list collects only
+ *  those from the schema files). */
+export function isDeclaredSchema(value: unknown): value is OpSchema {
+  return typeof value === 'object' && value !== null && RULES.has(value as OpSchema)
+}
+
+/** WO-3295: the parameters of a schema that author the height plan (read-only on a stored
+ *  operation). */
+export function heightAuthoringKeys(schema: OpSchema): readonly string[] {
+  return rulesOf(schema).heightAuthoring ?? []
+}
+
 // custom groups sit between the named groups and 'options' (types.ts PARAM_GROUPS)
-const groupRank = (g: ParamGroup) => {
+/** WO-3295: where a group sorts among the sections (exported for screens that add a section). */
+export const groupRank = (g: ParamGroup) => {
   if (g === 'options') return PARAM_GROUPS.length + 1
   const at = (PARAM_GROUPS as readonly string[]).indexOf(g)
   return at >= 0 ? at : PARAM_GROUPS.length
@@ -168,6 +197,11 @@ export function defaultsFor(schema: OpSchema, context: OpContext = {}): ParamVal
   return { ...opSchema.defaultsOf(schema), ...rulesOf(schema).seed?.(context) }
 }
 
+/** WO-3295: the values a new operation takes from its tool alone (the rule's seed). */
+export function seedValues(schema: OpSchema, context: OpContext = {}): ParamValues {
+  return rulesOf(schema).seed?.(context) ?? {}
+}
+
 /** The choices a choice field offers for these values. The current value always stays in the
  *  list, so a stored value the rules no longer offer still shows (its issue says why). */
 export function choicesOf(schema: OpSchema, decl: ParamDecl, values: ParamValues): readonly ParamChoice[] {
@@ -193,7 +227,7 @@ const recordOf = (v: unknown): Readonly<Record<string, unknown>> | undefined =>
 /** The values a stored operation shows, keyed by parameter key. A stored field that is absent
  *  shows what the old editors show for it. */
 export function readValues(schema: OpSchema, op: StoredOperation): ParamValues {
-  const { absent = {}, containerFallback = {}, storedElsewhere = {}, storedReads } = rulesOf(schema)
+  const { absent = {}, containerFallback = {}, storedElsewhere = {}, storedReads, virtual = {} } = rulesOf(schema)
   const storedAt = (key: string) => {
     const [container, field] = splitKey(key)
     const record = container === null ? op : recordOf(op[container]) ?? containerFallback[container]
@@ -201,6 +235,8 @@ export function readValues(schema: OpSchema, op: StoredOperation): ParamValues {
   }
   const out: Record<string, ParamValue> = {}
   for (const p of schema.params) {
+    const derived = virtual[p.key]
+    if (derived) { out[p.key] = structuredClone(derived.read(op)); continue }
     const own = storedAt(p.key)
     const elsewhere = storedElsewhere[p.key]
     const stored = own !== undefined || elsewhere === undefined ? own : storedAt(elsewhere) ?? undefined
@@ -215,10 +251,14 @@ export function readValues(schema: OpSchema, op: StoredOperation): ParamValues {
  *  takes: each record it touches is the whole record with the edit merged in, as the old
  *  editors write it. An integer field stores a whole number. */
 export function applyEdit(schema: OpSchema, op: StoredOperation, key: string, value: ParamValue, context: EditContext = {}): OperationPatch {
+  // Retired 2D inputs cannot be reintroduced through generic card edits.
+  if (schema.opType === 'adaptive_clearing_2d' &&
+      ['targetEngagement', 'maxEngagement', 'params.targetEngagement', 'params.maxEngagement'].includes(key)) return {}
   const rules = rulesOf(schema)
   const decl = schema.params.find(p => p.key === key)
   const stored = decl?.type === 'integer' && typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : value
-  const writes: Record<string, unknown> = { [key]: stored }
+  const derived = rules.virtual?.[key]
+  const writes: Record<string, unknown> = derived ? { ...derived.write(stored, op) } : { [key]: stored }
   Object.assign(writes, rules.linked?.(key, stored, readValues(schema, op), op, context))
   const patch: Record<string, unknown> = {}
   for (const [path, v] of Object.entries(writes)) {

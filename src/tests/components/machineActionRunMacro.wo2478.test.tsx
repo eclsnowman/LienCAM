@@ -17,8 +17,8 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { NewOperationModal } = await import('../../components/modals/NewOperationModal')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
+const { OperationsSection: DesignTree } = await import('../../ui2/toolpath/OperationsSection')
 const { postProject, UCCNC_CONFIG, GENERIC_CONFIG } = await import('../../lib/post')
 const { makeMachine, makeTool, makeOp, makeStock, makeWcs, move, stampGenerationCurrent } = await import('../post/helpers')
 const { useMachineControl } = await import('../../store/machineControlStore')
@@ -108,25 +108,24 @@ describe('WO-2478 Run macro operation', () => {
     render(<><DesignTree /><NewOperationModal /><PropertiesPanel /></>)
     createFromMenu()
     expect(actions()).toEqual([expect.objectContaining({ kind: 'run_macro', macroId: 'first', afterOpId: 'c' })])
-    expect(screen.getByTestId('machine-action-type').textContent).toBe('Run macro')
-    const picker = screen.getByTestId('run-macro-select') as HTMLSelectElement
+    expect(screen.getByTestId('operation-card').querySelector('.kit-card-title')!.textContent).toBe('Run macro')
+    const picker = screen.getByTestId('operation-card-macro-select').querySelector('select') as HTMLSelectElement
     expect([...picker.options].map((option) => option.text)).toEqual(['Choose a macro', 'Check fixture (M2101)', 'Check finish (M2102)'])
     fireEvent.change(picker, { target: { value: 'second' } })
-    const name = screen.getByTestId('machine-action-name-input')
+    fireEvent.click(screen.getByTestId('operation-card').querySelector('.kit-card-more')!)
+    fireEvent.click(screen.getByTestId('operation-card-rename'))
+    const name = screen.getByTestId('operation-card-name').querySelector('input')!
     fireEvent.change(name, { target: { value: 'Inspect finish' } })
     fireEvent.blur(name)
-    expect(screen.getByTestId('tree-name-machine-action').textContent).toBe('Inspect finish')
-    const row = screen.getByTestId('tree-machine-action')
-    const target = screen.getAllByTestId('tree-name-op')[1].closest('.tree-op')!
-    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: () => {}, getData: () => '' }
-    fireEvent.dragStart(row, { dataTransfer }); fireEvent.dragOver(target, { dataTransfer }); fireEvent.drop(target, { dataTransfer }); fireEvent.dragEnd(row, { dataTransfer })
+    expect(screen.getByTestId(`ui2-action-${actions()[0].id}`).querySelector('.kit-browserrow-name')!.textContent).toBe('Inspect finish')
+    act(() => state().moveSetupListItem(state().project.setups[0].id, actions()[0].id, 'b'))
     expect(actions()[0].afterOpId).toBe('a')
     let lines = posted()
     expect(lines.indexOf('M2102')).toBeGreaterThan(lines.indexOf('( Cut a )'))
     expect(lines.indexOf('M2102')).toBeLessThan(lines.indexOf('( Cut b )'))
-    fireEvent.click(screen.getByTestId('tree-machine-action').querySelector('.tree-op-enable-btn')!)
+    fireEvent.click(screen.getByTestId(`ui2-action-suppress-${actions()[0].id}`))
     expect(posted()).not.toContain('M2102')
-    fireEvent.click(screen.getByTestId('tree-machine-action').querySelector('.tree-op-enable-btn')!)
+    fireEvent.click(screen.getByTestId(`ui2-action-suppress-${actions()[0].id}`))
     lines = posted()
     expect(lines.filter((line) => line === 'M2102')).toHaveLength(1)
   })
@@ -637,6 +636,11 @@ describe('WO-2478 existing Control macro route on the simulator', () => {
           expect(cuttingLoads).toBe(0)
           return
         }
+        // Owner 2026-11-22 K: the M6 macro's stop needs an actual Z-zero receipt.
+        if (firstM6) {
+          expect(session.zeroWorkAxes(['Z']).ok).toBe(true)
+          await advance(100)
+        }
         expect(await executeOperatorCycleStart(), consoleText().join('\n')).toBe(true)
         await advance(30000)
         if (placement === 'mixed Operator stop') {
@@ -653,6 +657,10 @@ describe('WO-2478 existing Control macro route on the simulator', () => {
           expect(consoleText().join('\n')).toContain('fit T3, set its Z zero, then press CYCLE START')
           expect(cuttingLoads, 'The plain tool-change hold must precede cutting').toBe(0)
           return
+        }
+        if (secondM6) {
+          expect(session.zeroWorkAxes(['Z']).ok).toBe(true)
+          await advance(100)
         }
         expect(await executeOperatorCycleStart(), consoleText().join('\n')).toBe(true)
         await advance(30000)
@@ -798,3 +806,8 @@ describe('WO-2478 existing Control macro route on the simulator', () => {
     }
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

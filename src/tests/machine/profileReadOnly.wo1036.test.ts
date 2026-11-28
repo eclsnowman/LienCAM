@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 /**
  * WO-1036 / ADR-0044 requirement 1: NOTHING IN THE BRIDGE WRITES THE .pro.
  *
@@ -25,16 +26,16 @@ import { join, resolve } from 'node:path'
 
 const BRIDGE_DIR = join(process.cwd(), 'pendant/uccnc-bridge')
 const FAKE_BOARD_SOURCE = join(
-  process.cwd(), 'src/tests/evidence/WO-1326/FakeUC100.cs',
+  process.cwd(), 'src/tests/fixtures/WO-1326/FakeUC100.cs',
 )
 
-const SOURCES = readdirSync(BRIDGE_DIR)
+const SOURCES = readdirSync(fixturePath(BRIDGE_DIR))
   .filter((f) => f.endsWith('.cs'))
   // UC100_wrapper.cs is CNCdrive's, copied in at build time from the UCCNC
   // install - not ours to police and not always present.
   .filter((f) => f !== 'UC100_wrapper.cs')
 
-const MACHINE_SOURCE = readFileSync(join(BRIDGE_DIR, 'Machine.cs'), 'utf8')
+const MACHINE_SOURCE = readFileSync(fixturePath(join(BRIDGE_DIR, 'Machine.cs')), 'utf8')
 const CSC = join(
   process.env.WINDIR ?? 'C:\\Windows',
   'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe',
@@ -237,7 +238,7 @@ public static class Harness {
   try {
     writeFileSync(source, harness)
     const fakeBoard = join(root, 'FakeUC100.cs')
-    writeFileSync(fakeBoard, readFileSync(FAKE_BOARD_SOURCE, 'utf8').replace(
+    writeFileSync(fakeBoard, readFileSync(fixturePath(FAKE_BOARD_SOURCE), 'utf8').replace(
       'public static int SetSoftLimit(bool SoftLimitEnable) { return 0; }',
       'public static bool SoftLimitEnabled; public static int SoftLimitWrites; '
       + 'public static int SetSoftLimit(bool enabled) { SoftLimitEnabled = enabled; SoftLimitWrites++; return 0; }',
@@ -284,7 +285,7 @@ describe('WO-1036: the bridge never writes the operator\'s .pro', () => {
   })
 
   it.each(SOURCES)('%s contains no write to a profile path', (file) => {
-    const src = code(readFileSync(join(BRIDGE_DIR, file), 'utf8'))
+    const src = code(readFileSync(fixturePath(join(BRIDGE_DIR, file)), 'utf8'))
 
     // Every .NET call that could put bytes into the operator's file. The one
     // legitimate write in this process is the bridge's OWN definition cache
@@ -293,6 +294,7 @@ describe('WO-1036: the bridge never writes the operator\'s .pro', () => {
     const writes = [
       ...src.matchAll(/\bFile\.(WriteAll\w+|AppendAll\w+|Create|OpenWrite|Replace|Move|Delete)\s*\(([^;]*)/g),
       ...src.matchAll(/\bnew\s+(StreamWriter|FileStream)\s*\(([^;]*)/g),
+      ...src.matchAll(/\bAtomicFile\.(WriteAllText)\s*\(([^;]*)/g),
     ]
 
     for (const m of writes) {
@@ -307,7 +309,16 @@ describe('WO-1036: the bridge never writes the operator\'s .pro', () => {
       const insideLog = (/class\s+TeeWriter\b/.test(before) || /\bStartLogFile\s*\(\)/.test(before))
         && /\bpath\b/.test(target)
       // WO-2845: the per-board DLL record beside the exe, likewise ours.
-      const allowed = target.includes('DefinitionCachePath') || target.includes('DllPin.PathBesideBridge()') || insideLog
+      // P4-92 / Owner 2026-11-13: settings now use temp + flush + rename.
+      // Follow the helper's callers too: only our cache/pins can reach it.
+      // Inside it only temp may be written; replacement can only target `target`.
+      const atomicStart = src.indexOf('static class AtomicFile')
+      const atomicEnd = src.indexOf('[StructLayout', atomicStart)
+      const insideAtomic = file === 'Machine.cs' && atomicStart >= 0
+        && (m.index ?? -1) > atomicStart && (m.index ?? -1) < atomicEnd
+        && (target.trim() === 'temp, target, null)' || target.trim() === 'temp, target)'
+          || target.trim() === 'temp)' || /^temp, FileMode.CreateNew, FileAccess.Write, FileShare.None\)\)/.test(target.trim()))
+      const allowed = target.includes('DefinitionCachePath') || target.includes('DllPin.PathBesideBridge()') || insideLog || insideAtomic
       expect(
         allowed,
         `${file}: ${m[0].slice(0, 90)}\n`
@@ -322,12 +333,12 @@ describe('WO-1036: the bridge never writes the operator\'s .pro', () => {
     // Named explicitly: this is the method WO-1027 added and WO-1036 removed.
     // A reappearance by that name is the regression, and it should fail loudly
     // rather than be caught only by the generic scan above.
-    const src = code(readFileSync(join(BRIDGE_DIR, file), 'utf8'))
+    const src = code(readFileSync(fixturePath(join(BRIDGE_DIR, file)), 'utf8'))
     expect(src).not.toContain('PersistWorkOffset')
   })
 
   it('still sets the work zero in memory - only the file write left', () => {
-    const src = readFileSync(join(BRIDGE_DIR, 'Machine.cs'), 'utf8')
+    const src = readFileSync(fixturePath(join(BRIDGE_DIR, 'Machine.cs')), 'utf8')
     // ZeroWorkAxis must still commit the value; removing the write must not
     // have removed the feature. The order: "ZeroWorkAxis still sets the work
     // zero in bridge memory and still answers the same way."
@@ -339,7 +350,7 @@ describe('WO-1036: the bridge never writes the operator\'s .pro', () => {
     // quietly does not survive is what cuts a part in the wrong place; one that
     // says so is one the operator can plan around. WO-1041 and the durable
     // store restore the guarantee.
-    const src = readFileSync(join(BRIDGE_DIR, 'Machine.cs'), 'utf8')
+    const src = readFileSync(fixturePath(join(BRIDGE_DIR, 'Machine.cs')), 'utf8')
     expect(src).toMatch(/does NOT survive a[\s\S]{0,40}bridge restart/)
   })
 

@@ -56,9 +56,9 @@ const TOOLPATH_FEED_TEXT_REASON = 'WO-1062 in-flow metric text inside the separa
 // fails as stale.
 
 export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
-  'components/panels/sketch/ReferenceImage2d.tsx:ReferenceImage2dControls > aside.reference-image2d-controls': {
+  'ui2/control/PreviewViewControls.tsx:ControlPreviewRail > div.control-preview-view-rail.ui2-control-preview-rail': {
     verdict: 'COHESIVE',
-    reason: 'WO-2305 fix: an independent image editor shown only when the 2D project contains an underlay. Authored as a toolbox sibling with explicit fixed positioning, defined bg-panel/border/radius-md/overlay-scrim-2 tokens, shared ReferenceImagePanel fields and a full-width Edit image selector. Fresh 1920x1080 and 1440x900 captures prove the complete Create grid remains visible and the selector does not clip; a real runtime census recipe mounts the surface. No portal, new modal or toolbox row.',
+    reason: 'The existing approved preview navigation rail, extracted from ProgramPreview. View/fit controls remain inside their viewport and use semantic control tokens; the original ProgramPreview rail disposition applies to this shared New UI host too.',
   },
   // --- The subject of this WO -- now a DISPOSITIONED EXCEPTION, not a WO-owned restyle ---
   'components/model3d/workbench/AnchoredValueEntry.tsx:AnchoredValueEntry > div.workbench-anchor-entry': {
@@ -231,6 +231,7 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
   },
 
   // --- Workbench viewport chrome (SolidsWorkbenchPage host subtree) -----------
+  // (WO-3300: the page was split; its root, canvas and tree headers are authored in the split files)
   // WO GEO-UNIFY-S1b: the Model workspace header's own switcher-dropdown
   // click-outside-to-close backdrop (ModelWorkspaceHeader.tsx, an unclassed
   // `<div style={{position:'fixed', inset:0, ...}}>`, keyed bare because it
@@ -241,17 +242,22 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
     reason: 'The switcher dropdown\'s click-outside-to-close backdrop (ModelWorkspaceHeader.tsx, rendered only while the switcher is open) -- INLINE position:fixed/inset:0/zIndex, the SAME "own click-catcher built with inline styles instead of one of the two sanctioned context-menu models" shape TreeContextMenu.tsx\'s own backdrop just below already carries (COHESION-STANDARD.md section 3). BOOKED, not edited (scope fence) -- same category of pre-existing, accepted drift, not a new one. Its sibling menu (`div.model-workspace-switcher-menu`, dispositioned in OUT_OF_VIEWPORT_DISPOSITIONS below -- it renders inside the docked left panel, not over the canvas) reuses real tokens (surface-2/border-subtle/radius-md, TreeContextMenu\'s own token choices); only this backdrop repeats the inline-style pattern.',
   },
 
-  'components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > div': {
+  'components/model3d/runtime/view/WorkbenchRoot.tsx:WorkbenchRoot > div': {
     verdict: 'STRUCTURAL',
     reason: 'The workbench ROOT (SolidsWorkbenchPage.tsx:6599). Its position:fixed inset:0 is the STANDALONE ?lab3d=1&workbench=1 route\'s full-viewport shell; App\'s embedded host takes the position:relative flex branch instead (INT-13A-R2). A shell, not a surface: it paints --surface-page and hosts the dock/viewport/rail row. MERGE-SEAM NOTE (INT-14): the enclosing component is now SolidsWorkbenchPageDocument -- INT-14 wrapped the page so a fresh document load/save can remount it by key; the exported SolidsWorkbenchPage (SolidsWorkbenchPage.tsx:1145) is now a thin `<SolidsWorkbenchPageDocument key={documentGeneration} .../>` shell. Same site, same surface, renamed enclosing scope -- re-keyed, not re-adjudicated.',
   },
-  'components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > canvas': {
+  'components/model3d/runtime/view/SceneView.tsx:SceneView > canvas': {
     verdict: 'STRUCTURAL',
     reason: 'THE viewport canvas (SolidsWorkbenchPage.tsx:6875) -- the element the 3D scene paints into, which is what makes its parent a viewport host in this census\'s own host rule. It is the thing overlays float OVER, not an overlay. MERGE-SEAM NOTE (INT-14): re-keyed to SolidsWorkbenchPageDocument, the new enclosing scope INT-14\'s document-remount wrapper introduced -- same site, same surface.',
   },
   'components/model3d/workbench/WorkbenchDisplayMode.tsx:WorkbenchDisplayMode > div.display-mode-control': {
     verdict: 'COHESIVE',
     reason: 'The workbench display-mode chip (app.css:5991), docked by the cube exactly as CAM\'s DisplayModeControl is -- same class, same token treatment (UI-17 criterion 7).',
+  },
+  // 11-05 kit move (#555, Architect OK): the kit Segmented inside the display-mode flyout
+  'components/kit/inputs/parts.tsx:Segmented > span.kit-field.kit-segmented': {
+    verdict: 'COHESIVE',
+    reason: 'An inline kit control, not a new floating surface: the kit Segmented (the one choice control, spec 6.5) drawn in normal flow inside the existing WorkbenchDisplayMode .planes-flyout (shading, projection and curvature mode), and (one checkbox look area 4) inside the CAM DisplayModeControl .planes-flyout (shading mode, .planes-flyout-shading), so it inherits each flyout\'s cohesion and booking. It paints only kit tokens (kit-inputs.css: --ctl, --ctl-bd, --acc, --acc-soft, --r-md; no raw colour) and is position: relative, never fixed or absolute over the view. The census keys it as a surface only because parts.tsx spreads attributes inside a viewport host subtree ([indeterminate] spread), so any kit Segmented placed in a viewport host resolves to this one key: the next one is a lookup here, not a new disposition. Captures: src/tests/evidence/kit-toggle-model3d-2026-11-05/.',
   },
   'components/model3d/workbench/WorkbenchDisplayMode.tsx:WorkbenchDisplayMode > div.planes-flyout': {
     verdict: 'RESTYLE-NEEDED',
@@ -294,6 +300,14 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
   'lib/sketch/sketcher/overlays/SketchDrawValueInput.tsx:SketchDrawValueInput > div.sketch-dim-editor.sketch-draw-value': {
     verdict: 'COHESIVE',
     reason: 'The type-a-value box (app.css:1865 + .sketch-draw-value); token-styled, reuses the dim-editor treatment.',
+  },
+  'lib/sketch/sketcher/overlays/SketchConfirmOverlay.tsx:TransformValueBox > div.sketch-dim-editor.sketch-draw-value.sketch-transform-box': {
+    verdict: 'COHESIVE',
+    reason: 'In-view handles B7: the placed Move / Rotate / Scale values beside the geometry; the same .sketch-dim-editor + .sketch-draw-value treatment as the type-a-value box.',
+  },
+  'lib/sketch/sketcher/overlays/SketchConfirmOverlay.tsx:PatternValueBox > div.sketch-dim-editor.sketch-draw-value.sketch-pattern-box': {
+    verdict: 'COHESIVE',
+    reason: 'In-view handles B10: a placed sketch pattern\'s count (and circular step) beside its ghost copies; the same .sketch-dim-editor + .sketch-draw-value treatment as the B7 transform box.',
   },
   'lib/sketch/sketcher/overlays/SketchTextInput.tsx:SketchTextInput > div.sketch-text-editor': {
     verdict: 'COHESIVE',
@@ -339,13 +353,17 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
     verdict: 'COHESIVE',
     reason: 'WO-1586: WO-1574 shipped this command as a modal mounted nowhere; re-hosted here into the same sanctioned role=toolbar sketch-confirm-overlay confirm-strip family as Fillet/Chamfer/Shell above (no backdrop, no DialogShell). Its own .seat-in-vise-strip modifier only styles the four <select> face/body pickers (app.css, next to .fillet-command-strip) and .seat-in-vise-strip--refusal borrows the same error-border treatment .fillet-command-strip--refusal already uses.',
   },
-  'lib/sketch/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > div.sketch-context-overlay': {
+  'components/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > div.sketch-context-overlay': {
     verdict: 'COHESIVE',
     reason: 'Sketch context-menu host layer (app.css:6432); token-styled. position:fixed, so it is in the domain from anywhere.',
   },
-  'lib/sketch/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > div.sketch-context-menu': {
+  'components/sketcher/overlays/SketchContextMenu.tsx:SketchContextMenu > div.sketch-context-menu': {
     verdict: 'COHESIVE',
     reason: 'Sketch context menu (app.css:6438); token-styled. COHESION-STANDARD.md section 3 names it one of the two sanctioned context-menu models.',
+  },
+  'components/sketcher/overlays/SketchContextMenu.tsx:Flyout > div.sketch-context-menu.sketch-context-sub': {
+    verdict: 'COHESIVE',
+    reason: 'The sketch context menu\'s sideways flyout card (11-02: the selection menu ran ~25 rows off the page, so its groups fold into flyouts). The SAME .sketch-context-menu surface as its parent above (same tokens, same item class), opened beside its row and kept inside the window.',
   },
 
   // --- In-viewport banners authored in MODAL files ---------------------------
@@ -367,39 +385,9 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
     verdict: 'COHESIVE',
     reason: 'The per-hole drill review banner (NewOperationModalBody.tsx:1869), the same banner surface with an op-specific modifier; same --surface-banner token treatment.',
   },
-  'components/modals/SetupModal.tsx:SetupModal > div.vertex-pick-banner': {
-    verdict: 'COHESIVE',
-    reason: 'Vertex-pick banner (app.css:5620, fixed) shown over the viewport while the setup modal drives a stock-corner origin pick (SetupModal.tsx:483); same --surface-banner token as the loop-pick banner.',
-  },
-  'components/modals/SetupModal.tsx:SetupModal > div.vertex-pick-banner#2': {
-    verdict: 'COHESIVE',
-    reason: 'The SECOND vertex-pick banner authoring site (SetupModal.tsx:503, the WCS-origin vertex-snap variant that replaces the stock-corner banner above while isPickingVertex is active); same --surface-banner token treatment, no raw literal in its own block.',
-  },
-  'components/modals/NestModal.tsx:NestModal > div.loop-pick-banner': {
-    verdict: 'COHESIVE',
-    reason: 'Nest membership loop-pick banner (app.css:5748, fixed, NestModal.tsx:513) shown over the viewport while the nest editor drives a part-membership pick; same --surface-banner token treatment as the other loop-pick banners.',
-  },
   'components/modals/SketchEntryModal.tsx:SketchEntryModal > div.loop-pick-banner': {
     verdict: 'COHESIVE',
     reason: 'Sketch-entry part-pick banner (app.css:5748, fixed, SketchEntryModal.tsx:135) shown over the viewport while the sketch-entry modal drives an existing-part pick; same --surface-banner token treatment as the other loop-pick banners.',
-  },
-
-  // --- Tree context menus (fixed, so in-domain from anywhere) -----------------
-  'components/panels/TreeContextMenu.tsx:TreeContextMenu > div.sketch-context-overlay': {
-    verdict: 'COHESIVE',
-    reason: 'The CAM Design-Tree context menu reuses the sketch context-menu host layer (app.css:6432) rather than growing bespoke chrome -- COHESION-STANDARD.md section 3\'s sanctioned model. Token-styled.',
-  },
-  'components/panels/TreeContextMenu.tsx:TreeContextMenu > div.sketch-context-menu': {
-    verdict: 'COHESIVE',
-    reason: 'The CAM Design-Tree context menu body (app.css:6438); same sanctioned model, token-styled.',
-  },
-  'components/modals/PostProcessModal.tsx:PostGcodeContextMenu > div.sketch-context-overlay': {
-    verdict: 'COHESIVE',
-    reason: 'The G-code flyout\'s context menu reuses the sketch context-menu host layer (app.css:6637) rather than growing bespoke chrome -- COHESION-STANDARD.md section 3\'s sanctioned model. Token-styled.',
-  },
-  'components/modals/PostProcessModal.tsx:PostGcodeContextMenu > div.sketch-context-menu': {
-    verdict: 'COHESIVE',
-    reason: 'The G-code flyout\'s context menu body (app.css:6643); same sanctioned model as the CAM/workbench tree context menus, token-styled.',
   },
   'components/viewport/ViewportContextMenu.tsx:ViewportContextMenu > div.sketch-context-overlay': {
     verdict: 'COHESIVE',
@@ -446,33 +434,10 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
       + 'check -- the same token vocabulary the DisclosureSection popup idiom uses.',
   },
 
-  // --- The shared themed tooltip (WO B3-2, Q-65 "ALL hints get the treatment")
-  'components/ui/ThemedTooltip.tsx:ThemedTooltip > div.themed-tooltip': {
-    verdict: 'COHESIVE',
-    reason: 'The ONE shared themed hover/focus hint (app.css:.themed-tooltip, position:fixed), '
-      + 'rendered by the ThemedTooltip singleton mounted once at the app root -- the token-styled '
-      + 'replacement for native title= bubbles across src/components (the B3-2 sweep migrated every '
-      + 'user-facing title= to a data-tooltip attribute this control reads). Authored IN PLACE (no '
-      + 'createPortal, per the overlay-authoring law); position:fixed ONLY so a hint escapes a modal '
-      + 'body / docked-panel overflow:auto clip, and pointer-events:none so it can never trap a click. '
-      + 'Fully token-styled, zero raw hex: --surface-2 background, --border-strong border, '
-      + '--overlay-scrim-2 shadow, --radius-sm, --text-primary text, --font-size-sm/--font-ui/'
-      + '--line-tight type, --space-1/--space-2 padding -- the same token vocabulary the pick-banner '
-      + 'and DisclosureSection idioms use.',
-  },
-
   // --- Modal chrome: fixed, so present; governed by section 5, not this census
   'components/modals/BooleanMeshDialog.tsx:BooleanMeshDialog > div': {
     verdict: 'MODAL-GOVERNED',
     reason: 'MSH-4-BOOLEAN-EDIT boolean-mesh-vs-model-body dialog (BooleanMeshDialog.tsx:211, position:fixed top-right floating panel with NO backdrop so the 3D scene stays clickable for the viewport click-pick). Reuses the shared modal-container/modal-header/modal-body/modal-footer chrome + tokens; COHESION-STANDARD.md section 5 governs modality, not this census. Fixed, so it is in the domain from anywhere -- the rule that catches the pick banners.',
-  },
-  'components/panels/sketch/SketchImportExportWindows.tsx:SketchImportExportWindows > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'WO-2318: the shared sketch row opens ordinary centred Import and Export / Print windows. Both states reuse this one authoring site with the app modal-backdrop/container/header/body chrome, tokens and useDialogFocus; COHESION-STANDARD section 5 governs their modality.',
-  },
-  'components/modals/ConfirmModal.tsx:ConfirmModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'PROMOTE-SKETCH-FAIL round 2: the app\'s ONE themed confirm dialog (ConfirmModal.tsx), the on-brand replacement for native window.confirm() that Operator flagged as off-theme. Reuses the shared .modal-backdrop scrim (app.css:3609, fixed) + modal-container/modal-header/modal-body chrome and tokens like every sibling modal; COHESION-STANDARD.md section 5 governs modality, not this census. In the domain only because a fixed surface is in it from anywhere.',
   },
   'components/modals/HelpFigure.tsx:HelpFigure > div.help-image-lightbox': {
     verdict: 'MODAL-GOVERNED',
@@ -481,31 +446,6 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
   'components/modals/HelpFigure.tsx:HelpFigure > button.help-image-lightbox-close': {
     verdict: 'MODAL-GOVERNED',
     reason: 'The lightbox\'s always-visible X close button (fixed top-right, part of the same 5eae1d577 surface): the "clear closure mechanism" Operator explicitly required. Token-styled, focus-visible ring, aria-label. Governed with its parent lightbox under section 5; listed separately only because it is its own fixed-position authoring site.',
-  },
-  'components/modals/MultiBodyImportModal.tsx:MultiBodyImportModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'IMPORT-MULTIBODY-CHOICE (Operator Q-76): the themed multi-body STEP import '
-      + 'landing-shape chooser (MultiBodyImportModal.tsx), store-driven via '
-      + 'requestMultiBodyImportChoice/multiBodyImportChoice and mounted once at the App '
-      + 'root. Reuses the shared .modal-backdrop scrim (app.css:3288, fixed) + '
-      + 'modal-container/modal-header/modal-body chrome and tokens like every sibling '
-      + 'modal; COHESION-STANDARD.md section 5 governs modality, not this census. In the '
-      + 'domain only because a fixed surface is in the domain from anywhere.',
-  },
-  'components/modals/ImportStockChoiceModal.tsx:ImportStockChoiceModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'IMPORT-STOCK-PROMPT: the themed import-time stock chooser '
-      + '(ImportStockChoiceModal.tsx), store-driven via '
-      + 'requestImportStockChoice/importStockChoice and mounted once at the App root. '
-      + 'Reuses the shared .modal-backdrop scrim (app.css:3288, fixed) + '
-      + 'modal-container/modal-header/modal-body chrome and tokens like every sibling '
-      + 'modal (same shell as MultiBodyImportModal); COHESION-STANDARD.md section 5 '
-      + 'governs modality, not this census. In the domain only because a fixed surface '
-      + 'is in the domain from anywhere.',
-  },
-  'components/modals/MachineChoiceModal.tsx:MachineChoiceModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'Modal scrim (app.css:3288, fixed). COHESION-STANDARD.md section 5 governs modality; it covers the whole shell rather than being viewport chrome. In this census only because a fixed surface is in the domain from anywhere -- which is the rule that catches the pick banners above.',
   },
   'components/modals/MachineLibraryModal.tsx:MachineLibraryModal > div.modal-backdrop': {
     verdict: 'MODAL-GOVERNED',
@@ -523,42 +463,15 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
     verdict: 'MODAL-GOVERNED',
     reason: 'WO-416 (Operator ruling 2026-08-21: "I want a visualization of the flatness plane from the mesh. It should popup in a modal to look at ... Something like [Mainsail\'s bed-mesh viewer]"): the surface-mesh flatness viewer, opened from the "Mesh N x N" chip that replaced the full-width "MESH COMPENSATION ACTIVE" banner Operator rejected the same day ("Do not ever apply a huge vertical pixel stealing banner across the entire screen ... Don\'t do that again"). A modal is explicitly sanctioned here per docs/CONVENTIONS.md\'s UI-conventions ruling ("a modal is fine when Operator asks for one as a viewer (mesh flatness viewer, 2026-08-21)"). Reuses the shared .modal-backdrop scrim (app.css:3819, fixed) + modal-container/header/body chrome like every sibling modal; COHESION-STANDARD.md section 5 governs modality, not this census.',
   },
-  // MC-TIER1 (2026-08-05): the authored Canvas-2D backplot was REMOVED. The
-  // Control tab preview is now a real CNCViewport whose canvas THREE appends at
-  // runtime, so it has no authoring site for this census to adjudicate.
-  'components/machine/ProgramPreviewGridControl.tsx:ProgramPreviewGridControl > div.control-overlay-card.control-overlay-grid-card': {
-    verdict: 'COHESIVE',
-    reason: 'MACHINE-CONTROL: coordinate-grid selector anchored over the real ProgramPreview CNCViewport (WO-414 batch 2, Operator 2026-08-21 "simplify grid ... one line, and a dropdown with off, machine, and the G54, G55, G56, etc ... No more than that": the card is now just ONE native select - Off / Machine / G54..G59 - top-left, no chevron, no caption; the frame name is its tooltip). Its select reuses the shared .mform-input control vocabulary; surface, border, text and type are semantic tokens.',
-  },
-  'components/machine/ProgramPreview.tsx:ProgramPreview > div.control-preview-view-rail': {
-    verdict: 'COHESIVE',
-    reason: 'Operator ruling 2026-08-20 (WO-404, COHESION-STANDARD section 15 item 2): "I want the views buttons where they were." A viewport\'s own navigation control (TOP/FRT/RGT/ISO/MCH/PGM snap + fit) sits inside the viewport it navigates, the same family as the CAM view cube; surface/border/text from semantic tokens.',
-  },
   'components/machine/PendantPanel.tsx:PendantPanel > div.pendant-popover': {
     verdict: 'COHESIVE',
     reason: 'Operator ruling 2026-08-20 (WO-404, COHESION-STANDARD section 15 item 1): "pendant pop-out behaved how I asked it to be. Pendant pops right, user interacts, it pops back." A transient flyout anchored to the Pendant button (position:fixed beside the trigger, Escape / outside press / close button dismiss it), allowed to paint over the program preview while open; tokens --surface-1 / --border-accent. Its createPortal route is a NAMED sanction in overlayAuthoringLint.ts keyed to this one site.',
-  },
-  'components/machine/ProgramPreview.tsx:IntendedStockReadout > div.control-intended-stock-card.control-overlay-bottom-right.control-overlay-card': {
-    verdict: 'COHESIVE',
-    reason: 'WO-380: the intended-stock readout (which setup/stock the loaded program was posted against, its CURRENT / STALE / NONE state). WO-414 batch 2 (Operator ruling 2026-08-21: "cleaner, allow toggling the stock visibility ... get out of the way ... lower right corner ... avoid covering the visibility of the preview"): ONE line anchored lower-right in the preview frame (.control-overlay-bottom-right) - badge + setup (WCS) + help link + an eye that shows/hides the box in the scene - in the same sanctioned "transient info rides ON the preview" overlay-card pattern (.control-overlay-card, app.css:10959); the view rail (top-right) and the travel-mismatch line (bottom-left) keep their places. Every colour is a semantic token (--surface-1 / --border-subtle / --text-primary / --text-muted / --border-strong / --accent-amber for the stale tint); staleness is carried by the badge TEXT, a data-context-state attribute and a dashed border together, never by colour alone. Advisory only - it cannot arm, start or alter a line.',
-  },
-  'components/machine/ProgramPreview.tsx:IntendedStockReadout > div.control-intended-stock-popover': {
-    verdict: 'COHESIVE',
-    reason: 'WO-414 batch 2: the intended-stock facts (Setup / Stock / Size / WCS / note) as a small popover that opens ABOVE the lower-right line when the line is clicked (Escape, the line again, or a press anywhere else closes it) - Operator: "a small popover ABOVE the line, not a card that covers the preview"; the same family as the pendant flyout (transient, anchored to its trigger, dismissed by Escape / outside press), authored in place (position:absolute inside the line\'s card, no portal) because the preview frame does not clip it. Tokens --surface-1 / --border-subtle / --text-primary; the stale tint is the same dashed --accent-amber border as the line. Advisory only.',
-  },
-  'components/machine/ProgramPreview.tsx:ProgramPreview > div.control-preview-empty.panel-empty': {
-    verdict: 'COHESIVE',
-    reason: 'MACHINE-CONTROL: the "Path preview appears when a program is loaded" empty-state text, centered over the preview stage. Reuses the shared .panel-empty class (same tokens/typography as every panel empty state) with only positioning added by .control-preview-empty (app.css:8834).',
   },
   'components/machine/ProgramPreview.tsx:TravelMismatchLine > div.control-overlay-bottom.control-overlay-card.control-travel-mismatch': {
     verdict: 'COHESIVE',
     reason: 'WO-292 named the Machine-Library-vs-controller travel disagreement; WO-414 batch 2 (Operator 2026-08-21 on the Table card: "I have no idea how this is supposed to have value. I say remove it") removed the card around it. What is left is this ONE amber line, bottom-left, present only while a mismatch exists - the same sanctioned "transient info rides ON the preview" overlay-card pattern (.control-overlay-card, .control-overlay-bottom) the toolchange / run-from-line cards use; --accent-amber is the token .control-homed-hint already uses for a caution that is not a hard error. The table status (homed / not homed) is the HOME LED\'s job; the fit verdict moved to the status strip under the Control sub-tabs (not a positioned surface).',
   },
   'components/modals/ModelEntryModal.tsx:ModelEntryModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'Modal scrim (app.css:3288, fixed); COHESION-STANDARD.md section 5 governs modality, not this census.',
-  },
-  'components/modals/NestModal.tsx:NestModal > div.modal-backdrop': {
     verdict: 'MODAL-GOVERNED',
     reason: 'Modal scrim (app.css:3288, fixed); COHESION-STANDARD.md section 5 governs modality, not this census.',
   },
@@ -575,26 +488,7 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
       + 'return (NewOperationModalBody.tsx:1923) that every normal create/edit open uses; COHESION-STANDARD.md section 5 '
       + 'governs modality, not this census.',
   },
-  'components/modals/PostProcessModal.tsx:PostProcessModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'Modal scrim (app.css:3288, fixed); COHESION-STANDARD.md section 5 governs modality, not this census.',
-  },
-  'components/modals/SettingsModal.tsx:SettingsModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'Modal scrim (app.css:3288, fixed); COHESION-STANDARD.md section 5 governs modality, not this census.',
-  },
   'components/modals/SketchEntryModal.tsx:SketchEntryModal > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'Modal scrim (app.css:3288, fixed); COHESION-STANDARD.md section 5 governs modality, not this census.',
-  },
-  // WO-2784 RE-PIN: WO-2759 (2d220dbd0b) split HelpCenterModal into a wrapper that renders
-  // HelpCenterDialog (this same backdrop, moved verbatim) plus ReportProblemModal; re-keyed to the
-  // new owning component, verdict unchanged.
-  'components/modals/HelpCenterModal.tsx:HelpCenterDialog > div.modal-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'Modal scrim (app.css:3288, fixed); COHESION-STANDARD.md section 5 governs modality, not this census.',
-  },
-  'components/modals/ToolLibraryModal.tsx:ToolLibraryModal > div.modal-backdrop': {
     verdict: 'MODAL-GOVERNED',
     reason: 'Modal scrim (app.css:3288, fixed); COHESION-STANDARD.md section 5 governs modality, not this census.',
   },
@@ -610,75 +504,9 @@ export const SURFACE_DISPOSITIONS: Record<string, Disposition> = {
     verdict: 'MODAL-GOVERNED',
     reason: 'Draft\'s movable feature-transaction card stays out of the model viewport while preserving direct viewport picking and live preview. It uses the shared command-card tokens and follows COHESION-STANDARD.md section 5 item 5 for non-blocking property palettes.',
   },
-  'components/modals/SetupModal.tsx:SetupModal > div.modal-backdrop.modal-backdrop-transparent': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'The setup modal\'s transparent scrim variant (app.css:3288, fixed) -- transparent precisely so the user can see the viewport while picking; section 5 governs it.',
-  },
-  'components/modals/SetupModal.tsx:SetupModal > div.modal-container.setup-modal.setup-modal-compact': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'The compact setup-modal body (app.css:3732, fixed) -- modal body positioning, governed by the modality rules rather than the overlay census.',
-  },
-  'components/modals/PostProcessModal.tsx:GcodeFlyout > div.gcode-flyout-backdrop': {
-    verdict: 'MODAL-GOVERNED',
-    reason: 'Click-catcher scrim for the G-code flyout (app.css:6590, fixed), anchored to panel chrome rather than the canvas; section 5 governs it.',
-  },
 
-  // --- Standalone dev/lab routes ---------------------------------------------
-  // Query-param gated (App.tsx:57-58); not shipped user-facing UI. Each is
-  // named individually rather than skipped wholesale -- a skip list is an
-  // escape hatch, and this WO exists because of one.
-  'components/meshlab/MeshLabPage.tsx:MeshLabPage > div': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Mesh Shop Lab shell (WO INT-3, M3 gate demo), mounted only behind ?meshlab=1 (App.tsx:58). Not shipped user-facing UI; its own inline-styled chrome is out of the design-cohesion contract by construction.',
-  },
-  'components/meshlab/MeshLabPage.tsx:MeshLabPage > canvas': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Mesh Shop Lab canvas (?meshlab=1 only, App.tsx:58) -- the element that makes its parent a host under this census\'s own rule. Dev route, not shipped UI.',
-  },
-  'components/meshlab/MeshLabPage.tsx:MeshLabPage > div#2': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Mesh Shop Lab in-canvas chrome (?meshlab=1 only, App.tsx:58); dev harness, not shipped UI.',
-  },
-  'components/meshlab/MeshLabPage.tsx:MeshLabPage > div#3': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Mesh Shop Lab in-canvas chrome (?meshlab=1 only, App.tsx:58); dev harness, not shipped UI.',
-  },
-  'components/meshlab/MeshLabPage.tsx:MeshLabPage > div#4': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Mesh Shop Lab in-canvas chrome (?meshlab=1 only, App.tsx:58); dev harness, not shipped UI.',
-  },
-  'components/meshlab/MeshLabPage.tsx:MeshLabPage > div#5': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Mesh Shop Lab in-canvas chrome (?meshlab=1 only, App.tsx:58); dev harness, not shipped UI.',
-  },
-  'components/sketch3dlab/Sketch3dLabPage.tsx:Sketch3dLabPage > div': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Sketch3d Lab shell (WO INT-2, M2 gate demo), mounted only behind ?sketch3dlab=1 (App.tsx:57). Not shipped user-facing UI.',
-  },
-  'components/sketch3dlab/Sketch3dLabPage.tsx:Sketch3dLabPage > canvas': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Sketch3d Lab canvas (?sketch3dlab=1 only, App.tsx:57) -- the element that makes its parent a host. Dev route, not shipped UI.',
-  },
-  'components/sketch3dlab/Sketch3dLabPage.tsx:Sketch3dLabPage > div#2': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Sketch3d Lab in-canvas chrome (?sketch3dlab=1 only, App.tsx:57); dev harness, not shipped UI.',
-  },
-  'components/sketch3dlab/Sketch3dLabPage.tsx:Sketch3dLabPage > div#3': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Sketch3d Lab in-canvas chrome (?sketch3dlab=1 only, App.tsx:57); dev harness, not shipped UI.',
-  },
-  'components/sketch3dlab/Sketch3dLabPage.tsx:Sketch3dLabPage > div#4': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Sketch3d Lab in-canvas chrome (?sketch3dlab=1 only, App.tsx:57); dev harness, not shipped UI.',
-  },
-  'components/sketch3dlab/Sketch3dLabPage.tsx:Sketch3dLabPage > div#5': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Sketch3d Lab in-canvas chrome (?sketch3dlab=1 only, App.tsx:57); dev harness, not shipped UI.',
-  },
-  'components/sketch3dlab/Sketch3dLabPage.tsx:Sketch3dLabPage > div#6': {
-    verdict: 'DEV-ROUTE',
-    reason: 'Sketch3d Lab in-canvas chrome (?sketch3dlab=1 only, App.tsx:57); dev harness, not shipped UI.',
-  },
+  // (Old UI removal slice 1, 11-04: the Mesh Shop Lab and Sketch3d Lab dev routes and their
+  // 13 dev-route dispositions were deleted with the labs.)
 }
 
 // ---------------------------------------------------------------------------
@@ -738,6 +566,8 @@ export const UNRENDERED_CLASSES: Record<string, string> = {
  *  reason: a guarded phantom is a latent inconsistency (the fallback, not a
  *  token, is the real value), just not a visual defect. */
 export const GUARDED_PHANTOM_DISPOSITIONS: Record<string, string> = {
+  '--ui2-left-w': 'New UI view overlays (ui2/shell/ViewOverlays.tsx useCornerWidths) publish the view-cube corner width on the overlay holder at runtime through el.style.setProperty with the name held in a tuple, which the literal setProperty scan cannot read. view.css carries an explicit 0px fallback, so the toolbar lane paints correctly before the first measure.',
+  '--ui2-right-w': 'New UI view overlays (ui2/shell/ViewOverlays.tsx useCornerWidths) publish the Show card corner width on the overlay holder at runtime through el.style.setProperty with the name held in a tuple, which the literal setProperty scan cannot read. view.css carries an explicit 0px fallback, so the toolbar lane paints correctly before the first measure.',
   '--border-overlay': 'BOOKED, not edited (scope fence). Referenced only by .planes-flyout (app.css:6116, :6122), both WITH an rgba fallback, so it paints correctly today -- but the fallback, not a token, is the real value. Either define it or inline the fallbacks; low priority, no visual defect. Follow-up WO recommended in the UI-70 report.',
   '--control-program-preview-fr': 'WO-117 publishes this value at runtime on .control-col-main through programSplitGridStyle(), a typed React style object that the static token-definition scan does not model. The app.css reference carries an explicit 60fr fallback, so the default split paints correctly before or without that publication; this is scanner-classified guarded drift, not a visual defect.',
   '--control-program-list-fr': 'WO-117 publishes this value at runtime on .control-col-main through programSplitGridStyle(), a typed React style object that the static token-definition scan does not model. The app.css reference carries an explicit 40fr fallback, so the default split paints correctly before or without that publication; this is scanner-classified guarded drift, not a visual defect.',
@@ -808,21 +638,25 @@ export const OUT_OF_VIEWPORT_DISPOSITIONS: Record<string, Disposition> = {
     reason: 'The model switcher\'s dropdown list (ModelWorkspaceHeader.tsx, rendered only while the switcher is open) -- token-styled (var(--surface-2)/var(--border-subtle)/var(--radius-md), same floating-menu treatment TreeContextMenu.tsx\'s own popup uses), positioned relative to its trigger inside the docked left panel\'s header row. It replaces the OLD App.tsx `.model-item-editing-banner` (position:absolute, floating unaligned over the app-shell, Operator\'s "looks out of place. does not match visuals or even align" finding) -- this new control is docked panel chrome, not a canvas overlay.',
   },
 
-  'components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > div.tree-section-header.tree-section-header-btn': {
+  'components/model3d/workbench/chrome/WorkbenchLeftPanel.tsx:WorkbenchLeftPanel > div.tree-section-header.tree-section-header-btn': {
     verdict: 'PANEL-INTERNAL',
     reason: 'The workbench design-tree section header (Sketches). position:STICKY -- a value no static round in this WO ever scanned for (positionedClasses only matched absolute|fixed), so this surface and its three siblings were outside the domain entirely and nothing said so. The runtime census found all four on its first workbench mount. It sticks to the top of its own scrolling tree panel in the docked left rail; it is not over the canvas. MERGE-SEAM NOTE (INT-14): re-keyed to SolidsWorkbenchPageDocument, the new enclosing scope INT-14\'s document-remount wrapper introduced -- same site, same surface.',
   },
-  'components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > div.tree-section-header.tree-section-header-btn#2': {
+  'components/model3d/workbench/chrome/WorkbenchLeftPanel.tsx:WorkbenchLeftPanel > div.tree-section-header.tree-section-header-btn#2': {
     verdict: 'PANEL-INTERNAL',
     reason: 'The workbench design-tree section header (Features), second authoring site of the same sticky class. Sticks within the docked tree panel, not over the canvas. Per-site rather than per-class for the R1 audit\'s own reason: fixing one site must not silently mark the others clean. MERGE-SEAM NOTE (INT-14): re-keyed to SolidsWorkbenchPageDocument.',
   },
-  'components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > div.tree-section-header.tree-section-header-btn#3': {
+  'components/model3d/workbench/chrome/WorkbenchLeftPanel.tsx:WorkbenchLeftPanel > div.tree-section-header.tree-section-header-btn#3': {
     verdict: 'PANEL-INTERNAL',
     reason: 'The workbench design-tree section header (Bodies), third authoring site of the same sticky class. Sticks within the docked tree panel, not over the canvas. MERGE-SEAM NOTE (INT-14): re-keyed to SolidsWorkbenchPageDocument.',
   },
-  'components/model3d/SolidsWorkbenchPage.tsx:SolidsWorkbenchPageDocument > div.tree-section-header.tree-section-header-btn#4': {
+  'components/model3d/workbench/chrome/WorkbenchLeftPanel.tsx:WorkbenchLeftPanel > div.tree-section-header.tree-section-header-btn#4': {
     verdict: 'PANEL-INTERNAL',
     reason: 'The workbench design-tree section header (Datums), fourth authoring site of the same sticky class. Sticks within the docked tree panel, not over the canvas. MERGE-SEAM NOTE (INT-14): re-keyed to SolidsWorkbenchPageDocument.',
+  },
+  'components/model3d/drawing/DrawingEntry.tsx:DrawingEntry > div.tree-section-header.tree-section-header-btn': {
+    verdict: 'PANEL-INTERNAL',
+    reason: 'The workbench design-tree section header (Drawings), fifth authoring site of the same sticky class, added with the Drawings tree section (#280). Sticks within the docked tree panel, not over the canvas: the same judgement as its four siblings above.',
   },
 
   // --- WO UI-70-R3: found by the modal recipes A2's completeness direction ---
@@ -837,14 +671,8 @@ export const OUT_OF_VIEWPORT_DISPOSITIONS: Record<string, Disposition> = {
     verdict: 'PANEL-INTERNAL',
     reason: 'WO-2067 machine-list collapse header: absolute top/right within its relative machine-list-col, inside the modal list rail. The shared PanelCollapseToggle occupies the list header without moving list rows; it does not float over the viewport. Observed by the real machine-config modal census recipe.',
   },
-  'components/modals/PostProcessModal.tsx:Toggle > span.track': {
-    verdict: 'PANEL-INTERNAL',
-    reason: 'The sliding track of PostProcessModal\'s own Toggle switch (PostProcessModal.tsx:1607). position:absolute within the .toggle label that contains it -- it is the switch\'s own painted groove, not a surface over the canvas. Identical in kind to the mform-toggle-track entry in UNRENDERED_CLASSES.',
-  },
-  'components/modals/PostProcessModal.tsx:Toggle > span.knob': {
-    verdict: 'PANEL-INTERNAL',
-    reason: 'The sliding knob of PostProcessModal\'s own Toggle switch (PostProcessModal.tsx:1608). position:absolute within the .toggle label, which is how it slides across its track. Not a surface over the canvas.',
-  },
+  // 11-05 kit move: PostProcessModal's Toggle switch now draws the kit Toggle, so its track and
+  // knob entries (made per site in UI-70-R3) are gone with the markup they described.
 }
 
 // ---------------------------------------------------------------------------
@@ -999,6 +827,7 @@ export function renderExemptionArtifact(): string {
 // still fails), and it must NOT have floated (if it ever floats, this table is
 // lying and the census fails).
 export const EXPECTED_IN_FLOW: Record<string, string> = {
+  'components/kit/inputs/parts.tsx:Segmented > span.kit-field.kit-segmented': '11-05 kit move (#555): the kit Segmented. In the static domain only because parts.tsx spreads attributes inside a viewport host subtree. Mounted for real (the workbench display-mode flyout renders the shading, projection and curvature choices with it), it is an ordinary in-flow control (position: relative) inside the separately dispositioned .planes-flyout and paints over nothing. Any kit Segmented in a viewport host resolves to this one key.',
   'components/ui/NumericInput.tsx:NumericInput > input': 'A shared numeric text input. It is in the static domain only because its className arrives as a prop, so the AST walk could not resolve it and fail-closed on it. Mounted for real (via the workbench display-mode flyout, which renders it), the input is an ordinary in-flow control: it takes space in its form row and paints over nothing.',
   'lib/sketch/sketcher/overlays/SketchConfirmOverlay.tsx:SketchConfirmOverlay > input': 'The rename input inside the sketch confirm overlay. In the static domain for the same reason -- className is a prop. Mounted for real, it is an ordinary in-flow control inside the (genuinely floating, separately dispositioned) .sketch-confirm-overlay panel.',
   'lib/sketch/sketcher/overlays/SketchConfirmOverlay.tsx:SketchConfirmOverlay > button.sketch-prompt-btn': 'WO-1570\'s chamfer mode-select buttons and Swap control (SketchConfirmOverlay.tsx:178, 191). Indeterminate to the static scanner because the mode button\'s style is a selected-state conditional. Mounted for real (a two-distance chamfer chain renders all 4: 3 mode buttons + Swap), each is an ordinary in-flow control inside the (genuinely floating, separately dispositioned) .sketch-confirm-overlay panel -- same treatment as this overlay\'s own input above.',

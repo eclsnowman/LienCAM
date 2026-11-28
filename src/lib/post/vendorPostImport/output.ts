@@ -1,6 +1,6 @@
-import type { PostConfig, PostInput } from '../types'
+import type { EmittedOperationSpan, PostConfig, PostInput } from '../types'
 import { resolveCoolantWord, resolveVacuum } from '../resolve'
-import { fmtNum } from '../format'
+import { NonFinitePostNumber, word } from '../format'
 
 /** R posts split explicit full circles, since one R block has no unique centre.
  * Lines-only vendor posts use the common emitter sampler (WO-3107). */
@@ -11,6 +11,9 @@ export function vendorPostInput(input: PostInput, config: PostConfig): PostInput
     const moves = op.moves.flatMap((move) => {
       const start = previous
       previous = move
+      // R conversion below is XY-only. Preserve other planes for the common
+      // emitter's line fallback instead of splitting them as XY circles.
+      if (move.arcPlane && move.arcPlane !== 'xy') return [move]
       if (!start || (move.type !== 'arc_cw' && move.type !== 'arc_ccw') || move.cx === undefined || move.cy === undefined) return [move]
       const radius = Math.hypot(start.x - move.cx, start.y - move.cy)
       const from = Math.atan2(start.y - move.cy, start.x - move.cx)
@@ -39,7 +42,7 @@ export function vendorPostInput(input: PostInput, config: PostConfig): PostInput
 /** Both public posting routes use this seam. Framing stays verbatim; generated
  * spindle/accessory words are translated once, without changing any motion or
  * tool/coolant state in emitSetupSection (WO-1650 and multi-setup incidents). */
-export function vendorOutputLines(lines: string[], config: PostConfig, inputs: readonly PostInput[]): string[] {
+export function vendorOutputLines(lines: string[], config: PostConfig, inputs: readonly PostInput[], spans: EmittedOperationSpan[] = []): string[] {
   if (!config.options.vendorPost) return lines
   const substitutions = new Map<string, string>()
   for (const [word, key] of [['M3', 'vendorSpindleCW'], ['M4', 'vendorSpindleCCW'], ['M5', 'vendorSpindleStop'], ['M9', 'vendorCoolantOff']]) {
@@ -79,7 +82,18 @@ export function vendorOutputLines(lines: string[], config: PostConfig, inputs: r
         const to = Math.atan2(endY - y - j, endX - x - i)
         const sweep = ((motion === 'G2' ? from - to : to - from) + Math.PI * 2) % (Math.PI * 2)
         const radius = Math.hypot(i, j) * (sweep > Math.PI + 1e-7 ? -1 : 1)
-        translated = translated.replace(/\bI-?\d+(?:\.\d+)?\s+J-?\d+(?:\.\d+)?/, `R${fmtNum(radius, config.format.xyzDecimals)}`)
+        try {
+          translated = translated.replace(/\bI-?\d+(?:\.\d+)?\s+J-?\d+(?:\.\d+)?/, word('R', radius, config.format.xyzDecimals))
+        } catch (error) {
+          if (error instanceof NonFinitePostNumber) {
+            const span = spans.find(s => s.startLine <= index + 1 && s.endLine >= index + 1)
+            const op = inputs.flatMap(i => i.setup.operations).find(p => p.op.id === span?.opId)?.op
+            error.opId = op?.id
+            error.operation = op?.name
+            error.location = `output line ${index + 1}`
+          }
+          throw error
+        }
       }
       x = endX; y = endY
     }

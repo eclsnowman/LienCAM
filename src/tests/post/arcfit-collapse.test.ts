@@ -224,7 +224,7 @@ describe('collapsePolyline', () => {
     expect(out).toEqual([start, ...helix])
   })
 
-  it('does NOT arc-fit a z-varying feed run', () => {
+  it('does NOT arc-fit a z-varying feed run unless it is an entry ramp (helix)', () => {
     // A circular XY path but with z climbing > arcTolerance: must stay feed.
     const start: ToolpathMove = { type: 'rapid', x: 10, y: 0, z: 0 }
     const moves: ToolpathMove[] = []
@@ -243,6 +243,11 @@ describe('collapsePolyline', () => {
     expect(out.filter((m) => m.type === 'arc_cw' || m.type === 'arc_ccw')).toHaveLength(0)
     // Original feed moves emitted unchanged.
     expect(out).toEqual([start, ...moves])
+    // WO-1 step 5: the same run as an entry ramp is a helix: one helical arc
+    // ending on the last original point, Z included.
+    const ramp = moves.map((m) => ({ ...m, role: 'ramp' as const }))
+    expect(collapsePolyline([start, ...ramp], PARAMS)).toEqual([start,
+      { type: 'arc_ccw', x: ramp[15].x, y: ramp[15].y, z: 1.6, cx: expect.closeTo(0, 9), cy: expect.closeTo(0, 9), feed: 100, role: 'ramp' }])
   })
 
   it('splits runs at a feed-value change (boundary)', () => {

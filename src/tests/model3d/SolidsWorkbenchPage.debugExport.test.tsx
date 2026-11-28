@@ -31,6 +31,7 @@ import { parseDebugSceneExport, DebugSceneFormatError, type DebugSceneExport } f
 import { useUiPrefs } from '../../store/uiPrefs'
 import type { CreatePushPullGizmoTestDriver, PushPullGizmoTestDriver } from '../../components/model3d/gizmos'
 import { mintRectangleSketch } from './mintRectangleSketch'
+// rule 7 (11-05 kit move): this choice is the kit Segmented now; a segment reads aria-checked, not .checked.
 
 afterEach(cleanup)
 
@@ -210,7 +211,7 @@ describe('WO UI-24: debug-export round-trip (real occt-wasm kernel)', () => {
 
     // Display mode + plane visibility.
     fireEvent.click(screen.getByTestId('workbench-display-mode-btn'))
-    expect((screen.getByTestId('workbench-shading-translucent') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('workbench-shading-translucent').getAttribute('aria-checked') === 'true').toBe(true)
     expect(useUiPrefs.getState().workbenchHiddenGenesisIds).toContain('datum:XY')
   }, 120_000)
 

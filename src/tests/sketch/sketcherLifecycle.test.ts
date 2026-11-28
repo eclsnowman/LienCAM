@@ -31,6 +31,7 @@
 // tool machine commit, which is a strictly stronger assertion than the stub it replaced.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { Sketcher, sketcherTools, sketcherToolStore } from '../../lib/sketch/sketcher'
 import type { SketcherHost, SketchDocumentPort, SketchMenuPort } from '../../lib/sketch/sketcher/ports'
 import type { Sketch, SketchDimension, SketchEntity, Vec2 } from '../../lib/sketch/types'
@@ -50,14 +51,14 @@ const DIM: SketchDimension = {
 }
 function freshSketch(): Sketch {
   return {
-    id: 's', layerId: 'l', entities: [P0, P1], constraints: [], dimensions: [DIM],
+    id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities: [P0, P1], constraints: [], dimensions: [DIM],
     solveStatus: null,
   }
 }
 
 function filletSketch(armLength = 20): Sketch {
   return {
-    id: 'fillet-sketch', layerId: 'l',
+    id: 'fillet-sketch', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l',
     entities: [
       {
         id: 'fillet-a', kind: 'line', construction: false,
@@ -301,8 +302,8 @@ function clickAt(x: number, y: number): void {
   pointer('pointerup', H.canvas, { x, y })
 }
 
-const previewLines = (): THREE.Line[] =>
-  H.host.overlayRoot.children.filter((child): child is THREE.Line => child instanceof THREE.Line)
+const previewLines = (): Line2[] =>
+  H.host.overlayRoot.getObjectsByProperty('name', '__sketch_tool_preview__').filter((child): child is Line2 => child instanceof Line2)
 
 function dashedGhostBuffers(root = H.host.overlayRoot): number[][] {
   const buffers: number[][] = []

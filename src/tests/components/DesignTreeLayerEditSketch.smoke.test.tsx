@@ -1,17 +1,6 @@
 // @vitest-environment jsdom
-//
-// React-render SMOKE tests for clutter-audit item P13: promote "Edit sketch"
-// for sketch-editable design-tree layers, per feedback_render_gate_ui_changes
-// (tsc + model tests miss render wiring + event-bubbling bugs):
-//
-//   (a) Double-clicking the layer ROW BODY opens sketch edit (openSketchForLayer)
-//       for a sketch-editable layer. Double-clicking the NAME text does NOT —
-//       it starts inline rename (the name span stops propagation).
-//   (b) Right-clicking a sketch-editable layer opens a menu whose FIRST item
-//       is "Edit sketch"; clicking it calls openSketchForLayer with the layer/geo ids.
-//
-// openSketchForLayer is spied on the real store so we assert the exact call
-// without opening a sketch session.
+// Imported-layer provenance, Edit part and rename on the New UI Browser.
+// Owner 2026-10-31 / ADR-0040: retire Classic-only double-click semantics.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
@@ -28,17 +17,21 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { PartsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { ContextMenuHost } = await import('../../ui2/context-menu/ContextMenuHost')
+const { design } = await import('../../ui2/context-menu/editPart')
+const { browserFrame } = await import('../../ui2/browser/frameState')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const st = () => useCamStore.getState()
 
 beforeEach(() => {
   act(() => {
     useCamStore.getState().newProject()
+    browserFrame.reset()
     useCamStore.setState({ activeModal: null })
     useUiPrefs.setState({
       treeStockExpanded: true, treeGeometryExpanded: true, treeSetupsExpanded: true,
@@ -64,18 +57,16 @@ function seedSketchEditableLayer() {
   })
 }
 
-/** The row body is the layer row DIV; find it via a stable child (the count span). */
-function layerRow(): HTMLElement {
-  const name = screen.getByTestId('tree-name-layer')
-  return name.closest('.tree-layer-row') as HTMLElement
-}
+const show = () => render(<><DesignTree /><ContextMenuHost /></>)
+const row = () => screen.getByTestId('browser-row-layer:g1:lyr1')
+const partMeta = () => screen.getByTestId('browser-row-part:g1')
 
 describe('IMPORT-PROVENANCE-MARK: geometry row badge', () => {
   it('renders the shared neutral badge only for an edited import-origin layer', () => {
     seedSketchEditableLayer()
-    render(<DesignTree />)
+    show()
 
-    expect(screen.queryByTestId('import-edited-badge-g1')).toBeNull()
+    expect(partMeta().textContent).not.toContain('Edited')
 
     act(() => {
       useCamStore.setState((s) => ({
@@ -93,7 +84,7 @@ describe('IMPORT-PROVENANCE-MARK: geometry row badge', () => {
         },
       }))
     })
-    expect(screen.queryByTestId('import-edited-badge-g1')).toBeNull()
+    expect(partMeta().textContent).not.toContain('Edited')
 
     act(() => {
       useCamStore.setState((s) => ({
@@ -112,51 +103,29 @@ describe('IMPORT-PROVENANCE-MARK: geometry row badge', () => {
       }))
     })
 
-    const badge = screen.getByTestId('import-edited-badge-g1')
-    expect(badge.textContent).toBe('edited')
-    expect(badge.classList.contains('badge')).toBe(true)
-    expect(badge.classList.contains('badge-neutral')).toBe(true)
-    expect(badge.getAttribute('data-tooltip')).toContain('may no longer match its source file')
+    expect(partMeta().textContent).toContain('Edited')
   })
 })
 
-describe('P13a: row-body double-click opens sketch edit', () => {
-  it('double-clicking the row body calls openSketchForLayer(layerId, geoId)', () => {
+// Owner 2026-10-31 / ADR-0040: the old row/name double-click split was
+// Classic-only. Editing a layer now uses the one Edit part action.
+describe('New UI layer actions', () => {
+  it('opens the owning part from the layer context menu', () => {
     seedSketchEditableLayer()
-    const spy = vi.spyOn(st(), 'openSketchForLayer').mockReturnValue(true)
-    render(<DesignTree />)
-    fireEvent.doubleClick(layerRow())
-    expect(spy).toHaveBeenCalledWith('lyr1', 'g1')
-    spy.mockRestore()
+    const edit = vi.spyOn(design, 'editPart').mockImplementation(() => {})
+    show()
+    fireEvent.contextMenu(row())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit part' }))
+    expect(edit).toHaveBeenCalledExactlyOnceWith({ partId: 'g1', partKind: 'geometry' })
   })
-
-  it('double-clicking the NAME text starts rename, NOT sketch edit', () => {
+  it('renames the layer through its live menu and inline field', () => {
     seedSketchEditableLayer()
-    const spy = vi.spyOn(st(), 'openSketchForLayer').mockReturnValue(true)
-    render(<DesignTree />)
-    fireEvent.doubleClick(screen.getByTestId('tree-name-layer'))
-    // Rename input appeared; sketch edit was not triggered.
-    expect(screen.getByTestId('tree-rename-input')).toBeTruthy()
-    expect(spy).not.toHaveBeenCalled()
-    spy.mockRestore()
-  })
-})
-
-describe('P13b: right-click menu has Edit sketch first', () => {
-  it('opens a menu whose first item is Edit sketch; clicking it calls openSketchForLayer', () => {
-    seedSketchEditableLayer()
-    const spy = vi.spyOn(st(), 'openSketchForLayer').mockReturnValue(true)
-    render(<DesignTree />)
-    fireEvent.contextMenu(layerRow())
-
-    const menu = screen.getByTestId('tree-context-menu')
-    const buttons = Array.from(menu.querySelectorAll('button'))
-    // FIRST menu item is Edit sketch (the P13 requirement).
-    expect(buttons[0].textContent).toBe('Edit sketch')
-    expect(buttons[0].getAttribute('data-action')).toBe('layer-edit-sketch')
-
-    fireEvent.click(buttons[0])
-    expect(spy).toHaveBeenCalledWith('lyr1', 'g1')
-    spy.mockRestore()
+    show()
+    fireEvent.contextMenu(row())
+    fireEvent.click(screen.getByRole('menuitem', { name: /Rename layer/ }))
+    const field = screen.getByTestId('browser-rename').querySelector('input')!
+    fireEvent.change(field, { target: { value: 'New outline' } })
+    fireEvent.submit(field.closest('form')!)
+    expect(st().project.geometry[0].layers2d![0].name).toBe('New outline')
   })
 })

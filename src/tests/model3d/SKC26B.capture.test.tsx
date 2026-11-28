@@ -8,6 +8,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { seedGenesisNodes, BASE_PLANE_FRAMES } from '../../components/model3d/workbench/basePlanes'
@@ -42,7 +43,7 @@ const SKETCH_NODE_ID = 'sketch3d:capture'
 function blankSketch(): Sketch {
   return {
     id: 'capture',
-    layerId: 'workbench',
+    layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [],
     constraints: [],
     dimensions: [],
@@ -235,8 +236,8 @@ function persistedSnapshot(mount: CaptureMount): string {
   return JSON.stringify({ sketch: payload.sketch, externalRefs: payload.externalRefs })
 }
 
-function previewLines(mount: CaptureMount): THREE.Line[] {
-  return mount.overlayRoot.children.filter((child): child is THREE.Line => child instanceof THREE.Line)
+function previewLines(mount: CaptureMount): Line2[] {
+  return mount.overlayRoot.getObjectsByProperty('name', '__sketch_tool_preview__').filter((child): child is Line2 => child instanceof Line2)
 }
 
 function pointer(target: EventTarget, type: string, x = 400, y = 300): void {

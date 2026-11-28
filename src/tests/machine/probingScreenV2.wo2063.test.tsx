@@ -580,12 +580,16 @@ describe('WO-2063 architect review of attempt 5, every routine: each preview fra
         for (const step of scene.steps.filter((s) => s.owner === 'machine' && s.moves.length)) {
           const line = previewTimeline(step.moves, step.touchMove)
           const props = (ms: number) => ({ scene, step, width, height, progress: line.at(ms), touched: false, mode: 'preview' as const })
-          const { rerender, unmount } = render(React.createElement(ProbeStepPicture, props(0)))
+          const { container, rerender, unmount } = render(React.createElement(ProbeStepPicture, props(0)))
           for (let ms = 0; ms < line.total; ms += 90) {
             rerender(React.createElement(ProbeStepPicture, props(ms)))
-            const label = screen.queryByTestId('probe-move-label')?.textContent ?? null
-            const arrows = [...screen.queryAllByTestId('probe-move-side'), ...screen.queryAllByTestId('probe-move-top')]
+            // Query this picture directly instead of collecting every test id
+            // in the document three times for each preview frame.
+            const labels = container.querySelectorAll('[data-testid="probe-move-label"]')
+            const label = labels[0]?.textContent ?? null
+            const arrows = [...container.querySelectorAll('[data-testid="probe-move-side"], [data-testid="probe-move-top"]')]
             const at = `${routine} ${width} step ${step.n} ${ms} ms`
+            if (labels.length > 1) bad.push(`${at}: more than one distance label`)
             if (label === null) {
               if (arrows.length) bad.push(`${at}: an arrow with no distance`)
               continue
@@ -614,6 +618,8 @@ describe('WO-2063 architect review of attempt 5, every routine: each preview fra
           unmount()
         }
       }
+      // Let the test worker acknowledge IPC between finite render batches.
+      await new Promise<void>((done) => setImmediate(done))
     }
     expect(checked).toBeGreaterThan(500)
     expect(bad).toEqual([])

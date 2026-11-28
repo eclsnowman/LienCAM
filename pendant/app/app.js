@@ -145,10 +145,12 @@ window.addEventListener('DOMContentLoaded', () => {
   initStatus();
   layout();
   window.addEventListener('resize', layout);
+  document.fonts?.ready.then(refitDro);
   window.addEventListener('orientationchange', layout);
 });
 
 function layout() {
+  refitDro();
   const cluster = $('#jog-cluster');
   const pad = $('#xy-pad');
   const z = $('#z-axis');
@@ -390,6 +392,42 @@ function initSSE() {
   });
 }
 
+// The X/Y/Z numbers must stay inside their boxes on any phone and any travel
+// (-1234.567, 9999.999). The three numbers of a row share one font size, shrunk
+// only as far as the longest one needs. The decimals never change: a DRO that
+// rounds 9999.999 to 10000.00 would show a position the machine is not at.
+const droFitKeys = new Map();
+let lastDro = null;
+
+function paintDro() {
+  if (!lastDro) return;
+  const { primary, secondary, scale, dec } = lastDro;
+  fitDroGroup(['#dro-x', '#dro-y', '#dro-z'], primary.map((v) => (v * scale).toFixed(dec)));
+  fitDroGroup(['#dro-x-sub', '#dro-y-sub', '#dro-z-sub'], secondary.map((v) => (v * scale).toFixed(dec)));
+}
+
+// The phone turned or resized: the boxes changed width, so measure again.
+function refitDro() {
+  droFitKeys.clear();
+  paintDro();
+}
+
+function fitDroGroup(selectors, texts) {
+  const els = selectors.map((sel) => $(sel));
+  els.forEach((el, i) => { el.textContent = texts[i]; });
+  // Mono digits: only the character counts and the box width change the size.
+  const key = `${texts.map((t) => t.length).join(',')}|${els[0].parentElement.clientWidth}`;
+  if (droFitKeys.get(selectors[0]) === key) return;
+  els.forEach((el) => { el.style.fontSize = ''; });
+  const base = parseFloat(getComputedStyle(els[0]).fontSize);
+  const ratio = Math.min(...els.map((el) => el.parentElement.clientWidth / Math.max(1, el.scrollWidth)));
+  if (ratio < 1) {
+    const px = `${Math.floor(base * ratio * 10) / 10}px`;
+    els.forEach((el) => { el.style.fontSize = px; });
+  }
+  droFitKeys.set(selectors[0], key);
+}
+
 function paint() {
   refreshProbeSetup();
   const pill = $('#hdr-state');
@@ -408,13 +446,8 @@ function paint() {
   };
   const primary = droMode === 'work' ? status.wpos : status.mpos;
   const secondary = droMode === 'work' ? status.mpos : status.wpos;
-  const f = (v) => (v * scale).toFixed(dec);
-  $('#dro-x').textContent = f(primary[0]);
-  $('#dro-y').textContent = f(primary[1]);
-  $('#dro-z').textContent = f(primary[2]);
-  $('#dro-x-sub').textContent = f(secondary[0]);
-  $('#dro-y-sub').textContent = f(secondary[1]);
-  $('#dro-z-sub').textContent = f(secondary[2]);
+  lastDro = { primary, secondary, scale, dec };
+  paintDro();
 
   $('#gl-spindle').textContent = status.spindleState === 'off' ? 'OFF' : `${status.spindleRpm} RPM`;
   $('#gl-tool').textContent = `T${status.tool}`;

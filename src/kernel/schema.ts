@@ -93,6 +93,10 @@ export function readParallel3dParams(params: Record<string, unknown>): Parallel3
     useStockBoundary: typeof params.useStockBoundary === 'boolean' ? params.useStockBoundary : d.useStockBoundary,
     // WO-1271: undefined = AUTO (tool radius); 0 explicitly disables overrun.
     stockEdgeOvershoot: numeric('parallel_3d', 'stockEdgeOvershoot', params.stockEdgeOvershoot, d.stockEdgeOvershoot),
+    // WO-3254: only a spiral carries the key; missing/unknown stays the raster.
+    ...(params.pathPattern === 'spiral' ? { pathPattern: 'spiral' as const } : {}),
+    // Owner 2026-11-12, spec T5 / ADR-0040: missing direction uses the current default.
+    direction: params.direction === 'climb' || params.direction === 'conventional' || params.direction === 'zigzag' ? params.direction : d.direction,
   }
 }
 
@@ -128,6 +132,7 @@ export function readSteepShallow3dParams(params: Record<string, unknown>): Steep
     console.warn(`steep_shallow_3d: thresholdDeg ${params.thresholdDeg} is out of range [0, 90]; using ${threshold}.`)
   }
   return {
+    direction: params.direction === 'climb' || params.direction === 'conventional' || params.direction === 'zigzag' ? params.direction : d.direction,
     thresholdDeg: threshold,
     stepdown: numeric('steep_shallow_3d', 'stepdown', params.stepdown, d.stepdown),
     stepover: numeric('steep_shallow_3d', 'stepover', params.stepover, d.stepover),
@@ -150,6 +155,9 @@ export function readScallop3dParams(params: Record<string, unknown>): Scallop3dP
     direction: params.direction === 'conventional' ? 'conventional' : d.direction,
     // WO-1282: same optional nonnegative AUTO policy as parallel/waterline.
     stockEdgeOvershoot: numeric('scallop_3d', 'stockEdgeOvershoot', params.stockEdgeOvershoot, d.stockEdgeOvershoot),
+    // Spec ST8 (#1316): only an operator's "on" is carried; off (the default) reads exactly as
+    // projects without the setting always have.
+    ...(params.skipRoughFinished === true ? { skipRoughFinished: true } : {}),
   }
 }
 

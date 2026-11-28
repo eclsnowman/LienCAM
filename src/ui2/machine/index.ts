@@ -5,7 +5,7 @@ export { GantryDrawing } from './GantryDrawing'
 export { fixingItems, fixingCounts, type FixingItem } from './fixing'
 export { capabilityRows } from './capabilities'
 export {
-  openMachineWindow, openMachineDefinition, closeMachineWindow, getMachineWindowState, MACHINE_PAGES,
-  type MachinePage, type DefinitionArea,
+  openMachineWindow, openMachineDefinition, openMachineKit, closeMachineWindow, getMachineWindowState, MACHINE_PAGES,
+  type MachinePage, type MachineWindowPage, type DefinitionArea,
 } from './windowState'
 export { registration } from './registration'

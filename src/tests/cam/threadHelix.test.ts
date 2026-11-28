@@ -221,60 +221,41 @@ describe('generateLeadArc', () => {
     return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) }
   }
 
-  it('lead_in: starts at center O, ends one step before Q, tangent (no cusp)', () => {
+  // Spec F4, AR5: a lead is ONE true half-circle arc of radius R/2 centred midway between O and Q.
+  // The tool already stands at the arc's start, so only the arc move is returned. (It was 16 chords.)
+  it('lead_in: one arc from O to Q, centred midway, tangent to the orbit at Q', () => {
     const moves = generateLeadArc({ ...base, kindRole: 'lead_in' })
-    expect(moves.length).toBeGreaterThanOrEqual(2)
-
-    // First point is exactly the center O.
-    expect(moves[0].x).toBeCloseTo(base.cx, 9)
-    expect(moves[0].y).toBeCloseTo(base.cy, 9)
-
-    // All points at the given z, role lead_in.
-    for (const m of moves) {
-      expect(m.z).toBe(base.z)
-      expect(m.role).toBe('lead_in')
-    }
-
-    // Last lead-in point is NOT Q (Q dropped — the helix emits it).
     const q = qOf(base.angle, base.radius, base.cx, base.cy)
-    const last = moves[moves.length - 1]
-    expect(Math.hypot(last.x - q.x, last.y - q.y)).toBeGreaterThan(1e-6)
-
-    // Tangency: direction from last lead-in point toward Q, normalized, dotted
-    // with the orbit tangent t = dir*(-sin angle, cos angle) is > 0.9.
-    const dx = q.x - last.x
-    const dy = q.y - last.y
-    const len = Math.hypot(dx, dy)
-    const tx = base.dir * -Math.sin(base.angle)
-    const ty = base.dir * Math.cos(base.angle)
-    const dot = (dx / len) * tx + (dy / len) * ty
-    expect(dot).toBeGreaterThan(0.9)
+    expect(moves).toHaveLength(1)
+    const arc = moves[0]
+    expect(arc).toMatchObject({ type: 'arc_ccw', z: base.z, role: 'lead_in', feed: base.feed })
+    expect(arc.x).toBeCloseTo(q.x, 12)
+    expect(arc.y).toBeCloseTo(q.y, 12)
+    expect(arc.cx).toBeCloseTo((base.cx + q.x) / 2, 12)
+    expect(arc.cy).toBeCloseTo((base.cy + q.y) / 2, 12)
+    // Tangent of a CCW arc at its end Q equals the orbit tangent dir * (-sin, cos).
+    const tx = -(arc.y - arc.cy!), ty = arc.x - arc.cx!
+    const len = Math.hypot(tx, ty)
+    expect((tx / len) * (base.dir * -Math.sin(base.angle)) + (ty / len) * (base.dir * Math.cos(base.angle))).toBeCloseTo(1, 12)
   })
 
-  it('lead_out: ends at center O, starts after Q (Q dropped)', () => {
+  it('lead_out: the same half circle run Q to O, in the opposite sense', () => {
     const moves = generateLeadArc({ ...base, kindRole: 'lead_out' })
-    expect(moves.length).toBeGreaterThanOrEqual(2)
-
-    // Last point is exactly center O.
-    const last = moves[moves.length - 1]
-    expect(last.x).toBeCloseTo(base.cx, 9)
-    expect(last.y).toBeCloseTo(base.cy, 9)
-
-    for (const m of moves) {
-      expect(m.role).toBe('lead_out')
-    }
-
-    // First lead-out point is NOT Q (Q dropped — the helix already emitted it).
     const q = qOf(base.angle, base.radius, base.cx, base.cy)
-    const first = moves[0]
-    expect(Math.hypot(first.x - q.x, first.y - q.y)).toBeGreaterThan(1e-6)
+    expect(moves).toHaveLength(1)
+    const arc = moves[0]
+    expect(arc).toMatchObject({ type: 'arc_cw', z: base.z, role: 'lead_out', feed: base.feed })
+    expect(arc.x).toBeCloseTo(base.cx, 12)
+    expect(arc.y).toBeCloseTo(base.cy, 12)
+    expect(arc.cx).toBeCloseTo((base.cx + q.x) / 2, 12)
+    expect(arc.cy).toBeCloseTo((base.cy + q.y) / 2, 12)
   })
 
-  it('dir = +1 and dir = -1 both produce a sane arc (>= 2 points)', () => {
-    const a = generateLeadArc({ ...base, dir: 1, kindRole: 'lead_in' })
-    const b = generateLeadArc({ ...base, dir: -1, kindRole: 'lead_in' })
-    expect(a.length).toBeGreaterThanOrEqual(2)
-    expect(b.length).toBeGreaterThanOrEqual(2)
+  it('dir = +1 and dir = -1 give opposite arc senses; a lead shorter than the arc chord floor is one feed', () => {
+    expect(generateLeadArc({ ...base, dir: 1, kindRole: 'lead_in' })[0].type).toBe('arc_ccw')
+    expect(generateLeadArc({ ...base, dir: -1, kindRole: 'lead_in' })[0].type).toBe('arc_cw')
+    expect(generateLeadArc({ ...base, radius: 0.005, kindRole: 'lead_in' })).toEqual([
+      { type: 'feed', x: base.cx + 0.005, y: base.cy, z: base.z, feed: base.feed, role: 'lead_in' }])
   })
 
   it('fails loud on radius <= 0', () => {

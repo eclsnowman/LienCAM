@@ -1,0 +1,28 @@
+/* WO-3375: the one progress card, at the top of the work area over every workspace. Its width
+   follows its words (never stretched across a wide screen), so Cancel stays next to the job. */
+.ui2-jobcard {
+  position: absolute; top: var(--sp3); left: 50%; transform: translateX(-50%); z-index: 30;
+  display: flex; flex-direction: column; gap: var(--sp2);
+  width: max-content; min-width: 280px; max-width: min(560px, calc(100% - 2 * var(--sp4)));
+  padding: var(--sp3); border: 1px solid var(--acc); border-radius: var(--r-md);
+  background: var(--panel); color: var(--tx); box-shadow: var(--shadow);
+}
+/* In Control the card owns a row above the workspace, clear of its job header and controls. */
+.ui2-shell[data-workspace='control'] .ui2-main { display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-shell[data-workspace='control'] .ui2-jobcard {
+  position: static; transform: none; align-self: center; flex: none;
+}
+.ui2-shell[data-workspace='control'] .ui2-full[data-active='true'] { position: relative; flex: 1; }
+
+.ui2-job { display: flex; flex-direction: column; gap: var(--sp2); }
+.ui2-job + .ui2-job { padding-top: var(--sp2); border-top: 1px solid var(--b1); }
+.ui2-job-head { display: flex; align-items: center; gap: var(--sp3); }
+.ui2-job-label { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ui2-job-pct, .ui2-job-time { flex: none; color: var(--tx2); font-variant-numeric: tabular-nums; }
+.ui2-job-stopping { flex: none; color: var(--tx2); }
+.ui2-job-bar { display: block; height: 4px; border-radius: 2px; background: var(--b2); overflow: hidden; }
+.ui2-job-bar > span { display: block; width: var(--job-fill, 0%); height: 100%; background: var(--acc); transition: width .3s; }
+.ui2-job-bar[data-known='false'] > span { width: 30%; animation: ui2-job-sweep 1.4s ease-in-out infinite; }
+.ui2-job-detail { color: var(--tx2); }
+@keyframes ui2-job-sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .ui2-job-bar[data-known='false'] > span { animation: none; width: 100%; opacity: .4; } }

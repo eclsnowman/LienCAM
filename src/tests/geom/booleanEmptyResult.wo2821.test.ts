@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 // WO-2821: edit through the production Model screen with the real OCCT
 // client. Only the viewport runtime and STEP cache are desk substitutes.
@@ -65,7 +66,7 @@ async function openModel(): Promise<void> {
   await waitFor(() => expect(screen.getByTestId('solids-workbench-status').textContent).toMatch(/ready/i), { timeout: 30_000 })
 }
 async function importStep(name: string, id: string): Promise<void> {
-  const b = readFileSync(resolve(process.cwd(), 'src/tests/evidence/WO-2757', name))
+  const b = readFileSync(fixturePath(resolve(process.cwd(), 'src/tests/fixtures/WO-2757', name)))
   const bytes = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
   fireEvent.change(screen.getByTestId('workbench-import-step-input'), {
     target: { files: [new File([bytes], name, { type: 'application/octet-stream' })] },

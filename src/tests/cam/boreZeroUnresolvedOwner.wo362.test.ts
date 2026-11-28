@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-362: "the boss pick still refuses on Operator's real project" -- WO-355
@@ -71,7 +72,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
+const { SetupModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { createLocalGeomService } = await import('../../geom')
 const {
@@ -82,7 +83,7 @@ const { resolveOwningModelItemId } = await import('../../lib/cam/modelOrigin')
 const { __setModelBodyHeadlessClientFactoryForTests } = await import('../../lib/cam/modelBodyHoleRecognition')
 
 const FIXTURE_PATH = path.resolve(
-  __dirname, '../evidence/WO-362/operator-boss-pick-refuses.camproject',
+  __dirname, '../fixtures/WO-362/operator-boss-pick-refuses.camproject',
 )
 
 // Operator's own file this WO was cut from. The modeled body row (DAG "F3")'s
@@ -91,7 +92,7 @@ const FIXTURE_PATH = path.resolve(
 const BORE_FACE_INDEX = 6
 
 function readFixtureText(): string {
-  return fs.readFileSync(FIXTURE_PATH, 'utf8')
+  return fs.readFileSync(fixturePath(FIXTURE_PATH), 'utf8')
 }
 
 type PickSelection = { geoId: string; kind: 'face' | 'edge'; index: number; isModelFace?: boolean }
@@ -217,10 +218,13 @@ describe('WO-362: a page load that never (re-)opened the Model tab -- the real b
 
     // The exact false refusal Operator's screenshot showed must never appear here.
     expect(screen.queryByTestId('setup-bore-pick-error')).toBeNull()
-    const createBtn = screen.getByRole('button', { name: /create setup/i }) as HTMLButtonElement
-    expect(createBtn.disabled).toBe(false)
+    // The New UI Work origin card saves with OK and kit availability.
+    const createBtn = screen.getByRole('button', { name: 'OK' })
+    expect((createBtn as HTMLButtonElement).disabled).toBe(false)
 
-    fireEvent.click(createBtn)
+    const before = useCamStore.getState().project.setups.length
+    await act(async () => { fireEvent.click(createBtn) })
+    expect(useCamStore.getState().project.setups).toHaveLength(before + 1)
     // The fixture's own file already carries 2 saved setups; the one this
     // pick just created is appended, never [0].
     const setup = useCamStore.getState().project.setups.at(-1)
@@ -262,7 +266,10 @@ describe('WO-362: a page load that never (re-)opened the Model tab -- the real b
     expect(message).not.toMatch(/durable checkpoint/i)
     expect(message).not.toMatch(/model item/i)
     expect(screen.queryByTestId('setup-bore-picked')).toBeNull()
-    const createBtn = screen.getByRole('button', { name: /create setup/i }) as HTMLButtonElement
-    expect(createBtn.disabled).toBe(true)
+    const createBtn = screen.getByRole('button', { name: 'OK' })
+    expect(createBtn.getAttribute('aria-disabled')).toBe('true')
+    const before = useCamStore.getState().project.setups.length
+    await act(async () => { fireEvent.click(createBtn) })
+    expect(useCamStore.getState().project.setups).toHaveLength(before)
   }, 30_000)
 })

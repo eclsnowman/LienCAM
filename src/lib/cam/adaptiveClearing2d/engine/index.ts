@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Ported from FreeCAD's Adaptive2d (src/Mod/CAM/libarea/Adaptive.cpp and Path Adaptive Python), Copyright (c) 2018 Kresimir Tusek.
-// This file remains under LGPL-2.1-or-later; the LienCAM project as a whole is distributed under GPL-3.0-or-later (see /LICENSE).
+// This file remains under LGPL-2.1-or-later; the rest of LienCAM is Apache-2.0 (see /NOTICE).
 // Adaptive-clearing engine entry (FreeCAD port). Maps an ACWorkerPayload to the
 // engine's ProcessParams + Feature(s), runs processFeature per feature, and emits the
 // multi-depth ToolpathMove[] via emitFeature. Mirrors FreeCAD OpExecute -> per-feature
@@ -15,6 +15,7 @@
 
 // WO-3018: every sampling, steering, sharpening and cap number comes from the policy record.
 import { ADAPTIVE_POLICY as AP } from '../../../../kernel/ops/adaptive/policy'
+import { reportEntry } from '../../../../kernel/notices/entryReport'
 import type { ToolpathMove } from '../../../../types'
 import {
   resolveAdaptiveMillingDirection,
@@ -28,11 +29,12 @@ import { assertToolFluteReach } from '../../toolFluteReach'
 import { directionForTool } from '../../../tool/cutHand'
 import { ensureEngineClipperReady, offsetClosed, pointInPolygon, union, type Loop } from './clipperEngine'
 import { centroid } from './geom'
-import { processFeature, reportRepositionChoices, restoreFeatureStats, snapshotFeatureStats, type Feature, type FeatureResult, type FeatureStatsSnapshot, type ProcessParams, type RepositionChoiceTrace } from './processFeature'
+import { processFeature, reportRepositionChoices, type Feature, type FeatureResult, type ProcessParams, type RepositionChoiceTrace } from './processFeature'
 import { emitFeature, type EmitContext } from './emit'
-import type { RepositionTimeModel } from './repositionTime'
+import { withFilletArcs } from './filletArcs'
+import { ADAPTIVE_LINK_SETTINGS, adaptiveFlightHeight } from '../../../../kernel/linking/adaptive'
+import { estimateReturnMovesMs, type RepositionTimeModel } from './repositionTime'
 import { withOperatorNotices } from './operatorNotices'
-import { estimateRuntimeMs } from '../../runtime'
 import type { StockState } from '../../stockState'
 import { ensureClipperReady } from '../../face2d/clipperOffset'
 import { clearanceAllowanceMmOf, type ToolReachInputs } from '../../holderClearanceGate'
@@ -50,6 +52,7 @@ const DEFAULT_STEPOVER_FRACTION = AP.defaults.stepoverFraction   // fallback onl
 /** Plain words for FeatureResult.stats.aborted, for the operator notice (WO-1540). */
 const ABORT_REASON_WORDS: Record<string, string> = {
   'no-cut-region': 'there was nothing left to cut',
+  'region-narrower-than-tool': 'the region is narrower than the tool plus the stock to leave, so the tool does not fit in it. Use a smaller tool or leave less stock',
   'no-start-point': 'no safe place to enter the material was found',
   'unsafe-re-entry': 'no safe way back into the material was found',
   'over-cut': 'the path kept re-cutting cleared ground',
@@ -58,8 +61,22 @@ const ABORT_REASON_WORDS: Record<string, string> = {
   'max-passes': 'the pass limit was reached with material still standing',
 }
 
+/** Rule 11: a region the tool does not fit names the widths that decide it. The path
+ *  tolerance is named only when it is what tips the balance, so the sum stays the operator's. */
+function narrowWords(n: { regionWidthMm: number; toolDiameterMm: number; stockMm: number; needMm: number } | undefined): string | undefined {
+  if (!n) return undefined
+  const plain = n.toolDiameterMm + 2 * n.stockMm
+  const tolerance = n.regionWidthMm >= plain
+  const need = tolerance ? n.needMm : plain
+  const digits = n.regionWidthMm.toFixed(1) === need.toFixed(1) ? 2 : 1
+  const mm = (v: number) => `${v.toFixed(digits)} mm`
+  return `the region is ${mm(n.regionWidthMm)} wide; the tool (${+n.toolDiameterMm.toFixed(3)} mm) plus stock to leave ` +
+    `(2 x ${+n.stockMm.toFixed(3)} mm)${tolerance ? ` and the path tolerance (2 x ${+((n.needMm - plain) / 2).toFixed(3)} mm)` : ''} ` +
+    `needs ${mm(need)}. Use a smaller tool or leave less stock`
+}
+
 export async function buildAdaptiveClearingToolpath(
-  payload: ACWorkerPayload,
+  payload: ACWorkerPayload & ToolReachInputs,
   onProgress?: (fraction: number, phase?: string) => void,
   notify?: (message: string) => void,
 ): Promise<ToolpathMove[]> {
@@ -79,7 +96,10 @@ export async function buildAdaptiveClearingToolpath(
   // Honor the user's loop selection: only the picked loops define the feature. An empty
   // selection means "all closed loops". The store passes EVERY loop in the geometry
   // (resolvedLoops is unfiltered); each builder filters by params.loopIds itself.
-  const pickedFeatures = extractFeatures(loops, params.loopIds ?? [], loopOrigins)
+  // P1-T4a: a picked rim of a hole in the part is not an island (holes are the absence of
+  // part). Floor in world Z, as resolveHeights gives it below.
+  const openHoleIds = partHoleRims(loops, params.loopIds ?? [], heights.bottomHeight + wcsOrigin.z)
+  const pickedFeatures = extractFeatures(loops.filter(l => !openHoleIds.has(l.id)), params.loopIds ?? [], loopOrigins)
   if (pickedFeatures.length === 0) {
     // ADR 0003 (SKC-47-R2 truth-fix): this WAS console.warn + return [] — a genuinely
     // silent end-to-end failure for a geometry-boundary op (unlike Face/Pocket, there is
@@ -101,10 +121,8 @@ export async function buildAdaptiveClearingToolpath(
     stepOver = DEFAULT_STEPOVER_FRACTION
   }
   stepOver = Math.min(Math.max(stepOver, AP.defaults.stepoverMin), AP.defaults.stepoverMax)
-  // Entry type: a 'plunge' choice forces helixDiameter 0, so processFeature seeds every
-  // region with a straight plunge instead of a helix ramp. Otherwise the helix diameter
-  // is a percentage of tool diameter (processFeature still falls back to a plunge where a
-  // helix will not fit a tight pocket).
+  // Plunge keeps the established cleared-hole policy. Automatic tight entries
+  // try a smaller helix, a proved path ramp, or leave the region uncut.
   const forcePlunge = payload.linking?.entryType === 'plunge'
   const helixDiameter = forcePlunge ? 0 : toolDia * (positiveOr(params.helixDiameter, DEFAULT_HELIX_DIAMETER_PCT) / 100)
   const helixAngleDeg = positiveOr(params.rampAngle, payload.linking?.rampAngle ?? AP.defaults.rampAngleDeg)
@@ -114,6 +132,8 @@ export async function buildAdaptiveClearingToolpath(
   )
 
   const procParams: ProcessParams = {
+    liftFallbackHelix: true,
+    operatorPlunge: forcePlunge,
     toolRadius,
     stepOver,
     tolerance,
@@ -164,14 +184,31 @@ export async function buildAdaptiveClearingToolpath(
     fluteLength: tool.fluteLength,
   })
   const feeds = resolveFeedrates(tool, payload.feedrateOverride, payload.machineRapidRate)
+  // Absolute Z facts remain valid when XY is translated to the feature frame.
+  const reach = payload as ACWorkerPayload & ToolReachInputs
+  let obstacleTopZ = payload.stockBlock?.max.z
+  if (obstacleTopZ !== undefined) {
+    obstacleTopZ = Math.max(obstacleTopZ, emitHeights.topZ)
+    for (const mesh of [reach.clearancePart, ...(reach.workholding ?? [])]) {
+      if (!mesh) continue
+      for (let i = 2; i < mesh.positions.length; i += 3) {
+        if (!Number.isFinite(mesh.positions[i])) { obstacleTopZ = undefined; break }
+        obstacleTopZ = Math.max(obstacleTopZ!, mesh.positions[i])
+      }
+      if (obstacleTopZ === undefined) break
+    }
+  }
   const emitCtx: EmitContext = {
     heights: emitHeights,
+    connectionClearanceZ: adaptiveFlightHeight(emitHeights.clearanceZ, obstacleTopZ,
+      clearanceAllowanceMmOf(reach), emitHeights.topZ, emitHeights.topZ),
     feeds,
     stepdown: passes.stepdown,
     helixAngleDeg,
     millingDirection,
     minHelixRadius: positiveOr(params.minHelixRadius, DEFAULT_MIN_HELIX_RADIUS_MM),
     wallFinishMode: params.wallFinishMode ?? 'final',
+    wallStockToLeaveMm: procParams.wallFinishToNet ? 0 : procParams.stockToLeave,
     finishLeadInRadius: payload.linking.leadInRadius,
     finishLeadOutRadius: payload.linking.leadOutRadius,
     ...(params.floorFinish === true ? { floorFinishDepth: resolvedHeights.bottomZ } : {}),
@@ -179,8 +216,13 @@ export async function buildAdaptiveClearingToolpath(
     floorHopMm: resolveFloorHopMm(payload.linking),
     // The constructive ledger credits flat-bottom sweeps only. Other cutter
     // shapes keep their existing fed route; never pretend a ball cleared a disk.
+    entryToolRadius: toolRadius,
     floorHopToolRadius: tool.type === 'flat_end_mill' && !(tool.cornerRadius && tool.cornerRadius > 0) ? toolRadius : 0,
     floorHopAssemblyRadius: Math.max(toolDia, tool.shankDiameter ?? toolDia) / 2,
+    // Fable order 11-15: 2D Adaptive links read their numbers from the shared linker's
+    // Adaptive settings (kernel/linking/adaptive/settings.ts).
+    returnSideGapMm: ADAPTIVE_LINK_SETTINGS.returnSideGapMm,
+    linkArcTolerance: Math.max(tolerance * AP.sampling.arcTolFraction, AP.sampling.arcTolFloorMm),
   }
 
   const floorFinishDepth = params.floorFinish === true ? resolvedHeights.bottomZ : undefined
@@ -190,11 +232,21 @@ export async function buildAdaptiveClearingToolpath(
   // without machine data retain their historical fast-traverse fallback.
   // WO-2787 round 6: the model is the feature's own emit context, so each candidate is
   // priced at the roles emit writes it with on every level, floor replay included.
-  const repositionTimeFor = (ctx: EmitContext): RepositionTimeModel => ({
-    ctx,
-    rapidRate: payload.machineRapidRate ?? ctx.feeds.fastTraverseRate,
-  })
-  const runs = await featureRunsAroundWorkholding(pickedFeatures, payload, {
+  const repositionTimeFor = (ctx: EmitContext): RepositionTimeModel => {
+    // Fable order 11-15: a proved stay-down is no longer swapped for a flight after emission
+    // on a time estimate (the emitter's returnTimeMs hook is gone). The planner prices each
+    // link once, when it decides it.
+    const model: RepositionTimeModel = {
+      ctx,
+      planarStockProof: true,
+      rapidRate: payload.machineRapidRate ?? ctx.feeds.fastTraverseRate,
+      motion: payload.machineMotion,
+      maxVelocityMmMin: payload.machineMaxVelocityMmMin,
+    }
+    ctx.linkTimeMs = moves => estimateReturnMovesMs(moves, model)
+    return model
+  }
+  const { runs, allRegionsIncluded } = await featureRunsAroundWorkholding(pickedFeatures, payload, {
     topZ: emitHeights.topZ,
     roughBottomZ: emitHeights.bottomZ,
     stepdown: passes.stepdown,
@@ -207,6 +259,9 @@ export async function buildAdaptiveClearingToolpath(
   // WO-3024: the first region that ended with no pass at all, in operator words. When the
   // whole operation then cuts nothing it ends with this line instead of reading Ready.
   let uncutRegion: string | undefined
+  // P1-94: where the operation would wait, should earlier operations have emptied every region.
+  let restEmptiedAt: { x: number; y: number } | undefined
+  let restEmptiedRuns = 0
   for (let f = 0; f < features.length; f++) {
     onProgress?.(0.1 + 0.8 * (f / features.length), 'Clearing region')
     // Remap this feature's local completion fraction (0..1) into the overall 0.1..0.9 band.
@@ -219,34 +274,51 @@ export async function buildAdaptiveClearingToolpath(
       : undefined
     const { origin, ...feature } = features[f]
     const run = runs[f]
-    const runCtx: EmitContext = run.topZ === undefined ? emitCtx : {
+    const runCtx: EmitContext = run.topZ === undefined ? { ...emitCtx } : {
       ...emitCtx,
       heights: { ...emitHeights, topZ: run.topZ, bottomZ: run.bottomZ as number },
       floorFinishDepth: run.floorFinish ? floorFinishDepth : undefined,
     }
-    // WO-3054: under a plunge setting, the holes earlier operations already cleared to this run's
-    // deepest level are where the plunge may go straight down.
-    const clearedHoles = forcePlunge
-      ? clearedHolesAt((payload as { remainingStock?: StockState }).remainingStock, feature, origin,
-        Math.min(runCtx.heights.bottomZ, runCtx.floorFinishDepth ?? Infinity))
-      : []
-    const runParams = clearedHoles.length > 0 ? { ...procParams, clearedHoles } : procParams
-    const result = await processFeatureFastest(feature, runParams, repositionTimeFor(runCtx), runCtx, notify, onPassProgress)
+    runCtx.wallBoundary = [feature.boundary, ...(feature.holes ?? [])]
+    // WO-3054 / P1-ADP3 (spec E2): the holes earlier operations already cleared to this run's
+    // deepest level are where an interior entry goes straight down, under any entry setting
+    // (a cleared hole ranks above a helix).
+    const clearedHoles = clearedHolesAt((payload as { remainingStock?: StockState }).remainingStock, feature, origin,
+      Math.min(runCtx.heights.bottomZ, runCtx.floorFinishDepth ?? Infinity))
+    // P1-44 (WO-3251): the same air seeds the walker's cleared area, so no pass is planned through
+    // what earlier operations already emptied to this run's deepest level.
+    const runParams = clearedHoles.length > 0 ? { ...procParams, clearedHoles, restCleared: clearedHoles } : procParams
+    // The stay-down proof must know that air too, or every return across it lifts.
+    if (clearedHoles.length > 0) {
+      runCtx.clearedHoles = clearedHoles
+      runCtx.clearedFloorZ = Math.min(runCtx.heights.bottomZ, runCtx.floorFinishDepth ?? Infinity)
+    }
+    const result = processLinkedFeature(feature, runParams, repositionTimeFor(runCtx), notify, onPassProgress)
+    // P1-94: earlier operations already emptied this whole region to its deepest level (P1-44
+    // seeds the walker with that air), so no pass was planned and nothing aborted.
+    if (clearedHoles.length > 0 && result.passes.length === 0 && !result.stats.aborted && feature.boundary.length > 0) {
+      restEmptiedAt ??= { x: feature.boundary[0].x + origin.x, y: feature.boundary[0].y + origin.y }
+      restEmptiedRuns++
+    }
     // ADR-0003: surface a partial/aborted feature; do not silently swallow it.
     if (result.stats.aborted) {
       console.warn(`[ac-engine] feature ${f} aborted: ${result.stats.aborted} (emitting ${result.passes.length} partial passes)`)
-      const why = ABORT_REASON_WORDS[result.stats.aborted] ?? result.stats.aborted
+      const why = narrowWords(result.stats.narrow) ?? ABORT_REASON_WORDS[result.stats.aborted] ?? result.stats.aborted
       if (result.passes.length === 0) {
         // WO-3024: no pass was planned before the abort, so the abort is not why the region is
         // uncut. A plunge opens a hole exactly one tool wide, and every first step out of it
         // is a full-width slot the load limit refuses (measured on the declared H-pocket row:
         // 6 mm tool, 1 mm stepover; a helix entry clears the same pocket).
-        const opened = result.stats.aborted !== 'no-cut-region' && result.stats.aborted !== 'no-start-point'
+        const opened = result.stats.aborted !== 'no-cut-region' && result.stats.aborted !== 'region-narrower-than-tool' && result.stats.aborted !== 'no-start-point'
         const because = forcePlunge && opened
           ? `every first pass out of the plunge entry's tool-wide hole would overload the ${toolDia} mm tool at a ${+(stepOver * toolDia).toFixed(3)} mm stepover`
           : why
-        uncutRegion ??= because
-        notify?.(`region ${f + 1} of ${features.length} was not cut because ${because}.`)
+        if(result.stats.aborted==='no-start-point') {
+          reportEntry(notify ?? (() => {}),{chosen:'Helix',used:'skip',at:`region ${f+1} of ${features.length}`,reason:'no start point with room to enter'})
+        } else {
+          uncutRegion ??= because
+          notify?.(`region ${f + 1} of ${features.length} was not cut because ${because}.`)
+        }
       } else {
         notify?.(
           `region ${f + 1} of ${features.length} stopped early because ${why}; ` +
@@ -254,7 +326,10 @@ export async function buildAdaptiveClearingToolpath(
         )
       }
     }
-    const featureMoves = withOperatorNotices(notify, () => emitFeature(result, runCtx))
+    // P4-29: every proof walked the sampled fillets; the program gets them as the arcs they are.
+    // Here, not in emitFeature: the reposition time model prices candidates through emitFeature
+    // and must keep pricing exactly what it always did, so no choice moves.
+    const featureMoves = withFilletArcs(withOperatorNotices(notify, () => emitFeature(result, runCtx)))
     // emitFeature can return tens of thousands of moves for a full-stock region.
     // `push(...bigArray)` spreads every element as a separate call argument, which
     // overflows the (smaller) Web Worker stack -- "Maximum call stack size
@@ -276,10 +351,34 @@ export async function buildAdaptiveClearingToolpath(
     }
   }
 
+  // Spec L6: only the program's last lift ends the operation. Each earlier region's closing
+  // lift leaves for the next region, which no route at depth reaches.
+  let lastEnd = -1
+  for (let i = 0; i < allMoves.length; i++) if (allMoves[i].liftReason === 'end-of-op') lastEnd = i
+  for (let i = 0; i < lastEnd; i++) if (allMoves[i].liftReason === 'end-of-op') {
+    allMoves[i] = { ...allMoves[i], liftReason: 'no-proved-stay-down', liftReasonDetail: 'leaves this region for the next one' }
+  }
+
   // WO-3024 (rule 11): an operation that cuts nothing says so in one line and moves nothing;
   // it never reads Ready with an empty program.
   if (allMoves.length === 0 && uncutRegion) throw new Error(`Adaptive Clearing cut nothing because ${uncutRegion}.`)
+  // P1-94 (rule 11, WO-2870): when earlier operations of this setup already emptied every region,
+  // the operation is current with nothing left to cut. It says so and keeps one rapid at
+  // Clearance, so posting writes its "nothing left to cut" line instead of refusing the setup
+  // with an empty program ("no computed toolpath, recompute it" - recomputing changes nothing).
+  // ST1/ST4, PO6: one empty run proves nothing about another run that could not enter,
+  // or material excluded around workholding. Every selected run must prove empty.
+  if (allMoves.length === 0 && restEmptiedAt && allRegionsIncluded && restEmptiedRuns === runs.length) {
+    notify?.('Adaptive Clearing: earlier operations in this setup already cleared the whole region to its depth, so there was nothing left to cut.')
+    allMoves.push({ type: 'rapid', x: restEmptiedAt.x, y: restEmptiedAt.y, z: resolvedHeights.clearanceZ, role: 'rapid' })
+  }
   onProgress?.(1.0, 'Done')
+  // Fable order 11-15 (Owner: GOOD is the release; one shared linker, called while planning):
+  // every link of 2D Adaptive was decided while its pass was planned and written, by the
+  // shared linker's Adaptive toolbox (kernel/linking/adaptive). Nothing re-plans the links
+  // here. The emitter's own stock proof (emit.ts, WO-3204) has already lifted any link it
+  // could not prove clear, and Minimize Z unchecked is applied to every operation's travel by
+  // the worker (enforceOperationTravel).
   return allMoves
 }
 
@@ -315,6 +414,59 @@ function clearedHolesAt(stock: StockState | undefined, feature: Feature, origin:
   }
   if (cells.length === 0) return []
   return offsetClosed(union(cells, []), -cell, cell / 4)
+}
+
+/** P1-T4a (spec T4, Architect ruling 11-11): which picked loops are the rim of a HOLE in
+ *  the part rather than an island. An island is part material to keep; a hole is where the
+ *  part is not. Only a level STL edge chain carries a Z (LoopData.z), and its wall tells the
+ *  two apart: a hole's rim has an unpicked chain of the same outline BELOW it (the hole's
+ *  floor, or the part bottom for a through hole); a boss has its partner ABOVE. A rim counts
+ *  only when the operation's floor stays at or above that hole floor, so clearing through
+ *  it removes air and never reaches the part. Loops without a Z (sketches, DXF, B-rep
+ *  derives) keep today's island rule. Returns the ids to drop from the island set. */
+export function partHoleRims(
+  loops: ReadonlyArray<{ id: string; points: ReadonlyArray<{ x: number; y: number }>; closed: boolean; type: string; z?: number }>,
+  loopIds: ReadonlyArray<string>,
+  floorZ: number,
+): Set<string> {
+  const open = new Set<string>()
+  const zLoops = loops.filter(l => l.closed && l.points.length >= 3 && typeof l.z === 'number' && Number.isFinite(l.z))
+  if (zLoops.length < 2 || loopIds.length === 0) return open
+  const shape = (pts: ReadonlyArray<{ x: number; y: number }>) => {
+    let a = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length]
+      a += p.x * q.y - q.x * p.y
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y)
+    }
+    return { area: Math.abs(a / 2), minX, minY, maxX, maxY }
+  }
+  const SAME_MM = 0.01
+  const shapes = new Map(zLoops.map(l => [l.id, shape(l.points)]))
+  const sameOutline = (a: { area: number; minX: number; minY: number; maxX: number; maxY: number }, b: typeof a) =>
+    Math.abs(a.minX - b.minX) <= SAME_MM && Math.abs(a.minY - b.minY) <= SAME_MM
+    && Math.abs(a.maxX - b.maxX) <= SAME_MM && Math.abs(a.maxY - b.maxY) <= SAME_MM
+    && Math.abs(a.area - b.area) <= SAME_MM * Math.max(1, (a.maxX - a.minX) + (a.maxY - a.minY))
+  // A rim is an island only inside another picked boundary. A rim picked on its own
+  // is the feature's boundary (a blind recess cleared to its floor), never dropped.
+  const pickedBoxes = loops.filter(l => l.closed && l.points.length >= 3 && loopIds.includes(l.id))
+    .map(l => ({ id: l.id, s: shapes.get(l.id) ?? shape(l.points) }))
+  const enclosed = (id: string, s: { area: number; minX: number; minY: number; maxX: number; maxY: number }) =>
+    pickedBoxes.some(o => o.id !== id && !sameOutline(s, o.s) && o.s.area > s.area
+      && o.s.minX <= s.minX + SAME_MM && o.s.minY <= s.minY + SAME_MM && o.s.maxX >= s.maxX - SAME_MM && o.s.maxY >= s.maxY - SAME_MM)
+  for (const rim of zLoops) {
+    if (rim.type !== 'hole' || !loopIds.includes(rim.id)) continue
+    const s = shapes.get(rim.id)!
+    if (!enclosed(rim.id, s)) continue
+    let below = -Infinity, above = false
+    for (const other of zLoops) {
+      if (other.id === rim.id || !sameOutline(s, shapes.get(other.id)!)) continue
+      if (other.z! < rim.z! - 1e-6) below = Math.max(below, other.z!)
+      else if (other.z! > rim.z! + 1e-6) above = true
+    }
+    if (!above && below > -Infinity && floorZ >= below - 1e-6) open.add(rim.id)
+  }
+  return open
 }
 
 /** Split the loop set into features. Only the loops the user picked (`loopIds`) are
@@ -448,84 +600,24 @@ interface DepthSchedule {
  *  timed with the op card's estimate, and the faster one is kept. Every other decision is
  *  final as made, and a feature with none plans once. The fail-loud lines, operator notices
  *  and run counters reported are those of the program kept. */
-async function processFeatureFastest(
-  feature: Feature, procParams: ProcessParams, model: RepositionTimeModel, ctx: EmitContext,
+/** Each connection is priced and proved once at its pass boundary. Keep those
+ * choices instead of re-planning the whole operation through a second model. */
+function processLinkedFeature(
+  feature: Feature, procParams: ProcessParams, model: RepositionTimeModel,
   notify: ((message: string) => void) | undefined, onPassProgress: ((frac: number) => void) | undefined,
-): Promise<FeatureResult> {
-  type Forced = { connStart: { x: number; y: number }; connEnd: { x: number; y: number }; rung: string }
-  type Run = { result: FeatureResult; decisions: RepositionChoiceTrace[]; warnings: unknown[][]; notices: string[]; stats: FeatureStatsSnapshot }
-  const same = (a: { x: number; y: number }, b: { x: number; y: number }): boolean => Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9
-  const plan = (forced: Forced[], trial: boolean): Run => {
-    const decisions: RepositionChoiceTrace[] = []
-    const warnings: unknown[][] = []
-    const notices: string[] = []
-    const timed: RepositionTimeModel = {
-      ...model,
-      onChoice: decided => { decisions.push(decided) },
-      ...(forced.length > 0 ? { force: (a, b) => forced.find(f => same(f.connStart, a) && same(f.connEnd, b))?.rung ?? null } : {}),
-      ...(trial ? { trial: true as const } : {}),
-    }
-    const warn = console.warn
-    console.warn = (...args: unknown[]) => { warnings.push(args) }
-    try {
-      const result = withOperatorNotices(message => { notices.push(message) },
-        () => processFeature(feature, { ...procParams, repositionTime: timed }, trial ? undefined : onPassProgress))
-      return { result, decisions, warnings, notices, stats: snapshotFeatureStats() }
-    } catch (error) {
-      if (!trial) { console.warn = warn; report({ warnings, notices, decisions }) }
-      throw error
-    } finally {
-      console.warn = warn
-    }
+): FeatureResult {
+  const decisions: RepositionChoiceTrace[] = [], warnings: unknown[][] = [], notices: string[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => warnings.push(args)
+  try {
+    return withOperatorNotices(message => notices.push(message), () => processFeature(feature,
+      { ...procParams, repositionTime: { ...model, onChoice: choice => decisions.push(choice) } }, onPassProgress))
+  } finally {
+    console.warn = warn
+    for (const args of warnings) console.warn(...args)
+    for (const message of notices) notify?.(message)
+    reportRepositionChoices(decisions)
   }
-  const report = (run: Pick<Run, 'warnings' | 'notices' | 'decisions'>): void => {
-    for (const args of run.warnings) console.warn(...args)
-    for (const message of run.notices) notify?.(message)
-    reportRepositionChoices(run.decisions)
-  }
-  // Timing only: the program kept is emitted again by the caller, with its own lines.
-  const programMs = (result: FeatureResult): number => {
-    const warn = console.warn
-    console.warn = () => {}
-    try {
-      const moves = withOperatorNotices(undefined, () => emitFeature(result, ctx))
-      return estimateRuntimeMs(moves, model.rapidRate, ctx.feeds.fastTraverseRate, ctx.feeds.finishRate)
-    } finally { console.warn = warn }
-  }
-  // An alternative that would win without the gap-fill charge, cheapest first, one per route.
-  const unsettled = (d: RepositionChoiceTrace): string[] => {
-    const bare = [
-      { rung: 'lift', points: null as { x: number; y: number }[] | null, ms: d.liftMs - (d.liftCoverMs ?? 0) },
-      ...d.candidates.filter(c => c.points.length >= 2 && c.outcome !== 'refused').map(c => ({ rung: c.rung, points: c.points, ms: c.ms + (c.coverMs ?? 0) })),
-    ]
-    const chosen = bare.find(o => o.rung === d.chosen)
-    if (!chosen) return []
-    const seen = new Set<unknown>([chosen.points ?? 'lift'])
-    return bare.filter(o => o.ms < chosen.ms - 1e-6).sort((p, q) => p.ms - q.ms)
-      .filter(o => { const key = o.points ?? 'lift'; if (seen.has(key)) return false; seen.add(key); return true })
-      .map(o => o.rung)
-  }
-  const base = plan([], false)
-  const open = base.decisions.map(d => ({ d, alternatives: unsettled(d) })).filter(o => o.alternatives.length > 0)
-  if (open.length === 0) { report(base); return base.result }
-  let best = base
-  let bestMs = programMs(base.result)
-  let bestForced: Forced[] = []
-  for (const { d, alternatives } of open) {
-    for (const rung of alternatives) {
-      const forced = [...bestForced, { connStart: d.connStart, connEnd: d.connEnd, rung }]
-      // Each plan is one long synchronous run; let the worker answer its messages between them.
-      await new Promise<void>(resolve => setTimeout(resolve, 0))
-      let trial: Run
-      try { trial = plan(forced, true) } catch { continue }
-      if (trial.decisions.find(k => same(k.connStart, d.connStart) && same(k.connEnd, d.connEnd))?.chosen !== rung) continue
-      const ms = programMs(trial.result)
-      if (ms < bestMs - 1e-6) { best = trial; bestMs = ms; bestForced = forced; break }
-    }
-  }
-  restoreFeatureStats(best.stats)
-  report(best)
-  return best.result
 }
 
 /** The depth levels emitFeature cuts: topZ down to the rough bottom in stepdown bites,
@@ -563,8 +655,8 @@ async function featureRunsAroundWorkholding(
   payload: ACWorkerPayload,
   schedule: DepthSchedule,
   notify: ((message: string) => void) | undefined,
-): Promise<FeatureRun[]> {
-  const untouched = (): FeatureRun[] => features.map(feature => ({ feature }))
+): Promise<{ runs: FeatureRun[]; allRegionsIncluded: boolean }> {
+  const untouched = () => ({ runs: features.map(feature => ({ feature })), allRegionsIncluded: true })
   const reach = payload as ACWorkerPayload & ToolReachInputs
   if (!reach.workholding || reach.workholding.length === 0) return untouched()
   const { depths, floorAppended } = scheduledDepths(schedule)
@@ -577,11 +669,13 @@ async function featureRunsAroundWorkholding(
   if (depthBands.every(band => band.keepOuts.length === 0)) return untouched()
 
   const runs: FeatureRun[] = []
+  let allRegionsIncluded = true
   for (const feature of features) {
     const bands: { depths: number[]; pieces: LocalFeature[]; removedAreaMm2: number; addedFloorZ?: number }[] = []
     for (const depthBand of depthBands) {
       const reduced = featureAroundKeepOuts(feature, depthBand.keepOuts)
       const removedAreaMm2 = reduced?.removedAreaMm2 ?? 0
+      if (removedAreaMm2 > 0) allRegionsIncluded = false
       const above = bands[bands.length - 1]
       // A floor added for a footprint that takes nothing more out of THIS feature is dropped.
       if (above && Math.abs(above.removedAreaMm2 - removedAreaMm2) <= 1e-3) {
@@ -640,7 +734,7 @@ async function featureRunsAroundWorkholding(
       bandTopZ = bandBottomZ
     }
   }
-  return runs
+  return { runs, allRegionsIncluded }
 }
 
 /** The feature less the keep-outs, split into pieces; null when no keep-out touches it. */

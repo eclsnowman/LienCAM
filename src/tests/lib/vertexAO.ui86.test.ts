@@ -39,7 +39,8 @@ describe('UI-86 persisted vertex AO', () => {
     expect(result.bakeMs).toBe(0)
     expect(result.ao).toBe(cached)
     expect((mesh.geometry as THREE.BufferGeometry).getAttribute(AO_ATTRIBUTE).array).toBe(cached)
-    expect((mesh.material as THREE.MeshStandardMaterial).customProgramCacheKey()).toBe('geo23-ao')
+    // Owner 2026-11-17 round 3: the brighter studio fill is body-only.
+    expect((mesh.material as THREE.MeshStandardMaterial).customProgramCacheKey()).toBe('geo23-ao-studio-v1-body-fill')
     const telemetry = (window as unknown as { __geo23AoBakes: Array<Record<string, unknown>> })
       .__geo23AoBakes.at(-1)!
     expect(telemetry).toEqual({ bakeMs: 0, vertices: 3, attributeBytes: 12 })
@@ -56,4 +57,21 @@ describe('UI-86 persisted vertex AO', () => {
     expect(result.ao).toHaveLength(3)
     expect((mesh.geometry as THREE.BufferGeometry).getAttribute(AO_ATTRIBUTE).count).toBe(3)
   })
+})
+
+// Owner 2026-11-15: pockets stay readable and direct light must not inherit
+// baked corner occlusion, including existing cached values near 0.12.
+it('bounds cached AO to indirect fill and leaves the key light intact', () => {
+  const mesh = bodyMesh()
+  applyBodyAO(mesh, new Float32Array([0.12, 0.75, 1]))
+  const shader = {
+    uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>',
+    fragmentShader: '#include <common>\n#include <aomap_fragment>',
+  }
+  const material = mesh.material as THREE.MeshStandardMaterial
+  material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+  expect(shader.vertexShader).toContain('mix(0.65, 1.0, clamp(geo23Ao, 0.0, 1.0))')
+  expect(shader.fragmentShader).toContain('reflectedLight.indirectDiffuse *= vGeo23Ao')
+  expect(shader.fragmentShader).toContain('reflectedLight.indirectSpecular *= vGeo23Ao')
+  expect(shader.fragmentShader).not.toContain('reflectedLight.directDiffuse *=')
 })

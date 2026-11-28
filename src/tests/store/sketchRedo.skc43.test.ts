@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { ProjectHistoryKeys } from '../support/ProjectHistoryKeys'
 import { createElement } from 'react'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,7 +31,6 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 let useCamStore: typeof import('../../store').useCamStore
-let TopToolbar: typeof import('../../components/toolbar/TopToolbar').TopToolbar
 let originalUndo: () => void
 let originalRedo: () => void
 let projectTemplate: ReturnType<typeof projectSnapshot>
@@ -47,10 +47,15 @@ function namedProject(name: string) {
   return { ...clone(projectTemplate), name, notes: `project:${name}` }
 }
 
+// Rule 7 repin (11-03): a sketch entity carries its layer (the schema-20 layered sketch, WO-3363:
+// every entity is stamped with its layerId). The fixture builds that shape, so "redo restores the
+// exact snapshot" compares like with like; nothing it asserts is loosened.
 function line(id: string, y: number): SketchEntity {
   return {
     id,
     kind: 'line',
+    // WO-3357 (4f2b9327a9): stored entities carry their layer before history.
+    layerId: 'skc43-layer',
     construction: false,
     start: { x: 0, y },
     end: { x: 10, y },
@@ -63,7 +68,6 @@ function sketchWith(...entities: SketchEntity[]): Sketch {
 
 beforeAll(async () => {
   ;({ useCamStore } = await import('../../store'))
-  ;({ TopToolbar } = await import('../../components/toolbar/TopToolbar'))
   originalUndo = useCamStore.getState().undo
   originalRedo = useCamStore.getState().redo
   projectTemplate = clone(projectSnapshot())
@@ -72,6 +76,8 @@ beforeAll(async () => {
 beforeEach(() => {
   act(() => {
     useCamStore.setState({
+      workspace: 'cam',
+      activeModal: null,
       project: namedProject('base'),
       activeSketch: sketchWith(line('base-line', 0)),
       projectHistory: [],
@@ -194,7 +200,7 @@ describe('SKC-43 CAM sketch redo', () => {
   it('defaultPrevented redo chord is ignored while unclaimed Ctrl+Shift+Z is handled', () => {
     const redo = vi.fn()
     act(() => { useCamStore.setState({ redo, canRedo: true }) })
-    render(createElement(TopToolbar))
+    render(createElement(ProjectHistoryKeys))
 
     const claimed = new KeyboardEvent('keydown', {
       key: 'Z',
@@ -204,10 +210,10 @@ describe('SKC-43 CAM sketch redo', () => {
       cancelable: true,
     })
     claimed.preventDefault()
-    window.dispatchEvent(claimed)
+    document.body.dispatchEvent(claimed)
     expect(redo).not.toHaveBeenCalled()
 
-    window.dispatchEvent(new KeyboardEvent('keydown', {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Z',
       ctrlKey: true,
       shiftKey: true,
@@ -220,9 +226,9 @@ describe('SKC-43 CAM sketch redo', () => {
   it('Ctrl+Y also invokes redo', () => {
     const redo = vi.fn()
     act(() => { useCamStore.setState({ redo, canRedo: true }) })
-    render(createElement(TopToolbar))
+    render(createElement(ProjectHistoryKeys))
 
-    window.dispatchEvent(new KeyboardEvent('keydown', {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'y',
       ctrlKey: true,
       bubbles: true,

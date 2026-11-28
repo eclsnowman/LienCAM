@@ -111,7 +111,11 @@ async function checkCase(e: Expectation): Promise<void> {
   // Every rapid at or above the retract; none below the stock top over the stock.
   const rapids = reading.moves.filter(isRapid)
   expect(rapids.length, 'rapids').toBeGreaterThan(0)
-  if (e.op === 'pocket_2d') {
+  if (e.op === 'face') {
+    // Proved low arrivals need sequential full-cutter stock replay, not a Z floor.
+    expect(rapidViolations(reading.moves, { ...reading.stockXY, topZ: reading.stockTopWcs },
+      POCKET_TOOL_RADIUS, e.bottom), 'Face rapids vs remaining stock').toEqual([])
+  } else if (e.op === 'pocket_2d') {
     // Pocket 2D's stay-down (WO-1972, WO-2466): a rapid may sit below the Retract
     // over material the operation already removed - never through stock still standing.
     const violations = rapidViolations(reading.moves, { ...reading.stockXY, topZ: reading.stockTopWcs },

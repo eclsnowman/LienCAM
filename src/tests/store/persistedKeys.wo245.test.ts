@@ -8,6 +8,7 @@ import {
   PERSISTED_USER_DATA_REGISTRY,
   readRegisteredSessionData,
   writeRegisteredSessionData,
+  writeRegisteredLocalData,
   registeredBrowserStateStorage,
 } from '../../store/persistedKeys'
 import {
@@ -27,20 +28,44 @@ const REQUIRED_KEYS = [
   'liencam-boot-preferences',
   'liencam-machine-actions',
   'liencam-probe-routine-library',
+  'liencam-refused-session-project',
   'liencam-tool-table',
   'liencam-ui-prefs',
+  'liencam-vfd-library', // Owner 2026-11-09: editable VFD profiles travel in Backup.
   'liencam-user-space-reset-pending--',
   // WO-2639: the WO-1505 unload journal is registered so it can save (never backed up).
   'liencam-user-space-unload-journal--',
   'liencam.bridgeConsoleSaid',
   'liencam.firmwareConsoleSaid',
+  'liencam.diag.droTiming', // DRO timing diagnostic switch, never backed up
+  'liencam.rendered.rayTrace', // Experimental Rendered look switch, never backed up
   'liencam.machine.programPreviewGrid',
-  // WO-3322: the New UI tryout's switch and shell look (WO-3275, WO-3285), never backed up.
+  'liencam.ui2.blockLibrary', // Main Home Block library, backed up as shared-libraries
+  // WO-3463: Classic switching is retired; shell preferences stay local.
+  'liencam.ui2.colourSafe', // WO-3374 colour-blind safe palette switch, never backed up
   'liencam.ui2.controlLayouts', // WO-3308 Control layouts, registered by WO-3322
-  'liencam.ui2.newUi',
+  // WO-3298: the New UI Run layout's dragged widths stay on this computer (never backed up).
+  'liencam.ui2.controlRunWidths',
+  'liencam.ui2.recentCommands', // WO-3373: the command search's recent commands, never backed up
+  'liencam.ui2.homeAtStart', // M3 Home: Show Home at startup, never backed up
+  'liencam.ui2.homeExamples', // M3 Home: list the examples, never backed up
+  'liencam-data-folder-synced', // G19: the data-folder digest this browser was last in step with, never backed up
+  'liencam.ui2.jobLedger', // Design redo step 6: recent jobs' machining state, never backed up
+  'liencam.ui2.machiningRecipes', // P7-9: Main Home's Machining recipes
+  'liencam.projectPreviews', // Home Recents pictures (11-09 #714): small PNGs per project id, never backed up
+  'liencam.ui2.panels', // M3-B4 card widths and folds, registered at the WO-3337 merge
+  'liencam.ui2.projectTemplates', // Main Home Project templates, backed up as shared-libraries
+  'liencam.ui2.quickAccessPins', // M3-B3 Quick access pins, never backed up
+  'liencam.ui2.ribbonPins', // ribbon drop-down pins, never backed up
+  'liencam.ui2.runLog', // Design redo step 6: Main Home's run log, never backed up
   'liencam.ui2.scale',
   'liencam.ui2.theme',
+  // WO-3456: update choices retain their WO-3365 keys on this computer.
+  'liencam.update.remindLater',
+  'liencam.update.skipVersion',
   'liencam.userPosts',
+  'liencam.postAccessories', // Owner 2026-11-10: remember Post omissions per machine locally.
+  'liencam.ui2.post.section.', // Post disclosure preferences, never backed up.
   'liencamStockRemovalBody',
   'model3d.appearance',
 ] as const
@@ -194,6 +219,31 @@ class MemoryLegacyStorage implements LegacyStorage {
 }
 
 describe('WO-245 persisted user-data registry boundary', () => {
+  it('preserves update skip versions and reminder expiry through registered storage', async () => {
+    const local = new MemoryLegacyStorage()
+    vi.stubGlobal('localStorage', local)
+    try {
+      const { isPutOff, REMIND_LATER_MS, SKIP_KEY, REMIND_KEY } = await import('../../lib/update/updateOffer')
+      writeRegisteredLocalData('updateSkipVersion', '1.2.3')
+      expect(local.getItem(SKIP_KEY)).toBe('1.2.3')
+      expect(isPutOff('1.2.3', 100)).toBe(true)
+      expect(isPutOff('1.2.2', 100)).toBe(true)
+      expect(isPutOff('1.2.4', 100)).toBe(false)
+      local.removeItem(SKIP_KEY)
+      writeRegisteredLocalData('updateRemindLater', JSON.stringify({ version: '1.2.3', until: 100 + REMIND_LATER_MS }))
+      expect(JSON.parse(local.getItem(REMIND_KEY)!)).toEqual({ version: '1.2.3', until: 100 + REMIND_LATER_MS })
+      expect(isPutOff('1.2.3', 99 + REMIND_LATER_MS)).toBe(true)
+      expect(isPutOff('1.2.3', 100 + REMIND_LATER_MS)).toBe(false)
+      expect(isPutOff('1.2.4', 100)).toBe(false)
+      writeRegisteredLocalData('updateRemindLater', '{broken')
+      expect(isPutOff('1.2.3', 100)).toBe(false)
+      expect(PERSISTED_USER_DATA_REGISTRY.updateSkipVersion.backup).toBe(false)
+      expect(PERSISTED_USER_DATA_REGISTRY.updateRemindLater.backup).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('declares the complete confirmed key inventory once with metadata', () => {
     const definitions = Object.values(PERSISTED_USER_DATA_REGISTRY)
     const keys = definitions.map((definition) => definition.key)
@@ -295,6 +345,10 @@ describe('WO-245 persisted user-data registry boundary', () => {
       PERSISTED_USER_DATA_REGISTRY.uiPreferences.key,
       PERSISTED_USER_DATA_REGISTRY.programPreviewGrid.key,
       PERSISTED_USER_DATA_REGISTRY.userPosts.key,
+      PERSISTED_USER_DATA_REGISTRY.ui2BlockLibrary.key,
+      PERSISTED_USER_DATA_REGISTRY.ui2ProjectTemplates.key,
+      PERSISTED_USER_DATA_REGISTRY.ui2MachiningRecipes.key,
+      PERSISTED_USER_DATA_REGISTRY.vfdLibrary.key,
     ].sort())
   })
 })

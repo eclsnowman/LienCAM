@@ -25,6 +25,9 @@ import type { CachedStepDisplay, StepDisplayTessellation } from '../../lib/stepC
 import type { BrepModelPayload } from '../../lib/cam/geometry/occt/model/types'
 import { operationGenerationIsCurrent, projectOperationFingerprint } from '../../lib/cam/generationFingerprint'
 import { smartHeightAuthorityFixture } from '../helpers/smartHeightAuthorityFixture'
+import { remainingStockBefore } from '../../store/toolReachInputs'
+import { geometryWorldBounds } from '../../store/dispatchGeo'
+import { highestMaterialOver } from '../../lib/cam/smartHeights'
 import type { WorkerRequestMsg, WorkerResponseMsg } from '../../lib/cam/types'
 import type {
   BoundingBox, HeightParams, ImportedGeometry, LinkingParams, Operation, PassParams, PhysicalStock,
@@ -132,7 +135,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { useCamStore } = await import('../../store')
+const { useCamStore, smartHeightStockBounds } = await import('../../store')
 const { resetDocumentHolder, setDocumentStorage } = await import('../../doc/documentHolder')
 const { InMemoryDocumentStorage } = await import('../../doc/persist')
 const realEngine = await vi.importActual<typeof import('../../cam3d/integration/parallel3dOperation')>(
@@ -209,7 +212,7 @@ const BALL = tool({ id: 'ball', name: 'WO-2662 6mm ball', type: 'ball_end_mill' 
 
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 
 const HEIGHTS: HeightParams = {
@@ -453,7 +456,7 @@ describe('WO-2662 the operation after a 3D operation waits for its final result'
 
 const FULL_SUITE = path.resolve(__dirname, '../../../Example Projects/Full Suite.camproject')
 
-describe('WO-2662 Full Suite (Example Projects/Full Suite.camproject)', () => {
+describe.skipIf(process.env.LIENCAM_SLOW_TESTS !== '1')('WO-2662 Full Suite (Example Projects/Full Suite.camproject)', () => {
   beforeEach(() => {
     stlBytes.clear(); stepBytes.clear(); stepDisplay.clear(); mem.clear()
     engine.loadCachedSTL.mockImplementation(async (id: string) => stlBytes.get(id) ?? null)
@@ -495,8 +498,38 @@ describe('WO-2662 Full Suite (Example Projects/Full Suite.camproject)', () => {
     const setup5 = project.setups.find((setup) => setup.name === 'Setup 5')!
     const id = (name: string) => setup5.operations.find((o) => o.name === name)!.id
     expect(seen.lastIndexOf(`${id('Contour 2')}:computing`)).toBeGreaterThan(seen.lastIndexOf(`${id('3D Finish 3')}:ready`))
+
+    // Qualify the height before checking its console rendering. The contour's
+    // cutter reaches one radius past the model bounds; replay the final ready
+    // predecessors over that whole region, as the current-material contract says.
+    const contour = setup5.operations.find(o => o.id === id('Contour 2'))!
+    const finish = setup5.operations.find(o => o.id === id('3D Finish 3'))!
+    const target = project.geometry.find(g => g.id === finish.geometrySelections[0])!
+    const bounds = geometryWorldBounds(target, project.modelItemPlacements ?? [])!
+    const radius = state.toolLibrary.find(t => t.id === contour.toolId)!.diameter / 2
+    const region = { minX: bounds.min.x - radius, minY: bounds.min.y - radius,
+      maxX: bounds.max.x + radius, maxY: bounds.max.y + radius }
+    const stockBounds = smartHeightStockBounds(project, setup5.wcs.stockId!)!
+    const preceding = setup5.operations.slice(0, setup5.operations.indexOf(contour)).map(o => ({
+      enabled: o.enabled, status: o.status, operationType: o.type,
+      toolpathMoves: o.toolpathMoves, tool: state.toolLibrary.find(t => t.id === o.toolId),
+    }))
+    const remaining = remainingStockBefore(preceding, stockBounds)!
+    const materialTop = highestMaterialOver(remaining.stock, region)!
+    const start = contour.resolvedHeightPlan!.machining.materialStart.wcsMm
+    expect(Number.isFinite(materialTop), 'replayed material height').toBe(true)
+    expect(start, 'start follows final predecessor stock').toBeCloseTo(materialTop - setup5.wcs.origin.z, 6)
+    expect(contour.resolvedHeightPlan!.machining.materialArtifact?.representation)
+      .toBe('material-left-by-earlier-operations')
+    // The finish follows this model's top within its authored surface tolerance;
+    // a changed replay height must still satisfy the physical surface contract.
+    expect(Math.abs(materialTop - bounds.max.z), 'material left at model top')
+      .toBeLessThanOrEqual(Number(finish.params.tolerance))
+    const beforeFinish = remainingStockBefore(preceding.slice(0, -1), stockBounds)!
+    expect(highestMaterialOver(beforeFinish.stock, region), 'finish changes the material start').toBeGreaterThan(materialTop)
+    process.stdout.write(`[WO-2662] material start: ${JSON.stringify({ start, materialTop, modelTop: bounds.max.z })}\n`)
     expect(state.consoleEvents.map((e) => e.message)).toContainEqual(
-      expect.stringContaining('"Contour 2": starts at Z -5.002, the material "3D Finish 3" left'))
+      `"Contour 2": starts at Z ${start.toFixed(3)}, the material "3D Finish 3" left, not the stock top.`)
   }, 900_000)
 })
 

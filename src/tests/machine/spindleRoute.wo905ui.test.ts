@@ -72,16 +72,17 @@ describe('WO-905 UI: which route the spindle takes', () => {
   })
 })
 
-describe('WO-905 UI: what each route actually sends', () => {
+describe.each(['cw', 'ccw'] as const)('WO-905 UI: what each route actually sends (%s)', direction => {
+  const code = direction === 'cw' ? 'M3' : 'M4'
   it('sends RPM through the call, and no text', () => {
     const { ctrl, on } = fake({ spindleCommands: true }, true)
 
-    const lines = vi.fn(() => ['M3 S5000'])
+    const lines = vi.fn(() => [`${code} S5000`])
 
-    const r = commandSpindle('cw', 5000, lines, ctrl)
+    const r = commandSpindle(direction, 5000, lines, ctrl)
 
     expect(r).toEqual({ ok: true, route: 'calls' })
-    expect(on).toHaveBeenCalledWith('cw', 5000)
+    expect(on).toHaveBeenCalledWith(direction, 5000)
     // The text was never even resolved - not resolved-then-discarded.
     expect(lines).not.toHaveBeenCalled()
   })
@@ -99,7 +100,7 @@ describe('WO-905 UI: what each route actually sends', () => {
     // WO-474 item 1 RE-PIN: a refusal now carries its own reason, so the panel
     // stops inferring one. The refusal itself is unchanged - same ok, same
     // route - and it now also says which of the four causes this was.
-    expect(commandSpindle('cw', 5000, () => ['M3 S5000'], ctrl)).toEqual({
+    expect(commandSpindle(direction, 5000, () => [`${code} S5000`], ctrl)).toEqual({
       ok: false,
       route: 'unsupported',
       reason: SPINDLE_REFUSAL.unsupported,

@@ -23,16 +23,18 @@ import { irToToolpathMoves } from '../../cam3d/ir/toToolpathMoves';
 import type { ToolpathMove } from '../../types';
 
 // In-process channel: client <-> dispatcher(real BvhKernel), synchronous post.
-function makeHarness() {
-  const kernel = new BvhKernel();
+function makeHarness(kernel = new BvhKernel()) {
+  const sent:Cam3dRequest[]=[];
   let isTerminated = false;
   const fakeWorker: WorkerLike = {
     onmessage: null,
     onerror: null,
     postMessage(message: unknown): void {
+      sent.push(message as Cam3dRequest);
       dispatcher.handle(message as Cam3dRequest);
     },
     terminate(): void {
+      dispatcher.handle({kind:'dispose',requestId:999_999});
       isTerminated = true;
     },
   };
@@ -40,7 +42,7 @@ function makeHarness() {
     fakeWorker.onmessage?.({ data: msg } as MessageEvent);
   });
   const client = new Cam3dClient(fakeWorker);
-  return { client, dispatcher, kernel, fakeWorker, terminated: () => isTerminated };
+  return { client, dispatcher, kernel, fakeWorker,sent, terminated: () => isTerminated };
 }
 
 // Faithful-transfer channel: unlike makeHarness (whose fake postMessage ignores
@@ -226,3 +228,136 @@ describe('Cam3dClient.dispose lifecycle (Deliverable 1)', () => {
     await expect(h.client.dispose()).rejects.toThrow(/after dispose/);
   });
 });
+
+
+function deferred<T>() {
+ let resolve!:(value:T)=>void,reject!:(error:unknown)=>void
+ const promise=new Promise<T>((a,b)=>{resolve=a;reject=b})
+ return {promise,resolve,reject}
+}
+const tick=()=>new Promise<void>(resolve=>setImmediate(resolve))
+const linkContext=()=>({proofResolutionMm:.05,stockBounds:{minX:-5,minY:-5,minZ:-5,maxX:25,maxY:25,maxZ:4},
+ motion:{rapidRate:6000,feedRate:800,plungeRate:250,floorHopMm:.3}})
+function expectIdle(h:ReturnType<typeof makeHarness>) {
+ expect(h.kernel.liveMeshCount).toBe(0);expect(h.kernel.liveCutterCount).toBe(0)
+ expect(Reflect.get(h.dispatcher,'inflight').size).toBe(0)
+ expect(Reflect.get(h.dispatcher,'pendingParallelLinking').size).toBe(0)
+}
+
+describe('deferred parallel stock context',()=>{
+ it.each(['early','late'] as const)('keeps complete serial bytes with %s context and holds linking until ready',async timing=>{
+  const h=makeHarness(),context=linkContext(),gate=deferred<typeof context|undefined>(),geometry=deferred<void>()
+  try {
+   const expected=await h.client.generateParallelFinish({...smallInput('ball'),linking:context})
+   let done=false
+   const pending=h.client.generateParallelFinish(smallInput('ball'),{linkingReady:gate.promise,onProgress:f=>{if(f>=.9)geometry.resolve()}})
+    .then(result=>{done=true;return result})
+   if(timing==='early')gate.resolve(context)
+   else {
+    await geometry.promise;await tick()
+    expect(done).toBe(false);expect(h.kernel.liveMeshCount).toBe(1)
+    expect(Reflect.get(h.dispatcher,'pendingParallelLinking').size).toBe(1)
+    gate.resolve(context)
+   }
+   expect(await pending).toEqual(expected)
+   expectIdle(h)
+  } finally {gate.resolve(context);await h.client.dispose()}
+ })
+
+ it('ignores wrong, duplicate and late context updates without changing the accepted context',async()=>{
+  const h=makeHarness(),context=linkContext(),gate=deferred<typeof context|undefined>()
+  try {
+   const expected=await h.client.generateParallelFinish({...smallInput('flat'),linking:context})
+   const pending=h.client.generateParallelFinish(smallInput('flat'),{linkingReady:gate.promise})
+   const request=h.sent.filter(m=>m.kind==='parallelFinish').at(-1)!
+   h.fakeWorker.postMessage({kind:'parallelLinking',targetRequestId:request.requestId+100,linking:context})
+   h.fakeWorker.postMessage({kind:'parallelLinking',targetRequestId:request.requestId,linking:context})
+   h.fakeWorker.postMessage({kind:'parallelLinking',targetRequestId:request.requestId,linking:{...context,stockBounds:{...context.stockBounds,maxZ:100}}})
+   expect(await pending).toEqual(expected)
+   gate.resolve(context);await tick();expectIdle(h)
+  } finally {gate.resolve(context);await h.client.dispose()}
+ })
+
+ it.each(['reject','transport'] as const)('settles %s failures and releases the pending geometry',async failure=>{
+  const h=makeHarness(),context=linkContext(),gate=deferred<typeof context|undefined>(),expected=new Error('stock context failed')
+  const post=h.fakeWorker.postMessage.bind(h.fakeWorker)
+  if(failure==='transport')h.fakeWorker.postMessage=(message,transfer)=>{
+   if((message as Cam3dRequest).kind==='parallelLinking')throw expected
+   post(message,transfer)
+  }
+  try {
+   const pending=h.client.generateParallelFinish(smallInput('ball'),{linkingReady:gate.promise})
+   const result=expect(pending).rejects.toBe(expected)
+   if(failure==='reject')gate.reject(expected);else gate.resolve(context)
+   await result;await tick();expectIdle(h)
+  } finally {gate.resolve(context);await h.client.dispose()}
+ })
+
+ it.each(['before','waiting','after-context'] as const)('cancels %s and leaves no gate or native geometry',async phase=>{
+  const h=makeHarness(),context=linkContext(),gate=deferred<typeof context|undefined>(),geometry=deferred<void>(),aborter=new AbortController()
+  const post=h.fakeWorker.postMessage.bind(h.fakeWorker)
+  if(phase==='before')aborter.abort()
+  if(phase==='after-context')h.fakeWorker.postMessage=(message,transfer)=>{
+   post(message,transfer)
+   if((message as Cam3dRequest).kind==='parallelLinking')aborter.abort()
+  }
+  try {
+   const pending=h.client.generateParallelFinish(smallInput('ball'),{signal:aborter.signal,linkingReady:gate.promise,
+    onProgress:f=>{if(f>=.9)geometry.resolve()}})
+   const result=expect(pending).rejects.toMatchObject({name:'AbortError'})
+   if(phase!=='before') {
+    await geometry.promise
+    if(phase==='waiting')aborter.abort();else gate.resolve(context)
+   }
+   await result;gate.resolve(context);await tick();expectIdle(h)
+  } finally {gate.resolve(context);await h.client.dispose()}
+ })
+
+ it('disposes and crashes while waiting without stranded client requests or geometry',async()=>{
+  for(const crash of [false,true]) {
+   const h=makeHarness(),context=linkContext(),gate=deferred<typeof context|undefined>(),geometry=deferred<void>()
+   const pending=h.client.generateParallelFinish(smallInput('ball'),{linkingReady:gate.promise,onProgress:f=>{if(f>=.9)geometry.resolve()}})
+   const settled=pending.then(()=>false,()=>true)
+   await geometry.promise
+   if(crash)h.fakeWorker.onerror?.({message:'deferred worker crash'} as ErrorEvent)
+   await h.client.dispose();expect(await settled).toBe(true)
+   gate.resolve(context);await tick();expectIdle(h)
+  }
+ })
+
+ it('rejects unsupported spiral gates before posting',async()=>{
+  const h=makeHarness()
+  try {
+   await expect(h.client.generateParallelFinish({...smallInput('ball'),pathPattern:'spiral'},{linkingReady:Promise.resolve(undefined)})).rejects.toThrow('raster')
+   expect(h.sent).toHaveLength(0);expectIdle(h)
+  } finally {await h.client.dispose()}
+ })
+
+ it('requires the worker acknowledgement before accepting a deferred result',async()=>{
+  const h=makeHarness(),deliver=h.fakeWorker.onmessage!
+  h.fakeWorker.onmessage=event=>{
+   if(event.data.kind==='parallelFinished')delete event.data.usedDeferredLinking
+   deliver(event)
+  }
+  try {
+   await expect(h.client.generateParallelFinish(smallInput('ball'),{linkingReady:Promise.resolve(linkContext())})).rejects.toThrow('acknowledge')
+   expectIdle(h)
+  } finally {await h.client.dispose()}
+ })
+
+ it('interleaves distinct real BVH requests without changing serial geometry or backend policy',async()=>{
+  class YieldingKernel extends BvhKernel {
+   override async dropPath(...args:Parameters<BvhKernel['dropPath']>) {await Promise.resolve();return super.dropPath(...args)}
+  }
+  const h=makeHarness(new YieldingKernel()),serial=makeHarness(),a=smallInput('ball'),b=smallInput('flat')
+  b.partMesh=structuredClone(b.partMesh)
+  for(let i=0;i<b.partMesh.positions.length;i+=3){b.partMesh.positions[i]+=50;b.partMesh.positions[i+2]+=5}
+  b.partMesh.bounds={min:[50,0,b.partMesh.bounds.min[2]+5],max:[70,20,b.partMesh.bounds.max[2]+5]}
+  b.xyBounds={minX:50,minY:0,maxX:70,maxY:20};b.heights={clearanceZ:35,retractZ:26,feedZ:26};b.contactFamily='steep_shallow_3d'
+  try {
+   const expected=[await serial.client.generateParallelFinish(a),await serial.client.generateParallelFinish(b)]
+   expect(await Promise.all([h.client.generateParallelFinish(a),h.client.generateParallelFinish(b)])).toEqual(expected)
+   expectIdle(h);expectIdle(serial)
+  } finally {await h.client.dispose();await serial.client.dispose()}
+ })
+})

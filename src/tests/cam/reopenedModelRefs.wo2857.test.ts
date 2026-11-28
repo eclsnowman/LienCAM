@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-2857: after Save -> Open, toolpaths on an edited imported STEP model
@@ -118,7 +119,7 @@ const HOLE_CLASSES = ['throughHole', 'blindHole', 'counterboreStack']
 const POST_OPTS = { mode: 'combined' as const, pauseBetweenSetups: false, baseName: 'part', ext: 'nc' }
 
 function fixtureBytes(): ArrayBuffer {
-  const source = readFileSync(STEP_FIXTURE)
+  const source = readFileSync(fixturePath(STEP_FIXTURE))
   return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer
 }
 
@@ -262,7 +263,7 @@ function rectSketch(id: string, [x0, y0, x1, y1]: number[]): Sketch {
   const line = (lid: string, sx: number, sy: number, ex: number, ey: number): SketchEntity =>
     ({ id: lid, kind: 'line', construction: false, start: { x: sx, y: sy }, end: { x: ex, y: ey } })
   return {
-    id, layerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
+    id, layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', constraints: [], dimensions: [], solveStatus: null,
     entities: [line(`${id}e0`, x0, y0, x1, y0), line(`${id}e1`, x1, y0, x1, y1), line(`${id}e2`, x1, y1, x0, y1), line(`${id}e3`, x0, y1, x0, y0)],
   }
 }
@@ -343,7 +344,7 @@ function drillOp(geometryId: string, bodyId: string, stableIds: string[]): Opera
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'plunge', rampAngle: 0, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params: {
       geometryId, loopIds: [], cycleType: 'simple', peckDepth: 2,
@@ -636,7 +637,7 @@ describe('WO-2857: the background rebuild replays the kinds that replace the dri
   }, 180_000)
 
   it('relief: the app-saved relief medallion (WO-2404) reopened from its own file', async () => {
-    const project = JSON.parse(readFileSync(resolve(process.cwd(), 'src/tests/evidence/WO-2404/relief-only.camproject'), 'utf8'))
+    const project = JSON.parse(readFileSync(fixturePath(resolve(process.cwd(), 'src/tests/fixtures/WO-2404/relief-only.camproject')), 'utf8'))
     const archive = new Uint8Array(Buffer.from(project.document, 'base64'))
     const doc = JSON.parse(strFromU8(unzipSync(archive)['document.json']))
     const imp = doc.dag.nodes.find((n: { kind: string }) => n.kind === 'import')
@@ -688,8 +689,8 @@ describe('WO-2857: the background rebuild replays the kinds that replace the dri
 // effect, PostProcessModal.tsx WO-2788, re-reads the preview on every store
 // change and would see the shadow-outdated Drill as OP_OUTDATED) that lands
 // after restore(). This pins that sequence at the store seam: the late result
-// is re-stamped against the restored project and Drill 4 stays ready with the
-// same moves -- so that route is not what the operator saw (see the WO's result).
+// was made for the staged program, so it is dropped and the restored Drill 4
+// stays ready with the same moves (liveResultIsCurrent in the store).
 describe('WO-2857 F7: a partial post leaves the excluded operation\'s successor as it was', () => {
   it('a compute of Drill 4 dispatched during the partial-post staging and landing after restore leaves it ready', async () => {
     const part = await importPart(liveClient!)
@@ -768,17 +769,20 @@ describe('WO-2857: the lib/cam copies of the Model-tab helpers match their sourc
     return out.join('\n')
   }
 
-  const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8')
+  const read = (path: string) => readFileSync(fixturePath(resolve(process.cwd(), path)), 'utf8')
   const copyText = read('src/lib/cam/modelWorkbenchHelpers.ts')
   const sections = [...copyText.matchAll(/^\/\/ ---- verbatim from (\S+) ----$/gm)]
 
-  it('copies from all six Model-tab modules', () => {
+  // B-04 repin: the driven-size resolver is no longer copied. It moved to src/doc/params/driven.ts,
+  // which both replays import, so there is one resolver instead of a source and a copy.
+  it('copies from the five Model-tab modules; the driven-size resolver is shared, not copied', () => {
+    expect(read('src/lib/cam/headlessFeatureReplay.ts')).toMatch(/import \{ resolveDrivenPayload,[^}]*\} from '\.\.\/\.\.\/doc'/)
+    expect(read('src/components/model3d/runtime/useReplayExecutor.ts')).toContain('resolveDrivenPayload(world.dag, stored)')
     expect(sections.map((m) => m[1])).toEqual([
       'src/components/model3d/workbench/regionSelector.ts',
       'src/components/model3d/workbench/extrudeParams.ts',
-      'src/components/model3d/workbench/featureDimension.ts',
       'src/components/model3d/workbench/basePlanes.ts',
-      'src/components/model3d/bodyLineage.ts',
+      'src/lib/model3d/bodyLineage.ts',
       'src/components/model3d/dialogs/dressUpGeometry.ts',
     ])
   })

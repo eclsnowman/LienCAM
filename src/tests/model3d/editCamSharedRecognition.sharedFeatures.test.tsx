@@ -267,7 +267,7 @@ function installBore(bodyId: string, faceId: string): string {
     passes: { stepdown: 2, stepover: 1, stockToLeave: 0, floorStockToLeave: 0, finishPasses: 1, springPasses: 0 },
     linking: {
       entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 0, leadOutRadius: 0,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     params,
     smartHeight: smartHeightAuthorityFixture('bore', {

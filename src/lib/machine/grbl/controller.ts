@@ -238,6 +238,20 @@ export class GrblController implements MachineController {
   private startedJobLoadGeneration = -1
   /** 'completed' already emitted for the currently loaded job (reentrancy guard). */
   private jobCompleteEmitted = false
+  /** P4 (R048/R050): the last line's `ok` is a PARSE, not the end of motion -
+   *  GRBL's planner can still hold every block of the program. Once the final
+   *  ack lands, this holds the status-query sequence number at that moment;
+   *  the job completes only on an Idle reply to a query sent AFTER it.
+   *  null = no job is draining. */
+  private completionAwaitsQueryAfter: number | null = null
+  /** The operator held the feed while the last blocks were still running.
+   *  The streamer has nothing left to pause, so the hold is kept here. */
+  private drainHeld = false
+  /** An alarm ended the job while its last blocks drained. The streamer
+   *  still says 'complete' (every line was acked); the job reads failed. */
+  private drainFailed = false
+  /** Sequence number of the most recent `?` written. */
+  private statusQuerySeq = 0
   /** Single Block MODE, enforced HERE and not only in UI state (WO-006,
    *  d20f0892e audit finding 2): while on, continuous start/resume are
    *  refused - stepJob is the only way program lines reach the machine. */
@@ -263,6 +277,7 @@ export class GrblController implements MachineController {
     activity: number
     sentAt: number
     verifiesIdle: boolean
+    seq: number
   }> = []
   /** A banner clears our tokens but cannot recall old serial bytes already in
    *  flight. Wait one response window before establishing a new pairing. */
@@ -611,6 +626,25 @@ export class GrblController implements MachineController {
     return true
   }
 
+  /** Owner 11-27: one relative jog of several axes as one straight line, F
+   *  along the line (GRBL jog protocol: `$J=G91 G21 X.. Y.. F..`). 0x85
+   *  cancels it like any other jog. */
+  jogVector(deltaMm: Partial<Record<JogAxis, number>>, feedMmMin: number): boolean {
+    if (!this.jogAllowed()) return false
+    const words: string[] = []
+    for (const axis of ['X', 'Y', 'Z'] as const) {
+      const d = deltaMm[axis]
+      if (d === undefined || !Number.isFinite(d)) continue
+      const delta = Number(d.toFixed(4))
+      if (delta !== 0) words.push(`${axis}${delta}`)
+    }
+    if (words.length === 0 || !Number.isFinite(feedMmMin)) return false
+    const feed = Math.max(1, Math.round(feedMmMin))
+    this.mdiQueue.push({ label: '$J' })
+    void this.writeLine(`$J=G91 G21 ${words.join(' ')} F${feed}`, 'command')
+    return true
+  }
+
   /**
    * Jog to an absolute WORK position (jog protocol, so parser modal state is
    * untouched and 0x85 cancels it). Used for "goto XY zero" - Z deliberately
@@ -792,6 +826,9 @@ export class GrblController implements MachineController {
     this.clearExecutionAttribution()
     this.jobLoadGeneration++
     this.jobCompleteEmitted = false
+    this.completionAwaitsQueryAfter = null
+    this.drainHeld = false
+    this.drainFailed = false
     return { ok: true, result: prepared }
   }
 
@@ -806,6 +843,9 @@ export class GrblController implements MachineController {
     this.clearExecutionAttribution()
     this.jobLoadGeneration++
     this.jobCompleteEmitted = false
+    this.completionAwaitsQueryAfter = null
+    this.drainHeld = false
+    this.drainFailed = false
     // Already compiled by the caller: nothing was stripped or skipped here,
     // and no line was rejected for length, so the result reports exactly what
     // was handed over rather than re-deriving numbers this path never had.
@@ -829,6 +869,9 @@ export class GrblController implements MachineController {
     this.clearExecutionAttribution()
     this.jobLoadGeneration++
     this.jobCompleteEmitted = false
+    this.completionAwaitsQueryAfter = null
+    this.drainHeld = false
+    this.drainFailed = false
     return { ok: true, result: { ...prepared, lines } }
   }
 
@@ -856,9 +899,14 @@ export class GrblController implements MachineController {
   /** Pause = stop filling AND feed-hold so motion actually stops. */
   pauseJob(): void {
     if (!this.jobActive) return
+    const draining = this.completionAwaitsQueryAfter !== null
+    if (draining) this.drainHeld = true
     this.streamer.pause()
     this.feedHold()
     this.events.onJobEvent?.('paused', null)
+    // The streamer had nothing left to pause, so no progress edge follows on
+    // its own: publish the held phase.
+    if (draining) this.emitProgress()
   }
 
   /** Refused while Single Block is on: resuming would stream the remainder
@@ -867,6 +915,7 @@ export class GrblController implements MachineController {
     if (!this.jobActive) return false
     if (this.singleBlock) return false
     if (!this.cycleResume()) return false
+    this.drainHeld = false
     this.streamer.resume()
     this.events.onJobEvent?.('resumed', null)
     this.emitProgress()
@@ -888,6 +937,7 @@ export class GrblController implements MachineController {
       this.softReset()
       this.streamer.reset()
       this.jobActive = false
+      this.completionAwaitsQueryAfter = null
       this.events.onJobEvent?.('stopped', null)
       this.emitProgress()
     }, STOP_SETTLE_MS)
@@ -961,6 +1011,7 @@ export class GrblController implements MachineController {
     this.streamer.reset()
     if (this.jobActive) {
       this.jobActive = false
+      this.completionAwaitsQueryAfter = null
       this.events.onJobEvent?.('stopped', null)
     } else if (hadJob) {
       this.events.onJobEvent?.('stopped', null)
@@ -969,7 +1020,35 @@ export class GrblController implements MachineController {
   }
 
   jobProgress(): StreamerProgress {
-    return this.streamer.progress()
+    return this.presentedProgress()
+  }
+
+  /** The streamer's count, with its phase corrected while the last blocks
+   *  drain: every line acked is not every block run. Until the board proves
+   *  Idle the job reads streaming (paused if held, or under Single Block,
+   *  where each step reads paused). */
+  private presentedProgress(): StreamerProgress {
+    const progress = this.streamer.progress()
+    if (progress.phase === 'complete' && this.drainFailed) return { ...progress, phase: 'failed' }
+    if (
+      progress.phase !== 'complete' ||
+      !this.jobActive ||
+      this.jobCompleteEmitted ||
+      this.completionAwaitsQueryAfter === null
+    ) return progress
+    return { ...progress, phase: this.drainHeld || this.singleBlock ? 'paused' : 'streaming' }
+  }
+
+  /** The board answered Idle to a query sent after the final ack: the
+   *  program has really finished moving. */
+  private completeDrainedJob(): void {
+    this.completionAwaitsQueryAfter = null
+    this.drainHeld = false
+    this.drainFailed = false
+    this.jobActive = false
+    this.jobCompleteEmitted = true
+    this.events.onJobEvent?.('completed', null)
+    this.emitProgress()
   }
 
   /**
@@ -1120,6 +1199,7 @@ export class GrblController implements MachineController {
     }
     const hadJob = this.jobActive
     this.jobActive = false
+    this.completionAwaitsQueryAfter = null
     this.idleVerifiedAtActivity = null
     this.streamer.reset()
     this.clearExecutionAttribution()
@@ -1242,7 +1322,7 @@ export class GrblController implements MachineController {
     if (!this.transport) return
     // `?` asks for the evidence; every other realtime byte can alter machine
     // state, motion, or a pending stop and therefore invalidates old evidence.
-    let statusQuery: { activity: number; sentAt: number; verifiesIdle: boolean } | null = null
+    let statusQuery: { activity: number; sentAt: number; verifiesIdle: boolean; seq: number } | null = null
     if (byte === REALTIME.statusQuery) {
       const now = Date.now()
       this.dropExpiredStatusQueries(now)
@@ -1258,6 +1338,7 @@ export class GrblController implements MachineController {
         verifiesIdle:
           now >= this.statusPairingNotBefore &&
           !this.feedHoldOutstanding,
+        seq: ++this.statusQuerySeq,
       }
       this.pendingStatusQueries.push(statusQuery)
     } else {
@@ -1319,6 +1400,7 @@ export class GrblController implements MachineController {
         if (this.jobActive) {
           this.streamer.reset()
           this.jobActive = false
+          this.completionAwaitsQueryAfter = null
           this.events.onJobEvent?.('stopped', null)
         }
         this.settleMdi('controller reset')
@@ -1390,16 +1472,20 @@ export class GrblController implements MachineController {
         // we actively hold. Do so immediately.
         this.feedHold()
         this.jobActive = false
+        this.completionAwaitsQueryAfter = null
         this.events.onJobEvent?.('failed', this.fault(error.code, message, error.sourceLine, error.text))
-      } else if (this.streamer.progress().phase === 'complete') {
-        this.jobActive = false
-        // A synchronous transport delivers acks REENTRANTLY (fill -> ack ->
-        // fill...), so every unwinding stack frame sees phase 'complete' -
-        // emit the completion exactly once per loaded job.
-        if (!this.jobCompleteEmitted) {
-          this.jobCompleteEmitted = true
-          this.events.onJobEvent?.('completed', null)
-        }
+      } else if (
+        this.streamer.progress().phase === 'complete' &&
+        this.jobActive &&
+        !this.jobCompleteEmitted &&
+        this.completionAwaitsQueryAfter === null
+      ) {
+        // Every line is parsed, but the planner may still be moving the
+        // machine. The job stays active (Stop, Hold and E-stop still own it)
+        // until handleStatus sees Idle in reply to a LATER query. A
+        // synchronous transport delivers acks reentrantly; the null check
+        // above records the drain exactly once.
+        this.completionAwaitsQueryAfter = this.statusQuerySeq
       }
       this.emitProgress()
       return
@@ -1442,7 +1528,10 @@ export class GrblController implements MachineController {
     this.settleMdi(GRBL_ALARM_MESSAGES[code] ?? message)
     if (this.jobActive) {
       this.streamer.pause()
+      // An alarm while the last blocks drain: the program did NOT finish.
+      this.drainFailed = this.completionAwaitsQueryAfter !== null
       this.jobActive = false
+      this.completionAwaitsQueryAfter = null
       // `raw` is the ALARM:N line itself, which the decoded message already
       // says in words - nothing to append.
       this.events.onJobEvent?.(
@@ -1475,6 +1564,18 @@ export class GrblController implements MachineController {
     }
     if (report.wco) this.lastWco = report.wco
     this.lastState = report.state
+    if (
+      this.completionAwaitsQueryAfter !== null &&
+      verificationQuery !== null &&
+      verificationQuery.seq > this.completionAwaitsQueryAfter &&
+      report.state === 'idle' &&
+      this.jobActive &&
+      !this.jobCompleteEmitted &&
+      this.stopTimer === null &&
+      this.streamer.progress().phase === 'complete'
+    ) {
+      this.completeDrainedJob()
+    }
     // The ONLY place an activity generation becomes verified. The report
     // describes the machine when GRBL received `?`, not when the app parses
     // the reply. Traffic in that reply window must therefore leave the old
@@ -1565,7 +1666,7 @@ export class GrblController implements MachineController {
   }
 
   private emitProgress(): void {
-    this.events.onJobProgress?.(this.streamer.progress())
+    this.events.onJobProgress?.(this.presentedProgress())
   }
 
   /**

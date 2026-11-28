@@ -1,3 +1,4 @@
+import { useCommittedDialogSettings } from './committedSettings'
 import { readableInternalIds } from '../../../lib/operatorLabels'
 // Shell stays open during viewport face picking. This is the qualified
 // Fillet/Chamfer command-strip interaction: select faces to open, enter one
@@ -6,7 +7,9 @@ import { readableInternalIds } from '../../../lib/operatorLabels'
 import { useText, textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Check, X } from 'lucide-react'
+import { useDrivenFields } from './drivenFields'
+import { withoutDrivenExpressions, type DrivenExpressions } from '../../../doc'
+import { Check, X } from '../../ui/sharedIcons'
 import { useSelectAllOnClick } from '../../ui/selectAllOnClick'
 import { useTypeToSet } from '../../ui/useTypeToSet'
 import type { CommandHistory, FeatureDag } from '../../../doc'
@@ -14,6 +17,10 @@ import { isTypingTarget } from '../../../lib/sketch/tools/shortcuts'
 import { createFeatureCommand } from './createFeatureCommand'
 import { EditFeaturePayloadCommand } from './EditFeaturePayloadCommand'
 import { nextId } from './nextId'
+import type { MessageKey } from '../../../notices/types'
+import { faceRimHandleSpecs } from '../inview/handleSpec'
+import { usePublishRunningCard, useDialogDrawn } from '../runtime/runningCard'
+const runtimeText = textFor('model-runtime.wo3300')
 
 export interface ShellFeaturePayload {
   opType: 'shell'
@@ -21,6 +28,8 @@ export interface ShellFeaturePayload {
   removeFaces: string[]
   thickness: number
   name: string
+  /** B-04: the formulas that drive its sizes (doc/params/driven.ts). */
+  expressions?: DrivenExpressions
 }
 
 export interface ShellPreviewIntent {
@@ -85,10 +94,15 @@ export function ShellDialog(props: ShellDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const { dag, history, onApplied, onClose } = props
   const editing = props.mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'shell', editing)
   const existing = editing ? dag.getNode(props.featureId) : undefined
+  // B-04: a formula may drive the thickness
+  const driven = useDrivenFields(initial('driven', existing?.payload), dag)
+  const expressionsKey = JSON.stringify(driven.patch())
+  const expressionsPatch = useMemo(() => JSON.parse(expressionsKey) as { expressions?: DrivenExpressions }, [expressionsKey])
   const faceIds = editing ? props.selectedFaceIds : props.faceIds
   const initialThickness = editing && typeof existing?.payload.thickness === 'number' ? existing.payload.thickness : DEFAULT_THICKNESS
-  const [thicknessDraft, setThicknessDraft] = useState(() => String(initialThickness))
+  const [thicknessDraft, setThicknessDraft] = useState(() => initial('thicknessDraft', String(initialThickness)))
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
   const [applying, setApplying] = useState(false)
   const applyingRef = useRef(false)
@@ -119,9 +133,10 @@ export function ShellDialog(props: ShellDialogProps) {
         name: editing && typeof existing?.payload.name === 'string'
           ? existing.payload.name
           : workbenchText('ShellDialog.shell', { previewFeatureId: String(previewFeatureId) }),
+        ...expressionsPatch,
       },
     }
-  }, [editing, existing?.payload.name, faceIdsKey, invalid, previewFeatureId, previewOwnerId, thickness])
+  }, [expressionsPatch, editing, existing?.payload.name, faceIdsKey, invalid, previewFeatureId, previewOwnerId, thickness])
 
   useEffect(() => {
     props.onPreviewIntent?.(previewIntent)
@@ -143,6 +158,7 @@ export function ShellDialog(props: ShellDialogProps) {
           setApplyError(error)
           return
         }
+        remember({ thicknessDraft, driven: driven.patch() })
         onClose()
         return
       } catch (error) {
@@ -164,7 +180,7 @@ export function ShellDialog(props: ShellDialogProps) {
       try {
         history.execute(new EditFeaturePayloadCommand(
           props.featureId,
-          { ...live.payload, removeFaces: [...faceIds], thickness },
+          { ...withoutDrivenExpressions(live.payload), removeFaces: [...faceIds], thickness, ...expressionsPatch },
           live.consumes,
           refs,
         ))
@@ -172,6 +188,7 @@ export function ShellDialog(props: ShellDialogProps) {
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ thicknessDraft, driven: driven.patch() })
       onApplied(props.featureId)
       onClose()
       return
@@ -180,16 +197,17 @@ export function ShellDialog(props: ShellDialogProps) {
     const ownerId = props.ownerId
     if (ownerId === undefined) return
     const id = nextId(dag, 'F')
-    const payload = { opType: 'shell', ownerId, removeFaces: [...props.faceIds], thickness, name: workbenchText('ShellDialog.shell2', { id: String(id) }) }
+    const payload = { opType: 'shell', ownerId, removeFaces: [...props.faceIds], thickness, ...expressionsPatch, name: workbenchText('ShellDialog.shell2', { id: String(id) }) }
     try {
       history.execute(createFeatureCommand(dag, { id, kind: 'feature', consumes: [ownerId], refs, payload }))
     } catch (err) {
       setApplyError(err instanceof Error ? err.message : String(err))
       return
     }
+    remember({ thicknessDraft, driven: driven.patch() })
     onApplied(id)
     onClose()
-  }, [dag, faceIds, history, invalid, onApplied, onClose, previewIntent, props, thickness])
+  }, [dag, driven, expressionsPatch, faceIds, history, invalid, onApplied, onClose, previewIntent, props, thickness, thicknessDraft, remember])
 
   useEffect(() => {
     const onPaletteKeyDown = (event: KeyboardEvent): void => {
@@ -217,8 +235,41 @@ export function ShellDialog(props: ShellDialogProps) {
   }, [applyDisabled, handleApply, handleClose])
 
   const refusalShown = props.previewState?.status === 'refused' || referenceError !== undefined || applyError !== undefined
+  // In-view handles (B3): the same values and edits for the New UI's feature card (this palette
+  // stays their owner), and the thickness as an arrow across the first opened face from its rim
+  const applyBlocked: MessageKey | undefined = faceIds.length === 0 ? 'sketch-and-model-workbench:ShellDialog.selectFacesToOpenInTheViewport'
+    : !Number.isFinite(thickness) || thickness <= 0 ? 'sketch-and-model-workbench:SolidsWorkbenchPage.enterANumber'
+      : applyDisabled && !refusalShown ? 'sketch-and-model-workbench:ShellDialog.updating' : undefined
+  usePublishRunningCard({
+    kind: 'shell',
+    handles: faceRimHandleSpecs({ fieldId: 'thickness', label: workbenchText('ShellDialog.thickness'), value: thickness, faceIds }),
+    applyBlocked,
+    prompt: faceIds.length === 0 ? workbenchText('ShellDialog.selectFacesToOpenInTheViewport') : workbenchText('ShellDialog.clickFacesToOpenOrKeepClosed'),
+    needsDialog: refusalShown,
+    sections: [
+      {
+        id: 'input', caption: runtimeText('card.input'), fields: [
+          { kind: 'reference', id: 'faces', label: runtimeText('card.faces'), count: faceIds.length, active: true,
+            value: faceIds.length === 0 ? null : workbenchText('ShellDialog.faceToOpen', { length: String(faceIds.length), value2: faceIds.length === 1 ? '' : 's' }),
+            placeholder: workbenchText('ShellDialog.selectFacesToOpenInTheViewport') },
+        ],
+      },
+      {
+        id: 'size', caption: runtimeText('card.size'), fields: [
+          { kind: 'number', id: 'thickness', label: workbenchText('ShellDialog.thickness'), value: Number.isFinite(thickness) ? thickness : null, quantity: 'length', drivable: true, expression: driven.of('thickness') },
+        ],
+      },
+    ],
+    setField: (id, value) => { if (id === 'thickness' && typeof value === 'number') { driven.setRaw('thickness', ''); setThicknessDraft(String(value)) } },
+    setFieldFormula: (id, text) => (id === 'thickness' ? driven.bind('thickness', text, v => setThicknessDraft(String(v))) : null),
+    apply: () => { if (!applyDisabled) void handleApply() },
+    cancel: handleClose,
+  })
+  const drawn = useDialogDrawn('shell', refusalShown)
   return (
     <div
+      hidden={!drawn}
+      data-card-stands-in={!drawn}
       className={`sketch-confirm-overlay fillet-command-strip${refusalShown ? ' fillet-command-strip--refusal' : ''}`}
       style={refusalShown ? REFUSAL_STRIP_STYLE : undefined}
       data-testid="shell-workspace-palette"

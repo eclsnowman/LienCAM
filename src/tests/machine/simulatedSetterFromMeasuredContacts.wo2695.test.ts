@@ -54,15 +54,16 @@ const { executeOperatorCycleStart } = await import('../../lib/machine/operatorTr
 const PROFILE = JSON.parse(readFileSync(
   resolve('docs/machine/profiles/LienCNCV2.machine.json'), 'utf8',
 )) as MachineConfig
-/** The record's measured reference: T19, contact at machine Z 48.2925. */
-const REFERENCE_Z = 48.2925
+/** Owner 2026-11-10: stale pins follow the input record. The imported
+ *  profile's measured reference contact is the truth for this fixture. */
+const REFERENCE_Z = PROFILE.toolTable!.tools.find(tool => tool.tool === PROFILE.toolTable!.reference)!.probedMachineZ!
 const STATED = { x: 738, y: 724.5, z: 120 }
 /** Margin of error: the spread of the record's repeated contacts of the SAME
  *  tool, T19 on the setter - 47.50 (machine seat, 10-07, as reported) to
  *  48.40 (SESSION-2026-09-30 capture); the in-tree captures alone span
  *  48.2925 (stored) to 48.40. See src/tests/evidence/WO-2692-followup/proof.md. */
 const MARGIN_MM = 0.9
-const EVIDENCE = join(process.cwd(), 'src/tests/evidence/WO-2692-followup')
+const EVIDENCE = join(process.cwd(), '.test-scratch/src/tests/evidence/WO-2692-followup')
 /** Work zero inside travel (X 738 / Y 724.5 / Z 129.2). */
 const WORK = { x: 300, y: 300, z: 60 }
 const PROGRAM = ['G21', 'G90', 'G54', 'T19 M6', 'G0 Z10', 'G1 X10 Y10 F2000', 'T1 M6', 'G0 Z10', 'G1 X20 Y20 F2000', 'G0 Z20', 'M30'].join('\n')
@@ -102,7 +103,7 @@ afterEach(async () => {
 })
 
 describe('WO-2695: the simulated setter stands where the measured reference touched it', () => {
-  it('LienCNC V2 (imported record): a guided M6 measures T1 at ~48.29, offset ~0, and the program resumes', async () => {
+  it('LienCNC V2 (imported record): a guided M6 measures T1 at the reference contact, offset ~0, and the program resumes', async () => {
     const machine = PROFILE
     expect(machine.probing?.toolSetter).toMatchObject(STATED)
     expect(machine.toolTable?.reference).toBe(19)
@@ -171,3 +172,8 @@ describe('WO-2695: the simulated setter stands where the measured reference touc
     expect(simulatedToolSetterTopZ(48.29, { reference: 19, tools: [tool(19, 48.29)] })).toBe(48.29)
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

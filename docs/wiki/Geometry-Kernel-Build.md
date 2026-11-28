@@ -14,7 +14,7 @@ LienCAM's solid modelling (fillets, booleans, defeaturing, STEP and IGES) runs o
 | --- | --- |
 | `patches/` | The local changes as unified diffs against the pinned upstream tag, with a README saying what each does and in what order they apply |
 | `xtask/` | An unmodified copy of upstream's Rust build tool, kept so the patched file can be read in context; `xtask/PROVENANCE.md` says exactly what it is |
-| `Dockerfile` | The recipe that fetches upstream at the pinned commits, applies a patch, regenerates the bindings and builds. It currently applies only the defeature patch, so it does not yet reproduce the shipped kernel |
+| `Dockerfile` | The recipe that fetches upstream at the pinned commits, applies the five patches listed in `NOTICE-GEO9.md`, regenerates the bindings and builds |
 | `NOTICE-GEO9.md` | What changed, the licences, and how to get the source |
 | `THIRD_PARTY_LICENSES.md` | Licence duties for everything that ships |
 
@@ -28,9 +28,17 @@ You need Docker, a network connection and roughly an hour on a cold build (compi
 docker build -t occt-wasm-geo9 -f Dockerfile .
 ```
 
-The build context is this repository; upstream source is cloned inside the image at the pinned commits, so nothing else is required. The Dockerfile comments explain why code generation is re-run explicitly after the patch applies.
+The build context is this repository; upstream source is cloned inside the image at the pinned commits, so nothing else is required. The Dockerfile comments explain why code generation is re-run explicitly after the patches apply.
 
-> **The Dockerfile does not yet build the kernel we ship.** It applies only `occt-wasm-3.6.1-geo9-defeature.patch`. The shipped kernel (`occt-wasm-3.6.1-geo9-iges-history-stack.tgz`) also carries the IGES, kernel-history and stack-size patches; without them IGES import, booleans that need history and some fillets break. `patches/README.md` gives the order the four patches apply in (geo9, IGES, history, stack size).
+The selected package is `occt-wasm-3.6.1-geo9-iges-history-linear.tgz`. The Dockerfile applies the current five-patch set in this order:
+
+- `occt-wasm-3.6.1-geo9-defeature.patch`
+- `occt-wasm-3.6.1-iges-import.patch`
+- `occt-wasm-3.6.1-kernel-history.patch`
+- `occt-wasm-3.6.1-stack-size.patch`
+- `occt-wasm-variable-fillet.patch`
+
+`NOTICE-GEO9.md` records the selected artifact hashes and source offer; `patches/README.md` describes the patches. Matching this patch list is a source check, not proof that a fresh container build is byte-identical to the shipped tarball.
 
 The package stays inside the image: the build output is `/workspace/dist` and `/workspace/ts/dist`. Run `npm pack` in `/workspace/ts`, copy the `.tgz` out with `docker create` and `docker cp`, put it in `vendor/occt-wasm/` with `NOTICE-GEO9.md` beside it, and point the `occt-wasm` entry in `package.json` at it to try it.
 

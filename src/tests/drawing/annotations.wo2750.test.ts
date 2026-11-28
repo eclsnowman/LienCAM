@@ -191,6 +191,15 @@ describe('WO-3006 measuring faces', () => {
     expect(pickFace(top, b.faces, modelToSheet(top, [49, 20, 100]))).toBe('HB')
     expect(pickFace(front, b.faces, [5, 5])).toBe(null)
   })
+
+  it('a wider reach still picks the hole ring a few pixels off, and the default reach does not', () => {
+    const b = block(100)
+    const top = newDoc().sheets[0].views.find((v) => v.id === 'view-top')!
+    const ring = modelToSheet(top, [19, 20, 100])
+    const off: [number, number] = [ring[0] + 3.5, ring[1]]
+    expect(pickFace(top, b.faces, off, 5)).toBe('HA')
+    expect(pickFace(top, b.faces, off)).not.toBe('HA')
+  })
 })
 
 describe('WO-3006 dimensions follow the part, and never move to a neighbour', () => {

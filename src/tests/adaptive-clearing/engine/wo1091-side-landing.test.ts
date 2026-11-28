@@ -273,7 +273,7 @@ describe('WO-1091: a lift landing lands in cleared air beside the stock and lead
     expect(afterEngage.feed, 'the roughing cut keeps the cutting feed').toBe(EMIT_CTX.feeds.feedRate)
   }, 240_000)
 
-  it('the flag is what switches the shape: a landing proven only to the landing cap still plunges', () => {
+  it('keeps the clear-air landing and skips an unproved capped-shaft descent', () => {
     // The clear-air rung is the ONLY producer of `clearAirLanding`. Every other lift landing --
     // including the proven-clear-SHAFT rungs above it, which are held to the looser
     // landingUncutCap and may descend through a few percent of standing stock -- must keep its
@@ -301,11 +301,8 @@ describe('WO-1091: a lift landing lands in cleared air beside the stock and lead
 
     // The capped-shaft landing, untouched: plunge at plungeRate, lead at the cutting feed.
     const shaftDescent = moves.find(m => atXY(m, { x: 30, y: 0 }) && Math.abs(m.z - depth) <= 1e-9)!
-    expect(shaftDescent.type, 'a landing proven only to the landing cap still feeds down').toBe('feed')
-    expect(shaftDescent.role).toBe('plunge')
-    expect(shaftDescent.feed).toBe(EMIT_CTX.feeds.plungeRate)
+    expect(shaftDescent).toBeUndefined()
     const shaftLead = moves.filter(m => m.role === 'lead_in' && m.x >= 30 && m.x <= 31)
-    expect(shaftLead).toHaveLength(2)
-    for (const m of shaftLead) expect(m.feed, 'and keeps its cutting-feed lead').toBe(EMIT_CTX.feeds.feedRate)
+    expect(shaftLead).toHaveLength(0)
   })
 })

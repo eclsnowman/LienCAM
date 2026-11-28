@@ -247,7 +247,7 @@ export function exportDrawingDxf(scene: SheetScene, opts: DxfExportOptions = {})
     rec('APPID', '9', 'AcDbRegAppTableRecord'); out.code(2, 'ACAD'); out.code(70, 0)
     rec('APPID', '9', 'AcDbRegAppTableRecord'); out.code(2, 'LIENCAM'); out.code(70, 0)
   })
-  table('DIMSTYLE', 'A', 0, () => {})
+  table('DIMSTYLE', 'A', 0, () => { out.code(100, 'AcDbDimStyleTable') })
   table('BLOCK_RECORD', '1', 2, () => {
     rec('BLOCK_RECORD', '1', 'AcDbBlockTableRecord', msRecord); out.code(2, '*Model_Space')
     rec('BLOCK_RECORD', '1', 'AcDbBlockTableRecord', '1B'); out.code(2, '*Paper_Space')

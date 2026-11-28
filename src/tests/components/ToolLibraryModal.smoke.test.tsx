@@ -28,7 +28,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -40,6 +40,7 @@ beforeEach(() => {
   act(() => {
     const s = useCamStore.getState()
     s.closeModal()
+    useCamStore.setState({ toolLibrary: [], holders: [] })
     // Ensure a default library exists, then add two tools tagged to it.
     const libId = s.toolLibraries[0]?.id ?? 'lib-default'
     const mkTool = (name: string, n: number) => ({
@@ -74,54 +75,54 @@ beforeEach(() => {
 describe('ToolLibraryModal render smoke', () => {
   it('mounts closed without crashing', () => {
     render(<ToolLibraryModal />)
-    expect(screen.queryByText('Tool Library')).toBeNull()
+    expect(screen.queryByText('Tool library')).toBeNull()
   })
 
   it('opens, switches library scope, and stays mounted', () => {
     // Mount CLOSED first so the open is a true closed->open hook transition.
     render(<ToolLibraryModal />)
-    expect(screen.queryByText('Tool Library')).toBeNull()
+    expect(screen.queryByText('Tool library')).toBeNull()
 
     act(() => { useCamStore.getState().openModal('tool-library') })
 
     // The header title proves the modal body rendered with stable hook order.
-    expect(screen.getByText('Tool Library')).not.toBeNull()
+    expect(screen.getByText('Tool library')).not.toBeNull()
 
     // The library scope selector must render; default is "All libraries".
-    const scope = screen.getByTestId('tool-library-scope') as HTMLSelectElement
+    const scope = screen.getByTestId('tl-library').querySelector('select') as HTMLSelectElement
     expect(scope).not.toBeNull()
     expect(scope.value).toBe('all')
 
     // Switch to the default library scope — a state change that must not crash.
     const libId = useCamStore.getState().toolLibraries[0]?.id ?? 'lib-default'
     act(() => { fireEvent.change(scope, { target: { value: libId } }) })
-    expect((screen.getByTestId('tool-library-scope') as HTMLSelectElement).value).toBe(libId)
+    expect((screen.getByTestId('tl-library').querySelector('select') as HTMLSelectElement).value).toBe(libId)
 
     // Flip back to "All libraries".
     act(() => { fireEvent.change(scope, { target: { value: 'all' } }) })
-    expect((screen.getByTestId('tool-library-scope') as HTMLSelectElement).value).toBe('all')
+    expect((screen.getByTestId('tl-library').querySelector('select') as HTMLSelectElement).value).toBe('all')
 
     // Close: it must unmount cleanly.
     act(() => { useCamStore.getState().closeModal() })
-    expect(screen.queryByText('Tool Library')).toBeNull()
+    expect(screen.queryByText('Tool library')).toBeNull()
   })
 
   // Helper: the segment-table cells for the selected holder. Column 0 = Height,
   // 1 = Lower OD, 2 = Upper OD.
   const heightInputs = () =>
     Array.from(
-      document.querySelectorAll('table.feeds-guide-table tbody tr td:first-child input'),
+      document.querySelectorAll('[data-testid^="tl-h-seg-"][data-testid$="-height"] input'),
     ) as HTMLInputElement[]
 
   it('Holders view: Add segment + edit height + reorder drive the store via the real DOM', () => {
     render(<ToolLibraryModal />)
     act(() => { useCamStore.getState().openModal('tool-library') })
-    expect(screen.getByText('Tool Library')).not.toBeNull()
+    expect(screen.getByText('Tool library')).not.toBeNull()
 
     // Switch to the Holders view, then create a fresh holder via its REAL button.
-    act(() => { fireEvent.click(screen.getByTestId('tool-view-holders')) })
+    act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Holders' })) })
     const holdersBefore = useCamStore.getState().holders.length
-    act(() => { fireEvent.click(screen.getByTestId('holder-new')) })
+    act(() => { fireEvent.click(screen.getByTestId('tl-h-new')) })
     expect(useCamStore.getState().holders.length).toBe(holdersBefore + 1)
     const holderId = useCamStore.getState().holders[holdersBefore].id
     const segs = () => useCamStore.getState().holders.find(h => h.id === holderId)!.segments
@@ -129,7 +130,7 @@ describe('ToolLibraryModal render smoke', () => {
     // ISSUE 1a — "adding segments don't work": click the actual Add segment
     // button and assert the store holder's segment count went up.
     const segCountBefore = segs().length
-    act(() => { fireEvent.click(screen.getByTestId('holder-add-segment')) })
+    act(() => { fireEvent.click(screen.getByTestId('tl-h-add-segment')) })
     expect(segs().length).toBe(segCountBefore + 1)
 
     // ISSUE 1b — "height field ... like it is hard coded": type a NEW height into
@@ -156,25 +157,25 @@ describe('ToolLibraryModal render smoke', () => {
     // ISSUE 1c — reorder: move the first segment DOWN via its real arrow button;
     // the store order must swap (37 was at idx0, 52 at idx1 -> now 52, 37).
     expect(segs().map(s => s.height)).toEqual([37, 52])
-    act(() => { fireEvent.click(screen.getByTestId('holder-seg-down-0')) })
+    act(() => { fireEvent.click(screen.getByTestId('tl-h-seg-0-down')) })
     expect(segs().map(s => s.height)).toEqual([52, 37])
 
     // Move it back UP to prove the up control works too.
-    act(() => { fireEvent.click(screen.getByTestId('holder-seg-up-1')) })
+    act(() => { fireEvent.click(screen.getByTestId('tl-h-seg-1-up')) })
     expect(segs().map(s => s.height)).toEqual([37, 52])
 
     // Back to Tools view: the toggle must survive without crashing.
-    act(() => { fireEvent.click(screen.getByTestId('tool-view-tools')) })
-    expect(screen.getByText('Tool Library')).not.toBeNull()
+    act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Tools' })) })
+    expect(screen.getByText('Tool library')).not.toBeNull()
 
     act(() => { useCamStore.getState().closeModal() })
-    expect(screen.queryByText('Tool Library')).toBeNull()
+    expect(screen.queryByText('Tool library')).toBeNull()
   })
 
   // Row 0 inputs of the segment table: [0]=Height, [1]=Lower OD, [2]=Upper OD.
   const row0Inputs = () =>
     Array.from(
-      document.querySelectorAll('table.feeds-guide-table tbody tr:first-child td input'),
+      document.querySelectorAll('[data-testid="tl-h-seg-0-height"] input, [data-testid="tl-h-seg-0-lower"] input, [data-testid="tl-h-seg-0-upper"] input'),
     ) as HTMLInputElement[]
   const setNum = (input: HTMLInputElement, v: string) => {
     act(() => {
@@ -185,7 +186,7 @@ describe('ToolLibraryModal render smoke', () => {
   }
   // Bounding box of the rendered holder-preview polygon (in SVG user units).
   const previewBBox = () => {
-    const poly = document.querySelector('[data-testid="holder-preview-poly"]') as SVGPolygonElement | null
+    const poly = document.querySelector('.tl-holder-shape') as SVGPolygonElement | null
     if (!poly) return { w: 0, h: 0 }
     const pts = poly.getAttribute('points')!.trim().split(/\s+/).map(p => p.split(',').map(Number))
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1])
@@ -199,8 +200,8 @@ describe('ToolLibraryModal render smoke', () => {
   it('Holders view: preview reflects true aspect ratio and responds to edits', () => {
     render(<ToolLibraryModal />)
     act(() => { useCamStore.getState().openModal('tool-library') })
-    act(() => { fireEvent.click(screen.getByTestId('tool-view-holders')) })
-    act(() => { fireEvent.click(screen.getByTestId('holder-new')) })
+    act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Holders' })) })
+    act(() => { fireEvent.click(screen.getByTestId('tl-h-new')) })
 
     // Make segment 0 WIDE and SHORT: OD 34/34, height 10.
     setNum(row0Inputs()[1], '34')
@@ -224,8 +225,8 @@ describe('ToolLibraryModal render smoke', () => {
     render(<ToolLibraryModal />)
     act(() => { useCamStore.getState().openModal('tool-library') })
     // Open the General tab where the Holder dropdown lives.
-    act(() => { fireEvent.click(screen.getByText('General')) })
-    expect(screen.getByTestId('tool-holder-select')).not.toBeNull()
+    act(() => { fireEvent.click(screen.getByTestId('tl-section-general-more').querySelector('button')!) })
+    expect(screen.getByTestId('tl-f-holder')).not.toBeNull()
     act(() => { useCamStore.getState().closeModal() })
   })
 

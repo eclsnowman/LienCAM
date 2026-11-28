@@ -60,8 +60,6 @@ const plunge: LinkingParams = {
   rampLength: 10,
   leadInRadius: 0,
   leadOutRadius: 0,
-  retractType: 'full',
-  transitionType: 'safe_height',
 }
 
 const square: LoopData = {
@@ -83,6 +81,8 @@ function params(overrides: Partial<ContourParams> = {}): ContourParams {
     geometryId: 'geometry',
     loopIds: [],
     tabs: false,
+    // These tests pin box tabs; an unset shape is ramped (spec section 7, owner 10-02).
+    tabShape: 'box',
     ...overrides,
   }
 }
@@ -465,21 +465,22 @@ describe('CAM-11 contour holding tabs', () => {
     ))).toThrow(/did not clear its tabs within 50 laps|more than 50 laps/i)
   })
 
-  it('keeps tabShape box byte-identical to the legacy box output', () => {
-    const legacy = buildContourToolpath(payload(params({
+  it('a tab shape never chosen is ramped: byte-identical to triangular (spec section 7)', () => {
+    const unset = buildContourToolpath(payload(params({
       tabs: true,
+      tabShape: undefined,
       tabWidth: 8,
       tabHeight: 2,
       tabCount: 4,
     })))
-    const explicitBox = buildContourToolpath(payload(params({
+    const triangular = buildContourToolpath(payload(params({
       tabs: true,
-      tabShape: 'box',
+      tabShape: 'triangular',
       tabWidth: 8,
       tabHeight: 2,
       tabCount: 4,
     })))
-    expect(JSON.stringify(explicitBox)).toBe(JSON.stringify(legacy))
+    expect(JSON.stringify(unset)).toBe(JSON.stringify(triangular))
   })
 
   it('triangular tabs feed up and over at 45 deg with no vertical steps', () => {

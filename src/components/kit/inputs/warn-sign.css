@@ -1,0 +1,7 @@
+/* WarnSign: the warn glyph in the warning colour; its words are the tooltip (owner 11-25) */
+[data-ui2] .ui2-warn-sign { display: inline-flex; flex: 0 0 auto; align-items: center; color: var(--warn); cursor: help; border-radius: var(--r-sm, 3px); }
+[data-ui2] .ui2-warn-sign > .kit-icon { width: 1.2em; height: 1.2em; }
+[data-ui2] .ui2-warn-sign:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+[data-ui2] .ui2-warn-sign[data-tone='error'] { color: var(--err); }
+.kit-sign-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+[data-ui2] .kit-signed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp2); min-width: 0; }

@@ -24,7 +24,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ImportStockChoiceModal } = await import('../../components/modals/ImportStockChoiceModal')
+const { ImportStockChoiceModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 const fixtureStock: PhysicalStock = {
@@ -113,33 +113,33 @@ afterEach(() => {
 describe('ImportStockChoiceModal render smoke', () => {
   it('renders nothing while no choice is pending', () => {
     render(<ImportStockChoiceModal />)
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
   })
 
-  it('opens on requestImportStockChoice with the named stocks + Auto + None options; Auto carries the default marker', () => {
+  it('opens on requestImportStockChoice with the named stocks + Auto + None options; Auto is the primary choice', () => {
     // Seed an explicit stock so requestImportStockChoice opens (rather than
     // returning null for "no obvious stock").
     seedAssignableGeometry('g1')
 
     render(<ImportStockChoiceModal />)
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
 
     act(() => {
       void useCamStore.getState().requestImportStockChoice({ geoId: 'g1', name: 'bracket.stl' })
     })
 
-    expect(document.querySelector('.modal-backdrop')).not.toBeNull()
-    expect(document.querySelector('.modal-container')).not.toBeNull()
+    expect(document.querySelector('.kit-scrim')).not.toBeNull()
+    expect(document.querySelector('.kit-dialog')).not.toBeNull()
     // The part is named in the title.
     expect(screen.getByText(/Which stock should/)).not.toBeNull()
     expect(screen.getByText(/bracket\.stl/)).not.toBeNull()
     // The named stock, Auto (default), and None options all render.
-    expect(screen.getByTestId('import-stock-choice-stock-fix-1')).not.toBeNull()
-    expect(screen.getByText(/Auto \(default\)/)).not.toBeNull()
-    expect(screen.getByText(/^None$/)).not.toBeNull()
+    expect(screen.getByTestId('import-stock-fix-1')).not.toBeNull()
+    expect(screen.getByTestId('import-stock-auto')).not.toBeNull()
+    expect(screen.getByTestId('import-stock-none')).not.toBeNull()
 
     act(() => { useCamStore.getState().resolveImportStockChoice({ kind: 'auto' }) })
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
   })
 
   it('clicking a named stock resolves the awaited choice with that stockId and closes', async () => {
@@ -152,11 +152,11 @@ describe('ImportStockChoiceModal render smoke', () => {
         .then((c) => { resolved = c ? { kind: c.kind, stockId: c.kind === 'stock' ? c.stockId : undefined } : null })
     })
 
-    const stockBtn = screen.getByTestId('import-stock-choice-stock-fix-1')
+    const stockBtn = screen.getByTestId('import-stock-fix-1')
     await act(async () => { fireEvent.click(stockBtn) })
 
     expect(resolved).toEqual({ kind: 'stock', stockId: 'fix-1' })
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
   })
 
   it('a named DERIVED stock renders as a pickable option (not the catch-all) and resolves with its id', async () => {
@@ -166,7 +166,7 @@ describe('ImportStockChoiceModal render smoke', () => {
     seedDerivedStockGeometry('g5')
 
     render(<ImportStockChoiceModal />)
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
 
     let resolved: { kind: string; stockId?: string } | null = null
     act(() => {
@@ -176,16 +176,16 @@ describe('ImportStockChoiceModal render smoke', () => {
 
     // The named derived stock button renders; the catch-all does NOT (no button
     // with the catch-all's id).
-    expect(screen.getByTestId('import-stock-choice-stock-auto-op')).not.toBeNull()
-    expect(document.querySelector('[data-testid="import-stock-choice-stock-' + DERIVED_STOCK_ID + '"]')).toBeNull()
+    expect(screen.getByTestId('import-stock-auto-op')).not.toBeNull()
+    expect(document.querySelector('[data-testid="import-stock-' + DERIVED_STOCK_ID + '"]')).toBeNull()
     // The Auto (default) option still renders alongside the named derived pick.
-    expect(screen.getByText(/Auto \(default\)/)).not.toBeNull()
+    expect(screen.getByTestId('import-stock-auto')).not.toBeNull()
 
-    const derivedBtn = screen.getByTestId('import-stock-choice-stock-auto-op')
+    const derivedBtn = screen.getByTestId('import-stock-auto-op')
     await act(async () => { fireEvent.click(derivedBtn) })
 
     expect(resolved).toEqual({ kind: 'stock', stockId: 'auto-op' })
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
   })
 
   it('clicking None resolves with the none pick and closes', async () => {
@@ -198,14 +198,14 @@ describe('ImportStockChoiceModal render smoke', () => {
         .then((c) => { resolved = c ? c.kind : null })
     })
 
-    const noneBtn = screen.getByTestId('import-stock-choice-none')
+    const noneBtn = screen.getByTestId('import-stock-none')
     await act(async () => { fireEvent.click(noneBtn) })
 
     expect(resolved).toBe('none')
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
   })
 
-  it('dismiss (backdrop) resolves with auto (the pre-selected historical default)', async () => {
+  it('dismiss (close button) resolves with auto (the pre-selected historical default)', async () => {
     seedAssignableGeometry('g4')
 
     render(<ImportStockChoiceModal />)
@@ -215,10 +215,9 @@ describe('ImportStockChoiceModal render smoke', () => {
         .then((c) => { resolved = c ? c.kind : null })
     })
 
-    const backdrop = document.querySelector('[data-testid="import-stock-choice-backdrop"]') as HTMLElement
-    await act(async () => { fireEvent.mouseDown(backdrop) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close' })) })
 
     expect(resolved).toBe('auto')
-    expect(document.querySelector('.modal-backdrop')).toBeNull()
+    expect(document.querySelector('.kit-scrim')).toBeNull()
   })
 })

@@ -58,6 +58,46 @@ export function isAvailableLanguage(value: unknown): value is string {
   return typeof value === 'string' && AVAILABLE_LANGUAGES.includes(value)
 }
 
+function readSystemLanguages(): readonly string[] {
+  const nav = (globalThis as { navigator?: { language?: unknown; languages?: unknown } }).navigator
+  if (!nav) return []
+  const primary = typeof nav.language === 'string' && nav.language.trim() !== '' ? nav.language.trim() : null
+  const preferred = Array.isArray(nav.languages)
+    ? nav.languages
+      .filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '')
+      .map((entry) => entry.trim())
+    : []
+  // In browsers and Electron, navigator.language === navigator.languages[0].
+  // If a host/test overrides only navigator.language as an own property without
+  // overriding navigator.languages, honor that override first.
+  const ordered = primary !== null && Object.hasOwn(nav, 'language') && !Object.hasOwn(nav, 'languages')
+    ? [primary, ...preferred]
+    : primary !== null
+      ? [...preferred, primary]
+      : preferred
+  return ordered
+}
+
+/** P11-7 (Owner 2026-11-13): pick the first system language that matches an
+ *  available catalog (exact tag or progressively shorter BCP 47 prefix); falls
+ *  back to English when none matches. */
+export function detectSystemLanguage(
+  preferred: readonly string[] = readSystemLanguages(),
+  available: readonly string[] = AVAILABLE_LANGUAGES,
+): string {
+  const canonical = new Map(available.map((code) => [code.toLowerCase(), code]))
+  for (const raw of preferred) {
+    let tag = raw.trim().replaceAll('_', '-').toLowerCase()
+    while (tag !== '') {
+      const matched = canonical.get(tag)
+      if (matched !== undefined) return matched
+      const dash = tag.lastIndexOf('-')
+      tag = dash === -1 ? '' : tag.slice(0, dash)
+    }
+  }
+  return SOURCE_LANGUAGE
+}
+
 /** Load one non-English language's catalog files (area -> words). */
 export async function loadCatalog(language: string): Promise<Record<string, CatalogTree>> {
   if (language === SOURCE_LANGUAGE) return { ...ENGLISH_CATALOG }

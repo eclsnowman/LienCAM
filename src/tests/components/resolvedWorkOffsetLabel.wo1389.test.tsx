@@ -27,9 +27,11 @@ import { render, screen, cleanup, act } from '@testing-library/react'
 import type { ImportedGeometry, PhysicalStock, Setup } from '../../types'
 import { UCCNC_CONFIG } from '../../lib/post/dialects/uccnc'
 import { makeMachine, makeOp, makeTool, makeWcs, stampGenerationCurrent } from '../post/helpers'
+import { shown } from '../support/oneOpenSection'
 
-const { DesignTree } = await import('../../components/panels/DesignTree')
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { SetupsSection: DesignTree } = await import('../../ui2/setup/sections')
+const { browserFrame } = await import('../../ui2/browser/frameState')
+const { SetupCard: PropertiesPanel } = await import('../../ui2/setup/cards')
 const { useCamStore } = await import('../../store')
 const { useUiPrefs } = await import('../../store/uiPrefs')
 const { postProject } = await import('../../lib/post/postProject')
@@ -39,6 +41,7 @@ afterEach(cleanup)
 beforeEach(() => {
   act(() => {
     useCamStore.getState().newProject()
+    browserFrame.reset()
     useUiPrefs.setState({ expandedSetupIds: [] })
   })
 })
@@ -111,7 +114,7 @@ describe('WO-1389: tree and Properties display the resolved work offset', () => 
   it('DesignTree shows the resolved label (G55), not the stale stored label (G56)', () => {
     seed([setupBoundToStock('stock-a')], [], [stock('stock-a', 55)])
     render(<DesignTree />)
-    const meta = document.querySelector('.tree-setup-meta')
+    const meta = screen.getByTestId(`browser-row-setup:${useCamStore.getState().project.setups[0].id}`).querySelector('.kit-browserrow-meta')
     expect(meta?.textContent).toBe('G55')
   })
 
@@ -119,7 +122,7 @@ describe('WO-1389: tree and Properties display the resolved work offset', () => 
     seed([setupBoundToStock('stock-a')], [], [stock('stock-a', 55)])
     act(() => { useCamStore.getState().setActiveSetup('setup-1') })
     render(<PropertiesPanel />)
-    expect(screen.getByText('WCS').nextSibling?.textContent).toBe('G55')
+    expect(shown('setup-wcs').textContent).toBe('G55')
   })
 
   it('the posted program actually uses G55 for the same setup/stock binding', () => {
@@ -146,7 +149,7 @@ describe('WO-1389: tree and Properties display the resolved work offset', () => 
   it('unaffected: a setup with no stock override displays its stored label unchanged', () => {
     seed([unboundSetup()], [], [])
     render(<DesignTree />)
-    const meta = document.querySelector('.tree-setup-meta')
+    const meta = screen.getByTestId(`browser-row-setup:${useCamStore.getState().project.setups[0].id}`).querySelector('.kit-browserrow-meta')
     expect(meta?.textContent).toBe('G54')
   })
 
@@ -154,6 +157,6 @@ describe('WO-1389: tree and Properties display the resolved work offset', () => 
     seed([unboundSetup()], [], [])
     act(() => { useCamStore.getState().setActiveSetup('setup-2') })
     render(<PropertiesPanel />)
-    expect(screen.getByText('WCS').nextSibling?.textContent).toBe('G54')
+    expect(shown('setup-wcs').textContent).toBe('G54')
   })
 })

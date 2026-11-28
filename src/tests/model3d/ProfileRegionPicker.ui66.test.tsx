@@ -510,8 +510,11 @@ describe('UI-66 shared viewport profile picker', () => {
 
     expect((screen.getByText('Choose sections by name fallback').parentElement as HTMLDetailsElement).open).toBe(false)
     expect(screen.getByTestId('dialog-shell').getAttribute('data-presentation')).toBe('floating-palette')
-    expect(screen.getByTestId('loft-section1-label').textContent).toMatch(/First: First profile/i)
-    expect(screen.getByTestId('loft-section2-label').textContent).toMatch(/Second: Second profile/i)
+    // A new loft guesses nothing: the first two sketches in the tree are not necessarily closed profiles.
+    expect(screen.getByTestId('loft-section1-label').textContent).toMatch(/First: None/i)
+    expect(screen.getByTestId('loft-section2-label').textContent).toMatch(/Second: None/i)
+    expect((screen.getByTestId('dialog-shell-apply') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByTestId('loft-sections-error')).toBeNull()
     fireEvent.click(screen.getByTestId('loft-pick-profiles'))
     expect(screen.getByTestId('dialog-shell')).toBeTruthy()
     expect(screen.getByTestId('loft-pick-profiles').getAttribute('aria-pressed')).toBe('true')
@@ -537,7 +540,7 @@ describe('UI-66 shared viewport profile picker', () => {
 // and then the REAL picker over its output, end to end, with no hand-authored ProfileRegion.
 describe('BUG-MODEL-REGION-PICK: viewport picking an enclosed sub-region', () => {
   const sketchOf = (entities: SketchEntity[]): Sketch =>
-    ({ id: 'S1', layerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null })
+    ({ id: 'S1', layers: [{ id: 'L1', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'L1', entities, constraints: [], dimensions: [], solveStatus: null })
 
   const seg = (id: string, ax: number, ay: number, bx: number, by: number): SketchEntity =>
     ({ id, kind: 'line', construction: false, start: { x: ax, y: ay }, end: { x: bx, y: by } })

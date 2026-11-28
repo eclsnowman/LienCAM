@@ -37,7 +37,7 @@ export const entries: HelpIndexEntry[] = [
     id: 'import-refusals',
     title: 'Why an import or derive was refused',
     category: 'troubleshooting',
-    summary: 'When a file cannot be read or a shape cannot be used, the app names the reason in the design tree, the bottom console, or on the operation.',
+    summary: "When a file cannot be read or a shape cannot be used, the app names the reason in the Browser, the bottom console, or on the operation.",
     keywords:
       'refused refusal rejected cannot convert import failed curved mesh watertight open edges non-manifold tilted rotated off axis planar face error why wont step read edit as model',
     contextKeys: ['error:recent'],
@@ -59,5 +59,14 @@ export const entries: HelpIndexEntry[] = [
     keywords:
       'toolpath vanished disappeared missing gone empty no toolpath loop no longer exist orphan re-select reselect geometry tab stale selection degraded',
     contextKeys: ['workspace:cam'],
+  },
+  {
+    id: 'machine-alarms',
+    title: 'Machine alarms',
+    category: 'troubleshooting',
+    summary: 'What each controller alarm means and how to get going again. The Help button lights up when an alarm happens and opens its row here.',
+    keywords:
+      'alarm alarm:1 alarm:2 alarm:3 alarm:4 alarm:5 alarm:6 alarm:7 alarm:8 alarm:9 alarm:10 hard limit soft limit homing failed probe failed unlock home all $x $h locked position lost red dot',
+    contextKeys: ['workspace:control'],
   },
 ]

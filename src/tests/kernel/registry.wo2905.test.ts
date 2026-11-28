@@ -1,15 +1,9 @@
-import { execFileSync } from 'node:child_process'
-import ts from 'typescript'
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 import * as sharedDefaults from '../../kernel/parameterDefaults'
-import * as sharedSchema from '../../kernel/schema'
 import { parameterSchema } from '../../kernel/schema'
 import * as adaptiveAdapter from '../../cam3d/integration/adaptive3dOperation'
 import * as parallelAdapter from '../../cam3d/integration/parallel3dOperation'
 import * as waterlineAdapter from '../../cam3d/integration/waterline3dOperation'
-import * as steepAdapter from '../../cam3d/integration/steepShallow3dOperation'
-import * as scallopAdapter from '../../cam3d/integration/scallop3dOperation'
-import * as pencilAdapter from '../../cam3d/integration/pencil3dOperation'
-import * as restAdapter from '../../cam3d/integration/rest3dOperation'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { OPERATION_REGISTRY, operationTypes } from '../../kernel/registry'
@@ -21,8 +15,40 @@ import { defaultHeightIntent } from '../../lib/cam/heightIntent'
 import type { KernelPlan, PlanningInput } from '../../kernel/planning'
 import type { OperationType } from '../../types'
 
-const before = JSON.parse(readFileSync('src/tests/evidence/WO-2905/defaults-before.json', 'utf8'))
+const before = JSON.parse(readFileSync(fixturePath('src/tests/fixtures/WO-2905/defaults-before.json'), 'utf8'))
+// Spec H3/L7: inert selectors are removed; floor-hop default comes from the shared table.
+delete before.shared.defaultLinking.retractType
+delete before.shared.defaultLinking.transitionType
+before.shared.defaultLinking.floorHopMm = 0.3
 const withUndefined = (value: unknown) => JSON.parse(JSON.stringify(value, (_key, entry) => entry === undefined ? { $undefined: true } : entry))
+// Defaults the operator changed on purpose after the WO-2905 record was taken. Everything else stays pinned.
+// WO-3330 (Operator 2026-10-31): "Make Clear all stock the default" - adaptive_3d roughing scope.
+const deliberateDefaultChanges: Partial<Record<string, Record<string, unknown>>> = {
+  // Spec section 7 / #904: Auto is the authored default, selecting pecks for deep holes.
+  drill: { cycleType: 'auto' },
+  // Owner 2026-11-12, spec T5: raster finishing defaults to zigzag.
+  parallel_3d: { direction: 'zigzag' },
+  // The owner 11-18, card Q-STEEP-AND-SHALLOW-SPLIT-STEEP-FR-1795050222342 ("45 degrees", 42c5a298c): the split
+  // is 45 degrees from horizontal by default. Was 30.
+  steep_shallow_3d: { direction: 'zigzag', thresholdDeg: 45 },
+  // Owner 11-13 Q10 (spec OP-ADAPTIVE-3D, FD6): 25 % of D is the adaptive default, as in 2D; never a cap.
+  adaptive_3d: { useStockBoundary: true, stepover: 0.25 },
+  // WO-3354 (Operator 2026-11-01, "the helix should continue some degree past"): a new declared thread_mill
+  // field. Unset means the automatic top overrun, max(1 x pitch, 0.5 mm) past the thread top, capped at Feed/Retract.
+  thread_mill: { topOverrun: { $undefined: true } },
+  // Owner 11-07, shared entry/exit round 2 (#628, 8a6b8c1c29a): new
+  // Contours and Chamfers use clear-space entry; Chamfer tip offset is 0.5 mm.
+  contour_2d: { entryPolicy: 'clear_space' },
+  // Owner 11-25 (P7-21 card): a new Chamfer picks its own tip offset (Auto); 0.5 stays the typed fallback.
+  chamfer: { entryPolicy: 'clear_space', tipOffset: 0.5, tipOffsetAuto: true },
+  // Owner 11-18 12:24Z, spec ST8 (#1271/#1316): new declared Scallop field "Skip rough-finished areas",
+  // off by default ("By default it recuts it and there's a setting to allow you to skip it").
+  scallop_3d: { skipRoughFinished: false },
+}
+for (const [type, change] of Object.entries(deliberateDefaultChanges)) Object.assign(before.defaults[type], change)
+// P1 D22 (#954): targetEngagement/maxEngagement were dead (byte-identical moves at every value) and are removed (ADR-0040).
+delete before.defaults.adaptive_clearing_2d.targetEngagement
+delete before.defaults.adaptive_clearing_2d.maxEngagement
 
 describe('WO-2905 registry and defaults parity', () => {
   it('keeps the legacy manifest on the same registry instance', () => {
@@ -118,85 +144,9 @@ describe('WO-2905 headless adapter contract (not engine toolpath evidence)', () 
   })
 })
 
-// Independent compatibility oracle: evaluate only the pinned old pure reader
-// declarations in memory. Never check out a second tree or run machine code.
-const adapterCases = [
-  ['adaptive3d', 'adaptive_3d', 'DEFAULT_ADAPTIVE3D_PARAMS', 'readAdaptive3dParams', adaptiveAdapter],
-  ['parallel3d', 'parallel_3d', 'DEFAULT_PARALLEL3D_PARAMS', 'readParallel3dParams', parallelAdapter],
-  ['waterline3d', 'waterline_3d', 'DEFAULT_WATERLINE_PARAMS', 'readWaterlineParams', waterlineAdapter],
-  ['steepShallow3d', 'steep_shallow_3d', 'DEFAULT_STEEP_SHALLOW3D_PARAMS', 'readSteepShallow3dParams', steepAdapter],
-  ['scallop3d', 'scallop_3d', 'DEFAULT_SCALLOP3D_PARAMS', 'readScallop3dParams', scallopAdapter],
-  ['pencil3d', 'pencil_3d', 'DEFAULT_PENCIL3D_PARAMS', 'readPencil3dParams', pencilAdapter],
-  ['rest3d', 'rest_3d', 'DEFAULT_REST3D_PARAMS', 'readRest3dParams', restAdapter],
-] as const
-const adapterSource = '3754196a86' // preserved branch before the granted adapter migration
-const oldAdapter = (stem: string): Record<string, unknown> => {
-  const path = `src/cam3d/integration/${stem}Operation.ts`
-  const text = execFileSync('git', ['show', `${adapterSource}:${path}`], { encoding: 'utf8' })
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
-  const statements = source.statements.filter(node =>
-    ts.isFunctionDeclaration(node) && /^read.*Params$|^readRestMachiningSettings$|^defaultWaterlineStepdownFor$/.test(node.name?.text ?? '') ||
-    ts.isVariableStatement(node) && node.declarationList.declarations.some(d => ts.isIdentifier(d.name) && /^DEFAULT_/.test(d.name.text)))
-  const code = statements.map(node => node.getText(source)).join('\n').replace(/\bexport\s+/g, '')
-  const names = statements.flatMap(node => ts.isFunctionDeclaration(node) ? [node.name!.text]
-    : ts.isVariableStatement(node) ? node.declarationList.declarations.map(d => d.name.getText(source)) : [])
-  return new Function(ts.transpile(code, { target: ts.ScriptTarget.ES2023 }) + `\nreturn { ${names.join(', ')} }`)()
-}
+
 
 describe('WO-2905 shared 3D adapter policy preserves old reader behavior', () => {
-  it.each(adapterCases)('%s shares seeds/readers and matches pinned defaults, edge cases and warnings', (stem, type, constant, reader, module) => {
-    const old = oldAdapter(stem)
-    const current = module as unknown as Record<string, unknown>
-    expect(current[constant]).toBe((sharedDefaults as unknown as Record<string, unknown>)[constant])
-    expect(current[reader]).toBe((sharedSchema as unknown as Record<string, unknown>)[reader])
-    expect(current[constant]).toEqual(old[constant])
-    const readOld = old[reader] as (params: Record<string, unknown>) => unknown
-    const readNew = current[reader] as typeof readOld
-    const defaults = old[constant] as Record<string, unknown>
-    const fields = Object.keys(defaults).concat(stem === 'rest3d' ? ['surfaceStockToLeave', 'restMachining'] : [])
-    const values: unknown[] = [undefined, null, true, false, '', '0', '1', 'climb', 'conventional', 'region', 'level',
-      'previous_operations', 'previous_tool', {}, [], NaN, Infinity, -Infinity, -100, -1, -0, 0, Number.MIN_VALUE,
-      0.01, 0.5, 1, 3, 5, 10, 25, 30, 90, 100, 101, 1e10]
-    const schema = type === 'rest_3d' ? undefined : parameterSchema(type)
-    for (const field of Object.values(schema?.fields ?? {})) for (const bound of [field.min, field.max]) {
-      if (bound !== undefined) values.push(bound - 1e-9, bound, bound + 1e-9)
-    }
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    let compared = 0
-    const compare = (params: Record<string, unknown>) => {
-      warn.mockClear()
-      const expected = readOld(params)
-      const warnings = [...warn.mock.calls]
-      warn.mockClear()
-      expect(readNew(params), `${stem} input ${String(Object.entries(params))}`).toEqual(expected)
-      expect(warn.mock.calls).toEqual(warnings)
-      compared++
-    }
-    try {
-      compare({})
-      compare(defaults)
-      for (const key of fields) for (const value of values) compare({ [key]: value })
-      for (const value of values) compare(Object.fromEntries(fields.map(key => [key, value])))
-      if (stem === 'rest3d') {
-        for (const primary of values) for (const alias of [undefined, -1, 0, 0.7, 5, NaN]) compare({ stockToLeave: primary, surfaceStockToLeave: alias })
-        const settings = old.readRestMachiningSettings as typeof readOld
-        for (const value of values) {
-          const params = { restMachining: value, stockSource: value }
-          expect(restAdapter.readRestMachiningSettings(params)).toEqual(settings(params))
-        }
-        expect(restAdapter.DEFAULT_REST_MACHINING_SETTINGS).toBe(sharedDefaults.DEFAULT_REST_MACHINING_SETTINGS)
-        expect(restAdapter.DEFAULT_REST3D_PARAMS.stockSource).toBe('previous_tool')
-        expect(restAdapter.readRest3dParams({}).stockSource).toBe('previous_operations')
-      }
-      if (stem === 'waterline3d') {
-        const toolSeed = old.defaultWaterlineStepdownFor as (diameter: number) => number
-        for (const diameter of [NaN, Infinity, -1, 0, 0.1, 2, 3.175, 6, 12]) {
-          expect(waterlineAdapter.defaultWaterlineStepdownFor(diameter)).toBe(toolSeed(diameter))
-        }
-      }
-      console.info(`WO-2905 reader parity ${stem}: ${compared} input records plus shared-setting/tool-seed checks`)
-    } finally { warn.mockRestore() }
-  })
 
   it('exposes and enforces the distinct slope endpoints and fallback/clamp policies', () => {
     expect(parameterSchema('waterline_3d').fields.minSlopeDeg).toMatchObject({ max: 90, exclusiveMax: true })

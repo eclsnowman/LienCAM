@@ -5,7 +5,7 @@ import { DEFAULT_WATERLINE_PARAMS } from '../../../../kernel/parameterDefaults'
 import { defaultWaterlineStepdownFor } from '../../../../kernel/schema'
 import { buildWaterline3dSmartIntent } from '../../../cam/smartHeights'
 import { defineOpSchema, type ParamDecl, type ParamValues } from '../..'
-import { blankAsUndefined, choices, DIRECTIONS, FACE_SCOPE, field, finiteNumber, finishDepthWrites, help, length, pickWrites, SOURCE_SOLID, TOOL } from './common'
+import { blankAsUndefined, choices, DIRECTIONS, FACE_SCOPE, field, finiteNumber, finishDepthWrites, help, sourceSolidWrites, length, pickWrites, SOURCE_SOLID, TOOL, MINIMIZE_Z_TRAVEL } from './common'
 
 const d = DEFAULT_WATERLINE_PARAMS
 const OPTIONAL = ['params.finishDepth']
@@ -23,6 +23,7 @@ const params: readonly ParamDecl[] = [
   { key: 'params.direction', type: 'choice', choices: choices('direction', DIRECTIONS), default: d.direction, labelKey: field('direction'), group: 'passes' },
   { key: 'params.flatAreaDetection', type: 'boolean', default: d.flatAreaDetection, labelKey: field('flatAreaDetection'), helpKey: help('flatAreaDetection'), group: 'passes' },
   length('params.tolerance', 'tolerance', d.tolerance, 'options', 0.001, 0.01, { advanced: true }),
+  MINIMIZE_Z_TRAVEL,
 ]
 
 export const WATERLINE_3D_SCHEMA = defineOpSchema({ opType: 'waterline_3d', params }, {
@@ -33,6 +34,7 @@ export const WATERLINE_3D_SCHEMA = defineOpSchema({ opType: 'waterline_3d', para
     : {},
   linked(key, value, _before, op, context) {
     if (key === 'params.finishDepth') return finishDepthWrites(buildWaterline3dSmartIntent, value, op, context)
+    if (key === 'geometrySelections') return sourceSolidWrites(buildWaterline3dSmartIntent, value, op, context)
     return pickWrites(key, value) ?? blankAsUndefined(key, value, OPTIONAL) ?? {}
   },
 })

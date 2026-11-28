@@ -1,0 +1,6 @@
+/* Option A: kit tab. A rounded square in the kit's control radius, filled with the accent, grip lines across. */
+.inview-grip { left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 5px; border: 2px solid var(--surface-1);
+  background: repeating-linear-gradient(90deg, var(--accent) 0 4px, color-mix(in srgb, var(--accent) 55%, var(--surface-1)) 4px 5.5px);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.45); }
+.inview-grip:hover, .inview-grip--dragging { background: var(--accent); border-color: var(--text, #fff); box-shadow: 0 1px 6px rgb(0 0 0 / 0.5); }
+.inview-arrow-line { stroke-dasharray: none; stroke-width: 2; }

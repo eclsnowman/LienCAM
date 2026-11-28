@@ -20,7 +20,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { ToolLibraryModal } = await import('../../components/modals/ToolLibraryModal')
+const { ToolLibraryModal } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 
 afterEach(cleanup)
@@ -47,7 +47,7 @@ function jsonFile(name: string, content: unknown | string): File {
 async function fireImport(file: File) {
   render(<ToolLibraryModal />)
   act(() => { useCamStore.getState().openModal('tool-library') })
-  const input = document.querySelector('input[type="file"][accept=".json,.tools"]') as HTMLInputElement
+  const input = screen.getByTestId('tl-import-input') as HTMLInputElement
   Object.defineProperty(input, 'files', { value: [file], configurable: true })
   fireEvent.change(input)
   // jsdom's FileReader is genuinely async (three chained setImmediate ticks
@@ -61,7 +61,7 @@ async function fireImport(file: File) {
   // at teardown). Polling for the actual outcome (the feedback element every
   // import path renders -- success/warning/error) removes the race: the test
   // does not proceed until the FileReader callback has genuinely completed.
-  await screen.findByTestId('tool-import-feedback', {}, { timeout: 2000 })
+  await screen.findByTestId('tl-feedback', {}, { timeout: 2000 })
 }
 
 describe('ToolLibraryModal import alert() replacement (batch B lane)', () => {
@@ -74,7 +74,7 @@ describe('ToolLibraryModal import alert() replacement (batch B lane)', () => {
     const events = useCamStore.getState().consoleEvents.filter((e) => e.source === 'tool')
     expect(events).toHaveLength(1)
     expect(events[0].severity).toBe('success')
-    expect(screen.getByTestId('tool-import-feedback').textContent).toMatch(/Imported 1 tool/)
+    expect(screen.getByTestId('tl-feedback').textContent).toMatch(/Imported 1 tool/)
   })
 
   it('nothing found: lands a warning console event + visible inline feedback, no alert()', async () => {
@@ -84,7 +84,7 @@ describe('ToolLibraryModal import alert() replacement (batch B lane)', () => {
     const events = useCamStore.getState().consoleEvents.filter((e) => e.source === 'tool')
     expect(events).toHaveLength(1)
     expect(events[0].severity).toBe('warning')
-    expect(screen.getByTestId('tool-import-feedback').textContent).toMatch(/No tools were found/)
+    expect(screen.getByTestId('tl-feedback').textContent).toMatch(/No tools were found/)
   })
 
   it('malformed file: lands an error console event + visible inline feedback, no alert()', async () => {
@@ -94,6 +94,6 @@ describe('ToolLibraryModal import alert() replacement (batch B lane)', () => {
     const events = useCamStore.getState().consoleEvents.filter((e) => e.source === 'tool')
     expect(events).toHaveLength(1)
     expect(events[0].severity).toBe('error')
-    expect(screen.getByTestId('tool-import-feedback').textContent).toMatch(/Tool library import failed/)
+    expect(screen.getByTestId('tl-feedback').textContent).toMatch(/Tool library import failed/)
   })
 })

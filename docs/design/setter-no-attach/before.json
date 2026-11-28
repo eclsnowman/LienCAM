@@ -1,0 +1,47 @@
+{
+  "source": "597c97f58b",
+  "noTool": {
+    "viewport": [
+      1680,
+      979
+    ],
+    "dpr": 1,
+    "measureDisabled": false,
+    "measureHover": "Probe the tool setter and hold the length as the active tool datum",
+    "activeTool": null,
+    "attachOptions": 0,
+    "resultBoxes": 0,
+    "console": [
+      "--- connected to LienCNC V2 at 2026-11-21T06:05:27.914Z ---",
+      "Not homed yet - machine coordinates unknown. Press Home All, or type a machine coordinate to set it.",
+      "Homed - machine coordinates set."
+    ]
+  },
+  "measured": {
+    "viewport": [
+      1680,
+      979
+    ],
+    "dpr": 1,
+    "measureDisabled": false,
+    "measureHover": "Probe the setter and record the length of T1",
+    "activeTool": 0,
+    "attachOptions": 1,
+    "resultBoxes": 2,
+    "console": [
+      "--- connected to LienCNC V2 at 2026-11-21T06:05:27.914Z ---",
+      "Not homed yet - machine coordinates unknown. Press Home All, or type a machine coordinate to set it.",
+      "Homed - machine coordinates set.",
+      "Measure tool contacts: FAST machine Z 120.00 mm; FINE machine Z 120.00 mm.",
+      "Tool setter fine contact: machine Z 120.00 mm on LienCNC V2; retained as an available unassigned measurement."
+    ]
+  },
+  "errors": [],
+  "sourceCommit": "597c97f58be908fcf8b7d17946fb450aadf309e2",
+  "sourceHashes": {
+    "src/components/machine/ToolsProbePanel.tsx": "adebb3dcb2c081f370637a5dc8c51866f1dda723314556bb32142dcc546ee710",
+    "src/components/machine/ProbingPanel.tsx": "6a391baa6d9c4c2702b043e82b327747515233d95a010b052c1b8141b4f29065",
+    "src/components/machine/ProgramPanel.tsx": "1de2948e0e59f3b351e0bcd50e572128f513d3cba5614cd817d91f7f6e8e17ce",
+    "src/help/topics/machine/index.ts": "f8f30f029cb2e6810515223d82d64b0644d8ebe054572e445e4972f26c0f3c9e"
+  }
+}

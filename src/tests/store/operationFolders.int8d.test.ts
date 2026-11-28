@@ -28,8 +28,6 @@ const linking = {
   rampLength: 5,
   leadInRadius: 0,
   leadOutRadius: 0,
-  retractType: 'full' as const,
-  transitionType: 'direct' as const,
 }
 
 function makeOp(id: string, folderId?: string | null): Operation {

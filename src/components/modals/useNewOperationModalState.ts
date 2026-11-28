@@ -1,5 +1,6 @@
 import { textFor } from '../../i18n'
 const tx = textFor('cam-operations-new-operation')
+import { toolLibraryStepoverMm } from '../../lib/opschema/schemas/3d/common'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { resolveOpGeometrySources, setupProvenStockId, smartHeightModelTop, useCamStore } from '../../store'
 import { DEFAULT_ADAPTIVE3D_PARAMS, type Adaptive3dParams } from '../../cam3d/integration/adaptive3dOperation'
@@ -14,15 +15,18 @@ import {
   restMachiningAvailability,
   type RestMachiningSettings,
 } from '../../cam3d/integration/rest3dOperation'
-import { normalizePocketEntryForFillStrategy } from '../../lib/cam/pocketEntryPolicy'
 import { normalizeLoopSelection } from '../../lib/cam/meshChainInstances'
 import { deriveContourMode } from '../../lib/cam/types'
 import type {
   ACParams, BoreParams, ChamferParams, ContourCuttingStrategy, ContourParams,
   DrillParams, EngraveParams, FaceParams, PocketParams, ThreadMillParams, VCarveParams,
 } from '../../lib/cam/types'
-import type { CylinderFeature, FeedrateOverride, HeightParams, LinkingParams, Loop2D, MachineActionKind, OperationType, PassParams, Tool } from '../../types'
+import type { CylinderFeature, FeedrateOverride, HeightParams, LinkingParams, Loop2D, MachineActionKind, OperationType, PassParams } from '../../types'
 import { setupDefaultHeightIntent } from '../../lib/cam/heightIntent'
+import {
+  BORE_ENTRY, adaptiveToolStepover, adaptiveTypePasses, boreSeeds, contourToolPasses, faceToolSeeds, pocketFillEntry, pocketFillStayDown,
+  newFaceEndWcs, pocketToolStepover, takeNewOperationCarry, takeNewOperationTypeHint,
+} from '../../store/slices/toolpaths'
 import { uiReferenceForIntentReference } from '../../lib/cam/heightReference'
 import {
   adaptive3dHeightDraftFromIntent,
@@ -53,7 +57,7 @@ import {
 } from '../../lib/cam/newOperationHeightDefaults'
 import type { VpHandle } from '../panels/DesignTree'
 import {
-  defaultACParams, defaultBoreParams, defaultChamferParams, defaultContourParams,
+  defaultACParams, defaultBoreParams, defaultChamferParams, newChamferParams, defaultContourParams,
   defaultDrillParams, defaultEngraveParams, defaultFaceParams, defaultFeedrateOverride,
   defaultHeights, defaultLinking, defaultPasses, defaultPocketParams,
   defaultThreadMillParams, defaultVCarveParams, getVp, type Tab,
@@ -85,15 +89,7 @@ export interface SlotShortcutState {
   presetName: string | null
 }
 
-/** WO-2211: the tool record's library stepover (mm), read from the same entry
- *  defaultFeedrateOverride seeds feeds from ('default', else the first material);
- *  undefined when the tool has none. */
-function libraryStepoverMm(tool: Pick<Tool, 'feedsAndSpeeds'>): number | undefined {
-  const entry = tool.feedsAndSpeeds?.['default']
-    ?? (tool.feedsAndSpeeds ? Object.values(tool.feedsAndSpeeds)[0] : undefined)
-  const stepover = entry?.stepover
-  return typeof stepover === 'number' && Number.isFinite(stepover) && stepover > 0 ? stepover : undefined
-}
+const libraryStepoverMm = toolLibraryStepoverMm
 
 /** WO-2859: a chain family's draft setter that keeps its STL instance
  *  bindings inside its picks (meshChainInstances.ts). Stable identity. */
@@ -170,7 +166,7 @@ export function useNewOperationModalState() {
   // operator sets it; an opened saved Drill keeps the value it was saved with.
   const [drillBreakthroughSetByUser, setDrillBreakthroughSetByUser] = useState(false)
   const [threadMill,   setThreadMill]   = useState<ThreadMillParams>(defaultThreadMillParams)
-  const [chamfer,      setChamfer]      = useState<ChamferParams>(defaultChamferParams)
+  const [chamfer,      setChamfer]      = useState<ChamferParams>(newChamferParams)
   // WO-3188: false until the operator picks a Chamfer reference plane or offset
   // (or opens a chamfer saved with one). Only an unchosen datum on a heightless
   // 2D outline starts at the material top; a chosen Geometry plane stays put.
@@ -189,6 +185,12 @@ export function useNewOperationModalState() {
   // (mesh/brep) is picked separately and stored as the single geometrySelection.
   const [parallel3d,   setParallel3d]   = useState<Parallel3dParams>(DEFAULT_PARALLEL3D_PARAMS)
   const [parallel3dPartId, setParallel3dPartId] = useState('')
+  // WO-3254: Path = Parallel / Surface spiral. Parallel REMOVES the key, so a
+  // raster saved from this form carries exactly the params it always did.
+  const setParallel3dPathPattern = (pattern: 'parallel' | 'spiral') => setParallel3d(p => {
+    const { pathPattern: _previous, ...raster } = p
+    return pattern === 'spiral' ? { ...raster, pathPattern: 'spiral' } : raster
+  })
   const [parallel3dHeightAuthority, setParallel3dHeightAuthority] =
     useState<'new' | 'smart_v2'>('new')
   // waterline_3d (constant-Z finish, WO-1176): same shape as parallel_3d - the
@@ -340,6 +342,17 @@ export function useNewOperationModalState() {
     setMachiningBoundaryPickActive(false)
     setBrepPickKind(current => current === 'machining-boundary' ? null : current)
   }, [operationModalSessionKey])
+
+  // WO-3295: the New UI card opens the dialog on its own operation type
+  useEffect(() => {
+    if (activeModal !== 'new-operation') return
+    const hint = takeNewOperationTypeHint()
+    if (!hint) return
+    // as the type grid's own selectOperationType does
+    setUserClearedLoops(true)
+    setOpType(hint as OperationType)
+    setMachineActionKind(null)
+  }, [activeModal])
 
   // The store subscription in the presentation helper catches modal, edit
   // payload, and project replacement. This React cleanup is the final owner
@@ -531,7 +544,7 @@ export function useNewOperationModalState() {
       setChamferDatumChosen(true)
       if (validatedAuthority && !validatedAuthority.ok) {
         setHeightRepairMessage(validatedAuthority.message)
-        setChamfer({ ...defaultChamferParams, ...cp })
+        setChamfer({ ...defaultChamferParams, ...cp, entryPolicy: cp.entryPolicy ?? 'authored', tipOffsetAuto: cp.tipOffsetAuto === true })
       } else if (validatedAuthority?.ok && validatedAuthority.state.kind === 'smart_v2') {
         try {
           const draft = chamferSmartHeightDraftFromIntent(validatedAuthority.state.intent)
@@ -546,6 +559,7 @@ export function useNewOperationModalState() {
           setChamfer({
             ...defaultChamferParams,
             ...cp,
+            entryPolicy: cp.entryPolicy ?? 'authored', tipOffsetAuto: cp.tipOffsetAuto === true,
             heightReference: datumReference,
             planeOffset: draft.datumOffsetMm,
             chamferWidth: draft.chamferWidthMm,
@@ -554,11 +568,11 @@ export function useNewOperationModalState() {
         } catch (error) {
           console.error('[Smart Height V2] Cannot restore Chamfer authoring state.', error)
           setHeightRepairMessage(SMART_HEIGHT_V2_REPAIR_MESSAGE)
-          setChamfer(defaultChamferParams)
+          setChamfer({ ...defaultChamferParams, ...cp, entryPolicy: cp.entryPolicy ?? 'authored', tipOffsetAuto: cp.tipOffsetAuto === true })
         }
       } else {
         setHeightRepairMessage(SMART_HEIGHT_V2_REPAIR_MESSAGE)
-        setChamfer(defaultChamferParams)
+        setChamfer({ ...defaultChamferParams, ...cp, entryPolicy: cp.entryPolicy ?? 'authored', tipOffsetAuto: cp.tipOffsetAuto === true })
       }
     } else if (op.type === 'face') {
       setOpType('face')
@@ -818,7 +832,7 @@ export function useNewOperationModalState() {
     } else if (op.type === 'contour_2d') {
       setOpType('contour_2d')
       const cp = payloadOf('contour_2d', op.params)
-      setContour({ ...defaultContourParams, ...cp })
+      setContour({ ...defaultContourParams, ...cp, entryPolicy: cp.entryPolicy ?? 'authored' })
       // Derive the strategy dropdown from the saved params so editing shows the
       // mode the op was created with (mirrors contourPassParamsForMode).
       setContourMode(deriveContourMode(op.passes, cp.contourFinishMode))
@@ -893,14 +907,16 @@ export function useNewOperationModalState() {
     setRestMachining(DEFAULT_REST_MACHINING_SETTINGS)
     // WO-2694 (the operator 2026-10-09: "smart height should be model top, but user
     // over ridable"): a new Face over a setup whose stock holds a model ends at
-    // the model top. Without a model (stock only, flat curves) it keeps the
-    // setup's default Target End, as before.
+    // the model top. Without a model (stock only, flat curves) it skims the
+    // stock top (C-02, workflow review: the setup's default end faced a flat
+    // import's whole 5 mm blank away).
     const project = useCamStore.getState().project
     const faceStockId = setupProvenStockId(setup, project)
     const faceModelTop = faceStockId ? smartHeightModelTop(project, faceStockId) : null
+    const faceEnd = newFaceEndWcs(project, setup, contourDraft.heights.bottomHeight)
     setFaceHeightDraft(faceModelTop
-      ? { mode: 'model_top', explicitTargetWcsMm: faceModelTop.modelTopMachineMm - setup.wcs.origin.z }
-      : { mode: 'explicit_depth', explicitTargetWcsMm: contourDraft.heights.bottomHeight })
+      ? { mode: 'model_top', explicitTargetWcsMm: faceEnd }
+      : { mode: 'explicit_depth', explicitTargetWcsMm: faceEnd })
     setFaceHeightAuthority('new')
     setFaceHeightConfirmed(false)
     setContour(contourDraft.params)
@@ -929,12 +945,41 @@ export function useNewOperationModalState() {
     setVCarveClearingToolId('')
     // Width/tip/thread/mesh-derived families deliberately retain their own
     // depth contracts; the pure projector returns no automatic patch for them.
-    setChamfer(projectFamily('chamfer', defaultChamferParams).params)
+    setChamfer(projectFamily('chamfer', newChamferParams).params)
     setChamferDatumChosen(false)
     setThreadMill(projectFamily('thread_mill', defaultThreadMillParams).params)
     setModelDrillBinding(null)
     setModelBoreBinding(null)
   }, [activeModal, project.activeSetupId])
+
+  // M3 B11 (audit round 3, P4): the card's Full editor starts from the tool and geometry the card
+  // had already set. After the open reset above, which would otherwise put the defaults back.
+  useEffect(() => {
+    if (activeModal !== 'new-operation') return
+    const carry = takeNewOperationCarry()
+    if (!carry) return
+    const hint = carry.opType ?? ''
+    if (carry.toolId) setToolId(carry.toolId)
+    if (carry.partId) {
+      const setPart = ({ parallel_3d: setParallel3dPartId, waterline_3d: setWaterline3dPartId, steep_shallow_3d: setSteepShallow3dPartId,
+        scallop_3d: setScallop3dPartId, pencil_3d: setPencil3dPartId, adaptive_3d: setAdaptive3dPartId } as Record<string, ((id: string) => void) | undefined>)[hint]
+      setPart?.(carry.partId)
+    }
+    if (carry.geometryId) {
+      const pick = { geometryId: carry.geometryId, loopIds: [...(carry.loopIds ?? [])] }
+      if (hint === 'drill') setDrill(p => ({ ...p, ...pick, perHoleDepth: carry.perHoleDepth ?? p.perHoleDepth }))
+      else if (hint === 'bore') setBore(p => ({ ...p, ...pick }))
+      else if (hint === 'thread_mill') setThreadMill(p => ({ ...p, ...pick }))
+      else if (hint === 'face') setFace(p => ({ ...p, ...pick }))
+      else if (hint === 'chamfer') setChamfer(p => ({ ...p, ...pick }))
+      else if (hint === 'engrave') setEngrave(p => ({ ...p, ...pick }))
+      else if (hint === 'vcarve') setVCarve(p => ({ ...p, ...pick }))
+      else if (hint === 'pocket_2d') setPocket(p => ({ ...p, ...pick }))
+      else if (hint === 'adaptive_clearing_2d') setAdaptive(p => ({ ...p, ...pick }))
+      else if (hint === 'contour_2d') setContour(p => ({ ...p, ...pick }))
+      setUserClearedLoops(pick.loopIds.length === 0 && carry.loopsCleared === true)
+    }
+  }, [activeModal])
 
   // While a new operation still has untouched height authority, refine its
   // starting policy as real geometry/feature evidence arrives. Every explicit
@@ -1166,7 +1211,7 @@ export function useNewOperationModalState() {
     if (activeModal === 'edit-operation') return
     const tool = toolLibrary.find(t => t.id === toolId)
     if (!tool) return
-    const stepover   = Math.round(tool.diameter * 0.35 * 10) / 10
+    const stepover   = pocketToolStepover(tool)
     setPasses(p => ({ ...p, stepover }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opType, toolId])
@@ -1178,9 +1223,9 @@ export function useNewOperationModalState() {
     if (activeModal === 'edit-operation') return
     const tool = toolLibrary.find(t => t.id === toolId)
     if (!tool) return
-    const stepover = Math.round(tool.diameter * 0.7 * 10) / 10
+    const { stepover, passExtension } = faceToolSeeds(tool)
     setPasses(p => ({ ...p, stepover }))
-    setFace(f => ({ ...f, passExtension: Math.round(tool.diameter * 0.5 * 10) / 10 }))
+    setFace(f => ({ ...f, passExtension }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opType, toolId])
 
@@ -1193,7 +1238,7 @@ export function useNewOperationModalState() {
     if (activeModal === 'edit-operation') return
     const tool = toolLibrary.find(t => t.id === toolId)
     if (!tool) return
-    const stepover = Math.round(tool.diameter * 0.25 * 100) / 100
+    const stepover = adaptiveToolStepover(tool)
     setPasses(p => ({ ...p, stepover }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opType, toolId])
@@ -1235,21 +1280,15 @@ export function useNewOperationModalState() {
   useEffect(() => {
     if (opType !== 'adaptive_clearing_2d') return
     if (activeModal === 'edit-operation') return
-    setPasses(p => (p.stockToLeave > 0 ? p : { ...p, stockToLeave: 0.3 }))
+    setPasses(p => adaptiveTypePasses(p))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opType])
 
   useEffect(() => {
     if (opType !== 'bore' || activeModal === 'edit-operation') return
     const tool = toolLibrary.find(t => t.id === toolId)
-    const stepover = tool ? Math.round(tool.diameter * 0.35 * 100) / 100 : defaultPasses.stepover
-    setPasses(p => ({
-      ...p,
-      stepover,
-      stockToLeave: p.stockToLeave > 0 ? p.stockToLeave : 0.1,
-      finishPasses: Math.max(1, p.finishPasses),
-    }))
-    setLinking(l => ({ ...l, entryType: 'ramp_helical' }))
+    setPasses(p => boreSeeds(tool, p).passes)
+    setLinking(l => ({ ...l, entryType: BORE_ENTRY }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opType, toolId])
 
@@ -1266,10 +1305,7 @@ export function useNewOperationModalState() {
     if (activeModal === 'edit-operation') return
     const tool = toolLibrary.find(t => t.id === toolId)
     if (!tool) return
-    const r = tool.diameter / 2
-    const stockToLeave = Math.round((r / 8) * 100) / 100
-    const overlapMm = Math.round(r * 100) / 100
-    setPasses(p => ({ ...p, stockToLeave, overlapMm, finishPasses: 1, springPasses: 0 }))
+    setPasses(p => contourToolPasses(tool, p))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opType, toolId])
 
@@ -1280,19 +1316,9 @@ export function useNewOperationModalState() {
   useEffect(() => {
     if (opType !== 'pocket_2d') return
     if (activeModal === 'edit-operation') return
-    if (pocket.fillStrategy === 'outside_in') {
-      setLinking(l => ({
-        ...l,
-        entryType: normalizePocketEntryForFillStrategy('outside_in', l.entryType),
-      }))
-      setPocket(p => ({ ...p, stayDown: true, stayDownLift: p.stayDownLift ?? 1.0 }))
-    } else {
-      setLinking(l => ({
-        ...l,
-        entryType: normalizePocketEntryForFillStrategy('inside_out', l.entryType),
-      }))
-      setPocket(p => ({ ...p, stayDown: false }))
-    }
+    // WO-3295: the seeds the New UI card shares (src/store/slices/toolpaths.ts)
+    setLinking(l => ({ ...l, entryType: pocketFillEntry(pocket.fillStrategy, l.entryType) }))
+    setPocket(p => ({ ...p, ...pocketFillStayDown(pocket.fillStrategy, p) }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opType, pocket.fillStrategy])
 
@@ -1325,7 +1351,7 @@ export function useNewOperationModalState() {
     setChamfer, chamferDatumChosen, setChamferDatumChosen, face, setFace, engrave, setEngrave, engraveExplicitDepthMm, setEngraveExplicitDepthMm,
     engraveDepthConfirmed, setEngraveDepthConfirmed, vcarve, setVCarve, vcarveClearingToolId, setVCarveClearingToolId,
     adaptive, setAdaptive, parallel3d,
-    setParallel3d, parallel3dPartId, setParallel3dPartId, parallel3dHeightAuthority, setParallel3dHeightAuthority,
+    setParallel3d, setParallel3dPathPattern, parallel3dPartId, setParallel3dPartId, parallel3dHeightAuthority, setParallel3dHeightAuthority,
     waterline3d, setWaterline3d, waterline3dPartId, setWaterline3dPartId, waterline3dHeightAuthority, setWaterline3dHeightAuthority,
     steepShallow3d, setSteepShallow3d, steepShallow3dPartId, setSteepShallow3dPartId,
     scallop3d, setScallop3d, scallop3dPartId, setScallop3dPartId,

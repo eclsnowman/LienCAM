@@ -84,17 +84,17 @@ const HEIGHTS: HeightParams = {
 const PASSES: PassParams = { stepdown: 2.5, stepover: 2.4, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const LINKING: LinkingParams = {
   entryType: 'plunge', rampAngle: 3, rampLength: 0, leadInRadius: 0, leadOutRadius: 0,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const AC_PARAMS = {
-  geometryId: 'g', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+  geometryId: 'g', loopIds: [],
   stepDistance: 1, thetaMax: Math.PI / 3, climb: true, rampAngle: 3, completionTolerance: 1,
   helixDiameter: 90, tolerance: 0.02,
 } as unknown as ACWorkerPayload['params']
 const AC_PASSES: PassParams = { stepdown: 2.5, stepover: 1.8, stockToLeave: 0, finishPasses: 0, springPasses: 0 }
 const AC_LINKING: LinkingParams = {
   entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 1, leadOutRadius: 1,
-  retractType: 'full', transitionType: 'safe_height',
+
 }
 const REGION_LOOP: LoopData = {
   id: 'region', closed: true, type: 'contour',
@@ -207,7 +207,7 @@ ${rect(RIGHT_JAW[0], RIGHT_JAW[2], RIGHT_JAW[3], RIGHT_JAW[5], '#5f7189', '#3445
 <text x="${px(-8)}" y="${pz(-8)}" font-size="16" fill="white">Base (top Z -5)</text>
 <g fill="#d62728">${dots}</g>
 </g></svg>`
-  const dir = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-1623')
+  const dir = join(process.cwd(), '.test-scratch', 'src', 'tests', 'evidence', 'WO-1623')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, `${tag}-${name}.svg`), svg)
 }

@@ -23,6 +23,7 @@ import { textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 import type { Command } from '../../../doc'
 import { enqueueStlJournalMutation } from './stlJournalQueue'
+import { filletStartEnd, isVariableFillet, type FilletShapeFields } from '../../../geom/filletShape'
 import type { FeatureClass, FeatureVerdict } from '../../../geom/geom-service'
 import {
   blendRadiusChangeRefusal,
@@ -32,6 +33,7 @@ import {
   CHANGE_BLEND_RADIUS_KIND,
   CHANGE_CHAMFER_SIZE_KIND,
   chamferSizeChangeRefusal,
+  composeSourceFacetIds,
   createMeshEditRecord,
   ENLARGE_HOLE_KIND,
   enlargeHoleRefusal,
@@ -45,7 +47,9 @@ import {
   RESTORE_SHARP_EDGE_KIND,
   roundFeatureRemovalRefusal,
   sharpEdgeRestorationRefusal,
+  sourceFacetIdsOf,
   type BooleanBodyParameters,
+  type MeshEditApplyResult,
   type MeshEditRecord,
 } from '../../../mesh/edit'
 import { holeDepthFacts } from '../../../mesh/edit/operations/enlargeHole'
@@ -184,7 +188,7 @@ function editFor(
   request: StlFeatureEditRequest,
   roundFeatures: readonly RecognizedFeature[],
   counterbore: ReturnType<typeof stlCounterboreStep>,
-): { edit: StlMeshEditInput; note?: string } | { refusal: string } {
+): { edit: StlMeshEditInput; note?: string; result?: MeshEditApplyResult } | { refusal: string } {
   const target = request.feature.target
   if (request.tool === 'move-hole' && target.family === 'round') {
     return { edit: { kind: MOVE_HOLE_KIND, facets,
@@ -261,7 +265,7 @@ function editFor(
     }
   }
   if (request.tool === 'push-pull' && target.family === 'flat') {
-    const outcome = flatFaceMoveOutcome(mesh, facets, request.distanceMm)
+    const outcome = flatFaceMoveOutcome(mesh, facets, request.distanceMm, true)
     if (outcome.refusal) return { refusal: outcome.refusal }
     return {
       edit: {
@@ -272,6 +276,7 @@ function editFor(
           : { distanceMm: request.distanceMm },
       },
       ...(outcome.note ? { note: outcome.note } : {}),
+      result: outcome.result,
     }
   }
   if (request.tool === 'chamfer' && target.family === 'blend') {
@@ -330,10 +335,15 @@ export function planStlFeatureEdits(
     }
     const planned = editFor(mesh, facets, request, start.roundFeatures, step)
     if ('refusal' in planned) return { ok: false, feature: request.feature, reason: planned.refusal }
-    // Apply it through the registry exactly as replay will, so the preview is
-    // the shape the journal will resolve to.
+    // Push/Pull's outcome already ran the registered operation's complete
+    // geometry proof. Retain that result instead of allocating and proving
+    // the same mesh twice per drag frame. Other edits still replay here.
     const record = createMeshEditRecord(mesh, { ...planned.edit, id: 'wo1936-preview' })
-    const replayed = replayMeshEdits(mesh, [record])
+    const replayed = planned.result === undefined ? replayMeshEdits(mesh, [record]) : {
+      mesh: planned.result.mesh,
+      sourceFacetIds: composeSourceFacetIds(sourceFacetIdsOf(mesh), planned.result.ancestry, planned.result.mesh.indices.length / 3),
+      stopped: undefined,
+    }
     if (replayed.stopped) {
       return { ok: false, feature: request.feature, reason: replayed.stopped.reason }
     }
@@ -864,22 +874,38 @@ export function findStlEdgeChain(mesh: MeshBuffers, point: XYZ, toleranceMm: num
 /** The Model screen's Fillet on an STL's sharp edges, as the one journal
  *  entry it writes: a 'fillet' shape of the boolean-body edit, every picked
  *  run rounded to `radiusMm`. Pure. */
-export function stlFilletShape(chains: readonly StlEdgeChain[], radiusMm: number): BooleanBodyParameters {
-  const first = chains[0]?.points[0]
+export function stlFilletShape(chains: readonly StlEdgeChain[], radiusMm: number, variable?: FilletShapeFields): BooleanBodyParameters {
   const cuts = chains.some((c) => c.operation === 'subtract')
+  const radiusEndMm = variable !== undefined && isVariableFillet(variable) ? variable.radiusEnd : undefined
+  const recorded = chains.map((c) => {
+      // P5-2: a variable run is recorded Start first, the end
+      // filletStartEnd picks, the same rule a solid's edge uses.
+      const head = c.points[0]
+      const tail = c.points[c.points.length - 1]
+      const reverse = radiusEndMm !== undefined && !c.closed && head !== undefined && tail !== undefined &&
+        !sameXyz(filletStartEnd(xyzOf(head), xyzOf(tail), variable?.flip === true).start, xyzOf(head))
+      const order = <T,>(xs: readonly T[]): T[] => (reverse ? [...xs].reverse() : [...xs])
+      return {
+        points: order(c.points).map((p) => [...p] as Vec3Tuple),
+        closed: c.closed,
+        faceDirections: order(c.faceDirections).map(([a, b]): [Vec3Tuple, Vec3Tuple] => [[...a] as Vec3Tuple, [...b] as Vec3Tuple]),
+        operation: c.operation,
+      }
+    })
+  const first = recorded[0]?.points[0]
   return {
     operation: cuts ? 'subtract' : 'add',
     shape: 'fillet',
     center: first === undefined ? [0, 0, 0] : [...first] as Vec3Tuple,
-    chains: chains.map((c) => ({
-      points: c.points.map((p) => [...p] as Vec3Tuple),
-      closed: c.closed,
-      faceDirections: c.faceDirections.map(([a, b]) => [[...a] as Vec3Tuple, [...b] as Vec3Tuple]),
-      operation: c.operation,
-    })),
+    chains: recorded,
     radiusMm,
+    ...(radiusEndMm === undefined ? {} : { radiusEndMm }),
   }
 }
+
+const xyzOf = (p: readonly number[]): { x: number; y: number; z: number } => ({ x: p[0], y: p[1], z: p[2] })
+const sameXyz = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): boolean =>
+  a.x === b.x && a.y === b.y && a.z === b.z
 
 // ---------------------------------------------------- Shell and Draft (WO-2090)
 

@@ -1,3 +1,4 @@
+import { isTextEntry } from '../../../ui2/shell/undoKeys'
 // WO UI-3: reusable property-dialog shell -- open/apply/cancel, matching the
 // 2D app's EXISTING modal idiom byte-for-byte (reuses the global .modal-*
 // classes from src/styles/app.css: .modal-backdrop/.modal-container/
@@ -11,8 +12,11 @@
 // BoxSizeDialog): DialogShell itself is presentation-only, no preview state.
 
 import { useText, textFor } from '../../../i18n'
-import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { draggedPlace, floatingBox } from './floatingPlace'
+import { X } from '../../ui/sharedIcons'
+import { InCardTool, useToolInCard } from './inCardTool'
+import { ModalHost } from '../../kit/surfaces/modalHost'
 
 const ENTER_APPLY_INPUT_TYPES = new Set([
   'email',
@@ -76,6 +80,8 @@ export function DialogShell({
   children,
 }: DialogShellProps) {
   const workbenchText = useText('sketch-and-model-workbench')
+  // One Finish (11-05): under the New UI the panel is the Properties card (inCardTool.tsx)
+  const inCard = useToolInCard()
   const panelRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
   const [palettePosition, setPalettePosition] = useState(() => ({
@@ -83,9 +89,25 @@ export function DialogShell({
     y: 72,
   }))
 
+  // the card never runs past the bottom of the measured viewport (its own CSS pixels)
+  const [paletteMaxHeight, setPaletteMaxHeight] = useState<number | string>('calc(100vh - 24px)')
+  // 11-05: the New UI zooms its shell (1.5 on a 3840 screen) and a fixed box inside it is placed in
+  // the shell's own CSS pixels, so the card's place is worked out from the measured viewport and the
+  // card's measured size, both divided by the one zoom (cssZoomOf). Undivided, the card opened off
+  // the right edge at 3840.
+  useLayoutEffect(() => {
+    if (!floatingPalette || inCard) return
+    const box = floatingBox(panelRef.current)
+    if (box === null) return
+    setPaletteMaxHeight(box.viewH - 24)
+    // the card's declared width stands in where the browser measures nothing (jsdom)
+    const width = box.width > 0 ? box.width : 320
+    setPalettePosition(({ y }) => ({ x: Math.max(12, box.viewW - width - 36), y: Math.min(y, Math.max(8, box.viewH - box.height - 8)) }))
+  }, [floatingPalette, inCard])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onCancel()
+      if (e.key === 'Escape' && !e.defaultPrevented && !isTextEntry(e.target)) onCancel()
 
       if (
         e.key !== 'Enter'
@@ -110,13 +132,9 @@ export function DialogShell({
     const onMove = (event: PointerEvent): void => {
       const drag = dragRef.current
       if (drag === null || drag.pointerId !== event.pointerId) return
-      const bounds = panelRef.current?.getBoundingClientRect()
-      const width = bounds?.width ?? 320
-      const height = bounds?.height ?? 240
-      setPalettePosition({
-        x: Math.max(8, Math.min(window.innerWidth - width - 8, event.clientX - drag.offsetX)),
-        y: Math.max(8, Math.min(window.innerHeight - height - 8, event.clientY - drag.offsetY)),
-      })
+      const box = floatingBox(panelRef.current)
+      if (box === null) return
+      setPalettePosition(draggedPlace(box, event.clientX, event.clientY, drag.offsetX, drag.offsetY))
     }
     const onUp = (event: PointerEvent): void => {
       if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null
@@ -143,6 +161,15 @@ export function DialogShell({
     event.preventDefault()
   }
 
+  if (inCard) {
+    return (
+      <InCardTool testId="dialog-shell" title={title} onCancel={onCancel} onApply={onApply} applyDisabled={applyDisabled}
+        cancelLabel={cancelLabel} closeLabel={workbenchText('DialogShell.cancel')} bodyRef={panelRef}>
+        {children}
+      </InCardTool>
+    )
+  }
+
   const panel = (
     <div
       ref={panelRef}
@@ -153,14 +180,14 @@ export function DialogShell({
       style={floatingPalette
         ? {
             width: 320,
-            maxHeight: 'calc(100vh - 24px)',
+            maxHeight: paletteMaxHeight,
             position: 'fixed',
             left: palettePosition.x,
             top: palettePosition.y,
             margin: 0,
             ...(backdropless ? { zIndex: 500 } : {}),
           }
-        : { width: 320 }}
+        : { width: 'max-content', maxWidth: 'calc(100vw - 32px)' }}
     >
       <div
         className="modal-header"
@@ -204,6 +231,7 @@ export function DialogShell({
     // SHARED workbench dialog shell's own MODAL-GOVERNED scrim (covers every
     // workbench dialog that mounts through this shell unless it explicitly
     // opts into the backdropless in-workspace palette above).
+    <ModalHost>
     <div
       className={`modal-backdrop${allowViewportInteraction || floatingPalette ? ' modal-backdrop-transparent' : ''}`}
       data-testid="dialog-shell-backdrop"
@@ -211,5 +239,6 @@ export function DialogShell({
     >
       {panel}
     </div>
+    </ModalHost>
   )
 }

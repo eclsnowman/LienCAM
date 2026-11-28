@@ -29,7 +29,7 @@ const SKETCH_NODE_ID = 'sketch3d:s1'
 // blockStore.test.ts uses, so the two hosts' proofs are directly comparable.
 function twoLineSketch(): Sketch {
   return {
-    id: 's1', layerId: 'workbench',
+    id: 's1', layers: [{ id: 'workbench', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'workbench',
     entities: [
       { id: 'l1', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
       { id: 'l2', kind: 'line', construction: false, start: { x: 10, y: 0 }, end: { x: 10, y: 8 } },

@@ -53,7 +53,10 @@ const sceneStock: SceneStock = {
   fixedWidth: 100,
   fixedHeight: 80,
   fixedDepth: 20,
-  fixedStocks: [],
+  // 14e81f82d7 repairs orphan explicit stocks on Open. Start with the same
+  // stock in both representations so this test isolates cutter-hand migration.
+  fixedStocks: [{ id: stock.id, name: stock.name, width: 100, height: 80,
+    depth: 20, position: { ...stock.position } }],
 }
 
 function legacyRightHandTool(id: string, diameter: number): Tool {
@@ -126,8 +129,6 @@ function faceOperation(id: string, toolId: string): Operation {
       rampLength: 0,
       leadInRadius: 0,
       leadOutRadius: 0,
-      retractType: 'full',
-      transitionType: 'safe_height',
     },
     params: {
       boundarySource: 'stock',

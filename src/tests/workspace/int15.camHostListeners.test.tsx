@@ -24,6 +24,8 @@ import type { ImportedGeometry } from '../../types'
 import { findByTooltip } from '../support/tooltipQuery'
 import { typedMock } from '../support/typedMock'
 
+
+
 // jsdom's localStorage is unreliable under vitest's node launch flags and the store uses
 // persist(); install an in-memory shim BEFORE importing the store (every *.smoke.test.tsx does).
 const mem = new Map<string, string>()
@@ -52,8 +54,8 @@ vi.mock('../../lib/viewport/CNCViewport', () => {
     'restoreSelectedPartAfterSceneRestore', 'resumeRender', 'saveCameraState', 'setAxesVisible',
     'setBrepPickMode', 'setMoveSelectCallback', 'setCameraChangeHandler', 'setCameraView', 'setGridSpacing',
     'setGridVisible', 'setHeightPlanesVisible', 'setHiddenToolpathRoles', 'setMachineTravel',
-    'setMachineVisible', 'setPartLoopsOnFacePlane', 'setPartProjectedLoops', 'setPartTransform',
-    'setSectionView', 'setSeedOutlineVisible', 'setSelectedPart', 'setShadingMode',
+    'setMachineVisible', 'setToolPartsVisible', 'setFixturesVisible', 'setPartLoopsOnFacePlane', 'setPartProjectedLoops', 'setPartTransform',
+    'setSectionView', 'setSeedOutlineVisible', 'setSelectedPart', 'setSelectionHighlightHidden', 'setShadingMode',
     'setSketchDocumentPort', 'setSketchEditingLayer', 'setSketchMenuPort', 'setSketchOverlayHost',
     'setSketchUndoSink', 'setStockVisible', 'setToolpathVisible', 'setTransformMode',
     'setWCSOrigin', 'setWorkpieceVisible', 'showCarvedStock', 'suspendRender', 'updateHeightPlanes',
@@ -78,6 +80,7 @@ vi.mock('../../components/viewport/ViewCube', () => typedMock<typeof import('../
   ViewCube: () => <></>,
 }))
 
+vi.mock('../../components/model3d/runtime/ModelSceneRuntime', () => ({ ModelSceneRuntime: () => <div /> }))
 const App = (await import('../../App')).default
 const { useCamStore } = await import('../../store')
 
@@ -99,7 +102,7 @@ function seedSelected3dGeometry(): void {
   const geo: ImportedGeometry = {
     id: 'geo-int15', name: 'Widget', type: 'mesh', format: 'stl', loaded: true,
     position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 },
-    boundingBox: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } },
+    boundingBox: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 }, size: { x: 10, y: 10, z: 10 }, center: { x: 5, y: 5, z: 5 } },
   } as unknown as ImportedGeometry
   act(() => {
     const s = useCamStore.getState()
@@ -123,40 +126,14 @@ afterEach(() => {
 // F-1 -- DesignTree bare-F2 rename
 // ---------------------------------------------------------------------------------------
 
-describe('INT-15 F-1: DesignTree F2 rename is workspace-scoped', () => {
-  // OBSERVABLE: the handler calls e.preventDefault() ONLY when it resolves a rename target and
-  // arms rename (DesignTree.tsx: `if (target) { e.preventDefault(); setRenameTarget(target) }`).
-  // So defaultPrevented is a precise, DOM-stable proxy for "the CAM tree entered rename" without
-  // reaching into the inline editor's markup -- the same ownership signal the D5.3 tests read.
-  it('F2 in the CAM workspace ARMS rename (defaultPrevented); after switching to Model it is REFUSED', async () => {
-    render(<App />)
-    await waitFor(() => expect(screen.getByTestId('cam-workspace-host')).toBeTruthy())
-    seedSelected3dGeometry()
-
-    // CAM active: F2 resolves the selected-geometry target and arms rename.
-    const inCam = pressKey('F2')
-    expect(inCam.defaultPrevented).toBe(true)
-
-    // Switch to the Model workspace (CAM host -> display:none, still mounted). The SAME F2, same
-    // selection -- only the active workspace changed -- must now be refused by the F-1 guard.
-    setWorkspace('part')
-    const inModel = pressKey('F2')
-    expect(inModel.defaultPrevented).toBe(false)
-
-    // Return to CAM: ownership comes BACK (not stuck off).
-    setWorkspace('cam')
-    expect(pressKey('F2').defaultPrevented).toBe(true)
-  }, 40_000)
-})
-
-// ---------------------------------------------------------------------------------------
-// F-2 -- Viewport Escape cancels a CAM face-select mode
-// ---------------------------------------------------------------------------------------
-
+// Owner 2026-10-28 F6 / WO-3463: Classic DesignTree's global F2 handler is deleted.
 describe('INT-15 F-2: Viewport Escape face-select cancel is workspace-scoped', () => {
   it('Escape cancels lay-on-face in CAM, but a suspended CAM host ignores Escape from the Model workspace', async () => {
     render(<App />)
-    await waitFor(() => expect(screen.getByTestId('cam-workspace-host')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('ui2-view').closest('.ui2-cam')!).toBeTruthy())
+    // the app opens on its Start window (a modal that keeps its own Escape): close it first
+    const start = screen.queryByTestId('ui2-start-window')
+    if (start) fireEvent.click(start.querySelector('[aria-label="Close"]')!)
     seedSelected3dGeometry()
 
     // Arm a CAM face-select mode through the REAL toolbar button (mock enterLayOnFaceMode is a
@@ -179,28 +156,5 @@ describe('INT-15 F-2: Viewport Escape face-select cancel is workspace-scoped', (
     // under the hidden host.
     pressKey('Escape')
     expect((cncInstance?.exitLayOnFaceMode.mock.calls.length ?? 0)).toBe(exitCallsAfterSwitch)
-  }, 40_000)
-})
-
-// ---------------------------------------------------------------------------------------
-// F-4 -- a CAM root modal stranded across a workspace switch
-// ---------------------------------------------------------------------------------------
-
-describe('INT-15 F-4: a CAM root modal is closed on a workspace switch (its Escape listener detaches)', () => {
-  it('opening a CAM modal in CAM then switching to Model closes it, so it no longer answers Escape', async () => {
-    render(<App />)
-    await waitFor(() => expect(screen.getByTestId('cam-workspace-host')).toBeTruthy())
-
-    act(() => { useCamStore.getState().openModal('sketch-entry') })
-    await waitFor(() => expect(useCamStore.getState().activeModal).toBe('sketch-entry'))
-
-    // Switch to the Model workspace WITHOUT closing it. The F-4 modal boundary (App.tsx) closes
-    // the stranded modal ON the switch, so its window Escape listener is gone.
-    setWorkspace('part')
-    expect(useCamStore.getState().activeModal).toBeNull()
-
-    // And Escape in the Model workspace finds no CAM modal to answer (nothing to assert re-opening).
-    pressKey('Escape')
-    expect(useCamStore.getState().activeModal).toBeNull()
   }, 40_000)
 })

@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // @vitest-environment jsdom
 //
 // WO-313 - the panel must agree with the engine.
@@ -39,12 +40,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { effectiveStockIdForCompute } from '../../store/stockAssignment'
 import { resolveStockOutlineMode, roughingScopeFallbackMessage } from '../../cam3d/integration/adaptive3dOperation'
 import type { ImportedGeometry, Project } from '../../types'
+import { openSection } from '../support/oneOpenSection'
 
-const EVIDENCE_DIR = join(process.cwd(), 'src', 'tests', 'evidence', 'WO-305')
+const EVIDENCE_DIR = join(process.cwd(), 'src', 'tests', 'fixtures', 'WO-305')
 const PROJECT_PATH = join(EVIDENCE_DIR, 'operator-adaptive-3d-refuses.camproject')
 
 function loadSampleMachineProject(): Project {
-  return JSON.parse(readFileSync(PROJECT_PATH, 'utf8')) as Project
+  return JSON.parse(readFileSync(fixturePath(PROJECT_PATH), 'utf8')) as Project
 }
 
 function activeOp(project: Project) {
@@ -97,7 +99,7 @@ const memStorage: Storage = {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: memStorage, configurable: true })
 
-const { PropertiesPanel } = await import('../../components/panels/PropertiesPanel')
+const { OperationPropertiesCard: PropertiesPanel } = await import('../../ui2/operation-card')
 const { useCamStore } = await import('../../store')
 
 /** Seeds the store with `geometry`, the fixture's setup/op (re-targeted at
@@ -152,7 +154,7 @@ afterEach(() => {
   delete (window as unknown as Record<string, unknown>).__cncViewport
 })
 
-const STORE_SOURCE = readFileSync(join(process.cwd(), 'src', 'store', 'index.ts'), 'utf8')
+const STORE_SOURCE = readFileSync(fixturePath(join(process.cwd(), 'src', 'store', 'index.ts')), 'utf8')
 
 /** Mirrors src/store/index.ts's own solidPartsOnStock filter - the ENGINE
  *  half of the gate WO-305/WO-313 fixed - using the SAME unmodified resolver
@@ -201,7 +203,8 @@ describe('WO-313 scenario A: a STEP part on the auto stock + one unlocked modele
 
     // WO-2007 round 3 (CS 21): no fallback notice row in Properties; the engine's console.warn
     // (store/index.ts, decision.reason) reports it.
-    expect(screen.getByTestId('props-adaptive3d-roughing-scope')).toBeTruthy()
+    openSection('opschema-group-geometry')
+    expect(screen.getByRole('radiogroup', { name: 'Roughing scope' })).toBeTruthy()
     expect(screen.queryByTestId('props-adaptive3d-scope-fallback')).toBeNull()
     expect(document.body.textContent).not.toContain('Clear all stock cannot run')
 
@@ -236,7 +239,8 @@ describe('WO-313 scenario B: two unlocked modeled bodies on the auto stock', () 
 
     // WO-2007 round 3 (CS 21): no fallback notice row in Properties; the engine's console.warn
     // (store/index.ts, decision.reason) reports it.
-    expect(screen.getByTestId('props-adaptive3d-roughing-scope')).toBeTruthy()
+    openSection('opschema-group-geometry')
+    expect(screen.getByRole('radiogroup', { name: 'Roughing scope' })).toBeTruthy()
     expect(screen.queryByTestId('props-adaptive3d-scope-fallback')).toBeNull()
     expect(document.body.textContent).not.toContain('Clear all stock cannot run')
 

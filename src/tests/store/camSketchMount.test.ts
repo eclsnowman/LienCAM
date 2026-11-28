@@ -132,7 +132,7 @@ interface Mount {
  *  grab-point derivation is shared verbatim between both concrete-host files. */
 function filletSketchArm(armLength: number): Sketch {
   return {
-    id: 'cam-s1', layerId: 'l',
+    id: 'cam-s1', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l',
     entities: [
       { id: 'fillet-a', kind: 'line', construction: false, start: { x: -armLength, y: 0 }, end: { x: 0, y: 0 } },
       { id: 'fillet-b', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 0, y: armLength } },
@@ -275,7 +275,7 @@ describe('SKC-46-R2: the CAM concrete host is real, not a substitution', () => {
 describe('WO SKC-57: two-pass GENEROUS pick (opt-in per call site) -- CAM host parity', () => {
   it('a lone line 3mm outside the tight radius still selects on a plain click (generous pointerup fallback)', () => {
     M = mount({
-      id: 'cam-s2', layerId: 'l',
+      id: 'cam-s2', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l',
       entities: [{ id: 'ln1', kind: 'line', construction: false, start: { x: -15, y: 20 }, end: { x: 15, y: 20 } }],
       constraints: [], dimensions: [], solveStatus: null,
     })
@@ -498,7 +498,7 @@ describe('SKC-46-R2: concrete-host matrix (CAM) -- small/large/remembered-oversi
 describe('SKC-46-R2: real preselection refusal gate (CAM concrete host)', () => {
   function collinearPairSketch(): Sketch {
     return {
-      id: 'cam-s1', layerId: 'l',
+      id: 'cam-s1', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l',
       entities: [
         { id: 'col-a', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 20, y: 0 } },
         { id: 'col-b', kind: 'line', construction: false, start: { x: 20, y: 0 }, end: { x: 40, y: 0 } },
@@ -529,7 +529,7 @@ describe('SKC-46-R2: real preselection refusal gate (CAM concrete host)', () => 
 
     it('a degenerate near-zero-length leg (len <= EPS_LEN) also refuses by name through this host', () => {
       M = mount({
-        id: 'cam-s1', layerId: 'l',
+        id: 'cam-s1', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l',
         entities: [
           { id: 'deg-a', kind: 'line', construction: false, start: { x: 0, y: 0 }, end: { x: 20, y: 0 } },
           // A degenerate zero-length "leg" at the shared corner (0,0)-(0,1e-9): trimSide's

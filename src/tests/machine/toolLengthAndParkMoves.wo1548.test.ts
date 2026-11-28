@@ -132,7 +132,7 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
             bridge: 'liencam-uccnc-bridge/0.4',
             capabilities: BRIDGE_CAPABILITIES,
             readOnly: false,
-            workOffsets: { current: boardOffsets(), profile: boardOffsets() },
+            workOffsets: { current: structuredClone(board), profile: boardOffsets() },
           },
         } as BridgeMessage)
       }
@@ -176,6 +176,11 @@ vi.mock('../../lib/machine/bridgeTransport', async (importOriginal) => {
             reply({ ok: false, at: null })
             return
           case 'setWorkOffset': {
+            if (answer.setWorkOffset === false) {
+              delete answer.setWorkOffset
+              reply({ ok: false, reason: 'Board refused restore', offset: null })
+              return
+            }
             const a = message.a as { wcs: string; x?: number; y?: number; z?: number }
             const row = board[a.wcs]
             board[a.wcs] = { x: a.x ?? row.x, y: a.y ?? row.y, z: a.z ?? row.z }
@@ -342,7 +347,8 @@ describe('WO-1548: the tool-length offset reaches the moves the board runs', () 
 
     expect(applyToolLengthOffset(12.5)).toBe(true)
     await vi.advanceTimersByTimeAsync(100)
-    expect(useMachineControl.getState().offsets.G54?.[2]).toBe(122.5)
+    expect(useMachineControl.getState().offsets.G54?.[2]).toBe(110)
+    expect(useMachineControl.getState().tlo).toBe(12.5)
 
     sent = []
     const offset = await settle(sendAppCommandAwait('G90 G0 Z5'))
@@ -356,7 +362,9 @@ describe('WO-1548: the tool-length offset reaches the moves the board runs', () 
     const cleared = await settle(sendAppCommandAwait('G49'))
     expect(cleared).toMatchObject({ ok: true })
     await vi.advanceTimersByTimeAsync(100)
-    expect(moveCalls()).toEqual([{ m: 'setWorkOffset', a: { wcs: 'G54', z: 110 } }])
+    // Owner 2026-11-17: G49 clears only the register, without board writes.
+    expect(moveCalls()).toEqual([])
+    expect(useMachineControl.getState().tlo).toBe(0)
     expect(useMachineControl.getState().offsets.G54?.[2]).toBe(110)
 
     sent = []
@@ -376,7 +384,9 @@ describe('WO-1548: the tool-length offset reaches the moves the board runs', () 
     expect(clearToolLengthOffset()).toBe(true)
     await vi.advanceTimersByTimeAsync(100)
 
-    expect(moveCalls()).toEqual([{ m: 'setWorkOffset', a: { wcs: 'G54', z: 110 } }])
+    // Owner 2026-11-17: G49 clears only the register, without board writes.
+    expect(moveCalls()).toEqual([])
+    expect(useMachineControl.getState().tlo).toBe(0)
     expect(textFrames()).toEqual([])
     // With nothing applied, G49 has nothing to take out and writes nothing.
     sent = []
@@ -391,7 +401,8 @@ describe('WO-1548: the tool-length offset reaches the moves the board runs', () 
     await vi.advanceTimersByTimeAsync(100)
 
     expect(applied).toMatchObject({ ok: true })
-    expect(moveCalls()).toEqual([{ m: 'setWorkOffset', a: { wcs: 'G54', z: 122.7 } }])
+    expect(moveCalls()).toEqual([])
+    expect(useMachineControl.getState().tlo).toBe(12.7)
     expect(textFrames()).toEqual([])
   })
 })
@@ -619,3 +630,73 @@ describe('WO-1548 fix: probe cycles on the native probe get past the touch pre-c
     }
   })
 })
+
+describe('rc1 F1: a tool length is a property of the tool, never of the active work offset', () => {
+  it('two tool lengths across G54 and G55 replace the register and leave all six offsets fixed', async () => {
+    await connectBridge()
+    const zOf = () => Object.fromEntries(
+      (['G54', 'G55', 'G56', 'G57', 'G58', 'G59'] as const).map((w) => [w, board[w].z]),
+    )
+    const settleWrites = async () => { for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(50) }
+
+    // Owner 2026-11-17: the register replaces every old work-offset fold.
+    useMachineControl.setState({ activeWcs: 'G55' })
+    expect(applyToolLengthOffset(0.803)).toBe(true)
+    await settleWrites()
+    expect(zOf()).toEqual({ G54: 110, G55: 110, G56: 0, G57: 0, G58: 0, G59: 0 })
+    expect(useMachineControl.getState().tlo).toBe(0.803)
+
+    // T6 replaces T1 in the register, independent of the selected WCS.
+    useMachineControl.setState({ activeWcs: 'G54' })
+    expect(applyToolLengthOffset(1.5)).toBe(true)
+    await settleWrites()
+    expect(zOf()).toEqual({ G54: 110, G55: 110, G56: 0, G57: 0, G58: 0, G59: 0 })
+    expect(useMachineControl.getState().tlo).toBe(1.5)
+
+    // Reapplying the same length sends no work-offset writes.
+    sent = []
+    expect(applyToolLengthOffset(1.5)).toBe(true)
+    await settleWrites()
+    expect(moveCalls()).toEqual([])
+
+    // G49 clears the register; all six work zeros remain fixed.
+    expect(clearToolLengthOffset()).toBe(true)
+    await settleWrites()
+    expect(zOf()).toEqual({ G54: 110, G55: 110, G56: 0, G57: 0, G58: 0, G59: 0 })
+  })
+
+  it('an unknown work offset does not prevent applying the separate tool length register', async () => {
+    await connectBridge()
+    const { G56: _unknown, ...reported } = useMachineControl.getState().offsets
+    useMachineControl.setState({ offsets: reported })
+    expect(applyToolLengthOffset(0.803)).toBe(true)
+    for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(50)
+    expect(moveCalls()).toEqual([])
+    expect(useMachineControl.getState().tlo).toBe(0.803)
+    expect(consoleText()).not.toContain('was not applied to G56')
+  })
+})
+
+it('app-issued bare G43 uses the spindle H and same-block Z uses the updated register', async () => {
+  await connectBridge()
+  const { useMachineToolTable } = await import('../../store/machineToolTableStore')
+  const machineId = controlMachine(useCamStore.getState()).id
+  const tools = useMachineToolTable.getState()
+  tools.recordProbedZ(machineId, 1, 10, 1)
+  tools.recordProbedZ(machineId, 6, 15, 2)
+  tools.setReference(machineId, 1)
+  useMachineControl.getState().setActiveTool(6)
+  expect(applyToolLengthOffset(2)).toBe(true)
+  const at = { ...machinePos }
+  expect(await settle(sendAppCommandAwait('G43'))).toMatchObject({ ok: true })
+  expect(useMachineControl.getState().tlo).toBe(5)
+  expect(machinePos).toEqual(at)
+  expect(await settle(sendAppCommandAwait('G44 H6'))).toMatchObject({ ok: true })
+  expect(useMachineControl.getState().tlo).toBe(-5)
+  expect(await settle(sendAppCommandAwait('G43 H0'))).toMatchObject({ ok: true })
+  expect(useMachineControl.getState().tlo).toBe(0)
+  expect(await settle(sendAppCommandAwait('G43 H6 G0 Z1'))).toMatchObject({ ok: true })
+  expect(machinePos.z).toBe(116)
+  expect(board).toEqual(boardOffsets())
+})
+

@@ -1,4 +1,5 @@
 import type { Sketch } from './types'
+import { makeSketchLayer } from './layers'
 
 // Blank sketch document for a fresh sketch-mode entry.
 //
@@ -11,13 +12,18 @@ import type { Sketch } from './types'
 // the store creates a "Sketch N" layer in the sketches container and passes
 // its id here, so the layer shows in the GEOMETRY panel immediately and the
 // bake on finish/exit has a concrete destination.
+//
+// WO-3357: a sketch holds many layers. The blank document starts with ONE
+// layer whose id is `layerId` (the 2D layer it bakes to) and makes it current.
 export function createBlankSketch(
   layerId: string,
   newId: () => string = () => crypto.randomUUID(),
+  layerName = 'Layer 1',
 ): Sketch {
   return {
     id: `sketch-${newId()}`,
-    layerId,
+    layers: [makeSketchLayer(layerId, layerName)],
+    currentLayerId: layerId,
     entities: [],
     constraints: [],
     dimensions: [],

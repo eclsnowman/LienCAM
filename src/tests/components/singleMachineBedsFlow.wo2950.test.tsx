@@ -1,3 +1,4 @@
+import { revealSetupDetails, setupControl } from '../support/newUiSetup'
 // @vitest-environment jsdom
 //
 // WO-2983 (WO-2950 plan): the operator's flow for two beds on one machine, on
@@ -18,9 +19,9 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   setItem: (key: string, value: string) => mem.set(key, String(value)),
 } })
 
-const { SetupModal } = await import('../../components/modals/SetupModal')
-const { PostProcessModal } = await import('../../components/modals/PostProcessModal')
-const { DesignTree } = await import('../../components/panels/DesignTree')
+const { SetupModal } = await import('../support/newUiSurfaces')
+const { PostProcessModal } = await import('../support/newUiSurfaces')
+const { DesignTree } = await import('../support/newUiSurfaces')
 const { useCamStore } = await import('../../store')
 const { postProject } = await import('../../lib/post/postProject')
 const { UCCNC_CONFIG } = await import('../../lib/post/dialects/uccnc')
@@ -88,9 +89,9 @@ function install(setups: Setup[], stocks: PhysicalStock[]): Project {
   return project
 }
 
-const offsetSelect = () => screen.getByTestId('stock-work-offset-select') as HTMLSelectElement
-const createButton = () => screen.getByRole('button', { name: /Create Setup/ }) as HTMLButtonElement
-const stockSelect = () => document.querySelector('select.wcs-stock-select') as HTMLSelectElement
+const offsetSelect = () => setupControl('stock-work-offset-select') as HTMLSelectElement
+const createButton = () => screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement
+const stockSelect = () => setupControl('setup-stock-select') as HTMLSelectElement
 
 let files: { name: string; parts: unknown[]; type: string }[]
 let pending: { parts: unknown[]; type: string }
@@ -123,6 +124,7 @@ describe('WO-2983 single-machine beds: Setup dialog', () => {
       [stock('stock-a', 'Sides blank', 0), stock('stock-b', 'Back blank', 300)])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
     act(() => { fireEvent.change(stockSelect(), { target: { value: 'stock-b' } }) })
 
     // A free slot is still preferred by default, and says nothing.
@@ -137,8 +139,8 @@ describe('WO-2983 single-machine beds: Setup dialog', () => {
     expect(screen.getByTestId('setup-shared-work-offset-note').textContent).toBe(
       'G54 is also used (stock Sides blank). That works when these setups post as separate files (one per setup); a combined program refuses it.',
     )
-    expect(createButton().disabled).toBe(false)
-    act(() => { fireEvent.change(screen.getByDisplayValue(/^Setup 2$/), { target: { value: 'Bed 2 - cabinet back' } }) })
+    expect((createButton().getAttribute('aria-disabled') === 'true')).toBe(false)
+    act(() => { fireEvent.change(setupControl('setup-name'), { target: { value: 'Bed 2 - cabinet back' } }) })
     act(() => { fireEvent.click(createButton()) })
 
     const saved = useCamStore.getState().project.setups
@@ -156,11 +158,12 @@ describe('WO-2983 single-machine beds: Setup dialog', () => {
     install([54, 55, 56, 57, 58, 59].map((offset, i) => bed(`bed-${i}`, `Bed ${i + 1}`, `stock-${i}`, i * 150, [`op-${i}`], offset)), stocks)
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
     act(() => { fireEvent.change(stockSelect(), { target: { value: 'stock-6' } }) })
     expect(Array.from(offsetSelect().options).every((o) => !o.disabled)).toBe(true)
     expect(offsetSelect().value).toBe('54')
     expect(screen.getByTestId('setup-shared-work-offset-note').textContent).toContain('stock Blank 1')
-    expect(createButton().disabled).toBe(false)
+    expect((createButton().getAttribute('aria-disabled') === 'true')).toBe(false)
     act(() => { fireEvent.click(createButton()) })
     const seventh = useCamStore.getState().project.setups[6]
     expect(seventh.wcs).toMatchObject({ fixtureOffset: 54, stockId: 'stock-6' })
@@ -170,6 +173,8 @@ describe('WO-2983 single-machine beds: Setup dialog', () => {
     install([bed('bed-1', 'Top', 'stock-a', 0, ['a1'])], [stock('stock-a', 'Sides blank', 0)])
     render(<SetupModal />)
     act(() => { useCamStore.getState().openModal('new-setup') })
+    revealSetupDetails()
+    fireEvent.change(offsetSelect(), { target: { value: '54' } })
     expect(offsetSelect().value).toBe('54')
     expect(screen.queryByTestId('setup-shared-work-offset-note')).toBeNull()
   })
@@ -182,7 +187,7 @@ describe('WO-2983 single-machine beds: tree selection', () => {
     act(() => { useCamStore.getState().setActiveSetup('bed-1'); useCamStore.getState().setActiveOperation('a2') })
     const before = JSON.stringify(useCamStore.getState().project.stocks)
     render(<DesignTree />)
-    const header = screen.getByText('Bed 2 - cabinet back').closest('.tree-setup-header') as HTMLElement
+    const header = screen.getByText('Bed 2 - cabinet back').closest('[data-testid^="browser-row-"]') as HTMLElement
     act(() => { fireEvent.click(header) })
     expect(useCamStore.getState().project.activeSetupId).toBe('bed-2')
     expect(useCamStore.getState().project.activeOperationId).toBeNull()
@@ -193,11 +198,11 @@ describe('WO-2983 single-machine beds: tree selection', () => {
 describe('WO-2983 single-machine beds: Post Process separate files', () => {
   function openPost() {
     render(<PostProcessModal />)
-    act(() => useCamStore.getState().openModal('post-process'))
+    openPostCard()
     const context = screen.getByTestId('post-include-context-row').querySelector('input') as HTMLInputElement
     if (context.checked) fireEvent.click(context)
     fireEvent.click(screen.getByRole('checkbox', { name: /^All operations/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Separate files (one per setup)' }))
+    fireEvent.click(screen.getByTestId('post-output-separate'))
   }
   const twoBeds = () => install(
     [bed('bed-1', 'Bed 1 - cabinet sides', 'stock-a', 0, ['a1', 'a2']), bed('bed-2', 'Bed 2 - cabinet back', 'stock-b', 300, ['b1'])],
@@ -223,7 +228,7 @@ describe('WO-2983 single-machine beds: Post Process separate files', () => {
   it('downloads each bed’s own setup sheet pair (no bed gets another bed’s program)', async () => {
     const project = twoBeds()
     openPost()
-    fireEvent.click(screen.getByTestId('post-download-setup-sheet'))
+    runPostCommand('post.setupSheet')
     await waitFor(() => expect(files).toHaveLength(4), { timeout: 15000 })
     const posted = postProject(project, project.setups, UCCNC_CONFIG, { mode: 'separate', pauseBetweenSetups: false, baseName: 'Cabinet', ext: 'nc' })
     expect(posted.ok).toBe(true)
@@ -239,26 +244,30 @@ describe('WO-2983 single-machine beds: Post Process separate files', () => {
   it('the scope tree paints the shared G54 as a conflict in Combined only, never in Separate', () => {
     twoBeds()
     openPost()
-    expect(document.querySelectorAll('.scope-conflict')).toHaveLength(0)
-    expect(document.querySelectorAll('.scope-conflict-note')).toHaveLength(0)
-    fireEvent.click(screen.getByRole('button', { name: /^Combined/ }))
-    expect(document.querySelectorAll('.scope-conflict')).toHaveLength(2)
-    const notes = Array.from(document.querySelectorAll('.scope-conflict-note')).map((n) => n.textContent)
+    fireEvent.click(screen.getByTestId('post-output-separate'))
+    expect(document.querySelectorAll('.ui2-post-scope-setup[data-conflict="true"]')).toHaveLength(0)
+    expect(document.querySelectorAll('.ui2-post-scope-note')).toHaveLength(0)
+    fireEvent.click(screen.getByTestId('post-output-combined'))
+    expect(document.querySelectorAll('.ui2-post-scope-setup[data-conflict="true"]')).toHaveLength(2)
+    const notes = Array.from(document.querySelectorAll('.ui2-post-scope-note')).map((n) => n.getAttribute('data-tooltip'))
     expect(notes).toHaveLength(2)
     expect(notes[0]).toMatch(/G54.*conflicts with.*Back blank/)
     expect(notes[1]).toMatch(/G54.*conflicts with.*Sides blank/)
-    fireEvent.click(screen.getByRole('button', { name: 'Separate files (one per setup)' }))
-    expect(document.querySelectorAll('.scope-conflict')).toHaveLength(0)
+    fireEvent.click(screen.getByTestId('post-output-separate'))
+    expect(document.querySelectorAll('.ui2-post-scope-setup[data-conflict="true"]')).toHaveLength(0)
   })
 
   it('exporting Bed 2 alone keeps the historical name; combined still refuses the shared G54', async () => {
     twoBeds()
     openPost()
-    fireEvent.click(document.querySelectorAll('.scope-setup-cb')[0])
+    // Rule 7 repin (11-05 kit move): the scope box is the kit Toggle, so the class sits on its wrapper and the test reads the checkbox inside.
+    fireEvent.click(document.querySelectorAll('.ui2-post-scope-row input[type="checkbox"]')[0])
     expect((screen.getAllByRole('textbox', { name: /^File name -/ }) as HTMLInputElement[]).map((f) => f.value))
       .toEqual(['Cabinet-G54.nc'])
-    fireEvent.click(document.querySelectorAll('.scope-setup-cb')[0])
-    fireEvent.click(screen.getByRole('button', { name: /^Combined/ }))
+    fireEvent.click(document.querySelectorAll('.ui2-post-scope-row input[type="checkbox"]')[0])
+    fireEvent.click(screen.getByTestId('post-output-combined'))
     await waitFor(() => expect(screen.getAllByText(/so one combined program cannot run them/i).length).toBeGreaterThan(0))
   })
 })
+
+const { openPostCard, runPostCommand } = await import('../support/newUiPost')

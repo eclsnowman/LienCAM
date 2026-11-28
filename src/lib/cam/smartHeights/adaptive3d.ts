@@ -120,9 +120,76 @@ function canonical(value: unknown): unknown {
   )
 }
 
+// P1-FREEZE: the height-plan preview fingerprints whole geometry entries
+// (mesh arrays included) on every project change, ~100 ms of main-thread work
+// each time. The answer is memoized on a key that names each large flat array
+// by a token and spells out everything else. As WO-3126 requires, identity only
+// selects a witness and never proves currency: each large array is compared
+// element by element with the copy taken when its token was issued, and any
+// in-place edit issues a new token. Comparing is far cheaper than serializing.
+const LARGE_ARRAY = 256
+const FINGERPRINT_MEMO_LIMIT = 512
+let nextArrayToken = 0
+type Witness = { readonly token: number; readonly copy: ArrayLike<unknown> }
+const arrayWitnesses = new WeakMap<object, Witness>()
+const fingerprintMemo = new Map<string, string>()
+
+function sameContent(live: ArrayLike<unknown>, copy: ArrayLike<unknown>): boolean {
+  if (live.length !== copy.length) return false
+  for (let index = 0; index < live.length; index++) if (!Object.is(live[index], copy[index])) return false
+  return true
+}
+
+function flatArrayToken(value: ArrayLike<unknown> & object, view: boolean): number | undefined {
+  // Plain arrays are tokenized only when every entry is a primitive, so a
+  // shallow copy witnesses all of their content.
+  if (!view) for (let index = 0; index < value.length; index++) {
+    const entry = value[index]
+    if (entry !== null && (typeof entry === 'object' || typeof entry === 'function')) return undefined
+  }
+  const known = arrayWitnesses.get(value)
+  if (known && sameContent(value, known.copy)) return known.token
+  const copy = view ? (value as unknown as { slice(): ArrayLike<unknown> }).slice() : Array.from(value)
+  const token = ++nextArrayToken
+  arrayWitnesses.set(value, { token, copy })
+  return token
+}
+
+function memoKey(value: unknown): string {
+  if (value === undefined) return 'u'
+  if (value === null) return 'n'
+  if (typeof value === 'string') return JSON.stringify(value)
+  if (typeof value === 'function') return 'f'
+  if (typeof value !== 'object') return `${typeof value}:${String(value)}`
+  const view = ArrayBuffer.isView(value)
+  if (view || Array.isArray(value)) {
+    const list = value as unknown as ArrayLike<unknown> & object
+    if (list.length >= LARGE_ARRAY) {
+      const token = flatArrayToken(list, view)
+      if (token !== undefined) return `#${token}/${list.length}${view ? 'v' : 'a'}`
+    }
+    return `[${Array.from(list, memoKey).join(',')}]`
+  }
+  return `{${Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, entry]) => `${JSON.stringify(key)}:${memoKey(entry)}`)
+    .join(',')}}`
+}
+
 /** Small deterministic identity used by Smart Height evidence and retained
  * material compatibility. It deliberately hashes values, not object identity. */
 export function smartHeightEvidenceFingerprint(value: unknown): string {
+  const key = memoKey(value)
+  const known = fingerprintMemo.get(key)
+  if (known !== undefined) return known
+  const fingerprint = hashEvidence(value)
+  if (fingerprintMemo.size >= FINGERPRINT_MEMO_LIMIT) fingerprintMemo.delete(fingerprintMemo.keys().next().value!)
+  fingerprintMemo.set(key, fingerprint)
+  return fingerprint
+}
+
+function hashEvidence(value: unknown): string {
   const text = JSON.stringify(canonical(value)) ?? 'undefined'
   let a = 0x811c9dc5
   let b = 0x9e3779b9

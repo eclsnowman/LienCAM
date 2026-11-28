@@ -387,6 +387,30 @@ describe('Sketch clipboard shared keyboard surface', () => {
     fixture.sketcher.dispose()
   })
 
+  it('Ctrl+D duplicates the selection in one step, selects the copy and leaves the clipboard alone', () => {
+    const fixture = keyboardFixture()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true }))
+    expect(fixture.getSketch().entities).toHaveLength(5)
+    expect(fixture.getSelection()).toHaveLength(2)
+    expect(fixture.beginStep).toHaveBeenCalledTimes(1)
+    expect(pasteSelection()).toBe(false) // nothing was copied
+    fixture.sketcher.dispose()
+  })
+
+  it('Ctrl+A selects every entity, and in a text field both keys stay the field\'s', () => {
+    const fixture = keyboardFixture()
+    const event = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(fixture.getSelection()).toHaveLength(fixture.getSketch().entities.length)
+    fixture.setSelection([])
+    const input = document.createElement('input'); document.body.appendChild(input)
+    for (const key of ['a', 'd']) input.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }))
+    expect(fixture.getSelection()).toHaveLength(0)
+    expect(fixture.getSketch().entities).toHaveLength(3)
+    fixture.sketcher.dispose()
+  })
+
   it('keeps typing fields native and gives legible empty-selection/empty-clipboard notices', () => {
     const fixture = keyboardFixture()
     const input = document.createElement('input')

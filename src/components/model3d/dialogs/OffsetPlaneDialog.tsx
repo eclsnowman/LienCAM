@@ -1,6 +1,13 @@
-import { useText } from '../../../i18n'
+import type { FeatureDag } from '../../../doc'
+import { useCommittedDialogSettings } from './committedSettings'
+import { textFor, useText } from '../../../i18n'
+import { Toggle } from '../../kit'
 import { useEffect, useMemo, useState } from 'react'
 import { DialogShell } from './DialogShell'
+import type { MessageKey } from '../../../notices/types'
+import { usePublishRunningCard } from '../runtime/runningCard'
+import { planeAngleHandleSpecs, planeHandleSpecs } from '../inview/handleSpec'
+const runtimeText = textFor('model-runtime.wo3300')
 
 export interface OffsetPlaneSourceOption {
   id: string
@@ -38,6 +45,7 @@ export type OffsetPlanePreviewState =
   | { status: 'refused'; message: string }
 
 export interface OffsetPlaneDialogProps {
+  settingsScope?: FeatureDag
   mode: 'create' | 'edit'
   sources: readonly OffsetPlaneSourceOption[]
   initialSourceId: string
@@ -61,6 +69,7 @@ export interface OffsetPlaneDialogProps {
 
 export function OffsetPlaneDialog(props: OffsetPlaneDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
+  const { initial, remember } = useCommittedDialogSettings(props.settingsScope, `offset-plane:${props.planeType ?? 'offset'}`, props.mode === 'edit')
   const TITLES: Record<ConstructionPlaneType, [string, string]> = {
   offset: [workbenchText('OffsetPlaneDialog.offsetPlane'), workbenchText('OffsetPlaneDialog.editOffsetPlane')],
   midplane: [workbenchText('OffsetPlaneDialog.midplane'), workbenchText('OffsetPlaneDialog.editMidplane')],
@@ -68,14 +77,14 @@ export function OffsetPlaneDialog(props: OffsetPlaneDialogProps) {
 }
   const [sourceId, setSourceId] = useState(props.initialSourceId)
   const [name, setName] = useState(props.initialName)
-  const [distanceText, setDistanceText] = useState(String(props.initialDistance))
-  const [flipNormal, setFlipNormal] = useState(props.initialFlipNormal)
+  const [distanceText, setDistanceText] = useState(() => initial('distanceText', String(props.initialDistance)))
+  const [flipNormal, setFlipNormal] = useState(initial('flipNormal', props.initialFlipNormal))
   const planeType: ConstructionPlaneType = props.planeType ?? 'offset'
   const [secondSourceId, setSecondSourceId] = useState(props.initialSecondSourceId ?? '')
-  const [angleText, setAngleText] = useState(String(props.initialAngleDeg ?? 30))
+  const [angleText, setAngleText] = useState(() => initial('angleText', String(props.initialAngleDeg ?? 30)))
   // the hinge choice: 'x', 'y', or 'axis:<axis datum id>'
   const [hingeChoice, setHingeChoice] = useState<string>(
-    props.initialHinge === 'axis' && props.initialHingeAxisId !== undefined ? `axis:${props.initialHingeAxisId}` : (props.initialHinge === 'y' ? 'y' : 'x'),
+    initial('hingeChoice', props.initialHinge === 'axis' && props.initialHingeAxisId !== undefined ? `axis:${props.initialHingeAxisId}` : (props.initialHinge === 'y' ? 'y' : 'x')),
   )
   const hinge: 'x' | 'y' | 'axis' = hingeChoice.startsWith('axis:') ? 'axis' : hingeChoice === 'y' ? 'y' : 'x'
   const hingeAxisId = hinge === 'axis' ? hingeChoice.slice('axis:'.length) : undefined
@@ -138,11 +147,70 @@ export function OffsetPlaneDialog(props: OffsetPlaneDialogProps) {
     try {
       const refusal = await props.onApply(valueOf())
       if (refusal !== undefined) setError(refusal)
-      else props.onClose()
+      else { remember({ distanceText, flipNormal, angleText, hingeChoice: hinge === 'y' ? 'y' : 'x' }); props.onClose() }
     } finally {
       setApplying(false)
     }
   }
+
+  // WO-3300: the same values and edits for the New UI's feature card (this dialog stays their owner)
+  const wb = (key: string): MessageKey => `sketch-and-model-workbench:OffsetPlaneDialog.${key}`
+  const sourceOptions = props.sources.map((source) => ({ value: source.id, label: source.label }))
+  const waitingFor = props.mode !== 'create' ? null
+    : sourceId.length === 0 ? workbenchText('OffsetPlaneDialog.pickSourceClickAPlanarModelFaceOrPlane')
+      : planeType === 'midplane' && secondSourceId.length === 0 ? workbenchText('OffsetPlaneDialog.pickPlanesClickTwoPlanarModelFacesOrPlanes') : null
+  usePublishRunningCard({
+    kind: 'offset-plane',
+    // In-view handles (B4): the signed distance as an arrow from the source plane
+    ...(planeType === 'offset' ? { handles: planeHandleSpecs({ fieldId: 'distance', label: workbenchText('ExtrudeDialog.distance'), value: distance, planeId: sourceId }) } : {}),
+    // (B4d): a plane at an angle about the source's own X or Y: the angle as an arc about that axis
+    ...(planeType === 'angle' && hinge !== 'axis' ? { handles: planeAngleHandleSpecs({ fieldId: 'angle', label: workbenchText('DraftDialog.angle'), value: angleDeg, planeId: sourceId, hinge }) } : {}),
+    applyBlocked: sourceId.length === 0 ? wb('chooseASourcePlane')
+      : planeType === 'midplane' && secondSourceId.length === 0 ? wb('chooseTheSecondPlane')
+        : name.trim().length === 0 ? wb('enterAPlaneName')
+          : !numberReady ? wb(planeType === 'angle' ? 'enterAnAngleInDegrees' : 'enterAFiniteSignedDistance')
+            : previewControlled && props.previewState?.status === 'pending' ? 'sketch-and-model-workbench:FilletDialog.updating' : undefined,
+    ...(waitingFor === null ? {} : { prompt: waitingFor }),
+    needsDialog: error !== null || previewRefusal !== null,
+    sections: [
+      {
+        id: 'input', caption: runtimeText('card.input'), fields: [
+          { kind: 'select', id: 'source', label: planeType === 'midplane' ? workbenchText('OffsetPlaneDialog.firstPlane') : workbenchText('OffsetPlaneDialog.sourcePlane'), value: sourceId, options: sourceOptions },
+          ...(planeType === 'midplane'
+            ? [{ kind: 'select' as const, id: 'secondSource', label: workbenchText('OffsetPlaneDialog.secondPlane'), value: secondSourceId, options: [
+              ...(secondSourceId.length === 0 ? [{ value: '', label: workbenchText('OffsetPlaneDialog.clickAFaceOrPlane') }] : []),
+              ...sourceOptions,
+            ] }]
+            : []),
+        ],
+      },
+      ...(planeType === 'offset'
+        ? [{ id: 'size', caption: runtimeText('card.size'), fields: [
+          { kind: 'number' as const, id: 'distance', label: workbenchText('OffsetPlaneDialog.signedDistanceMm'), value: Number.isFinite(distance) ? distance : null, quantity: 'length' as const },
+        ] }]
+        : planeType === 'angle'
+          ? [{ id: 'size', caption: runtimeText('card.size'), fields: [
+            { kind: 'number' as const, id: 'angle', label: workbenchText('OffsetPlaneDialog.angleDeg'), value: Number.isFinite(angleDeg) ? angleDeg : null, quantity: 'angle' as const },
+            { kind: 'select' as const, id: 'hinge', label: workbenchText('OffsetPlaneDialog.turnAbout'), value: hingeChoice, options: [
+              { value: 'x', label: workbenchText('OffsetPlaneDialog.theSourcePlaneSXAxis') },
+              { value: 'y', label: workbenchText('OffsetPlaneDialog.theSourcePlaneSYAxis') },
+              ...(props.axisOptions ?? []).map((option) => ({ value: `axis:${option.id}`, label: option.label })),
+            ] },
+          ] }]
+          : []),
+      { id: 'options', caption: runtimeText('card.options'), fields: [{ kind: 'toggle', id: 'flip', label: workbenchText('OffsetPlaneDialog.flipPlaneOrientation'), on: flipNormal }] },
+    ],
+    setField: (id, value) => {
+      if (id === 'source' && typeof value === 'string' && props.mode === 'create') { setSourceId(value); props.onSourceChange?.(value) }
+      else if (id === 'secondSource' && typeof value === 'string' && props.mode === 'create') { setSecondSourceId(value); props.onSecondSourceChange?.(value) }
+      else if (id === 'distance' && typeof value === 'number') setDistanceText(String(value))
+      else if (id === 'angle' && typeof value === 'number') setAngleText(String(value))
+      else if (id === 'hinge' && typeof value === 'string') setHingeChoice(value)
+      else if (id === 'flip') setFlipNormal(value === true)
+    },
+    apply: () => { void apply() },
+    cancel: props.onClose,
+  })
 
   return (
     <DialogShell
@@ -244,14 +312,8 @@ export function OffsetPlaneDialog(props: OffsetPlaneDialogProps) {
             </label>
           </>
         )}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <input
-            data-testid="offset-plane-flip-normal"
-            type="checkbox"
-            checked={flipNormal}
-            onChange={(event) => setFlipNormal(event.target.checked)}
-          />
-          {workbenchText('OffsetPlaneDialog.flipPlaneOrientation')}</label>
+        <Toggle inputTestId="offset-plane-flip-normal" ariaLabel={workbenchText('OffsetPlaneDialog.flipPlaneOrientation')}
+          label={workbenchText('OffsetPlaneDialog.flipPlaneOrientation')} on={flipNormal} onChange={setFlipNormal} />
         {(localError ?? error) !== null && (
           <div data-testid="offset-plane-error" style={{ color: 'var(--text-danger)' }}>{localError ?? error}</div>
         )}

@@ -14,6 +14,7 @@
 
 import { BvhKernel } from '../../../cam3d/kernel/bvhKernel'
 import type { GridSpec, PartMesh } from '../../../cam3d/kernel/types'
+import type { ToolpathMove } from '../types'
 import { surfaceHeightAt, type EngraveSurfaceField } from './surfaceFollow'
 
 /** A solid's triangles in the moves' world frame. */
@@ -40,6 +41,14 @@ export interface EngraveSurfaceSampling {
   measuredErrorMm: number
   /** False when MIN_SPACING_MM or MAX_SAMPLES stopped the refinement first. */
   withinTolerance: boolean
+  /** WO-3252: with a chosen target, the top of every OTHER solid on the same
+   *  grid (NaN where none lies). The field above follows the target alone;
+   *  this one only says where the tool would meet something else. */
+  checkField?: EngraveSurfaceField
+  /** WO-3252: those other solids' triangles, world frame, for the reach trim. */
+  checkMeshes?: EngraveSurfaceMesh[]
+  /** WO-3252: names of other solids that could not be read, so were not checked. */
+  checkUnread?: string[]
 }
 
 export const START_SPACING_MM = 1
@@ -140,6 +149,10 @@ export async function sampleEngraveSurface(input: {
   toleranceMm: number
   depthMm: number
   axialOffsetMm: number
+  /** WO-3252: the solids that are NOT the chosen target. Present only when a
+   *  target is chosen: `meshes` is then the target alone and these are sampled
+   *  onto the same grid as `checkField`, never into the followed surface. */
+  checkMeshes?: readonly EngraveSurfaceMesh[]
 }): Promise<EngraveSurfaceSampling> {
   const meshes = input.meshes.filter(mesh => mesh.positions.length >= 9 && mesh.indices.length >= 3)
   if (meshes.length === 0) throw new Error('There is no solid part to follow under the engraved paths.')
@@ -171,9 +184,13 @@ export async function sampleEngraveSurface(input: {
         if (!Number.isFinite(minZ)) {
           throw new Error('No part lies under the engraved paths, so there is no surface to follow.')
         }
+        const check = input.checkMeshes
+          ? await sampleCheckField(input.checkMeshes, fine, fieldRest)
+          : undefined
         return {
           field, minZ, maxZ: field.maxZ, spacingMm: fine.h,
           measuredErrorMm: gap, withinTolerance: gap <= tol,
+          ...(check ? { checkField: check.field, checkMeshes: check.meshes } : {}),
         }
       }
       h /= 2
@@ -183,4 +200,64 @@ export async function sampleEngraveSurface(input: {
     kernel.releaseCutter(cutter)
     kernel.releaseMesh(mesh)
   }
+}
+
+/** WO-3252: the other solids' top on exactly the grid the target was kept at. */
+async function sampleCheckField(
+  checkMeshes: readonly EngraveSurfaceMesh[],
+  grid: Grid,
+  fieldRest: Omit<EngraveSurfaceField, 'x0' | 'y0' | 'dx' | 'dy' | 'nx' | 'ny' | 'z' | 'maxZ'>,
+): Promise<{ field: EngraveSurfaceField; meshes: EngraveSurfaceMesh[] }> {
+  const meshes = checkMeshes.filter(mesh => mesh.positions.length >= 9 && mesh.indices.length >= 3)
+  if (meshes.length === 0) {
+    return { field: asField({ ...grid, z: new Float64Array(grid.z.length).fill(NaN) }, fieldRest), meshes }
+  }
+  const part = mergedPartMesh(meshes)
+  const floor = part.bounds.min[2] - 1
+  const kernel = new BvhKernel()
+  const mesh = kernel.uploadMesh(part)
+  const cutter = kernel.makeCutter({ kind: 'flat', diameter: PROBE_DIAMETER_MM })
+  try {
+    const region = {
+      minX: grid.x0, minY: grid.y0,
+      maxX: grid.x0 + (grid.nx - 1) * grid.h, maxY: grid.y0 + (grid.ny - 1) * grid.h,
+    }
+    const checked = await dropGridAt(kernel, mesh, cutter, region, grid.h, floor)
+    return { field: asField(checked, fieldRest), meshes }
+  } finally {
+    kernel.releaseCutter(cutter)
+    kernel.releaseMesh(mesh)
+  }
+}
+
+/** WO-3252: where a surface-following path would meet a solid that is not its
+ *  target. Every move is walked from the one before it at the grid spacing;
+ *  the first point whose tool tip lies below another solid's top there (by
+ *  more than the tolerance) is returned. That is a target covered by another
+ *  solid, or a path that would cut into a neighbour. The check reads the tool
+ *  tip only, inside the sampled region; the shank and holder are the reach
+ *  trim's (the same solids ride to it as the clearance part). */
+export function engraveCheckContact(
+  moves: readonly ToolpathMove[],
+  checkField: EngraveSurfaceField,
+  toleranceMm: number,
+): { x: number; y: number; z: number; solidZ: number } | undefined {
+  const tol = toleranceMm > 0 ? toleranceMm : 0.01
+  const step = Math.max(Math.min(checkField.dx, checkField.dy) / 2, 1e-3)
+  const probe = (x: number, y: number, z: number) => {
+    const solidZ = surfaceHeightAt(checkField, x, y)
+    return Number.isFinite(solidZ) && solidZ > z + tol ? { x, y, z, solidZ } : undefined
+  }
+  for (let i = 0; i < moves.length; i++) {
+    const to = moves[i]
+    const from = i > 0 ? moves[i - 1] : to
+    const length = Math.hypot(to.x - from.x, to.y - from.y)
+    const steps = Math.max(1, Math.ceil(length / step))
+    for (let k = i > 0 ? 1 : 0; k <= steps; k++) {
+      const t = k / steps
+      const hit = probe(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, from.z + (to.z - from.z) * t)
+      if (hit) return hit
+    }
+  }
+  return undefined
 }

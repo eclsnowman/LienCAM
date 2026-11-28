@@ -1,3 +1,7 @@
+import { machineSafeZ, machineVacuumCapability } from '../../types'
+import { machineTravel } from '../../types'
+import { withOutputSettingProjection } from './outputSettingProjection'
+import { machineControllerDefinition } from '../../types'
 /**
  * IMPORT A UCCNC `.pro` PROFILE INTO A MACHINE DEFINITION (WO-916 / WO-936).
  *
@@ -238,10 +242,9 @@ export function definitionOutputsFromSettings(
  * settings state no relay also comes back as itself - its list would be
  * empty, and absent and empty are the same answer to the resolver.
  *
- * A DEFINITION THAT ALREADY HAS A LIST gets the other half (WO-1703,
- * ADR-0049): `withRelaySettingsFromOutputs` writes the list's own port, pin,
- * negate and on-delay back into `settings`, so a re-pinned relay is not left
- * stating the import snapshot forever.
+ * A definition that already has a list keeps it as its authority. Relay cells
+ * are computed by `withRelaySettingsFromOutputs` for controller/export views;
+ * adoption drops the old stored cells (P3-19, ADR-0040).
  */
 export function withDerivedOutputs<T extends ControllerDefinition | undefined>(definition: T): T {
   if (definition === undefined || definition === null) return definition
@@ -249,100 +252,13 @@ export function withDerivedOutputs<T extends ControllerDefinition | undefined>(d
     const outputs = definitionOutputsFromSettings(definition)
     return outputs.length === 0 ? definition : { ...definition, outputs }
   }
-  return withRelaySettingsFromOutputs(definition) as T
+  return definition
 }
 
-/** The four UCCNC relay words an outputs-list entry can restate. */
-const RELAY_WORDS = ['M3', 'M4', 'M7', 'M8'] as const
-
-/** `settings` with `key` set to `value`, UNLESS it already reads that value -
- *  so a load that changes nothing hands back the same array, the identity
- *  `adoptMachineDocument` and its callers depend on. */
-function settingsWithDerivedValue(
-  settings: ControllerSetting[] | undefined,
-  key: string,
-  value: ControllerSettingValue,
-): ControllerSetting[] | undefined {
-  const current = controllerSettingValue(settings, 'uccnc', key)
-  if (current !== null && current.kind === value.kind && current.value === value.value) return settings
-  return withControllerSetting(settings, 'uccnc', key, value)
-}
-
-/**
- * THE OUTPUTS LIST IS THE WRITER; THESE `Spindlesetupsettings` KEYS ARE
- * DERIVED FROM IT, NEVER THE OTHER WAY ROUND (ADR-0049, WO-1703).
- *
- * `definitionOutputsFromSettings` reads a `.pro`'s relay keys into list
- * entries ONCE, at import; from there the list is the operator's, edited on
- * the Outputs area (`OutputsSection.tsx`, WO-1651) and no longer on a second
- * relay table (`SpindleSection.tsx`'s, deleted by this order). Without this,
- * re-pinning a relay there left `Spindlesetupsettings.M8relaypin` stating the
- * import snapshot forever, because `exportUccncProfile` asks `settings`
- * FIRST - the same trap `DefinitionFields.tsx` documents for a wire's own
- * polarity. So every relay word the list actually carries an entry for has
- * its port, pin, negate and on-delay written back into `settings`, which is
- * the one place the exported `.pro` reads them from.
- *
- * A WORD THE LIST HAS NO ENTRY FOR IS UNTOUCHED. An M3/M4 relay the profile
- * left unwired (`uccncProfileOutputs` skips a relay with no assigned pin) has
- * no list entry to restate it, so its keys stay exactly what the profile
- * said. `Spindlerelaysenabled` and `M9delay` stay settings-only: they are
- * not one entry's own fact.
- *
- * A DISABLED ENTRY STILL CARRIES ITS REAL PIN (`uccncProfileOutputs`), so the
- * restated port/pin is always the wiring, never a mask. `Floodmistrelaysenabled`
- * is restated from the M7/M8 entries' own `disabled` flags: UCCNC has ONE
- * switch for both, so it reads False only when every listed coolant relay is
- * disabled (a mixed list - one on, one off - exports True, the only way the
- * enabled one keeps switching under UCCNC). It is written only when that
- * answer differs from what the settings already say, and an absent key
- * already means "enabled", so a profile that never stated it is left as it
- * was.
- */
-export function withRelaySettingsFromOutputs(
-  definition: ControllerDefinition,
-): ControllerDefinition {
-  let settings = definition.settings
-  const outputs = definition.outputs ?? []
-  // The relay rows are the importer's own: M7/M8 carry the shared coolant
-  // switch, M3/M4 carry besideWord. An ordinary row an operator added on the
-  // same word (a dust shoe on M8) is never a relay (WO-1703 review).
-  const isRelayRow = (entry: (typeof outputs)[number], word: string): boolean =>
-    entry.onCode === word
-    && ((word === 'M7' || word === 'M8')
-      ? entry.sharedSwitch === UCCNC_COOLANT_RELAYS_SWITCH
-      : entry.besideWord === true)
-  const coolantRelays = outputs.filter((entry) => isRelayRow(entry, 'M7') || isRelayRow(entry, 'M8'))
-  if (coolantRelays.length > 0) {
-    const enabled = coolantRelays.some((entry) => entry.disabled !== true)
-    const statedEnabled = !uccncSpindleSetupSaysNo(definition, 'Floodmistrelaysenabled')
-    if (enabled !== statedEnabled) {
-      settings = withControllerSetting(
-        settings, 'uccnc', 'Spindlesetupsettings.Floodmistrelaysenabled', { kind: 'boolean', value: enabled },
-      )
-    }
-  }
-  for (const word of RELAY_WORDS) {
-    // A record saved before the stamps existed has unmarked relay rows, listed
-    // first by the importer: fall back to the first row on that word.
-    const output = outputs.find((entry) => isRelayRow(entry, word))
-      ?? (outputs.some((entry) => entry.sharedSwitch !== undefined || entry.besideWord !== undefined)
-        ? undefined
-        : outputs.find((entry) => entry.onCode === word))
-    if (!output) continue
-    const stem = `Spindlesetupsettings.${word}relay`
-    settings = settingsWithDerivedValue(settings, `${stem}port`, { kind: 'number', value: output.pin.port })
-    settings = settingsWithDerivedValue(settings, `${stem}pin`, { kind: 'number', value: output.pin.pin })
-    if (output.pin.negate !== null) {
-      settings = settingsWithDerivedValue(
-        settings, `${stem}pinnegate`, { kind: 'boolean', value: output.pin.negate },
-      )
-    }
-    settings = settingsWithDerivedValue(
-      settings, `Spindlesetupsettings.${word}ondelay`, { kind: 'number', value: output.onDelayMs ?? 0 },
-    )
-  }
-  return settings === definition.settings ? definition : { ...definition, settings }
+/** A computed controller/export view of the one output list (P3-19).
+ * Do not persist this projection; adoption removes the old relay cells. */
+export function withRelaySettingsFromOutputs(definition: ControllerDefinition): ControllerDefinition {
+  return withOutputSettingProjection(definition)
 }
 
 /** The pin a mapped accessory's on-word switches on this machine, read from the
@@ -2477,6 +2393,17 @@ const importedUccncControllerBoards = new WeakMap<
   MachineControllerBoard | null
 >()
 
+/** The slowest stated linear-axis Velocity is the imported machine rapid,
+ * in units/min. Missing/invalid keys must not promote editor defaults to facts. */
+function uccncProfileRapid(definition: ControllerDefinition | null | undefined): number | null {
+  const speeds = (definition?.axes ?? [])
+    .filter((axis) => axis.enabled && (axis.axis === 'X' || axis.axis === 'Y' || axis.axis === 'Z')
+      && definitionStatesKey(definition, 'uccnc', `${axisSection(axis.axis)}.Velocity`))
+    .map((axis) => axis.maxVelocity)
+    .filter((speed) => Number.isFinite(speed) && speed > 0)
+  return speeds.length > 0 ? Math.min(...speeds) : null
+}
+
 export function withImportedUccncToolSetter<T extends MachineConfig>(
   machine: T,
   toolSetter: Partial<Vec3> | null,
@@ -2498,7 +2425,9 @@ export function withImportedUccncToolSetter<T extends MachineConfig>(
     next = { ...machine, probing: probing as MachineProbeDefaults }
   }
 
-  const definition = machine.controllerDefinition
+  const definition = machineControllerDefinition(machine)
+  const rapid = uccncProfileRapid(definition)
+  if (rapid !== null) next = { ...next, rapidRate: rapid }
   if (!definition || !importedUccncControllerBoards.has(definition)) return next
   const imported = importedUccncControllerBoards.get(definition) ?? null
   return withUccncBoardDeviceType(next, imported?.deviceType ?? null) as T
@@ -2537,6 +2466,8 @@ export function unimportedUccncProfileFields(result: ProfileImportResult): strin
   for (const axis of definition.axes) {
     const section = axisSection(axis.axis)
     for (const key of IMPORTED_AXIS_KEYS) {
+      // UCCNC writes Slaveaxis only for master axes X/Y/Z.
+      if (key === 'Slaveaxis' && !['X', 'Y', 'Z'].includes(axis.axis)) continue
       const full = `${section}.${key}`
       if (!definitionStatesKey(definition, 'uccnc', full)) gaps.add(full)
     }
@@ -3120,6 +3051,14 @@ export const PROFILE_STALE_BRIDGE_REPLY_LOG =
  * the SAME machine between the report and the agreement - so the id check and
  * this one are both kept, and both are checked at the moment of writing.
  */
+/** Actual travel for the record being compared, using its stated authority. */
+function profileTargetTravel(target: ProfilePreviewTarget | null | undefined) {
+  if (!target) return null
+  if (!target.controllerDefinition && !target.grblSettings) return target.travel ?? null
+  return machineTravel({ ...target, controller: target.controller ?? 'uccnc',
+    controllerDefinition: target.controllerDefinition ?? undefined, travel: target.travel ?? undefined })
+}
+
 export function profileRecordFingerprint(
   target: ProfilePreviewTarget | null | undefined,
 ): string {
@@ -3127,6 +3066,7 @@ export function profileRecordFingerprint(
     controllerDefinition: target?.controllerDefinition ?? null,
     controllerBoard: target?.controllerBoard ?? null,
     travel: target?.travel ?? null,
+    rapidRate: target?.rapidRate ?? null,
     toolSetter: target?.probing?.toolSetter ?? null,
     unsentSettings: target?.unsentSettings ?? null,
     coolantCapability: target?.coolantCapability ?? null,
@@ -3287,10 +3227,13 @@ export interface ProfileReplacement {
  *  `MachineConfig` rather than the whole thing, so this file keeps knowing
  *  nothing about CAM. */
 export interface ProfilePreviewTarget {
+  controller?: ControllerType
+  grblSettings?: MachineConfig['grblSettings']
+  rapidRate?: number
   name?: string
   controllerBoard?: MachineControllerBoard | null
   controllerDefinition?: ControllerDefinition | null
-  travel?: { x: number; y: number; z: number } | null
+  travel?: MachineConfig['travel'] | null
   probing?: Pick<MachineProbeDefaults, 'toolSetter'> | null
   /**
    * Confirm replaces this container wholesale, so it is part of what an import
@@ -3422,8 +3365,8 @@ const ABSENT = 'not in this machine'
 /** The profile carries no such axis or key, so importing would drop one. */
 const GONE = 'not in this profile'
 
-const fmtNum = (n: number): string =>
-  Number.isFinite(n) ? String(Number(n.toFixed(6))) : String(n)
+const fmtNum = (n: number | undefined): string =>
+  typeof n === 'number' && Number.isFinite(n) ? String(Number(n.toFixed(6))) : ABSENT
 
 const fmtBool = (b: boolean): string => (b ? 'yes' : 'no')
 
@@ -4306,8 +4249,14 @@ export function previewProfileChanges(
     }
   }
 
-  const before = current?.controllerDefinition ?? null
+  const before = current ? machineControllerDefinition({ controller: current.controller ?? 'uccnc',
+    controllerDefinition: current.controllerDefinition ?? undefined, grblSettings: current.grblSettings }) ?? null : null
   const after = reply.definition
+  const rapid = uccncProfileRapid(after)
+  if (rapid !== null) {
+    pushChange(changes, 'machine.rapidRate', 'Machine', 'rapid (units/min)',
+      current?.rapidRate === undefined ? ABSENT : fmtNum(current.rapidRate), fmtNum(rapid))
+  }
   const controllerBoard = reply.controllerBoard === undefined
     ? current?.controllerBoard ?? null
     : reply.controllerBoard
@@ -4333,13 +4282,14 @@ export function previewProfileChanges(
   // Travel first: it is the number a person recognises their own machine by,
   // and importing a profile whose soft limits are 0 would silently shrink it.
   // Shown, so that is a decision rather than a surprise.
-  const travelBefore = current?.travel ?? null
-  if (reply.travel) {
+  const travelBefore = profileTargetTravel(current)
+  const travelAfter = reply.travel ? machineTravel({ controller: 'uccnc', controllerDefinition: after, travel: reply.travel }) : null
+  if (travelAfter) {
     for (const ax of ['x', 'y', 'z'] as const) {
       pushChange(
         changes, `travel.${ax}`, 'Machine', `${ax.toUpperCase()} travel`,
         travelBefore ? fmtNum(travelBefore[ax]) : ABSENT,
-        fmtNum(reply.travel[ax]),
+        fmtNum(travelAfter[ax]),
       )
     }
   }
@@ -4493,12 +4443,17 @@ export function previewProfileChanges(
   // in profile order, then append current-only keys that the import removes.
   const settingId = (setting: ControllerSetting): string =>
     `${setting.controller}:${setting.key.toLowerCase()}`
-  const settingsBefore = new Map((before?.settings ?? []).map((setting) => [
-    settingId(setting), setting,
-  ] as const))
-  const settingsAfter = new Map((after.settings ?? []).map((setting) => [
-    settingId(setting), setting,
-  ] as const))
+  // Safe Z has one semantic row even when the current machine stores its app
+  // key and the imported controller file spells the same fact as an alias.
+  const settingCells = (definition: ControllerDefinition | null, controller: ControllerType) => {
+    const settings = (definition?.settings ?? []).filter(s =>
+      s.key.toLowerCase() !== LIENCAM_SAFE_Z_KEY.toLowerCase() && s.key.toLowerCase() !== UCCNC_SAFE_Z_KEY.toLowerCase())
+    const safeZ = machineSafeZ({ controller, controllerDefinition: definition ?? undefined })
+    if (safeZ) settings.push({ controller: 'uccnc', key: UCCNC_SAFE_Z_KEY, value: { kind: 'number', value: safeZ.z } })
+    return settings
+  }
+  const settingsBefore = new Map(settingCells(before, current?.controller ?? 'uccnc').map(setting => [settingId(setting), setting] as const))
+  const settingsAfter = new Map(settingCells(after, 'uccnc').map(setting => [settingId(setting), setting] as const))
   const settingIds = [
     ...settingsAfter.keys(),
     ...[...settingsBefore.keys()].filter((id) => !settingsAfter.has(id)),
@@ -4518,7 +4473,7 @@ export function previewProfileChanges(
     )
   }
 
-  const vacuum = current?.coolantCapability?.vacuum
+  const vacuum = machineVacuumCapability({ controllerDefinition: before ?? undefined, coolantCapability: current?.coolantCapability })
   if (vacuum && typeof vacuum === 'object') {
     const describe = (definition: ControllerDefinition | null | undefined): string => {
       const relay = vacuumRelayFromUccncDefinition(definition, vacuum.onCode)
@@ -4605,7 +4560,7 @@ export function previewProfileChanges(
     translationOnlyCount: pinRows.filter((r) => r.translationOnly).length,
     ...replacementMarks,
     definition: after,
-    travel: reply.travel,
+    travel: travelAfter,
     controllerBoard,
     toolSetter,
     unsent: reply.unsent ?? [],
@@ -5024,9 +4979,8 @@ export function describeProfilePreviewMismatch(args: {
 // EVERYTHING THIS PRODUCES IS A GUESS AND IS LABELLED ONE. `verified` is the
 // literal type `false` on the candidate and on every single field inside it,
 // so no code path anywhere can hand this to a surface with a value flipped
-// true. That is not ceremony: `verified` is what stands between a generated
-// file and a 24,000 RPM spindle (vfdDefinition.ts, rule 1), and a wrong VFD
-// register does not fail loudly - it spins a spindle at the wrong speed.
+// true. These are import provenance markers, not a spindle-on gate. A wrong
+// VFD register can spin a spindle at the wrong speed.
 //
 // WHAT THE PROFILE ACTUALLY KNOWS, AND WHAT IT CANNOT KNOW.
 // The Modbus table describes HOW UCCNC TALKS TO THE DRIVE - the port, the

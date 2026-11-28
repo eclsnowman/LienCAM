@@ -218,6 +218,9 @@ describe('JogPanel Safe Z button', () => {
     useCamStore.getState().newProject()
     selectTier1MotionFixture()
     useMachineActions.setState({ byMachine: {} })
+    // WO-1670 (ddbaf27dfe): Safe Z lives on the machine, not byMachine.
+    // Clear its actual carrier for this absent-value fixture.
+    saveParkMachineRecord(withMachineSafeZ(parkCarrierMachine(useCamStore.getState()), null))
     const pending = connectMachine('simulator', 115200)
     await vi.advanceTimersByTimeAsync(300)
     await pending
@@ -236,6 +239,8 @@ describe('JogPanel Safe Z button', () => {
   })
 
   it('is disabled until a safe Z exists, enabled homed + idle with one set', () => {
+    // the sample machine ships with a safe Z (WO-3353): clear it for the no-safe-Z half
+    act(() => saveParkMachineRecord(withMachineSafeZ(parkCarrierMachine(useCamStore.getState()), null)))
     render(<JogPanel />)
     const btn = screen.getByTestId('control-safez') as HTMLButtonElement
     expect(btn.disabled).toBe(true) // no safe Z configured

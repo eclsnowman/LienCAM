@@ -14,7 +14,7 @@ function point(id: string, x: number, y: number): SketchEntity {
   return { id, kind: 'point', construction: false, at: { x, y } }
 }
 function sketch(entities: SketchEntity[], dimensions: SketchDimension[]): Sketch {
-  return { id: 's', layerId: 'l', entities, constraints: [], dimensions, solveStatus: null }
+  return { id: 's', layers: [{ id: 'l', name: 'Layer 1', color: '#4fc3f7', lineLook: 'solid', visible: true, locked: false }], currentLayerId: 'l', entities, constraints: [], dimensions, solveStatus: null }
 }
 
 describe('dimensionHitDistance (leader/extension/tick hit-test)', () => {

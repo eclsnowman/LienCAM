@@ -478,6 +478,16 @@ simulator's NML went dead - `stat.poll()` read all zeros (`task_state 0`,
 brought it back and the next runs passed. The cause is not known; the gateway
 talks to LinuxCNC only through its Python module, as Axis does.
 
+**Qualified (P0-289, 2026-11-24):** a dead `milltask` can also leave a
+plausible frozen status (`task_state 4`, homed, nonzero echo) while Docker
+reports running. The simulator smoke probe now requires a fresh NML command
+acknowledgement using the unchanged debug mask. Tier 2 checks it under the
+simulator lock before granting a turn; failure exits before reset or cleanup,
+with the stop/start recovery command. Tests never restart another holder's
+container. `spark-start.sh` bounds its probe and recreates unhealthy reused
+containers. The task exit's underlying cause remains unknown; see
+`docs/process/failures/2026-11-24-lcnc-sim-wedged-nml-reset-timeout.md`.
+
 ## Running it
 
 On the LinuxCNC PC, with LinuxCNC running:

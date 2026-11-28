@@ -1,6 +1,13 @@
+import { machineControllerDefinition } from '../../types'
+import { createStore, useStore, type StoreApi } from 'zustand'
+import { useLiveControlGates, type LiveControlGate } from './useLiveControlGates'
+import type { Ref } from 'react'
+import { LiveMachineText, fillMachineText } from './LiveMachineText'
+import { announceNoDatumOnce } from '../../lib/machine/noDatumAnnouncement'
 import { catalogChildren, liveCatalog } from './definition/catalogText'
-import { textFor, useText } from '../../i18n'
-const controlText = textFor('control-screens-not-probing')
+import { Toggle, fullTextTip } from '../kit'
+import { useText } from '../../i18n'
+import { controlText } from './controlText'
 
 // ControlPage - the machine-control workspace (MACHINE-CONTROL plan, stage 3).
 // Hosts the GRBL sender UI. Mounted lazily on first entry and then RETAINED
@@ -11,14 +18,15 @@ const controlText = textFor('control-screens-not-probing')
 // machine state, console with MDI. Jog, overrides, and program streaming
 // panels land in the next stages of docs/planning/MACHINE-CONTROL-PLAN.md.
 
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AlertTriangle, ChevronDown, ChevronUp, Plug, PlugZap, Settings, X } from 'lucide-react'
+import { memo, useLayoutEffect, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { AlertTriangle, ChevronDown, ChevronUp, Plug, PlugZap, Settings, X } from './controlIcons'
 import {
   controlMachine,
   machineSerialBaud,
   useCamStore,
 } from '../../store'
 import { useMachineControl, type MachineConsoleLine } from '../../store/machineControlStore'
+import { subscribeMachinePresentation } from '../../lib/machine/machinePresentation'
 import { isDemoBuild } from '../../lib/demoBuild'
 import {
   connectMachine,
@@ -47,6 +55,7 @@ import {
   workOffsetMarkerAttributes,
 } from './OffsetsPanel'
 import { usePanelCollapsed } from '../common/CollapsiblePanel'
+import { TabHeading } from '../../ui2/control/TabHeading'
 import { OffsetsWorkspace, OFFSETS_WORKSPACE_PANEL_KEY, OFFSETS_QUICK_PANEL_KEY, useOffsetsSplitPx } from './OffsetsWorkspace'
 import { ResizableSplit } from '../common/ResizableSplit'
 import { ToolsProbePanel } from './ToolsProbePanel'
@@ -56,8 +65,19 @@ import { ProbeRoutinesTab } from './ProbeRoutinesTab'
 import { CycleLogPanel } from './CycleLogPanel'
 import { SimulatedPartPanel } from './SimulatedPartPanel'
 import { ProgramPanel } from './ProgramPanel'
+import { isNewUiOn, subscribeNewUi } from '../../ui2/newUiSwitch'
+import { useControlView } from '../../store/slices/control'
+import { ControlRunLayout } from '../../ui2/control/ControlRunLayout'
+import { LayoutMenu } from '../../ui2/control-arrange/LayoutMenu'
+import { LoadedSetupLabel } from '../../ui2/control/LoadedSetupLabel'
+import { useRunFolds } from '../../ui2/control/useRunFolds'
+import { useConsoleScrollbar } from '../../ui2/control/useConsoleScrollbar'
+import { ConsoleHeightHandle, FoldedConsoleTitle, RunHeading, useConsoleHeight, useMachineBarTarget } from '../../ui2/control/RunParts'
+import { connectNoPortNote, connectPickPortNote } from '../../ui2/control/connectNotes'
+import { machineKey } from '../../store/slices/controlLayouts'
+import { createPortal } from 'react-dom'
 import { ControlStepRow, ControlTransportBar, type ControlView } from './ControlTransportBar'
-import { ToolGlance, toolDescription, useCurrentTool } from './ToolGlance'
+import { ToolGlance, ToolListUnitHead, toolDescription, useCurrentTool } from './ToolGlance'
 import {
   ControlCollapsedReadout,
   ControlPanelCollapseToggle,
@@ -80,10 +100,9 @@ import {
 } from '../../lib/machine/machineSession'
 import {
   authorize,
-  type OperatorAuthority,
   type OperatorAuthorityFacts,
 } from '../../lib/machine/operatorAuthority'
-import { Crosshair } from 'lucide-react'
+import { Crosshair } from './controlIcons'
 import { useDisplayUnits } from './useDisplayUnits'
 import { feedLabel, fmtMachineLength, fmtFeed, parseDimToMm, unitLabel, type Units } from '../../lib/ui/unitFormat'
 import {
@@ -97,7 +116,8 @@ import {
   useUiPrefs,
 } from '../../store/uiPrefs'
 import { programSplitGridStyle, useProgramPreviewPercent } from './ProgramDivider'
-import { NumCell } from './NumCell'
+import { LiveDroCell } from './LiveDroCell'
+import { useDroTimingProbe } from './useDroTimingProbe'
 import { PendantPanel } from './PendantPanel'
 import { controllerSurface } from '../../lib/machine/controllerSurface'
 import { backendDefinitionFor } from '../../lib/machine/backendRegistry'
@@ -106,12 +126,14 @@ import {
   enabledControlAxes,
   isRotaryAxis,
   type ControlAxis,
+  type MachineStatus,
 } from '../../lib/machine/controller'
 import { controllerDisplayName, isGrblFamily } from '../../lib/machine/machineChoice'
 import { controllerBoardName } from '../../lib/machine/controllerBoard'
 import {
   bridgeHostCapability,
   bridgeProcessStatus,
+  resetSupervisorQuiet,
   prepareHostedBridgeForConnect,
   takeBridgeConsoleLines,
   type BridgeProcessStatus,
@@ -222,64 +244,60 @@ function controlConsoleDisplayText(text: string, collapsed: boolean): string {
     : text
 }
 
-/** One console row. A row never changes after it is pushed, so memo by the
- *  line object skips every row that was already on screen. */
-const ControlConsoleRow = memo(function ControlConsoleRow({
-  line,
-  collapsed,
-}: {
-  line: MachineConsoleLine
-  collapsed: boolean
+/** Console publications append only their changed rows, without a React commit
+ * on the job-event task. Text uses DOM textContent, never interpreted markup. */
+const ControlConsoleLines = memo(function ControlConsoleLines({ collapsed, emptyText }: {
+  collapsed: boolean; emptyText: string
 }) {
-  return (
-    <div
-      className={`control-console-line control-console-${line.dir} ${
-        line.severity === 'error' ? 'control-console-error' : line.severity === 'warn' ? 'control-console-warn' : ''
-      }`}
-    >
-      <span className="control-console-dir">{line.dir === 'tx' ? '>' : '<'}</span>
-      {line.at === undefined ? null : (
-        <span
-          className="control-console-time"
-          style={{ color: 'var(--text-disabled)', flexShrink: 0, whiteSpace: 'nowrap' }}
-        >
-          {formatControlConsoleTime(line.at)}
-        </span>
-      )}
-      {/* WO-3087: a warning (the bridge's "program STOPPED by E-STOP") reads
-          as one - it printed in the plain row colour. */}
-      <span
-        className="control-console-text"
-        style={line.severity === 'warn' ? { color: 'var(--warning)' } : undefined}
-      >
-        {controlConsoleDisplayText(line.text, collapsed)}
-      </span>
-    </div>
-  )
-})
-
-/** WO-2257: the console rows render only when the console changes.
- *
- *  The Control page re-renders on every status frame - 40 a second while an
- *  axis moves - and the rows used to render with it, all 500 of them at the
- *  store's cap. On the mini PC that kept the renderer busy long enough that
- *  the held jog's keep-alive missed the bridge's 250 ms deadman and the jog
- *  stopped under Operator's finger (C-4, 2026-09-30). Same rows, same text, same
- *  times; they are just not rebuilt for a frame that did not touch them. */
-const ControlConsoleLines = memo(function ControlConsoleLines({
-  lines,
-  collapsed,
-}: {
-  lines: MachineConsoleLine[]
-  collapsed: boolean
-}) {
-  return (
-    <>
-      {(collapsed ? lines.slice(-1) : lines).map((line) => (
-        <ControlConsoleRow key={line.id} line={line} collapsed={collapsed} />
-      ))}
-    </>
-  )
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const host = ref.current!
+    const rows = new Map<number, { line: MachineConsoleLine; node: HTMLDivElement }>()
+    const empty = host.ownerDocument.createElement('div')
+    empty.className = 'panel-empty'
+    empty.textContent = emptyText
+    empty.addEventListener('pointerenter', () => fullTextTip({ currentTarget: empty } as unknown as React.PointerEvent<HTMLElement>))
+    const sync = () => {
+      const lines = useMachineControl.getState().consoleLines
+      const shown = collapsed ? lines.slice(-1) : lines
+      const ids = new Set(shown.map(line => line.id))
+      for (const [id, row] of rows) if (!ids.has(id)) { row.node.remove(); rows.delete(id) }
+      if (!shown.length) { if (empty.parentNode !== host) host.append(empty); return }
+      empty.remove()
+      let before = host.firstChild
+      for (const line of shown) {
+        let row = rows.get(line.id)
+        if (row && row.line !== line) { if (before === row.node) before = row.node.nextSibling; row.node.remove(); row = undefined }
+        if (!row) {
+          const node = host.ownerDocument.createElement('div')
+          node.className = `control-console-line control-console-${line.dir} ${line.severity === 'error' ? 'control-console-error' : line.severity === 'warn' ? 'control-console-warn' : ''}`
+          const direction = host.ownerDocument.createElement('span')
+          direction.className = 'control-console-dir'; direction.textContent = line.dir === 'tx' ? '>' : '<'
+          node.append(direction)
+          if (line.at !== undefined) {
+            const time = host.ownerDocument.createElement('span')
+            time.className = 'control-console-time'; time.textContent = formatControlConsoleTime(line.at)
+            Object.assign(time.style, { color: 'var(--text-disabled)', flexShrink: '0', whiteSpace: 'nowrap' })
+            node.append(time)
+          }
+          const text = host.ownerDocument.createElement('span')
+          text.className = 'control-console-text'; text.textContent = controlConsoleDisplayText(line.text, collapsed)
+          if (line.severity === 'warn') text.style.color = 'var(--warning)'
+          if (collapsed && line.text === SWITCHED_NO_DATUM_CONSOLE_TEXT) text.setAttribute('data-tooltip', SWITCHED_NO_DATUM_CONSOLE_TEXT)
+          else text.addEventListener('pointerenter', () => fullTextTip({ currentTarget: text } as unknown as React.PointerEvent<HTMLElement>))
+          node.append(text)
+          row = { line, node }; rows.set(line.id, row)
+        }
+        if (row.node !== before) host.insertBefore(row.node, before)
+        before = row.node.nextSibling
+      }
+    }
+    sync()
+    const off = subscribeMachinePresentation(useMachineControl, (next, previous) => { if (next.consoleLines !== previous.consoleLines) sync() })
+    return () => { off(); host.replaceChildren() }
+  }, [collapsed, emptyText])
+  // display:contents preserves the existing flex children in both console modes.
+  return <span ref={ref} style={{ display: 'contents' }} />
 })
 
 function clampW(v: number, min: number, max: number): number {
@@ -287,6 +305,7 @@ function clampW(v: number, min: number, max: number): number {
 }
 
 /** Drag handle for the Control-tab column widths (persisted in uiPrefs). */
+
 function ControlColResizer({ side }: { side: 'left' | 'right' }) {
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -345,11 +364,10 @@ interface PendingGoto {
 function DroAxisRow({
   axis,
   homed,
-  work,
   workUndefined,
-  machine,
   machineUndefined,
   zeroGate,
+  zeroRef,
   writeBusy,
   units,
   formatAxis,
@@ -358,17 +376,16 @@ function DroAxisRow({
 }: {
   axis: ControlAxis
   homed: boolean
-  work: number | null
   /** The reported work position remains the unhomed motion-entry source even
    *  while the display is dashed because the machine datum is unknown. */
   workUndefined: boolean
-  machine: number | null
   /** WO-994: this row's machine cell is dashed because there is NO DATUM yet,
    *  as opposed to dashed because nothing has reported at all. It is the only
    *  extra input the row needs to tell the two apart. */
   machineUndefined: boolean
   /** WO-1992: the operator authority table's zeroWorkAxis verdict. */
-  zeroGate: OperatorAuthority
+  zeroGate: LiveControlGate
+  zeroRef: Ref<HTMLButtonElement>
   /** WO-1042: an offset write on this machine is awaiting its receipt. Only
    *  one may be in flight, so the zero chip is dead until it lands. */
   writeBusy: boolean
@@ -378,86 +395,64 @@ function DroAxisRow({
   attemptSetDatum: (axis: ControlAxis, text: string) => boolean | void
 }) {
   useText('control-screens-not-probing')
-  /**
-   * WO-994 - Operator'S DISAMBIGUATION RULE, WRITTEN WHERE IT IS ENFORCED:
-   *
-   *     cell shows DASHES (undefined)  ->  typing SETS the machine position
-   *     cell shows a NUMBER (defined)  ->  typing is a GOTO
-   *
-   * DERIVED FROM THE DISPLAYED STATE, not from a mode flag, a modifier key or
-   * a second control: `machine === null` is exactly the condition `fmt` turns
-   * into '---', so this branch and the glyph on screen cannot disagree. The
-   * cell cannot mean both because it cannot show both.
-   *
-   * That is what removes the hazard, and the hazard was real: without this
-   * rule an operator could type a number meaning "you are here" and the
-   * machine would drive there instead. Under it that cannot happen - a
-   * machine that knows where it is shows a number, and a machine that does
-   * not shows dashes.
-   *
-   * `machineUndefined` separates the two reasons a cell can be dashed: no
-   * datum yet (typing establishes it) versus nothing reported at all (there
-   * is nothing to establish a datum FROM, so the cell stays inert - that is
-   * the pre-WO-994 `editable={machine !== null}` tie, kept for exactly the
-   * case it was right about).
-  */
-  const machineCellIsDatumEntry = machine === null && machineUndefined
+  // Dashes due to an unknown datum mean SET; known coordinates mean GOTO.
+  // A missing status alone never grants datum entry.
+  const machineCellIsDatumEntry = machineUndefined
   const machineCellIntent = machineCellIsDatumEntry
     ? controlText('ControlPage.text004', { value1: String(axis) })
     : controlText('ControlPage.text005', { value1: String(axis) })
-  // NumCell remounts its uncontrolled input whenever this string changes.
-  // Keep the affordances in the same dependency so a normal MOVE readout
-  // update cannot replace the titled input with a bare one.
-  const machineShown = formatAxis(machine, axis, units)
-  // WO-1136: NumCell deliberately has a narrow shared API and this work order
-  // owns only this screen. Keep the state-specific native title beside the
-  // state-specific commit routing instead of widening that shared component.
-  useEffect(() => {
-    const input = document.querySelector<HTMLInputElement>(
-      `[data-testid="control-dro-machine-${axis.toLowerCase()}"]`,
-    )
-    if (input) {
-      input.title = machineCellIntent
-      input.dataset.tooltip = machineCellIntent
+  const read = (frame: GotoFrame, status?: MachineStatus) => {
+    const state = useMachineControl.getState()
+    const position = status ? (frame === 'work' ? status.workPos : status.machinePos)
+      : frame === 'work' ? state.wpos : state.mpos
+    const value = pick(position, axisKey(axis))
+    const undefinedPosition = frame === 'work' ? workUndefined : machineUndefined
+    return {
+      shown: formatAxis(undefinedPosition ? null : value, axis, units),
+      editable: value !== null || (frame === 'machine' && machineCellIsDatumEntry),
     }
-  }, [axis, machineCellIntent, machineShown])
+  }
   return (
     <div className="control-dro-row" data-testid={`control-dro-${axis.toLowerCase()}`}>
-      <span
-        className={`control-dro-axis ${homed ? 'control-dro-axis-homed' : ''}`}
-        title={`${axis} ${homed ? controlText('ControlPage.text006') : controlText('ControlPage.text007')}`}
+      {/* Owner 11-18: the axis is a square tile that IS the labelled zero button (his references
+          1 and 2: "ZERO" on the axis key), never a lone 0 chip. The letter keeps the homed state. */}
+      <button
+        className="control-chip-btn control-dro-tile"
+        ref={zeroRef}
+        aria-disabled={writeBusy || undefined}
+        aria-label={controlText('ControlPage.text008', { value1: String(axis) })}
+        data-testid={`control-zero-${axis.toLowerCase()}`}
+        data-tooltip={zeroGate.refusal ?? controlText('ControlPage.text008', { value1: String(axis) })}
+        onClick={() => zeroWorkAxes([axis])}
       >
-        {axis}
-      </span>
-      <NumCell
+        <span
+          className={`control-dro-axis ${homed ? 'control-dro-axis-homed' : ''}`}
+          data-homed={homed || undefined}
+          data-tooltip={`${axis} ${homed ? controlText('ControlPage.text006') : controlText('ControlPage.text007')}`}
+        >
+          {axis}
+        </span>
+        <span className="control-dro-zero-label" aria-hidden="true">{controlText('ControlPage.zeroTile')}</span>
+      </button>
+      <LiveDroCell
         className="control-dro-work"
-        shown={formatAxis(workUndefined ? null : work, axis, units)}
-        editable={work !== null}
+        read={status => read('work', status)}
         testId={`control-dro-work-${axis.toLowerCase()}`}
+        ariaLabel={controlText('ControlPage.workCellLabel', { value1: String(axis) })}
         onCommit={(text) => attemptGoto('work', axis, text)}
       />
-      <NumCell
+      <LiveDroCell
         className="control-dro-machine"
-        shown={machineShown}
-        editable={machine !== null || machineCellIsDatumEntry}
-        placeholder={machineCellIntent}
+        read={status => read('machine', status)}
+        tooltip={machineCellIntent}
         testId={`control-dro-machine-${axis.toLowerCase()}`}
+        ariaLabel={controlText('ControlPage.machineCellLabel', { value1: String(axis) })}
         onCommit={(text) =>
           machineCellIsDatumEntry
             ? attemptSetDatum(axis, text)
             : attemptGoto('machine', axis, text)
         }
       />
-      <button
-        className="control-chip-btn"
-        disabled={zeroGate.disabled}
-        aria-disabled={writeBusy || undefined}
-        data-testid={`control-zero-${axis.toLowerCase()}`}
-        data-tooltip={zeroGate.refusal ?? controlText('ControlPage.text008', { value1: String(axis) })}
-        onClick={() => zeroWorkAxes([axis])}
-      >
-        0
-      </button>
     </div>
   )
 }
@@ -498,19 +493,18 @@ function DroAxisRow({
  */
 function GotoConfirmDialog({
   pending,
-  currentMm,
   units,
   onConfirm,
   onCancel,
 }: {
   pending: PendingGoto
-  currentMm: number | null
   units: Units
   onConfirm: (dontAskAgain: boolean) => void
   onCancel: () => void
 }) {
   useText('control-screens-not-probing')
   const [dontAskAgain, setDontAskAgain] = useState(false)
+  const currentMm = useMachineControl(s => pick(pending.frame === 'work' ? s.wpos : s.mpos, axisKey(pending.axis)))
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
@@ -557,13 +551,14 @@ function GotoConfirmDialog({
       >
         <div>{catalogChildren(controlText('ControlPage.text014', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000' }), { value1: frameLabel, value2: mdiEquivalent, value3: ' ' })}</div>
         <div style={{ marginTop: 8 }}>{catalogChildren(controlText('ControlPage.text016', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000', value3: '\u0000value3\u0000', value4: '\u0000value4\u0000', value5: '\u0000value5\u0000', value6: '\u0000value6\u0000', value7: '\u0000value7\u0000' }), { value1: pending.axis, value2: fmtAxis(currentMm, pending.axis, units), value3: shownUnit, value4: ' ', value5: fmtAxis(pending.targetMm, pending.axis, units), value6: shownUnit, value7: distanceMm === null ? '' : controlText('ControlPage.text015', { value1: String(fmtAxis(distanceMm, pending.axis, units)), value2: String(shownUnit) }) })}</div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
-          <input
-            type="checkbox"
-            checked={dontAskAgain}
-            data-testid="control-goto-confirm-suppress"
-            onChange={(e) => setDontAskAgain(e.currentTarget.checked)}
-          />{controlText('ControlPage.text017')}</label>
+        <div style={{ display: 'flex', alignItems: 'center', marginTop: 10 }}>
+          <Toggle
+            on={dontAskAgain}
+            label={controlText('ControlPage.text017')}
+            ariaLabel={controlText('ControlPage.text017')}
+            inputTestId="control-goto-confirm-suppress"
+            onChange={setDontAskAgain}
+          /></div>
       </div>
       <div
         className="modal-footer"
@@ -590,6 +585,59 @@ function pick(v: MachinePosition | null, axis: MachineAxisKey): number | null {
   return v?.[axis] ?? null
 }
 
+function PositionLiveRow({ units }: { units: Units }) {
+  const feedTemplate = controlText('ControlPage.text061', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' })
+  const spindleTemplate = controlText('ControlPage.text062', { value1: '\u0000value1\u0000' })
+  useText('control-screens-not-probing')
+  const overrides = useMachineControl((s) => s.overrides)
+  const offNominalOverrides = (
+    [
+      ['F', overrides.feed],
+      ['R', overrides.rapid],
+      ['S', overrides.spindle],
+    ] as const
+  )
+    .filter(([, value]) => value !== null && value !== 100)
+    .map(([letter, value]) => `${letter}${value}%`)
+  const parserModal = useMachineControl(s => s.parserModal)
+  return (
+    <div className="control-live-row">
+      <LiveMachineText read={s => fillMachineText(feedTemplate, { value1: s.feed === null ? '---' : fmtFeed(s.feed, units, 0), value2: feedLabel(units) })} />
+      <LiveMachineText read={s => fillMachineText(spindleTemplate, { value1: s.spindleRpm === null ? '---' : Math.round(s.spindleRpm) })} />
+      {offNominalOverrides.length > 0 && (
+        <span
+          className="control-override-flag"
+          data-testid="control-override-flag"
+          data-tooltip={controlText('ControlPage.text063')}
+        >
+          {offNominalOverrides.join(' ')}
+        </span>
+      )}
+      {/* the owner 11-20: no stray "mm" - only the modal fact that needs attention (incremental mode) */}
+      {parserModal?.distanceMode === 'incremental' && (
+        <span data-testid="control-modal-facts">G91!</span>
+      )}
+    </div>
+  )
+}
+
+function CompactPositionReadout({ axes: controlAxes, units, formatAxis, dashed }: {
+  axes: ControlAxis[]; units: Units; formatAxis: typeof fmtAxis; dashed: boolean
+}) {
+  useText('control-screens-not-probing')
+  const feedTemplate = controlText('ControlPage.text054', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' })
+  return (
+    <div className="control-live-row control-position-compact" data-testid="control-position-compact">
+      {controlAxes.map(axis => <LiveMachineText key={axis} positions read={s =>
+        `${axis} ${formatAxis(dashed ? null : pick(s.wpos, axisKey(axis)), axis, units)}${isRotaryAxis(axis) ? ' deg' : ''}`} />)}
+      <span>{unitLabel(units)}</span>
+      <LiveMachineText testId="control-position-compact-feed" read={s => fillMachineText(feedTemplate, {
+        value1: s.feed === null ? '---' : fmtFeed(s.feed, units, 0), value2: feedLabel(units),
+      })} />
+    </div>
+  )
+}
+
 /** WO-2062: Main's own Position (DRO) panel - the SAME component instance
  *  Main and the Probing screen both mount, never a copy or a restyle
  *  (COHESION-STANDARD 22; docs/design/PROBING-PAINT-BY-NUMBERS.md item 8).
@@ -607,35 +655,40 @@ function pick(v: MachinePosition | null, axis: MachineAxisKey): number | null {
  *  is real live data there regardless of homing state; only MACHINE needs a
  *  home reference. Set ONLY at the Probing mount site - Main's own mount
  *  keeps the default (false) and its behavior is unchanged. */
+
 export function PositionPanel({
   announceNoDatum = false,
   workLiveRegardlessOfHoming = false,
   twoDecimalMm = false,
-}: { announceNoDatum?: boolean; workLiveRegardlessOfHoming?: boolean; twoDecimalMm?: boolean } = {}) {
+  fold,
+}: {
+  announceNoDatum?: boolean; workLiveRegardlessOfHoming?: boolean; twoDecimalMm?: boolean
+  /** A host's own fold (Probing on a short window); the saved collapse is then left as it is. */
+  fold?: { folded: boolean; onToggle(): void }
+} = {}) {
   useText('control-screens-not-probing')
   // WO-2261 changes Control Main only; Probing shares this panel and keeps
   // the standard precision, independently of its live-before-homing policy.
   const formatAxis = twoDecimalMm ? fmtDroAxis : fmtAxis
   const machine = useCamStore(controlMachine)
-  const controlAxes = enabledControlAxes(machine.controllerDefinition)
+  const controlAxes = enabledControlAxes(machineControllerDefinition(machine))
   const phase = useMachineControl((s) => s.connectionPhase)
   const connectionKind = useMachineControl((s) => s.connectionKind)
-  const machineState = useMachineControl((s) => s.machineState)
-  const jobPhase = useMachineControl((s) => s.job.phase)
-  const mpos = useMachineControl((s) => s.mpos)
-  const wpos = useMachineControl((s) => s.wpos)
-  const feed = useMachineControl((s) => s.feed)
-  const spindleRpm = useMachineControl((s) => s.spindleRpm)
-  const overrides = useMachineControl((s) => s.overrides)
-  const offNominalOverrides = (
-    [
-      ['F', overrides.feed],
-      ['R', overrides.rapid],
-      ['S', overrides.spindle],
-    ] as const
-  )
-    .filter(([, value]) => value !== null && value !== 100)
-    .map(([letter, value]) => `${letter}${value}%`)
+  // Reconcile datum changes during partial homing without subscribing to positions.
+  useMachineControl(() => {
+    if (useMachineControl.getState().connectionPhase !== 'connected') return 0
+    const ctrl = getMachineController()
+    const resolved = ctrl.homedAxesThisSession?.() ?? null
+    const reported = ctrl.status().homed
+    const fallback = ctrl.homedThisSession()
+    return controlAxes.reduce((mask, axis, index) => {
+      const known = isRotaryAxis(axis) ? reported?.[axis] === true
+        : resolved === null ? fallback : resolved[axis] === true
+      // Unknown -> explicitly unhomed carries advice even when the known-axis bits stay zero.
+      const confirmedUnhomed = !isRotaryAxis(axis) && resolved?.[axis] === false
+      return mask | (known ? 1 << index : confirmedUnhomed ? 1 << (index + controlAxes.length) : 0)
+    }, 0)
+  })
   const activeWcs = useMachineControl((s) => s.activeWcs)
   const storedWorkOffsets = useCamStore((s) => s.machineWorkOffsets[controlMachine(s).id])
   const activeStoredWorkOffset = activeWcs ? storedWorkOffsets?.[activeWcs] : undefined
@@ -643,13 +696,13 @@ export function PositionPanel({
   // so mid-run it follows the last T word streamed instead of the $G report
   // (polled only between jobs; the 10-16 sweep caught chip T0 vs glance T2).
   const { currentTool: activeTool } = useCurrentTool()
-  const parserModal = useMachineControl((s) => s.parserModal)
   const homed = useMachineControl((s) => s.homed)
   const settings = useMachineControl((s) => s.settings)
   const units = useDisplayUnits()
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
   const unitsPref = useUiPrefs((s) => s.machineDisplayUnits)
-  const gotoSkipConfirm = useUiPrefs((s) => s.machineGotoSkipConfirm)
-  const positionPanelCollapsed = useControlPanelCollapsed('position')
+  const savedPositionCollapsed = useControlPanelCollapsed('position')
+  const positionPanelCollapsed = fold ? fold.folded : savedPositionCollapsed
   const [pendingGoto, setPendingGoto] = useState<PendingGoto | null>(null)
 
   const connected = phase === 'connected'
@@ -688,16 +741,16 @@ export function PositionPanel({
     () => machineWorkOffsetWriteInFlight(machineId),
   )
   // WO-1992: zero and Goto XY0 are rows of the operator authority table.
-  const authorityFacts: OperatorAuthorityFacts = {
-    connected,
-    machineState,
-    jobPhase,
-    estopLatched,
-    offsetWriteBusy,
-    mdiLine: '',
-  }
-  const zeroGate = authorize('zeroWorkAxis', authorityFacts)
-  const gotoGate = authorize('gotoWorkXY0', authorityFacts)
+  const liveGates = useLiveControlGates(() => {
+    const state = useMachineControl.getState()
+    const facts: OperatorAuthorityFacts = {
+      connected, machineState: state.machineState, jobPhase: state.job.phase,
+      estopLatched, offsetWriteBusy, mdiLine: '',
+    }
+    return { zero: authorize('zeroWorkAxis', facts), goto: authorize('gotoWorkXY0', facts) }
+  })
+  const zeroGate = liveGates.gate('zero')
+  const gotoGate = liveGates.gate('goto')
 
   /**
    * THE DASHED MACHINE READOUT IS DERIVED, NEVER SPECIAL-CASED (WO-985), AND
@@ -718,25 +771,30 @@ export function PositionPanel({
         + controlText('ControlPage.text021')
       : SWITCHED_NO_DATUM_CONSOLE_TEXT
     : null
-  const noDatumAnnounced = useRef<string | null>(null)
   useEffect(() => {
     if (!announceNoDatum) return
-    if (noDatumText === noDatumAnnounced.current) return
-    noDatumAnnounced.current = noDatumText
-    if (noDatumText) useMachineControl.getState().pushConsole('tx', noDatumText, 'info')
-  }, [announceNoDatum, noDatumText])
-  /** The machine-frame value the DRO may honestly show - `null`, which `fmt`
-   *  renders as dashes, when there is no datum behind it. That same null is
-   *  what routes a typed value to the datum seam instead of to a goto: see
-   *  `DroAxisRow`'s disambiguation rule, which reads the DISPLAYED state. */
-  const machineDro = (axis: MachineAxisKey, dashed: boolean): number | null =>
-    dashed ? null : pick(mpos, axis)
-  /** WO-2018: dashed per axis (`dashed`), the same as the machine column - an
-   *  axis Home All has already homed shows at once. */
-  const workDro = (axis: MachineAxisKey, dashed: boolean): number | null =>
-    workLiveRegardlessOfHoming
-      ? pick(wpos, axis)
-      : dashed ? null : pick(wpos, axis)
+    announceNoDatumOnce(machineId, noDatumText)
+  }, [announceNoDatum, machineId, noDatumText])
+  const droTimingRoot = useRef<HTMLDivElement>(null)
+  useDroTimingProbe(status => {
+    // Read the current sample after LiveDroCell's synchronous store writes;
+    // position changes no longer cause a PositionPanel React commit.
+    const state = useMachineControl.getState()
+    const dashed = (axis: string) => !state.homed
+      && !(droAxisHomed(axis as ControlAxis) && !isRotaryAxis(axis as ControlAxis))
+    return {
+      root: droTimingRoot.current,
+      axes: controlAxes,
+      mpos: status ? status.machinePos : state.mpos,
+      wpos: status ? status.workPos : state.wpos,
+      format: (value, axis) => formatAxis(value, axis as ControlAxis, units),
+      machineDashed: dashed,
+      workDashed: axis => !workLiveRegardlessOfHoming && dashed(axis),
+      mmPerUnit: units === 'inch' ? 25.4 : 1,
+      wcs: state.activeWcs,
+      storedOffset: state.activeWcs ? storedWorkOffsets?.[state.activeWcs]?.offset ?? null : null,
+    }
+  })
 
   // WO-1016: refusals live only in the console. Remember the last event so a
   // held condition cannot append the same line on every retry or rerender.
@@ -779,11 +837,12 @@ export function PositionPanel({
   /**
    * WO-303: every refusal, plus the live current-position read, lives here in
    * one place - reading `machineState` / `homed` / `mpos` / `wpos` / `envelope`
-   * fresh from this render's closure, never from anything captured earlier.
+   * fresh from the store when invoked, never from a render's position snapshot.
    * See ControlPage's original WO-303/WO-087 notes for the full rationale;
    * unchanged here, only relocated with the panel it drives.
    */
   const evaluateGoto = (frame: GotoFrame, axis: ControlAxis, targetMm: number): GotoEval => {
+    const { mpos, wpos, homed, machineState } = useMachineControl.getState()
     const ctrl = getMachineController()
     if (machineState === 'alarm') return { ok: false, reason: controlText('ControlPage.text023') }
     if (ctrl.hasActiveJob()) return { ok: false, reason: controlText('ControlPage.text024') }
@@ -912,7 +971,7 @@ export function PositionPanel({
     }
     if (heldByEstopLatch(frame, axis)) return false
 
-    if (gotoSkipConfirm) {
+    if (useUiPrefs.getState().machineGotoSkipConfirm) {
       if (!sendGoto(axis, result)) {
         setGotoRefusal(controlText('ControlPage.text035', { value1: String(axis), value2: String(frame) }))
         return false
@@ -934,6 +993,7 @@ export function PositionPanel({
     const valueMm = parseAxisValue(text, axis, units)
     if (!Number.isFinite(valueMm)) return false
 
+    const { mpos } = useMachineControl.getState()
     if (!mpos) {
       setGotoRefusal(
         controlText('ControlPage.text036', { value1: String(axis) }),
@@ -1008,39 +1068,32 @@ export function PositionPanel({
           {activeTool !== null && (
             <span className="control-tool-chip" data-testid="control-active-tool">{catalogChildren(controlText('ControlPage.text050', { value1: '\u0000value1\u0000' }), { value1: activeTool })}</span>
           )}
-          <span
+          {!newUi && <span
             className={`control-wcs-active ${activeWcs ? '' : 'control-wcs-unknown'}`}
             data-testid="control-active-wcs"
             {...workOffsetMarkerAttributes(activeStoredWorkOffset?.state)}
             data-tooltip={controlText('ControlPage.text051')}
           >
             {activeWcs ?? 'WCS?'}
-          </span>
+          </span>}
         </span>
         <ControlPanelCollapseToggle
           panel="position"
           testId="control-position-toggle"
           collapseTip={controlText('ControlPage.text052')}
           expandTip={controlText('ControlPage.text053')}
+          fold={fold}
         />
       </div>
       {positionPanelCollapsed ? (
         <div className="panel-body">
-          <div className="control-live-row control-position-compact" data-testid="control-position-compact">
-            {controlAxes.map((axis) => (
-              <span key={axis}>
-                {axis} {formatAxis(workDro(axisKey(axis), machineCoordsUnknown), axis, units)}
-                {isRotaryAxis(axis) ? ' deg' : ''}
-              </span>
-            ))}
-            <span>{unitLabel(units)}</span>
-            <span data-testid="control-position-compact-feed">{catalogChildren(controlText('ControlPage.text054', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }), { value1: feed === null ? '---' : fmtFeed(feed, units, 0), value2: feedLabel(units) })}</span>
-          </div>
+          <CompactPositionReadout axes={controlAxes} units={units} formatAxis={formatAxis}
+            dashed={machineCoordsUnknown && !workLiveRegardlessOfHoming} />
         </div>
       ) : (
-      <div className="panel-body">
+      <div className="panel-body control-dro-body" ref={droTimingRoot}>
         <div className="control-dro-head">
-          <span className="control-dro-axis" />
+          <span className="control-dro-tile-head" />
           <span className="control-dro-work">{catalogChildren(controlText('ControlPage.text056', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }), { value1: unitLabel(units), value2: controlAxes.some(isRotaryAxis) ? controlText('ControlPage.text055') : '' })}</span>
           <span
             className="control-dro-machine"
@@ -1056,10 +1109,8 @@ export function PositionPanel({
                 : undefined
             }
           >{controlText('ControlPage.text060')}</span>
-          <span />
         </div>
         {controlAxes.map((axis) => {
-          const key = axisKey(axis)
           const axisHomed = droAxisHomed(axis)
           const axisDashed = machineCoordsUnknown && !(axisHomed && !isRotaryAxis(axis))
           return (
@@ -1067,11 +1118,10 @@ export function PositionPanel({
               key={axis}
               axis={axis}
               homed={axisHomed}
-              work={pick(wpos, key)}
-              workUndefined={workDro(key, axisDashed) === null}
-              machine={machineDro(key, axisDashed)}
+              workUndefined={!workLiveRegardlessOfHoming && axisDashed}
               machineUndefined={axisDashed}
               zeroGate={zeroGate}
+              zeroRef={liveGates.bind('zero', gate => gate.refusal ?? controlText('ControlPage.text008', { value1: String(axis) }))}
               writeBusy={offsetWriteBusy}
               units={units}
               formatAxis={formatAxis}
@@ -1083,47 +1133,25 @@ export function PositionPanel({
         {pendingGoto && (
           <GotoConfirmDialog
             pending={pendingGoto}
-            currentMm={
-              pendingGoto.frame === 'work'
-                ? pick(wpos, axisKey(pendingGoto.axis))
-                : pick(mpos, axisKey(pendingGoto.axis))
-            }
             units={units}
             onConfirm={executeGoto}
             onCancel={() => setPendingGoto(null)}
           />
         )}
-        <div className="control-live-row">
-          <span>{catalogChildren(controlText('ControlPage.text061', { value1: '\u0000value1\u0000', value2: '\u0000value2\u0000' }), { value1: feed === null ? '---' : fmtFeed(feed, units, 0), value2: feedLabel(units) })}</span>
-          <span>{catalogChildren(controlText('ControlPage.text062', { value1: '\u0000value1\u0000' }), { value1: spindleRpm === null ? '---' : Math.round(spindleRpm) })}</span>
-          {offNominalOverrides.length > 0 && (
-            <span
-              className="control-override-flag"
-              data-testid="control-override-flag"
-              data-tooltip={controlText('ControlPage.text063')}
-            >
-              {offNominalOverrides.join(' ')}
-            </span>
-          )}
-          {parserModal && (
-            <span data-testid="control-modal-facts">
-              {parserModal.units ?? ''} {parserModal.distanceMode === 'incremental' ? 'G91!' : ''}
-            </span>
-          )}
-        </div>
+        <PositionLiveRow units={units} />
         <div className="control-zero-actions">
           <button
             className="modal-btn modal-btn-ghost"
-            disabled={zeroGate.disabled}
+            ref={liveGates.bind('zero', gate => gate.refusal ?? controlText('ControlPage.text065', { value1: String(describeAxisList(controlAxes)) }))}
             aria-disabled={offsetWriteBusy || undefined}
             data-testid="control-zero-all"
             data-tooltip={zeroGate.refusal
               ?? controlText('ControlPage.text065', { value1: String(describeAxisList(controlAxes)) })}
             onClick={() => zeroWorkAxes(controlAxes)}
-          >{catalogChildren(controlText('ControlPage.text064', { value1: '\u0000value1\u0000' }), { value1: activeWcs ? ` (${activeWcs})` : '' })}</button>
+          >{catalogChildren(controlText('ControlPage.text064', { value1: '\u0000value1\u0000' }), { value1: !newUi && activeWcs ? ` (${activeWcs})` : '' })}</button>
           <button
             className="control-jog-btn control-goto-xy control-motion-outline"
-            disabled={gotoGate.disabled}
+            ref={liveGates.bind('goto', gate => gate.refusal ?? controlText('ControlPage.text066'))}
             data-testid="control-goto-xy0"
             data-tooltip={gotoGate.refusal ?? controlText('ControlPage.text066')}
             onClick={() => gotoWorkXYZero(controlMachine(useCamStore.getState()).rapidRate ?? 3000)}
@@ -1204,8 +1232,249 @@ const MACHINE_SUB_TABS: Array<[MachineSubTab, string]> = liveCatalog(() => ([
   ['diagnostics', controlText('ControlPage.text070')],
 ]))
 
+type MdiDraft = StoreApi<{ text: string }>
+function MdiRow({ draft, onMdiSubmit, onMdiRecall }: {
+  draft: MdiDraft
+  onMdiSubmit(): void
+  onMdiRecall(direction: 1 | -1): void
+}) {
+  const mdi = useStore(draft, state => state.text)
+  // A typed move the machine refused (e.g. past its travel): an icon with the
+  // reason on hover beside the input, so nobody has to dig it out of the
+  // console. It clears as soon as the line is edited or the next one is sent.
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const setMdi = (text: string) => { setRefusal(null); draft.setState({ text }) }
+  const submitMdi = () => {
+    const before = useMachineControl.getState().consoleLines.at(-1)?.id ?? -1
+    onMdiSubmit()
+    const said = useMachineControl.getState().consoleLines.find((line) =>
+      line.id > before && line.severity === 'error' && /^Move not sent:/.test(line.text))
+    setRefusal(said?.text ?? null)
+  }
+  useText('control-screens-not-probing')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const sendRef = useRef<HTMLButtonElement>(null)
+  // Operator 2026-09-14 ("A: Flash, all motion off"): Goto XY0 is motion, so it is
+  // dead while the E-STOP blinks for CLEAR. Zeroing is not motion and stays.
+  const estopLatched = useSyncExternalStore(subscribeEstopNeedsReset, estopNeedsReset, () => true)
+  const machineId = useCamStore((s) => controlMachine(s).id)
+  // WO-1042: one offset write per machine may be in flight. While one is, every
+  // zero action is dead - the session refuses a second one anyway, and a live
+  // button that only produces a console refusal is the defect, not the guard.
+  const offsetWriteBusy = useSyncExternalStore(
+    subscribeMachineWorkOffsetWrite,
+    () => machineWorkOffsetWriteInFlight(machineId),
+    () => machineWorkOffsetWriteInFlight(machineId),
+  )
+  // WO-2237: the tool-change hold keeps MDI locked, as it always did.
+  const toolChangeHold = useSyncExternalStore(subscribeToolChangeHold, toolChangeHoldActive, () => false)
+  // A hold another flow owns keeps MDI locked, as it always did.
+  const pauseTakesCommands = useSyncExternalStore(subscribePausedProgramTakesCommands, pausedProgramTakesCommands, () => false)
+  // WO-2437 fix round 4: MDI works at a program's parked clamp pause.
+  const clampPauseHold = useSyncExternalStore(subscribeToolChangeHold, programClampPauseTakesMdi, () => false)
+  // WO-1992: zero, Goto XY0 and MDI are rows of the operator authority table.
+  const authorityFacts: OperatorAuthorityFacts = {
+    connected: false,
+    estopLatched,
+    offsetWriteBusy,
+    toolChangeHold,
+    clampPauseHold,
+    pauseTakesCommands,
+    mdiLine: mdi,
+  }
+  useLayoutEffect(() => {
+    const sync = () => {
+      const state = useMachineControl.getState()
+      const facts = { ...authorityFacts, connected: state.connectionPhase === 'connected',
+        machineState: state.machineState, jobPhase: state.job.phase }
+      // Kept stops lend MDI only where the existing authority table allows it.
+      const running = facts.jobPhase === 'streaming' || facts.jobPhase === 'paused'
+      const locked = running && !authorize('mdiInput', { ...facts, connected: true }).allowed
+      const line = locked ? programM0HoldLine() : null
+      const placeholder = locked
+        ? line !== null ? controlText('ControlPage.mdiHeld', { value1: String(line) }) : controlText('ControlPage.text116')
+        : facts.connected ? controlText('ControlPage.text117') : controlText('ControlPage.text118')
+      const input = inputRef.current
+      if (input) {
+        const disabled = authorize('mdiInput', facts).disabled
+        if (input.disabled !== disabled) input.disabled = disabled
+        if (input.placeholder !== placeholder) input.placeholder = placeholder
+      }
+      const send = sendRef.current
+      const disabled = authorize('mdiSend', facts).disabled
+      if (send && send.disabled !== disabled) send.disabled = disabled
+    }
+    sync()
+    return useMachineControl.subscribe((next, previous) => {
+      if (next.connectionPhase !== previous.connectionPhase || next.machineState !== previous.machineState
+        || next.job.phase !== previous.job.phase) sync()
+    })
+  })
+
+  return (
+<div className="control-mdi-row">
+              <input
+                ref={inputRef}
+                className="mform-input mform-input-mono control-mdi-input"
+                data-testid="control-mdi-input"
+                value={mdi}
+                onChange={(e) => setMdi(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submitMdi()
+                  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    onMdiRecall(e.key === 'ArrowUp' ? 1 : -1)
+                  }
+                }}
+              />
+              {refusal !== null && (
+                <span
+                  className="control-mdi-refusal"
+                  data-testid="control-mdi-refusal"
+                  role="img"
+                  aria-label={refusal}
+                  data-tooltip={refusal}
+                >
+                  <AlertTriangle size={16} />
+                </span>
+              )}
+              <button
+                ref={sendRef}
+                className="modal-btn modal-btn-ghost"
+                onClick={submitMdi}
+              >
+                {controlText('ControlPage.text119')}
+              </button>
+            </div>
+  )
+}
+
+function CollapsedToolReadout() {
+  const { currentTool, entry: currentToolEntry } = useCurrentTool()
+  const tlo = useMachineControl(s => s.tlo)
+  const units = useDisplayUnits()
+  return (
+                <ControlCollapsedReadout testId="control-tool-collapsed-values">
+                  {[
+                    currentTool !== null ? `T${currentTool}` : '--',
+                    shortToolDesc(toolDescription(currentToolEntry)),
+                    tlo !== null ? `TLO ${fmtMachineLength(tlo, units)}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                </ControlCollapsedReadout>
+  )
+}
+
+function MachineConsole({ newUi, consoleCollapsed, connected, machineName, activeView,
+  compactProbeConsole, ui2FoldedConsole, mdiDraft, onMdiSubmit, onMdiRecall }: {
+  newUi: boolean
+  consoleCollapsed: boolean
+  connected: boolean
+  machineName: string
+  activeView: ControlView
+  compactProbeConsole: boolean
+  ui2FoldedConsole: boolean
+  mdiDraft: MdiDraft
+  onMdiSubmit(): void
+  onMdiRecall(direction: 1 | -1): void
+}) {
+  useText('control-screens-not-probing')
+  const clearConsole = useMachineControl(s => s.clearConsole)
+  const consoleHistoryRef = useRef<HTMLDivElement | null>(null)
+  useConsoleScrollbar(consoleHistoryRef, newUi && !consoleCollapsed)
+  useEffect(() => {
+    const history = consoleHistoryRef.current
+    const body = history?.parentElement
+    if (!history || !body || consoleCollapsed) return
+    // Owner 11-24: keep history under the pointer while reading earlier messages.
+    // Follow after layout only while at the bottom; returning there resumes it.
+    // Reading scrollHeight during React's commit would force page style.
+    let following = true
+    const scroll = () => { following = body.scrollHeight - body.clientHeight - body.scrollTop <= 2 }
+    const follow = () => { if (following) body.scrollTop = body.scrollHeight }
+    body.addEventListener('scroll', scroll, { passive: true })
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(follow)
+      observer.observe(history)
+      observer.observe(body)
+      return () => { observer.disconnect(); body.removeEventListener('scroll', scroll) }
+    }
+    const timer = setTimeout(follow, 0)
+    return () => { clearTimeout(timer); body.removeEventListener('scroll', scroll) }
+  }, [activeView, consoleCollapsed])
+  // Owner 11-22: the open console's height is the operator's (its top edge drags, like the column edges).
+  const consoleHeight = useConsoleHeight()
+  const sizedConsole = newUi && !consoleCollapsed && consoleHeight !== null
+  return (
+          <>
+          {/* the handle is the panel's sibling so the panel's own clipping never hides the edge above it */}
+          {newUi && !consoleCollapsed && <ConsoleHeightHandle body={() => consoleHistoryRef.current?.parentElement ?? null} />}
+          <section
+            className={`panel control-panel control-console-panel ${
+              consoleCollapsed ? 'control-console-collapsed' : ''
+            }`}
+            data-console-sized={sizedConsole || undefined}
+            style={sizedConsole ? { '--ui2-console-body-h': `${consoleHeight}px` } as React.CSSProperties : undefined}
+          >
+            {/* WO-038: collapsed = EXACTLY the latest line + the MDI row. The
+                panel header ("Console", Clear) only exists expanded; collapsed,
+                the expand chevron rides inline on the latest-line row so the
+                header's vertical slot is released to the program preview. */}
+            {!consoleCollapsed && (
+              <div className="panel-header">
+                <span className="panel-title">{controlText('ControlPage.text107')}</span>
+                <button
+                  className="panel-action-btn"
+                  data-testid="control-console-toggle"
+                  onClick={() => useUiPrefs.setState({ machineConsoleCollapsed: true })}
+                  data-tooltip={controlText('ControlPage.text108')}
+                  aria-label={controlText('ControlPage.text109')}
+                >
+                  <ChevronDown size={13} />
+                </button>
+                <button className="panel-action-btn" onClick={clearConsole} data-tooltip={controlText('ControlPage.text110')}>
+                  {controlText('ControlPage.text111')}
+                </button>
+              </div>
+            )}
+            <div className="panel-body control-console-body" data-testid="control-console">
+              <div ref={consoleHistoryRef} className="control-console-history">
+              {/* WO-3298: the New UI's folded console keeps its name and Clear on its one line (M1 c1) */}
+              {newUi && consoleCollapsed && <FoldedConsoleTitle title={controlText('ControlPage.text107')} />}
+              <ControlConsoleLines collapsed={consoleCollapsed} emptyText={connected
+                ? controlText('ControlPage.text112')
+                : controlText('ControlPage.text113', { value1: String(machineName) })} />
+              {newUi && consoleCollapsed && (
+                <button className="panel-action-btn ui2-console-clear" onClick={clearConsole} data-tooltip={controlText('ControlPage.text110')}>
+                  {controlText('ControlPage.text111')}
+                </button>
+              )}
+              {consoleCollapsed && (
+                <button
+                  className="panel-action-btn"
+                  data-testid="control-console-toggle"
+                  onClick={() => useUiPrefs.setState({ machineConsoleCollapsed: false })}
+                  data-tooltip={controlText('ControlPage.text114')}
+                  aria-label={controlText('ControlPage.text115')}
+                >
+                  <ChevronUp size={13} />
+                </button>
+              )}
+              {!consoleCollapsed && <div />}
+              </div>
+            </div>
+            {!compactProbeConsole && !ui2FoldedConsole && <MdiRow draft={mdiDraft}
+              onMdiSubmit={onMdiSubmit} onMdiRecall={onMdiRecall} />}
+          </section>
+          </>
+  )
+}
+
 export function ControlPage() {
   useText('control-screens-not-probing')
+  // WO-3298: with the New UI switch on, Main lays its modules out in the Run layout.
+  const newUi = useSyncExternalStore(subscribeNewUi, isNewUiOn, () => false)
   useEffect(() => {
     if (!isDemoBuild() || demoNoticeAnnounced) return
     demoNoticeAnnounced = true
@@ -1241,19 +1510,15 @@ export function ControlPage() {
   const connectionKind = useMachineControl((s) => s.connectionKind)
   const detail = useMachineControl((s) => s.connectionDetail)
   const version = useMachineControl((s) => s.grblVersion)
-  const machineState = useMachineControl((s) => s.machineState)
-  const jobPhase = useMachineControl((s) => s.job.phase)
-  const programRunning = jobPhase === 'streaming' || jobPhase === 'paused'
-  const consoleLines = useMachineControl((s) => s.consoleLines)
-  const clearConsole = useMachineControl((s) => s.clearConsole)
   const inputs = useMachineControl((s) => s.inputs)
   // Contract v4 (WO-426): six lamps off the decoded `MachineStatus.inputs`
   // rather than a raw `Pn:` letter string. `null` (no report yet, or this
   // controller has no such input) must render as absent/unavailable, never
   // as clear - a door lamp reading clear on a controller with no door input
   // is a lie an operator would act on.
-  // WO-1648: the limit lamps sit behind one LIMIT caption, and door and hold
-  // say their names - Operator had to ask what "D" and "H" were.
+  // WO-1648: door and hold say their names - Operator had to ask what "D" and "H" were.
+  // Owner 2026-11-18: "for Limits remove limit text, they turn blue when triggered. No
+  // additional text needed (cleaner)." - no LIMIT caption; a made limit is the blue chip.
   const limitLamps: Array<[string, string, boolean | null]> = [
     ['X', 'X limit', inputs?.limits?.x ?? null],
     ['Y', 'Y limit', inputs?.limits?.y ?? null],
@@ -1263,9 +1528,9 @@ export function ControlPage() {
     ['DOOR', controlText('ControlPage.text073'), inputs?.door ?? null],
     ['HOLD', controlText('ControlPage.text074'), inputs?.hold ?? null],
   ]
-  // WO-1633: the probe is the input an operator actively tests by touch, so
-  // it gets two labelled lamps at the head of this row (in place of the old
-  // single-letter "P") instead of sharing the small unlabeled lamp style.
+  // WO-1633: the probe is the input an operator actively tests by touch, so it
+  // heads this row. Owner 2026-11-18: one PROBE chip, yellow while probing,
+  // green when triggered (ProbeLamp.tsx); the separate PROBING chip is gone.
   const probeSignals = useProbeSignals()
   // WO-448: what the machine bridge's own hello frame said about THIS
   // session - null on every other connection kind, and null on 'bridge' too
@@ -1281,13 +1546,16 @@ export function ControlPage() {
   const programPreviewPercent = useProgramPreviewPercent()
   // WO-116: every rail panel collapses via the Work offsets chevron; state
   // persists in uiPrefs.collapsedPropsGroups (see ControlPanelCollapseToggle).
-  const machinePanelCollapsed = useControlPanelCollapsed('machine')
-  const toolPanelCollapsed = useControlPanelCollapsed('tool')
+  const machinePanelCollapsedPref = useControlPanelCollapsed('machine')
+  const toolPanelCollapsedPref = useControlPanelCollapsed('tool')
+  // WO-3298, WO-3394: the New UI Run layout's folds (src/ui2/control/useRunFolds). Switch off, the
+  // persisted collapse is today's.
+  const { layoutApi, runSize, onRunSize, folded: ui2Folds, fold: ui2Fold, offsets: ui2Offsets } = useRunFolds(machine.id)
+  const machinePanelCollapsed = newUi ? ui2Folds.machine : machinePanelCollapsedPref
+  const toolPanelCollapsed = newUi ? ui2Folds.tool : toolPanelCollapsedPref
   // WO-184: the collapsed TOOL header shows the SAME identity the glance shows
   // expanded (shared hook - one mid-run rule, not two), plus the offset that
   // makes that identity mean something at the workpiece.
-  const { currentTool, entry: currentToolEntry } = useCurrentTool()
-  const tlo = useMachineControl((s) => s.tlo)
 
   const supported = webSerialSupported()
   const availableConnectionKinds = useMemo(
@@ -1301,19 +1569,26 @@ export function ControlPage() {
   const storedSerialBaud = useCamStore((s) => machineSerialBaud(s.appSettings, machine.id))
   const [baud, setBaud] = useState(storedSerialBaud)
   const [connectError, setConnectError] = useState<string | null>(null)
+  // M3 B13: a Connect that found no machine to talk to (no port picked), New UI only.
+  const [connectNote, setConnectNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [mdi, setMdi] = useState('')
+  // Keep the draft across console folds and Main/Probing moves. Only the MDI
+  // row subscribes; typing and clearing a command never render ControlPage.
+  const [mdiDraft] = useState(() => createStore<{ text: string }>()(() => ({ text: '' })))
   // Typed lines, newest first, for Up/Down recall; -1 = not recalling.
   const mdiRecall = useRef<string[]>([])
   const mdiRecallIndex = useRef(-1)
   const [actionsOpen, setActionsOpen] = useState(false)
-  const [activeView, setActiveView] = useState<ControlView>('main')
+  // WO-3298: the view lives in the Control slice (the New UI's commands switch it too); it starts
+  // on Main and returns to Main when this page unmounts, as its own state did.
+  const activeView: ControlView = useControlView((s) => s.view)
+  const setActiveView = useControlView((s) => s.setView)
+  useEffect(() => () => useControlView.getState().setView('main'), [])
   // WO-917: which sub-tab the Machine view is showing. Definition first -
   // it is the door this order exists to add.
   const [machineTab, setMachineTab] = useState<MachineSubTab>('definition')
   const [controllerSetupFocus, setControllerSetupFocus] = useState(0)
   const spindleRpmPref = useUiPrefs((s) => s.machineSpindleRpm)
-  const consoleEndRef = useRef<HTMLDivElement | null>(null)
 
   const bridgeSelected = hasBridgeSurface && kind === 'bridge'
 
@@ -1363,6 +1638,7 @@ export function ControlPage() {
       const state = useMachineControl.getState()
       if (state.bridgeProcessPresence !== presence) state.setBridgeProcessPresence(presence)
     }
+    const onLifecycle = () => { resetSupervisorQuiet(); refresh() }
     const refresh = () => {
       let port: number
       try {
@@ -1375,7 +1651,7 @@ export function ControlPage() {
     }
     useMachineControl.getState().setBridgeProcessPresence('unknown')
     refresh()
-    window.addEventListener('liencam:bridge-lifecycle', refresh)
+    window.addEventListener('liencam:bridge-lifecycle', onLifecycle)
     const timer = window.setInterval(refresh, 1_000)
     // The socket edge re-reads the last status at once, so an exited child is
     // never shown as 'gave-up' beside a bridge that just answered.
@@ -1386,7 +1662,7 @@ export function ControlPage() {
     return () => {
       current = false
       unsubscribeSocket()
-      window.removeEventListener('liencam:bridge-lifecycle', refresh)
+      window.removeEventListener('liencam:bridge-lifecycle', onLifecycle)
       window.clearInterval(timer)
     }
   }, [bridgeSelected, machine.id])
@@ -1453,7 +1729,7 @@ export function ControlPage() {
     }
   }, [availableConnectionKinds, kind, machine, phase, supported])
 
-  useControlJogKeys()
+  useControlJogKeys(kind)
   // WO-3259: the gamepad's step jog, beside the keys; it reads nothing until
   // its session Enable is on in Settings.
   useEffect(() => startControlGamepadJog(kind), [kind])
@@ -1467,41 +1743,6 @@ export function ControlPage() {
   // needs it has been taken away.
 
   const connected = phase === 'connected'
-  // Operator 2026-09-14 ("A: Flash, all motion off"): Goto XY0 is motion, so it is
-  // dead while the E-STOP blinks for CLEAR. Zeroing is not motion and stays.
-  const estopLatched = useSyncExternalStore(subscribeEstopNeedsReset, estopNeedsReset, () => true)
-  const machineId = useCamStore((s) => controlMachine(s).id)
-  // WO-1042: one offset write per machine may be in flight. While one is, every
-  // zero action is dead - the session refuses a second one anyway, and a live
-  // button that only produces a console refusal is the defect, not the guard.
-  const offsetWriteBusy = useSyncExternalStore(
-    subscribeMachineWorkOffsetWrite,
-    () => machineWorkOffsetWriteInFlight(machineId),
-    () => machineWorkOffsetWriteInFlight(machineId),
-  )
-  // WO-2237: the tool-change hold keeps MDI locked, as it always did.
-  const toolChangeHold = useSyncExternalStore(subscribeToolChangeHold, toolChangeHoldActive, () => false)
-  // A hold another flow owns keeps MDI locked, as it always did.
-  const pauseTakesCommands = useSyncExternalStore(subscribePausedProgramTakesCommands, pausedProgramTakesCommands, () => false)
-  // WO-2437 fix round 4: MDI works at a program's parked clamp pause.
-  const clampPauseHold = useSyncExternalStore(subscribeToolChangeHold, programClampPauseTakesMdi, () => false)
-  // WO-1992: zero, Goto XY0 and MDI are rows of the operator authority table.
-  const authorityFacts: OperatorAuthorityFacts = {
-    connected,
-    machineState,
-    jobPhase,
-    estopLatched,
-    offsetWriteBusy,
-    toolChangeHold,
-    clampPauseHold,
-    pauseTakesCommands,
-    mdiLine: mdi,
-  }
-  // WO-2237: a program paused at rest takes MDI - the line turns the pause into
-  // a kept stop - so the box locks only where the authority table locks it.
-  const mdiLockedByProgram = programRunning && !authorize('mdiInput', { ...authorityFacts, connected: true }).allowed
-  const m0HoldLine = mdiLockedByProgram ? programM0HoldLine() : null
-
   // Keep the controller's parser units in sync with the effective display
   // units: G20/G21 on connect and whenever the choice changes, so MDI typed
   // by the operator is interpreted in the units on screen.
@@ -1512,17 +1753,16 @@ export function ControlPage() {
   useEffect(() => {
     if (!connected) return
     const ctrl = getMachineController()
-    if (programRunning || ctrl.hasActiveJob()) return
+    const phase = useMachineControl.getState().job.phase
+    if (phase === 'streaming' || phase === 'paused' || ctrl.hasActiveJob()) return
     if (sendAppCommand(units === 'inch' ? 'G20' : 'G21', ctrl).sent) ctrl.refreshState()
   }, [connected, units])
 
-  useEffect(() => {
-    const end = consoleEndRef.current
-    if (end && typeof end.scrollIntoView === 'function') end.scrollIntoView({ block: 'nearest' })
-  }, [consoleLines.length, activeView, consoleCollapsed])
+
 
   const onConnect = async () => {
     setConnectError(null)
+    setConnectNote(null)
     setBusy(true)
     try {
       // WO-2029: this handler is the one owner of a desktop-app Connect press
@@ -1556,11 +1796,24 @@ export function ControlPage() {
           window.dispatchEvent(new Event('liencam:bridge-lifecycle'))
         }
       }
+      // M3 B13: the browser's port list is its own window; say what it is waiting for (New UI)
+      const pickNote = connectPickPortNote(kind)
+      if (pickNote !== null) setConnectNote(pickNote)
       await connectMachine(kind, baud)
+      setConnectNote(null)
     } catch (err) {
       // User cancelling the port picker is a normal path, not an error banner.
       const message = err instanceof Error ? err.message : String(err)
-      if (!/No port selected/i.test(message)) {
+      if (/No port selected/i.test(message)) {
+        // M3 B13 (new-user audit item 14): in the New UI a Connect that found no port says so,
+        // gently, in the panel and the console; nothing else changes.
+        const note = connectNoPortNote()
+        if (note !== null) {
+          setConnectNote(note)
+          useMachineControl.getState().pushConsole('rx', note, 'info')
+        }
+      } else {
+        setConnectNote(null)
         // WO-414 batch 3 (R30): the reason lands in the console too, so it
         // survives the next click; the panel keeps one short red line.
         setConnectError(message)
@@ -1581,10 +1834,18 @@ export function ControlPage() {
   }
 
   const onMdiSubmit = () => {
-    const text = mdi.trim()
+    const text = mdiDraft.getState().text.trim()
     if (!text) return
-    if (mdiLockedByProgram) {
-      useMachineControl.getState().pushConsole('tx', controlText('ControlPage.text080'), 'error')
+    const live = useMachineControl.getState()
+    const programRunning = live.job.phase === 'streaming' || live.job.phase === 'paused'
+    if (programRunning && !authorize('mdiInput', {
+      connected: true, machineState: live.machineState, jobPhase: live.job.phase,
+      estopLatched: estopNeedsReset(),
+      offsetWriteBusy: machineWorkOffsetWriteInFlight(controlMachine(useCamStore.getState()).id),
+      toolChangeHold: toolChangeHoldActive(), clampPauseHold: programClampPauseTakesMdi(),
+      pauseTakesCommands: pausedProgramTakesCommands(), mdiLine: text,
+    }).allowed) {
+      live.pushConsole('tx', controlText('ControlPage.text080'), 'error')
       return
     }
     // The typed line becomes a `>` row BEFORE the send, so every reply the
@@ -1612,7 +1873,7 @@ export function ControlPage() {
     // WO-2568: a connected, unlocked submission was handed to the session.
     // Its execution verdict (including a tool-change reply) is not the
     // lifetime of the text in the box; recall keeps the submitted line.
-    if (connected) setMdi('')
+    if (connected) mdiDraft.setState({ text: '' })
   }
 
   const onMdiRecall = (step: 1 | -1) => {
@@ -1620,133 +1881,36 @@ export function ControlPage() {
     if (lines.length === 0) return
     const next = Math.max(-1, Math.min(lines.length - 1, mdiRecallIndex.current + step))
     mdiRecallIndex.current = next
-    setMdi(next === -1 ? '' : lines[next])
+    mdiDraft.setState({ text: next === -1 ? '' : lines[next] })
   }
 
   // WO-2665: one console definition and one mounted instance. Moving it
   // between Main and Probing preserves the existing history, MDI and prefs.
   // The owner's WO-2665 appearance revision: collapsed Probing is just the latest
   // line. Expand to use the same history/MDI; Main keeps its existing MDI row.
-  const compactProbeConsole = activeView === 'probing' && consoleCollapsed
-  const machineConsole = (
-          <section
-            className={`panel control-panel control-console-panel ${
-              consoleCollapsed ? 'control-console-collapsed' : ''
-            }`}
-          >
-            {/* WO-038: collapsed = EXACTLY the latest line + the MDI row. The
-                panel header ("Console", Clear) only exists expanded; collapsed,
-                the expand chevron rides inline on the latest-line row so the
-                header's vertical slot is released to the program preview. */}
-            {!consoleCollapsed && (
-              <div className="panel-header">
-                <span className="panel-title">{controlText('ControlPage.text107')}</span>
-                <button
-                  className="panel-action-btn"
-                  data-testid="control-console-toggle"
-                  onClick={() => useUiPrefs.setState({ machineConsoleCollapsed: true })}
-                  data-tooltip={controlText('ControlPage.text108')}
-                  aria-label={controlText('ControlPage.text109')}
-                >
-                  <ChevronDown size={13} />
-                </button>
-                <button className="panel-action-btn" onClick={clearConsole} data-tooltip={controlText('ControlPage.text110')}>
-                  {controlText('ControlPage.text111')}
-                </button>
-              </div>
-            )}
-            <div className="panel-body control-console-body" data-testid="control-console">
-              {consoleLines.length === 0 ? (
-                <div className="panel-empty">
-                  {connected
-                    ? controlText('ControlPage.text112')
-                    : controlText('ControlPage.text113', { value1: String(machine.name) })}
-                </div>
-              ) : (
-                <ControlConsoleLines lines={consoleLines} collapsed={consoleCollapsed} />
-              )}
-              {consoleCollapsed && (
-                <button
-                  className="panel-action-btn"
-                  data-testid="control-console-toggle"
-                  onClick={() => useUiPrefs.setState({ machineConsoleCollapsed: false })}
-                  data-tooltip={controlText('ControlPage.text114')}
-                  aria-label={controlText('ControlPage.text115')}
-                >
-                  <ChevronUp size={13} />
-                </button>
-              )}
-              {!consoleCollapsed && <div ref={consoleEndRef} />}
-            </div>
-            {!compactProbeConsole && <div className="control-mdi-row">
-              <input
-                className="mform-input mform-input-mono control-mdi-input"
-                data-testid="control-mdi-input"
-                placeholder={
-                  mdiLockedByProgram
-                    ? m0HoldLine !== null
-                      ? controlText('ControlPage.mdiHeld', { value1: String(m0HoldLine) })
-                      : controlText('ControlPage.text116')
-                    : connected
-                      ? controlText('ControlPage.text117')
-                      : controlText('ControlPage.text118')
-                }
-                value={mdi}
-                disabled={authorize('mdiInput', authorityFacts).disabled}
-                onChange={(e) => setMdi(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') onMdiSubmit()
-                  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                    e.preventDefault()
-                    onMdiRecall(e.key === 'ArrowUp' ? 1 : -1)
-                  }
-                }}
-              />
-              <button
-                className="modal-btn modal-btn-ghost"
-                disabled={authorize('mdiSend', authorityFacts).disabled}
-                onClick={onMdiSubmit}
-              >
-                {controlText('ControlPage.text119')}
-              </button>
-            </div>}
-          </section>
-  )
+  const compactProbeConsole = (activeView === 'probing' || (newUi && activeView === 'tools')) && consoleCollapsed
+  // WO-3298: a compact New UI window folds the console to its one line, MDI row included (M1 c6);
+  // the chevron opens both
+  const ui2FoldedConsole = newUi && runSize.compact && consoleCollapsed
+  const machineConsole = <MachineConsole newUi={newUi} consoleCollapsed={consoleCollapsed}
+    connected={connected} machineName={machine.name} activeView={activeView}
+    compactProbeConsole={compactProbeConsole} ui2FoldedConsole={ui2FoldedConsole}
+    mdiDraft={mdiDraft} onMdiSubmit={onMdiSubmit} onMdiRecall={onMdiRecall} />
 
-  return (
-    <div className="control-page" data-testid="control-page">
-      {/* Q-95: ONE Control-specific strip - and per the approved WO-048
-          layout it carries only the subview nav + machine state. The
-          transport authority is a center-column grid item under the
-          shortened program list (sections="transport" below). */}
-      <ControlTransportBar
-        sections="nav"
-        activeView={activeView}
-        onSelectView={setActiveView}
-        selectedConnectionKind={kind}
-      />
-      {/* WO-414 batch 2: the Table card left the viewport; its one safety fact
-          (program PARTLY OUTSIDE / OUTSIDE the table, WO-377) used to be an
-          amber sentence here under the strip. WO-414 (Operator, on Chat: "The
-          partially outside banner steals vertical pixels. Don't do that. Use
-          console for messages."): that sentence is gone - ProgramPreview
-          still publishes the verdict to ProgramFitStatusLine.publishProgramFit,
-          which writes it to the console only. Nothing mounts here any more. */}
-      {/* WO-416 (Operator ruling 2026-08-21: "Do not ever apply a huge vertical pixel
-          stealing banner across the entire screen ... Don't do that again."):
-          the full-width "MESH COMPENSATION ACTIVE" strip that used to live
-          here is gone. Active mesh state is now the "Mesh N x N" chip in the
-          program controls row (ProgramPanel.tsx), which opens MeshViewerModal
-          - a Mainsail-style orbitable flatness viewer - on click. Zero rows. */}
-      <div className="control-columns" hidden={activeView !== 'main'}>
-        <aside
-          className="control-col control-col-left"
-          style={{ width: leftW, minWidth: leftW }}
-        >
-          <div className="control-col-scroll">
+  // WO-3298: the Main view's modules, named once. Switch off they render in today's tree below
+  // (the same elements in the same places); the New UI places them through ControlRunLayout.
+  const openControllerSetup = () => {
+    setActiveView('machine')
+    setMachineTab('definition')
+    setControllerSetupFocus((value) => value + 1)
+  }
+  const machineModule = (
           <section className="panel control-panel">
             <div className="panel-header">
-              <span className="panel-title" style={{ flexShrink: 0 }}>{controlText('ControlPage.text081')}</span>
+              {/* UI-DESIGN-RULES 6.1 row 3: in the New UI the heading is the one button to controller
+                  setup in the Machine tab (the gear's place), gear inside; the separate gear goes */}
+              {newUi ? <TabHeading tab="machine" onPress={openControllerSetup} testId="control-controller-setup">{controlText('ControlPage.text081')}</TabHeading>
+                : <span className="panel-title" style={{ flexShrink: 0 }}>{controlText('ControlPage.text081')}</span>}
               {/* WO-184: folded, this panel used to show NOTHING - and it is
                   the one the whole tab depends on. The collapsed header keeps
                   the answer to "am I even talking to the machine": which
@@ -1786,24 +1950,21 @@ export function ControlPage() {
                   {bridgeReadOnly ? controlText('ControlPage.text084') : ''}
                 </ControlCollapsedReadout>
               )}
-              {!machinePanelCollapsed && (
+              {!machinePanelCollapsed && !newUi && (
                 <button
                   type="button"
                   className="panel-action-btn"
                   data-testid="control-controller-setup"
                   data-tooltip={controlText('ControlPage.text085')}
                   aria-label={controlText('ControlPage.text086')}
-                  onClick={() => {
-                    setActiveView('machine')
-                    setMachineTab('definition')
-                    setControllerSetupFocus((value) => value + 1)
-                  }}
+                  onClick={openControllerSetup}
                 >
                   <Settings size={14} />
                 </button>
               )}
               <ControlPanelCollapseToggle
                 panel="machine"
+                fold={newUi ? ui2Fold('machine') : undefined}
                 testId="control-machine-toggle"
                 collapseTip={controlText('ControlPage.text087')}
                 expandTip={controlText('ControlPage.text088')}
@@ -1825,6 +1986,7 @@ export function ControlPage() {
                     <select
                       className="mform-input control-kind-select"
                       data-testid="control-kind-select"
+                      aria-label={controlText('ControlPage.connectionKindLabel')}
                       value={kind}
                       disabled={connected || busy}
                       onChange={(e) => setKind(e.target.value as MachineConnectionKind)}
@@ -1871,14 +2033,23 @@ export function ControlPage() {
                     <div
                       className="control-connect-error control-connect-error-line"
                       data-testid="control-connect-error"
-                      title={connectError}
+                      data-tooltip={connectError}
                     >
                       {connectError}
                     </div>
                   )}
+                  {connectNote && !connected && (
+                    <div
+                      className="control-connect-detail control-connect-detail-line ui2-control-connect-note"
+                      data-testid="control-connect-note"
+                      role="status"
+                    >
+                      {connectNote}
+                    </div>
+                  )}
                   {phase === 'disconnected' && detail && (
                     <div className="control-state-row">
-                      <span className="control-connect-detail control-connect-detail-line" title={detail}>
+                      <span className="control-connect-detail control-connect-detail-line" data-tooltip={detail}>
                         {detail}
                       </span>
                     </div>
@@ -1891,15 +2062,14 @@ export function ControlPage() {
                             onReady, unchanged text for GRBL since that's what it always said. */}
                         {version && <span className="control-version">{version}</span>}
                         <div className="control-led-row" data-testid="control-pin-leds">
-                          <ProbeLamp kind="probe" value={probeSignals.probe} testId="control-lamp-probe" />
-                          <ProbeLamp kind="probing" value={probeSignals.probeCycle} testId="control-lamp-probing" />
-                          <span className="control-led-caption" aria-hidden="true">{controlText('ControlPage.text095')}</span>
+                          <ProbeLamp value={probeSignals.probe} testId="control-lamp-probe" />
                           {[...limitLamps, ...otherInputLamps].map(([letter, label, value]) => (
                             <span
                               key={letter}
+                              data-testid={`control-led-${letter.toLowerCase()}`}
                               className={`control-led ${letter === otherInputLamps[0][0] ? 'control-led-group-start ' : ''}${
                                 value === true
-                                  ? 'control-led-on'
+                                  ? limitLamps.some(([l]) => l === letter) ? 'control-led-on control-led-limit' : 'control-led-on'
                                   : value === null
                                     ? 'control-led-unavailable'
                                     : ''
@@ -1956,13 +2126,7 @@ export function ControlPage() {
                   started anyway". A message that misstates a safety gate is the
                   defect class this whole day has been about.
 
-                  `verified` can never become true: Operator declined the dongle pull
-                  ("I really can't afford to damage it") and that ruling is final,
-                  so the gate it described was unsatisfiable by design and always
-                  bypassed by a flag. The bridge-side gate goes with it - see
-                  Vfd.cs - because a check that can never pass and is always
-                  overridden trains people to run in commissioning mode, which is
-                  worse than having no check at all. */}
+                  Owner 2026-08-24 removed the bridge commissioning gate. */}
               {/* The alarm block that used to sit here is GONE (2026-08-23).
                   It grew the left column whenever an alarm was live and pushed
                   everything below it down - the thing Operator has ruled against
@@ -1976,20 +2140,12 @@ export function ControlPage() {
             </div>
             )}
           </section>
-
-          {/* WO-2062: Main's own Position (DRO) panel, mounted here as the
-              announcing instance (the one-time "no datum" console line is
-              gated to this instance - see PositionPanel's own note). */}
-          <PositionPanel announceNoDatum twoDecimalMm />
-
-          {/* WO-048 (approved layout): OVERRIDES lives in the right rail;
-              the editable offsets card and the at-a-glance TOOL panel close
-              out the left column. */}
-          {activeView !== 'offsets' && <OffsetsPanel />}
-
+  )
+  const toolModule = (
           <section className="panel control-panel control-tool-panel">
             <div className="panel-header">
-              <span className="panel-title">{controlText('ControlPage.text104')}</span>
+              {newUi ? <TabHeading tab="tools">{controlText('ControlPage.text104')}</TabHeading>
+                : <span className="panel-title">{controlText('ControlPage.text104')}</span>}
               {/* WO-184: folded, this panel kept its "Change tool" BUTTON and
                   lost the tool - a control survived, the information did not,
                   which is the rule backwards (Operator's red arrow). The button
@@ -1998,18 +2154,12 @@ export function ControlPage() {
                   force. The description is capped so a chatty note cannot wrap
                   the 26px rail header. */}
               {toolPanelCollapsed && (
-                <ControlCollapsedReadout testId="control-tool-collapsed-values">
-                  {[
-                    currentTool !== null ? `T${currentTool}` : '--',
-                    shortToolDesc(toolDescription(currentToolEntry)),
-                    tlo !== null ? `TLO ${fmtMachineLength(tlo, units)}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                </ControlCollapsedReadout>
+                <CollapsedToolReadout />
               )}
+              {newUi && !toolPanelCollapsed && <ToolListUnitHead />}
               <ControlPanelCollapseToggle
                 panel="tool"
+                fold={newUi ? ui2Fold('tool') : undefined}
                 testId="control-tool-toggle"
                 collapseTip={controlText('ControlPage.text105')}
                 expandTip={controlText('ControlPage.text106')}
@@ -2021,6 +2171,102 @@ export function ControlPage() {
               </div>
             )}
           </section>
+  )
+  const runModule = activeView === 'main' && (
+    <>
+      <ControlTransportBar
+        sections="transport"
+        ui2={newUi}
+        heading={newUi ? <RunHeading /> : undefined}
+      />
+      <ControlStepRow />
+    </>
+  )
+
+  // WO-3298: the machine bar. Switch off it is today's strip at the top of the page; in the New UI it
+  // sits in the shell's ribbon while Control is the workspace: in the band under the tabs, and in
+  // the tab row itself (views as one select) in a compact window (M1 c1, c6).
+  const machineBar = (
+      <ControlTransportBar
+        sections="nav"
+        activeView={activeView}
+        onSelectView={setActiveView}
+        selectedConnectionKind={kind}
+        viewSelect={newUi && runSize.barInTabs}
+        ui2={newUi}
+        loaded={newUi ? <LoadedSetupLabel /> : undefined}
+        trailing={newUi ? <LayoutMenu api={layoutApi} machine={machineKey(machine.id)} /> : undefined}
+      />
+  )
+  const controlActive = useCamStore((s) => s.workspace) === 'control'
+  const machineBarTarget = useMachineBarTarget(newUi && controlActive, runSize.barInTabs)
+
+  return (
+    <div className={newUi ? 'control-page ui2-control' : 'control-page'} data-testid="control-page">
+      {/* Q-95: ONE Control-specific strip - and per the approved WO-048
+          layout it carries only the subview nav + machine state. The
+          transport authority is a center-column grid item under the
+          shortened program list (sections="transport" below). */}
+      {newUi && machineBarTarget
+        ? createPortal(<div className="ui2-control ui2-control-machinebar" data-compact={runSize.barInTabs || undefined}>{machineBar}</div>, machineBarTarget)
+        : machineBar}
+      {/* WO-414 batch 2: the Table card left the viewport; its one safety fact
+          (program PARTLY OUTSIDE / OUTSIDE the table, WO-377) used to be an
+          amber sentence here under the strip. WO-414 (Operator, on Chat: "The
+          partially outside banner steals vertical pixels. Don't do that. Use
+          console for messages."): that sentence is gone - ProgramPreview
+          still publishes the verdict to ProgramFitStatusLine.publishProgramFit,
+          which writes it to the console only. Nothing mounts here any more. */}
+      {/* WO-416 (Operator ruling 2026-08-21: "Do not ever apply a huge vertical pixel
+          stealing banner across the entire screen ... Don't do that again."):
+          the full-width "MESH COMPENSATION ACTIVE" strip that used to live
+          here is gone. Active mesh state is now the "Mesh N x N" chip in the
+          program controls row (ProgramPanel.tsx), which opens MeshViewerModal
+          - a Mainsail-style orbitable flatness viewer - on click. Zero rows. */}
+      {newUi ? (
+        <ControlRunLayout
+          hidden={activeView !== 'main'}
+          api={layoutApi}
+          machineId={machine.id}
+          onSizeChange={onRunSize}
+          modules={{
+            machine: machineModule,
+            position: <PositionPanel announceNoDatum twoDecimalMm />,
+            offsets: activeView !== 'offsets' && (
+              <OffsetsPanel ui2={ui2Offsets} />
+            ),
+            tool: toolModule,
+            program: <ProgramPanel />,
+            run: runModule,
+            console: activeView !== 'probing' && activeView !== 'tools' && machineConsole,
+            jog: <JogPanel selectedConnectionKind={kind} />,
+            overrides: <OverridePanel />,
+            spindle: <SpindlePanel onOpenActions={() => setActionsOpen(true)} />,
+            macros: <MacroPanel onOpenActions={() => setActionsOpen(true)} rpm={spindleRpmPref} />,
+            cycleLog: <CycleLogPanel />,
+            simulatedPart: <SimulatedPartPanel />,
+          }}
+        />
+      ) : (
+      <div className="control-columns" hidden={activeView !== 'main'}>
+        <aside
+          className="control-col control-col-left"
+          style={{ width: leftW, minWidth: leftW }}
+        >
+          <div className="control-col-scroll">
+          {machineModule}
+
+          {/* WO-2062: Main's own Position (DRO) panel, mounted here as the
+              announcing instance (the one-time "no datum" console line is
+              gated to this instance - see PositionPanel's own note). */}
+          <PositionPanel announceNoDatum twoDecimalMm />
+
+          {/* WO-048 (approved layout): OVERRIDES lives in the right rail;
+              the editable offsets card and the at-a-glance TOOL panel close
+              out the left column. */}
+          {activeView !== 'offsets' && <OffsetsPanel />}
+
+          {toolModule}
 
           </div>
         </aside>
@@ -2041,12 +2287,7 @@ export function ControlPage() {
               subview takes over. Exactly one mount exists at a time, so the
               transport keyboard shortcut and the one-CYCLE-START invariant
               never double up. */}
-          {activeView === 'main' && (
-            <>
-              <ControlTransportBar sections="transport" />
-              <ControlStepRow />
-            </>
-          )}
+          {runModule}
           {activeView !== 'probing' && machineConsole}
         </main>
 
@@ -2070,6 +2311,7 @@ export function ControlPage() {
           </div>
         </aside>
       </div>
+      )}
 
       <main className="control-aux-workspace" hidden={activeView === 'main'}>
         {/* WO-068: ordinary auxiliary views retain the fixed program transport.
@@ -2108,7 +2350,7 @@ export function ControlPage() {
             second={<OffsetsWorkspace machineId={machine.id} machineName={machine.name} />}
           />
         )}
-        {activeView === 'tools' && <ToolsProbePanel />}
+        {activeView === 'tools' && <ToolsProbePanel console={newUi ? machineConsole : undefined} />}
         {activeView === 'probing' && <ProbingPanel machineConsole={machineConsole} />}
         {/* WO-411: the routine library / editor / preview / run in its own
             view. No program transport row here (Operator 2026-08-21); the run

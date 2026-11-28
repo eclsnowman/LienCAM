@@ -1,0 +1,49 @@
+/* M3 B8: the Setup object cards (plan-bed.png, plan-clamps.png) and the strip's bed label and gear chip.
+   Theme roles only. */
+.ui2-objcard .kit-card-header > .kit-card-tag { margin-right: auto; }
+.ui2-objcard-body { gap: 0; padding: 0; }
+.ui2-objcard-body .kit-section-body { display: flex; flex-direction: column; gap: var(--sp3); }
+.ui2-objcard-mono { font-family: var(--mono); }
+.ui2-objcard-hint { color: var(--tx3); font-size: var(--f-cap); line-height: 1.45; margin: 0; }
+.ui2-objcard-checks { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp2) var(--sp4); }
+.ui2-objcard-facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp2) var(--sp4); color: var(--tx); font-size: var(--f-body); }
+.ui2-objcard-fact { display: inline-flex; align-items: center; gap: var(--sp3); min-height: var(--h-row); }
+.ui2-objcard-tick { width: 14px; height: 14px; border-radius: var(--r-sm); background: var(--acc); flex: none; position: relative; }
+.ui2-objcard-tick::after { content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--on-acc); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ui2-objcard-row {
+  display: flex; align-items: center; gap: var(--sp3); min-height: var(--h-row); padding: 0 var(--sp3);
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--tx); font: inherit; text-align: left; cursor: pointer;
+}
+.ui2-objcard-row:hover { background: var(--ctl-hover); }
+.ui2-objcard-row[data-active="true"] { color: var(--acc-ink); background: var(--acc-soft); }
+.ui2-objcard-row .kit-icon { width: var(--ic-size-strip); height: var(--ic-size-strip); display: inline-block; }
+
+/* the pick field (M1 spec 6.4): glyph, name, pick count, clear */
+.ui2-pickchip {
+  box-sizing: border-box; display: flex; align-items: center; gap: var(--sp3); width: 100%; min-width: 0; height: var(--h-ctl);
+  padding: 0 var(--sp3); background: var(--acc-soft); border: 1px solid var(--acc); border-radius: var(--r-md); color: var(--tx);
+}
+.ui2-pickchip .kit-icon { width: 14px; height: 14px; display: inline-block; flex: none; }
+.ui2-pickchip-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui2-pickchip-count { flex: none; min-width: 16px; padding: 0 4px; border-radius: var(--r-sm); background: var(--ctl); color: var(--tx2); font: var(--f-cap) var(--mono); text-align: center; }
+.ui2-pickchip-clear { flex: none; width: var(--min-hit); height: var(--min-hit); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--tx2); cursor: pointer; position: relative; }
+.ui2-pickchip-clear::before, .ui2-pickchip-clear::after { content: ''; position: absolute; left: 5px; top: 9px; width: 10px; height: 1.5px; background: currentColor; transform: rotate(45deg); }
+.ui2-pickchip-clear::after { transform: rotate(-45deg); }
+.ui2-pickchip-clear:hover { background: var(--ctl-hover); color: var(--tx); }
+
+/* the strip: the bed's name is a button (it opens the bed's card); a rule before the gear chip */
+.ui2-strip-bed { border: 0; background: transparent; cursor: pointer; min-height: var(--hit, 20px); border-radius: var(--r-sm); }
+.ui2-strip-bed:hover { color: var(--tx); background: var(--ctl-hover); }
+.ui2-strip-bed[data-active="true"] { color: var(--acc-ink); }
+.ui2-strip-rule { width: 1px; align-self: stretch; margin: var(--sp2) var(--sp3); background: var(--b2); }
+.ui2-setup-chip.ui2-strip-gear:not([data-active]) { border-color: transparent; background: transparent; }
+
+/* plan-bed.png: a choice row fills its field, each choice an equal share */
+[data-ui2] .ui2-objcard .kit-segmented { flex: 1; min-width: 0; }
+[data-ui2] .ui2-objcard .kit-segments { width: 100%; }
+[data-ui2] .ui2-objcard .kit-segment { flex: 1 1 0; padding-inline: var(--pad-chip); }
+
+/* plan-bed.png: the label column is the short one of M1's cards, so the field gets the room */
+[data-ui2] .ui2-objcard .kit-proprow { grid-template-columns: var(--w-label) minmax(0, 1fr); }
+/* a file name breaks onto a second line rather than being cut */
+.ui2-objcard-file { white-space: normal; overflow-wrap: anywhere; color: var(--tx2); }

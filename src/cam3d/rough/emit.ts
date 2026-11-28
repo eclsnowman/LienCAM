@@ -1,3 +1,5 @@
+import { adaptive3dSetting } from '../../kernel/ops/adaptive/mode';
+import { returnSideGapMm, splitReturnGap } from '../../lib/cam/adaptiveClearing2d/engine/boundaryReturn';
 // cam3d rough: map ONE Z-level's AdaptivePass stream onto ToolpathIR moves.
 //
 // The 3D rougher differs from the 2D engine's own emit (engine/emit.ts) in one
@@ -22,7 +24,7 @@
 //                     (helixDescent -> helix ramp; else straight plunge when the live
 //                     stock proves the shaft clear; else the planner's fallbackHelix;
 //                     else refuse loudly -- WO-400)
-//   loopback       -> keep-down ride at z over cleared stock            role 'stepover' (z held at depth)
+//   loopback       -> proved non-cutting travel; no contacting cutting fallback
 //                     (WO-462: NOT role 'rapid' -- a feed move with a rapid role has no
 //                      resolvable rate and the IR boundary refuses it, rightly)
 //
@@ -37,19 +39,24 @@
 
 import type { AdaptivePass, EnginePt as Pt } from './engineEntry';
 import { MIN_DESCENT_HELIX_RADIUS } from '../../lib/cam/adaptiveClearing2d/engine/processFeature';
-import { ENTRY_CLEARANCE_MM } from '../../lib/cam/moves';
-import { formatStraightPlungeRefusal, type PlungeRefusalWhere } from './entryRefusal';
+import { entryFallback, entrySkipMessage, zigzagEntry } from '../../kernel/notices/entryReport';
+import { ENTRY_CLEARANCE_MM, resolveFloorHopMm } from '../../lib/cam/moves';
+import { formatStraightPlungeRefusal, NonCuttingReturnRefusal, type PlungeRefusalWhere } from './entryRefusal';
 import type { CutterSpec } from '../kernel/types';
 import type { IrMove, IrMoveRole } from '../ir/types';
 import { area, type Ring } from '../geom2d';
 import { engagementAt, maxTraverseIntrusion, plungeUncutFraction, sweepProfile, type ZDexelField } from '../stock';
 import { cutterDiskIntersectsRegion } from './cutRegion';
 import { replayMovesIntoStock, type ToolTipPosition } from './replayStock';
-import { LOW_TRAVEL_HEADROOM_MM } from './traverseSafety';
+import { LOW_TRAVEL_HEADROOM_MM, TRAVERSE_INTRUSION_TOLERANCE_MM } from './traverseSafety';
 import type { AdaptiveMillingDirection } from '../../lib/cam/types';
-import { ADAPTIVE_POLICY } from '../../kernel/ops/adaptive/policy';
+import { emittedLinkTimeMs, planNonCuttingLink, ADAPTIVE_MOTION_SWITCHES, type LinkMotionFacts } from '../../lib/cam/operationManifest';
+import { planFrontierReturn, returnEdgeIsCovered, type ReturnProofBounds } from './returnLink';
+import { SIDE_RESEED_CLEAR_UNCUT_MAX } from '../../lib/cam/adaptiveClearing2d/engine/entryPolicy';
 
 /** Fixed helix sampling: 24 straight segments per revolution (D-006 determinism). */
+// Pack v4, opt-in until graded on the tray: a side re-entry proven clear at depth crosses at depth (see emitSideEntry).
+const SIDE_REENTRY_STAY_DOWN = adaptive3dSetting('SIDE_REENTRY') === 'staydown';
 const HELIX_SEGMENTS_PER_TURN = 24;
 /** Back-compatible angle for callers and saved operations that omit it. */
 const DEFAULT_HELIX_ANGLE_DEG = 10;
@@ -95,7 +102,7 @@ const EMPTY_VISIT_VOLUME_MM3 = 1e-3;
  * cutter disk at C its cleared belief may leave uncut). The emitter holds the motion it
  * actually emitted to the same bound when no stock section or live stock can prove C.
  */
-const SIDE_RESEED_CLEAR_UNCUT_MAX = ADAPTIVE_POLICY.caps.sideReseedClearUncutMax;
+// The engine seam supplies the exact planner policy value; no local copy.
 /** WO-3328: sample grid of the swept-disk proof -- this many cells per cutter radius. */
 const SWEPT_PROOF_CELLS_PER_RADIUS = 10;
 
@@ -209,7 +216,23 @@ export interface EmitHeights {
   feedZ: number;
 }
 
+/** Observation only: actual fed returns against production stock, independent of IR role. */
+export interface NonCuttingReturnObservation {
+  stock: ZDexelField; cutter: CutterSpec; from: {x:number;y:number;z:number}; moves: IrMove[]
+}
+let nonCuttingReturnObserver: ((event: NonCuttingReturnObservation) => void) | null = null;
+export function setNonCuttingReturnObserver(observer: typeof nonCuttingReturnObserver): void {
+  nonCuttingReturnObserver = observer;
+}
+
 export interface EmitContext {
+  /** Target-machine facts used by the shared stock-proved link planner. */
+  linkMotion?: LinkMotionFacts;
+  returnProofBounds?: ReturnProofBounds;
+  /** Candidate timing is not execution evidence. */
+  pricing?: true;
+  /** Existing operation linking height, shared with the 2D emitter. */
+  floorHopMm?: number;
   /** Direction transformed to the engine's clockwise-spindle convention. */
   millingDirection?: AdaptiveMillingDirection;
   /** Helix descent angle from horizontal, degrees. Defaults to 10. */
@@ -245,6 +268,10 @@ export interface EmitContext {
    * the first entry emits its rapid-over as the toolpath's first move.
    */
   cursor: { x: number; y: number; z: number };
+  /** Entries whose complete tool-centre region cannot fit the unchanged helix floor.
+   * Only a failed live-stock descent proof can skip one; valid shafts still enter. */
+  entriesWithoutHelixRoom?: ReadonlySet<AdaptivePass>;
+  onUnenterableEntry?: (entry: Extract<AdaptivePass, { type: 'entry' }>, z: number) => void;
   /** WO-3028: overrides ADAPTIVE_ENTRY_POLICY.entriesAtMaterial for this call. */
   entriesAtMaterial?: boolean;
 }
@@ -284,6 +311,7 @@ export function emitLevelPasses(
   const helixRampTan = Math.tan((helixAngleDeg * Math.PI) / 180);
   const cur = ctx.cursor;
   const moves: IrMove[] = [];
+  const resumedLeads = new Map<number,number>();
   // WO-3328: every tool-centre segment this call has already run AT the cutting depth
   // (x0, y0, x1, y1; a point is a zero-length segment). A cutter at depth z empties its
   // whole column above z, so these are the physical proof of a re-seed roll-in's clear
@@ -426,7 +454,7 @@ export function emitLevelPasses(
       : highestContactAlong(points, targetZ);
     if (contact === undefined) return feedZ;
     const clearance = firstEntry ? ENTRY_CLEARANCE_MM : STOCK_AWARE_RAMP_CLEARANCE_MM;
-    return Math.max(targetZ, Math.min(feedZ, contact + clearance));
+    return Math.max(targetZ, feedZ > contact ? Math.min(feedZ, contact + clearance) : contact + clearance);
   };
 
   /**
@@ -494,7 +522,7 @@ export function emitLevelPasses(
   };
   const straightDescentIsClear = (center: Pt, targetZ: number): boolean => {
     const verdict = straightDescentVerdict(center, targetZ);
-    return verdict === undefined || verdict.allowed;
+    return verdict !== undefined && verdict.uncutColumns === 0;
   };
   const assertStraightDescentIsClear = (center: Pt, targetZ: number, where: PlungeRefusalWhere): void => {
     const verdict = straightDescentVerdict(center, targetZ);
@@ -513,11 +541,22 @@ export function emitLevelPasses(
     }
   };
 
-  const push = (t: 'rapid' | 'feed', x: number, y: number, zz: number, role: IrMoveRole): void => {
+  let emittingReturn = false;
+  let returnOpenedEntry = false;
+  const push = (t: 'rapid' | 'feed', x: number, y: number, zz: number, role: IrMoveRole, f?: number, preserveLinkGeometry?: true): void => {
     // Zero-length suppression (matches pathbuild): a move that does not change
     // position emits nothing, so byte-identical inputs stay byte-identical.
     if (cur.x === x && cur.y === y && cur.z === zz) return;
-    const move: IrMove = { t, x, y, z: zz, role };
+    // WO-3472: classify against the same live replay used for entry proof.
+    // A zero-volume sweep leaves that replay identical; real bites keep Stepover.
+    // Do not infer air from the planner's connection name or a clearance tolerance.
+    const priorRole = role;
+    if ((role === 'stepover' || (emittingReturn && role === 'cut')) && entryProofStock && ctx.cutter && Number.isFinite(cur.x)
+      && engagementAt(entryProofStock, {
+        x0: cur.x, y0: cur.y, z0: cur.z, x1: x, y1: y, z1: zz,
+      }, ctx.cutter) === 0) role = 'link';
+    const move: IrMove = { t, x, y, z: zz, role, ...(f!==undefined?{f}:{}), ...(preserveLinkGeometry?{preserveLinkGeometry}:{}) };
+    if (role === 'link' && priorRole === 'cut') move.motionRole = 'cut';
     moves.push(move);
     if (Math.abs(zz - z) <= EPS) {
       const fromDepth = Number.isFinite(cur.x) && Number.isFinite(cur.y) && Math.abs(cur.z - z) <= EPS;
@@ -578,12 +617,31 @@ export function emitLevelPasses(
    * at `c`, opening radius `radius`. The caller positions at the spiral start
    * on Feed Height; this helper emits only feed moves below that boundary.
    */
-  const emitHelix = (c: Pt, radius: number, zStart: number, zEnd: number, role: IrMoveRole): void => {
+  const helixSweep = (radius: number, zStart: number, zEnd: number): number => {
+    const r = Math.max(radius - HELIX_EDGE_BACKOFF, radius * 0.5);
+    const depthPerTurn = 2 * Math.PI * r * helixRampTan;
+    return depthPerTurn > EPS ? ((zStart - zEnd) / depthPerTurn) * 2 * Math.PI : 2 * Math.PI;
+  };
+  /**
+   * Spec E3 (tangent entries): the at-depth turn of a helix ends where the cut
+   * leaves the opened disk. The helix keeps its length and pitch; only its start
+   * bearing turns so that its last point sits on the bearing of `exit` (the first
+   * point the tool feeds to after the ramp). No exit, or an exit at the centre:
+   * the historical start bearing 0.
+   */
+  const helixStartAngle = (c: Pt, radius: number, zStart: number, zEnd: number, exit?: Pt): number => {
+    if (!exit || !(zStart > zEnd + EPS) || Math.hypot(exit.x - c.x, exit.y - c.y) < 1e-6) return 0;
+    const end = Math.atan2(exit.y - c.y, exit.x - c.x);
+    return end - helixDirection * (helixSweep(radius, zStart, zEnd) + 2 * Math.PI);
+  };
+  const helixStartPoint = (c: Pt, radius: number, angle: number): Pt => {
+    const r = Math.max(radius - HELIX_EDGE_BACKOFF, radius * 0.5);
+    return angle === 0 ? { x: c.x + r, y: c.y } : { x: c.x + r * Math.cos(angle), y: c.y + r * Math.sin(angle) };
+  };
+  const emitHelix = (c: Pt, radius: number, zStart: number, zEnd: number, role: IrMoveRole, startAngle = 0): void => {
     const r = Math.max(radius - HELIX_EDGE_BACKOFF, radius * 0.5);
     const totalDepth = zStart - zEnd;
-    const circumference = 2 * Math.PI * r;
-    const depthPerTurn = circumference * helixRampTan;
-    const totalAngle = depthPerTurn > EPS ? (totalDepth / depthPerTurn) * 2 * Math.PI : 2 * Math.PI;
+    const totalAngle = helixSweep(radius, zStart, zEnd);
     const angStep = (2 * Math.PI) / HELIX_SEGMENTS_PER_TURN;
     const nSeg = Math.max(HELIX_SEGMENTS_PER_TURN, Math.ceil(totalAngle / angStep - EPS));
     const cleanupSegs = HELIX_SEGMENTS_PER_TURN;
@@ -597,7 +655,7 @@ export function emitLevelPasses(
 
     // Spiral down; k = nSeg lands exactly on (zEnd, angle totalAngle).
     for (let k = 1; k <= nSeg; k++) {
-      const fi = helixDirection * (totalAngle * k) / nSeg;
+      const fi = startAngle + helixDirection * (totalAngle * k) / nSeg;
       const x = c.x + r * Math.cos(fi);
       const y = c.y + r * Math.sin(fi);
       const zz = zStart - (totalDepth * k) / nSeg;
@@ -623,7 +681,7 @@ export function emitLevelPasses(
     // One full turn at zEnd sweeps the complete opened disk, so all three go
     // away together.
     for (let k = 1; k <= cleanupSegs; k++) {
-      const fi = helixDirection * (totalAngle + (2 * Math.PI * k) / cleanupSegs);
+      const fi = startAngle + helixDirection * (totalAngle + (2 * Math.PI * k) / cleanupSegs);
       push('feed', c.x + r * Math.cos(fi), c.y + r * Math.sin(fi), zEnd, role);
     }
   };
@@ -632,26 +690,191 @@ export function emitLevelPasses(
     for (const p of pts) push(t, p.x, p.y, z, role);
   };
 
-  /**
-   * A loopback: the wall-clean turnaround, or WO-438's routed keep-down ride, travelling
-   * at the cutting depth over stock the 2D planner proved cleared to its TRAVERSE bound.
-   *
-   * WHY ROLE 'stepover' AND NOT 'rapid' (WO-462; the reasoning in full, with the two
-   * rejected shapes, lives in src/tests/evidence/WO-462/). The ride is bounded at ONE
-   * ENGAGE-BAND BITE of fresh stock -- 4-7x tighter than the cutting-role cap the wall
-   * rides are held to (processFeature.ts, "T5, THE TRAVERSE BOUND") -- so it is not a
-   * cut. But "bounded at one bite" is not "zero": the ride ENDS on the next pass's
-   * engage point, which sits on the frontier by definition, so it may meet material and
-   * must never be posted as a rapid. That is exactly the at-depth, bounded-bite category
-   * this emitter already gives the jumpType-1 keep-down link, and 'stepover' is its role:
-   * it resolves through IR_ROLE_TO_RATE to the operation's cutting feed, which is the
-   * conservative rate for a bite strictly smaller than a cutting pass takes.
-   *
-   * Emitting it as a feed move carrying role 'rapid' -- what this line did since the
-   * clean slate -- leaves the L6 boundary with no resolvable commanded rate, and
-   * toToolpathMoves throws rather than guess one. It is right to throw.
-   */
-  const emitLoopback = (pts: readonly Pt[]): void => {
+  const emitFrontierReturn = (end: Pt): boolean => {
+    if (!ctx.linkMotion || !entryProofStock || !ctx.cutter || !canUseStockAwareEntry
+      || !Number.isFinite(cur.x) || Math.abs(cur.z-z)>EPS) return false;
+    const to={...end,z};
+    if(maxTraverseIntrusion(entryProofStock,{x0:end.x,y0:end.y,z0:z,x1:end.x,y1:end.y,z1:z},{...ctx.cutter,diameter:ctx.cutter.diameter+2*entryProofStock.cell*Math.SQRT1_2})
+      .intrusionMm>TRAVERSE_INTRUSION_TOLERANCE_MM) return false;
+    const hop=Math.min(Math.max(resolveFloorHopMm(ctx),LOW_TRAVEL_HEADROOM_MM),clearanceZ-z);
+    const gap=returnSideGapMm(ctx);
+    const hit=maxTraverseIntrusion(entryProofStock,{x0:cur.x,y0:cur.y,z0:z,x1:end.x,y1:end.y,z1:z},
+      {...ctx.cutter,diameter:ctx.cutter.diameter+2*(gap+entryProofStock.cell*Math.SQRT1_2)});
+    const flightZ=Math.min(clearanceZ,Math.max(z+hop,Math.max(Number.isFinite(hit.contactTipZ)?hit.contactTipZ+LOW_TRAVEL_HEADROOM_MM:z+hop,
+      !returnEdgeIsCovered({...cur},{...end,z},ctx.cutter.diameter/2+gap+entryProofStock.cell*Math.SQRT1_2,ctx.returnProofBounds)
+        ?ctx.returnProofBounds!.materialTopZ+LOW_TRAVEL_HEADROOM_MM:-Infinity)));
+    const route=planFrontierReturn({from:{...cur},to,stock:entryProofStock,cutter:ctx.cutter,
+      hop,gap,clearanceZ,retractZ:flightZ,machine:ctx.linkMotion,coverage:ctx.returnProofBounds,smooth:ADAPTIVE_MOTION_SWITCHES.keepDownLinksSmooth});
+    if(!route)return false;
+    for(const move of route)push(move.t==='rapid'?'rapid':'feed',move.x,move.y,move.z,move.role!,move.f,true);
+    return true;
+  };
+
+  // One existing WO-400 fitting entry, shared by planned lifts and returns
+  // whose polygon-clear landing the live stock cannot certify.
+  const emitHelixLanding = (b: Pt,helix:{center:Pt;radius:number}): void => {
+  const r = Math.max(
+    helix.radius - HELIX_EDGE_BACKOFF,
+    helix.radius * 0.5,
+  );
+  const rampStartZ = stockAwareRampStart(
+    helix.center,
+    helix.radius,
+    z,
+    false,
+  );
+  const startAngle = helixStartAngle(helix.center, helix.radius, rampStartZ, z, b);
+  const entryPoint = startAngle === 0 ? { x: helix.center.x + r, y: helix.center.y }
+    : helixStartPoint(helix.center, helix.radius, startAngle);
+  if (canUseStockAwareEntry) {
+    moveToEntryAt(entryPoint, rampStartZ);
+  } else {
+    retractTo(retractZ);
+    push('rapid', entryPoint.x, entryPoint.y, retractZ, 'rapid');
+  }
+  push('rapid', entryPoint.x, entryPoint.y, rampStartZ, 'rapid');
+  if (rampStartZ > z + EPS) {
+    emitHelix(helix.center, helix.radius, rampStartZ, z, 'ramp', startAngle);
+  } else {
+    push('rapid', entryPoint.x, entryPoint.y, z, 'rapid');
+  }
+  // Short at-depth lead from the helix bottom to the pass start, inside
+  // (or, from a corner bisector, at most 0.42 radius past) the disk the
+  // helix just opened -- bounded by the planner's construction.
+  push('feed', b.x, b.y, z, 'ramp');
+  };
+
+  /** Promote only a live-stock-proven, full-width clear return. The shared floor-hop
+   * geometry retains every boundary vertex. A contacting return must route clear or
+   * be refused; the traverse guard independently verifies every emitted rapid. */
+  const emitClearReturn = (pts: readonly Pt[]): boolean => {
+    if (!canUseStockAwareEntry || !entryProofStock || !ctx.cutter || pts.length < 2
+      || Math.abs(cur.z-z)>EPS || Math.hypot(cur.x-pts[0].x,cur.y-pts[0].y)>1e-6) return false;
+    const configuredHop = resolveFloorHopMm(ctx);
+    const contacting=pts.some((point,i)=>i>0 && (!returnEdgeIsCovered({...pts[i-1],z},{...point,z},ctx.cutter!.diameter/2,ctx.returnProofBounds) || maxTraverseIntrusion(entryProofStock,
+      {x0:pts[i-1].x,y0:pts[i-1].y,z0:z,x1:point.x,y1:point.y,z1:z},ctx.cutter!).intrusionMm>TRAVERSE_INTRUSION_TOLERANCE_MM));
+    // Explicit zero preserves a genuinely clear fed return. It never grants
+    // permission to consume stock on a loopback.
+    if (configuredHop === 0 && !contacting) {
+      if(!ctx.linkMotion)return false;
+      // A separately assembled return need not have traversed the upstream
+      // timing ladder. Preserve the approved zero-hop feed only when its full
+      // emitted price meets the same flight comparison. Keep these proved
+      // vertices through fitting, just like the raised return.
+      const end=pts[pts.length-1],gap=returnSideGapMm(ctx);
+      const hit=maxTraverseIntrusion(entryProofStock,{x0:cur.x,y0:cur.y,z0:z,x1:end.x,y1:end.y,z1:z},
+        {...ctx.cutter,diameter:ctx.cutter.diameter+2*(gap+entryProofStock.cell*Math.SQRT1_2)});
+      const flightZ=Math.min(clearanceZ,Math.max(z+LOW_TRAVEL_HEADROOM_MM,
+        Math.max(Number.isFinite(hit.contactTipZ)?hit.contactTipZ+LOW_TRAVEL_HEADROOM_MM:z+LOW_TRAVEL_HEADROOM_MM,
+          !returnEdgeIsCovered({...cur},{...end,z},ctx.cutter.diameter/2+gap+entryProofStock.cell*Math.SQRT1_2,ctx.returnProofBounds)
+            ?ctx.returnProofBounds!.materialTopZ+LOW_TRAVEL_HEADROOM_MM:-Infinity)));
+      const flight: IrMove[]=[{...cur,z:flightZ,t:'rapid',role:'rapid'},
+        {...end,z:flightZ,t:'rapid',role:'rapid'},{...end,z,t:'rapid',role:'rapid'}];
+      const fed: IrMove[]=pts.slice(1).map(p=>({...p,z,t:'feed',role:'link'}));
+      // Link classification requires exact zero removal, not merely the
+      // traverse intrusion tolerance. Prove against the frozen prefix.
+      const zeroRemoval=fed.every((move,i)=>{
+        const a=i?fed[i-1]:cur;
+        return engagementAt(entryProofStock,{x0:a.x,y0:a.y,z0:a.z,x1:move.x,y1:move.y,z1:move.z},ctx.cutter!)===0;
+      });
+      if(zeroRemoval && emittedLinkTimeMs({...cur},fed,ctx.linkMotion)<=emittedLinkTimeMs({...cur},flight,ctx.linkMotion)*1.1) {
+        for(const move of fed)push('feed',move.x,move.y,move.z,'link',undefined,true);
+        return true;
+      }
+    }
+    if (ctx.linkMotion && emitFrontierReturn(pts[pts.length-1])) return true;
+    const hop = Math.max(0, Math.min(Math.max(configuredHop, LOW_TRAVEL_HEADROOM_MM), clearanceZ-z));
+    const endPose=pts[pts.length-1];
+    if(!returnEdgeIsCovered({...endPose,z},{...endPose,z},ctx.cutter.diameter/2,ctx.returnProofBounds) || maxTraverseIntrusion(entryProofStock,{x0:endPose.x,y0:endPose.y,z0:z,x1:endPose.x,y1:endPose.y,z1:z},{...ctx.cutter,diameter:ctx.cutter.diameter+2*entryProofStock.cell*Math.SQRT1_2})
+      .intrusionMm>TRAVERSE_INTRUSION_TOLERANCE_MM)throw new NonCuttingReturnRefusal();
+    const gap = returnSideGapMm(ctx);
+    const sharp=ADAPTIVE_MOTION_SWITCHES.keepDownLinksSmooth && pts.some((p,i)=>{
+      if(!i||i===pts.length-1)return false;
+      const a=pts[i-1],b=pts[i+1],ux=p.x-a.x,uy=p.y-a.y,vx=b.x-p.x,vy=b.y-p.y;
+      return ux*vx+uy*vy < -1e-9*Math.hypot(ux,uy)*Math.hypot(vx,vy);
+    });
+    // The shared planner has already offered priced, proved low routes. With
+    // machine facts, a rejected route must take the stock-proved flight; the
+    // old floor-feed split cannot bypass its time/geometry decision.
+    const split = ctx.linkMotion || sharp || contacting ? null : splitReturnGap(pts,gap,route => route.every((point,i) => i===0 ||
+      (returnEdgeIsCovered({...route[i-1],z:z+hop},{...point,z:z+hop},ctx.cutter!.diameter/2+gap+entryProofStock.cell*Math.SQRT1_2,ctx.returnProofBounds) && maxTraverseIntrusion(entryProofStock,{x0:route[i-1].x,y0:route[i-1].y,z0:z+hop,
+        x1:point.x,y1:point.y,z1:z+hop},
+        {...ctx.cutter!,diameter:ctx.cutter!.diameter+2*(gap+entryProofStock.cell*Math.SQRT1_2)}).intrusionMm<=TRAVERSE_INTRUSION_TOLERANCE_MM)));
+    if(!split) {
+      // No full-gap corridor: use the stock-aware retract rather than a wall-skimming return.
+      const end=pts[pts.length-1];
+      const hit=maxTraverseIntrusion(entryProofStock,{x0:cur.x,y0:cur.y,z0:z,x1:end.x,y1:end.y,z1:z},
+        {...ctx.cutter,diameter:ctx.cutter.diameter+2*(gap+entryProofStock.cell*Math.SQRT1_2)});
+      const travelZ=Math.min(clearanceZ,Math.max(z+hop,Math.max(Number.isFinite(hit.contactTipZ)?hit.contactTipZ+LOW_TRAVEL_HEADROOM_MM:z+hop,
+      !returnEdgeIsCovered({...cur},{...end,z},ctx.cutter.diameter/2+gap+entryProofStock.cell*Math.SQRT1_2,ctx.returnProofBounds)
+        ?ctx.returnProofBounds!.materialTopZ+LOW_TRAVEL_HEADROOM_MM:-Infinity)));
+      if (ctx.linkMotion) {
+        const retract: IrMove[] = [
+          { ...cur, z: travelZ, t: 'rapid', role: 'rapid' },
+          { ...end, z: travelZ, t: 'rapid', role: 'rapid' },
+          { ...end, z, t: 'rapid', role: 'rapid' },
+        ];
+        const result = planNonCuttingLink({
+          from: { ...cur }, to: { ...end, z }, cutter: ctx.cutter, stock: entryProofStock,
+          retract, retractTravelCount: 3, clearanceZ, minimumTravelZ:travelZ, machine: ctx.linkMotion,
+        });
+        const proposed=[...result.moves,...retract.slice(result.resumeEntryAt)];
+        const covered=proposed.every((move,i)=>{
+          const a=i?proposed[i-1]:cur;
+          const lateral=a.x!==move.x||a.y!==move.y;
+          return returnEdgeIsCovered(a,move,ctx.cutter!.diameter/2
+            +(lateral&&move.t==='rapid'?gap+entryProofStock.cell*Math.SQRT1_2:0),ctx.returnProofBounds);
+        });
+        // The shared graph may find a path outside a clipped field. Unknown
+        // surrounding stock cannot certify that path; retain the proved flight.
+        for (const move of covered?proposed:retract) {
+          push(move.t === 'rapid' ? 'rapid' : 'feed', move.x, move.y, move.z, move.role!,move.f,true);
+        }
+        return true;
+      }
+      retractTo(travelZ);
+      push('rapid',end.x,end.y,travelZ,'rapid');
+      push('rapid',end.x,end.y,z,'rapid');
+      return true;
+    }
+    // The traverse guard requires this headroom along the whole lateral rapid.
+    // A blended descent below it on each short final facet produces repeated
+    // guard lift/land pairs. Raise once, hold the proved height, then land once.
+    const candidate: IrMove[] = [
+      {...cur,z:z+hop,t:'rapid',role:'rapid'},
+      ...split.prefix.slice(1).map(point=>({...point,z:z+hop,t:'feed' as const,role:'link' as const})),
+      {...split.rapid[0],z:z+hop,t:'rapid',role:'rapid'},
+      ...split.rapid.slice(1).map(point=>({...point,z:z+hop,t:'rapid' as const,role:'rapid' as const})),
+      ...split.suffix.slice(1).map(point=>({...point,z:z+hop,t:'feed' as const,role:'link' as const})),
+      {...pts[pts.length-1],z,t:'rapid',role:'rapid'},
+    ];
+    let previous={...cur};
+    for(const move of candidate) {
+      if(!returnEdgeIsCovered(previous,move,ctx.cutter.diameter/2+(move.t==='rapid'&&(move.x!==previous.x||move.y!==previous.y)?gap+entryProofStock.cell*Math.SQRT1_2:0),ctx.returnProofBounds) || maxTraverseIntrusion(entryProofStock,{x0:previous.x,y0:previous.y,z0:previous.z,
+        x1:move.x,y1:move.y,z1:move.z},ctx.cutter).intrusionMm>TRAVERSE_INTRUSION_TOLERANCE_MM)return false;
+      previous=move;
+    }
+    for(const move of candidate)push(move.t==='rapid'?'rapid':'feed',move.x,move.y,move.z,move.role!,move.f,true);
+    return true;
+  };
+
+  const emitLoopback = (pts: readonly Pt[], role: 'stepover'|'cut' = 'stepover',fallbackHelix?:{center:Pt;radius:number}): void => {
+    if(canUseStockAwareEntry && Number.isFinite(cur.x) && Math.abs(cur.z-z)<=EPS && pts[0]
+      && Math.hypot(cur.x-pts[0].x,cur.y-pts[0].y)>1e-6)pts=[{x:cur.x,y:cur.y},...pts];
+    if (ctx.linkMotion && (!canUseStockAwareEntry || !Number.isFinite(cur.x) || Math.abs(cur.z-z)>EPS
+      || !pts[0])) throw new NonCuttingReturnRefusal();
+    try {
+      if (emitClearReturn(pts)) return;
+    } catch(error) {
+      if(!(error instanceof NonCuttingReturnRefusal)||!fallbackHelix||fallbackHelix.radius<minHelixR)throw error;
+      const end=pts.at(-1);
+      if(!end)throw error;
+      // Refuse the contacting return. Use the producer's independently fitting
+      // entry instead, without consuming any part of the rejected return path.
+      emittingReturn=false;returnOpenedEntry=true;
+      emitHelixLanding(end,fallbackHelix);
+      return;
+    }
     // OBSERVE the bound, do not merely trust it (ADR-0003). A cutting-role move is not
     // re-proved by the traverse guard, and the planner's proof is a POLYGON belief; the
     // live carved field is the authority here, exactly as it is for landings (WO-400)
@@ -679,7 +902,7 @@ export function emitLevelPasses(
           }
         }
       }
-      push('feed', p.x, p.y, z, 'stepover');
+      push('feed', p.x, p.y, z, role);
     }
     if (worstFraction > KEEP_DOWN_PECK_FRACTION && worstAt) {
       // eslint-disable-next-line no-console
@@ -803,20 +1026,68 @@ export function emitLevelPasses(
     // stock section above, so its vertical swept volume is empty. Rapid to
     // depth there; the lateral lead is the first move that can meet material
     // and therefore is the first feed move.
-    if (!Number.isFinite(cur.x)) {
-      push('rapid', C.x, C.y, clearanceZ, 'rapid');
-      push('rapid', C.x, C.y, feedZ, 'rapid');
+    // Pack v4 (opt-in, VITE_ADAPTIVE_3D_SIDE_REENTRY=staydown): the planner clears a thin leftover strip with a
+    // run of side entries a fraction of a millimetre apart (tray: 29 on one level, 0.3 mm apart), and each one
+    // was a lift, a hop and a descent. When the cutter already stands at this depth and the live stock proves the
+    // straight sweep from here to the clear point touches nothing, cross at depth instead. Same proof field and
+    // threshold as the descent check above; every later guard still sees the move.
+    // Only a crossing shorter than the cutter is wide: it is emitted as part of the lead-in (a cutting step at
+    // lead-in feed, Architect 11-13 ruling 1: travel only the bare cutter proves is a cutting step, never a link),
+    // so the final linker does not re-plan it into a lift. A longer transit stays a link for the final linker.
+    const crossAtDepth = SIDE_REENTRY_STAY_DOWN && Number.isFinite(cur.x) && Math.abs(cur.z - z) <= EPS
+      && Math.hypot(C.x - cur.x, C.y - cur.y) <= 2 * R
+      && entryProofStock !== undefined && ctx.cutter !== undefined
+      && maxTraverseIntrusion(entryProofStock, { x0: cur.x, y0: cur.y, z0: z, x1: C.x, y1: C.y, z1: z }, ctx.cutter).intrusionMm <= 1e-3;
+    if (crossAtDepth) {
+      if (Math.hypot(C.x - cur.x, C.y - cur.y) > EPS) push('feed', C.x, C.y, z, 'lead_in');
     } else {
-      moveToEntryAt(C, z);
+      if (!Number.isFinite(cur.x)) {
+        push('rapid', C.x, C.y, clearanceZ, 'rapid');
+        push('rapid', C.x, C.y, feedZ, 'rapid');
+      } else {
+        moveToEntryAt(C, z);
+      }
+      push('rapid', C.x, C.y, z, 'rapid');
     }
-    push('rapid', C.x, C.y, z, 'rapid');
     push('feed', P.x, P.y, z, 'lead_in');
+  };
+
+  // The first point the tool feeds to after the entry at passes[i] (spec E3).
+  const firstPointAfterEntry = (i: number): Pt | undefined => {
+    const next = passes[i + 1];
+    return next && 'points' in next && Array.isArray(next.points) && next.points.length > 0
+      ? next.points[0] as Pt : undefined;
+  };
+
+  const emitPathRamp = (path: readonly Pt[]): boolean => {
+    const top=highestSweptContactAlong(path,z);
+    const from=top===undefined ? feedZ : Math.max(z,top+ENTRY_CLEARANCE_MM);
+    const selected=entryFallback({ramp:()=>zigzagEntry(path.map(p=>({...p,z})),from,helixRampTan)});
+    if(!selected)return false;
+    moveToEntryAt(path[0],from);
+    push('rapid',path[0].x,path[0].y,from,'rapid');
+    for(const p of selected.value)push('feed',p.x,p.y,p.z,'ramp');
+    return true;
   };
 
   for (let i = 0; i < passes.length; i++) {
     const pass = passes[i];
+    const observer = ctx.pricing ? null : nonCuttingReturnObserver;
+    let isReturn = pass.type === 'loopback' || (pass.type === 'link' && pass.jumpType === 1 && !pass.cuttingAdvance)
+      || (pass.type === 'wallfollow' && pass.connectionReturn === true);
+    emittingReturn = isReturn;returnOpenedEntry=false;
+    const beforeReturn = observer && isReturn ? entryProofStock?.clone() : undefined;
+    const returnStart = {...cur};
+    const returnMoveStart = moves.length;
     switch (pass.type) {
       case 'entry': {
+        if(pass.rampPath) {
+          if(!emitPathRamp(pass.rampPath)) {
+            console.warn(entrySkipMessage(`3D rough region at (${pass.point.x.toFixed(2)}, ${pass.point.y.toFixed(2)}), Z ${z.toFixed(2)}`));
+            ctx.onUnenterableEntry?.(pass,z);i=passes.length;
+          }
+          break;
+        }
         if (pass.mode === 'side') {
           // Outside-in lateral entry: descend fully clear, then feed in with the side.
           emitSideEntry(pass);
@@ -837,17 +1108,29 @@ export function emitLevelPasses(
         if (useHelix) {
           const r = Math.max(pass.radius - HELIX_EDGE_BACKOFF, pass.radius * 0.5);
           const rampStartZ = stockAwareRampStart(pass.point, pass.radius, z, firstEntry);
-          const entryPoint = { x: pass.point.x + r, y: pass.point.y };
+          const startAngle = helixStartAngle(pass.point, pass.radius, rampStartZ, z, firstPointAfterEntry(i));
+          const entryPoint = startAngle === 0 ? { x: pass.point.x + r, y: pass.point.y }
+            : helixStartPoint(pass.point, pass.radius, startAngle);
           if (firstEntry || !canUseStockAwareEntry) {
             retractTo(clearanceZ);
             push('rapid', entryPoint.x, entryPoint.y, clearanceZ, 'rapid');
           } else {
             moveToEntryAt(entryPoint, rampStartZ);
           }
-          push('rapid', pass.point.x + r, pass.point.y, rampStartZ, 'rapid');
-          if (rampStartZ > z + EPS) emitHelix(pass.point, pass.radius, rampStartZ, z, 'ramp');
-          else push('rapid', pass.point.x + r, pass.point.y, z, 'rapid');
+          push('rapid', entryPoint.x, entryPoint.y, rampStartZ, 'rapid');
+          if (rampStartZ > z + EPS) emitHelix(pass.point, pass.radius, rampStartZ, z, 'ramp', startAngle);
+          else push('rapid', entryPoint.x, entryPoint.y, z, 'rapid');
         } else {
+          // A narrow disconnected remnant can survive the cutter inset while holding
+          // no legal descent helix. Do not credit the planner's plunge disk or emit
+          // its visit through stock. A previously cleared shaft still takes the
+          // original path, and every unclassified entry keeps the strict refusal.
+          if (!straightDescentIsClear(pass.point, z)) {
+            console.warn(entrySkipMessage(`3D rough region at (${pass.point.x.toFixed(2)}, ${pass.point.y.toFixed(2)}), Z ${z.toFixed(2)}`));
+            ctx.onUnenterableEntry?.(pass, z);
+            i=passes.length;
+            break;
+          }
           assertStraightDescentIsClear(
             pass.point,
             z,
@@ -870,16 +1153,17 @@ export function emitLevelPasses(
         emitPolyline(pass.points, 'cut', 'feed');
         break;
       case 'lead':
-        emitPolyline(pass.points, 'lead_in', 'feed');
+        emitPolyline(pass.points.slice(resumedLeads.get(i)??0), 'lead_in', 'feed');
         break;
       case 'wallfollow':
+        if (pass.connectionReturn) { emitLoopback(pass.points,'cut',pass.fallbackHelix); break; }
         emitPolyline(pass.points, 'cut', 'feed');
         break;
       case 'finish':
         emitPolyline(pass.points, 'finish', 'feed');
         break;
       case 'loopback':
-        emitLoopback(pass.points);
+        emitLoopback(pass.points,'stepover',pass.fallbackHelix);
         break;
       case 'link': {
         // A link immediately before an entry is superseded by that entry's own
@@ -888,11 +1172,35 @@ export function emitLevelPasses(
         const next = passes[i + 1];
         if (next && next.type === 'entry') break;
         const b = pass.points[1];
-        if (pass.jumpType === 1) {
+        if (pass.jumpType===2 && next?.type==='lead' && canUseStockAwareEntry && entryProofStock && ctx.cutter) {
+          // The old flight landing can be far from the real stock frontier.
+          // Resume the ORIGINAL bounded entry at its deepest already-clear
+          // vertex, as the shared contract does for finishing entries. Every
+          // skipped edge must remove zero stock before this connection runs.
+          let prior=b, resume=-1;
+          for(let k=0;k<next.points.length;k++) {
+            const point=next.points[k];
+            if(maxTraverseIntrusion(entryProofStock,{x0:prior.x,y0:prior.y,z0:z,x1:point.x,y1:point.y,z1:z},ctx.cutter)
+              .intrusionMm>TRAVERSE_INTRUSION_TOLERANCE_MM)break;
+            prior=point;resume=k;
+          }
+          if(resume>=0 && emitFrontierReturn(prior)) {
+            resumedLeads.set(i+1,resume+1);
+            break;
+          }
+        }
+        const liveArrivalUnclear=pass.jumpType===1&&!pass.cuttingAdvance&&canUseStockAwareEntry&&entryProofStock&&ctx.cutter
+          && maxTraverseIntrusion(entryProofStock,{x0:b.x,y0:b.y,z0:z,x1:b.x,y1:b.y,z1:z},{...ctx.cutter,diameter:ctx.cutter.diameter+2*entryProofStock.cell*Math.SQRT1_2})
+            .intrusionMm>TRAVERSE_INTRUSION_TOLERANCE_MM;
+        const gatedReturnEntry=liveArrivalUnclear&&pass.fallbackHelix&&pass.fallbackHelix.radius>=minHelixR;
+        if(gatedReturnEntry){isReturn=false;emittingReturn=false;}
+        if (pass.jumpType === 1 && !gatedReturnEntry) {
           // Keep-down stepover feed through cleared stock, at depth - pecked where
           // the live stock says it would plough (KEEP_DOWN_PECK_FRACTION).
-          emitKeepDownLink(b);
+          if(pass.cuttingAdvance)emitKeepDownLink(b);
+          else emitLoopback(pass.points);
         } else {
+          if (emitFrontierReturn(b)) break;
           // Lift only as far as remaining stock requires. The traverse-safety
           // pass owns the final verdict and reroutes a blocked candidate over
           // clearance, so this optimization cannot rapid through material.
@@ -909,41 +1217,20 @@ export function emitLevelPasses(
             pass.helixDescent && pass.helixDescent.radius >= minHelixR
               ? pass.helixDescent
               : pass.fallbackHelix && pass.fallbackHelix.radius >= minHelixR
-                  && !straightDescentIsClear(b, z)
+                  && (!straightDescentIsClear(b, z)||gatedReturnEntry)
                 ? pass.fallbackHelix
                 : undefined;
           if (helix) {
-            const r = Math.max(
-              helix.radius - HELIX_EDGE_BACKOFF,
-              helix.radius * 0.5,
-            );
-            const rampStartZ = stockAwareRampStart(
-              helix.center,
-              helix.radius,
-              z,
-              false,
-            );
-            const entryPoint = {
-              x: helix.center.x + r,
-              y: helix.center.y,
-            };
-            if (canUseStockAwareEntry) {
-              moveToEntryAt(entryPoint, rampStartZ);
-            } else {
-              retractTo(retractZ);
-              push('rapid', entryPoint.x, entryPoint.y, retractZ, 'rapid');
-            }
-            push('rapid', helix.center.x + r, helix.center.y, rampStartZ, 'rapid');
-            if (rampStartZ > z + EPS) {
-              emitHelix(helix.center, helix.radius, rampStartZ, z, 'ramp');
-            } else {
-              push('rapid', helix.center.x + r, helix.center.y, z, 'rapid');
-            }
-            // Short at-depth lead from the helix bottom to the pass start, inside
-            // (or, from a corner bisector, at most 0.42 radius past) the disk the
-            // helix just opened -- bounded by the planner's construction.
-            push('feed', b.x, b.y, z, 'ramp');
+            emitHelixLanding(b,helix);
           } else {
+            if(!straightDescentIsClear(b,z)) {
+              const next=passes[i+1];
+              if(next?.type==='cut' && next.points.length>1 && Math.hypot(next.points[0].x-b.x,next.points[0].y-b.y)<EPS
+                && emitPathRamp(next.points))break;
+              console.warn(entrySkipMessage(`3D rough landing at (${b.x.toFixed(2)}, ${b.y.toFixed(2)}), Z ${z.toFixed(2)}`));
+              ctx.onUnenterableEntry?.({type:'entry',point:b,radius:0,mode:'plunge'},z);
+              i=passes.length;break;
+            }
             assertStraightDescentIsClear(
               b,
               z,
@@ -968,6 +1255,9 @@ export function emitLevelPasses(
         const _never: never = pass;
         throw new Error(`emitLevelPasses: unhandled pass type ${(_never as AdaptivePass).type}`);
       }
+    }
+    if (observer && isReturn && !returnOpenedEntry && beforeReturn && ctx.cutter) {
+      observer({stock:beforeReturn,cutter:ctx.cutter,from:returnStart,moves:moves.slice(returnMoveStart)});
     }
   }
 

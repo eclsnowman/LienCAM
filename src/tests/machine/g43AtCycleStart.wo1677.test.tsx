@@ -299,6 +299,17 @@ function completeRun(machineZ = 0): void {
   })
 }
 
+/** A fixed tool setter on the definition: the tool-length card can measure on it. */
+function withToolSetter(): void {
+  const withSetter = <T extends { probing?: object }>(m: T): T => ({ ...m, probing: { ...m.probing, toolSetter: { x: 10, y: 10, z: -5 } } })
+  useCamStore.setState((state) => ({
+    project: { ...state.project, machine: withSetter(state.project.machine) },
+    machineLibrary: state.machineLibrary.map((m) => m.id === state.project.machine.id ? withSetter(m) : m),
+    control: { ...state.control,
+      sessionMachine: state.control.sessionMachine ? withSetter(state.control.sessionMachine) : state.control.sessionMachine },
+  }))
+}
+
 async function load(name: string, text: string): Promise<void> {
   const loaded = loadGcodeTextToolpathProgram(name, text)
   await act(async () => { await vi.advanceTimersByTimeAsync(20) })
@@ -343,12 +354,14 @@ describe('WO-1677: G43 H3 on the UCCNC bridge wire', () => {
     let mark = socket().sent.length
     expect(applyToolLengthOffset(row.ok ? row.deltaMm : NaN)).toBe(true)
     await act(async () => { await vi.advanceTimersByTimeAsync(20) })
-    expect(offsetFrames(mark)).toEqual([`setWorkOffset(G54 z=${PANEL_G54_Z})`])
+    expect(offsetFrames(mark)).toEqual([])
+    expect(useMachineControl.getState().tlo).toBe(T3_DELTA)
     // Take it back out, the panel's G49 - so the program starts from the bare zero.
     mark = socket().sent.length
     expect(clearToolLengthOffset()).toBe(true)
     await act(async () => { await vi.advanceTimersByTimeAsync(20) })
-    expect(offsetFrames(mark)).toEqual([`setWorkOffset(G54 z=${G54_OFFSET.z})`])
+    expect(offsetFrames(mark)).toEqual([])
+    expect(useMachineControl.getState().tlo).toBe(0)
 
     // THE FILE: G0 Z10, G1 Z-1, G0 Z10 under G43 H3.
     mark = socket().sent.length
@@ -381,8 +394,9 @@ describe('WO-1677: G43 H3 on the UCCNC bridge wire', () => {
       let mark = socket().sent.length
       expect(applyToolLengthOffset(delta)).toBe(true)
       await act(async () => { await vi.advanceTimersByTimeAsync(20) })
-      const inForceG54Z = round(G54_OFFSET.z + delta)
-      expect(offsetFrames(mark)).toEqual([`setWorkOffset(G54 z=${inForceG54Z})`])
+      const inForceG54Z = G54_OFFSET.z
+      expect(offsetFrames(mark)).toEqual([])
+      expect(useMachineControl.getState().tlo).toBe(delta)
 
       mark = socket().sent.length
       await load('tlo.nc', TLO_NC)
@@ -397,25 +411,48 @@ describe('WO-1677: G43 H3 on the UCCNC bridge wire', () => {
     })
   }
 
-  it('an UNMEASURED tool 3 stages the file\'s own Z and is named in exactly one console row', async () => {
+  it('with no tool setter, an unmeasured H keeps the length in force, says so once, and the file loads (Fable 11-20)', async () => {
+    await load('tlo-unmeasured.nc', TLO_NC)
+    expect(useMachineControl.getState().toolChange).toBeNull()
+    expect(useMachineControl.getState().programReadiness.ready).toBe(true)
+    expect(consoleText().match(/no measured length and this machine has no tool setter/g)?.length).toBe(1)
+  })
+
+  it('with a tool setter and measuring turned off, an unmeasured H keeps the length in force and the file loads (Fable 11-20)', async () => {
+    withToolSetter()
+    const measuringOff = <T extends object>(m: T): T => ({ ...m, toolLengthOnM6: false })
+    useCamStore.setState((state) => ({
+      project: { ...state.project, machine: measuringOff(state.project.machine) },
+      machineLibrary: state.machineLibrary.map((m) => m.id === state.project.machine.id ? measuringOff(m) : m),
+      control: { ...state.control,
+        sessionMachine: state.control.sessionMachine ? measuringOff(state.control.sessionMachine) : state.control.sessionMachine },
+    }))
+    await load('tlo-unmeasured.nc', TLO_NC)
+    expect(useMachineControl.getState().toolChange).toBeNull()
+    expect(useMachineControl.getState().programReadiness.ready).toBe(true)
+    expect(consoleText().match(/no measured length and tool length measuring is off on this machine/g)?.length).toBe(1)
+  })
+
+  it('with a tool setter, an unmeasured H asks for measurement before any program motion (Owner 2026-11-17)', async () => {
+    withToolSetter()
     const before = socket().sent.length
     await load('tlo-unmeasured.nc', TLO_NC)
-    await cycleStart()
-    expect(stagedZ(before)).toEqual([10, -1, 10])
-    completeRun()
-    await act(async () => { await vi.advanceTimersByTimeAsync(20) })
-    expect(offsetFrames(before)).toEqual([])
+    expect(stagedZ(before)).toEqual([])
+    expect(useMachineControl.getState().toolChange?.message).toContain('Continue measures it')
+    expect(useMachineControl.getState().programReadiness.ready).toBe(false)
     expect(consoleText().match(/no measured length/g)?.length).toBe(1)
   })
 
   it('a G43 Z.. H3 AFTER an XY positioning move is in force on the first Z move', async () => {
-    // Fanuc/Haas-style Fusion preamble: position XY, then G43 with the Z
+    // Fanuc/Haas-style CAM preamble: position XY, then G43 with the Z
     // approach on the same block. The H3 length must govern the Z approach and
     // the cut, not only the end of the program.
     measureTool3()
     const before = socket().sent.length
     await load('tlo-xy-first.nc', 'G21 G90 G54\nT3 M6\nG0 X0 Y0\nG43 Z10 H3\nG1 Z-1 F300\nG0 Z10\nM30\n')
     await cycleStart()
+    completeRun()
+    await act(async () => { await vi.advanceTimersByTimeAsync(20) })
     // Every Z after G43 H3 carries +45.2 - the approach, the cut, the retract.
     expect(stagedZ(before).slice(-3)).toEqual([10, -1, 10].map((z) => round(z + T3_DELTA)))
     completeRun()
@@ -423,12 +460,13 @@ describe('WO-1677: G43 H3 on the UCCNC bridge wire', () => {
     expect(offsetFrames(before)).toEqual([])
   })
 
-  it('the length is in the moves the bridge stages before startJob, with no late offset write', async () => {
+  it('the length is staged before startJob against the work-Z reference even when T3 is fitted', async () => {
     // THE BRIDGE BAKES THE WORK OFFSET INTO THE STAGED MOVES AT loadMoves
     // (pendant/uccnc-bridge/Machine.cs LoadMoves: `oz = offsets[activeWcs, 2]`,
     // `r.Z = r.Z.Value + oz`, resolved into the staged list; StartJob streams
     // that list and reads no offset). So the length must be IN that list.
     measureTool3()
+    useMachineControl.getState().setActiveTool(3)
     const before = socket().sent.length
     await load('tlo.nc', TLO_NC)
     await cycleStart()
@@ -476,7 +514,7 @@ describe('WO-1677: G43 H3 on the UCCNC bridge wire', () => {
     + 'T5 M6\nG43 H5\nG0 Z10\nG1 Z-1 F300\nG0 Z10\nG49\nM30\n'
   const T5_PROBED_Z = REF_PROBED_Z - 12.5
   for (const [label, measuredAtLoad] of [['measured before load', true], ['first measured at the hold', false]] as const) {
-    it(`the M6 guided Continue's tool-5 length is counted once after the hold (${label})`, async () => {
+    it(`the M6 measured tool-5 length is counted once after touch-off at the hold (${label})`, async () => {
       measureTool3()
       const tools = useMachineToolTable.getState()
       tools.addTool(MACHINE_ID, 5)
@@ -497,14 +535,22 @@ describe('WO-1677: G43 H3 on the UCCNC bridge wire', () => {
       const mark = socket().sent.length
       expect(applyToolLengthOffset(-12.5)).toBe(true)
       await act(async () => { await vi.advanceTimersByTimeAsync(20) })
-      const inForceG54Z = round(G54_OFFSET.z - 12.5)
-      expect(offsetFrames(mark)).toEqual([`setWorkOffset(G54 z=${inForceG54Z})`])
+      expect(offsetFrames(mark)).toEqual([])
+      expect(useMachineControl.getState().tlo).toBe(-12.5)
+
+      // Owner 2026-11-22, plan K: this fixture has no guided setter. A table
+      // edit plus Apply is not a stop answer; the operator touches off Zero Z.
+      const contactZ = getMachineController().status().machinePos!.z
+      const { zeroWorkAxes } = await import('../../lib/machine/machineSession')
+      expect(zeroWorkAxes(['Z']).ok).toBe(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(20) })
+      const inForceG54Z = contactZ + 12.5
 
       await cycleStart()
       // The bridge bakes the G54 Z in force (bare - 12.5) into the second
       // section. Machine Z = file Z + bare G54 Z + tool 5's length, once.
       const machineZ = stagedZ(mark).map((z) => round(z + inForceG54Z))
-      expect(machineZ).toEqual([10, -1, 10].map((z) => round(z + G54_OFFSET.z - 12.5)))
+      expect(machineZ).toEqual([10, -1, 10].map((z) => round(z + contactZ)))
     })
   }
 })
@@ -553,3 +599,8 @@ describe('WO-1677: G43 H3 on the G-code-text path (simulator)', () => {
     spy.mockRestore()
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

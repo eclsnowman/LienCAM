@@ -27,6 +27,7 @@ import {
   type GcodeWordCategory,
 } from '../gcode/wordTable'
 import type { WcsId } from './types'
+import { standoffMm } from '../../kernel/linking/standoffs'
 
 export type CoordinateAxis = keyof GcodePoint
 export type PreviewTargetMode = 'absolute' | 'incremental' | 'line-start'
@@ -131,6 +132,8 @@ const ARC_CHORD_TOLERANCE = 0.05 // mm sagitta target for arc sampling
 const MIN_ARC_STEPS = 8
 const MAX_ARC_STEPS = 128
 const CYCLE_EPS = 1e-9
+/** G83 re-approach: the one shared clearance the drill toolpath uses (standoff table). */
+const PECK_REAPPROACH_MM = standoffMm('peck_reapproach')
 
 // WO-1289: unknown G words can change where a move lands, so the preview must
 // refuse the ones its modal interpreter cannot model. WO-1644: which words
@@ -150,7 +153,7 @@ const UNSUPPORTED_COORDINATE_LETTERS = new Set(['A', 'B', 'C', 'U', 'V', 'W'])
 
 /** Remove both comment forms before the parser can record or interpret their
  * contents as address words. Keep every newline so refusal and move source
- * lines still refer to the physical program text the operator loaded. Fusion
+ * lines still refer to the physical program text the operator loaded. A CAM program
  * emits nested parentheses in tool descriptions even though RS-274 does not
  * permit them, so track depth instead of stopping at the first close paren. An
  * unclosed comment lasts through end-of-line, matching semicolon comments. */
@@ -287,7 +290,7 @@ interface ResolvedSegment extends GcodeSegment {
 
 /** The modal state of an active G81/G82/G83 drilling cycle. */
 interface CannedCycleState {
-  code: 81 | 82 | 83
+  code: 74 | 81 | 82 | 83 | 84
   /** Z the tool sat at when the cycle was invoked - a G98 return goes here. */
   initialZ: number
   /** R approach plane, in work mm. */
@@ -494,7 +497,7 @@ function coordWord(line: GcodeLine, letter: string): number | undefined {
  *   1. rapid across to the hole at the current height;
  *   2. rapid down to the R plane;
  *   3. feed to the hole bottom - G83 pecks by Q, retracting to R between
- *      pecks and rapiding back down to the last depth;
+ *      pecks and rapiding back down to the peck re-approach clearance above the last depth;
  *   4. rapid retract to R (G99) or to the cycle's initial Z (G98).
  * `pos` is advanced to where the cycle leaves the tool. A cycle with no depth
  * yet commanded drills nothing and only moves the work cursor in XY.
@@ -571,24 +574,29 @@ function expandCannedCycle(
       const next = Math.max(depth, cut - peck)
       plunge(next)
       if (next - depth > CYCLE_EPS) {
-        // Full retract to R clears the chips, then rapid back to the cut.
+        // Full retract to R clears the chips, then rapid back to just above the cut: the
+        // rapid never ends on the bottom the drill left (spec E1), the next peck feeds from there.
         const up = { ...pos }
         pos.z = top
         push('rapid', up, { ...pos }, ['z'])
-        const down = { ...pos }
-        pos.z = next
-        push('rapid', down, { ...pos }, ['z'])
+        const reApproach = Math.min(top, next + PECK_REAPPROACH_MM)
+        if (top - reApproach > CYCLE_EPS) {
+          const down = { ...pos }
+          pos.z = reApproach
+          push('rapid', down, { ...pos }, ['z'])
+        }
       }
       cut = next
     }
   } else if (Math.abs(depth - pos.z) > CYCLE_EPS) {
     plunge(depth)
   }
+  const tapping = cycle.code === 74 || cycle.code === 84
   const retract = returnToInitial ? cycle.initialZ : (cycle.retractZ ?? cycle.initialZ)
   if (Math.abs(retract - pos.z) > CYCLE_EPS) {
     const from = { ...pos }
     pos.z = retract
-    push('rapid', from, { ...pos }, ['z'], returnToInitial ? 'line-start' : 'absolute')
+    push(tapping ? 'feed' : 'rapid', from, { ...pos }, ['z'], returnToInitial ? 'line-start' : 'absolute')
   }
   return out
 }
@@ -628,7 +636,7 @@ function resolveProgramSegments(
   let positionFrame: WcsId | 'G53' | null = null
   for (const line of lines) {
     let machineCoordinates = false
-    let startCycle: 81 | 82 | 83 | null = null
+    let startCycle: 74 | 81 | 82 | 83 | 84 | null = null
     for (const w of line.words) {
       if (w.letter !== 'G' || Number.isNaN(w.value)) continue
       if (w.value === 20) scale = 25.4
@@ -646,7 +654,7 @@ function resolveProgramSegments(
       else if (w.value === 99) returnToInitial = false
       else if (w.value === 0 || w.value === 1 || w.value === 2 || w.value === 3) cycle = null
       else if (w.value === 80) cycle = null
-      else if (w.value === 81 || w.value === 82 || w.value === 83) startCycle = w.value
+      else if (w.value === 74 || w.value === 81 || w.value === 82 || w.value === 83 || w.value === 84) startCycle = w.value
     }
     const feed = coordWord(line, 'F')
     if (feed !== undefined) feedMmMin = feed * scale

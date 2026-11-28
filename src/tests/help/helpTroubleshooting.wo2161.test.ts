@@ -70,7 +70,7 @@ describe('WO-2161 troubleshooting help matches the app', () => {
   it('keeps every topic id and the index entries field-for-field equal', () => {
     expect(topics.map((t) => t.id)).toEqual([
       'outdated-after-open', 'blank-or-crashed', 'gpu-limits',
-      'import-refusals', 'sketch-conflicts', 'missing-toolpath',
+      'import-refusals', 'sketch-conflicts', 'missing-toolpath', 'machine-alarms',
     ])
     for (const t of topics) {
       const e = entries.find((x) => x.id === t.id)
@@ -98,7 +98,7 @@ describe('WO-2161 troubleshooting help matches the app', () => {
     if (!result.ok) expect(result.kind).toBe('refused-curved')
     const help = text('import-refusals')
     expect(help).not.toContain('cannot be converted to an editable solid because')
-    expect(help).toContain('opens on the Model tab as a mesh and stays an STL')
+    expect(help).toContain('opens on the Design tab as a mesh and stays an STL')
     expect(help).toContain('is open as a mesh (kept as an STL)')
   })
 

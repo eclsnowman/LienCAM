@@ -26,6 +26,8 @@ Object.defineProperty(globalThis, 'localStorage', {
 
 vi.mock('../../lib/viewport/CNCViewport', () => typedMock<typeof import('../../lib/viewport/CNCViewport')>({
   CNCViewport: class {
+    setToolpathVisible = vi.fn() // M5: the New UI preview layer row (previewLayers.ts)
+    updateToolGeometry = vi.fn() // M5: the New UI preview tool body (toolBody.ts)
     setIntendedStock = vi.fn()
     setMachinePreviewCoordinateFrame = vi.fn()
     renderToolpath = vi.fn()
@@ -116,6 +118,9 @@ vi.mock('../../lib/machine/bridgeTransport', async importOriginal => {
 
 const { useCamStore } = await import('../../store')
 const { useMachineControl } = await import('../../store/machineControlStore')
+/** The owner 11-20: the run-from box keeps its title; the target line and tool are the console line said when it opens. */
+const runFromSaid = (line: number) => [...useMachineControl.getState().consoleLines].reverse()
+  .find((l) => l.dir === 'rx' && l.text.startsWith(`Run from line ${line}:`))?.text ?? ''
 const { useMachineToolTable } = await import('../../store/machineToolTableStore')
 const { ProgramPanel } = await import('../../components/machine/ProgramPanel')
 const { UccncController } = await import('../../lib/machine/uccncController')
@@ -125,6 +130,7 @@ const {
   __resetEstopInterlockForTest, armProgramFromLine, connectMachine, disconnectMachine, getMachineController,
   loadSetupToolpathProgram, loadedProgramText, restageLoadedProgram, stagedProgramContext, sendMdiLine,
   continueGuidedToolChange, applyToolLengthOffset, clearToolLengthOffset, cancelGuidedToolChange,
+  __boundaryClearRefusalForTest,
 } = await import('../../lib/machine/machineSession')
 
 let originalProject: Project
@@ -168,6 +174,11 @@ beforeEach(async () => {
   }
   setup.operations.forEach((op, index) => stampGenerationCurrent(project, setup, op, opTools[index]))
   useCamStore.setState({ project, toolLibrary: tools, modelRefsVerifiedSinceLoad: true })
+  // Owner 2026-11-17: unrelated restart tests use measured H registers.
+  const table = useMachineToolTable.getState()
+  table.recordProbedZ(project.machine.id, 2, 12, 1)
+  table.recordProbedZ(project.machine.id, 1, 12, 1)
+  table.setReference(project.machine.id, 2)
   const connecting = connectMachine('bridge')
   await vi.advanceTimersByTimeAsync(300)
   await connecting
@@ -189,8 +200,8 @@ beforeEach(async () => {
   expect(useMachineControl.getState().stagedProgram).not.toBeNull()
   expect(stagedProgramContext()).not.toBeNull()
   if (!laterHolds) {
-    writeFileSync('src/tests/evidence/WO-2598/posted.nc', stagedProgramContext()!.text)
-    writeFileSync('src/tests/evidence/WO-2598/fixture.json', JSON.stringify({ project, tools }, null, 2))
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/posted.nc', stagedProgramContext()!.text)
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/fixture.json', JSON.stringify({ project, tools }, null, 2))
   }
 })
 
@@ -240,7 +251,14 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     table.setReference(machine.id, 2)
     useMachineControl.setState({ activeTool: fitted })
     const loaded = spyOnLoad()
-    expect((await armProgramFromLine(line, 'tool-change-first')).ok).toBe(true)
+    const armed = await armProgramFromLine(line, 'tool-change-first')
+    expect(armed.ok).toBe(true)
+    // rc1 F1: the line's work offset is selected before its M6, never after.
+    const prelude = armed.ok && armed.from === 'line' ? armed.plan.prelude : []
+    const lineWcs = armed.ok && armed.from === 'line' ? armed.plan.lineWcs : null
+    expect(typeof lineWcs).toBe('number')
+    expect(prelude.indexOf(`G${lineWcs}`)).toBeGreaterThanOrEqual(0)
+    expect(prelude.indexOf(`G${lineWcs}`)).toBeLessThan(prelude.findIndex(raw => /M0?6\b/.test(raw)))
     // The only initial queue is the existing zero-motion completion fence.
     expect(loaded.mock.calls[0][0].steps.every(step => step.kind === 'dwell')).toBe(true)
     autoRun = true
@@ -269,8 +287,10 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     expect(applies).toEqual([11])
     expect(useMachineControl.getState().activeTool).toBe(1)
     expect(frames.filter(frame => frame.m === 'probe')).toHaveLength(2)
-    expect(frames.some(frame => frame.m === 'setWorkOffset' && (frame.a as { z?: number }).z === 1)).toBe(true)
-    writeFileSync(`src/tests/evidence/WO-2598/fix-guided-${fitted ?? 'unknown'}.json`, JSON.stringify({ fitted, applies, state: useMachineControl.getState().toolChange, frames }, null, 2))
+    // Owner 2026-11-17: the measured -1 lives in TLO, never in G54.
+    expect(frames.filter(frame => frame.m === 'setWorkOffset')).toEqual([])
+    expect(useMachineControl.getState().tlo).toBe(-1)
+    if (process.env.WRITE_EVIDENCE === '1') writeFileSync(`.test-scratch/src/tests/evidence/WO-2598/fix-guided-${fitted ?? 'unknown'}.json`, JSON.stringify({ fitted, applies, state: useMachineControl.getState().toolChange, frames }, null, 2))
   })
 
   it.each([2, null])('WO-2810: Start now arms no tool change and the line runs with the fitted tool (reported %s)', async fitted => {
@@ -307,7 +327,7 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     const state = useMachineControl.getState()
     expect(state.job.phase).toBe('complete')
     expect(sendMdiLine('G4 P0')).toBe(true)
-    writeFileSync('src/tests/evidence/WO-2598/fix-completion.json', JSON.stringify({ section, job: state.job, console: state.consoleLines, frames }, null, 2))
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/fix-completion.json', JSON.stringify({ section, job: state.job, console: state.consoleLines, frames }, null, 2))
   })
 
   it('announces the original section for the restarted queue', async () => {
@@ -330,7 +350,7 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     expect(planned.ok).toBe(true)
     if (!planned.ok) throw new Error(planned.reason)
     expect(planned.plan.tool?.number).toBe(1)
-    writeFileSync('src/tests/evidence/WO-2598/planner.json', JSON.stringify(planned, null, 2))
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/planner.json', JSON.stringify(planned, null, 2))
     expect(planned.plan.prelude).toContain('G54')
     expect(planned.plan.prelude.some(raw => /M3/.test(raw))).toBe(true)
     const lift = planned.plan.prelude.findIndex(raw => raw === 'G53 G0 Z140')
@@ -352,7 +372,7 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     frames.length = 0
     let armed: Awaited<ReturnType<typeof armProgramFromLine>> | undefined
     await act(async () => { armed = await armProgramFromLine(line) })
-    writeFileSync('src/tests/evidence/WO-2598/session-arm.json', JSON.stringify({ line, armed }, null, 2))
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/session-arm.json', JSON.stringify({ line, armed }, null, 2))
     expect(armed).toMatchObject({ ok: true, from: 'line', plan: { startLine: line, tool: { number: 1 } } })
     expect(armed && armed.ok && armed.from === 'line' && armed.plan.prelude[0]).toBe('T1')
     expect(armed && armed.ok && armed.from === 'line' && armed.plan.prelude).toContain('G53 G0 Z80')
@@ -370,7 +390,7 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     const numbering = useMachineControl.getState().stagedNumbering!
     expect(numbering.fileTotal).toBe(listing!.program.steps.length)
     expect(numbering.stepOf?.(moves[0].id)).toBe(listing!.program.steps.find(step => stagedProgramContext()!.lineOfStep(step.id) === line)?.id)
-    writeFileSync('src/tests/evidence/WO-2598/staged-arm.json', JSON.stringify({ armed, staged: load.mock.calls[0][0], frames }, null, 2))
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/staged-arm.json', JSON.stringify({ armed, staged: load.mock.calls[0][0], frames }, null, 2))
   })
 
   it('plans in the UI using source lines and Cancel restores the whole posted program', async () => {
@@ -379,8 +399,10 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     render(<ProgramPanel />)
     fireEvent.change(screen.getByTestId('control-runfrom-input'), { target: { value: String(line) } })
     await act(async () => { fireEvent.click(screen.getByTestId('control-runfrom-plan')) })
-    expect(screen.getByTestId('control-runfrom-target').textContent).toBe(`${line}: X70 F900`)
-    expect(screen.getByTestId('control-runfrom-tool').textContent).toContain('T1')
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(new RegExp(`^Run from line ${line}\\b`))
+    expect(runFromSaid(line)).toMatch(new RegExp(`^Run from line ${line}: X70 F900\\.`))
+    expect(screen.getByTestId('control-runfrom-title').textContent).toContain('(T1)')
+    expect(runFromSaid(line)).toMatch(/Tool at this line: T1\b/)
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Cancel$/ }))
       await vi.advanceTimersByTimeAsync(100)
@@ -401,7 +423,8 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     expect((screen.getByTestId('control-runfrom-input') as HTMLInputElement).value).toBe(String(line))
     await act(async () => { fireEvent.contextMenu(row) })
     await act(async () => { fireEvent.click(screen.getByTestId('control-line-menu-runfrom')) })
-    expect(screen.getByTestId('control-runfrom-target').textContent).toBe(`${line}: X70 F900`)
+    expect(screen.getByTestId('control-runfrom-title').textContent).toMatch(new RegExp(`^Run from line ${line}\\b`))
+    expect(runFromSaid(line)).toMatch(new RegExp(`^Run from line ${line}: X70 F900\\.`))
   })
 
   it('restores the whole program after an invalid replan and accepts the first line', async () => {
@@ -467,6 +490,55 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
   })
 
 
+  // rc1 F1b (machine seat sim, 11-14): From line + Plan + T1 measured first
+  // moved G54 by the length change; the later section boundary still compared
+  // the reported Z against the clear height worked out with the staged G54 and
+  // refused a tool that was clear. The boundary reads the offset in force.
+  it('rc1 F1b: after the restart measure, the later tool change boundary is clear by the measured offset', async () => {
+    const { line, text } = target()
+    const laterM6 = text.split(/\r?\n/).findIndex((raw, index) => index > line && /T2 M6/.test(raw)) + 1
+    const project = useCamStore.getState().project
+    const machine = { ...project.machine!, macros: [{
+      id: 'wo2598-setter', name: 'Tool change', usedForToolChange: true,
+      body: positionMacroBody({ x: 10, y: 5, z: 12, zFirst: true }),
+    }] }
+    useCamStore.setState({ project: { ...project, machine } })
+    const table = useMachineToolTable.getState()
+    table.recordProbedZ(machine.id, 2, 12, 1)
+    table.setReference(machine.id, 2)
+    useMachineControl.setState({ activeTool: 2 })
+    expect((await armProgramFromLine(line, 'tool-change-first')).ok).toBe(true)
+    autoRun = true
+    expect(await executeOperatorCycleStart()).toBe(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(useMachineControl.getState().toolChange).toMatchObject({ tool: 1, step: 'awaiting-swap' })
+    // T1 touches 1 mm lower than the T2 reference: G54 Z goes 2 -> 1.
+    const measured = continueGuidedToolChange({ positioningFeed: 1000, fastFeed: 400, slowFeed: 50,
+      retract: 2, maxTravel: 30, surfaceClearance: 5, overtravel: 5, crossOverLift: 10, padThickness: 10,
+    }, z => {
+      table.recordProbedZ(machine.id, 1, z, 2)
+      return { ok: applyToolLengthOffset(z - 12) }
+    })
+    let ok: boolean | undefined
+    void measured.then(value => { ok = value })
+    for (let tick = 0; tick < 800 && ok === undefined; tick++) await vi.advanceTimersByTimeAsync(50)
+    expect(ok).toBe(true)
+    expect(useMachineControl.getState().offsets.G54[2]).toBe(2)
+    // Run on: the manual-spindle hold, then the section to the later M6.
+    for (let i = 0; i < 3 && useMachineControl.getState().job.phase !== 'paused'; i++) {
+      await executeOperatorCycleStart()
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    const rows = useMachineControl.getState().consoleLines.map(row => row.text)
+    expect(rows.filter(row => /not clear of the work/.test(row)), rows.join('\n')).toEqual([])
+    expect(rows.some(row => row.includes(`line ${laterM6}`)), rows.join('\n')).toBe(true)
+    // H2 review: an offset the machine stopped reporting refuses the boundary,
+    // never falls back to the staged height (which a shorter tool would pass).
+    expect(__boundaryClearRefusalForTest(getMachineController(), { finishedName: 'Section 1 (G54)', nextName: 'Section 2 (G55)',
+      fromWcs: 'G54', wcs: 'G55', clearMachineZ: 12, clearOffset: { stagedZ: 2, now: () => null } }))
+      .toBe('The machine did not report the G54 offset when Section 1 (G54) finished, so G55 was not selected and "Section 2 (G55)" was not started. Nothing moved.')
+  })
+
   it('keeps a later tool change held at its original M6 line', async () => {
     const { line, text } = target()
     const laterM6 = text.split(/\r?\n/).findIndex((raw, index) => index > line && /T2 M6/.test(raw)) + 1
@@ -481,14 +553,19 @@ describe('WO-2598 UCCNC posted setup run from line', () => {
     expect(await executeOperatorCycleStart()).toBe(true)
     await vi.advanceTimersByTimeAsync(1000)
     const state = useMachineControl.getState()
-    writeFileSync('src/tests/evidence/WO-2598/later-holds.json', JSON.stringify({ text, line, laterM6, state, frames }, null, 2))
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/later-holds.json', JSON.stringify({ text, line, laterM6, state, frames }, null, 2))
     expect(state.job.phase).toBe('paused')
     expect(state.consoleLines.some(row => row.text.includes(`line ${laterM6}`)), state.consoleLines.map(row => row.text).join('\n')).toBe(true)
     const before = frames.filter(frame => frame.m === 'startJob').length
     await vi.advanceTimersByTimeAsync(1000)
     expect(frames.filter(frame => frame.m === 'startJob').length).toBe(before)
     expect(state.stagedNumbering?.fileTotal).toBe(state.stagedProgram!.program.steps.length)
-    writeFileSync('src/tests/evidence/WO-2598/later-holds.json', JSON.stringify({ text, line, laterM6, toolChange: state.toolChange, console: state.consoleLines, frames }, null, 2))
+    writeFileSync('.test-scratch/src/tests/evidence/WO-2598/later-holds.json', JSON.stringify({ text, line, laterM6, toolChange: state.toolChange, console: state.consoleLines, frames }, null, 2))
   })
 
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

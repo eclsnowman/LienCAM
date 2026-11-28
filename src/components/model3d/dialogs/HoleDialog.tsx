@@ -1,3 +1,4 @@
+import { useCommittedDialogSettings } from './committedSettings'
 import { featureDisplayName, readableInternalIds } from '../../../lib/operatorLabels'
 // WO UI-13A: hole dialog -- GEO-5's makeHole wired into the 3D modeling workspace UI,
 // combined with linear/circular PLACEMENT in one dialog per the WO's own
@@ -34,10 +35,19 @@ import { featureDisplayName, readableInternalIds } from '../../../lib/operatorLa
 // seed + computed pattern points + style + ONE shared depth), so the ghost is
 // exactly the committed result. The page owns the FeaturePreviewSession;
 // Apply routes through onApplyGuard BEFORE any history command executes.
+//
+// WO-3344: a Tapped hole. The solid is the PILOT hole -- a simple style at the
+// pilot diameter, so the kernel request, the volume and every existing hole
+// behaviour are unchanged -- and the thread rides beside it on the payload as
+// `thread` (designation, tap depth, drill point). CAM reads it from there.
 
 import { useText, textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useDrivenFields } from './drivenFields'
+import { withoutDrivenExpressions, type DrivenExpressions } from '../../../doc'
+import { unitPrefsFrom } from '../../../lib/units/format/appPrefs'
+import { useUiPrefs } from '../../../store/uiPrefs'
 import { NumericInput } from '../../ui/NumericInput'
 import type { CommandHistory, DagNodeSnapshot, FeatureDag } from '../../../doc'
 import type { HoleStyle, Vec3 } from '../../../geom/geom-service'
@@ -48,7 +58,23 @@ import { DialogShell } from './DialogShell'
 import { createFeatureCommand } from './createFeatureCommand'
 import { EditFeaturePayloadCommand } from './EditFeaturePayloadCommand'
 import { nextId } from './nextId'
+import type { MessageKey } from '../../../notices/types'
+import { usePublishRunningCard } from '../runtime/runningCard'
+import { holePatternHandleSpecs, holeSizeAnchor, linearHandleSpec } from '../inview/handleSpec'
+const runtimeText = textFor('model-runtime.wo3300')
 import { addScaled, camSketchPointSamples, perpBasis, projectSketchPointToWorld } from './dressUpGeometry'
+// WO-3360: the tapped-thread table comes through the store seam, not a lib/cam
+// import - the screen offers the CAM engine's choices, it does not reach into
+// the engine (UI standard 10).
+import {
+  DEFAULT_DRILL_POINT_DEG,
+  TAPPED_HOLE_THREADS,
+  findTappedThread,
+  holeThreadProblem,
+  type HoleThread,
+  type HoleThreadProblem,
+  type TappedThreadSeries,
+} from '../../../store'
 
 export interface HoleSnapCandidate {
   id: string
@@ -115,7 +141,101 @@ export interface HoleFeaturePayload {
   seed?: Vec3
   normal?: Vec3
   placement?: HolePlacement
+  /** WO-3344: present only on a Tapped hole, whose style is the simple pilot hole. */
+  thread?: HoleThread
   name: string
+  /** B-04: the formulas that drive its sizes, by path ('style.diameter', 'depth.distance'). */
+  expressions?: DrivenExpressions
+}
+
+/** WO-3344: the dialog's style choice; 'tapped' is a simple pilot hole plus `thread`. */
+export type HoleStyleChoice = HoleStyle['kind'] | 'tapped'
+
+/** WO-3344: the stored thread when the payload is a Tapped hole (simple style + a thread object). */
+export function readHoleThread(payload: Record<string, unknown> | undefined): HoleThread | undefined {
+  const style = payload?.style as { kind?: unknown } | undefined
+  const thread = payload?.thread
+  if (style?.kind !== 'simple' || typeof thread !== 'object' || thread === null) return undefined
+  const t = thread as Partial<HoleThread>
+  return { designation: String(t.designation), tapDepth: Number(t.tapDepth), drillPointDeg: Number(t.drillPointDeg) }
+}
+
+const DEFAULT_THREAD_ID = 'M6x1.0'
+
+const SERIES_ORDER: readonly TappedThreadSeries[] = ['metric-coarse', 'metric-fine', 'UNC', 'UNF', 'G', 'Rp']
+const SERIES_TEXT_KEY = {
+  'metric-coarse': 'HoleDialog.seriesMetricCoarse',
+  'metric-fine': 'HoleDialog.seriesMetricFine',
+  UNC: 'HoleDialog.seriesUNC',
+  UNF: 'HoleDialog.seriesUNF',
+  G: 'HoleDialog.seriesG',
+  Rp: 'HoleDialog.seriesRp',
+} as const satisfies Record<TappedThreadSeries, string>
+const THREAD_PROBLEM_TEXT_KEY = {
+  missing: 'HoleDialog.threadMissing',
+  designation: 'HoleDialog.threadNotInList',
+  tapDepth: 'HoleDialog.tapDepthMustBeGreaterThanZero',
+  tapDeeperThanHole: 'HoleDialog.tapDepthDeeperThanHole',
+  drillPoint: 'HoleDialog.drillPointMustBeBetween0And180Degrees',
+} as const satisfies Record<HoleThreadProblem, string>
+
+/** WO-3344: a thread's default tap depth -- 1.5 x major, never past a blind hole's bottom. */
+function defaultTapDepth(designation: string, blindDepth: number | undefined): number {
+  const major = findTappedThread(designation)?.majorDiameter ?? 6
+  const wanted = Math.round(major * 1.5 * 10) / 10
+  return blindDepth === undefined ? wanted : Math.min(wanted, blindDepth)
+}
+
+/** WO-3360: the dialog has one row shape -- an 80 px muted label column, then
+ *  the field filling the rest -- so a row carries no inline style of its own.
+ *  The DOM and the values are exactly the ones the hand-written rows had. */
+function HoleRow({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <span style={{ width: 80, color: 'var(--text-muted)' }}>{label}</span>
+      {children}
+    </label>
+  )
+}
+
+/** WO-3360: a HoleRow holding one number field that fills the rest of the row. */
+function HoleNumberRow({
+  label, testId, value, onChange, min, max, step, units,
+}: {
+  label: ReactNode
+  testId: string
+  value: number
+  onChange: (value: number) => void
+  min?: number
+  max?: number
+  step?: number
+  units?: 'inch'
+}) {
+  return (
+    <HoleRow label={label}>
+      <span data-testid={testId} style={{ flex: 1 }}>
+        <NumericInput value={value} onChange={onChange} min={min} max={max} step={step} units={units} style={{ width: '100%' }} />
+      </span>
+    </HoleRow>
+  )
+}
+
+/** WO-3360: a HoleRow holding one native select, which keeps the browser's own
+ *  keyboard, optgroup and change behaviour (the tests drive it that way). */
+function HoleSelectRow({
+  label, testId, value, onChange, children,
+}: {
+  label: ReactNode
+  testId: string
+  value: string
+  onChange: (event: ChangeEvent<HTMLSelectElement>) => void
+  children: ReactNode
+}) {
+  return (
+    <HoleRow label={label}>
+      <select data-testid={testId} value={value} onChange={onChange} style={{ flex: 1 }}>{children}</select>
+    </HoleRow>
+  )
 }
 
 /** WO-042: one preview request. The payload IS the payload the next Apply
@@ -321,6 +441,34 @@ function readVec3(value: unknown): Vec3 | undefined {
   return { x: candidate.x!, y: candidate.y!, z: candidate.z! }
 }
 
+/** WO-3344: one ring of a Tapped hole's cosmetic thread, in world mm. */
+export interface CosmeticThreadRing {
+  center: Vec3
+  /** unit hole axis, pointing out of the material */
+  normal: Vec3
+  radius: number
+}
+
+/** WO-3344: the cosmetic thread a Tapped hole draws -- a thread-major ring at
+ *  each hole's top and another at its tap depth. A marking only: the solid
+ *  stays the pilot hole. Empty for a hole that is not Tapped. */
+export function cosmeticThreadRings(payload: Record<string, unknown> | undefined): CosmeticThreadRing[] {
+  const thread = readHoleThread(payload)
+  const preset = thread === undefined ? undefined : findTappedThread(thread.designation)
+  const points = readPoints(payload?.points)
+  if (thread === undefined || preset === undefined || points === undefined) return []
+  if (!(Number.isFinite(thread.tapDepth) && thread.tapDepth > 0)) return []
+  const raw = readVec3(payload?.normal) ?? { x: 0, y: 0, z: 1 }
+  const length = Math.hypot(raw.x, raw.y, raw.z)
+  if (!(length > 1e-9)) return []
+  const normal = { x: raw.x / length, y: raw.y / length, z: raw.z / length }
+  const radius = preset.majorDiameter / 2
+  return points.flatMap((top) => [
+    { center: top, normal, radius },
+    { center: addScaled(top, normal, -thread.tapDepth, normal, 0), normal, radius },
+  ])
+}
+
 function readPoints(value: unknown): Vec3[] | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined
   const points = value.map(readVec3)
@@ -426,9 +574,13 @@ function editReferenceError(dag: FeatureDag, featureId: string): string | undefi
 export function HoleDialog(props: HoleDialogProps) {
   const workbenchText = useText('sketch-and-model-workbench')
   const { dag, history, onApplied, onClose } = props
+  const language = useUiPrefs(s => s.language)
   const editing = props.mode === 'edit'
+  const { initial, remember } = useCommittedDialogSettings(dag, 'hole', editing)
   const existing = editing ? dag.getNode(props.featureId) : undefined
   const existingPayload = existing?.payload
+  // B-04: a formula may drive any size of the hole
+  const driven = useDrivenFields(initial('driven', existingPayload), dag)
   const existingPoints = readPoints(existingPayload?.points)
   const existingPlacement = readPlacement(existingPayload?.placement)
   const existingNormal = readVec3(existingPayload?.normal)
@@ -466,26 +618,42 @@ export function HoleDialog(props: HoleDialogProps) {
   const existingStyle = typeof existingPayload?.style === 'object' && existingPayload.style !== null
     ? existingPayload.style as Partial<HoleStyle> & Record<string, unknown>
     : undefined
-  const initialStyleKind: HoleStyle['kind'] =
-    existingStyle?.kind === 'counterbore' || existingStyle?.kind === 'countersink' ? existingStyle.kind : 'simple'
+  const existingThread = readHoleThread(existingPayload as Record<string, unknown> | undefined)
+  const initialStyleKind: HoleStyleChoice =
+    existingStyle?.kind === 'counterbore' || existingStyle?.kind === 'countersink' ? existingStyle.kind : existingThread !== undefined ? 'tapped' : 'simple'
   const existingDepth = typeof existingPayload?.depth === 'object' && existingPayload.depth !== null
     ? existingPayload.depth as { kind?: unknown; distance?: unknown }
     : undefined
   const initialPlacement = existingPlacement ?? ({ kind: 'single' } as const)
-  const [styleKind, setStyleKind] = useState<HoleStyle['kind']>(initialStyleKind)
-  const [diameter, setDiameter] = useState<number>(typeof existingStyle?.diameter === 'number' ? existingStyle.diameter : 6)
-  const [cbDiameter, setCbDiameter] = useState<number>(typeof existingStyle?.cbDiameter === 'number' ? existingStyle.cbDiameter : 9)
-  const [cbDepth, setCbDepth] = useState<number>(typeof existingStyle?.cbDepth === 'number' ? existingStyle.cbDepth : 2)
-  const [csDiameter, setCsDiameter] = useState<number>(typeof existingStyle?.csDiameter === 'number' ? existingStyle.csDiameter : 9)
-  const [csAngleDeg, setCsAngleDeg] = useState<number>(typeof existingStyle?.csAngleDeg === 'number' ? existingStyle.csAngleDeg : 90)
-  const [depthKind, setDepthKind] = useState<'blind' | 'throughAll'>(existingDepth?.kind === 'throughAll' ? 'throughAll' : 'blind')
-  const [blindDistance, setBlindDistance] = useState<number>(typeof existingDepth?.distance === 'number' ? existingDepth.distance : 5)
-  const [placementKind, setPlacementKind] = useState<HolePlacement['kind']>(initialPlacement.kind)
-  const [count, setCount] = useState<number>(initialPlacement.kind === 'single' ? 3 : initialPlacement.count)
-  const [spacing, setSpacing] = useState<number>(initialPlacement.kind === 'linear' ? initialPlacement.spacing : 10)
-  const [radius, setRadius] = useState<number>(initialPlacement.kind === 'circular' ? initialPlacement.radius : 10)
-  const [startAngleDeg, setStartAngleDeg] = useState<number>(initialPlacement.kind === 'circular' ? initialPlacement.startAngleDeg : 0)
+  const [styleKind, setStyleKind] = useState<HoleStyleChoice>(initial('styleKind', initialStyleKind))
+  const [diameter, setDiameter] = useState<number>(initial('diameter', typeof existingStyle?.diameter === 'number' ? existingStyle.diameter : 6))
+  const [cbDiameter, setCbDiameter] = useState<number>(initial('cbDiameter', typeof existingStyle?.cbDiameter === 'number' ? existingStyle.cbDiameter : 9))
+  const [cbDepth, setCbDepth] = useState<number>(initial('cbDepth', typeof existingStyle?.cbDepth === 'number' ? existingStyle.cbDepth : 2))
+  const [csDiameter, setCsDiameter] = useState<number>(initial('csDiameter', typeof existingStyle?.csDiameter === 'number' ? existingStyle.csDiameter : 9))
+  const [csAngleDeg, setCsAngleDeg] = useState<number>(initial('csAngleDeg', typeof existingStyle?.csAngleDeg === 'number' ? existingStyle.csAngleDeg : 90))
+  const [depthKind, setDepthKind] = useState<'blind' | 'throughAll'>(initial('depthKind', existingDepth?.kind === 'throughAll' ? 'throughAll' : 'blind'))
+  const [blindDistance, setBlindDistance] = useState<number>(initial('blindDistance', typeof existingDepth?.distance === 'number' ? existingDepth.distance : 5))
+  const [placementKind, setPlacementKind] = useState<HolePlacement['kind']>(initial('placementKind', initialPlacement.kind))
+  const [count, setCount] = useState<number>(initial('count', initialPlacement.kind === 'single' ? 3 : initialPlacement.count))
+  const [spacing, setSpacing] = useState<number>(initial('spacing', initialPlacement.kind === 'linear' ? initialPlacement.spacing : 10))
+  const [radius, setRadius] = useState<number>(initial('radius', initialPlacement.kind === 'circular' ? initialPlacement.radius : 10))
+  const [startAngleDeg, setStartAngleDeg] = useState<number>(initial('startAngleDeg', initialPlacement.kind === 'circular' ? initialPlacement.startAngleDeg : 0))
+  const [threadId, setThreadId] = useState<string>(initial('threadId', existingThread?.designation ?? DEFAULT_THREAD_ID))
+  const [tapDepth, setTapDepth] = useState<number>(initial('tapDepth', existingThread?.tapDepth ?? defaultTapDepth(DEFAULT_THREAD_ID, undefined)))
+  const [drillPointDeg, setDrillPointDeg] = useState<number>(initial('drillPointDeg', existingThread?.drillPointDeg ?? DEFAULT_DRILL_POINT_DEG))
   const [applyError, setApplyError] = useState<string | undefined>(undefined)
+  // WO-3344: picking Tapped or a thread sets the pilot and a tap depth that fits
+  // the hole; both stay editable.
+  const chooseThread = (id: string): void => {
+    setThreadId(id)
+    const t = findTappedThread(id)
+    if (t !== undefined) setDiameter(t.pilotDiameter)
+    setTapDepth(defaultTapDepth(id, depthKind === 'blind' ? blindDistance : undefined))
+  }
+  const chooseStyle = (kind: HoleStyleChoice): void => {
+    setStyleKind(kind)
+    if (kind === 'tapped' && styleKind !== 'tapped') chooseThread(threadId)
+  }
 
   const placement: HolePlacement =
     placementKind === 'single'
@@ -495,19 +663,35 @@ export function HoleDialog(props: HoleDialogProps) {
         : { kind: 'circular', count, radius, startAngleDeg }
 
   const style: HoleStyle =
-    styleKind === 'simple'
+    styleKind === 'simple' || styleKind === 'tapped'
       ? { kind: 'simple', diameter }
       : styleKind === 'counterbore'
         ? { kind: 'counterbore', diameter, cbDiameter, cbDepth }
         : { kind: 'countersink', diameter, csDiameter, csAngleDeg }
 
   const depth = depthKind === 'throughAll' ? ({ kind: 'throughAll' } as const) : ({ kind: 'blind', distance: blindDistance } as const)
+  // B-04: the sizes a formula may drive, by card field, and whether the hole uses each one now
+  const drivenPath: Readonly<Record<string, string>> = {
+    diameter: 'style.diameter', cbDiameter: 'style.cbDiameter', cbDepth: 'style.cbDepth',
+    csDiameter: 'style.csDiameter', csAngle: 'style.csAngleDeg', depth: 'depth.distance',
+  }
+  const usesPath = (path: string): boolean =>
+    path === 'style.diameter'
+    || (path.startsWith('style.cb') && styleKind === 'counterbore')
+    || (path.startsWith('style.cs') && styleKind === 'countersink')
+    || (path === 'depth.distance' && depthKind === 'blind')
+  const expressionsKey = JSON.stringify(driven.patch(usesPath))
+  const expressionsPatch = useMemo(() => JSON.parse(expressionsKey) as { expressions?: DrivenExpressions }, [expressionsKey])
+  const thread: HoleThread | undefined = styleKind === 'tapped' ? { designation: threadId, tapDepth, drillPointDeg } : undefined
+  const threadProblem = thread === undefined ? undefined : holeThreadProblem(thread, depthKind === 'blind' ? blindDistance : undefined)
 
   const referenceError = editing ? editReferenceError(dag, props.featureId) : undefined
   const configurationError =
     readVec3(seed) === undefined
       ? workbenchText('HoleDialog.holeSeedPointMustContainFiniteCoordinates')
-      : holeStyleError(style) ?? holeDepthError(depth) ?? placementError(placement, !editing || existingNormal !== undefined)
+      : holeStyleError(style) ?? holeDepthError(depth)
+        ?? (threadProblem === undefined ? undefined : workbenchText(THREAD_PROBLEM_TEXT_KEY[threadProblem]))
+        ?? placementError(placement, !editing || existingNormal !== undefined)
   const invalid = referenceError !== undefined || configurationError !== undefined
 
   const previewControlled = props.onPreviewIntent !== undefined
@@ -531,18 +715,20 @@ export function HoleDialog(props: HoleDialogProps) {
           ? { kind: 'linear', count, spacing }
           : { kind: 'circular', count, radius, startAngleDeg }
     const intentStyle: HoleStyle =
-      styleKind === 'simple'
+      styleKind === 'simple' || styleKind === 'tapped'
         ? { kind: 'simple', diameter }
         : styleKind === 'counterbore'
           ? { kind: 'counterbore', diameter, cbDiameter, cbDepth }
           : { kind: 'countersink', diameter, csDiameter, csAngleDeg }
     const intentDepth = depthKind === 'throughAll' ? ({ kind: 'throughAll' } as const) : ({ kind: 'blind', distance: blindDistance } as const)
+    const intentThread: HoleThread | undefined = styleKind === 'tapped' ? { designation: threadId, tapDepth, drillPointDeg } : undefined
     const points = computePoints(intentSeed, intentNormal, intentPlacement)
     if (editing) {
       const base = JSON.parse(existingPayloadKey) as Record<string, unknown> | null
       if (base === null) return null
       const nextPayload: Record<string, unknown> = {
-        ...base,
+        ...withoutDrivenExpressions(base),
+        ...expressionsPatch,
         points,
         style: intentStyle,
         depth: intentDepth,
@@ -551,6 +737,8 @@ export function HoleDialog(props: HoleDialogProps) {
       }
       if (hasExistingNormal) nextPayload.normal = intentNormal
       else delete nextPayload.normal
+      if (intentThread !== undefined) nextPayload.thread = intentThread
+      else delete nextPayload.thread
       return { featureId: previewFeatureId, payload: nextPayload as unknown as HoleFeaturePayload }
     }
     return {
@@ -565,10 +753,12 @@ export function HoleDialog(props: HoleDialogProps) {
         seed: intentSeed,
         normal: intentNormal,
         placement: intentPlacement,
+        ...(intentThread === undefined ? {} : { thread: intentThread }),
+        ...expressionsPatch,
         name: workbenchText('HoleDialog.hole', { previewFeatureId: String(previewFeatureId) }),
       },
     }
-  }, [blindDistance, cbDepth, cbDiameter, count, csAngleDeg, csDiameter, depthKind, diameter, editing, existingPayloadKey, faceId, hasExistingNormal, invalid, normal.x, normal.y, normal.z, ownerId, placementKind, previewFeatureId, radius, seed.x, seed.y, seed.z, spacing, startAngleDeg, styleKind])
+  }, [expressionsPatch, blindDistance, cbDepth, cbDiameter, count, csAngleDeg, csDiameter, depthKind, diameter, editing, existingPayloadKey, faceId, hasExistingNormal, invalid, normal.x, normal.y, normal.z, ownerId, placementKind, previewFeatureId, radius, seed.x, seed.y, seed.z, spacing, startAngleDeg, styleKind, tapDepth, threadId, drillPointDeg])
 
   const onPreviewIntent = props.onPreviewIntent
   useEffect(() => {
@@ -601,7 +791,8 @@ export function HoleDialog(props: HoleDialogProps) {
         return
       }
       const nextPayload: Record<string, unknown> = {
-        ...live.payload,
+        ...withoutDrivenExpressions(live.payload),
+        ...expressionsPatch,
         points,
         style,
         depth,
@@ -610,28 +801,160 @@ export function HoleDialog(props: HoleDialogProps) {
       }
       if (existingNormal === undefined) delete nextPayload.normal
       else nextPayload.normal = normal
+      if (thread !== undefined) nextPayload.thread = thread
+      else delete nextPayload.thread
       try {
         history.execute(new EditFeaturePayloadCommand(props.featureId, nextPayload, live.consumes))
       } catch (err) {
         setApplyError(err instanceof Error ? err.message : String(err))
         return
       }
+      remember({ styleKind, diameter, cbDiameter, cbDepth, csDiameter, csAngleDeg, depthKind, blindDistance, placementKind, count, spacing, radius, startAngleDeg, threadId, tapDepth, drillPointDeg, driven: driven.patch() })
       onApplied(props.featureId)
       onClose()
       return
     }
 
     const id = nextId(dag, 'F')
-    const payload = { opType: 'hole', ownerId, faceId, points, style, depth, seed, normal, placement, name: workbenchText('HoleDialog.hole2', { id: String(id) }) }
+    const payload = { opType: 'hole', ownerId, faceId, points, style, depth, seed, normal, placement, ...(thread === undefined ? {} : { thread }), ...expressionsPatch, name: workbenchText('HoleDialog.hole2', { id: String(id) }) }
     try {
       history.execute(createFeatureCommand(dag, { id, kind: 'feature', consumes: [ownerId], payload }))
     } catch (err) {
       setApplyError(err instanceof Error ? err.message : String(err))
       return
     }
+    remember({ styleKind, diameter, cbDiameter, cbDepth, csDiameter, csAngleDeg, depthKind, blindDistance, placementKind, count, spacing, radius, startAngleDeg, threadId, tapDepth, drillPointDeg, driven: driven.patch() })
     onApplied(id)
     onClose()
   }
+
+  const series = styleKind === 'tapped' ? findTappedThread(threadId)?.series : undefined
+  const inchPilot = series === 'UNC' || series === 'UNF'
+  const pilotPrefs = inchPilot ? unitPrefsFrom('inch', language) : undefined
+
+  // In-view handles (B4b): the same values and edits for the New UI's feature card (this dialog stays
+  // their owner), and a blind hole's depth as an arrow from the seed point into the face
+  const refused = previewControlled && props.previewState?.status === 'refused'
+  const n = Math.hypot(normal.x, normal.y, normal.z)
+  const wbKey = (key: string): MessageKey => `sketch-and-model-workbench:HoleDialog.${key}`
+  const num = (id: string, label: string, value: number, quantity: 'length' | 'angle' | 'count' = 'length') =>
+    ({ kind: 'number' as const, id, label, ...(id === 'diameter' && inchPilot ? { unitPrefs: pilotPrefs, precision: 4 } : {}), value: Number.isFinite(value) ? value : null, quantity,
+      ...(drivenPath[id] === undefined ? {} : { drivable: true, expression: driven.of(drivenPath[id]) }) })
+  // In-view handles: the depth as an arrow into the face (B4b); the diameter (B4e) as an arrow
+  // across the face from the seed to the rim, and a counterbore's or countersink's diameter the same
+  // way along the face's other direction, so the grips never sit on each other
+  const holeHandles = () => {
+    const { u, v } = perpBasis(normal)
+    const uT = [u.x, u.y, u.z] as const, vT = [v.x, v.y, v.z] as const
+    const seedT = [seed.x, seed.y, seed.z] as const
+    const placementNow = placementKind === 'linear' ? { kind: 'linear' as const, count, spacing }
+      : placementKind === 'circular' ? { kind: 'circular' as const, count, radius, startAngleDeg } : { kind: 'single' as const }
+    // B8: the size handles sit on a real hole (a bolt circle's first one), and a row's diameter points
+    // back along -u so its grip never lies on the spacing arrow
+    const anchor = holeSizeAnchor({ seed: seedT, u: uT, v: vT, placement: placementNow })
+    const diaDir = placementKind === 'linear' ? [-u.x, -u.y, -u.z] as const : uT
+    const out = [linearHandleSpec({ fieldId: 'diameter', label: workbenchText(styleKind === 'tapped' ? 'HoleDialog.pilotDiameter' : 'HoleDialog.diameter'),
+      value: diameter, anchor, dir: diaDir, scale: 0.5 })]
+    if (styleKind === 'counterbore') out.push(linearHandleSpec({ fieldId: 'cbDiameter', label: workbenchText('HoleDialog.cbDiameter'), value: cbDiameter, anchor, dir: vT, scale: 0.5 }))
+    if (styleKind === 'countersink') out.push(linearHandleSpec({ fieldId: 'csDiameter', label: workbenchText('HoleDialog.csDiameter'), value: csDiameter, anchor, dir: vT, scale: 0.5 }))
+    if (depthKind === 'blind') out.push(linearHandleSpec({ fieldId: 'depth', label: workbenchText('HoleDialog.depth'), value: blindDistance,
+      anchor, dir: [-normal.x / n, -normal.y / n, -normal.z / n] }))
+    out.push(...holePatternHandleSpecs({ seed: seedT, normal: [normal.x / n, normal.y / n, normal.z / n], u: uT, v: vT, placement: placementNow,
+      labels: { spacing: workbenchText('HoleDialog.spacing'), radius: workbenchText('HoleDialog.boltRadius'), startAngle: workbenchText('HoleDialog.startAngle') } }))
+    return out.map(handle => handle.fieldId === 'diameter' && inchPilot
+      ? { ...handle, unitPrefs: pilotPrefs, precision: 4 } : handle)
+  }
+  const drivenSetter: Readonly<Record<string, (value: number) => void>> = {
+    diameter: setDiameter, cbDiameter: setCbDiameter, cbDepth: setCbDepth,
+    csDiameter: setCsDiameter, csAngle: setCsAngleDeg, depth: setBlindDistance,
+  }
+  usePublishRunningCard({
+    kind: 'hole',
+    ...(n > 1e-12 && readVec3(seed) !== undefined ? { handles: holeHandles() } : {}),
+    applyBlocked: previewControlled && props.previewState?.status === 'pending' ? wbKey('updatingPreview') : undefined,
+    ...(!editing && snapCandidates.length > 0 ? { prompt: workbenchText('HoleDialog.pickAHighlightedSketchPointInTheViewportOr') } : {}),
+    // a reason the card cannot carry (a refusal, a bad value) keeps the dialog in view
+    needsDialog: invalid || refused || applyError !== undefined,
+    sections: [
+      { id: 'input', caption: runtimeText('card.input'), fields: [
+        num('seedX', 'X', seed.x), num('seedY', 'Y', seed.y), num('seedZ', 'Z', seed.z),
+        ...(snapCandidates.length > 0 ? [{ kind: 'select' as const, id: 'snap', label: workbenchText('HoleDialog.snapTo'), value: selectedSnapId, options: [
+          { value: '', label: workbenchText('HoleDialog.pickASketchPoint') },
+          ...snapCandidates.map((c) => ({ value: c.id, label: c.label })),
+        ] }] : []),
+      ] },
+      { id: 'size', caption: runtimeText('card.size'), fields: [
+        { kind: 'select', id: 'style', label: workbenchText('HoleDialog.style'), value: styleKind, options: [
+          { value: 'simple', label: workbenchText('HoleDialog.simple') },
+          { value: 'counterbore', label: workbenchText('HoleDialog.counterbore') },
+          { value: 'countersink', label: workbenchText('HoleDialog.countersink') },
+          { value: 'tapped', label: workbenchText('HoleDialog.tapped') },
+        ] },
+        ...(styleKind === 'tapped' ? [{ kind: 'select' as const, id: 'thread', label: workbenchText('HoleDialog.thread'), value: threadId,
+          options: TAPPED_HOLE_THREADS.map((t) => ({ value: t.id, label: t.label })) }] : []),
+        num('diameter', workbenchText(styleKind === 'tapped' ? 'HoleDialog.pilotDiameter' : 'HoleDialog.diameter'), diameter),
+        ...(styleKind === 'counterbore' ? [num('cbDiameter', workbenchText('HoleDialog.cbDiameter'), cbDiameter), num('cbDepth', workbenchText('HoleDialog.cbDepth'), cbDepth)] : []),
+        ...(styleKind === 'tapped' ? [num('tapDepth', workbenchText('HoleDialog.tapDepth'), tapDepth), num('drillPoint', workbenchText('HoleDialog.drillPoint'), drillPointDeg, 'angle')] : []),
+        ...(styleKind === 'countersink' ? [num('csDiameter', workbenchText('HoleDialog.csDiameter'), csDiameter), num('csAngle', workbenchText('HoleDialog.csAngle'), csAngleDeg, 'angle')] : []),
+      ] },
+      { id: 'extent', caption: runtimeText('card.extent'), fields: [
+        { kind: 'select', id: 'depthKind', label: workbenchText('HoleDialog.depth'), value: depthKind, options: [
+          { value: 'blind', label: workbenchText('HoleDialog.blind') },
+          { value: 'throughAll', label: workbenchText('HoleDialog.throughAll') },
+        ] },
+        ...(depthKind === 'blind' ? [num('depth', workbenchText('HoleDialog.depthMm'), blindDistance)] : []),
+      ] },
+      { id: 'options', caption: runtimeText('card.options'), fields: [
+        { kind: 'select', id: 'placement', label: workbenchText('HoleDialog.pattern'), value: placementKind, options: [
+          { value: 'single', label: workbenchText('HoleDialog.single') },
+          { value: 'linear', label: workbenchText('HoleDialog.linear') },
+          { value: 'circular', label: workbenchText('HoleDialog.circular') },
+        ] },
+        ...(placementKind === 'single' ? [] : [num('count', workbenchText('HoleDialog.count'), count, 'count')]),
+        ...(placementKind === 'linear' ? [num('spacing', workbenchText('HoleDialog.spacing'), spacing)] : []),
+        ...(placementKind === 'circular' ? [num('radius', workbenchText('HoleDialog.boltRadius'), radius), num('startAngle', workbenchText('HoleDialog.startAngle'), startAngleDeg, 'angle')] : []),
+      ] },
+    ],
+    setFieldFormula: (id, text) => {
+      const path = drivenPath[id]
+      const setter = drivenSetter[id]
+      return path === undefined || setter === undefined ? null : driven.bind(path, text, setter)
+    },
+    setField: (id, value) => {
+      if (typeof value === 'number') {
+        // a plain number typed or dragged in replaces the formula
+        if (drivenPath[id] !== undefined) driven.setRaw(drivenPath[id], '')
+        if (id === 'seedX') updateSeed({ ...seed, x: value }, '')
+        else if (id === 'seedY') updateSeed({ ...seed, y: value }, '')
+        else if (id === 'seedZ') updateSeed({ ...seed, z: value }, '')
+        else if (id === 'diameter') setDiameter(value)
+        else if (id === 'cbDiameter') setCbDiameter(value)
+        else if (id === 'cbDepth') setCbDepth(value)
+        else if (id === 'csDiameter') setCsDiameter(value)
+        else if (id === 'csAngle') setCsAngleDeg(value)
+        else if (id === 'tapDepth') setTapDepth(value)
+        else if (id === 'drillPoint') setDrillPointDeg(value)
+        else if (id === 'depth') setBlindDistance(value)
+        else if (id === 'count') setCount(Math.round(value))
+        else if (id === 'spacing') setSpacing(value)
+        else if (id === 'radius') setRadius(value)
+        else if (id === 'startAngle') setStartAngleDeg(value)
+        return
+      }
+      if (typeof value !== 'string') return
+      if (id === 'style') chooseStyle(value as HoleStyleChoice)
+      else if (id === 'thread') chooseThread(value)
+      else if (id === 'depthKind') setDepthKind(value === 'throughAll' ? 'throughAll' : 'blind')
+      else if (id === 'placement') setPlacementKind(value as HolePlacement['kind'])
+      else if (id === 'snap') {
+        const candidate = snapCandidates.find((c) => c.id === value)
+        if (candidate !== undefined) updateSeed(candidate.world, value)
+        else updateSeed(seed, '')
+      }
+    },
+    apply: () => { if (!invalid && !refused) void handleApply() },
+    cancel: onClose,
+  })
 
   return (
     <DialogShell
@@ -669,133 +992,99 @@ export function HoleDialog(props: HoleDialogProps) {
           </span>
         </label>
         {snapCandidates.length > 0 && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.snapTo')}</span>
-            <select
-              data-testid="hole-snap-select"
-              value={selectedSnapId}
-              onChange={(e) => {
-                const id = e.target.value
-                const candidate = snapCandidates.find((c) => c.id === id)
-                if (candidate !== undefined) updateSeed(candidate.world, id)
-                else updateSeed(seed, '')
-              }}
-              style={{ flex: 1 }}
-            >
-              <option value="">{workbenchText('HoleDialog.pickASketchPoint')}</option>
-              {snapCandidates.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <HoleSelectRow
+            label={workbenchText('HoleDialog.snapTo')}
+            testId="hole-snap-select"
+            value={selectedSnapId}
+            onChange={(e) => {
+              const id = e.target.value
+              const candidate = snapCandidates.find((c) => c.id === id)
+              if (candidate !== undefined) updateSeed(candidate.world, id)
+              else updateSeed(seed, '')
+            }}
+          >
+            <option value="">{workbenchText('HoleDialog.pickASketchPoint')}</option>
+            {snapCandidates.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </HoleSelectRow>
         )}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.style')}</span>
-          <select data-testid="hole-style-select" value={styleKind} onChange={(e) => setStyleKind(e.target.value as HoleStyle['kind'])} style={{ flex: 1 }}>
-            <option value="simple">{workbenchText('HoleDialog.simple')}</option>
-            <option value="counterbore">{workbenchText('HoleDialog.counterbore')}</option>
-            <option value="countersink">{workbenchText('HoleDialog.countersink')}</option>
-          </select>
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.diameter')}</span>
-          <span data-testid="hole-diameter" style={{ flex: 1 }}>
-            <NumericInput value={diameter} onChange={setDiameter} min={0.1} style={{ width: '100%' }} />
-          </span>
-        </label>
+        <HoleSelectRow
+          label={workbenchText('HoleDialog.style')} testId="hole-style-select" value={styleKind}
+          onChange={(e) => chooseStyle(e.target.value as HoleStyleChoice)}
+        >
+          <option value="simple">{workbenchText('HoleDialog.simple')}</option>
+          <option value="counterbore">{workbenchText('HoleDialog.counterbore')}</option>
+          <option value="countersink">{workbenchText('HoleDialog.countersink')}</option>
+          <option value="tapped">{workbenchText('HoleDialog.tapped')}</option>
+        </HoleSelectRow>
+        {styleKind === 'tapped' && (
+          <HoleSelectRow
+            label={workbenchText('HoleDialog.thread')} testId="hole-thread-select" value={threadId}
+            onChange={(e) => chooseThread(e.target.value)}
+          >
+            {SERIES_ORDER.map((series) => (
+              <optgroup key={series} label={workbenchText(SERIES_TEXT_KEY[series])}>
+                {TAPPED_HOLE_THREADS.filter((t) => t.series === series).map((t) => (
+                  <option key={t.id} value={t.id}>{t.label}</option>
+                ))}
+              </optgroup>
+            ))}
+          </HoleSelectRow>
+        )}
+        <HoleNumberRow
+          label={`${workbenchText(styleKind === 'tapped' ? 'HoleDialog.pilotDiameter' : 'HoleDialog.diameter')}${inchPilot ? ' (in)' : ''}`}
+          testId="hole-diameter" value={diameter} onChange={setDiameter} min={0.1} units={inchPilot ? 'inch' : undefined}
+        />
         {styleKind === 'counterbore' && (
           <>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.cbDiameter')}</span>
-              <span data-testid="hole-cb-diameter" style={{ flex: 1 }}>
-                <NumericInput value={cbDiameter} onChange={setCbDiameter} min={0.1} style={{ width: '100%' }} />
-              </span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.cbDepth')}</span>
-              <span data-testid="hole-cb-depth" style={{ flex: 1 }}>
-                <NumericInput value={cbDepth} onChange={setCbDepth} min={0.1} style={{ width: '100%' }} />
-              </span>
-            </label>
+            <HoleNumberRow label={workbenchText('HoleDialog.cbDiameter')} testId="hole-cb-diameter" value={cbDiameter} onChange={setCbDiameter} min={0.1} />
+            <HoleNumberRow label={workbenchText('HoleDialog.cbDepth')} testId="hole-cb-depth" value={cbDepth} onChange={setCbDepth} min={0.1} />
+          </>
+        )}
+        {styleKind === 'tapped' && (
+          <>
+            <HoleNumberRow label={workbenchText('HoleDialog.tapDepth')} testId="hole-tap-depth" value={tapDepth} onChange={setTapDepth} min={0.1} />
+            <HoleNumberRow label={workbenchText('HoleDialog.drillPoint')} testId="hole-drill-point" value={drillPointDeg} onChange={setDrillPointDeg} min={1} max={179} />
           </>
         )}
         {styleKind === 'countersink' && (
           <>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.csDiameter')}</span>
-              <span data-testid="hole-cs-diameter" style={{ flex: 1 }}>
-                <NumericInput value={csDiameter} onChange={setCsDiameter} min={0.1} style={{ width: '100%' }} />
-              </span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.csAngle')}</span>
-              <span data-testid="hole-cs-angle" style={{ flex: 1 }}>
-                <NumericInput value={csAngleDeg} onChange={setCsAngleDeg} min={1} max={179} style={{ width: '100%' }} />
-              </span>
-            </label>
+            <HoleNumberRow label={workbenchText('HoleDialog.csDiameter')} testId="hole-cs-diameter" value={csDiameter} onChange={setCsDiameter} min={0.1} />
+            <HoleNumberRow label={workbenchText('HoleDialog.csAngle')} testId="hole-cs-angle" value={csAngleDeg} onChange={setCsAngleDeg} min={1} max={179} />
           </>
         )}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.depth')}</span>
-          <select data-testid="hole-depth-select" value={depthKind} onChange={(e) => setDepthKind(e.target.value as 'blind' | 'throughAll')} style={{ flex: 1 }}>
-            <option value="blind">{workbenchText('HoleDialog.blind')}</option>
-            <option value="throughAll">{workbenchText('HoleDialog.throughAll')}</option>
-          </select>
-        </label>
+        <HoleSelectRow
+          label={workbenchText('HoleDialog.depth')} testId="hole-depth-select" value={depthKind}
+          onChange={(e) => setDepthKind(e.target.value as 'blind' | 'throughAll')}
+        >
+          <option value="blind">{workbenchText('HoleDialog.blind')}</option>
+          <option value="throughAll">{workbenchText('HoleDialog.throughAll')}</option>
+        </HoleSelectRow>
         {depthKind === 'blind' && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.depthMm')}</span>
-            <span data-testid="hole-blind-distance" style={{ flex: 1 }}>
-              <NumericInput value={blindDistance} onChange={setBlindDistance} min={0.1} style={{ width: '100%' }} />
-            </span>
-          </label>
+          <HoleNumberRow label={workbenchText('HoleDialog.depthMm')} testId="hole-blind-distance" value={blindDistance} onChange={setBlindDistance} min={0.1} />
         )}
         <div style={{ borderTop: '1px solid var(--border-subtle, #2a3540)', paddingTop: 8, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.placement')}</div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.pattern')}</span>
-          <select
-            data-testid="hole-placement-select"
-            value={placementKind}
-            onChange={(e) => setPlacementKind(e.target.value as HolePlacement['kind'])}
-            style={{ flex: 1 }}
-          >
-            <option value="single">{workbenchText('HoleDialog.single')}</option>
-            <option value="linear">{workbenchText('HoleDialog.linear')}</option>
-            <option value="circular">{workbenchText('HoleDialog.circular')}</option>
-          </select>
-        </label>
+        <HoleSelectRow
+          label={workbenchText('HoleDialog.pattern')} testId="hole-placement-select" value={placementKind}
+          onChange={(e) => setPlacementKind(e.target.value as HolePlacement['kind'])}
+        >
+          <option value="single">{workbenchText('HoleDialog.single')}</option>
+          <option value="linear">{workbenchText('HoleDialog.linear')}</option>
+          <option value="circular">{workbenchText('HoleDialog.circular')}</option>
+        </HoleSelectRow>
         {placementKind !== 'single' && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.count')}</span>
-            <span data-testid="hole-pattern-count" style={{ flex: 1 }}>
-              <NumericInput value={count} onChange={(v) => setCount(Math.round(v))} min={2} step={1} style={{ width: '100%' }} />
-            </span>
-          </label>
+          <HoleNumberRow label={workbenchText('HoleDialog.count')} testId="hole-pattern-count" value={count} onChange={(v) => setCount(Math.round(v))} min={2} step={1} />
         )}
         {placementKind === 'linear' && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.spacing')}</span>
-            <span data-testid="hole-pattern-spacing" style={{ flex: 1 }}>
-              <NumericInput value={spacing} onChange={setSpacing} min={0.1} style={{ width: '100%' }} />
-            </span>
-          </label>
+          <HoleNumberRow label={workbenchText('HoleDialog.spacing')} testId="hole-pattern-spacing" value={spacing} onChange={setSpacing} min={0.1} />
         )}
         {placementKind === 'circular' && (
           <>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.boltRadius')}</span>
-              <span data-testid="hole-pattern-radius" style={{ flex: 1 }}>
-                <NumericInput value={radius} onChange={setRadius} min={0.1} style={{ width: '100%' }} />
-              </span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ width: 80, color: 'var(--text-muted)' }}>{workbenchText('HoleDialog.startAngle')}</span>
-              <span data-testid="hole-pattern-start-angle" style={{ flex: 1 }}>
-                <NumericInput value={startAngleDeg} onChange={setStartAngleDeg} style={{ width: '100%' }} />
-              </span>
-            </label>
+            <HoleNumberRow label={workbenchText('HoleDialog.boltRadius')} testId="hole-pattern-radius" value={radius} onChange={setRadius} min={0.1} />
+            <HoleNumberRow label={workbenchText('HoleDialog.startAngle')} testId="hole-pattern-start-angle" value={startAngleDeg} onChange={setStartAngleDeg} />
           </>
         )}
         {previewControlled && (

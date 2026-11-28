@@ -1,3 +1,4 @@
+import { fixturePath } from '../../../tools/lib/evidence-paths.mjs'
 // Real Face builder + manifest + shared services. Unit evidence only: the store
 // resolver, worker postprocessing and actual application route are not wired here.
 import { execFileSync } from 'node:child_process'
@@ -20,8 +21,8 @@ import { sampleArcMovesForLinearConsumers } from '../../lib/cam/toolpathArcSampl
 import type { FaceWorkerPayload, LoopData } from '../../lib/cam/types'
 import type { Project, ToolpathMove } from '../../types'
 
-const donorPath = 'src/tests/evidence/WO-2694/journey-1009-scratch.camproject'
-const donor = JSON.parse(readFileSync(donorPath, 'utf8')) as Project
+const donorPath = 'src/tests/fixtures/WO-2694/journey-1009-scratch.camproject'
+const donor = JSON.parse(readFileSync(fixturePath(donorPath), 'utf8')) as Project
 const geometry = createGeometryService(faceAdapter(faceClipper, nativeGeometry.pointInPolygon))
 const tools = createToolModel({ types: TOOL_TYPE_META, buildToolProfile })
 // A fixture token shaped like the accepted frame checkpoint; no competing
@@ -159,10 +160,10 @@ afterAll(() => {
     'src/kernel/registry.ts', 'src/lib/cam/face2d/index.ts', 'src/lib/cam/face2d/clipperOffset.ts',
     'src/kernel/geometry/index.ts', 'src/kernel/geometry/adapters.ts', 'src/kernel/tools/model.ts',
     'src/tests/kernel/facePilot.wo2944.test.ts']
-  writeFileSync('src/tests/evidence/WO-2944/comparison.json', JSON.stringify({
+  writeFileSync('.test-scratch/src/tests/evidence/WO-2944/comparison.json', JSON.stringify({
     scope: 'unit manifest/builder/service controls; NOT application-entry or board proof',
     source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    hashes: Object.fromEntries(paths.map(path => [path, createHash('sha256').update(readFileSync(path)).digest('hex')])),
+    hashes: Object.fromEntries(paths.map(path => [path, createHash('sha256').update(readFileSync(fixturePath(path))).digest('hex')])),
     sampleGridMm: 1, observations,
   }, null, 2) + '\n')
 })
@@ -240,8 +241,17 @@ describe('WO-2944 executable Face pilot', () => {
       expect(result.moves.filter(move => move.role === 'cut').at(-1)!.z).toBe(11)
     }
     if (name === 'left hand one way') {
-      expect(after.positiveMm).toBe(0)
+      // Owner 2026-11-21 MD-71: M4 Climb follows the material side at each level.
+      // This saved fixture alternates the row advance between levels.
       expect(after.negativeMm).toBeGreaterThan(0)
+      expect(after.positiveMm).toBeGreaterThan(0)
+      const depths = [...new Set(result.moves.filter(m => m.role === 'cut').map(m => m.z))].sort((a,b) => b-a)
+      for (const [di,z] of depths.entries()) {
+        const sign = di % 2 === 0 ? 1 : -1
+        const rows = result.moves.slice(1).flatMap((m,i) => m.role === 'cut' && m.z === z && result.moves[i].z === z && Math.abs(m.x-result.moves[i].x) > f.input.tool.diameter ? [m.x-result.moves[i].x] : [])
+        expect(rows.length).toBeGreaterThan(0)
+        for (const dx of rows) expect(sign*dx).toBeGreaterThan(0)
+      }
     }
     if (name === 'stepped finish and feed override') {
       expect(new Set(result.moves.filter(move => move.role === 'cut').map(move => move.feed))).toEqual(new Set([720]))

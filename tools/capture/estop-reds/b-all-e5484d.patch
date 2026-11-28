@@ -1,0 +1,34 @@
+diff --git a/pendant/app/app.css b/pendant/app/app.css
+index adfbeba8f4..eeda1029b0 100644
+--- a/pendant/app/app.css
++++ b/pendant/app/app.css
+@@ -18,6 +18,7 @@
+   --gap: clamp(8px, 1.2vh, 14px);
+   --radius: 12px;
+ 
++  --red-500: #e5484d;
+   --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+ }
+ 
+diff --git a/src/ui2/control/control.css b/src/ui2/control/control.css
+index a17f2814ca..619e9c3020 100644
+--- a/src/ui2/control/control.css
++++ b/src/ui2/control/control.css
+@@ -1380,7 +1380,7 @@
+    Cycle Start green, Feed Hold orange, Stop/Reset dark red. A control that cannot be pressed has
+    no fill and a dashed ring in its own colour, so it still says what it would do. ---- */
+ [data-ui2] .ui2-control {
+-  --intent-stop: #d7191c;  --on-intent-stop: #ffffff;  --intent-stop-edge: #7a0000;
++  --intent-stop: var(--stop);  --on-intent-stop: var(--on-stop);  --intent-stop-edge: #7a0000;
+   --intent-clear: #ffc400; --on-intent-clear: #111111; --intent-clear-off: #111111;
+   --intent-go: #22c55e;    --on-intent-go: #0b0f14;    --intent-go-edge: #15803d;
+   --intent-hold: #f59e0b;  --on-intent-hold: #111111;  --intent-hold-edge: #b45309;
+@@ -1460,7 +1460,7 @@
+   color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent);
+ }
+ [data-ui2] .ui2-control > .control-uix-subnav [data-testid="control-state-chip"].control-state-alarm {
+-  color: var(--on-err); border-color: var(--err); background: var(--err);
++  color: var(--on-stop); border-color: var(--stop); background: var(--stop);
+ }
+ /* the DRO machine column: larger and in the label colour (it was 13 px muted); the work column
+    stays the display value */

@@ -23,7 +23,6 @@
 import { textFor } from '../../../i18n'
 const workbenchText = textFor('sketch-and-model-workbench')
 import * as THREE from 'three'
-import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { resolveEditedStlMesh, type MeshEditRecord, type MeshEditReplayStop } from '../../../mesh/edit'
 import {
   describeEdgeBlend,
@@ -37,6 +36,7 @@ import {
   type RecognizedFlatFace,
 } from '../../../mesh/recognition'
 import type { MeshBuffers } from '../../../mesh/types'
+import { recognizeEdgeBlendsOffThread } from '../../../mesh/recognition/edgeBlendsClient'
 import type { ShadingMode } from '../../../types'
 import {
   createFaceInteractionOverlay,
@@ -132,15 +132,49 @@ export function triangleSoupPositions(mesh: MeshBuffers): Float32Array {
 function creasedSoupGeometry(positions: Float32Array): THREE.BufferGeometry {
   const soup = new THREE.BufferGeometry()
   soup.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  // toCreasedNormals keeps the triangle order (non-indexed in, non-indexed
-  // out), so the raycast's faceIndex IS the displayed facet index.
-  const geometry = positions.length > 0
-    ? toCreasedNormals(soup, THREE.MathUtils.degToRad(SHADING_CREASE_DEG))
-    : soup
-  if (geometry !== soup) soup.dispose()
-  geometry.computeBoundingBox()
-  geometry.computeBoundingSphere()
-  return geometry
+  if (positions.length > 0) {
+    // The same vertex buckets, crease comparison and unweighted normal sum as
+    // toCreasedNormals. Keep each face normal and each corner's bucket once:
+    // rebuilding thousands of Vector3s and hashing every corner twice caused
+    // intermittent collection pauses in a live mesh preview (P2-40).
+    const faceNormals = new Float64Array(positions.length / 3)
+    const buckets = new Map<string, number[]>()
+    const corners: number[][] = []
+    const hashScale = (1 + 1e-10) * 1e2
+    for (let at = 0; at < positions.length; at += 9) {
+      const ux = positions[at + 6] - positions[at + 3], uy = positions[at + 7] - positions[at + 4], uz = positions[at + 8] - positions[at + 5]
+      const vx = positions[at] - positions[at + 3], vy = positions[at + 1] - positions[at + 4], vz = positions[at + 2] - positions[at + 5]
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx
+      const inverse = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+      const face = at / 3
+      faceNormals[face] = x * inverse; faceNormals[face + 1] = y * inverse; faceNormals[face + 2] = z * inverse
+      for (let c = 0; c < 9; c += 3) {
+        const key = `${~~(positions[at + c] * hashScale)},${~~(positions[at + c + 1] * hashScale)},${~~(positions[at + c + 2] * hashScale)}`
+        let bucket = buckets.get(key)
+        if (bucket === undefined) { bucket = []; buckets.set(key, bucket) }
+        bucket.push(face)
+        corners.push(bucket)
+      }
+    }
+    const normal = new Float32Array(positions.length)
+    const creaseDot = Math.cos(THREE.MathUtils.degToRad(SHADING_CREASE_DEG))
+    for (let corner = 0; corner < corners.length; corner++) {
+      const own = Math.floor(corner / 3) * 3
+      let x = 0, y = 0, z = 0
+      for (const other of corners[corner]) {
+        if (faceNormals[own] * faceNormals[other] + faceNormals[own + 1] * faceNormals[other + 1] + faceNormals[own + 2] * faceNormals[other + 2] > creaseDot) {
+          x += faceNormals[other]; y += faceNormals[other + 1]; z += faceNormals[other + 2]
+        }
+      }
+      const inverse = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+      normal[corner * 3] = x * inverse; normal[corner * 3 + 1] = y * inverse; normal[corner * 3 + 2] = z * inverse
+    }
+    soup.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
+  }
+  // Triangle order is unchanged, so the raycast's faceIndex remains the facet.
+  soup.computeBoundingBox()
+  soup.computeBoundingSphere()
+  return soup
 }
 
 /** The displayed-triangle indices whose source-facet id is in `sourceIds`. */
@@ -161,13 +195,42 @@ function displayedFacets(sourceFacetIds: Uint32Array, sourceIds: readonly number
  * and slots, edge blends (fillets, chamfers), then flat faces. So a click on a
  * blind hole's floor picks the hole, not "a flat face".
  */
-export function buildStlModelBodyModel(args: {
+export interface StlModelBodyArgs {
   geoId: string
   name: string
   bytes: ArrayBuffer | Uint8Array
   meshEdits: readonly MeshEditRecord[] | undefined
-}): StlModelBodyModel {
+}
+
+export function buildStlModelBodyModel(args: StlModelBodyArgs): StlModelBodyModel {
   const resolved = resolveEditedStlMesh(args.bytes, args.meshEdits)
+  return assembleStlModelBody(args, resolved, recognizeEdgeBlends(resolved.mesh, resolved.sourceFacetIds).blends)
+}
+
+/** Prefer the worker on open; unavailable workers retain complete recognition
+ * on the page. History replay retains the synchronous builder above. */
+export async function buildStlModelBodyModelAsync(args: StlModelBodyArgs, signal?: AbortSignal): Promise<StlModelBodyModel> {
+  signal?.throwIfAborted()
+  const resolved = resolveEditedStlMesh(args.bytes, args.meshEdits)
+  let blends: RecognizedEdgeBlend[]
+  try {
+    const result = await recognizeEdgeBlendsOffThread(resolved.mesh, resolved.sourceFacetIds, signal)
+    blends = result.blends
+  } catch {
+    // Cancellation must never restart obsolete work on the page.
+    signal?.throwIfAborted()
+    console.warn('Edge-blend worker unavailable; recognizing blends on the page.')
+    blends = recognizeEdgeBlends(resolved.mesh, resolved.sourceFacetIds).blends
+  }
+  signal?.throwIfAborted()
+  return assembleStlModelBody(args, resolved, blends)
+}
+
+function assembleStlModelBody(
+  args: StlModelBodyArgs,
+  resolved: ReturnType<typeof resolveEditedStlMesh>,
+  blends: RecognizedEdgeBlend[],
+): StlModelBodyModel {
   const { mesh, sourceFacetIds } = resolved
   const facetCount = mesh.indices.length / 3
   const positions = triangleSoupPositions(mesh)
@@ -186,7 +249,7 @@ export function buildStlModelBodyModel(args: {
   for (const d of round.draftedPockets) {
     candidates.push({ id: d.id, kind: d.kind, label: workbenchText('stlModelBody.draftedPocketXMmMmDeep', { value1: String(d.lengthMm.toFixed(2)), value2: String(d.widthMm.toFixed(2)), value3: String(d.depthMm.toFixed(2)) }), sourceFacetIds: d.sourceFacetIds, target: { family: 'pocket' } })
   }
-  for (const b of recognizeEdgeBlends(mesh, sourceFacetIds).blends) {
+  for (const b of blends) {
     candidates.push({ id: b.id, kind: b.kind, label: describeEdgeBlend(b), sourceFacetIds: b.sourceFacetIds, target: { family: 'blend', blend: b } })
   }
   for (const face of recognizeFlatFaces(mesh, sourceFacetIds).faces) {
@@ -245,7 +308,8 @@ export type StlModelPick =
   /** WO-2762: `facet` = the displayed facet the ray hit, so a tool can tell
    *  which step of a stepped hole was picked */
   | { kind: 'feature'; featureIndex: number; distance: number; facet?: number }
-  | { kind: 'body'; distance: number }
+  /** `facet` as above: New sketch reads a plane from it where no feature was recognised */
+  | { kind: 'body'; distance: number; facet?: number }
 
 export interface StlModelBodyPresentation {
   readonly model: StlModelBodyModel
@@ -482,7 +546,7 @@ export function createStlModelBodyPresentation(
       const featureIndex = model.featureOfFacet[hit.faceIndex] ?? -1
       return featureIndex >= 0
         ? { kind: 'feature', featureIndex, distance: hit.distance, facet: hit.faceIndex }
-        : { kind: 'body', distance: hit.distance }
+        : { kind: 'body', distance: hit.distance, facet: hit.faceIndex }
     },
     dispose() {
       clearPreview()

@@ -1,3 +1,4 @@
+import { chooseControlView } from '../support/newUiControl'
 // @vitest-environment jsdom
 //
 // WO-917 - THE SECOND DOOR, AND THE ROW THAT MADE ROOM FOR IT.
@@ -21,6 +22,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { typedMock } from '../support/typedMock'
+// M5: this file drives Classic's Control tab chrome, which since the New UI became the default shows
+
+
 
 const mem = new Map<string, string>()
 const memStorage: Storage = {
@@ -49,7 +53,7 @@ const SUB_TABS = ['definition', 'macros', 'diagnostics']
 
 async function mountControl() {
   render(<App />)
-  fireEvent.click(screen.getByTestId('mode-tab-control'))
+  fireEvent.click(screen.getByTestId('ui2-tab-control'))
   await waitFor(() => expect(screen.getByTestId('control-page')).toBeTruthy(), { timeout: 10000 })
 }
 
@@ -77,6 +81,8 @@ function seedMacros() {
 }
 
 beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
   useCamStore.getState().newProject()
   useCamStore.setState({ workspace: 'cam', activeModal: null })
 })
@@ -104,13 +110,13 @@ describe('WO-917: the top row is six views and nothing else', () => {
 
   it('leaves Main, Offsets, Tools, Probing and Routines switching exactly as before', async () => {
     await mountControl()
-    const columns = screen.getByTestId('control-page').querySelector('.control-columns')!
+    const columns = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-run"]')!
     for (const view of ['offsets', 'tools', 'probing', 'routines']) {
-      fireEvent.click(screen.getByTestId(`control-view-${view}`))
+      chooseControlView(view)
       expect(columns.hasAttribute('hidden')).toBe(true)
       expect(screen.getByTestId(`control-view-${view}`).getAttribute('aria-pressed')).toBe('true')
     }
-    fireEvent.click(screen.getByTestId('control-view-main'))
+    chooseControlView('main')
     expect(columns.hasAttribute('hidden')).toBe(false)
   })
 })
@@ -118,8 +124,8 @@ describe('WO-917: the top row is six views and nothing else', () => {
 describe('WO-917: Machine is a view with sub-tabs', () => {
   it('is a VIEW - it hides the Main columns and mounts in the aux workspace, no modal', async () => {
     await mountControl()
-    const columns = screen.getByTestId('control-page').querySelector('.control-columns')!
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    const columns = screen.getByTestId('control-page').querySelector('[data-testid="ui2-control-run"]')!
+    chooseControlView('machine')
     expect(columns.hasAttribute('hidden')).toBe(true)
     const strip = screen.getByTestId('control-machine-subnav')
     expect(strip.closest('.control-aux-workspace')).toBeTruthy()
@@ -130,7 +136,7 @@ describe('WO-917: Machine is a view with sub-tabs', () => {
 
   it("uses the ARIA tablist pattern (HelpCenterModal idiom), three tabs in Operator's order", async () => {
     await mountControl()
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     const strip = screen.getByTestId('control-machine-subnav')
     expect(strip.getAttribute('role')).toBe('tablist')
     const tabs = Array.from(strip.querySelectorAll('[role="tab"]'))
@@ -150,7 +156,7 @@ describe('WO-917: Machine is a view with sub-tabs', () => {
     await mountControl()
     const topNav = screen.getByTestId('control-subnav-bar').querySelector('.control-strip-nav')!
     const before = topNav.children.length
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     const strip = screen.getByTestId('control-machine-subnav')
     // The strip is a sibling INSIDE the workspace, not a second nav row bolted
     // to the page chrome, and the top row is untouched by it.
@@ -169,7 +175,7 @@ describe('WO-917: Definition is not a door; the one door left is unchanged', () 
   // shared destination.
   it('Machine > Definition renders the panel inline; the viewport chip is the only door left and still reaches the CAM-only modal', async () => {
     await mountControl()
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     fireEvent.click(screen.getByTestId('control-machine-tab-definition'))
 
     // Selecting Definition opens no modal - it is a view, not a door.
@@ -195,7 +201,7 @@ describe('WO-917: Definition is not a door; the one door left is unchanged', () 
 
   it('the Definition tab stays reachable after navigating to another sub-tab - no door, no modal state involved', async () => {
     await mountControl()
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     expect(screen.getByTestId('control-machine-definition')).toBeTruthy()
 
     // Wander away, the way the old test dismissed the modal before checking
@@ -211,7 +217,7 @@ describe('WO-917: Definition is not a door; the one door left is unchanged', () 
 
   it('Machine has no Actions tab; its built-in commands live in Definition (WO-2102)', async () => {
     await mountControl()
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     expect(screen.queryByTestId('control-machine-tab-actions')).toBeNull()
     expect(screen.getByTestId('control-machine-tab-definition').getAttribute('aria-selected')).toBe('true')
     expect(screen.getByTestId('machine-def-builtin-commands')).toBeTruthy()
@@ -222,7 +228,7 @@ describe('WO-917 NEGATIVE CONTROL: Macros and Diagnostics survived the move', ()
   it('Macros mounts at FULL SIZE in the workspace, not only in the clipped right rail', async () => {
     seedMacros()
     await mountControl()
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     fireEvent.click(screen.getByTestId('control-machine-tab-macros'))
 
     const panels = screen.getAllByTestId('control-macros-toggle')
@@ -248,13 +254,17 @@ describe('WO-917 NEGATIVE CONTROL: Macros and Diagnostics survived the move', ()
       .toEqual(['Front left', 'Vacuum', 'Lights'])
     expect(grid.querySelector('[data-testid="control-park-wo917-park"]')).toBeTruthy()
     expect(inWorkspace[0].querySelector('[data-testid="control-park-grid"]')).toBeNull()
-    fireEvent.click(inWorkspace[0].querySelector('[data-testid="control-actions-gear"]')!)
+    // UI-DESIGN-RULES 6.1 (owner 11-18): Macros has one door (its heading, the macro editor);
+    // machine actions open from the Spindle heading in the New UI.
+    expect(inWorkspace[0].querySelector('[data-testid="control-actions-gear"]')).toBeNull()
+    expect(inWorkspace[0].querySelector('[data-testid="control-macros-edit"]')).toBeTruthy()
+    fireEvent.click(screen.getAllByTestId('control-spindle-gear')[0])
     expect(screen.getByTestId('control-actions-modal')).toBeTruthy()
   })
 
   it('Diagnostics still mounts both of its panels at full size', async () => {
     await mountControl()
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     fireEvent.click(screen.getByTestId('control-machine-tab-diagnostics'))
     const log = screen.getByTestId('control-cyclelog-toggle').closest('.control-panel')!
     expect(log.closest('.control-aux-workspace')).toBeTruthy()
@@ -271,7 +281,7 @@ describe('WO-917 NEGATIVE CONTROL: Macros and Diagnostics survived the move', ()
 
   it('keeps the operator authority row in the Machine view, as every aux subview has it', async () => {
     await mountControl()
-    fireEvent.click(screen.getByTestId('control-view-machine'))
+    chooseControlView('machine')
     // WO-068 finding 2: the transport authority mounts in every aux subview
     // except Probing and Routines. Machine is an aux subview, so it does too -
     // this order removed no authority.

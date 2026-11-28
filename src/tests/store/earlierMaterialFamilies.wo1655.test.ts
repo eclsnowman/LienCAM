@@ -43,8 +43,6 @@ const LINKING: LinkingParams = {
   rampLength: 0,
   leadInRadius: 0,
   leadOutRadius: 0,
-  retractType: 'full',
-  transitionType: 'safe_height',
 }
 
 const HEIGHTS: HeightParams = {
@@ -489,9 +487,14 @@ function installProject(opts: {
       back: plateSize.height / 2,
     },
     wcs: {
+      id: 'wcs-material-test',
+      label: 'G54',
+      fixtureOffset: 54,
       origin: { x: 0, y: 0, z: originZ },
+      xAxis: { x: 1, y: 0, z: 0 },
+      yAxis: { x: 0, y: 1, z: 0 },
+      zAxis: { x: 0, y: 0, z: 1 },
       stockId: DERIVED_STOCK_ID,
-      rotation: { x: 0, y: 0, z: 0 },
     },
     operations,
   } as unknown as Setup
@@ -670,7 +673,9 @@ describe('WO-1655 Project 1: 60 x 40 x 20 mm plate, Face 2 mm', () => {
     await useCamStore.getState().computeOperationToolpath(SETUP_ID, 'op-chamfer')
     expect(opById('op-chamfer').status).toBe('ready')
     expect(topOfPlan('op-chamfer')).toBeCloseTo(0, 3)
-    const cutsAlone = (opById('op-chamfer').toolpathMoves ?? []).filter((m) => m.type !== 'rapid')
+    // Since P1-H2 (#870) the approach feeds down from the feed height onto uncut stock;
+    // the cut depth is the first move below the stock top.
+    const cutsAlone = (opById('op-chamfer').toolpathMoves ?? []).filter((m) => m.type !== 'rapid' && m.z < PLATE_TOP_1 - 1e-6)
     expect(cutsAlone[0].z - PLATE_TOP_1, 'chamfer cut depth without face').toBeCloseTo(-1.5, 3) // - chamferWidth(1) - tipOffset(0.5)
 
     // 2. With Face: starts at faced top (-2)
@@ -733,7 +738,8 @@ describe('WO-1655 Project 1: 60 x 40 x 20 mm plate, Face 2 mm', () => {
     await useCamStore.getState().computeOperationToolpath(SETUP_ID, 'op-thread')
     expect(opById('op-thread').status).toBe('ready')
     expect(topOfPlan('op-thread')).toBeCloseTo(0, 3)
-    const plungeAlone = (opById('op-thread').toolpathMoves ?? []).filter((m) => m.role === 'plunge')
+    // Since P1-H2 (#870) the approach feeds down from the feed height first (also a plunge).
+    const plungeAlone = (opById('op-thread').toolpathMoves ?? []).filter((m) => m.role === 'plunge' && m.z < PLATE_TOP_1 - 1e-6)
     expect(plungeAlone[0].z - PLATE_TOP_1, 'thread plunge without face').toBeCloseTo(-6, 3) // - threadDepth(6)
 
     // 2. With Face: starts at faced top (-2)
@@ -980,7 +986,7 @@ describe('WO-1655 pictures', () => {
         kind: m.type === 'rapid' || m.role === 'rapid' ? 'traverse' as const : m.role === 'plunge' ? 'plunge' as const : 'cut' as const,
       }))
 
-    const dir = 'src/tests/evidence/WO-1655'
+    const dir = '.test-scratch/src/tests/evidence/WO-1655'
     const engraveMoves = opById('op-engrave-pic').toolpathMoves ?? []
     const chamferMoves = opById('op-chamfer-pic').toolpathMoves ?? []
 

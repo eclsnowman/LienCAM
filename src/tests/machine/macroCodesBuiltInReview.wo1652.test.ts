@@ -49,6 +49,12 @@ function consoleText(): string {
   return useMachineControl.getState().consoleLines.map((entry) => entry.text).join('\n')
 }
 
+/** The owner 11-20: the console load line is short ("Loaded <name>: <n> moves, T1, T2, G54."). */
+function loadedLines(): string {
+  return useMachineControl.getState().consoleLines.map((entry) => entry.text)
+    .filter((text) => /^Loaded .*: \d+ moves/.test(text)).join('\n')
+}
+
 describe('WO-1652 review: a program M6 on a machine whose tool-change park carries M6', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -75,7 +81,7 @@ describe('WO-1652 review: a program M6 on a machine whose tool-change park carri
 
   /** Load PROGRAM on the machine with these macros and press CYCLE START at
    *  every hold, as an operator told "press CYCLE START" would. */
-  async function pressThrough(macros: MachineMacro[]): Promise<{ sawGuidedChange: boolean; unmeasured: boolean }> {
+  async function pressThrough(macros: MachineMacro[]): Promise<{ sawGuidedChange: boolean; loadReason: string; unmeasured: boolean }> {
     useMachineControl.getState().clearConsole()
     const base = useCamStore.getState().project.machine
     useCamStore.getState().setProjectMachine({
@@ -114,6 +120,8 @@ describe('WO-1652 review: a program M6 on a machine whose tool-change park carri
 
     const loaded = loadGcodeTextToolpathProgram('m6-bound.nc', PROGRAM)
     expect(loaded.ok, loaded.reason ?? '').toBe(true)
+    // The owner 11-20: the full load text is the readiness reason; read it before the run moves on.
+    const loadReason = useMachineControl.getState().programReadiness.reason ?? ''
     expect(await executeOperatorCycleStart()).toBe(true)
     let sawGuidedChange = false
     for (let i = 0; i < 6 && useMachineControl.getState().job.phase !== 'complete'; i += 1) {
@@ -125,6 +133,7 @@ describe('WO-1652 review: a program M6 on a machine whose tool-change park carri
     const t2 = useMachineToolTable.getState().tableFor(MACHINE).tools.find((tool) => tool.tool === 2)
     return {
       sawGuidedChange,
+      loadReason,
       unmeasured: useMachineControl.getState().job.phase === 'complete' && t2?.probedMachineZ == null,
     }
   }
@@ -137,12 +146,14 @@ describe('WO-1652 review: a program M6 on a machine whose tool-change park carri
     expect(run.unmeasured, consoleText()).toBe(false)
     // Fix round 4 (re-scoped): the macro on M6 runs first, as a prelude, and
     // the program's own tool change follows it - the load line says so.
-    expect(consoleText()).toContain(
+    // The owner 11-20: the console load line is short; the M6 prelude sentence is in the full load
+    // text (the readiness reason, captured at load by pressThrough).
+    expect(run.loadReason).toContain(
       'At each tool change (M6) the program holds, runs this machine\'s macro "Fixed tool probe" first, '
         + 'then the tool change itself - however the macro ends.',
     )
     expect(consoleText()).toContain('Macro "Fixed tool probe" (M6) has ended - the tool change on line 5 follows.')
-    expect(consoleText()).toContain('It runs 2 tools: T1, then T2')
+    expect(loadedLines()).toMatch(/^Loaded .*: \d+ moves, T1, T2, /)
   })
 
   it('a macro on M6 whose body calls toolChange() runs as a prelude, then the one guided change and its Z-zero gate', async () => {
@@ -154,8 +165,14 @@ describe('WO-1652 review: a program M6 on a machine whose tool-change park carri
     expect(consoleText()).toContain('changing tool')
     expect(consoleText()).toContain('Macro "Tool change with a note" (M6) has ended - the tool change on line 5 follows.')
     expect(consoleText().match(/M6 on line 5: moving to "Fixed tool probe"/g)).toHaveLength(1)
-    expect(consoleText()).toContain('It runs 2 tools: T1, then T2')
+    expect(loadedLines()).toMatch(/^Loaded .*: \d+ moves, T1, T2, /)
+    expect(run.loadReason).toContain('It runs 2 tools: T1, then T2')
     expect(run.sawGuidedChange, consoleText()).toBe(true)
     expect(run.unmeasured, consoleText()).toBe(false)
   })
 })
+
+// The owner 11-20: every start runs the tool change for its first tool. This file's subject comes after the
+// start, so the operator's answer to that change is given here; the change itself is pinned in
+// startToolChange.test.tsx.
+beforeEach(async () => { (await import('../../lib/machine/machineSession')).__answerStartToolChangesForTest(true) })

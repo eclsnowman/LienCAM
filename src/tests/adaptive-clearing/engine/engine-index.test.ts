@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest'
 import { buildAdaptiveClearingToolpath } from '../../../lib/cam/adaptiveClearing2d/engine'
 import { ensureEngineClipperReady } from '../../../lib/cam/adaptiveClearing2d/engine/clipperEngine'
 import { processFeature, type FeatureResult } from '../../../lib/cam/adaptiveClearing2d/engine/processFeature'
@@ -14,9 +14,9 @@ vi.mock('../../../lib/cam/adaptiveClearing2d/engine/processFeature', async (impo
   })
 })
 
-// A minimal Ø6 tool with default feeds/speeds (only the fields the engine reads).
+// A minimal Ø6 tool in the current schema, so cases reach the numerical assertions.
 const tool = {
-  id: 't1', name: 'EM6', type: 'flat', diameter: 6, fluteLength: 20, shankDiameter: 6,
+  id: 't1', name: 'EM6', type: 'flat_end_mill', diameter: 6, fluteLength: 20, shankDiameter: 6,
   overallLength: 50, numberOfFlutes: 3, material: 'carbide', coating: 'none', notes: '',
   feedsAndSpeeds: { default: { feedRate: 1200, plungeRate: 400, rampFeedrate: 600, rpm: 10000 } },
 } as unknown as Tool
@@ -25,7 +25,7 @@ function squarePocketPayload(): ACWorkerPayload {
   return {
     opId: 'op1', setupId: 's1',
     params: {
-      geometryId: 'g1', loopIds: [], targetEngagement: 0.4, maxEngagement: 0.6,
+      geometryId: 'g1', loopIds: [],
       // WO-1896: bit false = climb, the material-right stream these fixtures were measured on
       // (it was mislabelled conventional before climb was fixed to keep material right).
       stepDistance: 1, thetaMax: Math.PI / 3, climb: false, rampAngle: 3, completionTolerance: 1,
@@ -38,7 +38,7 @@ function squarePocketPayload(): ACWorkerPayload {
     passes: { stepdown: 3, stepover: 1.2, stockToLeave: 0, finishPasses: 0, springPasses: 0 },
     linking: {
       entryType: 'ramp_helical', rampAngle: 3, rampLength: 10, leadInRadius: 1, leadOutRadius: 1,
-      retractType: 'full', transitionType: 'safe_height',
+
     },
     tool,
     // 20x20 square pocket (CCW outer boundary). Kept small so the 2D clear stays
@@ -78,6 +78,10 @@ function emptyFeatureResult(): FeatureResult {
 
 describe('buildAdaptiveClearingToolpath (engine entry)', () => {
   beforeAll(async () => { await ensureEngineClipperReady() })
+  // Like goodspec-tripwires, these synchronous kernel calls otherwise chain
+  // microtasks for over 60 s and starve Vitest's onTaskUpdate RPC replies.
+  // Yield to the host between cases; no test or RPC timeout is raised.
+  afterEach(() => new Promise<void>(resolve => setImmediate(resolve)))
 
   it('plans in the authored feature-local frame and restores world XY exactly once', async () => {
     const localPayload = squarePocketPayload()

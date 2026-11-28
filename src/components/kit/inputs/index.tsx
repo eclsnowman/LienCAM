@@ -3,4 +3,6 @@
 import './kit-inputs.css'
 
 export { NumberField } from './NumberField'
+export { GroupedSelect } from './GroupedSelect'
 export { Segmented, Select, Slider, TextField, Toggle } from './parts'
+export { WarnSign } from './WarnSign'
